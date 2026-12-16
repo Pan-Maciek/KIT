@@ -149,7 +149,7 @@ private fun flowIntegerTypesArrayStoreChar(s: Suite) {
     val f = addFun(m, "f", "void", "", "a:ref<Array<char>>; i:i32")
     val e = addBlock(f, "entry")
     e.add(IrUnary("a", "array.new.i32", "i"))
-    e.add(IrStore("array.store.i32", "a", irImmOperand(irInt(0L)), "i"))
+    e.add(IrStore("array.store.i32", "a", IrOperand.imm(IrIntImm(0L)), "i"))
     e.add(retVoid())
     s.rejects("flow.integerTypesArrayStoreChar", "expected char", m)
 }
@@ -211,13 +211,13 @@ private fun flowArrayReject(s: Suite, name: String, needle: String, instr: IrIns
 private fun flowArrayStoreImmutable(s: Suite) {
     flowArrayReject(s, "flow.arrayStoreImmutable",
         "array operand %b has type ref<ImmutableArray<i32>>, expected a mutable array",
-        IrStore("array.store.i32", "b", irImmOperand(irInt(0L)), "x"))
+        IrStore("array.store.i32", "b", IrOperand.imm(IrIntImm(0L)), "x"))
 }
 
 private fun flowArrayStoreReadonly(s: Suite) {
     flowArrayReject(s, "flow.arrayStoreReadonly",
         "array operand %c has type ref<ReadOnlyArray<i32>>, expected a mutable array",
-        IrStore("array.store.i32", "c", irImmOperand(irInt(0L)), "x"))
+        IrStore("array.store.i32", "c", IrOperand.imm(IrIntImm(0L)), "x"))
 }
 
 private fun flowArrayNewImmutable(s: Suite) {
@@ -643,7 +643,7 @@ private fun flowCtorEscapeInTryCall(s: Suite) {
     val bad = addBlock(f, "bad")
     entry.add(newObject("a", "A"))
     flowCtorStores(entry, "a", "x")
-    entry.add(irTryCall(null, "call.try", declTarget("fsink", "ref<A>"), items("a"), "ok", "e", "bad"))
+    entry.add(IrCall.tryCall(null, "call.try", declTarget("fsink", "ref<A>"), items("a"), "ok", "e", "bad"))
     flowCtorStores(ok, "a", "z")
     ok.add(ret("a"))
     bad.add(ret("a"))
@@ -677,7 +677,7 @@ private fun flowCtorInlineFillAccepted(s: Suite) {
     entry.add(IrJmp("loop"))
     loop.add(bin("k", "lt.i32", "i", "n"))
     loop.add(IrBr("k", "body", "done"))
-    body.add(IrStore("field.array.store.i32", "b", irRegOperand("i"), "v"))
+    body.add(IrStore("field.array.store.i32", "b", IrOperand.reg("i"), "v"))
     body.add(binImm("i", "add.i32", "i", 1L))
     body.add(IrJmp("loop"))
     done.add(ret("b"))
@@ -690,7 +690,7 @@ private fun flowCtorInlineStoreAfterEscape(s: Suite) {
     val e = addBlock(f, "entry")
     e.add(IrUnary("b", "new.inline", "n"))
     e.add(call("", "sink", "ref<Ibuf>", "b"))
-    e.add(IrStore("field.array.store.i32", "b", irImmOperand(irInt(0L)), "v"))
+    e.add(IrStore("field.array.store.i32", "b", IrOperand.imm(IrIntImm(0L)), "v"))
     e.add(ret("b"))
     s.rejects("flow.ctorInlineStoreAfterEscape", "inline array Ibuf.data is immutable: it is stored after the object in %b escaped", m)
 }
@@ -699,7 +699,7 @@ private fun flowCtorInlineStoreOnParameter(s: Suite) {
     val m = flowInlineModule()
     val f = addFun(m, "Ibuf::poke", "void", "b:ref<Ibuf>; v:i32", "")
     val e = addBlock(f, "entry")
-    e.add(IrStore("field.array.store.i32", "b", irImmOperand(irInt(0L)), "v"))
+    e.add(IrStore("field.array.store.i32", "b", IrOperand.imm(IrIntImm(0L)), "v"))
     e.add(retVoid())
     s.rejects("flow.ctorInlineStoreOnParameter", "field Ibuf.data is readonly", m)
 }
@@ -823,7 +823,7 @@ private fun flowConstPoolAddU64(s: Suite) {
 
 private fun flowConstPoolLtF64(s: Suite) {
     flowPoolReject(s, "flow.constPoolLtF64",
-        IrBinary("b", "lt.f64", "d", irImmOperand(IrF64Imm(0.0))), flowPool(0L), 2)
+        IrBinary("b", "lt.f64", "d", IrOperand.imm(IrF64Imm(0.0))), flowPool(0L), 2)
 }
 
 // ---- switch -----------------------------------------------------------------

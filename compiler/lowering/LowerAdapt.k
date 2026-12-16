@@ -69,12 +69,12 @@ internal class AdaptLowering(private val lowerer: FnLowerer, private val out: Fn
         val result = if (retIr == "void") "" else body.temp(retIr)
         val d = if (result.isEmpty()) null else result
         if (from.errors == null) {
-            body.emit(IrCall(d, "closure.call", IrRegTarget(f), irRegArgs(args)).withSite(body.site()))
+            body.emit(IrCall(d, "closure.call", IrRegTarget(f), IrArgs.regs(args)).withSite(body.site()))
         } else {  // it has no errors to return
             val never = body.newBlock("never")
             val ok = body.newBlock("ok")
             val err = body.addLocalReg("err", irTypeOf(prog.errorClass!!.type), false)
-            body.emitTry(irTryCall(d, "closure.call.try", IrRegTarget(f), irRegArgs(args), ok.label, err, never.label)
+            body.emitTry(IrCall.tryCall(d, "closure.call.try", IrRegTarget(f), IrArgs.regs(args), ok.label, err, never.label)
                 .withSite(body.site()), ok)
             body.at(never)
             body.emitTrap(kNoErrorTrap)
@@ -88,7 +88,7 @@ internal class AdaptLowering(private val lowerer: FnLowerer, private val out: Fn
 
         val caps = ArrayList<String>()
         caps.add(v)
-        out.emit(IrCall(dst, "closure.new", IrDeclTarget(IrQualName(name, closureTypeArgs(tps)), IrSignature(sig)),
-            irRegArgs(caps)).withSite(out.site()))
+        out.emit(IrCall(dst, "closure.new", IrDeclTarget(LowerNames.closure(name, tps), IrSignature(sig)),
+            IrArgs.regs(caps)).withSite(out.site()))
     }
 }

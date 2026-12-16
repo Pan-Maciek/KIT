@@ -23,7 +23,7 @@ and turns each use into a `MemberCallExpr` on an already checked receiver, which
 (`opCall`, `getCall`, `setCall`); `TempExpr` stands for an operand that lowering evaluates once.
 Compound assignment is in [SemaAssign](../compiler/sema/SemaAssign.k) and
 [LowerAssign](../compiler/lowering/LowerAssign.k). A new field holding a call needs a walk in
-[Ir.k](../compiler/lowering/Ir.k)'s reachability. Run `build/kit_tests front_operator`.
+[Reachability.k](../compiler/lowering/Reachability.k). Run `build/kit_tests front_operator`.
 
 ## Overloads and generics
 
@@ -87,7 +87,7 @@ or the offsets it reads change. Run `build/kit_tests trait_dispatch` ([tests/jit
 
 Trace [flow facts](../compiler/sema/SemaFlow.k) into
 [body checking](../compiler/sema/SemaBody.k). For runtime type identity, check
-[IR types](../compiler/lowering/Ir.k) and [layout](../src/runtime/layout.cpp).
+[type lowering](../compiler/lowering/LowerTypes.k) and [layout](../src/runtime/layout.cpp).
 See [nullability](language/nullability.md). Run `build/kit_tests front_smart_casts`
 and `build/kit_tests front_exact_nullability`.
 
@@ -143,7 +143,7 @@ parsed in [ParserExpr.k](../compiler/syntax/ParserExpr.k), checked in
 `message` and `stackTrace` itself, without running a constructor, so a fault class must not need
 other state; a native says which one its failure is through `NativeContext::fault`. `try!` throws
 in [LowerErrors.k](../compiler/lowering/LowerErrors.k). A handler table entry is `ExceptionHandler`
-([ir.h](../src/ir/ir.h)), `IrHandler` ([Ir.k](../compiler/lowering/Ir.k)) and `ImgHandler`
+([ir.h](../src/ir/ir.h)), `IrHandler` ([IrModule.k](../compiler/ir/IrModule.k)) and `ImgHandler`
 ([ImageReader.k](../compiler/image/ImageReader.k)). The unwinder is
 [exceptions.cpp](../src/jit/share/exceptions.cpp); exceptional edges are followed in
 [analysis.cpp](../src/jit/share/analysis.cpp) and
@@ -169,7 +169,7 @@ as a `PropertyDecl.isLiteralField` and lifts a struct's body fields to `decl.par
 and checks literals, trait defaults and the `inline` field forms (`checkObjectLit`);
 `BodyChecker.checkDefaults` types the fields' initializers without `this`. Lowering:
 [ObjectLowering](../compiler/lowering/LowerObjects.k) (operands first, then `new`/`new.inline`, `field.store`s, the
-inline fill, trait `init`s), `CallLowering.genStaticCall`, `Reachability` in [Ir.k](../compiler/lowering/Ir.k).
+inline fill, trait `init`s), `CallLowering.genStaticCall`, `Reachability` in [Reachability.k](../compiler/lowering/Reachability.k).
 Tests: `build/kit_tests construction`.
 
 ## Inline array fields
@@ -210,7 +210,7 @@ says what is immortal; an object's name is a `NameExpr.objectRef` and an entry o
 [LowerImmortal.k](../compiler/lowering/LowerImmortal.k) (which classes need `__init`, and when fields stay writable),
 `FnLowerer.runImmortalInit` / `genObject` / `genEnumRef` ([Lower.k](../compiler/lowering/Lower.k)); the `ctor` of such
 a class is checked but never lowered as a function. Tree shaking (`Reachability` in
-[Ir.k](../compiler/lowering/Ir.k)) marks the `ctor` with the class, which walks the initializer.
+[Reachability.k](../compiler/lowering/Reachability.k)) marks the `ctor` with the class, which walks the initializer.
 Run `build/kit_tests front_object front_enum`.
 
 At run time ([JIT](internals/jit.md#immortal-instances), [memory](internals/memory.md)): `Vm::load_immortals`,
@@ -332,3 +332,18 @@ use the real package names, with no virtual `std` package or `std.Name` alias.
 `addAll`/`remove`/`pop`, and `Map`/`Set` expose `forEach`/`any`/`all`/`none` (plus `MapEntry`,
 `entries`, `containsValue` and `hashSetOf`). JSON array/object internals are encapsulated behind
 read-only `items`/`entries` views. Std API declarations use `///` doc comments.
+
+## Change the IR or image layout
+
+Keep the typed model in [compiler/ir](../compiler/ir). Add instruction shapes in
+[IrInstr.k](../compiler/ir/IrInstr.k) and update the [binary encoder](../compiler/image/InstrEncoder.k).
+Keep conversions from checked types in [LowerTypes.k](../compiler/lowering/LowerTypes.k)
+and source tree shaking in [Reachability.k](../compiler/lowering/Reachability.k).
+The checker and lowering share [interface method resolution](../compiler/sema/InterfaceMethods.k).
+
+For layout changes, update the [format](internals/image.md), Kit writer and
+[reader](../compiler/image/ImageReader.k), and [native loader](../src/image/image.cpp)
+together. Keep the prototype version at 0. Regenerate the seed with a compiler
+that can read the previous seed and emit the new layout before removing any
+temporary migration code. Run `build/kit_tests image_` and the
+`self_host_bootstrap` test.

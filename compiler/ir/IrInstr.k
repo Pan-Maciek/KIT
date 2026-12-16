@@ -1,9 +1,5 @@
 // Structured IR instructions, one class per operand shape (see src/ir/ops.def).
-//
-// Lowering builds these and renders the text `.kir` from them, so the binary
-// encoder can later consume the same values. Operands are kept as their `.kir`
-// spellings (`%x`, `$sym`, `label`), so the rendered line is exactly the text
-// the native parser reads. `IrRaw` carries a line not yet converted to a shape.
+// The encoder reads the operands directly. Only the text printer adds register prefixes.
 
 import kit.collection.*
 import kit.core.*
@@ -29,7 +25,14 @@ sealed trait IrImm {
 }
 
 // An integer; `unsigned` reads `value`'s bits as a ULong when rendered.
-class IrIntImm(val value: Long, val unsigned: Boolean) : IrImm {
+class IrIntImm : IrImm {
+    val value: Long
+    val unsigned: Boolean
+
+    constructor fun new(value: Long): IrIntImm = IrIntImm { value, unsigned = false }
+
+    constructor fun unsigned(value: Long): IrIntImm = IrIntImm { value, unsigned = true }
+
     override fun render(): String = if (unsigned) stringOf(value.toULong()) else stringOf(value)
 }
 
@@ -45,19 +48,20 @@ class IrStrImm(val value: String) : IrImm {
     override fun render(): String = encodeIrString(value)
 }
 
-fun irInt(v: Long): IrImm = IrIntImm(v, false)
-
 // A register or an immediate: operand `b` of a binary op or a store.
-class IrOperand(val reg: String?, val imm: IrImm?) {
+class IrOperand {
+    val reg: String? = null
+    val imm: IrImm? = null
+
+    constructor fun reg(reg: String): IrOperand = IrOperand { reg }
+
+    constructor fun imm(imm: IrImm): IrOperand = IrOperand { imm }
+
     fun render(): String {
         val i = imm
         return if (i != null) i.render() else "%$reg"
     }
 }
-
-fun irRegOperand(reg: String): IrOperand = IrOperand(reg, null)
-
-fun irImmOperand(imm: IrImm): IrOperand = IrOperand(null, imm)
 
 // `%dst = op`, e.g. `%r = const.null` or `%d = default`.
 class IrNullary(val dst: String, val op: String) : IrInstr {
@@ -87,8 +91,21 @@ class IrErrorEdges(val okLabel: String, val errReg: String, val errLabel: String
 // `[%dst = ]op callee(args)`, e.g. `%r = call f(%self, %b)` or `call.t T::m[](%v)`.
 // A null `dst` means the call has no result.
 // The `.try` ops are terminators and have `edges`; `%dst` is defined on the ok edge only.
-class IrCall(val dst: String?, val op: String, val callee: IrCallTarget, val args: ArrayList<String>) : IrInstr {
-    var edges: IrErrorEdges? = null
+class IrCall : IrInstr {
+    val dst: String?
+    val op: String
+    val callee: IrCallTarget
+    val args: ArrayList<String>
+    val edges: IrErrorEdges? = null
+
+    constructor fun new(dst: String?, op: String, callee: IrCallTarget, args: ArrayList<String>): IrCall =
+        IrCall { dst, op, callee, args }
+
+    // A `.try` call: its two successors.
+    constructor fun tryCall(
+        dst: String?, op: String, callee: IrCallTarget, args: ArrayList<String>,
+        okLabel: String, errReg: String, errLabel: String
+    ): IrCall = IrCall { dst, op, callee, args, edges = IrErrorEdges(okLabel, errReg, errLabel) }
 
     override fun render(): String {
         val sb = StringBuilder()
@@ -151,43 +168,27 @@ class IrThrow(val value: String) : IrInstr {
     override fun render(): String = "throw %$value"
 }
 
-// A `.try` call: an IrCall with its two successors.
-fun irTryCall(
-    dst: String?, op: String, callee: IrCallTarget, args: ArrayList<String>, okLabel: String, errReg: String, errLabel: String
-): IrCall {
-    val call = IrCall(dst, op, callee, args)
-    call.edges = IrErrorEdges(okLabel, errReg, errLabel)
-    return call
-}
-
 // Argument lists for calls, written out because the compiler has no varargs.
-fun irArgs(a: String): ArrayList<String> {
-    val xs = ArrayList<String>()
-    xs.add(a)
-    return xs
-}
+object IrArgs {
+    fun of(a: String): ArrayList<String> {
+        val xs = ArrayList<String>()
+        xs.add(a)
+        return xs
+    }
 
-fun irArgs2(a: String, b: String): ArrayList<String> {
-    val xs = ArrayList<String>()
-    xs.add(a)
-    xs.add(b)
-    return xs
-}
+    fun of(a: String, b: String): ArrayList<String> {
+        val xs = ArrayList<String>()
+        xs.add(a)
+        xs.add(b)
+        return xs
+    }
 
-// Register operands of a call, as `%r` each.
-fun irRegArgs(regs: ArrayList<String>): ArrayList<String> {
-    val xs = ArrayList<String>()
-    for (r in regs) xs.add(r)
-    return xs
-}
-
-// Operands of a call-like list, written out for the fixed sizes the lowering uses.
-fun irArgs3(a: String, b: String, c: String): ArrayList<String> {
-    val xs = ArrayList<String>()
-    xs.add(a)
-    xs.add(b)
-    xs.add(c)
-    return xs
+    // Snapshot the argument registers before lowering reuses the list.
+    fun regs(regs: ArrayList<String>): ArrayList<String> {
+        val xs = ArrayList<String>()
+        xs.addAll(regs)
+        return xs
+    }
 }
 
 // `op %a, %b, ...` with no result: `ref.store` and `print.str`.

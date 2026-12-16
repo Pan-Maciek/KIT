@@ -185,7 +185,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
     }
 
     private fun emitCallTEquals(d: String, a: String, r: String, negate: Boolean) {
-        out.emit(IrCall(d, "call.t", irAnyTarget("equals", irAnyList()), irArgs2(a, r)).withSite(out.site()))
+        out.emit(IrCall(d, "call.t", IrMemberTarget.anyEquals(), IrArgs.of(a, r)).withSite(out.site()))
         if (negate) out.eUnary("not", d, d)
     }
 
@@ -220,7 +220,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         out.switchTo(rhsSet)
         var other = r
         if (q.test) {
-            val target = irNonNullValue(irTypeValueOf(fn.params[0].type))
+            val target = irTypeValueOf(fn.params[0].type).nonNull()
             val isIt = out.temp("bool")
             out.emit(IrTypeOp(isIt, "is.type", r, target))
             val typed = out.newBlock("eqtyped")
@@ -265,8 +265,8 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         val ir = irTypeOf(prog.types.nonNull(t))
         val box = irBoxClassOf(ir)
         val obj = out.temp("ref<$box>")
-        val boxParts = irClassText(box)  // `Pair.__box<i32, i64>` for a generic struct's
-        out.emit(IrNewOp(obj, IrQualName(boxParts.base, boxParts.args)).withSite(out.site()))
+        val boxParts = IrQualName.parse(box)  // `Pair.__box<i32, i64>` for a generic struct's
+        out.emit(IrNewOp(obj, boxParts).withSite(out.site()))
         out.emit(IrFieldStore("field.store.${storageSuffix(ir)}", obj, IrMemberRef(box, "value"), v))
         out.eMov(dst, obj)
         if (end != null) {
@@ -284,7 +284,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         // null is never an instance; tested separately
         val targetIr = if (!targetType.nullable && (targetType.isStruct() || targetType.isPrimitiveKind()))
                 IrRefType(IrNamed(irBoxClassOf(irTypeOf(targetType)), false), false)
-            else irNonNullValue(irTypeValueOf(targetType))
+            else irTypeValueOf(targetType).nonNull()
         if (targetType.nullable) {
             val isNull = out.temp("bool")
             out.eBinary("eq.ref", isNull, v, out.nullReg("ref?"))

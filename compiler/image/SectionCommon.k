@@ -44,7 +44,7 @@ fun writeVMethodTypeParams(sink: ByteSink, tables: Tables, cls: ArrayList<IrType
     }
 }
 
-// The end of a call-table entry (version 27+): the error register of a `.try` call and its two blocks,
+// The end of a call-table entry: the error register of a `.try` call and its two blocks,
 // or 0xFFFF alone.
 fun writeErrorEdge(sink: ByteSink, errReg: Int?, okBlock: Int, errBlock: Int) {
     if (errReg == null) {
@@ -118,12 +118,12 @@ private fun typeHasNamedParam(t: IrType): Boolean = when (t) {
         typeHasNamedParam(t.ret)
     }
     is IrNamed -> {
-        for (a in irClassText(t.text).args) if (typeHasNamedParam(a)) return true
+        for (a in IrQualName.parse(t.text).args) if (typeHasNamedParam(a)) return true
         false
     }
     is IrByrefType -> typeHasNamedParam(t.elem)
     is IrStructType -> {
-        for (a in irClassText(t.name).args) if (typeHasNamedParam(a)) return true
+        for (a in IrQualName.parse(t.name).args) if (typeHasNamedParam(a)) return true
         false
     }
 }
@@ -161,7 +161,7 @@ fun canonicalType(t: IrType, tps: ArrayList<IrTypeParam>): IrType? = when (t) {
         if (ret == null) null else IrFuncType(params, imgUnwrapRef(ret), t.nullable, t.fallible)
     }
     is IrNamed -> {
-        val parts = irClassText(t.text)
+        val parts = IrQualName.parse(t.text)
         if (parts.args.isEmpty()) t
         else {
             val args = ArrayList<IrType>()
@@ -178,7 +178,7 @@ fun canonicalType(t: IrType, tps: ArrayList<IrTypeParam>): IrType? = when (t) {
         if (e == null) null else IrByrefType(e)
     }
     is IrStructType -> {
-        val parts = irClassText(t.name)
+        val parts = IrQualName.parse(t.name)
         if (parts.args.isEmpty()) t
         else {
             val args = ArrayList<IrType>()

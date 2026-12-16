@@ -30,14 +30,14 @@ internal class ErrorLowering(private val lowerer: FnLowerer, private val out: Fn
     ) {
         val d = if (dst.isEmpty()) null else dst
         if (!fallible) {
-            out.emit(IrCall(d, op, target, irRegArgs(args)).withSite(out.site()))
+            out.emit(IrCall(d, op, target, IrArgs.regs(args)).withSite(out.site()))
             return
         }
         if (!fails) {
             val never = out.newBlock("never")
             val ok = out.newBlock("ok")
             val err = out.addLocalReg("err", irTypeOf(prog.errorClass!!.type), false)
-            out.emitTry(irTryCall(d, "$op.try", target, irRegArgs(args), ok.label, err, never.label)
+            out.emitTry(IrCall.tryCall(d, "$op.try", target, IrArgs.regs(args), ok.label, err, never.label)
                 .withSite(out.site()), ok)
             out.at(never)
             out.emitTrap(kNoErrorTrap)
@@ -52,7 +52,7 @@ internal class ErrorLowering(private val lowerer: FnLowerer, private val out: Fn
             s.errReg = out.addLocalReg("err", irTypeOf(prog.errorClass!!.type), false)
         }
         val ok = out.newBlock("ok")
-        out.emitTry(irTryCall(d, "$op.try", target, irRegArgs(args), ok.label, s.errReg, failed.label)
+        out.emitTry(IrCall.tryCall(d, "$op.try", target, IrArgs.regs(args), ok.label, s.errReg, failed.label)
             .withSite(out.site()), ok)
     }
 
@@ -130,7 +130,7 @@ internal class ErrorLowering(private val lowerer: FnLowerer, private val out: Fn
         for (m in errorMembers(t)) {
             val mark = out.mark()
             val hit = if (empty) dst else out.temp("bool")
-            out.emit(IrTypeOp(hit, "is.type", v, irNonNullValue(irTypeValueOf(m.type))))
+            out.emit(IrTypeOp(hit, "is.type", v, irTypeValueOf(m.type).nonNull()))
             if (!empty) out.eBinary("or.bool", dst, dst, hit)
             empty = false
             out.release(mark)

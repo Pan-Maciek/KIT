@@ -213,7 +213,7 @@ end
     if desired, or uniform `ref<ImmutableArray<C>>` whenever `const.entries` is used; keeping `(%this: ref<C>)`
     for `N = 1` keeps singleton `readonly` verification trivial, and 1-entry enums can still expose
     `const.entries`).
-- **`.kimg` encoding (format version 30, [image.md](../internals/image.md)):** in the `Classes`
+- **`.kimg` encoding ([image.md](../internals/image.md)):** in the `Classes`
   section (kind 3), `flags` bit 3 (`0x08`) marks `is_immortal`; when set, the class record ends
   with `u32 immortal_count, str immortal_init` (`""` for none). Non-immortal classes pay 0 extra
   bytes.
@@ -482,8 +482,8 @@ Keeping registers as 64-bit pointers in the baseline ABI avoids calling-conventi
 Each phase keeps `tools/check.sh` (Debug + ASan) and `self_host_bootstrap` green. New `.k` syntax is
 not used inside `compiler/` or `driver/` until a bootstrap seed is promoted.
 
-1. **O1 — IR, `.kimg` v30, immortal storage, JIT inlining & SSA**
-   - Add `immortal_count` / `immortal_init` to `ClassInfo` (`src/ir/`, `compiler/lowering/Ir.k`,
+1. **O1 — IR, `.kimg`, immortal storage, JIT inlining & SSA**
+   - Add `immortal_count` / `immortal_init` to `ClassInfo` (`src/ir/`, `compiler/ir/IrModule.k`,
      `compiler/image/`, `src/image/image.cpp`, `src/ir/link.cpp`, `src/ir/printer.cpp`), plus
      `Op::ConstObj` (`const.obj`), `Op::ConstEntries` (`const.entries`), and `tools/gen_op_table.py`.
    - Add verifier rules in `compiler/verify/` (immortal constraints, rejecting `new`, permitting

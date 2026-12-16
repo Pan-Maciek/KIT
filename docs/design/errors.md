@@ -212,7 +212,7 @@ Builds directly on the existing `h_raise` / `EntryRecord` machinery ([jit.md](..
 Each phase keeps `tools/check.sh` (both `build` and `build-asan`) and `self_host_bootstrap` green. New syntax is not used inside `compiler/` itself until after a bootstrap seed is promoted.
 
 1. **E1 — Error-value IR, `.kimg`, verifier & JIT ABI**
-   - Add `fallible` flag, `Op::RetErr`, `Op::CallTry`/`CallVirtTry`/`CallIfaceTry`/`ClosureCallTry`, and `CallInfo` error-edge fields in `src/ir/`, `compiler/lowering/Ir.k`, `compiler/image/`, `src/image/image.cpp`, `compiler/verify/`, and `tools/gen_op_table.py`.
+   - Add `fallible` flag, `Op::RetErr`, `Op::CallTry`/`CallVirtTry`/`CallIfaceTry`/`ClosureCallTry`, and `CallInfo` error-edge fields in `src/ir/`, `compiler/ir/IrModule.k`, `compiler/image/`, `src/image/image.cpp`, `compiler/verify/`, and `tools/gen_op_table.py`.
    - Implement `rdx` return/check codegen in `src/jit/cpu/x64/calls.cpp` & `branches.cpp`, plus support in `src/jit/share/analysis.cpp`, `src/jit/ssa.cpp`, and `src/jit/inliner.cpp`.
    - Add KIR roundtrip, verifier, JIT, inliner, tier-up/deopt, and `KIT_GC_STRESS=1` tests.
 2. **E2 — Error declarations, error sets & consumption in `kitc`**

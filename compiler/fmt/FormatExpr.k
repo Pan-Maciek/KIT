@@ -910,7 +910,7 @@ class ExprFormatter(private val fmt: Formatter) {
         is TypeRefExpr -> dText(fmt.typeText(e.typeNode))
         is ObjectLitExpr -> objectLiteral(e)
         is TupleExpr -> tuple(e)
-        is TempExpr -> dEmpty()  // made by the checker only
+        is TempExpr -> DocEmpty  // made by the checker only
         is IndexExpr -> postfix(e)
         is NotNullExpr -> postfix(e)
         is ElvisExpr -> elvis(e, followed)

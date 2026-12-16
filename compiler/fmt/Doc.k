@@ -13,7 +13,7 @@ sealed trait Doc {
     val forced: Boolean
 }
 
-class DocEmpty : Doc {
+object DocEmpty : Doc {
     val forced: Boolean = false
 }
 
@@ -29,17 +29,17 @@ class DocRaw(val text: String) : Doc {
 }
 
 // A space when the group is flat, else a line break.
-class DocLine : Doc {
+object DocLine : Doc {
     val forced: Boolean = false
 }
 
 // Nothing when the group is flat, else a line break.
-class DocSoftLine : Doc {
+object DocSoftLine : Doc {
     val forced: Boolean = false
 }
 
 // Always a line break.
-class DocHardLine : Doc {
+object DocHardLine : Doc {
     val forced: Boolean = true
 }
 
@@ -122,10 +122,6 @@ fun docFlatText(doc: Doc): String {
 // --- Building documents ---
 
 fun dText(s: String): Doc = DocText(s)
-fun dEmpty(): Doc = DocEmpty()
-fun dLine(): Doc = DocLine()
-fun dSoftLine(): Doc = DocSoftLine()
-fun dHardLine(): Doc = DocHardLine()
 fun dIndent(d: Doc): Doc = DocIndent(d)
 fun dGroup(d: Doc): Doc = DocGroup(d)
 fun dHanging(d: Doc): Doc = DocHanging(d)
@@ -143,15 +139,15 @@ class DocList {
     }
 
     fun line() {
-        docs.add(DocLine())
+        docs.add(DocLine)
     }
 
     fun softLine() {
-        docs.add(DocSoftLine())
+        docs.add(DocSoftLine)
     }
 
     fun hardLine() {
-        docs.add(DocHardLine())
+        docs.add(DocHardLine)
     }
 
     fun isEmpty(): Boolean = docs.isEmpty()

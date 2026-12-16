@@ -221,10 +221,6 @@ class StructType(val id: Int, val cls: ClassSym, val nullable: Boolean) : SemTyp
     override fun baseName(): String = cls.prettyName()
 }
 
-enum class ArrayKind(val typeName: String) {
-    Mutable("Array"), Immutable("ImmutableArray"), ReadOnly("ReadOnlyArray")
-}
-
 class ArrayType(val id: Int, val elem: SemType, val arrayKind: ArrayKind, val nullable: Boolean)
     : SemType {
     val kind: SemTypeKind = SemTypeKind.Array

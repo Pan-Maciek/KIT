@@ -84,7 +84,7 @@ fun patchInstr(img: ImgImage, function: Int, block: Int, index: Int, instr: ImgI
 // ---- types, registers and names -------------------------------------------
 
 // A type from its .kir spelling: "i32", "ref<A?>", "ref<Array<i64>>", "#T".
-fun ty(text: String): IrType = parseIrType(text)
+fun ty(text: String): IrType = IrTypes.parse(text)
 
 // Splits "a; b; c" (";" because type spellings contain commas). "" is empty.
 fun items(text: String): ArrayList<String> {
@@ -174,19 +174,19 @@ fun declTarget(name: String, params: String): IrCallTarget =
 
 // ---- instructions -----------------------------------------------------------
 // Operands are register names without "%". Other shapes use the IrInstr
-// classes directly (compiler/lowering/IrInstr.k).
+// classes directly (compiler/ir/IrInstr.k).
 
 // `%d = op %a, %b`
-fun bin(d: String, op: String, a: String, b: String): IrInstr = IrBinary(d, op, a, irRegOperand(b))
+fun bin(d: String, op: String, a: String, b: String): IrInstr = IrBinary(d, op, a, IrOperand.reg(b))
 
 // `%d = op %a, <integer>`
-fun binImm(d: String, op: String, a: String, v: Long): IrInstr = IrBinary(d, op, a, irImmOperand(irInt(v)))
+fun binImm(d: String, op: String, a: String, v: Long): IrInstr = IrBinary(d, op, a, IrOperand.imm(IrIntImm(v)))
 
 // `%d = mov %a`
 fun mov(d: String, a: String): IrInstr = IrUnary(d, "mov", a)
 
 // `%d = const.i32 <v>` and friends
-fun constInt(d: String, op: String, v: Long): IrInstr = IrConst(d, op, irInt(v))
+fun constInt(d: String, op: String, v: Long): IrInstr = IrConst(d, op, IrIntImm(v))
 
 fun ret(v: String): IrInstr = IrRet(v)
 

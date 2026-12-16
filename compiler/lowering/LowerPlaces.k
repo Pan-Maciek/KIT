@@ -13,16 +13,22 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
     private val prog: Program = lowerer.prog
     private val cellClass: String = cellClassName(lowerer.prog)
 
-    // `r` = a new cell for a captured `var` of type `t`.
-    internal fun emitCellNew(r: String, t: SemType) {
-        out.emit(IrNewOp(r, IrQualName(cellClass, irOneList(irInnerType(t)))).withSite(out.site()))
+    // The cell class holding a captured `var` of type `t`.
+    private fun cellName(t: SemType): IrQualName {
+        val args = ArrayList<IrType>()
+        args.add(irInnerType(t))
+        return IrQualName(cellClass, args)
     }
 
-    internal fun cellIrType(t: SemType): String = "ref<$cellClass<${irArrayInner(t)}>>"
+    // `r` = a new cell for a captured `var` of type `t`.
+    internal fun emitCellNew(r: String, t: SemType) {
+        out.emit(IrNewOp(r, cellName(t)).withSite(out.site()))
+    }
+
+    internal fun cellIrType(t: SemType): String = "ref<${cellName(t).render()}>"
 
     // The `v` field of the cell holding a captured `var` of type `t`.
-    private fun cellMember(t: SemType): IrMemberRef =
-        IrMemberRef(IrQualName(cellClass, irOneList(irInnerType(t))).render(), "v")
+    private fun cellMember(t: SemType): IrMemberRef = IrMemberRef(cellName(t).render(), "v")
 
     // A byref to the struct value `e`: to where it is stored, if that can be
     // written through or `forCall` is false and it cannot change anyway, else
@@ -215,7 +221,7 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
         val suf = storageSuffixOf(p.type!!)
         if (p.owner.isStruct()) {
             val f = refField(obj, p)
-            out.emit(IrEffect("ref.store.$suf", irArgs2(f, v)))
+            out.emit(IrEffect("ref.store.$suf", IrArgs.of(f, v)))
             return
         }
         out.emit(IrFieldStore("field.store.$suf", obj, IrMemberRef(classIrRef(p.owner), p.name), out.coerce(v, st)))
@@ -262,7 +268,7 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
         val suf = storageSuffix(st)
         if (inGlobalCell(g.type!!)) {
             val arr = globalCell(g)
-            out.emit(IrStore("array.store.$suf", arr, irImmOperand(irInt(0L)), out.coerce(v, st)))
+            out.emit(IrStore("array.store.$suf", arr, IrOperand.imm(IrIntImm(0L)), out.coerce(v, st)))
             return
         }
         out.emit(IrGlobalStore(suf, g.ir(), out.coerce(v, st)))
@@ -274,7 +280,7 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
             val suf = storageSuffix(st)
             val arr = out.temp(prog.types.arrayOf(g.type!!))
             out.emit(IrUnary(arr, "array.new.$suf", out.constI32(1)).withSite(out.site()))
-            out.emit(IrStore("array.store.$suf", arr, irImmOperand(irInt(0L)), out.coerce(v, st)))
+            out.emit(IrStore("array.store.$suf", arr, IrOperand.imm(IrIntImm(0L)), out.coerce(v, st)))
             out.emit(IrGlobalStore("ref", g.ir(), arr))
             return
         }

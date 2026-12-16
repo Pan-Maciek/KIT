@@ -25,9 +25,8 @@ fun functionsSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
         writeTypeParams(sink, tables, fn.typeParams)
         writeTypes(sink, tables, fn.captures, fn.typeParams)
 
-        val regs = irFunctionRegs(fn)
-        sink.u32(regs.size().toUInt())
-        for (r in regs) {
+        sink.u32(b.registers.size().toUInt())
+        for (r in b.registers) {
             sink.u32(tables.str(r.name))
             sink.u32(tables.type(r.type, fn.typeParams))
         }
@@ -75,7 +74,7 @@ fun functionsSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
             }
         }
 
-        // Version 28: the exception handlers, innermost first.
+        // The exception handlers, innermost first.
         sink.u32(fn.handlers.size().toUInt())
         for (h in fn.handlers) {
             sink.u16(b.block(h.firstLabel))

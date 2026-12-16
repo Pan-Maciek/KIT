@@ -446,7 +446,7 @@ private fun basicsArrayStoreImmutable(s: Suite) {
     val m = IrModule()
     val e = addBlock(addFun(m, "f", "void", "a:ref<ImmutableArray<i32>>", "v:i32"), "entry")
     e.add(constInt("v", "const.i32", 1L))
-    e.add(IrStore("array.store.i32", "a", irImmOperand(irInt(0L)), "v"))
+    e.add(IrStore("array.store.i32", "a", IrOperand.imm(IrIntImm(0L)), "v"))
     e.add(retVoid())
     s.rejects("basics.arrayStoreImmutable", "expected a mutable array", m)
 }

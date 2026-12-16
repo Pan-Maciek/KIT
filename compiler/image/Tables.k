@@ -94,7 +94,7 @@ fun typeKey(t: IrType, tps: ArrayList<IrTypeParam>): String = when (t) {
         sb.toString()
     }
     is IrStructType -> {
-        val parts = irClassText(t.name)
+        val parts = IrQualName.parse(t.name)
         val sb = StringBuilder()
         sb.append("struct(")
         sb.append(parts.base)
@@ -122,7 +122,7 @@ private fun namedKey(t: IrNamed, tps: ArrayList<IrTypeParam>): String {
         return if (t.nullable) "prim($text)?" else "prim($text)"
     }
     if (text == "String") return if (t.nullable) "string?" else "string"
-    val parts = irClassText(text)
+    val parts = IrQualName.parse(text)
     val sb = StringBuilder()
     sb.append("class(")
     sb.append(parts.base)
@@ -261,7 +261,7 @@ class Tables(val canonicalize: Boolean) {
                 sink.u32(index)
             }
             is IrStructType -> {  // like a class: the arguments are registered first
-                val parts = irClassText(t.name)
+                val parts = IrQualName.parse(t.name)
                 val args = ArrayList<UInt>()
                 for (a in parts.args) args.add(type(a, tps))
                 val name = str(parts.base)
@@ -295,7 +295,7 @@ class Tables(val canonicalize: Boolean) {
         }
         // A class: its type arguments are registered first (they may be used
         // again by the class entry and only point backwards).
-        val parts = irClassText(text)
+        val parts = IrQualName.parse(text)
         val args = ArrayList<UInt>()
         for (a in parts.args) args.add(type(a, tps))
         val name = str(parts.base)

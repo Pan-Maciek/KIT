@@ -913,7 +913,7 @@ operand.
 | `compiler/sema/OverloadResolution.k` | applicability, specificity and candidate signatures |
 | `compiler/sema/OverloadReturnCheck.k` | return shapes shared by overloads |
 | `compiler/lowering/DeclarationMetadata.k` | module and declaration visibility metadata |
-| `compiler/lowering/Ir.k` | `.kir` emitter (`IrModule`, `FnBuilder`) |
+| `compiler/ir/IrModule.k` | IR declarations and function bodies |
 | `compiler/lowering/Lower.k` | `FnLowerer`: dispatches checked AST to the lowering helpers below, and `!site` IDs |
 | `compiler/lowering/FnEmitter.k` | per-function instruction emission shared by the helpers |
 | `compiler/lowering/LowerExpr.k`, `LowerOps.k` | unary and binary expressions, and operator spellings and literal immediates |

@@ -1,6 +1,6 @@
 // The Structs section (image.cpp structs_section): each struct
 // `{str name, u32 size, u32 align, str equals, str hash, fields, meta}` with
-// fields `{str name, type, u32 offset, meta}`, then the type parameters (version 26).
+// fields `{str name, type, u32 offset, meta}`, then the type parameters.
 // `equals` and `hash` are the custom functions' call references, "" for the field-wise
 // defaults. A generic struct has size, alignment and offsets 0.
 

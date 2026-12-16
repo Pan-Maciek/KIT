@@ -214,7 +214,7 @@ private fun immortalEnumStores(s: Suite) {
     oneInit(m, "v:i32", plainOneBody())
     var b = ArrayList<IrInstr>()
     b.add(constInt("v", "const.i32", 0L))
-    b.add(IrBinary("e", "array.load.ref", "entries", irImmOperand(irInt(0L))))
+    b.add(IrBinary("e", "array.load.ref", "entries", IrOperand.imm(IrIntImm(0L))))
     b.add(entryStore())
     opInit(m, "e:ref<Op>; v:i32", b)
     s.accepts("immortal.enumEntryStore", m)

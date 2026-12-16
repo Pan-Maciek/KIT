@@ -108,7 +108,7 @@ class VerifyContext(val img: ImgImage) {
 
     // `name` may carry type arguments (`Pair<i32, i64>`): the struct is found by its base name.
     fun findStruct(name: String): Int {
-        val idx = structMap[if (name.indexOf('<') < 0) name else irClassText(name).base]
+        val idx = structMap[if (name.indexOf('<') < 0) name else IrQualName.parse(name).base]
         return if (idx == null) -1 else idx.at
     }
 
@@ -324,7 +324,7 @@ fun verifyArrayKind(t: IrType): ArrayKind {
 fun verifyClassName(t: IrType): String {
     if (t is IrRefType) {
         val inner = t.inner
-        if (inner is IrNamed) return irClassText(inner.text).base
+        if (inner is IrNamed) return IrQualName.parse(inner.text).base
     }
     return ""
 }
@@ -332,7 +332,7 @@ fun verifyClassName(t: IrType): String {
 // The type arguments of a struct type (`struct<Pair<i32, ref<Box>>>`), as register types.
 fun verifyStructTypeArgs(t: IrStructType): ArrayList<IrType> {
     val out = ArrayList<IrType>()
-    for (a in irClassText(t.name).args) out.add(verifyWrapElem(a))
+    for (a in IrQualName.parse(t.name).args) out.add(verifyWrapElem(a))
     return out
 }
 
@@ -341,7 +341,7 @@ fun verifyClassTypeArgs(t: IrType): ArrayList<IrType> {
     if (t is IrRefType) {
         val inner = t.inner
         if (inner is IrNamed) {
-            val parts = irClassText(inner.text)
+            val parts = IrQualName.parse(inner.text)
             for (a in parts.args) out.add(verifyWrapElem(a))
         }
     }
@@ -380,13 +380,13 @@ fun verifyTypeHasParams(t: IrType): Boolean = when (t) {
         verifyTypeHasParams(t.ret)
     }
     is IrNamed -> {
-        val parts = irClassText(t.text)
+        val parts = IrQualName.parse(t.text)
         for (a in parts.args) if (verifyTypeHasParams(a)) return true
         false
     }
     is IrByrefType -> verifyTypeHasParams(t.elem)
     is IrStructType -> {
-        for (a in irClassText(t.name).args) if (verifyTypeHasParams(a)) return true
+        for (a in IrQualName.parse(t.name).args) if (verifyTypeHasParams(a)) return true
         false
     }
 }
@@ -454,7 +454,7 @@ fun verifyTypeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypePar
         if (r == null) null else IrFuncType(ps, r, t.nullable, t.fallible)
     }
     is IrNamed -> {
-        val parts = irClassText(t.text)
+        val parts = IrQualName.parse(t.text)
         if (parts.args.isEmpty()) t
         else {
             val outArgs = ArrayList<IrType>()
@@ -471,7 +471,7 @@ fun verifyTypeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypePar
         if (e == null) null else IrByrefType(e)
     }
     is IrStructType -> {
-        val parts = irClassText(t.name)
+        val parts = IrQualName.parse(t.name)
         if (parts.args.isEmpty()) t
         else {
             val outArgs = ArrayList<IrType>()
@@ -515,7 +515,7 @@ private fun verifyCanonicalParam(t: IrType, tps: ArrayList<IrTypeParam>): IrType
         IrFuncType(ps, imgUnwrapRef(verifyCanonicalParam(t.ret, tps)), t.nullable, t.fallible)
     }
     is IrNamed -> {
-        val parts = irClassText(t.text)
+        val parts = IrQualName.parse(t.text)
         if (parts.args.isEmpty()) t
         else {
             val outArgs = ArrayList<IrType>()
@@ -525,7 +525,7 @@ private fun verifyCanonicalParam(t: IrType, tps: ArrayList<IrTypeParam>): IrType
     }
     is IrByrefType -> IrByrefType(verifyCanonicalParam(t.elem, tps))
     is IrStructType -> {
-        val parts = irClassText(t.name)
+        val parts = IrQualName.parse(t.name)
         if (parts.args.isEmpty()) t
         else {
             val outArgs = ArrayList<IrType>()

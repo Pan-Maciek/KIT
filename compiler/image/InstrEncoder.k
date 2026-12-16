@@ -88,7 +88,7 @@ private fun callParts(b: FunctionBuilder, target: IrCallTarget): IrCallParts = w
         imageFnSig(b.module, b.tables, target.name.base, target.sig), target.name.args
     )
     is IrMemberTarget -> {
-        val parts = irClassText(target.owner)
+        val parts = IrQualName.parse(target.owner)
         IrCallParts(
             parts.base, target.member,
             imageDeclSig(b.module, b.tables, parts.base, target.member, target.sig), joinTypes(parts.args, target.typeArgs)
@@ -121,8 +121,35 @@ private fun regArgs(b: FunctionBuilder, names: ArrayList<String>): ArrayList<Int
 }
 
 private fun member(sink: ByteSink, b: FunctionBuilder, owner: String, field: String) {
-    val parts = irClassText(owner)
+    val parts = IrQualName.parse(owner)
     sink.uvarint(b.memberIndex(parts.base, field, parts.args).toUInt())
+}
+
+// The mnemonic of an instruction: the text before its operands.
+private fun irOpName(i: IrInstr): String = when (i) {
+    is IrNullary -> i.op
+    is IrConst -> i.op
+    is IrUnary -> i.op
+    is IrBinary -> i.op
+    is IrStore -> i.op
+    is IrEffect -> i.op
+    is IrCall -> i.op
+    is IrTypeOp -> i.op
+    is IrBr -> "br"
+    is IrJmp -> "jmp"
+    is IrTrap -> "trap"
+    is IrRet -> "ret"
+    is IrRetErr -> "ret.err"
+    is IrThrow -> "throw"
+    is IrSwitch -> "switch"
+    is IrFieldOp -> i.op
+    is IrFieldStore -> i.op
+    is IrNewOp -> "new"
+    is IrConstObj -> "const.obj"
+    is IrConstEntries -> "const.entries"
+    is IrGlobalLoad -> "global.load.${i.suffix}"
+    is IrGlobalStore -> "global.store.${i.suffix}"
+    is IrClosureCap -> "closure.cap"
 }
 
 fun encodeInstr(sink: ByteSink, i: IrInstr, b: FunctionBuilder) {

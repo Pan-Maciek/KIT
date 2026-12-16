@@ -293,7 +293,7 @@ fun runCompileCommand(args: Array<String>) {
     }
     val wantKir = emitKir || (outPath != kimgDest && (!outPath.isEmpty() || kimgDest.isEmpty()))
     if (!wantKir) return
-    val irText = mod.printToString()
+    val irText = IrPrinter.render(mod)
     if (outPath.isEmpty()) {
         print(irText)
     } else {

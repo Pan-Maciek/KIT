@@ -162,7 +162,7 @@ class FnLowerer(
         for (p in fn.params) vars[p] = out.addLocalReg(p.name, irTypeOf(p.type), true)
         val name = out.addLocalReg("name", "ref<String>", true)
         val k = out.addLocalReg("k", "i32", true)
-        out.emit(IrConst(k, "const.i32", irInt(0L)))
+        out.emit(IrConst(k, "const.i32", IrIntImm(0L)))
         val loop = out.newBlock("entry.loop")
         out.switchTo(loop)
         out.emitArrayLoad(self, entriesReg, k, null, c.type)
@@ -188,9 +188,9 @@ class FnLowerer(
         storeEnumHeader(c, self, name, k)
         lowerInitBody(self)
         if (out.isOpen()) {
-            out.eBinaryImm("add.i32", k, k, irInt(1L))
+            out.eBinaryImm("add.i32", k, k, IrIntImm(1L))
             val more = out.temp("bool")
-            out.eBinaryImm("lt.i32", more, k, irInt(count.toLong()))
+            out.eBinaryImm("lt.i32", more, k, IrIntImm(count.toLong()))
             out.emitBr(more, loop, done)
         }
         out.at(done)
@@ -221,18 +221,18 @@ class FnLowerer(
     // The instance of object `c`.
     internal fun genObject(c: ClassSym, dst: String) {
         if (immortalSelf === c) out.eMov(dst, lookupVar(fnSym!!.thisVar!!))
-        else out.emit(IrConstObj(dst, irClassName(c), 0))
+        else out.emit(IrConstObj(dst, LowerNames.ofClass(c), 0))
     }
 
     // `E.entry` or `E.entries`.
     internal fun genEnumRef(ref: EnumRef, dst: String) {
         val c = ref.owner
         if (immortalSelf === c && !ref.isEntries()) {  // an earlier entry, in an argument of a later one
-            out.emitArrayLoad(dst, entriesReg, "", irInt(ref.ordinal.toLong()), c.type)
+            out.emitArrayLoad(dst, entriesReg, "", IrIntImm(ref.ordinal.toLong()), c.type)
         } else if (!ref.isEntries()) {
-            out.emit(IrConstObj(dst, irClassName(c), ref.ordinal))
+            out.emit(IrConstObj(dst, LowerNames.ofClass(c), ref.ordinal))
         } else if (c.isImmortal()) {
-            out.emit(IrConstEntries(dst, irClassName(c)))
+            out.emit(IrConstEntries(dst, LowerNames.ofClass(c)))
         } else {  // no entries: nothing immortal to hold them
             val arr = out.temp(prog.types.arrayOf(c.type))
             out.emit(IrUnary(arr, "array.new.ref", out.constI32(0)).withSite(out.site()))
@@ -251,7 +251,7 @@ class FnLowerer(
         val ok = out.newBlock("ok")
         val err = out.addLocalReg("err", irTypeOf(prog.errorClass!!.type), false)
         val d = if (result.isEmpty()) null else result
-        out.emitTry(irTryCall(d, "call.try", irCallTarget(body), irRegArgs(regs), ok.label, err, failed.label)
+        out.emitTry(IrCall.tryCall(d, "call.try", irCallTarget(body), IrArgs.regs(regs), ok.label, err, failed.label)
             .withSite(out.site()), ok)
         out.emitRet(result)
         out.at(failed)
@@ -738,7 +738,7 @@ class FnLowerer(
         val lenR = out.temp("i32")
         out.eUnary("field.array.len", lenR, self)
         val i = out.temp("i32")
-        out.emit(IrConst(i, "const.i32", irInt(0L)))
+        out.emit(IrConst(i, "const.i32", IrIntImm(0L)))
         val test = out.newBlock("arrinit")
         val body = out.newBlock("arrbody")
         val exit = out.newBlock("arrend")
@@ -748,9 +748,9 @@ class FnLowerer(
         out.emitBr(cmp, body, exit)
         out.switchTo(body)
         val valR = out.temp(irTypeOf(elem))
-        out.emit(IrCall(valR, "closure.call", IrRegTarget(fnReg), irArgs(i)).withSite(out.site()))
+        out.emit(IrCall(valR, "closure.call", IrRegTarget(fnReg), IrArgs.of(i)).withSite(out.site()))
         out.emitFieldArrayStore(self, i, null, valR, elem)
-        out.eBinaryImm("add.i32", i, i, irInt(1L))
+        out.eBinaryImm("add.i32", i, i, IrIntImm(1L))
         out.emitJmp(test)
         out.switchTo(exit)
         out.release(mark)
@@ -777,7 +777,7 @@ class FnLowerer(
             val len = lower((inlineProp.decl!!.init as CallExpr).args[0], "i32")
             out.emit(IrUnary(self, "new.inline", len).withSite(out.site()))
         } else {
-            out.emit(IrNewOp(self, irClassName(c)).withSite(out.site()))
+            out.emit(IrNewOp(self, LowerNames.ofClass(c)).withSite(out.site()))
         }
         lowerInitBody(self)
         out.emitRet(self)

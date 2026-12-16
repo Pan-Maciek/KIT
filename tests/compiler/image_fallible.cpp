@@ -18,7 +18,7 @@ namespace {
 const char* kDriver = R"(import kit.collection.*;
 private fun regList(names: Array<String>, types: Array<String>): ArrayList<IrReg> {
     val out = ArrayList<IrReg>()
-    for (i in 0 until names.size) out.add(IrReg(names[i], parseIrType(types[i])))
+    for (i in 0 until names.size) out.add(IrReg(names[i], IrTypes.parse(types[i])))
     return out
 }
 
@@ -39,7 +39,7 @@ private fun words(text: String): ArrayList<String> {
 
 private fun sigOf(types: String): IrSignature {
     val parts = ArrayList<IrType>()
-    for (t in words(types)) parts.add(parseIrType(t))
+    for (t in words(types)) parts.add(IrTypes.parse(t))
     return IrSignature(parts)
 }
 
@@ -48,7 +48,7 @@ private fun argList(regs: String): ArrayList<String> = words(regs)
 private fun qual(name: String): IrQualName = IrQualName(name, ArrayList<IrType>())
 
 private fun function(m: IrModule, name: String, ret: String, fallible: Boolean): IrFunction {
-    val f = IrFunction(name, parseIrType(ret), false)
+    val f = IrFunction(name, IrTypes.parse(ret), false)
     f.fallible = fallible
     m.functions.add(f)
     return f
@@ -64,7 +64,7 @@ private fun fallibleModule(): IrModule {
     val m = IrModule()
 
     val operator = IrClass("Operator", true, false, null)
-    val op = IrVMethod("op", sigOf("i32").parts, parseIrType("i32"), null)
+    val op = IrVMethod("op", sigOf("i32").parts, IrTypes.parse("i32"), null)
     op.fallible = true
     operator.vdecls.add(op)
     m.classes.add(operator)
@@ -76,7 +76,7 @@ private fun fallibleModule(): IrModule {
     m.classes.add(a)
 
     val iface = IrClass("I", true, false, null)
-    val get = IrVMethod("get", ArrayList<IrType>(), parseIrType("i32"), null)
+    val get = IrVMethod("get", ArrayList<IrType>(), IrTypes.parse("i32"), null)
     get.fallible = true
     iface.vdecls.add(get)
     m.classes.add(iface)
@@ -110,16 +110,16 @@ private fun fallibleModule(): IrModule {
     val entry = block(main, "entry")
     entry.add(IrNewOp("a", qual("A")))
     entry.add(IrNewOp("b", qual("B")))
-    entry.add(IrConst("one", "const.i32", irInt(41)))
-    entry.add(IrConst("zero", "const.i32", irInt(0)))
-    entry.add(irTryCall("r", "call.iface.try", IrMemberTarget("Operator", "op", sigOf("i32")), argList("a; one"), "l1", "e", "bad"))
+    entry.add(IrConst("one", "const.i32", IrIntImm(41)))
+    entry.add(IrConst("zero", "const.i32", IrIntImm(0)))
+    entry.add(IrCall.tryCall("r", "call.iface.try", IrMemberTarget("Operator", "op", sigOf("i32")), argList("a; one"), "l1", "e", "bad"))
     val l1 = block(main, "l1")
-    l1.add(irTryCall("c", "call.iface.try", IrMemberTarget("I", "get", sigOf("")), argList("b"), "bad", "e", "l2"))
+    l1.add(IrCall.tryCall("c", "call.iface.try", IrMemberTarget("I", "get", sigOf("")), argList("b"), "bad", "e", "l2"))
     val l2 = block(main, "l2")
     l2.add(IrCall("f", "closure.new", IrDeclTarget(qual("body"), sigOf("ref; i32")), argList("")))
-    l2.add(irTryCall("s", "closure.call.try", IrRegTarget("f"), argList("r"), "l3", "e", "bad"))
+    l2.add(IrCall.tryCall("s", "closure.call.try", IrRegTarget("f"), argList("r"), "l3", "e", "bad"))
     val l3 = block(main, "l3")
-    l3.add(irTryCall(null, "call.try", IrDeclTarget(qual("thrower"), sigOf("ref<B>")), argList("b"), "bad", "e", "good"))
+    l3.add(IrCall.tryCall(null, "call.try", IrDeclTarget(qual("thrower"), sigOf("ref<B>")), argList("b"), "bad", "e", "good"))
     block(main, "good").add(IrRet("s"))
     block(main, "bad").add(IrRet("zero"))
     m.entry = IrDeclTarget(qual("main"), sigOf(""))

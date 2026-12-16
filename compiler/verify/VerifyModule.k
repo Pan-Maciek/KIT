@@ -58,7 +58,7 @@ fun verifyImage(img: ImgImage): ArrayList<String> {
         val bo = c.boxOf
         if (bo != null) {
             // One box per struct, generic or not (`Pair.__box<#A, #B>` boxes every `Pair<A, B>`).
-            val key = if (bo is IrStructType) irClassText(bo.name).base else bo.render()
+            val key = if (bo is IrStructType) IrQualName.parse(bo.name).base else bo.render()
             val other = boxes[key]
             if (other != null) vc.error("${bo.render()} has two boxes, '$other' and '${c.name}'")
             else boxes[key] = c.name
@@ -360,7 +360,7 @@ private fun findVMethodSlot(vc: VerifyContext, clsIdx: Int, method: String, sig:
 // Whether a value of struct type `name` (with its arguments, if any) contains struct `outer` by value: in a field,
 // or as a struct type argument (conservatively: the argument may be stored inline).
 private fun structContains(vc: VerifyContext, name: String, outer: String, seen: HashSet<String>): Boolean {
-    val parts = irClassText(name)
+    val parts = IrQualName.parse(name)
     if (parts.base == outer) return true
     for (a in parts.args) {
         if (a is IrStructType && structContains(vc, a.name, outer, seen)) return true
@@ -394,7 +394,7 @@ fun verifyValueLayout(vc: VerifyContext, name: String, depth: Int): VerifyValueL
     if (si < 0) return null
     val st = vc.img.structs[si]
     val args = ArrayList<IrType>()
-    for (a in irClassText(name).args) args.add(verifyWrapElem(a))
+    for (a in IrQualName.parse(name).args) args.add(verifyWrapElem(a))
     if (args.size() != st.typeParams.size()) return null
     val generic = !st.typeParams.isEmpty()
     val types = ArrayList<IrType>()
@@ -753,7 +753,7 @@ private fun verifyBox(vc: VerifyContext, c: ImgClass, bo: IrType, structNames: H
     val what = "box '${c.name}'"
     val isStruct = bo is IrStructType && !bo.nullable
     if (bo is IrStructType && !isStruct) vc.error("$what holds ${bo.render()}, not a value type")
-    else if (isStruct && irClassText((bo as IrStructType).name).base !in structNames) vc.error("$what holds unknown ${bo.render()}")
+    else if (isStruct && IrQualName.parse((bo as IrStructType).name).base !in structNames) vc.error("$what holds unknown ${bo.render()}")
     else if (!isStruct && (!verifyIsStructFieldType(bo) || verifyIsNullable(bo))) vc.error("$what holds ${bo.render()}, not a value type")
     // A generic struct's box is generic in the same (unbounded) parameters and holds `struct<S<#P0, ...>>` in its own.
     var generic = false

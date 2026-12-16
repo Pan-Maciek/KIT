@@ -28,7 +28,7 @@ internal fun irBoxClassOf(ir: String): String {
 // block and the order blocks are emitted in, and the `!site` numbering. It
 // knows nothing about the AST.
 internal class FnEmitter(fnName: String, retIr: String) {
-    private val irFn: IrFunction = IrFunction(fnName, parseIrType(retIr), false)
+    private val irFn: IrFunction = IrFunction(fnName, IrTypes.parse(retIr), false)
     internal val retIrType: String = retIr
     private var curBlock: IrBlock? = null
     private var open: Boolean = false
@@ -67,7 +67,7 @@ internal class FnEmitter(fnName: String, retIr: String) {
     }
 
     internal fun addCapture(irT: String) {
-        irFn.captures.add(parseIrType(irT))
+        irFn.captures.add(IrTypes.parse(irT))
     }
 
     // --- Register queries ---
@@ -104,7 +104,7 @@ internal class FnEmitter(fnName: String, retIr: String) {
 
     internal fun addParam(base: String, irT: String): String {
         val n = uniqueName(base)
-        irFn.params.add(IrReg(n, parseIrType(irT)))
+        irFn.params.add(IrReg(n, IrTypes.parse(irT)))
         regTypes[n] = irT
         isVarReg.add(n)
         return n
@@ -112,7 +112,7 @@ internal class FnEmitter(fnName: String, retIr: String) {
 
     internal fun addLocalReg(base: String, irT: String, isVar: Boolean): String {
         val n = uniqueName(base)
-        irFn.locals.add(IrReg(n, parseIrType(irT)))
+        irFn.locals.add(IrReg(n, IrTypes.parse(irT)))
         regTypes[n] = irT
         if (isVar) isVarReg.add(n)
         return n
@@ -232,11 +232,11 @@ internal class FnEmitter(fnName: String, retIr: String) {
     internal fun eConst(dst: String, t: SemType, raw: Long) {
         when (t.kind) {
             SemTypeKind.Int ->
-                emit(IrConst(dst, "const.i32", irInt(raw.toInt().toLong())))
+                emit(IrConst(dst, "const.i32", IrIntImm(raw.toInt().toLong())))
             SemTypeKind.Char -> eSizedConst(dst, "i32", "char", raw.toInt().toLong())
             SemTypeKind.Byte -> eSizedConst(dst, "i32", "i8", raw.toInt().toLong())
             SemTypeKind.Long ->
-                emit(IrConst(dst, "const.i64", irInt(raw)))
+                emit(IrConst(dst, "const.i64", IrIntImm(raw)))
             SemTypeKind.UByte -> eSizedConst(dst, "i32", "u8", raw.toInt().toLong())
             SemTypeKind.Short -> eSizedConst(dst, "i32", "i16", raw.toInt().toLong())
             SemTypeKind.UShort -> eSizedConst(dst, "i32", "u16", raw.toInt().toLong())
@@ -264,7 +264,7 @@ internal class FnEmitter(fnName: String, retIr: String) {
     // There are constants of i32 and i64 only: other widths convert one.
     private fun eSizedConst(dst: String, from: String, to: String, raw: Long) {
         val t = temp(from)
-        emit(IrConst(t, "const.$from", irInt(raw)))
+        emit(IrConst(t, "const.$from", IrIntImm(raw)))
         eUnary("$from.to.$to", dst, t)
     }
 
@@ -324,11 +324,11 @@ internal class FnEmitter(fnName: String, retIr: String) {
     }
 
     internal fun eBinary(op: String, dst: String, a: String, b: String) {
-        emit(IrBinary(dst, op, a, irRegOperand(b)))
+        emit(IrBinary(dst, op, a, IrOperand.reg(b)))
     }
 
     internal fun eBinaryImm(op: String, dst: String, a: String, imm: IrImm) {
-        emit(IrBinary(dst, op, a, irImmOperand(imm)))
+        emit(IrBinary(dst, op, a, IrOperand.imm(imm)))
     }
 
     internal fun emitNullTest(r: String, isNull: IrBlock, notNull: IrBlock) {
@@ -380,7 +380,7 @@ internal class FnEmitter(fnName: String, retIr: String) {
 
     internal fun constI32(n: Int): String {
         val r = temp("i32")
-        emit(IrConst(r, "const.i32", irInt(n.toLong())))
+        emit(IrConst(r, "const.i32", IrIntImm(n.toLong())))
         return r
     }
 
@@ -400,8 +400,8 @@ internal class FnEmitter(fnName: String, retIr: String) {
     internal fun emitFieldArrayStore(obj: String, idx: String, imm: IrImm?, v: String, elem: SemType) {
         val suf = storageSuffixOf(elem)
         val cv = coerce(v, irTypeOf(elem))
-        if (imm != null) emit(IrStore("field.array.store.$suf", obj, irImmOperand(imm), cv))
-        else emit(IrStore("field.array.store.$suf", obj, irRegOperand(idx), cv))
+        if (imm != null) emit(IrStore("field.array.store.$suf", obj, IrOperand.imm(imm), cv))
+        else emit(IrStore("field.array.store.$suf", obj, IrOperand.reg(idx), cv))
     }
 
     internal fun finalize(): IrFunction {

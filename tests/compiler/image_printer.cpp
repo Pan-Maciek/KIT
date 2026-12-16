@@ -234,10 +234,10 @@ TEST(image_reader_rejects_corrupt_and_truncated) {
     CHECK_EQ(run_dump(b), "ERROR: not a kit image (bad magic)");
   }
 
-  // Unsupported version.
-  {
+  // Reject both the reserved stable version and previously supported formats.
+  for (uint8_t version : {1, 23, 30}) {
     std::vector<uint8_t> b = valid;
-    b[8] = 99;
+    b[8] = version;
     CHECK(contains(run_dump(b), "ERROR: unsupported image format version"));
   }
 
@@ -344,7 +344,7 @@ TEST(image_printer_flags_and_golden) {
 
   // Full default output includes header, sections, classes, globals, and functions.
   const std::string full = run_dump(bytes);
-  CHECK(contains(full, "header: version 30, flags 0 (program)"));
+  CHECK(contains(full, "header: version 0, flags 0 (program)"));
   CHECK(contains(full, "sections (8):"));
   CHECK(contains(full, "class Box"));
   CHECK(contains(full, "fun addOne("));
@@ -352,7 +352,7 @@ TEST(image_printer_flags_and_golden) {
 
   // `-s` prints summary only.
   const std::string summary = run_dump(bytes, false, false, true);
-  CHECK(contains(summary, "header: version 30, flags 0 (program)"));
+  CHECK(contains(summary, "header: version 0, flags 0 (program)"));
   CHECK(contains(summary, "sections (8):"));
   CHECK(summary.find("Strings (") == std::string::npos);
   CHECK(summary.find("fun main(") == std::string::npos);

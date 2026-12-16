@@ -19,11 +19,6 @@ internal fun sectionKindName(id: Int): String =
 
 private fun hexDigits(): String = "0123456789abcdef"
 
-private fun hexByte(b: Int): String {
-    val d = hexDigits()
-    return d.substring((b shr 4) and 15, ((b shr 4) and 15) + 1) + d.substring(b and 15, (b and 15) + 1)
-}
-
 private fun hexU64(v: ULong): String {
     val sb = StringBuilder()
     sb.append("0x")
@@ -33,31 +28,6 @@ private fun hexU64(v: ULong): String {
         sb.append(hexDigits().substring(nib, nib + 1))
         shift = shift - 4
     }
-    return sb.toString()
-}
-
-// Mirrors `encode_string_literal` in `src/ir/string_literal.cpp`.
-fun encodeIrStringLiteral(s: String): String {
-    val sb = StringBuilder()
-    sb.append('"')
-    for (i in 0 until s.length) {
-        val u = s.byteAt(i).toInt()
-        if (u == 34) {
-            sb.append("\\\"")
-        } else if (u == 92) {
-            sb.append("\\\\")
-        } else if (u == 10) {
-            sb.append("\\n")
-        } else if (u == 9) {
-            sb.append("\\t")
-        } else if (u < 32 || u == 127) {
-            sb.append("\\x")
-            sb.append(hexByte(u))
-        } else {
-            sb.appendByte(u.toUByte())
-        }
-    }
-    sb.append('"')
     return sb.toString()
 }
 
@@ -219,24 +189,6 @@ private fun namedImgCallSig(img: ImgImage?, c: ImgCall): String {
     return c.sig
 }
 
-private fun formatImgCallTarget(img: ImgImage?, c: ImgCall): String {
-    val sb = StringBuilder()
-    sb.append(c.callee)
-    sb.append(formatImgTypeArgs(c.typeArgs))
-    if (!c.method.isEmpty()) {
-        sb.append("::")
-        sb.append(c.method)
-    }
-    sb.append(namedImgCallSig(img, c))
-    sb.append('(')
-    for (i in 0 until c.args.size()) {
-        if (i > 0) sb.append(", ")
-        sb.append(c.args[i])
-    }
-    sb.append(')')
-    return sb.toString()
-}
-
 private fun renderCallSite(img: ImgImage?, fn: ImgFunction, c: ImgCall): String {
     val sb = StringBuilder()
     sb.append(c.callee)
@@ -353,7 +305,7 @@ fun renderImgInstr(img: ImgImage?, fn: ImgFunction, instr: ImgInstr): String {
                 sb.append(" ?str${instr.imm}")
             } else {
                 sb.append(' ')
-                sb.append(encodeIrStringLiteral(fn.strings[instr.imm]))
+                sb.append(encodeIrString(fn.strings[instr.imm]))
             }
         }
         Shape.New -> {
@@ -475,7 +427,7 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
     if (opts.verbose) {
         sb.appendLine("Strings (${img.strings.size()}):")
         for (i in 0 until img.strings.size()) {
-            sb.appendLine("  #$i = ${encodeIrStringLiteral(img.strings[i])}")
+            sb.appendLine("  #$i = ${encodeIrString(img.strings[i])}")
         }
         sb.appendLine("Types (${img.types.size()}):")
         for (i in 0 until img.types.size()) {
@@ -641,7 +593,7 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
         if (opts.verbose) {
             if (!fn.strings.isEmpty()) {
                 for (i in 0 until fn.strings.size()) {
-                    sb.appendLine("  strings[$i] = ${encodeIrStringLiteral(fn.strings[i])}")
+                    sb.appendLine("  strings[$i] = ${encodeIrString(fn.strings[i])}")
                 }
             }
             if (!fn.consts.isEmpty()) {

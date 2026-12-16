@@ -50,17 +50,20 @@ class FunctionBuilder(val fn: IrFunction, val module: IrModule, val tables: Tabl
     val switches: ArrayList<IrSwitchSite> = ArrayList<IrSwitchSite>()
     val blocks: ArrayList<IrBlockCode> = ArrayList<IrBlockCode>()
 
+    // Register indices match the order written to the function section.
+    val registers: ArrayList<IrReg> = ArrayList<IrReg>()
     private val regs: HashMap<String, IndexAt> = HashMap<String, IndexAt>()
     private val labels: HashMap<String, IndexAt> = HashMap<String, IndexAt>()
     private val typeOpKeys: ArrayList<String> = ArrayList<String>()
     private val memberKeys: ArrayList<String> = ArrayList<String>()
 
     init {
-        val all = irFunctionRegs(fn)
-        if (all.size() >= 65535) panic("image encoder: function '${fn.name}' has too many registers")
-        for (i in 0 until all.size()) {
-            if (all[i].name in regs) panic("image encoder: duplicate register %${all[i].name}")
-            regs[all[i].name] = IndexAt(i)
+        registers.addAll(fn.params)
+        registers.addAll(fn.locals)
+        if (registers.size() >= 65535) panic("image encoder: function '${fn.name}' has too many registers")
+        for (i in 0 until registers.size()) {
+            if (registers[i].name in regs) panic("image encoder: duplicate register %${registers[i].name}")
+            regs[registers[i].name] = IndexAt(i)
         }
         if (fn.blocks.size() > 65535) panic("image encoder: function '${fn.name}' has too many blocks")
         for (i in 0 until fn.blocks.size()) {
@@ -68,7 +71,7 @@ class FunctionBuilder(val fn: IrFunction, val module: IrModule, val tables: Tabl
             labels[fn.blocks[i].label] = IndexAt(i)
         }
         for (i in 0 until fn.blocks.size()) {
-            val instrs = irBlockInstrs(fn, i)
+            val instrs = fn.instructions(i)
             val sink = ByteSink()
             for (k in 0 until instrs.size()) encodeInstr(sink, instrs[k], this)
             blocks.add(IrBlockCode(fn.blocks[i].label, instrs.size(), sink.toImmutableArray()))

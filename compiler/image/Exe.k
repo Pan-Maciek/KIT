@@ -88,7 +88,7 @@ fun readExeFooter(path: String): ExeError!ExeFooter? {
     val reserved = exeReadU32(footerBytes, 28)
     val checksum = exeReadU64(footerBytes, 32)
 
-    if (version !in kMinFormatVersion..kFormatVersion) {
+    if (version != kFormatVersion) {
         return ExeError(
             "'$path': embedded image has format version $version (this runtime reads version $kFormatVersion)"
         )

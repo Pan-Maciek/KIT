@@ -12,22 +12,6 @@ internal fun funAllTypeParams(fn: FunSym?): ArrayList<TypeParamSym> {
     return out
 }
 
-internal fun irEnclosingTypeArgs(tps: ArrayList<TypeParamSym>): String {
-    if (tps.isEmpty()) return ""
-    val sb = StringBuilder()
-    sb.append("<")
-    for (tp in tps) {
-        if (tp.isError) continue
-        if (sb.length > 1) sb.append(", ")
-        sb.append("#${tp.name}")
-    }
-    if (sb.length == 1) return ""
-    sb.append(">")
-    return sb.toString()
-}
-
-internal fun openIrSignature(parts: ArrayList<IrType>): String = IrSignature(parts).render()
-
 // A direct function signature includes the receiver; a virtual declaration
 // signature excludes it.
 private fun openIrFunctionSignature(fn: FunSym, direct: Boolean): IrSignature {
@@ -50,19 +34,12 @@ fun irFunctionRef(fn: FunSym): String = irFunctionTarget(fn).render()
 
 internal fun irFunctionTarget(fn: FunSym): IrDeclTarget {
     val d = fn.definition()
-    return IrDeclTarget(IrQualName(d.irName, ArrayList<IrType>()), openIrFunctionSignature(d, true))
+    return IrDeclTarget(IrQualName.simple(d.irName), openIrFunctionSignature(d, true))
 }
-
-internal fun irCallRef(fn: FunSym): String = irCallTarget(fn).render()
 
 internal fun irCallTarget(fn: FunSym): IrDeclTarget {
     val d = fn.definition()
     return IrDeclTarget(IrQualName(d.irName, irTypeArgsValue(fn.callTypeArgs())), openIrFunctionSignature(d, true))
-}
-
-internal fun irVirtualRef(fn: FunSym): String {
-    val d = fn.definition()
-    return "${d.name}${openIrFunctionSignature(d, false).render()}"
 }
 
 // The member `fn` as a virtual call on `owner` (an interface or class spelling).
@@ -79,6 +56,4 @@ internal fun irVirtualTarget(owner: String, slot: FunSym, called: FunSym): IrMem
 }
 
 // The open signature of the virtual declaration `fn`, in its declaring class.
-internal fun irVirtualSig(fn: FunSym): String = irVirtualSignature(fn).render()
-
 internal fun irVirtualSignature(fn: FunSym): IrSignature = openIrFunctionSignature(fn.definition(), false)

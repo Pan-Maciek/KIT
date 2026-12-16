@@ -345,7 +345,7 @@ private fun structsViewOverImmutable(s: Suite) {
     clStructP(m)
     val e = addBlock(addFun(m, "f", "void", "b:ref<ImmutableArray<u8>>", "r:byref<struct<P>>; z:i32"), "entry")
     e.add(constInt("z", "const.i32", 0L))
-    e.add(IrBinary("r", "ref.view", "b", irRegOperand("z")))
+    e.add(IrBinary("r", "ref.view", "b", IrOperand.reg("z")))
     e.add(retVoid())
     s.rejects("closures.structViewOverImmutable", "needs a mutable array", m)
 }
@@ -487,7 +487,7 @@ private fun refFieldsAccepted(s: Suite) {
     e.add(IrUnary("p", "ref.local", "v"))
     e.add(IrFieldOp("q", "ref.field", "p", IrMemberRef("N", "s")))
     e.add(IrUnary("r", "ref.load.ref", "q"))
-    e.add(IrEffect("ref.store.ref", irArgs2("q", "r")))
+    e.add(IrEffect("ref.store.ref", IrArgs.of("q", "r")))
     e.add(ret("r"))
     s.accepts("refFields.accepted", m)
 }

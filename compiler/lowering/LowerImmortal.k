@@ -31,7 +31,7 @@ internal fun lowerImmortalInit(program: Program, c: ClassSym, extraFns: ArrayLis
     val parts = ArrayList<IrType>()
     val param = if (c.immortalCount() == 1) c.type else program.types.arrayOfKind(c.type, ArrayKind.Immutable)
     parts.add(irTypeValueOf(param))
-    val target = IrDeclTarget(IrQualName(name, ArrayList<IrType>()), IrSignature(parts))
+    val target = IrDeclTarget(IrQualName.simple(name), IrSignature(parts))
     return ImmortalInit(fn, target, c.immortalCount() == 1 && escapesEarly(c, fn))
 }
 

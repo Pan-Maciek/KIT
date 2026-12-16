@@ -33,11 +33,11 @@ internal fun opType(k: SemTypeKind): String = when (k) {
 internal fun literalImm(e: Expr): IrImm? = when (e) {
     is IntLitExpr -> {
         if (e.type.isKind(SemTypeKind.Double)) IrF64Imm(e.signedValue().toDouble())
-        else if (e.type.isKind(SemTypeKind.ULong)) IrIntImm(e.magnitude, true)
-        else IrIntImm(e.signedValue(), false)
+        else if (e.type.isKind(SemTypeKind.ULong)) IrIntImm.unsigned(e.magnitude)
+        else IrIntImm(e.signedValue())
     }
     is DoubleLitExpr -> IrF64Imm(e.value)
     is BoolLitExpr -> IrBoolImm(e.value)
-    is CharLitExpr -> IrIntImm(e.value.toLong(), false)
+    is CharLitExpr -> IrIntImm(e.value.toLong())
     else -> null
 }

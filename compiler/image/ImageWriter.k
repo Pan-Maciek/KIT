@@ -1,6 +1,4 @@
-// The binary module image (`.kimg`): the bytes the native writer produces for
-// the same module (src/image/image.cpp `save`, format version 30, see
-// docs/internals/image.md).
+// Binary module image writer. See docs/internals/image.md and src/image/image.cpp.
 //
 //   header | section table | Strings Types Classes Functions Globals Structs
 //   Modules Refs | checksum
@@ -17,9 +15,8 @@ import kit.collection.*
 
 import kit.core.*
 
-internal val kFormatVersion: UInt = 30u
-// The oldest version still read. 24 added a virtual declaration's own type parameters.
-internal val kMinFormatVersion: UInt = 23u
+// Prototype images use only version 0. Reserve version 1 for the stable format.
+internal val kFormatVersion: UInt = 0u
 internal val kHeaderSize: Int = 32
 internal val kSectionEntrySize: Int = 24
 internal val kChecksumAt: Int = 24

@@ -69,14 +69,14 @@ layouts of struct fields, reference runs, whether zero is valid and the box clas
 captures, equality, hashing and quickening use it instead of looking structs up by name. A class
 field of an undeclared struct is an error. `ref.load.t`/`ref.store.t` through a `byref<#T>` are
 quickened per instantiation. A generic struct gets generated generic equality, hashing and box
-classes (image version 26).
+classes.
 
 **Still open:** explicit layouts, bounds on type parameters and generic methods on generic structs.
 
 ## 4. Boxing: verified metadata, ordinary IR operations
 
 **Steps 1 and 2 done 2026-12-14:** a box class carries `box TYPE FIELD`
-([IR](../internals/ir.md#structs-and-byrefs), image version 25), for structs and
+([IR](../internals/ir.md#structs-and-byrefs)), for structs and
 primitives. kitc emits it, the linker carries it, the verifier checks the pairing, the
 parent, the single payload field and that nothing extends a box, and `link()` resolves
 `StructInfo::box_class`. Cast errors name the boxed value through the link. Steps 3–4
@@ -136,7 +136,7 @@ inserting a point into already-sized `ArrayList<Point>` and `ArrayList<Any>`.
 not make the inline type a subtype of `ref<Any>` or satisfy a reference-only constraint.
 An interface constraint, in contrast, must eventually permit an unboxed implementation.
 
-Today [ParamType.isRef](../../compiler/sema/Types.k), [storageSuffixOf](../../compiler/lowering/Ir.k) and
+Today [ParamType.isRef](../../compiler/sema/Types.k), [storageSuffixOf](../../compiler/lowering/LowerTypes.k) and
 the verifier's `known_ref`/`storage_class` assume a bound implies reference storage.
 Simply admitting a struct at bound checking would select `.ref` operations and dispatch
 through a nonexistent object header.

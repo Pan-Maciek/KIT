@@ -112,7 +112,7 @@ private fun heapFn(m: IrModule, regs: String, retType: String, retReg: String, b
 }
 
 // Operand `0` of an array access.
-private fun heapIdx0(): IrOperand = irImmOperand(irInt(0L))
+private fun heapIdx0(): IrOperand = IrOperand.imm(IrIntImm(0L))
 
 private fun constNullInto(d: String): IrInstr = IrNullary(d, "const.null")
 
@@ -222,7 +222,7 @@ private fun heapArrayLenOnString(s: Suite) {
 
 private fun heapArrayLoadIndexType(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrBinary("v", "array.load.i32", "a", irRegOperand("f")))
+    b.add(IrBinary("v", "array.load.i32", "a", IrOperand.reg("f")))
     s.rejects("heap.arrayLoadIndexType", "second operand %f has type f64, expected i32",
         heapFn(heapModule(), "a:ref<Array<i32>>; v:i32; f:f64", "void", "", b))
 }
@@ -250,14 +250,14 @@ private fun heapStringLenOnClass(s: Suite) {
 
 private fun heapPrintStrOnClass(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrEffect("print.str", irArgs("a")))
+    b.add(IrEffect("print.str", IrArgs.of("a")))
     s.rejects("heap.printStrOnClass", "operand %a has type ref<A>, expected ref<String?>",
         heapFn(heapModule(), "a:ref<A>", "void", "", b))
 }
 
 private fun heapPrintI32OnI64(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrEffect("print.i32", irArgs("v")))
+    b.add(IrEffect("print.i32", IrArgs.of("v")))
     s.rejects("heap.printI32OnI64", "operand %v has type i64, expected i32",
         heapFn(heapModule(), "v:i64", "void", "", b))
 }
@@ -642,7 +642,7 @@ private fun heapDefaultClears(s: Suite) {
     b.add(IrNullary("s", "default"))
     b.add(newObject("p", "A"))
     b.add(fieldStore("field.store.ref", "p", "A", "s", "s"))
-    b.add(IrConst("len", "const.i32", irInt(1L)))
+    b.add(IrConst("len", "const.i32", IrIntImm(1L)))
     b.add(IrUnary("a", "array.new.ref", "len"))
     b.add(IrStore("array.store.ref", "a", heapIdx0(), "o"))
     s.accepts("heap.defaultClears",

@@ -11,7 +11,7 @@ below are responsibilities, not separate Kit packages.
    `kit compile` provides the low-level compiler/linker/packager plumbing.
 2. [Main.k](../compiler/entry/Main.k) drives `compiler/syntax/` (tokens and AST),
    `compiler/sema/` (symbols, types and checked bodies) and `compiler/lowering/`
-   (IR). [Language reference](language/language.md).
+   (checked bodies to [typed IR](../compiler/ir)). [Language reference](language/language.md).
 3. For projects, [the driver](../driver/src/Project.k) discovers dependencies.
    [ProjectBuild.k](../compiler/entry/ProjectBuild.k) compiles module parts in memory
    (or emits a link plan under `kit compile --project`). [Module design](design/modules.md).

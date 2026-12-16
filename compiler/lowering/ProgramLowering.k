@@ -45,7 +45,7 @@ fun lowerProgram(program: Program): IrModule {
         if (!reach.has(g) || !program.emits(g.loc.fileId)) continue
         val t = g.type!!
         val stored = if (inGlobalCell(t)) program.types.arrayOf(t) else t
-        val ig = IrGlobal(g.ir(), irTypeValueOf(stored), IrDeclTarget(IrQualName(globalInitName(program, g), ArrayList<IrType>()), IrSignature(ArrayList<IrType>())))
+        val ig = IrGlobal(g.ir(), irTypeValueOf(stored), IrDeclTarget(IrQualName.simple(globalInitName(program, g)), IrSignature(ArrayList<IrType>())))
         ig.meta = globalMeta(program, g)
         mod.globals.add(ig)
         emittedGlobals.add(g)
@@ -89,7 +89,7 @@ fun lowerProgram(program: Program): IrModule {
         ic.meta = classMeta(program, c)
         ic.typeParams = irTypeParams(c.typeParams, 0)
         if (c.isInterface) {
-            for (si in c.interfaces) ic.superInterfaces.add(irClassName(si))
+            for (si in c.interfaces) ic.superInterfaces.add(LowerNames.ofClass(si))
         }
         var earlyEscape = false
         if (c.isImmortal()) {
@@ -123,7 +123,7 @@ fun lowerProgram(program: Program): IrModule {
         } else {
             // Only entries that differ from the trait's own default are listed.
             for (iface in c.allInterfaces) {
-                val ii = IrIfaceImpl(irClassName(iface))
+                val ii = IrIfaceImpl(LowerNames.ofClass(iface))
                 for (ivs in iface.vtable) {
                     val imp = ifaceImplFor(program, c, ivs)
                     if (implText(imp) != implText(ifaceImplRef(ivs.impl))) {

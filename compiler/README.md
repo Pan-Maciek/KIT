@@ -13,7 +13,8 @@ invokes its embedded image; it does not implement Kit syntax. See the
 | `entry/ProjectBuild.k` | Project module parts and link plans |
 | `syntax/` | Lexer and AST; the parser entry point is `Parser.k` (`parse`), with declarations, classes, statements, expressions and types in `Parser{Decl,Class,Stmt,Expr,Type}.k` |
 | `sema/` | Symbols, types, flow facts, bodies and overload selection. `Sema.k` (`Checker`) covers declarations, inheritance and generics; `SemaBody.k` (`BodyChecker`) is the entry point for bodies, with the `Sema*.k` helpers beneath it |
-| `lowering/` | Checked-body lowering, declaration metadata and textual KIR. `Lower.k` (`FnLowerer`) dispatches to the `Lower*.k` helpers, which emit through `FnEmitter.k`; `ProgramLowering.k` assembles the module |
+| `lowering/` | Reachability, type conversion and checked-body lowering. `Lower.k` (`FnLowerer`) dispatches to the `Lower*.k` helpers, which emit through `FnEmitter.k`; `ProgramLowering.k` assembles the module |
+| `ir/` | Typed declarations and function bodies (`IrModule.k`), types and call targets (`IrType.k`), instructions (`IrInstr.k`) and textual KIR (`IrPrinter.k`) |
 | `image/` | Binary module `.kimg` encoder, reader, and `javap`-style printer (`ImageWriter.k`, `ImageReader.k`, `ImagePrinter.k`, generated `OpTable.k`) |
 | `Diag.k` | Source diagnostics shared by the phases |
 

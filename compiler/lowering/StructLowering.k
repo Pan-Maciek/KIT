@@ -7,7 +7,7 @@ import kit.collection.*
 import kit.core.*
 
 internal fun boxClassName(structIr: String): String {
-    val parts = irClassText(structIr.substring(7, structIr.length - 1))
+    val parts = IrQualName.parse(structIr.substring(7, structIr.length - 1))
     return IrQualName("${parts.base}.__box", parts.args).render()
 }
 
@@ -55,9 +55,9 @@ internal fun lowerValueTypeMethods(program: Program, c: ClassSym, st: IrStruct, 
             entry.add(IrUnary("v", "ref.load.t", "this"))
             if (name == "equals") {
                 wf.params.add(IrReg("other", self))
-                entry.add(IrCall("r", "call.t", irAnyTarget("equals", irAnyList()), irArgs2("v", "other")))
+                entry.add(IrCall("r", "call.t", IrMemberTarget.anyEquals(), IrArgs.of("v", "other")))
             } else {
-                entry.add(IrCall("r", "call.t", irAnyTarget("hashCode", ArrayList<IrType>()), irArgs("v")))
+                entry.add(IrCall("r", "call.t", IrMemberTarget.anyHashCode(), IrArgs.of("v")))
             }
         }
         entry.add(IrRet("r"))
@@ -69,12 +69,12 @@ internal fun lowerValueTypeMethods(program: Program, c: ClassSym, st: IrStruct, 
         val eqParts = ArrayList<IrType>()
         eqParts.add(self)
         eqParts.add(self)
-        st.equals = IrDeclTarget(IrQualName(fn.name, ArrayList<IrType>()), IrSignature(eqParts))
+        st.equals = IrDeclTarget(IrQualName.simple(fn.name), IrSignature(eqParts))
         out.add(fn)
     }
     if (hasCustomEquality(c, true)) {
         val fn = structHashFn(c)
-        st.hash = IrDeclTarget(IrQualName(fn.name, ArrayList<IrType>()), IrSignature(irOneList(self)))
+        st.hash = IrDeclTarget(IrQualName.simple(fn.name), IrSignature.one(self))
         out.add(fn)
     }
 }
@@ -112,7 +112,7 @@ private fun structEqualsFn(c: ClassSym): IrFunction {
     if (own != null) {
         wf.locals.add(IrReg("self", byrefIr(c.type)))
         cur.add(IrUnary("self", "ref.local", "a"))
-        cur.add(IrCall("r", "call", irCallTarget(own), irArgs2("self", "b")))
+        cur.add(IrCall("r", "call", irCallTarget(own), IrArgs.of("self", "b")))
         cur.add(IrRet("r"))
         return wf
     }
@@ -121,7 +121,7 @@ private fun structEqualsFn(c: ClassSym): IrFunction {
         if (p.isAccessor()) continue
         loadStructField(wf, cur, c, p, "a", "x$i")
         loadStructField(wf, cur, c, p, "b", "y$i")
-        cur.add(IrCall("r", "call.t", irAnyTarget("equals", irAnyList()), irArgs2("x$i", "y$i")))
+        cur.add(IrCall("r", "call.t", IrMemberTarget.anyEquals(), IrArgs.of("x$i", "y$i")))
         cur.add(IrBr("r", "next$i", "differ"))
         cur = IrBlock("next$i")
         wf.blocks.add(cur)
@@ -146,7 +146,7 @@ private fun structHashFn(c: ClassSym): IrFunction {
     if (own != null) {
         wf.locals.add(IrReg("self", byrefIr(c.type)))
         entry.add(IrUnary("self", "ref.local", "a"))
-        entry.add(IrCall("r", "call", irCallTarget(own), irArgs("self")))
+        entry.add(IrCall("r", "call", irCallTarget(own), IrArgs.of("self")))
         entry.add(IrRet("r"))
         return wf
     }
@@ -154,15 +154,15 @@ private fun structHashFn(c: ClassSym): IrFunction {
     wf.locals.add(IrReg("h", IrNamed("i64", false)))
     wf.locals.add(IrReg("k", IrNamed("i64", false)))
     wf.locals.add(IrReg("s", IrNamed("i64", false)))
-    entry.add(IrConst("h", "const.i64", irInt(1L)))
-    entry.add(IrConst("k", "const.i64", irInt(31L)))
+    entry.add(IrConst("h", "const.i64", IrIntImm(1L)))
+    entry.add(IrConst("k", "const.i64", IrIntImm(31L)))
     for (i in 0 until c.props.size()) {
         if (c.props[i].isAccessor()) continue
         loadStructField(wf, entry, c, c.props[i], "a", "x$i")
-        entry.add(IrCall("r", "call.t", irAnyTarget("hashCode", ArrayList<IrType>()), irArgs("x$i")))
+        entry.add(IrCall("r", "call.t", IrMemberTarget.anyHashCode(), IrArgs.of("x$i")))
         entry.add(IrUnary("s", "u64.to.i64", "r"))
-        entry.add(IrBinary("h", "mul.i64", "h", irRegOperand("k")))
-        entry.add(IrBinary("h", "add.i64", "h", irRegOperand("s")))
+        entry.add(IrBinary("h", "mul.i64", "h", IrOperand.reg("k")))
+        entry.add(IrBinary("h", "add.i64", "h", IrOperand.reg("s")))
     }
     entry.add(IrUnary("r", "i64.to.u64", "h"))
     entry.add(IrRet("r"))
@@ -176,14 +176,14 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
     val parent = program.valueTypeClass!!
     val self = irTypeOf(c.type)
     val box = boxClassName(self)  // `Pair.__box<#A, #B>` for a generic struct, whose box is generic too
-    val boxBase = irClassText(box).base
+    val boxBase = IrQualName.parse(box).base
     val boxRef = IrRefType(IrNamed(box, false), false)
     val ic = IrClass(boxBase, false, false, null)
-    val anyImpl = IrIfaceImpl(irClassName(any))
+    val anyImpl = IrIfaceImpl(LowerNames.ofClass(any))
     ic.typeParams = irTypeParams(c.typeParams, 0)
     ic.meta = IrMeta(classVisibility(c), GeneratedKind.StructBox, c.irBase(), "")
-    ic.fields.add(IrField("value", parseIrType(self), false))
-    ic.boxOf = parseIrType(self)
+    ic.fields.add(IrField("value", IrTypes.parse(self), false))
+    ic.boxOf = IrTypes.parse(self)
     ic.boxField = "value"
     for (vs in any.vtable) {
         val ret = irTypeValueOf(vs.decl.ret!!)
@@ -203,25 +203,25 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
             if (vs.name == "toString") {
                 wf.locals.add(IrReg("v", byrefIr(c.type)))
                 entry.add(IrFieldOp("v", "ref.field", "this", IrMemberRef(box, "value")))
-                entry.add(IrCall("r", "call", irCallTarget(c.methodsByName["toString"]!!), irArgs("v")))
+                entry.add(IrCall("r", "call", irCallTarget(c.methodsByName["toString"]!!), IrArgs.of("v")))
                 entry.add(IrRet("r"))
             } else if (vs.name == "hashCode") {
-                wf.locals.add(IrReg("v", parseIrType(self)))
+                wf.locals.add(IrReg("v", IrTypes.parse(self)))
                 entry.add(IrFieldOp("v", "field.load.t", "this", IrMemberRef(box, "value")))
-                entry.add(IrCall("r", "call.t", irAnyTarget("hashCode", ArrayList<IrType>()), irArgs("v")))
+                entry.add(IrCall("r", "call.t", IrMemberTarget.anyHashCode(), IrArgs.of("v")))
                 entry.add(IrRet("r"))
             } else {
-                wf.params.add(IrReg("other", irAnyType()))
+                wf.params.add(IrReg("other", IrRefType.any()))
                 wf.locals.add(IrReg("o", boxRef))
-                wf.locals.add(IrReg("a", parseIrType(self)))
-                wf.locals.add(IrReg("b", parseIrType(self)))
+                wf.locals.add(IrReg("a", IrTypes.parse(self)))
+                wf.locals.add(IrReg("b", IrTypes.parse(self)))
                 entry.add(IrTypeOp("r", "is.type", "other", boxRef))
                 entry.add(IrBr("r", "same", "differ"))
                 val same = IrBlock("same")
                 same.add(IrTypeOp("o", "cast", "other", boxRef))
                 same.add(IrFieldOp("a", "field.load.t", "this", IrMemberRef(box, "value")))
                 same.add(IrFieldOp("b", "field.load.t", "o", IrMemberRef(box, "value")))
-                same.add(IrCall("r", "call.t", irAnyTarget("equals", irAnyList()), irArgs2("a", "b")))
+                same.add(IrCall("r", "call.t", IrMemberTarget.anyEquals(), IrArgs.of("a", "b")))
                 same.add(IrRet("r"))
                 val differ = IrBlock("differ")
                 differ.add(IrRet("r"))
@@ -231,7 +231,7 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
             val genSig = ArrayList<IrType>()
             genSig.add(IrRefType(IrNamed(box, false), false))
             if (vs.decl.name == "equals") genSig.add(IrRefType(IrNamed("Any", false), false))
-            impRef = IrDeclTarget(IrQualName(imp, ArrayList<IrType>()), IrSignature(genSig))
+            impRef = IrDeclTarget(IrQualName.simple(imp), IrSignature(genSig))
             out.add(wf)
         }
         if (generated) {
@@ -239,7 +239,7 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
         }
     }
     ic.ifaceImpls.add(anyImpl)
-    ic.ifaceImpls.add(IrIfaceImpl(irClassName(parent)))
+    ic.ifaceImpls.add(IrIfaceImpl(LowerNames.ofClass(parent)))
     return ic
 }
 
@@ -251,10 +251,10 @@ internal fun primitiveBox(program: Program, c: ClassSym, out: ArrayList<IrFuncti
     val box = "${c.name}.__box"
     val boxRef = IrRefType(IrNamed(box, false), false)
     val ic = IrClass(box, false, false, null)
-    val anyImpl = IrIfaceImpl(irClassName(top))
+    val anyImpl = IrIfaceImpl(LowerNames.ofClass(top))
     ic.meta = IrMeta(Visibility.Internal, GeneratedKind.StructBox, c.name, "")
-    ic.fields.add(IrField("value", parseIrType(self), false))
-    ic.boxOf = parseIrType(self)
+    ic.fields.add(IrField("value", IrTypes.parse(self), false))
+    ic.boxOf = IrTypes.parse(self)
     ic.boxField = "value"
     val load = "field.load.${storageSuffix(self)}"
     val member = IrMemberRef(box, "value")
@@ -268,23 +268,23 @@ internal fun primitiveBox(program: Program, c: ClassSym, out: ArrayList<IrFuncti
         wf.meta = ic.meta
         wf.params.add(IrReg("this", boxRef))
         wf.locals.add(IrReg("r", ret))
-        wf.locals.add(IrReg("a", parseIrType(self)))
+        wf.locals.add(IrReg("a", IrTypes.parse(self)))
         val entry = IrBlock("entry")
         wf.blocks.add(entry)
         val genSig = ArrayList<IrType>()
         genSig.add(boxRef)
         if (name == "equals") {
             genSig.add(IrRefType(IrNamed("Any", false), false))
-            wf.params.add(IrReg("other", irAnyType()))
+            wf.params.add(IrReg("other", IrRefType.any()))
             wf.locals.add(IrReg("o", boxRef))
-            wf.locals.add(IrReg("b", parseIrType(self)))
+            wf.locals.add(IrReg("b", IrTypes.parse(self)))
             entry.add(IrTypeOp("r", "is.type", "other", boxRef))
             entry.add(IrBr("r", "same", "differ"))
             val same = IrBlock("same")
             same.add(IrTypeOp("o", "cast", "other", boxRef))
             same.add(IrFieldOp("a", load, "this", member))
             same.add(IrFieldOp("b", load, "o", member))
-            same.add(IrCall("r", "call", own, irArgs2("a", "b")))
+            same.add(IrCall("r", "call", own, IrArgs.of("a", "b")))
             same.add(IrRet("r"))
             val differ = IrBlock("differ")
             differ.add(IrRet("r"))
@@ -292,11 +292,11 @@ internal fun primitiveBox(program: Program, c: ClassSym, out: ArrayList<IrFuncti
             wf.blocks.add(differ)
         } else {
             entry.add(IrFieldOp("a", load, "this", member))
-            entry.add(IrCall("r", "call", own, irArgs("a")))
+            entry.add(IrCall("r", "call", own, IrArgs.of("a")))
             entry.add(IrRet("r"))
         }
         out.add(wf)
-        val impRef = IrDeclTarget(IrQualName(imp, ArrayList<IrType>()), IrSignature(genSig))
+        val impRef = IrDeclTarget(IrQualName.simple(imp), IrSignature(genSig))
         anyImpl.entries.add(IrIfaceEntry(vs.decl.definition().name, irVirtualSignature(vs.decl), impRef))
     }
     ic.ifaceImpls.add(anyImpl)

@@ -93,7 +93,7 @@ fun buildProject(
         val tests: ArrayList<TestInfo>? = if (i + 1 == n) ArrayList<TestInfo>() else null
         val mod = compilePart(project, project.specs[i], std, tests)
         if (emitKir) {
-            writeOutput("$outDir/$i.kir", mod.printToString().toByteArray())
+            writeOutput("$outDir/$i.kir", IrPrinter.render(mod).toByteArray())
             if (emitPartKimg) writeOutput("$outDir/$i.kimg", encodeImagePart(mod))
             plan.appendLine("part\t$i.kir")
         } else {

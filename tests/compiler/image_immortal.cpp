@@ -1,6 +1,6 @@
-// Immortal classes and `const.obj` / `const.entries` through the image (format version 30): the Kit encoder writes a
-// hand-built module (no source syntax makes one yet), the C++ reader loads it, the Kit linker remaps it across module
-// parts, `kit ir inspect` shows it, and the VM refuses to run it.
+// Immortal classes and `const.obj` / `const.entries` through the image: the Kit encoder writes a
+// hand-built module, the C++ reader loads it, the Kit linker remaps it across module
+// parts, `kit ir inspect` shows it, and the VM runs it.
 #include <string>
 #include <string_view>
 #include <vector>
@@ -16,10 +16,8 @@ using namespace image_test;
 namespace {
 
 const char* kDriver = R"(import kit.collection.*; import kit.core.*;
-private fun noArgs(): ArrayList<IrType> = ArrayList<IrType>()
-
 private fun function(m: IrModule, name: String, ret: String): IrFunction {
-    val f = IrFunction(name, parseIrType(ret), false)
+    val f = IrFunction(name, IrTypes.parse(ret), false)
     m.functions.add(f)
     return f
 }
@@ -35,8 +33,8 @@ private fun immortalClass(m: IrModule, name: String, count: Int, init: String, p
     c.immortalCount = count
     if (!init.isEmpty()) {
         val params = ArrayList<IrType>()
-        params.add(parseIrType(param))
-        c.immortalInit = IrDeclTarget(IrQualName(init, noArgs()), IrSignature(params))
+        params.add(IrTypes.parse(param))
+        c.immortalInit = IrDeclTarget(IrQualName.simple(init), IrSignature(params))
     }
     m.classes.add(c)
 }
@@ -48,10 +46,10 @@ private fun declarations(): IrModule {
     immortalClass(m, "Config", 1, "Config::__init", "ref<Config>")
     immortalClass(m, "Op", 3, "Op::__init", "ref<ImmutableArray<Op>>")
     val config = function(m, "Config::__init", "void")
-    config.params.add(IrReg("this", parseIrType("ref<Config>")))
+    config.params.add(IrReg("this", IrTypes.parse("ref<Config>")))
     block(config).add(IrRet(null))
     val op = function(m, "Op::__init", "void")
-    op.params.add(IrReg("entries", parseIrType("ref<ImmutableArray<Op>>")))
+    op.params.add(IrReg("entries", IrTypes.parse("ref<ImmutableArray<Op>>")))
     block(op).add(IrRet(null))
     return m
 }
@@ -59,19 +57,19 @@ private fun declarations(): IrModule {
 // `main` uses the classes of `declarations`, which are in another part when linked.
 private fun addMain(m: IrModule) {
     val main = function(m, "main", "i32")
-    main.locals.add(IrReg("z", parseIrType("ref<Zero>")))
-    main.locals.add(IrReg("c", parseIrType("ref<Config>")))
-    main.locals.add(IrReg("o", parseIrType("ref<Op>")))
-    main.locals.add(IrReg("es", parseIrType("ref<ImmutableArray<Op>>")))
-    main.locals.add(IrReg("r", parseIrType("i32")))
+    main.locals.add(IrReg("z", IrTypes.parse("ref<Zero>")))
+    main.locals.add(IrReg("c", IrTypes.parse("ref<Config>")))
+    main.locals.add(IrReg("o", IrTypes.parse("ref<Op>")))
+    main.locals.add(IrReg("es", IrTypes.parse("ref<ImmutableArray<Op>>")))
+    main.locals.add(IrReg("r", IrTypes.parse("i32")))
     val b = block(main)
-    b.add(IrConstObj("z", IrQualName("Zero", noArgs()), 0))
-    b.add(IrConstObj("c", IrQualName("Config", noArgs()), 0))
-    b.add(IrConstObj("o", IrQualName("Op", noArgs()), 2))
-    b.add(IrConstEntries("es", IrQualName("Op", noArgs())))
+    main.entryPrefix.add(IrConstObj("z", IrQualName.simple("Zero"), 0))
+    b.add(IrConstObj("c", IrQualName.simple("Config"), 0))
+    b.add(IrConstObj("o", IrQualName.simple("Op"), 2))
+    b.add(IrConstEntries("es", IrQualName.simple("Op")))
     b.add(IrUnary("r", "array.len", "es"))
     b.add(IrRet("r"))
-    m.entry = IrDeclTarget(IrQualName("main", noArgs()), IrSignature(ArrayList<IrType>()))
+    m.entry = IrDeclTarget(IrQualName.simple("main"), IrSignature(ArrayList<IrType>()))
 }
 
 private fun immortalModule(): IrModule {
@@ -106,7 +104,7 @@ fun immortalDump() {
 }
 
 fun immortalKir() {
-    println(immortalModule().printToString())
+    println(IrPrinter.render(immortalModule()))
 }
 
 fun immortalUnknownInit() {
@@ -161,6 +159,11 @@ void check_loaded(const Module& m) {
   CHECK(contains(text, "class Zero immortal 1\n"));
   CHECK(contains(text, "class Config immortal 1 init Config::__init"));
   CHECK(contains(text, "class Op immortal 3 init Op::__init"));
+  // The text and binary writers both prepend the entry prefix once.
+  const auto prefix = text.find("%z = const.obj Zero, 0");
+  REQUIRE(prefix != std::string::npos);
+  CHECK_EQ(prefix, text.rfind("%z = const.obj Zero, 0"));
+  CHECK(prefix < text.find("%c = const.obj Config, 0"));
   CHECK(contains(text, "%o = const.obj Op, 2\n"));
   CHECK(contains(text, "%es = const.entries Op\n"));
 }
@@ -191,12 +194,6 @@ TEST(image_immortal_roundtrip_and_link) {
     if (!r) std::println(stderr, "  {}", r.error());
     REQUIRE(r.has_value());
     CHECK_EQ(r->as_i32(), 3);
-    // Version 29 has neither the class flag nor the instructions.
-    std::vector<uint8_t> old = bytes;
-    old[8] = 29;
-    auto rejected = image::load(old, {.verify_checksum = false});
-    REQUIRE(!rejected.has_value());
-    CHECK(contains(rejected.error(), "invalid class flags"));
   }
 
   const std::string dump = run(compiler, "immortalDump");

@@ -97,10 +97,10 @@ private fun genericsAnyDecls(m: IrModule) {
     addVirt(any, "hashCode", "", "u64", "Any.hashCode", "ref<Any>")
     addVirt(any, "other", "", "u64", "Any.hashCode", "ref<Any>")
     val eq = addBlock(addFun(m, "Any.equals", "bool", "a:ref<Any>; b:ref<Any>", "r:bool"), "entry")
-    eq.add(IrBinary("r", "eq.ref", "a", irRegOperand("b")))
+    eq.add(IrBinary("r", "eq.ref", "a", IrOperand.reg("b")))
     eq.add(ret("r"))
     val hash = addBlock(addFun(m, "Any.hashCode", "u64", "a:ref<Any>", "r:u64; c:i64"), "entry")
-    hash.add(IrConst("c", "const.i64", irInt(0L)))
+    hash.add(IrConst("c", "const.i64", IrIntImm(0L)))
     hash.add(IrUnary("r", "i64.to.u64", "c"))
     hash.add(ret("r"))
 }
@@ -163,7 +163,7 @@ private fun genericsArrayLoadRefOnParam(s: Suite) {
     val f = addFun(m, "f", "#T", "a:ref<Array<#T>>", "v:#T")
     addTp(f.typeParams, "T", "")
     val e = addBlock(f, "entry")
-    e.add(IrBinary("v", "array.load.ref", "a", irImmOperand(irInt(0L))))
+    e.add(IrBinary("v", "array.load.ref", "a", IrOperand.imm(IrIntImm(0L))))
     e.add(ret("v"))
     s.rejects("generics.arrayLoadRefOnParam", "use '.t', not 'array.load.ref'", m)
 }
@@ -174,7 +174,7 @@ private fun genericsArrayLoadTBounded(s: Suite) {
     val f = addFun(m, "f", "#T", "a:ref<Array<#T>>", "v:#T")
     addTp(f.typeParams, "T", "ref<Plain>")
     val e = addBlock(f, "entry")
-    e.add(IrBinary("v", "array.load.t", "a", irImmOperand(irInt(0L))))
+    e.add(IrBinary("v", "array.load.t", "a", IrOperand.imm(IrIntImm(0L))))
     e.add(ret("v"))
     s.rejects("generics.arrayLoadTBounded", "'.t' is only for a type parameter of unknown kind; use .ref", m)
 }
@@ -186,7 +186,7 @@ private fun genericsEqRefOnUnbounded(s: Suite) {
     val f = addFun(m, "f", "bool", "a:#T; b:#T", "c:bool")
     addTp(f.typeParams, "T", "")
     val e = addBlock(f, "entry")
-    e.add(IrBinary("c", "eq.ref", "a", irRegOperand("b")))
+    e.add(IrBinary("c", "eq.ref", "a", IrOperand.reg("b")))
     e.add(ret("c"))
     s.rejects("generics.eqRefOnUnbounded", "first operand %a has type #T, expected a ref type", m)
 }

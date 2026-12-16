@@ -35,7 +35,7 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
                 Builtin.ArrayLastIndex -> {
                     val n = out.temp("i32")
                     out.eUnary("array.len", n, rIn)
-                    out.eBinaryImm("sub.i32", dst, n, irInt(1L))
+                    out.eBinaryImm("sub.i32", dst, n, IrIntImm(1L))
                 }
                 else -> lowerer.places.emitFieldLoad(dst, rIn, e.prop!!)
             }
@@ -182,7 +182,7 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
                 } else {
                     val n = out.temp("i32")
                     out.eUnary("field.array.len", n, owner)
-                    out.eBinaryImm("sub.i32", dst, n, irInt(1L))
+                    out.eBinaryImm("sub.i32", dst, n, IrIntImm(1L))
                 }
                 return
             }

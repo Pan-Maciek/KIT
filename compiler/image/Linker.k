@@ -689,7 +689,7 @@ private fun checkModules(
         }
     }
 
-    val emptyMeta = publicMeta()
+    val emptyMeta = IrMeta.source()
     for (fn in functions) {
         val f = fn.src
         for (ci in fn.calls) {
@@ -1071,7 +1071,7 @@ private fun canonicalParamSpell(t: IrType, tps: ArrayList<IrTypeParam>): IrType 
         IrFuncType(ps, imgUnwrapRef(canonicalParamSpell(t.ret, tps)), t.nullable, t.fallible)
     }
     is IrNamed -> {
-        val parts = irClassText(t.text)
+        val parts = IrQualName.parse(t.text)
         if (parts.args.isEmpty()) t
         else {
             val args = ArrayList<IrType>()
@@ -1081,7 +1081,7 @@ private fun canonicalParamSpell(t: IrType, tps: ArrayList<IrTypeParam>): IrType 
     }
     is IrByrefType -> IrByrefType(canonicalParamSpell(t.elem, tps))
     is IrStructType -> {
-        val parts = irClassText(t.name)
+        val parts = IrQualName.parse(t.name)
         if (parts.args.isEmpty()) t
         else {
             val args = ArrayList<IrType>()
@@ -1125,7 +1125,7 @@ private fun typeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypeP
         if (r == null) null else IrFuncType(ps, r, t.nullable, t.fallible)
     }
     is IrNamed -> {
-        val parts = irClassText(t.text)
+        val parts = IrQualName.parse(t.text)
         if (parts.args.isEmpty()) t
         else {
             val outArgs = ArrayList<IrType>()
@@ -1142,7 +1142,7 @@ private fun typeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypeP
         if (e == null) null else IrByrefType(e)
     }
     is IrStructType -> {
-        val parts = irClassText(t.name)
+        val parts = IrQualName.parse(t.name)
         if (parts.args.isEmpty()) t
         else {
             val outArgs = ArrayList<IrType>()

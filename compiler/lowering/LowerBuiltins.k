@@ -23,7 +23,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
 
     // `d` = the mutable array `arr`, made immutable in place.
     private fun emitFreeze(d: String, arr: String, elem: SemType) {
-        val immutableIr = irArrayOf(elem, ArrayKind.Immutable)
+        val immutableIr = IrRefType.array(irInnerType(elem), ArrayKind.Immutable).render()
         // array.freeze needs exactly that register type.
         val direct = irNonNull(out.regType(d)) == immutableIr
         val frozen = if (direct) d else out.temp(immutableIr)
@@ -36,10 +36,10 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
         val suf = storageSuffixOf(elem)
         val len = out.temp("i32")
         out.eUnary("array.len", len, src)
-        val arr = out.temp(irArrayOf(elem, ArrayKind.Mutable))
+        val arr = out.temp(IrRefType.array(irInnerType(elem), ArrayKind.Mutable).render())
         out.emit(IrUnary(arr, "array.new.$suf", len).withSite(out.site()))
         val i = out.temp("i32")
-        out.emit(IrConst(i, "const.i32", irInt(0L)))
+        out.emit(IrConst(i, "const.i32", IrIntImm(0L)))
         val test = out.newBlock("copy")
         val body = out.newBlock("copybody")
         val exit = out.newBlock("copyend")
@@ -50,8 +50,8 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
         out.switchTo(body)
         val x = out.temp(irTypeOf(elem))
         out.emitArrayLoad(x, src, i, null, elem)
-        out.emit(IrStore("array.store.$suf", arr, irRegOperand(i), out.coerce(x, irTypeOf(elem))))
-        out.eBinaryImm("add.i32", i, i, irInt(1L))
+        out.emit(IrStore("array.store.$suf", arr, IrOperand.reg(i), out.coerce(x, irTypeOf(elem))))
+        out.eBinaryImm("add.i32", i, i, IrIntImm(1L))
         out.emitJmp(test)
         out.switchTo(exit)
         return arr
@@ -74,16 +74,16 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
             emitFreeze(d, emitArrayCopy(src, elem), elem)
         } else {
             // A read-only view of an immutable array needs no copy.
-            val immutableIr = irArrayOf(elem, ArrayKind.Immutable)
+            val immutableIr = IrRefType.array(irInnerType(elem), ArrayKind.Immutable).render()
             val same = out.newBlock("immsame")
             val copy = out.newBlock("immcopy")
             val done = out.newBlock("immdone")
             val ok = out.temp("bool")
-            out.emit(IrTypeOp(ok, "is.type", src, irArrayValue(elem, ArrayKind.Immutable)))
+            out.emit(IrTypeOp(ok, "is.type", src, IrRefType.array(irInnerType(elem), ArrayKind.Immutable)))
             out.emitBr(ok, same, copy)
             out.switchTo(same)
             val cast = out.temp(immutableIr)
-            out.emit(IrTypeOp(cast, "cast", src, irArrayValue(elem, ArrayKind.Immutable)))
+            out.emit(IrTypeOp(cast, "cast", src, IrRefType.array(irInnerType(elem), ArrayKind.Immutable)))
             out.eMov(d, cast)
             out.emitJmp(done)
             out.switchTo(copy)
@@ -161,14 +161,14 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                 if (c.args.isEmpty()) {
                     val s = out.temp("ref<String>")
                     out.emit(IrConst(s, "const.str", IrStrImm("")))
-                    out.emit(IrEffect("print.str", irArgs(s)))
+                    out.emit(IrEffect("print.str", IrArgs.of(s)))
                     return
                 }
                 val a = c.printed ?: c.args[0]
                 val t = a.type
                 if (t.isKind(SemTypeKind.Null)) {
                     lowerer.gen(a, "")
-                    out.emit(IrEffect("print.str", irArgs(out.nullReg("ref<String?>"))))
+                    out.emit(IrEffect("print.str", IrArgs.of(out.nullReg("ref<String?>"))))
                     return
                 }
                 val v = lowerer.lower(a)
@@ -182,7 +182,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                     SemTypeKind.Boolean -> "print.bool"
                     else -> "print.str"
                 }
-                out.emit(IrEffect(op, irArgs(v)))
+                out.emit(IrEffect(op, IrArgs.of(v)))
             }
             Builtin.NewArray, Builtin.AllocArray -> {
                 val n = lowerer.lower(c.args[0])
@@ -191,7 +191,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                 val d = out.need(dst, c.type)
                 // array.new needs a mutable array register: `dst` may be an
                 // `Any` or read-only one, and ImmutableArray<T>(n) freezes.
-                val mutableIr = irArrayOf(t.elem, ArrayKind.Mutable)
+                val mutableIr = IrRefType.array(irInnerType(t.elem), ArrayKind.Mutable).render()
                 val direct = irNonNull(out.regType(d)) == mutableIr
                 val arr = if (direct) d else out.temp(mutableIr)
                 out.emit(IrUnary(arr, "array.new.$suf", n).withSite(out.site()))
@@ -210,12 +210,12 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                 val elem = t.elem
                 val suf = storageSuffixOf(elem)
                 val st = irTypeOf(elem)
-                val arr = out.temp(irArrayOf(elem, ArrayKind.Mutable))
+                val arr = out.temp(IrRefType.array(irInnerType(elem), ArrayKind.Mutable).render())
                 out.emit(IrUnary(arr, "array.new.$suf", n).withSite(out.site()))
                 val lenR = out.temp("i32")
                 out.eUnary("array.len", lenR, arr)
                 val i = out.temp("i32")
-                out.emit(IrConst(i, "const.i32", irInt(0L)))
+                out.emit(IrConst(i, "const.i32", IrIntImm(0L)))
                 val test = out.newBlock("arrinit")
                 val body = out.newBlock("arrbody")
                 val exit = out.newBlock("arrend")
@@ -225,10 +225,10 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                 out.emitBr(cmp, body, exit)
                 out.switchTo(body)
                 val valR = out.temp(irTypeOf(elem))
-                out.emit(IrCall(valR, "closure.call", IrRegTarget(fnReg), irArgs(i)).withSite(out.site()))
+                out.emit(IrCall(valR, "closure.call", IrRegTarget(fnReg), IrArgs.of(i)).withSite(out.site()))
                 val cv = out.coerce(valR, st)
-                out.emit(IrStore("array.store.$suf", arr, irRegOperand(i), cv))
-                out.eBinaryImm("add.i32", i, i, irInt(1L))
+                out.emit(IrStore("array.store.$suf", arr, IrOperand.reg(i), cv))
+                out.eBinaryImm("add.i32", i, i, IrIntImm(1L))
                 out.emitJmp(test)
                 out.switchTo(exit)
                 if (t.arrayKind == ArrayKind.Immutable) emitFreeze(out.need(dst, c.type), arr, elem)
@@ -243,12 +243,12 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                 for (i in 0 until c.args.size()) want.add(irTypeOf(elem))
                 val vals = lowerer.lowerOperands(c.args, want)
                 val lenR = out.temp("i32")
-                out.emit(IrConst(lenR, "const.i32", irInt(c.args.size().toLong())))
+                out.emit(IrConst(lenR, "const.i32", IrIntImm(c.args.size().toLong())))
                 val suf = storageSuffixOf(elem)
                 val arr = out.temp(c.type)
                 out.emit(IrUnary(arr, "array.new.$suf", lenR).withSite(out.site()))
                 for (i in 0 until vals.size()) {
-                    out.emit(IrStore("array.store.$suf", arr, irImmOperand(irInt(i.toLong())), vals[i]))
+                    out.emit(IrStore("array.store.$suf", arr, IrOperand.imm(IrIntImm(i.toLong())), vals[i]))
                 }
                 out.eMov(dst, arr)
             }
@@ -263,7 +263,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                 val v = lowerer.lower(a)
                 val d = out.need(dst, c.type)
                 if (t.isParam() || t.kind == SemTypeKind.Struct || t.isNullablePrimitive()) {
-                    out.emit(IrCall(d, "call.t", irAnyTarget("hashCode", ArrayList<IrType>()), irArgs(v)).withSite(out.site()))  // as the type defines it
+                    out.emit(IrCall(d, "call.t", IrMemberTarget.anyHashCode(), IrArgs.of(v)).withSite(out.site()))  // as the type defines it
                 } else if (t.isKind(SemTypeKind.Int) || t.isNarrowInt() || t.isKind(SemTypeKind.Char) ||
                     t.isKind(SemTypeKind.UInt)) {
                     val w = if (t.isKind(SemTypeKind.UInt)) asSigned(v, t.kind) else v
@@ -296,7 +296,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                             lowerer.calls.emitMethodCall(c.hashOwner, hfn, d, regs)
                         }
                     } else {  // arrays and function values: `Any`'s own
-                        out.emit(IrCall(d, "call.t", irAnyTarget("hashCode", ArrayList<IrType>()), irArgs(v)).withSite(out.site()))
+                        out.emit(IrCall(d, "call.t", IrMemberTarget.anyHashCode(), IrArgs.of(v)).withSite(out.site()))
                     }
                 }
             }
@@ -329,8 +329,8 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
             }
             Builtin.ToChar -> emitNarrowTo(dst, r, k, SemTypeKind.Char, "char")
             Builtin.Inv -> {
-                val ones = if (k == SemTypeKind.UInt) irInt(4294967295L)
-                    else if (k == SemTypeKind.ULong) IrIntImm(-1L, true) else irInt(-1L)
+                val ones = if (k == SemTypeKind.UInt) IrIntImm(4294967295L)
+                    else if (k == SemTypeKind.ULong) IrIntImm.unsigned(-1L) else IrIntImm(-1L)
                 out.eBinaryImm("xor.${opType(k)}", dst, r, ones)
             }
             Builtin.Not -> out.eUnary("not", dst, r)

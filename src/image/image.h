@@ -16,10 +16,8 @@
 
 namespace kit::image {
 
-// Bumped on every incompatible change of the format. 25 added box classes (class flag 4).
-inline constexpr uint32_t kFormatVersion = 30;  // 30: immortal classes, const.obj and const.entries
-// The oldest version still read. 24 added a virtual declaration's own type parameters.
-inline constexpr uint32_t kMinFormatVersion = 23;
+// Prototype images use only version 0. Reserve version 1 for the stable format.
+inline constexpr uint32_t kFormatVersion = 0;
 inline constexpr char kMagic[8] = {'K', 'I', 'T', 'I', 'M', 'G', '\0', '\0'};
 inline constexpr std::size_t kHeaderSize = 32;
 inline constexpr std::size_t kSectionEntrySize = 24;

@@ -34,8 +34,8 @@ private fun equalsDispatchName(c: ClassSym): String = "${c.irBase()}::__dispatch
 private fun equalsDispatchRef(c: ClassSym): IrCallTarget {
     val parts = ArrayList<IrType>()
     parts.add(openIrTypeValue(c.type, c.typeParams))
-    parts.add(irAnyType())
-    return IrDeclTarget(IrQualName(equalsDispatchName(c), ArrayList<IrType>()), IrSignature(parts))
+    parts.add(IrRefType.any())
+    return IrDeclTarget(IrQualName.simple(equalsDispatchName(c)), IrSignature(parts))
 }
 
 // `%r = <call of c's operator equals>(%this, %o)`.
@@ -57,13 +57,13 @@ private fun equalsCall(c: ClassSym, fn: FunSym): IrInstr {
 // its `operator fun equals`, which is then called.
 internal fun equalsDispatch(c: ClassSym): IrFunction {
     val fn = c.equality!!
-    val target = irNonNullValue(irTypeValueOf(fn.params[0].type))
+    val target = irTypeValueOf(fn.params[0].type).nonNull()
     val wf = IrFunction(equalsDispatchName(c), IrNamed("bool", false), false)
     val kind = if (c.decl.tuple != null) GeneratedKind.Tuple else GeneratedKind.EqualityDispatch
     wf.meta = IrMeta(classVisibility(c), kind, c.irBase(), "")
     wf.typeParams = irTypeParams(c.typeParams, c.typeParams.size())
     wf.params.add(IrReg("this", irTypeValueOf(c.type)))
-    wf.params.add(IrReg("other", irAnyType()))
+    wf.params.add(IrReg("other", IrRefType.any()))
     wf.locals.add(IrReg("t", IrNamed("bool", false)))
     wf.locals.add(IrReg("o", target))
     wf.locals.add(IrReg("r", IrNamed("bool", false)))

@@ -423,7 +423,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         val r = out.temp(opType(k))
         val neg = out.temp("bool")
         out.eBinary(arithOpName(BinaryOp.Rem, k), r, x, c)
-        out.eBinaryImm(arithOpName(BinaryOp.Lt, k), neg, r, irInt(0L))
+        out.eBinaryImm(arithOpName(BinaryOp.Lt, k), neg, r, IrIntImm(0L))
         val fix = out.newBlock("modfix")
         val done = out.newBlock("moddone")
         out.emitBr(neg, fix, done)
@@ -472,7 +472,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         lowerer.calls.emitMethodCall(f.iterOwner, f.iterSizeFn!!, len, szRegs)
         val i = out.temp("i32")
         val x = lowerer.varReg(f.sym!!)
-        out.emit(IrConst(i, "const.i32", irInt(0L)))
+        out.emit(IrConst(i, "const.i32", IrIntImm(0L)))
         val test = out.newBlock("for")
         val body = out.newBlock("forbody")
         val cont = out.newBlock("forcont")
@@ -490,7 +490,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         lowerer.gen(f.body, "")
         loops.pop()
         out.switchTo(cont)
-        out.eBinaryImm("add.i32", i, i, irInt(1L))
+        out.eBinaryImm("add.i32", i, i, IrIntImm(1L))
         out.emitJmp(test)
         out.switchTo(exit)
     }
@@ -507,7 +507,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         out.eUnary(if (inl) "field.array.len" else "array.len", len, arr)
         val i = if (indices) lowerer.varReg(f.sym!!) else out.temp("i32")
         val x = if (indices) "" else lowerer.varReg(f.sym!!)
-        out.emit(IrConst(i, "const.i32", irInt(0L)))
+        out.emit(IrConst(i, "const.i32", IrIntImm(0L)))
         val test = out.newBlock("for")
         val body = out.newBlock("forbody")
         val cont = out.newBlock("forcont")
@@ -525,7 +525,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         lowerer.gen(f.body, "")
         loops.pop()
         out.switchTo(cont)
-        out.eBinaryImm("add.i32", i, i, irInt(1L))
+        out.eBinaryImm("add.i32", i, i, IrIntImm(1L))
         out.emitJmp(test)
         out.switchTo(exit)
     }
@@ -548,11 +548,11 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
             val ok = out.newBlock("stepok")
             val bad = out.newBlock("badstep")
             val c = out.temp("bool")
-            out.eBinaryImm(arithOpName(BinaryOp.Gt, k), c, step, irInt(0L))
+            out.eBinaryImm(arithOpName(BinaryOp.Gt, k), c, step, IrIntImm(0L))
             out.emitBr(c, ok, bad)
             out.switchTo(bad)
             val z = out.temp(irT)
-            out.eBinaryImm(arithOpName(BinaryOp.Div, k), z, step, irInt(0L))
+            out.eBinaryImm(arithOpName(BinaryOp.Div, k), z, step, IrIntImm(0L))
             out.switchTo(ok)
         }
 
@@ -566,7 +566,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         out.eBinary(arithOpName(testOp, k), c, i, last)
         out.emitBr(c, pre, exit)
         if (needsPre) out.switchTo(pre)
-        if (r.rangeKind == RangeKind.Until) out.eBinaryImm(arithOpName(BinaryOp.Sub, k), last, last, irInt(1L))
+        if (r.rangeKind == RangeKind.Until) out.eBinaryImm(arithOpName(BinaryOp.Sub, k), last, last, IrIntImm(1L))
         if (stepExpr != null) {
             val a = emitMod(if (down) i else last, step, k)
             val b = emitMod(if (down) last else i, step, k)
@@ -602,12 +602,12 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         if (k == SemTypeKind.Char) {
             val wide = out.temp("i32")
             if (!step.isEmpty()) out.eBinary(stepOp, wide, i, step)
-            else out.eBinaryImm(stepOp, wide, i, irInt(1L))
+            else out.eBinaryImm(stepOp, wide, i, IrIntImm(1L))
             out.eUnary("i32.to.char", i, wide)
         } else if (!step.isEmpty()) {
             out.eBinary(stepOp, i, i, step)
         } else {
-            out.eBinaryImm(stepOp, i, i, irInt(1L))
+            out.eBinaryImm(stepOp, i, i, IrIntImm(1L))
         }
         out.emitJmp(body)
         out.switchTo(exit)

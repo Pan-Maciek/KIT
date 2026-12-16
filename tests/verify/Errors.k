@@ -37,7 +37,7 @@ private fun erFallible(m: IrModule, name: String, ret: String, params: String, l
 
 // `[%d = ]call.try name[params](args) -> ok, err(%e) -> bad`; `d` is "" for no result.
 private fun erTry(d: String, name: String, params: String, args: String): IrInstr =
-    irTryCall(if (d.isEmpty()) null else d, "call.try", declTarget(name, params), items(args), "ok", "e", "bad")
+    IrCall.tryCall(if (d.isEmpty()) null else d, "call.try", declTarget(name, params), items(args), "ok", "e", "bad")
 
 // `fun make(%e: ref): !ref<C>` returns its argument as the error, and `use` calls it.
 private fun erModule(m: IrModule) {
@@ -161,7 +161,7 @@ private fun errorsSameTargets(s: Suite) {
     val m = IrModule()
     erModule(m)
     val f = addFun(m, "use", "void", "x:ref", "e:ref")
-    addBlock(f, "entry").add(irTryCall(null, "call.try", declTarget("fail", "ref"), items("x"), "ok", "e", "ok"))
+    addBlock(f, "entry").add(IrCall.tryCall(null, "call.try", declTarget("fail", "ref"), items("x"), "ok", "e", "ok"))
     addBlock(f, "ok").add(retVoid())
     s.rejects("errors.sameTargets", "the ok and error targets must differ", m)
 }
@@ -190,7 +190,7 @@ private fun errorsPlainCallWithEdges(s: Suite) {
     val g = addFun(m, "g", "void", "", "")
     addBlock(g, "entry").add(retVoid())
     val f = erCaller(m, "e:ref")
-    f.blocks[0].add(irTryCall(null, "call", declTarget("g", ""), items(""), "ok", "e", "bad"))
+    f.blocks[0].add(IrCall.tryCall(null, "call", declTarget("g", ""), items(""), "ok", "e", "bad"))
     f.blocks[0].add(retVoid())
     f.blocks[1].add(retVoid())
     f.blocks[2].add(retVoid())
@@ -277,7 +277,7 @@ private fun erClosure(m: IrModule, type: String, op: String) {
         entry.add(IrCall(null, op, IrRegTarget("f"), items("")))
         entry.add(retVoid())
     } else {
-        entry.add(irTryCall(null, op, IrRegTarget("f"), items(""), "ok", "e", "bad"))
+        entry.add(IrCall.tryCall(null, op, IrRegTarget("f"), items(""), "ok", "e", "bad"))
         addBlock(f, "ok").add(retVoid())
         addBlock(f, "bad").add(retVoid())
     }

@@ -290,13 +290,13 @@ TEST(image_errors) {
     REQUIRE(!r.has_value());
     CHECK(contains(r.error(), "not a kit image"));
   }
-  {
+  for (uint32_t version : {1u, 23u, 30u}) {
     auto b = bytes;
-    put_u32(b, 8, image::kFormatVersion + 1);
+    put_u32(b, 8, version);
     fix_checksum(b);
     auto r = image::load(b);
     REQUIRE(!r.has_value());
-    CHECK(contains(r.error(), std::format("unsupported image format version {}", image::kFormatVersion + 1)));
+    CHECK(contains(r.error(), std::format("unsupported image format version {}", version)));
   }
   {
     auto b = bytes;
@@ -358,6 +358,13 @@ TEST(image_exe_footer) {
   REQUIRE(embedded.has_value());
   REQUIRE(embedded->has_value());
   CHECK(**embedded == img);
+
+  put_u32(exe, footer_off + 24, 30);
+  REQUIRE(image::write_file_atomic(out, exe, 0755).has_value());
+  auto old = image::read_embedded_image(out);
+  REQUIRE(!old.has_value());
+  CHECK(contains(old.error(), "embedded image has format version 30"));
+  put_u32(exe, footer_off + 24, image::kFormatVersion);
 
   // A damaged image is caught by the footer checksum.
   exe[image::kImageAlign + 40] ^= 0x10;
@@ -432,7 +439,7 @@ fun main(): Int = dispatch(0)
 }
 
 // A class with an inline array: the field flag survives the Kit encoder, the loaded class has the tail layout,
-// and the module runs. Version 28 images have no such flag, so a 28 image carrying it is corrupt.
+// and the module runs.
 TEST(image_inline_array_field_flag) {
   std::vector<uint8_t> bytes = compile_k_bytes(R"(
 class Buf(val tag: Int, n: Int) {
@@ -471,21 +478,4 @@ fun main(): Int = Buf(5, 4).total() + Frozen(3).size()
   if (!r) std::println(stderr, "  runtime error: {}", r.error());
   REQUIRE(r.has_value());
   CHECK_EQ(r->as_i32(), 12 + 5 + 3);
-
-  // The same bytes claiming version 28: the flag bit did not exist then.
-  auto old = bytes;
-  put_u32(old, 8, 28);
-  fix_checksum(old);
-  auto r28 = image::load(old);
-  REQUIRE(!r28.has_value());
-  CHECK(contains(r28.error(), "invalid field flags"));
-
-  // The compiled std's String has an inline array too, so an ordinary image needs the current version.
-  auto plain = sink_image();
-  put_u32(plain, 8, 28);
-  fix_checksum(plain);
-  CHECK(!image::load(plain).has_value());
-  put_u32(plain, 8, image::kFormatVersion);
-  fix_checksum(plain);
-  CHECK(image::load(plain).has_value());
 }

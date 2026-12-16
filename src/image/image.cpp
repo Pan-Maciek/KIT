@@ -31,9 +31,9 @@ enum TypeTag : uint8_t {
   kTagFunc = 20,    // u32 ret type, u32 n params, n × u32 param types (all earlier types)
   kTagImmArray = 21,  // as kTagArray: ref<ImmutableArray<E>>
   kTagRoArray = 22,   // as kTagArray: ref<ReadOnlyArray<E>>
-  kTagStruct = 23,    // u32 struct name (string index); version 26: n × u32 type argument (earlier types)
+  kTagStruct = 23,    // u32 struct name (string index); n × u32 type argument (earlier types)
   kTagByref = 24,     // u32 element type (index of an earlier type): byref<E>
-  kTagFuncFallible = 25,  // version 27: as kTagFunc, for fn<(...) -> !R>
+  kTagFuncFallible = 25,  // as kTagFunc, for fn<(...) -> !R>
   kTagNullable = 0x80,  // or-ed into a ref tag (6, 16, 17, 18, 20, 21, 22) or 19: the value may be null
 };
 
@@ -264,7 +264,6 @@ bool valid_class_name(std::string_view s) { return !is_reserved_type_name(s) && 
 
 class Loader {
  public:
-  uint32_t version = kFormatVersion;
   std::vector<std::string> strings;
   std::vector<Type> types;
   std::vector<CallInfo> refs;  // MethodRef table: callee, method and signature only
@@ -359,8 +358,7 @@ class Loader {
       if (tag == kTagStruct) {
         const std::string& name = str(r.u32());
         if (!valid_class_name(name)) corrupt(std::format("types: invalid struct name in type {}", i));
-        std::vector<Type> args;
-        if (version >= 26) args = type_args(r, i);
+        const auto args = type_args(r, i);
         types.push_back(Type::struct_(name, args).with_nullable(nullable));
         continue;
       }
@@ -396,7 +394,7 @@ class Loader {
                          : tag == kTagImmArray ? ArrayKind::Immutable
                                                : ArrayKind::ReadOnly;
         types.push_back(Type::ref_array(e, kind));
-      } else if (tag == kTagFunc || (tag == kTagFuncFallible && version >= 27)) {
+      } else if (tag == kTagFunc || tag == kTagFuncFallible) {
         uint32_t ri = r.u32();
         if (ri >= types.size()) corrupt(std::format("types: return type of type {} is not an earlier type", i));
         Type ret = types[ri];
@@ -439,7 +437,7 @@ class Loader {
     for (ClassInfo& c : classes) {
       c.name = str(r.u32());
       uint8_t flags = r.u8();
-      if (flags & ~(version >= 30 ? 15u : version >= 25 ? 7u : 3u)) corrupt(std::format("class '{}': invalid class flags", c.name));
+      if (flags & ~15u) corrupt(std::format("class '{}': invalid class flags", c.name));
       c.is_interface = (flags & 1u) != 0;
       c.is_abstract = (flags & 2u) != 0;
       // Class inheritance was removed (stage 2E-2): images still carry the (empty) superclass name, the overrides and
@@ -452,7 +450,7 @@ class Loader {
         f.name = str(r.u32());
         f.type = type(r.u32());
         const uint8_t field_flags = r.u8();
-        if (field_flags & ~(version >= 29 ? 3u : 1u)) corrupt(std::format("class '{}': invalid field flags", c.name));
+        if (field_flags & ~3u) corrupt(std::format("class '{}': invalid field flags", c.name));
         f.readonly = (field_flags & 1u) != 0;
         f.inline_array = (field_flags & 2u) != 0;
         f.meta = read_meta(r);
@@ -464,13 +462,11 @@ class Loader {
         vm.ret = type(r.u32());
         vm.params.resize(r.count(4, "virtual method param"));
         for (Type& pt : vm.params) pt = type(r.u32());
-        if (version >= 24) vm.type_params = read_type_params(r);
+        vm.type_params = read_type_params(r);
         vm.meta = read_meta(r);
-        if (version >= 27) {
-          const uint8_t vm_flags = r.u8();
-          if (vm_flags & ~1u) corrupt(std::format("class '{}': invalid virtual method flags", c.name));
-          vm.fallible = (vm_flags & 1u) != 0;
-        }
+        const uint8_t vm_flags = r.u8();
+        if (vm_flags & ~1u) corrupt(std::format("class '{}': invalid virtual method flags", c.name));
+        vm.fallible = (vm_flags & 1u) != 0;
       }
       if (r.count(16, "override") != 0) corrupt(std::format("class '{}': a class cannot override methods", c.name));
       c.iface_impls.resize(r.count(12, "iface impl"));
@@ -523,7 +519,7 @@ class Loader {
         f.meta = read_meta(r);
       }
       st.meta = read_meta(r);
-      if (version >= 26) st.type_params = read_type_params(r);
+      st.type_params = read_type_params(r);
     }
     expect_end(r);
     return structs;
@@ -537,7 +533,7 @@ class Loader {
       fn.ret = type(r.u32());
       uint32_t num_params = r.u32();
       uint8_t fn_flags = r.u8();
-      if (fn_flags & ~(version >= 27 ? 3u : 1u)) corrupt(std::format("function '{}': invalid function flags", fn.name));
+      if (fn_flags & ~3u) corrupt(std::format("function '{}': invalid function flags", fn.name));
       fn.is_extern = (fn_flags & 1u) != 0;
       fn.fallible = (fn_flags & 2u) != 0;
       fn.num_this_tparams = r.u16();
@@ -566,12 +562,10 @@ class Loader {
         ci.args.resize(r.count(2, "argument"));
         for (Reg& a : ci.args) a = r.u16();
         ci.type_args = read_types(r);
-        if (version >= 27) {  // the error edge of a `.try` call
-          ci.err_reg = r.u16();
-          if (ci.err_reg != kNoReg) {
-            ci.ok_block = r.u16();
-            ci.err_block = r.u16();
-          }
+        ci.err_reg = r.u16();
+        if (ci.err_reg != kNoReg) {
+          ci.ok_block = r.u16();
+          ci.err_block = r.u16();
         }
       }
       fn.members.resize(r.count(12, "member"));
@@ -595,15 +589,13 @@ class Loader {
           c.target = r.u16();
         }
       }
-      if (version >= 28) {
-        fn.handlers.resize(r.count(12, "exception handler"));
-        for (ExceptionHandler& h : fn.handlers) {
-          h.start_block = r.u16();
-          h.end_block = r.u16();
-          h.catch_class = str(r.u32());
-          h.handler_block = r.u16();
-          h.ex_reg = r.u16();
-        }
+      fn.handlers.resize(r.count(12, "exception handler"));
+      for (ExceptionHandler& h : fn.handlers) {
+        h.start_block = r.u16();
+        h.end_block = r.u16();
+        h.catch_class = str(r.u32());
+        h.handler_block = r.u16();
+        h.ex_reg = r.u16();
       }
       fn.blocks.resize(r.count(8, "block"));
       if (fn.blocks.size() > kMaxBlocks) corrupt(std::format("function '{}': too many blocks", fn.name));
@@ -614,9 +606,6 @@ class Loader {
         b.instrs.resize(n);
         for (Instr& in : b.instrs) {
           in = read_instr(code, fn.name);
-          if ((version < 27 && (in.op == Op::RetErr || is_try_call(in.op))) || (version < 28 && in.op == Op::Throw) ||
-              (version < 30 && (in.op == Op::ConstObj || in.op == Op::ConstEntries)))
-            corrupt(std::format("function '{}': invalid opcode {}", fn.name, static_cast<int>(in.op)));
         }
         expect_end(code);
       }
@@ -669,7 +658,7 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
   uint32_t section_count = h.u32();
   uint32_t reserved = h.u32();
   uint64_t checksum = h.u64();
-  if (version < kMinFormatVersion || version > kFormatVersion)
+  if (version != kFormatVersion)
     return std::unexpected(std::format("unsupported image format version {} (this kit reads version {})", version,
                                        kFormatVersion));
   if (options.verify_checksum && checksum != image_checksum(bytes))
@@ -700,7 +689,6 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
   Module m;
   try {
     Loader l;
-    l.version = version;
     l.read_strings(*known[static_cast<uint32_t>(SectionKind::Strings)]);
     l.read_types(*known[static_cast<uint32_t>(SectionKind::Types)]);
     l.read_refs(*known[static_cast<uint32_t>(SectionKind::Refs)]);

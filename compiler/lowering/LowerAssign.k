@@ -98,7 +98,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
     private fun storeLVal(lv: LVal, v: String) {
         when (lv) {
             is LocalLVal -> out.eMov(lv.reg, v)
-            is RefLVal -> out.emit(IrEffect("ref.store.t", irArgs2(lv.reg, v)))
+            is RefLVal -> out.emit(IrEffect("ref.store.t", IrArgs.of(lv.reg, v)))
             is CellLVal -> lowerer.places.emitCellStore(lv.cell, lv.type, v)
             is FieldLVal -> lowerer.places.emitFieldStore(lv.obj, lv.prop, v)
             is GlobalLVal -> lowerer.places.emitGlobalStore(lv.global, v)
@@ -109,8 +109,8 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
                 val suf = storageSuffixOf(lv.type)
                 val cv = out.coerce(v, st)
                 val im = lv.imm
-                if (im != null) out.emit(IrStore("array.store.$suf", lv.arr, irImmOperand(im), cv))
-                else out.emit(IrStore("array.store.$suf", lv.arr, irRegOperand(lv.idx), cv))
+                if (im != null) out.emit(IrStore("array.store.$suf", lv.arr, IrOperand.imm(im), cv))
+                else out.emit(IrStore("array.store.$suf", lv.arr, IrOperand.reg(lv.idx), cv))
             }
             is IndexedLVal -> {
                 lv.index.valueTemp!!.reg = v
@@ -136,7 +136,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
         }
         val t = e.type
         val op = arithOpName(if (e.increment) BinaryOp.Add else BinaryOp.Sub, t.kind)
-        val one: IrImm = if (t.isKind(SemTypeKind.Double)) IrF64Imm(1.0) else irInt(1L)
+        val one: IrImm = if (t.isKind(SemTypeKind.Double)) IrF64Imm(1.0) else IrIntImm(1L)
         val tgt = e.target
         if (tgt is NameExpr && tgt.sym != null && !tgt.sym!!.boxed) {
             val r = lowerer.lookupVar(tgt.sym!!)

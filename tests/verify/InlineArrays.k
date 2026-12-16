@@ -16,7 +16,7 @@ fun runInlineArrays(s: Suite) {
     inlineStringLayouts(s)
 }
 
-private fun inlineIdx(): IrOperand = irImmOperand(irInt(0L))
+private fun inlineIdx(): IrOperand = IrOperand.imm(IrIntImm(0L))
 
 private fun addInlineField(c: IrClass, name: String, type: String, readonly: Boolean) {
     val f = IrField(name, ty(type), readonly)
@@ -56,7 +56,7 @@ private fun inlineAcceptsProgram(s: Suite) {
     b.add(fieldStore("field.store.i32", "b", "Buf", "tag", "n"))
     b.add(IrStore("field.array.store.i32", "b", inlineIdx(), "n"))
     b.add(IrBinary("v", "field.array.load.i32", "b", inlineIdx()))
-    b.add(IrBinary("w", "field.array.load.i32", "b", irRegOperand("n")))
+    b.add(IrBinary("w", "field.array.load.i32", "b", IrOperand.reg("n")))
     b.add(IrUnary("len", "field.array.len", "b"))
     b.add(bin("v", "add.i32", "v", "len"))
     s.accepts("inline.acceptsProgram",
@@ -110,7 +110,7 @@ private fun inlineTypeMismatches(s: Suite) {
         "inline array element has type i32, but 'field.array.load.i64' accesses i64")
     inlineOne(s, "storeValueType", "b:ref<Buf>; v:f64", IrStore("field.array.store.i32", "b", inlineIdx(), "v"),
         "value operand %v has type f64, expected i32")
-    inlineOne(s, "indexType", "b:ref<Buf>; v:i32; i:f64", IrBinary("v", "field.array.load.i32", "b", irRegOperand("i")),
+    inlineOne(s, "indexType", "b:ref<Buf>; v:i32; i:f64", IrBinary("v", "field.array.load.i32", "b", IrOperand.reg("i")),
         "has type f64, expected i32")
     inlineOne(s, "lenIntoWrongType", "b:ref<Buf>; n:i64", IrUnary("n", "field.array.len", "b"),
         "destination %n has type i64, expected i32")
