@@ -707,7 +707,6 @@ private fun instantiateType(vc: VerifyContext, t: IrType, args: ArrayList<IrType
 }
 
 private fun verifyCallT(vc: VerifyContext, ins: ImgInstr, ci: ImgCall, calleeIdx: Int, slotIdx: Int) {
-    val fn = vc.fn!!
     val eq = ci.method == "equals"
     if (ci.callee != "Any" || (!eq && ci.method != "hashCode") || !ci.typeArgs.isEmpty()) {
         vc.error("'call.t' supports only Any::equals and Any::hashCode")

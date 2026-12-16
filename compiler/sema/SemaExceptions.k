@@ -40,7 +40,6 @@ internal class ExceptionChecker(private val body: BodyChecker) {
         val st = scopes.fnState()
         val entry = st.facts.copy()
         var result = body.branches.checkBody(e.body, expected, used)
-        var resultFrom: Expr = e.body
         e.mutates = e.body.mutates
         var joined: Facts? = if (result.isNothing()) null else st.facts
         var allNothing = result.isNothing()
@@ -64,7 +63,7 @@ internal class ExceptionChecker(private val body: BodyChecker) {
             e.mutates = e.mutates || clause.body.mutates
             if (t.isNothing()) continue
             val end = st.facts
-            joined = if (joined == null) end else checker.intersectFacts(joined!!, end)
+            joined = if (joined == null) end else checker.intersectFacts(joined, end)
             if (used) {
                 val boxed = body.boxBranch(clause.body, t, expected)
                 result = if (allNothing) boxed else body.unify(result, boxed, clause.loc, "'try'")

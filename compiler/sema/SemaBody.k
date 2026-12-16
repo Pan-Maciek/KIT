@@ -83,7 +83,6 @@ class BodyChecker(val checker: Checker) {
             }
             g.type = inf
         }
-        val final = g.type
         scopes.popScope()
         scopes.leave(saved)
         checker.typeEnv = savedEnv

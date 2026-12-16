@@ -5,7 +5,6 @@
 //   }
 
 import kit.collection.*
-import kit.core.*
 
 internal fun tupleClassDecl(shape: TupleShape): ClassDecl {
     val loc = shape.loc

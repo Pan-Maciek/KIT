@@ -417,7 +417,6 @@ private fun checkDefaults(vc: VerifyContext, fn: ImgFunction) {
         for (ins in b.instrs) {
             vc.instr = ins
             collectReads(fn, ins, reads)
-            val s = ins.info.shape
             // The stored value is the last read of both store shapes.
             val stored = ins.op == Opcode.FieldStore || ins.op == Opcode.ArrayStore
             val n = if (stored) reads.size() - 1 else reads.size()

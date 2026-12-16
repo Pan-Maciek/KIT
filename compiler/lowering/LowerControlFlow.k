@@ -169,7 +169,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
             subType = se.type
             subReg = lowerer.lower(se)
             if (out.isVar(subReg)) {
-                val copy = out.temp(subType!!)
+                val copy = out.temp(subType)
                 out.eMov(copy, subReg)
                 subReg = copy
             }

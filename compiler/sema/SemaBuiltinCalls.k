@@ -280,12 +280,12 @@ class BuiltinCallChecker(val body: BodyChecker) {
                     checker.error(startOf(arg1), "type mismatch: expected (Int) -> T, found ${fnT.name()}")
                     return tc.errorT
                 }
-                elem = (fnT as FuncType).ret
+                elem = fnT.ret
             }
             if (!ok) return tc.errorT
             val p = poisonedArgs(c)
             if (p != null) return p
-            val fin = elem!!
+            val fin = elem
             if (fin.isError()) return tc.errorT
             if (fin.isUnit() || fin.isNothing()) {
                 checker.error(c.loc, "arrays of ${fin.name()} are not supported")

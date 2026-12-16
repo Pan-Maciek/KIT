@@ -1,7 +1,6 @@
 // Builtin functions, primitive methods, arrays and integer conversions.
 
 import kit.collection.*
-import kit.io.*
 
 import kit.core.*
 
