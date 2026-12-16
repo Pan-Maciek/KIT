@@ -323,29 +323,49 @@ example linker `--wrap=malloc/free`, a header before the payload, or a custom al
 debug allocator mode can detect some double frees/leaks; the ownership contract remains
 required for correctness.
 
-## 7. Implementation checklist for Stage 1
+## 7. First implementation stage (Stage 1 vertical slice)
+
+**Goal:** call bundled C functions directly from Kit with scalar arguments/results, and make
+`@Intrinsic("exit")` a real JIT-handled extern. No project-supplied libraries, no native
+memory, and no dynamic linking.
+
+In scope:
 
 1. **Front end:** parse/format `@C` and `@Intrinsic` alongside `@Native`; retain legacy
    unannotated externs; semantic/verifier validation and diagnostics.
 2. **IR/image/linker:** extern binding kind + name, image round trip, linker merge/conflict
    rules, verifier checks, image version/seed update.
-3. **Intrinsics:** registry and JIT lowering for `exit`; replace `rtExit`/`exitProcess` in
-   `std/kit/io/IO.k` and remove the old `kit.rt.exit` native; update tests and bootstrap seed.
-4. **Bundled native library and symbol table:** small C functions compiled by CMake and linked
-   into `kitrt`/`kit`; generated/hand-maintained symbol table for resolution; tests covering
-   JIT and precompiled executables.
+3. **Intrinsics:** registry and JIT lowering for `exit` in every tier/precompiled code; replace
+   `rtExit`/`exitProcess` in `std/kit/io/IO.k` and remove the old `kit.rt.exit` native; update
+   tests and bootstrap seed.
+4. **Bundled native library and symbol table:** a small C static library compiled by CMake and
+   linked into `kitrt`/`kit`; a `KitNativeSymbol` table compiled with it; runtime name → address
+   map; tests covering JIT and precompiled executables.
 5. **Asmjit C ABI stubs:** scalar signatures, register and stack arguments, `Double` returns,
-   `Unit`; direct/slow-path integration and tests (`abs`-style functions, many arguments,
-   mixed int/double, negative values). Verify `kit run` and `kit build` paths.
-6. **Project static libraries:** parse `[native] static_libs`, implement the relink/temporary
-   executable path for `kit build`/`kit run`/`kit test`, generated binding table, and clear
-   diagnostics for missing archives/linker/unresolved symbols.
+   `Unit`; begin by invoking the stub from the existing slow-call/helper path so all tiers and
+   precompiled images work without per-tier call lowering. Direct call-site code generation is
+   a follow-up optimization. Tests include many arguments, mixed int/double, and negative
+   values, through both `kit run` and `kit build`.
 
-## 8. Open decisions
+Explicit non-goals for this slice:
 
-- Whether Stage 1 ships project `[native]` relinking immediately after the bundled library, or
-  first exposes `[native]` parsing/validation and completes relinking in the next slice. (The
-  bundled library alone can finish the syntax/intrinsic/C-call work earlier.)
+- `[native] static_libs` manifest, relinking runtime artifacts, and requiring a host C
+  compiler/linker at `kit run`/`kit build` time (next slice).
+- Pointers, strings, arrays, native memory/`NativeBuffer`, and GC reclamation.
+- Structs by value, variadics, callbacks, narrow integer types, `errno` helpers.
+- Dynamic linking/`dlsym`.
+- Intrinsics other than `exit`.
+
+Suggested landing order: (a) front-end/IR/image metadata for binding kinds, (b) `@Intrinsic`
+registry + `exit` and the std/bootstrap migration, (c) bundled native library + table + asmjit
+scalar stub and C-call tests.
+
+## 8. Later slices and open decisions
+
+- **Stage 1b — project static libraries:** parse `[native] static_libs`, implement the
+  relink/temporary executable path for `kit build`/`kit run`/`kit test`, generated binding
+  table, and clear diagnostics for missing archives/linker/unresolved symbols.
+- **Stage 2 — native memory and GC managed buffers**, as described in §6.
 - How `kit` locates/ships the linkable runtime artifacts for project-native builds.
 - The exact native pointer surface API for Stage 2: raw pointer type vs borrowed
   `byref`/spans that retain the `NativeBuffer` owner, and where `NativeBuffer`/C-string
