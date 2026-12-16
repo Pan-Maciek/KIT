@@ -1,6 +1,7 @@
-// Advent of Code 2026, Day 5: Rhythmic Factory (Part 1)
+// Advent of Code 2026, Day 5: Rhythmic Factory
 // Reads fancy microwave buttons from stdin and prints the sum of all distinct
-// numbers reachable from 0 in at most three button presses.
+// numbers reachable from 0 in at most three button presses (Part 1), and with
+// any number of presses under a four-digit screen limit (Part 2).
 //   kit run examples/aoc-2026/day05.k < inputs/day05.txt
 
 import kit.collection.*
@@ -122,5 +123,26 @@ fun main() {
         frontier = next
     }
 
+    val reachable = HashSet<Int>()
+    val queue = ArrayList<Int>()
+    reachable.add(0)
+    queue.add(0)
+    var sumAll = 0L
+    var head = 0
+    while (head < queue.size()) {
+        val value = queue[head]
+        head++
+        for (k in 0 until buttons.size()) {
+            var result = buttons[k].apply(value.toLong())
+            if (result > 9999L) result = value.toLong()
+            val next = result.toInt()
+            if (reachable.add(next)) {
+                queue.add(next)
+                sumAll += next.toLong()
+            }
+        }
+    }
+
     println("Part 1: $sum")
+    println("Part 2: $sumAll")
 }

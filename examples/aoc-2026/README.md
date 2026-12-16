@@ -141,8 +141,9 @@ Part 2: 29
 - Solution: [`day05.k`](day05.k)
 
 The program models each microwave button with a `Button` trait, then runs a
-three-step breadth-first search from `0` and sums every newly reached number
-once.
+three-step breadth-first search from `0` (Part 1). For Part 2 it runs a full
+breadth-first search over the 0–9999 screen range, treating any button result
+above 9999 as a no-op.
 
 ```sh
 kit run examples/aoc-2026/day05.k < inputs/day05.txt
@@ -157,6 +158,7 @@ Example input:
 ```text
 $ kit run examples/aoc-2026/day05.k < example.txt
 Part 1: 4268
+Part 2: 35332647
 ```
 
 ## Verifying solutions
