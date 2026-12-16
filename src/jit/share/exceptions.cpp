@@ -123,6 +123,7 @@ std::optional<Landing> JitImpl::prepare_throw(Object* ex, bool passed_on) {
   if (std::optional<Landing> at = find_handler(mt)) {
     at->frame->regs[at->ex_reg] = reinterpret_cast<uint64_t>(ex);
     task.frame_top = at->frame + 1;
+    abandon_inits(task.frame_top);
     return at;
   }
   if (passed_on) {
@@ -146,6 +147,7 @@ std::optional<Landing> JitImpl::prepare_throw(Object* ex, bool passed_on) {
   error = std::move(msg);
   rec->status = kStatusError;
   task.frame_top = rec->frame_base;
+  abandon_inits(task.frame_top);
   return std::nullopt;
 }
 
@@ -210,6 +212,7 @@ std::optional<Landing> JitImpl::prepare_fault(uint32_t kind, const Instr* in, co
   // faulting one was not at a safepoint, so its slots need not be what a collection can read.
   // (A function with handlers is compiled so that they are.)
   task.frame_top = at ? at->frame + 1 : rec->frame_base;
+  abandon_inits(task.frame_top);
   Object* ex = nullptr;
   {
     Heap& heap = vm.heap_;
@@ -247,6 +250,7 @@ std::optional<Landing> JitImpl::prepare_fault(uint32_t kind, const Instr* in, co
   error = std::move(msg);
   rec->status = kStatusError;
   task.frame_top = rec->frame_base;
+  abandon_inits(task.frame_top);
   return std::nullopt;
 }
 

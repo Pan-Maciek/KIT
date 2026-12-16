@@ -253,6 +253,11 @@ class BodyCompiler {
 
   bool needs_init_check(const Instr& in) const;
   void init_check(const Instr& in);
+  // `const.obj` / `const.entries`, with the check that runs the class's initializer first if need be.
+  void const_immortal(const Instr& in);
+  void immortal_check(const Instr& in, uint32_t class_index);
+  // The class of the singleton that type test `type_op` is for, else kUnresolved: then it is a pointer compare.
+  uint32_t singleton_target(uint32_t type_op) const;
   Mem global(const Instr& in);
   bool mul_const(const Instr& in, bool wide);
   void emit_hash(const Instr& in);

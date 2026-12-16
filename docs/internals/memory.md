@@ -31,6 +31,12 @@ Deviations from the draft, decided while implementing:
 - **The "image heap" is a stand-in:** a non-moving, never-scanned chunk list owned by the
   `Heap` (`alloc_image_string`), filled when the VM loads a module. Image objects
   have no header bit of their own: they are recognised by address.
+- **Immortal instances** (`class C immortal N`, [objects.md](../design/objects.md) §4) are made when the VM loads
+  the module, `align8(size)` apart, with headers like any object: in the image area if the class has no ref field,
+  else in a second non-moving area of the `Heap` (`alloc_immortal_instances`) whose ref slots the VM registers with
+  the `RootRegistry`, one block per class, as for globals. So a ref field of an immortal object needs no card: the
+  store barrier's range test skips it and every collection scans it. `ImmutableArray<C>` of the entries is an image
+  array (`alloc_image_array`), made on first use; it only names immortal objects.
 - **Recognising non-heap pointers:** the GC only evacuates pointers that fall into the
   from-space; anything else (null, image objects, objects already copied) is left alone.
   This replaces the draft's "pointer in the image range" test and costs two compares.

@@ -36,6 +36,7 @@ JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std
   ctx.code_table = code_table;
   ctx.globals = in.globals_.data();
   ctx.global_ready = in.global_ready_.data();
+  ctx.immortal_ready = in.immortal_ready_.data();
   ctx.slots_end = task.slots + task.slot_capacity;
   ctx.impl = this;
   ctx.entry = nullptr;
@@ -164,6 +165,16 @@ JitImpl::~JitImpl() {
   jit_os::release_table(body_table, kCodeTableCapacity * sizeof(void*));
 }
 
+uint32_t JitImpl::immortal_receiver(const FnBody& b, std::size_t call_index) const {
+  if (auto it = b.exact_receiver.find(static_cast<uint32_t>(call_index)); it != b.exact_receiver.end()) return it->second;
+  const CallInfo& ci = b.fn->calls[call_index];
+  if (ci.args.empty()) return kUnresolved;
+  const Type t = b.reg_types[ci.args[0]];
+  if (!t.is_ref() || t.is_untyped_ref() || !t.is_class() || !t.type_args().empty()) return kUnresolved;
+  const uint32_t cls = vm.module_.class_index(t.class_name());
+  return cls != kUnresolved && vm.module_.classes[cls].is_immortal() ? cls : kUnresolved;
+}
+
 // "name" or "name<T, U>": the function and the element types of this instance.
 std::string JitImpl::body_name(const FnBody& b) const {
   std::string what = b.fn->name;
@@ -288,6 +299,7 @@ std::vector<DeoptPoint> JitImpl::plan_bets(const FnBody& b) {
         if (const CallInfo& ci = fn.calls[call_index];
             in.op == Op::CallIface && uniform_accessor(ci.callee_index, ci.slot_index))
           continue;
+        if (immortal_receiver(b, call_index) != kUnresolved) continue;  // called directly
         const ReceiverProfile& rp = b.profile->receivers.at(call_index);
         if (rp.other != 0 || rp.total() < need || !rp.entries[0].mt || rp.entries[1].mt) continue;
         auto target = vm.dispatch(b, call_index, in.op, rp.entries[0].mt);
@@ -354,7 +366,7 @@ void JitImpl::promote(const FnBody& b) {
     }
   }
   if (options.ssa) {
-    if (auto ssa = ssa_view(view ? *view : b)) {
+    if (auto ssa = ssa_view(view ? *view : b, vm.immortal_ready_.data())) {
       compose(std::move(ssa->where));
       stats.ssa_regs_in += (view ? view : &b)->fn->regs.size();
       stats.ssa_regs_out += ssa->view->fn->regs.size();
@@ -501,6 +513,14 @@ uint64_t JitImpl::reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint3
     }
     case RelocKind::ClosureBodyId: return b.closure_sites.at(a).body->id;
     case RelocKind::SpecCalleeId: return (b.origin ? *b.origin : b).deopts.at(a).target->id;
+    case RelocKind::ImmortalInstance:
+      return address(vm.immortal_base_.at(a) + std::size_t{bb} * vm.immortal_stride_.at(a));
+    case RelocKind::ImmortalEntries: return address(vm.immortal_entries(a));
+    case RelocKind::ExactCalleeId: {
+      auto r = dispatch_exact(b, a, bb);
+      if (!r) jit_fatal(r.error());
+      return (*r)->id;
+    }
     case RelocKind::Helper: return helper_address(static_cast<Helper>(a));
   }
   jit_fatal("unknown relocation");
@@ -675,6 +695,7 @@ void JitImpl::prepare_raise(uint32_t kind, const Instr* in) {
     pending_exit = false;
     rec->status = kStatusExit;
     task.frame_top = rec->frame_base;
+    abandon_inits(task.frame_top);
     return;
   }
   // The top frame is the one that faulted (or, for a stack overflow in a
@@ -686,6 +707,7 @@ void JitImpl::prepare_raise(uint32_t kind, const Instr* in) {
   error = std::move(msg);
   rec->status = kStatusError;
   task.frame_top = rec->frame_base;
+  abandon_inits(task.frame_top);
 }
 
 void JitImpl::append_trace(std::string& msg) const {

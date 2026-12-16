@@ -87,8 +87,8 @@ inline Reg edge_def(const Function& fn, const Block& b, std::size_t successor) {
 // Per block: 1 if some jump to it goes backwards (a loop header).
 std::vector<uint8_t> loop_headers(const Function& fn);
 
-// Whether `in` accesses a global that is not ready yet, so that its code has to
-// run the initializer. A global that is ready when its user is compiled stays ready.
+// Whether `in` accesses a global or an immortal class that is not ready yet, so that its code has to
+// run the initializer. What is ready when its user is compiled stays ready.
 bool needs_init_check(const JitImpl& j, const FnBody& b, const Instr& in);
 
 struct BodyAnalysis {

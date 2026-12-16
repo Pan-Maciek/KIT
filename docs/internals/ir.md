@@ -339,9 +339,11 @@ is not generic, extern or fallible, and takes `ref<C>` (the instance) when `N = 
 `ref<ImmutableArray<C>>` (the entries) when `N > 1`. Only the runtime runs it: a `call` or `closure.new`
 of it is rejected.
 
-**Status:** the format, linker and verifier are implemented; the runtime is not yet. A function that uses
-`const.obj` or `const.entries` fails when it is first called
-(`'const.obj' is not supported by this runtime yet`).
+**Initialization** is lazy and per VM: the first `const.obj` or `const.entries` of `C` that runs calls `F`, then
+gives the address. One that runs while `F` is running (in `F` itself or in what it calls) is the error
+`cyclic initialization of 'C'`. If `F` does not return (a fault, a `throw` that leaves it, `Process.exit`), `C`
+is uninitialized again and the next access runs `F` again, on the instances as `F` left them. `is.type`,
+`cast` and a dead `F`-less access never run `F`.
 
 ### Readonly fields
 

@@ -230,13 +230,15 @@ StringObject* Heap::alloc_string(const MethodTable* string_mt, std::string_view 
   return reinterpret_cast<StringObject*>(s);
 }
 
-std::byte* Heap::alloc_image(std::size_t size) {
+std::byte* Heap::alloc_image(std::size_t size) { return bump(image_, size); }
+
+std::byte* Heap::bump(std::vector<ImageChunk>& chunks, std::size_t size) {
   size = align8(size);
-  if (image_.empty() || image_.back().size - image_.back().used < size) {
+  if (chunks.empty() || chunks.back().size - chunks.back().used < size) {
     std::size_t chunk = std::max(size, kImageChunkSize);
-    image_.push_back({std::make_unique<std::byte[]>(chunk), chunk, 0});  // value-initialized: zeroed
+    chunks.push_back({std::make_unique<std::byte[]>(chunk), chunk, 0});  // value-initialized: zeroed
   }
-  ImageChunk& c = image_.back();
+  ImageChunk& c = chunks.back();
   std::byte* p = c.mem.get() + c.used;
   c.used += size;
   return p;
@@ -258,6 +260,20 @@ ClosureObject* Heap::alloc_image_closure(const MethodTable* mt, uint32_t body_id
   c->body_id = body_id;
   c->num_captures = 0;
   return c;
+}
+
+ArrayObject* Heap::alloc_image_array(const MethodTable* mt, uint32_t length) {
+  auto* a = reinterpret_cast<ArrayObject*>(alloc_image(array_size(mt->component_size, length)));
+  a->header_word = header_for(mt);
+  a->length = length;
+  return a;
+}
+
+std::byte* Heap::alloc_immortal_instances(const MethodTable* mt, uint32_t count) {
+  const std::size_t stride = align8(mt->base_size);
+  std::byte* base = bump(mt->has_refs() ? immortal_ : image_, stride * count);
+  for (uint32_t i = 0; i < count; ++i) reinterpret_cast<Object*>(base + i * stride)->header_word = header_for(mt);
+  return base;
 }
 
 // --- roots -------------------------------------------------------------------
@@ -286,9 +302,13 @@ bool Heap::in_heap(const void* p) const {
          (b >= eden_[eden_index_].begin && b < alloc_.top);
 }
 
-bool Heap::in_image(const void* p) const {
+bool Heap::in_image(const void* p) const { return contains(image_, p); }
+
+bool Heap::in_immortal(const void* p) const { return contains(immortal_, p); }
+
+bool Heap::contains(const std::vector<ImageChunk>& chunks, const void* p) {
   auto* b = static_cast<const std::byte*>(p);
-  for (const ImageChunk& c : image_)
+  for (const ImageChunk& c : chunks)
     if (b >= c.mem.get() && b < c.mem.get() + c.used) return true;
   return false;
 }

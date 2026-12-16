@@ -37,6 +37,9 @@ enum class RelocKind : uint8_t {
   CalleeId,          // the body id `call` a resolves to (shared code only)
   ClosureBodyId,     // the body id `closure.new` a allocates for (shared code only)
   SpecCalleeId,      // the body id tier 3 code calls after bet a (shared code only)
+  ImmortalInstance,  // instance b of the immortal class a (Module::classes index)
+  ImmortalEntries,   // the `entries` array of the immortal class a
+  ExactCalleeId,     // the body id `call` a runs on the immortal class b (shared code only)
   Helper,            // runtime helper a (jit/share/runtime_helpers.cpp)
 };
 
@@ -49,7 +52,7 @@ struct Reloc {
 // 'KCOD'. A section that does not start with this is an older code section
 // (no identity) and is rejected before any relocation.
 inline constexpr uint32_t kCodeMagic = 0x4B434F44;
-inline constexpr uint32_t kCodeVersion = 9;
+inline constexpr uint32_t kCodeVersion = 10;
 
 // One thing code shared between instantiations reads from the running body's
 // pool: `reloc_value(body, kind, a, b)`.

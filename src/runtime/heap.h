@@ -127,6 +127,13 @@ class Heap {
   // must never be made to refer to a GC-heap object.
   StringObject* alloc_image_string(const MethodTable* string_mt, std::string_view utf8);
   ClosureObject* alloc_image_closure(const MethodTable* mt, uint32_t body_id);
+  // An image array of `length` zeroed elements (the `entries` of an immortal class). It is never scanned: its
+  // elements must not be GC-heap objects.
+  ArrayObject* alloc_image_array(const MethodTable* mt, uint32_t length);
+  // The `count` instances of an immortal class (docs/design/objects.md §4.1), align8(mt->base_size) apart, zeroed
+  // apart from their headers, non-moving and never collected. A ref-free class goes to the image area; one with ref
+  // fields to the immortal arena, and the caller must register those slots with roots().
+  std::byte* alloc_immortal_instances(const MethodTable* mt, uint32_t count);
 
   // Forces a full collection: everything live ends up in the old generation.
   void collect();
@@ -167,6 +174,7 @@ class Heap {
   bool in_heap(const void* p) const;  // inside a used part of the GC heap
   bool in_old(const void* p) const;   // inside the used part of the old generation
   bool in_image(const void* p) const;
+  bool in_immortal(const void* p) const;  // inside the arena of ref-bearing immortal instances
   HeapStats stats() const;
   const HeapOptions& options() const { return options_; }
   bool stress() const { return options_.stress; }
@@ -261,7 +269,10 @@ class Heap {
     std::unique_ptr<std::byte[]> mem;
     std::size_t size = 0, used = 0;
   };
+  static std::byte* bump(std::vector<ImageChunk>& chunks, std::size_t size);
+  static bool contains(const std::vector<ImageChunk>& chunks, const void* p);
   std::vector<ImageChunk> image_;
+  std::vector<ImageChunk> immortal_;  // ref-bearing immortal instances: writable, their ref slots are roots
 };
 
 // A scope for Handles, like V8's HandleScope: handles created while it is

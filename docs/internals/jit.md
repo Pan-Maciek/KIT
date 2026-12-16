@@ -343,6 +343,28 @@ rely on the same property.
   is a 64-bit immediate emitted by `emit_runtime_ptr()` and recorded as a relocation (see
   "Precompiled code"). Body ids are 32-bit immediates and are not relocated.
 
+### Immortal instances
+
+`const.obj` / `const.entries` ([ir.md](ir.md#immortal-classes)) are a 64-bit immediate (`RelocKind::ImmortalInstance`
+/ `ImmortalEntries`): the storage exists before any code is made or loaded ([memory.md](memory.md)).
+
+- **Lazy initialization.** Unless the class is ready when the code is compiled (always so without an initializer;
+  ready classes stay ready), the access first tests `JitContext::immortal_ready[class] == 1`. Out of line,
+  `h_immortal_init` asks `Vm::prepare_immortal`, the code calls the initializer body with the instance or the
+  entries as its argument, and calls the helper again to mark the class ready. The states are 0 (not run), 1
+  (ready) and 2 (running; asking again is a cycle). `JitImpl::initializing` records the frame each running
+  initializer takes; every place that cuts frames (`prepare_raise`, `prepare_throw`, `prepare_fault`) calls
+  `abandon_inits`, which puts the classes of the cut initializers back to 0. A handler inside the initializer's
+  own frame or above leaves it running. Such an access is a safepoint, so its body has a frame.
+- **Type tests.** `is.type` / `cast` to a singleton (`immortal 1`) compare the reference with the instance's
+  address: no load from the object, no null test for `is.type` (`cast` still lets null through), no
+  initialization.
+- **Tier 2 and 3.** A `call.iface` whose receiver is statically an immortal class, or is a `const.obj` by SSA
+  (`FnBody::exact_receiver`), is a direct call of that class's method after the null check: no receiver bet and
+  no table load (shared code reads the body id from the pool, `ExactCalleeId`). SSA treats a `const.obj` /
+  `const.entries` of a ready class as pure (dead ones go), marks all of them non-null, and folds `eq.ref` /
+  `ne.ref` of `const.obj`, `const.entries` and `const.null` (ready or not).
+
 ### Precompiled code
 
 `kit build` compiles the program and stores the code in the image's `Code` section; `kitrt` loads it
@@ -353,12 +375,13 @@ before running anything (`src/jit/precompiled.*`, `Jit::precompile` / `load_prec
   instances) in an order that depends only on the module. The build and the executable therefore
   give each body the same id. Each body also stores its closed type arguments as text
   (`element_spelling`), so the loader can check that the id still denotes that instantiation.
-  The section starts with magic `KCOD` and version 6; a section without that magic, or with
+  The section starts with magic `KCOD` and a version (`kCodeVersion`); a section without that magic, or with
   another version, is rejected before any relocation. The walk stops at type
   arguments nested 8 deep, which bounds polymorphic recursion; anything beyond is compiled on first
   call.
 - **Relocations** are symbolic and relative to their body: the body, an instruction, one of its
-  MethodTables or their `mt_off`s, string literals or closure singletons, or a runtime helper. Generic bodies have
+  MethodTables or their `mt_off`s, string literals, closure singletons, immortal instances or entries, or a runtime
+  helper. Generic bodies have
   only helper relocations and a pool instead ("Shared generic code").
 - **Loading** checks the magic, version, body count, function index and closed arguments, then
   copies all code blocks into one piece, patches it, fills the pools and fills the code table. A mismatch is fatal

@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -148,6 +149,9 @@ struct FnBody : FrameBody {
   std::vector<StringObject*> owned_strings;
   std::vector<InlineScope> scopes;
   std::vector<int32_t> block_scope;
+  // SSA views: per Function::calls index of a `call.iface` whose receiver is a `const.obj`, the class (Module::classes
+  // index) of it, whatever the register's static type says.
+  std::unordered_map<uint32_t, uint32_t> exact_receiver;
   // The views made for this body, kept while activations may run in them, and the
   // view whose code is `tier_code[tier]` (null: the body itself).
   mutable std::vector<std::unique_ptr<FnBody>> views;
@@ -294,6 +298,21 @@ class Vm {
   // before asking again. nullptr: nothing, the access goes ahead. An error: a
   // cyclic initialization.
   std::expected<const FnBody*, std::string> prepare_global(uint32_t gi, bool load);
+  // Immortal classes (docs/design/objects.md §4), all per class (null / 0 for a normal one): instance 0, the
+  // distance to the next, the `ImmutableArray<C>` of all of them (made on first request), and the state of their
+  // initializer: 0 not run, 1 ready (also without one), 2 running. Compiled code holds these addresses.
+  std::vector<std::byte*> immortal_base_;
+  std::vector<uint32_t> immortal_stride_;
+  std::vector<ArrayObject*> immortal_entries_;
+  std::vector<uint8_t> immortal_ready_;  // never resized: compiled code holds its address
+  std::deque<RefMap> immortal_ref_maps_;
+  std::vector<RootRegistration> immortal_roots_;  // the ref slots of ref-bearing instances
+  void load_immortals();
+  ArrayObject* immortal_entries(uint32_t class_index);
+  // What `const.obj` / `const.entries` of class `class_index` does first while it is not ready. A body: its
+  // initializer, which the caller runs before JitImpl marks the class ready. nullptr: ready. An error: a cyclic
+  // initialization.
+  std::expected<const FnBody*, std::string> prepare_immortal(uint32_t class_index);
   std::optional<int32_t> exit_code_;
   NativeFault native_fault_ = NativeFault::None;  // of the last native call
   std::unordered_map<std::string, NativeEntry> natives_;

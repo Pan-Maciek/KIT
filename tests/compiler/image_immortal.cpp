@@ -185,11 +185,12 @@ TEST(image_immortal_roundtrip_and_link) {
     if (!loaded) std::println(stderr, "  {}", loaded.error());
     REQUIRE(loaded.has_value());
     check_loaded(*loaded);
-    // Not run yet: the VM rejects the body with a message instead of crashing.
+    // It runs: `main` returns the number of entries.
     Vm vm(*loaded);
     auto r = vm.call("main", {});
-    REQUIRE(!r.has_value());
-    CHECK(contains(r.error(), "'const.obj' is not supported by this runtime yet"));
+    if (!r) std::println(stderr, "  {}", r.error());
+    REQUIRE(r.has_value());
+    CHECK_EQ(r->as_i32(), 3);
     // Version 29 has neither the class flag nor the instructions.
     std::vector<uint8_t> old = bytes;
     old[8] = 29;

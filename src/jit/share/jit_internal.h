@@ -49,7 +49,7 @@ enum RaiseKind : uint32_t {
 enum class Helper : uint32_t {
   Raise, New, NewArray, NewClosure, Dispatch, Print, Global,
   Fmod, F64ToI32, F64ToI64, F64ToU32, F64ToU64, EqF64Same, HashF64, Hot, Deopt, EqStruct, HashStruct, Throw,
-  NewInline,
+  NewInline, ImmortalInit,
 };
 
 inline constexpr uint32_t kNoBlock = 0xFFFFFFFF;
@@ -131,6 +131,7 @@ struct JitContext {
   uint32_t tier_loops;
   uint32_t t1_calls;
   uint32_t t1_loops;
+  const uint8_t* immortal_ready;  // per class (Vm::immortal_ready_): 1 once an immortal class is initialized
 };
 
 struct JitImpl {
@@ -171,6 +172,25 @@ struct JitImpl {
   std::vector<uint8_t> precompile();
   void load_precompiled(std::span<const uint8_t> bytes);
   bool global_ready(uint32_t gi) const { return vm.global_ready_[gi] != 0; }
+  bool immortal_ready(uint32_t class_index) const { return vm.immortal_ready_[class_index] == 1; }
+  // The immortal class that is the static type of the receiver of call `call_index` of `b` (or, in an SSA view, the
+  // class of the `const.obj` it is), else kUnresolved. Tier 2 and 3 code calls its method directly.
+  uint32_t immortal_receiver(const FnBody& b, std::size_t call_index) const;
+
+  // The immortal initializers that are running, innermost last, with the Task::Frame each one's activation takes.
+  struct Initializing {
+    uint32_t class_index;
+    const Task::Frame* frame;
+  };
+  std::vector<Initializing> initializing;
+  // Unwinding cut the frames from `top` on: the initializers among them did not finish, so their classes are not
+  // initialized (docs/design/objects.md §4.3).
+  void abandon_inits(const Task::Frame* top) {
+    while (!initializing.empty() && initializing.back().frame >= top) {
+      vm.immortal_ready_[initializing.back().class_index] = 0;
+      initializing.pop_back();
+    }
+  }
   std::expected<std::optional<uint64_t>, std::string> enter(const FnBody& b, uint64_t* regs);
 
   // Error path.
@@ -215,6 +235,7 @@ struct JitImpl {
   static void* h_hot(JitContext* ctx, const FnBody* b, uint32_t block, uint32_t from);
   static void* h_deopt(JitContext* ctx, const FnBody* b, uint32_t id);
   static int64_t h_global(JitContext* ctx, uint32_t gi, uint32_t load);
+  static int64_t h_immortal_init(JitContext* ctx, uint32_t class_index, uint32_t done);
   static Object* h_new(JitContext* ctx, const MethodTable* mt);
   static ArrayObject* h_new_array(JitContext* ctx, const MethodTable* mt, uint32_t len);
   static Object* h_new_inline(JitContext* ctx, const MethodTable* mt, uint32_t len);
@@ -226,6 +247,10 @@ struct JitImpl {
 
   std::expected<const FnBody*, std::string> resolve_call(const FnBody& b, std::size_t i) {
     return vm.resolve_call(b, i);
+  }
+  // What call.iface `i` of `b` runs on an object of the immortal class `class_index`.
+  std::expected<const FnBody*, std::string> dispatch_exact(const FnBody& b, std::size_t i, uint32_t class_index) {
+    return vm.dispatch(b, i, Op::CallIface, vm.types_.class_mt(class_index));
   }
   std::expected<const FnBody::ClosureSite*, std::string> resolve_closure(const FnBody& b, std::size_t i) {
     return vm.resolve_closure(b, i);

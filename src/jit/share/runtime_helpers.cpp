@@ -172,6 +172,25 @@ int64_t JitImpl::h_global(JitContext* ctx, uint32_t gi, uint32_t load) {
   return *res ? static_cast<int64_t>((*res)->id) : -1;
 }
 
+// Vm::prepare_immortal for compiled code: the body id of the initializer to call, -1 to go ahead, or -2 (message in
+// pending). `done`: the initializer this code called has returned.
+int64_t JitImpl::h_immortal_init(JitContext* ctx, uint32_t class_index, uint32_t done) {
+  JitImpl& j = *ctx->impl;
+  if (done) {
+    j.initializing.pop_back();
+    j.vm.immortal_ready_[class_index] = 1;
+    return -1;
+  }
+  auto res = j.vm.prepare_immortal(class_index);
+  if (!res) {
+    j.pending = std::move(res.error());
+    return -2;
+  }
+  if (!*res) return -1;
+  j.initializing.push_back({class_index, j.task.frame_top});
+  return (*res)->id;
+}
+
 // The body id a call.iface dispatches to, or -1 (message in pending).
 int64_t JitImpl::h_dispatch(JitContext* ctx, Object* recv, const FnBody* caller, uint32_t call_index, uint32_t op) {
   JitImpl& j = *ctx->impl;
@@ -232,6 +251,7 @@ uint64_t JitImpl::helper_address(Helper h) const {
     case Helper::EqStruct: return fn_addr(&JitImpl::h_eq_struct);
     case Helper::HashStruct: return fn_addr(&JitImpl::h_hash_struct);
     case Helper::Throw: return fn_addr(&JitImpl::h_throw);
+    case Helper::ImmortalInit: return fn_addr(&JitImpl::h_immortal_init);
   }
   jit_fatal("unknown helper");
 }

@@ -199,10 +199,19 @@ and [Linker.k](../compiler/image/Linker.k); the Kit side is `IrClass.immortalCou
 `Instr::a` (`ImgInstr.a`), which is not a register: a pass that rewrites operands by shape leaves it alone.
 The verifier rules are `verifyImmortalClass` ([VerifyModule.k](../compiler/verify/VerifyModule.k)),
 `verifyImmortalOp` ([VerifyInstr.k](../compiler/verify/VerifyInstr.k)) and `checkReadonlyStore` /
-`addReceiverTrack` ([VerifyFunction.k](../compiler/verify/VerifyFunction.k)). The runtime does not implement
-them yet (`Vm::body_for` rejects the body), and lowering does not emit them: tree shaking
-(`Reachability` in [Ir.k](../compiler/lowering/Ir.k)) must mark an `init` function once it does.
-Run `build/kit_tests immortal` and `ctest --test-dir build -R verifier`.
+`addReceiverTrack` ([VerifyFunction.k](../compiler/verify/VerifyFunction.k)). Lowering does not emit them yet: tree
+shaking (`Reachability` in [Ir.k](../compiler/lowering/Ir.k)) must mark an `init` function once it does.
+
+At run time ([JIT](internals/jit.md#immortal-instances), [memory](internals/memory.md)): `Vm::load_immortals`,
+`immortal_entries`, `prepare_immortal` and `load_reachable` ([vm.cpp](../src/vm/vm.cpp));
+`Heap::alloc_immortal_instances` ([heap.cpp](../src/runtime/heap.cpp)); `const_immortal` / `immortal_check`
+([heap.cpp](../src/jit/cpu/x64/heap.cpp)), `singleton_target` ([branches.cpp](../src/jit/cpu/x64/branches.cpp)) and
+the direct call in `emit_call` ([calls.cpp](../src/jit/cpu/x64/calls.cpp)); `h_immortal_init`
+([runtime_helpers.cpp](../src/jit/share/runtime_helpers.cpp)); `immortal_receiver` / `abandon_inits`
+([jit_internal.h](../src/jit/share/jit_internal.h); anything new that cuts frames must call the latter); purity and
+identity folding in [ssa.cpp](../src/jit/ssa.cpp). Storage flattening (design §6) is not implemented.
+Run `build/kit_tests immortal` (also with `KIT_GC_STRESS=1`; [tests/jit/immortal.cpp](../tests/jit/immortal.cpp))
+and `ctest --test-dir build -R verifier`.
 
 ## Instructions and serialization
 

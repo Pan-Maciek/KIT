@@ -1,6 +1,7 @@
 # Singleton objects (`object`), immortal enums, and compact storage flattening
 
-**Status: design draft (2026-12-16).**
+**Status: design draft (2026-12-16).** Of phase O1, the IR, image, verifier and runtime (§3 to §5) are implemented;
+the language (§2) and storage flattening (§6) are not.
 Design #9 in [roadmap.md](../roadmap.md#design-track).
 Related: [memory.md](../internals/memory.md), [ir.md](../internals/ir.md),
 [jit.md](../internals/jit.md), [errors.md](errors.md),

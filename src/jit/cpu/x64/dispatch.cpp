@@ -313,6 +313,8 @@ void BodyCompiler::emit(const Instr& in) {
       }
       break;
     case Op::New: emit_new(in); break;
+    case Op::ConstObj:
+    case Op::ConstEntries: const_immortal(in); break;
     case Op::ClosureNew: emit_closure_new(in); break;
     case Op::ClosureCap: emit_closure_cap(in); break;
     case Op::IsType: {
@@ -323,7 +325,8 @@ void BodyCompiler::emit(const Instr& in) {
       }
       Label fail = a_.new_label(), done = a_.new_label();
       Gp obj = get_reg(in.a);
-      if (!non_null_[in.a]) {
+      // (Null is no singleton's address.)
+      if (!non_null_[in.a] && singleton_target(static_cast<uint32_t>(in.imm)) == kUnresolved) {
         a_.test(obj, obj);
         a_.jz(fail);
       }

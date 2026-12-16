@@ -31,6 +31,13 @@ x86::CondCode negate_cc(x86::CondCode cc) {
 void BodyCompiler::emit_subtype_check(const Gp& obj, uint32_t type_op, Label fail_lbl) {
   const MethodTable* target = b_.type_op_mt[type_op];
   if (target->is_any) return;  // every object is an Any
+  // A singleton has one instance, at a known address: no load from the object.
+  if (const uint32_t cls = singleton_target(type_op); cls != kUnresolved) {
+    emit_runtime_ptr(x86::rax, RelocKind::ImmortalInstance, cls);
+    a_.cmp(obj, x86::rax);
+    a_.jne(fail_lbl);
+    return;
+  }
   // Closures and read-only array views are matched by their direct subtypes.
   if (target->kind == ObjectKind::Closure || (target->kind == ObjectKind::Array && target->is_abstract)) {
     emit_runtime_ptr(x86::rax, RelocKind::TypeOpMtOff, type_op);
@@ -62,6 +69,12 @@ void BodyCompiler::emit_subtype_check(const Gp& obj, uint32_t type_op, Label fai
   a_.jnz(loop);
   a_.jmp(fail_lbl);
   a_.bind(ok);
+}
+
+uint32_t BodyCompiler::singleton_target(uint32_t type_op) const {
+  const MethodTable* target = b_.type_op_mt[type_op];
+  if (target->kind != ObjectKind::Class || target->is_interface || target->class_index == kNoClass) return kUnresolved;
+  return j_.vm.module().classes[target->class_index].is_singleton() ? target->class_index : kUnresolved;
 }
 
 bool BodyCompiler::can_fuse_br(const Instr& cmp, const Instr& br, std::size_t bi) const {
@@ -258,7 +271,7 @@ void BodyCompiler::emit_fused_br(const Instr& cmp, const Instr& br, std::size_t 
   cur_idx_++;
   flush_all(exit_live);
   a_.mov(x86::rsi, x86::rax);
-  if (!non_null_[cmp.a]) {
+  if (!non_null_[cmp.a] && singleton_target(static_cast<uint32_t>(cmp.imm)) == kUnresolved) {
     a_.test(x86::rsi, x86::rsi);
     a_.jz(target(br.c));
   }

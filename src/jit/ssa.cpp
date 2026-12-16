@@ -394,7 +394,11 @@ std::string verify_ssa(const Ssa& ssa) {
 namespace {
 
 // Instructions with no effect and no way to fail: removable when nobody reads the result.
-bool is_pure(const Instr& in) {
+bool is_pure(const Ssa& ssa, const Instr& in) {
+  if (in.op == Op::ConstObj || in.op == Op::ConstEntries) {
+    // Otherwise it may run the initializer.
+    return ssa.immortal_ready && ssa.immortal_ready[ssa.fn->members[static_cast<std::size_t>(in.imm)].class_index] == 1;
+  }
   const OpInfo& info = op_info(in);
   switch (info.shape) {
     case Shape::Const:
@@ -408,6 +412,35 @@ bool is_pure(const Instr& in) {
   }
 }
 
+
+// The instruction that made `v`, looking through moves (which stay where they change the static type).
+const SsaInstr* source_of(const Ssa& ssa, Val v) {
+  for (;;) {
+    const SsaValue& sv = ssa.values[v];
+    if (sv.def != SsaValue::Def::Instr) return nullptr;
+    const SsaInstr& si = ssa.blocks[sv.block].instrs[sv.index];
+    if (si.in.op != Op::Mov) return &si;
+    v = si.a;
+  }
+}
+
+// Which one object (or null) a reference value is, if the code says: `const.obj`, `const.entries`, `const.null`.
+struct Identity {
+  enum class Kind : uint8_t { Unknown, Null, Instance, Entries } kind = Kind::Unknown;
+  uint32_t class_index = 0;
+  uint32_t instance = 0;
+  bool operator==(const Identity&) const = default;
+};
+
+Identity identity_of(const Ssa& ssa, Val v) {
+  const SsaInstr* si = source_of(ssa, v);
+  if (!si) return {};
+  auto cls = [&] { return ssa.fn->members[static_cast<std::size_t>(si->in.imm)].class_index; };
+  if (si->in.op == Op::ConstNull) return {Identity::Kind::Null, 0, 0};
+  if (si->in.op == Op::ConstObj) return {Identity::Kind::Instance, cls(), si->in.a};
+  if (si->in.op == Op::ConstEntries) return {Identity::Kind::Entries, cls(), 0};
+  return {};
+}
 
 // Evaluates `x f y` on i32 or i64 operands (as sign-extended values) the way compiled code does. False when it
 // would trap or is not an integer operation of one of those types.
@@ -524,6 +557,15 @@ bool fold_constants(Ssa& ssa) {
           si.in.b = kNoReg;
           si.b = kNoVal;
           changed = true;
+          continue;
+        }
+        if (info.shape == Shape::Binary && info.type == TypeKind::Ref && !si.in.imm_b() &&
+            (info.family == Family::Eq || info.family == Family::Ne)) {
+          const Identity x = identity_of(ssa, si.a), y = identity_of(ssa, si.b);
+          if (x.kind != Identity::Kind::Unknown && y.kind != Identity::Kind::Unknown) {
+            set_const(si, Op::ConstBool, (x == y) == (info.family == Family::Eq));
+            again = true;
+          }
           continue;
         }
         if (info.shape != Shape::Binary || (info.type != TypeKind::I32 && info.type != TypeKind::I64)) continue;
@@ -756,7 +798,7 @@ void optimize_ssa(Ssa& ssa) {
         changed = true;
       }
       for (SsaInstr& si : blk.instrs) {
-        if (si.dead || si.dst == kNoVal || uses[si.dst] != 0 || !is_pure(si.in)) continue;
+        if (si.dead || si.dst == kNoVal || uses[si.dst] != 0 || !is_pure(ssa, si.in)) continue;
         si.dead = true;
         for (int k = 0; k < 3; ++k)
           if (val_field(si, k) != kNoVal) --uses[val_field(si, k)];
@@ -1043,7 +1085,9 @@ class CheckEliminator {
         }
         mark_nonnull(si.args[0]);
       }
-      if (si.dst != kNoVal && (si.in.op == Op::New || si.in.op == Op::NewInline || si.in.op == Op::ConstStr || fam == Family::ArrayNew)) mark_nonnull(si.dst);
+      if (si.dst != kNoVal && (si.in.op == Op::New || si.in.op == Op::NewInline || si.in.op == Op::ConstStr || si.in.op == Op::ConstObj ||
+                             si.in.op == Op::ConstEntries || fam == Family::ArrayNew))
+        mark_nonnull(si.dst);
       const bool array_op = fam == Family::ArrayLoad || fam == Family::ArrayStore;
       const bool field_op = fam == Family::FieldLoad || fam == Family::FieldStore;
       if (is_t_op(si.in) || !(array_op || field_op || si.in.op == Op::ArrayLen || si.in.op == Op::FieldArrayLen)) continue;
@@ -1153,7 +1197,7 @@ std::unique_ptr<Function> split_try_edges(const Function& fn, std::span<const st
 
 }  // namespace
 
-std::optional<Inlined> ssa_view(const FnBody& b) {
+std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) {
   const Function& given = *b.fn;
   // See inline_calls(): struct and byref registers cannot be renamed. A handler reads registers by name, from
   // their slots, after an exceptional edge that SSA does not have: such a body keeps its registers.
@@ -1176,6 +1220,7 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
   if (!built) return std::nullopt;
   Ssa& ssa = *built;
   if (!verify_ssa(ssa).empty()) return std::nullopt;
+  ssa.immortal_ready = immortal_ready;
   optimize_ssa(ssa);
   if (!verify_ssa(ssa).empty()) return std::nullopt;
   const uint32_t elided = elide_checks(ssa);
@@ -1365,6 +1410,7 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
   std::vector<CallInfo> calls = fn.calls;
   std::vector<SwitchInfo> switches = fn.switches;
   std::vector<uint32_t> call_origin;  // per appended call: the call it copies
+  std::unordered_map<uint32_t, uint32_t> exact_receiver;  // FnBody::exact_receiver
   std::vector<std::vector<Instr>> out(nb);
   std::vector<Block> extra;  // blocks for split critical edges, ids nb, nb + 1, ...
   Inlined result;
@@ -1445,6 +1491,10 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
         for (Val v : si.args) ci.args.push_back(reg_of[v]);
         if (si.err != kNoVal) ci.err_reg = reg_of[si.err];
         call_origin.push_back(static_cast<uint32_t>(in.imm));
+        if (plain_call(in.op) == Op::CallIface && !si.args.empty())
+          if (const SsaInstr* recv = source_of(ssa, si.args[0]); recv && recv->in.op == Op::ConstObj)
+            exact_receiver[static_cast<uint32_t>(calls.size())] =
+                fn.members[static_cast<std::size_t>(recv->in.imm)].class_index;
         in.imm = static_cast<int32_t>(calls.size());
         calls.push_back(std::move(ci));
       }
@@ -1546,6 +1596,7 @@ std::optional<Inlined> ssa_view(const FnBody& b) {
     v->call_gvm.push_back(b.call_gvm[c]);
     v->call_target.push_back(b.call_target[c]);
   }
+  v->exact_receiver = std::move(exact_receiver);
   v->closure_sites.resize(nf->calls.size());
   v->frame_slots = static_cast<uint32_t>(nf->regs.size());
   v->ref_map.words.assign((nf->regs.size() + 63) / 64, 0);

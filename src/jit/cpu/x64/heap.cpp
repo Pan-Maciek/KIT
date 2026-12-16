@@ -551,6 +551,58 @@ void BodyCompiler::init_check(const Instr& in) {
   });
 }
 
+// As init_check, for the initializer of an immortal class, which takes the instance (or, for more than one, the
+// entries) and runs while the class is marked as initializing.
+void BodyCompiler::immortal_check(const Instr& in, uint32_t class_index) {
+  if (!needs_init_check(in)) return;
+  const bool many = j_.vm.module().classes[class_index].immortal_count > 1;
+  Label slow = a_.new_label(), done = a_.new_label();
+  a_.mov(x86::rax, x86::qword_ptr(kCtx, kOffCtxImmortalReady));
+  a_.cmp(x86::byte_ptr(x86::rax, static_cast<int32_t>(class_index)), 1);
+  a_.jne(slow);
+  a_.bind(done);
+  std::array<Reg, kCacheRegs.size()> cached;
+  for (std::size_t k = 0; k < cached.size(); ++k) cached[k] = cache_[k].ir_reg;
+  slow_.push_back([this, &in, class_index, many, cached, slow, done] {
+    a_.bind(slow);
+    for (std::size_t k = 0; k < cached.size(); ++k)
+      if (cached[k] != kNoReg) a_.mov(this->slot(cached[k]), kCacheRegs[k]);
+    set_return_pc(in);
+    Label go = a_.new_label();
+    a_.mov(x86::rdi, kCtx);
+    a_.mov(x86::esi, class_index);
+    a_.xor_(x86::edx, x86::edx);
+    call_helper(Helper::ImmortalInit);
+    a_.cmp(x86::rax, -1);
+    a_.je(go);
+    a_.jl(raise(kRaisePending, &in));
+    emit_runtime_ptr(x86::rcx, many ? RelocKind::ImmortalEntries : RelocKind::ImmortalInstance, class_index);
+    a_.mov(callee_slot(0), x86::rcx);
+    call_body_in_rax();  // the initializer
+    a_.mov(x86::rdi, kCtx);
+    a_.mov(x86::esi, class_index);
+    a_.mov(x86::edx, 1);
+    call_helper(Helper::ImmortalInit);
+    a_.bind(go);
+    for (std::size_t k = 0; k < cached.size(); ++k)
+      if (cached[k] != kNoReg) a_.mov(kCacheRegs[k], this->slot(cached[k]));
+    a_.jmp(done);
+  });
+}
+
+void BodyCompiler::const_immortal(const Instr& in) {
+  const uint32_t class_index = fn_.members[static_cast<std::size_t>(in.imm)].class_index;
+  immortal_check(in, class_index);  // before the cache changes, and even if the result is unused
+  non_null_[in.dst] = 1;
+  if (def_last_use_[cur_idx_] == -1) {
+    kill_reg(in.dst);
+    return;
+  }
+  Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+  if (in.op == Op::ConstEntries) emit_runtime_ptr(gd, RelocKind::ImmortalEntries, class_index);
+  else emit_runtime_ptr(gd, RelocKind::ImmortalInstance, class_index, in.a);
+}
+
 Mem BodyCompiler::global(const Instr& in) {
   a_.mov(x86::rax, x86::qword_ptr(kCtx, kOffCtxGlobals));
   return x86::qword_ptr(x86::rax, static_cast<int32_t>(b_.global_index[static_cast<std::size_t>(in.imm)]) * 8);

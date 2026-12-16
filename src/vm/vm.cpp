@@ -134,6 +134,7 @@ Vm::Vm(const Module& m, HeapOptions heap_options, JitOptions jit_options)
     global_init_fn_[i] = m.index_of(m.globals[i].init);
     if (global_init_fn_[i] != kUnresolved) global_ready_[i] = 0;
   }
+  load_immortals();
   register_builtin_natives(natives_);
   strings_.resize(m.functions.size());
   plain_.resize(m.functions.size());
@@ -196,12 +197,6 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
     return slot->get();
   };
   if (fn.is_extern) return publish();
-  // Immortal storage is not implemented yet (docs/design/objects.md phase O1): reject the body before any tier
-  // sees the instructions.
-  for (const Block& blk : fn.blocks)
-    for (const Instr& in : blk.instrs)
-      if (in.op == Op::ConstObj || in.op == Op::ConstEntries)
-        return std::unexpected(std::format("function '{}': '{}' is not supported by this runtime yet", fn.name, op_name(in)));
   auto closed = [&](Type t) { return t.subst(inst); };
   auto mt_of = [&](Type t) -> std::expected<const MethodTable*, std::string> {
     auto c = closed(t);
@@ -662,6 +657,9 @@ std::vector<uint8_t> Vm::load_reachable() {
             (void)resolve_call(b, static_cast<std::size_t>(in.imm));
           } else if (in.op == Op::ClosureNew) {
             (void)resolve_closure(b, static_cast<std::size_t>(in.imm));
+          } else if (in.op == Op::ConstObj || in.op == Op::ConstEntries) {
+            const ClassInfo& c = module_.classes[b.fn->members[static_cast<std::size_t>(in.imm)].class_index];
+            if (c.immortal_init_index != kUnresolved) (void)body_for(c.immortal_init_index, {});
           } else if (shape == Shape::GlobalLoad || shape == Shape::GlobalStore) {
             const uint32_t init = global_init_fn_[b.global_index[static_cast<std::size_t>(in.imm)]];
             if (init != kUnresolved) (void)body_for(init, {});
@@ -774,6 +772,60 @@ std::expected<const FnBody*, std::string> Vm::prepare_global(uint32_t gi, bool l
                                        module_.globals[gi].name, module_.functions[init].name));
   global_ready_[gi] = 1;
   return nullptr;
+}
+
+// Allocates every immortal instance. Runs before any code is compiled or loaded, which bakes their addresses in.
+void Vm::load_immortals() {
+  const std::size_t n = module_.classes.size();
+  immortal_base_.assign(n, nullptr);
+  immortal_stride_.assign(n, 0);
+  immortal_entries_.assign(n, nullptr);
+  immortal_ready_.assign(n, 0);
+  for (std::size_t ci = 0; ci < n; ++ci) {
+    const ClassInfo& c = module_.classes[ci];
+    if (!c.is_immortal()) continue;
+    // (No layout: body_for reports it where the class is used.)
+    const MethodTable* mt = types_.class_mt(static_cast<uint32_t>(ci));
+    if (!mt) continue;
+    const auto stride = static_cast<uint32_t>(align8(mt->base_size));
+    std::byte* base = heap_.alloc_immortal_instances(mt, c.immortal_count);
+    immortal_base_[ci] = base;
+    immortal_stride_[ci] = stride;
+    immortal_ready_[ci] = c.immortal_init.empty() ? 1 : 0;
+    if (!mt->has_refs()) continue;
+    RefMap& map = immortal_ref_maps_.emplace_back();
+    map.words.assign((std::size_t{stride} / 8 * c.immortal_count + 63) / 64, 0);
+    for (uint32_t k = 0; k < c.immortal_count; ++k)
+      for (const GcRun& run : mt->ref_runs.span(types_.mt_base()))
+        for (uint32_t r = 0; r < run.count; ++r) {
+          const std::size_t slot = (std::size_t{k} * stride + run.offset) / 8 + r;
+          map.words[slot / 64] |= uint64_t{1} << (slot % 64);
+        }
+    immortal_roots_.push_back(heap_.roots().add_block(reinterpret_cast<uint64_t*>(base), map));
+  }
+}
+
+ArrayObject* Vm::immortal_entries(uint32_t class_index) {
+  ArrayObject*& entries = immortal_entries_.at(class_index);
+  if (entries) return entries;
+  const ClassInfo& c = module_.classes[class_index];
+  const MethodTable* mt = types_.mt_for(Type::ref_array(Type::ref_class(c.name), ArrayKind::Immutable));
+  entries = heap_.alloc_image_array(mt, c.immortal_count);
+  for (uint32_t k = 0; k < c.immortal_count; ++k) {
+    const std::byte* instance = immortal_base_[class_index] + std::size_t{k} * immortal_stride_[class_index];
+    std::memcpy(entries->data() + 8 * std::size_t{k}, &instance, sizeof instance);
+  }
+  return entries;
+}
+
+std::expected<const FnBody*, std::string> Vm::prepare_immortal(uint32_t class_index) {
+  uint8_t& state = immortal_ready_[class_index];
+  if (state == 1) return nullptr;
+  const ClassInfo& c = module_.classes[class_index];
+  if (state == 2) return std::unexpected(std::format("cyclic initialization of '{}'", c.name));
+  auto body = body_for(c.immortal_init_index, {});
+  if (body) state = 2;
+  return body;
 }
 
 std::expected<void, std::string> Vm::init_globals() {

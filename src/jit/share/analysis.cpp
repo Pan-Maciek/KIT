@@ -49,6 +49,8 @@ void block_successors(const Function& fn, const Block& b, std::vector<BlockId>& 
 
 bool needs_init_check(const JitImpl& j, const FnBody& b, const Instr& in) {
   const Shape s = op_info(in).shape;
+  if (in.op == Op::ConstObj || in.op == Op::ConstEntries)
+    return !j.immortal_ready(b.fn->members[static_cast<std::size_t>(in.imm)].class_index);
   if (s != Shape::GlobalLoad && s != Shape::GlobalStore) return false;
   return !j.global_ready(b.global_index[static_cast<std::size_t>(in.imm)]);
 }

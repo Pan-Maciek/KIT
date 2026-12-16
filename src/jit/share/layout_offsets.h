@@ -34,6 +34,7 @@ inline constexpr int32_t kOffCtxBodies = offsetof(JitContext, bodies);
 inline constexpr int32_t kOffCtxSlotsEnd = offsetof(JitContext, slots_end);
 inline constexpr int32_t kOffCtxAlloc = offsetof(JitContext, alloc);
 inline constexpr int32_t kOffCtxGlobalReady = offsetof(JitContext, global_ready);
+inline constexpr int32_t kOffCtxImmortalReady = offsetof(JitContext, immortal_ready);
 inline constexpr int32_t kOffCtxMtBase = offsetof(JitContext, mt_base);
 inline constexpr int32_t kOffCtxOldBegin = offsetof(JitContext, barrier) + offsetof(Heap::BarrierState, old_begin);
 inline constexpr int32_t kOffCtxOldSpan = offsetof(JitContext, barrier) + offsetof(Heap::BarrierState, old_span);

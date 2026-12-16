@@ -92,6 +92,19 @@ void BodyCompiler::emit_call(const Instr& in) {
       return;
     }
   }
+  // An immortal receiver: the method is known, with nothing to guard but null. (Only in the optimizing tiers, so
+  // that precompiling resolves nothing the walk did not.)
+  const uint32_t exact =
+      tier_ >= 2 && kind == Op::CallIface ? j_.immortal_receiver(b_, call_index) : kUnresolved;
+  const FnBody* direct = nullptr;
+  if (exact != kUnresolved) {
+    auto res = j_.dispatch_exact(b_, call_index, exact);
+    if (res) direct = *res;
+  }
+  if (direct) {
+    bet = nullptr;
+    ++j_.stats.devirtualized;
+  }
   if (bet) flush_all(cur_idx_);
   for (std::size_t i = 0; i < ci.args.size(); ++i) pass_arg(ci.args[i], i);
   // call.t's virtual forms answer for the same reference and for null without a call.
@@ -135,9 +148,12 @@ void BodyCompiler::emit_call(const Instr& in) {
       non_null_[ci.args[0]] = 1;
     }
     Label slow_disp = a_.new_label(), got_id = a_.new_label();
-    if (!bet) load_mt(x86::rdx, x86::rsi);
+    if (!bet && !direct) load_mt(x86::rdx, x86::rsi);
     if (profiled_ && !is_t) profile_receiver(call_index);
-    if (bet) {
+    if (direct) {
+      if (slots_) emit_runtime_ptr(x86::rax, RelocKind::ExactCalleeId, static_cast<uint32_t>(call_index), exact);
+      else a_.mov(x86::eax, direct->id);
+    } else if (bet) {
       // An exact class test: the header's offset alone, without the table.
       emit_runtime_ptr(x86::rcx, RelocKind::SpecMtOff, bet->id);
       a_.cmp(x86::dword_ptr(x86::rsi), x86::ecx);
@@ -184,7 +200,7 @@ void BodyCompiler::emit_call(const Instr& in) {
       a_.je(slow_disp);
     }
     a_.bind(got_id);
-    if (!bet)
+    if (!bet && !direct)
       slow_.push_back([this, slow_disp, got_id, call_index, kind, &in] {
         a_.bind(slow_disp);
         a_.mov(x86::rdi, kCtx);

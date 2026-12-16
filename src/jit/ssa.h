@@ -60,6 +60,9 @@ struct Ssa {
   std::vector<int64_t> consts;
   std::vector<SsaBlock> blocks;
   std::vector<SsaValue> values;
+  // Per Module::classes index: 1 if the immortal class is initialized (null: none is known to be). `const.obj` /
+  // `const.entries` of one have no effect.
+  const uint8_t* immortal_ready = nullptr;
 
   int32_t add_const(int64_t v);
   int64_t const_value(const Instr& in) const {
@@ -80,8 +83,8 @@ std::optional<Ssa> build_ssa(const Function& fn, std::span<const std::span<const
 // definition, phis with one argument per predecessor.
 std::string verify_ssa(const Ssa& ssa);
 
-// Copy propagation, removal of phis whose arguments are all one value, and removal of pure
-// instructions nobody reads. Instructions that can trap or have effects stay.
+// Copy propagation, removal of phis whose arguments are all one value, folding (constants, and identity
+// comparisons of `const.obj` / `const.entries` / `const.null`), and removal of pure instructions nobody reads. Instructions that can trap or have effects stay.
 void optimize_ssa(Ssa& ssa);
 
 // Marks the instructions whose null check or bounds check is redundant (`kNonNull`, `kInBounds` in their
@@ -95,6 +98,7 @@ std::string print_ssa(const Ssa& ssa);
 
 // The body with its code put through SSA and back, with a register per value. It
 // computes what `b` does. Nothing if that is not possible (too many registers).
-std::optional<Inlined> ssa_view(const FnBody& b);
+// `immortal_ready`: see Ssa::immortal_ready.
+std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready = nullptr);
 
 }  // namespace kit
