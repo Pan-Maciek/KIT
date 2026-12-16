@@ -44,7 +44,9 @@ module.exports = grammar({
     [$.function_type_parameter, $.parenthesized_type],
     [$.binary_expression, $.call_expression],
     [$.binary_expression, $.unary_expression, $.call_expression],
-    [$._type, $.function_type],
+    [$.error_set_type, $.lambda_literal],
+    [$._primary_expression, $.lambda_parameter],
+    [$.simple_user_type, $._primary_expression, $.lambda_parameter],
   ],
 
   rules: {
@@ -72,13 +74,17 @@ module.exports = grammar({
 
     import_header: ($) => prec.right(seq(
       'import',
-      field('path', $.qualified_identifier),
-      optional(choice(
-        seq('.', '*'),
-        seq('as', field('alias', $.simple_identifier)),
-      )),
+      field('path', choice($.qualified_identifier, $.wildcard_import)),
+      optional(seq('as', field('alias', $.simple_identifier))),
       optional(';'),
     )),
+
+    wildcard_import: ($) => seq(
+      $.simple_identifier,
+      repeat(seq('.', $.simple_identifier)),
+      '.',
+      '*',
+    ),
 
     qualified_identifier: ($) => prec.left(seq(
       $.simple_identifier,
@@ -102,18 +108,17 @@ module.exports = grammar({
 
     modifier: (_) => choice(
       'private',
+      'protected',
       'internal',
-      'open',
-      'abstract',
       'sealed',
       'enum',
       'override',
       'final',
       'external',
       'lateinit',
+      'inline',
       'operator',
-      'out',
-      'reified',
+      'constructor',
     ),
 
     // -------------------------------------------------------------------------
@@ -124,6 +129,7 @@ module.exports = grammar({
       $.function_declaration,
       $.class_declaration,
       $.type_alias,
+      $.error_set_declaration,
       $.property_declaration,
     ),
 
@@ -131,10 +137,9 @@ module.exports = grammar({
       optional($.modifiers),
       'fun',
       optional(field('type_parameters', $.type_parameters)),
-      optional(seq(field('receiver', $._type), '.')),
       field('name', $.simple_identifier),
       field('parameters', $.parameters),
-      optional(seq(':', field('return_type', $._type))),
+      optional(seq(':', field('return_type', $._return_type))),
       optional(choice(
         field('body', $.block),
         seq('=', field('body', $._expression)),
@@ -149,16 +154,21 @@ module.exports = grammar({
     ),
 
     parameter: ($) => seq(
-      optional($.modifiers),
       field('name', $.simple_identifier),
       ':',
       field('type', $._type),
-      optional(seq('=', field('default_value', $._expression))),
     ),
 
     class_declaration: ($) => prec.right(seq(
       optional($.modifiers),
-      field('kind', choice('class', 'interface', 'object', 'struct')),
+      field('kind', choice(
+        'class',
+        'trait',
+        'struct',
+        'object',
+        seq('error', 'class'),
+        seq('error', 'object'),
+      )),
       field('name', $.simple_identifier),
       optional(field('type_parameters', $.type_parameters)),
       optional(field('primary_constructor', $.primary_constructor)),
@@ -179,12 +189,12 @@ module.exports = grammar({
       field('name', $.simple_identifier),
       ':',
       field('type', $._type),
-      optional(seq('=', field('default_value', $._expression))),
     ),
 
     delegation_specifier: ($) => prec.right(seq(
       field('type', $.user_type),
       optional($.value_arguments),
+      optional(seq('by', field('delegate', $.simple_identifier))),
     )),
 
     class_body: ($) => seq(
@@ -205,10 +215,8 @@ module.exports = grammar({
     )),
 
     enum_entry: ($) => prec.right(seq(
-      optional($.modifiers),
       field('name', $.simple_identifier),
       optional($.value_arguments),
-      optional($.class_body),
     )),
 
     init_block: ($) => seq(
@@ -218,21 +226,36 @@ module.exports = grammar({
 
     type_alias: ($) => seq(
       optional($.modifiers),
-      choice('typealias', 'type'),
+      'type',
       field('name', $.simple_identifier),
-      optional(field('type_parameters', $.type_parameters)),
+      '=',
+      field('target', $._type),
+    ),
+
+    error_set_declaration: ($) => seq(
+      optional($.modifiers),
+      'error',
+      'set',
+      field('name', $.simple_identifier),
       '=',
       field('target', $._type),
     ),
 
     property_declaration: ($) => prec.right(seq(
       optional($.modifiers),
+      optional('ref'),
       field('mutability', choice('val', 'var')),
       choice(
         $.variable_declaration,
         $.multi_variable_declaration,
       ),
-      optional(seq('=', field('value', $._expression))),
+      choice(
+        seq(optional(choice(
+          seq('=', field('value', $._expression)),
+          seq('by', field('delegate', $._expression)),
+        ))),
+        repeat1($.property_accessor),
+      ),
     )),
 
     variable_declaration: ($) => seq(
@@ -247,6 +270,17 @@ module.exports = grammar({
       ')',
     ),
 
+    property_accessor: ($) => prec.right(seq(
+      choice('get', 'set'),
+      '(',
+      optional(field('parameter', $.simple_identifier)),
+      ')',
+      choice(
+        seq('=', field('body', $._expression)),
+        field('body', $.block),
+      ),
+    )),
+
     // -------------------------------------------------------------------------
     // Generics & Types
     // -------------------------------------------------------------------------
@@ -259,10 +293,13 @@ module.exports = grammar({
     ),
 
     type_parameter: ($) => seq(
-      optional($.modifiers),
+      optional('error'),
       field('name', $.simple_identifier),
       optional(seq(':', field('bound', $._type))),
+      optional(seq('=', field('default', $.empty_error_set))),
     ),
+
+    empty_error_set: (_) => seq('{', '}'),
 
     type_arguments: ($) => seq(
       '<',
@@ -271,10 +308,7 @@ module.exports = grammar({
       '>',
     ),
 
-    type_projection: ($) => choice(
-      '*',
-      seq(optional(choice('in', 'out')), $._type),
-    ),
+    type_projection: ($) => $._type,
 
     _type: ($) => choice(
       $.nullable_type,
@@ -291,7 +325,21 @@ module.exports = grammar({
       $.function_type,
       $.tuple_type,
       $.parenthesized_type,
+      $.error_set_type,
     ),
+
+    error_set_type: ($) => seq(
+      '{',
+      optional(commaSep1($._type)),
+      optional(','),
+      '}',
+    ),
+
+    _return_type: ($) => prec.right(1, choice(
+      seq(field('errors', $._type), '!', field('result', $._type)),
+      seq('!', field('result', $._type)),
+      $._type,
+    )),
 
     user_type: ($) => prec.left(seq(
       $.simple_user_type,
@@ -304,12 +352,11 @@ module.exports = grammar({
     )),
 
     function_type: ($) => prec.right(seq(
-      optional(seq(field('receiver', $._type_no_nullable), '.')),
       '(',
       optional($.function_type_parameters),
       ')',
       '->',
-      field('return_type', $._type),
+      field('return_type', $._return_type),
     )),
 
     function_type_parameters: ($) => seq(
@@ -403,7 +450,6 @@ module.exports = grammar({
       $.call_expression,
       $.index_expression,
       $.navigation_expression,
-      $.callable_reference,
       $._primary_expression,
     ),
 
@@ -412,6 +458,7 @@ module.exports = grammar({
       $.double_literal,
       $.char_literal,
       $.string_literal,
+      $.raw_string_literal,
       $.boolean_literal,
       $.null_literal,
       $.this_expression,
@@ -461,7 +508,7 @@ module.exports = grammar({
     )),
 
     unary_expression: ($) => prec.right(PREC.PREFIX, seq(
-      field('operator', choice('-', '+', '!', '++', '--', 'ref')),
+      field('operator', choice('-', '+', '!', '++', '--')),
       field('operand', $._expression),
     )),
 
@@ -484,15 +531,9 @@ module.exports = grammar({
 
     value_arguments: ($) => seq(
       '(',
-      optional(commaSep1($.value_argument)),
+      optional(commaSep1($._expression)),
       optional(','),
       ')',
-    ),
-
-    value_argument: ($) => seq(
-      optional(seq(field('name', $.simple_identifier), '=')),
-      optional('*'),
-      field('value', $._expression),
     ),
 
     index_expression: ($) => prec.left(PREC.CALL, seq(
@@ -506,12 +547,6 @@ module.exports = grammar({
     navigation_expression: ($) => prec.left(PREC.NAVIGATION, seq(
       field('object', $._expression),
       field('operator', choice('.', '?.')),
-      field('member', $.simple_identifier),
-    )),
-
-    callable_reference: ($) => prec.left(PREC.NAVIGATION, seq(
-      optional(field('receiver', $._expression)),
-      '::',
       field('member', $.simple_identifier),
     )),
 
@@ -584,10 +619,17 @@ module.exports = grammar({
     ),
 
     try_expression: ($) => prec.right(seq(
-      'try',
-      field('body', $.block),
-      repeat($.catch_block),
-      optional($.finally_block),
+      choice('try', 'try?', 'try!'),
+      choice(
+        seq(
+          field('body', $.block),
+          repeat1($.catch_block),
+        ),
+        seq(
+          field('operand', $._expression),
+          optional($.catch_handler),
+        ),
+      ),
     )),
 
     catch_block: ($) => seq(
@@ -598,9 +640,11 @@ module.exports = grammar({
       $.block,
     ),
 
-    finally_block: ($) => seq(
-      'finally',
-      $.block,
+    catch_handler: ($) => seq(
+      'catch',
+      '{',
+      repeat($.when_entry),
+      '}',
     ),
 
     return_expression: ($) => prec.right(seq(
@@ -619,7 +663,7 @@ module.exports = grammar({
     typeof_expression: ($) => seq(
       'typeof',
       '(',
-      $._type,
+      field('type', $._type),
       ')',
     ),
 
@@ -629,7 +673,7 @@ module.exports = grammar({
         field('parameters', $.lambda_parameters),
         '->',
       )),
-      repeat($._statement),
+      repeat(choice($._statement, ',')),
       '}',
     ),
 
@@ -659,9 +703,9 @@ module.exports = grammar({
     )),
 
     double_literal: (_) => token(choice(
-      /[0-9][0-9_]*\.[0-9][0-9_]*([eE][+-]?[0-9][0-9_]*)?[fF]?/,
-      /\.[0-9][0-9_]*([eE][+-]?[0-9][0-9_]*)?[fF]?/,
-      /[0-9][0-9_]*[eE][+-]?[0-9][0-9_]*[fF]?/,
+      /[0-9][0-9_]*\.[0-9][0-9_]*([eE][+-]?[0-9][0-9_]*)?/,
+      /\.[0-9][0-9_]*([eE][+-]?[0-9][0-9_]*)?/,
+      /[0-9][0-9_]*[eE][+-]?[0-9][0-9_]*/,
     )),
 
     char_literal: ($) => seq(
@@ -686,20 +730,49 @@ module.exports = grammar({
 
     string_content: (_) => token.immediate(prec(1, /[^"\\$\r\n]+/)),
 
+    raw_string_literal: ($) => seq(
+      optional($.raw_string_prefix),
+      alias(token(/"{3,}/), $.raw_string_delimiter),
+      repeat(choice(
+        $.raw_string_content,
+        $.raw_interpolation,
+        '$',
+        '"',
+      )),
+      alias(token(/"{3,}/), $.raw_string_delimiter),
+    ),
+
+    raw_string_prefix: (_) => token(/\${1,4}/),
+
+    raw_string_content: (_) => token.immediate(prec(-1, /([^"$]|\$[^{"$])+/)),
+
+    raw_interpolation: ($) => choice(
+      seq(
+        choice('${', '$${', '$$${', '$$$${'),
+        field('value', $._expression),
+        '}',
+      ),
+      seq(
+        choice('$', '$$', '$$$', '$$$$'),
+        field('variable', alias(token.immediate(/[A-Za-z_][A-Za-z0-9_]*/), $.simple_identifier)),
+      ),
+    ),
+
     escape_sequence: (_) => token.immediate(choice(
       /\\u[0-9a-fA-F]{4}/,
       /\\[ntrb'"\\$]/,
     )),
 
     interpolation: ($) => choice(
-      seq('${', $._expression, '}'),
-      seq('$', alias(token.immediate(prec(2, /[a-zA-Z_][a-zA-Z0-9_]*/)), $.simple_identifier)),
+      seq('${', field('value', $._expression), '}'),
+      seq('$', field('variable', alias(token.immediate(prec(2, /[a-zA-Z_][a-zA-Z0-9_]*/)), $.simple_identifier))),
     ),
 
     simple_identifier: ($) => choice(
       $.identifier,
       prec(-1, choice(
         'private',
+        'protected',
         'internal',
         'open',
         'abstract',
@@ -709,11 +782,15 @@ module.exports = grammar({
         'final',
         'external',
         'lateinit',
+        'inline',
         'operator',
+        'constructor',
         'out',
         'reified',
         'struct',
+        'trait',
         'type',
+        'error',
         'init',
         'import',
         'until',
@@ -727,7 +804,10 @@ module.exports = grammar({
         'xor',
         'ref',
         'catch',
-        'finally',
+        'get',
+        'set',
+        'by',
+        'it',
       )),
     ),
 

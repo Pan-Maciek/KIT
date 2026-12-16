@@ -11,6 +11,7 @@
 (null_literal) @constant.builtin
 (char_literal) @string
 (string_literal) @string
+(raw_string_literal) @string
 (escape_sequence) @string.escape
 
 ; String interpolation
@@ -19,7 +20,12 @@
   "}" @punctuation.special)
 (interpolation
   "$" @punctuation.special
-  (simple_identifier) @variable)
+  variable: (simple_identifier) @variable)
+(raw_interpolation
+  "${" @punctuation.special
+  "}" @punctuation.special)
+(raw_interpolation
+  "$" @punctuation.special)
 
 ; Annotations
 (annotation
@@ -40,12 +46,18 @@
   "val"
   "var"
   "class"
-  "interface"
+  "trait"
   "object"
   "struct"
+  "enum"
   "type"
-  "typealias"
+  "error"
+  "set"
+  "constructor"
   "init"
+  "get"
+  "by"
+  "ref"
 ] @keyword
 
 [
@@ -56,8 +68,9 @@
   "do"
   "for"
   "try"
+  "try?"
+  "try!"
   "catch"
-  "finally"
 ] @keyword.control
 
 (break_expression) @keyword.control
@@ -85,7 +98,6 @@
   "and"
   "or"
   "xor"
-  "ref"
 ] @keyword.operator
 
 (modifier) @keyword.modifier
@@ -99,7 +111,7 @@
 
 ((simple_user_type
   name: (simple_identifier) @type.builtin)
-  (#match? @type.builtin "^(Int|Long|Double|Float|Short|Byte|UByte|UShort|UInt|ULong|Boolean|Char|String|Unit|Nothing|Any|Array|ImmutableArray|ReadOnlyArray)$"))
+  (#match? @type.builtin "^(Int|Long|UInt|ULong|Double|Byte|Short|UByte|UShort|Boolean|Char|String|Unit|Nothing|Any|Error|Exception|Array|ImmutableArray|ReadOnlyArray)$"))
 
 (type_parameter
   name: (simple_identifier) @type)
@@ -108,6 +120,9 @@
   name: (simple_identifier) @type)
 
 (type_alias
+  name: (simple_identifier) @type)
+
+(error_set_declaration
   name: (simple_identifier) @type)
 
 (enum_entry
@@ -129,6 +144,9 @@
 (variable_declaration
   name: (simple_identifier) @variable)
 
+(property_accessor
+  parameter: (simple_identifier) @variable.parameter)
+
 ; Calls & Navigation
 (call_expression
   function: (simple_identifier) @function)
@@ -143,9 +161,6 @@
 
 (navigation_expression
   member: (simple_identifier) @property)
-
-(callable_reference
-  member: (simple_identifier) @function)
 
 ; Constants by naming convention (ALL_CAPS)
 ((simple_identifier) @constant
@@ -184,7 +199,6 @@
   "!!"
   "?"
   "->"
-  "::"
 ] @operator
 
 ; Punctuation

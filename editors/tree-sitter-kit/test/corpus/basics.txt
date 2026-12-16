@@ -1,166 +1,1209 @@
 ================================================================================
-Functions and types
+Declarations: traits, classes, objects, enums, structs, errors
 ================================================================================
 
-fun add(a: Int, b: Int = 0): Int = a + b
+package app.demo
 
-fun <T> identity(x: T): T {
-    return x
+import kit.core.*
+import kit.collection.ArrayList as List
+
+sealed trait Expr {
+    val tag: String
+    var cached: Int = 0
+    private var dirty: Boolean = false
+    protected fun onEval() {}
+    fun eval(): Int
+    fun show(): String = "$tag=${eval()}"
+    final fun evalCached(): Int { cached = eval(); return cached }
 }
 
-type Callback = (Int, String) -> Unit?
+trait Named(rawName: String) {
+    val label: String = rawName
+    init { require(label.length > 0, "label") }
+}
 
---------------------------------------------------------------------------------
+class Lit(val value: Int) : Expr, Named("lit") {
+    val tag: String = "lit"
+    override fun eval(): Int = value
+    operator fun plus(o: Lit): Lit = Lit(value + o.value)
+    override fun equals(other: Lit): Boolean = value == other.value
+    override fun hashCode(): ULong = hashOf(value)
+}
 
-(source_file
-  (function_declaration
-    name: (simple_identifier
-      (identifier))
-    parameters: (parameters
-      (parameter
-        name: (simple_identifier
-          (identifier))
-        type: (user_type
-          (simple_user_type
-            name: (simple_identifier
-              (identifier)))))
-      (parameter
-        name: (simple_identifier
-          (identifier))
-        type: (user_type
-          (simple_user_type
-            name: (simple_identifier
-              (identifier))))
-        default_value: (integer_literal)))
-    return_type: (user_type
-      (simple_user_type
-        name: (simple_identifier
-          (identifier))))
-    body: (binary_expression
-      left: (simple_identifier
-        (identifier))
-      right: (simple_identifier
-        (identifier))))
-  (function_declaration
-    type_parameters: (type_parameters
-      (type_parameter
-        name: (simple_identifier
-          (identifier))))
-    name: (simple_identifier
-      (identifier))
-    parameters: (parameters
-      (parameter
-        name: (simple_identifier
-          (identifier))
-        type: (user_type
-          (simple_user_type
-            name: (simple_identifier
-              (identifier))))))
-    return_type: (user_type
-      (simple_user_type
-        name: (simple_identifier
-          (identifier))))
-    body: (block
-      (return_expression
-        (simple_identifier
-          (identifier)))))
-  (type_alias
-    name: (simple_identifier
-      (identifier))
-    target: (function_type
-      (function_type_parameters
-        (function_type_parameter
-          type: (user_type
-            (simple_user_type
-              name: (simple_identifier
-                (identifier)))))
-        (function_type_parameter
-          type: (user_type
-            (simple_user_type
-              name: (simple_identifier
-                (identifier))))))
-      return_type: (nullable_type
-        (user_type
-          (simple_user_type
-            name: (simple_identifier
-              (identifier))))))))
+object Zero : Expr {
+    override fun eval(): Int = 0
+}
 
-================================================================================
-Classes, structs, and enums
-================================================================================
+private object Config {
+    val host: String = "localhost"
+    lateinit var tag: String
+    var count: Int = 0
+    val isZero: Boolean get() = count == 0
+    var delegated: Int by BoxDelegate(0)
+    init { require(count >= 0, "count") }
+}
 
-enum class Color { Red, Green, Blue }
+enum class Op(val prec: Int) {
+    Add(1), Mul(2);
+    fun isHigh(): Boolean = prec > 1
+}
 
-struct Point(val x: Double, val y: Double)
+struct Point(val x: Int, var y: Int) {
+    operator fun get(i: Int): Int = if (i == 0) x else y
+}
 
-sealed class Expr {
-    init {
-        println("init")
+@StructLayout(LayoutKind.Explicit)
+struct Header(
+    @FieldOffset(0) val tag: UByte,
+    @FieldOffset(2) var length: UShort,
+)
+
+class Person {
+    val name: String
+    var age: Int = 0
+
+    constructor fun new(name: String): Person = Person { name }
+    constructor fun parse(name: String, age: Int): Person? {
+        if (age < 0) return null
+        return Person { name = name, age = age }
+    }
+}
+
+error object NotFound
+error class BadInput(val line: Int, val msg: String)
+error set LoadError = { NotFound, BadInput }
+
+fun <T : Expr, R, error E = {}> apply(x: T, f: (T) -> E!R): E!R = try f(x)
+fun load(path: String): LoadError!String {
+    if (path.isEmpty()) return BadInput(0, "empty")
+    return try readFileText(path) catch {
+        is NotFound -> return NotFound
+        else -> return BadInput(0, "io error")
     }
 }
 
 --------------------------------------------------------------------------------
 
 (source_file
+  (package_header
+    (qualified_identifier
+      (simple_identifier
+        (identifier))
+      (simple_identifier
+        (identifier))))
+  (import_header
+    (wildcard_import
+      (simple_identifier
+        (identifier))
+      (simple_identifier
+        (identifier))))
+  (import_header
+    (qualified_identifier
+      (simple_identifier
+        (identifier))
+      (simple_identifier
+        (identifier))
+      (simple_identifier
+        (identifier)))
+    (simple_identifier
+      (identifier)))
   (class_declaration
     (modifiers
       (modifier))
-    name: (simple_identifier
+    (simple_identifier
       (identifier))
-    body: (class_body
-      (enum_entries
-        (enum_entry
-          name: (simple_identifier
-            (identifier)))
-        (enum_entry
-          name: (simple_identifier
-            (identifier)))
-        (enum_entry
-          name: (simple_identifier
-            (identifier))))))
-  (class_declaration
-    name: (simple_identifier
-      (identifier))
-    primary_constructor: (primary_constructor
-      (constructor_parameter
-        name: (simple_identifier
+    (class_body
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier))
+          (user_type
+            (simple_user_type
+              (simple_identifier
+                (identifier))))))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier))
+          (user_type
+            (simple_user_type
+              (simple_identifier
+                (identifier)))))
+        (integer_literal))
+      (property_declaration
+        (modifiers
+          (modifier))
+        (variable_declaration
+          (simple_identifier
+            (identifier))
+          (user_type
+            (simple_user_type
+              (simple_identifier
+                (identifier)))))
+        (boolean_literal))
+      (function_declaration
+        (modifiers
+          (modifier))
+        (simple_identifier
           (identifier))
-        type: (user_type
+        (parameters)
+        (block))
+      (function_declaration
+        (simple_identifier
+          (identifier))
+        (parameters)
+        (user_type
           (simple_user_type
-            name: (simple_identifier
+            (simple_identifier
               (identifier)))))
-      (constructor_parameter
-        name: (simple_identifier
+      (function_declaration
+        (simple_identifier
           (identifier))
-        type: (user_type
+        (parameters)
+        (user_type
           (simple_user_type
-            name: (simple_identifier
+            (simple_identifier
+              (identifier))))
+        (string_literal
+          (interpolation
+            (simple_identifier))
+          (string_content)
+          (interpolation
+            (call_expression
+              (simple_identifier
+                (identifier))
+              (value_arguments)))))
+      (function_declaration
+        (modifiers
+          (modifier))
+        (simple_identifier
+          (identifier))
+        (parameters)
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier))))
+        (block
+          (assignment
+            (simple_identifier
+              (identifier))
+            (call_expression
+              (simple_identifier
+                (identifier))
+              (value_arguments)))
+          (return_expression
+            (simple_identifier
               (identifier)))))))
   (class_declaration
-    (modifiers
-      (modifier))
-    name: (simple_identifier
+    (simple_identifier
       (identifier))
-    body: (class_body
+    (primary_constructor
+      (constructor_parameter
+        (simple_identifier
+          (identifier))
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier))))))
+    (class_body
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier))
+          (user_type
+            (simple_user_type
+              (simple_identifier
+                (identifier)))))
+        (simple_identifier
+          (identifier)))
       (init_block
         (block
           (call_expression
-            function: (simple_identifier
+            (simple_identifier
               (identifier))
-            arguments: (value_arguments
-              (value_argument
-                value: (string_literal
-                  (string_content))))))))))
+            (value_arguments
+              (binary_expression
+                (navigation_expression
+                  (simple_identifier
+                    (identifier))
+                  (simple_identifier
+                    (identifier)))
+                (integer_literal))
+              (string_literal
+                (string_content))))))))
+  (class_declaration
+    (simple_identifier
+      (identifier))
+    (primary_constructor
+      (constructor_parameter
+        (simple_identifier
+          (identifier))
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier))))))
+    (delegation_specifier
+      (user_type
+        (simple_user_type
+          (simple_identifier
+            (identifier)))))
+    (delegation_specifier
+      (user_type
+        (simple_user_type
+          (simple_identifier
+            (identifier))))
+      (value_arguments
+        (string_literal
+          (string_content))))
+    (class_body
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier))
+          (user_type
+            (simple_user_type
+              (simple_identifier
+                (identifier)))))
+        (string_literal
+          (string_content)))
+      (function_declaration
+        (modifiers
+          (modifier))
+        (simple_identifier
+          (identifier))
+        (parameters)
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier))))
+        (simple_identifier
+          (identifier)))
+      (function_declaration
+        (modifiers
+          (modifier))
+        (simple_identifier
+          (identifier))
+        (parameters
+          (parameter
+            (simple_identifier
+              (identifier))
+            (user_type
+              (simple_user_type
+                (simple_identifier
+                  (identifier))))))
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier))))
+        (call_expression
+          (simple_identifier
+            (identifier))
+          (value_arguments
+            (binary_expression
+              (simple_identifier
+                (identifier))
+              (navigation_expression
+                (simple_identifier
+                  (identifier))
+                (simple_identifier
+                  (identifier)))))))
+      (function_declaration
+        (modifiers
+          (modifier))
+        (simple_identifier
+          (identifier))
+        (parameters
+          (parameter
+            (simple_identifier
+              (identifier))
+            (user_type
+              (simple_user_type
+                (simple_identifier
+                  (identifier))))))
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier))))
+        (binary_expression
+          (simple_identifier
+            (identifier))
+          (navigation_expression
+            (simple_identifier
+              (identifier))
+            (simple_identifier
+              (identifier)))))
+      (function_declaration
+        (modifiers
+          (modifier))
+        (simple_identifier
+          (identifier))
+        (parameters)
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier))))
+        (call_expression
+          (simple_identifier
+            (identifier))
+          (value_arguments
+            (simple_identifier
+              (identifier)))))))
+  (class_declaration
+    (simple_identifier
+      (identifier))
+    (delegation_specifier
+      (user_type
+        (simple_user_type
+          (simple_identifier
+            (identifier)))))
+    (class_body
+      (function_declaration
+        (modifiers
+          (modifier))
+        (simple_identifier
+          (identifier))
+        (parameters)
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier))))
+        (integer_literal))))
+  (class_declaration
+    (modifiers
+      (modifier))
+    (simple_identifier
+      (identifier))
+    (class_body
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier))
+          (user_type
+            (simple_user_type
+              (simple_identifier
+                (identifier)))))
+        (string_literal
+          (string_content)))
+      (property_declaration
+        (modifiers
+          (modifier))
+        (variable_declaration
+          (simple_identifier
+            (identifier))
+          (user_type
+            (simple_user_type
+              (simple_identifier
+                (identifier))))))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier))
+          (user_type
+            (simple_user_type
+              (simple_identifier
+                (identifier)))))
+        (integer_literal))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier))
+          (user_type
+            (simple_user_type
+              (simple_identifier
+                (identifier)))))
+        (property_accessor
+          (binary_expression
+            (simple_identifier
+              (identifier))
+            (integer_literal))))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier))
+          (user_type
+            (simple_user_type
+              (simple_identifier
+                (identifier)))))
+        (call_expression
+          (simple_identifier
+            (identifier))
+          (value_arguments
+            (integer_literal))))
+      (init_block
+        (block
+          (call_expression
+            (simple_identifier
+              (identifier))
+            (value_arguments
+              (binary_expression
+                (simple_identifier
+                  (identifier))
+                (integer_literal))
+              (string_literal
+                (string_content))))))))
+  (class_declaration
+    (modifiers
+      (modifier))
+    (simple_identifier
+      (identifier))
+    (primary_constructor
+      (constructor_parameter
+        (simple_identifier
+          (identifier))
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier))))))
+    (class_body
+      (enum_entries
+        (enum_entry
+          (simple_identifier
+            (identifier))
+          (value_arguments
+            (integer_literal)))
+        (enum_entry
+          (simple_identifier
+            (identifier))
+          (value_arguments
+            (integer_literal))))
+      (function_declaration
+        (simple_identifier
+          (identifier))
+        (parameters)
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier))))
+        (binary_expression
+          (simple_identifier
+            (identifier))
+          (integer_literal)))))
+  (class_declaration
+    (simple_identifier
+      (identifier))
+    (primary_constructor
+      (constructor_parameter
+        (simple_identifier
+          (identifier))
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier)))))
+      (constructor_parameter
+        (simple_identifier
+          (identifier))
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier))))))
+    (class_body
+      (function_declaration
+        (modifiers
+          (modifier))
+        (simple_identifier)
+        (parameters
+          (parameter
+            (simple_identifier
+              (identifier))
+            (user_type
+              (simple_user_type
+                (simple_identifier
+                  (identifier))))))
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier))))
+        (if_expression
+          (binary_expression
+            (simple_identifier
+              (identifier))
+            (integer_literal))
+          (simple_identifier
+            (identifier))
+          (simple_identifier
+            (identifier))))))
+  (class_declaration
+    (modifiers
+      (annotation
+        (simple_identifier
+          (identifier))
+        (value_arguments
+          (navigation_expression
+            (simple_identifier
+              (identifier))
+            (simple_identifier
+              (identifier))))))
+    (simple_identifier
+      (identifier))
+    (primary_constructor
+      (constructor_parameter
+        (modifiers
+          (annotation
+            (simple_identifier
+              (identifier))
+            (value_arguments
+              (integer_literal))))
+        (simple_identifier
+          (identifier))
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier)))))
+      (constructor_parameter
+        (modifiers
+          (annotation
+            (simple_identifier
+              (identifier))
+            (value_arguments
+              (integer_literal))))
+        (simple_identifier
+          (identifier))
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier)))))))
+  (class_declaration
+    (simple_identifier
+      (identifier))
+    (class_body
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier))
+          (user_type
+            (simple_user_type
+              (simple_identifier
+                (identifier))))))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier))
+          (user_type
+            (simple_user_type
+              (simple_identifier
+                (identifier)))))
+        (integer_literal))
+      (function_declaration
+        (modifiers
+          (modifier))
+        (simple_identifier
+          (identifier))
+        (parameters
+          (parameter
+            (simple_identifier
+              (identifier))
+            (user_type
+              (simple_user_type
+                (simple_identifier
+                  (identifier))))))
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier))))
+        (call_expression
+          (simple_identifier
+            (identifier))
+          (lambda_literal
+            (simple_identifier
+              (identifier)))))
+      (function_declaration
+        (modifiers
+          (modifier))
+        (simple_identifier
+          (identifier))
+        (parameters
+          (parameter
+            (simple_identifier
+              (identifier))
+            (user_type
+              (simple_user_type
+                (simple_identifier
+                  (identifier)))))
+          (parameter
+            (simple_identifier
+              (identifier))
+            (user_type
+              (simple_user_type
+                (simple_identifier
+                  (identifier))))))
+        (nullable_type
+          (user_type
+            (simple_user_type
+              (simple_identifier
+                (identifier)))))
+        (block
+          (if_expression
+            (binary_expression
+              (simple_identifier
+                (identifier))
+              (integer_literal))
+            (return_expression
+              (null_literal)))
+          (return_expression
+            (call_expression
+              (simple_identifier
+                (identifier))
+              (lambda_literal
+                (assignment
+                  (simple_identifier
+                    (identifier))
+                  (simple_identifier
+                    (identifier)))
+                (assignment
+                  (simple_identifier
+                    (identifier))
+                  (simple_identifier
+                    (identifier))))))))))
+  (class_declaration
+    (simple_identifier
+      (identifier)))
+  (class_declaration
+    (simple_identifier
+      (identifier))
+    (primary_constructor
+      (constructor_parameter
+        (simple_identifier
+          (identifier))
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier)))))
+      (constructor_parameter
+        (simple_identifier
+          (identifier))
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier)))))))
+  (error_set_declaration
+    (simple_identifier
+      (identifier))
+    (error_set_type
+      (user_type
+        (simple_user_type
+          (simple_identifier
+            (identifier))))
+      (user_type
+        (simple_user_type
+          (simple_identifier
+            (identifier))))))
+  (function_declaration
+    (type_parameters
+      (type_parameter
+        (simple_identifier
+          (identifier))
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier)))))
+      (type_parameter
+        (simple_identifier
+          (identifier)))
+      (type_parameter
+        (simple_identifier
+          (identifier))
+        (empty_error_set)))
+    (simple_identifier
+      (identifier))
+    (parameters
+      (parameter
+        (simple_identifier
+          (identifier))
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier)))))
+      (parameter
+        (simple_identifier
+          (identifier))
+        (function_type
+          (function_type_parameters
+            (function_type_parameter
+              (user_type
+                (simple_user_type
+                  (simple_identifier
+                    (identifier))))))
+          (user_type
+            (simple_user_type
+              (simple_identifier
+                (identifier))))
+          (user_type
+            (simple_user_type
+              (simple_identifier
+                (identifier)))))))
+    (user_type
+      (simple_user_type
+        (simple_identifier
+          (identifier))))
+    (user_type
+      (simple_user_type
+        (simple_identifier
+          (identifier))))
+    (try_expression
+      (call_expression
+        (simple_identifier
+          (identifier))
+        (value_arguments
+          (simple_identifier
+            (identifier))))))
+  (function_declaration
+    (simple_identifier
+      (identifier))
+    (parameters
+      (parameter
+        (simple_identifier
+          (identifier))
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier))))))
+    (user_type
+      (simple_user_type
+        (simple_identifier
+          (identifier))))
+    (user_type
+      (simple_user_type
+        (simple_identifier
+          (identifier))))
+    (block
+      (if_expression
+        (call_expression
+          (navigation_expression
+            (simple_identifier
+              (identifier))
+            (simple_identifier
+              (identifier)))
+          (value_arguments))
+        (return_expression
+          (call_expression
+            (simple_identifier
+              (identifier))
+            (value_arguments
+              (integer_literal)
+              (string_literal
+                (string_content))))))
+      (return_expression
+        (try_expression
+          (call_expression
+            (simple_identifier
+              (identifier))
+            (value_arguments
+              (simple_identifier
+                (identifier))))
+          (catch_handler
+            (when_entry
+              (when_condition
+                (user_type
+                  (simple_user_type
+                    (simple_identifier
+                      (identifier)))))
+              (return_expression
+                (simple_identifier
+                  (identifier))))
+            (when_entry
+              (return_expression
+                (call_expression
+                  (simple_identifier
+                    (identifier))
+                  (value_arguments
+                    (integer_literal)
+                    (string_literal
+                      (string_content))))))))))))
 
 ================================================================================
-When expression and nested comments
+Expressions, types, control flow, templates
+================================================================================
+
+fun compute(a: Int, b: Int?): Int {
+    val dec = 1_000_000
+    val big = 42L
+    val u = 10u
+    val h = 0xFF
+    val d = 2.5e-3
+    val c = 'x'
+    val raw = $"""
+        value = ${a}
+        """
+    val s = "hi $a, next=${a + 1}"
+    val p: (x: Int, y: Int) = (3, 4)
+    val (px, _) = p
+    val sum = if (a > 0) 1 else if (a < 0) -1 else 0
+    val label = when (val k = a) {
+        0, 1 -> "small"
+        in 2..10 -> "mid"
+        is Int -> "int"
+        else -> "other: $k"
+    }
+    for (i in 10 downTo 0 step 2) { println(i) }
+    while (a > 0) { break }
+    do { a += 1 } while (a < 3)
+    val n = (a shl 1) and 3
+    val eq = a === 3 && a !== 4
+    val x = b ?: 0
+    val y = (b as? Int)?.let { it + 1 }
+    val z = try? load("f") ?: ""
+    val w = try! load("f")
+    val q = try load("f") catch {
+        is NotFound -> "missing"
+        else -> "error ${ex.message}"
+    }
+    return try {
+        risky()
+    } catch (e: Exception) {
+        -1
+    }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier
+      (identifier))
+    (parameters
+      (parameter
+        (simple_identifier
+          (identifier))
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier)))))
+      (parameter
+        (simple_identifier
+          (identifier))
+        (nullable_type
+          (user_type
+            (simple_user_type
+              (simple_identifier
+                (identifier)))))))
+    (user_type
+      (simple_user_type
+        (simple_identifier
+          (identifier))))
+    (block
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (integer_literal))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (integer_literal))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (integer_literal))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (integer_literal))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (double_literal))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (char_literal))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (raw_string_literal
+          (raw_string_prefix)
+          (raw_string_delimiter)
+          (raw_string_content)
+          (raw_interpolation
+            (simple_identifier
+              (identifier)))
+          (raw_string_delimiter)))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (string_literal
+          (string_content)
+          (interpolation
+            (simple_identifier))
+          (string_content)
+          (interpolation
+            (binary_expression
+              (simple_identifier
+                (identifier))
+              (integer_literal)))))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier))
+          (tuple_type
+            (tuple_type_element
+              (simple_identifier
+                (identifier))
+              (user_type
+                (simple_user_type
+                  (simple_identifier
+                    (identifier)))))
+            (tuple_type_element
+              (simple_identifier
+                (identifier))
+              (user_type
+                (simple_user_type
+                  (simple_identifier
+                    (identifier)))))))
+        (tuple_literal
+          (tuple_element
+            (integer_literal))
+          (tuple_element
+            (integer_literal))))
+      (property_declaration
+        (multi_variable_declaration
+          (variable_declaration
+            (simple_identifier
+              (identifier)))
+          (variable_declaration
+            (simple_identifier
+              (identifier))))
+        (simple_identifier
+          (identifier)))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (if_expression
+          (binary_expression
+            (simple_identifier
+              (identifier))
+            (integer_literal))
+          (integer_literal)
+          (if_expression
+            (binary_expression
+              (simple_identifier
+                (identifier))
+              (integer_literal))
+            (unary_expression
+              (integer_literal))
+            (integer_literal))))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (when_expression
+          (when_subject
+            (variable_declaration
+              (simple_identifier
+                (identifier)))
+            (simple_identifier
+              (identifier)))
+          (when_entry
+            (when_condition
+              (integer_literal))
+            (when_condition
+              (integer_literal))
+            (string_literal
+              (string_content)))
+          (when_entry
+            (when_condition
+              (binary_expression
+                (integer_literal)
+                (integer_literal)))
+            (string_literal
+              (string_content)))
+          (when_entry
+            (when_condition
+              (user_type
+                (simple_user_type
+                  (simple_identifier
+                    (identifier)))))
+            (string_literal
+              (string_content)))
+          (when_entry
+            (string_literal
+              (string_content)
+              (interpolation
+                (simple_identifier))))))
+      (for_statement
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (binary_expression
+          (binary_expression
+            (integer_literal)
+            (integer_literal))
+          (integer_literal))
+        (lambda_literal
+          (call_expression
+            (simple_identifier
+              (identifier))
+            (value_arguments
+              (simple_identifier
+                (identifier))))))
+      (while_statement
+        (binary_expression
+          (simple_identifier
+            (identifier))
+          (integer_literal))
+        (lambda_literal
+          (break_expression)))
+      (do_while_statement
+        (block
+          (assignment
+            (simple_identifier
+              (identifier))
+            (integer_literal)))
+        (binary_expression
+          (simple_identifier
+            (identifier))
+          (integer_literal)))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (binary_expression
+          (parenthesized_expression
+            (binary_expression
+              (simple_identifier
+                (identifier))
+              (integer_literal)))
+          (integer_literal)))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (binary_expression
+          (binary_expression
+            (simple_identifier
+              (identifier))
+            (integer_literal))
+          (binary_expression
+            (simple_identifier
+              (identifier))
+            (integer_literal))))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (binary_expression
+          (simple_identifier
+            (identifier))
+          (integer_literal)))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (call_expression
+          (navigation_expression
+            (parenthesized_expression
+              (type_check_expression
+                (simple_identifier
+                  (identifier))
+                (user_type
+                  (simple_user_type
+                    (simple_identifier
+                      (identifier))))))
+            (simple_identifier
+              (identifier)))
+          (lambda_literal
+            (binary_expression
+              (simple_identifier)
+              (integer_literal)))))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (try_expression
+          (binary_expression
+            (call_expression
+              (simple_identifier
+                (identifier))
+              (value_arguments
+                (string_literal
+                  (string_content))))
+            (string_literal))))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (try_expression
+          (call_expression
+            (simple_identifier
+              (identifier))
+            (value_arguments
+              (string_literal
+                (string_content))))))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (try_expression
+          (call_expression
+            (simple_identifier
+              (identifier))
+            (value_arguments
+              (string_literal
+                (string_content))))
+          (catch_handler
+            (when_entry
+              (when_condition
+                (user_type
+                  (simple_user_type
+                    (simple_identifier
+                      (identifier)))))
+              (string_literal
+                (string_content)))
+            (when_entry
+              (string_literal
+                (string_content)
+                (interpolation
+                  (navigation_expression
+                    (simple_identifier
+                      (identifier))
+                    (simple_identifier
+                      (identifier)))))))))
+      (return_expression
+        (try_expression
+          (block
+            (call_expression
+              (simple_identifier
+                (identifier))
+              (value_arguments)))
+          (catch_block
+            (variable_declaration
+              (simple_identifier
+                (identifier))
+              (user_type
+                (simple_user_type
+                  (simple_identifier
+                    (identifier)))))
+            (block
+              (unary_expression
+                (integer_literal)))))))))
+
+================================================================================
+Modifiers, references, generic calls, nested comments
 ================================================================================
 
 /* outer /* inner */ outer */
-fun describe(x: Any): String = when (x) {
-    is Int -> "int: $x"
-    is String -> "str: ${x.length}"
-    else -> "other"
+private external fun rtExit(code: Int)
+
+@Test
+fun adds() {
+    assertThat(1 + 1).isEqualTo(2)
+}
+
+fun refs(bytes: Array<UByte>) {
+    ref var hdr = bytes.asRef<Header>(0)
+    hdr.length = 64u.toUShort()
+    val boxed: Any = Point(1, 2)
+    val ok = boxed is Point
+    val cast = boxed as Point
+    val items = List<Int>()
+    items.add(cast.x)
 }
 
 --------------------------------------------------------------------------------
@@ -168,48 +1211,145 @@ fun describe(x: Any): String = when (x) {
 (source_file
   (block_comment)
   (function_declaration
-    name: (simple_identifier
+    (modifiers
+      (modifier)
+      (modifier))
+    (simple_identifier
       (identifier))
-    parameters: (parameters
+    (parameters
       (parameter
-        name: (simple_identifier
-          (identifier))
-        type: (user_type
-          (simple_user_type
-            name: (simple_identifier
-              (identifier))))))
-    return_type: (user_type
-      (simple_user_type
-        name: (simple_identifier
-          (identifier))))
-    body: (when_expression
-      subject: (when_subject
         (simple_identifier
-          (identifier)))
-      (when_entry
-        (when_condition
-          (user_type
-            (simple_user_type
-              name: (simple_identifier
-                (identifier)))))
-        body: (string_literal
-          (string_content)
-          (interpolation
-            (simple_identifier))))
-      (when_entry
-        (when_condition
-          (user_type
-            (simple_user_type
-              name: (simple_identifier
-                (identifier)))))
-        body: (string_literal
-          (string_content)
-          (interpolation
+          (identifier))
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier)))))))
+  (function_declaration
+    (modifiers
+      (annotation
+        (simple_identifier
+          (identifier))))
+    (simple_identifier
+      (identifier))
+    (parameters)
+    (block
+      (call_expression
+        (navigation_expression
+          (call_expression
+            (simple_identifier
+              (identifier))
+            (value_arguments
+              (binary_expression
+                (integer_literal)
+                (integer_literal))))
+          (simple_identifier
+            (identifier)))
+        (value_arguments
+          (integer_literal)))))
+  (function_declaration
+    (simple_identifier
+      (identifier))
+    (parameters
+      (parameter
+        (simple_identifier
+          (identifier))
+        (user_type
+          (simple_user_type
+            (simple_identifier
+              (identifier))
+            (type_arguments
+              (type_projection
+                (user_type
+                  (simple_user_type
+                    (simple_identifier
+                      (identifier))))))))))
+    (block
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (binary_expression
+          (binary_expression
             (navigation_expression
-              object: (simple_identifier
+              (simple_identifier
                 (identifier))
-              member: (simple_identifier
+              (simple_identifier
+                (identifier)))
+            (simple_identifier
+              (identifier)))
+          (parenthesized_expression
+            (integer_literal))))
+      (assignment
+        (navigation_expression
+          (simple_identifier
+            (identifier))
+          (simple_identifier
+            (identifier)))
+        (call_expression
+          (navigation_expression
+            (integer_literal)
+            (simple_identifier
+              (identifier)))
+          (value_arguments)))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier))
+          (user_type
+            (simple_user_type
+              (simple_identifier
+                (identifier)))))
+        (call_expression
+          (simple_identifier
+            (identifier))
+          (value_arguments
+            (integer_literal)
+            (integer_literal))))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (type_check_expression
+          (simple_identifier
+            (identifier))
+          (user_type
+            (simple_user_type
+              (simple_identifier
                 (identifier))))))
-      (when_entry
-        body: (string_literal
-          (string_content))))))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (type_check_expression
+          (simple_identifier
+            (identifier))
+          (user_type
+            (simple_user_type
+              (simple_identifier
+                (identifier))))))
+      (property_declaration
+        (variable_declaration
+          (simple_identifier
+            (identifier)))
+        (call_expression
+          (simple_identifier
+            (identifier))
+          (type_arguments
+            (type_projection
+              (user_type
+                (simple_user_type
+                  (simple_identifier
+                    (identifier))))))
+          (value_arguments)))
+      (call_expression
+        (navigation_expression
+          (simple_identifier
+            (identifier))
+          (simple_identifier
+            (identifier)))
+        (value_arguments
+          (navigation_expression
+            (simple_identifier
+              (identifier))
+            (simple_identifier
+              (identifier))))))))
