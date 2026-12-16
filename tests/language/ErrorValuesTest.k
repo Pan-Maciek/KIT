@@ -82,7 +82,7 @@ fun errorsObjectsBad() {
         true
         false
         zero 7
-        language.error_values.Missing
+        Missing
         
         """)
 }
