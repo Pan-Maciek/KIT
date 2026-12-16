@@ -228,6 +228,7 @@ naming TBD — e.g. `kit query` / `kit search` / `kit refactor`, or focused verb
 
 - **Semantic search & inspection (read-only, text + `--json`):**
   - List outline/symbols of a file, module, or project
+  - List errors and analysis warnings with codes (redundant `!!`, casts, safe calls; unused imports and variables)
   - Find definition, all references, callers, and trait implementors of a symbol
   - Query the inferred type and error set (`E!T`) at a symbol or `file:line:col`
 - **Safe semantic code modification (with `--check` / `--diff` preview):**

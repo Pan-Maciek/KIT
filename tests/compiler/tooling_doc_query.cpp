@@ -137,6 +137,16 @@ class Done : Counter {
 }
 )KIT";
 
+constexpr std::string_view kLint = R"KIT(package lint
+
+fun describe(s: String): Int {
+    val sure: String = s!!
+    val copy = sure as String
+    val unused = 1
+    return sure.length + copy.length
+}
+)KIT";
+
 const char* kDriver = R"KIT(import kit.collection.*; import kit.core.*; import kit.io.*; import kit.json.*; import driver.*
 
 private fun dqCheck(label: String, ok: Boolean) {
@@ -694,6 +704,53 @@ private fun dqRefusedEdit(snap: SemanticSnapshot, src: SourceText, appended: Str
     dqHas("validate [$appended]", refusal, part)
 }
 
+private fun dqDiagnostics(snap: SemanticSnapshot) {
+    val text = dqRun(snap, "diagnostics", "", false, false)
+    dqHas("diagnostics text", text, "main.k:4:1: warning: Remove unused import 'extra.unused' [unused-import]")
+    val json = dqRunJson(snap, "diagnostics", "", false, false)
+    val items = dqArray("diagnostics", json, "diagnostics")
+    dqSame("diagnostic count", "${items.size()}", "1")
+    val item = dqObject("diagnostics", items, 0)
+    dqSame("diagnostic severity", item.getString("severity") ?: "", "warning")
+    dqSame("diagnostic code", item.getString("code") ?: "", "unused-import")
+    dqSame("diagnostic message", item.getString("message") ?: "", "Remove unused import 'extra.unused'")
+    dqSame("diagnostic file", item.getString("file") ?: "", "main.k")
+    dqCheck("diagnostic location: ${item.toJson()}", item.getInt("line") == 4 && item.getInt("col") == 1)
+}
+
+private fun dqLintDiagnostics(stdDir: String, lint: String) {
+    val fixture = DqProgram(stdDir)
+    fixture.add("lint.k", lint)
+    val snap = semanticSnapshotOf(fixture.program, fixture.diags)
+    dqCheck("lint fixture checks: ${fixture.diags.formatAll()}", !fixture.diags.hasErrors())
+    val text = dqRun(snap, "diagnostics", "", false, false)
+    for (part in arrayOf("warning: Remove redundant '!!' [redundant-not-null]",
+                         "warning: Remove redundant cast [redundant-cast]",
+                         "warning: Prefix unused variable 'unused' with '_' [unused-variable]"))
+        dqHas("lint diagnostics", text, part)
+    val json = dqRunJson(snap, "diagnostics", "", false, false)
+    dqSame("lint diagnostic codes", dqStrings(dqArray("lint diagnostics", json, "diagnostics"), "code"),
+        "redundant-not-null,redundant-cast,unused-variable")
+
+    val bad = DqProgram(stdDir)
+    bad.add("bad.k", "fun broken(): String = 1\n")
+    val badSnap = semanticSnapshotOf(bad.program, bad.diags)
+    val failed = queryRun(badSnap, "diagnostics", "", false, false, false)
+    dqCheck("diagnostics with errors: ${failed.output}", failed.ok && failed.exitCode == 1)
+    dqHas("diagnostics error line", failed.output, "bad.k:1:")
+    dqHas("diagnostics error message", failed.output, "error: type mismatch")
+    val badJson = dqJson("diagnostics errors --json",
+        queryRun(badSnap, "diagnostics", "", false, false, true).output)
+    dqCheck("diagnostics with errors --json: ${badJson.toJson()}", badJson.getBool("ok") == false)
+    val badItems = dqArray("diagnostics errors", badJson, "diagnostics")
+    dqCheck("diagnostics error severity", badItems.size() > 0 &&
+        dqObject("diagnostics errors", badItems, 0).getString("severity") == "error")
+}
+
+fun toolingCheckLintDiagnostics(stdDir: String, lint: String) {
+    dqLintDiagnostics(stdDir, lint)
+}
+
 fun toolingCheckQueryRefactor(stdDir: String, greet: String, extra: String, main: String) {
     val fixture = DqProgram(stdDir)
     val g = fixture.add("greet.k", greet)
@@ -710,6 +767,7 @@ fun toolingCheckQueryRefactor(stdDir: String, greet: String, extra: String, main
     dqCallers(snap, g, m)
     dqImplementations(snap, g)
     dqTypes(snap, m)
+    dqDiagnostics(snap)
     dqRename(snap)
     dqOrganize(snap, stdDir, greet, extra)
 
@@ -780,6 +838,10 @@ std::string call(std::string_view fn, std::initializer_list<std::string_view> te
 
 TEST(tooling_doc) {
   CHECK_EQ(call("toolingCheckDoc", {KIT_SOURCE_DIR "/std", kDocLibrary, kDocClient}), "");
+}
+
+TEST(tooling_query_diagnostics) {
+  CHECK_EQ(call("toolingCheckLintDiagnostics", {KIT_SOURCE_DIR "/std", kLint}), "");
 }
 
 TEST(tooling_query_refactor) {

@@ -476,11 +476,13 @@ class QueryRequest(val subcommand: String, val target: String) {
 class QueryOutcome(val ok: Boolean, val exitCode: Int, val output: String, val error: String)
 
 fun queryIsSubcommand(name: String): Boolean =
-    name == "symbols" || name == "def" || name == "refs" || name == "callers" || name == "impls" || name == "type"
+    name == "symbols" || name == "diagnostics" || name == "def" || name == "refs" ||
+        name == "callers" || name == "impls" || name == "type"
 
 fun queryExecute(snap: SemanticSnapshot, req: QueryRequest): QueryOutcome {
     val sub = req.subcommand
     if (sub == "symbols") return qrySymbols(snap, req)
+    if (sub == "diagnostics") return qryDiagnostics(snap, req)
     if (!queryIsSubcommand(sub)) return qryError(req, "unknown query '$sub'")
     val target = queryResolveTarget(snap, req.target)
     if (!target.error.isEmpty()) return qryError(req, target.error)
@@ -675,6 +677,34 @@ private fun qryImplementations(snap: SemanticSnapshot, req: QueryRequest, target
     }
     val json = qryEnvelope(req).put("symbol", queryDefinitionJson(snap, d)).put("implementations", array)
     return qryOk(req, json, qryTable(rows))
+}
+
+// Diagnostics of the workspace's own sources, sorted by file and position, without editing.
+private fun qryDiagnostics(snap: SemanticSnapshot, req: QueryRequest): QueryOutcome {
+    val found = ArrayList<Diagnostic>()
+    for (d in snap.diags.allDiagnostics())
+        if (semanticIsUserFile(snap.program, d.loc.fileId)) found.add(d)
+    qrySort(found, { a, b ->
+        a.loc.fileId < b.loc.fileId ||
+        (a.loc.fileId == b.loc.fileId && (a.loc.start < b.loc.start ||
+            (a.loc.start == b.loc.start && a.loc.len < b.loc.len)))
+    })
+    val text = StringBuilder()
+    val array = jsonArray()
+    var errors = 0
+    for (d in found) {
+        val isError = d.severity == DiagSeverity.Error
+        if (isError) errors++
+        array.add(diagnosticToJson(snap.diags, d))
+        val at = snap.diags.lineColOf(d.loc)
+        text.append(qryPath(snap.diags, d.loc.fileId)).append(":").append(at.line).append(":").append(at.col)
+            .append(": ").append(if (isError) "error" else "warning").append(": ").append(d.message)
+        if (!d.code.isEmpty()) text.append(" [").append(d.code).append("]")
+        text.append("\n")
+    }
+    val json = jsonObject().put("ok", errors == 0).put("subcommand", req.subcommand).put("diagnostics", array)
+    return QueryOutcome(true, if (errors > 0) 1 else 0,
+        if (req.asJson) json.toJson() + "\n" else text.toString(), "")
 }
 
 private fun qryType(snap: SemanticSnapshot, req: QueryRequest, target: QueryTarget): QueryOutcome {
@@ -996,6 +1026,8 @@ fun queryUsageText(): String = """
     usage:
       kit query symbols [FILTER] [--path P] [--all] [--json]   symbols of the workspace whose name contains FILTER;
                 with a .k file as P and no FILTER, the outline of that file; --all adds std and locals
+      kit query diagnostics [--path P] [--json]  errors and warnings of the workspace's own sources, including
+                redundant '!!', casts and safe calls, and unused imports or variables
       kit query def     TARGET [--path P] [--json]      where a symbol is declared, its signature and documentation
       kit query refs    TARGET [--include-decl] [--path P] [--json]   every reference to a symbol
       kit query callers TARGET [--path P] [--json]      the declarations that use a symbol
@@ -1112,10 +1144,12 @@ fun cmdQuery(args: Array<String>) {
     if (a.showAll && sub != "symbols") qryExit("query", a.asJson, sub, "--all is an option of `kit query symbols`", 2)
     if (a.includeDecl && sub != "refs") qryExit("query", a.asJson, sub, "--include-decl is an option of `kit query refs`", 2)
     if (sub == "symbols" && a.positional.size() > 1) qryExit("query", a.asJson, sub, "symbols takes at most one FILTER", 2)
-    if (sub != "symbols" && a.positional.size() != 1)
+    if (sub == "diagnostics" && !a.positional.isEmpty())
+        qryExit("query", a.asJson, sub, "diagnostics takes no TARGET (use --path P)", 2)
+    if (sub != "symbols" && sub != "diagnostics" && a.positional.size() != 1)
         qryExit("query", a.asJson, sub, "$sub takes one TARGET (FILE:LINE:COL or a symbol name)", 2)
     val target = if (a.positional.isEmpty()) "" else a.positional[0]
-    val where = qryWorkspacePath(a, if (sub == "symbols") "" else target, ".")
+    val where = qryWorkspacePath(a, if (sub == "symbols" || sub == "diagnostics") "" else target, ".")
     val snap = qryLoad("query", a, sub, where)
     val req = QueryRequest(sub, target)
     req.showAll = a.showAll

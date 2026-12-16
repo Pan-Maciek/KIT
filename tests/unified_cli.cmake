@@ -611,6 +611,31 @@ m4_expect_json("query type" "${out}" Zero type errorSet)
 m4_capture("query type local --json" 0 out ${KIT_SELF} query type ${M4_MAIN}:21:21 --json)
 m4_expect_json("query type local" "${out}" Friendly type typeDefinition name)
 
+# kit query diagnostics: read-only errors and analysis warnings with codes.
+# Main.k imports lib.unused without using it.
+m4_capture("query diagnostics text" 0 out ${KIT_SELF} query diagnostics --path ${M4})
+if(NOT out MATCHES "Main\\.k:2:1: warning: Remove unused import 'lib\\.unused' \\[unused-import\\]")
+  message(FATAL_ERROR "query diagnostics text: unexpected output:\n${out}")
+endif()
+m4_capture("query diagnostics --json" 0 out ${KIT_SELF} query diagnostics --path ${M4} --json)
+m4_expect_json("query diagnostics" "${out}" ON ok)
+string(JSON diag_count LENGTH "${out}" diagnostics)
+if(NOT diag_count EQUAL 1)
+  message(FATAL_ERROR "query diagnostics: expected one warning:\n${out}")
+endif()
+m4_expect_json("query diagnostics" "${out}" warning diagnostics 0 severity)
+m4_expect_json("query diagnostics" "${out}" unused-import diagnostics 0 code)
+m4_expect_json("query diagnostics" "${out}" 2 diagnostics 0 line)
+m4_capture("query diagnostics error" 1 out
+  ${KIT_SELF} query diagnostics --path ${SRC_DIR}/tests/data/type_error.k)
+if(NOT out MATCHES "type_error\\.k:3:14: error: ")
+  message(FATAL_ERROR "query diagnostics error: unexpected output:\n${out}")
+endif()
+m4_capture("query diagnostics error --json" 1 out
+  ${KIT_SELF} query diagnostics --path ${SRC_DIR}/tests/data/type_error.k --json)
+m4_expect_json("query diagnostics error" "${out}" OFF ok)
+m4_expect_json("query diagnostics error" "${out}" error diagnostics 0 severity)
+
 run_expect("query def missing" 1 "" ${KIT_SELF} query def NoSuchThing --path ${M4})
 run_expect("query def ambiguous" 1 "" ${KIT_SELF} query def pick --path ${M4})
 m4_capture("query def missing --json" 1 out ${KIT_SELF} query def NoSuchThing --path ${M4} --json)

@@ -311,7 +311,9 @@ Design: [developer tooling](design/tooling.md).
   [compiler/lsp](../compiler/lsp/), started by [LspCommand.k](../compiler/cli/LspCommand.k).
 - **Documentation and semantic CLI.** `kit doc` is [DocCommand.k](../compiler/cli/DocCommand.k) and the semantic
   search and edit commands [QueryCommand.k](../compiler/cli/QueryCommand.k), both in [compiler/cli](../compiler/cli/); usage text and the shared
-  subcommands are in [Commands.k](../compiler/cli/Commands.k).
+  subcommands are in [Commands.k](../compiler/cli/Commands.k). `kit query diagnostics` prints errors and the analysis
+  warnings (redundant `!!`/casts/safe calls, unused imports and variables) with codes and locations, without editing;
+  the warnings come from `AnalysisBuilder` and `CodeActions` in [compiler/analysis](../compiler/analysis/).
 - **Editors.** [editors/vscode](../editors/vscode/README.md) and [editors/zed](../editors/zed/README.md). VS Code
   depends on the output of `kit test --list --json` and `kit test --json`, on the CodeLens commands `kit.runFile`
   and `kit.runTest` with arguments `[uri, name]` (`lspCodeLenses`), and on `file:line:col: error: message` lines
