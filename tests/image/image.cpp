@@ -290,7 +290,7 @@ TEST(image_errors) {
     REQUIRE(!r.has_value());
     CHECK(contains(r.error(), "not a kit image"));
   }
-  for (uint32_t version : {1u, 23u, 30u}) {
+  for (uint32_t version : {0u, 1u, 23u, 30u}) {
     auto b = bytes;
     put_u32(b, 8, version);
     fix_checksum(b);
@@ -478,4 +478,20 @@ fun main(): Int = Buf(5, 4).total() + Frozen(3).size()
   if (!r) std::println(stderr, "  runtime error: {}", r.error());
   REQUIRE(r.has_value());
   CHECK_EQ(r->as_i32(), 12 + 5 + 3);
+}
+
+TEST(image_c_interop_bindings) {
+  auto missing = image::load(compile_k_bytes(R"(
+    @C("missing_symbol") external fun f(): Int
+    fun main() = f()
+  )"));
+  REQUIRE(!missing);
+  CHECK(contains(missing.error(), "unresolved C symbol 'missing_symbol'"));
+
+  auto mismatch = image::load(compile_k_bytes(R"(
+    @C("native_add") external fun f(a: Int, b: Int): Double
+    fun main() = f(1, 2)
+  )"));
+  REQUIRE(!mismatch);
+  CHECK(contains(mismatch.error(), "signature mismatch for C symbol 'native_add'"));
 }

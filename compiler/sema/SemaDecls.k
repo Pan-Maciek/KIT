@@ -300,8 +300,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                     return
                 }
             }
-            if (fd.nativeName.isEmpty() && fd.isExternal) {
-                checker.error(fd.loc, "overloaded 'external' functions need '@Native' names")
+            if (fd.bindingName.isEmpty() && fd.isExternal) {
+                checker.error(fd.loc, "overloaded 'external' functions need explicit binding annotations")
             }
         }
         set.add(fn)
@@ -310,6 +310,14 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         } else if (fd.name !in checker.topLevel.funs) {
             checker.topLevel.funs[fd.name] = fn
         }
+    }
+
+    private val cSymbols = HashMap<String, FunSym>()
+
+    private fun sameCSignature(a: FunSym, b: FunSym): Boolean {
+        if (a.ret !== b.ret || a.params.size() != b.params.size()) return false
+        for (i in 0 until a.params.size()) if (a.params[i].type !== b.params[i].type) return false
+        return true
     }
 
     // `inst`: a member of an instance (or an instance of a generic function):
@@ -325,8 +333,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             false, decl.isExternal, decl.isPrivate,
             decl.isAbstract, decl.isOverride, decl.isFinal, decl.loc.fileId
         )
-        if (!decl.nativeName.isEmpty() && !validIrIdent(decl.nativeName))
-            checker.error(decl.loc, "invalid @Native symbol name '${decl.nativeName}'")
+        if (!decl.bindingName.isEmpty() && !validIrIdent(decl.bindingName))
+            checker.error(decl.loc, "invalid @${decl.bindingKind.annotation} symbol name '${decl.bindingName}'")
         fn.isProtected = decl.isProtected
         if (inst) {
             fn.isInstance = true
@@ -352,6 +360,22 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             if (rt.isFallible() && !inst) checker.errorChecks.declare(fn, decl, rt)
         }
         else if (!decl.exprBody || decl.isExternal || decl.isAbstract) fn.ret = tc.unitT
+        if (decl.bindingKind == BindingKind.C) {
+            for (p in fn.params) if (!p.type.isNumeric())
+                checker.error(decl.loc, "unsupported @C parameter type ${p.type.name()}")
+            if (fn.ret !== tc.unitT && !fn.ret!!.isNumeric())
+                checker.error(decl.loc, "unsupported @C result type ${fn.ret!!.name()}")
+            val prior = cSymbols[decl.bindingName]
+            if (prior != null && !sameCSignature(fn, prior))
+                checker.error(decl.loc, "conflicting signatures for C symbol '${decl.bindingName}'")
+            else cSymbols[decl.bindingName] = fn
+        } else if (decl.bindingKind == BindingKind.Intrinsic) {
+            when (lookupIntrinsic(decl.bindingName)) {
+                null -> checker.error(decl.loc, "unknown intrinsic '${decl.bindingName}'")
+                Intrinsic.Exit -> if (fn.params.size() != 1 || fn.params[0].type !== tc.intT || fn.ret !== tc.nothingT)
+                    checker.error(decl.loc, "intrinsic 'exit' requires (Int): Nothing")
+            }
+        }
         if (decl.isExternal || decl.isAbstract || inst) fn.state = CheckState.Done
         if (!inst) prog.funs.add(fn)
         return fn

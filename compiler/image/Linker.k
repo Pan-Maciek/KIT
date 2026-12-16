@@ -128,6 +128,7 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImgImage {
     val glbSet = HashSet<String>()
     val stSet = HashSet<String>()
     val clsMap = HashMap<String, LinkIndex>()
+    val cSymbols = HashMap<String, ImgFunction>()
     val fnMap = HashMap<String, LinkIndex>()
 
     val outModules = ArrayList<ImgModuleDef>()
@@ -167,12 +168,19 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImgImage {
             outClasses.add(fromImgClass(c))
         }
         for (f in part.functions) {
+            if (f.bindingKind == BindingKind.C) {
+                val prior = cSymbols[f.bindingName]
+                if (prior != null && !sameExternSig(f, prior))
+                    return LinkError("conflicting signatures for C symbol '${f.bindingName}'")
+                cSymbols[f.bindingName] = f
+            }
             val sig = imgFunctionSig(f)
             val key = f.name + sig
             val existing = fnMap[key]
             if (existing != null) {
                 val other = outFunctions[existing.at].src
-                if (f.isExtern && other.isExtern && f.nativeName == other.nativeName && sameExternSig(f, other)) {
+                if (f.isExtern && f.bindingKind == other.bindingKind &&
+                    f.binding() == other.binding() && sameExternSig(f, other)) {
                     continue
                 }
                 if (f.meta.kind == GeneratedKind.Tuple && imgFunctionEquals(other, f)) continue
@@ -293,8 +301,8 @@ private fun toImgFunction(f: LinkFunction): ImgFunction {
         calls.add(ImgCall(c.refIndex, c.callee, c.method, c.sig, c.args, c.typeArgs, c.errReg, c.okBlock, c.errBlock))
     }
     return ImgFunction(
-        s.name, s.ret, s.numParams, s.isExtern, s.fallible, s.numThisTparams,
-        s.typeParams, s.captures, s.regs, s.strings, s.nativeName, s.meta,
+        s.name, s.ret, s.numParams, s.bindingKind, s.fallible, s.numThisTparams,
+        s.typeParams, s.captures, s.regs, s.strings, s.bindingName, s.meta,
         calls, s.members, s.globals, s.typeOps, s.consts, s.switches, s.handlers, s.blocks
     )
 }
@@ -1185,7 +1193,7 @@ private fun findSubstr(s: String, sub: String): Int? {
 
 // --- Structural equality for shared tuple shapes and extern natives ---
 
-private fun sameExternSig(a: ImgFunction, b: ImgFunction): Boolean {
+internal fun sameExternSig(a: ImgFunction, b: ImgFunction): Boolean {
     if (!imgTypeEquals(a.ret, b.ret)) return false
     if (a.numParams != b.numParams) return false
     for (i in 0 until a.numParams) {
@@ -1310,8 +1318,8 @@ private fun imgClassEquals(a: ImgClass, b: ImgClass): Boolean {
 }
 
 private fun imgFunctionEquals(a: ImgFunction, b: ImgFunction): Boolean {
-    if (a.name != b.name || a.numParams != b.numParams || a.isExtern != b.isExtern ||
-        a.numThisTparams != b.numThisTparams || a.nativeName != b.nativeName || a.fallible != b.fallible) {
+    if (a.name != b.name || a.numParams != b.numParams || a.bindingKind != b.bindingKind ||
+        a.numThisTparams != b.numThisTparams || a.bindingName != b.bindingName || a.fallible != b.fallible) {
         return false
     }
     if (!imgTypeEquals(a.ret, b.ret)) return false

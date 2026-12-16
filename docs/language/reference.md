@@ -22,9 +22,18 @@ fun add(a: Int, b: Int): Int = a + b
 fun sq(x: Int) = x * x              // inferred return type (cannot be recursive)
 fun log(msg: String) { println(msg) } // omitted return type is Unit
 
-@Native("kit.rt.exit")
-private external fun rtExit(code: Int)
+@C("native_add")
+external fun add(a: Int, b: Int): Int
+
+@Intrinsic("exit")
+external fun exitProcess(code: Int): Nothing
 ```
+
+A bodyless, non-generic `external fun` binds to a runtime native by default.
+`@Native("name")` overrides that name. `@C` selects a [bundled C symbol](../../src/native/bundled.c)
+with an exact scalar signature (`Int`, `UInt`, `Long`, `ULong`, `Double`, or `Unit` for the
+result). `@Intrinsic("exit")` ends the current VM run with the given status. These bindings
+are mutually exclusive. Use direct calls and wrap them in Kit functions to pass them as values.
 
 ## 2. Types, literals, operators
 

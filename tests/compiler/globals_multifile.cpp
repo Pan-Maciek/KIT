@@ -152,3 +152,23 @@ TEST(front_multi_file_and_file_private) {
   CHECK(contains(bad.error_text, "app.k:1:26: error: cannot access 'secret': it is private in another file"));
   CHECK(contains(bad.error_text, "app.k:1:35: error: cannot access 'hidden': it is private in another file"));
 }
+
+TEST(front_c_interop) {
+  CHECK_EQ(run_int(R"(
+    @C("native_add") external fun first(x: Int, y: Int): Int
+    @C("native_add") external fun second(a: Int, b: Int): Int
+    fun main() = second(first(-5, 7), 40)
+  )"), 42);
+  CHECK(contains(compile_err(R"(@C("") external fun f())"), "empty @C"));
+  CHECK(contains(compile_err(R"(@Native("x") @C("y") external fun f())"), "conflicting"));
+  CHECK(contains(compile_err(R"(@C("x") fun f() {})"), "only allowed on 'external fun'"));
+  CHECK(contains(compile_err(R"(@C("x") external fun f(x: String))"), "unsupported @C parameter"));
+  CHECK(contains(compile_err(R"(@C("x") external fun f(x: Int?))"), "unsupported @C parameter"));
+  CHECK(contains(compile_err(R"(@C("x") external fun f(): Boolean)"), "unsupported @C result"));
+  CHECK(contains(compile_err(R"(@C("x") external fun f(): Nothing)"), "unsupported @C result"));
+  CHECK(contains(compile_err(R"(@C("x") external fun f(): Int
+                               @C("x") external fun g(): Long)"), "conflicting signatures"));
+  CHECK(contains(compile_err(R"(@Intrinsic("unknown") external fun f())"), "unknown intrinsic"));
+  CHECK(contains(compile_err(R"(@Intrinsic("exit") external fun f(code: Int))"), "requires (Int): Nothing"));
+  CHECK(contains(compile_err(R"(@Intrinsic("exit") external fun f(code: Long): Nothing)"), "requires (Int): Nothing"));
+}

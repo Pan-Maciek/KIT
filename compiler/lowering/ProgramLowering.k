@@ -174,11 +174,11 @@ fun lowerProgram(program: Program): IrModule {
         // An immortal class is never constructed: its initializer is lowered above.
         if (fn.isCtor && (own!!.isEnum || own.isObject())) continue
         if (fn.isExternal) {
-            val ef = IrFunction(fn.irName, irTypeValueOf(fn.ret!!), true)
+            val decl = fn.decl!!
+            val ef = IrFunction(fn.irName, irTypeValueOf(fn.ret!!), decl.bindingKind)
             for (p in fn.params) ef.params.add(IrReg(p.name, irTypeValueOf(p.type)))
             ef.meta = funMeta(program, fn)
-            val decl = fn.decl
-            if (decl != null) ef.native = decl.nativeName
+            ef.bindingName = decl.bindingName
             mod.functions.add(ef)
             continue
         }

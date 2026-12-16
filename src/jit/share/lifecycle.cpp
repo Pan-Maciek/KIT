@@ -67,7 +67,7 @@ std::optional<JitImpl::UniformAccessor> accessor_of(const Module& m, const TypeT
   using Trap = JitImpl::UniformAccessor::Trap;
   const bool getter = fn.meta.generated == GeneratedKind::TraitGetter;
   const bool setter = fn.meta.generated == GeneratedKind::TraitSetter;
-  if ((!getter && !setter) || fn.is_generic() || fn.fallible || fn.is_extern || fn.blocks.size() != 1) return std::nullopt;
+  if ((!getter && !setter) || fn.is_generic() || fn.fallible || fn.is_extern() || fn.blocks.size() != 1) return std::nullopt;
   if (fn.num_params != (getter ? 1 : 2) || !fn.handlers.empty()) return std::nullopt;
   const std::vector<Instr>& code = fn.blocks[0].instrs;
   if (code.empty() || code.back().op != Op::Ret) return std::nullopt;
@@ -560,7 +560,7 @@ std::vector<uint8_t> JitImpl::precompile() {
     CompiledBody& c = out.bodies.emplace_back(CompiledBody{b.fn_index, {}, kNoCode, {}});
     c.args.reserve(b.inst.size());
     for (Type t : b.inst) c.args.push_back(element_spelling(t));
-    if (!scanned[id] || b.fn->is_extern || b.fn->blocks.empty()) continue;
+    if (!scanned[id] || b.fn->is_extern() || b.fn->blocks.empty()) continue;
     asmjit::CodeHolder code;
     code.init(rt.environment(), rt.cpu_features());
     JitErrorHandler errors;
@@ -761,7 +761,7 @@ void JitImpl::unwind() {
 SlowResult JitImpl::slow_call(uint32_t id, uint64_t* regs) {
   const FnBody& b = *vm.bodies_[id];
   const Function& fn = *b.fn;
-  if (fn.is_extern) {
+  if (fn.binding_kind == BindingKind::Native) {
     std::vector<Value> args;
     args.reserve(fn.num_params);
     for (std::size_t i = 0; i < fn.num_params; ++i) args.push_back(Value{fn.regs[i].type, regs[i]});

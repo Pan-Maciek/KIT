@@ -238,11 +238,14 @@ struct ExceptionHandler {
   bool operator==(const ExceptionHandler&) const = default;
 };
 
+enum class BindingKind : uint8_t { None = 0, Native = 1, C = 4, Intrinsic = 5 };
+
 struct Function {
   std::string name;
   Type ret;                    // Void for no result
   uint16_t num_params = 0;     // params are regs[0 .. num_params)
-  bool is_extern = false;      // runtime-implemented native function (no body)
+  BindingKind binding_kind = BindingKind::None;
+  bool is_extern() const { return binding_kind != BindingKind::None; }
   bool fallible = false;       // may return an error value instead of `ret` (ret.err); called only with a `.try` call
   // Generics (docs/internals/ir.md "Generics"): every type parameter visible in the
   // function. The first num_this_tparams are the type parameters of the
@@ -262,10 +265,10 @@ struct Function {
   std::vector<int64_t> consts;       // 64-bit literals (i64, u64, f64 bits), deduplicated
   std::vector<SwitchInfo> switches;  // switch targets and case tables (Switch)
   std::vector<ExceptionHandler> handlers = {};  // exception handlers, innermost first
-  std::string native_name = {};      // extern: the runtime's name for it; empty: `name`
+  std::string binding_name = {};      // extern: empty means bind the native by its Kit name
   DeclMeta meta = {};
 
-  const std::string& binding() const { return native_name.empty() ? name : native_name; }
+  const std::string& binding() const { return binding_name.empty() ? name : binding_name; }
   int32_t add_const(int64_t v);
   int64_t const_value(const Instr& in) const {
     if (uses_const_pool(in)) {

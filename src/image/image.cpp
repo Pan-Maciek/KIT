@@ -1,6 +1,7 @@
 #include "image/image.h"
 #include "ir/lexer.h"
 #include "ir/link.h"
+#include "native/bindings.h"
 
 #include <array>
 #include <cstring>
@@ -533,8 +534,8 @@ class Loader {
       fn.ret = type(r.u32());
       uint32_t num_params = r.u32();
       uint8_t fn_flags = r.u8();
-      if (fn_flags & ~3u) corrupt(std::format("function '{}': invalid function flags", fn.name));
-      fn.is_extern = (fn_flags & 1u) != 0;
+      if (fn_flags & ~7u) corrupt(std::format("function '{}': invalid function flags", fn.name));
+      fn.binding_kind = static_cast<BindingKind>(fn_flags & 5u);
       fn.fallible = (fn_flags & 2u) != 0;
       fn.num_this_tparams = r.u16();
       fn.type_params = read_type_params(r);
@@ -550,8 +551,8 @@ class Loader {
       }
       fn.strings.resize(r.count(4, "string literal"));
       for (std::string& s : fn.strings) s = str(r.u32());
-      fn.native_name = str(r.u32());
-      if (!fn.native_name.empty() && (!fn.is_extern || !is_ir_identifier(fn.native_name)))
+      fn.binding_name = str(r.u32());
+      if (!fn.binding_name.empty() && (!fn.is_extern() || !is_ir_identifier(fn.binding_name)))
         corrupt(std::format("function '{}': invalid native binding", fn.name));
       fn.meta = read_meta(r);
       fn.calls.resize(r.count(12, "call"));
@@ -608,6 +609,11 @@ class Loader {
           in = read_instr(code, fn.name);
         }
         expect_end(code);
+      }
+      if (fn.is_extern()) {
+        if (fn.is_generic() || fn.fallible || !fn.captures.empty() || !fn.blocks.empty() ||
+            fn.num_params != fn.regs.size() || fn.num_this_tparams != 0)
+          corrupt("invalid extern declaration '" + fn.name + "'");
       }
     }
     expect_end(r);
@@ -701,6 +707,9 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
     return std::unexpected("corrupt image: " + c.msg);
   }
   if (!options.link) return m;  // linked together with the other parts
+  for (const auto& fn : m.functions) {
+    if (auto error = binding_error(fn); !error.empty()) return std::unexpected(error);
+  }
   if (auto linked = link_module(m); !linked) return std::unexpected("corrupt image: " + linked.error());
   return m;
 }

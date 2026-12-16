@@ -206,7 +206,7 @@ object IrPrinter {
 
     private fun printFunction(sb: StringBuilder, fn: IrFunction) {
         if (!fn.meta.isEmpty()) sb.appendLine(fn.meta.render())
-        if (!fn.native.isEmpty()) sb.appendLine("native ${fn.native}")
+        if (!fn.bindingName.isEmpty()) sb.appendLine("${fn.bindingKind.text} ${fn.bindingName}")
         if (fn.isExtern) sb.append("extern fun ")
         else sb.append("fun ")
         sb.append(fn.name)

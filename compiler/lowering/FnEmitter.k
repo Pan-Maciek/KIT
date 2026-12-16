@@ -28,7 +28,7 @@ internal fun irBoxClassOf(ir: String): String {
 // block and the order blocks are emitted in, and the `!site` numbering. It
 // knows nothing about the AST.
 internal class FnEmitter(fnName: String, retIr: String) {
-    private val irFn: IrFunction = IrFunction(fnName, IrTypes.parse(retIr), false)
+    private val irFn: IrFunction = IrFunction(fnName, IrTypes.parse(retIr), BindingKind.None)
     internal val retIrType: String = retIr
     private var curBlock: IrBlock? = null
     private var open: Boolean = false

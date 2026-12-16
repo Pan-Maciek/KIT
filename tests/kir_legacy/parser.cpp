@@ -74,7 +74,8 @@ class Parser {
         skip_newlines();
         continue;
       }
-      if (at_ident("native")) {
+      if (at_ident("native") || at_ident("intrinsic") || at_ident("c")) {
+        kind_ = at_ident("native") ? BindingKind::Native : at_ident("c") ? BindingKind::C : BindingKind::Intrinsic;
         next();
         Token binding = expect(Tok::Ident, "native binding");
         if (native_) fail(binding, "duplicate 'native' line");
@@ -134,7 +135,10 @@ class Parser {
       std::optional<Token> native = std::exchange(native_, std::nullopt);
       Function fn = parse_function(name_tok, static_cast<uint32_t>(m.functions.size()));
       fn.meta = std::move(meta);
-      if (native) fn.native_name = std::string(native->text);
+      if (native) {
+        fn.binding_name = std::string(native->text);
+        fn.binding_kind = kind_;
+      }
       if (fn_names.contains(fn.name + fn.sig()))
         fail(name_tok, std::format("duplicate function '{}' with signature {}", fn.name, fn.sig()));
       fn_names.emplace(fn.name + fn.sig(), name_tok);
@@ -281,6 +285,7 @@ class Parser {
   };
   std::vector<PendingGlobal> pending_globals_;
   std::optional<DeclMeta> meta_;  // the 'meta' line before the next declaration
+  BindingKind kind_ = BindingKind::Native;
   std::optional<Token> native_;   // the 'native' line before the next extern function
   struct PendingClassRef {
     enum Kind : uint8_t { SuperIface, IfaceName } kind;
@@ -902,7 +907,7 @@ class Parser {
     Function fn;
     if (at_ident("extern")) {
       next();
-      fn.is_extern = true;
+      fn.binding_kind = BindingKind::Native;
     }
     expect_keyword("fun");
     name_tok = expect(Tok::Ident, "function name");
@@ -933,7 +938,7 @@ class Parser {
       } while (at(Tok::Comma) && (next(), true));
     }
     expect_eol();
-    if (fn.is_extern) {
+    if (fn.is_extern()) {
       tparams_ = nullptr;
       return fn;
     }

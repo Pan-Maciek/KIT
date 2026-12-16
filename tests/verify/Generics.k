@@ -377,7 +377,7 @@ private fun genericsThisParamNotRef(s: Suite) {
 
 private fun genericsExternGeneric(s: Suite) {
     val m = IrModule()
-    val ext = IrFunction("ext", ty("void"), true)
+    val ext = IrFunction("ext", ty("void"), BindingKind.Native)
     ext.params.addAll(regs("x:#T"))
     addTp(ext.typeParams, "T", "")
     m.functions.add(ext)

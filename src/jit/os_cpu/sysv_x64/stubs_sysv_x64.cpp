@@ -7,8 +7,64 @@
 #include "jit/cpu/x64/abi_x64.h"
 #include "jit/share/jit_internal.h"
 #include "jit/share/layout_offsets.h"
+#include "native/bindings.h"
 
 namespace kit::jit_backend {
+
+[[noreturn]] static void intrinsic_exit(JitContext* ctx, int32_t status) {
+  auto& j = *ctx->impl;
+  j.vm.request_exit(status);
+  j.pending_exit = true;
+  j.prepare_raise(kRaisePending, nullptr);
+  j.unwind();
+}
+
+void* generate_binding_stub(asmjit::JitRuntime& rt, const Function& fn) {
+  namespace x86 = asmjit::x86;
+  using x64::kRegs;
+  asmjit::CodeHolder code;
+  code.init(rt.environment(), rt.cpu_features());
+  JitErrorHandler errors;
+  code.set_error_handler(&errors);
+  x86::Assembler a(&code);
+  if (fn.binding_kind == BindingKind::Intrinsic) {
+    // The loader has checked the sole registered intrinsic, exit(Int): Nothing.
+    a.sub(x86::rsp, 8);
+    a.mov(x86::rdi, x64::kCtx);
+    a.mov(x86::esi, x86::dword_ptr(kRegs));
+    a.mov(x86::r11, fn_addr(&intrinsic_exit));
+    a.call(x86::r11);
+    a.ud2();
+  } else {
+    constexpr std::array gp = {x86::rdi, x86::rsi, x86::rdx, x86::rcx, x86::r8, x86::r9};
+    constexpr std::array fp = {x86::xmm0, x86::xmm1, x86::xmm2, x86::xmm3,
+                               x86::xmm4, x86::xmm5, x86::xmm6, x86::xmm7};
+    unsigned ng = 0, nf = 0;
+    std::vector<int> stack;
+    for (int i = 0; i < fn.num_params; ++i) {
+      auto src = x86::qword_ptr(kRegs, i * 8);
+      if (fn.regs[i].type == Type::f64()) {
+        if (nf < fp.size()) a.movsd(fp[nf++], src);
+        else stack.push_back(i);
+      } else if (ng < gp.size()) a.mov(gp[ng++], src);
+      else stack.push_back(i);
+    }
+    // Entry rsp is 8 mod 16. Padding precedes the right-to-left stack arguments.
+    const bool pad = stack.size() % 2 == 0;
+    if (pad) a.sub(x86::rsp, 8);
+    for (auto it = stack.rbegin(); it != stack.rend(); ++it) a.push(x86::qword_ptr(kRegs, *it * 8));
+    a.mov(x86::r11, fn_addr(c_symbol(fn.binding_name)->address));
+    a.call(x86::r11);
+    a.add(x86::rsp, (stack.size() + pad) * 8);
+    if (fn.ret == Type::f64()) a.movq(x86::rax, x86::xmm0);
+    else if (fn.ret.is_void()) a.xor_(x86::eax, x86::eax);
+    else if (fn.ret == Type::i32() || fn.ret == Type::u32()) a.mov(x86::eax, x86::eax);
+    a.ret();
+  }
+  void* entry = nullptr;
+  if (errors.failed || rt.add(&entry, &code) != asmjit::Error::kOk) jit_fatal("cannot generate extern stub");
+  return entry;
+}
 
 RuntimeStubs generate_sysv_x64_stubs(asmjit::JitRuntime& rt) {
   namespace x86 = asmjit::x86;

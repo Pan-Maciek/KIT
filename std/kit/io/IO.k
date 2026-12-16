@@ -34,9 +34,6 @@ private external fun rtLastIoError(): Int
 @Native("kit.rt.lastIoErrorMessage")
 private external fun rtLastIoErrorMessage(): String
 
-@Native("kit.rt.exit")
-private external fun rtExit(code: Int)
-
 @Native("kit.rt.stdinRead")
 private external fun rtStdinRead(buf: Array<UByte>, maxLen: Int): Int
 
@@ -153,10 +150,8 @@ fun canonicalPath(path: String): IoError!String {
 }
 
 /// Exits the process with status `code`.
-fun exitProcess(code: Int): Nothing {
-    rtExit(code)
-    while (true) {}
-}
+@Intrinsic("exit")
+external fun exitProcess(code: Int): Nothing
 
 /// Flushes buffered standard output.
 fun flushStdout() {

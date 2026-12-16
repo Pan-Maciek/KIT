@@ -1,4 +1,5 @@
 #include "vm/vm.h"
+#include "native/bindings.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -196,7 +197,10 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
     *slot = std::move(b);
     return slot->get();
   };
-  if (fn.is_extern) return publish();
+  if (fn.is_extern()) {
+    if (auto error = binding_error(fn); !error.empty()) return fail(error);
+    return publish();
+  }
   auto closed = [&](Type t) { return t.subst(inst); };
   auto mt_of = [&](Type t) -> std::expected<const MethodTable*, std::string> {
     auto c = closed(t);
@@ -646,7 +650,7 @@ std::vector<uint8_t> Vm::load_reachable() {
     while (scanned.size() < bodies_.size()) {
       const FnBody& b = *bodies_[scanned.size()];
       const bool deep = std::ranges::any_of(b.inst, [](Type t) { return type_depth(t) >= kMaxDepth; });
-      scanned.push_back(!deep && !b.fn->is_extern);
+      scanned.push_back(!deep && !b.fn->is_extern());
       if (!scanned.back()) continue;
       for (std::size_t bi = 0; bi < b.fn->blocks.size(); ++bi) {
         const Instr* code = b.block_start[bi];
@@ -836,7 +840,7 @@ std::expected<void, std::string> Vm::init_globals() {
   uint32_t init_idx = module_.index_of("__kit_init");
   if (init_idx == kUnresolved) return {};
   const Function& init_fn = module_.functions[init_idx];
-  if (init_fn.is_extern || init_fn.num_params != 0 || !init_fn.ret.is_void()) return {};
+  if (init_fn.is_extern() || init_fn.num_params != 0 || !init_fn.ret.is_void()) return {};
   auto r = call(init_idx, {});
   if (!r) return std::unexpected(r.error());
   return {};
@@ -914,8 +918,8 @@ std::expected<Value, std::string> Vm::call(uint32_t function_index,
   // The refs in call_args are unrooted from here: nothing may allocate on the GC
   // heap until they are in the entry frame's slots (body_for and compilation
   // only make MethodTables and image objects).
-  if (fn.is_extern) return call_extern(fn, call_args);
-  if (fn.blocks.empty()) return std::unexpected(std::format("'{}' has no body", fn.name));
+  if (fn.binding_kind == BindingKind::Native) return call_extern(fn, call_args);
+  if (!fn.is_extern() && fn.blocks.empty()) return std::unexpected(std::format("'{}' has no body", fn.name));
   task_->set_frame_limit(max_frames);
   if (task_->frame_top >= task_->frame_end) return std::unexpected("stack overflow");
   auto body = body_for(function_index, {});

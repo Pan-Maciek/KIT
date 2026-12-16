@@ -125,7 +125,7 @@ private fun closuresCaptureCalledDirectly(s: Suite) {
 
 private fun closuresExternWithCaptures(s: Suite) {
     val m = IrModule()
-    val ext = IrFunction("ext", ty("i32"), true)
+    val ext = IrFunction("ext", ty("i32"), BindingKind.Native)
     ext.params.addAll(regs("env:ref"))
     ext.captures.add(ty("i32"))
     m.functions.add(ext)
@@ -134,7 +134,7 @@ private fun closuresExternWithCaptures(s: Suite) {
 
 private fun closuresExternWrapped(s: Suite) {
     val m = IrModule()
-    val ext = IrFunction("ext", ty("i32"), true)
+    val ext = IrFunction("ext", ty("i32"), BindingKind.Native)
     ext.params.addAll(regs("env:ref"))
     m.functions.add(ext)
     clMainReturningClosure(m, clNew("f", "ext", "ref", ""))

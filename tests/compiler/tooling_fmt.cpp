@@ -223,7 +223,8 @@ private class FmtAstDump {
             return
         }
         atom(f.name)
-        atom(f.nativeName)
+        atom(f.bindingKind.annotation)
+        atom(f.bindingName)
         atom("${f.exprBody} ${f.isPrivate} ${f.isInternal} ${f.isProtected} ${f.isExternal} ${f.isAbstract}")
         atom("${f.isOverride} ${f.isFinal} ${f.isOperator} ${f.isTest} ${f.isAccessor} ${f.isConstructor} ${f.isSynthetic}")
         typeParams(f.typeParams)
@@ -472,6 +473,8 @@ fun id(x:Int)=((x));
 )K"},
     {"declarations.k", R"K(import kit.core.*; @Test private fun testMarker() {}
 @Native("fmt_native") external private fun stub():Int
+@C("native_add") external fun plus(a:Int,b:Int):Int
+@Intrinsic("exit") external fun stop(code:Int):Nothing
 sealed internal trait Closed {}
 trait Named { protected fun id():Int }
 enum internal class Simple { A,B }

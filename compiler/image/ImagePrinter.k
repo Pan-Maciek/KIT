@@ -558,7 +558,7 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
         if (!matchesFilter(fn.name, opts.filter)) continue
         val meta = fn.meta.render()
         if (!meta.isEmpty()) sb.appendLine(meta)
-        if (!fn.nativeName.isEmpty()) sb.appendLine("native ${fn.nativeName}")
+        if (!fn.bindingName.isEmpty()) sb.appendLine("${fn.bindingKind.text} ${fn.bindingName}")
         val prefix = if (fn.isExtern) "extern fun " else "fun "
         val sig = StringBuilder()
         sig.append("$prefix${fn.name}${formatImgTypeParams(fn.typeParams)}(")

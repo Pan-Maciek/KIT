@@ -48,7 +48,7 @@ private fun argList(regs: String): ArrayList<String> = words(regs)
 private fun qual(name: String): IrQualName = IrQualName(name, ArrayList<IrType>())
 
 private fun function(m: IrModule, name: String, ret: String, fallible: Boolean): IrFunction {
-    val f = IrFunction(name, IrTypes.parse(ret), false)
+    val f = IrFunction(name, IrTypes.parse(ret), BindingKind.None)
     f.fallible = fallible
     m.functions.add(f)
     return f

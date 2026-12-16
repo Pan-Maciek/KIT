@@ -754,6 +754,12 @@ function 'use', block 'entry', `call g[]()`: 'call' cannot have an error edge
 function 'use', block 'entry', `call.try fail[ref](%x) -> ?7, err(%e) -> bad`: ok target block index 7 out of range
 == errors.extern
 function 'f': extern function cannot be fallible
+== errors.binding.native_add
+function 'f': unsupported C parameter type
+== errors.binding.unknown
+function 'f': unknown intrinsic 'unknown'
+== errors.binding.exit
+function 'f': intrinsic 'exit' requires (i32): void
 == errors.virtualImpl
 class 'A' iface 'Op.op' implementation 'A.op' is not fallible, unlike the slot
 == errors.secondImpl

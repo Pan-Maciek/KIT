@@ -18,7 +18,7 @@ fun functionsSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
         sink.u32(tables.str(fn.name))
         sink.u32(tables.type(fn.ret, fn.typeParams))
         sink.u32(fn.params.size().toUInt())
-        sink.u8((if (fn.isExtern) 1 else 0) or (if (fn.fallible) 2 else 0))
+        sink.u8(fn.bindingKind.flags or (if (fn.fallible) 2 else 0))
         var thisParams = 0
         for (tp in fn.typeParams) if (tp.isThis) thisParams = thisParams + 1
         sink.u16(thisParams)
@@ -34,7 +34,7 @@ fun functionsSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
         // The string literals of const.str/trap, in first-use order.
         sink.u32(b.strings.size().toUInt())
         for (s in b.strings) sink.u32(tables.str(s))
-        sink.u32(tables.str(fn.native))
+        sink.u32(tables.str(fn.bindingName))
         writeMeta(sink, tables, fn.meta)
 
         // Call sites: the shared reference, the argument registers, the type

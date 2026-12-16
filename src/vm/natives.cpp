@@ -243,12 +243,6 @@ std::expected<Value, std::string> rt_last_io_error_message(NativeContext& ctx, s
   return Value{Type::ref_string(), reinterpret_cast<uint64_t>(s)};
 }
 
-// kit.rt.exit(%code: i32)
-std::expected<Value, std::string> rt_exit(NativeContext& ctx, std::span<const Value> args) {
-  ctx.vm.request_exit(args[0].as_i32());
-  return Value{Type::void_(), 0};
-}
-
 // kit.rt.panic(%msg: ref<ReadOnlyArray<u8>>, %len: i32): fails with the message, as a PanicException
 std::expected<Value, std::string> rt_panic(NativeContext& ctx, std::span<const Value> args) {
   auto sv = byte_slice(args[0], args[1], "kit.rt.panic");
@@ -770,7 +764,6 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
                           rt_run_image});
   out.emplace("kit.rt.runTest",
               NativeEntry{{u8view, Type::i32(), u8view, Type::i32(), Type::bool_()}, u8arr_null, rt_run_test});
-  out.emplace("kit.rt.exit", NativeEntry{{Type::i32()}, Type::void_(), rt_exit});
   out.emplace("kit.rt.panic", NativeEntry{{u8view, Type::i32()}, Type::void_(), rt_panic});
   out.emplace("kit.rt.indexOutOfBounds", NativeEntry{{u8view, Type::i32()}, Type::void_(), rt_out_of_bounds});
   out.emplace("kit.rt.doubleToBytes", NativeEntry{{Type::f64()}, u8arr, rt_double_to_bytes});

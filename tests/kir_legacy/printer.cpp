@@ -113,8 +113,8 @@ std::string meta_line(const DeclMeta& meta, std::string_view indent = "") {
 
 std::string print_function(const Function& fn) {
   std::string s = meta_line(fn.meta);
-  if (!fn.native_name.empty()) s += "native " + fn.native_name + "\n";
-  s += (fn.is_extern ? "extern fun " : "fun ") + fn.name +
+  if (!fn.binding_name.empty()) s += (fn.binding_kind == BindingKind::C ? "c " : fn.binding_kind == BindingKind::Intrinsic ? "intrinsic " : "native ") + fn.binding_name + "\n";
+  s += (fn.is_extern() ? "extern fun " : "fun ") + fn.name +
        type_params_text(fn.type_params, fn.num_this_tparams) + "(";
   for (std::size_t i = 0; i < fn.num_params && i < fn.regs.size(); ++i) {
     if (i) s += ", ";
@@ -131,7 +131,7 @@ std::string print_function(const Function& fn) {
     }
   }
   s += "\n";
-  if (fn.is_extern) return s;
+  if (fn.is_extern()) return s;
   if (fn.regs.size() > fn.num_params) {
     s += "  regs ";
     for (std::size_t i = fn.num_params; i < fn.regs.size(); ++i) {

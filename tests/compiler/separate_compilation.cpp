@@ -93,3 +93,29 @@ TEST(module_part_images_link) {
   REQUIRE(!missing.ok());
   CHECK(contains(missing.error_text, "unknown"));
 }
+
+TEST(c_interop_separate_compilation) {
+  auto part = [](std::string module, std::string result) {
+    auto source = "package " + module + "\n@C(\"native_add\") external fun sum(a: Int, b: Int): " + result;
+    return compile_module(std::array{SourceFile{"s.k", source, module}}, std::array{ModuleSpec{module, {}}}, module);
+  };
+  auto a = part("left", "Int");
+  auto b = part("right", "Int");
+  auto bad = part("right", "Long");
+  REQUIRE(a && b && bad);
+  auto linked = link_parts(std::array{std_module_kimg(), *a, *b});
+  REQUIRE(linked.ok());
+  Vm vm(*linked.module);
+  int bindings = 0;
+  for (const auto& fn : linked.module->functions) {
+    if (fn.binding_kind != BindingKind::C) continue;
+    ++bindings;
+    auto value = vm.call(fn.name, std::array{Value::of_i32(40), Value::of_i32(2)});
+    REQUIRE(value.has_value());
+    CHECK_EQ(value->as_i32(), 42);
+  }
+  CHECK_EQ(bindings, 2);
+  auto conflict = link_parts(std::array{std_module_kimg(), *a, *bad});
+  REQUIRE(!conflict.ok());
+  CHECK(contains(conflict.error_text, "conflicting signatures for C symbol 'native_add'"));
+}

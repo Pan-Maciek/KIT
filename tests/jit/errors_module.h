@@ -3,7 +3,8 @@
 #include <string_view>
 
 inline constexpr std::string_view kErrors = R"(
-extern fun kit.rt.exit(%code: i32)
+intrinsic exit
+extern fun exitProcess(%code: i32)
 
 class Node
   field next: ref<Node?>
@@ -118,7 +119,7 @@ entry:
   br %c, out, down
 out:
   %m = const.i32 7
-  call kit.rt.exit(%m)
+  call exitProcess(%m)
   print.i32 %m
   ret %n
 down:

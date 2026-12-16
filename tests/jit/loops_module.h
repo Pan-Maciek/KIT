@@ -23,7 +23,8 @@ entry:
   ret %r
 end
 
-extern fun kit.rt.exit(%code: i32)
+intrinsic exit
+extern fun exitProcess(%code: i32)
 
 class Node
   field next: ref<Node?>
@@ -95,7 +96,7 @@ fault_div:
   ret %t
 do_exit:
   %t = const.i32 42
-  call kit.rt.exit(%t)
+  call exitProcess(%t)
   ret %s
 done:
   ret %s

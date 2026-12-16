@@ -39,7 +39,7 @@ internal fun lowerValueTypeMethods(program: Program, c: ClassSym, st: IrStruct, 
     for (name in valueTypeMethodNames()) {
         val m = c.methodsByName[name] ?: continue
         if (!m.synthetic) continue
-        val wf = IrFunction(m.irName, irTypeValueOf(m.ret!!), false)
+        val wf = IrFunction(m.irName, irTypeValueOf(m.ret!!), BindingKind.None)
         wf.typeParams = irTypeParams(c.typeParams, 0)
         wf.meta = IrMeta(classVisibility(c), GeneratedKind.StructMethod, c.irBase(), "")
         wf.params.add(IrReg("this", byref))
@@ -100,7 +100,7 @@ private fun loadStructField(wf: IrFunction, b: IrBlock, c: ClassSym, p: PropSym,
 
 private fun structEqualsFn(c: ClassSym): IrFunction {
     val self = irTypeValueOf(c.type)
-    val wf = IrFunction("${c.irBase()}::__structEquals", IrNamed("bool", false), false)
+    val wf = IrFunction("${c.irBase()}::__structEquals", IrNamed("bool", false), BindingKind.None)
     wf.typeParams = irTypeParams(c.typeParams, 0)
     wf.meta = IrMeta(classVisibility(c), GeneratedKind.StructEquals, c.irBase(), "")
     wf.params.add(IrReg("a", self))
@@ -135,7 +135,7 @@ private fun structEqualsFn(c: ClassSym): IrFunction {
 
 private fun structHashFn(c: ClassSym): IrFunction {
     val self = irTypeValueOf(c.type)
-    val wf = IrFunction("${c.irBase()}::__structHash", IrNamed("u64", false), false)
+    val wf = IrFunction("${c.irBase()}::__structHash", IrNamed("u64", false), BindingKind.None)
     wf.typeParams = irTypeParams(c.typeParams, 0)
     wf.meta = IrMeta(classVisibility(c), GeneratedKind.StructHash, c.irBase(), "")
     wf.params.add(IrReg("a", self))
@@ -193,7 +193,7 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
         if (vs.decl.name == "equals" || vs.decl.name == "hashCode" || vs.decl.name == "toString") {
             generated = true
             imp = "$boxBase::${vs.decl.name}"
-            val wf = IrFunction(imp, ret, false)
+            val wf = IrFunction(imp, ret, BindingKind.None)
             wf.typeParams = irTypeParams(c.typeParams, c.typeParams.size())  // bound by the receiver
             wf.meta = ic.meta
             wf.params.add(IrReg("this", boxRef))
@@ -264,7 +264,7 @@ internal fun primitiveBox(program: Program, c: ClassSym, out: ArrayList<IrFuncti
         val ret = irTypeValueOf(vs.decl.ret!!)
         val own = irFunctionTarget(c.methodsByName[name]!!)
         val imp = "$box::$name"
-        val wf = IrFunction(imp, ret, false)
+        val wf = IrFunction(imp, ret, BindingKind.None)
         wf.meta = ic.meta
         wf.params.add(IrReg("this", boxRef))
         wf.locals.add(IrReg("r", ret))

@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.28)
 if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
   set(CMAKE_OSX_ARCHITECTURES x86_64 CACHE STRING "Target architecture" FORCE)
 endif()
-project(kit VERSION 0.1.0 LANGUAGES CXX ASM)
+project(kit VERSION 0.1.0 LANGUAGES C CXX ASM)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -73,6 +73,7 @@ FetchContent_MakeAvailable(asmjit)
 # Picks the JIT sources and defines for the target (os, arch).
 include(cmake/jit_platform.cmake)
 
+add_library(kitnative STATIC src/native/bundled.c)
 add_library(kitcore STATIC
   src/ir/type.cpp
   src/ir/op.cpp
@@ -106,7 +107,7 @@ if(KIT_TARGET_ARCH STREQUAL "x64")
   set_source_files_properties(src/runtime/mark_compact.cpp PROPERTIES COMPILE_OPTIONS -mpopcnt SKIP_PRECOMPILE_HEADERS ON)
 endif()
 find_package(Threads REQUIRED)
-target_link_libraries(kitcore PUBLIC asmjit::asmjit Threads::Threads)
+target_link_libraries(kitcore PUBLIC kitnative asmjit::asmjit Threads::Threads)
 
 # Standard library and test library sources (embedded as Resources in kit.kimg).
 file(GLOB_RECURSE KIT_STD_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/std/*.k")
@@ -425,6 +426,14 @@ function(kit_build_example name src expected)
 endfunction()
 kit_build_example(fib fib.k fib_20 20)
 kit_build_example(binary_trees binary_trees.k binary_trees_6 6)
+add_test(NAME c_interop_run COMMAND ${KIT_BIN} run ${CMAKE_CURRENT_SOURCE_DIR}/tests/jit/c_interop.k)
+set_tests_properties(c_interop_run PROPERTIES PASS_REGULAR_EXPRESSION "^passed\n$"
+  ENVIRONMENT "KIT_T1_CALLS=2;KIT_TIER_CALLS=10")
+add_test(NAME c_interop_build
+  COMMAND ${CMAKE_COMMAND} -DKIT=${KIT_BIN} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tests/jit/c_interop.k
+    -DWORK=${CMAKE_CURRENT_BINARY_DIR}/build_exe/c_interop -DNAME=c_interop
+    -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/c_interop.out
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/build_exe.cmake)
 # The image path on its own: build a .kimg and run it with `kit run`.
 add_test(NAME build_image_only
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
@@ -433,7 +442,7 @@ set_tests_properties(build_image_only PROPERTIES PASS_REGULAR_EXPRESSION "^1229\
 add_test(NAME cli_ir_inspect
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
     sh -c "${KIT_BIN} build --image-only ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k -o fib_inspect.kimg && ${KIT_BIN} ir inspect -c fib_inspect.kimg main && ${KIT_BIN} ir inspect -s fib_inspect.kimg")
-set_tests_properties(cli_ir_inspect PROPERTIES PASS_REGULAR_EXPRESSION "fun main\\(%n: i32\\): i32.*0: %t\\.1 = call fibLong\\[i32\\]\\(%n\\).*header: version 0.*sections \\(8\\):")
+set_tests_properties(cli_ir_inspect PROPERTIES PASS_REGULAR_EXPRESSION "fun main\\(%n: i32\\): i32.*0: %t\\.1 = call fibLong\\[i32\\]\\(%n\\).*header: version 31.*sections \\(8\\):")
 # KIT_JIT_DUMP makes an executable compile afresh instead of loading its code.
 add_test(NAME build_exe_jit_dump
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}

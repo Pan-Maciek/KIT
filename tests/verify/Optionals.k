@@ -87,7 +87,7 @@ private fun optionalsIsNoneDestination(s: Suite) {
 
 private fun optionalsExtern(s: Suite) {
     val m = IrModule()
-    val f = IrFunction("e", ty("void"), true)
+    val f = IrFunction("e", ty("void"), BindingKind.Native)
     f.params.addAll(regs("o:i32?"))
     m.functions.add(f)
     s.rejects("optionals.extern", "extern function cannot take or return", m)

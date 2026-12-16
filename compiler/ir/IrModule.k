@@ -174,14 +174,25 @@ class IrHandler(
     fun render(): String = "catch $catchClass [$firstLabel, $lastLabel] -> $handlerLabel(%$exReg)"
 }
 
+// Source and image checks share the intrinsic registry. Nothing erases to void in IR.
+enum class Intrinsic(val symbol: String, val parameter: String, val result: String) {
+    Exit("exit", "i32", "void")
+}
+
+fun lookupIntrinsic(name: String): Intrinsic? = when (name) {
+    Intrinsic.Exit.symbol -> Intrinsic.Exit
+    else -> null
+}
+
 class IrFunction(
     val name: String,
     val ret: IrType,
-    val isExtern: Boolean
+    val bindingKind: BindingKind
 ) {
     var typeParams: ArrayList<IrTypeParam> = ArrayList<IrTypeParam>()
     var meta: IrMeta = IrMeta.source()
-    var native: String = ""  // extern: the runtime's name for it, if not `name`
+    val isExtern: Boolean = bindingKind != BindingKind.None
+    var bindingName: String = ""
     var fallible: Boolean = false  // may return an error value (`ret.err`); printed `: !R`
     val params: ArrayList<IrReg> = ArrayList<IrReg>()
     val captures: ArrayList<IrType> = ArrayList<IrType>()

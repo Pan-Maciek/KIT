@@ -445,8 +445,8 @@ after calls.
   stub as a status (the message in `JitImpl::pending`), and the stub (asm) calls `h_raise` with kind
   "pending", which appends the compiled frames' trace and unwinds as above. The message is thus
   assembled layer by layer in stack order.
-- **`Process.exit`** (`kit.rt.exit`) is a native: it sets the exit code, and the slow-call stub
-  raises a message-less "exit" through the same path; every layer unwinds to its entry and the
+- **`exitProcess`** uses the non-returning `exit` intrinsic. Its code table stub requests VM exit
+  and unwinds directly through the pending exit path. Every layer unwinds to its entry and the
   host `call()` returns. The signal is explicit (`Jit::enter` returns `nullopt`), not the sticky
   exit code, so a `Vm` called again after an exit runs normally.
 

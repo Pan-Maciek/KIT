@@ -17,7 +17,8 @@ class DeclMods {
     var isLateinit: Boolean = false
     // `private inline val`: a class's array stored in the object itself (docs/design/inline-fields.md).
     var isInline: Boolean = false
-    var nativeName: String = ""
+    var bindingKind: BindingKind = BindingKind.Native
+    var bindingName: String = ""
     // `@StructLayout(LayoutKind.X)`: "", "Sequential" or "Explicit".
     var layout: String = ""
     // `@Test`: a function `kit test` runs.
@@ -109,21 +110,28 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
             c.popNl()
             continue
         }
-        if (name.text != "Native") {
+        if (!mods.bindingName.isEmpty()) {
+            c.fail("duplicate or conflicting extern binding annotations")
+            return mods
+        }
+        if (name.text == "C") mods.bindingKind = BindingKind.C
+        else if (name.text == "Intrinsic") mods.bindingKind = BindingKind.Intrinsic
+        else if (name.text != "Native") {
             c.fail("annotation '@${name.text}' is not supported yet")
             return mods
         }
-        c.expect(Tk.LParen, "after '@Native'")
+        c.expect(Tk.LParen, "after '@${name.text}'")
         if (c.failed()) return mods
         c.pushNl(true)
         if (!c.at(Tk.StringLit)) {
             c.popNl()
-            c.fail("""expected a string literal in '@Native("...")'""")
+            c.fail("""expected a string literal in '@${name.text}("...")'""")
             return mods
         }
-        mods.nativeName = c.cur().strValue
+        mods.bindingName = c.cur().strValue
+        if (mods.bindingName.isEmpty()) c.fail("empty @${name.text} binding name")
         c.advance()
-        c.expect(Tk.RParen, "to close '@Native(...)'")
+        c.expect(Tk.RParen, "to close '@${name.text}(...)'")
         c.popNl()
     }
     while (!c.failed()) {

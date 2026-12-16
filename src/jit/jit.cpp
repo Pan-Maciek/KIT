@@ -8,7 +8,7 @@
 #include <cstdlib>
 #include <string_view>
 
-#include "jit/share/jit_internal.h"
+#include "jit/share/backend.h"
 #include "runtime/log.h"
 
 namespace kit {
@@ -44,7 +44,10 @@ void Jit::add_body(const FnBody& b) {
     std::fprintf(stderr, "kit: jit: more than %zu function bodies\n", kCodeTableCapacity);
     std::abort();
   }
-  impl_->code_table[b.id] = impl_->slow_stub;
+  // Precompiled and tiered callers use the same body slot. No process address goes in the image.
+  if (b.fn->binding_kind == BindingKind::C || b.fn->binding_kind == BindingKind::Intrinsic)
+    b.jit_code = jit_backend::generate_binding_stub(impl_->rt, *b.fn);
+  impl_->code_table[b.id] = b.jit_code ? b.jit_code : impl_->slow_stub;
   impl_->body_table[b.id] = &b;
 }
 

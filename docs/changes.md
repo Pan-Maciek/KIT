@@ -361,7 +361,7 @@ The checker and lowering share [interface method resolution](../compiler/sema/In
 
 For layout changes, update the [format](internals/image.md), Kit writer and
 [reader](../compiler/image/ImageReader.k), and [native loader](../src/image/image.cpp)
-together. Keep the prototype version at 0. Regenerate the seed with a compiler
+together. Keep version 1 reserved for the stable format. Regenerate the seed with a compiler
 that can read the previous seed and emit the new layout before removing any
 temporary migration code. Run `build/kit_tests image_` and the
 `self_host_bootstrap` test.

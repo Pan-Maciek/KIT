@@ -169,14 +169,14 @@ class DeclParser(private val parser: Parser) {
             if (!mods.layout.isEmpty() && !isStruct) {
                 c.fail("'@StructLayout' is only allowed on structs")
             } else if (startsErrorDecl(c, 0)) {
-                if (mods.isExternal || !mods.nativeName.isEmpty() || mods.isEnum ||
+                if (mods.isExternal || !mods.bindingName.isEmpty() || mods.isEnum ||
                     mods.isSealed || mods.isOverride || mods.isFinal) {
                     c.fail("invalid modifier on error declaration: errors are final and cannot be inherited from")
                 } else {
                     parseErrorDecl(file, mods)
                 }
             } else if (isStruct) {
-                if (mods.isExternal || !mods.nativeName.isEmpty() || mods.isEnum ||
+                if (mods.isExternal || !mods.bindingName.isEmpty() || mods.isEnum ||
                     mods.isSealed || mods.isOverride || mods.isFinal) {
                     c.fail("invalid modifier on struct declaration")
                 } else {
@@ -193,14 +193,14 @@ class DeclParser(private val parser: Parser) {
                     }
                 }
             } else if (c.at(Tk.KwClass)) {
-                if (mods.isExternal || !mods.nativeName.isEmpty()) c.fail("'external'/'@Native' is only allowed on functions")
+                if (mods.isExternal || !mods.bindingName.isEmpty()) c.fail("'external'/'@${mods.bindingKind.annotation}' is only allowed on functions")
                 else if (mods.isOverride) c.fail("'override' is not allowed on class declarations")
                 else if (mods.isSealed) c.fail("sealed classes are not supported: use 'sealed trait'")
                 else {
                     addClass(file, parser.classes.parseClass(mods))
                 }
             } else if (isTrait) {
-                if (mods.isExternal || !mods.nativeName.isEmpty()) c.fail("'external'/'@Native' is only allowed on functions")
+                if (mods.isExternal || !mods.bindingName.isEmpty()) c.fail("'external'/'@${mods.bindingKind.annotation}' is only allowed on functions")
                 else if (mods.isEnum || mods.isOverride || mods.isFinal) c.fail(
                     "invalid modifier on trait declaration: a trait is already open for implementation")
                 else {
@@ -210,7 +210,7 @@ class DeclParser(private val parser: Parser) {
                 c.fail("'interface' is not supported: use 'trait' instead of 'interface'")
             } else if (c.at(Tk.KwVal) || c.at(Tk.KwVar)) {
                 if (mods.isExternal || mods.isEnum || mods.isSealed ||
-                    mods.isOverride || mods.isFinal || !mods.nativeName.isEmpty()) {
+                    mods.isOverride || mods.isFinal || !mods.bindingName.isEmpty()) {
                     c.fail("invalid modifier on top-level property")
                 } else {
                     val kwLoc = c.cur().loc
@@ -225,7 +225,7 @@ class DeclParser(private val parser: Parser) {
                 }
             } else if (c.at(Tk.Ident) && c.cur().text == "type" && c.peek(1).kind == Tk.Ident) {
                 if (mods.isExternal || mods.isEnum || mods.isSealed ||
-                    mods.isOverride || mods.isFinal || !mods.nativeName.isEmpty()) {
+                    mods.isOverride || mods.isFinal || !mods.bindingName.isEmpty()) {
                     c.fail("invalid modifier on type alias")
                 } else {
                     parseTypeAlias(file, mods)
@@ -233,7 +233,7 @@ class DeclParser(private val parser: Parser) {
             } else if (c.at(Tk.KwTypealias)) {
                 c.fail("'typealias' is not supported; write 'type Name = Type'")
             } else if (c.at(Tk.KwObject)) {
-                if (mods.isExternal || !mods.nativeName.isEmpty()) c.fail("'external'/'@Native' is only allowed on functions")
+                if (mods.isExternal || !mods.bindingName.isEmpty()) c.fail("'external'/'@${mods.bindingKind.annotation}' is only allowed on functions")
                 else if (mods.isEnum || mods.isSealed || mods.isOverride || mods.isFinal) c.fail(
                     "invalid modifier on object declaration: an object is final")
                 else {
@@ -273,8 +273,8 @@ class DeclParser(private val parser: Parser) {
 
     internal fun parseFun(mods: DeclMods, inInterface: Boolean): FunDecl {
         val kwLoc = c.expect(Tk.KwFun, "").loc
-        if (!mods.nativeName.isEmpty() && !mods.isExternal) {
-            c.fail("'@Native' is only allowed on 'external fun' declarations")
+        if (!mods.bindingName.isEmpty() && !mods.isExternal) {
+            c.fail("'@${mods.bindingKind.annotation}' is only allowed on 'external fun' declarations")
         }
         val typeParams = if (c.at(Tk.Lt)) parser.types.parseTypeParams() else ArrayList<TypeParam>()
         val name = c.expect(Tk.Ident, "(function name)")
@@ -334,8 +334,9 @@ class DeclParser(private val parser: Parser) {
         if (mods.isOperator && fnName == "equals") fnName = "__equals"
         val fd = FunDecl(
             fnName, name.loc, typeParams, params, retType, body, exprBody,
-            mods.isPrivate, mods.isExternal, isAbs, mods.isOverride, mods.isFinal, mods.nativeName
+            mods.isPrivate, mods.isExternal, isAbs, mods.isOverride, mods.isFinal, mods.bindingName
         )
+        fd.bindingKind = mods.bindingKind
         fd.isInternal = mods.isInternal
         fd.isProtected = mods.isProtected
         fd.isOperator = mods.isOperator

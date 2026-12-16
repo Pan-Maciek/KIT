@@ -342,9 +342,9 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
         return out.toDoc()
     }
 
-    private fun nativeText(name: String): String {
+    private fun bindingText(kind: BindingKind, name: String): String {
         val sb = StringBuilder()
-        sb.append("@Native(\"")
+        sb.append("@${kind.annotation}(\"")
         for (i in 0 until name.length) {
             val b = name.byteAt(i)
             val c = b.toInt()
@@ -364,8 +364,8 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
             out.text("@Test")
             out.hardLine()
         }
-        if (!fn.nativeName.isEmpty()) {
-            out.text(nativeText(fn.nativeName))
+        if (!fn.bindingName.isEmpty()) {
+            out.text(bindingText(fn.bindingKind, fn.bindingName))
             out.hardLine()
         }
         out.text(visibility(fn.isPrivate, fn.isInternal))

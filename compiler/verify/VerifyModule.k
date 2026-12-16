@@ -66,9 +66,16 @@ fun verifyImage(img: ImgImage): ArrayList<String> {
         }
     }
 
+    val cSymbols = HashMap<String, ImgFunction>()
     val fnSigKeys = HashSet<String>()
     for (fi in 0 until img.functions.size()) {
         val f = img.functions[fi]
+        if (f.bindingKind == BindingKind.C) {
+            val prior = cSymbols[f.bindingName]
+            if (prior != null && !sameExternSig(f, prior))
+                vc.error("conflicting signatures for C symbol '${f.bindingName}'")
+            cSymbols[f.bindingName] = f
+        }
         val sig = vc.fnSigs[fi]
         if (!fnSigKeys.add(f.name + sig)) {
             vc.error("duplicate function '${f.name}' with signature $sig")

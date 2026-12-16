@@ -743,11 +743,11 @@ every use, so they cannot fail at runtime.
   [immortal classes](#immortal-classes) with their own initializers.
   Compiled code tests a ready flag only for globals that were not yet
   initialized when it was compiled.
-- An **extern function** (`extern fun name(%a: T): R`) declares a runtime-
-  implemented native function with no body, called with the ordinary `call`
-  opcode. The runtime binds it by `name`, or by the name given in a `native`
-  line before it (below), so a declaration's identity is independent of the
-  native symbol. Built-in runtime natives live under `kit.rt.*`.
+- An **extern function** (`extern fun name(%a: T): R`) has no body and uses the ordinary
+  `call` opcode. Its optional binding line selects a runtime native (`native`),
+  a bundled scalar C symbol (`c`), or a JIT intrinsic (`intrinsic`). Without a
+  binding line it names a runtime native by its Kit name. The `exit` intrinsic
+  takes one `i32` and unwinds the VM entry. Its IR result type is `void`.
 - A **function** has a name, typed parameters, an optional return type
   (no return type means `void`), extra registers, and a list of basic blocks.
 - **Parameters are the first registers**: `regs[0 .. num_params)`. The other
@@ -806,7 +806,7 @@ extern fun [std]rtStdoutWrite(%bytes: ref<ReadOnlyArray<u8>>, %len: i32)
   was generated for. (A class's `traitGetter` and `traitSetter` read and write the stored property that
   implements the `get$x` and `set$x` slot of a trait property; a trait's `traitInit` functions `T::$fields` and
   `T::$init` store its fields' initial values and run its `init` blocks.) Nothing is recognized by its name.
-- `native <binding>` precedes an `extern fun` whose runtime name differs.
+- `native <binding>`, `c <symbol>` or `intrinsic <name>` can precede an `extern fun`.
 
 The linker also numbers the dispatch *colors* of interface slots (`VMethodInfo::color`, `Module::num_dispatch_colors`) and
 sets `CallInfo::color` of each `call.iface`; they are derived, never written in text or images. `Any`, if declared, is an interface (a trait) with no
@@ -1138,7 +1138,7 @@ module    := NL* (moduledef NL+)* ['entry' IDENT (NL+ | EOF)] ((global | struct 
 moduledef := 'module' STRING STRING ['deps' STRING (',' STRING)*] ['implicit']
 meta      := 'meta' ('public' | 'internal' | 'private') [IDENT] ['owner' STRING] ['file' STRING] NL
              ; optional before struct, global, class, function, field and virtual
-native    := 'native' IDENT NL                ; optional before an extern function
+binding   := ('native' | 'c' | 'intrinsic') IDENT NL                ; optional before an extern function
 struct    := 'struct' IDENT 'size' NUMBER 'align' NUMBER NL ('field' IDENT ':' type 'at' NUMBER NL)* smember* 'end' (NL | EOF)
            | 'struct' IDENT tparams NL ('field' IDENT ':' type NL)* smember* 'end' (NL | EOF)   ; generic: laid out per instantiation
 smember   := 'equals' IDENT sig NL | 'hash' IDENT sig NL
@@ -1250,7 +1250,7 @@ struct Instr {          // 16 bytes
   16-bit, so a function can have at most 65535 of each.
 
 ```cpp
-struct Function  { std::string name; Type ret; uint16_t num_params; bool is_extern;
+struct Function  { std::string name; Type ret; uint16_t num_params; BindingKind binding_kind;
                    std::vector<TypeParam> type_params; uint16_t num_this_tparams;
                    std::vector<Type> captures;
                    std::vector<RegInfo> regs; std::vector<Block> blocks;

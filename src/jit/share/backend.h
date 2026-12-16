@@ -28,6 +28,7 @@ struct RuntimeStubs {
   void (*resume)(JitContext*, Task::Frame* frame, uint64_t rsp, void* target) = nullptr;
 };
 
+void* generate_binding_stub(asmjit::JitRuntime& rt, const Function& fn);
 RuntimeStubs generate_stubs(asmjit::JitRuntime& rt);
 
 // Generates the code of `b` into `code` and records where it points outside itself.

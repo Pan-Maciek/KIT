@@ -18,6 +18,9 @@ fun runErrors(s: Suite) {
     errorsPlainCallWithEdges(s)
     errorsBlockOutOfRange(s)
     errorsExtern(s)
+    invalidBinding(s, BindingKind.C, "native_add", "ref", "unsupported C parameter type")
+    invalidBinding(s, BindingKind.Intrinsic, "unknown", "i32", "unknown intrinsic 'unknown'")
+    invalidBinding(s, BindingKind.Intrinsic, "exit", "i64", "intrinsic 'exit' requires (i32): void")
     errorsVirtualImpl(s)
     errorsSecondImpl(s)
     errorsPlainVirtualCall(s)
@@ -211,9 +214,18 @@ private fun errorsBlockOutOfRange(s: Suite) {
     s.rejectsImage("errors.blockOutOfRange", "ok target block index 7 out of range", img)
 }
 
+private fun invalidBinding(s: Suite, kind: BindingKind, name: String, param: String, message: String) {
+    val m = IrModule()
+    val f = IrFunction("f", ty("void"), kind)
+    f.bindingName = name
+    f.params.add(IrReg("arg", ty(param)))
+    m.functions.add(f)
+    s.rejects("errors.binding.$name", message, m)
+}
+
 private fun errorsExtern(s: Suite) {
     val m = IrModule()
-    val f = IrFunction("f", ty("void"), true)
+    val f = IrFunction("f", ty("void"), BindingKind.Native)
     f.fallible = true
     m.functions.add(f)
     s.rejects("errors.extern", "extern function cannot be fallible", m)

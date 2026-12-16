@@ -122,14 +122,14 @@ class ImgFunction(
     val name: String,
     val ret: IrType,
     val numParams: Int,
-    val isExtern: Boolean,
+    val bindingKind: BindingKind,
     val fallible: Boolean,
     val numThisTparams: Int,
     val typeParams: ArrayList<IrTypeParam>,
     val captures: ArrayList<IrType>,
     val regs: ArrayList<IrReg>,
     val strings: ArrayList<String>,
-    val nativeName: String,
+    val bindingName: String,
     val meta: IrMeta,
     val calls: ArrayList<ImgCall>,
     val members: ArrayList<ImgMember>,
@@ -139,7 +139,10 @@ class ImgFunction(
     val switches: ArrayList<ImgSwitch>,
     val handlers: ArrayList<ImgHandler>,
     val blocks: ArrayList<ImgBlock>
-)
+) {
+    val isExtern: Boolean = bindingKind != BindingKind.None
+    fun binding(): String = if (bindingName.isEmpty()) name else bindingName
+}
 
 class ImgImage(
     val version: UInt,
@@ -732,10 +735,15 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             val ret = type(r.u32())
             val numParamsU = r.u32()
             val fnFlags = r.u8()
-            if ((fnFlags and 3.inv()) != 0) {
+            if ((fnFlags and 7.inv()) != 0) {
                 corrupt("function '$name': invalid function flags")
             }
-            val isExtern = (fnFlags and 1) != 0
+            val bindingKind = when (fnFlags and 5) {
+                0 -> BindingKind.None
+                1 -> BindingKind.Native
+                4 -> BindingKind.C
+                else -> BindingKind.Intrinsic
+            }
             val fallible = (fnFlags and 2) != 0
             val numThisTparams = r.u16()
             val tps = readTypeParams(r, numThisTparams)
@@ -754,8 +762,9 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             val strCount = r.count(4, "string literal")
             val fnStrings = ArrayList<String>()
             for (k in 0 until strCount) fnStrings.add(str(r.u32()))
-            val nativeName = str(r.u32())
-            if (!nativeName.isEmpty() && (!isExtern || !isIrIdentifier(nativeName))) {
+            val bindingName = str(r.u32())
+            if ((!bindingName.isEmpty() && (bindingKind == BindingKind.None || !isIrIdentifier(bindingName))) ||
+                ((bindingKind == BindingKind.C || bindingKind == BindingKind.Intrinsic) && bindingName.isEmpty())) {
                 corrupt("function '$name': invalid native binding")
             }
             val meta = readMeta(r)
@@ -839,8 +848,8 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             }
             out.add(
                 ImgFunction(
-                    name, ret, numParamsU.toInt(), isExtern, fallible, numThisTparams,
-                    tps, captures, regs, fnStrings, nativeName, meta,
+                    name, ret, numParamsU.toInt(), bindingKind, fallible, numThisTparams,
+                    tps, captures, regs, fnStrings, bindingName, meta,
                     calls, members, fnGlobals, typeOps, consts, switches, handlers, blocks
                 )
             )

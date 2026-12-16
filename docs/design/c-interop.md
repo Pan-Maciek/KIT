@@ -1,7 +1,7 @@
 # C interop and JIT intrinsics (draft)
 
-Status: draft, 2026-12-16. This records the Stage 0/1 direction and the open questions that
-remain before implementation. Related: [README](../../README.md#design-goals),
+Status: Stage 1 implemented, 2026-12-17. Project archives and native memory remain
+proposals. Related: [README](../../README.md#design-goals),
 [roadmap](../roadmap.md), [IR](../internals/ir.md), [image](../internals/image.md),
 [JIT](../internals/jit.md), and [memory](../internals/memory.md).
 
@@ -359,6 +359,15 @@ Explicit non-goals for this slice:
 Suggested landing order: (a) front-end/IR/image metadata for binding kinds, (b) `@Intrinsic`
 registry + `exit` and the std/bootstrap migration, (c) bundled native library + table + asmjit
 scalar stub and C-call tests.
+
+### Implementation notes
+
+Image version 31 stores the binding kind in the function flags. The runtime validates
+[bundled signatures](../../src/native/bundled.c) at image load. When creating a function
+body it installs a [SysV stub](../../src/jit/os_cpu/sysv_x64/stubs_sysv_x64.cpp) directly
+in the shared code table. This avoids argument copying through the native helper. Both
+precompiled and JIT callers use the same slots. The exit stub requests VM exit and
+unwinds without returning to the call site.
 
 ## 8. Later slices and open decisions
 

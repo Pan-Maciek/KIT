@@ -17,7 +17,7 @@ namespace {
 
 const char* kDriver = R"(import kit.collection.*; import kit.core.*;
 private fun function(m: IrModule, name: String, ret: String): IrFunction {
-    val f = IrFunction(name, IrTypes.parse(ret), false)
+    val f = IrFunction(name, IrTypes.parse(ret), BindingKind.None)
     m.functions.add(f)
     return f
 }

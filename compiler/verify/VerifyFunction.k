@@ -54,6 +54,11 @@ private fun isValidUtf8String(s: String): Boolean {
     return true
 }
 
+private fun cScalarType(t: IrType): Boolean = when (t.render()) {
+    "i32", "u32", "i64", "u64", "f64" -> true
+    else -> false
+}
+
 fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
     val fn = vc.img.functions[fnIdx]
     val errorsBefore = vc.errors.size()
@@ -88,6 +93,16 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
         if (!regNames.add(r.name)) vc.error("duplicate register %${r.name}")
     }
 
+    if (fn.bindingKind == BindingKind.C) {
+        if (!verifyIsVoid(fn.ret) && !cScalarType(fn.ret)) vc.error("unsupported C result type")
+        for (r in fn.regs) if (!cScalarType(r.type)) vc.error("unsupported C parameter type")
+    } else if (fn.bindingKind == BindingKind.Intrinsic) {
+        val intrinsic = lookupIntrinsic(fn.bindingName)
+        if (intrinsic == null) vc.error("unknown intrinsic '${fn.bindingName}'")
+        else if (fn.numParams != 1 || fn.regs.isEmpty() || fn.regs[0].type.render() != intrinsic.parameter ||
+            fn.ret.render() != intrinsic.result)
+            vc.error("intrinsic '${intrinsic.symbol}' requires (${intrinsic.parameter}): ${intrinsic.result}")
+    }
     if (fn.isExtern) {
         if (fn.fallible) vc.error("extern function cannot be fallible")
         var hasWide = verifyIsWide(fn.ret)

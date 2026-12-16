@@ -15,8 +15,8 @@ import kit.collection.*
 
 import kit.core.*
 
-// Prototype images use only version 0. Reserve version 1 for the stable format.
-internal val kFormatVersion: UInt = 0u
+// Extern binding flags added in version 31. Reserve version 1 for the stable format.
+internal val kFormatVersion: UInt = 31u
 internal val kHeaderSize: Int = 32
 internal val kSectionEntrySize: Int = 24
 internal val kChecksumAt: Int = 24
@@ -278,7 +278,7 @@ private fun imgFunctionsSection(img: ImgImage, tables: Tables): ImmutableArray<U
         sink.u32(tables.str(fn.name))
         sink.u32(tables.type(fn.ret, fn.typeParams))
         sink.u32(fn.numParams.toUInt())
-        sink.u8((if (fn.isExtern) 1 else 0) or (if (fn.fallible) 2 else 0))
+        sink.u8(fn.bindingKind.flags or (if (fn.fallible) 2 else 0))
         sink.u16(fn.numThisTparams)
         writeTypeParams(sink, tables, fn.typeParams)
         writeTypes(sink, tables, fn.captures, fn.typeParams)
@@ -291,7 +291,7 @@ private fun imgFunctionsSection(img: ImgImage, tables: Tables): ImmutableArray<U
 
         sink.u32(fn.strings.size().toUInt())
         for (s in fn.strings) sink.u32(tables.str(s))
-        sink.u32(tables.str(fn.nativeName))
+        sink.u32(tables.str(fn.bindingName))
         writeMeta(sink, tables, fn.meta)
 
         sink.u32(fn.calls.size().toUInt())

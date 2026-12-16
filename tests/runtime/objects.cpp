@@ -534,7 +534,8 @@ extern fun kit.rt.doubleToBytes(%d: f64): ref<Array<u8>>
 extern fun kit.rt.parseDouble(%bytes: ref<ReadOnlyArray<u8>>, %len: i32): f64
 extern fun kit.rt.stringBytes(%s: ref<String>): ref<Array<u8>>
 extern fun kit.rt.stringFromBytes(%bytes: ref<ReadOnlyArray<u8>>, %len: i32): ref<String?>
-extern fun kit.rt.exit(%code: i32)
+intrinsic exit
+extern fun exitProcess(%code: i32)
 fun test_io(%path: ref<String>): f64
   regs %pb: ref<Array<u8>>, %plen: i32, %s: ref<String>, %sb: ref<Array<u8>>, %slen: i32, %ok: bool, %rd: ref<Array<u8>?>, %rdn: ref<Array<u8>>, %rlen: i32, %rs: ref<String?>, %rsn: ref<String>, %db: ref<Array<u8>>, %dlen: i32, %d: f64, %missing: ref<String>, %mb: ref<Array<u8>>, %mres: ref<Array<u8>?>
 entry:
@@ -566,7 +567,7 @@ fun test_exit(): i32
   regs %c: i32
 entry:
   %c = const.i32 42
-  call kit.rt.exit(%c)
+  call exitProcess(%c)
   %c = const.i32 99
   ret %c
 end
@@ -622,11 +623,11 @@ end
 
   // Runtime rejects extern with wrong signature.
   Module bad_sig = load_ir(R"(
-extern fun kit.rt.exit(%code: i64)
+extern fun kit.rt.stdoutWrite(%code: i64)
 fun main()
   regs %x: i64
 entry:
-  call kit.rt.exit(%x)
+  call kit.rt.stdoutWrite(%x)
   ret
 end
 )");

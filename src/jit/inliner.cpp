@@ -204,7 +204,7 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
   // bodies that have them stay as they are.
   // Handlers cover block ranges, which merged blocks (appended at the end) would fall out of: a body with
   // handlers is not merged into, nor is one merged into another.
-  if (fn.is_extern || fn.blocks.empty() || b.has_wide() || !fn.handlers.empty())
+  if (fn.is_extern() || fn.blocks.empty() || b.has_wide() || !fn.handlers.empty())
     return std::nullopt;
 
   // Which calls: direct, resolvable, small, not recursive, no captures.
@@ -218,7 +218,7 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
     if (!cb) cb = resolve(b, static_cast<std::size_t>(in.imm));
     if (!cb || cb->fn == b.fn || cb->origin) return nullptr;
     const Function& cf = *cb->fn;
-    if (cf.is_extern || !cf.captures.empty() || cf.blocks.empty() || cb->has_wide() ||
+    if (cf.is_extern() || !cf.captures.empty() || cf.blocks.empty() || cb->has_wide() ||
         !cf.handlers.empty())
       return nullptr;
     if (cf.fallible != is_try_call(in.op)) return nullptr;

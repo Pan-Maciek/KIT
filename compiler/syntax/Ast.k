@@ -505,6 +505,10 @@ class ParamDecl(val name: String, val loc: SourceLoc, val typeNode: TypeNode) {
     var inferred: Boolean = false
 }
 
+enum class BindingKind(val annotation: String, val text: String, val flags: Int) {
+    None("", "", 0), Native("Native", "native", 1), C("C", "c", 4), Intrinsic("Intrinsic", "intrinsic", 5)
+}
+
 class FunDecl(
     var name: String,
     val loc: SourceLoc,
@@ -518,8 +522,9 @@ class FunDecl(
     val isAbstract: Boolean,
     val isOverride: Boolean,
     val isFinal: Boolean,
-    val nativeName: String
+    val bindingName: String
 ) {
+    var bindingKind: BindingKind = BindingKind.Native
     // Part of the instantiation-cache keys; consistent with identity equality.
     override fun hashCode(): ULong = loc.hashCode()
     var sym: FunSym? = null

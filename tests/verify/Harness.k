@@ -122,7 +122,7 @@ fun noTypes(): ArrayList<IrType> = ArrayList<IrType>()
 // ---- declarations ----------------------------------------------------------
 
 fun addFun(m: IrModule, name: String, ret: String, params: String, locals: String): IrFunction {
-    val f = IrFunction(name, ty(ret), false)
+    val f = IrFunction(name, ty(ret), BindingKind.None)
     f.params.addAll(regs(params))
     f.locals.addAll(regs(locals))
     m.functions.add(f)

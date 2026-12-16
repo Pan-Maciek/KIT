@@ -1,9 +1,9 @@
 # kit module images and self-contained executables
 
-The prototype uses **format version 0** for every image and executable footer.
+The prototype uses **format version 31** for every image and executable footer.
 Both readers reject any other version. Version 1 is reserved for the stable language.
-When the layout changes, rebuild images and regenerate the bootstrap seed. Two
-prototype builds can use incompatible layouts even though both write version 0.
+When the layout changes, rebuild images and regenerate the bootstrap seed. Version 31
+uses two bits in the function flags to distinguish extern binding kinds.
 Module versions in the Modules section are independent of this format number.
 
 [The compiler](../../compiler/image) writes and reads images. The native runtime
@@ -43,7 +43,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, always 0) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 31) |
 | 12 | `u32` | flags: bit 0 = module part (below); other bits must be 0 |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
@@ -154,13 +154,13 @@ u32 count, str init                  only for an immortal class (flag bit 3): th
 str  name
 type return type
 u32  num_params                      (params are regs[0 .. num_params))
-u8   flags                           (bit 0: is_extern; bit 1: fallible; other bits must be 0)
+u8   flags                           (mask 5: 0 body, 1 native, 4 C, 5 intrinsic; bit 1: fallible; other bits zero)
 u16  num_this_tparams                (leading type parameters bound by the receiver)
 n × { str name, u32 bound }          type parameters (bound: a type index, or 0xFFFFFFFF for none)
 n × type                             closure capture types (Function::captures)
 n × { str name, type type }          registers
 n × str                              string literals (Function::strings)
-str  native binding                  ("" = the name; only for an extern function)
+str  extern binding name             (empty for bodies and implicit native bindings)
 meta
 n × { u32 ref, n × u16 reg, n × type arg, error edge }   call table (Function::calls; ref: index into References)
 n × { str class, str field, n × type arg }                  member table (Function::members; field "" for `new`)
