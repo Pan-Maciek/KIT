@@ -212,59 +212,87 @@ the same, but the JIT compiles the call specially instead of looking it up as a 
 Stage 1 registry: `exit` only. The existing bit-counting operations can be migrated to
 intrinsics later if useful.
 
-## 6. Native memory and ownership (Stage 2 problem, not solved here)
+## 6. Native memory and ownership (Stage 2)
 
-The first gap after scalar calls is memory passed to and from C. Two ownership cases must be
-kept distinct:
+Direction (2026-12-16): native allocations are represented by a built-in **GC-managed
+`NativeBuffer` wrapper**. The GC recognizes the wrapper type and frees its C-heap allocation
+when the wrapper becomes unreachable. This is internal ownership cleanup implemented by the
+GC, **not** a user-configurable finalizer or a general finalization hook.
 
-1. **Kit-owned allocation passed temporarily to C.** The C call may read/write the bytes but
-   the Kit side remains responsible for freeing them.
-2. **Ownership transfer.** C allocates and returns memory (or Kit allocates and hands it to C,
-   which will free it). Neither side may free while the other owns it.
+The two ownership cases remain distinct:
 
-### Recommended starting point: explicit, deterministic ownership
+1. **Borrowed:** Kit owns the allocation and lets C borrow it for the duration of a call.
+2. **Transferred:** C returns an allocation that Kit adopts, or Kit hands an allocation to C
+   and C becomes responsible for freeing it. Neither side may free while the other owns it.
 
-Start with a native pointer/buffer type separate from managed references and a standard
-wrapper with explicit lifetime:
+### Wrapper representation
 
-- A pointer/native-memory value must not be a GC reference. Use either the planned
-  `byref`/`ref.from_addr` + native-base `Span<UByte>`/`ReadOnlySpan<UByte>` model, or a
-  distinct raw pointer type that lowers to the same bytes; this is still a surface-syntax
-  decision.
-- `NativeBuffer`/`CPointer` wrappers own an allocation obtained through C `malloc` and expose
-  a length and pointer for `@C` calls. `close()` calls C `free`; it is idempotent and marks the
-  wrapper closed. A `release()` operation transfers ownership to C (or to the caller) and
-  clears the owner so Kit never frees it later.
-- Conversions from `String`/`Array`/`ImmutableArray` are explicit copies into native memory
-  (and copy back when requested). Strings remain NUL-free; a C-string wrapper/buffer adds a
-  terminator explicitly. Passing a managed array/string pointer directly is disallowed.
-- C can allocate memory for Kit: a `@C("malloc")` / `@C("free")` binding or dedicated runtime
-  helpers create the same wrapper. Ownership is clear because the wrapper was created by an
-  allocator known to Kit.
-- Forgetting to close leaks; it does not corrupt memory or leave a dangling pointer. A debug
-  allocator/audit mode can report leaks without changing the safety model.
+- `NativeBuffer` is a built-in, final runtime type (not user-definable as an owner). It has a
+  fixed hidden payload, separate from managed references:
+  - C pointer (`u64`/raw pointer),
+  - byte length/capacity,
+  - state/ownership flags.
+- The GC recognizes it by object kind or a `MethodTable` flag, not by a naming convention on an
+  arbitrary user class. It is an ordinary GC object for marking/moving purposes; its payload is
+  not scanned as a reference, and C memory never points into the GC heap.
+- Construction allocates with the C allocator (`malloc`/`calloc`) through a runtime helper or
+  `@C` binding and initializes the wrapper as owned. C-returned pointers can be adopted into a
+  wrapper by a runtime helper that marks the allocation as owned.
+- Explicit operations remain useful for deterministic release:
+  - `close()` frees immediately, clears the pointer and marks the wrapper closed (idempotent).
+  - `release()` transfers ownership to C (or to the caller): clears the wrapper's pointer and
+    owned state so the GC will never free it.
+- `unsafe`/raw address access is not the normal API. A borrowed pointer/span passed to C must
+  carry the owner wrapper reference (so the GC sees the buffer as live during the call), not
+  just an integer address.
 
-This fits the existing "no finalizers" decision and works with a moving/concurrent GC, because
-nothing in C ever points into the GC heap.
+### Reclamation by the GC
 
-### Automatic freeing is a later, separate design
+- During young evacuation/sweep or full mark/compact, the GC identifies unreachable
+  `NativeBuffer` wrappers the same way it identifies any dead object.
+- The GC does **not** call `free` from GC worker threads. It enqueues the pointer of each dead,
+  still-owned wrapper into a deferred reclamation queue. A wrapper is enqueued once; closed or
+  released wrappers have a null pointer/ownership flag and are skipped.
+- The queue is drained on the mutator thread after the collection (or at a safe point outside
+  the parallel GC phase), calling the C deallocator once per entry. This keeps allocator locks
+  and arbitrary `free` behavior out of GC workers. A future concurrent GC must delay draining
+  until the liveness decision is final and the object is no longer accessible to any mutator;
+  the queue is the collector hook where that grace period belongs.
+- The GC heap also tracks external/native byte counts for collection policy and out-of-memory
+  behavior. A huge native allocation cannot be hidden behind a small wrapper; allocation
+  failure may trigger a collection and retry before reporting an error. Heap teardown/process
+  exit does not need to free every buffer because the OS reclaims the process memory; tests can
+  hook the deallocator to verify collection.
 
-A special managed pointer that frees its C-heap allocation when reference-lost is not part of
-Stage 2. It conflicts with the current no-finalizers rule and has unresolved semantics:
+### Borrowing and safety rules
 
-- The GC would have to run or enqueue `free` deterministically and safely outside GC threads;
-  a concurrent/moving collector introduces ordering and allocator-lock hazards.
-- The runtime cannot know whether C retained the pointer, freed it itself, or expects a later
-  callback to use it unless ownership is tracked. Auto-freeing after C `free` is a double free.
-- Replacing `malloc` can only observe allocations routed through the replacement. Statically
-  linked C code may bind directly to libc `malloc`/`free` at link time, so an interposed
-  allocator is not a reliable ownership oracle (linker wrapping or a custom allocator could
-  help for controlled libraries, not arbitrary ones).
+- A C function may borrow a buffer only for the duration of the call unless the wrapper stays
+  reachable. If C stores the pointer in a global, work queue, or long-lived object, the Kit
+  side must keep the wrapper alive or transfer ownership; the GC cannot infer C-side liveness.
+- C must not call `free` on a borrowed pointer. To give ownership to C, call `release()`
+  (which disarms automatic cleanup) and let C free it; to receive ownership, adopt the returned
+  pointer into a wrapper.
+- With no C callbacks initially, no GC safepoint runs while a C call is active, so a rooted
+  borrow argument cannot be collected during the call. Callbacks/reentrancy later require
+  keeping the wrapper rooted across the C call and any nested Kit execution.
+- Conversions from `String`/`Array`/`ImmutableArray` remain explicit copies into native memory
+  (and copy back when requested). Strings have no trailing NUL; a C-string buffer adds one
+  explicitly, either managed or freed with the buffer.
+- Note that a raw `Span` with a null GC base (the planned native-memory layout in
+  [memory.md](../internals/memory.md)) does not root the owning wrapper. The pointer/span type
+  used at `@C` boundaries must either carry the wrapper reference or be passed as a separate
+  rooted argument so the GC cannot reclaim the buffer mid-call.
 
-If cleanup is added later, it should be a separate design: an object kind with an explicit
-`close()`, a queued cleanup notification processed at a safe point (not a user finalizer), and
-optional tracked allocation for buffers known to be Kit-owned. Explicit ownership should
-remain available, and ownership transfer must always disable automatic cleanup.
+### Tracking whether C freed an allocation
+
+Adoption/transfer covers the normal cases: Kit-created buffers are freed only by Kit or after
+`release()`, and C-returned buffers are adopted with known ownership. The runtime cannot
+reliably observe a C library that calls `free` directly on a still-owned pointer (a double free
+waiting to happen). Replacing or wrapping the allocator can help in a controlled build — for
+example linker `--wrap=malloc/free`, a header before the payload, or a custom allocation table
+— but statically linked libraries may bind directly to libc and cannot all be instrumented. A
+debug allocator mode can detect some double frees/leaks; the ownership contract remains
+required for correctness.
 
 ## 7. Implementation checklist for Stage 1
 
@@ -290,7 +318,9 @@ remain available, and ownership transfer must always disable automatic cleanup.
   first exposes `[native]` parsing/validation and completes relinking in the next slice. (The
   bundled library alone can finish the syntax/intrinsic/C-call work earlier.)
 - How `kit` locates/ships the linkable runtime artifacts for project-native builds.
-- The exact native pointer surface API for Stage 2: raw pointer type vs `byref`/spans with
-  absolute native base, and where `NativeBuffer`/C-string wrappers live in `std`.
-- Whether automatic cleanup is ever wanted enough to revise the no-finalizers rule, and if so,
-  what ownership-transfer rules are exposed in the language.
+- The exact native pointer surface API for Stage 2: raw pointer type vs borrowed
+  `byref`/spans that retain the `NativeBuffer` owner, and where `NativeBuffer`/C-string
+  wrappers live in `std`.
+- The exact GC wrapper layout and reclamation queue/grace-period details, especially before
+  concurrent GC arrives. The language-level rule is settled: `NativeBuffer` is GC-recognized
+  internal cleanup, not a user finalizer.
