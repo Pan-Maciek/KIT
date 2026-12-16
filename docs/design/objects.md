@@ -1,4 +1,4 @@
-# Singleton objects (`object`) and zero-sized storage flattening
+# Singleton objects (`object`), immortal enums, and compact storage flattening
 
 **Status: design draft (2026-12-16).**
 Design #9 in [roadmap.md](../roadmap.md#design-track).
@@ -9,35 +9,49 @@ Related: [memory.md](../internals/memory.md), [ir.md](../internals/ir.md),
 
 ## 1. Motivation and core decision
 
-Kit currently has `error object Name` for stateless error singletons ([errors.md](errors.md)), but no
-general Kotlin-style `object` declaration for singletons, empty ADT cases under `sealed trait`,
-stateless trait implementations, or module-level singleton services.
+Kit currently has `error object Name` for stateless error singletons ([errors.md](errors.md)) and
+`enum class` ([Lower.k](../../compiler/lowering/Lower.k)), which allocates every enum entry and
+`entries` array on the GC heap behind module globals. It has no general Kotlin-style `object`
+declaration for singletons, empty ADT cases under `sealed trait`, stateless trait implementations,
+or module-level singleton services.
 
-**Core decision: represent singletons in the IR, not purely as lowered `class` + `global`.**
+**Core decision: unify `object`, `error object`, and `enum class` in the IR as closed classes with a
+fixed count `N` of immortal instances (`class C immortal N [init F]`).**
 
-An `object` still *is* a `class` in the IR — so traits, uniform-offset trait fields, `call.iface`,
-`ClassLayout`, `MethodTable`, `is`/`as`, and `Any` work identically — with one class flag
-(`singleton [init F]`) and one instruction (`const.obj`). Preserving singleton identity through the
-IR unlocks three properties that pure frontend lowering cannot express:
+- `object Foo` / `error object NotFound`: **`N = 1`** immortal instance.
+- `enum class Op`: **`N >= 1`** contiguous immortal instances, plus an immortal
+  `ImmutableArray<Op>` for `Op.entries`.
+
+An immortal class still *is* a `class` in the IR — so traits, uniform-offset trait fields,
+`call.iface`, `ClassLayout`, `MethodTable`, `is`/`as`, and `Any` work identically. Preserving
+closed-immortal cardinality through the IR unlocks three properties that pure frontend lowering
+(`class` + `global`) cannot express:
 
 1. **Permanent, non-moving addresses known at VM load time** (and link time in future `mmap`-able
-   images), so the JIT inlines singleton addresses directly as constants (`RelocKind::ObjectSingleton`,
-   like string literals and capture-free closures) and compiles `x is Foo` to a single pointer
-   compare (`cmp x, &Foo`) without dereferencing `x->mt_off`.
-2. **Zero-GC-overhead references:** pointers to an immortal singleton never move, so frames, fields,
-   arrays, and captures holding `Foo` or `Foo?` need no GC scanning and no write/load barriers.
-3. **Zero-byte and 1-byte generic storage flattening:** because classes in Kit are final and arrays
-   are invariant, a non-null singleton reference carries `log2(1) = 0` bits of information and a
-   nullable one carries `1` bit — even when the singleton has mutable `var` fields. `Array<Foo>`
-   shrinks to just a 16-byte header + length (0-byte stride), `Array<Foo?>` to 1 byte per element,
-   `HashMap<K, Empty>` drops its value buffer to 16 bytes, and `Result<Empty, E>` shrinks to the
-   error pointer alone.
+   images), so the JIT inlines instance addresses (`&Foo`, `&Op.Add`, `&Op.entries`) directly as
+   constants (like `String` literals and capture-free closures), compiles `x is Foo` / `op == Op.Add`
+   to a single pointer compare (`cmp x, &Foo`) without dereferencing `x->mt_off`, and drops the
+   global-table load on every access.
+2. **Zero-GC-overhead references everywhere:** because `new` is forbidden on immortal classes, every
+   `ref<C>` or `ref<C?>` in the program is guaranteed either `null` or an immortal pointer. Frames,
+   fields, arrays, structs, and captures holding `C` or `C?` need **no GC scanning and no write/load
+   barriers**.
+3. **Compact / zero-sized generic storage flattening:** because classes in Kit are final and arrays
+   are invariant, a reference to a closed `N`-instance class carries only `log2(N)` bits of
+   information — even when instances have mutable `var` fields:
+   - **`N = 1` (`object Foo`):** `Foo` = **0 bytes** (`Array<Foo>` is just a 16-byte header +
+     length; `HashMap<K, Empty>` drops its value buffer to 16 bytes; `Result<Empty, E>` shrinks to
+     just the error pointer), `Foo?` = **1 byte** (`0` = null, `1` = `&Foo`).
+   - **`N = 2..255` (`enum class Op`):** `Op` = **1 byte** (index `0..N-1`), `Op?` = **1 byte**
+     (`0` = null, `1..N` = index + 1) — **8× smaller** `Array<Op>` and `Array<Op?>`, expanded via
+     pure pointer arithmetic `base + idx * stride` with zero lookup-table memory loads!
+   - **`N = 256..65535`:** **2 bytes** per element (`Op` and `Op?`).
 
 ---
 
 ## 2. Surface language (`.k`)
 
-### 2.1 Declarations (top-level only for v1)
+### 2.1 `object` declarations (top-level only for v1)
 
 Kit does not have nested classes; v1 supports **top-level** `object` declarations with normal
 visibility (`public` default, `internal`, `private`):
@@ -65,7 +79,7 @@ private object Config : Configurable {
 
 **Allowed on an `object`:**
 - `val` and `var` properties (stored or computed `get()`/`set()`), `lateinit var` fields of
-  non-singleton reference types, and `init { ... }` blocks (evaluated in source order, matching
+  non-immortal reference types, and `init { ... }` blocks (evaluated in source order, matching
   classes).
 - Methods and `operator` functions.
 - Implementing traits (`: Trait`, `: Trait(args)`, `: Trait by field`), including `sealed trait`s
@@ -96,26 +110,42 @@ private object Config : Configurable {
     of the object's module-qualified name (`[module]pkg.Name`). Overridable, deterministic across
     runs (preserving `self_host_bootstrap` and `tests/expected/vm`), and needs no identity hash.
   - Default `toString()` returns the unqualified name (matching enum entries and `error object`).
-- **Unification with `error object`:** `error object NotFound` ([errors.md](errors.md#21-declarations-and-root-error))
-  becomes a stateless `singleton` class implementing `Error` and lowers through the exact same IR
-  and runtime path (`const.obj NotFound`, immortal storage, pointer-compare `is NotFound`).
 
-### 2.3 Initialization semantics
+### 2.3 Unification with `error object` and `enum class`
 
-- **Stateless / zero-initialized objects** (no `init` blocks, no non-zero/non-trivial field
-  initializers, no trait initializers — including all `error object`s and empty ADT cases like
-  `object Zero : Expr`): **ready at load time**. Accessing them has no runtime initialization check.
-- **Objects with initializers** (field initializers, `init { ... }`, or trait initializers):
-  **initialized lazily on first access**, matching Kit's module globals ([ir.md](../internals/ir.md#functions-globals-registers-blocks)):
-  - Accessing `Config` for the first time runs `Config::__init(&Config)` before returning `&Config`.
-  - Inside `Config::__init`, `this` (and direct references to `Config`'s own members) refer directly
-    to `%this` without re-triggering initialization.
+- **`error object NotFound`:** lowers as a stateless `class NotFound immortal 1` implementing
+  `Error` — immortal storage, `const.obj NotFound, 0`, pointer-compare `is NotFound`.
+- **`enum class Op`:**
+  - Lowers as `class Op immortal N init Op::__init` (where `N = entries.size`).
+  - **`Op.entries` changes from `Array<Op>` to `ImmutableArray<Op>`**, pre-allocated in immortal
+    storage alongside the `N` entries (`const.entries Op`). All existing read/iteration uses
+    (`for (e in Op.entries)`, `Op.entries[i]`, `Op.entries.size`, passing as `ReadOnlyArray<Op>`)
+    continue working unchanged while closing the mutable-entries footgun.
+  - `Op.Add`, `Op.Mul`, ... lower to `const.obj Op, 0`, `const.obj Op, 1`, ... instead of per-entry
+    `GlobalSym` slots.
+
+### 2.4 Initialization semantics
+
+- **Stateless / zero-initialized objects** (`immortal_init` empty — no `init` blocks, no
+  non-zero/non-trivial field initializers, no trait initializers, including all `error object`s and
+  empty ADT cases like `object Zero : Expr`): **ready at load time**. Accessing them has zero
+  runtime initialization check.
+- **Immortal classes with initializers** (stateful `object`s and `enum class`es): **initialized
+  lazily on first access**, matching Kit's module globals ([ir.md](../internals/ir.md#functions-globals-registers-blocks)):
+  - First `const.obj C, k` or `const.entries C` runs `C::__init` before returning the immortal
+    pointer.
+  - Inside `C::__init`:
+    - For `N = 1` (`object`): `C::__init(%this: ref<C>)` receives `&C` directly, so initializing
+      `this` / `C`'s own members does not re-enter `const.obj`.
+    - For `N > 1` (`enum`): `C::__init(%entries: ref<ImmutableArray<C>>)` receives the pre-allocated
+      immortal `ImmutableArray<C>`, loads each pre-allocated entry `k` from `%entries`, and
+      populates its fields (`name`, `ordinal`, constructor args, body fields, `init` blocks).
   - Indirect cyclic initialization (`A.__init` → `B.__init` → `A`) traps at runtime with
     `"cyclic initialization"`, matching global initializers.
   - `x is Config` and `x as Config` do **not** trigger `Config::__init`: before `Config` is
     initialized, no reference to `&Config` can exist, so `x === &Config` is necessarily `false`.
 
-### 2.4 Explicitly deferred
+### 2.5 Explicitly deferred
 
 - **Nested `object` / `companion object`:** deferred until nested types exist (`constructor fun`
   already covers named factories like `Person.parse(...)` and `Box<Int>.of(1)`).
@@ -132,60 +162,80 @@ private object Config : Configurable {
 
 The IR delta stays minimal and keeps `Instr` at 16 bytes ([ir.h](../../src/ir/ir.h)):
 
-### 3.1 `singleton` on `ClassInfo`
+### 3.1 `immortal N` on `ClassInfo`
 
 ```text
-class Zero singleton
+class Zero immortal 1
   iface Expr
   implement Expr::eval[] = Zero::eval[ref<Zero>]
 end
 
-class Config singleton init Config::__init
+class Config immortal 1 init Config::__init
   field host: ref<String> readonly
   field retries: i32
   iface Configurable
   ...
 end
 
-fun Config::__init(%this: ref<Config>)
+class Op immortal 2 init Op::__init
+  field name: ref<String> readonly
+  field ordinal: i32 readonly
+  field prec: i32 readonly
   ...
 end
 ```
 
-- `ClassInfo` gains `bool is_singleton = false`, `std::string singleton_init = {}`, and
-  `uint32_t singleton_init_index = kUnresolved` (resolved by the linker).
-- `singleton_init`, when non-empty, names a non-generic, non-extern, non-fallible function with
-  signature `(%this: ref<C>): void`.
+- `ClassInfo` gains:
+  ```cpp
+  uint32_t immortal_count = 0;                // 0 = normal heap class, 1 = object, N >= 1 = enum
+  std::string immortal_init = {};             // "" = ready at load time
+  uint32_t immortal_init_index = kUnresolved; // resolved by the linker
+  ```
+  Helper predicates: `is_immortal()` (`immortal_count > 0`) and `is_singleton()` (`immortal_count == 1`).
+- `immortal_init`, when non-empty, names a non-generic, non-extern, non-fallible function returning
+  `void`, taking:
+  - `(%this: ref<C>)` when `immortal_count == 1`, or
+  - `(%entries: ref<ImmutableArray<C>>)` when `immortal_count > 1` (also usable for 1-entry enums
+    if desired, or uniform `ref<ImmutableArray<C>>` whenever `const.entries` is used; keeping `(%this: ref<C>)`
+    for `N = 1` keeps singleton `readonly` verification trivial, and 1-entry enums can still expose
+    `const.entries`).
 - **`.kimg` encoding (format version 30, [image.md](../internals/image.md)):** in the `Classes`
-  section (kind 3), `flags` bit 3 (`0x08`) marks `is_singleton`; when set, the class record ends
-  with `str singleton_init` (`""` for none).
+  section (kind 3), `flags` bit 3 (`0x08`) marks `is_immortal`; when set, the class record ends
+  with `u32 immortal_count, str immortal_init` (`""` for none). Non-immortal classes pay 0 extra
+  bytes.
 
-### 3.2 `const.obj` instruction
+### 3.2 `const.obj` and `const.entries` instructions
 
 ```text
-%r = const.obj Zero
+%z = const.obj Zero             ; shorthand for `const.obj Zero, 0` (when immortal_count == 1)
+%a = const.obj Op, 0            ; immortal instance 0 of Op (`ref<Op>`)
+%e = const.entries Op           ; immortal `ref<ImmutableArray<Op>>` of length N
 ```
 
-- New opcode `Op::ConstObj` (`const.obj`), using `Shape::New` (same `MemberRef` side table as `new`,
-  with empty `field` and empty `type_args`).
-- Destination register type: `ref<C>` (or any type `ref<C>` is assignable to: `ref<C?>`, or an
-  implemented interface `ref<I>`).
-- Result is guaranteed non-null.
+- `Op::ConstObj` (`const.obj`): uses `Shape::New` (`MemberRef` in `in.imm` names `C`; the instance
+  index `k` lives in `in.a` — or `MemberRef` — keeping `Instr` at 16 bytes; valid `0 <= k < C.immortal_count`).
+  Destination type: `ref<C>` (or any type `ref<C>` is assignable to). Guaranteed non-null.
+- `Op::ConstEntries` (`const.entries`): uses `Shape::New` (`MemberRef` names `C`). Destination type:
+  `ref<ImmutableArray<C>>` (or `ref<ReadOnlyArray<C>>` / nullable twin / `ref<Any>`). Guaranteed
+  non-null.
 
 ### 3.3 Verifier rules
 
-1. A `singleton` class must have:
+1. An `immortal` class (`immortal_count > 0`) must have:
    - `is_interface == false`, `type_params.empty()`, `box` absent, and no `inline_array` field.
-   - If `singleton_init` is non-empty, it resolves to a function `(%this: ref<C>): void` (non-generic,
-     non-extern, non-fallible).
-2. `new C` / `new.inline C` is **rejected** when `C` is a `singleton` class.
-3. `const.obj C` is **rejected** unless `C` is a `singleton` class (and `type_args` is empty).
-4. **Readonly fields in `singleton_init`:** inside the function named by `C.singleton_init`,
-   parameter 0 (`%this`) is accepted as the fresh object being initialized under the structural
-   readonly-field dataflow ([ir.md](../internals/ir.md#readonly-fields)) — every `readonly` field of
-   `C` must be written at most once and definitely written before `%this` escapes or the function
-   returns. (If `C` has `readonly` fields, `singleton_init` is required unless all `readonly` fields
-   are primitives/nullable refs/singletons whose zero value is valid.)
+   - If `immortal_init` is non-empty, it resolves to a non-generic, non-extern, non-fallible
+     function with the expected parameter (`ref<C>` for `N = 1`, `ref<ImmutableArray<C>>` for `N > 1`)
+     and `void` return.
+2. `new C` / `new.inline C` is **rejected** when `C.immortal_count > 0`.
+3. `const.obj C, k` is **rejected** unless `C.immortal_count > 0`, `type_args` is empty, and
+   `k < C.immortal_count`.
+4. `const.entries C` is **rejected** unless `C.immortal_count > 0` and `type_args` is empty.
+5. **Readonly fields in `immortal_init`:**
+   - For `N = 1`, inside `C.immortal_init`, parameter 0 (`%this`) is verified under the structural
+     readonly-field dataflow ([ir.md](../internals/ir.md#readonly-fields)) — every `readonly` field
+     of `C` is written at most once and definitely written before `%this` escapes or returns.
+   - For `N > 1` (enums), `Op::__init` populates each entry via the existing constructor/init helper
+     path (migrating onto structural per-entry verification as primary constructors migrate).
 
 ---
 
@@ -194,39 +244,53 @@ end
 ### 4.1 Load-time allocation in `Heap`
 
 When `Vm` loads a module (in `Vm::Vm`, [vm.cpp](../../src/vm/vm.cpp), right after `TypeTable` builds
-non-generic `MethodTable`s and before any precompiled code is patched or JIT compilation runs):
+non-generic `MethodTable`s and before precompiled code is patched or JIT compilation runs):
 
-- For every `ClassInfo` with `is_singleton == true`, the VM allocates its single instance via
-  `Heap::alloc_immortal(mt)`:
-  - **Ref-free singletons (`!mt->has_refs()`):** allocated in the existing unscanned `image_` arena
-    ([heap.h](../../src/runtime/heap.h)). Zero GC scanning, zero roots, zero barriers. In a future
-    `mmap`-able image, immutable ref-free singletons can live in a read-only `mmap` section.
-  - **Ref-bearing singletons (`mt->has_refs()`):** allocated in a writable non-moving immortal arena
-    owned by `Heap` (never moved, never collected), and every ref slot in `mt->ref_runs` is
-    registered once with `Heap::roots()` (`RootRegistry`) — the exact same root mechanism already
-    used for `Vm::globals_` ([vm.cpp:128](../../src/vm/vm.cpp#L128)).
-- The object's 8-byte header is initialized to `Object::make_header(mt->mt_off)` and its payload
-  starts zeroed.
-- `Vm` stores `std::vector<Object*> singletons_` (indexed by `class_index`, `nullptr` for
-  non-singletons) and `std::vector<uint8_t> singleton_ready_` (`1` if `singleton_init.empty()`, `0`
-  otherwise).
+For every `ClassInfo` with `immortal_count > 0`:
+1. **Contiguous immortal instances:** `Heap::alloc_immortal_array_of_instances(mt, N)` allocates
+   `N * stride` bytes (`stride = align8(mt->base_size)`) contiguously in immortal storage:
+   - **Ref-free classes (`!mt->has_refs()`):** allocated in the existing unscanned `image_` arena
+     ([heap.h](../../src/runtime/heap.h)). Zero GC scanning, zero roots, zero barriers. In a future
+     `mmap`-able image, immutable ref-free instances can live in a read-only `mmap` section.
+   - **Ref-bearing classes (`mt->has_refs()`):** allocated in a writable non-moving immortal arena
+     owned by `Heap` (never moved, never collected), and every ref slot across all `N` instances
+     (from `mt->ref_runs`) is registered once with `Heap::roots()` (`RootRegistry`) — the exact same
+     mechanism already used for `Vm::globals_` ([vm.cpp:128](../../src/vm/vm.cpp#L128)).
+   - Each instance `k` starts zeroed with its 8-byte header set to `Object::make_header(mt->mt_off)`.
+   - Instance `k` is at exact address `base + k * stride`.
+2. **Immortal `ImmutableArray<C>` for `entries`:**
+   - Allocated in `image_` (always unscanned! Its elements are immortal instances of `C`, which never
+     move — so `entries` itself never needs GC scanning even if `C` has ref fields!).
+   - Header set to `MethodTable` of `ImmutableArray<C>`, `length = N`.
+   - Payload pre-populated at load time:
+     - Phase 1 (before storage flattening): pointers `&C[0], &C[1], ..., &C[N-1]`.
+     - Phase 2 (after storage flattening): `0` payload bytes for `N = 1` (`16B` total); bytes
+       `0, 1, ..., N-1` for `N = 2..255` (`align8(16 + N)` bytes); `u16` indices for `N > 255`.
+   - Note: `ImmutableArray<C>` is allocated lazily-or-on-demand only for classes with `immortal_count > 1`
+     or where `const.entries C` appears in the module, so `object` singletons that never use
+     `entries` pay zero bytes for an entries array.
+3. **`Vm` state:**
+   - `Vm::immortal_base_[class_index]` (`std::byte*` pointing to `&C[0]`, `nullptr` if non-immortal)
+   - `Vm::immortal_stride_[class_index]` (`uint32_t`, `align8(mt->base_size)`)
+   - `Vm::immortal_entries_[class_index]` (`ArrayObject*`, the immortal `ImmutableArray<C>`)
+   - `Vm::immortal_ready_[class_index]` (`uint8_t`: `1` if `immortal_init.empty()`, `0` otherwise)
 
 ### 4.2 Why GC and barriers need zero fast-path changes
 
 - **Scavenge (`scavenge.cpp`):** ignores any pointer outside `[young_begin, end_of_heap)` — so
-  immortal addresses are never copied or forwarded. Ref fields *inside* ref-bearing singletons are
-  visited via `gather_roots()` (through `RootRegistry`), so young objects referenced by a singleton
-  are kept alive and their slots updated in place.
+  immortal instances and immortal `ImmutableArray<C>` are never copied or forwarded. Ref fields
+  *inside* ref-bearing immortal instances are visited via `gather_roots()` (through `RootRegistry`),
+  keeping referenced young objects alive and updating those slots in place.
 - **Mark-compact (`mark_compact.cpp`):** `word_of()` returns `false` for addresses outside
-  `Heap::memory_`, leaving immortal objects untouched while `gather_roots()` marks and adjusts all
-  ref slots inside ref-bearing singletons.
+  `Heap::memory_`, leaving immortal storage untouched while `gather_roots()` marks and adjusts all
+  ref slots inside ref-bearing immortal instances.
 - **Store barrier (`Heap::store_ref` and JIT inline card mark):**
   `if (slot - old_begin < old_span) cards[off >> kCardShift] = 1;`
   Because immortal storage lies outside `[old_begin, old_begin + old_span)`, the existing unsigned
   range test skips card-marking automatically — and no card is needed because `RootRegistry` scans
   those slots unconditionally.
 - **`Heap::verify()`:** `verify()` already validates every slot in `gather_roots()`, so ref fields
-  inside immortal singletons are automatically verified in debug/stress builds.
+  inside immortal instances are automatically verified in debug/stress builds.
 - **Future ZGC:** immortal ref fields behave identically to module globals — root scanning colors
   and updates them, and loads through trait/generic code go through the normal load barrier.
 - **Multi-VM isolation:** immortal storage is owned by `Heap` (per `Vm`), so in-process tests and
@@ -234,17 +298,16 @@ non-generic `MethodTable`s and before any precompiled code is patched or JIT com
 
 ### 4.3 Lazy initialization protocol
 
-`Vm::singleton_ready_[class_index]` uses three states:
+`Vm::immortal_ready_[class_index]` uses three states:
 - `0`: uninitialized
 - `1`: initialized (ready)
-- `2`: currently running `singleton_init`
+- `2`: currently running `immortal_init`
 
-On a `const.obj C` slow path (`Helper::SingletonInit(ctx, class_index)`):
+On a `const.obj C, k` or `const.entries C` slow path (`Helper::ImmortalInit(ctx, class_index)`):
 1. If `ready == 1`: return immediately (fast path already handles this inline).
 2. If `ready == 2`: raise `"cyclic initialization of '<C>'"`.
-3. Set `ready = 2`, call `singleton_init(&C)`.
-4. If `singleton_init` returns normally, set `ready = 1`; if it throws/traps, leave `ready = 0`
-   (or mark failed; matching `global` init policy) and propagate the error.
+3. Set `ready = 2`, call `immortal_init(&C[0])` (for `N = 1`) or `immortal_init(entries)` (for `N > 1`).
+4. On normal return, set `ready = 1`; if it throws/traps, leave `ready = 0` and propagate the error.
 
 ---
 
@@ -252,130 +315,138 @@ On a `const.obj C` slow path (`Helper::SingletonInit(ctx, class_index)`):
 
 ### 5.1 Constant address inlining and precompiled code
 
-- Add `RelocKind::ObjectSingleton` to [precompiled.h](../../src/jit/precompiled.h) (mirroring
-  `RelocKind::String` and `RelocKind::ClosureSingleton`).
+- Add `RelocKind::ImmortalInstance` (`a = class_index, b = instance_index`) and
+  `RelocKind::ImmortalEntries` (`a = class_index`) to [precompiled.h](../../src/jit/precompiled.h),
+  mirroring `RelocKind::String` and `RelocKind::ClosureSingleton`.
 - Non-generic bodies bake the 64-bit immortal address as an immediate (`mov gd, imm64`), patched per
-  `Vm` when loading precompiled `.kimg` code (`reloc_value` returns `vm.singleton(class_index)`).
-- Shared generic bodies load the address from their per-body `PoolSlot` (see §6.3).
+  `Vm` when loading precompiled `.kimg` code.
+- Shared generic bodies load base/instance addresses from their per-body `PoolSlot` (see §6.3).
 
-### 5.2 `const.obj` codegen
+### 5.2 `const.obj` and `const.entries` codegen
 
-- If `singleton_ready_[ci] == 1` at compile time (always true for stateless objects and for any lazy
-  object already initialized before tier-up): emit **only** `mov gd, &C` (1 instruction, no branch,
-  no memory load).
+- If `immortal_ready_[ci] == 1` at compile time (always true for stateless objects and for any lazy
+  object/enum already initialized before tier-up): emit **only** `mov gd, &C[k]` (or `&entries`) —
+  1 instruction, no branch, no memory load.
 - Otherwise: emit the same 1-byte check as `global.load` ([heap.cpp:520-552](../../src/jit/cpu/x64/heap.cpp#L520-L552)):
   ```asm
-  mov rax, [kCtx + kOffCtxSingletonReady]
+  mov rax, [kCtx + kOffCtxImmortalReady]
   cmp byte [rax + ci], 1
   jne slow_init
-  mov gd, &C
+  mov gd, &C[k]
   ```
 - Mark `non_null_[in.dst] = 1` unconditionally.
 
 ### 5.3 Type tests (`is.type` / `cast`)
 
-For `is.type %x, ref<C>` or `cast %x, ref<C>` where `C` is a `singleton` class:
-- Emit a single pointer compare against the inlined constant address:
+- For `is.type %x, ref<C>` or `cast %x, ref<C>` where `C` is a **singleton** (`immortal_count == 1`):
+  emit a single pointer compare against `&C[0]`:
   ```asm
-  mov rax, &C
+  mov rax, &C[0]
   cmp %x, rax
-  sete gd          ; (or jne trap_cast for `cast` on non-null %x)
+  sete gd
   ```
-- No null check, no memory dereference of `[%x]` for `mt_off`, and no `init_check` (even for lazy
+  No null check, no memory dereference of `[%x]` for `mt_off`, and no `init_check` (even for lazy
   singletons).
-- For `cast` on a nullable `%x`, `test %x, %x; jz ok_null; cmp %x, &C; jne trap_cast`.
+- For `immortal_count > 1` (`enum`), `is.type` uses the normal exact-`mt_off` compare (or range
+  check `[base, base + N * stride)`). `op === Op.Add` / `op == Op.Add` compiles to `cmp %op, &Op[0]`
+  with the inlined constant address.
 
 ### 5.4 T3 SSA optimizations
 
-When `C` is ready at compile time (`const.obj C` has no side effects):
-- Treat `const.obj C` as a pure, non-null (`kNonNull`) constant value with known exact class `C`.
-- **Dead-code elimination:** unused pure `const.obj` disappears.
-- **Identity folding:** `eq.ref (const.obj A), (const.obj B)` folds to `true` if `A == B`, `false`
-  if `A != B`; comparing with `const.null` folds to `false`.
-- **Unconditional devirtualization:** `call.iface I::m(%r)` where `%r` is `const.obj C` (or has
+When `C` is ready at compile time (`const.obj` / `const.entries` has no side effects):
+- Treat `const.obj C, k` and `const.entries C` as pure, non-null (`kNonNull`) constants with known
+  exact class `C` (or `ImmutableArray<C>`).
+- **Dead-code elimination:** unused pure `const.obj` / `const.entries` disappears.
+- **Identity folding:** `eq.ref (const.obj A, i), (const.obj B, j)` folds to `true` iff
+  `A == B && i == j`, else `false`; comparing with `const.null` folds to `false`.
+- **Unconditional devirtualization:** `call.iface I::m(%r)` where `%r` is `const.obj C, k` (or has
   static type `ref<C>`) resolves directly to `C`'s implementation with no receiver guard or deopt.
-- **Future:** loads of `readonly` fields from a ready `const.obj C` can be constant-folded once
-  load-elimination / readonly-field promotion lands in T3.
+- **Future:** loads of `readonly` fields (including `Op.Add.ordinal`, `Op.Add.name`, or singleton
+  `val` fields) from a ready `const.obj` can be constant-folded once readonly-field promotion lands
+  in T3.
 
 ---
 
-## 6. Zero-byte and 1-byte storage flattening (Phase 2)
+## 6. Compact and zero-sized storage flattening (Phase 2)
 
-### 6.1 Why flattening is sound even for stateful singletons
+### 6.1 Soundness across `N = 1` (`object`) and `N > 1` (`enum`)
 
-Because Kit classes are final and arrays are invariant ([ir.md](../internals/ir.md#reference-types)):
-- A storage slot of static type `ref<Foo>` (non-null singleton) can only ever represent `&Foo` —
-  **0 bits** of information.
-- A storage slot of static type `ref<Foo?>` (nullable singleton) can only ever represent `null` or
-  `&Foo` — **1 bit** (stored as 1 byte: `0` = null, `1` = `&Foo`).
-- Mutable fields (`var count: Int`) live inside the immortal instance at `&Foo`, not inside each
-  reference slot. Storing `Counter` into `Array<Counter>` and calling `arr[0].inc()` mutates
-  `(&Counter)->count`, so `arr[5].count` observes the increment — 100% indistinguishable from
+Because Kit classes are final, arrays are invariant ([ir.md](../internals/ir.md#reference-types)),
+and `new` is forbidden on immortal classes:
+- Every value of static type `ref<C>` (non-null) is one of `N` fixed contiguous immortal instances
+  at `base + idx * stride` (`0 <= idx < N`).
+- Every value of static type `ref<C?>` (nullable) is either `null` or one of those `N` instances.
+- Mutable fields (`var count: Int`) live inside the immortal instance at `&C[idx]`, not inside each
+  reference slot. Mutating `arr[0].inc()` mutates `(&C[idx])->count`, 100% indistinguishable from
   storing 8-byte pointers.
-- Upcasting `Foo` to `Trait` or `Any` happens in registers/values (already holding `&Foo`). Slots
-  typed `Array<Trait>`, `Array<Any>`, or `field x: ref<Trait>` are **not** singleton-typed and keep
-  their normal 8-byte pointer representation.
+- Slots typed `Array<Trait>`, `Array<Any>`, or `field x: ref<Trait>` are **not** immortal-class-typed
+  and keep their normal 8-byte pointer representation.
 
 ### 6.2 Registers vs. storage
 
-| Location | `ref<Foo>` (non-null) | `ref<Foo?>` (nullable) | GC scanning / barriers |
-|---|---|---|---|
-| **Registers, params, returns** | 8-byte pointer (`&Foo`) | 8-byte pointer (`0` or `&Foo`) | **Excluded from `FnBody::ref_map`** (never scanned) |
-| **`Array<T>` / `ImmutableArray<T>` / `ReadOnlyArray<T>`** | **0 bytes/elem** (`component_size = 0`, `element_kind = Void`; 16B total) | **1 byte/elem** (`component_size = 1`, `element_kind = U8`) | **None** (`has_refs() == false`, no barriers) |
-| **Class fields (`ClassLayout`)** | **0 bytes** | **1 byte** (1-byte align group) | **None** (not in `ref_runs`, no barriers) |
-| **Struct fields (`ValueLayout`)** | **0 bytes** (`zero_valid` stays `true`) | **1 byte** (`zero_valid` stays `true`) | **None** (not in `ref_runs`, no barriers) |
-| **Closure captures** | **0 slots** (`closure.cap` → `&Foo`) | 1 byte / slot (or 1-byte packed) | **None** (`capture_is_ref = 0`); capturing only singletons yields a capture-free `ClosureSingleton` |
+| Location | `N = 1` (`Foo` / `Foo?`) | `N = 2..255` (`Op` / `Op?`) | `N = 256..65535` (`Op` / `Op?`) | GC scanning / barriers |
+|---|---|---|---|---|
+| **Registers, params, returns** | 8B pointer (`&Foo` / `0`) | 8B pointer (`&Op[i]` / `0`) | 8B pointer (`&Op[i]` / `0`) | **Excluded from `FnBody::ref_map`** (never scanned) |
+| **`Array` / `ImmutableArray` / `ReadOnlyArray`** | **0B** (`Void`, 16B total) / **1B** (`U8`) | **1B** (`0..N-1`) / **1B** (`0`=null, `1..N`) | **2B** (`0..N-1`) / **2B** (`0`=null, `1..N`) | **None** (`has_refs() == false`, no barriers) |
+| **Class fields (`ClassLayout`)** | **0B** / **1B** | **1B** / **1B** | **2B** / **2B** | **None** (not in `ref_runs`, no barriers) |
+| **Struct fields (`ValueLayout`)** | **0B** / **1B** (`zero_valid = true`) | **1B** / **1B** | **2B** / **2B** | **None** (not in `ref_runs`, no barriers) |
+| **Closure captures** | **0 slots** / 1B | 1B / 1B | 2B / 2B | **None** (`capture_is_ref = 0`) |
 
 Keeping registers as 64-bit pointers in the baseline ABI avoids calling-convention impedance at
 `call.iface`, `Any`, `opt.*`, and generic calls, while T3 SSA eliminates redundant register traffic.
 
 ### 6.3 Operations on flattened storage and generic code sharing
 
-- **`array.new`:**
-  - `Array<Foo>`: checks `length >= 0`, allocates 16 bytes (header + `length`), skips payload scaling
-    and zeroing (`object_size()` in [object.h:299](../../src/runtime/object.h#L299) already returns
-    `base_size == 16` when `component_size == 0`).
-  - `Array<Foo?>`: checks `length >= 0`, allocates `align8(16 + length)` zeroed bytes (all `null`).
-- **`array.load` / `field.load` / `ref.load`:**
-  - For `ref<Foo>`: perform null check (and bounds check for arrays), then materialize `&Foo` (with
-    `init_check` only if `Foo` has a lazy `singleton_init` not yet ready at compile time).
-  - For `ref<Foo?>`: perform null/bounds check, then branchless 1-byte expand:
-    ```asm
-    movzx eax, byte [addr]
-    mov   gd, &Foo
-    test  eax, eax
-    cmove gd, zero_reg          ; (no load barrier, no init_check!)
-    ```
-    Note: no `init_check` is needed when expanding `1 → &Foo`, because `1` can only have been stored
-    after a non-null `Foo` value was produced (which already ran `Foo::__init`).
-- **`array.store` / `field.store` / `ref.store`:**
-  - For `ref<Foo>`: null/bounds check only; the store itself is a **no-op**.
-  - For `ref<Foo?>`: null/bounds check, then:
-    ```asm
-    test val, val
-    setne byte [addr]           ; no write barrier
-    ```
-- **Generic code sharing ([jit.md](../internals/jit.md#shared-generic-code)):**
-  - Add `RelocKind::ElementSingleton` / `RelocKind::FieldSingleton` (or generalize
-    `RelocKind::ObjectSingleton` with pool slots) so generic bodies read `&Foo` from the activation's
-    pool.
-  - Result: `ArrayList<Foo>.get` and `ArrayList<Bar>.get` compile to **identical machine code** and
-    share one code block; `ArrayList<Foo?>.get` and `ArrayList<Bar?>.get` share another;
-    `ArrayList<String>.get` stays on the normal 8-byte ref block.
+**`N = 1` (`object Foo`):**
+- **`Array<Foo>` `array.new`:** checks `length >= 0`, allocates 16 bytes (header + `length`), skips
+  payload scaling/zeroing (`object_size()` in [object.h:299](../../src/runtime/object.h#L299)
+  already returns `16` when `component_size == 0`).
+- **Load `ref<Foo>`:** null/bounds check, then materialize `&Foo` (with `init_check` only if lazy
+  and not yet ready).
+- **Store `ref<Foo>`:** null/bounds check, then **no-op**.
+- **Load `ref<Foo?>`:** null/bounds check, then branchless 1-byte expand:
+  ```asm
+  movzx eax, byte [addr]
+  mov   gd, &Foo
+  test  eax, eax
+  cmove gd, zero_reg          ; no load barrier, no init_check
+  ```
+- **Store `ref<Foo?>`:** null/bounds check, then `test val, val; setne byte [addr]` (no barrier).
+
+**`N = 2..255` (`enum class Op` — contiguous layout at `base`, fixed `stride`):**
+- **Load `ref<Op>`:** null/bounds check, load `idx = byte [addr]`, compute `base + idx * stride`
+  (pure arithmetic — `shl` for power-of-two stride or `imul`, **zero lookup-table memory load**!).
+- **Store `ref<Op>`:** null/bounds check, extract `idx` (e.g. from `val`'s `ordinal` or
+  `(val - base) / stride` via multiply-shift), store `byte [addr] = idx` (no write barrier).
+- **Load `ref<Op?>`:** load `b = byte [addr]`; if `b == 0` → `0` (`null`), else
+  `base + (b - 1) * stride` (branchless `cmov`, no load barrier, no `init_check`).
+- **Store `ref<Op?>`:** if `val == null` → `0`, else `idx + 1` (no write barrier).
+- Note on uninitialized `Array<Op>` (`allocArray<Op>(n)` in `std/`): all-zero bytes decode to index
+  `0` (`Op[0]`), matching non-null `Foo` (see §6.4); if strict uninitialized-non-null trapping is
+  wanted for enums with `N <= 254`, `Op` can optionally reserve `0` as uninitialized (same 1..N
+  encoding as `Op?`) at zero extra space!
+
+**Generic code sharing ([jit.md](../internals/jit.md#shared-generic-code)):**
+- Generic bodies read `&Foo` (or `(base, stride)`) from their activation's `PoolSlot`s.
+- Result: `ArrayList<Foo>.get` and `ArrayList<Bar>.get` share **one** compiled code block;
+  `ArrayList<Foo?>.get` and `ArrayList<Bar?>.get` share another; `ArrayList<Op1>.get` and
+  `ArrayList<Op2>.get` (same stride) share another; `ArrayList<String>.get` stays on the normal
+  8-byte ref block.
 
 ### 6.4 Edge cases and invariants
 
-1. **`allocArray<Foo>(n)` and `defaultValue<Foo>()` (`std/` collections):**
+1. **`allocArray<T>(n)` and `defaultValue<T>()` (`std/` collections):**
    - Creating an empty `ArrayList<Foo>()` or `HashMap<K, Foo>()` calls `allocArray<Foo>(cap)`, which
      allocates the 16-byte header and does **not** run `Foo::__init`.
    - `defaultValue<Foo>()` produces `0` in a register (only usable as a store value, per verifier
      rules) and storing it into `Array<Foo>` is a no-op — it does **not** trigger `Foo::__init`.
    - `Foo::__init` runs only when code actually evaluates `Foo` or loads a non-null `Foo` element.
-2. **No uninitialized-null trap on non-null singleton storage:**
-   - Because `ref<Foo>` occupies 0 bytes, there is no sentinel null to trap on if a legacy
-     constructor leaks `this` before assigning `val x: Foo`. Non-null singleton storage is always
-     inhabited (like primitives; `ValueLayout::zero_valid = true`), and `lateinit` on a singleton
-     type is rejected by Sema.
+2. **Uninitialized non-null storage:**
+   - For `N = 1` (`Foo`), non-null storage occupies 0 bytes and has no sentinel null bit; it is always
+     inhabited (`ValueLayout::zero_valid = true`), and `lateinit` on a singleton type is rejected.
+   - For `N = 2..254` (`Op`), using `0 = uninitialized/null` and `1..N = entry k` preserves
+     uninitialized-non-null trapping on `Array<Op>` / `lateinit var op: Op` with **zero extra
+     bytes** (`N = 255` either uses 2 bytes or skips the sentinel).
 3. **Zero-sized generic structs (`Pair<Foo, Bar>`):**
    - Relax `TypeTable::make_value` ([layout.cpp:301](../../src/runtime/layout.cpp#L301)) so a generic
      struct whose fields all have size 0 gets `size = 0`, `frame_slots = 0`, and `opt` (`Pair<Foo, Bar>?`)
@@ -384,11 +455,11 @@ Keeping registers as 64-bit pointers in the baseline ABI avoids calling-conventi
      `ref.store.t`). Then `Array<Pair<Foo, Bar>>` also flattens to 16 bytes.
 4. **Explicit-layout structs:**
    - `@StructLayout(LayoutKind.Explicit)` structs (used with `ref.view` over byte buffers) reject
-     singleton-typed fields.
-5. **`byref<ref<Foo>>` / `byref<ref<Foo?>>`:**
-   - `ref.field` on a generic struct field (`Pair<Int, Foo>::second`) or mutable class field produces
-     a `byref<ref<Foo>>` / `byref<ref<Foo?>>`; `ref.load` and `ref.store` dispatch on the target
-     type's singleton flattening just like `field.load` / `field.store`.
+     immortal-class fields.
+5. **`byref<ref<C>>` / `byref<ref<C?>>`:**
+   - `ref.field` on a generic struct field (`Pair<Int, Foo>::second`, `Pair<Int, Op>::second`) or
+     mutable class field produces a `byref`; `ref.load` and `ref.store` dispatch on the target
+     type's flattened encoding just like `field.load` / `field.store`.
 
 ---
 
@@ -398,31 +469,37 @@ Each phase keeps `tools/check.sh` (Debug + ASan) and `self_host_bootstrap` green
 not used inside `compiler/` or `driver/` until a bootstrap seed is promoted.
 
 1. **O1 — IR, `.kimg` v30, immortal storage, JIT inlining & SSA**
-   - Add `is_singleton` / `singleton_init` to `ClassInfo` (`src/ir/`, `compiler/lowering/Ir.k`,
+   - Add `immortal_count` / `immortal_init` to `ClassInfo` (`src/ir/`, `compiler/lowering/Ir.k`,
      `compiler/image/`, `src/image/image.cpp`, `src/ir/link.cpp`, `src/ir/printer.cpp`), plus
-     `Op::ConstObj` (`const.obj`) and `tools/gen_op_table.py`.
-   - Add verifier rules in `compiler/verify/` (singleton constraints, rejecting `new`, permitting
-     `readonly` stores to `%this` in `singleton_init`).
-   - Add `Heap::alloc_immortal` + `RootRegistry` registration for ref-bearing singletons,
-     `Vm::singletons_` / `singleton_ready_` / `Helper::SingletonInit`.
-   - Add `RelocKind::ObjectSingleton`, `const.obj` codegen (with `init_check` elision), pointer-compare
-     `is.type`/`cast`, and T3 SSA constant/non-null/devirt handling.
-   - Tests: KIR roundtrip, verifier negative tests, JIT + precompiled `.kimg` + T3 SSA + `KIT_GC_STRESS=1`
-     (including mutable ref-bearing singletons pointing to young-gen objects).
-2. **O2 — `object` syntax in `kitc` & `error object` unification**
+     `Op::ConstObj` (`const.obj`), `Op::ConstEntries` (`const.entries`), and `tools/gen_op_table.py`.
+   - Add verifier rules in `compiler/verify/` (immortal constraints, rejecting `new`, permitting
+     `readonly` stores to `%this` in `N = 1` `immortal_init`).
+   - Add `Heap::alloc_immortal_instances` + `RootRegistry` registration for ref-bearing immortal
+     classes, immortal `ImmutableArray<C>` for `entries`, and `Vm::immortal_*` / `Helper::ImmortalInit`.
+   - Add `RelocKind::ImmortalInstance` / `ImmortalEntries`, `const.obj` / `const.entries` codegen
+     (with `init_check` elision), pointer-compare `is.type`/`cast` for `N = 1`, and T3 SSA
+     constant/non-null/devirt handling.
+   - Tests: KIR roundtrip, verifier negative tests, JIT + precompiled `.kimg` + T3 SSA +
+     `KIT_GC_STRESS=1` (including mutable ref-bearing singletons & enums pointing to young-gen
+     objects).
+2. **O2 — `object` syntax in `kitc`, `error object` & `enum class` unification**
    - Parser (`compiler/syntax/`): top-level `object Name [: Traits] [{ ... }]` (reusing `Tk.KwObject`).
    - Sema (`compiler/sema/`): singleton class symbol, type + value binding, forbidding `Foo()`,
      `lateinit` on singleton types, type params, primary/named constructors, and inline arrays;
-     `when` matching (`Foo ->` / `is Foo ->`); default `equals`/`hashCode`/`toString`; LSP/doc/fmt.
-   - Lowering (`compiler/lowering/`): emit `class ... singleton [init ...]`, `const.obj`, and
-     migrate `error object` onto the same `singleton` mechanism.
+     `when` matching (`Foo ->` / `is Foo ->`); default `equals`/`hashCode`/`toString`; change
+     `Enum.entries` type from `Array<E>` to `ImmutableArray<E>`; LSP/doc/fmt.
+   - Lowering (`compiler/lowering/`): emit `class ... immortal 1 [init ...]`, `const.obj`; migrate
+     `error object` (`immortal 1`) and `enum class` (`immortal N init E::__init`, `const.obj E, k`,
+     `const.entries E`) onto the unified mechanism.
    - End-to-end compiler, runtime, and GC-stress tests; update `docs/language/reference.md`,
      `docs/language/language.md`, `docs/internals/ir.md`, `docs/internals/image.md`, `docs/changes.md`.
-3. **O3 — Zero-byte & 1-byte storage flattening**
-   - `TypeTable` / `ClassLayout` / `ValueLayout` / `Array` flattening for `ref<Foo>` (0B) and
-     `ref<Foo?>` (1B); `FnBody::ref_map` exclusion; zero-byte generic struct support.
+3. **O3 — Zero-byte & compact storage flattening**
+   - `TypeTable` / `ClassLayout` / `ValueLayout` / `Array` flattening for `N = 1` (0B / 1B) and
+     `N = 2..255` (1B / 1B, plus 2B for `N > 255`); `FnBody::ref_map` exclusion for all immortal
+     classes; zero-byte generic struct support.
    - `BodyCompiler` (`heap.cpp`, `wide.cpp`, closures) + shared-generic-code pool slots for
      flattened arrays, fields, structs, captures, and `byref`s.
-   - Tests: `Array<Foo>` / `Array<Foo?>` size & semantics (stateless and mutable), `ArrayList<Foo>`,
-     `HashMap<String, Foo>`, `Result<Foo, Err>`, `Pair<Foo, Bar>`, `Pair<Foo, Bar>?`, shared generic
-     code deduplication, lazy-init non-triggering on `allocArray`/`defaultValue`, and `KIT_GC_STRESS=1`.
+   - Tests: `Array<Foo>` / `Array<Foo?>` / `Array<Op>` / `Array<Op?>` sizes & semantics (stateless
+     and mutable), `ArrayList<Foo>`, `HashMap<String, Foo>`, `Result<Foo, Err>`, `Pair<Foo, Bar>`,
+     `Pair<Foo, Bar>?`, `Op.entries` (`ImmutableArray<Op>`), shared generic code deduplication,
+     lazy-init non-triggering on `allocArray`/`defaultValue`, and `KIT_GC_STRESS=1`.

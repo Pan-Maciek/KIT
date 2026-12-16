@@ -95,12 +95,13 @@ implementing features that depend on it.
    precise heap histograms & `.kheap` dumps (dominators, retaining paths, leak diff),
    and agent-capable `kit debug` (DAP + scriptable JSON mode; waits on Wave 1 #2
    source positions).
-9. **Singleton objects (`object`) & zero-sized flattening** ([objects.md](design/objects.md)) —
-   top-level Kotlin-style `object` declarations (unifying `error object`), IR-level
-   `class ... singleton [init F]` and `const.obj`, load-time immortal storage (with
-   `RootRegistry` rooting for ref-bearing singletons), JIT constant-address inlining
-   and pointer-compare `is`/`as`, and Phase 2 zero-byte (`Foo`) / 1-byte (`Foo?`)
-   storage flattening in arrays, fields, structs, and captures.
+9. **Singleton objects (`object`), immortal enums & compact flattening** ([objects.md](design/objects.md)) —
+   top-level Kotlin-style `object` declarations unified with `error object` and `enum class`
+   (immortal `ImmutableArray<E>` for `E.entries`), IR-level `class ... immortal N [init F]`,
+   `const.obj` and `const.entries`, load-time contiguous immortal storage (with `RootRegistry`
+   rooting for ref-bearing classes), JIT constant-address inlining and pointer-compare `is`/`as`,
+   and Phase 2 zero-byte (`Foo`) / 1-byte (`Foo?`, `Enum`, `Enum?`) storage flattening in arrays,
+   fields, structs, and captures.
 
 ---
 
