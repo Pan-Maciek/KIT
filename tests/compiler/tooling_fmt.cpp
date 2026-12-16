@@ -499,6 +499,10 @@ class Foo {
 }
 )K"},
     {"types.k", R"K(error object A
+object Bare
+private object Config:Named("x"){val a=1
+init{use(a)}
+fun f()=a}
 error class B(val n:Int)
 error set S={A,B}
 type Pair=(x:Int,y:String)?
@@ -615,7 +619,8 @@ TEST(tooling_fmt_syntax_and_rewrites) {
       CHECK(out.find("__equals") == std::string::npos);
     } else if (fixture.path == "types.k") {
       check_fragments(out, {
-          "error object A", "error class B(val n: Int)", "error set S = { A, B }",
+          "error object A", "object Bare\n", "private object Config : Named(\"x\") {\n    val a = 1\n",
+          "error class B(val n: Int)", "error set S = { A, B }",
           "type Pair = (x: Int, y: String)?", "type Callback = ((Int) -> Int)?",
           "fun fail(): S!Int", "fun infer(): !Int", "fun union(): { A, B }!Int",
           "(x = 1, y = \"two\")", "(1, 2)",

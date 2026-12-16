@@ -164,9 +164,9 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
             lowerer.gen(q, dst)
             return
         }
-        val eg = m.enumGlobal
+        val eg = m.enumRef
         if (eg != null) {
-            if (!dst.isEmpty()) lowerer.places.emitGlobalLoad(dst, eg)
+            if (!dst.isEmpty()) lowerer.genEnumRef(eg, dst)
             return
         }
         if (m.type.isNothing()) {

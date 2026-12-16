@@ -176,6 +176,37 @@ class ClassParser(private val parser: Parser) {
         return cd
     }
 
+    // `object Name [: Traits] [{ ... }]`: a class with one instance (docs/design/objects.md).
+    internal fun parseObject(mods: DeclMods): ClassDecl {
+        val kwLoc = c.expect(Tk.KwObject, "").loc
+        val name = c.expect(Tk.Ident, "(object name)")
+        if (!c.failed() && c.at(Tk.Lt) && !c.nl())
+            c.fail("an object cannot have type parameters: it has one instance")
+        if (!c.failed() && c.at(Tk.LParen) && !c.nl())
+            c.fail("an object cannot have constructor parameters: it is never constructed")
+        val supers = ArrayList<SuperTypeEntry>()
+        if (!c.failed()) parseSupertypes(supers)
+        val entries = ArrayList<EnumEntryDecl>()
+        val members = ArrayList<ClassMember>()
+        var body = BodyBraces(noSpan(), noSpan())
+        if (!c.failed() && c.at(Tk.LBrace)) body = parseClassBody(false, false, name.text, entries, members)
+        val ctorFun = firstConstructorFun(members)
+        if (ctorFun != null && !c.failed())
+            c.fail(ctorFun.loc, "an object cannot have 'constructor fun's: it is never constructed")
+        for (m in members) {
+            val pd = m.prop
+            if (pd != null && pd.offset >= 0 && !c.failed()) c.fail(pd.loc, "'@FieldOffset' is only allowed on a struct field")
+        }
+        val cd = ClassDecl(
+            declName(name), name.loc, ArrayList<TypeParam>(), mods.isPrivate, false, false,
+            ArrayList<CtorParam>(), supers, entries, members
+        )
+        cd.isInternal = mods.isInternal
+        cd.isObject = true
+        noteExtent(cd, mods, kwLoc, body)
+        return cd
+    }
+
     // Where `cd` starts (at `mods`, else at its keyword) and the braces of its body, if it has one.
     private fun noteExtent(cd: ClassDecl, mods: DeclMods, kwLoc: SourceLoc, body: BodyBraces) {
         cd.startLoc = if (mods.startLoc.isValid()) mods.startLoc else kwLoc
@@ -237,6 +268,7 @@ class ClassParser(private val parser: Parser) {
         cd.isInternal = mods.isInternal
         cd.isError = true
         cd.isErrorObject = isObject
+        cd.isObject = isObject
         cd.hasParens = hasParens
         noteExtent(cd, mods, kwLoc, BodyBraces(noSpan(), noSpan()))
         return cd
@@ -625,6 +657,10 @@ class ClassParser(private val parser: Parser) {
     private fun parseMember(inInterface: Boolean, className: String, members: ArrayList<ClassMember>): ClassMember? {
         val mods = parseDeclMods(c, false)
         if (c.failed()) return null
+        if (c.at(Tk.KwObject)) {
+            c.fail("nested objects are not supported yet: declare the object at the top level")
+            return null
+        }
         if (c.at(Tk.KwFun)) {
             if (mods.isConstructor && inInterface) {
                 c.fail("a trait cannot have a 'constructor fun'")

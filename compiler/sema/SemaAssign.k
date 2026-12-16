@@ -120,6 +120,7 @@ class AssignChecker(val body: BodyChecker) {
                 return (null, if (gt.isError()) null else gt)
             }
             body.checkExpr(target)
+            if (target.objectRef != null) checker.error(target.loc, "'${target.name}' is an object and cannot be reassigned")
             return (null, null)
         }
         if (target is MemberExpr && target.name.isEmpty()) {

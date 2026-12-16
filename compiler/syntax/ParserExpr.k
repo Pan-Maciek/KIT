@@ -576,7 +576,8 @@ class ExprParser(private val parser: Parser) {
                 ThrowExpr(loc, parseExpr())
             }
             Tk.KwObject -> {
-                c.fail("'${t.text}' is not supported yet")
+                if (c.peek(1).kind == Tk.Ident) c.fail("an object can only be declared at the top level")
+                else c.fail("anonymous 'object' expressions are not supported yet")
                 c.dummyExpr()
             }
             Tk.KwWhile, Tk.KwDo, Tk.KwFor -> {

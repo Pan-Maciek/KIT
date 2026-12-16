@@ -415,7 +415,7 @@
     "declarations": {
       "patterns": [
         {
-          "match": "\\b(enum[ \\t]+class|error[ \\t]+(?:object|class|set)|class|trait|struct)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
+          "match": "\\b(enum[ \\t]+class|error[ \\t]+(?:object|class|set)|class|object|trait|struct)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
           "captures": {
             "1": {
               "name": "storage.type.class.kit"
@@ -446,7 +446,7 @@
         },
         {
           "name": "storage.modifier.kit",
-          "match": "\\b(protected|private|internal|sealed|override|final|external|lateinit|inline|operator)\\b(?=[ \\t]+(?:protected|private|internal|sealed|override|final|external|lateinit|inline|operator|class|trait|struct|enum|error|constructor|fun|val|var|type)\\b)"
+          "match": "\\b(protected|private|internal|sealed|override|final|external|lateinit|inline|operator)\\b(?=[ \\t]+(?:protected|private|internal|sealed|override|final|external|lateinit|inline|operator|class|object|trait|struct|enum|error|constructor|fun|val|var|type)\\b)"
         },
         {
           "name": "storage.type.kit",

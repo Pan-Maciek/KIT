@@ -33,8 +33,10 @@ class FnLowerer(
 ) {
     private val out: FnEmitter = FnEmitter(fnName, retIr)
     private val vars: HashMap<VarSym, String> = HashMap<VarSym, String>()
-    private var enumNameParam: String = ""
-    private var enumOrdinalParam: String = ""
+    // The immortal class whose initializer this lowers (not in its lambdas, which run when called): there the object
+    // is `this`, and enum entries are elements of `%entries`.
+    private var immortalSelf: ClassSym? = null
+    private var entriesReg: String = ""
 
     internal val places: PlaceLowering = PlaceLowering(this, out)
     internal val assign: AssignLowering = AssignLowering(this, out)
@@ -115,54 +117,127 @@ class FnLowerer(
         out.beginEntry()
         for (g in globals) {
             val mark = out.mark()
-            val eo = g.enumOwner
-            val errorClass = g.errorObject
-            if (errorClass != null) {
-                val obj = out.temp(errorClass.type)
-                calls.emitCall(errorClass.ctor!!, obj, ArrayList<String>())
-                places.emitGlobalStore(g, obj)
-            } else if (eo != null && !g.isEnumEntriesArray) {
-                val ed = eo.decl.enumEntries[g.enumOrdinal]
-                if (anyNothing(ed.args)) {
-                    genUntilNothing(ed.args)
-                } else {
-                    val nameR = out.temp("ref<String>")
-                    out.emit(IrConst(nameR, "const.str", IrStrImm(ed.name)))
-                    val ordR = out.temp("i32")
-                    out.emit(IrConst(ordR, "const.i32", irInt(g.enumOrdinal.toLong())))
-                    val regs = ArrayList<String>()
-                    regs.add(nameR)
-                    regs.add(ordR)
-                    val aRegs = lowerArgs(ed.args, eo.ctor!!)
-                    regs.addAll(aRegs)
-                    val obj = out.temp(eo.type)
-                    calls.emitCall(eo.ctor!!, obj, regs)
-                    places.emitGlobalStore(g, obj)
-                }
-            } else if (eo != null && g.isEnumEntriesArray) {
-                val lenR = out.temp("i32")
-                out.emit(IrConst(lenR, "const.i32", irInt(eo.enumEntries.size().toLong())))
-                val arr = out.temp(g.type!!)
-                out.emit(IrUnary(arr, "array.new.ref", lenR).withSite(out.site()))
-                val elem = out.temp(eo.type)
-                for (i in 0 until eo.enumEntries.size()) {
-                    places.emitGlobalLoad(elem, eo.enumEntries[i])
-                    out.emit(IrStore("array.store.ref", arr, irImmOperand(irInt(i.toLong())), elem))
-                }
-                places.emitGlobalStore(g, arr)
+            val initE = g.decl!!.init
+            if (initE.type.isNothing()) {
+                gen(initE, "")
             } else {
-                val initE = g.decl!!.init
-                if (initE.type.isNothing()) {
-                    gen(initE, "")
-                } else {
-                    val v = lower(initE, irTypeOf(g.type!!))
-                    places.emitGlobalInit(g, v)
-                }
+                val v = lower(initE, irTypeOf(g.type!!))
+                places.emitGlobalInit(g, v)
             }
             out.release(mark)
         }
         if (out.isOpen()) out.emitRet("")
         return out.finalize()
+    }
+
+    // `C::__init` of an immortal class (docs/internals/ir.md "Immortal classes"): an object's takes the object, an
+    // enum's with several entries takes the array of them and builds each in turn.
+    fun runImmortalInit(): IrFunction {
+        val fn = fnSym!!
+        val c = fn.owner!!
+        val count = c.immortalCount()
+        immortalSelf = c
+        if (count == 1) {
+            val self = out.addParam("this", irTypeOf(c.type))
+            vars[fn.thisVar!!] = self
+            out.beginEntry()
+            if (c.isEnum) {
+                for (p in fn.params) vars[p] = out.addLocalReg(p.name, irTypeOf(p.type), true)
+                val name = out.addLocalReg("name", "ref<String>", true)
+                genEnumArgs(c, 0, name)
+                if (out.isOpen()) {
+                    storeEnumHeader(c, self, name, out.constI32(0))
+                    lowerInitBody(self)
+                }
+            } else {
+                lowerInitBody(self)
+            }
+            if (out.isOpen()) out.emitRet("")
+            return out.finalize()
+        }
+        entriesReg = out.addParam("entries", irTypeOf(prog.types.arrayOfKind(c.type, ArrayKind.Immutable)))
+        out.beginEntry()
+        val self = out.addLocalReg("this", irTypeOf(c.type), true)
+        vars[fn.thisVar!!] = self
+        for (p in fn.params) vars[p] = out.addLocalReg(p.name, irTypeOf(p.type), true)
+        val name = out.addLocalReg("name", "ref<String>", true)
+        val k = out.addLocalReg("k", "i32", true)
+        out.emit(IrConst(k, "const.i32", irInt(0L)))
+        val loop = out.newBlock("entry.loop")
+        out.switchTo(loop)
+        out.emitArrayLoad(self, entriesReg, k, null, c.type)
+        val bad = out.newBlock("entry.bad")
+        val body = out.newBlock("entry.body")
+        val done = out.newBlock("entry.done")
+        val blocks = ArrayList<IrBlock>()
+        val cases = ArrayList<IrSwitchCase>()
+        for (i in 0 until count) {
+            val b = out.newBlock("entry.args")
+            blocks.add(b)
+            cases.add(IrSwitchCase(i, b.label))
+        }
+        out.emitTerm(IrSwitch(k, bad.label, cases))
+        for (i in 0 until count) {
+            out.at(blocks[i])
+            val mark = out.mark()
+            genEnumArgs(c, i, name)
+            if (out.isOpen()) out.emitJmp(body)
+            out.release(mark)
+        }
+        out.at(body)
+        storeEnumHeader(c, self, name, k)
+        lowerInitBody(self)
+        if (out.isOpen()) {
+            out.eBinaryImm("add.i32", k, k, irInt(1L))
+            val more = out.temp("bool")
+            out.eBinaryImm("lt.i32", more, k, irInt(count.toLong()))
+            out.emitBr(more, loop, done)
+        }
+        out.at(done)
+        out.emitRet("")
+        out.at(bad)
+        out.emitTrap("unreachable: no such enum entry")
+        return out.finalize()
+    }
+
+    // The name of entry `i` into `name`, and its arguments into the registers of the parameters.
+    private fun genEnumArgs(c: ClassSym, i: Int, name: String) {
+        val fn = fnSym!!
+        val entry = c.decl.enumEntries[i]
+        out.emit(IrConst(name, "const.str", IrStrImm(entry.name)))
+        if (anyNothing(entry.args)) {
+            genUntilNothing(entry.args)
+            return
+        }
+        val regs = lowerArgs(entry.args, fn.owner!!.ctor!!)
+        for (j in 0 until regs.size()) out.eMov(lookupVar(fn.params[j]), regs[j])
+    }
+
+    private fun storeEnumHeader(c: ClassSym, self: String, name: String, ordinal: String) {
+        places.emitFieldStore(self, c.propsByName["name"]!!, name)
+        places.emitFieldStore(self, c.propsByName["ordinal"]!!, ordinal)
+    }
+
+    // The instance of object `c`.
+    internal fun genObject(c: ClassSym, dst: String) {
+        if (immortalSelf === c) out.eMov(dst, lookupVar(fnSym!!.thisVar!!))
+        else out.emit(IrConstObj(dst, irClassName(c), 0))
+    }
+
+    // `E.entry` or `E.entries`.
+    internal fun genEnumRef(ref: EnumRef, dst: String) {
+        val c = ref.owner
+        if (immortalSelf === c && !ref.isEntries()) {  // an earlier entry, in an argument of a later one
+            out.emitArrayLoad(dst, entriesReg, "", irInt(ref.ordinal.toLong()), c.type)
+        } else if (!ref.isEntries()) {
+            out.emit(IrConstObj(dst, irClassName(c), ref.ordinal))
+        } else if (c.isImmortal()) {
+            out.emit(IrConstEntries(dst, irClassName(c)))
+        } else {  // no entries: nothing immortal to hold them
+            val arr = out.temp(prog.types.arrayOf(c.type))
+            out.emit(IrUnary(arr, "array.new.ref", out.constI32(0)).withSite(out.site()))
+            out.eUnary("array.freeze", dst, arr)
+        }
     }
 
     // The entry point of a fallible `main` (`body`): the runtime cannot call one,
@@ -190,10 +265,6 @@ class FnLowerer(
         val tv = fn.thisVar
         if (tv != null && !fn.isCtor) {
             vars[tv] = out.addParam("this", if (tv.type.isStruct()) byrefIrText(tv.type) else irTypeOf(tv.type))
-        }
-        if (fn.isCtor && fn.owner!!.isEnum) {
-            enumNameParam = out.addParam("name", "ref<String>")
-            enumOrdinalParam = out.addParam("ordinal", "i32")
         }
         for (p in fn.params) {
             vars[p] = out.addParam(p.name, irTypeOf(p.type))
@@ -462,6 +533,8 @@ class FnLowerer(
                     genLocalRead(sym, e.type, dst)
                 } else if (prop != null) {
                     places.emitFieldLoad(dst, thisReg(), prop)
+                } else if (e.objectRef != null) {
+                    genObject(e.objectRef!!, dst)
                 } else {
                     places.emitGlobalLoad(dst, e.global!!)
                 }
@@ -705,10 +778,6 @@ class FnLowerer(
             out.emit(IrUnary(self, "new.inline", len).withSite(out.site()))
         } else {
             out.emit(IrNewOp(self, irClassName(c)).withSite(out.site()))
-        }
-        if (c.isEnum) {
-            places.emitFieldStore(self, c.propsByName["name"]!!, enumNameParam)
-            places.emitFieldStore(self, c.propsByName["ordinal"]!!, enumOrdinalParam)
         }
         lowerInitBody(self)
         out.emitRet(self)

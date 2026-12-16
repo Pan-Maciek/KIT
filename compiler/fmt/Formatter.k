@@ -463,7 +463,7 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
         }
         if (cd.isSealed) out.text("sealed ")
         if (cd.isEnum) out.text("enum ")
-        out.text(if (cd.isTrait) "trait " else if (cd.isStruct) "struct " else "class ")
+        out.text(if (cd.isTrait) "trait " else if (cd.isStruct) "struct " else if (cd.isObject) "object " else "class ")
         out.text(name)
         out.text(typeParamsText(cd.typeParams))
         if (cd.hasParens) out.add(ctorParams(cd.params, cd.loc.start))

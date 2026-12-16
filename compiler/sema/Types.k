@@ -535,18 +535,18 @@ class GlobalSym(
     val isPrivate: Boolean,
     val loc: SourceLoc,
     val index: Int,
-    val decl: GlobalDecl?,
-    val enumOwner: ClassSym?,
-    val enumOrdinal: Int,
-    val isEnumEntriesArray: Boolean
+    val decl: GlobalDecl?
 ) {
     var state: CheckState = CheckState.Pending
-    // The `error object` this is the singleton of.
-    var errorObject: ClassSym? = null
-    // The IR name (`[module]pkg.x`, `[module]pkg.Color::Red`); empty: `name`.
+    // The IR name (`[module]pkg.x`); empty: `name`.
     var irName: String = ""
     fun ir(): String = if (irName.isEmpty()) name else irName
     override fun hashCode(): ULong = id.toULong()
+}
+
+// An entry of an enum class (`ordinal` >= 0, declared at `loc`), or its `entries` (-1).
+class EnumRef(val owner: ClassSym, val ordinal: Int, val loc: SourceLoc) {
+    fun isEntries(): Boolean = ordinal < 0
 }
 
 // Whether two methods take the same parameter types.
@@ -826,9 +826,12 @@ class ClassSym(
 ) {
     lateinit var type: SemType
     var typeEnv: HashMap<String, SemType> = HashMap<String, SemType>()
-    // The built-in root `Error`, and an `error object`'s singleton.
+    // The built-in root `Error`.
     var isErrorRoot: Boolean = false
-    var errorGlobal: GlobalSym? = null
+    // An `object`, `error object` or `enum class`: its instances are immortal, made by the runtime.
+    fun immortalCount(): Int = if (decl.isObject) 1 else if (isEnum) decl.enumEntries.size() else 0
+    fun isImmortal(): Boolean = immortalCount() > 0
+    fun isObject(): Boolean = decl.isObject
     fun isErrorType(): Boolean = isErrorRoot || decl.isError
     val interfaces: ArrayList<ClassSym> = ArrayList<ClassSym>()
     val allInterfaces: ArrayList<ClassSym> = ArrayList<ClassSym>()
@@ -861,9 +864,8 @@ class ClassSym(
     // and passes none of their arguments: the delegate owns that state.
     val delegations: ArrayList<DelegationSym> = ArrayList<DelegationSym>()
     val delegatedVia: HashMap<ClassSym, ArrayList<PropSym>> = HashMap<ClassSym, ArrayList<PropSym>>()
-    val enumEntries: ArrayList<GlobalSym> = ArrayList<GlobalSym>()
-    val enumEntriesByName: HashMap<String, GlobalSym> = HashMap<String, GlobalSym>()
-    var entriesGlobal: GlobalSym? = null
+    val enumEntries: ArrayList<EnumRef> = ArrayList<EnumRef>()
+    val enumEntriesByName: HashMap<String, EnumRef> = HashMap<String, EnumRef>()
     var supertypesResolved: Boolean = false
     var hierarchyResolved: Boolean = false
     // Structs: the layout, and each property's byte offset.

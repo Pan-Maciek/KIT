@@ -212,7 +212,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                     checker.error(md.loc, "'${fn.name}' hides member of supertrait and needs 'override'")
                 }
                 val any = prog.anyClass
-                if (superIm == null && fn.isOverride && (any == null || fn.name !in any.methodsByName)) {
+                if (superIm == null && fn.isOverride && !md.isSynthetic && (any == null || fn.name !in any.methodsByName)) {
                     checker.error(md.loc, "'${fn.name}' overrides nothing")
                 }
                 if (superIm == null && !fn.isFinal) {  // a `final` method of a trait is called directly
@@ -257,7 +257,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                     "'${fn.name}' implements trait method and needs 'override'")
                 checker.overrides.checkSigMatch(fn, im, im.owner!!.prettyName())
             }
-            if (fn.isOverride && !overridesSomething) {
+            if (fn.isOverride && !overridesSomething && !md.isSynthetic) {
                 checker.error(md.loc, "'${fn.name}' overrides nothing")
             }
             if (c.isStruct()) continue  // no virtual calls

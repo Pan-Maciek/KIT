@@ -291,6 +291,7 @@ private fun qrySymbolOf(target: QueryTarget, text: String): QueryTarget =
 
 fun queryKindName(k: AnalysisSymKind): String = when (k) {
     AnalysisSymKind.Class -> "class"
+    AnalysisSymKind.Object -> "object"
     AnalysisSymKind.Trait -> "trait"
     AnalysisSymKind.Struct -> "struct"
     AnalysisSymKind.Enum -> "enum"
@@ -824,7 +825,7 @@ fun refactorOrganizeImports(snap: SemanticSnapshot, fileIds: ArrayList<Int>): Re
 
 private fun rfIsStubTarget(k: AnalysisSymKind): Boolean = k == AnalysisSymKind.Class ||
     k == AnalysisSymKind.Struct || k == AnalysisSymKind.Enum || k == AnalysisSymKind.ErrorClass ||
-    k == AnalysisSymKind.ErrorObject
+    k == AnalysisSymKind.ErrorObject || k == AnalysisSymKind.Object
 
 // The body of one stub insertion, without what opens or closes the class body around it.
 private class RfStubParts(val prefix: String, val body: String, val suffix: String)

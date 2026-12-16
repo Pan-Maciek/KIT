@@ -195,7 +195,7 @@ class BranchChecker(val body: BodyChecker) {
         var hasTrue = false
         var hasFalse = false
         var coveredNull = false
-        val coveredEnums = HashSet<GlobalSym>()
+        val coveredEnums = HashSet<Int>()
         val coveredSealed = HashSet<ClassSym>()
         // Error subjects: the errors the branches so far take.
         val errorSubject: SemType? = if (subject != null && isErrorType(subject)) tc.nonNull(subject) else null
@@ -204,6 +204,8 @@ class BranchChecker(val body: BodyChecker) {
         if (subject != null && subject is ClassType) subjectCls = subject.cls
         val isEnumSub = subjectCls != null && subjectCls.isEnum
         val isSealedSub = subjectCls != null && subjectCls.isSealed
+        val isObjectSub = subjectCls != null && subjectCls.isObject()
+        val isClosedSub = isSealedSub || isObjectSub
         var result: SemType? = null
         var allNothing = true
         var next = scopes.fnState().facts.copy()
@@ -230,7 +232,7 @@ class BranchChecker(val body: BodyChecker) {
                         if (c.kind == WhenCondKind.Is) checker.narrowFact(condTrue, subjectLocal, tt)
                         else checker.narrowFact(scopes.fnState().facts, subjectLocal, tt)
                     }
-                    if (c.kind == WhenCondKind.Is && isSealedSub && tt.isKind(SemTypeKind.Class) && !tt.nullable) {
+                    if (c.kind == WhenCondKind.Is && isClosedSub && tt.isKind(SemTypeKind.Class) && !tt.nullable) {
                         coveredSealed.add((tt as ClassType).cls)
                     }
                     if (catchOk != null) checkCaught(c.typeTarget!!, errorSubject!!, tt)
@@ -264,7 +266,9 @@ class BranchChecker(val body: BodyChecker) {
                             checker.assignable(subject, t))) ||
                         (subject.isKind(SemTypeKind.Any) && subject.nullable && t.isKind(SemTypeKind.Null))
                     val anyRefs = subject.isRef() && t.isRef()  // unrelated: unequal
-                    if (anyRefs && !t.isKind(SemTypeKind.Null)) {
+                    // `Obj ->` is an identity test, like `is Obj`, whatever `equals` says.
+                    val obj = if (anyRefs) objectOf(ce) else null
+                    if (anyRefs && obj == null && !t.isKind(SemTypeKind.Null)) {
                         c.equality = checker.equalityOf(tc.nonNull(subject), tc.nonNull(t))
                     }
                     if (body.binaryRules.poisonedPair(t, subject) == null && !compat && !anyRefs)
@@ -273,22 +277,26 @@ class BranchChecker(val body: BodyChecker) {
                     if (ce is BoolLitExpr && subject.isKind(SemTypeKind.Boolean)) {
                         if (ce.value) hasTrue = true else hasFalse = true
                     }
-                    if (errorSubject != null && ce is NameExpr) {
-                        val g = ce.global
-                        val eo = if (g != null) g.errorObject else null
-                        if (eo != null) coveredErrors.add(eo)
+                    val condTrue = scopes.fnState().facts.copy()
+                    if (obj != null) {
+                        if (errorSubject != null && obj.isErrorType()) coveredErrors.add(obj)
+                        if (isClosedSub) coveredSealed.add(obj)
+                        if (subjectLocal != null && checker.assignable(obj.type, tc.nonNull(subject)))
+                            checker.narrowFact(condTrue, subjectLocal, obj.type)
                     }
                     if (ce is NullLitExpr) {
                         coveredNull = true
-                        if (subjectLocal != null) checker.narrowNonNull(scopes.fnState().facts, subjectLocal)
+                        if (subjectLocal != null) {
+                            checker.narrowNonNull(scopes.fnState().facts, subjectLocal)
+                            checker.narrowNonNull(condTrue, subjectLocal)
+                        }
                     } else if (isEnumSub && ce is MemberExpr) {
-                        val eg = ce.enumGlobal
-                        if (eg != null && eg.enumOwner === subjectCls && !eg.isEnumEntriesArray) {
-                            coveredEnums.add(eg)
+                        val eg = ce.enumRef
+                        if (eg != null && eg.owner === subjectCls && !eg.isEntries()) {
+                            coveredEnums.add(eg.ordinal)
                         }
                     }
-                    bodyFacts = if (bodyFacts != null) checker.intersectFacts(bodyFacts,
-                        scopes.fnState().facts.copy()) else scopes.fnState().facts.copy()
+                    bodyFacts = if (bodyFacts != null) checker.intersectFacts(bodyFacts, condTrue) else condTrue
                     e.mutates = e.mutates || ce.mutates
                 } else {
                     val ce = c.expr!!
@@ -319,7 +327,7 @@ class BranchChecker(val body: BodyChecker) {
 
         val enumExh = isEnumSub && coveredEnums.size() == subjectCls!!.enumEntries.size() && (!subject!!.nullable ||
             coveredNull)
-        val sealedExh = isSealedSub && isSealedCovered(subjectCls!!, coveredSealed) && (!subject!!.nullable ||
+        val sealedExh = isClosedSub && isSealedCovered(subjectCls!!, coveredSealed) && (!subject!!.nullable ||
             coveredNull)
         var uncaught = ""
         var errorExh = errorSubject != null && (!subject!!.nullable || coveredNull)
@@ -361,4 +369,11 @@ class BranchChecker(val body: BodyChecker) {
         }
         return result ?: tc.unitT
     }
+}
+
+// The object `e` names (`Obj`, `pkg.Obj`), or null.
+internal fun objectOf(e: Expr): ClassSym? = when (e) {
+    is NameExpr -> e.objectRef
+    is MemberExpr -> e.qualified?.objectRef
+    else -> null
 }

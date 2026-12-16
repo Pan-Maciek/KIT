@@ -76,6 +76,7 @@ TEST(front_ir_when_switch) {
   Module m = without_std(compile_ok(src));
   std::size_t switches = 0, field_loads = 0, traps = 0, eqs = 0;
   for (const Function& fn : m.functions) {
+    if (fn.name == "Op::__init") continue;  // switches on the entry it builds
     for (const Block& b : fn.blocks) {
       for (const Instr& in : b.instrs) {
         if (in.op == Op::Switch) ++switches;

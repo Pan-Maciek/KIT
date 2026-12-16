@@ -24,12 +24,13 @@ private fun completionKind(k: AnalysisSymKind): Int = when (k) {
     AnalysisSymKind.Enum -> 13
     AnalysisSymKind.EnumMember -> 20
     AnalysisSymKind.Struct -> 22
+    AnalysisSymKind.Object -> 9
     AnalysisSymKind.TypeParam -> 25
     else -> 7
 }
 
 private val completionWords = arrayOf("fun", "val", "var", "if", "else", "when", "while", "do", "for", "in",
-    "return", "break", "continue", "try", "try?", "try!", "catch", "throw", "class", "struct", "trait",
+    "return", "break", "continue", "try", "try?", "try!", "catch", "throw", "class", "object", "struct", "trait",
     "sealed", "enum", "error", "type", "import", "package", "true", "false", "null", "this")
 
 internal fun analysisOwner(index: AnalysisIndex, fileId: Int, offset: Int): String {
@@ -191,7 +192,8 @@ private class CompletionQuery(
         if (j == 0 || tokens[j - 1].text != "import") {
             for (d in index.defs) if (isAnalysisType(d.kind) && analysisAccessible(index, d, id, owner) &&
                 (d.qualifiedName == path || analysisVisibleName(file, d) == path)) {
-                members(d.qualifiedName, true)
+                // An object's name is a value: its own members.
+                members(d.qualifiedName, d.kind != AnalysisSymKind.Object && d.kind != AnalysisSymKind.ErrorObject)
                 return
             }
         }

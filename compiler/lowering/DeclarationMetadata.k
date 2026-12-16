@@ -47,14 +47,8 @@ internal fun funMeta(program: Program, fn: FunSym): IrMeta {
 }
 
 internal fun globalMeta(program: Program, g: GlobalSym): IrMeta {
-    val eo = g.enumOwner
-    val errorClass = g.errorObject
-    if (errorClass != null) {
-        val ev = classVisibility(errorClass)
-        return IrMeta(ev, GeneratedKind.Source, "", privateFile(program, ev, g.loc.fileId))
-    }
     val decl = g.decl
-    val v = if (eo != null) classVisibility(eo) else visibilityOf(g.isPrivate, decl != null && decl.isInternal)
+    val v = visibilityOf(g.isPrivate, decl != null && decl.isInternal)
     return IrMeta(v, GeneratedKind.Source, "", privateFile(program, v, g.loc.fileId))
 }
 

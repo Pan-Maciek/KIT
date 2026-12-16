@@ -41,31 +41,26 @@ fun lowerProgram(program: Program): IrModule {
         mod.classes.add(cell)
     }
     val emittedGlobals = ArrayList<GlobalSym>()
-    val irGlobal = { g: GlobalSym ->
+    for (g in program.globals) {
+        if (!reach.has(g) || !program.emits(g.loc.fileId)) continue
         val t = g.type!!
         val stored = if (inGlobalCell(t)) program.types.arrayOf(t) else t
         val ig = IrGlobal(g.ir(), irTypeValueOf(stored), IrDeclTarget(IrQualName(globalInitName(program, g), ArrayList<IrType>()), IrSignature(ArrayList<IrType>())))
         ig.meta = globalMeta(program, g)
-        ig
+        mod.globals.add(ig)
+        emittedGlobals.add(g)
     }
-    // Order: enum singletons, then enum entries arrays, then user globals.
-    for (g in program.globals) {
-        if (g.enumOwner != null && !g.isEnumEntriesArray && reach.has(g) && program.emits(g.loc.fileId)) {
-            mod.globals.add(irGlobal(g))
-            emittedGlobals.add(g)
-        }
-    }
-    for (g in program.globals) {
-        if (g.isEnumEntriesArray && reach.has(g) && program.emits(g.loc.fileId)) {
-            mod.globals.add(irGlobal(g))
-            emittedGlobals.add(g)
-        }
-    }
-    for (g in program.globals) {
-        if (g.enumOwner == null && reach.has(g) && program.emits(g.loc.fileId)) {
-            mod.globals.add(irGlobal(g))
-            emittedGlobals.add(g)
-        }
+
+    // The initializers of immortal classes first: how a singleton's uses `this` decides which of its fields can be
+    // `readonly`.
+    val extraFns = ArrayList<IrFunction>()
+    val immortalInits = HashMap<ClassSym, ImmortalInit>()
+    val immortalFns = ArrayList<IrFunction>()
+    for (c in program.classes) {
+        if (!reach.has(c) || !program.emits(c) || !needsImmortalInit(c)) continue
+        val init = lowerImmortalInit(program, c, extraFns)
+        immortalInits[c] = init
+        immortalFns.add(init.fn)
     }
 
     val generatedFns = ArrayList<IrFunction>()
@@ -96,12 +91,21 @@ fun lowerProgram(program: Program): IrModule {
         if (c.isInterface) {
             for (si in c.interfaces) ic.superInterfaces.add(irClassName(si))
         }
+        var earlyEscape = false
+        if (c.isImmortal()) {
+            ic.immortalCount = c.immortalCount()
+            val init = immortalInits[c]
+            if (init != null) {
+                ic.immortalInit = init.target
+                earlyEscape = init.earlyEscape
+            }
+        }
         for (p in c.props) {
             if (p.isAccessor()) continue  // a trait's property, or a computed one: not stored
             val t = p.type!!
             val st = irTypeValueOf(if (p.isLateinit()) program.types.nullable(t) else t)
             // A trait's `val` is written by the trait's setter slot, which the verifier cannot tell from other code.
-            val field = IrField(p.name, st, p.isVal && p.fromTrait == null)
+            val field = IrField(p.name, st, p.isVal && p.fromTrait == null && !earlyEscape)
             field.inlineArray = p.isInline()
             field.meta = IrMeta(propVisibility(p), GeneratedKind.Source, "", "")
             ic.fields.add(field)
@@ -139,10 +143,10 @@ fun lowerProgram(program: Program): IrModule {
         if (reach.boxes(c) && program.emits(c.fileId)) mod.classes.add(primitiveBox(program, c, generatedFns))
     }
 
-    val extraFns = ArrayList<IrFunction>()
+    mod.functions.addAll(immortalFns)
     // Lazy initialization (docs/design/modules.md): one initializer per source file
-    // for its top-level properties, one per enum class for its entries; the
-    // runtime runs it on the first access to one of its globals.
+    // for its top-level properties; the runtime runs it on the first access to
+    // one of its globals.
     val initNames = ArrayList<String>()
     val initGroups = ArrayList<ArrayList<GlobalSym>>()
     for (g in emittedGlobals) {
@@ -167,6 +171,8 @@ fun lowerProgram(program: Program): IrModule {
         val own = fn.owner
         if (!reach.has(fn) || !(if (own != null) program.emits(own) else program.emits(fn.fileId))) continue
         if (fn.isAbstract) continue
+        // An immortal class is never constructed: its initializer is lowered above.
+        if (fn.isCtor && (own!!.isEnum || own.isObject())) continue
         if (fn.isExternal) {
             val ef = IrFunction(fn.irName, irTypeValueOf(fn.ret!!), true)
             for (p in fn.params) ef.params.add(IrReg(p.name, irTypeValueOf(p.type)))
@@ -198,15 +204,9 @@ fun lowerProgram(program: Program): IrModule {
     return mod
 }
 
-// The lazy initializer of global `g`: `<Enum>::__init` for enum entries,
-// else `[module]__init.<file id>` for the top-level properties of its file.
-fun globalInitName(program: Program, g: GlobalSym): String {
-    val eo = g.enumOwner
-    if (eo != null) return "${eo.irBase()}::__init"
-    val errorClass = g.errorObject
-    if (errorClass != null) return "${errorClass.irBase()}::__init"  // apart from the file's properties
-    return "${program.irPrefixOfFile(g.loc.fileId)}__init.${g.loc.fileId}"
-}
+// The lazy initializer of global `g`: `[module]__init.<file id>` for the top-level properties of its file.
+fun globalInitName(program: Program, g: GlobalSym): String =
+    "${program.irPrefixOfFile(g.loc.fileId)}__init.${g.loc.fileId}"
 
 // The type parameters of a function's IR header: a method of a generic
 // class has its class's as `this` parameters (a constructor as plain ones),

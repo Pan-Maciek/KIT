@@ -64,8 +64,8 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
     private fun switchKeyOf(e: Expr, subType: SemType): SwitchKey? {
         if (subType.isKind(SemTypeKind.Class)) {
             if (e is MemberExpr) {
-                val g = e.enumGlobal
-                if (g != null && !g.isEnumEntriesArray) return SwitchKey(g.enumOrdinal)
+                val g = e.enumRef
+                if (g != null && !g.isEntries()) return SwitchKey(g.ordinal)
             }
             return null
         }

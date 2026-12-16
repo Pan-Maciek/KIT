@@ -199,8 +199,19 @@ and [Linker.k](../compiler/image/Linker.k); the Kit side is `IrClass.immortalCou
 `Instr::a` (`ImgInstr.a`), which is not a register: a pass that rewrites operands by shape leaves it alone.
 The verifier rules are `verifyImmortalClass` ([VerifyModule.k](../compiler/verify/VerifyModule.k)),
 `verifyImmortalOp` ([VerifyInstr.k](../compiler/verify/VerifyInstr.k)) and `checkReadonlyStore` /
-`addReceiverTrack` ([VerifyFunction.k](../compiler/verify/VerifyFunction.k)). Lowering does not emit them yet: tree
-shaking (`Reachability` in [Ir.k](../compiler/lowering/Ir.k)) must mark an `init` function once it does.
+`addReceiverTrack` ([VerifyFunction.k](../compiler/verify/VerifyFunction.k)).
+
+`object`, `error object` and `enum class` are the source forms. Parsing is `ClassParser.parseObject`
+([ParserClass.k](../compiler/syntax/ParserClass.k)). In sema `ClassSym.immortalCount` ([Types.k](../compiler/sema/Types.k))
+says what is immortal; an object's name is a `NameExpr.objectRef` and an entry or `entries` a `MemberExpr.enumRef`;
+`Declarations.addObjectMethods` synthesizes `toString` / `hashCode`, `checkEnumReady`
+([SemaNameAccess.k](../compiler/sema/SemaNameAccess.k)) rejects entries that are not built yet, and `objectOf`
+([SemaBranches.k](../compiler/sema/SemaBranches.k)) finds `when` object cases. Lowering:
+[LowerImmortal.k](../compiler/lowering/LowerImmortal.k) (which classes need `__init`, and when fields stay writable),
+`FnLowerer.runImmortalInit` / `genObject` / `genEnumRef` ([Lower.k](../compiler/lowering/Lower.k)); the `ctor` of such
+a class is checked but never lowered as a function. Tree shaking (`Reachability` in
+[Ir.k](../compiler/lowering/Ir.k)) marks the `ctor` with the class, which walks the initializer.
+Run `build/kit_tests front_object front_enum`.
 
 At run time ([JIT](internals/jit.md#immortal-instances), [memory](internals/memory.md)): `Vm::load_immortals`,
 `immortal_entries`, `prepare_immortal` and `load_reachable` ([vm.cpp](../src/vm/vm.cpp));

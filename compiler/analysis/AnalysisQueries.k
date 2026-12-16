@@ -93,7 +93,7 @@ internal fun analysisSymbols(index: AnalysisIndex, fileId: Int): ArrayList<DocSy
 // Keep these indices in sync with the legend advertised by kit lsp.
 private fun tokenKind(k: AnalysisSymKind): Int = when (k) {
     AnalysisSymKind.TypeAlias, AnalysisSymKind.ErrorSet -> 1
-    AnalysisSymKind.Class, AnalysisSymKind.ErrorObject, AnalysisSymKind.ErrorClass -> 2
+    AnalysisSymKind.Class, AnalysisSymKind.Object, AnalysisSymKind.ErrorObject, AnalysisSymKind.ErrorClass -> 2
     AnalysisSymKind.Struct -> 3
     AnalysisSymKind.Trait -> 4
     AnalysisSymKind.Enum -> 5
@@ -148,7 +148,7 @@ internal fun analysisHints(index: AnalysisIndex, fileId: Int, start: Int, end: I
 }
 
 internal fun isAnalysisType(k: AnalysisSymKind): Boolean = when (k) {
-    AnalysisSymKind.Class, AnalysisSymKind.Trait, AnalysisSymKind.Struct, AnalysisSymKind.Enum,
+    AnalysisSymKind.Class, AnalysisSymKind.Object, AnalysisSymKind.Trait, AnalysisSymKind.Struct, AnalysisSymKind.Enum,
     AnalysisSymKind.ErrorClass, AnalysisSymKind.ErrorObject -> true
     else -> false
 }

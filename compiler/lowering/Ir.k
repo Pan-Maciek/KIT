@@ -722,23 +722,7 @@ class Reachability(val prog: Program) {
                 val g = globalQueue.pop()
                 mark(g.type)
                 val gd = g.decl
-                val eo = g.enumOwner
-                val obj = g.errorObject
-                if (obj != null) {
-                    mark(obj)
-                    mark(obj.ctor!!)
-                } else if (gd != null) {
-                    walk(gd.init)
-                } else if (eo != null) {
-                    mark(eo)
-                    val ct = eo.ctor
-                    if (ct != null) mark(ct)
-                    if (g.isEnumEntriesArray) {
-                        for (e in eo.enumEntries) mark(e)
-                    } else {
-                        for (a in eo.decl.enumEntries[g.enumOrdinal].args) walk(a)
-                    }
-                }
+                if (gd != null) walk(gd.init)
             }
             while (!funQueue.isEmpty()) {
                 val fn = funQueue.pop()
@@ -753,6 +737,7 @@ class Reachability(val prog: Program) {
                 if (own != null) mark(own)
                 if (fn.isCtor) {
                     val o = own!!
+                    for (e in o.decl.enumEntries) for (a in e.args) walk(a)
                     for (m in o.decl.members) {
                         val pd = m.prop
                         val init = if (pd != null) pd.init else null
@@ -810,6 +795,8 @@ class Reachability(val prog: Program) {
 
     private fun mark(c: ClassSym) {
         if (!classes.add(c)) return
+        // The initializer of an object or enum runs on first access.
+        if (c.isImmortal()) mark(c.ctor!!)
         if (c.isStruct() && prog.anyClass != null) {
             // Its ValueType methods use `call.t Any::...`, and its own are
             // called by the generated equality functions.
@@ -957,15 +944,6 @@ class Reachability(val prog: Program) {
         }
     }
 
-    // A test against `error object`s compares with their singletons.
-    private fun markTest(t: SemType?) {
-        if (t == null || !isErrorType(t)) return
-        for (m in errorMembers(t)) {
-            val g = m.errorGlobal
-            if (g != null) mark(g)
-        }
-    }
-
     private fun markBox(t: SemType?) {
         if (t != null && t.isPrimitiveKind()) markPrimitiveBox(prog.primitiveClasses[t.baseName()]!!)
     }
@@ -988,6 +966,8 @@ class Reachability(val prog: Program) {
             is NameExpr -> {
                 val g = e.global
                 if (g != null) mark(g)
+                val obj = e.objectRef
+                if (obj != null) mark(obj)
                 val p = e.prop
                 if (p != null) markProp(p)
             }
@@ -1109,11 +1089,11 @@ class Reachability(val prog: Program) {
             }
             is MemberExpr -> {
                 val q = e.qualified
-                val eg = e.enumGlobal
+                val eg = e.enumRef
                 if (q != null) {
                     walk(q)
                 } else if (eg != null) {
-                    mark(eg)
+                    mark(eg.owner)
                 } else {
                     walk(e.receiver)
                     val p = e.prop
@@ -1135,7 +1115,6 @@ class Reachability(val prog: Program) {
             }
             is IsExpr -> {
                 walk(e.operand)
-                markTest(e.targetType)
                 mark(e.targetType)
                 markBox(e.targetType)
             }
@@ -1177,7 +1156,6 @@ class Reachability(val prog: Program) {
                 for (br in e.branches) {
                     for (c in br.conds) {
                         if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) {
-                            markTest(c.resolvedType)
                             mark(c.resolvedType)
                         } else {
                             val ce = c.expr

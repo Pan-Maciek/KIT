@@ -339,6 +339,13 @@ is not generic, extern or fallible, and takes `ref<C>` (the instance) when `N = 
 `ref<ImmutableArray<C>>` (the entries) when `N > 1`. Only the runtime runs it: a `call` or `closure.new`
 of it is rejected.
 
+kitc emits `object` and `error object` as `immortal 1` and an `enum class` with `N` entries as `immortal N`
+(an enum without entries is an ordinary class). `F` is `C::__init`, omitted when there is nothing to run. An
+enum's `F` with `N > 1` loops over the entries: it loads entry `k` from `%entries`, switches on `k` to evaluate that
+entry's arguments, and stores the name, the ordinal and the body's fields. A singleton's fields are `readonly` only
+if `F` stores each of them before it reads `%this` in any other way; otherwise (a trait with stored fields or `init`,
+a method call, a field read, a closure over `this`) they are writable, like a primary constructor's.
+
 **Initialization** is lazy and per VM: the first `const.obj` or `const.entries` of `C` that runs calls `F`, then
 gives the address. One that runs while `F` is running (in `F` itself or in what it calls) is the error
 `cyclic initialization of 'C'`. If `F` does not return (a fault, a `throw` that leaves it, `Process.exit`), `C`
@@ -732,7 +739,8 @@ every use, so they cannot fail at runtime.
   stores to its globals mark them initialized, and loading one of them before
   it was stored is a runtime error ("cyclic initialization"), so code never
   sees an uninitialized value. kitc emits one `F` per source file
-  (`[module]__init.<file id>`) and one per enum class (`Enum::__init`).
+  (`[module]__init.<file id>`); objects and enum classes are
+  [immortal classes](#immortal-classes) with their own initializers.
   Compiled code tests a ready flag only for globals that were not yet
   initialized when it was compiled.
 - An **extern function** (`extern fun name(%a: T): R`) declares a runtime-
@@ -1097,7 +1105,7 @@ end
 - Symbol names may be module-qualified ([modules.md](../design/modules.md)):
   `[module]package.Name::member`. `[module]` (letters, digits, `_`, `.`,
   `-`) names the module, `::` separates a class from its members (methods,
-  fields, `init`, enum entries). Field references and
+  fields, `init`, `__init`). Field references and
   `call.iface` targets are `Class::member` (or `Class<args>::member`).
   kitc prefixes the declarations of std and of named modules
   (`[std]ArrayList`, `[metrics-core]metrics.Counter`); the built-in `Any` and

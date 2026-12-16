@@ -59,7 +59,7 @@ class NameChecker(val body: BodyChecker) {
         // Globals are initialized lazily per file: only a later property of
         // the same file is certainly unset here (other files run their own
         // initializer on first use; a cycle is a runtime error).
-        if (scopes.fnState().fn == null && g.enumOwner == null && g.errorObject == null && g.loc.fileId == loc.fileId &&
+        if (scopes.fnState().fn == null && g.loc.fileId == loc.fileId &&
             g.index >= scopes.fnState().globalInitialized) {
             checker.error(loc, "property '${g.name}' must be initialized before it is used")
         }
@@ -95,6 +95,11 @@ class NameChecker(val body: BodyChecker) {
         val cc2 = scopes.curClass()
         val ct = checker.topLevel.classes[nKey]
         val gct = checker.topLevel.genericClasses[nKey]
+        if (ct != null && ct.isObject()) {
+            checker.checkTopAccess(ct.fileId, ct.isPrivate, ct.name, n.loc)
+            n.objectRef = ct
+            return ct.type
+        }
         if (nKey in checker.topLevel.funs || nKey in checker.topLevel.genericFuns ||
             (cc2 != null && (checker.findMethod(cc2, n.name) != null || n.name in cc2.genericMethods))) {
             checker.error(n.loc, "function '${n.name}' cannot be used as a value (call it with '()')")
@@ -172,6 +177,27 @@ class NameChecker(val body: BodyChecker) {
         return null
     }
 
+    // Whether `e` names the object whose initializer is being checked: it is `this` there.
+    private fun isOwnObject(e: Expr): Boolean {
+        val obj = objectOf(e) ?: return false
+        val fn = scopes.fnState().fn
+        return fn != null && fn.isCtor && fn.owner === obj
+    }
+
+    // An enum's entries are built one at a time, in order: inside its initializer only what is built can be named.
+    private fun checkEnumReady(ec: ClassSym, ref: EnumRef, m: MemberExpr) {
+        var bad = false
+        if (body.enumArgsOf === ec) {
+            bad = ref.isEntries() || ref.ordinal >= body.enumArgsOrdinal
+        } else {
+            val st = scopes.fnState()
+            val fn = st.fn
+            bad = st.lambda == null && fn != null && fn.isCtor && fn.owner === ec
+        }
+        if (bad) checker.error(m.nameLoc, "'${ec.name}.${m.name}' is not initialized yet: an enum's initializer can " +
+            "only name entries declared before the one being built, in its arguments")
+    }
+
     // `s.` with the name still missing (a syntax error): only the receiver is typed, for tools.
     private fun checkMemberReceiver(recv: Expr) {
         if (isPackageRef(recv)) return
@@ -211,12 +237,14 @@ class NameChecker(val body: BodyChecker) {
                 return tc.errorT
             }
             if (m.name == "entries") {
-                m.enumGlobal = ec.entriesGlobal
-                return ec.entriesGlobal!!.type!!
+                m.enumRef = EnumRef(ec, -1, ec.decl.loc)
+                checkEnumReady(ec, m.enumRef!!, m)
+                return tc.arrayOfKind(ec.type, ArrayKind.Immutable)
             }
             val eg = ec.enumEntriesByName[m.name]
             if (eg != null) {
-                m.enumGlobal = eg
+                m.enumRef = eg
+                checkEnumReady(ec, eg, m)
                 return ec.type
             }
             checker.error(m.nameLoc, "unresolved enum entry '${m.name}' on '${ec.name}'")
@@ -244,7 +272,8 @@ class NameChecker(val body: BodyChecker) {
                 m.prop = prop
                 body.noteInlineRef(m, prop)
                 checkPropAccess(prop, m.nameLoc)
-                if (m.receiver is ThisExpr) checkInitialized(prop, m.nameLoc)
+                val recv = m.receiver
+                if (recv is ThisExpr || isOwnObject(recv)) checkInitialized(prop, m.nameLoc)
                 t = body.ensureType(prop, m.nameLoc)
             } else if (checker.findMethod(c, m.name) != null) {
                 checker.error(m.nameLoc, "'${m.name}' is a method; call it with '()'")

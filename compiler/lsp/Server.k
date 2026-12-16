@@ -84,6 +84,7 @@ internal fun lspSymbolKind(kind: AnalysisSymKind): Int = when (kind) {
     AnalysisSymKind.Struct -> 23
     AnalysisSymKind.Enum -> 10
     AnalysisSymKind.EnumMember -> 22
+    AnalysisSymKind.Object -> 19
     AnalysisSymKind.TypeAlias, AnalysisSymKind.TypeParam -> 26
     AnalysisSymKind.Function -> 12
     AnalysisSymKind.Method -> 6

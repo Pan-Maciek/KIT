@@ -233,13 +233,18 @@ class DeclParser(private val parser: Parser) {
             } else if (c.at(Tk.KwTypealias)) {
                 c.fail("'typealias' is not supported; write 'type Name = Type'")
             } else if (c.at(Tk.KwObject)) {
-                c.fail("object declarations are not supported yet")
+                if (mods.isExternal || !mods.nativeName.isEmpty()) c.fail("'external'/'@Native' is only allowed on functions")
+                else if (mods.isEnum || mods.isSealed || mods.isOverride || mods.isFinal) c.fail(
+                    "invalid modifier on object declaration: an object is final")
+                else {
+                    addClass(file, parser.classes.parseObject(mods))
+                }
             } else if (c.at(Tk.KwPackage)) {
                 c.fail("'package' must be the first declaration in a file")
             } else if (c.at(Tk.Ident) && c.cur().text == "import") {
                 c.fail("imports must come before the declarations of a file")
             } else {
-                c.fail("expected a top-level declaration ('fun', 'class', 'trait', 'val' or 'var'), found " +
+                c.fail("expected a top-level declaration ('fun', 'class', 'object', 'trait', 'val' or 'var'), found " +
                     "${c.describe(c.cur())}")
             }
             if (c.failed()) c.syncTop(start)

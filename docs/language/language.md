@@ -53,8 +53,8 @@ to each other in any order, including recursively.
   declares a bodyless runtime-implemented native function.
 - Top-level `val`/`var` properties become module globals, initialized
   lazily per file: the first use of any of a file's properties runs that
-  file's initializers in source order (enum entries likewise, per enum
-  class). Using a later property of the same file in an initializer is a
+  file's initializers in source order (an `object`'s and an enum's
+  initializer likewise, per class). Using a later property of the same file in an initializer is a
   compile error; a cycle across files (or through functions) is a runtime
   error "cyclic initialization". Ref globals are GC roots.
 - `lateinit var name: Type` declares a class body property without an
@@ -198,9 +198,35 @@ to each other in any order, including recursively.
   methods (separated from entries by `;`):
   `enum class Op(val prec: Int) { Add(1), Mul(2); fun isHigh() = prec > 1 }`.
   Every enum entry has built-in `val name: String` and `val ordinal: Int`,
-  and `EnumName.entries` provides an `Array<EnumName>` of all entries in
-  declaration order. `when (e)` on an enum subject (or nullable `E?` with
-  `null`) checks exhaustiveness without requiring an `else` branch.
+  and `EnumName.entries` provides an `ImmutableArray<EnumName>` of all
+  entries in declaration order. `when (e)` on an enum subject (or nullable
+  `E?` with `null`) checks exhaustiveness without requiring an `else`
+  branch. The entries are built, one after another, on the first use of any:
+  an entry's arguments can name only the entries before it, and the rest of
+  the initializer (body properties, `init` blocks) cannot name entries of
+  the enum.
+
+- `object Name [: Traits] [{ ... }]` ([design](../design/objects.md)) declares
+  a class with one instance, at the top level (`public`, `internal` or
+  `private`). `Name` is both its type and the value. Its body has properties
+  (stored, computed, `lateinit var`, delegated), `init` blocks, methods and
+  operator functions; it implements traits like a class does. It has no
+  constructor, `constructor fun`, type parameters or `inline` property, and
+  `Name()` is an error.
+  - It is initialized on first use (trait fields, then properties and `init`
+    blocks in source order, then the traits' `init` blocks); an object with
+    nothing to initialize needs no check at all. `x is Name` and `x as Name`
+    do not initialize it. Inside its own initializer `Name` means `this`; a
+    method or lambda the initializer calls that names the object is a runtime
+    error "cyclic initialization".
+  - `when (x) { Name -> ... }` is the same as `is Name ->`: an identity test
+    that counts for exhaustiveness of a sealed trait and smart-casts `x`.
+  - Unless declared, `toString()` returns the simple name and `hashCode()` a
+    64-bit FNV-1a hash of the module-qualified name (`[module]pkg.Name`), the
+    same in every run. `equals` is identity unless an `operator fun equals`
+    is declared.
+  - `lateinit` cannot have the type of an object (or of a one-entry enum).
+  - `error object Name` is an object that implements `Error`.
 
 - **Structs** follow C#: value types with a layout close to the bytes.
 
@@ -468,7 +494,7 @@ function types and lambda literals:
   - A CRLF line break in the source is `\n` in the value.
 - `Any` has `open fun toString()`, so declaring one needs `override`. The
   default is the class name (`app.Node`; `Array` for any array);
-  no fields are read. An enum prints its entry's name. Every tuple extends
+  no fields are read. An object prints its name and an enum its entry's name. Every tuple extends
   `Tuple`, which prints the elements (`(1, a)`, `(x = 1, y = 2)`); it reads
   them by reflection, so a `Char` element prints as its code. Collections
   have no `toString()` of their own yet.
@@ -640,7 +666,8 @@ f(x)) { ... }`. A branch can list several conditions (`1, 2 -> ...`) and
 use `in`/`!in` range checks. Without a subject, every condition is a
 `Boolean`. As an expression, `when` is exhaustive with an `else` branch,
 with both `true` and `false` on a `Boolean`, or with all entries (plus
-`null` if nullable) on an `enum class`. A `when` over a non-nullable
+`null` if nullable) on an `enum class`, or with all subclasses on a `sealed
+trait` (an `object` case is `Name ->` or `is Name ->`). A `when` over a non-nullable
 integer, `Char` or `enum class` subject whose conditions are all constants
 lowers to one IR `switch` (a jump table at runtime); on an enum it switches
 on the entry's `ordinal`. The unmatched path of an exhaustive `when` without

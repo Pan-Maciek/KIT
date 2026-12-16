@@ -33,7 +33,7 @@ class ConstructorChecker(val body: BodyChecker) {
                 checker.error(recv.loc, "'${t.name()}' has no constructor functions")
                 return (null, null, true)
             }
-            if (c.isInterface || c.isEnum || c.decl.isErrorObject) {
+            if (c.isInterface || c.isEnum || c.isObject()) {
                 checker.error(recv.loc, "'${t.name()}' has no constructor functions")
                 return (null, null, true)
             }
@@ -55,7 +55,7 @@ class ConstructorChecker(val body: BodyChecker) {
         if (key in checker.topLevel.globals) return null
         val c = checker.topLevel.classes[key]
         if (c != null) {
-            if (c.isInterface || c.isEnum || c.decl.isErrorObject) return null
+            if (c.isInterface || c.isEnum || c.isObject()) return null
             checker.checkTopAccess(c.fileId, c.isPrivate, c.name, loc)
             return (c, null, false)
         }

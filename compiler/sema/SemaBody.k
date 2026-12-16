@@ -45,17 +45,25 @@ class BodyChecker(val checker: Checker) {
 
     // --- Bodies and initializers ---
 
+    // While the arguments of an enum entry are checked: its enum and ordinal.
+    internal var enumArgsOf: ClassSym? = null
+    internal var enumArgsOrdinal: Int = 0
+
     fun checkEnumEntries() {
         for (c in prog.classes) {
             if (!c.isEnum) continue
             val ctor = c.ctor!!
-            for (entry in c.decl.enumEntries) {
+            for (i in 0 until c.decl.enumEntries.size()) {
+                val entry = c.decl.enumEntries[i]
+                enumArgsOf = c
+                enumArgsOrdinal = i
                 val st = FnState(null)
                 val saved = scopes.enter(st)
                 scopes.pushScope()
                 calls.checkArgsList(entry.loc, entry.args, ctor.params, c.name, c.type)
                 scopes.popScope()
                 scopes.leave(saved)
+                enumArgsOf = null
             }
         }
     }

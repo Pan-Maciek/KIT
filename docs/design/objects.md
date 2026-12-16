@@ -1,7 +1,7 @@
 # Singleton objects (`object`), immortal enums, and compact storage flattening
 
-**Status: design draft (2026-12-16).** Of phase O1, the IR, image, verifier and runtime (§3 to §5) are implemented;
-the language (§2) and storage flattening (§6) are not.
+**Status (2026-12-16):** phases O1 (IR, image, verifier, runtime and JIT, §3 to §5) and O2 (the language, §2) are
+implemented. Storage flattening (§6, phase O3) is not.
 Design #9 in [roadmap.md](../roadmap.md#design-track).
 Related: [memory.md](../internals/memory.md), [ir.md](../internals/ir.md),
 [jit.md](../internals/jit.md), [errors.md](errors.md),
@@ -145,6 +145,19 @@ private object Config : Configurable {
     `"cyclic initialization"`, matching global initializers.
   - `x is Config` and `x as Config` do **not** trigger `Config::__init`: before `Config` is
     initialized, no reference to `&Config` can exist, so `x === &Config` is necessarily `false`.
+
+As implemented (O2):
+
+- `Obj ->` in a `when` is an identity test, whatever `equals` the object declares, as `is Obj ->` is.
+- A singleton initializer that lets `this` be read before its last `val` is stored (a trait with stored fields or
+  `init`, a method call, a field read, a closure) is legal; the class's fields are then not `readonly` in the IR
+  ([ir.md](../internals/ir.md#immortal-classes)). §3.3's strict proof applies to the rest.
+- An enum entry's arguments can name earlier entries only, and the rest of an enum's initializer cannot name its
+  entries (a compile error instead of a runtime one).
+- A one-entry enum is a singleton too (`lateinit` of its type is rejected); an enum without entries is an ordinary
+  class.
+- The `lateinit` rule is not checked for a type parameter later bound to a singleton (`H<Zero>` with
+  `lateinit var x: T`): phase O3 must handle it.
 
 ### 2.5 Explicitly deferred
 

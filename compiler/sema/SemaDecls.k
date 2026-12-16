@@ -213,7 +213,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             }
             val g = GlobalSym(
                 prog.allocId(), gd.name, gt, gd.isVal, gd.isPrivate, gd.loc,
-                prog.globals.size(), gd, null, 0, false
+                prog.globals.size(), gd
             )
             val gSimple = if (prog.isStdlib(gd.loc.fileId)) simpleNameOf(gd.name) else gd.name
             g.irName = prog.irPrefixOfFile(gd.loc.fileId) + gSimple
@@ -374,6 +374,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
     // What a class with an `inline` property must be: a plain final class, the flat array being its tail.
     private fun checkInlineClass(c: ClassSym, pd: PropertyDecl) {
         val what = if (c.isInterface) "a trait" else if (c.decl.isStruct) "a struct" else if (c.isEnum) "an enum"
+                   else if (c.isObject()) "an object"
                    else if (!c.decl.typeParams.isEmpty()) "a generic class" else null
         if (what != null) {
             checker.error(pd.loc, "an 'inline' property cannot be declared in $what")
@@ -533,6 +534,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 }
             }
         }
+        if (decl.isObject) addObjectMethods(c)
         val declaredSigs = HashSet<String>()  // name and parameter types of each method
         for (m in decl.members) {
             if (decl.isStruct && (if (m.kind == ClassMemberKind.Property) !isComputed(m.prop!!) else
@@ -551,6 +553,13 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                         if (pd.isLateinit && !rt.isError() && (!rt.isRef() || rt.nullable)) {
                             checker.error(ptn.loc, "'lateinit' needs a non-null reference type, not ${rt.name()}")
                             t = tc.errorT
+                        } else if (pd.isLateinit) {
+                            val target = if (rt is ClassType) rt.cls else null
+                            if (target != null && target.immortalCount() == 1) {
+                                checker.error(ptn.loc, "'lateinit' cannot hold '${rt.name()}': it has one instance, " +
+                                    "which needs no storage")
+                                t = tc.errorT
+                            }
                         }
                     }
                 }
@@ -612,7 +621,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             if (st != null) ps.setter = c.methodsByName[st.name]
         }
         if (decl.isStruct) addValueTypeMethods(c)
-        if (decl.isErrorObject) addSingleton(c)
+        if (decl.isObject && c.name in checker.topLevel.globals) checker.error(decl.loc, "'${c.name}' is already declared")
         if (c.isEnum) {
             for (i in 0 until decl.enumEntries.size()) {
                 val entry = decl.enumEntries[i]
@@ -620,49 +629,47 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                     checker.error(entry.loc, "enum entry cannot be named 'entries' (reserved for the entries array)")
                     continue
                 }
-                val g = GlobalSym(
-                    prog.allocId(), "${c.name}.${entry.name}", c.type, true, c.isPrivate,
-                    entry.loc, prog.globals.size(), null, c, i, false
-                )
-                g.state = CheckState.Done
-                g.irName = "${c.irBase()}::${entry.name}"
-                prog.globals.add(g)
-                c.enumEntries.add(g)
+                val ref = EnumRef(c, i, entry.loc)
+                c.enumEntries.add(ref)
                 if (entry.name in c.enumEntriesByName) {
                     checker.error(entry.loc, "enum entry '${entry.name}' is already declared in enum class '${c.name}'")
                 } else {
-                    c.enumEntriesByName[entry.name] = g
+                    c.enumEntriesByName[entry.name] = ref
                 }
             }
-            val eg = GlobalSym(
-                prog.allocId(), "${c.name}.entries", tc.arrayOf(c.type), true, c.isPrivate,
-                decl.loc, prog.globals.size(), null, c, 0, true
-            )
-            eg.state = CheckState.Done
-            eg.irName = "${c.irBase()}::entries"
-            prog.globals.add(eg)
-            c.entriesGlobal = eg
         }
     }
 
-    // The value an `error object` names, made on first use.
-    private fun addSingleton(c: ClassSym) {
-        val g = GlobalSym(
-            prog.allocId(), c.name, c.type, true, c.isPrivate,
-            c.decl.loc, prog.globals.size(), null, null, 0, false
-        )
-        g.state = CheckState.Done
-        g.errorObject = c
-        g.irName = "${c.irBase()}::instance"
-        prog.globals.add(g)
-        c.errorGlobal = g
-        val other = checker.topLevel.globals[c.name]
-        if (other != null) {
-            // Two error objects of one name were reported as classes.
-            if (other.errorObject == null) checker.error(c.decl.loc, "'${c.name}' is already declared")
-        } else {
-            checker.topLevel.globals[c.name] = g
+    // An object's own `toString()` prints its name, and its `hashCode()` hashes the module-qualified name
+    // (FNV-1a, the same in every run), unless it declares them.
+    private fun addObjectMethods(c: ClassSym) {
+        val decl = c.decl
+        val loc = decl.loc
+        if (!declaresNullary(decl, "toString")) {
+            val name = StringLitExpr(loc, simpleNameOf(c.name))
+            addSynthetic(decl, "toString", "String", name)
         }
+        if (!declaresNullary(decl, "hashCode")) {
+            val text = c.irBase()
+            var h = 14695981039346656037uL
+            for (i in 0 until text.length) h = (h xor text.byteAt(i).toULong()) * 1099511628211uL
+            addSynthetic(decl, "hashCode", "ULong", IntLitExpr(loc, h.toLong(), false, true, true))
+        }
+    }
+
+    private fun declaresNullary(decl: ClassDecl, name: String): Boolean {
+        for (m in decl.members) {
+            val f = m.method
+            if (f != null && f.name == name && f.params.isEmpty()) return true
+        }
+        return false
+    }
+
+    private fun addSynthetic(decl: ClassDecl, name: String, ret: String, body: Expr) {
+        val fd = FunDecl(name, decl.loc, ArrayList<TypeParam>(), ArrayList<ParamDecl>(),
+            TypeNode(ret, decl.loc, ArrayList<TypeNode>(), false), body, true, false, false, false, true, false, "")
+        fd.isSynthetic = true
+        decl.members.add(ClassMember(ClassMemberKind.Method, null, null, fd))
     }
 
     // The methods a struct inherits from ValueType and does not declare.

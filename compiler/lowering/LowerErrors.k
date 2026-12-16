@@ -117,10 +117,8 @@ internal class ErrorLowering(private val lowerer: FnLowerer, private val out: Fn
         out.emitTerm(IrRetErr(out.asNonNull(r)))
     }
 
-    // Whether a test against `t` has to go member by member: a set of errors, or
-    // one `error object`, which is compared with its singleton.
-    internal fun testsMembers(t: SemType): Boolean =
-        t is ClassType && (t.errors != null || t.cls.errorGlobal != null)
+    // Whether a test against `t` has to go member by member: a set of errors.
+    internal fun testsMembers(t: SemType): Boolean = t is ClassType && t.errors != null
 
     // `dst` = whether `v` is one of the errors of `t`, or null if `t` is nullable.
     internal fun emitIsError(dst: String, v: String, t: SemType) {
@@ -132,14 +130,7 @@ internal class ErrorLowering(private val lowerer: FnLowerer, private val out: Fn
         for (m in errorMembers(t)) {
             val mark = out.mark()
             val hit = if (empty) dst else out.temp("bool")
-            val g = m.errorGlobal
-            if (g != null) {
-                val obj = out.temp(m.type)
-                lowerer.places.emitGlobalLoad(obj, g)
-                out.eBinary("eq.ref", hit, v, obj)
-            } else {
-                out.emit(IrTypeOp(hit, "is.type", v, irNonNullValue(irTypeValueOf(m.type))))
-            }
+            out.emit(IrTypeOp(hit, "is.type", v, irNonNullValue(irTypeValueOf(m.type))))
             if (!empty) out.eBinary("or.bool", dst, dst, hit)
             empty = false
             out.release(mark)

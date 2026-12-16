@@ -101,7 +101,7 @@ implementing features that depend on it.
    `const.obj` and `const.entries`, load-time contiguous immortal storage (with `RootRegistry`
    rooting for ref-bearing classes), JIT constant-address inlining and pointer-compare `is`/`as`,
    and Phase 2 zero-byte (`Foo`) / 1-byte (`Foo?`, `Enum`, `Enum?`) storage flattening in arrays,
-   fields, structs, and captures.
+   fields, structs, and captures. O1 (IR, runtime, JIT) and O2 (language) are done; O3 (flattening) is open.
 
 ---
 

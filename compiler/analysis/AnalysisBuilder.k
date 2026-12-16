@@ -323,13 +323,15 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         val name = simpleAnalysisName(c.name)
         val kind = if (c.isErrorObject) AnalysisSymKind.ErrorObject else if (c.isError) AnalysisSymKind.ErrorClass
                    else if (c.isEnum) AnalysisSymKind.Enum else if (c.isStruct) AnalysisSymKind.Struct
-                   else if (c.isTrait) AnalysisSymKind.Trait else AnalysisSymKind.Class
+                   else if (c.isTrait) AnalysisSymKind.Trait else if (c.isObject) AnalysisSymKind.Object
+                   else AnalysisSymKind.Class
         val kw = when (kind) {
             AnalysisSymKind.ErrorObject -> "error object"
             AnalysisSymKind.ErrorClass -> "error class"
             AnalysisSymKind.Enum -> "enum class"
             AnalysisSymKind.Struct -> "struct"
             AnalysisSymKind.Trait -> if (c.isSealed) "sealed trait" else "trait"
+            AnalysisSymKind.Object -> "object"
             else -> "class"
         }
         val outer = scope
@@ -359,7 +361,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         var sig = "$kw $name$tp"
         if (c.hasParens) sig = sig + "(${joinToString(params, ", ")})"
         define(kind, name, pkg, c.loc, scope, sig, name, "", false)
-        if (!c.hasConstructorFuns && !c.isTrait) signature(c.loc, info)
+        if (!c.hasConstructorFuns && !c.isTrait && !c.isObject) signature(c.loc, info)
         for (s in c.supertypes) expressions(s.ctorArgs, c.name)
         for (e in c.enumEntries) {
             define(AnalysisSymKind.EnumMember, e.name, c.name, e.loc, syntax?.entryRange(e) ?: e.loc,
@@ -489,8 +491,10 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         index.exprTypes.add(ExprTypeSite(loc, e.type.name(), errors))
     }
 
-    private fun nameTarget(e: NameExpr): Span =
-        e.sym?.loc ?: e.global?.loc ?: propLocation(e.prop)
+    private fun nameTarget(e: NameExpr): Span {
+        if (e.objectRef != null) return classLocation(e.objectRef)
+        return e.sym?.loc ?: e.global?.loc ?: propLocation(e.prop)
+    }
 
     private fun callTarget(c: CallExpr): Span {
         val callee = c.opCall?.receiver
@@ -518,13 +522,13 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
     private fun member(e: MemberExpr, owner: String, write: Boolean) {
         receiver(e.receiver, e.nameLoc)
         val q = e.qualified
-        val entry = e.enumGlobal
+        val entry = e.enumRef
         if (q != null) {
             namespace(e.receiver)
             ref(e.nameLoc, nameTarget(q), write)
         } else if (entry != null) {
-            typeReceiver(e.receiver, entry.enumOwner)
-            if (!entry.isEnumEntriesArray) ref(e.nameLoc, entry.loc, write)
+            typeReceiver(e.receiver, entry.owner)
+            if (!entry.isEntries()) ref(e.nameLoc, entry.loc, write)
         } else {
             expr(e.receiver, owner)
             ref(e.nameLoc, propLocation(e.prop), write)

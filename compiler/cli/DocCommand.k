@@ -197,6 +197,7 @@ private fun docSorted(items: ArrayList<DefSite>): ArrayList<DefSite> {
 
 private fun docKindName(k: AnalysisSymKind): String = when (k) {
     AnalysisSymKind.Class -> "class"
+    AnalysisSymKind.Object -> "object"
     AnalysisSymKind.Trait -> "trait"
     AnalysisSymKind.Struct -> "struct"
     AnalysisSymKind.Enum -> "enum"

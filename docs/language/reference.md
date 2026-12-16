@@ -100,7 +100,7 @@ val label = when (val k = classify(x)) {        // subject optional; may bind `v
     else -> "other: $k"
 }
 
-// Exhaustive `when` (no `else` needed) on Boolean, enum class, and sealed trait:
+// Exhaustive `when` (no `else` needed) on Boolean, enum class, and sealed trait (of classes and objects):
 fun describe(s: Shape): String = when (s) {
     is Circle -> "r=${s.r}"                     // smart-cast to Circle
     is Rect -> "${s.w}x${s.h}"
@@ -254,15 +254,43 @@ hdr.length = 64u.toUShort()
 val boxed: Any = p                              // boxes into ValueType; `boxed is Point`, `boxed as Point`
 ```
 
-## 9. Enums
+## 9. Objects & enums
+
+```kotlin
+sealed trait Expr { fun eval(): Int }
+object Zero : Expr { override fun eval(): Int = 0 }  // `Zero` is a type and its only value
+class Lit(val v: Int) : Expr { override fun eval(): Int = v }
+
+private object Config {                              // top level only; `public` default, `internal`, `private`
+    val host: String = "localhost"                   // `val`/`var` (stored or computed), `lateinit var`
+    var retries: Int = 3
+    init { require(retries >= 0, "retries < 0") }    // runs on first use, once
+    fun url(): String = "http://$host"
+}
+
+fun f(e: Expr): Int = when (e) {
+    Zero -> 0                                        // same as `is Zero`: an identity test, smart-casts
+    is Lit -> e.v
+}
+```
+
+An object has no constructor, type parameters or `inline` property, and is never called (`Zero()` is an error).
+Traits work as for classes (`: Trait`, `: Trait(args)`, `: Trait by field`). Unless declared, `toString()` is the
+simple name and `hashCode()` an FNV-1a hash of the module-qualified name. Initialization is lazy; `is` tests do
+not trigger it. Inside the initializer the object is `this` (a method it calls that names the object fails with
+`cyclic initialization`). `lateinit` cannot have the type of an object or a one-entry enum.
+`error object` (§12) is an object too.
 
 ```kotlin
 enum class Op(val prec: Int) {
     Add(1), Mul(2);                             // `;` required before methods/properties
     fun isHigh(): Boolean = prec > 1
 }
-// Built-ins: `Op.Add.name`, `Op.Add.ordinal`, `Op.entries` (Array<Op>)
+// Built-ins: `Op.Add.name`, `Op.Add.ordinal`, `Op.entries` (ImmutableArray<Op>)
 ```
+
+Entries are built in order on first use. An entry's arguments can name earlier entries only; the rest of the
+initializer cannot name the enum's entries.
 
 ## 10. Generics & lambdas
 
@@ -385,5 +413,5 @@ fun adds() {
 - **No implicit numeric widening**: `Int + Long` is an error; convert explicitly. Narrow ints (`Byte`/`Short`/`UByte`/`UShort`) have no arithmetic.
 - **No universal `toString()`**: unbounded `T` cannot be interpolated in `"$x"` or passed to `println(x)`.
 - **Stricter overloading**: overloads must share the same return type (or same shape of a parameter); primary constructors cannot be overloaded (use `constructor fun`).
-- **Not supported**: `object` / `companion object`, secondary constructors, default/named call arguments, `::foo` function references, `finally`, labels / non-local `return`, local functions, `Pair` (use tuples), `Unit` as a type argument, assignment through `?.`, `T : Any` bound.
+- **Not supported**: nested / `companion object`, `object : T {}` expressions, secondary constructors, default/named call arguments, `::foo` function references, `finally`, labels / non-local `return`, local functions, `Pair` (use tuples), `Unit` as a type argument, assignment through `?.`, `T : Any` bound.
 - **Self-hosted compiler (`compiler/`, `driver/`)**: only use syntax supported by `bootstrap/kit.kimg` until a new seed is promoted.

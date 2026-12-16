@@ -28,8 +28,8 @@ internal fun irEnclosingTypeArgs(tps: ArrayList<TypeParamSym>): String {
 
 internal fun openIrSignature(parts: ArrayList<IrType>): String = IrSignature(parts).render()
 
-// A direct function signature includes the receiver and hidden enum
-// constructor parameters; a virtual declaration signature excludes both.
+// A direct function signature includes the receiver; a virtual declaration
+// signature excludes it.
 private fun openIrFunctionSignature(fn: FunSym, direct: Boolean): IrSignature {
     val d = fn.definition()
     val tps = funAllTypeParams(d)
@@ -39,10 +39,6 @@ private fun openIrFunctionSignature(fn: FunSym, direct: Boolean): IrSignature {
         if (tv != null && !d.isCtor) {
             val receiver = openIrTypeValue(tv.type, tps)
             parts.add(if (tv.type.isStruct()) IrByrefType(receiver) else receiver)
-        }
-        if (d.isCtor && d.owner!!.isEnum) {
-            parts.add(IrRefType(IrNamed("String", false), false))
-            parts.add(IrNamed("i32", false))
         }
     }
     for (p in d.params) parts.add(openIrTypeValue(p.type, tps))

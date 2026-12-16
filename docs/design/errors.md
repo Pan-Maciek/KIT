@@ -137,7 +137,7 @@ The IR delta is intentionally minimal and keeps `Instr` at 16 bytes ([ir.h](../.
 ### 4.1 Error values in KIR
 
 1. **Function / vmethod / closure flag:** `fallible: bool` on `Function`, `VMethodInfo`, and function types. At runtime every error is a `ref<Error>`; exact error-set membership is enforced by Sema and recorded in declaration metadata.
-2. **Error singletons:** `error object Name` lowers to a static immutable singleton object (like enum entries / `const.str`), loaded with zero allocation. `error class Name` lowers as a normal final class. `is NotFound` lowers to `eq.ref`; `is Timeout` to `is.type`; `is IoError` to a branch chain of `eq.ref` / `is.type`.
+2. **Error singletons:** `error object Name` lowers to an [immortal class](../internals/ir.md#immortal-classes) (`immortal 1`, [objects](objects.md)), its instance loaded with `const.obj` and zero allocation. `error class Name` lowers as a normal final class. Every `is` test is `is.type` (a pointer compare for a singleton); `is IoError` is a branch chain of them.
 3. **`ret.err %e`** (`Op::RetErr`, terminator): returns non-null `%e: ref<Error>` on the error channel. Only valid in `fallible` functions.
 4. **Fallible call terminators:** `call.try`, `call.virt.try`, `call.iface.try`, `closure.call.try`:
    ```

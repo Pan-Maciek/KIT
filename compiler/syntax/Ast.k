@@ -154,6 +154,7 @@ class NameExpr(val loc: SourceLoc, val name: String) : Expr {
     var sym: VarSym? = null
     var prop: PropSym? = null
     var global: GlobalSym? = null
+    var objectRef: ClassSym? = null  // the name of an `object`: its instance
 }
 
 class UnaryExpr(val loc: SourceLoc, val op: UnaryOp, val operand: Expr) : Expr {
@@ -263,7 +264,7 @@ class MemberExpr(
     var safe: Boolean
 ) : Expr {
     var prop: PropSym? = null
-    var enumGlobal: GlobalSym? = null
+    var enumRef: EnumRef? = null  // `E.entry` or `E.entries`
     var builtin: Builtin = Builtin.None
     // `pkg.name`: the receiver is a package; checked and lowered as this name.
     var qualified: NameExpr? = null
@@ -639,6 +640,8 @@ class ClassDecl(
     // `error object` / `error class`.
     var isError: Boolean = false
     var isErrorObject: Boolean = false
+    // `object` and `error object`: the class has one instance, which its name denotes.
+    var isObject: Boolean = false
     // Part of the instantiation-cache keys; consistent with identity equality.
     override fun hashCode(): ULong = loc.hashCode()
     var sym: ClassSym? = null

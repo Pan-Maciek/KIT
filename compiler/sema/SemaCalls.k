@@ -292,9 +292,10 @@ class CallChecker(val body: BodyChecker) {
                         checker.error(c.loc, "trait '${target.name}' cannot be instantiated")
                         return tc.errorT
                     }
-                    if (target.decl.isErrorObject) {
+                    if (target.isObject()) {
                         for (a in c.args) body.checkExpr(a)
-                        checker.error(c.loc, "'${c.callee}' is an error object: use it without '()'")
+                        val what = if (target.decl.isErrorObject) "an error object" else "an object"
+                        checker.error(c.loc, "'${c.callee}' is $what: use it without '()'")
                         return tc.errorT
                     }
                     if (target.ctor == null) return body.ctors.checkNewCall(c, (target, null, false), expected)
