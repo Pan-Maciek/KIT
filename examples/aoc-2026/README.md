@@ -75,6 +75,33 @@ Part 1: 16
 Part 2: 25
 ```
 
+## Day 3: Foggy Forest
+
+- Puzzle: https://adventofcode.com/2026/day/3
+- Solution: [`day03.k`](day03.k)
+
+The program parses the forest map into a flat tree grid and checks the four
+corners of every grid-aligned square of side length 1 and up.
+
+```sh
+kit run examples/aoc-2026/day03.k < inputs/day03.txt
+```
+
+Example input:
+
+```text
+#...#
+.....
+.....
+.....
+#...#
+```
+
+```text
+$ kit run examples/aoc-2026/day03.k < example.txt
+Part 1: 1
+```
+
 ## Verifying solutions
 
 `verify.sh` automatically discovers every `dayNN.k` and runs it against the
