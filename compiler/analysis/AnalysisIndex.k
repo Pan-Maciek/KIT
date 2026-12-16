@@ -36,7 +36,72 @@ class DocSymbol(
 
 class SemToken(val span: Span, val tokenType: Int, val modifiers: Int)
 
+// Source spans are stable across instantiations and across the two passes of the builder.
+internal class ImportSite(val span: Span, val path: String, val alias: String, val star: Boolean)
+internal class HandlerSite(val span: Span, val errors: ArrayList<Span>)
+internal class ReceiverSite(val target: Span, val builtin: SemTypeKind)
+internal class CallSite(val start: Span, val name: Span, val target: Span, val closure: SigInfo?)
+internal class AnalysisFile(val pkg: String, val packageLoc: Span, val module: Int) {
+    val imports = ArrayList<ImportSite>()
+    val hints = ArrayList<InlayHintItem>()
+    val lenses = ArrayList<CodeLensItem>()
+    val handlers = ArrayList<HandlerSite>()
+    val calls = HashMap<Int, CallSite>()
+    val receivers = HashMap<Int, ReceiverSite>()
+    val fixes = ArrayList<AnalysisFix>()
+    val stubs = ArrayList<TraitStub>()
+}
+
 class AnalysisIndex {
+    internal val files = HashMap<Int, AnalysisFile>()
+    internal val visibleModules = HashSet<(from: Int, to: Int)>()
+    internal val byLocation = HashMap<Span, Int>()
+    internal val scopes = HashMap<Span, Span>()
+    internal val typeTargets = HashMap<Span, Span>()
+    internal val ancestors = HashSet<(child: String, parent: String)>()
+    internal val implementations = HashMap<Span, ArrayList<Span>>()
+    internal val signatures = HashMap<Span, SigInfo>()
+    internal val privateNames = HashSet<Span>()
+    internal val protectedNames = HashSet<Span>()
+    internal val internalNames = HashSet<Span>()
+    internal val shorthand = HashMap<Span, Span>()
+
+    internal fun atLocation(loc: Span): DefSite? = defById(byLocation[loc] ?: 0)
+
+    fun completionsAt(fileId: Int, offset: Int): ArrayList<CompletionCandidate> =
+        analysisCompletions(this, fileId, offset)
+
+    fun signatureHelpAt(fileId: Int, offset: Int): SignatureHelpResult? =
+        analysisSignatures(this, fileId, offset)
+
+    fun inlayHints(fileId: Int, startOffset: Int, endOffset: Int): ArrayList<InlayHintItem> =
+        analysisHints(this, fileId, startOffset, endOffset)
+
+    fun typeDefinitionAt(fileId: Int, offset: Int): DefSite? = analysisTypeDefinition(this, fileId, offset)
+
+    fun implementationsAt(fileId: Int, offset: Int): ArrayList<DefSite> =
+        analysisImplementations(this, fileId, offset)
+
+    fun workspaceSymbols(query: String): ArrayList<DefSite> = analysisWorkspaceSymbols(this, query)
+
+    fun codeLenses(fileId: Int): ArrayList<CodeLensItem> {
+        val result = ArrayList<CodeLensItem>()
+        val file = files[fileId] ?: return result
+        result.addAll(file.lenses)
+        return result
+    }
+
+    fun prepareRenameAt(fileId: Int, offset: Int): PrepareRenameResult? =
+        analysisPrepareRename(this, fileId, offset)
+
+    fun renameAt(fileId: Int, offset: Int, newName: String): RenameResult =
+        analysisRename(this, fileId, offset, newName)
+
+    fun codeActions(fileId: Int, startOffset: Int, endOffset: Int, diags: Diagnostics): ArrayList<CodeActionItem> =
+        analysisActions(this, fileId, startOffset, endOffset, diags)
+
+    fun safeAutoFixes(fileId: Int): ArrayList<SpanEdit> = analysisAutoFixes(this, fileId)
+
     val defs: ArrayList<DefSite> = ArrayList<DefSite>()
     val refs: ArrayList<RefSite> = ArrayList<RefSite>()
     val exprTypes: ArrayList<ExprTypeSite> = ArrayList<ExprTypeSite>()

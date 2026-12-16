@@ -21,7 +21,8 @@ fun kitUsageText(): String = """
       kit check [--module] [--with-tests] [--json] [file...]     compile or verify
                 --json prints {"ok": BOOL, "diagnostics": [...]} and nothing else
       kit lsp   [--stdio]                             run the language server over standard input and output
-      kit fmt   [--check] [--diff] [paths...]          format .k files in place (default: the project or .)
+      kit fmt   [--fix] [--check] [--diff] [--stdin | --stdout] [path...]   format .k files in place (default: the project or .)
+                --fix applies safe semantic fixes before formatting
                 --check prints each file that would change and exits 1 if any; --diff prints unified diffs
                 --stdin reads standard input, --stdout prints one file to standard output (no writing)
       kit ir inspect [-c] [-v] [-s] <file.kimg> [NAME]   inspect a binary .kimg module

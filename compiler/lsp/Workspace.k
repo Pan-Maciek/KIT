@@ -58,7 +58,21 @@ private class SnapshotBuilder {
     }
 }
 
+private fun lspSkipsDirectory(name: String): Boolean =
+    name == "stage" || name == "target" || name == "node_modules" ||
+        name.startsWith(".") || name.startsWith("build")
+
+internal fun lspRootPath(params: JsonObject): String? {
+    val root = uriToFilePath(params.getString("rootUri") ?: "") ?: params.getString("rootPath")
+    if (root != null && !root.isEmpty()) return root
+    val folders = params.getArray("workspaceFolders") ?: return null
+    if (folders.size() == 0) return null
+    return uriToFilePath(folders[0].asObject()?.getString("uri") ?: "")
+}
+
 class LspWorkspace {
+    var rootPath: String? = null
+    private var scannedRoot = false
     val openDocs = HashMap<String, OpenDoc>()
     private val snapshots = HashMap<String, WorkspaceSnapshot>()
 
@@ -66,16 +80,58 @@ class LspWorkspace {
         val path = uriToFilePath(uri)
         val key = if (path == null) uri else try? canonicalPath(path) ?: path
         openDocs[uri] = OpenDoc(uri, path ?: uri, key, version, text)
-        snapshots.clear()
+        invalidate()
     }
 
     fun close(uri: String) {
         openDocs.remove(uri)
-        snapshots.clear()
+        invalidate()
     }
 
     fun invalidate() {
         snapshots.clear()
+        scannedRoot = false
+    }
+
+    fun anySnapshot(): WorkspaceSnapshot? {
+        val cached = snapshots.values()
+        if (cached.size() > 0) return cached[0]
+        val uris = openDocs.keys()
+        if (uris.size() > 0) return snapshot(uris[0])
+        val active = symbolSnapshots()
+        return if (active.size() == 0) null else active[0]
+    }
+
+    internal fun symbolSnapshots(): List<WorkspaceSnapshot> {
+        val uris = openDocs.keys()
+        for (i in 0 until uris.size()) snapshot(uris[i])
+        val root = rootPath
+        if (!scannedRoot && root != null) {
+            scannedRoot = true
+            val loose = ArrayList<String>()
+            discover(root, loose, HashSet<String>())
+            if (!loose.isEmpty()) buildSnapshot("", null, loose)
+        }
+        return snapshots.values()
+    }
+
+    // Stop at manifests so the driver controls source directories and dependencies.
+    private fun discover(dir: String, loose: ArrayList<String>, seen: HashSet<String>) {
+        val path = try? canonicalPath(dir) ?: return
+        if (!seen.add(path)) return
+        if (isProjectPath(path)) {
+            if (path in snapshots || buildSnapshot("", path, ArrayList<String>()) != null) return
+            // A broken manifest can still contain searchable source files.
+        }
+        val entries = try? listDirectory(path) ?: return
+        for (i in 0 until entries.size()) {
+            val entry = entries[i]
+            val child = joinPath(path, entry.name)
+            if (entry.isDirectory) {
+                if (!lspSkipsDirectory(entry.name)) discover(child, loose, seen)
+            } else if (entry.isFile && hasExtension(child, ".k") && filePathToUri(child) !in openDocs)
+                loose.add(child)
+        }
     }
 
     // One snapshot per project or scratch document. A dependency can also be
@@ -86,8 +142,17 @@ class LspWorkspace {
         val key = root ?: uri
         val cached = snapshots[key] ?: snapshots[uri]
         if (cached != null && uri in cached.uriToFileId) return cached
+        return buildSnapshot(uri, root, ArrayList<String>())
+    }
+
+    // An empty URI requests workspace analysis without a specific document.
+    private fun buildSnapshot(
+        uri: String, root: String?, loose: ArrayList<String>
+    ): WorkspaceSnapshot? {
+        val path = uriToFilePath(uri)
         val requestedPath = if (path == null) null else try? canonicalPath(path) ?: path
         val project = if (root == null) null else try? loadProject(root, bundledStdTestFiles())
+        if (uri.isEmpty() && root != null && project == null) return null
         val b = SnapshotBuilder()
         b.program.externalModule = b.program.addModule("std", false)
         val std = bundledStdFiles()
@@ -129,8 +194,12 @@ class LspWorkspace {
             }
         } else {
             mainModule = b.program.addModule("app", false)
+            for (file in loose) {
+                val bytes = try? readFileBytes(file) ?: continue
+                b.add(file, bytes, mainModule, filePathToUri(file))
+            }
         }
-        if (uri !in b.uriToFileId) {
+        if (!uri.isEmpty() && uri !in b.uriToFileId) {
             val doc = openDocs[uri]
             if (doc != null) b.overlay(doc, mainModule)
             else {
@@ -143,7 +212,8 @@ class LspWorkspace {
         val result = WorkspaceSnapshot(
             b.program, b.diags, index, b.fileUris, b.uriToFileId, b.openUris, firstUser
         )
-        snapshots[if (project == null) uri else key] = result
+        val key = if (project == null) uri else root ?: uri
+        snapshots[key] = result
         return result
     }
 }

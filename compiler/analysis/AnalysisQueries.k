@@ -27,7 +27,7 @@ internal fun analysisHover(index: AnalysisIndex, fileId: Int, offset: Int): Hove
 }
 
 // Stable merge sort. Files can have thousands of tokens, with definitions and uses arriving separately.
-private fun <T> sourceOrder(items: ArrayList<T>, span: (T) -> Span) {
+internal fun <T> sourceOrder(items: ArrayList<T>, span: (T) -> Span) {
     var width = 1
     val tmp = ArrayList<T>()
     val n = items.size()
@@ -132,3 +132,82 @@ internal fun analysisTokens(index: AnalysisIndex, fileId: Int): ArrayList<SemTok
     }
     return out
 }
+
+class InlayHintItem(val offset: Int, val label: String, val kind: Int, val paddingLeft: Boolean, val paddingRight: Boolean)
+class CodeLensItem(val span: Span, val title: String, val command: String, val targetName: String)
+
+internal fun analysisHints(index: AnalysisIndex, fileId: Int, start: Int, end: Int): ArrayList<InlayHintItem> {
+    val result = ArrayList<InlayHintItem>()
+    val file = index.files[fileId] ?: return result
+    for (h in file.hints) if (h.offset in start..end) result.add(h)
+    sourceOrder(result, { h -> Span(fileId, h.offset, 0) })
+    return result
+}
+
+internal fun isAnalysisType(k: AnalysisSymKind): Boolean = when (k) {
+    AnalysisSymKind.Class, AnalysisSymKind.Trait, AnalysisSymKind.Struct, AnalysisSymKind.Enum,
+    AnalysisSymKind.ErrorClass, AnalysisSymKind.ErrorObject -> true
+    else -> false
+}
+
+internal fun isAnalysisTop(k: AnalysisSymKind): Boolean = isAnalysisType(k) ||
+    k == AnalysisSymKind.Function || k == AnalysisSymKind.Global ||
+    k == AnalysisSymKind.TypeAlias || k == AnalysisSymKind.ErrorSet
+
+internal fun isAnalysisLocal(k: AnalysisSymKind): Boolean = k == AnalysisSymKind.Local ||
+    k == AnalysisSymKind.Parameter || k == AnalysisSymKind.TypeParam
+
+internal fun analysisTypeDefinition(index: AnalysisIndex, fileId: Int, offset: Int): DefSite? {
+    val d = index.definitionAt(fileId, offset)
+    if (d != null && isAnalysisType(d.kind)) return d
+    for (e in index.exprTypes) if (covers(e.span, fileId, offset)) {
+        val target = index.typeTargets[e.span]
+        if (target != null) return index.atLocation(target)
+    }
+    if (d == null) return null
+    return index.atLocation(index.typeTargets[d.nameSpan] ?: return null)
+}
+
+internal fun analysisImplementations(index: AnalysisIndex, fileId: Int, offset: Int): ArrayList<DefSite> {
+    val out = ArrayList<DefSite>()
+    val d = index.definitionAt(fileId, offset) ?: return out
+    val sites = index.implementations[d.nameSpan] ?: return out
+    for (s in sites) {
+        val impl = index.atLocation(s) ?: continue
+        out.add(impl)
+    }
+    return out
+}
+
+// The lexer accepts ASCII identifiers.
+internal fun analysisLower(text: String): String {
+    val sb = StringBuilder()
+    for (i in 0 until text.length) {
+        val b = text.byteAt(i).toInt()
+        sb.appendByte((if (b in 65..90) b + 32 else b).toUByte())
+    }
+    return sb.toString()
+}
+
+internal fun analysisWorkspaceSymbols(index: AnalysisIndex, query: String): ArrayList<DefSite> {
+    val out = ArrayList<DefSite>()
+    val q = analysisLower(query)
+    for (d in index.defs) {
+        if (d.isStdlib || isAnalysisLocal(d.kind) || d.kind == AnalysisSymKind.EnumMember) continue
+        if (q.isEmpty() || analysisLower(d.name).contains(q)) out.add(d)
+    }
+    return out
+}
+
+internal fun analysisAccessible(index: AnalysisIndex, d: DefSite, fileId: Int, owner: String): Boolean {
+    if (d.nameSpan in index.privateNames) {
+        return if (isAnalysisTop(d.kind)) fileId == d.fileId else owner == d.containerName
+    }
+    if (d.nameSpan in index.protectedNames && !analysisInherits(index, owner, d.containerName)) return false
+    val from = index.files[fileId]?.module ?: 0
+    val to = index.files[d.fileId]?.module ?: 0
+    return from == to || (d.nameSpan !in index.internalNames && (from, to) in index.visibleModules)
+}
+
+internal fun analysisInherits(index: AnalysisIndex, child: String, parent: String): Boolean =
+    child == parent || (child, parent) in index.ancestors

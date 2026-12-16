@@ -4,10 +4,10 @@
 private class AnalysisSyntax(val source: SourceText, comments: ArrayList<Trivia>?) {
     private val lexed = if (comments == null) lexSourceWithTrivia(source, Diagnostics())
                         else LexResult(lexSource(source, Diagnostics()), comments, source)
-    private val tokens = lexed.tokens
+    val tokens = lexed.tokens
     val trivia = lexed.trivia
 
-    private fun at(offset: Int): Int {
+    fun at(offset: Int): Int {
         var lo = 0
         var hi = tokens.size()
         while (lo < hi) {
@@ -140,7 +140,11 @@ private class PendingRef(val span: Span, val target: Span, val write: Boolean)
 internal class AnalysisBuilder(private val checker: Checker, private val col: AnalysisCollector) {
     private val program: Program = checker.prog
     private val index: AnalysisIndex = AnalysisIndex()
-    private val ids: HashMap<Span, Int> = HashMap<Span, Int>()
+    private val ids = index.byLocation
+    private var scope = noSpan()
+    private var current = AnalysisFile("", noSpan(), 0)
+    private var stdlib = false
+    private val locals = ArrayList<Span>()
     private val pending: ArrayList<PendingRef> = ArrayList<PendingRef>()
     private var syntax: AnalysisSyntax? = null
     // Formatter.typeText only needs the type node. Keep its comment cursor empty.
@@ -148,6 +152,12 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
     private val fmt: Formatter = Formatter(empty, CommentCursor(empty, ArrayList<Trivia>()))
 
     private fun loadSyntax(i: Int, file: AstFile) {
+        stdlib = program.isStdlib(i)
+        current = AnalysisFile(file.pkg, file.pkgLoc, program.moduleOf(i))
+        index.files[i] = current
+        for (imp in file.imports) if (!imp.incomplete) {
+            current.imports.add(ImportSite(imp.loc.merge(imp.endLoc), imp.path, imp.alias, imp.star))
+        }
         val source = file.source ?: checker.diags.sourceOf(i)
         if (source != null) index.sources[i] = source
         syntax = if (source != null) AnalysisSyntax(source, file.trivia) else null
@@ -172,6 +182,11 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             val id = ids[r.target] ?: continue
             if (r.span !in ids && seen.add((r.span, id))) index.refs.add(RefSite(r.span, id, r.write))
         }
+        for (from in 0 until program.moduleNames.size()) for (to in 0 until program.moduleNames.size()) {
+            if (to == 0 || !program.moduleRestricted[from] || program.moduleNames[to] in program.moduleDeps[from])
+                index.visibleModules.add((from, to))
+        }
+        analysisUnused(index, checker.diags, locals, program.numStdlibFiles)
         return index
     }
 
@@ -196,6 +211,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         val full = range.merge(loc)
         val file = syntax
         val doc = if (file != null) extractDocComment(file.source, file.trivia, full.start) else ""
+        if (isAnalysisLocal(kind)) index.scopes[loc] = scope
         ids[loc] = id
         index.defs.add(DefSite(id, kind, name, qualifiedAnalysisName(owner, name), loc.fileId, loc,
             full, doc, signature, type, errors, owner, mutable, program.isStdlib(loc.fileId)))
@@ -218,6 +234,8 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             if (tail != null && tail.isValid()) index.extraTokens.add(SemToken(tail, 0, 0))
         }
         for (a in file.aliases) {
+            visibility(a.loc, a.isPrivate, a.isInternal, false)
+            typed(a.loc, checker.topLevel.aliases[a.name]?.type)
             val name = simpleAnalysisName(a.name)
             val text = fmt.typeText(a.target)
             val kind = if (a.target.isErrorSet) AnalysisSymKind.ErrorSet else AnalysisSymKind.TypeAlias
@@ -225,6 +243,8 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             define(kind, name, file.pkg, a.loc, a.startLoc.merge(a.endLoc), "$kw $name = $text", text, "", false)
         }
         for (g in file.globals) {
+            visibility(g.loc, g.isPrivate, g.isInternal, false)
+            inferred(g.loc, g.typeNode, g.sym?.type)
             variable(AnalysisSymKind.Global, simpleAnalysisName(g.name), file.pkg, g.loc, g.startLoc.merge(g.endLoc),
                 typeText(g.typeNode, g.sym?.type), !g.isVal)
             expr(g.init, g.name)
@@ -253,9 +273,18 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         val name = if (f.isOperator && f.name == "__equals") "equals" else simpleAnalysisName(f.name)
         val owner = qualifiedAnalysisName(container, name)
         val params = ArrayList<String>()
+        val outer = scope
+        scope = f.startLoc.merge(f.endLoc)
+        visibility(f.loc, f.isPrivate, f.isInternal, f.isProtected)
+        typed(f.loc, f.sym?.ret)
+        val info = ArrayList<SigParamInfo>()
         val tp = typeParams(f.typeParams, owner)
         for (p in f.params) {
             val text = typeText(p.typeNode, null)
+            info.add(SigParamInfo(p.name, text))
+            val fn = f.sym
+            val i = params.size()
+            if (fn != null && i < fn.params.size()) typed(p.loc, fn.params[i].type)
             params.add(if (text.isEmpty()) p.name else "${p.name}: $text")
             variable(AnalysisSymKind.Parameter, p.name, owner, p.loc, syntax?.paramRange(p.loc, false) ?: p.loc,
                 text, false)
@@ -271,7 +300,19 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         var sig = "${prefix}fun $generic$name(${joinToString(params, ", ")})"
         if (!ret.isEmpty()) sig = sig + ": $ret"
         define(kind, name, container, f.loc, f.startLoc.merge(f.endLoc), sig, type, fail, false)
+        signature(f.loc, info)
+        if (!stdlib && !method) {
+            if (name == "main") current.lenses.add(CodeLensItem(f.loc, "Run", "kit.runFile", "main"))
+            if (f.isTest) current.lenses.add(CodeLensItem(f.loc, "Run Test", "kit.runTest", owner))
+        }
+        val rt = f.retType
+        if (!stdlib && rt != null && rt.inferredErrors && !fail.isEmpty() && fail != "{}") {
+            val bang = previous(rt.loc)
+            current.hints.add(InlayHintItem(if (bang != null && bang.kind == Tk.Bang) bang.loc.end()
+                else rt.loc.start, fail, 1, false, true))
+        }
         expr(f.body, owner)
+        scope = outer
     }
 
     private fun classDecl(c: ClassDecl, pkg: String) {
@@ -287,6 +328,10 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             AnalysisSymKind.Trait -> if (c.isSealed) "sealed trait" else "trait"
             else -> "class"
         }
+        val outer = scope
+        scope = syntax?.classRange(c) ?: c.startLoc.merge(c.rbrace)
+        visibility(c.loc, c.isPrivate, c.isInternal, false)
+        val info = ArrayList<SigParamInfo>()
         val tp = typeParams(c.typeParams, c.name)
         val params = ArrayList<String>()
         for (p in c.params) {
@@ -294,17 +339,31 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             val mutable = p.kind == CtorParamKind.Var
             val prefix = if (!property) "" else if (mutable) "var " else "val "
             val text = fmt.typeText(p.typeNode)
+            info.add(SigParamInfo(p.name, text))
+            visibility(p.loc, p.isPrivate, p.isInternal, false)
+            val cls = c.sym
+            if (cls != null) {
+                val ctor = cls.ctor
+                val i = params.size()
+                if (ctor != null && i < ctor.params.size()) typed(p.loc, ctor.params[i].type)
+                else typed(p.loc, cls.propsByName[p.name]?.type)
+            }
             params.add("$prefix${p.name}: $text")
             variable(if (property) AnalysisSymKind.Property else AnalysisSymKind.Parameter, p.name, c.name,
                 p.loc, syntax?.paramRange(p.loc, property) ?: p.loc, text, mutable)
         }
         var sig = "$kw $name$tp"
         if (c.hasParens) sig = sig + "(${joinToString(params, ", ")})"
-        define(kind, name, pkg, c.loc, syntax?.classRange(c) ?: c.startLoc.merge(c.rbrace), sig, name, "", false)
+        define(kind, name, pkg, c.loc, scope, sig, name, "", false)
+        if (!c.hasConstructorFuns && !c.isTrait) signature(c.loc, info)
         for (s in c.supertypes) expressions(s.ctorArgs, c.name)
         for (e in c.enumEntries) {
             define(AnalysisSymKind.EnumMember, e.name, c.name, e.loc, syntax?.entryRange(e) ?: e.loc,
                 "$name.${e.name}", name, "", false)
+            index.typeTargets[e.loc] = c.loc
+            index.signatures[e.loc] = SigInfo("$name.${e.name}(${joinToString(params, ", ")})",
+                index.atLocation(e.loc)?.docComment ?: "", info)
+            call(e.loc, e.loc, e.loc, null)
             expressions(e.args, c.name)
         }
         for (m in c.members) {
@@ -314,11 +373,16 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             if (f != null && !f.isAccessor) function(f, c.name, true)
             expr(m.initBlock, c.name)
         }
+        val cls = c.sym
+        if (cls != null) hierarchy(cls, scope)
+        scope = outer
     }
 
     private fun property(c: ClassDecl, p: PropertyDecl) {
         val sym = c.sym
         val prop = if (sym == null) null else sym.propsByName[p.name]
+        visibility(p.loc, p.isPrivate, p.isInternal, p.isProtected)
+        typed(p.loc, prop?.type)
         val text = typeText(p.typeNode, prop?.type)
         val owner = qualifiedAnalysisName(c.name, p.name)
         variable(AnalysisSymKind.Property, p.name, c.name, p.loc, p.startLoc.merge(p.endLoc), text, !p.isVal)
@@ -333,11 +397,15 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             variable(AnalysisSymKind.Parameter, param.name, owner, nameLoc, nameLoc, text, false)
             val id = ids[nameLoc]
             if (id != null) ids[param.loc] = id
+            index.scopes[nameLoc] = setter.startLoc.merge(setter.endLoc)
+            typed(nameLoc, prop?.type)
         }
         expr(setter.body, owner)
     }
 
     private fun block(b: BlockExpr, owner: String) {
+        val outer = scope
+        scope = b.loc.merge(b.rbrace)
         for (i in 0 until b.stmts.size()) {
             var end = b.rbrace
             if (i + 1 < b.stmts.size()) {
@@ -350,12 +418,15 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             }
             stmt(b.stmts[i], owner, end)
         }
+        scope = outer
     }
 
     private fun stmt(s: Stmt, owner: String, end: Span) {
         when (s) {
             is ExprStmt -> expr(s.expr, owner)
             is VarDeclStmt -> {
+                inferred(s.loc, s.typeNode, s.sym?.type)
+                if (!stdlib && s.sym != null && !s.name.startsWith("_")) locals.add(s.loc)
                 val range = syntax?.localRange(s, end) ?: s.startLoc.merge(s.init.loc)
                 variable(AnalysisSymKind.Local, s.name, owner, s.loc, range,
                     typeText(s.typeNode, s.sym?.type), !s.isVal)
@@ -363,6 +434,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             }
             is DestructureStmt -> {
                 for (n in s.names) if (n.name != "_") {
+                    typed(n.loc, n.sym?.type)
                     variable(AnalysisSymKind.Local, n.name, owner, n.loc, n.loc, semText(n.sym?.type), !s.isVal)
                 }
                 expr(s.init, owner)
@@ -382,6 +454,8 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             is ForStmt -> {
                 variable(AnalysisSymKind.Local, s.varName, owner, s.varLoc,
                     syntax?.paramRange(s.varLoc, false) ?: s.varLoc, typeText(s.varType, s.sym?.type), false)
+                typed(s.varLoc, s.sym?.type)
+                index.scopes[s.varLoc] = bodyScope(s.body, end)
                 expr(s.iterable, owner)
                 expr(s.body, owner)
             }
@@ -404,6 +478,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             else -> e.loc
         }
         if (!loc.isValid() || loc.len <= 0) return
+        typed(loc, e.type)
         val call = checker.errorChecks.calleeOf(e)
         val errors = if (call == null) "" else if (call.fn != null) functionErrors(program.types, call.fn)
                      else semText(call.errors)
@@ -416,7 +491,9 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
     private fun callTarget(c: CallExpr): Span {
         val callee = c.opCall?.receiver
         if (callee is NameExpr) return nameTarget(callee)
-        if (c.fn != null) return functionLocation(c.fn)
+        // C(...) spells the class even when it dispatches to 'constructor fun new'.
+        val fn = c.fn
+        if (fn != null) return if (fn.isConstructorFun) classLocation(fn.owner) else functionLocation(fn)
         return c.closureVar?.loc ?: c.closureGlobal?.loc ?: propLocation(c.closureProp)
     }
 
@@ -435,6 +512,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
     }
 
     private fun member(e: MemberExpr, owner: String, write: Boolean) {
+        receiver(e.receiver, e.nameLoc)
         val q = e.qualified
         val entry = e.enumGlobal
         if (q != null) {
@@ -451,6 +529,9 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
 
     private fun memberCall(e: MemberCallExpr, owner: String) {
         val q = e.qualified
+        if (!e.infix) receiver(e.receiver, e.nameLoc)
+        val target = functionLocation(q?.fn ?: e.opCall?.fn ?: e.fn)
+        call(startOf(e), e.nameLoc, target, e.closureType ?: q?.closureType)
         if (q != null) {
             namespace(e.receiver)
             ref(e.nameLoc, callTarget(q), false)
@@ -472,17 +553,20 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             is MemberExpr -> member(e, owner, write)
             is MemberCallExpr -> memberCall(e, owner)
             is CallExpr -> {
+                call(e.loc, e.loc, functionLocation(e.opCall?.fn ?: e.fn), e.closureType)
                 ref(e.loc, callTarget(e), false)
                 expressions(e.args, owner)
             }
             is ObjectLitExpr -> {
                 ref(e.loc, classLocation(e.cls), false)
                 for (f in e.fields) {
+                    if (f.value == null) index.shorthand[f.nameLoc] = propLocation(f.prop)
                     ref(f.nameLoc, propLocation(f.prop), false)
                     expr(f.expr ?: f.value, owner)
                 }
             }
             is InvokeExpr -> {
+                call(startOf(e), e.loc, functionLocation(e.opCall?.fn), checkedType(e.target))
                 expr(e.target, owner)
                 expressions(e.args, owner)
             }
@@ -502,7 +586,9 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                     val p = e.params[i]
                     if (p.name == "_") continue
                     val t = if (i < e.paramSyms.size()) e.paramSyms[i].type else null
+                    inferred(p.loc, p.typeNode, t)
                     variable(AnalysisSymKind.Parameter, p.name, owner, p.loc, p.loc, typeText(p.typeNode, t), false)
+                    index.scopes[p.loc] = e.loc.merge(e.body.rbrace)
                 }
                 expr(e.body, owner)
             }
@@ -511,7 +597,10 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                 expr(e.target, owner)
                 expressions(e.args, owner)
             }
-            is NotNullExpr -> expr(e.operand, owner)
+            is NotNullExpr -> {
+                if (!stdlib && nonNull(e.operand)) redundantAssertion(e.loc)
+                expr(e.operand, owner)
+            }
             is ElvisExpr -> {
                 expr(e.lhs, owner)
                 expr(e.rhs, owner)
@@ -522,7 +611,11 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                 expr(e.step, owner)
             }
             is IsExpr -> expr(e.operand, owner)
-            is CastExpr -> expr(e.operand, owner)
+            is CastExpr -> {
+                val t = checkedType(e.operand)
+                if (!stdlib && !e.safe && t != null && !t.isError() && t === e.targetType) redundantCast(e)
+                expr(e.operand, owner)
+            }
             is IfExpr -> {
                 expr(e.cond, owner)
                 expr(e.thenBranch, owner)
@@ -530,7 +623,10 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             }
             is WhenExpr -> {
                 val v = e.subjectVar
-                if (v != null) stmt(v, owner, e.lbrace)
+                if (v != null) {
+                    stmt(v, owner, e.lbrace)
+                    index.scopes[v.loc] = e.lbrace.merge(e.rbrace)
+                }
                 expr(e.subject, owner)
                 for (b in e.branches) {
                     for (cond in b.conds) expr(cond.expr, owner)
@@ -538,6 +634,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                 }
             }
             is TryExpr -> {
+                handler(e)
                 expr(e.operand, owner)
                 expr(e.handler, owner)
             }
@@ -546,10 +643,188 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                 for (c in e.catches) {
                     variable(AnalysisSymKind.Local, c.name, owner, c.nameLoc,
                         syntax?.paramRange(c.nameLoc, false) ?: c.nameLoc, typeText(c.typeNode, c.sym?.type), false)
+                    typed(c.nameLoc, c.sym?.type)
+                    index.scopes[c.nameLoc] = c.body.loc.merge(c.body.rbrace)
                     expr(c.body, owner)
                 }
             }
             else -> {}
         }
+    }
+    private fun visibility(loc: Span, hidden: Boolean, restricted: Boolean, protectedMember: Boolean) {
+        if (hidden) index.privateNames.add(loc)
+        if (restricted) index.internalNames.add(loc)
+        if (protectedMember) index.protectedNames.add(loc)
+    }
+
+    private fun bodyScope(body: Expr, limit: Span): Span {
+        if (body is BlockExpr) return body.loc.merge(body.rbrace)
+        val start = startOf(body)
+        return if (limit.start > start.start) Span(start.fileId, start.start, limit.start - start.start) else start
+    }
+
+    private fun signature(loc: Span, params: ArrayList<SigParamInfo>) {
+        val d = index.atLocation(loc) ?: return
+        index.signatures[loc] = SigInfo(d.signature, d.docComment, params)
+    }
+
+    private fun checkedType(e: Expr): SemType? = if (col.wasChecked(e)) e.type else null
+
+    private fun typeLocation(t: SemType): Span {
+        val base = program.types.nonNull(t)
+        if (base.isPrimitiveKind()) return classLocation(program.primitiveClasses[base.kind.sourceName])
+        return classLocation(checker.classOf(base))
+    }
+
+    private fun typed(loc: Span, t: SemType?) {
+        if (t == null || t.isError()) return
+        val target = typeLocation(t)
+        if (target.isValid()) index.typeTargets[loc] = target
+    }
+
+    private fun inferred(loc: Span, node: TypeNode?, t: SemType?) {
+        typed(loc, t)
+        if (!stdlib && node == null && t != null && !t.isError() && !t.isNothing() && !t.isKind(SemTypeKind.Null))
+            current.hints.add(InlayHintItem(loc.end(), ": ${t.name()}", 1, false, false))
+    }
+
+    private fun implementation(base: Span, impl: Span) {
+        if (!base.isValid() || !impl.isValid() || base == impl) return
+        var sites = index.implementations[base]
+        if (sites == null) {
+            sites = ArrayList<Span>()
+            index.implementations[base] = sites
+        }
+        if (impl !in sites) sites.add(impl)
+    }
+
+    // Use the checker's substituted virtual slots so overloads and generic overrides stay distinct.
+    private fun hierarchy(c: ClassSym, range: Span) {
+        for (t in c.allInterfaces) {
+            index.ancestors.add((c.decl.name, (t.genericDef ?: t).decl.name))
+            implementation(classLocation(t), classLocation(c))
+            val missing = ArrayList<String>()
+            for (p in t.props) {
+                val own = c.propsByName[p.name] ?: continue
+                if (!own.isTraitField) implementation(propLocation(p), propLocation(own))
+            }
+            for (slot in t.vtable) {
+                val base = slot.decl
+                val own = declaredSame(c, base)
+                if (own != null && base.decl?.isAccessor != true)
+                    implementation(functionLocation(base), functionLocation(own))
+                if (stdlib || c.isInterface || !base.isAbstract || (own != null && !own.isAbstract)) continue
+                if (!inheritedDefaults(c, base).isEmpty()) continue
+                val stub = traitMemberStub(t, base)
+                if (!stub.isEmpty() && stub !in missing) missing.add(stub)
+            }
+            if (!missing.isEmpty()) current.stubs.add(TraitStub(c.decl.loc, range, c.decl.rbrace,
+                simpleAnalysisName(t.decl.name), missing))
+        }
+    }
+
+    private fun handler(e: TryExpr) {
+        val h = e.handler ?: return
+        if (!col.wasChecked(e.operand)) return
+        val call = checker.errorChecks.calleeOf(e.operand) ?: return
+        val fn = call.fn
+        val sig = fn?.errorSig()
+        val members = ArrayList<Span>()
+        val errors = if (fn != null && sig?.declared != null) errorsAt(program.types, fn) else call.errors
+        if (errors != null && isErrorType(errors)) {
+            for (c in errorMembers(errors)) members.add(classLocation(c))
+        } else if (sig != null) for (c in sig.members) members.add(classLocation(c))
+        current.handlers.add(HandlerSite(h.lbrace.merge(h.rbrace), members))
+    }
+
+    private fun call(start: Span, name: Span, target: Span, closure: SemType?) {
+        val syn = syntax ?: return
+        var i = syn.at(name.start)
+        val tokens = syn.tokens
+        if (i >= tokens.size()) return
+        if (tokens[i].kind != Tk.LParen && tokens[i].kind != Tk.LBrace) i++
+        if (i < tokens.size() && tokens[i].kind == Tk.Lt) {
+            var depth = 0
+            while (i < tokens.size()) {
+                val k = tokens[i].kind
+                i++
+                if (k == Tk.Lt) depth++
+                if (k == Tk.Gt) depth--
+                if (depth == 0) break
+            }
+        }
+        if (i >= tokens.size() || (tokens[i].kind != Tk.LParen && tokens[i].kind != Tk.LBrace)) return
+        var info: SigInfo? = null
+        if (closure is FuncType) {
+            val params = ArrayList<SigParamInfo>()
+            for (p in closure.params) params.add(SigParamInfo(p.name(), p.name()))
+            info = SigInfo(closure.name(), "", params)
+        }
+        current.calls[tokens[i].loc.start] = CallSite(start, name, target, info)
+    }
+
+    private fun previous(loc: Span): Token? {
+        val syn = syntax ?: return null
+        val i = syn.at(loc.start)
+        return if (i > 0) syn.tokens[i - 1] else null
+    }
+
+    private fun nonNull(e: Expr): Boolean {
+        val t = checkedType(e) ?: return false
+        return !t.nullable && !t.isError() && !t.isKind(SemTypeKind.Null) && !t.isNothing()
+    }
+
+    private fun receiver(e: Expr, name: Span) {
+        val syn = syntax ?: return
+        var i = syn.at(name.start)
+        if (i >= syn.tokens.size()) return
+        if (syn.tokens[i].kind != Tk.Dot && syn.tokens[i].kind != Tk.QuestionDot) i--
+        if (i < 0) return
+        val dot = syn.tokens[i]
+        val t = checkedType(e) ?: return
+        if (!t.isError()) current.receivers[dot.loc.start] = ReceiverSite(typeLocation(t), t.kind)
+        // The checker clears 'safe' on some value types. Consult the written operator.
+        if (!stdlib && dot.kind == Tk.QuestionDot && nonNull(e) && dot.loc != name)
+            fix(dot.loc, "redundant-safe-call", "Replace redundant safe call with '.'", ".")
+    }
+
+    private fun fix(span: Span, code: String, title: String, replacement: String) {
+        analysisFix(current, checker.diags, span, code, title, SpanEdit(span.fileId, span, replacement))
+    }
+
+    private fun redundantAssertion(loc: Span) {
+        val syn = syntax ?: return
+        val i = syn.at(loc.start)
+        if (i + 1 >= syn.tokens.size() || syn.tokens[i].kind != Tk.Bang || syn.tokens[i + 1].kind != Tk.Bang) return
+        val end = syn.tokens[i + 1].loc
+        if (loc.end() == end.start)
+            fix(loc.merge(end), "redundant-not-null", "Remove redundant '!!'", "")
+    }
+
+    private fun redundantCast(e: CastExpr) {
+        val syn = syntax ?: return
+        val i = syn.at(e.loc.start)
+        if (i == 0 || i >= syn.tokens.size() || syn.tokens[i].kind != Tk.KwAs) return
+        // Match the entire written type, including type arguments and '?'.
+        val expected = fmt.typeText(e.target)
+        var j = i + 1
+        var pos = 0
+        while (pos < expected.length && j < syn.tokens.size()) {
+            if (expected.byteAt(pos).toInt() == 32) {
+                pos++
+                continue
+            }
+            val tok = syn.tokens[j]
+            if (tok.text.isEmpty() || expected.indexOf(tok.text, pos) != pos) return
+            pos += tok.text.length
+            j++
+        }
+        if (pos != expected.length) return
+        val end = syn.tokens[j - 1].loc.end()
+        var start = e.loc.start
+        while (start > syn.tokens[i - 1].loc.end() && syn.source.bytes[start - 1].toInt() == 32) start--
+        val text = syn.source.textOf(start, end)
+        if (!text.contains("/*") && !text.contains("//"))
+            fix(Span(e.loc.fileId, start, end - start), "redundant-cast", "Remove redundant cast", "")
     }
 }

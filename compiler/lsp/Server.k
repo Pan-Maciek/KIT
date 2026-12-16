@@ -29,19 +29,31 @@ private fun lspInitialize(): JsonObject {
             .put("definitionProvider", true)
     caps.put("documentSymbolProvider", true).put("documentFormattingProvider", true)
     caps.put("semanticTokensProvider", jsonObject().put("legend", legend).put("full", true))
+    caps.put("completionProvider", jsonObject().put("triggerCharacters", jsonArray().add(".").add("?")))
+    caps.put("signatureHelpProvider", jsonObject().put("triggerCharacters", jsonArray().add("(").add(",")))
+    caps.put("referencesProvider", true)
+    caps.put("renameProvider", jsonObject().put("prepareProvider", true))
+    caps.put("inlayHintProvider", true)
+    val kinds = jsonArray().add("quickfix").add("source.organizeImports")
+    caps.put("codeActionProvider", jsonObject().put("codeActionKinds", kinds))
+    caps.put("codeLensProvider", jsonObject().put("resolveProvider", false))
+    caps.put("typeDefinitionProvider", true)
+    caps.put("implementationProvider", true)
+    caps.put("workspaceSymbolProvider", true)
     val info = jsonObject().put("name", "kit").put("version", kKitVersion)
     return jsonObject().put("capabilities", caps).put("serverInfo", info)
 }
 
-private fun lspPosition(pos: LspPos): JsonObject =
+internal fun lspPosition(pos: LspPos): JsonObject =
     jsonObject().put("line", pos.line).put("character", pos.character)
 
-private fun lspRange(src: SourceText, span: Span): JsonObject {
+internal fun lspRange(src: SourceText, span: Span): JsonObject {
     val start = lspPosition(src.toLspPos(span.start))
     return jsonObject().put("start", start).put("end", lspPosition(src.toLspPos(span.end())))
 }
 
-private fun lspLocation(s: WorkspaceSnapshot, span: Span): JsonObject? {
+internal fun lspLocation(s: WorkspaceSnapshot, span: Span): JsonObject? {
+    if (!span.isValid()) return null
     val src = s.diags.sourceOf(span.fileId) ?: return null
     val uri = s.fileUris[span.fileId]
     if (uri.isEmpty()) return null
@@ -62,7 +74,7 @@ private fun lspDiagnostic(s: WorkspaceSnapshot, src: SourceText, d: Diagnostic):
     return obj
 }
 
-private fun lspSymbolKind(kind: AnalysisSymKind): Int = when (kind) {
+internal fun lspSymbolKind(kind: AnalysisSymKind): Int = when (kind) {
     AnalysisSymKind.Trait -> 11
     AnalysisSymKind.Struct -> 23
     AnalysisSymKind.Enum -> 10
@@ -174,22 +186,32 @@ class LspServer {
             out.add(rpcError(id, -32600, "Server has shut down"))
             return out
         }
-        val result = request(method, params)
+        val result = try request(method, params) catch {
+            else -> {
+                out.add(rpcError(id, -32602, ex.message))
+                return out
+            }
+        }
         if (result == null) out.add(rpcError(id, -32601, "Method not found"))
         else out.add(rpcEnvelope().put("id", id).put("result", result).toJson())
         return out
     }
 
     // A missing dispatch result means unknown method. JsonNull is a successful null result.
-    private fun request(method: String, params: JsonObject): JsonValue? {
-        if (method == "initialize") return lspInitialize()
+    private fun request(method: String, params: JsonObject): LspInvalidParams!JsonValue? {
+        if (method == "initialize") {
+            workspace.rootPath = lspRootPath(params)
+            workspace.invalidate()
+            return lspInitialize()
+        }
         if (method == "shutdown") {
             shutdownRequested = true
             return JsonNull()
         }
         if (method != "textDocument/hover" && method != "textDocument/definition" &&
             method != "textDocument/documentSymbol" && method != "textDocument/formatting" &&
-            method != "textDocument/semanticTokens/full") return null
+            method != "textDocument/semanticTokens/full")
+            return try lspRequestV2(workspace, method, params)
         val uri = params.getObject("textDocument")?.getString("uri") ?: return JsonNull()
         val s = workspace.snapshot(uri) ?: return JsonNull()
         val fileId = s.uriToFileId[uri] ?: return JsonNull()
@@ -200,7 +222,7 @@ class LspServer {
         if (method == "textDocument/semanticTokens/full")
             return lspTokens(src, s.index.semanticTokens(fileId))
         val pos = params.getObject("position") ?: return JsonNull()
-        val offset = src.fromLspPos(pos.getInt("line") ?: 0, pos.getInt("character") ?: 0)
+        val offset = lspOffset(src, pos)
         if (method == "textDocument/hover") {
             val info = s.index.hoverAt(fileId, offset) ?: return JsonNull()
             return lspHover(src, info)

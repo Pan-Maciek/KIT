@@ -1,0 +1,649 @@
+#include <initializer_list>
+
+#include "compiler/image_support.h"
+
+namespace {
+
+constexpr std::string_view kLibrary = R"KIT(package library
+
+trait Reader {
+    fun read(): Int
+    fun doubled(): Int = read() + read()
+}
+
+class Box(val value: Int) : Reader {
+    fun get(): Int = value
+    override fun read(): Int = get()
+}
+
+struct Point(val x: Int) {
+    fun shifted(): Int = x + 1
+}
+
+fun pointAt(x: Int): Point = Point(x)
+
+enum class Color { Red, Blue }
+
+class Factory {
+    val x: Int
+    constructor fun of(input: Int): Factory {
+        val x = input
+        return Factory { x }
+    }
+}
+
+class Unused
+fun hiddenNumber(): Int = 42
+fun choice(left: Int, right: Int): Int = left + right
+fun choice(left: String, right: String): String = left + right
+)KIT";
+
+constexpr std::string_view kClient = R"KIT(import library.Box
+import library.Reader
+import library.Point
+import library.Color
+import library.Factory
+import library.choice
+import library.pointAt
+
+error object Boom
+error object Fault
+error set Failure = { Boom, Fault }
+
+class Other : Reader {
+    override fun read(): Int = 9
+}
+
+fun infer(fail: Boolean): !Int {
+    if (fail) return Boom
+    return 17
+}
+
+fun failEither(fail: Boolean): Failure!Int {
+    if (fail) return Boom
+    return Fault
+}
+
+fun exercise(label: String, maybe: Box?, reader: Reader, values: Array<Int>) {
+    val explicit: Int = 1
+    val box = Box(explicit)
+    var number = box.get()
+    number = number + box.doubled()
+    val value = box.value
+    val optional = maybe?.get()
+    val fromTrait = reader.read()
+    val shifted = Point(number).shifted()
+    val fromFunction = pointAt(number)
+    val length = label.length
+    val size = values.size
+    val color = Color.Red
+    val factory = Factory.of(number)
+    val field = factory.x
+    val selected = choice("a", "b")
+    val sum = choice(1, 2)
+    val fn: (Int, Int) -> Int = { item, other -> item + other }
+    val applied = fn(1, 2)
+    val recovered = try failEither(false) catch { is Boom -> 0; is Fault -> 1 }
+}
+
+fun main() {}
+
+@Test
+fun exampleTest() {}
+)KIT";
+
+constexpr std::string_view kAliased = R"KIT(package aliased
+
+import library.choice as pick
+fun first() = pick(1, 2)
+fun second() = pick("a", "b")
+)KIT";
+
+constexpr std::string_view kFixes = R"KIT(import library.Unused
+
+fun clean(x: Int): Int {
+    val unused = 1
+    val asserted = x!!
+    val safe = "hello"?.length
+    return safe + (x as Int) + asserted
+}
+)KIT";
+
+constexpr std::string_view kActionErrors = R"KIT(package actions
+
+import library.Unused
+import library.Reader
+
+error object Boom
+fun risky(): Boom!Int = Boom
+fun bad(): Int = risky()
+fun missingImport(): Int = hiddenNumber()
+
+class Missing : Reader {}
+)KIT";
+
+constexpr std::string_view kProtocolLib = R"KIT(package fixtures
+
+trait Source {
+    fun read(): Int
+}
+
+class Widget(val value: Int) : Source {
+    override fun read(): Int = value
+}
+)KIT";
+
+constexpr std::string_view kProtocolMain = R"KIT(import fixtures.Widget
+import fixtures.Source
+
+fun main() {
+    val widget = Widget(7)
+    val unused = 1
+    val read = widget.read()
+}
+
+@Test
+fun editorTest() {}
+)KIT";
+
+const char* kDriver = R"KIT(
+private fun v2Check(label: String, ok: Boolean) {
+    if (!ok) println(label)
+}
+
+private fun v2Text(src: SourceText): String = src.textOf(0, src.bytes.size)
+
+private fun v2End(src: SourceText, marker: String): Int {
+    val at = v2Text(src).indexOf(marker)
+    v2Check("missing marker '$marker' in ${src.path}", at >= 0)
+    return at + marker.length
+}
+
+private fun v2Name(src: SourceText, marker: String, name: String): Span =
+    Span(src.fileId, v2End(src, marker) - name.length, name.length)
+
+private fun v2Completion(index: AnalysisIndex, src: SourceText, marker: String,
+                         expected: Array<String>, excluded: String) {
+    val labels = HashSet<String>()
+    for (item in index.completionsAt(src.fileId, v2End(src, marker))) labels.add(item.label)
+    for (name in expected) v2Check("completion '$name' after '$marker'", name in labels)
+    if (!excluded.isEmpty()) v2Check("filtered completion '$excluded' after '$marker'", excluded !in labels)
+}
+
+private fun v2Signature(index: AnalysisIndex, src: SourceText, marker: String,
+                        count: Int, active: Int, parameter: Int, label: String) {
+    val help = index.signatureHelpAt(src.fileId, v2End(src, marker))
+    if (help == null) {
+        println("missing signature help at '$marker'")
+        return
+    }
+    v2Check("signature count and selection at '$marker'",
+        help.signatures.size() == count && help.activeSignature == active && help.activeParameter == parameter)
+    if (help.activeSignature in 0..<help.signatures.size()) {
+        val sig = help.signatures[help.activeSignature]
+        v2Check("signature label at '$marker': ${sig.label}", sig.label.contains(label))
+        v2Check("active parameter at '$marker' has a type", parameter in 0..<sig.params.size() &&
+            !sig.params[parameter].typeText.isEmpty())
+    }
+}
+
+private fun v2Hint(hints: ArrayList<InlayHintItem>, at: Int, label: String): Boolean {
+    for (hint in hints) if (hint.offset == at && hint.label == label && hint.kind == 1) return true
+    return false
+}
+
+private fun v2Queries(index: AnalysisIndex, a: SourceText, b: SourceText) {
+    v2Completion(index, b, "number = box.", arrayOf("get", "value", "read", "doubled"), "of")
+    v2Completion(index, b, "number = box.g", arrayOf("get"), "value")
+    v2Completion(index, b, "Point(number).", arrayOf("shifted", "x"), "get")
+    v2Completion(index, b, "fromTrait = reader.", arrayOf("read", "doubled"), "get")
+    v2Completion(index, b, "optional = maybe?.", arrayOf("get", "doubled"), "shifted")
+    v2Completion(index, b, "label.", arrayOf("length"), "size")
+    v2Completion(index, b, "values.", arrayOf("size", "lastIndex"), "length")
+    v2Completion(index, b, "Color.", arrayOf("Red", "Blue"), "code")
+    v2Completion(index, b, "Factory.", arrayOf("of"), "x")
+    v2Completion(index, b, "    val value = ", arrayOf("number", "label", "Box", "infer", "ArrayList", "eprintln", "return"), "recovered")
+    v2Completion(index, b, "import ", arrayOf("library"), "Box")
+    v2Completion(index, b, "import library.", arrayOf("Box", "Reader", "choice"), "get")
+    v2Completion(index, b, "catch { is ", arrayOf("Boom", "Fault"), "println")
+
+    v2Signature(index, b, "val selected = choice(", 2, 1, 0, "left: String")
+    v2Signature(index, b, "choice(\"a\",", 2, 1, 1, "right: String")
+    v2Signature(index, b, "val sum = choice(", 2, 0, 0, "left: Int")
+    v2Signature(index, b, "val box = Box(", 1, 0, 0, "value: Int")
+    v2Signature(index, b, "val applied = fn(1,", 1, 0, 1, "(Int, Int)")
+
+    val hints = index.inlayHints(b.fileId, 0, b.bytes.size)
+    val local = v2End(b, "var number")
+    v2Check("inferred val type hint", v2Hint(hints, v2End(b, "val length"), ": Int"))
+    v2Check("inferred var type hint", v2Hint(hints, local, ": Int"))
+    v2Check("inferred lambda parameter hint", v2Hint(hints, v2End(b, "{ item"), ": Int"))
+    v2Check("inferred error set hint", v2Hint(hints, v2End(b, "fun infer(fail: Boolean): !"), "Boom"))
+    val restricted = index.inlayHints(b.fileId, local - 1, local)
+    v2Check("range restricts inlay hints", restricted.size() == 1 && v2Hint(restricted, local, ": Int"))
+    val explicit = v2End(b, "val explicit")
+    v2Check("explicit type needs no hint", index.inlayHints(b.fileId, explicit, explicit).isEmpty())
+
+    val box = v2Name(a, "class Box", "Box")
+    val point = v2Name(a, "struct Point", "Point")
+    val reader = v2Name(a, "trait Reader", "Reader")
+    v2Check("type definition of inferred local",
+        index.typeDefinitionAt(b.fileId, v2Name(b, "val box", "box").start)?.nameSpan == box)
+    v2Check("type definition of a function call expression",
+        index.typeDefinitionAt(b.fileId, v2Name(b, "val fromFunction = pointAt", "pointAt").start)?.nameSpan == point)
+    v2Check("type definition of trait parameter",
+        index.typeDefinitionAt(b.fileId, v2Name(b, "fromTrait = reader", "reader").start)?.nameSpan == reader)
+    val classes = HashSet<Span>()
+    for (d in index.implementationsAt(a.fileId, reader.start)) classes.add(d.nameSpan)
+    v2Check("trait implementation locations", classes.size() == 2 && box in classes &&
+        v2Name(b, "class Other", "Other") in classes)
+    val methods = HashSet<Span>()
+    for (d in index.implementationsAt(a.fileId, v2Name(a, "    fun read", "read").start)) methods.add(d.nameSpan)
+    v2Check("trait method implementation locations", methods.size() == 2 &&
+        v2Name(a, "override fun read", "read") in methods && v2Name(b, "override fun read", "read") in methods)
+
+    val symbols = index.workspaceSymbols("oIc")
+    v2Check("case-insensitive substring workspace symbols", symbols.size() == 2)
+    for (d in symbols) v2Check("workspace symbol is a library overload", d.name == "choice" && d.fileId == a.fileId)
+    for (name in arrayOf("println", "recovered", "label", "Red"))
+        v2Check("workspace excludes '$name'", index.workspaceSymbols(name).isEmpty())
+
+    val lenses = index.codeLenses(b.fileId)
+    v2Check("run and test lenses", lenses.size() == 2)
+    for (lens in lenses) {
+        if (lens.targetName == "main")
+            v2Check("main lens", lens.title == "Run" && lens.command == "kit.runFile" &&
+                lens.span == v2Name(b, "fun main", "main"))
+        else v2Check("test lens", lens.title == "Run Test" && lens.command == "kit.runTest" &&
+            lens.targetName == "exampleTest" && lens.span == v2Name(b, "fun exampleTest", "exampleTest"))
+    }
+}
+
+private fun v2Renamed(index: AnalysisIndex, src: SourceText, marker: String, old: String, name: String): RenameResult {
+    val span = v2Name(src, marker, old)
+    val prepared = index.prepareRenameAt(src.fileId, span.start)
+    v2Check("prepare rename at '$marker'", prepared?.span == span && prepared?.placeholder == old)
+    val rename = index.renameAt(src.fileId, span.start, name)
+    v2Check("rename '$old' to '$name': ${rename.error}", rename.error.isEmpty() && !rename.edits.isEmpty())
+    return rename
+}
+
+private fun v2Refused(index: AnalysisIndex, src: SourceText, marker: String, old: String, name: String, reason: String) {
+    val rename = index.renameAt(src.fileId, v2Name(src, marker, old).start, name)
+    v2Check("refuse '$old' to '$name': ${rename.error}", rename.error == reason && rename.edits.isEmpty())
+}
+
+private fun v2Renames(index: AnalysisIndex, a: SourceText, b: SourceText) {
+    val klass = v2Renamed(index, b, "val box = Box", "Box", "Crate")
+    v2Check("class rename updates declaration", applySpanEdits(v2Text(a), klass.edits, a.fileId)
+        .contains("class Crate(val value: Int)"))
+    val crateClient = applySpanEdits(v2Text(b), klass.edits, b.fileId)
+    v2Check("class rename updates import, constructor and type use", crateClient.contains("import library.Crate\n") &&
+        crateClient.contains("val box = Crate(explicit)") && crateClient.contains("maybe: Crate?"))
+
+    val property = v2Renamed(index, b, "box.value", "value", "payload")
+    v2Check("property rename updates cross-file use",
+        applySpanEdits(v2Text(b), property.edits, b.fileId).contains("val value = box.payload"))
+    val propertyLib = applySpanEdits(v2Text(a), property.edits, a.fileId)
+    v2Check("property rename updates declaration and internal use",
+        propertyLib.contains("class Box(val payload: Int)") && propertyLib.contains("fun get(): Int = payload"))
+
+    val trait = v2Renamed(index, a, "    fun read", "read", "fetch")
+    val renamedLib = applySpanEdits(v2Text(a), trait.edits, a.fileId)
+    val renamedClient = applySpanEdits(v2Text(b), trait.edits, b.fileId)
+    v2Check("trait rename moves the entire dispatch slot",
+        !renamedLib.contains("read()") && !renamedClient.contains("read()") &&
+        renamedLib.contains("    fun fetch(): Int") && renamedLib.contains("override fun fetch()") &&
+        renamedClient.contains("override fun fetch()") && renamedClient.contains("reader.fetch()"))
+
+    val local = v2Renamed(index, a, "        val x", "x", "number")
+    v2Check("renaming a local expands field shorthand",
+        applySpanEdits(v2Text(a), local.edits, a.fileId).contains("val number = input\n        return Factory { x = number }"))
+    val field = v2Renamed(index, a, "    val x", "x", "amount")
+    v2Check("renaming a property expands field shorthand across files",
+        applySpanEdits(v2Text(b), field.edits, b.fileId).contains("val field = factory.amount") &&
+        applySpanEdits(v2Text(a), field.edits, a.fileId).contains("Factory { amount = x }"))
+
+    val choice = v2Renamed(index, b, "val sum = choice", "choice", "add")
+    // The aliased fixture is checked on a separate index because a shared alias refuses the entire rename.
+    val split = applySpanEdits(v2Text(b), choice.edits, b.fileId)
+    v2Check("renaming one overload splits the import", split.contains("import library.choice\n") &&
+        split.contains("import library.add\n") &&
+        split.contains("val sum = add(1, 2)") && split.contains("val selected = choice(\"a\", \"b\")"))
+    val overloads = applySpanEdits(v2Text(a), choice.edits, a.fileId)
+    v2Check("only selected overload declaration changes",
+        overloads.contains("fun add(left: Int") && overloads.contains("fun choice(left: String"))
+
+    v2Refused(index, b, "val box", "box", "fun", "invalid identifier 'fun'")
+    v2Refused(index, b, "val box", "box", "_", "invalid identifier '_'")
+    v2Refused(index, b, "val box", "box", "number", "cannot rename 'box': 'number' already exists in scope")
+    val string = v2Name(b, "label: String", "String")
+    v2Check("cannot prepare stdlib rename", index.prepareRenameAt(b.fileId, string.start) == null)
+    v2Refused(index, b, "label: String", "String", "Text", "cannot rename this symbol")
+}
+
+private class V2Program(stdDir: String) {
+    val diags = Diagnostics()
+    val program = Program()
+    val module = loadStd(stdDir)
+
+    private fun loadStd(stdDir: String): Int {
+        program.externalModule = program.addModule("std", false)
+        val files = try listDirectory(stdDir) catch { else -> panic("cannot list std") }
+        for (file in files) {
+            if (!file.isFile || !file.name.endsWith(".k")) continue
+            val path = "$stdDir/${file.name}"
+            val bytes = try readFileBytes(path) catch { else -> panic("cannot read $path") }
+            addSource(bytes, path, 0, diags, program)
+            program.numStdlibFiles++
+        }
+        return program.addModule("app", false)
+    }
+
+    fun add(path: String, text: String): SourceText {
+        val id = program.files.size()
+        addSource(text.toByteArray(), path, module, diags, program)
+        return diags.sourceOf(id)!!
+    }
+}
+
+fun toolingCheckAnalysisV2(stdDir: String, library: String, client: String, aliased: String) {
+    val baseline = V2Program(stdDir)
+    val a = baseline.add("library.k", library)
+    val b = baseline.add("client.k", client)
+    val index = analyzeProgram(baseline.program, baseline.diags)
+    if (baseline.diags.hasErrors()) {
+        println(baseline.diags.formatAll())
+        return
+    }
+    v2Queries(index, a, b)
+    v2Renames(index, a, b)
+
+    val withAlias = V2Program(stdDir)
+    val lib = withAlias.add("library.k", library)
+    withAlias.add("aliased.k", aliased)
+    val partial = withAlias.add("partial.k", "import library.Box\nfun partial(box: Box) { box.g }\n")
+    val aliasIndex = analyzeProgram(withAlias.program, withAlias.diags)
+    v2Check("partial member has a semantic error", withAlias.diags.hasErrors())
+    v2Completion(aliasIndex, partial, "box.g", arrayOf("get"), "value")
+    v2Refused(aliasIndex, lib, "fun choice", "choice", "add",
+        "cannot split an aliased import shared by multiple overloads")
+}
+
+private fun v2Action(actions: ArrayList<CodeActionItem>, title: String): CodeActionItem? {
+    for (action in actions) if (action.title == title) return action
+    println("missing code action '$title'")
+    return null
+}
+
+private fun v2CheckAction(actions: ArrayList<CodeActionItem>, src: SourceText,
+                          title: String, kind: String, expected: String) {
+    val action = v2Action(actions, title) ?: return
+    val text = applySpanEdits(v2Text(src), action.edits, src.fileId)
+    v2Check("code action '$title' edits: $text", action.kind == kind && text != v2Text(src) && text.contains(expected))
+}
+
+fun toolingCheckActionsV2(stdDir: String, library: String, fixes: String, broken: String) {
+    val fixture = V2Program(stdDir)
+    fixture.add("library.k", library)
+    val clean = fixture.add("fixes.k", fixes)
+    val bad = fixture.add("actions.k", broken)
+    val index = analyzeProgram(fixture.program, fixture.diags)
+    v2Check("code action fixture has semantic errors", fixture.diags.hasErrors())
+
+    val warnings = HashSet<String>()
+    for (d in fixture.diags.allDiagnostics()) if (d.loc.fileId == clean.fileId) warnings.add(d.code)
+    for (code in arrayOf("unused-import", "unused-variable", "redundant-safe-call", "redundant-not-null", "redundant-cast"))
+        v2Check("diagnostic for '$code'", code in warnings)
+    val edits = index.safeAutoFixes(clean.fileId)
+    val fixed = applySpanEdits(fixes, edits, clean.fileId)
+    v2Check("apply five safe fixes: $fixed", edits.size() == 5 && !fixed.contains("import library.Unused") &&
+        fixed.contains("val _unused = 1") && fixed.contains("return safe + (x) + asserted") &&
+        fixed.contains("val asserted = x\n") && fixed.contains("val safe = \"hello\".length"))
+
+    val recheck = V2Program(stdDir)
+    recheck.add("library.k", library)
+    val fixedFile = recheck.add("fixes.k", fixed)
+    val fixedIndex = analyzeProgram(recheck.program, recheck.diags)
+    v2Check("fixed program has zero diagnostics: ${recheck.diags.formatAll()}", recheck.diags.allDiagnostics().isEmpty())
+    v2Check("fixes are idempotent", fixedIndex.safeAutoFixes(fixedFile.fileId).isEmpty())
+
+    val actions = index.codeActions(bad.fileId, 0, bad.bytes.size, fixture.diags)
+    v2CheckAction(actions, bad, "Import library.hiddenNumber", "quickfix", "import library.hiddenNumber\n")
+    for (word in arrayOf("try", "try?", "try!"))
+        v2CheckAction(actions, bad, "Add '$word'", "quickfix", "fun bad(): Int = $word risky()")
+    v2CheckAction(actions, bad, "Implement missing members of Reader", "quickfix",
+        "override fun read(): Int { panic(\"TODO\") }")
+    val organized = v2Action(actions, "Organize imports")
+    if (organized != null) {
+        val text = applySpanEdits(broken, organized.edits, bad.fileId)
+        v2Check("organize imports removes unused imports", organized.kind == "source.organizeImports" &&
+            text.contains("import library.Reader\n") && !text.contains("import library.Unused"))
+    }
+}
+
+private fun v2Doc(uri: String): JsonObject = jsonObject().put("textDocument", jsonObject().put("uri", uri))
+
+private fun v2Position(line: Int, character: Int): JsonObject =
+    jsonObject().put("line", line).put("character", character)
+
+private fun v2Range(sl: Int, sc: Int, el: Int, ec: Int): JsonObject =
+    jsonObject().put("start", v2Position(sl, sc)).put("end", v2Position(el, ec))
+
+private fun v2Location(uri: String, line: Int, column: Int, len: Int): JsonObject =
+    jsonObject().put("uri", uri).put("range", v2Range(line, column, line, column + len))
+
+private fun v2At(uri: String, line: Int, column: Int): JsonObject = v2Doc(uri).put("position", v2Position(line, column))
+
+private fun v2Exchange(server: LspServer, method: String, params: JsonObject): JsonObject {
+    val message = jsonObject().put("jsonrpc", "2.0").put("id", 1).put("method", method).put("params", params)
+    val replies = server.handleMessage(message.toJson())
+    if (replies.size() != 1) {
+        println("expected one response for $method, got $replies")
+        return jsonObject()
+    }
+    val reply = (try? parseJson(replies[0]))?.asObject()
+    v2Check("JSON-RPC response envelope for $method: $reply",
+        reply?.getString("jsonrpc") == "2.0" && reply?.getInt("id") == 1)
+    return reply ?: jsonObject()
+}
+
+private fun v2Request(server: LspServer, method: String, params: JsonObject): JsonValue {
+    val reply = v2Exchange(server, method, params)
+    val value = reply["result"]
+    v2Check("successful $method response: $reply", value != null && reply["error"] == null)
+    return value ?: JsonNull()
+}
+
+private fun v2Capabilities(server: LspServer, root: String) {
+    val initialized = v2Request(server, "initialize", jsonObject().put("rootUri", root))
+    val caps = initialized.asObject()?.getObject("capabilities") ?: jsonObject()
+    for (name in arrayOf("referencesProvider", "inlayHintProvider", "typeDefinitionProvider",
+        "implementationProvider", "workspaceSymbolProvider"))
+        v2Check("advertised $name", caps.getBool(name) == true)
+    v2Check("advertised completion triggers", caps.getObject("completionProvider")?.getArray("triggerCharacters") ==
+        jsonArray().add(".").add("?"))
+    v2Check("advertised signature triggers", caps.getObject("signatureHelpProvider")?.getArray("triggerCharacters") ==
+        jsonArray().add("(").add(","))
+    v2Check("advertised prepare rename", caps.getObject("renameProvider")?.getBool("prepareProvider") == true)
+    v2Check("advertised action kinds", caps.getObject("codeActionProvider")?.getArray("codeActionKinds") ==
+        jsonArray().add("quickfix").add("source.organizeImports"))
+    v2Check("advertised code lenses", caps.getObject("codeLensProvider")?.getBool("resolveProvider") == false)
+}
+
+private fun v2References(server: LspServer, main: String, lib: String) {
+    val declaration = v2Location(lib, 6, 6, 6)
+    val imported = v2Location(main, 0, 16, 6)
+    val constructed = v2Location(main, 4, 17, 6)
+    for (include in arrayOf(true, false)) {
+        val params = v2At(main, 4, 17).put("context", jsonObject().put("includeDeclaration", include))
+        val refs = v2Request(server, "textDocument/references", params).asArray() ?: jsonArray()
+        val actual = HashSet<String>()
+        for (ref in refs.items) actual.add(ref.toJson())
+        v2Check("references with includeDeclaration=$include: $refs",
+            refs.size() == (if (include) 3 else 2) && (declaration.toJson() in actual) == include &&
+            imported.toJson() in actual && constructed.toJson() in actual)
+    }
+
+    val range = v2Range(4, 17, 4, 23)
+    val prepare = v2Request(server, "textDocument/prepareRename", v2At(main, 4, 17))
+    v2Check("prepare rename of Widget: $prepare", prepare == jsonObject().put("range", range).put("placeholder", "Widget"))
+    val renamed = v2Request(server, "textDocument/rename", v2At(main, 4, 17).put("newName", "Gadget"))
+    val changes = renamed.asObject()?.getObject("changes")
+    val expectedLib = jsonArray().add(jsonObject().put("range", v2Range(6, 6, 6, 12)).put("newText", "Gadget"))
+    val mainEdits = changes?.getArray(main) ?: jsonArray()
+    val want = HashSet<String>()
+    for (r in arrayOf(v2Range(0, 16, 0, 22), range))
+        want.add(jsonObject().put("range", r).put("newText", "Gadget").toJson())
+    v2Check("rename groups edits by URI: $renamed", changes?.getArray(lib) == expectedLib && mainEdits.size() == 2)
+    for (edit in mainEdits.items) v2Check("rename updates use or import: $edit", want.remove(edit.toJson()))
+    v2Check("both main locations were edited", want.isEmpty())
+    val refused = v2Exchange(server, "textDocument/rename", v2At(main, 4, 17).put("newName", "_"))
+    val error = refused.getObject("error")
+    v2Check("rename refusal: $refused", error?.getInt("code") == -32602 &&
+        error?.getString("message") == "invalid identifier '_'" && refused["result"] == null)
+}
+
+private fun v2EditorActions(server: LspServer, main: String) {
+    val hints = v2Request(server, "textDocument/inlayHint", v2Doc(main).put("range", v2Range(5, 0, 6, 0)))
+    v2Check("inlay hint response: $hints", hints == jsonArray().add(jsonObject()
+        .put("position", v2Position(5, 14)).put("label", ": Int").put("kind", 1)
+        .put("paddingLeft", false).put("paddingRight", false)))
+
+    val params = v2Doc(main).put("range", v2Range(0, 0, 10, 19))
+        .put("context", jsonObject().put("diagnostics", jsonArray()))
+    val actions = v2Request(server, "textDocument/codeAction", params).asArray() ?: jsonArray()
+    var prefix = false
+    var organize = false
+    for (value in actions.items) {
+        val action = value.asObject() ?: continue
+        val edits = action.getObject("edit")?.getObject("changes")?.getArray(main)
+        if (action.getString("title") == "Prefix unused variable 'unused' with '_'") {
+            prefix = action.getString("kind") == "quickfix" && action.getBool("isPreferred") == true &&
+                edits == jsonArray().add(jsonObject().put("range", v2Range(5, 8, 5, 8)).put("newText", "_"))
+        }
+        if (action.getString("title") == "Organize imports") {
+            organize = action.getString("kind") == "source.organizeImports" && edits != null && edits.size() == 1 &&
+                edits[0].asObject()?.getString("newText") == "import fixtures.Widget\n"
+        }
+    }
+    v2Check("code action edits: $actions", prefix && organize)
+
+    val lenses = v2Request(server, "textDocument/codeLens", v2Doc(main))
+    val runFile = jsonObject().put("title", "Run").put("command", "kit.runFile")
+        .put("arguments", jsonArray().add(main).add("main"))
+    val runTest = jsonObject().put("title", "Run Test").put("command", "kit.runTest")
+        .put("arguments", jsonArray().add(main).add("editorTest"))
+    val expected = jsonArray().add(jsonObject().put("range", v2Range(3, 4, 3, 8)).put("command", runFile))
+        .add(jsonObject().put("range", v2Range(10, 4, 10, 14)).put("command", runTest))
+    v2Check("code lens commands, locations and arguments: $lenses", lenses == expected)
+}
+
+fun toolingCheckLspV2(project: String) {
+    val main = filePathToUri("$project/src/Main.k")
+    val lib = filePathToUri("$project/src/Lib.k")
+    val server = LspServer()
+    v2Capabilities(server, filePathToUri(project))
+
+    // Query before opening any document to exercise root discovery from disk.
+    val symbols = v2Request(server, "workspace/symbol", jsonObject().put("query", "iDg"))
+    val expected = jsonArray().add(jsonObject().put("name", "Widget").put("kind", 5)
+        .put("containerName", "fixtures").put("location", v2Location(lib, 6, 6, 6)))
+    v2Check("workspace symbol from unopened Lib.k: $symbols", symbols == expected)
+    val ignored = v2Request(server, "workspace/symbol", jsonObject().put("query", "Ignored"))
+    v2Check("workspace excludes build/Ignored.k: $ignored", ignored == jsonArray())
+
+    val completion = v2Request(server, "textDocument/completion", v2At(main, 6, 22)).asObject()
+    val items = completion?.getArray("items") ?: jsonArray()
+    var method = false
+    var property = false
+    for (value in items.items) {
+        val item = value.asObject() ?: continue
+        if (item.getString("label") == "read") method = item.getInt("kind") == 2 && item.getString("insertText") == "read"
+        if (item.getString("label") == "value") property = item.getInt("kind") == 5
+    }
+    v2Check("member completion response: $completion", completion?.getBool("isIncomplete") == false && method && property)
+
+    val sig = v2Request(server, "textDocument/signatureHelp", v2At(main, 4, 24)).asObject()
+    val signatures = sig?.getArray("signatures") ?: jsonArray()
+    v2Check("constructor signature response: $sig", sig?.getInt("activeSignature") == 0 &&
+        sig?.getInt("activeParameter") == 0 && signatures.size() == 1 &&
+        signatures[0].asObject()?.getArray("parameters") == jsonArray().add(jsonObject()
+            .put("label", "value").put("documentation", "Int")))
+
+    v2References(server, main, lib)
+    v2EditorActions(server, main)
+
+    val type = v2Request(server, "textDocument/typeDefinition", v2At(main, 4, 8))
+    v2Check("type definition of inferred widget local: $type", type == v2Location(lib, 6, 6, 6))
+    val implementations = v2Request(server, "textDocument/implementation", v2At(lib, 2, 6))
+    v2Check("trait implementation location: $implementations", implementations == jsonArray().add(v2Location(lib, 6, 6, 6)))
+}
+)KIT";
+
+std::string call(std::string_view fn, std::initializer_list<std::string_view> texts) {
+  static image_test::DriverVm state({{"tooling_lsp_v2_test.k", kDriver}});
+  Vm& vm = *state.vm;
+  HandleScope scope(vm.heap());
+  std::vector<std::unique_ptr<Handle<StringObject>>> handles;
+  std::vector<Value> args;
+  for (std::string_view text : texts) {
+    handles.push_back(std::make_unique<Handle<StringObject>>(
+        vm.heap(), vm.heap().alloc_string(vm.types().string_mt(), text)));
+    REQUIRE(handles.back()->get() != nullptr);
+  }
+  for (const auto& handle : handles) {
+    args.push_back(Value{Type::ref_string(), reinterpret_cast<uint64_t>(handle->get())});
+  }
+  std::string out;
+  std::expected<Value, std::string> result;
+  {
+    image_test::OutputCaptureGuard capture(vm, &out);
+    result = vm.call(fn, args);
+  }
+  while (!handles.empty()) handles.pop_back();
+  if (!result) std::println(stderr, "  runtime error: {}", result.error());
+  REQUIRE(result.has_value());
+  return out;
+}
+
+struct LspProject {
+  std::filesystem::path path;
+
+  LspProject() {
+    auto pattern = (std::filesystem::temp_directory_path() / "kit-lsp-v2-XXXXXX").string();
+    const char* dir = ::mkdtemp(pattern.data());
+    REQUIRE(dir != nullptr);
+    path = std::filesystem::canonical(dir);
+  }
+
+  ~LspProject() {
+    std::error_code ignored;
+    std::filesystem::remove_all(path, ignored);
+  }
+
+  void write(std::string_view file, std::string_view content) const {
+    std::ofstream out(path / file);
+    out << content;
+    out.close();
+    REQUIRE(out.good());
+  }
+};
+
+}  // namespace
+
+TEST(tooling_analysis_v2) {
+  CHECK_EQ(call("toolingCheckAnalysisV2", {KIT_SOURCE_DIR "/std", kLibrary, kClient, kAliased}), "");
+  CHECK_EQ(call("toolingCheckActionsV2", {KIT_SOURCE_DIR "/std", kLibrary, kFixes, kActionErrors}), "");
+}
+
+TEST(tooling_lsp_v2_protocol) {
+  LspProject project;
+  REQUIRE(std::filesystem::create_directory(project.path / "src"));
+  REQUIRE(std::filesystem::create_directory(project.path / "build"));
+  project.write("kit.toml", "[module]\nname = \"lsp-v2-fixture\"\nkind = \"app\"\n");
+  project.write("src/Lib.k", kProtocolLib);
+  project.write("src/Main.k", kProtocolMain);
+  project.write("build/Ignored.k", "class Ignored\n");
+  CHECK_EQ(call("toolingCheckLspV2", {project.path.string()}), "");
+}

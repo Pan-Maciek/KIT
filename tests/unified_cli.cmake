@@ -198,8 +198,98 @@ if(NOT bogus_rc EQUAL 2 OR NOT bogus_err MATCHES "kit fmt: unknown flag '--bogus
 endif()
 run_expect("fmt --stdout --check" 2 ""
   ${KIT_SELF} fmt --stdout --check ${FMT}/dirty.k)
-run_expect("fmt --fix" 2 ""
-  ${KIT_SELF} fmt --fix ${FMT}/dirty.k)
+
+# Semantic fixes use the surrounding project, including imports from unopened files.
+set(FIX ${FMT}/fix_project)
+file(MAKE_DIRECTORY "${FIX}/src")
+file(WRITE "${FIX}/kit.toml" "[module]\nname = \"fmt-fixture\"\nkind = \"app\"\n")
+file(WRITE "${FIX}/src/Lib.k" "package lib\n\nclass Unused\n")
+set(fix_file "${FIX}/src/Main.k")
+file(WRITE "${fix_file}" [=[
+import lib.Unused
+
+fun   clean(x:Int):Int{
+val unused=1
+val asserted=x!!
+return x as Int+asserted
+}
+]=])
+file(MD5 "${fix_file}" fix_md5)
+set(fixed_text [=[
+fun clean(x: Int): Int {
+    val _unused = 1
+    val asserted = x
+    return x + asserted
+}
+]=])
+run_expect("fmt --fix --stdout" 0 "${fixed_text}"
+  ${KIT_SELF} fmt --fix --stdout "${fix_file}")
+run_match("fmt --fix --diff" 0
+  "--- a/.*Main\\.k\n\\+\\+\\+ b/.*Main\\.k\n@@ .*\n-import lib\\.Unused\n.*\\+    val _unused = 1"
+  ${KIT_SELF} fmt --fix --diff "${fix_file}")
+run_match("fmt --fix --check before fixes" 1 "Main\\.k\n$"
+  ${KIT_SELF} fmt --fix --check "${fix_file}")
+file(MD5 "${fix_file}" md5_now)
+if(NOT md5_now STREQUAL fix_md5)
+  message(FATAL_ERROR "fmt --fix in a reporting mode rewrote Main.k")
+endif()
+
+run_expect("fmt --fix in place" 0 ""
+  ${KIT_SELF} fmt --fix "${fix_file}")
+file(READ "${fix_file}" fixed_on_disk)
+if(NOT fixed_on_disk STREQUAL fixed_text)
+  message(FATAL_ERROR "fmt --fix in place wrote unexpected text:\n${fixed_on_disk}")
+endif()
+run_expect("fmt --fix --check after fixes" 0 ""
+  ${KIT_SELF} fmt --fix --check "${fix_file}")
+
+file(WRITE "${FMT}/fix_stdin.txt" [=[
+fun   clean(x:Int):Int{
+val unused=1
+val asserted=x!!
+return x as Int+asserted
+}
+]=])
+foreach(mode IN ITEMS "" "--check" "--stdout")
+  execute_process(COMMAND ${KIT_SELF} fmt --fix --stdin ${mode}
+                  WORKING_DIRECTORY "${FMT}" INPUT_FILE "${FMT}/fix_stdin.txt"
+                  OUTPUT_VARIABLE fix_out ERROR_VARIABLE fix_err RESULT_VARIABLE fix_rc)
+  if(mode STREQUAL "")
+    set(expected_rc 0)
+    set(expected_out "${fixed_text}")
+  elseif(mode STREQUAL "--check")
+    set(expected_rc 1)
+    set(expected_out "<stdin>\n")
+  else()
+    set(expected_rc 2)
+    set(expected_out "")
+  endif()
+  if(NOT fix_rc EQUAL expected_rc OR NOT fix_out STREQUAL expected_out)
+    message(FATAL_ERROR "fmt --fix --stdin ${mode}: rc=${fix_rc}\n${fix_out}\n${fix_err}")
+  endif()
+endforeach()
+
+file(COPY_FILE "${FMT}/fix_stdin.txt" "${FMT}/spacing.k")
+run_expect("plain fmt in place leaves semantic issues intact" 0 ""
+  ${KIT_SELF} fmt "${FMT}/spacing.k")
+file(READ "${FMT}/spacing.k" spacing_text)
+set(expected_spacing [=[
+fun clean(x: Int): Int {
+    val unused = 1
+    val asserted = x!!
+    return x as Int + asserted
+}
+]=])
+if(NOT spacing_text STREQUAL expected_spacing)
+  message(FATAL_ERROR "plain fmt changed more than spacing:\n${spacing_text}")
+endif()
+
+run_expect("fmt --fix broken.k" 1 ""
+  ${KIT_SELF} fmt --fix "${FMT}/broken.k")
+file(MD5 "${FMT}/broken.k" md5_now)
+if(NOT md5_now STREQUAL broken_md5)
+  message(FATAL_ERROR "fmt --fix rewrote broken.k")
+endif()
 
 # 3d. lsp (framed JSON-RPC over real stdin and stdout)
 set(LSP ${WORK}/lsp_work)
@@ -207,6 +297,11 @@ file(MAKE_DIRECTORY "${LSP}")
 set(lsp_sample [=[error object Boom
 /// Returns a number 😀.
 fun  run(): Boom!Int = 7
+
+fun main() {
+    val value = try! run()
+    println(value)
+}
 ]=])
 file(WRITE "${LSP}/sample.k" "${lsp_sample}")
 set(lsp_uri "file://${LSP}/sample.k")
@@ -227,7 +322,14 @@ lsp_frame([=[{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDoc
 lsp_frame([=[{"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":"@lsp_uri@"},"position":{"line":2,"character":5}}}]=])
 lsp_frame([=[{"jsonrpc":"2.0","id":3,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":"@lsp_uri@"}}}]=])
 lsp_frame([=[{"jsonrpc":"2.0","id":4,"method":"textDocument/formatting","params":{"textDocument":{"uri":"@lsp_uri@"},"options":{"tabSize":4,"insertSpaces":true}}}]=])
-lsp_frame([=[{"jsonrpc":"2.0","id":5,"method":"shutdown"}]=])
+lsp_frame([=[{"jsonrpc":"2.0","id":5,"method":"textDocument/codeLens","params":{"textDocument":{"uri":"@lsp_uri@"}}}]=])
+lsp_frame([=[{"jsonrpc":"2.0","id":6,"method":"textDocument/inlayHint","params":{"textDocument":{"uri":"@lsp_uri@"},"range":{"start":{"line":5,"character":0},"end":{"line":6,"character":0}}}}]=])
+lsp_frame([=[{"jsonrpc":"2.0","id":7,"method":"textDocument/references","params":{"textDocument":{"uri":"@lsp_uri@"},"position":{"line":5,"character":21},"context":{"includeDeclaration":true}}}]=])
+lsp_frame([=[{"jsonrpc":"2.0","id":8,"method":"textDocument/prepareRename","params":{"textDocument":{"uri":"@lsp_uri@"},"position":{"line":5,"character":21}}}]=])
+lsp_frame([=[{"jsonrpc":"2.0","id":9,"method":"textDocument/rename","params":{"textDocument":{"uri":"@lsp_uri@"},"position":{"line":5,"character":21},"newName":"number"}}]=])
+lsp_frame([=[{"jsonrpc":"2.0","id":10,"method":"textDocument/rename","params":{"textDocument":{"uri":"@lsp_uri@"},"position":{"line":5,"character":21},"newName":"fun"}}]=])
+lsp_frame([=[{"jsonrpc":"2.0","id":11,"method":"workspace/symbol","params":{"query":"MAI"}}]=])
+lsp_frame([=[{"jsonrpc":"2.0","id":12,"method":"shutdown"}]=])
 lsp_frame([=[{"jsonrpc":"2.0","method":"exit"}]=])
 
 execute_process(COMMAND ${KIT_SELF} lsp
@@ -271,6 +373,15 @@ lsp_read_frame(lsp_init)
 lsp_expect_field("${lsp_init}" 1 id)
 lsp_expect_field("${lsp_init}" kit result serverInfo name)
 lsp_expect_field("${lsp_init}" ON result capabilities hoverProvider)
+foreach(provider IN ITEMS referencesProvider inlayHintProvider typeDefinitionProvider
+                          implementationProvider workspaceSymbolProvider)
+  lsp_expect_field("${lsp_init}" ON result capabilities ${provider})
+endforeach()
+lsp_expect_field("${lsp_init}" "." result capabilities completionProvider triggerCharacters 0)
+lsp_expect_field("${lsp_init}" "," result capabilities signatureHelpProvider triggerCharacters 1)
+lsp_expect_field("${lsp_init}" ON result capabilities renameProvider prepareProvider)
+lsp_expect_field("${lsp_init}" OFF result capabilities codeLensProvider resolveProvider)
+lsp_expect_field("${lsp_init}" quickfix result capabilities codeActionProvider codeActionKinds 0)
 
 lsp_read_frame(lsp_diagnostics)
 lsp_expect_field("${lsp_diagnostics}" textDocument/publishDiagnostics method)
@@ -299,13 +410,57 @@ if(NOT lsp_edit_count EQUAL 1)
 endif()
 lsp_expect_field("${lsp_format}" 0 result 0 range start line)
 lsp_expect_field("${lsp_format}" 0 result 0 range start character)
-lsp_expect_field("${lsp_format}" 3 result 0 range end line)
+lsp_expect_field("${lsp_format}" 8 result 0 range end line)
 lsp_expect_field("${lsp_format}" 0 result 0 range end character)
 string(REPLACE "fun  run" "fun run" lsp_formatted "${lsp_sample}")
 lsp_expect_field("${lsp_format}" "${lsp_formatted}" result 0 newText)
 
+lsp_read_frame(lsp_lenses)
+lsp_expect_field("${lsp_lenses}" 5 id)
+lsp_expect_field("${lsp_lenses}" kit.runFile result 0 command command)
+lsp_expect_field("${lsp_lenses}" "${lsp_uri}" result 0 command arguments 0)
+lsp_expect_field("${lsp_lenses}" main result 0 command arguments 1)
+lsp_expect_field("${lsp_lenses}" 4 result 0 range start line)
+
+lsp_read_frame(lsp_hints)
+lsp_expect_field("${lsp_hints}" 6 id)
+lsp_expect_field("${lsp_hints}" ": Int" result 0 label)
+lsp_expect_field("${lsp_hints}" 5 result 0 position line)
+lsp_expect_field("${lsp_hints}" 13 result 0 position character)
+
+lsp_read_frame(lsp_refs)
+lsp_expect_field("${lsp_refs}" 7 id)
+lsp_expect_field("${lsp_refs}" "${lsp_uri}" result 0 uri)
+lsp_expect_field("${lsp_refs}" 2 result 0 range start line)
+lsp_expect_field("${lsp_refs}" "${lsp_uri}" result 1 uri)
+lsp_expect_field("${lsp_refs}" 5 result 1 range start line)
+
+lsp_read_frame(lsp_prepare)
+lsp_expect_field("${lsp_prepare}" 8 id)
+lsp_expect_field("${lsp_prepare}" run result placeholder)
+lsp_expect_field("${lsp_prepare}" 21 result range start character)
+lsp_expect_field("${lsp_prepare}" 24 result range end character)
+
+lsp_read_frame(lsp_rename)
+lsp_expect_field("${lsp_rename}" 9 id)
+foreach(edit RANGE 0 1)
+  lsp_expect_field("${lsp_rename}" number result changes "${lsp_uri}" ${edit} newText)
+endforeach()
+lsp_expect_field("${lsp_rename}" 2 result changes "${lsp_uri}" 0 range start line)
+lsp_expect_field("${lsp_rename}" 5 result changes "${lsp_uri}" 1 range start line)
+
+lsp_read_frame(lsp_refused)
+lsp_expect_field("${lsp_refused}" 10 id)
+lsp_expect_field("${lsp_refused}" -32602 error code)
+lsp_expect_field("${lsp_refused}" "invalid identifier 'fun'" error message)
+
+lsp_read_frame(lsp_workspace)
+lsp_expect_field("${lsp_workspace}" 11 id)
+lsp_expect_field("${lsp_workspace}" main result 0 name)
+lsp_expect_field("${lsp_workspace}" "${lsp_uri}" result 0 location uri)
+
 lsp_read_frame(lsp_shutdown)
-lsp_expect_field("${lsp_shutdown}" 5 id)
+lsp_expect_field("${lsp_shutdown}" 12 id)
 string(JSON lsp_shutdown_type TYPE "${lsp_shutdown}" result)
 if(NOT lsp_shutdown_type STREQUAL "NULL" OR NOT lsp_out STREQUAL "")
   message(FATAL_ERROR "lsp stdio: unexpected shutdown response or trailing output:\n${lsp_shutdown}${lsp_out}")
