@@ -5,7 +5,15 @@
 // parser itself) cannot overflow the stack. Same limit as src/front/parser.cpp.
 private val kMaxDepth = 256
 
+// Soft keywords that can start a top-level declaration.
+internal fun isSoftDeclWord(s: String): Boolean = when (s) {
+    "struct", "trait", "type", "error", "private", "internal", "sealed", "enum", "operator", "external" -> true
+    else -> false
+}
+
 class ParserCursor(private val toks: ArrayList<Token>, private val diags: Diagnostics) {
+    // The text the tokens came from, to quote a literal in an error.
+    internal var source: SourceText? = null
     private var pos: Int = 0
     private val nlIgnored: ArrayList<Boolean> = ArrayList<Boolean>()
     private var failed: Boolean = false
@@ -42,9 +50,15 @@ class ParserCursor(private val toks: ArrayList<Token>, private val diags: Diagno
 
     internal fun describe(t: Token): String = when (t.kind) {
         Tk.Ident -> "identifier '${t.text}'"
-        Tk.IntLit, Tk.DoubleLit -> "number '${t.text}'"
+        Tk.IntLit, Tk.DoubleLit -> "number '${literalText(t)}'"
         Tk.Eof -> "end of file"
         else -> tkName(t.kind)
+    }
+
+    // Number tokens carry no text of their own.
+    private fun literalText(t: Token): String {
+        val src = source
+        return if (t.text.isEmpty() && src != null) src.textOf(t.loc) else t.text
     }
 
     // Adds `add` to the nesting depth; on overflow reports an error, stops
@@ -85,6 +99,16 @@ class ParserCursor(private val toks: ArrayList<Token>, private val diags: Diagno
         return t
     }
 
+    // After the ',' of a list of types: whether the list stops here, keeping what it has. The missing `what` or
+    // closing bracket is still reported (here or by the caller's `expect`).
+    internal fun typeListEnds(what: String): Boolean {
+        if (at(Tk.Gt)) {
+            expect(Tk.Ident, what)
+            return true
+        }
+        return at(Tk.RParen) || at(Tk.RBrace) || at(Tk.Eof)
+    }
+
     internal fun dummyExpr(): Expr = NullLitExpr(cur().loc)
     internal fun dummyType(): TypeNode = TypeNode("<error>", cur().loc, ArrayList<TypeNode>(), false)
 
@@ -116,8 +140,8 @@ class ParserCursor(private val toks: ArrayList<Token>, private val diags: Diagno
         if (pos == start && !at(Tk.Eof)) advance()
         while (!at(Tk.Eof)) {
             val k = cur().kind
-            if ((k == Tk.KwFun || k == Tk.KwClass || k == Tk.KwInterface ||
-                 k == Tk.KwVal || k == Tk.KwVar || k == Tk.At) && (cur().nlBefore || pos == 0)) {
+            if ((k == Tk.KwFun || k == Tk.KwClass || k == Tk.KwInterface || k == Tk.KwVal || k == Tk.KwVar ||
+                 k == Tk.At || (k == Tk.Ident && isSoftDeclWord(cur().text))) && (cur().nlBefore || pos == 0)) {
                 return
             }
             advance()

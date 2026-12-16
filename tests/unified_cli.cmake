@@ -82,6 +82,35 @@ if(NOT drv_rc EQUAL 0 OR NOT drv_out MATCHES "passed, 0 failed\n$")
   message(FATAL_ERROR "test driver failed (rc=${drv_rc}):\n${drv_out}\n${drv_err}")
 endif()
 
+# 3b. version, machine-readable check and test output
+run_expect("version" 0 "kit 0.1.0 (x86_64)\n"
+  ${KIT_SELF} version)
+run_expect("--version" 0 "kit 0.1.0 (x86_64)\n"
+  ${KIT_SELF} --version)
+run_expect("version --json" 0 "{\"version\":\"0.1.0\",\"arch\":\"x86_64\"}\n"
+  ${KIT_SELF} version --json)
+
+run_match("check --json gcd.k" 0 "^\\{\"ok\":true,\"diagnostics\":\\[\\]\\}\n$"
+  ${KIT_SELF} check --json ${SRC_DIR}/examples/gcd.k)
+run_match("check --json type_error.k" 1 "\"ok\":false.*\"line\":[0-9]+.*\"severity\":\"error\""
+  ${KIT_SELF} check --json ${SRC_DIR}/tests/data/type_error.k)
+
+run_match("test --list Passing.k" 0 "valueAssertions\t[^\n]*Passing\\.k:[0-9]+\n"
+  ${KIT_SELF} test --list ${SRC_DIR}/tests/data/testrunner/Passing.k)
+run_match("test --list --json Passing.k" 0 "^\\{\"tests\":\\[\\{\"name\":\"[a-zA-Z]+\",\"file\":\"[^\"]*Passing\\.k\",\"line\":[0-9]+,\"col\":[0-9]+\\}"
+  ${KIT_SELF} test --list --json ${SRC_DIR}/tests/data/testrunner/Passing.k)
+run_match("test --list metrics-core" 0 "^metrics\\.countsIncrements\t[^\n]*RegistryTest\\.k:[0-9]+\n$"
+  ${KIT_SELF} test --list ${SRC_DIR}/tests/data/projects/metrics-core)
+run_match("test --list --json metrics-core" 0 "^\\{\"tests\":\\[\\{\"name\":\"metrics\\.countsIncrements\""
+  ${KIT_SELF} test --list --json ${SRC_DIR}/tests/data/projects/metrics-core)
+
+run_match("test --json Passing.k" 0 "^\\{\"passed\":4,\"failed\":0,"
+  ${KIT_SELF} test --json ${SRC_DIR}/tests/data/testrunner/Passing.k)
+run_match("test --json Failing.k" 1 "\"passed\":1,\"failed\":4.*\"status\":\"fail\""
+  ${KIT_SELF} test --json ${SRC_DIR}/tests/data/testrunner/Failing.k)
+run_match("test --json Failing.k --filter still" 0 "^\\{\"passed\":1,\"failed\":0,"
+  ${KIT_SELF} test --json ${SRC_DIR}/tests/data/testrunner/Failing.k --filter still)
+
 # 4. build (executables, .klib, --image-only)
 run_expect("build fib_self" 0 ""
   ${KIT_SELF} build ${SRC_DIR}/examples/fib.k -o ${WORK}/fib_self)

@@ -45,19 +45,19 @@ fun lowerProgram(program: Program): IrModule {
     }
     // Order: enum singletons, then enum entries arrays, then user globals.
     for (g in program.globals) {
-        if (g.enumOwner != null && !g.isEnumEntriesArray && reach.has(g) && program.emits(g.loc.file)) {
+        if (g.enumOwner != null && !g.isEnumEntriesArray && reach.has(g) && program.emits(g.loc.fileId)) {
             mod.globals.add(irGlobal(g))
             emittedGlobals.add(g)
         }
     }
     for (g in program.globals) {
-        if (g.isEnumEntriesArray && reach.has(g) && program.emits(g.loc.file)) {
+        if (g.isEnumEntriesArray && reach.has(g) && program.emits(g.loc.fileId)) {
             mod.globals.add(irGlobal(g))
             emittedGlobals.add(g)
         }
     }
     for (g in program.globals) {
-        if (g.enumOwner == null && reach.has(g) && program.emits(g.loc.file)) {
+        if (g.enumOwner == null && reach.has(g) && program.emits(g.loc.fileId)) {
             mod.globals.add(irGlobal(g))
             emittedGlobals.add(g)
         }
@@ -200,7 +200,7 @@ fun globalInitName(program: Program, g: GlobalSym): String {
     if (eo != null) return "${eo.irBase()}::__init"
     val errorClass = g.errorObject
     if (errorClass != null) return "${errorClass.irBase()}::__init"  // apart from the file's properties
-    return "${program.irPrefixOfFile(g.loc.file)}__init.${g.loc.file}"
+    return "${program.irPrefixOfFile(g.loc.fileId)}__init.${g.loc.fileId}"
 }
 
 // The type parameters of a function's IR header: a method of a generic

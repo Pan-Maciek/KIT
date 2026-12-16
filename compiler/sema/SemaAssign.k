@@ -106,7 +106,7 @@ class AssignChecker(val body: BodyChecker) {
             val g = checker.topLevel.globals[checker.topKey(target.name, target.loc)]
             if (g != null) {
                 target.global = g
-                checker.checkTopAccess(g.loc.file, g.isPrivate, g.name, target.loc)
+                checker.checkTopAccess(g.loc.fileId, g.isPrivate, g.name, target.loc)
                 body.names.checkInitialized(g, target.loc)
                 val gt = body.ensureType(g, target.loc)
                 target.type = gt

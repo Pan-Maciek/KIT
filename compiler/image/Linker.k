@@ -687,7 +687,9 @@ private fun checkModules(
             } else {
                 val c = classes[ci.calleeIndex]
                 try checkUse(f.name, f.meta, c.name, c.meta, "", defs, implicitMod)
-                try checkUse(f.name, f.meta, c.name, c.vtable[ci.slotIndex].meta, ci.method, defs, implicitMod)
+                if (c.meta.kind != GeneratedKind.Tuple) {
+                    try checkUse(f.name, f.meta, c.name, c.vtable[ci.slotIndex].meta, ci.method, defs, implicitMod)
+                }
             }
         }
         for (mr in fn.members) {
@@ -700,7 +702,7 @@ private fun checkModules(
             } else {
                 val c = classes[mr.classIndex]
                 try checkUse(f.name, f.meta, c.name, c.meta, "", defs, implicitMod)
-                if (mr.fieldIndex >= 0) {
+                if (mr.fieldIndex >= 0 && c.meta.kind != GeneratedKind.Tuple) {
                     try checkUse(f.name, f.meta, c.name, c.fields[mr.fieldIndex].meta, mr.field, defs, implicitMod)
                 }
             }
@@ -771,7 +773,7 @@ private fun checkUse(
     defs: HashMap<String, ImgModuleDef>,
     implicitMod: String
 ): LinkError!Unit {
-    if (toMeta.kind == "tuple" || fromMeta.kind == "tuple") return
+    if (toMeta.kind == GeneratedKind.Tuple || fromMeta.kind == GeneratedKind.Tuple) return
     val a = moduleOfName(from, implicitMod)
     val b = moduleOfName(to, implicitMod)
     if (a == b) return

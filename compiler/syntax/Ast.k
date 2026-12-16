@@ -625,12 +625,18 @@ class ClassDecl(
 }
 
 // `import a.b.C`, `import a.b.C as D` or `import a.b.*`.
-class ImportDecl(val loc: SourceLoc, val path: String, val alias: String, val star: Boolean)
+class ImportDecl(val loc: SourceLoc, val path: String, val alias: String, val star: Boolean) {
+    // Cut short by a syntax error (`import foo.`): kept for tools, ignored by the checker.
+    var incomplete: Boolean = false
+}
 
 class AstFile {
     // The file's `package` (empty: the root package). Top-level declaration
     // names are stored fully qualified (`a.b.Foo`), except `main`.
     var pkg: String = ""
+    // The text the file was parsed from, and its comments and blank lines if the parser was asked for them.
+    var source: SourceText? = null
+    var trivia: ArrayList<Trivia>? = null
     val imports: ArrayList<ImportDecl> = ArrayList<ImportDecl>()
     val globals: ArrayList<GlobalDecl> = ArrayList<GlobalDecl>()
     val funs: ArrayList<FunDecl> = ArrayList<FunDecl>()

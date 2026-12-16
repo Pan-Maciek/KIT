@@ -668,7 +668,7 @@ class Reachability(val prog: Program) {
         if (prog.emitModule != null) {
             // One module of a separate compilation: every declaration is a
             // root.
-            for (g in prog.globals) if (prog.emits(g.loc.file)) mark(g)
+            for (g in prog.globals) if (prog.emits(g.loc.fileId)) mark(g)
             for (c in prog.classes) {
                 if (c.isInstance() || !prog.emits(c.fileId)) continue
                 mark(c)
@@ -686,7 +686,7 @@ class Reachability(val prog: Program) {
             for (c in prog.primitiveClassList) if (prog.emits(c.fileId)) markPrimitiveBox(c)
         }
         for (g in prog.globals) {
-            if (prog.emitModule == null && !prog.isStdlib(g.loc.file)) mark(g)
+            if (prog.emitModule == null && !prog.isStdlib(g.loc.fileId)) mark(g)
         }
         for (c in prog.classes) {
             if (prog.emitModule == null && !prog.isStdlib(c.fileId)) {

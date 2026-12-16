@@ -48,11 +48,11 @@ internal fun globalMeta(program: Program, g: GlobalSym): IrMeta {
     val errorClass = g.errorObject
     if (errorClass != null) {
         val ev = classVisibility(errorClass)
-        return IrMeta(ev, GeneratedKind.Source, "", privateFile(program, ev, g.loc.file))
+        return IrMeta(ev, GeneratedKind.Source, "", privateFile(program, ev, g.loc.fileId))
     }
     val decl = g.decl
     val v = if (eo != null) classVisibility(eo) else visibilityOf(g.isPrivate, decl != null && decl.isInternal)
-    return IrMeta(v, GeneratedKind.Source, "", privateFile(program, v, g.loc.file))
+    return IrMeta(v, GeneratedKind.Source, "", privateFile(program, v, g.loc.fileId))
 }
 
 // A `module` line for every module with declarations in the output.

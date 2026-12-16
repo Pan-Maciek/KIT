@@ -86,7 +86,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         val shown = displayName(tpl, args)
         val c = ClassSym(
             prog.allocId(), shown, shown, tpl, tpl, args,
-            tpl.isPrivate, tpl.isTrait, tpl.isSealed, tpl.isEnum, tpl.loc.file
+            tpl.isPrivate, tpl.isTrait, tpl.isSealed, tpl.isEnum, tpl.loc.fileId
         )
         c.genericDef = def
         c.irPrefix = def.irPrefix

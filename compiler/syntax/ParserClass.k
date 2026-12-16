@@ -3,6 +3,9 @@
 class ClassParser(private val parser: Parser) {
     private val c: ParserCursor = parser.cursor
 
+    // The name of a declaration, "" if a syntax error left it without one.
+    private fun declName(name: Token): String = if (name.kind == Tk.Ident) name.text else ""
+
     private fun parseSupertypes(out: ArrayList<SuperTypeEntry>) {
         if (!c.at(Tk.Colon)) return
         c.advance()
@@ -62,7 +65,7 @@ class ClassParser(private val parser: Parser) {
         val members = ArrayList<ClassMember>()
         if (!c.failed() && c.at(Tk.LBrace)) parseClassBody(true, false, name.text, entries, members)
         val cd = ClassDecl(
-            name.text, name.loc, tps, mods.isPrivate, mods.isSealed, false,
+            declName(name), name.loc, tps, mods.isPrivate, mods.isSealed, false,
             params, supers, entries, members
         )
         cd.isInternal = mods.isInternal
@@ -84,7 +87,7 @@ class ClassParser(private val parser: Parser) {
             val pname = c.expect(Tk.Ident, "(parameter name)")
             c.expect(Tk.Colon, "after parameter name")
             val pt = parser.types.parseType()
-            params.add(CtorParam(CtorParamKind.Plain, false, pname.text, pname.loc, pt))
+            if (pname.kind == Tk.Ident) params.add(CtorParam(CtorParamKind.Plain, false, pname.text, pname.loc, pt))
             if (!c.at(Tk.Comma)) break
             c.advance()
         }
@@ -127,7 +130,7 @@ class ClassParser(private val parser: Parser) {
                 val pt = parser.types.parseType()
                 val cp = CtorParam(kind, priv, pname.text, pname.loc, pt)
                 cp.isInternal = intl
-                params.add(cp)
+                if (pname.kind == Tk.Ident) params.add(cp)
                 if (!c.at(Tk.Comma)) break
                 c.advance()
             }
@@ -145,12 +148,12 @@ class ClassParser(private val parser: Parser) {
             val pd = m.prop
             if (pd != null && pd.offset >= 0 && !c.failed()) c.fail(pd.loc, "'@FieldOffset' is only allowed on a struct field")
         }
-        if (mods.isEnum) {
+        if (mods.isEnum && !c.failed()) {
             addEnumToString(members, name.loc)
             addEnumHashCode(members, name.loc)
         }
         val cd = ClassDecl(
-            name.text, name.loc, tps, mods.isPrivate, false, mods.isEnum,
+            declName(name), name.loc, tps, mods.isPrivate, false, mods.isEnum,
             params, supers, entries, members
         )
         cd.isInternal = mods.isInternal
@@ -202,7 +205,7 @@ class ClassParser(private val parser: Parser) {
         if (!c.failed() && c.at(Tk.Colon)) c.fail("errors cannot implement traits or inherit from classes")
         if (!c.failed() && c.at(Tk.LBrace) && !c.cur().nlBefore) c.fail("errors cannot have a body yet")
         val cd = ClassDecl(
-            name.text, name.loc, ArrayList<TypeParam>(), mods.isPrivate, false, false,
+            declName(name), name.loc, ArrayList<TypeParam>(), mods.isPrivate, false, false,
             params, ArrayList<SuperTypeEntry>(), ArrayList<EnumEntryDecl>(), ArrayList<ClassMember>()
         )
         cd.isInternal = mods.isInternal
@@ -233,7 +236,7 @@ class ClassParser(private val parser: Parser) {
             val pt = parser.types.parseType()
             val cp = CtorParam(CtorParamKind.Val, priv, pname.text, pname.loc, pt)
             cp.isInternal = intl
-            params.add(cp)
+            if (pname.kind == Tk.Ident) params.add(cp)
             if (!c.at(Tk.Comma)) break
             c.advance()
         }
@@ -286,7 +289,7 @@ class ClassParser(private val parser: Parser) {
                 val cp = CtorParam(kind, priv, pname.text, pname.loc, pt)
                 cp.isInternal = intl
                 cp.offset = offset
-                params.add(cp)
+                if (pname.kind == Tk.Ident) params.add(cp)
                 if (!c.at(Tk.Comma)) break
                 c.advance()
             }
@@ -301,7 +304,7 @@ class ClassParser(private val parser: Parser) {
         val ctorFun = firstConstructorFun(members)
         if (!c.failed()) liftStructFields(name, explicit, hasParens, ctorFun != null, params, members)
         val cd = ClassDecl(
-            name.text, name.loc, tps, mods.isPrivate, false, false,
+            declName(name), name.loc, tps, mods.isPrivate, false, false,
             params, supers, entries, members
         )
         cd.isInternal = mods.isInternal
@@ -426,7 +429,7 @@ class ClassParser(private val parser: Parser) {
             while (!c.at(Tk.RBrace) && !c.at(Tk.Semi) && !c.at(Tk.Eof) && !c.failed()) {
                 val ename = c.expect(Tk.Ident, "(enum entry name)")
                 val args = if (c.at(Tk.LParen) && !c.nl()) parser.exprs.parseCallArgs() else ArrayList<Expr>()
-                entries.add(EnumEntryDecl(ename.text, ename.loc, args))
+                if (ename.kind == Tk.Ident) entries.add(EnumEntryDecl(ename.text, ename.loc, args))
                 if (c.at(Tk.Comma)) {
                     c.advance()
                     continue
@@ -445,6 +448,7 @@ class ClassParser(private val parser: Parser) {
             c.clearFailure()
             val m = parseMember(inInterface, className, members)
             if (c.failed()) {
+                if (m != null) members.add(m)
                 c.syncStmt(start)
                 continue
             }
@@ -578,7 +582,7 @@ class ClassParser(private val parser: Parser) {
             if (mods.isConstructor) parser.ctorClass = className
             val fn = parser.decls.parseFun(mods, inInterface)
             parser.ctorClass = savedCtor
-            return if (c.failed()) null else ClassMember(ClassMemberKind.Method, null, null, fn)
+            return if (fn.name.isEmpty()) null else ClassMember(ClassMemberKind.Method, null, null, fn)
         }
         if (c.at(Tk.KwVal) || c.at(Tk.KwVar)) {
             val isVal = c.at(Tk.KwVal)

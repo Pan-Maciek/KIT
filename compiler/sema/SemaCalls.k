@@ -252,7 +252,7 @@ class CallChecker(val body: BodyChecker) {
             }
             val gfn = checker.topLevel.genericFuns[checker.topKey(c.callee, c.loc)]
             if (gfn != null) {
-                checker.checkTopAccess(gfn.loc.file, gfn.isPrivate, gfn.name, c.loc)
+                checker.checkTopAccess(gfn.loc.fileId, gfn.isPrivate, gfn.name, c.loc)
                 val pnodes = ArrayList<TypeNode>()
                 for (p in gfn.params) pnodes.add(p.typeNode)
                 val tr = body.genericCall.resolveOrInferTypeArgs(body, gfn.name, c.loc, gfn.typeParams, pnodes,
@@ -262,7 +262,7 @@ class CallChecker(val body: BodyChecker) {
             }
             val gcls = checker.topLevel.genericClasses[checker.topKey(c.callee, c.loc)]
             if (gcls != null) {
-                checker.checkTopAccess(gcls.loc.file, gcls.isPrivate, gcls.name, c.loc)
+                checker.checkTopAccess(gcls.loc.fileId, gcls.isPrivate, gcls.name, c.loc)
                 if (gcls.isTrait) {
                     for (a in c.args) body.checkExpr(a)
                     checker.error(c.loc, "trait '${gcls.name}' cannot be instantiated")
@@ -329,7 +329,7 @@ class CallChecker(val body: BodyChecker) {
                 return invokeValue(c, target, expected)
             }
             if (tc.nonNull(gt).isKind(SemTypeKind.Func)) {
-                checker.checkTopAccess(g.loc.file, g.isPrivate, g.name, c.loc)
+                checker.checkTopAccess(g.loc.fileId, g.isPrivate, g.name, c.loc)
                 body.names.checkInitialized(g, c.loc)
                 c.mutates = true
                 if (!c.typeArgs.isEmpty()) {

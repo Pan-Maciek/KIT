@@ -25,7 +25,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             val stKey = checker.topKey(st.name, st.loc)
             val gtpl = checker.topLevel.genericClasses[stKey]
             if (gtpl != null) {
-                checker.checkTopAccess(gtpl.loc.file, gtpl.isPrivate, gtpl.name, st.loc)
+                checker.checkTopAccess(gtpl.loc.fileId, gtpl.isPrivate, gtpl.name, st.loc)
                 if (st.typeArgs.size() > gtpl.typeParams.size() ||
                     st.typeArgs.size() < requiredTypeArgs(gtpl.typeParams)) {
                     checker.error(st.loc, typeArgCountError(if (gtpl.isTrait) "trait" else "class", gtpl.name,

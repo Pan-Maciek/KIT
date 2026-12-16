@@ -1,12 +1,14 @@
 #include "vm/vm.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <format>
 #include <limits>
 #include <type_traits>
+#include <unistd.h>
 
 #include "ir/printer.h"
 
@@ -723,6 +725,33 @@ void Vm::write_stderr(std::string_view text) {
 void Vm::print_line(std::string_view text) {
   write_stdout(text);
   write_stdout("\n");
+}
+
+void Vm::flush_stdout() {
+  if (!capture_output) std::fflush(stdout);
+}
+
+int32_t Vm::read_stdin(uint8_t* dst, std::size_t max_len) {
+  if (inject_stdin) {
+    const std::size_t avail = inject_stdin_pos < inject_stdin->size() ? inject_stdin->size() - inject_stdin_pos : 0;
+    std::size_t n = std::min(max_len, avail);
+    if (n > static_cast<std::size_t>(std::numeric_limits<int32_t>::max()))
+      n = static_cast<std::size_t>(std::numeric_limits<int32_t>::max());
+    if (n > 0) std::memcpy(dst, inject_stdin->data() + inject_stdin_pos, n);
+    inject_stdin_pos += n;
+    last_io_errno = 0;
+    return static_cast<int32_t>(n);
+  }
+  ssize_t r;
+  do {
+    r = ::read(STDIN_FILENO, dst, max_len);
+  } while (r < 0 && errno == EINTR);
+  if (r < 0) {
+    last_io_errno = errno;
+    return -1;
+  }
+  last_io_errno = 0;
+  return static_cast<int32_t>(r);
 }
 
 std::expected<const FnBody*, std::string> Vm::prepare_global(uint32_t gi, bool load) {

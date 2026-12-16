@@ -237,6 +237,62 @@ TEST(front_sdk_io_file_and_exit) {
   fs::remove(tmp);
 }
 
+TEST(front_sdk_io_stdin_flush_cwd) {
+  const char* src = R"(
+    fun emptyCase() {
+      val buf = Array<UByte>(4)
+      println("n=${try! readStdin(buf, 4)}")
+      println("text=[${try! readStdinText()}]")
+    }
+    fun chunks() {
+      val buf = Array<UByte>(3)
+      while (true) {
+        val n = try! readStdin(buf, 3)
+        if (n == 0) {
+          println("end")
+          break
+        }
+        println("$n:${try! stringFromBytes(buf, n)}")
+      }
+    }
+    fun textCase() {
+      val t = try! readStdinText()
+      println(t)
+    }
+    fun badCase() {
+      val r = try readStdinText() catch {
+        is InvalidUtf8 -> "InvalidUtf8"
+        else -> "other"
+      }
+      println(r)
+    }
+    fun cwdCase() {
+      println(try! currentDir())
+      flushStdout()
+      print("after\n")
+      flushStdout()
+    }
+  )";
+  Module m = compile_ok(src);
+  // Runs `fn` on a fresh Vm whose stdin is `input`, and returns what it printed.
+  auto run = [&](const char* fn, const std::string& input) {
+    std::string in = input;
+    std::string out;
+    Vm vm(m);
+    vm.capture_output = &out;
+    vm.inject_stdin = &in;
+    std::vector<Value> no_args;
+    auto r = vm.call(fn, no_args);
+    REQUIRE(r.has_value());
+    return out;
+  };
+  CHECK_EQ(run("emptyCase", ""), "n=0\ntext=[]\n");
+  CHECK_EQ(run("chunks", "abcdefg"), "3:abc\n3:def\n1:g\nend\n");
+  CHECK_EQ(run("textCase", "hello € 😀\n"), "hello € 😀\n\n");
+  CHECK_EQ(run("badCase", std::string("\xC3\x28", 2)), "InvalidUtf8\n");
+  CHECK_EQ(run("cwdCase", ""), std::filesystem::current_path().string() + "\nafter\n");
+}
+
 TEST(front_stdlib_is_a_module) {
   // std is not compiled into the program's part: the program declares only
   // its own functions and is linked with the prebuilt std part.

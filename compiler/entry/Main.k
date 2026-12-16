@@ -30,6 +30,11 @@ fun main(args: Array<String>) {
         exitProcess(2)
     }
     val cmd = args[0]
+    // Before the `--` check below, which would send these to the compiler.
+    if (cmd == "version" || cmd == "--version" || cmd == "-V") {
+        cmdVersion(args)
+        return
+    }
     if (cmd == "run") {
         cmdRun(args)
         return
@@ -444,6 +449,37 @@ fun testNames(program: Program): ArrayList<String> {
     return names
 }
 
+// A `@Test` function that is lowered: `irRef` is what `toolRunTest` takes, `name` is what people read, and
+// `file`, `line`, `col` say where it is declared (1-based line and column).
+class TestInfo(val irRef: String, val name: String, val file: String, val line: Int, val col: Int)
+
+// The name a test is shown by: its IR reference without the module prefix and the signature.
+fun testDisplayName(irRef: String): String {
+    var name = irRef
+    if (name.startsWith("[")) {
+        val close = name.indexOf(']')
+        if (close >= 0) name = name.substring(close + 1)
+    }
+    val sigStart = name.indexOf('[')
+    if (sigStart >= 0) name = name.substring(0, sigStart)
+    return name
+}
+
+// The `@Test` functions that `testNames` lists, with their names and declarations.
+fun collectTestInfos(program: Program, diags: Diagnostics): ArrayList<TestInfo> {
+    val infos = ArrayList<TestInfo>()
+    for (fn in program.funs) {
+        val decl = fn.decl
+        if (decl != null && decl.isTest && !fn.isInstance && program.emits(fn.fileId)) {
+            val irRef = irFunctionRef(fn)
+            val file = if (decl.loc.fileId in 0..<diags.files.size()) diags.files[decl.loc.fileId] else ""
+            val lc = diags.lineColOf(decl.loc)
+            infos.add(TestInfo(irRef, testDisplayName(irRef), file, lc.line, lc.col))
+        }
+    }
+    return infos
+}
+
 private fun writeTestList(program: Program, path: String) {
     val sb = StringBuilder()
     for (name in testNames(program)) sb.appendLine(name)
@@ -458,8 +494,10 @@ private fun loadFile(path: String, module: Int, diags: Diagnostics, program: Pro
 
 // Lexes and parses the contents of one source file into `program`.
 fun addSource(bytes: ReadOnlyArray<UByte>, path: String, module: Int, diags: Diagnostics, program: Program) {
-    val fileId = diags.addFile(path)
-    val parsed = parse(lexBytes(bytes, diags, fileId), diags)
+    val src = diags.addSource(path, bytes)
+    val fileId = src.fileId
+    val parsed = parse(lexSource(src, diags), src, diags)
+    parsed.source = src
     while (program.files.size() < fileId) {
         program.files.add(AstFile())
         program.fileModule.add(0)

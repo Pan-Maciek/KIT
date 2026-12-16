@@ -10,7 +10,7 @@ class NameChecker(val body: BodyChecker) {
     internal fun checkMemberAccess(owner: ClassSym, isPrivate: Boolean, name: String, loc: SourceLoc) {
         if (!isPrivate) {
             val dm = prog.moduleOf(owner.fileId)
-            if (dm != prog.moduleOf(loc.file) && (owner.decl.name, name) in checker.packageScope.internalMembers) {
+            if (dm != prog.moduleOf(loc.fileId) && (owner.decl.name, name) in checker.packageScope.internalMembers) {
                 checker.error(loc, "cannot access '$name': it is internal in module '${prog.moduleNames[dm]}'")
             }
             return
@@ -57,7 +57,7 @@ class NameChecker(val body: BodyChecker) {
         // Globals are initialized lazily per file: only a later property of
         // the same file is certainly unset here (other files run their own
         // initializer on first use; a cycle is a runtime error).
-        if (scopes.fnState().fn == null && g.enumOwner == null && g.errorObject == null && g.loc.file == loc.file &&
+        if (scopes.fnState().fn == null && g.enumOwner == null && g.errorObject == null && g.loc.fileId == loc.fileId &&
             g.index >= scopes.fnState().globalInitialized) {
             checker.error(loc, "property '${g.name}' must be initialized before it is used")
         }
@@ -86,7 +86,7 @@ class NameChecker(val body: BodyChecker) {
         val g = checker.topLevel.globals[nKey]
         if (g != null) {
             n.global = g
-            checker.checkTopAccess(g.loc.file, g.isPrivate, g.name, n.loc)
+            checker.checkTopAccess(g.loc.fileId, g.isPrivate, g.name, n.loc)
             checkInitialized(g, n.loc)
             return body.ensureType(g, n.loc)
         }
@@ -170,7 +170,29 @@ class NameChecker(val body: BodyChecker) {
         return null
     }
 
+    // `s.` with the name still missing (a syntax error): only the receiver is typed, for tools.
+    private fun checkMemberReceiver(recv: Expr) {
+        if (isPackageRef(recv)) return
+        val ec = resolveEnumReceiver(recv)
+        if (ec != null) {
+            checker.checkTopAccess(ec.fileId, ec.isPrivate, ec.name, recv.loc)
+            recv.type = ec.type
+            return
+        }
+        val cref = body.ctors.resolveClassRef(recv)
+        if (cref == null) {
+            body.checkExpr(recv, null)
+            return
+        }
+        val cls = cref.cls
+        if (cls != null) recv.type = cls.type
+    }
+
     internal fun checkMember(m: MemberExpr): SemType {
+        if (m.name.isEmpty()) {
+            checkMemberReceiver(m.receiver)
+            return tc.errorT
+        }
         if (!m.safe && isPackageRef(m.receiver)) {
             val q = NameExpr(m.nameLoc, "${dottedPath(m.receiver)}.${m.name}")
             m.qualified = q

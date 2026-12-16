@@ -57,7 +57,7 @@ class ConstructorChecker(val body: BodyChecker) {
         }
         val g = checker.topLevel.genericClasses[key]
         if (g != null && !g.isTrait) {
-            checker.checkTopAccess(g.loc.file, g.isPrivate, g.name, loc)
+            checker.checkTopAccess(g.loc.fileId, g.isPrivate, g.name, loc)
             return (null, g, false)
         }
         return null

@@ -193,7 +193,7 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
             val oo = o.owner
             var hidden = o.fn.isPrivate && (if (oo != null) !(oo === here || (here != null &&
                 oo.genericTemplate != null && oo.genericTemplate === here.genericTemplate))
-                else o.fn.fileId != loc.file)
+                else o.fn.fileId != loc.fileId)
             val fo = o.fn.owner
             if (o.fn.isProtected && fo != null && !(here != null && here.seesProtectedOf(fo))) {
                 hidden = true

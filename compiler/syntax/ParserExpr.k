@@ -218,7 +218,7 @@ class ExprParser(private val parser: Parser) {
         val args = ArrayList<Expr>()
         c.expect(Tk.LParen, "")
         c.pushNl(true)
-        while (!c.at(Tk.RParen) && !c.failed()) {
+        while (!c.at(Tk.RParen) && !c.at(Tk.RBrace) && !c.at(Tk.Eof) && !c.failed()) {
             args.add(parseExpr())
             if (!c.at(Tk.Comma)) break
             c.advance()
@@ -289,9 +289,11 @@ class ExprParser(private val parser: Parser) {
     private fun parsePostfixOp(e: Expr): Expr? {
         if (c.at(Tk.Dot) || c.at(Tk.QuestionDot)) {
             val safe = c.at(Tk.QuestionDot)
+            val dotLoc = c.cur().loc
             c.advance()
             val name = c.expect(Tk.Ident, if (safe) "after '?.'" else "after '.'")
-            if (c.failed()) return null
+            // Keep the receiver of a member that is still being typed (`s.`), for tools.
+            if (c.failed()) return MemberExpr(e.loc, e, "", dotLoc, safe)
             if (c.at(Tk.Lt) && !c.nl() && c.typeArgsThenCall(0)) {
                 val targs = ArrayList<TypeNode>()
                 c.advance()
@@ -300,6 +302,7 @@ class ExprParser(private val parser: Parser) {
                     targs.add(parser.types.parseType())
                     if (!c.at(Tk.Comma)) break
                     c.advance()
+                    if (c.typeListEnds("(type name)")) break
                 }
                 c.expect(Tk.Gt, "to close the type arguments")
                 c.popNl()
@@ -468,6 +471,7 @@ class ExprParser(private val parser: Parser) {
                         targs.add(parser.types.parseType())
                         if (!c.at(Tk.Comma)) break
                         c.advance()
+                        if (c.typeListEnds("(type name)")) break
                     }
                     c.expect(Tk.Gt, "to close the type arguments")
                     c.popNl()
@@ -492,6 +496,7 @@ class ExprParser(private val parser: Parser) {
                         targs.add(parser.types.parseType())
                         if (!c.at(Tk.Comma)) break
                         c.advance()
+                        if (c.typeListEnds("(type name)")) break
                     }
                     c.expect(Tk.Gt, "to close the type arguments")
                     c.popNl()

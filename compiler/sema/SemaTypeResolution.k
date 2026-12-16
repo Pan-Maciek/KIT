@@ -314,7 +314,7 @@ class TypeResolution(val checker: Checker) {
         val nk = checker.topKey(n, tn.loc)
         val gtpl = checker.topLevel.genericClasses[nk]
         if (gtpl != null) {
-            checker.checkTopAccess(gtpl.loc.file, gtpl.isPrivate, gtpl.name, tn.loc)
+            checker.checkTopAccess(gtpl.loc.fileId, gtpl.isPrivate, gtpl.name, tn.loc)
             val args = ArrayList<SemType>()
             if (tn.args.isEmpty() && testNode === tn) {
                 args.addAll(inferTestArgs(tn, gtpl, testSubject) ?: return tc.errorT)
@@ -331,7 +331,7 @@ class TypeResolution(val checker: Checker) {
         }
         val alias = checker.topLevel.aliases[nk]
         if (alias != null) {
-            checker.checkTopAccess(alias.decl.loc.file, alias.decl.isPrivate, alias.decl.name, tn.loc)
+            checker.checkTopAccess(alias.decl.loc.fileId, alias.decl.isPrivate, alias.decl.name, tn.loc)
             if (!tn.args.isEmpty()) {
                 checker.error(tn.loc, "type '$n' does not take type arguments")
                 return tc.errorT

@@ -132,7 +132,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
             }
             return tc.arrayOf(fin)
         }
-        if (n == "allocArray" && prog.isStdlib(c.loc.file)) {
+        if (n == "allocArray" && prog.isStdlib(c.loc.fileId)) {
             c.builtin = Builtin.AllocArray
             checkAllArgs(c, tc.intT)
             if (c.typeArgs.size() != 1) {
@@ -150,7 +150,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
             if (p != null) return p
             return tc.arrayOf(elem)
         }
-        if (n == "defaultValue" && prog.isStdlib(c.loc.file)) {
+        if (n == "defaultValue" && prog.isStdlib(c.loc.fileId)) {
             c.builtin = Builtin.DefaultValue
             checkAllArgs(c, null)
             if (c.typeArgs.size() != 1) {

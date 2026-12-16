@@ -200,6 +200,15 @@ class Vm {
   // Low-level output and process exit hooks (used by built-in natives).
   void write_stdout(std::string_view text);
   void write_stderr(std::string_view text);
+  // Flushes the process stdout (not when stdout is captured).
+  void flush_stdout();
+  // Reads up to `max_len` bytes of stdin into `dst` (one read(2), retried on EINTR; 0 at
+  // end of input). -1 on failure, with the errno in `last_io_errno`.
+  int32_t read_stdin(uint8_t* dst, std::size_t max_len);
+  // Test hook: when set, read_stdin serves these bytes from `inject_stdin_pos` instead of
+  // the process stdin.
+  const std::string* inject_stdin = nullptr;
+  std::size_t inject_stdin_pos = 0;
   void request_exit(int32_t code) { exit_code_ = code; }
   std::optional<int32_t> exit_code() const { return exit_code_; }
   void clear_exit_code() { exit_code_.reset(); }

@@ -17,4 +17,20 @@ class Parser(toks: ArrayList<Token>, diags: Diagnostics) {
 }
 
 fun parse(tokens: ArrayList<Token>, diags: Diagnostics): AstFile =
-    Parser(tokens, diags).parseFile()
+    parse(tokens, null, diags)
+
+// `source`: the text `tokens` were lexed from, if at hand.
+fun parse(tokens: ArrayList<Token>, source: SourceText?, diags: Diagnostics): AstFile {
+    val parser = Parser(tokens, diags)
+    parser.cursor.source = source
+    return parser.parseFile()
+}
+
+// For tools: the file keeps its source, comments and blank lines.
+fun parseSourceWithTrivia(source: SourceText, diags: Diagnostics): AstFile {
+    val lexed = lexSourceWithTrivia(source, diags)
+    val file = parse(lexed.tokens, source, diags)
+    file.source = source
+    file.trivia = lexed.trivia
+    return file
+}

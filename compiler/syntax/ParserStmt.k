@@ -33,6 +33,8 @@ class StmtParser(private val parser: Parser) {
             c.clearFailure()
             val st = parseStmt()
             if (c.failed()) {
+                // What was read of a broken statement is kept, for tools.
+                if (c.mark() > start) stmts.add(st)
                 c.syncStmt(start)
                 continue
             }
@@ -118,6 +120,7 @@ class StmtParser(private val parser: Parser) {
         val isVal = c.at(Tk.KwVal)
         c.advance()
         val name = c.expect(Tk.Ident, "(variable name)")
+        val vname = if (name.kind == Tk.Ident) name.text else ""
         var tn: TypeNode? = null
         if (c.at(Tk.Colon)) {
             c.advance()
@@ -125,11 +128,11 @@ class StmtParser(private val parser: Parser) {
         }
         if (!c.at(Tk.Assign) || c.nl()) {
             c.fail("variable '${name.text}' must be initialized")
-            return VarDeclStmt(name.loc, isVal, name.text, tn, c.dummyExpr())
+            return VarDeclStmt(name.loc, isVal, vname, tn, c.dummyExpr())
         }
         c.advance()
         val initExpr = parser.exprs.parseExpr()
-        return VarDeclStmt(name.loc, isVal, name.text, tn, initExpr)
+        return VarDeclStmt(name.loc, isVal, vname, tn, initExpr)
     }
 
     internal fun parseControlBody(): Expr {
@@ -190,6 +193,6 @@ class StmtParser(private val parser: Parser) {
         c.expect(Tk.RParen, "to close the for-loop header")
         c.popNl()
         val body = parseLoopBody()
-        return ForStmt(loc, vname.text, vname.loc, vtype, iter, body)
+        return ForStmt(loc, if (vname.kind == Tk.Ident) vname.text else "", vname.loc, vtype, iter, body)
     }
 }

@@ -300,7 +300,7 @@ val sb = StringBuilder()                        // append, appendByte, appendJoi
 val bb = ByteBuffer()                           // put, putUShort, putUInt, putAll, toImmutableArray()
 ```
 
-Other `std/` helpers: `stringFromBytes` (`InvalidUtf8!String`), `stringOf(x)`, `parseInt`/`parseLong`/`parseDouble` (`ParseError!T`), `joinToString(parts, sep)`, `isAsciiDigit`/`isAsciiLetter`/`hexDigitValue`, `print`/`println`/`eprint`/`eprintln`, `exitProcess`, `readFileBytes`/`readFileText`/`writeFile`/`listDirectory`/`canonicalPath`/`File` (`IoError!T`), `isFile`/`isDirectory`.
+Other `std/` helpers: `stringFromBytes` (`InvalidUtf8!String`), `stringOf(x)`, `parseInt`/`parseLong`/`parseDouble` (`ParseError!T`), `joinToString(parts, sep)`, `isAsciiDigit`/`isAsciiLetter`/`hexDigitValue`, `print`/`println`/`eprint`/`eprintln`/`flushStdout`, `readStdin`/`readStdinAll`/`readStdinText`, `currentDir`, `exitProcess`, `readFileBytes`/`readFileText`/`writeFile`/`listDirectory`/`canonicalPath`/`File` (`IoError!T`), `isFile`/`isDirectory`, and JSON (`std/Json.k`: `parseJson`, `JsonValue`, `jsonObject`, `jsonArray`, `JsonParseError`).
 
 ## 12. Error values & exceptions
 

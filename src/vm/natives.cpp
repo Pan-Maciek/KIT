@@ -655,6 +655,45 @@ std::expected<Value, std::string> rt_field_double(NativeContext& ctx, std::span<
   return Value::of_f64(f->object->load<double>(f->offset));
 }
 
+// kit.rt.stdinRead(%buf: ref<Array<u8>>, %maxLen: i32): i32
+// Reads up to `maxLen` bytes into `buf`: the count read (0 at end of input), or -1 with
+// the errno in `Vm::last_io_errno`. `buf` is mutable and its data is written in place;
+// read_stdin does not allocate, so the array does not move during the call.
+std::expected<Value, std::string> rt_stdin_read(NativeContext& ctx, std::span<const Value> args) {
+  auto* arr = static_cast<ArrayObject*>(reinterpret_cast<Object*>(args[0].bits));
+  if (!arr) return std::unexpected("null byte array in 'kit.rt.stdinRead'");
+  int32_t max_len = args[1].as_i32();
+  if (max_len < 0 || static_cast<uint32_t>(max_len) > arr->length)
+    return std::unexpected(
+        std::format("invalid length {} for array of length {} in 'kit.rt.stdinRead'", max_len, arr->length));
+  if (max_len == 0) {
+    ctx.vm.last_io_errno = 0;
+    return Value::of_i32(0);
+  }
+  int32_t n = ctx.vm.read_stdin(reinterpret_cast<uint8_t*>(arr->data()), static_cast<std::size_t>(max_len));
+  return Value::of_i32(n);
+}
+
+// kit.rt.stdoutFlush()
+std::expected<Value, std::string> rt_stdout_flush(NativeContext& ctx, std::span<const Value>) {
+  ctx.vm.flush_stdout();
+  return Value{Type::void_(), 0};
+}
+
+// kit.rt.currentDir(): ref<Array<u8>?>
+// The absolute path of the working directory; null with the errno in
+// `Vm::last_io_errno` if it cannot be read.
+std::expected<Value, std::string> rt_current_dir(NativeContext& ctx, std::span<const Value>) {
+  std::error_code ec;
+  std::string out = std::filesystem::current_path(ec).string();
+  if (ec) {
+    ctx.vm.last_io_errno = ec.value();
+    return Value{Type::ref_array(Type::u8()).or_null(), 0};
+  }
+  ctx.vm.last_io_errno = 0;
+  return alloc_u8_array(ctx, out);
+}
+
 }  // namespace
 
 void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out) {
@@ -706,6 +745,9 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
   out.emplace("kit.rt.fieldRef", NativeEntry{{any, Type::i32()}, any.or_null(), rt_field_ref});
   out.emplace("kit.rt.fieldLong", NativeEntry{{any, Type::i32()}, Type::i64(), rt_field_long});
   out.emplace("kit.rt.fieldDouble", NativeEntry{{any, Type::i32()}, Type::f64(), rt_field_double});
+  out.emplace("kit.rt.stdinRead", NativeEntry{{u8arr, Type::i32()}, Type::i32(), rt_stdin_read});
+  out.emplace("kit.rt.stdoutFlush", NativeEntry{{}, Type::void_(), rt_stdout_flush});
+  out.emplace("kit.rt.currentDir", NativeEntry{{}, u8arr_null, rt_current_dir});
 }
 
 }  // namespace kit

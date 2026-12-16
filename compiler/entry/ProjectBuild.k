@@ -4,22 +4,25 @@
 
 import driver.*
 
+// `testInfos`: the `@Test` functions of the root module.
 class InMemoryProjectBuild(
     val kind: ModuleKind,
     val parts: ArrayList<ImgImage>,
     val rootPartBytes: ImmutableArray<UByte>?,
     val project: Project,
-    val tests: ArrayList<String>
+    val testInfos: ArrayList<TestInfo>
 )
 
+// `warningsOut`, when given, receives the JSON of the warnings of every module compiled here.
 fun compileProjectInMemory(
     path: String,
     stdFiles: ArrayList<SourceFile>,
-    testLibFiles: ArrayList<SourceFile>?
+    testLibFiles: ArrayList<SourceFile>?,
+    warningsOut: JsonArray?
 ): CompileError!InMemoryProjectBuild {
-    val project = try loadProject(path, testLibFiles) catch { else -> return CompileError(ex.message) }
+    val project = try loadProject(path, testLibFiles) catch { else -> return CompileError(ex.message, null) }
     val parts = ArrayList<ImgImage>()
-    val tests = ArrayList<String>()
+    val testInfos = ArrayList<TestInfo>()
     var rootPartBytes: ImmutableArray<UByte>? = null
     val n = project.specs.size()
     for (i in 0 until n) {
@@ -27,21 +30,21 @@ fun compileProjectInMemory(
         val prebuilt = m.prebuilt
         if (prebuilt != null) {
             val image = try readImage(prebuilt) catch {
-                else -> return CompileError("${m.dir}: error: module.kimg: ${ex.message}")
+                else -> return CompileError("${m.dir}: error: module.kimg: ${ex.message}", null)
             }
             parts.add(image)
             continue
         }
-        val modTests: ArrayList<String>? = if (i + 1 == n) tests else null
-        val part = try compilePartInMemory(project, project.specs[i], stdFiles, modTests)
+        val modTests: ArrayList<TestInfo>? = if (i + 1 == n) testInfos else null
+        val part = try compilePartInMemory(project, project.specs[i], stdFiles, modTests, warningsOut)
         val partBytes = encodeImagePart(part)
         if (i + 1 == n) rootPartBytes = partBytes
         val image = try readImage(partBytes) catch {
-            else -> return CompileError("internal compiler error: ${ex.message}")
+            else -> return CompileError("internal compiler error: ${ex.message}", null)
         }
         parts.add(image)
     }
-    return InMemoryProjectBuild(project.root.kind, parts, rootPartBytes, project, tests)
+    return InMemoryProjectBuild(project.root.kind, parts, rootPartBytes, project, testInfos)
 }
 
 // Writes into `outDir` one file per module and a plan, `plan.txt`, of
@@ -82,7 +85,7 @@ fun buildProject(
             continue
         }
         // Only the root module's tests are listed.
-        val tests: ArrayList<String>? = if (i + 1 == n) ArrayList<String>() else null
+        val tests: ArrayList<TestInfo>? = if (i + 1 == n) ArrayList<TestInfo>() else null
         val mod = compilePart(project, project.specs[i], std, tests)
         if (emitKir) {
             writeOutput("$outDir/$i.kir", mod.printToString().toByteArray())
@@ -93,7 +96,7 @@ fun buildProject(
             plan.appendLine("part-kimg\t$i.kimg")
         }
         if (tests != null) {
-            for (t in tests) plan.appendLine("test\t$t")
+            for (t in tests) plan.appendLine("test\t${t.irRef}")
         }
     }
     writeOutput("$outDir/plan.txt", plan.toString().toByteArray())
@@ -136,12 +139,14 @@ private fun dependencyClosure(project: Project, spec: ModuleSpec): HashSet<Strin
 }
 
 // The IR of one module part. The module and what it depends on are checked,
-// from their sources, but only the module itself is lowered.
+// from their sources, but only the module itself is lowered. `testInfos` and `warningsOut`
+// are filled when given (the warnings only on success).
 private fun compilePartInMemory(
     project: Project,
     spec: ModuleSpec,
     std: ArrayList<SourceFile>,
-    tests: ArrayList<String>?
+    testInfos: ArrayList<TestInfo>?,
+    warningsOut: JsonArray?
 ): CompileError!IrModule {
     val needed = dependencyClosure(project, spec)
     val program = Program()
@@ -167,9 +172,10 @@ private fun compilePartInMemory(
         }
     }
     if (diags.hasErrors() || !checkProgram(program, diags)) {
-        return CompileError(diags.formatAll())
+        return CompileError(diags.formatAll(), diags)
     }
-    if (tests != null) tests.addAll(testNames(program))
+    if (testInfos != null) testInfos.addAll(collectTestInfos(program, diags))
+    if (warningsOut != null) addWarningsJson(diags, warningsOut)
     return lowerProgram(program)
 }
 
@@ -177,7 +183,7 @@ private fun compilePart(
     project: Project,
     spec: ModuleSpec,
     std: ArrayList<SourceFile>,
-    tests: ArrayList<String>?
+    tests: ArrayList<TestInfo>?
 ): IrModule {
-    return try compilePartInMemory(project, spec, std, tests) catch { else -> exitWithError(ex.message) }
+    return try compilePartInMemory(project, spec, std, tests, null) catch { else -> exitWithError(ex.message) }
 }

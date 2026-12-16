@@ -61,6 +61,7 @@ class TypeParser(private val c: ParserCursor) {
             params.add(tp)
             if (!c.at(Tk.Comma)) break
             c.advance()
+            if (c.typeListEnds("(type parameter name)") || c.at(Tk.LParen) || c.at(Tk.LBrace)) break
         }
         c.expect(Tk.Gt, "to close the type parameter list")
         c.popNl()
@@ -105,6 +106,7 @@ class TypeParser(private val c: ParserCursor) {
                 args.add(parseType())
                 if (!c.at(Tk.Comma)) break
                 c.advance()
+                if (c.typeListEnds("(type name)")) break
             }
             c.expect(Tk.Gt, "to close the type arguments")
             c.popNl()

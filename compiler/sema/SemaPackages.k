@@ -5,12 +5,12 @@ class PackageResolver(val checker: Checker) {
     private val prog: Program = checker.prog
 
     fun checkTopAccess(declFile: Int, isPrivate: Boolean, name: String, loc: SourceLoc) {
-        if (isPrivate && declFile != loc.file) {
+        if (isPrivate && declFile != loc.fileId) {
             checker.error(loc, "cannot access '$name': it is private in another file")
             return
         }
         val dm = prog.moduleOf(declFile)
-        val um = prog.moduleOf(loc.file)
+        val um = prog.moduleOf(loc.fileId)
         if (dm == um) return
         if (!canSee(um, dm)) {
             checker.error(loc, "cannot access '$name': module '${prog.moduleNames[um]}' does not depend on module " +
@@ -23,7 +23,7 @@ class PackageResolver(val checker: Checker) {
     private fun noteDecl(name: String, loc: SourceLoc, isInternal: Boolean) {
         checker.packageScope.declaredNames.add(name)
         if (isInternal) checker.packageScope.internalNames.add(name)
-        val m = prog.moduleOf(loc.file)
+        val m = prog.moduleOf(loc.fileId)
         val prev = checker.packageScope.declModule[name]
         if (prev == null) {
             checker.packageScope.declModule[name] = ModRef(m)
@@ -63,6 +63,7 @@ class PackageResolver(val checker: Checker) {
             val aliases = HashMap<String, String>()
             checker.packageScope.importAliases.add(aliases)
             for (imp in f.imports) {
+                if (imp.incomplete) continue
                 if (imp.star) {
                     if (imp.path !in checker.packageScope.packageNames) checker.error(imp.loc,
                         "unresolved import: package " +
@@ -96,7 +97,7 @@ class PackageResolver(val checker: Checker) {
     private fun visibleName(k: String, loc: SourceLoc): Boolean {
         if (k !in checker.packageScope.declaredNames) return false
         val dm = checker.packageScope.declModule[k] ?: return true
-        return canSee(prog.moduleOf(loc.file), dm.m)
+        return canSee(prog.moduleOf(loc.fileId), dm.m)
     }
 
     // The qualified name a simple top-level name refers to in the file of
@@ -104,7 +105,7 @@ class PackageResolver(val checker: Checker) {
     // imports (more than one match is ambiguous), then the root package.
     fun topKey(name: String, loc: SourceLoc): String {
         if (name in checker.packageScope.declaredNames && lastDot(name) >= 0) return name  // already qualified
-        val fi = loc.file
+        val fi = loc.fileId
         if (fi !in 0..<prog.files.size()) return name
         val al = checker.packageScope.importAliases[fi][name]
         if (al != null) return al
@@ -115,7 +116,7 @@ class PackageResolver(val checker: Checker) {
         }
         var found = ""
         for (imp in file.imports) {
-            if (!imp.star) continue
+            if (imp.incomplete || !imp.star) continue
             val k = "${imp.path}.$name"
             if (!visibleName(k, loc)) continue
             if (found.isEmpty()) {

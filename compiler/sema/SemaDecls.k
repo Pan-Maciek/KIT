@@ -12,9 +12,8 @@ private fun isReservedIrTypeName(n: String): Boolean = when (n) {
 }
 
 private fun locLess(a: SourceLoc, b: SourceLoc): Boolean {
-    if (a.file != b.file) return a.file < b.file
-    if (a.line != b.line) return a.line < b.line
-    return a.col < b.col
+    if (a.fileId != b.fileId) return a.fileId < b.fileId
+    return a.start < b.start
 }
 
 private type DeclItem = (loc: SourceLoc, cls: ClassDecl?, fn: FunDecl?)
@@ -47,7 +46,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
     private fun declarePrimitive(decl: ClassDecl, type: SemType) {
         val c = ClassSym(
             prog.allocId(), decl.name, "", decl, null, ArrayList<SemType>(),
-            false, false, false, false, decl.loc.file
+            false, false, false, false, decl.loc.fileId
         )
         c.type = type
         decl.sym = c
@@ -66,10 +65,10 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
     // std's `Error`, made first: the types of error parameters are sets under it.
     private fun declareErrorRoot() {
         for (decl in prog.file.classes) {
-            if (decl.name != "Error" || !prog.isStdlib(decl.loc.file) || !decl.typeParams.isEmpty()) continue
+            if (decl.name != "Error" || !prog.isStdlib(decl.loc.fileId) || !decl.typeParams.isEmpty()) continue
             val c = ClassSym(
                 prog.allocId(), decl.name, "", decl, null, ArrayList<SemType>(),
-                decl.isPrivate, decl.isTrait, decl.isSealed, decl.isEnum, decl.loc.file
+                decl.isPrivate, decl.isTrait, decl.isSealed, decl.isEnum, decl.loc.fileId
             )
             c.type = tc.classType(c)
             c.isErrorRoot = true
@@ -90,9 +89,9 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
     internal fun declareAll() {
         declareErrorRoot()
         for (decl in prog.file.classes) {
-            val stdString = decl.name == "String" && prog.isStdlib(decl.loc.file)
-            val stdAny = decl.name == "Any" && prog.isStdlib(decl.loc.file)
-            val primitive = if (prog.isStdlib(decl.loc.file)) primitiveNamed(decl.name) else null
+            val stdString = decl.name == "String" && prog.isStdlib(decl.loc.fileId)
+            val stdAny = decl.name == "Any" && prog.isStdlib(decl.loc.fileId)
+            val primitive = if (prog.isStdlib(decl.loc.fileId)) primitiveNamed(decl.name) else null
             if (primitive != null) {
                 declarePrimitive(decl, primitive)
                 continue
@@ -116,10 +115,10 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 checker.instantiation.newTypeParams(decl.typeParams, tps, targs, HashMap<String, SemType>())
                 val def = ClassSym(
                     prog.allocId(), decl.name, checker.instantiation.displayName(decl, targs), decl, decl, targs,
-                    decl.isPrivate, decl.isTrait, decl.isSealed, decl.isEnum, decl.loc.file
+                    decl.isPrivate, decl.isTrait, decl.isSealed, decl.isEnum, decl.loc.fileId
                 )
                 def.genericDef = def
-                if (decl.tuple == null) def.irPrefix = prog.irPrefixOfFile(decl.loc.file)
+                if (decl.tuple == null) def.irPrefix = prog.irPrefixOfFile(decl.loc.fileId)
                 for (i in 0 until tps.size()) {
                     def.typeParams.add(tps[i])
                     def.typeEnv[tps[i].name] = targs[i]
@@ -133,9 +132,9 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             val root = prog.errorClass
             val c = if (root != null && root.decl === decl) root else ClassSym(
                 prog.allocId(), decl.name, "", decl, null, ArrayList<SemType>(),
-                decl.isPrivate, decl.isTrait, decl.isSealed, decl.isEnum, decl.loc.file
+                decl.isPrivate, decl.isTrait, decl.isSealed, decl.isEnum, decl.loc.fileId
             )
-            if (!stdString && !stdAny) c.irPrefix = prog.irPrefixOfFile(decl.loc.file)
+            if (!stdString && !stdAny) c.irPrefix = prog.irPrefixOfFile(decl.loc.fileId)
             decl.sym = c
             if (c !== root) {
                 c.type = if (stdString) tc.stringT else if (stdAny) tc.anyT else if (decl.isStruct) tc.structType(c)
@@ -143,8 +142,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             }
             if (stdString) prog.stringClass = c
             if (stdAny) prog.anyClass = c
-            if (decl.name == "ValueType" && prog.isStdlib(decl.loc.file)) prog.valueTypeClass = c
-            if (prog.isStdlib(decl.loc.file)) noteExceptionClass(c)
+            if (decl.name == "ValueType" && prog.isStdlib(decl.loc.fileId)) prog.valueTypeClass = c
+            if (prog.isStdlib(decl.loc.fileId)) noteExceptionClass(c)
             prog.classes.add(c)
             if (c.name in checker.topLevel.classes || c.name in checker.topLevel.genericClasses) {
                 checker.error(decl.loc, "class '${c.name}' is already declared")
@@ -206,7 +205,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 prog.allocId(), gd.name, gt, gd.isVal, gd.isPrivate, gd.loc,
                 prog.globals.size(), gd, null, 0, false
             )
-            g.irName = prog.irPrefixOfFile(gd.loc.file) + gd.name
+            g.irName = prog.irPrefixOfFile(gd.loc.fileId) + gd.name
             gd.sym = g
             prog.globals.add(g)
             if (g.name in checker.topLevel.globals) checker.error(gd.loc,
@@ -301,11 +300,11 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         if (decl.isOperator) checkOperatorDecl(checker, decl, owner)
         val irName = if (!explicitIrName.isEmpty()) explicitIrName
                      else if (owner != null) "${owner.irBase()}::${decl.name}"
-                     else prog.irPrefixOfFile(decl.loc.file) + decl.name
+                     else prog.irPrefixOfFile(decl.loc.fileId) + decl.name
         val fn = FunSym(
             prog.allocId(), decl.name, irName, decl, owner,
             false, decl.isExternal, decl.isPrivate,
-            decl.isAbstract, decl.isOverride, decl.isFinal, decl.loc.file
+            decl.isAbstract, decl.isOverride, decl.isFinal, decl.loc.fileId
         )
         if (!decl.nativeName.isEmpty() && !validIrIdent(decl.nativeName))
             checker.error(decl.loc, "invalid @Native symbol name '${decl.nativeName}'")

@@ -30,6 +30,15 @@ private external fun rtLastIoErrorMessage(): String
 @Native("kit.rt.exit")
 private external fun rtExit(code: Int)
 
+@Native("kit.rt.stdinRead")
+private external fun rtStdinRead(buf: Array<UByte>, maxLen: Int): Int
+
+@Native("kit.rt.stdoutFlush")
+private external fun rtStdoutFlush()
+
+@Native("kit.rt.currentDir")
+private external fun rtCurrentDir(): Array<UByte>?
+
 fun print(s: String) {
     val raw = s.toByteArray()
     rtStdoutWrite(raw, raw.size)
@@ -122,6 +131,44 @@ fun canonicalPath(path: String): IoError!String {
 fun exitProcess(code: Int): Nothing {
     rtExit(code)
     while (true) {}
+}
+
+// Writes out whatever print/eprint have buffered for stdout.
+fun flushStdout() {
+    rtStdoutFlush()
+}
+
+// Reads up to `maxLen` bytes of standard input into `buf[0 until n]` and returns n;
+// 0 at end of input.
+fun readStdin(buf: Array<UByte>, maxLen: Int): IoError!Int {
+    require(maxLen >= 0 && maxLen <= buf.size, "maxLen out of range")
+    val n = rtStdinRead(buf, maxLen)
+    if (n < 0) return ioError("<stdin>")
+    return n
+}
+
+// All of standard input, up to the end of the stream.
+fun readStdinAll(): IoError!ImmutableArray<UByte> {
+    val buf = Array<UByte>(4096)
+    val bb = ByteBuffer()
+    while (true) {
+        val n = try readStdin(buf, buf.size)
+        if (n == 0) break
+        if (n == buf.size) bb.putAll(buf) else bb.putAll(copyOfRange(buf, 0, n))
+    }
+    return bb.toImmutableArray()
+}
+
+// All of standard input as a String; InvalidUtf8 if it is not UTF-8.
+fun readStdinText(): IoError!String {
+    val data = try readStdinAll()
+    return try stringFromBytes(data, data.size)
+}
+
+// The absolute path of the working directory.
+fun currentDir(): IoError!String {
+    val out = rtCurrentDir() ?: return ioError(".")
+    return try stringFromBytes(out, out.size)
 }
 
 class File(val path: String) {
