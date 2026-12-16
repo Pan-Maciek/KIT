@@ -245,6 +245,8 @@ void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* p
     std::string notes;
     if (stats.pinned_loops > pinned_before)
       notes += std::format(", {} loop(s) in registers", stats.pinned_loops - pinned_before);
+    if (view && (view->reused_exprs || view->reused_loads))
+      notes += std::format(", {} expression(s) and {} load(s) reused", view->reused_exprs, view->reused_loads);
     if (view && view->elided_checks) notes += std::format(", {} null/bounds check(s) elided", view->elided_checks);
     if (tier == 2 && plan) notes += ", resume target of failed bets";
     if (tier == 3) notes += std::format(", {} bet(s)", plan ? plan->size() : 0);
@@ -370,6 +372,8 @@ void JitImpl::promote(const FnBody& b) {
       compose(std::move(ssa->where));
       stats.ssa_regs_in += (view ? view : &b)->fn->regs.size();
       stats.ssa_regs_out += ssa->view->fn->regs.size();
+      stats.reused_exprs += ssa->view->reused_exprs;
+      stats.reused_loads += ssa->view->reused_loads;
       stats.checks_elided += ssa->view->elided_checks;
       view = ssa->view.get();
       b.views.push_back(std::move(ssa->view));

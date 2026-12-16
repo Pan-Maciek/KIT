@@ -29,6 +29,68 @@ done:
   ret %s
 end
 
+fun previous_zero(%a: ref<Array<i32>>): i32
+  regs %s: i32, %i: i32, %n: i32, %c: bool, %v: i32
+entry:
+  %s = const.i32 0
+  %i = const.i32 0
+  %n = array.len %a
+  %c = lt.i32 %i, %n
+  br %c, init, done
+init:
+  %n = sub.i32 %n, 1
+  jmp body
+body:
+  %v = sub.i32 %i, 1
+  %v = array.load.i32 %a, %v
+  %s = add.i32 %s, %v
+  jmp cont
+cont:
+  %c = eq.i32 %i, %n
+  br %c, done, inc
+inc:
+  %i = add.i32 %i, 1
+  jmp body
+done:
+  ret %s
+end
+
+fun previous(%a: ref<Array<i32>>): i32
+  regs %s: i32, %i: i32, %n: i32, %c: bool, %v: i32
+entry:
+  %s = const.i32 0
+  %i = const.i32 1
+  %n = array.len %a
+  %c = lt.i32 %i, %n
+  br %c, init, done
+init:
+  %n = sub.i32 %n, 1
+  jmp body
+body:
+  %v = sub.i32 %i, 1
+  %v = array.load.i32 %a, %v
+  %s = add.i32 %s, %v
+  jmp cont
+cont:
+  %c = eq.i32 %i, %n
+  br %c, done, inc
+inc:
+  %i = add.i32 %i, 1
+  jmp body
+done:
+  ret %s
+end
+
+fun offsets(%a: ref<Array<i32>>): i32
+  regs %x: i32
+entry:
+  %x = array.load.i32 %a, 3
+  %x = array.load.i32 %a, 1
+  %x = array.load.i32 %a, 4
+  %x = array.load.i32 %a, -1
+  ret %x
+end
+
 fun while_sum(%a: ref<Array<i32>>): i32
   regs %s: i32, %i: i32, %n: i32, %c: bool, %v: i32
 entry:
@@ -289,11 +351,14 @@ end
     return n;
   };
   CHECK_EQ(count("for_sum"), 2u);   // null and bounds
+  CHECK_EQ(count("previous"), 2u);
+  CHECK_EQ(count("previous_zero"), 1u);  // i - 1 can be negative
+  CHECK_EQ(count("offsets"), 4u);  // three null checks, only index 1 in bounds
   CHECK_EQ(count("while_sum"), 2u);
   CHECK_EQ(count("scale"), 7u);     // 3 null and 3 bounds checks in the loop, the null check after it; index 0 stays
   CHECK_EQ(count("le_sum"), 1u);    // only the null check: index n is out of range
   CHECK_EQ(count("neg_start"), 1u);
   CHECK_EQ(count("other_len"), 0u);  // i < len(b) says nothing about a
   CHECK_EQ(count("down"), 0u);       // i >= 0 but nothing bounds it above
-  CHECK_EQ(count("first_twice"), 2u);  // the second load: null and bounds
+  CHECK_EQ(count("first_twice"), 0u);  // CSE removed the entire second load
 }

@@ -56,6 +56,8 @@ struct SsaValue {
 };
 
 struct Ssa {
+  uint32_t reused_exprs = 0;
+  uint32_t reused_loads = 0;
   const Function* fn = nullptr;
   std::vector<int64_t> consts;
   std::vector<SsaBlock> blocks;
@@ -84,7 +86,8 @@ std::optional<Ssa> build_ssa(const Function& fn, std::span<const std::span<const
 std::string verify_ssa(const Ssa& ssa);
 
 // Copy propagation, removal of phis whose arguments are all one value, folding (constants, and identity
-// comparisons of `const.obj` / `const.entries` / `const.null`), and removal of pure instructions nobody reads. Instructions that can trap or have effects stay.
+// comparisons of `const.obj` / `const.entries` / `const.null`), local value numbering and dead code
+// elimination. The first potentially trapping load stays in place.
 void optimize_ssa(Ssa& ssa);
 
 // Marks the instructions whose null check or bounds check is redundant (`kNonNull`, `kInBounds` in their

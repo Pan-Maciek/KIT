@@ -45,6 +45,7 @@ the body (`src/jit/inliner.cpp`, `src/jit/ssa.cpp`).
 | Optimization | What it does | Test |
 |---|---|---|
 | Copy propagation, phi merging | `mov` and phis with one distinct argument disappear | `ssa_construction` |
+| Local value numbering | reuse identical pure binary expressions and array lengths within a block. Field and array element loads also require no intervening memory barrier (including stores, calls and allocations) | `jit_ssa_local_value_numbering` |
 | Dead code | unread pure instructions are removed (anything that can trap or has effects stays) | `ssa_construction` |
 | Register sharing | registers assigned by interference and coloring, so views often need fewer registers than the original | `jit_inline` |
 | Constant folding | i32 / i64 operations on constants evaluated (never one that traps) | `jit_ssa_fold` |
@@ -52,14 +53,23 @@ the body (`src/jit/inliner.cpp`, `src/jit/ssa.cpp`).
 | Identities | `x + 0`, `x * 1`, `x & -1`, `x << 0`, ... become copies; `x * 0`, `x & 0` constants | `jit_ssa_fold` |
 | Null-check elimination | a reference allocated or already dereferenced on every path (dominating) needs no check (`kNonNull`); `call.iface` receivers count too | `jit_elide_checks` |
 | Branch folding | a `br` on a constant becomes a `jmp`; the dead edge, its phi arguments and the blocks only it reached go | `jit_ssa_fold` |
-| Bounds-check elimination | repeated `(array, index)` accesses; `while (i < a.size)` loops; the counted `for (i in 0 until a.size)` loops the front end emits (`kInBounds`) | `jit_elide_checks` |
+| Bounds-check elimination | repeated `(array, index)` accesses, smaller nonnegative constant indices and `i - 1` for proven positive in-range counters; `while (i < a.size)` loops; the counted `for (i in 0 until a.size)` loops the front end emits (`kInBounds`) | `jit_elide_checks` |
 
-`KIT_LOG=jit` shows, per compile, the loops kept in registers and the number of checks elided;
+`KIT_LOG=jit` shows, per compile, the loops kept in registers and counts of reused expressions, reused loads and elided checks;
 `KIT_JIT_DUMP=<fn|*>` prints the machine code.
 
 Measured so far (Release; see the commit messages and jit.md for the setups): constant division loop
 2.41 s to 0.89 s; `collatz.k 1000000` 2.22 s to 0.39 s; array loops with check elision 0.96 s to 0.56 s;
 a program that calls its hot loop once gets SSA code through OSR (2.64 s to 0.91 s).
+
+For a repeatable SSA microbenchmark, build a single image and compare Release runtimes on it.
+Alternate the runtimes, discard a warm-up run and compare median elapsed time with logging off.
+Check the checksum (`1263141715`) and compare generated sizes with logging on.
+
+```sh
+build/kit build --image-only tests/benchmarks/ssa.k -o build/ssa.kimg
+KIT_LOG=jit build-rel/kitrt --image build/ssa.kimg -- 20000000
+```
 
 ## Planned
 
@@ -72,13 +82,13 @@ The wider ranked backlog from the .NET 6/8/9/10/11 performance articles is in [j
 |---|---|---|
 | Compare fusion across the SSA view | the dumps show `cmp; setz; movzx; test; jnz` where the compare result is a phi input or live out; fuse when the only other use is a copy | emitter, small |
 | Redundant write-through | pinned registers store after every definition; skip a store that a later store in the same iteration overwrites with no safepoint between | emitter, small |
-| Wider range facts for bounds checks | `a[i - 1]`, `a[i + 1]`, `for (i in 1 until n)` with `n` the array length, `indices`, steps other than 1, reverse loops | `elide_checks` (more patterns, same walk) |
+| Wider range facts for bounds checks | `a[i + 1]`, `indices`, steps other than 1, reverse loops | `elide_checks` (more patterns, same walk) |
 
 ### Medium
 
 | Optimization | Idea | Needs |
 |---|---|---|
-| Local common subexpressions and redundant loads | repeated pure computation, and field / array loads with no store, call or safepoint between | SSA, a memory-effect summary per instruction |
+| Cross-block common subexpressions and redundant loads | reuse dominating values across blocks | memory effects at joins and OSR live-in coverage |
 | Loop-invariant code motion | hoist pure instructions, `array.len`, field loads of unchanging objects | loop info, a preheader block in `ssa_view` |
 | Loop registers for more loops | `f64` in `xmm`, references (reload after safepoints), loops with calls (callee-saved registers) | emitter; GC maps |
 | Inline guarded virtual calls | inline the bet target behind the receiver guard, with deopt inside inlined code | inliner, deopt metadata for inlined frames |

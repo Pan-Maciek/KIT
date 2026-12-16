@@ -214,3 +214,68 @@ end
   }
   CHECK(osr > 0);
 }
+
+TEST(jit_ssa_local_value_numbering) {
+  Module m = load(R"(
+class Pair
+  field x: i32
+  field y: i32
+end
+
+fun twice(%p: ref<Pair>, %a: ref<Array<i32>>, %i: i32): i32
+  regs %x: i32, %y: i32, %u: i32, %v: i32, %s: i32, %t: i32
+entry:
+  %x = field.load.i32 %p, Pair::x
+  %y = field.load.i32 %p, Pair::x
+  %u = array.load.i32 %a, %i
+  %v = array.load.i32 %a, %i
+  %s = add.i32 %x, %u
+  %t = add.i32 %y, %v
+  %s = mul.i32 %s, %t
+  ret %s
+end
+
+fun mutate(%p: ref<Pair>, %i: i32): i32
+entry:
+  field.store.i32 %p, Pair::x, %i
+  ret %i
+end
+
+fun barriers(%p: ref<Pair>, %q: ref<Pair>, %a: ref<Array<i32>>, %b: ref<Array<i32>>): i32
+  regs %x: i32, %y: i32, %z: i32, %n: i32, %m: i32
+entry:
+  %n = array.len %a
+  %x = field.load.i32 %p, Pair::x
+  %y = field.load.i32 %p, Pair::y
+  field.store.i32 %q, Pair::x, %y
+  %x = field.load.i32 %p, Pair::x
+  %z = call mutate(%q, %x)
+  %y = field.load.i32 %p, Pair::x
+  %x = array.load.i32 %a, 0
+  array.store.i32 %b, 0, %y
+  %y = array.load.i32 %a, 0
+  %m = array.len %a
+  %z = add.i32 %n, %m
+  ret %z
+end
+)");
+  auto optimized = [&](std::string_view name) {
+    const Function& fn = *m.find(name);
+    std::vector<std::span<const Instr>> code;
+    for (const Block& b : fn.blocks) code.emplace_back(b.instrs);
+    auto ssa = build_ssa(fn, code);
+    REQUIRE(ssa.has_value());
+    optimize_ssa(*ssa);
+    CHECK_EQ(verify_ssa(*ssa), std::string());
+    return std::move(*ssa);
+  };
+  const Ssa twice = optimized("twice");
+  CHECK_EQ(twice.reused_loads, 2u);
+  CHECK_EQ(twice.reused_exprs, 1u);
+  const auto& code = twice.blocks[0].instrs;
+  CHECK(!code[0].dead && !code[2].dead);  // first dereferences still trap
+  CHECK_EQ(code[6].a, code[6].b);
+  const Ssa barriers = optimized("barriers");
+  CHECK_EQ(barriers.reused_loads, 1u);  // only the immutable length survives the barriers
+  CHECK(barriers.blocks[0].instrs[10].dead);
+}

@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <bit>
 #include <format>
+#include <map>
+#include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace kit {
@@ -711,6 +714,20 @@ bool fold_branches(Ssa& ssa) {
   return true;
 }
 
+// Only whitelist instructions whose effects we know. Unknown operations (including
+// calls, allocations, global initialization and stores through aliases) invalidate
+// all mutable reads. Lengths are immutable, even across a moving collection.
+enum class Effect { Pure, Length, Read, Barrier };
+
+Effect effect_of(const Ssa& ssa, const Instr& in) {
+  if (is_t_op(in)) return Effect::Barrier;
+  if (in.op == Op::ArrayLen || in.op == Op::FieldArrayLen) return Effect::Length;
+  const OpInfo& info = op_info(in);
+  if (info.family == Family::FieldLoad || info.family == Family::ArrayLoad) return Effect::Read;
+  if (is_pure(ssa, in)) return Effect::Pure;
+  return Effect::Barrier;
+}
+
 }  // namespace
 
 void optimize_ssa(Ssa& ssa) {
@@ -771,6 +788,44 @@ void optimize_ssa(Ssa& ssa) {
     again |= fold_branches(ssa);
     if (again) propagate();
   }
+
+  // Local value numbering. The first load stays in place, including its traps.
+  // Never introduce a live-in at an OSR entry. Propagation also updates osr_in.
+  using Key = std::tuple<Op, uint8_t, uint8_t, Val, Val, int64_t, uint32_t>;
+  bool reused = false;
+  for (SsaBlock& blk : ssa.blocks) {
+    if (!blk.reachable) continue;
+    std::map<Key, Val> available;
+    uint32_t epoch = 0;
+    for (SsaInstr& si : blk.instrs) {
+      if (si.dead) continue;
+      const Instr& in = si.in;
+      const Effect effect = effect_of(ssa, in);
+      if (effect == Effect::Barrier) {
+        ++epoch;
+        continue;
+      }
+      // Constants and type-changing moves are cheap and can carry extra operands.
+      if (effect == Effect::Pure && op_info(in).shape != Shape::Binary) continue;
+      const Val a = find(si.a), b = si.b == kNoVal ? kNoVal : find(si.b);
+      int64_t operand = ssa.const_value(in);
+      if (in.op == Op::FieldLoad) {
+        // Separate occurrences may have different member table indices.
+        const MemberRef& m = fn.members[static_cast<std::size_t>(in.imm)];
+        if (m.class_index == kUnresolved || m.field_index == kUnresolved) continue;
+        operand = (static_cast<int64_t>(m.class_index) << 32) | m.field_index;
+      }
+      const Key key{in.op, in.mod, in.flags, a, b, operand, effect == Effect::Read ? epoch : 0};
+      auto [it, fresh] = available.emplace(key, si.dst);
+      if (fresh || !same_type(si.dst, it->second)) continue;
+      repl[si.dst] = it->second;
+      si.dead = true;
+      reused = true;
+      if (effect == Effect::Pure) ++ssa.reused_exprs;
+      else ++ssa.reused_loads;
+    }
+  }
+  if (reused) propagate();
 
   // Dead code: a value nobody reads, from an instruction that has no other effect.
   std::vector<uint32_t> uses(ssa.values.size(), 0);
@@ -894,6 +949,7 @@ class CheckEliminator {
   std::vector<Seen> seen_;
   std::unordered_map<Val, int> nonneg_state_;       // 1: being decided (assumed), 2: yes, 3: no
   std::unordered_map<Val, Val> bounded_cache_;       // header phi -> array its value stays below the length of
+  std::unordered_set<Val> positive_counters_;
   uint32_t elided_ = 0;
 
   const SsaInstr* instr_of(Val v) const {
@@ -1046,6 +1102,9 @@ class CheckEliminator {
       facts_at(pre, [&](const Fact& g) { entered |= g.x == init && g.rel == Family::Lt && g.y == n; });
       if (entered) result = arr;
     });
+    // This counter only increments under the no-wrap proof above.
+    int64_t start;
+    if (result != kNoVal && konst(init, start) && start > 0) positive_counters_.insert(p);
     bounded_cache_[p] = result;
     return result;
   }
@@ -1063,6 +1122,20 @@ class CheckEliminator {
     });
     if (yes) return true;
     return ssa_.values[idx].def == SsaValue::Def::Phi && bounded_phi(idx) == arr;
+  }
+
+  // For a[i - 1], require a strictly positive i before using i < len.
+  // Nonnegative alone would incorrectly accept the first iteration at zero.
+  bool previous_in_bounds(Val idx, Val arr, uint32_t at) {
+    const Val i = minus_one_of(idx);
+    if (i == kNoVal || !below_length(i, arr, at)) return false;
+    if (positive_counters_.contains(i)) return true;
+    bool positive = false;
+    facts_at(at, [&](const Fact& f) {
+      if (f.x != i || f.y != kNoVal) return;
+      if ((f.rel == Family::Gt && f.imm >= 0) || (f.rel == Family::Ge && f.imm >= 1)) positive = true;
+    });
+    return positive;
   }
 
   void mark_nonnull(Val v) {
@@ -1101,8 +1174,17 @@ class CheckEliminator {
       if (si.in.imm_b()) key.imm = si.in.imm;
       else key.idx = si.b;
       bool proven = false;
-      for (const Seen& s : seen_) proven |= s.arr == key.arr && s.idx == key.idx && s.imm == key.imm;
-      if (!proven && key.idx != kNoVal) proven = nonneg(key.idx, bi) && below_length(key.idx, key.arr, bi);
+      for (const Seen& s : seen_) {
+        if (s.arr != key.arr || s.idx != key.idx) continue;
+        // A successful access at a larger constant proves every smaller
+        // nonnegative constant safe. Never move a trap to an earlier access.
+        if (s.imm == key.imm || (key.idx == kNoVal && key.imm >= 0 && key.imm < s.imm)) {
+          proven = true;
+          break;
+        }
+      }
+      if (!proven && key.idx != kNoVal)
+        proven = (nonneg(key.idx, bi) && below_length(key.idx, key.arr, bi)) || previous_in_bounds(key.idx, key.arr, bi);
       if (proven) {
         si.in.flags |= kInBounds;
         ++elided_;
@@ -1646,6 +1728,8 @@ std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) 
   v->block_scope.resize(nf->blocks.size(), -1);
   v->renumbered = true;
   v->elided_checks = elided;
+  v->reused_exprs = ssa.reused_exprs;
+  v->reused_loads = ssa.reused_loads;
   v->origin = b.origin ? b.origin : &b;
   v->id = b.id;
   v->fn = nf.get();
