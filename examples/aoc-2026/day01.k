@@ -8,6 +8,29 @@ import kit.core.*
 import kit.io.*
 import kit.text.*
 
+class Counter<T> {
+    private val counts = HashMap<T, Int>()
+    private var totalCount = 0
+
+    fun add(item: T) {
+        counts[item] = counts.getOrDefault(item, 0) + 1
+        totalCount++
+    }
+
+    fun add(item: T, amount: Int) {
+        require(amount >= 0, "counter increment must be non-negative")
+        if (amount == 0) return
+        counts[item] = counts.getOrDefault(item, 0) + amount
+        totalCount += amount
+    }
+
+    operator fun get(item: T): Int = counts.getOrDefault(item, 0)
+    fun size(): Int = counts.size()
+    fun isEmpty(): Boolean = counts.isEmpty()
+    fun total(): Int = totalCount
+    fun entries(): List<MapEntry<T, Int>> = counts.entries()
+}
+
 struct IdCount(val id: Int, val count: Int)
 
 fun comesBefore(a: IdCount, b: IdCount): Boolean =
@@ -15,7 +38,7 @@ fun comesBefore(a: IdCount, b: IdCount): Boolean =
 
 fun main() {
     val data = try! readStdinAll()
-    val counts = HashMap<Int, Int>()
+    val counts = Counter<Int>()
 
     var value = 0
     var inNumber = false
@@ -25,14 +48,14 @@ fun main() {
             value = value * 10 + (c - '0'.code)
             inNumber = true
         } else if (inNumber) {
-            counts[value] = counts.getOrDefault(value, 0) + 1
+            counts.add(value)
             value = 0
             inNumber = false
         } else if (c != 32 && c != 10 && c != 13 && c != 9) {
             throw IllegalArgumentException("unexpected character in input")
         }
     }
-    if (inNumber) counts[value] = counts.getOrDefault(value, 0) + 1
+    if (inNumber) counts.add(value)
 
     val items = ArrayList<IdCount>.withCapacity(counts.size())
     for (entry in counts.entries()) items.add(IdCount(entry.key, entry.value))
