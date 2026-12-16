@@ -240,7 +240,7 @@ set_tests_properties(example_linked_list_oom PROPERTIES PASS_REGULAR_EXPRESSION 
 # IR verifier rejection tests (tests/verify/): Kit programs run against the compiler's
 # own sources; their output, every case with its errors, must match the snapshot.
 file(GLOB_RECURSE KIT_VERIFY_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/compiler/*.k)
-list(FILTER KIT_VERIFY_SOURCES EXCLUDE REGEX "/compiler/(entry|cli)/")
+list(FILTER KIT_VERIFY_SOURCES EXCLUDE REGEX "/compiler/(entry|cli|lsp)/")
 list(SORT KIT_VERIFY_SOURCES)
 file(GLOB KIT_VERIFY_TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/verify/*.k)
 list(SORT KIT_VERIFY_TESTS)

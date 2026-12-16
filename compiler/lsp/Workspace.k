@@ -1,0 +1,149 @@
+import driver.*
+
+class OpenDoc(
+    val uri: String, val path: String, val canonicalOrKey: String, val version: Int,
+    val text: String
+)
+
+fun findProjectRoot(filePath: String): String? {
+    var dir = parentPath(try? canonicalPath(filePath) ?: filePath)
+    while (!dir.isEmpty()) {
+        if (isProjectPath(dir)) return dir
+        val parent = parentPath(dir)
+        if (parent == dir) break
+        dir = parent
+    }
+    return null
+}
+
+class WorkspaceSnapshot(
+    val program: Program, val diags: Diagnostics, val index: AnalysisIndex,
+    val fileUris: ArrayList<String>, val uriToFileId: HashMap<String, Int>,
+    val openUris: ArrayList<String>, val firstUserFile: Int
+)
+
+private class SnapshotBuilder {
+    val program = Program()
+    val diags = Diagnostics()
+    val fileUris = ArrayList<String>()
+    val uriToFileId = HashMap<String, Int>()
+    val openUris = ArrayList<String>()
+
+    // Like addSource, retaining the trivia used for documentation on hover.
+    fun add(path: String, bytes: ReadOnlyArray<UByte>, module: Int, uri: String) {
+        val src = diags.addSource(path, bytes)
+        val parsed = parseSourceWithTrivia(src, diags)
+        fileUris.add(uri)
+        if (!uri.isEmpty()) uriToFileId[uri] = src.fileId
+        program.files.add(parsed)
+        program.fileModule.add(module)
+        program.fileNames.add(fileName(path))
+        program.file.globals.addAll(parsed.globals)
+        program.file.classes.addAll(parsed.classes)
+        program.file.funs.addAll(parsed.funs)
+        program.file.aliases.addAll(parsed.aliases)
+        program.file.tuples.addAll(parsed.tuples)
+    }
+
+    fun bundled(files: ArrayList<SourceFile>, module: Int) {
+        for (f in files) {
+            val uri = if (isFile(f.filename)) filePathToUri(f.filename) else ""
+            add(f.filename, f.source, module, uri)
+        }
+    }
+
+    fun overlay(doc: OpenDoc, module: Int) {
+        add(doc.path, doc.text.toByteArray(), module, doc.uri)
+        openUris.add(doc.uri)
+    }
+}
+
+class LspWorkspace {
+    val openDocs = HashMap<String, OpenDoc>()
+    private val snapshots = HashMap<String, WorkspaceSnapshot>()
+
+    fun update(uri: String, version: Int, text: String) {
+        val path = uriToFilePath(uri)
+        val key = if (path == null) uri else try? canonicalPath(path) ?: path
+        openDocs[uri] = OpenDoc(uri, path ?: uri, key, version, text)
+        snapshots.clear()
+    }
+
+    fun close(uri: String) {
+        openDocs.remove(uri)
+        snapshots.clear()
+    }
+
+    fun invalidate() {
+        snapshots.clear()
+    }
+
+    // One snapshot per project or scratch document. A dependency can also be
+    // open in its own project, so every rebuild consults all open overlays.
+    fun snapshot(uri: String): WorkspaceSnapshot? {
+        val path = uriToFilePath(uri)
+        val root = if (path == null) null else findProjectRoot(path)
+        val key = root ?: uri
+        val cached = snapshots[key] ?: snapshots[uri]
+        if (cached != null && uri in cached.uriToFileId) return cached
+        val requestedPath = if (path == null) null else try? canonicalPath(path) ?: path
+        val project = if (root == null) null else try? loadProject(root, bundledStdTestFiles())
+        val b = SnapshotBuilder()
+        b.program.externalModule = b.program.addModule("std", false)
+        val std = bundledStdFiles()
+        b.bundled(std, 0)
+        b.program.numStdlibFiles = std.size()
+        val testId = b.program.addModule(testModule, true)
+        b.bundled(bundledStdTestFiles(), testId)
+        val firstUser = b.fileUris.size()
+        val docs = openDocs.values()
+        var mainModule = -1
+        if (project != null) {
+            for (spec in project.specs) {
+                if (spec.name == testModule) continue
+                val id = b.program.addModule(spec.name, true)
+                b.program.moduleDeps[id].addAll(spec.deps)
+            }
+            mainModule = b.program.moduleIndex(project.root.name)!!
+            val byPath = HashMap<String, OpenDoc>()
+            for (i in 0 until docs.size()) byPath[docs[i].canonicalOrKey] = docs[i]
+            for (f in project.files) {
+                if (f.module == testModule) continue
+                val module = b.program.moduleIndex(f.module)!!
+                val canonical = try? canonicalPath(f.filename) ?: f.filename
+                val doc = byPath[canonical]
+                if (doc != null) b.overlay(doc, module)
+                else {
+                    val target =
+                        if (canonical == requestedPath) uri
+                        else if (isFile(canonical)) filePathToUri(canonical)
+                        else ""
+                    b.add(f.filename, f.source, module, target)
+                }
+            }
+            // New files may not yet exist in the driver's directory listing.
+            for (i in 0 until docs.size()) {
+                val doc = docs[i]
+                if (doc.uri !in b.uriToFileId && doc.path.startsWith("/") &&
+                    findProjectRoot(doc.path) == root) b.overlay(doc, mainModule)
+            }
+        } else {
+            mainModule = b.program.addModule("app", false)
+        }
+        if (uri !in b.uriToFileId) {
+            val doc = openDocs[uri]
+            if (doc != null) b.overlay(doc, mainModule)
+            else {
+                val disk = path ?: return null
+                val bytes = try? readFileBytes(disk) ?: return null
+                b.add(disk, bytes, mainModule, uri)
+            }
+        }
+        val index = analyzeProgram(b.program, b.diags)
+        val result = WorkspaceSnapshot(
+            b.program, b.diags, index, b.fileUris, b.uriToFileId, b.openUris, firstUser
+        )
+        snapshots[if (project == null) uri else key] = result
+        return result
+    }
+}

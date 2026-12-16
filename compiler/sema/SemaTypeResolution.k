@@ -9,6 +9,7 @@ class TypeResolution(val checker: Checker) {
     private var testSubject: SemType? = null
 
     fun resolveType(tn: TypeNode): SemType {
+        if (tn.name == "<error>") return tc.errorT
         val t = resolveBaseType(tn)
         if (t.isError()) return t
         if (!tn.nullable) return t
@@ -294,10 +295,12 @@ class TypeResolution(val checker: Checker) {
                 checker.error(tn.loc, "type parameter '$n' does not take type arguments")
                 return tc.errorT
             }
+            checker.analysis?.parameter(tn, envT)
             return envT
         }
         val arrayKind = arrayKindOf(n)
         if (arrayKind != null) {
+            checker.analysis?.typeUse(tn, noSpan())
             if (tn.args.size() != 1) {
                 checker.error(tn.loc, "'$n' needs one type argument")
                 return tc.errorT
@@ -314,6 +317,7 @@ class TypeResolution(val checker: Checker) {
         val nk = checker.topKey(n, tn.loc)
         val gtpl = checker.topLevel.genericClasses[nk]
         if (gtpl != null) {
+            checker.analysis?.typeUse(tn, gtpl.loc)
             checker.checkTopAccess(gtpl.loc.fileId, gtpl.isPrivate, gtpl.name, tn.loc)
             val args = ArrayList<SemType>()
             if (tn.args.isEmpty() && testNode === tn) {
@@ -331,6 +335,7 @@ class TypeResolution(val checker: Checker) {
         }
         val alias = checker.topLevel.aliases[nk]
         if (alias != null) {
+            checker.analysis?.typeUse(tn, alias.decl.loc)
             checker.checkTopAccess(alias.decl.loc.fileId, alias.decl.isPrivate, alias.decl.name, tn.loc)
             if (!tn.args.isEmpty()) {
                 checker.error(tn.loc, "type '$n' does not take type arguments")
@@ -342,6 +347,7 @@ class TypeResolution(val checker: Checker) {
             checker.error(tn.loc, "type '$n' does not take type arguments")
             return tc.errorT
         }
+        checker.analysis?.classUse(tn, checker.topLevel.classes[nk] ?: prog.primitiveClasses[n])
         return when (n) {
             "Int" -> tc.intT
             "Long" -> tc.longT

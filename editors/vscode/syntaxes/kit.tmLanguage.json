@@ -48,7 +48,7 @@
       "patterns": [
         {
           "name": "comment.block.documentation.kit",
-          "begin": "/\\*\\*(?!/)",
+          "begin": "/\\*\\*(?![*/])",
           "beginCaptures": {
             "0": {
               "name": "punctuation.definition.comment.begin.kit"
@@ -68,6 +68,15 @@
         },
         {
           "include": "#block-comment"
+        },
+        {
+          "name": "comment.line.documentation.kit",
+          "match": "(///)(?!/).*$",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.comment.kit"
+            }
+          }
         },
         {
           "name": "comment.line.double-slash.kit",
@@ -101,6 +110,196 @@
       ]
     },
     "strings": {
+      "comment": "Child rules cannot use a backreference to the outer dollar prefix. Explicit arities cover one through four dollars; longer prefixes still get raw-string scopes.",
+      "patterns": [
+        {
+          "include": "#raw-string-1"
+        },
+        {
+          "include": "#raw-string-2"
+        },
+        {
+          "include": "#raw-string-3"
+        },
+        {
+          "include": "#raw-string-4"
+        },
+        {
+          "include": "#raw-string"
+        },
+        {
+          "include": "#quoted-string"
+        }
+      ]
+    },
+    "raw-string-1": {
+      "name": "string.quoted.triple.kit",
+      "begin": "(?<!\\$)\\$(\"{3,})",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.kit"
+        }
+      },
+      "end": "(?<!\")\\1(?!\")",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.kit"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#string-template"
+        }
+      ]
+    },
+    "raw-string-2": {
+      "name": "string.quoted.triple.kit",
+      "begin": "(?<!\\$)\\${2}(\"{3,})",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.kit"
+        }
+      },
+      "end": "(?<!\")\\1(?!\")",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.kit"
+        }
+      },
+      "patterns": [
+        {
+          "name": "meta.template.expression.kit",
+          "begin": "\\${2}\\{",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.template-expression.begin.kit"
+            }
+          },
+          "end": "\\}",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.template-expression.end.kit"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#braces"
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        },
+        {
+          "name": "variable.other.template.kit",
+          "match": "\\${2}[A-Za-z_][A-Za-z0-9_]*"
+        }
+      ]
+    },
+    "raw-string-3": {
+      "name": "string.quoted.triple.kit",
+      "begin": "(?<!\\$)\\${3}(\"{3,})",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.kit"
+        }
+      },
+      "end": "(?<!\")\\1(?!\")",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.kit"
+        }
+      },
+      "patterns": [
+        {
+          "name": "meta.template.expression.kit",
+          "begin": "\\${3}\\{",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.template-expression.begin.kit"
+            }
+          },
+          "end": "\\}",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.template-expression.end.kit"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#braces"
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        },
+        {
+          "name": "variable.other.template.kit",
+          "match": "\\${3}[A-Za-z_][A-Za-z0-9_]*"
+        }
+      ]
+    },
+    "raw-string-4": {
+      "name": "string.quoted.triple.kit",
+      "begin": "(?<!\\$)\\${4}(\"{3,})",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.kit"
+        }
+      },
+      "end": "(?<!\")\\1(?!\")",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.kit"
+        }
+      },
+      "patterns": [
+        {
+          "name": "meta.template.expression.kit",
+          "begin": "\\${4}\\{",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.template-expression.begin.kit"
+            }
+          },
+          "end": "\\}",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.template-expression.end.kit"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#braces"
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        },
+        {
+          "name": "variable.other.template.kit",
+          "match": "\\${4}[A-Za-z_][A-Za-z0-9_]*"
+        }
+      ]
+    },
+    "raw-string": {
+      "name": "string.quoted.triple.kit",
+      "begin": "(?<!\\$)\\$*(\"{3,})",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.kit"
+        }
+      },
+      "end": "(?<!\")\\1(?!\")",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.kit"
+        }
+      }
+    },
+    "quoted-string": {
       "name": "string.quoted.double.kit",
       "begin": "\"",
       "beginCaptures": {
@@ -119,12 +318,34 @@
           "include": "#string-escapes"
         },
         {
+          "include": "#string-template"
+        }
+      ]
+    },
+    "string-template": {
+      "patterns": [
+        {
           "name": "meta.template.expression.kit",
           "begin": "\\$\\{",
-          "beginCaptures": { "0": { "name": "punctuation.definition.template-expression.begin.kit" } },
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.template-expression.begin.kit"
+            }
+          },
           "end": "\\}",
-          "endCaptures": { "0": { "name": "punctuation.definition.template-expression.end.kit" } },
-          "patterns": [ { "include": "#braces" }, { "include": "$self" } ]
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.template-expression.end.kit"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#braces"
+            },
+            {
+              "include": "$self"
+            }
+          ]
         },
         {
           "name": "variable.other.template.kit",
@@ -155,7 +376,14 @@
     "braces": {
       "begin": "\\{",
       "end": "\\}",
-      "patterns": [ { "include": "#braces" }, { "include": "$self" } ]
+      "patterns": [
+        {
+          "include": "#braces"
+        },
+        {
+          "include": "$self"
+        }
+      ]
     },
     "string-escapes": {
       "patterns": [
@@ -187,7 +415,7 @@
     "declarations": {
       "patterns": [
         {
-          "match": "\\b(class|object)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
+          "match": "\\b(enum[ \\t]+class|error[ \\t]+(?:object|class|set)|class|trait|struct)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
           "captures": {
             "1": {
               "name": "storage.type.class.kit"
@@ -198,18 +426,7 @@
           }
         },
         {
-          "match": "\\b(interface)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
-          "captures": {
-            "1": {
-              "name": "storage.type.interface.kit"
-            },
-            "2": {
-              "name": "entity.name.type.interface.kit"
-            }
-          }
-        },
-        {
-          "match": "\\b(fun)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\b(?=\\s*\\()",
+          "match": "\\b((?:constructor[ \\t]+)?fun)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\b(?=\\s*\\()",
           "captures": {
             "1": {
               "name": "storage.type.function.kit"
@@ -225,23 +442,23 @@
       "patterns": [
         {
           "name": "keyword.control.kit",
-          "match": "\\b(if|else|when|while|do|for|return|break|continue|try|throw)\\b"
+          "match": "\\btry\\b[?!]?|\\b(if|else|when|while|do|for|return|break|continue|catch|throw)\\b"
         },
         {
           "name": "storage.modifier.kit",
-          "match": "\\b(private|internal|open|abstract|sealed|enum|override|final|external|lateinit)\\b(?=[ \\t]+(?:private|internal|open|abstract|sealed|enum|override|final|external|lateinit|class|interface|object|fun|val|var|type)\\b)"
+          "match": "\\b(protected|private|internal|sealed|override|final|external|lateinit|inline|operator)\\b(?=[ \\t]+(?:protected|private|internal|sealed|override|final|external|lateinit|inline|operator|class|trait|struct|enum|error|constructor|fun|val|var|type)\\b)"
         },
         {
           "name": "storage.type.kit",
-          "match": "\\b(fun|val|var|class|interface|object|typealias)\\b|\\btype\\b(?=[ \\t]+[A-Za-z_]\\w*[ \\t]*=)"
+          "match": "\\b(constructor|fun|val|var|class|trait|struct|error)\\b|\\bref\\b(?=[ \\t]+var\\b)|\\btype\\b(?=[ \\t]+[A-Za-z_]\\w*[ \\t]*=)"
         },
         {
           "name": "keyword.other.init.kit",
           "match": "\\binit\\b(?=\\s*\\{)"
         },
         {
-          "name": "keyword.other.package.kit",
-          "match": "\\bpackage\\b"
+          "name": "keyword.other.kit",
+          "match": "\\b(package|import|by)\\b"
         },
         {
           "name": "keyword.operator.expression.kit",
@@ -273,11 +490,11 @@
       "patterns": [
         {
           "name": "constant.numeric.hex.kit",
-          "match": "\\b0[xX][0-9a-fA-F](?:[0-9a-fA-F_]*[0-9a-fA-F])?L?\\b"
+          "match": "\\b0[xX][0-9a-fA-F](?:[0-9a-fA-F_]*[0-9a-fA-F])?[uU]?L?\\b"
         },
         {
           "name": "constant.numeric.binary.kit",
-          "match": "\\b0[bB][01](?:[01_]*[01])?L?\\b"
+          "match": "\\b0[bB][01](?:[01_]*[01])?[uU]?L?\\b"
         },
         {
           "name": "constant.numeric.float.kit",
@@ -293,7 +510,7 @@
         },
         {
           "name": "constant.numeric.integer.kit",
-          "match": "\\b[0-9](?:[0-9_]*[0-9])?L?\\b"
+          "match": "\\b[0-9](?:[0-9_]*[0-9])?[uU]?L?\\b"
         }
       ]
     },
@@ -309,7 +526,11 @@
       "patterns": [
         {
           "name": "support.type.primitive.kit",
-          "match": "\\b(Int|Long|Double|Boolean|Byte|Char|String|Unit|Nothing|Any|Array|ImmutableArray|ReadOnlyArray)\\b"
+          "match": "\\b(Int|Long|Double|Boolean|Byte|Short|UByte|UShort|UInt|ULong|Char|String|Unit|Nothing|Any)\\b"
+        },
+        {
+          "name": "support.type.kit",
+          "match": "\\b(Error|Exception|Array|ImmutableArray|ReadOnlyArray|List|MutableList|ArrayList|Map|MutableMap|HashMap|Set|MutableSet|HashSet|Result|StringBuilder|ByteBuffer)\\b"
         },
         {
           "name": "constant.other.kit",

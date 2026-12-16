@@ -51,6 +51,10 @@ fun main(args: Array<String>) {
         cmdCheck(args)
         return
     }
+    if (cmd == "lsp") {
+        cmdLsp(args)
+        return
+    }
     if (cmd == "fmt") {
         cmdFmt(args)
         return

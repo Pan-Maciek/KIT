@@ -148,7 +148,9 @@ class BodyChecker(val checker: Checker) {
                 val body = decl.body as BlockExpr
                 val t = stmts.checkBlock(body, null, false, true)
                 val r = fn.ret!!
-                if (!r.isUnit() && !r.isError() && !t.isNothing()) {
+                // Parser recovery gives a missing body two identical braces at the function name.
+                val missingBody = body.loc == body.rbrace && body.stmts.isEmpty() && checker.diags.hasErrors()
+                if (!r.isUnit() && !r.isError() && !t.isNothing() && !missingBody) {
                     error(body.rbrace, "missing 'return' in function '${fn.name}' with return type ${r.name()}")
                 }
             }
@@ -415,6 +417,7 @@ class BodyChecker(val checker: Checker) {
                 e.type = t
             }
         }
+        checker.analysis?.checked(e)
         if (e !== consumed && (e is CallExpr || e is InvokeExpr || (e is MemberCallExpr && e.qualified == null)))
             checker.errorChecks.checkHandled(e)
         return t

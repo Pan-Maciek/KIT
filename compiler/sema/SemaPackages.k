@@ -21,6 +21,7 @@ class PackageResolver(val checker: Checker) {
     }
 
     private fun noteDecl(name: String, loc: SourceLoc, isInternal: Boolean) {
+        checker.analysis?.topLevel(name, loc)
         checker.packageScope.declaredNames.add(name)
         if (isInternal) checker.packageScope.internalNames.add(name)
         val m = prog.moduleOf(loc.fileId)
@@ -68,6 +69,7 @@ class PackageResolver(val checker: Checker) {
                     if (imp.path !in checker.packageScope.packageNames) checker.error(imp.loc,
                         "unresolved import: package " +
                         "'${imp.path}' does not exist")
+                    else checker.analysis?.imported(imp)
                     continue
                 }
                 if (imp.path !in checker.packageScope.declaredNames) {
@@ -81,6 +83,7 @@ class PackageResolver(val checker: Checker) {
                     continue
                 }
                 aliases[simple] = imp.path
+                checker.analysis?.imported(imp)
             }
         }
     }

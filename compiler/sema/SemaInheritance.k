@@ -50,6 +50,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                 }
             }
             if (sup == null) continue
+            checker.analysis?.supertype(st, sup)
             if (sup.isErrorType()) {
                 checker.error(st.loc, "cannot inherit from error type '${sup.prettyName()}'; declare an 'error object' " +
                     "or an 'error class'")
@@ -512,6 +513,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                 checker.error(d.loc, "'${d.field}' has type ${ft.name()}, which is not a '${t.prettyName()}'")
             } else {
                 d.prop = p
+                checker.analysis?.delegation(d, p)
                 addDelegated(c, t, p)
                 for (s in t.allInterfaces) if (s !== prog.anyClass) addDelegated(c, s, p)
             }

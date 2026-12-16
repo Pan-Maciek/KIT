@@ -1,11 +1,11 @@
 {
   "name": "kit-lang",
   "displayName": "Kit Language",
-  "description": "Syntax highlighting and basic language support for Kit (.k) source files",
+  "description": "Syntax highlighting and language server support for Kit (.k) source files",
   "version": "0.1.0",
   "publisher": "kit",
   "engines": {
-    "vscode": "^1.70.0"
+    "vscode": "^1.85.0"
   },
   "categories": [
     "Programming Languages"
@@ -30,6 +30,43 @@
         "scopeName": "source.kit",
         "path": "./syntaxes/kit.tmLanguage.json"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "Kit",
+      "properties": {
+        "kit.path": {
+          "type": "string",
+          "default": "kit",
+          "description": "Path to the kit executable (defaults to 'kit' on PATH)."
+        },
+        "kit.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "Traces communication between VS Code and the Kit language server."
+        }
+      }
+    }
+  },
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "onLanguage:kit"
+  ],
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "vscode:prepublish": "npm run compile"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.4.0"
   }
 }

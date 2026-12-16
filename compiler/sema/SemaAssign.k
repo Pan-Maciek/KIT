@@ -119,6 +119,11 @@ class AssignChecker(val body: BodyChecker) {
             body.checkExpr(target)
             return (null, null)
         }
+        if (target is MemberExpr && target.name.isEmpty()) {
+            // Share the incomplete member read's handling of enum, type and package receivers.
+            target.type = body.names.checkMember(target)
+            return (null, null)
+        }
         if (target is MemberExpr && !target.safe && body.names.isPackageRef(target.receiver)) {
             val q = NameExpr(target.nameLoc, "${body.names.dottedPath(target.receiver)}.${target.name}")
             target.qualified = q
@@ -358,6 +363,7 @@ class AssignChecker(val body: BodyChecker) {
         e.mutates = true
         val t = checkAssignTarget(e.target, if (e.increment) "'++'" else "'--'", true, TargetUse("", null))
         val ty = t.type ?: return tc.errorT
+        checker.analysis?.checked(e.target)
         if (ty.isNothing()) return tc.nothingT
         if (!ty.isNumeric()) {
             checker.error(e.loc, "operator '${if (e.increment) "++" else "--"}' cannot be applied to ${ty.name()}")
@@ -374,6 +380,7 @@ class AssignChecker(val body: BodyChecker) {
         val target = checkAssignTarget(a.target, "assignment", op != null, use)
         if (use.stored) return a.value.type.isNothing()
         val vt = target.type
+        if (vt != null) checker.analysis?.checked(a.target)
         if (op != null && vt != null && (body.operators.has(vt, use.augName) || body.operators.overloads(op, vt)))
             return checkCompoundOperator(a, op, vt, use)
         val hint = if (vt != null && !vt.isNothing()) vt else null

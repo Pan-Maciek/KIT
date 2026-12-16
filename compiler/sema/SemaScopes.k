@@ -33,6 +33,7 @@ class BodyScopes(val checker: Checker) {
     }
 
     internal fun declareLocal(v: VarSym) {
+        if (v.name.isEmpty()) return  // no binding for a missing identifier
         val sc = fnState().scopes[fnState().scopes.size() - 1]
         if (v.name in sc) checker.error(v.loc,
             "conflicting declarations: '${v.name}' is already declared in " +

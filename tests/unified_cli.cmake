@@ -201,6 +201,119 @@ run_expect("fmt --stdout --check" 2 ""
 run_expect("fmt --fix" 2 ""
   ${KIT_SELF} fmt --fix ${FMT}/dirty.k)
 
+# 3d. lsp (framed JSON-RPC over real stdin and stdout)
+set(LSP ${WORK}/lsp_work)
+file(MAKE_DIRECTORY "${LSP}")
+set(lsp_sample [=[error object Boom
+/// Returns a number 😀.
+fun  run(): Boom!Int = 7
+]=])
+file(WRITE "${LSP}/sample.k" "${lsp_sample}")
+set(lsp_uri "file://${LSP}/sample.k")
+string(REPLACE " " "%20" lsp_uri "${lsp_uri}")
+string(REPLACE "\n" "\\n" lsp_sample_json "${lsp_sample}")
+
+set(lsp_requests "${LSP}/requests.lsp")
+file(WRITE "${lsp_requests}" "")
+function(lsp_frame payload)
+  string(CONFIGURE "${payload}" json @ONLY)
+  string(LENGTH "${json}" length)
+  file(APPEND "${lsp_requests}" "Content-Length: ${length}\r\n\r\n${json}")
+endfunction()
+
+lsp_frame([=[{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}]=])
+lsp_frame([=[{"jsonrpc":"2.0","method":"initialized","params":{}}]=])
+lsp_frame([=[{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"@lsp_uri@","languageId":"kit","version":1,"text":"@lsp_sample_json@"}}}]=])
+lsp_frame([=[{"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":"@lsp_uri@"},"position":{"line":2,"character":5}}}]=])
+lsp_frame([=[{"jsonrpc":"2.0","id":3,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":"@lsp_uri@"}}}]=])
+lsp_frame([=[{"jsonrpc":"2.0","id":4,"method":"textDocument/formatting","params":{"textDocument":{"uri":"@lsp_uri@"},"options":{"tabSize":4,"insertSpaces":true}}}]=])
+lsp_frame([=[{"jsonrpc":"2.0","id":5,"method":"shutdown"}]=])
+lsp_frame([=[{"jsonrpc":"2.0","method":"exit"}]=])
+
+execute_process(COMMAND ${KIT_SELF} lsp
+                INPUT_FILE "${lsp_requests}"
+                OUTPUT_VARIABLE lsp_out ERROR_VARIABLE lsp_err RESULT_VARIABLE lsp_rc)
+if(NOT lsp_rc STREQUAL "0" OR NOT lsp_err STREQUAL "")
+  message(FATAL_ERROR "lsp stdio: rc=${lsp_rc}\nstderr:\n${lsp_err}\nstdout:\n${lsp_out}")
+endif()
+
+# Consume every frame by its advertised byte length, including the UTF-8 reply.
+# execute_process may normalize CRLF to LF when capturing stdout.
+function(lsp_read_frame out_var)
+  if(NOT lsp_out MATCHES "^Content-Length: ([0-9]+)\r?\n\r?\n")
+    message(FATAL_ERROR "lsp stdio: expected a frame header in:\n${lsp_out}")
+  endif()
+  set(length "${CMAKE_MATCH_1}")
+  string(LENGTH "${CMAKE_MATCH_0}" start)
+  math(EXPR end "${start} + ${length}")
+  string(LENGTH "${lsp_out}" remaining)
+  if(end GREATER remaining)
+    message(FATAL_ERROR "lsp stdio: truncated frame in:\n${lsp_out}")
+  endif()
+  string(SUBSTRING "${lsp_out}" ${start} ${length} json)
+  string(SUBSTRING "${lsp_out}" ${end} -1 rest)
+  string(JSON version GET "${json}" jsonrpc)
+  if(NOT version STREQUAL "2.0")
+    message(FATAL_ERROR "lsp stdio: invalid response envelope:\n${json}")
+  endif()
+  set(${out_var} "${json}" PARENT_SCOPE)
+  set(lsp_out "${rest}" PARENT_SCOPE)
+endfunction()
+
+function(lsp_expect_field json expected)
+  string(JSON actual GET "${json}" ${ARGN})
+  if(NOT actual STREQUAL expected)
+    message(FATAL_ERROR "lsp stdio: expected ${ARGN} = '${expected}', got '${actual}' in:\n${json}")
+  endif()
+endfunction()
+
+lsp_read_frame(lsp_init)
+lsp_expect_field("${lsp_init}" 1 id)
+lsp_expect_field("${lsp_init}" kit result serverInfo name)
+lsp_expect_field("${lsp_init}" ON result capabilities hoverProvider)
+
+lsp_read_frame(lsp_diagnostics)
+lsp_expect_field("${lsp_diagnostics}" textDocument/publishDiagnostics method)
+lsp_expect_field("${lsp_diagnostics}" "${lsp_uri}" params uri)
+string(JSON lsp_diag_count LENGTH "${lsp_diagnostics}" params diagnostics)
+if(NOT lsp_diag_count EQUAL 0)
+  message(FATAL_ERROR "lsp stdio: expected empty diagnostics:\n${lsp_diagnostics}")
+endif()
+
+lsp_read_frame(lsp_hover)
+lsp_expect_field("${lsp_hover}" 2 id)
+lsp_expect_field("${lsp_hover}" markdown result contents kind)
+lsp_expect_field("${lsp_hover}" "```kit\nfun run(): Boom!Int\n```\n\nReturns a number 😀." result contents value)
+
+lsp_read_frame(lsp_symbols)
+lsp_expect_field("${lsp_symbols}" 3 id)
+lsp_expect_field("${lsp_symbols}" Boom result 0 name)
+lsp_expect_field("${lsp_symbols}" run result 1 name)
+lsp_expect_field("${lsp_symbols}" 12 result 1 kind)
+
+lsp_read_frame(lsp_format)
+lsp_expect_field("${lsp_format}" 4 id)
+string(JSON lsp_edit_count LENGTH "${lsp_format}" result)
+if(NOT lsp_edit_count EQUAL 1)
+  message(FATAL_ERROR "lsp stdio: expected one formatting edit:\n${lsp_format}")
+endif()
+lsp_expect_field("${lsp_format}" 0 result 0 range start line)
+lsp_expect_field("${lsp_format}" 0 result 0 range start character)
+lsp_expect_field("${lsp_format}" 3 result 0 range end line)
+lsp_expect_field("${lsp_format}" 0 result 0 range end character)
+string(REPLACE "fun  run" "fun run" lsp_formatted "${lsp_sample}")
+lsp_expect_field("${lsp_format}" "${lsp_formatted}" result 0 newText)
+
+lsp_read_frame(lsp_shutdown)
+lsp_expect_field("${lsp_shutdown}" 5 id)
+string(JSON lsp_shutdown_type TYPE "${lsp_shutdown}" result)
+if(NOT lsp_shutdown_type STREQUAL "NULL" OR NOT lsp_out STREQUAL "")
+  message(FATAL_ERROR "lsp stdio: unexpected shutdown response or trailing output:\n${lsp_shutdown}${lsp_out}")
+endif()
+
+run_expect("lsp --bogus" 2 ""
+  ${KIT_SELF} lsp --bogus)
+
 # 4. build (executables, .klib, --image-only)
 run_expect("build fib_self" 0 ""
   ${KIT_SELF} build ${SRC_DIR}/examples/fib.k -o ${WORK}/fib_self)

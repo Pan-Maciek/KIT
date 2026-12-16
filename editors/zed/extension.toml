@@ -11,3 +11,7 @@ repository = "https://github.com/Pan-Maciek/KIT"
 repository = "file:///git/kit"
 rev = "6c9a44f5d344f094ec111acf6f3f97a005089b1c"
 path = "editors/tree-sitter-kit"
+
+[language_servers.kit-lsp]
+name = "kit lsp"
+languages = ["Kit"]
