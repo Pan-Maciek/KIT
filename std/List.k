@@ -211,4 +211,3 @@ class ArrayList<T> : MutableList<T> {
 }
 
 fun <T> arrayListOf(): ArrayList<T> = ArrayList<T>()
-fun <T> mutableListOf(): MutableList<T> = ArrayList<T>()

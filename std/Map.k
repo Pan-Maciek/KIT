@@ -159,4 +159,3 @@ class HashMap<K, V> : MutableMap<K, V> {
 }
 
 fun <K, V> hashMapOf(): HashMap<K, V> = HashMap<K, V>()
-fun <K, V> mutableMapOf(): MutableMap<K, V> = HashMap<K, V>()

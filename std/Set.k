@@ -113,6 +113,3 @@ class HashSet<T> : MutableSet<T> {
         return out
     }
 }
-
-fun <T> hashSetOf(): HashSet<T> = HashSet<T>()
-fun <T> mutableSetOf(): MutableSet<T> = HashSet<T>()
