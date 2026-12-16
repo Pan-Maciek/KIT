@@ -81,7 +81,8 @@ Part 2: 25
 - Solution: [`day03.k`](day03.k)
 
 The program parses the forest map into a flat tree grid and checks the four
-corners of every grid-aligned square of side length 1 and up.
+corners of every square. Part 1 counts grid-aligned squares; Part 2 enumerates
+each square by its bounding box and edge split, covering all rotations.
 
 ```sh
 kit run examples/aoc-2026/day03.k < inputs/day03.txt
@@ -100,6 +101,7 @@ Example input:
 ```text
 $ kit run examples/aoc-2026/day03.k < example.txt
 Part 1: 1
+Part 2: 1
 ```
 
 ## Verifying solutions
