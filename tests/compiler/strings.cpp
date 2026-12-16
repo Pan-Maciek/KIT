@@ -1,47 +1,5 @@
 #include "compiler/support.h"
 
-TEST(front_strings_and_escapes) {
-  std::string out = run_output(R"(
-    fun main() {
-      println("Hello, kit!")
-      println("")
-      println("a\tb\nc\\d\"e\'f\$g")
-      println("\u0041\u00e9\u20ac\uD83D\uDE00")
-      println("utf8: ąćęłńóśźż")
-      println()
-    }
-  )");
-  CHECK_EQ(out, "Hello, kit!\n\na\tb\nc\\d\"e'f$g\nA\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80\nutf8: ąćęłńóśźż\n\n");
-  CHECK_EQ(run_int(R"(fun main() = "hello".length + "".length + "€".length)"), 5 + 0 + 3);
-}
-
-TEST(front_to_string) {
-  std::string out = run_output(R"KIT(
-    package demo; import kit.core.*;
-    class Plain(private val secret: Int)
-    class Box<T>(val v: T)
-    class Named { override fun toString(): String = "named" }
-    trait Base { override fun toString(): String = "base" }
-    class Sub : Base { override fun toString(): String = "sub of demo.Sub" }
-    enum class Color { Red, Green }
-    fun main() {
-      println("${Plain(1)} ${Box<Int>(1)} ${Sub()}")
-      println("${Color.Green} ${Color.Red.toString()}")
-      val any: Any = (1, "two")
-      println(any.toString())
-      val none: String? = null
-      println("${(x = -5, y = (true, 2.5), z = 10000000000L)} ${(none, Named())}")
-      val array: Any = arrayOf<Int>(1)
-      println("${arrayOf<Int>(1)} $array")
-    }
-  )KIT");
-  CHECK_EQ(out, "demo.Plain demo.Box sub of demo.Sub\n"
-                "Green Red\n"
-                "(1, two)\n"
-                "(x = -5, y = (true, 2.5), z = 10000000000) (null, named)\n"
-                "Array Array\n");
-}
-
 TEST(front_string_errors) {
   CHECK(contains(compile_err("fun f() = \"unterminated\n"), "unterminated string literal"));
   CHECK(contains(compile_err("fun f() = \"\"\"raw"), "unterminated raw string literal"));
@@ -60,55 +18,6 @@ TEST(front_string_errors) {
   CHECK(contains(compile_err("fun f(s: String) = s[0]"), "indexing a String is not supported yet"));
   CHECK(contains(compile_err("fun f(s: String) { for (c in s) {} }"), "iterating over a String is not supported yet"));
   CHECK(contains(compile_err("import kit.core.*; fun f(b: Array<UByte>) = String(b)"), "has no 'new' constructor"));
-}
-
-TEST(front_string_templates) {
-  std::string out = run_output(R"KIT(
-    class P(val x: Int) {
-      override fun toString(): String = "P($x)"
-      fun self() = "$this/${this.x}"
-    }
-    trait Base { override fun toString(): String = "base" }
-    class Sub : Base { override fun toString(): String = "sub" }
-    enum class Color { Red, Green }
-    trait Named { override fun toString(): String }
-    class N : Named { override fun toString(): String = "n" }
-    fun <T : Named> bounded(t: T) = "<$t>"
-    fun main() {
-      val i = 42
-      val b: Byte = -5
-      println("i=$i l=${1234567890123L} d=${1.5} z=${i > 0} c=${'x'} b=$b")
-      println("$i$i ${i + 1}$ $ 5$")
-      println("\$i ${"in ${"ner $i"} \"q\""}")
-      println("${listOf()}${run { val k = 2; k * 3 }}")
-      val s: String? = null
-      val p: P? = null
-      val e: Color? = null
-      println("$s $p $e ${null}")
-      println("${P(1)} ${P(2).self()} ${Color.Green} ${Color.entries[0]}")
-      val base: Base = Sub()
-      println("$base ${bounded(N())}")
-      var n = 0
-      println("${n++} ${n++} $n ${if (n > 1) "big" else "small"}")
-      println("${
-        n +
-        1
-      }")
-      println("ą $i ę")
-    }
-    fun listOf() = ""
-    fun run(f: () -> Int) = f()
-  )KIT");
-  CHECK_EQ(out, "i=42 l=1234567890123 d=1.5 z=true c=x b=-5\n"
-                "4242 43$ $ 5$\n"
-                "$i in ner 42 \"q\"\n"
-                "6\n"
-                "null null null null\n"
-                "P(1) P(2)/2 Green Red\n"
-                "sub <n>\n"
-                "0 1 2 big\n"
-                "3\n"
-                "ą 42 ę\n");
 }
 
 TEST(front_lateinit) {

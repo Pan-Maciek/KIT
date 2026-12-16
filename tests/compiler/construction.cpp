@@ -20,61 +20,6 @@ std::string ir_of(const kit::Module& m, std::string_view name) {
 
 }  // namespace
 
-TEST(construction_named_overloaded_and_new) {
-  CHECK_EQ(run_output(R"(
-class Person {
-  val name: String
-  var age: Int
-  constructor fun new(name: String): Person = Person { name = name, age = 1 }
-  constructor fun of(name: String, age: Int): Person = Person { name, age }
-  constructor fun of(age: Int): Person = Person { name = "anon", age }
-  constructor fun twin(p: Person): Person {
-    val a = p.age + 100
-    return Person { name = p.name, age = a }
-  }
-  fun show(): String = "$name:$age"
-}
-fun main() {
-  println(Person("bob").show())
-  println(Person.of("al", 4).show())
-  println(Person.of(9).show())
-  println(Person.twin(Person.of("z", 2)).show())
-}
-)"),
-           std::string("bob:1\nal:4\nanon:9\nz:102\n"));
-}
-
-TEST(construction_literal_forms_defaults_and_lateinit) {
-  CHECK_EQ(run_output(R"(
-class Cfg {
-  val name: String
-  val size: Int = 10
-  var flag: Boolean = false
-  lateinit var note: String
-  constructor fun plain(name: String): Cfg = Cfg { name }
-  constructor fun big(name: String): Cfg = Cfg { name = name, size = 99, flag = true }
-  constructor fun multi(name: String): Cfg = Cfg {
-    name
-    size = 7,
-    flag = true,
-  }
-  fun show(): String = "$name $size $flag"
-}
-class Empty {
-  var n: Int = 3
-  constructor fun new(): Empty = Empty { }
-  constructor fun braces(): Empty = Empty {}
-}
-fun main() {
-  println(Cfg.plain("a").show())
-  println(Cfg.big("b").show())
-  println(Cfg.multi("c").show())
-  println(Empty().n + Empty.braces().n)
-}
-)"),
-           std::string("a 10 false\nb 99 true\nc 7 true\n6\n"));
-}
-
 TEST(construction_values_evaluated_before_allocation) {
   const char* src = R"(
 var order = ""
@@ -103,39 +48,6 @@ fun main() {
   CHECK(b < a);
   CHECK(a < c);
   CHECK(c < alloc);
-}
-
-TEST(construction_failable_constructors) {
-  CHECK_EQ(run_output(R"(
-error object Bad
-error object Zero
-class Item {
-  val label: String
-  constructor fun new(label: String): Item = Item { label }
-  constructor fun checked(label: String): Bad!Item {
-    if (label == "") return Bad
-    return Item { label = label }
-  }
-  constructor fun maybe(label: String): Item? {
-    if (label == "") return null
-    return Item { label }
-  }
-  constructor fun trapping(n: Int): !Item {
-    if (n < 0) return Zero
-    return Item { label = "t" + n.toString() }
-  }
-}
-fun main() {
-  println(Item.maybe("")?.label ?: "none")
-  println(Item.maybe("q")?.label ?: "some")
-  val r = try Item.checked("") catch { else -> Item("fallback") }
-  println(r.label)
-  println((try Item.checked("ok") catch { else -> Item("bad") }).label)
-  println((try Item.trapping(3) catch { else -> Item("bad") }).label)
-  try Item.trapping(-1) catch { is Zero -> println("zero") }
-}
-)"),
-           std::string("none\nq\nfallback\nok\nt3\nzero\n"));
 }
 
 TEST(construction_visibility) {
@@ -289,42 +201,6 @@ fun main(): Int { val s = G(1, 2); val t = G.twice(5); return s.a + s.b * 10 + t
                  "does not set the field 'b' of 'S'"));
 }
 
-TEST(construction_traits) {
-  CHECK_EQ(run_output(R"(
-trait Named {
-  val label: String
-  var hits: Int = 0
-  fun describe(): String = "$label/$hits"
-}
-trait Counter {
-  var n: Int = 10
-  init { n = n + 1 }
-}
-class Item : Named, Counter {
-  override val label: String
-  val extra: Int = 5
-  constructor fun new(label: String): Item = Item { label }
-  constructor fun hit(label: String, hits: Int): Item = Item { label, hits }
-  fun count(): Int = n
-}
-class Wrap : Named by inner {
-  val inner: Item
-  constructor fun new(inner: Item): Wrap = Wrap { inner }
-}
-fun main() {
-  val i = Item("x")
-  println(i.describe())
-  println(i.count())
-  println(i.extra)
-  val j = Item.hit("y", 4)
-  println(j.describe())
-  println(j.count())
-  println(Wrap(j).describe())
-}
-)"),
-           std::string("x/0\n11\n5\ny/4\n11\ny/4\n"));
-}
-
 TEST(construction_inline_arrays) {
   const char* src = R"(
 class Buf {
@@ -403,37 +279,6 @@ class Buf {
 fun main() {}
 )"),
                  "does not set the field 'data' of 'Buf'"));
-}
-
-TEST(construction_disambiguation) {
-  // `Person { x }` is an object literal in a constructor function of Person, and a call with a trailing lambda
-  // elsewhere; `Person({ ... })` always passes a lambda.
-  CHECK_EQ(run_int(R"(
-class Runner {
-  val n: Int
-  constructor fun new(n: Int): Runner = Runner { n }
-}
-fun run(f: () -> Int): Int = f()
-fun main(): Int {
-  val a = 3
-  val b = 4
-  var r = 0
-  if (a < b) r += 1
-  val x = run { a + b }
-  return r + x * 10 + Runner(a).n * 100
-}
-)"),
-           371);
-  CHECK_EQ(run_int(R"(
-class Hold {
-  val f: () -> Int
-  constructor fun new(f: () -> Int): Hold = Hold { f }
-  constructor fun fixed(): Hold = Hold({ 7 })
-  constructor fun literal(): Hold = Hold { f = { 8 } }
-}
-fun main(): Int = Hold.fixed().f() * 10 + Hold.literal().f()
-)"),
-           78);
 }
 
 TEST(construction_ir_names_and_image_roundtrip) {

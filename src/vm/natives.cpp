@@ -680,6 +680,25 @@ std::expected<Value, std::string> rt_stdout_flush(NativeContext& ctx, std::span<
   return Value{Type::void_(), 0};
 }
 
+// kit.rt.captureStdoutStart(): begin capturing stdout writes into the test buffer.
+std::expected<Value, std::string> rt_capture_stdout_start(NativeContext& ctx, std::span<const Value>) {
+  if (ctx.vm.capture_stdout_enabled) return std::unexpected("stdout capture is already active");
+  ctx.vm.captured_stdout.clear();
+  ctx.vm.capture_stdout_enabled = true;
+  return Value{Type::void_(), 0};
+}
+
+// kit.rt.captureStdoutTake(): stop capturing stdout and return what was written as a String.
+std::expected<Value, std::string> rt_capture_stdout_take(NativeContext& ctx, std::span<const Value>) {
+  if (!ctx.vm.capture_stdout_enabled) return std::unexpected("stdout capture is not active");
+  ctx.vm.capture_stdout_enabled = false;
+  std::string text = std::move(ctx.vm.captured_stdout);
+  ctx.vm.captured_stdout.clear();
+  StringObject* s = ctx.heap.alloc_string(ctx.types.string_mt(), text);
+  if (!s) return std::unexpected("out of memory capturing stdout");
+  return Value{Type::ref_string(), reinterpret_cast<uint64_t>(s)};
+}
+
 // kit.rt.currentDir(): ref<Array<u8>?>
 // The absolute path of the working directory; null with the errno in
 // `Vm::last_io_errno` if it cannot be read.
@@ -747,6 +766,8 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
   out.emplace("kit.rt.fieldDouble", NativeEntry{{any, Type::i32()}, Type::f64(), rt_field_double});
   out.emplace("kit.rt.stdinRead", NativeEntry{{u8arr, Type::i32()}, Type::i32(), rt_stdin_read});
   out.emplace("kit.rt.stdoutFlush", NativeEntry{{}, Type::void_(), rt_stdout_flush});
+  out.emplace("kit.rt.captureStdoutStart", NativeEntry{{}, Type::void_(), rt_capture_stdout_start});
+  out.emplace("kit.rt.captureStdoutTake", NativeEntry{{}, str, rt_capture_stdout_take});
   out.emplace("kit.rt.currentDir", NativeEntry{{}, u8arr_null, rt_current_dir});
 }
 

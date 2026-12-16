@@ -10,6 +10,7 @@ Tests are grouped by the subsystem that owns the behavior. Start with the
 | `compiler/` | `.k` syntax, semantics, diagnostics and end-to-end source cases |
 | `ir/` | KIR parsing, printing and building |
 | `verify/` | IR verifier cases, written in Kit |
+| `language/` | `@Test` cases for language semantics and std behaviour |
 | `runtime/` | Layout, objects, allocation and GC |
 | `vm/` | Calls, values and execution behavior |
 | `jit/` | Code generation, tiering, SSA, inlining and deoptimization |
@@ -17,6 +18,10 @@ Tests are grouped by the subsystem that owns the behavior. Start with the
 | `integration/` | Cross-subsystem generics, linking, closures and structs |
 | `data/` | Source, project, bundle and driver fixtures; preserve referenced paths |
 | `expected/` | Golden example output and VM outcome records |
+
+`language/*.k` files are compiled together in one `kit test` invocation; each
+`@Test` runs in a fresh in-process VM. Use `captureOutput { ... }` from
+`kit.test` to assert printed output instead of creating a separate program.
 
 `test.h` provides `TEST`, `CHECK`, `CHECK_EQ` and `REQUIRE`; `test_main.cpp`
 discovers registered C++ cases. Put a regression beside related cases and use a

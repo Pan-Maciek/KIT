@@ -650,3 +650,23 @@ fun assertThrows(body: () -> Unit): Exception {
     }
     fail("expected an exception, but none was thrown")
 }
+
+@Native("kit.rt.captureStdoutStart")
+private external fun rtCaptureStdoutStart()
+
+@Native("kit.rt.captureStdoutTake")
+private external fun rtCaptureStdoutTake(): String
+
+/// Runs `body` and returns everything it wrote to stdout (including via `print`/`println`).
+fun captureOutput(body: () -> Unit): String {
+    rtCaptureStdoutStart()
+    var thrown: Exception? = null
+    try {
+        body()
+    } catch (e: Exception) {
+        thrown = e
+    }
+    val out = rtCaptureStdoutTake()
+    if (thrown != null) throw thrown!!
+    return out
+}

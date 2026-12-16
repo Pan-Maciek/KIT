@@ -228,6 +228,10 @@ class Vm {
   // stdout / stderr capture: appended here if set, otherwise written to stdout / stderr.
   std::string* capture_output = nullptr;
   std::string* capture_stderr = nullptr;
+  // Test-only stdout capture toggled by the `kit.rt.captureStdout*` natives (std-test)
+  // so `@Test` code can assert printed output without spawning a process.
+  bool capture_stdout_enabled = false;
+  std::string captured_stdout;
 
  private:
   friend struct JitImpl;

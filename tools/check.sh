@@ -120,6 +120,7 @@ def is_kit_only(p):
         "tests/data/",
         "tests/expected/",
         "tests/kit/",
+        "tests/language/",
         "tests/verify/",
         "bootstrap/",
     ))

@@ -322,6 +322,13 @@ kit_k_test(kit_std_test "5 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}
 kit_k_test(kit_std_test_gc_stress "5 passed, 0 failed\n$" test --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdTestAssertTest.k)
 kit_k_test(kit_std_preconditions "4 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdPreconditionTest.k)
 kit_k_test(kit_std_json "30 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdJsonTest.k)
+
+# Kit-language behavioural tests: one `kit test` invocation compiles every file
+# once and runs each `@Test` in a fresh in-process VM; GC stress is the same suite.
+file(GLOB KIT_LANGUAGE_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/*.k")
+list(SORT KIT_LANGUAGE_TESTS)
+kit_k_test(language "0 failed" test ${KIT_LANGUAGE_TESTS})
+kit_k_test(language_gc_stress "0 failed" test --gc-stress ${KIT_LANGUAGE_TESTS})
 kit_k_test(test_runner_fail_throws "FAIL nothingThrown\n[^\n]*expected an exception, but none was thrown.*FAIL okExpected\n[^\n]*expected a successful result.*FAIL errorExpected\n[^\n]*expected a failed result.*FAIL valueDiffers\n[^\n]*different value.*PASS throwsPasses\n1 passed, 4 failed\n$"
   test ${KIT_TESTRUNNER}/FailingThrows.k)
 kit_k_test(project_check_library "metrics-core: ok" check ${KIT_PROJECTS}/metrics-core)

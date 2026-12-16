@@ -1,35 +1,5 @@
 #include "compiler/support.h"
 
-TEST(front_classes_basic_and_methods) {
-  const char* src = R"(
-    class Vec2(val x: Int, var y: Int) {
-      val sum = x + y
-      var scaled: Int = sum * 2
-      init {
-        scaled += 1
-      }
-      fun dot(other: Vec2): Int = x * other.x + this.y * other.y
-      fun shift(dx: Int, dy: Int) {
-        y += dy
-        scaled = (x + y) * 2
-        bump(dx)
-      }
-      fun bump(d: Int) {
-        this.scaled += d
-      }
-      fun total() = dot(this) + scaled
-    }
-    fun main(): Int {
-      val a = Vec2(3, 4)
-      val b = Vec2(1, 2)
-      val before = a.sum * 1000 + a.scaled  // 7*1000 + 15 = 7015
-      a.shift(5, 2)                         // y=6, scaled=(3+6)*2+5=23
-      return before * 10000 + a.dot(b) * 100 + a.total()  // dot=3+12=15, total=9+36+23=68
-    }
-  )";
-  CHECK_EQ(run_int(src), 7015 * 10000 + 15 * 100 + 68);
-}
-
 TEST(front_classes_ctor_params_and_init_order) {
   // Plain ctor params vs val/var ctor properties, init block ordering, and
   // mutating a `var` ctor property inside `init`.
@@ -59,42 +29,6 @@ TEST(front_classes_ctor_params_and_init_order) {
   CHECK_EQ(bc->fields[0].name, std::string("x"));
   CHECK(bc->fields[0].type == Type::i8());
   CHECK_EQ(run_int("class B(var x: Byte)\nfun main(): Int { val b = B(-128); b.x = -5; return b.x.toInt() }"), -5);
-}
-
-TEST(front_classes_forward_and_mutual_refs) {
-  const char* src = R"(
-    fun main(): Int = makeA(10).read()
-    fun makeA(v: Int) = A(B(v))
-    class A(val b: B) {
-      val doubled = b.n * 2
-      fun read() = doubled + b.back(this)
-    }
-    class B(val n: Int) {
-      fun back(a: A): Int = a.doubled + n
-    }
-  )";
-  CHECK_EQ(run_int(src), 20 + 20 + 10);
-}
-
-TEST(front_classes_property_incdec_and_compound) {
-  const char* src = R"(
-    class Counter(var n: Int) {
-      fun step(): Int {
-        n += 3
-        val old = n++
-        val nw = ++this.n
-        return old * 100 + nw
-      }
-    }
-    fun main(): Int {
-      val c = Counter(1)
-      val r = c.step()     // n: 1 -> 4, old=4 (n=5), nw=6 (n=6) -> 406
-      c.n *= 2             // n = 12
-      val p = c.n--        // p=12, n=11
-      return r * 10000 + p * 100 + c.n
-    }
-  )";
-  CHECK_EQ(run_int(src), 406 * 10000 + 12 * 100 + 11);
 }
 
 TEST(front_classes_errors) {

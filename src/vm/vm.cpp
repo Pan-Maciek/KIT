@@ -713,6 +713,8 @@ void Vm::register_native(std::string name, NativeEntry entry) {
 void Vm::write_stdout(std::string_view text) {
   if (capture_output) {
     *capture_output += text;
+  } else if (capture_stdout_enabled) {
+    captured_stdout.append(text);
   } else if (!text.empty()) {
     std::fwrite(text.data(), 1, text.size(), stdout);
   }
@@ -732,7 +734,7 @@ void Vm::print_line(std::string_view text) {
 }
 
 void Vm::flush_stdout() {
-  if (!capture_output) std::fflush(stdout);
+  if (!capture_output && !capture_stdout_enabled) std::fflush(stdout);
 }
 
 int32_t Vm::read_stdin(uint8_t* dst, std::size_t max_len) {
