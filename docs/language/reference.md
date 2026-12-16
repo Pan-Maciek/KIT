@@ -340,6 +340,9 @@ val set = HashSet<String>()                     // Set / MutableSet / HashSet
 val counts = Counter<String>()                  // frequency table; get -> 0 when absent
 counts.add("x")
 counts["y"] += 1
+val grid = Grid<Int>(3, 2, 0)                   // fixed rectangular 2D grid
+grid[1, 2] = 5                                  // bounds-checked get/set via [row, col]
+val cell = grid[1, 2]
 val sb = StringBuilder.withCapacity(16)         // initial capacity in UTF-8 bytes
 val bb = ByteBuffer.withCapacity(8)             // empty, grows as needed
 bb.putULong(42uL)
@@ -348,7 +351,7 @@ bb.clear()                                      // reuse the allocation
 ```
 
 Packages: `kit.core` (language types, `StringBuilder`, conversions, exceptions),
-`kit.collection` (`List`, `Map`, `Set`, `Counter`, `Result`), `kit.text` (ASCII helpers), `kit.io`
+`kit.collection` (`List`, `Map`, `Set`, `Counter`, `Grid`, `Result`), `kit.text` (ASCII helpers), `kit.io`
 (`print`, files, `ByteBuffer`), `kit.json`, and `kit.test` (assertions in test builds).
 Other helpers: `stringFromBytes` (`InvalidUtf8!String`), `stringOf(x)`,
 `parseInt`/`parseLong`/`parseDouble` (`ParseError!T`), `joinToString(parts, sep)`,
@@ -359,8 +362,9 @@ Other helpers: `stringFromBytes` (`InvalidUtf8!String`), `stringOf(x)`,
 `jsonArray`, `JsonParseError`). `List.map`/`filter` return `List`; `Map` exposes read-only
 `entries` (`List<MapEntry<K, V>>`) and `forEach`/`any`/`all`/`none`; `Counter<T>` tracks
 non-negative frequencies with `add`, `remove`, `total`, `keys`, `entries`, `in`, `[]`, and
-`topK`/`bottomK`; JSON arrays/objects expose
-read-only `items`/`entries` views.
+`topK`/`bottomK`; `Grid<T>` is a fixed rectangular 2D array with `width`, `height`,
+`size`, `inBounds`, `fill`, and bounds-checked `grid[row, col]` get/set; JSON arrays/objects
+expose read-only `items`/`entries` views.
 
 ## 12. Error values & exceptions
 

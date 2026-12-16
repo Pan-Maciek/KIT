@@ -129,6 +129,31 @@ private fun counterChecks() {
 }
 
 @Test
+fun gridCells() {
+    val grid = Grid<Int>(3, 2, 7)
+    assertThat(grid.width).isEqualTo(3)
+    assertThat(grid.height).isEqualTo(2)
+    assertThat(grid.size()).isEqualTo(6)
+    assertThat(grid[0, 0]).isEqualTo(7)
+    assertThat(grid[1, 2]).isEqualTo(7)
+    assertTrue(grid.inBounds(1, 2) && !grid.inBounds(2, 0) && !grid.inBounds(0, -1), "bounds")
+    grid[1, 2] = 9
+    assertThat(grid[1, 2]).isEqualTo(9)
+    assertThat(grid[0, 2]).isEqualTo(7)
+    grid.fill(4)
+    assertThat(grid[0, 0]).isEqualTo(4)
+    assertThat(grid[1, 2]).isEqualTo(4)
+    assertTrue(assertThrows { grid[2, 0] } is IndexOutOfBoundsException, "row bounds")
+    assertTrue(assertThrows { grid[0, 3] } is IndexOutOfBoundsException, "column bounds")
+    assertTrue(assertThrows { grid[-1, 0] } is IndexOutOfBoundsException, "negative row")
+    assertTrue(assertThrows { grid[0, -1] = 1 } is IndexOutOfBoundsException, "set bounds")
+    val empty = Grid<Int>(0, 0, 0)
+    assertTrue(empty.size() == 0 && !empty.inBounds(0, 0), "empty grid")
+    assertTrue(assertThrows { Grid<Int>(-1, 2, 0) } is IllegalArgumentException, "width")
+    assertTrue(assertThrows { Grid<Int>(2, -1, 0) } is IllegalArgumentException, "height")
+}
+
+@Test
 fun stringAffixes() {
     assertThat("éé水".removePrefix("é")).isEqualTo("é水")
     assertThat("é水水".removeSuffix("水")).isEqualTo("é水")

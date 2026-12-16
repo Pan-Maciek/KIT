@@ -5,6 +5,7 @@
 // Both counts come from one sweep over bounding boxes and edge splits.
 //   kit run examples/aoc-2026/day03.k < inputs/day03.txt
 
+import kit.collection.*
 import kit.core.*
 import kit.io.*
 
@@ -36,7 +37,7 @@ fun main() {
     }
     require(width > 0 && height > 0, "empty map")
 
-    val trees = Array<Int>(width * height)
+    val trees = Grid<Boolean>(width, height, false)
     var row = 0
     var col = 0
     for (byte in data) {
@@ -47,7 +48,7 @@ fun main() {
                 col = 0
             }
         } else {
-            if (c == '#'.code) trees[row * width + col] = 1
+            if (c == '#'.code) trees[row, col] = true
             col++
         }
     }
@@ -64,15 +65,11 @@ fun main() {
         for (b in 0..<side) {
             val a = side - b
             for (top in 0..<rowLimit) {
-                val topRow = top * width
-                val bottomRow = (top + side) * width
-                val midRowA = (top + a) * width
-                val midRowB = (top + b) * width
                 for (left in 0..<colLimit) {
-                    if (trees[topRow + left + b] == 0) continue
-                    if (trees[midRowB + left + side] == 0) continue
-                    if (trees[midRowA + left] == 0) continue
-                    if (trees[bottomRow + left + a] == 0) continue
+                    if (!trees[top, left + b]) continue
+                    if (!trees[top + b, left + side]) continue
+                    if (!trees[top + a, left]) continue
+                    if (!trees[top + side, left + a]) continue
                     total++
                     if (b == 0) aligned++
                 }
