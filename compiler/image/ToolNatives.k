@@ -109,7 +109,7 @@ internal fun toolRunImage(
     val p = prog.toByteArray()
     val buf = ByteBuffer()
     for (a in args) {
-        buf.putAll(a.toByteArray())
+        buf.putAll(a)
         buf.put(0.toUByte())
     }
     val argsBytes = buf.toImmutableArray()

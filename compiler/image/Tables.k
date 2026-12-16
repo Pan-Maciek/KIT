@@ -186,11 +186,7 @@ class Tables(val canonicalize: Boolean) {
     fun stringsSection(): ImmutableArray<UByte> {
         val sink = ByteSink()
         sink.u32(stringList.size().toUInt())
-        for (x in stringList) {
-            val bytes = x.toByteArray()
-            sink.u32(bytes.size.toUInt())
-            sink.raw(bytes)
-        }
+        for (x in stringList) sink.string32(x)
         return sink.toImmutableArray()
     }
 

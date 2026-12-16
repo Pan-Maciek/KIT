@@ -57,14 +57,8 @@ private fun exeReadU64(bytes: ReadOnlyArray<UByte>, at: Int): ULong {
 
 fun makeExeFooter(imageOffset: Long, image: ReadOnlyArray<UByte>): ImmutableArray<UByte> {
     val sink = ByteSink()
-    sink.u8('K'.code)
-    sink.u8('I'.code)
-    sink.u8('T'.code)
-    sink.u8('E'.code)
-    sink.u8('X'.code)
-    sink.u8('E'.code)
-    sink.u8(0)
-    sink.u8(0)
+    sink.raw(kExeMagic)
+    sink.u16(0)
     sink.u64(imageOffset.toULong())
     sink.u64(image.size.toULong())
     sink.u32(kFormatVersion)

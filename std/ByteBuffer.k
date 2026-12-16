@@ -45,6 +45,13 @@ class ByteBuffer {
         size += bytes.size
     }
 
+    /// Appends the UTF-8 bytes of `text` without a length prefix or terminator.
+    fun putAll(text: String) {
+        ensure(text.length)
+        for (i in 0 until text.length) data[size + i] = text.byteAt(i)
+        size += text.length
+    }
+
     /// The byte at `index` that was already written; fails when out of range.
     fun byteAt(index: Int): UByte {
         if (index !in 0..<size) {

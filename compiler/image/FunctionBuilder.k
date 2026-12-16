@@ -51,7 +51,7 @@ class FunctionBuilder(val fn: IrFunction, val module: IrModule, val tables: Tabl
     val blocks: ArrayList<IrBlockCode> = ArrayList<IrBlockCode>()
 
     // Register indices match the order written to the function section.
-    val registers: ArrayList<IrReg> = ArrayList<IrReg>()
+    val registers: ArrayList<IrReg> = ArrayList<IrReg>.withCapacity(fn.params.size() + fn.locals.size())
     private val regs: HashMap<String, IndexAt> = HashMap<String, IndexAt>()
     private val labels: HashMap<String, IndexAt> = HashMap<String, IndexAt>()
     private val typeOpKeys: ArrayList<String> = ArrayList<String>()

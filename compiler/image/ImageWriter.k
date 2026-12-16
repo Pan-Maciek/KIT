@@ -120,14 +120,8 @@ private fun assembleImage(
     }
 
     val sink = ByteSink()
-    sink.u8('K'.code)
-    sink.u8('I'.code)
-    sink.u8('T'.code)
-    sink.u8('I'.code)
-    sink.u8('M'.code)
-    sink.u8('G'.code)
-    sink.u8(0)
-    sink.u8(0)
+    sink.raw("KITIMG")
+    sink.u16(0)
     sink.u32(kFormatVersion)
     sink.u32(if (part) kFlagPart else 0u)
     sink.u32(sections.size().toUInt())

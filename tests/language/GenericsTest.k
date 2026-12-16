@@ -248,6 +248,26 @@ private fun arrayListScore(): Int {
 }
 
 @Test
+fun collectionsArrayListCapacity() {
+    val items = ArrayList<String>.withCapacity(2)
+    assertThat(items.size()).isEqualTo(0)
+    items.add("a")
+    items.add("c")
+    items.addAt(1, "b")
+    assertThat(items.size()).isEqualTo(3)
+    assertThat(items[1]).isEqualTo("b")
+    assertThat(items[2]).isEqualTo("c")
+
+    val empty = ArrayList<Int>.withCapacity(0)
+    empty.addAt(0, 7)
+    empty.add(9)
+    assertThat(empty[0]).isEqualTo(7)
+    assertThat(empty[1]).isEqualTo(9)
+    val error = assertThrows { ArrayList<Int>.withCapacity(-1) }
+    assertThat(error is IllegalArgumentException).isEqualTo(true)
+}
+
+@Test
 fun collectionsArrayList() {
     assertThat(arrayListScore()).isEqualTo(340 * 10000 + 20 * 100 + 8 + 15 + 1 + 1 + 1)
 }

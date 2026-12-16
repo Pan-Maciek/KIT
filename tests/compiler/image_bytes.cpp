@@ -19,6 +19,14 @@ fun main() {
     s.u32(305419896u)
     s.u64(1311768467463790320uL)
     println(imageHex(s.toImmutableArray()))
+
+    val text = ByteSink()
+    text.raw("Aé")
+    text.raw("")
+    text.bytes("雪")
+    text.bytes("")
+    text.string32("é")
+    println(imageHex(text.toImmutableArray()))
 }
 )";
   auto r = compile_files(
@@ -31,5 +39,6 @@ fun main() {
   auto v = vm.call("main", {});
   if (!v) std::println(stderr, "  runtime error: {}", v.error());
   REQUIRE(v.has_value());
-  CHECK_EQ(out, std::string("007f8001ac02ffffffff0f000102ffffffff0f78563412f0debc9a78563412\n"));
+  CHECK_EQ(out, std::string("007f8001ac02ffffffff0f000102ffffffff0f78563412f0debc9a78563412\n"
+                            "41c3a903e99baa0002000000c3a9\n"));
 }

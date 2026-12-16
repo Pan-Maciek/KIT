@@ -50,7 +50,7 @@ trait List<T> {
 
     /// Builds a new list from the results of `transform` on each element in order.
     fun <R, error E = {}> map(transform: (T) -> E!R): E!List<R> {
-        val out = ArrayList<R>()
+        val out = ArrayList<R>.withCapacity(size())
         for (i in 0 until size()) out.add(try transform(get(i)))
         return out
     }
@@ -143,8 +143,17 @@ trait MutableList<T> : List<T> {
 
 /// A resizable array-backed `MutableList`.
 class ArrayList<T> : MutableList<T> {
-    private var data: Array<T> = allocArray<T>(8)
+    private var data: Array<T>
     private var count: Int = 0
+
+    /// Creates an empty list with room for eight elements.
+    constructor fun new(): ArrayList<T> = ArrayList { data = allocArray<T>(8) }
+
+    /// Creates an empty list with room for `capacity` elements. The capacity must be nonnegative.
+    constructor fun withCapacity(capacity: Int): ArrayList<T> {
+        require(capacity >= 0, "negative list capacity")
+        return ArrayList { data = allocArray<T>(capacity) }
+    }
 
     /// The number of elements.
     override fun size(): Int = count
@@ -153,7 +162,7 @@ class ArrayList<T> : MutableList<T> {
     override fun isEmpty(): Boolean = count == 0
 
     private fun grow() {
-        val nextCap = data.size * 2
+        val nextCap = if (data.size == 0) 1 else data.size * 2
         val next = allocArray<T>(nextCap)
         for (i in 0 until count) next[i] = data[i]
         data = next
@@ -250,7 +259,7 @@ class ArrayList<T> : MutableList<T> {
 
     /// Builds a new list from the results of `transform` on each element in order.
     override fun <R, error E = {}> map(transform: (T) -> E!R): E!List<R> {
-        val out = ArrayList<R>()
+        val out = ArrayList<R>.withCapacity(count)
         for (i in 0 until count) out.add(try transform(data[i]))
         return out
     }

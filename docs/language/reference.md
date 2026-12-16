@@ -330,6 +330,7 @@ val imm: ImmutableArray<Int> = a.toImmutableArray()     // or a.unsafeFreeze() (
 val ro: ReadOnlyArray<Int> = imm                // supertype of Array<T> and ImmutableArray<T> (invariant)
 
 val list = ArrayList<Int>()                     // List / MutableList / ArrayList
+val reserved = ArrayList<Int>.withCapacity(10)  // empty, grows past 10 as needed
 list.add(1)
 val map = HashMap<String, Int>()                // Map / MutableMap / HashMap (`get` -> `Int?`)
 val set = HashSet<String>()                     // Set / MutableSet / HashSet

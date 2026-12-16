@@ -27,9 +27,7 @@ fun encodeResourcesSection(resources: ArrayList<ImgResource>): ImmutableArray<UB
     val sink = ByteSink()
     sink.u32(sorted.size().toUInt())
     for (r in sorted) {
-        val nameBytes = r.name.toByteArray()
-        sink.u32(nameBytes.size.toUInt())
-        sink.raw(nameBytes)
+        sink.string32(r.name)
         sink.u32(r.data.size.toUInt())
         sink.raw(r.data)
     }

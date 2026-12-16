@@ -57,6 +57,22 @@ class ByteSink {
         buf.putAll(data)
     }
 
+    // UTF-8 bytes, with the same prefix conventions as the array overloads.
+    fun raw(text: String) {
+        buf.putAll(text)
+    }
+
+    fun bytes(text: String) {
+        uvarint(text.length.toUInt())
+        raw(text)
+    }
+
+    // Image string and resource tables use a fixed-width byte count.
+    fun string32(text: String) {
+        u32(text.length.toUInt())
+        raw(text)
+    }
+
     // Zero bytes up to the next multiple of `n` (section alignment).
     fun align(n: Int) {
         while (buf.size % n != 0) buf.put(0.toUByte())
