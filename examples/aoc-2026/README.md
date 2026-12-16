@@ -111,6 +111,8 @@ Part 2: 1
 
 The program finds the shortest instruction period for each barcode by trying
 periods in order and checking that known colors sharing a residue class agree.
+Part 2 removes the newlines first and runs the same search on the single giant
+barcode.
 
 ```sh
 kit run examples/aoc-2026/day04.k < inputs/day04.txt
@@ -130,6 +132,7 @@ o??v???y
 ```text
 $ kit run examples/aoc-2026/day04.k < example.txt
 Part 1: 16
+Part 2: 29
 ```
 
 ## Verifying solutions

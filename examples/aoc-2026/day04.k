@@ -1,12 +1,14 @@
-// Advent of Code 2026, Day 4: Perilous Pier (Part 1)
-// Reads damaged barcodes from stdin and prints the minimum total number of
-// printer instructions needed to reproduce them with a repeated pattern.
+// Advent of Code 2026, Day 4: Perilous Pier
+// Reads damaged barcodes from stdin. Part 1 sums the minimum printer period
+// for each line; Part 2 concatenates all lines into one barcode and finds its
+// minimum period.
 //   kit run examples/aoc-2026/day04.k < inputs/day04.txt
 
 import kit.core.*
 import kit.io.*
 
 fun minPeriod(data: ReadOnlyArray<UByte>, start: Int, length: Int): Int {
+    if (length == 0) return 0
     for (period in 1..length) {
         val assigned = Array<Int>(period)
         var ok = true
@@ -28,6 +30,7 @@ fun minPeriod(data: ReadOnlyArray<UByte>, start: Int, length: Int): Int {
 
 fun main() {
     val data = try! readStdinAll()
+    val combined = ByteBuffer.withCapacity(data.size)
     var total = 0L
     var i = 0
     while (i < data.size) {
@@ -43,7 +46,15 @@ fun main() {
             i++
         }
         val length = i - start
-        if (length > 0) total += minPeriod(data, start, length).toLong()
+        if (length > 0) {
+            total += minPeriod(data, start, length).toLong()
+            for (j in 0..<length) combined.put(data[start + j])
+        }
     }
+
+    val barcode = combined.toImmutableArray()
+    val jointPeriod = minPeriod(barcode, 0, barcode.size)
+
     println("Part 1: $total")
+    println("Part 2: $jointPeriod")
 }
