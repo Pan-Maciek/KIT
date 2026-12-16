@@ -29,12 +29,88 @@ class Counter<T> {
     fun isEmpty(): Boolean = counts.isEmpty()
     fun total(): Int = totalCount
     fun entries(): List<MapEntry<T, Int>> = counts.entries()
+
+    // The k entries with the largest counts, best first. Ties are arbitrary.
+    fun topK(k: Int): List<MapEntry<T, Int>> = selectK(k, true)
+
+    // The k entries with the smallest counts, smallest first. Ties are arbitrary.
+    fun bottomK(k: Int): List<MapEntry<T, Int>> = selectK(k, false)
+
+    private fun isWorse(a: MapEntry<T, Int>, b: MapEntry<T, Int>, largest: Boolean): Boolean =
+        if (largest) a.value < b.value else a.value > b.value
+
+    private fun isBetter(a: MapEntry<T, Int>, b: MapEntry<T, Int>, largest: Boolean): Boolean =
+        if (largest) a.value > b.value else a.value < b.value
+
+    private fun siftDown(heap: MutableList<MapEntry<T, Int>>, start: Int, largest: Boolean) {
+        var i = start
+        val n = heap.size()
+        while (true) {
+            val left = 2 * i + 1
+            if (left >= n) return
+            var worst = left
+            val right = left + 1
+            if (right < n && isWorse(heap[right], heap[left], largest)) worst = right
+            if (!isWorse(heap[worst], heap[i], largest)) return
+            val tmp = heap[i]
+            heap[i] = heap[worst]
+            heap[worst] = tmp
+            i = worst
+        }
+    }
+
+    private fun buildHeap(heap: MutableList<MapEntry<T, Int>>, largest: Boolean) {
+        var i = heap.size() / 2 - 1
+        while (i >= 0) {
+            siftDown(heap, i, largest)
+            i--
+        }
+    }
+
+    private fun reverse(list: MutableList<MapEntry<T, Int>>) {
+        var lo = 0
+        var hi = list.size() - 1
+        while (lo < hi) {
+            val tmp = list[lo]
+            list[lo] = list[hi]
+            list[hi] = tmp
+            lo++
+            hi--
+        }
+    }
+
+    private fun selectK(k: Int, largest: Boolean): List<MapEntry<T, Int>> {
+        if (k <= 0) return ArrayList<MapEntry<T, Int>>()
+        val all = counts.entries()
+        val limit = if (k < all.size()) k else all.size()
+        val heap = ArrayList<MapEntry<T, Int>>.withCapacity(limit)
+        var i = 0
+        while (i < limit) {
+            heap.add(all[i])
+            i++
+        }
+        buildHeap(heap, largest)
+        while (i < all.size()) {
+            val entry = all[i]
+            if (isBetter(entry, heap[0], largest)) {
+                heap[0] = entry
+                siftDown(heap, 0, largest)
+            }
+            i++
+        }
+        val out = ArrayList<MapEntry<T, Int>>.withCapacity(limit)
+        while (heap.isNotEmpty()) {
+            out.add(heap[0])
+            val last = heap.pop()
+            if (heap.isNotEmpty()) {
+                heap[0] = last
+                siftDown(heap, 0, largest)
+            }
+        }
+        reverse(out)
+        return out
+    }
 }
-
-struct IdCount(val id: Int, val count: Int)
-
-fun comesBefore(a: IdCount, b: IdCount): Boolean =
-    if (a.count != b.count) a.count < b.count else a.id < b.id
 
 fun main() {
     val data = try! readStdinAll()
@@ -57,23 +133,17 @@ fun main() {
     }
     if (inNumber) counts.add(value)
 
-    val items = ArrayList<IdCount>.withCapacity(counts.size())
-    for (entry in counts.entries()) items.add(IdCount(entry.key, entry.value))
-    if (items.size() < 3) throw IllegalArgumentException("need at least three distinct IDs")
+    val mostCommonEntries = counts.topK(3)
+    val leastCommonEntries = counts.bottomK(3)
+    if (mostCommonEntries.size() < 3)
+        throw IllegalArgumentException("need at least three distinct IDs")
 
-    for (i in 1 until items.size()) {
-        val current = items[i]
-        var j = i - 1
-        while (j >= 0 && comesBefore(current, items[j])) {
-            items[j + 1] = items[j]
-            j--
-        }
-        items[j + 1] = current
-    }
-
-    val n = items.size()
-    val mostCommon = items[n - 1].id.toLong() * items[n - 2].id.toLong() * items[n - 3].id.toLong()
-    val leastCommon = items[0].id.toLong() * items[1].id.toLong() * items[2].id.toLong()
+    val mostCommon =
+        mostCommonEntries[0].key.toLong() * mostCommonEntries[1].key.toLong() *
+            mostCommonEntries[2].key.toLong()
+    val leastCommon =
+        leastCommonEntries[0].key.toLong() * leastCommonEntries[1].key.toLong() *
+            leastCommonEntries[2].key.toLong()
 
     println("Part 1: $mostCommon")
     println("Part 2: $leastCommon")
