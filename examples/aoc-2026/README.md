@@ -331,6 +331,42 @@ Part 1: 48384
 Part 2: 11424
 ```
 
+## Day 11: Sprawling Warehouse
+
+- Puzzle: https://adventofcode.com/2026/day/11
+- Solution: [`day11.k`](day11.k)
+
+The program runs the accumulator program from `2026` for Part 1. Part 2 walks
+the instructions backwards, maintaining unions of sorted input intervals that
+produce the target item and applying the conditional affine maps in reverse.
+
+```sh
+kit run examples/aoc-2026/day11.k < inputs/day11.txt
+```
+
+Example input:
+
+```text
+acc = acc + 48 if acc < 460
+acc = 1538 - acc
+acc = 2109 - acc if acc > 1055
+acc = acc + 513
+acc = acc + -8 if acc > 1554
+acc = 3937 - acc
+acc = 4773 - acc if acc > 2385
+acc = acc + 1 if acc > 2380
+acc = 4765 - acc if acc < 2382
+acc = acc + -1 if acc < 2384
+acc = 4769 - acc if acc < 2385
+acc = acc + -359
+```
+
+```text
+$ kit run examples/aoc-2026/day11.k < example.txt
+Part 1: 3545
+Part 2: 40
+```
+
 ## Verifying solutions
 
 `verify.sh` automatically discovers every `dayNN.k` and runs it against the
