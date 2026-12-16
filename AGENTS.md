@@ -17,6 +17,26 @@ when moving responsibility. Keep the rules here; CLAUDE.md imports this file.
   run `build/kit_tests NAME_FRAGMENT` for a focused check. CTest filters select
   whole shards or integration tests, not individual C++ cases.
 
+## Tooling
+
+`./build/kit --help` lists the CLI. `kit query`, `kit doc`, `kit refactor`, `kit fmt`, and `kit lsp` are built for
+agents and editors; query/refactor commands accept `--path P` (project, `.k` file, or directory; default `.`) and
+`--json` (use `--json` for structured output).
+
+- **Navigation:** `kit query symbols [FILTER]` (or `--path FILE.k` for an outline), `def`, `refs`, `callers`,
+  `impls`, `type`, with a `FILE:LINE:COL` or symbol name target. Prefer these to grep for definitions, references,
+  and types.
+- **Diagnostics:** `kit query diagnostics [--path P] [--json]` prints errors and analysis warnings with codes
+  (`redundant-not-null`, `redundant-cast`, `redundant-safe-call`, `unused-import`, `unused-variable`) without
+  editing; it exits 1 only for errors. `kit check` does not run analysis, so it reports no warnings.
+- **Docs:** `kit doc [--all] [--json] [--path P] QUERY` shows signatures and doc comments for std and project
+  symbols.
+- **Edits:** `kit refactor rename|organize-imports|stub-trait ... [--check] [--diff] [--json]` validates edits
+  with the parser and checker before writing; `--check`/`--diff` only preview. `kit fmt [--check|--diff|--fix]`
+  formats; `--fix` (also `--fix --diff` to preview) applies the same safe semantic fixes as the diagnostics.
+- **Tests/editors:** `kit test --list --json` and `kit test --json` are machine-readable; `kit lsp --stdio`
+  publishes the same diagnostics and powers the editor extensions.
+
 ## Rules
 
 - **Commit every turn.** At the end of every turn that changed files in this repo, commit all changes
@@ -27,7 +47,7 @@ when moving responsibility. Keep the rules here; CLAUDE.md imports this file.
   C++ test-only runs Debug + ASan unit shards; `src/`/`CMakeLists.txt` runs full Debug + full ASan)
   and caches passing test results by content hash. Use `--full` (force full Debug + ASan),
   `--no-cache` (ignore cached results), `--bootstrap` (also run `kitc-next` and `kitc-promote`),
-  and `--fast` / `-R REGEX` for mid-turn iteration.
+  and `--fast` / `-R REGEX` for mid-turn iteration; for quick, contained changes prefer `tools/check.sh --fast`.
 - **Self-hosted `.k` compiler and unified `kit` (`compiler/kit.toml`).** `kit` is a unified
   self-hosted executable (`kitrt` + precompiled `kit.kimg` with bundled `Resources`): it is built
   from the `compiler/kit.toml` project (with `driver/`) using `bootstrap/kit.kimg` (via
