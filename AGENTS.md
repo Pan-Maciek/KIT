@@ -45,10 +45,14 @@ agents and editors; query/refactor commands accept `--path P` (project, `.k` fil
 - **Use focused Debug tests per iteration.** Rebuild the relevant target and run
   `build/kit_tests NAME_FRAGMENT` or a targeted Debug integration test. Skip ASan during iteration.
   Run `tools/check.sh` **once per batch of changes**, at the end before committing. Group related
-  changes into one batch. The script auto-selects a tier from
-  changed files (docs-only skips builds/tests; `.k`-only runs full Debug + fast ASan smoke;
-  C++ test-only runs Debug + ASan unit shards; `src/`/`CMakeLists.txt` runs full Debug + full ASan)
-  and caches passing test results by content hash. Use `--full` (force full Debug + ASan),
+  changes into one batch. **Skip dedicated GC-stress runs by default.** Use `--full` for changes
+  to the collector, GC roots or barriers, or when the user requests stress coverage. To run
+  a single stress case, use `--fast -R 'NAME'` with its exact CTest name.
+  Wait for long checks to finish without repeatedly polling their logs.
+  The script auto-selects a tier from
+  changed files (docs-only skips builds/tests; `.k`-only runs Debug + fast ASan smoke;
+  C++ test-only runs Debug + ASan unit shards; `src/`/`CMakeLists.txt` runs Debug + ASan)
+  and caches passing test results by content hash. Use `--full` (force full Debug + ASan including GC stress),
   `--no-cache` (ignore cached results), `--bootstrap` (also run `kitc-next` and `kitc-promote`),
   and `--fast -R REGEX` for a focused Debug CTest run.
 - **Self-hosted `.k` compiler and unified `kit` (`compiler/kit.toml`).** `kit` is a unified

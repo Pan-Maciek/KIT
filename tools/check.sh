@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The pre-commit check: tiered, content-cached build and test across Debug and ASan trees.
 #
-#   tools/check.sh                 auto-select tier from changed files (clean tree = full)
-#   tools/check.sh --full          force full Debug + full ASan (still uses cache)
+#   tools/check.sh                 auto-select tier, skipping dedicated GC-stress runs
+#   tools/check.sh --full          include GC stress in full Debug + ASan (still uses cache)
 #   tools/check.sh --no-cache      bypass reading cached passing stamps (still writes on pass)
 #   tools/check.sh --bootstrap     first run kitc-next and kitc-promote (implies --full --no-cache)
 #   tools/check.sh --fast          Debug tree only, for iterating (not enough to commit)
@@ -333,15 +333,15 @@ else
       exit 0
       ;;
     kit-only)
-      echo "check: tier=kit-only (debug full + asan smoke)"
-      asan_ctest_args="-R ^(verifier|driver|project_check_compiler|example_k_fib|example_arrays_gc_stress|example_strings_gc_stress)$"
+      echo "check: tier=kit-only (debug + asan smoke)"
+      asan_ctest_args="-R ^(verifier|driver|project_check_compiler|example_k_fib|example_arrays|example_strings)$"
       ;;
     cpp-tests-only)
-      echo "check: tier=cpp-tests-only (debug full + asan unit shards)"
+      echo "check: tier=cpp-tests-only (debug + asan unit shards)"
       asan_ctest_args="-R ^kit_tests"
       ;;
     clean|full)
-      echo "check: tier=full (debug full + asan full)"
+      echo "check: tier=full (debug + asan)"
       asan_ctest_args="-LE bootstrap"
       ;;
   esac
@@ -353,7 +353,15 @@ if [ $bootstrap = 1 ]; then
   run "bootstrap: kitc-promote" "$DEBUG/check-kitc-promote.log" tools/kitc-gen.sh promote
 fi
 
-tree "$DEBUG" debug ""
+# Keep ordinary tests (including their internal GC assertions). The separate
+# stress reruns are opt-in. Include the exclusion in each cached scope.
+debug_ctest_args=""
+if [ "$full" = 0 ] && [[ "${filter[1]:-}" != *gc_stress* ]]; then
+  echo "check: skipping dedicated GC stress tests (use --full to include)"
+  debug_ctest_args="-E gc_stress"
+  asan_ctest_args+=" -E gc_stress"
+fi
+tree "$DEBUG" debug "$debug_ctest_args"
 [ $fast = 1 ] || tree "$ASAN" asan "$asan_ctest_args" -DKIT_SANITIZE=ON -DKIT_WERROR=ON -DKIT_PREBUILT_KIMG_DIR="$debug_abs"
 
 echo "total: $(fmt_ms $(( $(now_ms) - total_t0 )))"
