@@ -367,6 +367,23 @@ Part 1: 3545
 Part 2: 40
 ```
 
+## Day 12: Unfathomable Workshop
+
+- Puzzle: https://adventofcode.com/2026/day/12
+- Solution: [`day12.k`](day12.k)
+
+The program summarizes each room type at each expansion level by a 4×4
+distance matrix between its four central doorways. Expanding a room composes
+the 19×19 child-block matrices on a graph and runs Dijkstra from each parent
+doorway. After nine levels, the answer is room `T`'s west-to-east distance.
+
+```sh
+kit run examples/aoc-2026/day12.k < inputs/day12.txt
+```
+
+Example input is the four-room example from the puzzle statement; the
+expected answer is `19472200`.
+
 ## Verifying solutions
 
 `verify.sh` automatically discovers every `dayNN.k` and runs it against the
