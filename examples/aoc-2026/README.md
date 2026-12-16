@@ -223,6 +223,33 @@ $ kit run examples/aoc-2026/day07.k < example.txt
 Part 1: 10185,13797
 ```
 
+## Day 8: Word Pass
+
+- Puzzle: https://adventofcode.com/2026/day/8
+- Solution: [`day08.k`](day08.k)
+
+The program extends the seed for Part 1. Part 2 jumps to index 100000000000000+
+by locating the extension step containing the index, then tracing the copied
+character back through earlier steps without materializing the giant string.
+
+```sh
+kit run examples/aoc-2026/day08.k < inputs/day08.txt
+```
+
+Example input:
+
+```text
+Seed: abcde
+Password start: 60
+Password length: 8
+```
+
+```text
+$ kit run examples/aoc-2026/day08.k < example.txt
+Part 1: dceacbed
+Part 2: edebcaac
+```
+
 ## Verifying solutions
 
 `verify.sh` automatically discovers every `dayNN.k` and runs it against the
