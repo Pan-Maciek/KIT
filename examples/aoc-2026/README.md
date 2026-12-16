@@ -161,6 +161,37 @@ Part 1: 4268
 Part 2: 35332647
 ```
 
+## Day 6: Obscured Airfield
+
+- Puzzle: https://adventofcode.com/2026/day/6
+- Solution: [`day06.k`](day06.k)
+
+The program reconstructs the square grid from its adjacency graph. Part 1 uses
+BFS distances from two adjacent corners to find the middle light; Part 2 tries
+the eight grid orientations to align lights `1`, `2`, and `3` with the given
+coordinates, then reads off light `2026`.
+
+```sh
+kit run examples/aoc-2026/day06.k < inputs/day06.txt
+```
+
+Example input:
+
+```text
+7-8
+6-9,8
+1-4,6
+5-7,6,2
+9-2,4
+3-1
+8-3
+```
+
+```text
+$ kit run examples/aoc-2026/day06.k < example.txt
+Part 1: 6
+```
+
 ## Verifying solutions
 
 `verify.sh` automatically discovers every `dayNN.k` and runs it against the
