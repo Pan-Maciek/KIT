@@ -1,6 +1,5 @@
 ; A singly linked list: build n nodes, churn through garbage lists, reverse
 ; in place, then walk it.
-;   kit run examples/linked_list.kir 100000
 ; prints the first value, the length and the sum (as i64); returns the sum.
 
 class Node

@@ -152,8 +152,10 @@ bool contains(std::string_view hay, std::string_view needle) {
 
 TEST(image_load_examples_and_run) {
   std::vector<fs::path> paths;
-  for (const auto& entry : fs::directory_iterator(KIT_EXAMPLES_DIR)) {
-    if (entry.path().extension() == ".k") paths.push_back(entry.path());
+  for (const auto* dir : {KIT_EXAMPLES_DIR, KIT_SOURCE_DIR "/tests/data/programs"}) {
+    for (const auto& entry : fs::directory_iterator(dir)) {
+      if (entry.path().extension() == ".k") paths.push_back(entry.path());
+    }
   }
   std::ranges::sort(paths);
   CHECK(paths.size() >= 10);

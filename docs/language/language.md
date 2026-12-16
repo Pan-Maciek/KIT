@@ -29,7 +29,7 @@ fun main() {
 ```
 
 ```sh
-kit run examples/hello.k                      # Hello, kit!
+kit run examples/split_bill.k 1000 Ada Ben Cy
 kit run examples/primes.k 10000               # calls main(10000), prints 1229
 kit run examples/linked_list.k 100000         # classes + GC
 kit run examples/binary_trees.k 10            # classes + null safety + GC

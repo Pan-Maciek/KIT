@@ -107,8 +107,7 @@ inline std::string runtime_error(std::string_view src) {
   return r.error();
 }
 
-inline std::string read_example(const char* name) {
-  std::string path = std::string(KIT_EXAMPLES_DIR) + "/" + name;
+inline std::string read_program(const std::string& path) {
   std::FILE* fp = std::fopen(path.c_str(), "rb");
   if (!fp) std::println(stderr, "  cannot open {}", path);
   REQUIRE(fp != nullptr);
@@ -118,6 +117,14 @@ inline std::string read_example(const char* name) {
   while ((n = std::fread(buf, 1, sizeof buf, fp)) > 0) src.append(buf, n);
   std::fclose(fp);
   return src;
+}
+
+inline std::string read_example(const char* name) {
+  return read_program(std::string(KIT_EXAMPLES_DIR) + "/" + name);
+}
+
+inline std::string read_fixture(const char* name) {
+  return read_program(std::string(KIT_SOURCE_DIR) + "/tests/data/programs/" + name);
 }
 
 inline Module without_std(Module m) {

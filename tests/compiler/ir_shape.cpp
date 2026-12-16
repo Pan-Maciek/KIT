@@ -133,16 +133,17 @@ TEST(front_examples) {
     const char* file;
     std::vector<Value> args;
     int64_t want;
+    bool fixture = false;
   };
   const Case cases[] = {
       {"fib.k", {Value::of_i32(20)}, 6765},
       {"primes.k", {Value::of_i32(10000)}, 1229},
       {"collatz.k", {Value::of_i32(10000)}, 6171},
-      {"gcd.k", {}, 6},
-      {"fizzbuzz.k", {Value::of_i32(100)}, 2705},
+      {"gcd.k", {}, 6, true},
+      {"fizzbuzz.k", {Value::of_i32(100)}, 2705, true},
   };
   for (const Case& c : cases) {
-    auto r = compile(read_example(c.file), c.file);
+    auto r = compile(c.fixture ? read_fixture(c.file) : read_example(c.file), c.file);
     if (!r.ok()) std::println(stderr, "  {}", r.error_text);
     REQUIRE(r.ok());
     Vm vm(*r.module);
@@ -152,7 +153,7 @@ TEST(front_examples) {
     if (got != c.want) std::println(stderr, "  {}: got {}, want {}", c.file, got, c.want);
     CHECK(got == c.want);
   }
-  auto r = compile(read_example("sqrt.k"), "sqrt.k");
+  auto r = compile(read_fixture("sqrt.k"), "sqrt.k");
   REQUIRE(r.ok());
   Vm vm(*r.module);
   auto v = vm.call("main", {});

@@ -1,5 +1,4 @@
-// The classic binary-trees benchmark (Computer Language Benchmarks Game),
-// the same program as binary_trees.kir.
+// The classic binary-trees benchmark (Computer Language Benchmarks Game).
 //   kit run examples/binary_trees.k 10
 // prints, one value per line:
 //   "stretch", depth, check         a short-lived tree of depth max+1

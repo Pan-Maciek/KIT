@@ -70,16 +70,17 @@ KIT_IMAGE=$PWD/build/kit.kimg ./build/kitrt run examples/fib.k 20
 ## Run
 
 ```sh
-./build/kit run examples/hello.k                  # Hello, kit!
+./build/kit run examples/wc.k -- README.md examples/wc.k  # per-file counts and totals
+./build/kit run examples/split_bill.k 1000 Ada Ben Cy    # split 10.00 without losing a cent
 ./build/kit run examples/fib.k 20                 # calls main(20)   -> 6765
 ./build/kit run examples/fib.k --entry fibLong 90 # calls fibLong(90) -> 2880067194370816120
 ./build/kit check examples/*.k                    # compile + verify
 ./build/kit run examples/primes.k 10000           # .k source is compiled first -> 1229
-./build/kit run examples/linked_list.k 100000     # classes + null safety + GC
+./build/kit run examples/linked_list.k 100000     # generic fold + null safety + GC
 ./build/kit run --gc-stress --gc-stats examples/linked_list.k 1000
 ./build/kit run examples/binary_trees.k 10        # classes + GC benchmark in .k
-./build/kit run examples/sort.k 1000              # Array<Int> + Array<Long>
-./build/kit compile --emit-kir examples/gcd.k     # print the IR lowered from .k source
+./build/kit run examples/sort.k 1000              # stateful closure + insertion sort
+./build/kit compile --emit-kir examples/split_bill.k     # print the IR lowered from .k source
 KIT_JIT_DUMP=fib ./build/kit run examples/fib.k 5   # print compiled code
 ```
 

@@ -187,6 +187,7 @@ std::vector<std::string> module_instr_lines(const Module& m) {
             line += "%" + fn.regs[ci.args[i]].name;
           }
           line += ")";
+          line += error_edges_text(fn, in);
           out.push_back(std::move(line));
         } else {
           out.push_back(print_instr(fn, in));

@@ -1,5 +1,4 @@
 ; Conversions between numeric types.
-;   kit run examples/convert.kir 3.75  -> 7  (trunc(3.75)=3, 3*2 as i64=6, +1)
 
 fun main(%x: f64): i64
   regs %i: i32, %w: i64, %back: f64, %big: i64

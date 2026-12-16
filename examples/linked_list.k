@@ -1,5 +1,5 @@
 // A singly linked list: build n nodes, churn through garbage lists, reverse
-// in place, then walk it. The same program as linked_list.kir.
+// in place, then walk it.
 //   kit run examples/linked_list.k 100000
 // prints the first value, the length and the sum; returns the sum.
 
@@ -24,24 +24,15 @@ fun reverse(list: Node?): Node? {
     return prev
 }
 
-fun length(list: Node?): Int {
-    var n = 0
+// The accumulator type is independent of the node payload.
+fun <T> fold(list: Node?, initial: T, combine: (T, Int) -> T): T {
+    var result = initial
     var cur = list
     while (cur != null) {
-        n++
+        result = combine(result, cur.value)
         cur = cur.next
     }
-    return n
-}
-
-fun sum(list: Node?): Long {
-    var total = 0L
-    var cur = list
-    while (cur != null) {
-        total += cur.value.toLong()
-        cur = cur.next
-    }
-    return total
+    return result
 }
 
 fun main(n: Int): Long {
@@ -50,8 +41,8 @@ fun main(n: Int): Long {
     for (i in 1..10) build(n)
     list = reverse(list)
     println(list?.value ?: -1)
-    println(length(list))
-    val total = sum(list)
+    println(fold(list, 0) { count, _ -> count + 1 })
+    val total = fold(list, 0L) { acc, value -> acc + value.toLong() }
     println(total)
     return total
 }

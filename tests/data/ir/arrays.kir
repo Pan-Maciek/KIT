@@ -1,5 +1,4 @@
 ; Arrays of every element type, plus an array of arrays.
-;   kit run examples/arrays.kir
 ; prints 285, 3.0, 255, 0, 44, 3, 36 (one per line), then the result 3
 
 ; Sum of squares 0..9 in an Array<i32>.

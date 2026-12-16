@@ -226,10 +226,10 @@ function(kit_k_test_expected name expected)
       -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out
       -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
 endfunction()
-kit_k_test_expected(example_arrays arrays ${CMAKE_CURRENT_SOURCE_DIR}/examples/arrays.k)
-kit_k_test_expected(example_arrays_gc_stress arrays --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/examples/arrays.k)
-kit_k_test_expected(example_strings strings ${CMAKE_CURRENT_SOURCE_DIR}/examples/strings.k)
-kit_k_test_expected(example_strings_gc_stress strings --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/examples/strings.k)
+kit_k_test_expected(example_arrays arrays ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/programs/arrays.k)
+kit_k_test_expected(example_arrays_gc_stress arrays --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/programs/arrays.k)
+kit_k_test_expected(example_strings strings ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/programs/strings.k)
+kit_k_test_expected(example_strings_gc_stress strings --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/programs/strings.k)
 # Larger runs, normal mode only (stress mode is quadratic).
 kit_k_test_expected(example_binary_trees_10 binary_trees_10 ${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.k 10)
 add_test(NAME example_linked_list_100000 COMMAND ${KIT_BIN} run --max-heap 67108864 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k 100000)
@@ -268,10 +268,22 @@ endfunction()
 kit_k_example(fib 6765 20)
 kit_k_example(primes 1229 10000)
 kit_k_example(collatz 6171 10000)
-kit_k_example(gcd 6)
-kit_k_example(sqrt "1\\.41421356237309[0-9]*")
-kit_k_example(fizzbuzz 2705 100)
-kit_k_example(hello "Hello, kit!")
+kit_k_test(example_split_bill "^Ada: 3[.]34\nBen: 3[.]33\nCy: 3[.]33\n$"
+  run ${CMAKE_CURRENT_SOURCE_DIR}/examples/split_bill.k 1000 Ada Ben Cy)
+kit_k_test(example_split_pennies "^Ada: 0[.]01\nBen: 0[.]00\n$"
+  run ${CMAKE_CURRENT_SOURCE_DIR}/examples/split_bill.k 1 Ada Ben)
+add_test(NAME example_split_invalid COMMAND ${KIT_BIN} run ${CMAKE_CURRENT_SOURCE_DIR}/examples/split_bill.k invalid Ada)
+set_tests_properties(example_split_invalid PROPERTIES WILL_FAIL TRUE)
+kit_k_test(example_wc "^1 3 12 sample.txt\n1 3 12 sample.txt\n2 6 24 total\n$"
+  run ${CMAKE_CURRENT_SOURCE_DIR}/examples/wc.k -- sample.txt sample.txt)
+set_tests_properties(example_wc PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/programs)
+function(kit_fixture name expected)
+  kit_k_test(fixture_${name} "^${expected}\n$" run ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/programs/${name}.k ${ARGN})
+endfunction()
+kit_fixture(gcd 6)
+kit_fixture(sqrt "1\\.41421356237309[0-9]*")
+kit_fixture(fizzbuzz 2705 100)
+kit_fixture(hello "Hello, kit!")
 kit_k_test(example_k_sort_50 "true\n-3224970318600070888\n-3224970318600070888\n$"
   run --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/examples/sort.k 50)
 kit_k_test_expected(example_k_linked_list_300 linked_list_300 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k 300)
@@ -282,7 +294,7 @@ kit_k_test_expected(example_k_binary_trees_6_gc_stress binary_trees_6
   --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.k 6)
 kit_k_test(example_k_fib_long "^2880067194370816120\n$"
   run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k --entry fibLong 90)
-kit_k_test(example_k_ir "fun gcd\\(%a: i32, %b: i32\\): i32" compile --emit-kir ${CMAKE_CURRENT_SOURCE_DIR}/examples/gcd.k)
+kit_k_test(example_k_ir "fun gcd\\(%a: i32, %b: i32\\): i32" compile --emit-kir ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/programs/gcd.k)
 kit_k_test(example_k_type_error "type_error\\.k:3:14: error: operator '\\+' cannot be applied to Int and Long"
   check ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/type_error.k)
 kit_k_test(example_k_argv "^2\nalpha\nbeta\n$"

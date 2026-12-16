@@ -1,5 +1,4 @@
 ; Iterative factorial in i64.
-;   kit run examples/factorial.kir 20  -> 2432902008176640000
 
 fun main(%n: i32): i64
   regs %acc: i64, %i: i64, %limit: i64, %c: bool

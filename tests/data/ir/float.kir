@@ -1,5 +1,4 @@
 ; Approximate pi with the Leibniz series: 4 * sum_{k<n} (-1)^k / (2k+1).
-;   kit run examples/float.kir 1000000 -> 3.1415916535897743
 
 fun main(%n: i32): f64
   regs %k: i32, %sum: f64, %sign: f64, %den: f64, %term: f64, %c: bool

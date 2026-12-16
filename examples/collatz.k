@@ -12,15 +12,16 @@ fun steps(start: Int): Int {
     return count
 }
 
-fun main(limit: Int): Int {
-    var best = 1
-    var bestSteps = 0
+// Keep the winning start and its score together. Ties favor the first start.
+type Record = (start: Int, count: Int)
+
+fun longest(limit: Int): Record? {
+    var best: Record? = null
     for (i in 1 until limit) {
-        val s = steps(i)
-        if (s > bestSteps) {
-            best = i
-            bestSteps = s
-        }
+        val count = steps(i)
+        if (count > (best?.count ?: -1)) best = (start = i, count = count)
     }
     return best
 }
+
+fun main(limit: Int): Int = longest(limit)?.start ?: 0

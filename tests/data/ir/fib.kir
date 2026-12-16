@@ -1,6 +1,4 @@
 ; Recursive Fibonacci.
-;   kit run examples/fib.kir 20        -> 6765
-;   kit run examples/fib.kir --entry fib 10
 
 fun fib(%n: i32): i32
   regs %c: bool, %a: i32, %b: i32, %t: i32

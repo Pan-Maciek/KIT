@@ -1,4 +1,5 @@
 @Test
-fun greets() {
-    assertThat(greeting()).isEqualTo("Hello, {{name}}!")
+fun greetsGuestsByNameOrProject() {
+    assertThat(greeting(null, Tone.Friendly)).isEqualTo("Hello, {{name}}!")
+    assertThat(greeting("Ada", Tone.Formal)).isEqualTo("Welcome, Ada.")
 }

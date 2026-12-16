@@ -1,5 +1,5 @@
 // Euclid's algorithm, iterative (Int) and recursive (Long).
-//   kit run examples/gcd.k   -> 6
+//   kit run tests/data/programs/gcd.k   -> 6
 
 fun gcd(a: Int, b: Int): Int {
     var x = a

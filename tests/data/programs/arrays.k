@@ -1,10 +1,16 @@
 // Arrays, element types, indexing, and GC churn.
 
+// A ref aliases the inline array element. An ordinary local would be a copy.
+struct Sample(var value: Int)
+
 fun main(): Int {
-    val ints = Array<Int>(10)
-    for (i in 0 until ints.size) ints[i] = i * i
+    val samples = Array<Sample>(10)
+    for (i in samples.indices) {
+        ref var sample = samples[i]
+        sample.value = i * i
+    }
     var sum = 0
-    for (i in 0 until ints.size) sum += ints[i]
+    for (sample in samples) sum += sample.value
     println(sum)
 
     val ds = Array<Double>(3)
@@ -27,6 +33,6 @@ fun main(): Int {
         junk[0] = round
     }
     println(ds.size)
-    println(ints[6])
-    return 3
+    println(samples[6].value)
+    return ds.size
 }

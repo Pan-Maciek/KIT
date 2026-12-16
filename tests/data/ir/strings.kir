@@ -1,5 +1,4 @@
 ; String literals, escapes, UTF-8 and an array of strings.
-;   kit run examples/strings.kir
 ; String literals live in the non-moving image area, never in the GC heap.
 
 fun main(): i32

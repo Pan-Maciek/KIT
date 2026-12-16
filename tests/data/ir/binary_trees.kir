@@ -1,5 +1,4 @@
 ; The classic binary-trees benchmark (Computer Language Benchmarks Game).
-;   kit run examples/binary_trees.kir 10
 ; prints, one value per line:
 ;   "stretch", depth, check         a short-lived tree of depth max+1
 ;   iterations, depth, check        for depth = 4, 6, ..., max

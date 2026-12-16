@@ -169,7 +169,7 @@ TEST(opcode_spellings) {
 
 TEST(roundtrip_examples) {
   int count = 0;
-  for (const auto& e : std::filesystem::directory_iterator(KIT_EXAMPLES_DIR)) {
+  for (const auto& e : std::filesystem::directory_iterator(KIT_SOURCE_DIR "/tests/data/ir")) {
     if (e.path().extension() != ".kir") continue;
     ++count;
     std::string src = read_file(e.path());

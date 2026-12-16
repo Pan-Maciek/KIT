@@ -109,7 +109,7 @@ TEST(front_ir_roundtrip_objects_and_arrays) {
 
 TEST(front_examples_objects) {
   {
-    auto r = compile(read_example("hello.k"), "hello.k");
+    auto r = compile(read_fixture("hello.k"), "hello.k");
     REQUIRE(r.ok());
     Vm vm(*r.module);
     std::string out;

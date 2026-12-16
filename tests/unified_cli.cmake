@@ -61,11 +61,11 @@ run_expect("run project app" 0 "# hits 2\n# misses 1\n0\n"
 
 # 2. check & compile --emit-kir
 run_match("check gcd.k" 0 ": ok\n$"
-  ${KIT_SELF} check ${SRC_DIR}/examples/gcd.k)
+  ${KIT_SELF} check ${SRC_DIR}/tests/data/programs/gcd.k)
 run_match("check metrics-core" 0 ": ok\n$"
   ${KIT_SELF} check ${SRC_DIR}/tests/data/projects/metrics-core)
 run_match("compile --emit-kir gcd.k" 0 "fun gcd"
-  ${KIT_SELF} compile --emit-kir ${SRC_DIR}/examples/gcd.k)
+  ${KIT_SELF} compile --emit-kir ${SRC_DIR}/tests/data/programs/gcd.k)
 
 # 3. test
 run_match("test Passing.k" 0 "passed, 0 failed\n$"
@@ -91,7 +91,7 @@ run_expect("version --json" 0 "{\"version\":\"0.1.0\",\"arch\":\"x86_64\"}\n"
   ${KIT_SELF} version --json)
 
 run_match("check --json gcd.k" 0 "^\\{\"ok\":true,\"diagnostics\":\\[\\]\\}\n$"
-  ${KIT_SELF} check --json ${SRC_DIR}/examples/gcd.k)
+  ${KIT_SELF} check --json ${SRC_DIR}/tests/data/programs/gcd.k)
 run_match("check --json type_error.k" 1 "\"ok\":false.*\"line\":[0-9]+.*\"severity\":\"error\""
   ${KIT_SELF} check --json ${SRC_DIR}/tests/data/type_error.k)
 
@@ -143,6 +143,6 @@ run_match("ir inspect -s primes.kimg" 0 "header: version"
 run_match("compile --help" 0 "usage: kitc"
   ${KIT_SELF} compile --help)
 run_expect("compile gcd.k" 0 ""
-  ${KIT_SELF} compile ${STD_ARGS} ${SRC_DIR}/examples/gcd.k --emit-kimg ${WORK}/gcd_c.kimg)
+  ${KIT_SELF} compile ${STD_ARGS} ${SRC_DIR}/tests/data/programs/gcd.k --emit-kimg ${WORK}/gcd_c.kimg)
 run_match("check gcd_c.kimg" 0 ": ok\n$"
   ${KIT_SELF} check ${WORK}/gcd_c.kimg)

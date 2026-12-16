@@ -5,7 +5,8 @@ fun main(): Int {
     println(hello)
     println(hello.length)
 
-    println("tab:\there, \"quotes\", back\\slash")
+    val tab = '\t'
+    println($"""tab:${tab}here, "quotes", back\slash""")
 
     val utf8 = "héllo wörld ✓"
     println(utf8)
@@ -15,8 +16,10 @@ fun main(): Int {
     arr[0] = "alpha"
     arr[1] = "beta"
     arr[2] = "gamma"
-    for (i in 0 until arr.size) {
-        println(arr[i] ?: "null")
+    var bytes = 0
+    for (word in arr) {
+        println(word ?: "null")
+        bytes += word?.length ?: 0
     }
-    return 14
+    return bytes
 }
