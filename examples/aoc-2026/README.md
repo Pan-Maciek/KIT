@@ -192,6 +192,37 @@ $ kit run examples/aoc-2026/day06.k < example.txt
 Part 1: 6
 ```
 
+## Day 7: Lava Flows
+
+- Puzzle: https://adventofcode.com/2026/day/7
+- Solution: [`day07.k`](day07.k)
+
+The program propagates coordinate constraints for `SHOVEL` (Part 1). For `X`
+(Part 2), it compresses translation-connected locations and solves the
+resulting midpoint equations with modular Gaussian elimination.
+
+```sh
+kit run examples/aoc-2026/day07.k < inputs/day07.txt
+```
+
+Example input:
+
+```text
+A is at 10606,13707
+B is +17,-161 from A
+C is -91,+60 from D
+E is at 10379,13888
+G is +0,-0 from H
+SHOVEL is between F and C
+F is at 9960,13817
+D is between E and B
+```
+
+```text
+$ kit run examples/aoc-2026/day07.k < example.txt
+Part 1: 10185,13797
+```
+
 ## Verifying solutions
 
 `verify.sh` automatically discovers every `dayNN.k` and runs it against the
