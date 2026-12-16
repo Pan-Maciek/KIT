@@ -337,6 +337,9 @@ val head = list.firstOrNull()                   // lastOrNull() also accepts an 
 val stem = "file.k".removeSuffix(".k")          // removes one match, like removePrefix
 val map = HashMap<String, Int>()                // Map / MutableMap / HashMap (`get` -> `Int?`)
 val set = HashSet<String>()                     // Set / MutableSet / HashSet
+val counts = Counter<String>()                  // frequency table; get -> 0 when absent
+counts.add("x")
+counts["y"] += 1
 val sb = StringBuilder.withCapacity(16)         // initial capacity in UTF-8 bytes
 val bb = ByteBuffer.withCapacity(8)             // empty, grows as needed
 bb.putULong(42uL)
@@ -345,7 +348,7 @@ bb.clear()                                      // reuse the allocation
 ```
 
 Packages: `kit.core` (language types, `StringBuilder`, conversions, exceptions),
-`kit.collection` (`List`, `Map`, `Set`, `Result`), `kit.text` (ASCII helpers), `kit.io`
+`kit.collection` (`List`, `Map`, `Set`, `Counter`, `Result`), `kit.text` (ASCII helpers), `kit.io`
 (`print`, files, `ByteBuffer`), `kit.json`, and `kit.test` (assertions in test builds).
 Other helpers: `stringFromBytes` (`InvalidUtf8!String`), `stringOf(x)`,
 `parseInt`/`parseLong`/`parseDouble` (`ParseError!T`), `joinToString(parts, sep)`,
@@ -354,7 +357,9 @@ Other helpers: `stringFromBytes` (`InvalidUtf8!String`), `stringOf(x)`,
 `readFileBytes`/`readFileText`/`writeFile`/`listDirectory`/`canonicalPath`/`File` (`IoError!T`),
 `isFile`/`isDirectory`, and JSON (`std/kit/json/`: `parseJson`, `JsonValue`, `jsonObject`,
 `jsonArray`, `JsonParseError`). `List.map`/`filter` return `List`; `Map` exposes read-only
-`entries` (`List<MapEntry<K, V>>`) and `forEach`/`any`/`all`/`none`; JSON arrays/objects expose
+`entries` (`List<MapEntry<K, V>>`) and `forEach`/`any`/`all`/`none`; `Counter<T>` tracks
+non-negative frequencies with `add`, `remove`, `total`, `keys`, `entries`, `in`, `[]`, and
+`topK`/`bottomK`; JSON arrays/objects expose
 read-only `items`/`entries` views.
 
 ## 12. Error values & exceptions

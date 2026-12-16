@@ -7,9 +7,9 @@ Solutions live in this directory. Each program reads its puzzle input from stdin
 - Puzzle: https://adventofcode.com/2026/day/1
 - Solution: [`day01.k`](day01.k)
 
-The program counts each ID, sorts the distinct IDs by frequency, and prints the
-product of the three most common IDs (Part 1) and the three least common IDs
-(Part 2).
+The program counts each ID with `Counter<Int>` from `kit.collection`, looks up
+the three most and three least common IDs with `topK`/`bottomK`, and prints
+their products for Part 1 and Part 2.
 
 ```sh
 kit run examples/aoc-2026/day01.k < inputs/day01.txt

@@ -32,6 +32,100 @@ fun collectionSnapshots() {
     m.clear()
     s.clear()
     assertTrue(keys.first() == "a" && values.last() == "a", "independent snapshots")
+    counterChecks()
+}
+
+private fun counterChecks() {
+    val c = Counter<String>()
+    assertTrue(
+        c.isEmpty() && c.isNotEmpty() == false && c.size() == 0 && c.total() == 0, "empty counter"
+    )
+    assertThat(c["a"]).isEqualTo(0)
+    assertFalse("a" in c, "missing key is absent")
+    assertThat(c.remove("a")).isEqualTo(0)
+    assertTrue(c.topK(3).isEmpty() && c.bottomK(3).isEmpty(), "empty rankings")
+
+    c.add("a")
+    c.add("a")
+    c.add("b", 3)
+    c.add("z", 0)
+    assertThat(c["a"]).isEqualTo(2)
+    assertThat(c["b"]).isEqualTo(3)
+    assertThat(c["z"]).isEqualTo(0)
+    assertFalse("z" in c, "adding zero does not insert")
+    assertTrue("a" in c && c.isNotEmpty(), "present key")
+    assertThat(c.size()).isEqualTo(2)
+    assertThat(c.total()).isEqualTo(5)
+
+    val compound = Counter<String>()
+    compound["q"] += 2
+    assertThat(compound["q"]).isEqualTo(2)
+    assertThat(compound.total()).isEqualTo(2)
+    c["a"] = 4
+    assertThat(c["a"]).isEqualTo(4)
+    assertThat(c.total()).isEqualTo(7)
+    c["b"] = 0
+    assertFalse("b" in c, "setting zero removes")
+    assertThat(c.size()).isEqualTo(1)
+    assertThat(c.total()).isEqualTo(4)
+    assertTrue(assertThrows { c["x"] = -1 } is IllegalArgumentException, "negative value")
+    assertTrue(assertThrows { c.add("x", -1) } is IllegalArgumentException, "negative increment")
+    assertTrue(assertThrows { c.add("x", -2) } is IllegalArgumentException, "negative increment")
+
+    val words = ArrayList<String>()
+    words.add("x")
+    words.add("x")
+    words.add("y")
+    c.addAll(words)
+    assertThat(c["x"]).isEqualTo(2)
+    assertThat(c["y"]).isEqualTo(1)
+    val extra = Counter<String>()
+    extra.add("y", 2)
+    extra.add("a", 3)
+    c.addAll(extra)
+    assertThat(c["y"]).isEqualTo(3)
+    assertThat(c["a"]).isEqualTo(7)
+    assertThat(c.total()).isEqualTo(12)
+    extra.addAll(extra)
+    assertThat(extra["y"]).isEqualTo(4)
+    assertThat(extra["a"]).isEqualTo(6)
+
+    val freq = Counter<String>()
+    freq.add("a", 1)
+    freq.add("b", 4)
+    freq.add("c", 2)
+    freq.add("d", 5)
+    freq.add("e", 3)
+    val top = freq.topK(3)
+    assertThat(top.size()).isEqualTo(3)
+    assertThat(top[0].key).isEqualTo("d")
+    assertThat(top[1].key).isEqualTo("b")
+    assertThat(top[2].key).isEqualTo("e")
+    val bottom = freq.bottomK(3)
+    assertThat(bottom.size()).isEqualTo(3)
+    assertThat(bottom[0].key).isEqualTo("a")
+    assertThat(bottom[1].key).isEqualTo("c")
+    assertThat(bottom[2].key).isEqualTo("e")
+    assertThat(freq.topK(10).size()).isEqualTo(5)
+    assertTrue(freq.topK(0).isEmpty() && freq.bottomK(-1).isEmpty(), "non-positive k")
+    assertThat(freq.keys().size()).isEqualTo(5)
+    assertThat(freq.entries().size()).isEqualTo(5)
+
+    val same = Counter<String>()
+    same.add("e", 3)
+    same.add("a", 1)
+    same.add("d", 5)
+    same.add("c", 2)
+    same.add("b", 4)
+    assertTrue(freq == same, "counter equality ignores insertion order")
+    assertThat(freq.hashCode()).isEqualTo(same.hashCode())
+    same.add("a")
+    assertFalse(freq == same, "different counts are unequal")
+    assertThat(freq.remove("d")).isEqualTo(5)
+    assertThat(freq["d"]).isEqualTo(0)
+    assertThat(freq.total()).isEqualTo(10)
+    freq.clear()
+    assertTrue(freq.isEmpty() && freq.size() == 0 && freq.total() == 0, "cleared counter")
 }
 
 @Test
@@ -57,6 +151,11 @@ fun growableBuffers() {
     b.putAll("abc")
     assertTrue(b.size == 3 && b.byteAt(0).toInt() == 97, "reused buffer")
     assertTrue(assertThrows { readULong(bytes, 2) } is IndexOutOfBoundsException, "truncated input")
-    assertTrue(assertThrows { ByteBuffer.withCapacity(-1) } is IllegalArgumentException, "byte capacity")
-    assertTrue(assertThrows { StringBuilder.withCapacity(-1) } is IllegalArgumentException, "string capacity")
+    assertTrue(
+        assertThrows { ByteBuffer.withCapacity(-1) } is IllegalArgumentException, "byte capacity"
+    )
+    assertTrue(
+        assertThrows { StringBuilder.withCapacity(-1) } is IllegalArgumentException,
+        "string capacity"
+    )
 }

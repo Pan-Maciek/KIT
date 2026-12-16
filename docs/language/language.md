@@ -535,7 +535,10 @@ function types and lambda literals:
   `HashMap` (`std/kit/collection/Map.k`) expose `MapEntry`, `entries()`, `containsValue` and
   `forEach`/`any`/`all`/`none`; `Set`/`MutableSet`/`HashSet` (`std/kit/collection/Set.k`) expose
   the same higher-order methods, along with `toList`; `hashSetOf()` matches
-  `arrayListOf()`/`hashMapOf()`. There is no `Pair` class: use a tuple.
+  `arrayListOf()`/`hashMapOf()`. `Counter<T>` (`std/kit/collection/Counter.k`) is a mutable
+  frequency table with `add`, `addAll`, `remove`, `clear`, `size`, `isEmpty`/`isNotEmpty`,
+  `total`, `keys`, `entries`, `get`/`set`/`contains` operators (`c[x]`, `c[x] = n`, `x in c`),
+  and `topK`/`bottomK` for the k largest or smallest counts. There is no `Pair` class: use a tuple.
 - `Result<T, error E>` (`std/kit/collection/Result.k`, package `kit.collection`): the outcome of a fallible call as a
   value, to store or pass around. `resultOf { try f() }` runs a function and
   keeps what it returns or fails with; `resultOk(value)` and `resultErr(e)`
