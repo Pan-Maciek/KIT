@@ -1,0 +1,92 @@
+# Advent of Code 2026 in kit
+
+Solutions live in this directory. Each program reads its puzzle input from stdin.
+
+## Day 1: Dusty Shed
+
+- Puzzle: https://adventofcode.com/2026/day/1
+- Solution: [`day01.k`](day01.k)
+
+The program counts each ID, sorts the distinct IDs by frequency, and prints the
+product of the three most common IDs (Part 1) and the three least common IDs
+(Part 2).
+
+```sh
+kit run examples/aoc-2026/day01.k < inputs/day01.txt
+```
+
+Example input:
+
+```text
+57
+57
+55
+57
+76
+78
+57
+45
+43
+78
+43
+76
+43
+78
+57
+45
+57
+76
+43
+43
+76
+```
+
+```text
+$ kit run examples/aoc-2026/day01.k < example.txt
+Part 1: 186276
+Part 2: 193050
+```
+
+## Verifying solutions
+
+`verify.sh` automatically discovers every `dayNN.k` and runs it against the
+example cases in `tests/dayNN/*.in`, comparing stdout with the matching `.out`
+file. When `inputs/dayNN.txt` has been downloaded, it also checks the full
+output against `answers/dayNN.txt`.
+
+```sh
+./examples/aoc-2026/verify.sh       # verify all days
+./examples/aoc-2026/verify.sh 1     # verify selected day(s)
+```
+
+To add a new day:
+
+1. Add `dayNN.k` reading its puzzle input from stdin.
+2. Add an example input/output pair under `tests/dayNN/` (one or more
+   `NAME.in` and `NAME.out` files).
+3. Add the expected full-input output as `answers/dayNN.txt`.
+4. Download the input with `fetch-input.sh` and run `verify.sh`.
+
+## Downloading inputs
+
+Puzzle inputs are tied to your Advent of Code account, so you need the
+`session` cookie from a logged-in browser on https://adventofcode.com/.
+
+The included `fetch-input.sh` script downloads an input into `inputs/` and
+reuses the cached file unless `--force` is passed. It reads the cookie from the
+`AOC_SESSION` environment variable and defaults to year 2026:
+
+```sh
+export AOC_SESSION='...' # value of the `session` cookie from adventofcode.com
+./examples/aoc-2026/fetch-input.sh 1
+kit run examples/aoc-2026/day01.k < examples/aoc-2026/inputs/day01.txt
+```
+
+You can find the cookie in your browser's developer tools under Cookies for
+`adventofcode.com`. Alternatively, the Python
+[`advent-of-code-data`](https://github.com/wimglenn/advent-of-code-data)
+package (`pip install advent-of-code-data`) offers `aocd 2026 1` after saving
+your token to `~/.config/aocd/token`.
+
+Puzzle inputs, example test cases, and answers under `inputs/`, `tests/`, and
+`answers/` are git-ignored.
