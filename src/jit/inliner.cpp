@@ -204,10 +204,10 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
   // bodies that have them stay as they are.
   // Handlers cover block ranges, which merged blocks (appended at the end) would fall out of: a body with
   // handlers is not merged into, nor is one merged into another.
-  if (fn.is_extern || fn.is_generic() || !b.inst.empty() || fn.blocks.empty() || b.has_wide() || !fn.handlers.empty())
+  if (fn.is_extern || fn.blocks.empty() || b.has_wide() || !fn.handlers.empty())
     return std::nullopt;
 
-  // Which calls: direct, resolvable, small, not recursive, not generic, no captures.
+  // Which calls: direct, resolvable, small, not recursive, no captures.
   std::size_t budget = options.max_total_instrs;
   std::size_t regs = fn.regs.size();
   auto pick = [&](const Instr& in) -> const FnBody* {
@@ -216,9 +216,9 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
     if (!ci.method.empty()) return nullptr;
     const FnBody* cb = b.call_target[static_cast<std::size_t>(in.imm)];
     if (!cb) cb = resolve(b, static_cast<std::size_t>(in.imm));
-    if (!cb || cb == &b || cb->origin) return nullptr;
+    if (!cb || cb->fn == b.fn || cb->origin) return nullptr;
     const Function& cf = *cb->fn;
-    if (cf.is_extern || cf.is_generic() || !cb->inst.empty() || !cf.captures.empty() || cf.blocks.empty() || cb->has_wide() ||
+    if (cf.is_extern || !cf.captures.empty() || cf.blocks.empty() || cb->has_wide() ||
         !cf.handlers.empty())
       return nullptr;
     if (cf.fallible != is_try_call(in.op)) return nullptr;
@@ -238,6 +238,9 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
 
   // The merged body's side tables start as the origin's.
   view->fn_index = b.fn_index;
+  view->inst = b.inst;
+  // SSA, register coloring and the GC map must agree on the concrete types.
+  for (std::size_t i = 0; i < nf->regs.size(); ++i) nf->regs[i].type = b.reg_types[i];
   view->owned_strings = *b.strings;
   view->reg_mt = b.reg_mt;
   view->reg_types = b.reg_types;
@@ -253,7 +256,9 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
   view->type_op_mt = b.type_op_mt;
 
   for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
-    const std::vector<Instr>& src = fn.blocks[bi].instrs;
+    // Use the VM's quickened instructions on both sides of the call. The open
+    // declaration still contains .t accesses and unspecialized equality calls.
+    const std::span<const Instr> src(b.block_start[bi], fn.blocks[bi].instrs.size());
     const std::string label = fn.blocks[bi].label;
     uint32_t cur = static_cast<uint32_t>(bi);
     std::vector<Instr> code;  // what cur holds so far
@@ -283,8 +288,16 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
       o.block = static_cast<uint32_t>(nf->blocks.size());
       const uint32_t tail = o.block + static_cast<uint32_t>(cf.blocks.size());
 
-      for (const RegInfo& r : cf.regs) nf->regs.push_back({cf.name + "." + r.name, r.type});
+      for (std::size_t i = 0; i < cf.regs.size(); ++i)
+        nf->regs.push_back({cf.name + "." + cf.regs[i].name, cb->reg_types[i]});
       for (CallInfo c : cf.calls) {
+        // Nested calls and closures resolve lazily against the merged caller.
+        // Close their arguments in the callee's scope before it disappears.
+        for (Type& t : c.type_args) {
+          auto closed = t.subst(cb->inst);
+          if (!closed) return std::nullopt;
+          t = *closed;
+        }
         for (Reg& a : c.args) a = static_cast<Reg>(a + o.reg);
         if (c.err_reg != kNoReg) {
           c.err_reg = static_cast<Reg>(c.err_reg + o.reg);
@@ -345,7 +358,7 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
         Block& blk = nf->blocks[o.block + j];
         blk.label = cf.blocks[j].label;
         block_scope[o.block + j] = scope;
-        for (const Instr& ci_in : cf.blocks[j].instrs) {
+        for (const Instr& ci_in : std::span(cb->block_start[j], cf.blocks[j].instrs.size())) {
           if (ci_in.op != Op::Ret && ci_in.op != Op::RetErr) {
             blk.instrs.push_back(relocate(ci_in, o));
             continue;

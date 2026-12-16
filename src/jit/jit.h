@@ -76,6 +76,9 @@ struct JitStats {
   uint64_t deopts = 0;      // failed bets
   uint64_t invalidated = 0; // tier 3 versions given up (the body went back to tier 1)
   uint64_t inlined = 0;     // tier 2/3 versions with calls inlined
+  uint64_t generic_inlines = 0;  // instantiated generic callees merged into optimized views
+  uint64_t fused_branches = 0;   // branches emitted directly from a comparison or test
+  uint64_t skipped_pin_stores = 0;  // pinned definitions superseded before a frame read
   uint64_t pinned_loops = 0; // loops compiled with registers of their own
   uint64_t ssa_views = 0;   // tier 2/3 versions made through SSA
   uint64_t ssa_regs_in = 0; // registers of the bodies that went through SSA ...

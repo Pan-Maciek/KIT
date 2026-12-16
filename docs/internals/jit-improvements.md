@@ -39,7 +39,7 @@ ranges from Easy through Medium and Hard to Very Hard; gain from Low through Med
 | 3 | **SSA value numbering/CSE + redundant load elimination** — pure expression reuse plus field/array/string-length loads across no intervening store/call/safepoint | 6,10,11 | Easy for pure ops; Medium for loads | Low for pure ops; **High** for loads | Needs effect summaries per opcode/call. Load CSE must come before #1; results still go to frame slots until #17. OSR needs live-in coverage. |
 | 4 | **Inline guarded virtual/interface/closure calls** — inline the profiled target behind an exact-type guard, with the original call on the slow side | 6,8,9,11 | Medium-Hard | **High** | Use a CFG diamond instead of relying on deopt resume: failed bets resume in tier 2 built from the same view, so an inlined-away `call.virt` has nothing to resume at. One level needs no extra deopt metadata; nesting needs a scope chain for traces. Needs a view-only exact-type test; monomorphic first. |
 | 5 | **Closed-world CHA devirtualization/sealing** — mark leaf/no-override/single-implementation types at build time; emit direct calls and fold impossible type tests in T0/precompiled code | 6,8,9 | Easy for no-override; Medium for full CHA | Medium | Split no-override devirtualization from full whole-program CHA: the hierarchy cannot gain subclasses and `has_subclass` exists, so no-override rewriting to `call` is immediately usable by the inliner. Full CHA and metadata roots wait on Design #5. `call.virt` is already inline; the value is enabling inlining. |
-| 6 | **Generic inlining, shared-generic GDV, nested/callee bets** — inline generic and stdlib collection code through pools; preserve per-site profiles in shared code; allow inlining inside inlined callees | 8,9,10,11 | Hard | **High** | More urgent than originally ranked: generic callers and callees are never inlined today, so most stdlib collection code is out of reach. Needs quickened-code merging and concrete register types, generic views, and nested inline metadata. |
+| 6 | **Generic inlining, shared-generic GDV, nested/callee bets** — inline generic and stdlib collection code through pools; preserve per-site profiles in shared code; allow inlining inside inlined callees | 8,9,10,11 | Hard | **High** | Direct generic inlining now uses quickened instructions and concrete register types. Nested views and callee profiles still need inline metadata. |
 | 7 | **General SSA loop analysis/canonicalization** — preheaders, single latch, loop nests, induction variables, exit/entry edges | 6,9,10,11 | Medium | **High** enabling | Missing foundation for most loop work below; build from `find_regions`' natural-loop discovery on existing SSA/dominators. |
 | 8 | **Loop strength reduction/IV optimization** — replace `base + i*scale` recomputation with pointer/offset induction variables; widen IVs; downward counting/inversion where valid | 6,9,10,11 | Hard | Low | Array access already uses scaled addressing (`[arr + rcx*8 + off]`). Derived pointers would need byrefs, which mark the body wide and disable SSA/pinning. Addressing modes and moving GC complicate this. |
 | 9 | **Loop versioning/cloning for bounds checks** — guarded unchecked fast loop plus checked slow path for loops not tied directly to `array.len` | 6,8,10,11 | Hard | Medium; High for collections | A bounds check is cheap, and `count`-bounded list loops need versioning because no range fact on `data.len` proves them. Needs #1/#7, OSR, inlining, and a slow path preserving exact partial-write/error behavior. |
@@ -107,7 +107,7 @@ ranges from Easy through Medium and Hard to Very Hard; gain from Low through Med
 ### Phase 1: cheap wins on existing code
 
 3. `array.len` CSE and dead-length removal.
-4. Compare fusion, then redundant write-through.
+4. **Implemented** compare scheduling, fused integer guards and redundant write-through elimination within straight-line arithmetic.
 5. No-override devirtualization in views: keep the null check, rewrite to `call`, and let the
    current inliner take it.
 
@@ -115,7 +115,7 @@ ranges from Easy through Medium and Hard to Very Hard; gain from Low through Med
 
 6. Let SSA and the inliner carry wide registers as opaque, unrenamed storage. Start with
    value optionals.
-7. Inline generic callees into concrete callers, then into generic and shared callers.
+7. **Implemented** direct generic inlining into concrete, generic and shared callers for single-slot values.
 8. Add one level of inlining nesting with a scope chain, plus a modest budget policy (#13).
 
 ### Phase 3: speculation and memory
@@ -148,7 +148,7 @@ ranges from Easy through Medium and Hard to Very Hard; gain from Low through Med
 1. OSR safety check plus benchmarks.
 2. No-override devirtualization into the inliner.
 3. Wide-register tolerance for SSA/inlining/pinning.
-4. Generic inlining.
+4. Generic inlining (direct calls implemented).
 5. Guarded diamond inlining, with load elimination right after.
 
 ## Deferred / not applicable

@@ -280,15 +280,6 @@ void BodyCompiler::emit(const Instr& in) {
         a_.cmp(slot(in.a), 0);
       }
       int32_t exit_live = static_cast<int32_t>(fn_.blocks[cur_block_].instrs.size());
-      if (auto bt = branch_bets_.find(static_cast<uint32_t>(cur_block_)); bt != branch_bets_.end()) {
-        // Bet: one edge is never taken. Leaving through it is a deopt.
-        const DeoptPoint& p = *bt->second;
-        flush_all(exit_live);
-        a_.j(p.cold_then ? x86::CondCode::kNE : x86::CondCode::kE, deopt_stub(p));
-        const BlockId hot = p.cold_then ? in.c : in.b;
-        if (hot != next_block_) a_.jmp(target(hot));
-        break;
-      }
       if ((in.b == next_block_ || in.c == next_block_) && can_fallthrough_cache()) {
         flush_keep_clean(exit_live, next_block_);
         fell_through_ = true;

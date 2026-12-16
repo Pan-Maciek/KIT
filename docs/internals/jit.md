@@ -214,9 +214,14 @@ rely on the same property.
     holding the rest of the caller's block. Caller blocks keep their numbers; `Inlined::where` maps
     an old (block, instruction) to its place in the view, which is how the bets planned on the
     original body move over.
-  Eligible callees: `call` (not virtual), not generic, no captures, not extern, not the body itself,
-  at most `inline_max_instrs` (40) instructions and `inline_max_total` (200) per body. The caller
-  must not be generic either. Callees keep their own calls (no nested inlining yet).
+  Direct calls with no captures are eligible, excluding externs, recursion, wide bodies and
+  functions with handlers. The limits are `inline_max_instrs` (40) instructions per callee
+  and `inline_max_total` (200) per body. Callees keep their own calls.
+  - **Generics.** Both sides use the instantiated body's quickened instructions and closed
+    register types. The merged view retains the caller's instantiation. Calls and closures
+    copied from the callee have their type arguments substituted in the callee's scope, so
+    a cold site can still resolve after inlining. `JitStats::generic_inlines` counts merged
+    generic call sites.
   - **Frames.** The view is a `FnBody` of its own (`FnBody::origin` is the body it came from, the
     origin keeps its views alive in `views`), and its frames carry it, so the GC's `RefMap` and
     `free_slot()` cover the callee registers. A running tier 1 activation that enters the code at a
@@ -292,10 +297,10 @@ rely on the same property.
   or helpers, so no safepoint). Up to three registers (two if the loop stores) that are live into the
   header and used at least twice take `r8`, `r9`, `r10`; they are cache entries marked `pinned`,
   which eviction, `flush_all` and `cache_reset` leave alone.
-  - **Write-through.** The slot of a pinned register is always current: every definition is stored
-    through (`after_instr`), and entering the loop loads the registers from their slots. So error
-    messages, deopt and the GC, which read slots, never see a stale value, and leaving the loop needs
-    no code. Only the loads leave the dependency chain, which is what costs.
+  - **Write-through.** A pinned definition reaches its frame slot before an exit or
+    possible fault. `after_instr` skips the store when another definition overwrites it
+    within a straight-line sequence of moves, constants and nontrapping arithmetic.
+    The register cache supplies intermediate reads. Handlers disable this optimization.
   - **Entry.** The header's label loads the registers, then binds an `inner_` label that the loop's own
     back edges jump to (`target`), so an iteration does not reload. OSR enters at the header label.
   - The header of a pinned loop is aligned to 16 bytes (the back edge lands there every iteration). Without it
@@ -308,12 +313,8 @@ rely on the same property.
     call), and straight-line code outside loops. Tests: `jit_pinned_loops`; the whole suite also passes
     with every threshold at 0, with and without `KIT_SSA=1`.
 
-  **What tier 3 is not (K8b, still to do):** it is the template compiler plus guarded
-  devirtualization, branch pruning and this inlining, not an optimizer. There is no SSA, no register
-  allocation across blocks, no type-test or bounds-check elimination. Not inlined yet: virtual calls
-  (a guarded `call.iface` could inline its bet target), callees of generic bodies, callee-level bets,
-  nested inlining. Expect little speedup from this tier alone: the saved call and return, and the
-  prunings. The point is what SSA and register allocation can do on the merged code.
+  Further work includes cross-block register allocation, inlining profiled interface
+  targets behind guards, nested inlining and profiling calls within inlined bodies.
 - **Constant arithmetic (all tiers; `emit_div_const`, `mul_const`).** `div` / `rem` by an immediate never
   run `idiv`: a power of two is a shift (signed: with the sign fix-up), anything else a multiply by a
   magic number (Hacker's Delight for signed, Granlund-Montgomery for unsigned, computed at compile
@@ -331,7 +332,9 @@ rely on the same property.
   an `itables_fast` scan for interfaces, comparing 32-bit offsets and decoding a table as `JitContext::mt_base + offset`, as every interface and
   generic dispatch does). Conditional
   `br` fuses with preceding GP comparisons (dead or live-out cond reg) and with dead-result f64
-  comparisons, `is.type`, and `not`. Out-of-line bounds/negative-length/cast stubs flush their
+  comparisons, `is.type`, and `not`. SSA moves a comparison past independent pure instructions
+  to expose this pattern. Tier 3 integer branch guards use the comparison flags to jump to
+  the deopt stub. Tier 1 still materializes the condition for profiling. Out-of-line bounds/negative-length/cast stubs flush their
   faulting operands to slots before calling `h_raise`. `rem.f64`, `hash.f64`, saturating `f64`→int
   slow paths and print intrinsics call C++ helpers; field, array, string-length and global accesses
   are inline. Every inline heap ref load and store goes through `emit_load_barrier()` /

@@ -34,3 +34,63 @@ TEST(jit_eq_hash_t) {
   CHECK_EQ(same(m, "prims").value.as_i32(), 70001 + 300000 + 2000000 + 1231 + 7 * 10000000);
   CHECK_EQ(same(m, "refs").value.as_i32(), 155 + 8000 + 1);
 }
+
+// Exercise the VM's concrete .t loads/stores and the GC maps of merged frames.
+// fill<T> calls Vec.push<T>, including when fill itself is merged into its caller.
+TEST(jit_generic_inlining) {
+  Module m = load(test::kGenerics);
+  const Cfg stress{.heap = HeapOptions{.initial_size = 4096, .stress = true}, .repeat = 4};
+  for (const char* name : {"sum_i32", "sum_f64", "sum_nodes", "count_bools", "nested"}) {
+    const std::vector<Value> args{Value::of_i32(40)};
+    const auto base = run_all(m, name, args, {}, stress);
+    REQUIRE(base[0].ok);
+    for (bool ssa : {false, true}) {
+      JitOptions o;
+      o.tier_calls = o.t1_calls = 1;
+      o.tier_loops = o.t1_loops = 3;
+      o.ssa = ssa;
+      JitStats stats;
+      const auto got = run_all(m, name, args, o, stress, &stats);
+      CHECK(stats.generic_inlines > 0);
+      for (std::size_t i = 0; i < base.size(); ++i) CHECK_EQ(got[i].show(), base[i].show());
+    }
+  }
+}
+
+// The first calls take the bypass, so the nested call has no cached target
+// when relay<i32> is inlined. Its #T belongs to relay, not to the caller.
+TEST(jit_inline_cold_generic_call) {
+  Module m = load(R"(
+fun identity<#T>(%x: #T): #T
+entry:
+  ret %x
+end
+
+fun relay<#T>(%x: #T, %skip: bool): #T
+  regs %r: #T
+entry:
+  br %skip, bypass, invoke
+bypass:
+  ret %x
+invoke:
+  %r = call identity<#T>(%x)
+  ret %r
+end
+
+fun main(%x: i32, %skip: bool): i32
+  regs %r: i32
+entry:
+  %r = call relay<i32>(%x, %skip)
+  ret %r
+end
+)");
+  JitOptions o;
+  o.tier_calls = o.t1_calls = 1;
+  Vm vm(m, {}, o);
+  for (int i = 0; i < 5; ++i) {
+    auto result = vm.call("main", std::vector{Value::of_i32(i), Value::of_bool(i < 4)});
+    REQUIRE(result.has_value());
+    CHECK_EQ(result->as_i32(), i);
+  }
+  CHECK(vm.jit().stats().generic_inlines > 0);
+}

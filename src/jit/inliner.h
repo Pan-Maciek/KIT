@@ -31,8 +31,8 @@ struct Inlined {
 using ResolveCall = std::function<const FnBody*(const FnBody& caller, std::size_t call_index)>;
 
 // Inlines the `call`s of `b` that are worth it, once (the inlined code keeps its own
-// calls). Only bodies that are not generic are handled. Returns nothing if no call
-// was inlined.
+// calls). Generic bodies use quickened code and closed register types. Returns
+// nothing if no call was inlined.
 std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& options, const ResolveCall& resolve);
 
 }  // namespace kit

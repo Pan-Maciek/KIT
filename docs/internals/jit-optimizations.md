@@ -23,11 +23,11 @@ the body (`src/jit/inliner.cpp`, `src/jit/ssa.cpp`).
 | Frame elision | leaf bodies with no safepoint and no loops get no frame (`leaf_no_frame`) | `jit_*` |
 | Selective zeroing | only registers that may be read before written (or refs, when a safepoint exists) are zeroed | `jit_*` |
 | Block-local register cache | 6 GP registers cache IR registers inside a block; non-null tracking inside a block | `jit_*` |
-| Fused branches | `br` fuses with the preceding compare, `is.type`, `not` | `jit_*` |
+| Fused branches | SSA moves compares past independent pure instructions to the branch. Integer guards can use the flags directly. Adjacent `is.type` and `not` also fuse | `jit_scheduled_compare_and_pinned_overwrite` |
 | Constant div / rem | by an immediate: shifts for powers of two, magic-number multiply otherwise (no `idiv`); not for 0, 1, -1, min | `jit_const_arith` |
 | Constant mul | by 2^k: `shl`; by 3, 5, 9: `lea` | `jit_const_arith` |
 | `lea` three-operand add/sub | `a + b`, `a +/- imm` into a different register without a `mov` | `jit_const_arith` |
-| Loop registers | the hottest integer registers of an innermost loop with no calls live in `r8`..`r10` for the whole loop (write-through, so GC, errors and deopt see current slots); `KIT_PIN=0` turns it off | `jit_pinned_loops` |
+| Loop registers | the hottest integer registers of an innermost loop with no calls live in `r8`..`r10` for the whole loop (skip redundant stores before a straight-line overwrite); `KIT_PIN=0` turns it off | `jit_pinned_loops` |
 | Compare with zero | `cmp r, 0` is emitted as `test r, r` (zero constants were already `xor`; `inc` is skipped: no gain on current cores) | `jit_*` |
 | Loop header alignment | pinned-loop headers aligned to 16 bytes (a 20% swing on an identical loop body) | benchmarks |
 
@@ -38,7 +38,7 @@ the body (`src/jit/inliner.cpp`, `src/jit/ssa.cpp`).
 | OSR | a running T0/T1 activation enters newer code at a loop header, including SSA views (register map) | thresholds | `jit_tier_up`, `jit_inline`, `jit_ssa_fold` |
 | Guarded devirtualization | `call.iface` seen with one receiver class: compare MethodTable, direct call | `KIT_BET_SAMPLES` | `jit_deopt` |
 | Branch pruning | a `br` that always went one way: the other edge is a deopt | `KIT_BET_SAMPLES` | `jit_deopt` |
-| Inlining | small direct non-generic callees (<= 40 instructions, <= 200 per body) merged into a view | `KIT_INLINE=0` | `jit_inline` |
+| Inlining | small direct callees, including generic instantiations (<= 40 instructions, <= 200 per body) merged into a view | `KIT_INLINE=0` | `jit_inline`, `jit_generic_inlining`, `jit_inline_cold_generic_call` |
 
 ### SSA (T2/T3 views; on by default, `KIT_SSA=0` turns it off)
 
@@ -80,6 +80,14 @@ build/kit build --image-only tests/benchmarks/licm.k -o build/licm.kimg
 KIT_LOG=jit build-rel/kitrt --image build/licm.kimg -- 50000000
 ```
 
+The collection benchmark repeatedly indexes an `ArrayList<Int>`. Look for `inline sum`
+in the JIT log. The checksum for 20 million accesses is `-1744967296`.
+
+```sh
+build/kit build --image-only tests/benchmarks/collections.k -o build/collections.kimg
+KIT_LOG=jit build-rel/kitrt --image build/collections.kimg -- 20000000
+```
+
 ## Planned
 
 Ordered by expected payoff for cost; none is started unless marked. "Needs" lists prerequisites.
@@ -89,8 +97,6 @@ The wider ranked backlog from the .NET 6/8/9/10/11 performance articles is in [j
 
 | Optimization | Idea | Needs |
 |---|---|---|
-| Compare fusion across the SSA view | the dumps show `cmp; setz; movzx; test; jnz` where the compare result is a phi input or live out; fuse when the only other use is a copy | emitter, small |
-| Redundant write-through | pinned registers store after every definition; skip a store that a later store in the same iteration overwrites with no safepoint between | emitter, small |
 | Wider range facts for bounds checks | `a[i + 1]`, `indices`, steps other than 1, reverse loops | `elide_checks` (more patterns, same walk) |
 
 ### Medium

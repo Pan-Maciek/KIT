@@ -124,7 +124,7 @@ class BodyCompiler {
   // Tier 2/3 code keeps the hottest integer registers of an innermost loop without calls or
   // allocations (a Region) in machine registers for the whole loop, not just inside a block.
   // They are cache entries marked `pinned`, in the first entries of kCacheRegs. The slot of a
-  // pinned register is always current (every definition is stored through, see after_instr),
+  // pinned register is current at exits and before possible faults (see after_instr),
   // so nothing that reads slots (error messages, deopt, the GC) can see a stale value, and
   // leaving the loop needs no code. Entering it loads them; the loop's back edges jump past
   // those loads (`target`).

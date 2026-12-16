@@ -862,6 +862,25 @@ void optimize_ssa(Ssa& ssa) {
       }
     }
   }
+
+  // Put a comparison next to its branch before register assignment. Only
+  // cross independent pure instructions, so call/guard positions stay fixed.
+  for (SsaBlock& blk : ssa.blocks) {
+    if (!blk.reachable || blk.instrs.back().in.op != Op::Br) continue;
+    auto& code = blk.instrs;
+    const Val cond = code.back().a;
+    const auto& def = ssa.values[cond];
+    if (def.def != SsaValue::Def::Instr || &ssa.blocks[def.block] != &blk ||
+        !is_compare(op_info(code[def.index].in).family)) continue;
+    const auto first = code.begin() + def.index;
+    const auto branch = code.end() - 1;
+    if (first + 1 == branch || !std::all_of(first + 1, branch, [&](const SsaInstr& si) {
+          return si.dead || (is_pure(ssa, si.in) && si.a != cond && si.b != cond && si.c != cond);
+        })) continue;
+    std::rotate(first, first + 1, branch);
+    for (auto it = first; it != branch; ++it)
+      if (!it->dead) ssa.values[it->dst].index = static_cast<uint32_t>(it - code.begin());
+  }
 }
 
 namespace {

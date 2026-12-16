@@ -79,9 +79,9 @@ uint32_t BodyCompiler::singleton_target(uint32_t type_op) const {
 
 bool BodyCompiler::can_fuse_br(const Instr& cmp, const Instr& br, std::size_t bi) const {
   if (profiled_) return false;  // the branch profile needs the condition as a value
-  if (branch_bets_.contains(static_cast<uint32_t>(bi))) return false;  // so does the guard
   if (cmp.dst != br.a) return false;
-  if (is_gp_cmp(cmp)) return true;
+  if (is_gp_cmp(cmp)) return true;  // a guard can consume integer flags directly
+  if (branch_bets_.contains(static_cast<uint32_t>(bi))) return false;
   if (bit_test(live_out_[bi], cmp.dst)) return false;
   return is_f64_cmp(cmp) || cmp.op == Op::IsType || cmp.op == Op::Not;
 }
@@ -95,7 +95,14 @@ Label BodyCompiler::target(BlockId to) const {
 }
 
 void BodyCompiler::emit_jcc_br(x86::CondCode cc, BlockId then_b, BlockId else_b) {
-  if (else_b == next_block_) {
+  if (auto bt = branch_bets_.find(static_cast<uint32_t>(cur_block_)); bt != branch_bets_.end()) {
+    // The cold edge deoptimizes. Both fused and materialized conditions arrive
+    // with live slots flushed and the flags still describing the true edge.
+    const DeoptPoint& p = *bt->second;
+    a_.j(p.cold_then ? cc : negate_cc(cc), deopt_stub(p));
+    const BlockId hot = p.cold_then ? else_b : then_b;
+    if (hot != next_block_) a_.jmp(target(hot));
+  } else if (else_b == next_block_) {
     a_.j(cc, target(then_b));
   } else if (then_b == next_block_) {
     a_.j(negate_cc(cc), target(else_b));
@@ -187,6 +194,7 @@ void BodyCompiler::emit_switch(const Instr& in) {
 }
 
 void BodyCompiler::emit_fused_br(const Instr& cmp, const Instr& br, std::size_t ninstrs) {
+  ++j_.stats.fused_branches;
   const int32_t exit_live = static_cast<int32_t>(ninstrs);
   auto finish_exit_flush = [&](BlockId then_b, BlockId else_b) {
     if ((then_b == next_block_ || else_b == next_block_) && can_fallthrough_cache()) {

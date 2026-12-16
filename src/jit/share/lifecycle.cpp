@@ -363,6 +363,8 @@ void JitImpl::promote(const FnBody& b) {
       view = inl->view.get();
       b.views.push_back(std::move(inl->view));
       ++stats.inlined;
+      for (const auto& scope : view->scopes)
+        if (scope.callee->is_generic()) ++stats.generic_inlines;
       if (options.log)
         log::write("jit", "inline {}: calls merged into a view of {} instructions", body_name(b),
                    [&] { std::size_t n = 0; for (const auto& bl : view->fn->blocks) n += bl.instrs.size(); return n; }());

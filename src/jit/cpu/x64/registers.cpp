@@ -147,7 +147,9 @@ void BodyCompiler::enter_region(std::size_t bi) {
   }
 }
 
-// After an instruction inside a loop: a pinned register it defined is stored through.
+// A pinned value is always available through the register cache inside its
+// region. Skip a write-through if a straight-line arithmetic sequence replaces
+// it before any possible fault, guard, helper or control transfer.
 void BodyCompiler::after_instr(const Instr& in) {
   if (in.dst == kNoReg) return;
   const Region& rg = regions_[static_cast<std::size_t>(active_region_)];
@@ -156,6 +158,22 @@ void BodyCompiler::after_instr(const Instr& in) {
     CacheEntry& e = cache_[j];
     assert(e.pinned && e.ir_reg == in.dst);
     if (e.dirty) {
+      const auto i = static_cast<std::size_t>(cur_idx_);
+      const auto end = fn_.blocks[cur_block_].instrs.size();
+      if (handler_live_.empty() && def_last_use_[i] < static_cast<int32_t>(end)) {
+        const Instr* code = b_.block_start[cur_block_];
+        for (std::size_t k = i + 1; k < end; ++k) {
+          const auto& info = op_info(code[k]);
+          if (info.shape != Shape::Mov && info.shape != Shape::Const &&
+              !(is_arithmetic(info.family) && info.family != Family::Div && info.family != Family::Rem)) break;
+          if (code[k].dst == in.dst) {
+            // Keep the dirty bit until the replacement writes through. A
+            // self-move can reuse the cached value without calling def_reg.
+            ++j_.stats.skipped_pin_stores;
+            return;
+          }
+        }
+      }
       a_.mov(slot(in.dst), kCacheRegs[j]);
       e.dirty = false;
     } else if (def_last_use_[static_cast<std::size_t>(cur_idx_)] != -1) {
@@ -284,7 +302,7 @@ void BodyCompiler::write_back(const RegBits& regs) {
 void BodyCompiler::flush_all(int32_t min_live) {
   for (int k = 0; k < static_cast<int>(kCacheRegs.size()); ++k) {
     const CacheEntry& e = cache_[k];
-    if (e.pinned) continue;  // the slot is always current
+    if (e.pinned) continue;  // pinned slots are current at block boundaries
     if (e.ir_reg != kNoReg && e.dirty && e.last_use >= min_live) a_.mov(slot(e.ir_reg), kCacheRegs[k]);
     cache_[k] = {};
   }
