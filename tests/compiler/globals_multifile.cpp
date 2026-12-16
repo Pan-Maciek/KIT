@@ -35,7 +35,7 @@ TEST(front_top_level_globals) {
 }
 
 TEST(front_external_fun_and_native) {
-  const char* src = R"(
+  const char* src = R"(import kit.core.*;
     @Native("kit.rt.stringBytes")
     external fun stringBytes(s: String): Array<UByte>
 

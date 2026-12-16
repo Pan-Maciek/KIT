@@ -1,5 +1,9 @@
 // The parser includes annotations and modifiers in the start of a declaration.
 // A blank line, ordinary comment or intervening code breaks the attachment.
+
+import kit.collection.*
+import kit.core.*
+
 fun extractDocComment(source: SourceText, trivia: ArrayList<Trivia>?, declStartOffset: Int): String {
     if (trivia == null || declStartOffset !in 0..source.bytes.size) return ""
     var lo = 0

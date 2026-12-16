@@ -1,6 +1,9 @@
 // Conditions, `if` and `when`: the facts that flow into each branch and the
 // exhaustiveness of `when`.
 
+import kit.collection.*
+import kit.core.*
+
 class BranchChecker(val body: BodyChecker) {
     private val checker: Checker = body.checker
     private val tc: TypeContext = body.checker.prog.types

@@ -1,5 +1,8 @@
 // Exceptions: `throw` and `try`/`catch` blocks.
 
+import kit.collection.*
+import kit.core.*
+
 internal class ExceptionChecker(private val body: BodyChecker) {
     private val checker: Checker = body.checker
     private val prog: Program = body.checker.prog

@@ -3,6 +3,11 @@
 
 // An instantiation of type parameter `tp` with primitive `arg` at `loc`: an
 // error if `tp` turns out to be used as `tp?` (checked at the end).
+
+import kit.collection.*
+
+import kit.core.*
+
 private type PrimInst = (tp: TypeParamSym, arg: SemType, loc: SourceLoc)
 
 // Cache and set keys, compared by contents.

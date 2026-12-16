@@ -2,6 +2,10 @@
 // visibility and resolves references like `link_module` in `src/ir/link.cpp`.
 
 // Why the parts of a program cannot be linked, as a message for the user.
+
+import kit.collection.*
+import kit.core.*
+
 error class LinkError(val message: String)
 
 private class LinkIndex(val at: Int)

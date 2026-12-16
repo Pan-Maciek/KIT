@@ -2,6 +2,11 @@
 
 import driver.*
 
+import kit.collection.*
+import kit.core.*
+import kit.io.*
+import kit.json.*
+
 // The version and architecture that `kit version` reports.
 val kKitVersion = "0.1.0"
 val kKitArch = "x86_64"
@@ -484,12 +489,12 @@ private fun checkOneJson(paths: ArrayList<String>, withTests: Boolean, out: Json
     val warnings = jsonArray()
     try loadCliInputs(paths, withTests, warnings) catch {
         else -> {
-            out.items.addAll(warnings.items)
+            out.addAll(warnings.items)
             appendCompileErrorJson(ex, out)
             return false
         }
     }
-    out.items.addAll(warnings.items)
+    out.addAll(warnings.items)
     return true
 }
 

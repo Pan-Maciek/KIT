@@ -1,3 +1,5 @@
+import kit.collection.*
+import kit.core.*
 enum class Color { Red, Green, Blue }
 
 var counter: Int = 0

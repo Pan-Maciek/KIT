@@ -1,6 +1,9 @@
 // Type syntax: type names, function and tuple types, type parameters. Also owns
 // the tuple shapes of the file, which tuple expressions add to.
 
+import kit.collection.*
+import kit.core.*
+
 class TypeParser(private val c: ParserCursor) {
     private var tupleShapes: ArrayList<TupleShape> = ArrayList<TupleShape>()
 

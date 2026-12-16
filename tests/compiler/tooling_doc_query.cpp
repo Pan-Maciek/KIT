@@ -121,7 +121,7 @@ fun main() {
 )KIT";
 
 // Kept apart from the fixtures above, which must check cleanly.
-constexpr std::string_view kIncomplete = R"KIT(trait Greeter {
+constexpr std::string_view kIncomplete = R"KIT(import kit.core.*; trait Greeter {
     fun greet(name: String): String
 }
 
@@ -137,7 +137,7 @@ class Done : Counter {
 }
 )KIT";
 
-const char* kDriver = R"KIT(import driver.*
+const char* kDriver = R"KIT(import kit.collection.*; import kit.core.*; import kit.io.*; import kit.json.*; import driver.*
 
 private fun dqCheck(label: String, ok: Boolean) {
     if (!ok) println(label)
@@ -274,11 +274,16 @@ private fun dqDocListings(index: AnalysisIndex) {
         dqHas("overview --all", all, part)
     dqLacks("overview --all", all, "ArrayList")
 
-    val std = dqDoc(index, "std", false)
-    for (part in arrayOf("package std", "trait List<T>", "JsonValue", "class ArrayList<T>"))
-        dqHas("std listing", std, part)
-    dqLacks("std listing", std, "exercise")
-    dqLacks("std listing", std, "class Box<T>")
+    val core = dqDoc(index, "kit.core", false)
+    for (part in arrayOf("package kit.core", "trait Any", "class String"))
+        dqHas("kit.core listing", core, part)
+    dqLacks("kit.core listing", core, "exercise")
+    val collections = dqDoc(index, "kit.collection", false)
+    for (part in arrayOf("package kit.collection", "trait List<T>", "class ArrayList<T>"))
+        dqHas("kit.collection listing", collections, part)
+    dqLacks("kit.collection listing", collections, "class Box<T>")
+    val jsonPkg = dqDoc(index, "kit.json", false)
+    dqHas("kit.json listing", jsonPkg, "JsonValue")
 
     val pkg = dqDoc(index, "library", false)
     for (part in arrayOf("package library", "class Box<T>(val value: T)", "class Fixed(val number: Int)"))
@@ -297,7 +302,7 @@ private fun dqDocListings(index: AnalysisIndex) {
     dqSame("private item visibility", dqNamed("--all", withHidden, "Vault").getString("visibility") ?: "", "private")
     dqSame("internal item visibility",
         dqNamed("--all", withHidden, "auditCount").getString("visibility") ?: "", "internal")
-    dqCheck("std --json lists List", dqStrings(dqDocItems(index, "std", false, "package"), "name").contains("List"))
+    dqCheck("kit.collection --json lists List", dqStrings(dqDocItems(index, "kit.collection", false, "package"), "name").contains("List"))
 }
 
 private fun dqDocTypes(index: AnalysisIndex) {
@@ -326,13 +331,13 @@ private fun dqDocTypes(index: AnalysisIndex) {
     dqLacks("Fixed", fixed, "toString")
     dqHas("Fixed --all", dqDoc(index, "Fixed", true), "toString")
 
-    val list = dqDoc(index, "std.List", false)
-    dqSame("std.List and List agree", dqDoc(index, "List", false), list)
+    val list = dqDoc(index, "kit.collection.List", false)
+    dqSame("kit.collection.List and List agree", dqDoc(index, "List", false), list)
     for (part in arrayOf("trait List<T>", "Methods:", "fun size(): Int"))
-        dqHas("std.List", list, part)
+        dqHas("kit.collection.List", list, part)
     // List declares hashCode itself; toString only comes from Any.
-    dqLacks("std.List", list, "toString")
-    dqHas("std.List --all", dqDoc(index, "std.List", true), "toString")
+    dqLacks("kit.collection.List", list, "toString")
+    dqHas("kit.collection.List --all", dqDoc(index, "kit.collection.List", true), "toString")
 
     val items = dqDocItems(index, "library.Box", false, "symbol")
     dqCheck("one Box item: ${items.toJson()}", items.size() == 1)
@@ -363,8 +368,8 @@ private fun dqDocMembers(index: AnalysisIndex) {
                          "fun get(): T\n    Returns the value."))
         dqHas("Box.get", get, part)
     dqHas("unqualified member", dqDoc(index, "Box.get", false), "fun get(): T")
-    dqHas("std member", dqDoc(index, "std.List.size", false), "fun size(): Int")
-    dqHas("std member owner", dqDoc(index, "std.List.size", false), "in trait List<T>")
+    dqHas("std member", dqDoc(index, "kit.collection.List.size", false), "fun size(): Int")
+    dqHas("std member owner", dqDoc(index, "kit.collection.List.size", false), "in trait List<T>")
     dqHas("enum entry", dqDoc(index, "Color.Red", false), "Color.Red")
     dqHas("overriding member", dqDoc(index, "Fixed.read", false), "library.Fixed.read — ")
     val twice = dqDoc(index, "Fixed.twice", false)
@@ -659,7 +664,7 @@ private fun dqRename(snap: SemanticSnapshot) {
     dqRefused("collision", refactorRename(snap, "welcome", "main"), "already exists")
     dqRefused("keyword", refactorRename(snap, "welcome", "fun"), "invalid identifier 'fun'")
     dqRefused("std type", refactorRename(snap, "String", "Text"), "cannot rename")
-    dqRefused("std function", refactorRename(snap, "std.eprintln", "report"), "cannot rename")
+    dqRefused("std function", refactorRename(snap, "kit.io.eprintln", "report"), "cannot rename")
     dqRefused("missing symbol", refactorRename(snap, "NoSuchThing", "other"), "no symbol named")
 }
 

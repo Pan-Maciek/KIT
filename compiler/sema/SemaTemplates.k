@@ -1,5 +1,8 @@
 // String templates, and the string form of a value (also for `println`).
 
+import kit.collection.*
+import kit.core.*
+
 class TemplateChecker(val body: BodyChecker) {
     private val checker: Checker = body.checker
     private val prog: Program = body.checker.prog
@@ -64,7 +67,7 @@ class TemplateChecker(val body: BodyChecker) {
     // `stringOf(p)`: std overloads it for every primitive type.
     private fun conversionCall(p: Expr): Expr? {
         var fn: FunSym? = null
-        val set = checker.topLevel.overloads["stringOf"]
+        val set = checker.topLevel.overloads["kit.core.stringOf"] ?: checker.topLevel.overloads["stringOf"]
         if (set != null) {
             for (f in set) if (prog.isStdlib(f.fileId) && f.params[0].type === p.type) fn = f
         }

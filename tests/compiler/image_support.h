@@ -32,7 +32,7 @@ inline std::string read_source(const std::string& rel) {
 }
 
 // Shared Kit hex formatter for the image_* comparison drivers.
-inline constexpr const char* kHexDriver = R"(
+inline constexpr const char* kHexDriver = R"(import kit.collection.*; import kit.core.*; import kit.io.*;
 fun imageHex(b: ImmutableArray<UByte>): String {
     val digits = "0123456789abcdef"
     val sb = StringBuilder()

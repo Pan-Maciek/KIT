@@ -2,6 +2,10 @@
 
 import driver.*
 
+import kit.collection.*
+
+import kit.core.*
+
 private var gResourcesLoaded: Boolean = false
 private val gStdFiles: ArrayList<SourceFile> = ArrayList<SourceFile>()
 private val gStdTestFiles: ArrayList<SourceFile> = ArrayList<SourceFile>()

@@ -3,6 +3,10 @@
 
 // What a call's receiver names: a class (an instance for a generic one with its arguments written), or a generic class
 // whose arguments are still to be found (`Box.of(1)`); `bad` after an error was reported.
+
+import kit.collection.*
+import kit.core.*
+
 type ClassRef = (cls: ClassSym?, tpl: ClassDecl?, bad: Boolean)
 
 class ConstructorChecker(val body: BodyChecker) {

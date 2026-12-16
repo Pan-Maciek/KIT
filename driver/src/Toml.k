@@ -1,5 +1,9 @@
 package driver
 
+import kit.collection.*
+import kit.core.*
+import kit.text.*
+
 // The subset of TOML that kit.toml uses: `[table]` headers, `key = value`
 // with string, integer, boolean, string-array and inline-table values, and
 // `#` comments.

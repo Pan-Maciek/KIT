@@ -1,3 +1,5 @@
+import kit.core.*
+
 enum class Tone { Friendly, Formal }
 
 // An exhaustive when makes adding a tone a compile-time reminder to handle it.

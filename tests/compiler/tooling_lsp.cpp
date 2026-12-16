@@ -48,7 +48,7 @@ fun choice(s: String): String = s
 fun wrapped(box: Box<Int>): Int = box.get()
 )KIT";
 
-constexpr std::string_view kClient = R"KIT(import library.Box
+constexpr std::string_view kClient = R"KIT(import kit.collection.*; import kit.core.*; import kit.io.*; import library.Box
 import library.Fixed
 import library.Forward
 import library.Color
@@ -89,7 +89,7 @@ fun exercise(label: String) {
 }
 )KIT";
 
-const char* kDriver = R"KIT(
+const char* kDriver = R"KIT(import kit.collection.*; import kit.core.*; import kit.io.*; import kit.json.*;
 private fun verify(label: String, ok: Boolean) {
     if (!ok) println(label)
 }

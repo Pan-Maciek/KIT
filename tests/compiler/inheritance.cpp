@@ -316,7 +316,7 @@ TEST(front_type_test_infers_type_arguments) {
 TEST(front_type_test_inference_errors) {
   // Where the subject's type does not determine every type argument, or
   // there is no subject at all, the test is an error: nothing is guessed.
-  const char* decls = R"kit(
+  const char* decls = R"kit(import kit.core.*;
     sealed trait Outcome<T>
     class Ok<T>(val value: T) : Outcome<T>
     class Fail<T>(val message: String) : Outcome<T>

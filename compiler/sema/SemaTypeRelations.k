@@ -1,6 +1,9 @@
 // Relations between types: subtyping, boxing, joins, and the smart-cast facts
 // that depend on them.
 
+import kit.collection.*
+import kit.core.*
+
 class TypeRelations(val checker: Checker) {
     private val prog: Program = checker.prog
     private val tc: TypeContext = checker.prog.types

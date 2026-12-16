@@ -1,6 +1,10 @@
 // The AST retains the first identifier of a type and the 'import' keyword.
 // Recover the remaining token boundaries from one file at a time, so whitespace
 // and comments (including nested block comments) cannot move a reference.
+
+import kit.collection.*
+import kit.core.*
+
 private class AnalysisSyntax(val source: SourceText, comments: ArrayList<Trivia>?) {
     private val lexed = if (comments == null) lexSourceWithTrivia(source, Diagnostics())
                         else LexResult(lexSource(source, Diagnostics()), comments, source)

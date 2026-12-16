@@ -6,6 +6,9 @@
 // each one the base opcode byte, the `mod` spelling and the operand shape the
 // native writer stores (src/image/image.cpp `write_instr`).
 
+import kit.collection.*
+import kit.core.*
+
 // The kind of a type (src/ir/type.h TypeKind; the ordinal is the byte in the
 // image): a modifier or an operand type. `Opt` is the verifier's own, for
 // optional values, and is never stored.

@@ -213,8 +213,8 @@ Inspired by `go doc`, designed for both humans and coding agents to inspect APIs
 source trees (exact query syntax to be finalized during implementation):
 
 - Inspect a module, package, class, struct, trait, error type, function, or member across the
-  current project, its dependencies, and bundled `std` (e.g. `kit doc std.List`,
-  `kit doc std.List.map`, `kit doc MyTrait`).
+  current project, its dependencies, and bundled `std` (e.g. `kit doc kit.collection.List`,
+  `kit doc kit.collection.List.map`, `kit doc MyTrait`).
 - Output: compact, token-efficient summary showing exact signature (generics, bounds, `E!T` error
   set), cleaned doc comment, and member overview for types.
 - Flags: `--all` (include `internal`/`private`), `--json` (structured output for tools/agents).

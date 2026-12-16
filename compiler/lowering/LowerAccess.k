@@ -1,6 +1,11 @@
 // Member access, indexing, safe calls, `!!` and `?:`.
 
 // (A boxed one is a value of its own, not part of the chain around it.)
+
+import kit.collection.*
+
+import kit.core.*
+
 internal fun isSafeAccess(e: Expr): Boolean = if (e.unboxed != null || e.adaptFrom != null) false else when (e) {
     is MemberExpr -> e.safe
     is MemberCallExpr -> e.safe

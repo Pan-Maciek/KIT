@@ -2,6 +2,11 @@
 
 // The index of the '>' that closes the `<...>` starting at `toks[startIdx]` if what is between can be type
 // arguments, else -1.
+
+import kit.collection.*
+
+import kit.core.*
+
 private fun typeArgsEndAt(toks: ArrayList<Token>, startIdx: Int): Int {
     var depth = 0
     var i = startIdx

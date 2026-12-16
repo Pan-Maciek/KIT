@@ -1,6 +1,11 @@
 // Direct and trait calls.
 
 // Calls of declared functions and methods, including dispatch.
+
+import kit.collection.*
+
+import kit.core.*
+
 internal class CallLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
     private val prog: Program = lowerer.prog
     private val fnSym: FunSym? = lowerer.fnSym

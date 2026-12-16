@@ -493,12 +493,12 @@ function(m4_expect_unchanged label file md5)
   endif()
 endfunction()
 
-run_match("doc std" 0 "trait List<T>" ${KIT_SELF} doc std)
-run_match("doc std.List" 0 "fun size\\(\\): Int" ${KIT_SELF} doc std.List)
-m4_capture("doc std.List.size --json" 0 out ${KIT_SELF} doc std.List.size --json)
-m4_expect_json("doc std.List.size" "${out}" ON ok)
-m4_expect_json("doc std.List.size" "${out}" "fun size(): Int" items 0 signature)
-m4_expect_json("doc std.List.size" "${out}" "trait List<T>" items 0 containerSignature)
+run_match("doc kit.collection" 0 "trait List<T>" ${KIT_SELF} doc kit.collection)
+run_match("doc kit.collection.List" 0 "fun size\\(\\): Int" ${KIT_SELF} doc kit.collection.List)
+m4_capture("doc kit.collection.List.size --json" 0 out ${KIT_SELF} doc kit.collection.List.size --json)
+m4_expect_json("doc kit.collection.List.size" "${out}" ON ok)
+m4_expect_json("doc kit.collection.List.size" "${out}" "fun size(): Int" items 0 signature)
+m4_expect_json("doc kit.collection.List.size" "${out}" "trait List<T>" items 0 containerSignature)
 
 set(M4 ${WORK}/m4_proj)
 set(M4_LIB "${M4}/src/lib/Greeter.k")
@@ -677,7 +677,7 @@ run_match("check after organize-imports" 0 "ok\n" ${KIT_SELF} check ${M4})
 
 set(M4_STUB "${WORK}/m4_stub/Incomplete.k")
 file(MAKE_DIRECTORY "${WORK}/m4_stub")
-file(WRITE "${M4_STUB}" [==[
+file(WRITE "${M4_STUB}" [==[import kit.core.*
 trait Greeter {
     fun greet(name: String): String
 }

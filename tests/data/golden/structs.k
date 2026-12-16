@@ -1,3 +1,4 @@
+import kit.core.*
 struct Point(var x: Int, var y: Int)
 
 struct Pair(val a: Point, val k: Long) {

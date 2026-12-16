@@ -3,6 +3,10 @@
 // (Doc.k) from the AST, in source order, as Comments.k requires.
 
 // `source` formatted, or null after reporting why it cannot be: a file with syntax errors is left alone.
+
+import kit.collection.*
+import kit.core.*
+
 fun formatSource(source: SourceText, diags: Diagnostics): String? {
     val file = parseSourceWithTrivia(source, diags)
     if (diags.hasErrors()) return null

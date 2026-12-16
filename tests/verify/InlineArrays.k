@@ -1,6 +1,8 @@
 // Verifier cases for classes with a trailing inline array (`new.inline`, `field.array.*`;
 // docs/design/inline-fields.md) and for the layout of `String`.
 
+import kit.collection.*
+
 fun runInlineArrays(s: Suite) {
     inlineAcceptsProgram(s)
     inlineAcceptsImmutableConstruction(s)

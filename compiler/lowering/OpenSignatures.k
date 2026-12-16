@@ -1,5 +1,8 @@
 // Open function signatures and stable KIR call references.
 
+import kit.collection.*
+import kit.core.*
+
 internal fun funAllTypeParams(fn: FunSym?): ArrayList<TypeParamSym> {
     val out = ArrayList<TypeParamSym>()
     if (fn == null) return out
@@ -83,4 +86,3 @@ internal fun irVirtualTarget(owner: String, slot: FunSym, called: FunSym): IrMem
 internal fun irVirtualSig(fn: FunSym): String = irVirtualSignature(fn).render()
 
 internal fun irVirtualSignature(fn: FunSym): IrSignature = openIrFunctionSignature(fn.definition(), false)
-

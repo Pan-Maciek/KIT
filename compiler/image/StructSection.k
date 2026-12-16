@@ -4,6 +4,8 @@
 // `equals` and `hash` are the custom functions' call references, "" for the field-wise
 // defaults. A generic struct has size, alignment and offsets 0.
 
+import kit.core.*
+
 fun structsSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
     val sink = ByteSink()
     sink.u32(m.structs.size().toUInt())

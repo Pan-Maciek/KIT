@@ -1,4 +1,5 @@
 package metrics
+import kit.test.*
 
 // Tests are part of the module, so they see `internal` declarations.
 fun registryTest(): Int {

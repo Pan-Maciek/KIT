@@ -1,5 +1,9 @@
 package driver
 
+import kit.collection.*
+import kit.core.*
+import kit.io.*
+
 // Minimal zip archives (PKWARE APPNOTE): enough for `.klib` bundles
 // (docs/design/modules.md §4). The writer stores entries uncompressed with a fixed
 // timestamp, so the same inputs give the same bytes. The reader accepts

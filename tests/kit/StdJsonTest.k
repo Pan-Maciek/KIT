@@ -1,6 +1,12 @@
 // Self-tests for std/Json.k: values, builders, equality, the parser and its errors.
 
 // The value of a parse that must succeed.
+
+import kit.collection.*
+import kit.core.*
+import kit.json.*
+import kit.test.*
+
 private fun parsed(text: String): JsonValue = try! parseJson(text)
 
 // The error of a parse that must fail.

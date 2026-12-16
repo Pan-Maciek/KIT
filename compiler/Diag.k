@@ -1,6 +1,10 @@
 // Source locations and diagnostic collection for the self-hosted kit compiler.
 
 // Where a token, node or diagnostic is (syntax/SourceText.k).
+
+import kit.collection.*
+import kit.core.*
+
 type SourceLoc = Span
 
 enum class DiagSeverity { Error, Warning }

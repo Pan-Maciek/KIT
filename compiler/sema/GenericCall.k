@@ -1,5 +1,8 @@
 // Generic call type arguments and overload selection at call sites.
 
+import kit.collection.*
+import kit.core.*
+
 private fun requiredOwnTypeArgs(tps: ArrayList<TypeParamSym>): Int {
     var n = tps.size()
     while (n > 0 && tps[n - 1].emptyDefault) n--

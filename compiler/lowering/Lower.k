@@ -1,5 +1,9 @@
 // AST -> kit IR lowering for the self-hosted compiler.
 
+import kit.collection.*
+
+import kit.core.*
+
 private fun isLateinitRead(e: Expr): Boolean {
     var p: PropSym? = null
     if (e is NameExpr) p = e.prop

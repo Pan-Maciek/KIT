@@ -4,6 +4,11 @@
 
 import driver.*
 
+import kit.collection.*
+import kit.core.*
+import kit.io.*
+import kit.json.*
+
 // What a query printed. `output` is the text or JSON for stdout (empty for a failed text
 // query) and `error` says why the query failed.
 class DocQueryOutcome(val ok: Boolean, val output: String, val error: String)
@@ -135,7 +140,7 @@ private fun docLastDot(s: String): Int {
 }
 
 // The top-level symbols `name` refers to: the project's own before the library's,
-// and a full qualified name before a simple one. `std.X` names std's X.
+// and a full qualified name before a simple one.
 private fun docFindTops(db: DocDb, name: String): ArrayList<DefSite> {
     val exact = ArrayList<DefSite>()
     val simple = ArrayList<DefSite>()
@@ -145,10 +150,6 @@ private fun docFindTops(db: DocDb, name: String): ArrayList<DefSite> {
     if (!exact.isEmpty()) return exact
     if (!simple.isEmpty()) return simple
     for (d in db.libraryTops) if (d.qualifiedName == name || d.name == name) exact.add(d)
-    if (exact.isEmpty() && name.startsWith("std.")) {
-        val rest = name.substring(4)
-        for (d in db.stdTops) if (d.qualifiedName == rest || d.name == rest) exact.add(d)
-    }
     return exact
 }
 
@@ -315,7 +316,7 @@ private class DocReport(val db: DocDb, val query: String) {
 
     // Every class gets `Any`'s methods, so a type's overview lists them only with --all.
     private fun isUniversal(d: DefSite): Boolean =
-        d.isStdlib && (d.qualifiedName == "Any" || d.containerName == "Any")
+        d.isStdlib && (d.qualifiedName == "kit.core.Any" || d.containerName == "kit.core.Any")
 
     private fun inheritedShown(type: DefSite): ArrayList<DefSite> {
         val out = ArrayList<DefSite>()
@@ -402,13 +403,13 @@ fun docRenderIndex(
     val db = DocDb(index, showAll)
     val printer = DocReport(db, query)
     if (query.isEmpty()) {
-        return if (db.userTops.isEmpty()) docList(printer, "overview", db.stdTops, "std", asJson)
+        return if (db.userTops.isEmpty()) docList(printer, "overview", db.stdTops, "<default>", asJson)
         else docList(printer, "overview", db.userTops, "<default>", asJson)
     }
-    if (query == "std") return docList(printer, "package", db.stdTops, "std", asJson)
 
     val inPackage = ArrayList<DefSite>()
     for (d in db.userTops) if (d.containerName == query) inPackage.add(d)
+    if (inPackage.isEmpty()) for (d in db.libraryTops) if (d.containerName == query) inPackage.add(d)
     if (!inPackage.isEmpty()) return docList(printer, "package", inPackage, "<default>", asJson)
 
     val items = jsonArray()

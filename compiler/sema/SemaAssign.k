@@ -1,3 +1,6 @@
+import kit.collection.*
+import kit.core.*
+
 private type AssignTarget = (v: VarSym?, type: SemType?)
 
 // What is being done to an assignment target.

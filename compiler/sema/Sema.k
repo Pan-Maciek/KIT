@@ -4,6 +4,10 @@
 // tables, the type environment and error suppression, and runs the passes; each
 // concern below is a collaborator, and the operations the rest of sema needs are
 // forwarded to them. Bodies are BodyChecker's.
+
+import kit.collection.*
+import kit.core.*
+
 class Checker(val prog: Program, val diags: Diagnostics) {
     var analysis: AnalysisCollector? = null
     val topLevel: TopLevelNames = TopLevelNames()

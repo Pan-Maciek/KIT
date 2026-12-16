@@ -49,7 +49,7 @@ TEST(front_arrays_primitive_and_ref) {
 
 TEST(front_primitive_array_spellings) {
   // Primitive elements: annotations, constructors, literals and `is`.
-  const char* src = R"(
+  const char* src = R"(import kit.core.*;
     fun first(a: Array<Int>): Int = a[0]
     fun main(): Int {
       val a: Array<Int> = Array<Int>(2) { it + 5 }

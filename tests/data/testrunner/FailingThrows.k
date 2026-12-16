@@ -1,3 +1,6 @@
+import kit.collection.*
+import kit.core.*
+import kit.test.*
 error object Nope
 
 private fun fails(): Nope!Int = Nope

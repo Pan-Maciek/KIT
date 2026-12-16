@@ -2,6 +2,10 @@
 // file's line table only when someone asks (docs/design/tooling.md §2.1).
 
 // `len` bytes of the file `fileId` from the byte offset `start`.
+
+import kit.core.*
+import kit.io.*
+
 struct Span(val fileId: Int, val start: Int, val len: Int) {
     fun end(): Int = start + len
 

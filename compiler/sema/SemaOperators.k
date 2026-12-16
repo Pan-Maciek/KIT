@@ -3,6 +3,11 @@
 // for a call written out.
 
 // The function a binary operator calls, if it can be overloaded.
+
+import kit.collection.*
+
+import kit.core.*
+
 internal fun binaryOperatorName(op: BinaryOp): String? = when (op) {
     BinaryOp.Add -> "plus"
     BinaryOp.Sub -> "minus"

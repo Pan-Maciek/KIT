@@ -3,6 +3,7 @@ package metrics.prometheus
 
 import metrics.Registry
 import metrics.line
+import kit.core.*
 
 fun scrape(r: Registry): String {
     val sb = StringBuilder()

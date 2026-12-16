@@ -2,6 +2,9 @@
 // `ImageReader.k`), plus `.kir` instruction rendering (`renderImgInstr`) that
 // matches `src/ir/printer.cpp` `print_instr`.
 
+import kit.collection.*
+import kit.core.*
+
 class ImagePrintOptions(
     val code: Boolean,
     val verbose: Boolean,

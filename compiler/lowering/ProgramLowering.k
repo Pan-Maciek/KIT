@@ -2,6 +2,11 @@
 
 // The IR class used for captured mutable locals (`__kit_cell<T>`; prefixed by
 // the module in a separate compilation).
+
+import kit.collection.*
+
+import kit.core.*
+
 internal fun cellClassName(program: Program): String {
     val emit = program.emitModule ?: return "__kit_cell"
     return "${program.irPrefixOfModule(emit)}__kit_cell"

@@ -74,7 +74,9 @@ dependencies and visibility.
 - **Generic instantiations are not part of a library.** A library's IR holds only generic
   definitions; instantiations (`List<metrics.Counter>`) are made when the final program is built,
   or by the runtime/JIT, so two libraries can never ship clashing copies of one instantiation.
-- **std is an ordinary library**, plus a small implicit prelude.
+- **std is an ordinary library** split into packages (`kit.core`, `kit.collection`, `kit.text`,
+  `kit.io`, `kit.json`, and `kit.test` for test builds). There is no implicit std prelude:
+  every package is imported explicitly.
 - **Entry point:** a top-level `main` keeps its plain name in any package (also in the IR).
 - **Editions:** each module can choose its language version.
 
@@ -160,7 +162,7 @@ syntax after a bootstrap seed that supports it has been promoted.
 
 - **M1 — packages inside one compilation (done).** `package`, `import a.b.C [as D]`, `import a.b.*`
   in kitc; package-qualified top-level names (also in the IR); resolution order: explicit import,
-  own package, star imports, root package; `internal` parsed (enforced since M3). See
+  own package, star imports, root package (std is in explicit `kit.*` packages); `internal` parsed (enforced since M3). See
   [language.md](../language/language.md).
 - **M2 — qualified names in code (done).** `a.b.Foo()` / `a.b.Foo` / `a.b.x = 1` / `a.b.E.Entry` as
   types and expressions, so a name can be used without importing it.
@@ -321,14 +323,16 @@ collisions after substitution, stale contracts and independent override dispatch
 
 Recorded so they are not forgotten; none of these is decided.
 
-- **std's namespace:** reserved or not (deferred; std will probably be renamed).
+- **std's namespace:** currently the `kit.*` packages (`kit.core`, `kit.collection`, `kit.text`,
+  `kit.io`, `kit.json`, `kit.test`); `kit` is fine to reserve as the library namespace.
 - **Remote dependencies, version selection, lockfiles** (versions are already recorded in bundles).
 - **Global imports:** where they are declared (in source like C#'s `global using`, or in
   `kit.toml`) and whether they are per module.
 - **Whole-module import syntax** (`import module micrometer-core`?) and how it interacts with
   packages split across modules.
-- **Root package:** whether user code may stay in the root package once std moves to a package,
-  and whether root-package declarations stay visible from every file.
+- **Root package:** std declarations now live in `kit.*` packages and no longer leak into the
+  root package; whether user code may stay in the root package, and whether root-package
+  declarations stay visible from every file, is still deferred.
 - **Importing members** (enum entries, nested declarations): `import a.Color.Red`.
 - **Bundle details:** deflate support, signing/integrity hash, where bundles are found besides
   explicit paths, and what to do when two bundles record different versions of a dependency.

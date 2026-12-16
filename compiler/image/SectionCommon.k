@@ -3,6 +3,10 @@
 // normalized signature and reference strings.
 
 // A type parameter without a bound (image.cpp kNoBound).
+
+import kit.collection.*
+import kit.core.*
+
 val kNoBound: UInt = 4294967295u
 
 // Declarations without type parameters (structs, globals).

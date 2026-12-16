@@ -1,5 +1,9 @@
 // State of the body being checked: scopes, loops and smart-cast facts.
 
+import kit.collection.*
+
+import kit.core.*
+
 fun collectAssigned(s: Stmt, out: HashSet<String>) {
     when (s) {
         is ExprStmt -> collectAssigned(s.expr, out)

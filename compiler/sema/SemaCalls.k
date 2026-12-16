@@ -1,5 +1,8 @@
 // Calls by name and of function values, and the checking of their arguments.
 
+import kit.collection.*
+import kit.core.*
+
 class CallChecker(val body: BodyChecker) {
     private val checker: Checker = body.checker
     private val prog: Program = body.checker.prog
@@ -356,4 +359,3 @@ class CallChecker(val body: BodyChecker) {
         return tc.errorT
     }
 }
-

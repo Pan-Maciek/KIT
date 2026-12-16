@@ -7,7 +7,7 @@ TEST(separate_compilation_and_link) {
                   "package core\nclass Box(val v: Int) { fun twice(): Int = v * 2 }\n"
                   "fun unusedHelper(): Int = 7\nval seed = 20\nenum class K { A, B }\n",
                   "core"};
-  SourceFile app{"m.k", "package app\nimport core.*\nfun main(): Int = Box(seed).twice() + K.B.ordinal + listOf()\n"
+  SourceFile app{"m.k", "package app\nimport core.*\nimport kit.collection.*\nfun main(): Int = Box(seed).twice() + K.B.ordinal + listOf()\n"
                         "fun listOf(): Int {\n  val l = ArrayList<Int>()\n  l.add(1)\n  return l.size()\n}\n",
                  "app2"};
   auto std_part = compile_module({}, {}, "std");

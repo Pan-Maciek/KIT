@@ -1,6 +1,11 @@
 // Lambdas and calls of function values.
 
 // Lifts lambdas into functions of their own and calls closures.
+
+import kit.collection.*
+
+import kit.core.*
+
 internal class ClosureLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
     private val prog: Program = lowerer.prog
     private val fnSym: FunSym? = lowerer.fnSym

@@ -120,7 +120,7 @@ TEST(front_null_safety_errors) {
 // `Int?` and friends are inline optional values. `main` returns the number of the
 // first check that fails, or 0.
 TEST(front_nullable_primitives) {
-  const char* src = R"kit(
+  const char* src = R"kit(import kit.collection.*;
     class Holder(var a: Int?, var b: Long?) {
       var c: Double? = null
       fun get(): Int? = a
@@ -255,7 +255,7 @@ TEST(front_nullable_primitives) {
 // `T?` of an unbounded type parameter is an optional of whatever T is: a null
 // reference, or an inline value for a primitive argument.
 TEST(front_nullable_type_parameters) {
-  const char* src = R"kit(
+  const char* src = R"kit(import kit.collection.*;
     class Box<T>(var v: T) {
       var last: T? = null
       fun put(x: T): T? {

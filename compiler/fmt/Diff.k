@@ -1,6 +1,9 @@
 // Unified diffs for `kit fmt --diff` and `--check --diff`: line based, with up to
 // three lines of context around each change and nearby changes merged into one hunk.
 
+import kit.collection.*
+import kit.core.*
+
 private val diffContext = 3
 
 // The largest LCS table (in cells) built for the middle of a diff; larger

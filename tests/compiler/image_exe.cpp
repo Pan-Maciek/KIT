@@ -222,7 +222,7 @@ TEST(image_exe_package_precompile_resources_and_run) {
 
   // Verify Kit's Exe.k readers on the packaged executable.
   std::vector<SourceFile> files = image_test::compiler_sources();
-  files.push_back({"driver.k", "fun verifyExe() {\n"
+  files.push_back({"driver.k", "import kit.io.*; fun verifyExe() {\n"
                                "    val path = \"" + pkg_exe.string() + "\"\n"
                                "    val footer = try? readExeFooter(path)\n"
                                "    if (footer == null) { print(\"footer failed\"); return }\n"

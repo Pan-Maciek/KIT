@@ -2,6 +2,8 @@
 // contributed declarations, each `{str name, str version, u8 implicit,
 // u32 dependency count, str dependency...}`.
 
+import kit.core.*
+
 fun modulesSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
     val sink = ByteSink()
     sink.u32(m.modules.size().toUInt())

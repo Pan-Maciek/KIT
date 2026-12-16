@@ -2,6 +2,9 @@
 // builds its document in source order and asks for the comments before each position it reaches, so every comment
 // is given out exactly once. A comment no construct asks for comes out at the next position that does.
 
+import kit.collection.*
+import kit.core.*
+
 class CommentCursor(private val source: SourceText, trivia: ArrayList<Trivia>) {
     private val comments: ArrayList<Trivia> = ArrayList<Trivia>()
     // The numbers (1-based) of the blank lines.

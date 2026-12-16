@@ -1,5 +1,8 @@
 // Blocks, statements, loops and `return`.
 
+import kit.collection.*
+import kit.core.*
+
 class StmtChecker(val body: BodyChecker) {
     private val checker: Checker = body.checker
     private val tc: TypeContext = body.checker.prog.types

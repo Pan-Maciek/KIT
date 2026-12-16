@@ -467,7 +467,7 @@ std::string errors_k(std::string_view src) {
   return r.error_text;
 }
 
-constexpr std::string_view kPoint = R"(
+constexpr std::string_view kPoint = R"(import kit.collection.*; import kit.core.*;
 struct Point(var x: Int, var y: Int) {
     fun sum(): Int = x + y
     fun bump() {
@@ -486,7 +486,7 @@ int64_t run_point(std::string_view body) { return run_k(std::string(kPoint) + st
 // (docs/language/structs.md §4): written by kitc, read from the image, resolved
 // by link(), printed and parsed back.
 TEST(struct_box_links) {
-  auto r = compile(R"(
+  auto r = compile(R"(import kit.core.*;
 struct P(var x: Int)
 fun main(): Long {
     val a: Any = P(4)
@@ -536,7 +536,7 @@ end
 // finds them in locals, class fields, arrays, boxes and captures, and stores of
 // a struct into an old object mark its cards (run_k also runs in stress mode).
 TEST(struct_lang_reference_fields) {
-  CHECK_EQ(run_k(R"(
+  CHECK_EQ(run_k(R"(import kit.collection.*; import kit.core.*;
 class Node(val v: Int) { override fun hashCode(): ULong = v.toULong() }
 struct Named(var name: String, var n: Int, var node: Node?)
 struct Outer(var a: Named, var tag: Int)
@@ -629,7 +629,7 @@ fun main(): Long {
 // Generic structs (docs/language/structs.md §3): one sequential layout per instantiation, in arrays, class
 // fields, other structs, captures and optionals; generated equality and hashing; generic boxes.
 TEST(struct_lang_generic_structs) {
-  CHECK_EQ(run_k(R"(struct Pair<A, B>(var first: A, var second: B) {
+  CHECK_EQ(run_k(R"(import kit.core.*; struct Pair<A, B>(var first: A, var second: B) {
     fun swapped(): Pair<B, A> = Pair(second, first)
     fun setFirst(a: A) { first = a }
 }
@@ -710,7 +710,7 @@ fun main(): Long {
 
 // `call.t` on an instantiation calls the struct's generic equality functions with its arguments.
 TEST(struct_lang_generic_structs_in_collections) {
-  CHECK_EQ(run_k(R"(struct Pair<A, B>(val first: A, val second: B)
+  CHECK_EQ(run_k(R"(import kit.collection.*; struct Pair<A, B>(val first: A, val second: B)
 fun main(): Long {
     val m = HashMap<Pair<String, Int>, Long>()
     for (i in 0 until 200) m[Pair("k" + (i % 50).toString(), i % 3)] = i.toLong()
@@ -944,7 +944,7 @@ fun main(): Int {
 // S2: a local smart-cast from a box holds a reference; the struct read from it
 // is a copy and cannot be written or aliased.
 TEST(struct_lang_smart_cast_copies_are_values) {
-  const std::string e = errors_k(R"(
+  const std::string e = errors_k(R"(import kit.core.*;
 struct In(var y: Int)
 struct P(var x: Int, var i: In)
 fun f(a0: Any, v: ValueType) {
@@ -964,7 +964,7 @@ fun main() {}
   CHECK_EQ(copies, 3);
   expect_contains(e, "cannot assign to 'y': the struct is a copy");
   expect_contains(e, "'ref var' needs a struct that is stored");
-  CHECK_EQ(run_k(R"(
+  CHECK_EQ(run_k(R"(import kit.core.*;
 struct P(var x: Int)
 fun main(): Int {
     var a: Any = P(1)
@@ -1028,7 +1028,7 @@ fun test(p: P): Boolean = when (p) {
 fun main() {}
 )"),
                   "'is' requires a reference operand, found P");
-  expect_contains(errors_k(R"(
+  expect_contains(errors_k(R"(import kit.core.*;
 struct P(val x: Int)
 struct Q(val x: Int)
 fun test(v: ValueType): Boolean = when (v) {
@@ -1043,7 +1043,7 @@ fun test2(n: Int): Boolean = when (n) {
 fun main() {}
 )"),
                   "'is' requires a reference operand, found Int");
-  CHECK_EQ(run_k(R"(
+  CHECK_EQ(run_k(R"(import kit.core.*;
 struct P(val x: Int)
 struct Q(val y: Int)
 var evals = 0

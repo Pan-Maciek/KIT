@@ -1,3 +1,6 @@
+import kit.collection.*
+import kit.core.*
+
 internal fun shownName(fn: FunSym): String = if (fn.name == "__equals") "equals" else fn.name
 
 // Override signatures, `operator fun equals`, and method slot and IR names.

@@ -1,5 +1,6 @@
 // String literals, UTF-8 byte lengths, and nullable String arrays.
 
+import kit.core.*
 fun main(): Int {
     val hello = "Hello, kit!"
     println(hello)

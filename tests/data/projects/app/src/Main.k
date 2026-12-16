@@ -2,6 +2,7 @@ package demo
 
 import metrics.*
 import metrics.prometheus.scrape
+import kit.io.*
 
 fun main() {
     val r = Registry()

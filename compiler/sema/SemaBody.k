@@ -1,5 +1,8 @@
 // Semantic analysis of function bodies and initializers.
 
+import kit.collection.*
+import kit.core.*
+
 private val kMaxInferDepth = 64
 
 // Checks the code of function bodies and initializers: statements, expressions,

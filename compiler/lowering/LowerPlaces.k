@@ -1,6 +1,11 @@
 // Addresses, loads and stores of variables' cells, fields, globals and structs.
 
 // An optional struct that can be written through (PlaceLowering.optionalPlace).
+
+import kit.collection.*
+
+import kit.core.*
+
 internal class OptionalPlace(val value: String, val ref: String)
 
 // Where values live, and how to read, write and take a byref to them.

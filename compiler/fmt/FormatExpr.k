@@ -3,6 +3,10 @@
 // `,` or `->`, and before the `.` of a member.
 
 // Binding strengths, as in ParserExpr.k.
+
+import kit.collection.*
+import kit.core.*
+
 private val kFmtLowest = 0       // `if`, `return`, `throw`: they take in whatever follows
 private val kFmtDisjunction = 1
 private val kFmtConjunction = 2

@@ -1,5 +1,9 @@
 package driver
 
+import kit.collection.*
+import kit.core.*
+import kit.io.*
+
 // kit.toml projects (docs/design/modules.md §3): reading manifests, following local
 // `path` dependencies, collecting each module's sources, and `.klib` bundles
 // (§4).

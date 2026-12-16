@@ -7,6 +7,8 @@
 // here in the image's order, which is also when the string and type pools are
 // filled for them.
 
+import kit.core.*
+
 fun functionsSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
     val sink = ByteSink()
     sink.u32(m.functions.size().toUInt())

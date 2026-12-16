@@ -1,4 +1,6 @@
 package metrics
+import kit.collection.*
+import kit.core.*
 
 class Counter(val name: String) {
     internal var value: Int = 0

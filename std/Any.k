@@ -1,25 +1,35 @@
+package kit.core
+
+import kit.text.*
+
 // The root trait of every class; arrays and function values are `Any` too.
+
+/// The root trait of every class. Arrays and function values are `Any` too.
 trait Any {
-    // Identity. A class with `operator fun equals(other: ItsName)` gets a
-    // generated override that calls it.
+    /// Identity: whether `other` is the same object as this one.
+    ///
+    /// A class with `operator fun equals(other: ItsName)` gets a generated
+    /// override that calls it.
     fun equals(other: Any): Boolean = this === other
 
-    // Objects have no identity hash: a class used as a hash key overrides this.
+    /// A hash code matching `equals`. Objects have no identity hash: a class
+    /// used as a hash key overrides this; the default traps.
     fun hashCode(): ULong = panic("hashCode() is not implemented for " + typeName(this))
 
-    // The class name: `app.Node`.
+    /// The class name without module or type arguments, e.g. `Node`.
     fun toString(): String = typeName(this)
 }
 
-// The marker trait of every struct. A struct converted to `Any` or `ValueType` is
-// boxed: copied into an object of a class implementing this trait, whose `equals`,
-// `hashCode` and `toString` are the struct's.
+/// The marker trait of every struct. A struct converted to `Any` or `ValueType` is
+/// boxed: copied into an object of a class implementing this trait, whose `equals`,
+/// `hashCode` and `toString` are the struct's.
 trait ValueType
 
-// The base trait of every tuple. `(1, 2)` and `(x = 1, y = 2)` print as written;
-// the elements are read by reflection, which cannot tell a `Char` from an
-// `Int`. A struct element prints as its type name.
+/// The base trait of every tuple. `(1, 2)` and `(x = 1, y = 2)` print as written;
+/// the elements are read by reflection, which cannot tell a `Char` from an
+/// `Int`. A struct element prints as its type name.
 trait Tuple {
+    /// Formats the tuple's elements in order.
     override fun toString(): String {
         // `__tuple.2` for an unnamed shape, `__tuple.x.y` for a named one.
         val shape = typeName(this)
@@ -90,7 +100,6 @@ private external fun rtFieldLong(o: Any, index: Int): Long
 @Native("kit.rt.fieldDouble")
 private external fun rtFieldDouble(o: Any, index: Int): Double
 
-// `==` on references whose class is not known statically (looked up by name by
-// the front end).
+/// `==` on references whose class is not known statically (used by the compiler).
 fun anyEquals(a: Any?, b: Any?): Boolean =
     if (a === b) true else if (a == null || b == null) false else a.equals(b)

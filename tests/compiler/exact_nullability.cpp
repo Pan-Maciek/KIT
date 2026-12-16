@@ -5,7 +5,7 @@
 // execution mode. The bit helpers return a small code; main returns 0 when
 // every one matches.
 TEST(front_exact_nullability) {
-  const char* src = R"kit(
+  const char* src = R"kit(import kit.collection.*; import kit.core.*;
     fun <T> matches(x: Any): Boolean = x is List<T>
 
     fun listBits(a: Any): Int {
@@ -342,7 +342,7 @@ TEST(front_exact_nullability) {
 
   CHECK(contains(compile_err("fun <T> id(x: T): T = x\nfun main(): String = id<String>(null)\n"),
                  "null cannot be a value of the non-null type String"));
-  std::string cast = runtime_error(R"kit(
+  std::string cast = runtime_error(R"kit(import kit.collection.*; import kit.core.*;
     fun main(): Int {
       val xs = ArrayList<String>()
       val a: Any = xs

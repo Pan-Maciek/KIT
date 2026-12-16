@@ -2,6 +2,9 @@
 // Compare return types first (position -1), then replace each candidate
 // parameter type with "_" and compare the remaining shapes.
 
+import kit.collection.*
+import kit.core.*
+
 class OverloadReturnCheck(val checker: Checker, val overloads: OverloadResolution) {
     private val tc: TypeContext = checker.prog.types
     private val prog: Program = checker.prog

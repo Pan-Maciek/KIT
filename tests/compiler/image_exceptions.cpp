@@ -17,7 +17,7 @@ using namespace image_test;
 
 namespace {
 
-const char* kDriver = R"(
+const char* kDriver = R"(import kit.collection.*; import kit.core.*;
 private fun regsOf(names: Array<String>, types: Array<String>): ArrayList<IrReg> {
     val out = ArrayList<IrReg>()
     for (i in 0 until names.size) out.add(IrReg(names[i], parseIrType(types[i])))

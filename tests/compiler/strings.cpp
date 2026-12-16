@@ -17,7 +17,7 @@ TEST(front_strings_and_escapes) {
 
 TEST(front_to_string) {
   std::string out = run_output(R"KIT(
-    package demo
+    package demo; import kit.core.*;
     class Plain(private val secret: Int)
     class Box<T>(val v: T)
     class Named { override fun toString(): String = "named" }
@@ -59,7 +59,7 @@ TEST(front_string_errors) {
   CHECK(contains(compile_err("fun f() = \"\xff\""), "not valid UTF-8"));
   CHECK(contains(compile_err("fun f(s: String) = s[0]"), "indexing a String is not supported yet"));
   CHECK(contains(compile_err("fun f(s: String) { for (c in s) {} }"), "iterating over a String is not supported yet"));
-  CHECK(contains(compile_err("fun f(b: Array<UByte>) = String(b)"), "has no 'new' constructor"));
+  CHECK(contains(compile_err("import kit.core.*; fun f(b: Array<UByte>) = String(b)"), "has no 'new' constructor"));
 }
 
 TEST(front_string_templates) {
@@ -158,7 +158,7 @@ TEST(front_lateinit) {
 }
 
 TEST(front_println_types) {
-  std::string out = run_output(R"(
+  std::string out = run_output(R"(import kit.core.*;
     fun main() {
       val b: Byte = -5
       val s: String? = null

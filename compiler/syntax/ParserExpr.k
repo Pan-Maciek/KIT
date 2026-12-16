@@ -1,6 +1,10 @@
 // Expressions: the Pratt operator loop, prefix and postfix operators, primaries,
 // lambdas, `if` and `when`.
 
+import kit.collection.*
+
+import kit.core.*
+
 private val kPrecNone = 0
 private val kPrecDisj = 1
 private val kPrecConj = 2

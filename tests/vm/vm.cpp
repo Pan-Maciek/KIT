@@ -499,7 +499,7 @@ extern fun kit.rt.getEnv(%name: ref<ReadOnlyArray<u8>>, %len: i32): ref<Array<u8
 TEST(vm_rt_precompile_run_image_and_run_test) {
   Type u8_arr = Type::ref_array(Type::u8());
 
-  auto kimg_res = compile_kimg(std::array{SourceFile{"inner.k", R"(
+  auto kimg_res = compile_kimg(std::array{SourceFile{"inner.k", R"(import kit.core.*; import kit.io.*;
 fun main(args: Array<String>) {
   if (args.size == 2) exitProcess(42)
   exitProcess(1)

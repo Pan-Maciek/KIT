@@ -1,6 +1,10 @@
 // Internal @Native wrappers for Phase 0 runtime/OS natives (`src/vm/natives.cpp`).
 // Kept internal to the compiler/CLI so they do not pollute user-facing `std/`.
 
+import kit.collection.*
+import kit.core.*
+import kit.io.*
+
 @Native("kit.rt.selfExePath")
 private external fun rtSelfExePath(): Array<UByte>
 

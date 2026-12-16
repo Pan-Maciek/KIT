@@ -1,3 +1,8 @@
+import kit.collection.*
+import kit.json.*
+
+import kit.core.*
+
 internal error class LspInvalidParams(val message: String)
 
 internal fun lspOffset(src: SourceText, pos: JsonObject): Int =

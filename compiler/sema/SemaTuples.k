@@ -1,6 +1,11 @@
 // Tuple literals and destructuring.
 
 // The hidden class of `t` if it is a tuple type (nullable or not).
+
+import kit.collection.*
+
+import kit.core.*
+
 internal fun tupleClass(t: SemType?): ClassSym? =
     if (t is ClassType && t.cls.decl.tuple != null) t.cls else null
 

@@ -1,3 +1,6 @@
+import kit.collection.*
+import kit.core.*
+
 class CodeActionItem(
     val title: String, val kind: String, val isPreferred: Boolean, val isSafeAutoFix: Boolean,
     val edits: ArrayList<SpanEdit>

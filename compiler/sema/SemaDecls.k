@@ -1,3 +1,7 @@
+import kit.collection.*
+import kit.core.*
+import kit.text.*
+
 internal fun isBuiltinTypeName(n: String): Boolean = when (n) {
     "Int", "Long", "Double", "Boolean", "Byte", "Char", "Unit", "Nothing", "String",
     "Array", "ImmutableArray", "ReadOnlyArray",
@@ -44,13 +48,14 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
     // taking the value as `this`. The class is in no list of classes: it has no
     // constructor, fields or supertypes, and its box is generated.
     private fun declarePrimitive(decl: ClassDecl, type: SemType) {
+        val simple = simpleNameOf(decl.name)
         val c = ClassSym(
-            prog.allocId(), decl.name, "", decl, null, ArrayList<SemType>(),
+            prog.allocId(), simple, "", decl, null, ArrayList<SemType>(),
             false, false, false, false, decl.loc.fileId
         )
         c.type = type
         decl.sym = c
-        prog.primitiveClasses[decl.name] = c
+        prog.primitiveClasses[simple] = c
         prog.primitiveClassList.add(c)
     }
 
@@ -65,19 +70,21 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
     // std's `Error`, made first: the types of error parameters are sets under it.
     private fun declareErrorRoot() {
         for (decl in prog.file.classes) {
-            if (decl.name != "Error" || !prog.isStdlib(decl.loc.fileId) || !decl.typeParams.isEmpty()) continue
+            if (simpleNameOf(decl.name) != "Error" || !prog.isStdlib(decl.loc.fileId) || !decl.typeParams.isEmpty())
+                continue
             val c = ClassSym(
                 prog.allocId(), decl.name, "", decl, null, ArrayList<SemType>(),
                 decl.isPrivate, decl.isTrait, decl.isSealed, decl.isEnum, decl.loc.fileId
             )
             c.type = tc.classType(c)
             c.isErrorRoot = true
+            c.irBaseName = stdIrClassName(decl.name)
             prog.errorClass = c
         }
     }
 
     private fun noteExceptionClass(c: ClassSym) {
-        when (c.name) {
+        when (simpleNameOf(c.name)) {
             "Exception" -> prog.exceptionClass = c
             "UnhandledErrorException" -> prog.unhandledErrorClass = c
             "NullPointerException", "IndexOutOfBoundsException", "ClassCastException", "ArithmeticException",
@@ -89,14 +96,15 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
     internal fun declareAll() {
         declareErrorRoot()
         for (decl in prog.file.classes) {
-            val stdString = decl.name == "String" && prog.isStdlib(decl.loc.fileId)
-            val stdAny = decl.name == "Any" && prog.isStdlib(decl.loc.fileId)
-            val primitive = if (prog.isStdlib(decl.loc.fileId)) primitiveNamed(decl.name) else null
+            val simple = simpleNameOf(decl.name)
+            val stdString = simple == "String" && prog.isStdlib(decl.loc.fileId)
+            val stdAny = simple == "Any" && prog.isStdlib(decl.loc.fileId)
+            val primitive = if (prog.isStdlib(decl.loc.fileId)) primitiveNamed(simple) else null
             if (primitive != null) {
                 declarePrimitive(decl, primitive)
                 continue
             }
-            if (!stdString && !stdAny && (isBuiltinTypeName(decl.name) || isReservedIrTypeName(decl.name))) {
+            if (!stdString && !stdAny && (isBuiltinTypeName(simple) || isReservedIrTypeName(simple))) {
                 checker.error(decl.loc, "'${decl.name}' cannot be used as a class name")
                 continue
             }
@@ -119,6 +127,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 )
                 def.genericDef = def
                 if (decl.tuple == null) def.irPrefix = prog.irPrefixOfFile(decl.loc.fileId)
+                if (prog.isStdlib(decl.loc.fileId)) def.irBaseName = stdIrClassName(decl.name)
                 for (i in 0 until tps.size()) {
                     def.typeParams.add(tps[i])
                     def.typeEnv[tps[i].name] = targs[i]
@@ -135,6 +144,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 decl.isPrivate, decl.isTrait, decl.isSealed, decl.isEnum, decl.loc.fileId
             )
             if (!stdString && !stdAny) c.irPrefix = prog.irPrefixOfFile(decl.loc.fileId)
+            if (prog.isStdlib(decl.loc.fileId)) c.irBaseName = stdIrClassName(decl.name)
             decl.sym = c
             if (c !== root) {
                 c.type = if (stdString) tc.stringT else if (stdAny) tc.anyT else if (decl.isStruct) tc.structType(c)
@@ -142,7 +152,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             }
             if (stdString) prog.stringClass = c
             if (stdAny) prog.anyClass = c
-            if (decl.name == "ValueType" && prog.isStdlib(decl.loc.fileId)) prog.valueTypeClass = c
+            if (simple == "ValueType" && prog.isStdlib(decl.loc.fileId)) prog.valueTypeClass = c
             if (prog.isStdlib(decl.loc.fileId)) noteExceptionClass(c)
             prog.classes.add(c)
             if (c.name in checker.topLevel.classes || c.name in checker.topLevel.genericClasses) {
@@ -161,7 +171,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         }
 
         for (a in prog.file.aliases) {
-            if (isBuiltinTypeName(a.name) || isReservedIrTypeName(a.name)) {
+            if (isBuiltinTypeName(simpleNameOf(a.name)) || isReservedIrTypeName(simpleNameOf(a.name))) {
                 checker.error(a.loc, "'${a.name}' cannot be used as a type name")
             } else if (a.name in checker.topLevel.classes ||
                 a.name in checker.topLevel.genericClasses ||
@@ -205,7 +215,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 prog.allocId(), gd.name, gt, gd.isVal, gd.isPrivate, gd.loc,
                 prog.globals.size(), gd, null, 0, false
             )
-            g.irName = prog.irPrefixOfFile(gd.loc.fileId) + gd.name
+            val gSimple = if (prog.isStdlib(gd.loc.fileId)) simpleNameOf(gd.name) else gd.name
+            g.irName = prog.irPrefixOfFile(gd.loc.fileId) + gSimple
             gd.sym = g
             prog.globals.add(g)
             if (g.name in checker.topLevel.globals) checker.error(gd.loc,
@@ -244,7 +255,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                     checker.instantiation.validateTypeParams(fd.typeParams)
                     if (fd.isExternal) checker.error(fd.loc, "'external' functions cannot have type parameters")
                 }
-                if (fd.name == "__kit_init") checker.error(fd.loc,
+                if (simpleNameOf(fd.name) == "__kit_init") checker.error(fd.loc,
                     "function name '__kit_init' is reserved for module initialization")
                 if (fd.name in checker.topLevel.classes ||
                     fd.name in checker.topLevel.genericClasses) {
@@ -254,12 +265,19 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             }
         }
 
-        val aeq = checker.topLevel.funs["anyEquals"]
-        if (aeq != null && prog.isStdlib(aeq.fileId)) prog.anyEqualsFn = aeq
-        val seq = checker.topLevel.funs["stringEquals"]
-        if (seq != null && prog.isStdlib(seq.fileId)) prog.stringEqualsFn = seq
+        prog.anyEqualsFn = stdTopFun("anyEquals")
+        prog.stringEqualsFn = stdTopFun("stringEquals")
         val sc = prog.stringClass
         if (sc != null) prog.stringPlusFn = sc.methodsByName["plus"]
+    }
+
+    // A std top-level function, in `kit.core` or the root package for older sources.
+    private fun stdTopFun(name: String): FunSym? {
+        for (key in arrayOf("kit.core.$name", name)) {
+            val fn = checker.topLevel.funs[key]
+            if (fn != null && prog.isStdlib(fn.fileId)) return fn
+        }
+        return null
     }
 
     private fun declareTopFun(fd: FunDecl, generic: Boolean, overloaded: Boolean) {
@@ -270,7 +288,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             checker.topLevel.overloads[fd.name] = set
         }
         if (overloaded) {
-            if (fd.name == "main") checker.error(fd.loc, "conflicting overloads: 'main' cannot be overloaded")
+            if (simpleNameOf(fd.name) == "main") checker.error(fd.loc, "conflicting overloads: 'main' cannot be overloaded")
             val key = checker.members.sigKey(checker.paramTypes(fn), fn.ownTypeParams)
             for (other in set) {
                 // Overloads are in one module; `collectNames` reports the others.
@@ -300,7 +318,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         if (decl.isOperator) checkOperatorDecl(checker, decl, owner)
         val irName = if (!explicitIrName.isEmpty()) explicitIrName
                      else if (owner != null) "${owner.irBase()}::${decl.name}"
-                     else prog.irPrefixOfFile(decl.loc.fileId) + decl.name
+                     else prog.irPrefixOfFile(decl.loc.fileId) +
+                         (if (prog.isStdlib(decl.loc.fileId)) simpleNameOf(decl.name) else decl.name)
         val fn = FunSym(
             prog.allocId(), decl.name, irName, decl, owner,
             false, decl.isExternal, decl.isPrivate,

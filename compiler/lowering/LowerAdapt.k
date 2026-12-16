@@ -2,6 +2,10 @@
 // value to one that returns on the error channel or does not, and the set an
 // error parameter's argument is stored as to its one error.
 
+import kit.collection.*
+
+import kit.core.*
+
 internal class AdaptLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
     private val prog: Program = lowerer.prog
 

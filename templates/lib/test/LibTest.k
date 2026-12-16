@@ -1,5 +1,7 @@
 package {{package}}
 
+import kit.test.*
+
 @Test
 fun findsSharedHours() {
     val morning = Booking(9, 12)

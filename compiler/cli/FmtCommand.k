@@ -3,6 +3,10 @@
 
 import driver.*
 
+import kit.collection.*
+import kit.core.*
+import kit.io.*
+
 // A usage error: the message, then exit 2.
 private fun fmtUsage(message: String): Nothing {
     eprintln("kit fmt: $message")

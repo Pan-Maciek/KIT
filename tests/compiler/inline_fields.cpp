@@ -118,7 +118,7 @@ TEST(front_inline_array_bounds) {
 // Many objects of different lengths, some kept alive across collections: the scavenger and the compactor
 // must size each by its own length.
 TEST(front_inline_array_gc) {
-  CHECK_EQ(run_int(R"(
+  CHECK_EQ(run_int(R"(import kit.core.*;
 class Cell(id: Int, n: Int) {
     val tag: Int = id
     private inline val v = Array<Int>(n) { i -> id * 100 + i }

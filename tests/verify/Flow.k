@@ -2,6 +2,9 @@
 // modifiers, constant pool indices and switch (translated from the old C++
 // ir_verifier tests). Raw-instruction corruptions are made on the decoded image.
 
+import kit.collection.*
+import kit.core.*
+
 fun runFlow(s: Suite) {
     flowIntegerTypesValid(s)
     flowIntegerTypesMovCharI32(s)

@@ -7,6 +7,10 @@
 // Built together with the compiler sources (all of compiler/'s sources except
 // entry/ and cli/), see the `verifier` test in CMakeLists.txt.
 
+import kit.collection.*
+import kit.core.*
+import kit.io.*
+
 class Suite {
     var failures: Int = 0
     private var lastName: String = ""

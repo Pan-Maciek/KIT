@@ -1,5 +1,6 @@
 // kit run tests/data/programs/hello.k
 // The compiler checks that every kind of audience has a greeting.
+import kit.core.*
 sealed trait Audience {}
 class Guest(val name: String) : Audience
 class Group(val size: Int) : Audience

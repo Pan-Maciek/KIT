@@ -1,5 +1,7 @@
 // Exceptions: `throw` and the handler table.
 
+import kit.core.*
+
 fun runExceptions(s: Suite) {
     exceptionsValid(s)
     exceptionsThrowNullable(s)

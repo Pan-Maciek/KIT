@@ -21,7 +21,7 @@ using namespace image_test;
 
 namespace {
 
-const char* kDriver = R"(
+const char* kDriver = R"(import kit.core.*; import kit.io.*;
 // Compiles `source` with the std sources in `stdDir`, exactly as kitc does for
 // a whole program, and prints the hex of the Kit-encoded image.
 fun imageInstrsCase(stdDir: String, source: String) {

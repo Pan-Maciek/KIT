@@ -12,6 +12,11 @@
 
 // Header (image.h): 8-byte magic, u32 version, u32 flags, u32 section count,
 // u32 reserved, u64 checksum.
+
+import kit.collection.*
+
+import kit.core.*
+
 internal val kFormatVersion: UInt = 29u
 // The oldest version still read. 24 added a virtual declaration's own type parameters.
 internal val kMinFormatVersion: UInt = 23u

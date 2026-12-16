@@ -43,7 +43,7 @@ TEST(image_optable_matches_cpp_spellings) {
 
   // The driver prints the table's row count, then one row per spelling, all
   // read through both the mnemonic lookup and the reverse `(op, mod)` lookup.
-  std::string driver = "fun show(name: String) {\n";
+  std::string driver = "import kit.collection.*; import kit.core.*; import kit.io.*; fun show(name: String) {\n";
   driver += "    val o = irOpInfo(name)\n";
   driver += "    val rev = irOpLookup(o.op, o.mod)\n";
   driver += "    if (rev == null || rev.name != name) panic(\"reverse lookup mismatch for '$name'\")\n";

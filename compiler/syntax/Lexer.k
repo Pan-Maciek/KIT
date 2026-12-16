@@ -1,5 +1,9 @@
 // Lexer for .k source files.
 
+import kit.collection.*
+import kit.core.*
+import kit.text.*
+
 enum class Tk {
     Eof,
     Error,

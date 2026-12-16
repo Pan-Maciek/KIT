@@ -9,6 +9,10 @@
 // are the plain `TypeKind` numbers from the generated op table (TypeKind.Void,
 // TypeKind.I32, ...); Param, Struct and Byref need tags of their own because their
 // `TypeKind` values are not the ones stored in the image.
+
+import kit.collection.*
+import kit.core.*
+
 internal val kTagClass: Int = 16
 internal val kTagString: Int = 17
 internal val kTagArray: Int = 18

@@ -1,3 +1,5 @@
+import kit.core.*
+
 internal fun isPlainIntLit(e: Expr): Boolean = e is IntLitExpr && !e.longSuffix
 
 // Expressions: literals, operators, indexing, null handling, type tests and

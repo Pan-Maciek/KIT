@@ -1,5 +1,8 @@
 package driver
 
+import kit.core.*
+import kit.test.*
+
 private fun manifestOf(src: String, bundle: Boolean): Manifest =
     try parseManifest(src, "kit.toml", "proj", bundle) catch { else -> panic(ex.message) }
 

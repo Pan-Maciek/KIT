@@ -2,6 +2,10 @@
 // cursor, which owns all position and error state, and the parsers that share it:
 // ParserDecl.k, ParserClass.k, ParserStmt.k, ParserExpr.k and ParserType.k.
 
+import kit.collection.*
+
+import kit.core.*
+
 class Parser(toks: ArrayList<Token>, diags: Diagnostics) {
     internal val cursor: ParserCursor = ParserCursor(toks, diags)
     internal val types: TypeParser = TypeParser(cursor)

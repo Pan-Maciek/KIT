@@ -1,5 +1,7 @@
 // Binary-operator classification and operand type rules.
 
+import kit.core.*
+
 internal fun binOpText(op: BinaryOp): String = when (op) {
     BinaryOp.Add -> "+"
     BinaryOp.Sub -> "-"

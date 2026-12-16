@@ -1,6 +1,10 @@
 // Self-tests for IllegalArgumentException, require/check, and the std functions that
 // raise exceptions instead of stopping the program.
 
+import kit.core.*
+import kit.io.*
+import kit.test.*
+
 private fun describe(body: () -> Unit): String {
     try {
         body()

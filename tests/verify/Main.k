@@ -1,3 +1,5 @@
+import kit.io.*
+
 fun main() {
     val s = Suite()
     runBasics(s)

@@ -2,6 +2,8 @@
 // `{str name, type, str init, meta}`, then the entry function name ("" for
 // `main`). `init` is the lazy initializer's call reference, "" for none.
 
+import kit.core.*
+
 fun globalsSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
     val sink = ByteSink()
     sink.u32(m.globals.size().toUInt())

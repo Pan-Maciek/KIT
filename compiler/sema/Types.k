@@ -1,7 +1,27 @@
+import kit.collection.*
+import kit.core.*
+
 // Semantic types and symbol tables for the self-hosted kit compiler.
+
+// The declared name of a possibly package-qualified top-level name. Hidden
+// tuple class names (`__tuple.x.y`) contain dots as part of the shape.
+fun simpleNameOf(name: String): String {
+    if (name.startsWith("__tuple.")) return name
+    var i = name.length
+    while (i > 0 && name.byteAt(i - 1).toInt() != '.'.code) i--
+    return if (i == 0) name else name.substring(i)
+}
+
+// The IR name of a std class: built-in `String` and `Any` stay unprefixed,
+// others keep their stable `[std]Name` spelling while their source package is real.
+fun stdIrClassName(declName: String): String {
+    val simple = simpleNameOf(declName)
+    return if (simple == "String" || simple == "Any") simple else "[std]$simple"
+}
 
 // Each kind with its source name and IR spelling; both are empty where they
 // depend on the payload.
+
 enum class SemTypeKind(val sourceName: String, val irName: String) {
     Error("<error>", "void"), Nothing("Nothing", "void"), Unit("Unit", "void"),
     Int("Int", "i32"), Long("Long", "i64"), Double("Double", "f64"), Boolean("Boolean", "bool"),
@@ -890,8 +910,12 @@ class ClassSym(
     // The name IR function names start with: the template's for generic classes.
     // `[module]` for classes of named modules and std (docs/design/modules.md); "" otherwise.
     var irPrefix: String = ""
+    // Set for std classes so their IR names stay stable across source packages
+    // (`[std]ArrayList`, built-in `String`/`Any`).
+    var irBaseName: String = ""
 
     fun irBase(): String {
+        if (!irBaseName.isEmpty()) return irBaseName
         val gt = genericTemplate
         return irPrefix + (if (gt != null) gt.name else name)
     }

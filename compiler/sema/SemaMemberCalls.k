@@ -1,3 +1,6 @@
+import kit.collection.*
+import kit.core.*
+
 private fun conversionBuiltin(n: String): Builtin? = when (n) {
     "toByte" -> Builtin.ToByte
     "toUByte" -> Builtin.ToUByte

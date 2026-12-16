@@ -1,3 +1,6 @@
+import kit.collection.*
+import kit.core.*
+
 private val kMaxInstDepth = 64
 
 // Generics: definitions, instances of classes and functions, and substitution
@@ -90,6 +93,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         )
         c.genericDef = def
         c.irPrefix = def.irPrefix
+        c.irBaseName = def.irBaseName
         c.type = if (tpl.isStruct) tc.structType(c) else tc.classType(c)
         for (i in 0 until tpl.typeParams.size()) {
             c.typeEnv[tpl.typeParams[i].name] = args[i]

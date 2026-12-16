@@ -24,6 +24,10 @@
 
 import driver.*
 
+import kit.collection.*
+import kit.core.*
+import kit.io.*
+
 fun main(args: Array<String>) {
     if (args.size == 0) {
         printKitUsage(true)

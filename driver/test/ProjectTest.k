@@ -1,5 +1,9 @@
 package driver
 
+import kit.collection.*
+import kit.core.*
+import kit.test.*
+
 // These read the projects in tests/data/projects, so they run from the
 // repository root (as CTest does).
 

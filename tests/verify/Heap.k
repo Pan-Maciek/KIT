@@ -3,6 +3,9 @@
 // nullability, definite assignment and `default`. Translated from the C++ tests
 // in ir_verifier.cpp (verify_rejects_heap_type_mismatches onward).
 
+import kit.collection.*
+import kit.io.*
+
 fun runHeap(s: Suite) {
     heapAcceptsProgram(s)
     heapFields(s)

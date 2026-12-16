@@ -146,7 +146,7 @@ fun main() {
 fun editorTest() {}
 )KIT";
 
-const char* kDriver = R"KIT(
+const char* kDriver = R"KIT(import kit.collection.*; import kit.core.*; import kit.io.*; import kit.json.*;
 private fun v2Check(label: String, ok: Boolean) {
     if (!ok) println(label)
 }
@@ -202,7 +202,7 @@ private fun v2Queries(index: AnalysisIndex, a: SourceText, b: SourceText) {
     v2Completion(index, b, "values.", arrayOf("size", "lastIndex"), "length")
     v2Completion(index, b, "Color.", arrayOf("Red", "Blue"), "code")
     v2Completion(index, b, "Factory.", arrayOf("of"), "x")
-    v2Completion(index, b, "    val value = ", arrayOf("number", "label", "Box", "infer", "ArrayList", "eprintln", "return"), "recovered")
+    v2Completion(index, b, "    val value = ", arrayOf("number", "label", "Box", "infer", "return"), "recovered")
     v2Completion(index, b, "import ", arrayOf("library"), "Box")
     v2Completion(index, b, "import library.", arrayOf("Box", "Reader", "choice"), "get")
     v2Completion(index, b, "catch { is ", arrayOf("Boom", "Fault"), "println")

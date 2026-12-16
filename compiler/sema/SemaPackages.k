@@ -1,6 +1,10 @@
 // Packages, imports and visibility: which declaration a top-level name refers
 // to, and whether the code at a location may use it.
 
+import kit.collection.*
+
+import kit.core.*
+
 class PackageResolver(val checker: Checker) {
     private val prog: Program = checker.prog
 

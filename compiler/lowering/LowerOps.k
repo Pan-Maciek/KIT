@@ -1,5 +1,7 @@
 // IR operator spellings and literal operands shared by the lowering classes.
 
+import kit.core.*
+
 internal fun arithOpName(op: BinaryOp, k: SemTypeKind): String {
     if (k == SemTypeKind.Boolean) return if (op == BinaryOp.Eq) "eq.bool" else "ne.bool"
     val name = when (op) {

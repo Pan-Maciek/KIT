@@ -12,7 +12,7 @@
 
 namespace {
 
-const char* kDriver = R"KIT(
+const char* kDriver = R"KIT(import kit.collection.*; import kit.core.*; import kit.io.*;
 private fun toolingSource(text: String): SourceText = makeSourceText(0, "t.k", text.toByteArray())
 
 fun toolingLineCol(text: String) {

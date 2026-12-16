@@ -370,7 +370,7 @@ TEST(front_lambda_errors) {
 }
 
 TEST(front_list_higher_order_helpers) {
-  std::string_view src = R"kit(
+  std::string_view src = R"kit(import kit.collection.*; import kit.core.*;
     class Item(val name: String, val score: Int)
 
     fun main(): Int {
@@ -389,7 +389,7 @@ TEST(front_list_higher_order_helpers) {
       val strFold = mappedStr.fold("") { acc, s -> acc + s }  // "v1v2v3" (len 6)
 
       // Expected-type inference on ArrayList<String?> from map { ... }
-      val optMapped: ArrayList<String?> = nums.map { if (it % 2 == 0) "even" else null }
+      val optMapped: List<String?> = nums.map { if (it % 2 == 0) "even" else null }
       var optCount = 0
       optMapped.forEach { if (it != null) optCount++ }  // 3
 

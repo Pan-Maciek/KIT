@@ -1,4 +1,9 @@
 // Editor data is a snapshot. No checker, AST, or instantiated symbols escape the builder.
+
+import kit.collection.*
+
+import kit.core.*
+
 enum class AnalysisSymKind {
     Class, Trait, Struct, Enum, EnumMember, ErrorObject, ErrorClass, ErrorSet,
     TypeAlias, Function, Method, ConstructorFun, Property, Global, Parameter, Local, TypeParam

@@ -1,5 +1,7 @@
 // Error values: fallible functions, `ret.err` and the `.try` calls.
 
+import kit.core.*
+
 fun runErrors(s: Suite) {
     errorsValid(s)
     errorsRetErrNotFallible(s)

@@ -2,6 +2,10 @@
 // Every value is appended in the same encoding the native writer uses, so the
 // two can be compared byte for byte.
 
+import kit.io.*
+
+import kit.core.*
+
 class ByteSink {
     private val buf: ByteBuffer = ByteBuffer()
 

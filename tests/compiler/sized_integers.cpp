@@ -18,7 +18,7 @@ TEST(front_unsigned_arithmetic_and_conversions) {
 }
 
 TEST(front_sized_ints_in_storage_generics_and_ranges) {
-  CHECK_EQ(run_output(R"(
+  CHECK_EQ(run_output(R"(import kit.collection.*;
     class Box(var a: UByte, var b: Short, var d: UInt, var c: Byte)
     class Cell<T>(var v: T)
     fun main() {
@@ -49,7 +49,7 @@ TEST(front_sized_int_errors) {
 
 TEST(front_double_bits) {
   // The f64 bit pattern the binary encoder stores for double constants.
-  CHECK_EQ(run_output(R"(
+  CHECK_EQ(run_output(R"(import kit.core.*;
     fun main() {
       println("${doubleToBits(1.0)} ${doubleToBits(0.0)} ${doubleToBits(2.5)}")
       println("${doubleToBits(-0.0)} ${doubleToBits(0.1)} ${doubleToBits(-2.0)}")

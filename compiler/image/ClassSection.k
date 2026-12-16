@@ -8,6 +8,8 @@
 // arguments follow in their own type lists. The typed model keeps them in the
 // qualified names (`Base<i32>`), which is exactly why step 1 typed them.
 
+import kit.core.*
+
 fun classesSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
     val sink = ByteSink()
     sink.u32(m.classes.size().toUInt())

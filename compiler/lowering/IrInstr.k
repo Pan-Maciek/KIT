@@ -5,6 +5,9 @@
 // spellings (`%x`, `$sym`, `label`), so the rendered line is exactly the text
 // the native parser reads. `IrRaw` carries a line not yet converted to a shape.
 
+import kit.collection.*
+import kit.core.*
+
 sealed trait IrInstr {
     // The `!site N` number of a call or allocation (see Lower.site), or null.
     var site: Int? = null

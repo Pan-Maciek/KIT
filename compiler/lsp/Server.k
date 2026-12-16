@@ -1,3 +1,8 @@
+import kit.collection.*
+import kit.core.*
+import kit.io.*
+import kit.json.*
+
 private fun rpcEnvelope(): JsonObject = jsonObject().put("jsonrpc", "2.0")
 
 private fun rpcError(id: JsonValue, code: Int, message: String): String {

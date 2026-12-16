@@ -6,6 +6,11 @@
 
 import driver.*
 
+import kit.collection.*
+import kit.core.*
+import kit.io.*
+import kit.json.*
+
 // ---------------------------------------------------------------------------------------------
 // Snapshots
 
@@ -239,7 +244,6 @@ private fun qrySymbolMatches(index: AnalysisIndex, name: String): ArrayList<DefS
             if (isAnalysisLocal(d.kind) || d.name != member) continue
             if (d.containerName == container || d.containerName.endsWith(".$container")) out.add(d)
         }
-        if (out.isEmpty() && name.startsWith("std.")) return qrySymbolMatches(index, name.substring(4))
         return out
     }
     for (d in index.defs) if (!isAnalysisLocal(d.kind) && d.name == name) out.add(d)
@@ -270,8 +274,7 @@ private fun qryResolveSymbol(snap: SemanticSnapshot, name: String): QueryTarget 
         qryIndent(qryTrimEnd(qryTable(rows)), "  "))
 }
 
-// Resolves FILE:LINE:COL (1-based) or a symbol: `Name`, `pkg.Name`, `Type.member`, `pkg.Type.member`
-// or `std.Name`.
+// Resolves FILE:LINE:COL (1-based) or a symbol: `Name`, `pkg.Name`, `Type.member`, `pkg.Type.member`.
 fun queryResolveTarget(snap: SemanticSnapshot, target: String): QueryTarget {
     if (target.isEmpty()) return qryTargetError("missing target")
     val pos = qryParsePosition(target)

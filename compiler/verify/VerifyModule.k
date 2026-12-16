@@ -1,6 +1,9 @@
 // Module-level IR verification (entry, globals, structs, classes, vtables,
 // interfaces, duplicates) and top-level `verifyImage`.
 
+import kit.collection.*
+import kit.core.*
+
 fun verifyImage(img: ImgImage): ArrayList<String> {
     val vc = VerifyContext(img)
     resolveImageForVerify(vc)

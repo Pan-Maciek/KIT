@@ -11,7 +11,8 @@ package app.net
 
 import app.util.Buffer
 import app.util.Codec as WireCodec
-import app.io.*                     // std lives in the root package (always visible)
+import app.io.*                     // imports are explicit, including std packages:
+                                    // import kit.core.*, kit.collection.*, kit.text.*, kit.io.*, kit.json.*
 
 private val maxRetries = 3          // file-private; top-level globals init lazily per file
 internal var debugMode = false      // visible within the declaring module
@@ -284,7 +285,15 @@ list.filter { it > 0 }.map { it * 10 }                  // trailing lambda
 
 ## 11. Arrays & standard library (`std/`)
 
+The standard library is split into packages; import the ones used. Scalar/`String`/`Any`
+types and `println` are language builtins and need no import.
+
 ```kotlin
+import kit.collection.*
+import kit.core.*
+import kit.io.*
+import kit.text.*
+
 val a = Array<Int>(4)                           // primitive arrays zero-initialized (unboxed)
 val b = Array(4) { i -> i * i }
 val c = arrayOf("x", "y")
@@ -300,11 +309,22 @@ val sb = StringBuilder()                        // append, appendByte, appendJoi
 val bb = ByteBuffer()                           // put, putUShort, putUInt, putAll, toImmutableArray()
 ```
 
-Other `std/` helpers: `stringFromBytes` (`InvalidUtf8!String`), `stringOf(x)`, `parseInt`/`parseLong`/`parseDouble` (`ParseError!T`), `joinToString(parts, sep)`, `isAsciiDigit`/`isAsciiLetter`/`hexDigitValue`, `print`/`println`/`eprint`/`eprintln`/`flushStdout`, `readStdin`/`readStdinAll`/`readStdinText`, `currentDir`, `exitProcess`, `readFileBytes`/`readFileText`/`writeFile`/`listDirectory`/`canonicalPath`/`File` (`IoError!T`), `isFile`/`isDirectory`, and JSON (`std/Json.k`: `parseJson`, `JsonValue`, `jsonObject`, `jsonArray`, `JsonParseError`).
+Packages: `kit.core` (language types, `StringBuilder`, conversions, exceptions),
+`kit.collection` (`List`, `Map`, `Set`, `Result`), `kit.text` (ASCII helpers), `kit.io`
+(`print`, files, `ByteBuffer`), `kit.json`, and `kit.test` (assertions in test builds).
+Other helpers: `stringFromBytes` (`InvalidUtf8!String`), `stringOf(x)`,
+`parseInt`/`parseLong`/`parseDouble` (`ParseError!T`), `joinToString(parts, sep)`,
+`isAsciiDigit`/`isAsciiLetter`/`hexDigitValue`, `print`/`println`/`eprint`/`eprintln`/`flushStdout`,
+`readStdin`/`readStdinAll`/`readStdinText`, `currentDir`, `exitProcess`,
+`readFileBytes`/`readFileText`/`writeFile`/`listDirectory`/`canonicalPath`/`File` (`IoError!T`),
+`isFile`/`isDirectory`, and JSON (`std/Json.k`: `parseJson`, `JsonValue`, `jsonObject`,
+`jsonArray`, `JsonParseError`). `List.map`/`filter` return `List`; `Map` exposes read-only
+`entries` (`List<MapEntry<K, V>>`) and `forEach`/`any`/`all`/`none`; JSON arrays/objects expose
+read-only `items`/`entries` views.
 
 ## 12. Error values & exceptions
 
-**Error values** — expected, typed, checked failures (`std/Error.k`):
+**Error values** — expected, typed, checked failures (`std/Error.k`, package `kit.core`):
 
 ```kotlin
 error object NotFound
@@ -329,7 +349,7 @@ fun <T, R, error E = {}> apply(x: T, f: (T) -> E!R): E!R = try f(x)
 val res: Result<String, LoadError> = resultOf { try load("a.k") } // store outcome as value
 ```
 
-**Exceptions** — unchecked faults & bugs (`std/Exception.k`):
+**Exceptions** — unchecked faults & bugs (`std/Exception.k`, package `kit.core`):
 
 ```kotlin
 require(n > 0, "n must be positive")                    // throws IllegalArgumentException

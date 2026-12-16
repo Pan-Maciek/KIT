@@ -1,6 +1,10 @@
 // Generated equals(Any) dispatchers and vtable implementation refs.
 
 // Whether `ivs` is the slot of Any's `equals` (a trait since stage 2D).
+
+import kit.collection.*
+import kit.core.*
+
 internal fun isAnyEqualsSlot(program: Program, ivs: VSlotSym): Boolean {
     val any = program.anyClass
     return any != null && any.isInterface && ivs.name == "equals" && ivs.decl.owner === any

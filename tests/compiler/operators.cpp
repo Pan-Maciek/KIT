@@ -121,7 +121,7 @@ TEST(front_operator_contains_and_invoke) {
 }
 
 TEST(front_operator_contains_tuple) {
-  CHECK_EQ(run_int("fun main(): Int {\n"
+  CHECK_EQ(run_int("import kit.collection.*; fun main(): Int {\n"
                    "  val s = HashSet<(a: Int, b: Long)>()\n"
                    "  s.add((1, 2))\n"
                    "  return if ((1, 2) in s && (2, 1) !in s) 1 else 0\n"

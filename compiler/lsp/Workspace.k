@@ -1,5 +1,11 @@
 import driver.*
 
+import kit.collection.*
+import kit.io.*
+import kit.json.*
+
+import kit.core.*
+
 class OpenDoc(
     val uri: String, val path: String, val canonicalOrKey: String, val version: Int,
     val text: String

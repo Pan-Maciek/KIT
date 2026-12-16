@@ -1,4 +1,5 @@
 package geo
+import kit.core.*
 
 type Point = (x: Int, y: Int)
 

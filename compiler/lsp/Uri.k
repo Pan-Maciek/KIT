@@ -1,4 +1,8 @@
 // File URIs escape individual UTF-8 bytes. A plus is literal, unlike form data.
+
+import kit.core.*
+import kit.io.*
+
 fun filePathToUri(path: String): String {
     var absolute = path
     if (!path.startsWith("/")) {

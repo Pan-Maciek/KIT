@@ -1,6 +1,8 @@
 // Names and members: resolution of simple names, packages, enum entries and
 // member reads, with their visibility and initialization rules.
 
+import kit.core.*
+
 class NameChecker(val body: BodyChecker) {
     private val checker: Checker = body.checker
     private val prog: Program = body.checker.prog

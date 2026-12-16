@@ -2,6 +2,10 @@
 
 // The class of the boxes of the struct of IR type `struct<S>`: `S.__box`, or for
 // `struct<Pair<i32, i64>>` the instantiation `Pair.__box<i32, i64>`.
+
+import kit.collection.*
+import kit.core.*
+
 internal fun boxClassName(structIr: String): String {
     val parts = irClassText(structIr.substring(7, structIr.length - 1))
     return IrQualName("${parts.base}.__box", parts.args).render()

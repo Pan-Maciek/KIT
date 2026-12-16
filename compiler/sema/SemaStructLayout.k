@@ -1,5 +1,7 @@
 // The field layout of structs.
 
+import kit.core.*
+
 class StructLayout(val checker: Checker) {
     private val tc: TypeContext = checker.prog.types
 

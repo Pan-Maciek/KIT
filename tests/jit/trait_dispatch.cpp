@@ -432,7 +432,7 @@ TEST(trait_dispatch_uniform_trait_fields) {
 // A lateinit property that is still null traps when read through a trait, as through the class, with or without the
 // read being a field access.
 TEST(trait_dispatch_uniform_lateinit_traps) {
-  Module m = compile_ok(R"kit(
+  Module m = compile_ok(R"kit(import kit.core.*;
     trait Named {
         lateinit var label: String
     }

@@ -4,6 +4,9 @@
 
 import driver.*
 
+import kit.core.*
+import kit.io.*
+
 // `text` with every `from` replaced by `to`.
 private fun substitute(text: String, from: String, to: String): String {
     val out = StringBuilder()

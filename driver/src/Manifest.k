@@ -1,5 +1,9 @@
 package driver
 
+import kit.collection.*
+import kit.core.*
+import kit.text.*
+
 // kit.toml (and a bundle's META/module.toml), docs/design/modules.md §3 and §4.
 
 // Version of the `.klib` layout ([bundle] format in META/module.toml).

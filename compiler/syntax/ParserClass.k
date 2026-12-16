@@ -1,6 +1,10 @@
 // Classes, interfaces, structs and enums: headers, supertypes and members.
 
 // The braces of a class body.
+
+import kit.collection.*
+import kit.core.*
+
 private class BodyBraces(val lbrace: SourceLoc, val rbrace: SourceLoc)
 
 class ClassParser(private val parser: Parser) {

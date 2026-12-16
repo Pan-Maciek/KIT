@@ -1,6 +1,9 @@
 // A Wadler-Lindig document and its printer (docs/design/tooling.md §3.2). Neither measuring nor printing
 // recurses, so the depth of a document is bounded by memory only.
 
+import kit.collection.*
+import kit.core.*
+
 val kFmtIndent: String = "    "
 val kFmtIndentWidth: Int = 4
 val kFmtLineWidth: Int = 100

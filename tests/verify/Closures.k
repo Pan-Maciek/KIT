@@ -2,6 +2,9 @@
 // layout and byref rules (old integration_structs.cpp, struct_verifier_rejects).
 // Parse-error cases are not translated here.
 
+import kit.collection.*
+import kit.core.*
+
 fun runClosures(s: Suite) {
     closuresReservedClassName(s)
     closuresCaptureCalledDirectly(s)

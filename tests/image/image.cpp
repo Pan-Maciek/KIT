@@ -175,7 +175,7 @@ TEST(image_load_examples_and_run) {
 }
 
 TEST(image_roundtrip_typed_refs_intern) {
-  std::vector<uint8_t> bytes = compile_k_bytes(R"(
+  std::vector<uint8_t> bytes = compile_k_bytes(R"(import kit.core.*;
 class Node(var next: Node?, var v: Int)
 fun touch(
   node: Node,

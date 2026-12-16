@@ -2,6 +2,9 @@
 // rendered once, so the spelling rules live in one place and a binary encoder
 // can read the same values instead of parsing text.
 
+import kit.collection.*
+import kit.core.*
+
 sealed trait IrType {
     fun render(): String
 }

@@ -285,3 +285,15 @@ Design: [developer tooling](design/tooling.md).
 Run `build/kit_tests tooling_` and `ctest --test-dir build -R unified_cli`. The `verifier` test compiles
 `compiler/` without `entry/`, `cli/` and `lsp/` (`KIT_VERIFY_SOURCES` in [CMakeLists.txt](../CMakeLists.txt)), so
 code in `analysis/` and `fmt/` must not depend on those directories.
+
+## Standard library packages and API tightening
+
+`std/` files declare real packages (`kit.core`, `kit.collection`, `kit.text`, `kit.io`,
+`kit.json`; `std-test/Assert.k` is `kit.test`). There is no implicit std prelude: compiler,
+driver, examples, fixtures and tests import the packages they use. `kit doc` and `kit query`
+use the real package names, with no virtual `std` package or `std.Name` alias.
+
+`List.map`/`filter` return `List`, `List` has defaults over `size`/`get`, `MutableList` adds
+`addAll`/`remove`/`pop`, and `Map`/`Set` expose `forEach`/`any`/`all`/`none` (plus `MapEntry`,
+`entries`, `containsValue` and `hashSetOf`). JSON array/object internals are encapsulated behind
+read-only `items`/`entries` views. Std API declarations use `///` doc comments.

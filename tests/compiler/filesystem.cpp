@@ -12,7 +12,7 @@ TEST(front_directory_natives) {
   fs::create_symlink("a.txt", dir / "to-file");
   fs::create_symlink("nowhere", dir / "dangling");
 
-  std::string src = R"(
+  std::string src = R"(import kit.io.*;
     fun main() {
       val dir = "@DIR@"
       val entries = try! listDirectory(dir)
@@ -51,7 +51,7 @@ TEST(front_io_errors) {
   bool can_lock = ::geteuid() != 0;
   if (can_lock) fs::permissions(dir / "locked.txt", fs::perms::none);
 
-  std::string src = R"KIT(
+  std::string src = R"KIT(import kit.core.*; import kit.io.*;
     fun kind(e: IoError): String = when (e) {
       is NotFound -> "NotFound"
       is PermissionDenied -> "PermissionDenied"

@@ -147,7 +147,7 @@ tracks the remaining work on code organization and navigation.
 - `compiler/` — Kit sources: syntax, semantic analysis, lowering, linking, verification, packaging and CLI entry points.
 - `driver/` — projects and bundles, built into `kit`.
 - `src/` — native runtime (`kitrt`), read-only image loader, VM, GC and JIT.
-- `std/`, `std-test/` — standard library and test support.
+- `std/`, `std-test/` — standard library (packages `kit.core`, `kit.collection`, `kit.text`, `kit.io`, `kit.json`) and test support (`kit.test`). Import the packages used.
 - `tests/`, `examples/` — subsystem suites, fixtures and runnable programs.
 - `docs/` — [language](docs/language/language.md), [IR](docs/internals/ir.md)
   and [design notes](docs/design/design.md).

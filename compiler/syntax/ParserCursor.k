@@ -3,6 +3,10 @@
 
 // Bound on the nesting depth of the AST, so later recursive passes (and the
 // parser itself) cannot overflow the stack. Same limit as src/front/parser.cpp.
+
+import kit.collection.*
+import kit.core.*
+
 private val kMaxDepth = 256
 
 // Soft keywords that can start a top-level declaration.

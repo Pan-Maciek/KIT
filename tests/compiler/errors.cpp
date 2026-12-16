@@ -23,7 +23,7 @@ std::string errors_output(std::string_view src) {
   return first;
 }
 
-constexpr std::string_view kDecls = R"(
+constexpr std::string_view kDecls = R"(import kit.collection.*; import kit.core.*;
 error object Missing
 error object Denied
 error class Timeout(val ms: Int)
@@ -387,13 +387,13 @@ TEST(errors_catch_and_when_are_exhaustive) {
 
 // What `catch` cannot tell the errors of gets one diagnostic.
 TEST(errors_catch_on_an_infallible_call) {
-  auto err = compile_err("fun f(): !Int = 1\nfun main() { val x = try f() catch { is Error -> 2 } }");
+  auto err = compile_err("import kit.core.*; fun f(): !Int = 1\nfun main() { val x = try f() catch { is Error -> 2 } }");
   CHECK(contains(err, "'catch' needs a call that can fail, and 'f' cannot"));
   CHECK_EQ(count_of(err, "error:"), 1u);
 }
 
 TEST(errors_declarations_are_checked) {
-  CHECK(rejects("class X : Error()\nfun main() {}", "cannot inherit from error type 'Error'"));
+  CHECK(rejects("class X : Error()\nfun main() {}", "cannot inherit from error type 'kit.core.Error'"));
   CHECK(rejects("class X : Missing\nfun main() {}", "cannot inherit from error type 'Missing'"));
   CHECK(rejects("error class X(val a: Int) : Error\nfun main() {}", "errors cannot implement traits"));
   CHECK(rejects("error object X : Error\nfun main() {}", "errors cannot implement traits"));

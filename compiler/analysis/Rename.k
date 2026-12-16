@@ -1,3 +1,6 @@
+import kit.collection.*
+import kit.core.*
+
 class SpanEdit(val fileId: Int, val span: Span, val newText: String)
 class PrepareRenameResult(val span: Span, val placeholder: String)
 class RenameResult(val edits: ArrayList<SpanEdit>, val error: String)

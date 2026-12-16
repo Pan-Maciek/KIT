@@ -1,6 +1,9 @@
 // Assignment, compound assignment and `++`/`--`.
 
 // An assignable place, with its receiver and index already evaluated.
+
+import kit.core.*
+
 private sealed trait LVal {
     val type: SemType
 }

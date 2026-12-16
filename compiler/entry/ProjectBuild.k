@@ -4,6 +4,11 @@
 
 import driver.*
 
+import kit.collection.*
+import kit.core.*
+import kit.io.*
+import kit.json.*
+
 // `testInfos`: the `@Test` functions of the root module.
 class InMemoryProjectBuild(
     val kind: ModuleKind,

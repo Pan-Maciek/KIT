@@ -1,5 +1,9 @@
 // Statements and blocks: declarations of locals, assignments and loops.
 
+import kit.collection.*
+
+import kit.core.*
+
 class StmtParser(private val parser: Parser) {
     private val c: ParserCursor = parser.cursor
 

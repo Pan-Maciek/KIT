@@ -2,6 +2,10 @@
 // `try` forms that consume them, returns on the error channel, and type tests
 // against errors.
 
+import kit.collection.*
+
+import kit.core.*
+
 val kUnhandledErrorTrap = "unhandled error"
 val kNoErrorTrap = "unreachable: empty error set"
 

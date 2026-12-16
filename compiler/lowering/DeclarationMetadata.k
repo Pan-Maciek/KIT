@@ -1,5 +1,8 @@
 // --- Declaration metadata ---
 
+import kit.collection.*
+import kit.core.*
+
 private fun visibilityOf(isPrivate: Boolean, isInternal: Boolean): Visibility =
     if (isPrivate) Visibility.Private else if (isInternal) Visibility.Internal else Visibility.Public
 

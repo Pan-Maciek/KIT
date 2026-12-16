@@ -1,5 +1,7 @@
 // Operands, terminators, calls and returns.
 
+import kit.collection.*
+
 fun runBasics(s: Suite) {
     basicsValid(s)
     basicsOperandType(s)

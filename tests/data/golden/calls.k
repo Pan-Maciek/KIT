@@ -1,3 +1,5 @@
+import kit.collection.*
+import kit.core.*
 trait Shape {
     fun area(): Int
 }

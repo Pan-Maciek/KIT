@@ -2,6 +2,10 @@
 // (`Reader`, `Loader`, `load_impl`) into a decoded model (`ImgImage`) for
 // inspection and round-trip checks without touching the C++ loader.
 
+import kit.collection.*
+import kit.core.*
+import kit.io.*
+
 val kImgNoReg: Int = -1
 private val kMaxImgRegs: Int = 65535
 private val kMaxImgBlocks: Int = 65535

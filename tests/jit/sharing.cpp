@@ -79,7 +79,7 @@ TEST(sharing_reference_instantiations) {
 // Everything that differs between instantiations comes from the running body: type tests,
 // callees, allocations, closures and dispatch targets.
 TEST(sharing_keeps_the_context) {
-  Module m = compile_ok(R"kit(
+  Module m = compile_ok(R"kit(import kit.core.*;
     trait Named { fun name(): String }
     class A : Named { override fun name(): String = "A" }
     class B : Named { override fun name(): String = "B" }
@@ -123,7 +123,7 @@ TEST(sharing_keeps_the_context) {
 // A fault in shared code is reported as the instantiation that made it, from a function
 // without a frame of its own as well.
 TEST(sharing_errors_and_traces) {
-  Module m = compile_ok(R"kit(
+  Module m = compile_ok(R"kit(import kit.core.*;
     class A
     class B
     class Box<T>(val item: T)
@@ -140,7 +140,7 @@ TEST(sharing_errors_and_traces) {
   CHECK(contains(r.outcome.error, "array index 0 out of bounds for length 0"));
   CHECK(contains(r.outcome.error, "at first"));
 
-  Module bad = compile_ok(R"kit(
+  Module bad = compile_ok(R"kit(import kit.core.*;
     class A
     class B
     class Box<T>(val item: T)

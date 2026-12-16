@@ -23,7 +23,7 @@ std::string poly_output(std::string_view src) {
   return first;
 }
 
-constexpr std::string_view kDecls = R"(
+constexpr std::string_view kDecls = R"(import kit.collection.*; import kit.core.*; import kit.io.*; import kit.text.*;
 error object Missing
 error object Denied
 error class Timeout(val ms: Int)
@@ -42,13 +42,13 @@ fun list(a: Int, b: Int): ArrayList<Int> {
   return xs
 }
 
-fun show(xs: ArrayList<Int>): String {
+fun show(xs: List<Int>): String {
   var s = ""
   for (i in 0 until xs.size()) s = s + " " + xs.get(i).toString()
   return s
 }
 
-fun show(xs: ArrayList<String>): String {
+fun show(xs: List<String>): String {
   var s = ""
   for (i in 0 until xs.size()) s = s + " " + xs.get(i)
   return s
@@ -61,13 +61,13 @@ fun name(e: FsError): String = when (e) {
 )";
 
 constexpr std::string_view kHigherOrder = R"(
-fun <T, R, error E = {}> map(xs: ArrayList<T>, f: (T) -> E!R): E!ArrayList<R> {
+fun <T, R, error E = {}> map(xs: ArrayList<T>, f: (T) -> E!R): E!List<R> {
   val out = ArrayList<R>()
   for (i in 0 until xs.size()) out.add(try f(xs.get(i)))
   return out
 }
 
-fun <T, error E = {}> filter(xs: ArrayList<T>, f: (T) -> E!Boolean): E!ArrayList<T> {
+fun <T, error E = {}> filter(xs: ArrayList<T>, f: (T) -> E!Boolean): E!List<T> {
   val out = ArrayList<T>()
   for (i in 0 until xs.size()) {
     val x = xs.get(i)
@@ -93,12 +93,12 @@ trait MyList<T> {
   fun size(): Int
   fun get(i: Int): T
 
-  fun <R, error E = {}> map(f: (T) -> E!R): E!ArrayList<R> {
+  fun <R, error E = {}> map(f: (T) -> E!R): E!List<R> {
     val out = ArrayList<R>()
     for (i in 0 until size()) out.add(try f(get(i)))
     return out
   }
-  fun <error E = {}> filter(f: (T) -> E!Boolean): E!ArrayList<T> {
+  fun <error E = {}> filter(f: (T) -> E!Boolean): E!List<T> {
     val out = ArrayList<T>()
     for (i in 0 until size()) {
       val x = get(i)
@@ -124,7 +124,7 @@ class Two(val a: Int, val b: Int) : MyList<Int> {
 class Doubled(val a: Int, val b: Int) : MyList<Int> {
   override fun size(): Int = 2
   override fun get(i: Int): Int = if (i == 0) a else b
-  override fun <R, error E = {}> map(f: (Int) -> E!R): E!ArrayList<R> {
+  override fun <R, error E = {}> map(f: (Int) -> E!R): E!List<R> {
     val out = ArrayList<R>()
     out.add(try f(a * 2))
     out.add(try f(b * 2))
@@ -165,7 +165,7 @@ fun main() {
 
 TEST(errors_poly_functions_fail_with_the_errors_of_the_lambda) {
   CHECK_EQ(poly_output(higher(R"(
-fun doubled(xs: ArrayList<Int>): FsError!ArrayList<Int> = try map(xs) { try read(it) }
+fun doubled(xs: ArrayList<Int>): FsError!List<Int> = try map(xs) { try read(it) }
 fun report(k: Int) {
   val xs = try doubled(list(3, k)) catch {
     is Missing -> return println("notfound")
@@ -284,8 +284,8 @@ fun main() {
 
 TEST(errors_poly_bodies_pass_their_functions_on) {
   CHECK_EQ(poly_output(higher(R"(
-fun <T, R, error E = {}> direct(xs: ArrayList<T>, f: (T) -> E!R): E!ArrayList<R> = try map(xs, f)
-fun <T, R, error E = {}> wrapped(xs: ArrayList<T>, f: (T) -> E!R): E!ArrayList<R> =
+fun <T, R, error E = {}> direct(xs: ArrayList<T>, f: (T) -> E!R): E!List<R> = try map(xs, f)
+fun <T, R, error E = {}> wrapped(xs: ArrayList<T>, f: (T) -> E!R): E!List<R> =
   try map(xs) { try f(it) }
 fun <error E> onError(f: () -> E!Unit, g: (E) -> Unit) {
   try f() catch { else -> g(ex) }
@@ -589,7 +589,7 @@ class Logged(private val items: ArrayList<Int>) : List<Int> {
   override fun contains(element: Int): Boolean = items.contains(element)
   override fun indexOf(element: Int): Int = items.indexOf(element)
   override fun hashCode(): ULong = items.hashCode()
-  override fun <R, error E = {}> map(transform: (Int) -> E!R): E!ArrayList<R> {
+  override fun <R, error E = {}> map(transform: (Int) -> E!R): E!List<R> {
     println("logged map")
     return try items.map(transform)
   }
@@ -679,7 +679,7 @@ fun use(l: List<Int>) {
   report((try? l.map(stored)) == null)
 }
 fun report(failed: Boolean) = report(failed.toString())
-fun walk(l: List<Int>): FsError!ArrayList<Int> = try l.map { try visit(it) }
+fun walk(l: List<Int>): FsError!List<Int> = try l.map { try visit(it) }
 fun main() {
   println("good")
   val good = of(3, 4, 5)

@@ -3,6 +3,9 @@
 // parameters as values, bounded calls, call type arguments, `this` parameters,
 // generic virtual methods, overrides and `call.t`. Parse-error cases are not here.
 
+import kit.collection.*
+import kit.core.*
+
 fun runGenerics(s: Suite) {
     genericsRawClassArgs(s)
     genericsTooManyTypeArgs(s)

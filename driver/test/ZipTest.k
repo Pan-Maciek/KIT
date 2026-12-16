@@ -1,5 +1,10 @@
 package driver
 
+import kit.collection.*
+import kit.core.*
+import kit.io.*
+import kit.test.*
+
 private fun bytes(s: String): Array<UByte> = s.toByteArray()
 
 private fun sample(): ArrayList<ZipEntry> {

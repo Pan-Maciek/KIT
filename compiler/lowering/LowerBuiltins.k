@@ -1,5 +1,10 @@
 // Builtin functions, primitive methods, arrays and integer conversions.
 
+import kit.collection.*
+import kit.io.*
+
+import kit.core.*
+
 private fun bitwiseOpName(b: Builtin, k: SemTypeKind): String {
     val name = when (b) {
         Builtin.Or -> "or"

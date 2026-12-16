@@ -1,3 +1,5 @@
+import kit.core.*
+import kit.test.*
 class Point(val x: Int) {
     operator fun equals(other: Point): Boolean = x == other.x
     override fun hashCode(): ULong = x.toULong()

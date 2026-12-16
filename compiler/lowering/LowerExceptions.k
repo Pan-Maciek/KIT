@@ -1,6 +1,8 @@
 // Exceptions in the IR: `throw`, and `try` blocks as handler table entries
 // (docs/design/errors.md §4.2). Entering a `try` block costs nothing.
 
+import kit.core.*
+
 internal class ExceptionLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
     internal fun genThrow(e: ThrowExpr) {
         if (e.value.type.isNothing()) {

@@ -1,5 +1,9 @@
 // Conditions, `if`, `when` and loops.
 
+import kit.collection.*
+
+import kit.core.*
+
 private type LoopTargets = (brk: IrBlock, cont: IrBlock)
 
 // A constant `when` condition's i32 `switch` key (`Int?` is not supported yet,

@@ -1,5 +1,8 @@
 // Overloading (docs/language/overloading.md): run with `kit test`.
 
+import kit.collection.*
+import kit.core.*
+import kit.test.*
 fun kind(n: Int): String = "int"
 fun kind(n: Long): String = "long"
 fun kind(s: String): String = "string"

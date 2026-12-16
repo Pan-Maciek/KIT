@@ -1,5 +1,7 @@
 // Annotations and modifiers in front of a declaration.
 
+import kit.core.*
+
 class DeclMods {
     var isPrivate: Boolean = false
     // `protected`: visible in the declaring trait and in the classes that implement it.

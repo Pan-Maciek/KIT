@@ -3,6 +3,10 @@
 // that wait for those sets.
 
 // An error, an error set or the root `Error`, nullable or not.
+
+import kit.collection.*
+import kit.core.*
+
 fun isErrorType(t: SemType): Boolean = t is ClassType && t.cls.isErrorType()
 
 // The classes of error type `t`: one error, a set's members, or the root alone,

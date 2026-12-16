@@ -1,5 +1,9 @@
 // Self-tests for std-test/Assert.k assertions.
 
+import kit.collection.*
+import kit.core.*
+import kit.test.*
+
 class Item(val id: Int) {
     operator fun equals(other: Item): Boolean = id == other.id
     override fun hashCode(): ULong = id.toULong()

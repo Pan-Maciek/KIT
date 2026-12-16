@@ -1,6 +1,9 @@
 // Verifier state, type representation helpers, well-formedness, substitution,
 // bounds, assignability, subtyping, and storage-class rules.
 
+import kit.collection.*
+import kit.core.*
+
 val kVerifyMaxStructSize: UInt = 4096u
 val kVerifyMaxRegs: Int = 65535
 

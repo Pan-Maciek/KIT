@@ -1,7 +1,7 @@
 #include "compiler/support.h"
 
 TEST(front_array_views) {
-  CHECK_EQ(run_output(R"(
+  CHECK_EQ(run_output(R"(import kit.core.*;
 fun sum(a: ReadOnlyArray<Int>): Int {
     var s = 0
     for (x in a) s += x
@@ -78,7 +78,7 @@ fun main() {
 }
 
 TEST(front_std_reading_apis_take_any_array) {
-  CHECK_EQ(run_output(R"(
+  CHECK_EQ(run_output(R"(import kit.core.*;
 fun main() {
     val bytes = "ok".toByteArray()
     val frozen = bytes.toImmutableArray()

@@ -1,7 +1,7 @@
 #include "compiler/support.h"
 
 TEST(front_sdk_string_methods_and_ops) {
-  const char* src = R"(
+  const char* src = R"(import kit.core.*;
     fun matchKw(s: String?): Int = when (s) {
       "fun" -> 1
       "class", "val" -> 2
@@ -67,7 +67,7 @@ TEST(front_sdk_string_substring_utf8) {
 }
 
 TEST(front_sdk_string_builder_and_formatting) {
-  const char* src = R"(
+  const char* src = R"(import kit.core.*;
     fun main(): Int {
       val sb = StringBuilder()
       sb.append("nums:")
@@ -102,7 +102,7 @@ TEST(front_sdk_string_builder_and_formatting) {
 }
 
 TEST(front_sdk_parse_numbers_and_utf8_errors) {
-  std::string out = run_output(R"KIT(
+  std::string out = run_output(R"KIT(import kit.core.*;
     fun pl(s: String): String {
       val v = try parseLong(s) catch {
         is InvalidNumber -> return "invalid"
@@ -192,7 +192,7 @@ TEST(front_sdk_io_file_and_exit) {
   namespace fs = std::filesystem;
   fs::path tmp = fs::temp_directory_path() / std::format("kit_sdk_io_{}.txt", ::getpid());
   std::string p = tmp.string();
-  const char* src = R"(
+  const char* src = R"(import kit.io.*;
     fun runIo(path: String): Int {
       print("out:")
       eprintln("err1")
@@ -238,7 +238,7 @@ TEST(front_sdk_io_file_and_exit) {
 }
 
 TEST(front_sdk_io_stdin_flush_cwd) {
-  const char* src = R"(
+  const char* src = R"(import kit.core.*; import kit.io.*;
     fun emptyCase() {
       val buf = Array<UByte>(4)
       println("n=${try! readStdin(buf, 4)}")

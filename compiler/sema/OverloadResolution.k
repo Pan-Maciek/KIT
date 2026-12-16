@@ -1,4 +1,8 @@
 // Candidate matching and specificity. Argument checking stays in BodyChecker.
+
+import kit.collection.*
+import kit.core.*
+
 class OverloadResolution(val checker: Checker) {
     private val tc: TypeContext = checker.prog.types
 

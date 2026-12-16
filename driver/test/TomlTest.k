@@ -1,5 +1,8 @@
 package driver
 
+import kit.core.*
+import kit.test.*
+
 private fun documentOf(src: String): TomlDocument = try parseToml(src, "kit.toml") catch { else -> panic(ex.message) }
 
 private fun tomlError(src: String): String {

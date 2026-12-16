@@ -1,4 +1,8 @@
 // Keep unread bytes between frames, including a following message from the same read.
+
+import kit.core.*
+import kit.io.*
+
 class LspReader {
     private val buf = Array<UByte>(8192)
     private var at = 0

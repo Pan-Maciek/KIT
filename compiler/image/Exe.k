@@ -2,6 +2,11 @@
 //
 //   [ kit runtime | zero padding to 4 KiB | module image | footer (40 bytes) ]
 
+import kit.collection.*
+import kit.io.*
+
+import kit.core.*
+
 internal val kExeMagic: String = "KITEXE"
 internal val kFooterSize: Int = 40
 internal val kImageAlign: Int = 4096

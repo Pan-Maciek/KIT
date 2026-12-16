@@ -1,5 +1,8 @@
 // Calls of built-ins: `println`, the array constructors and literals, `hashOf`.
 
+import kit.collection.*
+import kit.core.*
+
 class BuiltinCallChecker(val body: BodyChecker) {
     private val checker: Checker = body.checker
     private val prog: Program = body.checker.prog

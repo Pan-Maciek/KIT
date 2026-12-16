@@ -1,3 +1,4 @@
+import kit.core.*
 fun pick(flag: Boolean): String? = if (flag) null else "x"
 
 fun main(args: Array<String>) {

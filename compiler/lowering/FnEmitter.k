@@ -1,6 +1,11 @@
 // Registers, blocks and instruction emission of one IR function.
 
 // The class of the boxes of the struct or primitive of IR type `ir`.
+
+import kit.collection.*
+
+import kit.core.*
+
 internal fun irBoxClassOf(ir: String): String {
     if (ir.startsWith("struct<")) return boxClassName(ir)
     val name = when (ir) {

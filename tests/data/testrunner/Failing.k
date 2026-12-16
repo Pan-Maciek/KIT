@@ -1,3 +1,5 @@
+import kit.io.*
+import kit.test.*
 class Box(val v: Int)
 
 @Test fun wrongInt() { assertThat(2).isEqualTo(3) }

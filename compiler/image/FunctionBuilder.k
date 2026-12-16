@@ -10,6 +10,10 @@
 // A call site's side-table entry (src/ir/ir.h CallInfo, as far as the image
 // stores it): the shared method reference plus the argument registers and type
 // arguments.
+
+import kit.collection.*
+import kit.core.*
+
 class IrCallSite(
     val callee: String,
     val method: String,

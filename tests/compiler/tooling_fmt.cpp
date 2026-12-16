@@ -10,7 +10,7 @@
 
 namespace {
 
-constexpr char kDriver[] = R"KIT(
+constexpr char kDriver[] = R"KIT(import kit.collection.*; import kit.core.*; import kit.io.*;
 // Length-prefixed atoms and explicit list lengths keep the dump unambiguous,
 // including for decoded string literals. Only parser-owned data is recorded.
 private class FmtAstDump {
@@ -470,7 +470,7 @@ import a.b.*
 import a.b.C as D  // duplicate tail
 fun id(x:Int)=((x));
 )K"},
-    {"declarations.k", R"K(@Test private fun testMarker() {}
+    {"declarations.k", R"K(import kit.core.*; @Test private fun testMarker() {}
 @Native("fmt_native") external private fun stub():Int
 sealed internal trait Closed {}
 trait Named { protected fun id():Int }

@@ -1,6 +1,11 @@
 // Operators, equality, type tests, casts and boxing.
 
 // Expressions that compute a value from their operands.
+
+import kit.collection.*
+
+import kit.core.*
+
 internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
     private val prog: Program = lowerer.prog
 

@@ -72,12 +72,20 @@ to each other in any order, including recursively.
   packaged file are named `a.b.c.Name` (in the IR too); `main` keeps its
   name. A simple name resolves to an explicit import, then the file's own
   package, then star imports (two different matches are an ambiguity
-  error), then the root package, which is where std lives and is visible
-  from every file. Unresolved imports and conflicting explicit imports are
-  errors. Fully qualified names also work without an import, in types
-  (`val r: a.b.Rect`, `: a.b.Base()`) and expressions (`a.b.Rect(1, 2)`,
-  `a.b.counter += 1`, `a.b.Kind.Big`); a local, property or top-level
-  declaration with the package's first name shadows the package.
+  error), then the root package. There is no implicit prelude: the standard
+  library lives in explicit packages and every file must import the ones it
+  uses. `kit.core` holds the language-critical types and helpers (`Any`,
+  `Error`, `Exception`, `ValueType`, `Tuple`, `String`, `StringBuilder`,
+  conversions and primitive method classes), `kit.collection` holds `List`,
+  `Map`, `Set` and `Result`, `kit.text` holds ASCII helpers, `kit.io` holds
+  streams, files and `ByteBuffer`, `kit.json` holds JSON, and `kit.test`
+  holds test assertions (visible to test builds). Built-in scalar types,
+  `String`, `Any` and `println` are language builtins. Unresolved imports and
+  conflicting explicit imports are errors. Fully qualified names also work
+  without an import, in types (`val r: a.b.Rect`, `: a.b.Base()`) and
+  expressions (`a.b.Rect(1, 2)`, `a.b.counter += 1`, `a.b.Kind.Big`); a
+  local, property or top-level declaration with the package's first name
+  shadows the package.
 - Classes are always final (no class inherits from another, since stage 2E: the IR, linker, JIT and
   runtime have no class parent or vtable), and have an optional primary
   constructor, supertype list of traits, and body:
@@ -464,14 +472,15 @@ function types and lambda literals:
   `Tuple`, which prints the elements (`(1, a)`, `(x = 1, y = 2)`); it reads
   them by reflection, so a `Char` element prints as its code. Collections
   have no `toString()` of their own yet.
-- `String` is a regular class in the bundled SDK (`std/String.k`) backed by
-  a `private inline val` byte array (one heap object, no trailing NUL). Methods include `length` (UTF-8
+- `String` is a regular class in the bundled SDK (`std/String.k`, package
+  `kit.core`) backed by a `private inline val` byte array (one heap object,
+  no trailing NUL). Methods include `length` (UTF-8
   byte length), `isEmpty()`, `byteAt(i)`, `toByteArray()`, `equals(other)`,
   `compareTo(other)`, `hashCode()`, `plus(other)`, `substring(start, end)`,
   `substring(start)`, `startsWith`, `endsWith`, `indexOf` (of a `Char`, a
   `String` or a `UByte` from an offset), and `contains`. Operators `==`/`!=` (structural
   equality), `+` (concatenation), and `when (s)` on `String` subjects work.
-- `StringBuilder` (`std/StringBuilder.k`: `append` of a `String` or a
+- `StringBuilder` (`std/StringBuilder.k`, package `kit.core`: `append` of a `String` or a
   `Int`, `Long`, `UInt`, `ULong`, `Double`, `Boolean` or `Char`, `appendByte` for a raw byte, `appendJoined`,
   and the top-level `joinToString(parts, separator)`); `stringFromBytes`
   (`InvalidUtf8!String`: the bytes must be valid UTF-8),
@@ -484,28 +493,33 @@ function types and lambda literals:
   `doubleToBits` (the 64-bit pattern of a double) and `isValidUtf8`
   (`std/Conversions.k`);
   `isAsciiDigit`/`isAsciiLetter`/`isAsciiLetterOrDigit`/`isAsciiHexDigit`/
-  `hexDigitValue`, each of a `Char` or an `Int` (`std/Ascii.k`).
-- Collections: `List`/`MutableList`/`ArrayList` (`std/List.k`; `List` has the
+  `hexDigitValue`, each of a `Char` or an `Int` (`std/Ascii.k`, package `kit.text`).
+- Collections (package `kit.collection`): `List`/`MutableList`/`ArrayList`
+  (`std/List.k`). `List` requires only `size()` and `get(index)`; it provides
+  default `isEmpty`, `indexOf`, `contains`, `toArray`, `last` and the
   higher-order methods `forEach`, `map`, `filter`, `any`, `all`, `none`, `fold`
-  and `indexOfFirst`, with default bodies an implementing class may override.
-  They fail with the errors of their function argument and stop at the first
-  one: `try paths.map { try readFile(it) }`; with a function that cannot fail
-  they need no `try`. Each has an error parameter, so an override declares it
-  too: `override fun <R, error E = {}> map(transform: (T) -> E!R): E!ArrayList<R>`),
-  `Map`/`MutableMap`/`HashMap` (`std/Map.k`), and `Set`/`MutableSet`/`HashSet`
-  (`std/Set.k`). There is no `Pair` class: use a tuple. The SDK is every
-  `std/*.k` file (flat: no subdirectories).
-- `Result<T, error E>` (`std/Result.k`): the outcome of a fallible call as a
+  and `indexOfFirst`, which an implementing class may override. `map` and
+  `filter` return `List` (`E!List<R>` / `E!List<T>`). They fail with the errors
+  of their function argument and stop at the first one:
+  `try paths.map { try readFile(it) }`; with a function that cannot fail they
+  need no `try`. Each has an error parameter, so an override declares it too:
+  `override fun <R, error E = {}> map(transform: (T) -> E!R): E!List<R>`.
+  `MutableList` provides `addAll`, `remove(element)` and `pop`. `Map`/`MutableMap`/
+  `HashMap` (`std/Map.k`) expose `MapEntry`, `entries()`, `containsValue` and
+  `forEach`/`any`/`all`/`none`; `Set`/`MutableSet`/`HashSet` (`std/Set.k`) expose
+  the same higher-order methods, along with `toList`; `hashSetOf()` matches
+  `arrayListOf()`/`hashMapOf()`. There is no `Pair` class: use a tuple.
+- `Result<T, error E>` (`std/Result.k`, package `kit.collection`): the outcome of a fallible call as a
   value, to store or pass around. `resultOf { try f() }` runs a function and
   keeps what it returns or fails with; `resultOk(value)` and `resultErr(e)`
   make one directly (from the expected type, or with type arguments).
   `isOk()`, `isError()`, `valueOrNull()`, `errorOrNull()`, and `unwrap()`,
   which fails with the stored error. A success holding `null` is not a
   failure. `T` cannot be `Unit`, like any type argument.
-- `ByteBuffer` (`std/ByteBuffer.k`: `put` of a `UByte`, little-endian
+- `ByteBuffer` (`std/ByteBuffer.k`, package `kit.io`: `put` of a `UByte`, little-endian
   `putUShort`/`putUInt`, `putAll`, `toImmutableArray()`), with `readUShort`,
   `readUInt` and `copyOfRange` on arrays of `UByte`.
-- `std/IO.k` provides `print`, `eprint`, `eprintln`, `exitProcess`, `isFile` and
+- `std/IO.k` (package `kit.io`) provides `print`, `eprint`, `eprintln`, `exitProcess`, `isFile` and
   `isDirectory`, and the file system functions, which fail with typed errors
   (`error set IoError = { NotFound, PermissionDenied, IsDirectory, NotDirectory,
   InvalidUtf8, IoFailure }`; an `IoFailure(path, message)` is any other failure, with the
@@ -518,6 +532,9 @@ function types and lambda literals:
   where the reason does not matter. std is a module of its own: it is compiled once (when kit is built) into a
   module part that every program is linked with; programs are type-checked against its
   sources. (Removing unused std code at link time is not done yet.)
+- JSON (`std/Json.k`, package `kit.json`): `JsonValue` and its sealed implementations,
+  `jsonObject`/`jsonArray` builders, `parseJson`, and `JsonParseError`. `JsonArray.items`
+  and `JsonObject.entries` are read-only `List` views; `addAll` appends existing values.
 - `println()` and `println(x)` for any value a string template accepts:
   primitives, `String`, `null`, objects, structs and enums, nullable or not
   (backed by the temporary `print.*` IR ops).

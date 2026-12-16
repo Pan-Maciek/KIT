@@ -1,6 +1,9 @@
 // A source file: `package` and imports, the top-level declaration loop, functions,
 // top-level properties and type aliases.
 
+import kit.collection.*
+import kit.core.*
+
 class DeclParser(private val parser: Parser) {
     private val c: ParserCursor = parser.cursor
 

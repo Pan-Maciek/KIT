@@ -22,7 +22,7 @@ std::string exceptions_output(std::string_view src) {
   return first;
 }
 
-constexpr std::string_view kDecls = R"(
+constexpr std::string_view kDecls = R"(import kit.collection.*; import kit.core.*;
 trait AppException : Exception
 class AppError(val message: String) : AppException
 class Missing(val message: String, val key: Int) : AppException
@@ -132,7 +132,7 @@ fun main() {
 }
 
 TEST(exceptions_leave_loops_and_go_through_lambdas_and_virtual_calls) {
-  CHECK_EQ(exceptions_output(R"(
+  CHECK_EQ(exceptions_output(R"(import kit.collection.*; import kit.core.*;
 trait Shape { fun area(): Int }
 class Square(val side: Int) : Shape {
   override fun area(): Int = if (side < 0) throw IllegalStateException("negative") else side * side
@@ -167,7 +167,7 @@ fun main() {
 }
 
 TEST(exceptions_handlers_see_the_last_values_of_locals) {
-  CHECK_EQ(exceptions_output(R"(
+  CHECK_EQ(exceptions_output(R"(import kit.core.*;
 struct P(var x: Int, var y: Int)
 fun zero(): Int = 0
 fun nested(): Int {
@@ -215,7 +215,7 @@ fun main() {
 }
 
 TEST(exceptions_catch_runtime_faults) {
-  std::string out = exceptions_output(R"(
+  std::string out = exceptions_output(R"(import kit.collection.*; import kit.core.*;
 class Node(var v: Int) { fun get(): Int = v }
 fun div(a: Int, b: Int): Int = a / b
 fun rem(a: Long, b: Long): Long = a % b
@@ -256,7 +256,7 @@ TEST(exceptions_catch_faults_in_compiled_hot_code) {
   jit.tier_loops = 50;
   jit.t1_calls = 100;
   jit.t1_loops = 200;
-  Module m = compile_ok(R"(
+  Module m = compile_ok(R"(import kit.core.*;
 class Bad(val code: Int) : Exception { val message: String = "bad" }
 class Cell(var v: Int)
 fun pick(i: Int): Cell? = if (i % 7 == 3) null else Cell(i)
@@ -325,7 +325,7 @@ fun main() {
 }
 
 TEST(exceptions_from_global_initializers_and_to_string) {
-  CHECK_EQ(exceptions_output(R"(
+  CHECK_EQ(exceptions_output(R"(import kit.core.*;
 fun zero(): Int = 0
 val seed: Int = 10 / zero()
 class Loud { override fun toString(): String { panic("toString failed") } }
@@ -338,7 +338,7 @@ fun main() {
 }
 
 TEST(exceptions_try_bang_throws_the_error) {
-  CHECK_EQ(exceptions_output(R"(
+  CHECK_EQ(exceptions_output(R"(import kit.core.*;
 error object Missing
 error class Timeout(val ms: Int)
 error set NetError = { Missing, Timeout }
@@ -406,9 +406,9 @@ TEST(exceptions_uncaught_report_their_class_and_trace) {
   // Rethrown: still where it was first thrown.
   err = runtime_error(program("fun main() { try { through(2) } catch (e: AppException) { throw e } }"));
   CHECK(contains(err, "uncaught exception AppError: app\n  at raise "));
-  CHECK(contains(runtime_error("fun main() { throw IllegalStateException(\"\") }"), "uncaught exception IllegalStateException\n  at main"));
+  CHECK(contains(runtime_error("import kit.core.*; fun main() { throw IllegalStateException(\"\") }"), "uncaught exception IllegalStateException\n  at main"));
   // A fault nothing catches is reported as the fault, inside a `try` for others too.
-  err = runtime_error(R"(
+  err = runtime_error(R"(import kit.core.*;
 fun main() {
   try { val a = Array<Int>(1) { 0 }; println(a[3]) } catch (e: NullPointerException) { println("no") }
 }

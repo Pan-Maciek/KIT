@@ -1,6 +1,10 @@
 // The owner of the current FnState: entering and leaving bodies, local scopes,
 // name lookup, and what lambdas capture from the enclosing states.
 
+import kit.collection.*
+
+import kit.core.*
+
 class BodyScopes(val checker: Checker) {
     private var cur: FnState? = null  // null outside function bodies and initializers
 

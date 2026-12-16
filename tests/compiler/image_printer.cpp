@@ -26,7 +26,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-const char* kDriver = R"(
+const char* kDriver = R"(import kit.core.*; import kit.io.*;
 fun decodeHexBytes(hex: String): ImmutableArray<UByte> {
     val n = hex.length / 2
     val out = Array<UByte>(n)

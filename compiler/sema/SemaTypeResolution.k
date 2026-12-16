@@ -1,6 +1,9 @@
 // From type syntax to types: built-in and declared names, aliases, and the
 // type arguments a type test takes from its subject.
 
+import kit.collection.*
+import kit.core.*
+
 class TypeResolution(val checker: Checker) {
     private val prog: Program = checker.prog
     private val tc: TypeContext = checker.prog.types

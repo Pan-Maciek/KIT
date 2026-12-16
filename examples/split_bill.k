@@ -1,5 +1,9 @@
 // kit run examples/split_bill.k 1000 Ada Ben Cy
 // Amounts are in cents. Split the remainder in input order without rounding.
+
+import kit.core.*
+import kit.io.*
+
 type Share = (name: String, cents: Int)
 
 fun split(total: Int, people: Array<String>, emit: (Share) -> Unit) {

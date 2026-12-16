@@ -4,6 +4,10 @@
 //   count * { u32 nameLen, u8[nameLen] utf8Name, u32 dataLen, u8[dataLen] data }
 
 
+import kit.collection.*
+import kit.core.*
+import kit.io.*
+
 class ImgResource(val name: String, val data: ReadOnlyArray<UByte>)
 
 fun encodeResourcesSection(resources: ArrayList<ImgResource>): ImmutableArray<UByte> {

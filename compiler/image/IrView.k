@@ -3,6 +3,11 @@
 // (`%x`, immediates, labels) stays inside the lowering.
 
 // The block's instructions in order; the function's entry prefix leads the first block.
+
+import kit.collection.*
+
+import kit.core.*
+
 fun irBlockInstrs(fn: IrFunction, index: Int): ArrayList<IrInstr> {
     val out = ArrayList<IrInstr>()
     if (index == 0) out.addAll(fn.entryPrefix)

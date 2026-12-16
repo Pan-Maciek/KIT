@@ -1,6 +1,9 @@
 // Per-opcode IR instruction verification: reference, member, type, global,
 // heap, call and closure operations.
 
+import kit.collection.*
+import kit.core.*
+
 private fun checkReg(vc: VerifyContext, r: Int, role: String): Boolean {
     if (r == kImgNoReg) {
         vc.error("missing $role register")

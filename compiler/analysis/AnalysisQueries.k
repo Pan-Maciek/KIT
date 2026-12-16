@@ -1,3 +1,6 @@
+import kit.collection.*
+import kit.core.*
+
 private fun covers(s: Span, fileId: Int, offset: Int): Boolean =
     s.fileId == fileId && offset in s.start..<s.end()
 

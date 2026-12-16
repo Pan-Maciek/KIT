@@ -1,17 +1,88 @@
+package kit.collection
+
 // Maps: Map, MutableMap, HashMap.
 
+/// One key/value pair of a map, in the map's iteration order.
+struct MapEntry<K, V>(val key: K, val value: V)
+
+/// A read-only map from keys to values.
+///
+/// Iteration order is unspecified unless a concrete implementation says
+/// otherwise. Keys use `==` and `hashCode()`.
 trait Map<K, V> {
+    /// The number of entries.
     fun size(): Int
-    fun isEmpty(): Boolean
+
+    /// Whether the map has no entries.
+    fun isEmpty(): Boolean = size() == 0
+
+    /// Whether `key` is present, even when its value is null.
     fun containsKey(key: K): Boolean
+
+    /// Whether `key` is present. Same as `containsKey(key)`.
     operator fun contains(key: K): Boolean = containsKey(key)
+
+    /// The value for `key`, or null when the key is absent.
     operator fun get(key: K): V?
+
+    /// The value for `key`, or `defaultValue` when the key is absent.
     fun getOrDefault(key: K, defaultValue: V): V
+
+    /// The keys in the map's iteration order.
     fun keys(): List<K>
+
+    /// The values in the map's iteration order.
     fun values(): List<V>
 
-    // Maps are equal if they map the same keys to equal values. A map class
-    // overrides hashCode() to match.
+    /// Every entry in the map's iteration order.
+    fun entries(): List<MapEntry<K, V>>
+
+    /// Whether some entry has a value equal to `value`.
+    fun containsValue(value: V): Boolean {
+        val es = entries()
+        for (i in 0 until es.size()) {
+            if (es[i].value == value) return true
+        }
+        return false
+    }
+
+    // The higher-order methods fail with whatever their function argument fails
+    // with (`error E`), stopping at the first error.
+
+    /// Calls `action` on each key and value.
+    fun <error E = {}> forEach(action: (K, V) -> E!Unit): E!Unit {
+        val es = entries()
+        for (i in 0 until es.size()) {
+            val e = es[i]
+            try action(e.key, e.value)
+        }
+    }
+
+    /// Whether `predicate` is true for at least one entry.
+    fun <error E = {}> any(predicate: (K, V) -> E!Boolean): E!Boolean {
+        val es = entries()
+        for (i in 0 until es.size()) {
+            val e = es[i]
+            if (try predicate(e.key, e.value)) return true
+        }
+        return false
+    }
+
+    /// Whether `predicate` is true for every entry (true for an empty map).
+    fun <error E = {}> all(predicate: (K, V) -> E!Boolean): E!Boolean {
+        val es = entries()
+        for (i in 0 until es.size()) {
+            val e = es[i]
+            if (!try predicate(e.key, e.value)) return false
+        }
+        return true
+    }
+
+    /// Whether `predicate` is false for every entry.
+    fun <error E = {}> none(predicate: (K, V) -> E!Boolean): E!Boolean = !try any(predicate)
+
+    /// Maps are equal if they map the same keys to equal values. A map class
+    /// overrides `hashCode()` to match.
     operator fun equals(other: Map<K, V>): Boolean {
         if (size() != other.size()) return false
         val mine = keys()
@@ -22,16 +93,28 @@ trait Map<K, V> {
         return true
     }
 
+    /// The hash code matching `equals`: a map class overrides it.
     override fun hashCode(): ULong
 }
 
+/// A map that can be changed.
 trait MutableMap<K, V> : Map<K, V> {
+    /// Stores `value` under `key` and returns the previous value, or null.
     fun put(key: K, value: V): V?
+
+    /// Stores `value` under `key`. Same as `put`, without the old value.
     operator fun set(key: K, value: V)
+
+    /// Removes `key` and returns its previous value, or null.
     fun remove(key: K): V?
+
+    /// Removes all entries.
     fun clear()
 }
 
+/// A `MutableMap` using open addressing with linear probing.
+///
+/// Iteration order is unspecified (currently hash-slot order).
 class HashMap<K, V> : MutableMap<K, V> {
     // Open addressing with linear probing.
     // states[i]: 0 = empty, 1 = occupied, 2 = tombstone
@@ -41,7 +124,10 @@ class HashMap<K, V> : MutableMap<K, V> {
     private var count: Int = 0
     private var used: Int = 0
 
+    /// The number of entries.
     override fun size(): Int = count
+
+    /// Whether the map has no entries.
     override fun isEmpty(): Boolean = count == 0
 
     private fun findSlot(key: K): Int {
@@ -51,7 +137,7 @@ class HashMap<K, V> : MutableMap<K, V> {
             val st = states[idx].toInt()
             if (st == 0) return -1
             if (st == 1 && keyArr[idx] == key) return idx
-            idx = (idx + 1) and mask
+            idx = idx + 1 and mask
         }
     }
 
@@ -71,20 +157,24 @@ class HashMap<K, V> : MutableMap<K, V> {
         }
     }
 
+    /// Whether `key` is present, even when its value is null.
     override fun containsKey(key: K): Boolean = findSlot(key) >= 0
 
+    /// The value for `key`, or null when the key is absent.
     override fun get(key: K): V? {
         val slot = findSlot(key)
         if (slot < 0) return null
         return valArr[slot]
     }
 
+    /// The value for `key`, or `defaultValue` when the key is absent.
     override fun getOrDefault(key: K, defaultValue: V): V {
         val slot = findSlot(key)
         if (slot < 0) return defaultValue
         return valArr[slot]
     }
 
+    /// Stores `value` under `key` and returns the previous value, or null.
     override fun put(key: K, value: V): V? {
         val slot = findSlot(key)
         if (slot >= 0) {
@@ -97,7 +187,7 @@ class HashMap<K, V> : MutableMap<K, V> {
         }
         val mask = states.size - 1
         var idx = hashOf(key).toInt() and mask
-        while (states[idx].toInt() == 1) idx = (idx + 1) and mask
+        while (states[idx].toInt() == 1) idx = idx + 1 and mask
         if (states[idx].toInt() == 0) used++
         states[idx] = 1.toByte()
         keyArr[idx] = key
@@ -106,10 +196,12 @@ class HashMap<K, V> : MutableMap<K, V> {
         return null
     }
 
+    /// Stores `value` under `key`. Same as `put`, without the old value.
     override fun set(key: K, value: V) {
         put(key, value)
     }
 
+    /// Removes `key` and returns its previous value, or null.
     override fun remove(key: K): V? {
         val slot = findSlot(key)
         if (slot < 0) return null
@@ -121,6 +213,7 @@ class HashMap<K, V> : MutableMap<K, V> {
         return old
     }
 
+    /// Removes all entries.
     override fun clear() {
         for (i in 0 until states.size) {
             if (states[i].toInt() == 1) {
@@ -133,6 +226,7 @@ class HashMap<K, V> : MutableMap<K, V> {
         used = 0
     }
 
+    /// The hash code matching `equals`, independent of key order.
     override fun hashCode(): ULong {
         var h = 0uL
         for (i in 0 until states.size) {
@@ -141,6 +235,7 @@ class HashMap<K, V> : MutableMap<K, V> {
         return h
     }
 
+    /// The keys in hash-slot order.
     override fun keys(): List<K> {
         val out = ArrayList<K>()
         for (i in 0 until states.size) {
@@ -149,6 +244,7 @@ class HashMap<K, V> : MutableMap<K, V> {
         return out
     }
 
+    /// The values in hash-slot order.
     override fun values(): List<V> {
         val out = ArrayList<V>()
         for (i in 0 until states.size) {
@@ -156,6 +252,16 @@ class HashMap<K, V> : MutableMap<K, V> {
         }
         return out
     }
+
+    /// The entries in hash-slot order.
+    override fun entries(): List<MapEntry<K, V>> {
+        val out = ArrayList<MapEntry<K, V>>()
+        for (i in 0 until states.size) {
+            if (states[i].toInt() == 1) out.add(MapEntry(keyArr[i], valArr[i]))
+        }
+        return out
+    }
 }
 
+/// An empty `HashMap`.
 fun <K, V> hashMapOf(): HashMap<K, V> = HashMap<K, V>()

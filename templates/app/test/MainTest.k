@@ -1,3 +1,5 @@
+import kit.test.*
+
 @Test
 fun greetsGuestsByNameOrProject() {
     assertThat(greeting(null, Tone.Friendly)).isEqualTo("Hello, {{name}}!")

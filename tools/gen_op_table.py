@@ -196,6 +196,9 @@ def generate() -> str:
     add("// each one the base opcode byte, the `mod` spelling and the operand shape the")
     add("// native writer stores (src/image/image.cpp `write_instr`).")
     add("")
+    add("import kit.collection.*")
+    add("import kit.core.*")
+    add("")
     def enum_lines(header: str, entries: list[str]) -> None:
         add(header)
         for at in range(0, len(entries), 6):

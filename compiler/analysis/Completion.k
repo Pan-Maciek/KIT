@@ -1,3 +1,8 @@
+import kit.collection.*
+import kit.text.*
+
+import kit.core.*
+
 class CompletionCandidate(
     val label: String, val kind: Int, val detail: String, val docComment: String,
     val insertText: String, val sortKey: String

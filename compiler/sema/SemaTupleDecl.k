@@ -3,6 +3,10 @@
 //       operator fun equals(other: ...): Boolean = x == other.x && y == other.y
 //       override fun hashCode(): ULong = hashOf(x) * 31uL + hashOf(y)
 //   }
+
+import kit.collection.*
+import kit.core.*
+
 internal fun tupleClassDecl(shape: TupleShape): ClassDecl {
     val loc = shape.loc
     val name = shape.className()
@@ -43,7 +47,7 @@ internal fun tupleClassDecl(shape: TupleShape): ClassDecl {
     members.add(ClassMember(ClassMemberKind.Method, null, null, equalsFn))
     members.add(ClassMember(ClassMemberKind.Method, null, null, hashFn))
     val supertypes = ArrayList<SuperTypeEntry>()
-    supertypes.add(SuperTypeEntry("Tuple", loc, ArrayList<TypeNode>(), false, ArrayList<Expr>()))
+    supertypes.add(SuperTypeEntry("kit.core.Tuple", loc, ArrayList<TypeNode>(), false, ArrayList<Expr>()))
     val decl = ClassDecl(name, loc, typeParams, false, false, false,
         params, supertypes, ArrayList<EnumEntryDecl>(), members)
     decl.tuple = shape

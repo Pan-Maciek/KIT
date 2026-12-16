@@ -53,7 +53,7 @@ TEST(front_generics_classes_interfaces_functions) {
 // Objects have no identity hash: a class that does not override hashCode()
 // traps when hashed. Enum entries hash by ordinal.
 TEST(front_hash_code_not_implemented) {
-  const char* src = R"kit(
+  const char* src = R"kit(import kit.collection.*;
     class Item
     enum class Color { Red, Green }
     enum class Own { A; override fun hashCode(): ULong = 5uL }
@@ -73,7 +73,7 @@ TEST(front_hash_code_not_implemented) {
   )kit";
   CHECK_EQ(run_int(src), 1111);
   const std::string item = "hashCode() is not implemented for Item";
-  const std::string p = "class Item\nfun <T> generic(x: T): ULong = hashOf(x)\n";
+  const std::string p = "import kit.collection.*; class Item\nfun <T> generic(x: T): ULong = hashOf(x)\n";
   CHECK(contains(runtime_error(p + "fun main() { hashOf(Item()) }"), item));
   CHECK(contains(runtime_error(p + "fun main() { generic(Item()) }"), item));
   CHECK(contains(runtime_error(p + "fun main() { Item().hashCode() }"), item));
@@ -84,7 +84,7 @@ TEST(front_hash_code_not_implemented) {
 // Any is the supertype of every reference: classes, interfaces, String,
 // arrays and function values; `is` / `as` get the object back.
 TEST(front_any) {
-  const char* src = R"kit(
+  const char* src = R"kit(import kit.collection.*; import kit.core.*;
     trait Named { fun name(): String }
     class A(val x: Int) : Named { override fun name(): String = "a" }
     fun pick(first: Boolean, a: Any, s: String): Any = if (first) a else s
@@ -122,7 +122,7 @@ TEST(front_any) {
 
 // Named tuples, `type` aliases and destructuring.
 TEST(front_tuples) {
-  const char* src = R"kit(
+  const char* src = R"kit(import kit.collection.*; import kit.core.*;
     type Point = (x: Int, y: Int)
     type Size = (w: Int, h: Int)
     val origin: Point = (0, 0)
@@ -171,7 +171,7 @@ TEST(front_tuples) {
 
 // `operator fun equals`: `==`, `!=`, `when` and generic collections use it.
 TEST(front_operator_equals) {
-  const char* src = R"kit(
+  const char* src = R"kit(import kit.collection.*;
     trait PointLike {
       val x: Int
       operator fun equals(other: PointLike): Boolean = x == other.x
@@ -236,7 +236,7 @@ TEST(front_operator_equals) {
 // Any.equals / Any.hashCode: `==` dispatches on the object when the static type
 // does not decide, and every reference, arrays included, has both.
 TEST(front_any_equals) {
-  const char* src = R"kit(
+  const char* src = R"kit(import kit.core.*;
     trait Shape
     class Circle(val r: Int) : Shape {
       operator fun equals(other: Circle): Boolean = r == other.r
@@ -277,7 +277,7 @@ TEST(front_any_equals) {
 // `==` on Doubles is IEEE; through a type parameter NaN equals NaN, so it can be
 // found again in a collection.
 TEST(front_nan_equality) {
-  const char* src = R"kit(
+  const char* src = R"kit(import kit.collection.*;
     fun <T> same(a: T, b: T): Boolean = a == b
     fun main(): Int {
       val nan = 0.0 / 0.0
@@ -300,7 +300,7 @@ TEST(front_nan_equality) {
 
 // Tuples and std's lists, sets and maps compare and hash by contents.
 TEST(front_std_content_equality) {
-  const char* src = R"kit(
+  const char* src = R"kit(import kit.collection.*; import kit.core.*;
     fun list(a: String, b: String): ArrayList<String> {
       val l = ArrayList<String>()
       l.add(a)
@@ -359,7 +359,7 @@ TEST(front_generics_errors) {
 // kitc emits generic IR (docs/internals/ir.md "Generics"): one ArrayList class with a
 // type parameter and one body per method, whatever it is instantiated with.
 TEST(front_kitc_generics_emitted_once) {
-  const char* src = R"kit(
+  const char* src = R"kit(import kit.collection.*;
     fun main(): Int {
       val a = ArrayList<String>()
       a.add("x")
@@ -428,7 +428,7 @@ TEST(front_kitc_generics_emitted_once) {
 }
 
 TEST(front_collections_arraylist) {
-  const char* src = R"kit(
+  const char* src = R"kit(import kit.collection.*;
     fun sumList(xs: List<Int>): Int {
       var s = 0
       for (x in xs) s += x
@@ -471,7 +471,7 @@ TEST(front_collections_arraylist) {
 }
 
 TEST(front_collections_hashmap) {
-  const char* src = R"kit(
+  const char* src = R"kit(import kit.collection.*; import kit.core.*;
     enum class Color { Red, Green, Blue }
 
     class IntBox(var value: Int)
@@ -538,7 +538,7 @@ TEST(front_collections_hashmap) {
 // Open, abstract, override and interface methods with their own type parameters:
 // each (receiver class, type arguments) pair runs its own body.
 TEST(front_generic_virtual_methods) {
-  const char* src = R"kit(
+  const char* src = R"kit(import kit.collection.*;
     trait Source<T> {
       fun get(): T
       fun <R> map(f: (T) -> R): R = f(get())
@@ -610,7 +610,7 @@ TEST(front_generic_virtual_methods) {
 TEST(front_generic_virtual_list_defaults) {
   // `List<T>.map` returns a list that has a `map` of its own: instance slots
   // are declared only where a class derives from the instance.
-  const char* src = R"kit(
+  const char* src = R"kit(import kit.collection.*;
     class Three : List<Int> {
       override fun size(): Int = 3
       override fun get(index: Int): Int = index + 1
@@ -618,7 +618,7 @@ TEST(front_generic_virtual_list_defaults) {
       override fun contains(element: Int): Boolean = indexOf(element) >= 0
       override fun indexOf(element: Int): Int = indexOfFirst({ it == element })
       override fun hashCode(): ULong = 3UL
-      override fun <R, error E = {}> map(transform: (Int) -> E!R): E!ArrayList<R> {
+      override fun <R, error E = {}> map(transform: (Int) -> E!R): E!List<R> {
         val out = ArrayList<R>()
         out.add(try transform(100))
         return out

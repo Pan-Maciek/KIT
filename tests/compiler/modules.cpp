@@ -93,7 +93,7 @@ TEST(front_overload_signatures_packages_and_modules) {
   SourceFile fb{"b.k", "package b\nclass Foo(val v: Int)\n", "mod_a"};
   SourceFile fc{"c.k", "class Bar(val v: Int)\n", "mod-b"};
   SourceFile fapp{"m.k",
-                  "fun tag(x: a.Foo): Int = x.v\n"
+                  "import kit.collection.*; fun tag(x: a.Foo): Int = x.v\n"
                   "fun tag(x: b.Foo): Int = x.v * 10\n"
                   "fun tag(x: Bar): Int = x.v * 100\n"
                   "fun tag(x: ArrayList<Int>): Int = x.size()\n"

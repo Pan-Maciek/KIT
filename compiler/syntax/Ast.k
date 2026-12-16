@@ -1,5 +1,8 @@
 // AST definitions for the self-hosted kit compiler.
 
+import kit.collection.*
+import kit.core.*
+
 class TypeNode(
     val name: String,
     val loc: SourceLoc,

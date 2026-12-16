@@ -2,6 +2,10 @@
 
 // IR type of a value of type `t`. Nullability is precise: `Foo?` is
 // `ref<Foo?>`, `Foo` is `ref<Foo>`, `Array<Foo?>` is `ref<Array<Foo?>>`.
+
+import kit.collection.*
+import kit.core.*
+
 fun irTypeOf(t: SemType): String {
     if (t.irCache.isEmpty()) t.irCache = computeIrType(t, null).render()
     return t.irCache

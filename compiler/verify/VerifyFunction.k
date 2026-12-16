@@ -2,6 +2,10 @@
 // registers, CFG/block labels/terminators, definite assignment dataflow,
 // and readonly-field initialization rules (the structural construction proof).
 
+import kit.collection.*
+
+import kit.core.*
+
 fun isTerminatorOp(op: Opcode): Boolean {
     if (isTryCall(op)) return true
     val shape = irOpLookup(op, TypeKind.Void)

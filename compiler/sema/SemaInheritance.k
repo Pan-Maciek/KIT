@@ -1,5 +1,8 @@
 // Supertypes, interface order, vtables, and what a class has to implement.
 
+import kit.collection.*
+import kit.core.*
+
 class Inheritance(val checker: Checker, private val instances: InstanceTable) {
     private val prog: Program = checker.prog
 

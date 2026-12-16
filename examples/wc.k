@@ -1,5 +1,8 @@
 // kit run examples/wc.k -- README.md examples/wc.k
 // Like wc -lwc, count LF bytes, ASCII-whitespace-delimited words and UTF-8 bytes.
+
+import kit.io.*
+
 struct Counts(val lines: Int, val words: Int, val bytes: Int) {
     operator fun plus(other: Counts): Counts =
         Counts(lines + other.lines, words + other.words, bytes + other.bytes)

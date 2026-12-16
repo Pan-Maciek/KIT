@@ -1,5 +1,7 @@
 package driver
 
+import kit.core.*
+
 // '/'-separated paths, as text: nothing here touches the file system.
 
 // `path` relative to `dir`, unless it is absolute.

@@ -6,6 +6,8 @@
 //   "long lived", depth, check      a tree that survives all of the above
 // and returns the sum of all checks. A tree of depth d has 2^(d+1)-1 nodes.
 
+import kit.core.*
+
 class TreeNode(val left: TreeNode?, val right: TreeNode?)
 
 fun bottomUpTree(depth: Int): TreeNode =

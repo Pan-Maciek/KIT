@@ -8,6 +8,10 @@
 // string index while `const.i64` writes a constant-pool index.
 
 // The immediate's 64-bit value: the constant-pool entry, or the inline bits.
+
+import kit.collection.*
+import kit.core.*
+
 private fun immBits(imm: IrImm): Long = when (imm) {
     is IrIntImm -> imm.value
     is IrF64Imm -> doubleToBits(imm.value)

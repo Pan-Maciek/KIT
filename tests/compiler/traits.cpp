@@ -177,7 +177,7 @@ TEST(front_traits_params_init_and_order) {
 }
 
 TEST(front_traits_catch_and_throw) {
-  CHECK_EQ(run_int(R"kit(
+  CHECK_EQ(run_int(R"kit(import kit.core.*;
     trait Tagged { val tag: String }
     class MyEx(val code: Int) : Exception, Tagged {
         val message: String = "my"

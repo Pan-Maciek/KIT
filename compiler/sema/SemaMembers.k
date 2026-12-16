@@ -1,5 +1,9 @@
 // A candidate of an overloaded name: `fn` is the method, function or generic
 // definition; `params` its parameter types as seen on `owner` (null: top level).
+
+import kit.collection.*
+import kit.core.*
+
 class Overload(val fn: FunSym, val params: ArrayList<SemType>, val owner: ClassSym?)
 
 // Member lookup over a class and its supertypes, overload sets, and the

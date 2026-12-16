@@ -2,6 +2,11 @@
 
 // One value an object literal evaluates before it allocates. `srcOwner`: the expression names another object's
 // `inline` array, and its register is that object.
+
+import kit.collection.*
+
+import kit.core.*
+
 internal class LitOp(val expr: Expr, val want: String, val srcOwner: Boolean)
 
 // Lowers an object literal. Every value (the fields as written, then the defaults of those left out) is computed

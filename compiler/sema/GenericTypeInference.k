@@ -1,5 +1,9 @@
 // Type-argument inference from type patterns in signatures and expected types.
 
+import kit.collection.*
+
+import kit.core.*
+
 class GenericTypeInference(val checker: Checker) {
     private val tc: TypeContext = checker.prog.types
 
@@ -165,7 +169,7 @@ class GenericTypeInference(val checker: Checker) {
         inferred: HashMap<String, SemType>
     ): Boolean {
         val gt = c.genericTemplate
-        if (gt != null && gt.name == pat.name && pat.args.size() <= c.typeArgs.size()) {
+        if (gt != null && simpleNameOf(gt.name) == simpleNameOf(pat.name) && pat.args.size() <= c.typeArgs.size()) {
             for (i in 0 until pat.args.size()) {
                 unifyTypePattern(pat.args[i], c.typeArgs[i], tpNames, ownerEnv, inferred)
             }

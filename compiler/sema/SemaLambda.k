@@ -1,5 +1,8 @@
 // Lambda expressions.
 
+import kit.collection.*
+import kit.core.*
+
 class LambdaChecker(val body: BodyChecker) {
     private val checker: Checker = body.checker
     private val tc: TypeContext = body.checker.prog.types

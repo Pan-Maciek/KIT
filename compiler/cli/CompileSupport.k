@@ -2,6 +2,11 @@
 
 import driver.*
 
+import kit.collection.*
+import kit.core.*
+import kit.io.*
+import kit.json.*
+
 // Why a program could not be compiled, linked or loaded: the complete message for the
 // user. The lower layers (`DriverError`, `ImageError`, `LinkError`, `ExeError`) are caught
 // where their message gets its context, such as the path of the file that was read.
@@ -178,7 +183,7 @@ fun plainErrorJsonObject(msg: String): JsonObject {
 fun appendCompileErrorJson(ex: CompileError, out: JsonArray) {
     val diags = ex.diags
     if (diags != null && diags.hasErrors()) {
-        out.items.addAll(diagnosticsToJsonArray(diags).items)
+        out.addAll(diagnosticsToJsonArray(diags).items)
     } else {
         out.add(plainErrorJsonObject(ex.message))
     }
