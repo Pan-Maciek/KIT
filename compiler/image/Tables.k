@@ -94,13 +94,17 @@ fun typeKey(t: IrType, tps: ArrayList<IrTypeParam>): String = when (t) {
         sb.toString()
     }
     is IrStructType -> {
-        val parts = IrQualName.parse(t.name)
         val sb = StringBuilder()
         sb.append("struct(")
-        sb.append(parts.base)
-        for (a in parts.args) {
-            sb.append(';')
-            sb.append(typeKey(a, tps))
+        if (t.name.indexOf('<') < 0) {
+            sb.append(t.name)
+        } else {
+            val parts = IrQualName.parse(t.name)
+            sb.append(parts.base)
+            for (a in parts.args) {
+                sb.append(';')
+                sb.append(typeKey(a, tps))
+            }
         }
         sb.append(')')
         if (t.nullable) sb.append('?')
@@ -122,6 +126,7 @@ private fun namedKey(t: IrNamed, tps: ArrayList<IrTypeParam>): String {
         return if (t.nullable) "prim($text)?" else "prim($text)"
     }
     if (text == "String") return if (t.nullable) "string?" else "string"
+    if (text.indexOf('<') < 0) return if (t.nullable) "class($text)?" else "class($text)"
     val parts = IrQualName.parse(text)
     val sb = StringBuilder()
     sb.append("class(")
@@ -147,6 +152,52 @@ class Tables(val canonicalize: Boolean) {
     private val refIndex: HashMap<String, PoolIndex> = HashMap<String, PoolIndex>()
     private val refBytes: ByteSink = ByteSink()
     private var refCount: Int = 0
+    private var indexedModule: IrModule? = null
+    private val fnsByName: HashMap<String, ArrayList<IrFunction>> = HashMap<String, ArrayList<IrFunction>>()
+    private val classesByName: HashMap<String, ArrayList<IrClass>> = HashMap<String, ArrayList<IrClass>>()
+    private val fnSigCache: HashMap<String, String> = HashMap<String, String>()
+    private val declSigCache: HashMap<String, String> = HashMap<String, String>()
+
+    fun indexModule(m: IrModule) {
+        if (indexedModule === m) return
+        indexedModule = m
+        fnsByName.clear()
+        classesByName.clear()
+        fnSigCache.clear()
+        declSigCache.clear()
+        for (f in m.functions) {
+            var list = fnsByName[f.name]
+            if (list == null) {
+                list = ArrayList<IrFunction>()
+                fnsByName[f.name] = list
+            }
+            list.add(f)
+        }
+        for (c in m.classes) {
+            var list = classesByName[c.name]
+            if (list == null) {
+                list = ArrayList<IrClass>()
+                classesByName[c.name] = list
+            }
+            list.add(c)
+        }
+    }
+
+    fun functionsNamed(name: String): ArrayList<IrFunction>? = fnsByName[name]
+
+    fun classesNamed(name: String): ArrayList<IrClass>? = classesByName[name]
+
+    fun cachedFnSig(key: String): String? = fnSigCache[key]
+
+    fun cacheFnSig(key: String, value: String) {
+        fnSigCache[key] = value
+    }
+
+    fun cachedDeclSig(key: String): String? = declSigCache[key]
+
+    fun cacheDeclSig(key: String, value: String) {
+        declSigCache[key] = value
+    }
 
     // The index of `s` in the string pool, adding it at first use.
     fun str(s: String): UInt {

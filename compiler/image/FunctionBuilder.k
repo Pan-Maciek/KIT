@@ -54,8 +54,11 @@ class FunctionBuilder(val fn: IrFunction, val module: IrModule, val tables: Tabl
     val registers: ArrayList<IrReg> = ArrayList<IrReg>.withCapacity(fn.params.size() + fn.locals.size())
     private val regs: HashMap<String, IndexAt> = HashMap<String, IndexAt>()
     private val labels: HashMap<String, IndexAt> = HashMap<String, IndexAt>()
-    private val typeOpKeys: ArrayList<String> = ArrayList<String>()
-    private val memberKeys: ArrayList<String> = ArrayList<String>()
+    private val stringIndex: HashMap<String, IndexAt> = HashMap<String, IndexAt>()
+    private val constIndexMap: HashMap<Long, IndexAt> = HashMap<Long, IndexAt>()
+    private val memberIndexMap: HashMap<String, IndexAt> = HashMap<String, IndexAt>()
+    private val globalIndexMap: HashMap<String, IndexAt> = HashMap<String, IndexAt>()
+    private val typeOpIndexMap: HashMap<String, IndexAt> = HashMap<String, IndexAt>()
 
     init {
         registers.addAll(fn.params)
@@ -92,16 +95,22 @@ class FunctionBuilder(val fn: IrFunction, val module: IrModule, val tables: Tabl
 
     // The index of `s` in the function's string literals, adding it at first use.
     fun internString(s: String): Int {
-        for (i in 0 until strings.size()) if (strings[i] == s) return i
+        val at = stringIndex[s]
+        if (at != null) return at.at
+        val index = strings.size()
         strings.add(s)
-        return strings.size() - 1
+        stringIndex[s] = IndexAt(index)
+        return index
     }
 
     // The index of the constant `v` (its 64-bit pattern), adding it at first use.
     fun constIndex(v: Long): Int {
-        for (i in 0 until consts.size()) if (consts[i] == v) return i
+        val at = constIndexMap[v]
+        if (at != null) return at.at
+        val index = consts.size()
         consts.add(v)
-        return consts.size() - 1
+        constIndexMap[v] = IndexAt(index)
+        return index
     }
 
     fun addCall(callee: String, method: String, sig: String, args: ArrayList<Int>,
@@ -112,24 +121,31 @@ class FunctionBuilder(val fn: IrFunction, val module: IrModule, val tables: Tabl
 
     fun memberIndex(cls: String, field: String, args: ArrayList<IrType>): Int {
         val key = memberKey(cls, field, args)
-        for (i in 0 until memberKeys.size()) if (memberKeys[i] == key) return i
+        val at = memberIndexMap[key]
+        if (at != null) return at.at
+        val index = members.size()
         members.add(IrMemberSite(cls, field, args))
-        memberKeys.add(key)
-        return members.size() - 1
+        memberIndexMap[key] = IndexAt(index)
+        return index
     }
 
     fun globalIndex(name: String): Int {
-        for (i in 0 until globals.size()) if (globals[i] == name) return i
+        val at = globalIndexMap[name]
+        if (at != null) return at.at
+        val index = globals.size()
         globals.add(name)
-        return globals.size() - 1
+        globalIndexMap[name] = IndexAt(index)
+        return index
     }
 
     fun typeOpIndex(t: IrType): Int {
         val key = typeKey(t, fn.typeParams)
-        for (i in 0 until typeOpKeys.size()) if (typeOpKeys[i] == key) return i
+        val at = typeOpIndexMap[key]
+        if (at != null) return at.at
+        val index = typeOps.size()
         typeOps.add(t)
-        typeOpKeys.add(key)
-        return typeOps.size() - 1
+        typeOpIndexMap[key] = IndexAt(index)
+        return index
     }
 
     fun addSwitch(sw: IrSwitch): Int {

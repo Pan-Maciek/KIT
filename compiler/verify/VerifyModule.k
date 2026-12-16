@@ -69,7 +69,7 @@ fun verifyImage(img: ImgImage): ArrayList<String> {
     val fnSigKeys = HashSet<String>()
     for (fi in 0 until img.functions.size()) {
         val f = img.functions[fi]
-        val sig = verifyFnSig(f)
+        val sig = vc.fnSigs[fi]
         if (!fnSigKeys.add(f.name + sig)) {
             vc.error("duplicate function '${f.name}' with signature $sig")
         }
@@ -97,7 +97,9 @@ private fun resolveImageForVerify(vc: VerifyContext) {
         val f = img.functions[i]
         if (vc.fnNames[f.name] == null) vc.fnNames[f.name] = VerifyIndex(i)
         else vc.fnOverloaded.add(f.name)
-        val key = f.name + verifyFnSig(f)
+        val sig = verifyFnSig(f)
+        vc.fnSigs.add(sig)
+        val key = f.name + sig
         if (vc.fnKeys[key] == null) vc.fnKeys[key] = VerifyIndex(i)
     }
 
@@ -290,7 +292,8 @@ private fun addDeclaredVerifySlots(vc: VerifyContext, ci: Int) {
         if (dupFallible != vd.fallible) vc.error("virtual method ${c.name}.${vd.name} and the slot it repeats differ in fallibility")
         if (dup) continue
         val implIdx = if (vd.impl.isEmpty()) -1 else vc.resolveFn(vd.impl)
-        info.vtable.add(VerifyVSlot(vd.name, vd.impl, implIdx, ret, params, ci, declSig, own, vd.fallible))
+        val slotSig = verifySignatureSuffix(params, vmethodScope(c.typeParams, own))
+        info.vtable.add(VerifyVSlot(vd.name, vd.impl, implIdx, ret, params, ci, declSig, slotSig, own, vd.fallible))
     }
 }
 
@@ -350,7 +353,7 @@ private fun findVMethodSlot(vc: VerifyContext, clsIdx: Int, method: String, sig:
     for (i in 0 until info.vtable.size()) {
         val vm = info.vtable[i]
         if (vm.name != method) continue
-        if (!sig.isEmpty() && verifySignatureSuffix(vm.params, vmethodScope(c.typeParams, vm.typeParams)) != sig) continue
+        if (!sig.isEmpty() && vm.sig != sig) continue
         if (match >= 0) return -1
         match = i
     }

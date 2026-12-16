@@ -133,11 +133,11 @@ private fun instrStorageKind(ins: ImgInstr): TypeKind {
 
 fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
     val fn = vc.fn!!
-    if (irOpLookup(ins.op, ins.mod) == null) {
+    val info = ins.info
+    if (info.op != ins.op || info.mod != ins.mod) {
         vc.error("invalid opcode modifier")
         return
     }
-    val info = ins.info
     if (isInternalOp(ins.op)) {
         vc.error("'${info.name}' is a runtime-internal opcode")
         return
@@ -821,7 +821,7 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
         }
         val callee = vc.img.functions[calleeIdx]
         checkCallFallibility(vc, ins, callee.fallible, "'${callee.name}'")
-        val calleeSig = verifyFnSig(callee)
+        val calleeSig = vc.fnSigs[calleeIdx]
         if (!ci.sig.isEmpty() && calleeSig != ci.sig) {
             vc.error("call to '${ci.callee}${ci.sig}' resolved to '${callee.name}$calleeSig'")
             return
@@ -880,8 +880,7 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
         return
     }
     if (slotIdx !in 0..<clsInfo.vtable.size() || clsInfo.vtable[slotIdx].name != ci.method ||
-        (!ci.sig.isEmpty() && verifySignatureSuffix(clsInfo.vtable[slotIdx].params,
-            vmethodScope(cls.typeParams, clsInfo.vtable[slotIdx].typeParams)) != ci.sig)) {
+        (!ci.sig.isEmpty() && clsInfo.vtable[slotIdx].sig != ci.sig)) {
         vc.error("unresolved virtual method '${ci.callee}.${ci.method}${ci.sig}'")
         return
     }

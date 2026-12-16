@@ -133,7 +133,9 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
             val ins = b.instrs[i]
             vc.instr = ins
             val last = i + 1 == b.instrs.size()
-            val term = isTerminatorOp(ins.op)
+            val shape = ins.info.shape
+            val term = isTryCall(ins.op) || shape == Shape.Jmp || shape == Shape.Br ||
+                shape == Shape.Switch || shape == Shape.Ret || shape == Shape.Trap
             if (term && !last) vc.error("terminator in the middle of a block")
             if (!term && last) vc.error("block does not end in a terminator (jmp/br/switch/ret/trap)")
             verifyInstr(vc, ins)
@@ -328,6 +330,14 @@ private fun assignmentFlow(
 }
 
 private fun checkDefiniteAssignment(vc: VerifyContext, fn: ImgFunction) {
+    var anyNeeds = false
+    for (r in fn.regs) {
+        if (needsDefiniteAssignment(r.type)) {
+            anyNeeds = true
+            break
+        }
+    }
+    if (!anyNeeds) return
     val nregs = fn.regs.size()
     val nwords = (nregs + 63) / 64
     val nblocks = fn.blocks.size()

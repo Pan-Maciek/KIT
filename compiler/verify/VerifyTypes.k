@@ -16,6 +16,7 @@ class VerifyVSlot(
     val params: ArrayList<IrType>,
     val declClass: Int,
     val declSig: String,
+    val sig: String,
     // A generic method's own parameters, named `$j`; bounds are in the table's class context.
     val typeParams: ArrayList<IrTypeParam>,
     val fallible: Boolean
@@ -60,6 +61,7 @@ class VerifyContext(val img: ImgImage) {
     val fnNames: HashMap<String, VerifyIndex> = HashMap<String, VerifyIndex>()
     val fnOverloaded: HashSet<String> = HashSet<String>()
     val fnKeys: HashMap<String, VerifyIndex> = HashMap<String, VerifyIndex>()
+    val fnSigs: ArrayList<String> = ArrayList<String>()
 
     val classInfos: ArrayList<VerifyClassInfo> = ArrayList<VerifyClassInfo>()
     val structEqualsIndices: ArrayList<Int> = ArrayList<Int>()
@@ -149,7 +151,7 @@ class VerifyContext(val img: ImgImage) {
         if (bracket < 0) return f.name == ref
         val rName = ref.substring(0, bracket)
         val rSig = ref.substring(bracket, ref.length)
-        return f.name == rName && verifyFnSig(f) == rSig
+        return f.name == rName && fnIdx < fnSigs.size() && fnSigs[fnIdx] == rSig
     }
 }
 
@@ -277,14 +279,18 @@ fun verifyTypeSize(t: IrType): Int = when (verifyTypeKindOf(t)) {
 fun verifyWithNullable(t: IrType, n: Boolean): IrType = when (t) {
     is IrRefType -> {
         val inner = t.inner
-        if (inner == null) IrRefType(null, n)
-        else IrRefType(verifyWithNullable(inner, n), false)
+        if (inner == null) {
+            if (t.nullable == n) t else IrRefType(null, n)
+        } else {
+            val ni = verifyWithNullable(inner, n)
+            if (ni === inner && !t.nullable) t else IrRefType(ni, false)
+        }
     }
-    is IrParamType -> IrParamType(t.name, n)
-    is IrNamed -> if (t.text == "void") t else IrNamed(t.text, n)
-    is IrArrayType -> IrArrayType(t.name, t.elem, n)
-    is IrFuncType -> IrFuncType(t.params, t.ret, n, t.fallible)
-    is IrStructType -> IrStructType(t.name, n)
+    is IrParamType -> if (t.nullable == n) t else IrParamType(t.name, n)
+    is IrNamed -> if (t.text == "void" || t.nullable == n) t else IrNamed(t.text, n)
+    is IrArrayType -> if (t.nullable == n) t else IrArrayType(t.name, t.elem, n)
+    is IrFuncType -> if (t.nullable == n) t else IrFuncType(t.params, t.ret, n, t.fallible)
+    is IrStructType -> if (t.nullable == n) t else IrStructType(t.name, n)
     else -> t
 }
 
@@ -324,7 +330,11 @@ fun verifyArrayKind(t: IrType): ArrayKind {
 fun verifyClassName(t: IrType): String {
     if (t is IrRefType) {
         val inner = t.inner
-        if (inner is IrNamed) return IrQualName.parse(inner.text).base
+        if (inner is IrNamed) {
+            val text = inner.text
+            if (text.indexOf('<') < 0) return text
+            return IrQualName.parse(text).base
+        }
     }
     return ""
 }
@@ -332,6 +342,7 @@ fun verifyClassName(t: IrType): String {
 // The type arguments of a struct type (`struct<Pair<i32, ref<Box>>>`), as register types.
 fun verifyStructTypeArgs(t: IrStructType): ArrayList<IrType> {
     val out = ArrayList<IrType>()
+    if (t.name.indexOf('<') < 0) return out
     for (a in IrQualName.parse(t.name).args) out.add(verifyWrapElem(a))
     return out
 }
@@ -340,7 +351,7 @@ fun verifyClassTypeArgs(t: IrType): ArrayList<IrType> {
     val out = ArrayList<IrType>()
     if (t is IrRefType) {
         val inner = t.inner
-        if (inner is IrNamed) {
+        if (inner is IrNamed && inner.text.indexOf('<') >= 0) {
             val parts = IrQualName.parse(inner.text)
             for (a in parts.args) out.add(verifyWrapElem(a))
         }
@@ -348,8 +359,10 @@ fun verifyClassTypeArgs(t: IrType): ArrayList<IrType> {
     return out
 }
 
-fun verifyRefClass(name: String, args: ArrayList<IrType>): IrType =
-    IrRefType(IrNamed(IrQualName(name, verifyUnwrapArgs(args)).render(), false), false)
+fun verifyRefClass(name: String, args: ArrayList<IrType>): IrType {
+    if (args.isEmpty()) return IrRefType(IrNamed(name, false), false)
+    return IrRefType(IrNamed(IrQualName(name, verifyUnwrapArgs(args)).render(), false), false)
+}
 
 private fun verifyUnwrapArgs(args: ArrayList<IrType>): ArrayList<IrType> {
     val out = ArrayList<IrType>()
@@ -380,12 +393,14 @@ fun verifyTypeHasParams(t: IrType): Boolean = when (t) {
         verifyTypeHasParams(t.ret)
     }
     is IrNamed -> {
+        if (t.text.indexOf('<') < 0) return false
         val parts = IrQualName.parse(t.text)
         for (a in parts.args) if (verifyTypeHasParams(a)) return true
         false
     }
     is IrByrefType -> verifyTypeHasParams(t.elem)
     is IrStructType -> {
+        if (t.name.indexOf('<') < 0) return false
         for (a in IrQualName.parse(t.name).args) if (verifyTypeHasParams(a)) return true
         false
     }
@@ -421,6 +436,12 @@ fun verifyTypeEquals(a: IrType, b: IrType): Boolean {
 }
 
 fun verifyTypeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypeParam>): IrType? = when (t) {
+    is IrNamed -> if (t.text.indexOf('<') < 0) t else verifyTypeSubstWork(t, args, tps)
+    is IrStructType -> if (t.name.indexOf('<') < 0) t else verifyTypeSubstWork(t, args, tps)
+    else -> verifyTypeSubstWork(t, args, tps)
+}
+
+private fun verifyTypeSubstWork(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypeParam>): IrType? = when (t) {
     is IrParamType -> {
         val idx = if (isDigits(t.name)) try? parseInt(t.name) else paramNameIndex(t.name, tps)
         if (idx == null || idx !in 0..<args.size()) null
@@ -436,24 +457,30 @@ fun verifyTypeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypePar
         if (inner == null) t
         else {
             val s = verifyTypeSubst(inner, args, tps)
-            if (s == null) null else IrRefType(s, t.nullable)
+            if (s == null) null else if (s === inner) t else IrRefType(s, t.nullable)
         }
     }
     is IrArrayType -> {
         val e = verifyTypeSubst(verifyWrapElem(t.elem), args, tps)
-        if (e == null) null else IrArrayType(t.name, imgUnwrapRef(e), t.nullable)
+        if (e == null) null else {
+            val ue = imgUnwrapRef(e)
+            if (ue === t.elem) t else IrArrayType(t.name, ue, t.nullable)
+        }
     }
     is IrFuncType -> {
         val ps = ArrayList<IrType>()
+        var same = true
         for (p in t.params) {
             val s = verifyTypeSubst(p, args, tps)
             if (s == null) return null
+            if (s !== p) same = false
             ps.add(s)
         }
         val r = verifyTypeSubst(t.ret, args, tps)
-        if (r == null) null else IrFuncType(ps, r, t.nullable, t.fallible)
+        if (r == null) null else if (same && r === t.ret) t else IrFuncType(ps, r, t.nullable, t.fallible)
     }
     is IrNamed -> {
+        if (t.text.indexOf('<') < 0) return t
         val parts = IrQualName.parse(t.text)
         if (parts.args.isEmpty()) t
         else {
@@ -471,6 +498,7 @@ fun verifyTypeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypePar
         if (e == null) null else IrByrefType(e)
     }
     is IrStructType -> {
+        if (t.name.indexOf('<') < 0) return t
         val parts = IrQualName.parse(t.name)
         if (parts.args.isEmpty()) t
         else {
@@ -495,6 +523,12 @@ fun verifyTypeParamsEqual(a: IrTypeParam, b: IrTypeParam): Boolean {
 }
 
 private fun verifyCanonicalParam(t: IrType, tps: ArrayList<IrTypeParam>): IrType = when (t) {
+    is IrNamed -> if (t.text.indexOf('<') < 0) t else verifyCanonicalParamWork(t, tps)
+    is IrStructType -> if (t.name.indexOf('<') < 0) t else verifyCanonicalParamWork(t, tps)
+    else -> verifyCanonicalParamWork(t, tps)
+}
+
+private fun verifyCanonicalParamWork(t: IrType, tps: ArrayList<IrTypeParam>): IrType = when (t) {
     is IrParamType -> {
         if (isDigits(t.name)) t
         else {
@@ -515,6 +549,7 @@ private fun verifyCanonicalParam(t: IrType, tps: ArrayList<IrTypeParam>): IrType
         IrFuncType(ps, imgUnwrapRef(verifyCanonicalParam(t.ret, tps)), t.nullable, t.fallible)
     }
     is IrNamed -> {
+        if (t.text.indexOf('<') < 0) return t
         val parts = IrQualName.parse(t.text)
         if (parts.args.isEmpty()) t
         else {
@@ -525,6 +560,7 @@ private fun verifyCanonicalParam(t: IrType, tps: ArrayList<IrTypeParam>): IrType
     }
     is IrByrefType -> IrByrefType(verifyCanonicalParam(t.elem, tps))
     is IrStructType -> {
+        if (t.name.indexOf('<') < 0) return t
         val parts = IrQualName.parse(t.name)
         if (parts.args.isEmpty()) t
         else {
@@ -649,8 +685,34 @@ fun wfError(vc: VerifyContext, t: IrType): String? {
         }
     }
     if (!verifyIsClass(t)) return null
-    val cname = verifyClassName(t)
-    val args = verifyClassTypeArgs(t)
+    val inner = (t as IrRefType).inner as IrNamed
+    val fast = inner.text.indexOf('<') < 0
+    val cname = if (fast) inner.text else IrQualName.parse(inner.text).base
+    if (!fast) {
+        return wfClassWithArgs(vc, cname, inner.text)
+    }
+    if (cname == "Any") return null
+    val ci = vc.findClass(cname)
+    if (ci < 0) return "names an unknown class"
+    val c = vc.img.classes[ci]
+    val ctx = vc.ctx
+    if (ctx != null) {
+        for (tp in ctx) {
+            if (tp.name == c.name) {
+                return "names class '${c.name}', which type parameter '${tp.name}' shadows"
+            }
+        }
+    }
+    if (!c.typeParams.isEmpty()) {
+        return "names class '${c.name}' with 0 type argument(s), it takes ${c.typeParams.size()}"
+    }
+    return null
+}
+
+private fun wfClassWithArgs(vc: VerifyContext, cname: String, text: String): String? {
+    val parts = IrQualName.parse(text)
+    val args = ArrayList<IrType>()
+    for (a in parts.args) args.add(verifyWrapElem(a))
     if (cname == "Any") {
         if (!args.isEmpty()) return "gives 'Any' type arguments"
         return null
@@ -734,15 +796,19 @@ fun verifyAsSuper(vc: VerifyContext, t: IrType, target: String, depth: Int): IrT
     val ci = vc.findClass(cname)
     if (ci < 0) return null
     val c = vc.img.classes[ci]
-    val args = verifyClassTypeArgs(t)
     if (!c.isInterface) {
+        if (c.ifaceImpls.isEmpty()) return null
+        var args: ArrayList<IrType>? = null
         for (ii in c.ifaceImpls) {
             if (ii.iface == target) {
+                if (args == null) args = verifyClassTypeArgs(t)
                 return verifyTypeSubst(verifyRefClass(ii.iface, ii.ifaceArgs), args, c.typeParams)
             }
         }
         return null
     }
+    if (c.superInterfaces.isEmpty()) return null
+    val args = verifyClassTypeArgs(t)
     for (i in 0 until c.superInterfaces.size()) {
         val sa = if (i < c.superInterfaceArgs.size()) c.superInterfaceArgs[i] else ArrayList<IrType>()
         val p = verifyTypeSubst(verifyRefClass(c.superInterfaces[i], sa), args, c.typeParams)
@@ -755,24 +821,31 @@ fun verifyAsSuper(vc: VerifyContext, t: IrType, target: String, depth: Int): IrT
 }
 
 fun verifyIsSubtype(vc: VerifyContext, from: IrType, to: IrType): Boolean {
+    if (from === to) return true
     // An unbounded `T` does not go into `T?` by itself: that takes `opt.lift`.
     if (from is IrParamType && to is IrParamType && !from.nullable && to.nullable &&
         verifyIsVoid(verifyBoundOf(vc.ctx, from))) return false
+    if (verifyTypeEquals(from, to)) return true
     if (verifyIsAssignable(from, to)) return true
-    if (verifyIsNullable(from) && !verifyIsNullable(to)) return false
+    val fromNullable = verifyIsNullable(from)
+    if (fromNullable && !verifyIsNullable(to)) return false
     if (from is IrParamType) {
         val b = verifyBoundOf(vc.ctx, from)
         if (verifyIsVoid(b)) return false
         return verifyIsSubtype(vc, verifyWithNullable(b, verifyIsNullable(b) || from.nullable), to)
     }
     if (!verifyIsRef(from) || !verifyIsRef(to)) return false
-    val fnn = verifyNonNull(from)
-    val tnn = verifyNonNull(to)
+    val fnn = if (fromNullable) verifyNonNull(from) else from
+    val tnn = if (verifyIsNullable(to)) verifyNonNull(to) else to
     if (verifyTypeEquals(fnn, tnn)) return true
-    if (verifyIsClass(tnn) && verifyClassName(tnn) == "Any") return true
-    if (verifyIsClass(fnn) && verifyIsClass(tnn)) {
-        val s = verifyAsSuper(vc, fnn, verifyClassName(tnn), 0)
-        return s != null && verifyTypeEquals(s, tnn)
+    val tIsClass = verifyIsClass(tnn)
+    if (tIsClass) {
+        val tName = verifyClassName(tnn)
+        if (tName == "Any") return true
+        if (verifyIsClass(fnn)) {
+            val s = verifyAsSuper(vc, fnn, tName, 0)
+            return s != null && verifyTypeEquals(s, tnn)
+        }
     }
     return false
 }

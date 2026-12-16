@@ -118,11 +118,13 @@ private fun typeHasNamedParam(t: IrType): Boolean = when (t) {
         typeHasNamedParam(t.ret)
     }
     is IrNamed -> {
+        if (t.text.indexOf('<') < 0) return false
         for (a in IrQualName.parse(t.text).args) if (typeHasNamedParam(a)) return true
         false
     }
     is IrByrefType -> typeHasNamedParam(t.elem)
     is IrStructType -> {
+        if (t.name.indexOf('<') < 0) return false
         for (a in IrQualName.parse(t.name).args) if (typeHasNamedParam(a)) return true
         false
     }
@@ -161,16 +163,19 @@ fun canonicalType(t: IrType, tps: ArrayList<IrTypeParam>): IrType? = when (t) {
         if (ret == null) null else IrFuncType(params, imgUnwrapRef(ret), t.nullable, t.fallible)
     }
     is IrNamed -> {
-        val parts = IrQualName.parse(t.text)
-        if (parts.args.isEmpty()) t
+        if (t.text.indexOf('<') < 0) t
         else {
-            val args = ArrayList<IrType>()
-            for (a in parts.args) {
-                val c = canonicalType(a, tps)
-                if (c == null) return null
-                args.add(c)
+            val parts = IrQualName.parse(t.text)
+            if (parts.args.isEmpty()) t
+            else {
+                val args = ArrayList<IrType>()
+                for (a in parts.args) {
+                    val c = canonicalType(a, tps)
+                    if (c == null) return null
+                    args.add(c)
+                }
+                IrNamed(IrQualName(parts.base, args).render(), t.nullable)
             }
-            IrNamed(IrQualName(parts.base, args).render(), t.nullable)
         }
     }
     is IrByrefType -> {
@@ -178,16 +183,19 @@ fun canonicalType(t: IrType, tps: ArrayList<IrTypeParam>): IrType? = when (t) {
         if (e == null) null else IrByrefType(e)
     }
     is IrStructType -> {
-        val parts = IrQualName.parse(t.name)
-        if (parts.args.isEmpty()) t
+        if (t.name.indexOf('<') < 0) t
         else {
-            val args = ArrayList<IrType>()
-            for (a in parts.args) {
-                val c = canonicalType(a, tps)
-                if (c == null) return null
-                args.add(c)
+            val parts = IrQualName.parse(t.name)
+            if (parts.args.isEmpty()) t
+            else {
+                val args = ArrayList<IrType>()
+                for (a in parts.args) {
+                    val c = canonicalType(a, tps)
+                    if (c == null) return null
+                    args.add(c)
+                }
+                IrStructType(IrQualName(parts.base, args).render(), t.nullable)
             }
-            IrStructType(IrQualName(parts.base, args).render(), t.nullable)
         }
     }
 }
@@ -227,14 +235,27 @@ private fun methodSig(vd: IrVMethod, c: IrClass): String {
 // The image text of the signature half of `name[sig]`: resolved against the
 // function `name` if that resolves to its own signature (`fix_fn_sig`).
 fun imageFnSig(m: IrModule, tables: Tables, name: String, sig: IrSignature): String {
-    if (!tables.canonicalize || !sigHasNamedParams(sig)) return sig.render()
-    for (f in m.functions) {
-        if (f.name != name) continue
-        val canon = canonicalSignature(sig, f.typeParams)
-        if (canon == null) continue
-        if (canon.render() == functionSig(f)) return canon.render()
+    if (!tables.canonicalize) return sig.render()
+    if (!sigHasNamedParams(sig)) return sig.render()
+    tables.indexModule(m)
+    val raw = sig.render()
+    val key = name + "\u0000" + raw
+    val cached = tables.cachedFnSig(key)
+    if (cached != null) return cached
+    var result = raw
+    val matches = tables.functionsNamed(name)
+    if (matches != null) {
+        for (f in matches) {
+            val canon = canonicalSignature(sig, f.typeParams)
+            if (canon == null) continue
+            if (canon.render() == functionSig(f)) {
+                result = canon.render()
+                break
+            }
+        }
     }
-    return sig.render()
+    tables.cacheFnSig(key, result)
+    return result
 }
 
 // The image text of a function reference (`name[sig]`), as `fix_ref` leaves it.
@@ -253,15 +274,31 @@ fun imageFnRefOrEmpty(m: IrModule, tables: Tables, target: IrCallTarget?): Strin
 // against `cls`'s type parameters when the class is in the module and the
 // result is exactly that method's signature.
 fun imageDeclSig(m: IrModule, tables: Tables, cls: String, method: String, sig: IrSignature): String {
-    if (!tables.canonicalize || !sigHasNamedParams(sig)) return sig.render()
-    for (c in m.classes) {
-        if (c.name != cls) continue
-        for (vd in c.vdecls) {
-            if (vd.name != method) continue
-            val canon = canonicalSignature(sig, vmethodScope(c.typeParams, vd.typeParams))
-            if (canon == null) continue
-            if (canon.render() == methodSig(vd, c)) return canon.render()
+    if (!tables.canonicalize) return sig.render()
+    if (!sigHasNamedParams(sig)) return sig.render()
+    tables.indexModule(m)
+    val raw = sig.render()
+    val key = cls + "\u0000" + method + "\u0000" + raw
+    val cached = tables.cachedDeclSig(key)
+    if (cached != null) return cached
+    var result = raw
+    val matches = tables.classesNamed(cls)
+    if (matches != null) {
+        var found = false
+        for (c in matches) {
+            for (vd in c.vdecls) {
+                if (vd.name != method) continue
+                val canon = canonicalSignature(sig, vmethodScope(c.typeParams, vd.typeParams))
+                if (canon == null) continue
+                if (canon.render() == methodSig(vd, c)) {
+                    result = canon.render()
+                    found = true
+                    break
+                }
+            }
+            if (found) break
         }
     }
-    return sig.render()
+    tables.cacheDeclSig(key, result)
+    return result
 }
