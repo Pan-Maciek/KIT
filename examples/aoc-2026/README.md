@@ -281,6 +281,56 @@ Part 1: 290521
 Part 2: 662985
 ```
 
+## Day 10: Icy Expanse
+
+- Puzzle: https://adventofcode.com/2026/day/10
+- Solution: [`day10.k`](day10.k)
+
+For Part 1, each region runs BFS distances between robots and shelters and a
+bitmask assignment DP. Part 2 models each robot's disconnected maze component
+as a DFA and runs A* over the packed product state using each robot's distance
+to its shelter as an admissible heuristic.
+
+```sh
+kit run examples/aoc-2026/day10.k < inputs/day10.txt
+```
+
+Example input:
+
+```text
+###################
+#@#...#@....#@....#
+#.#.#.#.###.#.#####
+#...#.#.#.#.#.#...#
+#.#####.#.#.#.#.#.#
+#....S#...#S#...#S#
+###################
+
+#########################
+#@..#.#@....#@..#.#@....#
+#.###.#.#####.#.#.#####.#
+#.....#.#...#.#.#.#.#...#
+#####.#.#.###.###.#.#.###
+#....S#....S#....S#....S#
+#########################
+
+#########################
+#@..#...#@....#.#@......#
+#.#.#.#.#.#####.#.#.#####
+#.#...#.#.#.....#.#.....#
+#.#######.#.###.#.#####.#
+#...#...#.#...#.#.#...#.#
+#.#.#.###.###.#.#.###.#.#
+#.#....S#.....#S#...#..S#
+#########################
+```
+
+```text
+$ kit run examples/aoc-2026/day10.k < example.txt
+Part 1: 48384
+Part 2: 11424
+```
+
 ## Verifying solutions
 
 `verify.sh` automatically discovers every `dayNN.k` and runs it against the
