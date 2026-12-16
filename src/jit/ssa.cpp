@@ -1721,9 +1721,11 @@ std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) 
         if (si.err != kNoVal) ci.err_reg = reg_of[si.err];
         call_origin.push_back(static_cast<uint32_t>(in.imm));
         if (plain_call(in.op) == Op::CallIface && !si.args.empty())
-          if (const SsaInstr* recv = source_of(ssa, si.args[0]); recv && recv->in.op == Op::ConstObj)
-            exact_receiver[static_cast<uint32_t>(calls.size())] =
-                fn.members[static_cast<std::size_t>(recv->in.imm)].class_index;
+          if (const SsaInstr* recv = source_of(ssa, si.args[0]);
+              recv && (recv->in.op == Op::ConstObj || recv->in.op == Op::New)) {
+            const auto& member = fn.members[static_cast<std::size_t>(recv->in.imm)];
+            if (member.type_args.empty()) exact_receiver[static_cast<uint32_t>(calls.size())] = member.class_index;
+          }
         in.imm = static_cast<int32_t>(calls.size());
         calls.push_back(std::move(ci));
       }

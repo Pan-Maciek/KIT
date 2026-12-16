@@ -215,10 +215,13 @@ syntax after a bootstrap seed that supports it has been promoted.
   `tools/kitc-gen.sh` build every stage the same way, and `bootstrap/kitc.kir` is such a linked
   build.
 - **M5 step 8 — executable tree shaking (done).** After linking and verification, `kit build`
-  keeps the entry, `__kit_init`, and functions referenced by global, struct and class metadata.
-  It follows direct calls and closure targets across modules, including std, before precompiling
-  the remaining functions. Libraries and debug images keep their alternate entry points.
-- **M5 — next.** Pruning unused types, globals and dispatch entries;
+  traces direct calls, closures and global references across modules, including std. A live
+  global keeps its lazy initializer, which may reference other globals from the same file.
+  A live trait method keeps its overloads, defaults and implementations. The linker retains
+  trait membership for casts, `Any` methods for runtime dispatch and generated property
+  accessors for field layout. It also keeps `__kit_init`, immortal initializers and struct
+  equality/hash helpers. Libraries and debug images keep their alternate entry points.
+- **M5 — next.** Pruning unused types and distinguishing overloads in dispatch reachability;
   the interface hash and the dev-mode cache; `import ... from <module>` for ambiguities across
   modules.
 

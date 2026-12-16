@@ -294,8 +294,8 @@ For module plans see [ProjectBuild.k](../compiler/entry/ProjectBuild.k);
 for visibility and module lines see [DeclarationMetadata.k](../compiler/lowering/DeclarationMetadata.k).
 Native runtime linking lives in `link_module` in [link.cpp](../src/ir/link.cpp), while
 build-time module linking lives in [Linker.k](../compiler/image/Linker.k).
-For standalone executables, [TreeShake.k](../compiler/image/TreeShake.k) prunes functions
-before precompilation. When adding a function reference to image metadata or a new kind of
+For standalone executables, [TreeShake.k](../compiler/image/TreeShake.k) prunes functions,
+lazy globals and trait slots before precompilation. When adding a function reference to image metadata or a new kind of
 call, update its reachability walk and the regression in [unified_cli.cmake](../tests/unified_cli.cmake).
 Run `build/kit test driver` and `ctest --test-dir build -R 'project|bundle' --output-on-failure`.
 Preserve [fixture paths](../tests/data/projects/) used by the driver tests.

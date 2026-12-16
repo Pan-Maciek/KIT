@@ -362,9 +362,12 @@ rely on the same property.
 - **Type tests.** `is.type` / `cast` to a singleton (`immortal 1`) compare the reference with the instance's
   address: no load from the object, no null test for `is.type` (`cast` still lets null through), no
   initialization.
-- **Tier 2 and 3.** A `call.iface` whose receiver is statically an immortal class, or is a `const.obj` by SSA
-  (`FnBody::exact_receiver`), is a direct call of that class's method after the null check: no receiver bet and
-  no table load (shared code reads the body id from the pool, `ExactCalleeId`). SSA treats a `const.obj` /
+- **Tier 2 and 3.** A `call.iface` can call a known implementation directly after the null check.
+  The JIT recognizes final non-generic receiver types and SSA values from `new` or `const.obj`,
+  including through moves. For a non-generic trait with just one concrete non-generic implementor
+  it can also resolve calls on trait parameters. This last rule excludes `Any`, which arrays and
+  closures implement implicitly. Shared code reads the body id from the pool (`ExactCalleeId`).
+  SSA treats a `const.obj` /
   `const.entries` of a ready class as pure (dead ones go), marks all of them non-null, and folds `eq.ref` /
   `ne.ref` of `const.obj`, `const.entries` and `const.null` (ready or not).
 

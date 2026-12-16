@@ -580,3 +580,64 @@ TEST(trait_dispatch_uniform_falls_back) {
     CHECK_EQ(r.outcome.as_i32(), static_cast<int32_t>(sum_p + sum_q));
   }
 }
+
+// A sole concrete implementor is sufficient even with an opaque parameter.
+// With a second implementor only a proven allocation can bypass dispatch.
+TEST(trait_dispatch_exact_receivers) {
+  const std::string source = R"(
+interface Step
+  virtual value(): i32
+end
+class One
+  iface Step
+  implement Step::value[] = One.value
+end
+fun One.value(%self: ref<One>): i32
+  regs %v: i32
+entry:
+  %v = const.i32 1
+  ret %v
+end
+fun read(%s: ref<Step>): i32
+  regs %v: i32
+entry:
+  %v = call.iface Step::value(%s)
+  ret %v
+end
+fun main(): i32
+  regs %one: ref<One>, %s: ref<Step>, %v: i32, %r: i32
+entry:
+  %one = new One
+  %s = mov %one
+  %v = call.iface Step::value(%s)
+  %r = call read(%s)
+  %r = add.i32 %v, %r
+  ret %r
+end
+)";
+  const std::string other = R"(
+class Two
+  iface Step
+  implement Step::value[] = Two.value
+end
+fun Two.value(%self: ref<Two>): i32
+  regs %v: i32
+entry:
+  %v = const.i32 2
+  ret %v
+end
+)";
+  for (bool single : {true, false}) {
+    Module m = load_ir(single ? source : source + other);
+    for (bool ssa : {true, false}) {
+      JitOptions o;
+      o.inlining = false;
+      o.uniform_fields = false;
+      o.ssa = ssa;
+      o.tier_calls = o.t1_calls = 1;
+      const auto r = run(m, o, Cfg{.repeat = 5});
+      CHECK_EQ(r.outcome.as_i32(), 2);
+      CHECK_EQ(r.stats.devirtualized, single ? 2u : ssa ? 1u : 0u);
+    }
+  }
+}

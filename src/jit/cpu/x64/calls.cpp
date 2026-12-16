@@ -17,7 +17,7 @@ void BodyCompiler::call_body_in_rax() {
   a_.lea(kRegs, x86::ptr(kRegs, -frame_slots_ * 8));
 }
 
-// A trait accessor that every implementor backs with a stored field at one offset (JitImpl::find_uniform_accessors):
+// A trait accessor that every implementor backs with a stored field at one offset (JitImpl::analyze_interfaces):
 // the call is the field's load or store, as field.load / field.store of the receiver would be. It checks what the
 // getter did (a lateinit property that is still null), and a ref store marks its card as any store does.
 void BodyCompiler::emit_uniform_accessor(const Instr& in, const CallInfo& ci, const JitImpl::UniformAccessor& u) {
@@ -92,10 +92,10 @@ void BodyCompiler::emit_call(const Instr& in) {
       return;
     }
   }
-  // An immortal receiver: the method is known, with nothing to guard but null. (Only in the optimizing tiers, so
+  // An exact receiver: the method is known, with nothing to guard but null. (Only in the optimizing tiers, so
   // that precompiling resolves nothing the walk did not.)
   const uint32_t exact =
-      tier_ >= 2 && kind == Op::CallIface ? j_.immortal_receiver(b_, call_index) : kUnresolved;
+      tier_ >= 2 && kind == Op::CallIface ? j_.exact_receiver_class(b_, call_index) : kUnresolved;
   const FnBody* direct = nullptr;
   if (exact != kUnresolved) {
     auto res = j_.dispatch_exact(b_, call_index, exact);

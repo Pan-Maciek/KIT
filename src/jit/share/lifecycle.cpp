@@ -47,7 +47,7 @@ JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std
   ctx.t1_calls = options.t1_calls;
   ctx.t1_loops = options.t1_loops;
 
-  if (options.uniform_fields) find_uniform_accessors();
+  analyze_interfaces();
 
   const jit_backend::RuntimeStubs stubs = jit_backend::generate_stubs(rt);
   entry_fn = stubs.entry;
@@ -120,11 +120,11 @@ std::optional<JitImpl::UniformAccessor> accessor_of(const Module& m, const TypeT
 
 }  // namespace
 
-// Closed world: the interface accessor slots that every class that can have instances and implements the interface
+// Record single implementors and the accessor slots that every concrete implementor
 // backs by a stored field at one offset (§5A). For such a slot a call.iface is the field's load or store. A slot with an
 // implementor that computes it (`get()` / `set()`), forwards it (`by`), keeps it in a field elsewhere (another trait's
-// fields went first), or is generic, is left to the colored dispatch.
-void JitImpl::find_uniform_accessors() {
+// fields went first), or is generic, cannot use this field shortcut.
+void JitImpl::analyze_interfaces() {
   const Module& m = vm.module_;
   const TypeTable& types = vm.types_;
   struct Candidate {
@@ -133,12 +133,22 @@ void JitImpl::find_uniform_accessors() {
     bool uniform = true;
   };
   std::unordered_map<uint64_t, Candidate> found;
-  for (const ClassInfo& c : m.classes) {
+  sole_implementor.assign(m.classes.size(), kUnresolved);
+  std::vector<bool> seen(m.classes.size());
+  for (uint32_t cls = 0; cls < m.classes.size(); ++cls) {
+    const ClassInfo& c = m.classes[cls];
     if (c.is_interface || c.is_abstract) continue;
     for (const IfaceImplInfo& ii : c.iface_impls) {
       if (ii.iface_index >= m.classes.size()) continue;
       const ClassInfo& iface = m.classes[ii.iface_index];
-      if (!iface.is_interface || ii.impl_indices.size() != iface.vtable.size()) continue;
+      // Arrays and closures also implement Any. A generic class can have
+      // many distinct MethodTables, even if it is the only declaration.
+      if (!iface.is_interface) continue;
+      if (iface.name != "Any" && !iface.is_generic()) {
+        sole_implementor[ii.iface_index] = !seen[ii.iface_index] && !c.is_generic() ? cls : kUnresolved;
+        seen[ii.iface_index] = true;
+      }
+      if (!options.uniform_fields || ii.impl_indices.size() != iface.vtable.size()) continue;
       for (std::size_t k = 0; k < iface.vtable.size(); ++k) {
         Candidate& cand = found[uint64_t{ii.iface_index} << 32 | k];
         if (!cand.uniform) continue;
@@ -165,14 +175,19 @@ JitImpl::~JitImpl() {
   jit_os::release_table(body_table, kCodeTableCapacity * sizeof(void*));
 }
 
-uint32_t JitImpl::immortal_receiver(const FnBody& b, std::size_t call_index) const {
+uint32_t JitImpl::exact_receiver_class(const FnBody& b, std::size_t call_index) const {
   if (auto it = b.exact_receiver.find(static_cast<uint32_t>(call_index)); it != b.exact_receiver.end()) return it->second;
   const CallInfo& ci = b.fn->calls[call_index];
   if (ci.args.empty()) return kUnresolved;
   const Type t = b.reg_types[ci.args[0]];
-  if (!t.is_ref() || t.is_untyped_ref() || !t.is_class() || !t.type_args().empty()) return kUnresolved;
-  const uint32_t cls = vm.module_.class_index(t.class_name());
-  return cls != kUnresolved && vm.module_.classes[cls].is_immortal() ? cls : kUnresolved;
+  if (t.is_class() && t.type_args().empty()) {
+    const uint32_t cls = vm.module_.class_index(t.class_name());
+    if (cls != kUnresolved) {
+      const auto& c = vm.module_.classes[cls];
+      if (!c.is_interface && !c.is_abstract && !c.is_generic()) return cls;
+    }
+  }
+  return ci.callee_index < sole_implementor.size() ? sole_implementor[ci.callee_index] : kUnresolved;
 }
 
 // "name" or "name<T, U>": the function and the element types of this instance.
@@ -302,7 +317,7 @@ std::vector<DeoptPoint> JitImpl::plan_bets(const FnBody& b) {
         if (const CallInfo& ci = fn.calls[call_index];
             in.op == Op::CallIface && uniform_accessor(ci.callee_index, ci.slot_index))
           continue;
-        if (immortal_receiver(b, call_index) != kUnresolved) continue;  // called directly
+        if (exact_receiver_class(b, call_index) != kUnresolved) continue;  // called directly
         const ReceiverProfile& rp = b.profile->receivers.at(call_index);
         if (rp.other != 0 || rp.total() < need || !rp.entries[0].mt || rp.entries[1].mt) continue;
         auto target = vm.dispatch(b, call_index, in.op, rp.entries[0].mt);

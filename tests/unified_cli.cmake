@@ -718,14 +718,29 @@ fun unusedTreeShakeProbe(n: Int): Int = if (n == 0) 7 else unusedTreeShakeProbe(
 fun seed(): Int = 40
 val base: Int = seed()
 fun apply(f: (Int) -> Int): Int = f(base)
-fun main(): Int = apply { n -> n + 2 }
+trait Step {
+    fun next(n: Int): Int
+    fun unusedTraitProbe(): Int
+}
+class Increment : Step {
+    override fun next(n: Int): Int = n + 2
+    override fun unusedTraitProbe(): Int = 99
+}
+fun advance(step: Step, n: Int): Int = step.next(n)
+fun main(): Int = apply { n -> advance(Increment(), n) }
+]=])
+# Globals in one file share a lazy initializer. Use a separate file so the
+# unused initializer is independent of base.
+file(WRITE ${WORK}/unused.k [=[
+fun unusedSeedProbe(): Int = 37
+val unusedGlobalProbe: Int = unusedSeedProbe()
 ]=])
 run_expect("build shaken program" 0 ""
-  ${KIT_SELF} build ${WORK}/shake.k -o ${WORK}/shake)
+  ${KIT_SELF} build ${WORK}/shake.k ${WORK}/unused.k -o ${WORK}/shake)
 run_expect("run shaken program" 0 "42\n" ${WORK}/shake)
-file(STRINGS ${WORK}/shake dead REGEX "unusedTreeShakeProbe")
+file(STRINGS ${WORK}/shake dead REGEX "unused(TreeShake|Trait|Global|Seed)Probe")
 if(dead)
-  message(FATAL_ERROR "unreachable function retained in executable")
+  message(FATAL_ERROR "unreachable declaration retained in executable: ${dead}")
 endif()
 run_expect("build debug image" 0 ""
   ${KIT_SELF} build --image-only ${WORK}/shake.k -o ${WORK}/shake.kimg)

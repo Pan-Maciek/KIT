@@ -36,6 +36,7 @@ the body (`src/jit/inliner.cpp`, `src/jit/ssa.cpp`).
 | Optimization | What it does | Switch | Test |
 |---|---|---|---|
 | OSR | a running T0/T1 activation enters newer code at a loop header, including SSA views (register map) | thresholds | `jit_tier_up`, `jit_inline`, `jit_ssa_fold` |
+| Exact trait calls | final concrete receiver, known allocation or a sole concrete implementor allows a direct call with null checking | T2/T3 | `trait_dispatch_exact_receivers` |
 | Guarded devirtualization | `call.iface` seen with one receiver class: compare MethodTable, direct call | `KIT_BET_SAMPLES` | `jit_deopt` |
 | Branch pruning | a `br` that always went one way: the other edge is a deopt | `KIT_BET_SAMPLES` | `jit_deopt` |
 | Inlining | small direct callees, including generic instantiations (<= 40 instructions, <= 200 per body) merged into a view | `KIT_INLINE=0` | `jit_inline`, `jit_generic_inlining`, `jit_inline_cold_generic_call` |

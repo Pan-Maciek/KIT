@@ -173,9 +173,10 @@ struct JitImpl {
   void load_precompiled(std::span<const uint8_t> bytes);
   bool global_ready(uint32_t gi) const { return vm.global_ready_[gi] != 0; }
   bool immortal_ready(uint32_t class_index) const { return vm.immortal_ready_[class_index] == 1; }
-  // The immortal class that is the static type of the receiver of call `call_index` of `b` (or, in an SSA view, the
-  // class of the `const.obj` it is), else kUnresolved. Tier 2 and 3 code calls its method directly.
-  uint32_t immortal_receiver(const FnBody& b, std::size_t call_index) const;
+  // One non-generic concrete class across the entire module, or kUnresolved.
+  std::vector<uint32_t> sole_implementor;
+  // Exact from SSA, a final static type, or the interface's sole implementor.
+  uint32_t exact_receiver_class(const FnBody& b, std::size_t call_index) const;
 
   // The immortal initializers that are running, innermost last, with the Task::Frame each one's activation takes.
   struct Initializing {
@@ -248,7 +249,7 @@ struct JitImpl {
   std::expected<const FnBody*, std::string> resolve_call(const FnBody& b, std::size_t i) {
     return vm.resolve_call(b, i);
   }
-  // What call.iface `i` of `b` runs on an object of the immortal class `class_index`.
+  // What call.iface `i` of `b` runs on an object of the exact class `class_index`.
   std::expected<const FnBody*, std::string> dispatch_exact(const FnBody& b, std::size_t i, uint32_t class_index) {
     return vm.dispatch(b, i, Op::CallIface, vm.types_.class_mt(class_index));
   }
@@ -268,7 +269,7 @@ struct JitImpl {
   bool precompiling = false;
 
   // A trait accessor slot that every implementor backs with a stored field at one offset: the getter that loads it,
-  // or the setter that stores it. The JIT compiles its call.iface as that load or store (find_uniform_accessors).
+  // or the setter that stores it. The JIT compiles its call.iface as that load or store (analyze_interfaces).
   struct UniformAccessor {
     // What a getter of a reference checks of what it loaded: nothing (a nullable result), `Uninitialized` (a load
     // into a non-null register) or `Null` (`nonnull`, a lateinit property), and so what the inline load checks.
@@ -285,7 +286,7 @@ struct JitImpl {
     auto it = uniform_accessors.find(uint64_t{iface} << 32 | slot);
     return it == uniform_accessors.end() ? nullptr : &it->second;
   }
-  void find_uniform_accessors();
+  void analyze_interfaces();
 
   EntryResult (*entry_fn)(JitContext*, void* code, uint64_t* regs, EntryRecord* rec, uint32_t body_id) = nullptr;
   void (*unwind_fn)(EntryRecord* rec) = nullptr;
