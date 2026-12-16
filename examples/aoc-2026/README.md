@@ -55,8 +55,9 @@ Part 2: 193050
 The program tracks the robot's current waypoint color (red, orange, yellow,
 green, blue, violet, repeating with period 6) and adds the forward distance to
 the next requested color for each instruction (Part 1). For Part 2 it counts
-the available colors and greedily consumes the one that gives the largest next
-distance.
+the available colors and observes that the greedy arrangement always groups
+all instructions of each color into blocks ordered `r, v, b, g, y, o`, so the
+distance follows directly from the six counts.
 
 ```sh
 kit run examples/aoc-2026/day02.k < inputs/day02.txt

@@ -7,6 +7,7 @@
 import kit.core.*
 import kit.io.*
 
+// Waypoint colors in cycle order: red, orange, yellow, green, blue, violet.
 fun colorIndex(c: Int): Int = when (c) {
     'r'.code -> 0
     'o'.code -> 1
@@ -17,41 +18,37 @@ fun colorIndex(c: Int): Int = when (c) {
     else -> throw IllegalArgumentException("unexpected character in input")
 }
 
+fun forwardDistance(from: Int, to: Int): Int {
+    val distance = (to - from + 6) % 6
+    return if (distance == 0) 6 else distance
+}
+
 fun main() {
     val data = try! readStdinAll()
     val counts = Array<Int>(6)
     var position = 0
     var total = 0L
-    var instructions = 0
 
     for (byte in data) {
         val c = byte.toInt()
         if (c == 32 || c == 10 || c == 13 || c == 9) continue
         val target = colorIndex(c)
         counts[target]++
-        instructions++
-        var distance = target - position
-        if (distance <= 0) distance += 6
-        total += distance.toLong()
+        total += forwardDistance(position, target).toLong()
         position = target
     }
 
+    // The greedy rearrangement always uses all instructions of one color in a
+    // block, consuming colors in this order: r, v, b, g, y, o.
+    val greedyOrder = arrayOf(0, 5, 4, 3, 2, 1)
     position = 0
     var bestTotal = 0L
-    var remaining = instructions
-    while (remaining > 0) {
-        var distance = 6
-        while (distance >= 1) {
-            val target = (position + distance) % 6
-            if (counts[target] > 0) {
-                counts[target]--
-                position = target
-                bestTotal += distance.toLong()
-                remaining--
-                break
-            }
-            distance--
-        }
+    for (color in greedyOrder) {
+        val count = counts[color]
+        if (count == 0) continue
+        bestTotal += forwardDistance(position, color).toLong()
+        bestTotal += (count - 1).toLong() * 6L
+        position = color
     }
 
     println("Part 1: $total")
