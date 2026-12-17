@@ -239,12 +239,11 @@ before changing serialized fields or opcode numbers.
 Update the [register read rules](../src/jit/share/reads.h) for new operand shapes.
 The inliner, liveness analysis and SSA share these rules.
 
-An instruction with more than one successor or definition (the `.try` calls,
-[Error values](internals/ir.md#error-values)) also touches every place that walks the control flow
-graph: `block_successors`, `loop_headers` and `edge_def` in
-[analysis](../src/jit/share/analysis.h), the [inliner](../src/jit/inliner.cpp),
-[SSA](../src/jit/ssa.cpp), `has_loops` in [vm.cpp](../src/vm/vm.cpp), and
-[VerifyFunction.k](../compiler/verify/VerifyFunction.k).
+For new terminators update [for_each_successor](../src/ir/successors.h) and
+[VerifyFunction.k](../compiler/verify/VerifyFunction.k). Visit every edge, including repeated
+targets. SSA deduplicates destinations separately. For edge-specific definitions such as
+[fallible calls](internals/ir.md#error-values), check `edge_def` in
+[analysis](../src/jit/share/analysis.h) and SSA lowering in [ssa.cpp](../src/jit/ssa.cpp).
 
 Adding an opcode or spelling also changes the binary encoder's table: run
 `python3 tools/gen_op_table.py` to rewrite `compiler/image/OpTable.k` (the

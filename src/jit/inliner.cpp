@@ -1,4 +1,5 @@
 #include "jit/inliner.h"
+#include "ir/successors.h"
 
 #include <string>
 #include <utility>
@@ -113,7 +114,7 @@ std::vector<Reg> read_before_write(const Function& fn) {
       const Instr& t = fn.blocks[bi].instrs.back();
       // The entry block also follows the function's start, where only the parameters are written.
       // `def`: what a fallible call writes on the edge taken.
-      auto flow = [&](std::size_t to, Reg def = kNoReg) {
+      auto flow = [&](std::size_t to, Reg def) {
         if (to == 0) return;
         for (std::size_t r = 0; r < nregs; ++r) {
           if (def_in[to][r] && !cur[r] && r != def) {
@@ -122,17 +123,7 @@ std::vector<Reg> read_before_write(const Function& fn) {
           }
         }
       };
-      if (t.op == Op::Jmp) flow(t.b);
-      else if (t.op == Op::Br) flow(t.b), flow(t.c);
-      else if (t.op == Op::Switch) {
-        const SwitchInfo& sw = fn.switches[static_cast<std::size_t>(t.imm)];
-        flow(sw.default_block);
-        for (const SwitchCase& c : sw.cases) flow(c.target);
-      } else if (is_try_call(t.op)) {
-        const CallInfo& ci = fn.calls[static_cast<std::size_t>(t.imm)];
-        flow(ci.ok_block, t.dst);
-        flow(ci.err_block, ci.err_reg);
-      }
+      for_each_successor(fn, t, flow);
     }
   }
   std::vector<bool> need(nregs, false);
@@ -348,20 +339,7 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
   for (std::size_t i = 0; i < nf->regs.size(); ++i)
     if (nf->regs[i].type.is_ref()) view->ref_map.words[i / 64] |= uint64_t{1} << (i % 64);
   for (const Block& blk : nf->blocks) view->block_start.push_back(blk.instrs.data());
-  for (std::size_t bi = 0; bi < nf->blocks.size(); ++bi) {
-    const Instr& term = nf->blocks[bi].instrs.back();
-    if (term.op == Op::Jmp && term.b <= bi) view->has_loops = true;
-    else if (term.op == Op::Br && (term.b <= bi || term.c <= bi)) view->has_loops = true;
-    else if (term.op == Op::Switch) {
-      const SwitchInfo& sw = nf->switches[static_cast<std::size_t>(term.imm)];
-      if (sw.default_block <= bi) view->has_loops = true;
-      for (const SwitchCase& c : sw.cases)
-        if (c.target <= bi) view->has_loops = true;
-    } else if (is_try_call(term.op)) {
-      const CallInfo& ci = nf->calls[static_cast<std::size_t>(term.imm)];
-      if (ci.ok_block <= bi || ci.err_block <= bi) view->has_loops = true;
-    }
-  }
+  view->has_loops = has_back_edge(*nf);
   view->fn = nf.get();
   view->owned_fn = std::move(nf);
   view->strings = &view->owned_strings;

@@ -1,4 +1,5 @@
 #include "jit/support.h"
+#include "ir/successors.h"
 
 // SSA construction (jit/ssa.h): phis where values meet, only for registers that are live there.
 TEST(ssa_construction) {
@@ -469,4 +470,20 @@ TEST(jit_ssa_loop_invariants) {
       }
     }
   }
+}
+
+TEST(ssa_successor_edges) {
+  Function fn;
+  auto& call = fn.calls.emplace_back();
+  call.ok_block = call.err_block = 1;
+  call.err_reg = 3;
+  const Instr term{.op = Op::CallTry, .dst = 2, .imm = 0};
+  std::vector<Reg> defs;
+  for_each_successor(fn, term, [&](BlockId target, Reg def) {
+    CHECK_EQ(target, 1);
+    defs.push_back(def);
+  });
+  REQUIRE(defs.size() == 2);
+  CHECK_EQ(defs[0], 2);
+  CHECK_EQ(defs[1], 3);
 }

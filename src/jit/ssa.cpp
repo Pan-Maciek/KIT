@@ -1,4 +1,5 @@
 #include "jit/ssa.h"
+#include "ir/successors.h"
 
 #include <algorithm>
 #include <bit>
@@ -21,22 +22,10 @@ bool bit_test(const Bits& b, std::size_t i) { return ((b[i / 64] >> (i % 64)) & 
 
 void successors_of(const Function& fn, const Instr& t, std::vector<uint32_t>& out) {
   out.clear();
-  if (t.op == Op::Jmp) out.push_back(t.b);
-  else if (t.op == Op::Br) {
-    out.push_back(t.b);
-    if (t.c != t.b) out.push_back(t.c);
-  } else if (t.op == Op::Switch) {
-    const SwitchInfo& sw = fn.switches[static_cast<std::size_t>(t.imm)];
-    auto add = [&](uint32_t target) {
-      if (std::find(out.begin(), out.end(), target) == out.end()) out.push_back(target);
-    };
-    add(sw.default_block);
-    for (const SwitchCase& c : sw.cases) add(c.target);
-  } else if (is_try_call(t.op)) {
-    const CallInfo& ci = fn.calls[static_cast<std::size_t>(t.imm)];
-    out.push_back(ci.ok_block);
-    if (ci.err_block != ci.ok_block) out.push_back(ci.err_block);
-  }
+  // SSA has one predecessor per block even when several edges go there.
+  for_each_successor(fn, t, [&](BlockId target, Reg) {
+    if (std::find(out.begin(), out.end(), target) == out.end()) out.push_back(target);
+  });
 }
 
 uint16_t reg_field(const Instr& in, int k) { return k == 0 ? in.a : k == 1 ? in.b : in.c; }
@@ -1799,20 +1788,7 @@ std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) 
     v->reg_types.push_back(b.reg_types[o]);
   }
   for (const Block& blk : nf->blocks) v->block_start.push_back(blk.instrs.data());
-  for (std::size_t bi = 0; bi < nf->blocks.size(); ++bi) {
-    const Instr& term = nf->blocks[bi].instrs.back();
-    if (term.op == Op::Jmp && term.b <= bi) v->has_loops = true;
-    else if (term.op == Op::Br && (term.b <= bi || term.c <= bi)) v->has_loops = true;
-    else if (term.op == Op::Switch) {
-      const SwitchInfo& sw = nf->switches[static_cast<std::size_t>(term.imm)];
-      if (sw.default_block <= bi) v->has_loops = true;
-      for (const SwitchCase& c : sw.cases)
-        if (c.target <= bi) v->has_loops = true;
-    } else if (is_try_call(term.op)) {
-      const CallInfo& ci = nf->calls[static_cast<std::size_t>(term.imm)];
-      if (ci.ok_block <= bi || ci.err_block <= bi) v->has_loops = true;
-    }
-  }
+  v->has_loops = has_back_edge(*nf);
   // Entering a loop header by OSR: the frame of the origin has each live register in its own slot;
   // hoisted temporaries follow those slots. Copy live results to their assigned view registers.
   {

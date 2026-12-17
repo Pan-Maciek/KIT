@@ -1,4 +1,5 @@
 #include "jit/share/analysis.h"
+#include "ir/successors.h"
 
 #include "jit/share/jit_internal.h"
 
@@ -9,42 +10,16 @@ namespace kit {
 std::vector<uint8_t> loop_headers(const Function& fn) {
   std::vector<uint8_t> header(fn.blocks.size(), 0);
   for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
-    const Instr& term = fn.blocks[bi].instrs.back();
-    if (term.op == Op::Jmp && term.b <= bi) header[term.b] = 1;
-    else if (term.op == Op::Br) {
-      if (term.b <= bi) header[term.b] = 1;
-      if (term.c <= bi) header[term.c] = 1;
-    } else if (term.op == Op::Switch) {
-      const SwitchInfo& sw = fn.switches[static_cast<std::size_t>(term.imm)];
-      if (sw.default_block <= bi) header[sw.default_block] = 1;
-      for (const SwitchCase& c : sw.cases)
-        if (c.target <= bi) header[c.target] = 1;
-    } else if (is_try_call(term.op)) {
-      const CallInfo& ci = fn.calls[static_cast<std::size_t>(term.imm)];
-      if (ci.ok_block <= bi) header[ci.ok_block] = 1;
-      if (ci.err_block <= bi) header[ci.err_block] = 1;
-    }
+    for_each_successor(fn, fn.blocks[bi].instrs.back(), [&](BlockId target, Reg) {
+      if (target <= bi) header[target] = 1;
+    });
   }
   return header;
 }
 
 void block_successors(const Function& fn, const Block& b, std::vector<BlockId>& out) {
   out.clear();
-  const Instr& t = b.instrs.back();
-  if (t.op == Op::Jmp) {
-    out.push_back(t.b);
-  } else if (t.op == Op::Br) {
-    out.push_back(t.b);
-    out.push_back(t.c);
-  } else if (t.op == Op::Switch) {
-    const SwitchInfo& sw = fn.switches[static_cast<std::size_t>(t.imm)];
-    out.push_back(sw.default_block);
-    for (const SwitchCase& c : sw.cases) out.push_back(c.target);
-  } else if (is_try_call(t.op)) {
-    const CallInfo& ci = fn.calls[static_cast<std::size_t>(t.imm)];
-    out.push_back(ci.ok_block);
-    out.push_back(ci.err_block);
-  }
+  for_each_successor(fn, b.instrs.back(), [&](BlockId target, Reg) { out.push_back(target); });
 }
 
 bool needs_init_check(const JitImpl& j, const FnBody& b, const Instr& in) {
