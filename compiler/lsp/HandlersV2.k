@@ -13,11 +13,44 @@ private fun lspDocumentation(item: JsonObject, comment: String) {
         item.put("documentation", jsonObject().put("kind", "markdown").put("value", comment))
 }
 
-private fun lspCompletion(candidates: ArrayList<CompletionCandidate>): JsonObject {
+private fun snippetEscape(text: String): String {
+    val sb = StringBuilder()
+    for (i in 0 until text.length) {
+        val b = text.byteAt(i)
+        val c = b.toInt()
+        if (c == '\\'.code || c == '$'.code || c == '}'.code) sb.append("\\")
+        sb.appendByte(b)
+    }
+    return sb.toString()
+}
+
+// A snippet like `name(${1:left}, ${2:right})`: the cursor lands on the first parameter, inside the
+// parentheses. `$`, `}` and `\` in the text are escaped.
+private fun lspCallSnippet(name: String, params: ArrayList<String>): String {
+    if (params.isEmpty()) return snippetEscape(name) + "()"
+    val parts = ArrayList<String>()
+    for (i in 0 until params.size()) parts.add("\${${i + 1}:${snippetEscape(params[i])}}")
+    return snippetEscape(name) + "(" + joinToString(parts, ", ") + ")"
+}
+
+private fun lspCompletion(src: SourceText, candidates: ArrayList<CompletionCandidate>): JsonObject {
     val items = jsonArray()
     for (c in candidates) {
         val item = jsonObject().put("label", c.label).put("kind", c.kind).put("detail", c.detail)
-        item.put("insertText", c.insertText).put("sortText", c.sortKey)
+        val params = c.callParams
+        if (params == null) {
+            item.put("insertText", c.insertText)
+        } else {
+            item.put("insertText", lspCallSnippet(c.insertText, params)).put("insertTextFormat", 2)
+        }
+        item.put("sortText", c.sortKey)
+        val edit = c.importEdit
+        if (edit != null) {
+            val text =
+                jsonObject().put("range", lspRange(src, edit.span)).put("newText", edit.newText)
+            item.put("additionalTextEdits", jsonArray().add(text))
+            item.put("detail", "import " + c.detail)
+        }
         lspDocumentation(item, c.docComment)
         items.add(item)
     }
@@ -234,7 +267,7 @@ internal fun lspRequestV2(
         return items.add(item)
     }
     if (method == "textDocument/completion")
-        return lspCompletion(s.index.completionsAt(fileId, offset))
+        return lspCompletion(src, s.index.completionsAt(fileId, offset))
     if (method == "textDocument/signatureHelp") {
         val help = s.index.signatureHelpAt(fileId, offset) ?: return JsonNull()
         return lspSignatureHelp(help)

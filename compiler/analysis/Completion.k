@@ -6,7 +6,12 @@ import kit.core.*
 class CompletionCandidate(
     val label: String, val kind: Int, val detail: String, val docComment: String,
     val insertText: String, val sortKey: String
-)
+) {
+    // The parameter names when accepting the item should also insert the call's parentheses.
+    var callParams: ArrayList<String>? = null
+    // For a top-level symbol that is not imported yet: the edit that imports it.
+    var importEdit: SpanEdit? = null
+}
 
 class SigParamInfo(val label: String, val typeText: String)
 class SigInfo(val label: String, val docComment: String, val params: ArrayList<SigParamInfo>)
@@ -78,15 +83,57 @@ private class CompletionQuery(
     val result = ArrayList<CompletionCandidate>()
     private val seen = HashSet<String>()
     private var prefix = ""
+    // Calls get no parentheses in an import, or when the name is already followed by `(`.
+    private var inImport = false
+    private val parenFollows = parenAfterWord(source, offset)
 
-    private fun offer(label: String, kind: Int, detail: String, doc: String, rank: Int) {
-        if (label.isEmpty() || (!prefix.isEmpty() && !analysisLower(label).contains(prefix))) return
-        if (seen.add(label)) result.add(CompletionCandidate(label, kind, detail, doc, label, "${rank}_$label"))
+    private fun offer(
+        label: String, kind: Int, detail: String, doc: String, rank: Int
+    ): CompletionCandidate? {
+        if (label.isEmpty() || !prefix.isEmpty() && !analysisLower(label).contains(prefix))
+            return null
+        if (!seen.add(label)) return null
+        val c = CompletionCandidate(label, kind, detail, doc, label, "${rank}_$label")
+        result.add(c)
+        return c
+    }
+
+    private fun callParams(c: CompletionCandidate, d: DefSite) {
+        if (inImport || parenFollows) return
+        if (d.kind != AnalysisSymKind.Function && d.kind != AnalysisSymKind.Method &&
+            d.kind != AnalysisSymKind.ConstructorFun) return
+        val sig = index.signatures[d.nameSpan] ?: return
+        val names = ArrayList<String>()
+        for (p in sig.params) names.add(p.label)
+        c.callParams = names
     }
 
     private fun symbol(d: DefSite, name: String, rank: Int) {
-        if (analysisAccessible(index, d, id, owner))
-            offer(name, completionKind(d.kind), d.signature, d.docComment, rank)
+        if (!analysisAccessible(index, d, id, owner)) return
+        val c = offer(name, completionKind(d.kind), d.signature, d.docComment, rank) ?: return
+        callParams(c, d)
+    }
+
+    // Top-level symbols of packages the file does not import yet, with the edit that imports them.
+    // Only offered for a typed prefix, and only for names that start with it.
+    private fun importable() {
+        if (prefix.isEmpty()) return
+        val offered = HashSet<String>()
+        for (d in index.defs) {
+            if (!isAnalysisTop(d.kind) || d.containerName.isEmpty() || d.containerName == file.pkg)
+                continue
+            if (!analysisLower(d.name).startsWith(prefix) || d.name in seen ||
+                d.nameSpan in index.internalNames) continue
+            if (!analysisAccessible(index, d, id, owner) || !analysisVisibleName(file, d).isEmpty())
+                continue
+            if (!offered.add(d.qualifiedName)) continue
+            val c = CompletionCandidate(
+                d.name, completionKind(d.kind), d.signature, d.docComment, d.name, "5_${d.name}"
+            )
+            c.importEdit = analysisImportEdit(source, file, d.qualifiedName)
+            callParams(c, d)
+            result.add(c)
+        }
     }
 
     private fun packages(path: String) {
@@ -133,6 +180,7 @@ private class CompletionQuery(
                 d.containerName != file.pkg) 1 else 2)
         }
         for (word in completionWords) offer(word, 14, "keyword", "", 4)
+        importable()
     }
 
     fun run() {
@@ -160,6 +208,7 @@ private class CompletionQuery(
             }
         }
         if (i >= 0 && tokens[i].text == "import") {
+            inImport = true
             packages("")
             return
         }
@@ -197,8 +246,20 @@ private class CompletionQuery(
                 return
             }
         }
+        inImport = j > 0 && tokens[j - 1].text == "import"
         packages(path)
     }
+}
+
+// Whether the identifier under the cursor is already followed by an opening parenthesis.
+private fun parenAfterWord(source: SourceText, offset: Int): Boolean {
+    var at = offset
+    while (at < source.bytes.size) {
+        val b = source.bytes[at].toInt()
+        if (!(isAsciiLetter(b) || b >= 48 && b <= 57 || b == 95)) break
+        at++
+    }
+    return at < source.bytes.size && source.bytes[at].toInt() == 40
 }
 
 internal fun analysisCompletions(index: AnalysisIndex, fileId: Int, offset: Int): ArrayList<CompletionCandidate> {

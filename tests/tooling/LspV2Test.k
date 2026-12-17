@@ -29,6 +29,60 @@ private fun v2Completion(
         v2Check("filtered completion '$excluded' after '$marker'", excluded !in labels)
 }
 
+private fun v2Candidate(
+    index: AnalysisIndex, src: SourceText, marker: String, label: String
+): CompletionCandidate? {
+    for (item in index.completionsAt(src.fileId, v2End(src, marker)))
+        if (item.label == label) return item
+    println("missing completion '$label' after '$marker'")
+    return null
+}
+
+private fun v2Params(c: CompletionCandidate?): String {
+    val params = c?.callParams ?: return "none"
+    return joinToString(params, ",")
+}
+
+// Callables insert their parentheses unless they already follow. Symbols of packages that are not
+// imported yet come with the edit that imports them.
+private fun v2CallCompletions(index: AnalysisIndex, src: SourceText) {
+    v2Check(
+        "method inserts a call",
+        v2Params(v2Candidate(index, src, "val a = box.dou", "doubled")) == ""
+    )
+    v2Check(
+        "an existing paren suppresses the call",
+        v2Candidate(index, src, "    box.doubled", "doubled")?.callParams == null
+    )
+    v2Check(
+        "property inserts no call",
+        v2Candidate(index, src, "val e = box.val", "value")?.callParams == null
+    )
+    val hidden = v2Candidate(index, src, "val b = hiddenN", "hiddenNumber")
+    val edit = hidden?.importEdit
+    v2Check(
+        "auto-import of a function: ${edit?.newText}",
+        edit != null && edit.newText == "import library.hiddenNumber\n" && v2Params(hidden) == ""
+    )
+    v2Check(
+        "auto-import of a type",
+        v2Candidate(index, src, "val d = Poi", "Point")?.importEdit?.newText ==
+            "import library.Point\n"
+    )
+    v2Check(
+        "auto-import keeps an existing paren out of the call",
+        v2Candidate(index, src, "val c = hiddenNumber", "hiddenNumber")?.callParams == null
+    )
+    v2Check(
+        "imported symbols need no edit",
+        v2Candidate(index, src, "val g = Bo", "Box")?.importEdit == null
+    )
+    var offered = false
+    for (item in index.completionsAt(src.fileId, v2End(src, "val f = ")))
+        if (item.importEdit != null) offered = true
+    v2Check("no auto-import without a typed prefix", !offered)
+}
+
 private fun v2Signature(
     index: AnalysisIndex, src: SourceText, marker: String, count: Int, active: Int, parameter: Int,
     label: String
@@ -75,6 +129,16 @@ private fun v2Queries(index: AnalysisIndex, a: SourceText, b: SourceText) {
     v2Completion(index, b, "import ", arrayOf("library"), "Box")
     v2Completion(index, b, "import library.", arrayOf("Box", "Reader", "choice"), "get")
     v2Completion(index, b, "catch { is ", arrayOf("Boom", "Fault"), "println")
+
+    v2Check(
+        "function inserts its parameter names",
+        v2Params(v2Candidate(index, b, "    val value = ", "choice")) == "left,right" &&
+            v2Params(v2Candidate(index, b, "    val value = ", "infer")) == "fail"
+    )
+    v2Check(
+        "a class name is no call",
+        v2Candidate(index, b, "    val value = ", "Box")?.callParams == null
+    )
 
     v2Signature(index, b, "val selected = choice(", 2, 1, 0, "left: String")
     v2Signature(index, b, "choice(\"a\",", 2, 1, 1, "right: String")
@@ -309,6 +373,16 @@ fun toolingCheckAnalysisV2(stdDir: String, library: String, client: String, alia
         aliasIndex, lib, "fun choice", "choice", "add",
         "cannot split an aliased import shared by multiple overloads"
     )
+
+    val typing = V2Program(stdDir)
+    typing.add("library.k", library)
+    val calls = typing.add(
+        "calls.k",
+        "import library.Box\nfun calls(box: Box) {\n    box.doubled()\n    val a = box.dou\n" +
+            "    val e = box.val\n    val g = Bo\n    val b = hiddenN\n    val c = hiddenNumber()\n    val d = Poi\n" +
+            "    val f = \n}\n"
+    )
+    v2CallCompletions(analyzeProgram(typing.program, typing.diags), calls)
 }
 
 private fun v2Action(actions: ArrayList<CodeActionItem>, title: String): CodeActionItem? {
@@ -740,21 +814,56 @@ private fun v2EditorActions(server: LspServer, main: String) {
     v2Check("code lens commands, locations and arguments: $lenses", lenses == expected)
 }
 
-// Opening Main.k publishes its unused variables and import with the Unnecessary tag (editors fade them).
-private fun v2UnusedTags(project: String, main: String) {
+private fun v2Open(
+    project: String, main: String, extra: String, replies: ArrayList<String>
+): LspServer {
     val server = LspServer()
     v2Request(server, "initialize", jsonObject().put("rootUri", filePathToUri(project)))
     val text = try! readFileText("$project/src/Main.k")
     val doc =
-        jsonObject().put("uri", main).put("languageId", "kit").put("version", 1).put("text", text)
+        jsonObject()
+            .put("uri", main)
+            .put("languageId", "kit")
+            .put("version", 1)
+            .put("text", text + extra)
     val open =
         jsonObject()
             .put("jsonrpc", "2.0")
             .put("method", "textDocument/didOpen")
             .put("params", jsonObject().put("textDocument", doc))
+    replies.addAll(server.handleMessage(open.toJson()))
+    return server
+}
+
+// Completion items for callables are snippets that put the cursor inside the inserted parentheses.
+private fun v2CompletionSnippets(project: String, main: String) {
+    val extra = "fun more(w: fixtures.Widget) {\n    w.re\n    val t = ma\n}\n"
+    val server = v2Open(project, main, extra, ArrayList<String>())
+    val members = v2Request(server, "textDocument/completion", v2At(main, 12, 8)).asObject()
+    var read: JsonObject? = null
+    for (value in (members?.getArray("items") ?: jsonArray()).items)
+        if (value.asObject()?.getString("label") == "read") read = value.asObject()
+    v2Check(
+        "method completion is a snippet: $read",
+        read?.getString("insertText") == "read()" && read?.getInt("insertTextFormat") == 2
+    )
+    val scope = v2Request(server, "textDocument/completion", v2At(main, 13, 14)).asObject()
+    var mainItem: JsonObject? = null
+    for (value in (scope?.getArray("items") ?: jsonArray()).items)
+        if (value.asObject()?.getString("label") == "main") mainItem = value.asObject()
+    v2Check(
+        "function completion is a snippet: $mainItem",
+        mainItem?.getString("insertText") == "main()" && mainItem?.getInt("insertTextFormat") == 2
+    )
+}
+
+// Opening Main.k publishes its unused variables and import with the Unnecessary tag (editors fade them).
+private fun v2UnusedTags(project: String, main: String) {
+    val replies = ArrayList<String>()
+    v2Open(project, main, "", replies)
     var unused = 0
     var tagged = 0
-    for (raw in server.handleMessage(open.toJson())) {
+    for (raw in replies) {
         val params = (try? parseJson(raw))?.asObject()?.getObject("params") ?: continue
         if (params.getString("uri") != main) continue
         for (d in (params.getArray("diagnostics") ?: jsonArray()).items) {
@@ -822,6 +931,7 @@ fun toolingCheckLspV2(project: String) {
     v2CallHierarchy(server, main)
     v2FileWatching()
     v2UnusedTags(project, main)
+    v2CompletionSnippets(project, main)
 
     val type = v2Request(server, "textDocument/typeDefinition", v2At(main, 4, 8))
     v2Check("type definition of inferred widget local: $type", type == v2Location(lib, 6, 6, 6))

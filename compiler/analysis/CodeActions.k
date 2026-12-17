@@ -177,7 +177,7 @@ private fun organize(file: AnalysisFile, src: SourceText): CodeActionItem? {
     return CodeActionItem("Organize imports", "source.organizeImports", false, false, edits)
 }
 
-private fun importEdit(src: SourceText, file: AnalysisFile, path: String): SpanEdit {
+internal fun analysisImportEdit(src: SourceText, file: AnalysisFile, path: String): SpanEdit {
     val after = if (file.imports.isEmpty()) file.packageLoc else file.imports.last().span
     val at = if (after.isValid()) lineAfter(src, after.end()) else 0
     val prefix = if (at > 0 && src.bytes[at - 1].toInt() != 10) "\n" else ""
@@ -227,7 +227,7 @@ internal fun analysisActions(index: AnalysisIndex, fileId: Int, start: Int, end:
                 def.containerName == file.pkg || !analysisAccessible(index, def, fileId, "") ||
                 def.nameSpan in index.internalNames || !analysisVisibleName(file, def).isEmpty()) continue
             if (offered.add(def.qualifiedName)) out.add(action("Import ${def.qualifiedName}",
-                importEdit(src, file, def.qualifiedName), false, false))
+                analysisImportEdit(src, file, def.qualifiedName), false, false))
         }
         if (msg.contains("fallible") || msg.contains("must be handled") || msg.contains("cannot return error") ||
             msg.contains("can fail; handle the error")) {
