@@ -43,7 +43,7 @@ private fun lspInitialize(): JsonObject {
     caps.put("referencesProvider", true)
     caps.put("renameProvider", jsonObject().put("prepareProvider", true))
     caps.put("inlayHintProvider", true)
-    val kinds = jsonArray().add("quickfix").add("source.organizeImports")
+    val kinds = jsonArray().add("quickfix").add("source.organizeImports").add("source.fixAll")
     caps.put("codeActionProvider", jsonObject().put("codeActionKinds", kinds))
     caps.put("codeLensProvider", jsonObject().put("resolveProvider", false))
     caps.put("typeDefinitionProvider", true)
@@ -74,6 +74,9 @@ private fun lspDiagnostic(s: WorkspaceSnapshot, src: SourceText, d: Diagnostic):
     val obj = jsonObject().put("range", lspRange(src, d.loc)).put("severity", severity)
     obj.put("source", "kit").put("message", d.message)
     if (!d.code.isEmpty()) obj.put("code", d.code)
+    // DiagnosticTag.Unnecessary: editors fade unused code.
+    if (d.code == "unused-variable" || d.code == "unused-import")
+        obj.put("tags", jsonArray().add(1))
     val notes = jsonArray()
     for (note in d.notes) {
         val location = lspLocation(s, note.span) ?: continue

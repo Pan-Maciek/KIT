@@ -445,7 +445,7 @@ private fun v2Capabilities(server: LspServer, root: String) {
     v2Check(
         "advertised action kinds",
         caps.getObject("codeActionProvider")?.getArray("codeActionKinds") ==
-            jsonArray().add("quickfix").add("source.organizeImports")
+            jsonArray().add("quickfix").add("source.organizeImports").add("source.fixAll")
     )
     v2Check(
         "advertised code lenses",
@@ -646,6 +646,19 @@ private fun v2References(server: LspServer, main: String, lib: String) {
     )
 }
 
+// The distinct kinds of the code actions answered for `context.only = [only]`, in first-seen order.
+private fun v2ActionKinds(server: LspServer, main: String, only: String): String {
+    val context = jsonObject().put("diagnostics", jsonArray()).put("only", jsonArray().add(only))
+    val params = v2Doc(main).put("range", v2Range(0, 0, 10, 19)).put("context", context)
+    val actions = v2Request(server, "textDocument/codeAction", params).asArray() ?: jsonArray()
+    val kinds = ArrayList<String>()
+    for (value in actions.items) {
+        val kind = value.asObject()?.getString("kind") ?: continue
+        if (kind !in kinds) kinds.add(kind)
+    }
+    return joinToString(kinds, " ")
+}
+
 private fun v2EditorActions(server: LspServer, main: String) {
     val hints =
         v2Request(server, "textDocument/inlayHint", v2Doc(main).put("range", v2Range(5, 0, 6, 0)))
@@ -689,6 +702,26 @@ private fun v2EditorActions(server: LspServer, main: String) {
     }
     v2Check("code action edits: $actions", prefix && organize)
 
+    var fixAll: JsonObject? = null
+    for (value in actions.items)
+        if (value.asObject()?.getString("kind") == "source.fixAll") fixAll = value.asObject()
+    val fixEdits = fixAll?.getObject("edit")?.getObject("changes")?.getArray(main)
+    v2Check(
+        "fix-all action covers the whole file: $actions", fixEdits != null && fixEdits.size() == 3
+    )
+    v2Check(
+        "only quickfix: ${v2ActionKinds(server, main, "quickfix")}",
+        v2ActionKinds(server, main, "quickfix") == "quickfix"
+    )
+    v2Check(
+        "only source: ${v2ActionKinds(server, main, "source")}",
+        v2ActionKinds(server, main, "source") == "source.organizeImports source.fixAll"
+    )
+    v2Check(
+        "only fixAll: ${v2ActionKinds(server, main, "source.fixAll")}",
+        v2ActionKinds(server, main, "source.fixAll") == "source.fixAll"
+    )
+
     val lenses = v2Request(server, "textDocument/codeLens", v2Doc(main))
     val runFile =
         jsonObject()
@@ -705,6 +738,36 @@ private fun v2EditorActions(server: LspServer, main: String) {
             .add(jsonObject().put("range", v2Range(3, 4, 3, 8)).put("command", runFile))
             .add(jsonObject().put("range", v2Range(10, 4, 10, 14)).put("command", runTest))
     v2Check("code lens commands, locations and arguments: $lenses", lenses == expected)
+}
+
+// Opening Main.k publishes its unused variables and import with the Unnecessary tag (editors fade them).
+private fun v2UnusedTags(project: String, main: String) {
+    val server = LspServer()
+    v2Request(server, "initialize", jsonObject().put("rootUri", filePathToUri(project)))
+    val text = try! readFileText("$project/src/Main.k")
+    val doc =
+        jsonObject().put("uri", main).put("languageId", "kit").put("version", 1).put("text", text)
+    val open =
+        jsonObject()
+            .put("jsonrpc", "2.0")
+            .put("method", "textDocument/didOpen")
+            .put("params", jsonObject().put("textDocument", doc))
+    var unused = 0
+    var tagged = 0
+    for (raw in server.handleMessage(open.toJson())) {
+        val params = (try? parseJson(raw))?.asObject()?.getObject("params") ?: continue
+        if (params.getString("uri") != main) continue
+        for (d in (params.getArray("diagnostics") ?: jsonArray()).items) {
+            val item = d.asObject() ?: continue
+            val code = item.getString("code")
+            if (code != "unused-variable" && code != "unused-import") continue
+            unused++
+            if (item.getArray("tags") == jsonArray().add(1)) tagged++
+        }
+    }
+    v2Check(
+        "unused diagnostics carry the Unnecessary tag: $unused/$tagged", unused == 3 && tagged == 3
+    )
 }
 
 fun toolingCheckLspV2(project: String) {
@@ -758,6 +821,7 @@ fun toolingCheckLspV2(project: String) {
     v2SemanticTokens(server, main)
     v2CallHierarchy(server, main)
     v2FileWatching()
+    v2UnusedTags(project, main)
 
     val type = v2Request(server, "textDocument/typeDefinition", v2At(main, 4, 8))
     v2Check("type definition of inferred widget local: $type", type == v2Location(lib, 6, 6, 6))

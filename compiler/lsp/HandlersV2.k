@@ -56,11 +56,31 @@ private fun lspWorkspaceEdit(s: WorkspaceSnapshot, edits: ArrayList<SpanEdit>): 
     return jsonObject().put("changes", changes)
 }
 
-private fun lspCodeActions(s: WorkspaceSnapshot, actions: ArrayList<CodeActionItem>): JsonArray {
+// `context.only`: a requested kind also matches its sub-kinds (`source` asks for `source.fixAll`).
+private fun lspKindWanted(only: JsonArray?, kind: String): Boolean {
+    if (only == null || only.size() == 0) return true
+    for (i in 0 until only.size()) {
+        val want = only[i].asString() ?: continue
+        if (kind == want || kind.startsWith(want + ".")) return true
+    }
+    return false
+}
+
+private fun lspCodeActions(
+    s: WorkspaceSnapshot, fileId: Int, actions: ArrayList<CodeActionItem>, only: JsonArray?
+): JsonArray {
     val result = jsonArray()
     for (a in actions) {
+        if (!lspKindWanted(only, a.kind)) continue
         val item = jsonObject().put("title", a.title).put("kind", a.kind)
         item.put("isPreferred", a.isPreferred).put("edit", lspWorkspaceEdit(s, a.edits))
+        result.add(item)
+    }
+    // The whole-file action `kit fmt --fix` also applies, whatever the requested range.
+    val fixes = s.index.safeAutoFixes(fileId)
+    if (!fixes.isEmpty() && lspKindWanted(only, "source.fixAll")) {
+        val item = jsonObject().put("title", "Apply all safe fixes").put("kind", "source.fixAll")
+        item.put("isPreferred", false).put("edit", lspWorkspaceEdit(s, fixes))
         result.add(item)
     }
     return result
@@ -200,7 +220,8 @@ internal fun lspRequestV2(
         val end = lspOffset(src, range.getObject("end") ?: return jsonArray())
         if (method == "textDocument/inlayHint")
             return lspInlayHints(src, s.index.inlayHints(fileId, start, end))
-        return lspCodeActions(s, s.index.codeActions(fileId, start, end, s.diags))
+        val only = params.getObject("context")?.getArray("only")
+        return lspCodeActions(s, fileId, s.index.codeActions(fileId, start, end, s.diags), only)
     }
 
     val offset = lspOffset(src, params.getObject("position") ?: return JsonNull())
