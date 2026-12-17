@@ -813,6 +813,9 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
   range out of bounds (also in `copyOfRange`) throws `IndexOutOfBoundsException`. Stack overflow and
   out of memory cannot be caught. An exception nothing catches ends the
   program with its message and stack trace.
+- **Stack traces** list a line per call, innermost first: `  at NAME (FILE:LINE:COLUMN)`.
+  std's files are named from `std/`, a project's from their module's directory, and a file
+  given on the command line as it was given.
 - **Generics.** Classes, interfaces and functions may declare type
   parameters, with an optional upper bound (`class Box<T>`,
   `fun <T : Getter<Int>> f(g: T)`); type arguments are inferred from

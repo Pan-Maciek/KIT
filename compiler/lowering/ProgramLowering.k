@@ -19,6 +19,7 @@ fun lowerProgram(program: Program): IrModule {
     reach.run()
 
     val mod = IrModule()
+    for (file in program.files) mod.sources.add(IrSource(file.source, file.displayName))
     addModuleLines(program, mod)
     // A module-qualified `main` (`[demo-app]main`) is named as the entry.
     var fallibleMain: FunSym? = null

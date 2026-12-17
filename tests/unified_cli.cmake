@@ -776,3 +776,23 @@ run_expect("compile gcd.k" 0 ""
   ${KIT_SELF} compile ${STD_ARGS} ${SRC_DIR}/tests/data/programs/gcd.k --emit-kimg ${WORK}/gcd_c.kimg)
 run_match("check gcd_c.kimg" 0 ": ok\n$"
   ${KIT_SELF} check ${WORK}/gcd_c.kimg)
+
+# 7. stack traces name a project's files from their module's directory, wherever the project lies
+file(WRITE ${WORK}/trace/lib/kit.toml "[module]\nname = \"lib\"\nkind = \"library\"\n")
+file(WRITE ${WORK}/trace/lib/src/Shape.k
+  "package shapes\nfun boom(): Int = 1 / 0\ntrait Shape {\n  val area: Int = boom() + 0\n}\n")
+file(WRITE ${WORK}/trace/app/kit.toml
+  "[module]\nname = \"trace-app\"\nkind = \"app\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n")
+file(WRITE ${WORK}/trace/app/src/Main.k
+  "import shapes.*\nclass Square : Shape\nfun main() {\n  println(Square().area)\n}\n")
+set(TRACE "  at [lib]shapes.boom (src/Shape.k:2:21)
+  at [lib]shapes.Shape::$fields (src/Shape.k:4:19)
+  at [trace-app]Square::init (src/Main.k:2:7)
+  at [trace-app]main (src/Main.k:4:11)
+")
+execute_process(COMMAND ${KIT_SELF} run ${WORK}/trace/app
+                OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
+string(FIND "${err}" "division by zero\n${TRACE}" at)
+if(NOT rc EQUAL 1 OR at EQUAL -1)
+  message(FATAL_ERROR "project stack trace (rc=${rc}):\n${out}\n${err}")
+endif()

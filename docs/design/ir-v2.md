@@ -370,7 +370,7 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
 8. **[~] P6: Source positions, unsigned types, checked arithmetic** (design.md §6). Independent of
    P4–P5 and can run alongside them.
    - [x] Unsigned primitives (`UByte`, `UShort`, `UInt`, `ULong`) with their own div/rem/compare/conversion ops.
-   - [ ] Source positions: file/line/column per instruction in a compact side table, carried in the image, and used in stack traces.
+   - [x] Source positions: file/line/column per instruction in a compact side table, carried in the image, and used in stack traces ([ir.md](../internals/ir.md#source-positions)).
    - [ ] Overflow-checking variants of `add`/`sub`/`mul` and of narrowing conversions (modifier bit in D6), with `checked(expr)` / `checked { }` in the language.
 
 Not yet decided, and needed before P4/T2 freeze the ABI (design.md §7): the **error model**, which

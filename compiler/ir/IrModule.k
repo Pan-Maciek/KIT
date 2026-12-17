@@ -212,7 +212,12 @@ class IrFunction(
     }
 }
 
+// A source file that instructions' `loc`s point into, and how stack traces name it.
+class IrSource(val text: SourceText?, val name: String)
+
 class IrModule {
+    // By `Span.fileId`.
+    val sources: ArrayList<IrSource> = ArrayList<IrSource>()
     var entry: IrCallTarget? = null
     val modules: ArrayList<IrModuleDecl> = ArrayList<IrModuleDecl>()
     val globals: ArrayList<IrGlobal> = ArrayList<IrGlobal>()

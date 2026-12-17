@@ -206,7 +206,11 @@ std::vector<std::string> javap_instr_lines(const std::string& dump) {
     for (std::size_t i = 4; i < colon; ++i) {
       if (line[i] < '0' || line[i] > '9') all_digits = false;
     }
-    if (all_digits) out.push_back(line.substr(colon + 2));
+    if (!all_digits) continue;
+    std::string text = line.substr(colon + 2);
+    // Drop the source position; a line ending in a string literal has none.
+    if (auto at = text.rfind("  ; "); at != std::string::npos && !text.ends_with('"')) text.erase(at);
+    out.push_back(std::move(text));
   }
   return out;
 }
@@ -230,7 +234,7 @@ TEST(image_reader_rejects_corrupt_and_truncated) {
   }
 
   // Reject both the reserved stable version and previously supported formats.
-  for (uint8_t version : {0, 1, 23, 30}) {
+  for (uint8_t version : {0, 1, 23, 31}) {
     std::vector<uint8_t> b = valid;
     b[8] = version;
     CHECK(contains(run_dump(b), "ERROR: unsupported image format version"));
@@ -297,6 +301,33 @@ TEST(image_printer_roundtrip_and_fmt_instruction_parity) {
   }
 }
 
+// The disassembly marks where the source position changes, and the reader rejects a damaged position table.
+TEST(image_printer_source_positions) {
+  if (image_test::gc_stress_env()) return;
+  auto kimg = compile_kimg(std::array{SourceFile{"t.k", "fun main(): Int {\n  val a = 7\n  return a / 0\n}\n"}});
+  REQUIRE(kimg.has_value());
+  const std::string full = run_dump(*kimg);
+  CHECK(contains(full, "  ; t.k:2:11"));
+  CHECK(contains(full, "  ; t.k:3:12"));
+
+  auto loaded = image::load(*kimg);
+  REQUIRE(loaded.has_value());
+  const Function* main_fn = loaded->find("main");
+  REQUIRE(main_fn != nullptr && !main_fn->blocks.empty() && !main_fn->blocks[0].marks.empty());
+  const SourceMark first = main_fn->blocks[0].marks[0];
+  // The table's first entry: the instruction (shifted past the "file follows" bit), the line and the column.
+  const std::array<uint8_t, 3> entry{static_cast<uint8_t>(first.instr * 2), static_cast<uint8_t>(first.line * 2),
+                                     static_cast<uint8_t>(first.column)};
+  std::vector<uint8_t> b = *kimg;
+  const auto at = std::ranges::search(b, entry);
+  REQUIRE(!at.empty());
+  b[static_cast<std::size_t>(at.begin() - b.begin())] = 0x7e;  // instruction 63
+  for (int i = 0; i < 8; ++i) b[image::kChecksumOffset + static_cast<std::size_t>(i)] = 0;
+  const uint64_t h = image::fnv1a64(b);
+  for (int i = 0; i < 8; ++i) b[image::kChecksumOffset + static_cast<std::size_t>(i)] = static_cast<uint8_t>(h >> (8 * i));
+  CHECK(contains(run_dump(b), "source positions: instruction out of range"));
+}
+
 // An inline array field prints after its `readonly` flag; the instructions that reach it print as written.
 TEST(image_printer_inline_array_field) {
   if (image_test::gc_stress_env()) return;
@@ -339,7 +370,7 @@ TEST(image_printer_flags_and_golden) {
 
   // Full default output includes header, sections, classes, globals, and functions.
   const std::string full = run_dump(bytes);
-  CHECK(contains(full, "header: version 31, flags 0 (program)"));
+  CHECK(contains(full, "header: version 32, flags 0 (program)"));
   CHECK(contains(full, "sections (8):"));
   CHECK(contains(full, "class Box"));
   CHECK(contains(full, "fun addOne("));
@@ -347,7 +378,7 @@ TEST(image_printer_flags_and_golden) {
 
   // `-s` prints summary only.
   const std::string summary = run_dump(bytes, false, false, true);
-  CHECK(contains(summary, "header: version 31, flags 0 (program)"));
+  CHECK(contains(summary, "header: version 32, flags 0 (program)"));
   CHECK(contains(summary, "sections (8):"));
   CHECK(summary.find("Strings (") == std::string::npos);
   CHECK(summary.find("fun main(") == std::string::npos);

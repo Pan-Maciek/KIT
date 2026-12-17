@@ -1,7 +1,24 @@
 #include "ir/ir.h"
 
+#include <algorithm>
+#include <iterator>
 
 namespace kit {
+
+SourceMark Block::position(std::size_t i) const {
+  const auto after = std::ranges::upper_bound(marks, i, {}, [](const SourceMark& m) { return std::size_t{m.instr}; });
+  return after == marks.begin() ? SourceMark{} : *std::prev(after);
+}
+
+void Block::append(const Instr& in, const SourceMark& at) {
+  const SourceMark last = marks.empty() ? SourceMark{} : marks.back();
+  if (at.line == 0 ? last.line != 0 : !at.same_position(last)) {
+    SourceMark m = at.line == 0 ? SourceMark{} : at;
+    m.instr = static_cast<uint32_t>(instrs.size());
+    marks.push_back(m);
+  }
+  instrs.push_back(in);
+}
 
 int32_t Function::add_const(int64_t v) {
   for (std::size_t i = 0; i < consts.size(); ++i)

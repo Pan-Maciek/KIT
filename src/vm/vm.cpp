@@ -158,11 +158,6 @@ std::size_t FnBody::block_index(const Instr* pc) const {
   return block_start.size();
 }
 
-std::string_view FnBody::block_label(const Instr* pc) const {
-  const std::size_t i = block_index(pc);
-  return i < block_start.size() ? std::string_view(fn->blocks[i].label) : "?";
-}
-
 std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::span<const Type> inst_in) {
   const Function& fn = module_.functions[fn_index];
   // Exact arguments: the first call must not choose the body, cached targets

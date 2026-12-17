@@ -201,19 +201,22 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
   view->call_target = b.call_target;
   view->type_op_mt = b.type_op_mt;
 
+  // Instructions keep their source positions: the callee's files follow the caller's.
   for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
     // Use the VM's quickened instructions on both sides of the call. The open
     // declaration still contains .t accesses and unspecialized equality calls.
     const std::span<const Instr> src(b.block_start[bi], fn.blocks[bi].instrs.size());
     const std::string label = fn.blocks[bi].label;
     uint32_t cur = static_cast<uint32_t>(bi);
-    std::vector<Instr> code;  // what cur holds so far
+    Block code;  // what cur holds so far
     out.where[bi].reserve(src.size());
-    for (const Instr& in : src) {
-      out.where[bi].push_back({cur, static_cast<uint32_t>(code.size())});
+    for (std::size_t ii = 0; ii < src.size(); ++ii) {
+      const Instr& in = src[ii];
+      const SourceMark at = fn.blocks[bi].position(ii);
+      out.where[bi].push_back({cur, static_cast<uint32_t>(code.instrs.size())});
       const FnBody* cb = pick(in);
       if (!cb) {
-        code.push_back(in);
+        code.append(in, at);
         continue;
       }
       any = true;
@@ -279,34 +282,41 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
         mv.op = Op::Mov;
         mv.dst = static_cast<Reg>(o.reg + k);
         mv.a = ci.args[k];
-        code.push_back(mv);
+        code.append(mv, at);
       }
       for (Reg r : read_before_write(cf)) {
         Instr zero;
         zero.op = Op::Default;
         zero.dst = static_cast<Reg>(o.reg + r);
-        code.push_back(zero);
+        code.append(zero, at);
       }
       Instr enter;
       enter.op = Op::Jmp;
       enter.b = static_cast<uint16_t>(o.block);
-      code.push_back(enter);
-      nf->blocks[cur].instrs = std::move(code);
-      code.clear();
+      code.append(enter, at);
+      nf->blocks[cur].instrs = std::move(code.instrs);
+      nf->blocks[cur].marks = std::move(code.marks);
+      code = {};
 
       // The callee's blocks, then the rest of the caller's block.
       const uint32_t end = fallible ? tail : tail + 1;
       block_scope.resize(end, -1);
       const int32_t scope = static_cast<int32_t>(view->scopes.size());
-      view->scopes.push_back({&cf, label});
+      view->scopes.push_back({&cf, label, at});
+      const auto files = static_cast<uint16_t>(nf->sources.size());
+      nf->sources.insert(nf->sources.end(), cf.sources.begin(), cf.sources.end());
       nf->blocks.resize(end);
       for (std::size_t j = 0; j < cf.blocks.size(); ++j) {
         Block& blk = nf->blocks[o.block + j];
         blk.label = cf.blocks[j].label;
         block_scope[o.block + j] = scope;
-        for (const Instr& ci_in : std::span(cb->block_start[j], cf.blocks[j].instrs.size())) {
+        const std::span<const Instr> callee_code(cb->block_start[j], cf.blocks[j].instrs.size());
+        for (std::size_t ci_i = 0; ci_i < callee_code.size(); ++ci_i) {
+          const Instr& ci_in = callee_code[ci_i];
+          SourceMark there = cf.blocks[j].position(ci_i);
+          if (there.line != 0) there.file = static_cast<uint16_t>(there.file + files);
           if (ci_in.op != Op::Ret && ci_in.op != Op::RetErr) {
-            blk.instrs.push_back(relocate(ci_in, o));
+            blk.append(relocate(ci_in, o), there);
             continue;
           }
           const bool error = ci_in.op == Op::RetErr;
@@ -316,12 +326,12 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
             mv.op = Op::Mov;
             mv.dst = to;
             mv.a = static_cast<uint16_t>(ci_in.a + o.reg);
-            blk.instrs.push_back(mv);
+            blk.append(mv, there);
           }
           Instr jmp;
           jmp.op = Op::Jmp;
           jmp.b = static_cast<uint16_t>(!fallible ? tail : error ? ci.err_block : ci.ok_block);
-          blk.instrs.push_back(jmp);
+          blk.append(jmp, there);
         }
       }
       if (fallible) break;  // the call was the block's terminator
@@ -329,7 +339,10 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
       cur = tail;
     }
     // (After an inlined fallible call the block is complete.)
-    if (!code.empty()) nf->blocks[cur].instrs = std::move(code);
+    if (!code.instrs.empty()) {
+      nf->blocks[cur].instrs = std::move(code.instrs);
+      nf->blocks[cur].marks = std::move(code.marks);
+    }
   }
   if (!any) return std::nullopt;
 

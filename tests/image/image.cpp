@@ -438,6 +438,66 @@ fun main(): Int = dispatch(0)
   }
 }
 
+// Stack traces name each frame's file, line and column, also in code with inlined calls rebuilt through SSA
+// (docs/internals/ir.md "Source positions").
+TEST(image_source_positions) {
+  const std::vector<uint8_t> bytes = compile_k_bytes(R"(fun divide(a: Int, b: Int): Int = a / b
+fun mid(a: Int, b: Int): Int {
+  val x = divide(a, b)
+  return x + 1
+}
+fun run(n: Int, b: Int): Int {
+  var s = 0
+  for (i in 0 until n) s += mid(i, 1)
+  return s + mid(s, b)
+}
+fun main(): Int = run(1, 1)
+)");
+  auto loaded = image::load(bytes);
+  REQUIRE(loaded.has_value());
+
+  const std::string_view want =
+      "division by zero\n  at divide (t.k:1:37)\n  at mid (t.k:3:11)\n  at run (t.k:9:14)";
+  JitOptions plain = JitOptions::from_env();
+  plain.inlining = plain.ssa = false;
+  for (const JitOptions& options : {JitOptions{}, plain}) {
+    Vm vm(*loaded, HeapOptions{}, options);
+    auto run = [&](int32_t n, int32_t b) {
+      std::vector<Value> args{Value::of_i32(n), Value::of_i32(b)};
+      return vm.call("run", args);
+    };
+    auto cold = run(1, 0);
+    REQUIRE(!cold.has_value());
+    CHECK_EQ(cold.error(), want);
+    for (int i = 0; i < 3000; ++i) REQUIRE(run(100, 1).has_value());
+    auto hot = run(1, 0);
+    REQUIRE(!hot.has_value());
+    CHECK_EQ(hot.error(), want);
+    if (options.inlining) {
+      CHECK(vm.jit().stats().inlined > 0);
+      CHECK(vm.jit().stats().ssa_views > 0);
+    }
+  }
+
+  // A damaged position table is rejected: `divide`'s first mark moved past its instructions.
+  const Function* divide = loaded->find("divide");
+  REQUIRE(divide != nullptr);
+  REQUIRE(!divide->blocks.empty() && !divide->blocks[0].marks.empty());
+  const SourceMark first = divide->blocks[0].marks[0];
+  CHECK_EQ(divide->sources.at(first.file), std::string("t.k"));
+  // The table's first entry: the instruction (shifted past the "file follows" bit), the line and the column.
+  const std::array<uint8_t, 3> entry{static_cast<uint8_t>(first.instr * 2), static_cast<uint8_t>(first.line * 2),
+                                     static_cast<uint8_t>(first.column)};
+  auto b = bytes;
+  auto at = std::ranges::search(b, entry);
+  REQUIRE(!at.empty());
+  b[static_cast<std::size_t>(at.begin() - b.begin())] = 0x7e;  // instruction 63
+  fix_checksum(b);
+  auto bad = image::load(b);
+  REQUIRE(!bad.has_value());
+  CHECK(contains(bad.error(), "source positions: instruction out of range"));
+}
+
 // A class with an inline array: the field flag survives the Kit encoder, the loaded class has the tail layout,
 // and the module runs.
 TEST(image_inline_array_field_flag) {

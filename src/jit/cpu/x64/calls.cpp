@@ -4,9 +4,9 @@ namespace kit::x64 {
 
 // Call sequences and return-address bookkeeping.
 
+// The frame's pc while `in` calls out: the instruction itself, whose source position a stack trace reports.
 void BodyCompiler::set_return_pc(const Instr& in) {
-  // (A fallible call ends its block, so there the call itself stands for the return address.)
-  emit_pc(x86::rax, is_try_call(in.op) ? &in : &in + 1);
+  emit_pc(x86::rax, &in);
   a_.mov(x86::qword_ptr(kFrame, kOffFramePc), x86::rax);
 }
 

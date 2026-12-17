@@ -683,6 +683,7 @@ class AstFile {
     var pkgLoc: SourceLoc = noSpan()  // the `package` keyword
     // The text the file was parsed from, and its comments and blank lines if the parser was asked for them.
     var source: SourceText? = null
+    var displayName: String = ""  // how stack traces name the file
     var trivia: ArrayList<Trivia>? = null
     val imports: ArrayList<ImportDecl> = ArrayList<ImportDecl>()
     val globals: ArrayList<GlobalDecl> = ArrayList<GlobalDecl>()

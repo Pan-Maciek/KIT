@@ -303,7 +303,7 @@ private fun toImgFunction(f: LinkFunction): ImgFunction {
     return ImgFunction(
         s.name, s.ret, s.numParams, s.bindingKind, s.fallible, s.numThisTparams,
         s.typeParams, s.captures, s.regs, s.strings, s.bindingName, s.meta,
-        calls, s.members, s.globals, s.typeOps, s.consts, s.switches, s.handlers, s.blocks
+        calls, s.members, s.globals, s.typeOps, s.consts, s.switches, s.handlers, s.blocks, s.sources
     )
 }
 

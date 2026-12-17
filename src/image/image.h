@@ -16,8 +16,8 @@
 
 namespace kit::image {
 
-// Extern binding flags added in version 31. Reserve version 1 for the stable format.
-inline constexpr uint32_t kFormatVersion = 31;
+// Source positions added in version 32. Reserve version 1 for the stable format.
+inline constexpr uint32_t kFormatVersion = 32;
 inline constexpr char kMagic[8] = {'K', 'I', 'T', 'I', 'M', 'G', '\0', '\0'};
 inline constexpr std::size_t kHeaderSize = 32;
 inline constexpr std::size_t kSectionEntrySize = 24;

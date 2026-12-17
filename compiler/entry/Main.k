@@ -21,6 +21,8 @@
 // declarations), for separate compilation; the parts are linked by `kit`.
 // `--list-tests PATH` writes the IR names of the lowered `@Test` functions,
 // one per line.
+// Stack traces name std's files from `std/`, a project's from their module's directory, a file below a
+// `--source-root DIR` from DIR, and any other file as its path was given.
 
 import driver.*
 
@@ -163,6 +165,9 @@ fun runCompileCommand(args: Array<String>) {
         } else if (a == "--list-tests" && i + 1 < args.size) {
             testsPath = args[i + 1]
             i += 2
+        } else if (a == "--source-root" && i + 1 < args.size) {
+            program.sourceRoots.add(args[i + 1])
+            i += 2
         } else if (a == "--project" && i + 1 < args.size) {
             projectPath = args[i + 1]
             i += 2
@@ -221,7 +226,7 @@ fun runCompileCommand(args: Array<String>) {
             outPath = args[i + 1]
             i += 2
         } else if (a == "-h" || a == "--help") {
-            println("usage: kitc [--std STD.k]... SOURCE.k... [--emit-kir] [-o OUT.kir]")
+            println("usage: kitc [--std STD.k]... [--source-root DIR]... SOURCE.k... [--emit-kir] [-o OUT.kir]")
             return
         } else {
             if (curModule < 0) curModule = program.addModule("app", false)
@@ -520,12 +525,39 @@ private fun loadFile(path: String, module: Int, diags: Diagnostics, program: Pro
     addSource(bytes, path, module, diags, program)
 }
 
+// How stack traces name the file at `path`, so that images do not depend on where the sources lie: std's from `std/`, a
+// file below one of `roots` (module directories and `--source-root`s) from there, else the path as given.
+internal fun sourceDisplayName(path: String, isStd: Boolean, roots: ArrayList<String>): String {
+    var cut = 0
+    if (isStd) {
+        var at = path.indexOf("/std/", 0)
+        while (at >= 0) {
+            cut = at + 1
+            at = path.indexOf("/std/", at + 1)
+        }
+    } else {
+        for (r in roots) {
+            val dir = if (r.endsWith("/")) r else "$r/"
+            if (dir.length > cut && path.startsWith(dir)) cut = dir.length
+        }
+    }
+    var name = path.substring(cut, path.length)
+    while (name.startsWith("./")) name = name.substring(2, name.length)
+    var dot = name.indexOf("/./", 0)
+    while (dot >= 0) {
+        name = name.substring(0, dot) + name.substring(dot + 2, name.length)
+        dot = name.indexOf("/./", dot)
+    }
+    return name
+}
+
 // Lexes and parses the contents of one source file into `program`.
 fun addSource(bytes: ReadOnlyArray<UByte>, path: String, module: Int, diags: Diagnostics, program: Program) {
     val src = diags.addSource(path, bytes)
     val fileId = src.fileId
     val parsed = parse(lexSource(src, diags), src, diags)
     parsed.source = src
+    parsed.displayName = sourceDisplayName(path, module == 0, program.sourceRoots)
     while (program.files.size() < fileId) {
         program.files.add(AstFile())
         program.fileModule.add(0)

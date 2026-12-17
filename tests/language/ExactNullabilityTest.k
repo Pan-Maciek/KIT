@@ -17,7 +17,8 @@ fun uninitializedFieldRead() {
     // A non-null field read before the constructor stored it (docs/language/nullability.md N4).
     val e = assertThrows { val x = H().early }
     assertThat(e.message).contains("uninitialized non-null value in 'field.load.ref'")
-    assertThat(e.stackTrace).contains("language.exact_nullability.peek (block")
+    assertThat(e.stackTrace).contains("language.exact_nullability.peek (")
+    assertThat(e.stackTrace).contains("ExactNullabilityTest.k:13:")
 }
 
 trait Show { fun show() }
@@ -53,5 +54,6 @@ fun uninitializedFieldReadHot() {
         assertThat(result).isEqualTo(0)
     }
     assertThat(e.message).contains("uninitialized non-null value in 'field.load.ref'")
-    assertThat(e.stackTrace).contains("language.exact_nullability.peek (block")
+    assertThat(e.stackTrace).contains("language.exact_nullability.peek (")
+    assertThat(e.stackTrace).contains("ExactNullabilityTest.k:44:")
 }

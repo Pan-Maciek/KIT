@@ -42,6 +42,18 @@ private fun countOf(hay: String, needle: String): Int {
     return n
 }
 
+// The trace with each frame's `(file:line:column)` cut off, for comparing whole traces.
+private fun frameNames(trace: String): String {
+    val out = StringBuilder()
+    for (line in trace.lines()) {
+        val at = line.indexOf(" (")
+        if (at < 0) continue
+        if (out.length > 0) out.append("\n")
+        out.append(line.substring(0, at))
+    }
+    return out.toString()
+}
+
 private fun zero(): Int = 0
 
 // --- ExceptionsClauses ---
@@ -205,8 +217,9 @@ fun rethrowAndNestKeepTheFirstTrace() {
     assertTrue(first is AppException, "rethrown error keeps its class")
     assertTrue(first is Missing, "still the Missing instance")
     assertThat(first.message).isEqualTo("missing")
-    assertThat(first.stackTrace).contains("  at language.exceptions.raise (block 'then.")
-    assertThat(first.stackTrace).contains("  at language.exceptions.rethrowInner (block 'try.")
+    assertThat(first.stackTrace).contains("  at language.exceptions.raise (")
+    assertThat(first.stackTrace).contains("ExceptionsTest.k:15:17)\n  at language.exceptions.rethrowInner (")
+    assertThat(first.stackTrace).contains("ExceptionsTest.k:25:9)\n  at ")
     assertThat(countOf(first.stackTrace, "  at language.exceptions.raise ")).isEqualTo(1)
 
     val wrapped = assertThrows {
@@ -231,8 +244,8 @@ fun uncaughtReportClassAndTrace() {
     val err = assertThrows { through(1) }
     assertTrue(err is Missing, "thrown exception class")
     assertThat(err.message).isEqualTo("missing")
-    assertThat(err.stackTrace).contains("  at language.exceptions.raise (block 'then.")
-    assertThat(err.stackTrace).contains("  at language.exceptions.through (block 'entry')")
+    assertThat(err.stackTrace).contains("ExceptionsTest.k:15:17)\n  at language.exceptions.through (")
+    assertThat(err.stackTrace).contains("ExceptionsTest.k:21:36)\n  at ")
 
     // Rethrown: still where it was first thrown.
     val rethrown = assertThrows {
@@ -375,7 +388,7 @@ fun runtimeFaults() {
         try { list[0] } catch (e: IndexOutOfBoundsException) { println(e.message) }
         try { "abc".substring(2, 9) } catch (e: IndexOutOfBoundsException) { println(e.message) }
         try { cast("s") } catch (e: ClassCastException) { println(e.message) }
-        try { panic("oh no") } catch (e: PanicException) { println(e) ; println(e.stackTrace) }
+        try { panic("oh no") } catch (e: PanicException) { println(e) ; println(frameNames(e.stackTrace)) }
         try { div(1, 0) } catch (e: Exception) { println(e) }
     }).isEqualTo("""
         division by zero
@@ -389,10 +402,10 @@ fun runtimeFaults() {
         range [2, 9) out of bounds for length 3
         cannot cast String to language.exceptions.Node
         PanicException: oh no
-          at [std]panic (block 'entry')
-          at language.exceptions.runtimeFaults.__lam0 (block 'try.30')
-          at [std-test]kit.test.captureOutput (block 'try.0')
-          at language.exceptions.runtimeFaults (block 'entry')
+          at [std]panic
+          at language.exceptions.runtimeFaults.__lam0
+          at [std-test]kit.test.captureOutput
+          at language.exceptions.runtimeFaults
         ArithmeticException: division by zero
         
         """)

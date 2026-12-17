@@ -117,6 +117,7 @@ class FnLowerer(
         out.beginEntry()
         for (g in globals) {
             val mark = out.mark()
+            out.enterLoc(g.loc)
             val initE = g.decl!!.init
             if (initE.type.isNothing()) {
                 gen(initE, "")
@@ -135,6 +136,7 @@ class FnLowerer(
     fun runImmortalInit(): IrFunction {
         val fn = fnSym!!
         val c = fn.owner!!
+        out.enterLoc(c.decl.loc)
         val count = c.immortalCount()
         immortalSelf = c
         if (count == 1) {
@@ -243,6 +245,7 @@ class FnLowerer(
     // The entry point of a fallible `main` (`body`): the runtime cannot call one,
     // so this does, and traps on an error.
     fun runEntry(body: FunSym): IrFunction {
+        out.enterLoc(body.decl!!.loc)
         val regs = ArrayList<String>()
         for (p in body.params) regs.add(out.addParam(p.name, irTypeOf(p.type)))
         out.beginEntry()
@@ -261,6 +264,11 @@ class FnLowerer(
 
     fun run(): IrFunction {
         val fn = fnSym!!
+        // What no expression of the body covers, or all of a generated method, is at the declaration.
+        val decl = fn.decl
+        val owner = fn.owner
+        if (decl != null) out.enterLoc(decl.loc)
+        else if (owner != null) out.enterLoc(owner.decl.loc)
         if (!fn.isCtor && fn.isFallible()) out.setFallible()
         val tv = fn.thisVar
         if (tv != null && !fn.isCtor) {
@@ -359,6 +367,7 @@ class FnLowerer(
     }
 
     fun runLambda(lam: LambdaExpr): IrFunction {
+        out.enterLoc(lam.loc)
         out.setTypeParams(irTypeParams(enclosingTps, 0))
         if ((lam.type as FuncType).errors != null) out.setFallible()
         val envReg = out.addParam("env", "ref")
@@ -400,6 +409,13 @@ class FnLowerer(
     // --- Expressions ---
 
     internal fun lower(e: Expr): String {
+        val previous = out.enterLoc(e.loc)
+        val r = lowerHere(e)
+        out.loc = previous
+        return r
+    }
+
+    private fun lowerHere(e: Expr): String {
         if (!e.type.hasValue()) {
             gen(e, "")
             return ""
@@ -429,6 +445,13 @@ class FnLowerer(
     }
 
     internal fun lower(e: Expr, wantIr: String): String {
+        val previous = out.enterLoc(e.loc)
+        val r = lowerHere(e, wantIr)
+        out.loc = previous
+        return r
+    }
+
+    private fun lowerHere(e: Expr, wantIr: String): String {
         if (e.type.isKind(SemTypeKind.Null) &&
             (wantIr.startsWith("ref") || irIsParam(wantIr) || irIsOptional(wantIr))) {
             if (e is NullLitExpr) return out.nullReg(wantIr)
@@ -489,6 +512,12 @@ class FnLowerer(
     }
 
     internal fun gen(e: Expr, dstIn: String) {
+        val previous = out.enterLoc(e.loc)
+        genHere(e, dstIn)
+        out.loc = previous
+    }
+
+    private fun genHere(e: Expr, dstIn: String) {
         if (e.unboxed != null) {
             exprs.genBox(e, dstIn)
             return
@@ -608,6 +637,7 @@ class FnLowerer(
 
     private fun lowerStmt(s: Stmt) {
         val mark = out.mark()
+        val previous = out.enterLoc(s.loc)
         when (s) {
             is ExprStmt -> gen(s.expr, "")
             is VarDeclStmt -> {
@@ -635,6 +665,7 @@ class FnLowerer(
             is DoWhileStmt -> flow.lowerDoWhile(s)
             is ForStmt -> flow.lowerFor(s)
         }
+        out.loc = previous
         out.release(mark)
     }
 

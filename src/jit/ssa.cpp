@@ -252,6 +252,7 @@ std::optional<Ssa> build_ssa(const Function& fn, std::span<const std::span<const
     for (std::size_t i = 0; i < code[bi].size(); ++i) {
       SsaInstr& si = blk.instrs.emplace_back();
       si.in = code[bi][i];
+      si.at = fn.blocks[bi].position(i);
       const unsigned mask = use_mask(si.in);
       for (int k = 0; k < 3; ++k)
         if (mask >> k & 1) val_field(si, k) = top(reg_field(si.in, k));
@@ -1220,6 +1221,7 @@ std::unique_ptr<Function> split_try_edges(const Function& fn, std::span<const st
     auto edge = [&](Reg& reg, BlockId& to, const char* suffix) {
       Block eb;
       eb.label = std::format("{}.{}", fn.blocks[bi].label, suffix);
+      const SourceMark at = fn.blocks[bi].position(code[bi].size() - 1);
       if (reg != kNoReg) {
         const auto fresh = static_cast<Reg>(split->regs.size());
         split->regs.push_back({std::format("{}.{}", fn.regs[reg].name, suffix), fn.regs[reg].type});
@@ -1228,13 +1230,13 @@ std::unique_ptr<Function> split_try_edges(const Function& fn, std::span<const st
         mv.op = Op::Mov;
         mv.dst = reg;
         mv.a = fresh;
-        eb.instrs.push_back(mv);
+        eb.append(mv, at);
         reg = fresh;
       }
       Instr jmp;
       jmp.op = Op::Jmp;
       jmp.b = static_cast<uint16_t>(to);
-      eb.instrs.push_back(jmp);
+      eb.append(jmp, at);
       to = static_cast<BlockId>(split->blocks.size());
       split->blocks.push_back(std::move(eb));
     };
@@ -1588,7 +1590,7 @@ std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) 
   std::vector<SwitchInfo> switches = fn.switches;
   std::vector<uint32_t> call_origin;  // per appended call: the call it copies
   std::unordered_map<uint32_t, uint32_t> exact_receiver;  // FnBody::exact_receiver
-  std::vector<std::vector<Instr>> out(nb);
+  std::vector<Block> out(nb);  // the instructions and their source positions
   std::vector<Block> extra;  // blocks for split critical edges, ids nb, nb + 1, ...
   Inlined result;
   result.where.resize(nb);
@@ -1602,8 +1604,9 @@ std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) 
   };
   // Copies on the edge pred -> succ for the phis of succ, as moves that behave as one parallel copy.
   bool failed = false;
-  auto edge_copies = [&](uint32_t pred, uint32_t succ, std::vector<Instr>& to) {
+  auto edge_copies = [&](uint32_t pred, uint32_t succ, Block& to) {
     const SsaBlock& sb = ssa.blocks[succ];
+    const SourceMark at = ssa.blocks[pred].instrs.back().at;
     const auto k = static_cast<std::size_t>(std::find(sb.preds.begin(), sb.preds.end(), pred) - sb.preds.begin());
     std::vector<std::pair<Reg, Reg>> pending;  // (dst, src)
     for (const SsaPhi& phi : sb.phis)
@@ -1614,7 +1617,7 @@ std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) 
         const Reg d = pending[i].first;
         const bool read = std::any_of(pending.begin(), pending.end(), [&](auto& c) { return c.second == d; });
         if (read) continue;
-        to.push_back(mov(d, pending[i].second));
+        to.append(mov(d, pending[i].second), at);
         pending.erase(pending.begin() + static_cast<std::ptrdiff_t>(i));
         progress = true;
         break;
@@ -1627,7 +1630,7 @@ std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) 
         return;
       }
       const Reg tmp = static_cast<Reg>(regs.size() - 1);
-      to.push_back(mov(tmp, d));
+      to.append(mov(tmp, d), at);
       for (auto& c : pending)
         if (c.second == d) c.second = tmp;
     }
@@ -1640,14 +1643,14 @@ std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) 
     const SsaBlock& blk = ssa.blocks[bi];
     result.where[bi].assign(code[bi].size(), {bi, 0});  // unreachable blocks too: earlier stages map into them
     if (!blk.reachable) continue;
-    std::vector<Instr>& o = out[bi];
+    Block& o = out[bi];
     if (bi == 0) {
       for (std::size_t v = 0; v < ssa.values.size(); ++v) {
         if (ssa.values[v].def != SsaValue::Def::Zero || reg_of[v] == kNoReg) continue;
         Instr zero;
         zero.op = Op::Default;
         zero.dst = reg_of[v];
-        o.push_back(zero);
+        o.append(zero, blk.instrs.front().at);
       }
     }
     for (std::size_t i = 0; i < blk.instrs.size(); ++i) {
@@ -1655,8 +1658,8 @@ std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) 
       Instr in = si.in;
       if (i + 1 == blk.instrs.size() && blk.succs.size() == 1 && has_phis(blk.succs[0])) edge_copies(bi, blk.succs[0], o);
       // Hoists only extend the suffix immediately before a jump.
-      if (i + 1 == blk.instrs.size()) result.where[bi].back() = {bi, static_cast<uint32_t>(o.size())};
-      else if (i + 1 < code[bi].size()) result.where[bi][i] = {bi, static_cast<uint32_t>(o.size())};
+      if (i + 1 == blk.instrs.size()) result.where[bi].back() = {bi, static_cast<uint32_t>(o.instrs.size())};
+      else if (i + 1 < code[bi].size()) result.where[bi][i] = {bi, static_cast<uint32_t>(o.instrs.size())};
       if (si.dead) continue;
       if (si.dst != kNoVal) in.dst = reg_of[si.dst];
       for (int k = 0; k < 3; ++k) {
@@ -1687,11 +1690,11 @@ std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) 
           const auto edge = static_cast<uint16_t>(nb + extra.size());
           Block eb;
           eb.label = std::format("{}.edge{}", fn.blocks[bi].label, extra.size());
-          edge_copies(bi, s, eb.instrs);
+          edge_copies(bi, s, eb);
           Instr jmp;
           jmp.op = Op::Jmp;
           jmp.b = static_cast<uint16_t>(s);
-          eb.instrs.push_back(jmp);
+          eb.append(jmp, si.at);
           extra.push_back(std::move(eb));
           if (in.b == s) in.b = edge;
           else in.c = edge;
@@ -1705,11 +1708,11 @@ std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) 
           const auto edge = static_cast<uint16_t>(nb + extra.size());
           Block eb;
           eb.label = std::format("{}.edge{}", fn.blocks[bi].label, extra.size());
-          edge_copies(bi, s, eb.instrs);
+          edge_copies(bi, s, eb);
           Instr jmp;
           jmp.op = Op::Jmp;
           jmp.b = static_cast<uint16_t>(s);
-          eb.instrs.push_back(jmp);
+          eb.append(jmp, si.at);
           extra.push_back(std::move(eb));
           if (sw.default_block == s) sw.default_block = edge;
           for (SwitchCase& c : sw.cases)
@@ -1721,7 +1724,7 @@ std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) 
           switches.push_back(std::move(sw));
         }
       }
-      o.push_back(in);
+      o.append(in, si.at);
     }
     if (failed) return std::nullopt;
   }
@@ -1729,10 +1732,10 @@ std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) 
   // A block `split_try_edges` made that has nothing to copy is only a jump: the call goes straight on, and
   // the block is left to jump to itself, unreachable.
   for (std::size_t bi = 0; bi < given.blocks.size(); ++bi) {
-    if (!ssa.blocks[bi].reachable || !is_try_call(out[bi].back().op)) continue;
-    CallInfo& ci = calls[static_cast<std::size_t>(out[bi].back().imm)];
+    if (!ssa.blocks[bi].reachable || !is_try_call(out[bi].instrs.back().op)) continue;
+    CallInfo& ci = calls[static_cast<std::size_t>(out[bi].instrs.back().imm)];
     for (BlockId* to : {&ci.ok_block, &ci.err_block}) {
-      std::vector<Instr>& eb = out[*to];
+      std::vector<Instr>& eb = out[*to].instrs;
       if (*to < given.blocks.size() || eb.size() != 1 || eb[0].op != Op::Jmp) continue;
       const BlockId at = *to;
       *to = eb[0].b;
@@ -1747,8 +1750,10 @@ std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) 
   nf->consts = std::move(ssa.consts);
   nf->switches = std::move(switches);
   for (std::size_t bi = 0; bi < nb; ++bi) {
+    nf->blocks[bi].marks.clear();
     if (ssa.blocks[bi].reachable) {
-      nf->blocks[bi].instrs = std::move(out[bi]);
+      nf->blocks[bi].instrs = std::move(out[bi].instrs);
+      nf->blocks[bi].marks = std::move(out[bi].marks);
     } else {
       Instr spin;  // never runs
       spin.op = Op::Jmp;

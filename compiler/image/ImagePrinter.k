@@ -637,8 +637,18 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
         if (opts.code) {
             for (bl in fn.blocks) {
                 sb.appendLine("  block ${bl.label}:")
+                var next = 0  // the block's next position mark
                 for (i in 0 until bl.instrs.size()) {
-                    sb.appendLine("    $i: ${renderImgInstr(img, fn, bl.instrs[i])}")
+                    sb.append("    $i: ${renderImgInstr(img, fn, bl.instrs[i])}")
+                    // Where the position changes, and at the first instruction of each block that has one.
+                    if (next < bl.marks.size() && bl.marks[next].instr == i) {
+                        val m = bl.marks[next]
+                        next++
+                        sb.append("  ; ")
+                        if (m.line == 0) sb.append("no source position")
+                        else sb.append("${fn.sources[m.file]}:${m.line}:${m.column}")
+                    }
+                    sb.appendLine("")
                 }
             }
         }

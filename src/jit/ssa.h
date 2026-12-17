@@ -22,6 +22,7 @@ inline constexpr Val kNoVal = 0xFFFFFFFFu;
 
 struct SsaInstr {
   Instr in;  // as in the IR; its register fields are not meaningful, the values below are
+  SourceMark at = {};  // its source position, which moves with it
   Val dst = kNoVal;
   Val a = kNoVal, b = kNoVal, c = kNoVal;  // `in.a/b/c` where the opcode reads them as registers
   Val err = kNoVal;                        // a fallible call's second definition: its error register

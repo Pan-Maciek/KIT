@@ -92,6 +92,7 @@ fun functionsSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
             sink.u32(bl.code.size.toUInt())
             sink.raw(bl.code)
         }
+        writeSourcePositions(sink, tables, b.sources, b.marks)
     }
     return sink.toImmutableArray()
 }

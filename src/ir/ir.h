@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -166,10 +167,36 @@ struct SwitchInfo {
   bool operator==(const SwitchInfo&) const = default;
 };
 
+// Where instructions of a block come from in the source (docs/internals/ir.md "Source positions"): the position of
+// the instructions from `instr` up to the block's next mark. A position does not carry into another block.
+struct SourceMark {
+  uint32_t instr = 0;   // index in the block of the first instruction
+  uint32_t line = 0;    // 1-based; 0: these instructions have no position
+  uint16_t column = 0;  // 1-based, counted in bytes (larger columns are stored as 65535)
+  uint16_t file = 0;    // index into Function::sources
+
+  bool same_position(const SourceMark& o) const { return line == o.line && column == o.column && file == o.file; }
+  bool operator==(const SourceMark&) const = default;
+};
+
 struct Block {
   std::string label;
   std::vector<Instr> instrs;  // last one must be the only terminator
+  std::vector<SourceMark> marks = {};  // sparse, by increasing `instr`
+
+  // The position of instruction `i`; line 0 if it has none.
+  SourceMark position(std::size_t i) const;
+  // Appends `in` with the position of `at` (`at.instr` is ignored): how passes that rewrite blocks keep positions.
+  void append(const Instr& in, const SourceMark& at);
+
   bool operator==(const Block&) const = default;
+};
+
+// A resolved source position (Function::source_pos).
+struct SourcePos {
+  std::string_view file;
+  uint32_t line = 0;
+  uint32_t column = 0;
 };
 
 // Public: any module; Internal: its module; Private: its source file (top-level) or class (member).
@@ -265,11 +292,17 @@ struct Function {
   std::vector<int64_t> consts;       // 64-bit literals (i64, u64, f64 bits), deduplicated
   std::vector<SwitchInfo> switches;  // switch targets and case tables (Switch)
   std::vector<ExceptionHandler> handlers = {};  // exception handlers, innermost first
+  std::vector<std::string> sources = {};         // the source files the blocks' marks name
   std::string binding_name = {};      // extern: empty means bind the native by its Kit name
   DeclMeta meta = {};
 
   const std::string& binding() const { return binding_name.empty() ? name : binding_name; }
   int32_t add_const(int64_t v);
+  // The position `mark` stands for, if it is one.
+  std::optional<SourcePos> source_pos(const SourceMark& mark) const {
+    if (mark.line == 0 || mark.file >= sources.size()) return std::nullopt;
+    return SourcePos{sources[mark.file], mark.line, mark.column};
+  }
   int64_t const_value(const Instr& in) const {
     if (uses_const_pool(in)) {
       if (in.imm >= 0 && static_cast<std::size_t>(in.imm) < consts.size())

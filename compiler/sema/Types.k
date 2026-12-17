@@ -959,6 +959,8 @@ class Program {
     // Per source file: its path without directories.
     val fileNames: ArrayList<String> = ArrayList<String>()
     val fileModule: ArrayList<Int> = ArrayList<Int>()
+    // Directories stack traces name sources relative to (sourceDisplayName).
+    val sourceRoots: ArrayList<String> = ArrayList<String>()
 
     fun addModule(name: String, restricted: Boolean): Int {
         moduleNames.add(name)

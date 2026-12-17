@@ -52,6 +52,7 @@ internal class AdaptLowering(private val lowerer: FnLowerer, private val out: Fn
         val fromIr = irTypeOf(from)
 
         val body = FnEmitter(name, retIr)
+        body.loc = out.loc
         body.setTypeParams(irTypeParams(tps, 0))
         if (to.errors != null) body.setFallible()
         val env = body.addParam("env", "ref")

@@ -256,6 +256,20 @@ Changing the binary `.kimg` format requires updating the Kit writer in
 [ImagePrinter.k](../compiler/image/ImagePrinter.k)), and the image tests
 (`build/kit_tests image_`, which includes `kit ir inspect` output).
 
+## Source positions and stack traces
+
+See [the IR spec](internals/ir.md#source-positions). The compiler sets `FnEmitter.loc` while
+lowering ([Lower.k](../compiler/lowering/Lower.k)); every emitted instruction gets it. File names
+come from `sourceDisplayName` ([Main.k](../compiler/entry/Main.k)).
+[FunctionBuilder.k](../compiler/image/FunctionBuilder.k) turns spans into marks,
+[SectionCommon.k](../compiler/image/SectionCommon.k) encodes them (also for the linker), and
+[image.cpp](../src/image/image.cpp) and [ImageReader.k](../compiler/image/ImageReader.k) decode
+them. A pass that rewrites blocks appends with `Block::append`
+([inliner.cpp](../src/jit/inliner.cpp), [ssa.cpp](../src/jit/ssa.cpp)). Traces are printed by
+`append_trace` in [lifecycle.cpp](../src/jit/share/lifecycle.cpp), from `Frame::pc`, which compiled
+code leaves at the instruction calling out or faulting.
+Run `build/kit_tests source_positions` and the `language` and `unified_cli` CTests.
+
 ## JIT optimization and garbage collection
 
 The JIT is split into independently compiled files under

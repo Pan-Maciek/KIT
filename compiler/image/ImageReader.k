@@ -113,7 +113,13 @@ class ImgInstr(
     val immB: Boolean
 )
 
-class ImgBlock(val label: String, val instrs: ArrayList<ImgInstr>)
+// The source position of a block's instructions from `instr` (an index in the block) up to its next mark. `file`
+// indexes the function's `sources`. In a position table being written `instr` is counted through the function.
+class ImgMark(val instr: Int, val file: Int, val line: Int, val column: Int)
+
+class ImgBlock(val label: String, val instrs: ArrayList<ImgInstr>) {
+    val marks: ArrayList<ImgMark> = ArrayList<ImgMark>()
+}
 
 // An exception handler: blocks startBlock until endBlock, the handler block and its register.
 class ImgHandler(val startBlock: Int, val endBlock: Int, val catchClass: String, val handlerBlock: Int, val exReg: Int)
@@ -138,7 +144,8 @@ class ImgFunction(
     val consts: ArrayList<Long>,
     val switches: ArrayList<ImgSwitch>,
     val handlers: ArrayList<ImgHandler>,
-    val blocks: ArrayList<ImgBlock>
+    val blocks: ArrayList<ImgBlock>,
+    val sources: ArrayList<String>
 ) {
     val isExtern: Boolean = bindingKind != BindingKind.None
     fun binding(): String = if (bindingName.isEmpty()) name else bindingName
@@ -846,16 +853,54 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                 code.expectEnd()
                 blocks.add(ImgBlock(label, instrs))
             }
+            val sources = readSourcePositions(r, name, blocks)
             out.add(
                 ImgFunction(
                     name, ret, numParamsU.toInt(), bindingKind, fallible, numThisTparams,
                     tps, captures, regs, fnStrings, bindingName, meta,
-                    calls, members, fnGlobals, typeOps, consts, switches, handlers, blocks
+                    calls, members, fnGlobals, typeOps, consts, switches, handlers, blocks, sources
                 )
             )
         }
         r.expectEnd()
         return out
+    }
+
+    // The function's source files, and its position table into the marks of `blocks` (writeSourcePositions).
+    private fun readSourcePositions(r: ImgReader, fnName: String, blocks: ArrayList<ImgBlock>): ArrayList<String> {
+        val count = r.count(4, "source file")
+        val sources = ArrayList<String>()
+        for (k in 0 until count) sources.add(str(r.u32()))
+        if (count > 65536) corrupt("function '$fnName': too many source files")
+        val byteLen = r.u32()
+        if (byteLen > 2147483647u) corrupt("function '$fnName': position table length overflow")
+        val table = r.sub(byteLen.toInt(), "function '$fnName': source positions")
+        var block = 0
+        var start = 0  // the number of `block`'s first instruction
+        var at = 0L
+        var file = 0u
+        var line = 0L
+        var first = true
+        while (!table.atEnd()) {
+            val head = table.uvarint()
+            val step = head shr 1
+            if (!first && step == 0u) corrupt("function '$fnName': source positions: marks out of order")
+            first = false
+            at += step.toLong()
+            while (block < blocks.size() && at >= (start + blocks[block].instrs.size()).toLong()) {
+                start += blocks[block].instrs.size()
+                block++
+            }
+            if (block == blocks.size()) corrupt("function '$fnName': source positions: instruction out of range")
+            if ((head and 1u) != 0u) file = table.uvarint()
+            line += table.svarint().toLong()
+            val column = table.uvarint()
+            if (file >= count.toUInt()) corrupt("function '$fnName': source positions: file out of range")
+            if (line !in 0L..2147483647L) corrupt("function '$fnName': source positions: line out of range")
+            if (column > 65535u) corrupt("function '$fnName': source positions: column out of range")
+            blocks[block].marks.add(ImgMark(at.toInt() - start, file.toInt(), line.toInt(), column.toInt()))
+        }
+        return sources
     }
 
     private fun readInstr(r: ImgReader, fnName: String): ImgInstr {

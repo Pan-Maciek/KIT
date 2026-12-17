@@ -302,3 +302,29 @@ fun imageDeclSig(m: IrModule, tables: Tables, cls: String, method: String, sig: 
     tables.cacheDeclSig(key, result)
     return result
 }
+
+// A function's source files and position table (docs/internals/image.md): per mark the instruction, counted through
+// the blocks, as the distance from the previous mark, shifted left once with bit 0 saying that the file differs from
+// the previous mark's (the first one's: from 0); the file's index in `sources` if so; the line, as the difference;
+// and the column.
+fun writeSourcePositions(sink: ByteSink, tables: Tables, sources: ArrayList<String>, marks: ArrayList<ImgMark>) {
+    sink.u32(sources.size().toUInt())
+    for (s in sources) sink.u32(tables.str(s))
+    val table = ByteSink()
+    var instr = 0
+    var file = 0
+    var line = 0
+    for (m in marks) {
+        val changed = m.file != file
+        table.uvarint(((m.instr - instr) * 2 + (if (changed) 1 else 0)).toUInt())
+        if (changed) table.uvarint(m.file.toUInt())
+        table.svarint(m.line - line)
+        table.uvarint(m.column.toUInt())
+        instr = m.instr
+        file = m.file
+        line = m.line
+    }
+    val bytes = table.toImmutableArray()
+    sink.u32(bytes.size.toUInt())
+    sink.raw(bytes)
+}

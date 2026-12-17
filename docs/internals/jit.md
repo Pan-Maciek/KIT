@@ -72,7 +72,7 @@ A compiled activation has a `Task::Frame` record and a window of the Task's slot
   safepoints or C++ helper calls (`leaf_no_frame`) omit pushing/popping the `Task::Frame` on the
   hot path and materialize it lazily in out-of-line fault stubs. The GC, stack traces
   and later deoptimization therefore see one frame format. `Frame::pc` of a compiled frame is exact
-  at every call (the return pc, `&instr + 1`) and at every error site;
+  at every call and every error site (the instruction calling out or faulting);
   elsewhere it is stale, which is fine because nothing reads it there. Deopt metadata for baseline
   code is just this pc: all values are flushed to the slots before every safepoint or block exit.
 - **Intra-block GP register cache.** Within safepoint-free stretches of a basic block, up to 6
@@ -228,7 +228,9 @@ rely on the same property.
     loop header (OSR) becomes a view activation: `hot()` zeroes the new registers and swaps the
     frame's body.
   - **Stack traces.** `block_scope` marks the view's blocks that came from a callee; a trace lists
-    the callee and then the caller (at the block that held the call) as the unoptimized code did.
+    the callee and then the caller (at the call's [source position](ir.md#source-positions), which
+    the scope keeps) as the unoptimized code did. Instructions keep their positions through
+    inlining and SSA.
   - **Deopt.** A failed bet resumes in the tier 2 baseline built from the same view, in the same
     frame, so no frames have to be rebuilt. Bets are planned on the origin body's profile only:
     a `call.iface` or `br` inside an inlined callee is not bet on (the callee's own tier 3 code does).
@@ -435,7 +437,7 @@ after calls.
   length, OOM, stack overflow, unresolvable call) jumps to an out-of-line stub that calls
   the raise helper `h_raise(ctx, kind, instr)`. It sets the top frame's `pc` to the faulting
   instruction, reads the operands it needs from the frame's slots (index and length, the object of a
-  failed cast), formats the message and the `at fn (block 'label')` lines for the frames above the
+  failed cast), formats the message and the `at fn (file:line:column)` lines for the frames above the
   innermost entry, resets `frame_top` to the entry's `frame_base`, then restores the saved `rsp` and
   returns the error through the entry trampoline (like `longjmp`; under ASan it first calls
   `__asan_handle_no_return`). The only C++ frame skipped is `h_raise` itself, which holds no

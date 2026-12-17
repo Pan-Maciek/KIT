@@ -168,6 +168,7 @@ private fun compilePartInMemory(
     }
 
     val diags = Diagnostics()
+    for (m in project.modules) program.sourceRoots.add(m.dir)
     for (f in std) addSource(f.source, f.filename, 0, diags, program)
     program.numStdlibFiles = std.size()
     for (s in project.specs) {

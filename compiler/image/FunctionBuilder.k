@@ -49,6 +49,10 @@ class FunctionBuilder(val fn: IrFunction, val module: IrModule, val tables: Tabl
     val typeOps: ArrayList<IrType> = ArrayList<IrType>()
     val switches: ArrayList<IrSwitchSite> = ArrayList<IrSwitchSite>()
     val blocks: ArrayList<IrBlockCode> = ArrayList<IrBlockCode>()
+    // The source files the position marks name, in first-use order, and the marks.
+    val sources: ArrayList<String> = ArrayList<String>()
+    val marks: ArrayList<ImgMark> = ArrayList<ImgMark>()
+    private val sourceIndex: HashMap<String, IndexAt> = HashMap<String, IndexAt>()
 
     // Register indices match the order written to the function section.
     val registers: ArrayList<IrReg> = ArrayList<IrReg>.withCapacity(fn.params.size() + fn.locals.size())
@@ -73,12 +77,46 @@ class FunctionBuilder(val fn: IrFunction, val module: IrModule, val tables: Tabl
             if (fn.blocks[i].label in labels) panic("image encoder: duplicate block '${fn.blocks[i].label}'")
             labels[fn.blocks[i].label] = IndexAt(i)
         }
+        var start = 0
         for (i in 0 until fn.blocks.size()) {
             val instrs = fn.instructions(i)
             val sink = ByteSink()
             for (k in 0 until instrs.size()) encodeInstr(sink, instrs[k], this)
+            addMarks(instrs, start)
+            start += instrs.size()
             blocks.add(IrBlockCode(fn.blocks[i].label, instrs.size(), sink.toImmutableArray()))
         }
+    }
+
+    // A mark where the position of a block's instructions changes (`start`: the block's first instruction, counted
+    // through the function). An instruction without a position is left with the previous one's.
+    private fun addMarks(instrs: ArrayList<IrInstr>, start: Int) {
+        var file = -1
+        var line = 0
+        var column = 0
+        for (k in 0 until instrs.size()) {
+            val loc = instrs[k].loc
+            if (!loc.isValid() || loc.fileId >= module.sources.size()) continue
+            val source = module.sources[loc.fileId]
+            val text = source.text ?: continue
+            val at = text.lineCol(loc.start)
+            val col = if (at.col > 65535) 65535 else at.col
+            val f = internSource(source.name)
+            if (f == file && at.line == line && col == column) continue
+            file = f
+            line = at.line
+            column = col
+            marks.add(ImgMark(start + k, f, line, col))
+        }
+    }
+
+    private fun internSource(name: String): Int {
+        val at = sourceIndex[name]
+        if (at != null) return at.at
+        val index = sources.size()
+        sources.add(name)
+        sourceIndex[name] = IndexAt(index)
+        return index
     }
 
     fun reg(name: String): Int {

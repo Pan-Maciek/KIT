@@ -1073,6 +1073,29 @@ end
 - A global initializer that an exception leaves stays "in progress": a later access reports a cyclic
   initialization.
 
+## Source positions
+
+Instructions carry the file, line and column they were lowered from, as a sparse side table: a
+block's `marks`, by increasing instruction index, each giving the position of the instructions
+from there up to the block's next mark. `Block::position(i)` reads it. A position does not carry
+into the next block, and line 0 (also: before a block's first mark) means no position. Columns
+count bytes from 1 and stop at 65535. `file` indexes `Function::sources`; a function has more
+than one file when code from another was lowered or inlined into it.
+
+- **What gets one.** The position of the innermost expression or statement being lowered
+  (`FnEmitter::loc` in [compiler/lowering](../../compiler/lowering/FnEmitter.k)): a binary
+  operation's is its operator. Hand-built IR, text IR and generated equality and box functions
+  have none. The text format does not spell positions, so printing a module drops them.
+- **File names** do not depend on where the sources lie: std's start at `std/`, a project's are
+  relative to their module's directory, a file below a `--source-root` of `kit compile` is
+  relative to that, and any other file is named as its path was given.
+- **Passes that move instructions** (inlining, SSA) keep their positions, so they append with
+  `Block::append` rather than pushing to `instrs`.
+- **Stack traces** print a line per frame, `  at NAME (FILE:LINE:COL)`, for the instruction that
+  faulted or is calling out; `  at NAME (block 'LABEL')` for code without positions.
+
+The image stores the table per function ([image.md](image.md)).
+
 ## Text format
 
 ```
@@ -1257,8 +1280,9 @@ struct Function  { std::string name; Type ret; uint16_t num_params; BindingKind 
                    std::vector<CallInfo> calls; std::vector<MemberRef> members;
                    std::vector<GlobalRef> globals; std::vector<Type> type_ops;
                    std::vector<std::string> strings; std::vector<int64_t> consts;
-                   std::vector<SwitchInfo> switches; std::vector<ExceptionHandler> handlers; };
-struct Block     { std::string label; std::vector<Instr> instrs; };
+                   std::vector<SwitchInfo> switches; std::vector<ExceptionHandler> handlers;
+                   std::vector<std::string> sources; };
+struct Block     { std::string label; std::vector<Instr> instrs; std::vector<SourceMark> marks; };
 struct ClassInfo { std::string name; std::vector<FieldInfo> fields; /* vdecls (interfaces),
                    iface_impls, type_params, ... (src/ir/ir.h) */ };
 struct Module    { std::vector<GlobalInfo> globals; std::vector<ClassInfo> classes;
@@ -1325,4 +1349,4 @@ and so at its `RefMap` (one bit per register, set for ref-typed registers under 
 instantiation), which the GC uses to find and update the roots in every frame of every Task.
 Each `Vm` owns a GC heap (`kit::Heap`) and the module's MethodTables. Recursion depth is capped
 (`max_frames`) and overflowing it is a "stack overflow" error. Runtime errors include a
-kit-level stack trace. The VM assumes its input has been verified.
+kit-level stack trace with [source positions](#source-positions). The VM assumes its input has been verified.

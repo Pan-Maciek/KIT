@@ -734,18 +734,29 @@ void JitImpl::prepare_raise(uint32_t kind, const Instr* in) {
   abandon_inits(task.frame_top);
 }
 
+// A line per frame: `at NAME (FILE:LINE:COL)`, or by the IR block for code with no source position.
 void JitImpl::append_trace(std::string& msg) const {
   const EntryRecord* rec = ctx.entry;
   for (const Task::Frame* f = task.frame_top; f-- > rec->frame_base;) {
     auto* fb = static_cast<const FnBody*>(f->body);
     const std::size_t bi = fb->block_index(f->pc);
+    const bool known = bi < fb->block_start.size();
+    auto frame = [&](std::string_view name, const SourceMark& mark, std::string_view label) {
+      if (auto at = fb->fn->source_pos(mark))
+        msg += std::format("\n  at {} ({}:{}:{})", name, at->file, at->line, at->column);
+      else
+        msg += std::format("\n  at {} (block '{}')", name, label);
+    };
+    const SourceMark mark =
+        known ? fb->fn->blocks[bi].position(static_cast<std::size_t>(f->pc - fb->block_start[bi])) : SourceMark{};
+    const std::string_view label = known ? std::string_view(fb->fn->blocks[bi].label) : "?";
     if (bi < fb->block_scope.size() && fb->block_scope[bi] >= 0) {
       // Inlined code: the callee and its caller are frames of their own in a trace.
       const FnBody::InlineScope& sc = fb->scopes[static_cast<std::size_t>(fb->block_scope[bi])];
-      msg += std::format("\n  at {} (block '{}')", sc.callee->name, fb->fn->blocks[bi].label);
-      msg += std::format("\n  at {} (block '{}')", fb->fn->name, sc.caller_label);
+      frame(sc.callee->name, mark, label);
+      frame(fb->fn->name, sc.caller_position, sc.caller_label);
     } else {
-      msg += std::format("\n  at {} (block '{}')", fb->fn->name, fb->block_label(f->pc));
+      frame(fb->fn->name, mark, label);
     }
   }
 }

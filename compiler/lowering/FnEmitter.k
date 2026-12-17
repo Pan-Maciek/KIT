@@ -47,6 +47,16 @@ internal class FnEmitter(fnName: String, retIr: String) {
     private var labelCounter: Int = 0
     private var siteCounter: Int = 0
 
+    // The source position of what is being lowered: emitted instructions get it.
+    internal var loc: Span = noSpan()
+
+    // Moves to the position of `at`, if it is one; returns the previous position, to restore.
+    internal fun enterLoc(at: Span): Span {
+        val previous = loc
+        if (at.isValid()) loc = at
+        return previous
+    }
+
     // --- Function signature ---
 
     // Creates the `entry` block and makes it current.
@@ -192,11 +202,13 @@ internal class FnEmitter(fnName: String, retIr: String) {
 
     internal fun emit(instr: IrInstr) {
         ensureOpen()
+        instr.loc = loc
         curBlock!!.add(instr)
     }
 
     internal fun emitTerm(instr: IrInstr) {
         if (!open) return
+        instr.loc = loc
         val b = curBlock!!
         b.add(instr)
         b.terminated = true

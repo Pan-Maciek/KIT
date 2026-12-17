@@ -15,8 +15,8 @@ import kit.collection.*
 
 import kit.core.*
 
-// Extern binding flags added in version 31. Reserve version 1 for the stable format.
-internal val kFormatVersion: UInt = 31u
+// Source positions added in version 32. Reserve version 1 for the stable format.
+internal val kFormatVersion: UInt = 32u
 internal val kHeaderSize: Int = 32
 internal val kSectionEntrySize: Int = 24
 internal val kChecksumAt: Int = 24
@@ -339,7 +339,11 @@ private fun imgFunctionsSection(img: ImgImage, tables: Tables): ImmutableArray<U
         }
 
         sink.u32(fn.blocks.size().toUInt())
+        val marks = ArrayList<ImgMark>()
+        var start = 0
         for (bl in fn.blocks) {
+            for (m in bl.marks) marks.add(ImgMark(start + m.instr, m.file, m.line, m.column))
+            start += bl.instrs.size()
             val code = ByteSink()
             for (ins in bl.instrs) writeImgInstr(code, ins)
             val codeBytes = code.toImmutableArray()
@@ -348,6 +352,7 @@ private fun imgFunctionsSection(img: ImgImage, tables: Tables): ImmutableArray<U
             sink.u32(codeBytes.size.toUInt())
             sink.raw(codeBytes)
         }
+        writeSourcePositions(sink, tables, fn.sources, marks)
     }
     return sink.toImmutableArray()
 }

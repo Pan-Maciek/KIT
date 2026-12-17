@@ -39,7 +39,7 @@ struct FrameBody {
 struct Task {
   struct Frame {
     const FrameBody* body;  // +0: FnBody (owns fn and ref_map)
-    const Instr* pc;        // +8: return or fault pc (for stack traces)
+    const Instr* pc;        // +8: the instruction calling out or faulting (stack traces, handlers)
     uint64_t* regs;         // +16: slot window start (slots + base)
     const uint64_t* pool = nullptr;  // +24: shared code only: its values for this activation
   };

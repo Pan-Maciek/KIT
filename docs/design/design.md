@@ -489,7 +489,8 @@ Decided 2026-12-10:
   dev and build never differ in semantics.
 - **Source positions in the IR** (file, line, column per instruction, kept compact in a side
   table), carried through the image. They are needed for stack traces of inlined JIT code and
-  for mapping training profiles back to source.
+  for mapping training profiles back to source. Implemented
+  ([ir.md](../internals/ir.md#source-positions)); profiles do not use them yet.
 - **Lambdas escape by default (initial IR v2 P3 decision, 2026-12-10).** Lambdas escape by
   default without an `escaping` modifier, non-local `return`/`break`/`continue` are omitted for now
   (lambdas return locally), and function references (`::foo`) are deferred. Non-escaping / stack

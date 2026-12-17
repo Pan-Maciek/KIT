@@ -62,7 +62,7 @@ Two complementary collection modes serve different investigation needs:
 
 ### 3.1 Low-overhead sampling (default for `--profile`)
 - **CPU sampling:** A periodic timer/signal (e.g. 1–4 ms) walks Kit's own `Task::Frames` stack
-  directly, recording exact Kit function IDs (and source line numbers once Wave 1 #2 lands). Gives
+  directly, recording exact Kit function IDs (and source lines, from the images' position tables). Gives
   unbiased self time, inclusive time, and flamegraph call paths at ~1–2% overhead.
 - **Allocation sampling:** Hooks TLAB / slow-path refills (or samples every N KB allocated) and
   attributes allocated bytes and object counts to the current `Task::Frames` stack and allocated

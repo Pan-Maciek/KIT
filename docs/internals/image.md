@@ -1,9 +1,9 @@
 # kit module images and self-contained executables
 
-The prototype uses **format version 31** for every image and executable footer.
+The prototype uses **format version 32** for every image and executable footer.
 Both readers reject any other version. Version 1 is reserved for the stable language.
-When the layout changes, rebuild images and regenerate the bootstrap seed. Version 31
-uses two bits in the function flags to distinguish extern binding kinds.
+When the layout changes, rebuild images and regenerate the bootstrap seed. Version 32
+adds source positions to function records.
 Module versions in the Modules section are independent of this format number.
 
 [The compiler](../../compiler/image) writes and reads images. The native runtime
@@ -43,7 +43,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, currently 31) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 32) |
 | 12 | `u32` | flags: bit 0 = module part (below); other bits must be 0 |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
@@ -171,7 +171,24 @@ n × { u16 default, n × { i32 value, u16 target } }   switch tables (Function::
 n × { u16 start, u16 end, str class, u16 handler, u16 reg }   exception handlers, innermost first:
                                      blocks [start, end) (Function::handlers)
 n × { str label, u32 n, u32 len, bytes }   blocks: n instructions in `len` bytes
+n × str                              source files (Function::sources), at most 65536
+u32  len, bytes                      source position table: the blocks' marks
 ```
+
+The *source position table* ([ir.md](ir.md#source-positions)) is a stream of marks in instruction
+order. Instructions are numbered through the function's blocks. Each mark is:
+
+```
+uvarint  step * 2 + changed     step: instructions since the previous mark (the first: since 0)
+uvarint  file                   only when `changed`: index into the source files
+svarint  line delta             against the previous mark (the first: against 0); line 0: no position
+uvarint  column
+```
+
+The file before the first mark is 0. Only the first mark may have a step of 0; a mark's block and
+index follow from its instruction number, so a block's marks are exactly those in its range. The
+loader rejects a mark past the last instruction, a file, line or column out of range, and marks
+out of order.
 
 The *error edge* of a call table entry is `u16 err_reg`, 0xFFFF for a call that
 cannot fail; a `.try` call follows it with `u16 ok_block, u16 err_block`
@@ -309,11 +326,11 @@ A later version can be mapped in place instead:
 - **Code in final form.** Instructions are already fixed-size records; the VM and the JIT
   could read them straight from the mapping, with call/member side tables holding resolved
   indices / field offsets instead of names.
-- **Sparse side tables for site metadata (planned, [ir-v2.md](../design/ir-v2.md) D4, P6).** Add sparse
-  source position tables and optional site metadata.
+- **Sparse side tables for site metadata (planned, [ir-v2.md](../design/ir-v2.md) D4).** Optional
+  site metadata, beside the source position tables each function already has.
 - **Visibility metadata and stripped release images.** Record `private`/`internal` visibility on
   declarations so `.klib` dependents can type-check directly from `module.kimg` without bundling
   sources ([modules.md](../design/modules.md) §4), and strip register/block debug names from release
-  executables once source-position tables handle stack traces.
+  executables (stack traces no longer need the block names).
 - **Extra sections** for an embedded PGO profile (`--pgo`) and, later, AOT code. These are
   the kind of additions the section table and "skip unknown kinds" rule are there for.

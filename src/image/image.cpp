@@ -610,6 +610,7 @@ class Loader {
         }
         expect_end(code);
       }
+      read_source_positions(r, fn);
       if (fn.is_extern()) {
         if (fn.is_generic() || fn.fallible || !fn.captures.empty() || !fn.blocks.empty() ||
             fn.num_params != fn.regs.size() || fn.num_this_tparams != 0)
@@ -635,6 +636,38 @@ class Loader {
       tp.bound = b == kNoBound ? Type::void_() : type(b);
     }
     return out;
+  }
+
+  // The function's source files, then its position table: per mark the instruction (counted through the blocks, as
+  // the distance from the previous mark, shifted left once; bit 0: a file follows), the file if it changes, the line
+  // (as the difference) and the column.
+  void read_source_positions(Reader& r, Function& fn) {
+    fn.sources.resize(r.count(4, "source file"));
+    for (std::string& s : fn.sources) s = str(r.u32());
+    if (fn.sources.size() > 0x10000) corrupt(std::format("function '{}': too many source files", fn.name));
+    Reader table = r.sub(r.u32(), std::format("function '{}': source positions", fn.name));
+    auto bad = [&](std::string_view what) { corrupt(std::format("function '{}': source positions: {}", fn.name, what)); };
+    std::size_t block = 0, start = 0;  // the block the last mark is in, and its first instruction's number
+    uint64_t at = 0;
+    uint32_t file = 0;
+    int64_t line = 0;
+    for (bool first = true; !table.at_end(); first = false) {
+      const uint32_t head = table.uvarint();
+      const uint32_t step = head >> 1;
+      if (!first && step == 0) bad("marks out of order");
+      at += step;
+      while (block < fn.blocks.size() && at >= start + fn.blocks[block].instrs.size())
+        start += fn.blocks[block++].instrs.size();
+      if (block == fn.blocks.size()) bad("instruction out of range");
+      if (head & 1) file = table.uvarint();
+      line += table.svarint();
+      const uint32_t column = table.uvarint();
+      if (file >= fn.sources.size()) bad("file out of range");
+      if (line < 0 || line > INT32_MAX) bad("line out of range");
+      if (column > 0xFFFF) bad("column out of range");
+      fn.blocks[block].marks.push_back({static_cast<uint32_t>(at - start), static_cast<uint32_t>(line),
+                                        static_cast<uint16_t>(column), static_cast<uint16_t>(file)});
+    }
   }
 
   static void expect_end(const Reader& r) {

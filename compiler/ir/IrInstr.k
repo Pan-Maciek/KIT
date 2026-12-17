@@ -8,6 +8,10 @@ sealed trait IrInstr {
     // The `!site N` number of a call or allocation (see Lower.site), or null.
     var site: Int? = null
 
+    // The source the instruction was lowered from, invalid if none (docs/internals/ir.md "Source positions"). The
+    // image stores its line and column (IrModule.sources).
+    var loc: Span = noSpan()
+
     // The `.kir` text of this instruction, without indentation or newline.
     fun render(): String
 

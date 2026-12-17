@@ -128,16 +128,16 @@ struct FnBody : FrameBody {
 
   // The IR block containing `pc` (an address in this body's code), or the number of blocks.
   std::size_t block_index(const Instr* pc) const;
-  std::string_view block_label(const Instr* pc) const;
 
   // Inlining (jit/inliner.h). A *view* is a body made from `origin` at tier 3: its own
   // Function holds the origin's code with calls merged in. Tier 3 code of the origin
   // runs on the view's frames, so stack traces, the GC and deopt see the merged code.
   // A view is never in the code table. `block_scope[i] >= 0` says block i belongs to an
-  // inlined callee: traces list it as a frame of its own, called from `caller_label`.
+  // inlined callee: traces list it as a frame of its own, called from `caller_position` (or `caller_label`).
   struct InlineScope {
     const Function* callee = nullptr;
     std::string caller_label;
+    SourceMark caller_position = {};  // of the call, in the view's Function::sources
   };
   const FnBody* origin = nullptr;
   // OSR skips the preheader. Recompute its hoisted values from the origin's

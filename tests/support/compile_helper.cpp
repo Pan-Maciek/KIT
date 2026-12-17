@@ -245,7 +245,7 @@ void append_kitc_inputs(const TempDir& tmp, std::span<const SourceFile> files, s
     fs::path p = dir / fs::path(files[i].filename).filename();
     if (p.filename().empty()) p = dir / "input.k";
     if (!write_file(p, files[i].source)) fatal(std::format("cannot write '{}'", p.string()));
-    args.push_back(p.string());
+    args.insert(args.end(), {"--source-root", dir.string(), p.string()});
     renames.emplace_back(p.string(), files[i].filename);
   };
   for (std::size_t i = 0; i < files.size(); ++i)
@@ -545,7 +545,7 @@ std::expected<std::vector<uint8_t>, std::string> compile_kimg(std::span<const So
     fs::path p = dir / fs::path(files[i].filename).filename();
     if (p.filename().empty()) p = dir / "input.k";
     if (!write_file(p, files[i].source)) fatal(std::format("cannot write '{}'", p.string()));
-    args.push_back(p.string());
+    args.insert(args.end(), {"--source-root", dir.string(), p.string()});
     renames.emplace_back(p.string(), files[i].filename);
   }
   renames.emplace_back((tmp.path / "").string(), "");

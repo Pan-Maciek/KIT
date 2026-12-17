@@ -11,7 +11,8 @@ of work.
   encoding, compact variable-length `.kimg` bytecode stream, `switch`/`trap`,
   closures, unboxed optionals (`opt.*`), generic IR, generic virtual/interface
   methods, and self-contained executables ([ir.md](internals/ir.md),
-  [image.md](internals/image.md)).
+  [image.md](internals/image.md)); per-instruction source positions in the IR and
+  image, shown in stack traces ([ir.md](internals/ir.md#source-positions)).
 - **Self-hosted compiler & modules:** unified `kit` executable (`compiler/` +
   `driver/` + `kitrt`) verified by 2-stage fixed-point bootstrap; `kit.toml`
   projects, `.klib` bundles, `std` as a module, structured linking (L1–L4), and
@@ -93,8 +94,8 @@ implementing features that depend on it.
    exact method timing & per-method memory allocation, structured JIT code &
    optimization inspection (`--perf-map`, runtime capture + offline tier inspect),
    precise heap histograms & `.kheap` dumps (dominators, retaining paths, leak diff),
-   and agent-capable `kit debug` (DAP + scriptable JSON mode; waits on Wave 1 #2
-   source positions).
+   and agent-capable `kit debug` (DAP + scriptable JSON mode; Wave 1 #2 source
+   positions are done).
 9. **Singleton objects (`object`), immortal enums & compact flattening** ([objects.md](design/objects.md)) —
    top-level Kotlin-style `object` declarations unified with `error object` and `enum class`
    (immortal `ImmutableArray<E>` for `E.entries`), IR-level `class ... immortal N [init F]`,
@@ -114,8 +115,10 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
 1. **JIT Phase 1 restructuring** ([restructuring.md](restructuring.md#phase-1--jit-compilation-boundaries))
    — replace the 14 `src/jit/*.inc` fragments with real `.cpp`/`.h` translation
    units. Speeds up every JIT change that follows.
-2. **Source positions in IR & `.kimg`** ([ir-v2.md P6](design/ir-v2.md#phases)) —
-   compact file/line/column side table for accurate stack traces and later PGO.
+2. ~~**Source positions in IR & `.kimg`**~~ **Done**
+   ([ir.md](internals/ir.md#source-positions), [ir-v2.md P6](design/ir-v2.md#phases)) —
+   compact file/line/column side table (image version 32), used by stack traces and
+   available to later PGO.
 3. **Struct safety fixes** ([structs.md §6–§7](language/structs.md#6-internal-calling-convention-and-jit)):
    - Generic storage audit (`allocArray<T>` / `defaultValue<T>` in `List`, `Set`,
      `Map` with reference-bearing structs).
