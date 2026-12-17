@@ -74,7 +74,29 @@ fun closedBuffer(): Boolean {
     return caught && buffer.isClosed
 }
 
+fun cStrings(): Boolean {
+    val buffer = NativeBuffer.fromCString("hé")
+    if (buffer.size != 4L || buffer[3L].toInt() != 0) return false
+    val copy = try? buffer.readCString()
+    fillBuffer(buffer, 4uL)
+    val empty = try? buffer.readCString()
+    buffer[0L] = 65.toUByte()
+    if ((try? buffer.readCString()) != null) return false
+    buffer[0L] = 255.toUByte()
+    buffer[1L] = 0.toUByte()
+    if ((try? buffer.readCString()) != null) return false
+    buffer.close()
+    val rejected = try {
+        NativeBuffer.fromCString("a" + stringOf(0.toChar()) + "b")
+        false
+    } catch (e: IllegalArgumentException) {
+        true
+    }
+    return rejected && copy == "hé" && empty == ""
+}
+
 fun main() {
+    if (!cStrings()) exitProcess(15)
     val buffer = NativeBuffer.allocate(2L)
     buffer[1L] = 255.toUByte()
     if (buffer[0L].toInt() != 0 || buffer[1L].toInt() != 255) exitProcess(11)

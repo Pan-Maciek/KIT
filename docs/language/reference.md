@@ -31,9 +31,20 @@ external fun exitProcess(code: Int): Nothing
 
 A bodyless, non-generic `external fun` binds to a runtime native by default.
 `@Native("name")` overrides that name. `@C` selects a [bundled C symbol](../../src/native/bundled.c) or a symbol from a project archive
-with an exact scalar signature (`Int`, `UInt`, `Long`, `ULong`, `Double`, or `Unit` for the
+with matching scalar types (`Int`, `UInt`, `Long`, `ULong`, `Double`, or `Unit` for the
 result). `@Intrinsic("exit")` ends the current VM run with the given status. These bindings
 are mutually exclusive. Use direct calls and wrap them in Kit functions to pass them as values.
+
+A non-null `kit.native.NativeBuffer` parameter passes a borrowed pointer to its bytes.
+C must respect the allocation bounds and must not free the pointer. Passing a closed
+buffer raises `IllegalStateException` before C runs.
+
+`NativeBuffer.fromCString(text)` copies UTF-8 bytes and adds a trailing NUL, included
+in `size`. Embedded NULs raise `IllegalArgumentException`. After a C call,
+`try buffer.readCString()` copies through the first NUL (excluding it), reporting
+`UnterminatedCString` if no terminator fits within the buffer and Kit string length
+limit, or `InvalidUtf8` for malformed text. Close the buffer when done. The copied
+string stays valid after close.
 
 List static archives in the root app’s `kit.toml`, in linker order. Paths are relative to
 the manifest. Libraries may declare `@C` functions, and the app supplies their archives.

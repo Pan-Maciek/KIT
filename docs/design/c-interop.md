@@ -1,6 +1,6 @@
 # C interop and JIT intrinsics (draft)
 
-Status: Stages 1 through 2a implemented, 2026-12-17. C pointer arguments and ownership transfer remain proposals. Related: [README](../../README.md#design-goals),
+Status: Stages 1 through 2b implemented, 2026-12-17. Raw pointer arguments and ownership transfer remain proposals. Related: [README](../../README.md#design-goals),
 [roadmap](../roadmap.md), [IR](../internals/ir.md), [image](../internals/image.md),
 [JIT](../internals/jit.md), and [memory](../internals/memory.md).
 
@@ -315,20 +315,20 @@ The table is not scanned as roots. Only the runtime allocation helper registers 
   The heap verifier checks ownership and byte accounting. A future concurrent collector
   must defer cleanup until the liveness decision is final and no mutator can access the owner.
 
-### C borrowing (Stage 2b, proposed)
+### C borrowing (Stage 2b, implemented)
 
-Accept `NativeBuffer` directly as a parameter: keep the wrapper rooted and pass only its
-payload pointer to C. Reject closed buffers before entering C. Defer pointer types, slices,
-ownership transfer and explicit C-string copies to later slices.
+The call stub keeps each non-null `NativeBuffer` parameter rooted and passes only its
+payload pointer to C (signature code `b`). Closed buffers raise `IllegalStateException`
+before C runs. See the [language reference](../language/reference.md) for explicit
+UTF-8 C-string copies. Raw pointers, slices and ownership transfer remain proposals.
 
 ### Borrowing and safety rules
 
 - A C function may borrow a buffer only for the duration of the call unless the wrapper stays
   reachable. If C stores the pointer in a global, work queue, or long-lived object, the Kit
   side must keep the wrapper alive or transfer ownership; the GC cannot infer C-side liveness.
-- C must not call `free` on a borrowed pointer. To give ownership to C, call `release()`
-  (which disarms automatic cleanup) and let C free it; to receive ownership, adopt the returned
-  pointer into a wrapper.
+- C must not call `free` on a borrowed pointer. The proposed transfer API would call `release()`
+  (which disarms automatic cleanup) and let C free it.
 - With no C callbacks initially, no GC safepoint runs while a C call is active, so a rooted
   borrow argument cannot be collected during the call. Callbacks/reentrancy later require
   keeping the wrapper rooted across the C call and any nested Kit execution.
@@ -400,6 +400,6 @@ unwinds without returning to the call site.
 ## 8. Later slices and open decisions
 
 - **Stage 2b — direct C borrowing** and **Stage 2c — ownership transfer**, as described in §6.
-- How owner-retaining slices and C-string helpers should extend direct `NativeBuffer` borrowing.
+- How owner-retaining slices should extend direct `NativeBuffer` borrowing.
 - The grace period for deferred reclamation before concurrent GC arrives. The language-level rule is settled: `NativeBuffer` is GC-recognized
   internal cleanup, not a user finalizer.
