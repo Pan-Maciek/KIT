@@ -45,8 +45,28 @@ while [ $# -gt 0 ]; do
 done
 
 # Two runs in one checkout would overwrite each other's build trees and stage/.
+# util-linux flock is Linux-only; on macOS lock the inherited fd via fcntl (same ofd semantics).
+kit_flock() {
+  local nonblock=0
+  [ "${1:-}" = "-n" ] && nonblock=1
+  if command -v flock >/dev/null 2>&1; then
+    if [ "$nonblock" = 1 ]; then flock -n 9; else flock 9; fi
+  else
+    python3 -c "
+import fcntl, os, sys
+fd = os.open('/dev/fd/9', os.O_RDONLY)
+flags = fcntl.LOCK_EX
+if int(sys.argv[1]):
+    flags |= fcntl.LOCK_NB
+try:
+    fcntl.flock(fd, flags)
+except BlockingIOError:
+    sys.exit(1)
+" "$nonblock"
+  fi
+}
 exec 9<tools/check.sh
-flock -n 9 || { echo "waiting for another check.sh in this checkout..."; flock 9; }
+kit_flock -n || { echo "waiting for another check.sh in this checkout..."; kit_flock; }
 
 git_common=$(git rev-parse --git-common-dir 2>/dev/null || true)
 if [ -n "$git_common" ]; then
