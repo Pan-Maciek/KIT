@@ -265,7 +265,7 @@ Changing the binary `.kimg` format requires updating the Kit writer in
 
 See [the IR spec](internals/ir.md#source-positions). The compiler sets `FnEmitter.loc` while
 lowering ([Lower.k](../compiler/lowering/Lower.k)); every emitted instruction gets it. File names
-come from `sourceDisplayName` ([Main.k](../compiler/entry/Main.k)).
+come from `sourceDisplayName` ([ProgramSource.k](../compiler/sema/ProgramSource.k)).
 [FunctionBuilder.k](../compiler/image/FunctionBuilder.k) turns spans into marks,
 [SectionCommon.k](../compiler/image/SectionCommon.k) encodes them (also for the linker), and
 [image.cpp](../src/image/image.cpp) and [ImageReader.k](../compiler/image/ImageReader.k) decode
