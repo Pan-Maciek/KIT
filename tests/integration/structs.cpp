@@ -35,12 +35,6 @@ int64_t run(const Module& m, std::string_view fn, std::vector<Value> args = {}) 
   return result;
 }
 
-std::string run_error(const Module& m, std::string_view fn, std::vector<Value> args = {}) {
-  Vm vm(m);
-  auto r = vm.call(fn, args);
-  REQUIRE(!r.has_value());
-  return r.error();
-}
 
 void expect_contains(const std::string& haystack, std::string_view needle) {
   if (haystack.find(needle) == std::string::npos) {
