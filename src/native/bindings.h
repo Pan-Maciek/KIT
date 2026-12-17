@@ -3,6 +3,7 @@
 #include <unordered_map>
 #include "ir/ir.h"
 #include "native/bundled.h"
+#include "runtime/object.h"
 
 namespace kit {
 
@@ -18,8 +19,10 @@ inline const KitNativeSymbol* c_symbol(const std::string& name) {
   return it == symbols.end() ? nullptr : it->second;
 }
 
-// Only exact scalar types match. In particular a nullable scalar is a different ABI.
+// Only exact scalar types and borrowed NativeBuffers match. In particular a nullable scalar is a different ABI.
 inline char abi_code(const Type& t) {
+  // A non-null NativeBuffer is passed as its payload pointer; only parameters may use it.
+  if (t.is_class() && !t.is_nullable() && t.class_name() == kNativeBufferName) return 'b';
   if (t == Type::i32()) return 'i';
   if (t == Type::u32()) return 'I';
   if (t == Type::i64()) return 'l';

@@ -27,6 +27,15 @@ external fun many(
     o: Long, p: Double, q: Int
 ): Double
 
+@C("native_fill_buffer")
+external fun fillBuffer(buffer: NativeBuffer, size: ULong): Int
+
+@C("native_add_buffers")
+external fun addBuffers(dst: NativeBuffer, src: NativeBuffer, n: ULong, delta: Int): Int
+
+@C("native_scale_buffer")
+external fun scaleBuffer(buffer: NativeBuffer, n: ULong, factor: Double): Double
+
 fun exercise(x: Int): Int {
     noop()
     if (add(-40, x) != -38) return 1
@@ -42,7 +51,27 @@ fun exercise(x: Int): Int {
     if (doubleToBits(-0.0) != (1L shl 63)) return 8
     if (popcount(-1) != 32 || leadingZeros(0) != 32 || trailingZeros(x) != 1) return 9
     if (popcount(-1L) != 64 || leadingZeros(x.toLong()) != 62 || trailingZeros(0L) != 64) return 10
+    val a = NativeBuffer.allocate(8L)
+    val b = NativeBuffer.allocate(8L)
+    if (fillBuffer(a, 8uL) != 8 || a[7L].toInt() != 7) return 11
+    if (addBuffers(b, a, 8uL, x) != 8 || b[3L].toInt() != 3 + x) return 12
+    if (scaleBuffer(a, 8uL, 0.5) != 14.0) return 13
+    a.close()
+    b.close()
     return 0
+}
+
+// Borrowed buffers must be rejected when closed, before C runs.
+fun closedBuffer(): Boolean {
+    val buffer = NativeBuffer.allocate(4L)
+    buffer.close()
+    val caught = try {
+        fillBuffer(buffer, 4uL)
+        false
+    } catch (e: IllegalStateException) {
+        true
+    }
+    return caught && buffer.isClosed
 }
 
 fun main() {
@@ -51,6 +80,7 @@ fun main() {
     if (buffer[0L].toInt() != 0 || buffer[1L].toInt() != 255) exitProcess(11)
     buffer.close()
     if (!buffer.isClosed) exitProcess(12)
+    if (!closedBuffer()) exitProcess(14)
     for (i in 0 until 500) {
         val status = exercise(2)
         if (status != 0) exitProcess(status)

@@ -25,7 +25,7 @@ class TypeTable;
 
 // What a native's failure is beyond its message: compiled code raises the
 // standard exception of that kind where one would be caught.
-enum class NativeFault : uint8_t { None, Panic, OutOfBounds };
+enum class NativeFault : uint8_t { None, Panic, OutOfBounds, Closed };
 
 struct NativeContext {
   Vm& vm;

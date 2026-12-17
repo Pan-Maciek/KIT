@@ -19,6 +19,18 @@ namespace kit::jit_backend {
   j.unwind();
 }
 
+// Resolves a borrowed NativeBuffer to its payload. The payload is calloc'd and never moves, so the
+// pointer stays valid while the wrapper stays rooted by the call's argument slot; no C call is a
+// safepoint. A closed buffer records the fault, and the stub raises it before C is entered.
+static uint64_t native_payload(JitContext* ctx, uint64_t wrapper) {
+  auto& j = *ctx->impl;
+  auto bytes = j.vm.heap().native_bytes(reinterpret_cast<NativeBufferObject*>(wrapper));
+  if (bytes.data()) return reinterpret_cast<uint64_t>(bytes.data());
+  j.pending = "native buffer is closed";
+  j.pending_fault = NativeFault::Closed;
+  return 0;
+}
+
 void* generate_binding_stub(asmjit::JitRuntime& rt, const Function& fn) {
   namespace x86 = asmjit::x86;
   using x64::kRegs;
@@ -39,27 +51,62 @@ void* generate_binding_stub(asmjit::JitRuntime& rt, const Function& fn) {
     constexpr std::array gp = {x86::rdi, x86::rsi, x86::rdx, x86::rcx, x86::r8, x86::r9};
     constexpr std::array fp = {x86::xmm0, x86::xmm1, x86::xmm2, x86::xmm3,
                                x86::xmm4, x86::xmm5, x86::xmm6, x86::xmm7};
+    // Borrowed buffers: each gets an 8-byte slot in a private frame holding its payload pointer.
+    // The slots are never GC roots; the wrappers stay in the argument slots.
+    std::vector<int> buffer_slot(fn.num_params, -1);
+    int nbuf = 0;
+    for (int i = 0; i < fn.num_params; ++i)
+      if (abi_code(fn.regs[i].type) == 'b') buffer_slot[i] = nbuf++;
+    // Entry rsp is 8 mod 16. The frame (a multiple of 16 plus 8) keeps the helper calls aligned.
+    const int frame = nbuf ? (nbuf * 8 + 15) / 16 * 16 + 8 : 0;
+    if (frame) a.sub(x86::rsp, frame);
+    asmjit::Label closed = a.new_label();
+    for (int i = 0; i < fn.num_params; ++i) {
+      if (buffer_slot[i] < 0) continue;
+      a.mov(x86::rdi, x64::kCtx);
+      a.mov(x86::rsi, x86::qword_ptr(kRegs, i * 8));
+      a.mov(x86::r11, fn_addr(&native_payload));
+      a.call(x86::r11);
+      a.test(x86::rax, x86::rax);
+      a.jz(closed);
+      a.mov(x86::qword_ptr(x86::rsp, buffer_slot[i] * 8), x86::rax);
+    }
+    auto src = [&](int i) {
+      return buffer_slot[i] >= 0 ? x86::qword_ptr(x86::rsp, buffer_slot[i] * 8) : x86::qword_ptr(kRegs, i * 8);
+    };
     unsigned ng = 0, nf = 0;
     std::vector<int> stack;
     for (int i = 0; i < fn.num_params; ++i) {
-      auto src = x86::qword_ptr(kRegs, i * 8);
       if (fn.regs[i].type == Type::f64()) {
-        if (nf < fp.size()) a.movsd(fp[nf++], src);
+        if (nf < fp.size()) a.movsd(fp[nf++], src(i));
         else stack.push_back(i);
-      } else if (ng < gp.size()) a.mov(gp[ng++], src);
+      } else if (ng < gp.size()) a.mov(gp[ng++], src(i));
       else stack.push_back(i);
     }
-    // Entry rsp is 8 mod 16. Padding precedes the right-to-left stack arguments.
-    const bool pad = stack.size() % 2 == 0;
+    // Without a frame the entry rsp is 8 mod 16; with one it is 0 mod 16. Pad so the call is aligned.
+    const int pad = static_cast<int>(stack.size() & 1) ^ (frame == 0 ? 1 : 0);
     if (pad) a.sub(x86::rsp, 8);
-    for (auto it = stack.rbegin(); it != stack.rend(); ++it) a.push(x86::qword_ptr(kRegs, *it * 8));
+    int pushed = 0;
+    for (auto it = stack.rbegin(); it != stack.rend(); ++it, ++pushed) {
+      const int i = *it;
+      if (buffer_slot[i] >= 0) a.push(x86::qword_ptr(x86::rsp, (pad + pushed + buffer_slot[i]) * 8));
+      else a.push(x86::qword_ptr(kRegs, i * 8));
+    }
     a.mov(x86::r11, fn_addr(c_symbol(fn.binding_name)->address));
     a.call(x86::r11);
-    a.add(x86::rsp, (stack.size() + pad) * 8);
+    a.add(x86::rsp, static_cast<int>((stack.size() + pad) * 8) + frame);
     if (fn.ret == Type::f64()) a.movq(x86::rax, x86::xmm0);
     else if (fn.ret.is_void()) a.xor_(x86::eax, x86::eax);
     else if (fn.ret == Type::i32() || fn.ret == Type::u32()) a.mov(x86::eax, x86::eax);
     a.ret();
+    // Closed buffer: the helper left the fault pending. Raising never returns.
+    a.bind(closed);
+    a.mov(x86::rdi, x64::kCtx);
+    a.mov(x86::esi, kRaisePending);
+    a.xor_(x86::edx, x86::edx);
+    a.mov(x86::r11, fn_addr(&JitImpl::h_raise));
+    a.call(x86::r11);
+    a.ud2();
   }
   void* entry = nullptr;
   if (errors.failed || rt.add(&entry, &code) != asmjit::Error::kOk) jit_fatal("cannot generate extern stub");

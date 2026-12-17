@@ -28,6 +28,21 @@ uint32_t native_xor(uint32_t a, uint32_t b) { return a ^ b; }
 uint64_t native_add_u64(uint64_t a, uint64_t b) { return a + b; }
 int64_t native_identity(int64_t a) { return a; }
 void native_noop(void) {}
+
+// Borrowed NativeBuffer payloads: the pointer and the element count come from Kit.
+int32_t native_fill_buffer(uint8_t* buffer, uint64_t size) {
+  for (uint64_t i = 0; i < size; ++i) buffer[i] = (uint8_t)i;
+  return (int32_t)size;
+}
+int32_t native_add_buffers(uint8_t* dst, uint8_t* src, uint64_t n, int32_t delta) {
+  for (uint64_t i = 0; i < n; ++i) dst[i] = (uint8_t)(dst[i] + src[i] + delta);
+  return (int32_t)n;
+}
+double native_scale_buffer(uint8_t* buffer, uint64_t n, double factor) {
+  uint64_t sum = 0;
+  for (uint64_t i = 0; i < n; ++i) sum += buffer[i];
+  return (double)sum * factor;
+}
 double native_mix(int32_t a, double b, int64_t c, double d) { return a - b + (double)c * d; }
 
 // Exhaust both register banks, then interleave stack arguments.
@@ -44,4 +59,5 @@ const KitNativeSymbol kit_native_symbols[] = {
     SYMBOL(kit_i64_popcount, "il"), SYMBOL(kit_i64_leading_zeros, "il"), SYMBOL(kit_i64_trailing_zeros, "il"),
     SYMBOL(native_add, "iii"), SYMBOL(native_xor, "III"), SYMBOL(native_add_u64, "LLL"),
     SYMBOL(native_identity, "ll"), SYMBOL(native_noop, "v"), SYMBOL(native_mix, "didld"),
+    SYMBOL(native_fill_buffer, "ibL"), SYMBOL(native_add_buffers, "ibbLi"), SYMBOL(native_scale_buffer, "dbLd"),
     SYMBOL(native_many, "diiiiiiddddddddldi"), {0, 0, 0}};

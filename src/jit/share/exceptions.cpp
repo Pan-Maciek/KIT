@@ -189,6 +189,7 @@ const MethodTable* JitImpl::fault_class(uint32_t kind, NativeFault fault) const 
     case kRaisePending:
       if (fault == NativeFault::Panic) name = "[std]PanicException";
       else if (fault == NativeFault::OutOfBounds) name = "[std]IndexOutOfBoundsException";
+      else if (fault == NativeFault::Closed) name = "[std]IllegalStateException";
       else return nullptr;
       break;
     default: return nullptr;

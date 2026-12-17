@@ -11,6 +11,8 @@ private fun cScalar(t: IrType): CScalar? = when (t.render()) {
     "u64" -> CScalar("uint64_t", "L")
     "f64" -> CScalar("double", "d")
     "void" -> CScalar("void", "v")
+    // A borrowed NativeBuffer parameter: the payload pointer (ABI code 'b').
+    "ref<[std]NativeBuffer>" -> CScalar("uint8_t*", "b")
     else -> null
 }
 

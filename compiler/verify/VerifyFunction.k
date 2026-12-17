@@ -59,6 +59,9 @@ private fun cScalarType(t: IrType): Boolean = when (t.render()) {
     else -> false
 }
 
+// A non-null NativeBuffer parameter, passed as its payload pointer. Never a result.
+private fun cBorrowedBuffer(t: IrType): Boolean = t.render() == "ref<[std]NativeBuffer>"
+
 fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
     val fn = vc.img.functions[fnIdx]
     val errorsBefore = vc.errors.size()
@@ -95,7 +98,7 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
 
     if (fn.bindingKind == BindingKind.C) {
         if (!verifyIsVoid(fn.ret) && !cScalarType(fn.ret)) vc.error("unsupported C result type")
-        for (r in fn.regs) if (!cScalarType(r.type)) vc.error("unsupported C parameter type")
+        for (r in fn.regs) if (!cScalarType(r.type) && !cBorrowedBuffer(r.type)) vc.error("unsupported C parameter type")
     } else if (fn.bindingKind == BindingKind.Intrinsic) {
         val intrinsic = lookupIntrinsic(fn.bindingName)
         if (intrinsic == null) vc.error("unknown intrinsic '${fn.bindingName}'")
