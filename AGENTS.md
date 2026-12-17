@@ -36,18 +36,21 @@ agents and editors; query/refactor commands accept `--path P` (project, `.k` fil
   formats; `--fix` (also `--fix --diff` to preview) applies the same safe semantic fixes as the diagnostics.
 - **Tests/editors:** `kit test --list --json` and `kit test --json` are machine-readable; `kit lsp --stdio`
   publishes the same diagnostics and powers the editor extensions.
-- **Iteration speed:** `tools/iterate.py` is both a CLI and an importable Python module
-  (`import iterate`). It records every timed step in a local SQLite DB (`report`, `expected`,
-  `expected-map`) and caches compiled images/executables/results by SHA-256 (`kit_command`,
-  `kit run|build|check|test`, or `tools/iterate.py kit ...`), keyed by the exact input bytes,
-  compiler binary, flags and environment. It also archives verified compiler binaries with a
-  per-commit receipt (`archive-compiler`, `verified`, `restore-compiler`); `check.sh` and
-  `kitc-gen.sh next` write those receipts and restore a matching verified compiler instead of
-  rebuilding. State is local only, under `$(git rev-parse --git-common-dir)/kit-iterate`
-  (override `KIT_ITERATE_DIR`). Use `tools/iterate.py report` to spot slowdowns and
-  `tools/iterate.py kit ...` for cached runs; `KIT_ITERATE_NO_CACHE=1` or `--no-cache` bypasses
-  cache reads. Agents should import helpers from `tools/iterate.py` rather than shelling out
-  when they need timings or cache paths.
+- **Iteration speed:** `tools/iterate.py` is the CLI to the small `tools/iterate/` package.
+  Its public API is listed in `tools/iterate/__init__.py` (`import iterate`; use `dir(iterate)`
+  or `__all__` rather than reading every module): timing history (`record_run`, `expected_ms`,
+  `expected_map`, `report`), SHA-keyed caching (`kit_command`, `run_timed`, `store_blob`,
+  `blob_path`, `cache_entry`, `image_path_for`), verified compiler receipts (`archive_compiler`,
+  `verified_receipt`, `restore_compiler`, `list_receipts`), hashing (`file_sha`,
+  `repo_snapshot_hash`, `compiler_sources_hash`, `build_config_hash`, `compiler_build_key`) and
+  maintenance (`cache_stats`, `prune_blobs`). The CLI exposes the same operations plus
+  `kit run|build|check|test` with SHA-keyed compiled artifacts and `report`/`expected`/`verified`.
+  `check.sh` and `kitc-gen.sh next` record timings, restore a matching verified compiler instead
+  of rebuilding, and archive verified compiler binaries per commit. State is local only, under
+  `$(git rev-parse --git-common-dir)/kit-iterate` (override `KIT_ITERATE_DIR`);
+  `KIT_ITERATE_NO_CACHE=1` or `--no-cache` bypasses cache reads. Prefer importing the public API
+  over shelling out when you need timings or cache paths, and avoid reading internal modules
+  (`common`, `hashing`, `history`, `store`, `kit`, `compiler`, `cli`) unless changing them.
 
 ## Rules
 

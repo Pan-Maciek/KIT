@@ -77,8 +77,9 @@ KIT_IMAGE=$PWD/build/kit.kimg ./build/kitrt run examples/fib.k 20
 
 ## Iterating
 
-`tools/iterate.py` tracks local timings and caches compiled artifacts by SHA-256, and is
-importable from Python (`import iterate`) as well as usable as a CLI:
+`tools/iterate.py` (backed by the `tools/iterate/` package) tracks local timings and caches
+compiled artifacts by SHA-256, and is importable from Python (`import iterate`; see
+`tools/iterate/__init__.py` for the public API):
 
 ```sh
 tools/iterate.py kit run examples/fib.k 20   # first run compiles, repeats reuse the executable
