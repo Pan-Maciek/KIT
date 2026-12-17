@@ -441,27 +441,157 @@ fun genericVirtualListDefaults() {
     assertThat(genericVirtualListScore()).isEqualTo(6000 + 400 + 10 + 2)
 }
 
-// Ported from integration/generics.cpp (generics_containers): sums over generic containers.
-@Test
-fun genericsContainerSums() {
-    val ints = ArrayList<Int>()
-    for (i in 0 until 100) ints.add(i)
-    var sum = 0
-    for (x in ints) sum += x
-    assertThat(sum).isEqualTo(4950)
-    val bools = ArrayList<Boolean>()
-    for (i in 0 until 11) bools.add(i % 2 == 0)
-    var count = 0
-    for (b in bools) if (b) count++
-    assertThat(count).isEqualTo(6)
+// --- ported from integration/generics.cpp ---
+
+class GPNode(val value: Int)
+
+fun <T> gpFill(v: ArrayList<T>, x: T, n: Int) {
+    for (i in 0 until n) v.add(x)
 }
 
-// Ported from integration/generics.cpp (generics_default_and_nullable_params): defaults and nullable parameters.
+trait GPGetter<T> {
+    fun get(): T
+}
+
+class GPBox<T>(val value: T) : GPGetter<T> {
+    override fun get(): T = value
+}
+
+class GPIntBox(var value: Int, var extra: Int) : GPGetter<Int> {
+    override fun get(): Int = value + extra
+}
+
+class GPPair<A, B>(val value: A, val second: B) : GPGetter<A> {
+    override fun get(): A = value
+}
+
+class GPOpt<T>(val v: T?)
+
+fun <T> gpOptOf(x: T?): GPOpt<T> = GPOpt<T>(x)
+
+fun <G : GPGetter<Int>> gpGetIface(g: G): Int = g.get()
+
+fun <T> gpGetAny(g: GPGetter<T>): T = g.get()
+
+fun <T> gpIsBoxOf(o: Any?): Boolean = o is GPBox<T>
+
+fun <T> gpUnbox(o: Any): T = (o as GPBox<T>).get()
+
+private fun gpSumInts(n: Int): Int {
+    val v = ArrayList<Int>()
+    for (i in 0 until n) v.add(i)
+    var s = 0
+    for (i in 0 until n) s += v[i]
+    return s
+}
+
+private fun gpSumDoubles(n: Int): Double {
+    val v = ArrayList<Double>()
+    for (i in 0 until n) v.add(i.toDouble() * 0.5)
+    var s = 0.0
+    for (i in 0 until n) s += v[i]
+    return s
+}
+
+private fun gpCountBools(n: Int): Int {
+    val v = ArrayList<Boolean>()
+    for (i in 0 until n) v.add(i % 2 == 0)
+    var s = 0
+    for (i in 0 until n) if (v[i]) s++
+    return s
+}
+
+private fun gpSumNodes(n: Int): Int {
+    val v = ArrayList<GPNode>()
+    val w = ArrayList<String>()
+    for (i in 0 until n) {
+        v.add(GPNode(i))
+        w.add("ab")
+        Array<Long>(5)
+    }
+    var s = 0
+    for (i in 0 until n) s += v[i].value + w[i].length
+    return s
+}
+
+private fun gpNested(n: Int): Int {
+    val outer = ArrayList<ArrayList<Int>>()
+    for (i in 0 until n) {
+        val inner = ArrayList<Int>()
+        gpFill<Int>(inner, 7, i)
+        outer.add(inner)
+    }
+    var s = 0
+    for (i in 0 until n) s += outer[i].size()
+    val boxes = GPBox<GPBox<Double>>(GPBox<Double>(2.5))
+    return s + boxes.get().get().toInt()
+}
+
+@Test
+fun genericsContainerSums() {
+    assertThat(gpSumInts(100)).isEqualTo(4950)
+    assertThat(gpSumDoubles(10)).isEqualTo(22.5)
+    assertThat(gpCountBools(11)).isEqualTo(6)
+    assertThat(gpSumNodes(50)).isEqualTo(1225 + 100)
+    assertThat(gpNested(10)).isEqualTo(45 + 2)
+}
+
+private fun gpDispatchScore(): Int {
+    val b = GPBox<Int>(10)
+    val ib = GPIntBox(100, 1000)
+    val p = GPPair<Int, Double>(10000, 0.0)
+    var s = gpGetIface(b) + gpGetIface(ib) + gpGetIface(p)
+    var gi: GPGetter<Int> = ib
+    s += gi.get()
+    gi = p
+    s += gi.get()
+    val gf: GPGetter<Double> = GPBox<Double>(0.5)
+    return s + (gpGetAny<Double>(gf) * 2.0).toInt()
+}
+
+@Test
+fun genericsDispatchAndBounds() {
+    assertThat(gpDispatchScore()).isEqualTo(10 + 1100 + 1100 + 10000 + 10000 + 1)
+}
+
+private fun gpReifiedScore(): Int {
+    val bi = GPBox<Int>(3)
+    val bf = GPBox<Double>(1.0)
+    val bs = GPBox<String?>(null)
+    val bbi = GPBox<GPBox<Int>>(bi)
+    val ib = GPIntBox(0, 0)
+    var r = 0
+    var o: Any? = bi
+    if (gpIsBoxOf<Int>(o)) r += 1
+    if (gpIsBoxOf<Double>(o)) r += 2
+    o = bf
+    if (gpIsBoxOf<Double>(o)) r += 4
+    o = bbi
+    if (gpIsBoxOf<GPBox<Int>>(o)) r += 8
+    if (gpIsBoxOf<GPBox<Double>>(o)) r += 16
+    o = ib
+    if (gpIsBoxOf<Int>(o)) r += 32
+    o = bs
+    if (gpIsBoxOf<String>(o)) r += 64
+    if (o is GPBox<String>) r += 128
+    if (gpIsBoxOf<String?>(o)) r += 256
+    if (o is GPBox<String?>) r += 512
+    return r + gpUnbox<Int>(bi) * 1000
+}
+
+@Test
+fun genericsReified() {
+    assertThat(gpReifiedScore()).isEqualTo(1 + 4 + 8 + 256 + 512 + 3000)
+    assertThat(errorOf { gpUnbox<Double>(GPBox<Int>(3)) })
+        .contains("cannot cast language.generics.GPBox<i32> to language.generics.GPBox<f64>")
+}
+
+// The C++ generics_default_and_nullable_params case stays for its IR-only checks.
 @Test
 fun genericsDefaultsAndNullableParams() {
     val nothing: Int? = null
     assertThat(nothing ?: 0).isEqualTo(0)
-    val some: Int? = 3
-    assertThat(some ?: 0).isEqualTo(3)
-    assertThat(gbIdentity<Int?>(7) ?: 0).isEqualTo(7)
+    assertThat(gbIdentity<Int>(0)).isEqualTo(0)
+    assertThat(gpOptOf<String>("abc").v?.length ?: -1).isEqualTo(3)
+    assertThat(gpOptOf<Int>(7).v ?: -1).isEqualTo(7)
 }

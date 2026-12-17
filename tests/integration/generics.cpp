@@ -60,28 +60,6 @@ void expect_contains(const std::string& haystack, std::string_view needle) {
 
 }  // namespace
 
-TEST(generics_containers) {
-  Module m = load(kGenerics);
-  CHECK_EQ(run(m, "sum_i32", {Value::of_i32(100)}).as_i32(), 4950);
-  CHECK_EQ(run(m, "sum_f64", {Value::of_i32(10)}).as_f64(), 22.5);
-  CHECK_EQ(run(m, "count_bools", {Value::of_i32(11)}).as_i32(), 6);
-  CHECK_EQ(run(m, "sum_nodes", {Value::of_i32(50)}).as_i32(), 1225 + 100);
-  CHECK_EQ(run(m, "nested", {Value::of_i32(10)}).as_i32(), 45 + 2);
-}
-
-TEST(generics_dispatch_and_bounds) {
-  Module m = load(kGenerics);
-  CHECK_EQ(run(m, "dispatch").as_i32(), 10 + 1100 + 1100 + 10000 + 10000 + 1);
-}
-
-TEST(generics_reified) {
-  Module m = load(kGenerics);
-  // 64 and 128 were Box<String?> counted as Box<String>. 256 and 512 are the nullable tests. 32 would be an IntBox
-  // counted as a Box<i32>: it is a class of its own, not a subclass.
-  CHECK_EQ(run(m, "reified").as_i32(), 1 + 4 + 8 + 256 + 512 + 3000);
-  expect_contains(run_error(m, "bad_cast"), "cannot cast Box<i32> to Box<f64>\n  at unbox (block 'entry')");
-}
-
 TEST(generics_default_and_nullable_params) {
   Module m = load(kGenerics);
   CHECK_EQ(run(m, "defaults").as_i32(), 0);
