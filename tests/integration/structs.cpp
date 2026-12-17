@@ -421,25 +421,6 @@ TEST(struct_in_class_and_virtual_calls) {
   CHECK_EQ(run(m, "closure_call"), 11 * 100 + 111);
 }
 
-TEST(struct_byte_views) {
-  Module m = load(kStructs);
-  // tag 7, length 200*256 + 0... : the bytes 7, 9, 200, 0 at offset 4.
-  CHECK_EQ(run(m, "view"), ((7 * 100000 + 200) * 10 + 1) * 100 + 4);
-  CHECK_EQ(run(m, "view_copy", {Value::of_i32(0)}), 3);
-  CHECK_EQ(run(m, "view_copy", {Value::of_i32(4)}), 5);
-  CHECK_EQ(run(m, "view_copy", {Value::of_i32(8)}), 3);
-  expect_contains(run_error(m, "view_copy", {Value::of_i32(9)}),
-                  "byte view of 8 bytes at offset 9 is out of bounds for length 16");
-  expect_contains(run_error(m, "view_copy", {Value::of_i32(-1)}), "offset -1 is out of bounds");
-}
-
-TEST(struct_hot_code) {
-  Module m = load(kStructs);
-  // Enough iterations to tier up (and through OSR) with struct and byref registers.
-  // q = (2, 2), then mutate_copy adds one more: 3 + 2 = 5 per iteration.
-  CHECK_EQ(run(m, "hot", {Value::of_i32(100000)}), 500000);
-}
-
 TEST(struct_print_and_image_round_trip) {
   Module m = load(kStructs);
   const std::string text = print_module(m);

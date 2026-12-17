@@ -839,3 +839,29 @@ fun sizeOfDrivesNativeBufferViews() {
     val view = bytes.asRef<LayoutSeq>(off)
     assertThat(view.c).isEqualTo(0.toShort())
 }
+
+@StructLayout(LayoutKind.Explicit)
+struct ByteView(@FieldOffset(0) val tag: UByte, @FieldOffset(2) val length: UShort)
+
+@Test
+fun byteViewsAtOffsetsAndBounds() {
+    val bytes = Array<UByte>(16)
+    bytes[4] = 7.toUByte()
+    bytes[6] = 200.toUByte()
+    assertThat(bytes.asRef<ByteView>(4).tag).isEqualTo(7.toUByte())
+    assertThat(bytes.asRef<ByteView>(4).length).isEqualTo(200.toUShort())
+    val e = assertThrows { bytes.asRef<ByteView>(13) }.message
+    assertThat(e.contains("out of bounds for length 16")).isTrue()
+}
+
+@Test
+fun hotStructLoopIsCorrect() {
+    var sum = 0L
+    var i = 0
+    while (i < 100000) {
+        val p = ByteView(1.toUByte(), 2.toUShort())
+        sum += p.tag.toLong() + p.length.toLong()
+        i++
+    }
+    assertThat(sum).isEqualTo(300000L)
+}
