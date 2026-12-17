@@ -1,4 +1,4 @@
 # Local .vsix packaging does not need the signing binary; deny its postinstall.
 allowBuilds:
   "@vscode/vsce-sign": false
-  esbuild: set this to true or false
+  esbuild: true
