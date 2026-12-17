@@ -1,7 +1,6 @@
 #include "vm/natives.h"
 
 #include <algorithm>
-#include <bit>
 #include <cerrno>
 #include <charconv>
 #include <cmath>
@@ -267,40 +266,39 @@ std::expected<Value, std::string> rt_double_to_bytes(NativeContext& ctx, std::sp
   return alloc_u8_array(ctx, s);
 }
 
-// kit.rt.doubleToBits(%d: f64): i64 — the 64-bit pattern of a double (the IR's
-// i64 encoding of f64 constants).
+// Older images, including the bootstrap seed, bind these through @Native.
 std::expected<Value, std::string> rt_double_to_bits(NativeContext&, std::span<const Value> args) {
-  return Value::of_i64(std::bit_cast<int64_t>(args[0].as_f64()));
+  return Value::of_i64(kit_double_to_bits(args[0].as_f64()));
 }
 
 // kit.rt.bitsToDouble(%bits: i64): f64 — inverse of doubleToBits.
 std::expected<Value, std::string> rt_bits_to_double(NativeContext&, std::span<const Value> args) {
-  return Value::of_f64(std::bit_cast<double>(args[0].as_i64()));
+  return Value::of_f64(kit_bits_to_double(args[0].as_i64()));
 }
 
 // Bit-counting intrinsics for i32 and i64 values.
 std::expected<Value, std::string> rt_int_popcount(NativeContext&, std::span<const Value> args) {
-  return Value::of_i32(std::popcount(static_cast<uint32_t>(args[0].as_i32())));
+  return Value::of_i32(kit_i32_popcount(args[0].as_i32()));
 }
 
 std::expected<Value, std::string> rt_int_leading_zeros(NativeContext&, std::span<const Value> args) {
-  return Value::of_i32(std::countl_zero(static_cast<uint32_t>(args[0].as_i32())));
+  return Value::of_i32(kit_i32_leading_zeros(args[0].as_i32()));
 }
 
 std::expected<Value, std::string> rt_int_trailing_zeros(NativeContext&, std::span<const Value> args) {
-  return Value::of_i32(std::countr_zero(static_cast<uint32_t>(args[0].as_i32())));
+  return Value::of_i32(kit_i32_trailing_zeros(args[0].as_i32()));
 }
 
 std::expected<Value, std::string> rt_long_popcount(NativeContext&, std::span<const Value> args) {
-  return Value::of_i32(std::popcount(static_cast<uint64_t>(args[0].as_i64())));
+  return Value::of_i32(kit_i64_popcount(args[0].as_i64()));
 }
 
 std::expected<Value, std::string> rt_long_leading_zeros(NativeContext&, std::span<const Value> args) {
-  return Value::of_i32(std::countl_zero(static_cast<uint64_t>(args[0].as_i64())));
+  return Value::of_i32(kit_i64_leading_zeros(args[0].as_i64()));
 }
 
 std::expected<Value, std::string> rt_long_trailing_zeros(NativeContext&, std::span<const Value> args) {
-  return Value::of_i32(std::countr_zero(static_cast<uint64_t>(args[0].as_i64())));
+  return Value::of_i32(kit_i64_trailing_zeros(args[0].as_i64()));
 }
 
 // kit.rt.parseDouble(%bytes: ref<ReadOnlyArray<u8>>, %len: i32): f64

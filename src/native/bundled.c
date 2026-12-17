@@ -1,5 +1,27 @@
 #include "bundled.h"
 #include <stdint.h>
+#include <string.h>
+
+// Preserve all IEEE-754 bits, including signed zero and NaN payloads.
+int64_t kit_double_to_bits(double value) {
+  int64_t bits;
+  memcpy(&bits, &value, sizeof bits);
+  return bits;
+}
+
+double kit_bits_to_double(int64_t bits) {
+  double value;
+  memcpy(&value, &bits, sizeof value);
+  return value;
+}
+
+// clz and ctz are undefined on zero. Kit returns the width in that case.
+int32_t kit_i32_popcount(int32_t x) { return __builtin_popcount((uint32_t)x); }
+int32_t kit_i32_leading_zeros(int32_t x) { return x ? __builtin_clz((uint32_t)x) : 32; }
+int32_t kit_i32_trailing_zeros(int32_t x) { return x ? __builtin_ctz((uint32_t)x) : 32; }
+int32_t kit_i64_popcount(int64_t x) { return __builtin_popcountll((uint64_t)x); }
+int32_t kit_i64_leading_zeros(int64_t x) { return x ? __builtin_clzll((uint64_t)x) : 64; }
+int32_t kit_i64_trailing_zeros(int64_t x) { return x ? __builtin_ctzll((uint64_t)x) : 64; }
 
 int32_t native_add(int32_t a, int32_t b) { return (int32_t)((uint32_t)a + (uint32_t)b); }
 uint32_t native_xor(uint32_t a, uint32_t b) { return a ^ b; }
@@ -17,6 +39,9 @@ double native_many(int32_t a, int32_t b, int32_t c, int32_t d, int32_t e, int32_
 
 #define SYMBOL(f, sig) {#f, (void (*)(void))f, sig}
 const KitNativeSymbol kit_native_symbols[] = {
+    SYMBOL(kit_double_to_bits, "ld"), SYMBOL(kit_bits_to_double, "dl"),
+    SYMBOL(kit_i32_popcount, "ii"), SYMBOL(kit_i32_leading_zeros, "ii"), SYMBOL(kit_i32_trailing_zeros, "ii"),
+    SYMBOL(kit_i64_popcount, "il"), SYMBOL(kit_i64_leading_zeros, "il"), SYMBOL(kit_i64_trailing_zeros, "il"),
     SYMBOL(native_add, "iii"), SYMBOL(native_xor, "III"), SYMBOL(native_add_u64, "LLL"),
     SYMBOL(native_identity, "ll"), SYMBOL(native_noop, "v"), SYMBOL(native_mix, "didld"),
     SYMBOL(native_many, "diiiiiiddddddddldi"), {0, 0, 0}};

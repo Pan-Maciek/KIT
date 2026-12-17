@@ -304,7 +304,8 @@ For project C archives, [Manifest.k](../driver/src/Manifest.k) resolves the orde
 [NativeBindings.k](../compiler/cli/NativeBindings.k) emits C prototypes and the symbol table
 from the linked image. Keep the signature codes in sync with [bindings.h](../src/native/bindings.h).
 [project_link.cpp](../src/vm/project_link.cpp) invokes the host toolchain with the artifacts
-staged by CMake’s `kit_link_files` target. Run `ctest --test-dir build -R c_interop`.
+staged by CMake’s `kit_link_files` target. Keep the LLD inputs in sync with
+[stage-llvm.sh](../tools/stage-llvm.sh). Run `ctest --test-dir build -R c_interop`.
 
 ## Developer tooling (fmt, lsp, doc, query, refactor)
 
@@ -353,8 +354,9 @@ sees the same source order when it rebuilds itself. Add API tests in
 `PriorityQueue` is a comparator-ordered binary heap, and `Map`/`Set` expose
 `forEach`/`any`/`all`/`none` (plus `MapEntry`, `entries`, `containsValue`, `MutableMap.getOrPut`
 and `hashSetOf`). `String` has `trim`, `split` and `splitWhitespace`; `kit.core` has numeric
-`min`/`max` and native bit intrinsics on `Int`/`Long` (delegated by `UInt`/`ULong`), registered
-in `src/vm/natives.cpp`. JSON array/object internals are encapsulated behind read-only
+`min`/`max` and bit counts on `Int`/`Long` (delegated by `UInt`/`ULong`). Bit counts and
+`Double` bit conversions use bundled C functions in [bundled.c](../src/native/bundled.c).
+Legacy bootstrap handlers in `src/vm/natives.cpp` call the same functions. JSON array/object internals are encapsulated behind read-only
 `items`/`entries` views. Std API declarations use `///` doc comments.
 
 ## Change the IR or image layout

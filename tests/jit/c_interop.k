@@ -1,3 +1,4 @@
+import kit.core.*
 import kit.io.*
 
 @C("native_add")
@@ -34,6 +35,12 @@ fun exercise(x: Int): Int {
     if (mix(-1, 0.5, 7L, 2.5) != 16.0) return 5
     val result = many(1, x, 3, 4, 5, 6, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, -15L, 16.5, 17)
     if (result != -4.5) return 6
+    // Exercise std's bundled bindings in both JIT and precompiled callers.
+    val nanBits = 9221120237041090560L + x.toLong()
+    if (doubleToBits(bitsToDouble(nanBits)) != nanBits) return 7
+    if (doubleToBits(-0.0) != (1L shl 63)) return 8
+    if (popcount(-1) != 32 || leadingZeros(0) != 32 || trailingZeros(x) != 1) return 9
+    if (popcount(-1L) != 64 || leadingZeros(x.toLong()) != 62 || trailingZeros(0L) != 64) return 10
     return 0
 }
 

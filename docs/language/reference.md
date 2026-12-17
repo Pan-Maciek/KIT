@@ -43,8 +43,9 @@ the manifest. Libraries may declare `@C` functions, and the app supplies their a
 static_libs = ["native/libexample.a", "native/libsupport.a"]
 ```
 
-For these projects, `kit build`, `kit run`, and `kit test` require a host C/C++ toolchain
-and the matching `kit-native/` directory beside `kit`. The built executable runs on its
+For these projects, `kit build`, `kit run`, and `kit test` use the matching `kit-native/`
+directory beside `kit`. It can include [Clang and LLD](../design/c-interop.md#native-toolchain-distribution)
+or use the host C/C++ toolchain. The built executable runs on its
 own. `kit check` needs no linker. Match the [C ABI](../design/c-interop.md#4-c-abi-and-call-lowering-stage-1)
 exactly because the linker cannot check C function signatures.
 

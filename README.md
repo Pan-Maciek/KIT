@@ -43,6 +43,12 @@ ad-hoc signed so the executables `kit build` produces are not killed by macOS.
 The first configure downloads [asmjit](https://github.com/asmjit/asmjit) at a pinned commit
 (`KIT_ASMJIT_COMMIT` in `CMakeLists.txt`) and links it statically.
 
+For projects with [static C archives](docs/design/c-interop.md#native-toolchain-distribution),
+the default Linux x86-64 glibc build bundles Clang and LLD when both are available.
+Use `-DKIT_BUNDLE_LLVM=ON` to require them, optionally setting `KIT_CLANG` and `KIT_LLD`
+to absolute executable paths. Use `OFF` for host tools. Keep `build/kit-native/` beside
+`build/kit` when moving the compiler for native projects.
+
 ```sh
 cmake -S . -B build                    # Debug by default
 cmake --build build -j

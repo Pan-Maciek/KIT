@@ -85,9 +85,15 @@ std::expected<void, std::string> attach_compiler(const fs::path& exe) {
   return {};
 }
 
-std::string driver(const char* env, const char* fallback) {
+// Use the host glibc loader with a private library search path. Do not
+// propagate LLVM's dependencies to the compiler child or the user's program.
+Args tool(const fs::path& llvm, const char* name) {
+  return {"/lib64/ld-linux-x86-64.so.2", "--library-path", llvm / "lib", llvm / name};
+}
+
+const char* override_driver(const char* env) {
   auto* value = std::getenv(env);
-  return value && *value ? value : fallback;
+  return value && *value ? value : nullptr;
 }
 
 }  // namespace
@@ -118,23 +124,50 @@ std::string run_linked_compiler(std::string_view source, std::string_view archiv
   file << source;
   file.close();
   if (!file) return "cannot write generated binding table";
-  Args compile{driver("CC", "cc"), "-I", dir, "-c", c, "-o", obj};
+  std::string mode;
+  if (!(std::ifstream(dir / "toolchain") >> mode) || (mode != "llvm" && mode != "host"))
+    return "missing or invalid native toolchain configuration: " + (dir / "toolchain").string();
+  const auto llvm = dir / "llvm";
+  const auto sys = llvm / "sysroot";
+  const auto* cc = override_driver("CC");
+  const auto* cxx = override_driver("CXX");
+  const bool bundled_cc = mode == "llvm" && !cc;
+  const bool bundled_ld = mode == "llvm" && !cxx;
+  Args compile = bundled_cc ? tool(llvm, "clang") : Args{cc ? cc : "cc"};
+  if (bundled_cc)
+    compile.insert(compile.end(), {"-ffreestanding", "-nostdinc", "-isystem", llvm / "include", "-fPIC"});
+  compile.insert(compile.end(), {"-I", dir, "-c", c, "-o", obj});
 #ifdef __APPLE__
   compile.insert(compile.end(), {"-arch", "x86_64"});
 #endif
-  auto cc = spawn(compile);
-  if (!cc) return cc.error();
-  if (*cc) return "failed to compile generated native bindings with " + compile.front();
-  Args link{driver("CXX", "c++"), "-o", exe, obj, dir / "kitrt.o", dir / "libkitcore.a",
-            dir / "libkitnative.a", dir / "libasmjit.a"};
+  auto compiled = spawn(compile);
+  if (!compiled) return compiled.error();
+  if (*compiled) return "failed to compile generated native bindings with " +
+                        (bundled_cc ? (llvm / "clang").string() : compile.front());
+
+  Args link = bundled_ld ? tool(llvm, "ld.lld") : Args{cxx ? cxx : "c++"};
+  if (bundled_ld) {
+    link.insert(link.end(), {"-pie", "--eh-frame-hdr", "--strip-debug", "-z", "relro", "-z", "now",
+                             "--dynamic-linker", "/lib64/ld-linux-x86-64.so.2",
+                             sys / "Scrt1.o", sys / "crti.o", sys / "crtbeginS.o"});
+  }
+  link.insert(link.end(), {"-o", exe, obj, dir / "kitrt.o", dir / "libkitcore.a",
+                           dir / "libkitnative.a", dir / "libasmjit.a"});
   link.insert(link.end(), libs.begin(), libs.end());
-  std::ifstream flags(dir / "link.flags");
-  for (std::string flag; std::getline(flags, flag);)
-    if (!flag.empty()) link.push_back(flag);
-  if (!flags.eof()) return "cannot read runtime link.flags";
+  if (bundled_ld) {
+    link.insert(link.end(), {sys / "libstdc++.a", sys / "libm.so.6", sys / "libgcc.a", sys / "libgcc_eh.a",
+                             sys / "libc.so.6", sys / "libc_nonshared.a", "--as-needed",
+                             sys / "ld-linux-x86-64.so.2", sys / "crtendS.o", sys / "crtn.o"});
+  } else {
+    std::ifstream flags(dir / "link.flags");
+    for (std::string flag; std::getline(flags, flag);)
+      if (!flag.empty()) link.push_back(flag);
+    if (!flags.eof()) return "cannot read runtime link.flags";
+  }
   auto ld = spawn(link);
   if (!ld) return ld.error();
-  if (*ld) return "failed to link project static libraries with " + link.front();
+  if (*ld) return "failed to link project static libraries with " +
+                  (bundled_ld ? (llvm / "ld.lld").string() : link.front());
   if (auto result = attach_compiler(exe); !result) return result.error();
   auto command = unpack(args);
   command.insert(command.begin(), exe);

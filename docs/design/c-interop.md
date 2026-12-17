@@ -129,50 +129,31 @@ already-linked executable. Therefore:
 - If the host toolchain is unavailable, the error should name the missing compiler/linker or
   runtime archives rather than silently failing to resolve symbols.
 
-### The host C compiler/toolchain
+### Native toolchain distribution
 
-Project static libraries require a host compiler driver and linker (for example `cc`/`c++`
-or the captured CMake link command) at `kit build`/`kit run`/`kit test` time:
+CMake stages the startup object, static archives, binding header, and toolchain configuration
+in `kit-native/` beside `kit`. Distribute the matching directory with the compiler to support
+native projects. Pure Kit projects and the standard library's bundled C functions work with
+just `kit`. A linked application has no dependency on this directory.
 
-1. emit the generated `kit_native_symbols.c` (or equivalent object),
-2. compile that small C file with the host C compiler,
-3. link runtime objects + runtime archives + the project's `.a` archives + generated table
-   object (+ the C/C++ runtime libraries the Kit runtime needs), and
-4. append the Kit image/footer.
+On x86-64 Linux with glibc and the default static C++ runtime, CMake enables
+`KIT_BUNDLE_LLVM` when it finds Clang and LLD at configure time. The
+[staging script](../../tools/stage-llvm.sh) copies both tools, their non-glibc dependencies,
+Clang's freestanding `stdint.h`, startup objects, and link libraries. Use a compatible glibc
+host. This minimal sysroot covers the generated binding table. Project C sources still
+need to be compiled into archives separately.
 
-The generated table is the only source that needs compiling; the static libraries are already
-compiled archives. We are not compiling arbitrary user C sources in Stage 1. Avoiding the C
-compiler for the tiny table (for example by emitting a relocatable object directly) would not
-remove the need for a linker anyway; using the host compiler driver as the linker is the
-portable and simplest route, since it supplies the right CRT, PIE, and stdlib flags.
+For `kit build`, `kit run`, and `kit test`, Clang compiles the table with system include
+search disabled. LLD receives explicit paths for startup objects, runtime libraries, and
+project archives. The CLI runs the original command again in a temporary runtime linked
+with the project table and carrying the compiler image. This repeats compilation but lets
+precompilation, test isolation and JIT execution use their normal image loaders. The linked
+table defines `kit_project_linked` to prevent recursion.
 
-Bundled native libraries do not need a compiler at application build/run time because CMake
-already performed this link when building `kit`/`kitrt`. A prebuilt `kit` distribution that
-supports project `static_libs` must either rely on the host C++/C toolchain plus shipped
-linkable runtime artifacts, or extract those artifacts from its own resources. The
-`KitNativeSymbol` mechanism itself does not require a runtime compiler.
-
-CMake stages the startup object, static archives, binding header, and link flags in
-`kit-native/` beside `kit`. Distribute the matching directory with the compiler to support
-native projects. The linked application has no dependency on this directory.
-
-The CLI runs the original command again in a temporary runtime linked with the project
-table and carrying the compiler image. This repeats compilation but lets precompilation,
-test isolation and JIT execution use their normal image loaders. The linked table defines
-`kit_project_linked` to prevent recursion. The host drivers default to `cc` and `c++`
-and can be selected with `CC` and `CXX` (one executable name or path per variable).
-
-### Future toolchain distribution
-
-Prefer a Kit-supplied Clang and LLD for native projects, with explicit `CC` and `CXX`
-overrides. Package them alongside the matching runtime artifacts so pure Kit installs
-can omit the native toolchain. Start with separate executables. This keeps the choice of
-C toolchain independent of Kit’s asmjit backend.
-
-For each supported target, account for the sysroot, headers, startup objects, C and C++
-libraries, and compiler runtime. Test on a clean machine without a system compiler or
-linker, including building and running a project with archives. The first milestone
-covers linking existing archives. Compiling project C sources is a separate feature.
+`CC` and `CXX` independently override the compiler and link driver (one executable name
+or path per variable). Builds without bundled LLVM use `cc` and `c++` by default, including
+sanitizer builds that require matching instrumentation libraries. A damaged LLVM bundle
+reports an error instead of silently switching to host drivers.
 
 ### Symbol table instead of dynamic lookup
 

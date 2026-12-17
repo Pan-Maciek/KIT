@@ -61,11 +61,22 @@ rm "$work/second.a"
 
 (export CC=kit-missing-cc; reject kit-missing-cc)
 (export CXX=kit-missing-cxx; reject kit-missing-cxx)
-result=$("$kit" run "$work")
+# Move the compiler and link kit together. No compiler, linker or other
+# subprocess can be found through PATH in the bundled configuration.
+if [ "$(cat "${kit%/*}/kit-native/toolchain")" = llvm ]; then
+    mkdir "$work/relocated kit"
+    cp -a "${kit%/*}/kit-native" "$kit" "$work/relocated kit/"
+    kit="$work/relocated kit/kit"
+    unset CC CXX
+    tool_path="$work/empty"
+else
+    tool_path=$PATH
+fi
+result=$(PATH="$tool_path" "$kit" run "$work")
 test "$result" = 'native passed'
-"$kit" test "$work" --json > "$work/results"
+PATH="$tool_path" "$kit" test "$work" --json > "$work/results"
+PATH="$tool_path" "$kit" build "$work" -o "$work/demo"
 grep -F mixed "$work/results"
-"$kit" build "$work" -o "$work/demo"
 rm "$work/lib dir/first.a" "$work/second.a"
 result=$("$work/demo")
 test "$result" = 'native passed'

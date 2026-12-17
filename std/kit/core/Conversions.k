@@ -5,10 +5,10 @@ package kit.core
 @Native("kit.rt.doubleToBytes")
 private external fun rtDoubleToBytes(d: Double): Array<UByte>
 
-@Native("kit.rt.doubleToBits")
+@C("kit_double_to_bits")
 private external fun rtDoubleToBits(d: Double): Long
 
-@Native("kit.rt.bitsToDouble")
+@C("kit_bits_to_double")
 private external fun rtBitsToDouble(bits: Long): Double
 
 @Native("kit.rt.parseDouble")
@@ -23,22 +23,22 @@ private external fun rtLastParseStatus(): Int
 @Native("kit.rt.stringFromBytes")
 private external fun rtStringFromBytes(bytes: ReadOnlyArray<UByte>, len: Int): String?
 
-@Native("kit.rt.intPopcount")
+@C("kit_i32_popcount")
 private external fun rtIntPopcount(value: Int): Int
 
-@Native("kit.rt.intLeadingZeros")
+@C("kit_i32_leading_zeros")
 private external fun rtIntLeadingZeros(value: Int): Int
 
-@Native("kit.rt.intTrailingZeros")
+@C("kit_i32_trailing_zeros")
 private external fun rtIntTrailingZeros(value: Int): Int
 
-@Native("kit.rt.longPopcount")
+@C("kit_i64_popcount")
 private external fun rtLongPopcount(value: Long): Int
 
-@Native("kit.rt.longLeadingZeros")
+@C("kit_i64_leading_zeros")
 private external fun rtLongLeadingZeros(value: Long): Int
 
-@Native("kit.rt.longTrailingZeros")
+@C("kit_i64_trailing_zeros")
 private external fun rtLongTrailingZeros(value: Long): Int
 
 /// The number of 1 bits in the value.

@@ -108,7 +108,7 @@ TEST(c_interop_separate_compilation) {
   Vm vm(*linked.module);
   int bindings = 0;
   for (const auto& fn : linked.module->functions) {
-    if (fn.binding_kind != BindingKind::C) continue;
+    if (fn.binding_kind != BindingKind::C || fn.binding_name != "native_add") continue;
     ++bindings;
     auto value = vm.call(fn.name, std::array{Value::of_i32(40), Value::of_i32(2)});
     REQUIRE(value.has_value());

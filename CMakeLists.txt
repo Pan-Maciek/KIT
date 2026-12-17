@@ -162,6 +162,7 @@ add_custom_target(kit_link_files
   COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:asmjit::asmjit> "${KIT_LINK_DIR}/libasmjit.a"
   DEPENDS kit_startup kitcore kitnative asmjit::asmjit
   VERBATIM)
+include(cmake/native_toolchain.cmake)
 add_dependencies(kitrt kit_link_files)
 
 # Unified self-hosted `kit` executable (kitrt + kit.kimg with bundled Resources + precompiled Code),
