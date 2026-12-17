@@ -60,9 +60,10 @@ implementing features that depend on it.
    `by` delegation (traits & zero-allocation `struct` property delegates), and `private inline val`
    flat array storage, keeping compact class syntax alongside constructor functions, object
    literals, readonly/initialization proofs, and value classes. Traits, `by` delegation, inline
-   fields Phase 1 (including inline `String`), and removal of class inheritance/vtables/`call.virt`
-   are done; what remains here is constructor functions, object literals, verifier readonly proofs,
-   and value classes.
+   fields Phase 1 (including inline `String`), constructor functions, object literals, verifier
+   readonly/definite-init proofs, and removal of class inheritance/vtables/`call.virt`
+   are done; what remains here is value classes (plus open trait questions and inline fields
+   Phases 2–4).
 3. **Constraints** ([design.md §3](design/design.md#named-constraints-and-generic-math),
    [nullability.md](language/nullability.md#generic-bounds-and-map-absence)) —
    `constraint`, `implicit interface`, `NonNull`, `Map` key/value bounds, and
@@ -112,9 +113,10 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
 
 ### Wave 1 — High-ROI foundations (ready now)
 
-1. **JIT Phase 1 restructuring** ([restructuring.md](restructuring.md#phase-1--jit-compilation-boundaries))
-   — replace the 14 `src/jit/*.inc` fragments with real `.cpp`/`.h` translation
-   units. Speeds up every JIT change that follows.
+1. ~~**JIT Phase 1 restructuring**~~ **Done**
+   ([restructuring.md](restructuring.md#phase-1--jit-compilation-boundaries))
+   — replaced the 14 `src/jit/*.inc` fragments with real `.cpp`/`.h` translation
+   units.
 2. ~~**Source positions in IR & `.kimg`**~~ **Done**
    ([ir.md](internals/ir.md#source-positions), [ir-v2.md P6](design/ir-v2.md#phases)) —
    compact file/line/column side table (image version 32), used by stack traces and
@@ -156,9 +158,12 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
     per-Task native stacks (or `g0` switch), safepoint polls at calls and loop
     back-edges, `spawn` + channels.
 12. **C interop (`@C`, `@Intrinsic`, `external fun`)** ([c-interop.md](design/c-interop.md)) —
-    static C libraries first, asmjit C-ABI call stubs, JIT intrinsics; dynamic linking later.
-13. **Compiler restructuring (Phase 2)** ([restructuring.md](restructuring.md#phase-2--compiler-responsibilities))
-    — split `SemaBody.k`, `Lower.k`, `Sema.k`, and `Parser.k` opportunistically.
+    Stages 1–2b and 3a are done (static C libraries, asmjit C-ABI stubs, JIT intrinsics,
+    `NativeBuffer`/`NativePtr`/`NativeHandle`, C struct layout); later slices (structs by value,
+    callbacks, ownership transfer, dynamic linking) remain.
+13. ~~**Compiler restructuring (Phase 2)**~~ **Done**
+    ([restructuring.md](restructuring.md#phase-2--compiler-responsibilities))
+    — `SemaBody.k`, `Lower.k`, `Sema.k`, and `Parser.k` split by responsibility.
 
 ### Wave 4 — Blocked on designs (wait to avoid rework)
 
@@ -169,4 +174,4 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
 | Struct interfaces, `ref` params, `readonly`/`ref struct`, `Span<T>`, `StringView`, tuple migration | Design #3 & #4 | [structs.md](language/structs.md), [ir-v2.md P4–P5](design/ir-v2.md#phases) |
 | Full T2 backend (cross-block regalloc, escape analysis, vectorization) & `--pgo` | Wave 3 green threads (Design #6 ABI is done) | [jit-optimizations.md](internals/jit-optimizations.md#large) |
 | ZGC stages 2–5 (regions → concurrent mark → concurrent relocation → generations) | Wave 2 inline `String` + Wave 3 safepoint polls | [design.md §4](design/design.md#gc-a-zgc-style-collector) |
-| M:N scheduler, epoll I/O, static musl runtime, restructuring Phases 3 & 5 | Later | [README.md](../README.md#roadmap), [restructuring.md](restructuring.md) |
+| M:N scheduler, epoll I/O, static musl runtime, restructuring Phases 4 & 5 | Later | [README.md](../README.md#roadmap), [restructuring.md](restructuring.md) |

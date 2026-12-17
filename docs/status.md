@@ -84,7 +84,7 @@ are also marked complete in [restructuring.md](restructuring.md).
 | Module §6 open items (remote deps, lockfiles, global/whole-module imports, bundle signing/deflate, richer test runner) | Not designed | Not started | 0% | Design + implementation per item | Medium–Hard per item | None decided |
 | C interop Stages 1–2b + 3a (`@C`, intrinsics, static libs, `NativeBuffer`, `NativePtr`, `NativeHandle`, `sizeOf`/`alignOf`) | Final | Done | ~80% of design doc | — | — | Shipped |
 | C interop later slices (structs by value, narrow ints, variadics, callbacks, pointer/typed reads, buffer ownership transfer/slices, direct call marshalling, more intrinsics) | Partial / open | Not started | ~0% | Later stages, some need design; dynamic linking deliberately deferred | Medium–Very Hard | `c-interop.md §8` |
-| Docs/roadmap sync (stale completion marks) | — | Partial | ~50% | Update roadmap #1/#2/#13 etc. to match code/docs | Very Easy | Housekeeping |
+| Docs/roadmap sync (stale completion marks) | — | Done | 100% | None | — | Completed: roadmap #1/#2/#13 and object-construction status updated |
 
 ## Quick take
 

@@ -1,6 +1,6 @@
 # Object construction: constructor functions and object literals
 
-**Status: finalized design (2026-12), implementing Stage 1 (classes, structs, verifier proof, inline `String`).**
+**Status: implemented — constructor functions, object literals, verifier structural readonly/definite-init proofs, and the Stage 1 foundations (classes, structs, inline `String`); only the deferred/edge items below remain open.**
 Split out of [object-model.md](object-model.md) (Design #2 in [roadmap.md](../roadmap.md#design-track)).
 Related: the readonly-field rules in [ir.md](../internals/ir.md#readonly-fields),
 [inline-fields.md](inline-fields.md), and initialization proofs in
