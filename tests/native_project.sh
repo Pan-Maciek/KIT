@@ -18,6 +18,11 @@ import kit.core.*
 import kit.io.*
 import kit.native.*
 
+// Exercise every ABI code across these bindings. The VM independently
+// reconstructs and checks the signatures emitted by the Kit compiler.
+@C("project_scalars")
+external fun scalars(a: UInt, b: Long, c: ULong, bytes: NativeBuffer): ULong
+
 @C("project_first")
 external fun firstByte(buffer: NativeBuffer?): Int
 
@@ -82,6 +87,7 @@ fun main(args: Array<String>) {
     }
     if (mix(add(2, 3), 0.5) != 10.5) exitProcess(9)
     val bytes = NativeBuffer.fromCString("A")
+    if (scalars(0xffffffffu, -2L, 0x100000000uL, bytes) != 0x20000003euL) exitProcess(35)
     if (firstByte(null) != -1 || firstByte(bytes) != 65) exitProcess(10)
     bytes.close()
     val tag = projectLookup(1)
@@ -164,6 +170,10 @@ echo 'int project_read(void *p) { return *(int *)p; }' >> "$work/a.c"
 echo 'int project_optional(void *p) { return p ? *(int *)p : -1; }' >> "$work/a.c"
 cat >> "$work/a.c" <<'C'
 #include <stdlib.h>
+#include <stdint.h>
+uint64_t project_scalars(uint32_t a, int64_t b, uint64_t c, uint8_t *bytes) {
+    return a + b + c + *bytes;
+}
 static int project_cleanups;
 void *project_create(void) {
     int *p = malloc(sizeof *p);
