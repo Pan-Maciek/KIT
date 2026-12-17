@@ -1,6 +1,9 @@
 // VM tests: parse IR + run.
 
 #include <cstdlib>
+#include <filesystem>
+#include <format>
+#include <unistd.h>
 #include <cstring>
 
 #include "ir/parser.h"
@@ -119,6 +122,105 @@ extern fun kit.rt.getEnv(%name: ref<ReadOnlyArray<u8>>, %len: i32): ref<Array<u8
     CHECK_EQ(read_bytes(*env_set), "phase0_val");
     ::unsetenv("KIT_TEST_ENV_VAR_PHASE0");
   }
+}
+
+TEST(vm_rt_file_and_env_natives) {
+  Type u8_arr = Type::ref_array(Type::u8());
+
+  Module m = load_ir(R"(
+extern fun kit.rt.selfExePath(): ref<Array<u8>>
+extern fun kit.rt.fileSize(%path: ref<ReadOnlyArray<u8>>, %len: i32): i64
+extern fun kit.rt.readFileRange(%path: ref<ReadOnlyArray<u8>>, %len: i32, %off: i64, %n: i32): ref<Array<u8>?>
+extern fun kit.rt.writeFileAtomic(%path: ref<ReadOnlyArray<u8>>, %plen: i32, %data: ref<ReadOnlyArray<u8>>, %dlen: i32, %mode: i32): ref<Array<u8>?>
+extern fun kit.rt.getEnv(%name: ref<ReadOnlyArray<u8>>, %len: i32): ref<Array<u8>?>
+)");
+
+  std::filesystem::path tmp_path =
+      std::filesystem::temp_directory_path() / std::format("kit_vm_rt_test_{}.txt", ::getpid());
+  std::filesystem::remove(tmp_path);
+
+  for (bool stress : {false, true}) {
+    Vm vm(m, HeapOptions{.stress = stress});
+    HandleScope scope(vm.heap());
+
+    auto exe = vm.call("kit.rt.selfExePath", {});
+    REQUIRE(exe.has_value());
+    std::string exe_str = read_bytes(*exe);
+    CHECK(!exe_str.empty());
+
+    Value path_v = alloc_bytes(vm, tmp_path.string());
+    Handle<ArrayObject> path_h(vm.heap(), reinterpret_cast<ArrayObject*>(path_v.bits));
+    Value data_v = alloc_bytes(vm, "hello world!");
+    Handle<ArrayObject> data_h(vm.heap(), reinterpret_cast<ArrayObject*>(data_v.bits));
+
+    auto wr = call_v(vm, "kit.rt.writeFileAtomic",
+                     {Value{u8_arr, reinterpret_cast<uint64_t>(path_h.get())},
+                      Value::of_i32(static_cast<int32_t>(tmp_path.string().size())),
+                      Value{u8_arr, reinterpret_cast<uint64_t>(data_h.get())}, Value::of_i32(12), Value::of_i32(0644)});
+    REQUIRE(wr.has_value());
+    CHECK_EQ(wr->bits, 0u);
+
+    auto sz = call_v(vm, "kit.rt.fileSize", {Value{u8_arr, reinterpret_cast<uint64_t>(path_h.get())},
+                                             Value::of_i32(static_cast<int32_t>(tmp_path.string().size()))});
+    REQUIRE(sz.has_value());
+    CHECK_EQ(sz->as_i64(), 12);
+
+    auto rd = call_v(vm, "kit.rt.readFileRange",
+                     {Value{u8_arr, reinterpret_cast<uint64_t>(path_h.get())},
+                      Value::of_i32(static_cast<int32_t>(tmp_path.string().size())), Value::of_i64(6),
+                      Value::of_i32(5)});
+    REQUIRE(rd.has_value());
+    CHECK_EQ(read_bytes(*rd), "world");
+
+    auto rd_eof = call_v(vm, "kit.rt.readFileRange",
+                         {Value{u8_arr, reinterpret_cast<uint64_t>(path_h.get())},
+                          Value::of_i32(static_cast<int32_t>(tmp_path.string().size())), Value::of_i64(6),
+                          Value::of_i32(100)});
+    REQUIRE(rd_eof.has_value());
+    CHECK_EQ(rd_eof->bits, 0u);
+
+    auto rd_neg = call_v(vm, "kit.rt.readFileRange",
+                         {Value{u8_arr, reinterpret_cast<uint64_t>(path_h.get())},
+                          Value::of_i32(static_cast<int32_t>(tmp_path.string().size())), Value::of_i64(-1),
+                          Value::of_i32(1)});
+    REQUIRE(rd_neg.has_value());
+    CHECK_EQ(rd_neg->bits, 0u);
+
+    std::string missing = (tmp_path.parent_path() / "kit_nonexistent_dir_phase0" / "file.txt").string();
+    Value missing_v = alloc_bytes(vm, missing);
+    Handle<ArrayObject> missing_h(vm.heap(), reinterpret_cast<ArrayObject*>(missing_v.bits));
+
+    auto sz_miss = call_v(vm, "kit.rt.fileSize", {Value{u8_arr, reinterpret_cast<uint64_t>(missing_h.get())},
+                                                  Value::of_i32(static_cast<int32_t>(missing.size()))});
+    REQUIRE(sz_miss.has_value());
+    CHECK_EQ(sz_miss->as_i64(), -1);
+
+    auto wr_err = call_v(vm, "kit.rt.writeFileAtomic",
+                         {Value{u8_arr, reinterpret_cast<uint64_t>(missing_h.get())},
+                          Value::of_i32(static_cast<int32_t>(missing.size())),
+                          Value{u8_arr, reinterpret_cast<uint64_t>(data_h.get())}, Value::of_i32(12),
+                          Value::of_i32(0644)});
+    REQUIRE(wr_err.has_value());
+    CHECK(wr_err->bits != 0);
+    CHECK(!read_bytes(*wr_err).empty());
+
+    ::unsetenv("KIT_TEST_ENV_VAR_PHASE0");
+    Value env_name_v = alloc_bytes(vm, "KIT_TEST_ENV_VAR_PHASE0");
+    Handle<ArrayObject> env_name_h(vm.heap(), reinterpret_cast<ArrayObject*>(env_name_v.bits));
+    auto env_unset = call_v(vm, "kit.rt.getEnv",
+                            {Value{u8_arr, reinterpret_cast<uint64_t>(env_name_h.get())}, Value::of_i32(23)});
+    REQUIRE(env_unset.has_value());
+    CHECK_EQ(env_unset->bits, 0u);
+
+    ::setenv("KIT_TEST_ENV_VAR_PHASE0", "phase0_val", 1);
+    auto env_set = call_v(vm, "kit.rt.getEnv",
+                          {Value{u8_arr, reinterpret_cast<uint64_t>(env_name_h.get())}, Value::of_i32(23)});
+    REQUIRE(env_set.has_value());
+    CHECK_EQ(read_bytes(*env_set), "phase0_val");
+    ::unsetenv("KIT_TEST_ENV_VAR_PHASE0");
+  }
+
+  std::filesystem::remove(tmp_path);
 }
 
 TEST(vm_rt_precompile_run_image_and_run_test) {

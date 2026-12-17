@@ -189,25 +189,7 @@ private fun text(bytes: Array<UByte>): String {
 }
 
 @Test
-fun runtimeFileAndEnvNatives() {
-    val exe = rtSelfExePath()
-    assertTrue(exe.size > 0, "exe path")
-
-    // A fixed name: concurrent runs replace it atomically with the same bytes.
-    val path = "/tmp/kit_language_runtime_test.tmp".toByteArray()
-    val data = "hello world!".toByteArray()
-    assertTrue(rtWriteFileAtomic(path, path.size, data, 12, 420) == null, "write")  // 0644
-    assertThat(rtFileSize(path, path.size)).isEqualTo(12L)
-    assertThat(text(rtReadFileRange(path, path.size, 6L, 5)!!)).isEqualTo("world")
-    assertTrue(rtReadFileRange(path, path.size, 6L, 100) == null, "read past end")
-    assertTrue(rtReadFileRange(path, path.size, -1L, 1) == null, "negative offset")
-
-    val missing = "/tmp/kit_nonexistent_dir_phase0/file.txt".toByteArray()
-    assertThat(rtFileSize(missing, missing.size)).isEqualTo(-1L)
-    val error = rtWriteFileAtomic(missing, missing.size, data, 12, 420)
-    assertTrue(error != null, "write error")
-    assertTrue(error!!.size > 0, "error text")
-
+fun runtimeEnvNativeUnsetVariable() {
     val name = "KIT_TEST_ENV_VAR_PHASE0".toByteArray()
     assertTrue(rtGetEnv(name, 23) == null, "unset variable")
 }
