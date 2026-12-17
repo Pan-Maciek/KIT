@@ -350,11 +350,14 @@ Design: [developer tooling](design/tooling.md).
 - **Formatter.** `kit fmt` and `--fix`: the printer is in [compiler/fmt](../compiler/fmt/), the command in
   [FmtCommand.k](../compiler/cli/FmtCommand.k).
 - **Semantic snapshot, fixes and refactoring.** [compiler/analysis](../compiler/analysis/): `AnalysisIndex`,
-  `AnalysisBuilder`, `AnalysisQueries`, `Completion`, `Rename`, `CodeActions` and `DocComment`. The checker records
+  `AnalysisBuilder`, `AnalysisQueries`, `AnalysisNavigation` (highlights, folds, call hierarchy; its caller helpers also
+  back `kit query callers`), `Completion`, `Rename`, `CodeActions` and `DocComment`. The checker records
   into it only when `Checker.analysis` ([Sema.k](../compiler/sema/Sema.k)) is set, so compiling does not pay for it.
   Editor features and CLI commands should answer from this index rather than walk the AST again.
 - **Language server.** `kit lsp`: `Server`, `HandlersV2`, `Workspace`, `Transport` and `Uri` in
-  [compiler/lsp](../compiler/lsp/), started by [LspCommand.k](../compiler/cli/LspCommand.k).
+  [compiler/lsp](../compiler/lsp/), started by [LspCommand.k](../compiler/cli/LspCommand.k). A new request is
+  advertised in `lspInitialize` (`Server.k`) and dispatched in `request` (`Server.k`) or `lspRequestV2` (`HandlersV2.k`).
+  `tools/lsp_bench.py` times edits, saves and bursts against a real `kit lsp`.
 - **Documentation and semantic CLI.** `kit doc` is [DocCommand.k](../compiler/cli/DocCommand.k) and the semantic
   search and edit commands [QueryCommand.k](../compiler/cli/QueryCommand.k), both in [compiler/cli](../compiler/cli/); usage text and the shared
   subcommands are in [Commands.k](../compiler/cli/Commands.k). `kit query diagnostics` prints errors and the analysis

@@ -576,46 +576,25 @@ private fun qryReferences(snap: SemanticSnapshot, req: QueryRequest, d: DefSite)
     return qryOk(req, json, qryTable(rows))
 }
 
-private fun qryIsCaller(k: AnalysisSymKind): Boolean =
-    k == AnalysisSymKind.Function || k == AnalysisSymKind.Method || k == AnalysisSymKind.ConstructorFun ||
-        k == AnalysisSymKind.Property || k == AnalysisSymKind.Global
-
-private fun qryInImport(index: AnalysisIndex, s: Span): Boolean {
-    val file = index.files[s.fileId] ?: return false
-    for (imp in file.imports) if (s.start >= imp.span.start && s.start < imp.span.end()) return true
-    return false
-}
-
-// The innermost function, method, constructor, property or global whose declaration encloses `s`.
-private fun qryEnclosing(callables: ArrayList<DefSite>, s: Span): DefSite? {
-    var best: DefSite? = null
-    for (c in callables) {
-        val full = c.fullSpan
-        if (s.start < full.start || s.end() > full.end()) continue
-        if (best == null || full.len < best.fullSpan.len) best = c
-    }
-    return best
-}
-
 private fun qryCallers(snap: SemanticSnapshot, req: QueryRequest, d: DefSite): QueryOutcome {
     val sites = ArrayList<Span>()
     val seen = HashSet<Span>()
     for (r in snap.index.refs) {
-        if (r.symId != d.id || qryInImport(snap.index, r.span) || !seen.add(r.span)) continue
+        if (r.symId != d.id || analysisInImport(snap.index, r.span) || !seen.add(r.span)) continue
         sites.add(r.span)
     }
     qrySort(sites, { a, b -> qrySpanLess(a, b) })
     val callables = HashMap<Int, ArrayList<DefSite>>()
     for (s in sites) if (s.fileId !in callables) callables[s.fileId] = ArrayList<DefSite>()
     for (c in snap.index.defs) {
-        if (!qryIsCaller(c.kind)) continue
+        if (!analysisIsCaller(c.kind)) continue
         val list = callables[c.fileId] ?: continue
         list.add(c)
     }
     val array = jsonArray()
     val rows = ArrayList<ArrayList<String>>()
     for (s in sites) {
-        val caller = qryEnclosing(callables[s.fileId] ?: ArrayList<DefSite>(), s)
+        val caller = analysisEnclosing(callables[s.fileId] ?: ArrayList<DefSite>(), s)
         val at = snap.diags.lineColOf(s)
         val line = qryLineText(snap.diags, s)
         val name = caller?.qualifiedName ?: "<top-level>"

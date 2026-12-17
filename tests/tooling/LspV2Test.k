@@ -451,6 +451,151 @@ private fun v2Capabilities(server: LspServer, root: String) {
         "advertised code lenses",
         caps.getObject("codeLensProvider")?.getBool("resolveProvider") == false
     )
+    for (name in arrayOf(
+        "documentHighlightProvider", "foldingRangeProvider", "callHierarchyProvider"
+    )) v2Check("advertised $name", caps.getBool(name) == true)
+    val tokens = caps.getObject("semanticTokensProvider")
+    v2Check(
+        "advertised token range and delta",
+        tokens?.getBool("range") == true && tokens?.getObject("full")?.getBool("delta") == true
+    )
+}
+
+private fun v2Highlights(server: LspServer, main: String) {
+    val highlights = v2Request(server, "textDocument/documentHighlight", v2At(main, 4, 8))
+    val expected =
+        jsonArray()
+            .add(jsonObject().put("range", v2Range(4, 8, 4, 14)).put("kind", 3))
+            .add(jsonObject().put("range", v2Range(6, 15, 6, 21)).put("kind", 2))
+    v2Check("highlights of the widget local: $highlights", highlights == expected)
+    val none = v2Request(server, "textDocument/documentHighlight", v2At(main, 8, 0))
+    v2Check("no highlights off a symbol: $none", none == jsonArray())
+}
+
+private fun v2Folds(server: LspServer, main: String) {
+    val folds = v2Request(server, "textDocument/foldingRange", v2Doc(main))
+    val imports = jsonObject().put("startLine", 0).put("endLine", 1).put("kind", "imports").toJson()
+    // `main` spans lines 3-7; its closing brace stays visible.
+    val body = jsonObject().put("startLine", 3).put("endLine", 6).toJson()
+    val actual = HashSet<String>()
+    for (fold in (folds.asArray() ?: jsonArray()).items) actual.add(fold.toJson())
+    v2Check("import and function folds: $folds", imports in actual && body in actual)
+    // `editorTest() {}` fits on one line.
+    v2Check("one-line declarations do not fold: $folds", actual.size() == 2)
+}
+
+private fun v2SemanticTokens(server: LspServer, main: String) {
+    val full = v2Request(server, "textDocument/semanticTokens/full", v2Doc(main)).asObject()
+    val data = full?.getArray("data") ?: jsonArray()
+    val id = full?.getString("resultId")
+    v2Check(
+        "full tokens carry a result id: $full",
+        id != null && data.size() > 0 && data.size() % 5 == 0
+    )
+
+    // The first token of a range response is relative to the start of the document.
+    val range = v2Range(4, 0, 5, 0)
+    val partial =
+        v2Request(server, "textDocument/semanticTokens/range", v2Doc(main).put("range", range))
+    val part = partial.asObject()?.getArray("data") ?: jsonArray()
+    v2Check(
+        "range tokens are a self-contained subset: $partial",
+        part.size() > 0 && part.size() < data.size() && part.size() % 5 == 0 &&
+            part[0].asInt() == 4 && part[1].asInt() == 8
+    )
+
+    val sameParams = v2Doc(main).put("previousResultId", id ?: "")
+    val same = v2Request(server, "textDocument/semanticTokens/full/delta", sameParams).asObject()
+    v2Check(
+        "unchanged delta has no edits: $same",
+        same?.getArray("edits") == jsonArray() && same?.getString("resultId") != id
+    )
+    val unknown = v2Doc(main).put("previousResultId", "no-such-result")
+    val fallback = v2Request(server, "textDocument/semanticTokens/full/delta", unknown).asObject()
+    v2Check(
+        "unknown result id falls back to full tokens: $fallback", fallback?.getArray("data") == data
+    )
+}
+
+private fun v2CallHierarchy(server: LspServer, main: String) {
+    val prepared = v2Request(server, "textDocument/prepareCallHierarchy", v2At(main, 6, 22))
+    val items = prepared.asArray() ?: jsonArray()
+    val read = items[0].asObject() ?: jsonObject()
+    v2Check(
+        "prepared call hierarchy item: $prepared",
+        items.size() == 1 && read.getString("name") == "read"
+    )
+    val notCallable = v2Request(server, "textDocument/prepareCallHierarchy", v2At(main, 4, 8))
+    v2Check("a local is not callable: $notCallable", notCallable == jsonArray())
+
+    val incoming = v2Request(server, "callHierarchy/incomingCalls", jsonObject().put("item", read))
+    val callers = incoming.asArray() ?: jsonArray()
+    val from = callers[0].asObject()?.getObject("from")
+    v2Check(
+        "main calls read: ${incoming.toJson()}",
+        callers.size() == 1 && from?.getString("name") == "main" &&
+            callers[0].asObject()?.getArray("fromRanges") == jsonArray().add(v2Range(6, 22, 6, 26))
+    )
+
+    val mainItem = v2Request(server, "textDocument/prepareCallHierarchy", v2At(main, 3, 4))
+    val outgoing = v2Request(
+        server, "callHierarchy/outgoingCalls",
+        jsonObject().put("item", mainItem.asArray()?.get(0)?.asObject() ?: jsonObject())
+    )
+    var callsRead = false
+    for (call in (outgoing.asArray() ?: jsonArray()).items)
+        if (call.asObject()?.getObject("to")?.getString("name") == "read") callsRead = true
+    v2Check("main calls read (outgoing): $outgoing", callsRead)
+}
+
+private fun v2FileWatching() {
+    val server = LspServer()
+    val caps = jsonObject().put(
+        "workspace",
+        jsonObject().put("didChangeWatchedFiles", jsonObject().put("dynamicRegistration", true))
+    )
+    v2Request(server, "initialize", jsonObject().put("capabilities", caps))
+    val replies = server.handleMessage(
+        jsonObject()
+            .put("jsonrpc", "2.0")
+            .put("method", "initialized")
+            .put("params", jsonObject())
+            .toJson()
+    )
+    val registration = (try? parseJson(if (replies.size() == 1) replies[0] else "{}"))?.asObject()
+    val watchers =
+        registration
+            ?.getObject("params")
+            ?.getArray("registrations")
+            ?.get(0)
+            ?.asObject()
+            ?.getObject("registerOptions")
+            ?.getArray("watchers")
+    v2Check(
+        "initialized registers file watchers: $replies",
+        registration?.getString("method") == "client/registerCapability" &&
+            registration?.getString("id") != null && watchers?.size() == 2
+    )
+    // The client's answer to that request needs no reply of its own.
+    val answer = jsonObject().put("jsonrpc", "2.0").put("id", registration?.getString("id") ?: "")
+    v2Check(
+        "registration response is ignored",
+        server.handleMessage(answer.put("result", JsonNull()).toJson()).isEmpty()
+    )
+    val change = jsonObject().put("uri", "file:///nowhere/Gone.k").put("type", 3)
+    val event = jsonObject().put("changes", jsonArray().add(change))
+    v2Check(
+        "a watched file change outside any document is accepted",
+        server
+            .handleMessage(
+                jsonObject()
+                    .put("jsonrpc", "2.0")
+                    .put("method", "workspace/didChangeWatchedFiles")
+                    .put("params", event)
+                    .toJson()
+            )
+            .isEmpty()
+    )
 }
 
 private fun v2References(server: LspServer, main: String, lib: String) {
@@ -608,6 +753,11 @@ fun toolingCheckLspV2(project: String) {
 
     v2References(server, main, lib)
     v2EditorActions(server, main)
+    v2Highlights(server, main)
+    v2Folds(server, main)
+    v2SemanticTokens(server, main)
+    v2CallHierarchy(server, main)
+    v2FileWatching()
 
     val type = v2Request(server, "textDocument/typeDefinition", v2At(main, 4, 8))
     v2Check("type definition of inferred widget local: $type", type == v2Location(lib, 6, 6, 6))

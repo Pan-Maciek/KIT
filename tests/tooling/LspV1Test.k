@@ -426,7 +426,7 @@ fun toolingCheckLsp(project: String) {
         verify("initialize capability $key", caps?.getBool(key) == true)
     }
     val semantic = caps?.getObject("semanticTokensProvider")
-    verify("full semantic token support", semantic?.getBool("full") == true)
+    verify("full semantic token support", semantic?.getObject("full") != null)
     val legend = semantic?.getObject("legend")
     equalJson(
         "13 token types in legend order", legend?.getArray("tokenTypes"),

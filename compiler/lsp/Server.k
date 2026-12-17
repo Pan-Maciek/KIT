@@ -33,7 +33,11 @@ private fun lspInitialize(): JsonObject {
             .put("hoverProvider", true)
             .put("definitionProvider", true)
     caps.put("documentSymbolProvider", true).put("documentFormattingProvider", true)
-    caps.put("semanticTokensProvider", jsonObject().put("legend", legend).put("full", true))
+    val tokens =
+        jsonObject().put("legend", legend).put("range", true).put("full", jsonObject().put("delta", true))
+    caps.put("semanticTokensProvider", tokens)
+    caps.put("documentHighlightProvider", true).put("foldingRangeProvider", true)
+    caps.put("callHierarchyProvider", true)
     caps.put("completionProvider", jsonObject().put("triggerCharacters", jsonArray().add(".").add("?")))
     caps.put("signatureHelpProvider", jsonObject().put("triggerCharacters", jsonArray().add("(").add(",")))
     caps.put("referencesProvider", true)
@@ -110,23 +114,41 @@ private fun lspSymbols(src: SourceText, symbols: ArrayList<DocSymbol>): JsonArra
     return result
 }
 
-private fun lspTokens(src: SourceText, tokens: ArrayList<SemToken>): JsonObject {
-    val data = jsonArray()
+// The flattened LSP encoding of the tokens that overlap the byte range `from` until `to`. Each token
+// is relative to the previous emitted one, the first to the start of the document, so a range
+// response is self-contained.
+private fun lspTokenData(
+    src: SourceText, tokens: ArrayList<SemToken>, from: Int, to: Int
+): ArrayList<Int> {
+    val data = ArrayList<Int>()
     var line = 0
     var column = 0
     for (token in tokens) {
+        if (token.span.end() <= from || token.span.start >= to) continue
         val start = src.toLspPos(token.span.start)
         val end = src.toLspPos(token.span.end())
         if (start.line != end.line || end.character <= start.character) continue
         val delta = if (start.line == line) start.character - column else start.character
         if (start.line < line || delta < 0) continue
-        data.add(start.line - line).add(delta).add(end.character - start.character)
-        data.add(token.tokenType).add(token.modifiers)
+        data.add(start.line - line)
+        data.add(delta)
+        data.add(end.character - start.character)
+        data.add(token.tokenType)
+        data.add(token.modifiers)
         line = start.line
         column = start.character
     }
-    return jsonObject().put("data", data)
+    return data
 }
+
+private fun lspIntArray(data: ArrayList<Int>, from: Int, to: Int): JsonArray {
+    val array = jsonArray()
+    for (i in from until to) array.add(data[i])
+    return array
+}
+
+// The last tokens sent for a document, so that `full/delta` can answer with one edit.
+private class TokenResult(val id: String, val data: ArrayList<Int>)
 
 private fun lspFormat(src: SourceText): JsonArray {
     val edits = jsonArray()
@@ -157,6 +179,11 @@ class LspServer {
     // diagnostics are published once the queued input is drained, not after every keystroke.
     private var coalesce = false
     private var diagnosticsPending = false
+    private val tokenResults = HashMap<String, TokenResult>()
+    private var tokenSeq = 0
+    // Set when the client can register for file-system events, so that disk changes (a checkout, a
+    // `kit fmt` in a terminal) reach the analysis without a save in the editor.
+    private var canWatchFiles = false
 
     fun runStdio() {
         val reader = LspReader()
@@ -184,6 +211,9 @@ class LspServer {
         }
         val msg = value.asObject()
         val method = msg?.getString("method")
+        // The client's answer to a request the server made (`client/registerCapability`).
+        if (msg != null && method == null && msg["id"] != null &&
+            (msg["result"] != null || msg["error"] != null)) return out
         if (msg == null || method == null) {
             out.add(rpcError(JsonNull(), -32600, "Invalid Request"))
             return out
@@ -203,6 +233,11 @@ class LspServer {
             out.add(rpcError(id, -32600, "Server has shut down"))
             return out
         }
+        // A request builds the snapshot the diagnostics need anyway, so they go out ahead of its reply.
+        if (diagnosticsPending) {
+            diagnosticsPending = false
+            publishDiagnostics(out)
+        }
         val result = try request(method, params) catch {
             else -> {
                 out.add(rpcError(id, -32602, ex.message))
@@ -219,6 +254,9 @@ class LspServer {
         if (method == "initialize") {
             workspace.rootPath = lspRootPath(params)
             workspace.invalidate()
+            val watching =
+                params.getObject("capabilities")?.getObject("workspace")?.getObject("didChangeWatchedFiles")
+            canWatchFiles = watching?.getBool("dynamicRegistration") ?: false
             return lspInitialize()
         }
         if (method == "shutdown") {
@@ -227,7 +265,9 @@ class LspServer {
         }
         if (method != "textDocument/hover" && method != "textDocument/definition" &&
             method != "textDocument/documentSymbol" && method != "textDocument/formatting" &&
-            method != "textDocument/semanticTokens/full")
+            method != "textDocument/semanticTokens/full" &&
+            method != "textDocument/semanticTokens/full/delta" &&
+            method != "textDocument/semanticTokens/range")
             return try lspRequestV2(workspace, method, params)
         val uri = params.getObject("textDocument")?.getString("uri") ?: return JsonNull()
         val s = workspace.snapshot(uri) ?: return JsonNull()
@@ -236,8 +276,16 @@ class LspServer {
         if (method == "textDocument/formatting") return lspFormat(src)
         if (method == "textDocument/documentSymbol")
             return lspSymbols(src, s.index.documentSymbols(fileId))
-        if (method == "textDocument/semanticTokens/full")
-            return lspTokens(src, s.index.semanticTokens(fileId))
+        if (method == "textDocument/semanticTokens/range") {
+            val range = params.getObject("range") ?: return JsonNull()
+            val from = lspOffset(src, range.getObject("start") ?: return JsonNull())
+            val to = lspOffset(src, range.getObject("end") ?: return JsonNull())
+            val data = lspTokenData(src, s.index.semanticTokens(fileId), from, to)
+            return jsonObject().put("data", lspIntArray(data, 0, data.size()))
+        }
+        if (method == "textDocument/semanticTokens/full" ||
+            method == "textDocument/semanticTokens/full/delta")
+            return semanticTokens(uri, src, s.index.semanticTokens(fileId), params.getString("previousResultId"))
         val pos = params.getObject("position") ?: return JsonNull()
         val offset = lspOffset(src, pos)
         if (method == "textDocument/hover") {
@@ -248,7 +296,74 @@ class LspServer {
         return lspLocation(s, target.nameSpan) ?: return JsonNull()
     }
 
+    // `previousResultId` is only set for `full/delta`. With a matching earlier result the answer is
+    // the one edit that turns it into the new tokens, else the full tokens.
+    private fun semanticTokens(
+        uri: String, src: SourceText, tokens: ArrayList<SemToken>, previousResultId: String?
+    ): JsonObject {
+        val previous = tokenResults[uri]
+        val data = lspTokenData(src, tokens, 0, src.bytes.size)
+        tokenSeq++
+        val id = "$tokenSeq"
+        tokenResults[uri] = TokenResult(id, data)
+        if (previous == null || previousResultId == null || previous.id != previousResultId)
+            return jsonObject().put("resultId", id).put("data", lspIntArray(data, 0, data.size()))
+        val old = previous.data
+        var prefix = 0
+        while (prefix < old.size() && prefix < data.size() && old[prefix] == data[prefix]) prefix++
+        var suffix = 0
+        while (suffix < old.size() - prefix && suffix < data.size() - prefix &&
+            old[old.size() - 1 - suffix] == data[data.size() - 1 - suffix]) suffix++
+        val edits = jsonArray()
+        if (prefix + suffix < old.size() || prefix + suffix < data.size()) {
+            val edit = jsonObject().put("start", prefix).put("deleteCount", old.size() - prefix - suffix)
+            edits.add(edit.put("data", lspIntArray(data, prefix, data.size() - suffix)))
+        }
+        return jsonObject().put("resultId", id).put("edits", edits)
+    }
+
+    private fun registerWatchers(out: ArrayList<String>) {
+        val watchers = jsonArray()
+        watchers.add(jsonObject().put("globPattern", "**/*.k"))
+        watchers.add(jsonObject().put("globPattern", "**/kit.toml"))
+        val registration =
+            jsonObject()
+                .put("id", "kit-watch")
+                .put("method", "workspace/didChangeWatchedFiles")
+                .put("registerOptions", jsonObject().put("watchers", watchers))
+        val params = jsonObject().put("registrations", jsonArray().add(registration))
+        out.add(
+            rpcEnvelope()
+                .put("id", "kit-watch-registration")
+                .put("method", "client/registerCapability")
+                .put("params", params)
+                .toJson()
+        )
+    }
+
+    private fun watchedFilesChanged(params: JsonObject, out: ArrayList<String>) {
+        val changes = params.getArray("changes") ?: return
+        var any = false
+        for (i in 0 until changes.size()) {
+            val uri = changes[i].asObject()?.getString("uri") ?: continue
+            // An open document's text is the editor's, whatever the disk says.
+            if (uri in workspace.openDocs) continue
+            workspace.fileChanged(uri)
+            any = true
+        }
+        if (!any) return
+        if (coalesce) diagnosticsPending = true else publishDiagnostics(out)
+    }
+
     private fun notifyDocument(method: String, params: JsonObject, out: ArrayList<String>) {
+        if (method == "initialized") {
+            if (canWatchFiles) registerWatchers(out)
+            return
+        }
+        if (method == "workspace/didChangeWatchedFiles") {
+            watchedFilesChanged(params, out)
+            return
+        }
         val doc = params.getObject("textDocument") ?: return
         val uri = doc.getString("uri") ?: return
         val version = doc.getInt("version") ?: workspace.openDocs[uri]?.version ?: 0
@@ -265,6 +380,7 @@ class LspServer {
             if (text == null) workspace.invalidate()
             else if (!workspace.update(uri, version, text)) return
         } else if (method == "textDocument/didClose") {
+            tokenResults.remove(uri)
             workspace.close(uri)
         } else return
         if (coalesce) diagnosticsPending = true else publishDiagnostics(out)

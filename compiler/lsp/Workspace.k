@@ -86,6 +86,11 @@ class LspWorkspace {
         invalidateDocument(uri)
     }
 
+    // A file changed on disk. A manifest may change the dependencies of any project.
+    fun fileChanged(uri: String) {
+        if (uri.endsWith("/kit.toml")) invalidate() else invalidateDocument(uri)
+    }
+
     fun invalidate() {
         snapshots.clear()
         scannedRoot = false

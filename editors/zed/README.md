@@ -14,7 +14,9 @@ Syntax highlighting, bracket matching, auto-indentation, code outline, and text 
 
 Zed starts `kit lsp` for Kit files. Install Kit with LSP support and make `kit`
 available on the worktree`s PATH. The server provides diagnostics, hover, go-to-definition, document symbols,
-semantic highlighting, and formatting.
+semantic highlighting, formatting, completion, signature help, references, rename, symbol
+highlighting, folding and call hierarchy. The tree-sitter grammar stays the source of the
+outline, indentation, text objects and base highlighting.
 
 To use a specific executable, set `lsp.kit-lsp.binary.path` in Zed settings.
 You can also override the arguments with `lsp.kit-lsp.binary.arguments`, which

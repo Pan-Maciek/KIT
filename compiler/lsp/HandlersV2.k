@@ -106,17 +106,85 @@ private fun lspWorkspaceSymbols(workspace: LspWorkspace, query: String): JsonArr
     return result
 }
 
+private fun lspHighlights(src: SourceText, sites: ArrayList<HighlightSite>): JsonArray {
+    val result = jsonArray()
+    for (h in sites)
+        result.add(jsonObject().put("range", lspRange(src, h.span)).put("kind", h.kind))
+    return result
+}
+
+// Editors hide the lines after `startLine` through `endLine`, so a closing brace stays visible.
+private fun lspFoldingRanges(src: SourceText, sites: ArrayList<FoldSite>): JsonArray {
+    val result = jsonArray()
+    val seen = HashSet<String>()
+    for (site in sites) {
+        val span = site.span
+        if (!span.isValid() || span.len <= 0 || span.end() > src.bytes.size) continue
+        val startLine = src.toLspPos(span.start).line
+        var endLine = src.toLspPos(span.end()).line
+        if (src.bytes[span.end() - 1].toInt() == '}'.code) endLine--
+        if (endLine <= startLine || !seen.add("$startLine:$endLine")) continue
+        val item = jsonObject().put("startLine", startLine).put("endLine", endLine)
+        if (site.imports) item.put("kind", "imports")
+        result.add(item)
+    }
+    return result
+}
+
+private fun lspCallItem(s: WorkspaceSnapshot, d: DefSite): JsonObject? {
+    val src = s.diags.sourceOf(d.fileId) ?: return null
+    val uri = s.fileUris[d.fileId]
+    if (uri.isEmpty()) return null
+    val item = jsonObject().put("name", d.name).put("kind", lspSymbolKind(d.kind))
+    item.put("detail", d.signature).put("uri", uri)
+    item.put("range", lspRange(src, d.fullSpan.merge(d.nameSpan)))
+    return item.put("selectionRange", lspRange(src, d.nameSpan))
+}
+
+// Items carry no server state: the callable is found again from its name's position.
+private fun lspCallHierarchyCalls(
+    workspace: LspWorkspace, method: String, params: JsonObject
+): JsonValue {
+    val result = jsonArray()
+    val item = params.getObject("item") ?: return result
+    val uri = item.getString("uri") ?: return result
+    val s = workspace.snapshot(uri) ?: return result
+    val fileId = s.uriToFileId[uri] ?: return result
+    val src = s.diags.sourceOf(fileId) ?: return result
+    val offset =
+        lspOffset(src, item.getObject("selectionRange")?.getObject("start") ?: return result)
+    val d = s.index.callableAt(fileId, offset) ?: return result
+    val incoming = method == "callHierarchy/incomingCalls"
+    val edges = if (incoming) s.index.incomingCalls(d) else s.index.outgoingCalls(d)
+    for (edge in edges) {
+        val other = lspCallItem(s, edge.callable) ?: continue
+        val ranges = jsonArray()
+        for (site in edge.sites) {
+            val siteSrc = s.diags.sourceOf(site.fileId) ?: continue
+            ranges.add(lspRange(siteSrc, site))
+        }
+        // `fromRanges` are call sites inside the caller, whichever side of the edge that is.
+        val call = jsonObject().put(if (incoming) "from" else "to", other)
+        result.add(call.put("fromRanges", ranges))
+    }
+    return result
+}
+
 internal fun lspRequestV2(
     workspace: LspWorkspace, method: String, params: JsonObject
 ): LspInvalidParams!JsonValue? {
     if (method == "workspace/symbol")
         return lspWorkspaceSymbols(workspace, params.getString("query") ?: "")
+    if (method == "callHierarchy/incomingCalls" || method == "callHierarchy/outgoingCalls")
+        return lspCallHierarchyCalls(workspace, method, params)
     // Reject unknown methods before looking up a document, even for empty params.
     if (method != "textDocument/completion" && method != "textDocument/signatureHelp" &&
         method != "textDocument/references" && method != "textDocument/prepareRename" &&
         method != "textDocument/rename" && method != "textDocument/inlayHint" &&
         method != "textDocument/codeAction" && method != "textDocument/codeLens" &&
-        method != "textDocument/typeDefinition" && method != "textDocument/implementation")
+        method != "textDocument/typeDefinition" && method != "textDocument/implementation" &&
+        method != "textDocument/documentHighlight" && method != "textDocument/foldingRange" &&
+        method != "textDocument/prepareCallHierarchy")
         return null
 
     val uri = params.getObject("textDocument")?.getString("uri") ?: return JsonNull()
@@ -124,6 +192,8 @@ internal fun lspRequestV2(
     val fileId = s.uriToFileId[uri] ?: return JsonNull()
     val src = s.diags.sourceOf(fileId) ?: return JsonNull()
     if (method == "textDocument/codeLens") return lspCodeLenses(s, src)
+    if (method == "textDocument/foldingRange")
+        return lspFoldingRanges(src, s.index.foldingRanges(fileId))
     if (method == "textDocument/inlayHint" || method == "textDocument/codeAction") {
         val range = params.getObject("range") ?: return jsonArray()
         val start = lspOffset(src, range.getObject("start") ?: return jsonArray())
@@ -134,6 +204,14 @@ internal fun lspRequestV2(
     }
 
     val offset = lspOffset(src, params.getObject("position") ?: return JsonNull())
+    if (method == "textDocument/documentHighlight")
+        return lspHighlights(src, s.index.highlightsAt(fileId, offset))
+    if (method == "textDocument/prepareCallHierarchy") {
+        val items = jsonArray()
+        val d = s.index.callableAt(fileId, offset) ?: return items
+        val item = lspCallItem(s, d) ?: return items
+        return items.add(item)
+    }
     if (method == "textDocument/completion")
         return lspCompletion(s.index.completionsAt(fileId, offset))
     if (method == "textDocument/signatureHelp") {

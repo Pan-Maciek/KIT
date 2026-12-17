@@ -89,6 +89,17 @@ class AnalysisIndex {
 
     fun workspaceSymbols(query: String): ArrayList<DefSite> = analysisWorkspaceSymbols(this, query)
 
+    fun highlightsAt(fileId: Int, offset: Int): ArrayList<HighlightSite> =
+        analysisHighlights(this, fileId, offset)
+
+    fun foldingRanges(fileId: Int): ArrayList<FoldSite> = analysisFolds(this, fileId)
+
+    fun callableAt(fileId: Int, offset: Int): DefSite? = analysisCallableAt(this, fileId, offset)
+
+    fun incomingCalls(d: DefSite): ArrayList<CallHierarchyEdge> = analysisIncomingCalls(this, d)
+
+    fun outgoingCalls(d: DefSite): ArrayList<CallHierarchyEdge> = analysisOutgoingCalls(this, d)
+
     fun codeLenses(fileId: Int): ArrayList<CodeLensItem> {
         val result = ArrayList<CodeLensItem>()
         val file = files[fileId] ?: return result

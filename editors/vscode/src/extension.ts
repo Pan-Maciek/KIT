@@ -8,7 +8,7 @@ import { registerTasks } from "./tasks";
 import { directoryOfTarget, registerTestExplorer, resolveTargetForUri, runKit, runTestsForUri } from "./testExplorer";
 
 const probe = promisify(execFile);
-let current: { client: LanguageClient; watcher: vscode.FileSystemWatcher } | undefined;
+let current: LanguageClient | undefined;
 let queued = Promise.resolve();
 let deactivating = false;
 const terminals = new Map<string, vscode.Terminal>();
@@ -42,11 +42,7 @@ async function stopClient(): Promise<void> {
     const previous = current;
     current = undefined;
     if (previous) {
-        try {
-            await previous.client.dispose();
-        } finally {
-            previous.watcher.dispose();
-        }
+        await previous.dispose();
     }
 }
 
@@ -63,7 +59,7 @@ async function restartClient(): Promise<void> {
             return;
         }
 
-        const watcher = vscode.workspace.createFileSystemWatcher("**/kit.toml");
+        // The server registers the `.k` and `kit.toml` file watchers it needs itself.
         const client = new LanguageClient(
             "kit",
             "Kit Language Server",
@@ -73,11 +69,10 @@ async function restartClient(): Promise<void> {
                     { scheme: "file", language: "kit" },
                     { scheme: "untitled", language: "kit" },
                 ],
-                synchronize: { fileEvents: watcher },
                 initializationFailedHandler: () => false,
             },
         );
-        current = { client, watcher };
+        current = client;
         await client.start();
     } catch (error) {
         await stopClient().catch(console.error);

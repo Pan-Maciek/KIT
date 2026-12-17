@@ -28,6 +28,8 @@ SKIP_DIRS = {
     "editors/zed/grammars",
 }
 SKIP_PREFIXES = ("build",)
+# Package manager trees, at any depth (`editors/vscode/node_modules`, a `.pnpm-store`).
+SKIP_NAMES = {"node_modules", ".pnpm-store"}
 
 LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 INLINE_CODE_RE = re.compile(r"`+[^`]*`+")
@@ -39,6 +41,8 @@ EXPLICIT_ANCHOR_RE = re.compile(r'<a\s+(?:id|name)=["\']([^"\']+)["\']', re.IGNO
 
 def is_skipped(path: Path) -> bool:
     rel = path.relative_to(ROOT).as_posix()
+    if path.name in SKIP_NAMES:
+        return True
     if any(rel == d or rel.startswith(d + "/") for d in SKIP_DIRS):
         return True
     first = rel.split("/", 1)[0]

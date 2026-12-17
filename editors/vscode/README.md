@@ -13,7 +13,12 @@ Opening a Kit file or a workspace with a `kit.toml` starts `kit lsp`, which prov
 - diagnostics, hover, go to definition, document symbols, semantic highlighting and formatting;
 - completion, signature help, find references, rename and inlay hints;
 - quick fixes and organize imports, go to type definition and implementation, workspace symbols,
-  and **Run** / **Run Test** CodeLens actions.
+  and **Run** / **Run Test** CodeLens actions;
+- symbol highlighting, folding of declarations and imports, and call hierarchy.
+
+Semantic highlighting colors identifiers (types, functions, properties, variables) by what they
+resolve to. It adds to the TextMate grammar, which still colors keywords, literals, comments and
+operators, and everything before the server has analyzed the file.
 
 Which of these you get depends on the version of `kit` you point the extension at.
 
