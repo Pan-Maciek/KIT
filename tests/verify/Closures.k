@@ -17,6 +17,7 @@ fun runClosures(s: Suite) {
     closuresClosureSignatureMismatch(s)
     closuresCapInNonCapturing(s)
     closuresCapFromOtherParam(s)
+    closureZeroCaptureNewAccepts(s)
     closuresCapIndexOutOfRange(s)
     closuresCapTypeMismatch(s)
     closureCallNotFunction(s)
@@ -656,4 +657,18 @@ private fun genericStructsBoxParams(s: Suite) {
     val box = boxClassOf(m, "Pair.__box", "ValueType", "struct<Pair<#X, #X>>")
     box.typeParams.add(IrTypeParam("X", null, false))
     s.rejects("genericStructs.boxParams", "a generic struct's box takes its type parameters, unbounded", m)
+}
+
+// closures_zero_capture_singleton (integration/closures.cpp): a non-capturing lambda makes a closure.
+private fun closureZeroCaptureNewAccepts(s: Suite) {
+    val m = IrModule()
+    val lam = addFun(m, "zero", "i32", "env:ref; x:i32", "y:i32")
+    val lb = addBlock(lam, "entry")
+    lb.add(binImm("y", "add.i32", "x", 7))
+    lb.add(ret("y"))
+    val f = addFun(m, "get_zero", "ref<fn<(i32) -> i32>>", "", "f:ref<fn<(i32) -> i32>>")
+    val e = addBlock(f, "entry")
+    e.add(closureNew("f", "zero", "ref; i32", ""))
+    e.add(ret("f"))
+    s.accepts("closures.zeroCaptureSingleton", m)
 }

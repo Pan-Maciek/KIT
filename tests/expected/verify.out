@@ -525,6 +525,8 @@ function 'main', block 'entry', `%f = closure.new lam[ref, i32]()`: destination 
 function 'f', block 'entry', `%x = closure.cap %env, 0`: 'closure.cap' used in non-capturing function
 == closures.capFromOtherParam
 function 'f', block 'entry', `%x = closure.cap %other, 0`: 'closure.cap' must read from parameter 0 (%env)
+== closures.zeroCaptureSingleton
+ok
 == closures.capIndexOutOfRange
 function 'f', block 'entry', `%x = closure.cap %env, 1`: closure capture index 1 out of range (function has 1)
 == closures.capTypeMismatch

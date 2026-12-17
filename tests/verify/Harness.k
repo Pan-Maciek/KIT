@@ -196,6 +196,10 @@ fun retVoid(): IrInstr = IrRet(null)
 fun call(d: String, name: String, params: String, args: String): IrInstr =
     IrCall(if (d.isEmpty()) null else d, "call", declTarget(name, params), items(args))
 
+// `%d = closure.new <lambda>(caps)`: a closure over a lambda function (its environment is the first parameter).
+fun closureNew(d: String, lambda: String, params: String, caps: String): IrInstr =
+    IrCall(if (d.isEmpty()) null else d, "closure.new", IrDeclTarget(IrQualName(lambda, noTypes()), IrSignature(tys(params))), items(caps))
+
 // `[%d = ]op Owner::member[params](args)`, op "call.iface" or "call.t".
 fun callMember(d: String, op: String, owner: String, member: String, params: String, args: String): IrInstr =
     IrCall(if (d.isEmpty()) null else d, op, IrMemberTarget(owner, member, IrSignature(tys(params))), items(args))
