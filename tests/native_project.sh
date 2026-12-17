@@ -192,12 +192,12 @@ void project_destroy(void *p) {
 int project_cleanup_count(void) { return project_cleanups; }
 C
 echo 'int twice(int x) { return 2*x; }' > "$work/b.c"
-"$cc" -c "$work/a.c" -o "$work/a.o"
-"$cc" -c "$work/b.c" -o "$work/b.o"
+"$cc" "${cc_arch[@]}" -c "$work/a.c" -o "$work/a.o"
+"$cc" "${cc_arch[@]}" -c "$work/b.c" -o "$work/b.o"
 "$ar" rcs "$work/lib dir/first.a" "$work/a.o"
 # An archive with no `twice` (macOS `ar` rejects a member-less create).
 echo 'static int kit_empty_archive;' > "$work/empty.c"
-"$cc" -c "$work/empty.c" -o "$work/empty.o"
+"$cc" "${cc_arch[@]}" -c "$work/empty.c" -o "$work/empty.o"
 "$ar" rcs "$work/second.a" "$work/empty.o"
 reject twice
 echo invalid > "$work/second.a"
