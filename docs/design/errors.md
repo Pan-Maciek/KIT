@@ -184,7 +184,7 @@ Kit's internal calling convention ([jit.md](../internals/jit.md#code-generation)
 
 ### 5.2 Zero-cost exception unwinding
 
-Builds directly on the existing `h_raise` / `EntryRecord` machinery ([jit.md](../internals/jit.md#errors-and-unwinding-chosen-for-j1)):
+Builds directly on the existing `h_raise` / `EntryRecord` machinery ([jit.md](../internals/jit.md#errors-and-unwinding)):
 
 - `BodyCompiler` records a cold table of `[native_start_pc, native_end_pc) -> (catch_mt, handler_pc, ex_slot)` for functions with `ExceptionHandler` entries.
 - On `throw` (or runtime fault), `h_throw`:

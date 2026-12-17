@@ -441,6 +441,8 @@ find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
   add_test(NAME op_table_generated
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_op_table.py --check)
+  add_test(NAME docs_and_manifest
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_docs.py)
 endif()
 
 # Self-contained executables (`kit build`): build, run, move elsewhere, rerun.

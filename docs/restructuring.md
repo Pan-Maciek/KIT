@@ -72,7 +72,9 @@ at a time without making private state public just to move code.
 
 ## Phase 5 — Prevent regression
 
-- [ ] Automate local documentation link checks and compiler manifest completeness checks.
+- [x] Automate local documentation link checks and compiler manifest completeness checks
+  ([tools/check_docs.py](../tools/check_docs.py), CTest `docs_and_manifest`, and the docs-only tier of
+  `tools/check.sh`).
 - [ ] Check dependency boundaries once they are documented.
 - [ ] Warn about unusually large files without imposing a hard size limit.
 - [ ] Record naming, placement and file-extension conventions in the repository guidance.

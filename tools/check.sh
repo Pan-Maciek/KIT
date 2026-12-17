@@ -365,6 +365,8 @@ else
   tier=$(detect_tier)
   case $tier in
     docs-only)
+      mkdir -p "$DEBUG"
+      run "docs: check" "$DEBUG/check-docs.log" python3 tools/check_docs.py
       echo "check: docs-only (no code or test changes) — ok"
       exit 0
       ;;

@@ -57,7 +57,7 @@ are also marked complete in [restructuring.md](restructuring.md).
 | Tiered JIT T0–T3, OSR, deopt, SSA, basic check elision, inlining | Final | Done | 100% | None | — | Shipped |
 | JIT restructuring Phase 1 | Final | Done | 100% | None | — | `restructuring.md` marks complete; roadmap is stale |
 | Compiler restructuring Phases 1–3 | Final | Done | 100% | None | — | — |
-| Restructuring Phase 4–5 (invariants, recipes, doc-link/manifest checks, conventions) | Planned | Partial | ~15% | Document invariants, add doc-link/consistency automation, boundary checks, conventions | Very Easy–Easy | Good “smallest next” candidate |
+| Restructuring Phase 4–5 (invariants, recipes, doc-link/manifest checks, conventions) | Planned | Partial | ~35% | Remaining invariants/recipes, dependency boundaries, large-file warnings, conventions | Very Easy–Easy | Doc-link + compiler manifest check done (`tools/check_docs.py`) |
 | Cheap/medium SSA optimizations (wider ranges, load CSE, type-test elimination, loop regs, guarded inlining, etc.) | Designed catalog | Partial; some done | ~25–35% of catalog | Remaining entries in `jit-optimizations.md` “Planned” | Easy–Hard | Fine-grained slices |
 | Cross-block register allocation, escape analysis, vectorization, `--pgo` | Designed, gated | Not started | 0% | New SSA backend/spill protocol, escape analysis, profile persistence | Very Hard | Blocked on green threads/ABI |
 | Struct SSA / SROA / struct inlining | Designed | Not started | 0% | Byref alias rules, GC-aware struct frames, SROA | Very Hard | After struct safety fixes |

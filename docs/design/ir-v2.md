@@ -185,7 +185,7 @@ allows checked loads before full initialization proofs are available.
   deopt/invalidation machinery.
 - **Generic virtual/interface methods (done 2026-12-14):** `virtual name<#U>(...)`; `call.virt` /
   `call.iface` name the method's type arguments after the class's, and implementing functions take
-  `<this ClassT..., MethodU...>` ([ir.md](../internals/ir.md#virtual-dispatch)). Dispatched through
+  `<this ClassT..., MethodU...>` ([ir.md](../internals/ir.md#trait-interface-dispatch)). Dispatched through
   a per-MethodTable array indexed by a number for (declared method, closed type arguments)
   ([jit.md](../internals/jit.md)). This replaces the planned global cache plus per-call-site inline
   cache: it costs the same at monomorphic and polymorphic sites and needs no interface scan, for up
