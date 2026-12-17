@@ -300,6 +300,12 @@ call, update its reachability walk and the regression in [unified_cli.cmake](../
 Run `build/kit test driver` and `ctest --test-dir build -R 'project|bundle' --output-on-failure`.
 Preserve [fixture paths](../tests/data/projects/) used by the driver tests.
 
+For project C archives, [Manifest.k](../driver/src/Manifest.k) resolves the ordered paths.
+[NativeBindings.k](../compiler/cli/NativeBindings.k) emits C prototypes and the symbol table
+from the linked image. Keep the signature codes in sync with [bindings.h](../src/native/bindings.h).
+[project_link.cpp](../src/vm/project_link.cpp) invokes the host toolchain with the artifacts
+staged by CMake’s `kit_link_files` target. Run `ctest --test-dir build -R c_interop`.
+
 ## Developer tooling (fmt, lsp, doc, query, refactor)
 
 Design: [developer tooling](design/tooling.md).

@@ -68,3 +68,20 @@ fun bundleManifests() {
     assertThat(manifestError("[bundle]\nformat = 2\n[module]\nname = \"a\"\n", true)).contains("must hold a library")
     assertThat(manifestError(head + "sources = [\"src\"]\n", true)).contains("unknown key 'sources'")
 }
+
+@Test
+fun manifestStaticLibraries() {
+    val app = "[module]\nname = \"demo\"\n"
+    val head = app + "[native]\nstatic_libs = "
+    val libs = manifestOf(head + """["z.a", "../lib/a b.a", "z.a"]""", false).staticLibs
+    assertThat(joinToString(libs, ",")).isEqualTo("proj/z.a,proj/../lib/a b.a,proj/z.a")
+    assertThat(manifestOf(app, false).staticLibs.size()).isEqualTo(0)
+    assertThat(manifestOf(head + "[]", false).staticLibs.size()).isEqualTo(0)
+    assertThat(manifestError(head + "\"a.a\"", false)).contains("array of strings")
+    assertThat(manifestError(head + "[\"a.so\"]", false)).contains("static archive")
+    assertThat(manifestError(head + "[\"/a.a\"]", false)).contains("relative")
+    assertThat(manifestError(app + "[native]\nlibs = []", false)).contains("unknown key 'libs'")
+    assertThat(manifestError(app + "kind = \"library\"\n[native]\nstatic_libs = [\"a.a\"]", false))
+        .contains("root app")
+    assertThat(manifestError(head + "[]", true)).contains("unknown table '[native]'")
+}

@@ -73,7 +73,8 @@ FetchContent_MakeAvailable(asmjit)
 # Picks the JIT sources and defines for the target (os, arch).
 include(cmake/jit_platform.cmake)
 
-add_library(kitnative STATIC src/native/bundled.c)
+# The linker extracts the empty table only when no project table object preceded this archive.
+add_library(kitnative STATIC src/native/bundled.c src/native/empty_project.c)
 add_library(kitcore STATIC
   src/ir/type.cpp
   src/ir/op.cpp
@@ -92,6 +93,7 @@ add_library(kitcore STATIC
   src/vm/task.cpp
   src/vm/value.cpp
   src/vm/natives.cpp
+  src/vm/project_link.cpp
   src/vm/vm.cpp
   src/vm/run.cpp
   ${KIT_JIT_SOURCES}
@@ -116,7 +118,9 @@ file(GLOB_RECURSE KIT_TESTLIB_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DI
 list(SORT KIT_TESTLIB_FILES)
 
 # The runtime of built executables and of `kit` itself: no compiler or verifier.
-add_executable(kitrt src/cli/kitrt.cpp)
+add_library(kit_startup OBJECT src/cli/kitrt.cpp)
+target_link_libraries(kit_startup PRIVATE kitcore kit_warnings)
+add_executable(kitrt $<TARGET_OBJECTS:kit_startup>)
 target_link_libraries(kitrt PRIVATE kitcore kit_warnings)
 # Stripped, since kit and every built executable carry a copy (a Debug build
 # keeps the symbol table).
@@ -134,6 +138,31 @@ endif()
 if(KIT_STATIC_RUNTIME AND NOT KIT_SANITIZE AND NOT APPLE)  # macOS has no static libc++/libgcc to link
   target_link_options(kitrt PRIVATE -static-libstdc++ -static-libgcc)
 endif()
+
+# Ship a relocatable link kit beside the compiler. Keep the host linker independent
+# of build-tree paths and optional build accelerators (e.g. mold).
+set(KIT_LINK_DIR "${CMAKE_CURRENT_BINARY_DIR}/kit-native")
+set(KIT_LINK_FLAGS -pthread)
+if(APPLE)
+  list(APPEND KIT_LINK_FLAGS -arch x86_64 -Wl,-S)
+else()
+  list(APPEND KIT_LINK_FLAGS -Wl,--strip-debug)
+endif()
+if(KIT_SANITIZE)
+  list(APPEND KIT_LINK_FLAGS -fsanitize=address,undefined)
+elseif(KIT_STATIC_RUNTIME AND NOT APPLE)
+  list(APPEND KIT_LINK_FLAGS -static-libstdc++ -static-libgcc)
+endif()
+string(JOIN "\n" KIT_LINK_TEXT ${KIT_LINK_FLAGS})
+file(GENERATE OUTPUT "${KIT_LINK_DIR}/link.flags" CONTENT "${KIT_LINK_TEXT}\n")
+add_custom_target(kit_link_files
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_OBJECTS:kit_startup> "${KIT_LINK_DIR}/kitrt.o"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:kitcore> $<TARGET_FILE:kitnative>
+          "${CMAKE_CURRENT_SOURCE_DIR}/src/native/bundled.h" "${KIT_LINK_DIR}"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:asmjit::asmjit> "${KIT_LINK_DIR}/libasmjit.a"
+  DEPENDS kit_startup kitcore kitnative asmjit::asmjit
+  VERBATIM)
+add_dependencies(kitrt kit_link_files)
 
 # Unified self-hosted `kit` executable (kitrt + kit.kimg with bundled Resources + precompiled Code),
 # built from bootstrap/kit.kimg via `kitrt --image`.
@@ -426,6 +455,9 @@ function(kit_build_example name src expected)
 endfunction()
 kit_build_example(fib fib.k fib_20 20)
 kit_build_example(binary_trees binary_trees.k binary_trees_6 6)
+add_test(NAME c_interop_project
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/native_project.sh ${KIT_BIN}
+    ${CMAKE_C_COMPILER} ${CMAKE_AR} ${CMAKE_CURRENT_BINARY_DIR}/native_project)
 add_test(NAME c_interop_run COMMAND ${KIT_BIN} run ${CMAKE_CURRENT_SOURCE_DIR}/tests/jit/c_interop.k)
 set_tests_properties(c_interop_run PROPERTIES PASS_REGULAR_EXPRESSION "^passed\n$"
   ENVIRONMENT "KIT_T1_CALLS=2;KIT_TIER_CALLS=10")

@@ -30,10 +30,23 @@ external fun exitProcess(code: Int): Nothing
 ```
 
 A bodyless, non-generic `external fun` binds to a runtime native by default.
-`@Native("name")` overrides that name. `@C` selects a [bundled C symbol](../../src/native/bundled.c)
+`@Native("name")` overrides that name. `@C` selects a [bundled C symbol](../../src/native/bundled.c) or a symbol from a project archive
 with an exact scalar signature (`Int`, `UInt`, `Long`, `ULong`, `Double`, or `Unit` for the
 result). `@Intrinsic("exit")` ends the current VM run with the given status. These bindings
 are mutually exclusive. Use direct calls and wrap them in Kit functions to pass them as values.
+
+List static archives in the root app’s `kit.toml`, in linker order. Paths are relative to
+the manifest. Libraries may declare `@C` functions, and the app supplies their archives.
+
+```toml
+[native]
+static_libs = ["native/libexample.a", "native/libsupport.a"]
+```
+
+For these projects, `kit build`, `kit run`, and `kit test` require a host C/C++ toolchain
+and the matching `kit-native/` directory beside `kit`. The built executable runs on its
+own. `kit check` needs no linker. Match the [C ABI](../design/c-interop.md#4-c-abi-and-call-lowering-stage-1)
+exactly because the linker cannot check C function signatures.
 
 ## 2. Types, literals, operators
 

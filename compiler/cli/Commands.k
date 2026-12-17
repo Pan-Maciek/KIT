@@ -97,6 +97,17 @@ fun cmdVersion(args: Array<String>) {
     }
 }
 
+// A project with archives needs its own runtime before any VM loads its image.
+// The temporary compiler resumes this command with the same arguments and cwd.
+private fun linkProjectIfNeeded(image: ImgImage, libs: ArrayList<String>?, args: Array<String>): CompileError!Unit {
+    if (libs == null || libs.isEmpty()) return
+    val source = try nativeBindingSource(image)
+    val result = toolLinkProject(source, libs, args) ?: return
+    val status = parseUnsignedLong(result)
+    if (status >= 0L) exitProcess(status.toInt())
+    return CompileError("kit: $result", null)
+}
+
 fun cmdRun(args: Array<String>) {
     val files = ArrayList<String>()
     var entry = ""
@@ -195,6 +206,7 @@ fun cmdRun(args: Array<String>) {
         exitProcess(1)
     }
 
+    try linkProjectIfNeeded(img, built.staticLibs, args) catch { else -> exitWithError(ex.message) }
     val rc = toolRunImage(built.bytes, resolved, fnArgs, heapInit, heapMax, flags, "kit")
     exitProcess(rc)
 }
@@ -249,7 +261,7 @@ fun cmdBuild(args: Array<String>) {
             }
             return
         }
-        CompiledImage(proj.image, proj.bytes)
+        CompiledImage(proj.image, proj.bytes, proj.project.root.staticLibs)
     } else {
         try loadCliInputs(files, false, null) catch { else -> exitWithError(ex.message) }
     }
@@ -274,6 +286,7 @@ fun cmdBuild(args: Array<String>) {
 
     // Precompile and package exactly the same function indices.
     pruneExecutableFunctions(finalImg, entry)
+    try linkProjectIfNeeded(finalImg, built.staticLibs, args) catch { else -> exitWithError(ex.message) }
     val code = toolPrecompile(encodeImage(finalImg))
     if (code == null) {
         eprintln("kit: failed to precompile image")
@@ -354,6 +367,11 @@ fun cmdTest(args: Array<String>) {
     val tests = ArrayList<TestInfo>()
     val imageBytes = if (paths.size() == 1 && isProjectPath(paths[0])) {
         val proj = try loadProjectImage(paths[0], true, tests, null) catch { else -> testFailure(asJson, listOnly, ex.message) }
+        if (!listOnly) {
+            try linkProjectIfNeeded(proj.image, proj.project.root.staticLibs, args) catch {
+                else -> testFailure(asJson, listOnly, ex.message)
+            }
+        }
         proj.bytes
     } else {
         for (p in paths) {

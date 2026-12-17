@@ -22,6 +22,7 @@ class Manifest(val dir: String, val fromBundle: Boolean) {
     var kind = ModuleKind.App
     var sources = ArrayList<String>()
     var tests = ArrayList<String>()
+    val staticLibs = ArrayList<String>()  // resolved archive paths in link order
     val deps = ArrayList<Dependency>()        // name -> directory (or .klib)
     val bundleDeps = ArrayList<Dependency>()  // name -> version
     // A module read from a bundle (`dir` is the .klib file): its part is
@@ -84,7 +85,7 @@ private fun fillManifest(m: Manifest, doc: TomlDocument): DriverError!Unit {
     for (table in doc.keys) {
         if (table.isEmpty()) {
             if (!doc[table]!!.isEmpty()) return DriverError("keys must be inside a table such as [module]")
-        } else if (table != "module" && table != "dependencies" && !(bundle && table == "bundle")) {
+        } else if (table != "module" && table != "dependencies" && table != (if (bundle) "bundle" else "native")) {
             return DriverError("unknown table '[$table]'")
         }
     }
@@ -111,6 +112,22 @@ private fun fillManifest(m: Manifest, doc: TomlDocument): DriverError!Unit {
         if (format !is TomlInteger) return DriverError("[bundle] needs an integer 'format'")
         if (format.text != stringOf(bundleFormat))
             return DriverError("bundle format ${format.text} is not supported (this kit reads format $bundleFormat)")
+    }
+
+    val nativeTable = doc["native"]
+    if (nativeTable != null) {
+        for (key in nativeTable.keys) {
+            if (key != "static_libs") return DriverError("unknown key '$key' in [native]")
+            if (m.kind != ModuleKind.App) return DriverError("[native] static_libs belongs in the root app manifest")
+            val libs = nativeTable[key]
+            if (libs !is TomlArray) return DriverError("[native] static_libs must be an array of strings")
+            for (i in 0 until libs.items.size()) {
+                val path = libs.items[i]
+                if (path.startsWith("/") || !hasExtension(path, ".a"))
+                    return DriverError("[native] static_libs requires relative static archive paths (.a), got '$path'")
+                m.staticLibs.add(joinPath(m.dir, path))
+            }
+        }
     }
 
     val deps = doc["dependencies"] ?: return

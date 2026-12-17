@@ -15,7 +15,11 @@ import kit.json.*
 error class CompileError(val message: String, val diags: Diagnostics?)
 
 // A linked and verified program, as a model and as the bytes of its image.
-class CompiledImage(val image: ImgImage, val bytes: ReadOnlyArray<UByte>)
+class CompiledImage(
+    val image: ImgImage,
+    val bytes: ReadOnlyArray<UByte>,
+    val staticLibs: ArrayList<String>?
+)
 
 // A project, built and linked with std.
 class ProjectImage(
@@ -94,7 +98,7 @@ private fun linkAndVerifyParts(
     val img = try linkImages(parts) catch { else -> return CompileError("$errPrefix${ex.message}", null) }
     val errs = verifyImage(img)
     if (!errs.isEmpty()) return CompileError(formatVerifyErrors("${errPrefix}invalid program: ", errs), null)
-    return CompiledImage(img, encodeImage(img))
+    return CompiledImage(img, encodeImage(img), null)
 }
 
 fun loadSingleKimg(path: String): CompileError!CompiledImage {
@@ -102,7 +106,7 @@ fun loadSingleKimg(path: String): CompileError!CompiledImage {
     val img = try readImage(bytes) catch { else -> return CompileError("$path: ${ex.message}", null) }
     val errs = verifyImage(img)
     if (!errs.isEmpty()) return CompileError(formatVerifyErrors("", errs), null)
-    return CompiledImage(img, copyOfRange(bytes, 0, bytes.size))
+    return CompiledImage(img, copyOfRange(bytes, 0, bytes.size), null)
 }
 
 fun linkKimgFiles(paths: ArrayList<String>): CompileError!CompiledImage {
@@ -263,7 +267,7 @@ fun loadProjectImage(
 fun loadCliInputs(paths: ArrayList<String>, withTests: Boolean, warningsOut: JsonArray?): CompileError!CompiledImage {
     if (paths.size() == 1 && isProjectPath(paths[0])) {
         val proj = try loadProjectImage(paths[0], withTests, null, warningsOut)
-        return CompiledImage(proj.image, proj.bytes)
+        return CompiledImage(proj.image, proj.bytes, proj.project.root.staticLibs)
     }
     if (paths.size() == 1) {
         val p = paths[0]

@@ -1,7 +1,6 @@
 # C interop and JIT intrinsics (draft)
 
-Status: Stage 1 implemented, 2026-12-17. Project archives and native memory remain
-proposals. Related: [README](../../README.md#design-goals),
+Status: Stages 1 and 1b implemented, 2026-12-17. Native memory remains a proposal. Related: [README](../../README.md#design-goals),
 [roadmap](../roadmap.md), [IR](../internals/ir.md), [image](../internals/image.md),
 [JIT](../internals/jit.md), and [memory](../internals/memory.md).
 
@@ -19,7 +18,7 @@ Three declaration kinds are kept separate:
 | `@C("<symbol>")` | foreign C function in a static library | generated native symbol table + asmjit C-ABI stub |
 | `@Intrinsic("<name>")` | JIT-recognized pseudo-function | JIT intrinsic registry; no symbol lookup |
 
-`extern fun` remains the declaration syntax. An unannotated `external fun` keeps its current
+`external fun` remains the declaration syntax. An unannotated `external fun` keeps its current
 meaning: a runtime native bound by its Kit name (equivalent to `@Native` with that name).
 The three annotations are mutually exclusive and only valid on bodyless, non-generic
 `external fun` declarations.
@@ -153,9 +152,27 @@ supports project `static_libs` must either rely on the host C++/C toolchain plus
 linkable runtime artifacts, or extract those artifacts from its own resources. The
 `KitNativeSymbol` mechanism itself does not require a runtime compiler.
 
-Open implementation detail: how the single `kit` binary ships or locates the linkable runtime
-artifacts (extracted from embedded resources, or an installation directory). The user-facing
-project model should not depend on that choice.
+CMake stages the startup object, static archives, binding header, and link flags in
+`kit-native/` beside `kit`. Distribute the matching directory with the compiler to support
+native projects. The linked application has no dependency on this directory.
+
+The CLI runs the original command again in a temporary runtime linked with the project
+table and carrying the compiler image. This repeats compilation but lets precompilation,
+test isolation and JIT execution use their normal image loaders. The linked table defines
+`kit_project_linked` to prevent recursion. The host drivers default to `cc` and `c++`
+and can be selected with `CC` and `CXX` (one executable name or path per variable).
+
+### Future toolchain distribution
+
+Prefer a Kit-supplied Clang and LLD for native projects, with explicit `CC` and `CXX`
+overrides. Package them alongside the matching runtime artifacts so pure Kit installs
+can omit the native toolchain. Start with separate executables. This keeps the choice of
+C toolchain independent of Kit’s asmjit backend.
+
+For each supported target, account for the sysroot, headers, startup objects, C and C++
+libraries, and compiler runtime. Test on a clean machine without a system compiler or
+linker, including building and running a project with archives. The first milestone
+covers linking existing archives. Compiling project C sources is a separate feature.
 
 ### Symbol table instead of dynamic lookup
 
@@ -163,14 +180,12 @@ Without `dlsym`, each native build generates a small C table from the linked IR'
 `@C` declarations:
 
 ```c
-typedef struct {
-  const char* name;
-  void* address;
-} KitNativeSymbol;
-
-static const KitNativeSymbol kit_native_symbols[] = {
-  {"native_add", (void*)native_add},
-  /* ... */
+#include "bundled.h"
+#include <stdint.h>
+extern int32_t native_add(int32_t, int32_t);
+const KitNativeSymbol kit_project_symbols[] = {
+  {"native_add", (void (*)(void))native_add, "iii"},
+  {0, 0, 0}
 };
 ```
 
@@ -371,11 +386,7 @@ unwinds without returning to the call site.
 
 ## 8. Later slices and open decisions
 
-- **Stage 1b — project static libraries:** parse `[native] static_libs`, implement the
-  relink/temporary executable path for `kit build`/`kit run`/`kit test`, generated binding
-  table, and clear diagnostics for missing archives/linker/unresolved symbols.
 - **Stage 2 — native memory and GC managed buffers**, as described in §6.
-- How `kit` locates/ships the linkable runtime artifacts for project-native builds.
 - The exact native pointer surface API for Stage 2: raw pointer type vs borrowed
   `byref`/spans that retain the `NativeBuffer` owner, and where `NativeBuffer`/C-string
   wrappers live in `std`.

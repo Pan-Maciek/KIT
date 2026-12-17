@@ -121,3 +121,29 @@ internal fun toolRunTest(kimg: ReadOnlyArray<UByte>, testName: String, gcStress:
     val err = rtRunTest(kimg, kimg.size, t, t.size, gcStress) ?: return null
     return try? stringFromBytes(err, err.size) ?: "test failed"
 }
+
+@Native("kit.rt.linkProject")
+private external fun rtLinkProject(
+    source: ReadOnlyArray<UByte>, sourceLen: Int,
+    archives: ReadOnlyArray<UByte>, archivesLen: Int,
+    args: ReadOnlyArray<UByte>, argsLen: Int
+): Array<UByte>?
+
+// Null in the relinked compiler, otherwise the child status or a host diagnostic.
+internal fun toolLinkProject(source: String, archives: ArrayList<String>, args: Array<String>): String? {
+    val c = source.toByteArray()
+    val libs = ByteBuffer()
+    for (path in archives) {
+        libs.putAll(path)
+        libs.put(0.toUByte())
+    }
+    val command = ByteBuffer()
+    for (arg in args) {
+        command.putAll(arg)
+        command.put(0.toUByte())
+    }
+    val l = libs.toImmutableArray()
+    val a = command.toImmutableArray()
+    val result = rtLinkProject(c, c.size, l, l.size, a, a.size) ?: return null
+    return try? stringFromBytes(result, result.size) ?: "native project link failed"
+}

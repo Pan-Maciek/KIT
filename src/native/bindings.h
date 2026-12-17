@@ -10,6 +10,8 @@ inline const KitNativeSymbol* c_symbol(const std::string& name) {
   static const auto symbols = [] {
     std::unordered_map<std::string, const KitNativeSymbol*> result;
     for (auto s = kit_native_symbols; s->name; ++s) result.emplace(s->name, s);
+    // Bundled signatures remain authoritative when a project also references them.
+    for (auto s = kit_project_symbols; s->name; ++s) result.emplace(s->name, s);
     return result;
   }();
   auto it = symbols.find(name);
