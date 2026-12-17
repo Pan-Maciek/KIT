@@ -12,9 +12,12 @@
 #include <format>
 #include <fstream>
 #include <limits>
+#include <spawn.h>
 #include <string>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
+#include <vector>
 
 #include "image/exe.h"
 #include "image/image.h"
@@ -24,9 +27,10 @@
 #include "runtime/layout.h"
 #include "runtime/object.h"
 #include "native/bundled.h"
-#include "vm/project_link.h"
 #include "vm/run.h"
 #include "vm/vm.h"
+
+extern char** environ;
 
 namespace kit {
 
@@ -499,16 +503,73 @@ std::expected<Value, std::string> rt_native_byte(NativeContext& ctx, std::span<c
   return Value{Type::void_(), 0};
 }
 
-std::expected<Value, std::string> rt_link_project(NativeContext& ctx, std::span<const Value> args) {
-  auto source = byte_slice(args[0], args[1], "kit.rt.linkProject");
-  auto archives = byte_slice(args[2], args[3], "kit.rt.linkProject");
-  auto program = byte_slice(args[4], args[5], "kit.rt.linkProject");
-  auto request = byte_slice(args[6], args[7], "kit.rt.linkProject");
-  if (!source) return std::unexpected(source.error());
-  if (!archives) return std::unexpected(archives.error());
-  if (!program) return std::unexpected(program.error());
-  if (!request) return std::unexpected(request.error());
-  return alloc_u8_array(ctx, run_linked_compiler(*source, *archives, *program, *request));
+// kit.rt.makeTempDirectory(): ref<Array<u8>?>
+// A fresh temporary directory under the system temp dir, or null with
+// `Vm::last_io_errno` set.
+std::expected<Value, std::string> rt_make_temp_directory(NativeContext& ctx, std::span<const Value>) {
+  std::error_code ec;
+  auto base = std::filesystem::temp_directory_path(ec);
+  if (ec) {
+    ctx.vm.last_io_errno = ec.value();
+    return Value{Type::ref_array(Type::u8()).or_null(), 0};
+  }
+  std::string pattern = (base / "kit-link-XXXXXX").string();
+  if (!::mkdtemp(pattern.data())) {
+    ctx.vm.last_io_errno = errno;
+    return Value{Type::ref_array(Type::u8()).or_null(), 0};
+  }
+  return alloc_u8_array(ctx, pattern);
+}
+
+// kit.rt.removeTree(%path: ref<ReadOnlyArray<u8>>, %pathLen: i32): bool
+// Removes a file or directory tree; true if it is gone afterwards.
+std::expected<Value, std::string> rt_remove_tree(NativeContext&, std::span<const Value> args) {
+  auto path_sv = byte_slice(args[0], args[1], "kit.rt.removeTree");
+  if (!path_sv) return std::unexpected(path_sv.error());
+  std::error_code ec;
+  std::filesystem::remove_all(std::string(*path_sv), ec);
+  return Value::of_bool(!ec);
+}
+
+// NUL-terminated arguments, no shell. Negative results set last_io_errno.
+std::expected<Value, std::string> rt_spawn_process(NativeContext& ctx, std::span<const Value> args) {
+  auto fail = [&](int error, int code) {
+    ctx.vm.last_io_errno = error;
+    return Value::of_i32(code);
+  };
+  auto argv_sv = byte_slice(args[0], args[1], "kit.rt.spawnProcess");
+  if (!argv_sv) return std::unexpected(argv_sv.error());
+  std::vector<std::string> pieces;
+  std::string_view bytes = *argv_sv;
+  while (!bytes.empty()) {
+    auto end = bytes.find('\0');
+    pieces.emplace_back(bytes.substr(0, end));
+    if (end == std::string_view::npos) break;
+    bytes.remove_prefix(end + 1);
+  }
+  if (pieces.empty()) return fail(EINVAL, -1);
+  std::vector<char*> argv;
+  for (auto& piece : pieces) argv.push_back(piece.data());
+  argv.push_back(nullptr);
+  pid_t pid;
+  int err = ::posix_spawnp(&pid, argv.front(), nullptr, nullptr, argv.data(), environ);
+  if (err) return fail(err, -1);
+  int status;
+  while (::waitpid(pid, &status, 0) < 0) {
+    if (errno != EINTR)
+      return fail(errno, -2);
+  }
+  int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+  return Value::of_i32(code);
+}
+
+// kit.rt.hostIsApple(): bool
+std::expected<Value, std::string> rt_host_is_apple(NativeContext&, std::span<const Value>) {
+#ifdef __APPLE__
+  return Value::of_bool(true);
+#else
+  return Value::of_bool(false);
+#endif
 }
 
 // kit.rt.precompile(%kimg: ref<ReadOnlyArray<u8>>, %kimgLen: i32): ref<Array<u8>?>
@@ -801,15 +862,16 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
               NativeEntry{{u8view, Type::i32(), u8view, Type::i32(), Type::i32()}, u8arr_null, rt_write_file_atomic});
   out.emplace("kit.rt.makeDirectories", NativeEntry{{u8view, Type::i32()}, Type::bool_(), rt_make_directories});
   out.emplace("kit.rt.getEnv", NativeEntry{{u8view, Type::i32()}, u8arr_null, rt_get_env});
+  out.emplace("kit.rt.makeTempDirectory", NativeEntry{{}, u8arr_null, rt_make_temp_directory});
+  out.emplace("kit.rt.removeTree", NativeEntry{{u8view, Type::i32()}, Type::bool_(), rt_remove_tree});
+  out.emplace("kit.rt.spawnProcess", NativeEntry{{u8view, Type::i32()}, Type::i32(), rt_spawn_process});
+  out.emplace("kit.rt.hostIsApple", NativeEntry{{}, Type::bool_(), rt_host_is_apple});
   const Type buffer = Type::ref_class(kNativeBufferName);
   out.emplace("kit.rt.nativeAllocate", NativeEntry{{Type::i64()}, buffer, rt_native_allocate});
   out.emplace("kit.rt.nativeSize", NativeEntry{{buffer}, Type::i64(), rt_native_size});
   out.emplace("kit.rt.nativeClose", NativeEntry{{buffer}, Type::void_(), rt_native_close});
   out.emplace("kit.rt.nativeGet", NativeEntry{{buffer, Type::i64()}, Type::u8(), rt_native_byte});
   out.emplace("kit.rt.nativeSet", NativeEntry{{buffer, Type::i64(), Type::u8()}, Type::void_(), rt_native_byte});
-  out.emplace("kit.rt.linkProject",
-              NativeEntry{{u8view, Type::i32(), u8view, Type::i32(), u8view, Type::i32(), u8view, Type::i32()},
-                          u8arr, rt_link_project});
   out.emplace("kit.rt.precompile", NativeEntry{{u8view, Type::i32()}, u8arr_null, rt_precompile});
   out.emplace("kit.rt.runImage",
               NativeEntry{{u8view, Type::i32(), u8view, Type::i32(), u8view, Type::i32(), Type::i64(), Type::i64(),

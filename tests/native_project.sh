@@ -184,7 +184,9 @@ reject 'invalid static archive'
 rm "$work/second.a"
 "$ar" rcs "$work/second.a" "$work/b.o"
 
-(export CC=kit-missing-cc; reject kit-missing-cc)
+mkdir "$work/temp"
+(export TMPDIR="$work/temp" CC=kit-missing-cc; reject kit-missing-cc)
+test -z "$(ls -A "$work/temp")"
 (export CXX=kit-missing-cxx; reject kit-missing-cxx)
 # Hide the manifest after the parent compiled the project. The linked child
 # must use the exact same image, including pruned functions and selected tests.

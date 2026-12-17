@@ -102,10 +102,8 @@ private fun linkProject(
     image: ImgImage, bytes: ReadOnlyArray<UByte>, libs: ArrayList<String>, request: JsonObject
 ): CompileError!Unit {
     val source = try nativeBindingSource(image)
-    val result = toolLinkProject(source, libs, bytes, request.toJson())
-    val status = parseUnsignedLong(result)
-    if (status >= 0L) exitProcess(status.toInt())
-    return CompileError("kit: $result", null)
+    val status = try runLinkedCompiler(source, libs, bytes, request.toJson())
+    exitProcess(status)
 }
 
 private fun invalidRequest(): Nothing = exitWithError("kit: invalid native project request")

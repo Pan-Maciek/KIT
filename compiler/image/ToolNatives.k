@@ -122,26 +122,23 @@ internal fun toolRunTest(kimg: ReadOnlyArray<UByte>, testName: String, gcStress:
     return try? stringFromBytes(err, err.size) ?: "test failed"
 }
 
-@Native("kit.rt.linkProject")
-private external fun rtLinkProject(
-    source: ReadOnlyArray<UByte>, sourceLen: Int,
-    archives: ReadOnlyArray<UByte>, archivesLen: Int,
-    program: ReadOnlyArray<UByte>, programLen: Int,
-    request: ReadOnlyArray<UByte>, requestLen: Int
-): Array<UByte>
+@Native("kit.rt.makeTempDirectory")
+private external fun rtMakeTempDirectory(): Array<UByte>?
 
-// The child status or a host diagnostic.
-internal fun toolLinkProject(
-    source: String, archives: ArrayList<String>, program: ReadOnlyArray<UByte>, request: String
-): String {
-    val c = source.toByteArray()
-    val libs = ByteBuffer()
-    for (path in archives) {
-        libs.putAll(path)
-        libs.put(0.toUByte())
-    }
-    val l = libs.toImmutableArray()
-    val r = request.toByteArray()
-    val result = rtLinkProject(c, c.size, l, l.size, program, program.size, r, r.size)
-    return try? stringFromBytes(result, result.size) ?: "native project link failed"
+@Native("kit.rt.removeTree")
+private external fun rtRemoveTree(path: ReadOnlyArray<UByte>, pathLen: Int): Boolean
+
+@Native("kit.rt.hostIsApple")
+private external fun rtHostIsApple(): Boolean
+
+internal fun toolMakeTempDirectory(): String? {
+    val raw = rtMakeTempDirectory() ?: return null
+    return try? stringFromBytes(raw, raw.size)
 }
+
+internal fun toolRemoveTree(path: String) {
+    val p = path.toByteArray()
+    rtRemoveTree(p, p.size)
+}
+
+internal fun toolHostIsApple(): Boolean = rtHostIsApple()
