@@ -440,3 +440,28 @@ private fun genericVirtualListScore(): Int {
 fun genericVirtualListDefaults() {
     assertThat(genericVirtualListScore()).isEqualTo(6000 + 400 + 10 + 2)
 }
+
+// Ported from integration/generics.cpp (generics_containers): sums over generic containers.
+@Test
+fun genericsContainerSums() {
+    val ints = ArrayList<Int>()
+    for (i in 0 until 100) ints.add(i)
+    var sum = 0
+    for (x in ints) sum += x
+    assertThat(sum).isEqualTo(4950)
+    val bools = ArrayList<Boolean>()
+    for (i in 0 until 11) bools.add(i % 2 == 0)
+    var count = 0
+    for (b in bools) if (b) count++
+    assertThat(count).isEqualTo(6)
+}
+
+// Ported from integration/generics.cpp (generics_default_and_nullable_params): defaults and nullable parameters.
+@Test
+fun genericsDefaultsAndNullableParams() {
+    val nothing: Int? = null
+    assertThat(nothing ?: 0).isEqualTo(0)
+    val some: Int? = 3
+    assertThat(some ?: 0).isEqualTo(3)
+    assertThat(gbIdentity<Int?>(7) ?: 0).isEqualTo(7)
+}
