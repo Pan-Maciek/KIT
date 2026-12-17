@@ -2,13 +2,6 @@
 -- 4 calls: error
   ! null reference in 'closure.call'
   !   at call_null (block 'entry')  [no newline]
-== call_div(0)
--- 4 calls: error
-  ! division by zero
-  !   at div_lam (block 'entry')
-  !   at call_div (block 'entry')  [no newline]
-== test_rec(10)
--- 4 calls: ok 10
 == test_rec(20)
 -- 2 calls: error
   ! stack overflow (more than 8 frames)

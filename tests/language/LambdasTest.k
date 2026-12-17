@@ -390,3 +390,171 @@ fun closuresCaptureMutableCell() {
     step(4)
     assertThat(n).isEqualTo(7)
 }
+
+// ---- ported from tests/integration/closures.cpp ----------------------------
+
+class CcCell(var n: Int)
+class CcPair(val inc: () -> Int, val read: () -> Int)
+
+private fun ccMakeStep(start: Int, delta: Int): CcPair {
+    var n = start
+    return CcPair({ n += delta; n }, { n })
+}
+
+private fun ccEscapingCell(): Int {
+    val p = ccMakeStep(10, 5)
+    val a = p.inc()
+    val b = p.inc()
+    val c = p.read()
+    return a + b + c
+}
+
+private fun ccMixedAndLastUse(): Int {
+    val one = 1
+    val c0 = one + 1
+    val s = "hello"
+    val d = 4.0
+    val cell = CcCell(3)
+    val flag = true
+    val add1: (Int) -> Int = { x -> x + 1 }
+    val m: (Int) -> Int = { x ->
+        var acc = c0 + s.length + d.toInt() + cell.n + add1(x)
+        if (flag) acc += 1
+        acc
+    }
+    return m(10) + m(10)
+}
+
+private fun ccLargeClosure(): Int {
+    val a0 = 7
+    val a1 = CcCell(100)
+    val a2 = 7
+    val a3 = CcCell(200)
+    val a4 = 7
+    val a5 = 7
+    val a6 = 7
+    val a7 = 7
+    val a8 = 7
+    val a9 = 7
+    val a10 = 7
+    val a11 = 7
+    val a12 = 7
+    val a13 = 7
+    val a14 = 30
+    val a15 = 40
+    val f: () -> Int = {
+        // every value is captured; only some contribute to the result
+        val unused = a4 + a5 + a6 + a7 + a8 + a9 + a10 + a11 + a12 + a13
+        a0 + a2 + a1.n + a3.n + a14 + a15 + (unused - unused)
+    }
+    return f()
+}
+
+@Test
+fun closuresCapturesCellsAndLargeEnvironments() {
+    assertThat(ccEscapingCell()).isEqualTo(55)
+    assertThat(ccMixedAndLastUse()).isEqualTo(52)
+    assertThat(ccLargeClosure()).isEqualTo(384)
+}
+
+class CcBox<T>(var v: T)
+
+private fun <T> ccMakeSwapper(init: T): (T) -> T {
+    val b = CcBox<T>(init)
+    return { next ->
+        val old = b.v
+        b.v = next
+        old
+    }
+}
+
+private fun ccGenericClosures(): Int {
+    val fi = ccMakeSwapper<Int>(10)
+    val a = fi(25)
+    val b = fi(99)
+    val fs = ccMakeSwapper<String>("kit")
+    fs("closure")
+    val r2 = fs("done")
+    return a + b + r2.length
+}
+
+private fun ccMakeMul(k: Int): (Int) -> Int = { x -> k * x }
+private fun ccApplyTwice(f: (Int) -> Int, x: Int): Int = f(f(x))
+
+private fun ccHigherOrderArray(): Int {
+    val arr = Array<((Int) -> Int)?>(2) { null }
+    arr[0] = ccMakeMul(2)
+    arr[1] = ccMakeMul(3)
+    return ccApplyTwice(arr[0]!!, 5) + ccApplyTwice(arr[1]!!, 5)
+}
+
+private fun ccVoidClosure(): Int {
+    val b = CcBox<Int>(100)
+    val f: (Int) -> Unit = { d -> b.v += d }
+    f(23)
+    return b.v
+}
+
+private fun ccTypeOps(doCastFail: Boolean): Int {
+    val f: Any = { x: CcBox<Int>? -> CcBox<Int>(77) }
+    if (f !is (CcBox<Int>?) -> CcBox<Int>) return -1
+    if (f is CcBox<Int>) return -1
+    if (f is (Long) -> Int) return -1
+    if (f is (CcBox<Int>) -> CcBox<Int>?) return -1
+    val casted = f as (CcBox<Int>?) -> CcBox<Int>
+    val ans = casted(CcBox<Int>(1)).v
+    val nothing: Any? = null
+    if (nothing is (Int) -> Int) return -1
+    val nullCast = nothing as ((Int) -> Int)?
+    if (nullCast != null) return -1
+    if (doCastFail) {
+        val bad = f as (Int) -> Int
+        return bad(0)
+    }
+    return ans
+}
+
+private fun <T> ccCallDeferred(runBad: Boolean, x: T): Int {
+    if (runBad) {
+        val f: (T) -> T = { v -> v }
+        f(x)
+    }
+    return 42
+}
+
+@Test
+fun closuresHigherOrderGenericsAndTypeOps() {
+    assertThat(ccGenericClosures()).isEqualTo(42)
+    assertThat(ccHigherOrderArray()).isEqualTo(65)
+    assertThat(ccVoidClosure()).isEqualTo(123)
+    assertThat(ccTypeOps(false)).isEqualTo(77)
+    val e = assertThrows { ccTypeOps(true) }
+    assertThat(e.message).isEqualTo(
+        "cannot cast fn<(language.lambdas.CcBox<i32>?) -> language.lambdas.CcBox<i32>> to fn<(i32) -> i32>")
+    assertThat(ccCallDeferred<Int>(false, 1)).isEqualTo(42)
+    assertThat(ccCallDeferred<Int>(true, 1)).isEqualTo(42)
+}
+
+private fun ccCallDiv(d: Int): Int {
+    val k = 100
+    val f: (Int) -> Int = { x -> k / x }
+    return f(d)
+}
+
+class CcSelf(var fn: ((Int) -> Int)?)
+
+private fun ccRec(n: Int): Int {
+    val self = CcSelf(null)
+    val f: (Int) -> Int = { m -> if (m <= 0) 0 else self.fn!!(m - 1) + 1 }
+    self.fn = f
+    return f(n)
+}
+
+@Test
+fun closuresErrorsAndRecursion() {
+    val e = assertThrows { ccCallDiv(0) }
+    assertThat(e.message.contains("division by zero")).isTrue()
+    assertThat(e.stackTrace.contains(".ccCallDiv.__lam")).isTrue()
+    assertThat(e.stackTrace.contains(".ccCallDiv (")).isTrue()
+    assertThat(ccRec(10)).isEqualTo(10)
+}

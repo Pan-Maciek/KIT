@@ -1,6 +1,0 @@
-== test_escaping_cell()
--- 4 calls: ok 55
-== test_mixed_and_last_use()
--- 4 calls: ok 52
-== test_large_closure()
--- 4 calls: ok 384

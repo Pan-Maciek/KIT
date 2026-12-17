@@ -19,14 +19,6 @@ Module load(std::string_view src) {
   return std::move(*m);
 }
 
-int32_t run_i32(const Module& m, std::string_view fn) {
-  Vm vm(m);
-  auto r = vm.call(fn, {});
-  if (!r) std::println(stderr, "  runtime error: {}", r.error());
-  REQUIRE(r.has_value());
-  return r->as_i32();
-}
-
 std::string parse_error(std::string_view src) {
   auto m = parse_module(src, "t.kir");
   return m ? std::string() : m.error();
@@ -213,8 +205,6 @@ TEST(linking_compiled_modules) {
 
 TEST(linking_overloads_share_a_name) {
   Module m = load(kOverloads);
-  // Slot 0 is implemented by V, slot 1 is the interface's default; both calls bind by signature, not by name.
-  CHECK_EQ(run_i32(m, "main"), 30 + 2 + 1);
   CHECK(m.functions[3].name == m.functions[4].name);
   // The text and image forms keep the signatures and round trip.
   std::string text = print_module(m);

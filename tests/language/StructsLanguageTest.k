@@ -865,3 +865,270 @@ fun hotStructLoopIsCorrect() {
     }
     assertThat(sum).isEqualTo(300000L)
 }
+
+// ---- ported from the KIR cases in tests/integration/structs.cpp ------------
+
+struct KsPoint(var x: Int, var y: Int) {
+    fun sum(): Int = x + y
+    fun bump() { x += 1 }
+}
+
+private fun ksMutateCopy(p: KsPoint): Int {
+    var r = p
+    r.bump()
+    return r.sum()
+}
+
+private fun ksCopies(): Int {
+    var a = KsPoint(3, 4)
+    var b = a
+    b.bump()
+    val s = ksMutateCopy(a)
+    return s * 10000 + a.sum() * 100 + b.sum()
+}
+
+@Test
+fun structCopySemantics() {
+    assertThat(ksCopies()).isEqualTo(8 * 10000 + 7 * 100 + 8)
+    assertThat(Array<KsPoint>(1)[0].sum()).isEqualTo(0)
+}
+
+// Flat array of structs: in-place writes, copies out, whole stores.
+private fun ksArrays(): Int {
+    val pts = Array<KsPoint>(100)
+    for (i in 0 until 100) {
+        pts[i].x = i
+        pts[i].y = i * 2
+    }
+    var p = pts[5]
+    p.bump()
+    pts[0] = p
+    var acc = 0
+    for (i in 0 until 100) acc += pts[i].sum()
+    return acc
+}
+
+// A `ref var` into an array keeps the array alive (and follows it when it moves).
+private fun ksInterior(): Int {
+    var pts = Array<KsPoint>(3)
+    ref var r = pts[2]
+    pts = Array<KsPoint>(0)
+    for (i in 0 until 50) {
+        val junk = Array<Int>(1000) { 0 }
+    }
+    r.y = 77
+    return r.y + pts.size
+}
+
+@Test
+fun structArraysAndRefs() {
+    assertThat(ksArrays()).isEqualTo(3 * 4950 + 16)
+    assertThat(ksInterior()).isEqualTo(77)
+}
+
+class KsShape(var pos: KsPoint)
+
+trait KsTaker { fun take(p: KsPoint): KsPoint }
+class KsBox : KsTaker {
+    override fun take(p: KsPoint): KsPoint {
+        var q = p
+        q.bump()
+        return q
+    }
+}
+
+private fun ksClassField(): Int {
+    val s = KsShape(KsPoint(0, 0))
+    s.pos = KsPoint(10, 20)
+    s.pos.bump()
+    var q = s.pos
+    s.pos.bump()
+    return q.sum() * 100 + s.pos.sum()
+}
+
+private fun ksVirtualCall(): Int {
+    val t: KsTaker = KsBox()
+    val p = KsPoint(5, 6)
+    val q = t.take(p)
+    return p.sum() * 100 + q.sum()
+}
+
+private fun ksClosureCall(): Int {
+    val k = 100
+    val f: (KsPoint) -> KsPoint = { p ->
+        var r = p
+        r.x += k
+        r
+    }
+    val p = KsPoint(5, 6)
+    val q = f(p)
+    return p.sum() * k + q.sum()
+}
+
+@Test
+fun structInClassAndVirtualCalls() {
+    assertThat(ksClassField()).isEqualTo(31 * 100 + 32)
+    assertThat(ksVirtualCall()).isEqualTo(11 * 100 + 12)
+    assertThat(ksClosureCall()).isEqualTo(11 * 100 + 111)
+}
+
+struct KsAlwaysEqual(var x: Int, var y: Int) {
+    operator fun equals(other: KsAlwaysEqual): Boolean = true
+    override fun hashCode(): ULong = 0uL
+}
+
+private fun <T> ksGenericEq(a: T, b: T): Boolean = a == b
+
+@Test
+fun structEqualityFunctionIsUsed() {
+    val a = KsAlwaysEqual(0, 0)
+    var b = KsAlwaysEqual(0, 0)
+    b.x = 1
+    assertThat(ksGenericEq(a, b)).isTrue()
+}
+
+struct KsOne(var x: Int)
+
+@Test
+fun structAndPrimitiveBoxesUnbox() {
+    val a: Any = KsOne(4)
+    val b: Any = 5
+    assertThat((a as KsOne).x.toLong() + (b as Int).toLong()).isEqualTo(9L)
+    val c: Any = Point(1, 2)
+    assertThat((c as Point).y.toLong()).isEqualTo(2L)
+}
+
+// S2: a local smart-cast from a box holds a reference; the struct read from it is a copy.
+private fun ksSmartCastCopy(): Int {
+    var a: Any = KsOne(1)
+    var p = a as KsOne
+    p.x = 9
+    var n = 0
+    if (a is KsOne) n = a.x
+    return p.x * 100 + (a as KsOne).x * 10 + n
+}
+
+@Test
+fun smartCastCopiesAreValues() {
+    assertThat(ksSmartCastCopy()).isEqualTo(911)
+}
+
+// S4: `is` in a `when` branch follows the rules of `is`.
+struct KsWhenP(val x: Int)
+struct KsWhenQ(val y: Int)
+var ksWhenEvals = 0
+fun ksWhenPick(a: Any?): Any? { ksWhenEvals++; return a }
+fun ksWhenT(a: Any?): Int {
+    if (a is KsWhenP) {
+        return when (a) {      // tests the box `a` already holds
+            is KsWhenP -> a.x
+            else -> 0
+        }
+    }
+    return when (ksWhenPick(a)) {
+        null -> -2
+        !is KsWhenP -> when (a) {
+            is KsWhenQ -> a.y
+            else -> -1
+        }
+        else -> 5
+    }
+}
+
+@Test
+fun whenTypeTestsOnStructs() {
+    val result = ksWhenT(KsWhenP(7)) * 10000 + ksWhenT(KsWhenQ(3)) * 1000 + (ksWhenT("s") + 2) * 100 +
+        (ksWhenT(null) + 3) * 10 + ksWhenEvals
+    assertThat(result).isEqualTo(73113)
+}
+
+// ---- primitive boxing ------------------------------------------------------
+
+class PbHolder(var a: Any?)
+var pbGlobal: Any = 0
+fun pbId(a: Any): Any = a
+fun pbShow(a: Any?): String = "$a"
+fun pbPick(x: Int): String = "int"
+fun pbPick(x: Any): String = "any"
+fun pbKind(a: Any?): String = when (a) {
+    null -> "null"
+    is Int -> "Int ${a + 1}"
+    is Long -> "Long ${a * 2L}"
+    is Double -> "Double ${a + 0.5}"
+    is Boolean -> "Boolean ${!a}"
+    is Char -> "Char $a"
+    is Byte -> "Byte $a"
+    is UByte -> "UByte $a"
+    is Short -> "Short $a"
+    is UShort -> "UShort $a"
+    is UInt -> "UInt $a"
+    is ULong -> "ULong $a"
+    is String -> "String $a"
+    is Point -> "Point ${a.x}"
+    else -> "other"
+}
+
+fun pbKinds(): Boolean {
+    var s = ""
+    for (x in arrayOf<Any?>(null, 1, 2L, 1.5, true, 'c', (-3).toByte(), 200.toUByte(), (-4).toShort(),
+        500.toUShort(), 7u, 8uL, "s", Point(9, 0), PbHolder(null))) s = s + pbKind(x) + ";"
+    return s == "null;Int 2;Long 4;Double 2.0;Boolean false;Char c;Byte -3;UByte 200;Short -4;UShort 500;" +
+        "UInt 7;ULong 8;String s;Point 9;other;"
+}
+fun pbConversions(): Boolean {
+    val a: Any = 1
+    if (!(a is Int && a !is Long && a.equals(1) && !a.equals(2) && !(a as Any).equals(1L) && a.hashCode() == hashOf(1))) return false
+    if (pbPick(1) != "int" || pbPick(a as Any) != "any" || "${pbId(5)}${pbShow(null)}${pbShow(3)}" != "5null3") return false
+    if (1.toString() + 'c'.toString() + 2.5.toString() != "1c2.5" || !5.equals(5) || 5.equals(6) ||
+        5.hashCode() != hashOf(5)) return false
+    var k: Int? = null
+    if (k?.toString() != null) return false
+    k = 3
+    if (k?.toString() != "3" || k.toString() != "3") return false
+    var i: Int? = null
+    val none: Any? = i
+    if (pbShow(i) != "null") return false
+    i = 4
+    val some: Any? = i
+    val elvis: Any? = i ?: "none"
+    var p: Point? = null
+    if (pbKind(p) != "null") return false
+    p = Point(2, 0)
+    val boxed: Any? = p
+    pbGlobal = 10
+    val h = PbHolder(1.5)
+    h.a = 'z'
+    val pickIf: Any = if (pbGlobal is Int) 2 else "no"
+    val f: () -> Any = { 7 }
+    return none == null && "$some $elvis" == "4 4" && pbKind(boxed) == "Point 2" && pbGlobal as Int == 10 &&
+        (pbGlobal as? Long) == null && (pbGlobal as? Int) == 10 && pbKind(h.a) == "Char z" && "$pickIf ${f()}" == "2 7"
+}
+fun pbCollections(): Boolean {
+    val l = ArrayList<Any>()
+    l.add(1)
+    l.add("two")
+    val s = HashSet<Any>()
+    s.add(1)
+    s.add(1)
+    s.add(1L)
+    s.add(0.0 / 0.0)
+    s.add(0.0 / 0.0)
+    val m = HashMap<Any, Int>()
+    m[1] = 2
+    var sum = 0L
+    val keep = ArrayList<Any>()
+    for (n in 0 until 20000) {
+        val v: Any = n
+        if (v is Int) sum += v.toLong()
+        if (n % 1000 == 0) keep.add(v)
+    }
+    return l.contains(1) && !l.contains(3) && s.size() == 3 && s.contains(1) && m[1] == 2 && m[2] == null &&
+        sum == 199990000L && keep[3].equals(3000)
+}
+
+@Test
+fun primitiveBoxing() {
+    assertTrue(pbKinds(), "kinds")
+    assertTrue(pbConversions(), "conversions")
+    assertTrue(pbCollections(), "collections")
+}

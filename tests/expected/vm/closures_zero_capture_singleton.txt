@@ -1,2 +1,0 @@
-== call_many()
--- 4 calls: ok 5650

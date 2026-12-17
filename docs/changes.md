@@ -99,7 +99,8 @@ which `FnLowerer` in [Lower.k](../compiler/lowering/Lower.k) calls for each lamb
 [ProgramLowering](../compiler/lowering/ProgramLowering.k) names and emits the module's
 cell class for captured mutable locals.
 Test syntax and boxing with `build/kit_tests front_lambda`. For changes to capture
-layout or execution also check [closure integration tests](../tests/integration/closures.cpp).
+layout or execution also check [lambda runtime tests](../tests/language/LambdasTest.k) and
+[closure integration tests](../tests/integration/closures.cpp).
 
 ## Error values
 

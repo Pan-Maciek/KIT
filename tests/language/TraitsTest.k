@@ -231,3 +231,23 @@ fun traitsInitOrder() {
         println(log)
     }).isEqualTo("f1;f2;C-init;T-init;\n")
 }
+
+// Ported from tests/integration/linking.cpp: overloads share a name and bind by signature.
+trait OvSink {
+    fun put(x: Int): Int = x
+    fun put(s: String): Int = 2
+}
+class OvSinkImpl : OvSink {
+    override fun put(x: Int): Int = 30
+}
+private fun ovAbs(x: Int): Int = x
+private fun ovAbs(x: Long): Long = x
+
+@Test
+fun traitsOverloadsShareAName() {
+    val w: OvSink = OvSinkImpl()
+    val d = ovAbs(7L)
+    // put(Int) is implemented by the class, put(String) is the trait's default.
+    assertThat(w.put(1) + w.put("x") + ovAbs(1)).isEqualTo(30 + 2 + 1)
+    assertThat(d).isEqualTo(7L)
+}

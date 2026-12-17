@@ -1,6 +1,6 @@
 // Structs and byrefs (docs/internals/ir.md "Structs"): layouts, copies, byref field
-// access, byte views, the verifier's rules and image round trips. Every program
-// runs with a normal heap and in GC stress mode.
+// access, byte views, the verifier's rules and image round trips. Runtime behaviour
+// is tested in tests/language/StructsLanguageTest.k.
 
 #include <cstring>
 
@@ -21,20 +21,6 @@ Module load(std::string_view src) {
   REQUIRE(m.has_value());
   return std::move(*m);
 }
-
-int64_t run(const Module& m, std::string_view fn, std::vector<Value> args = {}) {
-  int64_t result = 0;
-  for (bool stress : {false, true}) {
-    Vm vm(m, HeapOptions{.stress = stress});
-    auto r = vm.call(fn, args);
-    if (!r) std::println(stderr, "  runtime error (stress={}): {}", stress, r.error());
-    REQUIRE(r.has_value());
-    if (!stress) result = r->as_i64();
-    else CHECK_EQ(r->as_i64(), result);
-  }
-  return result;
-}
-
 
 void expect_contains(const std::string& haystack, std::string_view needle) {
   if (haystack.find(needle) == std::string::npos) {
@@ -393,28 +379,6 @@ end
 
 }  // namespace
 
-TEST(struct_copy_semantics) {
-  Module m = load(kStructs);
-  // mutate_copy sees 4+4 = 8; `a` stays 3+4 = 7; `b` was bumped to 4+4 = 8.
-  CHECK_EQ(run(m, "copies"), 8 * 10000 + 7 * 100 + 8);
-  CHECK_EQ(run(m, "zeroed"), 0);
-}
-
-TEST(struct_arrays_and_byrefs) {
-  Module m = load(kStructs);
-  // Sum of i + 2i over 0..99, with element 0 replaced by element 5 bumped: (6 + 10).
-  CHECK_EQ(run(m, "arrays"), 3 * 4950 + 16);
-  CHECK_EQ(run(m, "interior"), 77);
-}
-
-TEST(struct_in_class_and_virtual_calls) {
-  Module m = load(kStructs);
-  // q was copied after one bump (11 + 20), the field then had two (12 + 20).
-  CHECK_EQ(run(m, "class_field"), 31 * 100 + 32);
-  CHECK_EQ(run(m, "virtual_call"), 11 * 100 + 12);
-  CHECK_EQ(run(m, "closure_call"), 11 * 100 + 111);
-}
-
 TEST(struct_print_and_image_round_trip) {
   Module m = load(kStructs);
   const std::string text = print_module(m);
@@ -425,15 +389,6 @@ TEST(struct_print_and_image_round_trip) {
 }
 
 namespace {
-
-// A .k program's `main(): Long`, normal and in GC stress mode.
-int64_t run_k(std::string_view src) {
-  auto r = compile(src, "s.k");
-  if (!r.ok()) std::println(stderr, "  {}", r.error_text);
-  CHECK(!r.verifier_failed);
-  REQUIRE(r.ok());
-  return run(*r.module, "main");
-}
 
 std::string errors_k(std::string_view src) {
   auto r = compile(src, "s.k");
@@ -452,8 +407,6 @@ struct Point(var x: Int, var y: Int) {
     fun moved(dx: Int): Point = Point(x + dx, y)
 }
 )";
-
-int64_t run_point(std::string_view body) { return run_k(std::string(kPoint) + std::string(body)); }
 
 }  // namespace
 
@@ -484,7 +437,6 @@ fun main(): Long {
   for (const ClassInfo& c : m.classes) int_box = int_box || (c.is_box() && c.box_of == Type::i32());
   CHECK(int_box);
   CHECK(print_module(m).find("  box struct<P> value\n") != std::string::npos);
-  CHECK_EQ(run(m, "main"), 9);
 
   constexpr std::string_view kBoxText = R"(struct P size 4 align 4
   field x: i32 at 0
@@ -609,18 +561,7 @@ fun main() {}
   CHECK_EQ(copies, 3);
   expect_contains(e, "cannot assign to 'y': the struct is a copy");
   expect_contains(e, "'ref var' needs a struct that is stored");
-  CHECK_EQ(run_k(R"(import kit.core.*;
-struct P(var x: Int)
-fun main(): Int {
-    var a: Any = P(1)
-    var p = a as P
-    p.x = 9
-    var n = 0
-    if (a is P) n = a.x
-    return p.x * 100 + (a as P).x * 10 + n
-}
-)"),
-           911);
+
 }
 
 // S4: `is` in a `when` branch follows the rules of `is`.
@@ -649,30 +590,6 @@ fun test2(n: Int): Boolean = when (n) {
 fun main() {}
 )"),
                   "'is' requires a reference operand, found Int");
-  CHECK_EQ(run_k(R"(import kit.core.*;
-struct P(val x: Int)
-struct Q(val y: Int)
-var evals = 0
-fun pick(a: Any?): Any? { evals++; return a }
-fun t(a: Any?): Int {
-    if (a is P) {
-        return when (a) {      // tests the box `a` already holds
-            is P -> a.x
-            else -> 0
-        }
-    }
-    return when (pick(a)) {
-        null -> -2
-        !is P -> when (a) {
-            is Q -> a.y
-            else -> -1
-        }
-        else -> 5
-    }
-}
-fun main(): Int = t(P(7)) * 10000 + t(Q(3)) * 1000 + (t("s") + 2) * 100 + (t(null) + 3) * 10 + evals
-)"),
-           7 * 10000LL + 3 * 1000LL + 1 * 100LL + 1 * 10LL + 3);
 }
 TEST(struct_lang_boxing_errors) {
   const std::string e = errors_k(std::string(kPoint) + R"(
@@ -687,7 +604,6 @@ fun main() {
   expect_contains(e, "only structs derive from 'ValueType'");
   expect_contains(e, "operator '==' cannot be applied to Any and Point");
   expect_contains(e, "'is' requires a reference operand, found Int");
-  CHECK_EQ(run_point("fun main(): Long { val x: Any = Point(1, 2); return (x as Point).y.toLong() }\n"), 2);
 }
 
 TEST(struct_lang_generic_errors) {
@@ -700,99 +616,8 @@ fun main() {
   expect_contains(e, "cannot assign to 'x': the struct is a copy");
 }
 
-// A primitive converts to `Any` by boxing, and `is`, `as` and smart casts read it back. `main` returns the
-// number of the first check that fails, or 0.
-TEST(struct_lang_primitive_boxing) {
-  CHECK_EQ(run_point(R"(
-class H(var a: Any?)
-var g: Any = 0
-fun id(a: Any): Any = a
-fun show(a: Any?): String = "$a"
-fun pick(x: Int): String = "int"
-fun pick(x: Any): String = "any"
-fun kind(a: Any?): String = when (a) {
-    null -> "null"
-    is Int -> "Int ${a + 1}"
-    is Long -> "Long ${a * 2L}"
-    is Double -> "Double ${a + 0.5}"
-    is Boolean -> "Boolean ${!a}"
-    is Char -> "Char $a"
-    is Byte -> "Byte $a"
-    is UByte -> "UByte $a"
-    is Short -> "Short $a"
-    is UShort -> "UShort $a"
-    is UInt -> "UInt $a"
-    is ULong -> "ULong $a"
-    is String -> "String $a"
-    is Point -> "Point ${a.x}"
-    else -> "other"
-}
-
-fun kinds(): Boolean {
-    var s = ""
-    for (x in arrayOf<Any?>(null, 1, 2L, 1.5, true, 'c', (-3).toByte(), 200.toUByte(), (-4).toShort(),
-        500.toUShort(), 7u, 8uL, "s", Point(9, 0), H(null))) s = s + kind(x) + ";"
-    return s == "null;Int 2;Long 4;Double 2.0;Boolean false;Char c;Byte -3;UByte 200;Short -4;UShort 500;" +
-        "UInt 7;ULong 8;String s;Point 9;other;"
-}
-fun conversions(): Boolean {
-    val a: Any = 1
-    if (!(a is Int && a !is Long && a.equals(1) && !a.equals(2) && !(a as Any).equals(1L) && a.hashCode() == hashOf(1))) return false
-    if (pick(1) != "int" || pick(a as Any) != "any" || "${id(5)}${show(null)}${show(3)}" != "5null3") return false
-    if (1.toString() + 'c'.toString() + 2.5.toString() != "1c2.5" || !5.equals(5) || 5.equals(6) ||
-        5.hashCode() != hashOf(5)) return false
-    var k: Int? = null
-    if (k?.toString() != null) return false
-    k = 3
-    if (k?.toString() != "3" || k.toString() != "3") return false
-    var i: Int? = null
-    val none: Any? = i
-    if (show(i) != "null") return false
-    i = 4
-    val some: Any? = i
-    val elvis: Any? = i ?: "none"
-    var p: Point? = null
-    if (kind(p) != "null") return false
-    p = Point(2, 0)
-    val boxed: Any? = p
-    g = 10
-    val h = H(1.5)
-    h.a = 'z'
-    val pickIf: Any = if (g is Int) 2 else "no"
-    val f: () -> Any = { 7 }
-    return none == null && "$some $elvis" == "4 4" && kind(boxed) == "Point 2" && g as Int == 10 &&
-        (g as? Long) == null && (g as? Int) == 10 && kind(h.a) == "Char z" && "$pickIf ${f()}" == "2 7"
-}
-fun collections(): Boolean {
-    val l = ArrayList<Any>()
-    l.add(1)
-    l.add("two")
-    val s = HashSet<Any>()
-    s.add(1)
-    s.add(1)
-    s.add(1L)
-    s.add(0.0 / 0.0)
-    s.add(0.0 / 0.0)
-    val m = HashMap<Any, Int>()
-    m[1] = 2
-    var sum = 0L
-    val keep = ArrayList<Any>()
-    for (n in 0 until 20000) {
-        val v: Any = n
-        if (v is Int) sum += v.toLong()
-        if (n % 1000 == 0) keep.add(v)
-    }
-    return l.contains(1) && !l.contains(3) && s.size() == 3 && s.contains(1) && m[1] == 2 && m[2] == null &&
-        sum == 199990000L && keep[3].equals(3000)
-}
-fun main(): Long {
-    if (!kinds()) return 1L
-    if (!conversions()) return 2L
-    if (!collections()) return 3L
-    return 0L
-}
-)"),
-           0);
+// Operators and type tests on a boxed primitive.
+TEST(struct_lang_primitive_boxing_errors) {
   const std::string e = errors_k("fun main() {\n val a: Any = 1\n val s = \"\"\n println(\"${a == 1} ${s is Int}\")\n}\n");
   expect_contains(e, "operator '==' cannot be applied to Any and Int");
   expect_contains(e, "String is never Int");
@@ -823,42 +648,3 @@ fun main() {
   expect_contains(e, "operator '==' cannot be applied to Point and Int");
 }
 
-TEST(struct_equality_functions) {
-  // Named in the struct's declaration; the text and image forms keep them.
-  const char* src = R"(
-struct P size 8 align 4
-  field x: i32 at 0
-  field y: i32 at 4
-  equals P.eq
-end
-interface Any
-  virtual equals(ref<Any>): bool
-  virtual hashCode(): u64
-end
-fun P.eq(%a: struct<P>, %b: struct<P>): bool
-  regs %r: bool
-entry:
-  %r = const.bool true
-  ret %r
-end
-fun main(): i64
-  regs %a: struct<P>, %b: struct<P>, %ra: byref<struct<P>>, %x: byref<i32>, %one: i32, %e: bool, %n: i64
-entry:
-  %a = default
-  %b = default
-  %ra = ref.local %b
-  %x = ref.field %ra, P::x
-  %one = const.i32 1
-  ref.store.i32 %x, %one
-  %e = call.t Any::equals(%a, %b)
-  br %e, yes, no
-yes:
-  %n = const.i64 1
-  ret %n
-no:
-  %n = const.i64 0
-  ret %n
-end
-)";
-  CHECK_EQ(run(load(src), "main", {}), 1);
-}
