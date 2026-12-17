@@ -20,7 +20,14 @@ cp "$("$clang" -print-resource-dir)/include/stdint.h" "$tmp/include/"
 # Keep the loader and glibc matched to the running host. Other tool dependencies
 # (including shared LLVM in distro builds) travel with the tools.
 for tool in "$clang" "$lld"; do
-    ldd "$tool" | awk '$2 == "=>" && $3 ~ /^\// {print $1, $3}' |
+    # Local LLVM package paths may contain spaces. Strip the load address,
+    # not everything after the first path component containing whitespace.
+    LC_ALL=C ldd "$tool" > "$tmp/dependencies"
+    if grep -F '=> not found' "$tmp/dependencies" >&2; then
+        echo "Missing dependencies for $tool" >&2
+        exit 1
+    fi
+    sed -nE 's/^[[:space:]]*([^ ]+) => (\/.*) \(0x[[:xdigit:]]+\)$/\1 \2/p' "$tmp/dependencies" |
     while read -r name path; do
         case "$name" in
             libc.so.*|libm.so.*|libdl.so.*|libpthread.so.*|librt.so.*) continue ;;
@@ -28,6 +35,7 @@ for tool in "$clang" "$lld"; do
         cp -L "$path" "$tmp/lib/$name"
     done
 done
+rm "$tmp/dependencies"
 for name in Scrt1.o crti.o crtbeginS.o crtendS.o crtn.o libstdc++.a libgcc.a libgcc_eh.a \
             libm.so.6 libc.so.6 libc_nonshared.a ld-linux-x86-64.so.2; do
     path=$("$cxx" -print-file-name="$name")

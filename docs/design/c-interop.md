@@ -155,6 +155,29 @@ or path per variable). Builds without bundled LLVM use `cc` and `c++` by default
 sanitizer builds that require matching instrumentation libraries. A damaged LLVM bundle
 reports an error instead of silently switching to host drivers.
 
+#### Pinned Ubuntu build inputs
+
+On Ubuntu 26.04 amd64 with `main` and `universe` enabled, use the optional
+[fetch script](../../tools/fetch-llvm.sh) before configuring a fresh Debug tree:
+
+```sh
+tools/fetch-llvm.sh build/llvm-pinned
+bin="$PWD/build/llvm-pinned/llvm-21-input/usr/lib/llvm-21/bin"
+cmake -S . -B build -DKIT_BUNDLE_LLVM=ON \
+    -DKIT_CLANG="$bin/clang" -DKIT_LLD="$bin/ld.lld"
+cmake --build build --target kit_exe -j1
+ctest --test-dir build -R '^c_interop_project$' --output-on-failure
+```
+
+This downloads, verifies by SHA-256 and extracts Clang, LLD, Clang headers,
+libclang-cpp and libLLVM from the same LLVM 21.1.8 package revision. No root
+access is required. Preserve `build/llvm-pinned/debs/` to repeat the extraction
+in a fresh tree without network access or if the revision leaves the apt index.
+The script does not overwrite an existing extraction. This pins LLVM, **not**
+the entire sysroot: the build host still provides GCC development files, glibc
+and non-LLVM shared dependencies. The integration test relocates the staged
+bundle and exercises `run`, `test` and `build` with no tools on `PATH`.
+
 ### Symbol table instead of dynamic lookup
 
 Without `dlsym`, each native build generates a small C table from the linked IR's reachable

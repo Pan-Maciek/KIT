@@ -47,7 +47,9 @@ For projects with [static C archives](docs/design/c-interop.md#native-toolchain-
 the default Linux x86-64 glibc build bundles Clang and LLD when both are available.
 Use `-DKIT_BUNDLE_LLVM=ON` to require them, optionally setting `KIT_CLANG` and `KIT_LLD`
 to absolute executable paths. Use `OFF` for host tools. Keep `build/kit-native/` beside
-`build/kit` when moving the compiler for native projects.
+`build/kit` when moving the compiler for native projects. On Ubuntu 26.04 amd64,
+[fetch pinned LLVM inputs](docs/design/c-interop.md#pinned-ubuntu-build-inputs)
+without installing Clang or LLD system-wide.
 
 ```sh
 cmake -S . -B build                    # Debug by default
