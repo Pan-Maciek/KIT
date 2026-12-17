@@ -107,6 +107,7 @@ struct alignas(8) MethodTable {
   TypeKind element_kind = TypeKind::Void;  // arrays: element storage kind
   bool is_interface = false;
   bool is_abstract = false;
+  bool is_native_buffer = false;  // hidden slot, never a Kit field
   bool is_any = false;  // `Any`: the supertype of every object; it has no instances
   uint32_t base_size = 0;       // class: instance size incl. header; array: kArrayDataOffset
   uint32_t component_size = 0;  // array: element size; class: 0
@@ -222,6 +223,14 @@ struct Object {
   }
 };
 static_assert(sizeof(Object) == 8);
+
+inline constexpr std::string_view kNativeBufferName = "[std]NativeBuffer";
+
+// One-based index into the owning heap's weak allocation table. Zero means
+// closed (also the safe default for a zero-initialized, unregistered object).
+struct NativeBufferObject : Object {
+  std::size_t slot;
+};
 
 struct ArrayObject : Object {
   uint32_t length;

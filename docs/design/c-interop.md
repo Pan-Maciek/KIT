@@ -1,6 +1,6 @@
 # C interop and JIT intrinsics (draft)
 
-Status: Stages 1, 1b and 1c implemented, 2026-12-17. Native memory remains a proposal. Related: [README](../../README.md#design-goals),
+Status: Stages 1 through 2a implemented, 2026-12-17. C pointer arguments and ownership transfer remain proposals. Related: [README](../../README.md#design-goals),
 [roadmap](../roadmap.md), [IR](../internals/ir.md), [image](../internals/image.md),
 [JIT](../internals/jit.md), and [memory](../internals/memory.md).
 
@@ -279,52 +279,47 @@ The two ownership cases remain distinct:
 2. **Transferred:** C returns an allocation that Kit adopts, or Kit hands an allocation to C
    and C becomes responsible for freeing it. Neither side may free while the other owns it.
 
-### Initial API direction (not implemented)
+### Owned buffers (Stage 2a, implemented)
 
-Start with an owned `kit.native.NativeBuffer` with `allocate(size: Long)`, zero-initialized
-storage, bounds-checked `UByte` access and idempotent `close()`. For the first C borrow,
-accept `NativeBuffer` directly as a parameter: keep the wrapper rooted and pass only its
+```kotlin
+import kit.native.*
+
+val buffer = NativeBuffer.allocate(16L)
+buffer[0L] = 255.toUByte()
+buffer.close()
+```
+
+[NativeBuffer](../../std/kit/native/NativeBuffer.k) provides zero-initialized bytes,
+`Long` sizes and indices, `UByte` elements and idempotent `close()`. Negative sizes
+raise `IllegalArgumentException`; invalid indices raise `IndexOutOfBoundsException`.
+Closing affects all aliases. A closed buffer reports `isClosed == true` and `size == 0L`;
+reading or writing raises `IllegalStateException`. An open zero-length buffer is distinct.
+
+### Wrapper representation and reclamation
+
+The runtime reserves the fieldless `[std]NativeBuffer` class and marks its MethodTable.
+The 16-byte wrapper has a hidden, non-reference slot after its header. Zero denotes a
+closed buffer; otherwise the slot indexes a per-heap table containing a weak owner,
+allocation pointer and byte count. Kit code cannot manufacture a pointer or set the slot.
+The table is not scanned as roots. Only the runtime allocation helper registers owners.
+
+- After young evacuation, forwarding addresses identify live young owners. Old owners
+  stay untouched. Full collections use the mark bitmap and computed slide destinations.
+- Both collectors update weak owners after workers join. Null-owner entries form the
+  deferred reclamation queue. `Heap::after_gc` drains it after copying or sliding, on the
+  mutator thread, without allocating. Each removal moves the last entry into the vacated
+  slot and updates the surviving wrapper. Explicit close removes an entry immediately.
+  Heap teardown releases outstanding allocations, including in embedded test VMs.
+- `HeapStats::native_bytes` counts outstanding payload bytes against the heap limit.
+  Allocation roots the wrapper and retries once after a full collection under pressure.
+  The heap verifier checks ownership and byte accounting. A future concurrent collector
+  must defer cleanup until the liveness decision is final and no mutator can access the owner.
+
+### C borrowing (Stage 2b, proposed)
+
+Accept `NativeBuffer` directly as a parameter: keep the wrapper rooted and pass only its
 payload pointer to C. Reject closed buffers before entering C. Defer pointer types, slices,
 ownership transfer and explicit C-string copies to later slices.
-
-### Wrapper representation
-
-- `NativeBuffer` is a built-in, final runtime type (not user-definable as an owner). It has a
-  fixed hidden payload, separate from managed references:
-  - C pointer (`u64`/raw pointer),
-  - byte length/capacity,
-  - state/ownership flags.
-- The GC recognizes it by object kind or a `MethodTable` flag, not by a naming convention on an
-  arbitrary user class. It is an ordinary GC object for marking/moving purposes; its payload is
-  not scanned as a reference, and C memory never points into the GC heap.
-- Construction allocates with the C allocator (`malloc`/`calloc`) through a runtime helper or
-  `@C` binding and initializes the wrapper as owned. C-returned pointers can be adopted into a
-  wrapper by a runtime helper that marks the allocation as owned.
-- Explicit operations remain useful for deterministic release:
-  - `close()` frees immediately, clears the pointer and marks the wrapper closed (idempotent).
-  - `release()` transfers ownership to C (or to the caller): clears the wrapper's pointer and
-    owned state so the GC will never free it.
-- `unsafe`/raw address access is not the normal API. A borrowed pointer/span passed to C must
-  carry the owner wrapper reference (so the GC sees the buffer as live during the call), not
-  just an integer address.
-
-### Reclamation by the GC
-
-- During young evacuation/sweep or full mark/compact, the GC identifies unreachable
-  `NativeBuffer` wrappers the same way it identifies any dead object.
-- The GC does **not** call `free` from GC worker threads. It enqueues the pointer of each dead,
-  still-owned wrapper into a deferred reclamation queue. A wrapper is enqueued once; closed or
-  released wrappers have a null pointer/ownership flag and are skipped.
-- The queue is drained on the mutator thread after the collection (or at a safe point outside
-  the parallel GC phase), calling the C deallocator once per entry. This keeps allocator locks
-  and arbitrary `free` behavior out of GC workers. A future concurrent GC must delay draining
-  until the liveness decision is final and the object is no longer accessible to any mutator;
-  the queue is the collector hook where that grace period belongs.
-- The GC heap also tracks external/native byte counts for collection policy and out-of-memory
-  behavior. A huge native allocation cannot be hidden behind a small wrapper; allocation
-  failure may trigger a collection and retry before reporting an error. Heap teardown/process
-  exit does not need to free every buffer because the OS reclaims the process memory; tests can
-  hook the deallocator to verify collection.
 
 ### Borrowing and safety rules
 
@@ -404,8 +399,7 @@ unwinds without returning to the call site.
 
 ## 8. Later slices and open decisions
 
-- **Stage 2 — native memory and GC managed buffers**, as described in §6.
+- **Stage 2b — direct C borrowing** and **Stage 2c — ownership transfer**, as described in §6.
 - How owner-retaining slices and C-string helpers should extend direct `NativeBuffer` borrowing.
-- The exact GC wrapper layout and reclamation queue/grace-period details, especially before
-  concurrent GC arrives. The language-level rule is settled: `NativeBuffer` is GC-recognized
+- The grace period for deferred reclamation before concurrent GC arrives. The language-level rule is settled: `NativeBuffer` is GC-recognized
   internal cleanup, not a user finalizer.

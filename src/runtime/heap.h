@@ -30,9 +30,11 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <memory>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -95,6 +97,7 @@ struct HeapStats {
   std::size_t used = 0;      // bytes in use
   std::size_t old_used = 0;
   std::size_t live_after_last_gc = 0;
+  std::size_t native_bytes = 0;  // still owned, charged against max_size
 };
 
 inline constexpr unsigned char kPoisonByte = 0xDB;
@@ -115,6 +118,11 @@ class Heap {
   // --- allocation (may collect; returns nullptr when out of memory) --------
   // Memory is zeroed: fields and elements start as 0 / 0.0 / false / null.
   Object* alloc_instance(const MethodTable* mt);
+  NativeBufferObject* alloc_native_buffer(const MethodTable* mt, std::size_t size);
+  // Borrow until close or the next collection. A closed buffer has a null
+  // data pointer; even an open zero-length buffer has a non-null one.
+  std::span<uint8_t> native_bytes(const NativeBufferObject* buffer) const;
+  void close_native_buffer(NativeBufferObject* buffer);
   ArrayObject* alloc_array(const MethodTable* mt, uint32_t length);
   // An instance of a class with an inline array (`mt->component_size > 0`): the fixed fields, the count and
   // `length` elements in one object, all zeroed apart from the count. nullptr when it does not fit the heap.
@@ -211,7 +219,10 @@ class Heap {
   void after_gc(uint64_t nanos, bool full);
   void resize_young();
   void set_young_size(std::size_t size);
-  bool over_limit(std::size_t request = 0) const { return old_used() + request + young_size_ > options_.max_size; }
+  bool over_limit(std::size_t request = 0) const {
+    return old_used() + request + young_size_ + stats_.native_bytes > options_.max_size;
+  }
+  void release_native(std::size_t index);
   void gather_roots(std::vector<uintptr_t*>& out) const;
   // Records where old objects start, for card scanning.
   void record_old_object(const std::byte* p, std::size_t size);
@@ -261,6 +272,14 @@ class Heap {
   unsigned max_threads_ = 1;
   std::unique_ptr<GcWorkers> workers_;
 
+  // Not roots. After workers join, collectors update live owners and clear
+  // dead ones. Null-owner entries are the deferred free queue for after_gc.
+  struct NativeAllocation {
+    NativeBufferObject* owner;
+    std::unique_ptr<uint8_t, decltype(&std::free)> data;
+    std::size_t size;
+  };
+  std::vector<NativeAllocation> native_;
   RootRegistry root_registry_;
   std::deque<Object*> handles_;  // stable addresses; truncated by HandleScope
   int scope_depth_ = 0;

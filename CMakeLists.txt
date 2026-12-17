@@ -352,6 +352,8 @@ kit_k_test(test_runner_bad_signature "a '@Test' function takes no parameters" te
 kit_k_test(overloading "genericClass\n6 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/overloading/Overloads.k)
 kit_k_test(kit_std_test "5 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdTestAssertTest.k)
 kit_k_test(kit_std_test_gc_stress "5 passed, 0 failed\n$" test --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdTestAssertTest.k)
+kit_k_test(native_buffer "3 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/NativeBufferTest.k)
+kit_k_test(native_buffer_gc_stress "3 passed, 0 failed\n$" test --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/NativeBufferTest.k)
 kit_k_test(kit_std_preconditions "4 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdPreconditionTest.k)
 kit_k_test(kit_std_api "11 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdApiTest.k)
 kit_k_test(kit_std_json "30 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdJsonTest.k)

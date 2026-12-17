@@ -1,5 +1,6 @@
 import kit.core.*
 import kit.io.*
+import kit.native.*
 
 @C("native_add")
 external fun add(a: Int, b: Int): Int
@@ -45,6 +46,11 @@ fun exercise(x: Int): Int {
 }
 
 fun main() {
+    val buffer = NativeBuffer.allocate(2L)
+    buffer[1L] = 255.toUByte()
+    if (buffer[0L].toInt() != 0 || buffer[1L].toInt() != 255) exitProcess(11)
+    buffer.close()
+    if (!buffer.isClosed) exitProcess(12)
     for (i in 0 until 500) {
         val status = exercise(2)
         if (status != 0) exitProcess(status)

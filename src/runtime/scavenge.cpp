@@ -69,6 +69,13 @@ class Scavenger {
     if (n_ == 1) body(0);
     else heap_.workers().run(n_, body);
 
+    // Resolve weak owners before poisoning from-space. Old owners are not
+    // collected by a scavenge, regardless of reachability.
+    for (auto& allocation : heap_.native_) {
+      auto* owner = allocation.owner;
+      if (!heap_.in_old(owner))
+        allocation.owner = owner->is_forwarded() ? static_cast<NativeBufferObject*>(owner->forwardee()) : nullptr;
+    }
     finish(workers);
   }
 

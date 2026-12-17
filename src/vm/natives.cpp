@@ -466,6 +466,39 @@ std::expected<Value, std::string> rt_get_env(NativeContext& ctx, std::span<const
   return alloc_u8_array(ctx, val);
 }
 
+std::expected<Value, std::string> rt_native_allocate(NativeContext& ctx, std::span<const Value> args) {
+  const auto size = args[0].as_i64();
+  if (size < 0) return std::unexpected("negative native buffer size");
+  auto type = Type::ref_class(kNativeBufferName);
+  auto* buffer = ctx.heap.alloc_native_buffer(ctx.types.mt_for(type), static_cast<std::size_t>(size));
+  if (!buffer) return std::unexpected(std::format("out of memory allocating {} native bytes", size));
+  return Value{type, reinterpret_cast<uint64_t>(buffer)};
+}
+
+std::expected<Value, std::string> rt_native_size(NativeContext& ctx, std::span<const Value> args) {
+  auto bytes = ctx.heap.native_bytes(reinterpret_cast<NativeBufferObject*>(args[0].bits));
+  return Value::of_i64(bytes.data() ? static_cast<int64_t>(bytes.size()) : -1);
+}
+
+std::expected<Value, std::string> rt_native_close(NativeContext& ctx, std::span<const Value> args) {
+  ctx.heap.close_native_buffer(reinterpret_cast<NativeBufferObject*>(args[0].bits));
+  return Value{Type::void_(), 0};
+}
+
+std::expected<Value, std::string> rt_native_byte(NativeContext& ctx, std::span<const Value> args) {
+  auto bytes = ctx.heap.native_bytes(reinterpret_cast<NativeBufferObject*>(args[0].bits));
+  if (!bytes.data()) return std::unexpected("native buffer is closed");
+  const int64_t index = args[1].as_i64();
+  if (index < 0 || static_cast<std::size_t>(index) >= bytes.size()) {
+    ctx.fault = NativeFault::OutOfBounds;
+    return std::unexpected(std::format("index {} out of bounds for length {}", index, bytes.size()));
+  }
+  auto& byte = bytes[static_cast<std::size_t>(index)];
+  if (args.size() == 2) return Value{Type::u8(), byte};
+  byte = static_cast<uint8_t>(args[2].bits);
+  return Value{Type::void_(), 0};
+}
+
 std::expected<Value, std::string> rt_link_project(NativeContext& ctx, std::span<const Value> args) {
   auto source = byte_slice(args[0], args[1], "kit.rt.linkProject");
   auto archives = byte_slice(args[2], args[3], "kit.rt.linkProject");
@@ -768,6 +801,12 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
               NativeEntry{{u8view, Type::i32(), u8view, Type::i32(), Type::i32()}, u8arr_null, rt_write_file_atomic});
   out.emplace("kit.rt.makeDirectories", NativeEntry{{u8view, Type::i32()}, Type::bool_(), rt_make_directories});
   out.emplace("kit.rt.getEnv", NativeEntry{{u8view, Type::i32()}, u8arr_null, rt_get_env});
+  const Type buffer = Type::ref_class(kNativeBufferName);
+  out.emplace("kit.rt.nativeAllocate", NativeEntry{{Type::i64()}, buffer, rt_native_allocate});
+  out.emplace("kit.rt.nativeSize", NativeEntry{{buffer}, Type::i64(), rt_native_size});
+  out.emplace("kit.rt.nativeClose", NativeEntry{{buffer}, Type::void_(), rt_native_close});
+  out.emplace("kit.rt.nativeGet", NativeEntry{{buffer, Type::i64()}, Type::u8(), rt_native_byte});
+  out.emplace("kit.rt.nativeSet", NativeEntry{{buffer, Type::i64(), Type::u8()}, Type::void_(), rt_native_byte});
   out.emplace("kit.rt.linkProject",
               NativeEntry{{u8view, Type::i32(), u8view, Type::i32(), u8view, Type::i32(), u8view, Type::i32()},
                           u8arr, rt_link_project});

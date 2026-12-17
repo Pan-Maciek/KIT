@@ -48,6 +48,14 @@ class MarkCompactor {
     mark();
     compute_destinations();
     adjust();
+    // Weak owners do not participate in marking. Read the bitmap before the
+    // slide overwrites dead objects and before finish clears the marks.
+    for (auto& allocation : heap_.native_) {
+      const auto word = static_cast<std::size_t>(allocation.owner->bytes() - base_) / 8;
+      allocation.owner = (begin_[word / 64] >> (word % 64)) & 1
+                             ? reinterpret_cast<NativeBufferObject*>(new_address(word))
+                             : nullptr;
+    }
     compact();
     finish();
   }

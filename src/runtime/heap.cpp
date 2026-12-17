@@ -187,6 +187,50 @@ Object* Heap::alloc_instance(const MethodTable* mt) {
   return o;
 }
 
+NativeBufferObject* Heap::alloc_native_buffer(const MethodTable* mt, std::size_t size) {
+  if (!mt || !mt->is_native_buffer || size > options_.max_size) return nullptr;
+  // Allocate the wrapper before reserving native bytes. A retrying full GC
+  // must see it, but it does not own anything until registration succeeds.
+  HandleScope scope(*this);
+  Handle<NativeBufferObject> owner(*this, static_cast<NativeBufferObject*>(alloc_instance(mt)));
+  if (!owner.get()) return nullptr;
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    if (attempt) full_gc();
+    if (over_limit(size)) continue;
+    auto* data = static_cast<uint8_t*>(std::calloc(size ? size : 1, 1));
+    if (!data) continue;
+    native_.push_back({owner.get(), {data, std::free}, size});
+    owner->slot = native_.size();
+    stats_.native_bytes += size;
+    return owner.get();
+  }
+  return nullptr;
+}
+
+std::span<uint8_t> Heap::native_bytes(const NativeBufferObject* buffer) const {
+  if (!buffer->slot) return {};
+  const auto& allocation = native_[buffer->slot - 1];
+  assert(allocation.owner == buffer);
+  return {allocation.data.get(), allocation.size};
+}
+
+void Heap::release_native(std::size_t index) {
+  stats_.native_bytes -= native_[index].size;
+  if (index != native_.size() - 1) {
+    native_[index] = std::move(native_.back());
+    if (auto* moved = native_[index].owner) moved->slot = index + 1;
+  }
+  native_.pop_back();
+}
+
+void Heap::close_native_buffer(NativeBufferObject* buffer) {
+  if (!buffer->slot) return;
+  const auto index = buffer->slot - 1;
+  assert(native_[index].owner == buffer);
+  buffer->slot = 0;
+  release_native(index);
+}
+
 ArrayObject* Heap::alloc_array(const MethodTable* mt, uint32_t length) {
   std::size_t size = array_size(mt->component_size, length);
   if (size > options_.max_size) return nullptr;
@@ -317,7 +361,7 @@ HeapStats Heap::stats() const {
   HeapStats s = stats_;
   s.old_used = old_used();
   s.used = s.old_used + survivor_used() + eden_used();
-  const std::size_t old_room = options_.max_size - young_size_;
+  const std::size_t old_room = options_.max_size - young_size_ - stats_.native_bytes;
   s.capacity = young_size_ + std::min(old_trigger_, old_room);
   s.bytes_allocated += eden_used();
   s.objects_allocated = alloc_.objects_allocated;
@@ -356,6 +400,10 @@ void Heap::collect_for_eden() {
 }
 
 void Heap::after_gc(uint64_t nanos, bool full) {
+  // The slide/copy is complete, so swapped entries can fix their owner's
+  // slot at its new address. Never call free on a GC worker.
+  for (auto i = native_.size(); i > 0; --i)
+    if (!native_[i - 1].owner) release_native(i - 1);
   ++stats_.collections;
   ++(full ? stats_.full_collections : stats_.young_collections);
   (full ? stats_.full_nanos : stats_.young_nanos) += nanos;
@@ -375,7 +423,7 @@ void Heap::resize_young() {
     size = young_initial_;  // give the room back to the old generation
   } else if (!options_.stress) {
     const std::size_t target = std::min(young_max_, align8(old_used() / 2));
-    if (target > size && old_used() + target <= options_.max_size) size = target;
+    if (target > size && old_used() + target + stats_.native_bytes <= options_.max_size) size = target;
   }
   if (size == young_size_) return;
   set_young_size(size);
@@ -441,6 +489,16 @@ void Heap::verify() {
     if (off >= memory_.size()) return;  // null or an image object
     if (off % 8 != 0 || !((starts[off / 8 / 64] >> (off / 8 % 64)) & 1)) gc_fatal("verify: stale or wild reference");
   };
+  std::size_t native_total = 0;
+  for (std::size_t i = 0; i < native_.size(); ++i) {
+    const auto& allocation = native_[i];
+    const auto* owner = allocation.owner;
+    check(reinterpret_cast<uintptr_t>(owner));
+    if (!in_heap(owner) || !owner->mt(mt_base_)->is_native_buffer || owner->slot != i + 1 || !allocation.data)
+      gc_fatal("verify: invalid native buffer owner");
+    native_total += allocation.size;
+  }
+  if (native_total != stats_.native_bytes) gc_fatal("verify: incorrect native byte count");
   std::vector<uintptr_t*> roots;
   gather_roots(roots);
   for (uintptr_t* slot : roots) check(*slot);

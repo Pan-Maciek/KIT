@@ -985,3 +985,63 @@ end
     CHECK(vm.heap().stats().young_collections > 10u);
   }
 }
+
+TEST(native_buffer_weak_owners_move_and_release) {
+  Module m;
+  m.classes.push_back(ClassInfo{std::string(kNativeBufferName), {}});
+  m.classes.push_back(ClassInfo{"NativeBuffer", {}});
+  TypeTable types(m);
+  const auto* mt = types.class_mt(0);
+  REQUIRE(mt && mt->is_native_buffer && !mt->has_refs());
+  Heap heap(types.mt_base(), {.initial_size = 4096, .max_size = 65536, .stress_from_env = false,
+                              .verify = true, .threads = 4, .parallel_threshold = 0});
+  CHECK(heap.alloc_native_buffer(types.class_mt(1), 8) == nullptr);
+  HandleScope scope(heap);
+  Handle<NativeBufferObject> first(heap, heap.alloc_native_buffer(mt, 32));
+  REQUIRE(first.get());
+  REQUIRE(heap.alloc_native_buffer(mt, 64));  // unrooted, leaves a hole in the owner table
+  Handle<NativeBufferObject> last(heap, heap.alloc_native_buffer(mt, 128));
+  REQUIRE(last.get());
+  auto* data = heap.native_bytes(last.get()).data();
+  data[127] = 42;
+  CHECK_EQ(heap.stats().native_bytes, 224u);
+  heap.collect_young();
+  CHECK_EQ(heap.stats().native_bytes, 160u);
+  CHECK(heap.native_bytes(last.get()).data() == data);
+  heap.collect();
+  CHECK(heap.in_old(last.get()));
+  first.set(nullptr);
+  heap.collect_young();  // old owners survive young collections
+  CHECK_EQ(heap.stats().native_bytes, 160u);
+  heap.collect();
+  CHECK_EQ(heap.stats().native_bytes, 128u);
+  REQUIRE(heap.native_bytes(last.get()).data() == data);
+  CHECK_EQ(data[127], 42);
+  heap.close_native_buffer(last.get());
+  heap.close_native_buffer(last.get());
+  CHECK(heap.native_bytes(last.get()).data() == nullptr);
+  heap.collect();
+  CHECK_EQ(heap.stats().native_bytes, 0u);
+}
+
+TEST(native_buffer_pressure_reclaims_before_retry) {
+  Module m;
+  m.classes.push_back(ClassInfo{std::string(kNativeBufferName), {}});
+  TypeTable types(m);
+  const auto* mt = types.class_mt(0);
+  Heap heap(types.mt_base(), {.initial_size = 4096, .max_size = 65536, .stress_from_env = false});
+  REQUIRE(heap.alloc_native_buffer(mt, 40000));
+  HandleScope scope(heap);
+  Handle<NativeBufferObject> live(heap, heap.alloc_native_buffer(mt, 40000));
+  REQUIRE(live.get());
+  CHECK_EQ(heap.stats().full_collections, 1u);
+  CHECK_EQ(heap.stats().native_bytes, 40000u);
+  CHECK(heap.alloc_native_buffer(mt, 40000) == nullptr);
+  CHECK(heap.alloc_native_buffer(mt, SIZE_MAX) == nullptr);
+  CHECK_EQ(heap.native_bytes(live.get()).size(), 40000u);
+  CHECK(heap.alloc_array(types.u8_array_mt(), 30000) == nullptr);
+  live.set(nullptr);
+  heap.collect();
+  CHECK_EQ(heap.stats().native_bytes, 0u);
+  REQUIRE(heap.alloc_array(types.u8_array_mt(), 30000));
+}
