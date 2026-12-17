@@ -43,26 +43,6 @@ private fun formatImgTypeArgs(args: ArrayList<IrType>): String {
     return sb.toString()
 }
 
-private fun formatImgTypeParams(tps: ArrayList<IrTypeParam>): String {
-    if (tps.isEmpty()) return ""
-    val sb = StringBuilder()
-    sb.append('<')
-    for (i in 0 until tps.size()) {
-        if (i > 0) sb.append(", ")
-        val tp = tps[i]
-        if (tp.isThis) sb.append("this ")
-        sb.append('#')
-        sb.append(tp.name)
-        val b = tp.bound
-        if (b != null) {
-            sb.append(": ")
-            sb.append(b.render())
-        }
-    }
-    sb.append('>')
-    return sb.toString()
-}
-
 private fun regName(fn: ImgFunction, r: Int): String {
     if (r in 0..<fn.regs.size()) return "%${fn.regs[r].name}"
     return "%?$r"
@@ -491,7 +471,7 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
         if (!meta.isEmpty()) sb.appendLine(meta)
         val kind = if (c.isInterface) "interface" else if (c.isAbstract) "abstract class" else "class"
         val hdr = StringBuilder()
-        hdr.append("$kind ${c.name}${formatImgTypeParams(c.typeParams)}")
+        hdr.append("$kind ${c.name}${renderIrTypeParams(c.typeParams)}")
         if (c.isInterface && !c.superInterfaces.isEmpty()) {
             hdr.append(" extends ")
             for (i in 0 until c.superInterfaces.size()) {
@@ -561,7 +541,7 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
         if (!fn.bindingName.isEmpty()) sb.appendLine("${fn.bindingKind.text} ${fn.bindingName}")
         val prefix = if (fn.isExtern) "extern fun " else "fun "
         val sig = StringBuilder()
-        sig.append("$prefix${fn.name}${formatImgTypeParams(fn.typeParams)}(")
+        sig.append("$prefix${fn.name}${renderIrTypeParams(fn.typeParams)}(")
         for (i in 0 until fn.numParams) {
             if (i > 0) sig.append(", ")
             sig.append("%${fn.regs[i].name}: ${fn.regs[i].type.render()}")

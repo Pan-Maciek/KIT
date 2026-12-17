@@ -133,12 +133,6 @@ private class DocDb(val index: AnalysisIndex, val showAll: Boolean) {
 
 // --- queries ------------------------------------------------------------------------
 
-private fun docLastDot(s: String): Int {
-    var i = s.length - 1
-    while (i >= 0 && s.byteAt(i).toInt() != '.'.code) i--
-    return i
-}
-
 // The top-level symbols `name` refers to: the project's own before the library's,
 // and a full qualified name before a simple one.
 private fun docFindTops(db: DocDb, name: String): ArrayList<DefSite> {
@@ -159,7 +153,7 @@ private class DocMemberHit(val owner: DefSite, val member: DefSite)
 // `Type.member`: the members declared by the type, or else those it inherits.
 private fun docFindMembers(db: DocDb, query: String): ArrayList<DocMemberHit> {
     val hits = ArrayList<DocMemberHit>()
-    val dot = docLastDot(query)
+    val dot = lastDot(query)
     if (dot <= 0 || dot + 1 >= query.length) return hits
     val name = query.substring(dot + 1)
     for (type in docFindTops(db, query.substring(0, dot))) {
@@ -194,27 +188,6 @@ private fun docSorted(items: ArrayList<DefSite>): ArrayList<DefSite> {
 }
 
 // --- rendering ----------------------------------------------------------------------
-
-private fun docKindName(k: AnalysisSymKind): String = when (k) {
-    AnalysisSymKind.Class -> "class"
-    AnalysisSymKind.Object -> "object"
-    AnalysisSymKind.Trait -> "trait"
-    AnalysisSymKind.Struct -> "struct"
-    AnalysisSymKind.Enum -> "enum"
-    AnalysisSymKind.EnumMember -> "enumMember"
-    AnalysisSymKind.ErrorObject -> "errorObject"
-    AnalysisSymKind.ErrorClass -> "errorClass"
-    AnalysisSymKind.ErrorSet -> "errorSet"
-    AnalysisSymKind.TypeAlias -> "typeAlias"
-    AnalysisSymKind.Function -> "function"
-    AnalysisSymKind.Method -> "method"
-    AnalysisSymKind.ConstructorFun -> "constructor"
-    AnalysisSymKind.Property -> "property"
-    AnalysisSymKind.Global -> "global"
-    AnalysisSymKind.Parameter -> "parameter"
-    AnalysisSymKind.Local -> "local"
-    AnalysisSymKind.TypeParam -> "typeParameter"
-}
 
 private fun docSignature(db: DocDb, d: DefSite): String {
     val v = docVisibility(db.index, d)
@@ -357,7 +330,7 @@ private class DocReport(val db: DocDb, val query: String) {
         return jsonObject()
             .put("name", d.name)
             .put("qualifiedName", d.qualifiedName)
-            .put("kind", docKindName(d.kind))
+            .put("kind", queryKindName(d.kind))
             .put("signature", d.signature)
             .put("doc", d.docComment)
             .put("type", d.typeText)
@@ -462,39 +435,17 @@ private class DocProgram {
     }
 }
 
-private fun docSkipsDirectory(name: String): Boolean =
-    name == "stage" || name == "target" || name == "node_modules" || name.startsWith(".") ||
-        name.startsWith("build")
-
-// Adds the .k files in `dir` to `out`, descending into subdirectories when `recurse`.
-private fun docCollectFiles(
-    dir: String, recurse: Boolean, out: ArrayList<String>
-): DriverError!Unit {
-    val entries = try listDirectory(dir) catch {
-        else -> return DriverError("cannot list '$dir'")
-    }
-    for (i in 0 until entries.size()) {
-        val e = entries[i]
-        val path = joinPath(dir, e.name)
-        if (e.isDirectory) {
-            if (recurse && !docSkipsDirectory(e.name)) try docCollectFiles(path, recurse, out)
-        } else if (e.isFile && hasExtension(e.name, ".k")) {
-            out.add(path)
-        }
-    }
-}
-
 // Analyzes what `--path` names, or the working directory without it.
 private fun docLoadIndex(path: String?): DriverError!AnalysisIndex {
     val files = ArrayList<String>()  // sources to add beside those of a project
     var root: String? = null
     if (path == null) {
-        if (isProjectPath(".")) root = "." else try docCollectFiles(".", false, files)
+        if (isProjectPath(".")) root = "." else try collectKitFiles(".", false, files)
     } else if (isProjectPath(path)) {
         root = path
     } else {
         root = findProjectRoot(path)
-        if (isFile(path)) files.add(path) else try docCollectFiles(path, true, files)
+        if (isFile(path)) files.add(path) else try collectKitFiles(path, true, files)
         if (root == null && files.isEmpty()) return DriverError("no .k files in '$path'")
     }
 

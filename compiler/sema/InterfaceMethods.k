@@ -1,7 +1,6 @@
 // Resolve interface implementations and inherited defaults for checked classes.
 
 import kit.collection.*
-import kit.core.*
 
 fun findIfaceImpl(c: ClassSym, ivs: VSlotSym): FunSym? {
     val m = declaredSame(c, ivs.decl)

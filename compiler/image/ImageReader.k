@@ -329,14 +329,7 @@ private fun isIrIdentifier(s: String): Boolean {
     return true
 }
 
-private fun isReservedTypeName(name: String): Boolean = when (name) {
-    "void", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64",
-    "f64", "bool", "char", "ref", "fn", "struct", "byref",
-    "Array", "ImmutableArray", "ReadOnlyArray" -> true
-    else -> false
-}
-
-private fun validClassName(name: String): Boolean = !isReservedTypeName(name) && isIrIdentifier(name)
+private fun validClassName(name: String): Boolean = !verifyReservedTypeName(name) && isIrIdentifier(name)
 
 // The spelling of the type a tag stands for, when it is `void` or a primitive.
 private fun primitiveName(tag: Int): String? {

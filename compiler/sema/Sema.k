@@ -174,6 +174,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     fun findByArity(c: ClassSym, name: String, arity: Int): FunSym? = members.findByArity(c, name, arity)
 
     fun methodsNamed(c: ClassSym, name: String): ArrayList<Overload> = members.methodsNamed(c, name)
+    fun hasMethodNamed(c: ClassSym, name: String): Boolean = members.hasMethodNamed(c, name)
 
     fun superClasses(c: ClassSym): ArrayList<ClassSym> = members.superClasses(c)
 

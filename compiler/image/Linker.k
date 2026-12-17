@@ -174,7 +174,7 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImgImage {
                     return LinkError("conflicting signatures for C symbol '${f.bindingName}'")
                 cSymbols[f.bindingName] = f
             }
-            val sig = imgFunctionSig(f)
+            val sig = verifyFnSig(f)
             val key = f.name + sig
             val existing = fnMap[key]
             if (existing != null) {
@@ -323,7 +323,7 @@ private fun linkProgram(
         val f = functions[i].src
         if (f.name in fnNames) overloaded.add(f.name)
         else fnNames[f.name] = LinkIndex(i)
-        val key = f.name + imgFunctionSig(f)
+        val key = f.name + verifyFnSig(f)
         if (key !in fnKeys) fnKeys[key] = LinkIndex(i)
     }
 
@@ -367,18 +367,15 @@ private fun linkProgram(
         }
         c.parentIndex = -1
         if (!c.parent.isEmpty()) {
-            val pi = clsMap[c.parent]
-            if (pi == null) return LinkError("class '${c.name}': unknown parent class '${c.parent}'")
+            val pi = clsMap[c.parent] ?: return LinkError("class '${c.name}': unknown parent class '${c.parent}'")
             c.parentIndex = pi.at
         }
         for (si in c.superInterfaces) {
-            val idx = clsMap[si]
-            if (idx == null) return LinkError("interface '${c.name}': unknown super-interface '$si'")
+            val idx = clsMap[si] ?: return LinkError("interface '${c.name}': unknown super-interface '$si'")
             c.superInterfaceIndices.add(idx.at)
         }
         for (ii in c.ifaceImpls) {
-            val idx = clsMap[ii.iface]
-            if (idx == null) return LinkError("class '${c.name}': unknown interface '${ii.iface}'")
+            val idx = clsMap[ii.iface] ?: return LinkError("class '${c.name}': unknown interface '${ii.iface}'")
             ii.ifaceIndex = idx.at
         }
     }
@@ -400,7 +397,7 @@ private fun linkProgram(
                 }
             } else {
                 val cIdx = clsMap[ci.callee]
-                if (cIdx == null) return LinkError("function '$fName': virtual call on unknown type '${ci.callee}'")
+                    ?: return LinkError("function '$fName': virtual call on unknown type '${ci.callee}'")
                 ci.calleeIndex = cIdx.at
                 ci.slotIndex = vmethodIndex(classes[ci.calleeIndex], ci.method, ci.sig)
                 if (ci.slotIndex < 0) {
@@ -413,8 +410,7 @@ private fun linkProgram(
             if (cIdx != null) {
                 mr.classIndex = cIdx.at
             } else {
-                val sIdx = stsMap[mr.cls]
-                if (sIdx == null) return LinkError("function '$fName': unknown class '${mr.cls}'")
+                val sIdx = stsMap[mr.cls] ?: return LinkError("function '$fName': unknown class '${mr.cls}'")
                 mr.structIndex = sIdx.at
             }
             if (mr.field.isEmpty()) continue
@@ -429,13 +425,11 @@ private fun linkProgram(
             }
         }
         for (gr in fn.globals) {
-            val gIdx = glsMap[gr.name]
-            if (gIdx == null) return LinkError("function '$fName': unknown global '${gr.name}'")
+            val gIdx = glsMap[gr.name] ?: return LinkError("function '$fName': unknown global '${gr.name}'")
             gr.globalIndex = gIdx.at
         }
         for (h in fn.src.handlers) {
-            val cIdx = clsMap[h.catchClass]
-            if (cIdx == null) return LinkError("function '$fName': catch of unknown class '${h.catchClass}'")
+            if (h.catchClass !in clsMap) return LinkError("function '$fName': catch of unknown class '${h.catchClass}'")
         }
     }
 }
@@ -619,7 +613,7 @@ private fun addDeclaredSlots(owner: Int, c: LinkClass): LinkError!Unit {
     for (i in 0 until c.vdecls.size()) indices.add(i)
     // Stable insertion sort by (name, sig).
     val sigs = ArrayList<String>()
-    for (vd in c.vdecls) sigs.add(signatureSuffix(vd.params, vmethodScope(c.typeParams, vd.typeParams)))
+    for (vd in c.vdecls) sigs.add(verifySignatureSuffix(vd.params, vmethodScope(c.typeParams, vd.typeParams)))
     for (i in 1 until indices.size()) {
         val keyIdx = indices[i]
         val keyName = c.vdecls[keyIdx].name
@@ -894,7 +888,7 @@ private fun fixFnSig(name: String, sig: String, fnsByName: HashMap<String, Array
     val list = fnsByName[name] ?: return sig
     for (f in list) {
         val r = resolveParamNames(sig, f.typeParams)
-        if (r != null && r == imgFunctionSig(f)) return r
+        if (r != null && r == verifyFnSig(f)) return r
     }
     return sig
 }
@@ -922,7 +916,7 @@ private fun fixDeclSig(
         if (vd.name != method) continue
         val scope = vmethodScope(c.typeParams, vd.typeParams)
         val r = resolveParamNames(sig, scope)
-        if (r != null && r == signatureSuffix(vd.params, scope)) return r
+        if (r != null && r == verifySignatureSuffix(vd.params, scope)) return r
     }
     return sig
 }
@@ -948,7 +942,7 @@ private fun resolveParamNames(sig: String, scope: ArrayList<IrTypeParam>): Strin
     while (i < sig.length) {
         val c = sig.byteAt(i).toInt()
         if (c != 35 || i + 1 >= sig.length || !isSigNameStart(sig.byteAt(i + 1).toInt())) {
-            sb.append(sig.substring(i, i + 1))
+            sb.appendByte(sig.byteAt(i))
             i++
             continue
         }
@@ -962,20 +956,6 @@ private fun resolveParamNames(sig: String, scope: ArrayList<IrTypeParam>): Strin
         i = end
     }
     return sb.toString()
-}
-
-private fun splitFnRefPos(ref: String): Int {
-    var start = 0
-    if (!ref.isEmpty() && ref.byteAt(0).toInt() == 91) {
-        val close = ref.indexOf(']')
-        start = if (close < 0) 0 else close + 1
-    }
-    var i = start
-    while (i < ref.length) {
-        if (ref.byteAt(i).toInt() == 91) return i
-        i++
-    }
-    return -1
 }
 
 private fun lookupFn(
@@ -1004,7 +984,7 @@ private fun resolveFnRef(ref: String, functions: ArrayList<LinkFunction>): Int? 
         val f = functions[i].src
         if (f.name != name) continue
         if (!sig.isEmpty()) {
-            if (imgFunctionSig(f) == sig) return i
+            if (verifyFnSig(f) == sig) return i
             continue
         }
         if (found != null) return null
@@ -1039,64 +1019,6 @@ private fun classFieldIndex(c: LinkClass, field: String): Int {
 private fun structFieldIndex(st: LinkStruct, field: String): Int {
     for (i in 0 until st.fields.size()) if (st.fields[i].name == field) return i
     return -1
-}
-
-private fun imgFunctionSig(f: ImgFunction): String {
-    val params = ArrayList<IrType>()
-    for (i in 0 until f.numParams) params.add(f.regs[i].type)
-    return signatureSuffix(params, f.typeParams)
-}
-
-private fun signatureSuffix(params: ArrayList<IrType>, tps: ArrayList<IrTypeParam>): String {
-    val sb = StringBuilder()
-    sb.append('[')
-    for (i in 0 until params.size()) {
-        if (i > 0) sb.append(", ")
-        sb.append(canonicalParamSpell(params[i], tps).render())
-    }
-    sb.append(']')
-    return sb.toString()
-}
-
-private fun canonicalParamSpell(t: IrType, tps: ArrayList<IrTypeParam>): IrType = when (t) {
-    is IrParamType -> {
-        if (isDigits(t.name)) t
-        else {
-            val at = paramNameIndex(t.name, tps)
-            if (at == null) t else IrParamType(stringOf(at), t.nullable)
-        }
-    }
-    is IrRefType -> {
-        val inner = t.inner
-        if (inner == null) t else IrRefType(canonicalParamSpell(inner, tps), t.nullable)
-    }
-    is IrArrayType -> IrArrayType(t.name, canonicalParamSpell(t.elem, tps), t.nullable)
-    is IrFuncType -> {
-        val ps = ArrayList<IrType>()
-        // The image reader keeps `ref<>` around a function type's elements;
-        // call sites spell them without it.
-        for (p in t.params) ps.add(imgUnwrapRef(canonicalParamSpell(p, tps)))
-        IrFuncType(ps, imgUnwrapRef(canonicalParamSpell(t.ret, tps)), t.nullable, t.fallible)
-    }
-    is IrNamed -> {
-        val parts = IrQualName.parse(t.text)
-        if (parts.args.isEmpty()) t
-        else {
-            val args = ArrayList<IrType>()
-            for (a in parts.args) args.add(canonicalParamSpell(a, tps))
-            IrNamed(IrQualName(parts.base, args).render(), t.nullable)
-        }
-    }
-    is IrByrefType -> IrByrefType(canonicalParamSpell(t.elem, tps))
-    is IrStructType -> {
-        val parts = IrQualName.parse(t.name)
-        if (parts.args.isEmpty()) t
-        else {
-            val args = ArrayList<IrType>()
-            for (a in parts.args) args.add(canonicalParamSpell(a, tps))
-            IrStructType(IrQualName(parts.base, args).render(), t.nullable)
-        }
-    }
 }
 
 private fun typeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypeParam>): IrType? = when (t) {

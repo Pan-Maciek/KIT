@@ -57,7 +57,7 @@ class OperatorChecker(val body: BodyChecker) {
     fun has(t: SemType, name: String): Boolean {
         if (t.isError() || t.isNothing()) return false
         val c = checker.classOf(tc.nonNull(t)) ?: return false
-        return !checker.methodsNamed(c, name).isEmpty() || checker.findGenericMethodOwner(c, name) != null
+        return checker.hasMethodNamed(c, name) || checker.findGenericMethodOwner(c, name) != null
     }
 
     // Whether `op` on a left operand of type `lt` is a call. `String + String` is built in.

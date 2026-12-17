@@ -56,14 +56,14 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
             out.release(mark)
             return
         }
-        if (e.inlineKind != 0) {
+        if (e.inlineKind != InlineInit.None) {
             val len = inlineLength(e, regs, inlineAt)
             out.emit(IrUnary(self, "new.inline", len).withSite(out.site()))
         } else {
             out.emit(IrNewOp(self, LowerNames.ofClass(c)).withSite(out.site()))
         }
         for (k in 0 until storeProps.size()) lowerer.places.emitFieldStore(self, storeProps[k], regs[storeAt[k]])
-        if (e.inlineKind != 0) fillInline(e, self, regs, inlineAt, inlineLam)
+        if (e.inlineKind != InlineInit.None) fillInline(e, self, regs, inlineAt, inlineLam)
         var ti = c.allInterfaces.size() - 1
         while (ti >= 0) {  // the `init` blocks of the traits, those they extend first
             val t = c.allInterfaces[ti]
@@ -84,7 +84,7 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
         var inlined: LambdaExpr? = null
         for (k in 0 until e.inlineArgs.size()) {
             val a = e.inlineArgs[k]
-            if (kind == 2 && k == 1) {
+            if (kind == InlineInit.SizedInit && k == 1) {
                 val lam = inlinableLambda(a)
                 if (lam != null) {
                     inlined = lam
@@ -93,7 +93,7 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
                 plan.add(LitOp(a, irTypeOf(a.type), false))
                 continue
             }
-            val isSource = (kind == 3 && k == 0) || kind == 4
+            val isSource = (kind == InlineInit.CopyOf && k == 0) || kind == InlineInit.CopyConcat
             if (isSource && isInlineArray(a)) {
                 plan.add(LitOp((a as MemberExpr).receiver, "", true))
                 // The receiver is the operand; the source is read from it.
@@ -166,8 +166,8 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
     // The length of the inline array to allocate, before the object exists.
     private fun inlineLength(e: ObjectLitExpr, regs: ArrayList<String>, at: Int): String {
         when (e.inlineKind) {
-            1, 2 -> return regs[at]
-            3 -> return regs[at + 2]
+            InlineInit.Sized, InlineInit.SizedInit -> return regs[at]
+            InlineInit.CopyOf -> return regs[at + 2]
             else -> {
                 val la = lengthOf(e.inlineArgs[0], regs[at])
                 val lb = lengthOf(e.inlineArgs[1], regs[at + 1])
@@ -181,8 +181,8 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
     private fun fillInline(e: ObjectLitExpr, self: String, regs: ArrayList<String>, at: Int, inlined: LambdaExpr?) {
         val elem = (e.inlineField!!.prop!!.type as ArrayType).elem
         when (e.inlineKind) {
-            2 -> fillWithLambda(e, self, regs, at, inlined, elem)
-            3 -> {
+            InlineInit.SizedInit -> fillWithLambda(e, self, regs, at, inlined, elem)
+            InlineInit.CopyOf -> {
                 val src = regs[at]
                 val from = regs[at + 1]
                 val len = regs[at + 2]
@@ -190,7 +190,7 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
                 out.emit(IrConst(zero, "const.i32", IrIntImm(0L)))
                 copyRange(self, e.inlineArgs[0], src, from, len, zero, elem)
             }
-            4 -> {
+            InlineInit.CopyConcat -> {
                 val zero = out.temp("i32")
                 out.emit(IrConst(zero, "const.i32", IrIntImm(0L)))
                 val lenA = lengthOf(e.inlineArgs[0], regs[at])

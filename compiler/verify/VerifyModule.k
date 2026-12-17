@@ -346,7 +346,6 @@ private fun resolveVerifyIfaceImpls(vc: VerifyContext, ci: Int) {
 }
 
 private fun findVMethodSlot(vc: VerifyContext, clsIdx: Int, method: String, sig: String): Int {
-    val c = vc.img.classes[clsIdx]
     val info = vc.classInfos[clsIdx]
     var match = -1
     for (i in 0 until info.vtable.size()) {

@@ -361,9 +361,9 @@ class ConstructorChecker(val body: BodyChecker) {
             return false
         }
         if (!body.require(v, pt)) return false
-        e.inlineKind = if (v.builtinKind() == Builtin.ArrayInit) 2 else 1
+        e.inlineKind = if (v.builtinKind() == Builtin.ArrayInit) InlineInit.SizedInit else InlineInit.Sized
         e.inlineArgs.add(v.args[0])
-        if (e.inlineKind == 2) e.inlineArgs.add(v.args[1])
+        if (e.inlineKind == InlineInit.SizedInit) e.inlineArgs.add(v.args[1])
         if (v.mutates) e.mutates = true
         return true
     }
@@ -415,7 +415,7 @@ class ConstructorChecker(val body: BodyChecker) {
             if (a.mutates) e.mutates = true
             e.inlineArgs.add(a)
         }
-        e.inlineKind = if (isCopy) 3 else 4
+        e.inlineKind = if (isCopy) InlineInit.CopyOf else InlineInit.CopyConcat
         return ok
     }
 

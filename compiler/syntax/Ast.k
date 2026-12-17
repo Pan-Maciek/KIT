@@ -302,6 +302,15 @@ class FieldInit(val name: String, val nameLoc: SourceLoc, val value: Expr?) {
     var expr: Expr? = null
 }
 
+// How an object literal makes its `private inline val` field with `new.inline`.
+enum class InlineInit {
+    None,        // the literal has no inline field
+    Sized,       // `Array<T>(n)`
+    SizedInit,   // `Array<T>(n) { i -> ... }`
+    CopyOf,      // `ImmutableArray<T>.copyOf(src, from, len)`
+    CopyConcat   // `ImmutableArray<T>.copyConcat(a, b)`
+}
+
 // `Person { name = n, age }`: allocates `Person` and stores every field at once. Only written in a
 // `constructor fun` of the same class or struct (docs/design/object-construction.md).
 class ObjectLitExpr(
@@ -318,10 +327,9 @@ class ObjectLitExpr(
     // initializers run; `defaultProps[i]` is the class's field and `defaultInits[i]` the initializer's expression.
     val defaultProps: ArrayList<PropSym> = ArrayList<PropSym>()
     val defaultInits: ArrayList<Expr> = ArrayList<Expr>()
-    // The `private inline val` field, which is made with `new.inline`, and how: 0 none, 1 `Array<T>(n)`,
-    // 2 `Array<T>(n) { i -> ... }`, 3 `copyOf(src, from, len)`, 4 `copyConcat(a, b)`.
+    // The `private inline val` field, which is made with `new.inline`, and how.
     var inlineField: FieldInit? = null
-    var inlineKind: Int = 0
+    var inlineKind: InlineInit = InlineInit.None
     // The operands of the inline field's initializer, in the order they are evaluated: `n`; `n`; `src, from, len`;
     // `a, b`. A source that is another object's inline array is the MemberExpr of that field.
     val inlineArgs: ArrayList<Expr> = ArrayList<Expr>()
@@ -423,7 +431,6 @@ class WhenExpr(
     // The local whose box `is` conditions test, when the subject is that local
     // narrowed from a box to its value.
     var testBox: VarSym? = null
-    fun hasSubject(): Boolean = subject != null || subjectVar != null
 }
 
 class BlockExpr(

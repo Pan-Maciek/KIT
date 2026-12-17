@@ -138,7 +138,7 @@ class PackageResolver(val checker: Checker) {
 }
 
 // Index of the last '.' in `s`, or -1.
-private fun lastDot(s: String): Int {
+internal fun lastDot(s: String): Int {
     var i = s.length - 1
     while (i >= 0) {
         if (s.byteAt(i).toInt() == '.'.code) return i

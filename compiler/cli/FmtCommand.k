@@ -40,25 +40,9 @@ private fun fmtReadFile(path: String): String? {
     return text
 }
 
-// Whether a directory entry is skipped when walking for sources.
-private fun fmtSkipsDirectory(name: String): Boolean =
-    name == "stage" || name == "target" || name == "node_modules" ||
-        name.startsWith(".") || name.startsWith("build")
-
 // Adds every .k file under `dir` to `out`.
 private fun collectFmtFiles(dir: String, out: ArrayList<String>) {
-    val entries = try listDirectory(dir) catch {
-        else -> fmtFail("'$dir': cannot list directory")
-    }
-    for (i in 0 until entries.size()) {
-        val e = entries[i]
-        val path = joinPath(dir, e.name)
-        if (e.isDirectory) {
-            if (!fmtSkipsDirectory(e.name)) collectFmtFiles(path, out)
-        } else if (e.isFile && hasExtension(e.name, ".k")) {
-            out.add(path)
-        }
-    }
+    try collectKitFiles(dir, true, out) catch { else -> fmtFail(ex.message) }
 }
 
 // Adds the sources and tests of the project whose kit.toml is in `dir`.
@@ -80,16 +64,13 @@ private fun collectProjectFmtFiles(dir: String, out: ArrayList<String>) {
 // Sorts `files` by path (insertion sort: the lists are short) and drops duplicates.
 private fun sortedUniqueFiles(files: ArrayList<String>): ArrayList<String> {
     val sorted = ArrayList<String>()
-    for (i in 0 until files.size()) {
-        val f = files[i]
+    for (f in files) {
         var at = sorted.size()
         while (at > 0 && sorted[at - 1].compareTo(f) > 0) at--
         sorted.addAt(at, f)
     }
     val out = ArrayList<String>()
-    for (i in 0 until sorted.size()) {
-        if (out.isEmpty() || out[out.size() - 1] != sorted[i]) out.add(sorted[i])
-    }
+    for (f in sorted) if (out.lastOrNull() != f) out.add(f)
     return out
 }
 

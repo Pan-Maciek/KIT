@@ -26,6 +26,12 @@ fun parentPath(path: String): String {
     return if (slash == 0) "/" else path.substring(0, slash)
 }
 
+// Whether a directory walk for source files skips the directory `name`: hidden directories,
+// build outputs and package caches.
+fun skipsSourceDirectory(name: String): Boolean =
+    name == "stage" || name == "target" || name == "node_modules" ||
+        name.startsWith(".") || name.startsWith("build")
+
 // Whether the file name ends in `extension` (".k") after at least one byte.
 fun hasExtension(path: String, extension: String): Boolean {
     val name = fileName(path)

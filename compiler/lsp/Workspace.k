@@ -55,10 +55,6 @@ private class SnapshotBuilder {
     }
 }
 
-private fun lspSkipsDirectory(name: String): Boolean =
-    name == "stage" || name == "target" || name == "node_modules" ||
-        name.startsWith(".") || name.startsWith("build")
-
 internal fun lspRootPath(params: JsonObject): String? {
     val root = uriToFilePath(params.getString("rootUri") ?: "") ?: params.getString("rootPath")
     if (root != null && !root.isEmpty()) return root
@@ -90,18 +86,8 @@ class LspWorkspace {
         scannedRoot = false
     }
 
-    fun anySnapshot(): WorkspaceSnapshot? {
-        val cached = snapshots.values()
-        if (cached.size() > 0) return cached[0]
-        val uris = openDocs.keys()
-        if (uris.size() > 0) return snapshot(uris[0])
-        val active = symbolSnapshots()
-        return if (active.size() == 0) null else active[0]
-    }
-
     internal fun symbolSnapshots(): List<WorkspaceSnapshot> {
-        val uris = openDocs.keys()
-        for (i in 0 until uris.size()) snapshot(uris[i])
+        for (uri in openDocs.keys()) snapshot(uri)
         val root = rootPath
         if (!scannedRoot && root != null) {
             scannedRoot = true
@@ -121,11 +107,10 @@ class LspWorkspace {
             // A broken manifest can still contain searchable source files.
         }
         val entries = try? listDirectory(path) ?: return
-        for (i in 0 until entries.size()) {
-            val entry = entries[i]
+        for (entry in entries) {
             val child = joinPath(path, entry.name)
             if (entry.isDirectory) {
-                if (!lspSkipsDirectory(entry.name)) discover(child, loose, seen)
+                if (!skipsSourceDirectory(entry.name)) discover(child, loose, seen)
             } else if (entry.isFile && hasExtension(child, ".k") && filePathToUri(child) !in openDocs)
                 loose.add(child)
         }

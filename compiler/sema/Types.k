@@ -376,13 +376,7 @@ class TypeContext {
             var i = 0
             while (i < sorted.size() && sorted[i].id < m.id) i++
             if (i < sorted.size() && sorted[i] === m) continue
-            sorted.add(m)
-            var k = sorted.size() - 1
-            while (k > i) {
-                sorted[k] = sorted[k - 1]
-                k--
-            }
-            sorted[i] = m
+            sorted.addAt(i, m)
         }
         return sorted
     }
@@ -396,13 +390,7 @@ class TypeContext {
             var i = 0
             while (i < ps.size() && ps[i].id < p.id) i++
             if (i < ps.size() && ps[i] === p) continue
-            ps.add(p)
-            var k = ps.size() - 1
-            while (k > i) {
-                ps[k] = ps[k - 1]
-                k--
-            }
-            ps[i] = p
+            ps.addAt(i, p)
         }
         return internClass(root, false, sortedErrors(members), ps)
     }

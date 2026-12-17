@@ -241,8 +241,11 @@ class CallChecker(val body: BodyChecker) {
                 }
             }
         }
+        // Resolving a top-level name builds a key per star import (and may report an ambiguity),
+        // so it is done once, and only when no member was found.
+        val calleeKey = if (fn == null) checker.topKey(c.callee, c.loc) else c.callee
         if (fn == null) {
-            val set = checker.topLevel.overloads[checker.topKey(c.callee, c.loc)]
+            val set = checker.topLevel.overloads[calleeKey]
             if (set != null && set.size() > 1) {
                 val cands = ArrayList<Overload>()
                 for (f in set) cands.add(Overload(f, checker.paramTypes(f), null))
@@ -251,7 +254,7 @@ class CallChecker(val body: BodyChecker) {
                 checker.checkTopAccess(r.fn.fileId, r.fn.isPrivate, r.fn.name, c.loc)
                 return finishGenericCall(c, r.fn, false, r.argsChecked)
             }
-            val gfn = checker.topLevel.genericFuns[checker.topKey(c.callee, c.loc)]
+            val gfn = checker.topLevel.genericFuns[calleeKey]
             if (gfn != null) {
                 checker.checkTopAccess(gfn.loc.fileId, gfn.isPrivate, gfn.name, c.loc)
                 val pnodes = ArrayList<TypeNode>()
@@ -261,7 +264,7 @@ class CallChecker(val body: BodyChecker) {
                 val targs = tr.args ?: return tc.errorT
                 return finishGenericCall(c, checker.instantiateFun(gfn, null, targs, c.loc), false, tr.argsChecked)
             }
-            val gcls = checker.topLevel.genericClasses[checker.topKey(c.callee, c.loc)]
+            val gcls = checker.topLevel.genericClasses[calleeKey]
             if (gcls != null) {
                 checker.checkTopAccess(gcls.loc.fileId, gcls.isPrivate, gcls.name, c.loc)
                 if (gcls.isTrait) {
@@ -278,7 +281,6 @@ class CallChecker(val body: BodyChecker) {
                 val inst = checker.instantiateClass(gcls, targs, c.loc) ?: return tc.errorT
                 return finishGenericCall(c, inst.ctor, false, tr.argsChecked)
             }
-            val calleeKey = checker.topKey(c.callee, c.loc)
             val topFn = checker.topLevel.funs[calleeKey]
             if (topFn != null) {
                 fn = topFn
@@ -322,7 +324,7 @@ class CallChecker(val body: BodyChecker) {
         }
         val bt = body.builtins.checkBuiltinCall(c, expected)
         if (bt != null) return bt
-        val g = checker.topLevel.globals[checker.topKey(c.callee, c.loc)]
+        val g = checker.topLevel.globals[calleeKey]
         if (g != null) {
             val gt = body.ensureType(g, c.loc)
             if (c.typeArgs.isEmpty() && body.operators.has(gt, "invoke")) {

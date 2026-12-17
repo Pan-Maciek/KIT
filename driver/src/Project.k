@@ -139,6 +139,22 @@ fun isProjectPath(path: String): Boolean {
     return isDirectory(path) && isFile(joinPath(path, "kit.toml"))
 }
 
+// Adds the .k files in `dir` to `out`, descending into subdirectories (except those
+// `skipsSourceDirectory` names) when `recurse`.
+fun collectKitFiles(dir: String, recurse: Boolean, out: ArrayList<String>): DriverError!Unit {
+    val entries = try listDirectory(dir) catch {
+        else -> return DriverError("cannot list '$dir'")
+    }
+    for (e in entries) {
+        val path = joinPath(dir, e.name)
+        if (e.isDirectory) {
+            if (recurse && !skipsSourceDirectory(e.name)) try collectKitFiles(path, recurse, out)
+        } else if (e.isFile && hasExtension(e.name, ".k")) {
+            out.add(path)
+        }
+    }
+}
+
 private fun dependencyNames(m: Manifest): ArrayList<String> {
     val names = ArrayList<String>()
     for (d in m.deps) names.add(d.name)

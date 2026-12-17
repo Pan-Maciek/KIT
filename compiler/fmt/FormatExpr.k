@@ -127,17 +127,22 @@ private fun startsWithBrace(e: Expr): Boolean {
     return false
 }
 
+// The operand `e` ends with, or null: the counterpart of `leftOperand` for the operators
+// whose text ends in an operand.
+private fun rightOperand(e: Expr): Expr? = when (e) {
+    is BinaryExpr -> e.rhs
+    is ElvisExpr -> e.rhs
+    is UnaryExpr -> e.operand
+    is MemberCallExpr -> if (e.infix) e.args[0] else null
+    else -> null
+}
+
 // Whether `e` ends in the type of an `is` or `as`, after which a `<` would open type arguments.
 private fun endsInType(e: Expr): Boolean {
     var cur = e
     while (true) {
-        val c = cur
-        if (c is IsExpr || c is CastExpr) return true
-        if (c is BinaryExpr) cur = c.rhs
-        else if (c is ElvisExpr) cur = c.rhs
-        else if (c is UnaryExpr) cur = c.operand
-        else if (c is MemberCallExpr && c.infix) cur = c.args[0]
-        else return false
+        if (cur is IsExpr || cur is CastExpr) return true
+        cur = rightOperand(cur) ?: return false
     }
     return false
 }
@@ -372,30 +377,25 @@ class ExprFormatter(private val fmt: Formatter) {
         var cur = e
         while (true) {
             val c = cur
-            if (c is IfExpr) {
-                val e2 = c.elseBranch
-                if (e2 == null) return true
-                cur = e2
-            } else if (c is BlockExpr) {
-                if (fmt.isBraced(c) || c.stmts.isEmpty()) return false
-                val s = c.stmts[0]
-                if (s is ForStmt) cur = s.body
-                else if (s is WhileStmt) cur = s.body
-                else if (s is AssignStmt) cur = s.value
-                else if (s is VarDeclStmt) cur = s.init
-                else if (s is DestructureStmt) cur = s.init
-                else if (s is ExprStmt) cur = s.expr
-                else return false
-            } else if (c is ReturnExpr) {
-                val v = c.value
-                if (v == null) return false
-                cur = v
-            } else if (c is ThrowExpr) cur = c.value
-            else if (c is BinaryExpr) cur = c.rhs
-            else if (c is ElvisExpr) cur = c.rhs
-            else if (c is UnaryExpr) cur = c.operand
-            else if (c is MemberCallExpr && c.infix) cur = c.args[0]
-            else return false
+            cur = when (c) {
+                is IfExpr -> c.elseBranch ?: return true
+                is BlockExpr -> {
+                    if (fmt.isBraced(c) || c.stmts.isEmpty()) return false
+                    val s = c.stmts[0]
+                    when (s) {
+                        is ForStmt -> s.body
+                        is WhileStmt -> s.body
+                        is AssignStmt -> s.value
+                        is VarDeclStmt -> s.init
+                        is DestructureStmt -> s.init
+                        is ExprStmt -> s.expr
+                        else -> return false
+                    }
+                }
+                is ReturnExpr -> c.value ?: return false
+                is ThrowExpr -> c.value
+                else -> rightOperand(c) ?: return false
+            }
         }
         return false
     }

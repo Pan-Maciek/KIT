@@ -43,14 +43,6 @@ type TomlDocument = SortedMap<SortedMap<TomlValue>>
 
 private fun isSpace(c: Int): Boolean = c == 32 || (c in 9..13)
 
-private fun trim(s: String): String {
-    var start = 0
-    var end = s.length
-    while (start < end && isSpace(s.byteAt(start).toInt())) start++
-    while (end > start && isSpace(s.byteAt(end - 1).toInt())) end--
-    return s.substring(start, end)
-}
-
 private fun isBareKeyByte(c: Int): Boolean = isAsciiLetterOrDigit(c) || c == '_'.code || c == '-'.code
 
 // Parsing stops at the first error, which names the file and line.
@@ -100,7 +92,7 @@ private class TomlParser(val src: String, val filename: String) {
                 val start = pos
                 while (peek() != -1 && peek() != ']'.code && peek() != '\n'.code) pos++
                 if (peek() != ']'.code) return fail("expected ']' to close the table header")
-                tableName = trim(src.substring(start, pos))
+                tableName = src.substring(start, pos).trim()
                 if (tableName.isEmpty()) return fail("empty table name")
                 pos++
                 val old = doc[tableName]

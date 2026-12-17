@@ -36,11 +36,6 @@ fun exitWithError(message: String): Nothing {
     exitProcess(1)
 }
 
-fun isProjectPath(path: String): Boolean {
-    if (fileName(path) == "kit.toml") return isFile(path)
-    return isDirectory(path) && isFile(joinPath(path, "kit.toml"))
-}
-
 fun imageEntryName(img: ImgImage): String =
     if (img.entry.isEmpty()) "main" else img.entry
 

@@ -6,18 +6,6 @@ import kit.collection.*
 
 import kit.core.*
 
-fun isTerminatorOp(op: Opcode): Boolean {
-    if (isTryCall(op)) return true
-    val shape = irOpLookup(op, TypeKind.Void)
-    // Terminators are unparameterized, so mod = 0 always succeeds for them.
-    if (shape == null) return false
-    val s = shape.shape
-    return when (s) {
-        Shape.Jmp, Shape.Br, Shape.Switch, Shape.Ret, Shape.Trap -> true
-        else -> false
-    }
-}
-
 private fun isValidUtf8String(s: String): Boolean {
     var i = 0
     val n = s.length

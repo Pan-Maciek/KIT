@@ -2,6 +2,7 @@
 
 import kit.core.*
 import kit.io.*
+import kit.text.*
 
 fun filePathToUri(path: String): String {
     var absolute = path
@@ -26,13 +27,6 @@ fun filePathToUri(path: String): String {
     return out.toString()
 }
 
-private fun uriDigit(b: Int): Int {
-    if (b in 48..57) return b - 48
-    if (b in 65..70) return b - 55
-    if (b in 97..102) return b - 87
-    return -1
-}
-
 fun uriToFilePath(uri: String): String? {
     var i = 7
     if (uri.startsWith("file://localhost/")) i = 16
@@ -44,8 +38,8 @@ fun uriToFilePath(uri: String): String? {
         i++
         if (b == '%'.code) {
             if (i + 2 > uri.length) return null
-            val hi = uriDigit(uri.byteAt(i).toInt())
-            val lo = uriDigit(uri.byteAt(i + 1).toInt())
+            val hi = hexDigitValue(uri.byteAt(i).toInt())
+            val lo = hexDigitValue(uri.byteAt(i + 1).toInt())
             if (hi < 0 || lo < 0) return null
             b = hi * 16 + lo
             i += 2

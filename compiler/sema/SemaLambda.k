@@ -14,10 +14,7 @@ class LambdaChecker(val body: BodyChecker) {
             val eb = tc.nonNull(expected)
             if (eb is FuncType) expFunc = eb
         }
-        val expParams = if (expFunc != null) expFunc.params else null
-        val expRet = if (expFunc != null) expFunc.ret else null
-        val expErrors = if (expFunc != null) expFunc.errors else null
-        return checkLambdaRaw(lam, expParams, expRet, expErrors, false)
+        return checkLambdaRaw(lam, expFunc?.params, expFunc?.ret, expFunc?.errors, false)
     }
 
     // `expErrors`: the error type of the expected function type, if it is fallible.

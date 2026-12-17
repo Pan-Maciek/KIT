@@ -119,20 +119,6 @@ class VerifyContext(val img: ImgImage) {
         return if (idx == null) -1 else idx.at
     }
 
-    private fun splitFnRefPos(ref: String): Int {
-        var start = 0
-        if (!ref.isEmpty() && ref.byteAt(0).toInt() == 91) {
-            val close = ref.indexOf(']')
-            start = if (close < 0) 0 else close + 1
-        }
-        var i = start
-        while (i < ref.length) {
-            if (ref.byteAt(i).toInt() == 91) return i
-            i++
-        }
-        return -1
-    }
-
     fun indexFunctions() {
         for (i in 0 until img.functions.size()) {
             val f = img.functions[i]
@@ -269,11 +255,6 @@ fun verifyIsString(t: IrType): Boolean {
 fun verifyIsArray(t: IrType): Boolean {
     if (!(t is IrRefType)) return false
     return t.inner is IrArrayType
-}
-
-fun verifyIsFunc(t: IrType): Boolean {
-    if (!(t is IrRefType)) return false
-    return t.inner is IrFuncType
 }
 
 fun verifyIsStructFieldType(t: IrType): Boolean = when (verifyTypeKindOf(t)) {

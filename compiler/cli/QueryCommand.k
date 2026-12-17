@@ -159,9 +159,6 @@ private fun semFindFile(snap: SemanticSnapshot, path: String): SemFileMatch {
     return SemFileMatch(-1, "'$path' matches several sources:\n" + joinToString(names, "\n"))
 }
 
-// The id of the source at `path` in the snapshot, or -1.
-fun semanticFindFile(snap: SemanticSnapshot, path: String): Int = semFindFile(snap, path).fileId
-
 // A resolved FILE:LINE:COL or symbol name. `def` is the symbol there (null if a position has none);
 // `error` is not empty if the target could not be resolved.
 class QueryTarget(val fileId: Int, val offset: Int, val def: DefSite?, val isPosition: Boolean, val error: String)
@@ -224,7 +221,7 @@ private fun qrySymbolMatches(index: AnalysisIndex, name: String): ArrayList<DefS
     val out = ArrayList<DefSite>()
     for (d in index.defs) if (!isAnalysisLocal(d.kind) && d.qualifiedName == name) out.add(d)
     if (!out.isEmpty()) return out
-    val dot = qryLastDot(name)
+    val dot = lastDot(name)
     if (dot > 0) {
         val container = name.substring(0, dot)
         val member = name.substring(dot + 1)
@@ -236,12 +233,6 @@ private fun qrySymbolMatches(index: AnalysisIndex, name: String): ArrayList<DefS
     }
     for (d in index.defs) if (!isAnalysisLocal(d.kind) && d.name == name) out.add(d)
     return out
-}
-
-private fun qryLastDot(s: String): Int {
-    var i = s.length - 1
-    while (i >= 0 && s.byteAt(i).toInt() != '.'.code) i--
-    return i
 }
 
 private fun qryResolveSymbol(snap: SemanticSnapshot, name: String): QueryTarget {
@@ -902,22 +893,6 @@ class SemanticLoadResult(val snapshot: SemanticSnapshot?, val error: String)
 
 private fun semLoadError(message: String): SemanticLoadResult = SemanticLoadResult(null, message)
 
-private fun semSkipsDirectory(name: String): Boolean =
-    name == "stage" || name == "target" || name == "node_modules" ||
-        name.startsWith(".") || name.startsWith("build")
-
-private fun semCollect(dir: String, out: ArrayList<String>): Boolean {
-    val entries = try? listDirectory(dir) ?: return false
-    for (i in 0 until entries.size()) {
-        val e = entries[i]
-        val path = joinPath(dir, e.name)
-        if (e.isDirectory) {
-            if (!semSkipsDirectory(e.name) && !semCollect(path, out)) return false
-        } else if (e.isFile && hasExtension(e.name, ".k")) out.add(path)
-    }
-    return true
-}
-
 // std (module 0), then the files of the user.
 private fun semStart(program: Program, diags: Diagnostics): Boolean {
     val std = bundledStdFiles()
@@ -992,7 +967,7 @@ fun semanticLoadWorkspace(path: String): SemanticLoadResult {
         val root = findProjectRoot(joinPath(canonical, "kit.toml"))
         if (root != null) return semLoadProject(root, "")
         val files = ArrayList<String>()
-        if (!semCollect(p, files)) return semLoadError("'$p': cannot list directory")
+        try collectKitFiles(p, true, files) catch { else -> return semLoadError("'$p': cannot list directory") }
         qrySort(files, { a, b -> a.compareTo(b) < 0 })
         return semLoadFiles(files)
     }

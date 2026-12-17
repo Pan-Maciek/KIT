@@ -162,6 +162,22 @@ class MemberLookup(val checker: Checker) {
         return out
     }
 
+    // Whether `methodsNamed(c, name)` is not empty, without building the overloads: the first
+    // class that declares `name` always contributes, so any declaration suffices.
+    fun hasMethodNamed(c: ClassSym, name: String): Boolean {
+        if (declaresMethod(c, name)) return true
+        for (iface in c.allInterfaces) if (declaresMethod(iface, name)) return true
+        val top = prog.anyClass
+        return c.isInterface && top != null && declaresMethod(top, name)
+    }
+
+    private fun declaresMethod(c: ClassSym, name: String): Boolean {
+        for (m in c.methods) if (m.name == name) return true
+        val def = c.genericDef
+        for (g in if (def != null) def.genericDefs else c.genericDefs) if (g.name == name) return true
+        return false
+    }
+
     // Adds `c`'s own methods that no class in `seen` hides. Two of its own made
     // equal by type arguments are both kept, so a call is ambiguous.
     private fun addMethods(c: ClassSym, name: String, out: ArrayList<Overload>, seen: HashSet<String>) {

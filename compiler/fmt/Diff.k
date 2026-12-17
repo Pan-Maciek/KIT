@@ -10,9 +10,13 @@ private val diffContext = 3
 // middles are reported as one replacement.
 private val diffMaxCells = 2000000L
 
-// A step of the edit script: kind 0 keeps a line, 1 deletes `a` (its index in the
-// old lines), 2 inserts `b` (its index in the new lines).
-private class DiffOp(val kind: Int, val a: Int, val b: Int)
+private enum class DiffKind(val marker: Char) {
+    Keep(' '), Delete('-'), Insert('+')
+}
+
+// A step of the edit script: keeps a line, deletes `a` (its index in the old lines),
+// or inserts `b` (its index in the new lines).
+private class DiffOp(val kind: DiffKind, val a: Int, val b: Int)
 
 // The lines of `text`, each with its '\n' when it has one. Only the last line of a
 // text without a final newline lacks it, so equal tokens are equal lines.
@@ -61,14 +65,14 @@ private fun diffLcs(
     var at = 0
     while (i < am || at < bn) {
         if (i < am && at < bn && a[p + i] == b[p + at]) {
-            ops.add(DiffOp(0, p + i, p + at))
+            ops.add(DiffOp(DiffKind.Keep, p + i, p + at))
             i++
             at++
         } else if (at >= bn || (i < am && lcs[(i + 1) * w + at] >= lcs[i * w + at + 1])) {
-            ops.add(DiffOp(1, p + i, -1))
+            ops.add(DiffOp(DiffKind.Delete, p + i, -1))
             i++
         } else {
-            ops.add(DiffOp(2, -1, p + at))
+            ops.add(DiffOp(DiffKind.Insert, -1, p + at))
             at++
         }
     }
@@ -84,16 +88,16 @@ private fun diffScript(a: ArrayList<String>, b: ArrayList<String>): ArrayList<Di
     while (p < m && p < n && a[p] == b[p]) p++
     var s = 0
     while (s < m - p && s < n - p && a[m - 1 - s] == b[n - 1 - s]) s++
-    for (i in 0 until p) ops.add(DiffOp(0, i, i))
+    for (i in 0 until p) ops.add(DiffOp(DiffKind.Keep, i, i))
     val am = m - p - s
     val bn = n - p - s
     if (am == 0 || bn == 0 || am.toLong() * bn.toLong() > diffMaxCells) {
-        for (i in 0 until am) ops.add(DiffOp(1, p + i, -1))
-        for (j in 0 until bn) ops.add(DiffOp(2, -1, p + j))
+        for (i in 0 until am) ops.add(DiffOp(DiffKind.Delete, p + i, -1))
+        for (j in 0 until bn) ops.add(DiffOp(DiffKind.Insert, -1, p + j))
     } else {
         diffLcs(a, b, p, am, bn, ops)
     }
-    for (k in 0 until s) ops.add(DiffOp(0, m - s + k, n - s + k))
+    for (k in 0 until s) ops.add(DiffOp(DiffKind.Keep, m - s + k, n - s + k))
     return ops
 }
 
@@ -120,7 +124,7 @@ fun unifiedDiff(path: String, original: String, formatted: String): String {
     var first = -1
     var last = -1
     for (k in 0 until total) {
-        if (ops[k].kind == 0) continue
+        if (ops[k].kind == DiffKind.Keep) continue
         if (first < 0) {
             first = k
         } else if (k - last > 2 * diffContext + 1) {
@@ -146,16 +150,16 @@ fun unifiedDiff(path: String, original: String, formatted: String): String {
         val e = ends[h]
         while (q < s) {
             val kind = ops[q].kind
-            if (kind != 2) oldBefore++
-            if (kind != 1) newBefore++
+            if (kind != DiffKind.Insert) oldBefore++
+            if (kind != DiffKind.Delete) newBefore++
             q++
         }
         var oldCount = 0
         var newCount = 0
         for (r in s until e) {
             val kind = ops[r].kind
-            if (kind != 2) oldCount++
-            if (kind != 1) newCount++
+            if (kind != DiffKind.Insert) oldCount++
+            if (kind != DiffKind.Delete) newCount++
         }
         // As in GNU diff, an empty range is named by the line before it.
         val oldStart = if (oldCount == 0) oldBefore else oldBefore + 1
@@ -171,13 +175,7 @@ fun unifiedDiff(path: String, original: String, formatted: String): String {
         sb.append(" @@\n")
         for (r in s until e) {
             val op = ops[r]
-            if (op.kind == 0) {
-                appendDiffLine(sb, ' ', a[op.a])
-            } else if (op.kind == 1) {
-                appendDiffLine(sb, '-', a[op.a])
-            } else {
-                appendDiffLine(sb, '+', b[op.b])
-            }
+            appendDiffLine(sb, op.kind.marker, if (op.kind == DiffKind.Insert) b[op.b] else a[op.a])
         }
         oldBefore += oldCount
         newBefore += newCount

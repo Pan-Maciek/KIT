@@ -82,6 +82,13 @@ fun writeMeta(sink: ByteSink, tables: Tables, meta: IrMeta) {
 // declaration is part of this module. The encoder must produce the same strings,
 // because they are also the keys of the Refs section.
 
+// The index of the '[' that starts the signature of a function reference `[module]name[sig]`,
+// or -1 when it has none.
+fun splitFnRefPos(ref: String): Int {
+    val start = if (ref.startsWith("[")) ref.indexOf(']') + 1 else 0
+    return ref.indexOf("[", start)
+}
+
 // True for the decimal text of a type-parameter index (`#0`).
 fun isDigits(text: String): Boolean {
     if (text.isEmpty()) return false
