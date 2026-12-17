@@ -40,7 +40,7 @@ private fun erFallible(m: IrModule, name: String, ret: String, params: String, l
 
 // `[%d = ]call.try name[params](args) -> ok, err(%e) -> bad`; `d` is "" for no result.
 private fun erTry(d: String, name: String, params: String, args: String): IrInstr =
-    IrCall.tryCall(if (d.isEmpty()) null else d, "call.try", declTarget(name, params), items(args), "ok", "e", "bad")
+    IrCall.tryCall(if (d.isEmpty()) null else d, irOpInfo("call.try"), declTarget(name, params), items(args), "ok", "e", "bad")
 
 // `fun make(%e: ref): !ref<C>` returns its argument as the error, and `use` calls it.
 private fun erModule(m: IrModule) {
@@ -67,10 +67,10 @@ private fun errorsValid(s: Suite) {
     erModule(m)
     val f = erCaller(m, "r:ref<C>; c:ref<C>; e:ref")
     f.blocks[0].add(erTry("r", "make", "ref", "x"))
-    f.blocks[1].add(IrUnary("c", "mov", "r"))
-    f.blocks[1].add(IrUnary("e", "mov", "x"))
+    f.blocks[1].add(IrUnary("c", irOpInfo("mov"), "r"))
+    f.blocks[1].add(IrUnary("e", irOpInfo("mov"), "x"))
     f.blocks[1].add(retVoid())
-    f.blocks[2].add(IrUnary("x", "mov", "e"))
+    f.blocks[2].add(IrUnary("x", irOpInfo("mov"), "e"))
     f.blocks[2].add(retVoid())
     // A fallible caller passes the error on, and calls a function with no result.
     val g = erFallible(m, "pass", "void", "x:ref", "e:ref")
@@ -134,7 +134,7 @@ private fun errorsResultOnErrorEdge(s: Suite) {
     val f = erCaller(m, "r:ref<C>; c:ref<C>; e:ref")
     f.blocks[0].add(erTry("r", "make", "ref", "x"))
     f.blocks[1].add(retVoid())
-    f.blocks[2].add(IrUnary("c", "mov", "r"))
+    f.blocks[2].add(IrUnary("c", irOpInfo("mov"), "r"))
     f.blocks[2].add(retVoid())
     s.rejects("errors.resultOnErrorEdge", "register %r may be read before it is written", m)
 }
@@ -144,7 +144,7 @@ private fun errorsErrorOnOkEdge(s: Suite) {
     erModule(m)
     val f = erCaller(m, "r:ref<C>; e:ref")
     f.blocks[0].add(erTry("r", "make", "ref", "x"))
-    f.blocks[1].add(IrUnary("x", "mov", "e"))
+    f.blocks[1].add(IrUnary("x", irOpInfo("mov"), "e"))
     f.blocks[1].add(retVoid())
     f.blocks[2].add(retVoid())
     s.rejects("errors.errorOnOkEdge", "register %e may be read before it is written", m)
@@ -164,7 +164,7 @@ private fun errorsSameTargets(s: Suite) {
     val m = IrModule()
     erModule(m)
     val f = addFun(m, "use", "void", "x:ref", "e:ref")
-    addBlock(f, "entry").add(IrCall.tryCall(null, "call.try", declTarget("fail", "ref"), items("x"), "ok", "e", "ok"))
+    addBlock(f, "entry").add(IrCall.tryCall(null, irOpInfo("call.try"), declTarget("fail", "ref"), items("x"), "ok", "e", "ok"))
     addBlock(f, "ok").add(retVoid())
     s.rejects("errors.sameTargets", "the ok and error targets must differ", m)
 }
@@ -184,7 +184,7 @@ private fun errorsNoEdges(s: Suite) {
     val m = IrModule()
     erModule(m)
     val f = addFun(m, "use", "void", "x:ref", "")
-    addBlock(f, "entry").add(IrCall(null, "call.try", declTarget("fail", "ref"), items("x")))
+    addBlock(f, "entry").add(IrCall(null, irOpInfo("call.try"), declTarget("fail", "ref"), items("x")))
     s.rejects("errors.noEdges", "'call.try' has no error edge", m)
 }
 
@@ -193,7 +193,7 @@ private fun errorsPlainCallWithEdges(s: Suite) {
     val g = addFun(m, "g", "void", "", "")
     addBlock(g, "entry").add(retVoid())
     val f = erCaller(m, "e:ref")
-    f.blocks[0].add(IrCall.tryCall(null, "call", declTarget("g", ""), items(""), "ok", "e", "bad"))
+    f.blocks[0].add(IrCall.tryCall(null, irOpInfo("call"), declTarget("g", ""), items(""), "ok", "e", "bad"))
     f.blocks[0].add(retVoid())
     f.blocks[1].add(retVoid())
     f.blocks[2].add(retVoid())
@@ -284,12 +284,12 @@ private fun erClosure(m: IrModule, type: String, op: String) {
     addBlock(body, "entry").add(IrRetErr("env"))
     val f = addFun(m, "use", "void", "", "f:$type; e:ref")
     val entry = addBlock(f, "entry")
-    entry.add(IrCall("f", "closure.new", declTarget("body", "ref"), items("")))
+    entry.add(IrCall("f", irOpInfo("closure.new"), declTarget("body", "ref"), items("")))
     if (op == "closure.call") {
-        entry.add(IrCall(null, op, IrRegTarget("f"), items("")))
+        entry.add(IrCall(null, irOpInfo(op), IrRegTarget("f"), items("")))
         entry.add(retVoid())
     } else {
-        entry.add(IrCall.tryCall(null, op, IrRegTarget("f"), items(""), "ok", "e", "bad"))
+        entry.add(IrCall.tryCall(null, irOpInfo(op), IrRegTarget("f"), items(""), "ok", "e", "bad"))
         addBlock(f, "ok").add(retVoid())
         addBlock(f, "bad").add(retVoid())
     }

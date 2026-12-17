@@ -47,7 +47,7 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
                 if (sym.isRef) return r
                 if (sym.boxed) {  // the struct lives in the cell
                     val d = out.temp(byrefIr(e.type))
-                    out.emit(IrFieldOp(d, "ref.field", r, cellMember(sym.type)))
+                    out.emit(IrFieldOp(d, irOp(Opcode.RefField), r, cellMember(sym.type)))
                     return d
                 }
                 return refLocal(r, e.type, forCall && sym.isVal)
@@ -61,7 +61,7 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
         if (e is NotNullExpr) {
             val place = optionalPlace(e.operand, forCall)
             if (place != null) {
-                out.eUnary("opt.unwrap", out.temp(e.type), place.value)  // traps if absent
+                out.eUnary(irOp(Opcode.OptUnwrap), out.temp(e.type), place.value)  // traps if absent
                 return place.ref
             }
             if (e.operand.type.isStruct()) return structAddr(e.operand, forCall)
@@ -79,7 +79,7 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
                 val arr = lowerer.lowerLhs(e.target, e.args[0])
                 val idx = lowerer.lower(e.args[0])
                 val d = out.temp(byrefIr(e.type))
-                out.eBinary("ref.elem", d, arr, idx)
+                out.eBinary(irOp(Opcode.RefElem), d, arr, idx)
                 return d
             }
         }
@@ -87,7 +87,7 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
             val arr = lowerer.lowerLhs(e.receiver, e.args[0])
             val off = lowerer.lower(e.args[0])
             val d = out.temp(byrefIr(e.type))
-            out.eBinary("ref.view", d, arr, off)
+            out.eBinary(irOp(Opcode.RefView), d, arr, off)
             return d
         }
         val v = lowerer.lower(e)
@@ -104,12 +104,12 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
                 val r = lowerer.lookupVar(sym)
                 val d = out.temp(byrefIr(prog.types.nonNull(sym.type)))
                 if (!sym.boxed) {
-                    out.eUnary("ref.local", d, r)
+                    out.eUnary(irOp(Opcode.RefLocal), d, r)
                     return OptionalPlace(r, d)
                 }
                 val value = out.temp(sym.type)
                 emitCellLoad(value, r, sym.type)
-                out.emit(IrFieldOp(d, "ref.field", r, cellMember(sym.type)))
+                out.emit(IrFieldOp(d, irOp(Opcode.RefField), r, cellMember(sym.type)))
                 return OptionalPlace(value, d)
             }
             val prop = e.prop
@@ -133,9 +133,9 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
                 val arr = lowerer.lowerLhs(e.target, e.args[0])
                 val idx = lowerer.lower(e.args[0])
                 val value = out.temp(t.elem)
-                out.eBinary("array.load.t", value, arr, idx)
+                out.eBinary(irOp(Opcode.ArrayLoad, TypeKind.Param), value, arr, idx)
                 val d = out.temp(byrefIr(prog.types.nonNull(t.elem)))
-                out.eBinary("ref.elem", d, arr, idx)
+                out.eBinary(irOp(Opcode.RefElem), d, arr, idx)
                 return OptionalPlace(value, d)
             }
         }
@@ -162,7 +162,7 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
             out.eMov(r, reg)
         }
         val d = out.temp(byrefIr(t))
-        out.eUnary("ref.local", d, r)
+        out.eUnary(irOp(Opcode.RefLocal), d, r)
         return d
     }
 
@@ -173,7 +173,7 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
 
     private fun refMember(obj: String, p: PropSym, t: SemType): String {
         val d = out.temp(byrefIr(t))
-        out.emit(IrFieldOp(d, "ref.field", obj, IrMemberRef(classIrRef(p.owner), p.name)))
+        out.emit(IrFieldOp(d, irOp(Opcode.RefField), obj, IrMemberRef(classIrRef(p.owner), p.name)))
         return d
     }
 
@@ -193,19 +193,19 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
             lowerer.calls.emitMethodCall(accessorDispatch(p), getter, dst, regs)
             return
         }
-        val suf = storageSuffixOf(p.type!!)
+        val t = p.type!!
         if (p.owner.isStruct()) {
             val f = refField(obj, p)
-            out.emit(IrUnary(dst, "ref.load.$suf", f))
+            out.emit(IrUnary(dst, irStorageOp(Opcode.RefLoad, t), f))
             return
         }
         if (p.isLateinit()) {
-            val raw = out.temp(irTypeOf(prog.types.nullable(p.type!!)))
-            out.emit(IrFieldOp(raw, "field.load.$suf", obj, IrMemberRef(classIrRef(p.owner), p.name)))
+            val raw = out.temp(irTypeOf(prog.types.nullable(t)))
+            out.emit(IrFieldOp(raw, irStorageOp(Opcode.FieldLoad, t), obj, IrMemberRef(classIrRef(p.owner), p.name)))
             out.eMov(dst, out.asNonNull(raw))
             return
         }
-        out.emit(IrFieldOp(dst, "field.load.$suf", obj, IrMemberRef(classIrRef(p.owner), p.name)))
+        out.emit(IrFieldOp(dst, irStorageOp(Opcode.FieldLoad, t), obj, IrMemberRef(classIrRef(p.owner), p.name)))
     }
 
     internal fun emitFieldStore(obj: String, p: PropSym, v: String) {
@@ -217,39 +217,37 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
             lowerer.calls.emitMethodCall(accessorDispatch(p), setter, "", regs)
             return
         }
-        val st = irTypeOf(p.type!!)
-        val suf = storageSuffixOf(p.type!!)
+        val t = p.type!!
+        val st = irTypeOf(t)
         if (p.owner.isStruct()) {
             val f = refField(obj, p)
-            out.emit(IrEffect("ref.store.$suf", IrArgs.of(f, v)))
+            out.emit(IrEffect(irStorageOp(Opcode.RefStore, t), IrArgs.of(f, v)))
             return
         }
-        out.emit(IrFieldStore("field.store.$suf", obj, IrMemberRef(classIrRef(p.owner), p.name), out.coerce(v, st)))
+        out.emit(IrFieldStore(irStorageOp(Opcode.FieldStore, t), obj, IrMemberRef(classIrRef(p.owner), p.name), out.coerce(v, st)))
     }
 
     internal fun emitCellLoad(dst: String, cellReg: String, t: SemType) {
         if (dst.isEmpty()) return
-        val suf = storageSuffixOf(t)
-        out.emit(IrFieldOp(dst, "field.load.$suf", cellReg, cellMember(t)))
+        out.emit(IrFieldOp(dst, irStorageOp(Opcode.FieldLoad, t), cellReg, cellMember(t)))
     }
 
     internal fun emitCellStore(cellReg: String, t: SemType, v: String) {
-        val suf = storageSuffixOf(t)
         val cv = out.coerce(v, irTypeOf(t))
-        out.emit(IrFieldStore("field.store.$suf", cellReg, cellMember(t), cv))
+        out.emit(IrFieldStore(irStorageOp(Opcode.FieldStore, t), cellReg, cellMember(t), cv))
     }
 
     // A struct or optional-value global is kept in a one-element array.
     private fun globalCell(g: GlobalSym): String {
         val arr = out.temp(prog.types.arrayOf(g.type!!))
-        out.emit(IrGlobalLoad(arr, "ref", g.ir()))
+        out.emit(IrGlobalLoad(arr, irOp(Opcode.GlobalLoad, TypeKind.Ref), g.ir()))
         return arr
     }
 
     private fun globalRef(g: GlobalSym): String {
         val arr = globalCell(g)
         val d = out.temp(byrefIr(prog.types.nonNull(g.type!!)))
-        out.eBinary("ref.elem", d, arr, out.constI32(0))
+        out.eBinary(irOp(Opcode.RefElem), d, arr, out.constI32(0))
         return d
     }
 
@@ -259,29 +257,26 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
             out.emitArrayLoad(dst, arr, out.constI32(0), null, g.type!!)
             return
         }
-        val suf = irTypeOf(g.type!!).storageSuffix()
-        out.emit(IrGlobalLoad(dst, suf, g.ir()))
+        out.emit(IrGlobalLoad(dst, irStorageOp(Opcode.GlobalLoad, g.type!!), g.ir()))
     }
 
     internal fun emitGlobalStore(g: GlobalSym, v: String) {
         val st = irTypeOf(g.type!!)
-        val suf = st.storageSuffix()
         if (inGlobalCell(g.type!!)) {
             val arr = globalCell(g)
-            out.emit(IrStore("array.store.$suf", arr, IrOperand.imm(IrIntImm(0L)), out.coerce(v, st)))
+            out.emit(IrStore(irStorageOp(Opcode.ArrayStore, g.type!!), arr, IrOperand.imm(IrIntImm(0L)), out.coerce(v, st)))
             return
         }
-        out.emit(IrGlobalStore(suf, g.ir(), out.coerce(v, st)))
+        out.emit(IrGlobalStore(irStorageOp(Opcode.GlobalStore, g.type!!), g.ir(), out.coerce(v, st)))
     }
 
     internal fun emitGlobalInit(g: GlobalSym, v: String) {
         if (inGlobalCell(g.type!!)) {
             val st = irTypeOf(g.type!!)
-            val suf = st.storageSuffix()
             val arr = out.temp(prog.types.arrayOf(g.type!!))
-            out.emit(IrUnary(arr, "array.new.$suf", out.constI32(1)).withSite(out.site()))
-            out.emit(IrStore("array.store.$suf", arr, IrOperand.imm(IrIntImm(0L)), out.coerce(v, st)))
-            out.emit(IrGlobalStore("ref", g.ir(), arr))
+            out.emit(IrUnary(arr, irStorageOp(Opcode.ArrayNew, g.type!!), out.constI32(1)).withSite(out.site()))
+            out.emit(IrStore(irStorageOp(Opcode.ArrayStore, g.type!!), arr, IrOperand.imm(IrIntImm(0L)), out.coerce(v, st)))
+            out.emit(IrGlobalStore(irOp(Opcode.GlobalStore, TypeKind.Ref), g.ir(), arr))
             return
         }
         emitGlobalStore(g, v)

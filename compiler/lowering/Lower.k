@@ -68,7 +68,7 @@ class FnLowerer(
     // `dst` = local `sym` read at type `t` (its declared type or a narrowing of it).
     internal fun genLocalRead(sym: VarSym, t: SemType, dst: String) {
         if (sym.isRef) {
-            out.emit(IrUnary(dst, "ref.load.t", lookupVar(sym)))
+            out.emit(IrUnary(dst, irOp(Opcode.RefLoad, TypeKind.Param), lookupVar(sym)))
         } else if (sym.boxed) {
             val cr = lookupVar(sym)
             val nt = irTypeOf(t)
@@ -164,7 +164,7 @@ class FnLowerer(
         for (p in fn.params) vars[p] = out.addLocalReg(p.name, irTypeOf(p.type), true)
         val name = out.addLocalReg("name", IrPrim.string(), true)
         val k = out.addLocalReg("k", IrPrim.I32, true)
-        out.emit(IrConst(k, "const.i32", IrIntImm(0L)))
+        out.emit(IrConst(k, irOp(Opcode.ConstI32), IrIntImm(0L)))
         val loop = out.newBlock("entry.loop")
         out.switchTo(loop)
         out.emitArrayLoad(self, entriesReg, k, null, c.type)
@@ -190,9 +190,9 @@ class FnLowerer(
         storeEnumHeader(c, self, name, k)
         lowerInitBody(self)
         if (out.isOpen()) {
-            out.eBinaryImm("add.i32", k, k, IrIntImm(1L))
+            out.eBinaryImm(irOp(Opcode.Add, TypeKind.I32), k, k, IrIntImm(1L))
             val more = out.temp(IrPrim.Bool)
-            out.eBinaryImm("lt.i32", more, k, IrIntImm(count.toLong()))
+            out.eBinaryImm(irOp(Opcode.Lt, TypeKind.I32), more, k, IrIntImm(count.toLong()))
             out.emitBr(more, loop, done)
         }
         out.at(done)
@@ -206,7 +206,7 @@ class FnLowerer(
     private fun genEnumArgs(c: ClassSym, i: Int, name: String) {
         val fn = fnSym!!
         val entry = c.decl.enumEntries[i]
-        out.emit(IrConst(name, "const.str", IrStrImm(entry.name)))
+        out.emit(IrConst(name, irOp(Opcode.ConstStr), IrStrImm(entry.name)))
         if (anyNothing(entry.args)) {
             genUntilNothing(entry.args)
             return
@@ -237,8 +237,8 @@ class FnLowerer(
             out.emit(IrConstEntries(dst, LowerNames.ofClass(c)))
         } else {  // no entries: nothing immortal to hold them
             val arr = out.temp(prog.types.arrayOf(c.type))
-            out.emit(IrUnary(arr, "array.new.ref", out.constI32(0)).withSite(out.site()))
-            out.eUnary("array.freeze", dst, arr)
+            out.emit(IrUnary(arr, irOp(Opcode.ArrayNew, TypeKind.Ref), out.constI32(0)).withSite(out.site()))
+            out.eUnary(irOp(Opcode.ArrayFreeze), dst, arr)
         }
     }
 
@@ -254,7 +254,7 @@ class FnLowerer(
         val ok = out.newBlock("ok")
         val err = out.addLocalReg("err", irTypeOf(prog.errorClass!!.type), false)
         val d = if (result.isEmpty()) null else result
-        out.emitTry(IrCall.tryCall(d, "call.try", irCallTarget(body), IrArgs.regs(regs), ok.label, err, failed.label)
+        out.emitTry(IrCall.tryCall(d, irOp(Opcode.CallTry), irCallTarget(body), IrArgs.regs(regs), ok.label, err, failed.label)
             .withSite(out.site()), ok)
         out.emitRet(result)
         out.at(failed)
@@ -530,29 +530,29 @@ class FnLowerer(
         if (!dst.isEmpty() && out.isOptionalReg(dst) && !e.type.nullable) {
             val v = out.temp(e.type)
             gen(e, v)
-            out.eUnary("opt.lift", dst, v)
+            out.eUnary(irOp(Opcode.OptLift), dst, v)
             return
         }
         if (!dst.isEmpty() && out.isOptionalReg(dst) && e.type.isKind(SemTypeKind.Null)) {
             if (e !is NullLitExpr) gen(e, out.temp(IrPrim.RefNull))
-            out.emit(IrNullary(dst, "opt.none"))
+            out.emit(IrNullary(dst, irOp(Opcode.OptNone)))
             return
         }
         // A discarded `lateinit` read still checks.
         if (dst.isEmpty() && e.type.hasValue() && isLateinitRead(e)) dst = out.temp(e.type)
         when (e) {
             is IntLitExpr -> if (!dst.isEmpty()) {
-                if (e.type.isKind(SemTypeKind.Double)) out.emit(IrConst(dst, "const.f64", IrF64Imm(e.signedValue().toDouble())))
+                if (e.type.isKind(SemTypeKind.Double)) out.emit(IrConst(dst, irOp(Opcode.ConstF64), IrF64Imm(e.signedValue().toDouble())))
                 else out.eConst(dst, e.type, e.signedValue())
             }
-            is DoubleLitExpr -> if (!dst.isEmpty()) out.emit(IrConst(dst, "const.f64", IrF64Imm(e.value)))
+            is DoubleLitExpr -> if (!dst.isEmpty()) out.emit(IrConst(dst, irOp(Opcode.ConstF64), IrF64Imm(e.value)))
             is BoolLitExpr -> if (!dst.isEmpty()) out.eConst(dst, e.type, if (e.value) 1L else 0L)
             is CharLitExpr -> if (!dst.isEmpty()) out.eConst(dst, e.type, e.value.toLong())
-            is StringLitExpr -> if (!dst.isEmpty()) out.emit(IrConst(dst, "const.str", IrStrImm(e.value)))
-            is NullLitExpr -> if (!dst.isEmpty()) out.emit(IrNullary(dst, "const.null"))
+            is StringLitExpr -> if (!dst.isEmpty()) out.emit(IrConst(dst, irOp(Opcode.ConstStr), IrStrImm(e.value)))
+            is NullLitExpr -> if (!dst.isEmpty()) out.emit(IrNullary(dst, irOp(Opcode.ConstNull)))
             is TemplateExpr -> gen(e.concat!!, dst)
             is ThisExpr -> if (!dst.isEmpty()) {
-                if (e.type.isStruct()) out.emit(IrUnary(dst, "ref.load.t", lookupVar(e.sym!!)))
+                if (e.type.isStruct()) out.emit(IrUnary(dst, irOp(Opcode.RefLoad, TypeKind.Param), lookupVar(e.sym!!)))
                 else out.eMov(dst, lookupVar(e.sym!!))
             }
             is NameExpr -> if (!dst.isEmpty()) {
@@ -575,7 +575,7 @@ class FnLowerer(
             }
             is TempExpr -> if (!dst.isEmpty()) {
                 val source = e.source ?: e
-                if (source.byRef) out.emit(IrUnary(dst, "ref.load.t", source.reg))
+                if (source.byRef) out.emit(IrUnary(dst, irOp(Opcode.RefLoad, TypeKind.Param), source.reg))
                 else out.eMov(dst, source.reg)
             }
             is UnaryExpr -> exprs.genUnary(e, dst)
@@ -767,21 +767,21 @@ class FnLowerer(
         }
         val elem = (p.type as ArrayType).elem
         val lenR = out.temp(IrPrim.I32)
-        out.eUnary("field.array.len", lenR, self)
+        out.eUnary(irOp(Opcode.FieldArrayLen), lenR, self)
         val i = out.temp(IrPrim.I32)
-        out.emit(IrConst(i, "const.i32", IrIntImm(0L)))
+        out.emit(IrConst(i, irOp(Opcode.ConstI32), IrIntImm(0L)))
         val test = out.newBlock("arrinit")
         val body = out.newBlock("arrbody")
         val exit = out.newBlock("arrend")
         out.switchTo(test)
         val cmp = out.temp(IrPrim.Bool)
-        out.eBinary("lt.i32", cmp, i, lenR)
+        out.eBinary(irOp(Opcode.Lt, TypeKind.I32), cmp, i, lenR)
         out.emitBr(cmp, body, exit)
         out.switchTo(body)
         val valR = out.temp(irTypeOf(elem))
-        out.emit(IrCall(valR, "closure.call", IrRegTarget(fnReg), IrArgs.of(i)).withSite(out.site()))
+        out.emit(IrCall(valR, irOp(Opcode.ClosureCall), IrRegTarget(fnReg), IrArgs.of(i)).withSite(out.site()))
         out.emitFieldArrayStore(self, i, null, valR, elem)
-        out.eBinaryImm("add.i32", i, i, IrIntImm(1L))
+        out.eBinaryImm(irOp(Opcode.Add, TypeKind.I32), i, i, IrIntImm(1L))
         out.emitJmp(test)
         out.switchTo(exit)
         out.release(mark)
@@ -794,7 +794,7 @@ class FnLowerer(
         if (c.isStruct()) {
             // Stores into a local struct; the fields are the parameters.
             val r = out.temp(byrefIr(c.type))
-            out.eUnary("ref.local", r, self)
+            out.eUnary(irOp(Opcode.RefLocal), r, self)
             val params = c.decl.params
             for (i in 0 until params.size()) places.emitFieldStore(r, c.propsByName[params[i].name]!!, lookupVar(fn.params[i]))
             out.emitRet(self)
@@ -806,7 +806,7 @@ class FnLowerer(
         if (inlineProp != null) {
             // The length comes first: the object is allocated with its array in one piece.
             val len = lower((inlineProp.decl!!.init as CallExpr).args[0], IrPrim.I32)
-            out.emit(IrUnary(self, "new.inline", len).withSite(out.site()))
+            out.emit(IrUnary(self, irOp(Opcode.NewInline), len).withSite(out.site()))
         } else {
             out.emit(IrNewOp(self, LowerNames.ofClass(c)).withSite(out.site()))
         }

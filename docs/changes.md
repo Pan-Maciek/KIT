@@ -239,9 +239,11 @@ and [opcode dispatch](../src/jit/cpu/x64/dispatch.cpp). For source emission chec
 `Lower*.k` helpers, which emit through `FnEmitter.k`. Register types are `IrType`
 ([IrType.k](../compiler/ir/IrType.k)); `irTypeOf` in [LowerTypes.k](../compiler/lowering/LowerTypes.k)
 caches on `SemType.irCache`, and `FnEmitter` keys its pools by `IrType` (predicates are methods
-on the sealed type). Run `build/kit_tests opcode_spellings` and `build/kit_tests roundtrip`, then
-exercise the operation in `tests/jit/`. Check [image compatibility](internals/image.md)
-before changing serialized fields or opcode numbers.
+on the sealed type). Instruction opcodes are `IrOpInfo` ([IrInstr.k](../compiler/ir/IrInstr.k));
+prefer the factories in [IrOps.k](../compiler/ir/IrOps.k) (`irOp`, `irStorageOp`, `irTryOp`,
+`irConvertOp`) over mnemonic strings. Run `build/kit_tests opcode_spellings` and
+`build/kit_tests roundtrip`, then exercise the operation in `tests/jit/`. Check
+[image compatibility](internals/image.md) before changing serialized fields or opcode numbers.
 
 Update the [register read rules](../src/jit/share/reads.h) for new operand shapes.
 The inliner, liveness analysis and SSA share these rules.

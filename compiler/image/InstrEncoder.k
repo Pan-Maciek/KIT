@@ -125,8 +125,8 @@ private fun member(sink: ByteSink, b: FunctionBuilder, owner: String, field: Str
     sink.uvarint(b.memberIndex(parts.base, field, parts.args).toUInt())
 }
 
-// The mnemonic of an instruction: the text before its operands.
-private fun irOpName(i: IrInstr): String = when (i) {
+// The opcode metadata of an instruction (carried on typed ops; fixed for the rest).
+private fun irOpOf(i: IrInstr): IrOpInfo = when (i) {
     is IrNullary -> i.op
     is IrConst -> i.op
     is IrUnary -> i.op
@@ -135,32 +135,32 @@ private fun irOpName(i: IrInstr): String = when (i) {
     is IrEffect -> i.op
     is IrCall -> i.op
     is IrTypeOp -> i.op
-    is IrBr -> "br"
-    is IrJmp -> "jmp"
-    is IrTrap -> "trap"
-    is IrRet -> "ret"
-    is IrRetErr -> "ret.err"
-    is IrThrow -> "throw"
-    is IrSwitch -> "switch"
+    is IrBr -> irOp(Opcode.Br)
+    is IrJmp -> irOp(Opcode.Jmp)
+    is IrTrap -> irOp(Opcode.Trap)
+    is IrRet -> irOp(Opcode.Ret)
+    is IrRetErr -> irOp(Opcode.RetErr)
+    is IrThrow -> irOp(Opcode.Throw)
+    is IrSwitch -> irOp(Opcode.Switch)
     is IrFieldOp -> i.op
     is IrFieldStore -> i.op
-    is IrNewOp -> "new"
-    is IrConstObj -> "const.obj"
-    is IrConstEntries -> "const.entries"
-    is IrGlobalLoad -> "global.load.${i.suffix}"
-    is IrGlobalStore -> "global.store.${i.suffix}"
-    is IrClosureCap -> "closure.cap"
+    is IrNewOp -> irOp(Opcode.New)
+    is IrConstObj -> irOp(Opcode.ConstObj)
+    is IrConstEntries -> irOp(Opcode.ConstEntries)
+    is IrGlobalLoad -> i.op
+    is IrGlobalStore -> i.op
+    is IrClosureCap -> irOp(Opcode.ClosureCap)
 }
 
 fun encodeInstr(sink: ByteSink, i: IrInstr, b: FunctionBuilder) {
-    val info = irOpInfo(irOpName(i))
+    val info = irOpOf(i)
     sink.u8(info.op.ordinal or (if (info.mod != TypeKind.Void) 0x80 else 0))
     if (info.mod != TypeKind.Void) sink.u8(info.mod.ordinal)
 
     when (i) {
         is IrNullary -> {
             // `const.null` / `default`: the shape is Const with no immediate.
-            if (info.shape != Shape.Const) panic("image encoder: '${irOpName(i)}' is not a constant")
+            if (info.shape != Shape.Const) panic("image encoder: '${info.name}' is not a constant")
             writeReg(sink, b.reg(i.dst))
         }
         is IrConst -> {
@@ -168,7 +168,7 @@ fun encodeInstr(sink: ByteSink, i: IrInstr, b: FunctionBuilder) {
             when (info.shape) {
                 Shape.ConstStr -> sink.uvarint(b.internString(irStringImm(i.imm)).toUInt())
                 Shape.Const -> writeConst(sink, b, info, i.imm)
-                else -> panic("image encoder: '${irOpName(i)}' is not a constant")
+                else -> panic("image encoder: '${info.name}' is not a constant")
             }
         }
         is IrUnary -> {
@@ -193,7 +193,7 @@ fun encodeInstr(sink: ByteSink, i: IrInstr, b: FunctionBuilder) {
                     writeReg(sink, b.reg(i.args[0]))
                     writeReg(sink, b.reg(i.args[1]))
                 }
-                else -> panic("image encoder: '${irOpName(i)}' has no effect shape")
+                else -> panic("image encoder: '${info.name}' has no effect shape")
             }
         }
         is IrCall -> {
@@ -214,7 +214,7 @@ fun encodeInstr(sink: ByteSink, i: IrInstr, b: FunctionBuilder) {
                     addEdges(b, index, i.edges)
                     sink.uvarint(index.toUInt())
                 }
-                else -> panic("image encoder: '${irOpName(i)}' is not a call")
+                else -> panic("image encoder: '${info.name}' is not a call")
             }
         }
         is IrTypeOp -> {

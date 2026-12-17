@@ -52,12 +52,12 @@ private fun inlineOne(s: Suite, name: String, regs: String, instr: IrInstr, need
 
 private fun inlineAcceptsProgram(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrUnary("b", "new.inline", "n"))
+    b.add(IrUnary("b", irOpInfo("new.inline"), "n"))
     b.add(fieldStore("field.store.i32", "b", "Buf", "tag", "n"))
-    b.add(IrStore("field.array.store.i32", "b", inlineIdx(), "n"))
-    b.add(IrBinary("v", "field.array.load.i32", "b", inlineIdx()))
-    b.add(IrBinary("w", "field.array.load.i32", "b", IrOperand.reg("n")))
-    b.add(IrUnary("len", "field.array.len", "b"))
+    b.add(IrStore(irOpInfo("field.array.store.i32"), "b", inlineIdx(), "n"))
+    b.add(IrBinary("v", irOpInfo("field.array.load.i32"), "b", inlineIdx()))
+    b.add(IrBinary("w", irOpInfo("field.array.load.i32"), "b", IrOperand.reg("n")))
+    b.add(IrUnary("len", irOpInfo("field.array.len"), "b"))
     b.add(bin("v", "add.i32", "v", "len"))
     s.accepts("inline.acceptsProgram",
         inlineFn(inlineModule(), "f", "i32", "n:i32", "b:ref<Buf>; v:i32; w:i32; len:i32", b, "v"))
@@ -65,15 +65,15 @@ private fun inlineAcceptsProgram(s: Suite) {
 
 private fun inlineAcceptsImmutableConstruction(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrUnary("b", "new.inline", "n"))
-    b.add(IrStore("field.array.store.u8", "b", inlineIdx(), "v"))
+    b.add(IrUnary("b", irOpInfo("new.inline"), "n"))
+    b.add(IrStore(irOpInfo("field.array.store.u8"), "b", inlineIdx(), "v"))
     s.accepts("inline.acceptsImmutableConstruction",
         inlineFn(inlineModule(), "Bytes::init", "ref<Bytes>", "n:i32; v:u8", "b:ref<Bytes>", b, "b"))
 }
 
 private fun inlineImmutableStoreOutsideInit(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrStore("field.array.store.u8", "b", inlineIdx(), "v"))
+    b.add(IrStore(irOpInfo("field.array.store.u8"), "b", inlineIdx(), "v"))
     s.rejects("inline.immutableStoreOutsideInit", "field Bytes.data is readonly",
         inlineFn(inlineModule(), "poke", "void", "b:ref<Bytes>; v:u8", "", b, ""))
 }
@@ -90,31 +90,31 @@ private fun inlineFieldLoadAndStore(s: Suite) {
 }
 
 private fun inlineNewOnPlainClass(s: Suite) {
-    inlineOne(s, "newInlineOnPlain", "p:ref<Plain>; n:i32", IrUnary("p", "new.inline", "n"),
+    inlineOne(s, "newInlineOnPlain", "p:ref<Plain>; n:i32", IrUnary("p", irOpInfo("new.inline"), "n"),
         "expected a class with an inline array")
 }
 
 private fun inlineOpsOnPlainClass(s: Suite) {
-    inlineOne(s, "lenOnPlain", "p:ref<Plain>; n:i32", IrUnary("n", "field.array.len", "p"),
+    inlineOne(s, "lenOnPlain", "p:ref<Plain>; n:i32", IrUnary("n", irOpInfo("field.array.len"), "p"),
         "expected a class with an inline array")
-    inlineOne(s, "loadOnPlain", "p:ref<Plain>; v:i32", IrBinary("v", "field.array.load.i32", "p", inlineIdx()),
+    inlineOne(s, "loadOnPlain", "p:ref<Plain>; v:i32", IrBinary("v", irOpInfo("field.array.load.i32"), "p", inlineIdx()),
         "expected a class with an inline array")
-    inlineOne(s, "lenOnArray", "a:ref<Array<i32>>; n:i32", IrUnary("n", "field.array.len", "a"),
+    inlineOne(s, "lenOnArray", "a:ref<Array<i32>>; n:i32", IrUnary("n", irOpInfo("field.array.len"), "a"),
         "expected a class with an inline array")
 }
 
 private fun inlineTypeMismatches(s: Suite) {
-    inlineOne(s, "loadDestinationType", "b:ref<Buf>; v:i64", IrBinary("v", "field.array.load.i32", "b", inlineIdx()),
+    inlineOne(s, "loadDestinationType", "b:ref<Buf>; v:i64", IrBinary("v", irOpInfo("field.array.load.i32"), "b", inlineIdx()),
         "destination %v has type i64, expected i32")
-    inlineOne(s, "loadWrongSuffix", "b:ref<Buf>; v:i64", IrBinary("v", "field.array.load.i64", "b", inlineIdx()),
+    inlineOne(s, "loadWrongSuffix", "b:ref<Buf>; v:i64", IrBinary("v", irOpInfo("field.array.load.i64"), "b", inlineIdx()),
         "inline array element has type i32, but 'field.array.load.i64' accesses i64")
-    inlineOne(s, "storeValueType", "b:ref<Buf>; v:f64", IrStore("field.array.store.i32", "b", inlineIdx(), "v"),
+    inlineOne(s, "storeValueType", "b:ref<Buf>; v:f64", IrStore(irOpInfo("field.array.store.i32"), "b", inlineIdx(), "v"),
         "value operand %v has type f64, expected i32")
-    inlineOne(s, "indexType", "b:ref<Buf>; v:i32; i:f64", IrBinary("v", "field.array.load.i32", "b", IrOperand.reg("i")),
+    inlineOne(s, "indexType", "b:ref<Buf>; v:i32; i:f64", IrBinary("v", irOpInfo("field.array.load.i32"), "b", IrOperand.reg("i")),
         "has type f64, expected i32")
-    inlineOne(s, "lenIntoWrongType", "b:ref<Buf>; n:i64", IrUnary("n", "field.array.len", "b"),
+    inlineOne(s, "lenIntoWrongType", "b:ref<Buf>; n:i64", IrUnary("n", irOpInfo("field.array.len"), "b"),
         "destination %n has type i64, expected i32")
-    inlineOne(s, "newIntoWrongLength", "b:ref<Buf>; n:f64", IrUnary("b", "new.inline", "n"),
+    inlineOne(s, "newIntoWrongLength", "b:ref<Buf>; n:f64", IrUnary("b", irOpInfo("new.inline"), "n"),
         "operand %n has type f64, expected i32")
 }
 
@@ -150,8 +150,8 @@ private fun inlineStringLayouts(s: Suite) {
     val fs = addClass(flat, "String", "")
     addInlineField(fs, "bytes", "ref<ImmutableArray<u8>>", true)
     val b = ArrayList<IrInstr>()
-    b.add(IrConst("s", "const.str", IrStrImm("hi")))
-    b.add(IrUnary("n", "string.len", "s"))
+    b.add(IrConst("s", irOpInfo("const.str"), IrStrImm("hi")))
+    b.add(IrUnary("n", irOpInfo("string.len"), "s"))
     s.accepts("inline.stringInlineLayout", inlineFn(flat, "f", "void", "", "s:ref<String>; n:i32", b, ""))
 
     // String's bytes are immutable: a mutable Array<u8> (the old layout) is rejected.

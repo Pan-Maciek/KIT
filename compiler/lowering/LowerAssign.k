@@ -83,7 +83,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
     private fun loadLVal(lv: LVal, dst: String) {
         when (lv) {
             is LocalLVal -> out.eMov(dst, lv.reg)
-            is RefLVal -> out.emit(IrUnary(dst, "ref.load.t", lv.reg))
+            is RefLVal -> out.emit(IrUnary(dst, irOp(Opcode.RefLoad, TypeKind.Param), lv.reg))
             is CellLVal -> lowerer.places.emitCellLoad(dst, lv.cell, lv.type)
             is FieldLVal -> lowerer.places.emitFieldLoad(dst, lv.obj, lv.prop)
             is GlobalLVal -> lowerer.places.emitGlobalLoad(dst, lv.global)
@@ -98,7 +98,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
     private fun storeLVal(lv: LVal, v: String) {
         when (lv) {
             is LocalLVal -> out.eMov(lv.reg, v)
-            is RefLVal -> out.emit(IrEffect("ref.store.t", IrArgs.of(lv.reg, v)))
+            is RefLVal -> out.emit(IrEffect(irOp(Opcode.RefStore, TypeKind.Param), IrArgs.of(lv.reg, v)))
             is CellLVal -> lowerer.places.emitCellStore(lv.cell, lv.type, v)
             is FieldLVal -> lowerer.places.emitFieldStore(lv.obj, lv.prop, v)
             is GlobalLVal -> lowerer.places.emitGlobalStore(lv.global, v)
@@ -106,11 +106,11 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
                 out.emitFieldArrayStore(lv.arr, lv.idx, lv.imm, v, lv.type)
             } else {
                 val st = irTypeOf(lv.type)
-                val suf = storageSuffixOf(lv.type)
+                val op = irStorageOp(Opcode.ArrayStore, lv.type)
                 val cv = out.coerce(v, st)
                 val im = lv.imm
-                if (im != null) out.emit(IrStore("array.store.$suf", lv.arr, IrOperand.imm(im), cv))
-                else out.emit(IrStore("array.store.$suf", lv.arr, IrOperand.reg(lv.idx), cv))
+                if (im != null) out.emit(IrStore(op, lv.arr, IrOperand.imm(im), cv))
+                else out.emit(IrStore(op, lv.arr, IrOperand.reg(lv.idx), cv))
             }
             is IndexedLVal -> {
                 lv.index.valueTemp!!.reg = v
@@ -119,11 +119,11 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
         }
     }
 
-    private fun emitIncDecResult(dst: String, t: SemType, op: String, value: String, one: IrImm) {
+    private fun emitIncDecResult(dst: String, t: SemType, op: IrOpInfo, value: String, one: IrImm) {
         if (t.isKind(SemTypeKind.Char)) {
             val wide = out.temp(IrPrim.I32)
             out.eBinaryImm(op, wide, value, one)
-            out.eUnary("i32.to.char", dst, wide)
+            out.eUnary(irOp(Opcode.I32ToChar), dst, wide)
         } else {
             out.eBinaryImm(op, dst, value, one)
         }
@@ -135,7 +135,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
             return
         }
         val t = e.type
-        val op = arithOpName(if (e.increment) BinaryOp.Add else BinaryOp.Sub, t.kind)
+        val op = arithOp(if (e.increment) BinaryOp.Add else BinaryOp.Sub, t.kind)
         val one: IrImm = if (t.isKind(SemTypeKind.Double)) IrF64Imm(1.0) else IrIntImm(1L)
         val tgt = e.target
         if (tgt is NameExpr && tgt.sym != null && !tgt.sym!!.boxed) {
@@ -224,7 +224,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
             if (v.type.isValueOptional()) {  // smart-cast: unwrap, then lift back
                 val x = out.temp(tgt.type)
                 out.eMov(x, r)
-                lowerer.exprs.emitBinop(arithOpName(op, v.type.kind), x, x, a.value)
+                lowerer.exprs.emitBinop(arithOp(op, v.type.kind), x, x, a.value)
                 out.eMov(r, x)
                 return
             }
@@ -233,7 +233,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
                 lhs = out.temp(v.type)
                 out.eMov(lhs, r)
             }
-            lowerer.exprs.emitBinop(arithOpName(op, v.type.kind), r, lhs, a.value)
+            lowerer.exprs.emitBinop(arithOp(op, v.type.kind), r, lhs, a.value)
             return
         }
         val lv = evalLVal(tgt, a.value)
@@ -253,7 +253,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
             lowerer.gen(a.value, "")
             return
         }
-        lowerer.exprs.emitBinop(arithOpName(op, lv.type.kind), t, t, a.value)
+        lowerer.exprs.emitBinop(arithOp(op, lv.type.kind), t, t, a.value)
         storeLVal(lv, t)
     }
 }

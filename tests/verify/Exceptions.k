@@ -49,7 +49,7 @@ private fun exceptionsValid(s: Suite) {
     entry.add(IrJmp("try"))
     addBlock(f, "try").add(IrThrow("x"))
     val boom = addBlock(f, "boom")
-    boom.add(IrUnary("c", "mov", "c"))
+    boom.add(IrUnary("c", irOpInfo("mov"), "c"))
     boom.add(IrThrow("b"))
     addBlock(f, "any").add(retVoid())
     addBlock(f, "other").add(retVoid())

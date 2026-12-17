@@ -97,7 +97,7 @@ private fun heapNullModule(): IrModule {
     addBlock(addFun(m, "take", "void", "p:ref<P>", ""), "entry").add(retVoid())
     addBlock(addFun(m, "take_null", "void", "p:ref<P?>", ""), "entry").add(retVoid())
     val mk = addBlock(addFun(m, "make_null", "ref<P?>", "", "n:ref<P?>"), "entry")
-    mk.add(IrNullary("n", "const.null"))
+    mk.add(IrNullary("n", irOpInfo("const.null")))
     mk.add(ret("n"))
     return m
 }
@@ -114,9 +114,9 @@ private fun heapFn(m: IrModule, regs: String, retType: String, retReg: String, b
 // Operand `0` of an array access.
 private fun heapIdx0(): IrOperand = IrOperand.imm(IrIntImm(0L))
 
-private fun constNullInto(d: String): IrInstr = IrNullary(d, "const.null")
+private fun constNullInto(d: String): IrInstr = IrNullary(d, irOpInfo("const.null"))
 
-private fun constStrInto(d: String, text: String): IrInstr = IrConst(d, "const.str", IrStrImm(text))
+private fun constStrInto(d: String, text: String): IrInstr = IrConst(d, irOpInfo("const.str"), IrStrImm(text))
 
 // ---- fields and allocation ------------------------------------------------
 
@@ -129,8 +129,8 @@ private fun heapAcceptsProgram(s: Suite) {
     b.add(fieldLoad("i", "field.load.u8", "a", "A", "u"))
     b.add(fieldStore("field.store.u8", "a", "A", "u", "i"))
     b.add(constNullInto("any"))
-    b.add(IrUnary("anys", "array.new.ref", "i"))
-    b.add(IrStore("array.store.ref", "anys", heapIdx0(), "any"))
+    b.add(IrUnary("anys", irOpInfo("array.new.ref"), "i"))
+    b.add(IrStore(irOpInfo("array.store.ref"), "anys", heapIdx0(), "any"))
     s.accepts("heap.acceptsProgram", heapFn(heapModule(),
         "a:ref<A>; b:ref<A?>; i:i32; n:ref<A?>; any:ref?; anys:ref<Array<ref?>>", "void", "", b))
 }
@@ -163,11 +163,11 @@ private fun heapFields(s: Suite) {
         "value operand %v has type f64, expected i32")
     heapOne(s, "newIntoWrongClass", "b:ref<B>", newObject("b", "A"), "destination %b has type ref<B>, expected ref<A>")
     heapOne(s, "newIntoBareRef", "a:ref", newObject("a", "A"), "destination %a has type ref, expected ref<A>")
-    heapOne(s, "arrayNewElementType", "a:ref<Array<i64>>; n:i32", IrUnary("a", "array.new.i32", "n"),
+    heapOne(s, "arrayNewElementType", "a:ref<Array<i64>>; n:i32", IrUnary("a", irOpInfo("array.new.i32"), "n"),
         "array element has type i64, but 'array.new.i32' accesses i32")
-    heapOne(s, "arrayNewIntoClass", "a:ref<A>; n:i32", IrUnary("a", "array.new.ref", "n"),
+    heapOne(s, "arrayNewIntoClass", "a:ref<A>; n:i32", IrUnary("a", irOpInfo("array.new.ref"), "n"),
         "destination %a has type ref<A>, expected an array type")
-    heapOne(s, "arrayNewLengthType", "a:ref<Array<u8>>; n:f64", IrUnary("a", "array.new.u8", "n"),
+    heapOne(s, "arrayNewLengthType", "a:ref<Array<u8>>; n:f64", IrUnary("a", irOpInfo("array.new.u8"), "n"),
         "operand %n has type f64, expected i32")
 }
 
@@ -175,35 +175,35 @@ private fun heapFields(s: Suite) {
 
 private fun heapArrayLoadDestinationType(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrBinary("b", "array.load.ref", "a", heapIdx0()))
+    b.add(IrBinary("b", irOpInfo("array.load.ref"), "a", heapIdx0()))
     s.rejects("heap.arrayLoadDestinationType", "destination %b has type ref<B>, expected ref<A>",
         heapFn(heapModule(), "a:ref<Array<A>>; b:ref<B>", "void", "", b))
 }
 
 private fun heapArrayStoreValueType(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrStore("array.store.ref", "a", heapIdx0(), "b"))
+    b.add(IrStore(irOpInfo("array.store.ref"), "a", heapIdx0(), "b"))
     s.rejects("heap.arrayStoreValueType", "value operand %b has type ref<B>, expected ref<A>",
         heapFn(heapModule(), "a:ref<Array<A>>; b:ref<B>", "void", "", b))
 }
 
 private fun heapArrayStoreValueBareRef(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrStore("array.store.ref", "a", heapIdx0(), "b"))
+    b.add(IrStore(irOpInfo("array.store.ref"), "a", heapIdx0(), "b"))
     s.rejects("heap.arrayStoreValueBareRef", "value operand %b has type ref, expected ref<A>",
         heapFn(heapModule(), "a:ref<Array<A>>; b:ref", "void", "", b))
 }
 
 private fun heapArrayLoadElementU8(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrBinary("v", "array.load.i32", "a", heapIdx0()))
+    b.add(IrBinary("v", irOpInfo("array.load.i32"), "a", heapIdx0()))
     s.rejects("heap.arrayLoadElementU8", "array element has type u8, but 'array.load.i32' accesses i32",
         heapFn(heapModule(), "a:ref<Array<u8>>; v:i32", "void", "", b))
 }
 
 private fun heapArrayLoadElementNestedRef(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrBinary("v", "array.load.i32", "a", heapIdx0()))
+    b.add(IrBinary("v", irOpInfo("array.load.i32"), "a", heapIdx0()))
     s.rejects("heap.arrayLoadElementNestedRef",
         "array element has type ref<Array<i32>>, but 'array.load.i32' accesses i32",
         heapFn(heapModule(), "a:ref<Array<Array<i32>>>; v:i32", "void", "", b))
@@ -211,28 +211,28 @@ private fun heapArrayLoadElementNestedRef(s: Suite) {
 
 private fun heapArrayLenOnBareRef(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrUnary("v", "array.len", "a"))
+    b.add(IrUnary("v", irOpInfo("array.len"), "a"))
     s.rejects("heap.arrayLenOnBareRef", "operand %a has type ref, expected an array type",
         heapFn(heapModule(), "a:ref; v:i32", "void", "", b))
 }
 
 private fun heapArrayLenOnString(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrUnary("v", "array.len", "s"))
+    b.add(IrUnary("v", irOpInfo("array.len"), "s"))
     s.rejects("heap.arrayLenOnString", "operand %s has type ref<String>, expected an array type",
         heapFn(heapModule(), "s:ref<String>; v:i32", "void", "", b))
 }
 
 private fun heapArrayLoadIndexType(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrBinary("v", "array.load.i32", "a", IrOperand.reg("f")))
+    b.add(IrBinary("v", irOpInfo("array.load.i32"), "a", IrOperand.reg("f")))
     s.rejects("heap.arrayLoadIndexType", "second operand %f has type f64, expected i32",
         heapFn(heapModule(), "a:ref<Array<i32>>; v:i32; f:f64", "void", "", b))
 }
 
 private fun heapArrayLoadBareRefDest(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrBinary("b", "array.load.ref", "a", heapIdx0()))
+    b.add(IrBinary("b", irOpInfo("array.load.ref"), "a", heapIdx0()))
     s.rejects("heap.arrayLoadBareRefDest", "destination %b has type ref<A>, expected ref",
         heapFn(heapModule(), "a:ref<Array<ref>>; b:ref<A>", "void", "", b))
 }
@@ -246,21 +246,21 @@ private fun heapConstStrIntoClass(s: Suite) {
 
 private fun heapStringLenOnClass(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrUnary("v", "string.len", "a"))
+    b.add(IrUnary("v", irOpInfo("string.len"), "a"))
     s.rejects("heap.stringLenOnClass", "operand %a has type ref<A>, expected ref<String?>",
         heapFn(heapModule(), "a:ref<A>; v:i32", "void", "", b))
 }
 
 private fun heapPrintStrOnClass(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrEffect("print.str", IrArgs.of("a")))
+    b.add(IrEffect(irOpInfo("print.str"), IrArgs.of("a")))
     s.rejects("heap.printStrOnClass", "operand %a has type ref<A>, expected ref<String?>",
         heapFn(heapModule(), "a:ref<A>", "void", "", b))
 }
 
 private fun heapPrintI32OnI64(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrEffect("print.i32", IrArgs.of("v")))
+    b.add(IrEffect(irOpInfo("print.i32"), IrArgs.of("v")))
     s.rejects("heap.printI32OnI64", "operand %v has type i64, expected i32",
         heapFn(heapModule(), "v:i64", "void", "", b))
 }
@@ -362,8 +362,8 @@ private fun heapNullabilityAccepts(s: Suite) {
     b.add(constNullInto("n"))
     b.add(newObject("p", "P").withSite(0))
     b.add(mov("n", "p"))                                        // non-null -> nullable
-    b.add(IrUnary("p", "nonnull", "n"))                         // nullable -> non-null, checked
-    b.add(IrUnary("p", "nonnull", "p"))                         // already non-null: allowed
+    b.add(IrUnary("p", irOpInfo("nonnull"), "n"))                         // nullable -> non-null, checked
+    b.add(IrUnary("p", irOpInfo("nonnull"), "p"))                         // already non-null: allowed
     b.add(fieldLoad("i", "field.load.i32", "n", "P", "x"))      // a nullable object operand traps on null
     b.add(fieldLoad("n", "field.load.ref", "p", "P", "next"))
     b.add(fieldLoad("p", "field.load.ref", "n", "P", "must"))   // non-null field into a non-null register
@@ -371,22 +371,22 @@ private fun heapNullabilityAccepts(s: Suite) {
     b.add(fieldStore("field.store.ref", "p", "P", "must", "p"))
     b.add(constStrInto("s", "x"))
     b.add(constStrInto("ns", "y"))
-    b.add(IrUnary("i", "string.len", "ns"))
+    b.add(IrUnary("i", irOpInfo("string.len"), "ns"))
     b.add(call("", "take", "ref<P>", "p").withSite(1))
     b.add(call("", "take_null", "ref<P?>", "p").withSite(2))
     b.add(call("", "take_null", "ref<P?>", "n"))
     b.add(callMember("i", "call.iface", "G", "get", "", "n").withSite(3))  // a null receiver traps
-    b.add(IrTypeOp("nq", "cast", "n", ty("ref<Q>")))            // null passes through: result nullable
-    b.add(IrTypeOp("q", "cast", "p", ty("ref<Q>")))
-    b.add(IrTypeOp("nq", "cast", "p", ty("ref<Q?>")))
-    b.add(IrTypeOp("b", "is.type", "n", ty("ref<Q>")))
-    b.add(IrTypeOp("b", "is.type", "n", ty("ref<Q?>")))
-    b.add(IrUnary("arr", "array.new.ref", "i").withSite(4))
-    b.add(IrUnary("narr", "array.new.ref", "i"))
-    b.add(IrStore("array.store.ref", "arr", heapIdx0(), "p"))
-    b.add(IrStore("array.store.ref", "narr", heapIdx0(), "n"))
-    b.add(IrBinary("p", "array.load.ref", "arr", heapIdx0()))
-    b.add(IrBinary("n", "array.load.ref", "narr", heapIdx0()))
+    b.add(IrTypeOp("nq", irOpInfo("cast"), "n", ty("ref<Q>")))            // null passes through: result nullable
+    b.add(IrTypeOp("q", irOpInfo("cast"), "p", ty("ref<Q>")))
+    b.add(IrTypeOp("nq", irOpInfo("cast"), "p", ty("ref<Q?>")))
+    b.add(IrTypeOp("b", irOpInfo("is.type"), "n", ty("ref<Q>")))
+    b.add(IrTypeOp("b", irOpInfo("is.type"), "n", ty("ref<Q?>")))
+    b.add(IrUnary("arr", irOpInfo("array.new.ref"), "i").withSite(4))
+    b.add(IrUnary("narr", irOpInfo("array.new.ref"), "i"))
+    b.add(IrStore(irOpInfo("array.store.ref"), "arr", heapIdx0(), "p"))
+    b.add(IrStore(irOpInfo("array.store.ref"), "narr", heapIdx0(), "n"))
+    b.add(IrBinary("p", irOpInfo("array.load.ref"), "arr", heapIdx0()))
+    b.add(IrBinary("n", irOpInfo("array.load.ref"), "narr", heapIdx0()))
     b.add(mov("oarr", "arr"))                                   // the array itself may become nullable
     b.add(constNullInto("oarr"))
     b.add(constNullInto("any"))
@@ -460,14 +460,14 @@ private fun heapNullFieldStoreNullableValue(s: Suite) {
 
 private fun heapNullArrayStoreNullableValue(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrStore("array.store.ref", "a", heapIdx0(), "n"))
+    b.add(IrStore(irOpInfo("array.store.ref"), "a", heapIdx0(), "n"))
     heapNullReject(s, "heap.nullArrayStoreNullableValue", "value operand %n has type ref<P?>, expected ref<P>",
         "a:ref<Array<P>>; n:ref<P?>", b)
 }
 
 private fun heapNullArrayLoadNullableDest(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrBinary("p", "array.load.ref", "a", heapIdx0()))
+    b.add(IrBinary("p", irOpInfo("array.load.ref"), "a", heapIdx0()))
     heapNullReject(s, "heap.nullArrayLoadNullableDest", "destination %p has type ref<P>, expected ref<P?>",
         "a:ref<Array<P?>>; p:ref<P>", b)
 }
@@ -491,28 +491,28 @@ private fun heapNullArrayInvariantPNullableToP(s: Suite) {
 
 private fun heapNullNonnullToQ(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrUnary("q", "nonnull", "n"))
+    b.add(IrUnary("q", irOpInfo("nonnull"), "n"))
     heapNullReject(s, "heap.nullNonnullToQ", "destination %q has type ref<Q>, expected ref<P>",
         "n:ref<P?>; q:ref<Q>", b)
 }
 
 private fun heapNullNonnullToInt(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrUnary("i", "nonnull", "n"))
+    b.add(IrUnary("i", irOpInfo("nonnull"), "n"))
     heapNullReject(s, "heap.nullNonnullToInt", "destination %i has type i32, expected a ref type",
         "n:ref<P?>; i:i32", b)
 }
 
 private fun heapNullCastNullableToQ(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrTypeOp("q", "cast", "n", ty("ref<Q>")))
+    b.add(IrTypeOp("q", irOpInfo("cast"), "n", ty("ref<Q>")))
     heapNullReject(s, "heap.nullCastNullableToQ", "destination %q has type ref<Q>, expected ref<Q?>",
         "n:ref<P?>; q:ref<Q>", b)
 }
 
 private fun heapNullCastToNullableQ(s: Suite) {
     val b = ArrayList<IrInstr>()
-    b.add(IrTypeOp("q", "cast", "p", ty("ref<Q?>")))
+    b.add(IrTypeOp("q", irOpInfo("cast"), "p", ty("ref<Q?>")))
     heapNullReject(s, "heap.nullCastToNullableQ", "destination %q has type ref<Q>, expected ref<Q?>",
         "p:ref<P>; q:ref<Q>", b)
 }
@@ -628,11 +628,11 @@ private fun heapDefaultAll(s: Suite) {
     val p = addClass(m, "P", "")
     addField(p, "x", "i32")
     val b = ArrayList<IrInstr>()
-    b.add(IrNullary("i", "default"))
-    b.add(IrNullary("d", "default"))
-    b.add(IrNullary("b", "default"))
-    b.add(IrNullary("n", "default"))
-    b.add(IrNullary("a", "default"))
+    b.add(IrNullary("i", irOpInfo("default")))
+    b.add(IrNullary("d", irOpInfo("default")))
+    b.add(IrNullary("b", irOpInfo("default")))
+    b.add(IrNullary("n", irOpInfo("default")))
+    b.add(IrNullary("a", irOpInfo("default")))
     s.accepts("heap.defaultAll",
         heapFn(m, "i:i32; d:f64; b:bool; n:ref<P?>; a:ref<Array<i32>>", "ref<P?>", "n", b))
 }
@@ -641,13 +641,13 @@ private fun heapDefaultAll(s: Suite) {
 private fun heapDefaultClears(s: Suite) {
     val m = heapModule()
     val b = ArrayList<IrInstr>()
-    b.add(IrNullary("o", "default"))
-    b.add(IrNullary("s", "default"))
+    b.add(IrNullary("o", irOpInfo("default")))
+    b.add(IrNullary("s", irOpInfo("default")))
     b.add(newObject("p", "A"))
     b.add(fieldStore("field.store.ref", "p", "A", "s", "s"))
-    b.add(IrConst("len", "const.i32", IrIntImm(1L)))
-    b.add(IrUnary("a", "array.new.ref", "len"))
-    b.add(IrStore("array.store.ref", "a", heapIdx0(), "o"))
+    b.add(IrConst("len", irOpInfo("const.i32"), IrIntImm(1L)))
+    b.add(IrUnary("a", irOpInfo("array.new.ref"), "len"))
+    b.add(IrStore(irOpInfo("array.store.ref"), "a", heapIdx0(), "o"))
     s.accepts("heap.defaultClears",
         heapFn(m, "o:ref<A>; s:ref<String>; p:ref<A>; a:ref<Array<ref<A>>>; len:i32", "void", "", b))
 }
@@ -655,7 +655,7 @@ private fun heapDefaultClears(s: Suite) {
 private fun heapDefaultEscapes(s: Suite) {
     val m = heapModule()
     val b = ArrayList<IrInstr>()
-    b.add(IrNullary("o", "default"))
+    b.add(IrNullary("o", irOpInfo("default")))
     s.rejects("heap.defaultReturned",
         "register %o of non-null type holds 'default': it may only be stored",
         heapFn(m, "o:ref<A>", "ref<A>", "o", b))

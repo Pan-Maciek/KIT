@@ -2,22 +2,35 @@
 
 import kit.core.*
 
-internal fun arithOpName(op: BinaryOp, k: SemTypeKind): String {
-    if (k == SemTypeKind.Boolean) return if (op == BinaryOp.Eq) "eq.bool" else "ne.bool"
-    val name = when (op) {
-        BinaryOp.Sub -> "sub"
-        BinaryOp.Mul -> "mul"
-        BinaryOp.Div -> "div"
-        BinaryOp.Rem -> "rem"
-        BinaryOp.Eq -> "eq"
-        BinaryOp.Ne -> "ne"
-        BinaryOp.Lt -> "lt"
-        BinaryOp.Le -> "le"
-        BinaryOp.Gt -> "gt"
-        BinaryOp.Ge -> "ge"
-        else -> "add"
+// The typed arithmetic/compare op for binary `op` on values of kind `k`.
+internal fun arithOp(op: BinaryOp, k: SemTypeKind): IrOpInfo {
+    if (k == SemTypeKind.Boolean) {
+        return irOp(if (op == BinaryOp.Eq) Opcode.Eq else Opcode.Ne, TypeKind.Bool)
     }
-    return "$name.${opTypeName(k)}"
+    val opcode = when (op) {
+        BinaryOp.Sub -> Opcode.Sub
+        BinaryOp.Mul -> Opcode.Mul
+        BinaryOp.Div -> Opcode.Div
+        BinaryOp.Rem -> Opcode.Rem
+        BinaryOp.Eq -> Opcode.Eq
+        BinaryOp.Ne -> Opcode.Ne
+        BinaryOp.Lt -> Opcode.Lt
+        BinaryOp.Le -> Opcode.Le
+        BinaryOp.Gt -> Opcode.Gt
+        BinaryOp.Ge -> Opcode.Ge
+        else -> Opcode.Add
+    }
+    return irOp(opcode, arithMod(k))
+}
+
+// TypeKind modifier for arithmetic on kind `k` (matches `add.u32`, not storage).
+internal fun arithMod(k: SemTypeKind): TypeKind = when (k) {
+    SemTypeKind.Boolean -> TypeKind.Bool
+    SemTypeKind.UInt -> TypeKind.U32
+    SemTypeKind.Long -> TypeKind.I64
+    SemTypeKind.ULong -> TypeKind.U64
+    SemTypeKind.Double -> TypeKind.F64
+    else -> TypeKind.I32
 }
 
 // The IR type the arithmetic on kind `k` works in; narrow integers and Char

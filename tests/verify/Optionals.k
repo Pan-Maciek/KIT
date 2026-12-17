@@ -22,15 +22,15 @@ private fun optionalsValid(s: Suite) {
     val m = IrModule()
     val e = addBlock(addFun(m, "f", "i32?", "v:i32; o:i32?; r:ref<String?>",
         "p:i32?; w:i32; b:bool; t:ref<String>"), "entry")
-    e.add(IrNullary("p", "opt.none"))
-    e.add(IrUnary("p", "opt.lift", "v"))
-    e.add(IrUnary("p", "opt.lift", "o"))
-    e.add(IrUnary("b", "opt.is_none", "p"))
-    e.add(IrUnary("w", "opt.unwrap", "p"))
-    e.add(IrUnary("b", "opt.is_none", "r"))
-    e.add(IrUnary("t", "opt.unwrap", "r"))
-    e.add(IrUnary("r", "opt.lift", "t"))
-    e.add(IrNullary("r", "opt.none"))
+    e.add(IrNullary("p", irOpInfo("opt.none")))
+    e.add(IrUnary("p", irOpInfo("opt.lift"), "v"))
+    e.add(IrUnary("p", irOpInfo("opt.lift"), "o"))
+    e.add(IrUnary("b", irOpInfo("opt.is_none"), "p"))
+    e.add(IrUnary("w", irOpInfo("opt.unwrap"), "p"))
+    e.add(IrUnary("b", irOpInfo("opt.is_none"), "r"))
+    e.add(IrUnary("t", irOpInfo("opt.unwrap"), "r"))
+    e.add(IrUnary("r", irOpInfo("opt.lift"), "t"))
+    e.add(IrNullary("r", irOpInfo("opt.none")))
     e.add(mov("p", "o"))
     e.add(ret("p"))
     s.accepts("optionals.valid", m)
@@ -63,25 +63,25 @@ private fun optionalsArithmetic(s: Suite) {
 
 private fun optionalsUnwrapNonNullable(s: Suite) {
     val m = IrModule()
-    optFun(m, "w:i32", IrUnary("w", "opt.unwrap", "v"))
+    optFun(m, "w:i32", IrUnary("w", irOpInfo("opt.unwrap"), "v"))
     s.rejects("optionals.unwrapNonNullable", "expected a nullable type", m)
 }
 
 private fun optionalsLiftPayload(s: Suite) {
     val m = IrModule()
-    optFun(m, "p:i64?", IrUnary("p", "opt.lift", "v"))
+    optFun(m, "p:i64?", IrUnary("p", irOpInfo("opt.lift"), "v"))
     s.rejects("optionals.liftPayload", "operand %v has type i32, expected i64", m)
 }
 
 private fun optionalsUnwrapDestination(s: Suite) {
     val m = IrModule()
-    optFun(m, "w:i64", IrUnary("w", "opt.unwrap", "o"))
+    optFun(m, "w:i64", IrUnary("w", irOpInfo("opt.unwrap"), "o"))
     s.rejects("optionals.unwrapDestination", "destination %w has type i64, expected i32", m)
 }
 
 private fun optionalsIsNoneDestination(s: Suite) {
     val m = IrModule()
-    optFun(m, "w:i32", IrUnary("w", "opt.is_none", "o"))
+    optFun(m, "w:i32", IrUnary("w", irOpInfo("opt.is_none"), "o"))
     s.rejects("optionals.isNoneDestination", "destination %w has type i32", m)
 }
 
@@ -110,7 +110,7 @@ private fun optionalsParamNoImplicitLift(s: Suite) {
 
 private fun optionalsParamLift(s: Suite) {
     val m = IrModule()
-    optParamFun(m, IrUnary("o", "opt.lift", "a"))
+    optParamFun(m, IrUnary("o", irOpInfo("opt.lift"), "a"))
     s.accepts("optionals.paramLift", m)
 }
 
@@ -125,11 +125,11 @@ private fun optStructModule(): IrModule {
 private fun optionalsStructValid(s: Suite) {
     val m = optStructModule()
     val e = addBlock(addFun(m, "f", "struct<P>?", "v:struct<P>; o:struct<P>?", "p:struct<P>?; w:struct<P>; b:bool"), "entry")
-    e.add(IrNullary("p", "opt.none"))
-    e.add(IrUnary("p", "opt.lift", "v"))
-    e.add(IrUnary("p", "opt.lift", "o"))
-    e.add(IrUnary("b", "opt.is_none", "p"))
-    e.add(IrUnary("w", "opt.unwrap", "p"))
+    e.add(IrNullary("p", irOpInfo("opt.none")))
+    e.add(IrUnary("p", irOpInfo("opt.lift"), "v"))
+    e.add(IrUnary("p", irOpInfo("opt.lift"), "o"))
+    e.add(IrUnary("b", irOpInfo("opt.is_none"), "p"))
+    e.add(IrUnary("w", irOpInfo("opt.unwrap"), "p"))
     e.add(mov("p", "o"))
     e.add(ret("p"))
     s.accepts("optionals.structValid", m)
@@ -147,7 +147,7 @@ private fun optionalsStructNoImplicitLift(s: Suite) {
 private fun optionalsStructByref(s: Suite) {
     val m = optStructModule()
     val e = addBlock(addFun(m, "f", "struct<P>?", "o:struct<P>?", "r:byref<struct<P>>"), "entry")
-    e.add(IrUnary("r", "ref.local", "o"))
+    e.add(IrUnary("r", irOpInfo("ref.local"), "o"))
     e.add(ret("o"))
     s.accepts("optionals.structByref", m)
 }

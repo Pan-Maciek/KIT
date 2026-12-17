@@ -29,7 +29,7 @@ internal class ClosureLowering(private val lowerer: FnLowerer, private val out: 
         val sigParts = ArrayList<IrType>()
         sigParts.add(IrRefType(null, false))  // the closure environment parameter
         for (p in e.paramSyms) sigParts.add(openIrTypeValue(p.type, enclosingTps))
-        out.emit(IrCall(dst, "closure.new", IrDeclTarget(LowerNames.closure(lname, enclosingTps), IrSignature(sigParts)), IrArgs.regs(capRegs)).withSite(out.site()))
+        out.emit(IrCall(dst, irOp(Opcode.ClosureNew), IrDeclTarget(LowerNames.closure(lname, enclosingTps), IrSignature(sigParts)), IrArgs.regs(capRegs)).withSite(out.site()))
     }
 
     internal fun emitClosureCall(
@@ -45,7 +45,7 @@ internal class ClosureLowering(private val lowerer: FnLowerer, private val out: 
         val rIr = irTypeOf(retT)
         val d = if (!rIr.isVoid()) dst else ""
         val es = ft.errors
-        lowerer.errors.emitDispatch(d, "closure.call", IrRegTarget(fnReg), aRegs, es != null,
+        lowerer.errors.emitDispatch(d, irOp(Opcode.ClosureCall), IrRegTarget(fnReg), aRegs, es != null,
             es != null && !isEmptyErrorSet(es))
         if (retT.isNothing() && !isSafe) {
             out.emitNoReturn()

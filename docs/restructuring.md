@@ -88,19 +88,11 @@ several passes must follow by hand with a structure the type checker enforces. T
 smaller, local cleanups from that review are already done. Roughly in order of payoff;
 items 1–3 also make the later ones cheaper.
 
-1. [ ] **Structured IR types in lowering.** Lowering carries IR types as text:
-   `irTypeOf()` caches `render()` in `SemType.irCache`, `FnEmitter` keys `regTypes`,
-   `freePool`, `tempType` and `nullsByType` by spelling and re-parses with `IrTypes.parse`,
-   and predicates such as `irIsNullable`, `irIsOptional`, `irNonNull` and `storageSuffix`
-   (`compiler/ir/IrType.k`) inspect strings. `StructLowering.k` and `FnEmitter.k` cut
-   substrings like `"struct<"`, and literal spellings (`"ref<String?>"`) are spread over
-   `Lower*.k`. Give `IrType` structural `equals`/`hashCode` (or intern it like `SemType`),
-   return `IrType` from `irTypeOf`, key the pools by it and make the predicates methods on
-   the sealed `IrType`. Instructions likewise carry `op: String` although
-   `compiler/image/OpTable.k` has `Opcode`/`TypeKind`; a typed opcode would end typos that
-   only the verifier catches. Today a new IR type form touches `render()`, `parse`,
-   `splitTopLevel` and about seven string predicates, and every register pays a render
-   and a parse.
+1. [x] **Structured IR types in lowering.** `IrType` has structural `equals`/`hashCode`
+   and the old string predicates as methods; `irTypeOf` returns `IrType` (cached on
+   `SemType.irCache`); `FnEmitter` pools key by `IrType`. Instructions carry
+   `op: IrOpInfo` via `irOp`/`irStorageOp`/`irTryOp`/`irConvertOp` in
+   `compiler/ir/IrOps.k` instead of mnemonic strings.
 2. [ ] **One desugaring link on `Expr`.** The checker records replacements in
    `MemberCallExpr.qualified`, `MemberExpr.qualified`, the `opCall` fields,
    `TupleExpr.ctorCall` and `TemplateExpr.concat` (`compiler/syntax/Ast.k`). Lowering,

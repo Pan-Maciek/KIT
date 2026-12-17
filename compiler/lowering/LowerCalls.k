@@ -29,7 +29,7 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
         val rIr = irTypeOf(fn.ret!!)
         val d = if (!rIr.isVoid()) dst else ""
         coerceArgs(fn, regs, false)
-        lowerer.errors.emitDispatch(d, "call", irCallTarget(fn), regs, fn.isFallible(), canReturnError(prog.types, fn))
+        lowerer.errors.emitDispatch(d, irOp(Opcode.Call), irCallTarget(fn), regs, fn.isFallible(), canReturnError(prog.types, fn))
         if (fn.ret!!.isNothing()) {
             out.emitNoReturn()
         }
@@ -84,7 +84,7 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
             val slotOwner = if (generic) findGenericSlotOwner(from, slotName) else findIfaceSlotOwner(from, fn)
             coerceArgs(fn, regs, true)
             val target = irVirtualTarget(classIrRef(slotOwner), fn, fn)
-            lowerer.errors.emitDispatch(d, "call.iface", target, regs, fn.isFallible(), canReturnError(prog.types, fn))
+            lowerer.errors.emitDispatch(d, irOp(Opcode.CallIface), target, regs, fn.isFallible(), canReturnError(prog.types, fn))
             if (fn.ret!!.isNothing()) out.emitNoReturn()
             return
         }

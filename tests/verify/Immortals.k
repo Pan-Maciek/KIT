@@ -75,7 +75,7 @@ private fun immortalAccepts(s: Suite) {
     e.add(IrConstEntries("es", IrQualName("Op", noTypes())))
     e.add(IrConstEntries("ro", IrQualName("Op", noTypes())))
     e.add(IrConstEntries("any", IrQualName("Op", noTypes())))
-    e.add(IrUnary("n", "array.len", "es"))
+    e.add(IrUnary("n", irOpInfo("array.len"), "es"))
     e.add(ret("n"))
     s.accepts("immortal.accepts", m)
 }
@@ -142,7 +142,7 @@ private fun immortalOne(s: Suite, name: String, regs: String, instr: IrInstr, ne
 private fun immortalNew(s: Suite) {
     immortalOne(s, "new", "o:ref<One>", newObject("o", "One"), "cannot instantiate immortal class 'One'")
     immortalOne(s, "newEnum", "o:ref<Op>", newObject("o", "Op"), "cannot instantiate immortal class 'Op'")
-    immortalOne(s, "newInline", "o:ref<Zero>; n:i32", IrUnary("o", "new.inline", "n"), "expected a class with an inline array")
+    immortalOne(s, "newInline", "o:ref<Zero>; n:i32", IrUnary("o", irOpInfo("new.inline"), "n"), "expected a class with an inline array")
 }
 
 private fun immortalOperands(s: Suite) {
@@ -214,7 +214,7 @@ private fun immortalEnumStores(s: Suite) {
     oneInit(m, "v:i32", plainOneBody())
     var b = ArrayList<IrInstr>()
     b.add(constInt("v", "const.i32", 0L))
-    b.add(IrBinary("e", "array.load.ref", "entries", IrOperand.imm(IrIntImm(0L))))
+    b.add(IrBinary("e", irOpInfo("array.load.ref"), "entries", IrOperand.imm(IrIntImm(0L))))
     b.add(entryStore())
     opInit(m, "e:ref<Op>; v:i32", b)
     s.accepts("immortal.enumEntryStore", m)

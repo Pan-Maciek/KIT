@@ -177,16 +177,16 @@ fun declTarget(name: String, params: String): IrCallTarget =
 // classes directly (compiler/ir/IrInstr.k).
 
 // `%d = op %a, %b`
-fun bin(d: String, op: String, a: String, b: String): IrInstr = IrBinary(d, op, a, IrOperand.reg(b))
+fun bin(d: String, op: String, a: String, b: String): IrInstr = IrBinary(d, irOpInfo(op), a, IrOperand.reg(b))
 
 // `%d = op %a, <integer>`
-fun binImm(d: String, op: String, a: String, v: Long): IrInstr = IrBinary(d, op, a, IrOperand.imm(IrIntImm(v)))
+fun binImm(d: String, op: String, a: String, v: Long): IrInstr = IrBinary(d, irOpInfo(op), a, IrOperand.imm(IrIntImm(v)))
 
 // `%d = mov %a`
-fun mov(d: String, a: String): IrInstr = IrUnary(d, "mov", a)
+fun mov(d: String, a: String): IrInstr = IrUnary(d, irOpInfo("mov"), a)
 
 // `%d = const.i32 <v>` and friends
-fun constInt(d: String, op: String, v: Long): IrInstr = IrConst(d, op, IrIntImm(v))
+fun constInt(d: String, op: String, v: Long): IrInstr = IrConst(d, irOpInfo(op), IrIntImm(v))
 
 fun ret(v: String): IrInstr = IrRet(v)
 
@@ -194,22 +194,22 @@ fun retVoid(): IrInstr = IrRet(null)
 
 // `[%d = ]call name[params](args)`; `d` is "" for no result.
 fun call(d: String, name: String, params: String, args: String): IrInstr =
-    IrCall(if (d.isEmpty()) null else d, "call", declTarget(name, params), items(args))
+    IrCall(if (d.isEmpty()) null else d, irOpInfo("call"), declTarget(name, params), items(args))
 
 // `%d = closure.new <lambda>(caps)`: a closure over a lambda function (its environment is the first parameter).
 fun closureNew(d: String, lambda: String, params: String, caps: String): IrInstr =
-    IrCall(if (d.isEmpty()) null else d, "closure.new", IrDeclTarget(IrQualName(lambda, noTypes()), IrSignature(tys(params))), items(caps))
+    IrCall(if (d.isEmpty()) null else d, irOpInfo("closure.new"), IrDeclTarget(IrQualName(lambda, noTypes()), IrSignature(tys(params))), items(caps))
 
 // `[%d = ]op Owner::member[params](args)`, op "call.iface" or "call.t".
 fun callMember(d: String, op: String, owner: String, member: String, params: String, args: String): IrInstr =
-    IrCall(if (d.isEmpty()) null else d, op, IrMemberTarget(owner, member, IrSignature(tys(params))), items(args))
+    IrCall(if (d.isEmpty()) null else d, irOpInfo(op), IrMemberTarget(owner, member, IrSignature(tys(params))), items(args))
 
 fun newObject(d: String, cls: String): IrInstr = IrNewOp(d, IrQualName(cls, noTypes()))
 
 // `%d = op %a, Owner::field`, e.g. op "field.load.i32"
 fun fieldLoad(d: String, op: String, a: String, owner: String, field: String): IrInstr =
-    IrFieldOp(d, op, a, IrMemberRef(owner, field))
+    IrFieldOp(d, irOpInfo(op), a, IrMemberRef(owner, field))
 
 // `op %a, Owner::field, %v`, e.g. op "field.store.i32"
 fun fieldStore(op: String, a: String, owner: String, field: String, v: String): IrInstr =
-    IrFieldStore(op, a, IrMemberRef(owner, field), v)
+    IrFieldStore(irOpInfo(op), a, IrMemberRef(owner, field), v)

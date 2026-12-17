@@ -310,12 +310,12 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
             val call = e.calls[i]
             val c = out.temp(IrPrim.Bool)
             if (i + 2 == n) {
-                if (call == null) lowerer.exprs.emitBinop(arithOpName(e.ops[i], e.operands[i].type.kind), c, a, rhs)
+                if (call == null) lowerer.exprs.emitBinop(arithOp(e.ops[i], e.operands[i].type.kind), c, a, rhs)
                 else compareLink(call, e.ops[i], c, a, lowerer.lower(rhs))
                 out.emitBr(c, t, f)
             } else {
                 val b = keepOperand(e, lowerer.lower(rhs), i + 1, i + 2)
-                if (call == null) out.eBinary(arithOpName(e.ops[i], e.operands[i].type.kind), c, a, b)
+                if (call == null) out.eBinary(arithOp(e.ops[i], e.operands[i].type.kind), c, a, b)
                 else compareLink(call, e.ops[i], c, a, b)
                 val next = out.newBlock("chain")
                 out.emitBr(c, next, f)
@@ -331,7 +331,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         (call.receiver as TempExpr).reg = a
         (call.args[0] as TempExpr).reg = b
         val order = lowerer.lower(call)
-        out.eBinary(arithOpName(op, SemTypeKind.Int), dst, order, out.constI32(0))
+        out.eBinary(arithOp(op, SemTypeKind.Int), dst, order, out.constI32(0))
     }
 
     // Operand `i`, held in `r`: copied if `r` is a variable that an operand from
@@ -383,12 +383,12 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
 
         val mid = out.newBlock("inrange")
         val c = out.temp(IrPrim.Bool)
-        if (loImm != null) out.eBinaryImm(arithOpName(BinaryOp.Ge, k), c, x, loImm)
-        else out.eBinary(arithOpName(BinaryOp.Ge, k), c, x, loReg)
+        if (loImm != null) out.eBinaryImm(arithOp(BinaryOp.Ge, k), c, x, loImm)
+        else out.eBinary(arithOp(BinaryOp.Ge, k), c, x, loReg)
         out.emitBr(c, mid, f)
         out.switchTo(mid)
-        if (hiImm != null) out.eBinaryImm(arithOpName(hiOp, k), c, x, hiImm)
-        else out.eBinary(arithOpName(hiOp, k), c, x, hiReg)
+        if (hiImm != null) out.eBinaryImm(arithOp(hiOp, k), c, x, hiImm)
+        else out.eBinary(arithOp(hiOp, k), c, x, hiReg)
         out.emitBr(c, t, f)
     }
 
@@ -422,13 +422,13 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
     private fun emitMod(x: String, c: String, k: SemTypeKind): String {
         val r = out.temp(opType(k))
         val neg = out.temp(IrPrim.Bool)
-        out.eBinary(arithOpName(BinaryOp.Rem, k), r, x, c)
-        out.eBinaryImm(arithOpName(BinaryOp.Lt, k), neg, r, IrIntImm(0L))
+        out.eBinary(arithOp(BinaryOp.Rem, k), r, x, c)
+        out.eBinaryImm(arithOp(BinaryOp.Lt, k), neg, r, IrIntImm(0L))
         val fix = out.newBlock("modfix")
         val done = out.newBlock("moddone")
         out.emitBr(neg, fix, done)
         out.switchTo(fix)
-        out.eBinary(arithOpName(BinaryOp.Add, k), r, r, c)
+        out.eBinary(arithOp(BinaryOp.Add, k), r, r, c)
         out.switchTo(done)
         return r
     }
@@ -472,14 +472,14 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         lowerer.calls.emitMethodCall(f.iterOwner, f.iterSizeFn!!, len, szRegs)
         val i = out.temp(IrPrim.I32)
         val x = lowerer.varReg(f.sym!!)
-        out.emit(IrConst(i, "const.i32", IrIntImm(0L)))
+        out.emit(IrConst(i, irOp(Opcode.ConstI32), IrIntImm(0L)))
         val test = out.newBlock("for")
         val body = out.newBlock("forbody")
         val cont = out.newBlock("forcont")
         val exit = out.newBlock("endfor")
         out.switchTo(test)
         val c = out.temp(IrPrim.Bool)
-        out.eBinary("lt.i32", c, i, len)
+        out.eBinary(irOp(Opcode.Lt, TypeKind.I32), c, i, len)
         out.emitBr(c, body, exit)
         out.switchTo(body)
         val gRegs = ArrayList<String>()
@@ -490,7 +490,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         lowerer.gen(f.body, "")
         loops.pop()
         out.switchTo(cont)
-        out.eBinaryImm("add.i32", i, i, IrIntImm(1L))
+        out.eBinaryImm(irOp(Opcode.Add, TypeKind.I32), i, i, IrIntImm(1L))
         out.emitJmp(test)
         out.switchTo(exit)
     }
@@ -504,17 +504,17 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         val arr = if (owner != null) owner else out.temp(arrExpr.type)
         if (!inl) lowerer.gen(arrExpr, arr)
         val len = out.temp(IrPrim.I32)
-        out.eUnary(if (inl) "field.array.len" else "array.len", len, arr)
+        out.eUnary(if (inl) irOp(Opcode.FieldArrayLen) else irOp(Opcode.ArrayLen), len, arr)
         val i = if (indices) lowerer.varReg(f.sym!!) else out.temp(IrPrim.I32)
         val x = if (indices) "" else lowerer.varReg(f.sym!!)
-        out.emit(IrConst(i, "const.i32", IrIntImm(0L)))
+        out.emit(IrConst(i, irOp(Opcode.ConstI32), IrIntImm(0L)))
         val test = out.newBlock("for")
         val body = out.newBlock("forbody")
         val cont = out.newBlock("forcont")
         val exit = out.newBlock("endfor")
         out.switchTo(test)
         val c = out.temp(IrPrim.Bool)
-        out.eBinary("lt.i32", c, i, len)
+        out.eBinary(irOp(Opcode.Lt, TypeKind.I32), c, i, len)
         out.emitBr(c, body, exit)
         out.switchTo(body)
         if (!indices) {
@@ -525,7 +525,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         lowerer.gen(f.body, "")
         loops.pop()
         out.switchTo(cont)
-        out.eBinaryImm("add.i32", i, i, IrIntImm(1L))
+        out.eBinaryImm(irOp(Opcode.Add, TypeKind.I32), i, i, IrIntImm(1L))
         out.emitJmp(test)
         out.switchTo(exit)
     }
@@ -548,11 +548,11 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
             val ok = out.newBlock("stepok")
             val bad = out.newBlock("badstep")
             val c = out.temp(IrPrim.Bool)
-            out.eBinaryImm(arithOpName(BinaryOp.Gt, k), c, step, IrIntImm(0L))
+            out.eBinaryImm(arithOp(BinaryOp.Gt, k), c, step, IrIntImm(0L))
             out.emitBr(c, ok, bad)
             out.switchTo(bad)
             val z = out.temp(irT)
-            out.eBinaryImm(arithOpName(BinaryOp.Div, k), z, step, IrIntImm(0L))
+            out.eBinaryImm(arithOp(BinaryOp.Div, k), z, step, IrIntImm(0L))
             out.switchTo(ok)
         }
 
@@ -563,47 +563,47 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         val pre = if (needsPre) out.newBlock("forinit") else body
         val c = out.temp(IrPrim.Bool)
         val testOp = if (down) BinaryOp.Ge else if (r.rangeKind == RangeKind.Until) BinaryOp.Lt else BinaryOp.Le
-        out.eBinary(arithOpName(testOp, k), c, i, last)
+        out.eBinary(arithOp(testOp, k), c, i, last)
         out.emitBr(c, pre, exit)
         if (needsPre) out.switchTo(pre)
-        if (r.rangeKind == RangeKind.Until) out.eBinaryImm(arithOpName(BinaryOp.Sub, k), last, last, IrIntImm(1L))
+        if (r.rangeKind == RangeKind.Until) out.eBinaryImm(arithOp(BinaryOp.Sub, k), last, last, IrIntImm(1L))
         if (stepExpr != null) {
             val a = emitMod(if (down) i else last, step, k)
             val b = emitMod(if (down) last else i, step, k)
             val d = out.temp(irT)
-            out.eBinary(arithOpName(BinaryOp.Sub, k), d, a, b)
+            out.eBinary(arithOp(BinaryOp.Sub, k), d, a, b)
             // (a - b) mod step. Unsigned a - b wraps when a < b, so it is
             // corrected from the operands instead of from its sign.
             var m = d
             if (k == SemTypeKind.UInt || k == SemTypeKind.ULong) {
                 val less = out.temp(IrPrim.Bool)
-                out.eBinary(arithOpName(BinaryOp.Lt, k), less, a, b)
+                out.eBinary(arithOp(BinaryOp.Lt, k), less, a, b)
                 val wrapped = out.newBlock("modwrap")
                 val done = out.newBlock("modwrapped")
                 out.emitBr(less, wrapped, done)
                 out.switchTo(wrapped)
-                out.eBinary(arithOpName(BinaryOp.Add, k), d, d, step)
+                out.eBinary(arithOp(BinaryOp.Add, k), d, d, step)
                 out.switchTo(done)
             } else {
                 m = emitMod(d, step, k)
             }
-            out.eBinary(arithOpName(if (down) BinaryOp.Add else BinaryOp.Sub, k), last, last, m)
+            out.eBinary(arithOp(if (down) BinaryOp.Add else BinaryOp.Sub, k), last, last, m)
         }
         out.switchTo(body)
         loops.add((exit, cont))
         lowerer.gen(f.body, "")
         loops.pop()
         out.switchTo(cont)
-        out.eBinary(arithOpName(BinaryOp.Eq, k), c, i, last)
+        out.eBinary(arithOp(BinaryOp.Eq, k), c, i, last)
         val inc = out.newBlock("forinc")
         out.emitBr(c, exit, inc)
         out.switchTo(inc)
-        val stepOp = arithOpName(if (down) BinaryOp.Sub else BinaryOp.Add, k)
+        val stepOp = arithOp(if (down) BinaryOp.Sub else BinaryOp.Add, k)
         if (k == SemTypeKind.Char) {
             val wide = out.temp(IrPrim.I32)
             if (!step.isEmpty()) out.eBinary(stepOp, wide, i, step)
             else out.eBinaryImm(stepOp, wide, i, IrIntImm(1L))
-            out.eUnary("i32.to.char", i, wide)
+            out.eUnary(irOp(Opcode.I32ToChar), i, wide)
         } else if (!step.isEmpty()) {
             out.eBinary(stepOp, i, i, step)
         } else {

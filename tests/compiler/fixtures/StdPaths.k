@@ -1,4 +1,5 @@
-// Test VMs have no bundled resources. Walk the same package tree as the build.
+// Test VMs have no bundled resources. Walk `std/kit` (not all of `std/`, which
+// also holds the test library).
 import kit.collection.*
 import kit.core.*
 import kit.io.*

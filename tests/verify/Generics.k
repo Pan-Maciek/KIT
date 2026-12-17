@@ -81,7 +81,7 @@ private fun addThisTp(list: ArrayList<IrTypeParam>, name: String) {
 // `[%d = ]call name<typeArgs>(args)` for a generic function `name(...: #T)`. The open
 // signature of a direct callee is its full parameter list, so it is spelled `[#T]`.
 private fun callTa(d: String, name: String, typeArgs: String, args: String): IrInstr =
-    IrCall(if (d.isEmpty()) null else d, "call",
+    IrCall(if (d.isEmpty()) null else d, irOpInfo("call"),
         IrDeclTarget(IrQualName(name, tys(typeArgs)), IrSignature(tys("#T"))), items(args))
 
 // A virtual method whose implementation takes its receiver first: `implSig` is the
@@ -97,11 +97,11 @@ private fun genericsAnyDecls(m: IrModule) {
     addVirt(any, "hashCode", "", "u64", "Any.hashCode", "ref<Any>")
     addVirt(any, "other", "", "u64", "Any.hashCode", "ref<Any>")
     val eq = addBlock(addFun(m, "Any.equals", "bool", "a:ref<Any>; b:ref<Any>", "r:bool"), "entry")
-    eq.add(IrBinary("r", "eq.ref", "a", IrOperand.reg("b")))
+    eq.add(IrBinary("r", irOpInfo("eq.ref"), "a", IrOperand.reg("b")))
     eq.add(ret("r"))
     val hash = addBlock(addFun(m, "Any.hashCode", "u64", "a:ref<Any>", "r:u64; c:i64"), "entry")
-    hash.add(IrConst("c", "const.i64", IrIntImm(0L)))
-    hash.add(IrUnary("r", "i64.to.u64", "c"))
+    hash.add(IrConst("c", irOpInfo("const.i64"), IrIntImm(0L)))
+    hash.add(IrUnary("r", irOpInfo("i64.to.u64"), "c"))
     hash.add(ret("r"))
 }
 
@@ -163,7 +163,7 @@ private fun genericsArrayLoadRefOnParam(s: Suite) {
     val f = addFun(m, "f", "#T", "a:ref<Array<#T>>", "v:#T")
     addTp(f.typeParams, "T", "")
     val e = addBlock(f, "entry")
-    e.add(IrBinary("v", "array.load.ref", "a", IrOperand.imm(IrIntImm(0L))))
+    e.add(IrBinary("v", irOpInfo("array.load.ref"), "a", IrOperand.imm(IrIntImm(0L))))
     e.add(ret("v"))
     s.rejects("generics.arrayLoadRefOnParam", "use '.t', not 'array.load.ref'", m)
 }
@@ -174,7 +174,7 @@ private fun genericsArrayLoadTBounded(s: Suite) {
     val f = addFun(m, "f", "#T", "a:ref<Array<#T>>", "v:#T")
     addTp(f.typeParams, "T", "ref<Plain>")
     val e = addBlock(f, "entry")
-    e.add(IrBinary("v", "array.load.t", "a", IrOperand.imm(IrIntImm(0L))))
+    e.add(IrBinary("v", irOpInfo("array.load.t"), "a", IrOperand.imm(IrIntImm(0L))))
     e.add(ret("v"))
     s.rejects("generics.arrayLoadTBounded", "'.t' is only for a type parameter of unknown kind; use .ref", m)
 }
@@ -186,7 +186,7 @@ private fun genericsEqRefOnUnbounded(s: Suite) {
     val f = addFun(m, "f", "bool", "a:#T; b:#T", "c:bool")
     addTp(f.typeParams, "T", "")
     val e = addBlock(f, "entry")
-    e.add(IrBinary("c", "eq.ref", "a", IrOperand.reg("b")))
+    e.add(IrBinary("c", irOpInfo("eq.ref"), "a", IrOperand.reg("b")))
     e.add(ret("c"))
     s.rejects("generics.eqRefOnUnbounded", "first operand %a has type #T, expected a ref type", m)
 }
@@ -197,7 +197,7 @@ private fun genericsConstNullUnbounded(s: Suite) {
     val f = addFun(m, "f", "#T", "", "v:#T")
     addTp(f.typeParams, "T", "")
     val e = addBlock(f, "entry")
-    e.add(IrNullary("v", "const.null"))
+    e.add(IrNullary("v", irOpInfo("const.null")))
     e.add(ret("v"))
     s.rejects("generics.constNullUnbounded", "destination %v has type #T, expected a ref type", m)
 }
@@ -208,7 +208,7 @@ private fun genericsConstNullNonNullBounded(s: Suite) {
     val f = addFun(m, "f", "#T", "", "v:#T")
     addTp(f.typeParams, "T", "ref<Plain>")
     val e = addBlock(f, "entry")
-    e.add(IrNullary("v", "const.null"))
+    e.add(IrNullary("v", irOpInfo("const.null")))
     e.add(ret("v"))
     s.rejects("generics.constNullNonNullBounded", "const.null into non-null register %v of type #T", m)
 }
@@ -219,7 +219,7 @@ private fun genericsConstNullNullableAccepts(s: Suite) {
     val f = addFun(m, "f", "#T?", "", "v:#T?")
     addTp(f.typeParams, "T", "")
     val e = addBlock(f, "entry")
-    e.add(IrNullary("v", "const.null"))
+    e.add(IrNullary("v", irOpInfo("const.null")))
     e.add(ret("v"))
     // An unbounded `T?` is an optional, not a reference.
     s.rejects("generics.constNullUnboundedRejects", "expected a ref type", m)
@@ -333,7 +333,7 @@ private fun genericsCallTypeArgNullable(s: Suite) {
     addId(m)
     val f = addFun(m, "f", "ref<String>", "", "n:ref<String?>; s:ref<String>")
     val e = addBlock(f, "entry")
-    e.add(IrNullary("n", "const.null"))
+    e.add(IrNullary("n", irOpInfo("const.null")))
     e.add(callTa("s", "id", "String", "n"))
     e.add(ret("s"))
     s.rejects("generics.callTypeArgNullable", "argument 1 %n has type ref<String?>, expected ref<String>", m)
@@ -519,7 +519,7 @@ private fun genericsEqHashNonnullAccepts(s: Suite) {
     val f = addFun(m, "f", "#T", "a:#T?", "b:#T")
     addTp(f.typeParams, "T", "")
     val e = addBlock(f, "entry")
-    e.add(IrUnary("b", "opt.unwrap", "a"))
+    e.add(IrUnary("b", irOpInfo("opt.unwrap"), "a"))
     e.add(ret("b"))
     s.accepts("generics.unwrapParamAccepts", m)
 }
@@ -530,7 +530,7 @@ private fun genericsEqHashNonnullNotRef(s: Suite) {
     addTp(f.typeParams, "T", "")
     addTp(f.typeParams, "U", "")
     val e = addBlock(f, "entry")
-    e.add(IrUnary("b", "nonnull", "a"))
+    e.add(IrUnary("b", irOpInfo("nonnull"), "a"))
     e.add(ret("b"))
     s.rejects("generics.eqHashNonnullNotRef", "expected a ref type", m)
 }

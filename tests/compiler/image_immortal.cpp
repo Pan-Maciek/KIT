@@ -65,7 +65,7 @@ private fun addMain(m: IrModule) {
     b.add(IrConstObj("c", IrQualName.simple("Config"), 0))
     b.add(IrConstObj("o", IrQualName.simple("Op"), 2))
     b.add(IrConstEntries("es", IrQualName.simple("Op")))
-    b.add(IrUnary("r", "array.len", "es"))
+    b.add(IrUnary("r", irOpInfo("array.len"), "es"))
     b.add(IrRet("r"))
     m.entry = IrDeclTarget(IrQualName.simple("main"), IrSignature(ArrayList<IrType>()))
 }

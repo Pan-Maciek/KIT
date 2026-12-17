@@ -14,7 +14,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         if (arg != null) {  // `x in c`: `x` first
             arg.reg = lowerer.lowerLhs(b.lhs, b.rhs)
             val found = lowerer.lower(call)
-            if (b.op == BinaryOp.NotIn) out.eUnary("not", out.need(dst, b.type), found)
+            if (b.op == BinaryOp.NotIn) out.eUnary(irOp(Opcode.Not), out.need(dst, b.type), found)
             else out.eMov(out.need(dst, b.type), found)
             return
         }
@@ -23,7 +23,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             return
         }
         val order = lowerer.lower(call)
-        out.eBinary(arithOpName(b.op, SemTypeKind.Int), out.need(dst, b.type), order, out.constI32(0))
+        out.eBinary(arithOp(b.op, SemTypeKind.Int), out.need(dst, b.type), order, out.constI32(0))
     }
 
     internal fun genUnary(u: UnaryExpr, dst: String) {
@@ -43,17 +43,17 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         val a = lowerer.lower(u.operand)
         val d = out.need(dst, u.type)
         if (u.op == UnaryOp.Not) {
-            out.eUnary("not", d, a)
+            out.eUnary(irOp(Opcode.Not), d, a)
             return
         }
         when (u.type.kind) {
-            SemTypeKind.Int -> out.eUnary("neg.i32", d, a)
-            SemTypeKind.Long -> out.eUnary("neg.i64", d, a)
-            else -> out.eUnary("neg.f64", d, a)
+            SemTypeKind.Int -> out.eUnary(irOp(Opcode.Neg, TypeKind.I32), d, a)
+            SemTypeKind.Long -> out.eUnary(irOp(Opcode.Neg, TypeKind.I64), d, a)
+            else -> out.eUnary(irOp(Opcode.Neg, TypeKind.F64), d, a)
         }
     }
 
-    internal fun emitBinop(op: String, dst: String, a: String, rhs: Expr) {
+    internal fun emitBinop(op: IrOpInfo, dst: String, a: String, rhs: Expr) {
         val imm = literalImm(rhs)
         if (imm != null) {
             out.eBinaryImm(op, dst, a, imm)
@@ -138,11 +138,11 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             val a = lowerer.lowerLhs(b.lhs, b.rhs)
             val r = lowerer.lower(b.rhs)
             val eq = b.op == BinaryOp.Eq || b.op == BinaryOp.Identical
-            out.eBinary(if (eq) "eq.ref" else "ne.ref", out.need(dst, b.type), a, r)
+            out.eBinary(if (eq) irOp(Opcode.Eq, TypeKind.Ref) else irOp(Opcode.Ne, TypeKind.Ref), out.need(dst, b.type), a, r)
             return
         }
         val a = lowerer.lowerLhs(b.lhs, b.rhs)
-        emitBinop(arithOpName(b.op, b.lhs.type.kind), out.need(dst, b.type), a, b.rhs)
+        emitBinop(arithOp(b.op, b.lhs.type.kind), out.need(dst, b.type), a, b.rhs)
     }
 
     // Whether `==` of these types needs more than a primitive comparison.
@@ -167,7 +167,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             val r = lowerer.lower(rhs)
             if (q != null) {
                 genEquals(a, r, q, d)
-                if (negate) out.eUnary("not", d, d)
+                if (negate) out.eUnary(irOp(Opcode.Not), d, d)
                 return
             }
             if (at.isKind(SemTypeKind.String) && rhs.type.isKind(SemTypeKind.String) && prog.stringEqualsFn != null) {
@@ -175,18 +175,18 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
                 regs.add(a)
                 regs.add(r)
                 lowerer.calls.emitCall(prog.stringEqualsFn!!, d, regs)
-                if (negate) out.eUnary("not", d, d)
+                if (negate) out.eUnary(irOp(Opcode.Not), d, d)
                 return
             }
-            out.eBinary(if (negate) "ne.ref" else "eq.ref", d, a, r)
+            out.eBinary(if (negate) irOp(Opcode.Ne, TypeKind.Ref) else irOp(Opcode.Eq, TypeKind.Ref), d, a, r)
             return
         }
-        emitBinop(arithOpName(if (negate) BinaryOp.Ne else BinaryOp.Eq, at.kind), d, a, rhs)
+        emitBinop(arithOp(if (negate) BinaryOp.Ne else BinaryOp.Eq, at.kind), d, a, rhs)
     }
 
     private fun emitCallTEquals(d: String, a: String, r: String, negate: Boolean) {
-        out.emit(IrCall(d, "call.t", IrMemberTarget.anyEquals(), IrArgs.of(a, r)).withSite(out.site()))
-        if (negate) out.eUnary("not", d, d)
+        out.emit(IrCall(d, irOp(Opcode.CallT), IrMemberTarget.anyEquals(), IrArgs.of(a, r)).withSite(out.site()))
+        if (negate) out.eUnary(irOp(Opcode.Not), d, d)
     }
 
     // `==` of primitives or structs where one side may be absent.
@@ -211,7 +211,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         val rhsSet = out.newBlock("eqrhs")
         val no = out.newBlock("eqfalse")
         val end = out.newBlock("eqdone")
-        out.eBinary("eq.ref", d, a, r)
+        out.eBinary(irOp(Opcode.Eq, TypeKind.Ref), d, a, r)
         out.emitBr(d, end, differ)
         out.switchTo(differ)
         out.emitNullTest(a, no, lhsSet)
@@ -222,12 +222,12 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         if (q.test) {
             val target = irTypeValueOf(fn.params[0].type).nonNull()
             val isIt = out.temp(IrPrim.Bool)
-            out.emit(IrTypeOp(isIt, "is.type", r, target))
+            out.emit(IrTypeOp(isIt, irOp(Opcode.IsType), r, target))
             val typed = out.newBlock("eqtyped")
             out.emitBr(isIt, typed, no)
             out.switchTo(typed)
             other = out.temp(prog.types.nullable(fn.params[0].type))
-            out.emit(IrTypeOp(other, "cast", r, target))
+            out.emit(IrTypeOp(other, irOp(Opcode.Cast), r, target))
         }
         val regs = ArrayList<String>()
         regs.add(out.asNonNull(a))
@@ -267,7 +267,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         val obj = out.temp(IrRefType(IrNamed(box, false), false))
         val boxParts = IrQualName.parse(box)  // `Pair.__box<i32, i64>` for a generic struct's
         out.emit(IrNewOp(obj, boxParts).withSite(out.site()))
-        out.emit(IrFieldStore("field.store.${ir.storageSuffix()}", obj, IrMemberRef(box, "value"), v))
+        out.emit(IrFieldStore(irStorageOp(Opcode.FieldStore, ir), obj, IrMemberRef(box, "value"), v))
         out.eMov(dst, obj)
         if (end != null) {
             out.emitJmp(end)
@@ -278,7 +278,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
     internal fun emitIsType(dst: String, v: String, targetType: SemType, negated: Boolean) {
         if (lowerer.errors.testsMembers(targetType)) {
             lowerer.errors.emitIsError(dst, v, targetType)
-            if (negated) out.eUnary("not", dst, dst)
+            if (negated) out.eUnary(irOp(Opcode.Not), dst, dst)
             return
         }
         // null is never an instance; tested separately
@@ -287,14 +287,14 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             else irTypeValueOf(targetType).nonNull()
         if (targetType.nullable) {
             val isNull = out.temp(IrPrim.Bool)
-            out.eBinary("eq.ref", isNull, v, out.nullReg(IrPrim.RefNull))
+            out.eBinary(irOp(Opcode.Eq, TypeKind.Ref), isNull, v, out.nullReg(IrPrim.RefNull))
             val isT = out.temp(IrPrim.Bool)
-            out.emit(IrTypeOp(isT, "is.type", v, targetIr))
-            out.eBinary("or.bool", dst, isNull, isT)
+            out.emit(IrTypeOp(isT, irOp(Opcode.IsType), v, targetIr))
+            out.eBinary(irOp(Opcode.Or, TypeKind.Bool), dst, isNull, isT)
         } else {
-            out.emit(IrTypeOp(dst, "is.type", v, targetIr))
+            out.emit(IrTypeOp(dst, irOp(Opcode.IsType), v, targetIr))
         }
-        if (negated) out.eUnary("not", dst, dst)
+        if (negated) out.eUnary(irOp(Opcode.Not), dst, dst)
     }
 
     internal fun genIs(e: IsExpr, dst: String) {
@@ -326,11 +326,11 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             if (!dst.isEmpty()) {
                 val s = out.temp(targetIr)
                 out.emitUnbox(s, v, targetIr)
-                out.eUnary("opt.lift", dst, s)
+                out.eUnary(irOp(Opcode.OptLift), dst, s)
             }
             out.emitJmp(endBb)
             out.switchTo(failBb)
-            if (!dst.isEmpty()) out.emit(IrNullary(dst, "opt.none"))
+            if (!dst.isEmpty()) out.emit(IrNullary(dst, irOp(Opcode.OptNone)))
             out.emitJmp(endBb)
             out.switchTo(endBb)
             return
@@ -345,10 +345,10 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             val failBb = out.newBlock("castnull")
             val endBb = out.newBlock("endcast")
             val ok = out.temp(IrPrim.Bool)
-            out.emit(IrTypeOp(ok, "is.type", v, targetVal))
+            out.emit(IrTypeOp(ok, irOp(Opcode.IsType), v, targetVal))
             out.emitBr(ok, okBb, failBb)
             out.switchTo(okBb)
-            if (!dst.isEmpty()) out.emit(IrTypeOp(dst, "cast", v, targetVal))
+            if (!dst.isEmpty()) out.emit(IrTypeOp(dst, irOp(Opcode.Cast), v, targetVal))
             out.emitJmp(endBb)
             out.switchTo(failBb)
             if (!dst.isEmpty()) out.eConst(dst, e.type, 0L)
@@ -358,6 +358,6 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         }
         val src = if (!e.targetType!!.nullable && e.operand.type.nullable) out.asNonNull(v) else v
         val d = if (!dst.isEmpty()) dst else out.temp(targetIr)
-        out.emit(IrTypeOp(d, "cast", src, targetVal))
+        out.emit(IrTypeOp(d, irOp(Opcode.Cast), src, targetVal))
     }
 }

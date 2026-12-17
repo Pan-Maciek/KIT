@@ -124,7 +124,7 @@ std::string run_kit_encode_and_dump(const std::string& source) {
   Vm& vm = driver_vm();
   vm.clear_exit_code();
   HandleScope scope(vm.heap());
-  const std::string std_dir = std::string(KIT_SOURCE_DIR) + "/std";
+  const std::string std_dir = std::string(KIT_SOURCE_DIR) + "/std/kit";
   Handle<StringObject> dir(vm.heap(), vm.heap().alloc_string(vm.types().string_mt(), std_dir));
   Handle<StringObject> src(vm.heap(), vm.heap().alloc_string(vm.types().string_mt(), source));
   REQUIRE(dir.get() != nullptr && src.get() != nullptr);

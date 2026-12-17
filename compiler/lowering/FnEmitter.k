@@ -162,7 +162,7 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
         if (existing != null) return existing
         val r = addLocalReg("null", irT, true)
         nullsByType[irT] = r
-        irFn.entryPrefix.add(IrNullary(r, if (irT.isOptional()) "opt.none" else "const.null"))
+        irFn.entryPrefix.add(IrNullary(r, if (irT.isOptional()) irOp(Opcode.OptNone) else irOp(Opcode.ConstNull)))
         return r
     }
 
@@ -245,21 +245,21 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
     internal fun eConst(dst: String, t: SemType, raw: Long) {
         when (t.kind) {
             SemTypeKind.Int ->
-                emit(IrConst(dst, "const.i32", IrIntImm(raw.toInt().toLong())))
+                emit(IrConst(dst, irOp(Opcode.ConstI32), IrIntImm(raw.toInt().toLong())))
             SemTypeKind.Char -> eSizedConst(dst, "i32", "char", raw.toInt().toLong())
             SemTypeKind.Byte -> eSizedConst(dst, "i32", "i8", raw.toInt().toLong())
             SemTypeKind.Long ->
-                emit(IrConst(dst, "const.i64", IrIntImm(raw)))
+                emit(IrConst(dst, irOp(Opcode.ConstI64), IrIntImm(raw)))
             SemTypeKind.UByte -> eSizedConst(dst, "i32", "u8", raw.toInt().toLong())
             SemTypeKind.Short -> eSizedConst(dst, "i32", "i16", raw.toInt().toLong())
             SemTypeKind.UShort -> eSizedConst(dst, "i32", "u16", raw.toInt().toLong())
             SemTypeKind.UInt -> eSizedConst(dst, "i32", "u32", raw.toInt().toLong())
             SemTypeKind.ULong -> eSizedConst(dst, "i64", "u64", raw)
             SemTypeKind.Double ->
-                emit(IrConst(dst, "const.f64", IrF64Imm(raw.toDouble())))
+                emit(IrConst(dst, irOp(Opcode.ConstF64), IrF64Imm(raw.toDouble())))
             SemTypeKind.Boolean ->
-                emit(IrConst(dst, "const.bool", IrBoolImm(raw != 0L)))
-            SemTypeKind.Param -> emit(IrNullary(dst, "default"))  // null for T?
+                emit(IrConst(dst, irOp(Opcode.ConstBool), IrBoolImm(raw != 0L)))
+            SemTypeKind.Param -> emit(IrNullary(dst, irOp(Opcode.Default)))  // null for T?
             else -> {
                 if (t.isRef()) {
                     val dt = regTypes[dst]
@@ -267,8 +267,8 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
                     // defaultValue<T>() of a non-null T (std collections
                     // clearing slots), whose result goes into fields and
                     // array elements (docs/internals/ir.md "default").
-                    if (dt != null && dt.isNonNullRef()) emit(IrNullary(dst, "default"))
-                    else emit(IrNullary(dst, "const.null"))
+                    if (dt != null && dt.isNonNullRef()) emit(IrNullary(dst, irOp(Opcode.Default)))
+                    else emit(IrNullary(dst, irOp(Opcode.ConstNull)))
                 }
             }
         }
@@ -277,16 +277,17 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
     // There are constants of i32 and i64 only: other widths convert one.
     private fun eSizedConst(dst: String, from: String, to: String, raw: Long) {
         val t = temp(IrNamed(from, false))
-        emit(IrConst(t, "const.$from", IrIntImm(raw)))
-        eUnary("$from.to.$to", dst, t)
+        val constOp = if (from == "i64") irOp(Opcode.ConstI64) else irOp(Opcode.ConstI32)
+        emit(IrConst(t, constOp, IrIntImm(raw)))
+        eUnary(irConvertOp(from, to), dst, t)
     }
 
     internal fun eMov(dst: String, src: String) {
         if (dst == src || dst.isEmpty() || src.isEmpty()) return
         val dstT = regTypes[dst]
-        var op = if (isNullableReg(src) && dstT != null && dstT.isNonNullRef()) "nonnull" else "mov"
-        if (isOptionalReg(dst) && !isNullableReg(src)) op = "opt.lift"
-        else if (isOptionalReg(src) && !isNullableReg(dst)) op = "opt.unwrap"
+        var op = if (isNullableReg(src) && dstT != null && dstT.isNonNullRef()) irOp(Opcode.NonNull) else irOp(Opcode.Mov)
+        if (isOptionalReg(dst) && !isNullableReg(src)) op = irOp(Opcode.OptLift)
+        else if (isOptionalReg(src) && !isNullableReg(dst)) op = irOp(Opcode.OptUnwrap)
         emit(IrUnary(dst, op, src))
     }
 
@@ -313,7 +314,7 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
         val t = regTypes[r] ?: return r
         if (!t.isNullable()) return r
         val d = temp(t.nonNull())
-        eUnary(if (t.isOptional()) "opt.unwrap" else "nonnull", d, r)
+        eUnary(if (t.isOptional()) irOp(Opcode.OptUnwrap) else irOp(Opcode.NonNull), d, r)
         return d
     }
 
@@ -323,7 +324,7 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
         if (r.isEmpty()) return r
         if (want.isOptional() && !isNullableReg(r)) {
             val d = temp(want)
-            eUnary("opt.lift", d, r)
+            eUnary(irOp(Opcode.OptLift), d, r)
             return d
         }
         if (isOptionalReg(r) && !want.isNullable()) return asNonNull(r)
@@ -336,28 +337,28 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
         return s
     }
 
-    internal fun eUnary(op: String, dst: String, a: String) {
+    internal fun eUnary(op: IrOpInfo, dst: String, a: String) {
         emit(IrUnary(dst, op, a))
     }
 
-    internal fun eBinary(op: String, dst: String, a: String, b: String) {
+    internal fun eBinary(op: IrOpInfo, dst: String, a: String, b: String) {
         emit(IrBinary(dst, op, a, IrOperand.reg(b)))
     }
 
-    internal fun eBinaryImm(op: String, dst: String, a: String, imm: IrImm) {
+    internal fun eBinaryImm(op: IrOpInfo, dst: String, a: String, imm: IrImm) {
         emit(IrBinary(dst, op, a, IrOperand.imm(imm)))
     }
 
     internal fun emitNullTest(r: String, isNull: IrBlock, notNull: IrBlock) {
         val c = temp(IrPrim.Bool)
-        if (isOptionalReg(r)) eUnary("opt.is_none", c, r)
-        else eBinary("eq.ref", c, r, nullReg(IrPrim.RefNull))
+        if (isOptionalReg(r)) eUnary(irOp(Opcode.OptIsNone), c, r)
+        else eBinary(irOp(Opcode.Eq, TypeKind.Ref), c, r, nullReg(IrPrim.RefNull))
         emitBr(c, isNull, notNull)
     }
 
     internal fun emitNpe() {
         val t = temp(IrPrim.I32)
-        eUnary("string.len", t, nullReg(IrPrim.string(true)))
+        eUnary(irOp(Opcode.StringLen), t, nullReg(IrPrim.string(true)))
         open = false
     }
 
@@ -382,7 +383,7 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
             return
         }
         val src = if (ntType.isNonNullRef()) asNonNull(r) else r
-        emit(IrTypeOp(dst, "cast", src, ntType))
+        emit(IrTypeOp(dst, irOp(Opcode.Cast), src, ntType))
     }
 
     // The struct or primitive of IR type `nt` in the box `r`.
@@ -390,34 +391,34 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
         val box = irBoxClassOf(nt)
         val src = asNonNull(r)
         val obj = temp(IrRefType(IrNamed(box, false), false))
-        emit(IrTypeOp(obj, "cast", src, IrRefType(IrNamed(box, false), false)))
-        emit(IrFieldOp(dst, "field.load.${nt.storageSuffix()}", obj, IrMemberRef(box, "value")))
+        emit(IrTypeOp(obj, irOp(Opcode.Cast), src, IrRefType(IrNamed(box, false), false)))
+        emit(IrFieldOp(dst, irStorageOp(Opcode.FieldLoad, nt), obj, IrMemberRef(box, "value")))
     }
 
     internal fun constI32(n: Int): String {
         val r = temp(IrPrim.I32)
-        emit(IrConst(r, "const.i32", IrIntImm(n.toLong())))
+        emit(IrConst(r, irOp(Opcode.ConstI32), IrIntImm(n.toLong())))
         return r
     }
 
     internal fun emitArrayLoad(dst: String, arr: String, idx: String, imm: IrImm?, elem: SemType) {
-        val suf = storageSuffixOf(elem)
-        if (imm != null) eBinaryImm("array.load.$suf", dst, arr, imm)
-        else eBinary("array.load.$suf", dst, arr, idx)
+        val op = irStorageOp(Opcode.ArrayLoad, elem)
+        if (imm != null) eBinaryImm(op, dst, arr, imm)
+        else eBinary(op, dst, arr, idx)
     }
 
     // An element of the inline array of `obj`'s class.
     internal fun emitFieldArrayLoad(dst: String, obj: String, idx: String, imm: IrImm?, elem: SemType) {
-        val suf = storageSuffixOf(elem)
-        if (imm != null) eBinaryImm("field.array.load.$suf", dst, obj, imm)
-        else eBinary("field.array.load.$suf", dst, obj, idx)
+        val op = irStorageOp(Opcode.FieldArrayLoad, elem)
+        if (imm != null) eBinaryImm(op, dst, obj, imm)
+        else eBinary(op, dst, obj, idx)
     }
 
     internal fun emitFieldArrayStore(obj: String, idx: String, imm: IrImm?, v: String, elem: SemType) {
-        val suf = storageSuffixOf(elem)
+        val op = irStorageOp(Opcode.FieldArrayStore, elem)
         val cv = coerce(v, irTypeOf(elem))
-        if (imm != null) emit(IrStore("field.array.store.$suf", obj, IrOperand.imm(imm), cv))
-        else emit(IrStore("field.array.store.$suf", obj, IrOperand.reg(idx), cv))
+        if (imm != null) emit(IrStore(op, obj, IrOperand.imm(imm), cv))
+        else emit(IrStore(op, obj, IrOperand.reg(idx), cv))
     }
 
     internal fun finalize(): IrFunction {

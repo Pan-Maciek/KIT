@@ -30,12 +30,12 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
             if (dst.isEmpty()) return
             when (e.builtin) {
                 Builtin.CharCode -> out.eMov(dst, rIn)
-                Builtin.StringLength -> out.eUnary("string.len", dst, rIn)
-                Builtin.ArraySize -> out.eUnary("array.len", dst, rIn)
+                Builtin.StringLength -> out.eUnary(irOp(Opcode.StringLen), dst, rIn)
+                Builtin.ArraySize -> out.eUnary(irOp(Opcode.ArrayLen), dst, rIn)
                 Builtin.ArrayLastIndex -> {
                     val n = out.temp(IrPrim.I32)
-                    out.eUnary("array.len", n, rIn)
-                    out.eBinaryImm("sub.i32", dst, n, IrIntImm(1L))
+                    out.eUnary(irOp(Opcode.ArrayLen), n, rIn)
+                    out.eBinaryImm(irOpInfo("sub.i32"), dst, n, IrIntImm(1L))
                 }
                 else -> lowerer.places.emitFieldLoad(dst, rIn, e.prop!!)
             }
@@ -141,7 +141,7 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
         val to = if (lift) out.temp(out.regType(dst)!!.nonNull()) else dst
         if (call != null) lowerer.builtins.emitPrimitiveCall(call, r, to)
         else emitAccess(e, r, to)
-        if (lift) out.eUnary("opt.lift", dst, to)
+        if (lift) out.eUnary(irOp(Opcode.OptLift), dst, to)
     }
 
     private fun genSafe(e: Expr, dst: String) {
@@ -151,7 +151,7 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
         out.emitJmp(end)
         out.switchTo(onNull)
         if (!dst.isEmpty()) {
-            if (out.isOptionalReg(dst)) out.emit(IrNullary(dst, "opt.none"))
+            if (out.isOptionalReg(dst)) out.emit(IrNullary(dst, irOp(Opcode.OptNone)))
             else out.eConst(dst, e.type, 0L)
         }
         out.emitJmp(end)
@@ -178,11 +178,11 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
             if (owner != null) {
                 if (dst.isEmpty()) return
                 if (m.builtin == Builtin.ArraySize) {
-                    out.eUnary("field.array.len", dst, owner)
+                    out.eUnary(irOp(Opcode.FieldArrayLen), dst, owner)
                 } else {
                     val n = out.temp(IrPrim.I32)
-                    out.eUnary("field.array.len", n, owner)
-                    out.eBinaryImm("sub.i32", dst, n, IrIntImm(1L))
+                    out.eUnary(irOp(Opcode.FieldArrayLen), n, owner)
+                    out.eBinaryImm(irOpInfo("sub.i32"), dst, n, IrIntImm(1L))
                 }
                 return
             }
@@ -216,7 +216,7 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
                 return
             }
             val a = lowerer.places.structAddr(m, false)
-            if (!dst.isEmpty()) out.emit(IrUnary(dst, "ref.load.t", a))
+            if (!dst.isEmpty()) out.emit(IrUnary(dst, irOp(Opcode.RefLoad, TypeKind.Param), a))
             return
         }
         val ops = ArrayList<Expr>()
@@ -288,7 +288,7 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
         if (isPlainNullableRef(op) || (op.type.isValueOptional() && !isSafeAccess(op))) {
             val v = lowerer.lower(op)
             if (dst.isEmpty()) out.asNonNull(v)
-            else out.eUnary(if (out.isOptionalReg(v)) "opt.unwrap" else "nonnull", dst, v)
+            else out.eUnary(if (out.isOptionalReg(v)) irOp(Opcode.OptUnwrap) else irOp(Opcode.NonNull), dst, v)
             return
         }
         val npe = out.newBlock("npe")

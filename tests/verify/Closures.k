@@ -72,11 +72,11 @@ private fun clCapFun(m: IrModule, name: String, ret: String, params: String, loc
 // `%d = closure.new body[params](caps)`; `params` is the callee's full signature,
 // environment parameter included.
 private fun clNew(d: String, body: String, params: String, caps: String): IrInstr =
-    IrCall(d, "closure.new", declTarget(body, params), items(caps))
+    IrCall(d, irOpInfo("closure.new"), declTarget(body, params), items(caps))
 
 // `%d = closure.call %f(args)`; `d` is "" for no result.
 private fun clCall(d: String, f: String, args: String): IrInstr =
-    IrCall(if (d.isEmpty()) null else d, "closure.call", IrRegTarget(f), items(args))
+    IrCall(if (d.isEmpty()) null else d, irOpInfo("closure.call"), IrRegTarget(f), items(args))
 
 // A struct `P` of size 8, align 4, with x at 0 and y at 4.
 private fun clStructP(m: IrModule) {
@@ -161,7 +161,7 @@ private fun closuresNoThisTypeParams(s: Suite) {
     val e = addBlock(mf, "entry")
     e.add(fieldLoad("v", "field.load.t", "this", "Box<#T>", "v"))
     e.add(ret("v"))
-    val body = IrCall("f", "closure.new", IrDeclTarget(IrQualName("m", tys("i32")), IrSignature(tys("ref<Box<#T>>"))), ArrayList<String>())
+    val body = IrCall("f", irOpInfo("closure.new"), IrDeclTarget(IrQualName("m", tys("i32")), IrSignature(tys("ref<Box<#T>>"))), ArrayList<String>())
     clMainReturningClosure(m, body)
     s.rejects("closures.thisTypeParams", "cannot have 'this' type parameters", m)
 }
@@ -177,7 +177,7 @@ private fun closuresCaptureTypeMismatch(s: Suite) {
     val m = IrModule()
     clCapturingLam(m)
     val e = addBlock(addFun(m, "main", "ref<fn<() -> i32>>", "", "b:bool; f:ref<fn<() -> i32>>"), "entry")
-    e.add(IrConst("b", "const.bool", IrBoolImm(true)))
+    e.add(IrConst("b", irOpInfo("const.bool"), IrBoolImm(true)))
     e.add(clNew("f", "lam", "ref", "b"))
     e.add(ret("f"))
     s.rejects("closures.captureTypeMismatch", "has type bool, expected i32", m)
@@ -325,7 +325,7 @@ private fun structsByrefReadBeforeWrite(s: Suite) {
     val m = IrModule()
     clStructP(m)
     val e = addBlock(addFun(m, "f", "void", "", "r:byref<struct<P>>; v:struct<P>"), "entry")
-    e.add(IrUnary("v", "ref.load.t", "r"))
+    e.add(IrUnary("v", irOpInfo("ref.load.t"), "r"))
     e.add(retVoid())
     s.rejects("closures.structByrefReadBeforeWrite", "read before it is written", m)
 }
@@ -336,7 +336,7 @@ private fun structsReadonlyFieldByref(s: Suite) {
     val c = addClass(m, "C", "")
     addReadonlyField(c, "p", "struct<P>")
     val e = addBlock(addFun(m, "f", "void", "c:ref<C>", "r:byref<struct<P>>"), "entry")
-    e.add(IrFieldOp("r", "ref.field", "c", IrMemberRef("C", "p")))
+    e.add(IrFieldOp("r", irOpInfo("ref.field"), "c", IrMemberRef("C", "p")))
     e.add(retVoid())
     s.rejects("closures.structReadonlyFieldByref", "is readonly", m)
 }
@@ -346,7 +346,7 @@ private fun structsViewOverImmutable(s: Suite) {
     clStructP(m)
     val e = addBlock(addFun(m, "f", "void", "b:ref<ImmutableArray<u8>>", "r:byref<struct<P>>; z:i32"), "entry")
     e.add(constInt("z", "const.i32", 0L))
-    e.add(IrBinary("r", "ref.view", "b", IrOperand.reg("z")))
+    e.add(IrBinary("r", irOpInfo("ref.view"), "b", IrOperand.reg("z")))
     e.add(retVoid())
     s.rejects("closures.structViewOverImmutable", "needs a mutable array", m)
 }
@@ -364,7 +364,7 @@ private fun structsWidthFollowsField(s: Suite) {
     val m = IrModule()
     clStructP(m)
     val e = addBlock(addFun(m, "f", "void", "r:byref<i32>", "v:i64"), "entry")
-    e.add(IrUnary("v", "ref.load.i64", "r"))
+    e.add(IrUnary("v", irOpInfo("ref.load.i64"), "r"))
     e.add(retVoid())
     s.rejects("closures.structWidthFollowsField", "accesses i64", m)
 }
@@ -471,7 +471,7 @@ private fun refStruct(m: IrModule, size: Int, align: Int, refAt: Int, intAt: Int
     val hash = addFun(m, "N.hash", "u64", "a:struct<N>", "r:u64; h:i64")
     val he = addBlock(hash, "entry")
     he.add(constInt("h", "const.i64", 0L))
-    he.add(IrUnary("r", "i64.to.u64", "h"))
+    he.add(IrUnary("r", irOpInfo("i64.to.u64"), "h"))
     he.add(ret("r"))
     st.equals = declTarget("N.eq", "struct<N>; struct<N>")
     st.hash = declTarget("N.hash", "struct<N>")
@@ -485,10 +485,10 @@ private fun refFieldsAccepted(s: Suite) {
     // Read and write the reference through a byref.
     val f = addFun(m, "f", "ref<String>", "v:struct<N>", "p:byref<struct<N>>; q:byref<ref<String>>; r:ref<String>")
     val e = addBlock(f, "entry")
-    e.add(IrUnary("p", "ref.local", "v"))
-    e.add(IrFieldOp("q", "ref.field", "p", IrMemberRef("N", "s")))
-    e.add(IrUnary("r", "ref.load.ref", "q"))
-    e.add(IrEffect("ref.store.ref", IrArgs.of("q", "r")))
+    e.add(IrUnary("p", irOpInfo("ref.local"), "v"))
+    e.add(IrFieldOp("q", irOpInfo("ref.field"), "p", IrMemberRef("N", "s")))
+    e.add(IrUnary("r", irOpInfo("ref.load.ref"), "q"))
+    e.add(IrEffect(irOpInfo("ref.store.ref"), IrArgs.of("q", "r")))
     e.add(ret("r"))
     s.accepts("refFields.accepted", m)
 }
@@ -542,7 +542,7 @@ private fun genericPair(m: IrModule, eq: Boolean): IrStruct {
     hf.typeParams.add(IrTypeParam("B", null, false))
     val he = addBlock(hf, "entry")
     he.add(constInt("h", "const.i64", 0L))
-    he.add(IrUnary("r", "i64.to.u64", "h"))
+    he.add(IrUnary("r", irOpInfo("i64.to.u64"), "h"))
     he.add(ret("r"))
     st.equals = declTarget("Pair.eq", "$self; $self")
     st.hash = declTarget("Pair.hash", self)
@@ -556,17 +556,17 @@ private fun genericStructsAccepted(s: Suite) {
     val f = addFun(m, "f", "ref<String>", "v:struct<Pair<i32, String>>",
         "p:byref<struct<Pair<i32, String>>>; q:byref<ref<String>>; r:ref<String>")
     val e = addBlock(f, "entry")
-    e.add(IrUnary("p", "ref.local", "v"))
-    e.add(IrFieldOp("q", "ref.field", "p", IrMemberRef("Pair<i32, String>", "second")))
-    e.add(IrUnary("r", "ref.load.ref", "q"))
+    e.add(IrUnary("p", irOpInfo("ref.local"), "v"))
+    e.add(IrFieldOp("q", irOpInfo("ref.field"), "p", IrMemberRef("Pair<i32, String>", "second")))
+    e.add(IrUnary("r", irOpInfo("ref.load.ref"), "q"))
     e.add(ret("r"))
     // An open one in generic code: `byref<#T>` and `ref.load.t`.
     val g = addFun(m, "g", "#T", "v:struct<Pair<#T, i64>>", "p:byref<struct<Pair<#T, i64>>>; q:byref<#T>; r:#T")
     g.typeParams.add(IrTypeParam("T", null, false))
     val ge = addBlock(g, "entry")
-    ge.add(IrUnary("p", "ref.local", "v"))
-    ge.add(IrFieldOp("q", "ref.field", "p", IrMemberRef("Pair<#T, i64>", "first")))
-    ge.add(IrUnary("r", "ref.load.t", "q"))
+    ge.add(IrUnary("p", irOpInfo("ref.local"), "v"))
+    ge.add(IrFieldOp("q", irOpInfo("ref.field"), "p", IrMemberRef("Pair<#T, i64>", "first")))
+    ge.add(IrUnary("r", irOpInfo("ref.load.t"), "q"))
     ge.add(ret("r"))
     // Its box is generic in the same parameters.
     addInterface(m, "Any")
@@ -584,7 +584,7 @@ private fun genericStructsAccepted(s: Suite) {
     val lh = addFun(m, "L.hash", "u64", "a:struct<L>", "r:u64; h:i64")
     val lhe = addBlock(lh, "entry")
     lhe.add(constInt("h", "const.i64", 0L))
-    lhe.add(IrUnary("r", "i64.to.u64", "h"))
+    lhe.add(IrUnary("r", irOpInfo("i64.to.u64"), "h"))
     lhe.add(ret("r"))
     l.equals = declTarget("L.eq", "struct<L>; struct<L>")
     l.hash = declTarget("L.hash", "struct<L>")
@@ -635,8 +635,8 @@ private fun genericStructsMemberArgs(s: Suite) {
     genericPair(m, true)
     val f = addFun(m, "f", "void", "v:struct<Pair<i64, i32>>", "p:byref<struct<Pair<i64, i32>>>; q:byref<i32>")
     val e = addBlock(f, "entry")
-    e.add(IrUnary("p", "ref.local", "v"))
-    e.add(IrFieldOp("q", "ref.field", "p", IrMemberRef("Pair<i32, i64>", "first")))
+    e.add(IrUnary("p", irOpInfo("ref.local"), "v"))
+    e.add(IrFieldOp("q", irOpInfo("ref.field"), "p", IrMemberRef("Pair<i32, i64>", "first")))
     e.add(IrRet(null))
     s.rejects("genericStructs.memberArgs", "expected byref<struct<Pair<i32, i64>>>", m)
 }

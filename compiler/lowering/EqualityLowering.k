@@ -48,9 +48,9 @@ private fun equalsCall(c: ClassSym, fn: FunSym): IrInstr {
         if ("__equals" !in c.vtableByName) {
             for (si in c.allInterfaces) if (so === c && "__equals" in si.vtableByName) so = si
         }
-        return IrCall("r", "call.iface", irVirtualTarget(classIrRef(so), fn), args)
+        return IrCall("r", irOp(Opcode.CallIface), irVirtualTarget(classIrRef(so), fn), args)
     }
-    return IrCall("r", "call", irCallTarget(fn), args)
+    return IrCall("r", irOp(Opcode.Call), irCallTarget(fn), args)
 }
 
 // `equals(Any)` of `c`: false unless the argument is of the parameter type of
@@ -68,14 +68,14 @@ internal fun equalsDispatch(c: ClassSym): IrFunction {
     wf.locals.add(IrReg("o", target))
     wf.locals.add(IrReg("r", IrNamed("bool", false)))
     val entry = IrBlock("entry")
-    entry.add(IrTypeOp("t", "is.type", "other", target))
+    entry.add(IrTypeOp("t", irOp(Opcode.IsType), "other", target))
     entry.add(IrBr("t", "same", "differ"))
     val same = IrBlock("same")
-    same.add(IrTypeOp("o", "cast", "other", target))
+    same.add(IrTypeOp("o", irOp(Opcode.Cast), "other", target))
     same.add(equalsCall(c, fn))
     same.add(IrRet("r"))
     val differ = IrBlock("differ")
-    differ.add(IrConst("r", "const.bool", IrBoolImm(false)))
+    differ.add(IrConst("r", irOp(Opcode.ConstBool), IrBoolImm(false)))
     differ.add(IrRet("r"))
     wf.blocks.add(entry)
     wf.blocks.add(same)

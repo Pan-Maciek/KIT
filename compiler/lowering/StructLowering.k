@@ -49,15 +49,15 @@ internal fun lowerValueTypeMethods(program: Program, c: ClassSym, st: IrStruct, 
             var shown = c.irBase()
             val close = shown.indexOf("]")  // '[module]'
             if (close >= 0) shown = shown.substring(close + 1, shown.length)
-            entry.add(IrConst("r", "const.str", IrStrImm(shown)))
+            entry.add(IrConst("r", irOp(Opcode.ConstStr), IrStrImm(shown)))
         } else {
             wf.locals.add(IrReg("v", self))
-            entry.add(IrUnary("v", "ref.load.t", "this"))
+            entry.add(IrUnary("v", irOp(Opcode.RefLoad, TypeKind.Param), "this"))
             if (name == "equals") {
                 wf.params.add(IrReg("other", self))
-                entry.add(IrCall("r", "call.t", IrMemberTarget.anyEquals(), IrArgs.of("v", "other")))
+                entry.add(IrCall("r", irOp(Opcode.CallT), IrMemberTarget.anyEquals(), IrArgs.of("v", "other")))
             } else {
-                entry.add(IrCall("r", "call.t", IrMemberTarget.anyHashCode(), IrArgs.of("v")))
+                entry.add(IrCall("r", irOp(Opcode.CallT), IrMemberTarget.anyHashCode(), IrArgs.of("v")))
             }
         }
         entry.add(IrRet("r"))
@@ -93,9 +93,9 @@ private fun loadStructField(wf: IrFunction, b: IrBlock, c: ClassSym, p: PropSym,
     wf.locals.add(IrReg("${dst}_in", byrefIr(c.type)))
     wf.locals.add(IrReg("${dst}_at", byrefIr(t)))
     wf.locals.add(IrReg(dst, irTypeValueOf(t)))
-    b.add(IrUnary("${dst}_in", "ref.local", a))
-    b.add(IrFieldOp("${dst}_at", "ref.field", "${dst}_in", IrMemberRef(classIrRef(c), p.name)))
-    b.add(IrUnary(dst, "ref.load.${storageSuffixOf(t)}", "${dst}_at"))
+    b.add(IrUnary("${dst}_in", irOp(Opcode.RefLocal), a))
+    b.add(IrFieldOp("${dst}_at", irOp(Opcode.RefField), "${dst}_in", IrMemberRef(classIrRef(c), p.name)))
+    b.add(IrUnary(dst, irStorageOp(Opcode.RefLoad, t), "${dst}_at"))
 }
 
 private fun structEqualsFn(c: ClassSym): IrFunction {
@@ -111,8 +111,8 @@ private fun structEqualsFn(c: ClassSym): IrFunction {
     val own = declaredMethod(c, "__equals")
     if (own != null) {
         wf.locals.add(IrReg("self", byrefIr(c.type)))
-        cur.add(IrUnary("self", "ref.local", "a"))
-        cur.add(IrCall("r", "call", irCallTarget(own), IrArgs.of("self", "b")))
+        cur.add(IrUnary("self", irOp(Opcode.RefLocal), "a"))
+        cur.add(IrCall("r", irOp(Opcode.Call), irCallTarget(own), IrArgs.of("self", "b")))
         cur.add(IrRet("r"))
         return wf
     }
@@ -121,7 +121,7 @@ private fun structEqualsFn(c: ClassSym): IrFunction {
         if (p.isAccessor()) continue
         loadStructField(wf, cur, c, p, "a", "x$i")
         loadStructField(wf, cur, c, p, "b", "y$i")
-        cur.add(IrCall("r", "call.t", IrMemberTarget.anyEquals(), IrArgs.of("x$i", "y$i")))
+        cur.add(IrCall("r", irOp(Opcode.CallT), IrMemberTarget.anyEquals(), IrArgs.of("x$i", "y$i")))
         cur.add(IrBr("r", "next$i", "differ"))
         cur = IrBlock("next$i")
         wf.blocks.add(cur)
@@ -145,8 +145,8 @@ private fun structHashFn(c: ClassSym): IrFunction {
     val own = declaredMethod(c, "hashCode")
     if (own != null) {
         wf.locals.add(IrReg("self", byrefIr(c.type)))
-        entry.add(IrUnary("self", "ref.local", "a"))
-        entry.add(IrCall("r", "call", irCallTarget(own), IrArgs.of("self")))
+        entry.add(IrUnary("self", irOp(Opcode.RefLocal), "a"))
+        entry.add(IrCall("r", irOp(Opcode.Call), irCallTarget(own), IrArgs.of("self")))
         entry.add(IrRet("r"))
         return wf
     }
@@ -154,17 +154,17 @@ private fun structHashFn(c: ClassSym): IrFunction {
     wf.locals.add(IrReg("h", IrNamed("i64", false)))
     wf.locals.add(IrReg("k", IrNamed("i64", false)))
     wf.locals.add(IrReg("s", IrNamed("i64", false)))
-    entry.add(IrConst("h", "const.i64", IrIntImm(1L)))
-    entry.add(IrConst("k", "const.i64", IrIntImm(31L)))
+    entry.add(IrConst("h", irOp(Opcode.ConstI64), IrIntImm(1L)))
+    entry.add(IrConst("k", irOp(Opcode.ConstI64), IrIntImm(31L)))
     for (i in 0 until c.props.size()) {
         if (c.props[i].isAccessor()) continue
         loadStructField(wf, entry, c, c.props[i], "a", "x$i")
-        entry.add(IrCall("r", "call.t", IrMemberTarget.anyHashCode(), IrArgs.of("x$i")))
-        entry.add(IrUnary("s", "u64.to.i64", "r"))
-        entry.add(IrBinary("h", "mul.i64", "h", IrOperand.reg("k")))
-        entry.add(IrBinary("h", "add.i64", "h", IrOperand.reg("s")))
+        entry.add(IrCall("r", irOp(Opcode.CallT), IrMemberTarget.anyHashCode(), IrArgs.of("x$i")))
+        entry.add(IrUnary("s", irOp(Opcode.U64ToI64), "r"))
+        entry.add(IrBinary("h", irOp(Opcode.Mul, TypeKind.I64), "h", IrOperand.reg("k")))
+        entry.add(IrBinary("h", irOp(Opcode.Add, TypeKind.I64), "h", IrOperand.reg("s")))
     }
-    entry.add(IrUnary("r", "i64.to.u64", "h"))
+    entry.add(IrUnary("r", irOp(Opcode.I64ToU64), "h"))
     entry.add(IrRet("r"))
     return wf
 }
@@ -202,26 +202,26 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
             wf.blocks.add(entry)
             if (vs.name == "toString") {
                 wf.locals.add(IrReg("v", byrefIr(c.type)))
-                entry.add(IrFieldOp("v", "ref.field", "this", IrMemberRef(box, "value")))
-                entry.add(IrCall("r", "call", irCallTarget(c.methodsByName["toString"]!!), IrArgs.of("v")))
+                entry.add(IrFieldOp("v", irOp(Opcode.RefField), "this", IrMemberRef(box, "value")))
+                entry.add(IrCall("r", irOp(Opcode.Call), irCallTarget(c.methodsByName["toString"]!!), IrArgs.of("v")))
                 entry.add(IrRet("r"))
             } else if (vs.name == "hashCode") {
                 wf.locals.add(IrReg("v", self))
-                entry.add(IrFieldOp("v", "field.load.t", "this", IrMemberRef(box, "value")))
-                entry.add(IrCall("r", "call.t", IrMemberTarget.anyHashCode(), IrArgs.of("v")))
+                entry.add(IrFieldOp("v", irOp(Opcode.FieldLoad, TypeKind.Param), "this", IrMemberRef(box, "value")))
+                entry.add(IrCall("r", irOp(Opcode.CallT), IrMemberTarget.anyHashCode(), IrArgs.of("v")))
                 entry.add(IrRet("r"))
             } else {
                 wf.params.add(IrReg("other", IrRefType.any()))
                 wf.locals.add(IrReg("o", boxRef))
                 wf.locals.add(IrReg("a", self))
                 wf.locals.add(IrReg("b", self))
-                entry.add(IrTypeOp("r", "is.type", "other", boxRef))
+                entry.add(IrTypeOp("r", irOp(Opcode.IsType), "other", boxRef))
                 entry.add(IrBr("r", "same", "differ"))
                 val same = IrBlock("same")
-                same.add(IrTypeOp("o", "cast", "other", boxRef))
-                same.add(IrFieldOp("a", "field.load.t", "this", IrMemberRef(box, "value")))
-                same.add(IrFieldOp("b", "field.load.t", "o", IrMemberRef(box, "value")))
-                same.add(IrCall("r", "call.t", IrMemberTarget.anyEquals(), IrArgs.of("a", "b")))
+                same.add(IrTypeOp("o", irOp(Opcode.Cast), "other", boxRef))
+                same.add(IrFieldOp("a", irOp(Opcode.FieldLoad, TypeKind.Param), "this", IrMemberRef(box, "value")))
+                same.add(IrFieldOp("b", irOp(Opcode.FieldLoad, TypeKind.Param), "o", IrMemberRef(box, "value")))
+                same.add(IrCall("r", irOp(Opcode.CallT), IrMemberTarget.anyEquals(), IrArgs.of("a", "b")))
                 same.add(IrRet("r"))
                 val differ = IrBlock("differ")
                 differ.add(IrRet("r"))
@@ -256,7 +256,7 @@ internal fun primitiveBox(program: Program, c: ClassSym, out: ArrayList<IrFuncti
     ic.fields.add(IrField("value", self, false))
     ic.boxOf = self
     ic.boxField = "value"
-    val load = "field.load.${self.storageSuffix()}"
+    val load = irStorageOp(Opcode.FieldLoad, self)
     val member = IrMemberRef(box, "value")
     for (vs in top.vtable) {
         val name = vs.decl.name
@@ -278,13 +278,13 @@ internal fun primitiveBox(program: Program, c: ClassSym, out: ArrayList<IrFuncti
             wf.params.add(IrReg("other", IrRefType.any()))
             wf.locals.add(IrReg("o", boxRef))
             wf.locals.add(IrReg("b", self))
-            entry.add(IrTypeOp("r", "is.type", "other", boxRef))
+            entry.add(IrTypeOp("r", irOp(Opcode.IsType), "other", boxRef))
             entry.add(IrBr("r", "same", "differ"))
             val same = IrBlock("same")
-            same.add(IrTypeOp("o", "cast", "other", boxRef))
+            same.add(IrTypeOp("o", irOp(Opcode.Cast), "other", boxRef))
             same.add(IrFieldOp("a", load, "this", member))
             same.add(IrFieldOp("b", load, "o", member))
-            same.add(IrCall("r", "call", own, IrArgs.of("a", "b")))
+            same.add(IrCall("r", irOp(Opcode.Call), own, IrArgs.of("a", "b")))
             same.add(IrRet("r"))
             val differ = IrBlock("differ")
             differ.add(IrRet("r"))
@@ -292,7 +292,7 @@ internal fun primitiveBox(program: Program, c: ClassSym, out: ArrayList<IrFuncti
             wf.blocks.add(differ)
         } else {
             entry.add(IrFieldOp("a", load, "this", member))
-            entry.add(IrCall("r", "call", own, IrArgs.of("a")))
+            entry.add(IrCall("r", irOp(Opcode.Call), own, IrArgs.of("a")))
             entry.add(IrRet("r"))
         }
         out.add(wf)

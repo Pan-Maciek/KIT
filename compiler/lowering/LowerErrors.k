@@ -26,18 +26,19 @@ internal class ErrorLowering(private val lowerer: FnLowerer, private val out: Fn
     // those of error parameters that are `{}`) needs no `try`, so its error
     // edge is a trap.
     internal fun emitDispatch(
-        dst: String, op: String, target: IrCallTarget, args: ArrayList<String>, fallible: Boolean, fails: Boolean
+        dst: String, op: IrOpInfo, target: IrCallTarget, args: ArrayList<String>, fallible: Boolean, fails: Boolean
     ) {
         val d = if (dst.isEmpty()) null else dst
         if (!fallible) {
             out.emit(IrCall(d, op, target, IrArgs.regs(args)).withSite(out.site()))
             return
         }
+        val tryOp = irTryOp(op.op)
         if (!fails) {
             val never = out.newBlock("never")
             val ok = out.newBlock("ok")
             val err = out.addLocalReg("err", irTypeOf(prog.errorClass!!.type), false)
-            out.emitTry(IrCall.tryCall(d, "$op.try", target, IrArgs.regs(args), ok.label, err, never.label)
+            out.emitTry(IrCall.tryCall(d, tryOp, target, IrArgs.regs(args), ok.label, err, never.label)
                 .withSite(out.site()), ok)
             out.at(never)
             out.emitTrap(kNoErrorTrap)
@@ -52,7 +53,7 @@ internal class ErrorLowering(private val lowerer: FnLowerer, private val out: Fn
             s.errReg = out.addLocalReg("err", irTypeOf(prog.errorClass!!.type), false)
         }
         val ok = out.newBlock("ok")
-        out.emitTry(IrCall.tryCall(d, "$op.try", target, IrArgs.regs(args), ok.label, s.errReg, failed.label)
+        out.emitTry(IrCall.tryCall(d, tryOp, target, IrArgs.regs(args), ok.label, s.errReg, failed.label)
             .withSite(out.site()), ok)
     }
 
@@ -80,7 +81,7 @@ internal class ErrorLowering(private val lowerer: FnLowerer, private val out: Fn
             }
             TryKind.OrTrap -> throwUnhandled(mine.errReg)
             TryKind.OrNull -> {
-                if (!dst.isEmpty()) out.emit(IrNullary(dst, if (out.isOptionalReg(dst)) "opt.none" else "const.null"))
+                if (!dst.isEmpty()) out.emit(IrNullary(dst, if (out.isOptionalReg(dst)) irOp(Opcode.OptNone) else irOp(Opcode.ConstNull)))
                 out.emitJmp(join)
             }
             TryKind.Catch -> {
@@ -124,14 +125,14 @@ internal class ErrorLowering(private val lowerer: FnLowerer, private val out: Fn
     internal fun emitIsError(dst: String, v: String, t: SemType) {
         var empty = true
         if (t.nullable) {
-            out.eBinary("eq.ref", dst, v, out.nullReg(IrPrim.RefNull))
+            out.eBinary(irOp(Opcode.Eq, TypeKind.Ref), dst, v, out.nullReg(IrPrim.RefNull))
             empty = false
         }
         for (m in errorMembers(t)) {
             val mark = out.mark()
             val hit = if (empty) dst else out.temp(IrPrim.Bool)
-            out.emit(IrTypeOp(hit, "is.type", v, irTypeValueOf(m.type).nonNull()))
-            if (!empty) out.eBinary("or.bool", dst, dst, hit)
+            out.emit(IrTypeOp(hit, irOp(Opcode.IsType), v, irTypeValueOf(m.type).nonNull()))
+            if (!empty) out.eBinary(irOp(Opcode.Or, TypeKind.Bool), dst, dst, hit)
             empty = false
             out.release(mark)
         }

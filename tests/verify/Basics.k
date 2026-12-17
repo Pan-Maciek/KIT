@@ -179,7 +179,7 @@ private fun basicsMovBetweenTypes(s: Suite) {
 private fun basicsConversionOperand(s: Suite) {
     val m = IrModule()
     val e = addBlock(addFun(m, "f", "i64", "a:i32", "w:i64"), "entry")
-    e.add(IrUnary("w", "i64.to.f64", "a"))
+    e.add(IrUnary("w", irOpInfo("i64.to.f64"), "a"))
     e.add(ret("w"))
     s.rejects("basics.conversionOperand", "destination %w has type i64, expected f64", m)
 }
@@ -295,7 +295,7 @@ private fun basicsStructBadEquals(s: Suite) {
     val m = IrModule()
     val f = addFun(m, "bad_eq", "bool", "a:i32", "r:bool")
     val e = addBlock(f, "entry")
-    e.add(IrConst("r", "const.bool", IrBoolImm(true)))
+    e.add(IrConst("r", irOpInfo("const.bool"), IrBoolImm(true)))
     e.add(ret("r"))
     val st = addStruct(m, "S", 4, 4)
     addStructField(st, "x", "i32", 0)
@@ -446,7 +446,7 @@ private fun basicsArrayStoreImmutable(s: Suite) {
     val m = IrModule()
     val e = addBlock(addFun(m, "f", "void", "a:ref<ImmutableArray<i32>>", "v:i32"), "entry")
     e.add(constInt("v", "const.i32", 1L))
-    e.add(IrStore("array.store.i32", "a", IrOperand.imm(IrIntImm(0L)), "v"))
+    e.add(IrStore(irOpInfo("array.store.i32"), "a", IrOperand.imm(IrIntImm(0L)), "v"))
     e.add(retVoid())
     s.rejects("basics.arrayStoreImmutable", "expected a mutable array", m)
 }
@@ -455,7 +455,7 @@ private fun basicsRefLocalDst(s: Suite) {
     val m = IrModule()
     addStructField(addStruct(m, "S", 4, 4), "x", "i32", 0)
     val e = addBlock(addFun(m, "f", "void", "s:struct<S>", "p:byref<i32>"), "entry")
-    e.add(IrUnary("p", "ref.local", "s"))
+    e.add(IrUnary("p", irOpInfo("ref.local"), "s"))
     e.add(retVoid())
     s.rejects("basics.refLocalDst", "expected byref<struct<S>>", m)
 }
@@ -465,7 +465,7 @@ private fun basicsClosureNewType(s: Suite) {
     val body = addBlock(addFun(m, "body", "i32", "env:ref; x:i32", ""), "entry")
     body.add(ret("x"))
     val e = addBlock(addFun(m, "f", "void", "", "fn:ref<fn<(i64) -> i32>>"), "entry")
-    e.add(IrCall("fn", "closure.new", declTarget("body", "ref; i32"), ArrayList<String>()))
+    e.add(IrCall("fn", irOpInfo("closure.new"), declTarget("body", "ref; i32"), ArrayList<String>()))
     e.add(retVoid())
     s.rejects("basics.closureNewType", "expected ref<fn<(i32) -> i32>>", m)
 }
@@ -474,7 +474,7 @@ private fun basicsCastDst(s: Suite) {
     val m = IrModule()
     addClass(m, "A", "")
     val e = addBlock(addFun(m, "f", "i32", "a:ref<A>", "r:i32"), "entry")
-    e.add(IrTypeOp("r", "cast", "a", ty("ref<A>")))
+    e.add(IrTypeOp("r", irOpInfo("cast"), "a", ty("ref<A>")))
     e.add(ret("r"))
     s.rejects("basics.castDst", "destination %r has type i32, expected ref<A>", m)
 }
@@ -483,7 +483,7 @@ private fun basicsGlobalLoadStorage(s: Suite) {
     val m = IrModule()
     addGlobal(m, "g", "i64")
     val e = addBlock(addFun(m, "f", "i32", "", "r:i32"), "entry")
-    e.add(IrGlobalLoad("r", "i32", "g"))
+    e.add(IrGlobalLoad("r", irOpInfo("global.load.i32"), "g"))
     e.add(ret("r"))
     s.rejects("basics.globalLoadStorage", "global 'g' has type i64, but 'global.load.i32' accesses i32", m)
 }
