@@ -70,6 +70,34 @@ nullable or required. Each non-null result gets a fresh wrapper, so reference id
 compares wrappers. The wrapper neither owns the resource nor keeps it alive. Follow
 the C library’s lifetime rules and never use a handle after its resource is freed.
 
+When a C function transfers ownership to Kit, adopt its result exactly once with
+`NativeHandle<T>`. Supply the matching destructor in a lambda. For example, using
+the session tag and status function above,
+
+```k
+@C("session_create")
+external fun createSession(): NativePtr<SessionTag>?
+
+@C("session_destroy")
+external fun destroySession(session: NativePtr<SessionTag>)
+
+fun newSessionStatus(): Int {
+    val pointer = createSession() ?: return -1
+    val handle = NativeHandle.adopt(pointer, { p -> destroySession(p) })
+    return handle.use { p -> status(p) }
+}
+```
+
+- `use` returns the block's value and closes the handle on return or exception.
+  A cleanup exception takes precedence and retains the original exception as
+  its cause when possible.
+- `ptr` borrows the live pointer. `close()` invokes cleanup at most once across
+  aliases. `release()` returns the pointer and transfers cleanup to the caller.
+- Either operation sets `isClosed`. Reading `ptr` or calling `release()` on a
+  closed handle throws `IllegalStateException`. Repeated `close()` calls do nothing.
+- Cleanup is explicit. The GC does not call the destructor. Never adopt borrowed
+  pointers or use a saved pointer after destruction.
+
 List static archives in the root app’s `kit.toml`, in linker order. Paths are relative to
 the manifest. Libraries may declare `@C` functions, and the app supplies their archives.
 

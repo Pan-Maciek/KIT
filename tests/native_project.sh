@@ -14,6 +14,7 @@ kind = "app"
 static_libs = ["lib dir/first.a", "second.a"]
 TOML
 cat > "$work/src/main.k" <<'KIT'
+import kit.core.*
 import kit.io.*
 import kit.native.*
 
@@ -34,10 +35,47 @@ external fun projectRead(tag: NativePtr<Tag>): Int
 @C("project_optional")
 external fun projectOptional(tag: NativePtr<Tag>?): Int
 
+@C("project_create")
+external fun projectCreate(): NativePtr<Tag>?
+
+@C("project_destroy")
+external fun projectDestroy(tag: NativePtr<Tag>)
+
+@C("project_cleanup_count")
+external fun projectCleanupCount(): Int
+
 @C("native_add")
 external fun add(a: Int, b: Int): Int
 
+fun scopedHandles() {
+    val base = projectCleanupCount()
+    val handle = NativeHandle<Tag>.adopt(projectCreate()!!, { p -> projectDestroy(p) })
+    val value = handle.use { p -> projectRead(p) }
+    if (value != 42 || !handle.isClosed || projectCleanupCount() != base + 1) exitProcess(30)
+    val failing = NativeHandle<Tag>.adopt(projectCreate()!!, { p -> projectDestroy(p) })
+    val caught = try {
+        failing.use<Int> { p -> throw IllegalArgumentException("operation failed") }
+        false
+    } catch (e: IllegalArgumentException) {
+        e.message == "operation failed"
+    }
+    if (!caught || !failing.isClosed || projectCleanupCount() != base + 2) exitProcess(31)
+    val throwing = NativeHandle<Tag>.adopt(projectCreate()!!, { p ->
+        projectDestroy(p)
+        throw IllegalStateException("cleanup failed")
+    })
+    val chained = try {
+        throwing.use<Int> { p -> throw IllegalArgumentException("operation failed") }
+        false
+    } catch (e: IllegalStateException) {
+        e.message == "cleanup failed" && e.cause?.message == "operation failed"
+    }
+    throwing.close()
+    if (!chained || !throwing.isClosed || projectCleanupCount() != base + 3) exitProcess(33)
+}
+
 fun main(args: Array<String>) {
+    scopedHandles()
     if (args.size != 0) println(args[0])
     if (mix(add(2, 3), 0.5) != 10.5) exitProcess(9)
     val bytes = NativeBuffer.fromCString("A")
@@ -55,6 +93,37 @@ fun main(args: Array<String>) {
     if (missing != null) exitProcess(14)
     if (projectOptional(missing) != -1) exitProcess(15)
     if (projectOptional(null) != -1) exitProcess(16)
+    val baseCleanups = projectCleanupCount()
+    val created = projectCreate()
+    if (created == null) exitProcess(18)
+    val handle = NativeHandle<Tag>.adopt(created!!, { p -> projectDestroy(p) })
+    if (handle.isClosed) exitProcess(19)
+    if (projectRead(handle.ptr) != 42) exitProcess(20)
+    val alias = handle
+    handle.close()
+    alias.close()
+    if (!alias.isClosed || projectCleanupCount() != baseCleanups + 1) exitProcess(21)
+    val invalidated = try {
+        alias.ptr
+        false
+    } catch (e: IllegalStateException) {
+        true
+    }
+    if (!invalidated) exitProcess(26)
+    val held = NativeHandle<Tag>.adopt(projectCreate()!!, { p -> projectDestroy(p) })
+    val released = held.release()
+    if (!held.isClosed || projectCleanupCount() != baseCleanups + 1) exitProcess(22)
+    held.close()
+    if (projectCleanupCount() != baseCleanups + 1) exitProcess(23)
+    val rejected = try {
+        held.release()
+        false
+    } catch (e: IllegalStateException) {
+        true
+    }
+    if (!rejected || projectRead(released) != 42) exitProcess(25)
+    projectDestroy(released)
+    if (projectCleanupCount() != baseCleanups + 2) exitProcess(24)
     println("native passed")
 }
 KIT
@@ -90,6 +159,20 @@ echo 'static int project_value = 42;' >> "$work/a.c"
 echo 'void *project_lookup(int present) { return present ? &project_value : NULL; }' >> "$work/a.c"
 echo 'int project_read(void *p) { return *(int *)p; }' >> "$work/a.c"
 echo 'int project_optional(void *p) { return p ? *(int *)p : -1; }' >> "$work/a.c"
+cat >> "$work/a.c" <<'C'
+#include <stdlib.h>
+static int project_cleanups;
+void *project_create(void) {
+    int *p = malloc(sizeof *p);
+    if (p) *p = 42;
+    return p;
+}
+void project_destroy(void *p) {
+    free(p);
+    project_cleanups++;
+}
+int project_cleanup_count(void) { return project_cleanups; }
+C
 echo 'int twice(int x) { return 2*x; }' > "$work/b.c"
 "$cc" -c "$work/a.c" -o "$work/a.o"
 "$cc" -c "$work/b.c" -o "$work/b.o"

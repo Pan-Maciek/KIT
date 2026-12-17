@@ -1,6 +1,6 @@
 # C interop and JIT intrinsics (draft)
 
-Status: Stages 1 through 2b implemented, 2026-12-17. Opaque pointers are supported. Ownership transfer remains a proposal. Related: [README](../../README.md#design-goals),
+Status: Stages 1 through 2b implemented, 2026-12-17. Opaque pointers are supported. Opaque handles support explicit ownership transfer. Related: [README](../../README.md#design-goals),
 [roadmap](../roadmap.md), [IR](../internals/ir.md), [image](../internals/image.md),
 [JIT](../internals/jit.md), and [memory](../internals/memory.md).
 
@@ -321,7 +321,7 @@ The call stub keeps each non-null `NativeBuffer` parameter rooted and passes onl
 payload pointer to C (signature code `b`). A `NativeBuffer?` parameter uses code `B`
 and passes a null reference as C `NULL`. Closed buffers raise `IllegalStateException`
 before C runs. See the [language reference](../language/reference.md) for explicit
-UTF-8 C-string copies. Raw pointers, slices and ownership transfer remain proposals.
+UTF-8 C-string copies. Buffer slices and buffer ownership transfer remain proposals.
 
 ### Opaque pointers
 
@@ -331,6 +331,18 @@ Only `P` is valid for pointer results. After C returns, the stub maps NULL to nu
 and wraps other addresses using the exact closed type's method table. The wrapper
 can move during GC and has no cleanup responsibility. It exposes no dereference,
 arithmetic or integer conversion. The library must define the pointee's lifetime.
+
+### Owning opaque resources
+
+[NativeHandle](../../std/kit/native/NativeHandle.k) stores the owned pointer and its
+cleanup lambda together. Closing detaches both before invoking the lambda. Reentrant
+or repeated closes cannot invoke it twice, even if cleanup throws. Releasing detaches
+the same state and returns the pointer without calling the lambda. Ownership is a
+caller contract because other copies of a `NativePtr` cannot be revoked.
+
+Use `handle.use` for scoped cleanup. The lambda runs in ordinary Kit execution.
+The GC does not invoke Kit lambdas, so dropping an open handle leaks the resource.
+The existing GC fallback for `NativeBuffer` is separate.
 
 ### Borrowing and safety rules
 
@@ -352,8 +364,8 @@ arithmetic or integer conversion. The library must define the pointee's lifetime
 
 ### Tracking whether C freed an allocation
 
-Adoption/transfer covers the normal cases: Kit-created buffers are freed only by Kit or after
-`release()`, and C-returned buffers are adopted with known ownership. The runtime cannot
+Kit-created buffers are freed only by Kit. A handle may adopt a C resource only
+when the library transfers ownership. The runtime cannot
 reliably observe a C library that calls `free` directly on a still-owned pointer (a double free
 waiting to happen). Replacing or wrapping the allocator can help in a controlled build — for
 example linker `--wrap=malloc/free`, a header before the payload, or a custom allocation table
