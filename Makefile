@@ -20,7 +20,7 @@ KIT_BUILD ?= build-rel
 KEEP ?= 5
 export KIT_BUILD
 
-.PHONY: all release test test-full kitc-next kitc-rollback kitc-list kitc-seed kitc-promote kitc-prune \
+.PHONY: all release test test-full hooks kitc-next kitc-rollback kitc-list kitc-seed kitc-promote kitc-prune \
 	iterate-report iterate-verified iterate-stats iterate-prune
 
 all: release
@@ -34,6 +34,9 @@ test:
 
 test-full:
 	@tools/check.sh --full --no-cache
+
+hooks:
+	@tools/install-git-hooks.sh
 
 kitc-next:
 	@tools/kitc-gen.sh next

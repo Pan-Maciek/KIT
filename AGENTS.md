@@ -13,6 +13,9 @@ when moving responsibility. Keep the rules here; CLAUDE.md imports this file.
 - Source syntax lives in `compiler/syntax/`; `kit` compiles `.k` files and inspects `.kimg` images (`tools/kitc-gen.sh` and `bootstrap/kit.kimg` manage the binary bootstrap seed).
 - The compiler is a project: `compiler/kit.toml` compiles every `.k` file under `compiler/` and
   depends on `driver/`, so new files need no registration. Never hand-edit `bootstrap/kit.kimg`.
+- Enable the tracked docs/manifest pre-commit hook once per clone with `make hooks`
+  (`git config core.hooksPath .githooks`). It runs [tools/check_docs.py](tools/check_docs.py) in
+  ~0.15 s on every git commit, regardless of which harness makes the commit.
 - Put regressions beside related cases in `tests/<subsystem>/`. Build `kit_tests` and
   run `build/kit_tests NAME_FRAGMENT` for a focused check. CTest filters select
   whole shards or integration tests, not individual C++ cases.

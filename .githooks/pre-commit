@@ -1,0 +1,6 @@
+#!/bin/sh
+# Documentation links and compiler manifest completeness (tools/check_docs.py).
+# Installed via `git config core.hooksPath .githooks` (see tools/install-git-hooks.sh).
+set -eu
+root=$(git rev-parse --show-toplevel)
+exec python3 "$root/tools/check_docs.py"
