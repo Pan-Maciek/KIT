@@ -153,12 +153,23 @@ class LspServer {
     private var shutdownRequested = false
     private val workspace = LspWorkspace()
     private val published = ArrayList<String>()
+    // While serving stdio, edits that arrive faster than they can be analyzed are batched: the
+    // diagnostics are published once the queued input is drained, not after every keystroke.
+    private var coalesce = false
+    private var diagnosticsPending = false
 
     fun runStdio() {
         val reader = LspReader()
+        coalesce = true
         while (!exiting) {
             val raw = reader.readMessage() ?: break
             for (message in handleMessage(raw)) writeLspMessage(message)
+            if (diagnosticsPending && !reader.hasBuffered()) {
+                diagnosticsPending = false
+                val out = ArrayList<String>()
+                publishDiagnostics(out)
+                for (message in out) writeLspMessage(message)
+            }
         }
         exitProcess(exitCode)
     }
@@ -248,14 +259,15 @@ class LspServer {
             val changes = params.getArray("contentChanges") ?: return
             if (changes.size() == 0) return
             val text = changes[changes.size() - 1].asObject()?.getString("text") ?: return
-            workspace.update(uri, version, text)
+            if (!workspace.update(uri, version, text)) return
         } else if (method == "textDocument/didSave") {
             val text = params.getString("text")
-            if (text == null) workspace.invalidate() else workspace.update(uri, version, text)
+            if (text == null) workspace.invalidate()
+            else if (!workspace.update(uri, version, text)) return
         } else if (method == "textDocument/didClose") {
             workspace.close(uri)
         } else return
-        publishDiagnostics(out)
+        if (coalesce) diagnosticsPending = true else publishDiagnostics(out)
     }
 
     private fun publishDiagnostics(out: ArrayList<String>) {

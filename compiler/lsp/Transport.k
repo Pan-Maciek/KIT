@@ -8,6 +8,9 @@ class LspReader {
     private var at = 0
     private var limit = 0
 
+    // Input the client already sent, which the next `readMessage` handles without blocking.
+    fun hasBuffered(): Boolean = at < limit
+
     private fun refill(): Boolean {
         if (at < limit) return true
         at = 0

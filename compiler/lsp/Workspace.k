@@ -69,21 +69,41 @@ class LspWorkspace {
     val openDocs = HashMap<String, OpenDoc>()
     private val snapshots = HashMap<String, WorkspaceSnapshot>()
 
-    fun update(uri: String, version: Int, text: String) {
+    // Returns false when the text is the one already analyzed (a save right after an edit), in
+    // which case no snapshot is dropped.
+    fun update(uri: String, version: Int, text: String): Boolean {
         val path = uriToFilePath(uri)
         val key = if (path == null) uri else try? canonicalPath(path) ?: path
+        val previous = openDocs[uri]
         openDocs[uri] = OpenDoc(uri, path ?: uri, key, version, text)
-        invalidate()
+        if (previous != null && previous.text == text) return false
+        invalidateDocument(uri)
+        return true
     }
 
     fun close(uri: String) {
-        openDocs.remove(uri)
-        invalidate()
+        if (openDocs.remove(uri) == null) return
+        invalidateDocument(uri)
     }
 
     fun invalidate() {
         snapshots.clear()
         scannedRoot = false
+    }
+
+    // A document only affects the snapshots that contain it, plus its own project, which may not
+    // list a new file yet. Other projects keep their analysis.
+    private fun invalidateDocument(uri: String) {
+        scannedRoot = false
+        snapshots.remove("")
+        val path = uriToFilePath(uri)
+        val root = if (path == null) null else findProjectRoot(path)
+        if (root != null) snapshots.remove(root)
+        snapshots.remove(uri)
+        for (key in snapshots.keys()) {
+            val s = snapshots[key] ?: continue
+            if (uri in s.uriToFileId) snapshots.remove(key)
+        }
     }
 
     internal fun symbolSnapshots(): List<WorkspaceSnapshot> {

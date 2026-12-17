@@ -184,9 +184,15 @@ Verification suite:
   - Resolves project context via [driver/src/Project.k](../../driver/src/Project.k) (locating the
     enclosing `kit.toml` and compiling with `--with-tests` so test files see `std-test`), with
     fallback to standalone `.k` file + bundled `std` for scratch files.
-  - Because `kit lsp` is a long-lived process (warm JIT, `std` kept parsed, skipping lowering,
-    encoding, and IR verification), full-project lex+parse+sema is fast enough for interactive use
-    out of the box.
+  - `kit lsp` skips lowering, encoding, and IR verification, but each edit still re-lexes,
+    re-parses and re-checks the whole project plus bundled `std` (about 80 ms for a scratch file,
+    about 700 ms for `compiler/`). The checker annotates the AST in place, so a parsed tree cannot
+    be reused between runs; real incremental analysis needs interface metadata (see v3 below).
+    Instead the server avoids redundant rebuilds (`tools/lsp_bench.py` measures them):
+    - `didChange`/`didSave` with the text already analyzed is a no-op.
+    - Edits only drop the snapshots that contain the document (or its project), not other projects.
+    - While more input is already buffered, diagnostics are deferred, so a burst of edits costs
+      one rebuild instead of one per keystroke.
 - **Opt-in Sema Analysis Index (`AnalysisIndex`):** populated only when `Checker` runs in analysis
   mode:
   - `DefSite(span, symbol, docSpan)` for every declaration

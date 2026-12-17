@@ -479,6 +479,12 @@ fun toolingCheckLsp(project: String) {
     equalJson(
         "didChange clears diagnostics", published(change(server, uri, 2, fixed), uri), jsonArray()
     )
+    verify("an unchanged didChange publishes nothing", change(server, uri, 3, fixed).isEmpty())
+    val saved = jsonObject().put("textDocument", jsonObject().put("uri", uri)).put("text", fixed)
+    verify(
+        "a save of the analyzed text publishes nothing",
+        notify(server, "textDocument/didSave", saved).isEmpty()
+    )
     val peerOpen = open(server, peer, "/// Overlay.\nfun helper(): Int = 8\n")
     equalJson("peer overlay diagnostics", published(peerOpen, peer), jsonArray())
     equalJson("original document diagnostics", published(peerOpen, uri), jsonArray())
