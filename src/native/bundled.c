@@ -30,6 +30,7 @@ int64_t native_identity(int64_t a) { return a; }
 void native_noop(void) {}
 
 // Borrowed NativeBuffer payloads: the pointer and the element count come from Kit.
+int32_t native_buffer_present(uint8_t* buffer) { return buffer != 0; }
 int32_t native_fill_buffer(uint8_t* buffer, uint64_t size) {
   for (uint64_t i = 0; i < size; ++i) buffer[i] = (uint8_t)i;
   return (int32_t)size;
@@ -59,5 +60,6 @@ const KitNativeSymbol kit_native_symbols[] = {
     SYMBOL(kit_i64_popcount, "il"), SYMBOL(kit_i64_leading_zeros, "il"), SYMBOL(kit_i64_trailing_zeros, "il"),
     SYMBOL(native_add, "iii"), SYMBOL(native_xor, "III"), SYMBOL(native_add_u64, "LLL"),
     SYMBOL(native_identity, "ll"), SYMBOL(native_noop, "v"), SYMBOL(native_mix, "didld"),
+    SYMBOL(native_buffer_present, "iB"),
     SYMBOL(native_fill_buffer, "ibL"), SYMBOL(native_add_buffers, "ibbLi"), SYMBOL(native_scale_buffer, "dbLd"),
     SYMBOL(native_many, "diiiiiiddddddddldi"), {0, 0, 0}};

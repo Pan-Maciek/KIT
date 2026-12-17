@@ -55,8 +55,10 @@ void* generate_binding_stub(asmjit::JitRuntime& rt, const Function& fn) {
     // The slots are never GC roots; the wrappers stay in the argument slots.
     std::vector<int> buffer_slot(fn.num_params, -1);
     int nbuf = 0;
-    for (int i = 0; i < fn.num_params; ++i)
-      if (abi_code(fn.regs[i].type) == 'b') buffer_slot[i] = nbuf++;
+    for (int i = 0; i < fn.num_params; ++i) {
+      const char arg = abi_code(fn.regs[i].type);
+      if (arg == 'b' || arg == 'B') buffer_slot[i] = nbuf++;
+    }
     // Entry rsp is 8 mod 16. The frame (a multiple of 16 plus 8) keeps the helper calls aligned.
     const int frame = nbuf ? (nbuf * 8 + 15) / 16 * 16 + 8 : 0;
     if (frame) a.sub(x86::rsp, frame);
@@ -65,10 +67,18 @@ void* generate_binding_stub(asmjit::JitRuntime& rt, const Function& fn) {
       if (buffer_slot[i] < 0) continue;
       a.mov(x86::rdi, x64::kCtx);
       a.mov(x86::rsi, x86::qword_ptr(kRegs, i * 8));
+      // Only a null wrapper may skip resolution. A closed wrapper still raises.
+      asmjit::Label resolved = a.new_label();
+      if (fn.regs[i].type.is_nullable()) {
+        a.xor_(x86::eax, x86::eax);
+        a.test(x86::rsi, x86::rsi);
+        a.jz(resolved);
+      }
       a.mov(x86::r11, fn_addr(&native_payload));
       a.call(x86::r11);
       a.test(x86::rax, x86::rax);
       a.jz(closed);
+      a.bind(resolved);
       a.mov(x86::qword_ptr(x86::rsp, buffer_slot[i] * 8), x86::rax);
     }
     auto src = [&](int i) {

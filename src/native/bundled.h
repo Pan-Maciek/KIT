@@ -19,6 +19,7 @@ int32_t kit_i64_trailing_zeros(int64_t x);
 typedef struct {
   const char* name;
   void (*address)(void);
+  // Parameter-only b/B = borrowed byte pointer (non-null/nullable).
   const char* signature;  // Result then arguments: i/I = i32/u32, l/L = i64/u64, d = f64, v = void.
 } KitNativeSymbol;
 

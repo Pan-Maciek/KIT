@@ -50,7 +50,7 @@ class NativeBuffer {
         while (n.toLong() < limit) {
             if (this[n.toLong()].toInt() == 0) {
                 val bytes = Array<UByte>(n)
-                for (i in 0 until n) bytes[i] = this[i.toLong()]
+                copyInto(bytes, 0L)
                 return try stringFromBytes(bytes, n)
             }
             if (n == 2147483647) return UnterminatedCString
@@ -63,6 +63,30 @@ class NativeBuffer {
     val size: Long get() = if (isClosed) 0L else rtNativeSize(this)
 
     val isClosed: Boolean get() = rtNativeSize(this) < 0L
+
+    /// Copies every byte of `source` into this buffer starting at `offset`.
+    /// Fails when closed or when the range is out of bounds.
+    fun copyFrom(source: ReadOnlyArray<UByte>, offset: Long) {
+        check(!isClosed, "native buffer is closed")
+        val count = source.size.toLong()
+        checkRange(offset, count)
+        for (i in 0 until source.size) this[offset + i.toLong()] = source[i]
+    }
+
+    /// Copies every element of `destination` from this buffer starting at `offset`.
+    /// Fails when closed or when the range is out of bounds.
+    fun copyInto(destination: Array<UByte>, offset: Long) {
+        check(!isClosed, "native buffer is closed")
+        val count = destination.size.toLong()
+        checkRange(offset, count)
+        for (i in 0 until destination.size) destination[i] = this[offset + i.toLong()]
+    }
+
+    private fun checkRange(offset: Long, count: Long) {
+        if (offset < 0L || offset > size - count) {
+            outOfBounds("cannot copy $count bytes at offset $offset in buffer of size $size")
+        }
+    }
 
     /// Releases the storage for all aliases. Repeated calls do nothing.
     fun close() = rtNativeClose(this)

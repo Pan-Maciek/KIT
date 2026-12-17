@@ -27,6 +27,9 @@ external fun many(
     o: Long, p: Double, q: Int
 ): Double
 
+@C("native_buffer_present")
+external fun present(buffer: NativeBuffer?): Int
+
 @C("native_fill_buffer")
 external fun fillBuffer(buffer: NativeBuffer, size: ULong): Int
 
@@ -95,7 +98,34 @@ fun cStrings(): Boolean {
     return rejected && copy == "hé" && empty == ""
 }
 
+fun optionalBuffer(): Boolean {
+    if (present(null) != 0) return false
+    val buffer = NativeBuffer.allocate(3L)
+    if (present(buffer) != 1) return false
+    val bytes = Array<UByte>(2)
+    bytes[0] = 128.toUByte()
+    bytes[1] = 255.toUByte()
+    buffer.copyFrom(bytes, 1L)
+    val out = Array<UByte>(2)
+    buffer.copyInto(out, 1L)
+    if (out[0] != bytes[0] || out[1] != bytes[1] || buffer[0L].toInt() != 0) return false
+    val overflow = try {
+        buffer.copyFrom(bytes, 9223372036854775807L)
+        false
+    } catch (e: IndexOutOfBoundsException) {
+        true
+    }
+    buffer.close()
+    return try {
+        present(buffer)
+        false
+    } catch (e: IllegalStateException) {
+        overflow
+    }
+}
+
 fun main() {
+    if (!optionalBuffer()) exitProcess(16)
     if (!cStrings()) exitProcess(15)
     val buffer = NativeBuffer.allocate(2L)
     buffer[1L] = 255.toUByte()

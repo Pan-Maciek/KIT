@@ -21,8 +21,8 @@ inline const KitNativeSymbol* c_symbol(const std::string& name) {
 
 // Only exact scalar types and borrowed NativeBuffers match. In particular a nullable scalar is a different ABI.
 inline char abi_code(const Type& t) {
-  // A non-null NativeBuffer is passed as its payload pointer; only parameters may use it.
-  if (t.is_class() && !t.is_nullable() && t.class_name() == kNativeBufferName) return 'b';
+  // Keep nullability in the signature so a caller cannot weaken a bundled pointer contract.
+  if (t.is_class() && t.class_name() == kNativeBufferName) return t.is_nullable() ? 'B' : 'b';
   if (t == Type::i32()) return 'i';
   if (t == Type::u32()) return 'I';
   if (t == Type::i64()) return 'l';
@@ -40,7 +40,9 @@ inline std::string binding_error(const Function& fn) {
   } else if (fn.binding_kind == BindingKind::C) {
     auto symbol = c_symbol(fn.binding_name);
     if (!symbol) return "unresolved C symbol '" + fn.binding_name + "'";
-    std::string sig(1, abi_code(fn.ret));
+    const char result = abi_code(fn.ret);
+    if (result == 'b' || result == 'B') return "C functions cannot return NativeBuffer";
+    std::string sig(1, result);
     for (const auto& reg : fn.params()) sig += abi_code(reg.type);
     if (sig != symbol->signature) return "signature mismatch for C symbol '" + fn.binding_name + "'";
   }

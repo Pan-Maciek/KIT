@@ -318,7 +318,8 @@ The table is not scanned as roots. Only the runtime allocation helper registers 
 ### C borrowing (Stage 2b, implemented)
 
 The call stub keeps each non-null `NativeBuffer` parameter rooted and passes only its
-payload pointer to C (signature code `b`). Closed buffers raise `IllegalStateException`
+payload pointer to C (signature code `b`). A `NativeBuffer?` parameter uses code `B`
+and passes a null reference as C `NULL`. Closed buffers raise `IllegalStateException`
 before C runs. See the [language reference](../language/reference.md) for explicit
 UTF-8 C-string copies. Raw pointers, slices and ownership transfer remain proposals.
 

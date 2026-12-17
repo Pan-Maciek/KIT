@@ -36,8 +36,14 @@ result). `@Intrinsic("exit")` ends the current VM run with the given status. The
 are mutually exclusive. Use direct calls and wrap them in Kit functions to pass them as values.
 
 A non-null `kit.native.NativeBuffer` parameter passes a borrowed pointer to its bytes.
+Declare the parameter as `NativeBuffer?` when C accepts `NULL`.
 C must respect the allocation bounds and must not free the pointer. Passing a closed
 buffer raises `IllegalStateException` before C runs.
+
+Use `buffer.copyFrom(source, offset)` and `buffer.copyInto(destination, offset)`
+to copy an entire byte array to or from native memory. The offset is measured in
+bytes from the start of the native buffer. Both operations check the full range
+before copying.
 
 `NativeBuffer.fromCString(text)` copies UTF-8 bytes and adds a trailing NUL, included
 in `size`. Embedded NULs raise `IllegalArgumentException`. After a C call,

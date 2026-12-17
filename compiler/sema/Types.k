@@ -74,10 +74,10 @@ sealed trait SemType {
     // only compare and convert.
     final fun isNumeric(): Boolean = isIntegral() || (!nullable && kind == SemTypeKind.Double)
 
-    // A non-null `NativeBuffer`, which @C parameters borrow as its payload pointer.
+    // A `NativeBuffer` or `NativeBuffer?`, which @C parameters borrow as its payload pointer (null passes NULL).
     final fun isBorrowedBuffer(): Boolean {
         val c = this
-        return c is ClassType && !c.nullable && c.cls.irBase() == "[std]NativeBuffer"
+        return c is ClassType && c.cls.irBase() == "[std]NativeBuffer"
     }
 
     // Integers with arithmetic and bit operations.

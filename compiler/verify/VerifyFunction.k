@@ -59,8 +59,9 @@ private fun cScalarType(t: IrType): Boolean = when (t.render()) {
     else -> false
 }
 
-// A non-null NativeBuffer parameter, passed as its payload pointer. Never a result.
-private fun cBorrowedBuffer(t: IrType): Boolean = t.render() == "ref<[std]NativeBuffer>"
+// A NativeBuffer parameter (nullable passes NULL), passed as its payload pointer. Never a result.
+private fun cBorrowedBuffer(t: IrType): Boolean =
+    t.render() == "ref<[std]NativeBuffer>" || t.render() == "ref<[std]NativeBuffer?>"
 
 fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
     val fn = vc.img.functions[fnIdx]

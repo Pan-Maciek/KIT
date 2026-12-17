@@ -15,6 +15,10 @@ static_libs = ["lib dir/first.a", "second.a"]
 TOML
 cat > "$work/src/main.k" <<'KIT'
 import kit.io.*
+import kit.native.*
+
+@C("project_first")
+external fun firstByte(buffer: NativeBuffer?): Int
 
 @C("project_mix")
 external fun mix(x: Int, y: Double): Double
@@ -25,6 +29,9 @@ external fun add(a: Int, b: Int): Int
 fun main(args: Array<String>) {
     if (args.size != 0) println(args[0])
     if (mix(add(2, 3), 0.5) != 10.5) exitProcess(9)
+    val bytes = NativeBuffer.fromCString("A")
+    if (firstByte(null) != -1 || firstByte(bytes) != 65) exitProcess(10)
+    bytes.close()
     println("native passed")
 }
 KIT
@@ -54,6 +61,7 @@ reject() {
 "$kit" test "$work" --list --json | grep -F mixed
 reject first.a
 echo 'extern int twice(int); double project_mix(int x, double y) { return twice(x) + y; }' > "$work/a.c"
+echo 'int project_first(unsigned char *p) { return p ? *p : -1; }' >> "$work/a.c"
 echo 'int twice(int x) { return 2*x; }' > "$work/b.c"
 "$cc" -c "$work/a.c" -o "$work/a.o"
 "$cc" -c "$work/b.c" -o "$work/b.o"
