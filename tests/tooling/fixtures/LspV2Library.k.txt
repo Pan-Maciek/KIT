@@ -1,0 +1,32 @@
+package library
+
+trait Reader {
+    fun read(): Int
+    fun doubled(): Int = read() + read()
+}
+
+class Box(val value: Int) : Reader {
+    fun get(): Int = value
+    override fun read(): Int = get()
+}
+
+struct Point(val x: Int) {
+    fun shifted(): Int = x + 1
+}
+
+fun pointAt(x: Int): Point = Point(x)
+
+enum class Color { Red, Blue }
+
+class Factory {
+    val x: Int
+    constructor fun of(input: Int): Factory {
+        val x = input
+        return Factory { x }
+    }
+}
+
+class Unused
+fun hiddenNumber(): Int = 42
+fun choice(left: Int, right: Int): Int = left + right
+fun choice(left: String, right: String): String = left + right

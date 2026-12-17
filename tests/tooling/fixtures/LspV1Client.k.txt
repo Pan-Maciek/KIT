@@ -1,0 +1,39 @@
+import kit.collection.*; import kit.core.*; import kit.io.*; import library.Box
+import library.Fixed
+import library.Forward
+import library.Color
+import library.Factory
+import library.choice
+
+error object Boom
+error class Fault(val reason: Int)
+error set Failure = { Boom, Fault }
+type Count = Int
+val limit = 3
+var total = 0
+
+/// Can fail.
+fun infer(fail: Boolean): !Int {
+    if (fail) return Boom
+    return 17
+}
+
+fun exercise(label: String) {
+    val box: Box<Int> = Box<Int>(limit)
+    val forwarded = Forward(Fixed(2))
+    val factory = Factory.of(box.get())
+    var count = factory.number
+    count = choice(count)
+    ++count
+    total = count
+    val name = choice(label)
+    val color = Color.Red
+    val (left, right) = (1, 2)
+    for (step in 0..left) total = total + step
+    val transform: (Int) -> Int = { item -> item + right }
+    val recovered = try infer(false) catch { is Boom -> 0 }
+    val caught = try { 2 } catch (problem: IllegalArgumentException) { 0 }
+    val list = ArrayList<Int>()
+    list.add(transform(recovered))
+    eprintln(name)
+}

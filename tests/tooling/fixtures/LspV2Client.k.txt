@@ -1,0 +1,52 @@
+import library.Box
+import library.Reader
+import library.Point
+import library.Color
+import library.Factory
+import library.choice
+import library.pointAt
+
+error object Boom
+error object Fault
+error set Failure = { Boom, Fault }
+
+class Other : Reader {
+    override fun read(): Int = 9
+}
+
+fun infer(fail: Boolean): !Int {
+    if (fail) return Boom
+    return 17
+}
+
+fun failEither(fail: Boolean): Failure!Int {
+    if (fail) return Boom
+    return Fault
+}
+
+fun exercise(label: String, maybe: Box?, reader: Reader, values: Array<Int>) {
+    val explicit: Int = 1
+    val box = Box(explicit)
+    var number = box.get()
+    number = number + box.doubled()
+    val value = box.value
+    val optional = maybe?.get()
+    val fromTrait = reader.read()
+    val shifted = Point(number).shifted()
+    val fromFunction = pointAt(number)
+    val length = label.length
+    val size = values.size
+    val color = Color.Red
+    val factory = Factory.of(number)
+    val field = factory.x
+    val selected = choice("a", "b")
+    val sum = choice(1, 2)
+    val fn: (Int, Int) -> Int = { item, other -> item + other }
+    val applied = fn(1, 2)
+    val recovered = try failEither(false) catch { is Boom -> 0; is Fault -> 1 }
+}
+
+fun main() {}
+
+@Test
+fun exampleTest() {}

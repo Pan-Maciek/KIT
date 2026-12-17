@@ -1,0 +1,5 @@
+package aliased
+
+import library.choice as pick
+fun first() = pick(1, 2)
+fun second() = pick("a", "b")

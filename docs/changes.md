@@ -339,7 +339,8 @@ Design: [developer tooling](design/tooling.md).
   (`$kit`); change them together.
 
 Run `ctest --test-dir build -R '^(tooling|unified_cli)$'` for [Kit tooling tests](../tests/tooling) and CLI integration.
-Run `build/kit_tests tooling_` for the native LSP harness. The `verifier` test compiles
+The LSP protocol tests use [fixture projects](../tests/data/lsp) for workspace discovery and apply editor changes in memory.
+The `verifier` test compiles
 `compiler/` without `entry/`, `cli/` and `lsp/` (`KIT_VERIFY_SOURCES` in [CMakeLists.txt](../CMakeLists.txt)), so
 code in `analysis/` and `fmt/` must not depend on those directories.
 

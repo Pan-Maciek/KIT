@@ -1,0 +1,41 @@
+package library
+
+/// A value source.
+/// Implementations provide a number.
+trait Source {
+    fun read(): Int
+}
+
+/**
+ * A generic box.
+ * Holds one value.
+ */
+class Box<T>(val value: T) {
+    fun get(): T = value
+}
+
+class Fixed(val number: Int) : Source {
+    override fun read(): Int = number
+}
+
+class Forward(val field: Source) : Source by field
+
+struct Point(val x: Int) {
+    fun doubled(): Int = x + x
+}
+
+enum class Color(val code: Int) {
+    Red(1), Blue(2)
+}
+
+class Factory {
+    val number: Int
+    var extra = 1
+    constructor fun of(number: Int): Factory = Factory { number, extra = 2 }
+}
+
+/// Detached documentation.
+
+fun choice(n: Int) = n + 1
+fun choice(s: String): String = s
+fun wrapped(box: Box<Int>): Int = box.get()

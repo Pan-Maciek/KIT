@@ -1,0 +1,8 @@
+import library.Unused
+
+fun clean(x: Int): Int {
+    val unused = 1
+    val asserted = x!!
+    val safe = "hello"?.length
+    return safe + (x as Int) + asserted
+}

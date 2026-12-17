@@ -9,7 +9,7 @@ Tests are grouped by the subsystem that owns the behavior. Start with the
 |---|---|
 | `compiler/` | `.k` syntax, semantics, diagnostics and end-to-end source cases |
 | `ir/` | Native IR types, constants and UTF-8 validation |
-| `tooling/` | Kit tests compiled with the compiler and driver for source text, diagnostics, formatting, docs, queries and refactoring |
+| `tooling/` | Kit tests compiled with the compiler and driver for source text, diagnostics, formatting, docs, queries, refactoring and LSP |
 | `verify/` | IR verifier cases, written in Kit |
 | `language/` | `@Test` cases for language semantics and std behaviour |
 | `runtime/` | Layout, objects, allocation and GC |

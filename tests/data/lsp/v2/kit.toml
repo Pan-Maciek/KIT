@@ -1,0 +1,3 @@
+[module]
+name = "lsp-v2-fixture"
+kind = "app"

@@ -1,0 +1,11 @@
+package actions
+
+import library.Unused
+import library.Reader
+
+error object Boom
+fun risky(): Boom!Int = Boom
+fun bad(): Int = risky()
+fun missingImport(): Int = hiddenNumber()
+
+class Missing : Reader {}
