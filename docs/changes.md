@@ -236,8 +236,10 @@ Check the [IR spec](internals/ir.md) and [opcode table](../src/ir/ops.def).
 Check [verification](../compiler/verify) with its [cases](../tests/verify), [image loading](../src/image/image.cpp)
 and [opcode dispatch](../src/jit/cpu/x64/dispatch.cpp). For source emission check the lowering split: `Lower.k` (dispatch and `FnLowerer`),
 `LowerExpr.k`, `LowerBuiltins.k`, `LowerControlFlow.k`, `LowerClosure.k`, and the other
-`Lower*.k` helpers, which emit through `FnEmitter.k`.
-Run `build/kit_tests opcode_spellings` and `build/kit_tests roundtrip`, then
+`Lower*.k` helpers, which emit through `FnEmitter.k`. Register types are `IrType`
+([IrType.k](../compiler/ir/IrType.k)); `irTypeOf` in [LowerTypes.k](../compiler/lowering/LowerTypes.k)
+caches on `SemType.irCache`, and `FnEmitter` keys its pools by `IrType` (predicates are methods
+on the sealed type). Run `build/kit_tests opcode_spellings` and `build/kit_tests roundtrip`, then
 exercise the operation in `tests/jit/`. Check [image compatibility](internals/image.md)
 before changing serialized fields or opcode numbers.
 

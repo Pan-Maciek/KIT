@@ -124,12 +124,12 @@ internal class ErrorLowering(private val lowerer: FnLowerer, private val out: Fn
     internal fun emitIsError(dst: String, v: String, t: SemType) {
         var empty = true
         if (t.nullable) {
-            out.eBinary("eq.ref", dst, v, out.nullReg("ref?"))
+            out.eBinary("eq.ref", dst, v, out.nullReg(IrPrim.RefNull))
             empty = false
         }
         for (m in errorMembers(t)) {
             val mark = out.mark()
-            val hit = if (empty) dst else out.temp("bool")
+            val hit = if (empty) dst else out.temp(IrPrim.Bool)
             out.emit(IrTypeOp(hit, "is.type", v, irTypeValueOf(m.type).nonNull()))
             if (!empty) out.eBinary("or.bool", dst, dst, hit)
             empty = false

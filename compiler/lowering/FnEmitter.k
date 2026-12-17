@@ -6,9 +6,10 @@ import kit.collection.*
 
 import kit.core.*
 
-internal fun irBoxClassOf(ir: String): String {
-    if (ir.startsWith("struct<")) return boxClassName(ir)
-    val name = when (ir) {
+internal fun irBoxClassOf(ir: IrType): String {
+    if (ir is IrStructType) return boxClassName(ir)
+    val text = if (ir is IrNamed) ir.text else ""
+    val name = when (text) {
         "i8" -> "Byte"
         "u8" -> "UByte"
         "i16" -> "Short"
@@ -27,20 +28,20 @@ internal fun irBoxClassOf(ir: String): String {
 // Owns the function being built: register allocation and types, the current
 // block and the order blocks are emitted in, and the `!site` numbering. It
 // knows nothing about the AST.
-internal class FnEmitter(fnName: String, retIr: String) {
-    private val irFn: IrFunction = IrFunction(fnName, IrTypes.parse(retIr), BindingKind.None)
-    internal val retIrType: String = retIr
+internal class FnEmitter(fnName: String, retIr: IrType) {
+    private val irFn: IrFunction = IrFunction(fnName, retIr, BindingKind.None)
+    internal val retIrType: IrType = retIr
     private var curBlock: IrBlock? = null
     private var open: Boolean = false
     private val names: HashSet<String> = HashSet<String>()
     // base -> the next `.N` suffix to try for it (all below are taken).
     private val nextSuffix: HashMap<String, SuffixCounter> = HashMap<String, SuffixCounter>()
     private val isVarReg: HashSet<String> = HashSet<String>()
-    private val tempType: HashMap<String, String> = HashMap<String, String>()
-    private val regTypes: HashMap<String, String> = HashMap<String, String>()
-    private val freePool: HashMap<String, ArrayList<String>> = HashMap<String, ArrayList<String>>()
+    private val tempType: HashMap<String, IrType> = HashMap<String, IrType>()
+    private val regTypes: HashMap<String, IrType> = HashMap<String, IrType>()
+    private val freePool: HashMap<IrType, ArrayList<String>> = HashMap<IrType, ArrayList<String>>()
     private val live: ArrayList<String> = ArrayList<String>()
-    private val nullsByType: HashMap<String, String> = HashMap<String, String>()
+    private val nullsByType: HashMap<IrType, String> = HashMap<IrType, String>()
     private val orderedBlocks: ArrayList<IrBlock> = ArrayList<IrBlock>()
     private val visitedBlocks: HashSet<String> = HashSet<String>()
     private var tempCounter: Int = 0
@@ -76,8 +77,8 @@ internal class FnEmitter(fnName: String, retIr: String) {
         irFn.typeParams = typeParams
     }
 
-    internal fun addCapture(irT: String) {
-        irFn.captures.add(IrTypes.parse(irT))
+    internal fun addCapture(irT: IrType) {
+        irFn.captures.add(irT)
     }
 
     // --- Register queries ---
@@ -85,8 +86,8 @@ internal class FnEmitter(fnName: String, retIr: String) {
     // The number of temps in use; `release` frees those taken since.
     internal fun mark(): Int = live.size()
 
-    // The IR type of register `r`, "" if unknown.
-    internal fun regType(r: String): String = regTypes[r] ?: ""
+    // The IR type of register `r`, or null if unknown.
+    internal fun regType(r: String): IrType? = regTypes[r]
 
     // Whether `r` is a variable's register, which later code may overwrite.
     internal fun isVar(r: String): Boolean = r in isVarReg
@@ -112,23 +113,23 @@ internal class FnEmitter(fnName: String, retIr: String) {
         }
     }
 
-    internal fun addParam(base: String, irT: String): String {
+    internal fun addParam(base: String, irT: IrType): String {
         val n = uniqueName(base)
-        irFn.params.add(IrReg(n, IrTypes.parse(irT)))
+        irFn.params.add(IrReg(n, irT))
         regTypes[n] = irT
         isVarReg.add(n)
         return n
     }
 
-    internal fun addLocalReg(base: String, irT: String, isVar: Boolean): String {
+    internal fun addLocalReg(base: String, irT: IrType, isVar: Boolean): String {
         val n = uniqueName(base)
-        irFn.locals.add(IrReg(n, IrTypes.parse(irT)))
+        irFn.locals.add(IrReg(n, irT))
         regTypes[n] = irT
         if (isVar) isVarReg.add(n)
         return n
     }
 
-    internal fun temp(irT: String): String {
+    internal fun temp(irT: IrType): String {
         var pool = freePool[irT]
         if (pool == null) {
             pool = ArrayList<String>()
@@ -156,12 +157,12 @@ internal class FnEmitter(fnName: String, retIr: String) {
         }
     }
 
-    internal fun nullReg(irT: String): String {
+    internal fun nullReg(irT: IrType): String {
         val existing = nullsByType[irT]
         if (existing != null) return existing
         val r = addLocalReg("null", irT, true)
         nullsByType[irT] = r
-        irFn.entryPrefix.add(IrNullary(r, if (irIsOptional(irT)) "opt.none" else "const.null"))
+        irFn.entryPrefix.add(IrNullary(r, if (irT.isOptional()) "opt.none" else "const.null"))
         return r
     }
 
@@ -261,12 +262,12 @@ internal class FnEmitter(fnName: String, retIr: String) {
             SemTypeKind.Param -> emit(IrNullary(dst, "default"))  // null for T?
             else -> {
                 if (t.isRef()) {
-                    val dt = regTypes[dst] ?: ""
+                    val dt = regTypes[dst]
                     // `default` gives null for a non-null type too: only for
                     // defaultValue<T>() of a non-null T (std collections
                     // clearing slots), whose result goes into fields and
                     // array elements (docs/internals/ir.md "default").
-                    if (irIsNonNullRef(dt)) emit(IrNullary(dst, "default"))
+                    if (dt != null && dt.isNonNullRef()) emit(IrNullary(dst, "default"))
                     else emit(IrNullary(dst, "const.null"))
                 }
             }
@@ -275,14 +276,15 @@ internal class FnEmitter(fnName: String, retIr: String) {
 
     // There are constants of i32 and i64 only: other widths convert one.
     private fun eSizedConst(dst: String, from: String, to: String, raw: Long) {
-        val t = temp(from)
+        val t = temp(IrNamed(from, false))
         emit(IrConst(t, "const.$from", IrIntImm(raw)))
         eUnary("$from.to.$to", dst, t)
     }
 
     internal fun eMov(dst: String, src: String) {
         if (dst == src || dst.isEmpty() || src.isEmpty()) return
-        var op = if (isNullableReg(src) && irIsNonNullRef(regTypes[dst] ?: "")) "nonnull" else "mov"
+        val dstT = regTypes[dst]
+        var op = if (isNullableReg(src) && dstT != null && dstT.isNonNullRef()) "nonnull" else "mov"
         if (isOptionalReg(dst) && !isNullableReg(src)) op = "opt.lift"
         else if (isOptionalReg(src) && !isNullableReg(dst)) op = "opt.unwrap"
         emit(IrUnary(dst, op, src))
@@ -295,33 +297,36 @@ internal class FnEmitter(fnName: String, retIr: String) {
 
     internal fun isNullableReg(r: String): Boolean {
         val t = regTypes[r] ?: return false
-        return irIsNullable(t)
+        return t.isNullable()
     }
 
-    internal fun isOptionalReg(r: String): Boolean = irIsOptional(regTypes[r] ?: "")
+    internal fun isOptionalReg(r: String): Boolean {
+        val t = regTypes[r] ?: return false
+        return t.isOptional()
+    }
 
     // True if register `r` is nullable and `want` is a non-null ref type.
-    private fun needsNonNull(r: String, want: String): Boolean = isNullableReg(r) && irIsNonNullRef(want)
+    private fun needsNonNull(r: String, want: IrType): Boolean = isNullableReg(r) && want.isNonNullRef()
 
     // `r` re-typed as non-null: `r` itself if already non-null, else a new temp.
     internal fun asNonNull(r: String): String {
         val t = regTypes[r] ?: return r
-        if (!irIsNullable(t)) return r
-        val d = temp(irNonNull(t))
-        eUnary(if (irIsOptional(t)) "opt.unwrap" else "nonnull", d, r)
+        if (!t.isNullable()) return r
+        val d = temp(t.nonNull())
+        eUnary(if (t.isOptional()) "opt.unwrap" else "nonnull", d, r)
         return d
     }
 
     // `r` made fit for a slot of IR type `want` (only nullability is adjusted).
-    internal fun coerce(r: String, want: String): String {
+    internal fun coerce(r: String, want: IrType): String {
         if (needsNonNull(r, want)) return asNonNull(r)
         if (r.isEmpty()) return r
-        if (irIsOptional(want) && !isNullableReg(r)) {
+        if (want.isOptional() && !isNullableReg(r)) {
             val d = temp(want)
             eUnary("opt.lift", d, r)
             return d
         }
-        if (isOptionalReg(r) && !want.isEmpty() && !irIsNullable(want)) return asNonNull(r)
+        if (isOptionalReg(r) && !want.isNullable()) return asNonNull(r)
         return r
     }
 
@@ -344,15 +349,15 @@ internal class FnEmitter(fnName: String, retIr: String) {
     }
 
     internal fun emitNullTest(r: String, isNull: IrBlock, notNull: IrBlock) {
-        val c = temp("bool")
+        val c = temp(IrPrim.Bool)
         if (isOptionalReg(r)) eUnary("opt.is_none", c, r)
-        else eBinary("eq.ref", c, r, nullReg("ref?"))
+        else eBinary("eq.ref", c, r, nullReg(IrPrim.RefNull))
         emitBr(c, isNull, notNull)
     }
 
     internal fun emitNpe() {
-        val t = temp("i32")
-        eUnary("string.len", t, nullReg("ref<String?>"))
+        val t = temp(IrPrim.I32)
+        eUnary("string.len", t, nullReg(IrPrim.string(true)))
         open = false
     }
 
@@ -360,7 +365,7 @@ internal class FnEmitter(fnName: String, retIr: String) {
     // value: neither is reached.
     internal fun emitNoReturn() {
         if (!open) return
-        if (retIrType == "void") emitRet("")
+        if (retIrType.isVoid()) emitRet("")
         else emitTrap(kNoResultTrap)
     }
 
@@ -372,26 +377,25 @@ internal class FnEmitter(fnName: String, retIr: String) {
 
     // dst = r cast to the narrower class type nt (a smart cast after `is`).
     internal fun emitNarrowCast(dst: String, r: String, ntType: IrType) {
-        val nt = ntType.render()
-        if (nt.startsWith("struct<") || isIrPrimitive(nt)) {
-            emitUnbox(dst, r, nt)
+        if (ntType is IrStructType || ntType.isPrimitive()) {
+            emitUnbox(dst, r, ntType)
             return
         }
-        val src = if (irIsNonNullRef(nt)) asNonNull(r) else r
+        val src = if (ntType.isNonNullRef()) asNonNull(r) else r
         emit(IrTypeOp(dst, "cast", src, ntType))
     }
 
     // The struct or primitive of IR type `nt` in the box `r`.
-    internal fun emitUnbox(dst: String, r: String, nt: String) {
+    internal fun emitUnbox(dst: String, r: String, nt: IrType) {
         val box = irBoxClassOf(nt)
         val src = asNonNull(r)
-        val obj = temp("ref<$box>")
+        val obj = temp(IrRefType(IrNamed(box, false), false))
         emit(IrTypeOp(obj, "cast", src, IrRefType(IrNamed(box, false), false)))
-        emit(IrFieldOp(dst, "field.load.${storageSuffix(nt)}", obj, IrMemberRef(box, "value")))
+        emit(IrFieldOp(dst, "field.load.${nt.storageSuffix()}", obj, IrMemberRef(box, "value")))
     }
 
     internal fun constI32(n: Int): String {
-        val r = temp("i32")
+        val r = temp(IrPrim.I32)
         emit(IrConst(r, "const.i32", IrIntImm(n.toLong())))
         return r
     }
@@ -423,7 +427,7 @@ internal class FnEmitter(fnName: String, retIr: String) {
         irFn.blocks.clear()
         for (b in orderedBlocks) {
             if (!b.terminated) {
-                if (retIrType == "void") b.add(IrRet(null))
+                if (retIrType.isVoid()) b.add(IrRet(null))
                 else b.add(IrTrap(kNoResultTrap))
                 b.terminated = true
             }

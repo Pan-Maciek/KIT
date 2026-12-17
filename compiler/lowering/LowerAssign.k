@@ -121,7 +121,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
 
     private fun emitIncDecResult(dst: String, t: SemType, op: String, value: String, one: IrImm) {
         if (t.isKind(SemTypeKind.Char)) {
-            val wide = out.temp("i32")
+            val wide = out.temp(IrPrim.I32)
             out.eBinaryImm(op, wide, value, one)
             out.eUnary("i32.to.char", dst, wide)
         } else {

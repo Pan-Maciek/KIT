@@ -59,7 +59,7 @@ sealed trait SemType {
     val id: Int
     val kind: SemTypeKind
     val nullable: Boolean
-    var irCache: String = ""  // irTypeOf(this), computed on first use (types are interned)
+    var irCache: IrType? = null  // irTypeOf(this), computed on first use (types are interned)
 
     // Same type; compound kinds also compare their payload.
     operator fun equals(other: SemType): Boolean = kind == other.kind && nullable == other.nullable

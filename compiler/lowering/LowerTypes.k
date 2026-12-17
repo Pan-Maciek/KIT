@@ -3,9 +3,12 @@
 import kit.collection.*
 import kit.core.*
 
-fun irTypeOf(t: SemType): String {
-    if (t.irCache.isEmpty()) t.irCache = computeIrType(t, null).render()
-    return t.irCache
+fun irTypeOf(t: SemType): IrType {
+    val cached = t.irCache
+    if (cached != null) return cached
+    val built = computeIrType(t, null)
+    t.irCache = built
+    return built
 }
 
 internal fun computeIrType(t: SemType, tps: ArrayList<TypeParamSym>?): IrType = when (t.kind) {
@@ -100,7 +103,7 @@ internal fun openIrTypeValue(t: SemType, tps: ArrayList<TypeParamSym>): IrType =
 // bounded one.
 fun storageSuffixOf(t: SemType): String {
     if (t.isParam()) return if (t.isOpaqueParam()) "t" else "ref"
-    return storageSuffix(irTypeOf(t))
+    return irTypeOf(t).storageSuffix()
 }
 
 // The type parameters of `tps`; the first `numThis` are bound by the receiver.
@@ -109,10 +112,10 @@ fun irTypeParams(tps: ArrayList<TypeParamSym>, numThis: Int): ArrayList<IrTypePa
     for (i in 0 until tps.size()) {
         if (tps[i].isError) continue  // erased to `Error`
         val bound = tps[i].bound
-        out.add(IrTypeParam(tps[i].name, if (bound == null) null else irTypeValueOf(bound), i < numThis))
+        out.add(IrTypeParam(tps[i].name, if (bound == null) null else irTypeOf(bound), i < numThis))
     }
     return out
 }
 
-// The type of `t` as a value (the same spelling as irTypeOf).
-fun irTypeValueOf(t: SemType): IrType = computeIrType(t, null)
+// Alias kept for call sites that already build IrType values.
+fun irTypeValueOf(t: SemType): IrType = irTypeOf(t)

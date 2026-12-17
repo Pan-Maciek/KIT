@@ -25,7 +25,7 @@ class FnLowerer(
     val prog: Program,
     val fnSym: FunSym?,
     fnName: String,
-    retIr: String,
+    retIr: IrType,
     val lamBase: String,
     val lamCounter: SuffixCounter,
     val extraFns: ArrayList<IrFunction>,
@@ -52,8 +52,8 @@ class FnLowerer(
     internal val objects: ObjectLowering = ObjectLowering(this, out)
 
     internal fun varReg(v: VarSym): String {
-        val t = if (v.boxed) places.cellIrType(v.type) else if (v.isRef) byrefIrText(v.type) else irTypeOf(v.type)
-        if (t == "void") return ""
+        val t = if (v.boxed) places.cellIrType(v.type) else if (v.isRef) byrefIr(v.type) else irTypeOf(v.type)
+        if (t.isVoid()) return ""
         val r = out.addLocalReg(v.name, t, true)
         vars[v] = r
         return r
@@ -78,14 +78,14 @@ class FnLowerer(
             } else {
                 val tmp = out.temp(st)
                 places.emitCellLoad(tmp, cr, sym.type)
-                if (nt == irNonNull(st)) out.eMov(dst, tmp)
+                if (nt == st.nonNull()) out.eMov(dst, tmp)
                 else out.emitNarrowCast(dst, tmp, irTypeValueOf(t))
             }
         } else {
             val r = lookupVar(sym)
             val nt = irTypeOf(t)
             val st = irTypeOf(sym.type)
-            if (nt == st || nt == irNonNull(st)) out.eMov(dst, r)
+            if (nt == st || nt == st.nonNull()) out.eMov(dst, r)
             else out.emitNarrowCast(dst, r, irTypeValueOf(t))
         }
     }
@@ -145,7 +145,7 @@ class FnLowerer(
             out.beginEntry()
             if (c.isEnum) {
                 for (p in fn.params) vars[p] = out.addLocalReg(p.name, irTypeOf(p.type), true)
-                val name = out.addLocalReg("name", "ref<String>", true)
+                val name = out.addLocalReg("name", IrPrim.string(), true)
                 genEnumArgs(c, 0, name)
                 if (out.isOpen()) {
                     storeEnumHeader(c, self, name, out.constI32(0))
@@ -162,8 +162,8 @@ class FnLowerer(
         val self = out.addLocalReg("this", irTypeOf(c.type), true)
         vars[fn.thisVar!!] = self
         for (p in fn.params) vars[p] = out.addLocalReg(p.name, irTypeOf(p.type), true)
-        val name = out.addLocalReg("name", "ref<String>", true)
-        val k = out.addLocalReg("k", "i32", true)
+        val name = out.addLocalReg("name", IrPrim.string(), true)
+        val k = out.addLocalReg("k", IrPrim.I32, true)
         out.emit(IrConst(k, "const.i32", IrIntImm(0L)))
         val loop = out.newBlock("entry.loop")
         out.switchTo(loop)
@@ -191,7 +191,7 @@ class FnLowerer(
         lowerInitBody(self)
         if (out.isOpen()) {
             out.eBinaryImm("add.i32", k, k, IrIntImm(1L))
-            val more = out.temp("bool")
+            val more = out.temp(IrPrim.Bool)
             out.eBinaryImm("lt.i32", more, k, IrIntImm(count.toLong()))
             out.emitBr(more, loop, done)
         }
@@ -249,7 +249,7 @@ class FnLowerer(
         val regs = ArrayList<String>()
         for (p in body.params) regs.add(out.addParam(p.name, irTypeOf(p.type)))
         out.beginEntry()
-        val result = if (out.retIrType == "void") "" else out.temp(out.retIrType)
+        val result = if (out.retIrType.isVoid()) "" else out.temp(out.retIrType)
         val failed = out.newBlock("failed")
         val ok = out.newBlock("ok")
         val err = out.addLocalReg("err", irTypeOf(prog.errorClass!!.type), false)
@@ -272,7 +272,7 @@ class FnLowerer(
         if (!fn.isCtor && fn.isFallible()) out.setFallible()
         val tv = fn.thisVar
         if (tv != null && !fn.isCtor) {
-            vars[tv] = out.addParam("this", if (tv.type.isStruct()) byrefIrText(tv.type) else irTypeOf(tv.type))
+            vars[tv] = out.addParam("this", if (tv.type.isStruct()) byrefIr(tv.type) else irTypeOf(tv.type))
         }
         for (p in fn.params) {
             vars[p] = out.addParam(p.name, irTypeOf(p.type))
@@ -293,7 +293,7 @@ class FnLowerer(
                 val mark = out.mark()
                 if (decl.body!!.isErrorReturn) {
                     errors.emitErrorReturn(decl.body!!)
-                } else if (out.retIrType != "void") {
+                } else if (!out.retIrType.isVoid()) {
                     val r = lower(decl.body!!, out.retIrType)
                     out.emitRet(r)
                 } else {
@@ -332,7 +332,7 @@ class FnLowerer(
         regs.add(recv)
         for (a in fn.params) regs.add(lookupVar(a))
         val rt = fn.ret!!
-        if (irTypeOf(rt) == "void") {
+        if (irTypeOf(rt).isVoid()) {
             calls.emitMethodCall(target.owner, target, "", regs)
             if (out.isOpen()) out.emitRet("")
         } else {
@@ -370,7 +370,7 @@ class FnLowerer(
         out.enterLoc(lam.loc)
         out.setTypeParams(irTypeParams(enclosingTps, 0))
         if ((lam.type as FuncType).errors != null) out.setFallible()
-        val envReg = out.addParam("env", "ref")
+        val envReg = out.addParam("env", IrPrim.Ref)
         for (p in lam.paramSyms) {
             val pname = if (p.name == "_") "p" else p.name
             vars[p] = out.addParam(pname, irTypeOf(p.type))
@@ -393,7 +393,7 @@ class FnLowerer(
             val last = lam.body.stmts.last()
             errorLast = last is ExprStmt && last.expr.isErrorReturn
         }
-        if (out.retIrType == "void" || errorLast) {
+        if (out.retIrType.isVoid() || errorLast) {
             genBlock(lam.body, "")
             if (out.isOpen()) out.emitRet("")
         } else {
@@ -427,14 +427,14 @@ class FnLowerer(
                 val nt = irTypeOf(e.type)
                 val st = irTypeOf(sym.type)
                 if (nt == st) return r
-                if (nt == irNonNull(st)) return out.asNonNull(r)  // smart cast T? -> T
+                if (nt == st.nonNull()) return out.asNonNull(r)  // smart cast T? -> T
                 val t = out.temp(nt)
                 out.emitNarrowCast(t, r, irTypeValueOf(e.type))
                 return t
             }
         }
         if (e is ThisExpr && !e.type.isStruct() && e.unboxed == null && e.adaptFrom == null) return lookupVar(e.sym!!)
-        if (e is NullLitExpr) return out.nullReg("ref?")
+        if (e is NullLitExpr) return out.nullReg(IrPrim.RefNull)
         if (e is NotNullExpr && e.adaptFrom == null && isPlainNullableRef(e.operand)) {
             val v = lower(e.operand)
             return out.asNonNull(v)
@@ -444,16 +444,16 @@ class FnLowerer(
         return t
     }
 
-    internal fun lower(e: Expr, wantIr: String): String {
+    internal fun lower(e: Expr, wantIr: IrType): String {
         val previous = out.enterLoc(e.loc)
         val r = lowerHere(e, wantIr)
         out.loc = previous
         return r
     }
 
-    private fun lowerHere(e: Expr, wantIr: String): String {
+    private fun lowerHere(e: Expr, wantIr: IrType): String {
         if (e.type.isKind(SemTypeKind.Null) &&
-            (wantIr.startsWith("ref") || irIsParam(wantIr) || irIsOptional(wantIr))) {
+            (wantIr is IrRefType || wantIr.isParam() || wantIr.isOptional())) {
             if (e is NullLitExpr) return out.nullReg(wantIr)
             val t = out.temp(wantIr)
             gen(e, t)
@@ -462,7 +462,7 @@ class FnLowerer(
         return out.coerce(lower(e), wantIr)
     }
 
-    internal fun lowerOperands(es: ArrayList<Expr>, want: ArrayList<String>?): ArrayList<String> {
+    internal fun lowerOperands(es: ArrayList<Expr>, want: ArrayList<IrType>?): ArrayList<String> {
         val n = es.size()
         val laterMut = Array<Boolean>(n)
         var i = n - 1
@@ -484,7 +484,7 @@ class FnLowerer(
     }
 
     internal fun lowerArgs(args: ArrayList<Expr>, fn: FunSym): ArrayList<String> {
-        val want = ArrayList<String>()
+        val want = ArrayList<IrType>()
         for (i in 0 until args.size()) want.add(irTypeOf(fn.params[i].type))
         return lowerOperands(args, want)
     }
@@ -534,7 +534,7 @@ class FnLowerer(
             return
         }
         if (!dst.isEmpty() && out.isOptionalReg(dst) && e.type.isKind(SemTypeKind.Null)) {
-            if (e !is NullLitExpr) gen(e, out.temp("ref?"))
+            if (e !is NullLitExpr) gen(e, out.temp(IrPrim.RefNull))
             out.emit(IrNullary(dst, "opt.none"))
             return
         }
@@ -604,7 +604,7 @@ class FnLowerer(
                 val rv = e.value
                 if (rv != null && rv.isErrorReturn) {
                     errors.emitErrorReturn(rv)
-                } else if (rv != null && out.retIrType != "void") {
+                } else if (rv != null && !out.retIrType.isVoid()) {
                     val v = lower(rv, out.retIrType)
                     out.emitRet(v)
                 } else {
@@ -766,15 +766,15 @@ class FnLowerer(
             fnReg = ft
         }
         val elem = (p.type as ArrayType).elem
-        val lenR = out.temp("i32")
+        val lenR = out.temp(IrPrim.I32)
         out.eUnary("field.array.len", lenR, self)
-        val i = out.temp("i32")
+        val i = out.temp(IrPrim.I32)
         out.emit(IrConst(i, "const.i32", IrIntImm(0L)))
         val test = out.newBlock("arrinit")
         val body = out.newBlock("arrbody")
         val exit = out.newBlock("arrend")
         out.switchTo(test)
-        val cmp = out.temp("bool")
+        val cmp = out.temp(IrPrim.Bool)
         out.eBinary("lt.i32", cmp, i, lenR)
         out.emitBr(cmp, body, exit)
         out.switchTo(body)
@@ -793,7 +793,7 @@ class FnLowerer(
         val self = out.addLocalReg("this", irTypeOf(c.type), true)
         if (c.isStruct()) {
             // Stores into a local struct; the fields are the parameters.
-            val r = out.temp(byrefIrText(c.type))
+            val r = out.temp(byrefIr(c.type))
             out.eUnary("ref.local", r, self)
             val params = c.decl.params
             for (i in 0 until params.size()) places.emitFieldStore(r, c.propsByName[params[i].name]!!, lookupVar(fn.params[i]))
@@ -805,7 +805,7 @@ class FnLowerer(
         for (p in c.props) if (p.isInline()) inlineProp = p
         if (inlineProp != null) {
             // The length comes first: the object is allocated with its array in one piece.
-            val len = lower((inlineProp.decl!!.init as CallExpr).args[0], "i32")
+            val len = lower((inlineProp.decl!!.init as CallExpr).args[0], IrPrim.I32)
             out.emit(IrUnary(self, "new.inline", len).withSite(out.site()))
         } else {
             out.emit(IrNewOp(self, LowerNames.ofClass(c)).withSite(out.site()))

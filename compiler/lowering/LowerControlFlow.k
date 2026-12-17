@@ -124,7 +124,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
     ) {
         var subReg = subRegIn
         if (subType.isKind(SemTypeKind.Class)) {
-            val ord = out.temp("i32")
+            val ord = out.temp(IrPrim.I32)
             lowerer.places.emitFieldLoad(ord, subReg, (subType as ClassType).cls.propsByName["ordinal"]!!)
             subReg = ord
         }
@@ -203,7 +203,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
                 val failBb = if (lastCond) nextBb else out.newBlock("wcond")
                 if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) {
                     val mark = out.mark()
-                    val cmp = out.temp("bool")
+                    val cmp = out.temp(IrPrim.Bool)
                     lowerer.exprs.emitIsType(cmp, testReg, c.resolvedType!!, c.kind == WhenCondKind.NotIs)
                     out.release(mark)
                     out.emitBr(cmp, bodyBb, failBb)
@@ -227,7 +227,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
                 } else if (subType != null) {
                     val ce = c.expr!!
                     val mark = out.mark()
-                    val cmp = out.temp("bool")
+                    val cmp = out.temp(IrPrim.Bool)
                     lowerer.exprs.genEqualTo(subReg, subType, ce, c.equality, false, cmp)
                     out.release(mark)
                     out.emitBr(cmp, bodyBb, failBb)
@@ -308,7 +308,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
                 break
             }
             val call = e.calls[i]
-            val c = out.temp("bool")
+            val c = out.temp(IrPrim.Bool)
             if (i + 2 == n) {
                 if (call == null) lowerer.exprs.emitBinop(arithOpName(e.ops[i], e.operands[i].type.kind), c, a, rhs)
                 else compareLink(call, e.ops[i], c, a, lowerer.lower(rhs))
@@ -382,7 +382,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         val hiOp = if (r.rangeKind == RangeKind.Until) BinaryOp.Lt else BinaryOp.Le
 
         val mid = out.newBlock("inrange")
-        val c = out.temp("bool")
+        val c = out.temp(IrPrim.Bool)
         if (loImm != null) out.eBinaryImm(arithOpName(BinaryOp.Ge, k), c, x, loImm)
         else out.eBinary(arithOpName(BinaryOp.Ge, k), c, x, loReg)
         out.emitBr(c, mid, f)
@@ -421,7 +421,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
 
     private fun emitMod(x: String, c: String, k: SemTypeKind): String {
         val r = out.temp(opType(k))
-        val neg = out.temp("bool")
+        val neg = out.temp(IrPrim.Bool)
         out.eBinary(arithOpName(BinaryOp.Rem, k), r, x, c)
         out.eBinaryImm(arithOpName(BinaryOp.Lt, k), neg, r, IrIntImm(0L))
         val fix = out.newBlock("modfix")
@@ -466,11 +466,11 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
     private fun lowerForList(f: ForStmt) {
         val col = out.temp(f.iterable.type)
         lowerer.gen(f.iterable, col)
-        val len = out.temp("i32")
+        val len = out.temp(IrPrim.I32)
         val szRegs = ArrayList<String>()
         szRegs.add(col)
         lowerer.calls.emitMethodCall(f.iterOwner, f.iterSizeFn!!, len, szRegs)
-        val i = out.temp("i32")
+        val i = out.temp(IrPrim.I32)
         val x = lowerer.varReg(f.sym!!)
         out.emit(IrConst(i, "const.i32", IrIntImm(0L)))
         val test = out.newBlock("for")
@@ -478,7 +478,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         val cont = out.newBlock("forcont")
         val exit = out.newBlock("endfor")
         out.switchTo(test)
-        val c = out.temp("bool")
+        val c = out.temp(IrPrim.Bool)
         out.eBinary("lt.i32", c, i, len)
         out.emitBr(c, body, exit)
         out.switchTo(body)
@@ -503,9 +503,9 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         val inl = owner != null
         val arr = if (owner != null) owner else out.temp(arrExpr.type)
         if (!inl) lowerer.gen(arrExpr, arr)
-        val len = out.temp("i32")
+        val len = out.temp(IrPrim.I32)
         out.eUnary(if (inl) "field.array.len" else "array.len", len, arr)
-        val i = if (indices) lowerer.varReg(f.sym!!) else out.temp("i32")
+        val i = if (indices) lowerer.varReg(f.sym!!) else out.temp(IrPrim.I32)
         val x = if (indices) "" else lowerer.varReg(f.sym!!)
         out.emit(IrConst(i, "const.i32", IrIntImm(0L)))
         val test = out.newBlock("for")
@@ -513,7 +513,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         val cont = out.newBlock("forcont")
         val exit = out.newBlock("endfor")
         out.switchTo(test)
-        val c = out.temp("bool")
+        val c = out.temp(IrPrim.Bool)
         out.eBinary("lt.i32", c, i, len)
         out.emitBr(c, body, exit)
         out.switchTo(body)
@@ -547,7 +547,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
             lowerer.gen(stepExpr, step)
             val ok = out.newBlock("stepok")
             val bad = out.newBlock("badstep")
-            val c = out.temp("bool")
+            val c = out.temp(IrPrim.Bool)
             out.eBinaryImm(arithOpName(BinaryOp.Gt, k), c, step, IrIntImm(0L))
             out.emitBr(c, ok, bad)
             out.switchTo(bad)
@@ -561,7 +561,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         val exit = out.newBlock("endfor")
         val needsPre = r.rangeKind == RangeKind.Until || stepExpr != null
         val pre = if (needsPre) out.newBlock("forinit") else body
-        val c = out.temp("bool")
+        val c = out.temp(IrPrim.Bool)
         val testOp = if (down) BinaryOp.Ge else if (r.rangeKind == RangeKind.Until) BinaryOp.Lt else BinaryOp.Le
         out.eBinary(arithOpName(testOp, k), c, i, last)
         out.emitBr(c, pre, exit)
@@ -576,7 +576,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
             // corrected from the operands instead of from its sign.
             var m = d
             if (k == SemTypeKind.UInt || k == SemTypeKind.ULong) {
-                val less = out.temp("bool")
+                val less = out.temp(IrPrim.Bool)
                 out.eBinary(arithOpName(BinaryOp.Lt, k), less, a, b)
                 val wrapped = out.newBlock("modwrap")
                 val done = out.newBlock("modwrapped")
@@ -600,7 +600,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         out.switchTo(inc)
         val stepOp = arithOpName(if (down) BinaryOp.Sub else BinaryOp.Add, k)
         if (k == SemTypeKind.Char) {
-            val wide = out.temp("i32")
+            val wide = out.temp(IrPrim.I32)
             if (!step.isEmpty()) out.eBinary(stepOp, wide, i, step)
             else out.eBinaryImm(stepOp, wide, i, IrIntImm(1L))
             out.eUnary("i32.to.char", i, wide)

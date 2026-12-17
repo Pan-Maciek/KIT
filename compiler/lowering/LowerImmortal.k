@@ -25,7 +25,7 @@ internal fun needsImmortalInit(c: ClassSym): Boolean {
 
 internal fun lowerImmortalInit(program: Program, c: ClassSym, extraFns: ArrayList<IrFunction>): ImmortalInit {
     val name = "${c.irBase()}::__init"
-    val fn = FnLowerer(program, c.ctor!!, name, "void", name, SuffixCounter(0), extraFns, ArrayList<TypeParamSym>())
+    val fn = FnLowerer(program, c.ctor!!, name, IrPrim.Void, name, SuffixCounter(0), extraFns, ArrayList<TypeParamSym>())
         .runImmortalInit()
     fn.meta = IrMeta(Visibility.Internal, GeneratedKind.GlobalInit, "", "")
     val parts = ArrayList<IrType>()

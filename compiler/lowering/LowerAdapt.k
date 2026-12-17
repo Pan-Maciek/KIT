@@ -55,7 +55,7 @@ internal class AdaptLowering(private val lowerer: FnLowerer, private val out: Fn
         body.loc = out.loc
         body.setTypeParams(irTypeParams(tps, 0))
         if (to.errors != null) body.setFallible()
-        val env = body.addParam("env", "ref")
+        val env = body.addParam("env", IrPrim.Ref)
         val args = ArrayList<String>()
         val sig = ArrayList<IrType>()
         sig.add(IrRefType(null, false))  // the closure environment parameter
@@ -67,7 +67,7 @@ internal class AdaptLowering(private val lowerer: FnLowerer, private val out: Fn
         val f = body.addLocalReg("f", fromIr, true)
         body.beginEntry()
         body.emit(IrClosureCap(f, env, 0))
-        val result = if (retIr == "void") "" else body.temp(retIr)
+        val result = if (retIr.isVoid()) "" else body.temp(retIr)
         val d = if (result.isEmpty()) null else result
         if (from.errors == null) {
             body.emit(IrCall(d, "closure.call", IrRegTarget(f), IrArgs.regs(args)).withSite(body.site()))

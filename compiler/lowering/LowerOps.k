@@ -17,18 +17,21 @@ internal fun arithOpName(op: BinaryOp, k: SemTypeKind): String {
         BinaryOp.Ge -> "ge"
         else -> "add"
     }
-    return "$name.${opType(k)}"
+    return "$name.${opTypeName(k)}"
 }
 
 // The IR type the arithmetic on kind `k` works in; narrow integers and Char
 // widen into i32.
-internal fun opType(k: SemTypeKind): String = when (k) {
-    SemTypeKind.UInt -> "u32"
-    SemTypeKind.Long -> "i64"
-    SemTypeKind.ULong -> "u64"
-    SemTypeKind.Double -> "f64"
-    else -> "i32"
+internal fun opType(k: SemTypeKind): IrType = when (k) {
+    SemTypeKind.UInt -> IrPrim.U32
+    SemTypeKind.Long -> IrPrim.I64
+    SemTypeKind.ULong -> IrPrim.U64
+    SemTypeKind.Double -> IrPrim.F64
+    else -> IrPrim.I32
 }
+
+// `opType(k)` spelled as the suffix of an arithmetic mnemonic (`add.i32`).
+internal fun opTypeName(k: SemTypeKind): String = opType(k).render()
 
 internal fun literalImm(e: Expr): IrImm? = when (e) {
     is IntLitExpr -> {

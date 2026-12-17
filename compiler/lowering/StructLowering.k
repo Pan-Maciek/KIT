@@ -6,8 +6,8 @@
 import kit.collection.*
 import kit.core.*
 
-internal fun boxClassName(structIr: String): String {
-    val parts = IrQualName.parse(structIr.substring(7, structIr.length - 1))
+internal fun boxClassName(st: IrStructType): String {
+    val parts = IrQualName.parse(st.name)
     return IrQualName("${parts.base}.__box", parts.args).render()
 }
 
@@ -175,15 +175,15 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
     val any = program.anyClass!!
     val parent = program.valueTypeClass!!
     val self = irTypeOf(c.type)
-    val box = boxClassName(self)  // `Pair.__box<#A, #B>` for a generic struct, whose box is generic too
+    val box = boxClassName(self as IrStructType)  // `Pair.__box<#A, #B>` for a generic struct, whose box is generic too
     val boxBase = IrQualName.parse(box).base
     val boxRef = IrRefType(IrNamed(box, false), false)
     val ic = IrClass(boxBase, false, false, null)
     val anyImpl = IrIfaceImpl(LowerNames.ofClass(any))
     ic.typeParams = irTypeParams(c.typeParams, 0)
     ic.meta = IrMeta(classVisibility(c), GeneratedKind.StructBox, c.irBase(), "")
-    ic.fields.add(IrField("value", IrTypes.parse(self), false))
-    ic.boxOf = IrTypes.parse(self)
+    ic.fields.add(IrField("value", self, false))
+    ic.boxOf = self
     ic.boxField = "value"
     for (vs in any.vtable) {
         val ret = irTypeValueOf(vs.decl.ret!!)
@@ -206,15 +206,15 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
                 entry.add(IrCall("r", "call", irCallTarget(c.methodsByName["toString"]!!), IrArgs.of("v")))
                 entry.add(IrRet("r"))
             } else if (vs.name == "hashCode") {
-                wf.locals.add(IrReg("v", IrTypes.parse(self)))
+                wf.locals.add(IrReg("v", self))
                 entry.add(IrFieldOp("v", "field.load.t", "this", IrMemberRef(box, "value")))
                 entry.add(IrCall("r", "call.t", IrMemberTarget.anyHashCode(), IrArgs.of("v")))
                 entry.add(IrRet("r"))
             } else {
                 wf.params.add(IrReg("other", IrRefType.any()))
                 wf.locals.add(IrReg("o", boxRef))
-                wf.locals.add(IrReg("a", IrTypes.parse(self)))
-                wf.locals.add(IrReg("b", IrTypes.parse(self)))
+                wf.locals.add(IrReg("a", self))
+                wf.locals.add(IrReg("b", self))
                 entry.add(IrTypeOp("r", "is.type", "other", boxRef))
                 entry.add(IrBr("r", "same", "differ"))
                 val same = IrBlock("same")
@@ -253,10 +253,10 @@ internal fun primitiveBox(program: Program, c: ClassSym, out: ArrayList<IrFuncti
     val ic = IrClass(box, false, false, null)
     val anyImpl = IrIfaceImpl(LowerNames.ofClass(top))
     ic.meta = IrMeta(Visibility.Internal, GeneratedKind.StructBox, c.name, "")
-    ic.fields.add(IrField("value", IrTypes.parse(self), false))
-    ic.boxOf = IrTypes.parse(self)
+    ic.fields.add(IrField("value", self, false))
+    ic.boxOf = self
     ic.boxField = "value"
-    val load = "field.load.${storageSuffix(self)}"
+    val load = "field.load.${self.storageSuffix()}"
     val member = IrMemberRef(box, "value")
     for (vs in top.vtable) {
         val name = vs.decl.name
@@ -268,7 +268,7 @@ internal fun primitiveBox(program: Program, c: ClassSym, out: ArrayList<IrFuncti
         wf.meta = ic.meta
         wf.params.add(IrReg("this", boxRef))
         wf.locals.add(IrReg("r", ret))
-        wf.locals.add(IrReg("a", IrTypes.parse(self)))
+        wf.locals.add(IrReg("a", self))
         val entry = IrBlock("entry")
         wf.blocks.add(entry)
         val genSig = ArrayList<IrType>()
@@ -277,7 +277,7 @@ internal fun primitiveBox(program: Program, c: ClassSym, out: ArrayList<IrFuncti
             genSig.add(IrRefType(IrNamed("Any", false), false))
             wf.params.add(IrReg("other", IrRefType.any()))
             wf.locals.add(IrReg("o", boxRef))
-            wf.locals.add(IrReg("b", IrTypes.parse(self)))
+            wf.locals.add(IrReg("b", self))
             entry.add(IrTypeOp("r", "is.type", "other", boxRef))
             entry.add(IrBr("r", "same", "differ"))
             val same = IrBlock("same")

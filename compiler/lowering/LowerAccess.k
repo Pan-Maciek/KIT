@@ -33,7 +33,7 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
                 Builtin.StringLength -> out.eUnary("string.len", dst, rIn)
                 Builtin.ArraySize -> out.eUnary("array.len", dst, rIn)
                 Builtin.ArrayLastIndex -> {
-                    val n = out.temp("i32")
+                    val n = out.temp(IrPrim.I32)
                     out.eUnary("array.len", n, rIn)
                     out.eBinaryImm("sub.i32", dst, n, IrIntImm(1L))
                 }
@@ -138,7 +138,7 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
             !lowerer.builtins.isArrayMethod(e.builtin)) e else null  // a primitive's builtin method
         // Into an optional `dst`, a member that is not itself optional is lifted.
         val lift = out.isOptionalReg(dst) && (call != null || !givesOptional(e))
-        val to = if (lift) out.temp(irNonNull(out.regType(dst))) else dst
+        val to = if (lift) out.temp(out.regType(dst)!!.nonNull()) else dst
         if (call != null) lowerer.builtins.emitPrimitiveCall(call, r, to)
         else emitAccess(e, r, to)
         if (lift) out.eUnary("opt.lift", dst, to)
@@ -180,7 +180,7 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
                 if (m.builtin == Builtin.ArraySize) {
                     out.eUnary("field.array.len", dst, owner)
                 } else {
-                    val n = out.temp("i32")
+                    val n = out.temp(IrPrim.I32)
                     out.eUnary("field.array.len", n, owner)
                     out.eBinaryImm("sub.i32", dst, n, IrIntImm(1L))
                 }

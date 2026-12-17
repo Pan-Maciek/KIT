@@ -35,7 +35,7 @@ internal class ClosureLowering(private val lowerer: FnLowerer, private val out: 
     internal fun emitClosureCall(
         fnRegIn: String, fnType: SemType, args: ArrayList<Expr>, dst: String, isSafe: Boolean
     ) {
-        val want = ArrayList<String>()
+        val want = ArrayList<IrType>()
         val ft = fnType as FuncType
         val ps = ft.params
         for (i in 0 until ps.size()) want.add(irTypeOf(ps[i]))
@@ -43,7 +43,7 @@ internal class ClosureLowering(private val lowerer: FnLowerer, private val out: 
         val fnReg = out.asNonNull(fnRegIn)
         val retT = ft.ret
         val rIr = irTypeOf(retT)
-        val d = if (rIr != "void") dst else ""
+        val d = if (!rIr.isVoid()) dst else ""
         val es = ft.errors
         lowerer.errors.emitDispatch(d, "closure.call", IrRegTarget(fnReg), aRegs, es != null,
             es != null && !isEmptyErrorSet(es))
@@ -86,7 +86,7 @@ internal class ClosureLowering(private val lowerer: FnLowerer, private val out: 
             else {
                 val raw = out.temp(st)
                 lowerer.places.emitCellLoad(raw, cr, cv.type)
-                if (nt == irNonNull(st)) out.eMov(r, raw)
+                if (nt == st.nonNull()) out.eMov(r, raw)
                 else out.emitNarrowCast(r, raw, irTypeValueOf(ct))
             }
         } else {
@@ -95,7 +95,7 @@ internal class ClosureLowering(private val lowerer: FnLowerer, private val out: 
             val st = irTypeOf(cv.type)
             if (nt != st) {
                 val t = out.temp(nt)
-                if (nt == irNonNull(st)) out.eMov(t, r)
+                if (nt == st.nonNull()) out.eMov(t, r)
                 else out.emitNarrowCast(t, r, irTypeValueOf(ct))
                 r = t
             }

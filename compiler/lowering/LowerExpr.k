@@ -221,7 +221,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         var other = r
         if (q.test) {
             val target = irTypeValueOf(fn.params[0].type).nonNull()
-            val isIt = out.temp("bool")
+            val isIt = out.temp(IrPrim.Bool)
             out.emit(IrTypeOp(isIt, "is.type", r, target))
             val typed = out.newBlock("eqtyped")
             out.emitBr(isIt, typed, no)
@@ -264,10 +264,10 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         }
         val ir = irTypeOf(prog.types.nonNull(t))
         val box = irBoxClassOf(ir)
-        val obj = out.temp("ref<$box>")
+        val obj = out.temp(IrRefType(IrNamed(box, false), false))
         val boxParts = IrQualName.parse(box)  // `Pair.__box<i32, i64>` for a generic struct's
         out.emit(IrNewOp(obj, boxParts).withSite(out.site()))
-        out.emit(IrFieldStore("field.store.${storageSuffix(ir)}", obj, IrMemberRef(box, "value"), v))
+        out.emit(IrFieldStore("field.store.${ir.storageSuffix()}", obj, IrMemberRef(box, "value"), v))
         out.eMov(dst, obj)
         if (end != null) {
             out.emitJmp(end)
@@ -286,9 +286,9 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
                 IrRefType(IrNamed(irBoxClassOf(irTypeOf(targetType)), false), false)
             else irTypeValueOf(targetType).nonNull()
         if (targetType.nullable) {
-            val isNull = out.temp("bool")
-            out.eBinary("eq.ref", isNull, v, out.nullReg("ref?"))
-            val isT = out.temp("bool")
+            val isNull = out.temp(IrPrim.Bool)
+            out.eBinary("eq.ref", isNull, v, out.nullReg(IrPrim.RefNull))
+            val isT = out.temp(IrPrim.Bool)
             out.emit(IrTypeOp(isT, "is.type", v, targetIr))
             out.eBinary("or.bool", dst, isNull, isT)
         } else {
@@ -319,7 +319,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             val okBb = out.newBlock("castok")
             val failBb = out.newBlock("castnull")
             val endBb = out.newBlock("endcast")
-            val ok = out.temp("bool")
+            val ok = out.temp(IrPrim.Bool)
             emitIsType(ok, v, e.targetType!!, false)
             out.emitBr(ok, okBb, failBb)
             out.switchTo(okBb)
@@ -344,7 +344,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             val okBb = out.newBlock("castok")
             val failBb = out.newBlock("castnull")
             val endBb = out.newBlock("endcast")
-            val ok = out.temp("bool")
+            val ok = out.temp(IrPrim.Bool)
             out.emit(IrTypeOp(ok, "is.type", v, targetVal))
             out.emitBr(ok, okBb, failBb)
             out.switchTo(okBb)

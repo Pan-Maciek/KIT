@@ -5,18 +5,144 @@
 import kit.collection.*
 import kit.core.*
 
+// Common IR primitives and refs used as register types in lowering.
+object IrPrim {
+    val Void = IrNamed("void", false)
+    val I8 = IrNamed("i8", false)
+    val U8 = IrNamed("u8", false)
+    val I16 = IrNamed("i16", false)
+    val U16 = IrNamed("u16", false)
+    val I32 = IrNamed("i32", false)
+    val U32 = IrNamed("u32", false)
+    val I64 = IrNamed("i64", false)
+    val U64 = IrNamed("u64", false)
+    val F64 = IrNamed("f64", false)
+    val Bool = IrNamed("bool", false)
+    val Char = IrNamed("char", false)
+    val Ref = IrRefType(null, false)
+    val RefNull = IrRefType(null, true)
+
+    fun string(): IrRefType = IrRefType(IrNamed("String", false), false)
+
+    fun string(nullable: Boolean): IrRefType =
+        IrRefType(IrNamed("String", nullable), false)
+
+    fun named(text: String): IrNamed = IrNamed(text, false)
+}
+
 sealed trait IrType {
     fun render(): String
 
     // The non-null twin of a type: `ref<Foo?>` becomes `ref<Foo>`, `ref?` becomes
     // `ref`, `T?` becomes `T`; other types are unchanged.
     fun nonNull(): IrType = this
+
+    operator fun equals(other: IrType): Boolean
+    override fun hashCode(): ULong
+
+    // True for the nullable types `ref?`, `ref<...?>` and `T?`.
+    fun isNullable(): Boolean {
+        val t: IrType = this
+        return when (t) {
+            is IrNamed -> t.nullable
+            is IrRefType -> t.nullable || (t.inner?.isNullable() ?: false)
+            is IrArrayType -> t.nullable
+            is IrFuncType -> t.nullable
+            is IrParamType -> t.nullable
+            is IrStructType -> t.nullable
+            is IrByrefType -> false
+        }
+    }
+
+    // `i32?` and friends, `struct<P>?` and `#T?`: handled with the `opt.*` ops.
+    fun isOptional(): Boolean {
+        val t: IrType = this
+        return when (t) {
+            is IrParamType -> t.nullable
+            is IrStructType -> t.nullable
+            is IrNamed -> t.nullable && isIrPrimitiveName(t.text)
+            else -> false
+        }
+    }
+
+    fun isParam(): Boolean = this is IrParamType
+
+    fun isVoid(): Boolean {
+        val t: IrType = this
+        return t is IrNamed && t.text == "void" && !t.nullable
+    }
+
+    fun isPrimitive(): Boolean {
+        val t: IrType = this
+        return t is IrNamed && !t.nullable && isIrPrimitiveName(t.text)
+    }
+
+    fun isStruct(): Boolean = this is IrStructType
+
+    // True for the non-null ref types `ref` and `ref<...>` without a trailing `?`,
+    // and non-null type parameters (`T`: a `T?` value goes into it with `nonnull`).
+    fun isNonNullRef(): Boolean {
+        val t: IrType = this
+        return when (t) {
+            is IrRefType -> !t.isNullable()
+            is IrParamType -> !t.nullable
+            else -> false
+        }
+    }
+
+    // The op suffix for loads/stores of this storage type.
+    fun storageSuffix(): String {
+        val t: IrType = this
+        if (t is IrNamed && !t.nullable) {
+            return when (t.text) {
+                "i8" -> "i8"
+                "u8" -> "u8"
+                "i16" -> "i16"
+                "u16" -> "u16"
+                "i32", "u32", "char" -> "i32"
+                "i64", "u64" -> "i64"
+                "f64" -> "f64"
+                "bool" -> "bool"
+                else -> "ref"
+            }
+        }
+        if (t is IrStructType || t.isOptional()) return "t"
+        return "ref"
+    }
+
+    // The TypeKind modifier for storage ops of this type.
+    fun storageMod(): TypeKind {
+        val t: IrType = this
+        if (t is IrNamed && !t.nullable) {
+            val k = primitiveTypeKind(t.text)
+            if (k != null) {
+                return when (k) {
+                    TypeKind.U32, TypeKind.Char -> TypeKind.I32
+                    TypeKind.U64 -> TypeKind.I64
+                    else -> k
+                }
+            }
+        }
+        // `.t` spellings use TypeKind.Param (width-neutral / struct / optional).
+        if (t is IrStructType || t.isOptional()) return TypeKind.Param
+        return TypeKind.Ref
+    }
+}
+
+internal fun isIrPrimitiveName(t: String): Boolean = when (t) {
+    "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f64", "bool", "char" -> true
+    else -> false
 }
 
 // A primitive, `void`, `String`, `Any`, a class or a struct name; `?` when nullable.
 class IrNamed(val text: String, val nullable: Boolean) : IrType {
-    override fun nonNull(): IrType = IrNamed(text, false)
+    override fun nonNull(): IrType = if (nullable) IrNamed(text, false) else this
     override fun render(): String = if (nullable) "$text?" else text
+
+    override operator fun equals(other: IrType): Boolean =
+        other is IrNamed && text == other.text && nullable == other.nullable
+
+    override fun hashCode(): ULong = text.hashCode() * 31uL + (if (nullable) 1uL else 0uL)
 }
 
 // `ref<inner>`; with no inner type, the bare `ref` or `ref?` (the null type).
@@ -37,12 +163,31 @@ class IrRefType : IrType {
 
     override fun nonNull(): IrType {
         val i = inner
-        return if (i == null) IrRefType(null, false) else IrRefType(i.nonNull(), false)
+        return if (i == null) {
+            if (nullable) IrRefType(null, false) else this
+        } else {
+            val nn = i.nonNull()
+            if (!nullable && nn === i) this else IrRefType(nn, false)
+        }
     }
 
     override fun render(): String {
         val i = inner ?: return if (nullable) "ref?" else "ref"
         return "ref<${i.render()}>"
+    }
+
+    override operator fun equals(other: IrType): Boolean {
+        if (other !is IrRefType || nullable != other.nullable) return false
+        val a = inner
+        val b = other.inner
+        if (a == null && b == null) return true
+        if (a == null || b == null) return false
+        return a == b
+    }
+
+    override fun hashCode(): ULong {
+        val i = inner
+        return (if (i == null) 0uL else i.hashCode()) * 31uL + (if (nullable) 1uL else 0uL) + 2uL
     }
 }
 
@@ -52,11 +197,21 @@ enum class ArrayKind(val typeName: String) {
 
 // `Array<E>`, `ImmutableArray<E>` or `ReadOnlyArray<E>`; `name` is the array's spelling.
 class IrArrayType(val name: String, val elem: IrType, val nullable: Boolean) : IrType {
+    override fun nonNull(): IrType = if (nullable) IrArrayType(name, elem, false) else this
     override fun render(): String = if (nullable) "$name<${elem.render()}>?" else "$name<${elem.render()}>"
+
+    override operator fun equals(other: IrType): Boolean =
+        other is IrArrayType && name == other.name && nullable == other.nullable && elem == other.elem
+
+    override fun hashCode(): ULong =
+        (name.hashCode() * 31uL + elem.hashCode()) * 31uL + (if (nullable) 1uL else 0uL) + 3uL
 }
 
 // `fn<(P, ...) -> R>`, or `fn<(P, ...) -> !R>` when fallible (it may return an error value).
 class IrFuncType(val params: ArrayList<IrType>, val ret: IrType, val nullable: Boolean, val fallible: Boolean) : IrType {
+    override fun nonNull(): IrType =
+        if (nullable) IrFuncType(params, ret, false, fallible) else this
+
     override fun render(): String {
         val sb = StringBuilder()
         sb.append("fn<(")
@@ -71,22 +226,51 @@ class IrFuncType(val params: ArrayList<IrType>, val ret: IrType, val nullable: B
         if (nullable) sb.append("?")
         return sb.toString()
     }
+
+    override operator fun equals(other: IrType): Boolean {
+        if (other !is IrFuncType) return false
+        if (nullable != other.nullable || fallible != other.fallible || params.size() != other.params.size()) return false
+        for (i in 0 until params.size()) if (params[i] != other.params[i]) return false
+        return ret == other.ret
+    }
+
+    override fun hashCode(): ULong {
+        var h = ret.hashCode() * 31uL + (if (nullable) 1uL else 0uL) + (if (fallible) 2uL else 0uL) + 4uL
+        for (p in params) h = h * 31uL + p.hashCode()
+        return h
+    }
 }
 
 // A type parameter `#T`.
 class IrParamType(val name: String, val nullable: Boolean) : IrType {
-    override fun nonNull(): IrType = IrParamType(name, false)
+    override fun nonNull(): IrType = if (nullable) IrParamType(name, false) else this
     override fun render(): String = if (nullable) "#$name?" else "#$name"
+
+    override operator fun equals(other: IrType): Boolean =
+        other is IrParamType && name == other.name && nullable == other.nullable
+
+    override fun hashCode(): ULong = name.hashCode() * 31uL + (if (nullable) 1uL else 0uL) + 5uL
 }
 
 // `byref<E>`.
 class IrByrefType(val elem: IrType) : IrType {
     override fun render(): String = "byref<${elem.render()}>"
+
+    override operator fun equals(other: IrType): Boolean =
+        other is IrByrefType && elem == other.elem
+
+    override fun hashCode(): ULong = elem.hashCode() * 31uL + 6uL
 }
 
 // `struct<Name>`: a struct value, stored inline. `struct<Name>?` is an optional one.
 class IrStructType(val name: String, val nullable: Boolean) : IrType {
+    override fun nonNull(): IrType = if (nullable) IrStructType(name, false) else this
     override fun render(): String = if (nullable) "struct<$name>?" else "struct<$name>"
+
+    override operator fun equals(other: IrType): Boolean =
+        other is IrStructType && name == other.name && nullable == other.nullable
+
+    override fun hashCode(): ULong = name.hashCode() * 31uL + (if (nullable) 1uL else 0uL) + 7uL
 }
 
 // A declaration name with type arguments: `Box<i32>`, or `Box` with none.
@@ -202,10 +386,8 @@ class IrRegTarget(val reg: String) : IrCallTarget {
 
 // Read canonical KIR types from register and signature spellings.
 object IrTypes {
-    // Reads a canonical type spelling back into its typed form. The lowering keys its
-    // register pools by spelling, so registers are declared from text; every spelling
-    // it produces is one of the forms below. Anything else (a class with type
-    // arguments, `Box<i32>`) stays a named type with the text as is.
+    // Reads a canonical type spelling back into its typed form. Used for tests
+    // and `.kir` round-trips; lowering builds `IrType` values directly.
     fun parse(s: String): IrType {
         var text = s
         var nullable = false
@@ -277,47 +459,4 @@ private fun splitTopLevel(s: String): ArrayList<String> {
     }
     out.add(s.substring(start, s.length))
     return out
-}
-
-// True for the nullable types `ref?`, `ref<...?>` and `T?`.
-fun irIsNullable(t: String): Boolean =
-    t.length >= 2 && (t.endsWith("?") || (t.length >= 4 && t.endsWith("?>")))
-
-// `i32?` and friends, `struct<P>?` and `#T?`: handled with the `opt.*` ops (docs/internals/ir.md
-// "Optional values"). A bounded `#T?` is a reference, which those ops accept too.
-fun irIsOptional(t: String): Boolean =
-    t.endsWith("?") && (t.startsWith("#") || t.startsWith("struct<") || isIrPrimitive(t.substring(0, t.length - 1)))
-
-// True for an IR type parameter name (not a primitive or ref type).
-fun irIsParam(t: String): Boolean =
-    !t.isEmpty() && !isIrPrimitive(t) && !irIsOptional(t) && t != "void" && !t.startsWith("ref")
-
-internal fun isIrPrimitive(t: String): Boolean = when (t) {
-    "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f64", "bool", "char" -> true
-    else -> false
-}
-
-// True for the non-null ref types `ref` and `ref<...>` without a trailing `?`,
-// and non-null type parameters (`T`: a `T?` value goes into it with `nonnull`).
-fun irIsNonNullRef(t: String): Boolean = (t == "ref" || t.startsWith("ref<") || irIsParam(t)) && !irIsNullable(t)
-
-// The non-null twin of an IR type: ref<Foo?> -> ref<Foo>, ref? -> ref, T? -> T,
-// i32? -> i32; others unchanged.
-fun irNonNull(t: String): String {
-    if (t == "ref?") return "ref"
-    if (t.endsWith("?>")) return "${t.substring(0, t.length - 2)}>"
-    if (t.endsWith("?") && (irIsParam(t) || irIsOptional(t))) return t.substring(0, t.length - 1)
-    return t
-}
-
-fun storageSuffix(storageType: String): String = when (storageType) {
-    "i8" -> "i8"
-    "u8" -> "u8"
-    "i16" -> "i16"
-    "u16" -> "u16"
-    "i32", "u32", "char" -> "i32"
-    "i64", "u64" -> "i64"
-    "f64" -> "f64"
-    "bool" -> "bool"
-    else -> if (storageType.startsWith("struct<") || irIsOptional(storageType)) "t" else "ref"
 }

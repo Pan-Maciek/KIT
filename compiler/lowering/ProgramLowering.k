@@ -162,7 +162,7 @@ fun lowerProgram(program: Program): IrModule {
     }
     for (k in 0 until initNames.size()) {
         val init = FnLowerer(
-            program, null, initNames[k], "void", initNames[k], SuffixCounter(0), extraFns, ArrayList<TypeParamSym>()
+            program, null, initNames[k], IrPrim.Void, initNames[k], SuffixCounter(0), extraFns, ArrayList<TypeParamSym>()
         ).runInit(initGroups[k])
         init.meta = IrMeta(Visibility.Internal, GeneratedKind.GlobalInit, "", "")
         mod.functions.add(init)
@@ -221,5 +221,3 @@ private fun funTypeParams(fn: FunSym): ArrayList<IrTypeParam> {
     // A generic struct's methods take their receiver's arguments explicitly: no virtual dispatch binds them.
     return irTypeParams(tps, if (fn.isCtor || fn.isConstructorFun || own.isStruct()) 0 else own.typeParams.size())
 }
-
-internal fun byrefIrText(t: SemType): String = byrefIr(t).render()

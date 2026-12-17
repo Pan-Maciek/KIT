@@ -27,7 +27,7 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
 
     internal fun emitCall(fn: FunSym, dst: String, regs: ArrayList<String>) {
         val rIr = irTypeOf(fn.ret!!)
-        val d = if (rIr != "void") dst else ""
+        val d = if (!rIr.isVoid()) dst else ""
         coerceArgs(fn, regs, false)
         lowerer.errors.emitDispatch(d, "call", irCallTarget(fn), regs, fn.isFallible(), canReturnError(prog.types, fn))
         if (fn.ret!!.isNothing()) {
@@ -66,7 +66,7 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
             return
         }
         val rIr = irTypeOf(fn.ret!!)
-        val d = if (rIr != "void") dst else ""
+        val d = if (!rIr.isVoid()) dst else ""
         // A `final` method of a trait cannot be overridden: it has no slot, and runs with the receiver as `this`.
         if (fn.isFinal && fn.owner!!.isInterface) {
             emitCall(fn, dst, regs)
