@@ -1,0 +1,51 @@
+package library
+
+/// A value source.
+/// Implementations provide a number.
+trait Source {
+    /// Reads the number.
+    fun read(): Int
+
+    /// Reads twice.
+    fun twice(): Int = read() + read()
+}
+
+/**
+ * A generic box.
+ * Holds one value.
+ */
+class Box<T>(val value: T) {
+    private var hits: Int = 0
+
+    /// Returns the value.
+    fun get(): T = value
+
+    internal fun touch() {
+        hits = hits + 1
+    }
+}
+
+/// A source with a fixed number.
+class Fixed(val number: Int) : Source {
+    override fun read(): Int = number
+}
+
+/// Primary colors.
+enum class Color { Red, Green }
+
+class Factory {
+    val number: Int
+
+    /// Makes a factory.
+    constructor fun of(number: Int): Factory = Factory { number }
+}
+
+private class Vault
+internal fun auditCount(): Int = 1
+private fun sealedKey(): Int = auditCount()
+
+/// Picks a number.
+fun choice(n: Int): Int = n
+
+/// Picks a string.
+fun choice(s: String): String = s

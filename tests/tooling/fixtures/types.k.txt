@@ -1,0 +1,14 @@
+error object A
+object Bare
+private object Config:Named("x"){val a=1
+init{use(a)}
+fun f()=a}
+error class B(val n:Int)
+error set S={A,B}
+type Pair=(x:Int,y:String)?
+type Callback=((Int)->Int)?
+fun fail():S!Int=1
+fun infer():!Int=1
+fun union():{A,B}!Int=1
+fun named()=(x=1,y="two")
+fun unnamed()=(1,2)

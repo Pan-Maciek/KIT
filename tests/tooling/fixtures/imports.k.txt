@@ -1,0 +1,9 @@
+package example
+// z lead
+import z.q  // z tail
+// alias lead
+import a.b.C as D  // alias tail
+import a.b.*
+// duplicate lead
+import a.b.C as D  // duplicate tail
+fun id(x:Int)=((x));

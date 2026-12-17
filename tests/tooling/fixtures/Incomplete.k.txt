@@ -1,0 +1,14 @@
+import kit.core.*; trait Greeter {
+    fun greet(name: String): String
+}
+
+trait Counter {
+    fun count(): Int
+}
+
+class Silent : Greeter, Counter {
+}
+
+class Done : Counter {
+    override fun count(): Int = 1
+}

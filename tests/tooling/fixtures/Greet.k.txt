@@ -1,0 +1,26 @@
+package greet
+
+/// Says hello to someone.
+trait Greeter {
+    /// The greeting for a name.
+    fun greet(name: String): String
+}
+
+/// A friendly greeter.
+class Hello(val punctuation: String) : Greeter {
+    override fun greet(name: String): String = "hello, " + name + punctuation
+}
+
+/// Picks a number.
+fun pick(n: Int): Int = n
+
+/// Picks a string.
+fun pick(s: String): String = s
+
+error object Zero
+
+/// Fails for zero.
+fun failIfZero(n: Int): !Int {
+    if (n == 0) return Zero
+    return n
+}

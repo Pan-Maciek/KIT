@@ -1,0 +1,21 @@
+import greet.pick
+import greet.Zero
+import greet.Hello
+import extra.unused
+import greet.Greeter
+import greet.failIfZero
+
+var counter = 0
+
+fun welcome(who: Greeter): String = who.greet("kit")
+
+fun main() {
+    val friend = Hello("!")
+    var total = pick(1)
+    total = pick(total)
+    counter = total
+    println(welcome(friend))
+    println(friend.greet(pick("x")))
+    val safe = try failIfZero(counter) catch { is Zero -> 0 }
+    println("$safe")
+}

@@ -1,0 +1,5 @@
+import library.Box
+import library.Fixed
+
+/// Runs the example.
+fun exercise(): Int = Box<Int>(Fixed(2).twice()).get()

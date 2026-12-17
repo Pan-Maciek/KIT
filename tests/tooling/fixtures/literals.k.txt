@@ -1,0 +1,17 @@
+val a=0xFF
+val b=1_000L
+val c=1u
+val d=3.14
+val e=-5
+val f=-1.5
+val g=-(-5)
+val h=(-5).toString()
+val ch='\n'
+val raw="""
+    first
+    second
+    """
+val template=$"""
+    hi $x ${a + b}
+    """
+val inlineTemplate="hi $x ${a + b}"

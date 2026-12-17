@@ -168,10 +168,10 @@ add_dependencies(kitrt kit_link_files)
 # Unified self-hosted `kit` executable (kitrt + kit.kimg with bundled Resources + precompiled Code),
 # built from bootstrap/kit.kimg via `kitrt --image`.
 # The compiler is a kit.toml project (compiler/) depending on driver/.
-file(GLOB_RECURSE KITC_SRCS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/compiler/*.k"
+file(GLOB_RECURSE KIT_COMPILER_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/compiler/*.k"
   "${CMAKE_CURRENT_SOURCE_DIR}/driver/src/*.k")
 file(GLOB_RECURSE KIT_TEMPLATE_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/templates/*")
-list(APPEND KITC_SRCS ${KIT_TEMPLATE_FILES})
+set(KITC_SRCS ${KIT_COMPILER_SOURCES} ${KIT_TEMPLATE_FILES})
 list(APPEND KITC_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/compiler/kit.toml" "${CMAKE_CURRENT_SOURCE_DIR}/driver/kit.toml")
 set(KIT_PREBUILT_KIMG_DIR "" CACHE PATH "Directory containing prebuilt kit.kimg and std.kimg")
 set(KIT_BOOT_KIMG ${CMAKE_CURRENT_SOURCE_DIR}/bootstrap/kit.kimg)
@@ -346,6 +346,13 @@ kit_k_test(native_buffer_gc_stress "3 passed, 0 failed\n$" test --gc-stress ${CM
 kit_k_test(kit_std_preconditions "4 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdPreconditionTest.k)
 kit_k_test(kit_std_api "11 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdApiTest.k)
 kit_k_test(kit_std_json "30 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdJsonTest.k)
+
+# Compile the tooling tests with the compiler and driver once. The doc and
+# formatter cases read std sources and corpus files relative to the repo root.
+file(GLOB KIT_TOOLING_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tooling/*.k")
+kit_k_test(tooling "11 passed, 0 failed\n$" test ${KIT_COMPILER_SOURCES}
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/fixtures/StdPaths.k" ${KIT_TOOLING_TESTS})
+set_tests_properties(tooling PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # Kit-language behavioural tests: one `kit test` invocation compiles every file
 # once and runs each `@Test` in a fresh in-process VM; GC stress is the same suite.

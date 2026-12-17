@@ -1,0 +1,20 @@
+// leading
+/// function docs
+fun block(){
+    // empty block
+}
+/** class docs */
+class Empty {
+    /* empty class */
+}
+fun branch()=when {
+    // empty when
+}
+val x=1 // tail
+
+
+
+/* ordinary
+ * block */
+val y=2
+// end of file

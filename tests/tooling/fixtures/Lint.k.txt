@@ -1,0 +1,8 @@
+package lint
+
+fun describe(s: String): Int {
+    val sure: String = s!!
+    val copy = sure as String
+    val unused = 1
+    return sure.length + copy.length
+}

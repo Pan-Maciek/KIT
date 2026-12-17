@@ -1,0 +1,29 @@
+import kit.core.*; @Test private fun testMarker() {}
+@Native("fmt_native") external private fun stub():Int
+@C("native_add") external fun plus(a:Int,b:Int):Int
+@Intrinsic("exit") external fun stop(code:Int):Nothing
+sealed internal trait Closed {}
+trait Named { protected fun id():Int }
+enum internal class Simple { A,B }
+enum class Explicit { A,B; override fun toString():String="label"
+override fun hashCode():ULong=42uL }
+class Wrapped(val field:Named):Named by field {
+    override final protected fun id():Int=((1));
+    override operator fun equals(other:Any):Boolean=false
+    inline private val buffer=Array<Int>(1)
+    lateinit private var name:String
+    val x by delegate
+    var computed:Int
+        get()=1
+        set(v){ consume(v); }
+}
+struct Point(val x:Int,val y:Int)
+@StructLayout(LayoutKind.Explicit) internal struct Bits {
+    @FieldOffset(0) val word:Int
+    constructor internal fun make(word:Int):Bits=Bits { word }
+}
+class Foo {
+    val a:Int
+    val b:Int
+    constructor fun make(b:Int):Foo=Foo {a=1,b}
+}

@@ -8,7 +8,8 @@ Tests are grouped by the subsystem that owns the behavior. Start with the
 | Path | Contents |
 |---|---|
 | `compiler/` | `.k` syntax, semantics, diagnostics and end-to-end source cases |
-| `ir/` | KIR parsing, printing and building |
+| `ir/` | Native IR types, constants and UTF-8 validation |
+| `tooling/` | Kit tests compiled with the compiler and driver for source text, diagnostics, formatting, docs, queries and refactoring |
 | `verify/` | IR verifier cases, written in Kit |
 | `language/` | `@Test` cases for language semantics and std behaviour |
 | `runtime/` | Layout, objects, allocation and GC |
@@ -35,6 +36,7 @@ other new C++ test files must be added to `kit_tests` in `../CMakeLists.txt`.
 cmake --build build --target kit kit_tests -j
 build/kit_tests NAME_FRAGMENT       # substring match on C++ test names
 build/kit_tests front_smart_casts
+ctest --test-dir build -R '^tooling$' --output-on-failure
 build/kit_tests jit_tier_up
 ctest --test-dir build -R 'project|bundle' --output-on-failure
 ```
