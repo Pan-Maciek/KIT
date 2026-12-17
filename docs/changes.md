@@ -303,9 +303,12 @@ Preserve [fixture paths](../tests/data/projects/) used by the driver tests.
 For project C archives, [Manifest.k](../driver/src/Manifest.k) resolves the ordered paths.
 [NativeBindings.k](../compiler/cli/NativeBindings.k) emits C prototypes and the symbol table
 from the linked image. Keep the signature codes in sync with [bindings.h](../src/native/bindings.h).
-[project_link.cpp](../src/vm/project_link.cpp) invokes the host toolchain with the artifacts
+[project_link.cpp](../src/vm/project_link.cpp) invokes the bundled or host toolchain with the artifacts
 staged by CMake’s `kit_link_files` target. Keep the LLD inputs in sync with
-[stage-llvm.sh](../tools/stage-llvm.sh). Run `ctest --test-dir build -R c_interop`.
+[stage-llvm.sh](../tools/stage-llvm.sh). The linked child resumes from a `.kimg` and a private
+JSON request. Update both the sender and `resumeNative` in [Commands.k](../compiler/cli/Commands.k)
+when adding run/build/test options that affect execution. Never reload project sources in the child.
+Run `ctest --test-dir build -R c_interop`.
 
 ## Developer tooling (fmt, lsp, doc, query, refactor)
 

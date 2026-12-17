@@ -22,7 +22,8 @@ external fun mix(x: Int, y: Double): Double
 @C("native_add")
 external fun add(a: Int, b: Int): Int
 
-fun main() {
+fun main(args: Array<String>) {
+    if (args.size != 0) println(args[0])
     if (mix(add(2, 3), 0.5) != 10.5) exitProcess(9)
     println("native passed")
 }
@@ -33,6 +34,11 @@ import kit.test.*
 @Test
 fun mixed() {
     assertThat(mix(-3, 0.5)).isEqualTo(-5.5)
+}
+
+@Test
+fun other() {
+    assertThat(mix(0, 0.5)).isEqualTo(0.5)
 }
 KIT
 
@@ -61,6 +67,28 @@ rm "$work/second.a"
 
 (export CC=kit-missing-cc; reject kit-missing-cc)
 (export CXX=kit-missing-cxx; reject kit-missing-cxx)
+# Hide the manifest after the parent compiled the project. The linked child
+# must use the exact same image, including pruned functions and selected tests.
+cat > "$work/hide-manifest" <<'SH'
+#!/bin/sh
+set -eu
+mv "$PROJECT/kit.toml" "$PROJECT/hidden"
+exec "$REAL_CC" "$@"
+SH
+chmod +x "$work/hide-manifest"
+resume() {
+    CC="$work/hide-manifest" PROJECT="$work" REAL_CC="$cc" "$kit" "$@"
+    mv "$work/hidden" "$work/kit.toml"
+}
+resume run "$work" -- 'a "quoted" argument' > "$work/run"
+grep -Fx 'a "quoted" argument' "$work/run"
+resume test "$work" --filter mixed --json > "$work/selected"
+grep -F 'mixed' "$work/selected"
+grep -F 'test.k' "$work/selected"
+if grep -F other "$work/selected"; then exit 1; fi
+(cd "$work" && resume build)
+test "$("$work/native-demo")" = 'native passed'
+
 # Move the compiler and link kit together. No compiler, linker or other
 # subprocess can be found through PATH in the bundled configuration.
 if [ "$(cat "${kit%/*}/kit-native/toolchain")" = llvm ]; then

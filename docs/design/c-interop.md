@@ -1,6 +1,6 @@
 # C interop and JIT intrinsics (draft)
 
-Status: Stages 1 and 1b implemented, 2026-12-17. Native memory remains a proposal. Related: [README](../../README.md#design-goals),
+Status: Stages 1, 1b and 1c implemented, 2026-12-17. Native memory remains a proposal. Related: [README](../../README.md#design-goals),
 [roadmap](../roadmap.md), [IR](../internals/ir.md), [image](../internals/image.md),
 [JIT](../internals/jit.md), and [memory](../internals/memory.md).
 
@@ -145,10 +145,16 @@ need to be compiled into archives separately.
 
 For `kit build`, `kit run`, and `kit test`, Clang compiles the table with system include
 search disabled. LLD receives explicit paths for startup objects, runtime libraries, and
-project archives. The CLI runs the original command again in a temporary runtime linked
-with the project table and carrying the compiler image. This repeats compilation but lets
-precompilation, test isolation and JIT execution use their normal image loaders. The linked
-table defines `kit_project_linked` to prevent recursion.
+project archives. The CLI compiles the project once (Stage 1c). It writes the
+same image used to generate bindings and a private JSON request into the temporary link
+directory. The linked compiler resumes without reading sources or the manifest:
+
+- `run` passes the resolved entry, arguments and VM options.
+- `build` passes the already-pruned image and output path; the child precompiles and packages it.
+- `test` passes selected test references, display names, source locations and reporting options.
+
+The parent waits for the child, forwards its status and removes the workspace. Neither the
+request nor its image is needed by a packaged application.
 
 `CC` and `CXX` independently override the compiler and link driver (one executable name
 or path per variable). Builds without bundled LLVM use `cc` and `c++` by default, including
@@ -273,6 +279,14 @@ The two ownership cases remain distinct:
 2. **Transferred:** C returns an allocation that Kit adopts, or Kit hands an allocation to C
    and C becomes responsible for freeing it. Neither side may free while the other owns it.
 
+### Initial API direction (not implemented)
+
+Start with an owned `kit.native.NativeBuffer` with `allocate(size: Long)`, zero-initialized
+storage, bounds-checked `UByte` access and idempotent `close()`. For the first C borrow,
+accept `NativeBuffer` directly as a parameter: keep the wrapper rooted and pass only its
+payload pointer to C. Reject closed buffers before entering C. Defer pointer types, slices,
+ownership transfer and explicit C-string copies to later slices.
+
 ### Wrapper representation
 
 - `NativeBuffer` is a built-in, final runtime type (not user-definable as an owner). It has a
@@ -391,9 +405,7 @@ unwinds without returning to the call site.
 ## 8. Later slices and open decisions
 
 - **Stage 2 — native memory and GC managed buffers**, as described in §6.
-- The exact native pointer surface API for Stage 2: raw pointer type vs borrowed
-  `byref`/spans that retain the `NativeBuffer` owner, and where `NativeBuffer`/C-string
-  wrappers live in `std`.
+- How owner-retaining slices and C-string helpers should extend direct `NativeBuffer` borrowing.
 - The exact GC wrapper layout and reclamation queue/grace-period details, especially before
   concurrent GC arrives. The language-level rule is settled: `NativeBuffer` is GC-recognized
   internal cleanup, not a user finalizer.

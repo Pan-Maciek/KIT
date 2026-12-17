@@ -98,7 +98,8 @@ const char* override_driver(const char* env) {
 
 }  // namespace
 
-std::string run_linked_compiler(std::string_view source, std::string_view archives, std::string_view args) try {
+std::string run_linked_compiler(std::string_view source, std::string_view archives,
+                                std::string_view program, std::string_view request) try {
   auto dir = fs::canonical(image::self_exe_path()).parent_path() / "kit-native";
   for (auto name : {"bundled.h", "kitrt.o", "libkitcore.a", "libkitnative.a", "libasmjit.a", "link.flags"}) {
     if (!fs::is_regular_file(dir / name)) return "missing runtime artifact: " + (dir / name).string();
@@ -169,9 +170,18 @@ std::string run_linked_compiler(std::string_view source, std::string_view archiv
   if (*ld) return "failed to link project static libraries with " +
                   (bundled_ld ? (llvm / "ld.lld").string() : link.front());
   if (auto result = attach_compiler(exe); !result) return result.error();
-  auto command = unpack(args);
-  command.insert(command.begin(), exe);
-  auto rc = spawn(command);
+  // Keep the compiled image and operation metadata private to this invocation.
+  // Neither project sources nor potentially large test lists go through argv.
+  auto kimg = tmp.path / "program.kimg";
+  auto json = tmp.path / "request.json";
+  auto write = [](const fs::path& path, std::string_view data) {
+    std::ofstream out(path, std::ios::binary);
+    out << data;
+    out.close();
+    return out.good();
+  };
+  if (!write(kimg, program) || !write(json, request)) return "cannot write native project handoff";
+  auto rc = spawn({exe, "--resume-native", kimg, json});
   return rc ? std::to_string(*rc) : rc.error();
 } catch (const fs::filesystem_error& e) {
   return e.what();

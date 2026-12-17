@@ -39,6 +39,10 @@ fun main(args: Array<String>) {
         cmdVersion(args)
         return
     }
+    if (cmd == "--resume-native" && args.size == 3) {
+        resumeNative(args[1], args[2])
+        return
+    }
     if (cmd == "run") {
         cmdRun(args)
         return

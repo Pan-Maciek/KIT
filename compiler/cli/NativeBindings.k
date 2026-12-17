@@ -45,7 +45,6 @@ fun nativeBindingSource(image: ImgImage): CompileError!String {
         src.appendLine(") __asm__(KIT_PREFIX \"$name\");")
         rows.appendLine("    {\"$name\", (void (*)(void))$id, \"$sig\"},")
     }
-    src.appendLine("const int kit_project_linked = 1;")
     src.appendLine("const KitNativeSymbol kit_project_symbols[] = {")
     src.append(rows.toString())
     src.appendLine("    {0, 0, 0}};")

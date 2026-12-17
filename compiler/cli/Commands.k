@@ -97,15 +97,53 @@ fun cmdVersion(args: Array<String>) {
     }
 }
 
-// A project with archives needs its own runtime before any VM loads its image.
-// The temporary compiler resumes this command with the same arguments and cwd.
-private fun linkProjectIfNeeded(image: ImgImage, libs: ArrayList<String>?, args: Array<String>): CompileError!Unit {
-    if (libs == null || libs.isEmpty()) return
+// The parent compiles once. Only the linked child can load the image into a VM.
+private fun linkProject(
+    image: ImgImage, bytes: ReadOnlyArray<UByte>, libs: ArrayList<String>, request: JsonObject
+): CompileError!Unit {
     val source = try nativeBindingSource(image)
-    val result = toolLinkProject(source, libs, args) ?: return
+    val result = toolLinkProject(source, libs, bytes, request.toJson())
     val status = parseUnsignedLong(result)
     if (status >= 0L) exitProcess(status.toInt())
     return CompileError("kit: $result", null)
+}
+
+private fun invalidRequest(): Nothing = exitWithError("kit: invalid native project request")
+
+// Private continuation: never rediscover a manifest, recompile sources or relink.
+fun resumeNative(path: String, requestPath: String) {
+    val text = try? readFileText(requestPath) ?: invalidRequest()
+    val value = try? parseJson(text) ?: invalidRequest()
+    val req = value.asObject() ?: invalidRequest()
+    val op = req.getString("op")
+    if (op == "build") {
+        val built = try loadSingleKimg(path) catch { else -> exitWithError(ex.message) }
+        packageExecutable(built.image, built.bytes, req.getString("out") ?: invalidRequest())
+        return
+    }
+    val bytes = try? readFileBytes(path) ?: exitWithError("kit: cannot read '$path'")
+    if (op == "run") {
+        val args = ArrayList<String>()
+        val values = req.getArray("args") ?: invalidRequest()
+        for (arg in values.items) args.add(arg.asString() ?: invalidRequest())
+        val entry = req.getString("entry") ?: invalidRequest()
+        val init = req.getLong("heapInit") ?: invalidRequest()
+        val max = req.getLong("heapMax") ?: invalidRequest()
+        val flags = req.getInt("flags") ?: invalidRequest()
+        exitProcess(toolRunImage(bytes, entry, args, init, max, flags, "kit"))
+    }
+    if (op != "test") invalidRequest()
+    val tests = ArrayList<TestInfo>()
+    val rows = req.getArray("tests") ?: invalidRequest()
+    for (row in rows.items) {
+        val t = row.asObject() ?: invalidRequest()
+        tests.add(TestInfo(
+            t.getString("ref") ?: invalidRequest(), t.getString("name") ?: invalidRequest(),
+            t.getString("file") ?: invalidRequest(), t.getInt("line") ?: invalidRequest(),
+            t.getInt("col") ?: invalidRequest()
+        ))
+    }
+    runTests(bytes, tests, req.getBool("gcStress") ?: invalidRequest(), req.getBool("json") ?: invalidRequest())
 }
 
 fun cmdRun(args: Array<String>) {
@@ -206,7 +244,14 @@ fun cmdRun(args: Array<String>) {
         exitProcess(1)
     }
 
-    try linkProjectIfNeeded(img, built.staticLibs, args) catch { else -> exitWithError(ex.message) }
+    val libs = built.staticLibs
+    if (libs != null && !libs.isEmpty()) {
+        val values = jsonArray()
+        for (arg in fnArgs) values.add(arg)
+        val request = jsonObject().put("op", "run").put("entry", resolved).put("args", values)
+        request.put("heapInit", heapInit).put("heapMax", heapMax).put("flags", flags)
+        try linkProject(img, built.bytes, libs, request) catch { else -> exitWithError(ex.message) }
+    }
     val rc = toolRunImage(built.bytes, resolved, fnArgs, heapInit, heapMax, flags, "kit")
     exitProcess(rc)
 }
@@ -286,8 +331,17 @@ fun cmdBuild(args: Array<String>) {
 
     // Precompile and package exactly the same function indices.
     pruneExecutableFunctions(finalImg, entry)
-    try linkProjectIfNeeded(finalImg, built.staticLibs, args) catch { else -> exitWithError(ex.message) }
-    val code = toolPrecompile(encodeImage(finalImg))
+    val bytes = encodeImage(finalImg)
+    val libs = built.staticLibs
+    if (libs != null && !libs.isEmpty()) {
+        val request = jsonObject().put("op", "build").put("out", out)
+        try linkProject(finalImg, bytes, libs, request) catch { else -> exitWithError(ex.message) }
+    }
+    packageExecutable(finalImg, bytes, out)
+}
+
+private fun packageExecutable(finalImg: ImgImage, bytes: ReadOnlyArray<UByte>, out: String) {
+    val code = toolPrecompile(bytes)
     if (code == null) {
         eprintln("kit: failed to precompile image")
         exitProcess(1)
@@ -365,20 +419,14 @@ fun cmdTest(args: Array<String>) {
     }
 
     val tests = ArrayList<TestInfo>()
-    val imageBytes = if (paths.size() == 1 && isProjectPath(paths[0])) {
+    val built = if (paths.size() == 1 && isProjectPath(paths[0])) {
         val proj = try loadProjectImage(paths[0], true, tests, null) catch { else -> testFailure(asJson, listOnly, ex.message) }
-        if (!listOnly) {
-            try linkProjectIfNeeded(proj.image, proj.project.root.staticLibs, args) catch {
-                else -> testFailure(asJson, listOnly, ex.message)
-            }
-        }
-        proj.bytes
+        CompiledImage(proj.image, proj.bytes, proj.project.root.staticLibs)
     } else {
         for (p in paths) {
             if (!p.endsWith(".k")) testFailure(asJson, listOnly, "kit: test takes .k files or one project, not '$p'")
         }
-        val built = try compileKFiles(paths, true, tests, null) catch { else -> testFailure(asJson, listOnly, ex.message) }
-        built.bytes
+        try compileKFiles(paths, true, tests, null) catch { else -> testFailure(asJson, listOnly, ex.message) }
     }
 
     val selected = ArrayList<TestInfo>()
@@ -391,7 +439,7 @@ fun cmdTest(args: Array<String>) {
         if (asJson) {
             val arr = jsonArray()
             for (t in selected) {
-                arr.add(jsonObject().put("name", t.name).put("file", t.file).put("line", t.line).put("col", t.col))
+                arr.add(testMetadata(t))
             }
             println(jsonObject().put("tests", arr).toJson())
         } else {
@@ -400,6 +448,20 @@ fun cmdTest(args: Array<String>) {
         exitProcess(0)
     }
 
+    val libs = built.staticLibs
+    if (libs != null && !libs.isEmpty()) {
+        val rows = jsonArray()
+        for (t in selected) rows.add(testMetadata(t).put("ref", t.irRef))
+        val request = jsonObject().put("op", "test").put("tests", rows).put("gcStress", gcStress).put("json", asJson)
+        try linkProject(built.image, built.bytes, libs, request) catch { else -> testFailure(asJson, false, ex.message) }
+    }
+    runTests(built.bytes, selected, gcStress, asJson)
+}
+
+private fun testMetadata(t: TestInfo): JsonObject =
+    jsonObject().put("name", t.name).put("file", t.file).put("line", t.line).put("col", t.col)
+
+private fun runTests(imageBytes: ReadOnlyArray<UByte>, selected: ArrayList<TestInfo>, gcStress: Boolean, asJson: Boolean) {
     var passed = 0
     var failed = 0
     val results = jsonArray()
@@ -411,7 +473,7 @@ fun cmdTest(args: Array<String>) {
             failed++
         }
         if (asJson) {
-            val obj = jsonObject().put("name", t.name).put("file", t.file).put("line", t.line).put("col", t.col)
+            val obj = testMetadata(t)
             if (err == null) {
                 obj.put("status", "pass")
             } else {

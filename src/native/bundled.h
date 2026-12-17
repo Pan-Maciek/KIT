@@ -24,7 +24,6 @@ typedef struct {
 
 extern const KitNativeSymbol kit_native_symbols[];
 extern const KitNativeSymbol kit_project_symbols[];
-extern const int kit_project_linked;
 
 #ifdef __cplusplus
 }

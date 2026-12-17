@@ -467,14 +467,15 @@ std::expected<Value, std::string> rt_get_env(NativeContext& ctx, std::span<const
 }
 
 std::expected<Value, std::string> rt_link_project(NativeContext& ctx, std::span<const Value> args) {
-  if (kit_project_linked) return Value{Type::ref_array(Type::u8()).or_null(), 0};
   auto source = byte_slice(args[0], args[1], "kit.rt.linkProject");
   auto archives = byte_slice(args[2], args[3], "kit.rt.linkProject");
-  auto command = byte_slice(args[4], args[5], "kit.rt.linkProject");
+  auto program = byte_slice(args[4], args[5], "kit.rt.linkProject");
+  auto request = byte_slice(args[6], args[7], "kit.rt.linkProject");
   if (!source) return std::unexpected(source.error());
   if (!archives) return std::unexpected(archives.error());
-  if (!command) return std::unexpected(command.error());
-  return alloc_u8_array(ctx, run_linked_compiler(*source, *archives, *command));
+  if (!program) return std::unexpected(program.error());
+  if (!request) return std::unexpected(request.error());
+  return alloc_u8_array(ctx, run_linked_compiler(*source, *archives, *program, *request));
 }
 
 // kit.rt.precompile(%kimg: ref<ReadOnlyArray<u8>>, %kimgLen: i32): ref<Array<u8>?>
@@ -768,7 +769,8 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
   out.emplace("kit.rt.makeDirectories", NativeEntry{{u8view, Type::i32()}, Type::bool_(), rt_make_directories});
   out.emplace("kit.rt.getEnv", NativeEntry{{u8view, Type::i32()}, u8arr_null, rt_get_env});
   out.emplace("kit.rt.linkProject",
-              NativeEntry{{u8view, Type::i32(), u8view, Type::i32(), u8view, Type::i32()}, u8arr_null, rt_link_project});
+              NativeEntry{{u8view, Type::i32(), u8view, Type::i32(), u8view, Type::i32(), u8view, Type::i32()},
+                          u8arr, rt_link_project});
   out.emplace("kit.rt.precompile", NativeEntry{{u8view, Type::i32()}, u8arr_null, rt_precompile});
   out.emplace("kit.rt.runImage",
               NativeEntry{{u8view, Type::i32(), u8view, Type::i32(), u8view, Type::i32(), Type::i64(), Type::i64(),
