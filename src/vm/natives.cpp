@@ -531,6 +531,18 @@ std::expected<Value, std::string> rt_remove_tree(NativeContext&, std::span<const
   return Value::of_bool(!ec);
 }
 
+// Preserve empty arguments. A final NUL terminates the last argument.
+std::vector<std::string> unpack_args(std::string_view bytes) {
+  std::vector<std::string> pieces;
+  while (!bytes.empty()) {
+    auto end = bytes.find('\0');
+    pieces.emplace_back(bytes.substr(0, end));
+    if (end == std::string_view::npos) break;
+    bytes.remove_prefix(end + 1);
+  }
+  return pieces;
+}
+
 // NUL-terminated arguments, no shell. Negative results set last_io_errno.
 std::expected<Value, std::string> rt_spawn_process(NativeContext& ctx, std::span<const Value> args) {
   auto fail = [&](int error, int code) {
@@ -539,14 +551,7 @@ std::expected<Value, std::string> rt_spawn_process(NativeContext& ctx, std::span
   };
   auto argv_sv = byte_slice(args[0], args[1], "kit.rt.spawnProcess");
   if (!argv_sv) return std::unexpected(argv_sv.error());
-  std::vector<std::string> pieces;
-  std::string_view bytes = *argv_sv;
-  while (!bytes.empty()) {
-    auto end = bytes.find('\0');
-    pieces.emplace_back(bytes.substr(0, end));
-    if (end == std::string_view::npos) break;
-    bytes.remove_prefix(end + 1);
-  }
+  auto pieces = unpack_args(*argv_sv);
   if (pieces.empty()) return fail(EINVAL, -1);
   std::vector<char*> argv;
   for (auto& piece : pieces) argv.push_back(piece.data());
@@ -607,16 +612,7 @@ std::expected<Value, std::string> rt_run_image(NativeContext&, std::span<const V
                             reinterpret_cast<const uint8_t*>(kimg_sv->data()) + kimg_sv->size());
   std::string entry(*entry_sv);
   std::string prog(*prog_sv);
-  std::vector<std::string> fn_args;
-  for (std::size_t pos = 0; pos < args_sv->size();) {
-    std::size_t nul = args_sv->find('\0', pos);
-    if (nul == std::string_view::npos) {
-      fn_args.emplace_back(args_sv->substr(pos));
-      break;
-    }
-    fn_args.emplace_back(args_sv->substr(pos, nul - pos));
-    pos = nul + 1;
-  }
+  auto fn_args = unpack_args(*args_sv);
 
   int64_t heap_init = args[6].as_i64();
   int64_t heap_max = args[7].as_i64();

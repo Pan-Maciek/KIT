@@ -236,6 +236,9 @@ Run `build/kit_tests opcode_spellings` and `build/kit_tests roundtrip`, then
 exercise the operation in `tests/jit/`. Check [image compatibility](internals/image.md)
 before changing serialized fields or opcode numbers.
 
+Update the [register read rules](../src/jit/share/reads.h) for new operand shapes.
+The inliner, liveness analysis and SSA share these rules.
+
 An instruction with more than one successor or definition (the `.try` calls,
 [Error values](internals/ir.md#error-values)) also touches every place that walks the control flow
 graph: `block_successors`, `loop_headers` and `edge_def` in

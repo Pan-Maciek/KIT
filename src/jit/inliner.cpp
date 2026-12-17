@@ -3,6 +3,8 @@
 #include <string>
 #include <utility>
 
+#include "jit/share/reads.h"
+
 namespace kit {
 namespace {
 
@@ -88,53 +90,6 @@ Instr relocate(Instr in, const Offsets& o) {
     case Shape::Ret: in.a = r(in.a); break;  // `throw`: the caller rewrites `ret` and `ret.err` itself
   }
   return in;
-}
-
-// Calls f(reg) for every register `in` reads (the verifier's for_each_read).
-template <typename F>
-void for_each_read(const Function& fn, const Instr& in, F&& f) {
-  switch (op_info(in).shape) {
-    case Shape::Const:
-    case Shape::ConstStr:
-    case Shape::New:
-    case Shape::GlobalLoad:
-    case Shape::Jmp:
-    case Shape::Trap: break;
-    case Shape::Mov:
-    case Shape::Unary:
-    case Shape::Br:
-    case Shape::Switch:
-    case Shape::FieldLoad:
-    case Shape::GlobalStore:
-    case Shape::TypeOp:
-    case Shape::Effect:
-    case Shape::ClosureCap: f(in.a); break;
-    case Shape::Ret:
-      if (in.a != kNoReg) f(in.a);
-      break;
-    case Shape::Binary:
-      f(in.a);
-      if (!in.imm_b()) f(in.b);
-      break;
-    case Shape::Store:
-      f(in.a);
-      if (!in.imm_b()) f(in.b);
-      f(in.c);
-      break;
-    case Shape::FieldStore:
-    case Shape::RefStore:
-      f(in.a);
-      f(in.c);
-      break;
-    case Shape::Call:
-    case Shape::ClosureNew:
-      for (Reg r : fn.calls[static_cast<std::size_t>(in.imm)].args) f(r);
-      break;
-    case Shape::ClosureCall:
-      f(in.a);
-      for (Reg r : fn.calls[static_cast<std::size_t>(in.imm)].args) f(r);
-      break;
-  }
 }
 
 // The registers of `fn` that some path reads before writing them. A fresh activation

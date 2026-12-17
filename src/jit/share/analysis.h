@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "ir/op.h"
+#include "jit/share/reads.h"
 #include "vm/vm.h"
 
 namespace kit {
@@ -18,59 +19,6 @@ struct JitImpl;
 using RegBits = std::vector<uint64_t>;
 inline void bit_set(RegBits& b, std::size_t r) { b[r / 64] |= uint64_t{1} << (r % 64); }
 inline bool bit_test(const RegBits& b, std::size_t r) { return ((b[r / 64] >> (r % 64)) & 1) != 0; }
-
-// Calls f(reg) for every register `in` reads.
-template <typename F>
-void for_each_read(const Function& fn, const Instr& in, F&& f) {
-  const OpInfo& info = op_info(in);
-  switch (info.shape) {
-    case Shape::Const:
-    case Shape::ConstStr:
-    case Shape::New:
-    case Shape::GlobalLoad:
-    case Shape::Jmp:
-    case Shape::Trap:
-      break;
-    case Shape::Mov:
-    case Shape::Unary:
-    case Shape::Br:
-    case Shape::Switch:
-    case Shape::FieldLoad:
-    case Shape::GlobalStore:
-    case Shape::TypeOp:
-    case Shape::Effect:
-      f(in.a);
-      break;
-    case Shape::Ret:
-      if (in.a != kNoReg) f(in.a);
-      break;
-    case Shape::Binary:
-      f(in.a);
-      if (!in.imm_b()) f(in.b);
-      break;
-    case Shape::Store:
-      f(in.a);
-      if (!in.imm_b()) f(in.b);
-      f(in.c);
-      break;
-    case Shape::FieldStore:
-    case Shape::RefStore:
-      f(in.a);
-      f(in.c);
-      break;
-    case Shape::Call:
-    case Shape::ClosureNew:
-      for (Reg r : fn.calls[static_cast<std::size_t>(in.imm)].args) f(r);
-      break;
-    case Shape::ClosureCap:
-      f(in.a);
-      break;
-    case Shape::ClosureCall:
-      f(in.a);
-      for (Reg r : fn.calls[static_cast<std::size_t>(in.imm)].args) f(r);
-      break;
-  }
-}
 
 // The blocks the terminator of `b` goes to (`out` is cleared first).
 void block_successors(const Function& fn, const Block& b, std::vector<BlockId>& out);

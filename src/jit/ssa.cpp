@@ -9,6 +9,8 @@
 #include <unordered_set>
 #include <utility>
 
+#include "jit/share/reads.h"
+
 namespace kit {
 namespace {
 
@@ -16,43 +18,6 @@ using Bits = std::vector<uint64_t>;
 constexpr std::size_t kShareLimit = 6000;  // values: above this registers are not shared (the matrix is quadratic)
 void bit_set(Bits& b, std::size_t i) { b[i / 64] |= uint64_t{1} << (i % 64); }
 bool bit_test(const Bits& b, std::size_t i) { return ((b[i / 64] >> (i % 64)) & 1) != 0; }
-
-// Which of `in.a`, `in.b`, `in.c` the opcode reads as registers (bit 0, 1, 2). Call
-// arguments are not here (see has_args).
-unsigned use_mask(const Instr& in) {
-  switch (op_info(in).shape) {
-    case Shape::Const:
-    case Shape::ConstStr:
-    case Shape::New:
-    case Shape::GlobalLoad:
-    case Shape::Jmp:
-    case Shape::Call:
-    case Shape::ClosureNew:
-    case Shape::Trap: return 0;
-    case Shape::Mov:
-    case Shape::Unary:
-    case Shape::Br:
-    case Shape::Switch:
-    case Shape::FieldLoad:
-    case Shape::GlobalStore:
-    case Shape::TypeOp:
-    case Shape::Effect:
-    case Shape::ClosureCap:
-    case Shape::ClosureCall: return 1;
-    case Shape::Ret: return in.a != kNoReg ? 1 : 0;
-    case Shape::Binary: return in.imm_b() ? 1 : 3;
-    case Shape::Store: return in.imm_b() ? 5 : 7;
-    case Shape::FieldStore:
-    case Shape::RefStore: return 5;
-  }
-  return 0;
-}
-
-bool has_args(const Instr& in) {
-  const Shape s = op_info(in).shape;
-  return s == Shape::Call || s == Shape::ClosureNew || s == Shape::ClosureCall;
-}
-
 
 void successors_of(const Function& fn, const Instr& t, std::vector<uint32_t>& out) {
   out.clear();
@@ -186,11 +151,7 @@ std::optional<Ssa> build_ssa(const Function& fn, std::span<const std::span<const
       auto use = [&](Reg r) {
         if (!bit_test(defs[bi], r)) bit_set(uses[bi], r);
       };
-      const unsigned mask = use_mask(in);
-      for (int k = 0; k < 3; ++k)
-        if (mask >> k & 1) use(reg_field(in, k));
-      if (has_args(in))
-        for (Reg r : fn.calls[static_cast<std::size_t>(in.imm)].args) use(r);
+      for_each_read(fn, in, use);
       auto define = [&](Reg r) {
         if (r == kNoReg || bit_test(defs[bi], r)) return;
         bit_set(defs[bi], r);

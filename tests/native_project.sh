@@ -76,7 +76,10 @@ fun scopedHandles() {
 
 fun main(args: Array<String>) {
     scopedHandles()
-    if (args.size != 0) println(args[0])
+    if (args.size != 0) {
+        if (args.size != 3 || args[1] != "" || args[2] != "") exitProcess(34)
+        println(args[0])
+    }
     if (mix(add(2, 3), 0.5) != 10.5) exitProcess(9)
     val bytes = NativeBuffer.fromCString("A")
     if (firstByte(null) != -1 || firstByte(bytes) != 65) exitProcess(10)
@@ -201,7 +204,7 @@ resume() {
     CC="$work/hide-manifest" PROJECT="$work" REAL_CC="$cc" "$kit" "$@"
     mv "$work/hidden" "$work/kit.toml"
 }
-resume run "$work" -- 'a "quoted" argument' > "$work/run"
+resume run "$work" -- 'a "quoted" argument' '' '' > "$work/run"
 grep -Fx 'a "quoted" argument' "$work/run"
 grep -Fx 'native passed' "$work/run"
 resume test "$work" --filter mixed --json > "$work/selected"
