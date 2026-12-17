@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import * as vscode from "vscode";
-import { LanguageClient, TransportKind } from "vscode-languageclient/node";
+import { LanguageClient, State, TransportKind } from "vscode-languageclient/node";
 import { registerTasks } from "./tasks";
 import { directoryOfTarget, registerTestExplorer, resolveTargetForUri, runKit, runTestsForUri } from "./testExplorer";
 
@@ -13,6 +13,34 @@ let queued = Promise.resolve();
 let deactivating = false;
 const terminals = new Map<string, vscode.Terminal>();
 let documentation: vscode.OutputChannel | undefined;
+let statusItem: vscode.StatusBarItem | undefined;
+/** `kit --version` of the server that is running, or last started. */
+let kitVersion = "";
+
+type ServerState = "starting" | "ready" | "stopped";
+
+/** The status bar item shows the server's state and `kit --version`; clicking it restarts the server. */
+function setStatus(state: ServerState): void {
+    if (!statusItem) {
+        return;
+    }
+    const version = kitVersion.replace(/^kit\s+/i, "");
+    const label = version ? `Kit ${version}` : "Kit";
+    switch (state) {
+        case "starting":
+            statusItem.text = `$(sync~spin) ${label}`;
+            statusItem.tooltip = "Kit language server: starting. Click to restart.";
+            break;
+        case "ready":
+            statusItem.text = `$(check) ${label}`;
+            statusItem.tooltip = `Kit language server: ready (${kitVersion || "unknown version"}). Click to restart.`;
+            break;
+        case "stopped":
+            statusItem.text = `$(error) ${label}`;
+            statusItem.tooltip = "Kit language server: stopped. Click to restart.";
+            break;
+    }
+}
 
 function kitCommand(): string {
     const configured = vscode.workspace.getConfiguration("kit").get<string>("path", "kit");
@@ -52,9 +80,12 @@ async function restartClient(): Promise<void> {
         return;
     }
 
+    setStatus("starting");
     try {
         const command = kitCommand();
-        await probe(command, ["--version"], { timeout: 5000, windowsHide: true });
+        const probed = await probe(command, ["--version"], { timeout: 5000, windowsHide: true });
+        kitVersion = String(probed.stdout).trim().split(/\r?\n/)[0] ?? "";
+        setStatus("starting");
         if (deactivating) {
             return;
         }
@@ -73,8 +104,16 @@ async function restartClient(): Promise<void> {
             },
         );
         current = client;
+        client.onDidChangeState((event) => {
+            // A client that was replaced or disposed no longer speaks for the server.
+            if (current !== client) {
+                return;
+            }
+            setStatus(event.newState === State.Running ? "ready" : event.newState === State.Starting ? "starting" : "stopped");
+        });
         await client.start();
     } catch (error) {
+        setStatus("stopped");
         await stopClient().catch(console.error);
         if (!deactivating) {
             const detail = error instanceof Error ? error.message : String(error);
@@ -247,6 +286,15 @@ function registerCommand<A extends unknown[]>(
 
 export function activate(context: vscode.ExtensionContext): Promise<void> {
     deactivating = false;
+    statusItem = vscode.window.createStatusBarItem("kit.server", vscode.StatusBarAlignment.Right, 0);
+    statusItem.name = "Kit Language Server";
+    statusItem.command = "kit.restartServer";
+    statusItem.show();
+    setStatus("starting");
+    context.subscriptions.push(new vscode.Disposable(() => {
+        statusItem?.dispose();
+        statusItem = undefined;
+    }));
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((event) => {
         if (event.affectsConfiguration("kit.path")) {
             void queueRestart();

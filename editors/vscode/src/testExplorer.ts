@@ -128,6 +128,8 @@ interface ItemData {
 class TestExplorer implements vscode.Disposable {
     private readonly controller = vscode.tests.createTestController("kitTests", "Kit Tests");
     private readonly profile: vscode.TestRunProfile;
+    /** Same tests, run with `kit test --gc-stress` (collect at every allocation). */
+    private readonly stressProfile: vscode.TestRunProfile;
     private readonly data = new WeakMap<vscode.TestItem, ItemData>();
     private readonly disposables: vscode.Disposable[] = [];
     private readonly changed = new Map<string, vscode.Uri>();
@@ -144,6 +146,12 @@ class TestExplorer implements vscode.Disposable {
             vscode.TestRunProfileKind.Run,
             (request, token) => this.run(request, token),
             true,
+        );
+        this.stressProfile = this.controller.createRunProfile(
+            "Run with GC stress",
+            vscode.TestRunProfileKind.Run,
+            (request, token) => this.run(request, token),
+            false,
         );
         this.controller.refreshHandler = (token) => this.enqueue(() => this.discover(token));
         this.controller.resolveHandler = (item) => {
@@ -443,7 +451,7 @@ class TestExplorer implements vscode.Disposable {
                 if (cancel.token.isCancellationRequested) {
                     selected.forEach((item) => run.skipped(item));
                 } else {
-                    await this.runTarget(run, target, [...selected], cancel.token);
+                    await this.runTarget(run, target, [...selected], cancel.token, request.profile === this.stressProfile);
                 }
             }
         } finally {
@@ -460,6 +468,7 @@ class TestExplorer implements vscode.Disposable {
         target: string,
         items: vscode.TestItem[],
         token: vscode.CancellationToken,
+        gcStress = false,
     ): Promise<void> {
         const errorAll = (message: string): void => {
             run.appendOutput(terminalText(`${message}\n`));
@@ -477,6 +486,9 @@ class TestExplorer implements vscode.Disposable {
         }
 
         const args = ["test", "--json", target];
+        if (gcStress) {
+            args.push("--gc-stress");
+        }
         const root = this.controller.items.get(target);
         // --filter takes one substring, so larger subsets run everything and report the selection.
         if (items.length === 1 && root && this.leaves(root).length > 1) {

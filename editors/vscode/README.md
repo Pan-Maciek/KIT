@@ -11,10 +11,17 @@ The extension does not bundle a compiler. It runs the `kit` executable you have 
 Opening a Kit file or a workspace with a `kit.toml` starts `kit lsp`, which provides:
 
 - diagnostics, hover, go to definition, document symbols, semantic highlighting and formatting;
-- completion, signature help, find references, rename and inlay hints;
-- quick fixes and organize imports, go to type definition and implementation, workspace symbols,
-  and **Run** / **Run Test** CodeLens actions;
-- symbol highlighting, folding of declarations and imports, and call hierarchy.
+- completion (calls insert their parentheses and parameter placeholders; symbols of packages you
+  have not imported yet are offered and add the import), signature help, find references, rename,
+  and inlay hints for inferred types and call-argument parameter names;
+- quick fixes, organize imports and a whole-file **fix all** (`source.fixAll`, the safe fixes of
+  `kit fmt --fix`), go to type definition and implementation, workspace symbols, and **Run** /
+  **Run Test** CodeLens actions;
+- unused variables and imports are faded;
+- symbol highlighting, folding of declarations and imports, call hierarchy and type hierarchy.
+
+The status bar shows the server state (starting, ready, stopped) with the `kit --version` it runs.
+Click it to restart the server.
 
 Semantic highlighting colors identifiers (types, functions, properties, variables) by what they
 resolve to. It adds to the TextMate grammar, which still colors keywords, literals, comments and
@@ -31,6 +38,9 @@ not compile, its entry shows the error and keeps the last list of tests.
 
 A run of one test passes `--filter` to kit. A run of several, but not all, tests of a project runs
 all of them and reports only the ones you picked.
+
+Besides **Run** there is a **Run with GC stress** profile, which adds `--gc-stress` to `kit test`
+(a collection at every allocation; slow).
 
 ### Run and test from the editor
 
@@ -92,12 +102,15 @@ host's PATH. To use a different binary, set `kit.path` to an absolute path, a pa
 `~/`, or a path relative to the first workspace folder, such as `./build/kit`. Changing the setting
 restarts the server and reloads the tests.
 
-To format on save, add this to your settings:
+For `[kit]` files the extension turns on semantic highlighting, makes itself the default formatter
+(`kit.kit-lang`), and on an explicit save (not auto save) applies **fix all** and **organize
+imports**. Fix all includes prefixing unused variables with `_`, so a variable you have not used
+yet is renamed when you save; override `editor.codeActionsOnSave` for `[kit]` to turn that off.
+Formatting on save is left to you:
 
 ```json
 {
   "[kit]": {
-    "editor.defaultFormatter": "kit.kit-lang",
     "editor.formatOnSave": true
   }
 }

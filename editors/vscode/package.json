@@ -93,6 +93,16 @@
         }
       }
     },
+    "configurationDefaults": {
+      "[kit]": {
+        "editor.semanticHighlighting.enabled": true,
+        "editor.defaultFormatter": "kit.kit-lang",
+        "editor.codeActionsOnSave": {
+          "source.fixAll": "explicit",
+          "source.organizeImports": "explicit"
+        }
+      }
+    },
     "snippets": [
       {
         "language": "kit",
