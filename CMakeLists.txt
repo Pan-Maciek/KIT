@@ -111,9 +111,9 @@ find_package(Threads REQUIRED)
 target_link_libraries(kitcore PUBLIC kitnative asmjit::asmjit Threads::Threads)
 
 # Standard library and test library sources (embedded as Resources in kit.kimg).
-file(GLOB_RECURSE KIT_STD_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/std/*.k")
+file(GLOB_RECURSE KIT_STD_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/std/kit/*.k")
 list(SORT KIT_STD_FILES)
-file(GLOB_RECURSE KIT_TESTLIB_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/std-test/*.k")
+file(GLOB_RECURSE KIT_TESTLIB_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/std/test/*.k")
 list(SORT KIT_TESTLIB_FILES)
 
 # The runtime of built executables and of `kit` itself: no compiler or verifier.

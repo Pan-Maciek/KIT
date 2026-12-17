@@ -509,7 +509,7 @@ val v = try {
 ```kotlin
 @Test
 fun adds() {
-    assertThat(1 + 1).isEqualTo(2)                      // std-test/Assert.k (test builds only)
+    assertThat(1 + 1).isEqualTo(2)                      // std/test/Assert.k (test builds only)
     assertThat(resultOf { try parseInt("x") }).hasError(InvalidNumber)
     val ex = assertThrows { arrayOf(1)[5] }
     assertThat(ex is IndexOutOfBoundsException).isTrue()

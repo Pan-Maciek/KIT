@@ -1,6 +1,6 @@
 # C interop and JIT intrinsics (draft)
 
-Status: Stages 1 through 2b and Stage 3a implemented, 2026-12-17. Opaque pointers are supported. Opaque handles support explicit ownership transfer. Related: [README](../../README.md#design-goals),
+Status: Stages 1 through 2b and Stage 3a implemented, 2026-12-17. Opaque pointers are supported. Opaque handles support explicit ownership transfer. Related: [README](../../README.md#language--runtime),
 [roadmap](../roadmap.md), [IR](../internals/ir.md), [image](../internals/image.md),
 [JIT](../internals/jit.md), and [memory](../internals/memory.md).
 

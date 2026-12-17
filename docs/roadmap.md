@@ -174,4 +174,4 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
 | Struct interfaces, `ref` params, `readonly`/`ref struct`, `Span<T>`, `StringView`, tuple migration | Design #3 & #4 | [structs.md](language/structs.md), [ir-v2.md P4–P5](design/ir-v2.md#phases) |
 | Full T2 backend (cross-block regalloc, escape analysis, vectorization) & `--pgo` | Wave 3 green threads (Design #6 ABI is done) | [jit-optimizations.md](internals/jit-optimizations.md#large) |
 | ZGC stages 2–5 (regions → concurrent mark → concurrent relocation → generations) | Wave 2 inline `String` + Wave 3 safepoint polls | [design.md §4](design/design.md#gc-a-zgc-style-collector) |
-| M:N scheduler, epoll I/O, static musl runtime, restructuring Phases 4 & 5 | Later | [README.md](../README.md#roadmap), [restructuring.md](restructuring.md) |
+| M:N scheduler, epoll I/O, static musl runtime, restructuring Phases 4 & 5 | Later | [status.md](status.md), [restructuring.md](restructuring.md) |

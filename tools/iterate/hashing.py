@@ -207,7 +207,6 @@ def compiler_sources_hash(root: str | os.PathLike[str] | None = None) -> str:
         "compiler/",
         "driver/",
         "std/",
-        "std-test/",
         "templates/",
         "bootstrap/",
         "src/",

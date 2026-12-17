@@ -34,7 +34,7 @@ private fun docIsMemberKind(k: AnalysisSymKind): Boolean =
 // The visible symbols of an index, arranged for lookup.
 private class DocDb(val index: AnalysisIndex, val showAll: Boolean) {
     val userTops = ArrayList<DefSite>()  // the loaded project's top-level symbols
-    val libraryTops = ArrayList<DefSite>()  // std and std-test
+    val libraryTops = ArrayList<DefSite>()  // std and std/test
     val stdTops = ArrayList<DefSite>()
     private val members = HashMap<String, ArrayList<DefSite>>()
     private val traits = HashMap<String, ArrayList<DefSite>>()
@@ -73,11 +73,11 @@ private class DocDb(val index: AnalysisIndex, val showAll: Boolean) {
         return v != "private" && v != "internal"
     }
 
-    // std-test is bundled but, unlike std, is not numbered among the stdlib files.
+    // std/test is bundled but, unlike std/kit, is not numbered among the stdlib files.
     private fun isLibrary(d: DefSite): Boolean {
         if (d.isStdlib) return true
         val source = index.sources[d.fileId] ?: return false
-        return source.path.startsWith("std-test/")
+        return source.path.startsWith("std/test/")
     }
 
     fun membersOf(type: DefSite): ArrayList<DefSite> =
@@ -408,7 +408,7 @@ fun docRenderIndex(
 
 // --- loading ------------------------------------------------------------------------
 
-// The program being documented: std and std-test, then whatever is added. Sources are
+// The program being documented: std and std/test, then whatever is added. Sources are
 // parsed with their trivia, which holds the doc comments.
 private class DocProgram {
     val program = Program()

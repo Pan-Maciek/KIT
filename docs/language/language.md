@@ -706,7 +706,7 @@ whose package-qualified name contains `TEXT`. The exit code is 1 if a test fails
 In a project, tests live in the `tests` directories (default `test/`) or in the root module's
 sources; dependencies' tests are not run.
 
-Test builds (`kit test`, `--with-tests`) also see the module `std-test` (`std-test/Assert.k`):
+Test builds (`kit test`, `--with-tests`) also see the module `std-test` (`std/test/Assert.k`):
 
 | `assertThat(x)` where `x` is | checks |
 |---|---|

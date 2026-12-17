@@ -2,7 +2,7 @@
 
 // Test-only .k front end: invokes the built self-hosted compiler (build/kit.kimg,
 // or KIT_KITC if set) in an isolated JIT-enabled Vm, reading std/**/*.k and
-// std-test/*.k directly from KIT_SOURCE_DIR.
+// std/test/*.k directly from KIT_SOURCE_DIR.
 
 #include <cstdint>
 #include <expected>
@@ -40,7 +40,7 @@ struct CompileResult {
   bool ok() const { return module.has_value(); }
 };
 
-// The assertion library (std-test/*.k) as the module `kTestModule`: add the
+// The assertion library (std/test/*.k) as the module `kTestModule`: add the
 // files and the module to a test build's inputs.
 inline constexpr std::string_view kTestModule = "std-test";
 std::vector<SourceFile> test_library_files();

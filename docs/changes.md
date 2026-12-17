@@ -375,7 +375,7 @@ Source display names live in `ProgramSource.k` (`sourceDisplayName`).
 
 Place a source under the path matching its package. For example, `kit.collection`
 lives in [std/kit/collection](../std/kit/collection). The library is still one
-module. Import each package explicitly. The test library stays in `std-test/`.
+module. Import each package explicitly. The test library lives in `std/test/`.
 
 [The CMake helper](../cmake/stdlib.cmake) and [bootstrap script](../tools/kitc-gen.sh)
 discover sources recursively and preserve each relative path in the executable.

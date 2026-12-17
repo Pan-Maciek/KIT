@@ -4,8 +4,9 @@ import kit.collection.*
 import kit.core.*
 
 // Fluent assertions for tests, modelled on AssertJ: `assertThat(x).isEqualTo(y)`.
-// This is the module `std-test`, visible only to test builds (`kit test`,
-// `--with-tests`). A failed assertion panics, which fails the test.
+// This is the module `std-test` (sources under `std/test/`), visible only to
+// test builds (`kit test`, `--with-tests`). A failed assertion panics, which
+// fails the test.
 //
 // `assertThat` is overloaded by the argument's type; every result is an `Assert`
 // (a `Result` gets a `ResultAssert`). `assertThrows` runs a body that must throw.

@@ -159,7 +159,7 @@ Verification suite:
 - **Idempotency:** `fmt(fmt(x)) == fmt(x)` across all fixtures.
 - **AST equivalence:** re-parsing `fmt(x)` produces an identical AST (modulo spans/parens/semis).
 - **Comment preservation:** every comment token in the input appears in the output in order.
-- **Repo corpus gate:** run `kit fmt --check` over `compiler/`, `driver/`, `std/`, `std-test/`,
+- **Repo corpus gate:** run `kit fmt --check` over `compiler/`, `driver/`, `std/`,
   and `examples/`.
 
 ---

@@ -1,4 +1,4 @@
-// Bundled std, std-test, and std.kimg loader backed by the executable's Resources section.
+// Bundled std, std/test, and std.kimg loader backed by the executable's Resources section.
 
 import driver.*
 
@@ -17,10 +17,11 @@ private fun ensureBundledResources() {
     gResourcesLoaded = true
     val entries = readSelfResources() ?: return
     for (r in entries) {
-        if (r.name.startsWith("std/")) {
-            gStdFiles.add(SourceFile(r.name, r.data, "std", null))
-        } else if (r.name.startsWith("std-test/")) {
+        // Check std/test before std/: both share the std/ prefix.
+        if (r.name.startsWith("std/test/")) {
             gStdTestFiles.add(SourceFile(r.name, r.data, testModule, null))
+        } else if (r.name.startsWith("std/")) {
+            gStdFiles.add(SourceFile(r.name, r.data, "std", null))
         } else if (r.name.startsWith("templates/")) {
             gTemplates[r.name] = r.data
         } else if (r.name == "std.kimg") {

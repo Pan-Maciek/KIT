@@ -149,7 +149,6 @@ def is_kit_only(p):
         "compiler/",
         "driver/",
         "std/",
-        "std-test/",
         "examples/",
         "templates/",
         "tests/data/",

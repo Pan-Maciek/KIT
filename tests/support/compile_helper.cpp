@@ -1,5 +1,5 @@
 // Test-only .k front end backed by the self-hosted compiler (build/kit.kimg,
-// or KIT_KITC if set), reading std/**/*.k and std-test/*.k directly from disk.
+// or KIT_KITC if set), reading std/kit/**/*.k and std/test/**/*.k directly from disk.
 
 #include "support/compile_helper.h"
 
@@ -65,12 +65,12 @@ std::vector<fs::path> list_k_files(const fs::path& dir) {
 }
 
 const std::vector<fs::path>& std_files() {
-  static const std::vector<fs::path> files = list_k_files(fs::path(KIT_SOURCE_DIR) / "std");
+  static const std::vector<fs::path> files = list_k_files(fs::path(KIT_SOURCE_DIR) / "std" / "kit");
   return files;
 }
 
 const std::vector<fs::path>& std_test_files() {
-  static const std::vector<fs::path> files = list_k_files(fs::path(KIT_SOURCE_DIR) / "std-test");
+  static const std::vector<fs::path> files = list_k_files(fs::path(KIT_SOURCE_DIR) / "std" / "test");
   return files;
 }
 
@@ -441,7 +441,7 @@ std::vector<SourceFile> test_library_files() {
   for (const fs::path& f : std_test_files()) {
     std::string src;
     if (!read_file(f, src)) fatal(std::format("cannot read '{}'", f.string()));
-    files.push_back({std::string("std-test/") + f.filename().string(), std::move(src), std::string(kTestModule)});
+    files.push_back({std::string("std/test/") + f.filename().string(), std::move(src), std::string(kTestModule)});
   }
   return files;
 }

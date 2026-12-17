@@ -195,7 +195,7 @@ def restore_compiler(
         # Make restored files newer than every compiler input so CMake skips
         # rebuilding them after a checkout.
         newest = 0.0
-        for rel in _git_files(root, ("compiler/", "driver/", "std/", "std-test/", "templates/", "bootstrap/", "src/", "cmake/")):
+        for rel in _git_files(root, ("compiler/", "driver/", "std/", "templates/", "bootstrap/", "src/", "cmake/")):
             try:
                 newest = max(newest, (root / rel).stat().st_mtime)
             except OSError:

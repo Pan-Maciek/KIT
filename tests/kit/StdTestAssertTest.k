@@ -1,4 +1,4 @@
-// Self-tests for std-test/Assert.k assertions.
+// Self-tests for std/test/Assert.k assertions.
 
 import kit.collection.*
 import kit.core.*

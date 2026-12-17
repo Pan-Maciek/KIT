@@ -36,9 +36,9 @@ unset KIT_KITC KIT_IMAGE
 
 STD=(); RES=()
 while IFS= read -r f; do
-  if [[ $f == std/* ]]; then STD+=(--std "$f"); fi
+  if [[ $f == std/kit/* ]]; then STD+=(--std "$f"); fi
   RES+=(--resource "$f=$f")
-done < <(find std std-test -type f -name '*.k' | LC_ALL=C sort)
+done < <(find std -type f -name '*.k' | LC_ALL=C sort)
 
 for kind in app lib; do
   RES+=(--resource-zip "templates/$kind.zip=templates/$kind")

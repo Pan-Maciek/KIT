@@ -1,6 +1,7 @@
 # Use the same source order and resource paths for kit, bootstrap and CLI tests.
-file(GLOB_RECURSE STD_FILES "${SRC_DIR}/std/*.k")
-file(GLOB_RECURSE STD_TEST_FILES "${SRC_DIR}/std-test/*.k")
+# std/kit is the runtime library; std/test is the test-only assertion module.
+file(GLOB_RECURSE STD_FILES "${SRC_DIR}/std/kit/*.k")
+file(GLOB_RECURSE STD_TEST_FILES "${SRC_DIR}/std/test/*.k")
 set(STD_ARGS)
 set(RES_ARGS)
 foreach(f IN LISTS STD_FILES)
