@@ -365,7 +365,9 @@ Run `ctest --test-dir build -R '^(tooling|unified_cli)$'` for [Kit tooling tests
 The LSP protocol tests use [fixture projects](../tests/data/lsp) for workspace discovery and apply editor changes in memory.
 The `verifier` test compiles
 `compiler/` without `entry/`, `cli/` and `lsp/` (`KIT_VERIFY_SOURCES` in [CMakeLists.txt](../CMakeLists.txt)), so
-code in `analysis/` and `fmt/` must not depend on those directories.
+code in `analysis/`, `fmt/` and `sema/` (including [ProgramSource.k](../compiler/sema/ProgramSource.k))
+must not depend on those directories or on `driver/`.
+Source display names live in `ProgramSource.k` (`sourceDisplayName`).
 
 ## Change the standard library
 

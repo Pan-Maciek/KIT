@@ -190,7 +190,10 @@ echo 'int twice(int x) { return 2*x; }' > "$work/b.c"
 "$cc" -c "$work/a.c" -o "$work/a.o"
 "$cc" -c "$work/b.c" -o "$work/b.o"
 "$ar" rcs "$work/lib dir/first.a" "$work/a.o"
-"$ar" rcs "$work/second.a"
+# An archive with no `twice` (macOS `ar` rejects a member-less create).
+echo 'static int kit_empty_archive;' > "$work/empty.c"
+"$cc" -c "$work/empty.c" -o "$work/empty.o"
+"$ar" rcs "$work/second.a" "$work/empty.o"
 reject twice
 echo invalid > "$work/second.a"
 reject 'invalid static archive'
