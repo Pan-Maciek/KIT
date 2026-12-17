@@ -1,291 +1,300 @@
 #include "jit/support.h"
 
 TEST(jit_switch) {
-  constexpr std::string_view kSwitchSrc = R"(
-fun dense(%x: i32): i32
-  regs %r: i32
-entry:
-  switch %x, def, [-2 -> m2, -1 -> m1, 0 -> z, 1 -> p1, 2 -> p2, 4 -> p4]
-m2:
-  %r = const.i32 100
-  ret %r
-m1:
-  %r = const.i32 200
-  ret %r
-z:
-  %r = const.i32 300
-  ret %r
-p1:
-  %r = const.i32 400
-  ret %r
-p2:
-  %r = const.i32 500
-  ret %r
-p4:
-  %r = const.i32 600
-  ret %r
-def:
-  %r = const.i32 -99
-  ret %r
-end
+  const auto kSwitchSrc = [] {
+    return kit::test::fixture([](Module& m) {
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "dense";
+        fn.ret = Type::i32();
+        fn.num_params = 1;
+        fn.regs = {{"x", Type::i32()}, {"r", Type::i32()}};
+        fn.blocks = {{"entry", {{.op = Op::Switch, .a = 0}}},
+                     {"m2", {{.op = Op::ConstI32, .dst = 1, .imm = 100}, {.op = Op::Ret, .a = 1}}},
+                     {"m1", {{.op = Op::ConstI32, .dst = 1, .imm = 200}, {.op = Op::Ret, .a = 1}}},
+                     {"z", {{.op = Op::ConstI32, .dst = 1, .imm = 300}, {.op = Op::Ret, .a = 1}}},
+                     {"p1", {{.op = Op::ConstI32, .dst = 1, .imm = 400}, {.op = Op::Ret, .a = 1}}},
+                     {"p2", {{.op = Op::ConstI32, .dst = 1, .imm = 500}, {.op = Op::Ret, .a = 1}}},
+                     {"p4", {{.op = Op::ConstI32, .dst = 1, .imm = 600}, {.op = Op::Ret, .a = 1}}},
+                     {"def", {{.op = Op::ConstI32, .dst = 1, .imm = -99}, {.op = Op::Ret, .a = 1}}}};
+        fn.switches = {{.default_block = 7,
+                        .cases = {{.value = -2, .target = 1},
+                                  {.value = -1, .target = 2},
+                                  {.target = 3},
+                                  {.value = 1, .target = 4},
+                                  {.value = 2, .target = 5},
+                                  {.value = 4, .target = 6}}}};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "sparse";
+        fn.ret = Type::i32();
+        fn.num_params = 1;
+        fn.regs = {{"x", Type::i32()}, {"r", Type::i32()}};
+        fn.blocks = {{"entry", {{.op = Op::Switch, .a = 0}}},
+                     {"min", {{.op = Op::ConstI32, .dst = 1, .imm = 1}, {.op = Op::Ret, .a = 1}}},
+                     {"neg", {{.op = Op::ConstI32, .dst = 1, .imm = 2}, {.op = Op::Ret, .a = 1}}},
+                     {"zero", {{.op = Op::ConstI32, .dst = 1, .imm = 3}, {.op = Op::Ret, .a = 1}}},
+                     {"mid", {{.op = Op::ConstI32, .dst = 1, .imm = 4}, {.op = Op::Ret, .a = 1}}},
+                     {"pos", {{.op = Op::ConstI32, .dst = 1, .imm = 5}, {.op = Op::Ret, .a = 1}}},
+                     {"max", {{.op = Op::ConstI32, .dst = 1, .imm = 6}, {.op = Op::Ret, .a = 1}}},
+                     {"def", {{.op = Op::ConstI32, .dst = 1, .imm = -1}, {.op = Op::Ret, .a = 1}}}};
+        fn.switches = {{.default_block = 7,
+                        .cases = {{.value = -2147483648, .target = 1},
+                                  {.value = -100000, .target = 2},
+                                  {.target = 3},
+                                  {.value = 42, .target = 4},
+                                  {.value = 100000, .target = 5},
+                                  {.value = 2147483647, .target = 6}}}};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "empty_sw";
+        fn.ret = Type::i32();
+        fn.num_params = 1;
+        fn.regs = {{"x", Type::i32()}, {"r", Type::i32()}};
+        fn.blocks = {
+            {"entry", {{.op = Op::Switch, .a = 0}}},
+            {"def",
+             {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 0, .imm = 7},
+              {.op = Op::Ret, .a = 1}}}};
+        fn.switches = {{.default_block = 1, .cases = {}}};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "narrow";
+        fn.ret = Type::i32();
+        fn.num_params = 4;
+        fn.regs = {{"a", Type::i8()},   {"b", Type::u8()},   {"c", Type::char_()}, {"d", Type::u32()},
+                   {"r1", Type::i32()}, {"r2", Type::i32()}, {"r3", Type::i32()},  {"r4", Type::i32()}};
+        fn.blocks = {{"entry", {{.op = Op::Switch, .a = 0}}},
+                     {"a_neg", {{.op = Op::ConstI32, .dst = 4, .imm = 1}, {.op = Op::Jmp, .b = 4}}},
+                     {"a_pos", {{.op = Op::ConstI32, .dst = 4, .imm = 2}, {.op = Op::Jmp, .b = 4}}},
+                     {"d1", {{.op = Op::ConstI32, .dst = 4, .imm = 3}, {.op = Op::Jmp, .b = 4}}},
+                     {"s2", {{.op = Op::Switch, .a = 1, .imm = 1}}},
+                     {"b_max", {{.op = Op::ConstI32, .dst = 5, .imm = 10}, {.op = Op::Jmp, .b = 8}}},
+                     {"b_zero", {{.op = Op::ConstI32, .dst = 5, .imm = 20}, {.op = Op::Jmp, .b = 8}}},
+                     {"d2", {{.op = Op::ConstI32, .dst = 5, .imm = 30}, {.op = Op::Jmp, .b = 8}}},
+                     {"s3", {{.op = Op::Switch, .a = 2, .imm = 2}}},
+                     {"c_a", {{.op = Op::ConstI32, .dst = 6, .imm = 100}, {.op = Op::Jmp, .b = 12}}},
+                     {"c_la", {{.op = Op::ConstI32, .dst = 6, .imm = 200}, {.op = Op::Jmp, .b = 12}}},
+                     {"d3", {{.op = Op::ConstI32, .dst = 6, .imm = 300}, {.op = Op::Jmp, .b = 12}}},
+                     {"s4", {{.op = Op::Switch, .a = 3, .imm = 3}}},
+                     {"u_max", {{.op = Op::ConstI32, .dst = 7, .imm = 1000}, {.op = Op::Jmp, .b = 16}}},
+                     {"u_zero", {{.op = Op::ConstI32, .dst = 7, .imm = 2000}, {.op = Op::Jmp, .b = 16}}},
+                     {"d4", {{.op = Op::ConstI32, .dst = 7, .imm = 3000}, {.op = Op::Jmp, .b = 16}}},
+                     {"done",
+                      {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 4, .b = 5},
+                       {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 4, .b = 6},
+                       {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 4, .b = 7},
+                       {.op = Op::Ret, .a = 4}}}};
+        fn.switches = {{.default_block = 3, .cases = {{.value = -1, .target = 1}, {.value = 10, .target = 2}}},
+                       {.default_block = 7, .cases = {{.value = 255, .target = 5}, {.target = 6}}},
+                       {.default_block = 11, .cases = {{.value = 65, .target = 9}, {.value = 97, .target = 10}}},
+                       {.default_block = 15, .cases = {{.value = -1, .target = 13}, {.target = 14}}}};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "shared_phis";
+        fn.ret = Type::i32();
+        fn.num_params = 2;
+        fn.regs = {{"x", Type::i32()}, {"y", Type::i32()}, {"v", Type::i32()}, {"w", Type::i32()}};
+        fn.blocks = {
+            {"entry",
+             {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 1, .imm = 5},
+              {.op = Op::ConstI32, .dst = 3, .imm = 2},
+              {.op = Op::Switch, .a = 0}}},
+            {"arm1",
+             {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 1, .imm = 10},
+              {.op = Op::ConstI32, .dst = 3, .imm = 1},
+              {.op = Op::Jmp, .b = 5}}},
+            {"arm3",
+             {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 1, .imm = 30},
+              {.op = Op::ConstI32, .dst = 3, .imm = 3},
+              {.op = Op::Jmp, .b = 4}}},
+            {"def",
+             {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 1, .imm = 99},
+              {.op = Op::ConstI32, .dst = 3, .imm = 9},
+              {.op = Op::Jmp, .b = 5}}},
+            {"join_a",
+             {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 3},
+              {.op = Op::Jmp, .b = 6}}},
+            {"join_b",
+             {{.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 3},
+              {.op = Op::Jmp, .b = 6}}},
+            {"exit", {{.op = Op::Ret, .a = 2}}}};
+        fn.switches = {{.default_block = 3,
+                        .cases = {{.target = 4},
+                                  {.value = 1, .target = 1},
+                                  {.value = 2, .target = 4},
+                                  {.value = 3, .target = 2},
+                                  {.value = 4, .target = 5},
+                                  {.value = 5, .target = 5}}}};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "id_i32";
+        fn.ret = Type::i32();
+        fn.num_params = 1;
+        fn.regs = {{"v", Type::i32()}};
+        fn.blocks = {{"entry", {{.op = Op::Ret, .a = 0}}}};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "shared_phis_live";
+        fn.ret = Type::i32();
+        fn.num_params = 2;
+        fn.regs = {{"x", Type::i32()}, {"y", Type::i32()}, {"a", Type::i32()}, {"b", Type::i32()}};
+        fn.blocks = {
+            {"entry",
+             {{.op = Op::Call, .dst = 2},
+              {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+              {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 1, .imm = 2},
+              {.op = Op::Switch, .a = 0}}},
+            {"arm1",
+             {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 100},
+              {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 3, .imm = 10},
+              {.op = Op::Jmp, .b = 3}}},
+            {"arm2",
+             {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 200},
+              {.op = Op::Jmp, .b = 3}}},
+            {"join",
+             {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 3},
+              {.op = Op::Ret, .a = 2}}}};
+        fn.calls = {{.callee = "id_i32", .args = {1}}};
+        fn.switches = {
+            {.default_block = 3,
+             .cases = {
+                 {.target = 3}, {.value = 1, .target = 1}, {.value = 2, .target = 2}, {.value = 3, .target = 3}}}};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "fold_const_switch";
+        fn.ret = Type::i32();
+        fn.num_params = 1;
+        fn.regs = {{"y", Type::i32()}, {"c1", Type::i32()}, {"k", Type::i32()}, {"r", Type::i32()}};
+        fn.blocks = {
+            {"entry",
+             {{.op = Op::ConstI32, .dst = 1, .imm = 1},
+              {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 1, .imm = 2},
+              {.op = Op::Switch, .a = 2}}},
+            {"b0",
+             {{.op = Op::Div, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 0},
+              {.op = Op::Jmp, .b = 5}}},
+            {"b3",
+             {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 0, .imm = 42},
+              {.op = Op::Jmp, .b = 5}}},
+            {"b5",
+             {{.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 0, .imm = 1},
+              {.op = Op::Jmp, .b = 5}}},
+            {"def", {{.op = Op::ConstI32, .dst = 3}, {.op = Op::Jmp, .b = 5}}},
+            {"join", {{.op = Op::Ret, .a = 3}}}};
+        fn.switches = {
+            {.default_block = 4, .cases = {{.target = 1}, {.value = 3, .target = 2}, {.value = 5, .target = 3}}}};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "fold_const_default";
+        fn.ret = Type::i32();
+        fn.num_params = 1;
+        fn.regs = {{"y", Type::i32()}, {"k", Type::i32()}, {"r", Type::i32()}};
+        fn.blocks = {
+            {"entry", {{.op = Op::ConstI32, .dst = 1, .imm = 99}, {.op = Op::Switch, .a = 1}}},
+            {"b0", {{.op = Op::ConstI32, .dst = 2, .imm = 10}, {.op = Op::Jmp, .b = 4}}},
+            {"b1", {{.op = Op::ConstI32, .dst = 2, .imm = 20}, {.op = Op::Jmp, .b = 4}}},
+            {"def",
+             {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 0, .imm = 7},
+              {.op = Op::Jmp, .b = 4}}},
+            {"join", {{.op = Op::Ret, .a = 2}}}};
+        fn.switches = {{.default_block = 3, .cases = {{.target = 1}, {.value = 1, .target = 2}}}};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "callee_sw";
+        fn.ret = Type::i32();
+        fn.num_params = 1;
+        fn.regs = {{"x", Type::i32()}, {"r", Type::i32()}};
+        fn.blocks = {{"entry", {{.op = Op::Switch, .a = 0}}},
+                     {"a", {{.op = Op::ConstI32, .dst = 1, .imm = 1}, {.op = Op::Ret, .a = 1}}},
+                     {"b", {{.op = Op::ConstI32, .dst = 1, .imm = 2}, {.op = Op::Ret, .a = 1}}},
+                     {"c", {{.op = Op::ConstI32, .dst = 1, .imm = 3}, {.op = Op::Ret, .a = 1}}},
+                     {"d", {{.op = Op::ConstI32, .dst = 1, .imm = 4}, {.op = Op::Ret, .a = 1}}},
+                     {"def", {{.op = Op::ConstI32, .dst = 1, .imm = -1}, {.op = Op::Ret, .a = 1}}}};
+        fn.switches = {{.default_block = 5,
+                        .cases = {{.value = 10, .target = 1},
+                                  {.value = 20, .target = 2},
+                                  {.value = 30, .target = 3},
+                                  {.value = 40, .target = 4}}}};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "caller_sw";
+        fn.ret = Type::i32();
+        fn.num_params = 1;
+        fn.regs = {{"x", Type::i32()}, {"r", Type::i32()}};
+        fn.blocks = {
+            {"entry",
+             {{.op = Op::Call, .dst = 1},
+              {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 100},
+              {.op = Op::Ret, .a = 1}}}};
+        fn.calls = {{.callee = "callee_sw", .args = {0}}};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "loop_sw";
+        fn.ret = Type::i32();
+        fn.num_params = 1;
+        fn.regs = {
+            {"n", Type::i32()}, {"i", Type::i32()}, {"acc", Type::i32()}, {"m", Type::i32()}, {"c", Type::bool_()}};
+        fn.blocks = {
+            {"entry", {{.op = Op::ConstI32, .dst = 1}, {.op = Op::ConstI32, .dst = 2}, {.op = Op::Jmp, .b = 1}}},
+            {"head",
+             {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 1, .b = 0},
+              {.op = Op::Br, .a = 4, .b = 2, .c = 9}}},
+            {"body",
+             {{.op = Op::Rem, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 1, .imm = 5},
+              {.op = Op::Switch, .a = 3}}},
+            {"c0",
+             {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+              {.op = Op::Jmp, .b = 8}}},
+            {"c1",
+             {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 2},
+              {.op = Op::Jmp, .b = 8}}},
+            {"c2",
+             {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 3},
+              {.op = Op::Jmp, .b = 8}}},
+            {"c3",
+             {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 4},
+              {.op = Op::Jmp, .b = 8}}},
+            {"c_def",
+             {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 5},
+              {.op = Op::Jmp, .b = 8}}},
+            {"step",
+             {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 1},
+              {.op = Op::Jmp, .b = 1}}},
+            {"done", {{.op = Op::Ret, .a = 2}}}};
+        fn.switches = {
+            {.default_block = 7,
+             .cases = {
+                 {.target = 3}, {.value = 1, .target = 4}, {.value = 2, .target = 5}, {.value = 3, .target = 6}}}};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "main";
+        fn.ret = Type::i32();
+        fn.num_params = 1;
+        fn.regs = {{"x", Type::i32()}, {"a", Type::i32()}, {"b", Type::i32()}};
+        fn.blocks = {{"entry",
+                      {{.op = Op::Call, .dst = 1},
+                       {.op = Op::Call, .dst = 2, .imm = 1},
+                       {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 1, .b = 2},
+                       {.op = Op::Ret, .a = 1}}}};
+        fn.calls = {{.callee = "dense", .args = {0}}, {.callee = "sparse", .args = {0}}};
+      }
+    });
+  };
 
-fun sparse(%x: i32): i32
-  regs %r: i32
-entry:
-  switch %x, def, [-2147483648 -> min, -100000 -> neg, 0 -> zero, 42 -> mid, 100000 -> pos, 2147483647 -> max]
-min:
-  %r = const.i32 1
-  ret %r
-neg:
-  %r = const.i32 2
-  ret %r
-zero:
-  %r = const.i32 3
-  ret %r
-mid:
-  %r = const.i32 4
-  ret %r
-pos:
-  %r = const.i32 5
-  ret %r
-max:
-  %r = const.i32 6
-  ret %r
-def:
-  %r = const.i32 -1
-  ret %r
-end
-
-fun empty_sw(%x: i32): i32
-  regs %r: i32
-entry:
-  switch %x, def, []
-def:
-  %r = add.i32 %x, 7
-  ret %r
-end
-
-fun narrow(%a: i8, %b: u8, %c: char, %d: u32): i32
-  regs %r1: i32, %r2: i32, %r3: i32, %r4: i32
-entry:
-  switch %a, d1, [-1 -> a_neg, 10 -> a_pos]
-a_neg:
-  %r1 = const.i32 1
-  jmp s2
-a_pos:
-  %r1 = const.i32 2
-  jmp s2
-d1:
-  %r1 = const.i32 3
-  jmp s2
-s2:
-  switch %b, d2, [255 -> b_max, 0 -> b_zero]
-b_max:
-  %r2 = const.i32 10
-  jmp s3
-b_zero:
-  %r2 = const.i32 20
-  jmp s3
-d2:
-  %r2 = const.i32 30
-  jmp s3
-s3:
-  switch %c, d3, [65 -> c_a, 97 -> c_la]
-c_a:
-  %r3 = const.i32 100
-  jmp s4
-c_la:
-  %r3 = const.i32 200
-  jmp s4
-d3:
-  %r3 = const.i32 300
-  jmp s4
-s4:
-  switch %d, d4, [-1 -> u_max, 0 -> u_zero]
-u_max:
-  %r4 = const.i32 1000
-  jmp done
-u_zero:
-  %r4 = const.i32 2000
-  jmp done
-d4:
-  %r4 = const.i32 3000
-  jmp done
-done:
-  %r1 = add.i32 %r1, %r2
-  %r1 = add.i32 %r1, %r3
-  %r1 = add.i32 %r1, %r4
-  ret %r1
-end
-
-; Critical edges: multiple switch cases targeting the same join block that has SSA phis.
-fun shared_phis(%x: i32, %y: i32): i32
-  regs %v: i32, %w: i32
-entry:
-  %v = add.i32 %y, 5
-  %w = const.i32 2
-  switch %x, def, [0 -> join_a, 1 -> arm1, 2 -> join_a, 3 -> arm3, 4 -> join_b, 5 -> join_b]
-arm1:
-  %v = add.i32 %y, 10
-  %w = const.i32 1
-  jmp join_b
-arm3:
-  %v = add.i32 %y, 30
-  %w = const.i32 3
-  jmp join_a
-def:
-  %v = add.i32 %y, 99
-  %w = const.i32 9
-  jmp join_b
-join_a:
-  %v = add.i32 %v, %w
-  jmp exit
-join_b:
-  %v = mul.i32 %v, %w
-  jmp exit
-exit:
-  ret %v
-end
-
-fun id_i32(%v: i32): i32
-entry:
-  ret %v
-end
-
-; Critical edge where entry sets %v before switch and multiple arms + direct edges join with phis.
-fun shared_phis_live(%x: i32, %y: i32): i32
-  regs %a: i32, %b: i32
-entry:
-  %a = call id_i32(%y)
-  %a = add.i32 %a, 1
-  %b = mul.i32 %y, 2
-  switch %x, join, [0 -> join, 1 -> arm1, 2 -> arm2, 3 -> join]
-arm1:
-  %a = add.i32 %a, 100
-  %b = add.i32 %b, 10
-  jmp join
-arm2:
-  %a = add.i32 %a, 200
-  jmp join
-join:
-  %a = add.i32 %a, %b
-  ret %a
-end
-
-fun fold_const_switch(%y: i32): i32
-  regs %c1: i32, %k: i32, %r: i32
-entry:
-  %c1 = const.i32 1
-  %k = add.i32 %c1, 2
-  switch %k, def, [0 -> b0, 3 -> b3, 5 -> b5]
-b0:
-  %r = div.i32 %y, 0
-  jmp join
-b3:
-  %r = add.i32 %y, 42
-  jmp join
-b5:
-  %r = sub.i32 %y, 1
-  jmp join
-def:
-  %r = const.i32 0
-  jmp join
-join:
-  ret %r
-end
-
-fun fold_const_default(%y: i32): i32
-  regs %k: i32, %r: i32
-entry:
-  %k = const.i32 99
-  switch %k, def, [0 -> b0, 1 -> b1]
-b0:
-  %r = const.i32 10
-  jmp join
-b1:
-  %r = const.i32 20
-  jmp join
-def:
-  %r = add.i32 %y, 7
-  jmp join
-join:
-  ret %r
-end
-
-fun callee_sw(%x: i32): i32
-  regs %r: i32
-entry:
-  switch %x, def, [10 -> a, 20 -> b, 30 -> c, 40 -> d]
-a:
-  %r = const.i32 1
-  ret %r
-b:
-  %r = const.i32 2
-  ret %r
-c:
-  %r = const.i32 3
-  ret %r
-d:
-  %r = const.i32 4
-  ret %r
-def:
-  %r = const.i32 -1
-  ret %r
-end
-
-fun caller_sw(%x: i32): i32
-  regs %r: i32
-entry:
-  %r = call callee_sw(%x)
-  %r = add.i32 %r, 100
-  ret %r
-end
-
-fun loop_sw(%n: i32): i32
-  regs %i: i32, %acc: i32, %m: i32, %c: bool
-entry:
-  %i = const.i32 0
-  %acc = const.i32 0
-  jmp head
-head:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %m = rem.i32 %i, 5
-  switch %m, c_def, [0 -> c0, 1 -> c1, 2 -> c2, 3 -> c3]
-c0:
-  %acc = add.i32 %acc, 1
-  jmp step
-c1:
-  %acc = add.i32 %acc, 2
-  jmp step
-c2:
-  %acc = add.i32 %acc, 3
-  jmp step
-c3:
-  %acc = add.i32 %acc, 4
-  jmp step
-c_def:
-  %acc = add.i32 %acc, 5
-  jmp step
-step:
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %acc
-end
-
-fun main(%x: i32): i32
-  regs %a: i32, %b: i32
-entry:
-  %a = call dense(%x)
-  %b = call sparse(%x)
-  %a = add.i32 %a, %b
-  ret %a
-end
-)";
-
-  Module m = load(kSwitchSrc);
+  Module m = kSwitchSrc();
 
   // Run at baseline, SSA+inlining+pinning (T2/T3), and tier-up.
   auto check_vm = [&](const JitOptions& opts) {
@@ -398,7 +407,9 @@ end
     Vm vm2(m, {}, o);
     for (int i = 0; i < 4; ++i)
       CHECK_EQ(vm2.call("shared_phis_live", std::vector{Value::of_i32(i % 4), Value::of_i32(7)})->as_i32(),
-               i % 4 == 1 ? 8 + 100 + 14 + 10 : i % 4 == 2 ? 8 + 200 + 14 : 8 + 14);
+               i % 4 == 1   ? 8 + 100 + 14 + 10
+               : i % 4 == 2 ? 8 + 200 + 14
+                            : 8 + 14);
     CHECK(vm2.jit().stats().ssa_views > 0);
   }
 

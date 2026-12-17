@@ -3,7 +3,7 @@
 #include "mutual_module.h"
 
 TEST(jit_deep_recursion_gc) {
-  Module m = load(kDeep);
+  Module m = kDeep();
   // (Not under KIT_GC_STRESS: collecting at each allocation is quadratic in the depth.)
   CHECK_EQ(same(m, "sum", {Value::of_i32(3000)}, Cfg{.heap = HeapOptions{.stress_from_env = false}, .repeat = 2})
                .value.as_i32(),
@@ -16,17 +16,16 @@ TEST(jit_deep_recursion_gc) {
   CHECK(vm.heap().stats().collections > 10);
 }
 
-
-
 TEST(jit_errors_unwind_frames) {
-  Module m = load(kMutual);
+  Module m = kMutual();
   std::vector<Value> deep{Value::of_i32(30), Value::of_bool(false)};
   std::vector<Value> crash{Value::of_i32(30), Value::of_bool(true)};
   Cfg stress{.heap = HeapOptions{.initial_size = 4096, .stress = true}, .repeat = 2};
   for (const Cfg& cfg : {Cfg{}, stress}) {
     CHECK_EQ(same(m, "a", deep, cfg).as_i32(), 930);
-    CHECK(same(m, "a", crash, cfg).error.starts_with(
-        "null reference in 'field.load.i32'\n  at a (block 'crash')\n  at b (block 'entry')\n  at a (block 'down')\n"));
+    CHECK(same(m, "a", crash, cfg)
+              .error.starts_with("null reference in 'field.load.i32'\n  at a (block 'crash')\n  at b (block 'entry')\n "
+                                 " at a (block 'down')\n"));
     CHECK(!same(m, "crash_b", {Value::of_i32(5)}, cfg).ok);
   }
   // The task stacks are empty again after errors at every depth.
@@ -39,30 +38,44 @@ TEST(jit_errors_unwind_frames) {
 
 // A native that re-enters the VM (host call() from inside compiled code).
 TEST(jit_native_reentry) {
-  Module m = load(R"(
-extern fun test.callback(%x: i32): i32
-
-fun inner(%x: i32): i32
-  regs %r: i32, %c: bool
-entry:
-  %c = lt.i32 %x, 0
-  br %c, bad, good
-bad:
-  %r = div.i32 %x, 0
-  ret %r
-good:
-  %r = mul.i32 %x, 2
-  ret %r
-end
-
-fun outer(%x: i32): i32
-  regs %r: i32
-entry:
-  %r = call test.callback(%x)
-  %r = add.i32 %r, 1
-  ret %r
-end
-)");
+  Module m = kit::test::fixture([](Module& m) {
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "test.callback";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.binding_kind = BindingKind::Native;
+      fn.regs = {{"x", Type::i32()}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "inner";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"x", Type::i32()}, {"r", Type::i32()}, {"c", Type::bool_()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 0},
+                     {.op = Op::Br, .a = 2, .b = 1, .c = 2}}},
+                   {"bad",
+                    {{.op = Op::Div, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 0},
+                     {.op = Op::Ret, .a = 1}}},
+                   {"good",
+                    {{.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 0, .imm = 2},
+                     {.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "outer";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"x", Type::i32()}, {"r", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Call, .dst = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 1},
+                     {.op = Op::Ret, .a = 1}}}};
+      fn.calls = {{.callee = "test.callback", .args = {0}}};
+    }
+  });
   auto callback = [](NativeContext& ctx, std::span<const Value> args) -> std::expected<Value, std::string> {
     auto r = ctx.vm.call("inner", std::vector{args[0]});
     if (!r) return std::unexpected("callback failed: " + r.error());

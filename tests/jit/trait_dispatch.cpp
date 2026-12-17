@@ -4,7 +4,7 @@
 
 #include "compiler/support.h"
 #include "ir/link.h"
-#include "ir/parser.h"
+#include "support/fixture.h"
 #include "jit/precompiled.h"
 #include "outcome.h"
 
@@ -51,13 +51,6 @@ Run check(const Module& m) {
   loaded.precompiled = code;
   CHECK_EQ(run(m, loaded).outcome.show(), base.outcome.show());
   return fast;
-}
-
-Module load_ir(std::string_view src) {
-  auto m = parse_module(src, "t.kir");
-  if (!m) std::println(stderr, "  {}", m.error());
-  REQUIRE(m.has_value());
-  return std::move(*m);
 }
 
 // Every class's interface slots have different colors, and the slots of one interface are the same on all of them.
@@ -156,92 +149,126 @@ TEST(trait_dispatch_colors_many_traits) {
   // Per iteration: a 101, b 2/20/2 (all, some, ByB(all) by i % 3), c (3+103)+(300+400) = 806, d 4+40+9 = 53,
   // e 5+50+500 = 555, f (6+5)+(60+50) = 121, g 7 + i % 5.
   int expected = 0;
-  for (int i = 0; i < 600; ++i)
-    expected += 101 + (i % 3 == 1 ? 20 : 2) + 806 + 53 + 555 + 121 + 7 + i % 5;
+  for (int i = 0; i < 600; ++i) expected += 101 + (i % 3 == 1 ? 20 : 2) + 806 + 53 + 555 + 121 + 7 + i % 5;
   CHECK_EQ(r.outcome.as_i32(), expected);
 }
 
 // A class that lists one generic interface twice has no coloring for it: its calls tell the instantiations apart
 // in the receiver's interface table. The other interfaces of such a class are still colored.
 TEST(trait_dispatch_two_instantiations_stay_uncolored) {
-  Module m = load_ir(R"(
-interface Getter<#T>
-  virtual get(): #T
-end
-interface Tag
-  virtual tag(): i32
-end
-class Both
-  field n: i32
-  iface Getter<i32>
-  implement Getter<i32>::get[] = Both.get_int
-  iface Getter<String>
-  implement Getter<String>::get[] = Both.get_str
-  iface Tag
-  implement Tag::tag[] = Both.tag
-end
-class Plain
-  iface Tag
-  implement Tag::tag[] = Plain.tag
-end
-fun Both.get_int(%self: ref<Both>): i32
-  regs %n: i32
-entry:
-  %n = field.load.i32 %self, Both::n
-  ret %n
-end
-fun Both.get_str(%self: ref<Both>): ref<String>
-  regs %s: ref<String>
-entry:
-  %s = const.str "seven"
-  ret %s
-end
-fun Both.tag(%self: ref<Both>): i32
-  regs %n: i32
-entry:
-  %n = const.i32 1000
-  ret %n
-end
-fun Plain.tag(%self: ref<Plain>): i32
-  regs %n: i32
-entry:
-  %n = const.i32 20
-  ret %n
-end
-fun main(): i32
-  regs %b: ref<Both>, %p: ref<Plain>, %gi: ref<Getter<i32>>, %gs: ref<Getter<String>>, %t: ref<Tag>, %n: i32, %i: i32, %s: ref<String>, %l: i32, %sum: i32, %lim: i32, %c: bool, %seven: i32
-entry:
-  %b = new Both
-  %n = const.i32 7
-  field.store.i32 %b, Both::n, %n
-  %p = new Plain
-  %gi = mov %b
-  %gs = mov %b
-  %sum = const.i32 0
-  %i = const.i32 0
-  %lim = const.i32 300
-  jmp loop
-loop:
-  %c = lt.i32 %i, %lim
-  br %c, body, done
-body:
-  %n = call.iface Getter<i32>::get(%gi)
-  %sum = add.i32 %sum, %n
-  %s = call.iface Getter<String>::get(%gs)
-  %l = string.len %s
-  %sum = add.i32 %sum, %l
-  %t = mov %b
-  %n = call.iface Tag::tag(%t)
-  %sum = add.i32 %sum, %n
-  %t = mov %p
-  %n = call.iface Tag::tag(%t)
-  %sum = add.i32 %sum, %n
-  %i = add.i32 %i, 1
-  jmp loop
-done:
-  ret %sum
-end
-)");
+  Module m = kit::test::fixture([](Module& m) {
+    m.classes.push_back({.name = "Getter",
+                         .fields = {},
+                         .is_interface = true,
+                         .vdecls = {{.name = "get", .params = {}, .ret = Type::param("T", 0), .impl = ""}},
+                         .type_params = {{.name = "T", .bound = Type::void_()}}});
+    m.classes.push_back({.name = "Tag",
+                         .fields = {},
+                         .is_interface = true,
+                         .vdecls = {{.name = "tag", .params = {}, .ret = Type::i32(), .impl = ""}}});
+    m.classes.push_back(
+        {.name = "Both",
+         .fields = {{"n", Type::i32()}},
+         .iface_impls = {{.iface = "Getter",
+                          .iface_args = {Type::i32()},
+                          .entries = {{.name = "get", .sig = "[]", .impl = "Both.get_int"}}},
+                         {.iface = "Getter",
+                          .iface_args = {Type::ref_string()},
+                          .entries = {{.name = "get", .sig = "[]", .impl = "Both.get_str"}}},
+                         {.iface = "Tag", .entries = {{.name = "tag", .sig = "[]", .impl = "Both.tag"}}}}});
+    m.classes.push_back(
+        {.name = "Plain",
+         .fields = {},
+         .iface_impls = {{.iface = "Tag", .entries = {{.name = "tag", .sig = "[]", .impl = "Plain.tag"}}}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Both.get_int";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"self", Type::ref_class("Both")}, {"n", Type::i32()}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 0}, {.op = Op::Ret, .a = 1}}}};
+      fn.members = {{.cls = "Both", .field = "n"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Both.get_str";
+      fn.ret = Type::ref_string();
+      fn.num_params = 1;
+      fn.regs = {{"self", Type::ref_class("Both")}, {"s", Type::ref_string()}};
+      fn.blocks = {{"entry", {{.op = Op::ConstStr, .dst = 1}, {.op = Op::Ret, .a = 1}}}};
+      fn.strings = {"seven"};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Both.tag";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"self", Type::ref_class("Both")}, {"n", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::ConstI32, .dst = 1, .imm = 1000}, {.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Plain.tag";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"self", Type::ref_class("Plain")}, {"n", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::ConstI32, .dst = 1, .imm = 20}, {.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "main";
+      fn.ret = Type::i32();
+      fn.regs = {{"b", Type::ref_class("Both")},
+                 {"p", Type::ref_class("Plain")},
+                 {"gi", Type::ref_class("Getter", std::vector<Type>{Type::i32()})},
+                 {"gs", Type::ref_class("Getter", std::vector<Type>{Type::ref_string()})},
+                 {"t", Type::ref_class("Tag")},
+                 {"n", Type::i32()},
+                 {"i", Type::i32()},
+                 {"s", Type::ref_string()},
+                 {"l", Type::i32()},
+                 {"sum", Type::i32()},
+                 {"lim", Type::i32()},
+                 {"c", Type::bool_()},
+                 {"seven", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::New, .dst = 0},
+                     {.op = Op::ConstI32, .dst = 5, .imm = 7},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 0, .c = 5, .imm = 1},
+                     {.op = Op::New, .dst = 1, .imm = 2},
+                     {.op = Op::Mov, .dst = 2, .a = 0},
+                     {.op = Op::Mov, .dst = 3, .a = 0},
+                     {.op = Op::ConstI32, .dst = 9},
+                     {.op = Op::ConstI32, .dst = 6},
+                     {.op = Op::ConstI32, .dst = 10, .imm = 300},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"loop",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 11, .a = 6, .b = 10},
+                     {.op = Op::Br, .a = 11, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::CallIface, .dst = 5},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 9, .a = 9, .b = 5},
+                     {.op = Op::CallIface, .dst = 7, .imm = 1},
+                     {.op = Op::StringLen, .dst = 8, .a = 7},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 9, .a = 9, .b = 8},
+                     {.op = Op::Mov, .dst = 4, .a = 0},
+                     {.op = Op::CallIface, .dst = 5, .imm = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 9, .a = 9, .b = 5},
+                     {.op = Op::Mov, .dst = 4, .a = 1},
+                     {.op = Op::CallIface, .dst = 5, .imm = 3},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 9, .a = 9, .b = 5},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 6, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 9}}}};
+      fn.calls = {{.callee = "Getter", .args = {2}, .method = "get", .type_args = {Type::i32()}},
+                  {.callee = "Getter", .args = {3}, .method = "get", .type_args = {Type::ref_string()}},
+                  {.callee = "Tag", .args = {4}, .method = "tag"},
+                  {.callee = "Tag", .args = {4}, .method = "tag"}};
+      fn.members = {{.cls = "Both", .field = ""}, {.cls = "Both", .field = "n"}, {.cls = "Plain", .field = ""}};
+    }
+  });
   int tags = 0, getters = 0;
   for (const ClassInfo& c : m.classes) {
     if (!c.is_interface) continue;
@@ -264,93 +291,129 @@ end
 // `Any` as a trait: its slots are the first colors, and arrays and closures implement it through the same table as the
 // classes that list it.
 TEST(trait_dispatch_any_as_trait) {
-  Module m = load_ir(R"(
-interface Any
-  virtual describe(): i32 = Any.describe
-  virtual twice(i32): i32 = Any.twice
-end
-interface Other
-  virtual other(): i32
-end
-class Plain
-  field n: i32
-  iface Any
-  iface Other
-  implement Other::other[] = Plain.other
-end
-class Custom
-  iface Any
-  implement Any::describe[] = Custom.describe
-end
-fun Any.describe(%self: ref<Any>): i32
-  regs %r: i32
-entry:
-  %r = const.i32 41
-  ret %r
-end
-fun Any.twice(%self: ref<Any>, %x: i32): i32
-  regs %r: i32
-entry:
-  %r = add.i32 %x, %x
-  ret %r
-end
-fun Custom.describe(%self: ref<Custom>): i32
-  regs %r: i32
-entry:
-  %r = const.i32 1000
-  ret %r
-end
-fun Plain.other(%self: ref<Plain>): i32
-  regs %r: i32
-entry:
-  %r = const.i32 5
-  ret %r
-end
-fun lam(%env: ref): void
-entry:
-  ret
-end
-fun main(): i32
-  regs %p: ref<Plain>, %c: ref<Custom>, %a: ref<Array<i32>>, %f: ref<fn<() -> void>>, %o: ref<Other>, %x: ref<Any>, %n: i32, %sum: i32, %i: i32, %lim: i32, %k: bool, %len: i32
-entry:
-  %n = const.i32 3
-  %a = array.new.i32 %n
-  %f = closure.new lam() !site 0
-  %p = new Plain
-  %c = new Custom
-  %o = mov %p
-  %sum = const.i32 0
-  %i = const.i32 0
-  %lim = const.i32 200
-  jmp loop
-loop:
-  %k = lt.i32 %i, %lim
-  br %k, body, done
-body:
-  %x = mov %a
-  %n = call.iface Any::describe(%x)
-  %sum = add.i32 %sum, %n
-  %x = mov %f
-  %n = call.iface Any::describe(%x)
-  %sum = add.i32 %sum, %n
-  %x = mov %p
-  %n = call.iface Any::describe(%x)
-  %sum = add.i32 %sum, %n
-  %x = mov %c
-  %n = call.iface Any::describe(%x)
-  %sum = add.i32 %sum, %n
-  %n = const.i32 4
-  %x = mov %a
-  %n = call.iface Any::twice(%x, %n)
-  %sum = add.i32 %sum, %n
-  %n = call.iface Other::other(%o)
-  %sum = add.i32 %sum, %n
-  %i = add.i32 %i, 1
-  jmp loop
-done:
-  ret %sum
-end
-)");
+  Module m = kit::test::fixture([](Module& m) {
+    m.classes.push_back(
+        {.name = "Any",
+         .fields = {},
+         .is_interface = true,
+         .vdecls = {{.name = "describe", .params = {}, .ret = Type::i32(), .impl = "Any.describe"},
+                    {.name = "twice", .params = {Type::i32()}, .ret = Type::i32(), .impl = "Any.twice"}}});
+    m.classes.push_back({.name = "Other",
+                         .fields = {},
+                         .is_interface = true,
+                         .vdecls = {{.name = "other", .params = {}, .ret = Type::i32(), .impl = ""}}});
+    m.classes.push_back(
+        {.name = "Plain",
+         .fields = {{"n", Type::i32()}},
+         .iface_impls = {{.iface = "Any"},
+                         {.iface = "Other", .entries = {{.name = "other", .sig = "[]", .impl = "Plain.other"}}}}});
+    m.classes.push_back(
+        {.name = "Custom",
+         .fields = {},
+         .iface_impls = {{.iface = "Any", .entries = {{.name = "describe", .sig = "[]", .impl = "Custom.describe"}}}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Any.describe";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"self", Type::ref_class("Any")}, {"r", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::ConstI32, .dst = 1, .imm = 41}, {.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Any.twice";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"self", Type::ref_class("Any")}, {"x", Type::i32()}, {"r", Type::i32()}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 1, .b = 1}, {.op = Op::Ret, .a = 2}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Custom.describe";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"self", Type::ref_class("Custom")}, {"r", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::ConstI32, .dst = 1, .imm = 1000}, {.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Plain.other";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"self", Type::ref_class("Plain")}, {"r", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::ConstI32, .dst = 1, .imm = 5}, {.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "lam";
+      fn.num_params = 1;
+      fn.regs = {{"env", Type::ref()}};
+      fn.blocks = {{"entry", {{.op = Op::Ret}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "main";
+      fn.ret = Type::i32();
+      fn.regs = {{"p", Type::ref_class("Plain")},
+                 {"c", Type::ref_class("Custom")},
+                 {"a", Type::ref_array(Type::i32())},
+                 {"f", Type::ref_func(std::vector<Type>{}, Type::void_())},
+                 {"o", Type::ref_class("Other")},
+                 {"x", Type::ref_class("Any")},
+                 {"n", Type::i32()},
+                 {"sum", Type::i32()},
+                 {"i", Type::i32()},
+                 {"lim", Type::i32()},
+                 {"k", Type::bool_()},
+                 {"len", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 6, .imm = 3},
+                     {.op = Op::ArrayNew, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 6},
+                     {.op = Op::ClosureNew, .dst = 3},
+                     {.op = Op::New, .dst = 0},
+                     {.op = Op::New, .dst = 1, .imm = 1},
+                     {.op = Op::Mov, .dst = 4, .a = 0},
+                     {.op = Op::ConstI32, .dst = 7},
+                     {.op = Op::ConstI32, .dst = 8},
+                     {.op = Op::ConstI32, .dst = 9, .imm = 200},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"loop",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 10, .a = 8, .b = 9},
+                     {.op = Op::Br, .a = 10, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::Mov, .dst = 5, .a = 2},
+                     {.op = Op::CallIface, .dst = 6, .imm = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 7, .b = 6},
+                     {.op = Op::Mov, .dst = 5, .a = 3},
+                     {.op = Op::CallIface, .dst = 6, .imm = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 7, .b = 6},
+                     {.op = Op::Mov, .dst = 5, .a = 0},
+                     {.op = Op::CallIface, .dst = 6, .imm = 3},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 7, .b = 6},
+                     {.op = Op::Mov, .dst = 5, .a = 1},
+                     {.op = Op::CallIface, .dst = 6, .imm = 4},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 7, .b = 6},
+                     {.op = Op::ConstI32, .dst = 6, .imm = 4},
+                     {.op = Op::Mov, .dst = 5, .a = 2},
+                     {.op = Op::CallIface, .dst = 6, .imm = 5},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 7, .b = 6},
+                     {.op = Op::CallIface, .dst = 6, .imm = 6},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 7, .b = 6},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 8, .a = 8, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 7}}}};
+      fn.calls = {{.callee = "lam", .args = {}},
+                  {.callee = "Any", .args = {5}, .method = "describe"},
+                  {.callee = "Any", .args = {5}, .method = "describe"},
+                  {.callee = "Any", .args = {5}, .method = "describe"},
+                  {.callee = "Any", .args = {5}, .method = "describe"},
+                  {.callee = "Any", .args = {5, 6}, .method = "twice"},
+                  {.callee = "Other", .args = {4}, .method = "other"}};
+      fn.members = {{.cls = "Plain", .field = ""}, {.cls = "Custom", .field = ""}};
+    }
+  });
   // Any's slots come first; Other's is a color no class that lists both uses for Any's.
   const ClassInfo& any = *m.find_class("Any");
   CHECK_EQ(any.vtable[0].color, 0u);
@@ -584,51 +647,64 @@ TEST(trait_dispatch_uniform_falls_back) {
 // A sole concrete implementor is sufficient even with an opaque parameter.
 // With a second implementor only a proven allocation can bypass dispatch.
 TEST(trait_dispatch_exact_receivers) {
-  const std::string source = R"(
-interface Step
-  virtual value(): i32
-end
-class One
-  iface Step
-  implement Step::value[] = One.value
-end
-fun One.value(%self: ref<One>): i32
-  regs %v: i32
-entry:
-  %v = const.i32 1
-  ret %v
-end
-fun read(%s: ref<Step>): i32
-  regs %v: i32
-entry:
-  %v = call.iface Step::value(%s)
-  ret %v
-end
-fun main(): i32
-  regs %one: ref<One>, %s: ref<Step>, %v: i32, %r: i32
-entry:
-  %one = new One
-  %s = mov %one
-  %v = call.iface Step::value(%s)
-  %r = call read(%s)
-  %r = add.i32 %v, %r
-  ret %r
-end
-)";
-  const std::string other = R"(
-class Two
-  iface Step
-  implement Step::value[] = Two.value
-end
-fun Two.value(%self: ref<Two>): i32
-  regs %v: i32
-entry:
-  %v = const.i32 2
-  ret %v
-end
-)";
   for (bool single : {true, false}) {
-    Module m = load_ir(single ? source : source + other);
+    Module m = kit::test::fixture([&](Module& m) {
+      m.classes.push_back({.name = "Step",
+                           .fields = {},
+                           .is_interface = true,
+                           .vdecls = {{.name = "value", .params = {}, .ret = Type::i32(), .impl = ""}}});
+      m.classes.push_back(
+          {.name = "One",
+           .fields = {},
+           .iface_impls = {{.iface = "Step", .entries = {{.name = "value", .sig = "[]", .impl = "One.value"}}}}});
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "One.value";
+        fn.ret = Type::i32();
+        fn.num_params = 1;
+        fn.regs = {{"self", Type::ref_class("One")}, {"v", Type::i32()}};
+        fn.blocks = {{"entry", {{.op = Op::ConstI32, .dst = 1, .imm = 1}, {.op = Op::Ret, .a = 1}}}};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "read";
+        fn.ret = Type::i32();
+        fn.num_params = 1;
+        fn.regs = {{"s", Type::ref_class("Step")}, {"v", Type::i32()}};
+        fn.blocks = {{"entry", {{.op = Op::CallIface, .dst = 1}, {.op = Op::Ret, .a = 1}}}};
+        fn.calls = {{.callee = "Step", .args = {0}, .method = "value"}};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "main";
+        fn.ret = Type::i32();
+        fn.regs = {
+            {"one", Type::ref_class("One")}, {"s", Type::ref_class("Step")}, {"v", Type::i32()}, {"r", Type::i32()}};
+        fn.blocks = {{"entry",
+                      {{.op = Op::New, .dst = 0},
+                       {.op = Op::Mov, .dst = 1, .a = 0},
+                       {.op = Op::CallIface, .dst = 2},
+                       {.op = Op::Call, .dst = 3, .imm = 1},
+                       {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 2, .b = 3},
+                       {.op = Op::Ret, .a = 3}}}};
+        fn.calls = {{.callee = "Step", .args = {1}, .method = "value"}, {.callee = "read", .args = {1}}};
+        fn.members = {{.cls = "One", .field = ""}};
+      }
+      if (!single) {
+        m.classes.push_back(
+            {.name = "Two",
+             .fields = {},
+             .iface_impls = {{.iface = "Step", .entries = {{.name = "value", .sig = "[]", .impl = "Two.value"}}}}});
+        {
+          auto& fn = m.functions.emplace_back();
+          fn.name = "Two.value";
+          fn.ret = Type::i32();
+          fn.num_params = 1;
+          fn.regs = {{"self", Type::ref_class("Two")}, {"v", Type::i32()}};
+          fn.blocks = {{"entry", {{.op = Op::ConstI32, .dst = 1, .imm = 2}, {.op = Op::Ret, .a = 1}}}};
+        }
+      }
+    });
     for (bool ssa : {true, false}) {
       JitOptions o;
       o.inlining = false;

@@ -4,7 +4,7 @@
 // Fallible calls and `ret.err` (docs/internals/jit.md, "Error values") give the same results in every
 // tier, with inlining and SSA, through failed receiver bets, after OSR and under GC stress.
 TEST(jit_fallible) {
-  Module m = load(kFallible);
+  Module m = kFallible();
   const Cfg stress{.heap = HeapOptions{.initial_size = 4096, .stress = true}, .repeat = 2};
   struct Case {
     std::string fn;
@@ -82,7 +82,7 @@ TEST(jit_fallible) {
 
 // The host has nowhere to receive an error, so it cannot call a fallible function.
 TEST(jit_fallible_host_call) {
-  Module m = load(kFallible);
+  Module m = kFallible();
   Vm vm(m);
   auto r = vm.call("div", std::vector{Value::of_i32(1), Value::of_i32(0)});
   REQUIRE(!r.has_value());
@@ -90,11 +90,3 @@ TEST(jit_fallible_host_call) {
 }
 
 // The text form names both edges of a fallible call, and reads back as it was written.
-TEST(jit_fallible_text) {
-  const std::string text = print_module(load(kFallible));
-  CHECK(text.find("%q = call.try div(%a, %b) -> ok, err(%e) -> bad") != std::string::npos);
-  CHECK(text.find("ret.err %e") != std::string::npos);
-  CHECK(text.find("virtual op(i32): !i32") != std::string::npos);
-  CHECK(text.find("fn<(i32) -> !i32>") != std::string::npos);
-  CHECK_EQ(print_module(load(text)), text);
-}

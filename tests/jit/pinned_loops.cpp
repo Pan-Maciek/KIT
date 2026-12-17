@@ -2,170 +2,205 @@
 
 // Tier 2/3 code keeps the hottest integer registers of a loop in machine registers (docs/internals/jit.md,
 // "Loop registers"): results, errors inside the loop and the values after it do not change.
-constexpr std::string_view kPinned = R"(
-class Acc
-  field n: i32
-  field w: i64
-end
-
-fun make(%n: i32): ref<Array<i32>>
-  regs %a: ref<Array<i32>>, %i: i32, %c: bool, %t: i32
-entry:
-  %a = array.new.i32 %n
-  %i = const.i32 0
-  jmp head
-head:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %t = mul.i32 %i, 7
-  array.store.i32 %a, %i, %t
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %a
-end
-
-; Reads up to %k: past the end of the array it is an error inside the loop.
-fun sum(%a: ref<Array<i32>>, %k: i32): i32
-  regs %i: i32, %s: i32, %c: bool, %v: i32
-entry:
-  %i = const.i32 0
-  %s = const.i32 0
-  jmp head
-head:
-  %c = lt.i32 %i, %k
-  br %c, body, done
-body:
-  %v = array.load.i32 %a, %i
-  %s = add.i32 %s, %v
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-; Two paths through the body, carried values %s and %odd, and a use after the loop.
-fun branchy(%n: i32): i64
-  regs %i: i32, %s: i64, %odd: i32, %c: bool, %b: i32, %w: i64, %r: i64
-entry:
-  %i = const.i32 0
-  %s = const.i64 0
-  %odd = const.i32 0
-  jmp head
-head:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %b = and.i32 %i, 1
-  %c = eq.i32 %b, 0
-  br %c, even, oddb
-even:
-  %w = const.i64 3
-  %s = add.i64 %s, %w
-  jmp next
-oddb:
-  %odd = add.i32 %odd, 1
-  %w = const.i64 -1
-  %s = add.i64 %s, %w
-  jmp next
-next:
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  %r = const.i64 1000
-  %s = mul.i64 %s, %r
-  %w = const.i64 0
-  %s = add.i64 %s, %w
-  ret %s
-end
-
-fun fields(%o: ref<Acc>, %n: i32): i32
-  regs %i: i32, %c: bool, %t: i32
-entry:
-  %i = const.i32 0
-  jmp head
-head:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %t = field.load.i32 %o, Acc::n
-  %t = add.i32 %t, %i
-  field.store.i32 %o, Acc::n, %t
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  %t = field.load.i32 %o, Acc::n
-  ret %t
-end
-
-; The inner loop is the one that gets registers; the outer one has a loop inside.
-fun nested(%n: i32): i32
-  regs %i: i32, %j: i32, %s: i32, %c: bool, %d: bool
-entry:
-  %i = const.i32 0
-  %s = const.i32 0
-  jmp outer
-outer:
-  %c = lt.i32 %i, %n
-  br %c, inner_init, done
-inner_init:
-  %j = const.i32 0
-  jmp inner
-inner:
-  %d = lt.i32 %j, %i
-  br %d, inner_body, outer_next
-inner_body:
-  %s = add.i32 %s, %j
-  %j = add.i32 %j, 1
-  jmp inner
-outer_next:
-  %i = add.i32 %i, 1
-  jmp outer
-done:
-  ret %s
-end
-
-; Divides by %i - %k, which is zero inside the loop when %k is below %n (an error with a trace).
-fun divides(%n: i32, %k: i32): i32
-  regs %i: i32, %s: i32, %c: bool, %d: i32, %q: i32, %r: i32, %big: i32
-entry:
-  %i = const.i32 0
-  %s = const.i32 0
-  %big = const.i32 1000
-  jmp head
-head:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %d = sub.i32 %i, %k
-  %q = div.i32 %big, %d
-  %r = rem.i32 %s, 7
-  %s = add.i32 %s, %q
-  %s = add.i32 %s, %r
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-fun run(%n: i32, %k: i32): i64
-  regs %a: ref<Array<i32>>, %o: ref<Acc>, %x: i32, %y: i64, %z: i32, %r: i64, %w: i64
-entry:
-  %a = call make(%n)
-  %o = new Acc
-  %x = call sum(%a, %k)
-  %y = call branchy(%n)
-  %z = call fields(%o, %n)
-  %w = const.i64 0
-  %r = add.i64 %y, %w
-  %z = call nested(%n)
-  ret %r
-end
-)";
+const auto kPinned = [] {
+  return kit::test::fixture([](Module& m) {
+    m.classes.push_back({.name = "Acc", .fields = {{"n", Type::i32()}, {"w", Type::i64()}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "make";
+      fn.ret = Type::ref_array(Type::i32());
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()},
+                 {"a", Type::ref_array(Type::i32())},
+                 {"i", Type::i32()},
+                 {"c", Type::bool_()},
+                 {"t", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ArrayNew, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 0},
+                     {.op = Op::ConstI32, .dst = 2},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 2, .b = 0},
+                     {.op = Op::Br, .a = 3, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 4, .a = 2, .imm = 7},
+                     {.op = Op::ArrayStore, .mod = kit::test::mod(TypeKind::I32), .a = 1, .b = 2, .c = 4},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "sum";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"a", Type::ref_array(Type::i32())},
+                 {"k", Type::i32()},
+                 {"i", Type::i32()},
+                 {"s", Type::i32()},
+                 {"c", Type::bool_()},
+                 {"v", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::ConstI32, .dst = 2}, {.op = Op::ConstI32, .dst = 3}, {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 2, .b = 1},
+                     {.op = Op::Br, .a = 4, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 0, .b = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 5},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 3}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "branchy";
+      fn.ret = Type::i64();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()},   {"i", Type::i32()}, {"s", Type::i64()}, {"odd", Type::i32()},
+                 {"c", Type::bool_()}, {"b", Type::i32()}, {"w", Type::i64()}, {"r", Type::i64()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 1},
+                     {.op = Op::ConstI64, .dst = 2},
+                     {.op = Op::ConstI32, .dst = 3},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 1, .b = 0},
+                     {.op = Op::Br, .a = 4, .b = 2, .c = 6}}},
+                   {"body",
+                    {{.op = Op::And, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 1, .imm = 1},
+                     {.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 4, .a = 5},
+                     {.op = Op::Br, .a = 4, .b = 3, .c = 4}}},
+                   {"even",
+                    {{.op = Op::ConstI64, .dst = 6, .imm = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 2, .a = 2, .b = 6},
+                     {.op = Op::Jmp, .b = 5}}},
+                   {"oddb",
+                    {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 3, .imm = 1},
+                     {.op = Op::ConstI64, .dst = 6, .imm = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 2, .a = 2, .b = 6},
+                     {.op = Op::Jmp, .b = 5}}},
+                   {"next",
+                    {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done",
+                    {{.op = Op::ConstI64, .dst = 7, .imm = 3},
+                     {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I64), .dst = 2, .a = 2, .b = 7},
+                     {.op = Op::ConstI64, .dst = 6},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 2, .a = 2, .b = 6},
+                     {.op = Op::Ret, .a = 2}}}};
+      fn.consts = {0, 3, -1, 1000};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "fields";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"o", Type::ref_class("Acc")},
+                 {"n", Type::i32()},
+                 {"i", Type::i32()},
+                 {"c", Type::bool_()},
+                 {"t", Type::i32()}};
+      fn.blocks = {
+          {"entry", {{.op = Op::ConstI32, .dst = 2}, {.op = Op::Jmp, .b = 1}}},
+          {"head",
+           {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 2, .b = 1},
+            {.op = Op::Br, .a = 3, .b = 2, .c = 3}}},
+          {"body",
+           {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 0},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 4, .b = 2},
+            {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 0, .c = 4},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+            {.op = Op::Jmp, .b = 1}}},
+          {"done",
+           {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 0}, {.op = Op::Ret, .a = 4}}}};
+      fn.members = {{.cls = "Acc", .field = "n"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "nested";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()}, {"i", Type::i32()},   {"j", Type::i32()},
+                 {"s", Type::i32()}, {"c", Type::bool_()}, {"d", Type::bool_()}};
+      fn.blocks = {{"entry", {{.op = Op::ConstI32, .dst = 1}, {.op = Op::ConstI32, .dst = 3}, {.op = Op::Jmp, .b = 1}}},
+                   {"outer",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 1, .b = 0},
+                     {.op = Op::Br, .a = 4, .b = 2, .c = 6}}},
+                   {"inner_init", {{.op = Op::ConstI32, .dst = 2}, {.op = Op::Jmp, .b = 3}}},
+                   {"inner",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 2, .b = 1},
+                     {.op = Op::Br, .a = 5, .b = 4, .c = 5}}},
+                   {"inner_body",
+                    {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 3}}},
+                   {"outer_next",
+                    {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 3}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "divides";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"n", Type::i32()}, {"k", Type::i32()}, {"i", Type::i32()}, {"s", Type::i32()},  {"c", Type::bool_()},
+                 {"d", Type::i32()}, {"q", Type::i32()}, {"r", Type::i32()}, {"big", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 2},
+                     {.op = Op::ConstI32, .dst = 3},
+                     {.op = Op::ConstI32, .dst = 8, .imm = 1000},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 2, .b = 0},
+                     {.op = Op::Br, .a = 4, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 2, .b = 1},
+                     {.op = Op::Div, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 8, .b = 5},
+                     {.op = Op::Rem, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 7, .a = 3, .imm = 7},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 6},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 7},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 3}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "run";
+      fn.ret = Type::i64();
+      fn.num_params = 2;
+      fn.regs = {{"n", Type::i32()},
+                 {"k", Type::i32()},
+                 {"a", Type::ref_array(Type::i32())},
+                 {"o", Type::ref_class("Acc")},
+                 {"x", Type::i32()},
+                 {"y", Type::i64()},
+                 {"z", Type::i32()},
+                 {"r", Type::i64()},
+                 {"w", Type::i64()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Call, .dst = 2},
+                     {.op = Op::New, .dst = 3},
+                     {.op = Op::Call, .dst = 4, .imm = 1},
+                     {.op = Op::Call, .dst = 5, .imm = 2},
+                     {.op = Op::Call, .dst = 6, .imm = 3},
+                     {.op = Op::ConstI64, .dst = 8},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 7, .a = 5, .b = 8},
+                     {.op = Op::Call, .dst = 6, .imm = 4},
+                     {.op = Op::Ret, .a = 7}}}};
+      fn.calls = {{.callee = "make", .args = {0}},
+                  {.callee = "sum", .args = {2, 1}},
+                  {.callee = "branchy", .args = {0}},
+                  {.callee = "fields", .args = {3, 0}},
+                  {.callee = "nested", .args = {0}}};
+      fn.members = {{.cls = "Acc", .field = ""}};
+      fn.consts = {0};
+    }
+  });
+};
 
 TEST(jit_pinned_loops) {
-  Module m = load(kPinned);
+  Module m = kPinned();
   struct Case {
     std::string fn;
     std::vector<Value> args;
@@ -202,9 +237,9 @@ TEST(jit_pinned_loops) {
         pinned += stats.pinned_loops;
         for (std::size_t i = 0; i < base.size(); ++i) {
           if (got[i].show() != base[i].show()) {
-            std::println(stderr, "  {}(tier {}/{}/{}/{}, bets {}, pin {}, ssa {}, call {}):\n  base: {}\n  got:  {}", c.fn,
-                         calls, loops, t1_calls, t1_loops, bets, (mode & 1) != 0, (mode & 2) != 0, i, base[i].show(),
-                         got[i].show());
+            std::println(stderr, "  {}(tier {}/{}/{}/{}, bets {}, pin {}, ssa {}, call {}):\n  base: {}\n  got:  {}",
+                         c.fn, calls, loops, t1_calls, t1_loops, bets, (mode & 1) != 0, (mode & 2) != 0, i,
+                         base[i].show(), got[i].show());
             CHECK(false);
           }
         }

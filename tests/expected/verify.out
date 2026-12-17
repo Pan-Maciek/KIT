@@ -101,6 +101,10 @@ function 'f', block 'entry', `%r = cast %a, ref<A>`: destination %r has type i32
 function 'f', block 'entry', `%r = global.load.i32 g`: global 'g' has type i64, but 'global.load.i32' accesses i32
 == heap.acceptsProgram
 ok
+== heap.fieldMissing
+function 'f', block 'entry', `%v = field.load.i32 %a, A::y`: unresolved field 'A.y'
+== heap.newMissingClass
+function 'f', block 'entry', `%a = new Missing`: unresolved class 'Missing'
 == heap.fieldLoadDestinationType
 function 'f', block 'entry', `%v = field.load.i32 %a, A::x`: destination %v has type i64, expected i32
 == heap.fieldLoadWiderField

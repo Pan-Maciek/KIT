@@ -3,8 +3,6 @@
 
 #include "support/compile_helper.h"
 #include "image/image.h"
-#include "ir/parser.h"
-#include "ir/printer.h"
 #include "test.h"
 #include "vm/vm.h"
 
@@ -12,73 +10,11 @@ using namespace kit;
 
 namespace {
 
-Module load(std::string_view src) {
-  auto m = parse_module(src, "t.kir");
-  if (!m) std::println(stderr, "  {}", m.error());
-  REQUIRE(m.has_value());
-  return std::move(*m);
-}
-
-std::string parse_error(std::string_view src) {
-  auto m = parse_module(src, "t.kir");
-  return m ? std::string() : m.error();
-}
-
 bool has(std::string_view hay, std::string_view needle) {
   bool ok = hay.find(needle) != std::string_view::npos;
   if (!ok) std::println(stderr, "  '{}' not found in '{}'", needle, hay);
   return ok;
 }
-
-constexpr std::string_view kOverloads = R"(
-interface W
-  virtual put(i32): i32 = W::put[ref<W>, i32]
-  virtual put(ref<String>): i32 = W::put[ref<W>, ref<String>]
-end
-class V
-  iface W
-  implement W::put[i32] = V::put[ref<V>, i32]
-end
-fun W::put(%this: ref<W>, %x: i32): i32
-entry:
-  ret %x
-end
-fun W::put(%this: ref<W>, %s: ref<String>): i32
-  regs %r: i32
-entry:
-  %r = const.i32 2
-  ret %r
-end
-fun V::put(%this: ref<V>, %x: i32): i32
-  regs %r: i32
-entry:
-  %r = const.i32 30
-  ret %r
-end
-fun abs(%x: i32): i32
-entry:
-  ret %x
-end
-fun abs(%x: i64): i64
-entry:
-  ret %x
-end
-fun main(): i32
-  regs %w: ref<W>, %i: i32, %l: i64, %s: ref<String>, %a: i32, %b: i32, %c: i32, %d: i64
-entry:
-  %w = new V
-  %i = const.i32 1
-  %l = const.i64 7
-  %s = const.str "x"
-  %a = call.iface W::put[i32](%w, %i)
-  %b = call.iface W::put[ref<String>](%w, %s)
-  %c = call abs[i32](%i)
-  %d = call abs[i64](%l)
-  %a = add.i32 %a, %b
-  %a = add.i32 %a, %c
-  ret %a
-end
-)";
 
 // Offset of a section's data in an image.
 std::size_t section_offset(const std::vector<uint8_t>& bytes, image::SectionKind kind) {
@@ -96,41 +32,6 @@ std::size_t section_offset(const std::vector<uint8_t>& bytes, image::SectionKind
 }
 
 }  // namespace
-
-TEST(linking_metadata_round_trips) {
-  Module m = load(R"(
-module "natives" "0.2"
-meta private file "N.k"
-native kit.rt.typeName
-extern fun [natives]typeName(%o: ref<Any>): ref<ImmutableArray<u8>>
-meta public tuple
-class __tuple.2<#A, #B>
-  field _0: #A readonly
-end
-meta internal
-struct [natives]P size 4 align 4
-  meta private
-  field x: i32 at 0
-end
-meta public structBox owner "[natives]P"
-class [natives]P.__box
-  field value: struct<[natives]P>
-end
-class Any
-end
-)");
-  const Function& native = m.functions[m.index_of("[natives]typeName")];
-  CHECK_EQ(native.binding(), "kit.rt.typeName");
-  CHECK(native.meta.provenance == "N.k");
-  auto again = parse_module(print_module(m), "again.kir");
-  if (!again) std::println(stderr, "  {}", again.error());
-  REQUIRE(again.has_value());
-  CHECK(*again == m);
-  // A 'meta' line must be followed by a declaration it can describe.
-  CHECK(has(parse_error("meta internal\n"), "'meta' must precede a declaration"));
-  CHECK(has(parse_error("native a.b\nfun f()\nentry:\n  ret\nend\n"), "'native' must precede an extern function"));
-  CHECK(has(parse_error("meta public wat\nfun f()\nentry:\n  ret\nend\n"), "unknown generated kind 'wat'"));
-}
 
 TEST(linking_corrupt_metadata) {
   auto kimg = compile_kimg(std::array{SourceFile{"t.k", "var g: Int = 0\nfun main(): Int = g\n"}});
@@ -201,18 +102,6 @@ TEST(linking_compiled_modules) {
   if (!v) std::println(stderr, "  {}", v.error());
   REQUIRE(v.has_value());
   CHECK_EQ(v->as_i32(), (1 + 2 + 3 + 1) + 1 + 1 + 3 + 100);
-}
-
-TEST(linking_overloads_share_a_name) {
-  Module m = load(kOverloads);
-  CHECK(m.functions[3].name == m.functions[4].name);
-  // The text and image forms keep the signatures and round trip.
-  std::string text = print_module(m);
-  CHECK(has(text, "call.iface W::put[ref<String>](%w, %s)"));
-  CHECK(has(text, "call abs[i64](%l)"));
-  auto again = parse_module(text, "again.kir");
-  REQUIRE(again.has_value());
-  CHECK(*again == m);
 }
 
 TEST(linking_modules_dispatch_without_recompiling_consumers) {

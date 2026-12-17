@@ -3,7 +3,7 @@
 
 // T1 code records receivers and branches (docs/internals/jit.md, "T1: profiling").
 TEST(jit_profile) {
-  Module m = load(kInlineDispatch);
+  Module m = kInlineDispatch();
   JitOptions o;
   o.tier_calls = 0;  // tier 1 from the second call on
   Vm vm(m, {}, o);
@@ -35,68 +35,67 @@ TEST(jit_profile) {
   CHECK_EQ(p->branches[loop].taken, 8u);
 
   // More classes than a site has entries: the rest is counted as `other`.
-  Module many = load(R"(
-interface Fn
-  virtual f(): i32 = Fn.f
-end
-class A
-  iface Fn
-end
-class B
-  iface Fn
-end
-class C
-  iface Fn
-end
-class D
-  iface Fn
-end
-class E
-  iface Fn
-end
-class F
-  iface Fn
-end
-
-fun Fn.f(%this: ref<Fn>): i32
-  regs %r: i32
-entry:
-  %r = const.i32 1
-  ret %r
-end
-
-fun call_f(%a: ref<Fn>): i32
-  regs %t: i32
-entry:
-  %t = call.iface Fn::f(%a)
-  ret %t
-end
-
-fun each(): i32
-  regs %a: ref<Fn>, %s: i32, %t: i32
-entry:
-  %s = const.i32 0
-  %a = new A
-  %t = call call_f(%a)
-  %s = add.i32 %s, %t
-  %a = new B
-  %t = call call_f(%a)
-  %s = add.i32 %s, %t
-  %a = new C
-  %t = call call_f(%a)
-  %s = add.i32 %s, %t
-  %a = new D
-  %t = call call_f(%a)
-  %s = add.i32 %s, %t
-  %a = new E
-  %t = call call_f(%a)
-  %s = add.i32 %s, %t
-  %a = new F
-  %t = call call_f(%a)
-  %s = add.i32 %s, %t
-  ret %s
-end
-)");
+  Module many = kit::test::fixture([](Module& m) {
+    m.classes.push_back({.name = "Fn",
+                         .fields = {},
+                         .is_interface = true,
+                         .vdecls = {{.name = "f", .params = {}, .ret = Type::i32(), .impl = "Fn.f"}}});
+    m.classes.push_back({.name = "A", .fields = {}, .iface_impls = {{.iface = "Fn"}}});
+    m.classes.push_back({.name = "B", .fields = {}, .iface_impls = {{.iface = "Fn"}}});
+    m.classes.push_back({.name = "C", .fields = {}, .iface_impls = {{.iface = "Fn"}}});
+    m.classes.push_back({.name = "D", .fields = {}, .iface_impls = {{.iface = "Fn"}}});
+    m.classes.push_back({.name = "E", .fields = {}, .iface_impls = {{.iface = "Fn"}}});
+    m.classes.push_back({.name = "F", .fields = {}, .iface_impls = {{.iface = "Fn"}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Fn.f";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"this", Type::ref_class("Fn")}, {"r", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::ConstI32, .dst = 1, .imm = 1}, {.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "call_f";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"a", Type::ref_class("Fn")}, {"t", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::CallIface, .dst = 1}, {.op = Op::Ret, .a = 1}}}};
+      fn.calls = {{.callee = "Fn", .args = {0}, .method = "f"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "each";
+      fn.ret = Type::i32();
+      fn.regs = {{"a", Type::ref_class("Fn")}, {"s", Type::i32()}, {"t", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 1},
+                     {.op = Op::New, .dst = 0},
+                     {.op = Op::Call, .dst = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 1, .b = 2},
+                     {.op = Op::New, .dst = 0, .imm = 1},
+                     {.op = Op::Call, .dst = 2, .imm = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 1, .b = 2},
+                     {.op = Op::New, .dst = 0, .imm = 2},
+                     {.op = Op::Call, .dst = 2, .imm = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 1, .b = 2},
+                     {.op = Op::New, .dst = 0, .imm = 3},
+                     {.op = Op::Call, .dst = 2, .imm = 3},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 1, .b = 2},
+                     {.op = Op::New, .dst = 0, .imm = 4},
+                     {.op = Op::Call, .dst = 2, .imm = 4},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 1, .b = 2},
+                     {.op = Op::New, .dst = 0, .imm = 5},
+                     {.op = Op::Call, .dst = 2, .imm = 5},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 1, .b = 2},
+                     {.op = Op::Ret, .a = 1}}}};
+      fn.calls = {{.callee = "call_f", .args = {0}}, {.callee = "call_f", .args = {0}},
+                  {.callee = "call_f", .args = {0}}, {.callee = "call_f", .args = {0}},
+                  {.callee = "call_f", .args = {0}}, {.callee = "call_f", .args = {0}}};
+      fn.members = {{.cls = "A", .field = ""}, {.cls = "B", .field = ""}, {.cls = "C", .field = ""},
+                    {.cls = "D", .field = ""}, {.cls = "E", .field = ""}, {.cls = "F", .field = ""}};
+    }
+  });
   Vm vm2(many, {}, o);
   CHECK_EQ(vm2.call("each", {})->as_i32(), 6);
   const Profile* q = vm2.profile_of("call_f");

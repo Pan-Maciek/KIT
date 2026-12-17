@@ -21,9 +21,6 @@ namespace kit {
 // class / field / global.
 std::expected<void, std::string> link_module(Module& m);
 
-// The single steps, for a caller that resolves the rest itself and wants its own error locations (the test-only KIR
-// parser, tests/kir_legacy).
-
 // Resolves each box's field (ClassInfo::box_field_index) and links each boxed struct to its box
 // (StructInfo::box_class). An error for an unknown field or struct, or a struct with two boxes.
 std::expected<void, std::string> link_boxes(Module& m);

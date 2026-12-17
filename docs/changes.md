@@ -228,7 +228,7 @@ and `ctest --test-dir build -R verifier`.
 ## Instructions and serialization
 
 Check the [IR spec](internals/ir.md) and [opcode table](../src/ir/ops.def).
-Check IR parsing in `tests/kir_legacy/`, [verification](../compiler/verify) with its [cases](../tests/verify), [image loading](../src/image/image.cpp)
+Check [verification](../compiler/verify) with its [cases](../tests/verify), [image loading](../src/image/image.cpp)
 and [opcode dispatch](../src/jit/cpu/x64/dispatch.cpp). For source emission check the lowering split: `Lower.k` (dispatch and `FnLowerer`),
 `LowerExpr.k`, `LowerBuiltins.k`, `LowerControlFlow.k`, `LowerClosure.k`, and the other
 `Lower*.k` helpers, which emit through `FnEmitter.k`.

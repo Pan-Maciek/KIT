@@ -8,8 +8,7 @@
 
 #include "generic_modules.h"
 #include "image/image.h"
-#include "ir/parser.h"
-#include "ir/printer.h"
+#include "support/fixture.h"
 #include "jit/precompiled.h"
 #include "jit/ssa.h"
 #include "outcome.h"
@@ -20,13 +19,6 @@ using namespace kit;
 using namespace kit::test;
 
 namespace jit_tests {
-
-inline Module load(std::string_view src) {
-  auto m = parse_module(src, "t.kir");
-  if (!m) std::println(stderr, "  {}", m.error());
-  REQUIRE(m.has_value());
-  return std::move(*m);
-}
 
 // Runs `fn` (`cfg.repeat` calls on one VM) and checks them against the record.
 // Returns the first outcome.

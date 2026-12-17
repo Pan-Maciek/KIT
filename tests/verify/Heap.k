@@ -142,6 +142,9 @@ private fun heapOne(s: Suite, name: String, regs: String, instr: IrInstr, needle
 }
 
 private fun heapFields(s: Suite) {
+    heapOne(s, "fieldMissing", "a:ref<A>; v:i32", fieldLoad("v", "field.load.i32", "a", "A", "y"),
+        "unresolved field 'A.y'")
+    heapOne(s, "newMissingClass", "a:ref<A>", newObject("a", "Missing"), "unresolved class 'Missing'")
     heapOne(s, "fieldLoadDestinationType", "a:ref<A>; v:i64", fieldLoad("v", "field.load.i32", "a", "A", "x"),
         "destination %v has type i64, expected i32")
     heapOne(s, "fieldLoadWiderField", "a:ref<A>; v:i32", fieldLoad("v", "field.load.i32", "a", "A", "l"),

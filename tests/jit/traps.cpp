@@ -1,118 +1,128 @@
 #include "jit/support.h"
 
 TEST(jit_trap) {
-  constexpr std::string_view kTrapSrc = R"(
-fun direct_trap(%x: i32): i32
-  regs %y: i32
-entry:
-  print.i32 %x
-  jmp boom
-boom:
-  trap "direct boom"
-end
-
-fun leaf_trap(%fail: bool): i32
-  regs %r: i32
-entry:
-  br %fail, boom, ok
-boom:
-  trap "leaf boom"
-ok:
-  %r = const.i32 42
-  ret %r
-end
-
-fun call_leaf(%fail: bool): i32
-  regs %r: i32
-entry:
-  %r = call leaf_trap(%fail)
-  ret %r
-end
-
-fun callee_trap(%fail: bool): i32
-  regs %r: i32
-entry:
-  br %fail, boom, ok
-boom:
-  trap "callee boom"
-ok:
-  %r = const.i32 7
-  ret %r
-end
-
-fun caller_inlined(%fail: bool): i32
-  regs %s: ref<String>, %r: i32
-entry:
-  %s = const.str "caller msg"
-  %r = call callee_trap(%fail)
-  %r = add.i32 %r, 1
-  ret %r
-end
-
-fun callee_always_traps(): i32
-entry:
-  trap "always boom"
-end
-
-fun caller_always_traps(): i32
-  regs %r: i32
-entry:
-  %r = call callee_always_traps()
-  ret %r
-end
-
-fun const_br_trap(): i32
-  regs %c: bool, %r: i32
-entry:
-  %r = const.i32 0
-  print.i32 %r
-  %c = const.bool false
-  br %c, ok, boom
-ok:
-  %r = const.i32 1
-  ret %r
-boom:
-  trap "const br boom"
-end
-
-fun main(%which: i32, %fail: bool): i32
-  regs %c: bool, %r: i32
-entry:
-  %c = eq.i32 %which, 0
-  br %c, b0, t1
-b0:
-  %r = call direct_trap(%which)
-  ret %r
-t1:
-  %c = eq.i32 %which, 1
-  br %c, b1, t2
-b1:
-  %r = call leaf_trap(%fail)
-  ret %r
-t2:
-  %c = eq.i32 %which, 2
-  br %c, b2, t3
-b2:
-  %r = call call_leaf(%fail)
-  ret %r
-t3:
-  %c = eq.i32 %which, 3
-  br %c, b3, t4
-b3:
-  %r = call caller_inlined(%fail)
-  ret %r
-t4:
-  %c = eq.i32 %which, 4
-  br %c, b4, b5
-b4:
-  %r = call caller_always_traps()
-  ret %r
-b5:
-  %r = call const_br_trap()
-  ret %r
-end
-)";
-  Module m = load(kTrapSrc);
+  const auto kTrapSrc = [] {
+    return kit::test::fixture([](Module& m) {
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "direct_trap";
+        fn.ret = Type::i32();
+        fn.num_params = 1;
+        fn.regs = {{"x", Type::i32()}, {"y", Type::i32()}};
+        fn.blocks = {
+            {"entry", {{.op = Op::Print, .mod = kit::test::mod(TypeKind::I32), .a = 0}, {.op = Op::Jmp, .b = 1}}},
+            {"boom", {{.op = Op::Trap}}}};
+        fn.strings = {"direct boom"};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "leaf_trap";
+        fn.ret = Type::i32();
+        fn.num_params = 1;
+        fn.regs = {{"fail", Type::bool_()}, {"r", Type::i32()}};
+        fn.blocks = {{"entry", {{.op = Op::Br, .a = 0, .b = 1, .c = 2}}},
+                     {"boom", {{.op = Op::Trap}}},
+                     {"ok", {{.op = Op::ConstI32, .dst = 1, .imm = 42}, {.op = Op::Ret, .a = 1}}}};
+        fn.strings = {"leaf boom"};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "call_leaf";
+        fn.ret = Type::i32();
+        fn.num_params = 1;
+        fn.regs = {{"fail", Type::bool_()}, {"r", Type::i32()}};
+        fn.blocks = {{"entry", {{.op = Op::Call, .dst = 1}, {.op = Op::Ret, .a = 1}}}};
+        fn.calls = {{.callee = "leaf_trap", .args = {0}}};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "callee_trap";
+        fn.ret = Type::i32();
+        fn.num_params = 1;
+        fn.regs = {{"fail", Type::bool_()}, {"r", Type::i32()}};
+        fn.blocks = {{"entry", {{.op = Op::Br, .a = 0, .b = 1, .c = 2}}},
+                     {"boom", {{.op = Op::Trap}}},
+                     {"ok", {{.op = Op::ConstI32, .dst = 1, .imm = 7}, {.op = Op::Ret, .a = 1}}}};
+        fn.strings = {"callee boom"};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "caller_inlined";
+        fn.ret = Type::i32();
+        fn.num_params = 1;
+        fn.regs = {{"fail", Type::bool_()}, {"s", Type::ref_string()}, {"r", Type::i32()}};
+        fn.blocks = {
+            {"entry",
+             {{.op = Op::ConstStr, .dst = 1},
+              {.op = Op::Call, .dst = 2},
+              {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+              {.op = Op::Ret, .a = 2}}}};
+        fn.calls = {{.callee = "callee_trap", .args = {0}}};
+        fn.strings = {"caller msg"};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "callee_always_traps";
+        fn.ret = Type::i32();
+        fn.blocks = {{"entry", {{.op = Op::Trap}}}};
+        fn.strings = {"always boom"};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "caller_always_traps";
+        fn.ret = Type::i32();
+        fn.regs = {{"r", Type::i32()}};
+        fn.blocks = {{"entry", {{.op = Op::Call, .dst = 0}, {.op = Op::Ret, .a = 0}}}};
+        fn.calls = {{.callee = "callee_always_traps", .args = {}}};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "const_br_trap";
+        fn.ret = Type::i32();
+        fn.regs = {{"c", Type::bool_()}, {"r", Type::i32()}};
+        fn.blocks = {{"entry",
+                      {{.op = Op::ConstI32, .dst = 1},
+                       {.op = Op::Print, .mod = kit::test::mod(TypeKind::I32), .a = 1},
+                       {.op = Op::ConstBool, .dst = 0},
+                       {.op = Op::Br, .a = 0, .b = 1, .c = 2}}},
+                     {"ok", {{.op = Op::ConstI32, .dst = 1, .imm = 1}, {.op = Op::Ret, .a = 1}}},
+                     {"boom", {{.op = Op::Trap}}}};
+        fn.strings = {"const br boom"};
+      }
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "main";
+        fn.ret = Type::i32();
+        fn.num_params = 2;
+        fn.regs = {{"which", Type::i32()}, {"fail", Type::bool_()}, {"c", Type::bool_()}, {"r", Type::i32()}};
+        fn.blocks = {{"entry",
+                      {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 0},
+                       {.op = Op::Br, .a = 2, .b = 1, .c = 2}}},
+                     {"b0", {{.op = Op::Call, .dst = 3}, {.op = Op::Ret, .a = 3}}},
+                     {"t1",
+                      {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 0, .imm = 1},
+                       {.op = Op::Br, .a = 2, .b = 3, .c = 4}}},
+                     {"b1", {{.op = Op::Call, .dst = 3, .imm = 1}, {.op = Op::Ret, .a = 3}}},
+                     {"t2",
+                      {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 0, .imm = 2},
+                       {.op = Op::Br, .a = 2, .b = 5, .c = 6}}},
+                     {"b2", {{.op = Op::Call, .dst = 3, .imm = 2}, {.op = Op::Ret, .a = 3}}},
+                     {"t3",
+                      {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 0, .imm = 3},
+                       {.op = Op::Br, .a = 2, .b = 7, .c = 8}}},
+                     {"b3", {{.op = Op::Call, .dst = 3, .imm = 3}, {.op = Op::Ret, .a = 3}}},
+                     {"t4",
+                      {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 0, .imm = 4},
+                       {.op = Op::Br, .a = 2, .b = 9, .c = 10}}},
+                     {"b4", {{.op = Op::Call, .dst = 3, .imm = 4}, {.op = Op::Ret, .a = 3}}},
+                     {"b5", {{.op = Op::Call, .dst = 3, .imm = 5}, {.op = Op::Ret, .a = 3}}}};
+        fn.calls = {{.callee = "direct_trap", .args = {0}},        {.callee = "leaf_trap", .args = {1}},
+                    {.callee = "call_leaf", .args = {1}},          {.callee = "caller_inlined", .args = {1}},
+                    {.callee = "caller_always_traps", .args = {}}, {.callee = "const_br_trap", .args = {}}};
+      }
+    });
+  };
+  Module m = kTrapSrc();
   m.entry = "main";
 
   // 1 & 2: Direct trap and leaf_no_frame trap (plus caller -> leaf_no_frame).
@@ -162,7 +172,8 @@ end
     for (int i = 0; i < 3; ++i) {
       auto rt = vm.call("caller_always_traps", {});
       REQUIRE(!rt.has_value());
-      CHECK_EQ(rt.error(), "always boom\n  at callee_always_traps (block 'entry')\n  at caller_always_traps (block 'entry')");
+      CHECK_EQ(rt.error(),
+               "always boom\n  at callee_always_traps (block 'entry')\n  at caller_always_traps (block 'entry')");
     }
   }
 
@@ -234,7 +245,8 @@ end
 
     auto r4 = vm.call("caller_always_traps", {});
     REQUIRE(!r4.has_value());
-    CHECK_EQ(r4.error(), "always boom\n  at callee_always_traps (block 'entry')\n  at caller_always_traps (block 'entry')");
+    CHECK_EQ(r4.error(),
+             "always boom\n  at callee_always_traps (block 'entry')\n  at caller_always_traps (block 'entry')");
 
     if (Vm(m).heap().stress()) {
       CHECK_EQ(vm.jit().stats().precompiled, 0u);

@@ -2,7 +2,7 @@
 #include "errors_module.h"
 
 TEST(jit_errors_and_traces) {
-  Module m = load(kErrors);
+  Module m = kErrors();
   const char* trace = "\n  at level3 (block '{}')\n  at level2 (block 'entry')\n  at level1 (block 'entry')";
   auto expect = [&](int k, std::string_view msg, std::string_view block) {
     Outcome o = same(m, "level1", {Value::of_i32(k)});
@@ -29,7 +29,7 @@ TEST(jit_errors_and_traces) {
 }
 
 TEST(jit_process_exit) {
-  Module m = load(kErrors);
+  Module m = kErrors();
   Outcome o = same(m, "deep_exit", {Value::of_i32(5)}, Cfg{.repeat = 1});
   CHECK(o.ok);
   CHECK(o.exit == 7);

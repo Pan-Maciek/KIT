@@ -196,21 +196,11 @@ add_custom_command(
 )
 add_custom_target(kit_exe ALL DEPENDS ${KIT_BIN} ${KIT_IMAGE} ${STD_IMAGE})
 
-# Test-only KIR text parser/printer while C++ tests use them.
-add_library(kit_test_kir STATIC
-  tests/kir_legacy/parser.cpp
-  tests/kir_legacy/printer.cpp
-  tests/kir_legacy/lexer.cpp
-  tests/kir_legacy/string_literal.cpp
-)
-target_include_directories(kit_test_kir BEFORE PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/tests/kir_legacy")
-target_link_libraries(kit_test_kir PUBLIC kitcore PRIVATE kit_warnings)
-
 file(GLOB KIT_FEATURE_TESTS CONFIGURE_DEPENDS tests/compiler/*.cpp tests/jit/*.cpp)
 add_executable(kit_tests
   tests/test_main.cpp
   tests/support/compile_helper.cpp
-  tests/ir/parser.cpp
+  tests/ir/model.cpp
   tests/vm/vm.cpp
   tests/runtime/heap.cpp
   tests/runtime/objects.cpp
@@ -223,7 +213,7 @@ add_executable(kit_tests
 )
 add_dependencies(kit_tests kit_exe)
 target_include_directories(kit_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-target_link_libraries(kit_tests PRIVATE kit_test_kir kitcore kit_warnings)
+target_link_libraries(kit_tests PRIVATE kitcore kit_warnings)
 if(KIT_FAST_BUILD)
   target_precompile_headers(kit_tests REUSE_FROM kitcore)
   # GCC rejects the shared header if a macro it was built with is missing.

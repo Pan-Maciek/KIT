@@ -65,7 +65,7 @@ void check(const Run& run, const std::vector<Outcome>& got, const std::string& h
 }  // namespace
 
 TEST(jit_immortal) {
-  Module m = load(kImmortal);
+  Module m = kImmortal();
   std::vector<uint8_t> code;
   {
     Vm builder(m);
@@ -123,7 +123,7 @@ TEST(jit_immortal) {
 
 // SSA folds comparisons of known objects, and drops an unused `const.obj` only if it cannot run an initializer.
 TEST(jit_immortal_ssa) {
-  Module m = load(kImmortal);
+  Module m = kImmortal();
   const Function& fn = *m.find("folds");
   std::vector<std::span<const Instr>> code;
   for (const Block& b : fn.blocks) code.emplace_back(b.instrs);
@@ -160,7 +160,7 @@ TEST(jit_immortal_ssa) {
 
 // Each VM has its own instances and initializes them itself.
 TEST(jit_immortal_multi_vm) {
-  Module m = load(kImmortal);
+  Module m = kImmortal();
   Vm a(m), b(m);
   auto call = [](Vm& vm, const char* fn, int32_t k) {
     auto r = vm.call(fn, std::vector{Value::of_i32(k)});
@@ -183,7 +183,7 @@ TEST(jit_immortal_multi_vm) {
 
 // A failed initializer leaves the class uninitialized, however the failure left it: the next access runs it again.
 TEST(jit_immortal_retry) {
-  Module m = load(kImmortal);
+  Module m = kImmortal();
   for (const char* fn : {"failing", "thrown"}) {
     Vm vm(m);
     for (int i = 0; i < 2; ++i) CHECK(!vm.call(fn, {}).has_value());
@@ -196,7 +196,7 @@ TEST(jit_immortal_retry) {
 
 // The ref-bearing instances' slots are roots; the young objects they alone keep alive move under collections.
 TEST(jit_immortal_roots) {
-  Module m = load(kImmortal);
+  Module m = kImmortal();
   Vm vm(m, HeapOptions{.initial_size = 4096});
   auto r = vm.call("churn", std::vector{Value::of_i32(2000)});
   REQUIRE(r.has_value());

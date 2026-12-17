@@ -8,8 +8,7 @@
 #include <vector>
 
 #include "image/image.h"
-#include "ir/parser.h"
-#include "ir/printer.h"
+#include "support/fixture.h"
 #include "outcome.h"
 #include "support/compile_helper.h"
 #include "test.h"
@@ -19,22 +18,6 @@ using namespace kit;
 using namespace kit::test;
 
 namespace {
-
-Module load(std::string_view src) {
-  auto m = parse_module(src, "t.kir");
-  if (!m) std::println(stderr, "  {}", m.error());
-  REQUIRE(m.has_value());
-  return std::move(*m);
-}
-
-void expect_parse_error(std::string_view src, std::string_view needle) {
-  auto m = parse_module(src, "t.kir");
-  REQUIRE(!m.has_value());
-  if (m.error().find(needle) == std::string::npos) {
-    std::println(stderr, "  expected parse error containing: {}\n  got: {}", needle, m.error());
-    CHECK(false);
-  }
-}
 
 // Runs `fn` and checks it against the record, then once more with a collection
 // at every allocation, which must behave the same. Returns the first outcome.
@@ -48,7 +31,8 @@ Outcome same(const Module& m, std::string_view fn, std::vector<Value> args = {},
     std::vector<Outcome> got = run_all(m, fn, args, {}, stress_cfg);
     for (std::size_t i = 0; i < got.size(); ++i) {
       if (got[i].show() != base[i].show()) {
-        std::println(stderr, "  {} (gc-stress, call {}):\n  base: {}\n  got:  {}", fn, i, base[i].show(), got[i].show());
+        std::println(stderr, "  {} (gc-stress, call {}):\n  base: {}\n  got:  {}", fn, i, base[i].show(),
+                     got[i].show());
         CHECK(false);
       }
     }
@@ -56,8 +40,12 @@ Outcome same(const Module& m, std::string_view fn, std::vector<Value> args = {},
   return base[0];
 }
 
-void put_u32(std::vector<uint8_t>& b, std::size_t off, uint32_t v) { std::memcpy(b.data() + off, &v, 4); }
-void put_u64(std::vector<uint8_t>& b, std::size_t off, uint64_t v) { std::memcpy(b.data() + off, &v, 8); }
+void put_u32(std::vector<uint8_t>& b, std::size_t off, uint32_t v) {
+  std::memcpy(b.data() + off, &v, 4);
+}
+void put_u64(std::vector<uint8_t>& b, std::size_t off, uint64_t v) {
+  std::memcpy(b.data() + off, &v, 8);
+}
 
 uint32_t read_u32(const std::vector<uint8_t>& b, std::size_t off) {
   uint32_t v = 0;
@@ -89,65 +77,6 @@ std::pair<std::size_t, std::size_t> find_section(const std::vector<uint8_t>& b, 
 }
 
 }  // namespace
-
-TEST(closures_roundtrip) {
-  constexpr std::string_view kSrc = R"(
-class Box<#T>
-  field val: #T
-end
-
-fun lam_zero(%env: ref): void
-entry:
-  ret
-end
-
-fun lam_add(%env: ref, %x: i64): bool captures i32, ref<Box<i32>>
-  regs %k: i32, %b: ref<Box<i32>>, %v: i32, %sum: i32, %sum64: i64, %res: bool
-entry:
-  %k = closure.cap %env, 0
-  %b = closure.cap %env, 1
-  %v = field.load.i32 %b, Box<i32>::val
-  %sum = add.i32 %k, %v
-  %sum64 = i32.to.i64 %sum
-  %res = eq.i64 %sum64, %x
-  ret %res
-end
-
-fun lam_id<#T>(%env: ref, %x: #T): #T captures ref<Box<#T>>
-  regs %b: ref<Box<#T>>, %v: #T
-entry:
-  %b = closure.cap %env, 0
-  %v = field.load.t %b, Box<#T>::val
-  field.store.t %b, Box<#T>::val, %x
-  ret %v
-end
-
-fun main(%f: ref<fn<(fn<(i32) -> i32>, Box<i32>?) -> Array<String>>>): ref<fn<() -> void>?>
-  regs %z: ref<fn<() -> void>>, %zn: ref<fn<() -> void>?>, %c: i32, %two: i32, %nine: i32
-  regs %b: ref<Box<i32>>, %g: ref<fn<(i64) -> bool>>, %r: bool, %c64: i64, %idfn: ref<fn<(i32) -> i32>>, %n: i32
-entry:
-  %z = closure.new lam_zero() !site 1
-  closure.call %z()
-  %zn = mov %z
-  %c = const.i32 40
-  %two = const.i32 2
-  %b = new Box<i32>
-  field.store.i32 %b, Box<i32>::val, %two
-  %g = closure.new lam_add(%c, %b) !site 2
-  %c64 = const.i64 42
-  %r = closure.call %g(%c64)
-  %idfn = closure.new lam_id<i32>(%b) !site 3
-  %nine = const.i32 9
-  %n = closure.call %idfn(%nine)
-  ret %zn
-end
-)";
-  Module m = load(kSrc);
-  std::string text = print_module(m);
-  Module reparsed = load(text);
-  CHECK(m == reparsed);
-  CHECK_EQ(print_module(reparsed), text);
-}
 
 TEST(closures_image_corruption) {
   auto kimg = compile_kimg(std::array{SourceFile{"t.k",
@@ -218,84 +147,114 @@ TEST(closures_image_corruption) {
   }
 }
 
-TEST(closures_parser_rejections) {
-  expect_parse_error("fun f<#fn>(%x: #fn): #fn\nentry:\n  ret %x\nend\n", "is a reserved type name");
-  expect_parse_error("fun f(%x: ref<fn<(void) -> i32>>): void\nentry:\n  ret\nend\n", "'void' is not an element type");
-}
-
 TEST(closures_errors_and_parity) {
-  Module m = load(R"(
-fun div_lam(%env: ref, %d: i32): i32 captures i32
-  regs %k: i32, %r: i32
-entry:
-  %k = closure.cap %env, 0
-  %r = div.i32 %k, %d
-  ret %r
-end
-
-fun call_null(): i32
-  regs %three: i32, %f: ref<fn<(i32) -> i32>?>, %r: i32
-entry:
-  %three = const.i32 3
-  %f = const.null
-  %r = closure.call %f(%three)
-  ret %r
-end
-
-class SelfBox
-  field self_fn: ref<fn<(i32) -> i32>?>
-end
-
-fun rec_lam(%env: ref, %n: i32): i32 captures ref<SelfBox>
-  regs %sb: ref<SelfBox>, %f: ref<fn<(i32) -> i32>?>, %nf: ref<fn<(i32) -> i32>>
-  regs %c: bool, %m: i32, %r: i32, %zero: i32
-entry:
-  %c = le.i32 %n, 0
-  br %c, done, step
-step:
-  %sb = closure.cap %env, 0
-  %f = field.load.ref %sb, SelfBox::self_fn
-  %nf = nonnull %f
-  %m = sub.i32 %n, 1
-  %r = closure.call %nf(%m)
-  %r = add.i32 %r, 1
-  ret %r
-done:
-  %zero = const.i32 0
-  ret %zero
-end
-
-fun test_rec(%n: i32): i32
-  regs %sb: ref<SelfBox>, %f: ref<fn<(i32) -> i32>>, %r: i32
-entry:
-  %sb = new SelfBox
-  %f = closure.new rec_lam(%sb)
-  field.store.ref %sb, SelfBox::self_fn, %f
-  %r = closure.call %f(%n)
-  ret %r
-end
-
-fun test_oom_loop(): i32
-  regs %arr: ref<Array<fn<(i32) -> i32>?>>, %i: i32, %n256: i32, %cmp: bool, %f: ref<fn<(i32) -> i32>>, %k: i32, %zero: i32
-entry:
-  %n256 = const.i32 256
-  %arr = array.new.ref %n256
-  %i = const.i32 0
-  %k = const.i32 9
-  jmp loop
-loop:
-  %cmp = lt.i32 %i, 256
-  br %cmp, body, done
-body:
-  %f = closure.new div_lam(%k)
-  array.store.ref %arr, %i, %f
-  %i = add.i32 %i, 1
-  jmp loop
-done:
-  %zero = const.i32 0
-  ret %zero
-end
-)");
+  Module m = kit::test::fixture([](Module& m) {
+    m.classes.push_back(
+        {.name = "SelfBox",
+         .fields = {{"self_fn", Type::ref_func(std::vector<Type>{Type::i32()}, Type::i32()).or_null()}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "div_lam";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.captures = {Type::i32()};
+      fn.regs = {{"env", Type::ref()}, {"d", Type::i32()}, {"k", Type::i32()}, {"r", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ClosureCap, .dst = 2, .a = 0},
+                     {.op = Op::Div, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 2, .b = 1},
+                     {.op = Op::Ret, .a = 3}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "call_null";
+      fn.ret = Type::i32();
+      fn.regs = {{"three", Type::i32()},
+                 {"f", Type::ref_func(std::vector<Type>{Type::i32()}, Type::i32()).or_null()},
+                 {"r", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 0, .imm = 3},
+                     {.op = Op::ConstNull, .dst = 1},
+                     {.op = Op::ClosureCall, .dst = 2, .a = 1},
+                     {.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "", .args = {0}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "rec_lam";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.captures = {Type::ref_class("SelfBox")};
+      fn.regs = {{"env", Type::ref()},
+                 {"n", Type::i32()},
+                 {"sb", Type::ref_class("SelfBox")},
+                 {"f", Type::ref_func(std::vector<Type>{Type::i32()}, Type::i32()).or_null()},
+                 {"nf", Type::ref_func(std::vector<Type>{Type::i32()}, Type::i32())},
+                 {"c", Type::bool_()},
+                 {"m", Type::i32()},
+                 {"r", Type::i32()},
+                 {"zero", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Le, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 1},
+                     {.op = Op::Br, .a = 5, .b = 2, .c = 1}}},
+                   {"step",
+                    {{.op = Op::ClosureCap, .dst = 2, .a = 0},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::Ref), .dst = 3, .a = 2},
+                     {.op = Op::NonNull, .dst = 4, .a = 3},
+                     {.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 1, .imm = 1},
+                     {.op = Op::ClosureCall, .dst = 7, .a = 4},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 7, .a = 7, .imm = 1},
+                     {.op = Op::Ret, .a = 7}}},
+                   {"done", {{.op = Op::ConstI32, .dst = 8}, {.op = Op::Ret, .a = 8}}}};
+      fn.calls = {{.callee = "", .args = {6}}};
+      fn.members = {{.cls = "SelfBox", .field = "self_fn"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "test_rec";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()},
+                 {"sb", Type::ref_class("SelfBox")},
+                 {"f", Type::ref_func(std::vector<Type>{Type::i32()}, Type::i32())},
+                 {"r", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::New, .dst = 1},
+                     {.op = Op::ClosureNew, .dst = 2},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::Ref), .a = 1, .c = 2, .imm = 1},
+                     {.op = Op::ClosureCall, .dst = 3, .a = 2, .imm = 1},
+                     {.op = Op::Ret, .a = 3}}}};
+      fn.calls = {{.callee = "rec_lam", .args = {1}}, {.callee = "", .args = {0}}};
+      fn.members = {{.cls = "SelfBox", .field = ""}, {.cls = "SelfBox", .field = "self_fn"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "test_oom_loop";
+      fn.ret = Type::i32();
+      fn.regs = {{"arr", Type::ref_array(Type::ref_func(std::vector<Type>{Type::i32()}, Type::i32()).or_null())},
+                 {"i", Type::i32()},
+                 {"n256", Type::i32()},
+                 {"cmp", Type::bool_()},
+                 {"f", Type::ref_func(std::vector<Type>{Type::i32()}, Type::i32())},
+                 {"k", Type::i32()},
+                 {"zero", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 2, .imm = 256},
+                     {.op = Op::ArrayNew, .mod = kit::test::mod(TypeKind::Ref), .dst = 0, .a = 2},
+                     {.op = Op::ConstI32, .dst = 1},
+                     {.op = Op::ConstI32, .dst = 5, .imm = 9},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"loop",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 1, .imm = 256},
+                     {.op = Op::Br, .a = 3, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::ClosureNew, .dst = 4},
+                     {.op = Op::ArrayStore, .mod = kit::test::mod(TypeKind::Ref), .a = 0, .b = 1, .c = 4},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::ConstI32, .dst = 6}, {.op = Op::Ret, .a = 6}}}};
+      fn.calls = {{.callee = "div_lam", .args = {5}}};
+    }
+  });
 
   Outcome null_err = same(m, "call_null");
   CHECK(!null_err.ok);
@@ -305,7 +264,8 @@ end
   CHECK(!ovf.ok);
   CHECK(ovf.error.find("stack overflow") != std::string::npos);
 
-  Outcome oom = same(m, "test_oom_loop", {}, Cfg{.heap = HeapOptions{.initial_size = 4096, .max_size = 4096}, .repeat = 1});
+  Outcome oom =
+      same(m, "test_oom_loop", {}, Cfg{.heap = HeapOptions{.initial_size = 4096, .max_size = 4096}, .repeat = 1});
   CHECK(!oom.ok);
   CHECK(oom.error.find("out of memory") != std::string::npos);
 

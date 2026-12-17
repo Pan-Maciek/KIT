@@ -141,7 +141,7 @@ def is_kit_only(p):
     ))
 
 def is_cpp_test(p):
-    return (p.startswith("tests/") and (p.endswith(".cpp") or p.endswith(".h"))) or p.startswith("tests/kir_legacy/")
+    return p.startswith("tests/") and p.endswith((".cpp", ".h"))
 
 tier = 0
 for p in paths:

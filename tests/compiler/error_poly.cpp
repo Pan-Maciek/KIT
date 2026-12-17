@@ -87,9 +87,14 @@ struct Box<T, error E>(val value: T?, val err: E?)
 fun <T, error E = {}> boxed(f: () -> E!T): E!Box<T, E> = Box<T, E>(try f(), null)
 fun main() { println(boxed<Int, {}> { 1 }.value) }
 )"));
-  const std::string text = print_module(m);
-  CHECK(text.find("#T") != std::string::npos);
-  CHECK(text.find("#E") == std::string::npos);
+  const Function* boxed = m.find("boxed");
+  REQUIRE(boxed);
+  REQUIRE(boxed->type_params.size() == 1);
+  CHECK_EQ(boxed->type_params.front().name, "T");
+  const StructInfo* box = m.find_struct("Box");
+  REQUIRE(box);
+  REQUIRE(box->type_params.size() == 1);
+  CHECK_EQ(box->type_params.front().name, "T");
 }
 
 TEST(errors_poly_diagnostics) {

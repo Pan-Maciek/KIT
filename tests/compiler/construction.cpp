@@ -1,7 +1,6 @@
 #include "compiler/support.h"
 #include "compiler/image_support.h"
 #include "image/image.h"
-#include "ir/printer.h"
 
 // `constructor fun`s and object literals (docs/design/object-construction.md, stage 2): classes and structs
 // are built by functions that write `Person { name = n, age }`, which allocates and stores every field at once.
@@ -294,8 +293,6 @@ fun main(): Int = Person("a").name.length + Person.named("bc").name.length
   CHECK(m.find("Person::new") != nullptr);
   CHECK(m.find("Person::named") != nullptr);
   CHECK(m.find("Person::init") == nullptr);
-  const std::string text = kit::print_module(m);
-  CHECK(contains(text, "fun Person::new("));
   // The binary image keeps them: `new` is also an instruction name, and still a function name.
   auto kimg = compile_kimg(std::array{SourceFile{"t.k", src}});
   REQUIRE(kimg.has_value());
@@ -303,9 +300,9 @@ fun main(): Int = Person("a").name.length + Person.named("bc").name.length
   if (!loaded) std::println(stderr, "  {}", loaded.error());
   REQUIRE(loaded.has_value());
   CHECK(loaded->find("Person::new") != nullptr);
-  const std::string again = kit::print_module(*loaded);
-  CHECK(contains(again, "fun Person::new("));
-  CHECK(contains(again, "call Person::new["));
+  const auto* main = loaded->find("main");
+  REQUIRE(main);
+  CHECK(std::ranges::any_of(main->calls, [](const kit::CallInfo& call) { return call.callee == "Person::new"; }));
   kit::Vm vm(*loaded);
   auto r = vm.call("main", {});
   REQUIRE(r.has_value());

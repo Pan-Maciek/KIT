@@ -4,206 +4,239 @@
 // raises the same traps, and the loops that stay in range lose their bounds checks.
 namespace {
 
-constexpr std::string_view kModule = R"(
-class Buf
-  field tag: i64
-  field data: ref<Array<i32>> inline
-end
-
-class Bytes
-  field data: ref<ImmutableArray<u8>> readonly inline
-end
-
-class Doubles
-  field n: i32
-  field data: ref<Array<f64>> inline
-end
-
-fun make(%n: i32): ref<Buf>
-  regs %b: ref<Buf>, %i: i32, %c: bool, %t: i64
-entry:
-  %b = new.inline %n
-  %t = const.i64 7
-  field.store.i64 %b, Buf::tag, %t
-  %i = const.i32 0
-  jmp head
-head:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  field.array.store.i32 %b, %i, %i
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %b
-end
-
-fun for_sum(%b: ref<Buf>): i32
-  regs %s: i32, %i: i32, %n: i32, %c: bool, %v: i32
-entry:
-  %s = const.i32 0
-  %i = const.i32 0
-  %n = field.array.len %b
-  jmp head
-head:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %v = field.array.load.i32 %b, %i
-  %s = add.i32 %s, %v
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-fun le_sum(%b: ref<Buf>): i32
-  regs %s: i32, %i: i32, %n: i32, %c: bool, %v: i32
-entry:
-  %s = const.i32 0
-  %i = const.i32 0
-  %n = field.array.len %b
-  jmp head
-head:
-  %c = le.i32 %i, %n
-  br %c, body, done
-body:
-  %v = field.array.load.i32 %b, %i
-  %s = add.i32 %s, %v
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-fun at(%b: ref<Buf>, %i: i32): i32
-  regs %v: i32
-entry:
-  %v = field.array.load.i32 %b, %i
-  ret %v
-end
-
-fun bytes(%n: i32): i32
-  regs %b: ref<Bytes>, %i: i32, %c: bool, %v: u8, %w: i32, %s: i32, %len: i32
-entry:
-  %b = new.inline %n
-  %i = const.i32 0
-  jmp head
-head:
-  %c = lt.i32 %i, %n
-  br %c, body, sum
-body:
-  %v = i32.to.u8 %i
-  field.array.store.u8 %b, %i, %v
-  %i = add.i32 %i, 1
-  jmp head
-sum:
-  %s = const.i32 0
-  %i = const.i32 0
-  %len = field.array.len %b
-  jmp head2
-head2:
-  %c = lt.i32 %i, %len
-  br %c, body2, done
-body2:
-  %w = field.array.load.u8 %b, %i
-  %s = add.i32 %s, %w
-  %i = add.i32 %i, 1
-  jmp head2
-done:
-  %s = add.i32 %s, %len
-  ret %s
-end
-
-fun doubles(%n: i32): f64
-  regs %d: ref<Doubles>, %i: i32, %c: bool, %x: f64, %s: f64, %len: i32
-entry:
-  %d = new.inline %n
-  field.store.i32 %d, Doubles::n, %n
-  %i = const.i32 0
-  %s = const.f64 0.0
-  jmp head
-head:
-  %len = field.array.len %d
-  %c = lt.i32 %i, %len
-  br %c, body, done
-body:
-  %x = i32.to.f64 %i
-  field.array.store.f64 %d, %i, %x
-  %x = field.array.load.f64 %d, %i
-  %s = add.f64 %s, %x
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-fun churn(%rounds: i32, %n: i32): i32
-  regs %i: i32, %c: bool, %b: ref<Buf>, %r: i32, %acc: i32, %last: ref<Buf>
-entry:
-  %i = const.i32 0
-  %acc = const.i32 0
-  %last = call make(%n)
-  jmp head
-head:
-  %c = lt.i32 %i, %rounds
-  br %c, body, done
-body:
-  %b = call make(%n)
-  %r = call for_sum(%b)
-  %acc = add.i32 %acc, %r
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  %r = call for_sum(%last)
-  %acc = add.i32 %acc, %r
-  ret %acc
-end
-
-fun run(%which: i32, %n: i32, %x: i32): i32
-  regs %b: ref<Buf>, %r: i32, %c: bool, %f: f64
-entry:
-  %b = call make(%n)
-  %c = eq.i32 %which, 0
-  br %c, c0, t1
-c0:
-  %r = call for_sum(%b)
-  ret %r
-t1:
-  %c = eq.i32 %which, 1
-  br %c, c1, t2
-c1:
-  %r = call le_sum(%b)
-  ret %r
-t2:
-  %c = eq.i32 %which, 2
-  br %c, c2, t3
-c2:
-  %r = call at(%b, %x)
-  ret %r
-t3:
-  %c = eq.i32 %which, 3
-  br %c, c3, t4
-c3:
-  %r = call bytes(%n)
-  ret %r
-t4:
-  %c = eq.i32 %which, 4
-  br %c, c4, t5
-c4:
-  %f = call doubles(%n)
-  %r = f64.to.i32 %f
-  ret %r
-t5:
-  %r = call churn(%x, %n)
-  ret %r
-end
-)";
+const auto kModule = [] {
+  return kit::test::fixture([](Module& m) {
+    m.classes.push_back({.name = "Buf",
+                         .fields = {{"tag", Type::i64()},
+                                    {.name = "data", .type = Type::ref_array(Type::i32()), .inline_array = true}}});
+    m.classes.push_back({.name = "Bytes",
+                         .fields = {{.name = "data",
+                                     .type = Type::ref_array(Type::u8(), ArrayKind::Immutable),
+                                     .readonly = true,
+                                     .inline_array = true}}});
+    m.classes.push_back(
+        {.name = "Doubles",
+         .fields = {{"n", Type::i32()}, {.name = "data", .type = Type::ref_array(Type::f64()), .inline_array = true}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "make";
+      fn.ret = Type::ref_class("Buf");
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()},
+                 {"b", Type::ref_class("Buf")},
+                 {"i", Type::i32()},
+                 {"c", Type::bool_()},
+                 {"t", Type::i64()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::NewInline, .dst = 1, .a = 0},
+                     {.op = Op::ConstI64, .dst = 4},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I64), .a = 1, .c = 4},
+                     {.op = Op::ConstI32, .dst = 2},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 2, .b = 0},
+                     {.op = Op::Br, .a = 3, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::FieldArrayStore, .mod = kit::test::mod(TypeKind::I32), .a = 1, .b = 2, .c = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 1}}}};
+      fn.members = {{.cls = "Buf", .field = "tag"}};
+      fn.consts = {7};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "for_sum";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"b", Type::ref_class("Buf")}, {"s", Type::i32()}, {"i", Type::i32()}, {"n", Type::i32()},
+                 {"c", Type::bool_()},          {"v", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 1},
+                     {.op = Op::ConstI32, .dst = 2},
+                     {.op = Op::FieldArrayLen, .dst = 3, .a = 0},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 2, .b = 3},
+                     {.op = Op::Br, .a = 4, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::FieldArrayLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 0, .b = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 1, .b = 5},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "le_sum";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"b", Type::ref_class("Buf")}, {"s", Type::i32()}, {"i", Type::i32()}, {"n", Type::i32()},
+                 {"c", Type::bool_()},          {"v", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 1},
+                     {.op = Op::ConstI32, .dst = 2},
+                     {.op = Op::FieldArrayLen, .dst = 3, .a = 0},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Le, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 2, .b = 3},
+                     {.op = Op::Br, .a = 4, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::FieldArrayLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 0, .b = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 1, .b = 5},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "at";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"b", Type::ref_class("Buf")}, {"i", Type::i32()}, {"v", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::FieldArrayLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 0, .b = 1},
+                     {.op = Op::Ret, .a = 2}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "bytes";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()}, {"b", Type::ref_class("Bytes")},
+                 {"i", Type::i32()}, {"c", Type::bool_()},
+                 {"v", Type::u8()},  {"w", Type::i32()},
+                 {"s", Type::i32()}, {"len", Type::i32()}};
+      fn.blocks = {
+          {"entry", {{.op = Op::NewInline, .dst = 1, .a = 0}, {.op = Op::ConstI32, .dst = 2}, {.op = Op::Jmp, .b = 1}}},
+          {"head",
+           {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 2, .b = 0},
+            {.op = Op::Br, .a = 3, .b = 2, .c = 3}}},
+          {"body",
+           {{.op = Op::I32ToU8, .dst = 4, .a = 2},
+            {.op = Op::FieldArrayStore, .mod = kit::test::mod(TypeKind::U8), .a = 1, .b = 2, .c = 4},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+            {.op = Op::Jmp, .b = 1}}},
+          {"sum",
+           {{.op = Op::ConstI32, .dst = 6},
+            {.op = Op::ConstI32, .dst = 2},
+            {.op = Op::FieldArrayLen, .dst = 7, .a = 1},
+            {.op = Op::Jmp, .b = 4}}},
+          {"head2",
+           {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 2, .b = 7},
+            {.op = Op::Br, .a = 3, .b = 5, .c = 6}}},
+          {"body2",
+           {{.op = Op::FieldArrayLoad, .mod = kit::test::mod(TypeKind::U8), .dst = 5, .a = 1, .b = 2},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 6, .b = 5},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+            {.op = Op::Jmp, .b = 4}}},
+          {"done",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 6, .b = 7}, {.op = Op::Ret, .a = 6}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "doubles";
+      fn.ret = Type::f64();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()},  {"d", Type::ref_class("Doubles")},
+                 {"i", Type::i32()},  {"c", Type::bool_()},
+                 {"x", Type::f64()},  {"s", Type::f64()},
+                 {"len", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::NewInline, .dst = 1, .a = 0},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 1, .c = 0},
+                     {.op = Op::ConstI32, .dst = 2},
+                     {.op = Op::ConstF64, .dst = 5},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::FieldArrayLen, .dst = 6, .a = 1},
+                     {.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 2, .b = 6},
+                     {.op = Op::Br, .a = 3, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::I32ToF64, .dst = 4, .a = 2},
+                     {.op = Op::FieldArrayStore, .mod = kit::test::mod(TypeKind::F64), .a = 1, .b = 2, .c = 4},
+                     {.op = Op::FieldArrayLoad, .mod = kit::test::mod(TypeKind::F64), .dst = 4, .a = 1, .b = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::F64), .dst = 5, .a = 5, .b = 4},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 5}}}};
+      fn.members = {{.cls = "Doubles", .field = "n"}};
+      fn.consts = {0};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "churn";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {
+          {"rounds", Type::i32()},       {"n", Type::i32()}, {"i", Type::i32()},   {"c", Type::bool_()},
+          {"b", Type::ref_class("Buf")}, {"r", Type::i32()}, {"acc", Type::i32()}, {"last", Type::ref_class("Buf")}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 2},
+                     {.op = Op::ConstI32, .dst = 6},
+                     {.op = Op::Call, .dst = 7},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 2, .b = 0},
+                     {.op = Op::Br, .a = 3, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::Call, .dst = 4, .imm = 1},
+                     {.op = Op::Call, .dst = 5, .imm = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 6, .b = 5},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done",
+                    {{.op = Op::Call, .dst = 5, .imm = 3},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 6, .b = 5},
+                     {.op = Op::Ret, .a = 6}}}};
+      fn.calls = {{.callee = "make", .args = {1}},
+                  {.callee = "make", .args = {1}},
+                  {.callee = "for_sum", .args = {4}},
+                  {.callee = "for_sum", .args = {7}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "run";
+      fn.ret = Type::i32();
+      fn.num_params = 3;
+      fn.regs = {{"which", Type::i32()}, {"n", Type::i32()},   {"x", Type::i32()}, {"b", Type::ref_class("Buf")},
+                 {"r", Type::i32()},     {"c", Type::bool_()}, {"f", Type::f64()}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::Call, .dst = 3},
+            {.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 0},
+            {.op = Op::Br, .a = 5, .b = 1, .c = 2}}},
+          {"c0", {{.op = Op::Call, .dst = 4, .imm = 1}, {.op = Op::Ret, .a = 4}}},
+          {"t1",
+           {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 0, .imm = 1},
+            {.op = Op::Br, .a = 5, .b = 3, .c = 4}}},
+          {"c1", {{.op = Op::Call, .dst = 4, .imm = 2}, {.op = Op::Ret, .a = 4}}},
+          {"t2",
+           {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 0, .imm = 2},
+            {.op = Op::Br, .a = 5, .b = 5, .c = 6}}},
+          {"c2", {{.op = Op::Call, .dst = 4, .imm = 3}, {.op = Op::Ret, .a = 4}}},
+          {"t3",
+           {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 0, .imm = 3},
+            {.op = Op::Br, .a = 5, .b = 7, .c = 8}}},
+          {"c3", {{.op = Op::Call, .dst = 4, .imm = 4}, {.op = Op::Ret, .a = 4}}},
+          {"t4",
+           {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 0, .imm = 4},
+            {.op = Op::Br, .a = 5, .b = 9, .c = 10}}},
+          {"c4",
+           {{.op = Op::Call, .dst = 6, .imm = 5}, {.op = Op::F64ToI32, .dst = 4, .a = 6}, {.op = Op::Ret, .a = 4}}},
+          {"t5", {{.op = Op::Call, .dst = 4, .imm = 6}, {.op = Op::Ret, .a = 4}}}};
+      fn.calls = {{.callee = "make", .args = {1}},    {.callee = "for_sum", .args = {3}},
+                  {.callee = "le_sum", .args = {3}},  {.callee = "at", .args = {3, 2}},
+                  {.callee = "bytes", .args = {1}},   {.callee = "doubles", .args = {1}},
+                  {.callee = "churn", .args = {2, 1}}};
+    }
+  });
+};
 
 }  // namespace
 
 TEST(jit_inline_arrays) {
-  Module m = load(kModule);
+  Module m = kModule();
   for (int which = 0; which <= 5; ++which) {
     for (int n : {0, 1, 5, 40}) {
       for (int x : {-1, 0, 2, 4, 5, 39, 40, 200}) {
@@ -225,8 +258,8 @@ TEST(jit_inline_arrays) {
             const std::vector<Outcome> got = run_all(m, "run", args, o, {}, nullptr);
             for (std::size_t i = 0; i < base.size(); ++i) {
               if (got[i].show() != base[i].show()) {
-                std::println(stderr, "  run({}, {}, {}) tier {}/{}/{}/{} inlining {}:\n  base: {}\n  got:  {}", which, n, x,
-                             calls, loops, t1_calls, t1_loops, inlining, base[i].show(), got[i].show());
+                std::println(stderr, "  run({}, {}, {}) tier {}/{}/{}/{} inlining {}:\n  base: {}\n  got:  {}", which,
+                             n, x, calls, loops, t1_calls, t1_loops, inlining, base[i].show(), got[i].show());
                 CHECK(false);
               }
             }
@@ -243,7 +276,7 @@ TEST(jit_inline_arrays) {
   };
   CHECK_EQ(run1(0, 5, 0).show(), run1(0, 5, 1).show());  // the sum of 0..4 whatever x is
   CHECK(run1(0, 5, 0).ok);
-  CHECK(!run1(1, 5, 0).ok);     // index n is out of bounds
+  CHECK(!run1(1, 5, 0).ok);  // index n is out of bounds
   CHECK(!run1(2, 5, 5).ok);
   CHECK(!run1(2, 5, -1).ok);
   CHECK(run1(2, 5, 4).ok);

@@ -2,7 +2,7 @@
 #include "loops_module.h"
 
 TEST(jit_loops) {
-  Module m = load(kLoops);
+  Module m = kLoops();
   CHECK_EQ(same(m, "hot_loop", {Value::of_i32(200)}).as_i32(), 19900);
   CHECK_EQ(same(m, "call_hot_loop", {Value::of_i32(200)}).as_i32(), 19907);
   // Normal return, errors and Process.exit out of a loop with calls.

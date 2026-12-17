@@ -3,7 +3,7 @@
 //   1. Corrupt and truncated images fail with the C++ loader's error strings.
 //   2. Decoding and printing C++ `image::save` and Kit `encodeImage` outputs
 //      produce identical text across all examples, and every instruction line
-//      matches `print_module(*image::load(...))` (`kit ir inspect FILE.kimg`).
+//      matches `print_instr` (`kit ir inspect FILE.kimg`).
 //   3. Golden output and `-s`/`-v`/`-c`/`NAME` flag filtering on a small program.
 #include <algorithm>
 #include <cstdint>

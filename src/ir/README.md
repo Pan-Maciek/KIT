@@ -16,8 +16,9 @@ linking are written in Kit ([compiler/verify](../../compiler/verify),
 | `link.h`, `link.cpp` | Linking a loaded module (`link_module`): resolves symbolic references, box links and dispatch slots |
 | `lexer.*`, `printer.*`, `string_literal.*` | Spellings the runtime needs |
 
-The textual KIR parser and module printer are test-only, in
-[tests/kir_legacy](../../tests/kir_legacy).
+Test runtime behaviour in [Kit](../../tests/language) and build malformed IR in the
+[verifier suite](../../tests/verify). For exact VM and JIT instruction sequences,
+construct a module with [fixture](../../tests/support/fixture.h).
 
 ## Invariants
 

@@ -10,7 +10,6 @@
 #include "compiler/image_support.h"
 #include "compiler/support.h"
 #include "image/image.h"
-#include "ir/printer.h"
 
 using namespace image_test;
 
@@ -137,9 +136,14 @@ TEST(image_exceptions_roundtrip_and_run) {
     auto loaded = image::load(decode_hex(run(compiler, driver)));
     if (!loaded) std::println(stderr, "  {}", loaded.error());
     REQUIRE(loaded.has_value());
-    const std::string text = print_module(*loaded);
-    CHECK(contains(text, "throw %e"));
-    CHECK(contains(text, "  catch Boom [try, try] -> handler(%ex)\n"));
+    const Function* main = loaded->find("main");
+    REQUIRE(main && main->handlers.size() == 1);
+    const auto& handler = main->handlers.front();
+    CHECK_EQ(handler.catch_class, "Boom");
+    CHECK_EQ(main->blocks.at(handler.start_block).label, "try");
+    CHECK_EQ(handler.start_block + 1, handler.end_block);
+    CHECK_EQ(main->blocks.at(handler.handler_block).label, "handler");
+    CHECK_EQ(main->regs.at(handler.ex_reg).name, "ex");
     Vm vm(*loaded);
     auto r = vm.call("main", {});
     if (!r) std::println(stderr, "  {}", r.error());

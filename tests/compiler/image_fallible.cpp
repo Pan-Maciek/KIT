@@ -9,7 +9,6 @@
 #include "compiler/image_support.h"
 #include "compiler/support.h"
 #include "image/image.h"
-#include "ir/printer.h"
 
 using namespace image_test;
 
@@ -179,12 +178,18 @@ TEST(image_fallible_roundtrip_and_run) {
   auto loaded = image::load(decode_hex(run(compiler, "imageFallibleHex")));
   if (!loaded) std::println(stderr, "  {}", loaded.error());
   REQUIRE(loaded.has_value());
-  const std::string text = print_module(*loaded);
-  CHECK(contains(text, "virtual op(i32): !i32"));
-  CHECK(contains(text, "fun thrower(%x: ref<B>): !void"));
-  CHECK(contains(text, "-> l1, err(%e) -> bad"));
-  for (std::string_view op : {"call.try ", "call.iface.try ", "closure.call.try ", "ret.err "})
-    CHECK(contains(text, op));
+  const auto* iface = loaded->find_class("Operator");
+  REQUIRE(iface && iface->vtable.size() == 1);
+  CHECK(iface->vtable.front().fallible);
+  const auto* thrower = loaded->find("thrower");
+  REQUIRE(thrower && thrower->fallible);
+  for (Op op : {Op::CallTry, Op::CallIfaceTry, Op::ClosureCallTry, Op::RetErr}) {
+    bool found = false;
+    for (const auto& fn : loaded->functions)
+      for (const auto& block : fn.blocks)
+        for (const auto& in : block.instrs) found |= in.op == op;
+    CHECK(found);
+  }
   Vm vm(*loaded);
   auto r = vm.call("main", {});
   if (!r) std::println(stderr, "  {}", r.error());

@@ -1,686 +1,817 @@
 #pragma once
 
-#include <string_view>
+#include "support/fixture.h"
 
 // Exceptions (docs/internals/ir.md, "Exceptions"): every way an exception can leave a frame, what a
 // handler reads of its function, and what matches what.
-inline constexpr std::string_view kExceptions = R"(
-struct Pair size 16 align 8
-  field a: i64 at 0
-  field b: i64 at 8
-end
-
-; The exceptions are traits, the thrown objects classes. Boom and Deep are both a `BoomKind`, which is what the
-; handlers that catch a Boom catch. The classes lay out `message` and `code` alike (as the implementors of a trait with
-; stored fields do), so a handler or a maker reads them through any one of them: `Boom::code`.
-interface Exception
-end
-
-interface BoomKind extends Exception
-end
-
-class Boom
-  field message: ref<String>
-  field code: i32
-  iface Exception
-  iface BoomKind
-end
-
-class Deep
-  field message: ref<String>
-  field code: i32
-  iface Exception
-  iface BoomKind
-end
-
-class Other
-  field message: ref<String>
-  field code: i32
-  iface Exception
-end
-
-class Node
-  field v: i32
-end
-
-interface Go
-  virtual go(i32): i32
-end
-
-class Thrower
-  iface Go
-  implement Go::go[i32] = Thrower.go
-end
-
-class Quiet
-  iface Go
-  implement Go::go[i32] = Quiet.go
-end
-
-interface Step
-  virtual step(i32): i32
-end
-
-class Inc
-  iface Step
-  implement Step::step[i32] = Inc.step
-end
-
-global lazy: i32 init init_lazy
-
-; --- making and throwing ---
-
-; 1: Boom, 2: Deep, anything else: Other.
-fun make(%kind: i32, %code: i32): ref<Exception>
-  regs %z: bool, %e: ref<Exception>, %b: ref<Boom>, %d: ref<Deep>, %o: ref<Other>
-entry:
-  %z = eq.i32 %kind, 1
-  br %z, boom, not_boom
-boom:
-  %b = new Boom
-  field.store.i32 %b, Boom::code, %code
-  %e = mov %b
-  ret %e
-not_boom:
-  %z = eq.i32 %kind, 2
-  br %z, deep, other
-deep:
-  %d = new Deep
-  field.store.i32 %d, Boom::code, %code
-  %e = mov %d
-  ret %e
-other:
-  %o = new Other
-  field.store.i32 %o, Boom::code, %code
-  %e = mov %o
-  ret %e
-end
-
-; Throws unless %kind is 0.
-fun raise(%kind: i32, %code: i32)
-  regs %z: bool, %e: ref<Exception>
-entry:
-  %z = eq.i32 %kind, 0
-  br %z, none, some
-some:
-  %e = call make(%kind, %code)
-  throw %e
-none:
-  ret
-end
-
-; --- in the throwing function ---
-
-fun direct(%x: i32): i32
-  regs %r: i32, %z: bool, %zero: i32, %one: i32, %c: i32, %e: ref<Exception>, %ex: ref<BoomKind>
-entry:
-  %one = const.i32 1
-  %r = const.i32 1
-  %zero = const.i32 0
-  jmp try
-try:
-  %z = lt.i32 %zero, %x
-  br %z, yes, no
-yes:
-  %r = add.i32 %r, 10
-  %e = call make(%one, %x)
-  %r = add.i32 %r, 100
-  throw %e
-handler:
-  %c = field.load.i32 %ex, Boom::code
-  %c = mul.i32 %c, 1000
-  %r = add.i32 %r, %c
-  ret %r
-no:
-  ret %r
-  catch BoomKind [try, yes] -> handler(%ex)
-end
-
-; --- what a handler reads: values written, rewritten and not yet rewritten around a throwing call ---
-
-fun step(%k: i32, %i: i32): i32
-  regs %r: i32
-entry:
-  call raise(%k, %i)
-  %r = mul.i32 %i, 10
-  ret %r
-end
-
-fun locals(%n: i32): i64
-  regs %i: i32, %a: i32, %b: i32, %c: i32, %d: i32, %h: i32, %x: i32, %m: i32, %k: i32, %t: i32, %v: i32
-  regs %more: bool, %z: bool, %w: i64, %s: i64, %q: i64, %f: f64, %half: f64, %node: ref<Node>, %ex: ref<BoomKind>
-entry:
-  %i = const.i32 0
-  %a = const.i32 0
-  %b = const.i32 0
-  %c = const.i32 0
-  %d = const.i32 0
-  %h = const.i32 0
-  %x = const.i32 0
-  %s = const.i64 0
-  %w = const.i64 0
-  %f = const.f64 0.0
-  %half = const.f64 0.5
-  jmp head
-head:
-  %more = lt.i32 %i, %n
-  br %more, body, done
-body:
-  %m = rem.i32 %i, 3
-  %z = eq.i32 %m, 2
-  %k = const.i32 0
-  br %z, throwing, try
-throwing:
-  %k = const.i32 1
-  jmp try
-try:
-  %a = add.i32 %a, 1
-  %b = add.i32 %b, 2
-  %c = add.i32 %c, 3
-  %d = add.i32 %d, %i
-  %w = add.i64 %w, 5
-  %f = add.f64 %f, %half
-  %node = new Node
-  field.store.i32 %node, Node::v, %i
-  %x = const.i32 1
-  %h = const.i32 7
-  %h = call step(%k, %i)
-  %x = const.i32 2
-  %a = add.i32 %a, 100
-  jmp next
-caught:
-  %t = field.load.i32 %ex, Boom::code
-  %v = field.load.i32 %node, Node::v
-  %q = i32.to.i64 %a
-  %s = add.i64 %s, %q
-  %q = i32.to.i64 %b
-  %s = add.i64 %s, %q
-  %q = i32.to.i64 %c
-  %s = add.i64 %s, %q
-  %q = i32.to.i64 %d
-  %s = add.i64 %s, %q
-  %x = mul.i32 %x, 1000000
-  %q = i32.to.i64 %x
-  %s = add.i64 %s, %q
-  %h = mul.i32 %h, 100000
-  %q = i32.to.i64 %h
-  %s = add.i64 %s, %q
-  %s = add.i64 %s, %w
-  %q = f64.to.i64 %f
-  %s = add.i64 %s, %q
-  %t = add.i32 %t, %v
-  %q = i32.to.i64 %t
-  %s = add.i64 %s, %q
-  jmp next
-next:
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  %q = i32.to.i64 %a
-  %s = add.i64 %s, %q
-  %q = i32.to.i64 %h
-  %s = add.i64 %s, %q
-  %q = i32.to.i64 %x
-  %s = add.i64 %s, %q
-  %s = add.i64 %s, %w
-  ret %s
-  catch BoomKind [try, try] -> caught(%ex)
-end
-
-; --- through many frames ---
-
-fun down(%d: i32): i32
-  regs %z: bool, %next: i32, %r: i32, %v: i32, %node: ref<Node>, %one: i32, %code: i32
-entry:
-  %z = eq.i32 %d, 0
-  br %z, bottom, more
-bottom:
-  %one = const.i32 1
-  %code = const.i32 42
-  call raise(%one, %code)
-  %r = const.i32 0
-  ret %r
-more:
-  %node = new Node
-  field.store.i32 %node, Node::v, %d
-  %next = sub.i32 %d, 1
-  %r = call down(%next)
-  %v = field.load.i32 %node, Node::v
-  %r = add.i32 %r, %v
-  ret %r
-end
-
-fun catch_deep(%d: i32): i32
-  regs %r: i32, %c: i32, %ex: ref<Exception>
-entry:
-  jmp try
-try:
-  %r = call down(%d)
-  ret %r
-handler:
-  %c = field.load.i32 %ex, Boom::code
-  %r = add.i32 %c, %d
-  ret %r
-  catch Exception [try, try] -> handler(%ex)
-end
-
-fun deep(%n: i32): i32
-  regs %i: i32, %s: i32, %q: i32, %more: bool
-entry:
-  %i = const.i32 0
-  %s = const.i32 0
-  jmp head
-head:
-  %more = lt.i32 %i, %n
-  br %more, body, done
-body:
-  %q = call catch_deep(%i)
-  %s = add.i32 %s, %q
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-; --- through every kind of call: virtual, interface, closure, generic and fallible ---
-
-fun maybe(%x: i32): i32
-  regs %m: i32, %z: bool, %one: i32
-entry:
-  %m = rem.i32 %x, 7
-  %z = eq.i32 %m, 3
-  br %z, bad, good
-bad:
-  %one = const.i32 1
-  call raise(%one, %x)
-  jmp good
-good:
-  ret %x
-end
-
-fun Thrower.go(%this: ref<Thrower>, %x: i32): i32
-  regs %r: i32
-entry:
-  %r = call maybe(%x)
-  ret %r
-end
-
-fun Quiet.go(%this: ref<Quiet>, %x: i32): i32
-entry:
-  ret %x
-end
-
-fun Inc.step(%this: ref<Inc>, %x: i32): i32
-  regs %r: i32
-entry:
-  %r = call maybe(%x)
-  %r = add.i32 %r, 1
-  ret %r
-end
-
-fun closed(%env: ref, %x: i32): i32 captures i32
-  regs %k: i32, %r: i32
-entry:
-  %k = closure.cap %env, 0
-  %r = call maybe(%x)
-  %r = add.i32 %r, %k
-  ret %r
-end
-
-fun pass<#T>(%v: #T, %x: i32): #T
-  regs %r: i32
-entry:
-  %r = call maybe(%x)
-  ret %v
-end
-
-fun falls(%x: i32): !i32
-  regs %r: i32
-entry:
-  %r = call maybe(%x)
-  ret %r
-end
-
-fun kinds(%n: i32, %change: i32): i32
-  regs %i: i32, %s: i32, %q: i32, %m: i32, %c: i32, %more: bool, %first: bool
-  regs %o: ref<Go>, %a: ref<Thrower>, %quiet: ref<Quiet>, %st: ref<Step>, %inc: ref<Inc>
-  regs %f: ref<fn<(i32) -> i32>>, %node: ref<Node>, %got: ref<Node>, %err: ref, %ex: ref<BoomKind>, %k: i32
-entry:
-  %a = new Thrower
-  %quiet = new Quiet
-  %inc = new Inc
-  %st = mov %inc
-  %k = const.i32 1000
-  %f = closure.new closed(%k)
-  %node = new Node
-  %k = const.i32 5
-  field.store.i32 %node, Node::v, %k
-  %i = const.i32 0
-  %s = const.i32 0
-  jmp head
-head:
-  %more = lt.i32 %i, %n
-  br %more, body, done
-body:
-  %first = lt.i32 %i, %change
-  br %first, use_a, use_b
-use_a:
-  %o = mov %a
-  jmp pick
-use_b:
-  %o = mov %quiet
-  jmp pick
-pick:
-  %m = rem.i32 %i, 5
-  switch %m, w4, [0 -> w0, 1 -> w1, 2 -> w2, 3 -> w3]
-w0:
-  %q = call.iface Go::go(%o, %i)
-  %s = add.i32 %s, %q
-  jmp next
-w1:
-  %q = call.iface Step::step(%st, %i)
-  %s = add.i32 %s, %q
-  jmp next
-w2:
-  %q = closure.call %f(%i)
-  %s = add.i32 %s, %q
-  jmp next
-w3:
-  %got = call pass<Node>(%node, %i)
-  %q = field.load.i32 %got, Node::v
-  %s = add.i32 %s, %q
-  jmp next
-w4:
-  %q = call.try falls(%i) -> w4ok, err(%err) -> w4err
-w4ok:
-  %s = add.i32 %s, %q
-  jmp next
-w4err:
-  trap "not an error value"
-caught:
-  %c = field.load.i32 %ex, Boom::code
-  %c = mul.i32 %c, 100
-  %s = add.i32 %s, %c
-  jmp next
-next:
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-  catch BoomKind [w0, w4err] -> caught(%ex)
-end
-
-; --- matching: innermost first, subclasses, and a handler that throws again ---
-
-fun nested(%k: i32, %code: i32): i32
-  regs %r: i32, %c: i32, %z: bool, %b: ref<BoomKind>, %any: ref<Exception>
-entry:
-  %r = const.i32 0
-  jmp outer
-outer:
-  %r = add.i32 %r, 1
-  jmp inner
-inner:
-  %r = add.i32 %r, 2
-  call raise(%k, %code)
-  %r = add.i32 %r, 4
-  ret %r
-on_boom:
-  %c = field.load.i32 %b, Boom::code
-  %r = add.i32 %r, %c
-  %z = eq.i32 %c, 7
-  br %z, again, done_boom
-again:
-  throw %b
-done_boom:
-  %r = add.i32 %r, 1000
-  ret %r
-on_again:
-  %c = field.load.i32 %any, Boom::code
-  %r = add.i32 %r, %c
-  %r = add.i32 %r, 100000
-  ret %r
-  catch BoomKind [inner, inner] -> on_boom(%b)
-  catch BoomKind [outer, done_boom] -> on_again(%any)
-end
-
-; What `nested` does not take (an Other) passes through it.
-fun match(%k: i32, %code: i32): i32
-  regs %r: i32, %c: i32, %ex: ref<Exception>
-entry:
-  jmp try
-try:
-  %r = call nested(%k, %code)
-  ret %r
-handler:
-  %c = field.load.i32 %ex, Boom::code
-  %r = add.i32 %c, 200000
-  ret %r
-  catch Exception [try, try] -> handler(%ex)
-end
-
-; --- a loop made by a handler: retry until it works ---
-
-fun retry(%n: i32): i32
-  regs %tries: i32, %r: i32, %z: bool, %one: i32, %ex: ref<Exception>
-entry:
-  %tries = const.i32 0
-  jmp try
-try:
-  %tries = add.i32 %tries, 1
-  %z = lt.i32 %tries, %n
-  br %z, fail, ok
-fail:
-  %one = const.i32 1
-  call raise(%one, %tries)
-  trap "not reached"
-ok:
-  %r = mul.i32 %tries, 10
-  ret %r
-again:
-  jmp try
-  catch Exception [try, fail] -> again(%ex)
-end
-
-; --- a tight loop (pinned registers) beside a handler ---
-
-fun spin(%n: i32): i32
-  regs %i: i32, %j: i32, %s: i32, %m: i32, %k: i32, %c: i32, %more: bool, %z: bool, %ex: ref<Exception>
-entry:
-  %i = const.i32 0
-  %s = const.i32 0
-  jmp head
-head:
-  %more = lt.i32 %i, %n
-  br %more, inner_init, done
-inner_init:
-  %j = const.i32 0
-  jmp inner
-inner:
-  %more = lt.i32 %j, 8
-  br %more, inner_body, inner_done
-inner_body:
-  %s = add.i32 %s, %j
-  %j = add.i32 %j, 1
-  jmp inner
-inner_done:
-  %m = rem.i32 %i, 4
-  %z = eq.i32 %m, 3
-  %k = const.i32 0
-  br %z, throwing, try
-throwing:
-  %k = const.i32 1
-  jmp try
-try:
-  call raise(%k, %i)
-  jmp next
-caught:
-  %c = field.load.i32 %ex, Boom::code
-  %s = add.i32 %s, %c
-  %j = const.i32 0
-  jmp caught_loop
-caught_loop:
-  %more = lt.i32 %j, 3
-  br %more, caught_body, next
-caught_body:
-  %s = add.i32 %s, %j
-  %j = add.i32 %j, 1
-  jmp caught_loop
-next:
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-  catch Exception [try, try] -> caught(%ex)
-end
-
-; --- a struct the handler reads ---
-
-fun structs(%x: i64): i64
-  regs %p: struct<Pair>, %r: byref<struct<Pair>>, %f: byref<i64>, %y: i64, %s: i64, %c: i32, %ex: ref<Exception>
-  regs %one: i32, %three: i32
-entry:
-  %r = ref.local %p
-  %f = ref.field %r, Pair::a
-  ref.store.i64 %f, %x
-  %y = mul.i64 %x, 10
-  %f = ref.field %r, Pair::b
-  ref.store.i64 %f, %y
-  jmp try
-try:
-  %one = const.i32 1
-  %three = const.i32 3
-  call raise(%one, %three)
-  trap "not reached"
-handler:
-  %r = ref.local %p
-  %f = ref.field %r, Pair::a
-  %s = ref.load.i64 %f
-  %f = ref.field %r, Pair::b
-  %y = ref.load.i64 %f
-  %s = add.i64 %s, %y
-  %c = field.load.i32 %ex, Boom::code
-  %y = i32.to.i64 %c
-  %s = add.i64 %s, %y
-  ret %s
-  catch Exception [try, try] -> handler(%ex)
-end
-
-; --- generic code with a handler, shared between instantiations ---
-
-fun guard<#T>(%x: #T, %y: #T, %k: i32): #T
-  regs %ex: ref<Exception>, %kept: #T
-entry:
-  %kept = mov %y
-  jmp try
-try:
-  call raise(%k, %k)
-  ret %x
-handler:
-  ret %kept
-  catch Exception [try, try] -> handler(%ex)
-end
-
-fun generics(%n: i32): i32
-  regs %i: i32, %s: i32, %k: i32, %v: i32, %more: bool
-  regs %a: ref<Node>, %b: ref<Node>, %got: ref<Node>, %e: ref<Exception>, %e2: ref<Exception>, %eg: ref<Exception>
-  regs %p: i32, %q: i32
-entry:
-  %a = new Node
-  %p = const.i32 1
-  field.store.i32 %a, Node::v, %p
-  %b = new Node
-  %p = const.i32 100
-  field.store.i32 %b, Node::v, %p
-  %p = const.i32 1
-  %q = const.i32 7
-  %e = call make(%p, %q)
-  %p = const.i32 3
-  %q = const.i32 11
-  %e2 = call make(%p, %q)
-  %i = const.i32 0
-  %s = const.i32 0
-  jmp head
-head:
-  %more = lt.i32 %i, %n
-  br %more, body, done
-body:
-  %k = rem.i32 %i, 3
-  %got = call guard<Node>(%a, %b, %k)
-  %v = field.load.i32 %got, Node::v
-  %s = add.i32 %s, %v
-  %eg = call guard<Exception>(%e, %e2, %k)
-  %v = field.load.i32 %eg, Boom::code
-  %s = add.i32 %s, %v
-  %v = call guard<i32>(%i, %k, %k)
-  %s = add.i32 %s, %v
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-; --- out of a global's initializer ---
-
-fun init_lazy()
-  regs %one: i32, %five: i32
-entry:
-  %one = const.i32 1
-  %five = const.i32 5
-  call raise(%one, %five)
-  global.store.i32 lazy, %one
-  ret
-end
-
-fun from_init(): i32
-  regs %r: i32, %ex: ref<Exception>
-entry:
-  jmp try
-try:
-  %r = global.load.i32 lazy
-  ret %r
-handler:
-  %r = field.load.i32 %ex, Boom::code
-  ret %r
-  catch Exception [try, try] -> handler(%ex)
-end
-
-; --- not caught ---
-
-fun via(%e: ref<Exception>)
-entry:
-  jmp try
-try:
-  throw %e
-handler:
-  ret
-  catch Other [try, try] -> handler(%e)
-end
-
-fun uncaught(%code: i32): i32
-  regs %e: ref<Exception>, %s: ref<String>, %r: i32
-entry:
-  %r = const.i32 1
-  %e = call make(%r, %code)
-  %s = const.str "kaboom"
-  field.store.ref %e, Boom::message, %s
-  call via(%e)
-  %r = const.i32 0
-  ret %r
-end
-
-fun uncaught_bare(%code: i32): i32
-  regs %r: i32
-entry:
-  %r = const.i32 3
-  call raise(%r, %code)
-  %r = const.i32 0
-  ret %r
-end
-
-fun throw_null(): i32
-  regs %e: ref<Exception>
-entry:
-  throw %e
-end
-)";
+inline kit::Module kExceptions() {
+  using namespace kit;
+  return kit::test::fixture([](Module& m) {
+    m.structs.push_back({.name = "Pair",
+                         .size = 16,
+                         .align = 8,
+                         .fields = {{"a", Type::i64()}, {.name = "b", .type = Type::i64(), .offset = 8}},
+                         .equals_fn = {}, .hash_fn = {}});
+    m.classes.push_back({.name = "Exception", .fields = {}, .is_interface = true});
+    m.classes.push_back({.name = "BoomKind",
+                         .fields = {},
+                         .is_interface = true,
+                         .super_interfaces = {"Exception"},
+                         .super_interface_indices = {4294967295},
+                         .super_interface_args = {{}}});
+    m.classes.push_back({.name = "Boom",
+                         .fields = {{"message", Type::ref_string()}, {"code", Type::i32()}},
+                         .iface_impls = {{.iface = "Exception"}, {.iface = "BoomKind"}}});
+    m.classes.push_back({.name = "Deep",
+                         .fields = {{"message", Type::ref_string()}, {"code", Type::i32()}},
+                         .iface_impls = {{.iface = "Exception"}, {.iface = "BoomKind"}}});
+    m.classes.push_back({.name = "Other",
+                         .fields = {{"message", Type::ref_string()}, {"code", Type::i32()}},
+                         .iface_impls = {{.iface = "Exception"}}});
+    m.classes.push_back({.name = "Node", .fields = {{"v", Type::i32()}}});
+    m.classes.push_back({.name = "Go",
+                         .fields = {},
+                         .is_interface = true,
+                         .vdecls = {{.name = "go", .params = {Type::i32()}, .ret = Type::i32(), .impl = ""}}});
+    m.classes.push_back(
+        {.name = "Thrower",
+         .fields = {},
+         .iface_impls = {{.iface = "Go", .entries = {{.name = "go", .sig = "[i32]", .impl = "Thrower.go"}}}}});
+    m.classes.push_back(
+        {.name = "Quiet",
+         .fields = {},
+         .iface_impls = {{.iface = "Go", .entries = {{.name = "go", .sig = "[i32]", .impl = "Quiet.go"}}}}});
+    m.classes.push_back({.name = "Step",
+                         .fields = {},
+                         .is_interface = true,
+                         .vdecls = {{.name = "step", .params = {Type::i32()}, .ret = Type::i32(), .impl = ""}}});
+    m.classes.push_back(
+        {.name = "Inc",
+         .fields = {},
+         .iface_impls = {{.iface = "Step", .entries = {{.name = "step", .sig = "[i32]", .impl = "Inc.step"}}}}});
+    m.globals.push_back({.name = "lazy", .type = Type::i32(), .init = "init_lazy"});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "make";
+      fn.ret = Type::ref_class("Exception");
+      fn.num_params = 2;
+      fn.regs = {{"kind", Type::i32()},          {"code", Type::i32()},
+                 {"z", Type::bool_()},           {"e", Type::ref_class("Exception")},
+                 {"b", Type::ref_class("Boom")}, {"d", Type::ref_class("Deep")},
+                 {"o", Type::ref_class("Other")}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 0, .imm = 1},
+                     {.op = Op::Br, .a = 2, .b = 1, .c = 2}}},
+                   {"boom",
+                    {{.op = Op::New, .dst = 4},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 4, .c = 1, .imm = 1},
+                     {.op = Op::Mov, .dst = 3, .a = 4},
+                     {.op = Op::Ret, .a = 3}}},
+                   {"not_boom",
+                    {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 0, .imm = 2},
+                     {.op = Op::Br, .a = 2, .b = 3, .c = 4}}},
+                   {"deep",
+                    {{.op = Op::New, .dst = 5, .imm = 2},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 5, .c = 1, .imm = 1},
+                     {.op = Op::Mov, .dst = 3, .a = 5},
+                     {.op = Op::Ret, .a = 3}}},
+                   {"other",
+                    {{.op = Op::New, .dst = 6, .imm = 3},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 6, .c = 1, .imm = 1},
+                     {.op = Op::Mov, .dst = 3, .a = 6},
+                     {.op = Op::Ret, .a = 3}}}};
+      fn.members = {{.cls = "Boom", .field = ""},
+                    {.cls = "Boom", .field = "code"},
+                    {.cls = "Deep", .field = ""},
+                    {.cls = "Other", .field = ""}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "raise";
+      fn.num_params = 2;
+      fn.regs = {
+          {"kind", Type::i32()}, {"code", Type::i32()}, {"z", Type::bool_()}, {"e", Type::ref_class("Exception")}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 0},
+                     {.op = Op::Br, .a = 2, .b = 2, .c = 1}}},
+                   {"some", {{.op = Op::Call, .dst = 3}, {.op = Op::Throw, .a = 3}}},
+                   {"none", {{.op = Op::Ret}}}};
+      fn.calls = {{.callee = "make", .args = {0, 1}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "direct";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"x", Type::i32()},
+                 {"r", Type::i32()},
+                 {"z", Type::bool_()},
+                 {"zero", Type::i32()},
+                 {"one", Type::i32()},
+                 {"c", Type::i32()},
+                 {"e", Type::ref_class("Exception")},
+                 {"ex", Type::ref_class("BoomKind")}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::ConstI32, .dst = 4, .imm = 1},
+            {.op = Op::ConstI32, .dst = 1, .imm = 1},
+            {.op = Op::ConstI32, .dst = 3},
+            {.op = Op::Jmp, .b = 1}}},
+          {"try",
+           {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 3, .b = 0},
+            {.op = Op::Br, .a = 2, .b = 2, .c = 4}}},
+          {"yes",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 10},
+            {.op = Op::Call, .dst = 6},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 100},
+            {.op = Op::Throw, .a = 6}}},
+          {"handler",
+           {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 7},
+            {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 5, .imm = 1000},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 1, .b = 5},
+            {.op = Op::Ret, .a = 1}}},
+          {"no", {{.op = Op::Ret, .a = 1}}}};
+      fn.calls = {{.callee = "make", .args = {4, 0}}};
+      fn.members = {{.cls = "Boom", .field = "code"}};
+      fn.handlers = {{.start_block = 1, .end_block = 3, .catch_class = "BoomKind", .handler_block = 3, .ex_reg = 7}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "step";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"k", Type::i32()}, {"i", Type::i32()}, {"r", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Call},
+                     {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 1, .imm = 10},
+                     {.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "raise", .args = {0, 1}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "locals";
+      fn.ret = Type::i64();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()},
+                 {"i", Type::i32()},
+                 {"a", Type::i32()},
+                 {"b", Type::i32()},
+                 {"c", Type::i32()},
+                 {"d", Type::i32()},
+                 {"h", Type::i32()},
+                 {"x", Type::i32()},
+                 {"m", Type::i32()},
+                 {"k", Type::i32()},
+                 {"t", Type::i32()},
+                 {"v", Type::i32()},
+                 {"more", Type::bool_()},
+                 {"z", Type::bool_()},
+                 {"w", Type::i64()},
+                 {"s", Type::i64()},
+                 {"q", Type::i64()},
+                 {"f", Type::f64()},
+                 {"half", Type::f64()},
+                 {"node", Type::ref_class("Node")},
+                 {"ex", Type::ref_class("BoomKind")}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::ConstI32, .dst = 1},
+            {.op = Op::ConstI32, .dst = 2},
+            {.op = Op::ConstI32, .dst = 3},
+            {.op = Op::ConstI32, .dst = 4},
+            {.op = Op::ConstI32, .dst = 5},
+            {.op = Op::ConstI32, .dst = 6},
+            {.op = Op::ConstI32, .dst = 7},
+            {.op = Op::ConstI64, .dst = 15},
+            {.op = Op::ConstI64, .dst = 14},
+            {.op = Op::ConstF64, .dst = 17},
+            {.op = Op::ConstF64, .dst = 18, .imm = 1},
+            {.op = Op::Jmp, .b = 1}}},
+          {"head",
+           {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 12, .a = 1, .b = 0},
+            {.op = Op::Br, .a = 12, .b = 2, .c = 7}}},
+          {"body",
+           {{.op = Op::Rem, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 8, .a = 1, .imm = 3},
+            {.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 13, .a = 8, .imm = 2},
+            {.op = Op::ConstI32, .dst = 9},
+            {.op = Op::Br, .a = 13, .b = 3, .c = 4}}},
+          {"throwing", {{.op = Op::ConstI32, .dst = 9, .imm = 1}, {.op = Op::Jmp, .b = 4}}},
+          {"try",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 3, .imm = 2},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 4, .a = 4, .imm = 3},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 5, .b = 1},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .flags = kImmB, .dst = 14, .a = 14, .imm = 2},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::F64), .dst = 17, .a = 17, .b = 18},
+            {.op = Op::New, .dst = 19},
+            {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 19, .c = 1, .imm = 1},
+            {.op = Op::ConstI32, .dst = 7, .imm = 1},
+            {.op = Op::ConstI32, .dst = 6, .imm = 7},
+            {.op = Op::Call, .dst = 6},
+            {.op = Op::ConstI32, .dst = 7, .imm = 2},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 100},
+            {.op = Op::Jmp, .b = 6}}},
+          {"caught",
+           {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 10, .a = 20, .imm = 2},
+            {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 11, .a = 19, .imm = 1},
+            {.op = Op::I32ToI64, .dst = 16, .a = 2},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 15, .a = 15, .b = 16},
+            {.op = Op::I32ToI64, .dst = 16, .a = 3},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 15, .a = 15, .b = 16},
+            {.op = Op::I32ToI64, .dst = 16, .a = 4},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 15, .a = 15, .b = 16},
+            {.op = Op::I32ToI64, .dst = 16, .a = 5},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 15, .a = 15, .b = 16},
+            {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 7, .a = 7, .imm = 1000000},
+            {.op = Op::I32ToI64, .dst = 16, .a = 7},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 15, .a = 15, .b = 16},
+            {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 6, .imm = 100000},
+            {.op = Op::I32ToI64, .dst = 16, .a = 6},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 15, .a = 15, .b = 16},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 15, .a = 15, .b = 14},
+            {.op = Op::F64ToI64, .dst = 16, .a = 17},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 15, .a = 15, .b = 16},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 10, .a = 10, .b = 11},
+            {.op = Op::I32ToI64, .dst = 16, .a = 10},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 15, .a = 15, .b = 16},
+            {.op = Op::Jmp, .b = 6}}},
+          {"next",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 1},
+            {.op = Op::Jmp, .b = 1}}},
+          {"done",
+           {{.op = Op::I32ToI64, .dst = 16, .a = 2},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 15, .a = 15, .b = 16},
+            {.op = Op::I32ToI64, .dst = 16, .a = 6},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 15, .a = 15, .b = 16},
+            {.op = Op::I32ToI64, .dst = 16, .a = 7},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 15, .a = 15, .b = 16},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 15, .a = 15, .b = 14},
+            {.op = Op::Ret, .a = 15}}}};
+      fn.calls = {{.callee = "step", .args = {9, 1}}};
+      fn.members = {{.cls = "Node", .field = ""}, {.cls = "Node", .field = "v"}, {.cls = "Boom", .field = "code"}};
+      fn.consts = {0, 4602678819172646912, 5};
+      fn.handlers = {{.start_block = 4, .end_block = 5, .catch_class = "BoomKind", .handler_block = 5, .ex_reg = 20}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "down";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"d", Type::i32()},   {"z", Type::bool_()}, {"next", Type::i32()},
+                 {"r", Type::i32()},   {"v", Type::i32()},   {"node", Type::ref_class("Node")},
+                 {"one", Type::i32()}, {"code", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 0},
+                     {.op = Op::Br, .a = 1, .b = 1, .c = 2}}},
+                   {"bottom",
+                    {{.op = Op::ConstI32, .dst = 6, .imm = 1},
+                     {.op = Op::ConstI32, .dst = 7, .imm = 42},
+                     {.op = Op::Call},
+                     {.op = Op::ConstI32, .dst = 3},
+                     {.op = Op::Ret, .a = 3}}},
+                   {"more",
+                    {{.op = Op::New, .dst = 5},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 5, .c = 0, .imm = 1},
+                     {.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 0, .imm = 1},
+                     {.op = Op::Call, .dst = 3, .imm = 1},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 5, .imm = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 4},
+                     {.op = Op::Ret, .a = 3}}}};
+      fn.calls = {{.callee = "raise", .args = {6, 7}}, {.callee = "down", .args = {2}}};
+      fn.members = {{.cls = "Node", .field = ""}, {.cls = "Node", .field = "v"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "catch_deep";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"d", Type::i32()}, {"r", Type::i32()}, {"c", Type::i32()}, {"ex", Type::ref_class("Exception")}};
+      fn.blocks = {{"entry", {{.op = Op::Jmp, .b = 1}}},
+                   {"try", {{.op = Op::Call, .dst = 1}, {.op = Op::Ret, .a = 1}}},
+                   {"handler",
+                    {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 3},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 2, .b = 0},
+                     {.op = Op::Ret, .a = 1}}}};
+      fn.calls = {{.callee = "down", .args = {0}}};
+      fn.members = {{.cls = "Boom", .field = "code"}};
+      fn.handlers = {{.start_block = 1, .end_block = 2, .catch_class = "Exception", .handler_block = 2, .ex_reg = 3}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "deep";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {
+          {"n", Type::i32()}, {"i", Type::i32()}, {"s", Type::i32()}, {"q", Type::i32()}, {"more", Type::bool_()}};
+      fn.blocks = {{"entry", {{.op = Op::ConstI32, .dst = 1}, {.op = Op::ConstI32, .dst = 2}, {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 1, .b = 0},
+                     {.op = Op::Br, .a = 4, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::Call, .dst = 3},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 3},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "catch_deep", .args = {1}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "maybe";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"x", Type::i32()}, {"m", Type::i32()}, {"z", Type::bool_()}, {"one", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Rem, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 0, .imm = 7},
+                     {.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 1, .imm = 3},
+                     {.op = Op::Br, .a = 2, .b = 1, .c = 2}}},
+                   {"bad", {{.op = Op::ConstI32, .dst = 3, .imm = 1}, {.op = Op::Call}, {.op = Op::Jmp, .b = 2}}},
+                   {"good", {{.op = Op::Ret, .a = 0}}}};
+      fn.calls = {{.callee = "raise", .args = {3, 0}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Thrower.go";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"this", Type::ref_class("Thrower")}, {"x", Type::i32()}, {"r", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::Call, .dst = 2}, {.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "maybe", .args = {1}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Quiet.go";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"this", Type::ref_class("Quiet")}, {"x", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Inc.step";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"this", Type::ref_class("Inc")}, {"x", Type::i32()}, {"r", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Call, .dst = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "maybe", .args = {1}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "closed";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.captures = {Type::i32()};
+      fn.regs = {{"env", Type::ref()}, {"x", Type::i32()}, {"k", Type::i32()}, {"r", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ClosureCap, .dst = 2, .a = 0},
+                     {.op = Op::Call, .dst = 3},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 2},
+                     {.op = Op::Ret, .a = 3}}}};
+      fn.calls = {{.callee = "maybe", .args = {1}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "pass";
+      fn.ret = Type::param("T", 0);
+      fn.num_params = 2;
+      fn.type_params = {{.name = "T", .bound = Type::void_()}};
+      fn.regs = {{"v", Type::param("T", 0)}, {"x", Type::i32()}, {"r", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::Call, .dst = 2}, {.op = Op::Ret, .a = 0}}}};
+      fn.calls = {{.callee = "maybe", .args = {1}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "falls";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.fallible = true;
+      fn.regs = {{"x", Type::i32()}, {"r", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::Call, .dst = 1}, {.op = Op::Ret, .a = 1}}}};
+      fn.calls = {{.callee = "maybe", .args = {0}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "kinds";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"n", Type::i32()},
+                 {"change", Type::i32()},
+                 {"i", Type::i32()},
+                 {"s", Type::i32()},
+                 {"q", Type::i32()},
+                 {"m", Type::i32()},
+                 {"c", Type::i32()},
+                 {"more", Type::bool_()},
+                 {"first", Type::bool_()},
+                 {"o", Type::ref_class("Go")},
+                 {"a", Type::ref_class("Thrower")},
+                 {"quiet", Type::ref_class("Quiet")},
+                 {"st", Type::ref_class("Step")},
+                 {"inc", Type::ref_class("Inc")},
+                 {"f", Type::ref_func(std::vector<Type>{Type::i32()}, Type::i32())},
+                 {"node", Type::ref_class("Node")},
+                 {"got", Type::ref_class("Node")},
+                 {"err", Type::ref()},
+                 {"ex", Type::ref_class("BoomKind")},
+                 {"k", Type::i32()}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::New, .dst = 10},
+            {.op = Op::New, .dst = 11, .imm = 1},
+            {.op = Op::New, .dst = 13, .imm = 2},
+            {.op = Op::Mov, .dst = 12, .a = 13},
+            {.op = Op::ConstI32, .dst = 19, .imm = 1000},
+            {.op = Op::ClosureNew, .dst = 14},
+            {.op = Op::New, .dst = 15, .imm = 3},
+            {.op = Op::ConstI32, .dst = 19, .imm = 5},
+            {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 15, .c = 19, .imm = 4},
+            {.op = Op::ConstI32, .dst = 2},
+            {.op = Op::ConstI32, .dst = 3},
+            {.op = Op::Jmp, .b = 1}}},
+          {"head",
+           {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 2, .b = 0},
+            {.op = Op::Br, .a = 7, .b = 2, .c = 15}}},
+          {"body",
+           {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 8, .a = 2, .b = 1},
+            {.op = Op::Br, .a = 8, .b = 3, .c = 4}}},
+          {"use_a", {{.op = Op::Mov, .dst = 9, .a = 10}, {.op = Op::Jmp, .b = 5}}},
+          {"use_b", {{.op = Op::Mov, .dst = 9, .a = 11}, {.op = Op::Jmp, .b = 5}}},
+          {"pick",
+           {{.op = Op::Rem, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 2, .imm = 5},
+            {.op = Op::Switch, .a = 5}}},
+          {"w0",
+           {{.op = Op::CallIface, .dst = 4, .imm = 1},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 4},
+            {.op = Op::Jmp, .b = 14}}},
+          {"w1",
+           {{.op = Op::CallIface, .dst = 4, .imm = 2},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 4},
+            {.op = Op::Jmp, .b = 14}}},
+          {"w2",
+           {{.op = Op::ClosureCall, .dst = 4, .a = 14, .imm = 3},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 4},
+            {.op = Op::Jmp, .b = 14}}},
+          {"w3",
+           {{.op = Op::Call, .dst = 16, .imm = 4},
+            {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 16, .imm = 4},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 4},
+            {.op = Op::Jmp, .b = 14}}},
+          {"w4", {{.op = Op::CallTry, .dst = 4, .imm = 5}}},
+          {"w4ok",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 4}, {.op = Op::Jmp, .b = 14}}},
+          {"w4err", {{.op = Op::Trap}}},
+          {"caught",
+           {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 18, .imm = 5},
+            {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 6, .imm = 100},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 6},
+            {.op = Op::Jmp, .b = 14}}},
+          {"next",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+            {.op = Op::Jmp, .b = 1}}},
+          {"done", {{.op = Op::Ret, .a = 3}}}};
+      fn.calls = {{.callee = "closed", .args = {19}},
+                  {.callee = "Go", .args = {9, 2}, .method = "go"},
+                  {.callee = "Step", .args = {12, 2}, .method = "step"},
+                  {.callee = "", .args = {2}},
+                  {.callee = "pass", .args = {15, 2}, .type_args = {Type::ref_class("Node")}},
+                  {.callee = "falls", .args = {2}, .err_reg = 17, .ok_block = 11, .err_block = 12}};
+      fn.members = {{.cls = "Thrower", .field = ""}, {.cls = "Quiet", .field = ""}, {.cls = "Inc", .field = ""},
+                    {.cls = "Node", .field = ""},    {.cls = "Node", .field = "v"}, {.cls = "Boom", .field = "code"}};
+      fn.strings = {"not an error value"};
+      fn.switches = {
+          {.default_block = 10,
+           .cases = {{.target = 6}, {.value = 1, .target = 7}, {.value = 2, .target = 8}, {.value = 3, .target = 9}}}};
+      fn.handlers = {{.start_block = 6, .end_block = 13, .catch_class = "BoomKind", .handler_block = 13, .ex_reg = 18}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "nested";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"k", Type::i32()},
+                 {"code", Type::i32()},
+                 {"r", Type::i32()},
+                 {"c", Type::i32()},
+                 {"z", Type::bool_()},
+                 {"b", Type::ref_class("BoomKind")},
+                 {"any", Type::ref_class("Exception")}};
+      fn.blocks = {
+          {"entry", {{.op = Op::ConstI32, .dst = 2}, {.op = Op::Jmp, .b = 1}}},
+          {"outer",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+            {.op = Op::Jmp, .b = 2}}},
+          {"inner",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 2},
+            {.op = Op::Call},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 4},
+            {.op = Op::Ret, .a = 2}}},
+          {"on_boom",
+           {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 5},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 3},
+            {.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 4, .a = 3, .imm = 7},
+            {.op = Op::Br, .a = 4, .b = 4, .c = 5}}},
+          {"again", {{.op = Op::Throw, .a = 5}}},
+          {"done_boom",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1000},
+            {.op = Op::Ret, .a = 2}}},
+          {"on_again",
+           {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 6},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 3},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 100000},
+            {.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "raise", .args = {0, 1}}};
+      fn.members = {{.cls = "Boom", .field = "code"}};
+      fn.handlers = {{.start_block = 2, .end_block = 3, .catch_class = "BoomKind", .handler_block = 3, .ex_reg = 5},
+                     {.start_block = 1, .end_block = 6, .catch_class = "BoomKind", .handler_block = 6, .ex_reg = 6}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "match";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"k", Type::i32()},
+                 {"code", Type::i32()},
+                 {"r", Type::i32()},
+                 {"c", Type::i32()},
+                 {"ex", Type::ref_class("Exception")}};
+      fn.blocks = {
+          {"entry", {{.op = Op::Jmp, .b = 1}}},
+          {"try", {{.op = Op::Call, .dst = 2}, {.op = Op::Ret, .a = 2}}},
+          {"handler",
+           {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 4},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 3, .imm = 200000},
+            {.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "nested", .args = {0, 1}}};
+      fn.members = {{.cls = "Boom", .field = "code"}};
+      fn.handlers = {{.start_block = 1, .end_block = 2, .catch_class = "Exception", .handler_block = 2, .ex_reg = 4}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "retry";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()},   {"tries", Type::i32()}, {"r", Type::i32()},
+                 {"z", Type::bool_()}, {"one", Type::i32()},   {"ex", Type::ref_class("Exception")}};
+      fn.blocks = {{"entry", {{.op = Op::ConstI32, .dst = 1}, {.op = Op::Jmp, .b = 1}}},
+                   {"try",
+                    {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 1},
+                     {.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 1, .b = 0},
+                     {.op = Op::Br, .a = 3, .b = 2, .c = 3}}},
+                   {"fail", {{.op = Op::ConstI32, .dst = 4, .imm = 1}, {.op = Op::Call}, {.op = Op::Trap}}},
+                   {"ok",
+                    {{.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 1, .imm = 10},
+                     {.op = Op::Ret, .a = 2}}},
+                   {"again", {{.op = Op::Jmp, .b = 1}}}};
+      fn.calls = {{.callee = "raise", .args = {4, 1}}};
+      fn.strings = {"not reached"};
+      fn.handlers = {{.start_block = 1, .end_block = 3, .catch_class = "Exception", .handler_block = 4, .ex_reg = 5}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "spin";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()},   {"i", Type::i32()},
+                 {"j", Type::i32()},   {"s", Type::i32()},
+                 {"m", Type::i32()},   {"k", Type::i32()},
+                 {"c", Type::i32()},   {"more", Type::bool_()},
+                 {"z", Type::bool_()}, {"ex", Type::ref_class("Exception")}};
+      fn.blocks = {{"entry", {{.op = Op::ConstI32, .dst = 1}, {.op = Op::ConstI32, .dst = 3}, {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 1, .b = 0},
+                     {.op = Op::Br, .a = 7, .b = 2, .c = 12}}},
+                   {"inner_init", {{.op = Op::ConstI32, .dst = 2}, {.op = Op::Jmp, .b = 3}}},
+                   {"inner",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 7, .a = 2, .imm = 8},
+                     {.op = Op::Br, .a = 7, .b = 4, .c = 5}}},
+                   {"inner_body",
+                    {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 3}}},
+                   {"inner_done",
+                    {{.op = Op::Rem, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 4, .a = 1, .imm = 4},
+                     {.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 8, .a = 4, .imm = 3},
+                     {.op = Op::ConstI32, .dst = 5},
+                     {.op = Op::Br, .a = 8, .b = 6, .c = 7}}},
+                   {"throwing", {{.op = Op::ConstI32, .dst = 5, .imm = 1}, {.op = Op::Jmp, .b = 7}}},
+                   {"try", {{.op = Op::Call}, {.op = Op::Jmp, .b = 11}}},
+                   {"caught",
+                    {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 9},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 6},
+                     {.op = Op::ConstI32, .dst = 2},
+                     {.op = Op::Jmp, .b = 9}}},
+                   {"caught_loop",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 7, .a = 2, .imm = 3},
+                     {.op = Op::Br, .a = 7, .b = 10, .c = 11}}},
+                   {"caught_body",
+                    {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 9}}},
+                   {"next",
+                    {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 3}}}};
+      fn.calls = {{.callee = "raise", .args = {5, 1}}};
+      fn.members = {{.cls = "Boom", .field = "code"}};
+      fn.handlers = {{.start_block = 7, .end_block = 8, .catch_class = "Exception", .handler_block = 8, .ex_reg = 9}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "structs";
+      fn.ret = Type::i64();
+      fn.num_params = 1;
+      fn.regs = {{"x", Type::i64()},
+                 {"p", Type::struct_("Pair")},
+                 {"r", Type::byref(Type::struct_("Pair"))},
+                 {"f", Type::byref(Type::i64())},
+                 {"y", Type::i64()},
+                 {"s", Type::i64()},
+                 {"c", Type::i32()},
+                 {"ex", Type::ref_class("Exception")},
+                 {"one", Type::i32()},
+                 {"three", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::RefLocal, .dst = 2, .a = 1},
+                     {.op = Op::RefField, .dst = 3, .a = 2},
+                     {.op = Op::RefStore, .mod = kit::test::mod(TypeKind::I64), .a = 3, .c = 0},
+                     {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I64), .flags = kImmB, .dst = 4, .a = 0},
+                     {.op = Op::RefField, .dst = 3, .a = 2, .imm = 1},
+                     {.op = Op::RefStore, .mod = kit::test::mod(TypeKind::I64), .a = 3, .c = 4},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"try",
+                    {{.op = Op::ConstI32, .dst = 8, .imm = 1},
+                     {.op = Op::ConstI32, .dst = 9, .imm = 3},
+                     {.op = Op::Call},
+                     {.op = Op::Trap}}},
+                   {"handler",
+                    {{.op = Op::RefLocal, .dst = 2, .a = 1},
+                     {.op = Op::RefField, .dst = 3, .a = 2},
+                     {.op = Op::RefLoad, .mod = kit::test::mod(TypeKind::I64), .dst = 5, .a = 3},
+                     {.op = Op::RefField, .dst = 3, .a = 2, .imm = 1},
+                     {.op = Op::RefLoad, .mod = kit::test::mod(TypeKind::I64), .dst = 4, .a = 3},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 5, .a = 5, .b = 4},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 7, .imm = 2},
+                     {.op = Op::I32ToI64, .dst = 4, .a = 6},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 5, .a = 5, .b = 4},
+                     {.op = Op::Ret, .a = 5}}}};
+      fn.calls = {{.callee = "raise", .args = {8, 9}}};
+      fn.members = {{.cls = "Pair", .field = "a"}, {.cls = "Pair", .field = "b"}, {.cls = "Boom", .field = "code"}};
+      fn.strings = {"not reached"};
+      fn.consts = {10};
+      fn.handlers = {{.start_block = 1, .end_block = 2, .catch_class = "Exception", .handler_block = 2, .ex_reg = 7}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "guard";
+      fn.ret = Type::param("T", 0);
+      fn.num_params = 3;
+      fn.type_params = {{.name = "T", .bound = Type::void_()}};
+      fn.regs = {{"x", Type::param("T", 0)},
+                 {"y", Type::param("T", 0)},
+                 {"k", Type::i32()},
+                 {"ex", Type::ref_class("Exception")},
+                 {"kept", Type::param("T", 0)}};
+      fn.blocks = {{"entry", {{.op = Op::Mov, .dst = 4, .a = 1}, {.op = Op::Jmp, .b = 1}}},
+                   {"try", {{.op = Op::Call}, {.op = Op::Ret, .a = 0}}},
+                   {"handler", {{.op = Op::Ret, .a = 4}}}};
+      fn.calls = {{.callee = "raise", .args = {2, 2}}};
+      fn.handlers = {{.start_block = 1, .end_block = 2, .catch_class = "Exception", .handler_block = 2, .ex_reg = 3}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "generics";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()},
+                 {"i", Type::i32()},
+                 {"s", Type::i32()},
+                 {"k", Type::i32()},
+                 {"v", Type::i32()},
+                 {"more", Type::bool_()},
+                 {"a", Type::ref_class("Node")},
+                 {"b", Type::ref_class("Node")},
+                 {"got", Type::ref_class("Node")},
+                 {"e", Type::ref_class("Exception")},
+                 {"e2", Type::ref_class("Exception")},
+                 {"eg", Type::ref_class("Exception")},
+                 {"p", Type::i32()},
+                 {"q", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::New, .dst = 6},
+                     {.op = Op::ConstI32, .dst = 12, .imm = 1},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 6, .c = 12, .imm = 1},
+                     {.op = Op::New, .dst = 7},
+                     {.op = Op::ConstI32, .dst = 12, .imm = 100},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 7, .c = 12, .imm = 1},
+                     {.op = Op::ConstI32, .dst = 12, .imm = 1},
+                     {.op = Op::ConstI32, .dst = 13, .imm = 7},
+                     {.op = Op::Call, .dst = 9},
+                     {.op = Op::ConstI32, .dst = 12, .imm = 3},
+                     {.op = Op::ConstI32, .dst = 13, .imm = 11},
+                     {.op = Op::Call, .dst = 10, .imm = 1},
+                     {.op = Op::ConstI32, .dst = 1},
+                     {.op = Op::ConstI32, .dst = 2},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 1, .b = 0},
+                     {.op = Op::Br, .a = 5, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::Rem, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 1, .imm = 3},
+                     {.op = Op::Call, .dst = 8, .imm = 2},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 8, .imm = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 4},
+                     {.op = Op::Call, .dst = 11, .imm = 3},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 11, .imm = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 4},
+                     {.op = Op::Call, .dst = 4, .imm = 4},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 4},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "make", .args = {12, 13}},
+                  {.callee = "make", .args = {12, 13}},
+                  {.callee = "guard", .args = {6, 7, 3}, .type_args = {Type::ref_class("Node")}},
+                  {.callee = "guard", .args = {9, 10, 3}, .type_args = {Type::ref_class("Exception")}},
+                  {.callee = "guard", .args = {1, 3, 3}, .type_args = {Type::i32()}}};
+      fn.members = {{.cls = "Node", .field = ""}, {.cls = "Node", .field = "v"}, {.cls = "Boom", .field = "code"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "init_lazy";
+      fn.regs = {{"one", Type::i32()}, {"five", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 0, .imm = 1},
+                     {.op = Op::ConstI32, .dst = 1, .imm = 5},
+                     {.op = Op::Call},
+                     {.op = Op::GlobalStore, .mod = kit::test::mod(TypeKind::I32), .a = 0},
+                     {.op = Op::Ret}}}};
+      fn.calls = {{.callee = "raise", .args = {0, 1}}};
+      fn.globals = {{.name = "lazy"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "from_init";
+      fn.ret = Type::i32();
+      fn.regs = {{"r", Type::i32()}, {"ex", Type::ref_class("Exception")}};
+      fn.blocks = {
+          {"entry", {{.op = Op::Jmp, .b = 1}}},
+          {"try", {{.op = Op::GlobalLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 0}, {.op = Op::Ret, .a = 0}}},
+          {"handler",
+           {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 0, .a = 1}, {.op = Op::Ret, .a = 0}}}};
+      fn.members = {{.cls = "Boom", .field = "code"}};
+      fn.globals = {{.name = "lazy"}};
+      fn.handlers = {{.start_block = 1, .end_block = 2, .catch_class = "Exception", .handler_block = 2, .ex_reg = 1}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "via";
+      fn.num_params = 1;
+      fn.regs = {{"e", Type::ref_class("Exception")}};
+      fn.blocks = {
+          {"entry", {{.op = Op::Jmp, .b = 1}}}, {"try", {{.op = Op::Throw, .a = 0}}}, {"handler", {{.op = Op::Ret}}}};
+      fn.handlers = {{.start_block = 1, .end_block = 2, .catch_class = "Other", .handler_block = 2, .ex_reg = 0}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "uncaught";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {
+          {"code", Type::i32()}, {"e", Type::ref_class("Exception")}, {"s", Type::ref_string()}, {"r", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 3, .imm = 1},
+                     {.op = Op::Call, .dst = 1},
+                     {.op = Op::ConstStr, .dst = 2},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::Ref), .a = 1, .c = 2},
+                     {.op = Op::Call, .imm = 1},
+                     {.op = Op::ConstI32, .dst = 3},
+                     {.op = Op::Ret, .a = 3}}}};
+      fn.calls = {{.callee = "make", .args = {3, 0}}, {.callee = "via", .args = {1}}};
+      fn.members = {{.cls = "Boom", .field = "message"}};
+      fn.strings = {"kaboom"};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "uncaught_bare";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"code", Type::i32()}, {"r", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 1, .imm = 3},
+                     {.op = Op::Call},
+                     {.op = Op::ConstI32, .dst = 1},
+                     {.op = Op::Ret, .a = 1}}}};
+      fn.calls = {{.callee = "raise", .args = {1, 0}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "throw_null";
+      fn.ret = Type::i32();
+      fn.regs = {{"e", Type::ref_class("Exception")}};
+      fn.blocks = {{"entry", {{.op = Op::Throw, .a = 0}}}};
+    }
+  });
+}

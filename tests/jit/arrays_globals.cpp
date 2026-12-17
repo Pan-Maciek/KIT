@@ -2,53 +2,75 @@
 #include "lazy_init_module.h"
 
 TEST(jit_array_freeze_and_views) {
-  Module m = load(R"(
-class Any
-end
-
-fun show(%o: ref<Any>)
-  regs %b: bool
-entry:
-  %b = is.type %o, ref<Array<i32>>
-  print.bool %b
-  %b = is.type %o, ref<ImmutableArray<i32>>
-  print.bool %b
-  %b = is.type %o, ref<ReadOnlyArray<i32>>
-  print.bool %b
-  %b = is.type %o, ref<ReadOnlyArray<i64>>
-  print.bool %b
-  ret
-end
-
-fun main(): i32
-  regs %a: ref<Array<i32>>, %s: ref<ImmutableArray<i32>>, %o: ref<Any>, %r: ref<ReadOnlyArray<i32>>, %x: i32, %v: i32, %n: i32
-entry:
-  %n = const.i32 3
-  %a = array.new.i32 %n
-  %v = const.i32 7
-  array.store.i32 %a, 1, %v
-  %o = mov %a
-  call show(%o)
-  %s = array.freeze %a
-  %o = mov %s
-  call show(%o)
-  %r = cast %o, ref<ReadOnlyArray<i32>>
-  %x = array.load.i32 %r, 1
-  ret %x
-end
-
-fun launder(): i32
-  regs %a: ref<Array<i32>>, %s: ref<ImmutableArray<i32>>, %o: ref<Any>, %x: i32, %n: i32
-entry:
-  %n = const.i32 1
-  %a = array.new.i32 %n
-  %s = array.freeze %a
-  %o = mov %s
-  %a = cast %o, ref<Array<i32>>
-  %x = array.len %a
-  ret %x
-end
-)");
+  Module m = kit::test::fixture([](Module& m) {
+    m.classes.push_back({.name = "Any", .fields = {}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "show";
+      fn.num_params = 1;
+      fn.regs = {{"o", Type::ref_class("Any")}, {"b", Type::bool_()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::IsType, .dst = 1, .a = 0},
+                     {.op = Op::Print, .mod = kit::test::mod(TypeKind::Bool), .a = 1},
+                     {.op = Op::IsType, .dst = 1, .a = 0, .imm = 1},
+                     {.op = Op::Print, .mod = kit::test::mod(TypeKind::Bool), .a = 1},
+                     {.op = Op::IsType, .dst = 1, .a = 0, .imm = 2},
+                     {.op = Op::Print, .mod = kit::test::mod(TypeKind::Bool), .a = 1},
+                     {.op = Op::IsType, .dst = 1, .a = 0, .imm = 3},
+                     {.op = Op::Print, .mod = kit::test::mod(TypeKind::Bool), .a = 1},
+                     {.op = Op::Ret}}}};
+      fn.type_ops = {Type::ref_array(Type::i32()), Type::ref_array(Type::i32(), ArrayKind::Immutable),
+                     Type::ref_array(Type::i32(), ArrayKind::ReadOnly),
+                     Type::ref_array(Type::i64(), ArrayKind::ReadOnly)};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "main";
+      fn.ret = Type::i32();
+      fn.regs = {{"a", Type::ref_array(Type::i32())},
+                 {"s", Type::ref_array(Type::i32(), ArrayKind::Immutable)},
+                 {"o", Type::ref_class("Any")},
+                 {"r", Type::ref_array(Type::i32(), ArrayKind::ReadOnly)},
+                 {"x", Type::i32()},
+                 {"v", Type::i32()},
+                 {"n", Type::i32()}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::ConstI32, .dst = 6, .imm = 3},
+            {.op = Op::ArrayNew, .mod = kit::test::mod(TypeKind::I32), .dst = 0, .a = 6},
+            {.op = Op::ConstI32, .dst = 5, .imm = 7},
+            {.op = Op::ArrayStore, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .a = 0, .c = 5, .imm = 1},
+            {.op = Op::Mov, .dst = 2, .a = 0},
+            {.op = Op::Call},
+            {.op = Op::ArrayFreeze, .dst = 1, .a = 0},
+            {.op = Op::Mov, .dst = 2, .a = 1},
+            {.op = Op::Call, .imm = 1},
+            {.op = Op::Cast, .dst = 3, .a = 2},
+            {.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 4, .a = 3, .imm = 1},
+            {.op = Op::Ret, .a = 4}}}};
+      fn.calls = {{.callee = "show", .args = {2}}, {.callee = "show", .args = {2}}};
+      fn.type_ops = {Type::ref_array(Type::i32(), ArrayKind::ReadOnly)};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "launder";
+      fn.ret = Type::i32();
+      fn.regs = {{"a", Type::ref_array(Type::i32())},
+                 {"s", Type::ref_array(Type::i32(), ArrayKind::Immutable)},
+                 {"o", Type::ref_class("Any")},
+                 {"x", Type::i32()},
+                 {"n", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 4, .imm = 1},
+                     {.op = Op::ArrayNew, .mod = kit::test::mod(TypeKind::I32), .dst = 0, .a = 4},
+                     {.op = Op::ArrayFreeze, .dst = 1, .a = 0},
+                     {.op = Op::Mov, .dst = 2, .a = 1},
+                     {.op = Op::Cast, .dst = 0, .a = 2},
+                     {.op = Op::ArrayLen, .dst = 3, .a = 0},
+                     {.op = Op::Ret, .a = 3}}}};
+      fn.type_ops = {Type::ref_array(Type::i32())};
+    }
+  });
   Outcome o = same(m, "main");
   CHECK(o.ok);
   CHECK_EQ(o.value.as_i32(), 7);
@@ -60,9 +82,8 @@ end
 // the values that block holds in registers must survive the call and the
 // collections in it.
 
-
 TEST(jit_lazy_global_init) {
-  Module m = load(kLazyInit);
+  Module m = kLazyInit();
   Cfg once{.repeat = 1};
   CHECK_EQ(same(m, "live_across", {Value::of_i32(7)}, once).value.as_i32(), 7 + 107 + 5);
   Cfg stress{.heap = HeapOptions{.initial_size = 4096, .stress = true}, .repeat = 2};

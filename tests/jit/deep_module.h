@@ -1,52 +1,64 @@
 #pragma once
 
-#include <string_view>
+#include "support/fixture.h"
 
-inline constexpr std::string_view kDeep = R"(
-class Node
-  field next: ref<Node?>
-  field value: i32
-end
-
-; Builds a list of n nodes recursively; every frame holds refs across the
-; recursive call (and allocates after it), so every collection must update
-; slots in many compiled frames.
-fun build(%n: i32): ref<Node?>
-  regs %keep: ref<Node>, %rest: ref<Node?>, %node: ref<Node>, %c: bool, %m: i32, %v: i32
-entry:
-  %c = eq.i32 %n, 0
-  br %c, empty, more
-empty:
-  %rest = const.null
-  ret %rest
-more:
-  %keep = new Node
-  field.store.i32 %keep, Node::value, %n
-  %m = sub.i32 %n, 1
-  %rest = call build(%m)
-  %node = new Node
-  %v = field.load.i32 %keep, Node::value
-  field.store.i32 %node, Node::value, %v
-  field.store.ref %node, Node::next, %rest
-  ret %node
-end
-
-fun sum(%n: i32): i32
-  regs %l: ref<Node?>, %s: i32, %v: i32, %c: bool, %z: ref<Node?>
-entry:
-  %z = const.null
-  %l = call build(%n)
-  %s = const.i32 0
-  jmp loop
-loop:
-  %c = eq.ref %l, %z
-  br %c, done, body
-body:
-  %v = field.load.i32 %l, Node::value
-  %s = add.i32 %s, %v
-  %l = field.load.ref %l, Node::next
-  jmp loop
-done:
-  ret %s
-end
-)";
+inline kit::Module kDeep() {
+  using namespace kit;
+  return kit::test::fixture([](Module& m) {
+    m.classes.push_back(
+        {.name = "Node", .fields = {{"next", Type::ref_class("Node").or_null()}, {"value", Type::i32()}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "build";
+      fn.ret = Type::ref_class("Node").or_null();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()},
+                 {"keep", Type::ref_class("Node")},
+                 {"rest", Type::ref_class("Node").or_null()},
+                 {"node", Type::ref_class("Node")},
+                 {"c", Type::bool_()},
+                 {"m", Type::i32()},
+                 {"v", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 4, .a = 0},
+                     {.op = Op::Br, .a = 4, .b = 1, .c = 2}}},
+                   {"empty", {{.op = Op::ConstNull, .dst = 2}, {.op = Op::Ret, .a = 2}}},
+                   {"more",
+                    {{.op = Op::New, .dst = 1},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 1, .c = 0, .imm = 1},
+                     {.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 0, .imm = 1},
+                     {.op = Op::Call, .dst = 2},
+                     {.op = Op::New, .dst = 3},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 1, .imm = 1},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 3, .c = 6, .imm = 1},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::Ref), .a = 3, .c = 2, .imm = 2},
+                     {.op = Op::Ret, .a = 3}}}};
+      fn.calls = {{.callee = "build", .args = {5}}};
+      fn.members = {{.cls = "Node", .field = ""}, {.cls = "Node", .field = "value"}, {.cls = "Node", .field = "next"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "sum";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()},   {"l", Type::ref_class("Node").or_null()}, {"s", Type::i32()}, {"v", Type::i32()},
+                 {"c", Type::bool_()}, {"z", Type::ref_class("Node").or_null()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstNull, .dst = 5},
+                     {.op = Op::Call, .dst = 1},
+                     {.op = Op::ConstI32, .dst = 2},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"loop",
+                    {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::Ref), .dst = 4, .a = 1, .b = 5},
+                     {.op = Op::Br, .a = 4, .b = 3, .c = 2}}},
+                   {"body",
+                    {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 3},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::Ref), .dst = 1, .a = 1, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "build", .args = {0}}};
+      fn.members = {{.cls = "Node", .field = "value"}, {.cls = "Node", .field = "next"}};
+    }
+  });
+}

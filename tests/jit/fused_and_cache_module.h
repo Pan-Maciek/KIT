@@ -1,205 +1,251 @@
 #pragma once
 
-#include <string_view>
+#include "support/fixture.h"
 
-inline constexpr std::string_view kFusedAndCache = R"(
-class Pair
-  field a: i32
-  field b: ref<Pair?>
-end
-
-; Fused cmp+br where condition register is dead vs live-out.
-fun cmp_branches(%x: i32, %y: i32, %d1: f64, %d2: f64): i32
-  regs %c: bool, %r: i32, %l1: i64, %l2: i64, %p: ref<Pair?>, %q: ref<Pair?>
-entry:
-  %r = const.i32 0
-  %c = lt.i32 %x, %y
-  br %c, t_live, f_live
-t_live:
-  br %c, ok_live1, fail
-f_live:
-  br %c, fail, ok_live2
-ok_live1:
-  %r = add.i32 %r, 1
-  jmp after1
-ok_live2:
-  %r = add.i32 %r, 2
-  jmp after1
-after1:
-  %c = not %c
-  br %c, inv_t, inv_f
-inv_t:
-  %r = add.i32 %r, 4
-  jmp after2
-inv_f:
-  %r = add.i32 %r, 8
-  jmp after2
-after2:
-  %l1 = i32.to.i64 %x
-  %l2 = i32.to.i64 %y
-  %c = ge.i64 %l1, %l2
-  br %c, g_t, g_f
-g_t:
-  %r = add.i32 %r, 16
-  jmp after3
-g_f:
-  %r = add.i32 %r, 32
-  jmp after3
-after3:
-  %c = lt.f64 %d1, %d2
-  br %c, f_lt, f_ge
-f_lt:
-  %r = add.i32 %r, 64
-  jmp after4
-f_ge:
-  %c = ne.f64 %d1, %d2
-  br %c, f_ne, f_eq
-f_ne:
-  %r = add.i32 %r, 128
-  jmp after4
-f_eq:
-  %r = add.i32 %r, 256
-  jmp after4
-after4:
-  %p = new Pair
-  %q = mov %p
-  %c = eq.ref %p, %q
-  br %c, r_eq, fail
-r_eq:
-  %c = is.type %p, ref<Pair>
-  br %c, is_ok, fail
-is_ok:
-  %r = add.i32 %r, 512
-  ret %r
-fail:
-  %r = const.i32 -999
-  ret %r
-end
-
-; >10 live variables forcing cache eviction + aliasing + i64->i32 truncation.
-fun cache_stress(%x: i32, %y: i32): i32
-  regs %v0: i32, %v1: i32, %v2: i32, %v3: i32, %v4: i32, %v5: i32, %v6: i32, %v7: i32, %v8: i32, %v9: i32, %v10: i32, %v11: i32, %l: i64, %b: bool, %p: ref<Pair?>, %q: ref<Pair?>, %arr: ref<Array<Pair?>>, %n: i32
-entry:
-  %v0 = add.i32 %x, 1
-  %v1 = add.i32 %x, 2
-  %v2 = add.i32 %x, 3
-  %v3 = add.i32 %x, 4
-  %v4 = add.i32 %x, 5
-  %v5 = add.i32 %x, 6
-  %v6 = add.i32 %x, 7
-  %v7 = add.i32 %x, 8
-  %v8 = add.i32 %x, 9
-  %v9 = add.i32 %x, 10
-  %v10 = add.i32 %x, 11
-  %v11 = add.i32 %x, 12
-  ; aliasing: dst == b != a, dst == a == b, shl with dst == b, mov chain
-  %v1 = sub.i32 %v0, %v1
-  %v2 = add.i32 %v2, %v2
-  %v3 = shl.i32 %v4, %v3
-  %v11 = mov %v10
-  ; i64 -> i32 truncation: high bits must be cleared!
-  %l = i32.to.i64 %y
-  %l = or.i64 %l, 1099511627776
-  %v4 = i64.to.i32 %l
-  %b = eq.i32 %v4, %y
-  br %b, ok, bad
-ok:
-  %p = new Pair
-  %q = new Pair
-  field.store.i32 %p, Pair::a, %v0
-  field.store.ref %q, Pair::b, %p
-  %q = field.load.ref %q, Pair::b
-  %v5 = field.load.i32 %q, Pair::a
-  %n = const.i32 2
-  %arr = array.new.ref %n
-  array.store.ref %arr, 0, %q
-  %arr = mov %arr
-  %v0 = add.i32 %v0, %v1
-  %v0 = add.i32 %v0, %v2
-  %v0 = add.i32 %v0, %v3
-  %v0 = add.i32 %v0, %v4
-  %v0 = add.i32 %v0, %v5
-  %v0 = add.i32 %v0, %v6
-  %v0 = add.i32 %v0, %v7
-  %v0 = add.i32 %v0, %v8
-  %v0 = add.i32 %v0, %v9
-  %v0 = add.i32 %v0, %v10
-  %v0 = add.i32 %v0, %v11
-  ret %v0
-bad:
-  %v0 = const.i32 -1
-  ret %v0
-end
-
-; Unassigned primitive and nullable ref locals must still start zeroed.
-fun unassigned_zero(%flag: bool): i32
-  regs %u_i32: i32, %u_i64: i64, %u_f64: f64, %u_b: bool, %u_r: ref<Pair?>, %r: i32, %z: ref<Pair?>, %eq: bool
-entry:
-  br %flag, init_them, read_them
-init_them:
-  %u_i32 = const.i32 10
-  %u_i64 = const.i64 20
-  %u_f64 = const.f64 1.5
-  %u_b = const.bool true
-  %u_r = new Pair
-  jmp read_them
-read_them:
-  %r = i64.to.i32 %u_i64
-  %r = add.i32 %r, %u_i32
-  br %u_b, yes_b, no_b
-yes_b:
-  %r = add.i32 %r, 100
-  jmp check_r
-no_b:
-  jmp check_r
-check_r:
-  %eq = eq.ref %u_r, %z
-  br %eq, is_null, not_null
-is_null:
-  %r = add.i32 %r, 1000
-  ret %r
-not_null:
-  %r = add.i32 %r, 2000
-  ret %r
-end
-
-; Dirty cached array/index bounds fault.
-fun dirty_bounds(%x: i32): i32
-  regs %a: ref<Array<i32>>, %len: i32, %idx: i32, %v: i32
-entry:
-  %len = const.i32 3
-  %a = array.new.i32 %len
-  %idx = add.i32 %x, 4
-  %v = array.load.i32 %a, %idx
-  ret %v
-end
-
-; Leaf without safepoints/helpers/loops: tests leaf_no_frame fault & overflow traces.
-fun leaf_fault(%p: ref<Pair?>, %k: i32): i32
-  regs %c: bool, %v: i32
-entry:
-  %c = eq.i32 %k, 0
-  br %c, do_null, do_div
-do_null:
-  %v = field.load.i32 %p, Pair::a
-  ret %v
-do_div:
-  %v = div.i32 %k, 0
-  ret %v
-end
-
-fun leaf_caller(%depth: i32, %k: i32): i32
-  regs %c: bool, %n: i32, %r: i32, %p: ref<Pair?>
-entry:
-  %c = eq.i32 %depth, 0
-  br %c, at_bottom, recurse
-at_bottom:
-  %r = call leaf_fault(%p, %k)
-  ret %r
-recurse:
-  %n = sub.i32 %depth, 1
-  %r = call leaf_caller(%n, %k)
-  %r = add.i32 %r, 1
-  ret %r
-end
-)";
+inline kit::Module kFusedAndCache() {
+  using namespace kit;
+  return kit::test::fixture([](Module& m) {
+    m.classes.push_back({.name = "Pair", .fields = {{"a", Type::i32()}, {"b", Type::ref_class("Pair").or_null()}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "cmp_branches";
+      fn.ret = Type::i32();
+      fn.num_params = 4;
+      fn.regs = {{"x", Type::i32()},
+                 {"y", Type::i32()},
+                 {"d1", Type::f64()},
+                 {"d2", Type::f64()},
+                 {"c", Type::bool_()},
+                 {"r", Type::i32()},
+                 {"l1", Type::i64()},
+                 {"l2", Type::i64()},
+                 {"p", Type::ref_class("Pair").or_null()},
+                 {"q", Type::ref_class("Pair").or_null()}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::ConstI32, .dst = 5},
+            {.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 0, .b = 1},
+            {.op = Op::Br, .a = 4, .b = 1, .c = 2}}},
+          {"t_live", {{.op = Op::Br, .a = 4, .b = 3, .c = 19}}},
+          {"f_live", {{.op = Op::Br, .a = 4, .b = 19, .c = 4}}},
+          {"ok_live1",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 5, .imm = 1},
+            {.op = Op::Jmp, .b = 5}}},
+          {"ok_live2",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 5, .imm = 2},
+            {.op = Op::Jmp, .b = 5}}},
+          {"after1", {{.op = Op::Not, .dst = 4, .a = 4}, {.op = Op::Br, .a = 4, .b = 6, .c = 7}}},
+          {"inv_t",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 5, .imm = 4},
+            {.op = Op::Jmp, .b = 8}}},
+          {"inv_f",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 5, .imm = 8},
+            {.op = Op::Jmp, .b = 8}}},
+          {"after2",
+           {{.op = Op::I32ToI64, .dst = 6, .a = 0},
+            {.op = Op::I32ToI64, .dst = 7, .a = 1},
+            {.op = Op::Ge, .mod = kit::test::mod(TypeKind::I64), .dst = 4, .a = 6, .b = 7},
+            {.op = Op::Br, .a = 4, .b = 9, .c = 10}}},
+          {"g_t",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 5, .imm = 16},
+            {.op = Op::Jmp, .b = 11}}},
+          {"g_f",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 5, .imm = 32},
+            {.op = Op::Jmp, .b = 11}}},
+          {"after3",
+           {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::F64), .dst = 4, .a = 2, .b = 3},
+            {.op = Op::Br, .a = 4, .b = 12, .c = 13}}},
+          {"f_lt",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 5, .imm = 64},
+            {.op = Op::Jmp, .b = 16}}},
+          {"f_ge",
+           {{.op = Op::Ne, .mod = kit::test::mod(TypeKind::F64), .dst = 4, .a = 2, .b = 3},
+            {.op = Op::Br, .a = 4, .b = 14, .c = 15}}},
+          {"f_ne",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 5, .imm = 128},
+            {.op = Op::Jmp, .b = 16}}},
+          {"f_eq",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 5, .imm = 256},
+            {.op = Op::Jmp, .b = 16}}},
+          {"after4",
+           {{.op = Op::New, .dst = 8},
+            {.op = Op::Mov, .dst = 9, .a = 8},
+            {.op = Op::Eq, .mod = kit::test::mod(TypeKind::Ref), .dst = 4, .a = 8, .b = 9},
+            {.op = Op::Br, .a = 4, .b = 17, .c = 19}}},
+          {"r_eq", {{.op = Op::IsType, .dst = 4, .a = 8}, {.op = Op::Br, .a = 4, .b = 18, .c = 19}}},
+          {"is_ok",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 5, .imm = 512},
+            {.op = Op::Ret, .a = 5}}},
+          {"fail", {{.op = Op::ConstI32, .dst = 5, .imm = -999}, {.op = Op::Ret, .a = 5}}}};
+      fn.members = {{.cls = "Pair", .field = ""}};
+      fn.type_ops = {Type::ref_class("Pair")};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "cache_stress";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"x", Type::i32()},
+                 {"y", Type::i32()},
+                 {"v0", Type::i32()},
+                 {"v1", Type::i32()},
+                 {"v2", Type::i32()},
+                 {"v3", Type::i32()},
+                 {"v4", Type::i32()},
+                 {"v5", Type::i32()},
+                 {"v6", Type::i32()},
+                 {"v7", Type::i32()},
+                 {"v8", Type::i32()},
+                 {"v9", Type::i32()},
+                 {"v10", Type::i32()},
+                 {"v11", Type::i32()},
+                 {"l", Type::i64()},
+                 {"b", Type::bool_()},
+                 {"p", Type::ref_class("Pair").or_null()},
+                 {"q", Type::ref_class("Pair").or_null()},
+                 {"arr", Type::ref_array(Type::ref_class("Pair").or_null())},
+                 {"n", Type::i32()}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 0, .imm = 1},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 0, .imm = 2},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 4, .a = 0, .imm = 3},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 0, .imm = 4},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 0, .imm = 5},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 7, .a = 0, .imm = 6},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 8, .a = 0, .imm = 7},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 9, .a = 0, .imm = 8},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 10, .a = 0, .imm = 9},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 11, .a = 0, .imm = 10},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 12, .a = 0, .imm = 11},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 13, .a = 0, .imm = 12},
+            {.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 2, .b = 3},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 4, .b = 4},
+            {.op = Op::Shl, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 6, .b = 5},
+            {.op = Op::Mov, .dst = 13, .a = 12},
+            {.op = Op::I32ToI64, .dst = 14, .a = 1},
+            {.op = Op::Or, .mod = kit::test::mod(TypeKind::I64), .flags = kImmB, .dst = 14, .a = 14},
+            {.op = Op::I64ToI32, .dst = 6, .a = 14},
+            {.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .dst = 15, .a = 6, .b = 1},
+            {.op = Op::Br, .a = 15, .b = 1, .c = 2}}},
+          {"ok",
+           {{.op = Op::New, .dst = 16},
+            {.op = Op::New, .dst = 17},
+            {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 16, .c = 2, .imm = 1},
+            {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::Ref), .a = 17, .c = 16, .imm = 2},
+            {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::Ref), .dst = 17, .a = 17, .imm = 2},
+            {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 17, .imm = 1},
+            {.op = Op::ConstI32, .dst = 19, .imm = 2},
+            {.op = Op::ArrayNew, .mod = kit::test::mod(TypeKind::Ref), .dst = 18, .a = 19},
+            {.op = Op::ArrayStore, .mod = kit::test::mod(TypeKind::Ref), .flags = kImmB, .a = 18, .c = 17},
+            {.op = Op::Mov, .dst = 18, .a = 18},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 3},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 4},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 5},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 6},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 7},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 8},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 9},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 10},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 11},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 12},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 13},
+            {.op = Op::Ret, .a = 2}}},
+          {"bad", {{.op = Op::ConstI32, .dst = 2, .imm = -1}, {.op = Op::Ret, .a = 2}}}};
+      fn.members = {{.cls = "Pair", .field = ""}, {.cls = "Pair", .field = "a"}, {.cls = "Pair", .field = "b"}};
+      fn.consts = {1099511627776};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "unassigned_zero";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"flag", Type::bool_()}, {"u_i32", Type::i32()},
+                 {"u_i64", Type::i64()},  {"u_f64", Type::f64()},
+                 {"u_b", Type::bool_()},  {"u_r", Type::ref_class("Pair").or_null()},
+                 {"r", Type::i32()},      {"z", Type::ref_class("Pair").or_null()},
+                 {"eq", Type::bool_()}};
+      fn.blocks = {
+          {"entry", {{.op = Op::Br, .a = 0, .b = 1, .c = 2}}},
+          {"init_them",
+           {{.op = Op::ConstI32, .dst = 1, .imm = 10},
+            {.op = Op::ConstI64, .dst = 2},
+            {.op = Op::ConstF64, .dst = 3, .imm = 1},
+            {.op = Op::ConstBool, .dst = 4, .imm = 1},
+            {.op = Op::New, .dst = 5},
+            {.op = Op::Jmp, .b = 2}}},
+          {"read_them",
+           {{.op = Op::I64ToI32, .dst = 6, .a = 2},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 6, .b = 1},
+            {.op = Op::Br, .a = 4, .b = 3, .c = 4}}},
+          {"yes_b",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 6, .imm = 100},
+            {.op = Op::Jmp, .b = 5}}},
+          {"no_b", {{.op = Op::Jmp, .b = 5}}},
+          {"check_r",
+           {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::Ref), .dst = 8, .a = 5, .b = 7},
+            {.op = Op::Br, .a = 8, .b = 6, .c = 7}}},
+          {"is_null",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 6, .imm = 1000},
+            {.op = Op::Ret, .a = 6}}},
+          {"not_null",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 6, .imm = 2000},
+            {.op = Op::Ret, .a = 6}}}};
+      fn.members = {{.cls = "Pair", .field = ""}};
+      fn.consts = {20, 4609434218613702656};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "dirty_bounds";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"x", Type::i32()},
+                 {"a", Type::ref_array(Type::i32())},
+                 {"len", Type::i32()},
+                 {"idx", Type::i32()},
+                 {"v", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 2, .imm = 3},
+                     {.op = Op::ArrayNew, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 0, .imm = 4},
+                     {.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 1, .b = 3},
+                     {.op = Op::Ret, .a = 4}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "leaf_fault";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {
+          {"p", Type::ref_class("Pair").or_null()}, {"k", Type::i32()}, {"c", Type::bool_()}, {"v", Type::i32()}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 1},
+            {.op = Op::Br, .a = 2, .b = 1, .c = 2}}},
+          {"do_null",
+           {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 0}, {.op = Op::Ret, .a = 3}}},
+          {"do_div",
+           {{.op = Op::Div, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 1},
+            {.op = Op::Ret, .a = 3}}}};
+      fn.members = {{.cls = "Pair", .field = "a"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "leaf_caller";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"depth", Type::i32()}, {"k", Type::i32()}, {"c", Type::bool_()},
+                 {"n", Type::i32()},     {"r", Type::i32()}, {"p", Type::ref_class("Pair").or_null()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 0},
+                     {.op = Op::Br, .a = 2, .b = 1, .c = 2}}},
+                   {"at_bottom", {{.op = Op::Call, .dst = 4}, {.op = Op::Ret, .a = 4}}},
+                   {"recurse",
+                    {{.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 0, .imm = 1},
+                     {.op = Op::Call, .dst = 4, .imm = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 4, .a = 4, .imm = 1},
+                     {.op = Op::Ret, .a = 4}}}};
+      fn.calls = {{.callee = "leaf_fault", .args = {5, 1}}, {.callee = "leaf_caller", .args = {3, 1}}};
+    }
+  });
+}

@@ -1,5 +1,4 @@
-// Vm tests for classes, arrays, strings and the print intrinsics.
-// Every program runs twice: with a normal heap and in GC stress mode.
+// VM traps, host calls and image strings. Language behaviour lives in tests/language/ObjectsTest.k.
 
 #include <bit>
 #include <cmath>
@@ -7,7 +6,7 @@
 #include <limits>
 #include <unistd.h>
 
-#include "ir/parser.h"
+#include "support/fixture.h"
 #include "runtime/object.h"
 #include "test.h"
 #include "vm/vm.h"
@@ -16,15 +15,8 @@ using namespace kit;
 
 namespace {
 
-Module load_ir(std::string_view src) {
-  auto m = parse_module(src, "objects.kir");
-  if (!m) std::println(stderr, "  {}", m.error());
-  REQUIRE(m.has_value());
-  return std::move(*m);
-}
-
 // Runs fn in both heap modes; checks that both agree and returns the result
-// of the normal run (refs in it are only valid if `keep` is given).
+// of the normal run. Only primitive results can outlive the VM.
 Value run(const Module& m, std::string_view fn, std::vector<Value> args = {}, std::string* out = nullptr) {
   Value result;
   for (bool stress : {false, true}) {
@@ -59,254 +51,41 @@ void expect_contains(const std::string& haystack, std::string_view needle) {
   }
 }
 
-Module make_all_fields_module() {
-  return load_ir(R"(
-class All
-  field b: bool
-  field u: u8
-  field i: i32
-  field l: i64
-  field f: f64
-  field next: ref<All?>
-  field s: ref<String>
-  field any: ref?
-end
-fun make(): ref<All>
-  regs %o: ref<All>, %b: bool, %i: i32, %l: i64, %f: f64, %s: ref<String>
-entry:
-  %o = new All
-  %b = const.bool true
-  field.store.bool %o, All::b, %b
-  %i = const.i32 513
-  field.store.u8 %o, All::u, %i
-  %i = const.i32 -7
-  field.store.i32 %o, All::i, %i
-  %l = const.i64 -9223372036854775808
-  field.store.i64 %o, All::l, %l
-  %f = const.f64 2.5
-  field.store.f64 %o, All::f, %f
-  field.store.ref %o, All::next, %o
-  %s = const.str "field"
-  field.store.ref %o, All::s, %s
-  ret %o
-end
-fun get_bool(): bool
-  regs %o: ref<All>, %v: bool
-entry:
-  %o = call make()
-  %v = field.load.bool %o, All::b
-  ret %v
-end
-fun get_u8(): i32
-  regs %o: ref<All>, %v: i32
-entry:
-  %o = call make()
-  %v = field.load.u8 %o, All::u
-  ret %v
-end
-fun get_i32(): i32
-  regs %o: ref<All>, %v: i32
-entry:
-  %o = call make()
-  %v = field.load.i32 %o, All::i
-  ret %v
-end
-fun get_i64(): i64
-  regs %o: ref<All>, %v: i64
-entry:
-  %o = call make()
-  %v = field.load.i64 %o, All::l
-  ret %v
-end
-fun get_f64(): f64
-  regs %o: ref<All>, %v: f64
-entry:
-  %o = call make()
-  %v = field.load.f64 %o, All::f
-  ret %v
-end
-fun self_ref(): bool
-  regs %o: ref<All>, %n: ref<All>, %junk: ref<All>, %b: bool
-entry:
-  %o = call make()
-  %junk = new All
-  %junk = new All
-  %n = field.load.ref %o, All::next
-  %b = eq.ref %n, %o
-  ret %b
-end
-fun get_str(): i32
-  regs %o: ref<All>, %s: ref<String>, %n: i32
-entry:
-  %o = call make()
-  %s = field.load.ref %o, All::s
-  %n = string.len %s
-  ret %n
-end
-fun zeroed(): bool
-  regs %o: ref<All>, %b: bool, %i: i32, %l: i64, %f: f64, %r: ref<All?>, %any: ref?, %ok: bool, %t: bool
-entry:
-  %o = new All
-  %b = field.load.bool %o, All::b
-  %ok = not %b
-  %i = field.load.u8 %o, All::u
-  %t = eq.i32 %i, 0
-  %ok = and.bool %ok, %t
-  %i = field.load.i32 %o, All::i
-  %t = eq.i32 %i, 0
-  %ok = and.bool %ok, %t
-  %l = field.load.i64 %o, All::l
-  %t = eq.i64 %l, 0
-  %ok = and.bool %ok, %t
-  %f = field.load.f64 %o, All::f
-  %t = eq.f64 %f, 0.0
-  %ok = and.bool %ok, %t
-  %r = field.load.ref %o, All::next
-  %any = field.load.ref %o, All::any
-  %t = eq.ref %r, %any
-  %ok = and.bool %ok, %t
-  ret %ok
-end
-)");
-}
-
 }  // namespace
 
-TEST(objects_field_load_store_each_type) {
-  Module m = make_all_fields_module();
-  CHECK(run(m, "get_bool").as_bool());
-  CHECK_EQ(run(m, "get_u8").as_i32(), 1);  // 513 & 0xff
-  CHECK_EQ(run(m, "get_i32").as_i32(), -7);
-  CHECK_EQ(run(m, "get_i64").as_i64(), std::numeric_limits<int64_t>::min());
-  CHECK_EQ(run(m, "get_f64").as_f64(), 2.5);
-  CHECK(run(m, "self_ref").as_bool());
-  CHECK_EQ(run(m, "get_str").as_i32(), 5);
-  CHECK(run(m, "zeroed").as_bool());
-}
-
-TEST(objects_arrays_each_element_type) {
-  Module m = load_ir(R"(
-fun ints(): i64
-  regs %a: ref<Array<i32>>, %b: ref<Array<i64>>, %v: i32, %w: i64, %sum: i64, %k: i32
-entry:
-  %k = const.i32 2
-  %a = array.new.i32 %k
-  %v = const.i32 -2147483648
-  array.store.i32 %a, 1, %v
-  %v = array.load.i32 %a, 1
-  %sum = i32.to.i64 %v
-  %v = array.load.i32 %a, 0
-  %w = i32.to.i64 %v
-  %sum = add.i64 %sum, %w
-  %k = const.i32 3
-  %b = array.new.i64 %k
-  %w = const.i64 9223372036854775807
-  array.store.i64 %b, 2, %w
-  %w = array.load.i64 %b, 2
-  %sum = add.i64 %sum, %w
-  ret %sum
-end
-fun floats(): f64
-  regs %a: ref<Array<f64>>, %f: f64, %g: f64, %k: i32
-entry:
-  %k = const.i32 2
-  %a = array.new.f64 %k
-  %f = const.f64 -0.25
-  array.store.f64 %a, 0, %f
-  %f = array.load.f64 %a, 0
-  %g = array.load.f64 %a, 1
-  %f = add.f64 %f, %g
-  ret %f
-end
-fun bools(): bool
-  regs %a: ref<Array<bool>>, %t: bool, %x: bool, %k: i32
-entry:
-  %k = const.i32 2
-  %a = array.new.bool %k
-  %t = const.bool true
-  array.store.bool %a, 1, %t
-  %t = array.load.bool %a, 1
-  %x = array.load.bool %a, 0
-  %t = xor.bool %t, %x
-  ret %t
-end
-fun bytes(): i32
-  regs %a: ref<Array<u8>>, %v: i32, %sum: i32, %k: i32
-entry:
-  %k = const.i32 3
-  %a = array.new.u8 %k
-  %v = const.i32 -1
-  array.store.u8 %a, 0, %v
-  %v = const.i32 128
-  array.store.u8 %a, 1, %v
-  %v = array.load.u8 %a, 0
-  %sum = mov %v
-  %v = array.load.u8 %a, 1
-  %sum = add.i32 %sum, %v
-  %v = array.load.u8 %a, 2
-  %sum = add.i32 %sum, %v
-  ret %sum
-end
-fun empty(): i32
-  regs %a: ref<Array<f64>>, %n: i32, %k: i32
-entry:
-  %k = const.i32 0
-  %a = array.new.f64 %k
-  %n = array.len %a
-  ret %n
-end
-fun refs(): i32
-  regs %a: ref<Array<String>>, %s: ref<String>, %row: ref<Array<i32>>, %m: ref<Array<Array<i32>>>, %u: ref<Array<ref?>>, %any: ref?, %k: i32, %n: i32, %t: i32
-entry:
-  %k = const.i32 2
-  %a = array.new.ref %k
-  %s = const.str "four"
-  array.store.ref %a, 1, %s
-  %s = array.load.ref %a, 1
-  %n = string.len %s
-  %k = const.i32 2
-  %m = array.new.ref %k
-  %k = const.i32 5
-  %row = array.new.i32 %k
-  array.store.ref %m, 0, %row
-  %row = array.load.ref %m, 0
-  %t = array.len %row
-  %n = add.i32 %n, %t
-  %k = const.i32 1
-  %u = array.new.ref %k
-  %any = array.load.ref %u, 0
-  ret %n
-end
-)");
-  CHECK_EQ(run(m, "ints").as_i64(), int64_t{9223372036854775807} - 2147483648LL);
-  CHECK_EQ(run(m, "floats").as_f64(), -0.25);
-  CHECK(run(m, "bools").as_bool());
-  CHECK_EQ(run(m, "bytes").as_i32(), 255 + 128);
-  CHECK_EQ(run(m, "empty").as_i32(), 0);
-  CHECK_EQ(run(m, "refs").as_i32(), 9);
-}
-
 TEST(objects_string_literals_and_print) {
-  Module m = load_ir(R"(
-fun main(): ref<String>
-  regs %s: ref<String>, %i: i32, %l: i64, %f: f64, %b: bool, %n: ref<String?>
-entry:
-  %s = const.str "a\tb\n\"q\" \\ A\x00z \xc3\xa9"
-  print.str %s
-  %i = string.len %s
-  print.i32 %i
-  %l = const.i64 -5000000000
-  print.i64 %l
-  %f = const.f64 0.1
-  print.f64 %f
-  %f = const.f64 -inf
-  print.f64 %f
-  %b = const.bool false
-  print.bool %b
-  print.str %n
-  ret %s
-end
-)");
+  Module m = kit::test::fixture([](Module& m) {
+    m.functions.push_back({.name = "main",
+                           .ret = Type::ref_string(),
+                           .regs = {{"s", Type::ref_string()},
+                                    {"i", Type::i32()},
+                                    {"l", Type::i64()},
+                                    {"f", Type::f64()},
+                                    {"b", Type::bool_()},
+                                    {"n", Type::ref_string().or_null()}},
+                           .blocks = {{"entry",
+                                       {{.op = Op::ConstStr, .dst = 0},
+                                        {.op = Op::Print, .mod = kit::test::mod(TypeKind::Ref), .a = 0},
+                                        {.op = Op::StringLen, .dst = 1, .a = 0},
+                                        {.op = Op::Print, .mod = kit::test::mod(TypeKind::I32), .a = 1},
+                                        {.op = Op::ConstI64, .dst = 2},
+                                        {.op = Op::Print, .mod = kit::test::mod(TypeKind::I64), .a = 2},
+                                        {.op = Op::ConstF64, .dst = 3, .imm = 1},
+                                        {.op = Op::Print, .mod = kit::test::mod(TypeKind::F64), .a = 3},
+                                        {.op = Op::ConstF64, .dst = 3, .imm = 2},
+                                        {.op = Op::Print, .mod = kit::test::mod(TypeKind::F64), .a = 3},
+                                        {.op = Op::ConstBool, .dst = 4},
+                                        {.op = Op::Print, .mod = kit::test::mod(TypeKind::Bool), .a = 4},
+                                        {.op = Op::Print, .mod = kit::test::mod(TypeKind::Ref), .a = 5},
+                                        {.op = Op::Ret, .a = 0}}}},
+                           .calls = {},
+                           .members = {},
+                           .globals = {},
+                           .type_ops = {},
+                           .strings = {std::string("a\tb\n\"q\" \\ A\000z é", 16)},
+                           .consts = {-5000000000, 4591870180066957722, -4503599627370496},
+                           .switches = {}});
+  });
   std::string out;
   Vm vm(m);
   vm.capture_output = &out;
@@ -324,91 +103,127 @@ end
 }
 
 TEST(objects_runtime_errors) {
-  Module m = load_ir(R"(
-class P
-  field x: i32
-  field p: ref<P?>
-end
-fun null_field(): i32
-  regs %o: ref<P?>, %v: i32
-entry:
-  %v = field.load.i32 %o, P::x
-  ret %v
-end
-fun null_store()
-  regs %o: ref<P?>, %v: i32
-entry:
-  field.store.i32 %o, P::x, %v
-  ret
-end
-fun null_ref_store()
-  regs %o: ref<P?>
-entry:
-  field.store.ref %o, P::p, %o
-  ret
-end
-fun inner(%a: ref<Array<i32>>, %i: i32): i32
-  regs %v: i32
-entry:
-  %v = array.load.i32 %a, %i
-  ret %v
-end
-fun oob(%i: i32): i32
-  regs %a: ref<Array<i32>>, %v: i32, %k: i32
-entry:
-  %k = const.i32 3
-  %a = array.new.i32 %k
-  %v = call inner(%a, %i)
-  ret %v
-end
-fun oob_store(%i: i32)
-  regs %a: ref<Array<P?>>, %p: ref<P?>, %k: i32
-entry:
-  %k = const.i32 2
-  %a = array.new.ref %k
-  array.store.ref %a, %i, %p
-  ret
-end
-fun null_len(): i32
-  regs %a: ref<Array<u8>?>, %v: i32
-entry:
-  %v = array.len %a
-  ret %v
-end
-fun null_strlen(): i32
-  regs %s: ref<String?>, %v: i32
-entry:
-  %v = string.len %s
-  ret %v
-end
-fun neg_len(%n: i32): i32
-  regs %a: ref<Array<bool>>
-entry:
-  %a = array.new.bool %n
-  ret %n
-end
-fun check_nn(%o: ref<P?>): ref<P>
-  regs %p: ref<P>
-entry:
-  %p = nonnull %o
-  ret %p
-end
-fun nonnull_trap(%make: bool): i32
-  regs %n: ref<P?>, %p: ref<P>, %v: i32
-entry:
-  br %make, make, call
-make:
-  %p = new P
-  %v = const.i32 41
-  field.store.i32 %p, P::x, %v
-  %n = mov %p
-  jmp call
-call:
-  %p = call check_nn(%n)
-  %v = field.load.i32 %p, P::x
-  ret %v
-end
-)");
+  Module m = kit::test::fixture([](Module& m) {
+    m.classes.push_back({.name = "P", .fields = {{"x", Type::i32()}, {"p", Type::ref_class("P").or_null()}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "null_field";
+      fn.ret = Type::i32();
+      fn.regs = {{"o", Type::ref_class("P").or_null()}, {"v", Type::i32()}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 0}, {.op = Op::Ret, .a = 1}}}};
+      fn.members = {{.cls = "P", .field = "x"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "null_store";
+      fn.regs = {{"o", Type::ref_class("P").or_null()}, {"v", Type::i32()}};
+      fn.blocks = {
+          {"entry", {{.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 0, .c = 1}, {.op = Op::Ret}}}};
+      fn.members = {{.cls = "P", .field = "x"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "null_ref_store";
+      fn.regs = {{"o", Type::ref_class("P").or_null()}};
+      fn.blocks = {
+          {"entry", {{.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::Ref), .a = 0, .c = 0}, {.op = Op::Ret}}}};
+      fn.members = {{.cls = "P", .field = "p"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "inner";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"a", Type::ref_array(Type::i32())}, {"i", Type::i32()}, {"v", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 0, .b = 1},
+                     {.op = Op::Ret, .a = 2}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "oob";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"i", Type::i32()}, {"a", Type::ref_array(Type::i32())}, {"v", Type::i32()}, {"k", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 3, .imm = 3},
+                     {.op = Op::ArrayNew, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 3},
+                     {.op = Op::Call, .dst = 2},
+                     {.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "inner", .args = {1, 0}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "oob_store";
+      fn.num_params = 1;
+      fn.regs = {{"i", Type::i32()},
+                 {"a", Type::ref_array(Type::ref_class("P").or_null())},
+                 {"p", Type::ref_class("P").or_null()},
+                 {"k", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 3, .imm = 2},
+                     {.op = Op::ArrayNew, .mod = kit::test::mod(TypeKind::Ref), .dst = 1, .a = 3},
+                     {.op = Op::ArrayStore, .mod = kit::test::mod(TypeKind::Ref), .a = 1, .b = 0, .c = 2},
+                     {.op = Op::Ret}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "null_len";
+      fn.ret = Type::i32();
+      fn.regs = {{"a", Type::ref_array(Type::u8()).or_null()}, {"v", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::ArrayLen, .dst = 1, .a = 0}, {.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "null_strlen";
+      fn.ret = Type::i32();
+      fn.regs = {{"s", Type::ref_string().or_null()}, {"v", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::StringLen, .dst = 1, .a = 0}, {.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "neg_len";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()}, {"a", Type::ref_array(Type::bool_())}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::ArrayNew, .mod = kit::test::mod(TypeKind::Bool), .dst = 1, .a = 0}, {.op = Op::Ret, .a = 0}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "check_nn";
+      fn.ret = Type::ref_class("P");
+      fn.num_params = 1;
+      fn.regs = {{"o", Type::ref_class("P").or_null()}, {"p", Type::ref_class("P")}};
+      fn.blocks = {{"entry", {{.op = Op::NonNull, .dst = 1, .a = 0}, {.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "nonnull_trap";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"make", Type::bool_()},
+                 {"n", Type::ref_class("P").or_null()},
+                 {"p", Type::ref_class("P")},
+                 {"v", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::Br, .a = 0, .b = 1, .c = 2}}},
+                   {"make",
+                    {{.op = Op::New, .dst = 2},
+                     {.op = Op::ConstI32, .dst = 3, .imm = 41},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 2, .c = 3, .imm = 1},
+                     {.op = Op::Mov, .dst = 1, .a = 2},
+                     {.op = Op::Jmp, .b = 2}}},
+                   {"call",
+                    {{.op = Op::Call, .dst = 2},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 2, .imm = 1},
+                     {.op = Op::Ret, .a = 3}}}};
+      fn.calls = {{.callee = "check_nn", .args = {1}}};
+      fn.members = {{.cls = "P", .field = ""}, {.cls = "P", .field = "x"}};
+    }
+  });
 
   expect_contains(run_error(m, "null_field"), "null reference in 'field.load.i32'\n  at null_field (block 'entry')");
   expect_contains(run_error(m, "null_store"), "null reference in 'field.store.i32'");
@@ -429,95 +244,24 @@ end
 }
 
 TEST(objects_null_arguments_from_host) {
-  Module m = load_ir(R"(
-class P
-  field x: i32
-end
-fun is_null(%p: ref<P?>): bool
-  regs %n: ref<P?>, %b: bool
-entry:
-  %n = const.null
-  %b = eq.ref %p, %n
-  ret %b
-end
-)");
+  Module m = kit::test::fixture([](Module& m) {
+    m.classes.push_back({.name = "P", .fields = {{"x", Type::i32()}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "is_null";
+      fn.ret = Type::bool_();
+      fn.num_params = 1;
+      fn.regs = {{"p", Type::ref_class("P").or_null()}, {"n", Type::ref_class("P").or_null()}, {"b", Type::bool_()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstNull, .dst = 1},
+                     {.op = Op::Eq, .mod = kit::test::mod(TypeKind::Ref), .dst = 2, .a = 0, .b = 1},
+                     {.op = Op::Ret, .a = 2}}}};
+    }
+  });
   CHECK(run(m, "is_null", {Value::null()}).as_bool());
   auto v = parse_value(Type::ref_class("P"), "null");
   REQUIRE(v.has_value());
   CHECK(run(m, "is_null", {*v}).as_bool());
-}
-
-TEST(objects_globals_and_gc_roots) {
-  Module m = load_ir(R"(
-global g_i32: i32
-global g_i64: i64
-global g_f64: f64
-global g_bool: bool
-global g_u8: u8
-global g_node: ref<Node>
-class Node
-  field value: i32
-  field next: ref<Node>
-end
-fun __kit_init()
-  regs %n: ref<Node>, %v: i32, %b: bool
-entry:
-  %n = new Node
-  %v = const.i32 77
-  field.store.i32 %n, Node::value, %v
-  global.store.ref g_node, %n
-  %v = const.i32 300
-  global.store.u8 g_u8, %v
-  %b = const.bool true
-  global.store.bool g_bool, %b
-  ret
-end
-fun churn(%n: i32)
-  regs %i: i32, %c: bool, %tmp: ref<Node>
-entry:
-  %i = const.i32 0
-  jmp loop
-loop:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %tmp = new Node
-  %i = add.i32 %i, 1
-  jmp loop
-done:
-  ret
-end
-fun main(): i32
-  regs %n: ref<Node>, %v: i32, %u: i32, %b: bool, %l: i64, %d: f64, %k: i32
-entry:
-  %k = const.i32 50
-  call churn(%k)
-  %n = global.load.ref g_node
-  %v = field.load.i32 %n, Node::value
-  %u = global.load.u8 g_u8
-  %b = global.load.bool g_bool
-  %l = const.i64 5
-  global.store.i64 g_i64, %l
-  %l = global.load.i64 g_i64
-  %d = const.f64 2.5
-  global.store.f64 g_f64, %d
-  %d = global.load.f64 g_f64
-  %v = add.i32 %v, %u
-  br %b, add_more, done
-add_more:
-  %k = i64.to.i32 %l
-  %v = add.i32 %v, %k
-  %k = f64.to.i32 %d
-  %v = add.i32 %v, %k
-  global.store.i32 g_i32, %v
-  %v = global.load.i32 g_i32
-  jmp done
-done:
-  ret %v
-end
-)");
-  // 77 + (300 & 0xFF = 44) + 5 + 2 = 128; also runs under --gc-stress in run().
-  CHECK_EQ(run(m, "main", {}).as_i32(), 128);
 }
 
 TEST(objects_extern_natives_and_exit) {
@@ -525,63 +269,170 @@ TEST(objects_extern_natives_and_exit) {
   fs::path tmp = fs::temp_directory_path() / std::format("kit_native_test_{}.txt", ::getpid());
   std::string path_str = tmp.string();
 
-  Module m = load_ir(R"(
-extern fun kit.rt.stdoutWrite(%bytes: ref<ReadOnlyArray<u8>>, %len: i32)
-extern fun kit.rt.stderrWrite(%bytes: ref<ReadOnlyArray<u8>>, %len: i32)
-extern fun kit.rt.writeFile(%path: ref<ReadOnlyArray<u8>>, %plen: i32, %data: ref<ReadOnlyArray<u8>>, %dlen: i32): bool
-extern fun kit.rt.readFile(%path: ref<ReadOnlyArray<u8>>, %plen: i32): ref<Array<u8>?>
-extern fun kit.rt.doubleToBytes(%d: f64): ref<Array<u8>>
-extern fun kit.rt.parseDouble(%bytes: ref<ReadOnlyArray<u8>>, %len: i32): f64
-extern fun kit.rt.stringBytes(%s: ref<String>): ref<Array<u8>>
-extern fun kit.rt.stringFromBytes(%bytes: ref<ReadOnlyArray<u8>>, %len: i32): ref<String?>
-intrinsic exit
-extern fun exitProcess(%code: i32)
-fun test_io(%path: ref<String>): f64
-  regs %pb: ref<Array<u8>>, %plen: i32, %s: ref<String>, %sb: ref<Array<u8>>, %slen: i32, %ok: bool, %rd: ref<Array<u8>?>, %rdn: ref<Array<u8>>, %rlen: i32, %rs: ref<String?>, %rsn: ref<String>, %db: ref<Array<u8>>, %dlen: i32, %d: f64, %missing: ref<String>, %mb: ref<Array<u8>>, %mres: ref<Array<u8>?>
-entry:
-  %pb = call kit.rt.stringBytes(%path)
-  %plen = string.len %path
-  %s = const.str "hello io"
-  %sb = call kit.rt.stringBytes(%s)
-  %slen = string.len %s
-  call kit.rt.stdoutWrite(%sb, %slen)
-  call kit.rt.stderrWrite(%sb, %slen)
-  %ok = call kit.rt.writeFile(%pb, %plen, %sb, %slen)
-  %rd = call kit.rt.readFile(%pb, %plen)
-  %rdn = nonnull %rd
-  %rlen = array.len %rdn
-  %rs = call kit.rt.stringFromBytes(%rdn, %rlen)
-  %rsn = nonnull %rs
-  print.str %rsn
-  %missing = const.str "/nonexistent/kit/path/definitely_missing_12345"
-  %mb = call kit.rt.stringBytes(%missing)
-  %slen = string.len %missing
-  %mres = call kit.rt.readFile(%mb, %slen)
-  %d = const.f64 3.25
-  %db = call kit.rt.doubleToBytes(%d)
-  %dlen = array.len %db
-  %d = call kit.rt.parseDouble(%db, %dlen)
-  ret %d
-end
-fun test_exit(): i32
-  regs %c: i32
-entry:
-  %c = const.i32 42
-  call exitProcess(%c)
-  %c = const.i32 99
-  ret %c
-end
-fun dir_read_is_null(%path: ref<String>): bool
-  regs %pb: ref<Array<u8>>, %plen: i32, %res: ref<Array<u8>?>, %null: ref<Array<u8>?>, %same: bool
-entry:
-  %pb = call kit.rt.stringBytes(%path)
-  %plen = string.len %path
-  %res = call kit.rt.readFile(%pb, %plen)
-  %null = const.null
-  %same = eq.ref %res, %null
-  ret %same
-end
-)");
+  Module m = kit::test::fixture([](Module& m) {
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "kit.rt.stdoutWrite";
+      fn.num_params = 2;
+      fn.binding_kind = BindingKind::Native;
+      fn.regs = {{"bytes", Type::ref_array(Type::u8(), ArrayKind::ReadOnly)}, {"len", Type::i32()}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "kit.rt.stderrWrite";
+      fn.num_params = 2;
+      fn.binding_kind = BindingKind::Native;
+      fn.regs = {{"bytes", Type::ref_array(Type::u8(), ArrayKind::ReadOnly)}, {"len", Type::i32()}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "kit.rt.writeFile";
+      fn.ret = Type::bool_();
+      fn.num_params = 4;
+      fn.binding_kind = BindingKind::Native;
+      fn.regs = {{"path", Type::ref_array(Type::u8(), ArrayKind::ReadOnly)},
+                 {"plen", Type::i32()},
+                 {"data", Type::ref_array(Type::u8(), ArrayKind::ReadOnly)},
+                 {"dlen", Type::i32()}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "kit.rt.readFile";
+      fn.ret = Type::ref_array(Type::u8()).or_null();
+      fn.num_params = 2;
+      fn.binding_kind = BindingKind::Native;
+      fn.regs = {{"path", Type::ref_array(Type::u8(), ArrayKind::ReadOnly)}, {"plen", Type::i32()}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "kit.rt.doubleToBytes";
+      fn.ret = Type::ref_array(Type::u8());
+      fn.num_params = 1;
+      fn.binding_kind = BindingKind::Native;
+      fn.regs = {{"d", Type::f64()}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "kit.rt.parseDouble";
+      fn.ret = Type::f64();
+      fn.num_params = 2;
+      fn.binding_kind = BindingKind::Native;
+      fn.regs = {{"bytes", Type::ref_array(Type::u8(), ArrayKind::ReadOnly)}, {"len", Type::i32()}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "kit.rt.stringBytes";
+      fn.ret = Type::ref_array(Type::u8());
+      fn.num_params = 1;
+      fn.binding_kind = BindingKind::Native;
+      fn.regs = {{"s", Type::ref_string()}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "kit.rt.stringFromBytes";
+      fn.ret = Type::ref_string().or_null();
+      fn.num_params = 2;
+      fn.binding_kind = BindingKind::Native;
+      fn.regs = {{"bytes", Type::ref_array(Type::u8(), ArrayKind::ReadOnly)}, {"len", Type::i32()}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "exitProcess";
+      fn.num_params = 1;
+      fn.binding_kind = BindingKind::Intrinsic;
+      fn.regs = {{"code", Type::i32()}};
+      fn.binding_name = "exit";
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "test_io";
+      fn.ret = Type::f64();
+      fn.num_params = 1;
+      fn.regs = {{"path", Type::ref_string()},
+                 {"pb", Type::ref_array(Type::u8())},
+                 {"plen", Type::i32()},
+                 {"s", Type::ref_string()},
+                 {"sb", Type::ref_array(Type::u8())},
+                 {"slen", Type::i32()},
+                 {"ok", Type::bool_()},
+                 {"rd", Type::ref_array(Type::u8()).or_null()},
+                 {"rdn", Type::ref_array(Type::u8())},
+                 {"rlen", Type::i32()},
+                 {"rs", Type::ref_string().or_null()},
+                 {"rsn", Type::ref_string()},
+                 {"db", Type::ref_array(Type::u8())},
+                 {"dlen", Type::i32()},
+                 {"d", Type::f64()},
+                 {"missing", Type::ref_string()},
+                 {"mb", Type::ref_array(Type::u8())},
+                 {"mres", Type::ref_array(Type::u8()).or_null()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Call, .dst = 1},
+                     {.op = Op::StringLen, .dst = 2, .a = 0},
+                     {.op = Op::ConstStr, .dst = 3},
+                     {.op = Op::Call, .dst = 4, .imm = 1},
+                     {.op = Op::StringLen, .dst = 5, .a = 3},
+                     {.op = Op::Call, .imm = 2},
+                     {.op = Op::Call, .imm = 3},
+                     {.op = Op::Call, .dst = 6, .imm = 4},
+                     {.op = Op::Call, .dst = 7, .imm = 5},
+                     {.op = Op::NonNull, .dst = 8, .a = 7},
+                     {.op = Op::ArrayLen, .dst = 9, .a = 8},
+                     {.op = Op::Call, .dst = 10, .imm = 6},
+                     {.op = Op::NonNull, .dst = 11, .a = 10},
+                     {.op = Op::Print, .mod = kit::test::mod(TypeKind::Ref), .a = 11},
+                     {.op = Op::ConstStr, .dst = 15, .imm = 1},
+                     {.op = Op::Call, .dst = 16, .imm = 7},
+                     {.op = Op::StringLen, .dst = 5, .a = 15},
+                     {.op = Op::Call, .dst = 17, .imm = 8},
+                     {.op = Op::ConstF64, .dst = 14},
+                     {.op = Op::Call, .dst = 12, .imm = 9},
+                     {.op = Op::ArrayLen, .dst = 13, .a = 12},
+                     {.op = Op::Call, .dst = 14, .imm = 10},
+                     {.op = Op::Ret, .a = 14}}}};
+      fn.calls = {
+          {.callee = "kit.rt.stringBytes", .args = {0}},        {.callee = "kit.rt.stringBytes", .args = {3}},
+          {.callee = "kit.rt.stdoutWrite", .args = {4, 5}},     {.callee = "kit.rt.stderrWrite", .args = {4, 5}},
+          {.callee = "kit.rt.writeFile", .args = {1, 2, 4, 5}}, {.callee = "kit.rt.readFile", .args = {1, 2}},
+          {.callee = "kit.rt.stringFromBytes", .args = {8, 9}}, {.callee = "kit.rt.stringBytes", .args = {15}},
+          {.callee = "kit.rt.readFile", .args = {16, 5}},       {.callee = "kit.rt.doubleToBytes", .args = {14}},
+          {.callee = "kit.rt.parseDouble", .args = {12, 13}}};
+      fn.strings = {"hello io", "/nonexistent/kit/path/definitely_missing_12345"};
+      fn.consts = {4614500768194494464};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "test_exit";
+      fn.ret = Type::i32();
+      fn.regs = {{"c", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 0, .imm = 42},
+                     {.op = Op::Call},
+                     {.op = Op::ConstI32, .dst = 0, .imm = 99},
+                     {.op = Op::Ret, .a = 0}}}};
+      fn.calls = {{.callee = "exitProcess", .args = {0}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "dir_read_is_null";
+      fn.ret = Type::bool_();
+      fn.num_params = 1;
+      fn.regs = {{"path", Type::ref_string()},
+                 {"pb", Type::ref_array(Type::u8())},
+                 {"plen", Type::i32()},
+                 {"res", Type::ref_array(Type::u8()).or_null()},
+                 {"null", Type::ref_array(Type::u8()).or_null()},
+                 {"same", Type::bool_()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Call, .dst = 1},
+                     {.op = Op::StringLen, .dst = 2, .a = 0},
+                     {.op = Op::Call, .dst = 3, .imm = 1},
+                     {.op = Op::ConstNull, .dst = 4},
+                     {.op = Op::Eq, .mod = kit::test::mod(TypeKind::Ref), .dst = 5, .a = 3, .b = 4},
+                     {.op = Op::Ret, .a = 5}}}};
+      fn.calls = {{.callee = "kit.rt.stringBytes", .args = {0}}, {.callee = "kit.rt.readFile", .args = {1, 2}}};
+    }
+  });
 
   {
     HeapOptions opts;
@@ -622,129 +473,21 @@ end
   fs::remove(tmp);
 
   // Runtime rejects extern with wrong signature.
-  Module bad_sig = load_ir(R"(
-extern fun kit.rt.stdoutWrite(%code: i64)
-fun main()
-  regs %x: i64
-entry:
-  call kit.rt.stdoutWrite(%x)
-  ret
-end
-)");
+  Module bad_sig = kit::test::fixture([](Module& m) {
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "kit.rt.stdoutWrite";
+      fn.num_params = 1;
+      fn.binding_kind = BindingKind::Native;
+      fn.regs = {{"code", Type::i64()}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "main";
+      fn.regs = {{"x", Type::i64()}};
+      fn.blocks = {{"entry", {{.op = Op::Call}, {.op = Op::Ret}}}};
+      fn.calls = {{.callee = "kit.rt.stdoutWrite", .args = {0}}};
+    }
+  });
   expect_contains(run_error(bad_sig, "main"), "does not match runtime binding");
-}
-
-TEST(ir_interfaces_dispatch_and_casts) {
-  Module m = load_ir(R"(
-interface Named
-  virtual tag(): i32
-end
-interface Described extends Named
-  virtual score(i32): i32
-end
-interface Kinded
-  virtual kind(): i32
-  virtual bonus(): i32 = Kinded.bonus
-end
-class Sub
-  field id: i32
-  field label: ref<String>
-  field extra: i32
-  field child: ref<Sub>
-  iface Kinded
-  implement Kinded::kind[] = Sub.kind
-  iface Named
-  implement Named::tag[] = Sub.tag
-  iface Described
-  implement Described::score[i32] = Sub.score
-end
-fun Kinded.bonus(%self: ref<Kinded>): i32
-  regs %x: i32
-entry:
-  %x = const.i32 7
-  ret %x
-end
-fun Sub.kind(%self: ref<Sub>): i32
-  regs %a: i32, %b: i32, %r: i32
-entry:
-  %a = field.load.i32 %self, Sub::id
-  %b = field.load.i32 %self, Sub::extra
-  %r = add.i32 %a, %b
-  ret %r
-end
-fun Sub.tag(%self: ref<Sub>): i32
-  regs %s: ref<String>, %n: i32
-entry:
-  %s = field.load.ref %self, Sub::label
-  %n = string.len %s
-  ret %n
-end
-fun Sub.score(%self: ref<Sub>, %mul: i32): i32
-  regs %k: i32, %r: i32
-entry:
-  %k = call.iface Kinded::kind(%self)
-  %r = mul.i32 %k, %mul
-  ret %r
-end
-fun run_all(): i32
-  regs %s: ref<Sub>, %b: ref<Kinded>, %n: ref<Named>, %d: ref<Described>, %st: ref<String>, %v1: i32, %v2: i32, %v3: i32, %v4: i32, %ok1: bool, %ok2: bool, %ok3: bool, %ok4: bool, %nullb: ref<Kinded?>, %back: ref<Sub>, %res: i32
-entry:
-  %s = new Sub
-  %v1 = const.i32 7
-  field.store.i32 %s, Sub::id, %v1
-  %st = const.str "hello"
-  field.store.ref %s, Sub::label, %st
-  %v2 = const.i32 3
-  field.store.i32 %s, Sub::extra, %v2
-  field.store.ref %s, Sub::child, %s
-  %b = mov %s
-  %n = mov %s
-  %d = mov %s
-  %v1 = call.iface Kinded::kind(%b)
-  %v2 = call.iface Kinded::bonus(%b)
-  %v3 = call.iface Named::tag(%n)
-  %v4 = const.i32 4
-  %v4 = call.iface Described::score(%d, %v4)
-  %ok1 = is.type %b, ref<Sub>
-  %ok2 = is.type %b, ref<Described>
-  %ok3 = is.type %nullb, ref<Sub>
-  %back = cast %b, ref<Sub>
-  %ok4 = eq.ref %back, %s
-  %res = add.i32 %v1, %v2
-  %res = add.i32 %res, %v3
-  %res = add.i32 %res, %v4
-  br %ok1, t1, bad
-t1:
-  br %ok2, t2, bad
-t2:
-  br %ok3, bad, t3
-t3:
-  br %ok4, good, bad
-good:
-  ret %res
-bad:
-  %res = const.i32 -1
-  ret %res
-end
-fun bad_cast(): ref<String>
-  regs %s: ref<Sub>, %b: ref<Kinded>, %bad: ref<String>
-entry:
-  %s = new Sub
-  %b = mov %s
-  %bad = cast %b, ref<String>
-  ret %bad
-end
-)");
-
-  // Execute under GC stress: v1=10, v2=7, v3=5, v4=40 -> 62.
-  HeapOptions opts;
-  opts.stress = true;
-  Vm vm(m, opts);
-  auto r = vm.call("run_all", {});
-  if (!r) std::println(stderr, "run_all error: {}", r.error());
-  REQUIRE(r.has_value());
-  CHECK_EQ(r->as_i32(), 62);
-
-  // Failed cast traps cleanly.
-  expect_contains(run_error(m, "bad_cast"), "cannot cast Sub to String");
 }

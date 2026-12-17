@@ -1,808 +1,1096 @@
 #pragma once
 
 // Hand-written generic IR (docs/internals/ir.md "Generics") shared by the generics
-// tests: running, GC stress, parser and image round trips.
+// tests: running, GC stress, tiering and precompilation.
 
-#include <string_view>
+#include "support/fixture.h"
 
 namespace kit::test {
 
-inline constexpr std::string_view kGenerics = R"(
-interface Obj
-end
-
-interface Getter<#T>
-  virtual get(): #T
-end
-
-; A generic class with a #T field, and two interfaces, one of them generic.
-class Box<#T>
-  field value: #T
-  iface Obj
-  iface Getter<#T>
-  implement Getter<#T>::get[] = Box.get
-end
-
-; A non-generic class that implements the same interfaces for one instantiation.
-class IntBox
-  field value: i32
-  field extra: i32
-  iface Obj
-  iface Getter<i32>
-  implement Getter<i32>::get[] = IntBox.get
-end
-
-; A generic class with its own getter, over the first of its type parameters.
-class Pair<#A, #B>
-  field value: #A
-  field second: #B
-  iface Obj
-  iface Getter<#A>
-  implement Getter<#A>::get[] = Pair.get
-end
-
-class Vec<#T>
-  field data: ref<Array<#T>>
-  field size: i32
-end
-
-class Node
-  field next: ref<Node?>
-  field value: i32
-end
-
-; T? of a primitive argument is an optional value, of a reference a nullable one.
-class Opt<#T>
-  field v: #T?
-end
-
-fun Box.get<this #T>(%this: ref<Box<#T>>): #T
-  regs %v: #T
-entry:
-  %v = field.load.t %this, Box<#T>::value
-  ret %v
-end
-
-fun Box.make<#T>(%v: #T): ref<Box<#T>>
-  regs %b: ref<Box<#T>>
-entry:
-  %b = new Box<#T> !site 0
-  field.store.t %b, Box<#T>::value, %v
-  ret %b
-end
-
-fun Pair.get<this #A, this #B>(%this: ref<Pair<#A, #B>>): #A
-  regs %v: #A
-entry:
-  %v = field.load.t %this, Pair<#A, #B>::value
-  ret %v
-end
-
-fun IntBox.get(%this: ref<IntBox>): i32
-  regs %v: i32, %e: i32
-entry:
-  %v = field.load.i32 %this, IntBox::value
-  %e = field.load.i32 %this, IntBox::extra
-  %v = add.i32 %v, %e
-  ret %v
-end
-
-fun Vec.new<#T>(): ref<Vec<#T>>
-  regs %v: ref<Vec<#T>>, %a: ref<Array<#T>>, %n: i32
-entry:
-  %v = new Vec<#T>
-  %n = const.i32 2
-  %a = array.new.t %n
-  field.store.ref %v, Vec<#T>::data, %a
-  ret %v
-end
-
-fun Vec.push<this #T>(%this: ref<Vec<#T>>, %x: #T)
-  regs %a: ref<Array<#T>>, %b: ref<Array<#T>>, %n: i32, %cap: i32, %i: i32, %c: bool, %e: #T
-entry:
-  %a = field.load.ref %this, Vec<#T>::data
-  %n = field.load.i32 %this, Vec<#T>::size
-  %cap = array.len %a
-  %c = lt.i32 %n, %cap
-  br %c, store, grow
-grow:
-  %cap = mul.i32 %cap, 2
-  %b = array.new.t %cap
-  %i = const.i32 0
-  jmp copy
-copy:
-  %c = lt.i32 %i, %n
-  br %c, copy_body, copied
-copy_body:
-  %e = array.load.t %a, %i
-  array.store.t %b, %i, %e
-  %i = add.i32 %i, 1
-  jmp copy
-copied:
-  field.store.ref %this, Vec<#T>::data, %b
-  %a = mov %b
-  jmp store
-store:
-  array.store.t %a, %n, %x
-  %n = add.i32 %n, 1
-  field.store.i32 %this, Vec<#T>::size, %n
-  ret
-end
-
-fun Vec.get<this #T>(%this: ref<Vec<#T>>, %i: i32): #T
-  regs %a: ref<Array<#T>>, %e: #T
-entry:
-  %a = field.load.ref %this, Vec<#T>::data
-  %e = array.load.t %a, %i
-  ret %e
-end
-
-; Clears slot i (drops the reference for the GC): `default` of #T.
-fun Vec.clear_at<this #T>(%this: ref<Vec<#T>>, %i: i32)
-  regs %a: ref<Array<#T>>, %d: #T
-entry:
-  %a = field.load.ref %this, Vec<#T>::data
-  %d = default
-  array.store.t %a, %i, %d
-  ret
-end
-
-; A generic function calling generic code with its own #T.
-fun fill<#T>(%v: ref<Vec<#T>>, %x: #T, %n: i32)
-  regs %i: i32, %c: bool
-entry:
-  jmp loop
-loop:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  call Vec.push<#T>(%v, %x) !site 0
-  %i = add.i32 %i, 1
-  jmp loop
-done:
-  ret
-end
-
-fun id<#T>(%x: #T): #T
-entry:
-  ret %x
-end
-
-fun zero<#T>(): #T
-  regs %d: #T
-entry:
-  %d = default
-  ret %d
-end
-
-; A bounded call: an interface bound.
-fun get_iface<#G: ref<Getter<i32>>>(%g: #G): i32
-  regs %v: i32
-entry:
-  %v = call.iface Getter<i32>::get(%g)
-  ret %v
-end
-
-fun get_any<#T>(%g: ref<Getter<#T>>): #T
-  regs %v: #T
-entry:
-  %v = call.iface Getter<#T>::get(%g)
-  ret %v
-end
-
-; Reified type tests against instantiations that mention #T.
-fun is_box_of<#T>(%o: ref<Obj?>): bool
-  regs %b: bool
-entry:
-  %b = is.type %o, ref<Box<#T>>
-  ret %b
-end
-
-fun unbox<#T>(%o: ref<Obj>): #T
-  regs %b: ref<Box<#T>>, %v: #T
-entry:
-  %b = cast %o, ref<Box<#T>>
-  %v = call Box.get<#T>(%b)
-  ret %v
-end
-
-fun opt_of<#T>(%x: #T?): ref<Opt<#T>>
-  regs %o: ref<Opt<#T>>
-entry:
-  %o = new Opt<#T>
-  field.store.t %o, Opt<#T>::v, %x
-  ret %o
-end
-
-fun sum_i32(%n: i32): i32
-  regs %v: ref<Vec<i32>>, %i: i32, %c: bool, %s: i32, %x: i32
-entry:
-  %v = call Vec.new<i32>()
-  jmp fill
-fill:
-  %c = lt.i32 %i, %n
-  br %c, fill_body, sum
-fill_body:
-  call Vec.push<i32>(%v, %i)
-  %i = add.i32 %i, 1
-  jmp fill
-sum:
-  %i = const.i32 0
-  jmp loop
-loop:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %x = call Vec.get<i32>(%v, %i)
-  %s = add.i32 %s, %x
-  %i = add.i32 %i, 1
-  jmp loop
-done:
-  ret %s
-end
-
-fun sum_f64(%n: i32): f64
-  regs %v: ref<Vec<f64>>, %i: i32, %c: bool, %s: f64, %x: f64
-entry:
-  %v = call Vec.new<f64>()
-  jmp fill
-fill:
-  %c = lt.i32 %i, %n
-  br %c, fill_body, sum
-fill_body:
-  %x = i32.to.f64 %i
-  %x = mul.f64 %x, 0.5
-  call Vec.push<f64>(%v, %x)
-  %i = add.i32 %i, 1
-  jmp fill
-sum:
-  %i = const.i32 0
-  jmp loop
-loop:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %x = call Vec.get<f64>(%v, %i)
-  %s = add.f64 %s, %x
-  %i = add.i32 %i, 1
-  jmp loop
-done:
-  ret %s
-end
-
-; Pushes n alternating bools, returns how many are true.
-fun count_bools(%n: i32): i32
-  regs %v: ref<Vec<bool>>, %i: i32, %c: bool, %s: i32, %b: bool, %r: i32
-entry:
-  %v = call Vec.new<bool>()
-  jmp fill
-fill:
-  %c = lt.i32 %i, %n
-  br %c, fill_body, sum
-fill_body:
-  %r = rem.i32 %i, 2
-  %b = eq.i32 %r, 0
-  call Vec.push<bool>(%v, %b)
-  %i = add.i32 %i, 1
-  jmp fill
-sum:
-  %i = const.i32 0
-  jmp loop
-loop:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %b = call Vec.get<bool>(%v, %i)
-  br %b, yes, next
-yes:
-  %s = add.i32 %s, 1
-  jmp next
-next:
-  %i = add.i32 %i, 1
-  jmp loop
-done:
-  ret %s
-end
-
-; Vec<Node> and Vec<String> (ref instantiations), with garbage in between.
-fun sum_nodes(%n: i32): i32
-  regs %v: ref<Vec<Node>>, %w: ref<Vec<String>>, %node: ref<Node>, %i: i32, %c: bool, %s: i32, %x: i32
-  regs %str: ref<String>, %junk: ref<Array<i64>>, %k: i32
-entry:
-  %v = call Vec.new<Node>()
-  %w = call Vec.new<String>()
-  %str = const.str "ab"
-  jmp fill
-fill:
-  %c = lt.i32 %i, %n
-  br %c, fill_body, sum
-fill_body:
-  %node = new Node
-  field.store.i32 %node, Node::value, %i
-  call Vec.push<Node>(%v, %node)
-  call Vec.push<String>(%w, %str)
-  %k = const.i32 5
-  %junk = array.new.i64 %k
-  %i = add.i32 %i, 1
-  jmp fill
-sum:
-  %i = const.i32 0
-  jmp loop
-loop:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %node = call Vec.get<Node>(%v, %i)
-  %x = field.load.i32 %node, Node::value
-  %s = add.i32 %s, %x
-  %str = call Vec.get<String>(%w, %i)
-  %x = string.len %str
-  %s = add.i32 %s, %x
-  %i = add.i32 %i, 1
-  jmp loop
-done:
-  ret %s
-end
-
-; Nested instantiations: Vec<Vec<i32>> and Box<Box<f64>>; fill<T> with T = i32.
-fun nested(%n: i32): i32
-  regs %outer: ref<Vec<Vec<i32>>>, %inner: ref<Vec<i32>>, %i: i32, %j: i32, %c: bool, %s: i32, %x: i32, %seven: i32
-  regs %bb: ref<Box<Box<f64>>>, %b: ref<Box<f64>>, %d: f64
-entry:
-  %outer = call Vec.new<Vec<i32>>()
-  %seven = const.i32 7
-  jmp fill
-fill:
-  %c = lt.i32 %i, %n
-  br %c, fill_body, sum
-fill_body:
-  %inner = call Vec.new<i32>()
-  call fill<i32>(%inner, %seven, %i)
-  call Vec.push<Vec<i32>>(%outer, %inner)
-  %i = add.i32 %i, 1
-  jmp fill
-sum:
-  %i = const.i32 0
-  jmp loop
-loop:
-  %c = lt.i32 %i, %n
-  br %c, body, boxes
-body:
-  %inner = call Vec.get<Vec<i32>>(%outer, %i)
-  %x = field.load.i32 %inner, Vec<i32>::size
-  %s = add.i32 %s, %x
-  %i = add.i32 %i, 1
-  jmp loop
-boxes:
-  %d = const.f64 2.5
-  %b = call Box.make<f64>(%d)
-  %bb = call Box.make<Box<f64>>(%b)
-  %b = call Box.get<Box<f64>>(%bb)
-  %d = call Box.get<f64>(%b)
-  %x = f64.to.i32 %d
-  %s = add.i32 %s, %x
-  ret %s
-end
-
-; Interface dispatch on generic receivers, bounded calls.
-fun dispatch(): i32
-  regs %b: ref<Box<i32>>, %ib: ref<IntBox>, %p: ref<Pair<i32, f64>>, %gi: ref<Getter<i32>>
-  regs %x: i32, %s: i32, %v: i32, %bf: ref<Box<f64>>, %d: f64, %gf: ref<Getter<f64>>
-entry:
-  %v = const.i32 10
-  %b = call Box.make<i32>(%v)
-  %ib = new IntBox
-  %v = const.i32 100
-  field.store.i32 %ib, IntBox::value, %v
-  %v = const.i32 1000
-  field.store.i32 %ib, IntBox::extra, %v
-  %p = new Pair<i32, f64>
-  %v = const.i32 10000
-  field.store.i32 %p, Pair<i32, f64>::value, %v
-  %x = call get_iface<Box<i32>>(%b)
-  %s = add.i32 %s, %x
-  %x = call get_iface<IntBox>(%ib)
-  %s = add.i32 %s, %x
-  %x = call get_iface<Pair<i32, f64>>(%p)
-  %s = add.i32 %s, %x
-  %gi = mov %ib
-  %x = call.iface Getter<i32>::get(%gi)
-  %s = add.i32 %s, %x
-  %gi = mov %p
-  %x = call.iface Getter<i32>::get(%gi)
-  %s = add.i32 %s, %x
-  %d = const.f64 0.5
-  %bf = call Box.make<f64>(%d)
-  %gf = mov %bf
-  %d = call get_any<f64>(%gf)
-  %d = mul.f64 %d, 2.0
-  %x = f64.to.i32 %d
-  %s = add.i32 %s, %x
-  ret %s
-end
-
-; Reified is.type / cast: bit i of the result is the i-th test.
-fun reified(): i32
-  regs %bi: ref<Box<i32>>, %bf: ref<Box<f64>>, %bs: ref<Box<String?>>, %bbi: ref<Box<Box<i32>>>, %ib: ref<IntBox>
-  regs %v: i32, %d: f64, %str: ref<String?>, %o: ref<Obj?>, %t: bool, %r: i32, %bit: i32
-entry:
-  %v = const.i32 3
-  %bi = call Box.make<i32>(%v)
-  %d = const.f64 1.0
-  %bf = call Box.make<f64>(%d)
-  %str = const.null
-  %bs = call Box.make<String?>(%str)
-  %bbi = call Box.make<Box<i32>>(%bi)
-  %ib = new IntBox
-  %bit = const.i32 1
-  %o = mov %bi
-  %t = call is_box_of<i32>(%o)
-  br %t, t0, f0
-t0:
-  %r = or.i32 %r, 1
-  jmp f0
-f0:
-  %t = call is_box_of<f64>(%o)
-  br %t, t1, f1
-t1:
-  %r = or.i32 %r, 2
-  jmp f1
-f1:
-  %o = mov %bf
-  %t = call is_box_of<f64>(%o)
-  br %t, t2, f2
-t2:
-  %r = or.i32 %r, 4
-  jmp f2
-f2:
-  %o = mov %bbi
-  %t = call is_box_of<Box<i32>>(%o)
-  br %t, t3, f3
-t3:
-  %r = or.i32 %r, 8
-  jmp f3
-f3:
-  %t = call is_box_of<Box<f64>>(%o)
-  br %t, t4, f4
-t4:
-  %r = or.i32 %r, 16
-  jmp f4
-f4:
-  %o = mov %ib
-  %t = call is_box_of<i32>(%o)
-  br %t, t5, f5
-t5:
-  %r = or.i32 %r, 32
-  jmp f5
-f5:
-  %o = mov %bs
-  %t = call is_box_of<String>(%o)
-  br %t, t6, f6
-t6:
-  %r = or.i32 %r, 64
-  jmp f6
-f6:
-  %t = is.type %o, ref<Box<String>>
-  br %t, t7, f7
-t7:
-  %r = or.i32 %r, 128
-  jmp f7
-f7:
-  %t = call is_box_of<String?>(%o)
-  br %t, t8, f8
-t8:
-  %r = or.i32 %r, 256
-  jmp f8
-f8:
-  %t = is.type %o, ref<Box<String?>>
-  br %t, t9, f9
-t9:
-  %r = or.i32 %r, 512
-  jmp f9
-f9:
-  %o = mov %bi
-  %v = call unbox<i32>(%bi)
-  %v = mul.i32 %v, 1000
-  %r = add.i32 %r, %v
-  ret %r
-end
-
-fun bad_cast(): f64
-  regs %bi: ref<Box<i32>>, %v: i32, %d: f64
-entry:
-  %v = const.i32 3
-  %bi = call Box.make<i32>(%v)
-  %d = call unbox<f64>(%bi)
-  ret %d
-end
-
-fun defaults(): i32
-  regs %i: i32, %d: f64, %b: bool, %v: ref<Vec<String>>, %str: ref<String>, %r: i32
-entry:
-  %i = call zero<i32>()
-  %d = call zero<f64>()
-  %b = call zero<bool>()
-  %v = call Vec.new<String>()
-  %str = const.str "x"
-  call Vec.push<String>(%v, %str)
-  %i = const.i32 0
-  call Vec.clear_at<String>(%v, %i)
-  %r = call id<i32>(%i)
-  ret %r
-end
-
-; Reading a cleared slot as a non-null String fails.
-fun read_cleared(): i32
-  regs %v: ref<Vec<String>>, %str: ref<String>, %i: i32
-entry:
-  %v = call Vec.new<String>()
-  %str = const.str "x"
-  call Vec.push<String>(%v, %str)
-  %i = const.i32 0
-  call Vec.clear_at<String>(%v, %i)
-  %str = call Vec.get<String>(%v, %i)
-  %i = string.len %str
-  ret %i
-end
-
-fun opt_ok(): i32
-  regs %o: ref<Opt<String>>, %s: ref<String?>, %t: ref<String>, %n: i32
-entry:
-  %t = const.str "abc"
-  %o = call opt_of<String>(%t)
-  %s = field.load.ref %o, Opt<String>::v
-  %n = string.len %s
-  ret %n
-end
-
-fun opt_prim(): i32
-  regs %o: ref<Opt<i32>>, %v: i32?, %n: i32
-entry:
-  %n = const.i32 7
-  %v = opt.lift %n
-  %o = call opt_of<i32>(%v)
-  %v = field.load.t %o, Opt<i32>::v
-  %n = opt.unwrap %v
-  ret %n
-end
-)";
+inline kit::Module kGenerics() {
+  using namespace kit;
+  return kit::test::fixture([](Module& m) {
+    m.classes.push_back({.name = "Obj", .fields = {}, .is_interface = true});
+    m.classes.push_back({.name = "Getter",
+                         .fields = {},
+                         .is_interface = true,
+                         .vdecls = {{.name = "get", .params = {}, .ret = Type::param("T", 0), .impl = ""}},
+                         .type_params = {{.name = "T", .bound = Type::void_()}}});
+    m.classes.push_back({.name = "Box",
+                         .fields = {{"value", Type::param("T", 0)}},
+                         .iface_impls = {{.iface = "Obj"},
+                                         {.iface = "Getter",
+                                          .iface_args = {Type::param("T", 0)},
+                                          .entries = {{.name = "get", .sig = "[]", .impl = "Box.get"}}}},
+                         .type_params = {{.name = "T", .bound = Type::void_()}}});
+    m.classes.push_back({.name = "IntBox",
+                         .fields = {{"value", Type::i32()}, {"extra", Type::i32()}},
+                         .iface_impls = {{.iface = "Obj"},
+                                         {.iface = "Getter",
+                                          .iface_args = {Type::i32()},
+                                          .entries = {{.name = "get", .sig = "[]", .impl = "IntBox.get"}}}}});
+    m.classes.push_back(
+        {.name = "Pair",
+         .fields = {{"value", Type::param("A", 0)}, {"second", Type::param("B", 1)}},
+         .iface_impls = {{.iface = "Obj"},
+                         {.iface = "Getter",
+                          .iface_args = {Type::param("A", 0)},
+                          .entries = {{.name = "get", .sig = "[]", .impl = "Pair.get"}}}},
+         .type_params = {{.name = "A", .bound = Type::void_()}, {.name = "B", .bound = Type::void_()}}});
+    m.classes.push_back({.name = "Vec",
+                         .fields = {{"data", Type::ref_array(Type::param("T", 0))}, {"size", Type::i32()}},
+                         .type_params = {{.name = "T", .bound = Type::void_()}}});
+    m.classes.push_back(
+        {.name = "Node", .fields = {{"next", Type::ref_class("Node").or_null()}, {"value", Type::i32()}}});
+    m.classes.push_back({.name = "Opt",
+                         .fields = {{"v", Type::param("T", 0).or_null()}},
+                         .type_params = {{.name = "T", .bound = Type::void_()}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Box.get";
+      fn.ret = Type::param("T", 0);
+      fn.num_params = 1;
+      fn.type_params = {{.name = "T", .bound = Type::void_()}};
+      fn.num_this_tparams = 1;
+      fn.regs = {{"this", Type::ref_class("Box", std::vector<Type>{Type::param("T", 0)})}, {"v", Type::param("T", 0)}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::Param), .dst = 1, .a = 0}, {.op = Op::Ret, .a = 1}}}};
+      fn.members = {{.cls = "Box", .field = "value", .type_args = {Type::param("T", 0)}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Box.make";
+      fn.ret = Type::ref_class("Box", std::vector<Type>{Type::param("T", 0)});
+      fn.num_params = 1;
+      fn.type_params = {{.name = "T", .bound = Type::void_()}};
+      fn.regs = {{"v", Type::param("T", 0)}, {"b", Type::ref_class("Box", std::vector<Type>{Type::param("T", 0)})}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::New, .dst = 1},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::Param), .a = 1, .c = 0, .imm = 1},
+                     {.op = Op::Ret, .a = 1}}}};
+      fn.members = {{.cls = "Box", .field = "", .type_args = {Type::param("T", 0)}},
+                    {.cls = "Box", .field = "value", .type_args = {Type::param("T", 0)}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Pair.get";
+      fn.ret = Type::param("A", 0);
+      fn.num_params = 1;
+      fn.type_params = {{.name = "A", .bound = Type::void_()}, {.name = "B", .bound = Type::void_()}};
+      fn.num_this_tparams = 2;
+      fn.regs = {{"this", Type::ref_class("Pair", std::vector<Type>{Type::param("A", 0), Type::param("B", 1)})},
+                 {"v", Type::param("A", 0)}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::Param), .dst = 1, .a = 0}, {.op = Op::Ret, .a = 1}}}};
+      fn.members = {{.cls = "Pair", .field = "value", .type_args = {Type::param("A", 0), Type::param("B", 1)}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "IntBox.get";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"this", Type::ref_class("IntBox")}, {"v", Type::i32()}, {"e", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 0},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 0, .imm = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 1, .b = 2},
+                     {.op = Op::Ret, .a = 1}}}};
+      fn.members = {{.cls = "IntBox", .field = "value"}, {.cls = "IntBox", .field = "extra"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Vec.new";
+      fn.ret = Type::ref_class("Vec", std::vector<Type>{Type::param("T", 0)});
+      fn.type_params = {{.name = "T", .bound = Type::void_()}};
+      fn.regs = {{"v", Type::ref_class("Vec", std::vector<Type>{Type::param("T", 0)})},
+                 {"a", Type::ref_array(Type::param("T", 0))},
+                 {"n", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::New, .dst = 0},
+                     {.op = Op::ConstI32, .dst = 2, .imm = 2},
+                     {.op = Op::ArrayNew, .mod = kit::test::mod(TypeKind::Param), .dst = 1, .a = 2},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::Ref), .a = 0, .c = 1, .imm = 1},
+                     {.op = Op::Ret, .a = 0}}}};
+      fn.members = {{.cls = "Vec", .field = "", .type_args = {Type::param("T", 0)}},
+                    {.cls = "Vec", .field = "data", .type_args = {Type::param("T", 0)}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Vec.push";
+      fn.num_params = 2;
+      fn.type_params = {{.name = "T", .bound = Type::void_()}};
+      fn.num_this_tparams = 1;
+      fn.regs = {{"this", Type::ref_class("Vec", std::vector<Type>{Type::param("T", 0)})},
+                 {"x", Type::param("T", 0)},
+                 {"a", Type::ref_array(Type::param("T", 0))},
+                 {"b", Type::ref_array(Type::param("T", 0))},
+                 {"n", Type::i32()},
+                 {"cap", Type::i32()},
+                 {"i", Type::i32()},
+                 {"c", Type::bool_()},
+                 {"e", Type::param("T", 0)}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::Ref), .dst = 2, .a = 0},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 0, .imm = 1},
+                     {.op = Op::ArrayLen, .dst = 5, .a = 2},
+                     {.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 4, .b = 5},
+                     {.op = Op::Br, .a = 7, .b = 5, .c = 1}}},
+                   {"grow",
+                    {{.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 5, .imm = 2},
+                     {.op = Op::ArrayNew, .mod = kit::test::mod(TypeKind::Param), .dst = 3, .a = 5},
+                     {.op = Op::ConstI32, .dst = 6},
+                     {.op = Op::Jmp, .b = 2}}},
+                   {"copy",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 6, .b = 4},
+                     {.op = Op::Br, .a = 7, .b = 3, .c = 4}}},
+                   {"copy_body",
+                    {{.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::Param), .dst = 8, .a = 2, .b = 6},
+                     {.op = Op::ArrayStore, .mod = kit::test::mod(TypeKind::Param), .a = 3, .b = 6, .c = 8},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 6, .imm = 1},
+                     {.op = Op::Jmp, .b = 2}}},
+                   {"copied",
+                    {{.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::Ref), .a = 0, .c = 3},
+                     {.op = Op::Mov, .dst = 2, .a = 3},
+                     {.op = Op::Jmp, .b = 5}}},
+                   {"store",
+                    {{.op = Op::ArrayStore, .mod = kit::test::mod(TypeKind::Param), .a = 2, .b = 4, .c = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 4, .a = 4, .imm = 1},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 0, .c = 4, .imm = 1},
+                     {.op = Op::Ret}}}};
+      fn.members = {{.cls = "Vec", .field = "data", .type_args = {Type::param("T", 0)}},
+                    {.cls = "Vec", .field = "size", .type_args = {Type::param("T", 0)}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Vec.get";
+      fn.ret = Type::param("T", 0);
+      fn.num_params = 2;
+      fn.type_params = {{.name = "T", .bound = Type::void_()}};
+      fn.num_this_tparams = 1;
+      fn.regs = {{"this", Type::ref_class("Vec", std::vector<Type>{Type::param("T", 0)})},
+                 {"i", Type::i32()},
+                 {"a", Type::ref_array(Type::param("T", 0))},
+                 {"e", Type::param("T", 0)}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::Ref), .dst = 2, .a = 0},
+                     {.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::Param), .dst = 3, .a = 2, .b = 1},
+                     {.op = Op::Ret, .a = 3}}}};
+      fn.members = {{.cls = "Vec", .field = "data", .type_args = {Type::param("T", 0)}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Vec.clear_at";
+      fn.num_params = 2;
+      fn.type_params = {{.name = "T", .bound = Type::void_()}};
+      fn.num_this_tparams = 1;
+      fn.regs = {{"this", Type::ref_class("Vec", std::vector<Type>{Type::param("T", 0)})},
+                 {"i", Type::i32()},
+                 {"a", Type::ref_array(Type::param("T", 0))},
+                 {"d", Type::param("T", 0)}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::Ref), .dst = 2, .a = 0},
+                     {.op = Op::Default, .dst = 3},
+                     {.op = Op::ArrayStore, .mod = kit::test::mod(TypeKind::Param), .a = 2, .b = 1, .c = 3},
+                     {.op = Op::Ret}}}};
+      fn.members = {{.cls = "Vec", .field = "data", .type_args = {Type::param("T", 0)}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "fill";
+      fn.num_params = 3;
+      fn.type_params = {{.name = "T", .bound = Type::void_()}};
+      fn.regs = {{"v", Type::ref_class("Vec", std::vector<Type>{Type::param("T", 0)})},
+                 {"x", Type::param("T", 0)},
+                 {"n", Type::i32()},
+                 {"i", Type::i32()},
+                 {"c", Type::bool_()}};
+      fn.blocks = {{"entry", {{.op = Op::Jmp, .b = 1}}},
+                   {"loop",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 3, .b = 2},
+                     {.op = Op::Br, .a = 4, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::Call},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 3, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret}}}};
+      fn.calls = {{.callee = "Vec.push", .args = {0, 1}, .type_args = {Type::param("T", 0)}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "id";
+      fn.ret = Type::param("T", 0);
+      fn.num_params = 1;
+      fn.type_params = {{.name = "T", .bound = Type::void_()}};
+      fn.regs = {{"x", Type::param("T", 0)}};
+      fn.blocks = {{"entry", {{.op = Op::Ret, .a = 0}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "zero";
+      fn.ret = Type::param("T", 0);
+      fn.type_params = {{.name = "T", .bound = Type::void_()}};
+      fn.regs = {{"d", Type::param("T", 0)}};
+      fn.blocks = {{"entry", {{.op = Op::Default, .dst = 0}, {.op = Op::Ret, .a = 0}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "get_iface";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.type_params = {{.name = "G", .bound = Type::ref_class("Getter", std::vector<Type>{Type::i32()})}};
+      fn.regs = {{"g", Type::param("G", 0)}, {"v", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::CallIface, .dst = 1}, {.op = Op::Ret, .a = 1}}}};
+      fn.calls = {{.callee = "Getter", .args = {0}, .method = "get", .type_args = {Type::i32()}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "get_any";
+      fn.ret = Type::param("T", 0);
+      fn.num_params = 1;
+      fn.type_params = {{.name = "T", .bound = Type::void_()}};
+      fn.regs = {{"g", Type::ref_class("Getter", std::vector<Type>{Type::param("T", 0)})}, {"v", Type::param("T", 0)}};
+      fn.blocks = {{"entry", {{.op = Op::CallIface, .dst = 1}, {.op = Op::Ret, .a = 1}}}};
+      fn.calls = {{.callee = "Getter", .args = {0}, .method = "get", .type_args = {Type::param("T", 0)}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "is_box_of";
+      fn.ret = Type::bool_();
+      fn.num_params = 1;
+      fn.type_params = {{.name = "T", .bound = Type::void_()}};
+      fn.regs = {{"o", Type::ref_class("Obj").or_null()}, {"b", Type::bool_()}};
+      fn.blocks = {{"entry", {{.op = Op::IsType, .dst = 1, .a = 0}, {.op = Op::Ret, .a = 1}}}};
+      fn.type_ops = {Type::ref_class("Box", std::vector<Type>{Type::param("T", 0)})};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "unbox";
+      fn.ret = Type::param("T", 0);
+      fn.num_params = 1;
+      fn.type_params = {{.name = "T", .bound = Type::void_()}};
+      fn.regs = {{"o", Type::ref_class("Obj")},
+                 {"b", Type::ref_class("Box", std::vector<Type>{Type::param("T", 0)})},
+                 {"v", Type::param("T", 0)}};
+      fn.blocks = {
+          {"entry", {{.op = Op::Cast, .dst = 1, .a = 0}, {.op = Op::Call, .dst = 2}, {.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "Box.get", .args = {1}, .type_args = {Type::param("T", 0)}}};
+      fn.type_ops = {Type::ref_class("Box", std::vector<Type>{Type::param("T", 0)})};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "opt_of";
+      fn.ret = Type::ref_class("Opt", std::vector<Type>{Type::param("T", 0)});
+      fn.num_params = 1;
+      fn.type_params = {{.name = "T", .bound = Type::void_()}};
+      fn.regs = {{"x", Type::param("T", 0).or_null()},
+                 {"o", Type::ref_class("Opt", std::vector<Type>{Type::param("T", 0)})}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::New, .dst = 1},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::Param), .a = 1, .c = 0, .imm = 1},
+                     {.op = Op::Ret, .a = 1}}}};
+      fn.members = {{.cls = "Opt", .field = "", .type_args = {Type::param("T", 0)}},
+                    {.cls = "Opt", .field = "v", .type_args = {Type::param("T", 0)}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "sum_i32";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()}, {"v", Type::ref_class("Vec", std::vector<Type>{Type::i32()})},
+                 {"i", Type::i32()}, {"c", Type::bool_()},
+                 {"s", Type::i32()}, {"x", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::Call, .dst = 1}, {.op = Op::Jmp, .b = 1}}},
+                   {"fill",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 2, .b = 0},
+                     {.op = Op::Br, .a = 3, .b = 2, .c = 3}}},
+                   {"fill_body",
+                    {{.op = Op::Call, .imm = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"sum", {{.op = Op::ConstI32, .dst = 2}, {.op = Op::Jmp, .b = 4}}},
+                   {"loop",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 2, .b = 0},
+                     {.op = Op::Br, .a = 3, .b = 5, .c = 6}}},
+                   {"body",
+                    {{.op = Op::Call, .dst = 5, .imm = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 4, .b = 5},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 4}}},
+                   {"done", {{.op = Op::Ret, .a = 4}}}};
+      fn.calls = {{.callee = "Vec.new", .args = {}, .type_args = {Type::i32()}},
+                  {.callee = "Vec.push", .args = {1, 2}, .type_args = {Type::i32()}},
+                  {.callee = "Vec.get", .args = {1, 2}, .type_args = {Type::i32()}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "sum_f64";
+      fn.ret = Type::f64();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()}, {"v", Type::ref_class("Vec", std::vector<Type>{Type::f64()})},
+                 {"i", Type::i32()}, {"c", Type::bool_()},
+                 {"s", Type::f64()}, {"x", Type::f64()}};
+      fn.blocks = {{"entry", {{.op = Op::Call, .dst = 1}, {.op = Op::Jmp, .b = 1}}},
+                   {"fill",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 2, .b = 0},
+                     {.op = Op::Br, .a = 3, .b = 2, .c = 3}}},
+                   {"fill_body",
+                    {{.op = Op::I32ToF64, .dst = 5, .a = 2},
+                     {.op = Op::Mul, .mod = kit::test::mod(TypeKind::F64), .flags = kImmB, .dst = 5, .a = 5},
+                     {.op = Op::Call, .imm = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"sum", {{.op = Op::ConstI32, .dst = 2}, {.op = Op::Jmp, .b = 4}}},
+                   {"loop",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 2, .b = 0},
+                     {.op = Op::Br, .a = 3, .b = 5, .c = 6}}},
+                   {"body",
+                    {{.op = Op::Call, .dst = 5, .imm = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::F64), .dst = 4, .a = 4, .b = 5},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 4}}},
+                   {"done", {{.op = Op::Ret, .a = 4}}}};
+      fn.calls = {{.callee = "Vec.new", .args = {}, .type_args = {Type::f64()}},
+                  {.callee = "Vec.push", .args = {1, 5}, .type_args = {Type::f64()}},
+                  {.callee = "Vec.get", .args = {1, 2}, .type_args = {Type::f64()}}};
+      fn.consts = {4602678819172646912};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "count_bools";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()}, {"v", Type::ref_class("Vec", std::vector<Type>{Type::bool_()})},
+                 {"i", Type::i32()}, {"c", Type::bool_()},
+                 {"s", Type::i32()}, {"b", Type::bool_()},
+                 {"r", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::Call, .dst = 1}, {.op = Op::Jmp, .b = 1}}},
+                   {"fill",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 2, .b = 0},
+                     {.op = Op::Br, .a = 3, .b = 2, .c = 3}}},
+                   {"fill_body",
+                    {{.op = Op::Rem, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 2, .imm = 2},
+                     {.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 6},
+                     {.op = Op::Call, .imm = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"sum", {{.op = Op::ConstI32, .dst = 2}, {.op = Op::Jmp, .b = 4}}},
+                   {"loop",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 2, .b = 0},
+                     {.op = Op::Br, .a = 3, .b = 5, .c = 8}}},
+                   {"body", {{.op = Op::Call, .dst = 5, .imm = 2}, {.op = Op::Br, .a = 5, .b = 6, .c = 7}}},
+                   {"yes",
+                    {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 4, .a = 4, .imm = 1},
+                     {.op = Op::Jmp, .b = 7}}},
+                   {"next",
+                    {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 4}}},
+                   {"done", {{.op = Op::Ret, .a = 4}}}};
+      fn.calls = {{.callee = "Vec.new", .args = {}, .type_args = {Type::bool_()}},
+                  {.callee = "Vec.push", .args = {1, 5}, .type_args = {Type::bool_()}},
+                  {.callee = "Vec.get", .args = {1, 2}, .type_args = {Type::bool_()}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "sum_nodes";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()},
+                 {"v", Type::ref_class("Vec", std::vector<Type>{Type::ref_class("Node")})},
+                 {"w", Type::ref_class("Vec", std::vector<Type>{Type::ref_string()})},
+                 {"node", Type::ref_class("Node")},
+                 {"i", Type::i32()},
+                 {"c", Type::bool_()},
+                 {"s", Type::i32()},
+                 {"x", Type::i32()},
+                 {"str", Type::ref_string()},
+                 {"junk", Type::ref_array(Type::i64())},
+                 {"k", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Call, .dst = 1},
+                     {.op = Op::Call, .dst = 2, .imm = 1},
+                     {.op = Op::ConstStr, .dst = 8},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"fill",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 4, .b = 0},
+                     {.op = Op::Br, .a = 5, .b = 2, .c = 3}}},
+                   {"fill_body",
+                    {{.op = Op::New, .dst = 3},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 3, .c = 4, .imm = 1},
+                     {.op = Op::Call, .imm = 2},
+                     {.op = Op::Call, .imm = 3},
+                     {.op = Op::ConstI32, .dst = 10, .imm = 5},
+                     {.op = Op::ArrayNew, .mod = kit::test::mod(TypeKind::I64), .dst = 9, .a = 10},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 4, .a = 4, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"sum", {{.op = Op::ConstI32, .dst = 4}, {.op = Op::Jmp, .b = 4}}},
+                   {"loop",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 4, .b = 0},
+                     {.op = Op::Br, .a = 5, .b = 5, .c = 6}}},
+                   {"body",
+                    {{.op = Op::Call, .dst = 3, .imm = 4},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 3, .imm = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 6, .b = 7},
+                     {.op = Op::Call, .dst = 8, .imm = 5},
+                     {.op = Op::StringLen, .dst = 7, .a = 8},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 6, .b = 7},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 4, .a = 4, .imm = 1},
+                     {.op = Op::Jmp, .b = 4}}},
+                   {"done", {{.op = Op::Ret, .a = 6}}}};
+      fn.calls = {{.callee = "Vec.new", .args = {}, .type_args = {Type::ref_class("Node")}},
+                  {.callee = "Vec.new", .args = {}, .type_args = {Type::ref_string()}},
+                  {.callee = "Vec.push", .args = {1, 3}, .type_args = {Type::ref_class("Node")}},
+                  {.callee = "Vec.push", .args = {2, 8}, .type_args = {Type::ref_string()}},
+                  {.callee = "Vec.get", .args = {1, 4}, .type_args = {Type::ref_class("Node")}},
+                  {.callee = "Vec.get", .args = {2, 4}, .type_args = {Type::ref_string()}}};
+      fn.members = {{.cls = "Node", .field = ""}, {.cls = "Node", .field = "value"}};
+      fn.strings = {"ab"};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "nested";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {
+          {"n", Type::i32()},
+          {"outer", Type::ref_class("Vec", std::vector<Type>{Type::ref_class("Vec", std::vector<Type>{Type::i32()})})},
+          {"inner", Type::ref_class("Vec", std::vector<Type>{Type::i32()})},
+          {"i", Type::i32()},
+          {"j", Type::i32()},
+          {"c", Type::bool_()},
+          {"s", Type::i32()},
+          {"x", Type::i32()},
+          {"seven", Type::i32()},
+          {"bb", Type::ref_class("Box", std::vector<Type>{Type::ref_class("Box", std::vector<Type>{Type::f64()})})},
+          {"b", Type::ref_class("Box", std::vector<Type>{Type::f64()})},
+          {"d", Type::f64()}};
+      fn.blocks = {
+          {"entry", {{.op = Op::Call, .dst = 1}, {.op = Op::ConstI32, .dst = 8, .imm = 7}, {.op = Op::Jmp, .b = 1}}},
+          {"fill",
+           {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 3, .b = 0},
+            {.op = Op::Br, .a = 5, .b = 2, .c = 3}}},
+          {"fill_body",
+           {{.op = Op::Call, .dst = 2, .imm = 1},
+            {.op = Op::Call, .imm = 2},
+            {.op = Op::Call, .imm = 3},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 3, .imm = 1},
+            {.op = Op::Jmp, .b = 1}}},
+          {"sum", {{.op = Op::ConstI32, .dst = 3}, {.op = Op::Jmp, .b = 4}}},
+          {"loop",
+           {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 3, .b = 0},
+            {.op = Op::Br, .a = 5, .b = 5, .c = 6}}},
+          {"body",
+           {{.op = Op::Call, .dst = 2, .imm = 4},
+            {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 2},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 6, .b = 7},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 3, .imm = 1},
+            {.op = Op::Jmp, .b = 4}}},
+          {"boxes",
+           {{.op = Op::ConstF64, .dst = 11},
+            {.op = Op::Call, .dst = 10, .imm = 5},
+            {.op = Op::Call, .dst = 9, .imm = 6},
+            {.op = Op::Call, .dst = 10, .imm = 7},
+            {.op = Op::Call, .dst = 11, .imm = 8},
+            {.op = Op::F64ToI32, .dst = 7, .a = 11},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 6, .b = 7},
+            {.op = Op::Ret, .a = 6}}}};
+      fn.calls = {
+          {.callee = "Vec.new", .args = {}, .type_args = {Type::ref_class("Vec", std::vector<Type>{Type::i32()})}},
+          {.callee = "Vec.new", .args = {}, .type_args = {Type::i32()}},
+          {.callee = "fill", .args = {2, 8, 3}, .type_args = {Type::i32()}},
+          {.callee = "Vec.push", .args = {1, 2}, .type_args = {Type::ref_class("Vec", std::vector<Type>{Type::i32()})}},
+          {.callee = "Vec.get", .args = {1, 3}, .type_args = {Type::ref_class("Vec", std::vector<Type>{Type::i32()})}},
+          {.callee = "Box.make", .args = {11}, .type_args = {Type::f64()}},
+          {.callee = "Box.make", .args = {10}, .type_args = {Type::ref_class("Box", std::vector<Type>{Type::f64()})}},
+          {.callee = "Box.get", .args = {9}, .type_args = {Type::ref_class("Box", std::vector<Type>{Type::f64()})}},
+          {.callee = "Box.get", .args = {10}, .type_args = {Type::f64()}}};
+      fn.members = {{.cls = "Vec", .field = "size", .type_args = {Type::i32()}}};
+      fn.consts = {4612811918334230528};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "dispatch";
+      fn.ret = Type::i32();
+      fn.regs = {{"b", Type::ref_class("Box", std::vector<Type>{Type::i32()})},
+                 {"ib", Type::ref_class("IntBox")},
+                 {"p", Type::ref_class("Pair", std::vector<Type>{Type::i32(), Type::f64()})},
+                 {"gi", Type::ref_class("Getter", std::vector<Type>{Type::i32()})},
+                 {"x", Type::i32()},
+                 {"s", Type::i32()},
+                 {"v", Type::i32()},
+                 {"bf", Type::ref_class("Box", std::vector<Type>{Type::f64()})},
+                 {"d", Type::f64()},
+                 {"gf", Type::ref_class("Getter", std::vector<Type>{Type::f64()})}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 6, .imm = 10},
+                     {.op = Op::Call, .dst = 0},
+                     {.op = Op::New, .dst = 1},
+                     {.op = Op::ConstI32, .dst = 6, .imm = 100},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 1, .c = 6, .imm = 1},
+                     {.op = Op::ConstI32, .dst = 6, .imm = 1000},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 1, .c = 6, .imm = 2},
+                     {.op = Op::New, .dst = 2, .imm = 3},
+                     {.op = Op::ConstI32, .dst = 6, .imm = 10000},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 2, .c = 6, .imm = 4},
+                     {.op = Op::Call, .dst = 4, .imm = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 5, .b = 4},
+                     {.op = Op::Call, .dst = 4, .imm = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 5, .b = 4},
+                     {.op = Op::Call, .dst = 4, .imm = 3},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 5, .b = 4},
+                     {.op = Op::Mov, .dst = 3, .a = 1},
+                     {.op = Op::CallIface, .dst = 4, .imm = 4},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 5, .b = 4},
+                     {.op = Op::Mov, .dst = 3, .a = 2},
+                     {.op = Op::CallIface, .dst = 4, .imm = 5},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 5, .b = 4},
+                     {.op = Op::ConstF64, .dst = 8},
+                     {.op = Op::Call, .dst = 7, .imm = 6},
+                     {.op = Op::Mov, .dst = 9, .a = 7},
+                     {.op = Op::Call, .dst = 8, .imm = 7},
+                     {.op = Op::Mul, .mod = kit::test::mod(TypeKind::F64), .flags = kImmB, .dst = 8, .a = 8, .imm = 1},
+                     {.op = Op::F64ToI32, .dst = 4, .a = 8},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 5, .b = 4},
+                     {.op = Op::Ret, .a = 5}}}};
+      fn.calls = {
+          {.callee = "Box.make", .args = {6}, .type_args = {Type::i32()}},
+          {.callee = "get_iface", .args = {0}, .type_args = {Type::ref_class("Box", std::vector<Type>{Type::i32()})}},
+          {.callee = "get_iface", .args = {1}, .type_args = {Type::ref_class("IntBox")}},
+          {.callee = "get_iface",
+           .args = {2},
+           .type_args = {Type::ref_class("Pair", std::vector<Type>{Type::i32(), Type::f64()})}},
+          {.callee = "Getter", .args = {3}, .method = "get", .type_args = {Type::i32()}},
+          {.callee = "Getter", .args = {3}, .method = "get", .type_args = {Type::i32()}},
+          {.callee = "Box.make", .args = {8}, .type_args = {Type::f64()}},
+          {.callee = "get_any", .args = {9}, .type_args = {Type::f64()}}};
+      fn.members = {{.cls = "IntBox", .field = ""},
+                    {.cls = "IntBox", .field = "value"},
+                    {.cls = "IntBox", .field = "extra"},
+                    {.cls = "Pair", .field = "", .type_args = {Type::i32(), Type::f64()}},
+                    {.cls = "Pair", .field = "value", .type_args = {Type::i32(), Type::f64()}}};
+      fn.consts = {4602678819172646912, 4611686018427387904};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "reified";
+      fn.ret = Type::i32();
+      fn.regs = {
+          {"bi", Type::ref_class("Box", std::vector<Type>{Type::i32()})},
+          {"bf", Type::ref_class("Box", std::vector<Type>{Type::f64()})},
+          {"bs", Type::ref_class("Box", std::vector<Type>{Type::ref_string().or_null()})},
+          {"bbi", Type::ref_class("Box", std::vector<Type>{Type::ref_class("Box", std::vector<Type>{Type::i32()})})},
+          {"ib", Type::ref_class("IntBox")},
+          {"v", Type::i32()},
+          {"d", Type::f64()},
+          {"str", Type::ref_string().or_null()},
+          {"o", Type::ref_class("Obj").or_null()},
+          {"t", Type::bool_()},
+          {"r", Type::i32()},
+          {"bit", Type::i32()}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::ConstI32, .dst = 5, .imm = 3},
+            {.op = Op::Call, .dst = 0},
+            {.op = Op::ConstF64, .dst = 6},
+            {.op = Op::Call, .dst = 1, .imm = 1},
+            {.op = Op::ConstNull, .dst = 7},
+            {.op = Op::Call, .dst = 2, .imm = 2},
+            {.op = Op::Call, .dst = 3, .imm = 3},
+            {.op = Op::New, .dst = 4},
+            {.op = Op::ConstI32, .dst = 11, .imm = 1},
+            {.op = Op::Mov, .dst = 8, .a = 0},
+            {.op = Op::Call, .dst = 9, .imm = 4},
+            {.op = Op::Br, .a = 9, .b = 1, .c = 2}}},
+          {"t0",
+           {{.op = Op::Or, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 10, .a = 10, .imm = 1},
+            {.op = Op::Jmp, .b = 2}}},
+          {"f0", {{.op = Op::Call, .dst = 9, .imm = 5}, {.op = Op::Br, .a = 9, .b = 3, .c = 4}}},
+          {"t1",
+           {{.op = Op::Or, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 10, .a = 10, .imm = 2},
+            {.op = Op::Jmp, .b = 4}}},
+          {"f1",
+           {{.op = Op::Mov, .dst = 8, .a = 1},
+            {.op = Op::Call, .dst = 9, .imm = 6},
+            {.op = Op::Br, .a = 9, .b = 5, .c = 6}}},
+          {"t2",
+           {{.op = Op::Or, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 10, .a = 10, .imm = 4},
+            {.op = Op::Jmp, .b = 6}}},
+          {"f2",
+           {{.op = Op::Mov, .dst = 8, .a = 3},
+            {.op = Op::Call, .dst = 9, .imm = 7},
+            {.op = Op::Br, .a = 9, .b = 7, .c = 8}}},
+          {"t3",
+           {{.op = Op::Or, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 10, .a = 10, .imm = 8},
+            {.op = Op::Jmp, .b = 8}}},
+          {"f3", {{.op = Op::Call, .dst = 9, .imm = 8}, {.op = Op::Br, .a = 9, .b = 9, .c = 10}}},
+          {"t4",
+           {{.op = Op::Or, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 10, .a = 10, .imm = 16},
+            {.op = Op::Jmp, .b = 10}}},
+          {"f4",
+           {{.op = Op::Mov, .dst = 8, .a = 4},
+            {.op = Op::Call, .dst = 9, .imm = 9},
+            {.op = Op::Br, .a = 9, .b = 11, .c = 12}}},
+          {"t5",
+           {{.op = Op::Or, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 10, .a = 10, .imm = 32},
+            {.op = Op::Jmp, .b = 12}}},
+          {"f5",
+           {{.op = Op::Mov, .dst = 8, .a = 2},
+            {.op = Op::Call, .dst = 9, .imm = 10},
+            {.op = Op::Br, .a = 9, .b = 13, .c = 14}}},
+          {"t6",
+           {{.op = Op::Or, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 10, .a = 10, .imm = 64},
+            {.op = Op::Jmp, .b = 14}}},
+          {"f6", {{.op = Op::IsType, .dst = 9, .a = 8}, {.op = Op::Br, .a = 9, .b = 15, .c = 16}}},
+          {"t7",
+           {{.op = Op::Or, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 10, .a = 10, .imm = 128},
+            {.op = Op::Jmp, .b = 16}}},
+          {"f7", {{.op = Op::Call, .dst = 9, .imm = 11}, {.op = Op::Br, .a = 9, .b = 17, .c = 18}}},
+          {"t8",
+           {{.op = Op::Or, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 10, .a = 10, .imm = 256},
+            {.op = Op::Jmp, .b = 18}}},
+          {"f8", {{.op = Op::IsType, .dst = 9, .a = 8, .imm = 1}, {.op = Op::Br, .a = 9, .b = 19, .c = 20}}},
+          {"t9",
+           {{.op = Op::Or, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 10, .a = 10, .imm = 512},
+            {.op = Op::Jmp, .b = 20}}},
+          {"f9",
+           {{.op = Op::Mov, .dst = 8, .a = 0},
+            {.op = Op::Call, .dst = 5, .imm = 12},
+            {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 5, .imm = 1000},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 10, .a = 10, .b = 5},
+            {.op = Op::Ret, .a = 10}}}};
+      fn.calls = {
+          {.callee = "Box.make", .args = {5}, .type_args = {Type::i32()}},
+          {.callee = "Box.make", .args = {6}, .type_args = {Type::f64()}},
+          {.callee = "Box.make", .args = {7}, .type_args = {Type::ref_string().or_null()}},
+          {.callee = "Box.make", .args = {0}, .type_args = {Type::ref_class("Box", std::vector<Type>{Type::i32()})}},
+          {.callee = "is_box_of", .args = {8}, .type_args = {Type::i32()}},
+          {.callee = "is_box_of", .args = {8}, .type_args = {Type::f64()}},
+          {.callee = "is_box_of", .args = {8}, .type_args = {Type::f64()}},
+          {.callee = "is_box_of", .args = {8}, .type_args = {Type::ref_class("Box", std::vector<Type>{Type::i32()})}},
+          {.callee = "is_box_of", .args = {8}, .type_args = {Type::ref_class("Box", std::vector<Type>{Type::f64()})}},
+          {.callee = "is_box_of", .args = {8}, .type_args = {Type::i32()}},
+          {.callee = "is_box_of", .args = {8}, .type_args = {Type::ref_string()}},
+          {.callee = "is_box_of", .args = {8}, .type_args = {Type::ref_string().or_null()}},
+          {.callee = "unbox", .args = {0}, .type_args = {Type::i32()}}};
+      fn.members = {{.cls = "IntBox", .field = ""}};
+      fn.type_ops = {Type::ref_class("Box", std::vector<Type>{Type::ref_string()}),
+                     Type::ref_class("Box", std::vector<Type>{Type::ref_string().or_null()})};
+      fn.consts = {4607182418800017408};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "bad_cast";
+      fn.ret = Type::f64();
+      fn.regs = {
+          {"bi", Type::ref_class("Box", std::vector<Type>{Type::i32()})}, {"v", Type::i32()}, {"d", Type::f64()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 1, .imm = 3},
+                     {.op = Op::Call, .dst = 0},
+                     {.op = Op::Call, .dst = 2, .imm = 1},
+                     {.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "Box.make", .args = {1}, .type_args = {Type::i32()}},
+                  {.callee = "unbox", .args = {0}, .type_args = {Type::f64()}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "defaults";
+      fn.ret = Type::i32();
+      fn.regs = {{"i", Type::i32()},          {"d", Type::f64()},
+                 {"b", Type::bool_()},        {"v", Type::ref_class("Vec", std::vector<Type>{Type::ref_string()})},
+                 {"str", Type::ref_string()}, {"r", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Call, .dst = 0},
+                     {.op = Op::Call, .dst = 1, .imm = 1},
+                     {.op = Op::Call, .dst = 2, .imm = 2},
+                     {.op = Op::Call, .dst = 3, .imm = 3},
+                     {.op = Op::ConstStr, .dst = 4},
+                     {.op = Op::Call, .imm = 4},
+                     {.op = Op::ConstI32, .dst = 0},
+                     {.op = Op::Call, .imm = 5},
+                     {.op = Op::Call, .dst = 5, .imm = 6},
+                     {.op = Op::Ret, .a = 5}}}};
+      fn.calls = {{.callee = "zero", .args = {}, .type_args = {Type::i32()}},
+                  {.callee = "zero", .args = {}, .type_args = {Type::f64()}},
+                  {.callee = "zero", .args = {}, .type_args = {Type::bool_()}},
+                  {.callee = "Vec.new", .args = {}, .type_args = {Type::ref_string()}},
+                  {.callee = "Vec.push", .args = {3, 4}, .type_args = {Type::ref_string()}},
+                  {.callee = "Vec.clear_at", .args = {3, 0}, .type_args = {Type::ref_string()}},
+                  {.callee = "id", .args = {0}, .type_args = {Type::i32()}}};
+      fn.strings = {"x"};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "read_cleared";
+      fn.ret = Type::i32();
+      fn.regs = {{"v", Type::ref_class("Vec", std::vector<Type>{Type::ref_string()})},
+                 {"str", Type::ref_string()},
+                 {"i", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Call, .dst = 0},
+                     {.op = Op::ConstStr, .dst = 1},
+                     {.op = Op::Call, .imm = 1},
+                     {.op = Op::ConstI32, .dst = 2},
+                     {.op = Op::Call, .imm = 2},
+                     {.op = Op::Call, .dst = 1, .imm = 3},
+                     {.op = Op::StringLen, .dst = 2, .a = 1},
+                     {.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "Vec.new", .args = {}, .type_args = {Type::ref_string()}},
+                  {.callee = "Vec.push", .args = {0, 1}, .type_args = {Type::ref_string()}},
+                  {.callee = "Vec.clear_at", .args = {0, 2}, .type_args = {Type::ref_string()}},
+                  {.callee = "Vec.get", .args = {0, 2}, .type_args = {Type::ref_string()}}};
+      fn.strings = {"x"};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "opt_ok";
+      fn.ret = Type::i32();
+      fn.regs = {{"o", Type::ref_class("Opt", std::vector<Type>{Type::ref_string()})},
+                 {"s", Type::ref_string().or_null()},
+                 {"t", Type::ref_string()},
+                 {"n", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstStr, .dst = 2},
+                     {.op = Op::Call, .dst = 0},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::Ref), .dst = 1, .a = 0},
+                     {.op = Op::StringLen, .dst = 3, .a = 1},
+                     {.op = Op::Ret, .a = 3}}}};
+      fn.calls = {{.callee = "opt_of", .args = {2}, .type_args = {Type::ref_string()}}};
+      fn.members = {{.cls = "Opt", .field = "v", .type_args = {Type::ref_string()}}};
+      fn.strings = {"abc"};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "opt_prim";
+      fn.ret = Type::i32();
+      fn.regs = {{"o", Type::ref_class("Opt", std::vector<Type>{Type::i32()})},
+                 {"v", Type::i32().or_null()},
+                 {"n", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 2, .imm = 7},
+                     {.op = Op::OptLift, .dst = 1, .a = 2},
+                     {.op = Op::Call, .dst = 0},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::Param), .dst = 1, .a = 0},
+                     {.op = Op::OptUnwrap, .dst = 2, .a = 1},
+                     {.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "opt_of", .args = {1}, .type_args = {Type::i32()}}};
+      fn.members = {{.cls = "Opt", .field = "v", .type_args = {Type::i32()}}};
+    }
+  });
+}
 
 // call.t (docs/internals/ir.md "Equality and hashing"): by value for primitive
 // instantiations, the object's Any methods for references.
-inline constexpr std::string_view kEqHash = R"(
-interface Any
-  virtual equals(ref<Any>): bool = Any.equals
-  virtual hashCode(): u64 = Any.hashCode
-end
-
-fun Any.equals(%a: ref<Any>, %b: ref<Any>): bool
-  regs %r: bool
-entry:
-  %r = eq.ref %a, %b
-  ret %r
-end
-
-fun Any.hashCode(%a: ref<Any>): u64
-  regs %c: i64, %r: u64
-entry:
-  %c = const.i64 9
-  %r = i64.to.u64 %c
-  ret %r
-end
-
-class Key
-  field id: i32
-  iface Any
-  implement Any::equals[ref<Any>] = Key.same
-  implement Any::hashCode[] = Key.hash
-end
-
-class Plain
-  field id: i32
-  iface Any
-end
-
-; A generic class whose hashCode is itself generic code using call.t.
-class Box<#T>
-  field v: #T
-  iface Any
-  implement Any::hashCode[] = Box.h
-end
-
-; The same hash for one instantiation, with its own function.
-class Sub
-  field v: i32
-  iface Any
-  implement Any::hashCode[] = Sub.h
-end
-
-fun Key.make(%id: i32): ref<Key>
-  regs %k: ref<Key>
-entry:
-  %k = new Key
-  field.store.i32 %k, Key::id, %id
-  ret %k
-end
-
-fun Key.same(%a: ref<Key>, %b: ref<Any>): bool
-  regs %x: i32, %y: i32, %r: bool, %k: ref<Key>
-entry:
-  %k = cast %b, ref<Key>
-  %x = field.load.i32 %a, Key::id
-  %y = field.load.i32 %k, Key::id
-  %r = eq.i32 %x, %y
-  ret %r
-end
-
-fun Key.hash(%k: ref<Key>): u64
-  regs %v32: u32, %u64: u64
-  regs %x: i32
-entry:
-  %x = field.load.i32 %k, Key::id
-  %x = mul.i32 %x, 31
-  %v32 = i32.to.u32 %x
-  %u64 = u32.to.u64 %v32
-  ret %u64
-end
-
-fun Box.h<this #T>(%b: ref<Box<#T>>): u64
-  regs %v32: u32
-  regs %u64: u64, %s64: i64
-  regs %v: #T, %h: i32
-entry:
-  %v = field.load.t %b, Box<#T>::v
-  %u64 = call.t Any::hashCode(%v)
-  %s64 = u64.to.i64 %u64
-  %h = i64.to.i32 %s64
-  %h = add.i32 %h, 1
-  %v32 = i32.to.u32 %h
-  %u64 = u32.to.u64 %v32
-  ret %u64
-end
-
-fun Sub.h(%b: ref<Sub>): u64
-  regs %v32: u32
-  regs %u64: u64, %s64: i64
-  regs %v: i32, %h: i32
-entry:
-  %v = field.load.i32 %b, Sub::v
-  %u64 = call.t Any::hashCode(%v)
-  %s64 = u64.to.i64 %u64
-  %h = i64.to.i32 %s64
-  %h = add.i32 %h, 1
-  %v32 = i32.to.u32 %h
-  %u64 = u32.to.u64 %v32
-  ret %u64
-end
-
-fun eq<#T>(%a: #T, %b: #T): bool
-  regs %r: bool
-entry:
-  %r = call.t Any::equals(%a, %b)
-  ret %r
-end
-
-fun eq_null<#T>(%a: #T?, %b: #T): bool
-  regs %r: bool
-entry:
-  %r = call.t Any::equals(%a, %b)
-  ret %r
-end
-
-fun hash<#T>(%a: #T): i32
-  regs %u64: u64, %s64: i64
-  regs %r: i32
-entry:
-  %u64 = call.t Any::hashCode(%a)
-  %s64 = u64.to.i64 %u64
-  %r = i64.to.i32 %s64
-  ret %r
-end
-
-fun hash_null<#T>(%a: #T?): i32
-  regs %u64: u64, %s64: i64
-  regs %r: i32
-entry:
-  %u64 = call.t Any::hashCode(%a)
-  %s64 = u64.to.i64 %u64
-  %r = i64.to.i32 %s64
-  ret %r
-end
-
-fun prims(): i32
-  regs %r: i32, %h: i32, %b: bool, %x: i32, %l: i64, %d: f64, %t: bool
-entry:
-  %x = const.i32 70000
-  %h = call hash<i32>(%x)
-  %r = mov %h                          ; 70000 ^ 1 = 70001
-  %l = const.i64 4294967298
-  %h = call hash<i64>(%l)              ; 2 ^ 1 = 3
-  %h = mul.i32 %h, 100000
-  %r = add.i32 %r, %h
-  %d = const.f64 2.9
-  %h = call hash<f64>(%d)              ; trunc: 2
-  %h = mul.i32 %h, 1000000
-  %r = add.i32 %r, %h
-  %d = const.f64 -1.5
-  %h = call hash<f64>(%d)              ; -1 folds to 0
-  %r = add.i32 %r, %h
-  %t = const.bool true
-  %h = call hash<bool>(%t)             ; 1231
-  %r = add.i32 %r, %h
-  %t = const.bool false
-  %h = call hash<bool>(%t)             ; 1237
-  %h = sub.i32 %h, 1230
-  %h = mul.i32 %h, 10000000
-  %r = add.i32 %r, %h
-  %b = call eq<i32>(%x, %x)
-  br %b, ok1, bad
-ok1:
-  %d = const.f64 nan
-  %b = call eq<f64>(%d, %d)            ; through call.t, nan equals nan
-  br %b, ok2, bad
-ok2:
-  %t = const.bool false
-  %b = call eq<bool>(%t, %t)
-  br %b, done, bad
-bad:
-  %r = const.i32 -1
-  ret %r
-done:
-  ret %r
-end
-
-fun refs(): i32
-  regs %u64: u64, %s64: i64
-  regs %r: i32, %h: i32, %b: bool, %k1: ref<Key>, %k2: ref<Key>, %k3: ref<Key>, %kn: ref<Key?>
-  regs %p1: ref<Plain>, %p2: ref<Plain>, %bx: ref<Box<i32>>, %sub: ref<Sub>, %x: i32
-entry:
-  %x = const.i32 5
-  %k1 = call Key.make(%x)
-  %k2 = call Key.make(%x)
-  %x = const.i32 6
-  %k3 = call Key.make(%x)
-  %b = call eq<Key>(%k1, %k2)          ; hook: equal ids
-  br %b, a, bad
-a:
-  %b = call eq<Any>(%k1, %k2)          ; the object's equals, whatever T is
-  br %b, a2, bad
-a2:
-  %b = call eq<Key>(%k1, %k3)
-  br %b, bad, b
-b:
-  %kn = const.null
-  %b = call eq_null<Key>(%kn, %k1)     ; null vs non-null: false without calling the hook
-  br %b, bad, c
-c:
-  %h = call hash<Key>(%k1)             ; 155
-  %r = mov %h
-  %h = call hash_null<Key>(%kn)        ; 0
-  %r = add.i32 %r, %h
-  %p1 = new Plain
-  %p2 = new Plain
-  %b = call eq<Plain>(%p1, %p2)        ; identity
-  br %b, bad, d
-d:
-  %b = call eq<Plain>(%p1, %p1)
-  br %b, e, bad
-e:
-  %h = call hash<Plain>(%p1)           ; Any.hashCode, the trait's default
-  %h = sub.i32 %h, 9
-  %r = add.i32 %r, %h
-  %bx = new Box<i32>
-  %x = const.i32 7
-  field.store.i32 %bx, Box<i32>::v, %x
-  %h = call hash<Box<i32>>(%bx)        ; Box.h<i32>: hash.i32 7 + 1 = 8
-  %h = mul.i32 %h, 1000
-  %r = add.i32 %r, %h
-  %sub = new Sub
-  %h = call hash<Sub>(%sub)            ; hash of 0, plus 1
-  %r = add.i32 %r, %h
-  ret %r
-bad:
-  %r = const.i32 -1
-  ret %r
-end
-)";
+inline kit::Module kEqHash() {
+  using namespace kit;
+  return kit::test::fixture([](Module& m) {
+    m.classes.push_back(
+        {.name = "Any",
+         .fields = {},
+         .is_interface = true,
+         .vdecls = {{.name = "equals", .params = {Type::ref_class("Any")}, .ret = Type::bool_(), .impl = "Any.equals"},
+                    {.name = "hashCode", .params = {}, .ret = Type::u64(), .impl = "Any.hashCode"}}});
+    m.classes.push_back({.name = "Key",
+                         .fields = {{"id", Type::i32()}},
+                         .iface_impls = {{.iface = "Any",
+                                          .entries = {{.name = "equals", .sig = "[ref<Any>]", .impl = "Key.same"},
+                                                      {.name = "hashCode", .sig = "[]", .impl = "Key.hash"}}}}});
+    m.classes.push_back({.name = "Plain", .fields = {{"id", Type::i32()}}, .iface_impls = {{.iface = "Any"}}});
+    m.classes.push_back(
+        {.name = "Box",
+         .fields = {{"v", Type::param("T", 0)}},
+         .iface_impls = {{.iface = "Any", .entries = {{.name = "hashCode", .sig = "[]", .impl = "Box.h"}}}},
+         .type_params = {{.name = "T", .bound = Type::void_()}}});
+    m.classes.push_back(
+        {.name = "Sub",
+         .fields = {{"v", Type::i32()}},
+         .iface_impls = {{.iface = "Any", .entries = {{.name = "hashCode", .sig = "[]", .impl = "Sub.h"}}}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Any.equals";
+      fn.ret = Type::bool_();
+      fn.num_params = 2;
+      fn.regs = {{"a", Type::ref_class("Any")}, {"b", Type::ref_class("Any")}, {"r", Type::bool_()}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::Ref), .dst = 2, .a = 0, .b = 1}, {.op = Op::Ret, .a = 2}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Any.hashCode";
+      fn.ret = Type::u64();
+      fn.num_params = 1;
+      fn.regs = {{"a", Type::ref_class("Any")}, {"c", Type::i64()}, {"r", Type::u64()}};
+      fn.blocks = {
+          {"entry", {{.op = Op::ConstI64, .dst = 1}, {.op = Op::I64ToU64, .dst = 2, .a = 1}, {.op = Op::Ret, .a = 2}}}};
+      fn.consts = {9};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Key.make";
+      fn.ret = Type::ref_class("Key");
+      fn.num_params = 1;
+      fn.regs = {{"id", Type::i32()}, {"k", Type::ref_class("Key")}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::New, .dst = 1},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 1, .c = 0, .imm = 1},
+                     {.op = Op::Ret, .a = 1}}}};
+      fn.members = {{.cls = "Key", .field = ""}, {.cls = "Key", .field = "id"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Key.same";
+      fn.ret = Type::bool_();
+      fn.num_params = 2;
+      fn.regs = {{"a", Type::ref_class("Key")}, {"b", Type::ref_class("Any")}, {"x", Type::i32()}, {"y", Type::i32()},
+                 {"r", Type::bool_()},          {"k", Type::ref_class("Key")}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Cast, .dst = 5, .a = 1},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 0},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 5},
+                     {.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 2, .b = 3},
+                     {.op = Op::Ret, .a = 4}}}};
+      fn.members = {{.cls = "Key", .field = "id"}};
+      fn.type_ops = {Type::ref_class("Key")};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Key.hash";
+      fn.ret = Type::u64();
+      fn.num_params = 1;
+      fn.regs = {{"k", Type::ref_class("Key")}, {"v32", Type::u32()}, {"u64", Type::u64()}, {"x", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 0},
+                     {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 3, .imm = 31},
+                     {.op = Op::I32ToU32, .dst = 1, .a = 3},
+                     {.op = Op::U32ToU64, .dst = 2, .a = 1},
+                     {.op = Op::Ret, .a = 2}}}};
+      fn.members = {{.cls = "Key", .field = "id"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Box.h";
+      fn.ret = Type::u64();
+      fn.num_params = 1;
+      fn.type_params = {{.name = "T", .bound = Type::void_()}};
+      fn.num_this_tparams = 1;
+      fn.regs = {{"b", Type::ref_class("Box", std::vector<Type>{Type::param("T", 0)})},
+                 {"v32", Type::u32()},
+                 {"u64", Type::u64()},
+                 {"s64", Type::i64()},
+                 {"v", Type::param("T", 0)},
+                 {"h", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::Param), .dst = 4, .a = 0},
+                     {.op = Op::CallT, .dst = 2},
+                     {.op = Op::U64ToI64, .dst = 3, .a = 2},
+                     {.op = Op::I64ToI32, .dst = 5, .a = 3},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 5, .imm = 1},
+                     {.op = Op::I32ToU32, .dst = 1, .a = 5},
+                     {.op = Op::U32ToU64, .dst = 2, .a = 1},
+                     {.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "Any", .args = {4}, .method = "hashCode"}};
+      fn.members = {{.cls = "Box", .field = "v", .type_args = {Type::param("T", 0)}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Sub.h";
+      fn.ret = Type::u64();
+      fn.num_params = 1;
+      fn.regs = {{"b", Type::ref_class("Sub")}, {"v32", Type::u32()}, {"u64", Type::u64()},
+                 {"s64", Type::i64()},          {"v", Type::i32()},   {"h", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 0},
+                     {.op = Op::CallT, .dst = 2},
+                     {.op = Op::U64ToI64, .dst = 3, .a = 2},
+                     {.op = Op::I64ToI32, .dst = 5, .a = 3},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 5, .imm = 1},
+                     {.op = Op::I32ToU32, .dst = 1, .a = 5},
+                     {.op = Op::U32ToU64, .dst = 2, .a = 1},
+                     {.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "Any", .args = {4}, .method = "hashCode"}};
+      fn.members = {{.cls = "Sub", .field = "v"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "eq";
+      fn.ret = Type::bool_();
+      fn.num_params = 2;
+      fn.type_params = {{.name = "T", .bound = Type::void_()}};
+      fn.regs = {{"a", Type::param("T", 0)}, {"b", Type::param("T", 0)}, {"r", Type::bool_()}};
+      fn.blocks = {{"entry", {{.op = Op::CallT, .dst = 2}, {.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "Any", .args = {0, 1}, .method = "equals"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "eq_null";
+      fn.ret = Type::bool_();
+      fn.num_params = 2;
+      fn.type_params = {{.name = "T", .bound = Type::void_()}};
+      fn.regs = {{"a", Type::param("T", 0).or_null()}, {"b", Type::param("T", 0)}, {"r", Type::bool_()}};
+      fn.blocks = {{"entry", {{.op = Op::CallT, .dst = 2}, {.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "Any", .args = {0, 1}, .method = "equals"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "hash";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.type_params = {{.name = "T", .bound = Type::void_()}};
+      fn.regs = {{"a", Type::param("T", 0)}, {"u64", Type::u64()}, {"s64", Type::i64()}, {"r", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::CallT, .dst = 1},
+                     {.op = Op::U64ToI64, .dst = 2, .a = 1},
+                     {.op = Op::I64ToI32, .dst = 3, .a = 2},
+                     {.op = Op::Ret, .a = 3}}}};
+      fn.calls = {{.callee = "Any", .args = {0}, .method = "hashCode"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "hash_null";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.type_params = {{.name = "T", .bound = Type::void_()}};
+      fn.regs = {{"a", Type::param("T", 0).or_null()}, {"u64", Type::u64()}, {"s64", Type::i64()}, {"r", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::CallT, .dst = 1},
+                     {.op = Op::U64ToI64, .dst = 2, .a = 1},
+                     {.op = Op::I64ToI32, .dst = 3, .a = 2},
+                     {.op = Op::Ret, .a = 3}}}};
+      fn.calls = {{.callee = "Any", .args = {0}, .method = "hashCode"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "prims";
+      fn.ret = Type::i32();
+      fn.regs = {{"r", Type::i32()}, {"h", Type::i32()}, {"b", Type::bool_()}, {"x", Type::i32()},
+                 {"l", Type::i64()}, {"d", Type::f64()}, {"t", Type::bool_()}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::ConstI32, .dst = 3, .imm = 70000},
+            {.op = Op::Call, .dst = 1},
+            {.op = Op::Mov, .dst = 0, .a = 1},
+            {.op = Op::ConstI64, .dst = 4},
+            {.op = Op::Call, .dst = 1, .imm = 1},
+            {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 100000},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 0, .a = 0, .b = 1},
+            {.op = Op::ConstF64, .dst = 5, .imm = 1},
+            {.op = Op::Call, .dst = 1, .imm = 2},
+            {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 1000000},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 0, .a = 0, .b = 1},
+            {.op = Op::ConstF64, .dst = 5, .imm = 2},
+            {.op = Op::Call, .dst = 1, .imm = 3},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 0, .a = 0, .b = 1},
+            {.op = Op::ConstBool, .dst = 6, .imm = 1},
+            {.op = Op::Call, .dst = 1, .imm = 4},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 0, .a = 0, .b = 1},
+            {.op = Op::ConstBool, .dst = 6},
+            {.op = Op::Call, .dst = 1, .imm = 5},
+            {.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 1230},
+            {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 10000000},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 0, .a = 0, .b = 1},
+            {.op = Op::Call, .dst = 2, .imm = 6},
+            {.op = Op::Br, .a = 2, .b = 1, .c = 3}}},
+          {"ok1",
+           {{.op = Op::ConstF64, .dst = 5, .imm = 3},
+            {.op = Op::Call, .dst = 2, .imm = 7},
+            {.op = Op::Br, .a = 2, .b = 2, .c = 3}}},
+          {"ok2",
+           {{.op = Op::ConstBool, .dst = 6},
+            {.op = Op::Call, .dst = 2, .imm = 8},
+            {.op = Op::Br, .a = 2, .b = 4, .c = 3}}},
+          {"bad", {{.op = Op::ConstI32, .dst = 0, .imm = -1}, {.op = Op::Ret, .a = 0}}},
+          {"done", {{.op = Op::Ret, .a = 0}}}};
+      fn.calls = {{.callee = "hash", .args = {3}, .type_args = {Type::i32()}},
+                  {.callee = "hash", .args = {4}, .type_args = {Type::i64()}},
+                  {.callee = "hash", .args = {5}, .type_args = {Type::f64()}},
+                  {.callee = "hash", .args = {5}, .type_args = {Type::f64()}},
+                  {.callee = "hash", .args = {6}, .type_args = {Type::bool_()}},
+                  {.callee = "hash", .args = {6}, .type_args = {Type::bool_()}},
+                  {.callee = "eq", .args = {3, 3}, .type_args = {Type::i32()}},
+                  {.callee = "eq", .args = {5, 5}, .type_args = {Type::f64()}},
+                  {.callee = "eq", .args = {6, 6}, .type_args = {Type::bool_()}}};
+      fn.consts = {4294967298, 4613712638259704627, -4613937818241073152, 9221120237041090560};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "refs";
+      fn.ret = Type::i32();
+      fn.regs = {{"u64", Type::u64()},
+                 {"s64", Type::i64()},
+                 {"r", Type::i32()},
+                 {"h", Type::i32()},
+                 {"b", Type::bool_()},
+                 {"k1", Type::ref_class("Key")},
+                 {"k2", Type::ref_class("Key")},
+                 {"k3", Type::ref_class("Key")},
+                 {"kn", Type::ref_class("Key").or_null()},
+                 {"p1", Type::ref_class("Plain")},
+                 {"p2", Type::ref_class("Plain")},
+                 {"bx", Type::ref_class("Box", std::vector<Type>{Type::i32()})},
+                 {"sub", Type::ref_class("Sub")},
+                 {"x", Type::i32()}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::ConstI32, .dst = 13, .imm = 5},
+            {.op = Op::Call, .dst = 5},
+            {.op = Op::Call, .dst = 6, .imm = 1},
+            {.op = Op::ConstI32, .dst = 13, .imm = 6},
+            {.op = Op::Call, .dst = 7, .imm = 2},
+            {.op = Op::Call, .dst = 4, .imm = 3},
+            {.op = Op::Br, .a = 4, .b = 1, .c = 7}}},
+          {"a", {{.op = Op::Call, .dst = 4, .imm = 4}, {.op = Op::Br, .a = 4, .b = 2, .c = 7}}},
+          {"a2", {{.op = Op::Call, .dst = 4, .imm = 5}, {.op = Op::Br, .a = 4, .b = 7, .c = 3}}},
+          {"b",
+           {{.op = Op::ConstNull, .dst = 8},
+            {.op = Op::Call, .dst = 4, .imm = 6},
+            {.op = Op::Br, .a = 4, .b = 7, .c = 4}}},
+          {"c",
+           {{.op = Op::Call, .dst = 3, .imm = 7},
+            {.op = Op::Mov, .dst = 2, .a = 3},
+            {.op = Op::Call, .dst = 3, .imm = 8},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 3},
+            {.op = Op::New, .dst = 9},
+            {.op = Op::New, .dst = 10},
+            {.op = Op::Call, .dst = 4, .imm = 9},
+            {.op = Op::Br, .a = 4, .b = 7, .c = 5}}},
+          {"d", {{.op = Op::Call, .dst = 4, .imm = 10}, {.op = Op::Br, .a = 4, .b = 6, .c = 7}}},
+          {"e",
+           {{.op = Op::Call, .dst = 3, .imm = 11},
+            {.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 3, .imm = 9},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 3},
+            {.op = Op::New, .dst = 11, .imm = 1},
+            {.op = Op::ConstI32, .dst = 13, .imm = 7},
+            {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 11, .c = 13, .imm = 2},
+            {.op = Op::Call, .dst = 3, .imm = 12},
+            {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 3, .imm = 1000},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 3},
+            {.op = Op::New, .dst = 12, .imm = 3},
+            {.op = Op::Call, .dst = 3, .imm = 13},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 3},
+            {.op = Op::Ret, .a = 2}}},
+          {"bad", {{.op = Op::ConstI32, .dst = 2, .imm = -1}, {.op = Op::Ret, .a = 2}}}};
+      fn.calls = {
+          {.callee = "Key.make", .args = {13}},
+          {.callee = "Key.make", .args = {13}},
+          {.callee = "Key.make", .args = {13}},
+          {.callee = "eq", .args = {5, 6}, .type_args = {Type::ref_class("Key")}},
+          {.callee = "eq", .args = {5, 6}, .type_args = {Type::ref_class("Any")}},
+          {.callee = "eq", .args = {5, 7}, .type_args = {Type::ref_class("Key")}},
+          {.callee = "eq_null", .args = {8, 5}, .type_args = {Type::ref_class("Key")}},
+          {.callee = "hash", .args = {5}, .type_args = {Type::ref_class("Key")}},
+          {.callee = "hash_null", .args = {8}, .type_args = {Type::ref_class("Key")}},
+          {.callee = "eq", .args = {9, 10}, .type_args = {Type::ref_class("Plain")}},
+          {.callee = "eq", .args = {9, 9}, .type_args = {Type::ref_class("Plain")}},
+          {.callee = "hash", .args = {9}, .type_args = {Type::ref_class("Plain")}},
+          {.callee = "hash", .args = {11}, .type_args = {Type::ref_class("Box", std::vector<Type>{Type::i32()})}},
+          {.callee = "hash", .args = {12}, .type_args = {Type::ref_class("Sub")}}};
+      fn.members = {{.cls = "Plain", .field = ""},
+                    {.cls = "Box", .field = "", .type_args = {Type::i32()}},
+                    {.cls = "Box", .field = "v", .type_args = {Type::i32()}},
+                    {.cls = "Sub", .field = ""}};
+    }
+  });
+}
 
 }  // namespace kit::test

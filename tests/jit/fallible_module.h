@@ -1,551 +1,693 @@
 #pragma once
 
-#include <string_view>
+#include "support/fixture.h"
 
 // Error values (docs/internals/ir.md, "Error values"): every way of calling a fallible target, and
 // what each kind of result leaves behind on the error edge. The entry points are not fallible.
-inline constexpr std::string_view kFallible = R"(
-struct Pair size 24 align 8
-  field a: i64 at 0
-  field b: i64 at 8
-  field c: i64 at 16
-end
-
-class Err
-  field code: i32
-end
-
-class Node
-  field v: i32
-end
-
-interface Operator
-  virtual op(i32): !i32
-end
-
-class Base
-  iface Operator
-  implement Operator::op[i32] = Base.op
-end
-
-class Neg
-  iface Operator
-  implement Operator::op[i32] = Neg.op
-end
-
-interface Step
-  virtual step(i32): !i32
-end
-
-class Inc
-  iface Step
-  implement Step::step[i32] = Inc.step
-end
-
-class Dec
-  iface Step
-  implement Step::step[i32] = Dec.step
-end
-
-fun error(%code: i32): ref<Err>
-  regs %e: ref<Err>
-entry:
-  %e = new Err
-  field.store.i32 %e, Err::code, %code
-  ret %e
-end
-
-fun code_of(%e: ref): i32
-  regs %x: ref<Err>, %c: i32
-entry:
-  %x = cast %e, ref<Err>
-  %c = field.load.i32 %x, Err::code
-  ret %c
-end
-
-; --- scalars, propagated through two levels ---
-
-fun div(%a: i32, %b: i32): !i32
-  regs %z: bool, %q: i32, %c: i32, %e: ref<Err>
-entry:
-  %z = eq.i32 %b, 0
-  br %z, bad, good
-good:
-  %q = div.i32 %a, %b
-  ret %q
-bad:
-  %c = const.i32 1
-  %e = call error(%c)
-  ret.err %e
-end
-
-fun mid(%a: i32, %b: i32): !i32
-  regs %q: i32, %e: ref, %junk: ref<Err>
-entry:
-  %q = call.try div(%a, %b) -> ok, err(%e) -> bad
-ok:
-  %q = add.i32 %q, 1
-  ret %q
-bad:
-  %junk = new Err
-  ret.err %e
-end
-
-; On the error edge the result register keeps what it held.
-fun scalar(%a: i32, %b: i32): i32
-  regs %r: i32, %c: i32, %e: ref
-entry:
-  %r = const.i32 7
-  %r = call.try mid(%a, %b) -> ok, err(%e) -> bad
-ok:
-  ret %r
-bad:
-  %c = call code_of(%e)
-  %c = mul.i32 %c, 100
-  %r = add.i32 %r, %c
-  ret %r
-end
-
-fun loop(%n: i32): i32
-  regs %i: i32, %s: i32, %one: i32, %three: i32, %ten: i32, %m: i32, %a: i32, %q: i32, %c: i32, %more: bool
-  regs %e: ref
-entry:
-  %i = const.i32 0
-  %s = const.i32 0
-  %one = const.i32 1
-  %three = const.i32 3
-  %ten = const.i32 10
-  jmp head
-head:
-  %more = lt.i32 %i, %n
-  br %more, body, done
-body:
-  %m = rem.i32 %i, %three
-  %a = mul.i32 %i, %ten
-  %q = call.try mid(%a, %m) -> ok, err(%e) -> bad
-ok:
-  %s = add.i32 %s, %q
-  jmp next
-bad:
-  %c = call code_of(%e)
-  %s = sub.i32 %s, %c
-  jmp next
-next:
-  %i = add.i32 %i, %one
-  jmp head
-done:
-  ret %s
-end
-
-; --- references ---
-
-fun find(%i: i32): !ref<Node>
-  regs %four: i32, %m: i32, %three: i32, %z: bool, %n: ref<Node>, %e: ref<Err>
-entry:
-  %four = const.i32 4
-  %m = rem.i32 %i, %four
-  %three = const.i32 3
-  %z = eq.i32 %m, %three
-  br %z, missing, found
-found:
-  %n = new Node
-  field.store.i32 %n, Node::v, %i
-  ret %n
-missing:
-  %e = call error(%i)
-  ret.err %e
-end
-
-fun refs(%n: i32): i32
-  regs %i: i32, %s: i32, %v: i32, %c: i32, %more: bool, %node: ref<Node>, %junk: ref<Node>, %e: ref
-entry:
-  %i = const.i32 0
-  %s = const.i32 0
-  %node = new Node
-  jmp head
-head:
-  %more = lt.i32 %i, %n
-  br %more, body, done
-body:
-  %node = call.try find(%i) -> ok, err(%e) -> bad
-ok:
-  %junk = new Node
-  %v = field.load.i32 %node, Node::v
-  %s = add.i32 %s, %v
-  jmp next
-bad:
-  %junk = new Node
-  %c = call code_of(%e)
-  %v = field.load.i32 %node, Node::v
-  %c = add.i32 %c, %v
-  %s = sub.i32 %s, %c
-  jmp next
-next:
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-; One register takes the result and the error.
-fun pick(%x: ref): !ref
-  regs %n: ref<Node>, %v: i32, %z: bool, %e: ref<Err>
-entry:
-  %n = cast %x, ref<Node>
-  %v = field.load.i32 %n, Node::v
-  %z = lt.i32 %v, 5
-  br %z, more, stop
-more:
-  %v = add.i32 %v, 1
-  %n = new Node
-  field.store.i32 %n, Node::v, %v
-  ret %n
-stop:
-  %e = call error(%v)
-  ret.err %e
-end
-
-fun same_register(): i32
-  regs %x: ref, %n: ref<Node>, %c: i32
-entry:
-  %n = new Node
-  %x = mov %n
-  jmp head
-head:
-  %x = call.try pick(%x) -> head_again, err(%x) -> bad
-head_again:
-  jmp head
-bad:
-  %c = call code_of(%x)
-  ret %c
-end
-
-; --- no result ---
-
-fun check(%i: i32): !void
-  regs %five: i32, %m: i32, %z: bool, %e: ref<Err>
-entry:
-  %five = const.i32 5
-  %m = rem.i32 %i, %five
-  %z = eq.i32 %m, 2
-  br %z, bad, good
-good:
-  ret
-bad:
-  %e = call error(%i)
-  ret.err %e
-end
-
-fun voids(%n: i32): i32
-  regs %i: i32, %s: i32, %c: i32, %more: bool, %e: ref
-entry:
-  %i = const.i32 0
-  %s = const.i32 0
-  jmp head
-head:
-  %more = lt.i32 %i, %n
-  br %more, body, done
-body:
-  call.try check(%i) -> ok, err(%e) -> bad
-ok:
-  %s = add.i32 %s, 1
-  jmp next
-bad:
-  %c = call code_of(%e)
-  %s = add.i32 %s, %c
-  jmp next
-next:
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-; --- structs: the result is copied from the callee's frame, after the error test ---
-
-fun make_pair(%i: i64): !struct<Pair>
-  regs %p: struct<Pair>, %r: byref<struct<Pair>>, %f: byref<i64>, %x: i64, %six: i64, %m: i64, %z: bool
-  regs %c: i32, %e: ref<Err>
-entry:
-  %six = const.i64 6
-  %m = rem.i64 %i, %six
-  %z = eq.i64 %m, 4
-  br %z, bad, good
-good:
-  %r = ref.local %p
-  %f = ref.field %r, Pair::a
-  ref.store.i64 %f, %i
-  %x = mul.i64 %i, 10
-  %f = ref.field %r, Pair::b
-  ref.store.i64 %f, %x
-  %x = mul.i64 %i, 100
-  %f = ref.field %r, Pair::c
-  ref.store.i64 %f, %x
-  ret %p
-bad:
-  %c = const.i32 3
-  %e = call error(%c)
-  ret.err %e
-end
-
-fun structs(%n: i64): i64
-  regs %i: i64, %s: i64, %c: i32, %w: i64, %x: i64, %more: bool, %e: ref
-  regs %p: struct<Pair>, %r: byref<struct<Pair>>, %f: byref<i64>
-entry:
-  %i = const.i64 0
-  %s = const.i64 0
-  %p = default
-  jmp head
-head:
-  %more = lt.i64 %i, %n
-  br %more, body, done
-body:
-  %p = call.try make_pair(%i) -> ok, err(%e) -> bad
-ok:
-  jmp read
-bad:
-  %c = call code_of(%e)
-  %w = i32.to.i64 %c
-  %s = sub.i64 %s, %w
-  jmp read
-read:
-  %r = ref.local %p
-  %f = ref.field %r, Pair::a
-  %x = ref.load.i64 %f
-  %s = add.i64 %s, %x
-  %f = ref.field %r, Pair::b
-  %x = ref.load.i64 %f
-  %s = add.i64 %s, %x
-  %f = ref.field %r, Pair::c
-  %x = ref.load.i64 %f
-  %s = add.i64 %s, %x
-  %i = add.i64 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-; --- virtual, interface and closure calls ---
-
-fun Base.op(%this: ref<Base>, %x: i32): !i32
-  regs %m: i32, %seven: i32, %z: bool, %e: ref<Err>
-entry:
-  %seven = const.i32 7
-  %m = rem.i32 %x, %seven
-  %z = eq.i32 %m, 6
-  br %z, bad, good
-good:
-  ret %x
-bad:
-  %e = call error(%m)
-  ret.err %e
-end
-
-fun Neg.op(%this: ref<Neg>, %x: i32): !i32
-  regs %r: i32, %zero: i32
-entry:
-  %zero = const.i32 0
-  %r = sub.i32 %zero, %x
-  ret %r
-end
-
-; The receiver is a Base up to `change`, then a Neg: a bet on it fails.
-fun virt(%n: i32, %change: i32): i32
-  regs %i: i32, %s: i32, %q: i32, %c: i32, %more: bool, %first: bool, %e: ref
-  regs %o: ref<Operator>, %a: ref<Base>, %neg: ref<Neg>
-entry:
-  %a = new Base
-  %neg = new Neg
-  %i = const.i32 0
-  %s = const.i32 0
-  jmp head
-head:
-  %more = lt.i32 %i, %n
-  br %more, body, done
-body:
-  %first = lt.i32 %i, %change
-  br %first, use_a, use_b
-use_a:
-  %o = mov %a
-  jmp call
-use_b:
-  %o = mov %neg
-  jmp call
-call:
-  %q = call.iface.try Operator::op(%o, %i) -> ok, err(%e) -> bad
-ok:
-  %s = add.i32 %s, %q
-  jmp next
-bad:
-  %c = call code_of(%e)
-  %s = add.i32 %s, %c
-  jmp next
-next:
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-fun Inc.step(%this: ref<Inc>, %x: i32): !i32
-  regs %r: i32, %z: bool, %e: ref<Err>
-entry:
-  %z = eq.i32 %x, 20
-  br %z, bad, good
-good:
-  %r = add.i32 %x, 1
-  ret %r
-bad:
-  %e = call error(%x)
-  ret.err %e
-end
-
-fun Dec.step(%this: ref<Dec>, %x: i32): !i32
-  regs %r: i32
-entry:
-  %r = sub.i32 %x, 1
-  ret %r
-end
-
-fun ifaces(%n: i32, %change: i32): i32
-  regs %i: i32, %s: i32, %q: i32, %c: i32, %more: bool, %first: bool, %e: ref
-  regs %o: ref<Step>, %inc: ref<Inc>, %dec: ref<Dec>
-entry:
-  %inc = new Inc
-  %dec = new Dec
-  %i = const.i32 0
-  %s = const.i32 0
-  jmp head
-head:
-  %more = lt.i32 %i, %n
-  br %more, body, done
-body:
-  %first = lt.i32 %i, %change
-  br %first, use_a, use_b
-use_a:
-  %o = mov %inc
-  jmp call
-use_b:
-  %o = mov %dec
-  jmp call
-call:
-  %q = call.iface.try Step::step(%o, %i) -> ok, err(%e) -> bad
-ok:
-  %s = add.i32 %s, %q
-  jmp next
-bad:
-  %c = call code_of(%e)
-  %s = add.i32 %s, %c
-  jmp next
-next:
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-fun body(%env: ref, %x: i32): !i32 captures i32
-  regs %k: i32, %z: bool, %e: ref<Err>
-entry:
-  %k = closure.cap %env, 0
-  %z = eq.i32 %x, %k
-  br %z, bad, good
-good:
-  ret %x
-bad:
-  %e = call error(%k)
-  ret.err %e
-end
-
-fun closures(%n: i32, %k: i32): i32
-  regs %i: i32, %s: i32, %q: i32, %c: i32, %more: bool, %e: ref, %f: ref<fn<(i32) -> !i32>>
-entry:
-  %f = closure.new body(%k)
-  %i = const.i32 0
-  %s = const.i32 0
-  jmp head
-head:
-  %more = lt.i32 %i, %n
-  br %more, loop_body, done
-loop_body:
-  %q = closure.call.try %f(%i) -> ok, err(%e) -> bad
-ok:
-  %s = add.i32 %s, %q
-  jmp next
-bad:
-  %c = call code_of(%e)
-  %c = mul.i32 %c, 1000
-  %s = add.i32 %s, %c
-  jmp next
-next:
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-; --- a trap raised under a fallible call: the trace goes through the calling block ---
-
-fun raw_div(%a: i32, %b: i32): !i32
-  regs %q: i32
-entry:
-  %q = div.i32 %a, %b
-  ret %q
-end
-
-fun trap_through(%n: i32): i32
-  regs %i: i32, %d: i32, %s: i32, %q: i32, %more: bool, %e: ref, %hundred: i32
-entry:
-  %i = const.i32 0
-  %s = const.i32 0
-  %hundred = const.i32 100
-  jmp head
-head:
-  %more = lt.i32 %i, %n
-  br %more, body, done
-body:
-  %d = sub.i32 %n, %i
-  %d = sub.i32 %d, 1
-  %q = call.try raw_div(%hundred, %d) -> ok, err(%e) -> bad
-ok:
-  %s = add.i32 %s, %q
-  %i = add.i32 %i, 1
-  jmp head
-bad:
-  ret %i
-done:
-  ret %s
-end
-
-; --- an error through many frames ---
-
-fun down(%d: i32): !i32
-  regs %z: bool, %next: i32, %r: i32, %c: i32, %e: ref, %made: ref<Err>, %junk: ref<Node>
-entry:
-  %z = eq.i32 %d, 0
-  br %z, bottom, more
-bottom:
-  %c = const.i32 42
-  %made = call error(%c)
-  ret.err %made
-more:
-  %next = sub.i32 %d, 1
-  %r = call.try down(%next) -> ok, err(%e) -> bad
-ok:
-  ret %r
-bad:
-  %junk = new Node
-  ret.err %e
-end
-
-fun deep(%d: i32): i32
-  regs %r: i32, %e: ref
-entry:
-  %r = call.try down(%d) -> ok, err(%e) -> bad
-ok:
-  ret %r
-bad:
-  %r = call code_of(%e)
-  ret %r
-end
-)";
+inline kit::Module kFallible() {
+  using namespace kit;
+  return kit::test::fixture([](Module& m) {
+    m.structs.push_back({.name = "Pair",
+                         .size = 24,
+                         .align = 8,
+                         .fields = {{"a", Type::i64()},
+                                    {.name = "b", .type = Type::i64(), .offset = 8},
+                                    {.name = "c", .type = Type::i64(), .offset = 16}},
+                         .equals_fn = {}, .hash_fn = {}});
+    m.classes.push_back({.name = "Err", .fields = {{"code", Type::i32()}}});
+    m.classes.push_back({.name = "Node", .fields = {{"v", Type::i32()}}});
+    m.classes.push_back(
+        {.name = "Operator",
+         .fields = {},
+         .is_interface = true,
+         .vdecls = {{.name = "op", .params = {Type::i32()}, .ret = Type::i32(), .impl = "", .fallible = true}}});
+    m.classes.push_back(
+        {.name = "Base",
+         .fields = {},
+         .iface_impls = {{.iface = "Operator", .entries = {{.name = "op", .sig = "[i32]", .impl = "Base.op"}}}}});
+    m.classes.push_back(
+        {.name = "Neg",
+         .fields = {},
+         .iface_impls = {{.iface = "Operator", .entries = {{.name = "op", .sig = "[i32]", .impl = "Neg.op"}}}}});
+    m.classes.push_back(
+        {.name = "Step",
+         .fields = {},
+         .is_interface = true,
+         .vdecls = {{.name = "step", .params = {Type::i32()}, .ret = Type::i32(), .impl = "", .fallible = true}}});
+    m.classes.push_back(
+        {.name = "Inc",
+         .fields = {},
+         .iface_impls = {{.iface = "Step", .entries = {{.name = "step", .sig = "[i32]", .impl = "Inc.step"}}}}});
+    m.classes.push_back(
+        {.name = "Dec",
+         .fields = {},
+         .iface_impls = {{.iface = "Step", .entries = {{.name = "step", .sig = "[i32]", .impl = "Dec.step"}}}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "error";
+      fn.ret = Type::ref_class("Err");
+      fn.num_params = 1;
+      fn.regs = {{"code", Type::i32()}, {"e", Type::ref_class("Err")}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::New, .dst = 1},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 1, .c = 0, .imm = 1},
+                     {.op = Op::Ret, .a = 1}}}};
+      fn.members = {{.cls = "Err", .field = ""}, {.cls = "Err", .field = "code"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "code_of";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"e", Type::ref()}, {"x", Type::ref_class("Err")}, {"c", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Cast, .dst = 1, .a = 0},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 1},
+                     {.op = Op::Ret, .a = 2}}}};
+      fn.members = {{.cls = "Err", .field = "code"}};
+      fn.type_ops = {Type::ref_class("Err")};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "div";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.fallible = true;
+      fn.regs = {{"a", Type::i32()}, {"b", Type::i32()}, {"z", Type::bool_()},
+                 {"q", Type::i32()}, {"c", Type::i32()}, {"e", Type::ref_class("Err")}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 1},
+            {.op = Op::Br, .a = 2, .b = 2, .c = 1}}},
+          {"good",
+           {{.op = Op::Div, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 0, .b = 1}, {.op = Op::Ret, .a = 3}}},
+          {"bad", {{.op = Op::ConstI32, .dst = 4, .imm = 1}, {.op = Op::Call, .dst = 5}, {.op = Op::RetErr, .a = 5}}}};
+      fn.calls = {{.callee = "error", .args = {4}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "mid";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.fallible = true;
+      fn.regs = {{"a", Type::i32()},
+                 {"b", Type::i32()},
+                 {"q", Type::i32()},
+                 {"e", Type::ref()},
+                 {"junk", Type::ref_class("Err")}};
+      fn.blocks = {{"entry", {{.op = Op::CallTry, .dst = 2}}},
+                   {"ok",
+                    {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Ret, .a = 2}}},
+                   {"bad", {{.op = Op::New, .dst = 4}, {.op = Op::RetErr, .a = 3}}}};
+      fn.calls = {{.callee = "div", .args = {0, 1}, .err_reg = 3, .ok_block = 1, .err_block = 2}};
+      fn.members = {{.cls = "Err", .field = ""}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "scalar";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"a", Type::i32()}, {"b", Type::i32()}, {"r", Type::i32()}, {"c", Type::i32()}, {"e", Type::ref()}};
+      fn.blocks = {
+          {"entry", {{.op = Op::ConstI32, .dst = 2, .imm = 7}, {.op = Op::CallTry, .dst = 2}}},
+          {"ok", {{.op = Op::Ret, .a = 2}}},
+          {"bad",
+           {{.op = Op::Call, .dst = 3, .imm = 1},
+            {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 3, .imm = 100},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 3},
+            {.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "mid", .args = {0, 1}, .err_reg = 4, .ok_block = 1, .err_block = 2},
+                  {.callee = "code_of", .args = {4}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "loop";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()},     {"i", Type::i32()},   {"s", Type::i32()},      {"one", Type::i32()},
+                 {"three", Type::i32()}, {"ten", Type::i32()}, {"m", Type::i32()},      {"a", Type::i32()},
+                 {"q", Type::i32()},     {"c", Type::i32()},   {"more", Type::bool_()}, {"e", Type::ref()}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::ConstI32, .dst = 1},
+            {.op = Op::ConstI32, .dst = 2},
+            {.op = Op::ConstI32, .dst = 3, .imm = 1},
+            {.op = Op::ConstI32, .dst = 4, .imm = 3},
+            {.op = Op::ConstI32, .dst = 5, .imm = 10},
+            {.op = Op::Jmp, .b = 1}}},
+          {"head",
+           {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 10, .a = 1, .b = 0},
+            {.op = Op::Br, .a = 10, .b = 2, .c = 6}}},
+          {"body",
+           {{.op = Op::Rem, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 1, .b = 4},
+            {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 1, .b = 5},
+            {.op = Op::CallTry, .dst = 8}}},
+          {"ok",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 8}, {.op = Op::Jmp, .b = 5}}},
+          {"bad",
+           {{.op = Op::Call, .dst = 9, .imm = 1},
+            {.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 9},
+            {.op = Op::Jmp, .b = 5}}},
+          {"next",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 1, .b = 3}, {.op = Op::Jmp, .b = 1}}},
+          {"done", {{.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "mid", .args = {7, 6}, .err_reg = 11, .ok_block = 3, .err_block = 4},
+                  {.callee = "code_of", .args = {11}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "find";
+      fn.ret = Type::ref_class("Node");
+      fn.num_params = 1;
+      fn.fallible = true;
+      fn.regs = {{"i", Type::i32()},           {"four", Type::i32()}, {"m", Type::i32()},
+                 {"three", Type::i32()},       {"z", Type::bool_()},  {"n", Type::ref_class("Node")},
+                 {"e", Type::ref_class("Err")}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 1, .imm = 4},
+                     {.op = Op::Rem, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 0, .b = 1},
+                     {.op = Op::ConstI32, .dst = 3, .imm = 3},
+                     {.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 2, .b = 3},
+                     {.op = Op::Br, .a = 4, .b = 2, .c = 1}}},
+                   {"found",
+                    {{.op = Op::New, .dst = 5},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 5, .c = 0, .imm = 1},
+                     {.op = Op::Ret, .a = 5}}},
+                   {"missing", {{.op = Op::Call, .dst = 6}, {.op = Op::RetErr, .a = 6}}}};
+      fn.calls = {{.callee = "error", .args = {0}}};
+      fn.members = {{.cls = "Node", .field = ""}, {.cls = "Node", .field = "v"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "refs";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()},
+                 {"i", Type::i32()},
+                 {"s", Type::i32()},
+                 {"v", Type::i32()},
+                 {"c", Type::i32()},
+                 {"more", Type::bool_()},
+                 {"node", Type::ref_class("Node")},
+                 {"junk", Type::ref_class("Node")},
+                 {"e", Type::ref()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 1},
+                     {.op = Op::ConstI32, .dst = 2},
+                     {.op = Op::New, .dst = 6},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 1, .b = 0},
+                     {.op = Op::Br, .a = 5, .b = 2, .c = 6}}},
+                   {"body", {{.op = Op::CallTry, .dst = 6}}},
+                   {"ok",
+                    {{.op = Op::New, .dst = 7},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 6, .imm = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 3},
+                     {.op = Op::Jmp, .b = 5}}},
+                   {"bad",
+                    {{.op = Op::New, .dst = 7},
+                     {.op = Op::Call, .dst = 4, .imm = 1},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 6, .imm = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 4, .b = 3},
+                     {.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 4},
+                     {.op = Op::Jmp, .b = 5}}},
+                   {"next",
+                    {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "find", .args = {1}, .err_reg = 8, .ok_block = 3, .err_block = 4},
+                  {.callee = "code_of", .args = {8}}};
+      fn.members = {{.cls = "Node", .field = ""}, {.cls = "Node", .field = "v"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "pick";
+      fn.ret = Type::ref();
+      fn.num_params = 1;
+      fn.fallible = true;
+      fn.regs = {{"x", Type::ref()},
+                 {"n", Type::ref_class("Node")},
+                 {"v", Type::i32()},
+                 {"z", Type::bool_()},
+                 {"e", Type::ref_class("Err")}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Cast, .dst = 1, .a = 0},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 1},
+                     {.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 2, .imm = 5},
+                     {.op = Op::Br, .a = 3, .b = 1, .c = 2}}},
+                   {"more",
+                    {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::New, .dst = 1, .imm = 1},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 1, .c = 2},
+                     {.op = Op::Ret, .a = 1}}},
+                   {"stop", {{.op = Op::Call, .dst = 4}, {.op = Op::RetErr, .a = 4}}}};
+      fn.calls = {{.callee = "error", .args = {2}}};
+      fn.members = {{.cls = "Node", .field = "v"}, {.cls = "Node", .field = ""}};
+      fn.type_ops = {Type::ref_class("Node")};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "same_register";
+      fn.ret = Type::i32();
+      fn.regs = {{"x", Type::ref()}, {"n", Type::ref_class("Node")}, {"c", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::New, .dst = 1}, {.op = Op::Mov, .dst = 0, .a = 1}, {.op = Op::Jmp, .b = 1}}},
+                   {"head", {{.op = Op::CallTry, .dst = 0}}},
+                   {"head_again", {{.op = Op::Jmp, .b = 1}}},
+                   {"bad", {{.op = Op::Call, .dst = 2, .imm = 1}, {.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "pick", .args = {0}, .err_reg = 0, .ok_block = 2, .err_block = 3},
+                  {.callee = "code_of", .args = {0}}};
+      fn.members = {{.cls = "Node", .field = ""}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "check";
+      fn.num_params = 1;
+      fn.fallible = true;
+      fn.regs = {{"i", Type::i32()},
+                 {"five", Type::i32()},
+                 {"m", Type::i32()},
+                 {"z", Type::bool_()},
+                 {"e", Type::ref_class("Err")}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 1, .imm = 5},
+                     {.op = Op::Rem, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 0, .b = 1},
+                     {.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 2, .imm = 2},
+                     {.op = Op::Br, .a = 3, .b = 2, .c = 1}}},
+                   {"good", {{.op = Op::Ret}}},
+                   {"bad", {{.op = Op::Call, .dst = 4}, {.op = Op::RetErr, .a = 4}}}};
+      fn.calls = {{.callee = "error", .args = {0}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "voids";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()}, {"i", Type::i32()},      {"s", Type::i32()},
+                 {"c", Type::i32()}, {"more", Type::bool_()}, {"e", Type::ref()}};
+      fn.blocks = {{"entry", {{.op = Op::ConstI32, .dst = 1}, {.op = Op::ConstI32, .dst = 2}, {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 1, .b = 0},
+                     {.op = Op::Br, .a = 4, .b = 2, .c = 6}}},
+                   {"body", {{.op = Op::CallTry}}},
+                   {"ok",
+                    {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 5}}},
+                   {"bad",
+                    {{.op = Op::Call, .dst = 3, .imm = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 3},
+                     {.op = Op::Jmp, .b = 5}}},
+                   {"next",
+                    {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "check", .args = {1}, .err_reg = 5, .ok_block = 3, .err_block = 4},
+                  {.callee = "code_of", .args = {5}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "make_pair";
+      fn.ret = Type::struct_("Pair");
+      fn.num_params = 1;
+      fn.fallible = true;
+      fn.regs = {{"i", Type::i64()},
+                 {"p", Type::struct_("Pair")},
+                 {"r", Type::byref(Type::struct_("Pair"))},
+                 {"f", Type::byref(Type::i64())},
+                 {"x", Type::i64()},
+                 {"six", Type::i64()},
+                 {"m", Type::i64()},
+                 {"z", Type::bool_()},
+                 {"c", Type::i32()},
+                 {"e", Type::ref_class("Err")}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::ConstI64, .dst = 5},
+            {.op = Op::Rem, .mod = kit::test::mod(TypeKind::I64), .dst = 6, .a = 0, .b = 5},
+            {.op = Op::Eq, .mod = kit::test::mod(TypeKind::I64), .flags = kImmB, .dst = 7, .a = 6, .imm = 1},
+            {.op = Op::Br, .a = 7, .b = 2, .c = 1}}},
+          {"good",
+           {{.op = Op::RefLocal, .dst = 2, .a = 1},
+            {.op = Op::RefField, .dst = 3, .a = 2},
+            {.op = Op::RefStore, .mod = kit::test::mod(TypeKind::I64), .a = 3, .c = 0},
+            {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I64), .flags = kImmB, .dst = 4, .a = 0, .imm = 2},
+            {.op = Op::RefField, .dst = 3, .a = 2, .imm = 1},
+            {.op = Op::RefStore, .mod = kit::test::mod(TypeKind::I64), .a = 3, .c = 4},
+            {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I64), .flags = kImmB, .dst = 4, .a = 0, .imm = 3},
+            {.op = Op::RefField, .dst = 3, .a = 2, .imm = 2},
+            {.op = Op::RefStore, .mod = kit::test::mod(TypeKind::I64), .a = 3, .c = 4},
+            {.op = Op::Ret, .a = 1}}},
+          {"bad", {{.op = Op::ConstI32, .dst = 8, .imm = 3}, {.op = Op::Call, .dst = 9}, {.op = Op::RetErr, .a = 9}}}};
+      fn.calls = {{.callee = "error", .args = {8}}};
+      fn.members = {{.cls = "Pair", .field = "a"}, {.cls = "Pair", .field = "b"}, {.cls = "Pair", .field = "c"}};
+      fn.consts = {6, 4, 10, 100};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "structs";
+      fn.ret = Type::i64();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i64()},
+                 {"i", Type::i64()},
+                 {"s", Type::i64()},
+                 {"c", Type::i32()},
+                 {"w", Type::i64()},
+                 {"x", Type::i64()},
+                 {"more", Type::bool_()},
+                 {"e", Type::ref()},
+                 {"p", Type::struct_("Pair")},
+                 {"r", Type::byref(Type::struct_("Pair"))},
+                 {"f", Type::byref(Type::i64())}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI64, .dst = 1},
+                     {.op = Op::ConstI64, .dst = 2},
+                     {.op = Op::Default, .dst = 8},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I64), .dst = 6, .a = 1, .b = 0},
+                     {.op = Op::Br, .a = 6, .b = 2, .c = 6}}},
+                   {"body", {{.op = Op::CallTry, .dst = 8}}},
+                   {"ok", {{.op = Op::Jmp, .b = 5}}},
+                   {"bad",
+                    {{.op = Op::Call, .dst = 3, .imm = 1},
+                     {.op = Op::I32ToI64, .dst = 4, .a = 3},
+                     {.op = Op::Sub, .mod = kit::test::mod(TypeKind::I64), .dst = 2, .a = 2, .b = 4},
+                     {.op = Op::Jmp, .b = 5}}},
+                   {"read",
+                    {{.op = Op::RefLocal, .dst = 9, .a = 8},
+                     {.op = Op::RefField, .dst = 10, .a = 9},
+                     {.op = Op::RefLoad, .mod = kit::test::mod(TypeKind::I64), .dst = 5, .a = 10},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 2, .a = 2, .b = 5},
+                     {.op = Op::RefField, .dst = 10, .a = 9, .imm = 1},
+                     {.op = Op::RefLoad, .mod = kit::test::mod(TypeKind::I64), .dst = 5, .a = 10},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 2, .a = 2, .b = 5},
+                     {.op = Op::RefField, .dst = 10, .a = 9, .imm = 2},
+                     {.op = Op::RefLoad, .mod = kit::test::mod(TypeKind::I64), .dst = 5, .a = 10},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 2, .a = 2, .b = 5},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .flags = kImmB, .dst = 1, .a = 1, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "make_pair", .args = {1}, .err_reg = 7, .ok_block = 3, .err_block = 4},
+                  {.callee = "code_of", .args = {7}}};
+      fn.members = {{.cls = "Pair", .field = "a"}, {.cls = "Pair", .field = "b"}, {.cls = "Pair", .field = "c"}};
+      fn.consts = {0, 1};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Base.op";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.fallible = true;
+      fn.regs = {{"this", Type::ref_class("Base")},
+                 {"x", Type::i32()},
+                 {"m", Type::i32()},
+                 {"seven", Type::i32()},
+                 {"z", Type::bool_()},
+                 {"e", Type::ref_class("Err")}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 3, .imm = 7},
+                     {.op = Op::Rem, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 1, .b = 3},
+                     {.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 4, .a = 2, .imm = 6},
+                     {.op = Op::Br, .a = 4, .b = 2, .c = 1}}},
+                   {"good", {{.op = Op::Ret, .a = 1}}},
+                   {"bad", {{.op = Op::Call, .dst = 5}, {.op = Op::RetErr, .a = 5}}}};
+      fn.calls = {{.callee = "error", .args = {2}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Neg.op";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.fallible = true;
+      fn.regs = {{"this", Type::ref_class("Neg")}, {"x", Type::i32()}, {"r", Type::i32()}, {"zero", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 3},
+                     {.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 3, .b = 1},
+                     {.op = Op::Ret, .a = 2}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "virt";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"n", Type::i32()},
+                 {"change", Type::i32()},
+                 {"i", Type::i32()},
+                 {"s", Type::i32()},
+                 {"q", Type::i32()},
+                 {"c", Type::i32()},
+                 {"more", Type::bool_()},
+                 {"first", Type::bool_()},
+                 {"e", Type::ref()},
+                 {"o", Type::ref_class("Operator")},
+                 {"a", Type::ref_class("Base")},
+                 {"neg", Type::ref_class("Neg")}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::New, .dst = 10},
+            {.op = Op::New, .dst = 11, .imm = 1},
+            {.op = Op::ConstI32, .dst = 2},
+            {.op = Op::ConstI32, .dst = 3},
+            {.op = Op::Jmp, .b = 1}}},
+          {"head",
+           {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 2, .b = 0},
+            {.op = Op::Br, .a = 6, .b = 2, .c = 9}}},
+          {"body",
+           {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 2, .b = 1},
+            {.op = Op::Br, .a = 7, .b = 3, .c = 4}}},
+          {"use_a", {{.op = Op::Mov, .dst = 9, .a = 10}, {.op = Op::Jmp, .b = 5}}},
+          {"use_b", {{.op = Op::Mov, .dst = 9, .a = 11}, {.op = Op::Jmp, .b = 5}}},
+          {"call", {{.op = Op::CallIfaceTry, .dst = 4}}},
+          {"ok",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 4}, {.op = Op::Jmp, .b = 8}}},
+          {"bad",
+           {{.op = Op::Call, .dst = 5, .imm = 1},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 5},
+            {.op = Op::Jmp, .b = 8}}},
+          {"next",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+            {.op = Op::Jmp, .b = 1}}},
+          {"done", {{.op = Op::Ret, .a = 3}}}};
+      fn.calls = {{.callee = "Operator", .args = {9, 2}, .method = "op", .err_reg = 8, .ok_block = 6, .err_block = 7},
+                  {.callee = "code_of", .args = {8}}};
+      fn.members = {{.cls = "Base", .field = ""}, {.cls = "Neg", .field = ""}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Inc.step";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.fallible = true;
+      fn.regs = {{"this", Type::ref_class("Inc")},
+                 {"x", Type::i32()},
+                 {"r", Type::i32()},
+                 {"z", Type::bool_()},
+                 {"e", Type::ref_class("Err")}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 1, .imm = 20},
+                     {.op = Op::Br, .a = 3, .b = 2, .c = 1}}},
+                   {"good",
+                    {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 1, .imm = 1},
+                     {.op = Op::Ret, .a = 2}}},
+                   {"bad", {{.op = Op::Call, .dst = 4}, {.op = Op::RetErr, .a = 4}}}};
+      fn.calls = {{.callee = "error", .args = {1}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "Dec.step";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.fallible = true;
+      fn.regs = {{"this", Type::ref_class("Dec")}, {"x", Type::i32()}, {"r", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 1, .imm = 1},
+                     {.op = Op::Ret, .a = 2}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "ifaces";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"n", Type::i32()},
+                 {"change", Type::i32()},
+                 {"i", Type::i32()},
+                 {"s", Type::i32()},
+                 {"q", Type::i32()},
+                 {"c", Type::i32()},
+                 {"more", Type::bool_()},
+                 {"first", Type::bool_()},
+                 {"e", Type::ref()},
+                 {"o", Type::ref_class("Step")},
+                 {"inc", Type::ref_class("Inc")},
+                 {"dec", Type::ref_class("Dec")}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::New, .dst = 10},
+            {.op = Op::New, .dst = 11, .imm = 1},
+            {.op = Op::ConstI32, .dst = 2},
+            {.op = Op::ConstI32, .dst = 3},
+            {.op = Op::Jmp, .b = 1}}},
+          {"head",
+           {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 2, .b = 0},
+            {.op = Op::Br, .a = 6, .b = 2, .c = 9}}},
+          {"body",
+           {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 2, .b = 1},
+            {.op = Op::Br, .a = 7, .b = 3, .c = 4}}},
+          {"use_a", {{.op = Op::Mov, .dst = 9, .a = 10}, {.op = Op::Jmp, .b = 5}}},
+          {"use_b", {{.op = Op::Mov, .dst = 9, .a = 11}, {.op = Op::Jmp, .b = 5}}},
+          {"call", {{.op = Op::CallIfaceTry, .dst = 4}}},
+          {"ok",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 4}, {.op = Op::Jmp, .b = 8}}},
+          {"bad",
+           {{.op = Op::Call, .dst = 5, .imm = 1},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 5},
+            {.op = Op::Jmp, .b = 8}}},
+          {"next",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+            {.op = Op::Jmp, .b = 1}}},
+          {"done", {{.op = Op::Ret, .a = 3}}}};
+      fn.calls = {{.callee = "Step", .args = {9, 2}, .method = "step", .err_reg = 8, .ok_block = 6, .err_block = 7},
+                  {.callee = "code_of", .args = {8}}};
+      fn.members = {{.cls = "Inc", .field = ""}, {.cls = "Dec", .field = ""}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "body";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.fallible = true;
+      fn.captures = {Type::i32()};
+      fn.regs = {{"env", Type::ref()},
+                 {"x", Type::i32()},
+                 {"k", Type::i32()},
+                 {"z", Type::bool_()},
+                 {"e", Type::ref_class("Err")}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ClosureCap, .dst = 2, .a = 0},
+                     {.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 1, .b = 2},
+                     {.op = Op::Br, .a = 3, .b = 2, .c = 1}}},
+                   {"good", {{.op = Op::Ret, .a = 1}}},
+                   {"bad", {{.op = Op::Call, .dst = 4}, {.op = Op::RetErr, .a = 4}}}};
+      fn.calls = {{.callee = "error", .args = {2}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "closures";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"n", Type::i32()},
+                 {"k", Type::i32()},
+                 {"i", Type::i32()},
+                 {"s", Type::i32()},
+                 {"q", Type::i32()},
+                 {"c", Type::i32()},
+                 {"more", Type::bool_()},
+                 {"e", Type::ref()},
+                 {"f", Type::ref_func(std::vector<Type>{Type::i32()}, Type::i32(), true)}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::ClosureNew, .dst = 8},
+            {.op = Op::ConstI32, .dst = 2},
+            {.op = Op::ConstI32, .dst = 3},
+            {.op = Op::Jmp, .b = 1}}},
+          {"head",
+           {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 2, .b = 0},
+            {.op = Op::Br, .a = 6, .b = 2, .c = 6}}},
+          {"loop_body", {{.op = Op::ClosureCallTry, .dst = 4, .a = 8, .imm = 1}}},
+          {"ok",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 4}, {.op = Op::Jmp, .b = 5}}},
+          {"bad",
+           {{.op = Op::Call, .dst = 5, .imm = 2},
+            {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 5, .imm = 1000},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 5},
+            {.op = Op::Jmp, .b = 5}}},
+          {"next",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+            {.op = Op::Jmp, .b = 1}}},
+          {"done", {{.op = Op::Ret, .a = 3}}}};
+      fn.calls = {{.callee = "body", .args = {1}},
+                  {.callee = "", .args = {2}, .err_reg = 7, .ok_block = 3, .err_block = 4},
+                  {.callee = "code_of", .args = {7}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "raw_div";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.fallible = true;
+      fn.regs = {{"a", Type::i32()}, {"b", Type::i32()}, {"q", Type::i32()}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::Div, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 0, .b = 1}, {.op = Op::Ret, .a = 2}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "trap_through";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()}, {"i", Type::i32()},      {"d", Type::i32()}, {"s", Type::i32()},
+                 {"q", Type::i32()}, {"more", Type::bool_()}, {"e", Type::ref()}, {"hundred", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 1},
+                     {.op = Op::ConstI32, .dst = 3},
+                     {.op = Op::ConstI32, .dst = 7, .imm = 100},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 1, .b = 0},
+                     {.op = Op::Br, .a = 5, .b = 2, .c = 5}}},
+                   {"body",
+                    {{.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 0, .b = 1},
+                     {.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::CallTry, .dst = 4}}},
+                   {"ok",
+                    {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 3, .b = 4},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"bad", {{.op = Op::Ret, .a = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 3}}}};
+      fn.calls = {{.callee = "raw_div", .args = {7, 2}, .err_reg = 6, .ok_block = 3, .err_block = 4}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "down";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.fallible = true;
+      fn.regs = {{"d", Type::i32()},
+                 {"z", Type::bool_()},
+                 {"next", Type::i32()},
+                 {"r", Type::i32()},
+                 {"c", Type::i32()},
+                 {"e", Type::ref()},
+                 {"made", Type::ref_class("Err")},
+                 {"junk", Type::ref_class("Node")}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 0},
+            {.op = Op::Br, .a = 1, .b = 1, .c = 2}}},
+          {"bottom",
+           {{.op = Op::ConstI32, .dst = 4, .imm = 42}, {.op = Op::Call, .dst = 6}, {.op = Op::RetErr, .a = 6}}},
+          {"more",
+           {{.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 0, .imm = 1},
+            {.op = Op::CallTry, .dst = 3, .imm = 1}}},
+          {"ok", {{.op = Op::Ret, .a = 3}}},
+          {"bad", {{.op = Op::New, .dst = 7}, {.op = Op::RetErr, .a = 5}}}};
+      fn.calls = {{.callee = "error", .args = {4}},
+                  {.callee = "down", .args = {2}, .err_reg = 5, .ok_block = 3, .err_block = 4}};
+      fn.members = {{.cls = "Node", .field = ""}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "deep";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"d", Type::i32()}, {"r", Type::i32()}, {"e", Type::ref()}};
+      fn.blocks = {{"entry", {{.op = Op::CallTry, .dst = 1}}},
+                   {"ok", {{.op = Op::Ret, .a = 1}}},
+                   {"bad", {{.op = Op::Call, .dst = 1, .imm = 1}, {.op = Op::Ret, .a = 1}}}};
+      fn.calls = {{.callee = "down", .args = {0}, .err_reg = 2, .ok_block = 1, .err_block = 2},
+                  {.callee = "code_of", .args = {2}}};
+    }
+  });
+}

@@ -2,47 +2,52 @@
 
 // SSA construction (jit/ssa.h): phis where values meet, only for registers that are live there.
 TEST(ssa_construction) {
-  Module m = load(R"(
-fun loop(%n: i32): i32
-  regs %i: i32, %s: i32, %c: bool, %t: i32
-entry:
-  %i = const.i32 0
-  %s = const.i32 0
-  jmp head
-head:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %t = mul.i32 %i, 2
-  %s = add.i32 %s, %t
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-fun diamond(%x: i32): i32
-  regs %r: i32, %c: bool
-entry:
-  %c = lt.i32 %x, 0
-  br %c, neg, pos
-neg:
-  %r = sub.i32 %x, 1
-  jmp join
-pos:
-  %r = add.i32 %x, 1
-  jmp join
-join:
-  ret %r
-end
-
-fun reads_zero(%x: i32): i32
-  regs %u: i32, %r: i32
-entry:
-  %r = add.i32 %x, %u
-  ret %r
-end
-)");
+  Module m = kit::test::fixture([](Module& m) {
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "loop";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()}, {"i", Type::i32()}, {"s", Type::i32()}, {"c", Type::bool_()}, {"t", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::ConstI32, .dst = 1}, {.op = Op::ConstI32, .dst = 2}, {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 1, .b = 0},
+                     {.op = Op::Br, .a = 3, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 4, .a = 1, .imm = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 4},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 2}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "diamond";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"x", Type::i32()}, {"r", Type::i32()}, {"c", Type::bool_()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 0},
+                     {.op = Op::Br, .a = 2, .b = 1, .c = 2}}},
+                   {"neg",
+                    {{.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 0, .imm = 1},
+                     {.op = Op::Jmp, .b = 3}}},
+                   {"pos",
+                    {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 0, .imm = 1},
+                     {.op = Op::Jmp, .b = 3}}},
+                   {"join", {{.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "reads_zero";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"x", Type::i32()}, {"u", Type::i32()}, {"r", Type::i32()}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 0, .b = 1}, {.op = Op::Ret, .a = 2}}}};
+    }
+  });
   auto build = [&](std::string_view name) {
     const Function& fn = *m.find(name);
     std::vector<std::span<const Instr>> code;
@@ -69,17 +74,22 @@ end
     for (const SsaPhi& p : b.phis) CHECK_EQ(p.args.size(), 2u);
   // Copies and merged phis are gone after optimize_ssa; the loop keeps its two phis.
   {
-    Module mm = load(R"(
-fun copies(%x: i32, %y: i32): i32
-  regs %a: i32, %b: i32, %r: i32, %dead: i32
-entry:
-  %a = mov %x
-  %b = mov %a
-  %dead = add.i32 %b, %y
-  %r = add.i32 %b, %y
-  ret %r
-end
-)");
+    Module mm = kit::test::fixture([](Module& m) {
+      {
+        auto& fn = m.functions.emplace_back();
+        fn.name = "copies";
+        fn.ret = Type::i32();
+        fn.num_params = 2;
+        fn.regs = {{"x", Type::i32()}, {"y", Type::i32()}, {"a", Type::i32()},
+                   {"b", Type::i32()}, {"r", Type::i32()}, {"dead", Type::i32()}};
+        fn.blocks = {{"entry",
+                      {{.op = Op::Mov, .dst = 2, .a = 0},
+                       {.op = Op::Mov, .dst = 3, .a = 2},
+                       {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 3, .b = 1},
+                       {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 3, .b = 1},
+                       {.op = Op::Ret, .a = 4}}}};
+      }
+    });
     const Function& fn = *mm.find("copies");
     std::vector<std::span<const Instr>> code;
     for (const Block& b : fn.blocks) code.emplace_back(b.instrs);
@@ -104,57 +114,69 @@ end
 
 // Constant folding in optimize_ssa: operations on constants disappear, a constant operand becomes an immediate.
 TEST(jit_ssa_fold) {
-  Module m = load(R"(
-fun folded(%x: i32): i32
-  regs %a: i32, %b: i32, %c: i32, %d: i32, %r: i32
-entry:
-  %a = const.i32 6
-  %b = const.i32 7
-  %c = mul.i32 %a, %b
-  %d = add.i32 %x, 0
-  %r = div.i32 %d, %c
-  ret %r
-end
-
-fun traps(%x: i32): i32
-  regs %z: i32, %r: i32
-entry:
-  %z = const.i32 0
-  %r = div.i32 %x, %z
-  ret %r
-end
-
-fun stepper(%n: i32): i32
-  regs %total: i32, %d: i32, %step: i32, %last: i32, %c: bool, %k: i32, %i: i32, %t: bool, %q: i32
-entry:
-  %total = const.i32 0
-  %d = const.i32 4
-  %step = const.i32 2
-  %last = mov %n
-  %c = gt.i32 %step, 0
-  br %c, head, bad
-bad:
-  %q = div.i32 %step, 0
-  jmp head
-head:
-  %c = le.i32 %d, %last
-  br %c, body, done
-body:
-  %k = shl.i32 %d, %step
-  %i = const.i32 0
-  jmp inner
-inner:
-  %total = add.i32 %total, %k
-  %i = add.i32 %i, 1
-  %t = lt.i32 %i, %k
-  br %t, inner, next
-next:
-  %d = add.i32 %d, %step
-  jmp head
-done:
-  ret %total
-end
-)");
+  Module m = kit::test::fixture([](Module& m) {
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "folded";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"x", Type::i32()}, {"a", Type::i32()}, {"b", Type::i32()},
+                 {"c", Type::i32()}, {"d", Type::i32()}, {"r", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 1, .imm = 6},
+                     {.op = Op::ConstI32, .dst = 2, .imm = 7},
+                     {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 1, .b = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 4, .a = 0},
+                     {.op = Op::Div, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 4, .b = 3},
+                     {.op = Op::Ret, .a = 5}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "traps";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"x", Type::i32()}, {"z", Type::i32()}, {"r", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 1},
+                     {.op = Op::Div, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 0, .b = 1},
+                     {.op = Op::Ret, .a = 2}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "stepper";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()},    {"total", Type::i32()}, {"d", Type::i32()}, {"step", Type::i32()},
+                 {"last", Type::i32()}, {"c", Type::bool_()},   {"k", Type::i32()}, {"i", Type::i32()},
+                 {"t", Type::bool_()},  {"q", Type::i32()}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::ConstI32, .dst = 1},
+            {.op = Op::ConstI32, .dst = 2, .imm = 4},
+            {.op = Op::ConstI32, .dst = 3, .imm = 2},
+            {.op = Op::Mov, .dst = 4, .a = 0},
+            {.op = Op::Gt, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 3},
+            {.op = Op::Br, .a = 5, .b = 2, .c = 1}}},
+          {"bad",
+           {{.op = Op::Div, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 9, .a = 3},
+            {.op = Op::Jmp, .b = 2}}},
+          {"head",
+           {{.op = Op::Le, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 2, .b = 4},
+            {.op = Op::Br, .a = 5, .b = 3, .c = 6}}},
+          {"body",
+           {{.op = Op::Shl, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 2, .b = 3},
+            {.op = Op::ConstI32, .dst = 7},
+            {.op = Op::Jmp, .b = 4}}},
+          {"inner",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 1, .b = 6},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 7, .a = 7, .imm = 1},
+            {.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 8, .a = 7, .b = 6},
+            {.op = Op::Br, .a = 8, .b = 4, .c = 5}}},
+          {"next",
+           {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 3}, {.op = Op::Jmp, .b = 2}}},
+          {"done", {{.op = Op::Ret, .a = 1}}}};
+    }
+  });
   auto optimized = [&](std::string_view name) {
     const Function& fn = *m.find(name);
     std::vector<std::span<const Instr>> code;
@@ -179,7 +201,8 @@ end
   {
     Ssa ssa = optimized("traps");  // a division by a constant zero is not folded: it must still raise
     bool div = false;
-    for (const SsaInstr& si : ssa.blocks[0].instrs) div |= !si.dead && si.in.op == Op::Div && si.in.mod == static_cast<uint8_t>(TypeKind::I32);
+    for (const SsaInstr& si : ssa.blocks[0].instrs)
+      div |= !si.dead && si.in.op == Op::Div && si.in.mod == static_cast<uint8_t>(TypeKind::I32);
     CHECK(div);
   }
   {
@@ -198,7 +221,8 @@ end
       struct Thresholds {
         uint32_t calls, loops, t1_calls, t1_loops;
       };
-      for (auto [calls, loops, t1_calls, t1_loops] : {Thresholds{0, 0, 0, 0}, {1, 2, 1, 2}, {3, 7, 5, 11}, {0, 3, 4000, 4000}}) {
+      for (auto [calls, loops, t1_calls, t1_loops] :
+           {Thresholds{0, 0, 0, 0}, {1, 2, 1, 2}, {3, 7, 5, 11}, {0, 3, 4000, 4000}}) {
         JitOptions o;
         o.tier_calls = calls;
         o.tier_loops = loops;
@@ -216,49 +240,76 @@ end
 }
 
 TEST(jit_ssa_local_value_numbering) {
-  Module m = load(R"(
-class Pair
-  field x: i32
-  field y: i32
-end
-
-fun twice(%p: ref<Pair>, %a: ref<Array<i32>>, %i: i32): i32
-  regs %x: i32, %y: i32, %u: i32, %v: i32, %s: i32, %t: i32
-entry:
-  %x = field.load.i32 %p, Pair::x
-  %y = field.load.i32 %p, Pair::x
-  %u = array.load.i32 %a, %i
-  %v = array.load.i32 %a, %i
-  %s = add.i32 %x, %u
-  %t = add.i32 %y, %v
-  %s = mul.i32 %s, %t
-  ret %s
-end
-
-fun mutate(%p: ref<Pair>, %i: i32): i32
-entry:
-  field.store.i32 %p, Pair::x, %i
-  ret %i
-end
-
-fun barriers(%p: ref<Pair>, %q: ref<Pair>, %a: ref<Array<i32>>, %b: ref<Array<i32>>): i32
-  regs %x: i32, %y: i32, %z: i32, %n: i32, %m: i32
-entry:
-  %n = array.len %a
-  %x = field.load.i32 %p, Pair::x
-  %y = field.load.i32 %p, Pair::y
-  field.store.i32 %q, Pair::x, %y
-  %x = field.load.i32 %p, Pair::x
-  %z = call mutate(%q, %x)
-  %y = field.load.i32 %p, Pair::x
-  %x = array.load.i32 %a, 0
-  array.store.i32 %b, 0, %y
-  %y = array.load.i32 %a, 0
-  %m = array.len %a
-  %z = add.i32 %n, %m
-  ret %z
-end
-)");
+  Module m = kit::test::fixture([](Module& m) {
+    m.classes.push_back({.name = "Pair", .fields = {{"x", Type::i32()}, {"y", Type::i32()}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "twice";
+      fn.ret = Type::i32();
+      fn.num_params = 3;
+      fn.regs = {{"p", Type::ref_class("Pair")},
+                 {"a", Type::ref_array(Type::i32())},
+                 {"i", Type::i32()},
+                 {"x", Type::i32()},
+                 {"y", Type::i32()},
+                 {"u", Type::i32()},
+                 {"v", Type::i32()},
+                 {"s", Type::i32()},
+                 {"t", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 0},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 0},
+                     {.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 1, .b = 2},
+                     {.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 1, .b = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 3, .b = 5},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 8, .a = 4, .b = 6},
+                     {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 7, .b = 8},
+                     {.op = Op::Ret, .a = 7}}}};
+      fn.members = {{.cls = "Pair", .field = "x"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "mutate";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"p", Type::ref_class("Pair")}, {"i", Type::i32()}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 0, .c = 1}, {.op = Op::Ret, .a = 1}}}};
+      fn.members = {{.cls = "Pair", .field = "x"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "barriers";
+      fn.ret = Type::i32();
+      fn.num_params = 4;
+      fn.regs = {{"p", Type::ref_class("Pair")},
+                 {"q", Type::ref_class("Pair")},
+                 {"a", Type::ref_array(Type::i32())},
+                 {"b", Type::ref_array(Type::i32())},
+                 {"x", Type::i32()},
+                 {"y", Type::i32()},
+                 {"z", Type::i32()},
+                 {"n", Type::i32()},
+                 {"m", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ArrayLen, .dst = 7, .a = 2},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 0},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 0, .imm = 1},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 1, .c = 5},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 0},
+                     {.op = Op::Call, .dst = 6},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 0},
+                     {.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 4, .a = 2},
+                     {.op = Op::ArrayStore, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .a = 3, .c = 5},
+                     {.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 2},
+                     {.op = Op::ArrayLen, .dst = 8, .a = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 7, .b = 8},
+                     {.op = Op::Ret, .a = 6}}}};
+      fn.calls = {{.callee = "mutate", .args = {1, 4}}};
+      fn.members = {{.cls = "Pair", .field = "x"}, {.cls = "Pair", .field = "y"}};
+    }
+  });
   auto optimized = [&](std::string_view name) {
     const Function& fn = *m.find(name);
     std::vector<std::span<const Instr>> code;
@@ -281,94 +332,112 @@ end
 }
 
 TEST(jit_ssa_loop_invariants) {
-  Module m = load(R"(
-class Scale
-  field factor: i32
-end
-
-fun sum(%n: i32, %x: i32): i32
-  regs %o: ref<Scale>, %a: ref<Array<i32>>, %i: i32, %s: i32, %c: bool, %v: i32, %len: i32
-entry:
-  %o = new Scale
-  field.store.i32 %o, Scale::factor, %x
-  %a = array.new.i32 %n
-  %i = const.i32 0
-  %s = const.i32 0
-  jmp head
-head:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %v = field.load.i32 %o, Scale::factor
-  %v = mul.i32 %v, 13
-  %len = array.len %a
-  %v = add.i32 %v, %len
-  %v = xor.i32 %v, %i
-  %s = add.i32 %s, %v
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-fun wide(%n: i32, %x: i64): i64
-  regs %i: i32, %s: i64, %c: bool, %v: i64
-entry:
-  %i = const.i32 0
-  %s = const.i64 0
-  jmp head
-head:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %v = mul.i64 %x, 3000000000
-  %s = add.i64 %s, %v
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-fun changing(%n: i32, %x: i32): i32
-  regs %o: ref<Scale>, %i: i32, %s: i32, %c: bool, %v: i32
-entry:
-  %o = new Scale
-  field.store.i32 %o, Scale::factor, %x
-  %i = const.i32 0
-  %s = const.i32 0
-  jmp head
-head:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %v = field.load.i32 %o, Scale::factor
-  field.store.i32 %o, Scale::factor, %i
-  %s = add.i32 %s, %v
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-fun conditional(%n: i32, %x: i32): i32
-  regs %a: ref<Array<i32>?>, %i: i32, %c: bool, %v: i32
-entry:
-  %a = const.null
-  %i = const.i32 0
-  %v = const.i32 0
-  jmp head
-head:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %v = div.i32 %x, %x
-  %v = array.len %a
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %v
-end
-)");
+  Module m = kit::test::fixture([](Module& m) {
+    m.classes.push_back({.name = "Scale", .fields = {{"factor", Type::i32()}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "sum";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"n", Type::i32()},
+                 {"x", Type::i32()},
+                 {"o", Type::ref_class("Scale")},
+                 {"a", Type::ref_array(Type::i32())},
+                 {"i", Type::i32()},
+                 {"s", Type::i32()},
+                 {"c", Type::bool_()},
+                 {"v", Type::i32()},
+                 {"len", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::New, .dst = 2},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 2, .c = 1, .imm = 1},
+                     {.op = Op::ArrayNew, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 0},
+                     {.op = Op::ConstI32, .dst = 4},
+                     {.op = Op::ConstI32, .dst = 5},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 4, .b = 0},
+                     {.op = Op::Br, .a = 6, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 2, .imm = 1},
+                     {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 7, .a = 7, .imm = 13},
+                     {.op = Op::ArrayLen, .dst = 8, .a = 3},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 7, .b = 8},
+                     {.op = Op::Xor, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 7, .b = 4},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 5, .b = 7},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 4, .a = 4, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 5}}}};
+      fn.members = {{.cls = "Scale", .field = ""}, {.cls = "Scale", .field = "factor"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "wide";
+      fn.ret = Type::i64();
+      fn.num_params = 2;
+      fn.regs = {{"n", Type::i32()}, {"x", Type::i64()},   {"i", Type::i32()},
+                 {"s", Type::i64()}, {"c", Type::bool_()}, {"v", Type::i64()}};
+      fn.blocks = {{"entry", {{.op = Op::ConstI32, .dst = 2}, {.op = Op::ConstI64, .dst = 3}, {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 2, .b = 0},
+                     {.op = Op::Br, .a = 4, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::Mul, .mod = kit::test::mod(TypeKind::I64), .flags = kImmB, .dst = 5, .a = 1, .imm = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I64), .dst = 3, .a = 3, .b = 5},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 3}}}};
+      fn.consts = {0, 3000000000};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "changing";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"n", Type::i32()}, {"x", Type::i32()}, {"o", Type::ref_class("Scale")},
+                 {"i", Type::i32()}, {"s", Type::i32()}, {"c", Type::bool_()},
+                 {"v", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::New, .dst = 2},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 2, .c = 1, .imm = 1},
+                     {.op = Op::ConstI32, .dst = 3},
+                     {.op = Op::ConstI32, .dst = 4},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 3, .b = 0},
+                     {.op = Op::Br, .a = 5, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 2, .imm = 1},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 2, .c = 3, .imm = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 4, .b = 6},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 3, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 4}}}};
+      fn.members = {{.cls = "Scale", .field = ""}, {.cls = "Scale", .field = "factor"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "conditional";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"n", Type::i32()}, {"x", Type::i32()},   {"a", Type::ref_array(Type::i32()).or_null()},
+                 {"i", Type::i32()}, {"c", Type::bool_()}, {"v", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstNull, .dst = 2},
+                     {.op = Op::ConstI32, .dst = 3},
+                     {.op = Op::ConstI32, .dst = 5},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 3, .b = 0},
+                     {.op = Op::Br, .a = 4, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::Div, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 1, .b = 1},
+                     {.op = Op::ArrayLen, .dst = 5, .a = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 3, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 5}}}};
+    }
+  });
   JitOptions fast;
   fast.tier_loops = fast.t1_loops = 2;
   fast.bet_samples = 1;

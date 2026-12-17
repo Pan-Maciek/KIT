@@ -5,7 +5,7 @@
 // errors and their traces (the inlined callee is still a frame of its own) stay as they
 // are, in a loop that is entered in the middle (OSR), with bets, under GC stress.
 TEST(jit_inline) {
-  Module m = load(kInline);
+  Module m = kInline();
   const Cfg stress{.heap = HeapOptions{.initial_size = 4096, .stress = true}, .repeat = 2};
   struct Case {
     std::string fn;

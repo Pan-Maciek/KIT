@@ -11,8 +11,8 @@
 // Code precompiled by one VM runs in another (whose bodies, MethodTables and
 // literals live at other addresses) and nothing is compiled again.
 TEST(jit_precompiled) {
-  auto check = [](std::string_view source, std::string_view entry, std::vector<Value> args) {
-    Module m = load(source);
+  auto check = [](Module (*source)(), std::string_view entry, std::vector<Value> args) {
+    Module m = source();
     m.entry = std::string(entry);
     Cfg cfg{.repeat = 2};
     std::vector<Outcome> base = run_all(m, entry, args, {}, cfg);
@@ -41,7 +41,8 @@ TEST(jit_precompiled) {
   };
   // Generics, virtual and interface calls, type tests, casts and errors.
   for (std::string_view entry : {"dispatch", "reified", "bad_cast", "defaults", "nested", "opt_ok", "opt_prim"})
-    check(test::kGenerics, entry, std::string_view(entry) == "nested" ? std::vector{Value::of_i32(10)} : std::vector<Value>{});
+    check(test::kGenerics, entry,
+          std::string_view(entry) == "nested" ? std::vector{Value::of_i32(10)} : std::vector<Value>{});
   check(test::kEqHash, "refs", {});
   check(kLazyInit, "live_across", {Value::of_i32(7)});
   check(kLazyInit, "cycle", {});
@@ -54,7 +55,7 @@ TEST(jit_precompiled) {
 // traces, exit codes.
 TEST(jit_tier_up) {
   struct Case {
-    std::string_view source;
+    Module (*source)();
     std::string fn;
     std::vector<Value> args;
     Cfg cfg = {};
@@ -64,7 +65,7 @@ TEST(jit_tier_up) {
   const Cfg no_env_stress{.heap = HeapOptions{.stress_from_env = false}, .repeat = 2};
   const Cfg overflow{.max_frames = 1000, .repeat = 2};
   std::vector<Case> cases;
-  auto add = [&](std::string_view src, std::string fn, std::vector<Value> args = {}, Cfg cfg = {}) {
+  auto add = [&](Module (*src)(), std::string fn, std::vector<Value> args = {}, Cfg cfg = {}) {
     cases.push_back({src, std::move(fn), std::move(args), cfg});
   };
   add(kLoops, "hot_loop", {Value::of_i32(200)});
@@ -94,15 +95,20 @@ TEST(jit_tier_up) {
 
   uint64_t tiered = 0, osr = 0;
   for (const Case& c : cases) {
-    Module m = load(c.source);
+    Module m = c.source();
     const std::vector<Outcome> base = run_all(m, c.fn, c.args, {}, c.cfg);
     // (T0 -> T1 calls and loops, T1 -> tier 2/3 calls and loops, samples tier 3 needs to bet.)
     struct Thresholds {
       uint32_t calls, loops, t1_calls, t1_loops, bet_samples;
     };
-    for (auto [calls, loops, t1_calls, t1_loops, bets] :
-         {Thresholds{0, 0, 0, 0, 1}, {1, 2, 1, 2, 1}, {3, 7, 5, 11, 2}, {0, 3, 4000, 4000, 1}, {50, 100, 3, 4, 3},
-          {1000000, 1000000, 1, 1, 1}, {0, 0, 0, 0, 500}, {2, 5, 2, 6, 1}}) {
+    for (auto [calls, loops, t1_calls, t1_loops, bets] : {Thresholds{0, 0, 0, 0, 1},
+                                                          {1, 2, 1, 2, 1},
+                                                          {3, 7, 5, 11, 2},
+                                                          {0, 3, 4000, 4000, 1},
+                                                          {50, 100, 3, 4, 3},
+                                                          {1000000, 1000000, 1, 1, 1},
+                                                          {0, 0, 0, 0, 500},
+                                                          {2, 5, 2, 6, 1}}) {
       JitOptions o;
       o.tier_calls = calls;
       o.tier_loops = loops;
@@ -116,8 +122,7 @@ TEST(jit_tier_up) {
       for (std::size_t i = 0; i < base.size(); ++i) {
         if (got[i].show() != base[i].show()) {
           std::println(stderr, "  {} (tier {}/{}/{}/{}, bets {}, call {}):\n  base: {}\n  got:  {}", c.fn, calls, loops,
-                       t1_calls, t1_loops, bets, i,
-                       base[i].show(), got[i].show());
+                       t1_calls, t1_loops, bets, i, base[i].show(), got[i].show());
           CHECK(false);
         }
       }
@@ -127,7 +132,7 @@ TEST(jit_tier_up) {
   CHECK(osr > 0);
 
   // A single call of a loop moves into the new code in the middle of the loop.
-  Module m = load(kLoops);
+  Module m = kLoops();
   JitOptions o;
   o.tier_calls = 1'000'000;
   o.tier_loops = 5;
@@ -143,21 +148,27 @@ TEST(jit_tier_up) {
   // Calls alone tier a body up, and later calls run the new code.
   o = {};
   o.tier_calls = 3;
-  Module calls = load(R"(
-fun triple(%x: i32): i32
-  regs %r: i32
-entry:
-  %r = mul.i32 %x, 3
-  ret %r
-end
-
-fun call_triple(%x: i32): i32
-  regs %r: i32
-entry:
-  %r = call triple(%x)
-  ret %r
-end
-)");
+  Module calls = kit::test::fixture([](Module& m) {
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "triple";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"x", Type::i32()}, {"r", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 0, .imm = 3},
+                     {.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "call_triple";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"x", Type::i32()}, {"r", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::Call, .dst = 1}, {.op = Op::Ret, .a = 1}}}};
+      fn.calls = {{.callee = "triple", .args = {0}}};
+    }
+  });
   Vm vm2(calls, {}, o);
   for (int i = 0; i < 10; ++i) CHECK_EQ(vm2.call("call_triple", std::vector{Value::of_i32(i)})->as_i32(), i * 3);
   CHECK_EQ(vm2.jit().stats().tiered, 1u);  // call_triple; triple has no frame to count in
@@ -166,63 +177,71 @@ end
 // Tier 3 code bets on what the profile showed and gives the bet up, without
 // changing what the program does, when it is wrong (docs/internals/jit.md, "Deoptimization").
 TEST(jit_deopt) {
-  Module m = load(R"(
-interface F
-  virtual f(): i32
-end
-class A
-  iface F
-  implement F::f[] = A.f
-end
-class B
-  iface F
-  implement F::f[] = B.f
-end
-
-fun A.f(%this: ref<A>): i32
-  regs %r: i32
-entry:
-  %r = const.i32 1
-  ret %r
-end
-
-fun B.f(%this: ref<B>): i32
-  regs %r: i32
-entry:
-  %r = const.i32 20
-  ret %r
-end
-
-fun call_f(%a: ref<F>): i32
-  regs %t: i32
-entry:
-  %t = call.iface F::f(%a)
-  ret %t
-end
-
-fun make(%k: i32): ref<F>
-  regs %a: ref<F>, %c: bool, %x: ref<A>, %y: ref<B>
-entry:
-  %c = eq.i32 %k, 0
-  br %c, isa, isb
-isa:
-  %x = new A
-  %a = mov %x
-  ret %a
-isb:
-  %y = new B
-  %a = mov %y
-  ret %a
-end
-
-fun run(%k: i32): i32
-  regs %a: ref<F>, %t: i32
-entry:
-  %a = call make(%k)
-  %t = call call_f(%a)
-  ret %t
-end
-)");
+  Module m = kit::test::fixture([](Module& m) {
+    m.classes.push_back({.name = "F",
+                         .fields = {},
+                         .is_interface = true,
+                         .vdecls = {{.name = "f", .params = {}, .ret = Type::i32(), .impl = ""}}});
+    m.classes.push_back({.name = "A",
+                         .fields = {},
+                         .iface_impls = {{.iface = "F", .entries = {{.name = "f", .sig = "[]", .impl = "A.f"}}}}});
+    m.classes.push_back({.name = "B",
+                         .fields = {},
+                         .iface_impls = {{.iface = "F", .entries = {{.name = "f", .sig = "[]", .impl = "B.f"}}}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "A.f";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"this", Type::ref_class("A")}, {"r", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::ConstI32, .dst = 1, .imm = 1}, {.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "B.f";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"this", Type::ref_class("B")}, {"r", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::ConstI32, .dst = 1, .imm = 20}, {.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "call_f";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"a", Type::ref_class("F")}, {"t", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::CallIface, .dst = 1}, {.op = Op::Ret, .a = 1}}}};
+      fn.calls = {{.callee = "F", .args = {0}, .method = "f"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "make";
+      fn.ret = Type::ref_class("F");
+      fn.num_params = 1;
+      fn.regs = {{"k", Type::i32()},
+                 {"a", Type::ref_class("F")},
+                 {"c", Type::bool_()},
+                 {"x", Type::ref_class("A")},
+                 {"y", Type::ref_class("B")}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 0},
+            {.op = Op::Br, .a = 2, .b = 1, .c = 2}}},
+          {"isa", {{.op = Op::New, .dst = 3}, {.op = Op::Mov, .dst = 1, .a = 3}, {.op = Op::Ret, .a = 1}}},
+          {"isb", {{.op = Op::New, .dst = 4, .imm = 1}, {.op = Op::Mov, .dst = 1, .a = 4}, {.op = Op::Ret, .a = 1}}}};
+      fn.members = {{.cls = "A", .field = ""}, {.cls = "B", .field = ""}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "run";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"k", Type::i32()}, {"a", Type::ref_class("F")}, {"t", Type::i32()}};
+      fn.blocks = {
+          {"entry", {{.op = Op::Call, .dst = 1}, {.op = Op::Call, .dst = 2, .imm = 1}, {.op = Op::Ret, .a = 2}}}};
+      fn.calls = {{.callee = "make", .args = {0}}, {.callee = "call_f", .args = {1}}};
+    }
+  });
   JitOptions o;
   o.tier_calls = 0;
   o.t1_calls = 3;

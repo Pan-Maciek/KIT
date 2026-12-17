@@ -3,305 +3,378 @@
 // Null and bounds checks proven redundant in SSA views (elide_checks): the loops that are provably in range lose
 // their checks, every other access keeps its check and raises as before.
 TEST(jit_elide_checks) {
-  Module m = load(R"(
-fun for_sum(%a: ref<Array<i32>>): i32
-  regs %s: i32, %i: i32, %n: i32, %c: bool, %v: i32
-entry:
-  %s = const.i32 0
-  %i = const.i32 0
-  %n = array.len %a
-  %c = lt.i32 %i, %n
-  br %c, init, done
-init:
-  %n = sub.i32 %n, 1
-  jmp body
-body:
-  %v = array.load.i32 %a, %i
-  %s = add.i32 %s, %v
-  jmp cont
-cont:
-  %c = eq.i32 %i, %n
-  br %c, done, inc
-inc:
-  %i = add.i32 %i, 1
-  jmp body
-done:
-  ret %s
-end
-
-fun previous_zero(%a: ref<Array<i32>>): i32
-  regs %s: i32, %i: i32, %n: i32, %c: bool, %v: i32
-entry:
-  %s = const.i32 0
-  %i = const.i32 0
-  %n = array.len %a
-  %c = lt.i32 %i, %n
-  br %c, init, done
-init:
-  %n = sub.i32 %n, 1
-  jmp body
-body:
-  %v = sub.i32 %i, 1
-  %v = array.load.i32 %a, %v
-  %s = add.i32 %s, %v
-  jmp cont
-cont:
-  %c = eq.i32 %i, %n
-  br %c, done, inc
-inc:
-  %i = add.i32 %i, 1
-  jmp body
-done:
-  ret %s
-end
-
-fun previous(%a: ref<Array<i32>>): i32
-  regs %s: i32, %i: i32, %n: i32, %c: bool, %v: i32
-entry:
-  %s = const.i32 0
-  %i = const.i32 1
-  %n = array.len %a
-  %c = lt.i32 %i, %n
-  br %c, init, done
-init:
-  %n = sub.i32 %n, 1
-  jmp body
-body:
-  %v = sub.i32 %i, 1
-  %v = array.load.i32 %a, %v
-  %s = add.i32 %s, %v
-  jmp cont
-cont:
-  %c = eq.i32 %i, %n
-  br %c, done, inc
-inc:
-  %i = add.i32 %i, 1
-  jmp body
-done:
-  ret %s
-end
-
-fun offsets(%a: ref<Array<i32>>): i32
-  regs %x: i32
-entry:
-  %x = array.load.i32 %a, 3
-  %x = array.load.i32 %a, 1
-  %x = array.load.i32 %a, 4
-  %x = array.load.i32 %a, -1
-  ret %x
-end
-
-fun while_sum(%a: ref<Array<i32>>): i32
-  regs %s: i32, %i: i32, %n: i32, %c: bool, %v: i32
-entry:
-  %s = const.i32 0
-  %i = const.i32 0
-  %n = array.len %a
-  jmp head
-head:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %v = array.load.i32 %a, %i
-  %s = add.i32 %s, %v
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-fun scale(%a: ref<Array<i32>>, %k: i32): i32
-  regs %i: i32, %n: i32, %c: bool, %v: i32, %w: i32
-entry:
-  %i = const.i32 0
-  %n = array.len %a
-  jmp head
-head:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %v = array.load.i32 %a, %i
-  %w = mul.i32 %v, %k
-  array.store.i32 %a, %i, %w
-  %v = array.load.i32 %a, %i
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  %w = array.load.i32 %a, 0
-  ret %w
-end
-
-; one past the end: the check must stay
-fun le_sum(%a: ref<Array<i32>>): i32
-  regs %s: i32, %i: i32, %n: i32, %c: bool, %v: i32
-entry:
-  %s = const.i32 0
-  %i = const.i32 0
-  %n = array.len %a
-  jmp head
-head:
-  %c = le.i32 %i, %n
-  br %c, body, done
-body:
-  %v = array.load.i32 %a, %i
-  %s = add.i32 %s, %v
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-; starts below zero
-fun neg_start(%a: ref<Array<i32>>, %from: i32): i32
-  regs %s: i32, %i: i32, %n: i32, %c: bool, %v: i32
-entry:
-  %s = const.i32 0
-  %i = mov %from
-  %n = array.len %a
-  jmp head
-head:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %v = array.load.i32 %a, %i
-  %s = add.i32 %s, %v
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-; a different array length
-fun other_len(%a: ref<Array<i32>>, %b: ref<Array<i32>>): i32
-  regs %s: i32, %i: i32, %n: i32, %c: bool, %v: i32
-entry:
-  %s = const.i32 0
-  %i = const.i32 0
-  %n = array.len %b
-  jmp head
-head:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %v = array.load.i32 %a, %i
-  %s = add.i32 %s, %v
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-; counts down, guarded by i >= 0, but may start past the end
-fun down(%a: ref<Array<i32>>, %start: i32): i32
-  regs %s: i32, %i: i32, %c: bool, %v: i32
-entry:
-  %s = const.i32 0
-  %i = mov %start
-  jmp head
-head:
-  %c = ge.i32 %i, 0
-  br %c, body, done
-body:
-  %v = array.load.i32 %a, %i
-  %s = add.i32 %s, %v
-  %i = sub.i32 %i, 1
-  jmp head
-done:
-  ret %s
-end
-
-fun nul_len(%a: ref<Array<i32>?>): i32
-  regs %n: i32
-entry:
-  %n = array.len %a
-  ret %n
-end
-
-fun first_twice(%a: ref<Array<i32>>, %i: i32): i32
-  regs %x: i32, %y: i32, %r: i32
-entry:
-  %x = array.load.i32 %a, %i
-  %y = array.load.i32 %a, %i
-  %r = add.i32 %x, %y
-  ret %r
-end
-
-fun make(%n: i32): ref<Array<i32>>
-  regs %a: ref<Array<i32>>, %i: i32, %c: bool
-entry:
-  %a = array.new.i32 %n
-  %i = const.i32 0
-  jmp head
-head:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  array.store.i32 %a, %i, %i
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %a
-end
-
-fun run(%which: i32, %n: i32, %x: i32): i32
-  regs %a: ref<Array<i32>>, %b: ref<Array<i32>>, %r: i32, %c: bool, %null: ref<Array<i32>?>, %three: i32
-entry:
-  %three = const.i32 3
-  %a = call make(%n)
-  %b = call make(%three)
-  %null = const.null
-  %c = eq.i32 %which, 0
-  br %c, c0, t1
-c0:
-  %r = call for_sum(%a)
-  ret %r
-t1:
-  %c = eq.i32 %which, 1
-  br %c, c1, t2
-c1:
-  %r = call while_sum(%a)
-  ret %r
-t2:
-  %c = eq.i32 %which, 2
-  br %c, c2, t3
-c2:
-  %r = call scale(%a, %x)
-  ret %r
-t3:
-  %c = eq.i32 %which, 3
-  br %c, c3, t4
-c3:
-  %r = call le_sum(%a)
-  ret %r
-t4:
-  %c = eq.i32 %which, 4
-  br %c, c4, t5
-c4:
-  %r = call neg_start(%a, %x)
-  ret %r
-t5:
-  %c = eq.i32 %which, 5
-  br %c, c5, t6
-c5:
-  %r = call other_len(%a, %b)
-  ret %r
-t6:
-  %c = eq.i32 %which, 6
-  br %c, c6, t7
-c6:
-  %r = call down(%a, %x)
-  ret %r
-t7:
-  %c = eq.i32 %which, 7
-  br %c, c7, t8
-c7:
-  %r = call first_twice(%a, %x)
-  ret %r
-t8:
-  %r = call nul_len(%null)
-  ret %r
-end
-)");
+  Module m = kit::test::fixture([](Module& m) {
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "for_sum";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"a", Type::ref_array(Type::i32())},
+                 {"s", Type::i32()},
+                 {"i", Type::i32()},
+                 {"n", Type::i32()},
+                 {"c", Type::bool_()},
+                 {"v", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 1},
+                     {.op = Op::ConstI32, .dst = 2},
+                     {.op = Op::ArrayLen, .dst = 3, .a = 0},
+                     {.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 2, .b = 3},
+                     {.op = Op::Br, .a = 4, .b = 1, .c = 5}}},
+                   {"init",
+                    {{.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 3, .imm = 1},
+                     {.op = Op::Jmp, .b = 2}}},
+                   {"body",
+                    {{.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 0, .b = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 1, .b = 5},
+                     {.op = Op::Jmp, .b = 3}}},
+                   {"cont",
+                    {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 2, .b = 3},
+                     {.op = Op::Br, .a = 4, .b = 5, .c = 4}}},
+                   {"inc",
+                    {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 2}}},
+                   {"done", {{.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "previous_zero";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"a", Type::ref_array(Type::i32())},
+                 {"s", Type::i32()},
+                 {"i", Type::i32()},
+                 {"n", Type::i32()},
+                 {"c", Type::bool_()},
+                 {"v", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 1},
+                     {.op = Op::ConstI32, .dst = 2},
+                     {.op = Op::ArrayLen, .dst = 3, .a = 0},
+                     {.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 2, .b = 3},
+                     {.op = Op::Br, .a = 4, .b = 1, .c = 5}}},
+                   {"init",
+                    {{.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 3, .imm = 1},
+                     {.op = Op::Jmp, .b = 2}}},
+                   {"body",
+                    {{.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 2, .imm = 1},
+                     {.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 0, .b = 5},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 1, .b = 5},
+                     {.op = Op::Jmp, .b = 3}}},
+                   {"cont",
+                    {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 2, .b = 3},
+                     {.op = Op::Br, .a = 4, .b = 5, .c = 4}}},
+                   {"inc",
+                    {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 2}}},
+                   {"done", {{.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "previous";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"a", Type::ref_array(Type::i32())},
+                 {"s", Type::i32()},
+                 {"i", Type::i32()},
+                 {"n", Type::i32()},
+                 {"c", Type::bool_()},
+                 {"v", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 1},
+                     {.op = Op::ConstI32, .dst = 2, .imm = 1},
+                     {.op = Op::ArrayLen, .dst = 3, .a = 0},
+                     {.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 2, .b = 3},
+                     {.op = Op::Br, .a = 4, .b = 1, .c = 5}}},
+                   {"init",
+                    {{.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 3, .imm = 1},
+                     {.op = Op::Jmp, .b = 2}}},
+                   {"body",
+                    {{.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 2, .imm = 1},
+                     {.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 0, .b = 5},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 1, .b = 5},
+                     {.op = Op::Jmp, .b = 3}}},
+                   {"cont",
+                    {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 2, .b = 3},
+                     {.op = Op::Br, .a = 4, .b = 5, .c = 4}}},
+                   {"inc",
+                    {{.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 2}}},
+                   {"done", {{.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "offsets";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"a", Type::ref_array(Type::i32())}, {"x", Type::i32()}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 0, .imm = 3},
+            {.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 0, .imm = 1},
+            {.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 0, .imm = 4},
+            {.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 0, .imm = -1},
+            {.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "while_sum";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"a", Type::ref_array(Type::i32())},
+                 {"s", Type::i32()},
+                 {"i", Type::i32()},
+                 {"n", Type::i32()},
+                 {"c", Type::bool_()},
+                 {"v", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 1},
+                     {.op = Op::ConstI32, .dst = 2},
+                     {.op = Op::ArrayLen, .dst = 3, .a = 0},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 2, .b = 3},
+                     {.op = Op::Br, .a = 4, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 0, .b = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 1, .b = 5},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "scale";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"a", Type::ref_array(Type::i32())},
+                 {"k", Type::i32()},
+                 {"i", Type::i32()},
+                 {"n", Type::i32()},
+                 {"c", Type::bool_()},
+                 {"v", Type::i32()},
+                 {"w", Type::i32()}};
+      fn.blocks = {
+          {"entry", {{.op = Op::ConstI32, .dst = 2}, {.op = Op::ArrayLen, .dst = 3, .a = 0}, {.op = Op::Jmp, .b = 1}}},
+          {"head",
+           {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 2, .b = 3},
+            {.op = Op::Br, .a = 4, .b = 2, .c = 3}}},
+          {"body",
+           {{.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 0, .b = 2},
+            {.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 5, .b = 1},
+            {.op = Op::ArrayStore, .mod = kit::test::mod(TypeKind::I32), .a = 0, .b = 2, .c = 6},
+            {.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 0, .b = 2},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+            {.op = Op::Jmp, .b = 1}}},
+          {"done",
+           {{.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 0},
+            {.op = Op::Ret, .a = 6}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "le_sum";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"a", Type::ref_array(Type::i32())},
+                 {"s", Type::i32()},
+                 {"i", Type::i32()},
+                 {"n", Type::i32()},
+                 {"c", Type::bool_()},
+                 {"v", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 1},
+                     {.op = Op::ConstI32, .dst = 2},
+                     {.op = Op::ArrayLen, .dst = 3, .a = 0},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Le, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 2, .b = 3},
+                     {.op = Op::Br, .a = 4, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 0, .b = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 1, .b = 5},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "neg_start";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"a", Type::ref_array(Type::i32())},
+                 {"from", Type::i32()},
+                 {"s", Type::i32()},
+                 {"i", Type::i32()},
+                 {"n", Type::i32()},
+                 {"c", Type::bool_()},
+                 {"v", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 2},
+                     {.op = Op::Mov, .dst = 3, .a = 1},
+                     {.op = Op::ArrayLen, .dst = 4, .a = 0},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 3, .b = 4},
+                     {.op = Op::Br, .a = 5, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 0, .b = 3},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 6},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 3, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 2}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "other_len";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"a", Type::ref_array(Type::i32())},
+                 {"b", Type::ref_array(Type::i32())},
+                 {"s", Type::i32()},
+                 {"i", Type::i32()},
+                 {"n", Type::i32()},
+                 {"c", Type::bool_()},
+                 {"v", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 2},
+                     {.op = Op::ConstI32, .dst = 3},
+                     {.op = Op::ArrayLen, .dst = 4, .a = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 3, .b = 4},
+                     {.op = Op::Br, .a = 5, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 0, .b = 3},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 6},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 3, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 2}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "down";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"a", Type::ref_array(Type::i32())},
+                 {"start", Type::i32()},
+                 {"s", Type::i32()},
+                 {"i", Type::i32()},
+                 {"c", Type::bool_()},
+                 {"v", Type::i32()}};
+      fn.blocks = {
+          {"entry", {{.op = Op::ConstI32, .dst = 2}, {.op = Op::Mov, .dst = 3, .a = 1}, {.op = Op::Jmp, .b = 1}}},
+          {"head",
+           {{.op = Op::Ge, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 4, .a = 3},
+            {.op = Op::Br, .a = 4, .b = 2, .c = 3}}},
+          {"body",
+           {{.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 0, .b = 3},
+            {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 2, .b = 5},
+            {.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 3, .imm = 1},
+            {.op = Op::Jmp, .b = 1}}},
+          {"done", {{.op = Op::Ret, .a = 2}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "nul_len";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"a", Type::ref_array(Type::i32()).or_null()}, {"n", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::ArrayLen, .dst = 1, .a = 0}, {.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "first_twice";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"a", Type::ref_array(Type::i32())},
+                 {"i", Type::i32()},
+                 {"x", Type::i32()},
+                 {"y", Type::i32()},
+                 {"r", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 0, .b = 1},
+                     {.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 0, .b = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 2, .b = 3},
+                     {.op = Op::Ret, .a = 4}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "make";
+      fn.ret = Type::ref_array(Type::i32());
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()}, {"a", Type::ref_array(Type::i32())}, {"i", Type::i32()}, {"c", Type::bool_()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ArrayNew, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 0},
+                     {.op = Op::ConstI32, .dst = 2},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 2, .b = 0},
+                     {.op = Op::Br, .a = 3, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::ArrayStore, .mod = kit::test::mod(TypeKind::I32), .a = 1, .b = 2, .c = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 2, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 1}}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "run";
+      fn.ret = Type::i32();
+      fn.num_params = 3;
+      fn.regs = {{"which", Type::i32()},
+                 {"n", Type::i32()},
+                 {"x", Type::i32()},
+                 {"a", Type::ref_array(Type::i32())},
+                 {"b", Type::ref_array(Type::i32())},
+                 {"r", Type::i32()},
+                 {"c", Type::bool_()},
+                 {"null", Type::ref_array(Type::i32()).or_null()},
+                 {"three", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 8, .imm = 3},
+                     {.op = Op::Call, .dst = 3},
+                     {.op = Op::Call, .dst = 4, .imm = 1},
+                     {.op = Op::ConstNull, .dst = 7},
+                     {.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 0},
+                     {.op = Op::Br, .a = 6, .b = 1, .c = 2}}},
+                   {"c0", {{.op = Op::Call, .dst = 5, .imm = 2}, {.op = Op::Ret, .a = 5}}},
+                   {"t1",
+                    {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 0, .imm = 1},
+                     {.op = Op::Br, .a = 6, .b = 3, .c = 4}}},
+                   {"c1", {{.op = Op::Call, .dst = 5, .imm = 3}, {.op = Op::Ret, .a = 5}}},
+                   {"t2",
+                    {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 0, .imm = 2},
+                     {.op = Op::Br, .a = 6, .b = 5, .c = 6}}},
+                   {"c2", {{.op = Op::Call, .dst = 5, .imm = 4}, {.op = Op::Ret, .a = 5}}},
+                   {"t3",
+                    {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 0, .imm = 3},
+                     {.op = Op::Br, .a = 6, .b = 7, .c = 8}}},
+                   {"c3", {{.op = Op::Call, .dst = 5, .imm = 5}, {.op = Op::Ret, .a = 5}}},
+                   {"t4",
+                    {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 0, .imm = 4},
+                     {.op = Op::Br, .a = 6, .b = 9, .c = 10}}},
+                   {"c4", {{.op = Op::Call, .dst = 5, .imm = 6}, {.op = Op::Ret, .a = 5}}},
+                   {"t5",
+                    {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 0, .imm = 5},
+                     {.op = Op::Br, .a = 6, .b = 11, .c = 12}}},
+                   {"c5", {{.op = Op::Call, .dst = 5, .imm = 7}, {.op = Op::Ret, .a = 5}}},
+                   {"t6",
+                    {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 0, .imm = 6},
+                     {.op = Op::Br, .a = 6, .b = 13, .c = 14}}},
+                   {"c6", {{.op = Op::Call, .dst = 5, .imm = 8}, {.op = Op::Ret, .a = 5}}},
+                   {"t7",
+                    {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 0, .imm = 7},
+                     {.op = Op::Br, .a = 6, .b = 15, .c = 16}}},
+                   {"c7", {{.op = Op::Call, .dst = 5, .imm = 9}, {.op = Op::Ret, .a = 5}}},
+                   {"t8", {{.op = Op::Call, .dst = 5, .imm = 10}, {.op = Op::Ret, .a = 5}}}};
+      fn.calls = {{.callee = "make", .args = {1}},         {.callee = "make", .args = {8}},
+                  {.callee = "for_sum", .args = {3}},      {.callee = "while_sum", .args = {3}},
+                  {.callee = "scale", .args = {3, 2}},     {.callee = "le_sum", .args = {3}},
+                  {.callee = "neg_start", .args = {3, 2}}, {.callee = "other_len", .args = {3, 4}},
+                  {.callee = "down", .args = {3, 2}},      {.callee = "first_twice", .args = {3, 2}},
+                  {.callee = "nul_len", .args = {7}}};
+    }
+  });
   uint64_t elided = 0;
   for (int which = 0; which <= 8; ++which) {
     for (int n : {0, 1, 5, 40}) {
@@ -326,8 +399,8 @@ end
             elided += stats.checks_elided;
             for (std::size_t i = 0; i < base.size(); ++i) {
               if (got[i].show() != base[i].show()) {
-                std::println(stderr, "  run({}, {}, {}) tier {}/{}/{}/{} inlining {}:\n  base: {}\n  got:  {}", which, n, x,
-                             calls, loops, t1_calls, t1_loops, inlining, base[i].show(), got[i].show());
+                std::println(stderr, "  run({}, {}, {}) tier {}/{}/{}/{} inlining {}:\n  base: {}\n  got:  {}", which,
+                             n, x, calls, loops, t1_calls, t1_loops, inlining, base[i].show(), got[i].show());
                 CHECK(false);
               }
             }
@@ -350,15 +423,15 @@ end
     CHECK_EQ(verify_ssa(*ssa), std::string());
     return n;
   };
-  CHECK_EQ(count("for_sum"), 2u);   // null and bounds
+  CHECK_EQ(count("for_sum"), 2u);  // null and bounds
   CHECK_EQ(count("previous"), 2u);
   CHECK_EQ(count("previous_zero"), 1u);  // i - 1 can be negative
-  CHECK_EQ(count("offsets"), 4u);  // three null checks, only index 1 in bounds
+  CHECK_EQ(count("offsets"), 4u);        // three null checks, only index 1 in bounds
   CHECK_EQ(count("while_sum"), 2u);
-  CHECK_EQ(count("scale"), 7u);     // 3 null and 3 bounds checks in the loop, the null check after it; index 0 stays
-  CHECK_EQ(count("le_sum"), 1u);    // only the null check: index n is out of range
+  CHECK_EQ(count("scale"), 7u);   // 3 null and 3 bounds checks in the loop, the null check after it; index 0 stays
+  CHECK_EQ(count("le_sum"), 1u);  // only the null check: index n is out of range
   CHECK_EQ(count("neg_start"), 1u);
-  CHECK_EQ(count("other_len"), 0u);  // i < len(b) says nothing about a
-  CHECK_EQ(count("down"), 0u);       // i >= 0 but nothing bounds it above
+  CHECK_EQ(count("other_len"), 0u);    // i < len(b) says nothing about a
+  CHECK_EQ(count("down"), 0u);         // i >= 0 but nothing bounds it above
   CHECK_EQ(count("first_twice"), 0u);  // CSE removed the entire second load
 }

@@ -12,7 +12,7 @@ bool gc_stress_env() {
 }
 
 const Module& exceptions_module() {
-  static const Module m = load(kExceptions);
+  static const Module m = kExceptions();
   return m;
 }
 
@@ -68,17 +68,25 @@ std::vector<Expected> expected_cases() {
       {"spin", {i32(100)}, 4150},
       {"structs", {Value::of_i64(4)}, 47},
       {"generics", {i32(90)}, 8295},
-      {"uncaught", {i32(3)}, 0, "uncaught exception Boom: kaboom\n  at via (block 'try')\n  at uncaught (block 'entry')"},
-      {"uncaught_bare", {i32(2)}, 0, "uncaught exception Other\n  at raise (block 'some')\n  at uncaught_bare (block 'entry')"},
+      {"uncaught",
+       {i32(3)},
+       0,
+       "uncaught exception Boom: kaboom\n  at via (block 'try')\n  at uncaught (block 'entry')"},
+      {"uncaught_bare",
+       {i32(2)},
+       0,
+       "uncaught exception Other\n  at raise (block 'some')\n  at uncaught_bare (block 'entry')"},
       {"throw_null", {}, 0, "null reference in 'throw'\n  at throw_null (block 'entry')"},
   };
 }
 
 void check_outcome(const Expected& c, const Outcome& oc, std::string_view what) {
-  const bool ok = c.error.empty()
-                      ? oc.ok && static_cast<int64_t>(oc.value.type == Type::i64() ? oc.value.bits
-                                                                                   : static_cast<uint64_t>(int64_t{oc.value.as_i32()})) == c.value
-                      : !oc.ok && oc.error == c.error;
+  const bool ok =
+      c.error.empty()
+          ? oc.ok && static_cast<int64_t>(oc.value.type == Type::i64()
+                                              ? oc.value.bits
+                                              : static_cast<uint64_t>(int64_t{oc.value.as_i32()})) == c.value
+          : !oc.ok && oc.error == c.error;
   if (!ok) std::println(stderr, "  {} ({}): {}", c.fn, what, oc.show());
   CHECK(ok);
 }
@@ -137,7 +145,8 @@ TEST(jit_exceptions_tiers_eager) {
 
 TEST(jit_exceptions_tiers_osr_and_bets) {
   TierStats totals;
-  run_tier_suite({Thresholds{3, 7, 5, 11, 2}, Thresholds{0, 3, 4000, 4000, 1}, Thresholds{2, 5, 2, 6, 500}}, Cfg{}, totals);
+  run_tier_suite({Thresholds{3, 7, 5, 11, 2}, Thresholds{0, 3, 4000, 4000, 1}, Thresholds{2, 5, 2, 6, 500}}, Cfg{},
+                 totals);
   CHECK(totals.inlined > 0);
   CHECK(totals.ssa_views > 0);
   CHECK(totals.osr > 0);
@@ -173,112 +182,124 @@ TEST(jit_exceptions_stress) {
 
 // An exception out of a global's initializer, caught by the code that read the global.
 TEST(jit_exceptions_initializer) {
-  Module m = load(kExceptions);
+  Module m = kExceptions();
   const Cfg stress{.heap = HeapOptions{.initial_size = 4096, .stress = true}, .repeat = 1};
   for (const Cfg& cfg : {Cfg{.repeat = 1}, stress}) CHECK_EQ(same(m, "from_init", {}, cfg).as_i32(), 5);
 }
 
 // The handler table has a text form that reads back as it was written.
-TEST(jit_exceptions_text) {
-  const std::string text = print_module(load(kExceptions));
-  CHECK(text.find("  catch BoomKind [try, yes] -> handler(%ex)\n") != std::string::npos);
-  CHECK(text.find("  catch BoomKind [inner, inner] -> on_boom(%b)\n  catch BoomKind [outer, done_boom] -> on_again(%any)\nend") !=
-        std::string::npos);
-  CHECK(text.find("throw %e") != std::string::npos);
-  CHECK_EQ(print_module(load(text)), text);
-}
 
 namespace {
 
-constexpr std::string_view kBoundary = R"(
-extern fun test.callback(%x: i32): i32
-extern fun test.noop(%x: i32): i32
-
-class Exception
-  field code: i32
-end
-
-class Node
-  field v: i32
-end
-
-; Throws an exception whose code is %x, if that is negative.
-fun inner(%x: i32): i32
-  regs %r: i32, %c: bool, %e: ref<Exception>
-entry:
-  %c = lt.i32 %x, 0
-  br %c, bad, good
-bad:
-  %e = new Exception
-  field.store.i32 %e, Exception::code, %x
-  throw %e
-good:
-  %r = mul.i32 %x, 2
-  ret %r
-end
-
-fun garbage(%n: i32): i32
-  regs %i: i32, %more: bool, %node: ref<Node>
-entry:
-  %i = const.i32 0
-  jmp head
-head:
-  %more = lt.i32 %i, %n
-  br %more, body, done
-body:
-  %node = new Node
-  %i = add.i32 %i, 1
-  jmp head
-done:
-  ret %i
-end
-
-; Kit code a native runs while an exception is on its way, calling a native of its own.
-fun cleanup(%x: i32): i32
-  regs %r: i32
-entry:
-  %r = call test.noop(%x)
-  ret %r
-end
-
-; Through %x natives that each re-enter, down to a throw.
-fun level(%x: i32): i32
-  regs %r: i32, %c: bool, %y: i32
-entry:
-  %c = gt.i32 %x, 0
-  br %c, more, bottom
-more:
-  %y = sub.i32 %x, 1
-  %r = call test.callback(%y)
-  ret %r
-bottom:
-  %y = const.i32 -1
-  %r = call inner(%y)
-  ret %r
-end
-
-fun guarded(%x: i32): i32
-  regs %r: i32, %c: i32, %ex: ref<Exception>
-entry:
-  %r = const.i32 100
-  jmp try
-try:
-  %r = call test.callback(%x)
-  ret %r
-handler:
-  %c = field.load.i32 %ex, Exception::code
-  %r = add.i32 %r, %c
-  ret %r
-  catch Exception [try, try] -> handler(%ex)
-end
-
-fun unguarded(%x: i32): i32
-  regs %r: i32
-entry:
-  %r = call test.callback(%x)
-  ret %r
-end
-)";
+const auto kBoundary = [] {
+  return kit::test::fixture([](Module& m) {
+    m.classes.push_back({.name = "Exception", .fields = {{"code", Type::i32()}}});
+    m.classes.push_back({.name = "Node", .fields = {{"v", Type::i32()}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "test.callback";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.binding_kind = BindingKind::Native;
+      fn.regs = {{"x", Type::i32()}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "test.noop";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.binding_kind = BindingKind::Native;
+      fn.regs = {{"x", Type::i32()}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "inner";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"x", Type::i32()}, {"r", Type::i32()}, {"c", Type::bool_()}, {"e", Type::ref_class("Exception")}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 0},
+                     {.op = Op::Br, .a = 2, .b = 1, .c = 2}}},
+                   {"bad",
+                    {{.op = Op::New, .dst = 3},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 3, .c = 0, .imm = 1},
+                     {.op = Op::Throw, .a = 3}}},
+                   {"good",
+                    {{.op = Op::Mul, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 0, .imm = 2},
+                     {.op = Op::Ret, .a = 1}}}};
+      fn.members = {{.cls = "Exception", .field = ""}, {.cls = "Exception", .field = "code"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "garbage";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()}, {"i", Type::i32()}, {"more", Type::bool_()}, {"node", Type::ref_class("Node")}};
+      fn.blocks = {{"entry", {{.op = Op::ConstI32, .dst = 1}, {.op = Op::Jmp, .b = 1}}},
+                   {"head",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 1, .b = 0},
+                     {.op = Op::Br, .a = 2, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::New, .dst = 3},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 1, .a = 1, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 1}}}};
+      fn.members = {{.cls = "Node", .field = ""}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "cleanup";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"x", Type::i32()}, {"r", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::Call, .dst = 1}, {.op = Op::Ret, .a = 1}}}};
+      fn.calls = {{.callee = "test.noop", .args = {0}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "level";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"x", Type::i32()}, {"r", Type::i32()}, {"c", Type::bool_()}, {"y", Type::i32()}};
+      fn.blocks = {
+          {"entry",
+           {{.op = Op::Gt, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 2, .a = 0},
+            {.op = Op::Br, .a = 2, .b = 1, .c = 2}}},
+          {"more",
+           {{.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 0, .imm = 1},
+            {.op = Op::Call, .dst = 1},
+            {.op = Op::Ret, .a = 1}}},
+          {"bottom",
+           {{.op = Op::ConstI32, .dst = 3, .imm = -1}, {.op = Op::Call, .dst = 1, .imm = 1}, {.op = Op::Ret, .a = 1}}}};
+      fn.calls = {{.callee = "test.callback", .args = {3}}, {.callee = "inner", .args = {3}}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "guarded";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"x", Type::i32()}, {"r", Type::i32()}, {"c", Type::i32()}, {"ex", Type::ref_class("Exception")}};
+      fn.blocks = {{"entry", {{.op = Op::ConstI32, .dst = 1, .imm = 100}, {.op = Op::Jmp, .b = 1}}},
+                   {"try", {{.op = Op::Call, .dst = 1}, {.op = Op::Ret, .a = 1}}},
+                   {"handler",
+                    {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 2, .a = 3},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 1, .a = 1, .b = 2},
+                     {.op = Op::Ret, .a = 1}}}};
+      fn.calls = {{.callee = "test.callback", .args = {0}}};
+      fn.members = {{.cls = "Exception", .field = "code"}};
+      fn.handlers = {{.start_block = 1, .end_block = 2, .catch_class = "Exception", .handler_block = 2, .ex_reg = 3}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "unguarded";
+      fn.ret = Type::i32();
+      fn.num_params = 1;
+      fn.regs = {{"x", Type::i32()}, {"r", Type::i32()}};
+      fn.blocks = {{"entry", {{.op = Op::Call, .dst = 1}, {.op = Op::Ret, .a = 1}}}};
+      fn.calls = {{.callee = "test.callback", .args = {0}}};
+    }
+  });
+};
 
 enum class Native { PassOn, AddContext, Swallow, SwallowThenFail };
 Native native_mode = Native::PassOn;
@@ -292,10 +313,14 @@ std::expected<Value, std::string> callback(NativeContext& ctx, std::span<const V
   if (!g) return g;
   if (auto c = ctx.vm.call("cleanup", std::vector{args[0]}); !c) return c;
   switch (native_mode) {
-    case Native::PassOn: return std::unexpected(r.error());
-    case Native::AddContext: return std::unexpected("callback failed: " + r.error());
-    case Native::Swallow: return Value::of_i32(7);
-    case Native::SwallowThenFail: return std::unexpected("something else");
+    case Native::PassOn:
+      return std::unexpected(r.error());
+    case Native::AddContext:
+      return std::unexpected("callback failed: " + r.error());
+    case Native::Swallow:
+      return Value::of_i32(7);
+    case Native::SwallowThenFail:
+      return std::unexpected("something else");
   }
   return std::unexpected("unreachable");
 }
@@ -305,13 +330,16 @@ std::expected<Value, std::string> callback(NativeContext& ctx, std::span<const V
 // An exception thrown in an entry a native made goes on unwinding in the caller's entry when the
 // native passes the error on; no C++ frame is jumped over.
 TEST(jit_exceptions_native_boundary) {
-  Module m = load(kBoundary);
+  Module m = kBoundary();
   auto run = [&](HeapOptions heap, JitOptions options) {
     Vm vm(m, heap, std::move(options));
     vm.register_native("test.callback", NativeEntry{{Type::i32()}, Type::i32(), callback});
-    vm.register_native("test.noop", NativeEntry{{Type::i32()}, Type::i32(),
-                                                [](NativeContext&, std::span<const Value> args)
-                                                    -> std::expected<Value, std::string> { return args[0]; }});
+    vm.register_native(
+        "test.noop", NativeEntry{{Type::i32()},
+                                 Type::i32(),
+                                 [](NativeContext&, std::span<const Value> args) -> std::expected<Value, std::string> {
+                                   return args[0];
+                                 }});
     auto call = [&](std::string_view fn, int32_t x) { return vm.call(fn, std::vector{Value::of_i32(x)}); };
     auto value = [&](std::string_view fn, int32_t x) {
       auto r = call(fn, x);
@@ -333,8 +361,9 @@ TEST(jit_exceptions_native_boundary) {
                "uncaught exception Exception\n  at inner (block 'bad')\n  at unguarded (block 'entry')");
       native_mode = Native::AddContext;
       CHECK_EQ(value("guarded", -6), 94);
-      CHECK_EQ(error("unguarded", -6),
-               "callback failed: uncaught exception Exception\n  at inner (block 'bad')\n  at unguarded (block 'entry')");
+      CHECK_EQ(
+          error("unguarded", -6),
+          "callback failed: uncaught exception Exception\n  at inner (block 'bad')\n  at unguarded (block 'entry')");
       native_mode = Native::Swallow;
       CHECK_EQ(value("guarded", -5), 7);
       native_mode = Native::SwallowThenFail;

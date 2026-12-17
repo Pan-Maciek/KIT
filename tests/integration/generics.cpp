@@ -4,8 +4,7 @@
 
 #include "generic_modules.h"
 #include "image/image.h"
-#include "ir/parser.h"
-#include "ir/printer.h"
+#include "support/fixture.h"
 #include "runtime/object.h"
 #include "test.h"
 #include "vm/vm.h"
@@ -15,13 +14,6 @@ using kit::test::kEqHash;
 using kit::test::kGenerics;
 
 namespace {
-
-Module load(std::string_view src) {
-  auto m = parse_module(src, "t.kir");
-  if (!m) std::println(stderr, "  {}", m.error());
-  REQUIRE(m.has_value());
-  return std::move(*m);
-}
 
 // Runs fn with a normal heap and in GC stress mode; both must agree.
 Value run(const Module& m, std::string_view fn, std::vector<Value> args = {}, std::string* out = nullptr) {
@@ -61,7 +53,7 @@ void expect_contains(const std::string& haystack, std::string_view needle) {
 }  // namespace
 
 TEST(generics_default_and_nullable_params) {
-  Module m = load(kGenerics);
+  Module m = kGenerics();
   CHECK_EQ(run(m, "defaults").as_i32(), 0);
   expect_contains(run_error(m, "read_cleared"), "uninitialized non-null value in 'array.load.ref'");
   CHECK_EQ(run(m, "opt_ok").as_i32(), 3);
@@ -73,7 +65,7 @@ TEST(generics_default_and_nullable_params) {
 // One MethodTable and layout per exact instantiation. The outer nullable bit
 // shares a table; argument nullability does not.
 TEST(generics_method_tables) {
-  Module m = load(kGenerics);
+  Module m = kGenerics();
   TypeTable t(m);
   auto box = [&](Type arg) { return t.mt_for(Type::ref_class("Box", std::vector{arg})); };
   const std::byte* const base = t.mt_base();
@@ -135,7 +127,7 @@ TEST(generics_method_tables) {
 }
 
 TEST(generics_gc_stress_mixed) {
-  Module m = load(kGenerics);
+  Module m = kGenerics();
   Vm vm(m, HeapOptions{.initial_size = 4096, .stress = true});
   for (int round = 0; round < 3; ++round) {
     CHECK_EQ(vm.call("sum_nodes", std::vector{Value::of_i32(200)})->as_i32(), 19900 + 400);
@@ -146,34 +138,8 @@ TEST(generics_gc_stress_mixed) {
   CHECK(vm.heap().stats().collections > 100);
 }
 
-TEST(generics_text_and_image_round_trip) {
-  auto m1 = parse_module(kGenerics, "g.kir");
-  REQUIRE(m1.has_value());
-  std::string text = print_module(*m1);
-  auto m2 = parse_module(text, "g2.kir");
-  if (!m2) std::println(stderr, "  {}\n{}", m2.error(), text);
-  REQUIRE(m2.has_value());
-  CHECK(*m1 == *m2);
-  CHECK_EQ(print_module(*m2), text);
-  expect_contains(text, "class Pair<#A, #B>\n");
-  expect_contains(text, "fun Vec.push<this #T>(%this: ref<Vec<#T>>, %x: #T)\n");
-  expect_contains(text, "fun get_iface<#G: ref<Getter<i32>>>(%g: #G): i32\n");
-  expect_contains(text, "%v = call.iface Getter<i32>::get(%g)");
-  expect_contains(text, "%outer = call Vec.new<Vec<i32>>()");
-  expect_contains(text, "%v = field.load.t %this, Box<#T>::value");
-  expect_contains(text, "%b = is.type %o, ref<Box<#T>>");
-  CHECK_EQ(run(*m1, "dispatch").as_i32(), 22211);
-}
-
 TEST(generics_eq_hash) {
-  Module m = load(kEqHash);
+  Module m = kEqHash();
   CHECK_EQ(run(m, "prims").as_i32(), 70001 + 300000 + 2000000 + 1231 + 7 * 10000000);
   CHECK_EQ(run(m, "refs").as_i32(), 155 + 8000 + 1);
-  // Text and image round trips.
-  std::string text = print_module(m);
-  expect_contains(text, "%r = call.t Any::equals(%a, %b)");
-  auto m2 = parse_module(text, "t2.kir");
-  REQUIRE(m2.has_value());
-  CHECK(*m2 == m);
 }
-

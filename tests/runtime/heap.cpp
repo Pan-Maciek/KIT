@@ -4,8 +4,9 @@
 #include <cstdlib>
 #include <format>
 
+#include "compiler/support.h"
 #include "ir/link.h"
-#include "ir/parser.h"
+#include "support/fixture.h"
 #include "runtime/heap.h"
 #include "runtime/layout.h"
 #include "runtime/log.h"
@@ -16,13 +17,6 @@ using namespace kit;
 
 namespace {
 
-Module load_ir(std::string_view src) {
-  auto m = parse_module(src, "heap.kir");
-  if (!m) std::println(stderr, "  {}", m.error());
-  REQUIRE(m.has_value());
-  return std::move(*m);
-}
-
 // True when KIT_GC_STRESS=1 forces stress mode on every heap: the "normal"
 // runs below then use the small stress-mode sizes too (stress is quadratic).
 bool forced_stress() {
@@ -31,7 +25,9 @@ bool forced_stress() {
 }
 
 // A small heap so that even modest programs collect (and grow) many times.
-HeapOptions small_heap(bool stress) { return {.initial_size = 4096, .max_size = 64 << 20, .stress = stress}; }
+HeapOptions small_heap(bool stress) {
+  return {.initial_size = 4096, .max_size = 64 << 20, .stress = stress};
+}
 
 Value run_gc(const Module& m, std::string_view fn, std::vector<Value> args, bool stress, HeapStats* stats = nullptr) {
   Vm vm(m, small_heap(stress));
@@ -101,7 +97,8 @@ TEST(layout_small_classes) {
   ClassLayout one = compute_class_layout(ClassInfo{"I", {{"x", Type::i32()}}});
   CHECK_EQ(one.field_offsets[0], 8u);
   CHECK_EQ(one.instance_size, 16u);
-  ClassLayout bytes = compute_class_layout(ClassInfo{"B", {{"x", Type::u8()}, {"y", Type::bool_()}, {"z", Type::i32()}}});
+  ClassLayout bytes =
+      compute_class_layout(ClassInfo{"B", {{"x", Type::u8()}, {"y", Type::bool_()}, {"z", Type::i32()}}});
   CHECK_EQ(bytes.field_offsets[2], 8u);
   CHECK_EQ(bytes.field_offsets[0], 12u);
   CHECK_EQ(bytes.field_offsets[1], 13u);
@@ -109,18 +106,24 @@ TEST(layout_small_classes) {
 }
 
 TEST(layout_type_table) {
-  Module m = load_ir(R"(
-class Node
-  field next: ref<Node>
-  field value: i32
-  field grid: ref<Array<Array<f64>>>
-end
-fun f(%a: ref<Array<Node>>): ref<Array<u8>?>
-  regs %s: ref<String>, %b: ref<Array<u8>?>, %r: ref, %x: ref<Array<String>>
-entry:
-  ret %b
-end
-)");
+  Module m = kit::test::fixture([](Module& m) {
+    m.classes.push_back({.name = "Node",
+                         .fields = {{"next", Type::ref_class("Node")},
+                                    {"value", Type::i32()},
+                                    {"grid", Type::ref_array(Type::ref_array(Type::f64()))}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "f";
+      fn.ret = Type::ref_array(Type::u8()).or_null();
+      fn.num_params = 1;
+      fn.regs = {{"a", Type::ref_array(Type::ref_class("Node"))},
+                 {"s", Type::ref_string()},
+                 {"b", Type::ref_array(Type::u8()).or_null()},
+                 {"r", Type::ref()},
+                 {"x", Type::ref_array(Type::ref_string())}};
+      fn.blocks = {{"entry", {{.op = Op::Ret, .a = 2}}}};
+    }
+  });
   TypeTable t(m);
   const MethodTable* node = t.class_mt(0);
   CHECK(node->kind == ObjectKind::Class);
@@ -176,24 +179,23 @@ end
 
 // A class whose last field is an inline array: the array's length and elements follow the fixed fields.
 TEST(layout_inline_array_classes) {
-  Module m = load_ir(R"(
-class Buf
-  field tag: i64
-  field data: ref<Array<i32>> inline
-end
-class Wide
-  field x: i32
-  field d: ref<Array<f64>> inline
-end
-class Bytes
-  field data: ref<ImmutableArray<u8>> readonly inline
-end
-class Mixed
-  field next: ref<Mixed?>
-  field flag: bool
-  field data: ref<Array<i64>> inline
-end
-)");
+  Module m = kit::test::fixture([](Module& m) {
+    m.classes.push_back({.name = "Buf",
+                         .fields = {{"tag", Type::i64()},
+                                    {.name = "data", .type = Type::ref_array(Type::i32()), .inline_array = true}}});
+    m.classes.push_back(
+        {.name = "Wide",
+         .fields = {{"x", Type::i32()}, {.name = "d", .type = Type::ref_array(Type::f64()), .inline_array = true}}});
+    m.classes.push_back({.name = "Bytes",
+                         .fields = {{.name = "data",
+                                     .type = Type::ref_array(Type::u8(), ArrayKind::Immutable),
+                                     .readonly = true,
+                                     .inline_array = true}}});
+    m.classes.push_back({.name = "Mixed",
+                         .fields = {{"next", Type::ref_class("Mixed").or_null()},
+                                    {"flag", Type::bool_()},
+                                    {.name = "data", .type = Type::ref_array(Type::i64()), .inline_array = true}}});
+  });
   REQUIRE(link_module(m).has_value());
   TypeTable t(m);
   auto layout = [&](int cls) { return t.class_mt(cls); };
@@ -242,13 +244,12 @@ end
 // Inline-array objects of many lengths, in the young generation and promoted: both collectors size every
 // object by its own length field, and keep its elements and (for `Mixed`) its reference.
 TEST(heap_inline_arrays_survive_collections) {
-  Module m = load_ir(R"(
-class Mixed
-  field next: ref<Mixed?>
-  field tag: i32
-  field data: ref<Array<i32>> inline
-end
-)");
+  Module m = kit::test::fixture([](Module& m) {
+    m.classes.push_back({.name = "Mixed",
+                         .fields = {{"next", Type::ref_class("Mixed").or_null()},
+                                    {"tag", Type::i32()},
+                                    {.name = "data", .type = Type::ref_array(Type::i32()), .inline_array = true}}});
+  });
   REQUIRE(link_module(m).has_value());
   TypeTable t(m);
   const MethodTable* mt = t.class_mt(0);
@@ -280,7 +281,8 @@ end
       CHECK_EQ(o->load<int32_t>(t.field_offset(0, 1)), expect);
       const uint32_t len = static_cast<uint32_t>(expect % 13);
       CHECK_EQ(o->load<uint32_t>(mt->inline_len_off), len);
-      for (uint32_t k = 0; k < len; ++k) CHECK_EQ(o->load<int32_t>(data_off + 4 * k), expect * 100 + static_cast<int32_t>(k));
+      for (uint32_t k = 0; k < len; ++k)
+        CHECK_EQ(o->load<int32_t>(data_off + 4 * k), expect * 100 + static_cast<int32_t>(k));
       ++seen;
     }
     CHECK_EQ(seen, (n + 2) / 3);
@@ -334,14 +336,16 @@ TEST(heap_handles_survive_and_move) {
 
 // An object without fields is its header alone: nothing but the header word to copy or mark.
 TEST(heap_header_only_objects_move) {
-  Module m = load_ir(R"(
-class Empty
-end
-fun f(%a: ref<Array<Empty?>>)
-entry:
-  ret
-end
-)");
+  Module m = kit::test::fixture([](Module& m) {
+    m.classes.push_back({.name = "Empty", .fields = {}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "f";
+      fn.num_params = 1;
+      fn.regs = {{"a", Type::ref_array(Type::ref_class("Empty").or_null())}};
+      fn.blocks = {{"entry", {{.op = Op::Ret}}}};
+    }
+  });
   TypeTable types(m);
   const MethodTable* empty = types.class_mt(0);
   CHECK_EQ(empty->base_size, 8u);
@@ -425,15 +429,16 @@ TEST(heap_strings_gc_and_image) {
 }
 
 TEST(heap_arrays_of_refs_from_cpp) {
-  Module m = load_ir(R"(
-class Box
-  field v: i32
-end
-fun f(%a: ref<Array<Box>>)
-entry:
-  ret
-end
-)");
+  Module m = kit::test::fixture([](Module& m) {
+    m.classes.push_back({.name = "Box", .fields = {{"v", Type::i32()}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "f";
+      fn.num_params = 1;
+      fn.regs = {{"a", Type::ref_array(Type::ref_class("Box"))}};
+      fn.blocks = {{"entry", {{.op = Op::Ret}}}};
+    }
+  });
   TypeTable types(m);
   const MethodTable* arr_mt = types.mt_for(Type::ref_array(Type::ref_class("Box")));
   REQUIRE(arr_mt != nullptr);
@@ -467,8 +472,10 @@ TEST(heap_out_of_memory_is_reported) {
   bool failed = false;
   for (int i = 0; i < 1000 && !failed; ++i) {
     StringObject* s = heap.alloc_string(types.string_mt(), "0123456789012345678901234567890123456789");
-    if (!s) failed = true;
-    else Handle<StringObject> keep(heap, s);
+    if (!s)
+      failed = true;
+    else
+      Handle<StringObject> keep(heap, s);
   }
   CHECK(failed);
   CHECK_EQ(heap.stats().capacity, std::size_t{8192});
@@ -479,187 +486,123 @@ TEST(heap_out_of_memory_is_reported) {
 namespace {
 
 Module make_list_module() {
-  Module m;
-  ClassInfo node;
-  node.name = "Node";
-  return load_ir(R"(
-class Node
-  field next: ref<Node?>
-  field value: i32
-end
-fun build(%n: i32): ref<Node?>
-  regs %head: ref<Node?>, %node: ref<Node?>, %i: i32, %c: bool
-entry:
-  jmp loop
-loop:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %node = new Node
-  field.store.i32 %node, Node::value, %i
-  field.store.ref %node, Node::next, %head
-  %head = mov %node
-  %i = add.i32 %i, 1
-  jmp loop
-done:
-  ret %head
-end
-fun main(%n: i32, %rounds: i32): i32
-  regs %list: ref<Node?>, %junk: ref<Node?>, %p: ref<Node?>, %null: ref<Node?>, %i: i32, %v: i32, %expect: i32, %c: bool
-entry:
-  %list = call build(%n)
-  jmp churn
-churn:
-  %c = lt.i32 %i, %rounds
-  br %c, churn_body, check
-churn_body:
-  %junk = call build(%n)
-  %i = add.i32 %i, 1
-  jmp churn
-check:
-  %p = mov %list
-  %expect = sub.i32 %n, 1
-  %i = const.i32 0
-  jmp walk
-walk:
-  %c = eq.ref %p, %null
-  br %c, done, walk_body
-walk_body:
-  %v = field.load.i32 %p, Node::value
-  %c = ne.i32 %v, %expect
-  br %c, bad, next
-next:
-  %expect = sub.i32 %expect, 1
-  %i = add.i32 %i, 1
-  %p = field.load.ref %p, Node::next
-  jmp walk
-bad:
-  %i = const.i32 -1
-  ret %i
-done:
-  ret %i
-end
-)");
+  return kit::test::fixture([](Module& m) {
+    m.classes.push_back(
+        {.name = "Node", .fields = {{"next", Type::ref_class("Node").or_null()}, {"value", Type::i32()}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "build";
+      fn.ret = Type::ref_class("Node").or_null();
+      fn.num_params = 1;
+      fn.regs = {{"n", Type::i32()},
+                 {"head", Type::ref_class("Node").or_null()},
+                 {"node", Type::ref_class("Node").or_null()},
+                 {"i", Type::i32()},
+                 {"c", Type::bool_()}};
+      fn.blocks = {{"entry", {{.op = Op::Jmp, .b = 1}}},
+                   {"loop",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 3, .b = 0},
+                     {.op = Op::Br, .a = 4, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::New, .dst = 2},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 2, .c = 3, .imm = 1},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::Ref), .a = 2, .c = 1, .imm = 2},
+                     {.op = Op::Mov, .dst = 1, .a = 2},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 3, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret, .a = 1}}}};
+      fn.members = {{.cls = "Node", .field = ""}, {.cls = "Node", .field = "value"}, {.cls = "Node", .field = "next"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "main";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"n", Type::i32()},
+                 {"rounds", Type::i32()},
+                 {"list", Type::ref_class("Node").or_null()},
+                 {"junk", Type::ref_class("Node").or_null()},
+                 {"p", Type::ref_class("Node").or_null()},
+                 {"null", Type::ref_class("Node").or_null()},
+                 {"i", Type::i32()},
+                 {"v", Type::i32()},
+                 {"expect", Type::i32()},
+                 {"c", Type::bool_()}};
+      fn.blocks = {{"entry", {{.op = Op::Call, .dst = 2}, {.op = Op::Jmp, .b = 1}}},
+                   {"churn",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 9, .a = 6, .b = 1},
+                     {.op = Op::Br, .a = 9, .b = 2, .c = 3}}},
+                   {"churn_body",
+                    {{.op = Op::Call, .dst = 3, .imm = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 6, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"check",
+                    {{.op = Op::Mov, .dst = 4, .a = 2},
+                     {.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 8, .a = 0, .imm = 1},
+                     {.op = Op::ConstI32, .dst = 6},
+                     {.op = Op::Jmp, .b = 4}}},
+                   {"walk",
+                    {{.op = Op::Eq, .mod = kit::test::mod(TypeKind::Ref), .dst = 9, .a = 4, .b = 5},
+                     {.op = Op::Br, .a = 9, .b = 8, .c = 5}}},
+                   {"walk_body",
+                    {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 4},
+                     {.op = Op::Ne, .mod = kit::test::mod(TypeKind::I32), .dst = 9, .a = 7, .b = 8},
+                     {.op = Op::Br, .a = 9, .b = 7, .c = 6}}},
+                   {"next",
+                    {{.op = Op::Sub, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 8, .a = 8, .imm = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 6, .imm = 1},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::Ref), .dst = 4, .a = 4, .imm = 1},
+                     {.op = Op::Jmp, .b = 4}}},
+                   {"bad", {{.op = Op::ConstI32, .dst = 6, .imm = -1}, {.op = Op::Ret, .a = 6}}},
+                   {"done", {{.op = Op::Ret, .a = 6}}}};
+      fn.calls = {{.callee = "build", .args = {0}}, {.callee = "build", .args = {0}}};
+      fn.members = {{.cls = "Node", .field = "value"}, {.cls = "Node", .field = "next"}};
+    }
+  });
 }
 
 Module make_trees_module() {
-  return load_ir(R"(
-class Tree
-  field left: ref<Tree?>
-  field right: ref<Tree?>
-  field depth: i32
-end
-fun make(%d: i32): ref<Tree>
-  regs %t: ref<Tree>, %c: ref<Tree>, %b: bool
-entry:
-  %t = new Tree
-  field.store.i32 %t, Tree::depth, %d
-  %b = gt.i32 %d, 0
-  br %b, kids, done
-kids:
-  %d = sub.i32 %d, 1
-  %c = call make(%d)
-  field.store.ref %t, Tree::left, %c
-  %c = call make(%d)
-  field.store.ref %t, Tree::right, %c
-  jmp done
-done:
-  ret %t
-end
-fun check(%t: ref<Tree?>, %d: i32): i32
-  regs %l: ref<Tree?>, %r: ref<Tree?>, %null: ref<Tree?>, %b: bool, %x: i32, %y: i32
-entry:
-  %x = field.load.i32 %t, Tree::depth
-  %b = ne.i32 %x, %d
-  br %b, bad, ok
-bad:
-  %x = const.i32 -1000000
-  ret %x
-ok:
-  %l = field.load.ref %t, Tree::left
-  %b = eq.ref %l, %null
-  br %b, leaf, inner
-leaf:
-  %x = const.i32 1
-  ret %x
-inner:
-  %r = field.load.ref %t, Tree::right
-  %d = sub.i32 %d, 1
-  %x = call check(%l, %d)
-  %y = call check(%r, %d)
-  %x = add.i32 %x, %y
-  %x = add.i32 %x, 1
-  ret %x
-end
-fun main(%max: i32): i32
-  regs %long: ref<Tree>, %t: ref<Tree>, %d: i32, %i: i32, %sum: i32, %x: i32, %b: bool
-entry:
-  %long = call make(%max)
-  %d = const.i32 1
-  jmp outer
-outer:
-  %b = le.i32 %d, %max
-  br %b, inner_init, finish
-inner_init:
-  %i = const.i32 0
-  jmp inner
-inner:
-  %b = lt.i32 %i, 4
-  br %b, inner_body, outer_next
-inner_body:
-  %t = call make(%d)
-  %x = call check(%t, %d)
-  %sum = add.i32 %sum, %x
-  %i = add.i32 %i, 1
-  jmp inner
-outer_next:
-  %d = add.i32 %d, 1
-  jmp outer
-finish:
-  %x = call check(%long, %max)
-  %sum = add.i32 %sum, %x
-  ret %sum
-end
-)");
+  return compiler_tests::compile_ok(R"kit(
+    import kit.core.*
+    class Tree(val depth: Int) {
+        var left: Tree? = null
+        var right: Tree? = null
+    }
+    fun make(d: Int): Tree {
+        val t = Tree(d)
+        if (d > 0) {
+            t.left = make(d - 1)
+            t.right = make(d - 1)
+        }
+        return t
+    }
+    fun count(t: Tree, d: Int): Int {
+        if (t.depth != d) return -1000000
+        if (d == 0) return 1
+        return 1 + count(t.left!!, d - 1) + count(t.right!!, d - 1)
+    }
+    fun main(max: Int): Int {
+        val keep = make(max)
+        var sum = 0
+        for (d in 1..max) for (i in 0 until 4) sum += count(make(d), d)
+        return sum + count(keep, max)
+    }
+  )kit");
 }
 
 Module make_deep_module() {
-  return load_ir(R"(
-class Cell
-  field v: i32
-end
-fun deep(%n: i32): i32
-  regs %mine: ref<Array<Cell?>>, %cell: ref<Cell?>, %junk: ref<Array<i64>>, %s: ref<String>, %v: i32, %r: i32, %b: bool, %k: i32
-entry:
-  %k = const.i32 2
-  %mine = array.new.ref %k
-  %cell = new Cell
-  field.store.i32 %cell, Cell::v, %n
-  array.store.ref %mine, 1, %cell
-  %cell = const.null
-  %k = const.i32 16
-  %junk = array.new.i64 %k
-  %s = const.str "frame"
-  %b = gt.i32 %n, 0
-  br %b, recurse, check
-recurse:
-  %v = sub.i32 %n, 1
-  %r = call deep(%v)
-  jmp check
-check:
-  %cell = array.load.ref %mine, 1
-  %v = field.load.i32 %cell, Cell::v
-  %b = eq.i32 %v, %n
-  br %b, good, bad
-good:
-  %v = string.len %s
-  %r = add.i32 %r, %v
-  ret %r
-bad:
-  %r = const.i32 -1000000
-  ret %r
-end
-)");
+  return compiler_tests::compile_ok(R"kit(
+    import kit.core.*
+    class Cell(val v: Int)
+    fun deep(n: Int): Int {
+        val mine = arrayOfNulls<Cell>(2)
+        mine[1] = Cell(n)
+        Array<Long>(16)
+        val label = "frame"
+        val result = if (n > 0) deep(n - 1) else 0
+        return if (mine[1]!!.v == n) result + label.length else -1000000
+    }
+  )kit");
 }
 
 }  // namespace
@@ -702,51 +645,20 @@ TEST(gc_refs_in_registers_of_deep_call_stacks) {
 }
 
 TEST(gc_arrays_of_refs) {
-  Module m = load_ir(R"(
-class Box
-  field v: i32
-end
-fun main(%n: i32): i32
-  regs %a: ref<Array<Box?>>, %b: ref<Box?>, %junk: ref<Array<i32>>, %null: ref<Box?>, %i: i32, %v: i32, %sum: i32, %c: bool, %k: i32
-entry:
-  %a = array.new.ref %n
-  jmp fill
-fill:
-  %c = lt.i32 %i, %n
-  br %c, fill_body, sum_init
-fill_body:
-  %k = const.i32 8
-  %junk = array.new.i32 %k
-  %v = rem.i32 %i, 3
-  %c = eq.i32 %v, 0
-  br %c, fill_next, fill_store
-fill_store:
-  %b = new Box
-  field.store.i32 %b, Box::v, %i
-  array.store.ref %a, %i, %b
-  jmp fill_next
-fill_next:
-  %i = add.i32 %i, 1
-  jmp fill
-sum_init:
-  %i = const.i32 0
-  jmp sum
-sum:
-  %c = lt.i32 %i, %n
-  br %c, sum_body, done
-sum_body:
-  %b = array.load.ref %a, %i
-  %i = add.i32 %i, 1
-  %c = eq.ref %b, %null
-  br %c, sum, add
-add:
-  %v = field.load.i32 %b, Box::v
-  %sum = add.i32 %sum, %v
-  jmp sum
-done:
-  ret %sum
-end
-)");
+  Module m = compiler_tests::compile_ok(R"kit(
+    import kit.core.*
+    class Box(val v: Int)
+    fun main(n: Int): Int {
+        val a = arrayOfNulls<Box>(n)
+        for (i in a.indices) {
+            Array<Int>(8)
+            if (i % 3 != 0) a[i] = Box(i)
+        }
+        var sum = 0
+        for (b in a) sum += b?.v ?: 0
+        return sum
+    }
+  )kit");
   for (bool stress : {false, true}) {
     int n = stress || forced_stress() ? 300 : 5000;
     int expect = 0;
@@ -772,15 +684,17 @@ TEST(gc_out_of_memory_from_kit) {
   CHECK(r.error().find("out of memory") != std::string::npos);
   CHECK(r.error().find("at build (block 'body')\n  at main (block 'entry')") != std::string::npos);
   // Huge arrays fail cleanly too.
-  Module big = load_ir(R"(
-fun f()
-  regs %a: ref<Array<i64>>, %n: i32
-entry:
-  %n = const.i32 2147483647
-  %a = array.new.i64 %n
-  ret
-end
-)");
+  Module big = kit::test::fixture([](Module& m) {
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "f";
+      fn.regs = {{"a", Type::ref_array(Type::i64())}, {"n", Type::i32()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ConstI32, .dst = 1, .imm = 2147483647},
+                     {.op = Op::ArrayNew, .mod = kit::test::mod(TypeKind::I64), .dst = 0, .a = 1},
+                     {.op = Op::Ret}}}};
+    }
+  });
   Vm vm2(big, HeapOptions{.max_size = 1 << 20});
   auto r2 = vm2.call("f", {});
   REQUIRE(!r2.has_value());
@@ -792,20 +706,24 @@ end
 namespace {
 
 Module make_pair_module() {
-  return load_ir(R"(
-class Pair
-  field left: ref<Pair?>
-  field right: ref<Pair?>
-  field v: i64
-end
-fun f(%a: ref<Array<Pair?>>)
-entry:
-  ret
-end
-)");
+  return kit::test::fixture([](Module& m) {
+    m.classes.push_back({.name = "Pair",
+                         .fields = {{"left", Type::ref_class("Pair").or_null()},
+                                    {"right", Type::ref_class("Pair").or_null()},
+                                    {"v", Type::i64()}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "f";
+      fn.num_params = 1;
+      fn.regs = {{"a", Type::ref_array(Type::ref_class("Pair").or_null())}};
+      fn.blocks = {{"entry", {{.op = Op::Ret}}}};
+    }
+  });
 }
 
-Object* ref_at(Object* o, uint32_t offset) { return o->load<Object*>(offset); }
+Object* ref_at(Object* o, uint32_t offset) {
+  return o->load<Object*>(offset);
+}
 
 }  // namespace
 
@@ -842,8 +760,11 @@ TEST(gc_remembers_old_to_young_references) {
   const MethodTable* arr_mt = types.mt_for(Type::ref_array(Type::ref_class("Pair")));
   REQUIRE(arr_mt != nullptr);
   for (unsigned threads : {1u, 4u}) {
-    Heap heap(types.mt_base(), {.initial_size = 64 << 10, .stress_from_env = false, .verify = true, .threads = threads,
-               .parallel_threshold = 0});
+    Heap heap(types.mt_base(), {.initial_size = 64 << 10,
+                                .stress_from_env = false,
+                                .verify = true,
+                                .threads = threads,
+                                .parallel_threshold = 0});
     HandleScope scope(heap);
     // Large enough to be allocated in the old generation, and to span many cards.
     constexpr uint32_t n = 6000;
@@ -883,8 +804,9 @@ TEST(gc_parallel_graph_survives) {
   const uint32_t left = types.field_offset(0, 0), right = types.field_offset(0, 1), v = types.field_offset(0, 2);
   const MethodTable* arr_mt = types.mt_for(Type::ref_array(Type::ref_class("Pair")));
   REQUIRE(arr_mt != nullptr);
-  Heap heap(types.mt_base(), {.initial_size = 256 << 10, .stress_from_env = false, .verify = true, .threads = 4,
-             .parallel_threshold = 0});
+  Heap heap(
+      types.mt_base(),
+      {.initial_size = 256 << 10, .stress_from_env = false, .verify = true, .threads = 4, .parallel_threshold = 0});
   HandleScope scope(heap);
   constexpr uint32_t n = 3000;
   Handle<ArrayObject> nodes(heap, heap.alloc_array(arr_mt, n));
@@ -918,63 +840,84 @@ TEST(gc_parallel_graph_survives) {
 
 // Compiled stores mark cards too: an old array is filled with young boxes.
 TEST(gc_compiled_stores_mark_cards) {
-  Module m = load_ir(R"(
-class Box
-  field v: i32
-end
-class Holder
-  field box: ref<Box?>
-end
-fun fill(%a: ref<Array<Box?>>, %h: ref<Holder>, %round: i32)
-  regs %b: ref<Box>, %junk: ref<Array<i32>>, %i: i32, %n: i32, %v: i32, %k: i32, %c: bool
-entry:
-  %n = array.len %a
-  jmp loop
-loop:
-  %c = lt.i32 %i, %n
-  br %c, body, done
-body:
-  %b = new Box
-  %v = add.i32 %i, %round
-  field.store.i32 %b, Box::v, %v
-  array.store.ref %a, %i, %b
-  field.store.ref %h, Holder::box, %b
-  %k = const.i32 64
-  %junk = array.new.i32 %k
-  %i = add.i32 %i, 1
-  jmp loop
-done:
-  ret
-end
-fun main(%n: i32, %rounds: i32): i32
-  regs %a: ref<Array<Box?>>, %h: ref<Holder>, %b: ref<Box?>, %r: i32, %i: i32, %v: i32, %sum: i32, %c: bool
-entry:
-  %a = array.new.ref %n
-  %h = new Holder
-  jmp rounds_loop
-rounds_loop:
-  %c = lt.i32 %r, %rounds
-  br %c, round, sum_loop
-round:
-  call fill(%a, %h, %r)
-  %r = add.i32 %r, 1
-  jmp rounds_loop
-sum_loop:
-  %c = lt.i32 %i, %n
-  br %c, sum_body, done
-sum_body:
-  %b = array.load.ref %a, %i
-  %v = field.load.i32 %b, Box::v
-  %sum = add.i32 %sum, %v
-  %i = add.i32 %i, 1
-  jmp sum_loop
-done:
-  %b = field.load.ref %h, Holder::box
-  %v = field.load.i32 %b, Box::v
-  %sum = add.i32 %sum, %v
-  ret %sum
-end
-)");
+  Module m = kit::test::fixture([](Module& m) {
+    m.classes.push_back({.name = "Box", .fields = {{"v", Type::i32()}}});
+    m.classes.push_back({.name = "Holder", .fields = {{"box", Type::ref_class("Box").or_null()}}});
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "fill";
+      fn.num_params = 3;
+      fn.regs = {{"a", Type::ref_array(Type::ref_class("Box").or_null())},
+                 {"h", Type::ref_class("Holder")},
+                 {"round", Type::i32()},
+                 {"b", Type::ref_class("Box")},
+                 {"junk", Type::ref_array(Type::i32())},
+                 {"i", Type::i32()},
+                 {"n", Type::i32()},
+                 {"v", Type::i32()},
+                 {"k", Type::i32()},
+                 {"c", Type::bool_()}};
+      fn.blocks = {{"entry", {{.op = Op::ArrayLen, .dst = 6, .a = 0}, {.op = Op::Jmp, .b = 1}}},
+                   {"loop",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 9, .a = 5, .b = 6},
+                     {.op = Op::Br, .a = 9, .b = 2, .c = 3}}},
+                   {"body",
+                    {{.op = Op::New, .dst = 3},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 5, .b = 2},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 3, .c = 7, .imm = 1},
+                     {.op = Op::ArrayStore, .mod = kit::test::mod(TypeKind::Ref), .a = 0, .b = 5, .c = 3},
+                     {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::Ref), .a = 1, .c = 3, .imm = 2},
+                     {.op = Op::ConstI32, .dst = 8, .imm = 64},
+                     {.op = Op::ArrayNew, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 8},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 5, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"done", {{.op = Op::Ret}}}};
+      fn.members = {{.cls = "Box", .field = ""}, {.cls = "Box", .field = "v"}, {.cls = "Holder", .field = "box"}};
+    }
+    {
+      auto& fn = m.functions.emplace_back();
+      fn.name = "main";
+      fn.ret = Type::i32();
+      fn.num_params = 2;
+      fn.regs = {{"n", Type::i32()},
+                 {"rounds", Type::i32()},
+                 {"a", Type::ref_array(Type::ref_class("Box").or_null())},
+                 {"h", Type::ref_class("Holder")},
+                 {"b", Type::ref_class("Box").or_null()},
+                 {"r", Type::i32()},
+                 {"i", Type::i32()},
+                 {"v", Type::i32()},
+                 {"sum", Type::i32()},
+                 {"c", Type::bool_()}};
+      fn.blocks = {{"entry",
+                    {{.op = Op::ArrayNew, .mod = kit::test::mod(TypeKind::Ref), .dst = 2, .a = 0},
+                     {.op = Op::New, .dst = 3},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"rounds_loop",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 9, .a = 5, .b = 1},
+                     {.op = Op::Br, .a = 9, .b = 2, .c = 3}}},
+                   {"round",
+                    {{.op = Op::Call},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 5, .a = 5, .imm = 1},
+                     {.op = Op::Jmp, .b = 1}}},
+                   {"sum_loop",
+                    {{.op = Op::Lt, .mod = kit::test::mod(TypeKind::I32), .dst = 9, .a = 6, .b = 0},
+                     {.op = Op::Br, .a = 9, .b = 4, .c = 5}}},
+                   {"sum_body",
+                    {{.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::Ref), .dst = 4, .a = 2, .b = 6},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 4, .imm = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 8, .a = 8, .b = 7},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 6, .a = 6, .imm = 1},
+                     {.op = Op::Jmp, .b = 3}}},
+                   {"done",
+                    {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::Ref), .dst = 4, .a = 3, .imm = 2},
+                     {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 7, .a = 4, .imm = 1},
+                     {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .dst = 8, .a = 8, .b = 7},
+                     {.op = Op::Ret, .a = 8}}}};
+      fn.calls = {{.callee = "fill", .args = {2, 3, 5}}};
+      fn.members = {{.cls = "Holder", .field = ""}, {.cls = "Box", .field = "v"}, {.cls = "Holder", .field = "box"}};
+    }
+  });
   constexpr int n = 4000, rounds = 20;
   const int expect = n * (n - 1) / 2 + n * (rounds - 1) + (n - 1) + (rounds - 1);
   {
@@ -993,8 +936,12 @@ TEST(native_buffer_weak_owners_move_and_release) {
   TypeTable types(m);
   const auto* mt = types.class_mt(0);
   REQUIRE(mt && mt->is_native_buffer && !mt->has_refs());
-  Heap heap(types.mt_base(), {.initial_size = 4096, .max_size = 65536, .stress_from_env = false,
-                              .verify = true, .threads = 4, .parallel_threshold = 0});
+  Heap heap(types.mt_base(), {.initial_size = 4096,
+                              .max_size = 65536,
+                              .stress_from_env = false,
+                              .verify = true,
+                              .threads = 4,
+                              .parallel_threshold = 0});
   CHECK(heap.alloc_native_buffer(types.class_mt(1), 8) == nullptr);
   HandleScope scope(heap);
   Handle<NativeBufferObject> first(heap, heap.alloc_native_buffer(mt, 32));

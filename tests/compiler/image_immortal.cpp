@@ -8,8 +8,6 @@
 #include "compiler/image_support.h"
 #include "compiler/support.h"
 #include "image/image.h"
-#include "ir/printer.h"
-#include "ir/parser.h"
 
 using namespace image_test;
 
@@ -103,10 +101,6 @@ fun immortalDump() {
     println(printImage(img, ImagePrintOptions(true, false, false, "")))
 }
 
-fun immortalKir() {
-    println(IrPrinter.render(immortalModule()))
-}
-
 fun immortalUnknownInit() {
     val m = IrModule()
     immortalClass(m, "A", 1, "nope", "ref<A>")
@@ -155,17 +149,15 @@ void check_loaded(const Module& m) {
   CHECK_EQ(op->immortal_count, 3u);
   REQUIRE(op->immortal_init_index < m.functions.size());
   CHECK_EQ(m.functions[op->immortal_init_index].name, std::string("Op::__init"));
-  const std::string text = print_module(m);
-  CHECK(contains(text, "class Zero immortal 1\n"));
-  CHECK(contains(text, "class Config immortal 1 init Config::__init"));
-  CHECK(contains(text, "class Op immortal 3 init Op::__init"));
-  // The text and binary writers both prepend the entry prefix once.
-  const auto prefix = text.find("%z = const.obj Zero, 0");
-  REQUIRE(prefix != std::string::npos);
-  CHECK_EQ(prefix, text.rfind("%z = const.obj Zero, 0"));
-  CHECK(prefix < text.find("%c = const.obj Config, 0"));
-  CHECK(contains(text, "%o = const.obj Op, 2\n"));
-  CHECK(contains(text, "%es = const.entries Op\n"));
+  // The entry prefix is prepended exactly once.
+  const Function* main = m.find("main");
+  REQUIRE(main && !main->blocks.empty());
+  const auto& code = main->blocks.front().instrs;
+  REQUIRE(code.size() == 6);
+  for (Reg i = 0; i < 4; ++i) {
+    CHECK(code[i].op == (i == 3 ? Op::ConstEntries : Op::ConstObj));
+    CHECK_EQ(code[i].dst, i);
+  }
 }
 
 }  // namespace
@@ -202,13 +194,6 @@ TEST(image_immortal_roundtrip_and_link) {
   CHECK(contains(dump, "class Op immortal 3 init Op::__init"));
   CHECK(contains(dump, "%o = const.obj Op, 2"));
   CHECK(contains(dump, "%es = const.entries Op"));
-
-  // The Kit printer's text is what the .kir parser reads.
-  const std::string kir = run(compiler, "immortalKir");
-  auto parsed = parse_module(kir, "immortal.kir");
-  if (!parsed) std::println(stderr, "{}\n{}", parsed.error(), kir);
-  REQUIRE(parsed.has_value());
-  check_loaded(*parsed);
 
   CHECK(contains(run(compiler, "immortalUnknownInit"), "class 'A': unknown initializer function 'nope"));
 }
