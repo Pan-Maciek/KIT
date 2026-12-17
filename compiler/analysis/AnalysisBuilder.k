@@ -107,6 +107,32 @@ private fun simpleAnalysisName(name: String): String {
     return if (i == 0) name else name.substring(i)
 }
 
+// A type's spelling without package prefixes, also inside type arguments:
+// `kit.collection.List<kit.core.String>` becomes `List<String>`.
+private fun shortTypeText(text: String): String {
+    val out = StringBuilder()
+    var segment = StringBuilder()
+    for (i in 0 until text.length) {
+        val b = text.byteAt(i)
+        val c = b.toInt()
+        if (c == '.'.code) {
+            segment = StringBuilder()
+            continue
+        }
+        val identifier = c == '_'.code || c in '0'.code..'9'.code || c in 'a'.code..'z'.code ||
+            c in 'A'.code..'Z'.code
+        if (identifier) {
+            segment.appendByte(b)
+        } else {
+            out.append(segment.toString())
+            out.appendByte(b)
+            segment = StringBuilder()
+        }
+    }
+    out.append(segment.toString())
+    return out.toString()
+}
+
 private fun qualifiedAnalysisName(owner: String, name: String): String =
     if (owner.isEmpty()) name else "$owner.$name"
 
@@ -248,7 +274,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         }
         for (g in file.globals) {
             visibility(g.loc, g.isPrivate, g.isInternal, false)
-            inferred(g.loc, g.typeNode, g.sym?.type)
+            inferred(g.loc, g.typeNode, g.sym?.type, g.init)
             variable(AnalysisSymKind.Global, simpleAnalysisName(g.name), file.pkg, g.loc, g.startLoc.merge(g.endLoc),
                 typeText(g.typeNode, g.sym?.type), !g.isVal)
             expr(g.init, g.name)
@@ -431,7 +457,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         when (s) {
             is ExprStmt -> expr(s.expr, owner)
             is VarDeclStmt -> {
-                inferred(s.loc, s.typeNode, s.sym?.type)
+                inferred(s.loc, s.typeNode, s.sym?.type, s.init)
                 if (!stdlib && s.sym != null && !s.name.startsWith("_")) locals.add(s.loc)
                 val range = syntax?.localRange(s, end) ?: s.startLoc.merge(s.init.loc)
                 variable(AnalysisSymKind.Local, s.name, owner, s.loc, range,
@@ -627,7 +653,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                     val p = e.params[i]
                     if (p.name == "_") continue
                     val t = if (i < e.paramSyms.size()) e.paramSyms[i].type else null
-                    inferred(p.loc, p.typeNode, t)
+                    inferred(p.loc, p.typeNode, t, null)
                     variable(AnalysisSymKind.Parameter, p.name, owner, p.loc, p.loc, typeText(p.typeNode, t), false)
                     index.scopes[p.loc] = e.loc.merge(e.body.rbrace)
                 }
@@ -723,10 +749,23 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         if (target.isValid()) index.typeTargets[loc] = target
     }
 
-    private fun inferred(loc: Span, node: TypeNode?, t: SemType?) {
+    // The initializer already shows the type: a literal, or a constructor call such as `Array<Int>(n)`.
+    private fun obviousType(e: Expr?): Boolean {
+        if (e is IntLitExpr || e is DoubleLitExpr || e is BoolLitExpr || e is StringLitExpr ||
+            e is CharLitExpr || e is ObjectLitExpr) return true
+        if (e is CallExpr) {
+            val name = simpleAnalysisName(e.callee)
+            return name.length > 0 && name.byteAt(0).toInt() in 'A'.code..'Z'.code
+        }
+        return false
+    }
+
+    private fun inferred(loc: Span, node: TypeNode?, t: SemType?, init: Expr?) {
         typed(loc, t)
-        if (!stdlib && node == null && t != null && !t.isError() && !t.isNothing() && !t.isKind(SemTypeKind.Null))
-            current.hints.add(InlayHintItem(loc.end(), ": ${t.name()}", 1, false, false))
+        if (!stdlib && node == null && !obviousType(init) && t != null && !t.isError() && !t.isNothing() &&
+            !t.isKind(SemTypeKind.Null))
+            current.hints.add(
+                InlayHintItem(loc.end(), ": ${shortTypeText(t.name())}", 1, false, false))
     }
 
     private fun implementation(base: Span, impl: Span) {

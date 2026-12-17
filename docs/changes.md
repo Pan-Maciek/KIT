@@ -357,7 +357,11 @@ Design: [developer tooling](design/tooling.md).
 - **Language server.** `kit lsp`: `Server`, `HandlersV2`, `Workspace`, `Transport` and `Uri` in
   [compiler/lsp](../compiler/lsp/), started by [LspCommand.k](../compiler/cli/LspCommand.k). A new request is
   advertised in `lspInitialize` (`Server.k`) and dispatched in `request` (`Server.k`) or `lspRequestV2` (`HandlersV2.k`).
-  `tools/lsp_bench.py` times edits, saves and bursts against a real `kit lsp`.
+  `tools/lsp_bench.py` times edits, saves and bursts against a real `kit lsp`. Completion callables and
+  auto-import edits are built in `Completion.k` (`CompletionCandidate.callParams`/`importEdit`) and turned
+  into snippets in `lspCompletion`; parameter-name hints come from `callArgs` in `AnalysisFile`
+  (recorded by `AnalysisBuilder.arguments`, resolved in `analysisHints`); type hierarchy is in
+  `AnalysisNavigation.k`.
 - **Documentation and semantic CLI.** `kit doc` is [DocCommand.k](../compiler/cli/DocCommand.k) and the semantic
   search and edit commands [QueryCommand.k](../compiler/cli/QueryCommand.k), both in [compiler/cli](../compiler/cli/); usage text and the shared
   subcommands are in [Commands.k](../compiler/cli/Commands.k). `kit query diagnostics` prints errors and the analysis

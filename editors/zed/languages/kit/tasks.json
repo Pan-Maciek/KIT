@@ -1,0 +1,16 @@
+[
+  {
+    "label": "kit run $ZED_FILENAME",
+    "command": "kit",
+    "args": ["run", "$ZED_FILE"],
+    "tags": ["kit-main"],
+    "reveal": "always"
+  },
+  {
+    "label": "kit test $ZED_CUSTOM_kit_test_name",
+    "command": "kit",
+    "args": ["test", "$ZED_FILE", "--filter", "$ZED_CUSTOM_kit_test_name"],
+    "tags": ["kit-test"],
+    "reveal": "always"
+  }
+]

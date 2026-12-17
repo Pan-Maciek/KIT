@@ -198,6 +198,8 @@ private fun v2Queries(index: AnalysisIndex, a: SourceText, b: SourceText) {
     val hints = index.inlayHints(b.fileId, 0, b.bytes.size)
     val local = v2End(b, "var number")
     v2Check("inferred val type hint", v2Hint(hints, v2End(b, "val length"), ": Int"))
+    v2Check("type hints drop the package", v2Hint(hints, v2End(b, "val fromFunction"), ": Point"))
+    v2Check("no hint when a constructor is called", !v2Hint(hints, v2End(b, "val box"), ": Box"))
     v2Check("inferred var type hint", v2Hint(hints, local, ": Int"))
     v2Check("inferred lambda parameter hint", v2Hint(hints, v2End(b, "{ item"), ": Int"))
     v2Check(
@@ -830,13 +832,13 @@ private fun v2ActionKinds(server: LspServer, main: String, only: String): String
 
 private fun v2EditorActions(server: LspServer, main: String) {
     val hints =
-        v2Request(server, "textDocument/inlayHint", v2Doc(main).put("range", v2Range(5, 0, 6, 0)))
+        v2Request(server, "textDocument/inlayHint", v2Doc(main).put("range", v2Range(6, 0, 7, 0)))
     v2Check(
-        "inlay hint response: $hints",
+        "inlay hint response: ${hints.toJson()}",
         hints ==
             jsonArray().add(
                 jsonObject()
-                    .put("position", v2Position(5, 14))
+                    .put("position", v2Position(6, 12))
                     .put("label", ": Int")
                     .put("kind", 1)
                     .put("paddingLeft", false)
