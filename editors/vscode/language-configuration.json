@@ -104,6 +104,13 @@
   },
   "onEnterRules": [
     {
+      "beforeText": "^\\s*///.*$",
+      "action": {
+        "indent": "none",
+        "appendText": "/// "
+      }
+    },
+    {
       "beforeText": "^\\s*/\\*\\*(?!/)([^\\*]|\\*(?!/))*$",
       "afterText": "^\\s*\\*/$",
       "action": {
