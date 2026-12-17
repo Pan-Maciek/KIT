@@ -309,8 +309,9 @@ from the linked image. The verifier and emitter share [CAbi.k](../compiler/ir/CA
 Keep the signature codes in sync with [bindings.h](../src/native/bindings.h). Exercise each new
 code in [native_project.sh](../tests/native_project.sh) so the runtime checks the emitted signature.
 [NativeLink.k](../compiler/cli/NativeLink.k) invokes the bundled or host toolchain with the artifacts
-staged by CMake’s `kit_link_files` target. Keep the LLD inputs in sync with
-[stage-llvm.sh](../tools/stage-llvm.sh). The linked child resumes from a `.kimg` and a private
+staged by CMake’s `kit_link_files` target. Edit the ordered `link.inputs` manifest in
+[stage-llvm.sh](../tools/stage-llvm.sh) to change the sysroot files staged and passed to LLD.
+The CLI inserts project objects and archives at `@project`. The linked child resumes from a `.kimg` and a private
 JSON request. Update both the sender and `resumeNative` in [Commands.k](../compiler/cli/Commands.k)
 when adding run/build/test options that affect execution. Never reload project sources in the child.
 Run `ctest --test-dir build -R c_interop`.

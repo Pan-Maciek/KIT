@@ -126,6 +126,7 @@ private fun linkInWorkspace(
     }
 
     val link = ArrayList<String>()
+    val afterProject = ArrayList<String>()
     if (bundledLd) {
         link.add("/lib64/ld-linux-x86-64.so.2")
         link.add("--library-path")
@@ -135,9 +136,20 @@ private fun linkInWorkspace(
             "-pie", "--eh-frame-hdr", "--strip-debug", "-z", "relro", "-z", "now",
             "--dynamic-linker", "/lib64/ld-linux-x86-64.so.2"
         )) link.add(flag)
-        link.add(joinPath(sys, "Scrt1.o"))
-        link.add(joinPath(sys, "crti.o"))
-        link.add(joinPath(sys, "crtbeginS.o"))
+        val manifest = joinPath(llvm, "link.inputs")
+        val inputs = try? readFileText(manifest) ?: return linkError("cannot read $manifest")
+        var seenProject = false
+        for (input in inputs.lines()) {
+            if (input.isEmpty()) continue
+            if (input == "@project") {
+                if (seenProject) return linkError("duplicate @project in $manifest")
+                seenProject = true
+                continue
+            }
+            val arg = if (input.startsWith("-")) input else joinPath(sys, input)
+            if (seenProject) afterProject.add(arg) else link.add(arg)
+        }
+        if (!seenProject) return linkError("missing @project in $manifest")
     } else {
         link.add(if (cxx.isEmpty()) "c++" else cxx)
     }
@@ -150,16 +162,7 @@ private fun linkInWorkspace(
     link.add(joinPath(dir, "libasmjit.a"))
     for (lib in libs) link.add(lib)
     if (bundledLd) {
-        link.add(joinPath(sys, "libstdc++.a"))
-        link.add(joinPath(sys, "libm.so.6"))
-        link.add(joinPath(sys, "libgcc.a"))
-        link.add(joinPath(sys, "libgcc_eh.a"))
-        link.add(joinPath(sys, "libc.so.6"))
-        link.add(joinPath(sys, "libc_nonshared.a"))
-        link.add("--as-needed")
-        link.add(joinPath(sys, "ld-linux-x86-64.so.2"))
-        link.add(joinPath(sys, "crtendS.o"))
-        link.add(joinPath(sys, "crtn.o"))
+        for (arg in afterProject) link.add(arg)
     } else {
         val flagsText = try? readFileText(joinPath(dir, "link.flags"))
         if (flagsText == null) return linkError("cannot read runtime link.flags")

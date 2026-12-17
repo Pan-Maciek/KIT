@@ -36,15 +36,33 @@ for tool in "$clang" "$lld"; do
     done
 done
 rm "$tmp/dependencies"
-for name in Scrt1.o crti.o crtbeginS.o crtendS.o crtn.o libstdc++.a libgcc.a libgcc_eh.a \
-            libm.so.6 libc.so.6 libc_nonshared.a ld-linux-x86-64.so.2; do
+# Preserve linker order around the project objects. Stage the very same
+# files the CLI will pass to LLD, including its position-sensitive flags.
+cat > "$tmp/link.inputs" <<'INPUTS'
+Scrt1.o
+crti.o
+crtbeginS.o
+@project
+libstdc++.a
+libm.so.6
+libgcc.a
+libgcc_eh.a
+libc.so.6
+libc_nonshared.a
+--as-needed
+ld-linux-x86-64.so.2
+crtendS.o
+crtn.o
+INPUTS
+while read -r name; do
+    case "$name" in @project|-*) continue ;; esac
     path=$("$cxx" -print-file-name="$name")
     if [ "$path" = "$name" ]; then
         echo "Cannot locate $name using $cxx" >&2
         exit 1
     fi
     cp -L "$path" "$tmp/sysroot/$name"
-done
+done < "$tmp/link.inputs"
 touch "$tmp/ready"
 rm -rf "$dest"
 mv "$tmp" "$dest"
