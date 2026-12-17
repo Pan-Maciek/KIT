@@ -1,8 +1,8 @@
 // Pieces shared by the sections of the binary module encoder
-// (src/image/image.cpp): the meta byte, the type / type-parameter lists, and the
+// (docs/internals/image.md): the meta byte, the type / type-parameter lists, and the
 // normalized signature and reference strings.
 
-// A type parameter without a bound (image.cpp kNoBound).
+// A type parameter without a bound (`kNoBound` in image.cpp).
 
 import kit.collection.*
 import kit.core.*
@@ -13,8 +13,7 @@ val kNoBound: UInt = 4294967295u
 val kNoTypeParams: ArrayList<IrTypeParam> = ArrayList<IrTypeParam>()
 
 // `n × { str name, u32 bound }`: a declaration's type parameters, each bound a
-// type index or kNoBound. Bounds are resolved in the same list, as the native
-// parser resolves them while reading the declaration.
+// type index or kNoBound. Bounds are resolved in the same list.
 fun writeTypeParams(sink: ByteSink, tables: Tables, tps: ArrayList<IrTypeParam>) {
     sink.u32(tps.size().toUInt())
     for (tp in tps) {
@@ -63,7 +62,7 @@ fun writeTypes(sink: ByteSink, tables: Tables, types: ArrayList<IrType>, tps: Ar
 }
 
 // A declaration's meta byte: visibility in bits 0-1, the generated kind in
-// bits 2-6, bit 7 when an owner/provenance string follows (image.cpp write_meta).
+// bits 2-6, bit 7 when an owner/provenance string follows (docs/internals/image.md).
 fun writeMeta(sink: ByteSink, tables: Tables, meta: IrMeta) {
     val hasText = !meta.owner.isEmpty() || !meta.file.isEmpty()
     var flags = meta.visibility.ordinal or (meta.kind.ordinal shl 2)
@@ -76,9 +75,9 @@ fun writeMeta(sink: ByteSink, tables: Tables, meta: IrMeta) {
 
 // --- canonical signatures and references ------------------------------------
 //
-// The native parser normalizes signature strings before an image is written
-// (`canonicalize_decl_sigs` / `canonicalize_call_sigs` in src/ir/link.cpp): a
-// `[#T]` naming a declaration's own type parameter becomes `[#0]`, but only
+// Signature strings are normalized before an image is written (the native
+// loader applies the same rule in `canonicalize_decl_sigs` /
+// `canonicalize_call_sigs`, src/ir/link.cpp): a `[#T]` naming a declaration's own type parameter becomes `[#0]`, but only
 // when the resolved form is exactly the declaration's signature and the
 // declaration is part of this module. The encoder must produce the same strings,
 // because they are also the keys of the Refs section.
@@ -100,7 +99,7 @@ fun paramNameIndex(name: String, tps: ArrayList<IrTypeParam>): Int? {
 }
 
 // True when a signature names a type parameter (`#T`), the only case the
-// native normalizer rewrites (`has_named_params`).
+// normalizer rewrites.
 fun sigHasNamedParams(sig: IrSignature): Boolean {
     for (p in sig.parts) if (typeHasNamedParam(p)) return true
     return false
@@ -131,7 +130,7 @@ private fun typeHasNamedParam(t: IrType): Boolean = when (t) {
 }
 
 // `t` with every named type parameter replaced by its index in `tps`; null when
-// a name is not one of `tps` (as the native resolver gives up).
+// a name is not one of `tps` (the encoder gives up).
 fun canonicalType(t: IrType, tps: ArrayList<IrTypeParam>): IrType? = when (t) {
     is IrParamType -> {
         if (isDigits(t.name)) t
@@ -217,7 +216,7 @@ private fun canonicalOrKeep(t: IrType, tps: ArrayList<IrTypeParam>): IrType {
 }
 
 // One function's own parameter list as a signature string (the `sig()` the
-// native normalizer compares against), with type parameters as indices.
+// normalizer compares against), with type parameters as indices.
 private fun functionSig(f: IrFunction): String {
     val parts = ArrayList<IrType>()
     for (p in f.params) parts.add(canonicalOrKeep(p.type, f.typeParams))

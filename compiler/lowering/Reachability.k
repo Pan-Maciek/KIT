@@ -298,6 +298,28 @@ class Reachability(val prog: Program) {
     // Whether primitive class `c` needs its box.
     fun boxes(c: ClassSym): Boolean = c in boxed
 
+    private fun markCallTarget(t: CallTarget, e: CallExpr) {
+        when (t) {
+            is CallOperator -> {}  // `walk` takes its `opCall` instead
+            is CallDirect -> if (!t.fn.isAbstract) mark(t.fn)
+            is CallBuiltin -> {
+                val hf = t.hashFn
+                if (hf != null && !hf.isAbstract) mark(hf)
+                val ho = t.hashOwner
+                if (ho != null) mark(ho)
+                if (t.kind == Builtin.HashOf && e.args.size() == 1) {
+                    val at = e.args[0].type
+                    if (at.isParam() || (hf == null && at.isRef() && !at.isKind(SemTypeKind.Null))) markAny()
+                }
+                val printed = t.printed
+                if (printed != null) walk(printed)
+            }
+            is CallLocalClosure -> {}
+            is CallPropClosure -> mark(t.prop.owner)
+            is CallGlobalClosure -> mark(t.global)
+        }
+    }
+
     private fun walk(e: Expr) {
         mark(e.type)
         markBox(e.unboxed)
@@ -312,7 +334,7 @@ class Reachability(val prog: Program) {
                 if (p != null) markProp(p)
             }
             is TemplateExpr -> walk(e.concat!!)
-            is TempExpr -> {}
+            is TempExpr -> {}  // a register already holding an evaluated operand
             is UnaryExpr -> {
                 val op = e.opCall
                 if (op != null) walk(op) else walk(e.operand)
@@ -345,25 +367,12 @@ class Reachability(val prog: Program) {
             }
             is IncDecExpr -> walk(e.target)
             is CallExpr -> {
-                val op = e.opCall
-                if (op != null) {
-                    walk(op)
+                val t = e.target
+                if (t is CallOperator) {
+                    walk(t.opCall)
                     return
                 }
-                val fn = e.fn
-                if (fn != null && !fn.isAbstract) mark(fn)
-                val cp = e.closureProp
-                if (cp != null) mark(cp.owner)
-                val cg = e.closureGlobal
-                if (cg != null) mark(cg)
-                val ho = e.hashOwner
-                if (ho != null) mark(ho)
-                if (e.builtin == Builtin.HashOf && e.args.size() == 1) {
-                    val t = e.args[0].type
-                    if (t.isParam() || (e.fn == null && t.isRef() && !t.isKind(SemTypeKind.Null))) markAny()
-                }
-                val printed = e.printed
-                if (printed != null) walk(printed)
+                if (t != null) markCallTarget(t, e)
                 for (a in e.args) walk(a)
             }
             is LambdaExpr -> {
@@ -531,7 +540,12 @@ class Reachability(val prog: Program) {
                 val rv = e.value
                 if (rv != null) walk(rv)
             }
-            else -> {}
+            // Leaves: the type marked above is all they use. (No catch-all: a new Expr kind must be listed.)
+            is IntLitExpr, is DoubleLitExpr, is BoolLitExpr, is StringLitExpr, is CharLitExpr, is NullLitExpr -> {}
+            is ThisExpr -> {}
+            is BreakExpr, is ContinueExpr -> {}
+            // Never lowered: only the receiver of a `constructor fun` call, which the checker resolves.
+            is TypeRefExpr -> {}
         }
     }
 }

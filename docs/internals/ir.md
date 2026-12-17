@@ -828,7 +828,8 @@ It has a base opcode per operation (`kit::Op`, one byte) and, for the
 parameterized operations, one *spelling* row per type: a spelling gives the
 mnemonic, the operation family, the modifier stored in `Instr::mod`, operand
 shape, result type and operand types. A base with one spelling is
-unparameterized and its modifier is zero. The parser, printer, verifier and
+unparameterized and its modifier is zero. The printers, the Kit
+image encoder and verifier (through the generated [`OpTable.k`](../../compiler/image/OpTable.k)) and the
 VM are all driven by this table. The **family** is the operation without its
 type (`eq.i32` and `eq.u64` are both `Eq`), so code that treats the types of an
 operation alike asks `op_family` instead of listing opcodes; code that needs the
@@ -1291,7 +1292,9 @@ struct Module    { std::vector<GlobalInfo> globals; std::vector<ClassInfo> class
 
 ## Verifier
 
-`kit::verify(module)` reports every problem it finds:
+The verifier is written in Kit ([compiler/verify](../../compiler/verify); entry point `verifyImage` in
+[VerifyModule.k](../../compiler/verify/VerifyModule.k)) and checks the linked image. There is no native
+verifier. It reports every problem it finds:
 
 - duplicate class, field, function, register or label names; reserved class names
 - `void` registers; types naming unknown classes

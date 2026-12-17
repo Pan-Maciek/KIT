@@ -3,8 +3,8 @@
 // op_table_generated test checks this file is up to date).
 //
 // The binary encoder reads mnemonics from the lowering, so this table gives
-// each one the base opcode byte, the `mod` spelling and the operand shape the
-// native writer stores (src/image/image.cpp `write_instr`).
+// each one the base opcode byte, the `mod` spelling and the operand shape that
+// `InstrEncoder.k` writes (docs/internals/image.md).
 
 import kit.collection.*
 import kit.core.*
@@ -34,7 +34,7 @@ fun primitiveTypeKind(text: String): TypeKind? = when (text) {
     else -> null
 }
 
-// Operand shapes (src/ir/op.h), the layout `write_instr` switches on.
+// Operand shapes (src/ir/op.h), the layout `InstrEncoder.k` switches on.
 enum class Shape {
     Const, Mov, Unary, Binary, Store, Call,
     Jmp, Br, Switch, Ret, Trap, ConstStr,
@@ -581,7 +581,7 @@ private fun buildIrOpCodeTable(): HashMap<Int, IrOpInfo> {
 private val irOpCodeTable: HashMap<Int, IrOpInfo> = buildIrOpCodeTable()
 
 // The opcode metadata of a `.kir` mnemonic. Only spellings from ops.def are
-// valid (the native parser rejects the rest), so an unknown one is a compiler
+// valid (the rest are rejected), so an unknown one is a compiler
 // bug in the lowering and stops the compiler.
 fun irOpInfo(name: String): IrOpInfo {
     val info = irOpTable[name]

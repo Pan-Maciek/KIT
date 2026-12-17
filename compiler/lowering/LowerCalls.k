@@ -104,25 +104,28 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
     }
 
     internal fun genCall(c: CallExpr, dst: String) {
-        val op = c.opCall
-        if (op != null) {
-            lowerer.gen(op, dst)
+        val t = c.target!!
+        if (t is CallOperator) {
+            lowerer.gen(t.opCall, dst)
             return
         }
         if (lowerer.anyNothing(c.args)) {
             lowerer.genUntilNothing(c.args)
             return
         }
-        if (c.closureVar != null || c.closureProp != null || c.closureGlobal != null) {
-            lowerer.closures.genNamedClosureCall(c, dst)
-            return
+        when (t) {
+            is CallOperator -> {}  // lowered above
+            is CallLocalClosure -> lowerer.closures.genLocalClosureCall(c, t, dst)
+            is CallPropClosure -> lowerer.closures.genPropClosureCall(c, t, dst)
+            is CallGlobalClosure -> lowerer.closures.genGlobalClosureCall(c, t, dst)
+            is CallBuiltin -> lowerer.builtins.genBuiltinCall(c, t, dst)
+            is CallDirect -> genDirectCall(c, t, dst)
         }
-        if (c.builtin != Builtin.None) {
-            lowerer.builtins.genBuiltinCall(c, dst)
-            return
-        }
-        val fn = c.fn!!
-        if (c.implicitThis) {
+    }
+
+    private fun genDirectCall(c: CallExpr, t: CallDirect, dst: String) {
+        val fn = t.fn
+        if (t.implicitThis) {
             val regs = ArrayList<String>()
             regs.add(lowerer.thisReg())
             val aRegs = lowerer.lowerArgs(c.args, fn)

@@ -451,16 +451,7 @@ private class DocProgram {
     }
 
     fun add(path: String, bytes: ReadOnlyArray<UByte>, module: Int) {
-        val source = diags.addSource(path, bytes)
-        val parsed = parseSourceWithTrivia(source, diags)
-        program.files.add(parsed)
-        program.fileModule.add(module)
-        program.fileNames.add(fileName(path))
-        program.file.globals.addAll(parsed.globals)
-        program.file.classes.addAll(parsed.classes)
-        program.file.funs.addAll(parsed.funs)
-        program.file.aliases.addAll(parsed.aliases)
-        program.file.tuples.addAll(parsed.tuples)
+        addProgramSource(program, diags, path, bytes, module, true)
     }
 
     fun addFromDisk(path: String, module: Int): DriverError!Unit {

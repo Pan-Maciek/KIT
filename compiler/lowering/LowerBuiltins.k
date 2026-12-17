@@ -155,8 +155,8 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
         }
     }
 
-    internal fun genBuiltinCall(c: CallExpr, dst: String) {
-        when (c.builtin) {
+    internal fun genBuiltinCall(c: CallExpr, bt: CallBuiltin, dst: String) {
+        when (bt.kind) {
             Builtin.Println -> {
                 if (c.args.isEmpty()) {
                     val s = out.temp("ref<String>")
@@ -164,7 +164,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                     out.emit(IrEffect("print.str", IrArgs.of(s)))
                     return
                 }
-                val a = c.printed ?: c.args[0]
+                val a = bt.printed ?: c.args[0]
                 val t = a.type
                 if (t.isKind(SemTypeKind.Null)) {
                     lowerer.gen(a, "")
@@ -235,8 +235,8 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                 else out.eMov(dst, arr)
             }
             Builtin.SizeOf, Builtin.AlignOf -> {
-                val cls = c.layoutStruct!!
-                val v = if (c.builtin == Builtin.SizeOf) cls.structSize else cls.structAlign
+                val cls = bt.layoutStruct!!
+                val v = if (bt.kind == Builtin.SizeOf) cls.structSize else cls.structAlign
                 if (!dst.isEmpty()) out.eConst(dst, c.type, v.toLong())
             }
             Builtin.DefaultValue -> {
@@ -281,7 +281,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                 } else if (t.isKind(SemTypeKind.Double)) {
                     out.eUnary("hash.f64", d, v)
                 } else {
-                    val hfn = c.fn
+                    val hfn = bt.hashFn
                     if (hfn != null) {
                         val regs = ArrayList<String>()
                         regs.add(v)
@@ -294,11 +294,11 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                             out.eConst(d, c.type, 0L)
                             out.emitJmp(join)
                             out.switchTo(nonNull)
-                            lowerer.calls.emitMethodCall(c.hashOwner, hfn, d, regs)
+                            lowerer.calls.emitMethodCall(bt.hashOwner, hfn, d, regs)
                             out.emitJmp(join)
                             out.switchTo(join)
                         } else {
-                            lowerer.calls.emitMethodCall(c.hashOwner, hfn, d, regs)
+                            lowerer.calls.emitMethodCall(bt.hashOwner, hfn, d, regs)
                         }
                     } else {  // arrays and function values: `Any`'s own
                         out.emit(IrCall(d, "call.t", IrMemberTarget.anyHashCode(), IrArgs.of(v)).withSite(out.site()))

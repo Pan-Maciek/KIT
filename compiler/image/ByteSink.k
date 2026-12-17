@@ -1,6 +1,6 @@
 // Little-endian and LEB128 output for the binary module encoder (`.kimg`).
-// Every value is appended in the same encoding the native writer uses, so the
-// two can be compared byte for byte.
+// Every value is appended in the encoding documented in docs/internals/image.md,
+// which the native reader (src/image/image.cpp) and `ImageReader.k` decode.
 
 import kit.io.*
 
@@ -25,7 +25,7 @@ class ByteSink {
         buf.putULong(v)
     }
 
-    // Little-endian, like the native writer's fixed-size fields.
+    // Little-endian, like the image's fixed-size fields (docs/internals/image.md).
     fun u16(v: Int) {
         buf.putUShort((v and 65535).toUShort())
     }

@@ -162,7 +162,7 @@ class ConstructorChecker(val body: BodyChecker) {
     internal fun checkNewCall(c: CallExpr, ref: ClassRef, expected: SemType?): SemType {
         val r = chooseCtorFun(ref, "new", c.typeArgs, c.args, c.loc, expected) ?: return tc.errorT
         body.names.checkFunAccess(r.fn, c.loc)
-        c.fn = r.fn
+        c.target = CallDirect(r.fn, false)
         val t = finishCall(c.loc, c.args, r.fn, r.argsChecked)
         for (a in c.args) if (a.mutates) c.mutates = true
         return t
@@ -353,14 +353,15 @@ class ConstructorChecker(val body: BodyChecker) {
         if (v is MemberCallExpr && (v.name == "copyOf" || v.name == "copyConcat")) return checkCopyForm(e, v, at)
         val t = body.checkExpr(v, pt)
         if (t.isError()) return false
-        if (v !is CallExpr || (v.builtin != Builtin.NewArray && v.builtin != Builtin.ArrayInit) ||
+        if (v !is CallExpr ||
+            (v.builtinKind() != Builtin.NewArray && v.builtinKind() != Builtin.ArrayInit) ||
             (v.callee != "Array" && v.callee != "ImmutableArray")) {
             checker.error(startOf(v), "the value of an 'inline' field must be 'Array<T>(n)', 'Array<T>(n) { i -> ... }'," +
                 " 'ImmutableArray<T>.copyOf(src, from, len)' or 'ImmutableArray<T>.copyConcat(a, b)'")
             return false
         }
         if (!body.require(v, pt)) return false
-        e.inlineKind = if (v.builtin == Builtin.ArrayInit) 2 else 1
+        e.inlineKind = if (v.builtinKind() == Builtin.ArrayInit) 2 else 1
         e.inlineArgs.add(v.args[0])
         if (e.inlineKind == 2) e.inlineArgs.add(v.args[1])
         if (v.mutates) e.mutates = true

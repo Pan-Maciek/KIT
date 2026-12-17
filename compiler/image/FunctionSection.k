@@ -1,4 +1,4 @@
-// The Functions section (image.cpp functions_section): each function's
+// The Functions section (docs/internals/image.md): each function's
 // declaration (name, return type, parameters, type parameters, captures,
 // registers, string literals, native binding, meta) followed by its side tables
 // and instruction blocks.

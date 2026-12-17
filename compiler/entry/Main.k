@@ -553,26 +553,7 @@ internal fun sourceDisplayName(path: String, isStd: Boolean, roots: ArrayList<St
 
 // Lexes and parses the contents of one source file into `program`.
 fun addSource(bytes: ReadOnlyArray<UByte>, path: String, module: Int, diags: Diagnostics, program: Program) {
-    val src = diags.addSource(path, bytes)
-    val fileId = src.fileId
-    val parsed = parse(lexSource(src, diags), src, diags)
-    parsed.source = src
-    parsed.displayName = sourceDisplayName(path, module == 0, program.sourceRoots)
-    while (program.files.size() < fileId) {
-        program.files.add(AstFile())
-        program.fileModule.add(0)
-        program.fileNames.add("")
-    }
-    program.files.add(parsed)
-    program.fileModule.add(module)
-    var slash = path.length
-    while (slash > 0 && path.byteAt(slash - 1).toInt() != '/'.code) slash--
-    program.fileNames.add(path.substring(slash, path.length))
-    program.file.globals.addAll(parsed.globals)
-    program.file.classes.addAll(parsed.classes)
-    program.file.funs.addAll(parsed.funs)
-    program.file.aliases.addAll(parsed.aliases)
-    program.file.tuples.addAll(parsed.tuples)
+    addProgramSource(program, diags, path, bytes, module, false)
 }
 
 private fun splitComma(s: String): ArrayList<String> {

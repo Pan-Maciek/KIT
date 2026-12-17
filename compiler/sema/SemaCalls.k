@@ -134,9 +134,9 @@ class CallChecker(val body: BodyChecker) {
         return checkFuncCallArgs(inv.loc, inv.args, base, "closure")
     }
 
-    private fun finishGenericCall(c: CallExpr, fn: FunSym?, argsChecked: Boolean): SemType {
+    private fun finishGenericCall(c: CallExpr, fn: FunSym?, implicitThis: Boolean, argsChecked: Boolean): SemType {
         if (fn == null) return tc.errorT
-        c.fn = fn
+        c.target = CallDirect(fn, implicitThis)
         val res = if (argsChecked) checkCheckedArgs(c.loc, c.args, fn.params, fn.name, tc.unitT)
                   else checkArgsList(c.loc, c.args, fn.params, fn.name, tc.unitT)
         for (a in c.args) if (a.mutates) c.mutates = true
@@ -147,7 +147,7 @@ class CallChecker(val body: BodyChecker) {
 
     private fun invokeValue(c: CallExpr, target: Expr, expected: SemType?): SemType {
         val call = body.operators.call(c.loc, target, "invoke", c.args, expected, "a call")
-        c.opCall = call
+        c.target = CallOperator(call)
         c.mutates = true
         return call.type
     }
@@ -175,23 +175,22 @@ class CallChecker(val body: BodyChecker) {
                         "'?.invoke(...)' or '!!'")
                     return tc.errorT
                 }
-                c.closureVar = locV
-                c.closureType = vt
+                c.target = CallLocalClosure(vt, locV)
                 return checkFuncCallArgs(c.loc, c.args, vt, c.callee)
             }
         }
         // A `constructor fun` has no `this`: the members of its class are not in scope.
         val cls = if (body.ctors.inConstructorFun()) null else scopes.curClass()
         var fn: FunSym? = null
+        var implicitThis = false
         if (cls != null) {
             val ms = checker.methodsNamed(cls, c.callee)
             if (ms.size() > 1) {
                 val r = body.genericCall.chooseOverload(body, c.callee, c.loc, c.typeArgs, c.args, ms,
                     expected) ?: return tc.errorT
                 body.names.checkFunAccess(r.fn, c.loc)
-                c.implicitThis = true
                 scopes.captureThis()
-                return finishGenericCall(c, r.fn, r.argsChecked)
+                return finishGenericCall(c, r.fn, true, r.argsChecked)
             }
             val gmOwner = checker.findGenericMethodOwner(cls, c.callee)
             if (gmOwner != null) {
@@ -202,14 +201,14 @@ class CallChecker(val body: BodyChecker) {
                 val tr = body.genericCall.resolveOrInferTypeArgs(body, tpl.name, c.loc, tpl.typeParams, pnodes,
                     tpl.retType, null, c.typeArgs, c.args, expected, gmOwner.typeEnv, null)
                 val targs = tr.args ?: return tc.errorT
-                c.implicitThis = true
                 scopes.captureThis()
-                return finishGenericCall(c, checker.instantiateFun(tpl, gmOwner, targs, c.loc), tr.argsChecked)
+                val inst = checker.instantiateFun(tpl, gmOwner, targs, c.loc)
+                return finishGenericCall(c, inst, true, tr.argsChecked)
             }
             val m = checker.findMethod(cls, c.callee)
             if (m != null) {
                 fn = m
-                c.implicitThis = true
+                implicitThis = true
                 scopes.captureThis()
             } else {
                 val prop = checker.findProp(cls, c.callee)
@@ -236,8 +235,7 @@ class CallChecker(val body: BodyChecker) {
                                 "'?.invoke(...)' or '!!'")
                             return tc.errorT
                         }
-                        c.closureProp = prop
-                        c.closureType = pt
+                        c.target = CallPropClosure(pt, prop)
                         return checkFuncCallArgs(c.loc, c.args, pt, c.callee)
                     }
                 }
@@ -251,7 +249,7 @@ class CallChecker(val body: BodyChecker) {
                 val r = body.genericCall.chooseOverload(body, c.callee, c.loc, c.typeArgs, c.args, cands,
                     expected) ?: return tc.errorT
                 checker.checkTopAccess(r.fn.fileId, r.fn.isPrivate, r.fn.name, c.loc)
-                return finishGenericCall(c, r.fn, r.argsChecked)
+                return finishGenericCall(c, r.fn, false, r.argsChecked)
             }
             val gfn = checker.topLevel.genericFuns[checker.topKey(c.callee, c.loc)]
             if (gfn != null) {
@@ -261,7 +259,7 @@ class CallChecker(val body: BodyChecker) {
                 val tr = body.genericCall.resolveOrInferTypeArgs(body, gfn.name, c.loc, gfn.typeParams, pnodes,
                     gfn.retType, null, c.typeArgs, c.args, expected, null, null)
                 val targs = tr.args ?: return tc.errorT
-                return finishGenericCall(c, checker.instantiateFun(gfn, null, targs, c.loc), tr.argsChecked)
+                return finishGenericCall(c, checker.instantiateFun(gfn, null, targs, c.loc), false, tr.argsChecked)
             }
             val gcls = checker.topLevel.genericClasses[checker.topKey(c.callee, c.loc)]
             if (gcls != null) {
@@ -278,7 +276,7 @@ class CallChecker(val body: BodyChecker) {
                     gcls, c.typeArgs, c.args, expected, null, null)
                 val targs = tr.args ?: return tc.errorT
                 val inst = checker.instantiateClass(gcls, targs, c.loc) ?: return tc.errorT
-                return finishGenericCall(c, inst.ctor, tr.argsChecked)
+                return finishGenericCall(c, inst.ctor, false, tr.argsChecked)
             }
             val calleeKey = checker.topKey(c.callee, c.loc)
             val topFn = checker.topLevel.funs[calleeKey]
@@ -304,13 +302,13 @@ class CallChecker(val body: BodyChecker) {
             }
         }
         if (fn != null) {
-            c.fn = fn
+            c.target = CallDirect(fn, implicitThis)
             if (fn.isCtor && fn.owner!!.isEnum) {
                 for (a in c.args) body.checkExpr(a)
                 checker.error(c.loc, "enum class '${fn.owner!!.name}' cannot be instantiated directly")
                 return tc.errorT
             }
-            if (c.implicitThis) body.names.checkFunAccess(fn, c.loc)
+            if (implicitThis) body.names.checkFunAccess(fn, c.loc)
             else checker.checkTopAccess(fn.fileId, fn.isPrivate, fn.name, c.loc)
             val res = checkArgsList(c.loc, c.args, fn.params, fn.name, tc.unitT)
             for (a in c.args) if (a.mutates) c.mutates = true
@@ -347,8 +345,7 @@ class CallChecker(val body: BodyChecker) {
                         "'?.invoke(...)' or '!!'")
                     return tc.errorT
                 }
-                c.closureGlobal = g
-                c.closureType = gt
+                c.target = CallGlobalClosure(gt, g)
                 return checkFuncCallArgs(c.loc, c.args, gt, c.callee)
             }
         }

@@ -101,7 +101,11 @@ fun collectAssigned(e: Expr?, out: HashSet<String>) {
             collectAssigned(e.handler, out)
         }
         is TemplateExpr -> for (p in e.parts) collectAssigned(p, out)
-        else -> {}
+        // Leaves: nothing inside to assign. (No catch-all: a new Expr kind must be listed.) The calls the
+        // checker annotates (`opCall`, `getCall`, `ctorCall`, ...) only repeat operands walked above.
+        is IntLitExpr, is DoubleLitExpr, is BoolLitExpr, is StringLitExpr, is CharLitExpr, is NullLitExpr -> {}
+        is NameExpr, is ThisExpr, is TempExpr, is TypeRefExpr -> {}
+        is BreakExpr, is ContinueExpr -> {}
     }
 }
 

@@ -1,4 +1,4 @@
-// The Classes section (image.cpp classes_section). A class or interface is
+// The Classes section (docs/internals/image.md). A class or interface is
 // written as `{name, flags, parent, super interfaces, fields, virtual
 // declarations, overrides, interface implementations, type parameters, parent
 // arguments, per-super-interface arguments, meta}`, then for a box (flag 4)

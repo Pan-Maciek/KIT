@@ -2,7 +2,7 @@
 // newline sensitivity, error recovery and the nesting depth.
 
 // Bound on the nesting depth of the AST, so later recursive passes (and the
-// parser itself) cannot overflow the stack. Same limit as src/front/parser.cpp.
+// parser itself) cannot overflow the stack.
 
 import kit.collection.*
 import kit.core.*

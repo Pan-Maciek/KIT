@@ -1,4 +1,4 @@
-// The Globals section (image.cpp globals_section): each module global
+// The Globals section (docs/internals/image.md): each module global
 // `{str name, type, str init, meta}`, then the entry function name ("" for
 // `main`). `init` is the lazy initializer's call reference, "" for none.
 

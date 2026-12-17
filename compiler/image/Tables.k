@@ -1,11 +1,11 @@
 // The string, type and method-reference pools of the binary module encoder
 // (`.kimg`).
 //
-// All three are interned in first-use order, exactly as the native writer fills
-// them while writing the sections (src/image/image.cpp `Tables`), so the Kit
-// and native images get the same indices and the same bytes.
+// All three are interned in first-use order while the sections are written
+// (see `ImageWriter.k`), so indices and bytes are deterministic. This encoder is
+// the source of truth for pool order; docs/internals/image.md describes the format.
 
-// Type tags in the Types section (image.cpp, `TypeTag`). The primitive kinds
+// Type tags in the Types section (docs/internals/image.md; `TypeTag` in image.cpp). The primitive kinds
 // are the plain `TypeKind` numbers from the generated op table (TypeKind.Void,
 // TypeKind.I32, ...); Param, Struct and Byref need tags of their own because their
 // `TypeKind` values are not the ones stored in the image.
@@ -36,8 +36,8 @@ private fun nullBit(nullable: Boolean): Int = if (nullable) kTagNullable else 0
 
 // The index of the type parameter named `name` in `tps`. A canonical signature
 // already carries the index as text (`#0`); a declaration's own parameters are
-// named (`#T`) and resolve against its type-parameter list, as the native
-// parser resolves them while parsing the declaration.
+// named (`#T`) and resolve against its type-parameter list, by position
+// in the declaration's own list.
 private fun paramIndex(name: String, tps: ArrayList<IrTypeParam>): UInt {
     if (isDigits(name)) return (try! parseInt(name)).toUInt()
     val at = paramNameIndex(name, tps)
@@ -45,9 +45,8 @@ private fun paramIndex(name: String, tps: ArrayList<IrTypeParam>): UInt {
     return at.toUInt()
 }
 
-// The identity the native writer interns types by: the kind, the nullability
-// and the target of a reference (image.cpp `Tables::type`). `tps` resolves the
-// elements of a declaration's open types.
+// The identity types are interned by: the kind, the nullability and the target
+// of a reference. `tps` resolves the elements of a declaration's open types.
 fun typeKey(t: IrType, tps: ArrayList<IrTypeParam>): String = when (t) {
     is IrNamed -> namedKey(t, tps)
     is IrRefType -> {
@@ -141,8 +140,8 @@ private fun namedKey(t: IrNamed, tps: ArrayList<IrTypeParam>): String {
 }
 
 // The pools. `type` needs the type parameters of the declaration being written;
-// the native writer's keys are already resolved when it writes. `canonicalize`
-// is true for whole-program images (matching `parse_module` resolution) and
+// type keys are already resolved when a section is written. `canonicalize`
+// is true for whole-program images (resolving names as `link_module` does) and
 // false for unlinked module parts (`SaveOptions::part`).
 class Tables(val canonicalize: Boolean) {
     private val stringIndex: HashMap<String, PoolIndex> = HashMap<String, PoolIndex>()
@@ -212,8 +211,8 @@ class Tables(val canonicalize: Boolean) {
     // The index of `t` in the type pool, adding it (after its element types,
     // whose indices only point backwards) at first use.
     fun type(t: IrType, tps: ArrayList<IrTypeParam>): UInt {
-        // `ref<X>` and the element `X` are the same type: the native `Type`
-        // for both refers to X. The wrapper is spelling only.
+        // `ref<X>` and the element `X` are the same type: the interned
+        // type for both refers to X. The wrapper is spelling only.
         if (t is IrRefType) {
             val inner = t.inner
             if (inner != null) {

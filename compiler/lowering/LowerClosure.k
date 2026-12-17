@@ -72,57 +72,55 @@ internal class ClosureLowering(private val lowerer: FnLowerer, private val out: 
         emitClosureCall(fnReg, e.target.type, e.args, dst, false)
     }
 
-    // A call of a local, property or global of function type.
-    internal fun genNamedClosureCall(c: CallExpr, dst: String) {
-        if (c.closureVar != null) {
-            val cv = c.closureVar!!
-            val ct = c.closureType!!
-            var r = ""
-            if (cv.boxed) {
-                r = out.temp(ct)
-                val cr = lowerer.lookupVar(cv)
-                val nt = irTypeOf(ct)
-                val st = irTypeOf(cv.type)
-                if (nt == st) lowerer.places.emitCellLoad(r, cr, cv.type)
-                else {
-                    val raw = out.temp(st)
-                    lowerer.places.emitCellLoad(raw, cr, cv.type)
-                    if (nt == irNonNull(st)) out.eMov(r, raw)
-                    else out.emitNarrowCast(r, raw, irTypeValueOf(ct))
-                }
-            } else {
-                r = lowerer.lookupVar(cv)
-                val nt = irTypeOf(ct)
-                val st = irTypeOf(cv.type)
-                if (nt != st) {
-                    val t = out.temp(nt)
-                    if (nt == irNonNull(st)) out.eMov(t, r)
-                    else out.emitNarrowCast(t, r, irTypeValueOf(ct))
-                    r = t
-                }
+    // A call of a local of function type.
+    internal fun genLocalClosureCall(c: CallExpr, target: CallLocalClosure, dst: String) {
+        val cv = target.local
+        val ct = target.type
+        var r = ""
+        if (cv.boxed) {
+            r = out.temp(ct)
+            val cr = lowerer.lookupVar(cv)
+            val nt = irTypeOf(ct)
+            val st = irTypeOf(cv.type)
+            if (nt == st) lowerer.places.emitCellLoad(r, cr, cv.type)
+            else {
+                val raw = out.temp(st)
+                lowerer.places.emitCellLoad(raw, cr, cv.type)
+                if (nt == irNonNull(st)) out.eMov(r, raw)
+                else out.emitNarrowCast(r, raw, irTypeValueOf(ct))
             }
-            var argsMut = false
-            for (a in c.args) if (a.mutates) argsMut = true
-            if (argsMut && out.isVar(r)) {
-                val t = out.temp(ct)
-                out.eMov(t, r)
+        } else {
+            r = lowerer.lookupVar(cv)
+            val nt = irTypeOf(ct)
+            val st = irTypeOf(cv.type)
+            if (nt != st) {
+                val t = out.temp(nt)
+                if (nt == irNonNull(st)) out.eMov(t, r)
+                else out.emitNarrowCast(t, r, irTypeValueOf(ct))
                 r = t
             }
-            emitClosureCall(r, ct, c.args, dst, false)
-            return
         }
-        if (c.closureProp != null) {
-            val ct = c.closureType!!
-            val r = out.temp(ct)
-            lowerer.places.emitFieldLoad(r, lowerer.thisReg(), c.closureProp!!)
-            emitClosureCall(r, ct, c.args, dst, false)
-            return
+        var argsMut = false
+        for (a in c.args) if (a.mutates) argsMut = true
+        if (argsMut && out.isVar(r)) {
+            val t = out.temp(ct)
+            out.eMov(t, r)
+            r = t
         }
-        if (c.closureGlobal != null) {
-            val ct = c.closureType!!
-            val r = out.temp(ct)
-            lowerer.places.emitGlobalLoad(r, c.closureGlobal!!)
-            emitClosureCall(r, ct, c.args, dst, false)
-        }
+        emitClosureCall(r, ct, c.args, dst, false)
+    }
+
+    // A call of a property of function type, on `this`.
+    internal fun genPropClosureCall(c: CallExpr, t: CallPropClosure, dst: String) {
+        val r = out.temp(t.type)
+        lowerer.places.emitFieldLoad(r, lowerer.thisReg(), t.prop)
+        emitClosureCall(r, t.type, c.args, dst, false)
+    }
+
+    // A call of a global of function type.
+    internal fun genGlobalClosureCall(c: CallExpr, t: CallGlobalClosure, dst: String) {
+        val r = out.temp(t.type)
+        lowerer.places.emitGlobalLoad(r, t.global)
+        emitClosureCall(r, t.type, c.args, dst, false)
     }
 }

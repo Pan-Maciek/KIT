@@ -1,5 +1,5 @@
-// One instruction's bytes in the compact stream (src/image/image.cpp
-// `write_instr`, docs/internals/image.md):
+// One instruction's bytes in the compact stream (docs/internals/image.md; this
+// encoder is the source of truth, and `read_instr` in src/image/image.cpp decodes it):
 //
 //   u8 opcode (base op, bit 7 = a modifier byte follows), u8 mod, operands.
 //
@@ -19,7 +19,7 @@ private fun immBits(imm: IrImm): Long = when (imm) {
     is IrStrImm -> panic("image encoder: a string immediate has no 64-bit value")
 }
 
-// An inline immediate, checked against the range the native parser accepts for
+// An inline immediate, checked against the range the IR accepts for
 // `kind` (i32, or u32 whose bits are stored).
 private fun immI32(kind: TypeKind, imm: IrImm): Int = when (imm) {
     is IrIntImm -> {

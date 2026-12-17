@@ -43,7 +43,7 @@ does not require a separate machine-code copy for each `FnBody` (D2).
 [sharing code between instantiations](../internals/jit.md#shared-generic-code). kitc emits
 open generic KIR and names the statically selected declaration, never a shape.
 Canonical calls use `[module]`, `<type arguments>`, `[declared parameter types]`
-excluding the receiver, and `(registers)`, e.g. `call.virt [io]Writer::append[ref<String>](%writer, %text)`.
+excluding the receiver, and `(registers)`, e.g. `call.iface [io]Writer::append[ref<String>](%writer, %text)`.
 Use `[]` even for zero parameters. The linker assigns slots; the receiver's
 MethodTable selects the implementation and its declaring instantiation.
 
@@ -208,7 +208,8 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    - `x!!` compiled by kitc now traps with `null reference in 'nonnull'` (was
      `... in 'string.len'`, a lowering artifact; the C++ front end keeps that one).
    - Field, element and global nullability are a hint, and so is the nullability of a
-     register read before its first write (the verifier has no definite-assignment check).
+     register read before its first write (the verifier had no definite-assignment check at this
+     point; P2a below added one, and it now lives in `compiler/verify/`, see [ir.md](../internals/ir.md) "Verifier").
 2. **[x] P2a: Generic IR in the runtime.** Done (2026-12-10); the spec is in ir.md ("Generics",
    "Definite assignment", `default`). Type parameters (with ref bounds) on classes, interfaces and
    functions; `T`/`T?` and instantiated types (`ref<Box<T>>`) everywhere a type goes; call type

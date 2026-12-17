@@ -251,8 +251,8 @@ fun [std]StringBuilder::append(%this: ref<[std]StringBuilder>, %v: i32): ref<[st
 
 ; Example call sites
 %s = call [std]stringOf[i32](%value)
-call.virt [io]Writer::append[ref<String>](%writer, %text)
-call.virt [io]Writer::flush[](%writer)
+call.iface [io]Writer::append[ref<String>](%writer, %text)
+call.iface [io]Writer::flush[](%writer)
 %item = call.iface [std]List<String>::get[i32](%list, %index)
 ```
 
@@ -263,7 +263,8 @@ Likewise `forward<U>` calling `process<T>(T)` must not switch to `process(i32)` 
 `U = i32`. Specify a scope-qualified spelling for open parameter slots in signature
 brackets before switching the printer; never infer the overload from argument registers.
 
-The C++ reader/linker/verifier and kitc emission use this representation. Overload declarations
+The image encoder, linker and verifier (Kit, under `compiler/image/` and `compiler/verify/`), the native
+reader and kitc emission use this representation. Overload declarations
 share their source name; calls, closure allocations, entry points, global initializers, struct
 helpers and implementation references carry signatures. kitc preserves `Char` as IR `char` so
 `Int`/`Char` overloads and arrays keep distinct identities. Declarations that differ only in
@@ -294,7 +295,8 @@ interface's default. MethodTables of generic instantiations are still built lazi
 the linked tables.
 
 - `call` binds a specific implementation, including a direct base call.
-- `call.virt` binds a declaration's slot. The receiver's MethodTable selects the override.
+- `call.virt` bound a class declaration's slot. It was removed with class vtables (stage 2E-2); the
+  opcode slot is retired and the image reader rejects it. Trait dispatch uses `call.iface`.
 - `call.iface` binds an interface and slot. Dispatch uses the exact instantiated
   interface, including for default methods. For generic virtual methods keep method
   arguments separate from the receiver's declaring arguments (IR v2 D8).

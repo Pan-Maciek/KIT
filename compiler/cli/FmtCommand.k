@@ -123,19 +123,7 @@ private fun fmtInputFiles(paths: ArrayList<String>): ArrayList<String> {
 // Adds a source with trivia so the autofix engine can preserve comments.
 private fun addFmtSource(
     program: Program, diags: Diagnostics, path: String, bytes: ReadOnlyArray<UByte>, module: Int
-): Int {
-    val source = diags.addSource(path, bytes)
-    val parsed = parseSourceWithTrivia(source, diags)
-    program.files.add(parsed)
-    program.fileModule.add(module)
-    program.fileNames.add(fileName(path))
-    program.file.globals.addAll(parsed.globals)
-    program.file.classes.addAll(parsed.classes)
-    program.file.funs.addAll(parsed.funs)
-    program.file.aliases.addAll(parsed.aliases)
-    program.file.tuples.addAll(parsed.tuples)
-    return source.fileId
-}
+): Int = addProgramSource(program, diags, path, bytes, module, true)
 
 // Load fresh project sources for each target, using the original input bytes for its edit spans.
 private fun fmtAutoFix(path: String, original: String): String? {

@@ -30,9 +30,9 @@ support.
 - The checked-in `../bootstrap/kit.kimg` is a generated binary seed. Never edit it by
   hand, and do not use new language syntax in compiler or driver sources until
   a seed that supports it has been promoted.
-- Keep diagnostics at the phase that has the source context. Native IR
-  verification and binary image loading are separate responsibilities under
-  `../src/ir/` and `../src/image/`.
+- Keep diagnostics at the phase that has the source context. IR verification
+  is Kit code in `verify/`, and the image encoder is `image/`. The native
+  `../src/ir/` and `../src/image/` only load and link images for the runtime.
 
 ## Focused checks
 

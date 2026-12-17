@@ -40,7 +40,8 @@ class BuiltinCallChecker(val body: BodyChecker) {
         val n = c.callee
         if (n == "println") {
             checkAllArgs(c, null)
-            c.builtin = Builtin.Println
+            val bt = CallBuiltin(Builtin.Println)
+            c.target = bt
             if (!builtinNoTypeArgs(c) || c.args.size() > 1) {
                 if (c.args.size() > 1) builtinArity(c, 1)
                 return tc.errorT
@@ -48,20 +49,19 @@ class BuiltinCallChecker(val body: BodyChecker) {
             val p = poisonedArgs(c)
             if (p != null) return p
             if (c.args.isEmpty()) return tc.unitT
-            c.printed = null
             val t = c.args[0].type
             // The runtime prints these itself; the rest as a string template would.
             if ((!t.nullable && (t.isNumeric() || t.isKind(SemTypeKind.Boolean) || t.isNarrowInt())) ||
                 t.isKind(SemTypeKind.String) || t.isKind(SemTypeKind.Null))
                 return tc.unitT
             val text = body.templates.templateString(c.args[0], "printed") ?: return tc.errorT
-            c.printed = text
+            bt.printed = text
             if (text.mutates) c.mutates = true
             return tc.unitT
         }
 
         if (n == "arrayOfNulls") {
-            c.builtin = Builtin.NewArray
+            c.target = CallBuiltin(Builtin.NewArray)
             checkAllArgs(c, tc.intT)
             if (c.typeArgs.size() != 1) {
                 checker.error(c.loc, "'arrayOfNulls' needs a type argument, as in 'arrayOfNulls<String>(n)'")
@@ -80,7 +80,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
             return tc.arrayOf(tc.nullable(elem))
         }
         if (n == "arrayOf") {
-            c.builtin = Builtin.ArrayOf
+            c.target = CallBuiltin(Builtin.ArrayOf)
             var elem: SemType? = null
             if (c.typeArgs.size() > 1) {
                 checker.error(c.loc, "'arrayOf' takes one type argument")
@@ -136,7 +136,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
             return tc.arrayOf(fin)
         }
         if (n == "allocArray" && prog.isStdlib(c.loc.fileId)) {
-            c.builtin = Builtin.AllocArray
+            c.target = CallBuiltin(Builtin.AllocArray)
             checkAllArgs(c, tc.intT)
             if (c.typeArgs.size() != 1) {
                 checker.error(c.loc, "'allocArray' needs one type argument")
@@ -154,7 +154,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
             return tc.arrayOf(elem)
         }
         if (n == "defaultValue" && prog.isStdlib(c.loc.fileId)) {
-            c.builtin = Builtin.DefaultValue
+            c.target = CallBuiltin(Builtin.DefaultValue)
             checkAllArgs(c, null)
             if (c.typeArgs.size() != 1) {
                 checker.error(c.loc, "'defaultValue' needs one type argument")
@@ -169,7 +169,8 @@ class BuiltinCallChecker(val body: BodyChecker) {
             return t
         }
         if (n == "sizeOf" || n == "alignOf") {
-            c.builtin = if (n == "sizeOf") Builtin.SizeOf else Builtin.AlignOf
+            val bt = CallBuiltin(if (n == "sizeOf") Builtin.SizeOf else Builtin.AlignOf)
+            c.target = bt
             checkAllArgs(c, null)
             if (c.typeArgs.size() != 1) {
                 checker.error(c.loc, "'$n' needs one struct type argument")
@@ -187,11 +188,12 @@ class BuiltinCallChecker(val body: BodyChecker) {
                 checker.error(c.typeArgs[0].loc, "'$n' needs a non-generic struct, not ${t.name()}")
                 return tc.errorT
             }
-            c.layoutStruct = cls
+            bt.layoutStruct = cls
             return tc.longT
         }
         if (n == "hashOf") {
-            c.builtin = Builtin.HashOf
+            val bt = CallBuiltin(Builtin.HashOf)
+            c.target = bt
             checkAllArgs(c, null)
             if (!builtinNoTypeArgs(c) || !builtinArity(c, 1)) return tc.errorT
             val p = poisonedArgs(c)
@@ -211,8 +213,8 @@ class BuiltinCallChecker(val body: BodyChecker) {
                 if (hm != null && hm.params.isEmpty()) {
                     val hr = body.ensureReturnType(hm, c.loc)
                     if (hr.isKind(SemTypeKind.ULong) && (!hm.isPrivate || scopes.curClass() === hm.owner)) {
-                        c.fn = hm
-                        c.hashOwner = hc
+                        bt.hashFn = hm
+                        bt.hashOwner = hc
                     }
                 }
             }
@@ -243,7 +245,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
                     return tc.errorT
                 }
                 if (zeroed != null && (zeroed.isPrimitiveKind() || zeroed.kind == SemTypeKind.Struct)) {
-                    c.builtin = Builtin.NewArray
+                    c.target = CallBuiltin(Builtin.NewArray)
                     checkAllArgs(c, tc.intT)
                     if (!body.require(c.args[0], tc.intT)) return tc.errorT
                     val p = poisonedArgs(c)
@@ -261,7 +263,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
                     checker.error(c.loc, "'$n' expects 2 arguments, got ${c.args.size()}")
                 return tc.errorT
             }
-            c.builtin = Builtin.ArrayInit
+            c.target = CallBuiltin(Builtin.ArrayInit)
             c.mutates = true
             body.checkExpr(c.args[0], tc.intT)
             var ok = body.require(c.args[0], tc.intT)

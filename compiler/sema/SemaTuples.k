@@ -34,7 +34,7 @@ class TupleChecker(val body: BodyChecker) {
 
     private fun buildTuple(e: TupleExpr, c: ClassSym) {
         val call = CallExpr(e.loc, c.decl.name, ArrayList<TypeNode>(), e.elems)
-        call.fn = c.ctor
+        call.target = CallDirect(c.ctor!!, false)
         call.type = c.type
         call.mutates = e.mutates
         e.ctorCall = call

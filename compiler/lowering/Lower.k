@@ -757,7 +757,7 @@ class FnLowerer(
     // The `inline` property's `Array<T>(n)` allocates with the object (`new.inline`, in `lowerCtor`); here, at
     // its place among the members, a lambda fills it: `Array<T>(n) { i -> ... }`.
     private fun lowerInlineFill(self: String, init: CallExpr, p: PropSym) {
-        if (init.builtin != Builtin.ArrayInit) return
+        if (init.builtinKind() != Builtin.ArrayInit) return
         val mark = out.mark()
         var fnReg = out.asNonNull(lower(init.args[1]))
         if (out.isVar(fnReg)) {

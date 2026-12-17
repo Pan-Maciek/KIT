@@ -21,9 +21,14 @@ runs the source-language cases.
 [SemaOperators](../compiler/sema/SemaOperators.k) has the allowed names (`checkOperatorDecl`)
 and turns each use into a `MemberCallExpr` on an already checked receiver, which the AST node keeps
 (`opCall`, `getCall`, `setCall`); `TempExpr` stands for an operand that lowering evaluates once.
+A bare `CallExpr` keeps its resolution in `target: CallTarget?` (`CallDirect`, `CallBuiltin`,
+closures, `CallOperator`) in [Ast.k](../compiler/syntax/Ast.k); lowering matches on that in
+[LowerCalls.k](../compiler/lowering/LowerCalls.k).
 Compound assignment is in [SemaAssign](../compiler/sema/SemaAssign.k) and
 [LowerAssign](../compiler/lowering/LowerAssign.k). A new field holding a call needs a walk in
-[Reachability.k](../compiler/lowering/Reachability.k). Run `build/kit_tests front_operator`.
+[Reachability.k](../compiler/lowering/Reachability.k), whose `walk(Expr)` and `walk(Stmt)` are exhaustive `when`s
+with no `else`: a new Expr kind fails to compile until it is listed (leaf kinds get an explicit empty arm), and
+`collectAssigned` in [SemaFlow.k](../compiler/sema/SemaFlow.k) is exhaustive the same way. Run `build/kit_tests front_operator`.
 
 ## Overloads and generics
 

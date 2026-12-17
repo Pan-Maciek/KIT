@@ -1,10 +1,9 @@
 // One function's instructions collected into the side tables and block bytes
-// the native writer stores (src/image/image.cpp `functions_section`).
+// that the image's function section stores (docs/internals/image.md).
 //
-// The native parser builds these while reading the `.kir` text
-// (src/ir/parser.cpp): strings, constants, calls, members, globals, type ops and
-// switches keep first-use order, and block 0's stream starts with the lowering's
-// entry prefix. The pools (Tables) are filled later, when the function section
+// They are collected from the lowered `IrFunction`: strings, constants, calls,
+// members, globals, type ops and switches keep first-use order, and block 0's
+// stream starts with the lowering's entry prefix. The pools (Tables) are filled later, when the function section
 // is written in the image's field order.
 
 // A call site's side-table entry (src/ir/ir.h CallInfo, as far as the image
@@ -198,7 +197,7 @@ class FunctionBuilder(val fn: IrFunction, val module: IrModule, val tables: Tabl
     }
 
     // The instance members a type-argument list distinguishes; type parameters
-    // are compared by the pool's identity, as the native `Type` comparison does.
+    // are compared by the pool's identity, as in the image's type pool.
     private fun memberKey(cls: String, field: String, args: ArrayList<IrType>): String {
         val sb = StringBuilder()
         sb.append(cls)

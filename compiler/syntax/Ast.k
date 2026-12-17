@@ -194,19 +194,38 @@ class CallExpr(
     val typeArgs: ArrayList<TypeNode>,
     val args: ArrayList<Expr>
 ) : Expr {
-    var fn: FunSym? = null
-    var implicitThis: Boolean = false
-    var builtin: Builtin = Builtin.None
-    var hashOwner: ClassSym? = null
-    var closureVar: VarSym? = null
-    var closureProp: PropSym? = null
-    var closureGlobal: GlobalSym? = null
-    var closureType: SemType? = null
+    // What the checker resolved `callee` to; null until then, and after an error.
+    var target: CallTarget? = null
+    var trailingLambda: Boolean = false  // the last argument is a `{ ... }` written after the `(...)`
+
+    // The built-in this call is, or `Builtin.None`.
+    fun builtinKind(): Builtin {
+        val t = target
+        return if (t is CallBuiltin) t.kind else Builtin.None
+    }
+}
+
+// What a `CallExpr` calls. Exactly one case holds, so lowering takes it by `when`.
+sealed trait CallTarget
+
+// A declared function or method; `implicitThis`: a method of the enclosing class, called on `this`.
+class CallDirect(val fn: FunSym, val implicitThis: Boolean) : CallTarget
+
+// `println`, the array constructors, `hashOf`, ...; the checker fills in what its kind needs.
+class CallBuiltin(val kind: Builtin) : CallTarget {
     var printed: Expr? = null  // `println`'s argument as a String, if converted
     var layoutStruct: ClassSym? = null  // `sizeOf`/`alignOf`: the struct whose layout gives the value
-    var opCall: MemberCallExpr? = null  // `x(args)` where `x` has `operator fun invoke`
-    var trailingLambda: Boolean = false  // the last argument is a `{ ... }` written after the `(...)`
+    var hashFn: FunSym? = null  // `hashOf`: the `hashCode` of the argument's class, if it has one
+    var hashOwner: ClassSym? = null  // `hashOf`: that class, which the call dispatches on
 }
+
+// A call of a value of function type `type`: a local, a property of the enclosing class, or a global.
+class CallLocalClosure(val type: SemType, val local: VarSym) : CallTarget
+class CallPropClosure(val type: SemType, val prop: PropSym) : CallTarget
+class CallGlobalClosure(val type: SemType, val global: GlobalSym) : CallTarget
+
+// `x(args)` where `x` has `operator fun invoke`: lowered as this call.
+class CallOperator(val opCall: MemberCallExpr) : CallTarget
 
 class LambdaParam(val loc: SourceLoc, val name: String, val typeNode: TypeNode?)
 

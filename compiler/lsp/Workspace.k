@@ -37,18 +37,9 @@ private class SnapshotBuilder {
 
     // Like addSource, retaining the trivia used for documentation on hover.
     fun add(path: String, bytes: ReadOnlyArray<UByte>, module: Int, uri: String) {
-        val src = diags.addSource(path, bytes)
-        val parsed = parseSourceWithTrivia(src, diags)
+        val fileId = addProgramSource(program, diags, path, bytes, module, true)
         fileUris.add(uri)
-        if (!uri.isEmpty()) uriToFileId[uri] = src.fileId
-        program.files.add(parsed)
-        program.fileModule.add(module)
-        program.fileNames.add(fileName(path))
-        program.file.globals.addAll(parsed.globals)
-        program.file.classes.addAll(parsed.classes)
-        program.file.funs.addAll(parsed.funs)
-        program.file.aliases.addAll(parsed.aliases)
-        program.file.tuples.addAll(parsed.tuples)
+        if (!uri.isEmpty()) uriToFileId[uri] = fileId
     }
 
     fun bundled(files: ArrayList<SourceFile>, module: Int) {

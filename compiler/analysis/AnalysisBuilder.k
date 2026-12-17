@@ -496,13 +496,41 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         return e.sym?.loc ?: e.global?.loc ?: propLocation(e.prop)
     }
 
+    // The function a call of `c` names: a direct call's, or `hashOf`'s `hashCode`.
+    private fun calledFn(c: CallExpr?): FunSym? {
+        val t = if (c != null) c.target else null
+        if (t is CallDirect) return t.fn
+        if (t is CallBuiltin) return t.hashFn
+        return null
+    }
+
+    // The `invoke` an operator call of `c` makes.
+    private fun invokeFn(c: CallExpr): FunSym? {
+        val t = c.target
+        return if (t is CallOperator) t.opCall.fn else null
+    }
+
+    // The type of the function value `c` calls, if it calls one.
+    private fun closureTypeOf(c: CallExpr?): SemType? {
+        val t = if (c != null) c.target else null
+        if (t is CallLocalClosure) return t.type
+        if (t is CallPropClosure) return t.type
+        if (t is CallGlobalClosure) return t.type
+        return null
+    }
+
     private fun callTarget(c: CallExpr): Span {
-        val callee = c.opCall?.receiver
-        if (callee is NameExpr) return nameTarget(callee)
+        val t = c.target
+        if (t is CallOperator) {
+            val callee = t.opCall.receiver
+            if (callee is NameExpr) return nameTarget(callee)
+        }
         // C(...) spells the class even when it dispatches to 'constructor fun new'.
-        val fn = c.fn
+        val fn = calledFn(c)
         if (fn != null) return if (fn.isConstructorFun) classLocation(fn.owner) else functionLocation(fn)
-        return c.closureVar?.loc ?: c.closureGlobal?.loc ?: propLocation(c.closureProp)
+        if (t is CallLocalClosure) return t.local.loc
+        if (t is CallGlobalClosure) return t.global.loc
+        return propLocation(if (t is CallPropClosure) t.prop else null)
     }
 
     private fun namespace(e: Expr) {
@@ -538,8 +566,8 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
     private fun memberCall(e: MemberCallExpr, owner: String) {
         val q = e.qualified
         if (!e.infix) receiver(e.receiver, e.nameLoc)
-        val target = functionLocation(q?.fn ?: e.opCall?.fn ?: e.fn)
-        call(startOf(e), e.nameLoc, target, e.closureType ?: q?.closureType)
+        val target = functionLocation(calledFn(q) ?: e.opCall?.fn ?: e.fn)
+        call(startOf(e), e.nameLoc, target, e.closureType ?: closureTypeOf(q))
         if (q != null) {
             namespace(e.receiver)
             ref(e.nameLoc, callTarget(q), false)
@@ -561,7 +589,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             is MemberExpr -> member(e, owner, write)
             is MemberCallExpr -> memberCall(e, owner)
             is CallExpr -> {
-                call(e.loc, e.loc, functionLocation(e.opCall?.fn ?: e.fn), e.closureType)
+                call(e.loc, e.loc, functionLocation(invokeFn(e) ?: calledFn(e)), closureTypeOf(e))
                 ref(e.loc, callTarget(e), false)
                 expressions(e.args, owner)
             }

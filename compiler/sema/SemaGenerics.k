@@ -101,6 +101,8 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         instances.classes.add(c)
         instances.classCache[key] = c
 
+        // TODO: save/restore typeEnv, suppress and instances.depth through a CheckContext-style enter/leave
+        // (see CheckContext in SemaContext.k); left as is because it only nudges suppress and has no body state.
         val savedEnv = checker.typeEnv
         checker.typeEnv = c.typeEnv
         instances.depth++
@@ -160,6 +162,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         }
         for (i in 0 until tpl.typeParams.size()) env[tpl.typeParams[i].name] = args[i]
 
+        // TODO: as in instantiateClass, move this typeEnv/suppress/depth save-restore onto CheckContext.
         val savedEnv = checker.typeEnv
         checker.typeEnv = env
         instances.depth++

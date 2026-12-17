@@ -78,7 +78,7 @@ class TemplateChecker(val body: BodyChecker) {
         val args = ArrayList<Expr>()
         args.add(p)
         val call = CallExpr(p.loc, "stringOf", ArrayList<TypeNode>(), args)
-        call.fn = fn
+        call.target = CallDirect(fn, false)
         call.type = tc.stringT
         call.mutates = p.mutates
         return call

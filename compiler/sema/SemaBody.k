@@ -68,15 +68,45 @@ class BodyChecker(val checker: Checker) {
         }
     }
 
+    // --- Re-entry ---
+
+    // Starts checking another body or initializer with typeEnv `env` and function state `st`, even in the middle of an
+    // expression: diagnostics are no longer suppressed, int-to-double conversion is off, and `fresh` also gives it its
+    // own `try` consumption and `inline` references. Pair with `leaveContext`, which restores everything saved here.
+    private fun enterContext(env: HashMap<String, SemType>, st: FnState, fresh: Boolean): CheckContext {
+        val ctx = CheckContext(checker.suppress, checker.typeEnv, scopes.enter(st), consumed, inlineRefs,
+            exprs.suspendIntToDouble(), enumArgsOf, enumArgsOrdinal)
+        checker.suppress = 0
+        checker.typeEnv = env
+        if (fresh) {
+            consumed = null
+            inlineRefs = ArrayList<Expr>()
+        }
+        return ctx
+    }
+
+    // The `inline` property uses of the context just ending that were never allowed.
+    private fun reportInlineRefs() {
+        for (r in inlineRefs) error(startOf(r), "an 'inline' property can only be indexed, iterated, or asked for " +
+            "its 'size', 'lastIndex' or 'indices'; it cannot be used as a value")
+    }
+
+    private fun leaveContext(ctx: CheckContext) {
+        enumArgsOrdinal = ctx.enumArgsOrdinal
+        enumArgsOf = ctx.enumArgsOf
+        exprs.restoreIntToDouble(ctx.intToDouble)
+        inlineRefs = ctx.inlineRefs
+        consumed = ctx.consumed
+        scopes.leave(ctx.fnState)
+        checker.typeEnv = ctx.typeEnv
+        checker.suppress = ctx.suppress
+    }
+
     fun checkGlobal(g: GlobalSym) {
         g.state = CheckState.InProgress
-        val savedSuppress = checker.suppress
-        checker.suppress = 0
-        val savedEnv = checker.typeEnv
-        checker.typeEnv = HashMap<String, SemType>()
         val st = FnState(null)
         st.globalInitialized = g.index
-        val saved = scopes.enter(st)
+        val ctx = enterContext(HashMap<String, SemType>(), st, false)
         scopes.pushScope()
         val gd = g.decl!!
         val declared = if (gd.typeNode != null) g.type else null
@@ -92,9 +122,7 @@ class BodyChecker(val checker: Checker) {
             g.type = inf
         }
         scopes.popScope()
-        scopes.leave(saved)
-        checker.typeEnv = savedEnv
-        checker.suppress = savedSuppress
+        leaveContext(ctx)
         g.state = CheckState.Done
     }
 
@@ -103,9 +131,7 @@ class BodyChecker(val checker: Checker) {
         if (gt != null) return gt
         if (g.state == CheckState.Pending && inferDepth < kMaxInferDepth) {
             inferDepth++
-            val saved = exprs.suspendIntToDouble()
             checkGlobal(g)
-            exprs.restoreIntToDouble(saved)
             inferDepth--
         }
         val gt2 = g.type
@@ -116,18 +142,11 @@ class BodyChecker(val checker: Checker) {
 
     fun checkFunction(fn: FunSym) {
         fn.state = CheckState.InProgress
-        val savedSuppress = checker.suppress
-        checker.suppress = 0
-        val savedEnv = checker.typeEnv
         val own = fn.owner
-        checker.typeEnv = if (!fn.typeEnv.isEmpty()) fn.typeEnv else if (own != null) own.typeEnv else HashMap<String, SemType>()
+        val env = if (!fn.typeEnv.isEmpty()) fn.typeEnv else if (own != null) own.typeEnv else HashMap<String, SemType>()
         val st = FnState(fn)
         if (!fn.isCtor) st.errs = fn.errorSig()
-        val saved = scopes.enter(st)
-        val savedConsumed = consumed
-        consumed = null
-        val savedInlineRefs = inlineRefs
-        inlineRefs = ArrayList<Expr>()
+        val ctx = enterContext(env, st, true)
         scopes.pushScope()
         if (fn.isCtor) {
             val declParams = fn.owner!!.decl.params
@@ -166,13 +185,8 @@ class BodyChecker(val checker: Checker) {
             }
         }
         scopes.popScope()
-        scopes.leave(saved)
-        consumed = savedConsumed
-        for (r in inlineRefs) error(startOf(r), "an 'inline' property can only be indexed, iterated, or asked for " +
-            "its 'size', 'lastIndex' or 'indices'; it cannot be used as a value")
-        inlineRefs = savedInlineRefs
-        checker.typeEnv = savedEnv
-        checker.suppress = savedSuppress
+        reportInlineRefs()
+        leaveContext(ctx)
         fn.state = CheckState.Done
     }
 
@@ -182,9 +196,7 @@ class BodyChecker(val checker: Checker) {
         if (fn.state == CheckState.Pending) {
             if (inferDepth >= kMaxInferDepth) return false
             inferDepth++
-            val saved = exprs.suspendIntToDouble()
             checkFunction(fn)
-            exprs.restoreIntToDouble(saved)
             inferDepth--
         }
         return true
@@ -234,7 +246,8 @@ class BodyChecker(val checker: Checker) {
         val it = ps.type
         if (it == null || it.isError()) return
         if (pd.typeNode == null && !checker.decls.checkInlineType(it, startOf(init))) return
-        if (init !is CallExpr || (init.builtin != Builtin.NewArray && init.builtin != Builtin.ArrayInit) ||
+        if (init !is CallExpr ||
+            (init.builtinKind() != Builtin.NewArray && init.builtinKind() != Builtin.ArrayInit) ||
             (init.callee != "Array" && init.callee != "ImmutableArray")) {
             error(startOf(init), "the initializer of an 'inline' property must be 'Array<T>(n)' or " +
                 "'Array<T>(n) { i -> ... }' (or 'ImmutableArray')")
@@ -268,14 +281,7 @@ class BodyChecker(val checker: Checker) {
     internal fun checkDefaults(c: ClassSym) {
         if (c.defaultsState != CheckState.Pending) return
         c.defaultsState = CheckState.InProgress
-        val savedSuppress = checker.suppress
-        checker.suppress = 0
-        val savedEnv = checker.typeEnv
-        checker.typeEnv = c.typeEnv
-        val savedConsumed = consumed
-        consumed = null
-        val savedInlineRefs = inlineRefs
-        inlineRefs = ArrayList<Expr>()
+        val ctx = enterContext(c.typeEnv, FnState(null), true)  // each initializer below has a state of its own
         for (m in c.decl.members) {
             if (m.kind != ClassMemberKind.Property) continue
             val pd = m.prop!!
@@ -307,12 +313,8 @@ class BodyChecker(val checker: Checker) {
             scopes.leave(saved)
         }
         for (p in c.props) if (p.type == null && !hasInferredGetter(p)) p.type = tc.errorT
-        for (r in inlineRefs) error(startOf(r), "an 'inline' property can only be indexed, iterated, or asked for " +
-            "its 'size', 'lastIndex' or 'indices'; it cannot be used as a value")
-        inlineRefs = savedInlineRefs
-        consumed = savedConsumed
-        checker.typeEnv = savedEnv
-        checker.suppress = savedSuppress
+        reportInlineRefs()
+        leaveContext(ctx)
         c.defaultsState = CheckState.Done
     }
 
@@ -524,9 +526,7 @@ class BodyChecker(val checker: Checker) {
             checkDefaults(p.owner)  // a class with constructor functions: the initializers are checked alone
         } else if (ctor.state == CheckState.Pending && inferDepth < kMaxInferDepth) {
             inferDepth++
-            val saved = exprs.suspendIntToDouble()
             checkFunction(ctor)
-            exprs.restoreIntToDouble(saved)
             inferDepth--
         }
         val pt2 = p.type
@@ -559,9 +559,7 @@ class BodyChecker(val checker: Checker) {
             return tc.errorT
         }
         inferDepth++
-        val saved = exprs.suspendIntToDouble()
         checkFunction(fn)
-        exprs.restoreIntToDouble(saved)
         inferDepth--
         return fn.ret ?: tc.errorT
     }

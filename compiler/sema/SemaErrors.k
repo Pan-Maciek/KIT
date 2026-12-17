@@ -156,13 +156,25 @@ class ErrorChecker(val checker: Checker) {
 
     // What the call `e` can fail with; null if it cannot, or is not a call.
     fun calleeOf(e: Expr): Callee? = when (e) {
-        is CallExpr -> calleeFrom(e.fn, e.closureType)
+        is CallExpr -> calleeOfCall(e)
         is MemberCallExpr -> {
             val q = e.qualified
             if (q != null) calleeOf(q) else calleeFrom(e.fn, e.closureType)
         }
         is InvokeExpr -> calleeFrom(null, e.target.type)
         else -> null
+    }
+
+    private fun calleeOfCall(c: CallExpr): Callee? {
+        val t = c.target ?: return null
+        return when (t) {
+            is CallDirect -> calleeFrom(t.fn, null)
+            is CallBuiltin -> calleeFrom(t.hashFn, null)
+            is CallLocalClosure -> calleeFrom(null, t.type)
+            is CallPropClosure -> calleeFrom(null, t.type)
+            is CallGlobalClosure -> calleeFrom(null, t.type)
+            is CallOperator -> null  // `invoke` is a separate MemberCallExpr, `opCall`
+        }
     }
 
     private fun calleeFrom(fn: FunSym?, closureType: SemType?): Callee? {

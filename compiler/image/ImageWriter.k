@@ -1,10 +1,11 @@
-// Binary module image writer. See docs/internals/image.md and src/image/image.cpp.
+// Binary module image writer, the source of truth for the `.kimg` encoding. See
+// docs/internals/image.md; src/image/image.cpp only reads images.
 //
 //   header | section table | Strings Types Classes Functions Globals Structs
 //   Modules Refs | checksum
 //
 // Sections are 8-byte aligned, the pools are filled while the sections are
-// written (in the native order: globals, classes, functions, structs, modules)
+// written (in this order: globals, classes, functions, structs, modules)
 // and the header carries an FNV-1a checksum over everything with its own field
 // zeroed.
 
@@ -79,8 +80,8 @@ private fun encodeImage(
     resources: ArrayList<ImgResource>?
 ): ImmutableArray<UByte> {
     val tables = Tables(!part)
-    // The native writer fills the pools while writing the sections, in this
-    // order; the section writers below may not change it.
+    // The pools are filled while the sections are written, in this order, so
+    // the section writers below may not change it (docs/internals/image.md).
     val globals = globalsSection(m, tables)
     val classes = classesSection(m, tables)
     val functions = functionsSection(m, tables)
@@ -450,7 +451,7 @@ private fun writeImgInstr(sink: ByteSink, i: ImgInstr) {
     }
 }
 
-// 64-bit FNV-1a, the image checksum (image.cpp fnv1a64; offset basis and prime).
+// 64-bit FNV-1a, the image checksum (offset basis and prime; docs/internals/image.md).
 private fun fnv1a64(sink: ByteSink): ULong {
     var h = 14695981039346656037uL
     val n = sink.size()

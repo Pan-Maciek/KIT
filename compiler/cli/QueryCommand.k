@@ -32,19 +32,7 @@ fun semanticSourceText(src: SourceText): String = src.textOf(0, src.bytes.size)
 // Like addSource, retaining the trivia used for documentation and formatting.
 private fun semAddSource(
     program: Program, diags: Diagnostics, path: String, bytes: ReadOnlyArray<UByte>, module: Int
-): Int {
-    val source = diags.addSource(path, bytes)
-    val parsed = parseSourceWithTrivia(source, diags)
-    program.files.add(parsed)
-    program.fileModule.add(module)
-    program.fileNames.add(fileName(path))
-    program.file.globals.addAll(parsed.globals)
-    program.file.classes.addAll(parsed.classes)
-    program.file.funs.addAll(parsed.funs)
-    program.file.aliases.addAll(parsed.aliases)
-    program.file.tuples.addAll(parsed.tuples)
-    return source.fileId
-}
+): Int = addProgramSource(program, diags, path, bytes, module, true)
 
 // A copy of a snapshot's program with some files replaced, parsed and checked again.
 // `parseErrors` counts the syntax errors of each replaced file.

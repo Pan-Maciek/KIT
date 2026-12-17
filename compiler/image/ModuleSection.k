@@ -1,4 +1,4 @@
-// The Modules section (image.cpp modules_section): the modules that
+// The Modules section (docs/internals/image.md): the modules that
 // contributed declarations, each `{str name, str version, u8 implicit,
 // u32 dependency count, str dependency...}`.
 
