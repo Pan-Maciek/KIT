@@ -23,6 +23,17 @@ external fun firstByte(buffer: NativeBuffer?): Int
 @C("project_mix")
 external fun mix(x: Int, y: Double): Double
 
+class Tag
+
+@C("project_lookup")
+external fun projectLookup(present: Int): NativePtr<Tag>?
+
+@C("project_read")
+external fun projectRead(tag: NativePtr<Tag>): Int
+
+@C("project_optional")
+external fun projectOptional(tag: NativePtr<Tag>?): Int
+
 @C("native_add")
 external fun add(a: Int, b: Int): Int
 
@@ -32,6 +43,18 @@ fun main(args: Array<String>) {
     val bytes = NativeBuffer.fromCString("A")
     if (firstByte(null) != -1 || firstByte(bytes) != 65) exitProcess(10)
     bytes.close()
+    val tag = projectLookup(1)
+    if (tag == null) exitProcess(11)
+    // Keep the original wrapper live across repeated allocating C results.
+    for (i in 0 until 4096) {
+        if (projectOptional(projectLookup(1)) != 42) exitProcess(17)
+    }
+    if (projectRead(tag!!) != 42) exitProcess(12)
+    if (projectOptional(tag) != 42) exitProcess(13)
+    val missing = projectLookup(0)
+    if (missing != null) exitProcess(14)
+    if (projectOptional(missing) != -1) exitProcess(15)
+    if (projectOptional(null) != -1) exitProcess(16)
     println("native passed")
 }
 KIT
@@ -60,8 +83,13 @@ reject() {
 "$kit" check "$work"
 "$kit" test "$work" --list --json | grep -F mixed
 reject first.a
-echo 'extern int twice(int); double project_mix(int x, double y) { return twice(x) + y; }' > "$work/a.c"
+echo '#include <stddef.h>' > "$work/a.c"
+echo 'extern int twice(int); double project_mix(int x, double y) { return twice(x) + y; }' >> "$work/a.c"
 echo 'int project_first(unsigned char *p) { return p ? *p : -1; }' >> "$work/a.c"
+echo 'static int project_value = 42;' >> "$work/a.c"
+echo 'void *project_lookup(int present) { return present ? &project_value : NULL; }' >> "$work/a.c"
+echo 'int project_read(void *p) { return *(int *)p; }' >> "$work/a.c"
+echo 'int project_optional(void *p) { return p ? *(int *)p : -1; }' >> "$work/a.c"
 echo 'int twice(int x) { return 2*x; }' > "$work/b.c"
 "$cc" -c "$work/a.c" -o "$work/a.o"
 "$cc" -c "$work/b.c" -o "$work/b.o"
@@ -90,6 +118,7 @@ resume() {
 }
 resume run "$work" -- 'a "quoted" argument' > "$work/run"
 grep -Fx 'a "quoted" argument' "$work/run"
+grep -Fx 'native passed' "$work/run"
 resume test "$work" --filter mixed --json > "$work/selected"
 grep -F 'mixed' "$work/selected"
 grep -F 'test.k' "$work/selected"

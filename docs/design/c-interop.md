@@ -1,6 +1,6 @@
 # C interop and JIT intrinsics (draft)
 
-Status: Stages 1 through 2b implemented, 2026-12-17. Raw pointer arguments and ownership transfer remain proposals. Related: [README](../../README.md#design-goals),
+Status: Stages 1 through 2b implemented, 2026-12-17. Opaque pointers are supported. Ownership transfer remains a proposal. Related: [README](../../README.md#design-goals),
 [roadmap](../roadmap.md), [IR](../internals/ir.md), [image](../internals/image.md),
 [JIT](../internals/jit.md), and [memory](../internals/memory.md).
 
@@ -322,6 +322,15 @@ payload pointer to C (signature code `b`). A `NativeBuffer?` parameter uses code
 and passes a null reference as C `NULL`. Closed buffers raise `IllegalStateException`
 before C runs. See the [language reference](../language/reference.md) for explicit
 UTF-8 C-string copies. Raw pointers, slices and ownership transfer remain proposals.
+
+### Opaque pointers
+
+`NativePtr<T>` is a fieldless generic class with a hidden, untraced address word.
+The SysV stub unwraps arguments (`p` for required, `P` for optional) as `void*`.
+Only `P` is valid for pointer results. After C returns, the stub maps NULL to null
+and wraps other addresses using the exact closed type's method table. The wrapper
+can move during GC and has no cleanup responsibility. It exposes no dereference,
+arithmetic or integer conversion. The library must define the pointee's lifetime.
 
 ### Borrowing and safety rules
 

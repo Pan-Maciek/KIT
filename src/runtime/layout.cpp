@@ -448,6 +448,9 @@ const MethodTable* TypeTable::make_class(Type t) const {
   ClassLayout l = compute_class_layout(field_types, this, leading);
   if (!l.error.empty()) return fail(l.error);
 
+  if (c.name == kNativePtrName && (!c.fields.empty() || c.is_interface || c.is_abstract ||
+                                   c.type_params.size() != 1 || c.is_immortal()))
+    return fail("invalid NativePtr layout");
   if (c.name == kNativeBufferName && (!c.fields.empty() || c.is_interface || c.is_abstract || c.is_generic() || c.is_immortal()))
     return fail("invalid NativeBuffer layout");
   MethodTable* mt = make(t.ref_type->name);
@@ -461,6 +464,7 @@ const MethodTable* TypeTable::make_class(Type t) const {
   if (c.is_interface) return mt;
   mt->is_native_buffer = c.name == kNativeBufferName;
   mt->base_size = mt->is_native_buffer ? sizeof(NativeBufferObject) : l.instance_size;
+  if (c.name == kNativePtrName) mt->base_size = sizeof(NativePtrObject);
   std::vector<uint32_t> field_offsets(c.fields.size(), 0);
   for (std::size_t i = 0; i < slot_fields.size(); ++i) field_offsets[slot_fields[i]] = l.field_offsets[i];
   if (inline_field != c.fields.size()) {

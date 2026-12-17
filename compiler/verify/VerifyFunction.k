@@ -54,15 +54,6 @@ private fun isValidUtf8String(s: String): Boolean {
     return true
 }
 
-private fun cScalarType(t: IrType): Boolean = when (t.render()) {
-    "i32", "u32", "i64", "u64", "f64" -> true
-    else -> false
-}
-
-// A NativeBuffer parameter (nullable passes NULL), passed as its payload pointer. Never a result.
-private fun cBorrowedBuffer(t: IrType): Boolean =
-    t.render() == "ref<[std]NativeBuffer>" || t.render() == "ref<[std]NativeBuffer?>"
-
 fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
     val fn = vc.img.functions[fnIdx]
     val errorsBefore = vc.errors.size()
@@ -98,8 +89,13 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
     }
 
     if (fn.bindingKind == BindingKind.C) {
-        if (!verifyIsVoid(fn.ret) && !cScalarType(fn.ret)) vc.error("unsupported C result type")
-        for (r in fn.regs) if (!cScalarType(r.type) && !cBorrowedBuffer(r.type)) vc.error("unsupported C parameter type")
+        val result = cAbiType(fn.ret)
+        if (result == null || result == CAbiType.Buffer || result == CAbiType.OptionalBuffer ||
+            result == CAbiType.Pointer) vc.error("unsupported C result type")
+        for (r in fn.regs) {
+            val arg = cAbiType(r.type)
+            if (arg == null || arg == CAbiType.Void) vc.error("unsupported C parameter type")
+        }
     } else if (fn.bindingKind == BindingKind.Intrinsic) {
         val intrinsic = lookupIntrinsic(fn.bindingName)
         if (intrinsic == null) vc.error("unknown intrinsic '${fn.bindingName}'")

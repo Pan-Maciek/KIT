@@ -224,6 +224,12 @@ struct Object {
 };
 static_assert(sizeof(Object) == 8);
 
+// The address is opaque data, never a GC edge or a resource owned by the heap.
+inline constexpr std::string_view kNativePtrName = "[std]NativePtr";
+struct NativePtrObject : Object {
+  void* address;
+};
+
 inline constexpr std::string_view kNativeBufferName = "[std]NativeBuffer";
 
 // One-based index into the owning heap's weak allocation table. Zero means

@@ -302,7 +302,8 @@ Preserve [fixture paths](../tests/data/projects/) used by the driver tests.
 
 For project C archives, [Manifest.k](../driver/src/Manifest.k) resolves the ordered paths.
 [NativeBindings.k](../compiler/cli/NativeBindings.k) emits C prototypes and the symbol table
-from the linked image. Keep the signature codes in sync with [bindings.h](../src/native/bindings.h).
+from the linked image. The verifier and emitter share [CAbi.k](../compiler/ir/CAbi.k).
+Keep the signature codes in sync with [bindings.h](../src/native/bindings.h).
 [project_link.cpp](../src/vm/project_link.cpp) invokes the bundled or host toolchain with the artifacts
 staged by CMake’s `kit_link_files` target. Keep the LLD inputs in sync with
 [stage-llvm.sh](../tools/stage-llvm.sh). The linked child resumes from a `.kimg` and a private

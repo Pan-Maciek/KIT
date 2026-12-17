@@ -31,6 +31,19 @@ static uint64_t native_payload(JitContext* ctx, uint64_t wrapper) {
   return 0;
 }
 
+// Called after C returns, when allocation can safely collect. Only the wrapper
+// enters a Kit reference slot. Its type preserves the declared phantom argument.
+static Object* wrap_pointer(JitContext* ctx, void* address, const Type* result) {
+  if (!address) return nullptr;
+  auto& vm = ctx->impl->vm;
+  const auto* mt = vm.types().mt_for(*result);
+  if (!mt) JitImpl::h_raise(ctx, kRaiseCast, nullptr);
+  auto* ptr = static_cast<NativePtrObject*>(vm.heap().alloc_instance(mt));
+  if (!ptr) JitImpl::h_raise(ctx, kRaiseOom, nullptr);
+  ptr->address = address;
+  return ptr;
+}
+
 void* generate_binding_stub(asmjit::JitRuntime& rt, const Function& fn) {
   namespace x86 = asmjit::x86;
   using x64::kRegs;
@@ -51,20 +64,20 @@ void* generate_binding_stub(asmjit::JitRuntime& rt, const Function& fn) {
     constexpr std::array gp = {x86::rdi, x86::rsi, x86::rdx, x86::rcx, x86::r8, x86::r9};
     constexpr std::array fp = {x86::xmm0, x86::xmm1, x86::xmm2, x86::xmm3,
                                x86::xmm4, x86::xmm5, x86::xmm6, x86::xmm7};
-    // Borrowed buffers: each gets an 8-byte slot in a private frame holding its payload pointer.
+    // Each buffer or opaque handle gets a private stack slot for the C pointer.
     // The slots are never GC roots; the wrappers stay in the argument slots.
-    std::vector<int> buffer_slot(fn.num_params, -1);
-    int nbuf = 0;
+    std::vector<int> pointer_slot(fn.num_params, -1);
+    int nptr = 0;
     for (int i = 0; i < fn.num_params; ++i) {
       const char arg = abi_code(fn.regs[i].type);
-      if (arg == 'b' || arg == 'B') buffer_slot[i] = nbuf++;
+      if (arg == 'b' || arg == 'B' || arg == 'p' || arg == 'P') pointer_slot[i] = nptr++;
     }
     // Entry rsp is 8 mod 16. The frame (a multiple of 16 plus 8) keeps the helper calls aligned.
-    const int frame = nbuf ? (nbuf * 8 + 15) / 16 * 16 + 8 : 0;
+    const int frame = nptr ? (nptr * 8 + 15) / 16 * 16 + 8 : 0;
     if (frame) a.sub(x86::rsp, frame);
     asmjit::Label closed = a.new_label();
     for (int i = 0; i < fn.num_params; ++i) {
-      if (buffer_slot[i] < 0) continue;
+      if (pointer_slot[i] < 0) continue;
       a.mov(x86::rdi, x64::kCtx);
       a.mov(x86::rsi, x86::qword_ptr(kRegs, i * 8));
       // Only a null wrapper may skip resolution. A closed wrapper still raises.
@@ -74,15 +87,19 @@ void* generate_binding_stub(asmjit::JitRuntime& rt, const Function& fn) {
         a.test(x86::rsi, x86::rsi);
         a.jz(resolved);
       }
-      a.mov(x86::r11, fn_addr(&native_payload));
-      a.call(x86::r11);
-      a.test(x86::rax, x86::rax);
-      a.jz(closed);
+      if (fn.regs[i].type.class_name() == kNativePtrName) {
+        a.mov(x86::rax, x86::qword_ptr(x86::rsi, sizeof(Object)));
+      } else {
+        a.mov(x86::r11, fn_addr(&native_payload));
+        a.call(x86::r11);
+        a.test(x86::rax, x86::rax);
+        a.jz(closed);
+      }
       a.bind(resolved);
-      a.mov(x86::qword_ptr(x86::rsp, buffer_slot[i] * 8), x86::rax);
+      a.mov(x86::qword_ptr(x86::rsp, pointer_slot[i] * 8), x86::rax);
     }
     auto src = [&](int i) {
-      return buffer_slot[i] >= 0 ? x86::qword_ptr(x86::rsp, buffer_slot[i] * 8) : x86::qword_ptr(kRegs, i * 8);
+      return pointer_slot[i] >= 0 ? x86::qword_ptr(x86::rsp, pointer_slot[i] * 8) : x86::qword_ptr(kRegs, i * 8);
     };
     unsigned ng = 0, nf = 0;
     std::vector<int> stack;
@@ -99,13 +116,19 @@ void* generate_binding_stub(asmjit::JitRuntime& rt, const Function& fn) {
     int pushed = 0;
     for (auto it = stack.rbegin(); it != stack.rend(); ++it, ++pushed) {
       const int i = *it;
-      if (buffer_slot[i] >= 0) a.push(x86::qword_ptr(x86::rsp, (pad + pushed + buffer_slot[i]) * 8));
+      if (pointer_slot[i] >= 0) a.push(x86::qword_ptr(x86::rsp, (pad + pushed + pointer_slot[i]) * 8));
       else a.push(x86::qword_ptr(kRegs, i * 8));
     }
     a.mov(x86::r11, fn_addr(c_symbol(fn.binding_name)->address));
     a.call(x86::r11);
     a.add(x86::rsp, static_cast<int>((stack.size() + pad) * 8) + frame);
-    if (fn.ret == Type::f64()) a.movq(x86::rax, x86::xmm0);
+    if (abi_code(fn.ret) == 'P') {
+      a.mov(x86::rdi, x64::kCtx);
+      a.mov(x86::rsi, x86::rax);
+      a.mov(x86::rdx, reinterpret_cast<uint64_t>(&fn.ret));
+      a.mov(x86::r11, fn_addr(&wrap_pointer));
+      a.jmp(x86::r11);
+    } else if (fn.ret == Type::f64()) a.movq(x86::rax, x86::xmm0);
     else if (fn.ret.is_void()) a.xor_(x86::eax, x86::eax);
     else if (fn.ret == Type::i32() || fn.ret == Type::u32()) a.mov(x86::eax, x86::eax);
     a.ret();

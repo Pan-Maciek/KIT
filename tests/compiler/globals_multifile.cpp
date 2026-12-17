@@ -164,6 +164,11 @@ TEST(front_c_interop) {
   CHECK(contains(compile_err(R"(@C("x") fun f() {})"), "only allowed on 'external fun'"));
   CHECK(contains(compile_err(R"(@C("x") external fun f(x: String))"), "unsupported @C parameter"));
   CHECK(contains(compile_err(R"(@C("x") external fun f(x: Int?))"), "unsupported @C parameter"));
+  CHECK(contains(compile_err(R"(import kit.native.*
+    @C("x") external fun f(): NativePtr<Int>)"), "unsupported @C result"));
+  CHECK(contains(compile_err(R"(import kit.native.*
+    @C("x") external fun f(p: NativePtr<Int>)
+    fun bad(p: NativePtr<Long>) = f(p))"), "type mismatch"));
   CHECK(contains(compile_err(R"(@C("x") external fun f(): Boolean)"), "unsupported @C result"));
   CHECK(contains(compile_err(R"(@C("x") external fun f(): Nothing)"), "unsupported @C result"));
   CHECK(contains(compile_err(R"(@C("x") external fun f(): Int

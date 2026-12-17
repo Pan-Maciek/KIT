@@ -52,6 +52,24 @@ in `size`. Embedded NULs raise `IllegalArgumentException`. After a C call,
 limit, or `InvalidUtf8` for malformed text. Close the buffer when done. The copied
 string stays valid after close.
 
+Use `kit.native.NativePtr<T>` for opaque C resources. The type argument distinguishes
+handles at compile time. An ordinary Kit class can serve as the tag.
+
+```k
+class SessionTag
+
+@C("session_lookup")
+external fun lookup(id: Int): NativePtr<SessionTag>?
+
+@C("session_status")
+external fun status(session: NativePtr<SessionTag>): Int
+```
+
+Pointer results must be nullable. C `NULL` becomes Kit `null`. Parameters may be
+nullable or required. Each non-null result gets a fresh wrapper, so reference identity
+compares wrappers. The wrapper neither owns the resource nor keeps it alive. Follow
+the C library’s lifetime rules and never use a handle after its resource is freed.
+
 List static archives in the root app’s `kit.toml`, in linker order. Paths are relative to
 the manifest. Libraries may declare `@C` functions, and the app supplies their archives.
 

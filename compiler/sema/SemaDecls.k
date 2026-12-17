@@ -361,9 +361,9 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         }
         else if (!decl.exprBody || decl.isExternal || decl.isAbstract) fn.ret = tc.unitT
         if (decl.bindingKind == BindingKind.C) {
-            for (p in fn.params) if (!p.type.isNumeric() && !p.type.isBorrowedBuffer())
+            for (p in fn.params) if (!p.type.isNumeric() && !p.type.isBorrowedBuffer() && !p.type.isNativePointer())
                 checker.error(decl.loc, "unsupported @C parameter type ${p.type.name()}")
-            if (fn.ret !== tc.unitT && !fn.ret!!.isNumeric())
+            if (fn.ret !== tc.unitT && !fn.ret!!.isNumeric() && !(fn.ret!!.nullable && fn.ret!!.isNativePointer()))
                 checker.error(decl.loc, "unsupported @C result type ${fn.ret!!.name()}")
             val prior = cSymbols[decl.bindingName]
             if (prior != null && !sameCSignature(fn, prior))

@@ -80,6 +80,11 @@ sealed trait SemType {
         return c is ClassType && c.cls.irBase() == "[std]NativeBuffer"
     }
 
+    final fun isNativePointer(): Boolean {
+        val c = this
+        return c is ClassType && c.cls.irBase() == "[std]NativePtr"
+    }
+
     // Integers with arithmetic and bit operations.
     final fun isIntegral(): Boolean = !nullable && when (kind) {
         SemTypeKind.Int, SemTypeKind.Long, SemTypeKind.UInt, SemTypeKind.ULong -> true
