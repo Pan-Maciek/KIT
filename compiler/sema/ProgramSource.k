@@ -3,6 +3,7 @@
 // Lives in `sema/` (not `entry/` / `driver`) so the verifier test can compile it with the rest of
 // `compiler/` excluding `entry/`, `cli/` and `lsp/`.
 
+import kit.collection.*
 import kit.core.*
 
 private fun lastSlash(path: String): Int {
