@@ -83,6 +83,55 @@ private fun v2CallCompletions(index: AnalysisIndex, src: SourceText) {
     v2Check("no auto-import without a typed prefix", !offered)
 }
 
+private fun v2Related(related: ArrayList<DefSite>): String {
+    val names = ArrayList<String>()
+    for (d in related) names.add(d.name)
+    return joinToString(names, ",")
+}
+
+// Supertypes and subtypes are the direct ones: `Leaf : Mid : Reader` skips the transitive pair.
+private fun v2TypeHierarchy(index: AnalysisIndex, src: SourceText) {
+    val leaf = index.typeAt(src.fileId, v2Name(src, "class Leaf", "Leaf").start)
+    val mid = index.typeAt(src.fileId, v2Name(src, "trait Mid", "Mid").start)
+    val reader = index.typeAt(src.fileId, v2End(src, "import library.Reader") - 6)
+    if (leaf == null || mid == null || reader == null) {
+        println("type hierarchy items: $leaf $mid $reader")
+        return
+    }
+    v2Check("supertypes of Leaf", v2Related(index.supertypesOf(leaf)) == "Mid")
+    v2Check("supertypes of Mid", v2Related(index.supertypesOf(mid)) == "Reader")
+    v2Check("subtypes of Mid", v2Related(index.subtypesOf(mid)) == "Leaf")
+    v2Check(
+        "subtypes of Reader: ${v2Related(index.subtypesOf(reader))}",
+        v2Related(index.subtypesOf(reader)) == "Mid,Box"
+    )
+    v2Check("supertypes of Reader", v2Related(index.supertypesOf(reader)) == "")
+    v2Check(
+        "a local is no type", index.typeAt(src.fileId, v2Name(src, "(box", "box").start) == null
+    )
+}
+
+private fun v2ParamHint(hints: ArrayList<InlayHintItem>, at: Int, label: String): Boolean {
+    for (hint in hints) if (hint.offset == at && hint.label == label && hint.kind == 2) return true
+    return false
+}
+
+// Arguments are labelled with their parameter's name, unless that is the argument itself or a lambda.
+private fun v2ParameterHints(index: AnalysisIndex, src: SourceText) {
+    val hints = index.inlayHints(src.fileId, 0, src.bytes.size)
+    v2Check(
+        "no parameter hint when the argument is a name equal to the parameter",
+        !v2ParamHint(hints, v2End(src, "val h = Box("), "value:")
+    )
+    v2Check(
+        "parameter hint before a first argument", v2ParamHint(hints, v2End(src, "    each("), "n:")
+    )
+    v2Check(
+        "no parameter hint before a lambda",
+        index.inlayHints(src.fileId, v2End(src, "each(3, "), v2End(src, "each(3, ")).isEmpty()
+    )
+}
+
 private fun v2Signature(
     index: AnalysisIndex, src: SourceText, marker: String, count: Int, active: Int, parameter: Int,
     label: String
@@ -154,6 +203,19 @@ private fun v2Queries(index: AnalysisIndex, a: SourceText, b: SourceText) {
     v2Check(
         "inferred error set hint", v2Hint(hints, v2End(b, "fun infer(fail: Boolean): !"), "Boom")
     )
+    v2Check(
+        "parameter hint at a constructor argument",
+        v2ParamHint(hints, v2End(b, "val box = Box("), "value:")
+    )
+    v2Check(
+        "parameter hints follow the resolved overload",
+        v2ParamHint(hints, v2End(b, "choice(\"a\", "), "right:") &&
+            v2ParamHint(hints, v2End(b, "val sum = choice("), "left:")
+    )
+    var onClosure = false
+    for (hint in hints)
+        if (hint.kind == 2 && hint.offset == v2End(b, "val applied = fn(")) onClosure = true
+    v2Check("no parameter hint for a function value call", !onClosure)
     val restricted = index.inlayHints(b.fileId, local - 1, local)
     v2Check(
         "range restricts inlay hints", restricted.size() == 1 && v2Hint(restricted, local, ": Int")
@@ -378,11 +440,16 @@ fun toolingCheckAnalysisV2(stdDir: String, library: String, client: String, alia
     typing.add("library.k", library)
     val calls = typing.add(
         "calls.k",
-        "import library.Box\nfun calls(box: Box) {\n    box.doubled()\n    val a = box.dou\n" +
+        "import library.Box\nimport library.Reader\ntrait Mid : Reader\nclass Leaf : Mid {\n" +
+            "    override fun read(): Int = 1\n}\nfun calls(box: Box) {\n    box.doubled()\n    val a = box.dou\n" +
             "    val e = box.val\n    val g = Bo\n    val b = hiddenN\n    val c = hiddenNumber()\n    val d = Poi\n" +
-            "    val f = \n}\n"
+            "    val f = \n}\nfun each(n: Int, block: (Int) -> Int) {}\n" +
+            "fun use(value: Int) {\n    val h = Box(value)\n    each(3, { x -> x })\n}\n"
     )
-    v2CallCompletions(analyzeProgram(typing.program, typing.diags), calls)
+    val typingIndex = analyzeProgram(typing.program, typing.diags)
+    v2CallCompletions(typingIndex, calls)
+    v2ParameterHints(typingIndex, calls)
+    v2TypeHierarchy(typingIndex, calls)
 }
 
 private fun v2Action(actions: ArrayList<CodeActionItem>, title: String): CodeActionItem? {
@@ -526,7 +593,8 @@ private fun v2Capabilities(server: LspServer, root: String) {
         caps.getObject("codeLensProvider")?.getBool("resolveProvider") == false
     )
     for (name in arrayOf(
-        "documentHighlightProvider", "foldingRangeProvider", "callHierarchyProvider"
+        "documentHighlightProvider", "foldingRangeProvider", "callHierarchyProvider",
+        "typeHierarchyProvider"
     )) v2Check("advertised $name", caps.getBool(name) == true)
     val tokens = caps.getObject("semanticTokensProvider")
     v2Check(
@@ -620,6 +688,33 @@ private fun v2CallHierarchy(server: LspServer, main: String) {
     for (call in (outgoing.asArray() ?: jsonArray()).items)
         if (call.asObject()?.getObject("to")?.getString("name") == "read") callsRead = true
     v2Check("main calls read (outgoing): $outgoing", callsRead)
+}
+
+private fun v2TypeHierarchyProtocol(server: LspServer, lib: String, main: String) {
+    val source = v2Request(server, "textDocument/prepareTypeHierarchy", v2At(lib, 2, 6))
+    val items = source.asArray() ?: jsonArray()
+    val trait = items[0].asObject() ?: jsonObject()
+    v2Check(
+        "prepared type hierarchy item: $source",
+        items.size() == 1 && trait.getString("name") == "Source" && trait.getInt("kind") == 11
+    )
+    val subs = v2Request(server, "typeHierarchy/subtypes", jsonObject().put("item", trait))
+    val widget = subs.asArray()?.get(0)?.asObject() ?: jsonObject()
+    v2Check(
+        "Widget implements Source: $subs",
+        subs.asArray()?.size() == 1 && widget.getString("name") == "Widget" &&
+            widget.getString("uri") == lib
+    )
+    val supers = v2Request(server, "typeHierarchy/supertypes", jsonObject().put("item", widget))
+    v2Check(
+        "Widget's supertype is Source: $supers",
+        supers.asArray()?.size() == 1 &&
+            supers.asArray()?.get(0)?.asObject()?.getString("name") == "Source"
+    )
+    val none = v2Request(server, "typeHierarchy/supertypes", jsonObject().put("item", trait))
+    v2Check("Source has no supertypes: $none", none == jsonArray())
+    val local = v2Request(server, "textDocument/prepareTypeHierarchy", v2At(main, 4, 8))
+    v2Check("a local is no type: $local", local == jsonArray())
 }
 
 private fun v2FileWatching() {
@@ -929,6 +1024,7 @@ fun toolingCheckLspV2(project: String) {
     v2Folds(server, main)
     v2SemanticTokens(server, main)
     v2CallHierarchy(server, main)
+    v2TypeHierarchyProtocol(server, lib, main)
     v2FileWatching()
     v2UnusedTags(project, main)
     v2CompletionSnippets(project, main)

@@ -46,7 +46,12 @@ internal class ImportSite(val span: Span, val path: String, val alias: String, v
 internal class HandlerSite(val span: Span, val errors: ArrayList<Span>)
 internal class ReceiverSite(val target: Span, val builtin: SemTypeKind)
 internal class CallSite(val start: Span, val name: Span, val target: Span, val closure: SigInfo?)
+// The written arguments of one call: where each starts, its name if it is a plain name, and whether
+// it is a lambda. `target` is the callee's name span, to find its parameter names later.
+internal class ArgSite(val offset: Int, val name: String, val lambda: Boolean)
+internal class CallArgs(val target: Span, val args: ArrayList<ArgSite>)
 internal class AnalysisFile(val pkg: String, val packageLoc: Span, val module: Int) {
+    val callArgs = ArrayList<CallArgs>()
     val imports = ArrayList<ImportSite>()
     val hints = ArrayList<InlayHintItem>()
     val lenses = ArrayList<CodeLensItem>()
@@ -95,6 +100,12 @@ class AnalysisIndex {
     fun foldingRanges(fileId: Int): ArrayList<FoldSite> = analysisFolds(this, fileId)
 
     fun callableAt(fileId: Int, offset: Int): DefSite? = analysisCallableAt(this, fileId, offset)
+
+    fun typeAt(fileId: Int, offset: Int): DefSite? = analysisTypeAt(this, fileId, offset)
+
+    fun supertypesOf(d: DefSite): ArrayList<DefSite> = analysisSupertypes(this, d)
+
+    fun subtypesOf(d: DefSite): ArrayList<DefSite> = analysisSubtypes(this, d)
 
     fun incomingCalls(d: DefSite): ArrayList<CallHierarchyEdge> = analysisIncomingCalls(this, d)
 

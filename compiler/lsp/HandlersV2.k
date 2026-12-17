@@ -223,11 +223,35 @@ private fun lspCallHierarchyCalls(
     return result
 }
 
+// Like call hierarchy, items carry no server state: the type is found again from its name's position.
+private fun lspTypeHierarchyRelatives(
+    workspace: LspWorkspace, method: String, params: JsonObject
+): JsonValue {
+    val result = jsonArray()
+    val item = params.getObject("item") ?: return result
+    val uri = item.getString("uri") ?: return result
+    val s = workspace.snapshot(uri) ?: return result
+    val fileId = s.uriToFileId[uri] ?: return result
+    val src = s.diags.sourceOf(fileId) ?: return result
+    val offset =
+        lspOffset(src, item.getObject("selectionRange")?.getObject("start") ?: return result)
+    val d = s.index.typeAt(fileId, offset) ?: return result
+    val related =
+        if (method == "typeHierarchy/supertypes") s.index.supertypesOf(d) else s.index.subtypesOf(d)
+    for (other in related) {
+        val next = lspCallItem(s, other) ?: continue
+        result.add(next)
+    }
+    return result
+}
+
 internal fun lspRequestV2(
     workspace: LspWorkspace, method: String, params: JsonObject
 ): LspInvalidParams!JsonValue? {
     if (method == "workspace/symbol")
         return lspWorkspaceSymbols(workspace, params.getString("query") ?: "")
+    if (method == "typeHierarchy/supertypes" || method == "typeHierarchy/subtypes")
+        return lspTypeHierarchyRelatives(workspace, method, params)
     if (method == "callHierarchy/incomingCalls" || method == "callHierarchy/outgoingCalls")
         return lspCallHierarchyCalls(workspace, method, params)
     // Reject unknown methods before looking up a document, even for empty params.
@@ -237,7 +261,8 @@ internal fun lspRequestV2(
         method != "textDocument/codeAction" && method != "textDocument/codeLens" &&
         method != "textDocument/typeDefinition" && method != "textDocument/implementation" &&
         method != "textDocument/documentHighlight" && method != "textDocument/foldingRange" &&
-        method != "textDocument/prepareCallHierarchy")
+        method != "textDocument/prepareCallHierarchy" &&
+        method != "textDocument/prepareTypeHierarchy")
         return null
 
     val uri = params.getObject("textDocument")?.getString("uri") ?: return JsonNull()
@@ -263,6 +288,12 @@ internal fun lspRequestV2(
     if (method == "textDocument/prepareCallHierarchy") {
         val items = jsonArray()
         val d = s.index.callableAt(fileId, offset) ?: return items
+        val item = lspCallItem(s, d) ?: return items
+        return items.add(item)
+    }
+    if (method == "textDocument/prepareTypeHierarchy") {
+        val items = jsonArray()
+        val d = s.index.typeAt(fileId, offset) ?: return items
         val item = lspCallItem(s, d) ?: return items
         return items.add(item)
     }

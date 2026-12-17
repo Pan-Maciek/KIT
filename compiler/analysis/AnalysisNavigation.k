@@ -1,4 +1,5 @@
-// Editor navigation built on the index: document highlights, folding ranges and call hierarchy.
+// Editor navigation built on the index: document highlights, folding ranges, call hierarchy and
+// type hierarchy.
 // `kit query callers` shares the caller helpers, so the CLI and the language server agree.
 
 import kit.collection.*
@@ -151,3 +152,47 @@ internal fun analysisOutgoingCalls(index: AnalysisIndex, d: DefSite): ArrayList<
     }
     return out
 }
+
+/// The class, struct, trait, enum or object named at `offset`, if any.
+internal fun analysisTypeAt(index: AnalysisIndex, fileId: Int, offset: Int): DefSite? {
+    val d = index.definitionAt(fileId, offset) ?: return null
+    return if (isAnalysisType(d.kind)) d else null
+}
+
+private fun typeNamed(index: AnalysisIndex, name: String): DefSite? {
+    for (d in index.defs) if (isAnalysisType(d.kind) && d.qualifiedName == name) return d
+    return null
+}
+
+// `index.ancestors` holds every ancestor, not only the direct ones. Keep a name only if none of the
+// others sits between it and `anchor`: `up` looks for the parents of `anchor`, else its children.
+private fun directRelatives(index: AnalysisIndex, anchor: String, up: Boolean): ArrayList<DefSite> {
+    val names = ArrayList<String>()
+    for (pair in index.ancestors.toList()) {
+        if (up && pair.child == anchor) names.add(pair.parent)
+        if (!up && pair.parent == anchor) names.add(pair.child)
+    }
+    val out = ArrayList<DefSite>()
+    for (name in names) {
+        var indirect = false
+        for (other in names) {
+            if (other == name) continue
+            if (if (up) (other, name) in index.ancestors else (name, other) in index.ancestors)
+                indirect = true
+        }
+        val d = typeNamed(index, name) ?: continue
+        // Every class implicitly has `Any`.
+        if (indirect || d.isStdlib && d.qualifiedName == "kit.core.Any") continue
+        out.add(d)
+    }
+    sourceOrder(out, { d -> d.nameSpan })
+    return out
+}
+
+/// The traits a type implements directly.
+internal fun analysisSupertypes(index: AnalysisIndex, d: DefSite): ArrayList<DefSite> =
+    directRelatives(index, d.qualifiedName, true)
+
+/// The types that implement a trait directly.
+internal fun analysisSubtypes(index: AnalysisIndex, d: DefSite): ArrayList<DefSite> =
+    directRelatives(index, d.qualifiedName, false)

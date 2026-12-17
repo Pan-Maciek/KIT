@@ -37,7 +37,7 @@ private fun lspInitialize(): JsonObject {
         jsonObject().put("legend", legend).put("range", true).put("full", jsonObject().put("delta", true))
     caps.put("semanticTokensProvider", tokens)
     caps.put("documentHighlightProvider", true).put("foldingRangeProvider", true)
-    caps.put("callHierarchyProvider", true)
+    caps.put("callHierarchyProvider", true).put("typeHierarchyProvider", true)
     caps.put("completionProvider", jsonObject().put("triggerCharacters", jsonArray().add(".").add("?")))
     caps.put("signatureHelpProvider", jsonObject().put("triggerCharacters", jsonArray().add("(").add(",")))
     caps.put("referencesProvider", true)
