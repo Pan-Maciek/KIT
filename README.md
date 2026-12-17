@@ -75,6 +75,27 @@ via `KIT_IMAGE`:
 KIT_IMAGE=$PWD/build/kit.kimg ./build/kitrt run examples/fib.k 20
 ```
 
+## Iterating
+
+`tools/iterate.py` tracks local timings and caches compiled artifacts by SHA-256, and is
+importable from Python (`import iterate`) as well as usable as a CLI:
+
+```sh
+tools/iterate.py kit run examples/fib.k 20   # first run compiles, repeats reuse the executable
+tools/iterate.py kit check compiler          # caches compiler check output
+tools/iterate.py kit test tests/language      # caches passing test runs
+tools/iterate.py report                      # speeds, medians, expected times, slowdown flags
+tools/iterate.py expected --kind kit --name "kit run examples/fib.k"
+tools/iterate.py verified                    # locally archived verified compiler receipts
+tools/iterate.py restore-compiler            # restore the verified compiler for these sources
+```
+
+State is local to this checkout (`git common dir/kit-iterate`, or `KIT_ITERATE_DIR`): the timing
+database, content-addressed blobs, cached results, and retained verified compiler binaries
+(`kit`, `kit.kimg`, `std.kimg`, `kitrt`). `KIT_ITERATE_NO_CACHE=1` bypasses cache reads.
+`tools/check.sh` and `tools/kitc-gen.sh next` record timings and write verified-compiler
+receipts; `make iterate-report|verified|stats|prune` wrap the common commands.
+
 ## Run
 
 ```sh

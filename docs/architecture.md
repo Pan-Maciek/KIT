@@ -40,3 +40,5 @@ uses compiles the [compiler project](../compiler/kit.toml) and its `driver` depe
 `kit.kimg`, and the unified `kit` executable. The [bootstrap test](../tests/bootstrap.cmake)
 checks successive compiler generations for a fixed point (`kit1.kimg == kit2.kimg`). A seed
 promotion is a separate operation; see [repository rules](../AGENTS.md).
+Local iteration timing, SHA-keyed artifact caches, and verified-compiler receipts are
+maintained by [tools/iterate.py](../tools/iterate.py).

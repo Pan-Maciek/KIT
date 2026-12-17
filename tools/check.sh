@@ -72,6 +72,21 @@ fmt_ms() {
   printf '%d.%ds' $(( tenths / 10 )) $(( tenths % 10 ))
 }
 
+# Local timing history and verified-compiler receipts (tools/iterate.py).
+ITERATE="$PWD/tools/iterate.py"
+declare -A EXPECTED_MS=()
+if [ -f "$ITERATE" ] && command -v python3 >/dev/null 2>&1; then
+  while IFS=$'\t' read -r n ms; do
+    [ -n "$n" ] && EXPECTED_MS["$n"]=$ms
+  done < <(python3 "$ITERATE" expected-map --kind check 2>/dev/null || true)
+fi
+
+iterate_record() {  # iterate_record NAME MS [STATUS] [--cached]
+  local name=$1 ms=$2 status=${3:-ok}; shift 3 2>/dev/null || shift $#
+  [ -f "$ITERATE" ] && command -v python3 >/dev/null 2>&1 || return 0
+  python3 "$ITERATE" record --kind check --name "$name" --duration-ms "$ms" --status "$status" "$@" >/dev/null 2>&1 || true
+}
+
 total_t0=$(now_ms)
 
 # detect_tier: classify uncommitted/untracked changes vs HEAD into docs-only, kit-only,
@@ -258,11 +273,21 @@ run() {
   local label=$1 log=$2; shift 2
   local t0
   t0=$(now_ms)
+  # Focused -R runs are separate metrics from the full suite.
+  local metric=$label
+  if [ ${#filter[@]} -gt 0 ]; then metric="$label [filtered]"; fi
+  local expected=${EXPECTED_MS["$metric"]:-}
+  local hint=""
+  [ -n "$expected" ] && hint=", expected $(fmt_ms "$expected")"
   printf '%-28s' "$label"
   if "$@" >"$log" 2>&1; then
-    echo "ok  ($(fmt_ms $(( $(now_ms) - t0 ))))"
+    local dur=$(( $(now_ms) - t0 ))
+    echo "ok  ($(fmt_ms $dur)$hint)"
+    iterate_record "$metric" "$dur" ok
   else
-    echo "FAILED  ($(fmt_ms $(( $(now_ms) - t0 ))))"
+    local dur=$(( $(now_ms) - t0 ))
+    echo "FAILED  ($(fmt_ms $dur)$hint)"
+    iterate_record "$metric" "$dur" failed
     # The first few errors, then ctest's list of everything that failed.
     grep -E -A8 'CMake Error|error:|^FAIL|\*\*\*(Failed|Exception)|runtime error|ERROR: .*Sanitizer' "$log" |
       head -n 40 || tail -n 30 "$log"
@@ -286,6 +311,11 @@ tree() {
     need_cfg=1
   fi
   [ "$need_cfg" = 0 ] || run "$name: configure" "$dir/check-configure.log" cmake -S . -B "$dir" "$@"
+  # Reuse a compiler whose exact sources/config were already verified for a
+  # commit, then let CMake incrementally build whatever else changed (kitrt/C++).
+  if [ "$no_cache" = 0 ] && [ -f "$ITERATE" ] && command -v python3 >/dev/null 2>&1; then
+    python3 "$ITERATE" restore-compiler --build-dir "$dir" --quiet >/dev/null 2>&1 || true
+  fi
   run "$name: build" "$dir/check-build.log" cmake --build "$dir" -j"$JOBS"
   grep -E 'warning:' "$dir/check-build.log" | head -n 20 || true
 
@@ -301,6 +331,7 @@ tree() {
     if [ "$no_cache" = 0 ] && [ -f "$stamp" ] && [ -x "$dir/kit" ] && [ -x "$dir/kit_tests" ]; then
       touch "$stamp" 2>/dev/null || true
       printf '%-28s cached ok (%.12s)\n' "$name: test" "$scope_hash"
+      iterate_record "$name: test" 0 ok --cached
       return 0
     fi
   fi
@@ -314,6 +345,11 @@ tree() {
       grep -E 'tests passed' "$dir/check-test.log" || true
     } > "$stamp.tmp" && mv -f "$stamp.tmp" "$stamp"
     prune_cache
+    # Remember that this exact source/config was built and verified, and keep
+    # the retired compiler binaries locally so switching commits is cheap.
+    if [ -f "$ITERATE" ] && command -v python3 >/dev/null 2>&1; then
+      python3 "$ITERATE" archive-compiler --build-dir "$dir"         --meta "{\"tier\":\"$name\",\"stamp\":\"$scope_hash\"}" >/dev/null 2>&1 || true
+    fi
   fi
 }
 
@@ -364,4 +400,11 @@ fi
 tree "$DEBUG" debug "$debug_ctest_args"
 [ $fast = 1 ] || tree "$ASAN" asan "$asan_ctest_args" -DKIT_SANITIZE=ON -DKIT_WERROR=ON -DKIT_PREBUILT_KIMG_DIR="$debug_abs"
 
-echo "total: $(fmt_ms $(( $(now_ms) - total_t0 )))"
+total_ms=$(( $(now_ms) - total_t0 ))
+total_metric="check: total"
+if [ ${#filter[@]} -gt 0 ]; then total_metric="check: total [filtered]"; fi
+iterate_record "$total_metric" "$total_ms" ok
+expected_total=${EXPECTED_MS["$total_metric"]:-}
+total_hint=""
+[ -n "$expected_total" ] && total_hint=", expected $(fmt_ms "$expected_total")"
+echo "total: $(fmt_ms "$total_ms")$total_hint"

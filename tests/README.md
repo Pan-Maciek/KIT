@@ -41,6 +41,8 @@ ctest --test-dir build -R 'project|bundle' --output-on-failure
 
 `kit_tests` selects individual C++ cases; CTest filters select whole shards or
 integration tests. The CTest shards run both normally and with `KIT_GC_STRESS=1`.
+For repeated source/test runs, `tools/iterate.py kit run|test|check ...` caches compiled
+artifacts and records timing history (`tools/iterate.py report`).
 Use environment switches such as `KIT_SSA=0`, `KIT_INLINE=0` or `KIT_GC_VERIFY=1`
 to compare behavior around a specific mechanism.
 

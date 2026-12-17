@@ -10,13 +10,18 @@
 #   make kitc-seed      create a new generation from bootstrap/kit.kimg
 #   make kitc-promote   update bootstrap/kit.kimg from the current generation
 #   make kitc-prune     keep only the newest 5 generations (KEEP=N)
+#   make iterate-report show local timing history and expected durations
+#   make iterate-verified list locally archived verified compiler images
+#   make iterate-stats  show local cache sizes
+#   make iterate-prune  remove old cached results/blobs (keeps verified compilers)
 # The current compiler is stage/current/kit.
 
 KIT_BUILD ?= build-rel
 KEEP ?= 5
 export KIT_BUILD
 
-.PHONY: all release test test-full kitc-next kitc-rollback kitc-list kitc-seed kitc-promote kitc-prune
+.PHONY: all release test test-full kitc-next kitc-rollback kitc-list kitc-seed kitc-promote kitc-prune \
+	iterate-report iterate-verified iterate-stats iterate-prune
 
 all: release
 
@@ -47,3 +52,15 @@ kitc-promote:
 
 kitc-prune:
 	@tools/kitc-gen.sh prune $(KEEP)
+
+iterate-report:
+	@tools/iterate.py report
+
+iterate-verified:
+	@tools/iterate.py verified
+
+iterate-stats:
+	@tools/iterate.py cache-stats
+
+iterate-prune:
+	@tools/iterate.py prune

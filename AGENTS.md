@@ -36,6 +36,18 @@ agents and editors; query/refactor commands accept `--path P` (project, `.k` fil
   formats; `--fix` (also `--fix --diff` to preview) applies the same safe semantic fixes as the diagnostics.
 - **Tests/editors:** `kit test --list --json` and `kit test --json` are machine-readable; `kit lsp --stdio`
   publishes the same diagnostics and powers the editor extensions.
+- **Iteration speed:** `tools/iterate.py` is both a CLI and an importable Python module
+  (`import iterate`). It records every timed step in a local SQLite DB (`report`, `expected`,
+  `expected-map`) and caches compiled images/executables/results by SHA-256 (`kit_command`,
+  `kit run|build|check|test`, or `tools/iterate.py kit ...`), keyed by the exact input bytes,
+  compiler binary, flags and environment. It also archives verified compiler binaries with a
+  per-commit receipt (`archive-compiler`, `verified`, `restore-compiler`); `check.sh` and
+  `kitc-gen.sh next` write those receipts and restore a matching verified compiler instead of
+  rebuilding. State is local only, under `$(git rev-parse --git-common-dir)/kit-iterate`
+  (override `KIT_ITERATE_DIR`). Use `tools/iterate.py report` to spot slowdowns and
+  `tools/iterate.py kit ...` for cached runs; `KIT_ITERATE_NO_CACHE=1` or `--no-cache` bypasses
+  cache reads. Agents should import helpers from `tools/iterate.py` rather than shelling out
+  when they need timings or cache paths.
 
 ## Rules
 

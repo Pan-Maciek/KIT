@@ -60,11 +60,23 @@ ensure_kit() {
 step() {
   local label=$1; shift
   local log="$WORK/log.txt"
-  printf '    %-44s' "$label"
   local t0=$(date +%s.%N)
+  local expected
+  expected=$(python3 "$ROOT/tools/iterate.py" expected --kind bootstrap --name "$label" 2>/dev/null || true)
+  local hint=""
+  [ -n "$expected" ] && hint=", expected $expected"
+  printf '    %-44s' "$label"
   if "$@" >>"$log" 2>&1; then
-    awk -v a="$t0" -v b="$(date +%s.%N)" 'BEGIN { printf "ok  (%.2fs)\n", b - a }'
+    local t1=$(date +%s.%N)
+    local ms
+    ms=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%d", (b - a) * 1000 }')
+    python3 "$ROOT/tools/iterate.py" record --kind bootstrap --name "$label" --duration-ms "$ms" >/dev/null 2>&1 || true
+    awk -v a="$t0" -v b="$t1" -v h="$hint" 'BEGIN { printf "ok  (%.2fs%s)\n", b - a, h }'
   else
+    local t1=$(date +%s.%N)
+    local ms
+    ms=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%d", (b - a) * 1000 }')
+    python3 "$ROOT/tools/iterate.py" record --kind bootstrap --name "$label" --duration-ms "$ms" --status failed >/dev/null 2>&1 || true
     printf 'FAILED\n'
     tail -n 30 "$log" >&2
     return 1
@@ -148,6 +160,10 @@ cmd_next() {
   git diff --quiet -- compiler driver std 2>/dev/null || echo "(uncommitted changes in compiler/, driver/ or std/)" >>"$dst/source-commit"
   rm -rf "$WORK"
   set_current "$n"
+  # Keep the verified compiler binaries locally keyed by source/config, so
+  # checking out an old commit can restore them without recompiling.
+  python3 "$ROOT/tools/iterate.py" archive-compiler --build-dir "$KIT_BUILD" \
+    --meta '{"verified_by":"kitc-gen next"}' >/dev/null 2>&1 || true
   say "promoted gen-$n (previous: gen-$cur, kept). Current: $dst/kit"
 }
 
