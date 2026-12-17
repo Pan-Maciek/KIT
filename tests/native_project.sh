@@ -5,6 +5,11 @@ cc=$2
 ar=$3
 work=$(mktemp -d "$4.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+# Match NativeLink.k / the kit binary: Apple builds are x86_64 (Rosetta on arm64 hosts).
+cc_arch=()
+case "$(uname -s)" in
+Darwin) cc_arch=(-arch x86_64) ;;
+esac
 mkdir -p "$work/src" "$work/test" "$work/lib dir"
 cat > "$work/kit.toml" <<'TOML'
 [module]
