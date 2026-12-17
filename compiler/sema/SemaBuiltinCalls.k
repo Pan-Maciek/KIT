@@ -168,6 +168,28 @@ class BuiltinCallChecker(val body: BodyChecker) {
             }
             return t
         }
+        if (n == "sizeOf" || n == "alignOf") {
+            c.builtin = if (n == "sizeOf") Builtin.SizeOf else Builtin.AlignOf
+            checkAllArgs(c, null)
+            if (c.typeArgs.size() != 1) {
+                checker.error(c.loc, "'$n' needs one struct type argument")
+                return tc.errorT
+            }
+            if (!builtinArity(c, 0)) return tc.errorT
+            val t = checker.resolveType(c.typeArgs[0])
+            if (t.isError()) return t
+            if (!t.isStruct()) {
+                checker.error(c.typeArgs[0].loc, "'$n' needs a concrete struct type, not ${t.name()}")
+                return tc.errorT
+            }
+            val cls = (t as StructType).cls
+            if (cls.isGenericDef() || !cls.runtimeTypeArgs().isEmpty()) {
+                checker.error(c.typeArgs[0].loc, "'$n' needs a non-generic struct, not ${t.name()}")
+                return tc.errorT
+            }
+            c.layoutStruct = cls
+            return tc.longT
+        }
         if (n == "hashOf") {
             c.builtin = Builtin.HashOf
             checkAllArgs(c, null)

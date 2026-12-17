@@ -1,6 +1,6 @@
 # C interop and JIT intrinsics (draft)
 
-Status: Stages 1 through 2b implemented, 2026-12-17. Opaque pointers are supported. Opaque handles support explicit ownership transfer. Related: [README](../../README.md#design-goals),
+Status: Stages 1 through 2b and Stage 3a implemented, 2026-12-17. Opaque pointers are supported. Opaque handles support explicit ownership transfer. Related: [README](../../README.md#design-goals),
 [roadmap](../roadmap.md), [IR](../internals/ir.md), [image](../internals/image.md),
 [JIT](../internals/jit.md), and [memory](../internals/memory.md).
 
@@ -418,6 +418,25 @@ body it installs a [SysV stub](../../src/jit/os_cpu/sysv_x64/stubs_sysv_x64.cpp)
 in the shared code table. This avoids argument copying through the native helper. Both
 precompiled and JIT callers use the same slots. The exit stub requests VM exit and
 unwinds without returning to the call site.
+
+## 7a. C-compatible struct layout (Stage 3a)
+
+**Status: implemented.** Struct layout already follows C rules: fields in declaration order, each
+aligned to its size, explicit `@FieldOffset`s on `@StructLayout(LayoutKind.Explicit)`, alignment
+equal to the widest field, size rounded up to alignment (`layoutStruct`, `compiler/sema/SemaStructLayout.k`).
+
+Stage 3a adds:
+
+- `sizeOf<S>()` and `alignOf<S>()` builtins returning `Long`, from the struct's computed
+  `structSize` and `structAlign`. They take a non-generic struct type only: a generic struct's
+  layout is per instantiation, so the value is not a constant at check time (rejected with a diagnostic).
+- Pointer-based field access stays on `NativeBuffer`/`Array<UByte>` views (`asRef<S>(offset)`).
+  `NativePtr<T>` remains opaque: it has no dereference, arithmetic or integer conversion.
+
+Non-goals: typed reads through `NativePtr`, generic struct sizes, and `@C` struct parameters.
+
+Tests: `tests/language/StructsLanguageTest.k` (`sizeOfAndAlignOfFollowCLayout`,
+`sizeOfDrivesNativeBufferViews`).
 
 ## 8. Later slices and open decisions
 

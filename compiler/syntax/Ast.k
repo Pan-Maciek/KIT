@@ -84,7 +84,7 @@ enum class Builtin {
     ArraySize, ArrayLastIndex, ArrayIndices,
     Println,
     NewArray, ArrayOf,
-    AllocArray, DefaultValue, HashOf,
+    AllocArray, DefaultValue, HashOf, SizeOf, AlignOf,
     ArrayInit, ClosureInvoke,
     ArrayFreeze, ArrayToImmutable, ArrayToArray
 }
@@ -203,6 +203,7 @@ class CallExpr(
     var closureGlobal: GlobalSym? = null
     var closureType: SemType? = null
     var printed: Expr? = null  // `println`'s argument as a String, if converted
+    var layoutStruct: ClassSym? = null  // `sizeOf`/`alignOf`: the struct whose layout gives the value
     var opCall: MemberCallExpr? = null  // `x(args)` where `x` has `operator fun invoke`
     var trailingLambda: Boolean = false  // the last argument is a `{ ... }` written after the `(...)`
 }

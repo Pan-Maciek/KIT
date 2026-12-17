@@ -811,3 +811,31 @@ fun optionalFieldsAndGlobals() {
     assertTrue(ofgFields(), "fields")
     assertTrue(ofgGlobals(), "globals")
 }
+
+struct LayoutSeq(val a: Byte, val b: Long, val c: Short)
+struct LayoutInner(val flag: Byte, val n: Int)
+struct LayoutOuter(val inner: LayoutInner, val tail: Byte)
+@StructLayout(LayoutKind.Explicit)
+struct LayoutExplicit(@FieldOffset(0) val lo: Int, @FieldOffset(4) val hi: Int)
+struct LayoutOne(val v: UByte)
+
+@Test
+fun sizeOfAndAlignOfFollowCLayout() {
+    assertThat(sizeOf<LayoutSeq>()).isEqualTo(24L)
+    assertThat(alignOf<LayoutSeq>()).isEqualTo(8L)
+    assertThat(sizeOf<LayoutInner>()).isEqualTo(8L)
+    assertThat(alignOf<LayoutInner>()).isEqualTo(4L)
+    assertThat(sizeOf<LayoutOuter>()).isEqualTo(12L)
+    assertThat(sizeOf<LayoutExplicit>()).isEqualTo(8L)
+    assertThat(alignOf<LayoutExplicit>()).isEqualTo(4L)
+    assertThat(sizeOf<LayoutOne>()).isEqualTo(1L)
+    assertThat(alignOf<LayoutOne>()).isEqualTo(1L)
+}
+
+@Test
+fun sizeOfDrivesNativeBufferViews() {
+    val bytes = Array<UByte>(sizeOf<LayoutSeq>().toInt() * 2)
+    val off = sizeOf<LayoutSeq>().toInt()
+    val view = bytes.asRef<LayoutSeq>(off)
+    assertThat(view.c).isEqualTo(0.toShort())
+}

@@ -234,6 +234,11 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                 if (t.arrayKind == ArrayKind.Immutable) emitFreeze(out.need(dst, c.type), arr, elem)
                 else out.eMov(dst, arr)
             }
+            Builtin.SizeOf, Builtin.AlignOf -> {
+                val cls = c.layoutStruct!!
+                val v = if (c.builtin == Builtin.SizeOf) cls.structSize else cls.structAlign
+                if (!dst.isEmpty()) out.eConst(dst, c.type, v.toLong())
+            }
             Builtin.DefaultValue -> {
                 if (!dst.isEmpty()) out.eConst(dst, c.type, 0L)
             }
