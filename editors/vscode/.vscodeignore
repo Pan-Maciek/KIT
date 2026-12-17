@@ -4,5 +4,9 @@
 *.vsix
 src/**
 tsconfig.json
+esbuild.mjs
+pnpm-lock.yaml
+pnpm-workspace.yaml
 **/*.ts
 **/*.map
+node_modules/**

@@ -14,14 +14,20 @@
 #   make iterate-verified list locally archived verified compiler images
 #   make iterate-stats  show local cache sizes
 #   make iterate-prune  remove old cached results/blobs (keeps verified compilers)
+#   make extension      package editors/vscode into a .vsix (pnpm install + vsce)
+#   make extension-install  install that .vsix into Cursor or VS Code
+#                       (EDITOR=cursor|code to force a CLI; otherwise prefers cursor, then code)
 # The current compiler is stage/current/kit.
 
 KIT_BUILD ?= build-rel
 KEEP ?= 5
+EXT_DIR := editors/vscode
+EXT_VERSION := $(shell node -p "require('./$(EXT_DIR)/package.json').version" 2>/dev/null)
+EXT_VSIX := $(EXT_DIR)/kit-lang-$(EXT_VERSION).vsix
 export KIT_BUILD
 
 .PHONY: all release test test-full hooks kitc-next kitc-rollback kitc-list kitc-seed kitc-promote kitc-prune \
-	iterate-report iterate-verified iterate-stats iterate-prune
+	iterate-report iterate-verified iterate-stats iterate-prune extension extension-install
 
 all: release
 
@@ -67,3 +73,16 @@ iterate-stats:
 
 iterate-prune:
 	@tools/iterate.py prune
+
+extension:
+	@cd $(EXT_DIR) && pnpm install && pnpm run package
+
+extension-install: extension
+	@cli="$(EDITOR)"; \
+	if [ -z "$$cli" ]; then \
+		if command -v cursor >/dev/null 2>&1; then cli=cursor; \
+		elif command -v code >/dev/null 2>&1; then cli=code; \
+		else echo "neither cursor nor code found on PATH; set EDITOR=cursor|code" >&2; exit 1; fi; \
+	fi; \
+	echo "Installing $(EXT_VSIX) with $$cli"; \
+	"$$cli" --install-extension "$(EXT_VSIX)"

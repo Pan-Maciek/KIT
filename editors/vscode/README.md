@@ -110,31 +110,38 @@ Set `kit.trace.server` to `messages` or `verbose` to inspect LSP traffic in the
 
 ```sh
 cd editors/vscode
-npm install
-npm run compile
+pnpm install
+pnpm run compile
 code --extensionDevelopmentPath="$PWD" ../..
 ```
 
-Use `npm run watch` to rebuild TypeScript as you edit. Reload the Extension Development Host after
-changing the client or grammar.
+Use `pnpm run watch` to rebuild as you edit. Reload the Extension Development Host after changing
+the client or grammar. For Cursor, use `cursor` instead of `code`.
 
 ## Packaging and publishing
 
-Before a release:
+From the repository root:
+
+```sh
+make extension              # pnpm install + vsce package → editors/vscode/kit-lang-*.vsix
+make extension-install      # package, then install into Cursor or VS Code
+```
+
+The extension is bundled with esbuild, then packaged with `--no-dependencies` (vsce 4.1 does not
+yet support pnpm's dependency graph; `--pnpm` lands in a newer vsce).
+`extension-install` prefers `cursor` on PATH, then `code`. Force a CLI with `EDITOR=cursor` or
+`EDITOR=code`. You can also install a built `.vsix` from the editor UI (Extensions → `…` →
+**Install from VSIX…**).
+
+Before a Marketplace release:
 
 1. Choose a license. `package.json` says `UNLICENSED` and there is no `LICENSE` file; add both
    before publishing to the Marketplace.
 2. Check that the `publisher` in `package.json` is a publisher you own on the Marketplace.
 3. Bump `version` and add an entry to `CHANGELOG.md`.
-4. `npm install && npm run compile`, then try the extension with a current `kit`: diagnostics,
-   the Testing view, both CodeLens actions and a build task with a compile error.
-5. `npx @vscode/vsce ls` to check the packaged files.
+4. `make extension`, then try the extension with a current `kit`: diagnostics, the Testing view,
+   both CodeLens actions and a build task with a compile error.
+5. `cd editors/vscode && pnpm exec vsce ls` to check the packaged files.
 
-Then package and install locally (packaging compiles the TypeScript):
-
-```sh
-npx @vscode/vsce package
-code --install-extension kit-lang-0.1.0.vsix
-```
-
-To publish, run `npx @vscode/vsce login <publisher>` once and then `npx @vscode/vsce publish`.
+To publish, run `pnpm exec vsce login <publisher>` once (from `editors/vscode`) and then
+`pnpm exec vsce publish`.
