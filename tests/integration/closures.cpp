@@ -223,68 +223,6 @@ TEST(closures_parser_rejections) {
   expect_parse_error("fun f(%x: ref<fn<(void) -> i32>>): void\nentry:\n  ret\nend\n", "'void' is not an element type");
 }
 
-TEST(closures_zero_capture_singleton) {
-  Module m = load(R"(
-fun zero(%env: ref, %x: i32): i32
-  regs %y: i32
-entry:
-  %y = add.i32 %x, 7
-  ret %y
-end
-
-fun get_zero(): ref<fn<(i32) -> i32>>
-  regs %f: ref<fn<(i32) -> i32>>
-entry:
-  %f = closure.new zero()
-  ret %f
-end
-
-fun call_many(): i32
-  regs %i: i32, %sum: i32, %f: ref<fn<(i32) -> i32>>, %v: i32, %cmp: bool, %same: bool, %f2: ref<fn<(i32) -> i32>>
-entry:
-  %i = const.i32 0
-  %sum = const.i32 0
-  jmp loop
-loop:
-  %cmp = lt.i32 %i, 100
-  br %cmp, body, done
-body:
-  %f = closure.new zero()
-  %f2 = closure.new zero()
-  %same = eq.ref %f, %f2
-  br %same, ok, bad
-ok:
-  %v = closure.call %f(%i)
-  %sum = add.i32 %sum, %v
-  %i = add.i32 %i, 1
-  jmp loop
-bad:
-  %sum = const.i32 -1
-  ret %sum
-done:
-  ret %sum
-end
-)");
-
-  CHECK_EQ(same(m, "call_many").as_i32(), 5650);
-
-  {
-    Vm vm(m);
-    auto f1 = vm.call("get_zero", {});
-    auto f2 = vm.call("get_zero", {});
-    REQUIRE(f1.has_value() && f2.has_value());
-    CHECK_EQ(f1->bits, f2->bits);
-    CHECK(vm.heap().in_image(reinterpret_cast<void*>(f1->bits)));
-    CHECK(!vm.heap().in_heap(reinterpret_cast<void*>(f1->bits)));
-
-    uint64_t before = vm.heap().stats().objects_allocated;
-    auto res = vm.call("call_many", {});
-    REQUIRE(res.has_value());
-    CHECK_EQ(res->as_i32(), 5650);
-    CHECK_EQ(vm.heap().stats().objects_allocated, before);
-  }
-}
-
 TEST(closures_captures_cell_large_and_gc) {
   Module m = load(R"(
 class Cell

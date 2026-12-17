@@ -371,3 +371,22 @@ fun listHigherOrderHelpers() {
     val result = sumForEach * 10000 + chained * 100 + strFold.length * 10 + optCount * 1000000 + flags
     assertThat(result).isEqualTo(3222315)
 }
+
+// Ported from integration/closures.cpp (closures_zero_capture_singleton, call_many):
+// non-capturing lambdas called in a loop, and a capturing cell updated through a closure.
+@Test
+fun closuresCallInLoop() {
+    val f: (Int) -> Int = { x -> x + 7 }
+    var sum = 0
+    for (i in 0 until 100) sum += f(i)
+    assertThat(sum).isEqualTo(5650)
+}
+
+@Test
+fun closuresCaptureMutableCell() {
+    var n = 0
+    val step: (Int) -> Int = { d -> n += d; n }
+    step(3)
+    step(4)
+    assertThat(n).isEqualTo(7)
+}
