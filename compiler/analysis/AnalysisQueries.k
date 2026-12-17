@@ -143,6 +143,18 @@ internal fun analysisHints(index: AnalysisIndex, fileId: Int, start: Int, end: I
     val result = ArrayList<InlayHintItem>()
     val file = index.files[fileId] ?: return result
     for (h in file.hints) if (h.offset in start..end) result.add(h)
+    // Parameter names (kind 2) in front of arguments, except a lambda or a name that already says it.
+    for (group in file.callArgs) {
+        val sig = index.signatures[group.target] ?: continue
+        for (i in 0 until group.args.size()) {
+            if (i >= sig.params.size()) break
+            val arg = group.args[i]
+            val name = sig.params[i].label
+            if (arg.offset !in start..end || arg.lambda || name.isEmpty() || arg.name == name)
+                continue
+            result.add(InlayHintItem(arg.offset, "$name:", 2, false, true))
+        }
+    }
     sourceOrder(result, { h -> Span(fileId, h.offset, 0) })
     return result
 }

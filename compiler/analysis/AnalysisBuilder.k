@@ -567,7 +567,9 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         val q = e.qualified
         if (!e.infix) receiver(e.receiver, e.nameLoc)
         val target = functionLocation(calledFn(q) ?: e.opCall?.fn ?: e.fn)
-        call(startOf(e), e.nameLoc, target, e.closureType ?: closureTypeOf(q))
+        val closure = e.closureType ?: closureTypeOf(q)
+        call(startOf(e), e.nameLoc, target, closure)
+        if (!e.infix && closure == null) arguments(e.nameLoc, target, e.args)
         if (q != null) {
             namespace(e.receiver)
             ref(e.nameLoc, callTarget(q), false)
@@ -590,7 +592,10 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             is MemberCallExpr -> memberCall(e, owner)
             is CallExpr -> {
                 call(e.loc, e.loc, functionLocation(invokeFn(e) ?: calledFn(e)), closureTypeOf(e))
-                ref(e.loc, callTarget(e), false)
+                val hinted = callTarget(e)
+                if (closureTypeOf(e) == null && invokeFn(e) == null)
+                    arguments(e.loc, hinted, e.args)
+                ref(e.loc, hinted, false)
                 expressions(e.args, owner)
             }
             is ObjectLitExpr -> {
@@ -797,6 +802,21 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             info = SigInfo(closure.name(), "", params)
         }
         current.calls[tokens[i].loc.start] = CallSite(start, name, target, info)
+    }
+
+    // Remember where the arguments of a call to `target` start, for parameter-name hints. Only
+    // written arguments count: copied defaults carry locations of the declaration.
+    private fun arguments(name: Span, target: Span, args: ArrayList<Expr>) {
+        if (stdlib || !target.isValid() || args.isEmpty()) return
+        var last = name.start
+        val sites = ArrayList<ArgSite>()
+        for (a in args) {
+            val start = startOf(a)
+            if (start.fileId != name.fileId || start.start <= last) break
+            last = start.start
+            sites.add(ArgSite(start.start, if (a is NameExpr) a.name else "", a is LambdaExpr))
+        }
+        if (!sites.isEmpty()) current.callArgs.add(CallArgs(target, sites))
     }
 
     private fun previous(loc: Span): Token? {
