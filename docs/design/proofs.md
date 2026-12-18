@@ -1,7 +1,16 @@
 # Proofs: contracts the compiler checks for every input
 
-**Status: design proposal (2026-12-18). Not implemented.** Decided so far: contract blocks
-(§3), and purity that is inferred for the optimizer and declared for contracts (§4).
+**Status: design proposal (2026-12-18). Not implemented.** Decided so far (user, 2026-12-18):
+
+- Contract blocks (§3), with `result` in `ensures`.
+- Purity is inferred for the optimizer and declared for contracts (§4).
+- An unproven fact is a compile error, never a runtime check.
+- Contracts and strict mode are opt-in, meant for performance-critical code and critical
+  business logic. `std` is not strict by default.
+- Inferred effects ship first, then contracts (§9).
+- Proof certificates are kept in `.klib` bundles only, unless `--keep-proofs` is passed.
+
+Open questions are in §10.
 
 kit already proves a few things: nullability is a VM contract, the verifier checks definite
 initialization and readonly construction (`checkConstruction`), and the tier 2/3 JIT removes
@@ -173,6 +182,12 @@ fun lowerBound(a: Array<Int>, key: Int): Int {
 
 Division and remainder by constants are linearized: `q = d / 2` with `d >= 0` becomes
 `2q <= d < 2q + 2`. This is why `mid` needs no hint.
+
+A contract block constrains the **boundary** of its scope, not every point inside it. A loop
+invariant holds at the loop head: before the first iteration, after every iteration (when
+the condition is tested again), and so after the loop. Inside the body it may be broken
+for a while. In `lowerBound`, nothing needs to hold between `lo = mid + 1` and the next
+test. Likewise, `requires` holds at entry and `ensures` at each `return`.
 
 ### Type invariants
 
@@ -468,25 +483,30 @@ instead of trusting the producer.
 - Code actions: "add `requires`" (lift the obligation to the caller's contract block),
   "insert `check`", "add inferred invariant" and "declare `pure`" (when inference says it is).
 - `kit fmt` keeps a contract block first in its body and one clause per line.
+- A `getter-writes` analysis warning flags a `val` getter whose inferred effects include a
+  write. It is a lint, not a language rule (§4).
 
 ## 9. Phases
 
 | Phase | Scope | Payoff |
 |---|---|---|
-| **P1** | Contract blocks with `requires`/`ensures` over ints, sizes and nullness; flow facts; difference-logic solver; `facts` table + kernel; T0/T2/T3 consumption; inferred effect summaries + call CSE/LICM/DCE; `--check-facts`, `KIT_TRUST_FACTS=0` | Bounds/null checks gone wherever stated; cheaper calls everywhere |
-| **P2** | `pure fun` / `pure val` in specs; Simplex + branch-and-bound with Farkas certificates; `invariant` on loops and types; trait contracts; strict mode; counterexamples in the LSP | Safety-critical modules with no implicit traps |
-| **P3** | `pure (T) -> R`; recursive `pure fun` with `decreases`; bounded quantifiers over immutable arrays (`all(a) { it >= 0 }`, `sorted(a)`); `proof fun` lemmas (ghost, erased) | Facts through higher-order code; sortedness-dependent algorithms |
-| **P4** | Facts over `var` fields and mutable arrays, using the effect summaries; bit-precise reasoning for `xor`/`and`/shifts | Facts survive calls; hashing and bit tricks |
+| **P1** | Inferred effect summaries (§4) in the image, recomputed by the verifier; call value numbering, LICM and dead-call removal in the JIT; `kit query effects`; `getter-writes` lint; `KIT_TRUST_FACTS=0` | Cheaper calls in all existing code, with no new syntax and no seed promotion |
+| **P2** | Contract blocks with `requires`/`ensures` over ints, sizes and nullness; flow facts; difference-logic solver; `facts` table + kernel; T0/T2/T3 consumption; `--check-facts` | Bounds/null checks gone wherever stated |
+| **P3** | `pure fun` / `pure val` in specs; Simplex + branch-and-bound with Farkas certificates; `invariant` on loops and types; trait contracts; strict mode; bounded quantifiers over immutable arrays (`all(a) { it >= 0 }`, `sorted(a)`); counterexamples in the LSP | Critical modules with no implicit traps; sortedness-dependent algorithms |
+| **P4** | `pure (T) -> R`; recursive `pure fun` with `decreases`; `proof fun` lemmas (ghost, erased) | Facts through higher-order code |
+| **P5** | Facts over `var` fields and mutable arrays, using the effect summaries; bit-precise reasoning for `xor`/`and`/shifts | Facts survive calls; hashing and bit tricks |
 
-New syntax used in `compiler/` or `driver/` needs a promoted seed first (AGENTS.md).
+P1 needs no syntax. From P2 on, new syntax used in `compiler/` or `driver/` needs a promoted
+seed first (AGENTS.md).
 
 ## 10. Open questions
 
-1. **Default strictness.** Proposed: opt-in per module/declaration. Should std be strict from
-   the start? That gives the largest JIT payoff, but it is a big up-front annotation cost.
-2. **Certificates in images.** Proposed: off by default, always on in `.klib`. Should
-   `kit build` keep them so a loader can re-check a downloaded executable?
-3. **Expression bodies.** Proposed: a function with a contract needs a block body. The
-   alternative is the trailing form used for trait methods, with `= expr` on the line after
-   the contract.
-4. **`val` getters that write.** Not a language rule (§4). Should there be a lint?
+1. **Traps in `pure` functions.** Proposed: a `pure fun` must be proven trap-free under its
+   own `requires` (strict mode for pure bodies only). Specs then never trap, and a pure call
+   with a proven `requires` can be deleted or hoisted, not only reused. The alternative lets
+   pure bodies trap and makes every spec use prove the absence of traps.
+2. **Expression bodies.** Should `fun at(...): Int contract { requires(...) } = a[i]` be
+   allowed? For: it adds no syntax (the trailing form exists for trait methods), it removes a
+   restriction, and pure helpers are mostly one-liners. Against: a long contract leaves
+   `= expr` on its own line, which `kit fmt` would then convert to a block body. Allowing it
+   later is not a breaking change.
