@@ -319,7 +319,7 @@ kit_k_test(example_k_type_error "type_error\\.kit:3:14: error: operator '\\+' ca
   check ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/type_error.kit)
 kit_k_test(example_k_argv "^2\nalpha\nbeta\n$"
   run --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/argv.kit alpha beta)
-kit_k_test(example_k_multi_file "^multi:\ninput\\.kit\n14\n$"
+kit_k_test(example_k_multi_file "^multi:\ninput\\.kit\n16\n$"
   run --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/multi_a.kit ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/multi_b.kit -- input.kit)
 
 # kit.toml projects (docs/design/modules.md): path dependencies, packages shared
