@@ -22,8 +22,8 @@ class IrCallSite(
 ) {
     // A `.try` call's error edge (CallInfo::err_reg and blocks); null registers for other calls.
     var errReg: Int? = null
-    var okBlock: Int = 0
-    var errBlock: Int = 0
+    var okBlock = 0
+    var errBlock = 0
 }
 
 // A member operand (`New`, `FieldLoad`, `FieldStore`): the class (or struct)
@@ -40,28 +40,28 @@ class IndexAt(val at: Int)
 
 // The registers and blocks of a function, and what its instructions intern.
 class FunctionBuilder(val fn: IrFunction, val module: IrModule, val tables: Tables) {
-    val strings: ArrayList<String> = ArrayList<String>()
-    val consts: ArrayList<Long> = ArrayList<Long>()
-    val calls: ArrayList<IrCallSite> = ArrayList<IrCallSite>()
-    val members: ArrayList<IrMemberSite> = ArrayList<IrMemberSite>()
-    val globals: ArrayList<String> = ArrayList<String>()
-    val typeOps: ArrayList<IrType> = ArrayList<IrType>()
-    val switches: ArrayList<IrSwitchSite> = ArrayList<IrSwitchSite>()
-    val blocks: ArrayList<IrBlockCode> = ArrayList<IrBlockCode>()
+    val strings = ArrayList<String>()
+    val consts = ArrayList<Long>()
+    val calls = ArrayList<IrCallSite>()
+    val members = ArrayList<IrMemberSite>()
+    val globals = ArrayList<String>()
+    val typeOps = ArrayList<IrType>()
+    val switches = ArrayList<IrSwitchSite>()
+    val blocks = ArrayList<IrBlockCode>()
     // The source files the position marks name, in first-use order, and the marks.
-    val sources: ArrayList<String> = ArrayList<String>()
-    val marks: ArrayList<ImgMark> = ArrayList<ImgMark>()
-    private val sourceIndex: HashMap<String, IndexAt> = HashMap<String, IndexAt>()
+    val sources = ArrayList<String>()
+    val marks = ArrayList<ImgMark>()
+    private val sourceIndex = HashMap<String, IndexAt>()
 
     // Register indices match the order written to the function section.
     val registers: ArrayList<IrReg> = ArrayList<IrReg>.withCapacity(fn.params.size() + fn.locals.size())
-    private val regs: HashMap<String, IndexAt> = HashMap<String, IndexAt>()
-    private val labels: HashMap<String, IndexAt> = HashMap<String, IndexAt>()
-    private val stringIndex: HashMap<String, IndexAt> = HashMap<String, IndexAt>()
-    private val constIndexMap: HashMap<Long, IndexAt> = HashMap<Long, IndexAt>()
-    private val memberIndexMap: HashMap<String, IndexAt> = HashMap<String, IndexAt>()
-    private val globalIndexMap: HashMap<String, IndexAt> = HashMap<String, IndexAt>()
-    private val typeOpIndexMap: HashMap<String, IndexAt> = HashMap<String, IndexAt>()
+    private val regs = HashMap<String, IndexAt>()
+    private val labels = HashMap<String, IndexAt>()
+    private val stringIndex = HashMap<String, IndexAt>()
+    private val constIndexMap = HashMap<Long, IndexAt>()
+    private val memberIndexMap = HashMap<String, IndexAt>()
+    private val globalIndexMap = HashMap<String, IndexAt>()
+    private val typeOpIndexMap = HashMap<String, IndexAt>()
 
     init {
         registers.addAll(fn.params)

@@ -22,13 +22,13 @@ class Diagnostic(
 
 class Diagnostics {
     // By file id: the name, and the contents if they were registered with `addSource`.
-    val files: ArrayList<String> = ArrayList<String>()
-    val sources: ArrayList<SourceText?> = ArrayList<SourceText?>()
-    val errors: ArrayList<Diagnostic> = ArrayList<Diagnostic>()
-    val warnings: ArrayList<Diagnostic> = ArrayList<Diagnostic>()
+    val files = ArrayList<String>()
+    val sources = ArrayList<SourceText?>()
+    val errors = ArrayList<Diagnostic>()
+    val warnings = ArrayList<Diagnostic>()
     // (loc, msg) of each entry in `errors` / `warnings`, for the duplicate check.
-    private val errorKeys: HashSet<(span: Span, msg: String)> = HashSet<(span: Span, msg: String)>()
-    private val warningKeys: HashSet<(span: Span, msg: String)> = HashSet<(span: Span, msg: String)>()
+    private val errorKeys = HashSet<(span: Span, msg: String)>()
+    private val warningKeys = HashSet<(span: Span, msg: String)>()
 
     fun addFile(name: String): Int {
         val id = files.size()

@@ -18,12 +18,12 @@ internal fun isSoftDeclWord(s: String): Boolean = when (s) {
 class ParserCursor(private val toks: ArrayList<Token>, private val diags: Diagnostics) {
     // The text the tokens came from, to quote a literal in an error.
     internal var source: SourceText? = null
-    private var pos: Int = 0
-    private val nlIgnored: ArrayList<Boolean> = ArrayList<Boolean>()
-    private var failed: Boolean = false
-    private var depth: Int = 0
+    private var pos = 0
+    private val nlIgnored = ArrayList<Boolean>()
+    private var failed = false
+    private var depth = 0
     // Set when nesting is too deep: parsing stops (the rest of the file is skipped).
-    private var fatal: Boolean = false
+    private var fatal = false
 
     init {
         nlIgnored.add(false)

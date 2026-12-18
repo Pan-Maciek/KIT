@@ -5,7 +5,7 @@ import kit.collection.*
 import kit.core.*
 
 class TypeParser(private val c: ParserCursor) {
-    private var tupleShapes: ArrayList<TupleShape> = ArrayList<TupleShape>()
+    private var tupleShapes = ArrayList<TupleShape>()
 
     // Tuple shapes met from now on are collected into `shapes`.
     internal fun recordTuplesInto(shapes: ArrayList<TupleShape>) {

@@ -6,11 +6,11 @@ import kit.collection.*
 
 import kit.core.*
 
-private var gResourcesLoaded: Boolean = false
-private val gStdFiles: ArrayList<SourceFile> = ArrayList<SourceFile>()
-private val gStdTestFiles: ArrayList<SourceFile> = ArrayList<SourceFile>()
+private var gResourcesLoaded = false
+private val gStdFiles = ArrayList<SourceFile>()
+private val gStdTestFiles = ArrayList<SourceFile>()
 private var gStdImage: ImgImage? = null
-private val gTemplates: HashMap<String, ReadOnlyArray<UByte>> = HashMap<String, ReadOnlyArray<UByte>>()
+private val gTemplates = HashMap<String, ReadOnlyArray<UByte>>()
 
 private fun ensureBundledResources() {
     if (gResourcesLoaded) return

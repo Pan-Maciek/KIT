@@ -13,16 +13,16 @@
 import kit.collection.*
 import kit.core.*
 
-internal val kTagClass: Int = 16
-internal val kTagString: Int = 17
-internal val kTagArray: Int = 18
-internal val kTagParam: Int = 19
-internal val kTagFunc: Int = 20
-internal val kTagImmArray: Int = 21
-internal val kTagRoArray: Int = 22
-internal val kTagStruct: Int = 23
-internal val kTagByref: Int = 24
-internal val kTagFuncFallible: Int = 25
+internal val kTagClass = 16
+internal val kTagString = 17
+internal val kTagArray = 18
+internal val kTagParam = 19
+internal val kTagFunc = 20
+internal val kTagImmArray = 21
+internal val kTagRoArray = 22
+internal val kTagStruct = 23
+internal val kTagByref = 24
+internal val kTagFuncFallible = 25
 internal val kTagNullable: Int = 0x80
 
 // A type is nullable at one place only: the `?` of a ref type or a type
@@ -144,18 +144,18 @@ private fun namedKey(t: IrNamed, tps: ArrayList<IrTypeParam>): String {
 // is true for whole-program images (resolving names as `link_module` does) and
 // false for unlinked module parts (`SaveOptions::part`).
 class Tables(val canonicalize: Boolean) {
-    private val stringIndex: HashMap<String, PoolIndex> = HashMap<String, PoolIndex>()
-    private val stringList: ArrayList<String> = ArrayList<String>()
-    private val typeIndex: HashMap<String, PoolIndex> = HashMap<String, PoolIndex>()
-    private val typeList: ArrayList<ImmutableArray<UByte>> = ArrayList<ImmutableArray<UByte>>()
-    private val refIndex: HashMap<String, PoolIndex> = HashMap<String, PoolIndex>()
-    private val refBytes: ByteSink = ByteSink()
-    private var refCount: Int = 0
+    private val stringIndex = HashMap<String, PoolIndex>()
+    private val stringList = ArrayList<String>()
+    private val typeIndex = HashMap<String, PoolIndex>()
+    private val typeList = ArrayList<ImmutableArray<UByte>>()
+    private val refIndex = HashMap<String, PoolIndex>()
+    private val refBytes = ByteSink()
+    private var refCount = 0
     private var indexedModule: IrModule? = null
-    private val fnsByName: HashMap<String, ArrayList<IrFunction>> = HashMap<String, ArrayList<IrFunction>>()
-    private val classesByName: HashMap<String, ArrayList<IrClass>> = HashMap<String, ArrayList<IrClass>>()
-    private val fnSigCache: HashMap<String, String> = HashMap<String, String>()
-    private val declSigCache: HashMap<String, String> = HashMap<String, String>()
+    private val fnsByName = HashMap<String, ArrayList<IrFunction>>()
+    private val classesByName = HashMap<String, ArrayList<IrClass>>()
+    private val fnSigCache = HashMap<String, String>()
+    private val declSigCache = HashMap<String, String>()
 
     fun indexModule(m: IrModule) {
         if (indexedModule === m) return

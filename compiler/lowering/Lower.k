@@ -31,25 +31,25 @@ class FnLowerer(
     val extraFns: ArrayList<IrFunction>,
     val enclosingTps: ArrayList<TypeParamSym>
 ) {
-    private val out: FnEmitter = FnEmitter(fnName, retIr)
-    private val vars: HashMap<VarSym, String> = HashMap<VarSym, String>()
+    private val out = FnEmitter(fnName, retIr)
+    private val vars = HashMap<VarSym, String>()
     // The immortal class whose initializer this lowers (not in its lambdas, which run when called): there the object
     // is `this`, and enum entries are elements of `%entries`.
     private var immortalSelf: ClassSym? = null
-    private var entriesReg: String = ""
+    private var entriesReg = ""
 
-    internal val places: PlaceLowering = PlaceLowering(this, out)
-    internal val assign: AssignLowering = AssignLowering(this, out)
-    internal val calls: CallLowering = CallLowering(this, out)
-    internal val closures: ClosureLowering = ClosureLowering(this, out)
-    internal val builtins: BuiltinLowering = BuiltinLowering(this, out)
-    internal val access: AccessLowering = AccessLowering(this, out)
-    internal val exprs: ExprLowering = ExprLowering(this, out)
-    internal val flow: ControlFlowLowering = ControlFlowLowering(this, out)
-    internal val errors: ErrorLowering = ErrorLowering(this, out)
-    private val exceptions: ExceptionLowering = ExceptionLowering(this, out)
-    internal val adapt: AdaptLowering = AdaptLowering(this, out)
-    internal val objects: ObjectLowering = ObjectLowering(this, out)
+    internal val places = PlaceLowering(this, out)
+    internal val assign = AssignLowering(this, out)
+    internal val calls = CallLowering(this, out)
+    internal val closures = ClosureLowering(this, out)
+    internal val builtins = BuiltinLowering(this, out)
+    internal val access = AccessLowering(this, out)
+    internal val exprs = ExprLowering(this, out)
+    internal val flow = ControlFlowLowering(this, out)
+    internal val errors = ErrorLowering(this, out)
+    private val exceptions = ExceptionLowering(this, out)
+    internal val adapt = AdaptLowering(this, out)
+    internal val objects = ObjectLowering(this, out)
 
     internal fun varReg(v: VarSym): String {
         val t = if (v.boxed) places.cellIrType(v.type) else if (v.isRef) byrefIr(v.type) else irTypeOf(v.type)

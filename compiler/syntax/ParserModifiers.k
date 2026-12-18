@@ -3,30 +3,30 @@
 import kit.core.*
 
 class DeclMods {
-    var isPrivate: Boolean = false
+    var isPrivate = false
     // `protected`: visible in the declaring trait and in the classes that implement it.
-    var isProtected: Boolean = false
+    var isProtected = false
     // `internal`: visible only inside the declaring module.
-    var isInternal: Boolean = false
-    var isExternal: Boolean = false
-    var isEnum: Boolean = false
-    var isSealed: Boolean = false
-    var isOverride: Boolean = false
-    var isFinal: Boolean = false
-    var isOperator: Boolean = false
-    var isLateinit: Boolean = false
+    var isInternal = false
+    var isExternal = false
+    var isEnum = false
+    var isSealed = false
+    var isOverride = false
+    var isFinal = false
+    var isOperator = false
+    var isLateinit = false
     // `private inline val`: a class's array stored in the object itself (docs/design/inline-fields.md).
-    var isInline: Boolean = false
+    var isInline = false
     var bindingKind: BindingKind = BindingKind.Native
-    var bindingName: String = ""
+    var bindingName = ""
     // `@StructLayout(LayoutKind.X)`: "", "Sequential" or "Explicit".
-    var layout: String = ""
+    var layout = ""
     // `@Test`: a function `kit test` runs.
-    var isTest: Boolean = false
+    var isTest = false
     // `constructor fun` (`constructor` is a soft keyword: a modifier only in front of `fun`).
-    var isConstructor: Boolean = false
+    var isConstructor = false
     // `@FieldOffset(n)` on a struct's body field; -1 if absent.
-    var fieldOffset: Int = -1
+    var fieldOffset = -1
     // The first annotation or modifier.
     var startLoc: SourceLoc = noSpan()
 }

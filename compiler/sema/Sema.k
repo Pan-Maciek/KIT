@@ -10,24 +10,24 @@ import kit.core.*
 
 class Checker(val prog: Program, val diags: Diagnostics) {
     var analysis: AnalysisCollector? = null
-    val topLevel: TopLevelNames = TopLevelNames()
-    val packageScope: PackageScope = PackageScope()
+    val topLevel = TopLevelNames()
+    val packageScope = PackageScope()
     private val tc: TypeContext = prog.types
-    private val instances: InstanceTable = InstanceTable()
-    var typeEnv: HashMap<String, SemType> = HashMap<String, SemType>()
+    private val instances = InstanceTable()
+    var typeEnv = HashMap<String, SemType>()
     // > 0 while declaring or resolving an instance of a generic class: its
     // errors are those of the definition, reported there.
-    var suppress: Int = 0
-    internal val packages: PackageResolver = PackageResolver(this)
-    internal val typeRes: TypeResolution = TypeResolution(this)
-    internal val instantiation: Instantiation = Instantiation(this, instances)
-    internal val relations: TypeRelations = TypeRelations(this)
-    internal val members: MemberLookup = MemberLookup(this)
-    internal val decls: Declarations = Declarations(this, instances)
-    internal val layout: StructLayout = StructLayout(this)
-    internal val inheritance: Inheritance = Inheritance(this, instances)
-    internal val overrides: OverrideRules = OverrideRules(this)
-    internal val errorChecks: ErrorChecker = ErrorChecker(this)
+    var suppress = 0
+    internal val packages = PackageResolver(this)
+    internal val typeRes = TypeResolution(this)
+    internal val instantiation = Instantiation(this, instances)
+    internal val relations = TypeRelations(this)
+    internal val members = MemberLookup(this)
+    internal val decls = Declarations(this, instances)
+    internal val layout = StructLayout(this)
+    internal val inheritance = Inheritance(this, instances)
+    internal val overrides = OverrideRules(this)
+    internal val errorChecks = ErrorChecker(this)
     private lateinit var body: BodyChecker  // set by run
 
     fun run(): Boolean {

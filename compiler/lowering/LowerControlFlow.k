@@ -13,7 +13,7 @@ private class SwitchKey(val value: Int)
 // Branching control flow; owns the targets of `break` and `continue`.
 internal class ControlFlowLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
     // Enclosing loops, innermost last.
-    private val loops: ArrayList<LoopTargets> = ArrayList<LoopTargets>()
+    private val loops = ArrayList<LoopTargets>()
 
     internal fun genBreak() {
         out.emitJmp(loops.last().brk)

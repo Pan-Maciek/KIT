@@ -4,9 +4,9 @@
 import kit.collection.*
 import kit.core.*
 
-val kFmtIndent: String = "    "
-val kFmtIndentWidth: Int = 4
-val kFmtLineWidth: Int = 100
+val kFmtIndent = "    "
+val kFmtIndentWidth = 4
+val kFmtLineWidth = 100
 
 sealed trait Doc {
     // Holds a hard break, so the groups around it are printed broken.
@@ -128,7 +128,7 @@ fun dHanging(d: Doc): Doc = DocHanging(d)
 
 // A concatenation being built.
 class DocList {
-    val docs: ArrayList<Doc> = ArrayList<Doc>()
+    val docs = ArrayList<Doc>()
 
     fun add(d: Doc) {
         docs.add(d)
@@ -175,13 +175,13 @@ fun dConcat3(a: Doc, b: Doc, c: Doc): Doc {
 private class DocCmd(val indent: Int, val flat: Boolean, val doc: Doc)
 
 private class DocPrinter(private val maxWidth: Int) {
-    private val todo: ArrayList<DocCmd> = ArrayList<DocCmd>()
-    private val out: StringBuilder = StringBuilder()
+    private val todo = ArrayList<DocCmd>()
+    private val out = StringBuilder()
     // The line being written; it holds line breaks only from raw text.
-    private var line: StringBuilder = StringBuilder()
-    private var column: Int = 0
-    private var lineIndent: Int = 0
-    private val suffixes: ArrayList<String> = ArrayList<String>()
+    private var line = StringBuilder()
+    private var column = 0
+    private var lineIndent = 0
+    private val suffixes = ArrayList<String>()
 
     fun run(doc: Doc): String {
         todo.add(DocCmd(0, false, doc))

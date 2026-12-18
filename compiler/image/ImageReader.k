@@ -6,9 +6,9 @@ import kit.collection.*
 import kit.core.*
 import kit.io.*
 
-val kImgNoReg: Int = -1
-private val kMaxImgRegs: Int = 65535
-private val kMaxImgBlocks: Int = 65535
+val kImgNoReg = -1
+private val kMaxImgRegs = 65535
+private val kMaxImgBlocks = 65535
 
 class ImgSectionEntry(val kind: Int, val offset: ULong, val size: ULong)
 
@@ -56,14 +56,14 @@ class ImgClass(
 ) {
     // A box: the struct or primitive it holds in its field `boxField`.
     var boxOf: IrType? = null
-    var boxField: String = ""
+    var boxField = ""
     // An immortal class: the number of instances (0: a normal class) and their initializer ("" for none).
-    var immortalCount: Int = 0
-    var immortalInit: String = ""
+    var immortalCount = 0
+    var immortalInit = ""
 }
 
 // The most instances an immortal class has (`kMaxImmortal`, src/ir/ir.h).
-val kMaxImmortal: Int = 65535
+val kMaxImmortal = 65535
 
 class ImgStructField(val name: String, val type: IrType, val offset: UInt, val meta: IrMeta)
 
@@ -77,7 +77,7 @@ class ImgStruct(
     val meta: IrMeta
 ) {
     // A generic struct's parameters (unbounded); its size, alignment and offsets are 0.
-    var typeParams: ArrayList<IrTypeParam> = ArrayList<IrTypeParam>()
+    var typeParams = ArrayList<IrTypeParam>()
 }
 
 class ImgMethodRef(val callee: String, val method: String, val sig: String)
@@ -118,7 +118,7 @@ class ImgInstr(
 class ImgMark(val instr: Int, val file: Int, val line: Int, val column: Int)
 
 class ImgBlock(val label: String, val instrs: ArrayList<ImgInstr>) {
-    val marks: ArrayList<ImgMark> = ArrayList<ImgMark>()
+    val marks = ArrayList<ImgMark>()
 }
 
 // An exception handler: blocks startBlock until endBlock, the handler block and its register.
@@ -367,10 +367,10 @@ internal fun imgSetNullable(t: IrType, nullable: Boolean): IrType {
 }
 
 private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
-    val strings: ArrayList<String> = ArrayList<String>()
-    val types: ArrayList<IrType> = ArrayList<IrType>()
-    val refs: ArrayList<ImgMethodRef> = ArrayList<ImgMethodRef>()
-    var entry: String = ""
+    val strings = ArrayList<String>()
+    val types = ArrayList<IrType>()
+    val refs = ArrayList<ImgMethodRef>()
+    var entry = ""
 
     private fun str(i: UInt): String {
         if (i >= strings.size().toUInt()) corrupt("string index $i out of range")

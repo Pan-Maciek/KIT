@@ -12,7 +12,7 @@ val kNoErrorTrap = "unreachable: empty error set"
 // Where the errors of the call a `try` consumes go. Its register and block are
 // made by that call, so both stay absent if it cannot fail after all.
 internal class ErrorSink {
-    var errReg: String = ""
+    var errReg = ""
     var target: IrBlock? = null
 }
 

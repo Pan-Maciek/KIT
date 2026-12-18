@@ -379,9 +379,9 @@ private fun structContains(vc: VerifyContext, name: String, outer: String, seen:
 
 // A closed struct type's layout: per field its type (arguments substituted), offset and size.
 class VerifyValueLayout(val size: ULong, val align: ULong) {
-    val types: ArrayList<IrType> = ArrayList<IrType>()
-    val offsets: ArrayList<ULong> = ArrayList<ULong>()
-    val sizes: ArrayList<ULong> = ArrayList<ULong>()
+    val types = ArrayList<IrType>()
+    val offsets = ArrayList<ULong>()
+    val sizes = ArrayList<ULong>()
 }
 
 private class VerifySizeAlign(val size: ULong, val align: ULong)

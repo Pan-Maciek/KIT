@@ -444,10 +444,10 @@ private fun qrySortDefs(defs: ArrayList<DefSite>) {
 // For `symbols`, the target is a name filter, and `file` (with an empty filter) asks for the
 // outline of that file.
 class QueryRequest(val subcommand: String, val target: String) {
-    var file: String = ""
-    var showAll: Boolean = false
-    var includeDecl: Boolean = false
-    var asJson: Boolean = false
+    var file = ""
+    var showAll = false
+    var includeDecl = false
+    var asJson = false
 }
 
 // `output` is what to print on stdout (the JSON document with `asJson`, even for an error);
@@ -993,15 +993,15 @@ fun refactorUsageText(): String = """
     """
 
 private class QryArgs {
-    val positional: ArrayList<String> = ArrayList<String>()
-    var path: String = ""
-    var hasPath: Boolean = false
-    var asJson: Boolean = false
-    var showAll: Boolean = false
-    var includeDecl: Boolean = false
-    var check: Boolean = false
-    var diff: Boolean = false
-    var error: String = ""
+    val positional = ArrayList<String>()
+    var path = ""
+    var hasPath = false
+    var asJson = false
+    var showAll = false
+    var includeDecl = false
+    var check = false
+    var diff = false
+    var error = ""
 }
 
 private fun qryParseArgs(args: Array<String>, from: Int): QryArgs {

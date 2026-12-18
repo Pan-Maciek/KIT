@@ -14,7 +14,7 @@ class IrField(val name: String, val type: IrType, val readonly: Boolean) {
     var meta: IrMeta = IrMeta.source()
     // The class's dynamic trailing inline array (docs/design/inline-fields.md): `type` is a primitive-element
     // `Array` or `ImmutableArray`, but its elements live in the object itself, after the fixed fields.
-    var inlineArray: Boolean = false
+    var inlineArray = false
 }
 
 // `field name: type at offset`, with its own `meta` line.
@@ -26,8 +26,8 @@ class IrStructField(val name: String, val type: IrType, val offset: Int) {
 class IrStruct(val name: String, val size: Int, val align: Int) {
     var meta: IrMeta = IrMeta.source()
     // A generic struct's parameters (`struct Pair<#A, #B>`): laid out per instantiation, size, align and offsets 0.
-    var typeParams: ArrayList<IrTypeParam> = ArrayList<IrTypeParam>()
-    val fields: ArrayList<IrStructField> = ArrayList<IrStructField>()
+    var typeParams = ArrayList<IrTypeParam>()
+    val fields = ArrayList<IrStructField>()
     var equals: IrCallTarget? = null
     var hash: IrCallTarget? = null
 }
@@ -40,9 +40,9 @@ class IrVMethod(
 ) {
     var meta: IrMeta = IrMeta.source()
     // A generic method's own type parameters (`params` and `ret` name them).
-    var typeParams: ArrayList<IrTypeParam> = ArrayList<IrTypeParam>()
+    var typeParams = ArrayList<IrTypeParam>()
     // The slot and its implementations may return an error value.
-    var fallible: Boolean = false
+    var fallible = false
 }
 
 // `override Base::name[sig] = impl`: a superclass slot (named by its declaring
@@ -62,7 +62,7 @@ class IrIfaceEntry(
 )
 
 class IrIfaceImpl(val iface: IrQualName) {
-    val entries: ArrayList<IrIfaceEntry> = ArrayList<IrIfaceEntry>()
+    val entries = ArrayList<IrIfaceEntry>()
 }
 
 // `name` and `parent` include type parameters / arguments (`Box<T>`,
@@ -73,20 +73,20 @@ class IrClass(
     val isAbstract: Boolean,
     val parent: IrQualName?
 ) {
-    var typeParams: ArrayList<IrTypeParam> = ArrayList<IrTypeParam>()
+    var typeParams = ArrayList<IrTypeParam>()
     var meta: IrMeta = IrMeta.source()
-    val superInterfaces: ArrayList<IrQualName> = ArrayList<IrQualName>()
-    val fields: ArrayList<IrField> = ArrayList<IrField>()
+    val superInterfaces = ArrayList<IrQualName>()
+    val fields = ArrayList<IrField>()
     // Virtual methods are declared and overridden; the linker numbers the slots.
-    val vdecls: ArrayList<IrVMethod> = ArrayList<IrVMethod>()
-    val overrides: ArrayList<IrOverride> = ArrayList<IrOverride>()
-    val ifaceImpls: ArrayList<IrIfaceImpl> = ArrayList<IrIfaceImpl>()
+    val vdecls = ArrayList<IrVMethod>()
+    val overrides = ArrayList<IrOverride>()
+    val ifaceImpls = ArrayList<IrIfaceImpl>()
     // A box (`box TYPE FIELD`): the struct or primitive it holds in its field `boxField`.
     var boxOf: IrType? = null
-    var boxField: String = ""
+    var boxField = ""
     // An immortal class (`immortal N [init F]`): the number of instances (0: a normal class) and the function that
     // initializes them on first access.
-    var immortalCount: Int = 0
+    var immortalCount = 0
     var immortalInit: IrCallTarget? = null
 }
 
@@ -153,8 +153,8 @@ class IrModuleDecl(val name: String, val version: String, val deps: ArrayList<St
 class IrReg(val name: String, val type: IrType)
 
 class IrBlock(val label: String) {
-    val instrs: ArrayList<IrInstr> = ArrayList<IrInstr>()
-    var terminated: Boolean = false
+    val instrs = ArrayList<IrInstr>()
+    var terminated = false
 
     fun add(instr: IrInstr) {
         instrs.add(instr)
@@ -189,17 +189,17 @@ class IrFunction(
     val ret: IrType,
     val bindingKind: BindingKind
 ) {
-    var typeParams: ArrayList<IrTypeParam> = ArrayList<IrTypeParam>()
+    var typeParams = ArrayList<IrTypeParam>()
     var meta: IrMeta = IrMeta.source()
     val isExtern: Boolean = bindingKind != BindingKind.None
-    var bindingName: String = ""
-    var fallible: Boolean = false  // may return an error value (`ret.err`); printed `: !R`
-    val params: ArrayList<IrReg> = ArrayList<IrReg>()
-    val captures: ArrayList<IrType> = ArrayList<IrType>()
-    val locals: ArrayList<IrReg> = ArrayList<IrReg>()
-    val blocks: ArrayList<IrBlock> = ArrayList<IrBlock>()
-    val entryPrefix: ArrayList<IrInstr> = ArrayList<IrInstr>()
-    val handlers: ArrayList<IrHandler> = ArrayList<IrHandler>()
+    var bindingName = ""
+    var fallible = false  // may return an error value (`ret.err`); printed `: !R`
+    val params = ArrayList<IrReg>()
+    val captures = ArrayList<IrType>()
+    val locals = ArrayList<IrReg>()
+    val blocks = ArrayList<IrBlock>()
+    val entryPrefix = ArrayList<IrInstr>()
+    val handlers = ArrayList<IrHandler>()
 
     // Both the image encoder and the text printer see the entry prefix exactly once.
     fun instructions(index: Int): ArrayList<IrInstr> {
@@ -217,11 +217,11 @@ class IrSource(val text: SourceText?, val name: String)
 
 class IrModule {
     // By `Span.fileId`.
-    val sources: ArrayList<IrSource> = ArrayList<IrSource>()
+    val sources = ArrayList<IrSource>()
     var entry: IrCallTarget? = null
-    val modules: ArrayList<IrModuleDecl> = ArrayList<IrModuleDecl>()
-    val globals: ArrayList<IrGlobal> = ArrayList<IrGlobal>()
-    val classes: ArrayList<IrClass> = ArrayList<IrClass>()
-    val structs: ArrayList<IrStruct> = ArrayList<IrStruct>()
-    val functions: ArrayList<IrFunction> = ArrayList<IrFunction>()
+    val modules = ArrayList<IrModuleDecl>()
+    val globals = ArrayList<IrGlobal>()
+    val classes = ArrayList<IrClass>()
+    val structs = ArrayList<IrStruct>()
+    val functions = ArrayList<IrFunction>()
 }

@@ -7,7 +7,7 @@ import kit.io.*
 import kit.core.*
 
 class ByteSink {
-    private val buf: ByteBuffer = ByteBuffer()
+    private val buf = ByteBuffer()
 
     fun size(): Int = buf.size
 

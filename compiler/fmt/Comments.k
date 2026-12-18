@@ -6,13 +6,13 @@ import kit.collection.*
 import kit.core.*
 
 class CommentCursor(private val source: SourceText, trivia: ArrayList<Trivia>) {
-    private val comments: ArrayList<Trivia> = ArrayList<Trivia>()
+    private val comments = ArrayList<Trivia>()
     // The numbers (1-based) of the blank lines.
-    private val blankLines: HashSet<Int> = HashSet<Int>()
+    private val blankLines = HashSet<Int>()
     // For where brackets open and close.
     private val tokens: ArrayList<Token> = lexSource(source, Diagnostics())
     // The first comment not yet given out.
-    private var next: Int = 0
+    private var next = 0
 
     init {
         for (t in trivia) {

@@ -10,9 +10,9 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
     private val prog: Program = checker.prog
     private val tc: TypeContext = checker.prog.types
     // What an instance made now still needs: set as Checker's passes go.
-    private var hierarchyStarted: Boolean = false
-    private var layoutStarted: Boolean = false
-    private var deferInstanceHierarchy: Boolean = false  // while supertypes are found
+    private var hierarchyStarted = false
+    private var layoutStarted = false
+    private var deferInstanceHierarchy = false  // while supertypes are found
 
     // Instances made from now on are laid out as they are made.
     fun startLayout() {

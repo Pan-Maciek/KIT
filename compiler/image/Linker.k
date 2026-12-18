@@ -65,9 +65,9 @@ private class LinkClass(
     val vtable: ArrayList<LinkVSlot>
 ) {
     var boxOf: IrType? = null
-    var boxField: String = ""
-    var immortalCount: Int = 0
-    var immortalInit: String = ""
+    var boxField = ""
+    var immortalCount = 0
+    var immortalInit = ""
 }
 
 private class LinkGlobal(

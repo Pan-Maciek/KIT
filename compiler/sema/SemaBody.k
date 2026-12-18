@@ -14,30 +14,30 @@ private val kMaxInferDepth = 64
 class BodyChecker(val checker: Checker) {
     private val prog: Program = checker.prog
     private val tc: TypeContext = checker.prog.types
-    internal val scopes: BodyScopes = BodyScopes(checker)
-    private val overloads: OverloadResolution = OverloadResolution(checker)
-    internal val genericCall: GenericCall = GenericCall(checker, overloads, GenericTypeInference(checker))
-    internal val binaryRules: BinaryOpTypeRules = BinaryOpTypeRules(checker)
-    private val overloadReturns: OverloadReturnCheck = OverloadReturnCheck(checker, overloads)
-    internal val names: NameChecker = NameChecker(this)
-    internal val exprs: ExprChecker = ExprChecker(this)
-    internal val operators: OperatorChecker = OperatorChecker(this)
-    internal val tuples: TupleChecker = TupleChecker(this)
-    internal val templates: TemplateChecker = TemplateChecker(this)
-    internal val calls: CallChecker = CallChecker(this)
-    internal val builtins: BuiltinCallChecker = BuiltinCallChecker(this)
-    internal val memberCalls: MemberCallChecker = MemberCallChecker(this)
-    internal val ctors: ConstructorChecker = ConstructorChecker(this)
-    internal val lambdas: LambdaChecker = LambdaChecker(this)
-    internal val assign: AssignChecker = AssignChecker(this)
-    internal val branches: BranchChecker = BranchChecker(this)
-    internal val stmts: StmtChecker = StmtChecker(this)
-    private val exceptions: ExceptionChecker = ExceptionChecker(this)
-    private var inferDepth: Int = 0
+    internal val scopes = BodyScopes(checker)
+    private val overloads = OverloadResolution(checker)
+    internal val genericCall = GenericCall(checker, overloads, GenericTypeInference(checker))
+    internal val binaryRules = BinaryOpTypeRules(checker)
+    private val overloadReturns = OverloadReturnCheck(checker, overloads)
+    internal val names = NameChecker(this)
+    internal val exprs = ExprChecker(this)
+    internal val operators = OperatorChecker(this)
+    internal val tuples = TupleChecker(this)
+    internal val templates = TemplateChecker(this)
+    internal val calls = CallChecker(this)
+    internal val builtins = BuiltinCallChecker(this)
+    internal val memberCalls = MemberCallChecker(this)
+    internal val ctors = ConstructorChecker(this)
+    internal val lambdas = LambdaChecker(this)
+    internal val assign = AssignChecker(this)
+    internal val branches = BranchChecker(this)
+    internal val stmts = StmtChecker(this)
+    private val exceptions = ExceptionChecker(this)
+    private var inferDepth = 0
     // The call the enclosing `try` consumes.
     internal var consumed: Expr? = null
     // Uses of `inline` properties not yet seen as the receiver of one of the few accesses allowed.
-    private var inlineRefs: ArrayList<Expr> = ArrayList<Expr>()
+    private var inlineRefs = ArrayList<Expr>()
 
     private fun error(loc: SourceLoc, msg: String) {
         checker.error(loc, msg)
@@ -47,7 +47,7 @@ class BodyChecker(val checker: Checker) {
 
     // While the arguments of an enum entry are checked: its enum and ordinal.
     internal var enumArgsOf: ClassSym? = null
-    internal var enumArgsOrdinal: Int = 0
+    internal var enumArgsOrdinal = 0
 
     fun checkEnumEntries() {
         for (c in prog.classes) {

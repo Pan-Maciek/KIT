@@ -42,9 +42,9 @@ private fun fmtCheck(source: SourceText, trivia: ArrayList<Trivia>, result: Stri
 }
 
 private class FmtCommentCounts {
-    val keys: ArrayList<String> = ArrayList<String>()
-    val counts: HashMap<String, Int> = HashMap<String, Int>()
-    var total: Int = 0
+    val keys = ArrayList<String>()
+    val counts = HashMap<String, Int>()
+    var total = 0
 }
 
 // The comments of a file by their text, whitespace at the ends of lines aside.
@@ -68,8 +68,8 @@ private fun fmtCommentCounts(source: SourceText, trivia: ArrayList<Trivia>): Fmt
 
 // One `import` with the comments that move with it.
 private class FmtImport(val decl: ImportDecl) {
-    val lead: ArrayList<Doc> = ArrayList<Doc>()
-    val tail: DocList = DocList()
+    val lead = ArrayList<Doc>()
+    val tail = DocList()
 
     fun compare(other: FmtImport): Int {
         val byPath = decl.path.compareTo(other.decl.path)
@@ -88,10 +88,10 @@ private class FmtImport(val decl: ImportDecl) {
 private class FmtMember(val start: Int, val member: ClassMember?, val field: CtorParam?)
 
 class Formatter(val source: SourceText, val comments: CommentCursor) {
-    val exprs: ExprFormatter = ExprFormatter(this)
-    private var pkgPrefix: String = ""
+    val exprs = ExprFormatter(this)
+    private var pkgPrefix = ""
     // The name of the class or struct whose `constructor fun` is being written, else "".
-    var ctorClass: String = ""
+    var ctorClass = ""
 
     // --- The file ---
 

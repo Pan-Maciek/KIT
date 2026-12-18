@@ -110,14 +110,14 @@ fun collectAssigned(e: Expr?, out: HashSet<String>) {
 }
 
 class LoopInfo {
-    var hasBreak: Boolean = false
-    var hasContinue: Boolean = false
+    var hasBreak = false
+    var hasContinue = false
 }
 
 private class FactEntry(val v: VarSym, val t: SemType)
 
 class Facts {
-    val entries: ArrayList<FactEntry> = ArrayList<FactEntry>()
+    val entries = ArrayList<FactEntry>()
 
     fun find(v: VarSym): SemType? {
         for (i in 0 until entries.size()) {
@@ -162,16 +162,16 @@ class Facts {
 type Flow = (t: Facts, f: Facts)  // facts if true, if false
 
 class FnState(val fn: FunSym?) {
-    val scopes: ArrayList<HashMap<String, VarSym>> = ArrayList<HashMap<String, VarSym>>()
-    val loops: ArrayList<LoopInfo> = ArrayList<LoopInfo>()
-    var facts: Facts = Facts()
-    var ctorInitialized: Int = 2147483647
-    var globalInitialized: Int = 2147483647
+    val scopes = ArrayList<HashMap<String, VarSym>>()
+    val loops = ArrayList<LoopInfo>()
+    var facts = Facts()
+    var ctorInitialized = 2147483647
+    var globalInitialized = 2147483647
     var parent: FnState? = null
     var lambda: LambdaExpr? = null
     var expectedRet: SemType? = null
     var inferredRet: SemType? = null
-    var hadExplicitReturn: Boolean = false
+    var hadExplicitReturn = false
     // Where errors leaving this body go; null if it is not fallible.
     var errs: FunErrors? = null
 }

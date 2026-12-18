@@ -356,7 +356,7 @@ class IrMemberTarget : IrCallTarget {
     val member: String
     val sig: IrSignature
     // A generic method's type arguments (the owner's are part of `owner`).
-    var typeArgs: ArrayList<IrType> = ArrayList<IrType>()
+    var typeArgs = ArrayList<IrType>()
 
     constructor fun new(owner: String, member: String, sig: IrSignature): IrMemberTarget =
         IrMemberTarget { owner, member, sig }

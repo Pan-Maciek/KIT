@@ -169,17 +169,17 @@ private class PendingRef(val span: Span, val target: Span, val write: Boolean)
 
 internal class AnalysisBuilder(private val checker: Checker, private val col: AnalysisCollector) {
     private val program: Program = checker.prog
-    private val index: AnalysisIndex = AnalysisIndex()
+    private val index = AnalysisIndex()
     private val ids = index.byLocation
     private var scope = noSpan()
     private var current = AnalysisFile("", noSpan(), 0)
     private var stdlib = false
     private val locals = ArrayList<Span>()
-    private val pending: ArrayList<PendingRef> = ArrayList<PendingRef>()
+    private val pending = ArrayList<PendingRef>()
     private var syntax: AnalysisSyntax? = null
     // Formatter.typeText only needs the type node. Keep its comment cursor empty.
     private val empty: SourceText = makeSourceText(-1, "", "".toByteArray())
-    private val fmt: Formatter = Formatter(empty, CommentCursor(empty, ArrayList<Trivia>()))
+    private val fmt = Formatter(empty, CommentCursor(empty, ArrayList<Trivia>()))
 
     private fun loadSyntax(i: Int, file: AstFile) {
         stdlib = program.isStdlib(i)

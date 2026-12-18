@@ -129,12 +129,12 @@ class AnalysisIndex {
 
     fun safeAutoFixes(fileId: Int): ArrayList<SpanEdit> = analysisAutoFixes(this, fileId)
 
-    val defs: ArrayList<DefSite> = ArrayList<DefSite>()
-    val refs: ArrayList<RefSite> = ArrayList<RefSite>()
-    val exprTypes: ArrayList<ExprTypeSite> = ArrayList<ExprTypeSite>()
-    internal val sources: HashMap<Int, SourceText> = HashMap<Int, SourceText>()
+    val defs = ArrayList<DefSite>()
+    val refs = ArrayList<RefSite>()
+    val exprTypes = ArrayList<ExprTypeSite>()
+    internal val sources = HashMap<Int, SourceText>()
     // Package names and built-in types with no source declaration.
-    internal val extraTokens: ArrayList<SemToken> = ArrayList<SemToken>()
+    internal val extraTokens = ArrayList<SemToken>()
 
     fun defById(id: Int): DefSite? = if (id in 1..defs.size()) defs[id - 1] else null
 
@@ -168,11 +168,11 @@ private class CheckedExpr(val expr: Expr) {
 }
 
 class AnalysisCollector {
-    internal val uses: HashMap<Int, ArrayList<AnalysisUse>> = HashMap<Int, ArrayList<AnalysisUse>>()
-    private val typed: HashSet<CheckedExpr> = HashSet<CheckedExpr>()
-    private val declarations: HashMap<String, Span> = HashMap<String, Span>()
-    private val packages: HashMap<String, Span> = HashMap<String, Span>()
-    private val seen: HashSet<Span> = HashSet<Span>()
+    internal val uses = HashMap<Int, ArrayList<AnalysisUse>>()
+    private val typed = HashSet<CheckedExpr>()
+    private val declarations = HashMap<String, Span>()
+    private val packages = HashMap<String, Span>()
+    private val seen = HashSet<Span>()
 
     // Expr.type is lateinit. Unchecked subtrees (in particular after recovery) may still contain declarations.
     internal fun checked(e: Expr) {

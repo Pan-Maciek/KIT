@@ -4,14 +4,14 @@ import kit.collection.*
 import kit.core.*
 
 class Reachability(val prog: Program) {
-    private val classes: HashSet<ClassSym> = HashSet<ClassSym>()
-    private val funs: HashSet<FunSym> = HashSet<FunSym>()
-    private val boxed: HashSet<ClassSym> = HashSet<ClassSym>()  // primitive classes
-    private val globals: HashSet<GlobalSym> = HashSet<GlobalSym>()
-    private val funQueue: ArrayList<FunSym> = ArrayList<FunSym>()
-    private val globalQueue: ArrayList<GlobalSym> = ArrayList<GlobalSym>()
+    private val classes = HashSet<ClassSym>()
+    private val funs = HashSet<FunSym>()
+    private val boxed = HashSet<ClassSym>()  // primitive classes
+    private val globals = HashSet<GlobalSym>()
+    private val funQueue = ArrayList<FunSym>()
+    private val globalQueue = ArrayList<GlobalSym>()
 
-    var usesCell: Boolean = false
+    var usesCell = false
 
     fun has(c: ClassSym): Boolean = c in classes
     fun has(f: FunSym): Boolean = f in funs

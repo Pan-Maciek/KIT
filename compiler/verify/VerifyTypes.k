@@ -5,7 +5,7 @@ import kit.collection.*
 import kit.core.*
 
 val kVerifyMaxStructSize: UInt = 4096u
-val kVerifyMaxRegs: Int = 65535
+val kVerifyMaxRegs = 65535
 
 
 class VerifyVSlot(
@@ -48,27 +48,27 @@ class VerifyFnInfo(
 class VerifyIndex(val at: Int)
 
 class VerifyContext(val img: ImgImage) {
-    val errors: ArrayList<String> = ArrayList<String>()
+    val errors = ArrayList<String>()
     var fn: ImgFunction? = null
-    var fnIndex: Int = -1
+    var fnIndex = -1
     var block: ImgBlock? = null
     var instr: ImgInstr? = null
     var ctx: ArrayList<IrTypeParam>? = null
 
-    val globalMap: HashMap<String, VerifyIndex> = HashMap<String, VerifyIndex>()
-    val structMap: HashMap<String, VerifyIndex> = HashMap<String, VerifyIndex>()
-    val classMap: HashMap<String, VerifyIndex> = HashMap<String, VerifyIndex>()
-    val fnNames: HashMap<String, VerifyIndex> = HashMap<String, VerifyIndex>()
-    val fnOverloaded: HashSet<String> = HashSet<String>()
-    val fnKeys: HashMap<String, VerifyIndex> = HashMap<String, VerifyIndex>()
-    val fnSigs: ArrayList<String> = ArrayList<String>()
+    val globalMap = HashMap<String, VerifyIndex>()
+    val structMap = HashMap<String, VerifyIndex>()
+    val classMap = HashMap<String, VerifyIndex>()
+    val fnNames = HashMap<String, VerifyIndex>()
+    val fnOverloaded = HashSet<String>()
+    val fnKeys = HashMap<String, VerifyIndex>()
+    val fnSigs = ArrayList<String>()
 
-    val classInfos: ArrayList<VerifyClassInfo> = ArrayList<VerifyClassInfo>()
-    val structEqualsIndices: ArrayList<Int> = ArrayList<Int>()
-    val structHashIndices: ArrayList<Int> = ArrayList<Int>()
-    val fnInfos: ArrayList<VerifyFnInfo> = ArrayList<VerifyFnInfo>()
+    val classInfos = ArrayList<VerifyClassInfo>()
+    val structEqualsIndices = ArrayList<Int>()
+    val structHashIndices = ArrayList<Int>()
+    val fnInfos = ArrayList<VerifyFnInfo>()
     // Function index -> the immortal class whose `init` it is.
-    val immortalInits: HashMap<Int, VerifyIndex> = HashMap<Int, VerifyIndex>()
+    val immortalInits = HashMap<Int, VerifyIndex>()
 
     // The immortal class the current function initializes, or -1.
     fun immortalInitClass(): Int {

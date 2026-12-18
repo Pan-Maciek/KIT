@@ -8,8 +8,8 @@ private class TargetUse(
     val augName: String,  // the `*Assign` operator of a compound assignment, else empty
     val value: Expr?      // the right side of `=`
 ) {
-    var readOnly: Boolean = false  // the target cannot be assigned, but its value has `augName`
-    var stored: Boolean = false    // `set` already checked the value
+    var readOnly = false  // the target cannot be assigned, but its value has `augName`
+    var stored = false    // `set` already checked the value
 }
 
 private fun augmentedName(op: BinaryOp): String = binaryOperatorName(op)!! + "Assign"

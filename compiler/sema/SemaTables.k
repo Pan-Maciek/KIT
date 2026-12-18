@@ -34,13 +34,13 @@ class AliasSym(val decl: TypeAliasDecl) {
 // so equal lists are the same instantiation), and the depth of the
 // instantiation in progress.
 class InstanceTable {
-    val classCache: HashMap<ClassInstKey, ClassSym> = HashMap<ClassInstKey, ClassSym>()
-    val funCache: HashMap<FunInstKey, FunSym> = HashMap<FunInstKey, FunSym>()
+    val classCache = HashMap<ClassInstKey, ClassSym>()
+    val funCache = HashMap<FunInstKey, FunSym>()
     // Instances in creation order (their members are checked after the definitions).
-    val classes: ArrayList<ClassSym> = ArrayList<ClassSym>()
-    val funs: ArrayList<FunSym> = ArrayList<FunSym>()
-    var depth: Int = 0
-    private val nestSites: HashSet<SourceLoc> = HashSet<SourceLoc>()
+    val classes = ArrayList<ClassSym>()
+    val funs = ArrayList<FunSym>()
+    var depth = 0
+    private val nestSites = HashSet<SourceLoc>()
 
     // Reported even inside instances (their expansion is what nests), once per site.
     fun nestsTooDeeply(diags: Diagnostics, loc: SourceLoc, name: String) {
@@ -52,14 +52,14 @@ class InstanceTable {
 // The top-level declarations of the program, by qualified name (a simple name
 // is qualified by Checker.topKey). Filled while declaring; read after.
 class TopLevelNames {
-    val aliases: HashMap<String, AliasSym> = HashMap<String, AliasSym>()
-    val funs: HashMap<String, FunSym> = HashMap<String, FunSym>()
-    val classes: HashMap<String, ClassSym> = HashMap<String, ClassSym>()
-    val globals: HashMap<String, GlobalSym> = HashMap<String, GlobalSym>()
-    val genericClasses: HashMap<String, ClassDecl> = HashMap<String, ClassDecl>()
-    val genericFuns: HashMap<String, FunDecl> = HashMap<String, FunDecl>()
+    val aliases = HashMap<String, AliasSym>()
+    val funs = HashMap<String, FunSym>()
+    val classes = HashMap<String, ClassSym>()
+    val globals = HashMap<String, GlobalSym>()
+    val genericClasses = HashMap<String, ClassDecl>()
+    val genericFuns = HashMap<String, FunDecl>()
     // Every top-level function of a name (generic ones as their definitions).
-    val overloads: HashMap<String, ArrayList<FunSym>> = HashMap<String, ArrayList<FunSym>>()
+    val overloads = HashMap<String, ArrayList<FunSym>>()
 }
 
 // Packages, imports and visibility: every fully qualified top-level name,
@@ -67,10 +67,10 @@ class TopLevelNames {
 // qualified name); the module of each qualified top-level name, `internal`
 // top-level names, and `internal` members as "Class#member".
 class PackageScope {
-    val declaredNames: HashSet<String> = HashSet<String>()
-    val packageNames: HashSet<String> = HashSet<String>()
-    val importAliases: ArrayList<HashMap<String, String>> = ArrayList<HashMap<String, String>>()
-    val declModule: HashMap<String, ModRef> = HashMap<String, ModRef>()
-    val internalNames: HashSet<String> = HashSet<String>()
-    val internalMembers: HashSet<MemberKey> = HashSet<MemberKey>()
+    val declaredNames = HashSet<String>()
+    val packageNames = HashSet<String>()
+    val importAliases = ArrayList<HashMap<String, String>>()
+    val declModule = HashMap<String, ModRef>()
+    val internalNames = HashSet<String>()
+    val internalMembers = HashSet<MemberKey>()
 }

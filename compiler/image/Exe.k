@@ -7,9 +7,9 @@ import kit.io.*
 
 import kit.core.*
 
-internal val kExeMagic: String = "KITEXE"
-internal val kFooterSize: Int = 40
-internal val kImageAlign: Int = 4096
+internal val kExeMagic = "KITEXE"
+internal val kFooterSize = 40
+internal val kImageAlign = 4096
 
 class ExeFooter(
     val imageOffset: Long,

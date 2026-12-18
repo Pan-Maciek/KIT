@@ -29,24 +29,24 @@ internal fun irBoxClassOf(ir: IrType): String {
 // block and the order blocks are emitted in, and the `!site` numbering. It
 // knows nothing about the AST.
 internal class FnEmitter(fnName: String, retIr: IrType) {
-    private val irFn: IrFunction = IrFunction(fnName, retIr, BindingKind.None)
+    private val irFn = IrFunction(fnName, retIr, BindingKind.None)
     internal val retIrType: IrType = retIr
     private var curBlock: IrBlock? = null
-    private var open: Boolean = false
-    private val names: HashSet<String> = HashSet<String>()
+    private var open = false
+    private val names = HashSet<String>()
     // base -> the next `.N` suffix to try for it (all below are taken).
-    private val nextSuffix: HashMap<String, SuffixCounter> = HashMap<String, SuffixCounter>()
-    private val isVarReg: HashSet<String> = HashSet<String>()
-    private val tempType: HashMap<String, IrType> = HashMap<String, IrType>()
-    private val regTypes: HashMap<String, IrType> = HashMap<String, IrType>()
-    private val freePool: HashMap<IrType, ArrayList<String>> = HashMap<IrType, ArrayList<String>>()
-    private val live: ArrayList<String> = ArrayList<String>()
-    private val nullsByType: HashMap<IrType, String> = HashMap<IrType, String>()
-    private val orderedBlocks: ArrayList<IrBlock> = ArrayList<IrBlock>()
-    private val visitedBlocks: HashSet<String> = HashSet<String>()
-    private var tempCounter: Int = 0
-    private var labelCounter: Int = 0
-    private var siteCounter: Int = 0
+    private val nextSuffix = HashMap<String, SuffixCounter>()
+    private val isVarReg = HashSet<String>()
+    private val tempType = HashMap<String, IrType>()
+    private val regTypes = HashMap<String, IrType>()
+    private val freePool = HashMap<IrType, ArrayList<String>>()
+    private val live = ArrayList<String>()
+    private val nullsByType = HashMap<IrType, String>()
+    private val orderedBlocks = ArrayList<IrBlock>()
+    private val visitedBlocks = HashSet<String>()
+    private var tempCounter = 0
+    private var labelCounter = 0
+    private var siteCounter = 0
 
     // The source position of what is being lowered: emitted instructions get it.
     internal var loc: Span = noSpan()

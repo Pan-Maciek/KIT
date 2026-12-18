@@ -103,8 +103,8 @@ class ErrorChecker(val checker: Checker) {
     private val prog: Program = checker.prog
     private val tc: TypeContext = checker.prog.types
     // The `!T` functions.
-    private val inferred: ArrayList<FunSym> = ArrayList<FunSym>()
-    private val deferred: ArrayList<Deferred> = ArrayList<Deferred>()
+    private val inferred = ArrayList<FunSym>()
+    private val deferred = ArrayList<Deferred>()
 
     private fun rootType(): SemType = prog.errorClass!!.type
 

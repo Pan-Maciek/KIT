@@ -10,7 +10,7 @@ import kit.core.*
 val kNoBound: UInt = 4294967295u
 
 // Declarations without type parameters (structs, globals).
-val kNoTypeParams: ArrayList<IrTypeParam> = ArrayList<IrTypeParam>()
+val kNoTypeParams = ArrayList<IrTypeParam>()
 
 // `n × { str name, u32 bound }`: a declaration's type parameters, each bound a
 // type index or kNoBound. Bounds are resolved in the same list.

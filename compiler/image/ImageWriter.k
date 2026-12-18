@@ -18,9 +18,9 @@ import kit.core.*
 
 // Source positions added in version 32. Reserve version 1 for the stable format.
 internal val kFormatVersion: UInt = 32u
-internal val kHeaderSize: Int = 32
-internal val kSectionEntrySize: Int = 24
-internal val kChecksumAt: Int = 24
+internal val kHeaderSize = 32
+internal val kSectionEntrySize = 24
+internal val kChecksumAt = 24
 internal val kFlagPart: UInt = 1u
 
 // image.h SectionKind, in order. Code is only for executables; Resources is

@@ -10,7 +10,7 @@ class ExprChecker(val body: BodyChecker) {
     private val tc: TypeContext = body.checker.prog.types
     private val scopes: BodyScopes = body.scopes
     // Set while a plain integer literal is checked against a Double operand.
-    private var allowIntToDouble: Boolean = false
+    private var allowIntToDouble = false
 
     internal fun localOf(e: Expr): VarSym? = if (e is NameExpr) e.sym else null
 

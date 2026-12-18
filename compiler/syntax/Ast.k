@@ -9,14 +9,14 @@ class TypeNode(
     val args: ArrayList<TypeNode>,
     var nullable: Boolean
 ) {
-    var isFunc: Boolean = false
+    var isFunc = false
     var retType: TypeNode? = null
     // Return types only, on the success type `T`: the `E` of `E!T`, or `!T`,
     // whose error set is inferred (docs/design/errors.md).
     var errors: TypeNode? = null
-    var inferredErrors: Boolean = false
+    var inferredErrors = false
     // An error set written out (`{ A, B }`); its members are `args`.
-    var isErrorSet: Boolean = false
+    var isErrorSet = false
     fun isFallible(): Boolean = errors != null || inferredErrors
 }
 
@@ -54,9 +54,9 @@ class TypeParam(
     val bound: TypeNode?
 ) {
     // `error E`: a set of errors rather than a type (docs/design/errors.md §2.4).
-    var isError: Boolean = false
+    var isError = false
     // `error E = {}`: may be left out, and is the empty set if nothing gives it.
-    var emptyDefault: Boolean = false
+    var emptyDefault = false
 }
 
 enum class UnaryOp { Neg, Plus, Not }
@@ -178,7 +178,7 @@ class ChainExpr(
     val opLocs: ArrayList<SourceLoc>
 ) : Expr {
     // By link; a link without `compareTo` has none. The call's receiver and argument are temps.
-    val calls: ArrayList<MemberCallExpr?> = ArrayList<MemberCallExpr?>()
+    val calls = ArrayList<MemberCallExpr?>()
 }
 
 class IncDecExpr(
@@ -196,7 +196,7 @@ class CallExpr(
 ) : Expr {
     // What the checker resolved `callee` to; null until then, and after an error.
     var target: CallTarget? = null
-    var trailingLambda: Boolean = false  // the last argument is a `{ ... }` written after the `(...)`
+    var trailingLambda = false  // the last argument is a `{ ... }` written after the `(...)`
 
     // The built-in this call is, or `Builtin.None`.
     fun builtinKind(): Builtin {
@@ -235,10 +235,10 @@ class LambdaExpr(
     val hasArrow: Boolean,
     val body: BlockExpr
 ) : Expr {
-    val paramSyms: ArrayList<VarSym> = ArrayList<VarSym>()
-    val captures: ArrayList<VarSym> = ArrayList<VarSym>()
+    val paramSyms = ArrayList<VarSym>()
+    val captures = ArrayList<VarSym>()
     // The body has a `return`, which leaves the lambda: such a lambda cannot be lowered in place.
-    var hasReturn: Boolean = false
+    var hasReturn = false
 }
 
 class InvokeExpr(
@@ -247,7 +247,7 @@ class InvokeExpr(
     val args: ArrayList<Expr>
 ) : Expr {
     var opCall: MemberCallExpr? = null  // `target.invoke(args)`
-    var trailingLambda: Boolean = false
+    var trailingLambda = false
 }
 
 class MemberCallExpr(
@@ -267,13 +267,13 @@ class MemberCallExpr(
     var dispatchOwner: ClassSym? = null
     // `Foo.of(x)`, `Box<Int>.of(x)`: a call of a `constructor fun` on the type name; `fn` is it, and there is
     // no receiver value (the receiver is a name or a TypeRefExpr and is never checked or lowered).
-    var isStaticCall: Boolean = false
+    var isStaticCall = false
     // `pkg.fn(...)` / `pkg.Class(...)`: the receiver is a package; checked and lowered as this call.
     var qualified: CallExpr? = null
     // The receiver was checked before this call was made (an operator).
-    var receiverChecked: Boolean = false
+    var receiverChecked = false
     var opCall: MemberCallExpr? = null  // `a.f(x)` where `f` is a property with `operator fun invoke`
-    var trailingLambda: Boolean = false
+    var trailingLambda = false
 }
 
 class MemberExpr(
@@ -325,14 +325,14 @@ class ObjectLitExpr(
     var rbrace: SourceLoc = noSpan()
     // The fields not written that run an initializer (their own, then those of the traits), in the order the
     // initializers run; `defaultProps[i]` is the class's field and `defaultInits[i]` the initializer's expression.
-    val defaultProps: ArrayList<PropSym> = ArrayList<PropSym>()
-    val defaultInits: ArrayList<Expr> = ArrayList<Expr>()
+    val defaultProps = ArrayList<PropSym>()
+    val defaultInits = ArrayList<Expr>()
     // The `private inline val` field, which is made with `new.inline`, and how.
     var inlineField: FieldInit? = null
     var inlineKind: InlineInit = InlineInit.None
     // The operands of the inline field's initializer, in the order they are evaluated: `n`; `n`; `src, from, len`;
     // `a, b`. A source that is another object's inline array is the MemberExpr of that field.
-    val inlineArgs: ArrayList<Expr> = ArrayList<Expr>()
+    val inlineArgs = ArrayList<Expr>()
 }
 
 // `(a, b)` or `(x = a, y = b)`.
@@ -347,8 +347,8 @@ class TupleExpr(
 // The value of an operand that lowering has already put in the register `reg`: how operator calls made by the
 // checker evaluate an operand once. `source`: the temp that holds it, if not this one.
 class TempExpr(val loc: SourceLoc, val source: TempExpr?) : Expr {
-    var reg: String = ""
-    var byRef: Boolean = false  // `reg` is a byref to the struct
+    var reg = ""
+    var byRef = false  // `reg` is a byref to the struct
 }
 
 // `a[i]`, `a[i, j]`. On a class, `getCall` is `a.get(i, j)` and `setCall` is `a.set(i, j, v)`. A compound
@@ -357,7 +357,7 @@ class IndexExpr(val loc: SourceLoc, val target: Expr, val args: ArrayList<Expr>)
     var getCall: MemberCallExpr? = null
     var setCall: MemberCallExpr? = null
     var receiverTemp: TempExpr? = null
-    val indexTemps: ArrayList<TempExpr> = ArrayList<TempExpr>()
+    val indexTemps = ArrayList<TempExpr>()
     var valueTemp: TempExpr? = null
 }
 
@@ -371,7 +371,7 @@ class RangeExpr(
     val end: Expr,
     var step: Expr?
 ) : Expr {
-    var isUntilWord: Boolean = false  // written `a until b`, not `a..<b`
+    var isUntilWord = false  // written `a until b`, not `a..<b`
 }
 
 class IsExpr(
@@ -398,7 +398,7 @@ class IfExpr(
     val thenBranch: Expr,
     val elseBranch: Expr?
 ) : Expr {
-    var usedAsValue: Boolean = false
+    var usedAsValue = false
 }
 
 class WhenCond(
@@ -425,7 +425,7 @@ class WhenExpr(
     val subjectVar: VarDeclStmt?,
     val branches: ArrayList<WhenBranch>
 ) : Expr {
-    var usedAsValue: Boolean = false
+    var usedAsValue = false
     var lbrace: SourceLoc = noSpan()
     var rbrace: SourceLoc = noSpan()
     // The local whose box `is` conditions test, when the subject is that local
@@ -442,7 +442,7 @@ class BlockExpr(
 class ReturnExpr(val loc: SourceLoc, val value: Expr?) : Expr
 class ThrowExpr(val loc: SourceLoc, val value: Expr) : Expr {
     // The value is of a trait: it is cast to `Exception` when thrown.
-    var castToException: Boolean = false
+    var castToException = false
 }
 
 // One `catch (name: Type) { ... }` of a `try` block.
@@ -458,7 +458,7 @@ class CatchClause(
 
 // `try { ... } catch (e: T) { ... }`: exceptions. (`try f()` on an error value is a TryExpr.)
 class TryBlockExpr(val loc: SourceLoc, val body: BlockExpr, val catches: ArrayList<CatchClause>) : Expr {
-    var usedAsValue: Boolean = false
+    var usedAsValue = false
 }
 class BreakExpr(val loc: SourceLoc) : Expr
 class ContinueExpr(val loc: SourceLoc) : Expr
@@ -479,7 +479,7 @@ class VarDeclStmt(
     val init: Expr
 ) : Stmt {
     var sym: VarSym? = null
-    var isRef: Boolean = false  // `ref var p = place`
+    var isRef = false  // `ref var p = place`
     var startLoc: SourceLoc = loc  // the `ref`, `val` or `var`; `loc` is the name
 }
 
@@ -529,7 +529,7 @@ class ForStmt(
 
 class ParamDecl(val name: String, val loc: SourceLoc, val typeNode: TypeNode) {
     // The `set(v)` parameter of a delegated property that has no declared type: it takes the property's inferred one.
-    var inferred: Boolean = false
+    var inferred = false
 }
 
 enum class BindingKind(val annotation: String, val text: String, val flags: Int) {
@@ -555,21 +555,21 @@ class FunDecl(
     // Part of the instantiation-cache keys; consistent with identity equality.
     override fun hashCode(): ULong = loc.hashCode()
     var sym: FunSym? = null
-    var isInternal: Boolean = false
-    var isOperator: Boolean = false
-    var isTest: Boolean = false
+    var isInternal = false
+    var isOperator = false
+    var isTest = false
     // `protected fun`: callable in the trait and in the types that implement it.
-    var isProtected: Boolean = false
+    var isProtected = false
     // The accessor of a property (`get$x`, `set$x`), made by the parser: implicit `override`.
-    var isAccessor: Boolean = false
+    var isAccessor = false
     // `constructor fun name(...)`: a function of the class or struct without `this`, which builds it with an object
     // literal (docs/design/object-construction.md).
-    var isConstructor: Boolean = false
+    var isConstructor = false
     // The first token (annotations and modifiers included) and the last one, for tools.
     var startLoc: SourceLoc = loc
     var endLoc: SourceLoc = loc
     // Made by the parser, not written (an enum's `toString()` and `hashCode()`).
-    var isSynthetic: Boolean = false
+    var isSynthetic = false
 }
 
 class GlobalDecl(
@@ -581,7 +581,7 @@ class GlobalDecl(
     val init: Expr
 ) {
     var sym: GlobalSym? = null
-    var isInternal: Boolean = false
+    var isInternal = false
     var startLoc: SourceLoc = loc
     var endLoc: SourceLoc = loc
 }
@@ -595,8 +595,8 @@ class CtorParam(
     val loc: SourceLoc,
     val typeNode: TypeNode
 ) {
-    var isInternal: Boolean = false
-    var offset: Int = -1  // `@FieldOffset(n)` on a struct field
+    var isInternal = false
+    var offset = -1  // `@FieldOffset(n)` on a struct field
 }
 
 class PropertyDecl(
@@ -607,24 +607,24 @@ class PropertyDecl(
     val typeNode: TypeNode?,
     val init: Expr?   // null: `lateinit`, computed or (in a trait) abstract
 ) {
-    var isInternal: Boolean = false
-    var isProtected: Boolean = false
-    var isLateinit: Boolean = false
+    var isInternal = false
+    var isProtected = false
+    var isLateinit = false
     // `get() = ...` and `set(v) { ... }`: the accessor methods `get$name` and `set$name`, which the parser also
     // lists as methods of the class. A property of a trait without an initializer, `lateinit` or `get()` is abstract;
     // its accessors have no body.
     var getter: FunDecl? = null
     var setter: FunDecl? = null
     // `private inline val`: an array stored in the object itself.
-    var isInline: Boolean = false
+    var isInline = false
     // `val x by Delegate(...)`: the parser made `x` a computed property whose accessors call `$x$delegate.getValue()`
     // and `setValue(v)`, and added the field `$x$delegate` (the one with `isDelegateField`) holding the delegate.
-    var isDelegated: Boolean = false
-    var isDelegateField: Boolean = false
+    var isDelegated = false
+    var isDelegateField = false
     // A stored field with no initializer (and not `lateinit`): an object literal has to supply it.
-    var isLiteralField: Boolean = false
+    var isLiteralField = false
     // `@FieldOffset(n)` on a struct's body field (the checker sees it as a constructor parameter, `CtorParam.offset`).
-    var offset: Int = -1
+    var offset = -1
     var startLoc: SourceLoc = loc
     var endLoc: SourceLoc = loc
     var delegateInit: Expr? = null  // the `e` of `by e`
@@ -670,53 +670,53 @@ class ClassDecl(
     val members: ArrayList<ClassMember>
 ) {
     // `error object` / `error class`.
-    var isError: Boolean = false
-    var isErrorObject: Boolean = false
+    var isError = false
+    var isErrorObject = false
     // `object` and `error object`: the class has one instance, which its name denotes.
-    var isObject: Boolean = false
+    var isObject = false
     // Part of the instantiation-cache keys; consistent with identity equality.
     override fun hashCode(): ULong = loc.hashCode()
     var sym: ClassSym? = null
     var tuple: TupleShape? = null  // the hidden class of a tuple shape
-    var isStruct: Boolean = false
-    var explicitLayout: Boolean = false  // `@StructLayout(LayoutKind.Explicit)`
-    var isInternal: Boolean = false
+    var isStruct = false
+    var explicitLayout = false  // `@StructLayout(LayoutKind.Explicit)`
+    var isInternal = false
     // Declared with the `trait` or `sealed trait` keyword.
-    var isTrait: Boolean = false
+    var isTrait = false
     // Declares at least one `constructor fun`: it has no primary constructor, and builds itself with object literals.
-    var hasConstructorFuns: Boolean = false
+    var hasConstructorFuns = false
     // What was written, for tools: where the declaration starts, the braces of its body, whether it has a
     // `(...)` after its name, and its `@StructLayout` kind ("" if none).
     var startLoc: SourceLoc = loc
-    var hasBody: Boolean = false
+    var hasBody = false
     var lbrace: SourceLoc = noSpan()
     var rbrace: SourceLoc = noSpan()
-    var layout: String = ""
-    var hasParens: Boolean = false
+    var layout = ""
+    var hasParens = false
 }
 
 // `import a.b.C`, `import a.b.C as D` or `import a.b.*`.
 class ImportDecl(val loc: SourceLoc, val path: String, val alias: String, val star: Boolean) {
     var endLoc: SourceLoc = loc  // the last token
     // Cut short by a syntax error (`import foo.`): kept for tools, ignored by the checker.
-    var incomplete: Boolean = false
+    var incomplete = false
 }
 
 class AstFile {
     // The file's `package` (empty: the root package). Top-level declaration
     // names are stored fully qualified (`a.b.Foo`), except `main`.
-    var pkg: String = ""
+    var pkg = ""
     var pkgLoc: SourceLoc = noSpan()  // the `package` keyword
     // The text the file was parsed from, and its comments and blank lines if the parser was asked for them.
     var source: SourceText? = null
-    var displayName: String = ""  // how stack traces name the file
+    var displayName = ""  // how stack traces name the file
     var trivia: ArrayList<Trivia>? = null
-    val imports: ArrayList<ImportDecl> = ArrayList<ImportDecl>()
-    val globals: ArrayList<GlobalDecl> = ArrayList<GlobalDecl>()
-    val funs: ArrayList<FunDecl> = ArrayList<FunDecl>()
-    val classes: ArrayList<ClassDecl> = ArrayList<ClassDecl>()
-    val aliases: ArrayList<TypeAliasDecl> = ArrayList<TypeAliasDecl>()
-    val tuples: ArrayList<TupleShape> = ArrayList<TupleShape>()  // every shape written
+    val imports = ArrayList<ImportDecl>()
+    val globals = ArrayList<GlobalDecl>()
+    val funs = ArrayList<FunDecl>()
+    val classes = ArrayList<ClassDecl>()
+    val aliases = ArrayList<TypeAliasDecl>()
+    val tuples = ArrayList<TupleShape>()  // every shape written
 }
 
 // Where an expression starts (for diagnostics).

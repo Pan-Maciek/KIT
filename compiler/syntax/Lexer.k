@@ -373,12 +373,12 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
     private val bytes: ReadOnlyArray<UByte> = source.bytes
     private val len: Int = source.bytes.size
     private val fileId: Int = source.fileId
-    private var pos: Int = 0
-    private var nlBefore: Boolean = false
-    private var templateDepth: Int = 0
-    private val out: ArrayList<Token> = ArrayList<Token>()
+    private var pos = 0
+    private var nlBefore = false
+    private var templateDepth = 0
+    private val out = ArrayList<Token>()
     // In source order; empty unless `collectTrivia`.
-    val trivia: ArrayList<Trivia> = ArrayList<Trivia>()
+    val trivia = ArrayList<Trivia>()
 
     private fun push(t: Token) {
         t.nlBefore = nlBefore
