@@ -51,12 +51,16 @@ err.println("${err.red("error:")} $msg")
 ### 2.3 Commands and parsing
 
 ```k
+// Arguments are standalone specs, so they can be shared by several commands and
+// referenced from the action lambda (which must not name vals declared after it).
+val json  = flag("json", "Print diagnostics as JSON")
+val path  = option("path", "Project or file", pathValue).value("PATH").default(".")
+val files = positional("file", "Source files").many()
+
 val app = Command("kit", "The Kit toolchain").version("0.3")
-val check = app.subcommand("check", "Compile or verify")
-val json  = check.flag("json", "Print diagnostics as JSON")
-val path  = check.option("path", "Project or file", pathValue).value("PATH").default(".")
-val files = check.positional("file", "Source files").many()
-check.action { m -> runCheck(m.get(json), m.get(path), m.getAll(files)) }
+val check = app.subcommand("check", "Compile or verify", listOf(json, path, files)) {
+    runCheck(it.get(json), it.get(path), it.getAll(files))
+}
 
 fun main(args: Array<String>) = exitProcess(app.run(args))
 ```
