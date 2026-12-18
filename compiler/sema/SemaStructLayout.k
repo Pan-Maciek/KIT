@@ -131,11 +131,11 @@ class StructLayout(val checker: Checker) {
     // reads other bytes as a reference, and no write tears one.
     private fun checkRefOverlaps(c: ClassSym) {
         val ps = c.decl.params
-        for (i in 0 until ps.size()) {
+        for (i in 0..<ps.size()) {
             val a = c.propsByName[ps[i].name] ?: continue
             val aAt = c.structOffsets[a.index]
             val aEnd = aAt + storedSize(a.type!!)
-            for (k in 0 until ps.size()) {
+            for (k in 0..<ps.size()) {
                 if (k == i) continue
                 val b = c.propsByName[ps[k].name] ?: continue
                 if (!refsInside(a.type!!) && !refsInside(b.type!!)) continue

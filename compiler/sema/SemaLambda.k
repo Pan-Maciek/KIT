@@ -32,7 +32,7 @@ class LambdaChecker(val body: BodyChecker) {
         if (expErrors != null || inferErrors) st.errs = FunErrors(expErrors)
         st.ctorInitialized = saved.ctorInitialized
         st.globalInitialized = saved.globalInitialized
-        for (fi in 0 until saved.facts.entries.size()) {
+        for (fi in 0..<saved.facts.entries.size()) {
             val fe = saved.facts.entries[fi]
             if (fe.v.isVal) st.facts.entries.add(fe)
         }
@@ -63,7 +63,7 @@ class LambdaChecker(val body: BodyChecker) {
                 scopes.leave(saved)
                 return tc.errorT
             }
-            for (i in 0 until lam.params.size()) {
+            for (i in 0..<lam.params.size()) {
                 val lp = lam.params[i]
                 var pt = tc.errorT
                 val tn = lp.typeNode

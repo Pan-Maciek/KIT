@@ -181,13 +181,13 @@ class ExprChecker(val body: BodyChecker) {
         if (anchor == n) anchor = 0
         var anchorType: SemType? = null
         var sure = scopes.fnState().facts.copy()
-        for (i in 0 until n) {
+        for (i in 0..<n) {
             val x = e.operands[i]
             if (i == anchor) anchorType = body.checkExpr(x)
             else if (i > anchor || !isPlainIntLit(x)) checkLiteralOperand(x, anchorType)
             if (i == 1) sure = scopes.fnState().facts.copy()
         }
-        for (i in 0 until anchor) {
+        for (i in 0..<anchor) {
             if (isPlainIntLit(e.operands[i])) checkLiteralOperand(e.operands[i], anchorType)
         }
 
@@ -197,7 +197,7 @@ class ExprChecker(val body: BodyChecker) {
 
         val upward = isUpward(e.ops[0])
         var failed = false
-        for (i in 0 until e.ops.size()) {
+        for (i in 0..<e.ops.size()) {
             val op = e.ops[i]
             val a = e.operands[i]
             val b = e.operands[i + 1]

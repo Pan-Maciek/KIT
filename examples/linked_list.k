@@ -8,7 +8,7 @@ class Node(val value: Int, var next: Node?)
 // Builds n-1 -> n-2 -> ... -> 0 by prepending 0, 1, ..., n-1.
 fun build(n: Int): Node? {
     var head: Node? = null
-    for (i in 0 until n) head = Node(i, head)
+    for (i in 0..<n) head = Node(i, head)
     return head
 }
 

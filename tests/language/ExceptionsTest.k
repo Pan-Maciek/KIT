@@ -83,7 +83,7 @@ class Square(val side: Int) : Shape {
 
 private fun loops(): Int {
     var total = 0
-    for (i in 0 until 10) {
+    for (i in 0..<10) {
         try {
             if (i == 2) continue
             if (i == 8) break
@@ -283,7 +283,7 @@ fun uncaughtReportClassAndTrace() {
 @Test
 fun clauses() {
     assertThat(captureOutput {
-        for (k in 0 until 4) println(handle(k))
+        for (k in 0..<4) println(handle(k))
     }).isEqualTo("""
         value 1
         missing 41
@@ -426,7 +426,7 @@ fun globalInit() {
 @Test
 fun tryBang() {
     assertThat(captureOutput {
-        for (k in 0 until 3) println(tryBangName(k))
+        for (k in 0..<3) println(tryBangName(k))
     }).isEqualTo("""
         ok 0
         notfound [unhandled error]
@@ -438,7 +438,7 @@ fun tryBang() {
 @Test
 fun errorsTogether() {
     assertThat(captureOutput {
-        for (k in 0 until 3) println(show(k))
+        for (k in 0..<3) println(show(k))
         println(try { try! both(1) } catch (e: UnhandledErrorException) { -7 })
         println(try? both(0) == null)
         println(try? both(4) == null)

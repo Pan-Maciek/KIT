@@ -47,7 +47,7 @@ class OverloadResolution(val checker: Checker) {
             } else if (!mentionsErrors(pe, own) && !checker.assignable(ae, pe)) {
                 return false
             }
-            for (i in 0 until a.params.size())
+            for (i in 0..<a.params.size())
                 if (!accepts(pattern.params[i], a.params[i], own, bind, false)) return false
             return accepts(pattern.ret, a.ret, own, bind, false)
         }
@@ -56,7 +56,7 @@ class OverloadResolution(val checker: Checker) {
             val ac = (a as? StructType)?.cls ?: return false
             val def = pattern.cls.genericDef
             if (def == null || ac.genericDef !== def) return false
-            for (i in 0 until ac.typeArgs.size())
+            for (i in 0..<ac.typeArgs.size())
                 if (!accepts(pattern.cls.typeArgs[i], ac.typeArgs[i], own, bind, false)) return false
             return true
         }
@@ -68,7 +68,7 @@ class OverloadResolution(val checker: Checker) {
             for (s in supers) {
                 val sd = s.genericDef
                 if (sd == null || sd !== pattern.cls.genericDef) continue
-                for (i in 0 until s.typeArgs.size())
+                for (i in 0..<s.typeArgs.size())
                     if (!accepts(pattern.cls.typeArgs[i], s.typeArgs[i], own, bind, false)) return false
                 return true
             }
@@ -105,7 +105,7 @@ class OverloadResolution(val checker: Checker) {
     fun applicable(o: Overload, args: ArrayList<Expr>, done: ArrayList<Boolean>): Boolean {
         val own = o.fn.ownTypeParams
         val bind = HashMap<TypeParamSym, SemType>()
-        for (i in 0 until args.size()) {
+        for (i in 0..<args.size()) {
             val a = args[i]
             if (done[i]) {
                 if (!accepts(o.params[i], a.type, own, bind, true)) return false
@@ -126,7 +126,7 @@ class OverloadResolution(val checker: Checker) {
     // Whether `b` accepts everything `a`'s parameters are declared to take.
     fun fits(a: Overload, b: Overload): Boolean {
         val bind = HashMap<TypeParamSym, SemType>()
-        for (i in 0 until a.params.size())
+        for (i in 0..<a.params.size())
             if (!accepts(b.params[i], a.params[i], b.fn.ownTypeParams, bind, true)) return false
         return true
     }
@@ -135,7 +135,7 @@ class OverloadResolution(val checker: Checker) {
         val sb = StringBuilder()
         sb.append(o.fn.name)
         sb.append("(")
-        for (i in 0 until o.params.size()) {
+        for (i in 0..<o.params.size()) {
             if (i > 0) sb.append(", ")
             sb.append(o.params[i].name())
         }
@@ -145,7 +145,7 @@ class OverloadResolution(val checker: Checker) {
 
     fun signatureList(os: ArrayList<Overload>): String {
         val sb = StringBuilder()
-        for (i in 0 until os.size()) {
+        for (i in 0..<os.size()) {
             if (i > 0) sb.append(", ")
             sb.append(signatureText(os[i]))
         }

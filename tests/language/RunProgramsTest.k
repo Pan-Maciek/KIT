@@ -68,7 +68,7 @@ private fun countPrimesFor(): Int {
     var count = 0
     for (n in 2..1000) {
         var prime = true
-        for (d in 2 until n) {
+        for (d in 2..<n) {
             if (d * d > n) break
             if (n % d != 0) continue
             prime = false
@@ -350,7 +350,7 @@ private fun rangeSum(lo: Int, hi: Int): Int {
 
 private fun rangeUntilSum(lo: Int, hi: Int): Int {
     var s = 0
-    for (i in lo until hi) s += i
+    for (i in lo..<hi) s += i
     return s
 }
 
@@ -380,14 +380,14 @@ private fun rangeDownToStepBuild(): Int {
 
 private fun rangeUntilStepBuild(): Int {
     var s = 0
-    for (i in 1 until 10 step 4) s = s * 10 + i
+    for (i in 1..<10 step 4) s = s * 10 + i
     return s
 }
 
 private fun emptyRanges(): Int {
     var s = 0
     for (i in 5..1) s++
-    for (i in 1 until 1) s++
+    for (i in 1..<1) s++
     return s
 }
 
@@ -399,7 +399,7 @@ private fun maxIntRange(): Int {
 
 private fun minIntRanges(): Int {
     var s = 0
-    for (i in -2147483648 until -2147483645) s++
+    for (i in -2147483648..<-2147483645) s++
     for (i in -2147483646 downTo -2147483648 step 2) s += 10
     return s
 }
@@ -435,7 +435,7 @@ private fun rangeStepZero(): Int {
 
 private fun rangeContainsInt(): Boolean {
     val x = 5
-    return x in 1..5 && x !in 1 until 5 && x in 9 downTo 5
+    return x in 1..5 && x !in 1..<5 && x in 9 downTo 5
 }
 
 private fun rangeContainsLong(): Boolean {

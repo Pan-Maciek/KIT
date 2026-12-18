@@ -3,7 +3,6 @@
 // Calls of declared functions and methods, including dispatch.
 
 import kit.collection.*
-
 import kit.core.*
 
 internal class CallLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
@@ -15,7 +14,7 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
     // non-null `this` of a direct method call.
     private fun coerceArgs(fn: FunSym, regs: ArrayList<String>, receiverMayBeNull: Boolean) {
         val off = regs.size() - fn.params.size()
-        for (i in 0 until regs.size()) {
+        for (i in 0..<regs.size()) {
             if (!out.isNullableReg(regs[i])) continue
             if (i < off) {
                 if (!receiverMayBeNull) regs[i] = out.asNonNull(regs[i])
@@ -99,6 +98,18 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
             return
         }
         val fn = m.fn!!
+        if (m.name == "create" && m.args.size() == 2 && prog.isStdlib(fn.fileId) && fn.owner!!.name.endsWith("String")) {
+            // `String.create(len) { i -> ... }`: the lambda runs in place when it can.
+            // TODO: improve. This special-cases one std function by name (`create` / owner ending in "String").
+            // Make it a general rule: a `constructor fun` (or an `inline fun`) with a function-typed parameter,
+            // called with a literal lambda, is expanded in place, so `Array.create`, `List.create` etc. need no
+            // compiler change and the name test goes away.
+            val lam = lowerer.objects.inlinableLambda(m.args[1])
+            if (lam != null) {
+                lowerer.objects.genInlineCreate(m, lam, dst)
+                return
+            }
+        }
         val regs = lowerer.lowerArgs(m.args, fn)
         emitCall(fn, dst, regs)
     }

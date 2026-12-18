@@ -14,7 +14,7 @@ fun encodeResourcesSection(resources: ArrayList<ImgResource>): ImmutableArray<UB
     val sorted = ArrayList<ImgResource>()
     for (r in resources) sorted.add(r)
     // Insertion sort by name for deterministic fixed-point `.kimg` builds.
-    for (i in 1 until sorted.size()) {
+    for (i in 1..<sorted.size()) {
         val key = sorted[i]
         var j = i - 1
         while (j >= 0 && sorted[j].name > key.name) {
@@ -43,7 +43,7 @@ fun decodeResourcesSection(bytes: ReadOnlyArray<UByte>): ArrayList<ImgResource>?
     if (countU > (remaining / 8).toUInt() || countU > 2147483647u) return null
     val count = countU.toInt()
     val out = ArrayList<ImgResource>()
-    for (i in 0 until count) {
+    for (i in 0..<count) {
         if (bytes.size - pos < 4) return null
         val nameLenU = readUInt(bytes, pos)
         pos += 4
@@ -92,7 +92,7 @@ fun readImageResources(kimgBytes: ReadOnlyArray<UByte>): ArrayList<ImgResource>?
     var found = false
     var resOffset = 0
     var resSize = 0
-    for (i in 0 until sectionCount.toInt()) {
+    for (i in 0..<sectionCount.toInt()) {
         val entryAt = kHeaderSize + i * kSectionEntrySize
         val kindU = readUInt(kimgBytes, entryAt)
         val secFlags = readUInt(kimgBytes, entryAt + 4)

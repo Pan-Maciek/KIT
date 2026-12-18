@@ -53,7 +53,7 @@ private fun fmtCommentCounts(source: SourceText, trivia: ArrayList<Trivia>): Fmt
     for (t in trivia) {
         if (t.kind == TriviaKind.BlankLine) continue
         val sb = StringBuilder()
-        for (i in t.span.start until t.span.end()) {
+        for (i in t.span.start..<t.span.end()) {
             val b = source.bytes[i].toInt()
             if (b != ' '.code && b != '\t'.code && b != '\r'.code) sb.appendByte(source.bytes[i])
         }
@@ -142,7 +142,7 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
 
     private fun imports(decls: ArrayList<ImportDecl>, out: DocList) {
         val sorted = ArrayList<FmtImport>()
-        for (i in 0 until decls.size()) {
+        for (i in 0..<decls.size()) {
             val d = decls[i]
             if (i == 0) {
                 comments.trailing(d.loc.start, out)
@@ -160,7 +160,7 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
             sorted.add(imp)
         }
         // Insertion sort, which keeps equal imports in order.
-        for (i in 1 until sorted.size()) {
+        for (i in 1..<sorted.size()) {
             val imp = sorted[i]
             var at = i
             while (at > 0 && sorted[at - 1].compare(imp) > 0) {
@@ -177,7 +177,7 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
             // A blank line between the `package` or file comment and the imports.
             if (firstLine && !out.isEmpty()) out.hardLine()
             firstLine = false
-            for (j in i until same) {
+            for (j in i..<same) {
                 for (c in sorted[j].lead) {
                     if (!out.isEmpty()) out.hardLine()
                     out.add(c)
@@ -185,7 +185,7 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
             }
             if (!out.isEmpty()) out.hardLine()
             out.text(sorted[i].text())
-            for (j in i until same) {
+            for (j in i..<same) {
                 if (!sorted[j].tail.isEmpty()) out.add(sorted[j].tail.toDoc())
             }
             i = same
@@ -213,7 +213,7 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
     }
 
     private fun appendTypes(sb: StringBuilder, types: ArrayList<TypeNode>) {
-        for (i in 0 until types.size()) {
+        for (i in 0..<types.size()) {
             if (i > 0) sb.append(", ")
             appendReturnType(sb, types[i])
         }
@@ -251,7 +251,7 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
             val names = t.name.substring(8)
             var from = 0
             sb.append("(")
-            for (i in 0 until t.args.size()) {
+            for (i in 0..<t.args.size()) {
                 var end = from
                 while (end < names.length && names.byteAt(end).toInt() != '.'.code) end++
                 if (i > 0) sb.append(", ")
@@ -276,7 +276,7 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
         if (params.isEmpty()) return ""
         val sb = StringBuilder()
         sb.append("<")
-        for (i in 0 until params.size()) {
+        for (i in 0..<params.size()) {
             val p = params[i]
             if (i > 0) sb.append(", ")
             if (p.isError) sb.append("error ")
@@ -316,7 +316,7 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
         if (target.isErrorSet && !target.args.isEmpty() && !target.nullable) {
             out.text("error set ${unqualified(alias.name)} = ")
             val members = DocList()
-            for (i in 0 until target.args.size()) {
+            for (i in 0..<target.args.size()) {
                 val m = target.args[i]
                 if (i > 0) {
                     members.text(",")
@@ -345,7 +345,7 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
     private fun bindingText(kind: BindingKind, name: String): String {
         val sb = StringBuilder()
         sb.append("@${kind.annotation}(\"")
-        for (i in 0 until name.length) {
+        for (i in 0..<name.length) {
             val b = name.byteAt(i)
             val c = b.toInt()
             if (c == '"'.code || c == '\\'.code || c == '$'.code) sb.append("\\")
@@ -432,7 +432,7 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
 
     private fun supertypes(entries: ArrayList<SuperTypeEntry>): Doc {
         val list = DocList()
-        for (i in 0 until entries.size()) {
+        for (i in 0..<entries.size()) {
             val s = entries[i]
             if (i > 0) {
                 list.text(",")
@@ -551,7 +551,7 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
 
     // The entries of an enum, as many to a line as fit.
     private fun enumEntries(entries: ArrayList<EnumEntryDecl>, out: DocList) {
-        for (i in 0 until entries.size()) {
+        for (i in 0..<entries.size()) {
             val e = entries[i]
             if (i == 0) {
                 comments.leadingCommentsBefore(e.loc.start, out, false)
@@ -652,7 +652,7 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
         if (get == null && set == null) return
         val setFirst = get != null && set != null && set.startLoc.start < get.startLoc.start
         val lines = DocList()
-        for (i in 0 until 2) {
+        for (i in 0..<2) {
             val fn = if ((i == 0) != setFirst) get else set
             if (fn == null) continue
             comments.ownLinesBefore(fn.startLoc.start, lines)

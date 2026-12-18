@@ -89,7 +89,6 @@
   "as"
   "as?"
   "typeof"
-  "until"
   "downTo"
   "step"
   "shl"

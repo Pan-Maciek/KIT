@@ -129,7 +129,7 @@ class GenericTypeInference(val checker: Checker) {
         if (pat.isFunc && base is FuncType) {
             val ap = base.params
             if (pat.args.size() == ap.size()) {
-                for (i in 0 until ap.size()) {
+                for (i in 0..<ap.size()) {
                     unifyTypePattern(pat.args[i], ap[i], tpNames, ownerEnv, inferred)
                 }
                 val rn = pat.retType!!
@@ -154,7 +154,7 @@ class GenericTypeInference(val checker: Checker) {
             val shape = cls.decl.tuple
             if (shape != null && !shape.named && pat.name.startsWith("__tuple.") &&
                 pat.args.size() == cls.typeArgs.size()) {
-                for (i in 0 until pat.args.size()) unifyTypePattern(pat.args[i], cls.typeArgs[i], tpNames, ownerEnv, inferred)
+                for (i in 0..<pat.args.size()) unifyTypePattern(pat.args[i], cls.typeArgs[i], tpNames, ownerEnv, inferred)
                 return
             }
             if (tryMatchClassPat(cls, pat, tpNames, ownerEnv, inferred)) return
@@ -170,7 +170,7 @@ class GenericTypeInference(val checker: Checker) {
     ): Boolean {
         val gt = c.genericTemplate
         if (gt != null && simpleNameOf(gt.name) == simpleNameOf(pat.name) && pat.args.size() <= c.typeArgs.size()) {
-            for (i in 0 until pat.args.size()) {
+            for (i in 0..<pat.args.size()) {
                 unifyTypePattern(pat.args[i], c.typeArgs[i], tpNames, ownerEnv, inferred)
             }
             return true
@@ -185,7 +185,7 @@ class GenericTypeInference(val checker: Checker) {
         val expTpl = expCls.genericTemplate ?: return
         if (depth > 16) return
         if (expTpl === tpl) {
-            for (i in 0 until tpl.typeParams.size()) {
+            for (i in 0..<tpl.typeParams.size()) {
                 if (i < expCls.typeArgs.size() && tpl.typeParams[i].name !in inferred) {
                     inferred[tpl.typeParams[i].name] = expCls.typeArgs[i]
                 }
@@ -195,7 +195,7 @@ class GenericTypeInference(val checker: Checker) {
         for (st in tpl.supertypes) {
             val stKey = checker.topKey(st.name, st.loc)
             if (stKey == expTpl.name && st.typeArgs.size() <= expCls.typeArgs.size()) {
-                for (i in 0 until st.typeArgs.size()) {
+                for (i in 0..<st.typeArgs.size()) {
                     unifyTypePattern(st.typeArgs[i], expCls.typeArgs[i], tpNames, null, inferred)
                 }
                 return
@@ -206,7 +206,7 @@ class GenericTypeInference(val checker: Checker) {
                 for (tp in supTpl.typeParams) supTps.add(tp.name)
                 val supInf = HashMap<String, SemType>()
                 matchExpectedClassSupertypes(supTpl, expCls, supTps, supInf, depth + 1)
-                for (i in 0 until st.typeArgs.size()) {
+                for (i in 0..<st.typeArgs.size()) {
                     val v = supInf[supTpl.typeParams[i].name]
                     if (v != null) unifyTypePattern(st.typeArgs[i], v, tpNames, null, inferred)
                 }

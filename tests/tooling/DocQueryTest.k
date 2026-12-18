@@ -750,6 +750,36 @@ fun toolingCheckLintDiagnostics(stdDir: String, lint: String) {
     dqLintDiagnostics(stdDir, lint)
 }
 
+fun toolingCheckTodos(stdDir: String) {
+    val fixture = DqProgram(stdDir)
+    fixture.add(
+        "todo.k",
+        "import kit.core.*\n\nfun later(x: Int): Int = TODO(\"handle \" + stringOf(x))\n\n" +
+            "fun other(): String {\n    TODO()\n}\n\nfun fine(): Int = 1 // TODO: tune it\n" +
+            "val quoted = \"TODO: in a string\"\n"
+    )
+    val snap = semanticSnapshotOf(fixture.program, fixture.diags)
+    dqCheck("todo fixture checks: ${fixture.diags.formatAll()}", !fixture.diags.hasErrors())
+    val text = todosOutcome(snap, false).output
+    dqHas("todos text", text, "todo.k:3:26")
+    dqHas("todos text", text, "TODO(\"handle \" + stringOf(x))")
+    dqHas("todos text", text, "todo.k:6:5")
+    dqHas("todos comment", text, "todo.k:9:24  TODO: tune it")
+    dqLacks("todos string literal", text, "in a string")
+    dqLacks("todos skip std", text, "Panic.k")
+    val json = dqJson("todos --json", todosOutcome(snap, true).output)
+    dqSame("todos count", "${json.getInt("count")}", "3")
+    val items = dqArray("todos", json, "todos")
+    dqSame("todos functions", dqStrings(items, "function"), "later,other,")
+    dqSame("todos kinds", dqStrings(items, "kind"), "call,call,comment")
+    dqSame("todos messages", dqStrings(items, "message"), "handle ,,tune it")
+    dqCheck(
+        "todos lines: ${items.toJson()}",
+        dqObject("todos", items, 0).getInt("line") == 3 && dqObject("todos", items, 1).getInt("line") == 6 &&
+            dqObject("todos", items, 2).getInt("line") == 9
+    )
+}
+
 fun toolingCheckQueryRefactor(stdDir: String, greet: String, extra: String, main: String) {
     val fixture = DqProgram(stdDir)
     val g = fixture.add("greet.k", greet)
@@ -819,6 +849,11 @@ fun tooling_doc() {
 @Test
 fun tooling_query_diagnostics() {
     assertThat(captureOutput { toolingCheckLintDiagnostics("std", fixture("Lint")) }).isEqualTo("")
+}
+
+@Test
+fun tooling_todos() {
+    assertThat(captureOutput { toolingCheckTodos("std") }).isEqualTo("")
 }
 
 @Test

@@ -22,7 +22,7 @@ class TypeParser(private val c: ParserCursor) {
             else if (!seen.add(n)) c.fail("duplicate tuple field '$n'")
             fields.add(n)
         }
-        if (names.isEmpty()) for (i in 0 until size) fields.add("_$i")
+        if (names.isEmpty()) for (i in 0..<size) fields.add("_$i")
         if (size < 2) c.fail("a tuple needs at least two fields")
         val shape = TupleShape(fields, !names.isEmpty(), loc)
         if (!c.failed()) tupleShapes.add(shape)

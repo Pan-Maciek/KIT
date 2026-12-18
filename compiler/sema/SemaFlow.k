@@ -120,14 +120,14 @@ class Facts {
     val entries = ArrayList<FactEntry>()
 
     fun find(v: VarSym): SemType? {
-        for (i in 0 until entries.size()) {
+        for (i in 0..<entries.size()) {
             if (entries[i].v === v) return entries[i].t
         }
         return null
     }
 
     operator fun set(v: VarSym, t: SemType) {
-        for (i in 0 until entries.size()) {
+        for (i in 0..<entries.size()) {
             if (entries[i].v === v) {
                 entries[i] = FactEntry(v, t)
                 return
@@ -137,7 +137,7 @@ class Facts {
     }
 
     fun erase(v: VarSym) {
-        for (i in 0 until entries.size()) {
+        for (i in 0..<entries.size()) {
             if (entries[i].v === v) {
                 entries.removeAt(i)
                 return
@@ -148,13 +148,13 @@ class Facts {
     // These facts but for the variables so named.
     fun without(names: HashSet<String>): Facts {
         val out = Facts()
-        for (i in 0 until entries.size()) if (entries[i].v.name !in names) out.entries.add(entries[i])
+        for (i in 0..<entries.size()) if (entries[i].v.name !in names) out.entries.add(entries[i])
         return out
     }
 
     fun copy(): Facts {
         val out = Facts()
-        for (i in 0 until entries.size()) out.entries.add(entries[i])
+        for (i in 0..<entries.size()) out.entries.add(entries[i])
         return out
     }
 }

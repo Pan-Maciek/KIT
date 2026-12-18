@@ -98,7 +98,7 @@ private fun initializeGlobals() {
 @Test
 fun globalsSurviveAllocation() {
     initializeGlobals()
-    for (i in 0 until 50) Fields()
+    for (i in 0..<50) Fields()
     wide = 5L
     real = 2.5
     total = root!!.number + globalByte.toInt()

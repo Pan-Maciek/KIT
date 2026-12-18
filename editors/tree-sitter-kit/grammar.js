@@ -486,7 +486,7 @@ module.exports = grammar({
         [PREC.EQUALITY, choice('==', '!=', '===', '!=='), 'left'],
         [PREC.COMPARISON, choice('<', '<=', '>', '>='), 'left'],
         [PREC.BITWISE, choice('shl', 'shr', 'ushr', 'and', 'or', 'xor'), 'left'],
-        [PREC.RANGE, choice('..', '..<', 'until', 'downTo', 'step'), 'left'],
+        [PREC.RANGE, choice('..', '..<', 'downTo', 'step'), 'left'],
         [PREC.ADDITIVE, choice('+', '-'), 'left'],
         [PREC.MULTIPLICATIVE, choice('*', '/', '%'), 'left'],
       ];
@@ -793,7 +793,6 @@ module.exports = grammar({
         'error',
         'init',
         'import',
-        'until',
         'downTo',
         'step',
         'shl',

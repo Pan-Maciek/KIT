@@ -211,7 +211,7 @@ class BranchChecker(val body: BodyChecker) {
         var next = scopes.fnState().facts.copy()
         var joined: Facts? = null
 
-        for (i in 0 until e.branches.size()) {
+        for (i in 0..<e.branches.size()) {
             val br = e.branches[i]
             scopes.fnState().facts = next.copy()
             if (br.isElse) {

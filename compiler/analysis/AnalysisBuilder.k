@@ -81,7 +81,7 @@ private class AnalysisSyntax(val source: SourceText, comments: ArrayList<Trivia>
     private fun extent(first: Int, header: Boolean): Span {
         var depth = 0
         var result = noSpan()
-        for (i in first until tokens.size()) {
+        for (i in first..<tokens.size()) {
             val token = tokens[i]
             val k = token.kind
             if (k == Tk.Eof || k == Tk.Semi) break
@@ -112,7 +112,7 @@ private fun simpleAnalysisName(name: String): String {
 private fun shortTypeText(text: String): String {
     val out = StringBuilder()
     var segment = StringBuilder()
-    for (i in 0 until text.length) {
+    for (i in 0..<text.length) {
         val b = text.byteAt(i)
         val c = b.toInt()
         if (c == '.'.code) {
@@ -196,13 +196,13 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
     }
 
     fun build(): AnalysisIndex {
-        for (i in 0 until program.files.size()) {
+        for (i in 0..<program.files.size()) {
             val file = program.files[i]
             loadSyntax(i, file)
             walkFile(file)
         }
         if (program.files.isEmpty()) {
-            for (i in 0 until checker.diags.sources.size()) loadSyntax(i, program.file)
+            for (i in 0..<checker.diags.sources.size()) loadSyntax(i, program.file)
             if (index.sources.size() != 1) syntax = null
             walkFile(program.file)
         }
@@ -212,7 +212,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             val id = ids[r.target] ?: continue
             if (r.span !in ids && seen.add((r.span, id))) index.refs.add(RefSite(r.span, id, r.write))
         }
-        for (from in 0 until program.moduleNames.size()) for (to in 0 until program.moduleNames.size()) {
+        for (from in 0..<program.moduleNames.size()) for (to in 0..<program.moduleNames.size()) {
             if (to == 0 || !program.moduleRestricted[from] || program.moduleNames[to] in program.moduleDeps[from])
                 index.visibleModules.add((from, to))
         }
@@ -438,7 +438,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
     private fun block(b: BlockExpr, owner: String) {
         val outer = scope
         scope = b.loc.merge(b.rbrace)
-        for (i in 0 until b.stmts.size()) {
+        for (i in 0..<b.stmts.size()) {
             var end = b.rbrace
             if (i + 1 < b.stmts.size()) {
                 val next = b.stmts[i + 1]
@@ -649,7 +649,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             is ChainExpr -> expressions(e.operands, owner)
             is IncDecExpr -> walk(e.target, owner, true)
             is LambdaExpr -> {
-                for (i in 0 until e.params.size()) {
+                for (i in 0..<e.params.size()) {
                     val p = e.params[i]
                     if (p.name == "_") continue
                     val t = if (i < e.paramSyms.size()) e.paramSyms[i].type else null

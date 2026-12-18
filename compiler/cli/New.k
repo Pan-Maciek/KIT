@@ -25,7 +25,7 @@ private fun substitute(text: String, from: String, to: String): String {
 // A module name as a package name: '-' is not allowed there.
 private fun packageName(name: String): String {
     val out = StringBuilder()
-    for (i in 0 until name.length) {
+    for (i in 0..<name.length) {
         val c = name.byteAt(i)
         if (c.toInt() == '-'.code) out.append('_') else out.appendByte(c)
     }
@@ -51,7 +51,7 @@ fun cmdNew(args: Array<String>) {
     val zip = bundledTemplate(kind) ?: newError("the bundled '$kind' template is missing")
     val entries = try readZip(zip) catch { else -> newError("the bundled '$kind' template: ${ex.message}") }
     val pkg = packageName(name)
-    for (i in 0 until entries.size()) {
+    for (i in 0..<entries.size()) {
         val e = entries[i]
         val raw = try stringFromBytes(e.data, e.data.size) catch { else -> newError("template file '${e.name}' is not UTF-8") }
         val text = substitute(substitute(raw, "{{name}}", name), "{{package}}", pkg)

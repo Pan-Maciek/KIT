@@ -131,18 +131,18 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         val end = out.newBlock("endwhen")
         var elseIdx = -1
         val bodies = ArrayList<IrBlock>()
-        for (i in 0 until e.branches.size()) {
+        for (i in 0..<e.branches.size()) {
             if (e.branches[i].isElse) elseIdx = i
             bodies.add(out.newBlock("wbody"))
         }
         val defBb = if (elseIdx >= 0) bodies[elseIdx] else out.newBlock("wdefault")
         val cases = ArrayList<IrSwitchCase>()
-        for (i in 0 until plan.size()) {
+        for (i in 0..<plan.size()) {
             if (i == elseIdx) continue
             for (key in plan[i]) cases.add(IrSwitchCase(key, bodies[i].label))
         }
         out.emitTerm(IrSwitch(subReg, defBb.label, cases))
-        for (i in 0 until e.branches.size()) {
+        for (i in 0..<e.branches.size()) {
             out.at(bodies[i])
             lowerer.gen(e.branches[i].body, dst)
             out.emitJmp(end)
@@ -187,7 +187,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         }
         val end = out.newBlock("endwhen")
         var hasElse = false
-        for (i in 0 until e.branches.size()) {
+        for (i in 0..<e.branches.size()) {
             val br = e.branches[i]
             if (br.isElse) {
                 hasElse = true
@@ -197,7 +197,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
             }
             val bodyBb = out.newBlock("wbody")
             val nextBb = out.newBlock("wnext")
-            for (ci in 0 until br.conds.size()) {
+            for (ci in 0..<br.conds.size()) {
                 val c = br.conds[ci]
                 val lastCond = ci + 1 == br.conds.size()
                 val failBb = if (lastCond) nextBb else out.newBlock("wcond")
@@ -301,7 +301,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         val n = e.operands.size()
         val mark = out.mark()
         var a = keepOperand(e, lowerer.lower(e.operands[0]), 0, 1)
-        for (i in 0 until n - 1) {
+        for (i in 0..<n - 1) {
             val rhs = e.operands[i + 1]
             if (rhs.type.isNothing()) {
                 lowerer.gen(rhs, "")
@@ -338,7 +338,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
     // index `from` on may reassign before the last use.
     private fun keepOperand(e: ChainExpr, r: String, i: Int, from: Int): String {
         if (!out.isVar(r)) return r
-        for (k in from until e.operands.size()) {
+        for (k in from..<e.operands.size()) {
             if (e.operands[k].mutates) {
                 val tmp = out.temp(e.operands[i].type)
                 out.eMov(tmp, r)

@@ -30,7 +30,7 @@ const char* kDriver = R"(import kit.core.*; import kit.io.*;
 fun decodeHexBytes(hex: String): ImmutableArray<UByte> {
     val n = hex.length / 2
     val out = Array<UByte>(n)
-    for (i in 0 until n) {
+    for (i in 0..<n) {
         val hi = hexVal(hex.byteAt(i * 2).toInt())
         val lo = hexVal(hex.byteAt(i * 2 + 1).toInt())
         out[i] = ((hi shl 4) or lo).toUByte()

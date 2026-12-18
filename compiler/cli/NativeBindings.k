@@ -23,7 +23,7 @@ fun nativeBindingSource(image: ImgImage): CompileError!String {
         var sig = ret.code
         src.append("extern ${ret.spelling} $id(")
         if (fn.numParams == 0) src.append("void")
-        for (i in 0 until fn.numParams) {
+        for (i in 0..<fn.numParams) {
             val arg = cAbiType(fn.regs[i].type) ?: return CompileError("unsupported C argument for '$name'", null)
             if (i > 0) src.append(", ")
             src.append(arg.spelling)

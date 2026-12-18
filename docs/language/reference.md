@@ -182,7 +182,7 @@ val sign = if (x > 0) 1 else if (x < 0) -1 else 0
 
 val label = when (val k = classify(x)) {        // subject optional; may bind `val`
     0, 1 -> "small"
-    in 2..10 -> "mid"                           // ranges: `..`, `..<`, `until`, `downTo`, `step`
+    in 2..10 -> "mid"                           // ranges: `..`, `..<`, `downTo`, `step`
     else -> "other: $k"
 }
 
@@ -504,6 +504,9 @@ val v = try {
 } catch (e: Exception) {
     panic("unexpected: ${e.message}")                   // throws PanicException (no `finally`)
 }
+fun later(): Int = TODO("write me")                     // Nothing: panics "not implemented: write me"; `TODO()` has no reason
+                                                        // `kit todos` lists every TODO call (needs `import kit.core.*`)
+                                                        // and every `// TODO: text` comment (same as `TODO("text")`)
 ```
 
 ## 13. Tests (`kit test`)

@@ -89,7 +89,7 @@ TEST(image_resources_roundtrip_and_determinism) {
   files.push_back({"driver.k", std::string(image_test::kHexDriver) + R"KIT(
 fun checkBytesEq(a: ReadOnlyArray<UByte>, b: ReadOnlyArray<UByte>): Boolean {
     if (a.size != b.size) return false
-    for (i in 0 until a.size) {
+    for (i in 0..<a.size) {
         if (a[i] != b[i]) return false
     }
     return true

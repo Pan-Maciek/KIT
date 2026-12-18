@@ -32,7 +32,7 @@ private fun linkError(message: String): CompileError = CompileError("kit: $messa
 
 private fun startsWithAscii(bytes: ReadOnlyArray<UByte>, text: String): Boolean {
     if (bytes.size < text.length) return false
-    for (i in 0 until text.length) {
+    for (i in 0..<text.length) {
         if (bytes[i].toInt() != text.byteAt(i).toInt()) return false
     }
     return true

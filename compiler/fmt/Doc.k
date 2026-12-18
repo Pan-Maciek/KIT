@@ -83,7 +83,7 @@ private fun anyForced(docs: ArrayList<Doc>): Boolean {
 // The columns of the bytes [from, to) of `s`: one for each code point.
 private fun fmtTextWidth(s: String, from: Int, to: Int): Int {
     var n = 0
-    for (i in from until to) if ((s.byteAt(i).toInt() and 0xC0) != 0x80) n++
+    for (i in from..<to) if ((s.byteAt(i).toInt() and 0xC0) != 0x80) n++
     return n
 }
 
@@ -243,13 +243,13 @@ private class DocPrinter(private val maxWidth: Int) {
     private fun raw(text: String) {
         line.append(text)
         var last = -1
-        for (i in 0 until text.length) if (text.byteAt(i).toInt() == 10) last = i
+        for (i in 0..<text.length) if (text.byteAt(i).toInt() == 10) last = i
         if (last < 0) column += fmtTextWidth(text, 0, text.length)
         else column = fmtTextWidth(text, last + 1, text.length)
     }
 
     private fun flushSuffixes(nextIndent: Int) {
-        for (i in 0 until suffixes.size()) {
+        for (i in 0..<suffixes.size()) {
             // A second comment after a `//` one would become part of it: it goes on a line of its own, indented
             // like the deeper of the lines around it.
             if (i > 0 && isLineCommentText(suffixes[i - 1])) {
@@ -271,7 +271,7 @@ private class DocPrinter(private val maxWidth: Int) {
         out.append(trimmed(line.toString()))
         out.append("\n")
         line = StringBuilder()
-        for (i in 0 until indent) line.append(" ")
+        for (i in 0..<indent) line.append(" ")
         column = indent
         lineIndent = indent
     }

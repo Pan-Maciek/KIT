@@ -21,7 +21,7 @@ private fun lineAfter(src: SourceText, offset: Int): Int {
 }
 
 private fun blank(src: SourceText, start: Int, end: Int): Boolean {
-    for (i in start until end) if (src.bytes[i].toInt() > 32) return false
+    for (i in start..<end) if (src.bytes[i].toInt() > 32) return false
     return true
 }
 

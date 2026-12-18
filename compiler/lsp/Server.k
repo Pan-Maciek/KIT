@@ -146,7 +146,7 @@ private fun lspTokenData(
 
 private fun lspIntArray(data: ArrayList<Int>, from: Int, to: Int): JsonArray {
     val array = jsonArray()
-    for (i in from until to) array.add(data[i])
+    for (i in from..<to) array.add(data[i])
     return array
 }
 
@@ -347,7 +347,7 @@ class LspServer {
     private fun watchedFilesChanged(params: JsonObject, out: ArrayList<String>) {
         val changes = params.getArray("changes") ?: return
         var any = false
-        for (i in 0 until changes.size()) {
+        for (i in 0..<changes.size()) {
             val uri = changes[i].asObject()?.getString("uri") ?: continue
             // An open document's text is the editor's, whatever the disk says.
             if (uri in workspace.openDocs) continue
@@ -394,7 +394,7 @@ class LspServer {
         val seen = HashSet<String>()
         val reported = HashSet<String>()
         val uris = workspace.openDocs.keys()
-        for (i in 0 until uris.size()) {
+        for (i in 0..<uris.size()) {
             val uri = uris[i]
             if (uri in seen) continue
             val s = workspace.snapshot(uri) ?: continue
@@ -418,7 +418,7 @@ class LspServer {
         for (uri in published) if (uri !in groups) groups[uri] = jsonArray()
         published.clear()
         val targets = groups.keys()
-        for (i in 0 until targets.size()) {
+        for (i in 0..<targets.size()) {
             val uri = targets[i]
             val items = groups[uri]!!
             if (items.size() > 0 || uri in workspace.openDocs) published.add(uri)

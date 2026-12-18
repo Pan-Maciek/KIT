@@ -12,7 +12,7 @@ class StmtChecker(val body: BodyChecker) {
         if (newScope) scopes.pushScope()
         var terminates = false
         var value = tc.unitT
-        for (i in 0 until b.stmts.size()) {
+        for (i in 0..<b.stmts.size()) {
             val s = b.stmts[i]
             val last = i + 1 == b.stmts.size()
             if (last && used && s is ExprStmt) {
@@ -107,7 +107,7 @@ class StmtChecker(val body: BodyChecker) {
         collectAssigned(loop, assigned)
         val out = Facts()
         val f = scopes.fnState().facts
-        for (i in 0 until f.entries.size()) {
+        for (i in 0..<f.entries.size()) {
             val e = f.entries[i]
             if (e.v.name !in assigned) out.entries.add(e)
         }

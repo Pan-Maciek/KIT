@@ -30,7 +30,7 @@ fun extractDocComment(source: SourceText, trivia: ArrayList<Trivia>?, declStartO
         i--
     }
     val sb = StringBuilder()
-    for (j in i until lo) {
+    for (j in i..<lo) {
         val s = trivia[j].span
         var start = s.start + 3
         if (start < s.end() && source.bytes[start].toInt() == 32) start++
@@ -42,7 +42,7 @@ fun extractDocComment(source: SourceText, trivia: ArrayList<Trivia>?, declStartO
 
 private fun docGap(source: SourceText, start: Int, end: Int): Boolean {
     var newline = false
-    for (i in start until end) {
+    for (i in start..<end) {
         val b = source.bytes[i].toInt()
         if (b == 10) {
             if (newline) return false
@@ -69,7 +69,7 @@ private fun cleanBlockDoc(source: SourceText, span: Span): String {
             if (first < last && source.bytes[first].toInt() == 32) first++
         }
         if (first < last) {
-            for (i in 0 until breaks) sb.append('\n')
+            for (i in 0..<breaks) sb.append('\n')
             sb.append(source.textOf(first, last))
             breaks = 1
         } else if (breaks > 0) breaks++

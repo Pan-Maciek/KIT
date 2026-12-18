@@ -38,7 +38,7 @@ internal class ClosureLowering(private val lowerer: FnLowerer, private val out: 
         val want = ArrayList<IrType>()
         val ft = fnType as FuncType
         val ps = ft.params
-        for (i in 0 until ps.size()) want.add(irTypeOf(ps[i]))
+        for (i in 0..<ps.size()) want.add(irTypeOf(ps[i]))
         val aRegs = lowerer.lowerOperands(args, want)
         val fnReg = out.asNonNull(fnRegIn)
         val retT = ft.ret

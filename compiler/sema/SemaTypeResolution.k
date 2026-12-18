@@ -131,7 +131,7 @@ class TypeResolution(val checker: Checker) {
         val s = tc.nonNull(subject)
         if (s is ClassType) bindFromSupertypes(def, s.cls, binds)
         else if (s is StructType) bindFromSupertypes(def, s.cls, binds)
-        for (i in 0 until def.typeParams.size()) {
+        for (i in 0..<def.typeParams.size()) {
             val tp = def.typeParams[i]
             val a = c.typeArgs[i]
             if (tp.isError && a !== prog.errorClass!!.type && !(binds[tp] === a)) return tp.name
@@ -160,7 +160,7 @@ class TypeResolution(val checker: Checker) {
             if (g === prog.anyClass) continue
             for (sc in checker.superClasses(act)) {
                 if (templateOf(g) !== templateOf(sc)) continue
-                for (i in 0 until g.typeArgs.size()) {
+                for (i in 0..<g.typeArgs.size()) {
                     if (!matchTypeArg(g.typeArgs[i], sc.typeArgs[i], binds)) fits = false
                 }
             }
@@ -192,7 +192,7 @@ class TypeResolution(val checker: Checker) {
             }
             if (pat.errors != null || act.errors != null) return pat === act
             if (templateOf(pat.cls) !== templateOf(act.cls)) return false
-            for (i in 0 until pat.cls.typeArgs.size()) {
+            for (i in 0..<pat.cls.typeArgs.size()) {
                 if (!matchTypeArg(pat.cls.typeArgs[i], act.cls.typeArgs[i], binds)) return false
             }
             return true
@@ -209,7 +209,7 @@ class TypeResolution(val checker: Checker) {
             } else if (!matchTypeArg(pe, ae, binds)) {
                 return false
             }
-            for (i in 0 until pat.params.size()) {
+            for (i in 0..<pat.params.size()) {
                 if (!matchTypeArg(pat.params[i], act.params[i], binds)) return false
             }
             return matchTypeArg(pat.ret, act.ret, binds)
@@ -220,14 +220,14 @@ class TypeResolution(val checker: Checker) {
     // The type arguments `nodes` written for `tps`, filled up to all of them
     // with the empty error set; `nodes` are at least the required ones.
     fun resolveTypeArgs(tps: ArrayList<TypeParam>, nodes: ArrayList<TypeNode>, out: ArrayList<SemType>): Boolean {
-        for (i in 0 until nodes.size()) {
+        for (i in 0..<nodes.size()) {
             val a = nodes[i]
             val at = resolveType(a)
             if (!checker.checkTypeArgValid(at, a.loc)) return false
             if (!checker.instantiation.checkErrorArg(tps[i], at, a.loc)) return false
             out.add(checker.instantiation.typeArg(tps[i], at))
         }
-        for (i in nodes.size() until tps.size()) out.add(checker.instantiation.emptyErrorArg())
+        for (i in nodes.size()..<tps.size()) out.add(checker.instantiation.emptyErrorArg())
         return true
     }
 

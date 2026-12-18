@@ -244,13 +244,13 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
             Builtin.ArrayOf -> {
                 val elem = (c.type as ArrayType).elem
                 val want = ArrayList<IrType>()
-                for (i in 0 until c.args.size()) want.add(irTypeOf(elem))
+                for (i in 0..<c.args.size()) want.add(irTypeOf(elem))
                 val vals = lowerer.lowerOperands(c.args, want)
                 val lenR = out.temp(IrPrim.I32)
                 out.emit(IrConst(lenR, irOp(Opcode.ConstI32), IrIntImm(c.args.size().toLong())))
                 val arr = out.temp(c.type)
                 out.emit(IrUnary(arr, irStorageOp(Opcode.ArrayNew, elem), lenR).withSite(out.site()))
-                for (i in 0 until vals.size()) {
+                for (i in 0..<vals.size()) {
                     out.emit(IrStore(irStorageOp(Opcode.ArrayStore, elem), arr, IrOperand.imm(IrIntImm(i.toLong())), vals[i]))
                 }
                 out.eMov(dst, arr)

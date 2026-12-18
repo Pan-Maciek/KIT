@@ -22,7 +22,7 @@ class OverrideRules(val checker: Checker) {
                 "number of type parameters")
             return
         }
-        for (i in 0 until own.size()) {
+        for (i in 0..<own.size()) {
             if (own[i].isError != theirs[i].isError) {
                 checker.error(subFn.decl!!.loc, "type parameter '${own[i].name}' of '${subFn.name}' and " +
                     "'${theirs[i].name}' of '$baseName.${baseFn.name}' must both be error parameters or neither")
@@ -37,7 +37,7 @@ class OverrideRules(val checker: Checker) {
                     "'${theirs[i].name}' in '$baseName.${baseFn.name}'")
             }
         }
-        for (i in 0 until subFn.params.size()) {
+        for (i in 0..<subFn.params.size()) {
             val want = baseFn.params[i].type
             if (!sameTypeUnder(subFn.params[i].type, own, want, theirs)) {
                 checker.error(subFn.params[i].loc, if (isErasedSet(want)) "'${baseName}.${baseFn.name}' takes the " +

@@ -13,7 +13,7 @@ fun filePathToUri(path: String): String {
     val hex = "0123456789ABCDEF"
     val out = StringBuilder()
     out.append("file://")
-    for (i in 0 until absolute.length) {
+    for (i in 0..<absolute.length) {
         val b = absolute.byteAt(i).toInt()
         if (b in 65..90 || b in 97..122 || b in 48..57 || b == 47 || b == 45 || b == 95 ||
             b == 46 || b == 126) {

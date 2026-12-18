@@ -1141,7 +1141,7 @@ class CheckEliminator {
     return ok;
   }
 
-  // The counted loop `for (i in a until n)` the front end emits: header phi i = (init, i + 1), the
+  // The counted loop `for (i in a..<n)` the front end emits: header phi i = (init, i + 1), the
   // increment is only reached when `i != last` (last = len - 1), and init < len on entry. Then
   // i <= len - 1 wherever i is visible. Returns the array, or kNoVal.
   Val bounded_phi(Val p) {

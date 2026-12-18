@@ -87,7 +87,7 @@ fun loop(n: Int): Int {
 }
 fun main() {
   var wrong = 0
-  for (i in 0 until 600) if (work(i) != expected(i)) wrong++
+  for (i in 0..<600) if (work(i) != expected(i)) wrong++
   println(wrong)
   println(loop(1500))
 }

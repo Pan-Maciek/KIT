@@ -14,7 +14,7 @@ class CallChecker(val body: BodyChecker) {
         name: String, ret: SemType
     ): SemType {
         var bad = false
-        for (i in 0 until args.size()) {
+        for (i in 0..<args.size()) {
             val a = args[i]
             val want = if (i < params.size()) params[i].type else null
             body.checkExpr(a, want)
@@ -45,7 +45,7 @@ class CallChecker(val body: BodyChecker) {
         name: String, ret: SemType
     ): SemType {
         var bad = false
-        for (i in 0 until args.size()) {
+        for (i in 0..<args.size()) {
             val a = args[i]
             val want = if (i < params.size()) params[i].type else null
             if (want != null && !body.require(a, want)) bad = true
@@ -76,7 +76,7 @@ class CallChecker(val body: BodyChecker) {
         val ft = fnType as FuncType
         val ps = ft.params
         var bad = false
-        for (i in 0 until args.size()) {
+        for (i in 0..<args.size()) {
             val a = args[i]
             val want = if (i < ps.size()) ps[i] else null
             body.checkExpr(a, want)

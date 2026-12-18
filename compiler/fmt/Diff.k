@@ -23,7 +23,7 @@ private class DiffOp(val kind: DiffKind, val a: Int, val b: Int)
 private fun diffLines(text: String): ArrayList<String> {
     val lines = ArrayList<String>()
     var start = 0
-    for (i in 0 until text.length) {
+    for (i in 0..<text.length) {
         if (text.byteAt(i).toInt() == 10) {
             lines.add(text.substring(start, i + 1))
             start = i + 1
@@ -33,7 +33,7 @@ private fun diffLines(text: String): ArrayList<String> {
     return lines
 }
 
-// Fills `ops` with the LCS edit script for a[p until p+am] against b[p until p+bn].
+// Fills `ops` with the LCS edit script for a[p..<p+am] against b[p..<p+bn].
 private fun diffLcs(
     a: ArrayList<String>,
     b: ArrayList<String>,
@@ -88,16 +88,16 @@ private fun diffScript(a: ArrayList<String>, b: ArrayList<String>): ArrayList<Di
     while (p < m && p < n && a[p] == b[p]) p++
     var s = 0
     while (s < m - p && s < n - p && a[m - 1 - s] == b[n - 1 - s]) s++
-    for (i in 0 until p) ops.add(DiffOp(DiffKind.Keep, i, i))
+    for (i in 0..<p) ops.add(DiffOp(DiffKind.Keep, i, i))
     val am = m - p - s
     val bn = n - p - s
     if (am == 0 || bn == 0 || am.toLong() * bn.toLong() > diffMaxCells) {
-        for (i in 0 until am) ops.add(DiffOp(DiffKind.Delete, p + i, -1))
-        for (j in 0 until bn) ops.add(DiffOp(DiffKind.Insert, -1, p + j))
+        for (i in 0..<am) ops.add(DiffOp(DiffKind.Delete, p + i, -1))
+        for (j in 0..<bn) ops.add(DiffOp(DiffKind.Insert, -1, p + j))
     } else {
         diffLcs(a, b, p, am, bn, ops)
     }
-    for (k in 0 until s) ops.add(DiffOp(DiffKind.Keep, m - s + k, n - s + k))
+    for (k in 0..<s) ops.add(DiffOp(DiffKind.Keep, m - s + k, n - s + k))
     return ops
 }
 
@@ -123,7 +123,7 @@ fun unifiedDiff(path: String, original: String, formatted: String): String {
     val ends = ArrayList<Int>()
     var first = -1
     var last = -1
-    for (k in 0 until total) {
+    for (k in 0..<total) {
         if (ops[k].kind == DiffKind.Keep) continue
         if (first < 0) {
             first = k
@@ -145,7 +145,7 @@ fun unifiedDiff(path: String, original: String, formatted: String): String {
     var q = 0
     var oldBefore = 0
     var newBefore = 0
-    for (h in 0 until starts.size()) {
+    for (h in 0..<starts.size()) {
         val s = starts[h]
         val e = ends[h]
         while (q < s) {
@@ -156,7 +156,7 @@ fun unifiedDiff(path: String, original: String, formatted: String): String {
         }
         var oldCount = 0
         var newCount = 0
-        for (r in s until e) {
+        for (r in s..<e) {
             val kind = ops[r].kind
             if (kind != DiffKind.Insert) oldCount++
             if (kind != DiffKind.Delete) newCount++
@@ -173,7 +173,7 @@ fun unifiedDiff(path: String, original: String, formatted: String): String {
         sb.append(",")
         sb.append(stringOf(newCount))
         sb.append(" @@\n")
-        for (r in s until e) {
+        for (r in s..<e) {
             val op = ops[r]
             appendDiffLine(sb, op.kind.marker, if (op.kind == DiffKind.Insert) b[op.b] else a[op.a])
         }

@@ -146,7 +146,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         val vt = prog.valueTypeClass
         if (vt != null && !prog.isStdlib(c.fileId) && vt in c.interfaces) {
             checker.error(c.decl.loc, "only structs derive from 'ValueType'")
-            for (i in 0 until c.interfaces.size()) {
+            for (i in 0..<c.interfaces.size()) {
                 if (c.interfaces[i] === vt) {
                     c.interfaces.removeAt(i)
                     break
@@ -375,9 +375,9 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
     private fun orderInterfaces(ifaces: ArrayList<ClassSym>) {
         val pending = ArrayList<ClassSym>()
         pending.addAll(ifaces)
-        for (k in 0 until ifaces.size()) {
+        for (k in 0..<ifaces.size()) {
             var next = 0
-            for (i in 0 until pending.size()) {
+            for (i in 0..<pending.size()) {
                 var extended = false
                 for (other in pending) if (pending[i] in other.allInterfaces) extended = true
                 if (!extended) {

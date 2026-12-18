@@ -215,7 +215,7 @@ class IrFuncType(val params: ArrayList<IrType>, val ret: IrType, val nullable: B
     override fun render(): String {
         val sb = StringBuilder()
         sb.append("fn<(")
-        for (i in 0 until params.size()) {
+        for (i in 0..<params.size()) {
             if (i > 0) sb.append(", ")
             sb.append(params[i].render())
         }
@@ -230,7 +230,7 @@ class IrFuncType(val params: ArrayList<IrType>, val ret: IrType, val nullable: B
     override operator fun equals(other: IrType): Boolean {
         if (other !is IrFuncType) return false
         if (nullable != other.nullable || fallible != other.fallible || params.size() != other.params.size()) return false
-        for (i in 0 until params.size()) if (params[i] != other.params[i]) return false
+        for (i in 0..<params.size()) if (params[i] != other.params[i]) return false
         return ret == other.ret
     }
 
@@ -300,7 +300,7 @@ class IrQualName {
         val sb = StringBuilder()
         sb.append(base)
         sb.append("<")
-        for (i in 0 until args.size()) {
+        for (i in 0..<args.size()) {
             if (i > 0) sb.append(", ")
             sb.append(args[i].render())
         }
@@ -332,7 +332,7 @@ class IrSignature {
     fun render(): String {
         val sb = StringBuilder()
         sb.append("[")
-        for (i in 0 until parts.size()) {
+        for (i in 0..<parts.size()) {
             if (i > 0) sb.append(", ")
             sb.append(parts[i].render())
         }
@@ -372,7 +372,7 @@ class IrMemberTarget : IrCallTarget {
     override fun render(): String {
         if (typeArgs.isEmpty()) return "$owner::$member" + sig.render()
         val sb = StringBuilder()
-        for (i in 0 until typeArgs.size()) {
+        for (i in 0..<typeArgs.size()) {
             if (i > 0) sb.append(", ")
             sb.append(typeArgs[i].render())
         }
@@ -429,7 +429,7 @@ object IrTypes {
 // Index of the `)` closing the parameter list of `fn<(...) -> R>`; `body` starts after `fn<(`.
 private fun matchingParen(body: String): Int {
     var depth = 1
-    for (i in 0 until body.length) {
+    for (i in 0..<body.length) {
         val c = body.byteAt(i).toInt()
         if (c == 40) depth++
         if (c == 41) {
@@ -446,7 +446,7 @@ private fun splitTopLevel(s: String): ArrayList<String> {
     if (s.isEmpty()) return out
     var depth = 0
     var start = 0
-    for (i in 0 until s.length) {
+    for (i in 0..<s.length) {
         val c = s.byteAt(i).toInt()
         if (c == 60 || c == 40) depth++
         if ((c == 62 && (i == 0 || s.byteAt(i - 1).toInt() != 45)) || c == 41) depth--

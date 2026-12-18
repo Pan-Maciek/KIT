@@ -377,7 +377,7 @@ private fun decodedTokens(result: JsonValue) {
     var line = 0
     var column = 0
     var end = 0
-    for (i in 0 until data.size() / 5) {
+    for (i in 0..<data.size() / 5) {
         val start = i * 5
         val dl = data[start].asInt() ?: -1
         val dc = data[start + 1].asInt() ?: -1

@@ -448,7 +448,7 @@ fun mid(a: Int, b: Int): Int {
 }
 fun run(n: Int, b: Int): Int {
   var s = 0
-  for (i in 0 until n) s += mid(i, 1)
+  for (i in 0..<n) s += mid(i, 1)
   return s + mid(s, b)
 }
 fun main(): Int = run(1, 1)

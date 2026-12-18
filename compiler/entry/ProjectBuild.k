@@ -30,7 +30,7 @@ fun compileProjectInMemory(
     val testInfos = ArrayList<TestInfo>()
     var rootPartBytes: ImmutableArray<UByte>? = null
     val n = project.specs.size()
-    for (i in 0 until n) {
+    for (i in 0..<n) {
         val m = project.modules[i]
         val prebuilt = m.prebuilt
         if (prebuilt != null) {
@@ -81,7 +81,7 @@ fun buildProject(
     val plan = StringBuilder()
     plan.appendLine("kind\t${project.root.kind.text}")
     val n = project.specs.size()
-    for (i in 0 until n) {
+    for (i in 0..<n) {
         val m = project.modules[i]
         val image = m.prebuilt
         if (image != null) {

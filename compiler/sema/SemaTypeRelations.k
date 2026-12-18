@@ -183,7 +183,7 @@ class TypeRelations(val checker: Checker) {
 
     fun intersectFacts(a: Facts, b: Facts): Facts {
         val out = Facts()
-        for (i in 0 until a.entries.size()) {
+        for (i in 0..<a.entries.size()) {
             val ea = a.entries[i]
             val tb = b.find(ea.v)
             if (tb != null) {

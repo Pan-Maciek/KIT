@@ -67,20 +67,20 @@ class FunctionBuilder(val fn: IrFunction, val module: IrModule, val tables: Tabl
         registers.addAll(fn.params)
         registers.addAll(fn.locals)
         if (registers.size() >= 65535) panic("image encoder: function '${fn.name}' has too many registers")
-        for (i in 0 until registers.size()) {
+        for (i in 0..<registers.size()) {
             if (registers[i].name in regs) panic("image encoder: duplicate register %${registers[i].name}")
             regs[registers[i].name] = IndexAt(i)
         }
         if (fn.blocks.size() > 65535) panic("image encoder: function '${fn.name}' has too many blocks")
-        for (i in 0 until fn.blocks.size()) {
+        for (i in 0..<fn.blocks.size()) {
             if (fn.blocks[i].label in labels) panic("image encoder: duplicate block '${fn.blocks[i].label}'")
             labels[fn.blocks[i].label] = IndexAt(i)
         }
         var start = 0
-        for (i in 0 until fn.blocks.size()) {
+        for (i in 0..<fn.blocks.size()) {
             val instrs = fn.instructions(i)
             val sink = ByteSink()
-            for (k in 0 until instrs.size()) encodeInstr(sink, instrs[k], this)
+            for (k in 0..<instrs.size()) encodeInstr(sink, instrs[k], this)
             addMarks(instrs, start)
             start += instrs.size()
             blocks.add(IrBlockCode(fn.blocks[i].label, instrs.size(), sink.toImmutableArray()))
@@ -93,7 +93,7 @@ class FunctionBuilder(val fn: IrFunction, val module: IrModule, val tables: Tabl
         var file = -1
         var line = 0
         var column = 0
-        for (k in 0 until instrs.size()) {
+        for (k in 0..<instrs.size()) {
             val loc = instrs[k].loc
             if (!loc.isValid() || loc.fileId >= module.sources.size()) continue
             val source = module.sources[loc.fileId]
@@ -188,7 +188,7 @@ class FunctionBuilder(val fn: IrFunction, val module: IrModule, val tables: Tabl
     fun addSwitch(sw: IrSwitch): Int {
         val values = ArrayList<Int>()
         val targets = ArrayList<Int>()
-        for (i in 0 until sw.cases.size()) {
+        for (i in 0..<sw.cases.size()) {
             values.add(sw.cases[i].value)
             targets.add(block(sw.cases[i].label))
         }

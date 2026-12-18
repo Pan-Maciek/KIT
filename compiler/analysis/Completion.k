@@ -281,7 +281,7 @@ internal fun analysisSignatures(index: AnalysisIndex, fileId: Int, offset: Int):
     if (offset !in 0..src.bytes.size) return null
     val tokens = lexSource(src, Diagnostics())
     val stack = ArrayList<ArgumentList>()
-    for (i in 0 until tokens.size()) {
+    for (i in 0..<tokens.size()) {
         val t = tokens[i]
         if (t.loc.start >= offset) break
         when (t.kind) {

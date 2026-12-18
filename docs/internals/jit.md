@@ -280,7 +280,7 @@ rely on the same property.
   accessed before on every path, or whose index is provably in `[0, len)`. Facts come from the single
   in-edge of a block after a `br` on an i32 compare (`i < n` with `n = array.len a`), and two loop
   shapes are recognized: `while (i < a.size)` with `i = phi(init >= 0, i + 1)`, and the counted loop the
-  front end emits for `for (i in 0 until a.size)` (`last = len - 1`, entry guard `0 < len`, the increment
+  front end emits for `for (i in 0..<a.size)` (`last = len - 1`, entry guard `0 < len`, the increment
   reached only when `i != last`). The emitter then skips the test (`array_elem`, field accesses,
   `array.len`). Everything else keeps its check: `i <= len`, a start that may be negative, another
   array's length. `KIT_LOG=jit` shows the number per compile; `JitStats::checks_elided`. Test:

@@ -23,7 +23,7 @@ trait List<T> {
 
     /// The index of the first element equal to `element`, or -1.
     fun indexOf(element: T): Int {
-        for (i in 0 until size()) {
+        for (i in 0..<size()) {
             if (get(i) == element) return i
         }
         return -1
@@ -33,7 +33,7 @@ trait List<T> {
     /// class overrides `hashCode()` to match.
     operator fun equals(other: List<T>): Boolean {
         if (size() != other.size()) return false
-        for (i in 0 until size()) {
+        for (i in 0..<size()) {
             if (this[i] != other[i]) return false
         }
         return true
@@ -48,20 +48,20 @@ trait List<T> {
 
     /// Calls `action` on each element in order.
     fun <error E = {}> forEach(action: (T) -> E!Unit): E!Unit {
-        for (i in 0 until size()) try action(get(i))
+        for (i in 0..<size()) try action(get(i))
     }
 
     /// Builds a new list from the results of `transform` on each element in order.
     fun <R, error E = {}> map(transform: (T) -> E!R): E!List<R> {
         val out = ArrayList<R>.withCapacity(size())
-        for (i in 0 until size()) out.add(try transform(get(i)))
+        for (i in 0..<size()) out.add(try transform(get(i)))
         return out
     }
 
     /// Builds a new list of the elements for which `predicate` is true, in order.
     fun <error E = {}> filter(predicate: (T) -> E!Boolean): E!List<T> {
         val out = ArrayList<T>()
-        for (i in 0 until size()) {
+        for (i in 0..<size()) {
             val item = get(i)
             if (try predicate(item)) out.add(item)
         }
@@ -74,7 +74,7 @@ trait List<T> {
 
     /// Whether `predicate` is true for every element (true for an empty list).
     fun <error E = {}> all(predicate: (T) -> E!Boolean): E!Boolean {
-        for (i in 0 until size()) {
+        for (i in 0..<size()) {
             if (!try predicate(get(i))) return false
         }
         return true
@@ -86,13 +86,13 @@ trait List<T> {
     /// Folds the elements from left to right, starting with `initial`.
     fun <R, error E = {}> fold(initial: R, combine: (R, T) -> E!R): E!R {
         var acc = initial
-        for (i in 0 until size()) acc = try combine(acc, get(i))
+        for (i in 0..<size()) acc = try combine(acc, get(i))
         return acc
     }
 
     /// The index of the first element for which `predicate` is true, or -1.
     fun <error E = {}> indexOfFirst(predicate: (T) -> E!Boolean): E!Int {
-        for (i in 0 until size()) {
+        for (i in 0..<size()) {
             if (try predicate(get(i))) return i
         }
         return -1
@@ -101,7 +101,7 @@ trait List<T> {
     /// A new mutable copy of the elements.
     fun toArray(): Array<T> {
         val out = allocArray<T>(size())
-        for (i in 0 until size()) out[i] = get(i)
+        for (i in 0..<size()) out[i] = get(i)
         return out
     }
 
@@ -138,7 +138,7 @@ trait MutableList<T> : List<T> {
     /// Appends every element of `elements` in order; true if any was added.
     fun addAll(elements: List<T>): Boolean {
         var changed = false
-        for (i in 0 until elements.size()) {
+        for (i in 0..<elements.size()) {
             if (add(elements[i])) changed = true
         }
         return changed
@@ -179,7 +179,7 @@ class ArrayList<T> : MutableList<T> {
     private fun grow() {
         val nextCap = grownCapacity(data.size, count, 1)
         val next = allocArray<T>(nextCap)
-        for (i in 0 until count) next[i] = data[i]
+        for (i in 0..<count) next[i] = data[i]
         data = next
     }
 
@@ -222,7 +222,7 @@ class ArrayList<T> : MutableList<T> {
     override fun removeAt(index: Int): T {
         if (index !in 0..<count) indexOutOfBounds(index, count)
         val old = data[index]
-        for (i in index until count - 1) {
+        for (i in index..<count - 1) {
             data[i] = data[i + 1]
         }
         count--
@@ -238,13 +238,13 @@ class ArrayList<T> : MutableList<T> {
 
     /// Removes all elements.
     override fun clear() {
-        for (i in 0 until count) data[i] = defaultValue<T>()
+        for (i in 0..<count) data[i] = defaultValue<T>()
         count = 0
     }
 
     /// The index of the first element equal to `element`, or -1.
     override fun indexOf(element: T): Int {
-        for (i in 0 until count) {
+        for (i in 0..<count) {
             if (data[i] == element) return i
         }
         return -1
@@ -256,33 +256,33 @@ class ArrayList<T> : MutableList<T> {
     /// The hash code matching `equals`.
     override fun hashCode(): ULong {
         var h = 1uL
-        for (i in 0 until count) h = h * 31uL + hashOf(data[i])
+        for (i in 0..<count) h = h * 31uL + hashOf(data[i])
         return h
     }
 
     /// A new mutable array copy of the elements.
     override fun toArray(): Array<T> {
         val out = allocArray<T>(count)
-        for (i in 0 until count) out[i] = data[i]
+        for (i in 0..<count) out[i] = data[i]
         return out
     }
 
     /// Calls `action` on each element in order.
     override fun <error E = {}> forEach(action: (T) -> E!Unit): E!Unit {
-        for (i in 0 until count) try action(data[i])
+        for (i in 0..<count) try action(data[i])
     }
 
     /// Builds a new list from the results of `transform` on each element in order.
     override fun <R, error E = {}> map(transform: (T) -> E!R): E!List<R> {
         val out = ArrayList<R>.withCapacity(count)
-        for (i in 0 until count) out.add(try transform(data[i]))
+        for (i in 0..<count) out.add(try transform(data[i]))
         return out
     }
 
     /// Builds a new list of the elements for which `predicate` is true, in order.
     override fun <error E = {}> filter(predicate: (T) -> E!Boolean): E!List<T> {
         val out = ArrayList<T>()
-        for (i in 0 until count) {
+        for (i in 0..<count) {
             val item = data[i]
             if (try predicate(item)) out.add(item)
         }
@@ -291,7 +291,7 @@ class ArrayList<T> : MutableList<T> {
 
     /// Whether `predicate` is true for at least one element.
     override fun <error E = {}> any(predicate: (T) -> E!Boolean): E!Boolean {
-        for (i in 0 until count) {
+        for (i in 0..<count) {
             if (try predicate(data[i])) return true
         }
         return false
@@ -299,7 +299,7 @@ class ArrayList<T> : MutableList<T> {
 
     /// Whether `predicate` is true for every element (true for an empty list).
     override fun <error E = {}> all(predicate: (T) -> E!Boolean): E!Boolean {
-        for (i in 0 until count) {
+        for (i in 0..<count) {
             if (!try predicate(data[i])) return false
         }
         return true
@@ -308,13 +308,13 @@ class ArrayList<T> : MutableList<T> {
     /// Folds the elements from left to right, starting with `initial`.
     override fun <R, error E = {}> fold(initial: R, combine: (R, T) -> E!R): E!R {
         var acc = initial
-        for (i in 0 until count) acc = try combine(acc, data[i])
+        for (i in 0..<count) acc = try combine(acc, data[i])
         return acc
     }
 
     /// The index of the first element for which `predicate` is true, or -1.
     override fun <error E = {}> indexOfFirst(predicate: (T) -> E!Boolean): E!Int {
-        for (i in 0 until count) {
+        for (i in 0..<count) {
             if (try predicate(data[i])) return i
         }
         return -1

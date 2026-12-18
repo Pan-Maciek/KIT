@@ -28,13 +28,13 @@ class Counter<T> {
 
     /// Adds each occurrence of every element in `items`.
     fun addAll(items: List<T>) {
-        for (i in 0 until items.size()) add(items[i])
+        for (i in 0..<items.size()) add(items[i])
     }
 
     /// Adds every count from `other` to this counter.
     fun addAll(other: Counter<T>) {
         val snapshot = other.entries()
-        for (i in 0 until snapshot.size()) add(snapshot[i].key, snapshot[i].value)
+        for (i in 0..<snapshot.size()) add(snapshot[i].key, snapshot[i].value)
     }
 
     /// The occurrence count of `item`, or 0 when it is absent.
@@ -106,7 +106,7 @@ class Counter<T> {
     operator fun equals(other: Counter<T>): Boolean {
         if (size() != other.size()) return false
         val mine = counts.entries()
-        for (i in 0 until mine.size()) {
+        for (i in 0..<mine.size()) {
             val entry = mine[i]
             if (!other.contains(entry.key) || other[entry.key] != entry.value) return false
         }
@@ -117,7 +117,7 @@ class Counter<T> {
     override fun hashCode(): ULong {
         var h = 0uL
         val mine = counts.entries()
-        for (i in 0 until mine.size()) {
+        for (i in 0..<mine.size()) {
             h += hashOf(mine[i].key) xor hashOf(mine[i].value)
         }
         return h

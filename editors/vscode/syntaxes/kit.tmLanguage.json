@@ -466,7 +466,7 @@
         },
         {
           "name": "keyword.operator.word.kit",
-          "match": "(?<!\\.)\\b(until|downTo|step|shl|shr|ushr|and|or|xor)\\b(?![ \\t]*(?:[=:,)\\]}]|$))"
+          "match": "(?<!\\.)\\b(downTo|step|shl|shr|ushr|and|or|xor)\\b(?![ \\t]*(?:[=:,)\\]}]|$))"
         }
       ]
     },

@@ -150,7 +150,7 @@ private fun isIdentChar(c: Char): Boolean = isAsciiLetterOrDigit(c) || c == '_'
 // Whether the `len` bytes from `start` spell `s`.
 private fun spells(bytes: ReadOnlyArray<UByte>, start: Int, len: Int, s: String): Boolean {
     if (len != s.length) return false
-    for (i in 0 until len) if (bytes[start + i] != s.byteAt(i)) return false
+    for (i in 0..<len) if (bytes[start + i] != s.byteAt(i)) return false
     return true
 }
 
@@ -250,7 +250,6 @@ private fun internSoftKeyword(bytes: ReadOnlyArray<UByte>, start: Int, len: Int)
             if (spells(bytes, start, len, "trait")) "trait"
             else if (spells(bytes, start, len, "type")) "type"
             else null
-        'u' -> if (spells(bytes, start, len, "until")) "until" else null
         else -> null
     }
 }
@@ -477,7 +476,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
     }
 
     private fun opTok(kind: Tk, count: Int, start: Int): Token {
-        for (i in 0 until count) advance()
+        for (i in 0..<count) advance()
         return make(kind, start)
     }
 
@@ -485,7 +484,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
     // Returns -1 if they are missing.
     private fun unicodeEscape(): Int {
         var cp = 0
-        for (i in 0 until 4) {
+        for (i in 0..<4) {
             if (!isAsciiHexDigit(peek(0))) return -1
             cp = cp * 16 + hexDigitValue(peek(0))
             advance()
@@ -615,7 +614,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
         val dollars = runLength('$', 0)
         val quotes = runLength('"', dollars)
         if (quotes == 0) return unexpectedChar('$'.code, start)
-        for (i in 0 until dollars) advance()
+        for (i in 0..<dollars) advance()
         if (quotes < 3) return errTok(start, start, "a '\$' string needs three or more quotes: \$\"\"\"...\"\"\"")
         return lexRawString(dollars, start)
     }
@@ -628,7 +627,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
     // first and last line breaks are not part of the value. CRLF reads as LF.
     private fun lexRawString(dollars: Int, start: Int): Token {
         val quotes = runLength('"', 0)
-        for (i in 0 until quotes) advance()
+        for (i in 0..<quotes) advance()
         val opening = spanFrom(start)
         var blank = 0
         while (peek(blank) == ' ' || peek(blank) == '\t' || peek(blank) == '\r') blank++
@@ -654,9 +653,9 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
                 if (closing >= quotes) {
                     tailEnd = pos
                     indent = source.textOf(pos, pos + width)
-                    for (i in 0 until width) advance()
+                    for (i in 0..<width) advance()
                     close = pos
-                    for (i in 0 until closing) advance()
+                    for (i in 0..<closing) advance()
                     if (closing > quotes) return tooManyQuotes(start, close)
                     break
                 }
@@ -670,9 +669,9 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
             if (c == '"') {
                 val run = runLength('"', 0)
                 val here = pos
-                for (i in 0 until run) advance()
+                for (i in 0..<run) advance()
                 if (run < quotes) {
-                    for (i in 0 until run) value.append('"')
+                    for (i in 0..<run) value.append('"')
                     continue
                 }
                 if (multiline) {
@@ -689,7 +688,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
                 val next = peek(run)
                 val hole = run >= dollars && (isIdentStart(next) || next == '{')
                 val literal = if (hole) run - dollars else run
-                for (i in 0 until literal) {
+                for (i in 0..<literal) {
                     value.append('$')
                     advance()
                 }
@@ -721,7 +720,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
         if (template) push(makeToken(Tk.StringLit, "", tailAt))
 
         var ok = true
-        for (i in 0 until chunks.size()) {
+        for (i in 0..<chunks.size()) {
             val chunk = chunks[i]
             if (multiline && ok) ok = removeIndent(chunk, indent, i == chunks.size() - 1)
             if (ok) ok = validString(chunk.text, chunk.at.start)
@@ -783,7 +782,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
     // lexed.
     private fun lexTemplateExpr(dollars: Int): Boolean {
         val start = pos
-        for (i in 0 until dollars) advance()
+        for (i in 0..<dollars) advance()
         val braced = peek(0) == '{'
         val dollar = Span(fileId, start, if (braced) dollars + 1 else dollars)  // `$` or `${`
         push(makeToken(Tk.TemplateExprStart, "$", dollar))
@@ -881,7 +880,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
                     return errTok(start, start, "character literal is not valid UTF-8")
                 }
                 cp = b0 and ((1 shl (6 - extra)) - 1)
-                for (i in 0 until extra) {
+                for (i in 0..<extra) {
                     val bx = peek(0).code
                     if ((bx and 0xC0) != 0x80) {
                         skipToClose()
@@ -998,7 +997,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
         val q = if (base == 16) 1152921504606846975L else if (base == 2) 9223372036854775807L else 1844674407370955161L
         val r = if (base == 16) 15 else if (base == 2) 1 else 5
         var v = 0L
-        for (i in 0 until text.length) {
+        for (i in 0..<text.length) {
             val d = hexDigitValue(text.byteAt(i).toInt())
             if (v !in 0L..q || (v == q && d > r)) return errTok(start, start, "integer literal is too large")
             v = v * base.toLong() + d.toLong()

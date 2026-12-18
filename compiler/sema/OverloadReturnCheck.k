@@ -41,7 +41,7 @@ class OverloadReturnCheck(val checker: Checker, val overloads: OverloadResolutio
         for (o in os) if (o.params.size() < minParams) minParams = o.params.size()
         var failedAt = 0
         var shared = ""
-        for (pos in -1 until minParams) {
+        for (pos in -1..<minParams) {
             var common: ArrayList<String>? = null
             var k = 0
             while (k < os.size()) {
@@ -82,7 +82,7 @@ class OverloadReturnCheck(val checker: Checker, val overloads: OverloadResolutio
             val sb = StringBuilder()
             sb.append(t.cls.decl.name)
             sb.append("<")
-            for (i in 0 until t.cls.typeArgs.size()) {
+            for (i in 0..<t.cls.typeArgs.size()) {
                 if (i > 0) sb.append(", ")
                 sb.append(shapeText(t.cls.typeArgs[i], hole))
             }

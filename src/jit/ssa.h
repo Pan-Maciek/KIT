@@ -93,7 +93,7 @@ void optimize_ssa(Ssa& ssa);
 
 // Marks the instructions whose null check or bounds check is redundant (`kNonNull`, `kInBounds` in their
 // flags): a reference already dereferenced or allocated on every path, an array index checked before,
-// and indices of counted loops (`for (i in 0 until a.size)`, `while (i < a.size)`). Returns how many
+// and indices of counted loops (`for (i in 0..<a.size)`, `while (i < a.size)`). Returns how many
 // checks were removed. Run after optimize_ssa.
 uint32_t elide_checks(Ssa& ssa);
 

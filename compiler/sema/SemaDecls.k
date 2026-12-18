@@ -128,7 +128,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 def.genericDef = def
                 if (decl.tuple == null) def.irPrefix = prog.irPrefixOfFile(decl.loc.fileId)
                 if (prog.isStdlib(decl.loc.fileId)) def.irBaseName = stdIrClassName(decl.name)
-                for (i in 0 until tps.size()) {
+                for (i in 0..<tps.size()) {
                     def.typeParams.add(tps[i])
                     def.typeEnv[tps[i].name] = targs[i]
                 }
@@ -190,7 +190,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         // Sort globals by (file, line, col) via insertion sort (stable).
         val gDecls = ArrayList<GlobalDecl>()
         gDecls.addAll(prog.file.globals)
-        for (i in 1 until gDecls.size()) {
+        for (i in 1..<gDecls.size()) {
             val key = gDecls[i]
             var j = i - 1
             while (j >= 0 && locLess(key.loc, gDecls[j].loc)) {
@@ -234,7 +234,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         val items = ArrayList<DeclItem>()
         for (c in prog.file.classes) items.add((c.loc, c, null))
         for (f in prog.file.funs) items.add((f.loc, null, f))
-        for (i in 1 until items.size()) {
+        for (i in 1..<items.size()) {
             val key = items[i]
             var j = i - 1
             while (j >= 0 && locLess(key.loc, items[j].loc)) {
@@ -316,7 +316,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
 
     private fun sameCSignature(a: FunSym, b: FunSym): Boolean {
         if (a.ret !== b.ret || a.params.size() != b.params.size()) return false
-        for (i in 0 until a.params.size()) if (a.params[i].type !== b.params[i].type) return false
+        for (i in 0..<a.params.size()) if (a.params[i].type !== b.params[i].type) return false
         return true
     }
 
@@ -647,7 +647,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         if (decl.isStruct) addValueTypeMethods(c)
         if (decl.isObject && c.name in checker.topLevel.globals) checker.error(decl.loc, "'${c.name}' is already declared")
         if (c.isEnum) {
-            for (i in 0 until decl.enumEntries.size()) {
+            for (i in 0..<decl.enumEntries.size()) {
                 val entry = decl.enumEntries[i]
                 if (entry.name == "entries") {
                     checker.error(entry.loc, "enum entry cannot be named 'entries' (reserved for the entries array)")
@@ -676,7 +676,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         if (!declaresNullary(decl, "hashCode")) {
             val text = c.irBase()
             var h = 14695981039346656037uL
-            for (i in 0 until text.length) h = (h xor text.byteAt(i).toULong()) * 1099511628211uL
+            for (i in 0..<text.length) h = (h xor text.byteAt(i).toULong()) * 1099511628211uL
             addSynthetic(decl, "hashCode", "ULong", IntLitExpr(loc, h.toLong(), false, true, true))
         }
     }
@@ -771,7 +771,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
 // Whether `s` can be used as an IR function name: [A-Za-z_][A-Za-z0-9_.]*.
 private fun validIrIdent(s: String): Boolean {
     if (s.isEmpty()) return false
-    for (i in 0 until s.length) {
+    for (i in 0..<s.length) {
         val c = s.byteAt(i).toInt()
         val start = isAsciiLetter(c) || c == '_'.code
         if (!start && (i == 0 || !(isAsciiDigit(c) || c == '.'.code))) return false

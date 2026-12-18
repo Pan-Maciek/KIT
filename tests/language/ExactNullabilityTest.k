@@ -49,7 +49,7 @@ fun uninitializedFieldReadHot() {
     val e = assertThrows {
         val done = HotH(false)
         var sum = 0
-        for (i in 0 until 200000) sum += peek(done)
+        for (i in 0..<200000) sum += peek(done)
         val result = sum + HotH(true).early
         assertThat(result).isEqualTo(0)
     }

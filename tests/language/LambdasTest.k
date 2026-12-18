@@ -172,7 +172,7 @@ private fun captureNestedTransitive(init: Int): Int {
 private fun captureLoopCells(): Int {
     val fns = Array<() -> Int>(4) { { 0 } }
     var outerVar = 0
-    for (i in 0 until 4) {
+    for (i in 0..<4) {
         var innerVar = i * 10
         fns[i] = {
             innerVar += 1
@@ -181,8 +181,8 @@ private fun captureLoopCells(): Int {
         }
     }
     var sum = 0
-    for (i in 0 until 4) sum += fns[i]()
-    for (i in 0 until 4) sum += fns[i]()
+    for (i in 0..<4) sum += fns[i]()
+    for (i in 0..<4) sum += fns[i]()
     return sum * 100 + outerVar
 }
 
@@ -256,7 +256,7 @@ private fun <A, B> lambdaThisPipe2(x: A, f: (A) -> B, g: (B) -> Int): Int = g(f(
 
 private fun lambdaThisGcStressClosures(): Int {
     var acc = 0
-    for (i in 0 until 50) {
+    for (i in 0..<50) {
         val label = "v"
         val f = { k: Int ->
             val tmp = LambdaThisBoxedStr(label)
@@ -378,7 +378,7 @@ fun listHigherOrderHelpers() {
 fun closuresCallInLoop() {
     val f: (Int) -> Int = { x -> x + 7 }
     var sum = 0
-    for (i in 0 until 100) sum += f(i)
+    for (i in 0..<100) sum += f(i)
     assertThat(sum).isEqualTo(5650)
 }
 

@@ -59,7 +59,7 @@ internal class AdaptLowering(private val lowerer: FnLowerer, private val out: Fn
         val args = ArrayList<String>()
         val sig = ArrayList<IrType>()
         sig.add(IrRefType(null, false))  // the closure environment parameter
-        for (i in 0 until to.params.size()) {
+        for (i in 0..<to.params.size()) {
             args.add(body.addParam("p$i", irTypeOf(to.params[i])))
             sig.add(openIrTypeValue(to.params[i], tps))
         }

@@ -10,7 +10,7 @@ TEST(front_ir_for_without_init_block) {
   };
   // A plain `..` loop branches straight into the body.
   CHECK(!has_block(compile_ok("fun f(n: Int) { for (i in 0..n) {} }"), "forinit"));
-  CHECK(has_block(compile_ok("fun f(n: Int) { for (i in 0 until n) {} }"), "forinit"));
+  CHECK(has_block(compile_ok("fun f(n: Int) { for (i in 0..<n) {} }"), "forinit"));
 }
 
 TEST(front_ir_roundtrip_and_shape) {

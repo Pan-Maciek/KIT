@@ -648,7 +648,7 @@ private fun checkArrayReg(vc: VerifyContext, r: Int, role: String): IrType? {
 
 // The index of the class's inline array field, -1 for none.
 fun inlineFieldIndex(c: ImgClass): Int {
-    for (i in 0 until c.fields.size()) if (c.fields[i].inlineArray) return i
+    for (i in 0..<c.fields.size()) if (c.fields[i].inlineArray) return i
     return -1
 }
 
@@ -834,7 +834,7 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
             vc.error("'${callee.name}' takes ${callee.typeParams.size()} type argument(s), got ${ci.typeArgs.size()}")
             return
         }
-        for (i in 0 until ci.typeArgs.size()) {
+        for (i in 0..<ci.typeArgs.size()) {
             val bound = callee.typeParams[i].bound
             if (bound == null || verifyIsVoid(bound)) continue
             val b = instantiateType(vc, bound, ci.typeArgs, callee.typeParams)
@@ -895,8 +895,8 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
             return
         }
         classArgs = ArrayList<IrType>()
-        for (i in 0 until cls.typeParams.size()) classArgs.add(ci.typeArgs[i])
-        for (i in cls.typeParams.size() until scope.size()) {
+        for (i in 0..<cls.typeParams.size()) classArgs.add(ci.typeArgs[i])
+        for (i in cls.typeParams.size()..<scope.size()) {
             val bound = scope[i].bound
             if (bound == null || verifyIsVoid(bound)) continue
             val b = instantiateType(vc, bound, ci.typeArgs, scope)
@@ -911,7 +911,7 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
         vc.error("'${cls.name}.${vm.name}' expects ${1 + vm.params.size()} argument(s) (including receiver), got ${ci.args.size()}")
     } else {
         checkTyped(vc, ci.args[0], owner, "receiver")
-        for (i in 0 until vm.params.size()) {
+        for (i in 0..<vm.params.size()) {
             val pt = instantiateType(vc, vm.params[i], ci.typeArgs, scope)
             if (pt != null) checkTyped(vc, ci.args[1 + i], pt, "argument ${i + 2}")
         }
@@ -967,7 +967,7 @@ private fun verifyClosureNew(vc: VerifyContext, ins: ImgInstr) {
         vc.error("'${callee.name}' takes ${callee.typeParams.size()} type argument(s), got ${ci.typeArgs.size()}")
         return
     }
-    for (i in 0 until ci.typeArgs.size()) {
+    for (i in 0..<ci.typeArgs.size()) {
         val bound = callee.typeParams[i].bound
         if (bound == null || verifyIsVoid(bound)) continue
         val b = instantiateType(vc, bound, ci.typeArgs, callee.typeParams)
@@ -978,7 +978,7 @@ private fun verifyClosureNew(vc: VerifyContext, ins: ImgInstr) {
     if (ci.args.size() != callee.captures.size()) {
         vc.error("'closure.new ${callee.name}' expects ${callee.captures.size()} capture(s), got ${ci.args.size()}")
     } else {
-        for (i in 0 until ci.args.size()) {
+        for (i in 0..<ci.args.size()) {
             val ct = instantiateType(vc, callee.captures[i], ci.typeArgs, callee.typeParams)
             if (ct != null) checkTyped(vc, ci.args[i], ct, "capture $i")
         }
@@ -1044,7 +1044,7 @@ private fun verifyClosureCall(vc: VerifyContext, ins: ImgInstr) {
     if (ci.args.size() != ft.params.size()) {
         vc.error("closure call expects ${ft.params.size()} argument(s), got ${ci.args.size()}")
     } else {
-        for (i in 0 until ci.args.size()) {
+        for (i in 0..<ci.args.size()) {
             checkTyped(vc, ci.args[i], ft.params[i], "argument ${i + 1}")
         }
     }

@@ -71,7 +71,7 @@ fun typeKey(t: IrType, tps: ArrayList<IrTypeParam>): String = when (t) {
     is IrFuncType -> {
         val sb = StringBuilder()
         sb.append("func((")
-        for (i in 0 until t.params.size()) {
+        for (i in 0..<t.params.size()) {
             if (i > 0) sb.append(';')
             sb.append(typeKey(t.params[i], tps))
         }

@@ -55,7 +55,7 @@ fun parseBundle(bytes: ReadOnlyArray<UByte>, path: String): DriverError!Manifest
 }
 
 private fun findEntry(entries: List<ZipEntry>, name: String): ZipEntry? {
-    for (i in 0 until entries.size()) {
+    for (i in 0..<entries.size()) {
         if (entries[i].name == name) return entries[i]
     }
     return null
@@ -68,7 +68,7 @@ private fun bundleOf(entries: List<ZipEntry>, path: String): DriverError!Manifes
     val m = try parseManifest(text, "$path!/$metaEntry", path, true)
     val image = findEntry(entries, imageEntry) ?: return DriverError("$path: error: missing $imageEntry")
     m.prebuilt = copyOfRange(image.data, 0, image.data.size)
-    for (i in 0 until entries.size()) {
+    for (i in 0..<entries.size()) {
         val e = entries[i]
         if (e.name.startsWith("src/") && e.name.endsWith(".k"))
             m.bundleSources.add(SourceFile("$path!/${e.name}", e.data, m.name, null))
@@ -84,7 +84,7 @@ fun readBundle(path: String): DriverError!Manifest {
 private fun tomlString(s: String): String {
     val out = StringBuilder()
     out.append('"')
-    for (i in 0 until s.length) {
+    for (i in 0..<s.length) {
         val c = s.byteAt(i).toInt()
         if (c == '"'.code || c == '\\'.code) out.append('\\')
         out.appendByte(s.byteAt(i))
@@ -164,7 +164,7 @@ private fun dependencyNames(m: Manifest): ArrayList<String> {
 
 private fun cycleError(stack: ArrayList<String>, name: String): DriverError {
     val cycle = StringBuilder()
-    for (i in stack.indexOf(name) until stack.size()) cycle.append("${stack[i]} -> ")
+    for (i in stack.indexOf(name)..<stack.size()) cycle.append("${stack[i]} -> ")
     return DriverError("error: module dependency cycle: ${cycle.toString()}$name")
 }
 
@@ -241,7 +241,7 @@ private fun collectSources(
     out: ArrayList<SourceFile>
 ): DriverError!Unit {
     val entries = try listDirectory(dir) catch { else -> return DriverError("error: cannot list '$dir'") }
-    for (i in 0 until entries.size()) {
+    for (i in 0..<entries.size()) {
         val e = entries[i]
         val path = joinPath(dir, e.name)
         if (e.isDirectory) {
@@ -289,7 +289,7 @@ fun loadProject(path: String, testLibrary: ArrayList<SourceFile>?): DriverError!
     val modules = loader.ordered
     val specs = ArrayList<ModuleSpec>()
     val files = ArrayList<SourceFile>()
-    for (i in 0 until modules.size()) {
+    for (i in 0..<modules.size()) {
         val m = modules[i]
         specs.add(ModuleSpec(m.name, dependencyNames(m)))
         if (m.fromBundle) {

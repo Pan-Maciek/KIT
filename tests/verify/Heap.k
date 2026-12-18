@@ -106,7 +106,7 @@ private fun heapNullModule(): IrModule {
 // `ret %retReg`, or a bare `ret` when retReg is "".
 private fun heapFn(m: IrModule, regs: String, retType: String, retReg: String, body: ArrayList<IrInstr>): IrModule {
     val e = addBlock(addFun(m, "f", retType, "", regs), "entry")
-    for (i in 0 until body.size()) e.add(body[i])
+    for (i in 0..<body.size()) e.add(body[i])
     if (retReg.isEmpty()) e.add(retVoid()) else e.add(ret(retReg))
     return m
 }

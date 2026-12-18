@@ -103,9 +103,9 @@ fun main() {
     var sum = 0L
     for (step in 0..<3) {
         val next = ArrayList<Long>()
-        for (j in 0 until frontier.size()) {
+        for (j in 0..<frontier.size()) {
             val value = frontier[j]
-            for (k in 0 until buttons.size()) {
+            for (k in 0..<buttons.size()) {
                 val result = buttons[k].apply(value)
                 if (seen.add(result)) {
                     next.add(result)
@@ -123,7 +123,7 @@ fun main() {
     var sumAll = 0L
     while (queue.isNotEmpty()) {
         val value = queue.removeFirst()
-        for (k in 0 until buttons.size()) {
+        for (k in 0..<buttons.size()) {
             var result = buttons[k].apply(value.toLong())
             if (result > 9999L) result = value.toLong()
             val next = result.toInt()

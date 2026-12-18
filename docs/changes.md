@@ -369,6 +369,11 @@ Design: [developer tooling](design/tooling.md).
   subcommands are in [Commands.k](../compiler/cli/Commands.k). `kit query diagnostics` prints errors and the analysis
   warnings (redundant `!!`/casts/safe calls, unused imports and variables) with codes and locations, without editing;
   the warnings come from `AnalysisBuilder` and `CodeActions` in [compiler/analysis](../compiler/analysis/).
+- **TODOs.** `TODO()` / `TODO(reason)` are plain std functions in [Panic.k](../std/kit/core/Panic.k) returning
+  `Nothing`. `kit todos` (`cmdTodos`, `todosOutcome` in [QueryCommand.k](../compiler/cli/QueryCommand.k)) lists the
+  references of those definitions from the `AnalysisIndex` (resolution, not text), plus `TODO: text` entries of the
+  lexer's comment trivia (`todoCommentSites`; string literals never match). Test:
+  `toolingCheckTodos` in [DocQueryTest.k](../tests/tooling/DocQueryTest.k).
 - **Editors.** [editors/vscode](../editors/vscode/README.md) and [editors/zed](../editors/zed/README.md). VS Code
   depends on the output of `kit test --list --json` and `kit test --json`, on the CodeLens commands `kit.runFile`
   and `kit.runTest` with arguments `[uri, name]` (`lspCodeLenses`), and on `file:line:col: error: message` lines

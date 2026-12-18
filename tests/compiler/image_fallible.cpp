@@ -17,7 +17,7 @@ namespace {
 const char* kDriver = R"(import kit.collection.*;
 private fun regList(names: Array<String>, types: Array<String>): ArrayList<IrReg> {
     val out = ArrayList<IrReg>()
-    for (i in 0 until names.size) out.add(IrReg(names[i], IrTypes.parse(types[i])))
+    for (i in 0..<names.size) out.add(IrReg(names[i], IrTypes.parse(types[i])))
     return out
 }
 

@@ -12,6 +12,6 @@ fun sum(values: ArrayList<Int>, rounds: Int): Int {
 
 fun main(rounds: Int): Int {
     val values = ArrayList<Int>()
-    for (i in 0 until 256) values.add(i)
+    for (i in 0..<256) values.add(i)
     return sum(values, rounds)
 }

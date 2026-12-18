@@ -455,7 +455,7 @@ private fun writeImgInstr(sink: ByteSink, i: ImgInstr) {
 private fun fnv1a64(sink: ByteSink): ULong {
     var h = 14695981039346656037uL
     val n = sink.size()
-    for (i in 0 until n) {
+    for (i in 0..<n) {
         h = (h xor sink.byteAt(i).toULong()) * 1099511628211uL
     }
     return h

@@ -58,7 +58,7 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
     checkTypeWf(vc, fn.ret, "return value")
     if (verifyIsByref(fn.ret)) vc.error("a function cannot return a byref")
 
-    for (i in 0 until fn.captures.size()) {
+    for (i in 0..<fn.captures.size()) {
         val ct = fn.captures[i]
         if (!verifyIsRegisterType(ct) || verifyIsByref(ct)) {
             vc.error("capture $i has type ${ct.render()}")
@@ -132,7 +132,7 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
             vc.error("empty block (must end in a terminator)")
             continue
         }
-        for (i in 0 until b.instrs.size()) {
+        for (i in 0..<b.instrs.size()) {
             val ins = b.instrs[i]
             vc.instr = ins
             val last = i + 1 == b.instrs.size()
@@ -163,7 +163,7 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
 // not generic, and a register that can hold an instance of it.
 private fun checkHandlers(vc: VerifyContext, fn: ImgFunction) {
     val nblocks = fn.blocks.size()
-    for (i in 0 until fn.handlers.size()) {
+    for (i in 0..<fn.handlers.size()) {
         val h = fn.handlers[i]
         if (h.startBlock < 0 || h.startBlock >= h.endBlock || h.endBlock > nblocks) {
             vc.error("handler $i: invalid block range [${h.startBlock}, ${h.endBlock}) of $nblocks blocks")
@@ -319,7 +319,7 @@ private fun assignmentFlow(
     var changed = !reached[s]
     reached[s] = true
     val targetBits = inBits[s]
-    for (w in 0 until from.size()) {
+    for (w in 0..<from.size()) {
         var bits = from[w]
         if (def in 0..<nregs && def / 64 == w) bits = bits or (1uL shl (def % 64))
         val v = targetBits[w] and bits
@@ -350,17 +350,17 @@ private fun checkDefiniteAssignment(vc: VerifyContext, fn: ImgFunction) {
     val inBits = ArrayList<ArrayList<ULong>>()
     val reached = ArrayList<Boolean>()
     val queued = ArrayList<Boolean>()
-    for (bi in 0 until nblocks) {
+    for (bi in 0..<nblocks) {
         val wordList = ArrayList<ULong>()
-        for (w in 0 until nwords) wordList.add(allOnes)
+        for (w in 0..<nwords) wordList.add(allOnes)
         inBits.add(wordList)
         reached.add(false)
         queued.add(false)
     }
 
     val entryBits = ArrayList<ULong>()
-    for (w in 0 until nwords) entryBits.add(0uL)
-    for (r in 0 until fn.numParams) bitSet(entryBits, r)
+    for (w in 0..<nwords) entryBits.add(0uL)
+    for (r in 0..<fn.numParams) bitSet(entryBits, r)
     inBits[0] = entryBits
     reached[0] = true
 
@@ -375,13 +375,13 @@ private fun checkDefiniteAssignment(vc: VerifyContext, fn: ImgFunction) {
         queued[b] = false
 
         val cur = ArrayList<ULong>()
-        for (w in 0 until nwords) cur.add(inBits[b][w])
+        for (w in 0..<nwords) cur.add(inBits[b][w])
         for (ins in fn.blocks[b].instrs) {
             // A fallible call writes its result on the `ok` edge only.
             if (!isTryCall(ins.op) && ins.dst != kImgNoReg && ins.dst < nregs) bitSet(cur, ins.dst)
         }
         collectSuccessors(fn, fn.blocks[b], succ)
-        for (si in 0 until succ.size()) assignmentFlow(succ[si], cur, edgeDef(fn, fn.blocks[b], si), nregs, inBits, reached, queued, work)
+        for (si in 0..<succ.size()) assignmentFlow(succ[si], cur, edgeDef(fn, fn.blocks[b], si), nregs, inBits, reached, queued, work)
         // Exceptional edges: a covered block may be left from its first instruction on, so a handler sees
         // what was assigned on entry of the block, plus the exception.
         for (h in fn.handlers) {
@@ -390,11 +390,11 @@ private fun checkDefiniteAssignment(vc: VerifyContext, fn: ImgFunction) {
     }
 
     val reads = ArrayList<Int>()
-    for (bi in 0 until nblocks) {
+    for (bi in 0..<nblocks) {
         if (!reached[bi]) continue
         vc.block = fn.blocks[bi]
         val cur = ArrayList<ULong>()
-        for (w in 0 until nwords) cur.add(inBits[bi][w])
+        for (w in 0..<nwords) cur.add(inBits[bi][w])
         for (ins in fn.blocks[bi].instrs) {
             vc.instr = ins
             collectReads(fn, ins, reads)
@@ -433,7 +433,7 @@ private fun checkDefaults(vc: VerifyContext, fn: ImgFunction) {
             // The stored value is the last read of both store shapes.
             val stored = ins.op == Opcode.FieldStore || ins.op == Opcode.ArrayStore
             val n = if (stored) reads.size() - 1 else reads.size()
-            for (i in 0 until n) {
+            for (i in 0..<n) {
                 val r = reads[i]
                 if (r in cleared) {
                     vc.error("register %${fn.regs[r].name} of non-null type holds 'default': " +
@@ -570,7 +570,7 @@ private fun ctorMergeTrack(into: ArrayList<ULong>, from: ArrayList<ULong>, tr: C
     val off = tr.off
     if ((from[off] and 1uL) == 0uL) return false
     if ((into[off] and 1uL) == 0uL) {
-        for (i in 0 until 1 + 2 * tr.nw) into[off + i] = from[off + i]
+        for (i in 0..<1 + 2 * tr.nw) into[off + i] = from[off + i]
         return true
     }
     var changed = false
@@ -579,7 +579,7 @@ private fun ctorMergeTrack(into: ArrayList<ULong>, from: ArrayList<ULong>, tr: C
         into[off] = flags
         changed = true
     }
-    for (w in 0 until tr.nw) {
+    for (w in 0..<tr.nw) {
         val may = into[off + 1 + w] or from[off + 1 + w]
         if (may != into[off + 1 + w]) {
             into[off + 1 + w] = may
@@ -625,7 +625,7 @@ private fun containsReg(regs: ArrayList<Int>, r: Int): Boolean {
 private fun freshClassNames(fn: ImgFunction): ArrayList<String> {
     val n = fn.regs.size()
     val names = ArrayList<String>()
-    for (r in 0 until n) names.add(if (r < fn.numParams) "!" else "")
+    for (r in 0..<n) names.add(if (r < fn.numParams) "!" else "")
     for (h in fn.handlers) {
         if (h.exReg in 0..<n) names[h.exReg] = "!"
     }
@@ -666,7 +666,7 @@ private fun ctorTracks(vc: VerifyContext, fn: ImgFunction): ArrayList<CtorTrack>
     val names = freshClassNames(fn)
     val initIdx = classOfMember(vc, fn, "::init")
     var off = 0
-    for (r in fn.numParams until fn.regs.size()) {
+    for (r in fn.numParams..<fn.regs.size()) {
         val name = names[r]
         if (name.isEmpty() || name == "!") continue
         val ci = vc.findClass(name)
@@ -778,7 +778,7 @@ private fun ctorTransfer(
         if (!handled && allocated && (returns || containsReg(reads, r))) {
             // Any other use lets the object be seen: its readonly fields must all be stored by now.
             var missing = ""
-            for (o in 0 until tr.nro) {
+            for (o in 0..<tr.nro) {
                 if (!ctorBitTest(st, mustBase, o)) {
                     missing = if (missing.isEmpty()) tr.names[o] else "$missing, ${tr.names[o]}"
                     ctorBitSet(st, mustBase, o)  // reported once
@@ -793,7 +793,7 @@ private fun ctorTransfer(
 
         if (ins.dst == r && (ins.op == Opcode.New || ins.op == Opcode.NewInline)) {
             st[tr.off] = 1uL
-            for (w in 0 until 2 * tr.nw) st[tr.off + 1 + w] = 0uL
+            for (w in 0..<2 * tr.nw) st[tr.off + 1 + w] = 0uL
         }
     }
 }
@@ -811,9 +811,9 @@ private fun checkConstruction(vc: VerifyContext, fn: ImgFunction) {
     val inStates = ArrayList<ArrayList<ULong>>()
     val reached = ArrayList<Boolean>()
     val queued = ArrayList<Boolean>()
-    for (bi in 0 until nblocks) {
+    for (bi in 0..<nblocks) {
         val st = ArrayList<ULong>()
-        for (i in 0 until total) st.add(0uL)
+        for (i in 0..<total) st.add(0uL)
         inStates.add(st)
         reached.add(false)
         queued.add(false)
@@ -844,14 +844,14 @@ private fun checkConstruction(vc: VerifyContext, fn: ImgFunction) {
             if (covered) ctorMerge(acc, cur, tracks)
         }
         collectSuccessors(fn, fn.blocks[b], succ)
-        for (si in 0 until succ.size()) ctorFlow(succ[si], cur, tracks, inStates, reached, queued, work)
+        for (si in 0..<succ.size()) ctorFlow(succ[si], cur, tracks, inStates, reached, queued, work)
         for (h in fn.handlers) {
             if (b >= h.startBlock && b < h.endBlock) ctorFlow(h.handlerBlock, acc, tracks, inStates, reached, queued, work)
         }
     }
 
     // An unreachable block starts with no live object, so it cannot store to a fresh one it never allocates.
-    for (bi in 0 until nblocks) {
+    for (bi in 0..<nblocks) {
         vc.block = fn.blocks[bi]
         val cur = ctorCopy(inStates[bi])
         for (ins in fn.blocks[bi].instrs) {

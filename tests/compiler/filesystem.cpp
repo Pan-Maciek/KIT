@@ -16,7 +16,7 @@ TEST(front_directory_natives) {
     fun main() {
       val dir = "@DIR@"
       val entries = try! listDirectory(dir)
-      for (i in 0 until entries.size()) {
+      for (i in 0..<entries.size()) {
         val e = entries.get(i)
         println("${e.name} ${e.isDirectory} ${e.isFile}")
       }

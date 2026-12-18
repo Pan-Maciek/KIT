@@ -131,7 +131,7 @@ TEST(trait_dispatch_colors_many_traits) {
         val others = Others()
         val bs = arrayOf<B>(all, some, ByB(all))
         var total = 0
-        for (i in 0 until 600) {
+        for (i in 0..<600) {
             total += useA(all) + useA(others)
             total += useB(bs[i % 3])
             total += useC(all) + useC(others)
@@ -458,7 +458,7 @@ TEST(trait_dispatch_uniform_trait_fields) {
         val b: Expr = Add(2, a, IntLit(3, 6L))
         val c: Expr = Neg(true, 99L, b, 4)
         var total = 0
-        for (i in 0 until 400) {
+        for (i in 0..<400) {
             total += touch(a, i % 10) + touch(b, i % 10) + touch(c, i % 10)
         }
         if (c.render() != "-5+6") total -= 1000000
@@ -506,7 +506,7 @@ TEST(trait_dispatch_uniform_lateinit_traps) {
         val p: Named = Plain(1)
         val o: Named = Other("zz")
         var r = 0
-        for (i in 0 until 50) {
+        for (i in 0..<50) {
             try {
                 r += read(p)
             } catch (e: Exception) {
@@ -536,7 +536,7 @@ TEST(trait_dispatch_uniform_ref_setter_barrier) {
     class H2(val extra: Long, val id: Int) : Holder
     fun churn(n: Int): Int {
         var s = 0
-        for (i in 0 until n) {
+        for (i in 0..<n) {
             val a = Array<Int>(16) { it + i }
             s += a.size
         }
@@ -550,7 +550,7 @@ TEST(trait_dispatch_uniform_ref_setter_barrier) {
         val hs = arrayOf<Holder>(H1(1), H2(2L, 2))
         churn(3000)
         var r = 0
-        for (i in 0 until 60) {
+        for (i in 0..<60) {
             for (h in hs) {
                 fill(h, i)
                 churn(20)
@@ -587,7 +587,7 @@ TEST(trait_dispatch_uniform_falls_back) {
           val a: Counter = Plain()
           val b: Counter = Doubled()
           var r = 0
-          for (i in 0 until 300) r += bump(a) + bump(b)
+          for (i in 0..<300) r += bump(a) + bump(b)
           return r
       }
     )kit");
@@ -605,7 +605,7 @@ TEST(trait_dispatch_uniform_falls_back) {
           val b = Base("hello")
           val w = Wrapper(b)
           var r = 0
-          for (i in 0 until 300) r += len(b) + len(w) + len(Wrapper(w))
+          for (i in 0..<300) r += len(b) + len(w) + len(Wrapper(w))
           return r
       }
     )kit");
@@ -629,7 +629,7 @@ TEST(trait_dispatch_uniform_falls_back) {
           val b = OnlyQ()
           val c = PQ()
           var r = 0
-          for (i in 0 until 300) r += addP(a) + addP(c) + addQ(b) + addQ(c)
+          for (i in 0..<300) r += addP(a) + addP(c) + addQ(b) + addQ(c)
           return r
       }
     )kit");

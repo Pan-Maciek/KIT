@@ -77,6 +77,10 @@ fun main(args: Array<String>) {
         cmdQuery(args)
         return
     }
+    if (cmd == "todos") {
+        cmdTodos(args)
+        return
+    }
     if (cmd == "refactor") {
         cmdRefactor(args)
         return
@@ -286,7 +290,7 @@ fun runCompileCommand(args: Array<String>) {
         for (f in bundled) addSource(f.source, f.filename, 0, diags, program)
         program.numStdlibFiles = bundled.size()
     }
-    for (k in 0 until srcPaths.size()) loadFile(srcPaths[k], srcModules[k], diags, program)
+    for (k in 0..<srcPaths.size()) loadFile(srcPaths[k], srcModules[k], diags, program)
 
     checkSources(program, diags)
 
@@ -366,7 +370,7 @@ private fun splitResource(spec: String, expected: String): (name: String, path: 
 // Every file under `dir`, in path order; `prefix` is its path inside the archive.
 private fun addZipEntries(dir: String, prefix: String, out: ArrayList<ZipEntry>) {
     val listing = try listDirectory(dir) catch { else -> exitWithError("kitc: cannot list '$dir'") }
-    for (i in 0 until listing.size()) {
+    for (i in 0..<listing.size()) {
         val e = listing[i]
         val path = joinPath(dir, e.name)
         if (e.isDirectory) {
@@ -547,7 +551,7 @@ private fun splitComma(s: String): ArrayList<String> {
 // Every `--deps` entry names a given module, and dependencies have no cycles.
 private fun checkModuleGraph(program: Program) {
     val n = program.moduleNames.size()
-    for (m in 0 until n) {
+    for (m in 0..<n) {
         for (d in program.moduleDeps[m]) {
             val k = program.moduleIndex(d)
             if (k == null) {
@@ -558,7 +562,7 @@ private fun checkModuleGraph(program: Program) {
     }
     // 0: unvisited, 1: on the current path, 2: done.
     val state = Array<Int>(n)
-    for (m in 0 until n) {
+    for (m in 0..<n) {
         val cycle = findCycle(program, m, state)
         if (!cycle.isEmpty()) {
             eprintln("kitc: module dependency cycle: $cycle")

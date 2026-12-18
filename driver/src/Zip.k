@@ -25,13 +25,13 @@ private val dosDate: UShort = 33u       // 1980-01-01, the earliest DOS date
 
 private val crcTable: ImmutableArray<UInt> = ImmutableArray(256) { i ->
     var c = i.toUInt()
-    for (k in 0 until 8) c = if ((c and 1u) != 0u) 0xedb88320u xor (c shr 1) else c shr 1
+    for (k in 0..<8) c = if ((c and 1u) != 0u) 0xedb88320u xor (c shr 1) else c shr 1
     c
 }
 
 fun crc32(bytes: ReadOnlyArray<UByte>): UInt {
     var c = 0xffffffffu
-    for (i in 0 until bytes.size) c = crcTable[((c xor bytes[i].toUInt()) and 0xFFu).toInt()] xor (c shr 8)
+    for (i in 0..<bytes.size) c = crcTable[((c xor bytes[i].toUInt()) and 0xFFu).toInt()] xor (c shr 8)
     return c.inv()
 }
 
@@ -56,7 +56,7 @@ fun validEntryName(name: String): Boolean {
 fun writeZip(entries: List<ZipEntry>): ImmutableArray<UByte> {
     val out = ByteBuffer()
     val central = ByteBuffer()
-    for (i in 0 until entries.size()) {
+    for (i in 0..<entries.size()) {
         val e = entries[i]
         val name = e.name.toByteArray()
         val offset = out.size.toUInt()
@@ -141,7 +141,7 @@ fun readZip(b: ReadOnlyArray<UByte>): DriverError!List<ZipEntry> {
     val entries = ArrayList<ZipEntry>()
     val seen = HashSet<String>()
     var at = cdOffset.toInt()
-    for (i in 0 until count) {
+    for (i in 0..<count) {
         if ((at + centralSize).toULong() > cdEnd || readUInt(b, at) != centralSig)
             return invalid("bad central directory entry")
         val flags = u16(b, at + 8)
@@ -178,7 +178,7 @@ fun readZip(b: ReadOnlyArray<UByte>): DriverError!List<ZipEntry> {
         if (u16(b, header + 8) != method || u16(b, header + 26) != nameLen)
             return invalid("'$name': local header does not match the central directory")
         if (data.toULong() + usize.toULong() > cdOffset.toULong()) return invalid("'$name': data out of bounds")
-        for (k in 0 until nameLen) {
+        for (k in 0..<nameLen) {
             if (b[header + localSize + k] != nameBytes[k])
                 return invalid("'$name': local header does not match the central directory")
         }

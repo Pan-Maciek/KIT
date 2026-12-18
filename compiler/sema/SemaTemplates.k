@@ -32,7 +32,7 @@ class TemplateChecker(val body: BodyChecker) {
     // `a + b + c ...`, left to right.
     private fun addChain(parts: ArrayList<Expr>): Expr {
         var concat = parts[0]
-        for (i in 1 until parts.size()) {
+        for (i in 1..<parts.size()) {
             val s = parts[i]
             val add = BinaryExpr(s.loc, BinaryOp.Add, concat, s)
             add.type = if (concat.type.isNothing() || s.type.isNothing()) tc.nothingT else tc.stringT
@@ -65,17 +65,18 @@ class TemplateChecker(val body: BodyChecker) {
             val take = if (merged.size() - at < room) merged.size() - at else room
             val group = ArrayList<Expr>()
             if (first != null) group.add(first)
-            for (k in 0 until take) group.add(merged[at + k])
+            for (k in 0..<take) group.add(merged[at + k])
             at += take
             acc = if (group.size() == 1) group[0] else if (group.size() == 2) addChain(group) else concatCall(group)
         }
         return acc!!
     }
 
-    // `concatStrings(parts...)`: std overloads it for three and four Strings.
+    // `concatStrings3(a, b, c)` or `concatStrings4(a, b, c, d)` from std.
     private fun concatCall(parts: ArrayList<Expr>): Expr {
         var fn: FunSym? = null
-        val set = checker.topLevel.overloads["kit.core.concatStrings"] ?: checker.topLevel.overloads["concatStrings"]
+        val name = "concatStrings" + stringOf(parts.size())
+        val set = checker.topLevel.overloads["kit.core." + name] ?: checker.topLevel.overloads[name]
         if (set != null) {
             for (f in set) if (prog.isStdlib(f.fileId) && f.params.size() == parts.size()) fn = f
         }

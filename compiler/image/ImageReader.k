@@ -274,7 +274,7 @@ private class ImgReader(
 
 private fun imageChecksum(bytes: ReadOnlyArray<UByte>): ULong {
     var h = 14695981039346656037uL
-    for (i in 0 until bytes.size) {
+    for (i in 0..<bytes.size) {
         val b = if (i in kChecksumAt..<kChecksumAt + 8) 0uL else bytes[i].toULong()
         h = (h xor b) * 1099511628211uL
     }
@@ -391,7 +391,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
     fun readStrings(sec: ImgSectionEntry) {
         val r = sectionReader(sec, "strings")
         val n = r.count(4, "string")
-        for (i in 0 until n) {
+        for (i in 0..<n) {
             val lenU = r.u32()
             if (lenU > 2147483647u) {
                 corrupt("strings: string length $lenU exceeds range")
@@ -404,7 +404,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
     fun readTypes(sec: ImgSectionEntry) {
         val r = sectionReader(sec, "types")
         val n = r.count(1, "type")
-        for (i in 0 until n) {
+        for (i in 0..<n) {
             val rawTag = r.u8()
             val nullable = (rawTag and kTagNullable) != 0
             val tag = rawTag and 0x7F
@@ -419,7 +419,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                 }
                 val args = ArrayList<IrType>()
                 val argCount = r.count(4, "type argument")
-                for (k in 0 until argCount) {
+                for (k in 0..<argCount) {
                     val ai = r.u32()
                     if (ai >= types.size().toUInt()) {
                         corrupt("types: argument of type $i is not an earlier type")
@@ -497,7 +497,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                 }
                 val paramCount = r.count(4, "function parameter")
                 val params = ArrayList<IrType>()
-                for (k in 0 until paramCount) {
+                for (k in 0..<paramCount) {
                     val pi = r.u32()
                     if (pi >= types.size().toUInt()) {
                         corrupt("types: parameter of type $i is not an earlier type")
@@ -519,7 +519,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
     fun readRefs(sec: ImgSectionEntry) {
         val r = sectionReader(sec, "references")
         val n = r.count(12, "reference")
-        for (i in 0 until n) {
+        for (i in 0..<n) {
             val callee = str(r.u32())
             val method = str(r.u32())
             val sig = str(r.u32())
@@ -553,7 +553,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
     private fun readTypeList(r: ImgReader): ArrayList<IrType> {
         val n = r.count(4, "type")
         val out = ArrayList<IrType>()
-        for (i in 0 until n) {
+        for (i in 0..<n) {
             out.add(type(r.u32()))
         }
         return out
@@ -562,7 +562,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
     private fun readTypeParams(r: ImgReader, numThis: Int): ArrayList<IrTypeParam> {
         val n = r.count(8, "type parameter")
         val out = ArrayList<IrTypeParam>()
-        for (i in 0 until n) {
+        for (i in 0..<n) {
             val name = str(r.u32())
             val b = r.u32()
             val bound: IrType? = if (b == kNoBound) null else type(b)
@@ -576,7 +576,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
         val n = r.count(13, "module")
         val out = ArrayList<ImgModuleDef>()
         val seen = HashSet<String>()
-        for (i in 0 until n) {
+        for (i in 0..<n) {
             val name = str(r.u32())
             val version = str(r.u32())
             val imp = r.u8()
@@ -585,7 +585,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             }
             val depCount = r.count(4, "dependency")
             val deps = ArrayList<String>()
-            for (k in 0 until depCount) {
+            for (k in 0..<depCount) {
                 deps.add(str(r.u32()))
             }
             if (name.isEmpty() || !seen.add(name)) {
@@ -601,7 +601,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
         val r = sectionReader(sec, "globals")
         val n = r.count(12, "global")
         val out = ArrayList<ImgGlobal>()
-        for (i in 0 until n) {
+        for (i in 0..<n) {
             val name = str(r.u32())
             val ty = type(r.u32())
             val init = str(r.u32())
@@ -617,7 +617,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
         val r = sectionReader(sec, "classes")
         val n = r.count(42, "class")
         val out = ArrayList<ImgClass>()
-        for (i in 0 until n) {
+        for (i in 0..<n) {
             val name = str(r.u32())
             val flags = r.u8()
             if ((flags and 15.inv()) != 0) {
@@ -626,10 +626,10 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             val parent = str(r.u32())
             val siCount = r.count(4, "super-interface")
             val superIfaces = ArrayList<String>()
-            for (k in 0 until siCount) superIfaces.add(str(r.u32()))
+            for (k in 0..<siCount) superIfaces.add(str(r.u32()))
             val fieldCount = r.count(9, "field")
             val fields = ArrayList<ImgField>()
-            for (k in 0 until fieldCount) {
+            for (k in 0..<fieldCount) {
                 val fn = str(r.u32())
                 val ft = type(r.u32())
                 val fieldFlags = r.u8()
@@ -640,7 +640,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             }
             val vdCount = r.count(16, "virtual method")
             val vdecls = ArrayList<ImgVMethod>()
-            for (k in 0 until vdCount) {
+            for (k in 0..<vdCount) {
                 val vn = str(r.u32())
                 val impl = str(r.u32())
                 val ret = type(r.u32())
@@ -655,17 +655,17 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             }
             val ovCount = r.count(16, "override")
             val overrides = ArrayList<ImgOverride>()
-            for (k in 0 until ovCount) {
+            for (k in 0..<ovCount) {
                 overrides.add(ImgOverride(str(r.u32()), str(r.u32()), str(r.u32()), str(r.u32())))
             }
             val iiCount = r.count(12, "iface impl")
             val ifaceImpls = ArrayList<ImgIfaceImpl>()
-            for (k in 0 until iiCount) {
+            for (k in 0..<iiCount) {
                 val iface = str(r.u32())
                 val ifaceArgs = readTypeList(r)
                 val entryCount = r.count(12, "iface entry")
                 val entries = ArrayList<ImgIfaceEntry>()
-                for (j in 0 until entryCount) {
+                for (j in 0..<entryCount) {
                     entries.add(ImgIfaceEntry(str(r.u32()), str(r.u32()), str(r.u32())))
                 }
                 ifaceImpls.add(ImgIfaceImpl(iface, ifaceArgs, entries))
@@ -674,7 +674,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             val parentArgs = readTypeList(r)
             val saCount = r.count(4, "super-interface argument list")
             val superIfaceArgs = ArrayList<ArrayList<IrType>>()
-            for (k in 0 until saCount) {
+            for (k in 0..<saCount) {
                 superIfaceArgs.add(readTypeList(r))
             }
             val meta = readMeta(r)
@@ -702,7 +702,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
         val r = sectionReader(sec, "structs")
         val n = r.count(24, "struct")
         val out = ArrayList<ImgStruct>()
-        for (i in 0 until n) {
+        for (i in 0..<n) {
             val name = str(r.u32())
             val size = r.u32()
             val align = r.u32()
@@ -710,7 +710,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             val hashFn = str(r.u32())
             val fieldCount = r.count(12, "struct field")
             val fields = ArrayList<ImgStructField>()
-            for (k in 0 until fieldCount) {
+            for (k in 0..<fieldCount) {
                 val fn = str(r.u32())
                 val ft = type(r.u32())
                 val offset = r.u32()
@@ -730,7 +730,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
         val r = sectionReader(sec, "functions")
         val n = r.count(55, "function")
         val out = ArrayList<ImgFunction>()
-        for (i in 0 until n) {
+        for (i in 0..<n) {
             val name = str(r.u32())
             val ret = type(r.u32())
             val numParamsU = r.u32()
@@ -756,12 +756,12 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                 corrupt("function '$name': more parameters than registers")
             }
             val regs = ArrayList<IrReg>()
-            for (k in 0 until regCount) {
+            for (k in 0..<regCount) {
                 regs.add(IrReg(str(r.u32()), type(r.u32())))
             }
             val strCount = r.count(4, "string literal")
             val fnStrings = ArrayList<String>()
-            for (k in 0 until strCount) fnStrings.add(str(r.u32()))
+            for (k in 0..<strCount) fnStrings.add(str(r.u32()))
             val bindingName = str(r.u32())
             if ((!bindingName.isEmpty() && (bindingKind == BindingKind.None || !isIrIdentifier(bindingName))) ||
                 ((bindingKind == BindingKind.C || bindingKind == BindingKind.Intrinsic) && bindingName.isEmpty())) {
@@ -770,7 +770,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             val meta = readMeta(r)
             val callCount = r.count(12, "call")
             val calls = ArrayList<ImgCall>()
-            for (k in 0 until callCount) {
+            for (k in 0..<callCount) {
                 val refIdx = r.u32()
                 if (refIdx >= refs.size().toUInt()) {
                     corrupt("function '$name': reference index $refIdx out of range")
@@ -778,7 +778,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                 val mr = refs[refIdx.toInt()]
                 val argCount = r.count(2, "argument")
                 val args = ArrayList<Int>()
-                for (j in 0 until argCount) args.add(r.u16())
+                for (j in 0..<argCount) args.add(r.u16())
                 val typeArgs = readTypeList(r)
                 var errReg: Int? = null
                 var okBlock = 0
@@ -793,23 +793,23 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             }
             val memberCount = r.count(12, "member")
             val members = ArrayList<ImgMember>()
-            for (k in 0 until memberCount) {
+            for (k in 0..<memberCount) {
                 members.add(ImgMember(str(r.u32()), str(r.u32()), readTypeList(r)))
             }
             val globalCount = r.count(4, "global ref")
             val fnGlobals = ArrayList<String>()
-            for (k in 0 until globalCount) fnGlobals.add(str(r.u32()))
+            for (k in 0..<globalCount) fnGlobals.add(str(r.u32()))
             val typeOps = readTypeList(r)
             val constCount = r.count(8, "constant")
             val consts = ArrayList<Long>()
-            for (k in 0 until constCount) consts.add(r.u64().toLong())
+            for (k in 0..<constCount) consts.add(r.u64().toLong())
             val swCount = r.count(6, "switch")
             val switches = ArrayList<ImgSwitch>()
-            for (k in 0 until swCount) {
+            for (k in 0..<swCount) {
                 val defBlock = r.u16()
                 val caseCount = r.count(6, "switch case")
                 val cases = ArrayList<ImgSwitchCase>()
-                for (j in 0 until caseCount) {
+                for (j in 0..<caseCount) {
                     val v = r.u32().toInt()
                     val t = r.u16()
                     cases.add(ImgSwitchCase(v, t))
@@ -818,7 +818,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             }
             val handlers = ArrayList<ImgHandler>()
             val handlerCount = r.count(12, "exception handler")
-            for (k in 0 until handlerCount) {
+            for (k in 0..<handlerCount) {
                 val start = r.u16()
                 val end = r.u16()
                 val cls = str(r.u32())
@@ -831,7 +831,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                 corrupt("function '$name': too many blocks")
             }
             val blocks = ArrayList<ImgBlock>()
-            for (k in 0 until blockCount) {
+            for (k in 0..<blockCount) {
                 val label = str(r.u32())
                 val instrCount = r.count(1, "instruction")
                 val byteLenU = r.u32()
@@ -840,7 +840,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                 }
                 val code = r.sub(byteLenU.toInt(), "function '$name': instruction stream")
                 val instrs = ArrayList<ImgInstr>()
-                for (j in 0 until instrCount) {
+                for (j in 0..<instrCount) {
                     instrs.add(readInstr(code, name))
                 }
                 code.expectEnd()
@@ -863,7 +863,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
     private fun readSourcePositions(r: ImgReader, fnName: String, blocks: ArrayList<ImgBlock>): ArrayList<String> {
         val count = r.count(4, "source file")
         val sources = ArrayList<String>()
-        for (k in 0 until count) sources.add(str(r.u32()))
+        for (k in 0..<count) sources.add(str(r.u32()))
         if (count > 65536) corrupt("function '$fnName': too many source files")
         val byteLen = r.u32()
         if (byteLen > 2147483647u) corrupt("function '$fnName': position table length overflow")
@@ -1071,7 +1071,7 @@ private fun decodeImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): I
     val table = ImgReader(bytes, kHeaderSize, tableEnd, "section table")
     val sections = ArrayList<ImgSectionEntry>()
     val known = arrayOfNulls<ImgSectionEntry>(SectionKind.entries.size)
-    for (i in 0 until sectionCount.toInt()) {
+    for (i in 0..<sectionCount.toInt()) {
         val kindU = table.u32()
         val secFlags = table.u32()
         if (secFlags != 0u) return ImageError("corrupt image: unknown section flags")

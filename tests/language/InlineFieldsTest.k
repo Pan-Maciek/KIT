@@ -39,11 +39,11 @@ fun inlineArrayGc() {
     val last = Array<Int>(64) { -1 }
     var total = 0
     var expected = 0
-    for (round in 0 until 3000) {
+    for (round in 0..<3000) {
         keep[round % 64] = InlineGcCell(round % 64, round % 17)
         last[round % 64] = round
         if (round % 50 == 0) {
-            for (j in 0 until 64) {
+            for (j in 0..<64) {
                 val x = keep[j]
                 if (x != null) {
                     val r = x.check()
@@ -79,7 +79,7 @@ class InlineBytes(val tag: Int, n: Int) {
 
 class InlineInts(n: Int) {
     private inline val a = Array<Int>(n)
-    fun fill() { for (i in 0 until a.size) a[i] = i * i; a[0] += 5; a[1]++ }
+    fun fill() { for (i in 0..<a.size) a[i] = i * i; a[0] += 5; a[1]++ }
     fun at(i: Int): Int = a[i]
 }
 

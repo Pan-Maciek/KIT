@@ -7,7 +7,7 @@ import kit.core.*
 
 fun scrape(r: Registry): String {
     val sb = StringBuilder()
-    for (i in 0 until r.size()) {
+    for (i in 0..<r.size()) {
         sb.append("# ")
         sb.append(line(r.at(i)))
         sb.append("\n")

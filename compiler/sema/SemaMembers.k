@@ -75,7 +75,7 @@ class MemberLookup(val checker: Checker) {
     // `own`: the function's type parameters (others are its class's).
     internal fun sigKey(types: ArrayList<SemType>, own: ArrayList<TypeParamSym>): String {
         val sb = StringBuilder()
-        for (i in 0 until types.size()) {
+        for (i in 0..<types.size()) {
             if (i > 0) sb.append("\$")
             appendSig(sb, types[i], own)
         }
@@ -126,7 +126,7 @@ class MemberLookup(val checker: Checker) {
             val pkg = if (c.fileId in 0..<prog.files.size()) prog.files[c.fileId].pkg else ""
             if (!c.irPrefix.isEmpty() && (m != 0 || !pkg.isEmpty()) && m in 0..<prog.moduleNames.size()) {
                 val modName = prog.moduleNames[m]
-                for (i in 0 until modName.length) {
+                for (i in 0..<modName.length) {
                     val ch = modName.byteAt(i).toInt()
                     if (ch == '_'.code) sb.append("__")
                     else if (ch == '-'.code) sb.append("_d")

@@ -20,7 +20,7 @@ class Grid<T> {
     constructor fun new(width: Int, height: Int, fill: T): Grid<T> {
         require(width >= 0 && height >= 0, "negative grid dimension")
         val data = allocArray<T>(width * height)
-        for (i in 0 until data.size) data[i] = fill
+        for (i in 0..<data.size) data[i] = fill
         return Grid { width = width, height = height, cells = data }
     }
 
@@ -53,6 +53,6 @@ class Grid<T> {
 
     /// Replaces every cell with `value`.
     fun fill(value: T) {
-        for (i in 0 until cells.size) cells[i] = value
+        for (i in 0..<cells.size) cells[i] = value
     }
 }

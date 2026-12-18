@@ -29,13 +29,13 @@ fun list(a: Int, b: Int): ArrayList<Int> {
 
 fun show(xs: List<Int>): String {
     var s = ""
-    for (i in 0 until xs.size()) s = s + " " + xs.get(i).toString()
+    for (i in 0..<xs.size()) s = s + " " + xs.get(i).toString()
     return s
 }
 
 fun show(xs: List<String>): String {
     var s = ""
-    for (i in 0 until xs.size()) s = s + " " + xs.get(i)
+    for (i in 0..<xs.size()) s = s + " " + xs.get(i)
     return s
 }
 
@@ -46,13 +46,13 @@ fun name(e: FsError): String = when (e) {
 
 fun <T, R, error E = {}> map(xs: ArrayList<T>, f: (T) -> E!R): E!List<R> {
     val out = ArrayList<R>()
-    for (i in 0 until xs.size()) out.add(try f(xs.get(i)))
+    for (i in 0..<xs.size()) out.add(try f(xs.get(i)))
     return out
 }
 
 fun <T, error E = {}> filter(xs: ArrayList<T>, f: (T) -> E!Boolean): E!List<T> {
     val out = ArrayList<T>()
-    for (i in 0 until xs.size()) {
+    for (i in 0..<xs.size()) {
         val x = xs.get(i)
         if (try f(x)) out.add(x)
     }
@@ -60,12 +60,12 @@ fun <T, error E = {}> filter(xs: ArrayList<T>, f: (T) -> E!Boolean): E!List<T> {
 }
 
 fun <T, error E = {}> each(xs: ArrayList<T>, f: (T) -> E!Unit): E!Unit {
-    for (i in 0 until xs.size()) try f(xs.get(i))
+    for (i in 0..<xs.size()) try f(xs.get(i))
 }
 
 fun <T, R, error E = {}> fold(xs: ArrayList<T>, initial: R, f: (R, T) -> E!R): E!R {
     var acc = initial
-    for (i in 0 until xs.size()) acc = try f(acc, xs.get(i))
+    for (i in 0..<xs.size()) acc = try f(acc, xs.get(i))
     return acc
 }
 
@@ -75,23 +75,23 @@ trait MyList<T> {
 
     fun <R, error E = {}> map(f: (T) -> E!R): E!List<R> {
         val out = ArrayList<R>()
-        for (i in 0 until size()) out.add(try f(get(i)))
+        for (i in 0..<size()) out.add(try f(get(i)))
         return out
     }
     fun <error E = {}> filter(f: (T) -> E!Boolean): E!List<T> {
         val out = ArrayList<T>()
-        for (i in 0 until size()) {
+        for (i in 0..<size()) {
             val x = get(i)
             if (try f(x)) out.add(x)
         }
         return out
     }
     fun <error E = {}> forEach(f: (T) -> E!Unit): E!Unit {
-        for (i in 0 until size()) try f(get(i))
+        for (i in 0..<size()) try f(get(i))
     }
     fun <R, error E = {}> fold(initial: R, f: (R, T) -> E!R): E!R {
         var acc = initial
-        for (i in 0 until size()) acc = try f(acc, get(i))
+        for (i in 0..<size()) acc = try f(acc, get(i))
         return acc
     }
 }
@@ -148,7 +148,7 @@ fun of(a: Int, b: Int, c: Int): ArrayList<Int> {
 
 fun text(l: List<Int>): String {
     var s = ""
-    for (i in 0 until l.size()) s = s + " " + l.get(i).toString()
+    for (i in 0..<l.size()) s = s + " " + l.get(i).toString()
     return s
 }
 
@@ -506,9 +506,9 @@ fun resultStruct() {
         val written: Result<Int, FsError> = resultOk(3)
         println(try written.unwrap() catch { else -> 0 })
         val all = ArrayList<Result<Int, FsError>>()
-        for (i in 0 until 4) all.add(resultOf { try read(i) })
+        for (i in 0..<4) all.add(resultOf { try read(i) })
         var sum = 0
-        for (i in 0 until 4) sum = sum + (try all.get(i).unwrap() catch { else -> 1000 })
+        for (i in 0..<4) sum = sum + (try all.get(i).unwrap() catch { else -> 1000 })
         println(sum)
     }).isEqualTo("""
         42
@@ -940,13 +940,13 @@ fun stdResult() {
         println(resultOf { try stdSlow(9) }.errorOrNull()!!.ms)
 
         val all = ArrayList<Result<String?, FsError>>()
-        for (i in 0 until 500) all.add(resultOf { try stdLoad(i % 5) })
+        for (i in 0..<500) all.add(resultOf { try stdLoad(i % 5) })
         var sum = 0
         all.forEach { sum += (try it.unwrap() catch { else -> "error" })?.length ?: 1 }
         println("${all.all { it.isOk() }} ${all.indexOfFirst { it.isError() }} $sum")
         println("${all.indexOf(resultErr<String?, FsError>(Denied))} ${all.contains(resultOk<String?, FsError>(null))}")
         val resultSet = HashSet<Result<Int, FsError>>()
-        for (i in 0 until 40) resultSet.add(resultOf { try read(i % 6) })
+        for (i in 0..<40) resultSet.add(resultOf { try read(i % 6) })
         println(resultSet.size())
         val mapped = try all.map { try it.unwrap() } catch { else -> return println("map " + name(ex)) }
         println(mapped.size())

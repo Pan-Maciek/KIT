@@ -598,7 +598,7 @@ yields the old value); `while`, `do { } while ()` (the condition sees the
 body's locals); `for (i in range)`, `for (x in array)`, `for (i in
 array.indices)`; unlabeled `break` and `continue`; `return`.
 
-**Ranges.** `a..b`, `a until b`, `a..<b`, `a downTo b`, each optionally
+**Ranges.** `a..b`, `a..<b`, `a downTo b`, each optionally
 followed by `step s`. The bounds are `Int`, `Long`, `UInt`, `ULong` or `Char`. A range can appear
 only as a `for` iterable or right of `in` / `!in` (in expressions and
 `when` branches). `step` is not supported in `in` checks.
@@ -620,7 +620,7 @@ otherwise, unless the expected type is another integer type that holds it.
 | comparison | `<` `>` `<=` `>=` |
 | named checks | `in` `!in` |
 | elvis | `?:` |
-| infix calls | `shl` `shr` `ushr` `and` `or` `xor`, `until` `downTo` `step` |
+| infix calls | `shl` `shr` `ushr` `and` `or` `xor`, `downTo` `step` |
 | range | `..` `..<` |
 | additive | `+` `-` |
 | multiplicative | `*` `/` `%` |
@@ -1010,7 +1010,7 @@ each branch. When the result goes into a variable (`x = if (c) x + 1 else
 
 **`for` range loops** evaluate the bounds (and step) once, into the loop
 variable and a hidden `last` register. The loop tests `i == last` *before*
-stepping, so `for (i in 0..Int.MAX_VALUE)` cannot overflow. For `until`
+stepping, so `for (i in 0..Int.MAX_VALUE)` cannot overflow. For `..<`
 the loop first checks `i < end` and then sets `last = end - 1`. With
 `step`, `last` is rounded to the last element the loop actually reaches,
 as Kotlin's `getProgressionLastElement` does. `continue` jumps to the

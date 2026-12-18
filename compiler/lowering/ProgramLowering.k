@@ -160,7 +160,7 @@ fun lowerProgram(program: Program): IrModule {
         }
         initGroups[k].add(g)
     }
-    for (k in 0 until initNames.size()) {
+    for (k in 0..<initNames.size()) {
         val init = FnLowerer(
             program, null, initNames[k], IrPrim.Void, initNames[k], SuffixCounter(0), extraFns, ArrayList<TypeParamSym>()
         ).runInit(initGroups[k])

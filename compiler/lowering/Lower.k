@@ -173,13 +173,13 @@ class FnLowerer(
         val done = out.newBlock("entry.done")
         val blocks = ArrayList<IrBlock>()
         val cases = ArrayList<IrSwitchCase>()
-        for (i in 0 until count) {
+        for (i in 0..<count) {
             val b = out.newBlock("entry.args")
             blocks.add(b)
             cases.add(IrSwitchCase(i, b.label))
         }
         out.emitTerm(IrSwitch(k, bad.label, cases))
-        for (i in 0 until count) {
+        for (i in 0..<count) {
             out.at(blocks[i])
             val mark = out.mark()
             genEnumArgs(c, i, name)
@@ -212,7 +212,7 @@ class FnLowerer(
             return
         }
         val regs = lowerArgs(entry.args, fn.owner!!.ctor!!)
-        for (j in 0 until regs.size()) out.eMov(lookupVar(fn.params[j]), regs[j])
+        for (j in 0..<regs.size()) out.eMov(lookupVar(fn.params[j]), regs[j])
     }
 
     private fun storeEnumHeader(c: ClassSym, self: String, name: String, ordinal: String) {
@@ -376,7 +376,7 @@ class FnLowerer(
             vars[p] = out.addParam(pname, irTypeOf(p.type))
         }
         val capRegs = ArrayList<String>()
-        for (i in 0 until lam.captures.size()) {
+        for (i in 0..<lam.captures.size()) {
             val cap = lam.captures[i]
             val capIr = if (cap.boxed) places.cellIrType(cap.type) else irTypeOf(cap.type)
             out.addCapture(capIr)
@@ -385,7 +385,7 @@ class FnLowerer(
             capRegs.add(r)
         }
         out.beginEntry()
-        for (i in 0 until capRegs.size()) {
+        for (i in 0..<capRegs.size()) {
             out.emit(IrClosureCap(capRegs[i], envReg, i))
         }
         var errorLast = false
@@ -471,7 +471,7 @@ class FnLowerer(
             i--
         }
         val regs = ArrayList<String>()
-        for (k in 0 until n) {
+        for (k in 0..<n) {
             var r = if (want == null) lower(es[k]) else lower(es[k], want[k])
             if (laterMut[k] && out.isVar(r)) {
                 val t = out.temp(es[k].type)
@@ -485,7 +485,7 @@ class FnLowerer(
 
     internal fun lowerArgs(args: ArrayList<Expr>, fn: FunSym): ArrayList<String> {
         val want = ArrayList<IrType>()
-        for (i in 0 until args.size()) want.add(irTypeOf(fn.params[i].type))
+        for (i in 0..<args.size()) want.add(irTypeOf(fn.params[i].type))
         return lowerOperands(args, want)
     }
 
@@ -621,7 +621,7 @@ class FnLowerer(
 
     private fun genBlock(b: BlockExpr, dst: String) {
         val n = b.stmts.size()
-        for (i in 0 until n) {
+        for (i in 0..<n) {
             val s = b.stmts[i]
             if (s is ExprStmt && s.expr.isErrorReturn) {  // the last value of a lambda
                 errors.emitErrorReturn(s.expr)
@@ -709,7 +709,7 @@ class FnLowerer(
             if (targs != null) {
                 val mark = out.mark()
                 val vals = lowerArgs(targs, t.traitFields ?: t.traitInit!!)
-                for (k in 0 until vals.size()) {  // kept: the arguments are used again at the end
+                for (k in 0..<vals.size()) {  // kept: the arguments are used again at the end
                     val keep = out.addLocalReg(t.traitParams[k].name, irTypeOf(t.traitParams[k].type), false)
                     out.eMov(keep, vals[k])
                     regs.add(keep)
@@ -722,7 +722,7 @@ class FnLowerer(
             if (tf != null) calls.emitCall(tf, "", regs)
         }
         val params = c.decl.params
-        for (i in 0 until params.size()) {
+        for (i in 0..<params.size()) {
             if (params[i].kind == CtorParamKind.Plain) continue
             val p = c.propsByName[params[i].name]!!
             places.emitFieldStore(self, p, lookupVar(fn.params[i]))
@@ -748,7 +748,7 @@ class FnLowerer(
                 genBlock(m.initBlock!!, "")
             }
         }
-        for (k in 0 until traits.size()) {
+        for (k in 0..<traits.size()) {
             val ti2 = traits[k].traitInit
             if (ti2 != null) calls.emitCall(ti2, "", traitRegs[k])
         }
@@ -796,7 +796,7 @@ class FnLowerer(
             val r = out.temp(byrefIr(c.type))
             out.eUnary(irOp(Opcode.RefLocal), r, self)
             val params = c.decl.params
-            for (i in 0 until params.size()) places.emitFieldStore(r, c.propsByName[params[i].name]!!, lookupVar(fn.params[i]))
+            for (i in 0..<params.size()) places.emitFieldStore(r, c.propsByName[params[i].name]!!, lookupVar(fn.params[i]))
             out.emitRet(self)
             return
         }

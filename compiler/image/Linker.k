@@ -258,7 +258,7 @@ private fun fromImgClass(c: ImgClass): LinkClass {
 
 private fun toImgClass(c: LinkClass): ImgClass {
     val vds = ArrayList<ImgVMethod>()
-    for (i in 0 until c.vdecls.size()) {
+    for (i in 0..<c.vdecls.size()) {
         val vd = c.vdecls[i]
         vds.add(ImgVMethod(vd.name, c.vdeclsImpls[i], vd.ret, vd.params, vd.meta, vd.typeParams, vd.fallible))
     }
@@ -319,7 +319,7 @@ private fun linkProgram(
     val fnNames = HashMap<String, LinkIndex>()
     val overloaded = HashSet<String>()
     val fnKeys = HashMap<String, LinkIndex>()
-    for (i in 0 until functions.size()) {
+    for (i in 0..<functions.size()) {
         val f = functions[i].src
         if (f.name in fnNames) overloaded.add(f.name)
         else fnNames[f.name] = LinkIndex(i)
@@ -328,19 +328,19 @@ private fun linkProgram(
     }
 
     val clsMap = HashMap<String, LinkIndex>()
-    for (i in 0 until classes.size()) {
+    for (i in 0..<classes.size()) {
         val name = classes[i].name
         if (name !in clsMap) clsMap[name] = LinkIndex(i)
     }
 
     val glsMap = HashMap<String, LinkIndex>()
-    for (i in 0 until globals.size()) {
+    for (i in 0..<globals.size()) {
         val name = globals[i].name
         if (name !in glsMap) glsMap[name] = LinkIndex(i)
     }
 
     val stsMap = HashMap<String, LinkIndex>()
-    for (i in 0 until structs.size()) {
+    for (i in 0..<structs.size()) {
         val name = structs[i].name
         if (name !in stsMap) stsMap[name] = LinkIndex(i)
     }
@@ -443,7 +443,7 @@ private fun linkDispatch(
     fnKeys: HashMap<String, LinkIndex>
 ): LinkError!Unit {
     for (c in classes) {
-        for (i in 0 until c.vdecls.size()) {
+        for (i in 0..<c.vdecls.size()) {
             val impl = c.vdeclsImpls[i]
             if (!impl.isEmpty() && lookupFn(impl, fnNames, overloaded, fnKeys) < 0) {
                 return LinkError("class '${c.name}': virtual method '${c.vdecls[i].name}' references unknown function '$impl'")
@@ -463,7 +463,7 @@ private fun linkDispatch(
         }
     }
 
-    for (i in 0 until classes.size()) {
+    for (i in 0..<classes.size()) {
         val c = classes[i]
         c.vtable.clear()
         if (c.isInterface) {
@@ -472,9 +472,9 @@ private fun linkDispatch(
     }
 
     val state = ArrayList<Int>()
-    for (i in 0 until classes.size()) state.add(0)
+    for (i in 0..<classes.size()) state.add(0)
 
-    for (i in 0 until classes.size()) {
+    for (i in 0..<classes.size()) {
         try buildClassVtable(i, classes, clsMap, state)
     }
 }
@@ -548,7 +548,7 @@ private fun buildClassVtable(
             return LinkError("class '${c.name}': cannot override '${ov.cls}::${ov.name}${ov.sig}': '${ov.cls}' is not a superclass")
         }
         var foundSlot = -1
-        for (k in 0 until c.vtable.size()) {
+        for (k in 0..<c.vtable.size()) {
             val slot = c.vtable[k]
             if (slot.declClass == ovClsIdx && slot.name == ov.name && slot.declSig == ov.sig) {
                 foundSlot = k
@@ -577,10 +577,10 @@ private fun buildClassVtable(
         if (!iface.isInterface) continue
         val n = iface.vtable.size()
         val seenExplicit = ArrayList<Boolean>()
-        for (k in 0 until n) seenExplicit.add(false)
+        for (k in 0..<n) seenExplicit.add(false)
         for (e in ii.entries) {
             var slot = -1
-            for (k in 0 until n) {
+            for (k in 0..<n) {
                 if (iface.vtable[k].name == e.name && iface.vtable[k].declSig == e.sig) {
                     slot = k
                     break
@@ -604,17 +604,17 @@ private fun slotArgs(classArgs: ArrayList<IrType>, own: Int): ArrayList<IrType> 
     if (own == 0) return classArgs
     val out = ArrayList<IrType>()
     out.addAll(classArgs)
-    for (j in 0 until own) out.add(IrParamType("\$$j", false))
+    for (j in 0..<own) out.add(IrParamType("\$$j", false))
     return out
 }
 
 private fun addDeclaredSlots(owner: Int, c: LinkClass): LinkError!Unit {
     val indices = ArrayList<Int>()
-    for (i in 0 until c.vdecls.size()) indices.add(i)
+    for (i in 0..<c.vdecls.size()) indices.add(i)
     // Stable insertion sort by (name, sig).
     val sigs = ArrayList<String>()
     for (vd in c.vdecls) sigs.add(verifySignatureSuffix(vd.params, vmethodScope(c.typeParams, vd.typeParams)))
-    for (i in 1 until indices.size()) {
+    for (i in 1..<indices.size()) {
         val keyIdx = indices[i]
         val keyName = c.vdecls[keyIdx].name
         val keySig = sigs[keyIdx]
@@ -651,7 +651,7 @@ private fun addDeclaredSlots(owner: Int, c: LinkClass): LinkError!Unit {
             val r = typeSubst(vd.ret, args, scope)
             if (r == null) return bad
             ret = r
-            for (j in 0 until vd.typeParams.size()) {
+            for (j in 0..<vd.typeParams.size()) {
                 val b = vd.typeParams[j].bound
                 var bound: IrType? = null
                 if (b != null) {
@@ -834,7 +834,7 @@ private fun canonicalizeDeclSigs(
     }
     for (c in classes) {
         c.immortalInit = fixFnRef(c.immortalInit, fnsByName)
-        for (i in 0 until c.vdeclsImpls.size()) {
+        for (i in 0..<c.vdeclsImpls.size()) {
             c.vdeclsImpls[i] = fixFnRef(c.vdeclsImpls[i], fnsByName)
         }
         for (ov in c.overrides) {
@@ -980,7 +980,7 @@ private fun resolveFnRef(ref: String, functions: ArrayList<LinkFunction>): Int? 
     val name = if (split < 0) ref else ref.substring(0, split)
     val sig = if (split < 0) "" else ref.substring(split)
     var found: Int? = null
-    for (i in 0 until functions.size()) {
+    for (i in 0..<functions.size()) {
         val f = functions[i].src
         if (f.name != name) continue
         if (!sig.isEmpty()) {
@@ -1012,12 +1012,12 @@ private fun vmethodIndex(c: LinkClass, name: String, sig: String): Int {
 }
 
 private fun classFieldIndex(c: LinkClass, field: String): Int {
-    for (i in 0 until c.fields.size()) if (c.fields[i].name == field) return i
+    for (i in 0..<c.fields.size()) if (c.fields[i].name == field) return i
     return -1
 }
 
 private fun structFieldIndex(st: LinkStruct, field: String): Int {
-    for (i in 0 until st.fields.size()) if (st.fields[i].name == field) return i
+    for (i in 0..<st.fields.size()) if (st.fields[i].name == field) return i
     return -1
 }
 
@@ -1118,7 +1118,7 @@ private fun findSubstr(s: String, sub: String): Int? {
 internal fun sameExternSig(a: ImgFunction, b: ImgFunction): Boolean {
     if (!imgTypeEquals(a.ret, b.ret)) return false
     if (a.numParams != b.numParams) return false
-    for (i in 0 until a.numParams) {
+    for (i in 0..<a.numParams) {
         if (!imgTypeEquals(a.regs[i].type, b.regs[i].type)) return false
     }
     return true
@@ -1149,7 +1149,7 @@ private fun imgTypeEquals(a: IrType, b: IrType): Boolean {
 
 private fun imgTypeListEquals(a: ArrayList<IrType>, b: ArrayList<IrType>): Boolean {
     if (a.size() != b.size()) return false
-    for (i in 0 until a.size()) if (!imgTypeEquals(a[i], b[i])) return false
+    for (i in 0..<a.size()) if (!imgTypeEquals(a[i], b[i])) return false
     return true
 }
 
@@ -1158,7 +1158,7 @@ private fun imgMetaEquals(a: IrMeta, b: IrMeta): Boolean =
 
 private fun imgTypeParamsEquals(a: ArrayList<IrTypeParam>, b: ArrayList<IrTypeParam>): Boolean {
     if (a.size() != b.size()) return false
-    for (i in 0 until a.size()) {
+    for (i in 0..<a.size()) {
         val x = a[i]
         val y = b[i]
         if (x.name != y.name || x.isThis != y.isThis) return false
@@ -1173,13 +1173,13 @@ private fun imgTypeParamsEquals(a: ArrayList<IrTypeParam>, b: ArrayList<IrTypePa
 
 private fun imgStringListEquals(a: ArrayList<String>, b: ArrayList<String>): Boolean {
     if (a.size() != b.size()) return false
-    for (i in 0 until a.size()) if (a[i] != b[i]) return false
+    for (i in 0..<a.size()) if (a[i] != b[i]) return false
     return true
 }
 
 private fun imgIntListEquals(a: ArrayList<Int>, b: ArrayList<Int>): Boolean {
     if (a.size() != b.size()) return false
-    for (i in 0 until a.size()) if (a[i] != b[i]) return false
+    for (i in 0..<a.size()) if (a[i] != b[i]) return false
     return true
 }
 
@@ -1194,7 +1194,7 @@ private fun imgClassEquals(a: ImgClass, b: ImgClass): Boolean {
     if (a.immortalCount != b.immortalCount || a.immortalInit != b.immortalInit) return false
     if (ab != null && bb != null && !imgTypeEquals(ab, bb)) return false
     if (a.fields.size() != b.fields.size()) return false
-    for (i in 0 until a.fields.size()) {
+    for (i in 0..<a.fields.size()) {
         val x = a.fields[i]
         val y = b.fields[i]
         if (x.name != y.name || x.readonly != y.readonly || x.inlineArray != y.inlineArray || !imgTypeEquals(x.type, y.type) || !imgMetaEquals(x.meta, y.meta)) {
@@ -1202,7 +1202,7 @@ private fun imgClassEquals(a: ImgClass, b: ImgClass): Boolean {
         }
     }
     if (a.vdecls.size() != b.vdecls.size()) return false
-    for (i in 0 until a.vdecls.size()) {
+    for (i in 0..<a.vdecls.size()) {
         val x = a.vdecls[i]
         val y = b.vdecls[i]
         if (x.name != y.name || x.impl != y.impl || x.fallible != y.fallible || !imgTypeEquals(x.ret, y.ret) ||
@@ -1212,19 +1212,19 @@ private fun imgClassEquals(a: ImgClass, b: ImgClass): Boolean {
         }
     }
     if (a.overrides.size() != b.overrides.size()) return false
-    for (i in 0 until a.overrides.size()) {
+    for (i in 0..<a.overrides.size()) {
         val x = a.overrides[i]
         val y = b.overrides[i]
         if (x.cls != y.cls || x.name != y.name || x.sig != y.sig || x.impl != y.impl) return false
     }
     if (a.ifaceImpls.size() != b.ifaceImpls.size()) return false
-    for (i in 0 until a.ifaceImpls.size()) {
+    for (i in 0..<a.ifaceImpls.size()) {
         val x = a.ifaceImpls[i]
         val y = b.ifaceImpls[i]
         if (x.iface != y.iface || !imgTypeListEquals(x.ifaceArgs, y.ifaceArgs) || x.entries.size() != y.entries.size()) {
             return false
         }
-        for (j in 0 until x.entries.size()) {
+        for (j in 0..<x.entries.size()) {
             val xe = x.entries[j]
             val ye = y.entries[j]
             if (xe.name != ye.name || xe.sig != ye.sig || xe.impl != ye.impl) return false
@@ -1233,7 +1233,7 @@ private fun imgClassEquals(a: ImgClass, b: ImgClass): Boolean {
     if (!imgTypeParamsEquals(a.typeParams, b.typeParams)) return false
     if (!imgTypeListEquals(a.parentArgs, b.parentArgs)) return false
     if (a.superInterfaceArgs.size() != b.superInterfaceArgs.size()) return false
-    for (i in 0 until a.superInterfaceArgs.size()) {
+    for (i in 0..<a.superInterfaceArgs.size()) {
         if (!imgTypeListEquals(a.superInterfaceArgs[i], b.superInterfaceArgs[i])) return false
     }
     return imgMetaEquals(a.meta, b.meta)
@@ -1248,13 +1248,13 @@ private fun imgFunctionEquals(a: ImgFunction, b: ImgFunction): Boolean {
     if (!imgTypeParamsEquals(a.typeParams, b.typeParams)) return false
     if (!imgTypeListEquals(a.captures, b.captures)) return false
     if (a.regs.size() != b.regs.size()) return false
-    for (i in 0 until a.regs.size()) {
+    for (i in 0..<a.regs.size()) {
         if (a.regs[i].name != b.regs[i].name || !imgTypeEquals(a.regs[i].type, b.regs[i].type)) return false
     }
     if (!imgStringListEquals(a.strings, b.strings)) return false
     if (!imgMetaEquals(a.meta, b.meta)) return false
     if (a.calls.size() != b.calls.size()) return false
-    for (i in 0 until a.calls.size()) {
+    for (i in 0..<a.calls.size()) {
         val x = a.calls[i]
         val y = b.calls[i]
         if (x.callee != y.callee || x.method != y.method || x.sig != y.sig ||
@@ -1264,7 +1264,7 @@ private fun imgFunctionEquals(a: ImgFunction, b: ImgFunction): Boolean {
         }
     }
     if (a.members.size() != b.members.size()) return false
-    for (i in 0 until a.members.size()) {
+    for (i in 0..<a.members.size()) {
         val x = a.members[i]
         val y = b.members[i]
         if (x.cls != y.cls || x.field != y.field || !imgTypeListEquals(x.typeArgs, y.typeArgs)) return false
@@ -1272,18 +1272,18 @@ private fun imgFunctionEquals(a: ImgFunction, b: ImgFunction): Boolean {
     if (!imgStringListEquals(a.globals, b.globals)) return false
     if (!imgTypeListEquals(a.typeOps, b.typeOps)) return false
     if (a.consts.size() != b.consts.size()) return false
-    for (i in 0 until a.consts.size()) if (a.consts[i] != b.consts[i]) return false
+    for (i in 0..<a.consts.size()) if (a.consts[i] != b.consts[i]) return false
     if (a.switches.size() != b.switches.size()) return false
-    for (i in 0 until a.switches.size()) {
+    for (i in 0..<a.switches.size()) {
         val x = a.switches[i]
         val y = b.switches[i]
         if (x.defaultBlock != y.defaultBlock || x.cases.size() != y.cases.size()) return false
-        for (j in 0 until x.cases.size()) {
+        for (j in 0..<x.cases.size()) {
             if (x.cases[j].value != y.cases[j].value || x.cases[j].target != y.cases[j].target) return false
         }
     }
     if (a.handlers.size() != b.handlers.size()) return false
-    for (i in 0 until a.handlers.size()) {
+    for (i in 0..<a.handlers.size()) {
         val x = a.handlers[i]
         val y = b.handlers[i]
         if (x.startBlock != y.startBlock || x.endBlock != y.endBlock || x.catchClass != y.catchClass ||
@@ -1292,11 +1292,11 @@ private fun imgFunctionEquals(a: ImgFunction, b: ImgFunction): Boolean {
         }
     }
     if (a.blocks.size() != b.blocks.size()) return false
-    for (i in 0 until a.blocks.size()) {
+    for (i in 0..<a.blocks.size()) {
         val x = a.blocks[i]
         val y = b.blocks[i]
         if (x.label != y.label || x.instrs.size() != y.instrs.size()) return false
-        for (j in 0 until x.instrs.size()) {
+        for (j in 0..<x.instrs.size()) {
             val xi = x.instrs[j]
             val yi = y.instrs[j]
             if (xi.op != yi.op || xi.mod != yi.mod || xi.dst != yi.dst || xi.a != yi.a ||

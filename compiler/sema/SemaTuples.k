@@ -23,7 +23,7 @@ class TupleChecker(val body: BodyChecker) {
     }
 
     private fun buildTupleIfFits(e: TupleExpr, c: ClassSym): Boolean {
-        for (i in 0 until e.elems.size()) {
+        for (i in 0..<e.elems.size()) {
             if (c.typeArgs.size() != e.elems.size()) return false
             val x = e.elems[i]
             if (!checker.assignable(x.type, c.typeArgs[i]) && !retarget(x, c.typeArgs[i])) return false
@@ -51,7 +51,7 @@ class TupleChecker(val body: BodyChecker) {
                 (!e.names.isEmpty() && (!shape.named || shape.fields != e.names))) want = null
         }
         val types = ArrayList<SemType>()
-        for (i in 0 until e.elems.size()) {
+        for (i in 0..<e.elems.size()) {
             val x = e.elems[i]
             types.add(body.checkExpr(x, if (want != null) want.typeArgs[i] else null))
             if (x.mutates) e.mutates = true
@@ -59,7 +59,7 @@ class TupleChecker(val body: BodyChecker) {
         for (t in types) if (t.isError()) return tc.errorT
         for (t in types) if (t.isNothing()) return tc.nothingT
         if (want != null && buildTupleIfFits(e, want)) return want.type
-        for (i in 0 until types.size()) {
+        for (i in 0..<types.size()) {
             if (types[i].isKind(SemTypeKind.Null)) {
                 checker.error(startOf(e.elems[i]), "cannot infer the type of 'null' here; declare the tuple's type")
                 return tc.errorT
@@ -72,7 +72,7 @@ class TupleChecker(val body: BodyChecker) {
         val named = !e.names.isEmpty()
         val fields = ArrayList<String>()
         if (named) fields.addAll(e.names)
-        else for (i in 0 until e.elems.size()) fields.add("_$i")
+        else for (i in 0..<e.elems.size()) fields.add("_$i")
         val tpl = checker.topLevel.genericClasses[tupleClassName(fields, named)]!!
         val c = checker.instantiateClass(tpl, types, e.loc) ?: return tc.errorT
         buildTuple(e, c)
@@ -93,7 +93,7 @@ class TupleChecker(val body: BodyChecker) {
                 "${t.name()} has ${c.typeArgs.size()} fields, but ${s.names.size()} names are declared")
             c = null
         }
-        for (i in 0 until s.names.size()) {
+        for (i in 0..<s.names.size()) {
             val n = s.names[i]
             if (n.name == "_") continue
             var type = tc.errorT

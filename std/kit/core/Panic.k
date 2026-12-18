@@ -17,6 +17,12 @@ fun panic(message: String): Nothing {
     while (true) {}
 }
 
+/// Marks code that is not written yet: panics with "not implemented". `kit todos` lists every call.
+fun TODO(): Nothing = panic("not implemented")
+
+/// Marks code that is not written yet: panics with "not implemented: `reason`". `kit todos` lists every call.
+fun TODO(reason: String): Nothing = panic("not implemented: " + reason)
+
 internal fun outOfBounds(message: String): Nothing {
     val raw = message.toByteArray()
     rtOutOfBounds(raw, raw.size)

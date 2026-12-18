@@ -133,7 +133,7 @@ fun main() {
     buffer.close()
     if (!buffer.isClosed) exitProcess(12)
     if (!closedBuffer()) exitProcess(14)
-    for (i in 0 until 500) {
+    for (i in 0..<500) {
         val status = exercise(2)
         if (status != 0) exitProcess(status)
     }

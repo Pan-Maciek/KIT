@@ -120,7 +120,7 @@ class VerifyContext(val img: ImgImage) {
     }
 
     fun indexFunctions() {
-        for (i in 0 until img.functions.size()) {
+        for (i in 0..<img.functions.size()) {
             val f = img.functions[i]
             if (fnNames[f.name] == null) fnNames[f.name] = VerifyIndex(i)
             else fnOverloaded.add(f.name)
@@ -415,7 +415,7 @@ fun verifyTypeEquals(a: IrType, b: IrType): Boolean {
     }
     if (a is IrFuncType && b is IrFuncType) {
         if (a.nullable != b.nullable || a.fallible != b.fallible || a.params.size() != b.params.size()) return false
-        for (i in 0 until a.params.size()) {
+        for (i in 0..<a.params.size()) {
             if (!verifyTypeEquals(a.params[i], b.params[i])) return false
         }
         return verifyTypeEquals(a.ret, b.ret)
@@ -567,7 +567,7 @@ private fun verifyCanonicalParamWork(t: IrType, tps: ArrayList<IrTypeParam>): Ir
 fun verifySignatureSuffix(params: ArrayList<IrType>, tps: ArrayList<IrTypeParam>): String {
     val sb = StringBuilder()
     sb.append("[")
-    for (i in 0 until params.size()) {
+    for (i in 0..<params.size()) {
         if (i > 0) sb.append(", ")
         sb.append(verifyCanonicalParam(params[i], tps).render())
     }
@@ -731,7 +731,7 @@ private fun wfClassWithArgs(vc: VerifyContext, cname: String, text: String): Str
         val ae = wfError(vc, a)
         if (ae != null) return ae
     }
-    for (i in 0 until args.size()) {
+    for (i in 0..<args.size()) {
         val bound = c.typeParams[i].bound
         if (bound == null || verifyIsVoid(bound)) continue
         val b = verifyTypeSubst(bound, args, c.typeParams)
@@ -802,7 +802,7 @@ fun verifyAsSuper(vc: VerifyContext, t: IrType, target: String, depth: Int): IrT
     }
     if (c.superInterfaces.isEmpty()) return null
     val args = verifyClassTypeArgs(t)
-    for (i in 0 until c.superInterfaces.size()) {
+    for (i in 0..<c.superInterfaces.size()) {
         val sa = if (i < c.superInterfaceArgs.size()) c.superInterfaceArgs[i] else ArrayList<IrType>()
         val p = verifyTypeSubst(verifyRefClass(c.superInterfaces[i], sa), args, c.typeParams)
         if (p != null) {

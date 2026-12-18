@@ -27,13 +27,13 @@ fun list(a: Int, b: Int): ArrayList<Int> {
 
 fun show(xs: List<Int>): String {
   var s = ""
-  for (i in 0 until xs.size()) s = s + " " + xs.get(i).toString()
+  for (i in 0..<xs.size()) s = s + " " + xs.get(i).toString()
   return s
 }
 
 fun show(xs: List<String>): String {
   var s = ""
-  for (i in 0 until xs.size()) s = s + " " + xs.get(i)
+  for (i in 0..<xs.size()) s = s + " " + xs.get(i)
   return s
 }
 
@@ -46,13 +46,13 @@ fun name(e: FsError): String = when (e) {
 constexpr std::string_view kHigherOrder = R"(
 fun <T, R, error E = {}> map(xs: ArrayList<T>, f: (T) -> E!R): E!List<R> {
   val out = ArrayList<R>()
-  for (i in 0 until xs.size()) out.add(try f(xs.get(i)))
+  for (i in 0..<xs.size()) out.add(try f(xs.get(i)))
   return out
 }
 
 fun <T, error E = {}> filter(xs: ArrayList<T>, f: (T) -> E!Boolean): E!List<T> {
   val out = ArrayList<T>()
-  for (i in 0 until xs.size()) {
+  for (i in 0..<xs.size()) {
     val x = xs.get(i)
     if (try f(x)) out.add(x)
   }
@@ -60,12 +60,12 @@ fun <T, error E = {}> filter(xs: ArrayList<T>, f: (T) -> E!Boolean): E!List<T> {
 }
 
 fun <T, error E = {}> each(xs: ArrayList<T>, f: (T) -> E!Unit): E!Unit {
-  for (i in 0 until xs.size()) try f(xs.get(i))
+  for (i in 0..<xs.size()) try f(xs.get(i))
 }
 
 fun <T, R, error E = {}> fold(xs: ArrayList<T>, initial: R, f: (R, T) -> E!R): E!R {
   var acc = initial
-  for (i in 0 until xs.size()) acc = try f(acc, xs.get(i))
+  for (i in 0..<xs.size()) acc = try f(acc, xs.get(i))
   return acc
 }
 )";
@@ -173,7 +173,7 @@ fun of(a: Int, b: Int, c: Int): ArrayList<Int> {
 }
 fun text(l: List<Int>): String {
   var s = ""
-  for (i in 0 until l.size()) s = s + " " + l.get(i).toString()
+  for (i in 0..<l.size()) s = s + " " + l.get(i).toString()
   return s
 }
 )";

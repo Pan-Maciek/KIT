@@ -276,7 +276,7 @@ class JsonArray : JsonValue {
 
     /// Appends every value of `values` in order and returns this array.
     fun addAll(values: List<JsonValue>): JsonArray {
-        for (i in 0 until values.size()) data.add(values[i])
+        for (i in 0..<values.size()) data.add(values[i])
         return this
     }
 
@@ -300,7 +300,7 @@ class JsonArray : JsonValue {
 
     override fun writeJsonTo(sb: StringBuilder) {
         sb.append("[")
-        for (i in 0 until data.size()) {
+        for (i in 0..<data.size()) {
             if (i > 0) sb.append(",")
             data[i].writeJsonTo(sb)
         }
@@ -314,7 +314,7 @@ class JsonArray : JsonValue {
             return
         }
         sb.append("[\n")
-        for (i in 0 until data.size()) {
+        for (i in 0..<data.size()) {
             if (i > 0) sb.append(",\n")
             writeIndent(sb, indent + 2)
             data[i].writePrettyJsonTo(sb, indent + 2)
@@ -328,7 +328,7 @@ class JsonArray : JsonValue {
     override operator fun equals(other: JsonValue): Boolean {
         if (other !is JsonArray) return false
         if (data.size() != other.data.size()) return false
-        for (i in 0 until data.size()) {
+        for (i in 0..<data.size()) {
             if (data[i] != other.data[i]) return false
         }
         return true
@@ -337,7 +337,7 @@ class JsonArray : JsonValue {
     /// The hash code matching structural equality.
     override fun hashCode(): ULong {
         var h = 1uL
-        for (i in 0 until data.size()) h = h * 31uL + data[i].hashCode()
+        for (i in 0..<data.size()) h = h * 31uL + data[i].hashCode()
         return h
     }
 }
@@ -434,7 +434,7 @@ class JsonObject : JsonValue {
 
     override fun writeJsonTo(sb: StringBuilder) {
         sb.append("{")
-        for (i in 0 until entryList.size()) {
+        for (i in 0..<entryList.size()) {
             if (i > 0) sb.append(",")
             writeJsonString(sb, entryList[i].key)
             sb.append(":")
@@ -450,7 +450,7 @@ class JsonObject : JsonValue {
             return
         }
         sb.append("{\n")
-        for (i in 0 until entryList.size()) {
+        for (i in 0..<entryList.size()) {
             if (i > 0) sb.append(",\n")
             writeIndent(sb, indent + 2)
             writeJsonString(sb, entryList[i].key)
@@ -512,7 +512,7 @@ private val jsonHexDigits: String = "0123456789abcdef"
 /// characters are escaped; every other byte, including multi-byte UTF-8, is copied as it is.
 fun writeJsonString(sb: StringBuilder, s: String) {
     sb.appendByte(34.toUByte())
-    for (i in 0 until s.length) {
+    for (i in 0..<s.length) {
         val c = s.byteAt(i).toInt()
         if (c == 34) {
             sb.append("\\\"")
@@ -540,5 +540,5 @@ fun writeJsonString(sb: StringBuilder, s: String) {
 }
 
 private fun writeIndent(sb: StringBuilder, n: Int) {
-    for (i in 0 until n) sb.appendByte(32.toUByte())
+    for (i in 0..<n) sb.appendByte(32.toUByte())
 }

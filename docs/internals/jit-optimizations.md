@@ -57,7 +57,7 @@ the body (`src/jit/inliner.cpp`, `src/jit/ssa.cpp`).
 | Null-check elimination | a reference allocated or already dereferenced on every path (dominating) needs no check (`kNonNull`); `call.iface` receivers count too | `jit_elide_checks` |
 | Branch folding | a `br` on a constant becomes a `jmp`; the dead edge, its phi arguments and the blocks only it reached go | `jit_ssa_fold` |
 | Loop-invariant code motion | move nontrapping i32/i64 arithmetic, array lengths and stable integer field loads to an existing preheader. OSR reconstructs the results from the original frame | `jit_ssa_loop_invariants` |
-| Bounds-check elimination | repeated `(array, index)` accesses, smaller nonnegative constant indices and `i - 1` for proven positive in-range counters; `while (i < a.size)` loops; the counted `for (i in 0 until a.size)` loops the front end emits (`kInBounds`) | `jit_elide_checks` |
+| Bounds-check elimination | repeated `(array, index)` accesses, smaller nonnegative constant indices and `i - 1` for proven positive in-range counters; `while (i < a.size)` loops; the counted `for (i in 0..<a.size)` loops the front end emits (`kInBounds`) | `jit_elide_checks` |
 
 `KIT_LOG=jit` shows, per compile, the loops kept in registers and counts of reused expressions, reused loads, hoisted instructions and elided checks;
 `KIT_JIT_DUMP=<fn|*>` prints the machine code.

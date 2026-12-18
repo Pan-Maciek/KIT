@@ -207,7 +207,7 @@ private class TomlParser(val src: String, val filename: String) {
         if (word == "true") return TomlBoolean(true)
         if (word == "false") return TomlBoolean(false)
         var digits = !word.isEmpty()
-        for (i in 0 until word.length) {
+        for (i in 0..<word.length) {
             val d = word.byteAt(i).toInt()
             val sign = i == 0 && (d == '-'.code || d == '+'.code) && word.length > 1
             if (!isAsciiDigit(d) && !sign) digits = false

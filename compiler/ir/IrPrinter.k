@@ -7,7 +7,7 @@ fun encodeIrString(s: String): String {
     val sb = StringBuilder()
     sb.append('"')
     val hex = "0123456789abcdef"
-    for (i in 0 until s.length) {
+    for (i in 0..<s.length) {
         val u = s.byteAt(i).toInt()
         if (u == '"'.code) sb.append("\\\"")
         else if (u == '\\'.code) sb.append("\\\\")
@@ -30,7 +30,7 @@ fun renderIrTypeParams(tps: ArrayList<IrTypeParam>): String {
     if (tps.isEmpty()) return ""
     val sb = StringBuilder()
     sb.append("<")
-    for (i in 0 until tps.size()) {
+    for (i in 0..<tps.size()) {
         if (i > 0) sb.append(", ")
         if (tps[i].isThis) sb.append("this ")
         sb.append("#${tps[i].name}")
@@ -114,7 +114,7 @@ object IrPrinter {
             sb.append(renderIrTypeParams(c.typeParams))
             if (!c.superInterfaces.isEmpty()) {
                 sb.append(" extends ")
-                for (i in 0 until c.superInterfaces.size()) {
+                for (i in 0..<c.superInterfaces.size()) {
                     if (i > 0) sb.append(", ")
                     sb.append(c.superInterfaces[i].render())
                 }
@@ -154,7 +154,7 @@ object IrPrinter {
             sb.append(vm.name)
             if (!vm.typeParams.isEmpty()) sb.append(renderIrTypeParams(vm.typeParams))
             sb.append("(")
-            for (i in 0 until vm.params.size()) {
+            for (i in 0..<vm.params.size()) {
                 if (i > 0) sb.append(", ")
                 sb.append(vm.params[i].render())
             }
@@ -212,7 +212,7 @@ object IrPrinter {
         sb.append(fn.name)
         sb.append(renderIrTypeParams(fn.typeParams))
         sb.append("(")
-        for (i in 0 until fn.params.size()) {
+        for (i in 0..<fn.params.size()) {
             if (i > 0) sb.append(", ")
             sb.append("%")
             sb.append(fn.params[i].name)
@@ -227,7 +227,7 @@ object IrPrinter {
         }
         if (!fn.captures.isEmpty()) {
             sb.append(" captures ")
-            for (i in 0 until fn.captures.size()) {
+            for (i in 0..<fn.captures.size()) {
                 if (i > 0) sb.append(", ")
                 sb.append(fn.captures[i].render())
             }
@@ -236,7 +236,7 @@ object IrPrinter {
         if (fn.isExtern) return
         if (!fn.locals.isEmpty()) {
             sb.append("  regs ")
-            for (i in 0 until fn.locals.size()) {
+            for (i in 0..<fn.locals.size()) {
                 if (i > 0) sb.append(", ")
                 sb.append("%")
                 sb.append(fn.locals[i].name)
@@ -245,7 +245,7 @@ object IrPrinter {
             }
             sb.append('\n')
         }
-        for (bi in 0 until fn.blocks.size()) {
+        for (bi in 0..<fn.blocks.size()) {
             val b = fn.blocks[bi]
             sb.append(b.label)
             sb.appendLine(":")

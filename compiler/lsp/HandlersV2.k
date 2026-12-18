@@ -15,7 +15,7 @@ private fun lspDocumentation(item: JsonObject, comment: String) {
 
 private fun snippetEscape(text: String): String {
     val sb = StringBuilder()
-    for (i in 0 until text.length) {
+    for (i in 0..<text.length) {
         val b = text.byteAt(i)
         val c = b.toInt()
         if (c == '\\'.code || c == '$'.code || c == '}'.code) sb.append("\\")
@@ -29,7 +29,7 @@ private fun snippetEscape(text: String): String {
 private fun lspCallSnippet(name: String, params: ArrayList<String>): String {
     if (params.isEmpty()) return snippetEscape(name) + "()"
     val parts = ArrayList<String>()
-    for (i in 0 until params.size()) parts.add("\${${i + 1}:${snippetEscape(params[i])}}")
+    for (i in 0..<params.size()) parts.add("\${${i + 1}:${snippetEscape(params[i])}}")
     return snippetEscape(name) + "(" + joinToString(parts, ", ") + ")"
 }
 
@@ -92,7 +92,7 @@ private fun lspWorkspaceEdit(s: WorkspaceSnapshot, edits: ArrayList<SpanEdit>): 
 // `context.only`: a requested kind also matches its sub-kinds (`source` asks for `source.fixAll`).
 private fun lspKindWanted(only: JsonArray?, kind: String): Boolean {
     if (only == null || only.size() == 0) return true
-    for (i in 0 until only.size()) {
+    for (i in 0..<only.size()) {
         val want = only[i].asString() ?: continue
         if (kind == want || kind.startsWith(want + ".")) return true
     }
@@ -145,7 +145,7 @@ private fun lspWorkspaceSymbols(workspace: LspWorkspace, query: String): JsonArr
     val result = jsonArray()
     val seen = HashSet<String>()
     val snapshots = workspace.symbolSnapshots()
-    for (i in 0 until snapshots.size()) {
+    for (i in 0..<snapshots.size()) {
         val s = snapshots[i]
         for (d in s.index.workspaceSymbols(query)) {
             val location = lspLocation(s, d.nameSpan) ?: continue

@@ -180,8 +180,8 @@ private fun stdContentEqualityScore(): Int {
     if (a == b && b == a && a != contentList("y", "x") && a !== b && a.hashCode() == b.hashCode()) r += 2
     val s = HashSet<Int>()
     val t = HashSet<Int>()
-    for (i in 0 until 20) s.add(i)
-    for (i in 0 until 20) t.add(19 - i)
+    for (i in 0..<20) s.add(i)
+    for (i in 0..<20) t.add(19 - i)
     if (s == t && s.hashCode() == t.hashCode()) r += 4
     t.remove(3)
     if (s != t) r += 8
@@ -286,13 +286,13 @@ fun mapLookup(m: Map<String, String>, k: String): String = m.getOrDefault(k, "no
 
 private fun hashMapScore(): Int {
     val m: MutableMap<String, String> = HashMap()
-    for (i in 0 until 40) {
+    for (i in 0..<40) {
         val k = "k" + stringOf(i)
         val v = "v" + stringOf(i * 10)
         m[k] = v
     }
     val old = m.put("k5", "five")
-    for (i in 0 until 20) {
+    for (i in 0..<20) {
         m.remove("k" + stringOf(i * 2))
     }
     m["k0"] = "zero"
@@ -308,7 +308,7 @@ private fun hashMapScore(): Int {
     if (m.size() == 22 && m.keys().size() == 22 && m.values().size() == 22) ok += 64
 
     val im = hashMapOf<Int, IntBox>()
-    for (i in 0 until 30) im[i] = IntBox(i * i)
+    for (i in 0..<30) im[i] = IntBox(i * i)
     val sq = im[12]?.value ?: -1
 
     val em = HashMap<PaletteColor, String>()
@@ -396,7 +396,7 @@ private fun genericVirtualMethodsScore(): Int {
     sources.add(GVInts(7))
     sources.add(GVLoud())
     sources.add(GVText<Int>(1))
-    for (i in 0 until 3000) sum += gvUse(sources[i % 3])
+    for (i in 0..<3000) sum += gvUse(sources[i % 3])
     val t = GVText<String>("abc")
     sum += t.map { it.length }
     return if (gvShape(GVFirst()) == 3102 && gvShape(GVSecond()) == 4222) sum else -1
@@ -446,7 +446,7 @@ fun genericVirtualListDefaults() {
 class GPNode(val value: Int)
 
 fun <T> gpFill(v: ArrayList<T>, x: T, n: Int) {
-    for (i in 0 until n) v.add(x)
+    for (i in 0..<n) v.add(x)
 }
 
 trait GPGetter<T> {
@@ -479,50 +479,50 @@ fun <T> gpUnbox(o: Any): T = (o as GPBox<T>).get()
 
 private fun gpSumInts(n: Int): Int {
     val v = ArrayList<Int>()
-    for (i in 0 until n) v.add(i)
+    for (i in 0..<n) v.add(i)
     var s = 0
-    for (i in 0 until n) s += v[i]
+    for (i in 0..<n) s += v[i]
     return s
 }
 
 private fun gpSumDoubles(n: Int): Double {
     val v = ArrayList<Double>()
-    for (i in 0 until n) v.add(i.toDouble() * 0.5)
+    for (i in 0..<n) v.add(i.toDouble() * 0.5)
     var s = 0.0
-    for (i in 0 until n) s += v[i]
+    for (i in 0..<n) s += v[i]
     return s
 }
 
 private fun gpCountBools(n: Int): Int {
     val v = ArrayList<Boolean>()
-    for (i in 0 until n) v.add(i % 2 == 0)
+    for (i in 0..<n) v.add(i % 2 == 0)
     var s = 0
-    for (i in 0 until n) if (v[i]) s++
+    for (i in 0..<n) if (v[i]) s++
     return s
 }
 
 private fun gpSumNodes(n: Int): Int {
     val v = ArrayList<GPNode>()
     val w = ArrayList<String>()
-    for (i in 0 until n) {
+    for (i in 0..<n) {
         v.add(GPNode(i))
         w.add("ab")
         Array<Long>(5)
     }
     var s = 0
-    for (i in 0 until n) s += v[i].value + w[i].length
+    for (i in 0..<n) s += v[i].value + w[i].length
     return s
 }
 
 private fun gpNested(n: Int): Int {
     val outer = ArrayList<ArrayList<Int>>()
-    for (i in 0 until n) {
+    for (i in 0..<n) {
         val inner = ArrayList<Int>()
         gpFill<Int>(inner, 7, i)
         outer.add(inner)
     }
     var s = 0
-    for (i in 0 until n) s += outer[i].size()
+    for (i in 0..<n) s += outer[i].size()
     val boxes = GPBox<GPBox<Double>>(GPBox<Double>(2.5))
     return s + boxes.get().get().toInt()
 }

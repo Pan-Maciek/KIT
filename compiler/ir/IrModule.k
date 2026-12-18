@@ -142,7 +142,7 @@ class IrModuleDecl(val name: String, val version: String, val deps: ArrayList<St
         val sb = StringBuilder()
         sb.append("module ").append(encodeIrString(name))
         sb.append(" ").append(encodeIrString(version))
-        for (i in 0 until deps.size()) {
+        for (i in 0..<deps.size()) {
             sb.append(if (i == 0) " deps " else ", ").append(encodeIrString(deps[i]))
         }
         if (implicit) sb.append(" implicit")

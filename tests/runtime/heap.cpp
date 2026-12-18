@@ -584,7 +584,7 @@ Module make_trees_module() {
     fun main(max: Int): Int {
         val keep = make(max)
         var sum = 0
-        for (d in 1..max) for (i in 0 until 4) sum += count(make(d), d)
+        for (d in 1..max) for (i in 0..<4) sum += count(make(d), d)
         return sum + count(keep, max)
     }
   )kit");

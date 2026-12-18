@@ -17,7 +17,7 @@ fun adjacent(data: Array<Int>, rounds: Int): Int {
     var total = 0
     var remaining = rounds
     while (remaining >= data.size) {
-        for (i in 1 until data.size) total += data[i] - data[i - 1]
+        for (i in 1..<data.size) total += data[i] - data[i - 1]
         remaining -= data.size
     }
     return total

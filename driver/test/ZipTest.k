@@ -32,7 +32,7 @@ private fun errorOf(archive: ReadOnlyArray<UByte>): String {
 
 private fun sameBytes(a: ReadOnlyArray<UByte>, b: ReadOnlyArray<UByte>): Boolean {
     if (a.size != b.size) return false
-    for (i in 0 until a.size) {
+    for (i in 0..<a.size) {
         if (a[i] != b[i]) return false
     }
     return true
@@ -41,7 +41,7 @@ private fun sameBytes(a: ReadOnlyArray<UByte>, b: ReadOnlyArray<UByte>): Boolean
 private fun checkSample(entries: List<ZipEntry>) {
     val expected = sample()
     assertThat(entries.size()).isEqualTo(expected.size())
-    for (i in 0 until expected.size()) {
+    for (i in 0..<expected.size()) {
         assertThat(entries[i].name).isEqualTo(expected[i].name)
         assertThat(sameBytes(entries[i].data, expected[i].data)).isTrue()
     }
@@ -79,16 +79,16 @@ fun zipEntryNames() {
 fun zipRejectsCorruption() {
     val archive = writeZip(sample())
     // Every truncation fails cleanly.
-    for (n in 0 until archive.size) assertThat(errorOf(copyOfRange(archive, 0, n)).isEmpty()).isFalse()
+    for (n in 0..<archive.size) assertThat(errorOf(copyOfRange(archive, 0, n)).isEmpty()).isFalse()
     // Flipping any byte either fails or (in ignored fields such as times and
     // attributes) still yields the original contents.
-    for (i in 0 until archive.size) {
+    for (i in 0..<archive.size) {
         val copy = archive.toArray()
         copy[i] = (copy[i].toInt() xor 0x5a).toUByte()
         val entries = try? readZip(copy)
         if (entries != null) {
             assertThat(entries.size()).isEqualTo(sample().size())
-            for (k in 0 until entries.size()) assertThat(sameBytes(entries[k].data, sample()[k].data)).isTrue()
+            for (k in 0..<entries.size()) assertThat(sameBytes(entries[k].data, sample()[k].data)).isTrue()
         }
     }
     // Compressed entries are not supported (method 8 = deflate). The method is

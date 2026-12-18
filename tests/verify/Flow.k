@@ -418,7 +418,7 @@ private fun flowCtorLoopReallocAccepted(s: Suite) {
 private fun flowCtorEscapeReject(s: Suite, name: String, needle: String, locals: String, body: ArrayList<IrInstr>) {
     val m = flowCtorModule()
     val e = addBlock(flowCtorFun(m, "A::bad", locals), "entry")
-    for (i in 0 until body.size()) e.add(body[i])
+    for (i in 0..<body.size()) e.add(body[i])
     s.rejects(name, needle, m)
 }
 
@@ -599,15 +599,15 @@ private fun flowCtorSelfEscape(s: Suite) {
 private fun flowCtorManyFields(s: Suite) {
     val full = IrModule()
     val partial = IrModule()
-    for (k in 0 until 2) {
+    for (k in 0..<2) {
         val m = if (k == 0) full else partial
         val w = addClass(m, "W", "")
-        for (i in 0 until 70) addReadonlyField(w, "f$i", "i32")
+        for (i in 0..<70) addReadonlyField(w, "f$i", "i32")
         val f = addFun(m, "W::of", "ref<W>", "v:i32", "a:ref<W>")
         val e = addBlock(f, "entry")
         e.add(newObject("a", "W"))
         val n = if (k == 0) 70 else 69
-        for (i in 0 until n) e.add(fieldStore("field.store.i32", "a", "W", "f${n - 1 - i}", "v"))
+        for (i in 0..<n) e.add(fieldStore("field.store.i32", "a", "W", "f${n - 1 - i}", "v"))
         e.add(ret("a"))
     }
     s.accepts("flow.ctorManyFields", full)

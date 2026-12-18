@@ -32,7 +32,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         val sb = StringBuilder()
         sb.append(base)
         sb.append("<")
-        for (i in 0 until args.size()) {
+        for (i in 0..<args.size()) {
             if (i > 0) sb.append(", ")
             sb.append(args[i].name())
         }
@@ -44,7 +44,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         val shape = decl.tuple ?: return displayName(decl.name, args)
         val sb = StringBuilder()
         sb.append("(")
-        for (i in 0 until args.size()) {
+        for (i in 0..<args.size()) {
             if (i > 0) sb.append(", ")
             if (shape.named) sb.append(shape.fields[i]).append(": ")
             sb.append(args[i].name())
@@ -95,7 +95,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         c.irPrefix = def.irPrefix
         c.irBaseName = def.irBaseName
         c.type = if (tpl.isStruct) tc.structType(c) else tc.classType(c)
-        for (i in 0 until tpl.typeParams.size()) {
+        for (i in 0..<tpl.typeParams.size()) {
             c.typeEnv[tpl.typeParams[i].name] = args[i]
         }
         instances.classes.add(c)
@@ -107,7 +107,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         checker.typeEnv = c.typeEnv
         instances.depth++
 
-        for (i in 0 until tpl.typeParams.size()) {
+        for (i in 0..<tpl.typeParams.size()) {
             val bnd = tpl.typeParams[i].bound
             if (bnd != null) {
                 val saved = checker.suppress
@@ -160,14 +160,14 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
                 if (v != null) env[k] = v
             }
         }
-        for (i in 0 until tpl.typeParams.size()) env[tpl.typeParams[i].name] = args[i]
+        for (i in 0..<tpl.typeParams.size()) env[tpl.typeParams[i].name] = args[i]
 
         // TODO: as in instantiateClass, move this typeEnv/suppress/depth save-restore onto CheckContext.
         val savedEnv = checker.typeEnv
         checker.typeEnv = env
         instances.depth++
 
-        for (i in 0 until tpl.typeParams.size()) {
+        for (i in 0..<tpl.typeParams.size()) {
             val bnd = tpl.typeParams[i].bound
             if (bnd != null) {
                 val saved = checker.suppress
@@ -300,7 +300,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
     internal fun subst(t: SemType, ps: ArrayList<TypeParamSym>, args: ArrayList<SemType>, loc: SourceLoc): SemType {
         when (t) {
             is ParamType -> {
-                for (i in 0 until ps.size()) {
+                for (i in 0..<ps.size()) {
                     if (ps[i] === t.tp) {
                         val a = args[i]
                         return if (t.nullable) tc.nullable(a) else a

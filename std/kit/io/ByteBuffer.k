@@ -23,7 +23,7 @@ class ByteBuffer {
         if (extra <= data.size - size) return
         val cap = grownCapacity(data.size, size, extra)
         val next = Array<UByte>(cap)
-        for (i in 0 until size) next[i] = data[i]
+        for (i in 0..<size) next[i] = data[i]
         data = next
     }
 
@@ -60,14 +60,14 @@ class ByteBuffer {
     /// Appends every byte of `bytes`.
     fun putAll(bytes: ReadOnlyArray<UByte>) {
         ensure(bytes.size)
-        for (i in 0 until bytes.size) data[size + i] = bytes[i]
+        for (i in 0..<bytes.size) data[size + i] = bytes[i]
         size += bytes.size
     }
 
     /// Appends the UTF-8 bytes of `text` without a length prefix or terminator.
     fun putAll(text: String) {
         ensure(text.length)
-        for (i in 0 until text.length) data[size + i] = text.byteAt(i)
+        for (i in 0..<text.length) data[size + i] = text.byteAt(i)
         size += text.length
     }
 
@@ -90,7 +90,7 @@ class ByteBuffer {
     /// A copy of the written bytes as an immutable array.
     fun toImmutableArray(): ImmutableArray<UByte> {
         val out = Array<UByte>(size)
-        for (i in 0 until size) out[i] = data[i]
+        for (i in 0..<size) out[i] = data[i]
         return out.unsafeFreeze()
     }
 }
@@ -116,6 +116,6 @@ fun copyOfRange(bytes: ReadOnlyArray<UByte>, start: Int, end: Int): ImmutableArr
         )
     }
     val out = Array<UByte>(end - start)
-    for (i in 0 until out.size) out[i] = bytes[start + i]
+    for (i in 0..<out.size) out[i] = bytes[start + i]
     return out.unsafeFreeze()
 }

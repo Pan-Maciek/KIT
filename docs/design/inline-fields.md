@@ -136,7 +136,7 @@ All operations compile directly against `this` at compile-time offsets (`len_off
 - `data.size` — 1 load (`[this + len_off]`)
 - `data[i]` — bounds check against `[this + len_off]`, load `[this + data_off + i * stride]`
 - `data[i] = v` (`Array<T>` only) — bounds check, store + card-table barrier on `this` if `T` has refs
-- `for (x in data)` / `data.indices` — index loop over `0 until data.size`
+- `for (x in data)` / `data.indices` — index loop over `0..<data.size`
 - `data.asSpan()` / `data.asReadOnlySpan()` (with Design #4 `byref`/`Span`) — constructs
   `(base = this, offset = data_off, length = [this + len_off])`: **zero-copy and GC-safe**
 - `data.toArray()` / `data.toImmutableArray()` — explicit copy when a standalone heap array is needed
@@ -316,7 +316,7 @@ class String {
     fun contentEquals(other: String): Boolean {
         if (this === other) return true
         if (data.size != other.data.size) return false
-        for (i in 0 until data.size) {
+        for (i in 0..<data.size) {
             if (data[i] != other.data[i]) return false
         }
         return true

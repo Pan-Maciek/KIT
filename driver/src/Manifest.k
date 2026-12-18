@@ -33,7 +33,7 @@ class Manifest(val dir: String, val fromBundle: Boolean) {
 
 fun validModuleName(s: String): Boolean {
     if (s.isEmpty() || !isAsciiLetter(s.byteAt(0).toInt())) return false
-    for (i in 1 until s.length) {
+    for (i in 1..<s.length) {
         val c = s.byteAt(i).toInt()
         if (!isAsciiLetterOrDigit(c) && c != '_'.code && c != '-'.code) return false
     }
@@ -121,7 +121,7 @@ private fun fillManifest(m: Manifest, doc: TomlDocument): DriverError!Unit {
             if (m.kind != ModuleKind.App) return DriverError("[native] static_libs belongs in the root app manifest")
             val libs = nativeTable[key]
             if (libs !is TomlArray) return DriverError("[native] static_libs must be an array of strings")
-            for (i in 0 until libs.items.size()) {
+            for (i in 0..<libs.items.size()) {
                 val path = libs.items[i]
                 if (path.startsWith("/") || !hasExtension(path, ".a"))
                     return DriverError("[native] static_libs requires relative static archive paths (.a), got '$path'")

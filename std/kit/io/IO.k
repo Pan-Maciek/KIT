@@ -158,7 +158,7 @@ fun flushStdout() {
     rtStdoutFlush()
 }
 
-/// Reads up to `maxLen` bytes of standard input into `buf[0 until n]` and
+/// Reads up to `maxLen` bytes of standard input into `buf[0..<n]` and
 /// returns the number read (0 at end of input).
 fun readStdin(buf: Array<UByte>, maxLen: Int): IoError!Int {
     require(maxLen >= 0 && maxLen <= buf.size, "maxLen out of range")

@@ -66,7 +66,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
             receiver.byRef = x.target.type.isStruct()
             receiver.reg = if (receiver.byRef) lowerer.places.structAddr(x.target, false)
                            else stable(lowerer.lower(x.target), x.target.type, indexMut)
-            for (k in 0 until x.args.size()) {
+            for (k in 0..<x.args.size()) {
                 val index = x.args[k]
                 x.indexTemps[k].reg = stable(lowerer.lower(index), index.type, indexMut)
             }

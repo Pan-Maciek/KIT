@@ -403,7 +403,7 @@ class ConstructorChecker(val body: BodyChecker) {
             checker.error(v.nameLoc, "'${v.name}' expects $want arguments, got ${v.args.size()}")
             return false
         }
-        for (i in 0 until want) {
+        for (i in 0..<want) {
             val a = v.args[i]
             val isSource = !isCopy || i == 0
             if (isSource) {

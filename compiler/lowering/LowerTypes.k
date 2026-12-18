@@ -28,7 +28,7 @@ internal fun computeIrType(t: SemType, tps: ArrayList<TypeParamSym>?): IrType = 
 // `tps`, and by index otherwise (structured linking L1).
 private fun paramIrName(t: ParamType, tps: ArrayList<TypeParamSym>?): String {
     if (tps == null) return t.baseName()
-    for (i in 0 until tps.size()) if (tps[i] === t.tp) return t.tp.name
+    for (i in 0..<tps.size()) if (tps[i] === t.tp) return t.tp.name
     return stringOf(t.tp.index)
 }
 
@@ -109,7 +109,7 @@ fun storageSuffixOf(t: SemType): String {
 // The type parameters of `tps`; the first `numThis` are bound by the receiver.
 fun irTypeParams(tps: ArrayList<TypeParamSym>, numThis: Int): ArrayList<IrTypeParam> {
     val out = ArrayList<IrTypeParam>()
-    for (i in 0 until tps.size()) {
+    for (i in 0..<tps.size()) {
         if (tps[i].isError) continue  // erased to `Error`
         val bound = tps[i].bound
         out.add(IrTypeParam(tps[i].name, if (bound == null) null else irTypeOf(bound), i < numThis))

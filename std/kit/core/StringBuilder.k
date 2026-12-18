@@ -27,7 +27,7 @@ class StringBuilder {
     private fun grow(extra: Int) {
         val cap = grownCapacity(buf.size, length, extra)
         val next = Array<UByte>(cap)
-        for (i in 0 until length) next[i] = buf[i]
+        for (i in 0..<length) next[i] = buf[i]
         buf = next
     }
 
@@ -89,7 +89,7 @@ class StringBuilder {
 
     /// Appends `parts` separated by `separator` and returns this builder.
     fun appendJoined(parts: List<String>, separator: String): StringBuilder {
-        for (i in 0 until parts.size()) {
+        for (i in 0..<parts.size()) {
             if (i > 0) append(separator)
             append(parts[i])
         }

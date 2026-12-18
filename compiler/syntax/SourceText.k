@@ -96,7 +96,7 @@ class SourceText(
                 var n = 1
                 while (i + n < stop && n < 4 && ((bytes[i + n].toInt() and 0xC0) == 0x80)) n++
                 if (isValidUtf8(bytes, i, i + n)) {
-                    for (k in 0 until n) sb.appendByte(bytes[i + k])
+                    for (k in 0..<n) sb.appendByte(bytes[i + k])
                 } else {
                     sb.append('?')
                 }
@@ -152,10 +152,10 @@ class SourceText(
 fun makeSourceText(fileId: Int, path: String, bytes: ReadOnlyArray<UByte>): SourceText {
     val copy = copyOfRange(bytes, 0, bytes.size)
     var lines = 1
-    for (i in 0 until copy.size) if (copy[i].toInt() == 10) lines++
+    for (i in 0..<copy.size) if (copy[i].toInt() == 10) lines++
     val lineStarts = Array<Int>(lines)
     var next = 1
-    for (i in 0 until copy.size) {
+    for (i in 0..<copy.size) {
         if (copy[i].toInt() == 10) {
             lineStarts[next] = i + 1
             next++
@@ -172,27 +172,27 @@ struct TextSlice(val src: SourceText, val start: Int, val len: Int) {
 
     fun equalsString(s: String): Boolean {
         if (len != s.length) return false
-        for (i in 0 until len) if (src.bytes[start + i] != s.byteAt(i)) return false
+        for (i in 0..<len) if (src.bytes[start + i] != s.byteAt(i)) return false
         return true
     }
 
     // The same bytes, wherever they are (`==` also compares the file and position).
     fun equalsSlice(other: TextSlice): Boolean {
         if (len != other.len) return false
-        for (i in 0 until len) if (src.bytes[start + i] != other.src.bytes[other.start + i]) return false
+        for (i in 0..<len) if (src.bytes[start + i] != other.src.bytes[other.start + i]) return false
         return true
     }
 
     fun startsWith(prefix: String): Boolean {
         if (len < prefix.length) return false
-        for (i in 0 until prefix.length) if (src.bytes[start + i] != prefix.byteAt(i)) return false
+        for (i in 0..<prefix.length) if (src.bytes[start + i] != prefix.byteAt(i)) return false
         return true
     }
 
     // FNV-1a, as `String.hashCode`.
     fun contentHash(): ULong {
         var h = 14695981039346656037uL
-        for (i in 0 until len) h = (h xor src.bytes[start + i].toULong()) * 1099511628211uL
+        for (i in 0..<len) h = (h xor src.bytes[start + i].toULong()) * 1099511628211uL
         return h
     }
 
@@ -200,6 +200,6 @@ struct TextSlice(val src: SourceText, val start: Int, val len: Int) {
 
     // The bytes as they are, valid UTF-8 or not.
     fun appendTo(sb: StringBuilder) {
-        for (i in 0 until len) sb.appendByte(src.bytes[start + i])
+        for (i in 0..<len) sb.appendByte(src.bytes[start + i])
     }
 }

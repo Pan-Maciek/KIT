@@ -12,7 +12,7 @@ internal fun tupleClassDecl(shape: TupleShape): ClassDecl {
     val typeParams = ArrayList<TypeParam>()
     val typeArgs = ArrayList<TypeNode>()
     val params = ArrayList<CtorParam>()
-    for (i in 0 until shape.fields.size()) {
+    for (i in 0..<shape.fields.size()) {
         typeParams.add(TypeParam("T$i", loc, null))
         val t = TypeNode("T$i", loc, ArrayList<TypeNode>(), false)
         typeArgs.add(t)

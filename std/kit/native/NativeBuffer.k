@@ -33,11 +33,11 @@ class NativeBuffer {
 
     /// Copies UTF-8 bytes with one trailing NUL. Embedded NULs would truncate the C string.
     constructor fun fromCString(text: String): NativeBuffer {
-        for (i in 0 until text.length) {
+        for (i in 0..<text.length) {
             require(text.byteAt(i).toInt() != 0, "embedded NUL in C string")
         }
         val buffer = NativeBuffer.allocate(text.length.toLong() + 1L)
-        for (i in 0 until text.length) buffer[i.toLong()] = text.byteAt(i)
+        for (i in 0..<text.length) buffer[i.toLong()] = text.byteAt(i)
         // Allocation already zeroed the terminator.
         return buffer
     }
@@ -70,7 +70,7 @@ class NativeBuffer {
         check(!isClosed, "native buffer is closed")
         val count = source.size.toLong()
         checkRange(offset, count)
-        for (i in 0 until source.size) this[offset + i.toLong()] = source[i]
+        for (i in 0..<source.size) this[offset + i.toLong()] = source[i]
     }
 
     /// Copies every element of `destination` from this buffer starting at `offset`.
@@ -79,7 +79,7 @@ class NativeBuffer {
         check(!isClosed, "native buffer is closed")
         val count = destination.size.toLong()
         checkRange(offset, count)
-        for (i in 0 until destination.size) destination[i] = this[offset + i.toLong()]
+        for (i in 0..<destination.size) destination[i] = this[offset + i.toLong()]
     }
 
     private fun checkRange(offset: Long, count: Long) {

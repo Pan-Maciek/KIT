@@ -191,8 +191,8 @@ class ClassType(
         val b = other.errors
         if (a == null || b == null) return a == null && b == null
         if (a.size() != b.size() || errorParams.size() != other.errorParams.size()) return false
-        for (i in 0 until a.size()) if (a[i] !== b[i]) return false
-        for (i in 0 until errorParams.size()) if (errorParams[i] !== other.errorParams[i]) return false
+        for (i in 0..<a.size()) if (a[i] !== b[i]) return false
+        for (i in 0..<errorParams.size()) if (errorParams[i] !== other.errorParams[i]) return false
         return true
     }
 
@@ -207,11 +207,11 @@ class ClassType(
         if (es.isEmpty() && errorParams.size() == 1) return errorParams[0].name
         val sb = StringBuilder()
         sb.append("{ ")
-        for (i in 0 until es.size()) {
+        for (i in 0..<es.size()) {
             if (i > 0) sb.append(", ")
             sb.append(es[i].prettyName())
         }
-        for (i in 0 until errorParams.size()) {
+        for (i in 0..<errorParams.size()) {
             if (i > 0 || !es.isEmpty()) sb.append(", ")
             sb.append(errorParams[i].name)
         }
@@ -269,7 +269,7 @@ class FuncType(val id: Int, val params: ArrayList<SemType>, val ret: SemType, va
     override fun baseName(): String {
         val sb = StringBuilder()
         sb.append("(")
-        for (i in 0 until params.size()) {
+        for (i in 0..<params.size()) {
             if (i > 0) sb.append(", ")
             sb.append(params[i].name())
         }
@@ -423,7 +423,7 @@ class TypeContext {
         var changed = false
         for (p in t.errorParams) {
             var at = -1
-            for (i in 0 until ps.size()) if (ps[i] === p) at = i
+            for (i in 0..<ps.size()) if (ps[i] === p) at = i
             val a: SemType? = if (at >= 0 && at < args.size()) args[at] else null
             if (a == null || a !is ClassType) {
                 params.add(p)
@@ -549,7 +549,7 @@ class EnumRef(val owner: ClassSym, val ordinal: Int, val loc: SourceLoc) {
 fun sameParams(a: FunSym, b: FunSym): Boolean {
     val own = a.ownTypeParams
     if (own.size() != b.ownTypeParams.size() || a.params.size() != b.params.size()) return false
-    for (i in 0 until a.params.size()) {
+    for (i in 0..<a.params.size()) {
         if (!sameTypeUnder(a.params[i].type, own, b.params[i].type, b.ownTypeParams)) return false
     }
     return true
@@ -561,7 +561,7 @@ fun sameTypeUnder(a: SemType, ags: ArrayList<TypeParamSym>, b: SemType, bs: Arra
     if (a.nullable != b.nullable) return false
     if (a is ParamType) {
         if (b !is ParamType) return false
-        for (i in 0 until ags.size()) if (ags[i] === a.tp) return i < bs.size() && bs[i] === b.tp
+        for (i in 0..<ags.size()) if (ags[i] === a.tp) return i < bs.size() && bs[i] === b.tp
         return a.tp === b.tp
     }
     if (a is ArrayType) {
@@ -574,7 +574,7 @@ fun sameTypeUnder(a: SemType, ags: ArrayList<TypeParamSym>, b: SemType, bs: Arra
         if (x === y && x.typeArgs.isEmpty()) return true
         val xt = x.genericTemplate
         if (xt == null || xt !== y.genericTemplate || x.typeArgs.size() != y.typeArgs.size()) return false
-        for (i in 0 until x.typeArgs.size()) if (!sameTypeUnder(x.typeArgs[i], ags, y.typeArgs[i], bs)) return false
+        for (i in 0..<x.typeArgs.size()) if (!sameTypeUnder(x.typeArgs[i], ags, y.typeArgs[i], bs)) return false
         return true
     }
     if (a is ClassType) {
@@ -589,7 +589,7 @@ fun sameTypeUnder(a: SemType, ags: ArrayList<TypeParamSym>, b: SemType, bs: Arra
         if (x === y && x.typeArgs.isEmpty()) return true
         val xt = x.genericTemplate
         if (xt == null || xt !== y.genericTemplate || x.typeArgs.size() != y.typeArgs.size()) return false
-        for (i in 0 until x.typeArgs.size()) if (!sameTypeUnder(x.typeArgs[i], ags, y.typeArgs[i], bs)) return false
+        for (i in 0..<x.typeArgs.size()) if (!sameTypeUnder(x.typeArgs[i], ags, y.typeArgs[i], bs)) return false
         return true
     }
     if (a is FuncType) {
@@ -601,7 +601,7 @@ fun sameTypeUnder(a: SemType, ags: ArrayList<TypeParamSym>, b: SemType, bs: Arra
         } else if (!sameErrorsUnder(ae as ClassType, ags, be as ClassType, bs)) {
             return false
         }
-        for (i in 0 until a.params.size()) if (!sameTypeUnder(a.params[i], ags, b.params[i], bs)) return false
+        for (i in 0..<a.params.size()) if (!sameTypeUnder(a.params[i], ags, b.params[i], bs)) return false
         return sameTypeUnder(a.ret, ags, b.ret, bs)
     }
     return a === b
@@ -615,10 +615,10 @@ private fun sameErrorsUnder(a: ClassType, ags: ArrayList<TypeParamSym>, b: Class
     val x = if (ae != null) ae.size() else 1
     val y = if (be != null) be.size() else 1
     if (x != y || a.errorParams.size() != b.errorParams.size()) return false
-    for (i in 0 until x) if ((if (ae != null) ae[i] else a.cls) !== (if (be != null) be[i] else b.cls)) return false
+    for (i in 0..<x) if ((if (ae != null) ae[i] else a.cls) !== (if (be != null) be[i] else b.cls)) return false
     for (p in a.errorParams) {
         var want = p
-        for (i in 0 until ags.size()) if (ags[i] === p && i < bs.size()) want = bs[i]
+        for (i in 0..<ags.size()) if (ags[i] === p && i < bs.size()) want = bs[i]
         var found = false
         for (q in b.errorParams) if (q === want) found = true
         if (!found) return false
@@ -656,7 +656,7 @@ fun isEmptyErrorSet(t: SemType): Boolean {
 fun errorListText(members: ArrayList<ClassSym>): String {
     val sb = StringBuilder()
     sb.append("{ ")
-    for (i in 0 until members.size()) {
+    for (i in 0..<members.size()) {
         if (i > 0) sb.append(", ")
         sb.append(members[i].prettyName())
     }
@@ -670,7 +670,7 @@ private fun withoutErrorArgs(args: ArrayList<SemType>, params: ArrayList<TypePar
     for (p in params) if (p.isError) any = true
     if (!any) return args
     val out = ArrayList<SemType>()
-    for (i in 0 until args.size()) if (i >= params.size() || !params[i].isError) out.add(args[i])
+    for (i in 0..<args.size()) if (i >= params.size() || !params[i].isError) out.add(args[i])
     return out
 }
 
@@ -959,7 +959,7 @@ class Program {
     }
 
     fun moduleIndex(name: String): Int? {
-        for (k in 0 until moduleNames.size()) if (moduleNames[k] == name) return k
+        for (k in 0..<moduleNames.size()) if (moduleNames[k] == name) return k
         return null
     }
 

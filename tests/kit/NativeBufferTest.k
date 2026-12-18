@@ -7,9 +7,9 @@ fun nativeBufferBytes() {
     val buffer = NativeBuffer.allocate(16L)
     assertThat(buffer.size).isEqualTo(16L)
     assertThat(buffer.isClosed).isFalse()
-    for (i in 0 until 16) assertThat(buffer[i.toLong()].toInt()).isEqualTo(0)
+    for (i in 0..<16) assertThat(buffer[i.toLong()].toInt()).isEqualTo(0)
     buffer[15L] = 255.toUByte()
-    for (i in 0 until 32) {
+    for (i in 0..<32) {
         val temporary = NativeBuffer.allocate(32L)
         temporary[0L] = i.toUByte()
     }

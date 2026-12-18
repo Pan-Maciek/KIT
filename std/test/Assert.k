@@ -523,7 +523,7 @@ class ListAssert<T>(private val actual: List<T>) : Assert<List<T>> {
                 "list of size " + stringOf(expected.size()), "size " + stringOf(actual.size())
             )
         }
-        for (i in 0 until actual.size()) {
+        for (i in 0..<actual.size()) {
             if (actual.get(i) != expected.get(i))
                 fail("list elements differ at index " + stringOf(i))
         }
@@ -567,14 +567,14 @@ class ArrayAssert<T>(private val actual: ReadOnlyArray<T>) : Assert<ReadOnlyArra
                 "array of size " + stringOf(expected.size), "size " + stringOf(actual.size)
             )
         }
-        for (i in 0 until actual.size) {
+        for (i in 0..<actual.size) {
             if (actual[i] != expected[i]) fail("array elements differ at index " + stringOf(i))
         }
     }
     /// Asserts that the value does not equal `other`.
     override fun isNotEqualTo(other: ReadOnlyArray<T>) {
         if (actual.size != other.size) return
-        for (i in 0 until actual.size) {
+        for (i in 0..<actual.size) {
             if (actual[i] != other[i]) return
         }
         fail("expected arrays not to be equal")
@@ -594,14 +594,14 @@ class ArrayAssert<T>(private val actual: ReadOnlyArray<T>) : Assert<ReadOnlyArra
     }
     /// Asserts that the string, collection or array contains the expected part or element.
     fun contains(element: T) {
-        for (i in 0 until actual.size) {
+        for (i in 0..<actual.size) {
             if (actual[i] == element) return
         }
         fail("expected array to contain element")
     }
     /// Asserts that the collection or array does not contain the element.
     fun doesNotContain(element: T) {
-        for (i in 0 until actual.size) {
+        for (i in 0..<actual.size) {
             if (actual[i] == element) fail("expected array not to contain element")
         }
     }

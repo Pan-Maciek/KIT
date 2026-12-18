@@ -149,7 +149,7 @@ class CommentCursor(private val source: SourceText, trivia: ArrayList<Trivia>) {
                 if (b != ' '.code && b != '\t'.code && b != '\r'.code) break
                 last--
             }
-            for (i in from until last) sb.appendByte(source.bytes[i])
+            for (i in from..<last) sb.appendByte(source.bytes[i])
             if (stop >= end) break
             sb.append("\n")
             from = stop + 1
@@ -194,7 +194,7 @@ class CommentCursor(private val source: SourceText, trivia: ArrayList<Trivia>) {
             val endLine = source.lineCol(comments[i].span.end()).line
             val nextLine = if (i + 1 < comments.size() && comments[i + 1].span.start < offset)
                 source.lineCol(comments[i + 1].span.start).line else line
-            for (l in endLine + 1 until nextLine) {
+            for (l in endLine + 1..<nextLine) {
                 if (blankLines.contains(l)) until = i + 1
             }
             i++
@@ -253,7 +253,7 @@ class CommentCursor(private val source: SourceText, trivia: ArrayList<Trivia>) {
         }
         out.text(open)
         val inner = DocList()
-        for (j in next until i) {
+        for (j in next..<i) {
             if (lines) inner.hardLine()
             else if (!inner.isEmpty()) inner.text(" ")
             inner.add(commentDoc(comments[j]))

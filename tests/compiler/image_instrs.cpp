@@ -127,7 +127,7 @@ TEST(image_instrs_arrays_loops_and_switch) {
       val a = arrayOf(1, 2, 3)
       a[1] = a[0] + a[2]
       var sum = 0
-      for (i in 0 until a.size) sum += a[i]
+      for (i in 0..<a.size) sum += a[i]
       return sum + pick(a)
     }
   )");
@@ -185,7 +185,7 @@ TEST(image_instrs_globals_and_structs) {
       val a = arrayOf(Point(1, 2), Point(3, 4))
       a[0] = Point(a[1].x, 0)
       var r = 0
-      for (i in 0 until a.size) r += a[i].x
+      for (i in 0..<a.size) r += a[i].x
       return r
     }
     fun headers(bytes: Array<UByte>, other: Array<UByte>): Int {

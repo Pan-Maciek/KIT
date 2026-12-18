@@ -86,7 +86,7 @@ class ArrayDeque<T> : MutableDeque<T> {
     private fun grow() {
         val nextCap = grownCapacity(data.size, count, 1)
         val next = allocArray<T>(nextCap)
-        for (i in 0 until count) next[i] = data[slot(i)]
+        for (i in 0..<count) next[i] = data[slot(i)]
         data = next
         head = 0
     }
@@ -140,7 +140,7 @@ class ArrayDeque<T> : MutableDeque<T> {
 
     /// Removes all elements.
     override fun clear() {
-        for (i in 0 until count) data[slot(i)] = defaultValue<T>()
+        for (i in 0..<count) data[slot(i)] = defaultValue<T>()
         head = 0
         count = 0
     }

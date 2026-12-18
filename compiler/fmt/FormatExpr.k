@@ -74,7 +74,7 @@ private fun precedenceOf(e: Expr): Int = when (e) {
     is ElvisExpr -> kFmtElvis
     is MemberCallExpr -> if (e.infix) kFmtInfix else kFmtPostfix
     is RangeExpr ->
-        if (e.step != null || e.isUntilWord || e.rangeKind == RangeKind.DownTo) kFmtInfix else kFmtRange
+        if (e.step != null || e.rangeKind == RangeKind.DownTo) kFmtInfix else kFmtRange
     is CastExpr -> kFmtCast
     is UnaryExpr -> kFmtPrefix
     is TryExpr -> kFmtPrefix
@@ -259,7 +259,7 @@ class ExprFormatter(private val fmt: Formatter) {
         val first = item(0)
         list.add(first)
         var lines = apart || first.forced
-        for (i in 1 until n) {
+        for (i in 1..<n) {
             comments.beforeSeparator(list)
             list.text(",")
             lines = filled(list, starts[i], lines, { item(i) }) || apart
@@ -307,7 +307,7 @@ class ExprFormatter(private val fmt: Formatter) {
 
     private fun firstArguments(args: ArrayList<Expr>, count: Int, from: Int): Doc {
         val starts = ArrayList<Int>()
-        for (i in 0 until count) starts.add(startOf(args[i]).start)
+        for (i in 0..<count) starts.add(startOf(args[i]).start)
         return bracketed("(", ')', starts, count == 1 && hugs(args[0]), from,
             { i -> expr(args[i], kFmtLowest, false) })
     }
@@ -493,7 +493,7 @@ class ExprFormatter(private val fmt: Formatter) {
             out.text("else")
         } else {
             val conds = DocList()
-            for (i in 0 until b.conds.size()) {
+            for (i in 0..<b.conds.size()) {
                 val cond = b.conds[i]
                 val x = cond.expr
                 val t = cond.typeTarget
@@ -555,7 +555,7 @@ class ExprFormatter(private val fmt: Formatter) {
     private fun comparisonChain(e: ChainExpr, followed: Boolean): Doc {
         val out = DocList()
         val rest = DocList()
-        for (i in 0 until e.operands.size()) {
+        for (i in 0..<e.operands.size()) {
             val x = e.operands[i]
             val last = i == e.operands.size() - 1
             if (i > 0) {
@@ -599,10 +599,9 @@ class ExprFormatter(private val fmt: Formatter) {
         val step = e.step
         val more = followed || step != null
         val out = DocList()
-        val word = e.isUntilWord || e.rangeKind == RangeKind.DownTo
+        val word = e.rangeKind == RangeKind.DownTo
         out.add(expr(e.start, if (word) kFmtInfix else kFmtRange, true))
-        if (e.rangeKind == RangeKind.DownTo) out.text(" downTo ")
-        else if (e.isUntilWord) out.text(" until ")
+        if (word) out.text(" downTo ")
         else if (e.rangeKind == RangeKind.Until) out.text("..<")
         else out.text("..")
         comments.safeBefore(startOf(e.end).start, out)
@@ -763,7 +762,7 @@ class ExprFormatter(private val fmt: Formatter) {
             var early = prefix.toDoc().forced
             val before = DocList()
             before.add(prefix.toDoc())
-            for (i in 0 until n - 1) {
+            for (i in 0..<n - 1) {
                 val piece = pieces[i].toDoc()
                 if (piece.forced) early = true
                 before.add(piece)
@@ -779,7 +778,7 @@ class ExprFormatter(private val fmt: Formatter) {
             return out.toDoc()
         }
         val lines = DocList()
-        for (i in 0 until n) {
+        for (i in 0..<n) {
             if (!leads[i].isEmpty()) lines.add(leads[i].toDoc())
             lines.softLine()
             lines.add(pieces[i].toDoc())
@@ -795,7 +794,7 @@ class ExprFormatter(private val fmt: Formatter) {
         val head = StringBuilder()
         head.append("{")
         if (e.hasArrow) {
-            for (i in 0 until e.params.size()) {
+            for (i in 0..<e.params.size()) {
                 val p = e.params[i]
                 head.append(if (i == 0) " " else ", ")
                 head.append(p.name)
@@ -835,7 +834,7 @@ class ExprFormatter(private val fmt: Formatter) {
         comments.lineEnd(if (e.fields.isEmpty()) rbrace else e.fields[0].nameLoc.start, out)
         val commented = out.docs.size() > opened
         val inner = DocList()
-        for (i in 0 until e.fields.size()) {
+        for (i in 0..<e.fields.size()) {
             val field = e.fields[i]
             if (i > 0) {
                 inner.text(",")
@@ -879,7 +878,7 @@ class ExprFormatter(private val fmt: Formatter) {
     private fun withoutCarriageReturns(s: String): String {
         if (s.indexOf('\r') < 0) return s
         val sb = StringBuilder()
-        for (i in 0 until s.length) if (s.byteAt(i).toInt() != '\r'.code) sb.appendByte(s.byteAt(i))
+        for (i in 0..<s.length) if (s.byteAt(i).toInt() != '\r'.code) sb.appendByte(s.byteAt(i))
         return sb.toString()
     }
 

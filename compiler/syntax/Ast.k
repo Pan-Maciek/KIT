@@ -370,9 +370,7 @@ class RangeExpr(
     val start: Expr,
     val end: Expr,
     var step: Expr?
-) : Expr {
-    var isUntilWord = false  // written `a until b`, not `a..<b`
-}
+) : Expr
 
 class IsExpr(
     val loc: SourceLoc,

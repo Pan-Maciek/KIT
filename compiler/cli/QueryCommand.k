@@ -42,7 +42,7 @@ private fun semRebuild(base: SemanticSnapshot, overrides: HashMap<Int, String>):
     val old = base.program
     val program = Program()
     val diags = Diagnostics()
-    for (m in 0 until old.moduleNames.size()) {
+    for (m in 0..<old.moduleNames.size()) {
         val id = program.addModule(old.moduleNames[m], old.moduleRestricted[m])
         program.moduleDeps[id].addAll(old.moduleDeps[m])
         program.moduleVersions[id] = old.moduleVersions[m]
@@ -51,7 +51,7 @@ private fun semRebuild(base: SemanticSnapshot, overrides: HashMap<Int, String>):
     program.emitModule = old.emitModule
     program.numStdlibFiles = old.numStdlibFiles
     val parseErrors = HashMap<Int, Int>()
-    for (id in 0 until old.files.size()) {
+    for (id in 0..<old.files.size()) {
         val module = old.moduleOf(id)
         val src = base.diags.sourceOf(id)
         if (src == null) {
@@ -127,8 +127,8 @@ private fun semStripDot(path: String): String {
 private fun semFileOrder(snap: SemanticSnapshot): ArrayList<Int> {
     val order = ArrayList<Int>()
     val n = snap.diags.sources.size()
-    for (id in 0 until n) if (semanticIsUserFile(snap.program, id)) order.add(id)
-    for (id in 0 until n) if (!semanticIsUserFile(snap.program, id)) order.add(id)
+    for (id in 0..<n) if (semanticIsUserFile(snap.program, id)) order.add(id)
+    for (id in 0..<n) if (!semanticIsUserFile(snap.program, id)) order.add(id)
     return order
 }
 
@@ -171,7 +171,7 @@ private class QryPosition(val file: String, val line: Int, val col: Int)
 private fun qryDigits(s: String): Int {
     if (s.isEmpty() || s.length > 9) return -1
     var n = 0
-    for (i in 0 until s.length) {
+    for (i in 0..<s.length) {
         val d = s.byteAt(i).toInt() - '0'.code
         if (d !in 0..9) return -1
         n = n * 10 + d
@@ -349,14 +349,14 @@ private fun qryIndent(text: String, prefix: String): String {
 // Rows of cells as aligned columns (the last column is not padded), one line per row.
 private fun qryTable(rows: ArrayList<ArrayList<String>>): String {
     val widths = ArrayList<Int>()
-    for (row in rows) for (i in 0 until row.size() - 1) {
+    for (row in rows) for (i in 0..<row.size() - 1) {
         while (widths.size() <= i) widths.add(0)
         if (row[i].length > widths[i]) widths[i] = row[i].length
     }
     val sb = StringBuilder()
     for (row in rows) {
         val line = StringBuilder()
-        for (i in 0 until row.size()) {
+        for (i in 0..<row.size()) {
             val cell = row[i]
             line.append(cell)
             if (i + 1 < row.size()) {
@@ -425,7 +425,7 @@ private fun <T> qrySort(items: ArrayList<T>, less: (T, T) -> Boolean) {
             }
             start = end
         }
-        for (k in 0 until n) items[k] = tmp[k]
+        for (k in 0..<n) items[k] = tmp[k]
         width *= 2
     }
 }
@@ -505,7 +505,7 @@ private fun qryOutline(snap: SemanticSnapshot, s: DocSymbol, depth: Int, out: Js
                   .put("kind", queryKindName(s.kind)).put("signature", s.detail), snap.diags, s.selectionRange)
     val row = ArrayList<String>()
     val indent = StringBuilder()
-    for (i in 0 until depth) indent.append("  ")
+    for (i in 0..<depth) indent.append("  ")
     row.add(indent.toString() + queryKindName(s.kind))
     row.add(s.name)
     row.add(qryWhere(snap.diags, s.selectionRange))
@@ -791,7 +791,7 @@ fun refactorRename(snap: SemanticSnapshot, target: String, newName: String): Ref
 // Every source of the user's, in file id order.
 fun refactorUserFiles(snap: SemanticSnapshot): ArrayList<Int> {
     val ids = ArrayList<Int>()
-    for (id in 0 until snap.program.files.size())
+    for (id in 0..<snap.program.files.size())
         if (semanticIsUserFile(snap.program, id) && snap.diags.sourceOf(id) != null) ids.add(id)
     return ids
 }
@@ -1103,6 +1103,111 @@ fun cmdQuery(args: Array<String>) {
     else print(outcome.output)
     flushStdout()
     if (outcome.exitCode != 0) exitProcess(outcome.exitCode)
+}
+
+fun todosUsageText(): String = """
+    usage: kit todos [--path P] [--json]
+    lists every call of the std `TODO(...)` function and every `TODO: text` comment (the same as
+    `TODO("text")`) in the workspace's own sources, sorted by location.
+    --json prints {"ok", "count", "todos": [{"file", "line", "col", "kind", "message", "text", "function"}]};
+    kind is "call" or "comment", message the reason ("" for `TODO()`).
+
+    """
+
+private class TodoSite(val span: Span, val kind: String, val message: String)
+
+private fun todoIsWordByte(b: Int): Boolean =
+    (b in 48..57) || (b in 65..90) || (b in 97..122) || b == 95
+
+// The reason of the call `TODO("reason")` starting at the line of `span`: the first string literal after `TODO(`.
+private fun todoCallMessage(line: String): String {
+    val open = line.indexOf("TODO(\"")
+    if (open < 0) return ""
+    val from = open + 6
+    var end = from
+    while (end < line.length && line.byteAt(end).toInt() != 34) end++
+    return line.substring(from, end)
+}
+
+// The `TODO: text` entries inside the comment at `t` (one per line of a block comment).
+private fun todoCommentSites(src: SourceText, t: Trivia, out: ArrayList<TodoSite>) {
+    val text = src.textOf(t.span)
+    var i = 0
+    while (i + 5 <= text.length) {
+        val isTodo = text.byteAt(i).toInt() == 84 && text.substring(i, i + 5) == "TODO:" &&
+            (i == 0 || !todoIsWordByte(text.byteAt(i - 1).toInt()))
+        if (!isTodo) {
+            i++
+            continue
+        }
+        var end = i + 5
+        while (end < text.length && text.byteAt(end).toInt() != 10 &&
+            !(text.byteAt(end).toInt() == 42 && end + 1 < text.length && text.byteAt(end + 1).toInt() == 47)) end++
+        out.add(TodoSite(Span(t.span.fileId, t.span.start + i, 5), "comment", qryTrim(text.substring(i + 5, end))))
+        i = end
+    }
+}
+
+// The calls of std's `TODO` and the `TODO:` comments in the user's own files, sorted by location.
+fun todosOutcome(snap: SemanticSnapshot, asJson: Boolean): QueryOutcome {
+    val todoIds = HashSet<Int>()
+    for (d in snap.index.defs) if (d.isStdlib && d.name == "TODO" && d.containerName == "kit.core") todoIds.add(d.id)
+    val sites = ArrayList<TodoSite>()
+    val seen = HashSet<Span>()
+    for (r in snap.index.refs) {
+        if (r.symId !in todoIds || !semanticIsUserFile(snap.program, r.span.fileId)) continue
+        if (analysisInImport(snap.index, r.span) || !seen.add(r.span)) continue
+        sites.add(TodoSite(r.span, "call", todoCallMessage(qryLineText(snap.diags, r.span))))
+    }
+    for (id in 0..<snap.program.files.size()) {
+        if (!semanticIsUserFile(snap.program, id)) continue
+        val src = snap.diags.sourceOf(id) ?: continue
+        for (t in lexSourceWithTrivia(src, Diagnostics()).trivia) {
+            if (t.kind != TriviaKind.BlankLine) todoCommentSites(src, t, sites)
+        }
+    }
+    qrySort(sites, { a, b -> qrySpanLess(a.span, b.span) })
+    val array = jsonArray()
+    val rows = ArrayList<ArrayList<String>>()
+    val callables = HashMap<Int, ArrayList<DefSite>>()
+    for (s in sites) if (s.span.fileId !in callables) callables[s.span.fileId] = ArrayList<DefSite>()
+    for (c in snap.index.defs) {
+        if (!analysisIsCaller(c.kind)) continue
+        val list = callables[c.fileId] ?: continue
+        list.add(c)
+    }
+    for (s in sites) {
+        val text = if (s.kind == "call") qryLineText(snap.diags, s.span) else "TODO: ${s.message}"
+        val owner = analysisEnclosing(callables[s.span.fileId] ?: ArrayList<DefSite>(), s.span)?.qualifiedName ?: ""
+        array.add(qryPutLocation(jsonObject(), snap.diags, s.span).put("kind", s.kind).put("message", s.message)
+            .put("text", text).put("function", owner))
+        val row = ArrayList<String>()
+        row.add(qryWhere(snap.diags, s.span))
+        row.add(text)
+        rows.add(row)
+    }
+    val out = if (asJson) jsonObject().put("ok", true).put("count", sites.size()).put("todos", array).toJson() + "\n"
+              else qryTable(rows)
+    return QueryOutcome(true, 0, out, "")
+}
+
+// `kit todos [--path P] [--json]`.
+fun cmdTodos(args: Array<String>) {
+    val a = qryParseArgs(args, 1)
+    if (!a.error.isEmpty() || !a.positional.isEmpty() || a.showAll || a.includeDecl || a.check || a.diff) {
+        val message = if (!a.error.isEmpty()) a.error else "unexpected argument"
+        if (a.asJson) println(jsonObject().put("ok", false).put("error", message).toJson())
+        else {
+            eprintln("kit todos: $message")
+            eprint(todosUsageText())
+        }
+        flushStdout()
+        exitProcess(2)
+    }
+    val loaded = semanticLoadWorkspace(if (a.hasPath) a.path else ".")
+    val snap = loaded.snapshot ?: qryExit("todos", a.asJson, "todos", loaded.error, 1)
+    print(todosOutcome(snap, a.asJson).output)
+    flushStdout()
 }
 
 // The user's sources under the PATH arguments of `organize-imports` (all of them if none).

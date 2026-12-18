@@ -92,7 +92,7 @@ fun splitFnRefPos(ref: String): Int {
 // True for the decimal text of a type-parameter index (`#0`).
 fun isDigits(text: String): Boolean {
     if (text.isEmpty()) return false
-    for (i in 0 until text.length) {
+    for (i in 0..<text.length) {
         val c = text.byteAt(i).toInt()
         if (c !in 48..57) return false
     }
@@ -101,7 +101,7 @@ fun isDigits(text: String): Boolean {
 
 // The index of the type parameter called `name` in `tps`, or null.
 fun paramNameIndex(name: String, tps: ArrayList<IrTypeParam>): Int? {
-    for (i in 0 until tps.size()) if (tps[i].name == name) return i
+    for (i in 0..<tps.size()) if (tps[i].name == name) return i
     return null
 }
 

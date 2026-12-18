@@ -17,7 +17,7 @@ type Record = (start: Int, count: Int)
 
 fun longest(limit: Int): Record? {
     var best: Record? = null
-    for (i in 1 until limit) {
+    for (i in 1..<limit) {
         val count = steps(i)
         if (count > (best?.count ?: -1)) best = (start = i, count = count)
     }

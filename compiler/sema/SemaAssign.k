@@ -282,7 +282,7 @@ class AssignChecker(val body: BodyChecker) {
         target.mutates = target.target.mutates
         val args = ArrayList<Expr>()
         val n = target.args.size()
-        for (k in 0 until n) {
+        for (k in 0..<n) {
             val index = target.args[k]
             body.checkExpr(index, ops.agreedParam(tt, "get", n, k))
             target.mutates = target.mutates || index.mutates

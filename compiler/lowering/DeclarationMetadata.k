@@ -54,7 +54,7 @@ internal fun globalMeta(program: Program, g: GlobalSym): IrMeta {
 
 // A `module` line for every module with declarations in the output.
 internal fun addModuleLines(program: Program, mod: IrModule) {
-    for (m in 0 until program.moduleNames.size()) {
+    for (m in 0..<program.moduleNames.size()) {
         if (if (program.emitModule != null) m != program.emitModule else m == program.externalModule) continue
         val deps = ArrayList<String>()
         for (d in program.moduleDeps[m]) deps.add(d)

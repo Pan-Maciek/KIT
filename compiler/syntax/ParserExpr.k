@@ -142,11 +142,6 @@ class ExprParser(private val parser: Parser) {
                 return lhs
             }
             val rhs = parseOperators(prec)
-            if (name == "until") {
-                val range = RangeExpr(loc, RangeKind.Until, lhs, rhs, null)
-                range.isUntilWord = true
-                return range
-            }
             if (name == "downTo") return RangeExpr(loc, RangeKind.DownTo, lhs, rhs, null)
             if (name == "step") {
                 if (lhs is RangeExpr && lhs.step == null) {

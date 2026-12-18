@@ -26,23 +26,10 @@ class String {
         data = ImmutableArray<UByte>.copyConcat(a.data, b.data)
     }
 
-    // `a + b + c` in one allocation. The initializer runs for i = 0, 1, ... in order.
-    internal constructor fun concat3(a: String, b: String, c: String): String = String {
-        data = ImmutableArray<UByte>(a.data.size + b.data.size + c.data.size) { i ->
-            if (i < a.data.size) a.data[i]
-            else if (i < a.data.size + b.data.size) b.data[i - a.data.size]
-            else c.data[i - a.data.size - b.data.size]
-        }
-    }
-
-    // `a + b + c + d` in one allocation.
-    internal constructor fun concat4(a: String, b: String, c: String, d: String): String = String {
-        data = ImmutableArray<UByte>(a.data.size + b.data.size + c.data.size + d.data.size) { i ->
-            if (i < a.data.size) a.data[i]
-            else if (i < a.data.size + b.data.size) b.data[i - a.data.size]
-            else if (i < a.data.size + b.data.size + c.data.size) c.data[i - a.data.size - b.data.size]
-            else d.data[i - a.data.size - b.data.size - c.data.size]
-        }
+    /// A String of `len` bytes, byte `i` being `init(i)`; `init` runs for i = 0, 1, ... in order. The result must
+    /// be valid UTF-8 (one allocation).
+    constructor fun create(len: Int, init: (Int) -> UByte): String = String {
+        data = ImmutableArray<UByte>(len, init)
     }
 
     // The bytes of `s` from `start` to `end` (the caller checks the bounds and the UTF-8 boundaries).
@@ -113,7 +100,7 @@ class String {
 
     // Copies the bytes into `dst` starting at `at` (the caller made room).
     internal fun copyInto(dst: Array<UByte>, at: Int) {
-        for (i in 0 until data.size) dst[at + i] = data[i]
+        for (i in 0..<data.size) dst[at + i] = data[i]
     }
 
     // The byte at `index`, which the caller knows is in range.
@@ -147,7 +134,7 @@ class String {
     /// A new mutable array of the UTF-8 bytes.
     fun toByteArray(): Array<UByte> {
         val out = Array<UByte>(data.size)
-        for (i in 0 until data.size) out[i] = data[i]
+        for (i in 0..<data.size) out[i] = data[i]
         return out
     }
 
@@ -161,7 +148,7 @@ class String {
     fun contentEquals(other: String): Boolean {
         if (this === other) return true
         if (data.size != other.data.size) return false
-        for (i in 0 until data.size) {
+        for (i in 0..<data.size) {
             if (data[i] != other.data[i]) return false
         }
         return true
@@ -170,7 +157,7 @@ class String {
     /// Lexicographic comparison by UTF-8 bytes: negative, zero or positive.
     operator fun compareTo(other: String): Int {
         val n = if (data.size < other.data.size) data.size else other.data.size
-        for (i in 0 until n) {
+        for (i in 0..<n) {
             val a = data[i].toInt()
             val b = other.data[i].toInt()
             if (a != b) return a - b
@@ -181,7 +168,7 @@ class String {
     /// The FNV-1a hash of the UTF-8 bytes.
     override fun hashCode(): ULong {
         var h = 14695981039346656037uL
-        for (i in 0 until data.size) {
+        for (i in 0..<data.size) {
             h = (h xor data[i].toULong()) * 1099511628211uL
         }
         return h
@@ -215,7 +202,7 @@ class String {
     // Whether `other` occurs in this string at byte offset `off`.
     private fun regionMatches(off: Int, other: String): Boolean {
         if (off < 0 || off + other.data.size > data.size) return false
-        for (i in 0 until other.data.size) {
+        for (i in 0..<other.data.size) {
             if (data[off + i] != other.data[i]) return false
         }
         return true
@@ -238,7 +225,7 @@ class String {
     /// The byte offset of the first `target` byte at or after `fromIndex`, or -1.
     fun indexOf(target: UByte, fromIndex: Int): Int {
         val start = if (fromIndex < 0) 0 else fromIndex
-        for (i in start until data.size) {
+        for (i in start..<data.size) {
             if (data[i] == target) return i
         }
         return -1
@@ -387,11 +374,29 @@ internal fun copyStringInto(s: String, dst: Array<UByte>, at: Int) = s.copyInto(
 internal fun makeStringFromDigits(digits: ReadOnlyArray<UByte>, count: Int, neg: Boolean): String =
     String.ofDigits(digits, count, neg)
 
+// TODO(indy): `concatStrings3` / `concatStrings4` are a stopgap with fixed arities. Replace them with an
+// indy-style concat (a call site bootstrapped once per template shape, any number of parts, sizes summed
+// up front) and delete these and the 3/4-part grouping in `SemaTemplates.joinStrings`.
+
 /// `a + b + c` in one allocation (used by the compiler for string templates).
-fun concatStrings(a: String, b: String, c: String): String = String.concat3(a, b, c)
+fun concatStrings3(a: String, b: String, c: String): String {
+    val la = a.length
+    val lab = la + b.length
+    return String.create(lab + c.length) { i ->
+        if (i < la) a.rawByte(i) else if (i < lab) b.rawByte(i - la) else c.rawByte(i - lab)
+    }
+}
 
 /// `a + b + c + d` in one allocation (used by the compiler for string templates).
-fun concatStrings(a: String, b: String, c: String, d: String): String = String.concat4(a, b, c, d)
+fun concatStrings4(a: String, b: String, c: String, d: String): String {
+    val la = a.length
+    val lab = la + b.length
+    val labc = lab + c.length
+    return String.create(labc + d.length) { i ->
+        if (i < la) a.rawByte(i) else if (i < lab) b.rawByte(i - la) else if (i < labc) c.rawByte(i - lab)
+        else d.rawByte(i - labc)
+    }
+}
 
 /// `==` on Strings (used by the compiler).
 fun stringEquals(a: String?, b: String?): Boolean =

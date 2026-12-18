@@ -29,7 +29,7 @@ fun referenceFields() {
     var o = RefOuter(x, 1)
     val arr = Array<RefNamed>(3) { RefNamed(refLabel(it), it, null) }
     val list = ArrayList<RefNamed>()
-    for (i in 0 until 300) list.add(RefNamed(refLabel(i), i, RefNode(i)))
+    for (i in 0..<300) list.add(RefNamed(refLabel(i), i, RefNode(i)))
     val set = HashSet<RefNamed>()
     set.add(RefNamed(refLabel(5), 5, null))
     val any: Any = x
@@ -65,9 +65,9 @@ fun referenceFieldsOldToYoung() {
     val entries = Array<AgeEntry>(64) { AgeEntry("k" + it.toString(), null) }
     val table = AgeTable(AgeEntry("first", null), 0)
     var junk = 0
-    for (round in 0 until 4) {
-        for (i in 0 until 2000) junk += ("garbage" + i.toString()).length  // ages the array and the table
-        for (i in 0 until 64) {
+    for (round in 0..<4) {
+        for (i in 0..<2000) junk += ("garbage" + i.toString()).length  // ages the array and the table
+        for (i in 0..<64) {
             if (i % 2 == 0) entries[i] = AgeEntry("e" + i.toString(), "v" + round.toString())
             else entries[i].value = "w" + round.toString()
         }
@@ -75,7 +75,7 @@ fun referenceFieldsOldToYoung() {
         ref var f = table.first
         f.value = "y" + round.toString()
     }
-    for (i in 0 until 4000) junk += ("more" + i.toString()).length
+    for (i in 0..<4000) junk += ("more" + i.toString()).length
     var total = 0L
     for (e in entries) total += (e.key.length + e.value!!.length).toLong()
     val result: Long = total * 100L +
@@ -91,13 +91,13 @@ struct IpEntry(var key: String, var value: String?)
 fun referenceFieldsInPlaceOldToYoung() {
     val entries = Array<IpEntry>(64) { IpEntry("k" + it.toString(), null) }
     var junk = 0
-    for (round in 0 until 4) {
-        for (i in 0 until 2000) junk += ("garbage" + i.toString()).length  // ages the array
-        for (i in 0 until 64) entries[i].value = "w" + round.toString()
+    for (round in 0..<4) {
+        for (i in 0..<2000) junk += ("garbage" + i.toString()).length  // ages the array
+        for (i in 0..<64) entries[i].value = "w" + round.toString()
         ref var e = entries[63]
         e.key = "z" + round.toString()
     }
-    for (i in 0 until 4000) junk += ("more" + i.toString()).length
+    for (i in 0..<4000) junk += ("more" + i.toString()).length
     var total = 0L
     for (e in entries) total += (e.key.length + e.value!!.length).toLong()
     val result: Long = total + (junk - junk).toLong()
@@ -121,9 +121,9 @@ fun genericStructs() {
     var total = 0L
     // arrays of generic structs, with references inside
     val arr = Array<GsPair<String, Int>>(50) { GsPair("s" + it.toString(), it) }
-    for (round in 0 until 3) {
-        for (i in 0 until 2000) total += ("g" + i.toString()).length.toLong() - ("g" + i.toString()).length.toLong()
-        for (i in 0 until 50) arr[i].first = "r" + round.toString() + "x" + i.toString()
+    for (round in 0..<3) {
+        for (i in 0..<2000) total += ("g" + i.toString()).length.toLong() - ("g" + i.toString()).length.toLong()
+        for (i in 0..<50) arr[i].first = "r" + round.toString() + "x" + i.toString()
     }
     for (p in arr) total += (p.first.length + p.second).toLong()                    // (10*4 + 40*5) + 1225 = 1465
     // a non-generic struct holding instantiations
@@ -165,9 +165,9 @@ fun genericStructNesting() {
     val ts = Array<GnTwice<String>>(20) {
         GnTwice(GnPair("a" + it.toString(), "b"), it, if (it % 2 == 0) null else "e")
     }
-    for (round in 0 until 3) {
-        for (i in 0 until 3000) total += ("junk" + i.toString()).length.toLong() * 0L
-        for (i in 0 until 20) {
+    for (round in 0..<3) {
+        for (i in 0..<3000) total += ("junk" + i.toString()).length.toLong() * 0L
+        for (i in 0..<20) {
             ts[i].both.second = "bb" + round.toString()
             ts[i].extra = if (i % 2 == 0) "x" + round.toString() else null
         }
@@ -190,12 +190,12 @@ struct GcPair<A, B>(val first: A, val second: B)
 @Test
 fun genericStructsInCollections() {
     val m = HashMap<GcPair<String, Int>, Long>()
-    for (i in 0 until 200) m[GcPair("k" + (i % 50).toString(), i % 3)] = i.toLong()
+    for (i in 0..<200) m[GcPair("k" + (i % 50).toString(), i % 3)] = i.toLong()
     var total = m.size().toLong() * 1000000L
     val probe = m[GcPair("k7", 1)] ?: -1L
     total += probe
     val xs = ArrayList<GcPair<Int, Double>>()
-    for (i in 0 until 100) xs.add(GcPair(i, i.toDouble() * 0.5))
+    for (i in 0..<100) xs.add(GcPair(i, i.toDouble() * 0.5))
     var s = 0.0
     for (p in xs) s += p.second
     total += s.toLong() * 10L
@@ -378,7 +378,7 @@ class GenBox<T>(var v: T) { fun get(): T = v }
 trait GenMaker<T> { fun make(t: T): T }
 class GenTwice : GenMaker<Point> { override fun make(t: Point): Point = Point(t.x * 2, t.y * 2) }
 fun <T> genMake(m: GenMaker<T>, v: T): T = m.make(v)
-fun <T> genFill(a: Array<T>, v: T) { for (i in 0 until a.size) a[i] = v }
+fun <T> genFill(a: Array<T>, v: T) { for (i in 0..<a.size) a[i] = v }
 fun <T> genSame(a: T, b: T): Boolean = a == b
 fun <T> genHash(a: T): ULong = hashOf(a)
 fun <T> genCount(l: ArrayList<T>, v: T): Long { var n = 0L; for (e in l) if (e == v) n += 1L; return n }
@@ -386,7 +386,7 @@ fun <T> genCount(l: ArrayList<T>, v: T): Long { var n = 0L; for (e in l) if (e =
 @Test
 fun generics() {
     val l = ArrayList<Point>()
-    for (i in 0 until 10) l.add(Point(i, i * 2))
+    for (i in 0..<10) l.add(Point(i, i * 2))
     var copy = l[3]
     copy.x = 100
     var r = (l[3].x + copy.x).toLong()             // 103: get returns a copy
@@ -460,7 +460,7 @@ fun <T> hotHolder(v: T): () -> T = { v }
 fun genericsHot() {
     val l = ArrayList<HotWide>()
     var sum = 0L
-    for (i in 0 until 20000) {
+    for (i in 0..<20000) {
         var w = HotWide(i.toLong(), Point(i, -i), 7L)
         val get = { w.a + w.c + w.p.x.toLong() }
         w.p.x += 1
@@ -511,7 +511,7 @@ fun valueTypeMethods() {
     set.add(VtOuter(b, 1))
     set.add(VtOuter(b, 2))
     var n = 0
-    for (i in 0 until 20000) {
+    for (i in 0..<20000) {
         val o = VtOuter(VtKey(i % 7, i), 0)
         if (o == VtOuter(VtKey(3, 0), 0)) n += 1
         if (vtSame(o, VtOuter(VtKey(3, 0), 0))) n += 1
@@ -575,7 +575,7 @@ fun boxing() {
     set.add(BxKey(1, 2))
     set.add(BxKey(1, 3))
     var n = 0
-    for (i in 0 until 20000) {
+    for (i in 0..<20000) {
         val o: Any = Point(i, 1)
         if (o is Point) n += o.y
     }
@@ -676,13 +676,13 @@ fun optLayouts(): Boolean {
 
 fun optContainers(): Boolean {
     val a = Array<Point?>(5)
-    for (i in 0 until 4) a[i] = optFind(i)
+    for (i in 0..<4) a[i] = optFind(i)
     var s = ""
     for (p in a) s = s + optShow(p) + ","
     val z = arrayOfNulls<OptPadded>(2)
     z[1] = optPad(4)
     val l = ArrayList<Point?>()
-    for (i in 0 until 4) l.add(optFind(i))
+    for (i in 0..<4) l.add(optFind(i))
     val pts = ArrayList<Point>()
     pts.add(Point(5, 6))
     val map = HashMap<String, Point>()
@@ -714,7 +714,7 @@ fun optCaptures(): Boolean {
 fun optHot(): Long {
     var sum = 0L
     val keep = ArrayList<OptHolder>()
-    for (i in 0 until 20000) {
+    for (i in 0..<20000) {
         val h = OptHolder(optFind(i), optPad(i))
         val f = { h.p?.y ?: 1 }
         sum += (f() + (h.q?.b ?: 0)).toLong()
@@ -733,7 +733,7 @@ fun optional() {
     assertTrue(optCasts(), "casts")
     assertTrue(optWrites(), "writes")
     var want = 0L
-    for (i in 0 until 20000) want += if (i % 3 == 0) 1L else 3L * i.toLong()
+    for (i in 0..<20000) want += if (i % 3 == 0) 1L else 3L * i.toLong()
     assertThat(optHot()).isEqualTo(want)
 }
 
@@ -798,7 +798,7 @@ fun ofgGlobals(): Boolean {
     ref var r = ofgGs
     r.x = 77
     var t = 0L
-    for (i in 0 until 20000) {
+    for (i in 0..<20000) {
         ofgGs = Point(i, i)
         ofgGp = if (i % 2 == 0) Point(i, 0) else null
         t += (ofgGs.x + (ofgGp?.x ?: 0)).toLong()
@@ -896,7 +896,7 @@ fun structCopySemantics() {
 // Flat array of structs: in-place writes, copies out, whole stores.
 private fun ksArrays(): Int {
     val pts = Array<KsPoint>(100)
-    for (i in 0 until 100) {
+    for (i in 0..<100) {
         pts[i].x = i
         pts[i].y = i * 2
     }
@@ -904,7 +904,7 @@ private fun ksArrays(): Int {
     p.bump()
     pts[0] = p
     var acc = 0
-    for (i in 0 until 100) acc += pts[i].sum()
+    for (i in 0..<100) acc += pts[i].sum()
     return acc
 }
 
@@ -913,7 +913,7 @@ private fun ksInterior(): Int {
     var pts = Array<KsPoint>(3)
     ref var r = pts[2]
     pts = Array<KsPoint>(0)
-    for (i in 0 until 50) {
+    for (i in 0..<50) {
         val junk = Array<Int>(1000) { 0 }
     }
     r.y = 77
@@ -1117,7 +1117,7 @@ fun pbCollections(): Boolean {
     m[1] = 2
     var sum = 0L
     val keep = ArrayList<Any>()
-    for (n in 0 until 20000) {
+    for (n in 0..<20000) {
         val v: Any = n
         if (v is Int) sum += v.toLong()
         if (n % 1000 == 0) keep.add(v)

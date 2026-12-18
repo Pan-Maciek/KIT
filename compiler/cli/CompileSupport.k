@@ -49,7 +49,7 @@ private fun findImageFunction(img: ImgImage, ref: String): Int? {
     val name = if (b < 0) ref else ref.substring(0, b)
     val sig = if (b < 0) "" else ref.substring(b)
     var found: Int? = null
-    for (i in 0 until img.functions.size()) {
+    for (i in 0..<img.functions.size()) {
         val f = img.functions[i]
         if (f.name != name) continue
         if (!sig.isEmpty()) {
@@ -78,7 +78,7 @@ fun resolveImageEntry(img: ImgImage, name: String): String {
 
 private fun formatVerifyErrors(prefix: String, errs: ArrayList<String>): String {
     val sb = StringBuilder()
-    for (i in 0 until errs.size()) {
+    for (i in 0..<errs.size()) {
         if (i > 0) sb.append('\n')
         if (!prefix.isEmpty()) sb.append(prefix)
         sb.append(errs[i])

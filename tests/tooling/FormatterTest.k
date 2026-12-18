@@ -164,7 +164,7 @@ private class FmtAstDump {
             }
             is ElvisExpr -> pair("elvis", e.lhs, e.rhs)
             is RangeExpr -> {
-                pair("range ${e.rangeKind.name} ${e.isUntilWord}", e.start, e.end)
+                pair("range ${e.rangeKind.name}", e.start, e.end)
                 expr(e.step)
             }
             is IsExpr -> {
@@ -376,7 +376,7 @@ private class FmtAstDump {
 }
 
 private fun fmtSorted(values: ArrayList<String>, unique: Boolean): ArrayList<String> {
-    for (i in 1 until values.size()) {
+    for (i in 1..<values.size()) {
         val value = values[i]
         var at = i
         while (at > 0 && values[at - 1].compareTo(value) > 0) {
@@ -409,7 +409,7 @@ private fun fmtComments(source: SourceText, diags: Diagnostics): ArrayList<Strin
         val comment = StringBuilder()
         comment.append(t.kind.name).append(":")
         var start = 0
-        for (i in 0 until text.length) {
+        for (i in 0..<text.length) {
             if (text.byteAt(i).toInt() != '\n'.code) continue
             comment.appendLine(trimCommentLine(text.substring(start, i)))
             start = i + 1
@@ -467,7 +467,7 @@ fun toolingFmtInvariants(path: String, input: String, reorderComments: Boolean) 
     }
     if (oldComments.size() != newComments.size()) println("comment count changed")
     else
-        for (i in 0 until oldComments.size()) {
+        for (i in 0..<oldComments.size()) {
             if (oldComments[i] != newComments[i]) {
                 println("comment changed at $i: [${oldComments[i]}] -> [${newComments[i]}]")
                 break
@@ -574,7 +574,7 @@ fun tooling_fmt_syntax_and_rewrites() {
                 arrayOf(
                     "a - (b - c)", "(a < b) < c", "a < b <= c", "!(a && b)", "try? (a ?: b)",
                     "try? a ?: b", "if (a)", "if (b) c\n    } else d", "foo(1) { x -> x }",
-                    "foo({ x -> x })", "0..10", "0..<10", "0 until 10 step 2", "10 downTo 0"
+                    "foo({ x -> x })", "0..10", "0..<10", "0..<10 step 2", "10 downTo 0"
                 )
             )
             assertThat(out.contains(";")).isFalse()

@@ -235,6 +235,48 @@ fun parseNumbersAndUtf8() {
         """)
 }
 
+// HashMap / HashSet with String keys across growth, tombstones, reinsertion and clear.
+@Test
+fun sdkStringKeyedHashCollections() {
+    val m = HashMap<String, Int>()
+    val s = HashSet<String>()
+    for (i in 0..<1000) {
+        assertThat(m.put("key-$i", i)).isEqualTo(null)
+        assertThat(s.add("key-$i")).isEqualTo(true)
+    }
+    assertThat(m.size()).isEqualTo(1000)
+    assertThat(s.add("key-7")).isEqualTo(false)
+    assertThat(m.put("key-7", 70)).isEqualTo(7)
+    for (i in 0..<1000 step 2) {
+        assertThat(m.remove("key-$i")).isEqualTo(if (i == 7) 70 else i)
+        assertThat(s.remove("key-$i")).isEqualTo(true)
+    }
+    assertThat(m.size()).isEqualTo(500)
+    assertThat(m.remove("key-0")).isEqualTo(null)
+    for (i in 0..<1000) {
+        val expected: Int? = if (i % 2 == 0) null else if (i == 7) 70 else i
+        assertThat(m["key-$i"]).isEqualTo(expected)
+        assertThat("key-$i" in s).isEqualTo(i % 2 != 0)
+        assertThat(m.containsKey("key-$i")).isEqualTo(i % 2 != 0)
+    }
+    // Reinsert over the tombstones, then churn so that the table is rebuilt in place.
+    for (i in 0..<1000 step 2) m.put("key-$i", -i)
+    for (r in 0..<50) {
+        for (i in 0..<100) m.put("tmp-$i", r)
+        for (i in 0..<100) m.remove("tmp-$i")
+    }
+    assertThat(m.size()).isEqualTo(1000)
+    assertThat(m["key-998"]).isEqualTo(-998)
+    assertThat(m.keys().size()).isEqualTo(1000)
+    assertThat(m.getOrDefault("absent", 5)).isEqualTo(5)
+    m.clear()
+    s.clear()
+    assertThat(m.size() + s.size()).isEqualTo(0)
+    assertThat(m["key-1"]).isEqualTo(null)
+    m.put("é€😀", 1)
+    assertThat(m["é€😀"]).isEqualTo(1)
+}
+
 private class Ticker {
     private var n: Int = 0
 
@@ -260,7 +302,7 @@ fun sdkStringFastPaths() {
         "999999999999999999", "1000000000000000000", "1000000000000000001", "9223372036854775807",
         "-999999999999999999", "-1000000000000000000", "-9223372036854775807", "-9223372036854775808"
     )
-    for (i in 0 until numbers.size) {
+    for (i in 0..<numbers.size) {
         assertThat(stringOf(numbers[i])).isEqualTo(texts[i])
         assertThat(appended(numbers[i])).isEqualTo("<" + texts[i] + ">")
     }
@@ -295,6 +337,20 @@ fun sdkStringFastPaths() {
     assertThat("lit" + "eral $e${e}tail ${e}").isEqualTo("literal tail ")
     val t = Ticker()
     assertThat("${t.next()},${t.next()},${t.next()},${t.next()},${t.next()}").isEqualTo("1,2,3,4,5")
+
+    // String.create: the lambda written out runs in place, a function value is called per byte.
+    var len = 3
+    var next = 0
+    val made = String.create(len) { i ->
+        len = 100  // the length was read before the fill
+        next++
+        (65 + i).toUByte()
+    }
+    assertThat(made).isEqualTo("ABC")
+    assertThat(next).isEqualTo(3)
+    val lower: (Int) -> UByte = { i -> (97 + i).toUByte() }
+    assertThat(String.create(4, lower)).isEqualTo("abcd")
+    assertThat(String.create(0) { i -> 65.toUByte() }).isEqualTo("")
 
     assertThat("  hé \n".trim()).isEqualTo("hé")
     assertThat("a,,é,".split(',').size()).isEqualTo(4)

@@ -123,7 +123,7 @@ class IrCall : IrInstr {
         sb.append(" ")
         sb.append(callee.render())
         sb.append("(")
-        for (i in 0 until args.size()) {
+        for (i in 0..<args.size()) {
             if (i > 0) sb.append(", ")
             sb.append("%${args[i]}")
         }
@@ -201,7 +201,7 @@ class IrEffect(val op: IrOpInfo, val args: ArrayList<String>) : IrInstr {
         val sb = StringBuilder()
         sb.append(op.name)
         sb.append(" ")
-        for (i in 0 until args.size()) {
+        for (i in 0..<args.size()) {
             if (i > 0) sb.append(", ")
             sb.append("%${args[i]}")
         }
@@ -226,7 +226,7 @@ class IrSwitch(val scrutinee: String, val defaultLabel: String, val cases: Array
         sb.append(", ")
         sb.append(defaultLabel)
         sb.append(", [")
-        for (i in 0 until cases.size()) {
+        for (i in 0..<cases.size()) {
             if (i > 0) sb.append(", ")
             sb.append("${cases[i].value} -> ${cases[i].label}")
         }

@@ -202,7 +202,7 @@ fun captures(): Boolean {
 }
 fun hot(): Long {
     var sum = 0L
-    for (i in 0 until 100000) {
+    for (i in 0..<100000) {
         val m = maybe(i % 3)
         if (m != null) sum += m.toLong()
     }
@@ -278,9 +278,9 @@ fun paramMaps(): Boolean {
     val m = HashMap<String, Int>()
     if (m.put("a", 1) != null || m.put("a", 2) != 1 || m.get("a") != 2 || m.get("b") != null) return false
     if (m.remove("a") != 2 || m.get("a") != null) return false
-    for (i in 0 until 100) m["k$i"] = i
+    for (i in 0..<100) m["k$i"] = i
     var sum = 0
-    for (i in 0 until 200) sum += m.get("k$i") ?: 0
+    for (i in 0..<200) sum += m.get("k$i") ?: 0
     val d = HashMap<Long, Double>()
     d[1L] = 2.5
     return sum == 4950 && m == m && "${d.get(1L)} ${d.get(2L)}" == "2.5 null"

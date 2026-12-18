@@ -28,13 +28,13 @@ trait Set<T> {
     /// Calls `action` on each element.
     fun <error E = {}> forEach(action: (T) -> E!Unit): E!Unit {
         val mine = toList()
-        for (i in 0 until mine.size()) try action(mine[i])
+        for (i in 0..<mine.size()) try action(mine[i])
     }
 
     /// Whether `predicate` is true for at least one element.
     fun <error E = {}> any(predicate: (T) -> E!Boolean): E!Boolean {
         val mine = toList()
-        for (i in 0 until mine.size()) {
+        for (i in 0..<mine.size()) {
             if (try predicate(mine[i])) return true
         }
         return false
@@ -43,7 +43,7 @@ trait Set<T> {
     /// Whether `predicate` is true for every element (true for an empty set).
     fun <error E = {}> all(predicate: (T) -> E!Boolean): E!Boolean {
         val mine = toList()
-        for (i in 0 until mine.size()) {
+        for (i in 0..<mine.size()) {
             if (!try predicate(mine[i])) return false
         }
         return true
@@ -57,7 +57,7 @@ trait Set<T> {
     operator fun equals(other: Set<T>): Boolean {
         if (size() != other.size()) return false
         val mine = toList()
-        for (i in 0 until mine.size()) {
+        for (i in 0..<mine.size()) {
             if (mine[i] !in other) return false
         }
         return true
@@ -83,9 +83,9 @@ trait MutableSet<T> : Set<T> {
 ///
 /// Iteration order is unspecified (currently hash-slot order).
 class HashSet<T> : MutableSet<T> {
-    // Open addressing with linear probing, as in HashMap.
-    // states[i]: 0 = empty, 1 = occupied, 2 = tombstone
-    private var states: Array<Byte> = Array<Byte>(16)
+    // Open addressing with linear probing and per-slot hash tags, as in HashMap.
+    // tags[i]: 0 = empty, 1 = tombstone, otherwise (hash or top bit) of the element in the slot (negative).
+    private var tags: Array<Int> = Array<Int>(16)
     private var elems: Array<T> = allocArray<T>(16)
     private var count: Int = 0
     private var used: Int = 0
@@ -96,53 +96,62 @@ class HashSet<T> : MutableSet<T> {
     /// Whether the set has no elements.
     override fun isEmpty(): Boolean = count == 0
 
-    private fun findSlot(element: T): Int {
-        val mask = states.size - 1
-        var idx = hashOf(element).toInt() and mask
+    private fun tagOf(element: T): Int = hashOf(element).toInt() or -2147483648
+
+    private fun findSlot(element: T, tag: Int): Int {
+        val mask = tags.size - 1
+        var idx = tag and mask
         while (true) {
-            val st = states[idx].toInt()
-            if (st == 0) return -1
-            if (st == 1 && elems[idx] == element) return idx
+            val t = tags[idx]
+            if (t == 0) return -1
+            if (t == tag && elems[idx] == element) return idx
             idx = idx + 1 and mask
         }
     }
 
+    // Stores an element known to be absent, in the first free or tombstone slot of its probe sequence.
+    private fun insertNew(tag: Int, element: T) {
+        val mask = tags.size - 1
+        var idx = tag and mask
+        while (tags[idx] < 0) idx = idx + 1 and mask
+        if (tags[idx] == 0) used++
+        tags[idx] = tag
+        elems[idx] = element
+        count++
+    }
+
     private fun rehash(newCap: Int) {
-        val oldStates = states
+        val oldTags = tags
         val oldElems = elems
-        states = Array<Byte>(newCap)
+        tags = Array<Int>(newCap)
         elems = allocArray<T>(newCap)
         count = 0
         used = 0
-        for (i in 0 until oldStates.size) {
-            if (oldStates[i].toInt() == 1) add(oldElems[i])
+        for (i in 0..<oldTags.size) {
+            val t = oldTags[i]
+            if (t < 0) insertNew(t, oldElems[i])
         }
     }
 
     /// Whether `element` is in the set.
-    override fun contains(element: T): Boolean = findSlot(element) >= 0
+    override fun contains(element: T): Boolean = findSlot(element, tagOf(element)) >= 0
 
     /// Adds `element`; false if it was already present.
     override fun add(element: T): Boolean {
-        if (findSlot(element) >= 0) return false
-        if ((used + 1) * 4 >= states.size * 3) {
-            rehash(if (count * 2 >= states.size) states.size * 2 else states.size)
+        val tag = tagOf(element)
+        if (findSlot(element, tag) >= 0) return false
+        if ((used + 1) * 10 >= tags.size * 7) {
+            rehash(if (count * 2 >= tags.size) tags.size * 2 else tags.size)
         }
-        val mask = states.size - 1
-        var idx = hashOf(element).toInt() and mask
-        while (states[idx].toInt() == 1) idx = idx + 1 and mask
-        if (states[idx].toInt() == 0) used++
-        states[idx] = 1.toByte()
-        elems[idx] = element
-        count++
+        insertNew(tag, element)
         return true
     }
 
     /// Removes `element`; false if it was not present.
     override fun remove(element: T): Boolean {
-        val slot = findSlot(element)
+        val slot = findSlot(element, tagOf(element))
         if (slot < 0) return false
-        states[slot] = 2.toByte()
+        tags[slot] = 1
         elems[slot] = defaultValue<T>()
         count--
         return true
@@ -150,9 +159,9 @@ class HashSet<T> : MutableSet<T> {
 
     /// Removes all elements.
     override fun clear() {
-        for (i in 0 until states.size) {
-            if (states[i].toInt() == 1) elems[i] = defaultValue<T>()
-            states[i] = 0.toByte()
+        for (i in 0..<tags.size) {
+            if (tags[i] < 0) elems[i] = defaultValue<T>()
+            tags[i] = 0
         }
         count = 0
         used = 0
@@ -161,8 +170,8 @@ class HashSet<T> : MutableSet<T> {
     /// The hash code matching `equals`, independent of iteration order.
     override fun hashCode(): ULong {
         var h = 0uL
-        for (i in 0 until states.size) {
-            if (states[i].toInt() == 1) h += hashOf(elems[i])
+        for (i in 0..<tags.size) {
+            if (tags[i] < 0) h += hashOf(elems[i])
         }
         return h
     }
@@ -170,8 +179,8 @@ class HashSet<T> : MutableSet<T> {
     /// The elements in hash-slot order.
     override fun toList(): List<T> {
         val out = ArrayList<T>.withCapacity(count)
-        for (i in 0 until states.size) {
-            if (states[i].toInt() == 1) out.add(elems[i])
+        for (i in 0..<tags.size) {
+            if (tags[i] < 0) out.add(elems[i])
         }
         return out
     }

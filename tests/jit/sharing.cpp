@@ -104,7 +104,7 @@ TEST(sharing_keeps_the_context) {
       return s
     }
     fun main() {
-      for (i in 0 until 3) {
+      for (i in 0..<3) {
         val a = Box(A())
         val b = Box(B())
         println(describe(a))
@@ -161,8 +161,8 @@ TEST(sharing_hot_loops) {
     class Ten : Weighted { override fun weight(): Int = 10 }
     fun <T : Weighted> total(xs: Array<T>, rounds: Int): Int {
       var sum = 0
-      for (r in 0 until rounds) {
-        for (i in 0 until xs.size) sum += xs[i].weight()
+      for (r in 0..<rounds) {
+        for (i in 0..<xs.size) sum += xs[i].weight()
       }
       return sum
     }
@@ -190,13 +190,13 @@ TEST(sharing_hot_code) {
     }
     fun <T> spin(x: T, w: Weighted, n: Int): Int {
       var sum = 0
-      for (i in 0 until n) sum += w.weight()
+      for (i in 0..<n) sum += w.weight()
       return sum
     }
     fun <T> drive(x: T, y: T, w: Weighted, n: Int): Int {
       val xs = Array<T>(2) { x }
       var sum = 0
-      for (i in 0 until n) {
+      for (i in 0..<n) {
         val c = choose(pick(xs, i % 2), y, true)
         sum += spin(c, w, 1)
       }

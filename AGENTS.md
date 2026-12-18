@@ -32,6 +32,9 @@ agents and editors; query/refactor commands accept `--path P` (project, `.k` fil
 - **Diagnostics:** `kit query diagnostics [--path P] [--json]` prints errors and analysis warnings with codes
   (`redundant-not-null`, `redundant-cast`, `redundant-safe-call`, `unused-import`, `unused-variable`) without
   editing; it exits 1 only for errors. `kit check` does not run analysis, so it reports no warnings.
+- **TODOs:** `kit todos [--path P] [--json]` lists every call of std's `TODO(...)` (`kit.core`, panics with
+  "not implemented") and every `TODO: text` comment (same as `TODO("text")`) in the project's own sources,
+  with its enclosing function.
 - **Docs:** `kit doc [--all] [--json] [--path P] QUERY` shows signatures and doc comments for std and project
   symbols.
 - **Edits:** `kit refactor rename|organize-imports|stub-trait ... [--check] [--diff] [--json]` validates edits

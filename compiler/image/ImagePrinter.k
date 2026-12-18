@@ -35,7 +35,7 @@ private fun formatImgTypeArgs(args: ArrayList<IrType>): String {
     if (args.isEmpty()) return ""
     val sb = StringBuilder()
     sb.append('<')
-    for (i in 0 until args.size()) {
+    for (i in 0..<args.size()) {
         if (i > 0) sb.append(", ")
         sb.append(imgUnwrapRef(args[i]).render())
     }
@@ -108,7 +108,7 @@ private fun canonicalImgType(t: IrType): IrType = when (t) {
 private fun imgParamListCanonicalSig(params: ArrayList<IrType>, tps: ArrayList<IrTypeParam>): String {
     val sb = StringBuilder()
     sb.append('[')
-    for (i in 0 until params.size()) {
+    for (i in 0..<params.size()) {
         if (i > 0) sb.append(", ")
         val c = canonicalType(params[i], tps)
         sb.append((if (c == null) canonicalImgType(params[i]) else c).render())
@@ -119,7 +119,7 @@ private fun imgParamListCanonicalSig(params: ArrayList<IrType>, tps: ArrayList<I
 
 private fun imgFunctionCanonicalSig(f: ImgFunction): String {
     val params = ArrayList<IrType>()
-    for (i in 0 until f.numParams) params.add(f.regs[i].type)
+    for (i in 0..<f.numParams) params.add(f.regs[i].type)
     return imgParamListCanonicalSig(params, f.typeParams)
 }
 
@@ -179,7 +179,7 @@ private fun renderCallSite(img: ImgImage?, fn: ImgFunction, c: ImgCall): String 
     }
     sb.append(namedImgCallSig(img, c))
     sb.append('(')
-    for (i in 0 until c.args.size()) {
+    for (i in 0..<c.args.size()) {
         if (i > 0) sb.append(", ")
         sb.append(regName(fn, c.args[i]))
     }
@@ -265,7 +265,7 @@ fun renderImgInstr(img: ImgImage?, fn: ImgFunction, instr: ImgInstr): String {
                 val sw = fn.switches[instr.imm]
                 sb.append(blockName(fn, sw.defaultBlock))
                 sb.append(", [")
-                for (i in 0 until sw.cases.size()) {
+                for (i in 0..<sw.cases.size()) {
                     if (i > 0) sb.append(", ")
                     sb.append(stringOf(sw.cases[i].value))
                     sb.append(" -> ")
@@ -351,7 +351,7 @@ fun renderImgInstr(img: ImgImage?, fn: ImgFunction, instr: ImgInstr): String {
             } else {
                 val c = fn.calls[instr.imm]
                 sb.append('(')
-                for (i in 0 until c.args.size()) {
+                for (i in 0..<c.args.size()) {
                     if (i > 0) sb.append(", ")
                     sb.append(regName(fn, c.args[i]))
                 }
@@ -373,7 +373,7 @@ private fun padRight(s: String, width: Int): String {
     if (s.length >= width) return s
     val sb = StringBuilder()
     sb.append(s)
-    for (i in 0 until width - s.length) sb.append(' ')
+    for (i in 0..<width - s.length) sb.append(' ')
     return sb.toString()
 }
 
@@ -406,15 +406,15 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
 
     if (opts.verbose) {
         sb.appendLine("Strings (${img.strings.size()}):")
-        for (i in 0 until img.strings.size()) {
+        for (i in 0..<img.strings.size()) {
             sb.appendLine("  #$i = ${encodeIrString(img.strings[i])}")
         }
         sb.appendLine("Types (${img.types.size()}):")
-        for (i in 0 until img.types.size()) {
+        for (i in 0..<img.types.size()) {
             sb.appendLine("  #$i = ${img.types[i].render()}")
         }
         sb.appendLine("Refs (${img.refs.size()}):")
-        for (i in 0 until img.refs.size()) {
+        for (i in 0..<img.refs.size()) {
             val mr = img.refs[i]
             val target = if (mr.callee.isEmpty() && mr.method.isEmpty() && mr.sig.isEmpty()) "<closure>"
                          else if (mr.method.isEmpty()) "${mr.callee}${mr.sig}"
@@ -430,7 +430,7 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
                 val imp = if (m.implicit) " implicit" else ""
                 val ver = if (m.version.isEmpty()) "" else " ${m.version}"
                 val deps = StringBuilder()
-                for (i in 0 until m.deps.size()) {
+                for (i in 0..<m.deps.size()) {
                     if (i > 0) deps.append(", ")
                     deps.append(m.deps[i])
                 }
@@ -474,7 +474,7 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
         hdr.append("$kind ${c.name}${renderIrTypeParams(c.typeParams)}")
         if (c.isInterface && !c.superInterfaces.isEmpty()) {
             hdr.append(" extends ")
-            for (i in 0 until c.superInterfaces.size()) {
+            for (i in 0..<c.superInterfaces.size()) {
                 if (i > 0) hdr.append(", ")
                 hdr.append(c.superInterfaces[i])
                 if (i < c.superInterfaceArgs.size()) hdr.append(formatImgTypeArgs(c.superInterfaceArgs[i]))
@@ -499,7 +499,7 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
             val vm = vd.meta.render()
             val vmText = if (vm.isEmpty()) "" else " ($vm)"
             val ps = StringBuilder()
-            for (i in 0 until vd.params.size()) {
+            for (i in 0..<vd.params.size()) {
                 if (i > 0) ps.append(", ")
                 ps.append(vd.params[i].render())
             }
@@ -510,7 +510,7 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
             val own = StringBuilder()
             if (!vd.typeParams.isEmpty()) {
                 own.append("<")
-                for (i in 0 until vd.typeParams.size()) {
+                for (i in 0..<vd.typeParams.size()) {
                     if (i > 0) own.append(", ")
                     val tp = vd.typeParams[i]
                     own.append("#${tp.name}")
@@ -542,7 +542,7 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
         val prefix = if (fn.isExtern) "extern fun " else "fun "
         val sig = StringBuilder()
         sig.append("$prefix${fn.name}${renderIrTypeParams(fn.typeParams)}(")
-        for (i in 0 until fn.numParams) {
+        for (i in 0..<fn.numParams) {
             if (i > 0) sig.append(", ")
             sig.append("%${fn.regs[i].name}: ${fn.regs[i].type.render()}")
         }
@@ -555,7 +555,7 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
         }
         if (!fn.captures.isEmpty()) {
             sig.append(" captures ")
-            for (i in 0 until fn.captures.size()) {
+            for (i in 0..<fn.captures.size()) {
                 if (i > 0) sig.append(", ")
                 sig.append(fn.captures[i].render())
             }
@@ -565,47 +565,47 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
 
         if (fn.regs.size() > fn.numParams) {
             sb.appendLine("  registers (${fn.regs.size()}):")
-            for (i in 0 until fn.regs.size()) {
+            for (i in 0..<fn.regs.size()) {
                 sb.appendLine("    %${fn.regs[i].name}: ${fn.regs[i].type.render()}")
             }
         }
 
         if (opts.verbose) {
             if (!fn.strings.isEmpty()) {
-                for (i in 0 until fn.strings.size()) {
+                for (i in 0..<fn.strings.size()) {
                     sb.appendLine("  strings[$i] = ${encodeIrString(fn.strings[i])}")
                 }
             }
             if (!fn.consts.isEmpty()) {
-                for (i in 0 until fn.consts.size()) {
+                for (i in 0..<fn.consts.size()) {
                     sb.appendLine("  consts[$i] = ${hexU64(fn.consts[i].toULong())} (${fn.consts[i]})")
                 }
             }
             if (!fn.calls.isEmpty()) {
-                for (i in 0 until fn.calls.size()) {
+                for (i in 0..<fn.calls.size()) {
                     sb.appendLine("  calls[$i] = ${renderCallSite(img, fn, fn.calls[i])}")
                 }
             }
             if (!fn.members.isEmpty()) {
-                for (i in 0 until fn.members.size()) {
+                for (i in 0..<fn.members.size()) {
                     sb.appendLine("  members[$i] = ${renderMemberSite(fn, i)}")
                 }
             }
             if (!fn.globals.isEmpty()) {
-                for (i in 0 until fn.globals.size()) {
+                for (i in 0..<fn.globals.size()) {
                     sb.appendLine("  globals[$i] = ${fn.globals[i]}")
                 }
             }
             if (!fn.typeOps.isEmpty()) {
-                for (i in 0 until fn.typeOps.size()) {
+                for (i in 0..<fn.typeOps.size()) {
                     sb.appendLine("  type_ops[$i] = ${fn.typeOps[i].render()}")
                 }
             }
             if (!fn.switches.isEmpty()) {
-                for (i in 0 until fn.switches.size()) {
+                for (i in 0..<fn.switches.size()) {
                     val sw = fn.switches[i]
                     val cases = StringBuilder()
-                    for (k in 0 until sw.cases.size()) {
+                    for (k in 0..<sw.cases.size()) {
                         if (k > 0) cases.append(", ")
                         cases.append("${sw.cases[k].value} -> ${blockName(fn, sw.cases[k].target)}")
                     }
@@ -618,7 +618,7 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
             for (bl in fn.blocks) {
                 sb.appendLine("  block ${bl.label}:")
                 var next = 0  // the block's next position mark
-                for (i in 0 until bl.instrs.size()) {
+                for (i in 0..<bl.instrs.size()) {
                     sb.append("    $i: ${renderImgInstr(img, fn, bl.instrs[i])}")
                     // Where the position changes, and at the first instruction of each block that has one.
                     if (next < bl.marks.size() && bl.marks[next].instr == i) {

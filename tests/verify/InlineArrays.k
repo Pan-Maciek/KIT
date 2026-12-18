@@ -39,7 +39,7 @@ private fun inlineModule(): IrModule {
 
 private fun inlineFn(m: IrModule, name: String, ret: String, params: String, regs: String, body: ArrayList<IrInstr>, retReg: String): IrModule {
     val e = addBlock(addFun(m, name, ret, params, regs), "entry")
-    for (i in 0 until body.size()) e.add(body[i])
+    for (i in 0..<body.size()) e.add(body[i])
     if (retReg.isEmpty()) e.add(retVoid()) else e.add(ret(retReg))
     return m
 }

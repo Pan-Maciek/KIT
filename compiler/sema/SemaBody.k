@@ -53,7 +53,7 @@ class BodyChecker(val checker: Checker) {
         for (c in prog.classes) {
             if (!c.isEnum) continue
             val ctor = c.ctor!!
-            for (i in 0 until c.decl.enumEntries.size()) {
+            for (i in 0..<c.decl.enumEntries.size()) {
                 val entry = c.decl.enumEntries[i]
                 enumArgsOf = c
                 enumArgsOrdinal = i
@@ -150,7 +150,7 @@ class BodyChecker(val checker: Checker) {
         scopes.pushScope()
         if (fn.isCtor) {
             val declParams = fn.owner!!.decl.params
-            for (i in 0 until fn.params.size()) {
+            for (i in 0..<fn.params.size()) {
                 if (declParams[i].kind == CtorParamKind.Plain) {
                     val sc = st.scopes.last()
                     if (fn.params[i].name !in sc) sc[fn.params[i].name] = fn.params[i]

@@ -32,6 +32,7 @@ fun kitUsageText(): String = """
                 --stdin reads standard input, --stdout prints one file to standard output (no writing)
       kit doc   [--all] [--json] [--path PATH] [QUERY]   show API documentation for a project, package, or symbol
       kit query <symbols|diagnostics|def|refs|callers|impls|type> [TARGET] [--path PATH] [--json]   semantic code queries and diagnostics
+      kit todos [--path PATH] [--json]                list every `TODO(...)` call in the project's sources
       kit refactor <rename|organize-imports|stub-trait> ... [--check] [--diff] [--json]   verified semantic edits
       kit ir inspect [-c] [-v] [-s] <file.kimg> [NAME]   inspect a binary .kimg module
       kit new   app|lib NAME                          create a project in the directory NAME
@@ -58,7 +59,7 @@ fun printKitUsage(toStderr: Boolean) {
 private fun parseUnsignedLong(s: String): Long {
     if (s.isEmpty()) return -1L
     var acc = 0L
-    for (i in 0 until s.length) {
+    for (i in 0..<s.length) {
         val d = s.byteAt(i).toInt() - '0'.code
         if (d !in 0..9) return -1L
         if (acc > (9223372036854775807L - d.toLong()) / 10L) return -1L
@@ -366,7 +367,7 @@ private fun printFailureLines(err: String) {
     var pos = 0
     while (pos < err.length) {
         var nl = -1
-        for (k in pos until err.length) {
+        for (k in pos..<err.length) {
             if (err.byteAt(k).toInt() == '\n'.code) {
                 nl = k
                 break

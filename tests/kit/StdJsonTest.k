@@ -17,8 +17,8 @@ private fun parseError(text: String): JsonParseError {
 // `[[...]]` with `depth` levels of arrays.
 private fun nestedArrays(depth: Int): String {
     val sb = StringBuilder()
-    for (i in 0 until depth) sb.appendByte(91.toUByte())
-    for (i in 0 until depth) sb.appendByte(93.toUByte())
+    for (i in 0..<depth) sb.appendByte(91.toUByte())
+    for (i in 0..<depth) sb.appendByte(93.toUByte())
     return sb.toString()
 }
 
@@ -340,7 +340,7 @@ fun errorsGiveLineAndColumn() {
 // `s` repeated `count` times.
 private fun repeatText(s: String, count: Int): String {
     val sb = StringBuilder()
-    for (i in 0 until count) sb.append(s)
+    for (i in 0..<count) sb.append(s)
     return sb.toString()
 }
 

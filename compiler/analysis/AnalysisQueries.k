@@ -63,7 +63,7 @@ internal fun <T> sourceOrder(items: ArrayList<T>, span: (T) -> Span) {
             }
             start = end
         }
-        for (i in 0 until n) items[i] = tmp[i]
+        for (i in 0..<n) items[i] = tmp[i]
         width *= 2
     }
 }
@@ -146,7 +146,7 @@ internal fun analysisHints(index: AnalysisIndex, fileId: Int, start: Int, end: I
     // Parameter names (kind 2) in front of arguments, except a lambda or a name that already says it.
     for (group in file.callArgs) {
         val sig = index.signatures[group.target] ?: continue
-        for (i in 0 until group.args.size()) {
+        for (i in 0..<group.args.size()) {
             if (i >= sig.params.size()) break
             val arg = group.args[i]
             val name = sig.params[i].label
@@ -197,7 +197,7 @@ internal fun analysisImplementations(index: AnalysisIndex, fileId: Int, offset: 
 // The lexer accepts ASCII identifiers.
 internal fun analysisLower(text: String): String {
     val sb = StringBuilder()
-    for (i in 0 until text.length) {
+    for (i in 0..<text.length) {
         val b = text.byteAt(i).toInt()
         sb.appendByte((if (b in 65..90) b + 32 else b).toUByte())
     }

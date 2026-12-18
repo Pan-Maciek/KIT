@@ -27,7 +27,7 @@ TEST(front_any) {
       items.add(f)
       items.add(named)
       var r = 0
-      for (i in 0 until items.size()) r = r * 10 + kind(items[i])
+      for (i in 0..<items.size()) r = r * 10 + kind(items[i])
       val got = pick(true, a, "s")
       if (got === a && items.contains(a) && got is Any) r = r * 10 + (got as A).x
       return r * 10 + kind(null)

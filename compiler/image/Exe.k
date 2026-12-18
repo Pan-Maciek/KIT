@@ -23,7 +23,7 @@ error class ExeError(val message: String)
 
 private fun fnv1a64Bytes(bytes: ReadOnlyArray<UByte>): ULong {
     var h = 14695981039346656037uL
-    for (i in 0 until bytes.size) {
+    for (i in 0..<bytes.size) {
         h = (h xor bytes[i].toULong()) * 1099511628211uL
     }
     return h

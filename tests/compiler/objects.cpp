@@ -202,7 +202,7 @@ TEST(front_object_holds_young_references) {
     }
     enum class Slot { A, B; var held: Node? = null }
     fun main(): Int {
-      for (i in 0 until 200) {
+      for (i in 0..<200) {
         Cache.last = Node(i)
         Cache.all.add(Node(i))
         Slot.A.held = Node(i + 1)

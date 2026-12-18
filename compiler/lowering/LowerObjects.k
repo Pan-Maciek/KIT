@@ -33,7 +33,7 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
             storeAt.add(plan.size())
             plan.add(LitOp(v, irTypeOf(p.type!!), false))
         }
-        for (j in 0 until e.defaultProps.size()) {
+        for (j in 0..<e.defaultProps.size()) {
             val p = e.defaultProps[j]
             storeProps.add(p)
             storeAt.add(plan.size())
@@ -51,7 +51,7 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
         if (c.isStruct()) {
             val r = out.temp(byrefIr(c.type))
             out.eUnary(irOp(Opcode.RefLocal), r, self)
-            for (k in 0 until storeProps.size()) lowerer.places.emitFieldStore(r, storeProps[k], regs[storeAt[k]])
+            for (k in 0..<storeProps.size()) lowerer.places.emitFieldStore(r, storeProps[k], regs[storeAt[k]])
             if (!dst.isEmpty()) out.eMov(dst, self)
             out.release(mark)
             return
@@ -62,7 +62,7 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
         } else {
             out.emit(IrNewOp(self, LowerNames.ofClass(c)).withSite(out.site()))
         }
-        for (k in 0 until storeProps.size()) lowerer.places.emitFieldStore(self, storeProps[k], regs[storeAt[k]])
+        for (k in 0..<storeProps.size()) lowerer.places.emitFieldStore(self, storeProps[k], regs[storeAt[k]])
         if (e.inlineKind != InlineInit.None) fillInline(e, self, regs, inlineAt, inlineLam)
         var ti = c.allInterfaces.size() - 1
         while (ti >= 0) {  // the `init` blocks of the traits, those they extend first
@@ -82,7 +82,7 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
     private fun planInline(e: ObjectLitExpr, plan: ArrayList<LitOp>): LambdaExpr? {
         val kind = e.inlineKind
         var inlined: LambdaExpr? = null
-        for (k in 0 until e.inlineArgs.size()) {
+        for (k in 0..<e.inlineArgs.size()) {
             val a = e.inlineArgs[k]
             if (kind == InlineInit.SizedInit && k == 1) {
                 val lam = inlinableLambda(a)
@@ -113,7 +113,7 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
     // The initializer lambda of `Array<T>(n) { i -> ... }` if it is written out and can be lowered where it is
     // (no `closure.new`, no `closure.call`): it does not return from itself, cannot fail, and takes its index as a
     // plain value.
-    private fun inlinableLambda(a: Expr): LambdaExpr? {
+    internal fun inlinableLambda(a: Expr): LambdaExpr? {
         if (a !is LambdaExpr || a.hasReturn || a.paramSyms.size() != 1) return null
         val ft = a.type
         if (ft !is FuncType || ft.errors != null) return null
@@ -132,7 +132,7 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
             i--
         }
         val regs = ArrayList<String>()
-        for (k in 0 until n) {
+        for (k in 0..<n) {
             val op = plan[k]
             var r = ""
             if (op.srcOwner) {
@@ -201,7 +201,7 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
         }
     }
 
-    // `self[to + i] = src[from + i]` for `i` in `0 until len`; each load checks its bounds.
+    // `self[to + i] = src[from + i]` for `i` in `0..<len`; each load checks its bounds.
     private fun copyRange(
         self: String, srcExpr: Expr, src: String, from: String, len: String, to: String, elem: SemType
     ) {
@@ -226,6 +226,52 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
         out.eBinaryImm(irOp(Opcode.Add, TypeKind.I32), i, i, IrIntImm(1L))
         out.emitJmp(test)
         out.switchTo(exit)
+    }
+
+    // The value of the lambda body with its parameter bound to register `i`, evaluated where it is.
+    private fun lowerInPlace(lam: LambdaExpr, i: String, elem: SemType): String {
+        val mark = out.mark()
+        lowerer.bindVar(lam.paramSyms[0], i)
+        val v = lowerer.lower(lam.body, irTypeOf(elem))
+        val valR = out.temp(irTypeOf(elem))
+        out.eMov(valR, v)
+        out.release(mark)
+        return valR
+    }
+
+    // `String.create(len) { i -> ... }` with the lambda written out: what the constructor function does (allocate
+    // the object with its inline array, fill it) with the lambda body lowered in place, so no closure is made and
+    // there is no call per element. `lam` is `inlinableLambda(m.args[1])`.
+    internal fun genInlineCreate(m: MemberCallExpr, lam: LambdaExpr, dst: String) {
+        val elem = (lam.type as FuncType).ret
+        val mark = out.mark()
+        var len = lowerer.lower(m.args[0], IrPrim.I32)
+        if (out.isVar(len)) {  // the lambda may assign the variable the length was read from
+            val t = out.temp(IrPrim.I32)
+            out.eMov(t, len)
+            len = t
+        }
+        val self = out.addLocalReg("obj", irTypeOf(m.type), true)
+        out.emit(IrUnary(self, irOp(Opcode.NewInline), len).withSite(out.site()))
+        val lenR = out.temp(IrPrim.I32)
+        out.eUnary(irOp(Opcode.FieldArrayLen), lenR, self)
+        val i = out.temp(IrPrim.I32)
+        out.emit(IrConst(i, irOp(Opcode.ConstI32), IrIntImm(0L)))
+        val test = out.newBlock("arrinit")
+        val body = out.newBlock("arrbody")
+        val exit = out.newBlock("arrend")
+        out.switchTo(test)
+        val cmp = out.temp(IrPrim.Bool)
+        out.eBinary(irOp(Opcode.Lt, TypeKind.I32), cmp, i, lenR)
+        out.emitBr(cmp, body, exit)
+        out.switchTo(body)
+        val valR = lowerInPlace(lam, i, elem)
+        out.emitFieldArrayStore(self, i, null, valR, elem)
+        out.eBinaryImm(irOp(Opcode.Add, TypeKind.I32), i, i, IrIntImm(1L))
+        out.emitJmp(test)
+        out.switchTo(exit)
+        if (!dst.isEmpty()) out.eMov(dst, self)
+        out.release(mark)
     }
 
     // `Array<T>(n) { i -> ... }`: the lambda body runs in place for each index (or, if it cannot, is called).
@@ -255,12 +301,7 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
         out.switchTo(body)
         var valR = ""
         if (inlined != null) {
-            val mark = out.mark()
-            lowerer.bindVar(inlined.paramSyms[0], i)
-            val v = lowerer.lower(inlined.body, irTypeOf(elem))
-            valR = out.temp(irTypeOf(elem))
-            out.eMov(valR, v)
-            out.release(mark)
+            valR = lowerInPlace(inlined, i, elem)
         } else {
             valR = out.temp(irTypeOf(elem))
             out.emit(IrCall(valR, irOp(Opcode.ClosureCall), IrRegTarget(fnReg), IrArgs.of(i)).withSite(out.site()))

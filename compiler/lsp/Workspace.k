@@ -178,7 +178,7 @@ class LspWorkspace {
             }
             mainModule = b.program.moduleIndex(project.root.name)!!
             val byPath = HashMap<String, OpenDoc>()
-            for (i in 0 until docs.size()) byPath[docs[i].canonicalOrKey] = docs[i]
+            for (i in 0..<docs.size()) byPath[docs[i].canonicalOrKey] = docs[i]
             for (f in project.files) {
                 if (f.module == testModule) continue
                 val module = b.program.moduleIndex(f.module)!!
@@ -194,7 +194,7 @@ class LspWorkspace {
                 }
             }
             // New files may not yet exist in the driver's directory listing.
-            for (i in 0 until docs.size()) {
+            for (i in 0..<docs.size()) {
                 val doc = docs[i]
                 if (doc.uri !in b.uriToFileId && doc.path.startsWith("/") &&
                     findProjectRoot(doc.path) == root) b.overlay(doc, mainModule)

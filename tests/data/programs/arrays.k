@@ -25,10 +25,10 @@ fun main(): Int {
     println(bs[1].toInt())
 
     val big = Array<Int>(1000)
-    for (i in 0 until big.size) big[i] = 11
+    for (i in 0..<big.size) big[i] = 11
     println(big[0] + big[999] + big[0] + big[999])
 
-    for (round in 0 until 20) {
+    for (round in 0..<20) {
         val junk = Array<Int>(200)
         junk[0] = round
     }

@@ -51,7 +51,7 @@ internal class JsonParser(private val text: String) {
     private fun failAt(at: Int, message: String): JsonParseError {
         var line = 1
         var col = 1
-        for (i in 0 until at) {
+        for (i in 0..<at) {
             if (peekAt(i) == 10) {
                 line++
                 col = 1
@@ -91,7 +91,7 @@ internal class JsonParser(private val text: String) {
     private fun matchWord(word: String): Boolean {
         val len = word.length
         if (pos + len > n) return false
-        for (i in 0 until len) {
+        for (i in 0..<len) {
             if (peekAt(pos + i) != word.byteAt(i).toInt()) return false
         }
         pos += len

@@ -36,7 +36,7 @@ inline constexpr const char* kHexDriver = R"(import kit.collection.*; import kit
 fun imageHex(b: ImmutableArray<UByte>): String {
     val digits = "0123456789abcdef"
     val sb = StringBuilder()
-    for (i in 0 until b.size) {
+    for (i in 0..<b.size) {
         val v = b[i].toInt()
         sb.append(digits.substring(v shr 4, (v shr 4) + 1))
         sb.append(digits.substring(v and 15, (v and 15) + 1))

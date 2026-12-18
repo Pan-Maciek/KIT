@@ -98,7 +98,7 @@ fun main(args: Array<String>) {
     val tag = projectLookup(1)
     if (tag == null) exitProcess(11)
     // Keep the original wrapper live across repeated allocating C results.
-    for (i in 0 until 4096) {
+    for (i in 0..<4096) {
         if (projectOptional(projectLookup(1)) != 42) exitProcess(17)
     }
     if (projectRead(tag!!) != 42) exitProcess(12)

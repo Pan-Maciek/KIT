@@ -123,7 +123,7 @@ fun pruneExecutableFunctions(img: ImgImage, entry: String) {
     }
     val functions = img.functions
     var kept = 0
-    for (i in 0 until functions.size()) {
+    for (i in 0..<functions.size()) {
         if (!reachable.live[i]) continue
         functions[kept] = functions[i]
         kept++

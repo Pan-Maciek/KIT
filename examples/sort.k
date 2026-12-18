@@ -13,7 +13,7 @@ fun generator(seed: Long): () -> Int {
 }
 
 fun insertionSort(a: Array<Int>) {
-    for (i in 1 until a.size) {
+    for (i in 1..<a.size) {
         val key = a[i]
         var j = i - 1
         while (j >= 0 && a[j] > key) {
@@ -36,8 +36,8 @@ fun main(n: Int): Long {
     println(isSorted(a))
     insertionSort(a)
     val sample = if (n < 3) n else 3
-    for (i in 0 until sample) println(a[i])
-    for (i in a.size - sample until a.size) println(a[i])
+    for (i in 0..<sample) println(a[i])
+    for (i in a.size - sample..<a.size) println(a[i])
     println(isSorted(a))
     var checksum = 0L
     for (x in a) checksum = checksum * 31 + x.toLong()

@@ -88,7 +88,7 @@ class Diagnostics {
     // The errors, one per line.
     fun formatAll(): String {
         val sb = StringBuilder()
-        for (i in 0 until errors.size()) {
+        for (i in 0..<errors.size()) {
             if (i > 0) sb.append('\n')
             val d = errors[i]
             val at = lineColOf(d.loc)

@@ -68,7 +68,7 @@ fun functionsSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
         for (sw in b.switches) {
             sink.u16(sw.defaultBlock)
             sink.u32(sw.values.size().toUInt())
-            for (k in 0 until sw.values.size()) {
+            for (k in 0..<sw.values.size()) {
                 sink.u32(sw.values[k].toUInt())
                 sink.u16(sw.targets[k])
             }

@@ -37,7 +37,7 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
                 return (null, true)
             }
             val out = ArrayList<SemType>()
-            for (i in 0 until explicitTypeArgs.size()) {
+            for (i in 0..<explicitTypeArgs.size()) {
                 val ta = explicitTypeArgs[i]
                 val t = checker.resolveType(ta)
                 if (!checker.checkTypeArgValid(t, ta.loc) ||
@@ -67,7 +67,7 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
         if (inferred.size() < typeParams.size()) {
             argsChecked = true
             // Infer from non-lambda arguments before supplying hints to lambdas.
-            for (i in 0 until callArgs.size()) {
+            for (i in 0..<callArgs.size()) {
                 val a = callArgs[i]
                 if (a is LambdaExpr) continue
                 var hint: SemType? = null
@@ -86,7 +86,7 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
                     keep(typeParams, written, inferred)
                 }
             }
-            for (i in 0 until callArgs.size()) {
+            for (i in 0..<callArgs.size()) {
                 val a = callArgs[i]
                 if (a !is LambdaExpr) continue
                 var at: SemType = tc.errorT
@@ -224,7 +224,7 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
         if (cands.size() == 1) return (cands[0].fn, false)
 
         val done = ArrayList<Boolean>()
-        for (i in 0 until args.size()) {
+        for (i in 0..<args.size()) {
             val a = args[i]
             var common: SemType? = cands[0].params[i]
             for (o in cands) if (o.params[i] !== cands[0].params[i] ||
@@ -234,7 +234,7 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
             if (check) body.checkExpr(a, common)
             done.add(check)
         }
-        for (i in 0 until args.size()) if (done[i] && args[i].type.isError()) return null
+        for (i in 0..<args.size()) if (done[i] && args[i].type.isError()) return null
 
         val ok = ArrayList<Overload>()
         for (o in cands) if (overloads.applicable(o, args, done)) ok.add(o)
@@ -245,7 +245,7 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
             if (beats) best.add(a)
         }
         if (best.size() != 1) {
-            for (i in 0 until args.size()) if (!done[i]) body.checkExpr(args[i])
+            for (i in 0..<args.size()) if (!done[i]) body.checkExpr(args[i])
             if (ok.isEmpty()) {
                 checker.error(loc,
                     "no overload of '$name' takes these arguments; candidates: ${overloads.signatureList(cands)}")
@@ -256,7 +256,7 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
         }
         val o = best[0]
         if (!o.fn.ownTypeParams.isEmpty()) return instantiateChosen(body, o, loc, typeArgs, args, done, null)
-        for (i in 0 until args.size()) if (!done[i]) body.checkExpr(args[i], o.params[i])
+        for (i in 0..<args.size()) if (!done[i]) body.checkExpr(args[i], o.params[i])
         return (o.fn, true)
     }
 
@@ -276,7 +276,7 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
         val fn = checker.instantiateFun(tpl, owner, targs, loc) ?: return null
         if (done == null) return (fn, tr.argsChecked)
         if (!tr.argsChecked) {
-            for (i in 0 until args.size()) if (!done[i]) body.checkExpr(args[i], fn.params[i].type)
+            for (i in 0..<args.size()) if (!done[i]) body.checkExpr(args[i], fn.params[i].type)
         }
         return (fn, true)
     }

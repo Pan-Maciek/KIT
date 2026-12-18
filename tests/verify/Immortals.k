@@ -38,13 +38,13 @@ private fun immortalModule(): IrModule {
 
 private fun oneInit(m: IrModule, locals: String, body: ArrayList<IrInstr>) {
     val e = addBlock(addFun(m, "One::__init", "void", "this:ref<One>", locals), "entry")
-    for (i in 0 until body.size()) e.add(body[i])
+    for (i in 0..<body.size()) e.add(body[i])
     e.add(retVoid())
 }
 
 private fun opInit(m: IrModule, locals: String, body: ArrayList<IrInstr>) {
     val e = addBlock(addFun(m, "Op::__init", "void", "entries:ref<ImmutableArray<Op>>", locals), "entry")
-    for (i in 0 until body.size()) e.add(body[i])
+    for (i in 0..<body.size()) e.add(body[i])
     e.add(retVoid())
 }
 

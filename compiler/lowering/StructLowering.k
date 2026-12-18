@@ -116,7 +116,7 @@ private fun structEqualsFn(c: ClassSym): IrFunction {
         cur.add(IrRet("r"))
         return wf
     }
-    for (i in 0 until c.props.size()) {
+    for (i in 0..<c.props.size()) {
         val p = c.props[i]
         if (p.isAccessor()) continue
         loadStructField(wf, cur, c, p, "a", "x$i")
@@ -156,7 +156,7 @@ private fun structHashFn(c: ClassSym): IrFunction {
     wf.locals.add(IrReg("s", IrNamed("i64", false)))
     entry.add(IrConst("h", irOp(Opcode.ConstI64), IrIntImm(1L)))
     entry.add(IrConst("k", irOp(Opcode.ConstI64), IrIntImm(31L)))
-    for (i in 0 until c.props.size()) {
+    for (i in 0..<c.props.size()) {
         if (c.props[i].isAccessor()) continue
         loadStructField(wf, entry, c, c.props[i], "a", "x$i")
         entry.add(IrCall("r", irOp(Opcode.CallT), IrMemberTarget.anyHashCode(), IrArgs.of("x$i")))
