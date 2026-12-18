@@ -1,6 +1,6 @@
-# Single-object native pointers
+# Native pointers and managed ownership
 
-**Design draft.** These types are proposed for native interfaces, including
+**Design draft.** See the [implementation plan](pointers-plan.md). These types are proposed for native interfaces, including
 the [JIT boundary](self-hosted-jit.md#5-projects-and-runtime-boundary).
 Today's [opaque handles](c-interop.md#opaque-pointers) keep their existing
 semantics. A resource tag does not describe a readable memory layout.
@@ -74,30 +74,105 @@ Defer a lifetime-checked scoped pointer type. Revisit it if a concrete use
 case cannot be expressed with a borrowed `ref T`, `ref mut T` or span.
 Design function pointers and calling conventions separately after v1.
 
-## Proposed GC ownership of C allocations
+## Managed ownership of C allocations
 
-Let a trusted binding declare an owned result and its matching native
-destructor. C transfers one cleanup obligation on success. The payload stays
-at its native address. Kit creates one GC-traced `ManagedPtr<T>` owner shared
-by all aliases. Map NULL to null without registering cleanup. If wrapping
-fails after transfer, release the allocation exactly once. Do not expose
-adoption of arbitrary copyable pointers, which would permit double ownership.
+**When `free()` returns normally, native destruction has finished.** Only
+automatic reclamation may defer destruction. The guarantee covers the
+resource owned by Kit. A native allocator may retain released pages for reuse.
 
-Start with read-only access. Keep the owner rooted through the last load and
-the entire synchronous C call, including safepoints. Do not expose a detachable
-raw pointer. A borrowed view must keep the owner alive until the borrow ends.
-C must neither free nor retain a synchronous loan. Native references are
-invisible to Kit's collector. Forbid managed references in the native payload
-and keep the owner out of unscanned arenas.
+A trusted binding declares an owned result and its matching native destructor.
+C transfers one cleanup obligation on success. The payload stays at its native
+address. Kit creates one GC-traced owner shared by all aliases. Map NULL to
+null without registering cleanup. If wrapping fails after transfer, release
+the resource exactly once. Disallow adoption of arbitrary copyable pointers.
+The binding syntax and destructor metadata encoding are implementation choices.
 
-Reuse the [NativeBuffer reclamation model](c-interop.md#wrapper-representation-and-reclamation)
-with a registered destructor per allocation. Track the weak owner across GC
-moves and drain unreachable entries after collection or at heap teardown.
-Require a nonthrowing native cleanup routine valid on the draining thread,
-without Kit callbacks or dependence on unloaded code. Account for native
-memory pressure where sizes are known. Reclamation can be delayed until GC.
-Keep deterministic cleanup and ownership transfer on `NativeHandle` initially.
+```kotlin
+val image = loadImage(path) ?: return
+val alias = image
+val width = image.width
+image.free()             // Native destructor has returned
+alias.isFreed            // true
+alias.free()             // Already complete
+alias.width              // IllegalStateException
+```
 
-Test multiple aliases, the last use during a collecting C call, failed owner
-registration, null results, repeated collections and teardown. Verify exactly
-one destructor call per successful transfer, including failure paths.
+Use `ManagedPtr<T>` for read access and provisionally `MutableManagedPtr<T>`
+for writes. Both permit destruction. Read-only access limits payload mutation.
+Converting to a read-only view preserves the same owner. Reserve owner members
+such as `free` and `isFreed` for lifecycle operations. Diagnose collisions with
+native fields until an explicit field access spelling is chosen.
+
+Keep [NativeHandle](c-interop.md#owning-opaque-resources) for opaque resources,
+Kit cleanup callbacks and explicit ownership transfer. The freestanding JIT
+can use borrowed inputs without depending on managed owners.
+
+## Synchronous destruction
+
+All aliases observe one state. Expose `isFreeing` and `isFreed` as snapshots.
+Checking a snapshot grants no protection against a subsequent free.
+
+| State | New access or borrow | Explicit `free()` |
+|---|---|---|
+| Alive | Acquire protection for the operation | Reject active borrows, otherwise claim destruction |
+| Freeing | Reject | Concurrent callers wait for completion |
+| Freed | Reject | Return immediately |
+
+1. Coordinate acquiring access and claiming destruction in one synchronization
+   protocol. If a borrow is active, throw `IllegalStateException` and leave
+   the owner alive. Waiting for one's own borrow could deadlock.
+2. Exactly one caller transitions from Alive to Freeing. Disarm GC cleanup
+   as part of the claim. Keep the owner rooted and run the native destructor
+   synchronously on the caller outside runtime locks. Reject recursive free
+   by the destroying caller. A concurrent waiter must allow GC progress.
+3. After the destructor returns, finish accounting, publish Freed and wake
+   waiters. No competing call may report success while destruction is pending.
+
+Require a synchronous, nonthrowing native destructor that can run on either
+the releasing thread or a cleanup worker. Exclude Kit callbacks, thread-affine
+cleanup and destructors that only schedule release from this first API.
+
+## Access and scoped borrows
+
+A null check or an Alive test followed by an unprotected load races with
+destruction. Protect each direct access through its last native load or store.
+For a synchronous C loan, protect the entire call. Keep the owner rooted across
+safepoints. Release protection on every exit. C may neither free nor retain a
+loan. Prevent derived addresses from escaping, including through nested pointer
+fields. Require separate synchronization for conflicting payload mutations.
+
+For a proposed typed `NativeArray<T>`, acquire protection once around a
+[scoped](lifetimes.md) span. This amortizes the check across a loop.
+
+```kotlin
+val alias = vertices
+vertices.borrow { span ->
+    process(span)
+    alias.free()         // Throws and leaves the allocation alive
+}
+```
+
+On exceptional exit the borrow ends. A later `free()` can succeed. Reject
+escaping spans, slices and element references. Only the enclosing borrow
+needs to root the owner. Native payloads cannot contain managed references,
+and managed owners cannot be stored in unscanned arenas.
+
+## Automatic cleanup outside the GC pause
+
+Use [NativeBuffer](c-interop.md#wrapper-representation-and-reclamation) as a
+reference for weak discovery across young evacuation and full compaction.
+The current [Heap::after_gc](../../src/runtime/heap.cpp) releases dead buffers
+inline. Arbitrary native destructors must run separately.
+
+- Identify unreachable live owners without keeping them alive. Before reclaiming
+  their storage, transfer each outstanding obligation exactly once into pending
+  native work. Skip owners already claimed or freed. Reserve queue capacity
+  before collection. No allocation, destructor calls or waits for cleanup
+  workers during the pause.
+- Queue the native address and a stable destructor identifier, plus accounting
+  information if known. The record must survive recycling of the wrapper.
+  Leave the choice of weak tracking and metadata placement open.
+- Hand work to a cleanup worker after the pause. Keep native code loaded and
+  charge known native bytes until destruction finishes. At VM shutdown, stop
+  new transfers, finish active uses, claim remaining owners and drain pending
+  work before unloading libraries. No deadline is promised for GC cleanup.

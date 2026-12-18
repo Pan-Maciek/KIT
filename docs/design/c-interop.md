@@ -346,6 +346,9 @@ caller contract because other copies of a `NativePtr` cannot be revoked.
 Use `handle.use` for scoped cleanup. The lambda runs in ordinary Kit execution.
 The GC does not invoke Kit lambdas, so dropping an open handle leaks the resource.
 The existing GC fallback for `NativeBuffer` is separate.
+The proposed [managed pointer design](pointers.md#synchronous-destruction)
+combines synchronous `free()` with deferred native cleanup for unreachable
+owners. See the [implementation plan](pointers-plan.md).
 
 ### Borrowing and safety rules
 
