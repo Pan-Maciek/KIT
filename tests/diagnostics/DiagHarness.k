@@ -34,6 +34,17 @@ fun compileErr(text: String): String {
 
 fun compiles(text: String): Boolean = compileDiagnostics(text).isEmpty()
 
+// How many times `part` occurs in `text`.
+fun countOf(text: String, part: String): Int {
+    var n = 0
+    var at = text.indexOf(part)
+    while (at >= 0) {
+        n++
+        at = text.indexOf(part, at + 1)
+    }
+    return n
+}
+
 // `s` written `n` times, for generated deeply nested sources.
 fun repeatString(s: String, n: Int): String {
     val sb = StringBuilder()

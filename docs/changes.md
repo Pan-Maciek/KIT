@@ -14,7 +14,9 @@ and [parser](../compiler/syntax/Parser.k). The parser is split by construct:
 Diagnostics use [Diag.k](../compiler/Diag.k).
 Check [language semantics](language/language.md) and add successful and rejected
 examples under [tests/compiler](../tests/compiler/). `build/kit_tests front_`
-runs the source-language cases.
+runs the source-language cases. Put new rejected-source (diagnostic) cases in
+[tests/diagnostics](../tests/diagnostics/) as `assertRejects(source, message)`; run them with
+`ctest --test-dir build -R '^diagnostics$'`.
 
 ## Operator functions
 

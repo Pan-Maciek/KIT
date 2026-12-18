@@ -34,11 +34,6 @@ TEST(front_any) {
     }
   )kit";
   CHECK_EQ(run_int(src), 2345271);
-  CHECK(contains(compile_err("fun f(a: Any): String = a"), "String"));
-  CHECK(contains(compile_err("class Any"), "'Any' cannot be used as a class name"));
-  CHECK(contains(compile_err("class P { fun equals(other: P): Boolean = true }"), "declare 'operator fun equals'"));
-  CHECK(contains(compile_err("class P { fun hashCode(): ULong = 1uL }"), "needs 'override'"));
-  CHECK(contains(compile_err("fun <T : Any> f(x: T) {}"), "'Any' is not supported as a bound yet"));
 }
 
 // Named tuples, `type` aliases and destructuring.
@@ -78,16 +73,6 @@ TEST(front_tuples) {
     }
   )kit";
   CHECK_EQ(run_int(src), 511);
-  const std::string t = "type P = (x: Int, y: Int)\ntype S = (w: Int, h: Int)\n";
-  CHECK(contains(compile_err(t + "fun f(p: P): S = p"), "expected (w: Int, h: Int), found (x: Int, y: Int)"));
-  CHECK(contains(compile_err(t + "fun f(p: P) = p === p"), "they have no identity"));
-  CHECK(contains(compile_err(t + "fun f(p: P) { val (a, b, c) = p }"), "has 2 fields, but 3 names"));
-  CHECK(contains(compile_err(t + "fun f(p: P) { p.x = 1 }"), "cannot be reassigned"));
-  CHECK(contains(compile_err("fun f() { val (a, b) = 1 }"), "only tuples can be destructured"));
-  CHECK(contains(compile_err("fun f() { val p = (x = 1, 2) }"), "name every field"));
-  CHECK(contains(compile_err("fun f(p: (x: Int)) {}"), "at least two fields"));
-  CHECK(contains(compile_err("type A = B\ntype B = A"), "refers to itself"));
-  CHECK(contains(compile_err("typealias A = Int"), "write 'type Name = Type'"));
 }
 
 // `operator fun equals`: `==`, `!=`, `when` and generic collections use it.
@@ -148,30 +133,6 @@ TEST(front_operator_equals) {
     }
   )kit";
   CHECK_EQ(run_int(src), 511);
-  const std::string p = "class P(val x: Int) {\n override fun hashCode(): ULong = x.toULong()\n";
-  CHECK(contains(compile_err("class P { operator fun equals(other: P): Boolean = true }"), "needs 'fun hashCode(): ULong'"));
-  CHECK(contains(compile_err(p + "operator fun equals(other: String): Boolean = true }"), "must have type P"));
-  CHECK(contains(compile_err("class P { operator fun same(other: P): Boolean = true }"), "'operator' is only allowed on member functions named"));
-}
-
-// Any.equals / Any.hashCode: `==` dispatches on the object when the static type
-// does not decide, and every reference, arrays included, has both.
-// `==` on Doubles is IEEE; through a type parameter NaN equals NaN, so it can be
-// found again in a collection.
-// Tuples and std's lists, sets and maps compare and hash by contents.
-TEST(front_generics_errors) {
-  CHECK(contains(compile_err("class A<T>\nfun f(x: A) {}"), "expects 1 type argument, got 0"));
-  CHECK(contains(compile_err("class A<T>\nfun f(x: A<Int, String>) {}"), "expects 1 type argument, got 2"));
-  CHECK(contains(compile_err("class A<T, T>"), "duplicate type parameter 'T'"));
-  CHECK(contains(compile_err("enum class E<T> { A }"), "enum classes cannot have type parameters"));
-  CHECK(contains(compile_err("trait Base\nclass Other\nfun <T : Base> f(x: T) {}\nfun g() = f(Other())"),
-                 "does not satisfy upper bound Base"));
-  CHECK(contains(compile_err("fun <T> empty(): ArrayList<T> = ArrayList()\nfun main() { empty() }"),
-                 "cannot infer type argument for 'T'"));
-  CHECK(contains(compile_err("class Wrap<T>(val x: T)\nclass Bad<T>(val next: Bad<Wrap<T>>?)\nfun main() { val b = Bad<Int>(null) }"),
-                 "nests too deeply"));
-  CHECK(contains(compile_err("fun <T> f(x: T): Any? { val y: T? = x; return y }"), "type mismatch"));
-  CHECK(contains(compile_err("fun <T> f(x: T?) = x === null"), "operator '===' cannot be applied"));
 }
 
 // kitc emits generic IR (docs/internals/ir.md "Generics"): one ArrayList class with a
@@ -245,23 +206,3 @@ TEST(front_kitc_generics_emitted_once) {
   CHECK_EQ(v->as_i32(), 4);
 }
 
-// Open, abstract, override and interface methods with their own type parameters:
-// each (receiver class, type arguments) pair runs its own body.
-TEST(front_generic_virtual_errors) {
-  CHECK_EQ(count_of(compile_err("trait I { fun f(): Int }\nclass C : I { override fun f(): Long = 1L }"),
-                    "return type of 'f' is Long"),
-           1u);
-  CHECK(contains(compile_err("trait I { fun <R> m(r: R): R }\nclass A : I { override fun <R, S> m(r: R): R = r }"),
-                 "overrides nothing"));
-  CHECK(contains(compile_err("trait B { fun <T> g(t: T): Int = 1 }\n"
-                             "class C : B { override fun <T> g(t: T): Long = 1L }"),
-                 "return type of 'g' is Long, expected Int"));
-  CHECK(contains(compile_err("trait B { fun <T> g(t: T): Int = 1 }\nclass D : B { fun <T> g(t: T): Int = 2 }"),
-                 "implements trait method and needs 'override'"));
-  CHECK(contains(compile_err("trait B { final fun <T> f(t: T): T = t }\nclass C : B { override fun <T> f(t: T): T = t }"),
-                 "cannot override final method 'B.f'"));
-  CHECK(contains(compile_err("trait Base\ntrait J { fun <R : Base> m(r: R): Int }\n"
-                             "class E : J { override fun <R> m(r: R): Int = 1 }"),
-                 "needs the bound of 'R'"));
-  CHECK(contains(compile_err("trait J { fun <R> m(r: R): Int }\nclass F : J"), "does not implement 'J.m'"));
-}
