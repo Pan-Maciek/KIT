@@ -14,6 +14,16 @@
 - A contract goes first in a block body, and otherwise right after the signature, including
   before `= expr` (§3).
 
+Decided (user, 2026-12-18, after review):
+
+- Spec arithmetic is mathematical. Only code arithmetic wraps (§5).
+- A struct invariant is assumed only for values read from storage that cannot tear (§3).
+- `check` and `require` get their facts from a declared `ensures(condition)` in std, with no
+  compiler special case (§3).
+- Inside `ensures`, `result` is the return value and shadows any binding named `result` (§3).
+- P1b keeps all six effect bits clear for every transformation. Relaxing reuse is an open
+  question (§10).
+
 kit already proves a few things: nullability is a VM contract, the verifier checks definite
 initialization and readonly construction (`checkConstruction`), and the tier 2/3 JIT removes
 null and bounds checks it can show are redundant (`elide_checks`, [jit.md](../internals/jit.md)).
@@ -34,8 +44,8 @@ then uses the proven facts at every tier, with no guard and no deopt.
   and are the non-null contract that [design.md](design.md#generic-dictionaries-and-capabilities)
   asks for before specializing shared generics. This holds in T0, T2, T3 and precompiled code.
 - **Cheaper calls.** Inferred purity lets the optimizer reuse, hoist and delete calls (§4).
-- **Safety.** An opt-in strict mode makes every possible trap in a module either proven absent
-  or an explicit, visible check.
+- **Safety.** An opt-in strict mode makes every implicit trap in a module's own bodies either
+  proven absent or an explicit, visible check (§7).
 - **Predictable and fast.** The logic is decidable and the solver deterministic, with
   per-function, cacheable checks. The same input gives the same verdict on every machine.
 - **Batteries included.** The solver is written in kit and lives in `compiler/`, like everything
@@ -46,7 +56,9 @@ then uses the proven facts at every tier, with no guard and no deopt.
 - A general theorem prover (Coq/Lean). There are no user tactics and no higher-order logic.
 - Total correctness. Only `pure` functions require a termination proof (§4).
   Stack overflow and out-of-memory stay possible.
-- Mandatory annotations. Code without contracts compiles and runs exactly as it does today.
+- Mandatory annotations. Code without contracts compiles and runs exactly as it does today,
+  as long as it calls nothing with a `requires`. Opting in is per callee. Adding a `requires`
+  to a function obliges every checked caller to prove it, so it is an API change (§6).
 
 ## 2. Principles
 
@@ -106,7 +118,8 @@ fun clamp(x: Int, lo: Int, hi: Int): Int {
 - `requires(P)` is proven at every checked call site and assumed in the body.
 - `ensures(P)` is proven at every successful `return` and assumed only on the caller's
   success edge, never on an error or exception edge. Inside it, `result` is the return
-  value and `old(e)` is `e` evaluated at entry.
+  value and `old(e)` is `e` evaluated at entry. `result` shadows any parameter or local
+  named `result`. `old(e)` only differs from `e` once specs can mention mutable state (P5).
 - Several clauses of the same kind are a conjunction, and comparison chains (`0 <= i < n`)
   work as usual.
 
@@ -161,6 +174,16 @@ sum(a, k, a.size)              // error[unproven]: requires 0 <= from
 if (0 <= k <= a.size) sum(a, k, a.size)   // ok: the test establishes the fact
 check(0 <= k <= a.size)        // ok after this line (throws IllegalStateException otherwise)
 sum(a, k, a.size)
+```
+
+`check` is not special. std declares it with a postcondition, proven from its body, and any
+user-written guard can do the same:
+
+```kotlin
+fun check(condition: Boolean) {
+    contract { ensures(condition) }
+    if (!condition) throw IllegalStateException("check failed")
+}
 ```
 
 For expected failures, the [error-value](errors.md) form keeps the happy path cheap:
@@ -226,6 +249,12 @@ it (except under `--check-facts`):
   negative-length check.
 - **Nothing breaks it later.** Initially only immutable structs qualify. Clauses may depend
   only on stable values. A `val` reference does not make its referent immutable.
+- **Reads never tear.** An immutable struct stored in a mutable slot (`var` field, mutable
+  array element) can be torn by a concurrent write: `start` from one value and `end` from
+  another. A read assumes the invariant only if it comes from immutable storage (parameter,
+  local, `val` field, immutable array) or from a slot whose layout cannot tear (atomic-width
+  flattened, or boxed). This is moot with today's single mutator, but it must hold before
+  green threads ship. See [tearing prevention](object-model.md#4-tearing-prevent-by-default).
 
 **Classes are deferred.** The [legacy constructor path](../internals/ir.md#readonly-fields)
 can pass a half-built `this` to a method before an `init` block finishes. Proving the
@@ -241,6 +270,8 @@ Some values are made without a constructor. Each needs a rule:
 - **Zero/default values** (zeroed storage, the IR's `default`, registers read before being
   written): the compiler checks the invariant against the type's zero value. If it fails, the
   type has no default. It cannot be zero-initialized, and an array of it needs an init lambda.
+  Generic code is the gap: `Array<T>(n)`, unused collection capacity and `defaultValue<T>()`
+  ([ir.md](../internals/ir.md)) put zero values in `T` storage. This is open (§10).
 - **`bytes.asRef<T>(i)`** reinterprets raw bytes, so it is rejected for types with invariants.
   A checked variant could test the invariant and return an error.
 - **`@C` / FFI structs** are `@Trusted` boundaries, like externs.
@@ -276,7 +307,14 @@ The checker distinguishes trusted promises, checked entry points and calls witho
   call site): the compiler checks `requires` at runtime before entering the verified body
   from an unchecked caller. This is determined by the entry path, never by solver failure.
   Checked callers still have to prove the precondition. Reject an entry precondition that
-  cannot be evaluated at that boundary.
+  cannot be evaluated at that boundary. The check evaluates spec arithmetic mathematically,
+  widened so that it cannot wrap (§5).
+  A function with such a check has two entries: the verified body for checked callers, and
+  an unchecked stub that runs the check and falls through. Direct calls from checked code
+  target the body. Vtable and `call.iface` slots also use the body, because every caller
+  through a trait proves the trait's precondition, which implies the implementation's.
+  `indy` targets, function references and entry points use the stub. Inlining into an
+  unchecked caller keeps the check.
 - **Closures:** function types carry no pre- or postconditions. A lambda's body is checked
   without assumptions about its parameters beyond their types. A target with `requires`
   needs a wrapper that proves it before the call. `pure` can cross this boundary in P4 (§4).
@@ -401,15 +439,24 @@ extension (§9), not an assumption of the core solver.
   unfolded body as a proof dependency (§6). Otherwise use an uninterpreted function
   constrained by the declared `ensures`.
 
-**Wrapping arithmetic.** IR `add`/`sub`/`mul` wrap ([ir.md](../internals/ir.md)). When a spec or
-fact uses `x + y`, the checker emits a *no-wrap obligation*. If that obligation is proven, the
-term is the mathematical sum. If not, the result is an unknown value in the type's range.
-Ordinary code does not fail to compile because of this. The fact just isn't available. Facts
-proven this way are also reusable by the JIT (`nowrap` below).
+**Spec arithmetic is mathematical.** `+`, `-`, `*` and comparisons inside a contract clause
+are over unbounded integers. `requires(from + len <= a.size)` means the true sum, so it cannot
+pass because of a wrap. A clause has no wrapping semantics to get wrong, and the runtime entry
+checks (§3) evaluate it widened.
+
+**Code arithmetic wraps.** IR `add`/`sub`/`mul` wrap ([ir.md](../internals/ir.md)). When a fact
+about code uses `x + y`, the checker emits a *no-wrap obligation*. If that obligation is
+proven, the term is the mathematical sum. If not, the result is an unknown value in the
+type's range. Ordinary code does not fail to compile because of this. The fact just isn't
+available. Facts proven this way are also reusable by the JIT (`nowrap` below).
 
 ### Where it runs
 
-The checker runs on **lowered IR**, after lowering and before verification, not on the AST:
+The checker runs on **lowered IR**, after lowering and before verification, not on the AST.
+No IR transformation may run between the proof pass and linking: certificates refer to
+instruction indices, and the kernel checks them against the final linked IR. A future
+compiler-side pass that rewrites IR must either run before the checker or carry the
+certificates through its rewrite.
 
 - Facts describe the instructions the JIT will run. Correctly translating the source
   contract to IR remains the responsibility of lowering.
@@ -445,7 +492,9 @@ which [jit-optimizations.md](../internals/jit-optimizations.md) lists as missing
 
 Effort is measured in deterministic steps, not wall time, with a per-obligation budget. When
 the budget runs out, the error says "too complex: add an intermediate `check` or `invariant`",
-not "unproven". That way the verdict never depends on machine speed.
+not "unproven". That way the verdict never depends on machine speed. It can still change
+between compiler versions when the solver changes, so a corpus of pinned verdicts guards
+against regressions.
 
 ### Certificates and the kernel
 
@@ -494,7 +543,7 @@ Each function body gets a verified table of facts, keyed by instruction index:
 | `range r lo hi` | `lo <= r <= hi` | shifts for `/`, `%` by powers of two without the sign fix-up; zero-extension instead of sign-extension; no negative-length check |
 | `nonzero r` | divisor is not 0 | no division trap path |
 | `nowrap i` | arithmetic does not overflow | reassociation, induction-variable widening |
-| `exact r C` | dynamic class of `r` is `C` | direct call, no `cast` check |
+| `exact r C` | dynamic class of `r` is `C` (producer open, §10) | direct call, no `cast` check |
 
 Beside it, each body has its effect summary (§4).
 
@@ -595,6 +644,18 @@ seed first (AGENTS.md).
 
 - **Before P1b:** Which intrinsics and runtime calls get audited summaries? Until classified,
   they retain all effects. Which loop shapes, if any, merit an early termination proof?
+- **After P1b:** Should reuse (CSE) ignore the may-trap and may-not-terminate bits? If the
+  first call dominates and succeeded, a call with no writes, no mutable reads, no
+  identity-visible allocation and no external effects succeeds again with the same
+  arguments. Most functions carry may-trap from implicit checks, so this decides how much
+  P1b's reuse actually covers. Decide once the §7 differential gate has data.
+- **Before P3b (pure):** Which built-in types are identity-free (`String`, error values)? If
+  `===` can distinguish them, a `pure fun` cannot build a string or allocate an error.
+- **Before P3b (invariants):** How does generic code that puts zero values in `T` storage
+  coexist with a struct whose invariant fails at zero? One candidate mirrors non-null refs:
+  the zero value may sit in storage, and a load from storage that may hold it traps
+  "uninitialized value". Banning such invariants would rule out `ArrayList<Range>`.
+- **Before `exact` facts:** What produces them: allocation sites, final classes, or both?
 - **Before P2:** Should certificates carry checked SSA mappings or should the verifier
   reconstruct them? How much replay work and certificate space do real `.klib`s need?
 - **Before class invariants:** Which construction paths can prove initialization and the
