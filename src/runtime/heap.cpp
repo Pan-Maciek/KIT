@@ -370,8 +370,10 @@ HeapStats Heap::stats() const {
 
 // --- collection policy -------------------------------------------------------
 
-unsigned Heap::threads_for(std::size_t bytes) const {
-  return bytes < options_.parallel_threshold ? 1 : max_threads_;
+unsigned Heap::threads_for(std::size_t bytes) {
+  if (bytes < options_.parallel_threshold) return 1;
+  // The pool may have fewer threads than asked for if some could not be created.
+  return std::min(max_threads_, workers().count());
 }
 
 GcWorkers& Heap::workers() {

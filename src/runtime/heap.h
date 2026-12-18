@@ -226,7 +226,7 @@ class Heap {
   void gather_roots(std::vector<uintptr_t*>& out) const;
   // Records where old objects start, for card scanning.
   void record_old_object(const std::byte* p, std::size_t size);
-  unsigned threads_for(std::size_t bytes) const;
+  unsigned threads_for(std::size_t bytes);
   GcWorkers& workers();
   void verify();
 
