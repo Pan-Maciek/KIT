@@ -1,0 +1,96 @@
+import kit.core.*
+import kit.test.*
+
+private fun bits(width: Int): PackedFieldSpec = PackedFieldSpec(width, null, true)
+
+private fun checkInstructionLayout(big: Boolean, expected: Array<Int>) {
+    val specs = arrayOf(bits(5), bits(3), bits(16), PackedFieldSpec(4, 28, true))
+    val layout = computePackedLayout(specs, big, 32)!!
+    val values = arrayOf(17, 5, 0x1234, 10)
+    val bytes = Array<Int>(layout.byteSize)
+    for (i in values.indices) {
+        for (s in layout.fields[i].segments) {
+            val part = values[i] shr s.valueBit and (1 shl s.width) - 1
+            bytes[s.byteIndex] = bytes[s.byteIndex] or (part shl s.byteBit)
+        }
+    }
+    assertThat(layout.byteSize).isEqualTo(4)
+    for (i in expected.indices) assertThat(bytes[i]).isEqualTo(expected[i])
+    assertThat(layout.paddingMasks[3]).isEqualTo(if (big) 0xf0 else 0x0f)
+}
+
+@Test
+fun packedInstructionLayouts() {
+    checkInstructionLayout(false, arrayOf(0xb1, 0x34, 0x12, 0xa0))
+    checkInstructionLayout(true, arrayOf(0x8d, 0x12, 0x34, 0x0a))
+}
+
+@Test
+fun packedExtentsAndOverlays() {
+    val rgb = arrayOf(bits(8), bits(8), bits(8))
+    assertThat(computePackedLayout(rgb, false, null)!!.byteSize).isEqualTo(3)
+    assertThat(computePackedLayout(rgb, false, 32)!!.paddingMasks[3]).isEqualTo(255)
+    val overlay = arrayOf(bits(8), bits(8), PackedFieldSpec(3, 0, true), bits(3), bits(2))
+    val layout = computePackedLayout(overlay, false, null)!!
+    assertThat(layout.byteSize).isEqualTo(2)
+    assertThat(layout.fields[4].start).isEqualTo(6)
+    assertTrue(layout.fields[4].overlaps(layout.fields[0]), "raw alias")
+    assertFalse(layout.fields[4].overlaps(layout.fields[1]), "adjacent byte")
+    val readOnly = PackedFieldSpec(1, 7, false)
+    val raw = PackedFieldSpec(8, 0, true)
+    assertNull(computePackedLayout(arrayOf(raw, readOnly), false, null))
+    assertNull(computePackedLayout(arrayOf(readOnly, raw), true, null))
+}
+
+@Test
+fun packedUnalignedWord() {
+    for (big in arrayOf(false, true)) {
+        val layout = computePackedLayout(arrayOf(bits(7), bits(64)), big, null)!!
+        assertThat(layout.byteSize).isEqualTo(9)
+        val runs = layout.fields[1].segments
+        assertThat(runs.size()).isEqualTo(9)
+        assertThat(runs[0].width).isEqualTo(1)
+        assertThat(runs[0].valueBit).isEqualTo(if (big) 63 else 0)
+        assertThat(runs[8].width).isEqualTo(7)
+        assertThat(runs[8].valueBit).isEqualTo(if (big) 0 else 57)
+        assertThat(layout.paddingMasks[8]).isEqualTo(if (big) 1 else 128)
+    }
+}
+
+@Test
+fun packedLayoutBounds() {
+    assertNull(computePackedLayout(arrayOf(bits(9)), false, 8))
+    assertNull(computePackedLayout(arrayOf(bits(1)), false, 24))
+    assertNull(computePackedLayout(arrayOf(bits(0)), true, null))
+    assertNull(computePackedLayout(arrayOf(bits(65)), true, null))
+    for (offset in arrayOf(-1, 32768, 2147483647)) {
+        assertNull(computePackedLayout(arrayOf(PackedFieldSpec(1, offset, true)), false, null))
+    }
+}
+
+@Test
+fun packedSegmentsFollowBitOrder() {
+    // Check every logical bit independently of the byte splitting algorithm.
+    for (big in arrayOf(false, true)) {
+        for (start in 0..7) {
+            for (width in 1..64) {
+                val layout =
+                    computePackedLayout(arrayOf(PackedFieldSpec(width, start, true)), big, null)!!
+                var covered = 0
+                for (s in layout.fields[0].segments) {
+                    assertTrue(
+                        s.width > 0 && s.byteBit >= 0 && s.byteBit + s.width <= 8, "one byte"
+                    )
+                    for (i in 0..<s.width) {
+                        val j = if (big) width - 1 - s.valueBit - i else s.valueBit + i
+                        val k = start + j
+                        assertThat(s.byteIndex).isEqualTo(k / 8)
+                        assertThat(s.byteBit + i).isEqualTo(if (big) 7 - k % 8 else k % 8)
+                    }
+                    covered += s.width
+                }
+                assertThat(covered).isEqualTo(width)
+            }
+        }
+    }
+}

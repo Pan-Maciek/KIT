@@ -1,0 +1,64 @@
+import kit.collection.*
+import kit.core.*
+
+// Layout of already resolved, all-bit-pattern scalar fields. Offsets count
+// from the first bit in declaration order, including for big endian records.
+class PackedFieldSpec(val width: Int, val offset: Int?, val writable: Boolean)
+
+// A contiguous run within one byte. Both bit indices name the low bit.
+class PackedSegment(val byteIndex: Int, val byteBit: Int, val valueBit: Int, val width: Int)
+
+class PackedFieldLayout(val start: Int, val end: Int, val writable: Boolean) {
+    val segments = ArrayList<PackedSegment>()
+
+    fun overlaps(other: PackedFieldLayout): Boolean = start < other.end && other.start < end
+}
+
+class PackedLayout(val fields: ArrayList<PackedFieldLayout>, val paddingMasks: Array<Int>) {
+    val byteSize: Int get() = paddingMasks.size
+}
+
+// A null backing infers byte size from the greatest end, independently of
+// the sequential cursor. Check before adding to avoid overflow on bad offsets.
+fun computePackedLayout(
+    specs: Array<PackedFieldSpec>, bigEndian: Boolean, backingBits: Int?
+): PackedLayout? {
+    if (backingBits != null && backingBits != 8 && backingBits != 16 && backingBits != 32 &&
+        backingBits != 64) return null
+    val limit = backingBits ?: 4096 * 8
+    val fields = ArrayList<PackedFieldLayout>()
+    var cursor = 0
+    var extent = backingBits ?: 0
+    for (spec in specs) {
+        val start = spec.offset ?: cursor
+        if (spec.width !in 1..64 || start < 0 || start > limit - spec.width) return null
+        cursor = start + spec.width
+        if (cursor > extent) extent = cursor
+        val field = PackedFieldLayout(start, cursor, spec.writable)
+        fields.add(field)
+        var at = start
+        while (at < cursor) {
+            val bit = at % 8
+            val count = if (cursor - at < 8 - bit) cursor - at else 8 - bit
+            val byteBit = if (bigEndian) 8 - bit - count else bit
+            val valueBit = if (bigEndian) cursor - at - count else at - start
+            field.segments.add(PackedSegment(at / 8, byteBit, valueBit, count))
+            at += count
+        }
+    }
+    val padding = Array<Int>((extent + 7) / 8) { 255 }
+    val writable = Array<Int>(padding.size)
+    for (field in fields) {
+        for (s in field.segments) {
+            val mask = (1 shl s.width) - 1 shl s.byteBit
+            // A write must never change bits visible through a val.
+            val occupied = 255 xor padding[s.byteIndex]
+            val forbidden =
+                if (field.writable) occupied xor writable[s.byteIndex] else writable[s.byteIndex]
+            if (mask and forbidden != 0) return null
+            if (field.writable) writable[s.byteIndex] = writable[s.byteIndex] or mask
+            padding[s.byteIndex] = padding[s.byteIndex] and mask.inv()
+        }
+    }
+    return PackedLayout(fields, padding)
+}

@@ -22,6 +22,10 @@ identity and overload behavior. Promote a seed that accepts both spellings
 before using new names in self-hosted sources. Verify the fixed point again
 after switching the alias.
 
+**First step implemented.** The compiler accepts the eight standard-width
+names and their conversion methods as aliases. Diagnostics retain the old
+primitive names. Signed-byte migration and the seed transition remain open.
+
 ## N2. Implement constrained integer widths
 
 Resolve width names in `compiler/syntax/` and `compiler/sema/`. Carry logical
@@ -63,6 +67,13 @@ seed compatibility with N2 using the [image change recipe](../changes.md#change-
 a backward offset, a raw overlay, three-byte RGB, a nine-byte record and an
 unaligned 64-bit field beginning at bit 7. Reject out-of-range offsets,
 managed fields and immutable aliases writable through another view.
+
+**Layout calculation implemented.** [PackedLayout.kit](../../compiler/sema/PackedLayout.kit)
+takes resolved scalar widths, offsets and mutability. It computes byte segments
+and padding masks and rejects writable aliases of immutable bits.
+[Layout tests](../../tests/diagnostics/PackedLayoutTest.kit) exercise this API
+directly. Source declarations, type eligibility, constructor checks, diagnostics
+and IR/image integration remain open.
 
 ## N5. Lower reads, writes and native views
 
