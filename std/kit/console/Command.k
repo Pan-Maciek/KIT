@@ -7,7 +7,8 @@ import kit.core.*
 // the parser and help renderer live in other files and read it through the accessors.
 
 /// A command (the root or a subcommand) built with chained calls. Methods that configure
-/// return `this`; `subcommand` returns the new child.
+/// return `this`; so do `subcommand(child)` and `subcommands(...)`, which attach commands built
+/// on their own, while `subcommand(name, about)` returns the new child.
 class Command(val name: String, val about: String) {
     private var longText: String = ""
     private var versionText: String? = null
@@ -44,11 +45,41 @@ class Command(val name: String, val about: String) {
         return this
     }
 
-    /// Adds a subcommand and returns the new child (not `this`).
-    fun subcommand(name: String, about: String): Command {
-        val child = Command(name, about)
+    /// Attaches an existing command as a subcommand and returns `this` (the parent), so calls
+    /// chain: `Command("kit", "...").subcommand(a).subcommand(b)`. A command can be built on its
+    /// own and attached later; its `global` arguments and its path then follow the new parent.
+    /// Fails with `IllegalArgumentException` when `child` already has a parent, when `child` is
+    /// this command or one of its ancestors (a cycle), or when its name or one of its aliases is
+    /// already taken by a sibling.
+    fun subcommand(child: Command): Command {
+        val old = child.parentCmd
+        if (old != null) {
+            throw IllegalArgumentException("command '${child.name}' is already a subcommand of '${old.path()}'")
+        }
+        var up: Command? = this
+        while (up != null) {
+            require(up !== child, "command '${child.name}' cannot be attached to '${path()}': it would contain itself")
+            up = up.parent
+        }
+        requireFreeName(child.name, null)
+        for (i in 0..child.names.size() - 1) requireFreeName(child.names[i], null)
         child.parentCmd = this
         kids.add(child)
+        return this
+    }
+
+    /// Attaches several existing commands in order and returns `this`; see `subcommand(child)`
+    /// for the failures. Children before the failing one stay attached.
+    fun subcommands(children: Array<Command>): Command {
+        for (i in 0..children.size - 1) subcommand(children[i])
+        return this
+    }
+
+    /// Creates a subcommand, attaches it and returns the new child (not `this`). Fails with
+    /// `IllegalArgumentException` when a sibling already has that name or alias.
+    fun subcommand(name: String, about: String): Command {
+        val child = Command(name, about)
+        subcommand(child)
         return child
     }
 
@@ -76,8 +107,11 @@ class Command(val name: String, val about: String) {
         return this
     }
 
-    /// Adds an alternative name for this command.
+    /// Adds an alternative name for this command. Fails with `IllegalArgumentException` when a
+    /// sibling (already attached) has that name or alias.
     fun alias(name: String): Command {
+        val p = parentCmd
+        if (p != null) p.requireFreeName(name, this)
         names.add(name)
         return this
     }
@@ -164,6 +198,14 @@ class Command(val name: String, val about: String) {
             if (d.kind != ArgKind.Positional && d.name == n) return d
         }
         return null
+    }
+
+    // Fails unless no child other than `except` is called `n` (by name or alias).
+    private fun requireFreeName(n: String, except: Command?) {
+        for (i in 0..kids.size() - 1) {
+            val k = kids[i]
+            require(k === except || !k.matchesName(n), "command '${path()}' already has a subcommand named '$n'")
+        }
     }
 
     private fun matchesName(n: String): Boolean {

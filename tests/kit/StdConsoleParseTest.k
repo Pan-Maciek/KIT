@@ -500,3 +500,50 @@ fun requiredCheckedAcrossChain() {
     assertThat(r.matches.get(reqO)).isEqualTo("x")
     assertThat(sub.name).isEqualTo("sub")
 }
+
+// A tree composed bottom-up: leaves first, then the group (with its own global), then the root.
+private val groupQuietF = flag("quiet", "Quiet").short('q').global()
+
+private fun lateTree(): Command {
+    val leaf = Command("leaf", "Leaf").args(arrayOf(jsonF, fileP)).action { m -> }
+    val other = Command("other", "Other").alias("o").action { m -> }
+    val group = Command("group", "Group").arg(groupQuietF).subcommands(arrayOf(leaf, other))
+    return app().arg(verboseF).subcommand(group)
+}
+
+@Test
+fun lateAttachedTreeParsesPathsAndAliases() {
+    val root = lateTree()
+    val r = runOf(try! parse(root, arrayOf("group", "leaf", "--json", "a.k")))
+    assertThat(r.command.name).isEqualTo("leaf")
+    assertThat(r.command.path()).isEqualTo("kit group leaf")
+    assertThat(r.matches.path().size()).isEqualTo(3)
+    assertThat(r.matches.path()[1]).isEqualTo("group")
+    assertThat(r.matches.get(jsonF)).isTrue()
+    assertThat(r.matches.get(fileP).size()).isEqualTo(1)
+    assertThat(runOf(try! parse(root, arrayOf("group", "o"))).command.name).isEqualTo("other")
+    assertThat(errOf(root, arrayOf("group", "nope"))).startsWith("unknown")
+}
+
+@Test
+fun lateAttachedGlobalsAreInheritedByDescendants() {
+    val root = lateTree()
+    // `--verbose` is the root's global, `--quiet` the group's: both reach the leaf and `other`.
+    val a = runOf(try! parse(root, arrayOf("group", "leaf", "-v", "--quiet")))
+    assertThat(a.matches.get(verboseF)).isTrue()
+    assertThat(a.matches.get(groupQuietF)).isTrue()
+    val b = runOf(try! parse(root, arrayOf("-v", "group", "--quiet", "o")))
+    assertThat(b.matches.get(verboseF)).isTrue()
+    assertThat(b.matches.get(groupQuietF)).isTrue()
+    assertThat(errOf(root, arrayOf("--json", "group", "leaf"))).startsWith("unknown option '--json'")
+    // The group's global does not reach back up to the root.
+    assertThat(errOf(root, arrayOf("--quiet", "group", "leaf"))).startsWith("unknown option '--quiet'")
+}
+
+@Test
+fun lateAttachedGroupWithoutActionShowsHelp() {
+    val root = lateTree()
+    val o = try! parse(root, arrayOf("group"))
+    assertThat(o is ShowHelp).isTrue()
+    assertThat((o as ShowHelp).command.name).isEqualTo("group")
+}

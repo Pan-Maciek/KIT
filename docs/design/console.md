@@ -59,14 +59,21 @@ val json  = flag("json", "Print diagnostics as JSON")
 val path  = option("path", "Project or file", pathValue).value("PATH").default(".")
 val files = positional("file", "Source files").many()
 
-val app = Command("kit", "The Kit toolchain").version("0.3")
-// Not `val check`: a top-level val must not shadow a default kit.core function (`check`).
-val checkCmd = app.subcommand("check", "Compile or verify")
+// Commands are plain values: build each one on its own, then attach it to a parent. Not
+// `val check`: a top-level val must not shadow a default kit.core function (`check`).
+val checkCmd = Command("check", "Compile or verify")
     .args(arrayOf(json, path, files))    // or .arg(json).arg(path).arg(files)
     .example("kit check --json src/")
     .action { runCheck(it.get(json), it.get(path), it.get(files)) }
+val queryCmd = Command("query", "Ask questions").subcommand(symbolsCmd).subcommand(refsCmd)
+
+val app = Command("kit", "The Kit toolchain").version("0.3")
+    .subcommands(arrayOf(checkCmd, queryCmd))    // or .subcommand(checkCmd).subcommand(queryCmd)
 
 fun main(args: Array<String>) = exitProcess(app.run(args))
+
+// Shorthand when the child is not reused: creates, attaches and returns the NEW child.
+//     app.subcommand("lint", "Lint sources").action { runLint() }
 ```
 
 - Arguments are standalone typed handles over a shared, non-generic, mutable `ArgDef`
@@ -93,6 +100,16 @@ fun main(args: Array<String>) = exitProcess(app.run(args))
 - A value parser is `(String) -> E!T`, where `E` is `ParseError` (the existing `kit.core` set)
   or a custom `error class`. The lambda body needs `try`: `{ s -> try parseInt(s) }`. std ships `int`, `long`, `double`, `path`
   and `choice` for enums.
+- Composition: `subcommand(child: Command)` attaches an existing command and returns the **parent**
+  (so calls chain), `subcommands(arrayOf(a, b))` attaches several and also returns the parent, and
+  `subcommand(name, about)` creates, attaches and returns the **new child** (the two overloads share
+  the return type `Command`). A command's parent link is set on attachment, so `path()`, help, parse
+  and inherited `global` arguments all follow the final tree, whatever the order in which the pieces
+  were built. A command has at most one parent: attaching one that already has a parent, attaching a
+  command to itself or one of its own descendants, or giving two siblings the same name or alias
+  (including `alias()` on an attached command) throws `IllegalArgumentException` with a message that
+  names the commands. `subcommands` attaches in order, so children before the failing one stay
+  attached. Because the values carry their parent, build each tree once per process.
 - Forms: `--x=v`, `--x v`, `-abc`, `-xv`, `--`, repeated and required options, `--no-x`.
 - Global options (`--color`, `--help`, `--version`) are inherited by subcommands.
   `.trailing("args")` collects everything after `--` (`kit run file -- args...`).

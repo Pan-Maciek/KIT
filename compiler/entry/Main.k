@@ -31,17 +31,22 @@ import kit.console.*
 import kit.core.*
 import kit.io.*
 
-// The `kit` command tree: every subcommand declares its own arguments (see Register*.k), and
-// `kit.console` parses them, prints help, version and usage errors, and returns the exit status.
+// The `kit` command tree: every subcommand is a standalone command value that declares its own
+// arguments (see Register*.k) and is attached here, in the order `kit --help` lists them; `kit.console`
+// parses them, prints help, version and usage errors, and returns the exit status. The command values
+// are attached to a parent once, so build the tree once per process.
 fun buildKitApp(): Command {
-    val root = Command("kit", "The Kit toolchain").version("$kKitVersion ($kKitArch)")
-    registerCoreCommands(root)
-    registerQueryCommands(root)
-    registerToolCommands(root)
     // Listed for `kit --help` only: `main` hands `kit compile ...` to `runCompileCommand` untouched.
-    root.subcommand("compile", "Low-level compiler interface (kit compile --help)")
-        .trailing("kitc-args")
-    return root
+    val compile =
+        Command("compile", "Low-level compiler interface (kit compile --help)").trailing("kitc-args")
+    return Command("kit", "The Kit toolchain")
+        .version("$kKitVersion ($kKitArch)")
+        .subcommands(
+            arrayOf(
+                versionCmd, runCmd, buildCmd, testCmd, checkCmd, irCmd, queryCmd, todosCmd,
+                refactorCmd, docCmd, fmtCmd, newCmd, lspCmd, compile
+            )
+        )
 }
 
 fun main(args: Array<String>) {

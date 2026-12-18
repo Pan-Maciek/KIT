@@ -179,6 +179,82 @@ fun nestedInheritsGlobalsWithoutVersion() {
     assertThat(helpTextWidth(q, false, plainStream(), 80)).isEqualTo(expected)
 }
 
+// The same shape as the `query` branch of `buildRoot`, composed bottom-up from standalone values.
+private fun lateRoot(): Command {
+    val colorG = option("mode", "Output mode", stringValue).short('m').value("MODE").global()
+    val symbols = Command("symbols", "List symbols").example("kit query symbols Foo")
+    val refs = Command("refs", "List references").alias("r")
+    val query = Command("query", "Ask questions").arg(colorG).subcommands(arrayOf(symbols, refs))
+    return Command("kit", "The Kit toolchain").version("0.3").subcommand(query)
+}
+
+@Test
+fun lateAttachedTreeHelp() {
+    val root = lateRoot()
+    val expectedRoot = """
+        The Kit toolchain
+
+        Usage: kit [OPTIONS] <COMMAND>
+
+        Commands:
+          query  Ask questions
+
+        Options:
+              --color <WHEN>  When to use colors (auto, always, never)
+          -h, --help          Print help (see more with '--help')
+          -V, --version       Print version
+        """
+    assertThat(helpTextWidth(root, false, plainStream(), 80)).isEqualTo(expectedRoot)
+    val expectedGroup = """
+        Ask questions
+
+        Usage: kit query [OPTIONS] <COMMAND>
+
+        Commands:
+          symbols   List symbols
+          refs (r)  List references
+
+        Options:
+          -m, --mode <MODE>   Output mode
+              --color <WHEN>  When to use colors (auto, always, never)
+          -h, --help          Print help (see more with '--help')
+        """
+    assertThat(helpTextWidth(root.findChild("query")!!, false, plainStream(), 80)).isEqualTo(expectedGroup)
+}
+
+@Test
+fun lateAttachedLeafHelpUsesFullPathAndInheritsGlobals() {
+    val leaf = lateRoot().findChild("query")!!.findChild("symbols")!!
+    assertThat(usageLine(leaf)).isEqualTo("Usage: kit query symbols [OPTIONS]")
+    assertThat(shortHint(leaf)).isEqualTo("For more information, try 'kit query symbols --help'.")
+    val expected = """
+        List symbols
+
+        Usage: kit query symbols [OPTIONS]
+
+        Options:
+          -m, --mode <MODE>   Output mode
+              --color <WHEN>  When to use colors (auto, always, never)
+          -h, --help          Print help (see more with '--help')
+        """
+    assertThat(helpTextWidth(leaf, false, plainStream(), 80)).isEqualTo(expected)
+    val longExpected = """
+        List symbols
+
+        Usage: kit query symbols [OPTIONS]
+
+        Options:
+          -m, --mode <MODE>   Output mode
+              --color <WHEN>  When to use colors [default: auto] [possible values: auto,
+                              always, never]
+          -h, --help          Print help
+
+        Examples:
+          kit query symbols Foo
+        """
+    assertThat(helpTextWidth(leaf, true, plainStream(), 80)).isEqualTo(longExpected)
+}
+
 @Test
 fun wrapsLongDescription() {
     val c = Command("app", "App")

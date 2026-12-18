@@ -458,9 +458,12 @@ Command-line apps: declare arguments with `flag(name, about)`, `option(name, abo
 `positional(name, about, parser)` (parsers: `stringValue`, `intValue`, `longValue`, `doubleValue`,
 `pathValue`, `boolValue`, `intRange(min, max)`, `choiceValue(names, values)`; chain `.short(c)`,
 `.default("text")`, `.required()`, `.many()`), build a tree with
-`Command("kit", "about").version("1")`, `.subcommand(name, about)`, `.args(arrayOf(a, b))`
-(or `.arg(a)`), `.example(...)` and `.action { m -> ... m.get(a) ... }`, then
-`exitProcess(root.run(args))`. `run` parses, prints help (`-h`, `--help`, `help CMD`), version
+`Command("kit", "about").version("1")`, `.args(arrayOf(a, b))` (or `.arg(a)`), `.example(...)` and
+`.action { m -> ... m.get(a) ... }`, compose commands as values (build each on its own, then
+`root.subcommand(child)` or `root.subcommands(arrayOf(c1, c2))`, both returning the parent;
+`root.subcommand(name, about)` is the shorthand that creates the child and returns it; attaching a
+command twice, into itself or under a duplicate name or alias throws `IllegalArgumentException`),
+then `exitProcess(root.run(args))`. `run` parses, prints help (`-h`, `--help`, `help CMD`), version
 and usage errors (with did-you-mean) and returns the exit status (0, or 2 for a usage error);
 `root.parse(args)` is the pure form returning `UsageError!ParseOutcome`. `--color=auto|always|never`
 is built in. Shell completion and prompts are not implemented yet (see

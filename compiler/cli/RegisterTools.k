@@ -1,80 +1,75 @@
-// Declares the `kit` tool subcommands (doc, fmt, new, lsp) on the root command.
+// The `kit` tool subcommands (doc, fmt, new, lsp) as standalone command values that `buildKitApp()` in
+// Main.k attaches to the root. Argument handles are private top-level values of this file.
 
 import kit.collection.*
 import kit.console.*
 import kit.core.*
 
-fun registerToolCommands(root: Command) {
-    registerDoc(root)
-    registerFmt(root)
-    registerNew(root)
-    registerLsp(root)
-}
+private val docAll = flag("all", "Include private and internal declarations").short('a')
+private val docJson = flag("json", "Print JSON instead of text")
+private val docPath =
+    option(
+        "path", "Project, .k file or directory to document (default: the working directory)",
+        stringValue
+    )
+        .short('p')
+        .value("PATH")
+        .hint(ValueHint.File)
+private val docQuery =
+    positional("QUERY", "A package, symbol or Type.member (default: an overview)", stringValue)
 
-private fun registerDoc(root: Command) {
-    val all = flag("all", "Include private and internal declarations").short('a')
-    val json = flag("json", "Print JSON instead of text")
-    val path =
-        option(
-            "path", "Project, .k file or directory to document (default: the working directory)",
-            stringValue
-        )
-            .short('p')
-            .value("PATH")
-            .hint(ValueHint.File)
-    val query =
-        positional("QUERY", "A package, symbol or Type.member (default: an overview)", stringValue)
-    root.subcommand("doc", "Show API documentation for a project, package or symbol")
-        .args(arrayOf(all, json, path, query))
+val docCmd: Command =
+    Command("doc", "Show API documentation for a project, package or symbol")
+        .args(arrayOf(docAll, docJson, docPath, docQuery))
         .example("kit doc")
         .example("kit doc kit.collection")
         .example("kit doc --json ArrayList.add")
-        .action { m -> cmdDoc(m.get(all), m.get(json), m.get(path), m.get(query)) }
-}
+        .action { m -> cmdDoc(m.get(docAll), m.get(docJson), m.get(docPath), m.get(docQuery)) }
 
-private fun registerFmt(root: Command) {
-    val fix = flag("fix", "Apply safe semantic fixes before formatting")
-    val check = flag("check", "Print each file that would change and exit 1 if any")
-    val diff = flag("diff", "Print unified diffs instead of writing")
-    val stdin = flag("stdin", "Read standard input and write the result to standard output")
-    val stdout = flag("stdout", "Print one file to standard output without writing it")
-    val paths =
-        positional(
-            "path", "Files, directories or kit.toml (default: the project or .)", stringValue
-        )
-            .value("PATH")
-            .hint(ValueHint.File)
-            .many()
-    root.subcommand(
-        "fmt", "Format .k files in place (default: the project or the working directory)"
+private val fmtFix = flag("fix", "Apply safe semantic fixes before formatting")
+private val fmtCheck = flag("check", "Print each file that would change and exit 1 if any")
+private val fmtDiff = flag("diff", "Print unified diffs instead of writing")
+private val fmtStdin = flag("stdin", "Read standard input and write the result to standard output")
+private val fmtStdout = flag("stdout", "Print one file to standard output without writing it")
+private val fmtPaths =
+    positional(
+        "path", "Files, directories or kit.toml (default: the project or .)", stringValue
     )
-        .args(arrayOf(fix, check, diff, stdin, stdout, paths))
+        .value("PATH")
+        .hint(ValueHint.File)
+        .many()
+
+val fmtCmd: Command =
+    Command("fmt", "Format .k files in place (default: the project or the working directory)")
+        .args(arrayOf(fmtFix, fmtCheck, fmtDiff, fmtStdin, fmtStdout, fmtPaths))
         .example("kit fmt --check")
         .example("kit fmt --diff src/Main.k")
         .example("kit fmt --stdin")
         .action { m ->
-            cmdFmt(m.get(check), m.get(diff), m.get(stdin), m.get(stdout), m.get(fix), m.get(paths))
+            cmdFmt(
+                m.get(fmtCheck), m.get(fmtDiff), m.get(fmtStdin), m.get(fmtStdout), m.get(fmtFix),
+                m.get(fmtPaths)
+            )
         }
-}
 
-private fun registerNew(root: Command) {
-    val kind =
-        positional(
-            "KIND", "What to create: app or lib",
-            choiceValue(arrayOf("app", "lib"), arrayOf("app", "lib"))
-        ).required()
-    val name =
-        positional("NAME", "The module name and the directory to create", stringValue).required()
-    root.subcommand("new", "Create a project in the directory NAME")
-        .args(arrayOf(kind, name))
+private val newKind =
+    positional(
+        "KIND", "What to create: app or lib",
+        choiceValue(arrayOf("app", "lib"), arrayOf("app", "lib"))
+    ).required()
+private val newName =
+    positional("NAME", "The module name and the directory to create", stringValue).required()
+
+val newCmd: Command =
+    Command("new", "Create a project in the directory NAME")
+        .args(arrayOf(newKind, newName))
         .example("kit new app hello")
         .example("kit new lib mylib")
-        .action { m -> cmdNew(m.get(kind), m.get(name)) }
-}
+        .action { m -> cmdNew(m.get(newKind), m.get(newName)) }
 
-private fun registerLsp(root: Command) {
-    val stdio = flag("stdio", "Use standard input and output (the default and only transport)")
-    root.subcommand("lsp", "Run the language server over standard input and output")
-        .args(arrayOf(stdio))
+private val lspStdio = flag("stdio", "Use standard input and output (the default and only transport)")
+
+val lspCmd: Command =
+    Command("lsp", "Run the language server over standard input and output")
+        .args(arrayOf(lspStdio))
         .action { m -> cmdLsp() }
-}

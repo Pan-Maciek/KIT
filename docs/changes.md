@@ -348,10 +348,15 @@ Run `ctest --test-dir build -R c_interop`.
 Design: [developer tooling](design/tooling.md).
 
 - **Add or change a `kit` subcommand.** The command line is a `kit.console` tree built by `buildKitApp()` in
-  [Main.k](../compiler/entry/Main.k). Declare a command's arguments (`flag`, `option`, `positional`, handles as
-  locals of the register function) and its `.action { m -> ... }` in [RegisterCore.k](../compiler/cli/RegisterCore.k),
-  [RegisterQuery.k](../compiler/cli/RegisterQuery.k) or [RegisterTools.k](../compiler/cli/RegisterTools.k), and put the
-  body in a function that takes the parsed values (Commands.k, QueryCommand.k, ...). Help, `--version`, `--color`,
+  [Main.k](../compiler/entry/Main.k) from standalone command values: `Command("x", "...").args(...).action { m -> ... }`
+  (a group is `Command("g", "...").subcommand(child)...`). Declare each command as a public top-level `val`
+  (`xCmd`; not named like its body function) in [RegisterCore.k](../compiler/cli/RegisterCore.k),
+  [RegisterQuery.k](../compiler/cli/RegisterQuery.k) or [RegisterTools.k](../compiler/cli/RegisterTools.k), with its
+  arguments (`flag`, `option`, `positional`) as private top-level vals of that file (or a small function returning a
+  `Command` when it needs locals), and list the value in `buildKitApp()` in the order `kit --help` should show. Top-level
+  initialisation is lazy per file and a cycle is a runtime error, so command vals use argument vals and body functions
+  only, and the direction stays Main.k -> Register*.k -> bodies. Put the body in a function that takes the parsed
+  values (Commands.k, QueryCommand.k, ...). Help, `--version`, `--color`,
   usage errors and did-you-mean come from the library, so there is no hand-written usage text; add an `.example(...)`
   instead. A value parser with its own error uses `InvalidValue(text, expected)`. `kit compile ...` and
   `kit FILE.k` bypass the tree (`runCompileCommand`).
