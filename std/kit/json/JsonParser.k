@@ -32,7 +32,7 @@ internal class JsonParser(private val text: String) {
     }
 
     // The byte at `i`, or -1 past the end.
-    private fun peekAt(i: Int): Int = if (i < n) text.byteAt(i).toInt() else -1
+    private fun peekAt(i: Int): Int = if (i >= 0 && i < n) text.rawByte(i).toInt() else -1
 
     private fun isDigitAt(i: Int): Boolean {
         val c = peekAt(i)
@@ -101,6 +101,19 @@ internal class JsonParser(private val text: String) {
     // `pos` is at the opening quote.
     private fun parseString(): JsonParseError!String {
         pos++
+        // Fast path: no escapes, so the string is a slice of the text (the quotes are ASCII, so both
+        // ends are character boundaries of the valid UTF-8 text).
+        val start = pos
+        var scan = pos
+        while (scan < n) {
+            val b = text.rawByte(scan).toInt()
+            if (b == 34 || b == 92 || b < 32) break
+            scan++
+        }
+        if (scan < n && text.rawByte(scan).toInt() == 34) {
+            pos = scan + 1
+            return String.slice(text, start, scan)
+        }
         val sb = StringBuilder()
         while (true) {
             val c = peekAt(pos)

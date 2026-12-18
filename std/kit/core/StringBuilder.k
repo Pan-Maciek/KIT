@@ -19,8 +19,12 @@ class StringBuilder {
         return StringBuilder { buf = Array<UByte>(capacity) }
     }
 
+    // Small enough to inline: the growth stays out of line.
     private fun ensure(extra: Int) {
-        if (extra <= buf.size - length) return
+        if (extra > buf.size - length) grow(extra)
+    }
+
+    private fun grow(extra: Int) {
         val cap = grownCapacity(buf.size, length, extra)
         val next = Array<UByte>(cap)
         for (i in 0 until length) next[i] = buf[i]
@@ -43,9 +47,12 @@ class StringBuilder {
     /// Appends the UTF-8 encoding of `c` and returns this builder.
     fun append(c: Char): StringBuilder {
         val cp = c.code
-        if (cp < 0x80) {
-            appendByte(cp.toUByte())
-        } else if (cp < 0x800) {
+        if (cp < 0x80) return appendByte(cp.toUByte())
+        return appendMultiByte(cp)
+    }
+
+    private fun appendMultiByte(cp: Int): StringBuilder {
+        if (cp < 0x800) {
             ensure(2)
             buf[length] = (0xC0 or (cp shr 6)).toUByte()
             buf[length + 1] = (0x80 or (cp and 0x3F)).toUByte()
@@ -72,7 +79,7 @@ class StringBuilder {
         val n = s.length
         if (n == 0) return this
         ensure(n)
-        for (i in 0 until n) buf[length + i] = s.byteAt(i)
+        copyStringInto(s, buf, length)
         length += n
         return this
     }
@@ -90,13 +97,40 @@ class StringBuilder {
     }
 
     /// Appends the decimal text of `n` and returns this builder.
-    fun append(n: Int): StringBuilder = append(stringOf(n))
+    fun append(n: Int): StringBuilder = append(n.toLong())
+    /// Appends the decimal text of `n` and returns this builder (no temporary String).
+    fun append(n: Long): StringBuilder {
+        if (n >= 0L && n < 10L) return appendByte((48 + n.toInt()).toUByte())
+        return appendDigits(n)
+    }
+
+    private fun appendDigits(n: Long): StringBuilder {
+        if (n == -9223372036854775808L) return append("-9223372036854775808")
+        val neg = n < 0L
+        var v = if (neg) -n else n
+        var digits = 1
+        var t = v / 10L
+        while (t > 0L) {
+            digits++
+            t /= 10L
+        }
+        val total = if (neg) digits + 1 else digits
+        ensure(total)
+        var p = length + total
+        while (p > length + (total - digits)) {
+            p--
+            buf[p] = (48 + (v % 10L).toInt()).toUByte()
+            v /= 10L
+        }
+        if (neg) buf[length] = 45.toUByte()
+        length += total
+        return this
+    }
     /// Appends the decimal text of `n` and returns this builder.
-    fun append(n: Long): StringBuilder = append(stringOf(n))
+    fun append(n: UInt): StringBuilder = append(n.toLong())
     /// Appends the decimal text of `n` and returns this builder.
-    fun append(n: UInt): StringBuilder = append(stringOf(n))
-    /// Appends the decimal text of `n` and returns this builder.
-    fun append(n: ULong): StringBuilder = append(stringOf(n))
+    fun append(n: ULong): StringBuilder =
+        if (n <= 9223372036854775807uL) append(n.toLong()) else append(stringOf(n))
     /// Appends the decimal text of `d` and returns this builder.
     fun append(d: Double): StringBuilder = append(stringOf(d))
     /// Appends `"true"` or `"false"` and returns this builder.

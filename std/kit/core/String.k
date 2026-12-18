@@ -26,6 +26,25 @@ class String {
         data = ImmutableArray<UByte>.copyConcat(a.data, b.data)
     }
 
+    // `a + b + c` in one allocation. The initializer runs for i = 0, 1, ... in order.
+    internal constructor fun concat3(a: String, b: String, c: String): String = String {
+        data = ImmutableArray<UByte>(a.data.size + b.data.size + c.data.size) { i ->
+            if (i < a.data.size) a.data[i]
+            else if (i < a.data.size + b.data.size) b.data[i - a.data.size]
+            else c.data[i - a.data.size - b.data.size]
+        }
+    }
+
+    // `a + b + c + d` in one allocation.
+    internal constructor fun concat4(a: String, b: String, c: String, d: String): String = String {
+        data = ImmutableArray<UByte>(a.data.size + b.data.size + c.data.size + d.data.size) { i ->
+            if (i < a.data.size) a.data[i]
+            else if (i < a.data.size + b.data.size) b.data[i - a.data.size]
+            else if (i < a.data.size + b.data.size + c.data.size) c.data[i - a.data.size - b.data.size]
+            else d.data[i - a.data.size - b.data.size - c.data.size]
+        }
+    }
+
     // The bytes of `s` from `start` to `end` (the caller checks the bounds and the UTF-8 boundaries).
     internal constructor fun slice(s: String, start: Int, end: Int): String = String {
         data = ImmutableArray<UByte>.copyOf(s.data, start, end - start)
@@ -34,6 +53,71 @@ class String {
     internal constructor fun ofByte(b: UByte): String = String {
         data = ImmutableArray<UByte>(1) { i -> b }
     }
+
+    // The UTF-8 encoding of code point `cp` (valid, below 0x110000): one allocation.
+    internal constructor fun ofCodePoint(cp: Int): String =
+        if (cp < 0x80) {
+            String { data = ImmutableArray<UByte>(1) { i -> cp.toUByte() } }
+        } else if (cp < 0x800) {
+            String {
+                data = ImmutableArray<UByte>(2) { i ->
+                    if (i == 0) (0xC0 or (cp shr 6)).toUByte() else (0x80 or (cp and 0x3F)).toUByte()
+                }
+            }
+        } else if (cp < 0x10000) {
+            String {
+                data = ImmutableArray<UByte>(3) { i ->
+                    if (i == 0) (0xE0 or (cp shr 12)).toUByte()
+                    else if (i == 1) (0x80 or (cp shr 6 and 0x3F)).toUByte()
+                    else (0x80 or (cp and 0x3F)).toUByte()
+                }
+            }
+        } else {
+            String {
+                data = ImmutableArray<UByte>(4) { i ->
+                    if (i == 0) (0xF0 or (cp shr 18)).toUByte()
+                    else if (i == 1) (0x80 or (cp shr 12 and 0x3F)).toUByte()
+                    else if (i == 2) (0x80 or (cp shr 6 and 0x3F)).toUByte()
+                    else (0x80 or (cp and 0x3F)).toUByte()
+                }
+            }
+        }
+
+    // The decimal text of a number whose `count` digits (at most 18) are those of `rev` read least significant
+    // first (so `rev` is the digits reversed; trailing zeros of the number are leading zeros of `rev`), after a
+    // '-' if `neg`: one allocation. The lambda runs for i = 0, 1, ... in order.
+    internal constructor fun ofReversed(rev: Long, count: Int, neg: Boolean): String {
+        var rest = rev
+        return if (neg) {
+            String {
+                data = ImmutableArray<UByte>(count + 1) { i ->
+                    if (i == 0) {
+                        45.toUByte()
+                    } else {
+                        val d = (rest % 10L).toInt()
+                        rest /= 10L
+                        (48 + d).toUByte()
+                    }
+                }
+            }
+        } else {
+            String {
+                data = ImmutableArray<UByte>(count) { i ->
+                    val d = (rest % 10L).toInt()
+                    rest /= 10L
+                    (48 + d).toUByte()
+                }
+            }
+        }
+    }
+
+    // Copies the bytes into `dst` starting at `at` (the caller made room).
+    internal fun copyInto(dst: Array<UByte>, at: Int) {
+        for (i in 0 until data.size) dst[at + i] = data[i]
+    }
+
+    // The byte at `index`, which the caller knows is in range.
+    internal fun rawByte(index: Int): UByte = data[index]
 
     // The decimal text of a number: `count` digits stored least significant first in `digits`, after a '-' if `neg`.
     internal constructor fun ofDigits(
@@ -173,9 +257,19 @@ class String {
     /// The byte offset of the first occurrence of `sub` at or after `fromIndex`, or -1.
     fun indexOf(sub: String, fromIndex: Int): Int {
         val start = if (fromIndex < 0) 0 else fromIndex
-        if (sub.data.size == 0) return if (start <= data.size) start else -1
-        for (i in start..data.size - sub.data.size) {
-            if (regionMatches(i, sub)) return i
+        val m = sub.data.size
+        if (m == 0) return if (start <= data.size) start else -1
+        // Scan for the first byte, then compare the rest.
+        val first = sub.data[0]
+        val last = data.size - m
+        var i = start
+        while (i <= last) {
+            if (data[i] == first) {
+                var j = 1
+                while (j < m && data[i + j] == sub.data[j]) j++
+                if (j == m) return i
+            }
+            i++
         }
         return -1
     }
@@ -191,7 +285,7 @@ class String {
         while (start < end && isAsciiSpace(data[start].toInt())) start++
         while (end > start && isAsciiSpace(data[end - 1].toInt())) end--
         if (start == 0 && end == data.size) return this
-        return substring(start, end)
+        return String.slice(this, start, end)  // ASCII whitespace edges are character boundaries
     }
 
     /// Splits the string at every occurrence of `separator`. Empty fields are kept.
@@ -203,14 +297,14 @@ class String {
         var i = 0
         while (i < data.size) {
             if (data[i].toInt() == code) {
-                out.add(substring(start, i))
+                out.add(String.slice(this, start, i))
                 i++
                 start = i
             } else {
                 i++
             }
         }
-        out.add(substring(start, data.size))
+        out.add(String.slice(this, start, data.size))
         return out
     }
 
@@ -224,14 +318,14 @@ class String {
         val step = separator.length
         while (i + step <= data.size) {
             if (regionMatches(i, separator)) {
-                out.add(substring(start, i))
+                out.add(String.slice(this, start, i))
                 i += step
                 start = i
             } else {
                 i++
             }
         }
-        out.add(substring(start, data.size))
+        out.add(String.slice(this, start, data.size))
         return out
     }
 
@@ -245,7 +339,7 @@ class String {
             if (i >= data.size) break
             val start = i
             while (i < data.size && !isAsciiSpace(data[i].toInt())) i++
-            out.add(substring(start, i))
+            out.add(String.slice(this, start, i))
         }
         return out
     }
@@ -261,7 +355,7 @@ class String {
         while (i < data.size) {
             val b = data[i].toInt()
             if (b == 10 || b == 13) {
-                out.add(substring(start, i))
+                out.add(String.slice(this, start, i))
                 if (b == 13 && i + 1 < data.size && data[i + 1].toInt() == 10) i++
                 i++
                 start = i
@@ -269,7 +363,7 @@ class String {
                 i++
             }
         }
-        if (start < data.size) out.add(substring(start, data.size))
+        if (start < data.size) out.add(String.slice(this, start, data.size))
         return out
     }
 }
@@ -280,9 +374,24 @@ internal fun makeString(src: ReadOnlyArray<UByte>, from: Int, len: Int): String 
 
 internal fun makeStringFromByte(b: UByte): String = String.ofByte(b)
 
+internal fun makeStringFromCodePoint(cp: Int): String = String.ofCodePoint(cp)
+
+// The decimal text of a number of at most 18 digits given as `rev`, its digits reversed (see `String.ofReversed`).
+internal fun makeStringFromReversed(rev: Long, count: Int, neg: Boolean): String =
+    String.ofReversed(rev, count, neg)
+
+// Appends the bytes of `s` to `dst` at `at` (the caller made room).
+internal fun copyStringInto(s: String, dst: Array<UByte>, at: Int) = s.copyInto(dst, at)
+
 // The decimal text of a number: `count` digits stored least significant first in `digits`, after a '-' if `neg`.
 internal fun makeStringFromDigits(digits: ReadOnlyArray<UByte>, count: Int, neg: Boolean): String =
     String.ofDigits(digits, count, neg)
+
+/// `a + b + c` in one allocation (used by the compiler for string templates).
+fun concatStrings(a: String, b: String, c: String): String = String.concat3(a, b, c)
+
+/// `a + b + c + d` in one allocation (used by the compiler for string templates).
+fun concatStrings(a: String, b: String, c: String, d: String): String = String.concat4(a, b, c, d)
 
 /// `==` on Strings (used by the compiler).
 fun stringEquals(a: String?, b: String?): Boolean =

@@ -9,8 +9,9 @@ class TemplateChecker(val body: BodyChecker) {
     private val tc: TypeContext = body.checker.prog.types
 
     internal fun checkTemplate(e: TemplateExpr): SemType {
-        var concat: Expr? = null
+        val strings = ArrayList<Expr>()
         var bad = false
+        var nothing = false
         for (p in e.parts) {
             body.checkExpr(p)
             if (p.mutates) e.mutates = true
@@ -19,19 +20,77 @@ class TemplateChecker(val body: BodyChecker) {
                 bad = true
                 continue
             }
-            val lhs = concat
-            if (lhs == null) {
-                concat = s
-            } else {
-                val add = BinaryExpr(s.loc, BinaryOp.Add, lhs, s)
-                add.type = if (lhs.type.isNothing() || s.type.isNothing()) tc.nothingT else tc.stringT
-                add.mutates = lhs.mutates || s.mutates
-                concat = add
-            }
+            if (s.type.isNothing()) nothing = true
+            strings.add(s)
         }
-        if (bad || concat == null) return tc.errorT
+        if (bad || strings.isEmpty()) return tc.errorT
+        val concat = if (nothing) addChain(strings) else joinStrings(strings)
         e.concat = concat
         return concat.type
+    }
+
+    // `a + b + c ...`, left to right.
+    private fun addChain(parts: ArrayList<Expr>): Expr {
+        var concat = parts[0]
+        for (i in 1 until parts.size()) {
+            val s = parts[i]
+            val add = BinaryExpr(s.loc, BinaryOp.Add, concat, s)
+            add.type = if (concat.type.isNothing() || s.type.isNothing()) tc.nothingT else tc.stringT
+            add.mutates = concat.mutates || s.mutates
+            concat = add
+        }
+        return concat
+    }
+
+    // The String parts joined with as few allocations as std offers: neighbouring literals are one literal, then
+    // `concatStrings(a, b, c[, d])` joins up to four parts in one allocation (`a + b` is already one).
+    private fun joinStrings(parts: ArrayList<Expr>): Expr {
+        val merged = ArrayList<Expr>()
+        for (p in parts) {
+            val last = if (merged.isEmpty()) null else merged[merged.size() - 1]
+            if (p is StringLitExpr && last is StringLitExpr) {
+                val lit = StringLitExpr(last.loc, last.value + p.value)
+                lit.type = tc.stringT
+                merged[merged.size() - 1] = lit
+            } else {
+                merged.add(p)
+            }
+        }
+        if (merged.size() <= 2) return addChain(merged)
+        var acc: Expr? = null
+        var at = 0
+        while (at < merged.size()) {
+            val first = acc
+            val room = if (first == null) 4 else 3
+            val take = if (merged.size() - at < room) merged.size() - at else room
+            val group = ArrayList<Expr>()
+            if (first != null) group.add(first)
+            for (k in 0 until take) group.add(merged[at + k])
+            at += take
+            acc = if (group.size() == 1) group[0] else if (group.size() == 2) addChain(group) else concatCall(group)
+        }
+        return acc!!
+    }
+
+    // `concatStrings(parts...)`: std overloads it for three and four Strings.
+    private fun concatCall(parts: ArrayList<Expr>): Expr {
+        var fn: FunSym? = null
+        val set = checker.topLevel.overloads["kit.core.concatStrings"] ?: checker.topLevel.overloads["concatStrings"]
+        if (set != null) {
+            for (f in set) if (prog.isStdlib(f.fileId) && f.params.size() == parts.size()) fn = f
+        }
+        if (fn == null) return addChain(parts)
+        val args = ArrayList<Expr>()
+        var mutates = false
+        for (p in parts) {
+            args.add(p)
+            if (p.mutates) mutates = true
+        }
+        val call = CallExpr(parts[0].loc, "concatStrings", ArrayList<TypeNode>(), args)
+        call.target = CallDirect(fn, false)
+        call.type = tc.stringT
+        call.mutates = mutates
+        return call
     }
 
     // The checked template part `p` as a String expression ("null" if null),

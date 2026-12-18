@@ -96,6 +96,17 @@ fun stringOf(n: Long): String {
     if (n == -9223372036854775808L) return "-9223372036854775808"
     val neg = n < 0L
     var v = if (neg) -n else n
+    // Up to 18 digits: reverse them with constant divisions, then emit them in one allocation.
+    if (v < 1000000000000000000L) {
+        var rev = 0L
+        var count = 0
+        while (v > 0L) {
+            rev = rev * 10L + v % 10L
+            v /= 10L
+            count++
+        }
+        return makeStringFromReversed(rev, count, neg)
+    }
     val tmp = Array<UByte>(24)
     var count = 0
     while (v > 0L) {
@@ -124,11 +135,7 @@ fun stringOf(d: Double): String {
 fun stringOf(b: Boolean): String = if (b) "true" else "false"
 
 /// The UTF-8 text of the character `c`.
-fun stringOf(c: Char): String {
-    val sb = StringBuilder()
-    sb.append(c)
-    return sb.toString()
-}
+fun stringOf(c: Char): String = makeStringFromCodePoint(c.code)
 
 // An absent value reads as "null", as string templates print it.
 

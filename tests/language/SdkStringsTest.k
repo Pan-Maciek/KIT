@@ -234,3 +234,71 @@ fun parseNumbersAndUtf8() {
         
         """)
 }
+
+private class Ticker {
+    private var n: Int = 0
+
+    fun next(): Int {
+        n++
+        return n
+    }
+}
+
+private fun appended(n: Long): String = StringBuilder().append("<").append(n).append(">").toString()
+
+// The allocation-light paths: number text (also appended straight into a builder), characters of every
+// UTF-8 width, substring search and splitting.
+@Test
+fun sdkStringFastPaths() {
+    val numbers = arrayOf<Long>(
+        0L, 5L, 9L, 10L, 99L, 100L, 1010L, 1000000L, -1L, -10L, -1000L, 123456789012345678L,
+        999999999999999999L, 1000000000000000000L, 1000000000000000001L, 9223372036854775807L,
+        -999999999999999999L, -1000000000000000000L, -9223372036854775807L, -9223372036854775808L
+    )
+    val texts = arrayOf<String>(
+        "0", "5", "9", "10", "99", "100", "1010", "1000000", "-1", "-10", "-1000", "123456789012345678",
+        "999999999999999999", "1000000000000000000", "1000000000000000001", "9223372036854775807",
+        "-999999999999999999", "-1000000000000000000", "-9223372036854775807", "-9223372036854775808"
+    )
+    for (i in 0 until numbers.size) {
+        assertThat(stringOf(numbers[i])).isEqualTo(texts[i])
+        assertThat(appended(numbers[i])).isEqualTo("<" + texts[i] + ">")
+    }
+    assertThat(StringBuilder().append(-7).append(' ').append(7u).append(' ').append(18446744073709551615uL).toString())
+        .isEqualTo("-7 7 18446744073709551615")
+    assertThat(stringOf('a') + stringOf('é') + stringOf('€') + stringOf(0x1F600.toChar())).isEqualTo("aé€\uD83D\uDE00")
+    assertThat(stringOf('é').length).isEqualTo(2)
+    assertThat(stringOf('€').length).isEqualTo(3)
+    assertThat(stringOf(0x1F600.toChar()).length).isEqualTo(4)
+
+    assertThat("aab aabaab".indexOf("aabaab")).isEqualTo(4)
+    assertThat("aab".indexOf("aabaab")).isEqualTo(-1)
+    assertThat("abcabc".indexOf("c", 3)).isEqualTo(5)
+    assertThat("abcabc".indexOf("abc", 1)).isEqualTo(3)
+    assertThat("abc".indexOf("", 3)).isEqualTo(3)
+    assertThat("abc".indexOf("", 4)).isEqualTo(-1)
+    assertThat("abc".indexOf("abcd")).isEqualTo(-1)
+    assertThat("xxabc".indexOf("bc")).isEqualTo(3)
+
+    val a = "α"
+    val b = 42
+    val c: String? = null
+    val d = 'é'
+    val e = ""
+    assertThat("$a").isEqualTo("α")
+    assertThat("$a$b").isEqualTo("α42")
+    assertThat("<$a$b>").isEqualTo("<α42>")
+    assertThat("x$a-$b-$c").isEqualTo("xα-42-null")
+    assertThat("$a$b$c$d").isEqualTo("α42nullé")
+    assertThat("1$a 2$b 3$c 4$d 5$e|").isEqualTo("1α 242 3null 4é 5|")
+    assertThat("${a}${a}${a}${a}${a}${a}${a}${a}${a}").isEqualTo("ααααααααα")
+    assertThat("lit" + "eral $e${e}tail ${e}").isEqualTo("literal tail ")
+    val t = Ticker()
+    assertThat("${t.next()},${t.next()},${t.next()},${t.next()},${t.next()}").isEqualTo("1,2,3,4,5")
+
+    assertThat("  hé \n".trim()).isEqualTo("hé")
+    assertThat("a,,é,".split(',').size()).isEqualTo(4)
+    assertThat("a,,é,".split(',')[2]).isEqualTo("é")
+    assertThat("a\r\nb\rc\n".lines().size()).isEqualTo(3)
+    assertThat(" a  é ".splitWhitespace()[1]).isEqualTo("é")
+}
