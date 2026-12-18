@@ -475,7 +475,7 @@ endfunction()
 kit_build_example(fib fib.kit fib_20 20)
 kit_build_example(binary_trees binary_trees.kit binary_trees_6 6)
 add_test(NAME c_interop_project
-  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/native_project.sh ${KIT_BIN}
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/native_project.sh ${KIT_BIN}
     ${CMAKE_C_COMPILER} ${CMAKE_AR} ${CMAKE_CURRENT_BINARY_DIR}/native_project)
 add_test(NAME c_interop_run COMMAND ${KIT_BIN} run ${CMAKE_CURRENT_SOURCE_DIR}/tests/jit/c_interop.kit)
 set_tests_properties(c_interop_run PROPERTIES PASS_REGULAR_EXPRESSION "^passed\n$"
