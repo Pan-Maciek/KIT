@@ -9,8 +9,9 @@
   business logic. `std` is not strict by default.
 - Inferred effects ship first, then contracts (§9).
 - Proof certificates are kept in `.klib` bundles only, unless `--keep-proofs` is passed.
-
-Open questions are in §10.
+- A `pure fun` is proven trap-free under its own `requires` (§4).
+- A contract goes first in a block body, and otherwise right after the signature, including
+  before `= expr` (§3).
 
 kit already proves a few things: nullability is a VM contract, the verifier checks definite
 initialization and readonly construction (`checkConstruction`), and the tier 2/3 JIT removes
@@ -115,11 +116,13 @@ fun clamp(x: Int, lo: Int, hi: Int): Int {
 - **Only clauses.** The block may contain only `requires`, `ensures`, `invariant` and
   `decreases` clauses, each with a single spec expression (see "Spec vocabulary" below). These
   four names are keywords only inside `contract { }`.
-- **Functions without a block body.** A trait method without a body puts the block after its
-  signature. An expression-bodied function with a contract must use a block body.
+- **Functions without a block body.** The rule is the same for every function: the block
+  goes first in a block body, and otherwise right after the signature, where the body would
+  start. This covers trait methods without a body and expression bodies (`= expr`).
   `kit fmt` keeps a single-clause block on the signature line when it fits. Otherwise it
   moves the block to its own continuation line, indented one level, with one clause per line,
-  so a long block never reads as a body:
+  so a long block never reads as a body. An expression body whose contract no longer fits on
+  the signature line is converted to a block body.
 
   ```kotlin
   trait Shape {
@@ -131,6 +134,8 @@ fun clamp(x: Int, lo: Int, hi: Int): Int {
               ensures(result.area() >= 0.0)
           }
   }
+
+  pure fun at(a: Array<Int>, i: Int): Int contract { requires(0 <= i < a.size) } = a[i]
   ```
 
 | Where | Allowed clauses |
@@ -304,10 +309,15 @@ pure fun inBounds(a: Array<Int>, i: Int): Boolean = 0 <= i < a.size
 - It reads no mutable state, so its result depends only on its arguments.
 - It allocates nothing identity-visible.
 - It terminates: it is non-recursive, or recursive with a `decreases` clause.
+- It cannot trap under its own `requires`. Its body is checked as in strict mode (§7): every
+  index, division, `!!`, cast and unwrap is proven safe, and it has no `throw` and no failing
+  `check`. It may still return error values (`E!T`).
 
-It may trap, but inside a spec the checker must prove the call doesn't trap. Only `pure`
-functions may appear in specs. `pure` is part of the exported contract, so removing it is an
-API change. An erased build still calls `pure` functions as ordinary functions.
+So a spec never traps. Calling a `pure fun` inside a spec only means proving its `requires`,
+the same obligation as any call. The optimizer may delete or hoist a pure call whose
+`requires` is proven, not only reuse it. Only `pure` functions may appear in specs. `pure` is
+part of the exported contract, so removing it is an API change. An erased build still calls
+`pure` functions as ordinary functions.
 
 ### Properties
 
@@ -501,12 +511,5 @@ seed first (AGENTS.md).
 
 ## 10. Open questions
 
-1. **Traps in `pure` functions.** Proposed: a `pure fun` must be proven trap-free under its
-   own `requires` (strict mode for pure bodies only). Specs then never trap, and a pure call
-   with a proven `requires` can be deleted or hoisted, not only reused. The alternative lets
-   pure bodies trap and makes every spec use prove the absence of traps.
-2. **Expression bodies.** Should `fun at(...): Int contract { requires(...) } = a[i]` be
-   allowed? For: it adds no syntax (the trailing form exists for trait methods), it removes a
-   restriction, and pure helpers are mostly one-liners. Against: a long contract leaves
-   `= expr` on its own line, which `kit fmt` would then convert to a block body. Allowing it
-   later is not a breaking change.
+None at the moment. Detailed design questions belong to each phase, starting with P1's effect
+summaries.
