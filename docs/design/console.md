@@ -58,9 +58,10 @@ val path  = option("path", "Project or file", pathValue).value("PATH").default("
 val files = positional("file", "Source files").many()
 
 val app = Command("kit", "The Kit toolchain").version("0.3")
-val check = app.subcommand("check", "Compile or verify", listOf(json, path, files)) {
-    runCheck(it.get(json), it.get(path), it.getAll(files))
-}
+val check = app.subcommand("check", "Compile or verify")
+    .arg(json).arg(path).arg(files)
+    .example("kit check --json src/")
+    .action { runCheck(it.get(json), it.get(path), it.getAll(files)) }
 
 fun main(args: Array<String>) = exitProcess(app.run(args))
 ```
