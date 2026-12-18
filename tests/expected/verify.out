@@ -813,3 +813,14 @@ function 'f': handler 0: invalid block range [1, 9) of 3 blocks
 function 'f': handler 0: handler block 7 out of range
 == exceptions.registerOutOfRange
 function 'f': handler 0: exception register out of range
+== inferred effects
+ok
+root: external, trap, may-diverge
+left: external, trap, may-diverge
+right: external, trap, may-diverge
+forever: may-diverge
+arith: none
+arith: trap
+square: none
+array: write, read, allocate, trap
+indirect: write, read, allocate, external, trap, may-diverge

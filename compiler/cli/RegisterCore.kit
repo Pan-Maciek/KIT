@@ -157,6 +157,7 @@ val checkCmd: Command =
             )
         }
 
+private val inspectEffects = flag("effects", "Verify the image and show inferred effects per function")
 private val inspectCode = flag("code", "Print the code of each function").short('c')
 private val inspectVerbose = flag("verbose", "Print every section in detail").short('v')
 private val inspectSummary = flag("summary", "Print only a summary").short('s')
@@ -168,12 +169,12 @@ private val inspectName = positional(
 
 private val inspectCmd: Command =
     Command("inspect", "Inspect a binary .kimg module")
-        .args(arrayOf(inspectCode, inspectVerbose, inspectSummary, inspectFile, inspectName))
+        .args(arrayOf(inspectEffects, inspectCode, inspectVerbose, inspectSummary, inspectFile, inspectName))
         .example("kit ir inspect app.kimg")
         .example("kit ir inspect -c app.kimg main")
         .action { m ->
             irInspectCommand(
-                m.get(inspectCode), m.get(inspectVerbose), m.get(inspectSummary), m.get(inspectFile),
+                m.get(inspectEffects), m.get(inspectCode), m.get(inspectVerbose), m.get(inspectSummary), m.get(inspectFile),
                 m.get(inspectName) ?: ""
             )
         }

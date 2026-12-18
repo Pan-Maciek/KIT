@@ -384,7 +384,9 @@ private fun matchesFilter(name: String, filter: String): Boolean {
     return false
 }
 
-fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
+fun printImage(img: ImgImage, opts: ImagePrintOptions): String = printImageWithEffects(img, opts, null)
+
+fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: Array<Int>?): String {
     val sb = StringBuilder()
 
     if (opts.verbose || opts.summaryOnly) {
@@ -534,7 +536,8 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
         }
     }
 
-    for (fn in img.functions) {
+    for (idx in 0..<img.functions.size()) {
+        val fn = img.functions[idx]
         if (!matchesFilter(fn.name, opts.filter)) continue
         val meta = fn.meta.render()
         if (!meta.isEmpty()) sb.appendLine(meta)
@@ -561,6 +564,8 @@ fun printImage(img: ImgImage, opts: ImagePrintOptions): String {
             }
         }
         sb.appendLine(sig.toString())
+        if (effects != null) sb.appendLine("    effects: ${renderEffects(effects[idx])}")
+        if (effects != null && !opts.code && !opts.verbose) continue
         if (fn.isExtern) continue
 
         if (fn.regs.size() > fn.numParams) {

@@ -1,0 +1,41 @@
+import kit.io.*
+
+fun runEffects(s: Suite) {
+    val m = IrModule()
+    val root = addBlock(addFun(m, "root", "void", "", ""), "entry")
+    root.add(call("", "left", "", ""))
+    root.add(retVoid())
+    val left = addBlock(addFun(m, "left", "void", "", ""), "entry")
+    left.add(call("", "right", "", ""))
+    left.add(retVoid())
+    val right = addBlock(addFun(m, "right", "void", "", "x:i32"), "entry")
+    right.add(constInt("x", "const.i32", 1L))
+    right.add(IrEffect(irOpInfo("print.i32"), IrArgs.of("x")))
+    right.add(call("", "left", "", ""))
+    right.add(retVoid())
+    addBlock(addFun(m, "forever", "void", "", ""), "entry").add(IrJmp("entry"))
+
+    val pure = addBlock(addFun(m, "arith", "i32", "x:i32", "y:i32"), "entry")
+    pure.add(bin("y", "mul.i32", "x", "x"))
+    pure.add(ret("y"))
+    addBlock(addFun(m, "arith", "void", "", ""), "entry").add(IrTrap("oops"))
+    val caller = addBlock(addFun(m, "square", "i32", "x:i32", "y:i32"), "entry")
+    caller.add(call("y", "arith", "i32", "x"))
+    caller.add(ret("y"))
+
+    val array = addBlock(addFun(m, "array", "void", "n:i32", "a:ref<Array<i32>>; x:i32"), "entry")
+    array.add(IrUnary("a", irOpInfo("array.new.i32"), "n"))
+    array.add(bin("x", "array.load.i32", "a", "n"))
+    array.add(IrStore(irOpInfo("array.store.i32"), "a", IrOperand.reg("n"), "x"))
+    array.add(retVoid())
+
+    val indirect = addBlock(addFun(m, "indirect", "void", "f:ref<fn<() -> void>>", ""), "entry")
+    indirect.add(IrCall(null, irOpInfo("closure.call"), IrRegTarget("f"), items("")))
+    indirect.add(retVoid())
+
+    s.accepts("inferred effects", m)
+    val vc = verifyImageContext(loadModule(m))
+    if (!vc.errors.isEmpty()) return
+    val bits = inferEffects(vc)
+    for (i in 0..<bits.size) println("${vc.img.functions[i].name}: ${renderEffects(bits[i])}")
+}

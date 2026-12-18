@@ -4,7 +4,9 @@
 import kit.collection.*
 import kit.core.*
 
-fun verifyImage(img: ImgImage): ArrayList<String> {
+fun verifyImage(img: ImgImage): ArrayList<String> = verifyImageContext(img).errors
+
+internal fun verifyImageContext(img: ImgImage): VerifyContext {
     val vc = VerifyContext(img)
     resolveImageForVerify(vc)
 
@@ -83,7 +85,7 @@ fun verifyImage(img: ImgImage): ArrayList<String> {
         verifyFunction(vc, fi)
     }
 
-    return vc.errors
+    return vc
 }
 
 private fun resolveImageForVerify(vc: VerifyContext) {

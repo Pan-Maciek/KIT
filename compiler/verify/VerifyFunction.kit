@@ -256,7 +256,7 @@ private fun collectReads(fn: ImgFunction, ins: ImgInstr, out: ArrayList<Int>) {
     }
 }
 
-private fun collectSuccessors(fn: ImgFunction, b: ImgBlock, out: ArrayList<Int>) {
+internal fun collectSuccessors(fn: ImgFunction, b: ImgBlock, out: ArrayList<Int>) {
     out.clear()
     val t = b.instrs[b.instrs.size() - 1]
     if (isTryCall(t.op)) {

@@ -1,6 +1,14 @@
 # Proofs: contracts the compiler checks for every input
 
-**Status: design proposal (2026-12-18). Not implemented.** Decided so far (user, 2026-12-18):
+**Status: P1a started (2026-12-18).** Run `kit ir inspect --effects app.kimg [NAME]`
+to verify a linked image and inspect [inferred effects](../../compiler/verify/Effects.kit).
+Direct calls propagate all six bits to a fixed point. Indirect calls, externs and
+unaudited instructions conservatively get all six bits. A backward block edge
+counts as possible divergence, even in acyclic code. Results are computed on
+demand and do not yet affect image storage or optimization. Source contracts
+and the remaining phases below are design proposals.
+
+Decided so far (user, 2026-12-18):
 
 - Contract blocks (§3), with `result` in `ensures`.
 - Purity is inferred for the optimizer and declared for contracts (§4).

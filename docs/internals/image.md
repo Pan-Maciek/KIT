@@ -17,6 +17,7 @@ kit build --image-only app.kit -o app.kimg  # just the module image (for debuggi
 kit run app.kimg 20                     # run an image with the normal CLI
 kit compile --emit-kir app.kit            # print the IR lowered from .kit source
 kit ir inspect app.kimg                 # inspect pools, metadata, and disassembly
+kit ir inspect --effects app.kimg main  # verify and show possible effects of main
 ```
 
 ## 1. The module image

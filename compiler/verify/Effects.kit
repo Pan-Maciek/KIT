@@ -1,0 +1,100 @@
+// Conservative may-effects for verified, linked IR (docs/design/proofs.md §4).
+import kit.collection.*
+import kit.core.*
+
+private val writes = 1
+private val reads = 2
+private val allocates = 4
+private val externalEffect = 8
+private val traps = 16
+private val diverges = 32
+private val allEffects = 63
+
+fun renderEffects(bits: Int): String {
+    val names = ArrayList<String>()
+    if ((bits and writes) != 0) names.add("write")
+    if ((bits and reads) != 0) names.add("read")
+    if ((bits and allocates) != 0) names.add("allocate")
+    if ((bits and externalEffect) != 0) names.add("external")
+    if ((bits and traps) != 0) names.add("trap")
+    if ((bits and diverges) != 0) names.add("may-diverge")
+    return if (names.isEmpty()) "none" else joinToString(names, ", ")
+}
+
+// Direct calls are handled by the graph below. Leave dispatch, global
+// initialization and unaudited operations at the conservative default.
+private fun localEffects(op: Opcode): Int = when (op) {
+    Opcode.ConstI32, Opcode.ConstI64, Opcode.ConstBool, Opcode.ConstF64, Opcode.ConstNull,
+    Opcode.Mov, Opcode.Add, Opcode.Sub, Opcode.Mul, Opcode.Neg, Opcode.And, Opcode.Or,
+    Opcode.Xor, Opcode.Not, Opcode.Shl, Opcode.Shr, Opcode.Ushr, Opcode.Eq, Opcode.Ne,
+    Opcode.Lt, Opcode.Le, Opcode.Gt, Opcode.Ge, Opcode.I32ToI64, Opcode.I64ToI32,
+    Opcode.Jmp, Opcode.Br, Opcode.Switch, Opcode.Ret, Opcode.RetErr -> 0
+    Opcode.Div, Opcode.Rem, Opcode.Trap, Opcode.Throw, Opcode.NonNull, Opcode.Cast,
+    Opcode.ArrayLen, Opcode.StringLen, Opcode.OptUnwrap -> traps
+    Opcode.FieldLoad, Opcode.ArrayLoad, Opcode.FieldArrayLoad, Opcode.RefLoad -> reads or traps
+    Opcode.FieldStore, Opcode.ArrayStore, Opcode.FieldArrayStore, Opcode.RefStore -> writes or traps
+    Opcode.ArrayNew, Opcode.ClosureNew -> allocates or traps
+    Opcode.Print -> externalEffect or traps
+    else -> allEffects
+}
+
+// Reuse the verifier's overload resolution. Only call after successful verification.
+internal fun inferEffects(vc: VerifyContext): Array<Int> {
+    val functions = vc.img.functions
+    val n = functions.size()
+    val bits = Array<Int>(n)
+    val pending = Array<Int>(n)
+    val callers = Array<ArrayList<Int>>(n) { i -> ArrayList<Int>() }
+    val successors = ArrayList<Int>()
+    val work = ArrayList<Int>()
+    for (i in 0..<n) {
+        val fn = functions[i]
+        if (fn.isExtern) bits[i] = allEffects
+        // Every CFG cycle has a non-forward edge. Include exception edges
+        // conservatively, even if the protected code cannot actually throw.
+        for (h in fn.handlers) if (h.handlerBlock < h.endBlock) bits[i] = bits[i] or diverges
+        for (b in 0..<fn.blocks.size()) {
+            val block = fn.blocks[b]
+            collectSuccessors(fn, block, successors)
+            for (s in successors) if (s <= b) bits[i] = bits[i] or diverges
+            for (ins in block.instrs) {
+                if (ins.op == Opcode.Call || ins.op == Opcode.CallTry) {
+                    val target = vc.fnInfos[i].callCalleeIndices[ins.imm]
+                    callers[target].add(i)
+                    pending[i]++
+                } else {
+                    bits[i] = bits[i] or localEffects(ins.op)
+                }
+            }
+        }
+        if (pending[i] == 0) work.add(i)
+    }
+
+    // Peel leaves. Exactly the functions that can reach recursion remain.
+    var cursor = 0
+    while (cursor < work.size()) {
+        val callee = work[cursor++]
+        for (caller in callers[callee]) {
+            pending[caller]--
+            if (pending[caller] == 0) work.add(caller)
+        }
+    }
+    work.clear()
+    for (i in 0..<n) {
+        if (pending[i] != 0) bits[i] = bits[i] or diverges
+        if (bits[i] != 0) work.add(i)
+    }
+    // Union to a fixed point, including effects inside recursive components.
+    cursor = 0
+    while (cursor < work.size()) {
+        val callee = work[cursor++]
+        for (caller in callers[callee]) {
+            val merged = bits[caller] or bits[callee]
+            if (bits[caller] != merged) {
+                bits[caller] = merged
+                work.add(caller)
+            }
+        }
+    }
+    return bits
+}

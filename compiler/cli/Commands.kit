@@ -479,9 +479,10 @@ private fun checkOneJson(paths: ArrayList<String>, withTests: Boolean, out: Json
 
 // `kit ir inspect`: prints what a built image holds.
 fun irInspectCommand(
-    code: Boolean, verbose: Boolean, summary: Boolean, file: String, filter: String
+    effects: Boolean, code: Boolean, verbose: Boolean, summary: Boolean, file: String, filter: String
 ) {
     val args = ArrayList<String>()
+    if (effects) args.add("--effects")
     if (code) args.add("-c")
     if (verbose) args.add("-v")
     if (summary) args.add("-s")

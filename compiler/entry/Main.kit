@@ -392,6 +392,7 @@ private fun packageCommand(
 }
 
 fun dumpKimgCommand(args: Array<String>) {
+    var effects = false
     var hasC = false
     var hasV = false
     var hasS = false
@@ -400,6 +401,8 @@ fun dumpKimgCommand(args: Array<String>) {
     for (a in args) {
         if (a == "--dump-kimg") {
             continue
+        } else if (a == "--effects") {
+            effects = true
         } else if (a == "-c") {
             hasC = true
         } else if (a == "-v") {
@@ -421,14 +424,21 @@ fun dumpKimgCommand(args: Array<String>) {
         }
     }
     if (filePath.isEmpty()) {
-        eprintln("usage: kit ir inspect [-c] [-v] [-s] <file.kimg> [NAME]")
+        eprintln("usage: kit ir inspect [--effects] [-c] [-v] [-s] <file.kimg> [NAME]")
         exitProcess(2)
     }
     val bytes = try readFileBytes(filePath) catch { else -> exitWithError("kit ir inspect: cannot read '$filePath'") }
     val img = try readImage(bytes) catch { else -> exitWithError("$filePath: ${ex.message}") }
-    val opts = if (!hasC && !hasV && !hasS) ImagePrintOptions(true, true, false, filter)
+    if (effects && hasS) exitWithError("kit ir inspect: --effects requires function details, remove --summary")
+    val opts = if (!effects && !hasC && !hasV && !hasS) ImagePrintOptions(true, true, false, filter)
                else ImagePrintOptions(hasC, hasV, hasS, filter)
-    print(printImage(img, opts))
+    if (effects) {
+        val vc = verifyImageContext(img)
+        if (!vc.errors.isEmpty()) exitWithError("$filePath: ${vc.errors[0]}")
+        print(printImageWithEffects(img, opts, inferEffects(vc)))
+    } else {
+        print(printImage(img, opts))
+    }
 }
 
 // Type-checks the parsed sources; prints the diagnostics and exits on errors.
