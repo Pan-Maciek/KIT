@@ -16,3 +16,11 @@ fun sizedIntErrors() {
     )
     assertRejects("fun main() { val a: Int = 5u }", "type mismatch")
 }
+
+@Test
+fun fixedWidthIntegerErrors() {
+    assertRejects("fun f(x: Byte) {}\nfun f(x: Int8) {}", "conflicting overloads")
+    assertRejects("fun main() { val a: Int8 = 128 }", "integer literal 128 is out of range for Byte")
+    assertRejects("fun main() { val a: UInt8 = -1 }", "integer literal -1 is out of range for UByte")
+    assertRejects("class UInt64", "cannot be used as a class name")
+}

@@ -125,6 +125,13 @@ exactly because the linker cannot check C function signatures.
 | `(x: Int, y: Int)` | Named immutable tuple (structural `==`/hash, no `===`). |
 | `Unit`, `Nothing` | `Unit` = void (cannot be a type arg); `Nothing` = `return`/`break`/`continue`/`throw`/`null!!`. |
 
+The fixed-width names `Int8`, `Int16`, `Int32` and `Int64` denote `Byte`, `Short`,
+`Int` and `Long` respectively. Their unsigned counterparts `UInt8`, `UInt16`,
+`UInt32` and `UInt64` denote `UByte`, `UShort`, `UInt` and `ULong`. Either spelling
+gives the same type in overloads, arrays and generic arguments. Diagnostics use
+the shorter names. Conversion methods accept either spelling too. For example,
+`0xff.toInt8()` gives −1 because `Byte` is still signed, while `0xff.toUInt8()` gives 255.
+
 ```kotlin
 val dec = 1_000_000                 // Int (or Long if > Int range)
 val big = 42L; val u = 10u; val ul = 10uL; val hex = 0xFF; val bin = 0b1010

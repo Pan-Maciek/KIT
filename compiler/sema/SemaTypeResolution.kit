@@ -350,8 +350,9 @@ class TypeResolution(val checker: Checker) {
             checker.error(tn.loc, "type '$n' does not take type arguments")
             return tc.errorT
         }
-        checker.analysis?.classUse(tn, checker.topLevel.classes[nk] ?: prog.primitiveClasses[n])
-        return when (n) {
+        val primitive = primitiveSpelling(n)
+        checker.analysis?.classUse(tn, checker.topLevel.classes[nk] ?: prog.primitiveClasses[primitive])
+        return when (primitive) {
             "Int" -> tc.intT
             "Long" -> tc.longT
             "Double" -> tc.doubleT

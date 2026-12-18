@@ -2,14 +2,14 @@ import kit.collection.*
 import kit.core.*
 
 private fun conversionBuiltin(n: String): Builtin? = when (n) {
-    "toByte" -> Builtin.ToByte
-    "toUByte" -> Builtin.ToUByte
-    "toShort" -> Builtin.ToShort
-    "toUShort" -> Builtin.ToUShort
-    "toInt" -> Builtin.ToInt
-    "toUInt" -> Builtin.ToUInt
-    "toLong" -> Builtin.ToLong
-    "toULong" -> Builtin.ToULong
+    "toByte", "toInt8" -> Builtin.ToByte
+    "toUByte", "toUInt8" -> Builtin.ToUByte
+    "toShort", "toInt16" -> Builtin.ToShort
+    "toUShort", "toUInt16" -> Builtin.ToUShort
+    "toInt", "toInt32" -> Builtin.ToInt
+    "toUInt", "toUInt32" -> Builtin.ToUInt
+    "toLong", "toInt64" -> Builtin.ToLong
+    "toULong", "toUInt64" -> Builtin.ToULong
     "toDouble" -> Builtin.ToDouble
     else -> null
 }
@@ -289,8 +289,10 @@ class MemberCallChecker(val body: BodyChecker) {
         if (conversion != null) {
             // Every integer converts to every integer type and to Double;
             // Double only to the 32- and 64-bit ones.
-            val fromDouble = pt.isKind(SemTypeKind.Double) && (n == "toInt" || n == "toLong" ||
-                n == "toUInt" || n == "toULong" || n == "toDouble")
+            val fromDouble = pt.isKind(SemTypeKind.Double) && (
+                conversion == Builtin.ToInt || conversion == Builtin.ToLong ||
+                conversion == Builtin.ToUInt || conversion == Builtin.ToULong || conversion == Builtin.ToDouble
+            )
             if (pt.isInteger() || isCh || fromDouble) {
                 if (m.args.size() != 0) {
                     checker.error(m.nameLoc, "'$n' expects 0 arguments")

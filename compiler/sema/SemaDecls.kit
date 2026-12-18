@@ -2,7 +2,21 @@ import kit.collection.*
 import kit.core.*
 import kit.text.*
 
-internal fun isBuiltinTypeName(n: String): Boolean = when (n) {
+// Normalize only at primitive lookup. Keep source spelling for references,
+// and use the same SemType and primitive class for either spelling.
+internal fun primitiveSpelling(n: String): String = when (n) {
+    "Int8" -> "Byte"
+    "Int16" -> "Short"
+    "Int32" -> "Int"
+    "Int64" -> "Long"
+    "UInt8" -> "UByte"
+    "UInt16" -> "UShort"
+    "UInt32" -> "UInt"
+    "UInt64" -> "ULong"
+    else -> n
+}
+
+internal fun isBuiltinTypeName(n: String): Boolean = when (primitiveSpelling(n)) {
     "Int", "Long", "Double", "Boolean", "Byte", "Char", "Unit", "Nothing", "String",
     "Array", "ImmutableArray", "ReadOnlyArray",
     "Any", "Short", "Float", "UByte", "UShort", "UInt", "ULong" -> true

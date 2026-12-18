@@ -62,3 +62,21 @@ fun doubleBits() {
         "-9223372036854775808 4591870180066957722 -4611686018427387904\n"
     )
 }
+
+@Test
+fun fixedWidthIntegerNames() {
+    assertThat(captureOutput {
+        val signed: Array<Byte> = arrayOf<Int8>(-1, 0x80.toInt8(), 0xff.toInt8())
+        val raw: Cell<UByte> = Cell<UInt8>(signed[0].toUInt8())
+        val a: Int8 = signed[1]
+        val b: UInt8 = raw.v
+        println("$a ${signed[2]} $b")
+        val c: Int16 = 65535.toInt16()
+        val d: UInt16 = c.toUInt16()
+        val e: Int32 = (-1.9).toInt32()
+        val f: UInt32 = 3.9e9.toUInt32()
+        val g: Int64 = 4294967296.0.toInt64()
+        val h: UInt64 = (-1).toUInt64()
+        println("$c $d $e $f $g $h")
+    }).isEqualTo("-128 -1 255\n-1 65535 -1 3900000000 4294967296 18446744073709551615\n")
+}
