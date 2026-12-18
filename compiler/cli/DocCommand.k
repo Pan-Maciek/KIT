@@ -494,33 +494,8 @@ private fun docFinish(outcome: DocQueryOutcome) {
     if (!outcome.ok) exitProcess(1)
 }
 
-// `kit doc [--all] [--json] [--path PATH | -p PATH] [QUERY]`.
-fun cmdDoc(args: Array<String>) {
-    var showAll = false
-    var asJson = false
-    var path: String? = null
-    var query: String? = null
-    var i = 1
-    while (i < args.size) {
-        val a = args[i]
-        if (a == "--all" || a == "-a") {
-            showAll = true
-        } else if (a == "--json") {
-            asJson = true
-        } else if (a == "--path" || a == "-p") {
-            if (i + 1 >= args.size) docUsageError("$a needs a path")
-            if (path != null) docUsageError("only one --path is allowed")
-            i++
-            path = args[i]
-        } else if (a.startsWith("-")) {
-            docUsageError("unknown flag '$a'")
-        } else {
-            if (query != null) docUsageError("only one query is allowed")
-            query = a
-        }
-        i++
-    }
-
+// `kit doc [--all] [--json] [--path PATH | -p PATH] [QUERY]`, after argument parsing.
+fun cmdDoc(showAll: Boolean, asJson: Boolean, path: String?, query: String?) {
     if (path != null) {
         if (!isFile(path) && !isDirectory(path)) {
             docFinish(docFailure("'$path': no such file or directory", asJson))

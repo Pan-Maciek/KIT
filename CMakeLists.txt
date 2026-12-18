@@ -506,7 +506,7 @@ set_tests_properties(build_exe_oom PROPERTIES PASS_REGULAR_EXPRESSION "linked_li
 add_test(NAME kitrt_image_mode
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
     sh -c "$<TARGET_FILE:kitrt> --image ${KIT_IMAGE} -- --help && KIT_IMAGE=${KIT_IMAGE} $<TARGET_FILE:kitrt> --help")
-set_tests_properties(kitrt_image_mode PROPERTIES PASS_REGULAR_EXPRESSION "usage:.*kit run.*usage:.*kit run")
+set_tests_properties(kitrt_image_mode PROPERTIES PASS_REGULAR_EXPRESSION "Usage: kit .*run.*Usage: kit .*run")
 
 # 2-stage self-hosted compiler bootstrap fixed-point test (kit -> kit1 -> kit2).
 add_test(NAME self_host_bootstrap

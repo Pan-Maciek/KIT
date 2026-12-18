@@ -27,87 +27,44 @@
 import driver.*
 
 import kit.collection.*
+import kit.console.*
 import kit.core.*
 import kit.io.*
 
+// The `kit` command tree: every subcommand declares its own arguments (see Register*.k), and
+// `kit.console` parses them, prints help, version and usage errors, and returns the exit status.
+fun buildKitApp(): Command {
+    val root = Command("kit", "The Kit toolchain").version("$kKitVersion ($kKitArch)")
+    registerCoreCommands(root)
+    registerQueryCommands(root)
+    registerToolCommands(root)
+    // Listed for `kit --help` only: `main` hands `kit compile ...` to `runCompileCommand` untouched.
+    root.subcommand("compile", "Low-level compiler interface (kit compile --help)")
+        .trailing("kitc-args")
+    return root
+}
+
 fun main(args: Array<String>) {
-    if (args.size == 0) {
-        printKitUsage(true)
-        exitProcess(2)
+    if (args.size > 0) {
+        val cmd = args[0]
+        if (cmd == "--resume-native" && args.size == 3) {
+            resumeNative(args[1], args[2])
+            return
+        }
+        if (cmd == "compile") {
+            runCompileCommand(sliceArgs(args, 1))
+            return
+        }
+        // `kit FILE.k...` and `kit --flag ...` are the low-level compiler interface; the built-in
+        // options (--help, --version, --color) belong to the command line library.
+        val builtin = cmd == "--help" || cmd == "--version" || cmd.startsWith("--color")
+        if ((cmd.startsWith("--") && !builtin) || cmd.endsWith(".k")) {
+            runCompileCommand(args)
+            return
+        }
     }
-    val cmd = args[0]
-    // Before the `--` check below, which would send these to the compiler.
-    if (cmd == "version" || cmd == "--version" || cmd == "-V") {
-        cmdVersion(args)
-        return
-    }
-    if (cmd == "--resume-native" && args.size == 3) {
-        resumeNative(args[1], args[2])
-        return
-    }
-    if (cmd == "run") {
-        cmdRun(args)
-        return
-    }
-    if (cmd == "build") {
-        cmdBuild(args)
-        return
-    }
-    if (cmd == "test") {
-        cmdTest(args)
-        return
-    }
-    if (cmd == "check") {
-        cmdCheck(args)
-        return
-    }
-    if (cmd == "lsp") {
-        cmdLsp(args)
-        return
-    }
-    if (cmd == "fmt") {
-        cmdFmt(args)
-        return
-    }
-    if (cmd == "doc") {
-        cmdDoc(args)
-        return
-    }
-    if (cmd == "query") {
-        cmdQuery(args)
-        return
-    }
-    if (cmd == "todos") {
-        cmdTodos(args)
-        return
-    }
-    if (cmd == "refactor") {
-        cmdRefactor(args)
-        return
-    }
-    if (cmd == "ir") {
-        cmdIr(args)
-        return
-    }
-    if (cmd == "new") {
-        cmdNew(args)
-        return
-    }
-    if (cmd == "help" || cmd == "-h" || cmd == "--help") {
-        cmdHelp(args)
-        return
-    }
-    if (cmd == "compile") {
-        runCompileCommand(sliceArgs(args, 1))
-        return
-    }
-    if (cmd.startsWith("--") || cmd.endsWith(".k")) {
-        runCompileCommand(args)
-        return
-    }
-    eprintln("kit: unknown command '$cmd'")
-    printKitUsage(true)
-    exitProcess(2)
+    val status = buildKitApp().run(args)
+    if (status != 0) exitProcess(status)
 }
 
 fun runCompileCommand(args: Array<String>) {

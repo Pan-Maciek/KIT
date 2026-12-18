@@ -19,6 +19,10 @@ error class RangeError(val text: String, val min: Int, val max: Int)
 /// The text is none of the allowed names.
 error class InvalidChoice(val text: String, val allowed: Array<String>)
 
+/// The error of an application's own value parser: `expected` completes "invalid value 'x' for
+/// '--size': ...", for example `a number of bytes`.
+error class InvalidValue(val text: String, val expected: String)
+
 /// The `String` itself; never fails.
 val stringValue: (String) -> String = { s -> s }
 
@@ -89,5 +93,6 @@ fun describeValueError(e: Error): String = when (e) {
     is InvalidBool -> "expected true, false, yes, no, 1 or 0"
     is RangeError -> "expected an integer between ${e.min} and ${e.max}"
     is InvalidChoice -> "expected one of: ${describeAllowed(e)}"
+    is InvalidValue -> "expected ${e.expected}"
     else -> "a valid value"
 }

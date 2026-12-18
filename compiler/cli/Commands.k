@@ -1,8 +1,9 @@
-// Subcommands for the unified `kit` CLI: run, build, test, check, ir, help (`new` is in New.k).
+// Subcommands for the unified `kit` CLI: run, build, test, check, ir (`new` is in New.k). Their
+// arguments are declared in RegisterCore.k; these functions take the parsed values.
 
 import driver.*
-
 import kit.collection.*
+import kit.console.*
 import kit.core.*
 import kit.io.*
 import kit.json.*
@@ -10,51 +11,6 @@ import kit.json.*
 // The version and architecture that `kit version` reports.
 val kKitVersion = "0.1.0"
 val kKitArch = "x86_64"
-
-fun kitUsageText(): String = """
-    usage:
-      kit version [--json]                            print the kit version (also --version, -V)
-      kit run   [file...] [--entry NAME] [GC options] [--] [args...]   run a function (default: main)
-                GC options: --gc-stress (collect at every allocation; also KIT_GC_STRESS=1),
-                --gc-stats (print GC statistics to stderr), --heap-size BYTES, --max-heap BYTES,
-                --log gc,jit (log collections and compilations to stderr; also KIT_LOG)
-                KIT_JIT_DUMP=fn|* prints the machine code compiled for a function
-      kit test  [<file.k...>|project] [--filter TEXT] [--gc-stress] [--list] [--json]
-                run the @Test functions of .k files or of a project (default: .)
-                --list prints each test as NAME, a tab, then FILE:LINE, without running it
-                --json prints one JSON object (the results, or the error) instead of PASS/FAIL lines
-      kit check [--module] [--with-tests] [--json] [file...]     compile or verify
-                --json prints {"ok": BOOL, "diagnostics": [...]} and nothing else
-      kit lsp   [--stdio]                             run the language server over standard input and output
-      kit fmt   [--fix] [--check] [--diff] [--stdin | --stdout] [path...]   format .k files in place (default: the project or .)
-                --fix applies safe semantic fixes before formatting
-                --check prints each file that would change and exits 1 if any; --diff prints unified diffs
-                --stdin reads standard input, --stdout prints one file to standard output (no writing)
-      kit doc   [--all] [--json] [--path PATH] [QUERY]   show API documentation for a project, package, or symbol
-      kit query <symbols|diagnostics|def|refs|callers|impls|type> [TARGET] [--path PATH] [--json]   semantic code queries and diagnostics
-      kit todos [--path PATH] [--json]                list every `TODO(...)` call in the project's sources
-      kit refactor <rename|organize-imports|stub-trait> ... [--check] [--diff] [--json]   verified semantic edits
-      kit ir inspect [-c] [-v] [-s] <file.kimg> [NAME]   inspect a binary .kimg module
-      kit new   app|lib NAME                          create a project in the directory NAME
-      kit build [file...] [-o OUT]                      build a self-contained executable OUT
-                a project may omit -o: OUT is then NAME, NAME.kimg or NAME.klib in the current
-                directory, after the module's name
-                --image-only: write just the module image (run it with `kit run OUT.kimg`)
-                a library project (kind = "library") builds a .klib bundle OUT instead
-      kit compile [kitc flags...]                     low-level compiler interface
-                --emit-kir FILE.k... prints the textual IR lowered from the sources
-    without inputs, `run`, `build` and `check` use the project in the current directory;
-    multiple .k files are compiled together into one module; .kimg files are module images;
-    multiple .kimg files are module parts, linked into one program;
-    a directory with a kit.toml (or the kit.toml itself) is a project, compiled with its
-    path dependencies, which may name .klib bundles (`run`/`check --with-tests` also compile its
-    test directories into it).
-
-    """
-
-fun printKitUsage(toStderr: Boolean) {
-    if (toStderr) eprint(kitUsageText()) else print(kitUsageText())
-}
 
 private fun parseUnsignedLong(s: String): Long {
     if (s.isEmpty()) return -1L
@@ -68,6 +24,34 @@ private fun parseUnsignedLong(s: String): Long {
     return acc
 }
 
+// The value parser of `--heap-size` and `--max-heap`: decimal digits that fit a Long.
+fun parseByteCount(s: String): InvalidValue!Long {
+    val v = parseUnsignedLong(s)
+    if (v < 0L) return InvalidValue(s, "a number of bytes")
+    return v
+}
+
+// The value parser of `--log`: a comma separated list of gc, jit and all, as the `toolRunImage` flag bits.
+fun parseLogSpec(spec: String): InvalidChoice!Int {
+    var flags = 0
+    var start = 0
+    var j = 0
+    while (j <= spec.length) {
+        if (j == spec.length || spec.byteAt(j).toInt() == ','.code) {
+            if (j > start) {
+                val tag = spec.substring(start, j)
+                if (tag == "gc") flags = flags or 4
+                else if (tag == "jit") flags = flags or 8
+                else if (tag == "all") flags = flags or 12
+                else return InvalidChoice(tag, arrayOf("gc", "jit", "all"))
+            }
+            start = j + 1
+        }
+        j++
+    }
+    return flags
+}
+
 // Without inputs, a command works on the project in the current directory.
 private fun useCurrentProject(files: ArrayList<String>) {
     if (files.isEmpty() && isProjectPath(".")) files.add(".")
@@ -79,18 +63,7 @@ fun sliceArgs(args: Array<String>, start: Int): Array<String> {
 }
 
 // `kit version [--json]`: the version and architecture of this kit.
-fun cmdVersion(args: Array<String>) {
-    var asJson = false
-    var i = 1
-    while (i < args.size) {
-        if (args[i] == "--json") {
-            asJson = true
-        } else {
-            eprintln("kit version: unknown argument '${args[i]}'")
-            exitProcess(2)
-        }
-        i++
-    }
+fun versionCommand(asJson: Boolean) {
     if (asJson) {
         println(jsonObject().put("version", kKitVersion).put("arch", kKitArch).toJson())
     } else {
@@ -116,7 +89,9 @@ fun resumeNative(path: String, requestPath: String) {
     val req = value.asObject() ?: invalidRequest()
     val op = req.getString("op")
     if (op == "build") {
-        val built = try loadSingleKimg(path) catch { else -> exitWithError(ex.message) }
+        val built = try loadSingleKimg(path) catch {
+            else -> exitWithError(ex.message)
+        }
         packageExecutable(built.image, built.bytes, req.getString("out") ?: invalidRequest())
         return
     }
@@ -136,105 +111,53 @@ fun resumeNative(path: String, requestPath: String) {
     val rows = req.getArray("tests") ?: invalidRequest()
     for (row in rows.items) {
         val t = row.asObject() ?: invalidRequest()
-        tests.add(TestInfo(
-            t.getString("ref") ?: invalidRequest(), t.getString("name") ?: invalidRequest(),
-            t.getString("file") ?: invalidRequest(), t.getInt("line") ?: invalidRequest(),
-            t.getInt("col") ?: invalidRequest()
-        ))
+        tests.add(
+            TestInfo(
+                t.getString("ref") ?: invalidRequest(), t.getString("name") ?: invalidRequest(),
+                t.getString("file") ?: invalidRequest(), t.getInt("line") ?: invalidRequest(),
+                t.getInt("col") ?: invalidRequest()
+            )
+        )
     }
-    runTests(bytes, tests, req.getBool("gcStress") ?: invalidRequest(), req.getBool("json") ?: invalidRequest())
+    runTests(
+        bytes, tests, req.getBool("gcStress") ?: invalidRequest(),
+        req.getBool("json") ?: invalidRequest()
+    )
 }
 
-fun cmdRun(args: Array<String>) {
+// `kit run`: runs a function of the inputs. `words` are the positional words before any `--`: the leading
+// inputs (all .k files, or all .kimg files, as the first is), then the first word of another kind and every
+// later one are arguments of the function, followed by `trailing` (the arguments after `--`). `flags` are the
+// `toolRunImage` flag bits (1 gc-stress, 2 gc-stats, 4 gc log, 8 jit log).
+fun runCommand(
+    words: List<String>, entry: String, withTests: Boolean, flags: Int, heapInit: Long,
+    heapMax: Long, trailing: List<String>
+) {
     val files = ArrayList<String>()
-    var entry = ""
     val fnArgs = ArrayList<String>()
-    var withTests = false
-    var heapInit = 0L
-    var heapMax = 0L
-    var flags = 0
-    var takingArgs = false
-
-    var i = 1
-    while (i < args.size) {
-        val a = args[i]
-        if (takingArgs) {
-            fnArgs.add(a)
-            i++
-            continue
-        }
-        if (a == "--") {
-            takingArgs = true
-            i++
-        } else if (a == "--entry" && i + 1 < args.size) {
-            entry = args[i + 1]
-            i += 2
-        } else if (a == "--with-tests" && files.isEmpty()) {
-            withTests = true
-            i++
-        } else if (a == "--gc-stress") {
-            flags = flags or 1
-            i++
-        } else if (a == "--gc-stats") {
-            flags = flags or 2
-            i++
-        } else if ((a == "--log" || a.startsWith("--log=")) && (a != "--log" || i + 1 < args.size)) {
-            val spec = if (a == "--log") {
-                val s = args[i + 1]
-                i += 2
-                s
-            } else {
-                val s = a.substring(6)
-                i++
-                s
-            }
-            var start = 0
-            var j = 0
-            while (j <= spec.length) {
-                if (j == spec.length || spec.byteAt(j).toInt() == ','.code) {
-                    if (j > start) {
-                        val tag = spec.substring(start, j)
-                        if (tag == "gc") flags = flags or 4
-                        else if (tag == "jit") flags = flags or 8
-                        else if (tag == "all") flags = flags or 12
-                        else {
-                            eprintln("kit: --log: unknown tag '$tag' (tags: gc, jit, all)")
-                            exitProcess(2)
-                        }
-                    }
-                    start = j + 1
-                }
-                j++
-            }
-        } else if ((a == "--heap-size" || a == "--max-heap") && i + 1 < args.size) {
-            val v = parseUnsignedLong(args[i + 1])
-            if (v < 0L) {
-                eprintln("kit: $a expects a number of bytes")
-                exitProcess(2)
-            }
-            if (a == "--heap-size") heapInit = v else heapMax = v
-            i += 2
+    for (w in words) {
+        if (!fnArgs.isEmpty()) {
+            fnArgs.add(w)
         } else if (files.isEmpty()) {
-            files.add(a)
-            i++
-        } else if ((files[0].endsWith(".k") && a.endsWith(".k")) ||
-                   (files[0].endsWith(".kimg") && a.endsWith(".kimg"))) {
-            files.add(a)
-            i++
+            files.add(w)
+        } else if (files[0].endsWith(".k") && w.endsWith(".k") ||
+            files[0].endsWith(".kimg") && w.endsWith(".kimg")) {
+            files.add(w)
         } else {
-            takingArgs = true
-            fnArgs.add(a)
-            i++
+            fnArgs.add(w)
         }
     }
+    for (w in trailing) fnArgs.add(w)
 
     useCurrentProject(files)
     if (files.isEmpty()) {
-        printKitUsage(true)
+        eprintln("kit run: no inputs and no kit.toml in the current directory")
         exitProcess(2)
     }
 
-    val built = try loadCliInputs(files, withTests, null) catch { else -> exitWithError(ex.message) }
+    val built = try loadCliInputs(files, withTests, null) catch {
+        else -> exitWithError(ex.message)
+    }
     val img = built.image
     val targetName = if (entry.isEmpty()) imageEntryName(img) else entry
     val resolved = resolveImageEntry(img, targetName)
@@ -249,47 +172,36 @@ fun cmdRun(args: Array<String>) {
         for (arg in fnArgs) values.add(arg)
         val request = jsonObject().put("op", "run").put("entry", resolved).put("args", values)
         request.put("heapInit", heapInit).put("heapMax", heapMax).put("flags", flags)
-        try linkProject(img, built.bytes, libs, request) catch { else -> exitWithError(ex.message) }
+        try linkProject(img, built.bytes, libs, request) catch {
+            else -> exitWithError(ex.message)
+        }
     }
     val rc = toolRunImage(built.bytes, resolved, fnArgs, heapInit, heapMax, flags, "kit")
     exitProcess(rc)
 }
 
-fun cmdBuild(args: Array<String>) {
-    val files = ArrayList<String>()
-    var out = ""
-    var imageOnly = false
-
-    var i = 1
-    while (i < args.size) {
-        val a = args[i]
-        if (a == "-o" && i + 1 < args.size) {
-            out = args[i + 1]
-            i += 2
-        } else if (a == "--image-only") {
-            imageOnly = true
-            i++
-        } else if (!a.startsWith("-")) {
-            files.add(a)
-            i++
-        } else {
-            printKitUsage(true)
-            exitProcess(2)
-        }
-    }
-
+// `kit build`: builds a self-contained executable, a module image (`imageOnly`) or a library bundle.
+fun buildCommand(files: ArrayList<String>, outArg: String, imageOnly: Boolean) {
+    var out = outArg
     useCurrentProject(files)
+    if (files.isEmpty()) {
+        eprintln("kit build: no inputs and no kit.toml in the current directory")
+        exitProcess(2)
+    }
     // A project names its own output; loose inputs need -o.
     val isProject = files.size() == 1 && isProjectPath(files[0])
-    if (files.isEmpty() || (out.isEmpty() && !isProject)) {
-        printKitUsage(true)
+    if (out.isEmpty() && !isProject) {
+        eprintln("kit build: -o OUT is required unless the input is a project")
         exitProcess(2)
     }
 
     val built = if (isProject) {
-        val proj = try loadProjectImage(files[0], false, null, null) catch { else -> exitWithError(ex.message) }
+        val proj = try loadProjectImage(files[0], false, null, null) catch {
+            else -> exitWithError(ex.message)
+        }
         if (out.isEmpty()) {
-            val suffix = if (proj.kind == ModuleKind.Library) ".klib" else if (imageOnly) ".kimg" else ""
+            val suffix =
+                if (proj.kind == ModuleKind.Library) ".klib" else if (imageOnly) ".kimg" else ""
             out = proj.project.root.name + suffix
         }
         if (proj.kind == ModuleKind.Library) {
@@ -307,7 +219,9 @@ fun cmdBuild(args: Array<String>) {
         }
         CompiledImage(proj.image, proj.bytes, proj.project.root.staticLibs)
     } else {
-        try loadCliInputs(files, false, null) catch { else -> exitWithError(ex.message) }
+        try loadCliInputs(files, false, null) catch {
+            else -> exitWithError(ex.message)
+        }
     }
 
     val finalImg = built.image
@@ -334,7 +248,9 @@ fun cmdBuild(args: Array<String>) {
     val libs = built.staticLibs
     if (libs != null && !libs.isEmpty()) {
         val request = jsonObject().put("op", "build").put("out", out)
-        try linkProject(finalImg, bytes, libs, request) catch { else -> exitWithError(ex.message) }
+        try linkProject(finalImg, bytes, libs, request) catch {
+            else -> exitWithError(ex.message)
+        }
     }
     packageExecutable(finalImg, bytes, out)
 }
@@ -346,8 +262,12 @@ private fun packageExecutable(finalImg: ImgImage, bytes: ReadOnlyArray<UByte>, o
         exitProcess(1)
     }
     val precompiledBytes = encodeImage(finalImg, false, code)
-    val runtime = try readSelfRuntimePrefix() catch { else -> exitWithError("kit: ${ex.message}") }
-    try writeExecutable(runtime, precompiledBytes, out) catch { else -> exitWithError("kit: ${ex.message}") }
+    val runtime = try readSelfRuntimePrefix() catch {
+        else -> exitWithError("kit: ${ex.message}")
+    }
+    try writeExecutable(runtime, precompiledBytes, out) catch {
+        else -> exitWithError("kit: ${ex.message}")
+    }
 }
 
 // Ends `kit test` with a failure. With `--json` the message becomes the `error` of a JSON object on stdout (the
@@ -357,7 +277,14 @@ private fun testFailure(asJson: Boolean, listOnly: Boolean, message: String): No
     if (listOnly) {
         println(jsonObject().put("error", message).put("tests", jsonArray()).toJson())
     } else {
-        println(jsonObject().put("error", message).put("passed", 0).put("failed", 0).put("tests", jsonArray()).toJson())
+        println(
+            jsonObject()
+                .put("error", message)
+                .put("passed", 0)
+                .put("failed", 0)
+                .put("tests", jsonArray())
+                .toJson()
+        )
     }
     exitProcess(1)
 }
@@ -381,37 +308,9 @@ private fun printFailureLines(err: String) {
 
 // `kit test`: runs the `@Test` functions of .k files or of a project. `--list` prints them without running;
 // `--json` prints one JSON object (the results, or the error) instead of the PASS/FAIL lines.
-fun cmdTest(args: Array<String>) {
-    val paths = ArrayList<String>()
-    var filter = ""
-    var gcStress = false
-    var listOnly = false
-    var asJson = false
-
-    var i = 1
-    while (i < args.size) {
-        val a = args[i]
-        if (a == "--filter" && i + 1 < args.size) {
-            filter = args[i + 1]
-            i += 2
-        } else if (a == "--gc-stress") {
-            gcStress = true
-            i++
-        } else if (a == "--list") {
-            listOnly = true
-            i++
-        } else if (a == "--json") {
-            asJson = true
-            i++
-        } else if (!a.startsWith("-")) {
-            paths.add(a)
-            i++
-        } else {
-            printKitUsage(true)
-            exitProcess(2)
-        }
-    }
-
+fun testCommand(
+    paths: ArrayList<String>, filter: String, gcStress: Boolean, listOnly: Boolean, asJson: Boolean
+) {
     if (paths.isEmpty()) paths.add(".")
     if (paths.size() == 1 && isDirectory(paths[0]) && !isProjectPath(paths[0])) {
         testFailure(asJson, listOnly, "kit: no kit.toml in '${paths[0]}'")
@@ -419,13 +318,18 @@ fun cmdTest(args: Array<String>) {
 
     val tests = ArrayList<TestInfo>()
     val built = if (paths.size() == 1 && isProjectPath(paths[0])) {
-        val proj = try loadProjectImage(paths[0], true, tests, null) catch { else -> testFailure(asJson, listOnly, ex.message) }
+        val proj = try loadProjectImage(paths[0], true, tests, null) catch {
+            else -> testFailure(asJson, listOnly, ex.message)
+        }
         CompiledImage(proj.image, proj.bytes, proj.project.root.staticLibs)
     } else {
         for (p in paths) {
-            if (!p.endsWith(".k")) testFailure(asJson, listOnly, "kit: test takes .k files or one project, not '$p'")
+            if (!p.endsWith(".k"))
+                testFailure(asJson, listOnly, "kit: test takes .k files or one project, not '$p'")
         }
-        try compileKFiles(paths, true, tests, null) catch { else -> testFailure(asJson, listOnly, ex.message) }
+        try compileKFiles(paths, true, tests, null) catch {
+            else -> testFailure(asJson, listOnly, ex.message)
+        }
     }
 
     val selected = ArrayList<TestInfo>()
@@ -451,8 +355,15 @@ fun cmdTest(args: Array<String>) {
     if (libs != null && !libs.isEmpty()) {
         val rows = jsonArray()
         for (t in selected) rows.add(testMetadata(t).put("ref", t.irRef))
-        val request = jsonObject().put("op", "test").put("tests", rows).put("gcStress", gcStress).put("json", asJson)
-        try linkProject(built.image, built.bytes, libs, request) catch { else -> testFailure(asJson, false, ex.message) }
+        val request =
+            jsonObject()
+                .put("op", "test")
+                .put("tests", rows)
+                .put("gcStress", gcStress)
+                .put("json", asJson)
+        try linkProject(built.image, built.bytes, libs, request) catch {
+            else -> testFailure(asJson, false, ex.message)
+        }
     }
     runTests(built.bytes, selected, gcStress, asJson)
 }
@@ -460,7 +371,10 @@ fun cmdTest(args: Array<String>) {
 private fun testMetadata(t: TestInfo): JsonObject =
     jsonObject().put("name", t.name).put("file", t.file).put("line", t.line).put("col", t.col)
 
-private fun runTests(imageBytes: ReadOnlyArray<UByte>, selected: ArrayList<TestInfo>, gcStress: Boolean, asJson: Boolean) {
+private fun runTests(
+    imageBytes: ReadOnlyArray<UByte>, selected: ArrayList<TestInfo>, gcStress: Boolean,
+    asJson: Boolean
+) {
     var passed = 0
     var failed = 0
     val results = jsonArray()
@@ -489,7 +403,9 @@ private fun runTests(imageBytes: ReadOnlyArray<UByte>, selected: ArrayList<TestI
 
     if (passed + failed == 0) testFailure(asJson, false, "kit: no tests found")
     if (asJson) {
-        println(jsonObject().put("passed", passed).put("failed", failed).put("tests", results).toJson())
+        println(
+            jsonObject().put("passed", passed).put("failed", failed).put("tests", results).toJson()
+        )
     } else {
         println("$passed passed, $failed failed")
     }
@@ -497,37 +413,19 @@ private fun runTests(imageBytes: ReadOnlyArray<UByte>, selected: ArrayList<TestI
 }
 
 // `kit check`: compiles or verifies the inputs. `--json` prints one JSON object instead of the text.
-fun cmdCheck(args: Array<String>) {
-    var asModule = false
-    var withTests = false
-    var asJson = false
-    val files = ArrayList<String>()
-
-    var i = 1
-    while (i < args.size) {
-        val a = args[i]
-        if (a == "--module") {
-            asModule = true
-        } else if (a == "--with-tests") {
-            withTests = true
-        } else if (a == "--json") {
-            asJson = true
-        } else {
-            files.add(a)
-        }
-        i++
-    }
-
+fun checkCommand(files: ArrayList<String>, asModule: Boolean, withTests: Boolean, asJson: Boolean) {
     useCurrentProject(files)
     if (files.isEmpty()) {
-        printKitUsage(true)
+        eprintln("kit check: no inputs and no kit.toml in the current directory")
         exitProcess(2)
     }
 
     if (asJson) exitProcess(checkJson(files, asModule, withTests))
 
     if (asModule) {
-        try loadCliInputs(files, withTests, null) catch { else -> exitWithError(ex.message) }
+        try loadCliInputs(files, withTests, null) catch {
+            else -> exitWithError(ex.message)
+        }
         println("${files[0]}: ok")
         return
     }
@@ -580,14 +478,14 @@ private fun checkOneJson(paths: ArrayList<String>, withTests: Boolean, out: Json
 }
 
 // `kit ir inspect`: prints what a built image holds.
-fun cmdIr(args: Array<String>) {
-    if (args.size <= 2 || args[1] != "inspect") {
-        printKitUsage(true)
-        exitProcess(2)
-    }
-    dumpKimgCommand(sliceArgs(args, 2))
-}
-
-fun cmdHelp(args: Array<String>) {
-    printKitUsage(false)
+fun irInspectCommand(
+    code: Boolean, verbose: Boolean, summary: Boolean, file: String, filter: String
+) {
+    val args = ArrayList<String>()
+    if (code) args.add("-c")
+    if (verbose) args.add("-v")
+    if (summary) args.add("-s")
+    args.add(file)
+    if (!filter.isEmpty()) args.add(filter)
+    dumpKimgCommand(Array<String>(args.size()) { idx -> args[idx] })
 }

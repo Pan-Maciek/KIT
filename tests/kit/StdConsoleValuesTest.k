@@ -182,4 +182,7 @@ fun describeMessages() {
     assertThat(describeValueError(InvalidChoice("z", arrayOf("a", "b")))).isEqualTo(
         "expected one of: a, b"
     )
+    assertThat(describeValueError(InvalidValue("x", "a number of bytes"))).isEqualTo(
+        "expected a number of bytes"
+    )
 }

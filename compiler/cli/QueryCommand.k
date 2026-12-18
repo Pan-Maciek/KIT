@@ -5,7 +5,6 @@
 // done by queryExecute and the refactor* functions, which tests call on in-memory programs.
 
 import driver.*
-
 import kit.collection.*
 import kit.core.*
 import kit.io.*
@@ -36,7 +35,9 @@ private fun semAddSource(
 
 // A copy of a snapshot's program with some files replaced, parsed and checked again.
 // `parseErrors` counts the syntax errors of each replaced file.
-private class SemRebuild(val program: Program, val diags: Diagnostics, val parseErrors: HashMap<Int, Int>)
+private class SemRebuild(
+    val program: Program, val diags: Diagnostics, val parseErrors: HashMap<Int, Int>
+)
 
 private fun semRebuild(base: SemanticSnapshot, overrides: HashMap<Int, String>): SemRebuild {
     val old = base.program
@@ -108,7 +109,8 @@ private fun semNewErrors(before: Diagnostics, after: Diagnostics): String {
 
 private fun semErrorsIn(diags: Diagnostics, fileId: Int): String {
     val lines = ArrayList<String>()
-    for (d in diags.errors) if (d.loc.fileId == fileId && lines.size() < 10) lines.add(semFormatError(diags, d))
+    for (d in diags.errors)
+        if (d.loc.fileId == fileId && lines.size() < 10) lines.add(semFormatError(diags, d))
     return joinToString(lines, "\n")
 }
 
@@ -142,18 +144,20 @@ private fun semFindFile(snap: SemanticSnapshot, path: String): SemFileMatch {
         if (semStripDot(src.path) == want) return SemFileMatch(id, "")
     }
     val canonical = try? canonicalPath(path)
-    if (canonical != null) for (id in order) {
-        val src = diags.sourceOf(id) ?: continue
-        val other = try? canonicalPath(src.path) ?: continue
-        if (other == canonical) return SemFileMatch(id, "")
-    }
+    if (canonical != null)
+        for (id in order) {
+            val src = diags.sourceOf(id) ?: continue
+            val other = try? canonicalPath(src.path) ?: continue
+            if (other == canonical) return SemFileMatch(id, "")
+        }
     val matches = ArrayList<Int>()
     for (id in order) {
         val src = diags.sourceOf(id) ?: continue
         if (semStripDot(src.path).endsWith("/$want")) matches.add(id)
     }
     if (matches.size() == 1) return SemFileMatch(matches[0], "")
-    if (matches.isEmpty()) return SemFileMatch(-1, "'$path' is not a source of the loaded workspace")
+    if (matches.isEmpty())
+        return SemFileMatch(-1, "'$path' is not a source of the loaded workspace")
     val names = ArrayList<String>()
     for (id in matches) names.add("  " + qryPath(diags, id))
     return SemFileMatch(-1, "'$path' matches several sources:\n" + joinToString(names, "\n"))
@@ -161,7 +165,9 @@ private fun semFindFile(snap: SemanticSnapshot, path: String): SemFileMatch {
 
 // A resolved FILE:LINE:COL or symbol name. `def` is the symbol there (null if a position has none);
 // `error` is not empty if the target could not be resolved.
-class QueryTarget(val fileId: Int, val offset: Int, val def: DefSite?, val isPosition: Boolean, val error: String)
+class QueryTarget(
+    val fileId: Int, val offset: Int, val def: DefSite?, val isPosition: Boolean, val error: String
+)
 
 private fun qryTargetError(message: String): QueryTarget = QueryTarget(-1, 0, null, false, message)
 
@@ -203,18 +209,27 @@ fun queryTargetFile(target: String): String = qryParsePosition(target)?.file ?: 
 private fun qryResolvePosition(snap: SemanticSnapshot, pos: QryPosition): QueryTarget {
     val match = semFindFile(snap, pos.file)
     if (!match.error.isEmpty()) return qryTargetError(match.error)
-    val src = snap.diags.sourceOf(match.fileId) ?: return qryTargetError("'${pos.file}' has no source text")
+    val src =
+        snap.diags.sourceOf(match.fileId) ?:
+            return qryTargetError("'${pos.file}' has no source text")
     if (pos.line < 1 || pos.line > src.lineCount())
-        return qryTargetError("line ${pos.line} is out of range: ${src.path} has ${src.lineCount()} lines")
+        return qryTargetError(
+            "line ${pos.line} is out of range: ${src.path} has ${src.lineCount()} lines"
+        )
     if (pos.col < 1) return qryTargetError("columns start at 1, not ${pos.col}")
     val start = src.lineStartOffset(pos.line)
-    var end = if (pos.line < src.lineCount()) src.lineStartOffset(pos.line + 1) - 1 else src.bytes.size
+    var end =
+        if (pos.line < src.lineCount()) src.lineStartOffset(pos.line + 1) - 1 else src.bytes.size
     if (end > start && src.bytes[end - 1].toInt() == 13) end--
     if (pos.col - 1 > end - start)
-        return qryTargetError("column ${pos.col} is past the end of line ${pos.line} of ${src.path} " +
-            "(${end - start + 1} columns)")
+        return qryTargetError(
+            "column ${pos.col} is past the end of line ${pos.line} of ${src.path} " +
+                "(${end - start + 1} columns)"
+        )
     val offset = start + pos.col - 1
-    return QueryTarget(match.fileId, offset, snap.index.definitionAt(match.fileId, offset), true, "")
+    return QueryTarget(
+        match.fileId, offset, snap.index.definitionAt(match.fileId, offset), true, ""
+    )
 }
 
 private fun qrySymbolMatches(index: AnalysisIndex, name: String): ArrayList<DefSite> {
@@ -249,8 +264,10 @@ private fun qryResolveSymbol(snap: SemanticSnapshot, name: String): QueryTarget 
     qrySortDefs(found)
     val rows = ArrayList<ArrayList<String>>()
     for (d in found) rows.add(qryDefRow(snap, d))
-    return qryTargetError("'$name' is ambiguous; use a qualified name or FILE:LINE:COL:\n" +
-        qryIndent(qryTrimEnd(qryTable(rows)), "  "))
+    return qryTargetError(
+        "'$name' is ambiguous; use a qualified name or FILE:LINE:COL:\n" +
+            qryIndent(qryTrimEnd(qryTable(rows)), "  ")
+    )
 }
 
 // Resolves FILE:LINE:COL (1-based) or a symbol: `Name`, `pkg.Name`, `Type.member`, `pkg.Type.member`.
@@ -263,7 +280,8 @@ fun queryResolveTarget(snap: SemanticSnapshot, target: String): QueryTarget {
 
 // The target's symbol, or an error naming the target.
 private fun qrySymbolOf(target: QueryTarget, text: String): QueryTarget =
-    if (!target.error.isEmpty() || target.def != null) target else qryTargetError("no symbol at $text")
+    if (!target.error.isEmpty() || target.def != null) target
+    else qryTargetError("no symbol at $text")
 
 // ---------------------------------------------------------------------------------------------
 // Presentation
@@ -310,8 +328,11 @@ private fun qryWhere(diags: Diagnostics, span: Span): String {
 private fun qryPutLocation(obj: JsonObject, diags: Diagnostics, span: Span): JsonObject {
     val start = diags.lineColOf(span)
     val end = diags.lineColOf(Span(span.fileId, span.end(), 0))
-    return obj.put("file", qryPath(diags, span.fileId)).put("line", start.line).put("col", start.col)
-        .put("endLine", end.line).put("endCol", end.col)
+    return obj.put("file", qryPath(diags, span.fileId))
+        .put("line", start.line)
+        .put("col", start.col)
+        .put("endLine", end.line)
+        .put("endCol", end.col)
 }
 
 private fun qryTrim(s: String): String {
@@ -349,10 +370,11 @@ private fun qryIndent(text: String, prefix: String): String {
 // Rows of cells as aligned columns (the last column is not padded), one line per row.
 private fun qryTable(rows: ArrayList<ArrayList<String>>): String {
     val widths = ArrayList<Int>()
-    for (row in rows) for (i in 0..<row.size() - 1) {
-        while (widths.size() <= i) widths.add(0)
-        if (row[i].length > widths[i]) widths[i] = row[i].length
-    }
+    for (row in rows)
+        for (i in 0..<row.size() - 1) {
+            while (widths.size() <= i) widths.add(0)
+            if (row[i].length > widths[i]) widths[i] = row[i].length
+        }
     val sb = StringBuilder()
     for (row in rows) {
         val line = StringBuilder()
@@ -372,7 +394,8 @@ private fun qryTable(rows: ArrayList<ArrayList<String>>): String {
     return sb.toString()
 }
 
-private fun qryDisplayName(d: DefSite): String = if (d.isStdlib) "${d.qualifiedName} [std]" else d.qualifiedName
+private fun qryDisplayName(d: DefSite): String =
+    if (d.isStdlib) "${d.qualifiedName} [std]" else d.qualifiedName
 
 // KIND  qualifiedName  file:line:col  signature
 private fun qryDefRow(snap: SemanticSnapshot, d: DefSite): ArrayList<String> {
@@ -385,11 +408,18 @@ private fun qryDefRow(snap: SemanticSnapshot, d: DefSite): ArrayList<String> {
 }
 
 fun queryDefinitionJson(snap: SemanticSnapshot, d: DefSite): JsonObject {
-    val obj = jsonObject().put("name", d.name).put("qualifiedName", d.qualifiedName)
-        .put("kind", queryKindName(d.kind)).put("signature", d.signature).put("type", d.typeText)
-        .put("errorSet", d.errorSetText).put("doc", d.docComment)
+    val obj =
+        jsonObject()
+            .put("name", d.name)
+            .put("qualifiedName", d.qualifiedName)
+            .put("kind", queryKindName(d.kind))
+            .put("signature", d.signature)
+            .put("type", d.typeText)
+            .put("errorSet", d.errorSetText)
+            .put("doc", d.docComment)
     qryPutLocation(obj, snap.diags, d.nameSpan)
-    return obj.put("container", d.containerName).put("visibility", qryVisibility(snap.index, d))
+    return obj.put("container", d.containerName)
+        .put("visibility", qryVisibility(snap.index, d))
         .put("stdlib", d.isStdlib)
 }
 
@@ -431,7 +461,8 @@ private fun <T> qrySort(items: ArrayList<T>, less: (T, T) -> Boolean) {
 }
 
 private fun qrySpanLess(a: Span, b: Span): Boolean =
-    a.fileId < b.fileId || (a.fileId == b.fileId && (a.start < b.start || (a.start == b.start && a.len < b.len)))
+    a.fileId < b.fileId ||
+        a.fileId == b.fileId && (a.start < b.start || a.start == b.start && a.len < b.len)
 
 private fun qrySortDefs(defs: ArrayList<DefSite>) {
     qrySort(defs, { a, b -> qrySpanLess(a.nameSpan, b.nameSpan) })
@@ -477,8 +508,10 @@ fun queryExecute(snap: SemanticSnapshot, req: QueryRequest): QueryOutcome {
 }
 
 // queryExecute with the options spelled out.
-fun queryRun(snap: SemanticSnapshot, subcommand: String, target: String, showAll: Boolean,
-             includeDecl: Boolean, asJson: Boolean): QueryOutcome {
+fun queryRun(
+    snap: SemanticSnapshot, subcommand: String, target: String, showAll: Boolean,
+    includeDecl: Boolean, asJson: Boolean
+): QueryOutcome {
     val req = QueryRequest(subcommand, target)
     req.showAll = showAll
     req.includeDecl = includeDecl
@@ -487,22 +520,38 @@ fun queryRun(snap: SemanticSnapshot, subcommand: String, target: String, showAll
 }
 
 private fun qryError(req: QueryRequest, message: String): QueryOutcome {
-    val out = if (!req.asJson) ""
-              else jsonObject().put("ok", false).put("subcommand", req.subcommand).put("error", message).toJson() + "\n"
+    val out =
+        if (!req.asJson) ""
+        else
+            jsonObject()
+                .put("ok", false)
+                .put("subcommand", req.subcommand)
+                .put("error", message)
+                .toJson() + "\n"
     return QueryOutcome(false, 1, out, message)
 }
 
-private fun qryEnvelope(req: QueryRequest): JsonObject = jsonObject().put("ok", true).put("subcommand", req.subcommand)
+private fun qryEnvelope(req: QueryRequest): JsonObject =
+    jsonObject().put("ok", true).put("subcommand", req.subcommand)
 
 private fun qryOk(req: QueryRequest, json: JsonObject, text: String): QueryOutcome =
     QueryOutcome(true, 0, if (req.asJson) json.toJson() + "\n" else text, "")
 
-private fun qryOutline(snap: SemanticSnapshot, s: DocSymbol, depth: Int, out: JsonArray,
-                       rows: ArrayList<ArrayList<String>>) {
+private fun qryOutline(
+    snap: SemanticSnapshot, s: DocSymbol, depth: Int, out: JsonArray,
+    rows: ArrayList<ArrayList<String>>
+) {
     val d = snap.index.atLocation(s.selectionRange)
-    val obj = if (d != null) queryDefinitionJson(snap, d)
-              else qryPutLocation(jsonObject().put("name", s.name).put("qualifiedName", s.name)
-                  .put("kind", queryKindName(s.kind)).put("signature", s.detail), snap.diags, s.selectionRange)
+    val obj =
+        if (d != null) queryDefinitionJson(snap, d)
+        else
+            qryPutLocation(
+                jsonObject()
+                    .put("name", s.name)
+                    .put("qualifiedName", s.name)
+                    .put("kind", queryKindName(s.kind))
+                    .put("signature", s.detail), snap.diags, s.selectionRange
+            )
     val row = ArrayList<String>()
     val indent = StringBuilder()
     for (i in 0..<depth) indent.append("  ")
@@ -532,7 +581,8 @@ private fun qrySymbols(snap: SemanticSnapshot, req: QueryRequest): QueryOutcome 
         val q = analysisLower(req.target)
         for (d in snap.index.defs) if (q.isEmpty() || analysisLower(d.name).contains(q)) defs.add(d)
     } else {
-        for (d in snap.index.workspaceSymbols(req.target)) if (semanticIsUserFile(snap.program, d.fileId)) defs.add(d)
+        for (d in snap.index.workspaceSymbols(req.target))
+            if (semanticIsUserFile(snap.program, d.fileId)) defs.add(d)
     }
     qrySortDefs(defs)
     for (d in defs) {
@@ -545,10 +595,14 @@ private fun qrySymbols(snap: SemanticSnapshot, req: QueryRequest): QueryOutcome 
 
 private fun qryDefinition(snap: SemanticSnapshot, req: QueryRequest, d: DefSite): QueryOutcome {
     val text = StringBuilder()
-    text.append("${qryWhere(snap.diags, d.nameSpan)}: ${queryKindName(d.kind)} ${qryDisplayName(d)}\n")
+    text.append(
+        "${qryWhere(snap.diags, d.nameSpan)}: ${queryKindName(d.kind)} ${qryDisplayName(d)}\n"
+    )
     text.append("  ${d.signature}\n")
     if (!d.docComment.isEmpty()) text.append(qryIndent(d.docComment, "  ")).append("\n")
-    return qryOk(req, qryEnvelope(req).put("definition", queryDefinitionJson(snap, d)), text.toString())
+    return qryOk(
+        req, qryEnvelope(req).put("definition", queryDefinitionJson(snap, d)), text.toString()
+    )
 }
 
 private fun qryReferences(snap: SemanticSnapshot, req: QueryRequest, d: DefSite): QueryOutcome {
@@ -564,8 +618,12 @@ private fun qryReferences(snap: SemanticSnapshot, req: QueryRequest, d: DefSite)
         val isDecl = s == d.nameSpan && s.fileId == d.fileId
         val isWrite = !isDecl && s in writes
         val line = qryLineText(snap.diags, s)
-        array.add(qryPutLocation(jsonObject(), snap.diags, s).put("isWrite", isWrite).put("isDecl", isDecl)
-            .put("text", line))
+        array.add(
+            qryPutLocation(jsonObject(), snap.diags, s)
+                .put("isWrite", isWrite)
+                .put("isDecl", isDecl)
+                .put("text", line)
+        )
         val row = ArrayList<String>()
         row.add(qryWhere(snap.diags, s))
         row.add(if (isDecl) "decl" else if (isWrite) "write" else "read")
@@ -599,15 +657,26 @@ private fun qryCallers(snap: SemanticSnapshot, req: QueryRequest, d: DefSite): Q
         val line = qryLineText(snap.diags, s)
         val name = caller?.qualifiedName ?: "<top-level>"
         val kind = if (caller == null) "top-level" else queryKindName(caller.kind)
-        val obj = jsonObject().put("callerName", name).put("callerKind", kind)
-            .put("callerSignature", caller?.signature ?: "")
+        val obj =
+            jsonObject()
+                .put("callerName", name)
+                .put("callerKind", kind)
+                .put("callerSignature", caller?.signature ?: "")
         if (caller != null) {
             val callerAt = snap.diags.lineColOf(caller.nameSpan)
-            obj.put("callerFile", qryPath(snap.diags, caller.fileId)).put("callerLine", callerAt.line)
+            obj.put("callerFile", qryPath(snap.diags, caller.fileId))
+                .put("callerLine", callerAt.line)
                 .put("callerCol", callerAt.col)
-        } else obj.put("callerFile", qryPath(snap.diags, s.fileId)).put("callerLine", 0).put("callerCol", 0)
-        array.add(obj.put("file", qryPath(snap.diags, s.fileId)).put("line", at.line).put("col", at.col)
-            .put("text", line))
+        } else
+            obj.put("callerFile", qryPath(snap.diags, s.fileId))
+                .put("callerLine", 0)
+                .put("callerCol", 0)
+        array.add(
+            obj.put("file", qryPath(snap.diags, s.fileId))
+                .put("line", at.line)
+                .put("col", at.col)
+                .put("text", line)
+        )
         val row = ArrayList<String>()
         row.add(qryWhere(snap.diags, s))
         row.add(kind)
@@ -619,10 +688,12 @@ private fun qryCallers(snap: SemanticSnapshot, req: QueryRequest, d: DefSite): Q
     return qryOk(req, json, qryTable(rows))
 }
 
-private fun qryImplementations(snap: SemanticSnapshot, req: QueryRequest, target: QueryTarget,
-                               d: DefSite): QueryOutcome {
-    val found = if (target.isPosition) snap.index.implementationsAt(target.fileId, target.offset)
-                else snap.index.implementationsAt(d.fileId, d.nameSpan.start)
+private fun qryImplementations(
+    snap: SemanticSnapshot, req: QueryRequest, target: QueryTarget, d: DefSite
+): QueryOutcome {
+    val found =
+        if (target.isPosition) snap.index.implementationsAt(target.fileId, target.offset)
+        else snap.index.implementationsAt(d.fileId, d.nameSpan.start)
     val impls = ArrayList<DefSite>()
     val seen = HashSet<Int>()
     for (impl in found) if (seen.add(impl.id)) impls.add(impl)
@@ -633,7 +704,8 @@ private fun qryImplementations(snap: SemanticSnapshot, req: QueryRequest, target
         array.add(queryDefinitionJson(snap, impl))
         rows.add(qryDefRow(snap, impl))
     }
-    val json = qryEnvelope(req).put("symbol", queryDefinitionJson(snap, d)).put("implementations", array)
+    val json =
+        qryEnvelope(req).put("symbol", queryDefinitionJson(snap, d)).put("implementations", array)
     return qryOk(req, json, qryTable(rows))
 }
 
@@ -642,11 +714,15 @@ private fun qryDiagnostics(snap: SemanticSnapshot, req: QueryRequest): QueryOutc
     val found = ArrayList<Diagnostic>()
     for (d in snap.diags.allDiagnostics())
         if (semanticIsUserFile(snap.program, d.loc.fileId)) found.add(d)
-    qrySort(found, { a, b ->
-        a.loc.fileId < b.loc.fileId ||
-        (a.loc.fileId == b.loc.fileId && (a.loc.start < b.loc.start ||
-            (a.loc.start == b.loc.start && a.loc.len < b.loc.len)))
-    })
+    qrySort(
+        found,
+        { a, b ->
+            a.loc.fileId < b.loc.fileId ||
+                a.loc.fileId == b.loc.fileId &&
+                    (a.loc.start < b.loc.start ||
+                        a.loc.start == b.loc.start && a.loc.len < b.loc.len)
+        }
+    )
     val text = StringBuilder()
     val array = jsonArray()
     var errors = 0
@@ -655,14 +731,27 @@ private fun qryDiagnostics(snap: SemanticSnapshot, req: QueryRequest): QueryOutc
         if (isError) errors++
         array.add(diagnosticToJson(snap.diags, d))
         val at = snap.diags.lineColOf(d.loc)
-        text.append(qryPath(snap.diags, d.loc.fileId)).append(":").append(at.line).append(":").append(at.col)
-            .append(": ").append(if (isError) "error" else "warning").append(": ").append(d.message)
+        text.append(qryPath(snap.diags, d.loc.fileId))
+            .append(":")
+            .append(at.line)
+            .append(":")
+            .append(at.col)
+            .append(": ")
+            .append(if (isError) "error" else "warning")
+            .append(": ")
+            .append(d.message)
         if (!d.code.isEmpty()) text.append(" [").append(d.code).append("]")
         text.append("\n")
     }
-    val json = jsonObject().put("ok", errors == 0).put("subcommand", req.subcommand).put("diagnostics", array)
-    return QueryOutcome(true, if (errors > 0) 1 else 0,
-        if (req.asJson) json.toJson() + "\n" else text.toString(), "")
+    val json =
+        jsonObject()
+            .put("ok", errors == 0)
+            .put("subcommand", req.subcommand)
+            .put("diagnostics", array)
+    return QueryOutcome(
+        true, if (errors > 0) 1 else 0, if (req.asJson) json.toJson() + "\n" else text.toString(),
+        ""
+    )
 }
 
 private fun qryType(snap: SemanticSnapshot, req: QueryRequest, target: QueryTarget): QueryOutcome {
@@ -671,23 +760,37 @@ private fun qryType(snap: SemanticSnapshot, req: QueryRequest, target: QueryTarg
     val offset = if (target.isPosition || d == null) target.offset else d.nameSpan.start
     val hover = snap.index.hoverAt(fileId, offset)
     val typeDef = snap.index.typeDefinitionAt(fileId, offset)
-    if (hover == null && typeDef == null) return qryError(req, "no type information at ${req.target}")
+    if (hover == null && typeDef == null)
+        return qryError(req, "no type information at ${req.target}")
     val signature = hover?.signature ?: d?.signature ?: ""
     val errors = hover?.errorSetText ?: d?.errorSetText ?: ""
     val doc = hover?.docComment ?: d?.docComment ?: ""
     val type = if (d != null && !d.typeText.isEmpty()) d.typeText else signature
-    val obj = jsonObject().put("signature", signature).put("type", type).put("errorSet", errors).put("doc", doc)
+    val obj =
+        jsonObject()
+            .put("signature", signature)
+            .put("type", type)
+            .put("errorSet", errors)
+            .put("doc", doc)
     qryPutLocation(obj, snap.diags, hover?.span ?: Span(fileId, offset, 0))
     val text = StringBuilder()
     text.append("signature: $signature\n")
     if (type != signature) text.append("type:      $type\n")
     if (!errors.isEmpty()) text.append("errors:    $errors\n")
     if (typeDef != null) {
-        obj.put("typeDefinition", jsonObject().put("name", typeDef.name).put("qualifiedName", typeDef.qualifiedName)
-            .put("kind", queryKindName(typeDef.kind)).put("file", qryPath(snap.diags, typeDef.fileId))
-            .put("line", snap.diags.lineColOf(typeDef.nameSpan).line)
-            .put("col", snap.diags.lineColOf(typeDef.nameSpan).col))
-        text.append("defined:   ${qryDisplayName(typeDef)}  ${qryWhere(snap.diags, typeDef.nameSpan)}\n")
+        obj.put(
+            "typeDefinition",
+            jsonObject()
+                .put("name", typeDef.name)
+                .put("qualifiedName", typeDef.qualifiedName)
+                .put("kind", queryKindName(typeDef.kind))
+                .put("file", qryPath(snap.diags, typeDef.fileId))
+                .put("line", snap.diags.lineColOf(typeDef.nameSpan).line)
+                .put("col", snap.diags.lineColOf(typeDef.nameSpan).col)
+        )
+        text.append(
+            "defined:   ${qryDisplayName(typeDef)}  ${qryWhere(snap.diags, typeDef.nameSpan)}\n"
+        )
     } else obj.putNull("typeDefinition")
     if (!doc.isEmpty()) text.append("doc:\n").append(qryIndent(doc, "  ")).append("\n")
     val json = qryEnvelope(req)
@@ -699,8 +802,9 @@ private fun qryType(snap: SemanticSnapshot, req: QueryRequest, target: QueryTarg
 // Refactorings
 
 // The new contents of one source file and the number of edits that made them.
-class RefactorFileEdit(val fileId: Int, val path: String, val original: String, val updated: String,
-                       val editCount: Int) {
+class RefactorFileEdit(
+    val fileId: Int, val path: String, val original: String, val updated: String, val editCount: Int
+) {
     fun diff(): String = unifiedDiff(path, original, updated)
 }
 
@@ -710,7 +814,8 @@ class RefactorOutcome(val ok: Boolean, val error: String, val files: ArrayList<R
     fun changed(): Int = files.size()
 }
 
-private fun rfFail(message: String): RefactorOutcome = RefactorOutcome(false, message, ArrayList<RefactorFileEdit>())
+private fun rfFail(message: String): RefactorOutcome =
+    RefactorOutcome(false, message, ArrayList<RefactorFileEdit>())
 
 // Rebuilds the program with the new texts. "" if the edits add no syntax error to a file they
 // change and no error overall; otherwise why they are refused.
@@ -728,14 +833,16 @@ fun refactorValidate(snap: SemanticSnapshot, files: ArrayList<RefactorFileEdit>)
     val after = rebuilt.diags.errors.size()
     if (after > before) {
         val detail = semNewErrors(snap.diags, rebuilt.diags)
-        return "the edits would add ${after - before} error(s)" + (if (detail.isEmpty()) "" else ":\n$detail")
+        return "the edits would add ${after - before} error(s)" +
+            if (detail.isEmpty()) "" else ":\n$detail"
     }
     return ""
 }
 
 private fun rfChecked(snap: SemanticSnapshot, files: ArrayList<RefactorFileEdit>): RefactorOutcome {
     val error = refactorValidate(snap, files)
-    return if (error.isEmpty()) RefactorOutcome(true, "", files) else rfFail("refusing to apply: $error")
+    return if (error.isEmpty()) RefactorOutcome(true, "", files)
+    else rfFail("refusing to apply: $error")
 }
 
 // Groups span edits by file, applies them and validates the result. Every edit must be in one
@@ -745,7 +852,9 @@ fun refactorApplyEdits(snap: SemanticSnapshot, edits: ArrayList<SpanEdit>): Refa
     val ids = ArrayList<Int>()
     for (e in edits) {
         if (!semanticIsUserFile(snap.program, e.fileId) || snap.diags.sourceOf(e.fileId) == null)
-            return rfFail("refusing to edit ${qryPath(snap.diags, e.fileId)}: not one of the workspace's own sources")
+            return rfFail(
+                "refusing to edit ${qryPath(snap.diags, e.fileId)}: not one of the workspace's own sources"
+            )
         var list = byFile[e.fileId]
         if (list == null) {
             list = ArrayList<SpanEdit>()
@@ -761,7 +870,8 @@ fun refactorApplyEdits(snap: SemanticSnapshot, edits: ArrayList<SpanEdit>): Refa
         val list = byFile[id] ?: continue
         val original = semanticSourceText(src)
         val updated = applySpanEdits(original, list, id)
-        if (updated != original) files.add(RefactorFileEdit(id, src.path, original, updated, list.size()))
+        if (updated != original)
+            files.add(RefactorFileEdit(id, src.path, original, updated, list.size()))
     }
     return rfChecked(snap, files)
 }
@@ -781,8 +891,10 @@ fun refactorRename(snap: SemanticSnapshot, target: String, newName: String): Ref
     if (!at.error.isEmpty()) return rfFail(at.error)
     val d = at.def
     if (d != null && !semanticIsUserFile(snap.program, d.fileId))
-        return rfFail("cannot rename '${d.qualifiedName}': it is declared in ${qryPath(snap.diags, d.fileId)}, " +
-            "not in the workspace's own sources")
+        return rfFail(
+            "cannot rename '${d.qualifiedName}': it is declared in ${qryPath(snap.diags, d.fileId)}, " +
+                "not in the workspace's own sources"
+        )
     val result = snap.index.renameAt(at.fileId, at.offset, newName)
     if (!result.error.isEmpty()) return rfFail(result.error)
     return refactorApplyEdits(snap, result.edits)
@@ -811,9 +923,10 @@ fun refactorOrganizeImports(snap: SemanticSnapshot, fileIds: ArrayList<Int>): Re
     return refactorApplyEdits(snap, edits)
 }
 
-private fun rfIsStubTarget(k: AnalysisSymKind): Boolean = k == AnalysisSymKind.Class ||
-    k == AnalysisSymKind.Struct || k == AnalysisSymKind.Enum || k == AnalysisSymKind.ErrorClass ||
-    k == AnalysisSymKind.ErrorObject || k == AnalysisSymKind.Object
+private fun rfIsStubTarget(k: AnalysisSymKind): Boolean =
+    k == AnalysisSymKind.Class || k == AnalysisSymKind.Struct || k == AnalysisSymKind.Enum ||
+        k == AnalysisSymKind.ErrorClass || k == AnalysisSymKind.ErrorObject ||
+        k == AnalysisSymKind.Object
 
 // The body of one stub insertion, without what opens or closes the class body around it.
 private class RfStubParts(val prefix: String, val body: String, val suffix: String)
@@ -833,12 +946,15 @@ fun refactorStubTrait(snap: SemanticSnapshot, target: String): RefactorOutcome {
     val at = rfEditTarget(snap, target)
     if (!at.error.isEmpty()) return rfFail(at.error)
     val d = at.def ?: return rfFail("no class or struct at $target")
-    if (!rfIsStubTarget(d.kind)) return rfFail("'${d.qualifiedName}' is a ${queryKindName(d.kind)}, not a class or struct")
+    if (!rfIsStubTarget(d.kind))
+        return rfFail("'${d.qualifiedName}' is a ${queryKindName(d.kind)}, not a class or struct")
     val src = snap.diags.sourceOf(d.fileId) ?: return rfFail("no source for '${d.qualifiedName}'")
     if (!semanticIsUserFile(snap.program, d.fileId))
         return rfFail("refusing to edit ${src.path}: not one of the workspace's own sources")
     val stubs = ArrayList<SpanEdit>()
-    for (action in snap.index.codeActions(d.fileId, d.nameSpan.start, d.nameSpan.end(), snap.diags)) {
+    for (action in snap.index.codeActions(
+        d.fileId, d.nameSpan.start, d.nameSpan.end(), snap.diags
+    )) {
         if (action.title.startsWith("Implement missing members of ")) stubs.addAll(action.edits)
     }
     if (stubs.isEmpty()) return RefactorOutcome(true, "", ArrayList<RefactorFileEdit>())
@@ -850,7 +966,9 @@ fun refactorStubTrait(snap: SemanticSnapshot, target: String): RefactorOutcome {
         val head = rfStubParts(first.newText)
         val bodies = ArrayList<String>()
         for (e in stubs) bodies.add(rfStubParts(e.newText).body)
-        edits.add(SpanEdit(d.fileId, first.span, head.prefix + joinToString(bodies, "\n\n") + head.suffix))
+        edits.add(
+            SpanEdit(d.fileId, first.span, head.prefix + joinToString(bodies, "\n\n") + head.suffix)
+        )
     } else edits.addAll(stubs)
     val original = semanticSourceText(src)
     var updated = applySpanEdits(original, edits, d.fileId)
@@ -905,15 +1023,19 @@ private fun semLoadProject(root: String, extra: String): SemanticLoadResult {
     val wanted = if (extra.isEmpty()) "" else try? canonicalPath(extra) ?: extra
     var found = wanted.isEmpty()
     for (f in project.files) {
-        val module = program.moduleIndex(f.module) ?: return semLoadError("unknown module '${f.module}'")
+        val module =
+            program.moduleIndex(f.module) ?: return semLoadError("unknown module '${f.module}'")
         val path = if (f.module == testModule) f.filename else semRelativePath(cwd, f.filename)
         semAddSource(program, diags, path, f.source, module)
-        if (!found && f.module != testModule && (try? canonicalPath(f.filename) ?: f.filename) == wanted) found = true
+        if (!found && f.module != testModule &&
+            try? canonicalPath(f.filename) ?: f.filename == wanted) found = true
     }
     if (!found) {
         // A file under the project that is not one of its sources: analyze it with the root module.
         val bytes = try? readFileBytes(extra) ?: return semLoadError("cannot read '$extra'")
-        val main = program.moduleIndex(project.root.name) ?: return semLoadError("unknown module '${project.root.name}'")
+        val main =
+            program.moduleIndex(project.root.name) ?:
+                return semLoadError("unknown module '${project.root.name}'")
         semAddSource(program, diags, semRelativePath(cwd, extra), bytes, main)
     }
     return SemanticLoadResult(semanticSnapshotOf(program, diags), "")
@@ -946,12 +1068,15 @@ fun semanticLoadWorkspace(path: String): SemanticLoadResult {
         val root = findProjectRoot(joinPath(canonical, "kit.toml"))
         if (root != null) return semLoadProject(root, "")
         val files = ArrayList<String>()
-        try collectKitFiles(p, true, files) catch { else -> return semLoadError("'$p': cannot list directory") }
+        try collectKitFiles(p, true, files) catch {
+            else -> return semLoadError("'$p': cannot list directory")
+        }
         qrySort(files, { a, b -> a.compareTo(b) < 0 })
         return semLoadFiles(files)
     }
     if (isFile(p)) {
-        if (!hasExtension(p, ".k")) return semLoadError("'$p' is not a .k file, a directory or a kit.toml")
+        if (!hasExtension(p, ".k"))
+            return semLoadError("'$p' is not a .k file, a directory or a kit.toml")
         val root = findProjectRoot(p)
         if (root != null) return semLoadProject(root, p)
         val files = ArrayList<String>()
@@ -964,160 +1089,56 @@ fun semanticLoadWorkspace(path: String): SemanticLoadResult {
 // ---------------------------------------------------------------------------------------------
 // The commands
 
-fun queryUsageText(): String = """
-    usage:
-      kit query symbols [FILTER] [--path P] [--all] [--json]   symbols of the workspace whose name contains FILTER;
-                with a .k file as P and no FILTER, the outline of that file; --all adds std and locals
-      kit query diagnostics [--path P] [--json]  errors and warnings of the workspace's own sources, including
-                redundant '!!', casts and safe calls, and unused imports or variables
-      kit query def     TARGET [--path P] [--json]      where a symbol is declared, its signature and documentation
-      kit query refs    TARGET [--include-decl] [--path P] [--json]   every reference to a symbol
-      kit query callers TARGET [--path P] [--json]      the declarations that use a symbol
-      kit query impls   TARGET [--path P] [--json]      the implementations of a trait or trait member
-      kit query type    TARGET [--path P] [--json]      the type, error set and type declaration at a target
-    TARGET is FILE:LINE:COL (1-based) or a symbol: Name, pkg.Name, Type.member or pkg.Type.member.
-    P is a project, a .k file or a directory (default: the target's file, or .).
-
-    """
-
-fun refactorUsageText(): String = """
-    usage:
-      kit refactor rename TARGET NEW_NAME [--path P] [--check] [--diff] [--json]   rename a symbol everywhere
-      kit refactor organize-imports [PATH...] [--path P] [--check] [--diff] [--json]   sort and prune imports
-      kit refactor stub-trait TARGET [--path P] [--check] [--diff] [--json]   stub the missing trait members of a class
-    TARGET is FILE:LINE:COL (1-based) or a symbol name (see `kit query help`).
-    Every edit is checked with the parser and the type checker before anything is written.
-    --check lists the files that would change (exit 1 if any); --diff prints unified diffs;
-    neither writes. --json prints {"ok", "changed", "applied", "files": [{"file", "diff", "editCount"}]}.
-
-    """
-
-private class QryArgs {
-    val positional = ArrayList<String>()
-    var path = ""
-    var hasPath = false
-    var asJson = false
+// The parsed options shared by `kit query`, `kit todos` and `kit refactor`; `path` is null without `--path`.
+class QryOptions(val path: String?, val asJson: Boolean) {
     var showAll = false
     var includeDecl = false
     var check = false
     var diff = false
-    var error = ""
 }
 
-private fun qryParseArgs(args: Array<String>, from: Int): QryArgs {
-    val a = QryArgs()
-    var flags = true
-    var i = from
-    while (i < args.size) {
-        val arg = args[i]
-        i++
-        if (!flags || !arg.startsWith("-") || arg == "-") {
-            a.positional.add(arg)
-        } else if (arg == "--") {
-            flags = false
-        } else if (arg == "--path" || arg == "-p") {
-            if (i >= args.size) {
-                if (a.error.isEmpty()) a.error = "$arg needs a path"
-            } else {
-                a.path = args[i]
-                a.hasPath = true
-                i++
-            }
-        } else if (arg.startsWith("--path=")) {
-            a.path = arg.substring(7)
-            a.hasPath = true
-        } else if (arg == "--json") {
-            a.asJson = true
-        } else if (arg == "--all") {
-            a.showAll = true
-        } else if (arg == "--include-decl") {
-            a.includeDecl = true
-        } else if (arg == "--check") {
-            a.check = true
-        } else if (arg == "--diff") {
-            a.diff = true
-        } else if (a.error.isEmpty()) {
-            a.error = "unknown flag '$arg'"
-        }
-    }
-    return a
-}
-
-// Reports an error (a JSON document on stdout with --json) and exits.
-private fun qryExit(command: String, asJson: Boolean, sub: String, message: String, code: Int): Nothing {
-    if (asJson) println(jsonObject().put("ok", false).put("subcommand", sub).put("error", message).toJson())
-    else {
-        eprintln("kit $command: $message")
-        if (code == 2) eprint(if (command == "query") queryUsageText() else refactorUsageText())
-    }
+// Reports an error (a JSON document on stdout with --json) and exits with status 1.
+private fun qryExit(command: String, asJson: Boolean, sub: String, message: String): Nothing {
+    if (asJson)
+        println(jsonObject().put("ok", false).put("subcommand", sub).put("error", message).toJson())
+    else eprintln("kit $command: $message")
     flushStdout()
-    exitProcess(code)
+    exitProcess(1)
 }
 
 // The workspace: --path, else the file of a FILE:LINE:COL target, else `fallback`.
-private fun qryWorkspacePath(a: QryArgs, target: String, fallback: String): String {
-    if (a.hasPath) return a.path
+private fun qryWorkspacePath(o: QryOptions, target: String, fallback: String): String {
+    val p = o.path
+    if (p != null) return p
     val file = queryTargetFile(target)
     return if (!file.isEmpty()) file else fallback
 }
 
-private fun qryLoad(command: String, a: QryArgs, sub: String, where: String): SemanticSnapshot {
+private fun qryLoad(command: String, o: QryOptions, sub: String, where: String): SemanticSnapshot {
     val loaded = semanticLoadWorkspace(where)
-    return loaded.snapshot ?: qryExit(command, a.asJson, sub, loaded.error, 1)
+    return loaded.snapshot ?: qryExit(command, o.asJson, sub, loaded.error)
 }
 
-// `kit query SUBCOMMAND ...`.
-fun cmdQuery(args: Array<String>) {
-    if (args.size < 2) {
-        eprint(queryUsageText())
-        flushStdout()
-        exitProcess(2)
-    }
-    val sub = args[1]
-    if (sub == "help" || sub == "--help" || sub == "-h") {
-        print(queryUsageText())
-        flushStdout()
-        return
-    }
-    val a = qryParseArgs(args, 2)
-    if (!a.error.isEmpty()) qryExit("query", a.asJson, sub, a.error, 2)
-    if (!queryIsSubcommand(sub)) qryExit("query", a.asJson, sub, "unknown query '$sub'", 2)
-    if (a.check || a.diff) qryExit("query", a.asJson, sub, "--check and --diff are options of `kit refactor`", 2)
-    if (a.showAll && sub != "symbols") qryExit("query", a.asJson, sub, "--all is an option of `kit query symbols`", 2)
-    if (a.includeDecl && sub != "refs") qryExit("query", a.asJson, sub, "--include-decl is an option of `kit query refs`", 2)
-    if (sub == "symbols" && a.positional.size() > 1) qryExit("query", a.asJson, sub, "symbols takes at most one FILTER", 2)
-    if (sub == "diagnostics" && !a.positional.isEmpty())
-        qryExit("query", a.asJson, sub, "diagnostics takes no TARGET (use --path P)", 2)
-    if (sub != "symbols" && sub != "diagnostics" && a.positional.size() != 1)
-        qryExit("query", a.asJson, sub, "$sub takes one TARGET (FILE:LINE:COL or a symbol name)", 2)
-    val target = if (a.positional.isEmpty()) "" else a.positional[0]
-    val where = qryWorkspacePath(a, if (sub == "symbols" || sub == "diagnostics") "" else target, ".")
-    val snap = qryLoad("query", a, sub, where)
+// `kit query SUB [TARGET]`: `target` is the FILTER of `symbols` (empty if absent) and "" for `diagnostics`.
+fun runQuery(sub: String, target: String, o: QryOptions) {
+    val where =
+        qryWorkspacePath(o, if (sub == "symbols" || sub == "diagnostics") "" else target, ".")
+    val snap = qryLoad("query", o, sub, where)
     val req = QueryRequest(sub, target)
-    req.showAll = a.showAll
-    req.includeDecl = a.includeDecl
-    req.asJson = a.asJson
-    if (sub == "symbols" && a.hasPath && isFile(a.path) && hasExtension(a.path, ".k")) req.file = a.path
+    req.showAll = o.showAll
+    req.includeDecl = o.includeDecl
+    req.asJson = o.asJson
+    val p = o.path
+    if (sub == "symbols" && p != null && isFile(p) && hasExtension(p, ".k")) req.file = p
     val outcome = queryExecute(snap, req)
-    if (!outcome.ok && !a.asJson) eprintln("kit query: ${outcome.error}")
-    else print(outcome.output)
+    if (!outcome.ok && !o.asJson) eprintln("kit query: ${outcome.error}") else print(outcome.output)
     flushStdout()
     if (outcome.exitCode != 0) exitProcess(outcome.exitCode)
 }
 
-fun todosUsageText(): String = """
-    usage: kit todos [--path P] [--json]
-    lists every call of the std `TODO(...)` function and every `TODO: text` comment (the same as
-    `TODO("text")`) in the workspace's own sources, sorted by location.
-    --json prints {"ok", "count", "todos": [{"file", "line", "col", "kind", "message", "text", "function"}]};
-    kind is "call" or "comment", message the reason ("" for `TODO()`).
-
-    """
-
 private class TodoSite(val span: Span, val kind: String, val message: String)
 
-private fun todoIsWordByte(b: Int): Boolean =
-    (b in 48..57) || (b in 65..90) || (b in 97..122) || b == 95
+private fun todoIsWordByte(b: Int): Boolean = b in 48..57 || b in 65..90 || b in 97..122 || b == 95
 
 // The reason of the call `TODO("reason")` starting at the line of `span`: the first string literal after `TODO(`.
 private fun todoCallMessage(line: String): String {
@@ -1134,16 +1155,23 @@ private fun todoCommentSites(src: SourceText, t: Trivia, out: ArrayList<TodoSite
     val text = src.textOf(t.span)
     var i = 0
     while (i + 5 <= text.length) {
-        val isTodo = text.byteAt(i).toInt() == 84 && text.substring(i, i + 5) == "TODO:" &&
-            (i == 0 || !todoIsWordByte(text.byteAt(i - 1).toInt()))
+        val isTodo =
+            text.byteAt(i).toInt() == 84 && text.substring(i, i + 5) == "TODO:" &&
+                (i == 0 || !todoIsWordByte(text.byteAt(i - 1).toInt()))
         if (!isTodo) {
             i++
             continue
         }
         var end = i + 5
         while (end < text.length && text.byteAt(end).toInt() != 10 &&
-            !(text.byteAt(end).toInt() == 42 && end + 1 < text.length && text.byteAt(end + 1).toInt() == 47)) end++
-        out.add(TodoSite(Span(t.span.fileId, t.span.start + i, 5), "comment", qryTrim(text.substring(i + 5, end))))
+            !(text.byteAt(end).toInt() == 42 && end + 1 < text.length &&
+                text.byteAt(end + 1).toInt() == 47)) end++
+        out.add(
+            TodoSite(
+                Span(t.span.fileId, t.span.start + i, 5), "comment",
+                qryTrim(text.substring(i + 5, end))
+            )
+        )
         i = end
     }
 }
@@ -1151,7 +1179,8 @@ private fun todoCommentSites(src: SourceText, t: Trivia, out: ArrayList<TodoSite
 // The calls of std's `TODO` and the `TODO:` comments in the user's own files, sorted by location.
 fun todosOutcome(snap: SemanticSnapshot, asJson: Boolean): QueryOutcome {
     val todoIds = HashSet<Int>()
-    for (d in snap.index.defs) if (d.isStdlib && d.name == "TODO" && d.containerName == "kit.core") todoIds.add(d.id)
+    for (d in snap.index.defs)
+        if (d.isStdlib && d.name == "TODO" && d.containerName == "kit.core") todoIds.add(d.id)
     val sites = ArrayList<TodoSite>()
     val seen = HashSet<Span>()
     for (r in snap.index.refs) {
@@ -1170,7 +1199,8 @@ fun todosOutcome(snap: SemanticSnapshot, asJson: Boolean): QueryOutcome {
     val array = jsonArray()
     val rows = ArrayList<ArrayList<String>>()
     val callables = HashMap<Int, ArrayList<DefSite>>()
-    for (s in sites) if (s.span.fileId !in callables) callables[s.span.fileId] = ArrayList<DefSite>()
+    for (s in sites)
+        if (s.span.fileId !in callables) callables[s.span.fileId] = ArrayList<DefSite>()
     for (c in snap.index.defs) {
         if (!analysisIsCaller(c.kind)) continue
         val list = callables[c.fileId] ?: continue
@@ -1178,40 +1208,44 @@ fun todosOutcome(snap: SemanticSnapshot, asJson: Boolean): QueryOutcome {
     }
     for (s in sites) {
         val text = if (s.kind == "call") qryLineText(snap.diags, s.span) else "TODO: ${s.message}"
-        val owner = analysisEnclosing(callables[s.span.fileId] ?: ArrayList<DefSite>(), s.span)?.qualifiedName ?: ""
-        array.add(qryPutLocation(jsonObject(), snap.diags, s.span).put("kind", s.kind).put("message", s.message)
-            .put("text", text).put("function", owner))
+        val owner =
+            analysisEnclosing(
+                callables[s.span.fileId] ?: ArrayList<DefSite>(), s.span
+            )?.qualifiedName ?:
+                ""
+        array.add(
+            qryPutLocation(jsonObject(), snap.diags, s.span)
+                .put("kind", s.kind)
+                .put("message", s.message)
+                .put("text", text)
+                .put("function", owner)
+        )
         val row = ArrayList<String>()
         row.add(qryWhere(snap.diags, s.span))
         row.add(text)
         rows.add(row)
     }
-    val out = if (asJson) jsonObject().put("ok", true).put("count", sites.size()).put("todos", array).toJson() + "\n"
-              else qryTable(rows)
+    val out =
+        if (asJson)
+            jsonObject().put("ok", true).put("count", sites.size()).put("todos", array).toJson() +
+                "\n"
+        else qryTable(rows)
     return QueryOutcome(true, 0, out, "")
 }
 
 // `kit todos [--path P] [--json]`.
-fun cmdTodos(args: Array<String>) {
-    val a = qryParseArgs(args, 1)
-    if (!a.error.isEmpty() || !a.positional.isEmpty() || a.showAll || a.includeDecl || a.check || a.diff) {
-        val message = if (!a.error.isEmpty()) a.error else "unexpected argument"
-        if (a.asJson) println(jsonObject().put("ok", false).put("error", message).toJson())
-        else {
-            eprintln("kit todos: $message")
-            eprint(todosUsageText())
-        }
-        flushStdout()
-        exitProcess(2)
-    }
-    val loaded = semanticLoadWorkspace(if (a.hasPath) a.path else ".")
-    val snap = loaded.snapshot ?: qryExit("todos", a.asJson, "todos", loaded.error, 1)
-    print(todosOutcome(snap, a.asJson).output)
+fun runTodos(o: QryOptions) {
+    val p = o.path
+    val loaded = semanticLoadWorkspace(if (p != null) p else ".")
+    val snap = loaded.snapshot ?: qryExit("todos", o.asJson, "todos", loaded.error)
+    print(todosOutcome(snap, o.asJson).output)
     flushStdout()
 }
 
 // The user's sources under the PATH arguments of `organize-imports` (all of them if none).
-private fun rfSelectFiles(snap: SemanticSnapshot, paths: ArrayList<String>, a: QryArgs): ArrayList<Int> {
+private fun rfSelectFiles(
+    snap: SemanticSnapshot, paths: List<String>, o: QryOptions
+): ArrayList<Int> {
     val all = refactorUserFiles(snap)
     if (paths.isEmpty()) {
         val onDisk = ArrayList<Int>()
@@ -1223,7 +1257,9 @@ private fun rfSelectFiles(snap: SemanticSnapshot, paths: ArrayList<String>, a: Q
     for (p in paths) {
         val dir = if (fileName(p) == "kit.toml" && isFile(p)) parentPath(p) else p
         if (isDirectory(dir)) {
-            val root = try? canonicalPath(dir) ?: qryExit("refactor", a.asJson, "organize-imports", "'$p': cannot resolve", 1)
+            val root =
+                try? canonicalPath(dir) ?:
+                    qryExit("refactor", o.asJson, "organize-imports", "'$p': cannot resolve")
             var any = false
             for (id in all) {
                 val c = try? canonicalPath(qryPath(snap.diags, id)) ?: continue
@@ -1231,84 +1267,91 @@ private fun rfSelectFiles(snap: SemanticSnapshot, paths: ArrayList<String>, a: Q
                 any = true
                 if (chosen.add(id)) ids.add(id)
             }
-            if (!any) qryExit("refactor", a.asJson, "organize-imports", "'$p' has no sources in the loaded workspace", 1)
+            if (!any)
+                qryExit(
+                    "refactor", o.asJson, "organize-imports",
+                    "'$p' has no sources in the loaded workspace"
+                )
         } else if (isFile(p)) {
             val match = semFindFile(snap, p)
-            if (!match.error.isEmpty()) qryExit("refactor", a.asJson, "organize-imports", match.error, 1)
+            if (!match.error.isEmpty())
+                qryExit("refactor", o.asJson, "organize-imports", match.error)
             if (!semanticIsUserFile(snap.program, match.fileId))
-                qryExit("refactor", a.asJson, "organize-imports", "'$p' is not one of the workspace's own sources", 1)
+                qryExit(
+                    "refactor", o.asJson, "organize-imports",
+                    "'$p' is not one of the workspace's own sources"
+                )
             if (chosen.add(match.fileId)) ids.add(match.fileId)
-        } else qryExit("refactor", a.asJson, "organize-imports", "'$p': no such file or directory", 1)
+        } else qryExit("refactor", o.asJson, "organize-imports", "'$p': no such file or directory")
     }
     qrySort(ids, { x, y -> x < y })
     return ids
 }
 
 // Prints (or writes) a refactoring's outcome and exits on failure.
-private fun rfReport(sub: String, outcome: RefactorOutcome, a: QryArgs) {
-    if (!outcome.ok) qryExit("refactor", a.asJson, sub, outcome.error, 1)
+private fun rfReport(sub: String, outcome: RefactorOutcome, a: QryOptions) {
+    if (!outcome.ok) qryExit("refactor", a.asJson, sub, outcome.error)
     val write = !a.check && !a.diff
-    if (write) for (f in outcome.files) {
-        if (!isFile(f.path)) qryExit("refactor", a.asJson, sub, "refusing to write '${f.path}': not a file on disk", 1)
-    }
+    if (write)
+        for (f in outcome.files) {
+            if (!isFile(f.path))
+                qryExit(
+                    "refactor", a.asJson, sub, "refusing to write '${f.path}': not a file on disk"
+                )
+        }
     val failures = ArrayList<String>()
     var written = 0
-    if (write) for (f in outcome.files) {
-        val err = toolWriteFileAtomic(f.path, f.updated.toByteArray(), 420)
-        if (err != null) failures.add("${f.path}: $err") else written++
-    }
+    if (write)
+        for (f in outcome.files) {
+            val err = toolWriteFileAtomic(f.path, f.updated.toByteArray(), 420)
+            if (err != null) failures.add("${f.path}: $err") else written++
+        }
     if (a.asJson) {
         val files = jsonArray()
         for (f in outcome.files)
-            files.add(jsonObject().put("file", f.path).put("diff", f.diff()).put("editCount", f.editCount))
-        val obj = jsonObject().put("ok", failures.isEmpty()).put("subcommand", sub)
-            .put("changed", outcome.files.size()).put("applied", written > 0).put("files", files)
+            files.add(
+                jsonObject().put("file", f.path).put("diff", f.diff()).put("editCount", f.editCount)
+            )
+        val obj =
+            jsonObject()
+                .put("ok", failures.isEmpty())
+                .put("subcommand", sub)
+                .put("changed", outcome.files.size())
+                .put("applied", written > 0)
+                .put("files", files)
         if (!failures.isEmpty()) obj.put("error", joinToString(failures, "\n"))
         println(obj.toJson())
     } else {
         for (f in outcome.files) {
-            if (a.diff) print(f.diff())
-            else if (a.check) println(f.path)
+            if (a.diff) print(f.diff()) else if (a.check) println(f.path)
         }
-        if (write && written > 0) for (f in outcome.files)
-            println("updated ${f.path} (${f.editCount} edit${if (f.editCount == 1) "" else "s"})")
+        if (write && written > 0)
+            for (f in outcome.files)
+                println(
+                    "updated ${f.path} (${f.editCount} edit${if (f.editCount == 1) "" else "s"})"
+                )
         for (message in failures) eprintln("kit refactor: $message")
     }
     flushStdout()
-    if (!failures.isEmpty() || (a.check && !outcome.files.isEmpty())) exitProcess(1)
+    if (!failures.isEmpty() || a.check && !outcome.files.isEmpty()) exitProcess(1)
 }
 
-// `kit refactor SUBCOMMAND ...`.
-fun cmdRefactor(args: Array<String>) {
-    if (args.size < 2) {
-        eprint(refactorUsageText())
-        flushStdout()
-        exitProcess(2)
-    }
-    val sub = args[1]
-    if (sub == "help" || sub == "--help" || sub == "-h") {
-        print(refactorUsageText())
-        flushStdout()
-        return
-    }
-    val a = qryParseArgs(args, 2)
-    if (!a.error.isEmpty()) qryExit("refactor", a.asJson, sub, a.error, 2)
-    if (sub != "rename" && sub != "organize-imports" && sub != "stub-trait")
-        qryExit("refactor", a.asJson, sub, "unknown refactoring '$sub'", 2)
-    if (a.showAll || a.includeDecl) qryExit("refactor", a.asJson, sub, "--all and --include-decl are options of `kit query`", 2)
-    if (sub == "rename") {
-        if (a.positional.size() != 2) qryExit("refactor", a.asJson, sub, "rename takes a TARGET and a NEW_NAME", 2)
-        val target = a.positional[0]
-        val snap = qryLoad("refactor", a, sub, qryWorkspacePath(a, target, "."))
-        rfReport(sub, refactorRename(snap, target, a.positional[1]), a)
-    } else if (sub == "stub-trait") {
-        if (a.positional.size() != 1) qryExit("refactor", a.asJson, sub, "stub-trait takes one TARGET", 2)
-        val target = a.positional[0]
-        val snap = qryLoad("refactor", a, sub, qryWorkspacePath(a, target, "."))
-        rfReport(sub, refactorStubTrait(snap, target), a)
-    } else {
-        val where = if (a.hasPath) a.path else if (a.positional.isEmpty()) "." else a.positional[0]
-        val snap = qryLoad("refactor", a, sub, where)
-        rfReport(sub, refactorOrganizeImports(snap, rfSelectFiles(snap, a.positional, a)), a)
-    }
+// `kit refactor rename TARGET NEW_NAME`.
+fun runRefactorRename(target: String, newName: String, o: QryOptions) {
+    val snap = qryLoad("refactor", o, "rename", qryWorkspacePath(o, target, "."))
+    rfReport("rename", refactorRename(snap, target, newName), o)
+}
+
+// `kit refactor stub-trait TARGET`.
+fun runRefactorStubTrait(target: String, o: QryOptions) {
+    val snap = qryLoad("refactor", o, "stub-trait", qryWorkspacePath(o, target, "."))
+    rfReport("stub-trait", refactorStubTrait(snap, target), o)
+}
+
+// `kit refactor organize-imports [PATH...]`.
+fun runRefactorOrganizeImports(paths: List<String>, o: QryOptions) {
+    val p = o.path
+    val where = if (p != null) p else if (paths.isEmpty()) "." else paths[0]
+    val snap = qryLoad("refactor", o, "organize-imports", where)
+    rfReport("organize-imports", refactorOrganizeImports(snap, rfSelectFiles(snap, paths, o)), o)
 }

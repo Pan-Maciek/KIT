@@ -37,13 +37,8 @@ private fun newError(message: String): Nothing {
     exitProcess(1)
 }
 
-fun cmdNew(args: Array<String>) {
-    if (args.size != 3 || (args[1] != "app" && args[1] != "lib")) {
-        printKitUsage(true)
-        exitProcess(2)
-    }
-    val kind = args[1]
-    val name = args[2]
+// `kind` is "app" or "lib" (checked by the argument parser).
+fun cmdNew(kind: String, name: String) {
     if (!validModuleName(name))
         newError("invalid module name '$name' (letters, digits, '_' and '-'; not 'std' or 'app')")
     if (isFile(name) || isDirectory(name)) newError("'$name' already exists")

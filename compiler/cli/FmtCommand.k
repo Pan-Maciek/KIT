@@ -75,7 +75,7 @@ private fun sortedUniqueFiles(files: ArrayList<String>): ArrayList<String> {
 }
 
 // The files named on the command line (or the project in the working directory).
-private fun fmtInputFiles(paths: ArrayList<String>): ArrayList<String> {
+private fun fmtInputFiles(paths: List<String>): ArrayList<String> {
     val files = ArrayList<String>()
     if (paths.isEmpty()) {
         if (isProjectPath(".")) {
@@ -176,37 +176,11 @@ private fun fmtInputText(path: String, original: String, fix: Boolean): String? 
     return result
 }
 
-// `kit fmt [--fix] [--check] [--diff] [--stdin | --stdout] [paths...]`.
-fun cmdFmt(args: Array<String>) {
-    var check = false
-    var diff = false
-    var stdin = false
-    var stdout = false
-    var fix = false
-    val paths = ArrayList<String>()
-    var i = 1
-    while (i < args.size) {
-        val a = args[i]
-        if (a == "--check") {
-            check = true
-        } else if (a == "--diff") {
-            diff = true
-        } else if (a == "--stdin") {
-            stdin = true
-        } else if (a == "--stdout") {
-            stdout = true
-        } else if (a == "--fix") {
-            fix = true
-        } else if (a.startsWith("-")) {
-            eprintln("kit fmt: unknown flag '$a'")
-            printKitUsage(true)
-            exitProcess(2)
-        } else {
-            paths.add(a)
-        }
-        i++
-    }
-
+// `kit fmt [--fix] [--check] [--diff] [--stdin | --stdout] [paths...]`, after argument parsing.
+fun cmdFmt(
+    check: Boolean, diff: Boolean, stdin: Boolean, stdout: Boolean, fix: Boolean,
+    paths: List<String>
+) {
     if (stdin && stdout) fmtUsage("--stdin and --stdout cannot be combined")
     if (stdin && !paths.isEmpty()) fmtUsage("--stdin takes no file arguments")
     if (stdout && (check || diff)) fmtUsage("--stdout cannot be combined with --check or --diff")

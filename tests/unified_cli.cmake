@@ -178,7 +178,7 @@ endif()
 # usage errors: exit 2
 execute_process(COMMAND ${KIT_SELF} fmt --bogus
                 OUTPUT_VARIABLE bogus_out ERROR_VARIABLE bogus_err RESULT_VARIABLE bogus_rc)
-if(NOT bogus_rc EQUAL 2 OR NOT bogus_err MATCHES "kit fmt: unknown flag '--bogus'")
+if(NOT bogus_rc EQUAL 2 OR NOT bogus_err MATCHES "error: unknown option '--bogus'")
   message(FATAL_ERROR "fmt --bogus: rc=${bogus_rc}\n${bogus_err}")
 endif()
 run_expect("fmt --stdout --check" 2 ""
