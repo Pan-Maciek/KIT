@@ -4,7 +4,8 @@
 
 - Contract blocks (§3), with `result` in `ensures`.
 - Purity is inferred for the optimizer and declared for contracts (§4).
-- An unproven fact is a compile error, never a runtime check.
+- An unproven obligation is a compile error, never a fallback runtime check. Unchecked
+  entry points have an explicit boundary rule (§3).
 - Contracts and strict mode are opt-in, meant for performance-critical code and critical
   business logic. `std` is not strict by default.
 - Inferred effects ship first, then contracts (§9).
@@ -25,9 +26,9 @@ then uses the proven facts at every tier, with no guard and no deopt.
 
 **Goals**
 
-- **Static guarantees.** A stated fact is proven for every execution that reaches it, or the
-  program does not compile. A fact is never "probably true" and never silently turned into a
-  runtime check.
+- **Static guarantees.** Given the boundary guarantees in §3, a stated fact must hold for
+  every execution that reaches it, or the program does not compile. The checker never
+  silently turns a failed proof into a runtime check.
 - **Better code from proofs, not bets.** Proven facts remove bounds, null, division-by-zero,
   cast, `opt.unwrap` and negative-length checks. They give range facts for strength reduction
   and are the non-null contract that [design.md](design.md#generic-dictionaries-and-capabilities)
@@ -43,7 +44,7 @@ then uses the proven facts at every tier, with no guard and no deopt.
 **Non-goals**
 
 - A general theorem prover (Coq/Lean). There are no user tactics and no higher-order logic.
-- Total correctness. Termination is not proven, except for `pure` functions (§4).
+- Total correctness. Only `pure` functions require a termination proof (§4).
   Stack overflow and out-of-memory stay possible.
 - Mandatory annotations. Code without contracts compiles and runs exactly as it does today.
 
@@ -51,11 +52,11 @@ then uses the proven facts at every tier, with no guard and no deopt.
 
 These follow kit's existing bets.
 
-1. **Erasure.** Removing every contract from a program that checks must not change its
-   behavior. A contract block never runs. This is the same rule as "adding the explicit
-   promise must not change runtime semantics" for conformance.
+1. **Erasure.** Removing contracts must not change the behavior of checked code. The one
+   production exception is the entry check for callers outside the proof system (§3).
+   Debug assertions (`--check-facts`) are separate instrumentation.
 2. **Unproven means an error, not a check.** If the checker cannot prove an obligation, it
-   reports a compile error with a counterexample. The programmer fixes it the way they fix a
+   reports a compile error, with a model when available (§8). The programmer fixes it like a
    nullability error: add a test (`if`, `check`, early `return`), weaken the claim, or
    strengthen a precondition. A test establishes the fact afterwards, as a smart cast does.
 3. **Facts are not bets.** Proven facts and profile speculation stay in separate lanes:
@@ -66,12 +67,12 @@ These follow kit's existing bets.
    | Holds for | every execution | executions seen so far |
    | JIT cost | none: the check is deleted | guard + deopt entry |
    | Tiers | all (T0, precompiled, T2, T3) | T3 only |
-   | Wrong means | a compiler bug (`--check-facts` catches it) | a deopt |
+   | Wrong means | a compiler bug or broken trusted promise | a deopt |
 
    A profile never becomes a fact, and a fact never needs a deopt.
-4. **A small trusted kernel.** The solver searches for proofs and is untrusted. It emits a
-   certificate per obligation, and a small kernel in the verifier checks that certificate
-   without searching. The JIT trusts only facts the kernel accepted (de Bruijn criterion).
+4. **A small trusted kernel.** The solver and verification-condition generator are untrusted.
+   The verifier checks each certificate against the linked IR, including the origin of
+   every hypothesis (§5). The JIT trusts only facts the kernel accepted.
 5. **Modular.** A function is checked against its own body and the *contracts* of what it
    calls, never their bodies. The only exception is `pure fun` bodies, which specs unfold.
    Checking is per function, parallel, and cached by fingerprint.
@@ -102,16 +103,17 @@ fun clamp(x: Int, lo: Int, hi: Int): Int {
 }
 ```
 
-- `requires(P)` is proven at every call site and assumed in the body.
-- `ensures(P)` is proven at every `return` and assumed by callers. Inside it, `result` is the
-  return value and `old(e)` is `e` evaluated at entry.
+- `requires(P)` is proven at every checked call site and assumed in the body.
+- `ensures(P)` is proven at every successful `return` and assumed only on the caller's
+  success edge, never on an error or exception edge. Inside it, `result` is the return
+  value and `old(e)` is `e` evaluated at entry.
 - Several clauses of the same kind are a conjunction, and comparison chains (`0 <= i < n`)
   work as usual.
 
 ### Rules for the block
 
 - **It is a declaration, not a statement.** It must be the first thing in a block body, at
-  most one per body. It never runs and is erased from the IR. `kit doc`, `kit query`, the LSP
+  most one per body. Lowering records it as metadata (§5). `kit doc`, `kit query`, the LSP
   hover and `.klib` signatures show it as part of the declaration.
 - **Only clauses.** The block may contain only `requires`, `ensures`, `invariant` and
   `decreases` clauses, each with a single spec expression (see "Spec vocabulary" below). These
@@ -125,17 +127,22 @@ fun clamp(x: Int, lo: Int, hi: Int): Int {
   the signature line is converted to a block body.
 
   ```kotlin
-  trait Shape {
-      fun area(): Double contract { ensures(result >= 0.0) }
+  trait Buffer {
+      fun size(): Int contract { ensures(result >= 0) }
 
-      fun scale(k: Double): Shape
+      fun discard(limit: Int): Int
           contract {
-              requires(k > 0.0)
-              ensures(result.area() >= 0.0)
+              requires(limit >= 0)
+              ensures(0 <= result <= limit)
           }
   }
 
-  pure fun at(a: Array<Int>, i: Int): Int contract { requires(0 <= i < a.size) } = a[i]
+  pure fun at(a: ImmutableArray<Int>, i: Int): Int {
+      contract { requires(0 <= i < a.size) }
+      return a[i]
+  }
+
+  pure fun half(n: Int): Int contract { requires(n >= 0) } = n / 2
   ```
 
 | Where | Allowed clauses |
@@ -143,7 +150,7 @@ fun clamp(x: Int, lo: Int, hi: Int): Int {
 | `fun`, method, `constructor fun` | `requires`, `ensures`; `decreases` on recursive `pure fun` |
 | trait method | `requires`, `ensures` |
 | `while`, `do`, `for` body | `invariant` |
-| `class` / `struct` body | `invariant` |
+| immutable `struct` body | `invariant` (classes deferred; see below) |
 
 ### Call sites and flow facts
 
@@ -188,11 +195,16 @@ fun lowerBound(a: Array<Int>, key: Int): Int {
 Division and remainder by constants are linearized: `q = d / 2` with `d >= 0` becomes
 `2q <= d < 2q + 2`. This is why `mid` needs no hint.
 
-A contract block constrains the **boundary** of its scope, not every point inside it. A loop
-invariant holds at the loop head: before the first iteration, after every iteration (when
-the condition is tested again), and so after the loop. Inside the body it may be broken
-for a while. In `lowerBound`, nothing needs to hold between `lo = mid + 1` and the next
-test. Likewise, `requires` holds at entry and `ensures` at each `return`.
+A loop invariant holds at the loop head, not at every point in the body. Prove it on
+initial entry and on **every back edge**, including paths through `continue` after any
+loop update. Inside the body it may be temporarily false.
+
+- A false condition exits with the facts established on that edge. For `while`, this
+  includes head facts preserved by the test. For `do`, the test follows the body.
+- A `break` bypasses the head. It carries only facts proven at the break. After the loop,
+  keep only facts established on every incoming exit, including zero iterations if possible.
+- A `return` must meet the function's postcondition. Error and exception edges carry the
+  state at the exit to their handlers, not an assumed loop invariant.
 
 ### Type invariants
 
@@ -208,17 +220,21 @@ it (except under `--check-facts`):
 
 - **Construction sites are obligations.** For a primary-constructor struct the invariant acts
   as a `requires` on the constructor: `Range(0, a.size)` is proven, while `Range(s, e)` needs
-  a test first. A class with `init` blocks proves it at the end of construction, and
-  construction code may not assume it before then.
+  a test first.
 - **Every read assumes it.** Any `r: Range` (parameter, field, array element) carries
   `0 <= r.start <= r.end`, so `r.length >= 0` and `Array<Int>(r.length)` needs no
   negative-length check.
-- **Nothing breaks it later.** In phase 1, invariants may mention only `val` fields of
-  `readonly` types or structs, and copies preserve them. A `var` field can change behind an
-  alias, so an invariant over it needs effect reasoning (phase 4).
+- **Nothing breaks it later.** Initially only immutable structs qualify. Clauses may depend
+  only on stable values. A `val` reference does not make its referent immutable.
 
-Without `0 <= start`, the checker rejects `length`: `start = Int.MIN_VALUE,
-end = Int.MAX_VALUE` wraps.
+**Classes are deferred.** The [legacy constructor path](../internals/ir.md#readonly-fields)
+can pass a half-built `this` to a method before an `init` block finishes. Proving the
+invariant only at constructor return would let that method assume a false fact. Require
+verified initialization and proof of the invariant before the first escape, including
+virtual calls, on every construction path before admitting class invariants.
+
+Without `0 <= start`, the checker cannot prove `length >= 0`: `start = Int.MIN_VALUE,
+end = Int.MAX_VALUE` wraps. Wrapping itself is not a trap.
 
 Some values are made without a constructor. Each needs a rule:
 
@@ -235,8 +251,8 @@ Some values are made without a constructor. Each needs a rule:
 The following can appear in clauses:
 
 - Integer and boolean expressions over parameters, locals in scope, `result`, and `old(e)`.
-- `a.size` / `s.length` (immutable, so always stable) and `val` fields of readonly
-  objects and structs.
+- `a.size` / `s.length` (immutable, so always stable) and stable `val` fields of immutable
+  structs. Class fields require the construction guarantee above.
 - `x != null`, `x is T`.
 - Calls to `pure fun`s and `pure val` getters (§4).
 
@@ -252,47 +268,64 @@ The following can appear in clauses:
 
 ### Boundaries
 
-These are the only places a fact is *assumed* without proof. Each is explicit:
+The checker distinguishes trusted promises, checked entry points and calls without contracts:
 
 - **Externs** (`@Native`, `@C`, `@Intrinsic`): a contract on an extern is marked
   `@Trusted`. With `--check-facts` it is checked at runtime (§7).
-- **Entry points** (`main`, `@Test`, `indy` targets, anything reachable without a checked call
-  site): their `requires` becomes a real check at entry, emitted by the compiler.
-- **Closures:** phase 1 function types carry no contracts, so facts do not cross a closure
-  call. A lambda's body is checked with no assumptions about its parameters. (`pure` does
-  cross; see §4.)
+- **Entry points** (`main`, `@Test`, `indy` targets, anything reachable without a checked
+  call site): the compiler checks `requires` at runtime before entering the verified body
+  from an unchecked caller. This is determined by the entry path, never by solver failure.
+  Checked callers still have to prove the precondition. Reject an entry precondition that
+  cannot be evaluated at that boundary.
+- **Closures:** function types carry no pre- or postconditions. A lambda's body is checked
+  without assumptions about its parameters beyond their types. A target with `requires`
+  needs a wrapper that proves it before the call. `pure` can cross this boundary in P4 (§4).
 
 ## 4. Purity
 
 ### Inferred effects (for the optimizer)
 
-The compiler computes five bits for every function, bottom-up over the call graph:
+The compiler computes six **may-effect** bits per function. A clear bit is a guarantee;
+an unknown effect sets the bit.
 
-| Effect bit | Reuse result (CSE) | Delete unused call | Hoist out of loop |
-|---|---|---|---|
-| writes existing memory | must be clear | must be clear | must be clear |
-| reads mutable state (`var` fields, globals, array elements) | must be clear (or nothing written in between) | — | must be clear (or loop-invariant) |
-| allocates an identity-visible object (`===` differs) | must be clear | — | must be clear |
-| may trap | — | must be clear | must be clear, or the loop proven to run |
-| may not terminate | — | must be clear | must be clear |
+- Writes existing memory, including through aliases, byrefs or captured variables.
+- Reads mutable state, including globals, mutable array elements and fields that might
+  still be under construction.
+- Allocates an identity-visible object (`===` can distinguish repeated calls).
+- Interacts with the outside world or scheduler, including I/O, time, randomness,
+  synchronization and suspension.
+- May trap or throw, including implicit checks and initialization triggered by the call.
+- May not terminate. Set this for recursive cycles and every loop without a termination
+  proof. Non-recursive functions can still loop forever.
 
-Recursive cycles get "may not terminate". Thanks to the closed world, a trait call gets the
-intersection over every implementation it might reach, and an unknown closure gets "unknown".
-The summaries go into the image beside the facts table. The verifier **recomputes** them
-instead of trusting them, since that's a cheap pass over the IR.
+Start with local effects and propagate by **union** to a fixed point over the linked call
+graph. A virtual or trait call takes the union over all possible targets: one writer makes
+the call a possible writer. Include effects of dispatch itself, such as a receiver check.
+Unknown targets, unclassified operations and externs without a trusted summary get all
+bits set. The verifier recomputes summaries from linked IR before accepting them in the
+image, so adding an implementation cannot leave callers with stale guarantees.
 
-The JIT then extends local value numbering, LICM and dead-code removal from instructions to
-`call`. `Int` arithmetic like `x*y + x*y` is already numbered within a block, so the gain is
-for calls:
+P1 starts conservatively: require **all six bits clear** for each transformation. Preserve
+argument evaluation and any checks at the call site. Enable the transformations in order:
+
+1. **Reuse (CSE):** the first successful call dominates the second, with the same target,
+   type arguments, receiver and argument values.
+2. **Delete:** the result is unused, including any error outcome. Do not remove control
+   flow that distinguishes success from failure.
+3. **Hoist (LICM):** the target and operands are loop-invariant and available at the
+   destination. Never hoist a potentially trapping call in P1. A nonempty loop can skip
+   the call, or perform an observable write before it throws.
+
+For calls meeting these conditions:
 
 ```kotlin
 v.length() + v.length()                   // one call
 a * b + a * b                             // struct `operator fun times`: one call
-for (i in 0..<n) s += xs[i] * scale(k)    // scale(k) hoisted when it cannot trap
+for (i in 0..<n) s += xs[i] * scale(k)    // scale(k) hoisted
 ```
 
-Inlining already covers tiny functions. Inferred purity helps with bodies too big to inline,
-recursive functions, T0 and precompiled code, and reuse across blocks.
+Inlining already covers tiny functions. Inferred purity also helps with bodies too big
+to inline, and allows reuse across blocks.
 
 Inferred effects are an implementation fact. Editing the body may lose them, which may make
 code slower but never breaks another module.
@@ -305,19 +338,22 @@ pure fun inBounds(a: Array<Int>, i: Int): Boolean = 0 <= i < a.size
 
 `pure` is a checked promise:
 
-- It writes no existing memory.
+- It writes no existing memory and has no external or scheduler effects.
 - It reads no mutable state, so its result depends only on its arguments.
 - It allocates nothing identity-visible.
-- It terminates: it is non-recursive, or recursive with a `decreases` clause.
+- It terminates under its `requires`. Prove termination of every loop and every callee.
+  Initially accept only loops with a proven finite trip count and reject recursion. In P4
+  a recursive cycle needs a well-founded `decreases` measure proven to decrease on every
+  recursive step, including mutual recursion. An annotation alone proves nothing.
 - It cannot trap under its own `requires`. Its body is checked as in strict mode (§7): every
   index, division, `!!`, cast and unwrap is proven safe, and it has no `throw` and no failing
   `check`. It may still return error values (`E!T`).
 
-So a spec never traps. Calling a `pure fun` inside a spec only means proving its `requires`,
-the same obligation as any call. The optimizer may delete or hoist a pure call whose
-`requires` is proven, not only reuse it. Only `pure` functions may appear in specs. `pure` is
-part of the exported contract, so removing it is an API change. An erased build still calls
-`pure` functions as ordinary functions.
+Every spec expression must itself be well-defined. Prove each division safe and each
+`pure fun` call's `requires` on the path where it is evaluated. The optimizer may use a
+conditional guarantee only where its precondition holds, including at a proposed hoist
+destination. `pure` is part of the exported contract, so removing it is an API change.
+An erased build still calls `pure` functions as ordinary functions.
 
 ### Properties
 
@@ -340,7 +376,7 @@ Write it only where the callee **relies** on purity. It doesn't help optimize, b
 inference already sees the lambda after inlining:
 
 ```kotlin
-pure fun all(a: Array<Int>, p: pure (Int) -> Boolean): Boolean   // usable in specs
+pure fun all(a: ImmutableArray<Int>, p: pure (Int) -> Boolean): Boolean
 fun <K, V> memoize(f: pure (K) -> V): (K) -> V                    // caching is only correct if pure
 fun <T> parallelMap(xs: List<T>, f: pure (T) -> T): List<T>       // reordering is only safe if pure
 ```
@@ -353,15 +389,17 @@ exactly when its lambda is would need effect polymorphism, modeled on error poly
 
 ### Logic
 
-The logic is quantifier-free and decidable:
+The core logic is quantifier-free and decidable. Bounded array predicates are a separate
+extension (§9), not an assumption of the core solver.
 
 - **Linear integer arithmetic** over mathematical integers. Each `Int`/`Long`/`UInt`/`ULong`
   term carries its range as an axiom.
 - **Equality with uninterpreted functions** for `size`, `val` fields and opaque calls.
   Congruence closure exchanges equalities with arithmetic (Nelson–Oppen).
 - **Booleans, nullness and type tests** as propositional atoms.
-- **`pure fun` calls** are unfolded when non-recursive. Recursive ones are uninterpreted
-  functions constrained by their `ensures`.
+- **`pure fun` calls** with a known, non-recursive body can be unfolded. Record every
+  unfolded body as a proof dependency (§6). Otherwise use an uninterpreted function
+  constrained by the declared `ensures`.
 
 **Wrapping arithmetic.** IR `add`/`sub`/`mul` wrap ([ir.md](../internals/ir.md)). When a spec or
 fact uses `x + y`, the checker emits a *no-wrap obligation*. If that obligation is proven, the
@@ -373,15 +411,16 @@ proven this way are also reusable by the JIT (`nowrap` below).
 
 The checker runs on **lowered IR**, after lowering and before verification, not on the AST:
 
-- Facts are about the instructions the JIT will run, so a lowering bug cannot create a false
-  fact.
+- Facts describe the instructions the JIT will run. Correctly translating the source
+  contract to IR remains the responsibility of lowering.
 - Facts attach to instruction indices, which is what the JIT and image need.
 - Diagnostics map back through [source positions](../internals/ir.md#source-positions).
 
-Lowering keeps contract clauses as side-table entries on the function and the loop headers,
-not as instructions. The checker builds SSA in memory (as `jit/ssa.cpp` does, but in kit
-under `compiler/proof/`) and generates verification conditions by strongest postcondition
-along the dominator tree. It cuts loops at their headers, using invariants.
+Lowering keeps clauses in a side table on functions and loop headers. Only boundary
+checks and debug assertions generate instructions. The checker builds SSA in memory (as
+`jit/ssa.cpp` does, but in kit under `compiler/proof/`) and generates verification
+conditions over the control-flow graph. It merges incoming states at joins, including
+error and exception paths, and cuts loops at their headers using invariants.
 
 ### Loop invariant inference
 
@@ -410,16 +449,37 @@ not "unproven". That way the verdict never depends on machine speed.
 
 ### Certificates and the kernel
 
-For each obligation, the solver emits a certificate that the kernel
-(`compiler/verify/VerifyProof.k`) checks in linear time:
+A certificate must prove a fact **at a particular instruction**, not just a formula supplied
+by the solver. For example, a valid proof of `i < a.size` cannot justify a load from `b`,
+or even a load from `a` after `i` has been reassigned.
 
-- **Infeasibility over the rationals:** Farkas multipliers. A non-negative combination of the
-  hypotheses sums to `0 < c` with `c <= 0`.
+The kernel (`compiler/verify/VerifyProof.k`) checks two things without searching:
+
+1. **IR to obligation.** Starting from verified linked IR and contract metadata, derive the
+   required conclusion from the instruction and its operands. Check register definitions
+   and SSA versions, branch conditions, all incoming edges at joins, and the state visible
+   to error and exception handlers. Check loop initiation and preservation on every back
+   edge. A call may contribute a postcondition only on success, with the actual arguments
+   substituted and its precondition discharged. Check entry assumptions against callers
+   or boundary checks, and validate any unfolding against the linked body. No hypothesis
+   is valid merely because the producer listed it.
+2. **Obligation to proof.** Replay the certificate using only those hypotheses. Reject
+   missing cases, mismatched conclusions and unsupported steps. Use exact arithmetic so
+   overflow in the verifier cannot validate an invalid certificate.
+
+Certificate forms grow with the solver:
+
+- **Difference logic (P2):** paths of justified inequalities whose weights imply the
+  requested bound, or a negative cycle proving a path unreachable.
+- **Branch and null facts (P2):** checked tests and case splits covering every predecessor.
+- **Infeasibility over the rationals:** Farkas multipliers. A non-negative combination of
+  inequalities yields a contradiction, e.g. `0 <= -1`.
 - **Integer splits:** a tree of `x <= k ∨ x >= k+1` cases with a Farkas leaf at each end.
 - **Equalities:** chains of congruence steps.
 
-The kernel does not search and has no heuristics. It is the only proof code that must be
-correct, so it gets an exhaustive test suite of its own.
+Both the IR rules and certificate replay are trusted. The producer's SSA builder,
+invariant inference, verification-condition generator and solver are not. A rejected
+certificate never authorizes a JIT optimization.
 
 ## 6. What the compiler and JIT get
 
@@ -439,15 +499,22 @@ Each function body gets a verified table of facts, keyed by instruction index:
 Beside it, each body has its effect summary (§4).
 
 The `kNonNull`/`kInBounds` instruction flags stay forbidden in IR text and images, as today.
-The table is a separate image section the verifier checks: the kernel accepted the facts, and
-the indices name instructions of the right kind. The loader then sets the flags on the code it
-hands the JIT. The table is part of the implementation fingerprint
+The verifier admits a fact to the image table only after the kernel checks it against the
+final linked instruction (§5). The loader sets flags on the code it hands the JIT from
+that verified table. The table is part of the implementation fingerprint
 ([build facts](design.md#build-facts-and-stable-identities)). Contract blocks and `pure` are
 part of the exported-contract fingerprint, so changing a `requires` recompiles dependents.
 
-Certificates are dropped from images by default. `kit build --keep-proofs` keeps them, and
-`.klib` bundles always carry them, so the linker re-checks facts from code it did not compile
-instead of trusting the producer.
+The proof cache key also includes the implementation fingerprints of all bodies unfolded
+by the proof, transitively. Changing a helper's body invalidates proofs that unfolded it
+even when its signature and contract are unchanged. Callers using only its declared
+contract need no new proof for that edit.
+
+`.klib` bundles always carry certificates. The linker rechecks them against the linked
+program, including proof dependencies, before stripping certificates from the final image
+unless `kit build --keep-proofs` is set. A stripped image relies on the VM's existing
+[verified-input assumption](../internals/ir.md#execution); its table alone is not a proof
+that another linker can import.
 
 ### Consumers
 
@@ -467,24 +534,35 @@ instead of trusting the producer.
 ## 7. Safety and testing
 
 - **Strict mode.** `[proofs] strict = true` in `kit.toml`, or `@Strict` on a declaration,
-  turns every *implicit* trap into an obligation: array index, `!!`, null dereference, division,
-  cast and unwrap. Each one must be proven, or written as an explicit `check` / `if` /
-  error return. A strict module never raises an implicit `IndexOutOfBoundsException` or NPE.
+  turns each *implicit* trap in the checked body into an obligation: array index, negative
+  length, `!!`, null dereference, division, cast and unwrap. Prove it safe or handle it
+  explicitly with `check`, `if` or an error return. Strictness alone does not guarantee
+  that a non-strict callee cannot throw.
 - **`--check-facts`** (debug): every fact becomes a runtime assertion that traps with
   `proof violated: <fact> at <pos>`. Run the suite with it to catch solver, kernel or lowering
   bugs.
 - **`KIT_TRUST_FACTS=0`**: the JIT ignores the table and the effect summaries. This is the
   oracle, like `KIT_SSA=0`. VM tests compare outcomes with and without facts over the
   `jit_tier_up` threshold matrix.
+- **P1 release gate:** compare return values, output, writes and exception order with each
+  transformation enabled and disabled. Include mixed-effect trait targets, unknown closures,
+  I/O, and a conditional throwing call in a nonempty loop. Check that a non-recursive
+  infinite loop retains its may-not-terminate bit and its call survives dead-code removal
+  by inspecting the optimized IR, not by waiting for a timeout.
+- **Kernel rejection tests:** keep a valid arithmetic proof but change its array operand,
+  redefine the index, omit a predecessor or `continue` edge, use a success fact in a
+  handler, or change an unfolded dependency. Reject each stale or incomplete proof.
 - **What is not covered:** `@Trusted` externs, `unsafeFreeze`, stack overflow and OOM. Data
-  races on `var` fields also break facts. This is why phase 1 facts are about locals,
-  immutable sizes and `val` fields only. It stays sound when green threads gain parallel
-  mutators.
+  races on mutable state also break facts. P2 relies only on local values, immutable sizes
+  and nullness, not on mutable memory remaining unchanged across calls.
 
 ## 8. Tooling
 
-- Diagnostics `unproven` (with a counterexample model), `not-inductive`, `too-complex`,
-  `not-pure` and `trusted-boundary` go through `kit query diagnostics` and the LSP.
+- Diagnostics `unproven`, `not-inductive`, `too-complex`, `not-pure` and `trusted-boundary`
+  go through `kit query diagnostics` and the LSP. Label a model a **counterexample** only
+  after validating that the input really violates the obligation under IR semantics.
+  Unknown wrapping results and opaque calls can produce spurious models; label those
+  **possible counterexamples**. A budget exhaustion is not evidence of a failing input.
 - A `redundant-check` analysis warning flags a `check`/`require`/`if` that is already proven.
   `kit fmt --fix` can remove it.
 - `kit query facts FILE:LINE:COL` lists the facts at a point, and `kit query effects SYMBOL`
@@ -500,9 +578,13 @@ instead of trusting the producer.
 
 | Phase | Scope | Payoff |
 |---|---|---|
-| **P1** | Inferred effect summaries (§4) in the image, recomputed by the verifier; call value numbering, LICM and dead-call removal in the JIT; `kit query effects`; `getter-writes` lint; `KIT_TRUST_FACTS=0` | Cheaper calls in all existing code, with no new syntax and no seed promotion |
-| **P2** | Contract blocks with `requires`/`ensures` over ints, sizes and nullness; flow facts; difference-logic solver; `facts` table + kernel; T0/T2/T3 consumption; `--check-facts` | Bounds/null checks gone wherever stated |
-| **P3** | `pure fun` / `pure val` in specs; Simplex + branch-and-bound with Farkas certificates; `invariant` on loops and types; trait contracts; strict mode; bounded quantifiers over immutable arrays (`all(a) { it >= 0 }`, `sorted(a)`); counterexamples in the LSP | Critical modules with no implicit traps; sortedness-dependent algorithms |
+| **P1a** | Conservative effect summaries in the image, recomputed by the verifier; `kit query effects`, `getter-writes`, `KIT_TRUST_FACTS=0` and differential tests | Inspect effects before changing generated code |
+| **P1b** | Enable call CSE, then dead-call removal, then nontrapping LICM under §4; pass the §7 gate for each | Cheaper calls in existing code |
+| **P2** | `requires`/`ensures` over integers, immutable sizes and nullness; flow facts, difference logic, IR-checked certificates, `facts` table, `--check-facts` | Elide verified bounds/null checks in T0, precompiled code, T2 and T3 |
+| **P3a** | Simplex, integer splits, Farkas certificates, loop invariants and model diagnostics | Prove arithmetic such as `lowerBound` |
+| **P3b** | Non-recursive `pure fun` / `pure val`, unfolding dependencies, immutable struct invariants and trait contracts | Reusable specifications and valid-by-construction values |
+| **P3c** | Strict mode for implicit traps | Opt-in checks for critical modules |
+| **P3d** | Separate solver and certificate rules for bounded predicates over immutable arrays (`sorted(a)`) | Sortedness-dependent algorithms |
 | **P4** | `pure (T) -> R`; recursive `pure fun` with `decreases`; `proof fun` lemmas (ghost, erased) | Facts through higher-order code |
 | **P5** | Facts over `var` fields and mutable arrays, using the effect summaries; bit-precise reasoning for `xor`/`and`/shifts | Facts survive calls; hashing and bit tricks |
 
@@ -511,5 +593,11 @@ seed first (AGENTS.md).
 
 ## 10. Open questions
 
-None at the moment. Detailed design questions belong to each phase, starting with P1's effect
-summaries.
+- **Before P1b:** Which intrinsics and runtime calls get audited summaries? Until classified,
+  they retain all effects. Which loop shapes, if any, merit an early termination proof?
+- **Before P2:** Should certificates carry checked SSA mappings or should the verifier
+  reconstruct them? How much replay work and certificate space do real `.klib`s need?
+- **Before class invariants:** Which construction paths can prove initialization and the
+  invariant before `this` escapes? See [object construction](object-construction.md).
+- **Before P3d:** Which bounded predicates admit deterministic, checkable proofs without
+  enumerating array elements? Keep unsupported predicates outside the spec vocabulary.
