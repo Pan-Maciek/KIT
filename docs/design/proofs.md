@@ -108,14 +108,13 @@ fun clamp(x: Int, lo: Int, hi: Int): Int {
   four names are keywords only inside `contract { }`.
 - **Functions without a block body.** A trait method without a body puts the block after its
   signature. An expression-bodied function with a contract must use a block body.
-  `kit fmt` always puts a trailing block on its own continuation line, indented one level,
-  so it never reads as a body. It keeps a single clause on that line and breaks several
-  clauses one per line:
+  `kit fmt` keeps a single-clause block on the signature line when it fits. Otherwise it
+  moves the block to its own continuation line, indented one level, with one clause per line,
+  so a long block never reads as a body:
 
   ```kotlin
   trait Shape {
-      fun area(): Double
-          contract { ensures(result >= 0.0) }
+      fun area(): Double contract { ensures(result >= 0.0) }
 
       fun scale(k: Double): Shape
           contract {
