@@ -108,10 +108,20 @@ fun clamp(x: Int, lo: Int, hi: Int): Int {
   four names are keywords only inside `contract { }`.
 - **Functions without a block body.** A trait method without a body puts the block after its
   signature. An expression-bodied function with a contract must use a block body.
+  `kit fmt` always puts a trailing block on its own continuation line, indented one level,
+  so it never reads as a body. It keeps a single clause on that line and breaks several
+  clauses one per line:
 
   ```kotlin
   trait Shape {
-      fun area(): Double contract { ensures(result >= 0.0) }
+      fun area(): Double
+          contract { ensures(result >= 0.0) }
+
+      fun scale(k: Double): Shape
+          contract {
+              requires(k > 0.0)
+              ensures(result.area() >= 0.0)
+          }
   }
   ```
 
@@ -174,10 +184,32 @@ struct Range(val start: Int, val end: Int) {
 }
 ```
 
-Each constructor proves the invariant, and every read assumes it. In phase 1, invariants may
-mention only `val` fields of `readonly` types or structs. A `var` field can change behind an
-alias, so an invariant over it needs effect reasoning (phase 4). Without `0 <= start`, the
-checker rejects `length`: `start = Int.MIN_VALUE, end = Int.MAX_VALUE` wraps.
+An invariant costs nothing at runtime. It is proven statically, and no code is emitted for
+it (except under `--check-facts`):
+
+- **Construction sites are obligations.** For a primary-constructor struct the invariant acts
+  as a `requires` on the constructor: `Range(0, a.size)` is proven, while `Range(s, e)` needs
+  a test first. A class with `init` blocks proves it at the end of construction, and
+  construction code may not assume it before then.
+- **Every read assumes it.** Any `r: Range` (parameter, field, array element) carries
+  `0 <= r.start <= r.end`, so `r.length >= 0` and `Array<Int>(r.length)` needs no
+  negative-length check.
+- **Nothing breaks it later.** In phase 1, invariants may mention only `val` fields of
+  `readonly` types or structs, and copies preserve them. A `var` field can change behind an
+  alias, so an invariant over it needs effect reasoning (phase 4).
+
+Without `0 <= start`, the checker rejects `length`: `start = Int.MIN_VALUE,
+end = Int.MAX_VALUE` wraps.
+
+Some values are made without a constructor. Each needs a rule:
+
+- **Zero/default values** (zeroed storage, the IR's `default`, registers read before being
+  written): the compiler checks the invariant against the type's zero value. If it fails, the
+  type has no default. It cannot be zero-initialized, and an array of it needs an init lambda.
+- **`bytes.asRef<T>(i)`** reinterprets raw bytes, so it is rejected for types with invariants.
+  A checked variant could test the invariant and return an error.
+- **`@C` / FFI structs** are `@Trusted` boundaries, like externs.
+- **Unboxing** (`boxed as Range`) is safe: the box was made from a real `Range`.
 
 ### Spec vocabulary
 
@@ -456,5 +488,6 @@ New syntax used in `compiler/` or `driver/` needs a promoted seed first (AGENTS.
 2. **Certificates in images.** Proposed: off by default, always on in `.klib`. Should
    `kit build` keep them so a loader can re-check a downloaded executable?
 3. **Expression bodies.** Proposed: a function with a contract needs a block body. The
-   alternative is allowing `fun f(...): R contract { ... } = expr`, as for trait methods.
+   alternative is the trailing form used for trait methods, with `= expr` on the line after
+   the contract.
 4. **`val` getters that write.** Not a language rule (§4). Should there be a lint?
