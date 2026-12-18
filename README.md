@@ -137,6 +137,12 @@ GC flags (`--gc-stress`, `--gc-stats`, heap sizes / `KIT_*`):
 
 ## Build from source
 
+**Git LFS:** this repo stores `bootstrap/**` (including the seed `bootstrap/kit.kimg`)
+in [Git LFS](https://git-lfs.com). Install `git-lfs` and run `git lfs install` once
+per machine, then clone or pull as usual. Without it, `bootstrap/kit.kimg` is a small
+pointer file and the bootstrap build fails. If you cloned before installing, run
+`git lfs pull` to fetch the real files.
+
 **Platform:** Linux x86-64 (primary). Apple silicon runs the JIT under Rosetta 2
 (CMake defaults to `x86_64`; a native `arm64` tree builds but cannot run
 programs). Needs C++23, CMake 3.28+, and a pinned [asmjit](https://github.com/asmjit/asmjit)
