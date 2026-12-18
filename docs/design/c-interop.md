@@ -332,6 +332,9 @@ and wraps other addresses using the exact closed type's method table. The wrappe
 can move during GC and has no cleanup responsibility. It exposes no dereference,
 arithmetic or integer conversion. The library must define the pointee's lifetime.
 
+See [single-object native pointers](pointers.md) for the proposed typed access
+model. It does not grant field access through an opaque resource tag.
+
 ### Owning opaque resources
 
 [NativeHandle](../../std/kit/native/NativeHandle.kit) stores the owned pointer and its

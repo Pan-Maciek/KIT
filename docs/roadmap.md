@@ -178,7 +178,8 @@ bootstrap and dependency graph as each project moves. This can start before AOT.
 12. **C interop (`@C`, `@Intrinsic`, `external fun`)** ([c-interop.md](design/c-interop.md)) —
     Stages 1–2b and 3a are done (static C libraries, asmjit C-ABI stubs, JIT intrinsics,
     `NativeBuffer`/`NativePtr`/`NativeHandle`, C struct layout); later slices (structs by value,
-    callbacks, ownership transfer, dynamic linking) remain.
+    callbacks, ownership transfer, dynamic linking) remain. Design
+    [single-object native pointers](design/pointers.md) alongside bounded span bindings.
 13. ~~**Compiler restructuring (Phase 2)**~~ **Done**
     ([restructuring.md](restructuring.md#phase-2--compiler-responsibilities))
     — `SemaBody.kit`, `Lower.kit`, `Sema.kit`, and `Parser.kit` split by responsibility.
