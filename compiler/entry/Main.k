@@ -47,6 +47,7 @@ fun buildKitApp(): Command {
                 refactorCmd, docCmd, fmtCmd, newCmd, lspCmd, compile
             )
         )
+        .completions()
 }
 
 fun main(args: Array<String>) {

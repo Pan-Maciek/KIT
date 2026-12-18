@@ -352,6 +352,8 @@ kit_k_test(kit_std_console_parse "49 passed, 0 failed\n$" test ${CMAKE_CURRENT_S
 kit_k_test(kit_std_console_parse_gc_stress "49 passed, 0 failed\n$" test --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleParseTest.k)
 kit_k_test(kit_std_console_help "12 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleHelpTest.k)
 kit_k_test(kit_std_console_run "6 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleRunTest.k)
+kit_k_test(kit_std_console_completion "15 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleCompletionTest.k)
+kit_k_test(kit_std_console_completion_gc_stress "15 passed, 0 failed\n$" test --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleCompletionTest.k)
 kit_k_test(kit_std_preconditions "4 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdPreconditionTest.k)
 kit_k_test(kit_std_api "11 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdApiTest.k)
 kit_k_test(kit_std_json "30 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdJsonTest.k)

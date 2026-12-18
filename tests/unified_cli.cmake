@@ -769,6 +769,35 @@ run_match("ir inspect primes.kimg" 0 "fun main"
 run_match("ir inspect -s primes.kimg" 0 "header: version"
   ${KIT_SELF} ir inspect -s ${WORK}/primes.kimg)
 
+# 5b. shell completion: scripts for the three shells and the hidden `__complete` endpoint
+run_match("completions bash" 0 "complete -F _kit kit\n$" ${KIT_SELF} completions bash)
+run_match("completions zsh" 0 "^#compdef kit\n" ${KIT_SELF} completions zsh)
+run_match("completions fish" 0 "complete -c kit -n '__kit_pos \"\" 0' -a 'run'" ${KIT_SELF} completions fish)
+run_match("completions nope" 2 "^$" ${KIT_SELF} completions nope)
+run_match("completions help" 0 "source <\\(kit completions bash\\)" ${KIT_SELF} completions --help)
+run_match("__complete option" 0 "^--entry\t" ${KIT_SELF} __complete -- kit run --en)
+run_match("__complete choices" 0 "^--log=gc\n--log=jit\n--log=all\n$" ${KIT_SELF} __complete -- kit run --log=)
+run_match("__complete subcommands" 0 "^run\t[^\n]*\n$" ${KIT_SELF} __complete -- kit ru)
+execute_process(COMMAND ${KIT_SELF} --help OUTPUT_VARIABLE help_out RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0 OR NOT help_out MATCHES "completions" OR help_out MATCHES "__complete")
+  message(FATAL_ERROR "kit --help must list completions and hide __complete:\n${help_out}")
+endif()
+foreach(shell bash zsh fish)
+  execute_process(COMMAND ${KIT_SELF} completions ${shell}
+                  OUTPUT_FILE ${WORK}/completions.${shell} RESULT_VARIABLE rc)
+  if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "completions ${shell} failed (${rc})")
+  endif()
+endforeach()
+find_program(BASH_PROGRAM bash)
+if(BASH_PROGRAM)
+  run_expect("bash -n completions.bash" 0 "" ${BASH_PROGRAM} -n ${WORK}/completions.bash)
+endif()
+find_program(ZSH_PROGRAM zsh)
+if(ZSH_PROGRAM)
+  run_expect("zsh -n completions.zsh" 0 "" ${ZSH_PROGRAM} -n ${WORK}/completions.zsh)
+endif()
+
 # 6. compile
 run_match("compile --help" 0 "usage: kitc"
   ${KIT_SELF} compile --help)

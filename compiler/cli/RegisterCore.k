@@ -28,6 +28,7 @@ private val runInputs =
         stringValue
     )
         .value("INPUT")
+        .hint(ValueHint.File)
         .many()
 private val runEntry = option("entry", "The function to run (default: main)", stringValue).value("NAME")
 private val runWithTests = flag("with-tests", "Also compile the test directories of a project into it")
@@ -44,6 +45,7 @@ private val runLog =
         runLogParser
     )
         .value("TAGS")
+        .choices(arrayOf("gc", "jit", "all"))
         .many()
 
 val runCmd: Command =
@@ -80,11 +82,13 @@ val runCmd: Command =
 private val buildInputs =
     positional("input", "Source files, module images or a project", stringValue)
         .value("FILE")
+        .hint(ValueHint.File)
         .many()
 private val buildOutput =
     option("output", "The file to write (required unless the input is a project)", stringValue)
         .short('o')
         .value("OUT")
+        .hint(ValueHint.File)
 private val buildImageOnly =
     flag("image-only", "Write just the module image (run it with `kit run OUT.kimg`)")
 
@@ -107,6 +111,7 @@ val buildCmd: Command =
 private val testPaths =
     positional("path", "The .k files or the project to test (default: .)", stringValue)
         .value("PATH")
+        .hint(ValueHint.File)
         .many()
 private val testFilter =
     option("filter", "Run only the tests whose name contains TEXT", stringValue).value("TEXT")
@@ -134,6 +139,7 @@ private val checkFiles =
         stringValue
     )
         .value("FILE")
+        .hint(ValueHint.File)
         .many()
 private val checkAsModule = flag("module", "Check all the files together as one module")
 private val checkWithTests = flag("with-tests", "Also compile the test directories of a project into it")
@@ -155,7 +161,7 @@ private val inspectCode = flag("code", "Print the code of each function").short(
 private val inspectVerbose = flag("verbose", "Print every section in detail").short('v')
 private val inspectSummary = flag("summary", "Print only a summary").short('s')
 private val inspectFile =
-    positional("file", "The .kimg module image", stringValue).value("FILE.kimg").required()
+    positional("file", "The .kimg module image", stringValue).value("FILE.kimg").hint(ValueHint.File).required()
 private val inspectName = positional(
     "name", "Only the functions and types whose name contains NAME", stringValue
 ).value("NAME")

@@ -122,6 +122,61 @@ class Command(val name: String, val about: String) {
         return this
     }
 
+    /// Adds shell completion to this command, which must be the root, and returns `this`, so it
+    /// chains: `Command("kit", "...").subcommands(...).completions()`. Attach it after the other
+    /// subcommands (it adds two itself):
+    ///
+    /// - a visible `completions SHELL` subcommand (`bash`, `zsh` or `fish`) that prints the script
+    ///   of `completionScript`, and whose `--help` explains how to install it;
+    /// - a hidden `__complete` subcommand that takes the command line words after `--`, the program
+    ///   name first, and prints one candidate per line as `value`, a tab and the description (see
+    ///   `completeWords`). The scripts call it only for `Custom` hints; its output is empty when
+    ///   there is nothing to offer. It is hidden from help and from the scripts.
+    ///
+    /// Fails with `IllegalArgumentException` when a subcommand called `completions` or
+    /// `__complete` exists.
+    fun completions(): Command {
+        val root = this
+        val prog = name
+        val shell = positional(
+            "SHELL", "The shell to generate for: bash, zsh or fish",
+            choiceValue(arrayOf("bash", "zsh", "fish"), arrayOf(Shell.Bash, Shell.Zsh, Shell.Fish))
+        ).required()
+        val install = "Prints a completion script for SHELL (bash, zsh or fish) to standard output. " +
+            "It is generated from the command definition: subcommands, options, value choices and " +
+            "descriptions.\n\nTo install it:\n\n" +
+            "bash: add `source <($prog completions bash)` to ~/.bashrc, or save the script where " +
+            "bash-completion finds it:\n" +
+            "$prog completions bash > ~/.local/share/bash-completion/completions/$prog\n\n" +
+            "zsh: save the script in a directory on your fpath and run compinit after it:\n" +
+            "$prog completions zsh > ~/.zfunc/_$prog\n" +
+            "(and fpath=(~/.zfunc \$fpath) before compinit in ~/.zshrc)\n\n" +
+            "fish: save the script in the completions directory:\n" +
+            "$prog completions fish > ~/.config/fish/completions/$prog.fish"
+        val script = Command("completions", "Print a shell completion script (bash, zsh or fish)")
+            .longAbout(install)
+            .arg(shell)
+            .example("$prog completions bash")
+            .example("$prog completions zsh > ~/.zfunc/_$prog")
+            .action { m -> out.print(completionScript(root, m.get(shell))) }
+        val dynamic = Command("__complete", "Print completion candidates for the words after --")
+            .hidden()
+            .trailing("words")
+            .action { m ->
+                val ws = m.trailing()
+                val rest = ArrayList<String>()
+                for (i in 1..ws.size() - 1) rest.add(ws[i])
+                val cs = completeWordList(root, rest)
+                for (i in 0..cs.size() - 1) {
+                    val c = cs[i]
+                    out.println(if (c.description.isEmpty()) c.value else c.value + "\t" + c.description)
+                }
+            }
+        subcommand(script)
+        subcommand(dynamic)
+        return this
+    }
+
     /// Sets the function run when this command is selected.
     fun action(f: (Matches) -> Unit): Command {
         actionFn = f

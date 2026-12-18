@@ -359,7 +359,14 @@ Design: [developer tooling](design/tooling.md).
   values (Commands.k, QueryCommand.k, ...). Help, `--version`, `--color`,
   usage errors and did-you-mean come from the library, so there is no hand-written usage text; add an `.example(...)`
   instead. A value parser with its own error uses `InvalidValue(text, expected)`. `kit compile ...` and
-  `kit FILE.k` bypass the tree (`runCompileCommand`).
+  `kit FILE.k` bypass the tree (`runCompileCommand`). Shell completion (`kit completions bash|zsh|fish`, the
+  hidden `kit __complete -- WORDS...`) is generated from the same tree by `.completions()` in `buildKitApp()`, so a
+  new command is completed with no extra code; give each argument the right value hint: `.hint(ValueHint.File)` (or
+  `Dir`) for paths, `.choices(arrayOf(...))` for a fixed set (a `choiceValue(names, values)` parser exposes its names
+  by itself), `.complete { prefix -> ArrayList<String> }` for values only the program can list (runs through
+  `kit __complete`, so keep it fast), and nothing for free text. The generators are
+  [Completion.k](../std/kit/console/Completion.k) (model and `completeWords`), `CompletionBash.k`,
+  `CompletionZsh.k` and `CompletionFish.k`.
 - **Positions and trivia.** `SourceText`, `Span` and `TextSlice` are in [Diag.k](../compiler/Diag.k).
   [Lexer.k](../compiler/syntax/Lexer.k) collects comments and blank lines (`Trivia`, `LexResult`) only when asked.
   The tools' JSON is [std/kit/json/Json.k](../std/kit/json/Json.k); standard input, flushing and the working directory are natives in
@@ -424,7 +431,8 @@ and `hashSetOf`). `String` has `trim`, `split` and `splitWhitespace`; `kit.core`
 Legacy bootstrap handlers in `src/vm/natives.cpp` call the same functions.
 `kit.console` (`std/kit/console/`: `Term.k` natives, `Style.k`, `ColorPolicy.k`, `Stream.k`,
 and the command-line layer `Arg.k`, `Matches.k`, `Command.k`, `Values.k`, `Suggest.k`, `Parse.k`,
-`Help.k`, `Run.k`) follows [the console design](design/console.md); `Style`/`ColorPolicy` are pure
+`Help.k`, `Run.k`, `Completion.k` and its three generators `CompletionBash.k`, `CompletionZsh.k`,
+`CompletionFish.k`) follows [the console design](design/console.md); `Style`/`ColorPolicy` are pure
 and must not depend on `Stream.k`, whose `out`/`err` top-level vals read the environment lazily.
 Keep file dependencies one-directional (top-level initialisation is lazy per file and a cycle is a
 runtime error): the model (`Arg`, `Matches`, `Command`) knows nothing of `Parse`, `Help` or `Run`

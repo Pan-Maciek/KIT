@@ -1,6 +1,6 @@
 # `kit.console`: building CLI applications
 
-**Status: phases 1 (natives, terminal, styling) and 2 (arguments, commands, parser, help, `run`) are implemented in `std/kit/console/`; phases 3-5 are pending (2026-12-18).**
+**Status: phases 1 (natives, terminal, styling), 2 (arguments, commands, parser, help, `run`) and 3 (shell completion) are implemented in `std/kit/console/`; phases 4-5 are pending (2026-12-18).**
 Companion to [tooling.md](tooling.md). The first user is the compiler itself:
 `compiler/cli/Commands.k` hand-parses arguments and keeps a hand-written usage banner.
 
@@ -131,13 +131,56 @@ markdown output.
 
 ### 2.5 Completion
 
-`app.completions()` adds `completions bash|zsh|fish`.
+Implemented in `Completion.k` (model, walker), `CompletionBash.k`, `CompletionZsh.k` and
+`CompletionFish.k`.
 
-- Scripts are generated from the model: subcommands, flags, descriptions (zsh and fish show
-  them) and value hints (`File`, `Dir`, `Choices`, `Custom`).
-- `.complete { prefix -> List<String> }` runs through a hidden `__complete -- words...`
-  endpoint that the scripts call. Everything static stays in the script, and only custom
-  completers pay for a process start.
+```k
+enum class Shell { Bash, Zsh, Fish }
+fun parseShell(text: String): InvalidShell!Shell
+fun completionScript(root: Command, shell: Shell): String            // pure, no printing
+class Candidate(val value: String, val description: String)
+fun completeWords(root: Command, words: Array<String>): ArrayList<Candidate>   // pure
+Command.completions(): Command                                       // returns the root
+```
+
+- `root.completions()` (attach it last, after the other subcommands) adds a visible
+  `completions SHELL` subcommand (SHELL: bash, zsh or fish; its `--help` explains installation:
+  bash `source <(kit completions bash)` or a file in a bash-completion directory, zsh
+  `kit completions zsh > ~/.zfunc/_kit` with `fpath=(~/.zfunc $fpath)` before `compinit`, fish
+  `kit completions fish > ~/.config/fish/completions/kit.fish`) and a hidden `__complete`
+  subcommand. Hidden commands and arguments are never listed in help or in scripts.
+- Scripts are generated from the model, in declaration order: subcommands with aliases, long
+  and short options (own, inherited `global` ones, the built-in `--help`/`-h`, `--version`/`-V`
+  on a root with a version, and `--color` with auto/always/never), descriptions (zsh and fish
+  show them) and a value hint per argument. The program name in the scripts is `root.name`.
+- **Hints.** `ValueHint.File`/`Dir` use the shell's own file completion, `Choices` are listed
+  in the script, `None` completes nothing, and `Custom` calls back into the program. The hint
+  is encoded statically in the script, so `completeWords` returns no candidates for
+  `File`/`Dir`/`None`. `.choices(names)` sets `Choices`; an option or positional built with
+  `choiceValue(names, values)` gets its names and the `Choices` hint automatically (the
+  declaration probes the parser once with a text no name can be and reads the `InvalidChoice`
+  it fails with). `.complete { prefix -> ArrayList<String> }` on an option or positional (also
+  after `.default/.required/.many`, they share the `ArgDef`) stores `ArgDef.completer` and
+  sets `Custom`; the results are filtered by the typed prefix.
+- **`__complete`.** `PROGRAM __complete -- WORDS...` takes the whole command line (program name
+  first, the word being completed last, possibly empty) and prints one candidate per line as
+  `value`, a tab and the description (no tab when there is none). Everything static stays in
+  the script and only `Custom` hints start a process. Because the candidates replace the
+  whole word, `--opt=PREFIX` completes to `--opt=value` and the bash and zsh scripts strip the
+  `--opt=` part (fish does it in `__PROG_dynamic`).
+- **`completeWords`** follows subcommands and aliases and options (an option that takes a value
+  consumes the next word; `--` ends options). For the last word: after a value-taking option
+  its values; a word starting with `-` completes option names (long, short, `--no-NAME`; those
+  already used are left out unless `many`); otherwise subcommand names and aliases while no
+  positional was consumed, and the values of the next positional.
+- **Script details.** bash: one `_PROG` function with `case` tables per command path (state
+  machine over `COMP_LINE`, bash 3.2 compatible, `compgen -f/-d` for files, `compopt -o
+  filenames` when available). zsh: `_arguments` per command (`_PROG`, `_PROG__sub`, ...), `_describe` for
+  subcommands, usable as an autoloaded `_PROG` or sourced. fish: `complete -c PROG` entries
+  with `-n` conditions that call helper functions (`__PROG_cmd`, `__PROG_pos`, ...) which walk
+  `commandline -opc` once per command line. Limits: the bash script does not hide
+  options that were already used; the zsh script ignores the positionals of a command that also
+  has subcommands.
 
 ### 2.6 Input
 

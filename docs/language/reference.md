@@ -466,7 +466,12 @@ command twice, into itself or under a duplicate name or alias throws `IllegalArg
 then `exitProcess(root.run(args))`. `run` parses, prints help (`-h`, `--help`, `help CMD`), version
 and usage errors (with did-you-mean) and returns the exit status (0, or 2 for a usage error);
 `root.parse(args)` is the pure form returning `UsageError!ParseOutcome`. `--color=auto|always|never`
-is built in. Shell completion and prompts are not implemented yet (see
+is built in. Shell completion: `root.completions()` (call it last on the root; returns the root) adds
+`completions bash|zsh|fish`, which prints a script generated from the command tree (subcommands, aliases, options,
+descriptions and a value hint per argument: `.hint(ValueHint.File|Dir|None)`, `.choices(arrayOf(...))`, or
+`.complete { prefix -> ArrayList<String> }`, which the scripts call back through the hidden
+`PROGRAM __complete -- WORDS...`; a `choiceValue` parser exposes its names itself), plus the pure
+`completionScript(root, shell)` and `completeWords(root, words)`. Prompts are not implemented yet (see
 [console design](../design/console.md)).
 Other helpers: `stringFromBytes` (`InvalidUtf8!String`), `stringOf(x)`,
 `parseInt`/`parseLong`/`parseDouble` (`ParseError!T`), `min(a, b)`/`max(a, b)`,

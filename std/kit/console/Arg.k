@@ -30,8 +30,11 @@ class ArgDef(val id: Int, val name: String, val about: String) {
     /// Left out of help and completion.
     var hidden: Boolean = false
     var hint: ValueHint = ValueHint.None
-    /// The allowed values when `hint` is `Choices`.
+    /// The allowed values when `hint` is `Choices` (also offered first for `Custom`).
     var choices: ArrayList<String> = ArrayList<String>()
+    /// The values to offer for a prefix when `hint` is `Custom`, or `null`. It runs inside the
+    /// program (`PROGRAM __complete -- WORDS...`), so keep it fast.
+    var completer: ((String) -> ArrayList<String>)? = null
     /// An erased validator over raw text: true when the typed parser accepts it. `null`
     /// means every text is valid (flags).
     var check: ((String) -> Boolean)? = null
@@ -97,6 +100,25 @@ private fun <T, error E = {}> explainer(parser: (String) -> E!T): (String) -> St
     if (e == null) null else describeValueError(e)
 }
 
+// The names a parser built with `choiceValue` allows, learned by feeding it a text no name can be:
+// the `InvalidChoice` it fails with lists them. Sets `choices` and the `Choices` hint on `d`, so
+// such arguments complete their names without an explicit `.choices(names)`. Other parsers are
+// left alone (the probe text is rejected or accepted without any effect).
+private fun <T, error E = {}> probeChoices(d: ArgDef, parser: (String) -> E!T) {
+    val r: Result<T, E> = resultOf { try parser(" kit probe ") }
+    val e = r.errorOrNull()
+    if (e == null) return
+    val names = allowedNames(e)
+    if (names == null) return
+    for (i in 0..names.size - 1) d.choices.add(names[i])
+    d.hint = ValueHint.Choices
+}
+
+private fun allowedNames(e: Error): Array<String>? = when (e) {
+    is InvalidChoice -> e.allowed
+    else -> null
+}
+
 /// A boolean switch. `read` is true when it occurred (the last occurrence wins for a
 /// negatable flag, where `--no-name` is stored as `"0"`).
 class Flag(val def: ArgDef) : Arg<Boolean> {
@@ -156,6 +178,7 @@ class Opt<T>(val def: ArgDef, val parse: (String) -> T?) : Arg<T?> {
 
     /// Restricts the shown/completed values and sets the `Choices` hint.
     fun choices(values: Array<String>): Opt<T> {
+        def.choices.clear()
         for (i in 0..values.size - 1) def.choices.add(values[i])
         def.hint = ValueHint.Choices
         return this
@@ -163,6 +186,15 @@ class Opt<T>(val def: ArgDef, val parse: (String) -> T?) : Arg<T?> {
 
     fun hint(h: ValueHint): Opt<T> {
         def.hint = h
+        return this
+    }
+
+    /// Completes the value with `f(prefix)` (the values that start with `prefix`; the result is
+    /// filtered by the prefix anyway) and sets the `Custom` hint. The completer is only called
+    /// through the program's hidden `__complete` command (see `Command.completions`).
+    fun complete(f: (String) -> ArrayList<String>): Opt<T> {
+        def.completer = f
+        def.hint = ValueHint.Custom
         return this
     }
 
@@ -223,6 +255,21 @@ class Positional<T>(val def: ArgDef, val parse: (String) -> T?) : Arg<T?> {
         return this
     }
 
+    /// Restricts the shown/completed values and sets the `Choices` hint.
+    fun choices(values: Array<String>): Positional<T> {
+        def.choices.clear()
+        for (i in 0..values.size - 1) def.choices.add(values[i])
+        def.hint = ValueHint.Choices
+        return this
+    }
+
+    /// Completes the value with `f(prefix)` and sets the `Custom` hint; see `Opt.complete`.
+    fun complete(f: (String) -> ArrayList<String>): Positional<T> {
+        def.completer = f
+        def.hint = ValueHint.Custom
+        return this
+    }
+
     /// Uses `text` (run through the parser) when absent; read gives `T`.
     fun default(text: String): PositionalDefault<T> {
         def.default = text
@@ -275,6 +322,7 @@ fun <T, error E = {}> option(name: String, about: String, parser: (String) -> E!
     d.kind = ArgKind.Option
     d.check = validator(erased)
     d.explain = explainer(parser)
+    probeChoices(d, parser)
     return Opt<T>(d, erased)
 }
 
@@ -288,5 +336,6 @@ fun <T, error E = {}> positional(
     d.valueName = name
     d.check = validator(erased)
     d.explain = explainer(parser)
+    probeChoices(d, parser)
     return Positional<T>(d, erased)
 }
