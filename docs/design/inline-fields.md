@@ -10,7 +10,7 @@ traits + `private inline val`),
 
 ## 1. Motivation
 
-Today `String` ([std/kit/core/String.k](../../std/kit/core/String.k)) is a 24-byte wrapper class holding a pointer to
+Today `String` ([std/kit/core/String.kit](../../std/kit/core/String.kit)) is a 24-byte wrapper class holding a pointer to
 a separate NUL-terminated `ImmutableArray<UByte>`:
 
 - Every string is **two heap allocations** (at minimum `24 + 24 = 48` bytes for a 1–7 byte string).
@@ -248,7 +248,7 @@ class String {
 ```
 
 For bulk copies (`String.plus`, `String.substring`, `StringBuilder.toString`), a zero-closure
-initializer avoids per-byte lambda overhead. The shipped `std/kit/core/String.k` uses `copyOf`, `copyConcat`
+initializer avoids per-byte lambda overhead. The shipped `std/kit/core/String.kit` uses `copyOf`, `copyConcat`
 and an inlined lambda fill, with no `Array<UByte>` working copy and no mutable `String` state:
 
 ```kotlin
@@ -281,7 +281,7 @@ For dynamic inline arrays (Phase 1), only four IR operations are needed—modele
      field.array.store.T %o, C::data, %i, %v ; bounds-checks, stores (+ write barrier on %o if ref/struct-with-refs)
 ```
 
-And once `byref<T>` is exposed in `.k` (Design #4):
+And once `byref<T>` is exposed in `.kit` (Design #4):
 
 ```
 %r = ref.field.elem %o, C::data, %i      ; bounds-checked byref<T>(base = %o, offset = data_off + %i * stride)
@@ -303,7 +303,7 @@ Why this is cheap in the JIT:
 
 ## 7. `String` case study and bootstrap migration
 
-With Phase 1 in place, [std/kit/core/String.k](../../std/kit/core/String.k) drops the trailing NUL and backing array:
+With Phase 1 in place, [std/kit/core/String.kit](../../std/kit/core/String.kit) drops the trailing NUL and backing array:
 
 ```kotlin
 class String {
@@ -331,7 +331,7 @@ Runtime hooks that remain for `String`:
   using `string_mt->base_size` and `string_mt->inline_len_off` (no `HandleScope`, no inner
   `ArrayObject`, no store barrier, no trailing NUL).
 - `kit.rt.stringFromBytes` validates UTF-8 and calls `Heap::alloc_string`.
-- `std/kit/io/IO.k` natives (`print`, `readFile`, `writeFile`, etc.) can later accept `ReadOnlySpan<UByte>`
+- `std/kit/io/IO.kit` natives (`print`, `readFile`, `writeFile`, etc.) can later accept `ReadOnlySpan<UByte>`
   (or `String` directly) to drop the `s.toByteArray()` copy on every I/O call.
 
 ### Bootstrap rollout (zero broken builds)
@@ -339,9 +339,9 @@ Runtime hooks that remain for `String`:
 **Done.** Because `cmake/build_kit.cmake` runs the newly built `kitrt` on the checked-in `bootstrap/kit.kimg`
 (which had the old 2-field `String`), the migration took two clean commits:
 
-1. **Commit 1 (add inline fields + migrate `std/kit/core/String.k` + promote seed):**
+1. **Commit 1 (add inline fields + migrate `std/kit/core/String.kit` + promote seed):**
    - Implement dynamic `inline val` array fields in `src/runtime/`, `src/ir/`, `src/jit/`,
-     `compiler/`, and migrate `std/kit/core/String.k` and `std/`.
+     `compiler/`, and migrate `std/kit/core/String.kit` and `std/`.
    - Keep a small compatibility branch in `kitrt` keyed on `TypeTable`: if the loaded module's
      `class String` has 2 fields (`bytes`, `length`), `string_mt->component_size == 0` (legacy
      2-object layout); if it has an inline array field (`component_size == 1`), use the new inline

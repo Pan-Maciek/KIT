@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Verify every Advent of Code solution in this directory.
-#   ./verify.sh          # all dayNN.k files
+#   ./verify.sh          # all dayNN.kit files
 #   ./verify.sh 1 2      # selected days
 #
-# For each dayNN.k it runs every tests/dayNN/*.in case and compares stdout with
+# For each dayNN.kit it runs every tests/dayNN/*.in case and compares stdout with
 # the matching .out file. If inputs/dayNN.txt exists, it also checks stdout
 # against answers/dayNN.txt.
 set -euo pipefail
@@ -27,16 +27,16 @@ if [[ ! -x "$kit" ]]; then
 fi
 
 shopt -s nullglob
-programs=("$dir"/day[0-9][0-9].k)
+programs=("$dir"/day[0-9][0-9].kit)
 if (( ${#programs[@]} == 0 )); then
-    echo "no dayNN.k solutions found in $dir" >&2
+    echo "no dayNN.kit solutions found in $dir" >&2
     exit 1
 fi
 
 days=()
 if (( $# == 0 )); then
     for program in "${programs[@]}"; do
-        base="$(basename "$program" .k)"
+        base="$(basename "$program" .kit)"
         days+=("${base#day}")
     done
 else
@@ -46,8 +46,8 @@ else
             usage
         fi
         day="$(printf '%02d' "$((10#$arg))")"
-        if [[ ! -f "$dir/day$day.k" ]]; then
-            echo "missing solution: day$day.k" >&2
+        if [[ ! -f "$dir/day$day.kit" ]]; then
+            echo "missing solution: day$day.kit" >&2
             exit 1
         fi
         days+=("$day")
@@ -66,7 +66,7 @@ run_case() {
     local actual="$tmp/actual"
     local stderr="$tmp/stderr"
 
-    if ! "$kit" run "$dir/day$day.k" < "$input" > "$actual" 2> "$stderr"; then
+    if ! "$kit" run "$dir/day$day.kit" < "$input" > "$actual" 2> "$stderr"; then
         echo "FAIL day$day $label (program failed)" >&2
         cat "$stderr" >&2
         return 1

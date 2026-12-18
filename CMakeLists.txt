@@ -111,9 +111,9 @@ find_package(Threads REQUIRED)
 target_link_libraries(kitcore PUBLIC kitnative asmjit::asmjit Threads::Threads)
 
 # Standard library and test library sources (embedded as Resources in kit.kimg).
-file(GLOB_RECURSE KIT_STD_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/std/kit/*.k")
+file(GLOB_RECURSE KIT_STD_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/std/kit/*.kit")
 list(SORT KIT_STD_FILES)
-file(GLOB_RECURSE KIT_TESTLIB_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/std/test/*.k")
+file(GLOB_RECURSE KIT_TESTLIB_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/std/test/*.kit")
 list(SORT KIT_TESTLIB_FILES)
 
 # The runtime of built executables and of `kit` itself: no compiler or verifier.
@@ -167,15 +167,15 @@ add_dependencies(kitrt kit_link_files)
 # Unified self-hosted `kit` executable (kitrt + kit.kimg with bundled Resources + precompiled Code),
 # built from bootstrap/kit.kimg via `kitrt --image`.
 # The compiler is a kit.toml project (compiler/) depending on driver/.
-file(GLOB_RECURSE KIT_COMPILER_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/compiler/*.k"
-  "${CMAKE_CURRENT_SOURCE_DIR}/driver/src/*.k")
+file(GLOB_RECURSE KIT_COMPILER_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/compiler/*.kit"
+  "${CMAKE_CURRENT_SOURCE_DIR}/driver/src/*.kit")
 file(GLOB_RECURSE KIT_TEMPLATE_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/templates/*")
 set(KITC_SRCS ${KIT_COMPILER_SOURCES} ${KIT_TEMPLATE_FILES})
 list(APPEND KITC_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/compiler/kit.toml" "${CMAKE_CURRENT_SOURCE_DIR}/driver/kit.toml")
 set(KIT_PREBUILT_KIMG_DIR "" CACHE PATH "Directory containing prebuilt kit.kimg and std.kimg")
 set(KIT_BOOT_KIMG ${CMAKE_CURRENT_SOURCE_DIR}/bootstrap/kit.kimg)
 set(KIT_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/kit.kimg)
-set(STD_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/std.kimg)  # std as a module part, linked into every .k program
+set(STD_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/std.kimg)  # std as a module part, linked into every .kit program
 set(KIT_BIN ${CMAKE_CURRENT_BINARY_DIR}/kit)
 add_custom_command(
   OUTPUT ${KIT_IMAGE} ${STD_IMAGE} ${KIT_BIN}
@@ -234,7 +234,7 @@ foreach(shard RANGE ${KIT_LAST_SHARD})
   add_test(NAME kit_tests_gc_stress_shard${shard} COMMAND kit_tests --shard ${shard}/${KIT_TEST_SHARDS})
   set_tests_properties(kit_tests_gc_stress_shard${shard} PROPERTIES ENVIRONMENT "KIT_GC_STRESS=1")
 endforeach()
-file(GLOB KIT_K_EXAMPLES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/examples/*.k)
+file(GLOB KIT_K_EXAMPLES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/examples/*.kit)
 list(SORT KIT_K_EXAMPLES)
 add_test(NAME example_check COMMAND ${KIT_BIN} check ${KIT_K_EXAMPLES})
 
@@ -246,23 +246,23 @@ function(kit_k_test_expected name expected)
       -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out
       -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example.cmake)
 endfunction()
-kit_k_test_expected(example_arrays arrays ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/programs/arrays.k)
-kit_k_test_expected(example_arrays_gc_stress arrays --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/programs/arrays.k)
-kit_k_test_expected(example_strings strings ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/programs/strings.k)
-kit_k_test_expected(example_strings_gc_stress strings --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/programs/strings.k)
+kit_k_test_expected(example_arrays arrays ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/programs/arrays.kit)
+kit_k_test_expected(example_arrays_gc_stress arrays --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/programs/arrays.kit)
+kit_k_test_expected(example_strings strings ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/programs/strings.kit)
+kit_k_test_expected(example_strings_gc_stress strings --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/programs/strings.kit)
 # Larger runs, normal mode only (stress mode is quadratic).
-kit_k_test_expected(example_binary_trees_10 binary_trees_10 ${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.k 10)
-add_test(NAME example_linked_list_100000 COMMAND ${KIT_BIN} run --max-heap 67108864 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k 100000)
+kit_k_test_expected(example_binary_trees_10 binary_trees_10 ${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.kit 10)
+add_test(NAME example_linked_list_100000 COMMAND ${KIT_BIN} run --max-heap 67108864 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kit 100000)
 set_tests_properties(example_linked_list_100000 PROPERTIES PASS_REGULAR_EXPRESSION "\n4999950000\n4999950000\n$")
-add_test(NAME example_linked_list_oom COMMAND ${KIT_BIN} run --max-heap 1048576 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k 100000)
+add_test(NAME example_linked_list_oom COMMAND ${KIT_BIN} run --max-heap 1048576 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kit 100000)
 set_tests_properties(example_linked_list_oom PROPERTIES PASS_REGULAR_EXPRESSION "runtime error: out of memory.*\n  at .*build")
 
 # IR verifier rejection tests (tests/verify/): Kit programs run against the compiler's
 # own sources; their output, every case with its errors, must match the snapshot.
-file(GLOB_RECURSE KIT_VERIFY_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/compiler/*.k)
+file(GLOB_RECURSE KIT_VERIFY_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/compiler/*.kit)
 list(FILTER KIT_VERIFY_SOURCES EXCLUDE REGEX "/compiler/(entry|cli|lsp)/")
 list(SORT KIT_VERIFY_SOURCES)
-file(GLOB KIT_VERIFY_TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/verify/*.k)
+file(GLOB KIT_VERIFY_TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/verify/*.kit)
 list(SORT KIT_VERIFY_TESTS)
 kit_k_test_expected(verifier verify ${KIT_VERIFY_SOURCES} ${KIT_VERIFY_TESTS})
 
@@ -272,7 +272,7 @@ target_link_libraries(asmjit_smoke PRIVATE asmjit::asmjit kit_warnings)
 add_test(NAME asmjit_smoke COMMAND asmjit_smoke)
 set_tests_properties(asmjit_smoke PROPERTIES PASS_REGULAR_EXPRESSION "^42\n$")
 
-# `kit <args>` on .k sources; passes if stdout matches `regex`.
+# `kit <args>` on .kit sources; passes if stdout matches `regex`.
 function(kit_k_test name regex)
   add_test(NAME ${name} COMMAND ${KIT_BIN} ${ARGN})
   set_tests_properties(${name} PROPERTIES PASS_REGULAR_EXPRESSION "${regex}")
@@ -281,46 +281,46 @@ endfunction()
 # `kit run <args>`; stdout must match tests/expected/<expected>.out exactly.
 # (Defined above for examples; kept here only for any extra targets below.)
 
-# .k examples: compiled from source; checks the value main returns.
+# .kit examples: compiled from source; checks the value main returns.
 function(kit_k_example name expected)
-  kit_k_test(example_k_${name} "^${expected}\n$" run ${CMAKE_CURRENT_SOURCE_DIR}/examples/${name}.k ${ARGN})
+  kit_k_test(example_k_${name} "^${expected}\n$" run ${CMAKE_CURRENT_SOURCE_DIR}/examples/${name}.kit ${ARGN})
 endfunction()
 kit_k_example(fib 6765 20)
 kit_k_example(primes 1229 10000)
 kit_k_example(collatz 6171 10000)
 kit_k_test(example_split_bill "^Ada: 3[.]34\nBen: 3[.]33\nCy: 3[.]33\n$"
-  run ${CMAKE_CURRENT_SOURCE_DIR}/examples/split_bill.k 1000 Ada Ben Cy)
+  run ${CMAKE_CURRENT_SOURCE_DIR}/examples/split_bill.kit 1000 Ada Ben Cy)
 kit_k_test(example_split_pennies "^Ada: 0[.]01\nBen: 0[.]00\n$"
-  run ${CMAKE_CURRENT_SOURCE_DIR}/examples/split_bill.k 1 Ada Ben)
-add_test(NAME example_split_invalid COMMAND ${KIT_BIN} run ${CMAKE_CURRENT_SOURCE_DIR}/examples/split_bill.k invalid Ada)
+  run ${CMAKE_CURRENT_SOURCE_DIR}/examples/split_bill.kit 1 Ada Ben)
+add_test(NAME example_split_invalid COMMAND ${KIT_BIN} run ${CMAKE_CURRENT_SOURCE_DIR}/examples/split_bill.kit invalid Ada)
 set_tests_properties(example_split_invalid PROPERTIES WILL_FAIL TRUE)
 kit_k_test(example_wc "^1 3 12 sample.txt\n1 3 12 sample.txt\n2 6 24 total\n$"
-  run ${CMAKE_CURRENT_SOURCE_DIR}/examples/wc.k -- sample.txt sample.txt)
+  run ${CMAKE_CURRENT_SOURCE_DIR}/examples/wc.kit -- sample.txt sample.txt)
 set_tests_properties(example_wc PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/programs)
 function(kit_fixture name expected)
-  kit_k_test(fixture_${name} "^${expected}\n$" run ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/programs/${name}.k ${ARGN})
+  kit_k_test(fixture_${name} "^${expected}\n$" run ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/programs/${name}.kit ${ARGN})
 endfunction()
 kit_fixture(gcd 6)
 kit_fixture(sqrt "1\\.41421356237309[0-9]*")
 kit_fixture(fizzbuzz 2705 100)
 kit_fixture(hello "Hello, kit!")
 kit_k_test(example_k_sort_50 "true\n-3224970318600070888\n-3224970318600070888\n$"
-  run --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/examples/sort.k 50)
-kit_k_test_expected(example_k_linked_list_300 linked_list_300 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k 300)
+  run --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/examples/sort.kit 50)
+kit_k_test_expected(example_k_linked_list_300 linked_list_300 ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kit 300)
 kit_k_test_expected(example_k_linked_list_300_gc_stress linked_list_300
-  --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k 300)
-kit_k_test_expected(example_k_binary_trees_6 binary_trees_6 ${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.k 6)
+  --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kit 300)
+kit_k_test_expected(example_k_binary_trees_6 binary_trees_6 ${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.kit 6)
 kit_k_test_expected(example_k_binary_trees_6_gc_stress binary_trees_6
-  --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.k 6)
+  --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/examples/binary_trees.kit 6)
 kit_k_test(example_k_fib_long "^2880067194370816120\n$"
-  run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k --entry fibLong 90)
-kit_k_test(example_k_ir "fun gcd\\(%a: i32, %b: i32\\): i32" compile --emit-kir ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/programs/gcd.k)
-kit_k_test(example_k_type_error "type_error\\.k:3:14: error: operator '\\+' cannot be applied to Int and Long"
-  check ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/type_error.k)
+  run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kit --entry fibLong 90)
+kit_k_test(example_k_ir "fun gcd\\(%a: i32, %b: i32\\): i32" compile --emit-kir ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/programs/gcd.kit)
+kit_k_test(example_k_type_error "type_error\\.kit:3:14: error: operator '\\+' cannot be applied to Int and Long"
+  check ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/type_error.kit)
 kit_k_test(example_k_argv "^2\nalpha\nbeta\n$"
-  run --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/argv.k alpha beta)
-kit_k_test(example_k_multi_file "^multi:\ninput\\.k\n14\n$"
-  run --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/multi_a.k ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/multi_b.k -- input.k)
+  run --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/argv.kit alpha beta)
+kit_k_test(example_k_multi_file "^multi:\ninput\\.kit\n14\n$"
+  run --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/multi_a.kit ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/multi_b.kit -- input.kit)
 
 # kit.toml projects (docs/design/modules.md): path dependencies, packages shared
 # across modules, internal visibility, module tests, and manifest errors.
@@ -331,55 +331,55 @@ kit_k_test(project_module_tests "^2\n$" run --with-tests ${KIT_PROJECTS}/metrics
 # `kit test`: loose files and a project; passing, failing and filtered runs.
 set(KIT_TESTRUNNER ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/testrunner)
 kit_k_test(test_runner_pass "^PASS typedAssertions\nPASS valueAssertions\nPASS globalsStartFresh\nPASS globalsStartFreshAgain\n4 passed, 0 failed\n$"
-  test ${KIT_TESTRUNNER}/Passing.k)
+  test ${KIT_TESTRUNNER}/Passing.kit)
 kit_k_test(test_runner_fail "FAIL wrongInt\n[^\n]*expected 3 but was 2.*FAIL wrongString\n[^\n]*expected \"b\" but was \"a\".*FAIL wrongValue\n[^\n]*expected equal values.*FAIL exits\n     called exitProcess\\(0\\)\nPASS stillRuns\n1 passed, 4 failed\n$"
-  test ${KIT_TESTRUNNER}/Failing.k)
-kit_k_test(test_runner_filter "^PASS stillRuns\n1 passed, 0 failed\n$" test ${KIT_TESTRUNNER}/Failing.k --filter still)
+  test ${KIT_TESTRUNNER}/Failing.kit)
+kit_k_test(test_runner_filter "^PASS stillRuns\n1 passed, 0 failed\n$" test ${KIT_TESTRUNNER}/Failing.kit --filter still)
 kit_k_test(test_runner_project "^PASS metrics\\.countsIncrements\n1 passed, 0 failed\n$" test ${KIT_PROJECTS}/metrics-core)
-kit_k_test(test_runner_bad_signature "a '@Test' function takes no parameters" test ${KIT_TESTRUNNER}/BadSignature.k)
-kit_k_test(overloading "genericClass\n6 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/overloading/Overloads.k)
-kit_k_test(kit_std_test "5 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdTestAssertTest.k)
-kit_k_test(kit_std_test_gc_stress "5 passed, 0 failed\n$" test --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdTestAssertTest.k)
-kit_k_test(native_buffer "3 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/NativeBufferTest.k)
-kit_k_test(native_buffer_gc_stress "3 passed, 0 failed\n$" test --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/NativeBufferTest.k)
-kit_k_test(kit_std_console_style "10 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleStyleTest.k)
-kit_k_test(kit_std_console_stream "6 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleStreamTest.k)
-kit_k_test(kit_std_console_stream_gc_stress "6 passed, 0 failed\n$" test --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleStreamTest.k)
-kit_k_test(kit_std_console_model "19 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleModelTest.k)
-kit_k_test(kit_std_console_values "15 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleValuesTest.k)
-kit_k_test(kit_std_console_suggest "13 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleSuggestTest.k)
-kit_k_test(kit_std_console_parse "49 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleParseTest.k)
-kit_k_test(kit_std_console_parse_gc_stress "49 passed, 0 failed\n$" test --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleParseTest.k)
-kit_k_test(kit_std_console_help "12 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleHelpTest.k)
-kit_k_test(kit_std_console_run "6 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleRunTest.k)
-kit_k_test(kit_std_console_completion "15 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleCompletionTest.k)
-kit_k_test(kit_std_console_completion_gc_stress "15 passed, 0 failed\n$" test --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleCompletionTest.k)
-kit_k_test(kit_std_preconditions "4 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdPreconditionTest.k)
-kit_k_test(kit_std_api "11 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdApiTest.k)
-kit_k_test(kit_std_json "30 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdJsonTest.k)
+kit_k_test(test_runner_bad_signature "a '@Test' function takes no parameters" test ${KIT_TESTRUNNER}/BadSignature.kit)
+kit_k_test(overloading "genericClass\n6 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/overloading/Overloads.kit)
+kit_k_test(kit_std_test "5 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdTestAssertTest.kit)
+kit_k_test(kit_std_test_gc_stress "5 passed, 0 failed\n$" test --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdTestAssertTest.kit)
+kit_k_test(native_buffer "3 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/NativeBufferTest.kit)
+kit_k_test(native_buffer_gc_stress "3 passed, 0 failed\n$" test --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/NativeBufferTest.kit)
+kit_k_test(kit_std_console_style "10 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleStyleTest.kit)
+kit_k_test(kit_std_console_stream "6 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleStreamTest.kit)
+kit_k_test(kit_std_console_stream_gc_stress "6 passed, 0 failed\n$" test --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleStreamTest.kit)
+kit_k_test(kit_std_console_model "19 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleModelTest.kit)
+kit_k_test(kit_std_console_values "15 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleValuesTest.kit)
+kit_k_test(kit_std_console_suggest "13 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleSuggestTest.kit)
+kit_k_test(kit_std_console_parse "49 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleParseTest.kit)
+kit_k_test(kit_std_console_parse_gc_stress "49 passed, 0 failed\n$" test --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleParseTest.kit)
+kit_k_test(kit_std_console_help "12 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleHelpTest.kit)
+kit_k_test(kit_std_console_run "6 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleRunTest.kit)
+kit_k_test(kit_std_console_completion "15 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleCompletionTest.kit)
+kit_k_test(kit_std_console_completion_gc_stress "15 passed, 0 failed\n$" test --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleCompletionTest.kit)
+kit_k_test(kit_std_preconditions "4 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdPreconditionTest.kit)
+kit_k_test(kit_std_api "11 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdApiTest.kit)
+kit_k_test(kit_std_json "30 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdJsonTest.kit)
 
 # Compile the tooling tests with the compiler and driver once. The doc and
 # formatter cases read std sources and corpus files relative to the repo root.
-file(GLOB KIT_TOOLING_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tooling/*.k")
+file(GLOB KIT_TOOLING_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tooling/*.kit")
 kit_k_test(tooling "16 passed, 0 failed\n$" test ${KIT_COMPILER_SOURCES}
-  "${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/fixtures/StdPaths.k" ${KIT_TOOLING_TESTS})
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/fixtures/StdPaths.kit" ${KIT_TOOLING_TESTS})
 set_tests_properties(tooling PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # Compile-diagnostic tests (ported from tests/compiler/*.cpp): each case compiles a snippet
 # against std read from disk and checks the compiler's diagnostics.
-file(GLOB KIT_DIAGNOSTIC_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/diagnostics/*.k")
+file(GLOB KIT_DIAGNOSTIC_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/diagnostics/*.kit")
 kit_k_test(diagnostics "passed, 0 failed\n$" test ${KIT_COMPILER_SOURCES}
-  "${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/fixtures/StdPaths.k" ${KIT_DIAGNOSTIC_TESTS})
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/fixtures/StdPaths.kit" ${KIT_DIAGNOSTIC_TESTS})
 set_tests_properties(diagnostics PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # Kit-language behavioural tests: one `kit test` invocation compiles every file
 # once and runs each `@Test` in a fresh in-process VM; GC stress is the same suite.
-file(GLOB KIT_LANGUAGE_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/*.k")
+file(GLOB KIT_LANGUAGE_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/*.kit")
 list(SORT KIT_LANGUAGE_TESTS)
 kit_k_test(language "0 failed" test ${KIT_LANGUAGE_TESTS})
 kit_k_test(language_gc_stress "0 failed" test --gc-stress ${KIT_LANGUAGE_TESTS})
 kit_k_test(test_runner_fail_throws "FAIL nothingThrown\n[^\n]*expected an exception, but none was thrown.*FAIL okExpected\n[^\n]*expected a successful result.*FAIL errorExpected\n[^\n]*expected a failed result.*FAIL valueDiffers\n[^\n]*different value.*PASS throwsPasses\n1 passed, 4 failed\n$"
-  test ${KIT_TESTRUNNER}/FailingThrows.k)
+  test ${KIT_TESTRUNNER}/FailingThrows.kit)
 kit_k_test(project_check_library "metrics-core: ok" check ${KIT_PROJECTS}/metrics-core)
 # `run`, `build` and `check` without inputs use the project in the current directory.
 kit_k_test(project_run_cwd "^# hits 2\n# misses 1\n0\n$" run)
@@ -450,10 +450,10 @@ set_tests_properties(project_bad_internal PROPERTIES PASS_REGULAR_EXPRESSION "ca
 # KIT_JIT_DUMP prints compiled code.
 add_test(NAME cli_jit_dump
   COMMAND ${CMAKE_COMMAND} -E env KIT_JIT_DUMP=fib
-    sh -c "${KIT_BIN} run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k 10 2>&1")
+    sh -c "${KIT_BIN} run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kit 10 2>&1")
 set_tests_properties(cli_jit_dump PROPERTIES PASS_REGULAR_EXPRESSION "^jit: fib(\\[[^]]*\\])? \\([0-9]+ bytes\\)\npush r15\n.*\n55\n$")
 
-# The generated opcode table (compiler/image/OpTable.k) must match src/ir/ops.def; the
+# The generated opcode table (compiler/image/OpTable.kit) must match src/ir/ops.def; the
 # unit test image_optable also compares every row with the C++ tables, so this only
 # needs a Python interpreter, not a hard build dependency.
 find_package(Python3 COMPONENTS Interpreter QUIET)
@@ -472,38 +472,38 @@ function(kit_build_example name src expected)
       -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/${expected}.out -DSTRESS=1 -DARG_ERROR=1
       -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/build_exe.cmake)
 endfunction()
-kit_build_example(fib fib.k fib_20 20)
-kit_build_example(binary_trees binary_trees.k binary_trees_6 6)
+kit_build_example(fib fib.kit fib_20 20)
+kit_build_example(binary_trees binary_trees.kit binary_trees_6 6)
 add_test(NAME c_interop_project
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/native_project.sh ${KIT_BIN}
     ${CMAKE_C_COMPILER} ${CMAKE_AR} ${CMAKE_CURRENT_BINARY_DIR}/native_project)
-add_test(NAME c_interop_run COMMAND ${KIT_BIN} run ${CMAKE_CURRENT_SOURCE_DIR}/tests/jit/c_interop.k)
+add_test(NAME c_interop_run COMMAND ${KIT_BIN} run ${CMAKE_CURRENT_SOURCE_DIR}/tests/jit/c_interop.kit)
 set_tests_properties(c_interop_run PROPERTIES PASS_REGULAR_EXPRESSION "^passed\n$"
   ENVIRONMENT "KIT_T1_CALLS=2;KIT_TIER_CALLS=10")
 add_test(NAME c_interop_build
-  COMMAND ${CMAKE_COMMAND} -DKIT=${KIT_BIN} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tests/jit/c_interop.k
+  COMMAND ${CMAKE_COMMAND} -DKIT=${KIT_BIN} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tests/jit/c_interop.kit
     -DWORK=${CMAKE_CURRENT_BINARY_DIR}/build_exe/c_interop -DNAME=c_interop
     -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/c_interop.out
     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/build_exe.cmake)
 # The image path on its own: build a .kimg and run it with `kit run`.
 add_test(NAME build_image_only
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
-    sh -c "${KIT_BIN} build --image-only ${CMAKE_CURRENT_SOURCE_DIR}/examples/primes.k -o primes.kimg && ${KIT_BIN} run primes.kimg 10000")
+    sh -c "${KIT_BIN} build --image-only ${CMAKE_CURRENT_SOURCE_DIR}/examples/primes.kit -o primes.kimg && ${KIT_BIN} run primes.kimg 10000")
 set_tests_properties(build_image_only PROPERTIES PASS_REGULAR_EXPRESSION "^1229\n$")
 add_test(NAME cli_ir_inspect
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
-    sh -c "${KIT_BIN} build --image-only ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k -o fib_inspect.kimg && ${KIT_BIN} ir inspect -c fib_inspect.kimg main && ${KIT_BIN} ir inspect -s fib_inspect.kimg")
+    sh -c "${KIT_BIN} build --image-only ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kit -o fib_inspect.kimg && ${KIT_BIN} ir inspect -c fib_inspect.kimg main && ${KIT_BIN} ir inspect -s fib_inspect.kimg")
 set_tests_properties(cli_ir_inspect PROPERTIES PASS_REGULAR_EXPRESSION "fun main\\(%n: i32\\): i32.*0: %t\\.1 = call fibLong\\[i32\\]\\(%n\\).*header: version 32.*sections \\(8\\):")
 # KIT_JIT_DUMP makes an executable compile afresh instead of loading its code.
 add_test(NAME build_exe_jit_dump
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
-    sh -c "${KIT_BIN} build ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.k -o fib_compiled && KIT_JIT_DUMP=fib ./fib_compiled 10 2>&1")
+    sh -c "${KIT_BIN} build ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kit -o fib_compiled && KIT_JIT_DUMP=fib ./fib_compiled 10 2>&1")
 set_tests_properties(build_exe_jit_dump PROPERTIES PASS_REGULAR_EXPRESSION "^jit: fib(\\[[^]]*\\])? \\([0-9]+ bytes\\)\n.*\n55\n$")
 # GC options of a built executable come from the environment; runtime errors
 # go to stderr with a non-zero exit code.
 add_test(NAME build_exe_oom
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
-    sh -c "${KIT_BIN} build ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.k -o linked_list_oom && KIT_MAX_HEAP=1048576 ./linked_list_oom 100000; echo exit=$?")
+    sh -c "${KIT_BIN} build ${CMAKE_CURRENT_SOURCE_DIR}/examples/linked_list.kit -o linked_list_oom && KIT_MAX_HEAP=1048576 ./linked_list_oom 100000; echo exit=$?")
 set_tests_properties(build_exe_oom PROPERTIES PASS_REGULAR_EXPRESSION "linked_list_oom: runtime error: out of memory.*exit=1")
 add_test(NAME kitrt_image_mode
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}

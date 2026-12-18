@@ -79,7 +79,7 @@ std::pair<std::size_t, std::size_t> find_section(const std::vector<uint8_t>& b, 
 }  // namespace
 
 TEST(closures_image_corruption) {
-  auto kimg = compile_kimg(std::array{SourceFile{"t.k",
+  auto kimg = compile_kimg(std::array{SourceFile{"t.kit",
                                                  "fun apply(f: (Int) -> Int): Int = f(5)\n"
                                                  "fun visit(f: (Int) -> Unit) = f(1)\n"
                                                  "fun main(): Int {\n"

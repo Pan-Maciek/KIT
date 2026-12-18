@@ -165,8 +165,8 @@ std::vector<uint8_t> decode_hex(std::string_view hex) {
 TEST(image_fallible_roundtrip_and_run) {
   if (image_test::gc_stress_env()) return;
   std::vector<SourceFile> files = compiler_sources();
-  files.push_back({"image_hex.k", kHexDriver});
-  files.push_back({"image_fallible_test.k", kDriver});
+  files.push_back({"image_hex.kit", kHexDriver});
+  files.push_back({"image_fallible_test.kit", kDriver});
   auto compiled = compile_files(std::move(files));
   if (!compiled.ok()) std::println(stderr, "  {}", compiled.error_text);
   REQUIRE(compiled.ok());

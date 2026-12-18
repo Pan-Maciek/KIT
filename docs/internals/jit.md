@@ -325,7 +325,7 @@ rely on the same property.
   2^k is `shl`, by 3, 5, 9 a `lea`; `add` / `sub` whose destination is not the first operand's
   register use `lea` instead of `mov` + `add`. Test: `jit_const_arith` (generated functions against C++
   arithmetic on edge and random values). Measured (Release): a loop of `/7`, `%10`, `*5`, `/16` on
-  i32, 300 million iterations, 2.41 s to 0.89 s; `examples/collatz.k 1000000` (`%2`, `/2` on i64) 2.22 s to 0.39 s.
+  i32, 300 million iterations, 2.41 s to 0.89 s; `examples/collatz.kit 1000000` (`%2`, `/2` on i64) 2.22 s to 0.39 s.
 - **Heap ops & branches.** Small `new` (`<= 128 B`) and `array.new.*` (`<= 2048 B`, bypassed under
   `--gc-stress`) bump-allocate inline against `Heap::AllocState*` (`top`/`limit`/`objects_allocated`)
   and zero-initialize inline, calling `h_new` / `h_new_array` only on overflow or oversized objects;
@@ -563,10 +563,10 @@ ranges stay in the IR. The unwinder is in `src/jit/share/exceptions.cpp`.
      baseline (`stage/current/kitc`, threshold 100) `0.37–0.38 s`; J2 reaches **`0.26 s`** at default
      thresholds (`30 / 200`, `user 0.20–0.21 s`), `0.26–0.27 s` at `100 / 500`, and `0.25 s` at `0 / 0`,
      meeting the `< 0.3 s` target. Default `30 / 200` compiles `0` bodies on trivial scripts
-     (`examples/hello.k`) and `690` bodies (`869 KB`) on `kitc`.
-   - **Compute examples (Release, J2 defaults vs interpreter):** `fib.k 36` `0.25 s` vs `2.63 s`;
-     `primes.k 200000` `0.01 s` vs `0.07 s`; `binary_trees.kir 14` `0.05 s` vs `0.25 s`;
-     `collatz.k 200000` `0.43 s` vs `0.84 s`.
+     (`examples/hello.kit`) and `690` bodies (`869 KB`) on `kitc`.
+   - **Compute examples (Release, J2 defaults vs interpreter):** `fib.kit 36` `0.25 s` vs `2.63 s`;
+     `primes.kit 200000` `0.01 s` vs `0.07 s`; `binary_trees.kir 14` `0.05 s` vs `0.25 s`;
+     `collatz.kit 200000` `0.43 s` vs `0.84 s`.
    - **Debug CTest timing:** `self_host_bootstrap_jit` `5.85 s` (vs `43.59 s` interpreted) and
      `kit_tests_kitc_jit` `43.70 s` (vs `164.54 s` interpreted).
    - **`perf` on Release J2 self-compile (`30 / 200`):** all J1 helper hotspots (`h_new`, `h_new_array`,

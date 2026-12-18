@@ -80,7 +80,7 @@ class Person {
      - `Array<T>(n) { i -> ... }` / `ImmutableArray<T>(n) { i -> ... }` (inlined loop when given a
        lambda literal — zero closure allocation)
      - `ImmutableArray<T>.copyOf(src, from, len)` and `ImmutableArray<T>.copyConcat(a, b)` for
-       zero-closure, single-allocation bulk initialization (used by `std/kit/core/String.k`).
+       zero-closure, single-allocation bulk initialization (used by `std/kit/core/String.kit`).
 
 ## 2. Verifier: structural readonly & definite-initialization proof
 
@@ -122,13 +122,13 @@ cannot be built directly. Options, in order of preference:
 
 ## 5. Delivery order
 
-1. **[Done]** Verifier structural readonly/definite-init proof (`checkConstruction` in `compiler/verify/VerifyFunction.k`; dead `__init_body` removal).
+1. **[Done]** Verifier structural readonly/definite-init proof (`checkConstruction` in `compiler/verify/VerifyFunction.kit`; dead `__init_body` removal).
 2. **[Done]** `constructor fun`s + object literals for classes and structs, plus zero-closure
    inline-array initializers (`copyOf`/`copyConcat` + inlined lambda fill) and bootstrap seed.
-3. **[Done]** Migrate `std/kit/core/String.k` to `private inline val data: ImmutableArray<UByte>` using
+3. **[Done]** Migrate `std/kit/core/String.kit` to `private inline val data: ImmutableArray<UByte>` using
    `internal constructor fun`s (`copyOf`, `concat`, `slice`, `ofByte`, `ofDigits`; no `String(n)`
    constructor, so `String(...)` is rejected as having no `new` constructor) and tighten the
-   `String` shape check in `VerifyModule.k` to `ImmutableArray<u8>` only.
+   `String` shape check in `VerifyModule.kit` to `ImmutableArray<u8>` only.
 4. **[Next]** Value classes ([object-model.md](object-model.md#value-classes-identity-free)),
    initially heap-allocated, then flattened under the atomic-width rule.
 5. **[Later]** Cycles (if needed) and migrating primary constructors onto the strict verifier path.

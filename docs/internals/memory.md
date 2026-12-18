@@ -12,7 +12,7 @@ built against one plan.
 | object header (§2) | implemented: 8 bytes, `u32 mt_off` and `u32 flags` (there is no identity hash) | `src/runtime/object.h` |
 | class instances (§2) | implemented for fields of primitive / ref / struct type, with inheritance (parent-prefix field layout) | `src/runtime/layout.cpp` |
 | arrays (§2) | implemented for `i32 i64 f64 bool i8 u8 i16 u16 u32 u64 char`, struct and ref elements | `object.h`, `heap.cpp` |
-| `String` (§2) | implemented as an SDK class (`std/kit/core/String.k`) with a `private inline val` byte array: one object, bytes at `+12`, no trailing NUL, 0 ref slots; literals live in the image area | `std/kit/core/String.k`, `object.h`, `heap.cpp` |
+| `String` (§2) | implemented as an SDK class (`std/kit/core/String.kit`) with a `private inline val` byte array: one object, bytes at `+12`, no trailing NUL, 0 ref slots; literals live in the image area | `std/kit/core/String.kit`, `object.h`, `heap.cpp` |
 | [NativeBuffer](../design/c-interop.md#owned-buffers-stage-2a-implemented) | implemented: hidden weak allocation table index, no managed fields; native bytes charged to the heap | `src/runtime/heap.cpp`, `scavenge.cpp`, `mark_compact.cpp` |
 | `ImmutableArray<T>`, `ReadOnlyArray<T>` (§2) | implemented as array types, not structs | `src/ir/type.*`, `layout.cpp` |
 | structs and byrefs (§1–3) | implemented for structs (sequential and explicit layouts, reference fields, nested structs, generic structs, nullable structs `Point?`), inline in frames, fields and arrays, structs as type arguments and closure captures, in-place byte views, `ValueLayout` descriptors and verified box links ([ir.md](ir.md) "Structs and byrefs"); no struct interfaces, `readonly struct`, `ref struct` or `ref` parameters yet | `src/runtime/layout.cpp`, `src/jit/cpu/x64/wide.cpp` |
@@ -210,7 +210,7 @@ ReadOnlyArray<T>        read-only view: no object has this type
 
 ### `String`
 
-`String` is a regular final class defined in the SDK (`std/kit/core/String.k`) whose bytes are a
+`String` is a regular final class defined in the SDK (`std/kit/core/String.kit`) whose bytes are a
 `private inline val` array stored in the object itself
 ([inline-fields.md](../design/inline-fields.md)): one heap object, no separate byte array:
 
@@ -256,7 +256,7 @@ struct StringView(val str: String, val offset: Int, val length: Int)   // byte o
 
 ## 3. Spans
 
-Spans are **pure `.k` stdlib `ref struct`s** built on `byref<T>` (no `span.*` IR opcodes, as in
+Spans are **pure `.kit` stdlib `ref struct`s** built on `byref<T>` (no `span.*` IR opcodes, as in
 .NET/CIL):
 
 ```kotlin
@@ -467,7 +467,7 @@ D6–D7; type-driven memory ops replace the per-width `.i32`/`.t` suffix explosi
 
 ## 7. Open questions
 
-- **Byref syntax** in `.k`: byrefs are decided (IR v2); the surface syntax (`ref` locals,
+- **Byref syntax** in `.kit`: byrefs are decided (IR v2); the surface syntax (`ref` locals,
   parameters and returns, and C#-style `scoped` escape rules) is still open.
 - **Generic context passing** (done, [jit.md](jit.md#shared-generic-code)): the body ID passed to
   shared code selects the exact `FnBody` and frame RefMap. Code is shared only when its bytes are

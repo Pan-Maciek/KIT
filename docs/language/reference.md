@@ -1,6 +1,6 @@
 # Kit language quick reference
 
-Concise, example-driven reference for Kit (`.k`) syntax and semantics.
+Concise, example-driven reference for Kit (`.kit`) syntax and semantics.
 For deep details see [language.md](language.md), [structs.md](structs.md),
 [nullability.md](nullability.md), and [overloading.md](overloading.md).
 
@@ -422,7 +422,7 @@ val reserved = ArrayList<Int>.withCapacity(10)  // empty, grows past 10 as neede
 list.add(1)
 val item = list.getOrNull(5)                    // null when out of bounds
 val head = list.firstOrNull()                   // lastOrNull() also accepts an empty list
-val stem = "file.k".removeSuffix(".k")          // removes one match, like removePrefix
+val stem = "file.kit".removeSuffix(".kit")          // removes one match, like removePrefix
 val map = HashMap<String, Int>()                // Map / MutableMap / HashMap (`get` -> `Int?`)
 val cached = map.getOrPut("x") { 42 }           // insert the computed value on a miss
 val set = HashSet<String>()                     // Set / MutableSet / HashSet
@@ -491,7 +491,7 @@ expose read-only `items`/`entries` views.
 
 ## 12. Error values & exceptions
 
-**Error values** — expected, typed, checked failures (`std/kit/core/Error.k`, package `kit.core`):
+**Error values** — expected, typed, checked failures (`std/kit/core/Error.kit`, package `kit.core`):
 
 ```kotlin
 error object NotFound
@@ -507,16 +507,16 @@ fun load(path: String): LoadError!String {              // or inferred `!String`
     return raw
 }
 
-val text = try load("a.k")                              // propagate to enclosing fallible fn
-val opt: String? = try? load("a.k")                     // error -> null (pairs with `?:`)
-val must = try! load("a.k")                             // throws UnhandledErrorException
+val text = try load("a.kit")                              // propagate to enclosing fallible fn
+val opt: String? = try? load("a.kit")                     // error -> null (pairs with `?:`)
+val must = try! load("a.kit")                             // throws UnhandledErrorException
 
 // Error-polymorphic higher-order functions (`error E = {}` collapses `{}!T` to `T`):
 fun <T, R, error E = {}> apply(x: T, f: (T) -> E!R): E!R = try f(x)
-val res: Result<String, LoadError> = resultOf { try load("a.k") } // store outcome as value
+val res: Result<String, LoadError> = resultOf { try load("a.kit") } // store outcome as value
 ```
 
-**Exceptions** — unchecked faults & bugs (`std/kit/core/Exception.k`, package `kit.core`):
+**Exceptions** — unchecked faults & bugs (`std/kit/core/Exception.kit`, package `kit.core`):
 
 ```kotlin
 require(n > 0, "n must be positive")                    // throws IllegalArgumentException
@@ -540,7 +540,7 @@ fun later(): Int = TODO("write me")                     // Nothing: panics "not 
 ```kotlin
 @Test
 fun adds() {
-    assertThat(1 + 1).isEqualTo(2)                      // std/test/Assert.k (test builds only)
+    assertThat(1 + 1).isEqualTo(2)                      // std/test/Assert.kit (test builds only)
     assertThat(resultOf { try parseInt("x") }).hasError(InvalidNumber)
     val ex = assertThrows { arrayOf(1)[5] }
     assertThat(ex is IndexOutOfBoundsException).isTrue()

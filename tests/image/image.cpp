@@ -31,7 +31,7 @@ std::string read_text(const fs::path& p) {
   return ss.str();
 }
 
-std::vector<uint8_t> compile_k_bytes(std::string_view source, std::string_view filename = "t.k") {
+std::vector<uint8_t> compile_k_bytes(std::string_view source, std::string_view filename = "t.kit") {
   auto kimg = compile_kimg(std::array{SourceFile{std::string(filename), std::string(source)}});
   if (!kimg) std::println(stderr, "  {}: {}", filename, kimg.error());
   REQUIRE(kimg.has_value());
@@ -49,7 +49,7 @@ bool gc_stress_env() {
 const std::vector<uint8_t>& compact_image() {
   static const std::vector<uint8_t> bytes = [] {
     const std::array<SourceFile, 1> files{{
-        {"mini.k", R"(
+        {"mini.kit", R"(
 struct Pair(val a: Int, val b: Int)
 trait Calc { fun eval(): Int }
 class Node(var next: Node?, var x: Int) : Calc {
@@ -120,7 +120,7 @@ fun main(): Int {
   return sum(b)
 }
 )",
-                                                            "sink.k");
+                                                            "sink.kit");
   return bytes;
 }
 
@@ -154,7 +154,7 @@ TEST(image_load_examples_and_run) {
   std::vector<fs::path> paths;
   for (const auto* dir : {KIT_EXAMPLES_DIR, KIT_SOURCE_DIR "/tests/data/programs"}) {
     for (const auto& entry : fs::directory_iterator(dir)) {
-      if (entry.path().extension() == ".k") paths.push_back(entry.path());
+      if (entry.path().extension() == ".kit") paths.push_back(entry.path());
     }
   }
   std::ranges::sort(paths);
@@ -164,7 +164,7 @@ TEST(image_load_examples_and_run) {
     auto loaded = image::load(bytes);
     if (!loaded) std::println(stderr, "  {}: {}", p.filename().string(), loaded.error());
     REQUIRE(loaded.has_value());
-    if (p.filename() == "fib.k") {
+    if (p.filename() == "fib.kit") {
       Vm vm(*loaded);
       Value arg = Value::of_i32(20);
       auto r = vm.call(loaded->entry_name(), std::span(&arg, 1));
@@ -457,7 +457,7 @@ fun main(): Int = run(1, 1)
   REQUIRE(loaded.has_value());
 
   const std::string_view want =
-      "division by zero\n  at divide (t.k:1:37)\n  at mid (t.k:3:11)\n  at run (t.k:9:14)";
+      "division by zero\n  at divide (t.kit:1:37)\n  at mid (t.kit:3:11)\n  at run (t.kit:9:14)";
   JitOptions plain = JitOptions::from_env();
   plain.inlining = plain.ssa = false;
   for (const JitOptions& options : {JitOptions{}, plain}) {
@@ -484,7 +484,7 @@ fun main(): Int = run(1, 1)
   REQUIRE(divide != nullptr);
   REQUIRE(!divide->blocks.empty() && !divide->blocks[0].marks.empty());
   const SourceMark first = divide->blocks[0].marks[0];
-  CHECK_EQ(divide->sources.at(first.file), std::string("t.k"));
+  CHECK_EQ(divide->sources.at(first.file), std::string("t.kit"));
   // The table's first entry: the instruction (shifted past the "file follows" bit), the line and the column.
   const std::array<uint8_t, 3> entry{static_cast<uint8_t>(first.instr * 2), static_cast<uint8_t>(first.line * 2),
                                      static_cast<uint8_t>(first.column)};

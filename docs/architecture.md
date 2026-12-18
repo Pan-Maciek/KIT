@@ -5,19 +5,19 @@ below are responsibilities, not separate Kit packages.
 
 ## From source to a verified module
 
-1. The unified self-hosted [CLI](../compiler/entry/Main.k) (`kit`) runs inside
+1. The unified self-hosted [CLI](../compiler/entry/Main.kit) (`kit`) runs inside
    [kitrt](../src/cli/kitrt.cpp), which loads the appended `kit.kimg` (with precompiled x86-64
-   code and bundled `std/kit/**/*.k`, `std/test/*.k`, and `std.kimg` in its `Resources` section).
+   code and bundled `std/kit/**/*.kit`, `std/test/*.kit`, and `std.kimg` in its `Resources` section).
    `kit compile` provides the low-level compiler/linker/packager plumbing.
-2. [Main.k](../compiler/entry/Main.k) drives `compiler/syntax/` (tokens and AST),
+2. [Main.kit](../compiler/entry/Main.kit) drives `compiler/syntax/` (tokens and AST),
    `compiler/sema/` (symbols, types and checked bodies) and `compiler/lowering/`
    (checked bodies to [typed IR](../compiler/ir)). [Language reference](language/language.md).
-3. For projects, [the driver](../driver/src/Project.k) discovers dependencies.
-   [ProjectBuild.k](../compiler/entry/ProjectBuild.k) compiles module parts in memory
+3. For projects, [the driver](../driver/src/Project.kit) discovers dependencies.
+   [ProjectBuild.kit](../compiler/entry/ProjectBuild.kit) compiles module parts in memory
    (or emits a link plan under `kit compile --project`). [Module design](design/modules.md).
 4. `compiler/image/` encodes `IrModule` into binary `.kimg` modules, links parts
-   (`Linker.k`), verifies the [IR contract](internals/ir.md) (`compiler/verify/`),
-   and packages standalone executables (`Exe.k`). `kit compile --emit-kir` emits textual IR for
+   (`Linker.kit`), verifies the [IR contract](internals/ir.md) (`compiler/verify/`),
+   and packages standalone executables (`Exe.kit`). `kit compile --emit-kir` emits textual IR for
    debugging. The native [image loader](../src/image/image.cpp) reads verified images into the
    [module model](../src/ir/ir.h).
 

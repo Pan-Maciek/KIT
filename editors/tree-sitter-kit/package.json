@@ -19,7 +19,7 @@
     {
       "scope": "source.kit",
       "file-types": [
-        "k"
+        "kit"
       ],
       "highlights": [
         "queries/highlights.scm"

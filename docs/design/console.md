@@ -4,9 +4,9 @@
 parser, help, `run`, and shell completion. The `kit` CLI itself is built on it. User input
 (section 2.6) is designed but not implemented; see section 4 for the open items.**
 Companion to [tooling.md](tooling.md). The first user is the compiler itself: before this
-library, `compiler/cli/Commands.k` hand-parsed arguments and kept a hand-written usage banner.
-Now each `kit` subcommand is a command value declared in `compiler/cli/Register*.k` and composed
-by `buildKitApp()` in `compiler/entry/Main.k`.
+library, `compiler/cli/Commands.kit` hand-parsed arguments and kept a hand-written usage banner.
+Now each `kit` subcommand is a command value declared in `compiler/cli/Register*.kit` and composed
+by `buildKitApp()` in `compiler/entry/Main.kit`.
 
 ## 1. Goals and constraints
 
@@ -136,8 +136,8 @@ markdown output.
 
 ### 2.5 Completion
 
-Implemented in `Completion.k` (model, walker), `CompletionBash.k`, `CompletionZsh.k` and
-`CompletionFish.k`.
+Implemented in `Completion.kit` (model, walker), `CompletionBash.kit`, `CompletionZsh.kit` and
+`CompletionFish.kit`.
 
 ```k
 enum class Shell { Bash, Zsh, Fish }
@@ -200,7 +200,7 @@ Spinners, progress bars and richer tables are later work.
    Done, including the seed-compatibility check.
 2. **Commands, parser, help**: done. Every `kit` subcommand (`version`, `run`, `build`, `test`,
    `check`, `ir inspect`, `query`, `todos`, `refactor`, `doc`, `fmt`, `new`, `lsp`) declares its
-   arguments with the library. `kit compile ...` and `kit FILE.k` keep the low-level
+   arguments with the library. `kit compile ...` and `kit FILE.kit` keep the low-level
    `runCompileCommand` path.
 3. **Completion**: done (section 2.5).
 4. **Input**: not started (section 2.6).
@@ -218,7 +218,7 @@ exists.
 - **Exit status of actions.** `.action` takes a `(Matches) -> Unit`, so an action that wants a
   specific status calls `exitProcess`. An int-returning variant would let `run` return it.
 - **Behaviour changes of the `kit` port.** Usage errors are the library's (`error: ...`, usage
-  line, hint, status 2) instead of hand-written `kit X: ...` text. In `kit run a.k foo --entry x`
+  line, hint, status 2) instead of hand-written `kit X: ...` text. In `kit run a.kit foo --entry x`
   the option `--entry` is now an option (use `--` to pass it to the function). `kit doc` takes the
   last of repeated `--path` options.
 - **Command values attach once.** A command carries its parent, so the `kit` tree can be built

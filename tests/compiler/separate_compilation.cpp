@@ -3,11 +3,11 @@
 
 TEST(separate_compilation_and_link) {
   std::vector<ModuleSpec> specs = {{"core", {}}, {"app2", {"core"}}};
-  SourceFile core{"core.k",
+  SourceFile core{"core.kit",
                   "package core\nclass Box(val v: Int) { fun twice(): Int = v * 2 }\n"
                   "fun unusedHelper(): Int = 7\nval seed = 20\nenum class K { A, B }\n",
                   "core"};
-  SourceFile app{"m.k", "package app\nimport core.*\nimport kit.collection.*\nfun main(): Int = Box(seed).twice() + K.B.ordinal + listOf()\n"
+  SourceFile app{"m.kit", "package app\nimport core.*\nimport kit.collection.*\nfun main(): Int = Box(seed).twice() + K.B.ordinal + listOf()\n"
                         "fun listOf(): Int {\n  val l = ArrayList<Int>()\n  l.add(1)\n  return l.size()\n}\n",
                  "app2"};
   auto std_part = compile_module({}, {}, "std");
@@ -50,9 +50,9 @@ TEST(separate_compilation_and_link) {
   REQUIRE(!dup.ok());
   CHECK(contains(dup.error_text, "duplicate"));
   // Two different entry functions.
-  auto ea = compile_module(std::array{SourceFile{"a.k", "fun main(): Int = 1\n", "a"}},
+  auto ea = compile_module(std::array{SourceFile{"a.kit", "fun main(): Int = 1\n", "a"}},
                            std::array{ModuleSpec{"a", {}}}, "a");
-  auto eb = compile_module(std::array{SourceFile{"b.k", "fun main(): Int = 2\n", "b"}},
+  auto eb = compile_module(std::array{SourceFile{"b.kit", "fun main(): Int = 2\n", "b"}},
                            std::array{ModuleSpec{"b", {}}}, "b");
   REQUIRE(ea.has_value() && eb.has_value());
   std::vector<std::vector<uint8_t>> two_parts = {*std_part, *ea, *eb};
@@ -63,8 +63,8 @@ TEST(separate_compilation_and_link) {
 
 TEST(module_part_images_link) {
   std::vector<ModuleSpec> specs = {{"core", {}}, {"app2", {"core"}}};
-  SourceFile core{"core.k", "package core\nclass Box(val v: Int) { fun twice(): Int = v * 2 }\nval seed = 20\n", "core"};
-  SourceFile app{"m.k", "package app\nimport core.*\nfun main(): Int = Box(seed).twice() + 2\n", "app2"};
+  SourceFile core{"core.kit", "package core\nclass Box(val v: Int) { fun twice(): Int = v * 2 }\nval seed = 20\n", "core"};
+  SourceFile app{"m.kit", "package app\nimport core.*\nfun main(): Int = Box(seed).twice() + 2\n", "app2"};
   std::vector<SourceFile> core_files = {core};
   std::vector<ModuleSpec> core_specs = {specs[0]};
   std::vector<SourceFile> all = {core, app};
@@ -97,7 +97,7 @@ TEST(module_part_images_link) {
 TEST(c_interop_separate_compilation) {
   auto part = [](std::string module, std::string result) {
     auto source = "package " + module + "\n@C(\"native_add\") external fun sum(a: Int, b: Int): " + result;
-    return compile_module(std::array{SourceFile{"s.k", source, module}}, std::array{ModuleSpec{module, {}}}, module);
+    return compile_module(std::array{SourceFile{"s.kit", source, module}}, std::array{ModuleSpec{module, {}}}, module);
   };
   auto a = part("left", "Int");
   auto b = part("right", "Int");

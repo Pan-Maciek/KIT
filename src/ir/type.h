@@ -67,7 +67,7 @@ struct RefType;
 // object has it as its own type.
 enum class ArrayKind : uint8_t { Mutable, Immutable, ReadOnly };
 
-// The built-in names that spell the three, as in `.k`: `ref<Array<E>>`,
+// The built-in names that spell the three, as in `.kit`: `ref<Array<E>>`,
 // `ref<ImmutableArray<E>>`, `ref<ReadOnlyArray<E>>`.
 constexpr std::string_view array_type_name(ArrayKind k) {
   switch (k) {

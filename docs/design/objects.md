@@ -11,7 +11,7 @@ Related: [memory.md](../internals/memory.md), [ir.md](../internals/ir.md),
 ## 1. Motivation and core decision
 
 Kit currently has `error object Name` for stateless error singletons ([errors.md](errors.md)) and
-`enum class` ([Lower.k](../../compiler/lowering/Lower.k)), which allocates every enum entry and
+`enum class` ([Lower.kit](../../compiler/lowering/Lower.kit)), which allocates every enum entry and
 `entries` array on the GC heap behind module globals. It has no general Kotlin-style `object`
 declaration for singletons, empty ADT cases under `sealed trait`, stateless trait implementations,
 or module-level singleton services.
@@ -50,7 +50,7 @@ closed-immortal cardinality through the IR unlocks three properties that pure fr
 
 ---
 
-## 2. Surface language (`.k`)
+## 2. Surface language (`.kit`)
 
 ### 2.1 `object` declarations (top-level only for v1)
 
@@ -479,11 +479,11 @@ Keeping registers as 64-bit pointers in the baseline ABI avoids calling-conventi
 
 ## 7. Implementation phases
 
-Each phase keeps `tools/check.sh` (Debug + ASan) and `self_host_bootstrap` green. New `.k` syntax is
+Each phase keeps `tools/check.sh` (Debug + ASan) and `self_host_bootstrap` green. New `.kit` syntax is
 not used inside `compiler/` or `driver/` until a bootstrap seed is promoted.
 
 1. **O1 — IR, `.kimg`, immortal storage, JIT inlining & SSA**
-   - Add `immortal_count` / `immortal_init` to `ClassInfo` (`src/ir/`, `compiler/ir/IrModule.k`,
+   - Add `immortal_count` / `immortal_init` to `ClassInfo` (`src/ir/`, `compiler/ir/IrModule.kit`,
      `compiler/image/`, `src/image/image.cpp`, `src/ir/link.cpp`, `src/ir/printer.cpp`), plus
      `Op::ConstObj` (`const.obj`), `Op::ConstEntries` (`const.entries`), and `tools/gen_op_table.py`.
    - Add verifier rules in `compiler/verify/` (immortal constraints, rejecting `new`, permitting

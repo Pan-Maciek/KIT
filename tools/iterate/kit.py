@@ -95,7 +95,7 @@ def _parse_run_args(args: list[str]) -> dict:
         elif not files:
             files.append(a)
             i += 1
-        elif (files[0].endswith(".k") and a.endswith(".k")) or (
+        elif (files[0].endswith(".kit") and a.endswith(".kit")) or (
             files[0].endswith(".kimg") and a.endswith(".kimg")
         ):
             files.append(a)
@@ -160,7 +160,7 @@ def _input_kind(path: Path) -> str:
         return "project"
     if path.name == "kit.toml" and path.is_file():
         return "project"
-    if path.is_file() and path.suffix == ".k":
+    if path.is_file() and path.suffix == ".kit":
         return "file"
     if path.is_file() and path.suffix == ".kimg":
         return "kimg"

@@ -17,7 +17,7 @@
 #   1. the current `kit` compiles std + the compiler/kit.toml project to an image that verifies (stage a),
 #   2. a compiles them again (stage b), and b compiles them once more (stage c),
 #   3. b.kimg == c.kimg byte for byte (fixed point),
-#   4. b runs examples/fib.k and examples/binary_trees.k correctly,
+#   4. b runs examples/fib.kit and examples/binary_trees.kit correctly,
 #   5. the unit suite passes with b as the front end (kit_tests), unless QUICK=1.
 # The promoted generation is b (the compiler built by the new sources' own output).
 #
@@ -38,7 +38,7 @@ STD=(); RES=()
 while IFS= read -r f; do
   if [[ $f == std/kit/* ]]; then STD+=(--std "$f"); fi
   RES+=(--resource "$f=$f")
-done < <(find std -type f -name '*.k' | LC_ALL=C sort)
+done < <(find std -type f -name '*.kit' | LC_ALL=C sort)
 
 for kind in app lib; do
   RES+=(--resource-zip "templates/$kind.zip=templates/$kind")
@@ -131,8 +131,8 @@ verify_candidate() {  # verify_candidate CUR: stages a, b, c and checks, in $WOR
   step "   package b"                            package_kit "$WORK/b.kimg" "$WORK/b.kimg.std.kimg" "$WORK/b" || return 1
   step "c: b compiles kit"                       compile_with "$WORK/b" "$WORK/c.kimg" || return 1
   step "fixed point: b.kimg == c.kimg"           cmp "$WORK/b.kimg" "$WORK/c.kimg" || return 1
-  step "b runs examples/fib.k 20 == 6765"        run_expect "$WORK/b" <(echo 6765) examples/fib.k 20 || return 1
-  step "b runs examples/binary_trees.k 6"        run_expect "$WORK/b" tests/expected/binary_trees_6.out examples/binary_trees.k 6 || return 1
+  step "b runs examples/fib.kit 20 == 6765"        run_expect "$WORK/b" <(echo 6765) examples/fib.kit 20 || return 1
+  step "b runs examples/binary_trees.kit 6"        run_expect "$WORK/b" tests/expected/binary_trees_6.out examples/binary_trees.kit 6 || return 1
   if [ "${QUICK:-0}" != 1 ]; then
     step "unit suite with b as the front end"    env KIT_KITC="$WORK/b.kimg" "$KIT_TESTS" || return 1
   fi

@@ -1,4 +1,4 @@
-// The Kit byte sink (compiler/image/ByteSink.k) writes the same LEB128 and
+// The Kit byte sink (compiler/image/ByteSink.kit) writes the same LEB128 and
 // little-endian bytes as the reference values below (computed independently).
 #include "compiler/image_support.h"
 #include "compiler/support.h"
@@ -30,7 +30,7 @@ fun main() {
 }
 )";
   auto r = compile_files(
-      {{"ByteSink.k", image_test::read_source("compiler/image/ByteSink.k")}, {"main.k", driver}});
+      {{"ByteSink.kit", image_test::read_source("compiler/image/ByteSink.kit")}, {"main.kit", driver}});
   if (!r.ok()) std::println(stderr, "  {}", r.error_text);
   REQUIRE(r.ok());
   Vm vm(*r.module);

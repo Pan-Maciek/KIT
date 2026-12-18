@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Time `kit lsp` round trips: open a file, then edit it and ask for hover/symbols.
 
-usage: tools/lsp_bench.py [--kit build/kit] [--edits N] FILE.k
+usage: tools/lsp_bench.py [--kit build/kit] [--edits N] FILE.kit
 
 Each edit appends a blank line (a new document version) and waits for the diagnostics
 notification, which is when the server has rebuilt its analysis. Hover and documentSymbol

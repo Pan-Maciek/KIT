@@ -1,7 +1,7 @@
 #include "compiler/support.h"
 
 // The inheritance, cast and type-test inference diagnostics are in
-// tests/diagnostics/InheritanceDiagnosticsTest.k.
+// tests/diagnostics/InheritanceDiagnosticsTest.kit.
 
 TEST(front_type_test_generic_sealed_exhaustive) {
   // A generic implementor counts as the instance its supertype fixes, even when

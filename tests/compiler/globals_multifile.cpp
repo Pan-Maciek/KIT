@@ -103,7 +103,7 @@ TEST(front_char_type_and_ranges) {
 
 TEST(front_multi_file_and_file_private) {
   std::vector<SourceFile> ok_files = {
-      {"lib.k", R"(
+      {"lib.kit", R"(
         val kFactor = 3
         private val kHidden = 7
         private fun helper(x: Int): Int = x + kHidden
@@ -111,7 +111,7 @@ TEST(front_multi_file_and_file_private) {
           fun compute(): Int = helper(v) * kFactor
         }
       )"},
-      {"app.k", R"(
+      {"app.kit", R"(
         fun main(): Int = Acc(5).compute() + kFactor
       )"},
   };
@@ -125,14 +125,14 @@ TEST(front_multi_file_and_file_private) {
 
   // Accessing file-private declarations across files reports the caller's filename.
   std::vector<SourceFile> bad_files = {
-      {"lib.k", "private val secret = 1\nprivate fun hidden() = 2\nprivate class Priv\n"},
-      {"app.k", "fun main(p: Priv): Int = secret + hidden()\n"},
+      {"lib.kit", "private val secret = 1\nprivate fun hidden() = 2\nprivate class Priv\n"},
+      {"app.kit", "fun main(p: Priv): Int = secret + hidden()\n"},
   };
   auto bad = compile(bad_files);
   REQUIRE(!bad.ok());
-  CHECK(contains(bad.error_text, "app.k:1:13: error: cannot access 'Priv': it is private in another file"));
-  CHECK(contains(bad.error_text, "app.k:1:26: error: cannot access 'secret': it is private in another file"));
-  CHECK(contains(bad.error_text, "app.k:1:35: error: cannot access 'hidden': it is private in another file"));
+  CHECK(contains(bad.error_text, "app.kit:1:13: error: cannot access 'Priv': it is private in another file"));
+  CHECK(contains(bad.error_text, "app.kit:1:26: error: cannot access 'secret': it is private in another file"));
+  CHECK(contains(bad.error_text, "app.kit:1:35: error: cannot access 'hidden': it is private in another file"));
 }
 
 TEST(front_c_interop) {

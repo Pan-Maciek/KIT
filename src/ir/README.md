@@ -1,9 +1,9 @@
 # Native IR
 
 This directory owns the runtime's in-memory module model, exact types, opcodes and
-symbolic reference resolution. It does not parse `.k` source. Verification and part
+symbolic reference resolution. It does not parse `.kit` source. Verification and part
 linking are written in Kit ([compiler/verify](../../compiler/verify),
-[Linker.k](../../compiler/image/Linker.k)). The normative contract is [the IR specification](../../docs/internals/ir.md).
+[Linker.kit](../../compiler/image/Linker.kit)). The normative contract is [the IR specification](../../docs/internals/ir.md).
 
 ## Where behavior lives
 
@@ -28,7 +28,7 @@ construct a module with [fixture](../../tests/support/fixture.h).
   An opcode change can affect the parser, printer, verifier, image encoding and
   JIT dispatch together. Follow the [instruction recipe](../../docs/changes.md#instructions-and-serialization).
 - Calls and implementation references identify declarations by name plus open
-  signature. `Linker.k` combines parts, and `link_module` in
+  signature. `Linker.kit` combines parts, and `link_module` in
   [link.cpp](link.cpp) resolves references and assigns dispatch slots; neither
   performs source overload selection. The image loader calls `link_module` on
   every loaded image.

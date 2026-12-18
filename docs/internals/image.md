@@ -11,11 +11,11 @@ loads them through [image.cpp](../../src/image/image.cpp) and reads executable
 footers through [exe.cpp](../../src/image/exe.cpp).
 
 ```sh
-kit build app.k -o app                  # self-contained executable
+kit build app.kit -o app                  # self-contained executable
 ./app 20                                # runs main(20); no other files needed
-kit build --image-only app.k -o app.kimg  # just the module image (for debugging)
+kit build --image-only app.kit -o app.kimg  # just the module image (for debugging)
 kit run app.kimg 20                     # run an image with the normal CLI
-kit compile --emit-kir app.k            # print the IR lowered from .k source
+kit compile --emit-kir app.kit            # print the IR lowered from .kit source
 kit ir inspect app.kimg                 # inspect pools, metadata, and disassembly
 ```
 
@@ -72,7 +72,7 @@ A separately compiled module (a library in a `.klib` bundle, docs/design/modules
 signature; classes, fields and globals still use names, so a part names declarations of other
 parts without resolving their indices. `load` refuses a
 part (`this image is a module part ...`) unless called with `LoadOptions::link = false`, which
-skips linking and returns the part as is; the [linker](../../compiler/image/Linker.k) merges parts,
+skips linking and returns the part as is; the [linker](../../compiler/image/Linker.kit) merges parts,
 rejects a name defined twice and two different `entry` names, links and checks the modules
 ([ir.md](ir.md) "Modules and metadata"); and verifies the whole program.
 
@@ -251,7 +251,7 @@ The precompiled `Code` section maps exact bodies to code blocks, which instantia
 
 ## 2. Self-contained executables
 
-`kit build <file.k|file.kimg> -o out` compiles/loads and verifies the input, precompiles its
+`kit build <file.kit|file.kimg> -o out` compiles/loads and verifies the input, precompiles its
 reachable functions ([jit.md](jit.md), "Precompiled code"), serializes both (the code as the
 optional `Code` section, kind 6, which `load` skips), and writes
 

@@ -289,7 +289,7 @@ buffer[0L] = 255.toUByte()
 buffer.close()
 ```
 
-[NativeBuffer](../../std/kit/native/NativeBuffer.k) provides zero-initialized bytes,
+[NativeBuffer](../../std/kit/native/NativeBuffer.kit) provides zero-initialized bytes,
 `Long` sizes and indices, `UByte` elements and idempotent `close()`. Negative sizes
 raise `IllegalArgumentException`; invalid indices raise `IndexOutOfBoundsException`.
 Closing affects all aliases. A closed buffer reports `isClosed == true` and `size == 0L`;
@@ -334,7 +334,7 @@ arithmetic or integer conversion. The library must define the pointee's lifetime
 
 ### Owning opaque resources
 
-[NativeHandle](../../std/kit/native/NativeHandle.k) stores the owned pointer and its
+[NativeHandle](../../std/kit/native/NativeHandle.kit) stores the owned pointer and its
 cleanup lambda together. Closing detaches both before invoking the lambda. Reentrant
 or repeated closes cannot invoke it twice, even if cleanup throws. Releasing detaches
 the same state and returns the pointer without calling the lambda. Ownership is a
@@ -386,7 +386,7 @@ In scope:
 2. **IR/image/linker:** extern binding kind + name, image round trip, linker merge/conflict
    rules, verifier checks, image version/seed update.
 3. **Intrinsics:** registry and JIT lowering for `exit` in every tier/precompiled code; replace
-   `rtExit`/`exitProcess` in `std/kit/io/IO.k` and remove the old `kit.rt.exit` native; update
+   `rtExit`/`exitProcess` in `std/kit/io/IO.kit` and remove the old `kit.rt.exit` native; update
    tests and bootstrap seed.
 4. **Bundled native library and symbol table:** a small C static library compiled by CMake and
    linked into `kitrt`/`kit`; a `KitNativeSymbol` table compiled with it; runtime name → address
@@ -423,7 +423,7 @@ unwinds without returning to the call site.
 
 **Status: implemented.** Struct layout already follows C rules: fields in declaration order, each
 aligned to its size, explicit `@FieldOffset`s on `@StructLayout(LayoutKind.Explicit)`, alignment
-equal to the widest field, size rounded up to alignment (`layoutStruct`, `compiler/sema/SemaStructLayout.k`).
+equal to the widest field, size rounded up to alignment (`layoutStruct`, `compiler/sema/SemaStructLayout.kit`).
 
 Stage 3a adds:
 
@@ -435,7 +435,7 @@ Stage 3a adds:
 
 Non-goals: typed reads through `NativePtr`, generic struct sizes, and `@C` struct parameters.
 
-Tests: `tests/language/StructsLanguageTest.k` (`sizeOfAndAlignOfFollowCLayout`,
+Tests: `tests/language/StructsLanguageTest.kit` (`sizeOfAndAlignOfFollowCLayout`,
 `sizeOfDrivesNativeBufferViews`).
 
 ## 8. Later slices and open decisions

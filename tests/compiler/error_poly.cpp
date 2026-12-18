@@ -1,7 +1,7 @@
 // Error-set polymorphism (docs/design/errors.md §2.4): `error E` type
 // parameters, `{}` and the collapse of `{}!T` to `T`, inferring E from lambdas
 // and function values, and `Result<T, E>`. Diagnostics live in
-// tests/diagnostics/ErrorPolyDiagnosticsTest.k.
+// tests/diagnostics/ErrorPolyDiagnosticsTest.kit.
 
 #include "support.h"
 

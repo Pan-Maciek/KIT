@@ -7,10 +7,10 @@ Tests are grouped by the subsystem that owns the behavior. Start with the
 
 | Path | Contents |
 |---|---|
-| `compiler/` | `.k` syntax, semantics, diagnostics and end-to-end source cases |
+| `compiler/` | `.kit` syntax, semantics, diagnostics and end-to-end source cases |
 | `ir/` | Native IR types, constants and UTF-8 validation |
 | `tooling/` | Kit tests compiled with the compiler and driver for source text, diagnostics, formatting, docs, queries, refactoring and LSP |
-| `diagnostics/` | Compile-error cases written in Kit: `assertRejects(src, message)` / `compileErr(src)` from `DiagHarness.k` compile a snippet against std and check the diagnostics |
+| `diagnostics/` | Compile-error cases written in Kit: `assertRejects(src, message)` / `compileErr(src)` from `DiagHarness.kit` compile a snippet against std and check the diagnostics |
 | `verify/` | IR verifier cases, written in Kit |
 | `language/` | `@Test` cases for language semantics and std behaviour |
 | `runtime/` | Layout, objects, allocation and GC |
@@ -21,11 +21,11 @@ Tests are grouped by the subsystem that owns the behavior. Start with the
 | `data/` | Source, project, bundle and driver fixtures; preserve referenced paths |
 | `expected/` | Golden example output and VM outcome records |
 
-`language/*.k` files are compiled together in one `kit test` invocation; each
+`language/*.kit` files are compiled together in one `kit test` invocation; each
 `@Test` runs in a fresh in-process VM. Use `captureOutput { ... }` from
 `kit.test` to assert printed output instead of creating a separate program.
 
-`diagnostics/*.k` run as the CTest test `diagnostics` (compiler sources + `StdPaths.k`, from the
+`diagnostics/*.kit` run as the CTest test `diagnostics` (compiler sources + `StdPaths.kit`, from the
 repo root), once per `kit test` like `tooling`. Port a C++ `compile_err` / `rejects` case there
 instead of adding it to `compiler/*.cpp`.
 
@@ -64,18 +64,18 @@ git diff -- tests/expected/vm
 
 ## Verifier tests
 
-`verify/*.k` builds invalid IR with the compiler's own `IrModule` classes and runs
+`verify/*.kit` builds invalid IR with the compiler's own `IrModule` classes and runs
 the Kit verifier over the encoded image. The CTest test `verifier` compares the
 output, every case with its full error list, with `expected/verify.out`. Each
 `rejects` case also names a fragment its errors must contain.
 
-To add a case, write a function in the matching `verify/*.k` file and call it from
-that file's `run...` function (`Harness.k` has the helpers). To record a deliberate
+To add a case, write a function in the matching `verify/*.kit` file and call it from
+that file's `run...` function (`Harness.kit` has the helpers). To record a deliberate
 change in output, run from the repository root and review the diff:
 
 ```sh
-SRC=$(find compiler -name '*.k' ! -path 'compiler/entry/*' ! -path 'compiler/cli/*' | LC_ALL=C sort)
-build/kit run $SRC tests/verify/*.k > tests/expected/verify.out
+SRC=$(find compiler -name '*.kit' ! -path 'compiler/entry/*' ! -path 'compiler/cli/*' | LC_ALL=C sort)
+build/kit run $SRC tests/verify/*.kit > tests/expected/verify.out
 git diff -- tests/expected/verify.out
 ```
 

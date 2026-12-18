@@ -54,7 +54,7 @@ Issues and limitations:
    reference-equality bugs, prevents unrelated-type comparisons through `Any`, and avoids
    boxing struct arguments to `Any`. To unblock the compact header before Design #3, drop
    `identityHash` / `hash.ref` first and give object-keyed classes (e.g. `VarSym` in
-   `compiler/lowering/Lower.k`) explicit `id` / `hashCode()` implementations.
+   `compiler/lowering/Lower.kit`) explicit `id` / `hashCode()` implementations.
 4. Default `toString()` no longer prints `Node@1b6d3586` (no identity hash).
 
 ### Value classes (identity-free)
@@ -178,7 +178,7 @@ checked (for example, `Range` with `start <= end`).
 ## 5. Suggested order
 
 1. Drop `identityHash` / `hash.ref` (migrate object-keyed maps in `compiler/` and update
-   `std/kit/core/Any.k`; move `equals`/`hashCode` to `Equatable`/`Hashable` with Design #3) (§1).
+   `std/kit/core/Any.kit`; move `equals`/`hashCode` to `Equatable`/`Hashable` with Design #3) (§1).
    *Done:* until then `Any.hashCode` traps unless overridden, and enum entries hash by `ordinal`.
 2. 8-byte compact header: `MethodTable` arena + `MetaSpan`, reserved filler offsets,
    `mt_base + mt_off` decoding, 8B `Object` header (§3). *Done.*

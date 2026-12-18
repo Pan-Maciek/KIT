@@ -1,17 +1,17 @@
 # kit — repository guide
 
-Toy language: Kotlin-like syntax, C#-like runtime, register-based non-SSA IR (`.kir`), source files `.k`.
+Toy language: Kotlin-like syntax, C#-like runtime, register-based non-SSA IR (`.kir`), source files `.kit`.
 See `README.md` (goals, roadmap) and `docs/internals/ir.md` (IR spec).
 
-Start with the [language quick reference](docs/language/reference.md) for `.k` syntax and
+Start with the [language quick reference](docs/language/reference.md) for `.kit` syntax and
 semantics, [change recipes](docs/changes.md) for a specific feature, or the
 [architecture](docs/architecture.md) for the pipeline. Update the relevant recipe
 when moving responsibility. Keep the rules here; CLAUDE.md imports this file.
 
 ## Working in this tree
 
-- Source syntax lives in `compiler/syntax/`; `kit` compiles `.k` files and inspects `.kimg` images (`tools/kitc-gen.sh` and `bootstrap/kit.kimg` manage the binary bootstrap seed).
-- The compiler is a project: `compiler/kit.toml` compiles every `.k` file under `compiler/` and
+- Source syntax lives in `compiler/syntax/`; `kit` compiles `.kit` files and inspects `.kimg` images (`tools/kitc-gen.sh` and `bootstrap/kit.kimg` manage the binary bootstrap seed).
+- The compiler is a project: `compiler/kit.toml` compiles every `.kit` file under `compiler/` and
   depends on `driver/`, so new files need no registration. Never hand-edit `bootstrap/kit.kimg`.
 - Enable the tracked docs/manifest pre-commit hook once per clone with `make hooks`
   (`git config core.hooksPath .githooks`). It runs [tools/check_docs.py](tools/check_docs.py) in
@@ -23,10 +23,10 @@ when moving responsibility. Keep the rules here; CLAUDE.md imports this file.
 ## Tooling
 
 `./build/kit --help` lists the CLI. `kit query`, `kit doc`, `kit refactor`, `kit fmt`, and `kit lsp` are built for
-agents and editors; query/refactor commands accept `--path P` (project, `.k` file, or directory; default `.`) and
+agents and editors; query/refactor commands accept `--path P` (project, `.kit` file, or directory; default `.`) and
 `--json` (use `--json` for structured output).
 
-- **Navigation:** `kit query symbols [FILTER]` (or `--path FILE.k` for an outline), `def`, `refs`, `callers`,
+- **Navigation:** `kit query symbols [FILTER]` (or `--path FILE.kit` for an outline), `def`, `refs`, `callers`,
   `impls`, `type`, with a `FILE:LINE:COL` or symbol name target. Prefer these to grep for definitions, references,
   and types.
 - **Diagnostics:** `kit query diagnostics [--path P] [--json]` prints errors and analysis warnings with codes
@@ -71,18 +71,18 @@ agents and editors; query/refactor commands accept `--path P` (project, `.k` fil
   a single stress case, use `--fast -R 'NAME'` with its exact CTest name.
   Wait for long checks to finish without repeatedly polling their logs.
   The script auto-selects a tier from
-  changed files (docs-only skips builds/tests; `.k`-only runs Debug + fast ASan smoke;
+  changed files (docs-only skips builds/tests; `.kit`-only runs Debug + fast ASan smoke;
   C++ test-only runs Debug + ASan unit shards; `src/`/`CMakeLists.txt` runs Debug + ASan)
   and caches passing test results by content hash. Use `--full` (force full Debug + ASan including GC stress),
   `--no-cache` (ignore cached results), `--bootstrap` (also run `kitc-next` and `kitc-promote`),
   and `--fast -R REGEX` for a focused Debug CTest run.
-- **Self-hosted `.k` compiler and unified `kit` (`compiler/kit.toml`).** `kit` is a unified
+- **Self-hosted `.kit` compiler and unified `kit` (`compiler/kit.toml`).** `kit` is a unified
   self-hosted executable (`kitrt` + precompiled `kit.kimg` with bundled `Resources`): it is built
   from the `compiler/kit.toml` project (with `driver/`) using `bootstrap/kit.kimg` (via
   `kitrt --image bootstrap/kit.kimg`), and cross-checked with `self_host_bootstrap` (fixed-point
   `.kimg` check). There is no interpreter: all code runs compiled, and the VM tests compare
   behaviour with the records in `tests/expected/vm` (`KIT_UPDATE_OUTCOMES=1 build/kit_tests`
   rewrites them; review the diff).
-  `compiler/` also contains `driver/src/*.k` (kit.toml projects, `.klib` bundles; tests in `driver/test`).
-  When adding a language feature used by `compiler/` or `driver/src/*.k`, promote a new bootstrap
+  `compiler/` also contains `driver/src/*.kit` (kit.toml projects, `.klib` bundles; tests in `driver/test`).
+  When adding a language feature used by `compiler/` or `driver/src/*.kit`, promote a new bootstrap
   seed first (`make kitc-next && make kitc-promote`) before using the new syntax there.

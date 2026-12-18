@@ -1,8 +1,8 @@
 # Builds the self-hosted `kit` image (`kit.kimg`), `std.kimg`, and unified
 # self-contained `kit` executable using `KITRT --image BOOT_KIMG`:
-#   1. Compile std/**/*.k and the compiler/kit.toml project (with driver/) as parts.
+#   1. Compile std/**/*.kit and the compiler/kit.toml project (with driver/) as parts.
 #   2. Link and verify -> TMP_KIMG (deterministic, un-precompiled).
-#   3. Use TMP_KIMG to compile std/**/*.k -> TMP_STD_KIMG (`std.kimg`).
+#   3. Use TMP_KIMG to compile std/**/*.kit -> TMP_STD_KIMG (`std.kimg`).
 #   4. Use TMP_KIMG to package `kit` (`kitrt` + `kit.kimg` + Resources + `--precompile`).
 #   5. Atomically rename outputs into place.
 #
@@ -49,7 +49,7 @@ if(PREBUILT_KIMG_DIR
    AND EXISTS "${PREBUILT_KIMG_DIR}/kit.kimg"
    AND EXISTS "${PREBUILT_KIMG_DIR}/std.kimg")
   set(USE_PREBUILT TRUE)
-  file(GLOB_RECURSE COMPILER_INPUTS "${SRC_DIR}/compiler/*.k" "${SRC_DIR}/driver/src/*.k")
+  file(GLOB_RECURSE COMPILER_INPUTS "${SRC_DIR}/compiler/*.kit" "${SRC_DIR}/driver/src/*.kit")
   list(APPEND COMPILER_INPUTS
     "${BOOT_KIMG}"
     "${SRC_DIR}/compiler/kit.toml"

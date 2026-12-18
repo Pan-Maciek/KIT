@@ -104,7 +104,7 @@ Keep declaration identity separate from executable code:
   the method's type arguments), as in CoreCLR. *Implemented 2026-12-14 with per-MethodTable arrays
   instead ([ir-v2.md](ir-v2.md) D8).*
 
-**Status in kitc:** `compiler/sema/Sema.k` type-checks generic code once against its bounds and lowers
+**Status in kitc:** `compiler/sema/Sema.kit` type-checks generic code once against its bounds and lowers
 generic IR directly (P2b done); the old C++ front end has been removed and its legacy IR
 compatibility shims are being pruned.
 
@@ -352,7 +352,7 @@ Staged path (each stage keeps the IR and JIT contract unchanged):
 
 ## 5. Two run modes, one semantics
 
-| | **dev**: `kit run app.k` | **build**: `kit build app.k -o app` |
+| | **dev**: `kit run app.kit` | **build**: `kit build app.kit -o app` |
 |---|---|---|
 | front end | kitc compiles everything to IR in memory | same, at build time |
 | world | closed, lazy materialization | closed, lazy materialization |
@@ -376,7 +376,7 @@ by the JIT and GC. Field names, annotations and visibility are additional metada
 not something a GC reference map supplies.
 
 - **At compile or link time:** derive typed code for known uses, e.g. generate tuple
-  formatting from declared fields instead of parsing names in [Tuple.toString](../../std/kit/core/Any.k).
+  formatting from declared fields instead of parsing names in [Tuple.toString](../../std/kit/core/Any.kit).
   Do not generate a serializer for every linked type.
 - **On first use:** `Json.decode<User>` could bind or generate a decoder from the
   exact `User` schema, cache it and let the JIT optimize hot calls. Two types with
@@ -436,7 +436,7 @@ possible, in code that is already **prelinked**. This is like Java's Project Ley
   layout, barrier encoding). The image records a runtime build id. On a mismatch, for example
   `kit run app.kimg` with a different `kit`, the precompiled code is ignored and the app is compiled
   from IR as it runs.
-- **Dev mode** (`kit run app.k`) precompiles nothing. A persistent code cache for dev runs is
+- **Dev mode** (`kit run app.kit`) precompiles nothing. A persistent code cache for dev runs is
   possible later, but it is not a goal.
 
 Consequences for the JIT design: code generation must be able to emit **relocatable output**

@@ -1,9 +1,9 @@
 // Exceptions (docs/design/errors.md §3): `throw`, `try { } catch (e: T) { }`, stack
-// traces, and runtime faults as standard exceptions (std/kit/core/Exception.k).
+// traces, and runtime faults as standard exceptions (std/kit/core/Exception.kit).
 
 #include "support.h"
 
-// Diagnostics live in tests/diagnostics/ExceptionsDiagnosticsTest.k.
+// Diagnostics live in tests/diagnostics/ExceptionsDiagnosticsTest.kit.
 
 TEST(exceptions_catch_faults_in_compiled_hot_code) {
   // Low thresholds reach every tier in few iterations: the suite also runs collecting at every allocation.

@@ -241,7 +241,7 @@ TEST(front_error_object_is_immortal) {
 
 TEST(front_object_across_modules) {
   std::vector<ModuleSpec> specs = {{"lib", {}}, {"app2", {"lib"}}};
-  SourceFile lib{"lib.k",
+  SourceFile lib{"lib.kit",
                  "package lib\nsealed trait Shape { fun area(): Int }\n"
                  "object Point : Shape { override fun area(): Int = 0 }\n"
                  "class Sq(val s: Int) : Shape { override fun area(): Int = s * s }\n"
@@ -249,7 +249,7 @@ TEST(front_object_across_modules) {
                  "enum class Unit2(val f: Int) { M(1), KM(1000) }\n"
                  "error object TooBig\n",
                  "lib"};
-  SourceFile app{"app.k",
+  SourceFile app{"app.kit",
                  "package app\nimport lib.*\n"
                  "fun kind(s: Shape): Int = when (s) {\n Point -> 1\n is Sq -> 2\n }\n"
                  "fun main(): Int {\n  Registry.add()\n  var sum = 0\n  for (u in Unit2.entries) sum += u.f\n"

@@ -90,7 +90,7 @@ async function restartClient(): Promise<void> {
             return;
         }
 
-        // The server registers the `.k` and `kit.toml` file watchers it needs itself.
+        // The server registers the `.kit` and `kit.toml` file watchers it needs itself.
         const client = new LanguageClient(
             "kit",
             "Kit Language Server",
@@ -143,7 +143,7 @@ function commandUri(argument?: string | vscode.Uri): vscode.Uri | undefined {
     } else {
         uri = argument ?? vscode.window.activeTextEditor?.document.uri;
     }
-    if (uri?.scheme !== "file" || !(uri.fsPath.endsWith(".k") || basename(uri.fsPath) === "kit.toml")) {
+    if (uri?.scheme !== "file" || !(uri.fsPath.endsWith(".kit") || basename(uri.fsPath) === "kit.toml")) {
         void vscode.window.showWarningMessage("Open a saved Kit source file first.");
         return undefined;
     }
@@ -155,7 +155,7 @@ async function saveSources(target: string): Promise<void> {
     for (const document of vscode.workspace.textDocuments) {
         const path = document.uri.fsPath;
         const inside = path === target || path.startsWith(target + sep);
-        const source = path.endsWith(".k") || basename(path) === "kit.toml";
+        const source = path.endsWith(".kit") || basename(path) === "kit.toml";
         if (document.isDirty && document.uri.scheme === "file" && inside && source) {
             await document.save();
         }

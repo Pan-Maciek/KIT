@@ -1,6 +1,6 @@
 # Kit Extension for Zed
 
-Syntax highlighting, bracket matching, auto-indentation, code outline, and text objects for Kit (`.k`) source files in [Zed](https://zed.dev).
+Syntax highlighting, bracket matching, auto-indentation, code outline, and text objects for Kit (`.kit`) source files in [Zed](https://zed.dev).
 
 ## Installing as a Dev Extension
 

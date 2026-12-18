@@ -38,27 +38,27 @@ run_expect("package kit-self" 0 ""
 
 # 1. run
 run_expect("run fib 20" 0 "6765\n"
-  ${KIT_SELF} run ${SRC_DIR}/examples/fib.k 20)
+  ${KIT_SELF} run ${SRC_DIR}/examples/fib.kit 20)
 run_expect("run fibLong 90" 0 "2880067194370816120\n"
-  ${KIT_SELF} run ${SRC_DIR}/examples/fib.k --entry fibLong 90)
+  ${KIT_SELF} run ${SRC_DIR}/examples/fib.kit --entry fibLong 90)
 run_expect("run project app" 0 "# hits 2\n# misses 1\n0\n"
   ${KIT_SELF} run ${SRC_DIR}/tests/data/projects/app)
 
 # 2. check & compile --emit-kir
-run_match("check gcd.k" 0 ": ok\n$"
-  ${KIT_SELF} check ${SRC_DIR}/tests/data/programs/gcd.k)
+run_match("check gcd.kit" 0 ": ok\n$"
+  ${KIT_SELF} check ${SRC_DIR}/tests/data/programs/gcd.kit)
 run_match("check metrics-core" 0 ": ok\n$"
   ${KIT_SELF} check ${SRC_DIR}/tests/data/projects/metrics-core)
-run_match("compile --emit-kir gcd.k" 0 "fun gcd"
-  ${KIT_SELF} compile --emit-kir ${SRC_DIR}/tests/data/programs/gcd.k)
+run_match("compile --emit-kir gcd.kit" 0 "fun gcd"
+  ${KIT_SELF} compile --emit-kir ${SRC_DIR}/tests/data/programs/gcd.kit)
 
 # 3. test
-run_match("test Passing.k" 0 "passed, 0 failed\n$"
-  ${KIT_SELF} test ${SRC_DIR}/tests/data/testrunner/Passing.k)
-run_match("test Failing.k" 1 "FAIL "
-  ${KIT_SELF} test ${SRC_DIR}/tests/data/testrunner/Failing.k)
-run_match("test Failing.k --filter still" 0 "1 passed, 0 failed\n$"
-  ${KIT_SELF} test ${SRC_DIR}/tests/data/testrunner/Failing.k --filter still)
+run_match("test Passing.kit" 0 "passed, 0 failed\n$"
+  ${KIT_SELF} test ${SRC_DIR}/tests/data/testrunner/Passing.kit)
+run_match("test Failing.kit" 1 "FAIL "
+  ${KIT_SELF} test ${SRC_DIR}/tests/data/testrunner/Failing.kit)
+run_match("test Failing.kit --filter still" 0 "1 passed, 0 failed\n$"
+  ${KIT_SELF} test ${SRC_DIR}/tests/data/testrunner/Failing.kit --filter still)
 
 execute_process(COMMAND ${KIT_SELF} test driver
                 WORKING_DIRECTORY ${SRC_DIR}
@@ -75,46 +75,46 @@ run_expect("--version" 0 "kit 0.1.0 (x86_64)\n"
 run_expect("version --json" 0 "{\"version\":\"0.1.0\",\"arch\":\"x86_64\"}\n"
   ${KIT_SELF} version --json)
 
-run_match("check --json gcd.k" 0 "^\\{\"ok\":true,\"diagnostics\":\\[\\]\\}\n$"
-  ${KIT_SELF} check --json ${SRC_DIR}/tests/data/programs/gcd.k)
-run_match("check --json type_error.k" 1 "\"ok\":false.*\"line\":[0-9]+.*\"severity\":\"error\""
-  ${KIT_SELF} check --json ${SRC_DIR}/tests/data/type_error.k)
+run_match("check --json gcd.kit" 0 "^\\{\"ok\":true,\"diagnostics\":\\[\\]\\}\n$"
+  ${KIT_SELF} check --json ${SRC_DIR}/tests/data/programs/gcd.kit)
+run_match("check --json type_error.kit" 1 "\"ok\":false.*\"line\":[0-9]+.*\"severity\":\"error\""
+  ${KIT_SELF} check --json ${SRC_DIR}/tests/data/type_error.kit)
 
-run_match("test --list Passing.k" 0 "valueAssertions\t[^\n]*Passing\\.k:[0-9]+\n"
-  ${KIT_SELF} test --list ${SRC_DIR}/tests/data/testrunner/Passing.k)
-run_match("test --list --json Passing.k" 0 "^\\{\"tests\":\\[\\{\"name\":\"[a-zA-Z]+\",\"file\":\"[^\"]*Passing\\.k\",\"line\":[0-9]+,\"col\":[0-9]+\\}"
-  ${KIT_SELF} test --list --json ${SRC_DIR}/tests/data/testrunner/Passing.k)
-run_match("test --list metrics-core" 0 "^metrics\\.countsIncrements\t[^\n]*RegistryTest\\.k:[0-9]+\n$"
+run_match("test --list Passing.kit" 0 "valueAssertions\t[^\n]*Passing\\.kit:[0-9]+\n"
+  ${KIT_SELF} test --list ${SRC_DIR}/tests/data/testrunner/Passing.kit)
+run_match("test --list --json Passing.kit" 0 "^\\{\"tests\":\\[\\{\"name\":\"[a-zA-Z]+\",\"file\":\"[^\"]*Passing\\.kit\",\"line\":[0-9]+,\"col\":[0-9]+\\}"
+  ${KIT_SELF} test --list --json ${SRC_DIR}/tests/data/testrunner/Passing.kit)
+run_match("test --list metrics-core" 0 "^metrics\\.countsIncrements\t[^\n]*RegistryTest\\.kit:[0-9]+\n$"
   ${KIT_SELF} test --list ${SRC_DIR}/tests/data/projects/metrics-core)
 run_match("test --list --json metrics-core" 0 "^\\{\"tests\":\\[\\{\"name\":\"metrics\\.countsIncrements\""
   ${KIT_SELF} test --list --json ${SRC_DIR}/tests/data/projects/metrics-core)
 
-run_match("test --json Passing.k" 0 "^\\{\"passed\":4,\"failed\":0,"
-  ${KIT_SELF} test --json ${SRC_DIR}/tests/data/testrunner/Passing.k)
-run_match("test --json Failing.k" 1 "\"passed\":1,\"failed\":4.*\"status\":\"fail\""
-  ${KIT_SELF} test --json ${SRC_DIR}/tests/data/testrunner/Failing.k)
-run_match("test --json Failing.k --filter still" 0 "^\\{\"passed\":1,\"failed\":0,"
-  ${KIT_SELF} test --json ${SRC_DIR}/tests/data/testrunner/Failing.k --filter still)
+run_match("test --json Passing.kit" 0 "^\\{\"passed\":4,\"failed\":0,"
+  ${KIT_SELF} test --json ${SRC_DIR}/tests/data/testrunner/Passing.kit)
+run_match("test --json Failing.kit" 1 "\"passed\":1,\"failed\":4.*\"status\":\"fail\""
+  ${KIT_SELF} test --json ${SRC_DIR}/tests/data/testrunner/Failing.kit)
+run_match("test --json Failing.kit --filter still" 0 "^\\{\"passed\":1,\"failed\":0,"
+  ${KIT_SELF} test --json ${SRC_DIR}/tests/data/testrunner/Failing.kit --filter still)
 
 # 3c. fmt (--stdout, --check, --diff, --stdin, in-place; a file with syntax errors is never rewritten)
 set(FMT ${WORK}/fmt_work)
 file(MAKE_DIRECTORY ${FMT})
-file(WRITE ${FMT}/dirty.k [==[
+file(WRITE ${FMT}/dirty.kit [==[
 fun   main( )  {print("hi")}
 ]==])
-file(WRITE ${FMT}/inplace.k [==[
+file(WRITE ${FMT}/inplace.kit [==[
 fun   main( )  {print("hi")}
 ]==])
-file(WRITE ${FMT}/broken.k [==[
+file(WRITE ${FMT}/broken.kit [==[
 fun main( {
     print("hi"
 ]==])
-file(MD5 ${FMT}/dirty.k dirty_md5)
-file(MD5 ${FMT}/broken.k broken_md5)
-file(READ ${FMT}/dirty.k dirty_text)
+file(MD5 ${FMT}/dirty.kit dirty_md5)
+file(MD5 ${FMT}/broken.kit broken_md5)
+file(READ ${FMT}/dirty.kit dirty_text)
 
 # --stdout prints the formatted text and leaves the file alone
-execute_process(COMMAND ${KIT_SELF} fmt --stdout ${FMT}/dirty.k
+execute_process(COMMAND ${KIT_SELF} fmt --stdout ${FMT}/dirty.kit
                 OUTPUT_VARIABLE fmt_stdout ERROR_VARIABLE fmt_err RESULT_VARIABLE fmt_rc)
 if(NOT fmt_rc EQUAL 0 OR NOT fmt_stdout MATCHES "fun main")
   message(FATAL_ERROR "fmt --stdout: rc=${fmt_rc}\n${fmt_stdout}\n${fmt_err}")
@@ -122,57 +122,57 @@ endif()
 if(fmt_stdout STREQUAL dirty_text)
   message(FATAL_ERROR "fmt --stdout: the dirty file was already formatted")
 endif()
-file(MD5 ${FMT}/dirty.k md5_now)
+file(MD5 ${FMT}/dirty.kit md5_now)
 if(NOT md5_now STREQUAL dirty_md5)
-  message(FATAL_ERROR "fmt --stdout changed dirty.k on disk")
+  message(FATAL_ERROR "fmt --stdout changed dirty.kit on disk")
 endif()
 
 # --check reports a dirty file with exit 1, --diff prints a diff with exit 0
-run_match("fmt --check dirty.k" 1 "dirty\\.k\n$"
-  ${KIT_SELF} fmt --check ${FMT}/dirty.k)
-run_match("fmt --diff dirty.k" 0 "--- a/.*dirty\\.k\n\\+\\+\\+ b/.*dirty\\.k\n@@ "
-  ${KIT_SELF} fmt --diff ${FMT}/dirty.k)
-run_match("fmt --check --diff dirty.k" 1 "--- a/.*dirty\\.k\n\\+\\+\\+ b/.*dirty\\.k\n@@ "
-  ${KIT_SELF} fmt --check --diff ${FMT}/dirty.k)
-file(MD5 ${FMT}/dirty.k md5_now)
+run_match("fmt --check dirty.kit" 1 "dirty\\.kit\n$"
+  ${KIT_SELF} fmt --check ${FMT}/dirty.kit)
+run_match("fmt --diff dirty.kit" 0 "--- a/.*dirty\\.kit\n\\+\\+\\+ b/.*dirty\\.kit\n@@ "
+  ${KIT_SELF} fmt --diff ${FMT}/dirty.kit)
+run_match("fmt --check --diff dirty.kit" 1 "--- a/.*dirty\\.kit\n\\+\\+\\+ b/.*dirty\\.kit\n@@ "
+  ${KIT_SELF} fmt --check --diff ${FMT}/dirty.kit)
+file(MD5 ${FMT}/dirty.kit md5_now)
 if(NOT md5_now STREQUAL dirty_md5)
-  message(FATAL_ERROR "fmt --diff changed dirty.k on disk")
+  message(FATAL_ERROR "fmt --diff changed dirty.kit on disk")
 endif()
 
 # in place: rewrites the file, after which --check passes
-run_expect("fmt in place inplace.k" 0 ""
-  ${KIT_SELF} fmt ${FMT}/inplace.k)
+run_expect("fmt in place inplace.kit" 0 ""
+  ${KIT_SELF} fmt ${FMT}/inplace.kit)
 run_expect("fmt --check after in place" 0 ""
-  ${KIT_SELF} fmt --check ${FMT}/inplace.k)
-file(READ ${FMT}/inplace.k inplace_text)
+  ${KIT_SELF} fmt --check ${FMT}/inplace.kit)
+file(READ ${FMT}/inplace.kit inplace_text)
 if(NOT inplace_text STREQUAL fmt_stdout)
   message(FATAL_ERROR "fmt in place wrote different text than --stdout")
 endif()
 
 # --stdin reads standard input (the same text as --stdout)
 execute_process(COMMAND ${KIT_SELF} fmt --stdin
-                INPUT_FILE ${FMT}/dirty.k
+                INPUT_FILE ${FMT}/dirty.kit
                 OUTPUT_VARIABLE stdin_out ERROR_VARIABLE stdin_err RESULT_VARIABLE stdin_rc)
 if(NOT stdin_rc EQUAL 0 OR NOT stdin_out STREQUAL fmt_stdout)
   message(FATAL_ERROR "fmt --stdin: rc=${stdin_rc}\n${stdin_out}\n${stdin_err}")
 endif()
 execute_process(COMMAND ${KIT_SELF} fmt --stdin --check
-                INPUT_FILE ${FMT}/dirty.k
+                INPUT_FILE ${FMT}/dirty.kit
                 OUTPUT_VARIABLE stdin_out ERROR_VARIABLE stdin_err RESULT_VARIABLE stdin_rc)
 if(NOT stdin_rc EQUAL 1)
   message(FATAL_ERROR "fmt --stdin --check: expected exit 1, got ${stdin_rc}\n${stdin_out}\n${stdin_err}")
 endif()
 
 # a file with syntax errors: exit 1 and no byte of it changes
-run_expect("fmt --check broken.k" 1 ""
-  ${KIT_SELF} fmt --check ${FMT}/broken.k)
-run_expect("fmt in place broken.k" 1 ""
-  ${KIT_SELF} fmt ${FMT}/broken.k)
-run_expect("fmt --stdout broken.k" 1 ""
-  ${KIT_SELF} fmt --stdout ${FMT}/broken.k)
-file(MD5 ${FMT}/broken.k md5_now)
+run_expect("fmt --check broken.kit" 1 ""
+  ${KIT_SELF} fmt --check ${FMT}/broken.kit)
+run_expect("fmt in place broken.kit" 1 ""
+  ${KIT_SELF} fmt ${FMT}/broken.kit)
+run_expect("fmt --stdout broken.kit" 1 ""
+  ${KIT_SELF} fmt --stdout ${FMT}/broken.kit)
+file(MD5 ${FMT}/broken.kit md5_now)
 if(NOT md5_now STREQUAL broken_md5)
-  message(FATAL_ERROR "fmt rewrote broken.k")
+  message(FATAL_ERROR "fmt rewrote broken.kit")
 endif()
 
 # usage errors: exit 2
@@ -182,14 +182,14 @@ if(NOT bogus_rc EQUAL 2 OR NOT bogus_err MATCHES "error: unknown option '--bogus
   message(FATAL_ERROR "fmt --bogus: rc=${bogus_rc}\n${bogus_err}")
 endif()
 run_expect("fmt --stdout --check" 2 ""
-  ${KIT_SELF} fmt --stdout --check ${FMT}/dirty.k)
+  ${KIT_SELF} fmt --stdout --check ${FMT}/dirty.kit)
 
 # Semantic fixes use the surrounding project, including imports from unopened files.
 set(FIX ${FMT}/fix_project)
 file(MAKE_DIRECTORY "${FIX}/src")
 file(WRITE "${FIX}/kit.toml" "[module]\nname = \"fmt-fixture\"\nkind = \"app\"\n")
-file(WRITE "${FIX}/src/Lib.k" "package lib\n\nclass Unused\n")
-set(fix_file "${FIX}/src/Main.k")
+file(WRITE "${FIX}/src/Lib.kit" "package lib\n\nclass Unused\n")
+set(fix_file "${FIX}/src/Main.kit")
 file(WRITE "${fix_file}" [=[
 import lib.Unused
 
@@ -210,13 +210,13 @@ fun clean(x: Int): Int {
 run_expect("fmt --fix --stdout" 0 "${fixed_text}"
   ${KIT_SELF} fmt --fix --stdout "${fix_file}")
 run_match("fmt --fix --diff" 0
-  "--- a/.*Main\\.k\n\\+\\+\\+ b/.*Main\\.k\n@@ .*\n-import lib\\.Unused\n.*\\+    val _unused = 1"
+  "--- a/.*Main\\.kit\n\\+\\+\\+ b/.*Main\\.kit\n@@ .*\n-import lib\\.Unused\n.*\\+    val _unused = 1"
   ${KIT_SELF} fmt --fix --diff "${fix_file}")
-run_match("fmt --fix --check before fixes" 1 "Main\\.k\n$"
+run_match("fmt --fix --check before fixes" 1 "Main\\.kit\n$"
   ${KIT_SELF} fmt --fix --check "${fix_file}")
 file(MD5 "${fix_file}" md5_now)
 if(NOT md5_now STREQUAL fix_md5)
-  message(FATAL_ERROR "fmt --fix in a reporting mode rewrote Main.k")
+  message(FATAL_ERROR "fmt --fix in a reporting mode rewrote Main.kit")
 endif()
 
 run_expect("fmt --fix in place" 0 ""
@@ -254,10 +254,10 @@ foreach(mode IN ITEMS "" "--check" "--stdout")
   endif()
 endforeach()
 
-file(COPY_FILE "${FMT}/fix_stdin.txt" "${FMT}/spacing.k")
+file(COPY_FILE "${FMT}/fix_stdin.txt" "${FMT}/spacing.kit")
 run_expect("plain fmt in place leaves semantic issues intact" 0 ""
-  ${KIT_SELF} fmt "${FMT}/spacing.k")
-file(READ "${FMT}/spacing.k" spacing_text)
+  ${KIT_SELF} fmt "${FMT}/spacing.kit")
+file(READ "${FMT}/spacing.kit" spacing_text)
 set(expected_spacing [=[
 fun clean(x: Int): Int {
     val unused = 1
@@ -269,11 +269,11 @@ if(NOT spacing_text STREQUAL expected_spacing)
   message(FATAL_ERROR "plain fmt changed more than spacing:\n${spacing_text}")
 endif()
 
-run_expect("fmt --fix broken.k" 1 ""
-  ${KIT_SELF} fmt --fix "${FMT}/broken.k")
-file(MD5 "${FMT}/broken.k" md5_now)
+run_expect("fmt --fix broken.kit" 1 ""
+  ${KIT_SELF} fmt --fix "${FMT}/broken.kit")
+file(MD5 "${FMT}/broken.kit" md5_now)
 if(NOT md5_now STREQUAL broken_md5)
-  message(FATAL_ERROR "fmt --fix rewrote broken.k")
+  message(FATAL_ERROR "fmt --fix rewrote broken.kit")
 endif()
 
 # 3d. lsp (framed JSON-RPC over real stdin and stdout)
@@ -288,8 +288,8 @@ fun main() {
     println(value)
 }
 ]=])
-file(WRITE "${LSP}/sample.k" "${lsp_sample}")
-set(lsp_uri "file://${LSP}/sample.k")
+file(WRITE "${LSP}/sample.kit" "${lsp_sample}")
+set(lsp_uri "file://${LSP}/sample.kit")
 string(REPLACE " " "%20" lsp_uri "${lsp_uri}")
 string(REPLACE "\n" "\\n" lsp_sample_json "${lsp_sample}")
 
@@ -486,8 +486,8 @@ m4_expect_json("doc kit.collection.List.size" "${out}" "fun size(): Int" items 0
 m4_expect_json("doc kit.collection.List.size" "${out}" "trait List<T>" items 0 containerSignature)
 
 set(M4 ${WORK}/m4_proj)
-set(M4_LIB "${M4}/src/lib/Greeter.k")
-set(M4_MAIN "${M4}/src/Main.k")
+set(M4_LIB "${M4}/src/lib/Greeter.kit")
+set(M4_MAIN "${M4}/src/Main.kit")
 file(MAKE_DIRECTORY "${M4}/src/lib")
 file(WRITE "${M4}/kit.toml" "[module]\nname = \"m4-fixture\"\nkind = \"app\"\n")
 file(WRITE "${M4_LIB}" [==[
@@ -574,25 +574,25 @@ if(NOT count EQUAL 1)
 endif()
 run_match("query symbols outline" 0 "trait +Greeter .*method +greet " ${KIT_SELF} query symbols --path ${M4_LIB})
 
-run_match("query def lib.Greeter" 0 "Greeter\\.k:4:7: trait lib\\.Greeter\n"
+run_match("query def lib.Greeter" 0 "Greeter\\.kit:4:7: trait lib\\.Greeter\n"
   ${KIT_SELF} query def lib.Greeter --path ${M4})
-run_match("query def position" 0 "Greeter\\.k:6:9: method lib\\.Greeter\\.greet\n"
+run_match("query def position" 0 "Greeter\\.kit:6:9: method lib\\.Greeter\\.greet\n"
   ${KIT_SELF} query def ${M4_MAIN}:17:41)
 m4_capture("query def --json" 0 out ${KIT_SELF} query def ${M4_MAIN}:21:13 --json)
 m4_expect_json("query def" "${out}" welcome definition name)
 m4_expect_json("query def" "${out}" 17 definition line)
 
-run_match("query refs name" 0 "Greeter\\.k:6:9 +decl "
+run_match("query refs name" 0 "Greeter\\.kit:6:9 +decl "
   ${KIT_SELF} query refs lib.Greeter.greet --include-decl --path ${M4})
-run_match("query refs position" 0 "Main\\.k:17:41 +read " ${KIT_SELF} query refs ${M4_LIB}:6:9 --include-decl)
+run_match("query refs position" 0 "Main\\.kit:17:41 +read " ${KIT_SELF} query refs ${M4_LIB}:6:9 --include-decl)
 m4_capture("query refs --json" 0 out ${KIT_SELF} query refs welcome --include-decl --path ${M4} --json)
 m4_expect_json("query refs" "${out}" 17 references 0 line)
 m4_expect_json("query refs" "${out}" ON references 0 isDecl)
 m4_expect_json("query refs" "${out}" 21 references 1 line)
 m4_expect_json("query refs" "${out}" OFF references 1 isDecl)
 
-run_match("query callers name" 0 "Main\\.k:21:13 +function +main " ${KIT_SELF} query callers welcome --path ${M4})
-run_match("query callers position" 0 "Main\\.k:21:13 +function +main " ${KIT_SELF} query callers ${M4_MAIN}:17:5)
+run_match("query callers name" 0 "Main\\.kit:21:13 +function +main " ${KIT_SELF} query callers welcome --path ${M4})
+run_match("query callers position" 0 "Main\\.kit:21:13 +function +main " ${KIT_SELF} query callers ${M4_MAIN}:17:5)
 m4_capture("query callers --json" 0 out ${KIT_SELF} query callers lib.Greeter.greet --path ${M4} --json)
 m4_expect_json("query callers" "${out}" welcome callers 0 callerName)
 m4_expect_json("query callers" "${out}" 17 callers 0 line)
@@ -612,9 +612,9 @@ m4_capture("query type local --json" 0 out ${KIT_SELF} query type ${M4_MAIN}:21:
 m4_expect_json("query type local" "${out}" Friendly type typeDefinition name)
 
 # kit query diagnostics: read-only errors and analysis warnings with codes.
-# Main.k imports lib.unused without using it.
+# Main.kit imports lib.unused without using it.
 m4_capture("query diagnostics text" 0 out ${KIT_SELF} query diagnostics --path ${M4})
-if(NOT out MATCHES "Main\\.k:2:1: warning: Remove unused import 'lib\\.unused' \\[unused-import\\]")
+if(NOT out MATCHES "Main\\.kit:2:1: warning: Remove unused import 'lib\\.unused' \\[unused-import\\]")
   message(FATAL_ERROR "query diagnostics text: unexpected output:\n${out}")
 endif()
 m4_capture("query diagnostics --json" 0 out ${KIT_SELF} query diagnostics --path ${M4} --json)
@@ -627,12 +627,12 @@ m4_expect_json("query diagnostics" "${out}" warning diagnostics 0 severity)
 m4_expect_json("query diagnostics" "${out}" unused-import diagnostics 0 code)
 m4_expect_json("query diagnostics" "${out}" 2 diagnostics 0 line)
 m4_capture("query diagnostics error" 1 out
-  ${KIT_SELF} query diagnostics --path ${SRC_DIR}/tests/data/type_error.k)
-if(NOT out MATCHES "type_error\\.k:3:14: error: ")
+  ${KIT_SELF} query diagnostics --path ${SRC_DIR}/tests/data/type_error.kit)
+if(NOT out MATCHES "type_error\\.kit:3:14: error: ")
   message(FATAL_ERROR "query diagnostics error: unexpected output:\n${out}")
 endif()
 m4_capture("query diagnostics error --json" 1 out
-  ${KIT_SELF} query diagnostics --path ${SRC_DIR}/tests/data/type_error.k --json)
+  ${KIT_SELF} query diagnostics --path ${SRC_DIR}/tests/data/type_error.kit --json)
 m4_expect_json("query diagnostics error" "${out}" OFF ok)
 m4_expect_json("query diagnostics error" "${out}" error diagnostics 0 severity)
 
@@ -646,14 +646,14 @@ run_expect("query bogus" 2 "" ${KIT_SELF} query bogus Friendly --path ${M4})
 file(MD5 "${M4_LIB}" lib_md5)
 file(MD5 "${M4_MAIN}" main_md5)
 m4_capture("rename --diff" 0 out ${KIT_SELF} refactor rename lib.Greeter.greet salute --path ${M4} --diff)
-foreach(part IN ITEMS "--- a/[^\n]*Greeter\\.k\n\\+\\+\\+ b/" "--- a/[^\n]*Main\\.k\n\\+\\+\\+ b/"
+foreach(part IN ITEMS "--- a/[^\n]*Greeter\\.kit\n\\+\\+\\+ b/" "--- a/[^\n]*Main\\.kit\n\\+\\+\\+ b/"
                       "\n\\+    fun salute\\(name: String\\): String" "who\\.salute")
   if(NOT out MATCHES "${part}")
     message(FATAL_ERROR "rename --diff: missing '${part}':\n${out}")
   endif()
 endforeach()
 m4_capture("rename --check" 1 out ${KIT_SELF} refactor rename lib.Greeter.greet salute --path ${M4} --check)
-if(NOT out MATCHES "Greeter\\.k\n" OR NOT out MATCHES "Main\\.k\n")
+if(NOT out MATCHES "Greeter\\.kit\n" OR NOT out MATCHES "Main\\.kit\n")
   message(FATAL_ERROR "rename --check: expected both files:\n${out}")
 endif()
 m4_capture("rename --check --json" 1 out
@@ -665,7 +665,7 @@ run_expect("rename to a keyword" 1 "" ${KIT_SELF} refactor rename lib.Greeter.gr
 m4_expect_unchanged("rename previews and refusal" "${M4_LIB}" ${lib_md5})
 m4_expect_unchanged("rename previews and refusal" "${M4_MAIN}" ${main_md5})
 
-run_match("rename" 0 "updated [^\n]*\\.k" ${KIT_SELF} refactor rename lib.Greeter.greet salute --path ${M4})
+run_match("rename" 0 "updated [^\n]*\\.kit"${KIT_SELF} refactor rename lib.Greeter.greet salute --path ${M4})
 file(READ "${M4_LIB}" lib_text)
 file(READ "${M4_MAIN}" main_text)
 if(NOT lib_text MATCHES "fun salute\\(" OR NOT main_text MATCHES "override fun salute\\("
@@ -675,9 +675,9 @@ endif()
 run_match("check after rename" 0 "ok\n" ${KIT_SELF} check ${M4})
 
 file(MD5 "${M4_MAIN}" main_md5)
-run_match("organize-imports --check before" 1 "Main\\.k\n$" ${KIT_SELF} refactor organize-imports --check ${M4})
+run_match("organize-imports --check before" 1 "Main\\.kit\n$" ${KIT_SELF} refactor organize-imports --check ${M4})
 m4_expect_unchanged("organize-imports --check" "${M4_MAIN}" ${main_md5})
-run_match("organize-imports" 0 "updated [^\n]*Main\\.k" ${KIT_SELF} refactor organize-imports ${M4})
+run_match("organize-imports" 0 "updated [^\n]*Main\\.kit" ${KIT_SELF} refactor organize-imports ${M4})
 file(READ "${M4_MAIN}" main_text)
 if(NOT main_text MATCHES "^import lib\\.Greeter\nimport lib\\.pick\n\n" OR main_text MATCHES "lib\\.unused")
   message(FATAL_ERROR "organize-imports: unexpected imports:\n${main_text}")
@@ -685,7 +685,7 @@ endif()
 run_expect("organize-imports --check after" 0 "" ${KIT_SELF} refactor organize-imports --check ${M4})
 run_match("check after organize-imports" 0 "ok\n" ${KIT_SELF} check ${M4})
 
-set(M4_STUB "${WORK}/m4_stub/Incomplete.k")
+set(M4_STUB "${WORK}/m4_stub/Incomplete.kit")
 file(MAKE_DIRECTORY "${WORK}/m4_stub")
 file(WRITE "${M4_STUB}" [==[import kit.core.*
 trait Greeter {
@@ -702,18 +702,18 @@ run_expect("check before stub-trait" 1 "" ${KIT_SELF} check ${M4_STUB})
 run_match("stub-trait --diff" 0 "\n\\+ +override fun greet\\(name: String\\): String"
   ${KIT_SELF} refactor stub-trait Silent --path ${M4_STUB} --diff)
 m4_expect_unchanged("stub-trait --diff" "${M4_STUB}" ${stub_md5})
-run_match("stub-trait" 0 "updated [^\n]*Incomplete\\.k" ${KIT_SELF} refactor stub-trait Silent --path ${M4_STUB})
+run_match("stub-trait" 0 "updated [^\n]*Incomplete\\.kit" ${KIT_SELF} refactor stub-trait Silent --path ${M4_STUB})
 run_match("check after stub-trait" 0 "ok\n" ${KIT_SELF} check ${M4_STUB})
 
 # 4. build (executables, .klib, --image-only)
 run_expect("build fib_self" 0 ""
-  ${KIT_SELF} build ${SRC_DIR}/examples/fib.k -o ${WORK}/fib_self)
+  ${KIT_SELF} build ${SRC_DIR}/examples/fib.kit -o ${WORK}/fib_self)
 run_expect("run fib_self 20" 0 "6765\n"
   ${WORK}/fib_self 20)
 
 # Standalone builds prune even recursive dead code. Debug images still support
 # alternate entries. The live path uses a global initializer and a closure.
-file(WRITE ${WORK}/shake.k [=[
+file(WRITE ${WORK}/shake.kit [=[
 fun unusedTreeShakeProbe(n: Int): Int = if (n == 0) 7 else unusedTreeShakeProbe(n - 1)
 fun seed(): Int = 40
 val base: Int = seed()
@@ -731,19 +731,19 @@ fun main(): Int = apply { n -> advance(Increment(), n) }
 ]=])
 # Globals in one file share a lazy initializer. Use a separate file so the
 # unused initializer is independent of base.
-file(WRITE ${WORK}/unused.k [=[
+file(WRITE ${WORK}/unused.kit [=[
 fun unusedSeedProbe(): Int = 37
 val unusedGlobalProbe: Int = unusedSeedProbe()
 ]=])
 run_expect("build shaken program" 0 ""
-  ${KIT_SELF} build ${WORK}/shake.k ${WORK}/unused.k -o ${WORK}/shake)
+  ${KIT_SELF} build ${WORK}/shake.kit ${WORK}/unused.kit -o ${WORK}/shake)
 run_expect("run shaken program" 0 "42\n" ${WORK}/shake)
 file(STRINGS ${WORK}/shake dead REGEX "unused(TreeShake|Trait|Global|Seed)Probe")
 if(dead)
   message(FATAL_ERROR "unreachable declaration retained in executable: ${dead}")
 endif()
 run_expect("build debug image" 0 ""
-  ${KIT_SELF} build --image-only ${WORK}/shake.k -o ${WORK}/shake.kimg)
+  ${KIT_SELF} build --image-only ${WORK}/shake.kit -o ${WORK}/shake.kimg)
 run_expect("alternate debug entry" 0 "7\n"
   ${KIT_SELF} run ${WORK}/shake.kimg --entry unusedTreeShakeProbe 2)
 
@@ -759,7 +759,7 @@ if(NOT EXISTS ${WORK}/metrics.klib)
 endif()
 
 run_expect("build --image-only primes.kimg" 0 ""
-  ${KIT_SELF} build --image-only ${SRC_DIR}/examples/primes.k -o ${WORK}/primes.kimg)
+  ${KIT_SELF} build --image-only ${SRC_DIR}/examples/primes.kit -o ${WORK}/primes.kimg)
 run_expect("run primes.kimg 10000" 0 "1229\n"
   ${KIT_SELF} run ${WORK}/primes.kimg 10000)
 
@@ -801,23 +801,23 @@ endif()
 # 6. compile
 run_match("compile --help" 0 "usage: kitc"
   ${KIT_SELF} compile --help)
-run_expect("compile gcd.k" 0 ""
-  ${KIT_SELF} compile ${STD_ARGS} ${SRC_DIR}/tests/data/programs/gcd.k --emit-kimg ${WORK}/gcd_c.kimg)
+run_expect("compile gcd.kit" 0 ""
+  ${KIT_SELF} compile ${STD_ARGS} ${SRC_DIR}/tests/data/programs/gcd.kit --emit-kimg ${WORK}/gcd_c.kimg)
 run_match("check gcd_c.kimg" 0 ": ok\n$"
   ${KIT_SELF} check ${WORK}/gcd_c.kimg)
 
 # 7. stack traces name a project's files from their module's directory, wherever the project lies
 file(WRITE ${WORK}/trace/lib/kit.toml "[module]\nname = \"lib\"\nkind = \"library\"\n")
-file(WRITE ${WORK}/trace/lib/src/Shape.k
+file(WRITE ${WORK}/trace/lib/src/Shape.kit
   "package shapes\nfun boom(): Int = 1 / 0\ntrait Shape {\n  val area: Int = boom() + 0\n}\n")
 file(WRITE ${WORK}/trace/app/kit.toml
   "[module]\nname = \"trace-app\"\nkind = \"app\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n")
-file(WRITE ${WORK}/trace/app/src/Main.k
+file(WRITE ${WORK}/trace/app/src/Main.kit
   "import shapes.*\nclass Square : Shape\nfun main() {\n  println(Square().area)\n}\n")
-set(TRACE "  at [lib]shapes.boom (src/Shape.k:2:21)
-  at [lib]shapes.Shape::$fields (src/Shape.k:4:19)
-  at [trace-app]Square::init (src/Main.k:2:7)
-  at [trace-app]main (src/Main.k:4:11)
+set(TRACE "  at [lib]shapes.boom (src/Shape.kit:2:21)
+  at [lib]shapes.Shape::$fields (src/Shape.kit:4:19)
+  at [trace-app]Square::init (src/Main.kit:2:7)
+  at [trace-app]main (src/Main.kit:4:11)
 ")
 execute_process(COMMAND ${KIT_SELF} run ${WORK}/trace/app
                 OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)

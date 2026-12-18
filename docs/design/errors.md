@@ -124,7 +124,7 @@ try {
 
 - **As implemented (E5):** Kit has no default arguments or secondary constructors, so every class takes its `message` (`Exception(message)`, `NullPointerException(message)`, ...); the cause is a `var`, set by `causedBy`. A fault becomes an object only where something would catch it; uncaught, it is reported as before.
 - **Disambiguation:** 1-token lookahead after `try`: `try {` starts an exception block; `try <expr>`, `try?`, and `try!` are error-value expressions. (Syntax can be revisited later if needed; semantics are independent.)
-- **Standard hierarchy (`std/kit/core/Exception.k`):** `Exception` base class (message, optional cause, stack trace) plus built-in subclasses for runtime faults: `NullPointerException`, `IndexOutOfBoundsException`, `ClassCastException`, `ArithmeticException`, `IllegalStateException`, `PanicException`, and `UnhandledErrorException(val error: Error)` (thrown by `try!`).
+- **Standard hierarchy (`std/kit/core/Exception.kit`):** `Exception` base class (message, optional cause, stack trace) plus built-in subclasses for runtime faults: `NullPointerException`, `IndexOutOfBoundsException`, `ClassCastException`, `ArithmeticException`, `IllegalStateException`, `PanicException`, and `UnhandledErrorException(val error: Error)` (thrown by `try!`).
 - **Runtime traps:** `!!`, out-of-bounds indexing, bad `as` cast, integer division by zero, `panic(...)`, and `try!` all throw standard exceptions through the same unwinder.
 - **Uncaught exceptions:** unwind to the enclosing entry / `@Test` / `Task` boundary and report the exception message and stack trace, matching current trap behavior.
 
@@ -212,7 +212,7 @@ Builds directly on the existing `h_raise` / `EntryRecord` machinery ([jit.md](..
 Each phase keeps `tools/check.sh` (both `build` and `build-asan`) and `self_host_bootstrap` green. New syntax is not used inside `compiler/` itself until after a bootstrap seed is promoted.
 
 1. **E1 — Error-value IR, `.kimg`, verifier & JIT ABI**
-   - Add `fallible` flag, `Op::RetErr`, `Op::CallTry`/`CallVirtTry`/`CallIfaceTry`/`ClosureCallTry`, and `CallInfo` error-edge fields in `src/ir/`, `compiler/ir/IrModule.k`, `compiler/image/`, `src/image/image.cpp`, `compiler/verify/`, and `tools/gen_op_table.py`.
+   - Add `fallible` flag, `Op::RetErr`, `Op::CallTry`/`CallVirtTry`/`CallIfaceTry`/`ClosureCallTry`, and `CallInfo` error-edge fields in `src/ir/`, `compiler/ir/IrModule.kit`, `compiler/image/`, `src/image/image.cpp`, `compiler/verify/`, and `tools/gen_op_table.py`.
    - Implement `rdx` return/check codegen in `src/jit/cpu/x64/calls.cpp` & `branches.cpp`, plus support in `src/jit/share/analysis.cpp`, `src/jit/ssa.cpp`, and `src/jit/inliner.cpp`.
    - Add KIR roundtrip, verifier, JIT, inliner, tier-up/deopt, and `KIT_GC_STRESS=1` tests.
 2. **E2 — Error declarations, error sets & consumption in `kitc`**
@@ -220,15 +220,15 @@ Each phase keeps `tools/check.sh` (both `build` and `build-asan`) and `self_host
    - Sema (`compiler/sema/`): built-in `Error` root type, structural error sets, flattening, subset widening, Level-1 error values (`val e: IoError`, `when (e)`), `!T` inference (including fixed-point for recursion), exhaustiveness and `ex` smart casts in `catch { ... }`.
    - Lowering (`compiler/lowering/`): prebaked `error object` singletons, `error class`, `call*.try`, `ret.err`, `is` checks on error sets.
    - End-to-end compiler and runtime integration tests (initially `try!` lowers to `trap` until E5).
-3. **E3 — Error-set polymorphism & `std/kit/collection/Result.k`**
+3. **E3 — Error-set polymorphism & `std/kit/collection/Result.kit`**
    - Generic `error E = {}` parameters on functions, methods, and function types; `{}!T == T` collapse; non-fallible closure ABI compatibility with `(T) -> E!R`.
-   - Update `std/kit/collection/List.k` (`map`, `filter`, `forEach`, `fold`, etc.) and add `std/kit/collection/Result.k` (`Result<T, error E>`, `resultOf`).
+   - Update `std/kit/collection/List.kit` (`map`, `filter`, `forEach`, `fold`, etc.) and add `std/kit/collection/Result.kit` (`Result<T, error E>`, `resultOf`).
 4. **E4 — Exceptions IR, `.kimg`, verifier & zero-cost unwinder**
    - Add `Op::Throw` and `Function::handlers` in IR, `.kimg` reader/writer/printer, and verifier.
    - Emit cold handler PC ranges in `BodyCompiler`, teach `analysis.cpp` / `ssa.cpp` / `inliner.cpp` about handler edges, and evolve `h_raise` into `h_throw` unwinding across T0/T1/T2 frames with stack trace capture.
    - Add KIR, JIT, tier-up, inlining, deopt, native-boundary, and GC-stress unwinding tests.
-5. **E5 — Exceptions in `kitc` & `std/kit/core/Exception.k`**
-   - Add `Exception` hierarchy to `std/kit/core/Exception.k`.
+5. **E5 — Exceptions in `kitc` & `std/kit/core/Exception.kit`**
+   - Add `Exception` hierarchy to `std/kit/core/Exception.kit`.
    - Lexer/AST/Parser/Sema/Lowering for `throw` and `try { ... } catch (e: SomeException) { ... }`.
    - Wire `try!` and runtime traps (`!!`, bounds, `as`, div-by-zero, `panic`) to throw standard exceptions.
 6. **E6 — Documentation & optional bootstrap promotion**

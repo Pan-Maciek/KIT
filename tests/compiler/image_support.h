@@ -52,7 +52,7 @@ inline std::vector<SourceFile> compiler_sources() {
   std::vector<std::string> names;
   for (const char* dir : {"compiler", "driver/src"}) {
     for (const auto& entry : std::filesystem::recursive_directory_iterator(root / dir)) {
-      if (entry.path().extension() == ".k") names.push_back(entry.path().lexically_relative(root).generic_string());
+      if (entry.path().extension() == ".kit") names.push_back(entry.path().lexically_relative(root).generic_string());
     }
   }
   std::sort(names.begin(), names.end());
@@ -69,7 +69,7 @@ struct DriverVm {
 
   explicit DriverVm(std::vector<SourceFile> driver_files) {
     std::vector<SourceFile> files = compiler_sources();
-    files.push_back({"test_std_paths.k", read_source("tests/compiler/fixtures/StdPaths.k")});
+    files.push_back({"test_std_paths.kit", read_source("tests/compiler/fixtures/StdPaths.kit")});
     for (auto& f : driver_files) files.push_back(std::move(f));
     auto r = compiler_tests::compile_files(std::move(files));
     if (!r.ok()) std::println(stderr, "  {}", r.error_text);

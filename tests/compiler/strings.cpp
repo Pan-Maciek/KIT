@@ -1,6 +1,6 @@
 #include "compiler/support.h"
 
-// The other string-literal diagnostics are in tests/diagnostics/StringsDiagnosticsTest.k; a Kit String
+// The other string-literal diagnostics are in tests/diagnostics/StringsDiagnosticsTest.kit; a Kit String
 // cannot hold invalid UTF-8, so this case stays here.
 TEST(front_string_invalid_utf8) {
   CHECK(contains(compile_err("fun f() = \"\xff\""), "not valid UTF-8"));

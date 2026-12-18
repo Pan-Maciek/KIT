@@ -5,7 +5,7 @@ cc=$2
 ar=$3
 work=$(mktemp -d "$4.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-# Match NativeLink.k / the kit binary: Apple builds are x86_64 (Rosetta on arm64 hosts).
+# Match NativeLink.kit / the kit binary: Apple builds are x86_64 (Rosetta on arm64 hosts).
 cc_arch=()
 case "$(uname -s)" in
 Darwin) cc_arch=(-arch x86_64) ;;
@@ -18,7 +18,7 @@ kind = "app"
 [native]
 static_libs = ["lib dir/first.a", "second.a"]
 TOML
-cat > "$work/src/main.k" <<'KIT'
+cat > "$work/src/main.kit" <<'KIT'
 import kit.core.*
 import kit.io.*
 import kit.native.*
@@ -141,7 +141,7 @@ fun main(args: Array<String>) {
     println("native passed")
 }
 KIT
-cat > "$work/test/test.k" <<'KIT'
+cat > "$work/test/test.kit" <<'KIT'
 import kit.test.*
 
 @Test
@@ -227,7 +227,7 @@ grep -Fx 'a "quoted" argument' "$work/run"
 grep -Fx 'native passed' "$work/run"
 resume test "$work" --filter mixed --json > "$work/selected"
 grep -F 'mixed' "$work/selected"
-grep -F 'test.k' "$work/selected"
+grep -F 'test.kit' "$work/selected"
 if grep -F other "$work/selected"; then exit 1; fi
 (cd "$work" && resume build)
 test "$("$work/native-demo")" = 'native passed'

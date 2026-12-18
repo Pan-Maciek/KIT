@@ -1,6 +1,6 @@
 # kit IR specification
 
-kit IR is the intermediate representation that the kit front end (for `.k`
+kit IR is the intermediate representation that the kit front end (for `.kit`
 source files) will lower to, and that every execution tier consumes: the
 baseline JIT today, an optimizing JIT later. Its textual
 form uses the `.kir` extension.
@@ -97,7 +97,7 @@ zero like the signed ones.
 **Array kinds.** `ref<Array<E>>` is the mutable array,
 `ref<ImmutableArray<E>>` the **immutable** one and `ref<ReadOnlyArray<E>>`
 the **read-only view** (`Array<T>`, `ImmutableArray<T>` and
-`ReadOnlyArray<T>` in `.k`); the three names are reserved. All have one object
+`ReadOnlyArray<T>` in `.kit`); the three names are reserved. All have one object
 layout. `array.len` and `array.load.*` accept any of them, while
 `array.new.*`, `array.store.*` and `array.freeze` need a `ref<Array<E>>`.
 `ref<Array<E>>` and `ref<ImmutableArray<E>>` go where `ref<ReadOnlyArray<E>>` is
@@ -210,7 +210,7 @@ no references. They go wherever a type goes: registers, parameters, results,
 fields, array elements, captures and type arguments (`Box<i64?>`). `void?` and
 byref types cannot be optional. Struct fields can be optional (of a primitive or
 a struct); globals and `extern` functions cannot have an optional primitive or
-struct type, so kitc keeps a `.k` top-level property of such a type, or of a
+struct type, so kitc keeps a `.kit` top-level property of such a type, or of a
 struct type, in a one-element array.
 
 **`struct<P>?`** is an optional struct, also inline. The struct is at offset 0, so
@@ -250,7 +250,7 @@ argument they work on the pointer; for a primitive or struct on the inline value
 when `T` is already nullable, `T?` is `T` (unwrapping it still traps on
 absence). Ref ops (`eq.ref`, `nonnull`, `const.null`, `cast`, `is.type`) reject
 it. `T?` of a *bounded* `T` is an ordinary nullable reference. kitc lowers
-`.k`'s `Int?` and `T?` to these.
+`.kit`'s `Int?` and `T?` to these.
 
 ## Classes
 
@@ -417,7 +417,7 @@ fields, and its length is fixed when the object is allocated. Stage 1A of
   `field.array.len`, `field.array.load.T` and `field.array.store.T` on the object: `field.load`, `field.store` and
   `ref.field` of the field itself are rejected, so the "array" is never a value of its own.
 
-`String` is declared as the single inline `ref<ImmutableArray<u8>>` field (`std/kit/core/String.k` builds it with
+`String` is declared as the single inline `ref<ImmutableArray<u8>>` field (`std/kit/core/String.kit` builds it with
 `internal constructor fun`s). A mutable `ref<Array<u8>>` inline field and the legacy two-field
 `(bytes, length)` layout are both rejected.
 
@@ -779,14 +779,14 @@ use of each declaration ([modules.md](../design/modules.md) "Structured linking"
 ```
 module "metrics-core" "0.1.0" deps "util"
 
-meta private file "Registry.k"
+meta private file "Registry.kit"
 global [metrics-core]count: i32
 
 meta internal
 fun [metrics-core]reset()
 ...
 
-meta private file "IO.k"
+meta private file "IO.kit"
 native kit.rt.stdoutWrite
 extern fun [std]rtStdoutWrite(%bytes: ref<ReadOnlyArray<u8>>, %len: i32)
 ```
@@ -796,7 +796,7 @@ extern fun [std]rtStdoutWrite(%bytes: ref<ReadOnlyArray<u8>>, %len: i32)
   every module.
 - A declaration belongs to the module of its `[module]` prefix, else to the
   implicit one. The built-in types `Any` and `String` are std's.
-- `meta public|internal|private [kind] [owner "Type"] [file "Name.k"]` precedes a
+- `meta public|internal|private [kind] [owner "Type"] [file "Name.kit"]` precedes a
   global, struct, class, function, field or `virtual` method; without it a declaration
   is public source. `private` is file-private for a top-level declaration (`file`
   names it) and class-private for a member.
@@ -812,7 +812,7 @@ The linker also numbers the dispatch *colors* of interface slots (`VMethodInfo::
 sets `CallInfo::color` of each `call.iface`; they are derived, never written in text or images. `Any`, if declared, is an interface (a trait) with no
 type parameters or fields (the verifier rejects a class `Any`).
 
-The [linker](../../compiler/image/Linker.k) rejects a module given twice or a missing dependency, and a
+The [linker](../../compiler/image/Linker.kit) rejects a module given twice or a missing dependency, and a
 reference from one module to another's declaration (call, field or global
 access, `new`, supertype) that is not public or whose module is not a
 dependency, directly or transitively (std always is one). Method tables may name
@@ -829,7 +829,7 @@ parameterized operations, one *spelling* row per type: a spelling gives the
 mnemonic, the operation family, the modifier stored in `Instr::mod`, operand
 shape, result type and operand types. A base with one spelling is
 unparameterized and its modifier is zero. The printers, the Kit
-image encoder and verifier (through the generated [`OpTable.k`](../../compiler/image/OpTable.k)) and the
+image encoder and verifier (through the generated [`OpTable.kit`](../../compiler/image/OpTable.kit)) and the
 VM are all driven by this table. The **family** is the operation without its
 type (`eq.i32` and `eq.u64` are both `Eq`), so code that treats the types of an
 operation alike asks `op_family` instead of listing opcodes; code that needs the
@@ -1084,7 +1084,7 @@ count bytes from 1 and stop at 65535. `file` indexes `Function::sources`; a func
 than one file when code from another was lowered or inlined into it.
 
 - **What gets one.** The position of the innermost expression or statement being lowered
-  (`FnEmitter::loc` in [compiler/lowering](../../compiler/lowering/FnEmitter.k)): a binary
+  (`FnEmitter::loc` in [compiler/lowering](../../compiler/lowering/FnEmitter.kit)): a binary
   operation's is its operator. Hand-built IR, text IR and generated equality and box functions
   have none. The text format does not spell positions, so printing a module drops them.
 - **File names** do not depend on where the sources lie: std's start at `std/`, a project's are
@@ -1293,7 +1293,7 @@ struct Module    { std::vector<GlobalInfo> globals; std::vector<ClassInfo> class
 ## Verifier
 
 The verifier is written in Kit ([compiler/verify](../../compiler/verify); entry point `verifyImage` in
-[VerifyModule.k](../../compiler/verify/VerifyModule.k)) and checks the linked image. There is no native
+[VerifyModule.kit](../../compiler/verify/VerifyModule.kit)) and checks the linked image. There is no native
 verifier. It reports every problem it finds:
 
 - duplicate class, field, function, register or label names; reserved class names

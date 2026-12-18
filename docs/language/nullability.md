@@ -34,7 +34,7 @@ Two guarantees, in order:
 - Test the instantiated type, never the elements. For a non-null mismatch, `is` is
   false, `!is` true, `as?` returns null and `as` fails at the cast. For a null operand,
   `x is List<String>?` is true and `x is List<String>` is false. At IR level `is.type`
-  returns false for null and `cast` passes null through. [kitc](../../compiler/lowering/Lower.k)
+  returns false for null and `cast` passes null through. [kitc](../../compiler/lowering/Lower.kit)
   handles the outer null case separately. Do not strip an inner `?` when lowering
   those checks.
 
@@ -52,7 +52,7 @@ Reserve `?` for making a type nullable, as in `get(key: K): V?`, with the usual
 flattening. Preserve bounds in exported contracts and check that a forwarding generic
 can prove them before admitting a call.
 
-Consider requiring both `K` and `V` in [Map](../../std/kit/collection/Map.k) to be non-null. With a
+Consider requiring both `K` and `V` in [Map](../../std/kit/collection/Map.kit) to be non-null. With a
 non-null `V`, null from `get`, `put` or `remove` means no mapping or previous value.
 Non-null **keys** are a separate API choice, not required to disambiguate absence.
 Today nullable values are possible and `containsKey` distinguishes a stored null

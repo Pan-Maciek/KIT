@@ -1,5 +1,5 @@
 // Tests for the Kit binary reader and javap-style printer
-// (`compiler/image/ImageReader.k` and `compiler/image/ImagePrinter.k`):
+// (`compiler/image/ImageReader.kit` and `compiler/image/ImagePrinter.kit`):
 //   1. Corrupt and truncated images fail with the C++ loader's error strings.
 //   2. Decoding and printing C++ `image::save` and Kit `encodeImage` outputs
 //      produce identical text across all examples, and every instruction line
@@ -65,7 +65,7 @@ fun encodeAndDumpSource(stdDir: String, source: String) {
         addSource(bytes, path, 0, diags, program)
         program.numStdlibFiles++
     }
-    addSource(source.toByteArray(), "t.k", 1, diags, program)
+    addSource(source.toByteArray(), "t.kit", 1, diags, program)
     if (diags.hasErrors() || !checkProgram(program, diags) || diags.hasErrors())
         panic(diags.formatAll())
     val encoded = encodeImage(lowerProgram(program))
@@ -80,7 +80,7 @@ fun encodeAndDumpSource(stdDir: String, source: String) {
 )";
 
 Vm& driver_vm() {
-  static image_test::DriverVm state({{"image_printer_test.k", kDriver}});
+  static image_test::DriverVm state({{"image_printer_test.kit", kDriver}});
   return *state.vm;
 }
 
@@ -219,7 +219,7 @@ std::vector<std::string> javap_instr_lines(const std::string& dump) {
 
 TEST(image_reader_rejects_corrupt_and_truncated) {
   if (image_test::gc_stress_env()) return;
-  auto kimg = compile_kimg(std::array{SourceFile{"t.k", "fun main(): Int = 0\n"}});
+  auto kimg = compile_kimg(std::array{SourceFile{"t.kit", "fun main(): Int = 0\n"}});
   REQUIRE(kimg.has_value());
   const std::vector<uint8_t>& valid = *kimg;
 
@@ -263,14 +263,14 @@ TEST(image_printer_roundtrip_and_fmt_instruction_parity) {
   std::vector<fs::path> paths;
   for (const auto& entry : fs::directory_iterator(KIT_EXAMPLES_DIR)) {
     const fs::path& p = entry.path();
-    if (p.extension() == ".k") paths.push_back(p);
+    if (p.extension() == ".kit") paths.push_back(p);
   }
   std::ranges::sort(paths);
   REQUIRE(!paths.empty());
 
   for (const fs::path& p : paths) {
     const std::string src = image_test::read_source("examples/" + p.filename().string());
-    auto kimg = compile_kimg(std::array{SourceFile{"t.k", src}});
+    auto kimg = compile_kimg(std::array{SourceFile{"t.kit", src}});
     REQUIRE(kimg.has_value());
     const std::string javap = run_dump(*kimg);
     if (javap.starts_with("ERROR:")) std::println(stderr, "  {}: {}", p.filename().string(), javap);
@@ -304,11 +304,11 @@ TEST(image_printer_roundtrip_and_fmt_instruction_parity) {
 // The disassembly marks where the source position changes, and the reader rejects a damaged position table.
 TEST(image_printer_source_positions) {
   if (image_test::gc_stress_env()) return;
-  auto kimg = compile_kimg(std::array{SourceFile{"t.k", "fun main(): Int {\n  val a = 7\n  return a / 0\n}\n"}});
+  auto kimg = compile_kimg(std::array{SourceFile{"t.kit", "fun main(): Int {\n  val a = 7\n  return a / 0\n}\n"}});
   REQUIRE(kimg.has_value());
   const std::string full = run_dump(*kimg);
-  CHECK(contains(full, "  ; t.k:2:11"));
-  CHECK(contains(full, "  ; t.k:3:12"));
+  CHECK(contains(full, "  ; t.kit:2:11"));
+  CHECK(contains(full, "  ; t.kit:3:12"));
 
   auto loaded = image::load(*kimg);
   REQUIRE(loaded.has_value());
@@ -331,7 +331,7 @@ TEST(image_printer_source_positions) {
 // An inline array field prints after its `readonly` flag; the instructions that reach it print as written.
 TEST(image_printer_inline_array_field) {
   if (image_test::gc_stress_env()) return;
-  auto kimg = compile_kimg(std::array{SourceFile{"t.k",
+  auto kimg = compile_kimg(std::array{SourceFile{"t.kit",
                                                  "class Buf(n: Int) {\n"
                                                  "  private inline val data = Array<Int>(n)\n"
                                                  "  fun first(): Int = data[0] + data.size\n"
@@ -353,7 +353,7 @@ TEST(image_printer_inline_array_field) {
 
 TEST(image_printer_flags_and_golden) {
   if (image_test::gc_stress_env()) return;
-  auto kimg = compile_kimg(std::array{SourceFile{"t.k",
+  auto kimg = compile_kimg(std::array{SourceFile{"t.kit",
                                                  "class Box(var v: Int)\n"
                                                  "var g_count: Int = 0\n"
                                                  "fun addOne(x: Int): Int = x + 1\n"

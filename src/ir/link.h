@@ -2,7 +2,7 @@
 
 // Linking a Module: resolving its symbolic references to indices and deriving
 // dispatch slots and box links. The runtime runs it on every loaded image
-// (src/image/image.cpp); combining module parts is compiler/image/Linker.k.
+// (src/image/image.cpp); combining module parts is compiler/image/Linker.kit.
 //
 // This header depends on the representation (ir/ir.h), never the other way round.
 

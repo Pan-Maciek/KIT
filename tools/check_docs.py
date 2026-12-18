@@ -3,7 +3,7 @@
 
 Scans every Markdown file in the repository (skipping generated/vendored trees) for
 relative links and images, verifies that targets exist, and checks heading anchors.
-Also verifies that every `.k` source under `compiler/` is covered by the `sources`
+Also verifies that every `.kit` source under `compiler/` is covered by the `sources`
 roots in `compiler/kit.toml` and that its path dependencies have manifests.
 """
 
@@ -191,7 +191,7 @@ def compiler_manifest_errors() -> list[str]:
     def covered(path: Path) -> bool:
         return any(path == root or root in path.parents for root in roots)
 
-    for kfile in sorted((ROOT / "compiler").rglob("*.k")):
+    for kfile in sorted((ROOT / "compiler").rglob("*.kit")):
         if not covered(kfile.resolve()):
             errors.append(
                 f"compiler/kit.toml: source not covered by sources: {kfile.relative_to(ROOT)}"

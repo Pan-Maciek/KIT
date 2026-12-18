@@ -2,7 +2,7 @@
 
 > For a short, example-driven cheat sheet, see [reference.md](reference.md).
 
-kit source files (`.k`) use Kotlin syntax. Front end v1 supports
+kit source files (`.kit`) use Kotlin syntax. Front end v1 supports
 top-level functions, final classes (properties, `init` blocks, non-virtual
 methods), strings, `println`, primitive and reference arrays, and Kotlin
 null safety (`T?`, `?.`, `?:`, `!!`, smart casts), on top of Kotlin's
@@ -29,19 +29,19 @@ fun main() {
 ```
 
 ```sh
-kit run examples/split_bill.k 1000 Ada Ben Cy
-kit run examples/primes.k 10000               # calls main(10000), prints 1229
-kit run examples/linked_list.k 100000         # classes + GC
-kit run examples/binary_trees.k 10            # classes + null safety + GC
-kit run examples/sort.k 1000                  # arrays + loops
-kit run examples/fib.k --entry fibLong 90     # any top-level function can be the entry
-kit check examples/*.k                        # compile and verify only
-kit compile --emit-kir examples/linked_list.k # print the lowered IR
+kit run examples/split_bill.kit 1000 Ada Ben Cy
+kit run examples/primes.kit 10000               # calls main(10000), prints 1229
+kit run examples/linked_list.kit 100000         # classes + GC
+kit run examples/binary_trees.kit 10            # classes + null safety + GC
+kit run examples/sort.kit 1000                  # arrays + loops
+kit run examples/fib.kit --entry fibLong 90     # any top-level function can be the entry
+kit check examples/*.kit                        # compile and verify only
+kit compile --emit-kir examples/linked_list.kit # print the lowered IR
 ```
 
 ## Supported subset
 
-**Declarations.** Multiple `.k` files can be compiled together into one
+**Declarations.** Multiple `.kit` files can be compiled together into one
 module. Top-level `fun`, `class`, `val`, and `var` declarations can refer
 to each other in any order, including recursively.
 - Functions take typed parameters and an optional return type (none means
@@ -498,7 +498,7 @@ function types and lambda literals:
   `Tuple`, which prints the elements (`(1, a)`, `(x = 1, y = 2)`); it reads
   them by reflection, so a `Char` element prints as its code. Collections
   have no `toString()` of their own yet.
-- `String` is a regular class in the bundled SDK (`std/kit/core/String.k`, package
+- `String` is a regular class in the bundled SDK (`std/kit/core/String.kit`, package
   `kit.core`) backed by a `private inline val` byte array (one heap object,
   no trailing NUL). Methods include `length` (UTF-8
   byte length), `isEmpty()`, `isNotEmpty()`, `byteAt(i)`, `toByteArray()`, `equals(other)`,
@@ -509,7 +509,7 @@ function types and lambda literals:
   `splitWhitespace()` (runs of ASCII whitespace, no empty fields), and `lines()`
   (splitting on CRLF, LF or CR; a final terminator adds no empty line). Operators `==`/`!=` (structural
   equality), `+` (concatenation), and `when (s)` on `String` subjects work.
-- `StringBuilder` (`std/kit/core/StringBuilder.k`, package `kit.core`: `append` of a `String` or a
+- `StringBuilder` (`std/kit/core/StringBuilder.kit`, package `kit.core`: `append` of a `String` or a
   `Int`, `Long`, `UInt`, `ULong`, `Double`, `Boolean` or `Char`, `appendByte` for a raw byte, `appendJoined`,
   and the top-level `joinToString(parts, separator)`); `stringFromBytes`
   (`InvalidUtf8!String`: the bytes must be valid UTF-8),
@@ -520,13 +520,13 @@ function types and lambda literals:
   and `"12x"` are an `InvalidNumber`, and a value outside the range of the type is a
   `NumberOverflow`; a `Double` too small to represent is 0, not an error),
   `doubleToBits` (the 64-bit pattern of a double) and `isValidUtf8`
-  (`std/kit/core/Conversions.k`); bit-counting intrinsics `popcount()`, `leadingZeros()`
+  (`std/kit/core/Conversions.kit`); bit-counting intrinsics `popcount()`, `leadingZeros()`
   and `trailingZeros()` on `Int`, `UInt`, `Long` and `ULong` (and top-level overloads for
-  `Int`/`Long`); `min(a, b)` and `max(a, b)` for the numeric types (`std/kit/core/Math.k`);
+  `Int`/`Long`); `min(a, b)` and `max(a, b)` for the numeric types (`std/kit/core/Math.kit`);
   `isAsciiDigit`/`isAsciiLetter`/`isAsciiLetterOrDigit`/`isAsciiHexDigit`/
-  `hexDigitValue`, each of a `Char` or an `Int` (`std/kit/text/Ascii.k`, package `kit.text`).
+  `hexDigitValue`, each of a `Char` or an `Int` (`std/kit/text/Ascii.kit`, package `kit.text`).
 - Collections (package `kit.collection`): `List`/`MutableList`/`ArrayList`
-  (`std/kit/collection/List.k`). `List` requires only `size()` and `get(index)`; it provides
+  (`std/kit/collection/List.kit`). `List` requires only `size()` and `get(index)`; it provides
   default `isEmpty`, `isNotEmpty`, `indexOf`, `contains`, `toArray`, `first`, `last`,
   `getOrNull`, `firstOrNull`, `lastOrNull` and the
   higher-order methods `forEach`, `map`, `filter`, `any`, `all`, `none`, `fold`
@@ -537,34 +537,34 @@ function types and lambda literals:
   need no `try`. Each has an error parameter, so an override declares it too:
   `override fun <R, error E = {}> map(transform: (T) -> E!R): E!List<R>`.
   `MutableList` provides `addAll`, `remove(element)` and `pop`. `Deque`/`MutableDeque`/
-  `ArrayDeque` (`std/kit/collection/Deque.k`) provide `first`/`last`, `firstOrNull`/`lastOrNull`,
+  `ArrayDeque` (`std/kit/collection/Deque.kit`) provide `first`/`last`, `firstOrNull`/`lastOrNull`,
   `addFirst`/`addLast`/`add`, `removeFirst`/`removeLast` (and `...OrNull`) and `clear` in O(1)
-  at both ends. `PriorityQueue<T>` (`std/kit/collection/PriorityQueue.k`) is a binary heap
+  at both ends. `PriorityQueue<T>` (`std/kit/collection/PriorityQueue.kit`) is a binary heap
   ordered by a `(T, T) -> Boolean` "comes before" function passed to its constructor, with
   `add`, `peek`, `remove`/`removeOrNull`, `size`, `isEmpty`/`isNotEmpty` and `clear`.
-  `Map`/`MutableMap`/`HashMap` (`std/kit/collection/Map.k`) expose `MapEntry`, `entries()`,
+  `Map`/`MutableMap`/`HashMap` (`std/kit/collection/Map.kit`) expose `MapEntry`, `entries()`,
   `containsValue`, `forEach`/`any`/`all`/`none` and `MutableMap.getOrPut(key) { ... }`;
-  `Set`/`MutableSet`/`HashSet` (`std/kit/collection/Set.k`) expose the same higher-order methods,
+  `Set`/`MutableSet`/`HashSet` (`std/kit/collection/Set.kit`) expose the same higher-order methods,
   along with `toList`; `hashSetOf()` matches `arrayListOf()`/`hashMapOf()`.
-  `Counter<T>` (`std/kit/collection/Counter.k`) is a mutable
+  `Counter<T>` (`std/kit/collection/Counter.kit`) is a mutable
   frequency table with `add`, `addAll`, `remove`, `clear`, `size`, `isEmpty`/`isNotEmpty`,
   `total`, `keys`, `entries`, `get`/`set`/`contains` operators (`c[x]`, `c[x] = n`, `x in c`),
-  and `topK`/`bottomK` for the k largest or smallest counts. `Grid<T>` (`std/kit/collection/Grid.k`)
+  and `topK`/`bottomK` for the k largest or smallest counts. `Grid<T>` (`std/kit/collection/Grid.kit`)
   is a fixed rectangular 2D array with `width`, `height`, `size`, `inBounds`, `fill`, and
   bounds-checked `grid[row, col]` get/set. There is no `Pair` class: use a tuple.
-- `Result<T, error E>` (`std/kit/collection/Result.k`, package `kit.collection`): the outcome of a fallible call as a
+- `Result<T, error E>` (`std/kit/collection/Result.kit`, package `kit.collection`): the outcome of a fallible call as a
   value, to store or pass around. `resultOf { try f() }` runs a function and
   keeps what it returns or fails with; `resultOk(value)` and `resultErr(e)`
   make one directly (from the expected type, or with type arguments).
   `isOk()`, `isError()`, `valueOrNull()`, `errorOrNull()`, and `unwrap()`,
   which fails with the stored error. A success holding `null` is not a
   failure. `T` cannot be `Unit`, like any type argument.
-- `ByteBuffer` (`std/kit/io/ByteBuffer.k`, package `kit.io`: `put` of a `UByte`, little-endian
+- `ByteBuffer` (`std/kit/io/ByteBuffer.kit`, package `kit.io`: `put` of a `UByte`, little-endian
   `putUShort`/`putUInt`/`putULong`, `putAll`, `clear()`, `toImmutableArray()`), with `readUShort`,
   `readUInt`, `readULong` and `copyOfRange` on arrays of `UByte`.
   `ByteBuffer.withCapacity(n)` and `StringBuilder.withCapacity(n)` reserve space for
   `n` bytes. Zero is valid. Negative capacities raise `IllegalArgumentException`.
-- `std/kit/io/IO.k` (package `kit.io`) provides `print`, `eprint`, `eprintln`, `exitProcess`, `isFile` and
+- `std/kit/io/IO.kit` (package `kit.io`) provides `print`, `eprint`, `eprintln`, `exitProcess`, `isFile` and
   `isDirectory`, and the file system functions, which fail with typed errors
   (`error set IoError = { NotFound, PermissionDenied, IsDirectory, NotDirectory,
   InvalidUtf8, IoFailure }`; an `IoFailure(path, message)` is any other failure, with the
@@ -577,7 +577,7 @@ function types and lambda literals:
   where the reason does not matter. std is a module of its own: it is compiled once (when kit is built) into a
   module part that every program is linked with; programs are type-checked against its
   sources. (Removing unused std code at link time is not done yet.)
-- JSON (`std/kit/json/Json.k`, package `kit.json`): `JsonValue` and its sealed implementations,
+- JSON (`std/kit/json/Json.kit`, package `kit.json`): `JsonValue` and its sealed implementations,
   `jsonObject`/`jsonArray` builders, `parseJson`, and `JsonParseError`. `JsonArray.items`
   and `JsonObject.entries` are read-only `List` views; `addAll` appends existing values.
 - `println()` and `println(x)` for any value a string template accepts:
@@ -697,7 +697,7 @@ a newline or `;`.
 
 ## Tests
 
-`kit test [<file.k...>|project]` (default: the project in `.`) runs every top-level function
+`kit test [<file.kit...>|project]` (default: the project in `.`) runs every top-level function
 annotated `@Test`. Such a function takes no parameters or type parameters and returns `Unit`.
 Each test runs in a fresh runtime, so globals start over. It fails if it stops with a runtime
 error (a failed assertion is a `panic`) or calls `exitProcess`. `--filter TEXT` runs the tests
@@ -706,7 +706,7 @@ whose package-qualified name contains `TEXT`. The exit code is 1 if a test fails
 In a project, tests live in the `tests` directories (default `test/`) or in the root module's
 sources; dependencies' tests are not run.
 
-Test builds (`kit test`, `--with-tests`) also see the module `std-test` (`std/test/Assert.k`):
+Test builds (`kit test`, `--with-tests`) also see the module `std-test` (`std/test/Assert.kit`):
 
 | `assertThat(x)` where `x` is | checks |
 |---|---|
@@ -740,7 +740,7 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
   (`x?.toLong()`). A primitive is boxed only where it converts to `Any` (see
   **`Any`**).
 - **Primitives have methods.** std declares each one like a class
-  (`class Int { fun toString(): String = ... }` in `std/kit/core/Conversions.k`), with
+  (`class Int { fun toString(): String = ... }` in `std/kit/core/Conversions.kit`), with
   `toString()`, `hashCode()` and `equals()` of the same type. They are direct
   calls that take the value as `this`; only std can declare such a class.
 - **`String.length` is in UTF-8 bytes**, matching the runtime's UTF-8 string
@@ -780,7 +780,7 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
   ([errors.md](../design/errors.md)). Declare them with `error object Name`
   (singleton reference) or `error class Name(val x: T, ...)` (final class;
   no inheritance); every error satisfies the built-in root `Error` type
-  (`std/kit/core/Error.k`). Structural sets are declared with `error set IoError =
+  (`std/kit/core/Error.kit`). Structural sets are declared with `error set IoError =
   { NotFound, Denied }` or written inline `{ NotFound, Timeout }`; nested
   sets flatten and smaller sets widen automatically. Functions declare
   fallible returns with `E!T` or inferred `!T`, and generic functions/types
@@ -909,45 +909,45 @@ operand.
 
 ## Front-end structure
 
-`compiler/` (self-hosted `.k` compiler) and `src/cli/compile.*` (driver running embedded `kitc.kimg`):
+`compiler/` (self-hosted `.kit` compiler) and `src/cli/compile.*` (driver running embedded `kitc.kimg`):
 
 | file | contents |
 |------|----------|
-| `compiler/Diag.k` | source positions and error collection |
-| `compiler/syntax/Lexer.k` | tokens with source positions, UTF-8 string escapes, and a "newline before" flag |
-| `compiler/syntax/Ast.k` | AST: `Expr`, `Stmt`, `FunDecl`, `ClassDecl`, `File` |
-| `compiler/syntax/Parser.k` | parser entry point (`parse`) and shared parser state |
-| `compiler/syntax/ParserDecl.k`, `ParserClass.k` | declarations and class bodies (`DeclParser`, `ClassParser`) |
-| `compiler/syntax/ParserStmt.k` | statements (`StmtParser`) |
-| `compiler/syntax/ParserExpr.k` | Pratt parsing for binary operators, primaries and lambdas (`ExprParser`) |
-| `compiler/syntax/ParserType.k`, `ParserCursor.k`, `ParserLookahead.k`, `ParserModifiers.k` | type syntax, token cursor, lookahead and declaration modifiers |
-| `compiler/sema/Types.k` | semantic types (primitives, `String`, classes, arrays, generics, `T?`, `Null`) |
-| `compiler/sema/Sema.k` | declarations, types, generics and class hierarchies (`Checker`) |
-| `compiler/sema/SemaBody.k` | type checking of bodies and initializers, calls and flow-sensitive smart casts (`BodyChecker`) |
-| `compiler/sema/SemaExpr.k`, `SemaStmt.k`, `SemaCalls.k`, `SemaMemberCalls.k`, `SemaLambda.k` | expressions, statements, calls, member calls and lambdas, under `BodyChecker` |
-| `compiler/sema/SemaDecls.k`, `SemaInheritance.k`, `SemaGenerics.k` | declarations, inheritance and generic instantiation, split out of `Sema.k` |
-| `compiler/sema/SemaMembers.k` | member lookup (`MemberLookup`, `methodsNamed`) |
-| `compiler/sema/SemaTables.k` | the checker's declaration tables and instance bookkeeping |
-| `compiler/sema/SemaFlow.k` | per-body state: scopes, loops and smart-cast facts |
-| `compiler/sema/SemaBinaryOps.k` | binary operand compatibility and result types |
-| `compiler/sema/GenericCall.k` | argument checking order and overload selection |
-| `compiler/sema/GenericTypeInference.k` | unification of signature patterns with actual and expected types |
-| `compiler/sema/OverloadResolution.k` | applicability, specificity and candidate signatures |
-| `compiler/sema/OverloadReturnCheck.k` | return shapes shared by overloads |
-| `compiler/lowering/DeclarationMetadata.k` | module and declaration visibility metadata |
-| `compiler/ir/IrModule.k` | IR declarations and function bodies |
-| `compiler/lowering/Lower.k` | `FnLowerer`: dispatches checked AST to the lowering helpers below, and `!site` IDs |
-| `compiler/lowering/FnEmitter.k` | per-function instruction emission shared by the helpers |
-| `compiler/lowering/LowerExpr.k`, `LowerOps.k` | unary and binary expressions, and operator spellings and literal immediates |
-| `compiler/lowering/LowerAccess.k`, `LowerPlaces.k`, `LowerAssign.k` | member and index reads, assignable places (including `__kit_cell<T>` boxes for captured mutable locals) and assignment |
-| `compiler/lowering/LowerCalls.k`, `LowerBuiltins.k` | calls and compiler builtins |
-| `compiler/lowering/LowerControlFlow.k` | conditions, `if`, `when`, loops and `break`/`continue` |
-| `compiler/lowering/LowerClosure.k` | lambda lifting (`ClosureLowering.genLambda`) and closure calls |
-| `compiler/lowering/ProgramLowering.k` | module assembly, declarations, global initializers and function emission |
-| `compiler/lowering/OpenSignatures.k` | open generic signatures and call references |
-| `compiler/lowering/StructLowering.k` | struct boxes, equality and hashing |
-| `compiler/lowering/EqualityLowering.k` | equality dispatch and virtual method references |
-| `compiler/entry/Main.k` | CLI entry (`kit` / `kitc` main) |
+| `compiler/Diag.kit` | source positions and error collection |
+| `compiler/syntax/Lexer.kit` | tokens with source positions, UTF-8 string escapes, and a "newline before" flag |
+| `compiler/syntax/Ast.kit` | AST: `Expr`, `Stmt`, `FunDecl`, `ClassDecl`, `File` |
+| `compiler/syntax/Parser.kit` | parser entry point (`parse`) and shared parser state |
+| `compiler/syntax/ParserDecl.kit`, `ParserClass.kit` | declarations and class bodies (`DeclParser`, `ClassParser`) |
+| `compiler/syntax/ParserStmt.kit` | statements (`StmtParser`) |
+| `compiler/syntax/ParserExpr.kit` | Pratt parsing for binary operators, primaries and lambdas (`ExprParser`) |
+| `compiler/syntax/ParserType.kit`, `ParserCursor.kit`, `ParserLookahead.kit`, `ParserModifiers.kit` | type syntax, token cursor, lookahead and declaration modifiers |
+| `compiler/sema/Types.kit` | semantic types (primitives, `String`, classes, arrays, generics, `T?`, `Null`) |
+| `compiler/sema/Sema.kit` | declarations, types, generics and class hierarchies (`Checker`) |
+| `compiler/sema/SemaBody.kit` | type checking of bodies and initializers, calls and flow-sensitive smart casts (`BodyChecker`) |
+| `compiler/sema/SemaExpr.kit`, `SemaStmt.kit`, `SemaCalls.kit`, `SemaMemberCalls.kit`, `SemaLambda.kit` | expressions, statements, calls, member calls and lambdas, under `BodyChecker` |
+| `compiler/sema/SemaDecls.kit`, `SemaInheritance.kit`, `SemaGenerics.kit` | declarations, inheritance and generic instantiation, split out of `Sema.kit` |
+| `compiler/sema/SemaMembers.kit` | member lookup (`MemberLookup`, `methodsNamed`) |
+| `compiler/sema/SemaTables.kit` | the checker's declaration tables and instance bookkeeping |
+| `compiler/sema/SemaFlow.kit` | per-body state: scopes, loops and smart-cast facts |
+| `compiler/sema/SemaBinaryOps.kit` | binary operand compatibility and result types |
+| `compiler/sema/GenericCall.kit` | argument checking order and overload selection |
+| `compiler/sema/GenericTypeInference.kit` | unification of signature patterns with actual and expected types |
+| `compiler/sema/OverloadResolution.kit` | applicability, specificity and candidate signatures |
+| `compiler/sema/OverloadReturnCheck.kit` | return shapes shared by overloads |
+| `compiler/lowering/DeclarationMetadata.kit` | module and declaration visibility metadata |
+| `compiler/ir/IrModule.kit` | IR declarations and function bodies |
+| `compiler/lowering/Lower.kit` | `FnLowerer`: dispatches checked AST to the lowering helpers below, and `!site` IDs |
+| `compiler/lowering/FnEmitter.kit` | per-function instruction emission shared by the helpers |
+| `compiler/lowering/LowerExpr.kit`, `LowerOps.kit` | unary and binary expressions, and operator spellings and literal immediates |
+| `compiler/lowering/LowerAccess.kit`, `LowerPlaces.kit`, `LowerAssign.kit` | member and index reads, assignable places (including `__kit_cell<T>` boxes for captured mutable locals) and assignment |
+| `compiler/lowering/LowerCalls.kit`, `LowerBuiltins.kit` | calls and compiler builtins |
+| `compiler/lowering/LowerControlFlow.kit` | conditions, `if`, `when`, loops and `break`/`continue` |
+| `compiler/lowering/LowerClosure.kit` | lambda lifting (`ClosureLowering.genLambda`) and closure calls |
+| `compiler/lowering/ProgramLowering.kit` | module assembly, declarations, global initializers and function emission |
+| `compiler/lowering/OpenSignatures.kit` | open generic signatures and call references |
+| `compiler/lowering/StructLowering.kit` | struct boxes, equality and hashing |
+| `compiler/lowering/EqualityLowering.kit` | equality dispatch and virtual method references |
+| `compiler/entry/Main.kit` | CLI entry (`kit` / `kitc` main) |
 | `bootstrap/kit.kimg` | checked-in binary seed used to bootstrap the `compiler/` project at build time |
 
 ## Lowering to IR

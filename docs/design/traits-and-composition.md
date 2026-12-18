@@ -39,7 +39,7 @@ Across the entire self-hosted compiler (`compiler/`) and driver (`driver/`):
 - All 10 hierarchies (`Expr`, `Stmt`, `SemType`, `IrInstr`, `IrImm`, `IrType`, `IrCallTarget`,
   `LVal`, `Deferred`, `TomlValue`) are `sealed class`es used as closed sum types (6 of them have no
   fields at all; 4 share 1–3 fields like `loc: SourceLoc`).
-- In `std/`, the only `open class` hierarchy is `Exception` ([std/kit/core/Exception.k](../../std/kit/core/Exception.k));
+- In `std/`, the only `open class` hierarchy is `Exception` ([std/kit/core/Exception.kit](../../std/kit/core/Exception.kit));
   `Any`, `ValueType`, `Tuple`, and `Error` are marker/root types.
 
 ---
@@ -142,7 +142,7 @@ class Socket(val fd: Int) : Closeable {
     protected fun onClose() { rtClose(fd) }
 }
 
-// 3. Closed ADT with shared fields + lateinit (`sealed trait`, like compiler/syntax/Ast.k)
+// 3. Closed ADT with shared fields + lateinit (`sealed trait`, like compiler/syntax/Ast.kit)
 sealed trait Expr {
     val loc: SourceLoc
     lateinit var type: SemType
@@ -400,7 +400,7 @@ opcodes as `retired.call.virt` / `retired.call.virt.try` so opcode numbers (and 
 - **Compiler (`compiler/`):**
   - Remove `open`, `abstract`, `sealed class`, `interface`, and `super`; replace with `trait` and
     `sealed trait`.
-  - `SemaInheritance.k` and `SemaOverrides.k` simplify to trait implementation, `protected`
+  - `SemaInheritance.kit` and `SemaOverrides.kit` simplify to trait implementation, `protected`
     visibility, trait parameters, default-method conflict detection, `by` delegation, and
     `sealed trait` exhaustiveness.
   - `Any` becomes a lean root trait (paired with [object-model.md §1](object-model.md#weak-identity-proposed-default-for-classes):
@@ -417,10 +417,10 @@ opcodes as `retired.call.virt` / `retired.call.virt.try` so opcode numbers (and 
    trait parameters, default/`final`/`protected` methods, optional `init { ... }`, and `by`
    delegation (traits + properties), alongside existing class inheritance.
 2. **Migrate `std/`, `compiler/`, and `driver/`:**
-   - `std/kit/core/Exception.k` → `trait Exception` + concrete exception classes.
+   - `std/kit/core/Exception.kit` → `trait Exception` + concrete exception classes.
    - `compiler/` & `driver/` → convert the 10 `sealed class`es to `sealed trait`s and existing
      `interface`s to `trait`s.
-   - `std/kit/core/Any.k` & `std/kit/core/Error.k` → traits.
+   - `std/kit/core/Any.kit` & `std/kit/core/Error.kit` → traits.
 3. **Delete classic class inheritance** (`open`/`abstract`/`sealed class`, `interface`, `super`,
    class vtables, `call.virt`) and promote a new bootstrap seed (`make kitc-next && make kitc-promote`).
 4. **Optimize trait dispatch & fields:** uniform-offset field devirtualization and O(1) selector

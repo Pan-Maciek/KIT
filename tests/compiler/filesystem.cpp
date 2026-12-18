@@ -39,7 +39,7 @@ TEST(front_directory_natives) {
                             "true\n"));
 }
 
-// std/kit/io/IO.k reports failures as typed errors, taken from the errno of the native.
+// std/kit/io/IO.kit reports failures as typed errors, taken from the errno of the native.
 TEST(front_io_errors) {
   namespace fs = std::filesystem;
   std::string tmpl = (fs::temp_directory_path() / "kit-io-test-XXXXXX").string();

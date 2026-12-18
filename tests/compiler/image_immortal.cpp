@@ -164,8 +164,8 @@ void check_loaded(const Module& m) {
 
 TEST(image_immortal_roundtrip_and_link) {
   std::vector<SourceFile> files = compiler_sources();
-  files.push_back({"image_hex.k", kHexDriver});
-  files.push_back({"image_immortal_test.k", kDriver});
+  files.push_back({"image_hex.kit", kHexDriver});
+  files.push_back({"image_immortal_test.kit", kDriver});
   auto compiled = compile_files(std::move(files));
   if (!compiled.ok()) std::println(stderr, "  {}", compiled.error_text);
   REQUIRE(compiled.ok());

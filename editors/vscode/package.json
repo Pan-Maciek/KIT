@@ -1,7 +1,7 @@
 {
   "name": "kit-lang",
   "displayName": "Kit Language",
-  "description": "Kit (.k) language support: language server, tests, run and build tasks, and .kir highlighting",
+  "description": "Kit (.kit) language support: language server, tests, run and build tasks, and .kir highlighting",
   "version": "0.1.0",
   "publisher": "kit",
   "license": "UNLICENSED",
@@ -41,7 +41,7 @@
           "kit"
         ],
         "extensions": [
-          ".k"
+          ".kit"
         ],
         "configuration": "./language-configuration.json",
         "icon": {
@@ -185,7 +185,7 @@
           },
           "target": {
             "type": "string",
-            "description": "Project directory or .k file, relative to the workspace folder (for doc: the --path)."
+            "description": "Project directory or .kit file, relative to the workspace folder (for doc: the --path)."
           },
           "args": {
             "type": "array",

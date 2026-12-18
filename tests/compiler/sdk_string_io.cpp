@@ -159,7 +159,7 @@ TEST(front_sdk_console_term) {
 TEST(front_stdlib_is_a_module) {
   // std is not compiled into the program's part: the program declares only
   // its own functions and is linked with the prebuilt std part.
-  Module m = compile_ok(read_fixture("gcd.k"));
+  Module m = compile_ok(read_fixture("gcd.kit"));
   Module own = without_std(m);
   CHECK(own.classes.empty());
   CHECK_EQ(own.functions.size(), 4u);

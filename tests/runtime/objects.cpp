@@ -1,4 +1,4 @@
-// VM traps, host calls and image strings. Language behaviour lives in tests/language/ObjectsTest.k.
+// VM traps, host calls and image strings. Language behaviour lives in tests/language/ObjectsTest.kit.
 
 #include <bit>
 #include <cmath>

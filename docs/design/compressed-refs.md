@@ -72,7 +72,7 @@ Each stage builds and passes on its own.
 2. **Compress.** 32-bit refs in class fields, ref arrays, captures and structs. Struct ref fields
    **keep their 8-byte-aligned offsets** and use the low 4 bytes, so kitc's layout, the image format
    and the bootstrap seed do not change.
-3. **Pack structs.** Ref fields take 4 bytes with 4-byte alignment: `compiler/sema/SemaStructLayout.k`,
+3. **Pack structs.** Ref fields take 4 bytes with 4-byte alignment: `compiler/sema/SemaStructLayout.kit`,
    the verifier, explicit-layout rules, 4-byte granularity in the `RefMap`, and a new seed.
 
 ## Open questions

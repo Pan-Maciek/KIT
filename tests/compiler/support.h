@@ -1,4 +1,4 @@
-// Front-end tests: lexer, parser, checker diagnostics, and .k programs run
+// Front-end tests: lexer, parser, checker diagnostics, and .kit programs run
 // end to end (compile -> verify -> run). Every successful compile also
 // asserts that the IR verifier accepted the lowered module.
 
@@ -27,7 +27,7 @@ namespace compiler_tests {
 
 // Compiles and requires success (and a verifier-clean module).
 inline Module compile_ok(std::string_view src) {
-  auto r = compile(src, "t.k");
+  auto r = compile(src, "t.kit");
   if (!r.ok()) std::println(stderr, "  {}", r.error_text);
   CHECK(!r.verifier_failed);
   REQUIRE(r.ok());
@@ -36,7 +36,7 @@ inline Module compile_ok(std::string_view src) {
 
 // Compiles and requires failure; returns the formatted diagnostics.
 inline std::string compile_err(std::string_view src) {
-  auto r = compile(src, "t.k");
+  auto r = compile(src, "t.kit");
   CHECK(!r.verifier_failed);
   if (r.ok()) std::println(stderr, "  expected a compile error, but this compiled:\n{}", src);
   REQUIRE(!r.ok());

@@ -1,6 +1,6 @@
 # Kit Language Support for VS Code
 
-Language support for [Kit](https://github.com/Pan-Maciek/KIT) (`.k`) and its textual IR (`.kir`).
+Language support for [Kit](https://github.com/Pan-Maciek/KIT) (`.kit`) and its textual IR (`.kir`).
 
 The extension does not bundle a compiler. It runs the `kit` executable you have installed.
 
@@ -33,7 +33,7 @@ Which of these you get depends on the version of `kit` you point the extension a
 
 Projects and standalone files with `@Test` functions appear in the **Testing** view, with a run
 button in the gutter next to each test. The list comes from `kit test --list --json` and results
-from `kit test --json`. It refreshes when `.k` or `kit.toml` files are saved. While a project does
+from `kit test --json`. It refreshes when `.kit` or `kit.toml` files are saved. While a project does
 not compile, its entry shows the error and keeps the last list of tests.
 
 A run of one test passes `--filter` to kit. A run of several, but not all, tests of a project runs
@@ -83,12 +83,12 @@ You can also write your own tasks in `.vscode/tasks.json`:
 ```
 
 `command` is one of `build`, `run`, `test`, `check`, `fmt` or `doc`. `target` is a project
-directory or a `.k` file, relative to the workspace folder. For `doc` it is the `--path`, and the
+directory or a `.kit` file, relative to the workspace folder. For `doc` it is the `--path`, and the
 query goes in `args`.
 
 ### Editing
 
-- Syntax highlighting, comment toggling, bracket matching and indentation for `.k`.
+- Syntax highlighting, comment toggling, bracket matching and indentation for `.kit`.
 - Syntax highlighting for `.kir` files.
 - Snippets for Kit declarations (`fun`, `test`, `class`, `struct`, `trait`, `sealed`,
   `errorobject`, `errorclass`, `errorset`, `when`, `try`, `trycatch`, `main`).

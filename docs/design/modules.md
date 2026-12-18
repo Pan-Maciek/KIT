@@ -176,7 +176,7 @@ syntax after a bootstrap seed that supports it has been promoted.
 - **M4 — `kit.toml` projects (done).** `kit run` / `kit check` / `kit build` accept a directory with a
   `kit.toml` (or the file itself): the manifest is read (§3; a small TOML subset in
   `driver/src/`), `path` dependencies are followed transitively, renamed dependencies, two
-  different modules with one name and dependency cycles are rejected, and every module's `.k`
+  different modules with one name and dependency cycles are rejected, and every module's `.kit`
   files (recursively, sorted) are compiled together with kitc's `--module` groups.
   `--with-tests` also compiles the root module's test directories into it (tests then see its
   `internal` declarations). Example projects: `tests/data/projects/`.
@@ -196,14 +196,14 @@ syntax after a bootstrap seed that supports it has been promoted.
   `link_ir` merges the parts (duplicate names are `error: link: ...`; at most one `entry`).
   Dependency interfaces are still re-read from source; reading them from compiled output comes
   with the cache.
-- **M5 step 4 — bundles (done).** `.klib` writing and reading (§4, `driver/src/Zip.k`: stored entries);
+- **M5 step 4 — bundles (done).** `.klib` writing and reading (§4, `driver/src/Zip.kit`: stored entries);
   `kit build` of a library writes one; projects depend on bundles by path.
 - **M5 step 5 — part images (done).** Separately compiled modules are kept as unlinked
   `Module`s (`parse_module` with `resolve = false`, or a part image with header flag 1) and
-  merged by the linker (now `compiler/image/Linker.k`), which rejects duplicate names and then links by name; bundles carry
+  merged by the linker (now `compiler/image/Linker.kit`), which rejects duplicate names and then links by name; bundles carry
   `module.kimg` (bundle format 2).
 - **M5 step 6 — std as a module (done).** The kit build compiles std once into a part image
-  (`build/std.kimg`, embedded in `kit`); every `.k` program is compiled with `kitc --external
+  (`build/std.kimg`, embedded in `kit`); every `.kit` program is compiled with `kitc --external
   std` (std is checked and drives reachability, but is not lowered) and linked with that part,
   projects link it too. With `KIT_KITC` the part is compiled once by that kitc instead, so the
   two always match. Linking needed: identical `extern fun` declarations from two
@@ -228,7 +228,7 @@ syntax after a bootstrap seed that supports it has been promoted.
 ### Structured linking
 
 **Done (P3.5, 2026-12-13–14).** Replaced the name-based contract between
-[kitc](../../compiler/sema/Sema.k) and the [linker](../../compiler/image/Linker.k).
+[kitc](../../compiler/sema/Sema.kit) and the [linker](../../compiler/image/Linker.kit).
 KIR keeps readable names without encoding overloads, generic arguments, dispatch
 slots or compiler-generated declaration kinds in identifier strings.
 
@@ -345,7 +345,7 @@ Recorded so they are not forgotten; none of these is decided.
 - **Importing members** (enum entries, nested declarations): `import a.Color.Red`.
 - **Bundle details:** deflate support, signing/integrity hash, where bundles are found besides
   explicit paths, and what to do when two bundles record different versions of a dependency.
-- **How `kit run file.k` (no `kit.toml`) maps onto modules:** today an implicit module `app` that
+- **How `kit run file.kit` (no `kit.toml`) maps onto modules:** today an implicit module `app` that
   sees every module.
 - **Test runner:** a basic `kit test` exists. Open: running dependencies' tests, parallel runs,
   setup/teardown, expected failures and richer assertions.

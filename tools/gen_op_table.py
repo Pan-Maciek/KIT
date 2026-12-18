@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate compiler/image/OpTable.k from src/ir/ops.def.
+"""Generate compiler/image/OpTable.kit from src/ir/ops.def.
 
 The binary encoder in compiler/image/ is written in Kit and turns the
 lowering's textual mnemonics (`add.i32`, `ref.load.t`, ...) into the bytes the
@@ -10,7 +10,7 @@ table so ops.def stays the single source of truth.
 
 Run it after changing ops.def, or the TypeKind / Shape enums it uses:
 
-    tools/gen_op_table.py            # rewrite compiler/image/OpTable.k
+    tools/gen_op_table.py            # rewrite compiler/image/OpTable.kit
     tools/gen_op_table.py --check    # exit 1 if the checked-in file is stale
 
 tests/compiler/image_optable.cpp compares every row of the table with the C++
@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OPS_DEF = ROOT / "src/ir/ops.def"
 TYPE_H = ROOT / "src/ir/type.h"
 OP_H = ROOT / "src/ir/op.h"
-OUT = ROOT / "compiler/image/OpTable.k"
+OUT = ROOT / "compiler/image/OpTable.kit"
 
 CALL_RE = re.compile(r"^\s*(OPCODE|ONE|SPELLING)\s*\(")
 IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*$")

@@ -4,16 +4,16 @@
 TEST(front_modules_internal_and_deps) {
   std::vector<ModuleSpec> mods = {{"core", {}}, {"ext", {"core"}}, {"app2", {"ext", "core"}}};
   // core: a public API plus internal helpers; ext extends core's namespace.
-  SourceFile core{"core.k",
+  SourceFile core{"core.kit",
                   "package metrics\n"
                   "class Registry(internal val count: Int) {\n  fun size(): Int = count\n  internal fun secret(): Int = 1\n}\n"
                   "internal fun hidden(): Int = 5\nfun registry(): Registry = Registry(hidden())\n",
                   "core"};
-  SourceFile core_test{"core_test.k", "package metrics\nfun coreSelf(): Int = hidden() + registry().count + registry().secret()\n",
+  SourceFile core_test{"core_test.kit", "package metrics\nfun coreSelf(): Int = hidden() + registry().count + registry().secret()\n",
                        "core"};
-  SourceFile ext{"ext.k", "package metrics.prometheus\nimport metrics.*\nfun scrape(): Int = registry().size() * 10\n", "ext"};
+  SourceFile ext{"ext.kit", "package metrics.prometheus\nimport metrics.*\nfun scrape(): Int = registry().size() * 10\n", "ext"};
   {
-    SourceFile app{"m.k", "import metrics.prometheus.scrape\nimport metrics.coreSelf\nfun main(): Int = scrape() + coreSelf()\n",
+    SourceFile app{"m.kit", "import metrics.prometheus.scrape\nimport metrics.coreSelf\nfun main(): Int = scrape() + coreSelf()\n",
                    "app2"};
     auto r = compile_mods({core, core_test, ext, app}, mods);
     if (!r.ok()) std::println(stderr, "  {}", r.error_text);
@@ -25,7 +25,7 @@ TEST(front_modules_internal_and_deps) {
     CHECK_EQ(v->as_i32(), 50 + 11);
   }
   auto err_with = [&](std::string body) {
-    SourceFile app{"m.k", std::move(body), "app2"};
+    SourceFile app{"m.kit", std::move(body), "app2"};
     auto r = compile_mods({core, core_test, ext, app}, mods);
     CHECK(!r.verifier_failed);
     REQUIRE(!r.ok());
@@ -39,23 +39,23 @@ TEST(front_modules_internal_and_deps) {
                  "cannot access 'secret': it is internal in module 'core'"));
   // ext does not depend on app2: a module only sees its dependencies.
   {
-    SourceFile app{"m.k", "package appx\nfun v(): Int = 1\nfun main() {}\n", "app2"};
-    SourceFile ext2{"ext2.k", "package metrics.otel\nfun w(): Int = appx.v()\n", "ext"};
+    SourceFile app{"m.kit", "package appx\nfun v(): Int = 1\nfun main() {}\n", "app2"};
+    SourceFile ext2{"ext2.kit", "package metrics.otel\nfun w(): Int = appx.v()\n", "ext"};
     auto r = compile_mods({core, ext, ext2, app}, mods);
     REQUIRE(!r.ok());
     CHECK(contains(r.error_text, "module 'ext' does not depend on module 'app2'"));
   }
   // The same qualified name in two modules is rejected for now.
   {
-    SourceFile a{"a.k", "package p\nfun f(): Int = 1\n", "core"};
-    SourceFile b{"b.k", "package p\nfun f(): Int = 2\nfun main() {}\n", "ext"};
+    SourceFile a{"a.kit", "package p\nfun f(): Int = 1\n", "core"};
+    SourceFile b{"b.kit", "package p\nfun f(): Int = 2\nfun main() {}\n", "ext"};
     auto r = compile_mods({a, b}, {{"core", {}}, {"ext", {"core"}}});
     REQUIRE(!r.ok());
     CHECK(contains(r.error_text, "'p.f' is declared in both module 'core' and module 'ext'"));
   }
   // Dependency graph errors.
   {
-    SourceFile a{"a.k", "fun main() {}\n", "x"};
+    SourceFile a{"a.kit", "fun main() {}\n", "x"};
     auto r = compile_mods({a}, {{"x", {"y"}}, {"y", {"x"}}});
     REQUIRE(!r.ok());
     CHECK(contains(r.error_text, "module dependency cycle: x -> y -> x"));
@@ -68,9 +68,9 @@ TEST(front_modules_internal_and_deps) {
 TEST(front_overload_signatures_packages_and_modules) {
   // Overloading on classes with the same simple name in different packages.
   CHECK_EQ(run_files_int({
-               {"a.k", "package a\nclass Foo(val v: Int)\nclass Box<T>(val x: T)\n"},
-               {"b.k", "package b\nclass Foo(val v: Int)\nclass Box<T>(val x: T)\n"},
-               {"m.k",
+               {"a.kit", "package a\nclass Foo(val v: Int)\nclass Box<T>(val x: T)\n"},
+               {"b.kit", "package b\nclass Foo(val v: Int)\nclass Box<T>(val x: T)\n"},
+               {"m.kit",
                 "fun pick(x: a.Foo): Int = x.v * 10\n"
                 "fun pick(x: b.Foo): Int = x.v * 100\n"
                 "fun box(x: a.Box<Int>): Int = x.x + 1\n"
@@ -89,10 +89,10 @@ TEST(front_overload_signatures_packages_and_modules) {
 
   // Overloading on classes from named modules (including '-' and '_' in module names).
   std::vector<ModuleSpec> mods = {{"mod-a", {}}, {"mod_a", {}}, {"mod-b", {}}, {"app2", {"mod-a", "mod_a", "mod-b"}}};
-  SourceFile fa{"a.k", "package a\nclass Foo(val v: Int)\n", "mod-a"};
-  SourceFile fb{"b.k", "package b\nclass Foo(val v: Int)\n", "mod_a"};
-  SourceFile fc{"c.k", "class Bar(val v: Int)\n", "mod-b"};
-  SourceFile fapp{"m.k",
+  SourceFile fa{"a.kit", "package a\nclass Foo(val v: Int)\n", "mod-a"};
+  SourceFile fb{"b.kit", "package b\nclass Foo(val v: Int)\n", "mod_a"};
+  SourceFile fc{"c.kit", "class Bar(val v: Int)\n", "mod-b"};
+  SourceFile fapp{"m.kit",
                   "import kit.collection.*; fun tag(x: a.Foo): Int = x.v\n"
                   "fun tag(x: b.Foo): Int = x.v * 10\n"
                   "fun tag(x: Bar): Int = x.v * 100\n"

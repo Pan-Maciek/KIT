@@ -37,8 +37,8 @@ For `struct Point(var x: Int, var y: Int)`:
 The current layout contract is explicit in `StructInfo` and the image: size 1–4096 bytes,
 alignment 1, 2, 4 or 8, and an offset for each field. kitc computes sequential layouts
 or accepts explicit offsets. The verifier checks bounds and rejects recursive containment.
-See [layoutStruct](../../compiler/sema/Sema.k), [IR declarations](../../src/ir/ir.h),
-[verification](../../compiler/verify/VerifyModule.k) and [image encoding](../../src/image/image.cpp).
+See [layoutStruct](../../compiler/sema/Sema.kit), [IR declarations](../../src/ir/ir.h),
+[verification](../../compiler/verify/VerifyModule.kit) and [image encoding](../../src/image/image.cpp).
 
 ## 2. Correctness fixes first
 
@@ -54,7 +54,7 @@ See [layoutStruct](../../compiler/sema/Sema.k), [IR declarations](../../src/ir/i
   declared type is the struct or `P?`. A local smart-cast from `Any`, `ValueType` or `T`
   is a value: assignment, `++` and `ref var` are rejected in the checker, so lowering
   never takes the address of the unboxed temporary.
-- **S3:** binary `==` and `when` value conditions share `genEqualTo` in `Lower.k`. The
+- **S3:** binary `==` and `when` value conditions share `genEqualTo` in `Lower.kit`. The
   reachability pass marks `Any` for a `when` over a type parameter.
 - **S4:** `is`, `as` and `when` branches share `checkTypeTest`. A `when` over a local
   narrowed from a box tests the box itself (`WhenExpr.testBox`) and does not box it again.
@@ -87,7 +87,7 @@ Do not introduce `box`/`unbox` opcodes. Keep the generated class under `ValueTyp
 give the IR an explicit, verifiable association between the value type and its box.
 This replaces the older proposal that a box uses the inline struct's own MethodTable.
 
-1. Emit the association from `boxClass` in [StructLowering.k](../../compiler/lowering/StructLowering.k). Record the
+1. Emit the association from `boxClass` in [StructLowering.kit](../../compiler/lowering/StructLowering.kit). Record the
    payload field explicitly. Preserve it through parsing, printing, linking and images.
    Resolve it for the exact closed type; do not infer it from the `.__box` suffix.
 2. Verify a unique pairing, the expected superclass, the exact payload type and the
@@ -136,7 +136,7 @@ inserting a point into already-sized `ArrayList<Point>` and `ArrayList<Any>`.
 not make the inline type a subtype of `ref<Any>` or satisfy a reference-only constraint.
 An interface constraint, in contrast, must eventually permit an unboxed implementation.
 
-Today [ParamType.isRef](../../compiler/sema/Types.k), [storageSuffixOf](../../compiler/lowering/LowerTypes.k) and
+Today [ParamType.isRef](../../compiler/sema/Types.kit), [storageSuffixOf](../../compiler/lowering/LowerTypes.kit) and
 the verifier's `known_ref`/`storage_class` assume a bound implies reference storage.
 Simply admitting a struct at bound checking would select `.ref` operations and dispatch
 through a nonexistent object header.
@@ -223,7 +223,7 @@ fields, closure captures and struct arrays (full and dirty-card scans), and whol
 copies into the heap emit a store barrier per reference slot.
 
 **Still open:** the generic storage audit below (`allocArray<T>`/`defaultValue<T>` in
-[List](../../std/kit/collection/List.k), [Set](../../std/kit/collection/Set.k) and [Map](../../std/kit/collection/Map.k) with a
+[List](../../std/kit/collection/List.kit), [Set](../../std/kit/collection/Set.kit) and [Map](../../std/kit/collection/Map.kit) with a
 reference-bearing `T` can still expose cleared slots; spare capacity and deleted slots should
 use a storage-clear operation or optional storage).
 

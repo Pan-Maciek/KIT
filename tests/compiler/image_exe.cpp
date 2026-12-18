@@ -1,5 +1,5 @@
 // Tests for `.kimg` Resources section (kind 10) and Kit executable packager
-// (`compiler/image/Resources.k`, `compiler/image/Exe.k`, `--package`).
+// (`compiler/image/Resources.kit`, `compiler/image/Exe.kit`, `--package`).
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -86,7 +86,7 @@ ProcResult run_exe(const fs::path& exe, const std::vector<std::string>& args) {
 TEST(image_resources_roundtrip_and_determinism) {
   if (image_test::gc_stress_env()) return;
   std::vector<SourceFile> files = image_test::compiler_sources();
-  files.push_back({"driver.k", std::string(image_test::kHexDriver) + R"KIT(
+  files.push_back({"driver.kit", std::string(image_test::kHexDriver) + R"KIT(
 fun checkBytesEq(a: ReadOnlyArray<UByte>, b: ReadOnlyArray<UByte>): Boolean {
     if (a.size != b.size) return false
     for (i in 0..<a.size) {
@@ -107,14 +107,14 @@ fun testResources() {
     // Unsorted vs sorted input must produce identical bytes.
     val unsorted = ArrayList<ImgResource>()
     unsorted.add(ImgResource("z.txt", d3))
-    unsorted.add(ImgResource("std/Core.k", d1))
+    unsorted.add(ImgResource("std/Core.kit", d1))
     unsorted.add(ImgResource("std.kimg", d2Bytes))
     unsorted.add(ImgResource("a.txt", d1))
 
     val sorted = ArrayList<ImgResource>()
     sorted.add(ImgResource("a.txt", d1))
     sorted.add(ImgResource("std.kimg", d2Bytes))
-    sorted.add(ImgResource("std/Core.k", d1))
+    sorted.add(ImgResource("std/Core.kit", d1))
     sorted.add(ImgResource("z.txt", d3))
 
     val enc1 = encodeResourcesSection(unsorted)
@@ -126,7 +126,7 @@ fun testResources() {
     if (dec.size() != 4) { print("count mismatch"); return }
     if (dec[0].name != "a.txt" || !checkBytesEq(dec[0].data, d1)) { print("entry 0 mismatch"); return }
     if (dec[1].name != "std.kimg" || !checkBytesEq(dec[1].data, d2Bytes)) { print("entry 1 mismatch"); return }
-    if (dec[2].name != "std/Core.k" || !checkBytesEq(dec[2].data, d1)) { print("entry 2 mismatch"); return }
+    if (dec[2].name != "std/Core.kit" || !checkBytesEq(dec[2].data, d1)) { print("entry 2 mismatch"); return }
     if (dec[3].name != "z.txt" || !checkBytesEq(dec[3].data, d3)) { print("entry 3 mismatch"); return }
 
     // Corrupt / truncated section must return null.
@@ -138,8 +138,8 @@ fun testResources() {
     val prog = Program()
     val stdMod = prog.addModule("std", false)
     val appMod = prog.addModule("app", false)
-    addSource("fun stub(): Int = 1\n".toByteArray(), "std/Stub.k", stdMod, diags, prog)
-    addSource("fun main(): Int = 42\n".toByteArray(), "app.k", appMod, diags, prog)
+    addSource("fun stub(): Int = 1\n".toByteArray(), "std/Stub.kit", stdMod, diags, prog)
+    addSource("fun main(): Int = 42\n".toByteArray(), "app.kit", appMod, diags, prog)
     checkSources(prog, diags)
     val ir = lowerProgram(prog)
 
@@ -183,7 +183,7 @@ fun testResources() {
 TEST(image_exe_package_precompile_resources_and_run) {
   if (image_test::gc_stress_env()) return;
   TempDir dir("e2e");
-  std::vector<SourceFile> fib_src = {{"examples/fib.k", image_test::read_source("examples/fib.k")}};
+  std::vector<SourceFile> fib_src = {{"examples/fib.kit", image_test::read_source("examples/fib.kit")}};
   auto fib_kimg = compile_kimg(fib_src);
   REQUIRE(fib_kimg.has_value());
   fs::path kimg_path = dir.path / "fib.kimg";
@@ -191,7 +191,7 @@ TEST(image_exe_package_precompile_resources_and_run) {
 
   fs::path kitrt_path = fs::path(KIT_BINARY_DIR) / "kitrt";
   fs::path std_kimg_path = fs::path(KIT_BINARY_DIR) / "std.kimg";
-  fs::path std_io_path = fs::path(KIT_SOURCE_DIR) / "std/kit/io/IO.k";
+  fs::path std_io_path = fs::path(KIT_SOURCE_DIR) / "std/kit/io/IO.kit";
   REQUIRE(fs::exists(kitrt_path));
   REQUIRE(fs::exists(std_kimg_path));
   REQUIRE(fs::exists(std_io_path));
@@ -200,7 +200,7 @@ TEST(image_exe_package_precompile_resources_and_run) {
   auto kitc_res = run_kitc_compile({"--package",
                                     "--runtime", kitrt_path.string(),
                                     "--kimg", kimg_path.string(),
-                                    "--resource", "std/kit/io/IO.k=" + std_io_path.string(),
+                                    "--resource", "std/kit/io/IO.kit=" + std_io_path.string(),
                                     "--resource", "std.kimg=" + std_kimg_path.string(),
                                     "--precompile",
                                     "-o", pkg_exe.string()});
@@ -220,9 +220,9 @@ TEST(image_exe_package_precompile_resources_and_run) {
   CHECK_EQ(run_res.exit_code, 0);
   CHECK_EQ(run_res.stdout_text, std::string("55\n"));
 
-  // Verify Kit's Exe.k readers on the packaged executable.
+  // Verify Kit's Exe.kit readers on the packaged executable.
   std::vector<SourceFile> files = image_test::compiler_sources();
-  files.push_back({"driver.k", "import kit.io.*; fun verifyExe() {\n"
+  files.push_back({"driver.kit", "import kit.io.*; fun verifyExe() {\n"
                                "    val path = \"" + pkg_exe.string() + "\"\n"
                                "    val footer = try? readExeFooter(path)\n"
                                "    if (footer == null) { print(\"footer failed\"); return }\n"
@@ -231,7 +231,7 @@ TEST(image_exe_package_precompile_resources_and_run) {
                                "    val res = readImageResources(image)\n"
                                "    if (res == null) { print(\"res null\"); return }\n"
                                "    if (res.size() != 2) { print(\"res count\"); return }\n"
-                               "    if (res[0].name != \"std.kimg\" || res[1].name != \"std/kit/io/IO.k\") { print(\"res names\"); return }\n"
+                               "    if (res[0].name != \"std.kimg\" || res[1].name != \"std/kit/io/IO.kit\") { print(\"res names\"); return }\n"
                                "    print(\"OK\")\n"
                                "}\n"});
   auto r = compile(files);

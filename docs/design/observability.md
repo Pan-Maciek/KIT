@@ -105,7 +105,7 @@ and deoptimizations—only happens under real workloads:
 
 ### 4.2 Offline / forced-tier inspection (secondary, nice-to-have)
 - Compile a single function directly to a requested tier without running `main` (e.g.
-  `kit jit inspect file.k --fn fib --tier 2 [--json]`, optionally feeding an existing `.kprof`
+  `kit jit inspect file.kit --fn fib --tier 2 [--json]`, optionally feeding an existing `.kprof`
   for tier-3 speculative compilation) for rapid compiler/JIT debugging and regression tests.
 
 ---
@@ -150,7 +150,7 @@ error channel, and their stateful TTY REPLs are brittle for AI coding agents.
   safepoint concepts with Wave 3 #11 green threads) and disables destructive optimizations so
   every local variable remains live and inspectable across GC collections.
 - **Kit-aware value inspection:** formats Kit values natively (`String`, structs, `Array`/`List`/
-  `Map`, `T?`, `error object`/`error class`, call frames with `.k` file:line).
+  `Map`, `T?`, `error object`/`error class`, call frames with `.kit` file:line).
 - **Observability bridge:** debugger breakpoints can trigger live heap histograms (`--heap-summary`)
   or `.kheap` snapshots on demand.
 
@@ -173,7 +173,7 @@ error channel, and their stateful TTY REPLs are brittle for AI coding agents.
 
 | Stage | Deliverables | Dependencies |
 |---|---|---|
-| **Stage O1 (Ready now)** | Structured runtime JIT report (IR/asm + `JitStats` + deopts + T1 `Profile`, text & `--json`), `--perf-map`, live `--heap-summary` histogram | Existing `src/jit/` & `src/runtime/`; `std/kit/json/Json.k` ([tooling.md §2.3](tooling.md#23-minimal-runtime-io--stdkitjsonjsonk)) for CLI formatting |
+| **Stage O1 (Ready now)** | Structured runtime JIT report (IR/asm + `JitStats` + deopts + T1 `Profile`, text & `--json`), `--perf-map`, live `--heap-summary` histogram | Existing `src/jit/` & `src/runtime/`; `std/kit/json/Json.kit` ([tooling.md §2.3](tooling.md#23-minimal-runtime-io--stdkitjsonjsonkit)) for CLI formatting |
 | **Stage O2 (`.kprof` + Timing & Allocs)** | Versioned `.kprof` format (shared with future `--pgo`), CPU sampling profiler (`Task::Frames`), allocation sampling, `--time-methods <glob>` (exact timing + per-method allocated bytes/objects), `kit prof top/fn/gc/diff/export`, optional offline `kit jit inspect --tier N` | Existing `Task::Frames` & `Profile`; gains line numbers automatically after Wave 1 #2 |
 | **Stage O3 (`.kheap` Heap Dumps)** | Precise `.kheap` snapshot writer (roots + object graph, triggered at exit/OOM/signal), `kit heap summary` (dominators/retained size), `kit heap path`, `kit heap diff`, Chrome `.heapsnapshot` export | Existing precise GC object walk |
 | **Stage O4 (`kit debug`)** | `.kimg` local-variable debug metadata, debug-mode JIT hooks, `kit debug --dap` (VS Code) + agent scriptable JSON mode (`--break-on-error`, bounded execution, breakpoint heap snapshots) | Roadmap Wave 1 #2 (source positions) + Wave 3 #11 (safepoints) |

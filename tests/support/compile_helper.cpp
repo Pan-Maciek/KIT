@@ -1,5 +1,5 @@
-// Test-only .k front end backed by the self-hosted compiler (build/kit.kimg,
-// or KIT_KITC if set), reading std/kit/**/*.k and std/test/**/*.k directly from disk.
+// Test-only .kit front end backed by the self-hosted compiler (build/kit.kimg,
+// or KIT_KITC if set), reading std/kit/**/*.kit and std/test/**/*.kit directly from disk.
 
 #include "support/compile_helper.h"
 
@@ -58,7 +58,7 @@ std::vector<fs::path> list_k_files(const fs::path& dir) {
   std::vector<fs::path> paths;
   std::error_code ec;
   for (const auto& entry : fs::recursive_directory_iterator(dir, ec)) {
-    if (entry.is_regular_file() && entry.path().extension() == ".k") paths.push_back(entry.path());
+    if (entry.is_regular_file() && entry.path().extension() == ".kit") paths.push_back(entry.path());
   }
   std::ranges::sort(paths);
   return paths;
@@ -230,7 +230,7 @@ std::expected<void, std::string> verify_image(const fs::path& path) {
   return {};
 }
 
-// Appends std/**/*.k, `--module`, `--emit-module`, `--external`, `--list-tests` args.
+// Appends std/**/*.kit, `--module`, `--emit-module`, `--external`, `--list-tests` args.
 void append_kitc_inputs(const TempDir& tmp, std::span<const SourceFile> files, std::span<const ModuleSpec> modules,
                         std::string_view emit_module, std::string_view external, std::vector<std::string>* tests,
                         const fs::path& tests_path, std::vector<std::string>& args,
@@ -243,7 +243,7 @@ void append_kitc_inputs(const TempDir& tmp, std::span<const SourceFile> files, s
     fs::path dir = tmp.path / std::format("src{}", i);
     fs::create_directories(dir);
     fs::path p = dir / fs::path(files[i].filename).filename();
-    if (p.filename().empty()) p = dir / "input.k";
+    if (p.filename().empty()) p = dir / "input.kit";
     if (!write_file(p, files[i].source)) fatal(std::format("cannot write '{}'", p.string()));
     args.insert(args.end(), {"--source-root", dir.string(), p.string()});
     renames.emplace_back(p.string(), files[i].filename);
@@ -543,7 +543,7 @@ std::expected<std::vector<uint8_t>, std::string> compile_kimg(std::span<const So
     fs::path dir = tmp.path / std::format("src{}", i);
     fs::create_directories(dir);
     fs::path p = dir / fs::path(files[i].filename).filename();
-    if (p.filename().empty()) p = dir / "input.k";
+    if (p.filename().empty()) p = dir / "input.kit";
     if (!write_file(p, files[i].source)) fatal(std::format("cannot write '{}'", p.string()));
     args.insert(args.end(), {"--source-root", dir.string(), p.string()});
     renames.emplace_back(p.string(), files[i].filename);

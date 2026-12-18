@@ -1,6 +1,6 @@
 name = "Kit"
 grammar = "kit"
-path_suffixes = ["k"]
+path_suffixes = ["kit"]
 line_comments = ["// "]
 block_comment = { start = "/* ", prefix = " * ", end = " */", tab_size = 1 }
 tab_size = 4

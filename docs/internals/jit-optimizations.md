@@ -63,7 +63,7 @@ the body (`src/jit/inliner.cpp`, `src/jit/ssa.cpp`).
 `KIT_JIT_DUMP=<fn|*>` prints the machine code.
 
 Measured so far (Release; see the commit messages and jit.md for the setups): constant division loop
-2.41 s to 0.89 s; `collatz.k 1000000` 2.22 s to 0.39 s; array loops with check elision 0.96 s to 0.56 s;
+2.41 s to 0.89 s; `collatz.kit 1000000` 2.22 s to 0.39 s; array loops with check elision 0.96 s to 0.56 s;
 a program that calls its hot loop once gets SSA code through OSR (2.64 s to 0.91 s).
 
 For a repeatable SSA microbenchmark, build a single image and compare Release runtimes on it.
@@ -71,7 +71,7 @@ Alternate the runtimes, discard a warm-up run and compare median elapsed time wi
 Check the checksum (`1263141715`) and compare generated sizes with logging on.
 
 ```sh
-build/kit build --image-only tests/benchmarks/ssa.k -o build/ssa.kimg
+build/kit build --image-only tests/benchmarks/ssa.kit -o build/ssa.kimg
 KIT_LOG=jit build-rel/kitrt --image build/ssa.kimg -- 20000000
 ```
 
@@ -79,7 +79,7 @@ The loop-invariant benchmark exercises a chain of four hoists, including an arra
 and a field read. Expect checksum `1415964608` and an OSR entry into optimized code.
 
 ```sh
-build/kit build --image-only tests/benchmarks/licm.k -o build/licm.kimg
+build/kit build --image-only tests/benchmarks/licm.kit -o build/licm.kimg
 KIT_LOG=jit build-rel/kitrt --image build/licm.kimg -- 50000000
 ```
 
@@ -87,7 +87,7 @@ The collection benchmark repeatedly indexes an `ArrayList<Int>`. Look for `inlin
 in the JIT log. The checksum for 20 million accesses is `-1744967296`.
 
 ```sh
-build/kit build --image-only tests/benchmarks/collections.k -o build/collections.kimg
+build/kit build --image-only tests/benchmarks/collections.kit -o build/collections.kimg
 KIT_LOG=jit build-rel/kitrt --image build/collections.kimg -- 20000000
 ```
 

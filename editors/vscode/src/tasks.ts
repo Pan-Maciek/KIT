@@ -37,7 +37,7 @@ export class KitTaskProvider implements vscode.TaskProvider {
             let loose = false;
             if (projects.length === 0) {
                 const sources = await vscode.workspace.findFiles(
-                    new vscode.RelativePattern(folder, "**/*.k"),
+                    new vscode.RelativePattern(folder, "**/*.kit"),
                     excludedGlob,
                     1,
                 );
@@ -106,10 +106,10 @@ export class KitTaskProvider implements vscode.TaskProvider {
             }
             args = [definition.command, target, ...extra];
             // A lone file has no module name to call the executable after.
-            const isFile = target === "${file}" || target.endsWith(".k");
+            const isFile = target === "${file}" || target.endsWith(".kit");
             if (definition.command === "build" && isFile && !extra.includes("-o")) {
                 const output =
-                    target === "${file}" ? "${fileDirname}/${fileBasenameNoExtension}" : target.slice(0, -2);
+                    target === "${file}" ? "${fileDirname}/${fileBasenameNoExtension}" : target.slice(0, -4);
                 args.push("-o", output);
             }
         }

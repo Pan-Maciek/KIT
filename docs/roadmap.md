@@ -25,10 +25,10 @@ of work.
   ([nullability.md](language/nullability.md), [structs.md](language/structs.md)).
 - **Error model:** error values (`error object`/`error class`, root `Error`,
   structural Zig-style error sets, `E!T`/`!T`, error-set polymorphism
-  `error E = {}`, `try`/`try?`/`try!`/`try ... catch`, `std/kit/collection/Result.k`,
+  `error E = {}`, `try`/`try?`/`try!`/`try ... catch`, `std/kit/collection/Result.kit`,
   error-polymorphic `List` HOFs, dedicated `rdx` return channel) and
   zero-happy-path-cost exceptions (`throw`, `try { } catch`, cold handler
-  tables, stack traces, catchable runtime faults, `std/kit/core/Exception.k`;
+  tables, stack traces, catchable runtime faults, `std/kit/core/Exception.kit`;
   [errors.md](design/errors.md)).
 - **Runtime & JIT:** compact 8-byte object header with offset-based `MethodTable`
   arena and weak identity (no `identityHash`/`hash.ref`,
@@ -81,13 +81,13 @@ implementing features that depend on it.
 6. ~~**Error model**~~ **Done** ([errors.md](design/errors.md)) —
    `error object`/`error class`, root `Error`, structural Zig-style error sets,
    `E!T`/`!T`, error-set polymorphism, `try`/`try?`/`try!`/`try ... catch`,
-   `std/kit/collection/Result.k`, dedicated `rdx` error-return channel, and zero-cost
+   `std/kit/collection/Result.kit`, dedicated `rdx` error-return channel, and zero-cost
    exceptions (`throw`, `try { } catch`, stack traces, catchable runtime faults,
-   `std/kit/core/Exception.k`). Implemented (Phases E1–E6); unblocks freezing the
+   `std/kit/core/Exception.kit`). Implemented (Phases E1–E6); unblocks freezing the
    optimizing T2 ABI. Deferred: `finally`/`defer`, debug error return traces,
    and first-class storable `E!T`.
 7. **Developer & agent tooling** ([tooling.md](design/tooling.md)) —
-   zero-copy `SourceText`/`Span` + opt-in lexer trivia, `std/kit/json/Json.k`, zero-config
+   zero-copy `SourceText`/`Span` + opt-in lexer trivia, `std/kit/json/Json.kit`, zero-config
    LLM-token-efficient `kit fmt` (with `--fix`), integrated `kit lsp`, `kit doc` +
    semantic search/modify CLI, and VS Code Marketplace extension (with Test Explorer).
 8. **Runtime observability, profiling & debugging** ([observability.md](design/observability.md)) —
@@ -163,7 +163,7 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
     callbacks, ownership transfer, dynamic linking) remain.
 13. ~~**Compiler restructuring (Phase 2)**~~ **Done**
     ([restructuring.md](restructuring.md#phase-2--compiler-responsibilities))
-    — `SemaBody.k`, `Lower.k`, `Sema.k`, and `Parser.k` split by responsibility.
+    — `SemaBody.kit`, `Lower.kit`, `Sema.kit`, and `Parser.kit` split by responsibility.
 
 ### Wave 4 — Blocked on designs (wait to avoid rework)
 

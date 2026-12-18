@@ -2,7 +2,7 @@
 
 A small language and VM designed together — **batteries included**.
 
-Kotlin-inspired syntax (`.k`). Exact types and nullability at runtime. Reified
+Kotlin-inspired syntax (`.kit`). Exact types and nullability at runtime. Reified
 generics with shared code that the JIT can specialize. Structs and byrefs to
 keep pressure off the GC. Closed-world programs that ship as one executable.
 Compiler, runtime, formatter, LSP, docs, and semantic tools in a single `kit`
@@ -20,7 +20,7 @@ binary.
 
 ```mermaid
 flowchart LR
-  source[".k source"] --> kitc["kit compiler"]
+  source[".kit source"] --> kitc["kit compiler"]
   kitc --> kir["IR / .kimg"]
   kir --> jit["tiered x86-64 JIT"]
   jit --> heap["GC heap"]
@@ -32,7 +32,7 @@ flowchart LR
 
 ## Try it
 
-Assumes `kit` is on your `PATH`. Full file: [`examples/readme.k`](examples/readme.k).
+Assumes `kit` is on your `PATH`. Full file: [`examples/readme.kit`](examples/readme.kit).
 
 ```kotlin
 // Split a restaurant bill. Amounts are cents; leftover pennies go first.
@@ -79,9 +79,9 @@ fun main(args: Array<String>) {
 ```
 
 ```sh
-kit run examples/readme.k 1000 Ada Ben Cy        # Ada: 3.34  Ben: 3.33  Cy: 3.33
-kit compile --emit-kir examples/readme.k         # peek at lowered IR
-kit build examples/readme.k -o readme && ./readme 1000 Ada Ben Cy
+kit run examples/readme.kit 1000 Ada Ben Cy        # Ada: 3.34  Ben: 3.33  Cy: 3.33
+kit compile --emit-kir examples/readme.kit         # peek at lowered IR
+kit build examples/readme.kit -o readme && ./readme 1000 Ada Ben Cy
 ```
 
 ---
@@ -109,10 +109,10 @@ channels, no `async` coloring). See [c-interop](docs/design/c-interop.md),
 ## Everyday commands
 
 ```sh
-kit run examples/linked_list.k 100000            # generics + null safety + GC
-kit run examples/split_bill.k 1000 Ada Ben Cy
-kit check examples/*.k
-kit build examples/wc.k -o wc
+kit run examples/linked_list.kit 100000            # generics + null safety + GC
+kit run examples/split_bill.kit 1000 Ada Ben Cy
+kit check examples/*.kit
+kit build examples/wc.kit -o wc
 
 kit new app hello                                # kit.toml + src/ + test/
 kit run tests/data/projects/app

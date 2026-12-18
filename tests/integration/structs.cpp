@@ -1,6 +1,6 @@
 // Structs and byrefs (docs/internals/ir.md "Structs"): layouts, copies, byref field
 // access, byte views, the verifier's rules and image round trips. Runtime behaviour
-// is tested in tests/language/StructsLanguageTest.k.
+// is tested in tests/language/StructsLanguageTest.kit.
 
 #include <cstring>
 
@@ -21,7 +21,7 @@ void expect_contains(const std::string& haystack, std::string_view needle) {
 }
 
 std::string errors_k(std::string_view src) {
-  auto r = compile(src, "s.k");
+  auto r = compile(src, "s.kit");
   CHECK(!r.verifier_failed);
   REQUIRE(!r.ok());
   return r.error_text;
@@ -51,7 +51,7 @@ fun main(): Long {
     val b: Any = 5
     return (a as P).x.toLong() + (b as Int).toLong()
 }
-)", "s.k");
+)", "s.kit");
   REQUIRE(r.ok());
   const Module& m = *r.module;
   const ClassInfo* box = m.find_class("P.__box");
@@ -142,7 +142,7 @@ fun main() {}
   expect_contains(errors_k("struct S(val a: Int) {\n override fun equals(o: Any): Boolean = true\n}\nfun main() {}\n"),
                   "a struct method cannot be 'abstract', 'override' or 'final'");
   expect_contains(errors_k("struct A(val b: B)\nstruct B(val a: A)\nfun main() {}\n"), "cannot contain itself");
-  CHECK(compile("struct S(val s: String)\nfun main() {}\n", "s.k").ok());  // references are fields too
+  CHECK(compile("struct S(val s: String)\nfun main() {}\n", "s.kit").ok());  // references are fields too
   expect_contains(errors_k("@StructLayout(LayoutKind.Explicit)\nstruct S(val a: Int)\nfun main() {}\n"),
                   "needs '@FieldOffset(n)'");
 }

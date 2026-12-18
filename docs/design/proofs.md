@@ -510,7 +510,7 @@ A certificate must prove a fact **at a particular instruction**, not just a form
 by the solver. For example, a valid proof of `i < a.size` cannot justify a load from `b`,
 or even a load from `a` after `i` has been reassigned.
 
-The kernel (`compiler/verify/VerifyProof.k`) checks two things without searching:
+The kernel (`compiler/verify/VerifyProof.kit`) checks two things without searching:
 
 1. **IR to obligation.** Starting from verified linked IR and contract metadata, derive the
    required conclusion from the instruction and its operands. Check register definitions

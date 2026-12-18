@@ -3,8 +3,8 @@
 TEST(front_lazy_init_runs_on_first_use) {
   // A file's initializer runs on the first access to one of its properties, not before main.
   std::vector<SourceFile> files = {
-      {"a.k", "package a\nfun loud(): String {\n  println(\"init a\")\n  return \"hi\"\n}\nval greeting = loud()\nval other = 2\n"},
-      {"m.k", "fun main() {\n  println(\"main\")\n  println(a.greeting)\n  println(a.other)\n  println(a.greeting)\n}\n"},
+      {"a.kit", "package a\nfun loud(): String {\n  println(\"init a\")\n  return \"hi\"\n}\nval greeting = loud()\nval other = 2\n"},
+      {"m.kit", "fun main() {\n  println(\"main\")\n  println(a.greeting)\n  println(a.other)\n  println(a.greeting)\n}\n"},
   };
   auto r = compile_files(files);
   REQUIRE(r.ok());
@@ -20,8 +20,8 @@ TEST(front_lazy_init_helpers_and_stores) {
   CHECK_EQ(run_int("val x = 21\nval y = twice()\nfun twice(): Int = x * 2\nfun main(): Int = y"), 42);
   // A store before the first read still runs the initializer first, then stores.
   std::vector<SourceFile> files = {
-      {"a.k", "package a\nfun start(): Int {\n  println(\"init\")\n  return 1\n}\nvar counter = start()\n"},
-      {"m.k", "fun main(): Int {\n  a.counter = 10\n  a.counter += 1\n  return a.counter\n}\n"},
+      {"a.kit", "package a\nfun start(): Int {\n  println(\"init\")\n  return 1\n}\nvar counter = start()\n"},
+      {"m.kit", "fun main(): Int {\n  a.counter = 10\n  a.counter += 1\n  return a.counter\n}\n"},
   };
   auto r = compile_files(files);
   REQUIRE(r.ok());
@@ -37,9 +37,9 @@ TEST(front_lazy_init_helpers_and_stores) {
 TEST(front_lazy_init_cycles_are_runtime_errors) {
   // Across files: a needs b, b needs a.
   {
-    auto r = compile_files({{"a.k", "package a\nval x: Int = b.y + 1\n"},
-                            {"b.k", "package b\nval y: Int = a.x + 1\n"},
-                            {"m.k", "fun main(): Int = a.x\n"}});
+    auto r = compile_files({{"a.kit", "package a\nval x: Int = b.y + 1\n"},
+                            {"b.kit", "package b\nval y: Int = a.x + 1\n"},
+                            {"m.kit", "fun main(): Int = a.x\n"}});
     REQUIRE(r.ok());
     Vm vm(*r.module);
     auto v = vm.call("main", {});

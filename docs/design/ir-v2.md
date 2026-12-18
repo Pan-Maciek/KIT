@@ -12,7 +12,7 @@ have a template in the baseline JIT.
 ## Where we start
 
 - **Generics** exist in the language (classes, interfaces, functions, bounds; primitive arguments
-  such as `Node<Int>` are allowed). kitc's `Sema.k` **monomorphizes** them: it clones each template
+  such as `Node<Int>` are allowed). kitc's `Sema.kit` **monomorphizes** them: it clones each template
   per instantiation (`instantiateClass` / `instantiateFun`, mangled names). The IR has no type parameters.
 - **No lambdas, structs, spans or byrefs** in the language yet (language.md, "Not supported yet").
 - **`!site N`** exists in the IR text and `Instr::site`, but no front end emits it.
@@ -123,7 +123,7 @@ enum. Before adding P4/P5/P6/volatile/error ops:
 
 **Decided 2026-12-13, partly implemented:** optional primitives and the `opt.*` ops exist in the IR,
 image and runtime, spelled `i32?` ([ir.md](../internals/ir.md#optional-values)), and kitc lowers
-`.k`'s `Int?`, `Point?` and `T?` to them; the prefix spelling is still to do.
+`.kit`'s `Int?`, `Point?` and `T?` to them; the prefix spelling is still to do.
 [IR today](../internals/ir.md#reference-types) remains the grammar for the current compiler and
 bootstrap seed. First [restore exact runtime
 identity](../language/nullability.md) without changing the text format.
@@ -151,13 +151,13 @@ byref struct Point
   `$T` is an error, not a class name.
 - `opt` applies to the complete following type. It may qualify a reference, primitive,
   struct or type parameter, not `void` or a `byref`. Print it at most once and never
-  print `?` in D7 IR. Source `.k` keeps `T?`.
+  print `?` in D7 IR. Source `.kit` keeps `T?`.
 - Keep `Type::nullable` and extend it to value types. `$T` stands for the exact
   argument, which may already be nullable. Substitution of `opt ref String` for
   `$T` in `opt $T` yields `opt ref String`, not a second layer. Normalize before
   interning or caching. `opt $T` alone no longer proves a reference representation.
 
-**Optional operations.** Lifting stays implicit in `.k` but is explicit in IR.
+**Optional operations.** Lifting stays implicit in `.kit` but is explicit in IR.
 `mov`, stores, calls and returns need no hidden payload construction.
 
 - `%n = opt.none` creates absence at the destination's optional type.
@@ -364,7 +364,7 @@ Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity
    `eq.t`, `hash.t` and the class hooks (ir.md "Equality and hashing"). P4 extends it to
    structs (a direct call with no boxing) and to other methods of `T`'s bound.
 7. **[ ] P5: Spans and friends (pure stdlib on P4).** `Span<T>`, `ReadOnlySpan<T>` and `StringView`
-   (memory.md) as regular `.k` `ref struct`s / `readonly struct`s built on `byref<T>` and `ref.add`
+   (memory.md) as regular `.kit` `ref struct`s / `readonly struct`s built on `byref<T>` and `ref.add`
    — **no `span.*` IR opcodes**. (`ImmutableArray<T>` was done early, as an array type, with
    `ReadOnlyArray<T>`.) Inline `String` bytes into `StringObject`. String templates lowered via
    `indy` / `string.concat`. Definite-initialization proof for `readonly` and non-null `ref` fields.
@@ -389,7 +389,7 @@ unwinding for panics/exceptions).
 
 - **No `span.*` or `struct.get`/`struct.set` IR ops:** follow CIL — structs and `Span<T>` build on
   `byref<T>` (`ref.local`, `ref.field`, `ref.elem`, `ref.add`, `ref.load`, `ref.store`),
-  with `Span<T>` / `ReadOnlySpan<T>` as pure `.k` `ref struct`s. No `box`/`unbox` opcodes:
+  with `Span<T>` / `ReadOnlySpan<T>` as pure `.kit` `ref struct`s. No `box`/`unbox` opcodes:
   use [verified box metadata](../language/structs.md#4-boxing-verified-metadata-ordinary-ir-operations).
 - **Packed struct locals in T0 (D5):** so `byref<T>` has one layout for locals, fields, and array
   elements; scalar replacement in T2 is planned.

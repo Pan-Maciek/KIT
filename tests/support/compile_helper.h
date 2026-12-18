@@ -1,8 +1,8 @@
 #pragma once
 
-// Test-only .k front end: invokes the built self-hosted compiler (build/kit.kimg,
-// or KIT_KITC if set) in an isolated JIT-enabled Vm, reading std/**/*.k and
-// std/test/*.k directly from KIT_SOURCE_DIR.
+// Test-only .kit front end: invokes the built self-hosted compiler (build/kit.kimg,
+// or KIT_KITC if set) in an isolated JIT-enabled Vm, reading std/**/*.kit and
+// std/test/*.kit directly from KIT_SOURCE_DIR.
 
 #include <cstdint>
 #include <expected>
@@ -40,7 +40,7 @@ struct CompileResult {
   bool ok() const { return module.has_value(); }
 };
 
-// The assertion library (std/test/*.k) as the module `kTestModule`: add the
+// The assertion library (std/test/*.kit) as the module `kTestModule`: add the
 // files and the module to a test build's inputs.
 inline constexpr std::string_view kTestModule = "std-test";
 std::vector<SourceFile> test_library_files();
@@ -48,7 +48,7 @@ std::vector<SourceFile> test_library_files();
 // Returns the active kitc module (from KIT_KITC if set, otherwise KIT_BINARY_DIR/kit.kimg).
 const Module& kitc_module();
 
-// std compiled as a module part (unlinked); every .k program is linked with it.
+// std compiled as a module part (unlinked); every .kit program is linked with it.
 const Module& std_module_part();
 const std::vector<uint8_t>& std_module_kimg();
 
@@ -94,7 +94,7 @@ std::expected<std::vector<uint8_t>, std::string> compile_module(std::span<const 
 // Links module part `.kimg` images via `kitc --link` and loads the resulting program.
 CompileResult link_parts(std::span<const std::vector<uint8_t>> parts);
 
-// Compiles `.k` files directly to a whole-program `.kimg`.
+// Compiles `.kit` files directly to a whole-program `.kimg`.
 std::expected<std::vector<uint8_t>, std::string> compile_kimg(std::span<const SourceFile> files);
 
 // Runs `kit compile --dump-kimg`, printing to stdout/stderr.

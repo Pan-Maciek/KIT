@@ -34,7 +34,7 @@ std::size_t section_offset(const std::vector<uint8_t>& bytes, image::SectionKind
 }  // namespace
 
 TEST(linking_corrupt_metadata) {
-  auto kimg = compile_kimg(std::array{SourceFile{"t.k", "var g: Int = 0\nfun main(): Int = g\n"}});
+  auto kimg = compile_kimg(std::array{SourceFile{"t.kit", "var g: Int = 0\nfun main(): Int = g\n"}});
   REQUIRE(kimg.has_value());
   const std::vector<uint8_t>& good = *kimg;
   auto load_with = [&](image::SectionKind kind, std::size_t offset, uint8_t value) {
@@ -52,7 +52,7 @@ TEST(linking_corrupt_metadata) {
 
 TEST(linking_compiled_modules) {
   // What a module may use of another's: nothing here is a false positive of the cross-module check.
-  SourceFile lib{"Lib.k",
+  SourceFile lib{"Lib.kit",
                  "package lib\n"
                  "private fun helper(): Int = 1\n"
                  "internal fun inside(): Int = 2\n"
@@ -70,7 +70,7 @@ TEST(linking_compiled_modules) {
                  "var counter = helper()\n"
                  "fun <T> pair(a: T) = (a, a)\n",
                  "lib"};
-  SourceFile app{"App.k",
+  SourceFile app{"App.kit",
                  "package app\nimport lib.*\n"
                  "class Derived(val id: Int) : Base, Named { fun derivedShown(): Int = shown() + name() }\n"
                  "fun main(): Int {\n"
@@ -126,7 +126,7 @@ TEST(linking_modules_dispatch_without_recompiling_consumers) {
       "  fun put(x: T): Int = 1\n"
       "  fun another(): Int = 9\n"
       "}\n";
-  SourceFile app{"App.k",
+  SourceFile app{"App.kit",
                  "package app\nimport lib.*\n"
                  "class IntBox : Box<String> {\n"
                  "  override fun area(): Int = 43\n"
@@ -143,11 +143,11 @@ TEST(linking_modules_dispatch_without_recompiling_consumers) {
   std::vector<ModuleSpec> specs = {{"lib", {}}, {"app2", {"lib"}}};
   std::vector<ModuleSpec> lib_specs = {specs[0]};
   auto std_part = compile_module({}, {}, "std");
-  std::vector<SourceFile> lib_v1 = {{"Lib.k", v1, "lib"}};
+  std::vector<SourceFile> lib_v1 = {{"Lib.kit", v1, "lib"}};
   auto lib1 = compile_module(lib_v1, lib_specs, "lib");
-  std::vector<SourceFile> lib_v2 = {{"Lib.k", v2, "lib"}};
+  std::vector<SourceFile> lib_v2 = {{"Lib.kit", v2, "lib"}};
   auto lib2 = compile_module(lib_v2, lib_specs, "lib");
-  std::vector<SourceFile> all = {{"Lib.k", v1, "lib"}, app};
+  std::vector<SourceFile> all = {{"Lib.kit", v1, "lib"}, app};
   auto app_part = compile_module(all, specs, "app2");
   if (!app_part) std::println(stderr, "  {}", app_part.error());
   REQUIRE(std_part.has_value() && lib1.has_value() && lib2.has_value() && app_part.has_value());

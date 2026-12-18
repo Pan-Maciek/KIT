@@ -198,7 +198,7 @@ fun main(): Int = Person("a").name.length + Person.named("bc").name.length
   CHECK(m.find("Person::named") != nullptr);
   CHECK(m.find("Person::init") == nullptr);
   // The binary image keeps them: `new` is also an instruction name, and still a function name.
-  auto kimg = compile_kimg(std::array{SourceFile{"t.k", src}});
+  auto kimg = compile_kimg(std::array{SourceFile{"t.kit", src}});
   REQUIRE(kimg.has_value());
   auto loaded = kit::image::load(*kimg);
   if (!loaded) std::println(stderr, "  {}", loaded.error());

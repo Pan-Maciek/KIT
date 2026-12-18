@@ -33,15 +33,15 @@ Every downstream tool depends on four small, orthogonal upgrades to the compiler
 
 ### 2.1 Zero-copy source slices (`SourceText`, `Span`, `TextSlice`)
 
-Today [SourceLoc](../../compiler/Diag.k) stores only `(line, col, file)` with no end offset, and
-[Lexer.textOf](../../compiler/syntax/Lexer.k) allocates a `StringBuilder` + `String` for every
+Today [SourceLoc](../../compiler/Diag.kit) stores only `(line, col, file)` with no end offset, and
+[Lexer.textOf](../../compiler/syntax/Lexer.kit) allocates a `StringBuilder` + `String` for every
 token (including punctuation and keywords).
 
 - **`SourceText`:** holds `(fileId: Int, path: String, bytes: ImmutableArray<UByte>, lineStarts: Array<Int>)`,
   populated via a regular file read (or an in-memory UTF-8 buffer for LSP `didChange` overlays).
-  - *Why regular `read` instead of `mmap` for `.k` sources:* `mmap` on mutable workspace files
+  - *Why regular `read` instead of `mmap` for `.kit` sources:* `mmap` on mutable workspace files
     risks `SIGBUS` when an editor, `git checkout`, or `kit fmt` truncates a file, and LSP open
-    buffers do not live on disk anyway. For typical 1–50 KB `.k` files, a single read into
+    buffers do not live on disk anyway. For typical 1–50 KB `.kit` files, a single read into
     `ImmutableArray<UByte>` is simple, GC-safe, and fast. Keeping `SourceText` behind a thin
     abstraction allows `StringView` / `ReadOnlySpan<UByte>` (Roadmap Wave 4) to drop in later.
 - **`struct Span(val fileId: Int, val start: Int, val len: Int)`:** a 12-byte value struct with
@@ -54,7 +54,7 @@ token (including punctuation and keywords).
 
 ### 2.2 Opt-in lexer trivia & doc comments
 
-[Lexer.skipTrivia](../../compiler/syntax/Lexer.k) currently discards comments and blank lines.
+[Lexer.skipTrivia](../../compiler/syntax/Lexer.kit) currently discards comments and blank lines.
 
 - Add an opt-in trivia mode (`collectTrivia: Boolean`, off for normal builds) that records
   `Trivia(kind: TriviaKind, span: Span)` entries in source order:
@@ -62,32 +62,32 @@ token (including punctuation and keywords).
   - `BlockComment`
   - `DocComment`
   - `BlankLine`
-- Isolate the `DocComment` recognizer in a single small helper in `Lexer.k` so the exact doc
+- Isolate the `DocComment` recognizer in a single small helper in `Lexer.kit` so the exact doc
   comment syntax (e.g. `/** ... */`, `///`, or both) can be settled or adjusted later without
   touching the formatter, LSP, or `kit doc`.
 
-### 2.3 Minimal runtime I/O & `std/kit/json/Json.k`
+### 2.3 Minimal runtime I/O & `std/kit/json/Json.kit`
 
-[std/kit/io/IO.k](../../std/kit/io/IO.k) and [src/vm/natives.cpp](../../src/vm/natives.cpp) currently expose
+[std/kit/io/IO.kit](../../std/kit/io/IO.kit) and [src/vm/natives.cpp](../../src/vm/natives.cpp) currently expose
 stdout/stderr write and filesystem helpers, but no stdin or stdout flushing.
 
-- **Runtime natives (`src/vm/natives.cpp` + `std/kit/io/IO.k`):**
+- **Runtime natives (`src/vm/natives.cpp` + `std/kit/io/IO.kit`):**
   - `kit.rt.stdinRead(buf, maxLen): Int` (blocking read; 0 on EOF)
   - `kit.rt.stdoutFlush()` (required for framed JSON-RPC over stdio)
   - `kit.rt.currentDir(): Array<UByte>?` (for resolving project paths and LSP roots)
-- **JSON (`std/kit/json/Json.k`):** a compact, dependency-free JSON parser and serializer in `std/` (using
+- **JSON (`std/kit/json/Json.kit`):** a compact, dependency-free JSON parser and serializer in `std/` (using
   Kit's error values for parse errors). Reused across `kit lsp`, `kit check --json`,
   `kit test --json`, `kit doc --json`, semantic CLI tools, and `kit debug`.
 
 ### 2.4 Parser resilience & structured diagnostics
 
-- **Targeted parser recovery:** [ParserCursor](../../compiler/syntax/ParserCursor.k) already has
+- **Targeted parser recovery:** [ParserCursor](../../compiler/syntax/ParserCursor.kit) already has
   `syncTop`/`syncStmt`. Extend it to preserve partial AST nodes on common in-progress edits so
   LSP completion works on incomplete code:
   - Trailing member access (`expr.` and `expr?.`) → `MemberAccessExpr` with empty member name
   - Incomplete call / type argument lists and missing closing delimiters
   - Incomplete `import` paths and top-level declarations
-- **Diagnostics:** upgrade [Diagnostics](../../compiler/Diag.k) to carry `Span`,
+- **Diagnostics:** upgrade [Diagnostics](../../compiler/Diag.kit) to carry `Span`,
   `Severity` (`Error` | `Warning`), an optional diagnostic code (e.g. `unused-import`), and
   optional related-location notes.
 
@@ -147,11 +147,11 @@ vertical bloat, redundant syntax, and high-entropy formatting variance:
 ### 3.4 CLI & Testing
 
 ```sh
-kit fmt [paths...]          # format .k files in place (default: current project / dir)
+kit fmt [paths...]          # format .kit files in place (default: current project / dir)
 kit fmt --check [paths...]  # exit non-zero if any file would change (CI gate)
 kit fmt --diff [paths...]   # print unified diff without modifying files
 kit fmt --stdin             # read stdin, print formatted output to stdout
-kit fmt --stdout FILE.k     # print formatted output without writing
+kit fmt --stdout FILE.kit     # print formatted output without writing
 kit fmt --fix [paths...]    # format + apply safe sema-backed autofixes
 ```
 
@@ -178,12 +178,12 @@ Verification suite:
 ### 4.2 LSP server architecture (`kit lsp`)
 
 - **Transport:** standard LSP JSON-RPC 2.0 over stdio (`Content-Length` framing), built on
-  `std/kit/json/Json.k` + `stdinRead`/`stdoutFlush`.
+  `std/kit/json/Json.kit` + `stdinRead`/`stdoutFlush`.
 - **Workspace & overlay model:**
   - Maintains an in-memory map of open editor documents (`didOpen`/`didChange`/`didClose`).
-  - Resolves project context via [driver/src/Project.k](../../driver/src/Project.k) (locating the
+  - Resolves project context via [driver/src/Project.kit](../../driver/src/Project.kit) (locating the
     enclosing `kit.toml` and compiling with `--with-tests` so test files see `std-test`), with
-    fallback to standalone `.k` file + bundled `std` for scratch files.
+    fallback to standalone `.kit` file + bundled `std` for scratch files.
   - `kit lsp` skips lowering, encoding, and IR verification, but each edit still re-lexes,
     re-parses and re-checks the whole project plus bundled `std` (about 80 ms for a scratch file,
     about 700 ms for `compiler/`). The checker annotates the AST in place, so a parsed tree cannot
@@ -207,7 +207,7 @@ Verification suite:
 |---|---|
 | **LSP v1 (Core)** | Live diagnostics (syntax + sema, exact ranges, errors & warnings), Hover (resolved type, `E!T` error set, signature, doc comment), Go-to-definition, Document symbols (outline & breadcrumbs), Document formatting (in-process `kit fmt`), Semantic tokens (types, structs, traits, error types, mutable `var` vs `val`) |
 | **LSP v2 (Interactive)** | Autocomplete (locals, top-levels, imports, `expr.` / `expr?.` members, error-set members), Signature help (parameter names/types & overloads), Find all references, Rename symbol, Inlay hints (inferred `val`/`var` types, inferred `!T` error sets, lambda param types) |
-| **LSP v3 (Polish & Scale)** | Document highlight, folding ranges (declarations and the import block), call hierarchy (incoming/outgoing, sharing its caller logic with `kit query callers`), semantic tokens range and `full/delta`, and file watching (the server registers `**/*.k` and `**/kit.toml` watchers when the client supports dynamic registration, so disk changes invalidate the affected snapshots), Quick fixes / Code actions (shared with `kit fmt --fix`: add missing import, insert `try`/`?.`/`!!`, stub missing trait members, fix unused vars), CodeLens (`Run` on `main`, `Run Test` on `@Test`), a whole-file `source.fixAll` action (the `kit fmt --fix` edits; `context.only` is honoured), `Unnecessary` diagnostic tags for unused variables and imports, completion that inserts calls as snippets and adds missing imports as `additionalTextEdits`, parameter-name inlay hints (inferred-type hints are short names and skipped when the initializer is a literal or constructor call), type hierarchy (direct supertypes and subtypes from the ancestor relation), Go-to-type-definition / Go-to-implementation, Workspace symbols, incremental/cached module analysis (pairs with Roadmap Wave 2 #6 `.kimg` interface metadata) |
+| **LSP v3 (Polish & Scale)** | Document highlight, folding ranges (declarations and the import block), call hierarchy (incoming/outgoing, sharing its caller logic with `kit query callers`), semantic tokens range and `full/delta`, and file watching (the server registers `**/*.kit` and `**/kit.toml` watchers when the client supports dynamic registration, so disk changes invalidate the affected snapshots), Quick fixes / Code actions (shared with `kit fmt --fix`: add missing import, insert `try`/`?.`/`!!`, stub missing trait members, fix unused vars), CodeLens (`Run` on `main`, `Run Test` on `@Test`), a whole-file `source.fixAll` action (the `kit fmt --fix` edits; `context.only` is honoured), `Unnecessary` diagnostic tags for unused variables and imports, completion that inserts calls as snippets and adds missing imports as `additionalTextEdits`, parameter-name inlay hints (inferred-type hints are short names and skipped when the initializer is a literal or constructor call), type hierarchy (direct supertypes and subtypes from the ancestor relation), Go-to-type-definition / Go-to-implementation, Workspace symbols, incremental/cached module analysis (pairs with Roadmap Wave 2 #6 `.kimg` interface metadata) |
 
 ---
 
@@ -293,7 +293,7 @@ under [observability.md](observability.md) and plug into the same VS Code extens
 | Topic | Initial default | Easy to change later? |
 |---|---|---|
 | Indentation width in `kit fmt` | 4 spaces (100-col width) | Yes — single constant + one repo reformat |
-| Doc-comment syntax | Isolated in one `Lexer.k` helper | Yes — minimal lexer & formatter tweak |
+| Doc-comment syntax | Isolated in one `Lexer.kit` helper | Yes — minimal lexer & formatter tweak |
 | Exact CLI verb names for `kit doc` / search / modify | TBD when Phase 3 starts | Yes — CLI dispatch layer only |
 | VS Code Marketplace publish timing | Publish whenever v1 or v2 feels ready | Independent of architecture |
 | REPL (`kit repl`) | Deferred (out of scope for now) | Can be added later if wanted |

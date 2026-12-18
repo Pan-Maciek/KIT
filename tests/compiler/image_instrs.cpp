@@ -35,7 +35,7 @@ fun imageInstrsCase(stdDir: String, source: String) {
         program.numStdlibFiles++
     }
     val src = source.toByteArray()
-    addSource(src, "t.k", 1, diags, program)
+    addSource(src, "t.kit", 1, diags, program)
     if (diags.hasErrors() || !checkProgram(program, diags) || diags.hasErrors())
         panic(diags.formatAll())
     println(imageHex(encodeImage(lowerProgram(program))))
@@ -44,7 +44,7 @@ fun imageInstrsCase(stdDir: String, source: String) {
 
 // The compiler plus the driver, compiled once into a single reused VM.
 Vm& driver_vm() {
-  static DriverVm state({{"image_hex.k", kHexDriver}, {"image_instrs_test.k", kDriver}});
+  static DriverVm state({{"image_hex.kit", kHexDriver}, {"image_instrs_test.kit", kDriver}});
   return *state.vm;
 }
 
@@ -78,7 +78,7 @@ void check_case(std::string_view source) {
   if (gc_stress_env()) return;  // Pure compiler/encoder test (stress_from_env = false).
   // Compare the direct Kit encoder (via imageInstrsCase) against `kitc --emit-kimg`
   // and verify that loading and re-saving via C++ `image` produces identical bytes.
-  std::vector<SourceFile> files{{"t.k", std::string(source)}};
+  std::vector<SourceFile> files{{"t.kit", std::string(source)}};
   auto kimg = compile_kimg(files);
   if (!kimg) std::println(stderr, "  {}", kimg.error());
   REQUIRE(kimg.has_value());
@@ -257,7 +257,7 @@ TEST(image_instrs_examples) {
   // classes, arrays, strings and closures through the standard library.
   std::vector<std::string> names;
   for (const auto& entry : std::filesystem::directory_iterator(KIT_EXAMPLES_DIR))
-    if (entry.path().extension() == ".k") names.push_back(entry.path().filename().string());
+    if (entry.path().extension() == ".kit") names.push_back(entry.path().filename().string());
   std::ranges::sort(names);
   REQUIRE(!names.empty());
   for (const std::string& name : names) check_case(read_source("examples/" + name));

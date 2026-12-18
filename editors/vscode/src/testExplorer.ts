@@ -162,7 +162,7 @@ class TestExplorer implements vscode.Disposable {
             return undefined;
         };
 
-        const sources = vscode.workspace.createFileSystemWatcher("**/*.k");
+        const sources = vscode.workspace.createFileSystemWatcher("**/*.kit");
         const manifests = vscode.workspace.createFileSystemWatcher("**/kit.toml");
         this.disposables.push(
             this.controller,
@@ -260,7 +260,7 @@ class TestExplorer implements vscode.Disposable {
     }
 
     private async hasTests(uri: vscode.Uri): Promise<boolean> {
-        if (!uri.fsPath.endsWith(".k")) {
+        if (!uri.fsPath.endsWith(".kit")) {
             return false;
         }
         try {
@@ -274,7 +274,7 @@ class TestExplorer implements vscode.Disposable {
     /** Lists the projects and standalone files that contain `@Test`, compiling nothing else. */
     private async discover(token?: vscode.CancellationToken): Promise<void> {
         const targets = new Set<string>();
-        for (const uri of await vscode.workspace.findFiles("**/*.k", excludedGlob, undefined, token)) {
+        for (const uri of await vscode.workspace.findFiles("**/*.kit", excludedGlob, undefined, token)) {
             if (uri.scheme !== "file") {
                 continue;
             }
@@ -338,7 +338,7 @@ class TestExplorer implements vscode.Disposable {
         if (existing) {
             return existing;
         }
-        const isFile = target.endsWith(".k") && directoryOfTarget(target) !== target;
+        const isFile = target.endsWith(".kit") && directoryOfTarget(target) !== target;
         const uri = vscode.Uri.file(isFile ? target : join(target, "kit.toml"));
         const item = this.controller.createTestItem(target, basename(target), uri);
         const parent = vscode.workspace.asRelativePath(dirname(target));
@@ -375,7 +375,7 @@ class TestExplorer implements vscode.Disposable {
             });
 
         // A standalone file is its own group.
-        if (target.endsWith(".k") && files.size === 1 && files.has(resolve(target))) {
+        if (target.endsWith(".kit") && files.size === 1 && files.has(resolve(target))) {
             root.children.replace(testItems(root, resolve(target), files.get(resolve(target)) ?? []));
             return;
         }

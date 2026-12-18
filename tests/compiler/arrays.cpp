@@ -1,14 +1,14 @@
 #include "compiler/support.h"
 
 TEST(front_ir_roundtrip_objects_and_arrays) {
-  Module m = compile_ok(read_example("linked_list.k"));
+  Module m = compile_ok(read_example("linked_list.kit"));
   CHECK(m.find_class("Node") != nullptr);
   CHECK(m.find("Node::init") != nullptr);
 }
 
 TEST(front_examples_objects) {
   {
-    auto r = compile(read_fixture("hello.k"), "hello.k");
+    auto r = compile(read_fixture("hello.kit"), "hello.kit");
     REQUIRE(r.ok());
     Vm vm(*r.module);
     std::string out;
@@ -18,7 +18,7 @@ TEST(front_examples_objects) {
     CHECK_EQ(out, "Hello, kit!\n");
   }
   {
-    auto r = compile(read_example("linked_list.k"), "linked_list.k");
+    auto r = compile(read_example("linked_list.kit"), "linked_list.kit");
     REQUIRE(r.ok());
     Vm vm(*r.module);
     std::string out;
@@ -30,7 +30,7 @@ TEST(front_examples_objects) {
     CHECK_EQ(out, "0\n300\n44850\n");
   }
   {
-    auto r = compile(read_example("binary_trees.k"), "binary_trees.k");
+    auto r = compile(read_example("binary_trees.kit"), "binary_trees.kit");
     REQUIRE(r.ok());
     Vm vm(*r.module);
     std::string out;
@@ -41,7 +41,7 @@ TEST(front_examples_objects) {
     CHECK_EQ(v->as_i64(), 4398);
   }
   {
-    auto r = compile(read_example("sort.k"), "sort.k");
+    auto r = compile(read_example("sort.kit"), "sort.kit");
     REQUIRE(r.ok());
     Vm vm(*r.module);
     std::string out;
