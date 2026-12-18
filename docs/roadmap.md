@@ -111,8 +111,10 @@ implementing features that depend on it.
        frames, [reusable arenas](design/allocators.md) and [inferred region arguments](design/context.md).
     2. Coordinate inherited task context with green threads and a checked
        no-managed-allocation effect with [effects](design/proofs.md).
-    3. Specify packed field widths, numeric enums and flags, including checked
-       stores, proof facts and generic storage. Leave primitive renaming open.
+    3. Follow the [numeric types design](design/numeric-types.md) and
+       [implementation plan](design/numeric-plan.md). Migrate signed `Byte`
+       before switching to `UInt8`. Add wrapping integer widths, numeric enums
+       and flags, then packed layouts and graphical layout inspection.
     4. Exercise these decisions on a host x86-64 encoder with caller-owned output.
        Defer the exact VM interface until the lifetime rules are clear.
 
@@ -191,6 +193,16 @@ bootstrap and dependency graph as each project moves. This can start before AOT.
 | Full T2 backend (cross-block regalloc, escape analysis, vectorization) & `--pgo` | Wave 3 green threads (Design #6 ABI is done) | [jit-optimizations.md](internals/jit-optimizations.md#large) |
 | ZGC stages 2–5 (regions → concurrent mark → concurrent relocation → generations) | Wave 2 inline `String` + Wave 3 safepoint polls | [design.md §4](design/design.md#gc-a-zgc-style-collector) |
 | M:N scheduler, epoll I/O, static musl runtime, restructuring Phases 4 & 5 | Later | [status.md](status.md), [restructuring.md](restructuring.md) |
+
+### Numeric types and binary layouts
+
+The [N1–N6 plan](design/numeric-plan.md) can progress alongside scoped types.
+
+1. Introduce canonical names, migrate signed bytes and verify bootstrap compatibility.
+2. Implement constrained widths and numeric enums with unnamed values handled by `else`.
+3. Define both endian mappings before lowering packed fields and `@BitOffset` overlays.
+4. Share layout data between `kit query layout`, JSON and graphical LSP hover.
+   Check the diagrams against actual bytes before using packed records in the JIT.
 
 ### Self-hosted JIT milestones
 

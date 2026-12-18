@@ -1,0 +1,101 @@
+# Numeric types implementation plan
+
+**Planned work.** [Numeric types and packed binary layouts](numeric-types.md)
+defines the language direction. The [roadmap](../roadmap.md) owns priority.
+Each phase below has an independently testable exit condition. The layout work
+can proceed alongside [scoped types](scoped-plan.md) using existing byte views.
+
+## N1. Introduce canonical names and migrate signed bytes
+
+Add canonical 8, 16, 32 and 64 bit names to syntax, semantic lookup, diagnostics
+and tooling while preserving machine kinds. Keep the old signed meaning of
+`Byte` during this step. Audit literal suffixes, conversions, arrays, native
+signatures and public APIs. Provide a symbol-aware migration that rewrites old
+signed uses to `Int8`, including conversions, before rebinding `Byte` to
+`UInt8`. Migrate std, compiler, driver, examples, tests and documented APIs.
+Do not silently reinterpret old source dependencies. Choose a version boundary
+and migration diagnostic before switching defaults.
+
+**Exit:** run old signed fixtures through migration and compare negative values,
+0x80 and 0xff across the transition. Verify that aliases have identical type
+identity and overload behavior. Promote a seed that accepts both spellings
+before using new names in self-hosted sources. Verify the fixed point again
+after switching the alias.
+
+## N2. Implement constrained integer widths
+
+Resolve width names in `compiler/syntax/` and `compiler/sema/`. Carry logical
+width and signedness through module signatures, constant evaluation, lowering
+and verification. Specify the [image](../internals/image.md) compatibility
+strategy before erasing widths into standard carriers. Reject unsupported
+generic, boxing and overload cases. Settle cast faults, division and shifts.
+Lower wrapping operations, checked casts, nullable casts and explicit truncation.
+Integrate range facts with [proofs](proofs.md) after correctness is established.
+
+**Exit:** compare constant folding and execution at signed and unsigned boundaries
+for widths 1, 3, 7, 8, 9, 13, 31, 32, 33, 63 and 64. Cover wrapping chains,
+noncanonical inputs, explicit truncation and cross-module calls. Reject
+`List<UInt3>` and verify a concrete wrapper in a list. Malformed IR must not
+manufacture a range fact. Exercise both optimized and unoptimized paths.
+
+## N3. Numeric enums and flags
+
+Extend parsing, formatting, symbol lookup and exhaustiveness checking alongside
+existing enum classes. Implement nominal identity, inferred widths, explicit
+tags and masks, conversions and flag operators. Carry unnamed patterns through
+serialization, generic storage and matching. Include backing changes in module
+interface compatibility.
+
+**Exit:** a three-tag two-bit value of 3 reaches `else` and round-trips. Four
+distinct two-bit tags need no fallback. Test sparse tags, missing fallback,
+duplicate tags, overlapping masks, unknown flag bits and a 64-bit domain.
+
+## N4. Compute packed layouts before emitting code
+
+Implement one logical-to-physical field mapping for both endian modes in
+compiler layout analysis. Record sizes, offsets, padding and overlap sets.
+Check explicit backing capacity and existing struct size limits. Define
+constructor and immutable overlay restrictions. Specify metadata in the
+[IR](../internals/ir.md) and image and independently verify it. Coordinate
+seed compatibility with N2 using the [image change recipe](../changes.md#change-the-ir-or-image-layout).
+
+**Exit:** compare expected segments for both instruction examples in the design,
+a backward offset, a raw overlay, three-byte RGB, a nine-byte record and an
+unaligned 64-bit field beginning at bit 7. Reject out-of-range offsets,
+managed fields and immutable aliases writable through another view.
+
+## N5. Lower reads, writes and native views
+
+Lower field extraction and insertion through standard integer operations and
+bounded loads. Handle sign extension, full-width masks, partial last bytes and
+cross-word access. Preserve unrelated bits, invalidate overlapping proof facts
+and check packed array stride. Inspect generated x86-64 code before adding
+specialized instructions.
+
+**Exit:** exhaustively round-trip all 256 ModR/M bytes with independent expected
+masks. For the instruction example compare exact bytes `b1 34 12 a0` and
+`8d 12 34 0a`. Test nonzero padding, negative fields, unchanged guard bytes,
+end-of-buffer views, generic collections and equality with different padding.
+Compare live JIT tiers and precompiled execution.
+
+## N6. Render layouts in the CLI and LSP
+
+This phase can start after N4. Follow the [tooling recipe](../changes.md#developer-tooling-fmt-lsp-doc-query-refactor).
+Expose `kit query layout` for ordinary and packed structs. Build text, JSON and
+Markdown hover from the same semantic layout. Include overlays, a legend for
+small fields, padding and bounds on large hover output. Document command help,
+JSON fields and examples in the user reference.
+
+**Exit:** snapshot both endian diagrams, ordinary layouts and overlap rows.
+Check JSON against N4 segments and N5 bytes. Test project selection, ambiguous
+names and an unsaved LSP edit changing an offset. Changing the byte order must
+change the diagram even when the record size stays constant.
+
+## Integration checks
+
+Put regressions in the corresponding language, diagnostics, verify, image,
+tooling and JIT suites. Use focused Debug checks during implementation, then
+the repository check tier for each batch. Run bootstrap compatibility checks
+for compiler and image transitions. Update recipes when responsibilities move.
+Finally exercise the [JIT encoder](self-hosted-jit.md#1-design-the-language-against-a-small-workload)
+and compare packed and ordinary representations for code size and throughput.

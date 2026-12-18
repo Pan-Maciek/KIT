@@ -9,8 +9,8 @@ and JIT free to choose different data layouts. Start with today's precompilation
 then add non-speculative T2 precompilation, native AOT and eventually freestanding
 AOT. Retire the C++ JIT. Reuse the planned profile format.
 
-**Still open.** Integer naming, layouts wider than one word, enum syntax, large frame
-policy, task context, allocation effects and the VM boundary below are proposals.
+**Still open.** Large frame policy, task context, allocation effects and the VM
+boundary below are proposals.
 A collector written in Kit is a possible later project. It has separate requirements
 for roots, barriers and safepoints and is outside this plan.
 
@@ -36,86 +36,26 @@ prototype built with ordinary integers and arrays.
 
 ## 2. Bit-packed values
 
-### Storage widths first
-
-Proposed syntax uses Kit-style names. The backing type is optional.
+Use [numeric types and packed layouts](numeric-types.md) and the
+[implementation plan](numeric-plan.md) for range guarantees, wrapping
+arithmetic, manual offsets, byte order, enum matching and layout inspection.
 
 ```kotlin
-packed struct Operand {
-    var kind: UInt2
-    var displacement: Int13
-    var indirect: UInt1
+enum AddressMode : UInt2 { Indirect, Disp8, Disp32, Register }
+
+@LittleEndian
+packed struct ModRM : Byte {
+    @BitOffset(0) var rm: UInt3
+    @BitOffset(3) var reg: UInt3
+    @BitOffset(6) var mode: AddressMode
+    @BitOffset(0) var raw: Byte
 }
 ```
 
-The example occupies two bytes. Assign fields in declaration order from the low
-bit. Here bits 0–1 hold kind, 2–14 hold a signed two's-complement displacement and
-15 holds indirect. For kind 2, displacement −1 and indirect 1 the word is 0xfffe.
-Specify little-endian bytes for this view (fe ff), independently of any C bitfield
-ABI. An encoder for a different wire order must request that conversion explicitly.
-
-- Infer the smallest 8, 16, 32 or 64 bit unsigned container that fits. An explicit
-  `packed struct Operand : UInt32` fixes storage and array stride even when fields
-  change. Reject overflow of an explicit container. Use the backing integer's
-  alignment for ordinary storage and the byte-view rules for unaligned access.
-- Reserve unused high bits. Construct values with zero padding, ignore padding
-  for field equality and hashing, preserve unrelated bits on in-place updates.
-  Require explicit reserved fields when a protocol needs those bits to round-trip.
-- Start with one word. Diagnose wider declarations with the required bit count.
-  Two explicit words suffice initially. For a later multiword form decide between
-  byte-tight stride and word rounding, specify fields crossing word boundaries
-  and expose bytes instead of assuming a single integer conversion. A 65-bit
-  record is a useful test case. No implied atomicity, even for one-word updates.
-- No managed references or ordinary byrefs to bit fields. Writes are masked
-  read-modify-write operations, so concurrent updates require synchronization.
-  Lower to existing integer operations and ordinary struct storage where possible.
-  Handle full-width fields without shifting by the word width.
-
-### Arithmetic, proofs and generics
-
-In the first proposal widths qualify fields only. Signed reads sign-extend to
-`Int` through 32 bits and `Long` above, unsigned reads zero-extend to `UInt` or
-`ULong`. Arithmetic follows the carrier's normal semantics. A store checks the
-destination range before modifying memory. Reject out-of-range literals, allow
-explicit truncation for encoders, and elide checks when proved. Decide the exact
-failure API before implementation.
-
-For an `Int13` load the solver knows −4096 ≤ x ≤ 4095 from extraction alone,
-including for arbitrary native bytes. Adding one can produce 4096. The original
-range alone cannot discharge the store. A guard x < 4095 suffices for that
-calculation on the same captured value. Follow [proofs](proofs.md) for machine
-overflow, alias invalidation and non-tearing reads. A checked conversion is an
-ordinary operation. A failed proof obligation in a contract remains a compile
-error. Never infer a cross-field invariant from raw memory or across mutation.
-
-`List<Operand>` uses an ordinary value type. Under this proposal `List<Int13>`
-is rejected, since there is no standalone 13-bit type. Use a named single-field
-wrapper for a range-checked element or a dedicated packed collection for dense
-bit streams. Sixteen-bit element stride and thirteen bits per element have
-different indexing and borrowing rules.
-
-Keep `Int`, `Long` and existing unsigned names working. Consider `Int32` and
-`Int64` as aliases with identical type identity, overloads and generic instances.
-Removing `Long` would be a separate migration. Before introducing first-class
-widths, settle arithmetic promotion and overflow, literal inference, nullable and
-boxed layout, ABI, reflection, generic sharing and array stride. Reserve no new
-global type names without checking source compatibility.
-
-### Numeric enums and flags
-
-[Immortal enum classes](objects.md) have object semantics even when storage is
-flattened. Add a separate integer-backed value form for instruction kinds and
-a flags form for independent bits. Syntax is open. Proposed semantics:
-
-| Kind | Validity at a raw input boundary | Operations |
-|---|---|---|
-| Closed numeric enum | Validate membership, including holes, before exhaustive matching | Typed equality, explicit integer conversion, exhaustive match |
-| Flags | Specify allowed mask, accept zero and combinations, reject unknown bits in checked decoding | Union, intersection, removal, containment and complement within the mask |
-
-Check tag and mask fit at declaration time. Keep unknown external bits as raw
-integers until decoded. Decide zero initialization for enums without a zero case
-before allowing default-filled arrays. A raw view cannot promise a valid enum
-merely because its bits fit. Test sparse tags, invalid native bytes and complement.
+All 256 patterns are valid. Check that the encoder, `kit query layout ModRM`
+and LSP hover agree on the raw byte and the three overlapping fields.
+A concrete packed operand can be stored in a list even though direct generic
+arguments such as `UInt3` are initially restricted.
 
 ## 3. Borrowing and arenas
 
