@@ -1,3 +1,4 @@
+// kit:ignore-diagnostics
 // Ported from tests/compiler/raw_strings.cpp (compile-diagnostic cases). The invalid-UTF-8 case stays in
 // C++: a Kit String is always valid UTF-8.
 

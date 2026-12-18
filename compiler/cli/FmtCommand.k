@@ -166,7 +166,8 @@ private fun fmtInputText(path: String, original: String, fix: Boolean): String? 
         eprintln(diags.formatAll())
         return null
     }
-    if (!fix) return formatted
+    // `// kit:ignore-diagnostics` files are still formatted but get no semantic fixes.
+    if (!fix || textIgnoresDiagnostics(original)) return formatted
 
     val fixed = fmtAutoFix(path, original) ?: return null
     if (fixed == original) return formatted

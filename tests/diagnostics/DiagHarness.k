@@ -1,3 +1,4 @@
+// kit:ignore-diagnostics
 // Compile-diagnostic harness for tests/diagnostics: the Kit counterpart of `compile_err` in
 // tests/compiler/support.h. Std is read from disk (the test runs from the repo root).
 

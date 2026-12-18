@@ -1,3 +1,4 @@
+// kit:ignore-diagnostics
 // Ported from tests/compiler/null_safety.cpp (compile-diagnostic cases).
 
 import kit.core.*

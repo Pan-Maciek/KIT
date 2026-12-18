@@ -1,3 +1,4 @@
+// kit:ignore-diagnostics
 // Single compile-diagnostic cases ported from tests/compiler/packages.cpp, run_programs.cpp and
 // exact_nullability.cpp.
 

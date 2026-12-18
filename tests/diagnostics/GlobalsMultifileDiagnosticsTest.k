@@ -1,3 +1,4 @@
+// kit:ignore-diagnostics
 // Ported from tests/compiler/globals_multifile.cpp (compile-diagnostic cases).
 
 import kit.core.*

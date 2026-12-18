@@ -391,6 +391,10 @@ Design: [developer tooling](design/tooling.md).
   subcommands are in [Commands.k](../compiler/cli/Commands.k). `kit query diagnostics` prints errors and the analysis
   warnings (redundant `!!`/casts/safe calls, unused imports and variables) with codes and locations, without editing;
   the warnings come from `AnalysisBuilder` and `CodeActions` in [compiler/analysis](../compiler/analysis/).
+  A `// kit:ignore-diagnostics` comment among a file's leading blank/`//` lines (fixtures that are broken on
+  purpose, benchmarks) makes `kit query diagnostics` skip that file and `kit fmt --fix` apply no semantic fixes to
+  it (`semanticIgnoresDiagnostics` / `textIgnoresDiagnostics` in `QueryCommand.k`); it does not affect `kit check`
+  or the LSP.
 - **TODOs.** `TODO()` / `TODO(reason)` are plain std functions in [Panic.k](../std/kit/core/Panic.k) returning
   `Nothing`. `kit todos` (`runTodos`, `todosOutcome` in [QueryCommand.k](../compiler/cli/QueryCommand.k)) lists the
   references of those definitions from the `AnalysisIndex` (resolution, not text), plus `TODO: text` entries of the

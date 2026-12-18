@@ -1,3 +1,4 @@
+// kit:ignore-diagnostics
 // Ported from tests/compiler/lambdas.cpp (compile-diagnostic cases).
 
 import kit.core.*

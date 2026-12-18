@@ -1,3 +1,4 @@
+// kit:ignore-diagnostics
 // Ported from tests/compiler/delegation.cpp (compile-diagnostic cases).
 
 import kit.core.*

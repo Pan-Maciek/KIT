@@ -1,3 +1,4 @@
+// kit:ignore-diagnostics
 // Ported from tests/compiler/arrays.cpp and tests/compiler/array_views.cpp (compile-diagnostic cases).
 
 import kit.core.*

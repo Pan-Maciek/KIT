@@ -1,3 +1,4 @@
+// kit:ignore-diagnostics
 // Ported from tests/compiler/construction.cpp (compile-diagnostic cases).
 
 import kit.core.*

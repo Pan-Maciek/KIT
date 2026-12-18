@@ -744,6 +744,15 @@ private fun dqLintDiagnostics(stdDir: String, lint: String) {
         badItems.size() > 0 &&
             dqObject("diagnostics errors", badItems, 0).getString("severity") == "error"
     )
+
+    // `// kit:ignore-diagnostics` in the leading comments hides a file's diagnostics; elsewhere it is inert.
+    val ignored = DqProgram(stdDir)
+    ignored.add("ignored.k", "// kit:ignore-diagnostics\nfun broken(): String = 1\n")
+    ignored.add("late.k", "fun late(): String = 1\n// kit:ignore-diagnostics\n")
+    val ignoredSnap = semanticSnapshotOf(ignored.program, ignored.diags)
+    val ignoredOut = queryRun(ignoredSnap, "diagnostics", "", false, false, false).output
+    dqCheck("ignored file still reported: $ignoredOut", !ignoredOut.contains("ignored.k"))
+    dqHas("directive below code is inert", ignoredOut, "late.k:1:")
 }
 
 fun toolingCheckLintDiagnostics(stdDir: String, lint: String) {

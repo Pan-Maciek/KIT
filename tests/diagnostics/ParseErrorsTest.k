@@ -1,3 +1,4 @@
+// kit:ignore-diagnostics
 // Ported from tests/compiler/parse_errors.cpp.
 
 import kit.collection.*

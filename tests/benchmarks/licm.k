@@ -1,3 +1,4 @@
+// kit:ignore-diagnostics
 // Exercise arithmetic, array length, and field reads across an OSR transition.
 class Scale(val factor: Int)
 

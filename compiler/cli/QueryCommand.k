@@ -28,6 +28,31 @@ fun semanticIsUserFile(program: Program, fileId: Int): Boolean {
 
 fun semanticSourceText(src: SourceText): String = src.textOf(0, src.bytes.size)
 
+// The comment that makes `kit query diagnostics` skip a whole file (fixtures that are broken on
+// purpose, benchmarks, ...). It counts only in the leading blank/`//` lines of the file.
+val ignoreDiagnosticsDirective = "// kit:ignore-diagnostics"
+
+fun semanticIgnoresDiagnostics(src: SourceText): Boolean {
+    for (line in 0..<src.lineCount()) {
+        val text = src.lineText(line).trim()
+        if (text.isEmpty()) continue
+        if (!text.startsWith("//")) return false
+        if (text.startsWith(ignoreDiagnosticsDirective)) return true
+    }
+    return false
+}
+
+// Same as above for source text not loaded as a SourceText (`kit fmt --fix` skips such files).
+fun textIgnoresDiagnostics(text: String): Boolean {
+    for (raw in text.lines()) {
+        val line = raw.trim()
+        if (line.isEmpty()) continue
+        if (!line.startsWith("//")) return false
+        if (line.startsWith(ignoreDiagnosticsDirective)) return true
+    }
+    return false
+}
+
 // Like addSource, retaining the trivia used for documentation and formatting.
 private fun semAddSource(
     program: Program, diags: Diagnostics, path: String, bytes: ReadOnlyArray<UByte>, module: Int
@@ -712,8 +737,16 @@ private fun qryImplementations(
 // Diagnostics of the workspace's own sources, sorted by file and position, without editing.
 private fun qryDiagnostics(snap: SemanticSnapshot, req: QueryRequest): QueryOutcome {
     val found = ArrayList<Diagnostic>()
-    for (d in snap.diags.allDiagnostics())
-        if (semanticIsUserFile(snap.program, d.loc.fileId)) found.add(d)
+    val ignored = HashMap<Int, Boolean>()
+    for (d in snap.diags.allDiagnostics()) {
+        val fileId = d.loc.fileId
+        if (!semanticIsUserFile(snap.program, fileId)) continue
+        if (!ignored.containsKey(fileId)) {
+            val src = snap.diags.sourceOf(fileId)
+            ignored.put(fileId, src != null && semanticIgnoresDiagnostics(src))
+        }
+        if (!ignored.getOrDefault(fileId, false)) found.add(d)
+    }
     qrySort(
         found,
         { a, b ->
