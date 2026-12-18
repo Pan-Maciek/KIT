@@ -665,7 +665,7 @@ run_expect("rename to a keyword" 1 "" ${KIT_SELF} refactor rename lib.Greeter.gr
 m4_expect_unchanged("rename previews and refusal" "${M4_LIB}" ${lib_md5})
 m4_expect_unchanged("rename previews and refusal" "${M4_MAIN}" ${main_md5})
 
-run_match("rename" 0 "updated [^\n]*\\.kit"${KIT_SELF} refactor rename lib.Greeter.greet salute --path ${M4})
+run_match("rename" 0 "updated [^\n]*\\.kit" ${KIT_SELF} refactor rename lib.Greeter.greet salute --path ${M4})
 file(READ "${M4_LIB}" lib_text)
 file(READ "${M4_MAIN}" main_text)
 if(NOT lib_text MATCHES "fun salute\\(" OR NOT main_text MATCHES "override fun salute\\("
