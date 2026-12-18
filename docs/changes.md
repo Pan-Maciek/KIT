@@ -407,9 +407,13 @@ and `hashSetOf`). `String` has `trim`, `split` and `splitWhitespace`; `kit.core`
 `min`/`max` and bit counts on `Int`/`Long` (delegated by `UInt`/`ULong`). Bit counts and
 `Double` bit conversions use bundled C functions in [bundled.c](../src/native/bundled.c).
 Legacy bootstrap handlers in `src/vm/natives.cpp` call the same functions.
-`kit.console` (`std/kit/console/`: `Term.k` natives, `Style.k`, `ColorPolicy.k`, `Stream.k`)
-follows [the console design](design/console.md); `Style`/`ColorPolicy` are pure and must not
-depend on `Stream.k`, whose `out`/`err` top-level vals read the environment lazily. JSON array/object internals are encapsulated behind read-only
+`kit.console` (`std/kit/console/`: `Term.k` natives, `Style.k`, `ColorPolicy.k`, `Stream.k`,
+and the command-line layer `Arg.k`, `Matches.k`, `Command.k`, `Values.k`, `Suggest.k`, `Parse.k`,
+`Help.k`, `Run.k`) follows [the console design](design/console.md); `Style`/`ColorPolicy` are pure
+and must not depend on `Stream.k`, whose `out`/`err` top-level vals read the environment lazily.
+Keep file dependencies one-directional (top-level initialisation is lazy per file and a cycle is a
+runtime error): the model (`Arg`, `Matches`, `Command`) knows nothing of `Parse`, `Help` or `Run`
+at initialisation, and the argument id counter lives alone in `ArgIds.k`. JSON array/object internals are encapsulated behind read-only
 `items`/`entries` views. Std API declarations use `///` doc comments.
 
 ## Change the IR or image layout

@@ -1,6 +1,6 @@
 # `kit.console`: building CLI applications
 
-**Status: phase 1 (natives, terminal, styling) is implemented in `std/kit/console/`; phases 2-5 are pending (2026-12-18).**
+**Status: phases 1 (natives, terminal, styling) and 2 (arguments, commands, parser, help, `run`) are implemented in `std/kit/console/`; phases 3-5 are pending (2026-12-18).**
 Companion to [tooling.md](tooling.md). The first user is the compiler itself:
 `compiler/cli/Commands.k` hand-parses arguments and keeps a hand-written usage banner.
 
@@ -64,7 +64,7 @@ val app = Command("kit", "The Kit toolchain").version("0.3")
 val checkCmd = app.subcommand("check", "Compile or verify")
     .args(arrayOf(json, path, files))    // or .arg(json).arg(path).arg(files)
     .example("kit check --json src/")
-    .action { runCheck(it.get(json), it.get(path), it.getAll(files)) }
+    .action { runCheck(it.get(json), it.get(path), it.get(files)) }
 
 fun main(args: Array<String>) = exitProcess(app.run(args))
 ```

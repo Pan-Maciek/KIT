@@ -454,7 +454,16 @@ an immutable `Style` (top-level `plain`/`bold`/`dim`/`underline`/`red`/`green`/.
 `colorEnabled(...)` (`--color`, `NO_COLOR`, `CLICOLOR_FORCE`, `TERM=dumb`, tty); and `Stream`
 with the instances `out`/`err`: `isTty`, `width` (80 if unknown), mutable `mode`, `usesColor()`,
 `paint(style, s)`, colour shortcuts (`out.green("ok")`), `print`/`println` and `wrap(text, indent)`.
-Argument parsing, help and completion are not implemented yet (see
+Command-line apps: declare arguments with `flag(name, about)`, `option(name, about, parser)` and
+`positional(name, about, parser)` (parsers: `stringValue`, `intValue`, `longValue`, `doubleValue`,
+`pathValue`, `boolValue`, `intRange(min, max)`, `choiceValue(names, values)`; chain `.short(c)`,
+`.default("text")`, `.required()`, `.many()`), build a tree with
+`Command("kit", "about").version("1")`, `.subcommand(name, about)`, `.args(arrayOf(a, b))`
+(or `.arg(a)`), `.example(...)` and `.action { m -> ... m.get(a) ... }`, then
+`exitProcess(root.run(args))`. `run` parses, prints help (`-h`, `--help`, `help CMD`), version
+and usage errors (with did-you-mean) and returns the exit status (0, or 2 for a usage error);
+`root.parse(args)` is the pure form returning `UsageError!ParseOutcome`. `--color=auto|always|never`
+is built in. Shell completion and prompts are not implemented yet (see
 [console design](../design/console.md)).
 Other helpers: `stringFromBytes` (`InvalidUtf8!String`), `stringOf(x)`,
 `parseInt`/`parseLong`/`parseDouble` (`ParseError!T`), `min(a, b)`/`max(a, b)`,
