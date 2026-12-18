@@ -7,10 +7,13 @@
 #include <sys/mman.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <chrono>
 
 #include "runtime/gc.h"
 #include "runtime/heap.h"
+#include "runtime/log.h"
 
 namespace kit {
 
@@ -44,10 +47,19 @@ class MarkCompactor {
   }
 
   void run() {
+    using Clock = std::chrono::steady_clock;
+    const auto ms = [](Clock::time_point from, Clock::time_point to) {
+      return std::chrono::duration<double, std::milli>(to - from).count();
+    };
+    const auto t0 = Clock::now();
     heap_.gather_roots(roots_);
     mark();
+    const auto t1 = Clock::now();
     compute_destinations();
+    const auto t2 = Clock::now();
     adjust();
+    const auto t3 = Clock::now();
+    phase_ms_ = {ms(t0, t1), ms(t1, t2), ms(t2, t3), 0};
     // Weak owners do not participate in marking. Read the bitmap before the
     // slide overwrites dead objects and before finish clears the marks.
     for (auto& allocation : heap_.native_) {
@@ -56,8 +68,13 @@ class MarkCompactor {
                              ? reinterpret_cast<NativeBufferObject*>(new_address(word))
                              : nullptr;
     }
+    const auto t4 = Clock::now();
     compact();
+    phase_ms_[3] = ms(t4, Clock::now());
     finish();
+    if (heap_.options_.log)
+      log::write("gc", "Full phases: mark {:.3f} ms, destinations {:.3f} ms, adjust {:.3f} ms, compact {:.3f} ms",
+                 phase_ms_[0], phase_ms_[1], phase_ms_[2], phase_ms_[3]);
   }
 
  private:
@@ -257,6 +274,7 @@ class MarkCompactor {
   std::vector<Blocks> ranges_;
   std::size_t live_words_ = 0;
   std::vector<uintptr_t*> roots_;
+  std::array<double, 4> phase_ms_{};  // mark, destinations, adjust, compact (for the GC log)
 };
 
 void Heap::mark_compact() {
