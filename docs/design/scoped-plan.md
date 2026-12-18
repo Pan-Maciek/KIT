@@ -8,6 +8,8 @@ production compiler sources until the bootstrap seed supports them.
 
 ## S1. Define the verification boundary
 
+The [verification boundary](lifetimes.md#verification-boundary) records the current trace, proposed checks and fixtures.
+
 Trace a local byref through `compiler/sema/`, lowering, image encoding and
 `compiler/verify/`. Specify region origins, joins, field destinations and
 function summaries alongside [IR](../internals/ir.md) and [proofs](proofs.md).

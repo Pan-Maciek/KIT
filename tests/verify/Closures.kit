@@ -30,6 +30,8 @@ fun runClosures(s: Suite) {
     structsBadHash(s)
     structsRefFieldNotPrimitive(s)
     structsByrefReturn(s)
+    structsLocalEscape(s)
+    structsAliasStore(s)
     structsByrefClassField(s)
     structsByrefArray(s)
     structsByrefReadBeforeWrite(s)
@@ -303,6 +305,36 @@ private fun structsByrefReturn(s: Suite) {
     val e = addBlock(addFun(m, "f", "byref<struct<P>>", "p:byref<struct<P>>", ""), "entry")
     e.add(ret("p"))
     s.rejects("closures.structByrefReturn", "cannot return a byref", m)
+}
+
+// Unlike forwarding an incoming borrow, this must remain illegal even with
+// scoped results. A by-value parameter occupies storage in the callee.
+private fun structsLocalEscape(s: Suite) {
+    val m = IrModule()
+    clStructP(m)
+    val e = addBlock(addFun(m, "f", "byref<i32>", "v:struct<P>", "p:byref<struct<P>>; x:byref<i32>"), "entry")
+    e.add(IrUnary("p", irOpInfo("ref.local"), "v"))
+    e.add(IrFieldOp("x", irOpInfo("ref.field"), "p", IrMemberRef("P", "x")))
+    e.add(ret("x"))
+    s.rejects("closures.localEscape", "cannot return a byref", m)
+}
+
+// A direct helper can store a scalar through an alias of a caller's local.
+// No borrow is stored into the field or returned to the caller.
+private fun structsAliasStore(s: Suite) {
+    val m = IrModule()
+    clStructP(m)
+    val helper = addBlock(addFun(m, "set", "void", "p:byref<struct<P>>", "x:byref<i32>; n:i32"), "entry")
+    helper.add(IrFieldOp("x", irOpInfo("ref.field"), "p", IrMemberRef("P", "x")))
+    helper.add(constInt("n", "const.i32", 1L))
+    helper.add(IrEffect(irOpInfo("ref.store.i32"), IrArgs.of("x", "n")))
+    helper.add(retVoid())
+    val e = addBlock(addFun(m, "f", "void", "v:struct<P>", "p:byref<struct<P>>; alias:byref<struct<P>>"), "entry")
+    e.add(IrUnary("p", irOpInfo("ref.local"), "v"))
+    e.add(mov("alias", "p"))
+    e.add(call("", "set", "byref<struct<P>>", "alias"))
+    e.add(retVoid())
+    s.accepts("closures.aliasStore", m)
 }
 
 private fun structsByrefClassField(s: Suite) {

@@ -121,5 +121,119 @@ An unproved lifetime contract is an error.
 
 Export result dependencies, write constraints and required contexts in module
 interfaces. Check implementations against declarations. Recheck safety at the
-IR verification boundary before erasing region information. The exact encoding
-and treatment of recursive summaries belong to the [first implementation phase](scoped-plan.md).
+IR verification boundary before erasing region information. See the [verification boundary](#verification-boundary) for the S1 design.
+
+## Verification boundary
+
+### Today
+
+For `var p = P(...)` followed by `ref var r = p`, the checker in
+[SemaStmt](../../compiler/sema/SemaStmt.kit) requires a struct in a mutable
+place and excludes an optional payload. [Lower](../../compiler/lowering/Lower.kit)
+asks [LowerPlaces](../../compiler/lowering/LowerPlaces.kit) for the address.
+For an unboxed local this gives `ref.local`, followed by a `mov` into the
+byref register for `r`. Reading the value uses `ref.load.t`. Taking the
+address of a field preserves the containing storage via `ref.field`.
+
+[Tables](../../compiler/image/Tables.kit) writes type tag 24 and the element
+type index. [ImageReader](../../compiler/image/ImageReader.kit) reconstructs
+`IrByrefType`. There is no origin in this encoding.
+[VerifyInstr](../../compiler/verify/VerifyInstr.kit) checks operand and
+pointee types. [VerifyFunction](../../compiler/verify/VerifyFunction.kit)
+checks initialization and rejects **all** byref returns. The
+[IR storage rules](../internals/ir.md#structs-and-byrefs) prevent a callee
+from saving a byref in an ordinary object. A direct helper can still mutate
+a caller's struct through a byref parameter.
+
+The [verifier fixtures](../../tests/verify/Closures.kit) round-trip images.
+`closures.aliasStore` permits a scalar write through a copied address passed to
+a helper. `closures.localEscape` rejects returning the address of a field
+of a by-value parameter. `closures.structByrefReturn` also rejects forwarding
+a caller borrow. Only the last case may become legal with a verified summary.
+
+### Proposed image and control flow
+
+Use a new [image version](../internals/image.md) when scoped instructions
+land. Keep the existing byref element encoding. Require a Regions section
+for scoped code, with these records indexed by the linked function ID.
+
+- A parent-indexed tree of lexical scopes rooted at the invocation, with
+  the declaring scope of each addressable local and each storage capability.
+- The active scope at each block entry. Split blocks at scope changes.
+  Explicit enter and exit instructions identify the scope and the storage
+  operation, including checkpoint and rewind for an arena. Represent
+  exceptional cleanup edges too.
+- A function summary listing borrowed result components and their possible
+  input origins, required outlives pairs, writes through parameter paths and
+  required region arguments. Identify inputs by parameter number, including
+  receivers and implicit arguments. Identify field paths by declared field
+  indices. Whole-value summaries conservatively cover every borrowed field.
+
+Validate indices, types, acyclic parents and paths before analysis. Require
+each scoped allocation to name an active owner. A frame local cannot acquire
+an input origin by changing a record. Only a parameter or an operation on
+caller-provided storage can supply one. Tie storage reuse and release to the
+scope operations themselves. Forbid independent raw reset or free of scoped
+storage. The source checker enforces lexical boundaries even if a longer
+physical storage lifetime would be safe.
+
+Start entry at the root. Derive the active stack along each normal and
+exceptional edge and compare it with the target. Reject jumps into a scope,
+unmatched exits, returns with outstanding cleanup and a rewind without its
+matching exit. Every iteration reentering a scope starts a fresh lifetime.
+On exit invalidate all values depending on that activation, including copies
+on loop backedges. A use requires validity on every incoming path. Dropping
+an exit therefore fails at the next edge, cleanup or return. Deleting the
+scope records as well cannot make an unowned allocation or independent
+rewind legal.
+
+### Proposed verifier analysis
+
+Reconstruct facts from typed IR before code generation. Do not serialize
+per-register proofs. Track a set of possible origins for each borrowed value
+and a separate set of possible destination owners for each writable alias.
+
+- Give incoming borrows independent symbolic origins. `ref.local` creates
+  a local origin even for a by-value parameter. Managed interiors retain
+  their tracked base. Neither managed storage nor a raw address grants a
+  caller region capability.
+- Copy facts on `mov`, preserve owners on field projections and slices, and
+  propagate embedded borrows on aggregate copies. Union alternatives at joins
+  and iterate loops to a fixed point. An uninitialized path remains invalid.
+- For each store require **every** source origin to outlive **every** possible
+  destination owner. A shorter borrow of the destination changes no owner.
+  For aliased loads conservatively bound the stored borrow by the destination
+  lifetime unless a stronger invariant is verified. Reject unsupported
+  aliasing, opaque calls and any scoped escape into unrestricted storage.
+- Substitute actual origins and owners at calls. Prove the required pairs
+  by lexical containment and the caller's declared constraints. Check writes
+  as stores and propagate the union of possible result origins. At return
+  reject local origins and any dependency absent from the declared result.
+
+Infer simple summaries bottom-up. For recursive call graph components require
+explicit summaries for scoped signatures initially. Assume those contracts
+at internal calls, check every body against them and accept the component
+only as a unit. A concrete return or store must still satisfy the contract.
+Reject a missing implementation unless it is a trusted primitive with a
+verifier-defined transfer rule. Include normalized summaries in library
+interface hashes and recheck all bodies and call sites after linking, as for
+[effects](proofs.md). A forged narrower result set fails its body check.
+A weakened caller obligation fails at the write or nested call that needs it.
+
+Keep version 32 under its existing restrictions. Rebuild libraries and the
+bootstrap seed for the new version following the [image change recipe](../changes.md#change-the-ir-or-image-layout).
+Reject missing metadata on scoped code. Preserve the existing trust boundary
+for embedded, already verified images.
+
+### S2–S4 acceptance fixtures
+
+These require future IR forms. Run each through the image round trip and
+repeat negative cases after mutating a valid linked image.
+
+| Fixture | Expected verification |
+|---|---|
+| `tail(data)` returns `data.slice(1)` with result origins {data} | Accept. The caller may use the slice while data lives. |
+| `search(data, pattern)` returns either slice with only {data} declared | Reject the omitted origin. With both declared, reject use after pattern expires. |
+| Return a field address derived from `ref.local` via a copy | Reject even if the summary claims an input origin. |
+| Copy an outer node alias and call `link(alias, child)` inside a child scope | Reject the failed outlives pair. Accept the reverse link and same-region cycles. |
+| Remove the child exit on a backedge or exceptional edge | Reject the inconsistent stack. With the exit restored, reject a stale borrow read on reentry. |

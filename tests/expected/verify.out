@@ -558,6 +558,10 @@ struct 'P' holds references, so it needs an 'equals' function
 struct 'P' holds references, so it needs a 'hash' function
 == closures.structByrefReturn
 function 'f': a function cannot return a byref
+== closures.localEscape
+function 'f': a function cannot return a byref
+== closures.aliasStore
+ok
 == closures.structByrefClassField
 field C.r has type byref<i32>
 == closures.structByrefArray
