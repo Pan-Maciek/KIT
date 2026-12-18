@@ -1,23 +1,22 @@
 # Proofs: contracts the compiler checks for every input
 
-**Status: P1a in progress (2026-12-18).** Inspect [inferred effects](../../compiler/verify/Effects.kit)
-on a linked image with `kit ir inspect --effects app.kimg [NAME]` or on source
-with `kit query effects SYMBOL --path PROJECT [--json]`. A `FILE:LINE:COL` target
-selects a specific overload. Computed properties select their getter. JSON
-returns the declaration and an `effects` array, empty when all six bits are clear.
+**Status: P1a implemented (2026-12-18).** The Kit verifier infers effects and
+checks the optional [Effects section](../internals/image.md#sections) on linked
+images. The current JIT ignores the section. Contracts and optimization remain proposals.
 
-`kit query diagnostics` and the LSP warn with `getter-writes` when a computed
-`val` getter or a direct callee contains a store. This first version deliberately
-skips warnings based only on unknown effects. It can miss writes through indirect
-calls and report stores to fresh objects. It runs only on error-free workspaces
-with computed getters.
+Inspect a linked image with `kit ir inspect --effects app.kimg [NAME]`. For source,
+use `kit query effects SYMBOL --path PROJECT [--explain] [--json]`. A
+`FILE:LINE:COL` target selects a specific overload. Computed properties select
+their getter. The JSON `effects` array is empty when all six bits are clear.
+`--explain` gives one witness per effect, in JSON under `explanations` keyed
+by effect name. Each path ends at an instruction, extern or cycle. It explains
+a possibility, without claiming the path executes on a particular input.
 
-Direct calls propagate all six bits to a fixed point. Indirect calls, externs and
-unaudited instructions conservatively get all six bits. A backward block edge
-counts as possible divergence, even in acyclic code. Linked builds now store an optional
-[Effects section](../internals/image.md#sections). The verifier recomputes the table
-and rejects stale claims. Earlier images without summaries still support inspection.
-The current JIT ignores the section. Source contracts and optimization remain proposals.
+The LSP shows these summaries on hover. It caches the results for the current
+workspace snapshot, including unsaved edits. The LSP and `kit query diagnostics`
+warn with `getter-writes` when a computed `val` getter can reach an explicit
+store to potentially existing memory. Unknown calls alone do not trigger this
+lint. The lint requires an error-free workspace.
 
 Decided so far (user, 2026-12-18):
 
@@ -370,6 +369,27 @@ Unknown targets, unclassified operations and externs without a trusted summary g
 bits set. The verifier recomputes summaries from linked IR before accepting them in the
 image, so adding an implementation cannot leave callers with stale guarantees.
 
+The [implementation](../../compiler/verify/Effects.kit) visits reachable blocks
+with an iterative depth-first traversal, including exception edges. A cycle
+on the active path sets possible divergence. The call graph also propagates
+divergence from recursive components. Explanations and store evidence stay in
+the compiler. Only the six-bit mask is serialized.
+
+- [Indirect calls](../../compiler/verify/EffectTargets.kit) include every linked
+  concrete implementation of the trait slot, across generic instantiations and
+  defaults. Closure calls follow local definitions through moves and null checks.
+  Any unknown source, including a closure parameter, forces all bits. Generic
+  `call.t` dispatch also keeps all bits.
+- [Local effects](../../compiler/verify/LocalEffects.kit) distinguish immutable arrays
+  from read-only views. Readonly fields retain a possible read of mutable memory
+  for legacy primary constructors and immortal initialization. A store can be
+  classified as initialization if the allocation is within the preceding 32
+  instructions in the same block and intervening instructions preserve freshness.
+  An alias, escape or uncertain case keeps the write bit.
+- Native handlers are replaceable and C bodies are opaque. Both retain all
+  effects. The compiler recognizes the exit intrinsic. Lazy initializers and
+  unaudited operations remain conservative.
+
 P1 starts conservatively: require **all six bits clear** for each transformation. Preserve
 argument evaluation and any checks at the call site. Enable the transformations in order:
 
@@ -647,8 +667,7 @@ that another linker can import.
 - Code actions: "add `requires`" (lift the obligation to the caller's contract block),
   "insert `check`", "add inferred invariant" and "declare `pure`" (when inference says it is).
 - `kit fmt` keeps a contract block first in its body and one clause per line.
-- A `getter-writes` analysis warning flags a `val` getter whose inferred effects include a
-  write. It is a lint, not a language rule (§4).
+- The `getter-writes` lint uses explicit store evidence from the effect analysis (§4).
 
 ## 9. Phases
 

@@ -494,7 +494,7 @@ fun toolingCheckLsp(project: String) {
     val markdown =
         jsonObject()
             .put("kind", "markdown")
-            .put("value", "```kit\nfun run(fail: Boolean): Boom!Int\n```\n\nComputes a number.")
+            .put("value", "```kit\nfun run(fail: Boolean): Boom!Int\n```\n\nPossible effects: `none`\n\nComputes a number.")
     equalJson(
         "declaration hover", request(server, "textDocument/hover", onDecl),
         jsonObject().put("contents", markdown).put("range", range(2, 4, 2, 7))
@@ -512,6 +512,14 @@ fun toolingCheckLsp(project: String) {
         "cross-file overlay definition", request(server, "textDocument/definition", onCross),
         jsonObject().put("uri", peer).put("range", range(1, 4, 1, 10))
     )
+
+    val crossDecl = docParams(uri).put("position", position(9, 4))
+    val before = request(server, "textDocument/hover", crossDecl).asObject()
+    verify("pure overlay callee", before?.getObject("contents")?.getString("value")?.contains("Possible effects: `none`") == true)
+    published(change(server, peer, 2, "fun helper(): Int = helper()\n"), peer)
+    val after = request(server, "textDocument/hover", crossDecl).asObject()
+    verify("new overlay invalidates caller effects",
+        after?.getObject("contents")?.getString("value")?.contains("Possible effects: `may-diverge`") == true)
 
     val symbols = request(server, "textDocument/documentSymbol", docParams(uri)).asArray()
     verify("six top-level symbols", symbols?.size() == 6)

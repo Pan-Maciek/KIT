@@ -379,7 +379,7 @@ endif()
 lsp_read_frame(lsp_hover)
 lsp_expect_field("${lsp_hover}" 2 id)
 lsp_expect_field("${lsp_hover}" markdown result contents kind)
-lsp_expect_field("${lsp_hover}" "```kit\nfun run(): Boom!Int\n```\n\nReturns a number 😀." result contents value)
+lsp_expect_field("${lsp_hover}" "```kit\nfun run(): Boom!Int\n```\n\nPossible effects: `none`\n\nReturns a number 😀." result contents value)
 
 lsp_read_frame(lsp_symbols)
 lsp_expect_field("${lsp_symbols}" 3 id)
@@ -600,16 +600,19 @@ m4_expect_json("query callers" "${out}" 41 callers 0 col)
 
 # Effects use the checked overload at the call site and the full linked project.
 run_match("query effects overload" 0 "lib.pick: none" ${KIT_SELF} query effects ${M4_MAIN}:22:33)
-m4_capture("query effects dispatch" 0 out ${KIT_SELF} query effects welcome --path ${M4} --json)
+m4_capture("query effects dispatch" 0 out ${KIT_SELF} query effects welcome --path ${M4} --explain --json)
 m4_expect_json("query effects dispatch" "${out}" welcome symbol name)
-m4_expect_json("query effects dispatch" "${out}" may-diverge effects 5)
+string(JSON dispatch_check GET "${out}" explanations trap)
+if(NOT dispatch_check MATCHES "call.iface")
+  message(FATAL_ERROR "missing dispatch check in ${out}")
+endif()
 m4_capture("query effects class" 1 out ${KIT_SELF} query effects Friendly --path ${M4} --json)
 m4_expect_json("query effects class" "${out}" OFF ok)
 
 set(EFFECTS_SOURCE "${WORK}/effects.kit")
 file(WRITE "${EFFECTS_SOURCE}" [==[
 fun <T> identity(value: T): T = value
-class Counter(var n: Int) {
+class Counter(var n: Int, val callback: () -> Int) {
     val value: Int get() = n
     val next: Int get() = bump()
     fun bump(): Int {
@@ -617,7 +620,7 @@ class Counter(var n: Int) {
         return n
     }
     val direct: Int get() { n = 0; return n }
-    val unknown: String get() = "constant"
+    val unknown: Int get() = callback()
 }
 error object Oops
 fun main(): Oops!Int = 42
@@ -626,6 +629,18 @@ run_match("query fallible body" 0 "main: none" ${KIT_SELF} query effects main --
 run_match("query generic effects" 0 "identity: none" ${KIT_SELF} query effects identity --path ${EFFECTS_SOURCE})
 m4_capture("query getter effects" 0 out ${KIT_SELF} query effects Counter.next --path ${EFFECTS_SOURCE} --json)
 m4_expect_json("query getter effects" "${out}" write effects 0)
+run_match("query effect explanation" 0 "write: .*Counter::bump -> .*field.store.i32"
+  ${KIT_SELF} query effects Counter.next --path ${EFFECTS_SOURCE} --explain)
+m4_capture("query effect explanations" 0 out ${KIT_SELF} query effects Counter.next --path ${EFFECTS_SOURCE} --explain --json)
+string(JSON write_reason GET "${out}" explanations write)
+if(NOT write_reason MATCHES "Counter::bump -> .*field.store.i32")
+  message(FATAL_ERROR "missing write explanation in ${out}")
+endif()
+m4_capture("query pure explanation" 0 out ${KIT_SELF} query effects identity --path ${EFFECTS_SOURCE} --explain --json)
+string(JSON reason_count LENGTH "${out}" explanations)
+if(NOT reason_count EQUAL 0)
+  message(FATAL_ERROR "unexpected explanations in ${out}")
+endif()
 m4_capture("getter diagnostics" 0 out ${KIT_SELF} query diagnostics --path ${EFFECTS_SOURCE} --json)
 string(JSON getter_count LENGTH "${out}" diagnostics)
 if(NOT getter_count EQUAL 2)

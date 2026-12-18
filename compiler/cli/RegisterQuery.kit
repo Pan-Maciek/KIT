@@ -60,6 +60,20 @@ private val diagnosticsCmd: Command =
         .example("kit query diagnostics --path src --json")
         .action { m -> runQuery("diagnostics", "", queryOptions(m.get(pathOpt), m.get(jsonFlag))) }
 
+private val effectsExplain = flag("explain", "Show one call chain or instruction for each possible effect")
+private val effectsTarget = positional("TARGET", targetAbout(), stringValue).required()
+
+private val effectsCmd: Command =
+    Command("effects", "Possible effects of a function or computed property getter")
+        .args(arrayOf(effectsTarget, effectsExplain, pathOpt, jsonFlag))
+        .example("kit query effects src/Main.kit:12:5 --explain")
+        .example("kit query effects Type.member --explain --json")
+        .action { m ->
+            val o = queryOptions(m.get(pathOpt), m.get(jsonFlag))
+            o.explain = m.get(effectsExplain)
+            runQuery("effects", m.get(effectsTarget), o)
+        }
+
 private val refsIncludeDecl = flag("include-decl", "Also list the declaration itself")
 private val refsTarget = positional("TARGET", targetAbout(), stringValue).required()
 
@@ -84,7 +98,7 @@ val queryCmd: Command =
                 diagnosticsCmd,
                 targetQuery("def", "Where a symbol is declared, its signature and documentation"),
                 refsCmd,
-                targetQuery("effects", "Possible effects of a function or computed property getter"),
+                effectsCmd,
                 targetQuery("callers", "The declarations that use a symbol"),
                 targetQuery("impls", "The implementations of a trait or trait member"),
                 targetQuery("type", "The type, error set and type declaration at a target")

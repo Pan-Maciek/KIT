@@ -1,0 +1,107 @@
+// Indirect call edges in a verified, closed image. Unknown is distinct from
+// a known target with no effects. The caller accounts for dispatch checks.
+import kit.collection.*
+import kit.core.*
+
+class EffectTargets(private val vc: VerifyContext) {
+    private val slots = HashMap<Long, ArrayList<Int>>()
+    private var closures: ClosureDefinitions? = null
+
+    fun targets(caller: Int, ins: ImgInstr): ArrayList<Int>? {
+        val info = vc.fnInfos[caller]
+        when (plainCall(ins.op)) {
+            Opcode.CallIface -> {
+                val iface = info.callCalleeIndices[ins.imm]
+                val slot = info.callSlotIndices[ins.imm]
+                val key = (iface.toLong() shl 32) or slot.toLong()
+                val cached = slots[key]
+                if (cached != null) return cached
+                val result = implementations(iface, slot) ?: return null
+                slots[key] = result
+                return result
+            }
+            Opcode.ClosureCall -> {
+                // Inference visits one function at a time. Release its definitions
+                // when visiting the next function with a closure call.
+                if (closures?.caller != caller) closures = ClosureDefinitions(vc, caller)
+                return closures!!.targets(ins.a)
+            }
+            else -> return null
+        }
+    }
+
+    private fun implementations(iface: Int, slot: Int): ArrayList<Int>? {
+        val seen = HashSet<Int>()
+        val result = ArrayList<Int>()
+        // Arrays and closures adopt Any's defaults without an image class.
+        if (vc.img.classes[iface].name == "Any") {
+            val target = vc.classInfos[iface].vtable[slot].implIndex
+            if (target < 0) return null
+            seen.add(target)
+            result.add(target)
+        }
+        // VerifyIfaceImpl already resolves overloaded and default slots. Include
+        // every instantiation: an open receiver may match more than one.
+        for (i in 0..<vc.classInfos.size()) {
+            if (vc.img.classes[i].isAbstract) continue
+            val c = vc.classInfos[i]
+            for (impl in c.ifaceImpls) {
+                if (impl.ifaceIndex != iface) continue
+                val target = impl.implIndices[slot]
+                if (target < 0) return null
+                if (seen.add(target)) result.add(target)
+            }
+        }
+        return if (result.isEmpty()) null else result
+    }
+}
+
+// Registers are mutable. Union all definitions, including across branches
+// and loop iterations. Any unknown source poisons the entire set. A closure
+// register cannot be aliased via ref.local (only structs are addressable).
+private class ClosureDefinitions(private val vc: VerifyContext, val caller: Int) {
+    private val fn = vc.img.functions[caller]
+    private val defs = arrayOfNulls<ArrayList<ImgInstr>>(fn.regs.size())
+    private val unknown = Array<Boolean>(fn.regs.size())
+
+    init {
+        for (i in 0..<fn.numParams) unknown[i] = true
+        for (h in fn.handlers) unknown[h.exReg] = true
+        for (block in fn.blocks) {
+            for (ins in block.instrs) {
+                if (isTryCall(ins.op)) {
+                    val err = fn.calls[ins.imm].errReg
+                    if (err != null) unknown[err] = true
+                }
+                val d = ins.dst
+                if (d == kImgNoReg) continue
+                if (ins.op == Opcode.ClosureNew || ins.op == Opcode.Mov || ins.op == Opcode.NonNull) {
+                    if (defs[d] == null) defs[d] = ArrayList<ImgInstr>()
+                    defs[d]!!.add(ins)
+                } else unknown[d] = true
+            }
+        }
+    }
+
+    fun targets(reg: Int): ArrayList<Int>? {
+        val result = ArrayList<Int>()
+        val targets = HashSet<Int>()
+        val visited = HashSet<Int>()
+        val work = ArrayList<Int>()
+        work.add(reg)
+        while (!work.isEmpty()) {
+            val r = work.pop()
+            if (!visited.add(r)) continue
+            if (unknown[r]) return null
+            val sources = defs[r] ?: return null
+            for (ins in sources) {
+                if (ins.op == Opcode.ClosureNew) {
+                    val target = vc.fnInfos[caller].callCalleeIndices[ins.imm]
+                    if (target < 0) return null
+                    if (targets.add(target)) result.add(target)
+                } else work.add(ins.a)
+            }
+        }
+        return if (result.isEmpty()) null else result
+    }
+}

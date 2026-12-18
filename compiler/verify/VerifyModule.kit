@@ -6,7 +6,9 @@ import kit.core.*
 
 fun verifyImage(img: ImgImage): ArrayList<String> = verifyImageContext(img).errors
 
-internal fun verifyImageContext(img: ImgImage): VerifyContext {
+internal fun verifyImageContext(img: ImgImage): VerifyContext = verifyImageContext(img, false)
+
+internal fun verifyImageContext(img: ImgImage, summarize: Boolean): VerifyContext {
     val vc = VerifyContext(img)
     resolveImageForVerify(vc)
 
@@ -86,14 +88,21 @@ internal fun verifyImageContext(img: ImgImage): VerifyContext {
     }
 
     // Resolve every operand and check the CFG before walking the call graph.
+    if (summarize && (img.flags and kFlagPart) != 0u) vc.errors.add("link module parts before inferring effects")
     val stored = img.storedEffects
-    if (stored != null && vc.errors.isEmpty()) {
+    if (stored != null && stored.size != img.functions.size()) vc.errors.add("wrong effect summary count")
+    if ((summarize || stored != null) && vc.errors.isEmpty()) {
         val inferred = inferEffects(vc)
-        if (stored.size != inferred.size) vc.errors.add("wrong effect summary count")
-        else for (i in 0..<inferred.size) {
-            if (stored[i].toInt() != inferred[i]) {
-                vc.errors.add("function '${img.functions[i].name}': stale effect summary (stored ${stored[i]}, inferred ${inferred[i]})")
+        // Older producers may conservatively set more bits. A clear bit is
+        // a guarantee, so missing effects and reserved bits are always errors.
+        if (stored != null) for (i in 0..<inferred.size) {
+            val mask = stored[i].toInt()
+            if (mask > allEffects || (mask and inferred[i]) != inferred[i]) {
+                vc.errors.add("function '${img.functions[i].name}': stale effect summary (stored $mask, inferred ${inferred[i]})")
             }
+        }
+        if (summarize && vc.errors.isEmpty()) {
+            img.storedEffects = Array<UByte>(inferred.size) { i -> inferred[i].toUByte() }
         }
     }
     return vc

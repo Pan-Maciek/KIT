@@ -38,7 +38,14 @@ fun runEffects(s: Suite) {
     s.accepts("inferred effects", m)
     val vc = verifyImageContext(loadModule(m))
     if (!vc.errors.isEmpty()) return
-    val bits = inferEffects(vc)
+    val analysis = analyzeEffects(vc)
+    val bits = analysis.bits
+    val causes = explainEffects(analysis, 0)
+    require(causes[0].contains("root -> left -> right -> entry[1] print.i32"))
+    require(causes.pop().contains("recursive call cycle"))
+    effectFlowCases()
+    testEffectTargets()
+    testLocalEffects()
     for (i in 0..<bits.size) println("${vc.img.functions[i].name}: ${renderEffects(bits[i])}")
     effectImages(s)
 }
@@ -86,9 +93,39 @@ private fun effectImages(s: Suite) {
     require(verifyAndSummarize(img).isEmpty())
     require(img.storedEffects!![0].toInt() == 0)
 
+    // An older analysis can overestimate effects. Refresh it for inspection.
+    img.storedEffects = Array<UByte>(2) { i -> 63.toUByte() }
+    val conservative = try! readImage(encodeImage(img))
+    require(verifyAndSummarize(conservative).isEmpty())
+    require(conservative.storedEffects!![0].toInt() == 0)
     img.storedEffects = Array<UByte>(2) { i -> if (i == 0) 64.toUByte() else 0.toUByte() }
     s.rejectsImage("effects.reservedBit", "stale effect summary", try! readImage(encodeImage(img)))
     img.storedEffects = Array<UByte>(1)
     val malformed = try? readImage(encodeImage(img))
     require(malformed == null, "truncated effects section accepted")
+}
+
+// A backward edge need not be a cycle, and an unreachable loop cannot
+// prevent return. A handler can introduce a cycle absent from normal flow.
+private fun effectFlowCases() {
+    val m = IrModule()
+    val reordered = addFun(m, "reordered", "void", "", "")
+    addBlock(reordered, "entry").add(IrJmp("body"))
+    addBlock(reordered, "done").add(retVoid())
+    addBlock(reordered, "body").add(IrJmp("done"))
+    addBlock(reordered, "dead").add(IrJmp("dead"))
+
+    addInterface(m, "Exception")
+    val retry = addFun(m, "retry", "void", "x:ref<Exception>", "e:ref<Exception>")
+    addBlock(retry, "entry").add(IrJmp("body"))
+    addBlock(retry, "body").add(IrThrow("x"))
+    addBlock(retry, "caught").add(IrJmp("body"))
+    retry.handlers.add(IrHandler("Exception", "body", "body", "caught", "e"))
+
+    val vc = verifyImageContext(loadModule(m))
+    require(vc.errors.isEmpty())
+    val analysis = analyzeEffects(vc)
+    require(analysis.bits[0] == 0 && explainEffects(analysis, 0).isEmpty())
+    require((analysis.bits[1] and diverges) != 0)
+    require(explainEffects(analysis, 1).pop().contains("control-flow cycle"))
 }

@@ -1,0 +1,71 @@
+import kit.core.*
+
+private fun effectArrayReader(m: IrModule, kind: String) {
+    val block = addBlock(addFun(m, "read$kind", "i32", "a:ref<$kind<i32>>", "x:i32"), "entry")
+    block.add(binImm("x", "array.load.i32", "a", 0L))
+    block.add(ret("x"))
+}
+
+private fun effectFieldReader(m: IrModule, cls: String) {
+    val block = addBlock(addFun(m, "read$cls", "i32", "p:ref<$cls>", "x:i32"), "entry")
+    block.add(fieldLoad("x", "field.load.i32", "p", cls, "x"))
+    block.add(ret("x"))
+}
+
+fun testLocalEffects() {
+    val m = IrModule()
+    effectArrayReader(m, "ImmutableArray")
+    effectArrayReader(m, "ReadOnlyArray")
+    effectArrayReader(m, "Array")
+    addReadonlyField(addClass(m, "Stable", ""), "x", "i32")
+    addReadonlyField(addClass(m, "Legacy", ""), "x", "i32")
+    addField(addClass(m, "Mutable", ""), "x", "i32")
+    effectFieldReader(m, "Stable")
+    effectFieldReader(m, "Legacy")
+    effectFieldReader(m, "Mutable")
+
+    val fresh = addBlock(addFun(m, "Legacy::init", "ref<Legacy>", "", "p:ref<Legacy>; x:i32"), "entry")
+    fresh.add(newObject("p", "Legacy"))
+    fresh.add(constInt("x", "const.i32", 1L))
+    fresh.add(fieldStore("field.store.i32", "p", "Legacy", "x", "x"))
+    fresh.add(ret("p"))
+
+    val alias = addBlock(addFun(m, "alias", "void", "q:ref<Mutable>; x:i32", "p:ref<Mutable>"), "entry")
+    alias.add(newObject("p", "Mutable"))
+    alias.add(mov("p", "q"))
+    alias.add(fieldStore("field.store.i32", "p", "Mutable", "x", "x"))
+    alias.add(retVoid())
+
+    val freeze = addBlock(addFun(m, "freeze", "void", "a:ref<Array<i32>>", "b:ref<ImmutableArray<i32>>"), "entry")
+    freeze.add(IrUnary("b", irOpInfo("array.freeze"), "a"))
+    freeze.add(retVoid())
+
+    val native = IrFunction("replaceable", ty("i32"), BindingKind.Native)
+    native.bindingName = "kit.rt.intPopcount"
+    native.params.addAll(regs("x:i32"))
+    m.functions.add(native)
+    val exit = IrFunction("terminate", ty("void"), BindingKind.Intrinsic)
+    exit.bindingName = "exit"
+    exit.params.addAll(regs("status:i32"))
+    m.functions.add(exit)
+
+    val kind = addBlock(addFun(m, "isFrozen", "bool", "a:ref<ReadOnlyArray<i32>>", "b:bool"), "entry")
+    kind.add(IrTypeOp("b", irOpInfo("is.type"), "a", ty("ref<ImmutableArray<i32>>")))
+    kind.add(ret("b"))
+    val convert = addBlock(addFun(m, "truncate", "i32", "x:f64", "y:i32"), "entry")
+    convert.add(IrUnary("y", irOpInfo("f64.to.i32"), "x"))
+    convert.add(ret("y"))
+
+    val vc = verifyImageContext(loadModule(m))
+    if (!vc.errors.isEmpty()) panic(vc.errors[0])
+    val analysis = analyzeEffects(vc)
+    val bits = analysis.bits
+    require(bits[0] == traps && bits[1] == (reads or traps) && bits[2] == (reads or traps))
+    require(bits[3] == traps && bits[4] == (reads or traps) && bits[5] == (reads or traps))
+    require(bits[6] == (allocates or traps) && !analysis.stores[6])
+    require(bits[7] == (allocates or writes or traps) && analysis.stores[7])
+    require(bits[8] == (writes or traps) && analysis.stores[8])
+    require(bits[9] == allEffects && !analysis.stores[9])
+    require(bits[10] == (externalEffect or traps or diverges))
+    require(bits[11] == reads && bits[12] == 0)
+}

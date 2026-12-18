@@ -26,7 +26,9 @@ class WorkspaceSnapshot(
     val program: Program, val diags: Diagnostics, val index: AnalysisIndex,
     val fileUris: ArrayList<String>, val uriToFileId: HashMap<String, Int>,
     val openUris: ArrayList<String>, val firstUserFile: Int
-)
+) {
+    val effects = EffectCache(program, diags)
+}
 
 private class SnapshotBuilder {
     val program = Program()
@@ -216,10 +218,10 @@ class LspWorkspace {
             }
         }
         val index = analyzeProgram(b.program, b.diags)
-        warnWritingGetters(b.program, b.diags)
         val result = WorkspaceSnapshot(
             b.program, b.diags, index, b.fileUris, b.uriToFileId, b.openUris, firstUser
         )
+        result.effects.warnWritingGetters()
         val key = if (project == null) uri else root ?: uri
         snapshots[key] = result
         return result

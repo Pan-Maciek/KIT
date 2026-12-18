@@ -1,0 +1,102 @@
+import kit.core.*
+
+// An inherited default and a writing override, plus a generic trait call.
+// The latter must not pick up a same-named method from the first trait.
+fun testEffectTargets() {
+    val m = IrModule()
+    val base = addInterface(m, "Base")
+    addVirtual(base, "act", "", "void", "Base.act")
+    addBlock(addFun(m, "Base.act", "void", "self:ref<Base>", ""), "entry").add(retVoid())
+    addClass(m, "Inherits", "").ifaceImpls.add(IrIfaceImpl(IrQualName("Base", noTypes())))
+    val writer = addClass(m, "Writer", "")
+    addField(writer, "x", "i32")
+    val impl = IrIfaceImpl(IrQualName("Base", noTypes()))
+    impl.entries.add(IrIfaceEntry("act", IrSignature(noTypes()), declTarget("Writer.act", "ref<Writer>")))
+    writer.ifaceImpls.add(impl)
+    val body = addBlock(addFun(m, "Writer.act", "void", "self:ref<Writer>", "x:i32"), "entry")
+    body.add(constInt("x", "const.i32", 1L))
+    body.add(fieldStore("field.store.i32", "self", "Writer", "x", "x"))
+    body.add(retVoid())
+    val mixed = addBlock(addFun(m, "mixed", "void", "v:ref<Base>", ""), "entry")
+    mixed.add(callMember("", "call.iface", "Base", "act", "", "v"))
+    mixed.add(retVoid())
+
+    val generic = addInterface(m, "Generic")
+    generic.typeParams.add(IrTypeParam("T", null, false))
+    addVirtual(generic, "act", "", "#T", "")
+    val typed = IrIfaceImpl(IrQualName("Generic", tys("i32")))
+    typed.entries.add(IrIfaceEntry("act", IrSignature(noTypes()), declTarget("Number.act", "ref<Number>")))
+    addClass(m, "Number", "").ifaceImpls.add(typed)
+    val number = addBlock(addFun(m, "Number.act", "i32", "self:ref<Number>", "x:i32"), "entry")
+    number.add(constInt("x", "const.i32", 2L))
+    number.add(ret("x"))
+    val read = addBlock(addFun(m, "read", "i32", "v:ref<Generic<i32>>", "x:i32"), "entry")
+    read.add(callMember("x", "call.iface", "Generic<i32>", "act", "", "v"))
+    read.add(ret("x"))
+
+    val vc = verifyImageContext(loadModule(m))
+    if (!vc.errors.isEmpty()) panic(vc.errors[0])
+    val lookup = EffectTargets(vc)
+    val both = lookup.targets(2, vc.img.functions[2].blocks[0].instrs[0])!!
+    require(both.size() == 2 && 0 in both && 1 in both)
+    val one = lookup.targets(4, vc.img.functions[4].blocks[0].instrs[0])!!
+    require(one.size() == 1 && one[0] == 3)
+    val effects = analyzeEffects(vc)
+    require(effects.bits[2] == (writes or traps) && effects.stores[2])
+    require(effects.bits[4] == traps)
+    testClosureTargets()
+    testAnyEffects()
+}
+
+private fun testClosureTargets() {
+    val m = IrModule()
+    addBlock(addFun(m, "a", "void", "env:ref", ""), "entry").add(retVoid())
+    val loud = addBlock(addFun(m, "b", "void", "env:ref", "x:i32"), "entry")
+    loud.add(constInt("x", "const.i32", 1L))
+    loud.add(IrEffect(irOpInfo("print.i32"), IrArgs.of("x")))
+    loud.add(retVoid())
+    val fn = addFun(m, "choose", "void", "c:bool",
+        "f:ref<fn<() -> void>>; copy:ref<fn<() -> void>>")
+    addBlock(fn, "entry").add(IrBr("c", "a", "b"))
+    for (name in arrayOf("a", "b")) {
+        val branch = addBlock(fn, name)
+        branch.add(closureNew("f", name, "ref", ""))
+        branch.add(IrJmp("join"))
+    }
+    val join = addBlock(fn, "join")
+    join.add(mov("copy", "f"))
+    join.add(IrCall(null, irOpInfo("closure.call"), IrRegTarget("copy"), items("")))
+    join.add(retVoid())
+    val maybe = addBlock(addFun(m, "maybe", "void", "arg:ref<fn<() -> void>>", "f:ref<fn<() -> void>>"), "entry")
+    maybe.add(closureNew("f", "a", "ref", ""))
+    maybe.add(mov("f", "arg"))
+    maybe.add(IrCall(null, irOpInfo("closure.call"), IrRegTarget("f"), items("")))
+    maybe.add(retVoid())
+    val vc = verifyImageContext(loadModule(m))
+    if (!vc.errors.isEmpty()) panic(vc.errors[0])
+    val lookup = EffectTargets(vc)
+    val ins = vc.img.functions[2].blocks[3].instrs
+    val known = lookup.targets(2, ins[1])!!
+    require(known.size() == 2 && 0 in known && 1 in known)
+    require(lookup.targets(3, vc.img.functions[3].blocks[0].instrs[2]) == null)
+    val bits = inferEffects(vc)
+    require(bits[2] == (allocates or externalEffect or traps))
+    require(bits[3] == allEffects)
+}
+
+// Arrays and closure objects use TypeTable::adopt_any without declaring
+// implementations in the image. Preserve the effects of the default body.
+private fun testAnyEffects() {
+    val m = IrModule()
+    addVirtual(addInterface(m, "Any"), "act", "", "void", "Any.act")
+    val body = addBlock(addFun(m, "Any.act", "void", "self:ref<Any>", "x:i32"), "entry")
+    body.add(constInt("x", "const.i32", 1L))
+    body.add(IrEffect(irOpInfo("print.i32"), IrArgs.of("x")))
+    body.add(retVoid())
+    val action = addBlock(addFun(m, "act", "void", "a:ref<Array<i32>>", ""), "entry")
+    action.add(callMember("", "call.iface", "Any", "act", "", "a"))
+    action.add(retVoid())
+    val vc = verifyImageContext(loadModule(m))
+    if (!vc.errors.isEmpty()) panic(vc.errors[0])
+    require(inferEffects(vc)[1] == (externalEffect or traps))
+}

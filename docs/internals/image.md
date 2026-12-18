@@ -213,7 +213,9 @@ One `u8` per function in function-table order, with no count or padding inside t
 Bits 0–5 indicate possible writes, mutable reads, identity-visible allocations, external
 interactions, traps and divergence. Bits 6–7 must be zero. The Kit reader checks the
 section length. After verifying the IR, the [verifier](../../compiler/verify/VerifyModule.kit)
-recomputes every byte and rejects any mismatch. An absent section conveys no guarantees.
+recomputes every byte. It rejects missing effect bits and nonzero reserved bits.
+Older producers can conservatively set extra known bits. Inspection and fresh
+emission use the recomputed masks. An absent section conveys no guarantees.
 Linking and executable pruning discard the old table and recompute it before emission.
 The native loader skips this extension. Older version 32 images remain readable.
 

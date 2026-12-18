@@ -503,6 +503,7 @@ class QueryRequest(val subcommand: String, val target: String) {
     var file = ""
     var showAll = false
     var includeDecl = false
+    var explain = false
     var asJson = false
 }
 
@@ -533,24 +534,10 @@ fun queryExecute(snap: SemanticSnapshot, req: QueryRequest): QueryOutcome {
     }
 }
 
-private fun qryEffectTarget(program: Program, d: DefSite): FunSym? {
-    if (d.kind == AnalysisSymKind.Property) {
-        for (c in program.classes) {
-            if (c.isInstance() || c.fileId != d.fileId) continue
-            for (p in c.props) if (p.loc == d.nameSpan) return p.getter
-        }
-        return null
-    }
-    for (fn in program.funs) {
-        if (!fn.isInstance && fn.fileId == d.fileId && fn.decl?.loc == d.nameSpan) return fn
-    }
-    return null
-}
-
 private fun qryEffects(snap: SemanticSnapshot, req: QueryRequest, d: DefSite): QueryOutcome {
     if (snap.diags.hasErrors()) return qryError(req, "cannot infer effects until workspace errors are fixed")
     val program = snap.program
-    val fn = qryEffectTarget(program, d) ?:
+    val fn = effectTarget(program, d) ?:
         return qryError(req, "expected a function or computed property, got '${d.qualifiedName}'")
     if (fn.isAbstract) return qryError(req, "'${d.qualifiedName}' has no implementation")
 
@@ -559,9 +546,21 @@ private fun qryEffects(snap: SemanticSnapshot, req: QueryRequest, d: DefSite): Q
     if (idx < 0) return qryError(req, "no linked body for '${d.qualifiedName}'")
     val bits = analysis.effects.bits[idx]
     val effects = jsonArray()
-    for (name in effectNames(bits)) effects.add(name)
+    val names = effectNames(bits)
+    for (name in names) effects.add(name)
     val json = qryEnvelope(req).put("symbol", queryDefinitionJson(snap, d)).put("effects", effects)
-    return qryOk(req, json, "${d.qualifiedName}: ${renderEffects(bits)}\n")
+    val text = StringBuilder()
+    text.appendLine("${d.qualifiedName}: ${renderEffects(bits)}")
+    if (req.explain) {
+        val reasons = explainEffects(analysis.effects, idx)
+        val explanations = jsonObject()
+        for (i in 0..<names.size()) {
+            explanations.put(names[i], reasons[i])
+            text.appendLine("  ${names[i]}: ${reasons[i]}")
+        }
+        json.put("explanations", explanations)
+    }
+    return qryOk(req, json, text.toString())
 }
 
 // queryExecute with the options spelled out.
@@ -768,7 +767,7 @@ private fun qryImplementations(
 
 // Diagnostics of the workspace's own sources, sorted by file and position, without editing.
 private fun qryDiagnostics(snap: SemanticSnapshot, req: QueryRequest): QueryOutcome {
-    warnWritingGetters(snap.program, snap.diags)
+    EffectCache(snap.program, snap.diags).warnWritingGetters()
     val found = ArrayList<Diagnostic>()
     val ignored = HashMap<Int, Boolean>()
     for (d in snap.diags.allDiagnostics()) {
@@ -1159,6 +1158,7 @@ fun semanticLoadWorkspace(path: String): SemanticLoadResult {
 class QryOptions(val path: String?, val asJson: Boolean) {
     var showAll = false
     var includeDecl = false
+    var explain = false
     var check = false
     var diff = false
 }
@@ -1193,6 +1193,7 @@ fun runQuery(sub: String, target: String, o: QryOptions) {
     val req = QueryRequest(sub, target)
     req.showAll = o.showAll
     req.includeDecl = o.includeDecl
+    req.explain = o.explain
     req.asJson = o.asJson
     val p = o.path
     if (sub == "symbols" && p != null && isFile(p) && isSourceFile(p)) req.file = p

@@ -3,13 +3,36 @@
 import kit.collection.*
 import kit.core.*
 
-class WorkspaceEffects(private val vc: VerifyContext, val effects: EffectAnalysis) {
+internal fun effectTarget(program: Program, d: DefSite): FunSym? {
+    if (d.kind == AnalysisSymKind.Property) {
+        for (c in program.classes) {
+            if (c.isInstance() || c.fileId != d.fileId) continue
+            for (p in c.props) if (p.loc == d.nameSpan) return p.getter
+        }
+        return null
+    }
+    for (fn in program.funs) {
+        if (!fn.isInstance && fn.fileId == d.fileId && fn.decl?.loc == d.nameSpan) return fn
+    }
+    return null
+}
+
+// LSP snapshots keep just the index and summaries, releasing the linked image
+// and explanation graph after the first query.
+class EffectSummaries(
+    private val keys: HashMap<String, VerifyIndex>, val bits: Array<Int>, val stores: Array<Boolean>
+) {
     fun indexOf(fn: FunSym): Int {
         // Match the verifier's overload keys, including generic parameters and receivers.
         val params = irFunctionTarget(fn).sig.parts
         val sig = verifySignatureSuffix(params, irTypeParams(funAllTypeParams(fn), 0))
-        return vc.resolveFn(loweredBodyName(fn) + sig)
+        return keys[loweredBodyName(fn) + sig]?.at ?: -1
     }
+}
+
+class WorkspaceEffects(vc: VerifyContext, val effects: EffectAnalysis) {
+    val summaries = EffectSummaries(vc.fnKeys, effects.bits, effects.stores)
+    fun indexOf(fn: FunSym): Int = summaries.indexOf(fn)
 }
 
 internal fun workspaceEffects(program: Program): CompileError!WorkspaceEffects {
@@ -27,23 +50,45 @@ internal fun workspaceEffects(program: Program): CompileError!WorkspaceEffects {
     return WorkspaceEffects(vc, analyzeEffects(vc))
 }
 
-// Keep broken workspaces usable, and avoid lowering unless a user-defined
-// computed val actually needs the lint. One analysis serves all getters.
-internal fun warnWritingGetters(program: Program, diags: Diagnostics) {
-    if (diags.hasErrors()) return
-    val candidates = ArrayList<PropSym>()
-    for (c in program.classes) {
-        if (c.isInstance() || !semanticIsUserFile(program, c.fileId)) continue
-        for (p in c.props) {
-            if (p.isVal && p.getter != null && p.decl?.getter?.body != null) candidates.add(p)
+class EffectCache(private val program: Program, private val diags: Diagnostics) {
+    private var attempted = false
+    private var cached: EffectSummaries? = null
+
+    private fun summaries(): EffectSummaries? {
+        if (!attempted && !diags.hasErrors()) {
+            attempted = true
+            val result = try? workspaceEffects(program)
+            cached = result?.summaries
         }
+        return cached
     }
-    if (candidates.isEmpty()) return
-    val analysis = try? workspaceEffects(program) ?: return
-    for (p in candidates) {
-        val idx = analysis.indexOf(p.getter!!)
-        if (idx >= 0 && analysis.effects.stores[idx]) {
-            diags.warning(p.loc, "getter for '${p.name}' may write to memory", "getter-writes")
+
+    fun hover(d: DefSite): String? {
+        val fn = effectTarget(program, d) ?: return null
+        if (fn.isAbstract) return null
+        val analysis = summaries() ?: return null
+        val idx = analysis.indexOf(fn)
+        return if (idx < 0) null else renderEffects(analysis.bits[idx])
+    }
+
+    // Keep broken workspaces usable, and avoid lowering unless a user-defined
+    // computed val actually needs the lint. One analysis serves all getters.
+    fun warnWritingGetters() {
+        if (diags.hasErrors()) return
+        val candidates = ArrayList<PropSym>()
+        for (c in program.classes) {
+            if (c.isInstance() || !semanticIsUserFile(program, c.fileId)) continue
+            for (p in c.props) {
+                if (p.isVal && p.getter != null && p.decl?.getter?.body != null) candidates.add(p)
+            }
+        }
+        if (candidates.isEmpty()) return
+        val analysis = summaries() ?: return
+        for (p in candidates) {
+            val idx = analysis.indexOf(p.getter!!)
+            if (idx >= 0 && analysis.stores[idx]) {
+                diags.warning(p.loc, "getter for '${p.name}' may write to memory", "getter-writes")
+            }
         }
     }
 }

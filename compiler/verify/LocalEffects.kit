@@ -1,0 +1,113 @@
+// Local effects of verified instructions. Calls take their effects from the
+// linked graph. Missing summaries and new opcodes must fail closed.
+import kit.collection.*
+import kit.core.*
+
+// Native handlers, including kit.rt.*, can be replaced by Vm::register_native.
+// No name or signature establishes the implementation of a Native or C call.
+internal fun externEffects(fn: ImgFunction): Int {
+    if (fn.bindingKind == BindingKind.Intrinsic && lookupIntrinsic(fn.bindingName) == Intrinsic.Exit)
+        return externalEffect or traps or diverges
+    return allEffects
+}
+
+internal class LocalEffects(private val vc: VerifyContext) {
+    // Primary constructors bypass the no-escape proof. Even another function
+    // may be handed a partly initialized object by C::init or an immortal init.
+    private val legacy = HashSet<String>()
+
+    init {
+        for (fn in vc.img.functions) {
+            if (fn.name.endsWith("::init")) legacy.add(fn.name.substring(0, fn.name.length - 6))
+        }
+    }
+
+    private fun stable(c: ImgClass): Boolean = c.immortalCount == 0 && c.name !in legacy
+
+    // A straight-line initialization sequence: follow the receiver back to an
+    // allocation through constants and stores into that same receiver. Stop at
+    // every possible alias, escape, redefinition or block edge. The lookback
+    // limit keeps long runs of stores linear and only loses precision.
+    private fun fresh(block: ImgBlock, index: Int, receiver: Int): Boolean {
+        var i = index
+        while (i > 0 && index - i < 32) {
+            val ins = block.instrs[--i]
+            when (ins.op) {
+                Opcode.New, Opcode.NewInline, Opcode.ArrayNew -> return ins.dst == receiver
+                Opcode.ConstI32, Opcode.ConstI64, Opcode.ConstF64, Opcode.ConstNull, Opcode.ConstBool,
+                Opcode.ConstStr -> { if (ins.dst == receiver) return false }
+                Opcode.FieldStore, Opcode.FieldArrayStore, Opcode.ArrayStore ->
+                    { if (ins.a != receiver || ins.c == receiver) return false }
+                else -> return false
+            }
+        }
+        return false
+    }
+
+    fun instructionEffects(caller: Int, block: Int, index: Int): Int {
+        val fn = vc.img.functions[caller]
+        val bb = fn.blocks[block]
+        val ins = bb.instrs[index]
+        return when (ins.op) {
+            // String literals are references into the image's constant pool.
+            Opcode.ConstI32, Opcode.ConstI64, Opcode.ConstBool, Opcode.ConstF64, Opcode.ConstNull,
+            Opcode.ConstStr, Opcode.Default, Opcode.Mov, Opcode.Add, Opcode.Sub, Opcode.Mul,
+            Opcode.Neg, Opcode.And, Opcode.Or, Opcode.Xor, Opcode.Not, Opcode.Shl, Opcode.Shr,
+            Opcode.Ushr, Opcode.Eq, Opcode.Ne, Opcode.Lt, Opcode.Le, Opcode.Gt, Opcode.Ge,
+            Opcode.Hash, Opcode.I32ToI64, Opcode.I64ToI32, Opcode.I32ToF64, Opcode.I64ToF64,
+            Opcode.F64ToI32, Opcode.F64ToI64, Opcode.I32ToI8, Opcode.I32ToU8, Opcode.I32ToI16,
+            Opcode.I32ToU16, Opcode.I32ToChar, Opcode.I32ToU32, Opcode.U32ToI32, Opcode.I64ToU64,
+            Opcode.U64ToI64, Opcode.U32ToI64, Opcode.U32ToU64, Opcode.U64ToU32, Opcode.U32ToF64,
+            Opcode.U64ToF64, Opcode.F64ToU32, Opcode.F64ToU64, Opcode.Jmp, Opcode.Br,
+            Opcode.Switch, Opcode.Ret, Opcode.RetErr, Opcode.OptNone, Opcode.OptLift,
+            Opcode.OptIsNone, Opcode.RefLocal -> 0
+            Opcode.IsType, Opcode.Cast -> {
+                // A freeze changes the result of an array kind test on the same identity.
+                val target = fn.typeOps[ins.imm]
+                val check = if (ins.op == Opcode.Cast) traps else 0
+                if (verifyIsArray(target) && verifyArrayKind(target) != ArrayKind.ReadOnly) check or reads else check
+            }
+            Opcode.Div, Opcode.Rem -> if (ins.mod == TypeKind.F64) 0 else traps
+            Opcode.Trap, Opcode.NonNull, Opcode.ArrayLen,
+            Opcode.FieldArrayLen, Opcode.StringLen, Opcode.OptUnwrap, Opcode.ClosureCap,
+            Opcode.RefField, Opcode.RefElem, Opcode.RefView -> traps
+            Opcode.New, Opcode.NewInline, Opcode.ArrayNew, Opcode.ClosureNew -> allocates or traps
+            // The first throw can install an allocated stack trace on the exception.
+            Opcode.Throw -> reads or writes or allocates or traps
+            Opcode.Print -> externalEffect or traps
+            Opcode.ArrayLoad -> {
+                // A ReadOnlyArray view may still alias a mutable array.
+                val kind = verifyArrayKind(fn.regs[ins.a].type)
+                if (kind == ArrayKind.Immutable) traps else reads or traps
+            }
+            Opcode.FieldArrayLoad -> {
+                val cls = vc.img.classes[vc.findClass(verifyClassName(fn.regs[ins.a].type))]
+                val field = cls.fields[inlineFieldIndex(cls)]
+                if (stable(cls) && verifyArrayKind(field.type) == ArrayKind.Immutable) traps else reads or traps
+            }
+            Opcode.FieldLoad -> {
+                val info = vc.fnInfos[caller]
+                val cls = vc.img.classes[info.memberClassIndices[ins.imm]]
+                val field = cls.fields[info.memberFieldIndices[ins.imm]]
+                if (stable(cls) && field.readonly) traps else reads or traps
+            }
+            Opcode.RefLoad -> reads or traps
+            Opcode.RefStore -> writes or traps or explicitStore
+            // Freezing rewrites the array header in place.
+            Opcode.ArrayFreeze, Opcode.FieldStore, Opcode.FieldArrayStore, Opcode.ArrayStore ->
+                if (fresh(bb, index, ins.a)) traps else writes or traps or explicitStore
+            // Lazy initialization can transitively invoke arbitrary code.
+            Opcode.GlobalLoad, Opcode.GlobalStore -> {
+                val global = vc.img.globals[vc.fnInfos[caller].globalIndices[ins.imm]]
+                val init = if (global.init.isEmpty()) 0 else allEffects
+                if (ins.op == Opcode.GlobalStore) init or writes or explicitStore else init or reads or traps
+            }
+            Opcode.ConstObj, Opcode.ConstEntries -> {
+                val cls = vc.img.classes[vc.fnInfos[caller].memberClassIndices[ins.imm]]
+                if (cls.immortalInit.isEmpty()) 0 else allEffects
+            }
+            // Includes unresolved calls and runtime-only quickened operations.
+            else -> allEffects
+        }
+    }
+}

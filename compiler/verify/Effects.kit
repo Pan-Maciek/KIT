@@ -2,17 +2,17 @@
 import kit.collection.*
 import kit.core.*
 
-private val writes = 1
-private val reads = 2
-private val allocates = 4
-private val externalEffect = 8
-private val traps = 16
-private val diverges = 32
-private val allEffects = 63
+internal val writes = 1
+internal val reads = 2
+internal val allocates = 4
+internal val externalEffect = 8
+internal val traps = 16
+internal val diverges = 32
+internal val allEffects = 63
 
 // Diagnostic evidence only. Propagate it alongside the six may-effects, but
 // never infer a concrete store from an unknown call's conservative summary.
-private val explicitStore = 64
+internal val explicitStore = 64
 
 fun effectNames(bits: Int): ArrayList<String> {
     val names = ArrayList<String>()
@@ -30,73 +30,149 @@ fun renderEffects(bits: Int): String {
     return if (names.isEmpty()) "none" else joinToString(names, ", ")
 }
 
-// Direct calls are handled by the graph below. Leave dispatch, global
-// initialization and unaudited operations at the conservative default.
-private fun localEffects(op: Opcode): Int = when (op) {
-    Opcode.ConstI32, Opcode.ConstI64, Opcode.ConstBool, Opcode.ConstF64, Opcode.ConstNull,
-    Opcode.Mov, Opcode.Add, Opcode.Sub, Opcode.Mul, Opcode.Neg, Opcode.And, Opcode.Or,
-    Opcode.Xor, Opcode.Not, Opcode.Shl, Opcode.Shr, Opcode.Ushr, Opcode.Eq, Opcode.Ne,
-    Opcode.Lt, Opcode.Le, Opcode.Gt, Opcode.Ge, Opcode.I32ToI64, Opcode.I64ToI32,
-    Opcode.Jmp, Opcode.Br, Opcode.Switch, Opcode.Ret, Opcode.RetErr -> 0
-    Opcode.Div, Opcode.Rem, Opcode.Trap, Opcode.Throw, Opcode.NonNull, Opcode.Cast,
-    Opcode.ArrayLen, Opcode.StringLen, Opcode.OptUnwrap -> traps
-    Opcode.FieldLoad, Opcode.ArrayLoad, Opcode.FieldArrayLoad, Opcode.RefLoad -> reads or traps
-    Opcode.FieldStore, Opcode.ArrayStore, Opcode.FieldArrayStore, Opcode.RefStore -> writes or traps or explicitStore
-    Opcode.GlobalStore -> allEffects or explicitStore
-    Opcode.ArrayNew, Opcode.ClosureNew -> allocates or traps
-    Opcode.Print -> externalEffect or traps
-    else -> allEffects
-}
-
 // Only final linked images carry summaries. Never overwrite an incoming
 // claim before the verifier has checked it, including reserved bits.
-fun verifyAndSummarize(img: ImgImage): ArrayList<String> {
-    val vc = verifyImageContext(img)
-    if ((img.flags and kFlagPart) != 0u) vc.errors.add("link module parts before inferring effects")
-    if (vc.errors.isEmpty() && img.storedEffects == null) {
-        val bits = inferEffects(vc)
-        img.storedEffects = Array<UByte>(bits.size) { i -> bits[i].toUByte() }
-    }
-    return vc.errors
-}
+fun verifyAndSummarize(img: ImgImage): ArrayList<String> = verifyImageContext(img, true).errors
 
 // Reuse the verifier's overload resolution. Only call after successful verification.
-internal fun inferEffects(vc: VerifyContext): Array<Int> = analyzeEffects(vc).bits
+internal fun inferEffects(vc: VerifyContext): Array<Int> = analyzeEffects(vc, false).bits
 
-class EffectAnalysis(val bits: Array<Int>, val stores: Array<Boolean>)
+// The first witness for a bit is either a local instruction, an extern,
+// a CFG cycle or an edge to another function with the same effect.
+class EffectWitness(val callee: Int, val block: Int, val index: Int, val unknown: Boolean)
 
-internal fun analyzeEffects(vc: VerifyContext): EffectAnalysis {
+class EffectAnalysis(val img: ImgImage, explain: Boolean) {
+    val bits = Array<Int>(img.functions.size())
+    val stores = Array<Boolean>(img.functions.size())
+    val witnesses = arrayOfNulls<EffectWitness>(if (explain) img.functions.size() * 6 else 0)
+
+    fun add(fn: Int, mask: Int, callee: Int, block: Int, index: Int) {
+        val added = mask and bits[fn].inv()
+        if (added == 0) return
+        bits[fn] = bits[fn] or added
+        if (witnesses.size == 0 || (added and allEffects) == 0) return
+        val witness = EffectWitness(callee, block, index, mask == allEffects)
+        for (bit in 0..<6) {
+            if ((added and (1 shl bit)) != 0) witnesses[fn * 6 + bit] = witness
+        }
+    }
+}
+
+// One chain per reported effect. Recursive edges can form a cycle, so stop
+// on the first repeated function. Format lazily, only for --explain.
+fun explainEffects(analysis: EffectAnalysis, idx: Int): ArrayList<String> {
+    val out = ArrayList<String>()
+    for (bit in 0..<6) {
+        if ((analysis.bits[idx] and (1 shl bit)) == 0) continue
+        val path = ArrayList<String>()
+        val seen = HashSet<Int>()
+        var i = idx
+        while (true) {
+            val fn = analysis.img.functions[i]
+            path.add(fn.name)
+            if (!seen.add(i)) {
+                path.add("recursive call cycle")
+                break
+            }
+            val w = analysis.witnesses[i * 6 + bit]!!
+            if (w.callee >= 0) {
+                i = w.callee
+                continue
+            }
+            if (w.block < 0) path.add("extern ${fn.binding()}")
+            else {
+                val block = fn.blocks[w.block]
+                if (w.index < 0) path.add("control-flow cycle at ${block.label}")
+                else {
+                    val op = block.instrs[w.index].info.name
+                    val note = if (w.unknown) " (conservative)" else ""
+                    path.add("${block.label}[${w.index}] $op$note")
+                }
+            }
+            break
+        }
+        out.add(joinToString(path, " -> "))
+    }
+    return out
+}
+
+// Iterative depth-first traversal. A target already on the active path
+// closes a cycle. Negative stack entries finish blocks after their children.
+private fun effectFlow(fn: ImgFunction, analysis: EffectAnalysis, caller: Int): Array<Int> {
+    val state = Array<Int>(fn.blocks.size())
+    val stack = ArrayList<Int>()
+    val successors = ArrayList<Int>()
+    stack.add(0)
+    while (!stack.isEmpty()) {
+        val b = stack.pop()
+        if (b < 0) {
+            state[b.inv()] = 2
+            continue
+        }
+        if (state[b] == 1) analysis.add(caller, diverges, -1, b, -1)
+        if (state[b] != 0) continue
+        state[b] = 1
+        stack.add(b.inv())
+        collectSuccessors(fn, fn.blocks[b], successors)
+        for (target in successors) stack.add(target)
+        for (h in fn.handlers) {
+            if (b >= h.startBlock && b < h.endBlock) stack.add(h.handlerBlock)
+        }
+    }
+    return state
+}
+
+internal fun analyzeEffects(vc: VerifyContext): EffectAnalysis = analyzeEffects(vc, true)
+
+private fun analyzeEffects(vc: VerifyContext, explain: Boolean): EffectAnalysis {
+    val result = EffectAnalysis(vc.img, explain)
+    val dispatch = EffectTargets(vc)
+    val local = LocalEffects(vc)
     val functions = vc.img.functions
     val n = functions.size()
-    val bits = Array<Int>(n)
+    val bits = result.bits
     val pending = Array<Int>(n)
     val callers = Array<ArrayList<Int>>(n) { i -> ArrayList<Int>() }
-    val successors = ArrayList<Int>()
     val work = ArrayList<Int>()
     for (i in 0..<n) {
         val fn = functions[i]
-        if (fn.isExtern) bits[i] = allEffects
-        // Every CFG cycle has a non-forward edge. Include exception edges
-        // conservatively, even if the protected code cannot actually throw.
-        for (h in fn.handlers) if (h.handlerBlock < h.endBlock) bits[i] = bits[i] or diverges
+        if (fn.isExtern) {
+            result.add(i, externEffects(fn), -1, -1, -1)
+            work.add(i)
+            continue
+        }
+        val reachable = effectFlow(fn, result, i)
         for (b in 0..<fn.blocks.size()) {
+            if (reachable[b] == 0) continue
             val block = fn.blocks[b]
-            collectSuccessors(fn, block, successors)
-            for (s in successors) if (s <= b) bits[i] = bits[i] or diverges
-            for (ins in block.instrs) {
-                if (ins.op == Opcode.Call || ins.op == Opcode.CallTry) {
+            for (j in 0..<block.instrs.size()) {
+                val ins = block.instrs[j]
+                val op = plainCall(ins.op)
+                if (op == Opcode.Call) {
                     val target = vc.fnInfos[i].callCalleeIndices[ins.imm]
                     callers[target].add(i)
                     pending[i]++
+                } else if (op == Opcode.CallIface || op == Opcode.ClosureCall) {
+                    val targets = dispatch.targets(i, ins)
+                    if (targets == null) result.add(i, allEffects, -1, b, j)
+                    else {
+                        // Receiver checks can trap independently of the selected body.
+                        result.add(i, traps, -1, b, j)
+                        for (target in targets) {
+                            callers[target].add(i)
+                            pending[i]++
+                        }
+                    }
                 } else {
-                    bits[i] = bits[i] or localEffects(ins.op)
+                    result.add(i, local.instructionEffects(i, b, j), -1, b, j)
                 }
             }
         }
         if (pending[i] == 0) work.add(i)
     }
 
-    // Peel leaves. Exactly the functions that can reach recursion remain.
+    // Peel leaves. Every remaining caller can follow an edge to another
+    // remaining function, giving a concrete path to a recursive cycle.
     var cursor = 0
     while (cursor < work.size()) {
         val callee = work[cursor++]
@@ -106,26 +182,25 @@ internal fun analyzeEffects(vc: VerifyContext): EffectAnalysis {
         }
     }
     work.clear()
-    for (i in 0..<n) {
-        if (pending[i] != 0) bits[i] = bits[i] or diverges
-        if (bits[i] != 0) work.add(i)
+    for (callee in 0..<n) {
+        if (pending[callee] == 0) continue
+        for (caller in callers[callee]) result.add(caller, diverges, callee, -1, -1)
     }
-    // Union to a fixed point, including effects inside recursive components.
+    for (i in 0..<n) if (bits[i] != 0) work.add(i)
+
+    // Each bit only changes once per function, including store evidence.
     cursor = 0
     while (cursor < work.size()) {
         val callee = work[cursor++]
         for (caller in callers[callee]) {
-            val merged = bits[caller] or bits[callee]
-            if (bits[caller] != merged) {
-                bits[caller] = merged
-                work.add(caller)
-            }
+            val before = bits[caller]
+            result.add(caller, bits[callee], callee, -1, -1)
+            if (bits[caller] != before) work.add(caller)
         }
     }
-    val stores = Array<Boolean>(n)
     for (i in 0..<n) {
-        stores[i] = (bits[i] and explicitStore) != 0
+        result.stores[i] = (bits[i] and explicitStore) != 0
         bits[i] = bits[i] and allEffects
     }
-    return EffectAnalysis(bits, stores)
+    return result
 }

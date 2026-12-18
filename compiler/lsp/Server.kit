@@ -163,10 +163,11 @@ private fun lspFormat(src: SourceText): JsonArray {
     return edits
 }
 
-private fun lspHover(src: SourceText, info: HoverInfo): JsonObject {
+private fun lspHover(src: SourceText, info: HoverInfo, effects: String?): JsonObject {
     var markdown = "```kit\n" + info.signature + "\n```"
     if (!info.errorSetText.isEmpty() && info.signature.indexOf(info.errorSetText) < 0)
         markdown = markdown + "\n\nErrors: `" + info.errorSetText + "`"
+    if (effects != null) markdown = markdown + "\n\nPossible effects: `$effects`"
     if (!info.docComment.isEmpty()) markdown = markdown + "\n\n" + info.docComment
     val contents = jsonObject().put("kind", "markdown").put("value", markdown)
     return jsonObject().put("contents", contents).put("range", lspRange(src, info.span))
@@ -293,7 +294,8 @@ class LspServer {
         val offset = lspOffset(src, pos)
         if (method == "textDocument/hover") {
             val info = s.index.hoverAt(fileId, offset) ?: return JsonNull()
-            return lspHover(src, info)
+            val d = s.index.definitionAt(fileId, offset)
+            return lspHover(src, info, if (d == null) null else s.effects.hover(d))
         }
         val target = s.index.definitionAt(fileId, offset) ?: return JsonNull()
         return lspLocation(s, target.nameSpan) ?: return JsonNull()
