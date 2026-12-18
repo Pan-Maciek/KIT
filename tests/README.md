@@ -10,6 +10,7 @@ Tests are grouped by the subsystem that owns the behavior. Start with the
 | `compiler/` | `.k` syntax, semantics, diagnostics and end-to-end source cases |
 | `ir/` | Native IR types, constants and UTF-8 validation |
 | `tooling/` | Kit tests compiled with the compiler and driver for source text, diagnostics, formatting, docs, queries, refactoring and LSP |
+| `diagnostics/` | Compile-error cases written in Kit: `assertRejects(src, message)` / `compileErr(src)` from `DiagHarness.k` compile a snippet against std and check the diagnostics |
 | `verify/` | IR verifier cases, written in Kit |
 | `language/` | `@Test` cases for language semantics and std behaviour |
 | `runtime/` | Layout, objects, allocation and GC |
@@ -23,6 +24,10 @@ Tests are grouped by the subsystem that owns the behavior. Start with the
 `language/*.k` files are compiled together in one `kit test` invocation; each
 `@Test` runs in a fresh in-process VM. Use `captureOutput { ... }` from
 `kit.test` to assert printed output instead of creating a separate program.
+
+`diagnostics/*.k` run as the CTest test `diagnostics` (compiler sources + `StdPaths.k`, from the
+repo root), once per `kit test` like `tooling`. Port a C++ `compile_err` / `rejects` case there
+instead of adding it to `compiler/*.cpp`.
 
 `test.h` provides `TEST`, `CHECK`, `CHECK_EQ` and `REQUIRE`; `test_main.cpp`
 discovers registered C++ cases. Put a regression beside related cases and use a

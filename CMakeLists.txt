@@ -356,6 +356,13 @@ kit_k_test(tooling "16 passed, 0 failed\n$" test ${KIT_COMPILER_SOURCES}
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/fixtures/StdPaths.k" ${KIT_TOOLING_TESTS})
 set_tests_properties(tooling PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
+# Compile-diagnostic tests (ported from tests/compiler/*.cpp): each case compiles a snippet
+# against std read from disk and checks the compiler's diagnostics.
+file(GLOB KIT_DIAGNOSTIC_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/diagnostics/*.k")
+kit_k_test(diagnostics "passed, 0 failed\n$" test ${KIT_COMPILER_SOURCES}
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/fixtures/StdPaths.k" ${KIT_DIAGNOSTIC_TESTS})
+set_tests_properties(diagnostics PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
 # Kit-language behavioural tests: one `kit test` invocation compiles every file
 # once and runs each `@Test` in a fresh in-process VM; GC stress is the same suite.
 file(GLOB KIT_LANGUAGE_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/*.k")
