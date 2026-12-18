@@ -2,7 +2,7 @@
 
 **Proposed sequence.** No phase is implemented by this document. The
 [roadmap](../roadmap.md) owns overall priority. The specifications are
-[lifetimes](lifetimes.md), [allocators](allocators.md) and [context](context.md).
+[lifetimes](lifetimes.md), [references and spans](spans.md), [allocators](allocators.md) and [context](context.md).
 Each phase includes its acceptance checks. Keep incomplete features out of
 production compiler sources until the bootstrap seed supports them.
 

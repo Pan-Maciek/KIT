@@ -1,6 +1,6 @@
 # Scoped types and lexical lifetimes
 
-**Design, not implemented.** Examples sketch future syntax. See the
+**Design, not implemented.** See [references and spans](spans.md). Examples sketch future syntax. See the
 [implementation plan](scoped-plan.md), [allocators](allocators.md) and
 [context inference](context.md). Earlier [struct](../language/structs.md) and
 [memory](../internals/memory.md#ref-structs) plans call scoped structs `ref struct`.
