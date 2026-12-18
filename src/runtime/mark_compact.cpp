@@ -204,10 +204,17 @@ class MarkCompactor {
   void compact() {
     std::byte* const new_top = heap_.old_begin_ + live_words_ * 8;
     if (new_top > heap_.old_top_) KIT_ASAN_UNPOISON(heap_.old_top_, static_cast<std::size_t>(new_top - heap_.old_top_));
+    // The dense prefix: leading blocks of the old generation in which every
+    // word is live. Nothing before the first dead word moves, and the card
+    // crossing entries recorded for those objects (and for the cards an object
+    // starting there reaches into) are still right, so the walk starts after it.
+    std::size_t dense = 0;
+    if (!ranges_.empty() && ranges_[0].first == 0)
+      while (dense < ranges_[0].last && live_[dense] == ~uint64_t{0}) ++dense;
     // In address order every object moves down (or stays), onto memory that
     // holds nothing still to be moved.
     for (const Blocks& r : ranges_) {
-      for (std::size_t b = r.first; b < r.last; ++b) {
+      for (std::size_t b = r.first == 0 ? dense : r.first; b < r.last; ++b) {
         for_each_marked(b, [&](std::size_t word) {
           std::byte* from = base_ + word * 8;
           std::byte* to = new_address(word);

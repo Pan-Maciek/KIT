@@ -482,6 +482,13 @@ void Heap::verify() {
         const auto word = static_cast<std::size_t>(p - base) / 8;
         starts[word / 64] |= uint64_t{1} << (word % 64);
       }
+      if (begin == old_begin_) {
+        // Card scanning starts at the object that covers a card's first byte.
+        constexpr std::size_t kCard = std::size_t{1} << kCardShift;
+        const auto off = static_cast<std::size_t>(p - old_begin_);
+        for (std::size_t c = (off + kCard - 1) >> kCardShift; (c << kCardShift) < off + size; ++c)
+          if (crossing_.as<uint32_t>()[c] != off / 8) gc_fatal("verify: stale card crossing entry");
+      }
       p += size;
     }
   }
