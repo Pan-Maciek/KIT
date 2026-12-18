@@ -18,8 +18,7 @@ the address. Read-only access is shallow. Other aliases may mutate the object.
 Propose an implicit conversion from mutable to read-only with the same T.
 
 For example, the runtime could lend a method description and a separate
-instruction sequence for one synchronous compilation. This sketch omits
-any required unsafe marker pending the safety decision.
+instruction sequence for one synchronous compilation.
 
 ```kotlin
 fun inspect(method: Ptr<MethodInfo>, code: Span<Instruction>) {
@@ -38,7 +37,9 @@ A pointer grants access to exactly one T. No pointer indexing, including
 `p[0]`, arithmetic, byte offsets or pointer subtraction. No public operation
 widens a pointer into a span by supplying a length. Use [span indexing and
 slicing](spans.md) for sequences. Defer casts and integer conversions.
-Whole-value reads and writes for scalar pointees still need a spelling.
+For scalar pointees, `val n = p.value` reads and `p.value = n` writes through
+a mutable pointer. Reserve this synthetic property for scalars. On a struct,
+`p.value` accesses the actual field named `value`, if present.
 
 ## Where addresses come from
 
@@ -60,15 +61,43 @@ may yield an empty span without dereferencing a null base. No arithmetic
 check proves that a foreign allocation actually exists. Limit the view to the
 borrow agreed with the owner and reject escapes under the scoped rules.
 
-## Safety decision still open
+## Native trust boundary
 
-A native owner can free an object while Kit retains a copy of its pointer.
-Non-nullability and the single-object rule cannot prevent that. The proposed
-default is to require unsafe authorization for raw dereferences, including
-implicit field loads and stores through dot syntax. Keep checks for nullability,
-mutability and managed storage in force. Decide how to mark trusted code and
-verify the boundary before enabling dereference in ordinary programs.
+Start without `unsafe` blocks. Keep nullability, mutability and managed storage
+restrictions in force. A copied address does not extend an allocation's life.
+The binding must guarantee validity through the last access. For temporary
+loans, require a compiler-enforced non-escape rule or expose a scoped view
+instead. Reject unproven loans from safe interfaces. A declaration alone
+cannot prevent C from freeing the target early.
 
 Defer a lifetime-checked scoped pointer type. Revisit it if a concrete use
 case cannot be expressed with a borrowed `ref T`, `ref mut T` or span.
 Design function pointers and calling conventions separately after v1.
+
+## Proposed GC ownership of C allocations
+
+Let a trusted binding declare an owned result and its matching native
+destructor. C transfers one cleanup obligation on success. The payload stays
+at its native address. Kit creates one GC-traced `ManagedPtr<T>` owner shared
+by all aliases. Map NULL to null without registering cleanup. If wrapping
+fails after transfer, release the allocation exactly once. Do not expose
+adoption of arbitrary copyable pointers, which would permit double ownership.
+
+Start with read-only access. Keep the owner rooted through the last load and
+the entire synchronous C call, including safepoints. Do not expose a detachable
+raw pointer. A borrowed view must keep the owner alive until the borrow ends.
+C must neither free nor retain a synchronous loan. Native references are
+invisible to Kit's collector. Forbid managed references in the native payload
+and keep the owner out of unscanned arenas.
+
+Reuse the [NativeBuffer reclamation model](c-interop.md#wrapper-representation-and-reclamation)
+with a registered destructor per allocation. Track the weak owner across GC
+moves and drain unreachable entries after collection or at heap teardown.
+Require a nonthrowing native cleanup routine valid on the draining thread,
+without Kit callbacks or dependence on unloaded code. Account for native
+memory pressure where sizes are known. Reclamation can be delayed until GC.
+Keep deterministic cleanup and ownership transfer on `NativeHandle` initially.
+
+Test multiple aliases, the last use during a collecting C call, failed owner
+registration, null results, repeated collections and teardown. Verify exactly
+one destructor call per successful transfer, including failure paths.
