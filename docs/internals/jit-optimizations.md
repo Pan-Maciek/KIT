@@ -40,6 +40,7 @@ the body (`src/jit/inliner.cpp`, `src/jit/ssa.cpp`).
 | Guarded devirtualization | `call.iface` seen with one receiver class: compare MethodTable, direct call | `KIT_BET_SAMPLES` | `jit_deopt` |
 | Branch pruning | a `br` that always went one way: the other edge is a deopt | `KIT_BET_SAMPLES` | `jit_deopt` |
 | Inlining | small direct callees, including generic instantiations (<= 40 instructions, <= 200 per body) merged into a view | `KIT_INLINE=0` | `jit_inline`, `jit_generic_inlining`, `jit_inline_cold_generic_call` |
+| Nested and exact-receiver inlining | in a body without loops, up to 3 more rounds of inline + SSA: the calls the merged code brings, and `call.iface`s whose receiver SSA proved to be a fresh or immortal object (`FnBody::exact_receiver`), with the target the class dispatches to. A trait's constructor, its field setters and getters on a `new C` then become `field.store` / `field.load` that SSA sees. Stack traces keep a frame per inlined call (`InlineScope::parent`) | `KIT_INLINE=0` | `trait_dispatch_exact_receivers`, `jit_tier_up` |
 
 ### SSA (T2/T3 views; on by default, `KIT_SSA=0` turns it off)
 
@@ -47,6 +48,7 @@ the body (`src/jit/inliner.cpp`, `src/jit/ssa.cpp`).
 |---|---|---|
 | Copy propagation, phi merging | `mov` and phis with one distinct argument disappear | `ssa_construction` |
 | Local value numbering | reuse identical pure binary expressions and array lengths within a block. Field and array element loads also require no intervening memory barrier (including stores, calls and allocations) | `jit_ssa_local_value_numbering` |
+| Store-to-load forwarding | a load of `o.f` after a store to `o.f` (same object, looking through copies that only change the static type) is the stored value. A store to a field invalidates only loads of that field, whatever the object; calls, allocations and array stores still invalidate all loads. The tables follow the dominator tree into blocks with one predecessor, so they survive the straight lines inlining leaves; constants forwarded this way fold | `jit_ssa_store_to_load_forwarding` |
 | Dead code | unread pure instructions are removed (anything that can trap or has effects stays) | `ssa_construction` |
 | Register sharing | registers assigned by interference and coloring, so views often need fewer registers than the original | `jit_inline` |
 | Constant folding | i32 / i64 operations on constants evaluated (never one that traps) | `jit_ssa_fold` |

@@ -13,6 +13,7 @@
 
 #include "ir/op.h"
 #include "ir/printer.h"
+#include "ir/successors.h"
 #include "jit/inliner.h"
 #include "jit/share/analysis.h"
 #include "jit/share/backend.h"
@@ -365,38 +366,59 @@ void JitImpl::promote(const FnBody& b) {
     for (auto& block : where)
       for (auto& at : block) at = next.at(at.first).at(at.second);
   };
-  if (options.inlining) {
-    InlineOptions io;
-    io.max_callee_instrs = options.inline_max_instrs;
-    io.max_total_instrs = options.inline_max_total;
-    auto inl = inline_calls(b, io, [this](const FnBody& caller, std::size_t i) -> const FnBody* {
-      auto r = resolve_call(caller, i);
-      return r ? *r : nullptr;
-    });
-    if (inl) {
-      compose(std::move(inl->where));
-      view = inl->view.get();
-      b.views.push_back(std::move(inl->view));
-      ++stats.inlined;
-      for (const auto& scope : view->scopes)
-        if (scope.callee->is_generic()) ++stats.generic_inlines;
-      if (options.log)
-        log::write("jit", "inline {}: calls merged into a view of {} instructions", body_name(b),
-                   [&] { std::size_t n = 0; for (const auto& bl : view->fn->blocks) n += bl.instrs.size(); return n; }());
+  InlineOptions io;
+  io.max_callee_instrs = options.inline_max_instrs;
+  io.max_total_instrs = options.inline_max_total;
+  auto resolve = [this](const FnBody& caller, std::size_t i) -> const FnBody* {
+    auto r = resolve_call(caller, i);
+    return r ? *r : nullptr;
+  };
+  auto resolve_exact = [this](const FnBody& caller, std::size_t i, uint32_t cls) -> const FnBody* {
+    auto r = dispatch_exact(caller, i, cls);
+    return r ? *r : nullptr;
+  };
+  auto inline_round = [&](const FnBody& from, bool exact) {
+    auto inl = inline_calls(from, io, resolve, exact ? ResolveExact(resolve_exact) : ResolveExact());
+    if (!inl) return false;
+    compose(std::move(inl->where));
+    view = inl->view.get();
+    b.views.push_back(std::move(inl->view));
+    ++stats.inlined;
+    for (const auto& scope : view->scopes)
+      if (scope.callee->is_generic()) ++stats.generic_inlines;
+    if (options.log)
+      log::write("jit", "inline {}: calls merged into a view of {} instructions", body_name(b),
+                 [&] { std::size_t n = 0; for (const auto& bl : view->fn->blocks) n += bl.instrs.size(); return n; }());
+    return true;
+  };
+  auto ssa_round = [&] {
+    auto ssa = ssa_view(view ? *view : b, vm.immortal_ready_.data());
+    if (!ssa) {
+      if (options.log) log::write("jit", "ssa {}: no view of {} instructions", body_name(b),
+                                  [&] { std::size_t n = 0; for (const auto& bl : (view ? view : &b)->fn->blocks) n += bl.instrs.size(); return n; }());
+      return false;
     }
-  }
-  if (options.ssa) {
-    if (auto ssa = ssa_view(view ? *view : b, vm.immortal_ready_.data())) {
-      compose(std::move(ssa->where));
-      stats.ssa_regs_in += (view ? view : &b)->fn->regs.size();
-      stats.ssa_regs_out += ssa->view->fn->regs.size();
-      stats.hoisted += ssa->view->hoisted;
-      stats.reused_exprs += ssa->view->reused_exprs;
-      stats.reused_loads += ssa->view->reused_loads;
-      stats.checks_elided += ssa->view->elided_checks;
-      view = ssa->view.get();
-      b.views.push_back(std::move(ssa->view));
-      ++stats.ssa_views;
+    compose(std::move(ssa->where));
+    stats.ssa_regs_in += (view ? view : &b)->fn->regs.size();
+    stats.ssa_regs_out += ssa->view->fn->regs.size();
+    stats.hoisted += ssa->view->hoisted;
+    stats.reused_exprs += ssa->view->reused_exprs;
+    stats.reused_loads += ssa->view->reused_loads;
+    stats.checks_elided += ssa->view->elided_checks;
+    view = ssa->view.get();
+    b.views.push_back(std::move(ssa->view));
+    ++stats.ssa_views;
+    return true;
+  };
+  if (options.inlining) inline_round(b, false);
+  if (options.ssa && ssa_round() && options.inlining) {
+    // SSA shows which receivers are exact (fresh objects), and the code merged in has calls of its own: merge those
+    // too, and let SSA see through them (constructors, trait fields and getters of a new object). Only for bodies
+    // without loops, which no OSR entry maps into these views.
+    constexpr int kMaxRounds = 4;
+    for (int round = 1; round < kMaxRounds && !has_cycle(*view->fn); ++round) {
+      if (!inline_round(*view, true)) break;
+      if (!ssa_round()) break;
     }
   }
   if (view) {
@@ -752,9 +774,16 @@ void JitImpl::append_trace(std::string& msg) const {
     const std::string_view label = known ? std::string_view(fb->fn->blocks[bi].label) : "?";
     if (bi < fb->block_scope.size() && fb->block_scope[bi] >= 0) {
       // Inlined code: the callee and its caller are frames of their own in a trace.
-      const FnBody::InlineScope& sc = fb->scopes[static_cast<std::size_t>(fb->block_scope[bi])];
-      frame(sc.callee->name, mark, label);
-      frame(fb->fn->name, sc.caller_position, sc.caller_label);
+      // A call inlined in a later round was itself in inlined code: its caller is a frame, and so on up.
+      int32_t s = fb->block_scope[bi];
+      frame(fb->scopes[static_cast<std::size_t>(s)].callee->name, mark, label);
+      while (s >= 0) {
+        const FnBody::InlineScope& sc = fb->scopes[static_cast<std::size_t>(s)];
+        frame(sc.parent >= 0 ? std::string_view(fb->scopes[static_cast<std::size_t>(sc.parent)].callee->name)
+                             : std::string_view(fb->fn->name),
+              sc.caller_position, sc.caller_label);
+        s = sc.parent;
+      }
     } else {
       frame(fb->fn->name, mark, label);
     }

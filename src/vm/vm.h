@@ -138,6 +138,7 @@ struct FnBody : FrameBody {
     const Function* callee = nullptr;
     std::string caller_label;
     SourceMark caller_position = {};  // of the call, in the view's Function::sources
+    int32_t parent = -1;              // the scope the call was in, if that was inlined code too (a later round)
   };
   const FnBody* origin = nullptr;
   // OSR skips the preheader. Recompute its hoisted values from the origin's

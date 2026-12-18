@@ -144,7 +144,8 @@ std::vector<Reg> read_before_write(const Function& fn) {
 
 }  // namespace
 
-std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& options, const ResolveCall& resolve) {
+std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& options, const ResolveCall& resolve,
+                                    const ResolveExact& resolve_exact) {
   const Function& fn = *b.fn;
   // Struct and byref registers have their own storage and may be address-taken:
   // bodies that have them stay as they are.
@@ -156,13 +157,24 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
   // Which calls: direct, resolvable, small, not recursive, no captures.
   std::size_t budget = options.max_total_instrs;
   std::size_t regs = fn.regs.size();
+  const Function& origin_fn = b.origin ? *b.origin->fn : fn;  // a view's own calls of it are recursion too
   auto pick = [&](const Instr& in) -> const FnBody* {
-    if (plain_call(in.op) != Op::Call) return nullptr;
-    const CallInfo& ci = fn.calls[static_cast<std::size_t>(in.imm)];
-    if (!ci.method.empty()) return nullptr;
-    const FnBody* cb = b.call_target[static_cast<std::size_t>(in.imm)];
-    if (!cb) cb = resolve(b, static_cast<std::size_t>(in.imm));
-    if (!cb || cb->fn == b.fn || cb->origin) return nullptr;
+    const Op kind = plain_call(in.op);
+    if (kind != Op::Call && kind != Op::CallIface) return nullptr;
+    const auto index = static_cast<std::size_t>(in.imm);
+    const CallInfo& ci = fn.calls[index];
+    const FnBody* cb = nullptr;
+    if (kind == Op::Call) {
+      if (!ci.method.empty()) return nullptr;
+      cb = b.call_target[index];
+      if (!cb) cb = resolve(b, index);
+    } else if (resolve_exact && index < b.call_gvm.size() && b.call_gvm[index] == kNoGvm) {
+      // Only a receiver the SSA view proved to be a fresh or immortal object: the call cannot trap on null.
+      const auto exact = b.exact_receiver.find(static_cast<uint32_t>(index));
+      if (exact == b.exact_receiver.end() || ci.args.empty()) return nullptr;
+      cb = resolve_exact(b, index, exact->second);
+    }
+    if (!cb || cb->fn == b.fn || cb->fn == &origin_fn || cb->origin) return nullptr;
     const Function& cf = *cb->fn;
     if (cf.is_extern() || !cf.captures.empty() || cf.blocks.empty() || cb->has_wide() ||
         !cf.handlers.empty())
@@ -181,6 +193,13 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
   out.where.resize(fn.blocks.size());
   std::vector<int32_t> block_scope(fn.blocks.size(), -1);
   bool any = false;
+  // A view of an earlier round keeps the scopes of what it inlined; the blocks this round adds to a block that is
+  // in one (the rest of it after an inlined call) stay in it.
+  const bool nested = !b.scopes.empty();
+  if (nested) {
+    view->scopes = b.scopes;
+    for (std::size_t i = 0; i < block_scope.size() && i < b.block_scope.size(); ++i) block_scope[i] = b.block_scope[i];
+  }
 
   // The merged body's side tables start as the origin's.
   view->fn_index = b.fn_index;
@@ -302,7 +321,7 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
       const uint32_t end = fallible ? tail : tail + 1;
       block_scope.resize(end, -1);
       const int32_t scope = static_cast<int32_t>(view->scopes.size());
-      view->scopes.push_back({&cf, label, at});
+      view->scopes.push_back({&cf, label, at, block_scope[cur]});
       const auto files = static_cast<uint16_t>(nf->sources.size());
       nf->sources.insert(nf->sources.end(), cf.sources.begin(), cf.sources.end());
       nf->blocks.resize(end);
@@ -336,6 +355,7 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
       }
       if (fallible) break;  // the call was the block's terminator
       nf->blocks[tail].label = label;
+      block_scope[tail] = block_scope[cur];
       cur = tail;
     }
     // (After an inlined fallible call the block is complete.)
@@ -357,7 +377,7 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
   view->owned_fn = std::move(nf);
   view->strings = &view->owned_strings;
   view->block_scope = std::move(block_scope);
-  view->origin = &b;
+  view->origin = b.origin ? b.origin : &b;  // always the body the tiers belong to, not an earlier view
   view->id = b.id;
   out.view = std::move(view);
   return out;

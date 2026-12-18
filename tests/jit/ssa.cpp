@@ -332,6 +332,46 @@ TEST(jit_ssa_local_value_numbering) {
   CHECK(barriers.blocks[0].instrs[10].dead);
 }
 
+TEST(jit_ssa_store_to_load_forwarding) {
+  Module m = kit::test::fixture([](Module& m) {
+    m.classes.push_back({.name = "Pair", .fields = {{"x", Type::i32()}, {"y", Type::i32()}}});
+    auto& fn = m.functions.emplace_back();
+    fn.name = "forward";
+    fn.ret = Type::i32();
+    fn.num_params = 3;
+    fn.regs = {{"p", Type::ref_class("Pair")}, {"q", Type::ref_class("Pair")}, {"v", Type::i32()},
+               {"a", Type::i32()},             {"b", Type::i32()},             {"c", Type::i32()},
+               {"d", Type::i32()}};
+    // p.x = v; p.y = v; a = p.x (forwarded: a different field's store does not touch it);
+    // q.x = v; b = p.x (reloaded: q may be p); c = p.y (forwarded); call; d = p.y (reloaded).
+    fn.blocks = {{"entry",
+                  {{.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 0, .c = 2},
+                   {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 0, .c = 2, .imm = 1},
+                   {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 3, .a = 0},
+                   {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 1, .c = 2},
+                   {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 0},
+                   {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 5, .a = 0, .imm = 1},
+                   {.op = Op::Call, .dst = 6},
+                   {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 6, .a = 0, .imm = 1},
+                   {.op = Op::Ret, .a = 6}}}};
+    fn.calls = {{.callee = "forward", .args = {}}};
+    fn.members = {{.cls = "Pair", .field = "x"}, {.cls = "Pair", .field = "y"}};
+  });
+  const Function& fn = *m.find("forward");
+  std::vector<std::span<const Instr>> code;
+  for (const Block& b : fn.blocks) code.emplace_back(b.instrs);
+  auto ssa = build_ssa(fn, code);
+  REQUIRE(ssa.has_value());
+  optimize_ssa(*ssa);
+  CHECK_EQ(verify_ssa(*ssa), std::string());
+  const auto& instrs = ssa->blocks[0].instrs;
+  CHECK(instrs[2].dead);   // p.x after p.x = v
+  CHECK(!instrs[4].dead);  // p.x after q.x = v
+  CHECK(instrs[5].dead);   // p.y after p.y = v, across the store to x
+  CHECK(!instrs[7].dead);  // p.y after a call
+  CHECK_EQ(ssa->reused_loads, 2u);
+}
+
 TEST(jit_ssa_loop_invariants) {
   Module m = kit::test::fixture([](Module& m) {
     m.classes.push_back({.name = "Scale", .fields = {{"factor", Type::i32()}}});

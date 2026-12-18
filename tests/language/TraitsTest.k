@@ -192,6 +192,32 @@ fun traitsValVarParameters() {
     assertThat(r).isEqualTo(3)
 }
 
+// A hot function that builds an object of a class with trait parameters and reads the fields back, directly and
+// through the trait: the optimizing tiers inline the constructor, setters and getters of the new object.
+private fun paramFieldsHot(n: Int): Int {
+    val b = ParamFieldsImpl()
+    b.z = n
+    return b.x + paramFieldsX(b) + b.sum()
+}
+
+@Test
+fun traitsValVarParametersHotPath() {
+    var total = 0
+    var i = 0
+    while (i < 5000) {
+        total += paramFieldsHot(i % 3)
+        i += 1
+    }
+    // x = 10, y = 1: 10 + 10 + (20 + 1 + z) with z cycling 0, 1, 2
+    var expected = 0
+    i = 0
+    while (i < 5000) {
+        expected += 41 + i % 3
+        i += 1
+    }
+    assertThat(total).isEqualTo(expected)
+}
+
 trait CatchTagged { val tag: String }
 
 class CatchMyEx(val code: Int) : Exception, CatchTagged {

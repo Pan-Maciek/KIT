@@ -742,15 +742,84 @@ void optimize_ssa(Ssa& ssa) {
 
   // Local value numbering. The first load stays in place, including its traps.
   // Never introduce a live-in at an OSR entry. Propagation also updates osr_in.
-  using Key = std::tuple<Op, uint8_t, uint8_t, Val, Val, int64_t, uint32_t>;
-  bool reused = false;
-  for (SsaBlock& blk : ssa.blocks) {
-    if (!blk.reachable) continue;
+  //
+  // A `field.store` of a resolved field does not end the epoch: it only invalidates loads of that same field
+  // (whatever the object, since two registers may name one object), and makes its value the one a later load of the
+  // field of the same object returns (store-to-load forwarding). Array elements and other fields are not touched
+  // by it. Calls, allocations, array stores and the like still end the epoch.
+  using Key = std::tuple<Op, uint8_t, uint8_t, Val, Val, int64_t, uint64_t>;
+  struct Stored {
+    Val value;
+    uint32_t epoch, field_epoch;
+    TypeKind type;
+  };
+  //
+  // The tables carry over from a block to the blocks it dominates that have it as their only predecessor (the
+  // straight lines inlining leaves behind, and the arms of a branch): what held at the end of the block holds
+  // at their start. Merge points (loop headers among them) start empty.
+  struct State {
     std::map<Key, Val> available;
+    std::map<std::pair<Val, int64_t>, Stored> stored;
+    std::map<int64_t, uint32_t> field_epoch;
     uint32_t epoch = 0;
+  };
+  bool reused = false;
+  auto field_id = [&](const Instr& in) -> std::optional<int64_t> {
+    const MemberRef& m = fn.members[static_cast<std::size_t>(in.imm)];
+    if (m.class_index == kUnresolved || m.field_index == kUnresolved) return std::nullopt;
+    return (static_cast<int64_t>(m.class_index) << 32) | m.field_index;
+  };
+  // The object a reference value is, looking through copies that only change the static type (the receiver of an
+  // inlined trait method is the allocation, seen as the trait).
+  auto object_of = [&](Val v) {
+    v = find(v);
+    for (;;) {
+      const SsaValue& sv = ssa.values[v];
+      if (sv.def != SsaValue::Def::Instr) return v;
+      const SsaInstr& def = ssa.blocks[sv.block].instrs[sv.index];
+      if (def.dead || def.in.op != Op::Mov || !fn.regs[sv.reg].type.is_ref() ||
+          !fn.regs[ssa.values[def.a].reg].type.is_ref())
+        return v;
+      v = find(def.a);
+    }
+  };
+  auto number = [&](SsaBlock& blk, State& st) {
+    auto& available = st.available;
+    auto& stored = st.stored;
+    auto& field_epoch = st.field_epoch;
+    uint32_t& epoch = st.epoch;
     for (SsaInstr& si : blk.instrs) {
       if (si.dead) continue;
       const Instr& in = si.in;
+      if (!is_t_op(in) && op_info(in).family == Family::FieldStore) {
+        const std::optional<int64_t> fid = field_id(in);
+        if (!fid) {
+          ++epoch;
+        } else {
+          const uint32_t fe = ++field_epoch[*fid];
+          stored[{object_of(si.a), *fid}] = Stored{find(si.c), epoch, fe, op_info(in).type};
+        }
+        continue;
+      }
+      if (in.op == Op::FieldLoad) {
+        const std::optional<int64_t> fid = field_id(in);
+        if (fid) {
+          auto it = stored.find({object_of(si.a), *fid});
+          if (it != stored.end() && it->second.epoch == epoch && it->second.field_epoch == field_epoch[*fid] &&
+              it->second.type == op_info(in).type && same_type(si.dst, find(it->second.value))) {
+            repl[si.dst] = find(it->second.value);
+            si.dead = true;
+            reused = true;
+            ++ssa.reused_loads;
+            continue;
+          }
+        }
+      }
+      // Jumps, branches and returns read and write no memory; they end a block, not what is known about it.
+      if (!is_t_op(in)) {
+        const Shape shape = op_info(in).shape;
+        if (shape == Shape::Jmp || shape == Shape::Br || shape == Shape::Switch || shape == Shape::Ret) continue;
+      }
       const Effect effect = effect_of(ssa, in);
       if (effect == Effect::Barrier) {
         ++epoch;
@@ -760,13 +829,16 @@ void optimize_ssa(Ssa& ssa) {
       if (effect == Effect::Pure && op_info(in).shape != Shape::Binary) continue;
       const Val a = find(si.a), b = si.b == kNoVal ? kNoVal : find(si.b);
       int64_t operand = ssa.const_value(in);
+      uint32_t load_field_epoch = 0;
       if (in.op == Op::FieldLoad) {
         // Separate occurrences may have different member table indices.
-        const MemberRef& m = fn.members[static_cast<std::size_t>(in.imm)];
-        if (m.class_index == kUnresolved || m.field_index == kUnresolved) continue;
-        operand = (static_cast<int64_t>(m.class_index) << 32) | m.field_index;
+        const std::optional<int64_t> fid = field_id(in);
+        if (!fid) continue;
+        operand = *fid;
+        load_field_epoch = field_epoch[*fid];
       }
-      const Key key{in.op, in.mod, in.flags, a, b, operand, effect == Effect::Read ? epoch : 0};
+      const Key key{in.op, in.mod, in.flags, a, b, operand,
+                    effect == Effect::Read ? (static_cast<uint64_t>(epoch) << 32) | load_field_epoch : 0};
       auto [it, fresh] = available.emplace(key, si.dst);
       if (fresh || !same_type(si.dst, it->second)) continue;
       repl[si.dst] = it->second;
@@ -775,8 +847,37 @@ void optimize_ssa(Ssa& ssa) {
       if (effect == Effect::Pure) ++ssa.reused_exprs;
       else ++ssa.reused_loads;
     }
+  };
+  {
+    std::vector<std::vector<uint32_t>> children(ssa.blocks.size());
+    for (uint32_t bi = 1; bi < ssa.blocks.size(); ++bi)
+      if (ssa.blocks[bi].reachable) children[ssa.blocks[bi].idom].push_back(bi);
+    std::vector<std::pair<uint32_t, State>> work;
+    work.emplace_back(0, State{});
+    while (!work.empty()) {
+      auto [bi, st] = std::move(work.back());
+      work.pop_back();
+      SsaBlock& blk = ssa.blocks[bi];
+      if (!blk.reachable) continue;
+      number(blk, st);
+      for (uint32_t c : children[bi]) {
+        const SsaBlock& child = ssa.blocks[c];
+        // `is_header` only says that a jump to the block goes to a lower index, which inlining does to plain
+        // straight lines; a loop header has the loop's back edge as a second predecessor.
+        const bool continues = child.preds.size() == 1 && child.preds[0] == bi;
+        work.emplace_back(c, continues ? st : State{});
+      }
+    }
   }
-  if (reused) propagate();
+  if (reused) {
+    propagate();
+    // A forwarded constant (`x = 10; ...; x * 2`) folds like any other.
+    for (bool again = true; again;) {
+      again = fold_constants(ssa);
+      again |= fold_branches(ssa);
+      if (again) propagate();
+    }
+  }
 
   // Dead code: a value nobody reads, from an instruction that has no other effect.
   std::vector<uint32_t> uses(ssa.values.size(), 0);

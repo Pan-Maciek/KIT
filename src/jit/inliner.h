@@ -30,9 +30,15 @@ struct Inlined {
 // The body a call of `b` reaches, or null if that cannot be resolved.
 using ResolveCall = std::function<const FnBody*(const FnBody& caller, std::size_t call_index)>;
 
+// The body a `call.iface` of `caller` runs on an object of the exact class `class_index`, or null.
+using ResolveExact = std::function<const FnBody*(const FnBody& caller, std::size_t call_index, uint32_t class_index)>;
+
 // Inlines the `call`s of `b` that are worth it, once (the inlined code keeps its own
 // calls). Generic bodies use quickened code and closed register types. Returns
-// nothing if no call was inlined.
-std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& options, const ResolveCall& resolve);
+// nothing if no call was inlined. `b` may be a view of an earlier round (the inlined code's calls are then
+// candidates): so are the `call.iface`s whose receiver `b.exact_receiver` says is a non-null object of one class,
+// if `resolve_exact` is given.
+std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& options, const ResolveCall& resolve,
+                                    const ResolveExact& resolve_exact = {});
 
 }  // namespace kit
