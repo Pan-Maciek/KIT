@@ -26,6 +26,9 @@ class Diagnostics {
     val sources: ArrayList<SourceText?> = ArrayList<SourceText?>()
     val errors: ArrayList<Diagnostic> = ArrayList<Diagnostic>()
     val warnings: ArrayList<Diagnostic> = ArrayList<Diagnostic>()
+    // (loc, msg) of each entry in `errors` / `warnings`, for the duplicate check.
+    private val errorKeys: HashSet<(span: Span, msg: String)> = HashSet<(span: Span, msg: String)>()
+    private val warningKeys: HashSet<(span: Span, msg: String)> = HashSet<(span: Span, msg: String)>()
 
     fun addFile(name: String): Int {
         val id = files.size()
@@ -61,12 +64,12 @@ class Diagnostics {
     }
 
     fun error(loc: Span, msg: String, code: String, notes: ArrayList<DiagNote>) {
-        for (d in errors) if (d.loc == loc && d.message == msg) return
+        if (!errorKeys.add((loc, msg))) return
         errors.add(Diagnostic(loc, msg, DiagSeverity.Error, code, notes))
     }
 
     fun warning(loc: Span, msg: String, code: String) {
-        for (d in warnings) if (d.loc == loc && d.message == msg) return
+        if (!warningKeys.add((loc, msg))) return
         warnings.add(Diagnostic(loc, msg, DiagSeverity.Warning, code, ArrayList<DiagNote>()))
     }
 
