@@ -23,6 +23,8 @@ Decided (user, 2026-12-18, after review):
 - Inside `ensures`, `result` is the return value and shadows any binding named `result` (§3).
 - P1b keeps all six effect bits clear for every transformation. Relaxing reuse is an open
   question (§10).
+- A loop invariant holds at the head, at the start of the body and on every back edge, but
+  not necessarily in between (§3).
 
 kit already proves a few things: nullability is a VM contract, the verifier checks definite
 initialization and readonly construction (`checkConstruction`), and the tier 2/3 JIT removes
@@ -218,9 +220,15 @@ fun lowerBound(a: Array<Int>, key: Int): Int {
 Division and remainder by constants are linearized: `q = d / 2` with `d >= 0` becomes
 `2q <= d < 2q + 2`. This is why `mid` needs no hint.
 
-A loop invariant holds at the loop head, not at every point in the body. Prove it on
-initial entry and on **every back edge**, including paths through `continue` after any
-loop update. Inside the body it may be temporarily false.
+A loop invariant holds at three kinds of points:
+
+- **The head**, before the test: proven on initial entry.
+- **The start of the body**, after the test: holds together with the test. If the test can
+  change state (`while (it.advance())`), prove the invariant here as well.
+- **Every back edge**: the end of the body and every `continue`, after any loop update.
+
+Between the start of the body and a back edge it may be temporarily false, which is what
+allows updates such as `sum += a[i]; i++`.
 
 - A false condition exits with the facts established on that edge. For `while`, this
   includes head facts preserved by the test. For `do`, the test follows the body.
