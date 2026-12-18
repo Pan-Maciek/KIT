@@ -104,6 +104,16 @@ implementing features that depend on it.
    rooting for ref-bearing classes), JIT constant-address inlining and pointer-compare `is`/`as`,
    and Phase 2 zero-byte (`Foo`) / 1-byte (`Foo?`, `Enum`, `Enum?`) storage flattening in arrays,
    fields, structs, and captures. O1 (IR, runtime, JIT) and O2 (language) are done; O3 (flattening) is open.
+10. **Language foundations for a JIT written in Kit**
+    ([design draft](design/self-hosted-jit.md)) — design these before porting the JIT.
+    1. Specify packed field widths, numeric enums and flags, including checked
+       stores, proof facts and generic storage. Leave primitive renaming open.
+    2. With #3–4, compare scoped structs and scoped classes with byrefs. Specify
+       arena ownership, reset safety, unmanaged constraints and borrowed views.
+    3. With green threads and [effects](design/proofs.md), design inherited task
+       context, allocator lifetimes and a checked no-managed-allocation effect.
+    4. Exercise these decisions on a host x86-64 encoder with caller-owned output.
+       Defer the exact VM interface until the lifetime rules are clear.
 
 ---
 
@@ -128,6 +138,11 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
      (removes the fragile popped-window convention before green threads).
 4. **D7 KIR prefix-type syntax** ([ir-v2.md D7](design/ir-v2.md#d7-prefix-types-and-nullability))
    — migrate KIR parser, printer, and kitc to `ref String`, `opt $T`, `$T`.
+
+**Independent compiler project split** ([project boundaries](design/self-hosted-jit.md#5-projects-and-runtime-boundary)).
+Extract common semantics, compiler IR, frontend, image, tooling and CLI projects.
+Keep the assembler independent and JIT representations private. Validate the
+bootstrap and dependency graph as each project moves. This can start before AOT.
 
 ### Wave 2 — Toolchain & heap hygiene
 
@@ -156,7 +171,7 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
     inlining guarded virtual calls, and struct SROA (`ref.local` → `ref.field`).
 11. **Green threads (N:1)** ([design.md §8](design/design.md#8-order-of-work)) —
     per-Task native stacks (or `g0` switch), safepoint polls at calls and loop
-    back-edges, `spawn` + channels.
+    back-edges, `spawn` + channels. Coordinate task context with Design #10.
 12. **C interop (`@C`, `@Intrinsic`, `external fun`)** ([c-interop.md](design/c-interop.md)) —
     Stages 1–2b and 3a are done (static C libraries, asmjit C-ABI stubs, JIT intrinsics,
     `NativeBuffer`/`NativePtr`/`NativeHandle`, C struct layout); later slices (structs by value,
@@ -175,3 +190,17 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
 | Full T2 backend (cross-block regalloc, escape analysis, vectorization) & `--pgo` | Wave 3 green threads (Design #6 ABI is done) | [jit-optimizations.md](internals/jit-optimizations.md#large) |
 | ZGC stages 2–5 (regions → concurrent mark → concurrent relocation → generations) | Wave 2 inline `String` + Wave 3 safepoint polls | [design.md §4](design/design.md#gc-a-zgc-style-collector) |
 | M:N scheduler, epoll I/O, static musl runtime, restructuring Phases 4 & 5 | Later | [status.md](status.md), [restructuring.md](restructuring.md) |
+
+### Self-hosted JIT milestones
+
+After Design #10, use the [delivery and bootstrap plan](design/self-hosted-jit.md#6-delivery-and-bootstrap).
+These milestones build on the waves above. Only host code generation is in scope.
+
+1. Develop the Kit assembler and baseline against C++ using existing T0 precompilation.
+   Validate complete coverage of the JIT itself, including cold paths.
+2. Add non-speculative T2 precompilation. Port optimizing tiers and compare behavior
+   with C++. Reuse Design #8 profiles for optional training when PGO is available.
+3. Produce host-native AOT objects. Verify historical bootstrap, seed promotion
+   and fixed points before retiring the C++ JIT and remaining AsmJit dependencies.
+4. Long term, make the JIT freestanding with explicit runtime imports and scratch
+   storage. Revisit a collector written in Kit separately after that milestone.
