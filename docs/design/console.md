@@ -43,7 +43,9 @@ out.println("${out.green("ok")} built ${out.bold(name)}")
 err.println("${err.red("error:")} $msg")
 ```
 
-`Style` is a composable value: `Style.bold.fg(Color.Red)`, combined with other styles.
+`Style` is a composable value: `bold.fg(Color.Red)`, combined with other styles. Kit has no
+companion objects, so the starting points are top-level vals (`bold`, `red`, `plain`, ...) and
+`Style.none()`.
 `stream.paint(style, s)` returns plain `s` when the stream has colour off. Named shortcuts
 (`green`, `bold`, ...) are built on it. A `Stream` also exposes `isTty`, `width`, and the
 `wrap`/`table` helpers that help output uses.
@@ -58,8 +60,9 @@ val path  = option("path", "Project or file", pathValue).value("PATH").default("
 val files = positional("file", "Source files").many()
 
 val app = Command("kit", "The Kit toolchain").version("0.3")
-val check = app.subcommand("check", "Compile or verify")
-    .args(listOf(json, path, files))     // or .arg(json).arg(path).arg(files)
+// Not `val check`: a top-level val must not shadow a default kit.core function (`check`).
+val checkCmd = app.subcommand("check", "Compile or verify")
+    .args(arrayOf(json, path, files))    // or .arg(json).arg(path).arg(files)
     .example("kit check --json src/")
     .action { runCheck(it.get(json), it.get(path), it.getAll(files)) }
 
@@ -69,8 +72,9 @@ fun main(args: Array<String>) = exitProcess(app.run(args))
 - Arguments are standalone typed handles over a shared, non-generic, mutable `ArgDef`
   (name, about, short, value name, kind, many, required, default text, hint, erased validator;
   `id` from a private counter since Kit has no identity hash). Two traits:
-  `ArgSpec` (non-generic, exposes the `ArgDef`; what `.arg` and `.args(List<ArgSpec>)` take) and
-  `Arg<T> : ArgSpec` with `fun read(m: Matches): T`. Kit has no `vararg`, so `.args` takes a list.
+  `ArgSpec` (non-generic, exposes the `ArgDef`; what `.arg` and `.args(Array<ArgSpec>)` take) and
+  `Arg<T> : ArgSpec` with `fun read(m: Matches): T`. Kit has no `vararg` and no `listOf`, so
+  `.args` takes an array (`arrayOf(a, b, c)` infers `Array<ArgSpec>` from the parameter type).
 - `m.get(a: Arg<T>): T` is the single accessor (overloads must share a return type).
   Handles: `flag` is `Arg<Boolean>`; `option(name, about, parser)` is `Arg<T?>`;
   `.default("text")` and `.required()` give `Arg<T>`; `.many()` gives `Arg<List<T>>`. Type-changing
@@ -80,7 +84,14 @@ fun main(args: Array<String>) = exitProcess(app.run(args))
   re-parses with the typed parser and cannot fail. No reified generics or casts are needed.
 - `.default` takes **text**, run through the parser (checked at declaration), so help can show
   `[default: .]` without a universal `toString`.
-- A value parser is `(String) -> ParseError!T`. std ships `int`, `long`, `double`, `path`
+- Language notes (from the feasibility spike, all probed on the current compiler):
+  `get` must be a member (no extension functions, no `::fn` references, so pass lambdas);
+  `get(Flag)` and `get(Opt<T>)` overloads are rejected (return types differ), hence the one
+  generic `get`; handle vals and the id counter must live in files without cross-file
+  back-dependencies, because top-level initialisation is lazy per file and a cycle is a runtime
+  error (put the counter in its own file); use `size()` on lists and maps.
+- A value parser is `(String) -> E!T`, where `E` is `ParseError` (the existing `kit.core` set)
+  or a custom `error class`. The lambda body needs `try`: `{ s -> try parseInt(s) }`. std ships `int`, `long`, `double`, `path`
   and `choice` for enums.
 - Forms: `--x=v`, `--x v`, `-abc`, `-xv`, `--`, repeated and required options, `--no-x`.
 - Global options (`--color`, `--help`, `--version`) are inherited by subcommands.
