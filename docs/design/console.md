@@ -1,0 +1,114 @@
+# `kit.console`: building CLI applications
+
+**Status: design agreed, not implemented (2026-12-18).**
+Companion to [tooling.md](tooling.md). The first user is the compiler itself:
+`compiler/cli/Commands.k` hand-parses arguments and keeps a hand-written usage banner.
+
+## 1. Goals and constraints
+
+Goal: high-quality CLI apps with little code: argument parsing, subcommands, generated help,
+shell completion (bash, zsh, fish), coloured output that turns itself off when it is not
+interactive, and user input.
+
+- **Package `kit.console` inside std.** Std is already embedded in `kit` and linked into every
+  program, so the compiler uses it with no new dependency. Only syntax that
+  `bootstrap/kit.kimg` supports may be used. Verify in phase 0 that no seed promotion is needed.
+- **No reflection and no default or named arguments**, so a derive-style API is impossible. The
+  command model is built with fluent builders, and values are read through typed handles.
+- **No implicit `toString`.** Colour helpers return `String`, so they work in templates.
+- **Pure and testable.** `parse` and `run` take `args` and return a result. Only `main` calls
+  `exitProcess`.
+
+## 2. Layers
+
+Each layer is usable without the ones above it.
+
+### 2.1 Terminal
+
+New runtime natives, wrapped in `kit.io`/`kit.console`: `isatty(fd)`, `terminalWidth()`,
+`getEnv(name)` (already exists as `kit.rt.getEnv`), `setEcho(Boolean)` and a buffered
+`readLine()`.
+
+Colour is decided once per stream (`stdout` and `stderr` separately), first match wins:
+
+1. an explicit `--color=always|never`
+2. `NO_COLOR` (off), `CLICOLOR_FORCE` (on)
+3. `TERM=dumb` (off)
+4. whether the stream is a tty
+
+### 2.2 Styled output
+
+```k
+out.println("${out.green("ok")} built ${out.bold(name)}")
+err.println("${err.red("error:")} $msg")
+```
+
+`Style` is a composable value: `Style.bold.fg(Color.Red)`, combined with other styles.
+`stream.paint(style, s)` returns plain `s` when the stream has colour off. Named shortcuts
+(`green`, `bold`, ...) are built on it. A `Stream` also exposes `isTty`, `width`, and the
+`wrap`/`table` helpers that help output uses.
+
+### 2.3 Commands and parsing
+
+```k
+val app = Command("kit", "The Kit toolchain").version("0.3")
+val check = app.subcommand("check", "Compile or verify")
+val json  = check.flag("json", "Print diagnostics as JSON")
+val path  = check.option("path", "Project or file", pathValue).value("PATH").default(".")
+val files = check.positional("file", "Source files").many()
+check.action { m -> runCheck(m.get(json), m.get(path), m.getAll(files)) }
+
+fun main(args: Array<String>) = exitProcess(app.run(args))
+```
+
+- `option<T>` returns an `Option<T>` handle. `m.get(handle)` returns `T`.
+  A value parser is `(String) -> ParseError!T`. std ships `int`, `long`, `double`, `path`
+  and `choice` for enums.
+- Forms: `--x=v`, `--x v`, `-abc`, `-xv`, `--`, repeated and required options, `--no-x`.
+- Global options (`--color`, `--help`, `--version`) are inherited by subcommands.
+  `.trailing("args")` collects everything after `--` (`kit run file -- args...`).
+- `parse(args): UsageError!Matches` is pure. `run(args): Int` parses, dispatches, prints help
+  and errors, and **returns** the exit code (0, or 2 for a usage error).
+- `error class UsageError(command, message)`. Unknown names get did-you-mean suggestions by
+  edit distance.
+
+### 2.4 Help
+
+Generated only from the command model, so it cannot drift from the parser. No man pages and no
+markdown output.
+
+- `-h` is the short form and `--help` the long form. `app help check` also works.
+- Output is aligned and wrapped to the terminal width, with coloured headings when the stream
+  allows it.
+- Commands may carry `.example(...)` and `.longAbout(...)`.
+- The compiler's hand-written usage banner is replaced by this output.
+
+### 2.5 Completion
+
+`app.completions()` adds `completions bash|zsh|fish`.
+
+- Scripts are generated from the model: subcommands, flags, descriptions (zsh and fish show
+  them) and value hints (`File`, `Dir`, `Choices`, `Custom`).
+- `.complete { prefix -> List<String> }` runs through a hidden `__complete -- words...`
+  endpoint that the scripts call. Everything static stays in the script, and only custom
+  completers pay for a process start.
+
+### 2.6 Input
+
+`prompt(msg, default?)`, `confirm(msg, default)`, `select(msg, choices)`,
+`password(msg)` (echo off) and `readLine()`. When stdin is not interactive they fail with
+`error object NotInteractive` unless a default is given, so scripts never hang.
+Spinners, progress bars and richer tables are later work.
+
+## 3. Phases
+
+1. **Natives and terminal**: natives, std wrappers, colour detection, `Style`, `Stream`.
+   Includes the seed-compatibility check. The compiler's own diagnostics can adopt it at once.
+2. **Commands, parser, help**: port the simple `kit` commands first, then `kit query` and
+   `kit refactor` as the stress test.
+3. **Completion.**
+4. **Input.**
+5. **Remove** the compiler's hand-rolled parsing and usage banner.
+
+Update [reference.md](../language/reference.md) §11 and [changes.md](../changes.md) as each
+phase lands.
