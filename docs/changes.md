@@ -55,7 +55,9 @@ rejects them, and a class with a parent, overrides or virtual declarations is `c
 [VerifyModule.k](../compiler/verify/VerifyModule.k)). Hand-written KIR/JIT tests use `interface` + `iface`/`implement` +
 `call.iface`.
 `trait` and `sealed trait` are parsed by `parseTrait` ([ParserClass.k](../compiler/syntax/ParserClass.k));
-`protected` is a modifier ([ParserModifiers.k](../compiler/syntax/ParserModifiers.k)). A property is desugared by
+`protected` is a modifier ([ParserModifiers.k](../compiler/syntax/ParserModifiers.k)). A `val`/`var` trait parameter
+(`trait T(val x: Int)`) is desugared by `parseTraitParams` into the plain parameter plus the stored field `val x: T = x`
+(`addTraitParamField`). A property is desugared by
 the parser into a `PropertyDecl` plus accessor methods `get$x` and `set$x` (`FunDecl.isAccessor`; those of a private
 or protected trait field are `get$Trait$x`), so abstract and computed properties, default `get()`s, overrides and
 dispatch are the machinery of methods. The `PropSym` of such a property has a `getter` and `setter`:

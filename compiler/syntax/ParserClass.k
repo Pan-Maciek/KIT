@@ -66,12 +66,12 @@ class ClassParser(private val parser: Parser) {
         val name = c.expect(Tk.Ident, "(trait name)")
         val tps = if (c.at(Tk.Lt) && !c.nl()) parser.types.parseTypeParams() else ArrayList<TypeParam>()
         val params = ArrayList<CtorParam>()
+        val members = ArrayList<ClassMember>()
         val hasParens = c.at(Tk.LParen)
-        if (!c.failed() && c.at(Tk.LParen)) parseTraitParams(params)
+        if (!c.failed() && c.at(Tk.LParen)) parseTraitParams(params, members, name.text)
         val supers = ArrayList<SuperTypeEntry>()
         if (!c.failed()) parseSupertypes(supers)
         val entries = ArrayList<EnumEntryDecl>()
-        val members = ArrayList<ClassMember>()
         var body = BodyBraces(noSpan(), noSpan())
         if (!c.failed() && c.at(Tk.LBrace)) body = parseClassBody(true, false, name.text, entries, members)
         val cd = ClassDecl(
@@ -86,25 +86,63 @@ class ClassParser(private val parser: Parser) {
     }
 
     // `(path: String, size: Int)`: the parameters of a trait, which only its field initializers and `init` blocks
-    // see; the class that implements it passes them.
-    private fun parseTraitParams(params: ArrayList<CtorParam>) {
+    // see; the class that implements it passes them. `val x: T` / `var x: T` (optionally `private` or `internal`)
+    // is the parameter `x` plus the stored field `val x: T = x` (the parameter shadows the field in its own
+    // initializer), added to `members` ahead of the body's.
+    private fun parseTraitParams(params: ArrayList<CtorParam>, members: ArrayList<ClassMember>, traitName: String) {
         c.advance()  // '('
         c.pushNl(true)
         while (!c.at(Tk.RParen) && !c.failed()) {
-            if (c.at(Tk.KwVal) || c.at(Tk.KwVar) || (c.at(Tk.Ident) && (c.cur().text == "private" ||
-                c.cur().text == "internal") && (c.peek(1).kind == Tk.KwVal || c.peek(1).kind == Tk.KwVar))) {
-                c.fail("a trait parameter is a plain parameter, not a 'val' or 'var'")
-                break
+            val startLoc = c.cur().loc
+            var priv = false
+            var intl = false
+            if (c.at(Tk.Ident) && (c.cur().text == "private" || c.cur().text == "internal") &&
+                (c.peek(1).kind == Tk.KwVal || c.peek(1).kind == Tk.KwVar)) {
+                priv = c.cur().text == "private"
+                intl = !priv
+                c.advance()
+            }
+            var isField = false
+            var isVal = true
+            if (c.at(Tk.KwVal)) {
+                isField = true
+                c.advance()
+            } else if (c.at(Tk.KwVar)) {
+                isField = true
+                isVal = false
+                c.advance()
             }
             val pname = c.expect(Tk.Ident, "(parameter name)")
             c.expect(Tk.Colon, "after parameter name")
             val pt = parser.types.parseType()
-            if (pname.kind == Tk.Ident) params.add(CtorParam(CtorParamKind.Plain, false, pname.text, pname.loc, pt))
+            if (pname.kind == Tk.Ident) {
+                params.add(CtorParam(CtorParamKind.Plain, false, pname.text, pname.loc, pt))
+                if (isField && !c.failed()) addTraitParamField(members, traitName, pname, pt, isVal, priv, intl, startLoc)
+            }
             if (!c.at(Tk.Comma)) break
             c.advance()
         }
         c.expect(Tk.RParen, "to close the trait parameters")
         c.popNl()
+    }
+
+    // The member `val name: T = name` of a trait for its parameter `val name: T`, with the slots of a stored field.
+    private fun addTraitParamField(
+        members: ArrayList<ClassMember>, traitName: String, name: Token, tn: TypeNode, isVal: Boolean,
+        priv: Boolean, intl: Boolean, startLoc: SourceLoc
+    ) {
+        val prop = PropertyDecl(isVal, priv, name.text, name.loc, tn, NameExpr(name.loc, name.text))
+        prop.isInternal = intl
+        prop.startLoc = startLoc
+        prop.endLoc = c.peek(-1).loc
+        val key = if (priv) "$traitName\$${name.text}" else name.text
+        val ps = ArrayList<ParamDecl>()
+        ps.add(ParamDecl("value", name.loc, tn))
+        prop.getter = accessor("get", key, name.loc, ArrayList<ParamDecl>(), tn, null, false, true)
+        prop.setter = accessor("set", key, name.loc, ps, null, null, false, true)
+        members.add(ClassMember(ClassMemberKind.Property, prop, null, null))
+        members.add(ClassMember(ClassMemberKind.Method, null, null, prop.getter))
+        members.add(ClassMember(ClassMemberKind.Method, null, null, prop.setter))
     }
 
     internal fun parseClass(mods: DeclMods): ClassDecl {

@@ -173,6 +173,25 @@ fun traitsParamsInitAndOrder() {
     assertThat(r).isEqualTo(7)
 }
 
+// `val` / `var` trait parameters are the parameter plus a stored field of the same name.
+trait ParamFields(val x: Int, private val y: Int, var z: Int) {
+    fun sum(): Int = x * 2 + y + z
+}
+
+class ParamFieldsImpl : ParamFields(10, 1, 5)
+
+private fun paramFieldsX(f: ParamFields): Int = f.x
+
+@Test
+fun traitsValVarParameters() {
+    val b = ParamFieldsImpl()
+    b.z = 7
+    var r = 0
+    if (b.x == 10 && paramFieldsX(b) == 10) r += 1
+    if (b.sum() == 28) r += 2
+    assertThat(r).isEqualTo(3)
+}
+
 trait CatchTagged { val tag: String }
 
 class CatchMyEx(val code: Int) : Exception, CatchTagged {

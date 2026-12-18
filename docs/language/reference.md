@@ -292,6 +292,8 @@ trait Named(rawName: String) {                  // trait parameter: visible in f
     init { require(label.length > 0) }
 }
 
+trait Sized(val size: Int, private var cap: Int)  // `val`/`var` parameter = parameter + stored field of that name
+
 class Lit(val value: Int) : Expr, Named("lit") {
     val tag: String = "lit"
     override fun eval(): Int = value
