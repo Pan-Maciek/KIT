@@ -311,7 +311,8 @@ Two useful tests for these summaries:
   by today's `unsafeFreeze()`.
 
 Consider optional, compiler-checked contracts later if library authors need stable
-guarantees. A missed optimization must not change program behavior.
+guarantees. A missed optimization must not change program behavior. Proposal:
+[proofs.md](proofs.md).
 
 ### GC: a ZGC-style collector
 
