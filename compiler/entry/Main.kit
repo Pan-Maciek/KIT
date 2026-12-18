@@ -264,7 +264,11 @@ fun runCompileCommand(args: Array<String>) {
                    else if (outPath.endsWith(".kimg") && !emitKir) outPath
                    else ""
     if (!kimgDest.isEmpty()) {
-        val kimg = if (emitPart) encodeImagePart(mod) else encodeImage(mod)
+        val kimg = if (emitPart) encodeImagePart(mod) else {
+            val img = try readImage(encodeImage(mod)) catch { else -> exitWithError(ex.message) }
+            summarizeLinkedImage(img)
+            encodeImage(img)
+        }
         try writeFile(kimgDest, kimg) catch { else -> exitWithError("kitc: cannot write '$kimgDest'") }
     }
     val wantKir = emitKir || (outPath != kimgDest && (!outPath.isEmpty() || kimgDest.isEmpty()))
@@ -275,6 +279,11 @@ fun runCompileCommand(args: Array<String>) {
     } else {
         try writeFile(outPath, irText) catch { else -> exitWithError("kitc: cannot write '$outPath'") }
     }
+}
+
+internal fun summarizeLinkedImage(img: ImgImage) {
+    val errors = verifyAndSummarize(img)
+    if (!errors.isEmpty()) exitWithError("kit: invalid program: ${errors[0]}")
 }
 
 private fun verifyCommand(files: ArrayList<String>) {
@@ -316,6 +325,7 @@ private fun linkCommand(
     if (!codePath.isEmpty()) {
         codeBytes = try readFileBytes(codePath) catch { else -> exitWithError("kitc: cannot read '$codePath'") }
     }
+    if (!emitPart) summarizeLinkedImage(img)
     val outBytes = encodeImage(img, emitPart, codeBytes)
     try writeFile(outPath, outBytes) catch { else -> exitWithError("kitc: cannot write '$outPath'") }
 }
@@ -373,8 +383,9 @@ private fun packageCommand(
     }
 
     var finalKimg: ReadOnlyArray<UByte> = kimgBytes
+    val img = try readImage(kimgBytes) catch { else -> exitWithError("$kimgPath: ${ex.message}") }
+    summarizeLinkedImage(img)
     if (precompileFlag || !resources.isEmpty()) {
-        val img = try readImage(kimgBytes) catch { else -> exitWithError("$kimgPath: ${ex.message}") }
         var codeBytes: ReadOnlyArray<UByte>? = null
         if (precompileFlag) {
             val pre = toolPrecompile(kimgBytes)
@@ -433,9 +444,9 @@ fun dumpKimgCommand(args: Array<String>) {
     val opts = if (!effects && !hasC && !hasV && !hasS) ImagePrintOptions(true, true, false, filter)
                else ImagePrintOptions(hasC, hasV, hasS, filter)
     if (effects) {
-        val vc = verifyImageContext(img)
-        if (!vc.errors.isEmpty()) exitWithError("$filePath: ${vc.errors[0]}")
-        print(printImageWithEffects(img, opts, inferEffects(vc)))
+        val errors = verifyAndSummarize(img)
+        if (!errors.isEmpty()) exitWithError("$filePath: ${errors[0]}")
+        print(printImageWithEffects(img, opts, img.storedEffects))
     } else {
         print(printImage(img, opts))
     }

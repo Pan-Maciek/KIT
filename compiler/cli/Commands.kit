@@ -244,6 +244,7 @@ fun buildCommand(files: ArrayList<String>, outArg: String, imageOnly: Boolean) {
 
     // Precompile and package exactly the same function indices.
     pruneExecutableFunctions(finalImg, entry)
+    summarizeLinkedImage(finalImg)
     val bytes = encodeImage(finalImg)
     val libs = built.staticLibs
     if (libs != null && !libs.isEmpty()) {

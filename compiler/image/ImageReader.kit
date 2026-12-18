@@ -166,7 +166,11 @@ class ImgImage(
     val classes: ArrayList<ImgClass>,
     val structs: ArrayList<ImgStruct>,
     val functions: ArrayList<ImgFunction>
-)
+) {
+    // Untrusted until verified against this exact function table. Linking
+    // creates a new image and deliberately leaves this unset.
+    var storedEffects: ReadOnlyArray<UByte>? = null
+}
 
 // Why an image could not be read, as a message for the user ("corrupt image: ...").
 error class ImageError(val message: String)
@@ -1091,7 +1095,8 @@ private fun decodeImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): I
         known[section.ordinal] = entry
     }
     for (section in SectionKind.entries) {
-        if (section != SectionKind.Code && section != SectionKind.Resources && known[section.ordinal] == null) {
+        if (section != SectionKind.Code && section != SectionKind.Resources &&
+            section != SectionKind.Effects && known[section.ordinal] == null) {
             return ImageError("corrupt image: missing section kind ${section.id()}")
         }
     }
@@ -1106,9 +1111,17 @@ private fun decodeImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): I
     val classes = loader.readClasses(known[SectionKind.Classes.ordinal]!!)
     val functions = loader.readFunctions(known[SectionKind.Functions.ordinal]!!)
 
-    return ImgImage(
+    val img = ImgImage(
         version, flags, checksum, checksumOk, sections,
         loader.strings, loader.types, loader.refs, modules,
         globals, loader.entry, classes, structs, functions
     )
+    val effects = known[SectionKind.Effects.ordinal]
+    if (effects != null) {
+        if ((flags and kFlagPart) != 0u) return ImageError("corrupt image: effects on a module part")
+        if (effects.size != functions.size().toULong()) return ImageError("corrupt image: wrong effects section size")
+        val start = effects.offset.toInt()
+        img.storedEffects = copyOfRange(bytes, start, start + functions.size())
+    }
+    return img
 }

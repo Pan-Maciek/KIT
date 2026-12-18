@@ -68,7 +68,10 @@ fun encodeAndDumpSource(stdDir: String, source: String) {
     addSource(source.toByteArray(), "t.kit", 1, diags, program)
     if (diags.hasErrors() || !checkProgram(program, diags) || diags.hasErrors())
         panic(diags.formatAll())
-    val encoded = encodeImage(lowerProgram(program))
+    val linked = try! readImage(encodeImage(lowerProgram(program)))
+    val errors = verifyAndSummarize(linked)
+    if (!errors.isEmpty()) panic(errors[0])
+    val encoded = encodeImage(linked)
     val img = try readImage(encoded) catch {
         else -> {
             print("ERROR: " + ex.message)
@@ -371,7 +374,7 @@ TEST(image_printer_flags_and_golden) {
   // Full default output includes header, sections, classes, globals, and functions.
   const std::string full = run_dump(bytes);
   CHECK(contains(full, "header: version 32, flags 0 (program)"));
-  CHECK(contains(full, "sections (8):"));
+  CHECK(contains(full, "sections (9):"));
   CHECK(contains(full, "class Box"));
   CHECK(contains(full, "fun addOne("));
   CHECK(contains(full, "fun main("));
@@ -379,7 +382,8 @@ TEST(image_printer_flags_and_golden) {
   // `-s` prints summary only.
   const std::string summary = run_dump(bytes, false, false, true);
   CHECK(contains(summary, "header: version 32, flags 0 (program)"));
-  CHECK(contains(summary, "sections (8):"));
+  CHECK(contains(summary, "sections (9):"));
+  CHECK(contains(summary, "Effects "));
   CHECK(summary.find("Strings (") == std::string::npos);
   CHECK(summary.find("fun main(") == std::string::npos);
 

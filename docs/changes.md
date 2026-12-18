@@ -454,6 +454,11 @@ Keep conversions from checked types in [LowerTypes.kit](../compiler/lowering/Low
 and source tree shaking in [Reachability.kit](../compiler/lowering/Reachability.kit).
 The checker and lowering share [interface method resolution](../compiler/sema/InterfaceMethods.kit).
 
+For linked effect summaries, call `verifyAndSummarize` in [Effects.kit](../compiler/verify/Effects.kit)
+after the final IR change. Discard `storedEffects` when rewriting the function table, as in
+[TreeShake.kit](../compiler/image/TreeShake.kit). The optional Effects section is Kit-only.
+Test changes with [Effects.kit](../tests/verify/Effects.kit) and the image tests below.
+
 For layout changes, update the [format](internals/image.md), Kit writer and
 [reader](../compiler/image/ImageReader.kit), and [native loader](../src/image/image.cpp)
 together. Keep version 1 reserved for the stable format. Regenerate the seed with a compiler

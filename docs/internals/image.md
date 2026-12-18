@@ -60,7 +60,7 @@ Then the section table, one 24-byte entry per section:
 | `u64` | size in bytes |
 
 Section data follows, each section 8-byte aligned (zero padding). The loader looks sections
-up by kind, so their order does not matter. Each known kind must appear exactly once;
+up by kind, so their order does not matter. Each required kind must appear exactly once;
 **unknown kinds are skipped**.
 
 Load order of checks: size, magic (`not a kit image`), version (`unsupported image format
@@ -207,6 +207,15 @@ executable's `Code` section, §2.)
 **Resources (kind 10)** — optional section skipped by loaders that do not need it (such as
 `kitrt`'s `image::load`), holding named binary blobs sorted by `name` for deterministic
 builds: `u32 count`, then `count` entries of `{ u32 nameLen, u8[nameLen] utf8Name, u32 dataLen, u8[dataLen] data }`.
+
+**Effects (kind 11)** — optional in a linked program, forbidden in a module part.
+One `u8` per function in function-table order, with no count or padding inside the section.
+Bits 0–5 indicate possible writes, mutable reads, identity-visible allocations, external
+interactions, traps and divergence. Bits 6–7 must be zero. The Kit reader checks the
+section length. After verifying the IR, the [verifier](../../compiler/verify/VerifyModule.kit)
+recomputes every byte and rejects any mismatch. An absent section conveys no guarantees.
+Linking and executable pruning discard the old table and recompute it before emission.
+The native loader skips this extension. Older version 32 images remain readable.
 
 An `instr` is a variable-length record of a compact stream (
 [ir-v2.md](../design/ir-v2.md) D6), not a copy of `kit::Instr`:

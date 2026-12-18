@@ -1,3 +1,5 @@
+import kit.collection.*
+import kit.core.*
 import kit.io.*
 
 fun runEffects(s: Suite) {
@@ -38,4 +40,55 @@ fun runEffects(s: Suite) {
     if (!vc.errors.isEmpty()) return
     val bits = inferEffects(vc)
     for (i in 0..<bits.size) println("${vc.img.functions[i].name}: ${renderEffects(bits[i])}")
+    effectImages(s)
+}
+
+// Exercise the wire format independently of the source compiler. Re-encode
+// modified claims so the checksum is valid and verification has to catch them.
+private fun effectImages(s: Suite) {
+    val m = IrModule()
+    addBlock(addFun(m, "unused", "void", "", ""), "entry").add(IrTrap("oops"))
+    val main = addBlock(addFun(m, "main", "void", "", ""), "entry")
+    main.add(call("", "leaf", "", ""))
+    main.add(retVoid())
+    addBlock(addFun(m, "leaf", "void", "", ""), "entry").add(retVoid())
+    val img = loadModule(m)
+    require(img.storedEffects == null, "legacy image should have no summaries")
+    require(verifyAndSummarize(img).isEmpty())
+    val bytes = encodeImage(img)
+    val decoded = try! readImage(bytes)
+    require(verifyImage(decoded).isEmpty())
+    val stored = decoded.storedEffects!!
+    require(stored.size == 3 && stored[0].toInt() == 16 && stored[1].toInt() == 0 && stored[2].toInt() == 0)
+    val part = try! readImage(encodeImagePart(decoded))
+    require(part.storedEffects == null && !verifyAndSummarize(part).isEmpty())
+    val forged = Array<UByte>(bytes.size) { i -> bytes[i] }
+    forged[12] = 1.toUByte()  // header flag: module part
+    val forgedPart = try? readImage(forged, false)
+    require(forgedPart == null, "module part with stored effects accepted")
+
+    // Change the callee without changing its signature or the function count.
+    patchInstr(decoded, 2, 0, 0, decoded.functions[0].blocks[0].instrs[0])
+    // The trap references the declaring function's message pool.
+    decoded.functions[2].strings.add("oops")
+    s.rejectsImage("effects.changedCallee", "function 'main': stale effect summary", try! readImage(encodeImage(decoded)))
+    s.also("function 'leaf': stale effect summary")
+
+    val parts = ArrayList<ImgImage>()
+    parts.add(decoded)
+    val linked = try! linkImages(parts)
+    require(linked.storedEffects == null)
+    require(verifyAndSummarize(linked).isEmpty())
+    require(linked.storedEffects!![1].toInt() == 16)
+
+    pruneExecutableFunctions(img, "main")
+    require(img.storedEffects == null && img.functions.size() == 2)
+    require(verifyAndSummarize(img).isEmpty())
+    require(img.storedEffects!![0].toInt() == 0)
+
+    img.storedEffects = Array<UByte>(2) { i -> if (i == 0) 64.toUByte() else 0.toUByte() }
+    s.rejectsImage("effects.reservedBit", "stale effect summary", try! readImage(encodeImage(img)))
+    img.storedEffects = Array<UByte>(1)
+    val malformed = try? readImage(encodeImage(img))
+    require(malformed == null, "truncated effects section accepted")
 }

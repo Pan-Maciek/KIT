@@ -48,6 +48,18 @@ private fun localEffects(op: Opcode): Int = when (op) {
     else -> allEffects
 }
 
+// Only final linked images carry summaries. Never overwrite an incoming
+// claim before the verifier has checked it, including reserved bits.
+fun verifyAndSummarize(img: ImgImage): ArrayList<String> {
+    val vc = verifyImageContext(img)
+    if ((img.flags and kFlagPart) != 0u) vc.errors.add("link module parts before inferring effects")
+    if (vc.errors.isEmpty() && img.storedEffects == null) {
+        val bits = inferEffects(vc)
+        img.storedEffects = Array<UByte>(bits.size) { i -> bits[i].toUByte() }
+    }
+    return vc.errors
+}
+
 // Reuse the verifier's overload resolution. Only call after successful verification.
 internal fun inferEffects(vc: VerifyContext): Array<Int> = analyzeEffects(vc).bits
 

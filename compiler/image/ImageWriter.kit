@@ -23,10 +23,10 @@ internal val kSectionEntrySize = 24
 internal val kChecksumAt = 24
 internal val kFlagPart: UInt = 1u
 
-// image.h SectionKind, in order. Code is only for executables; Resources is
-// optional and the loader skips it.
+// The native reader recognizes kinds through Refs. Resources and Effects
+// are optional extensions skipped by that reader.
 internal enum class SectionKind {
-    Strings, Types, Classes, Functions, Globals, Code, Structs, Modules, Refs, Resources;
+    Strings, Types, Classes, Functions, Globals, Code, Structs, Modules, Refs, Resources, Effects;
 
     // The number in the section table.
     fun id(): Int = ordinal + 1
@@ -70,7 +70,8 @@ fun encodeImage(
     val refs = tables.refsSection()
     val types = tables.typesSection()
     val strings = tables.stringsSection()
-    return assembleImage(part, strings, types, classes, functions, globals, structs, modules, refs, code, resources)
+    val effects = if (part) null else img.storedEffects
+    return assembleImage(part, strings, types, classes, functions, globals, structs, modules, refs, code, resources, effects)
 }
 
 private fun encodeImage(
@@ -90,7 +91,7 @@ private fun encodeImage(
     val refs = tables.refsSection()
     val types = tables.typesSection()
     val strings = tables.stringsSection()
-    return assembleImage(part, strings, types, classes, functions, globals, structs, modules, refs, code, resources)
+    return assembleImage(part, strings, types, classes, functions, globals, structs, modules, refs, code, resources, null)
 }
 
 private fun assembleImage(
@@ -104,7 +105,8 @@ private fun assembleImage(
     modules: ImmutableArray<UByte>,
     refs: ImmutableArray<UByte>,
     code: ReadOnlyArray<UByte>?,
-    resources: ArrayList<ImgResource>?
+    resources: ArrayList<ImgResource>?,
+    effects: ReadOnlyArray<UByte>?
 ): ImmutableArray<UByte> {
     val sections = ArrayList<ImageSection>()
     sections.add(ImageSection(SectionKind.Strings, strings))
@@ -115,6 +117,7 @@ private fun assembleImage(
     sections.add(ImageSection(SectionKind.Structs, structs))
     sections.add(ImageSection(SectionKind.Modules, modules))
     sections.add(ImageSection(SectionKind.Refs, refs))
+    if (effects != null) sections.add(ImageSection(SectionKind.Effects, effects))
     if (code != null && code.size > 0) sections.add(ImageSection(SectionKind.Code, code))
     if (resources != null && !resources.isEmpty()) {
         sections.add(ImageSection(SectionKind.Resources, encodeResourcesSection(resources)))

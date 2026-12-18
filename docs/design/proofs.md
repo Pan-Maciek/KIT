@@ -14,9 +14,10 @@ with computed getters.
 
 Direct calls propagate all six bits to a fixed point. Indirect calls, externs and
 unaudited instructions conservatively get all six bits. A backward block edge
-counts as possible divergence, even in acyclic code. Results are computed on
-demand and do not yet affect image storage or optimization. Source contracts
-and the remaining phases below are design proposals.
+counts as possible divergence, even in acyclic code. Linked builds now store an optional
+[Effects section](../internals/image.md#sections). The verifier recomputes the table
+and rejects stale claims. Earlier images without summaries still support inspection.
+The current JIT ignores the section. Source contracts and optimization remain proposals.
 
 Decided so far (user, 2026-12-18):
 

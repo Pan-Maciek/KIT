@@ -38,7 +38,10 @@ fun imageInstrsCase(stdDir: String, source: String) {
     addSource(src, "t.kit", 1, diags, program)
     if (diags.hasErrors() || !checkProgram(program, diags) || diags.hasErrors())
         panic(diags.formatAll())
-    println(imageHex(encodeImage(lowerProgram(program))))
+    val img = try! readImage(encodeImage(lowerProgram(program)))
+    val errors = verifyAndSummarize(img)
+    if (!errors.isEmpty()) panic(errors[0])
+    println(imageHex(encodeImage(img)))
 }
 )";
 
@@ -77,7 +80,7 @@ std::string kit_image_hex(const std::string& source) {
 void check_case(std::string_view source) {
   if (gc_stress_env()) return;  // Pure compiler/encoder test (stress_from_env = false).
   // Compare the direct Kit encoder (via imageInstrsCase) against `kitc --emit-kimg`
-  // and verify that loading and re-saving via C++ `image` produces identical bytes.
+  // and verify the native loader accepts the optional Effects section.
   std::vector<SourceFile> files{{"t.kit", std::string(source)}};
   auto kimg = compile_kimg(files);
   if (!kimg) std::println(stderr, "  {}", kimg.error());

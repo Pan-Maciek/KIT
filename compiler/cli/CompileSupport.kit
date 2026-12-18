@@ -91,7 +91,7 @@ private fun linkAndVerifyParts(
     errPrefix: String
 ): CompileError!CompiledImage {
     val img = try linkImages(parts) catch { else -> return CompileError("$errPrefix${ex.message}", null) }
-    val errs = verifyImage(img)
+    val errs = verifyAndSummarize(img)
     if (!errs.isEmpty()) return CompileError(formatVerifyErrors("${errPrefix}invalid program: ", errs), null)
     return CompiledImage(img, encodeImage(img), null)
 }

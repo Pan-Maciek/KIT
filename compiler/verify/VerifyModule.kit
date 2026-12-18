@@ -85,6 +85,17 @@ internal fun verifyImageContext(img: ImgImage): VerifyContext {
         verifyFunction(vc, fi)
     }
 
+    // Resolve every operand and check the CFG before walking the call graph.
+    val stored = img.storedEffects
+    if (stored != null && vc.errors.isEmpty()) {
+        val inferred = inferEffects(vc)
+        if (stored.size != inferred.size) vc.errors.add("wrong effect summary count")
+        else for (i in 0..<inferred.size) {
+            if (stored[i].toInt() != inferred[i]) {
+                vc.errors.add("function '${img.functions[i].name}': stale effect summary (stored ${stored[i]}, inferred ${inferred[i]})")
+            }
+        }
+    }
     return vc
 }
 

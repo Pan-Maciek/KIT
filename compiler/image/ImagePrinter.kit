@@ -386,7 +386,7 @@ private fun matchesFilter(name: String, filter: String): Boolean {
 
 fun printImage(img: ImgImage, opts: ImagePrintOptions): String = printImageWithEffects(img, opts, null)
 
-fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: Array<Int>?): String {
+fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: ReadOnlyArray<UByte>?): String {
     val sb = StringBuilder()
 
     if (opts.verbose || opts.summaryOnly) {
@@ -564,7 +564,7 @@ fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: Array
             }
         }
         sb.appendLine(sig.toString())
-        if (effects != null) sb.appendLine("    effects: ${renderEffects(effects[idx])}")
+        if (effects != null) sb.appendLine("    effects: ${renderEffects(effects[idx].toInt())}")
         if (effects != null && !opts.code && !opts.verbose) continue
         if (fn.isExtern) continue
 
