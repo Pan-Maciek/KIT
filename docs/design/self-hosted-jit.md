@@ -16,6 +16,7 @@ for roots, barriers and safepoints and is outside this plan.
 
 ## 1. Design the language against a small workload
 
+Follow the [assembler design](assembler.md) and [implementation plan](assembler-plan.md).
 Start with a host x86-64 encoder that reads a bounded instruction sequence, builds
 a label table, fixes forward branches and returns bytes and relocations. Exercise
 it first under the existing runtime. The input belongs to the caller, label data
@@ -25,7 +26,7 @@ without requiring a second working JIT.
 | Design question | Workload | Evidence before adopting it |
 |---|---|---|
 | Packed fields and numeric enums | Encode prefixes, operand kinds and flags | Exact bytes, invalid input handling and generated shifts/masks |
-| Scoped views and unmanaged storage | Read instructions and update label tables | Reject escaping borrows, survive growth and test bounds and alignment |
+| Scoped views and unmanaged storage | Read instructions and update label tables | Reject escaping borrows, survive output buffer growth and test bounds and alignment |
 | Arenas and allocator-aware collections | Reuse scratch for successive functions | Peak scratch bytes, allocation count and cleanup on failure |
 | Effects and task context | Compile on two interleaved tasks | No shared scratch or accidental managed allocation in the audited path |
 

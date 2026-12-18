@@ -33,7 +33,7 @@ captures, boxing, separate compilation and a lying contract.
 
 ## S3. Scoped identity and GC-visible frames
 
-Implement bounded frame-backed scoped classes and preserve alias identity.
+Implement bounded headerless frame-backed scoped classes with static dispatch and preserve alias identity.
 Compute transitive managed layouts, emit frame roots and audit safepoints in
 every tier. Implement the minimum span and string view operations needed to
 exercise interior access. Keep scalar replacement optional.
@@ -47,18 +47,20 @@ or barrier changes.
 ## S4. Reusable regions
 
 Build the native owner and scoped allocation capability, checked layout queries,
-stationary growth and unwind-safe checkpoints. Start with a trusted internal
+fixed capacity and unwind-safe checkpoints. Start with a trusted internal
 scope operation and inline callbacks. Check arena eligibility after generic
 substitution. Keep construction behind test fixtures until S5 supplies contexts.
 
-**Exit:** exercise exact capacity, overflow, alignment, growth, repeated reuse,
+**Exit:** exercise exact capacity, overflow, alignment, allocation-free exhaustion, repeated reuse,
 aliased close, nested rewind, early return and faults. Check retained capacity
 and surviving outer data. Reject managed fields, escaping results and writes
 from child to parent. Test cancellation once tasks support it.
 
 ## S5. Inferred region arguments
 
-Implement [context inference](context.md) across calls and constructors.
+Implement [lexical providers and context inference](context.md) across calls
+and constructors. Test field shadowing, reassignment, duplicate providers,
+context-free fallback, overload ranking and ties.
 Lower to ordinary arguments and expose library `arena.scope`. Include inferred
 requirements in interface hashes, verifier checks and tooling. Keep general
 task context independent of the static implementation.
@@ -73,7 +75,7 @@ Build the [encoder workload](self-hosted-jit.md#1-design-the-language-against-a-
 using two lifetimes for output and scratch. Compare bytes, relocations and
 execution with the existing backend. Measure throughput, peak frame and arena
 usage, managed allocations and reuse over many methods. Include a large graph
-and deep calls. Use those results to decide frame limits, nested growth needs
+and deep calls. Use those results to decide frame limits, scratch capacity budgets
 and which generic features to prioritize. Defer freestanding certification to
 the separate JIT delivery plan.
 

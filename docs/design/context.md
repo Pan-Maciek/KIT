@@ -51,8 +51,54 @@ Expose inferred requirements in queries and public module signatures. A change
 that adds an allocator dependency must invalidate affected clients. Lower
 resolved parameters to ordinary arguments. Use a fixed point for recursive
 calls or require an explicit signature where inference is ambiguous.
-`context(region: Region)` is a possible explicit spelling. Whether to support
-it, general dependency injection and same-type disambiguation is open.
+
+## Lexical providers
+
+Declare ordinary context requirements explicitly. Only allocation requirements
+get the special inference above. A context parameter has a name inside the
+callee and supplies calls in its body. It adds no implicit receiver or imports.
+
+```kotlin
+context(asm: Assembler)
+inline fun ifZero(reg: Gp64, body: () -> Unit) {
+    val done = label()
+    test(reg, reg)
+    jne(done)
+    body()
+    bind(done)
+}
+
+scoped class Emitter(private using val asm: Assembler) {
+    fun emit() {
+        ifZero(rax) { mov(rbx, rcx) }
+    }
+}
+```
+
+A local `using val asm = Assembler(output)` supplies the enclosing block from
+its declaration onward. A `private using val` field on a class or struct
+supplies instance methods through the receiver. Ordinary field lifetime rules
+still apply. Provisionally allow `using var` with the same checks on every
+assignment. Read its current value at each call. Reassignment cannot redirect
+an argument already passed. Keep the region capability controlled by `scope`.
+
+Resolve by exact static type initially. Reject duplicate providers of one type
+in a single scope. The closest lexical provider wins, so a local shadows a
+field. Check lifetime safety on the chosen binding without silently falling
+back to an outer one.
+
+1. Check ordinary arguments and discard candidates missing any context.
+2. Keep the best candidates under ordinary overload specificity.
+3. Among equally specific candidates prefer the most context parameters.
+   Count distinct required types and reject duplicate requirements.
+4. Diagnose a remaining tie with both signatures and provider locations.
+   For example, overloads requiring only an assembler or only a logger tie
+   if both are available. An equally specific overload requiring both wins
+   over either, and a context-free overload works when neither is available.
+
+Include context types in overload identity and module signatures. Show the
+chosen arguments in queries and optional editor hints. See the [assembler
+example](assembler.md) for a consumer.
 
 ## Task context
 

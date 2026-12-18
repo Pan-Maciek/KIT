@@ -50,8 +50,9 @@ no earlier object is still observable.
 
 ## Checkpoints and alias safety
 
-The proposed first implementation uses a bump cursor over stationary chunks.
-Save the chunk and cursor at entry. Rewind on normal completion, early return,
+Start with one fixed-capacity buffer per owner. Separate the physical buffer
+from lexical regions. Nested scopes on one owner share a base and save only
+the bump cursor at entry. Live addresses never move. Rewind on normal completion, early return,
 error, exception and cancellation. Keep the owner alive until cleanup. A managed
 owner can wrap native memory. A freestanding host can supply the memory itself.
 
@@ -60,7 +61,7 @@ allocation capabilities during a child checkpoint. The parent may still be read
 or mutated subject to the lifetime rules. For example, an inner call to
 `graph.addNode()` cannot store a newly allocated child in the outer graph.
 Reject it even when the allocation happens in a helper. Use separate backing
-arenas for independent growth. API details for selecting multiple live regions
+arenas for independent capacity. API details for selecting multiple live regions
 remain open.
 
 Enforce nesting even through aliases. A proposed owner guard tracks the active
@@ -75,9 +76,35 @@ compiler prevents escapes and the owner enforces these protocols.
   transitively. Region-checked node links are allowed. A raw unmanaged array
   element has stricter requirements than a typed node with borrowed links.
 - Check alignment, size multiplication, cursor addition and capacity before
-  committing an allocation. Growth must preserve previous addresses. Define
-  exhaustion reporting and initialization before exposing typed reads.
+  committing an allocation. Leave the cursor unchanged on failure. Require
+  initialization before exposing typed reads.
 - Start with an inline library callback. A trusted primitive must establish
   fresh lifetimes and unwind-safe cleanup. Ordinary code cannot claim arbitrary
   storage is valid for a new lifetime. Decide the primitive and failure API
   before exposing custom allocators.
+
+## Exhaustion and recovery
+
+Do not grow a live arena. Report exhaustion as a recoverable, allocation-free
+failure. The proposed hosted spelling is `error object ArenaExhausted`.
+Kit [singleton errors](errors.md) are managed references. Propagate the
+error outside arena data and define a native status at the freestanding
+boundary. How implicit construction exposes fallibility in signatures and
+how to lower that path without managed services remain open.
+
+For a JIT compilation, checkpoint output bytes, relocations and other pending
+metadata before entry. On failure rewind scratch and discard all partial
+output. Publish only after success. A caller may retry the whole compilation
+with a larger buffer under a retry and memory budget, or report failure.
+Never replay arbitrary user scopes automatically.
+
+## Possible later representations
+
+A typed index into a table works today as a design option for dense graphs.
+Defer compressed links with an implicit arena base. A byte offset needs a
+known owner, a representable range and a null convention. Two nested regions
+can share a base while having different lifetimes. Two independent arenas
+can have the same offset for unrelated objects. Neither case permits relaxing
+the escape checks. A relocatable dump would also need a versioned layout,
+initialized padding and validation of lengths, alignment and links. Raw
+pointer graphs cannot be restored by copying their bytes.

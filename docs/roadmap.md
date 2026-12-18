@@ -209,7 +209,9 @@ The [N1–N6 plan](design/numeric-plan.md) can progress alongside scoped types.
 After Design #10, use the [delivery and bootstrap plan](design/self-hosted-jit.md#6-delivery-and-bootstrap).
 These milestones build on the waves above. Only host code generation is in scope.
 
-1. Develop the Kit assembler and baseline against C++ using existing T0 precompilation.
+1. Develop the [Kit assembler](design/assembler.md) and baseline against C++
+   using existing T0 precompilation. Follow the [encoder plan](design/assembler-plan.md)
+   for instruction tests, fixups and fixed-capacity scratch recovery.
    Validate complete coverage of the JIT itself, including cold paths.
 2. Add non-speculative T2 precompilation. Port optimizing tiers and compare behavior
    with C++. Reuse Design #8 profiles for optional training when PGO is available.

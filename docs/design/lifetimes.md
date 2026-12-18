@@ -18,6 +18,16 @@ scoped class never lives on the managed heap. Its constructor may still call
 code that allocates managed objects. Shared mutation and cycles within one
 region are legal. Lifetime checking does not imply thread safety or uniqueness.
 
+## Scoped class representation
+
+Start with concrete, headerless scoped classes and static dispatch. Use a
+native pointer to stable storage in a frame or arena. No object header,
+method table, boxing, inheritance or runtime type tests are required. Reject
+uses requiring dynamic dispatch in the first version. Preserve distinct
+identity even for two live empty instances, reserving a byte if necessary.
+Scalar replacement must preserve observable aliasing. Frame root maps still
+describe managed fields independently of the object layout.
+
 ## Which values may escape?
 
 Use lexical regions, with a fresh lifetime on each invocation of a scope.
