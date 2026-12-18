@@ -216,6 +216,7 @@ class LspWorkspace {
             }
         }
         val index = analyzeProgram(b.program, b.diags)
+        warnWritingGetters(b.program, b.diags)
         val result = WorkspaceSnapshot(
             b.program, b.diags, index, b.fileUris, b.uriToFileId, b.openUris, firstUser
         )

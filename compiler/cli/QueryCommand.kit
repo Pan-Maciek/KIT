@@ -496,7 +496,7 @@ private fun qrySortDefs(defs: ArrayList<DefSite>) {
 // ---------------------------------------------------------------------------------------------
 // Queries
 
-// One `kit query`: the subcommand (symbols, def, refs, callers, impls or type) and its target.
+// One `kit query`: the subcommand (symbols, def, refs, callers, effects, impls or type) and its target.
 // For `symbols`, the target is a name filter, and `file` (with an empty filter) asks for the
 // outline of that file.
 class QueryRequest(val subcommand: String, val target: String) {
@@ -512,7 +512,7 @@ class QueryOutcome(val ok: Boolean, val exitCode: Int, val output: String, val e
 
 fun queryIsSubcommand(name: String): Boolean =
     name == "symbols" || name == "diagnostics" || name == "def" || name == "refs" ||
-        name == "callers" || name == "impls" || name == "type"
+        name == "callers" || name == "effects" || name == "impls" || name == "type"
 
 fun queryExecute(snap: SemanticSnapshot, req: QueryRequest): QueryOutcome {
     val sub = req.subcommand
@@ -527,9 +527,41 @@ fun queryExecute(snap: SemanticSnapshot, req: QueryRequest): QueryOutcome {
     return when (sub) {
         "def" -> qryDefinition(snap, req, def)
         "refs" -> qryReferences(snap, req, def)
+        "effects" -> qryEffects(snap, req, def)
         "callers" -> qryCallers(snap, req, def)
         else -> qryImplementations(snap, req, target, def)
     }
+}
+
+private fun qryEffectTarget(program: Program, d: DefSite): FunSym? {
+    if (d.kind == AnalysisSymKind.Property) {
+        for (c in program.classes) {
+            if (c.isInstance() || c.fileId != d.fileId) continue
+            for (p in c.props) if (p.loc == d.nameSpan) return p.getter
+        }
+        return null
+    }
+    for (fn in program.funs) {
+        if (!fn.isInstance && fn.fileId == d.fileId && fn.decl?.loc == d.nameSpan) return fn
+    }
+    return null
+}
+
+private fun qryEffects(snap: SemanticSnapshot, req: QueryRequest, d: DefSite): QueryOutcome {
+    if (snap.diags.hasErrors()) return qryError(req, "cannot infer effects until workspace errors are fixed")
+    val program = snap.program
+    val fn = qryEffectTarget(program, d) ?:
+        return qryError(req, "expected a function or computed property, got '${d.qualifiedName}'")
+    if (fn.isAbstract) return qryError(req, "'${d.qualifiedName}' has no implementation")
+
+    val analysis = try workspaceEffects(program) catch { else -> return qryError(req, ex.message) }
+    val idx = analysis.indexOf(fn)
+    if (idx < 0) return qryError(req, "no linked body for '${d.qualifiedName}'")
+    val bits = analysis.effects.bits[idx]
+    val effects = jsonArray()
+    for (name in effectNames(bits)) effects.add(name)
+    val json = qryEnvelope(req).put("symbol", queryDefinitionJson(snap, d)).put("effects", effects)
+    return qryOk(req, json, "${d.qualifiedName}: ${renderEffects(bits)}\n")
 }
 
 // queryExecute with the options spelled out.
@@ -736,6 +768,7 @@ private fun qryImplementations(
 
 // Diagnostics of the workspace's own sources, sorted by file and position, without editing.
 private fun qryDiagnostics(snap: SemanticSnapshot, req: QueryRequest): QueryOutcome {
+    warnWritingGetters(snap.program, snap.diags)
     val found = ArrayList<Diagnostic>()
     val ignored = HashMap<Int, Boolean>()
     for (d in snap.diags.allDiagnostics()) {

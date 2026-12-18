@@ -53,7 +53,7 @@ private val symbolsCmd: Command =
 private val diagnosticsCmd: Command =
     Command(
         "diagnostics",
-        "Errors and warnings of the workspace's own sources (redundant '!!', casts, safe calls, unused imports and variables)"
+        "Errors and warnings of the workspace's own sources (redundant '!!', casts, safe calls, unused imports and variables, writing getters)"
     )
         .args(arrayOf(pathOpt, jsonFlag))
         .example("kit query diagnostics")
@@ -84,6 +84,7 @@ val queryCmd: Command =
                 diagnosticsCmd,
                 targetQuery("def", "Where a symbol is declared, its signature and documentation"),
                 refsCmd,
+                targetQuery("effects", "Possible effects of a function or computed property getter"),
                 targetQuery("callers", "The declarations that use a symbol"),
                 targetQuery("impls", "The implementations of a trait or trait member"),
                 targetQuery("type", "The type, error set and type declaration at a target")

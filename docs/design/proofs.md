@@ -1,7 +1,17 @@
 # Proofs: contracts the compiler checks for every input
 
-**Status: P1a started (2026-12-18).** Run `kit ir inspect --effects app.kimg [NAME]`
-to verify a linked image and inspect [inferred effects](../../compiler/verify/Effects.kit).
+**Status: P1a in progress (2026-12-18).** Inspect [inferred effects](../../compiler/verify/Effects.kit)
+on a linked image with `kit ir inspect --effects app.kimg [NAME]` or on source
+with `kit query effects SYMBOL --path PROJECT [--json]`. A `FILE:LINE:COL` target
+selects a specific overload. Computed properties select their getter. JSON
+returns the declaration and an `effects` array, empty when all six bits are clear.
+
+`kit query diagnostics` and the LSP warn with `getter-writes` when a computed
+`val` getter or a direct callee contains a store. This first version deliberately
+skips warnings based only on unknown effects. It can miss writes through indirect
+calls and report stores to fresh objects. It runs only on error-free workspaces
+with computed getters.
+
 Direct calls propagate all six bits to a fixed point. Indirect calls, externs and
 unaudited instructions conservatively get all six bits. A backward block edge
 counts as possible divergence, even in acyclic code. Results are computed on
@@ -641,10 +651,25 @@ that another linker can import.
 
 ## 9. Phases
 
+The planned Kit JIT is the first consumer of effect summaries for optimization.
+Keep inference, image validation and inspection in Kit. Leave the current C++ JIT
+unchanged. The handoff to the Kit JIT uses these rules:
+
+- Index summaries by function index in the final linked image. Bits 0 through 5
+  mean write, read, allocation, external interaction, trap and possible divergence,
+  respectively. Store evidence used by the getter lint stays private to analysis.
+- Recompute summaries after linking and validate any stored summaries against
+  that result. Never reuse indices across relinking. Missing or unverified data
+  must give the consumer all six effects, just like unknown targets.
+- Test the producer independently by comparing recomputed summaries with image
+  round trips and by rejecting stale summaries after changing callees. When the
+  Kit JIT starts consuming them, add the §7 runtime switch and compare execution
+  with and without each optimization.
+
 | Phase | Scope | Payoff |
 |---|---|---|
-| **P1a** | Conservative effect summaries in the image, recomputed by the verifier; `kit query effects`, `getter-writes`, `KIT_TRUST_FACTS=0` and differential tests | Inspect effects before changing generated code |
-| **P1b** | Enable call CSE, then dead-call removal, then nontrapping LICM under §4; pass the §7 gate for each | Cheaper calls in existing code |
+| **P1a** | Conservative effect summaries in the image, recomputed by the verifier; `kit query effects`, `getter-writes` and image validation tests | Inspect effects before changing generated code |
+| **P1b** | In the Kit JIT, add `KIT_TRUST_FACTS=0` and differential tests. Enable call CSE, then dead-call removal, then nontrapping LICM under §4; pass the §7 gate for each | Cheaper calls in existing code |
 | **P2** | `requires`/`ensures` over integers, immutable sizes and nullness; flow facts, difference logic, IR-checked certificates, `facts` table, `--check-facts` | Elide verified bounds/null checks in T0, precompiled code, T2 and T3 |
 | **P3a** | Simplex, integer splits, Farkas certificates, loop invariants and model diagnostics | Prove arithmetic such as `lowerBound` |
 | **P3b** | Non-recursive `pure fun` / `pure val`, unfolding dependencies, immutable struct invariants and trait contracts | Reusable specifications and valid-by-construction values |

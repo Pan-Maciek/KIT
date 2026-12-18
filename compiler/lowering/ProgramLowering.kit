@@ -14,6 +14,10 @@ internal fun cellClassName(program: Program): String {
 
 internal fun byrefIr(t: SemType): IrType = IrByrefType(irTypeValueOf(t))
 
+// A fallible main has a trapping entry wrapper. Source queries refer to its body.
+internal fun loweredBodyName(f: FunSym): String =
+    if (f.owner == null && f.name == "main" && f.isFallible()) "${f.irName}.__body" else f.irName
+
 fun lowerProgram(program: Program): IrModule {
     val reach = Reachability(program)
     reach.run()
@@ -30,7 +34,7 @@ fun lowerProgram(program: Program): IrModule {
         if (f.isFallible()) {  // the body moves aside for a wrapper of the same name
             fallibleMain = f
             entryName = f.irName
-            f.irName = "${entryName}.__body"
+            f.irName = loweredBodyName(f)
         }
     }
     if (reach.usesCell) {
@@ -199,6 +203,8 @@ fun lowerProgram(program: Program): IrModule {
         entry.meta = funMeta(program, body)
         mod.functions.add(entry)
     }
+    // A semantic snapshot may be queried again after lowering.
+    if (body != null) body.irName = entryName
     mod.functions.addAll(extraFns)
     mod.functions.addAll(generatedFns)
 

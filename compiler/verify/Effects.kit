@@ -10,7 +10,11 @@ private val traps = 16
 private val diverges = 32
 private val allEffects = 63
 
-fun renderEffects(bits: Int): String {
+// Diagnostic evidence only. Propagate it alongside the six may-effects, but
+// never infer a concrete store from an unknown call's conservative summary.
+private val explicitStore = 64
+
+fun effectNames(bits: Int): ArrayList<String> {
     val names = ArrayList<String>()
     if ((bits and writes) != 0) names.add("write")
     if ((bits and reads) != 0) names.add("read")
@@ -18,6 +22,11 @@ fun renderEffects(bits: Int): String {
     if ((bits and externalEffect) != 0) names.add("external")
     if ((bits and traps) != 0) names.add("trap")
     if ((bits and diverges) != 0) names.add("may-diverge")
+    return names
+}
+
+fun renderEffects(bits: Int): String {
+    val names = effectNames(bits)
     return if (names.isEmpty()) "none" else joinToString(names, ", ")
 }
 
@@ -32,14 +41,19 @@ private fun localEffects(op: Opcode): Int = when (op) {
     Opcode.Div, Opcode.Rem, Opcode.Trap, Opcode.Throw, Opcode.NonNull, Opcode.Cast,
     Opcode.ArrayLen, Opcode.StringLen, Opcode.OptUnwrap -> traps
     Opcode.FieldLoad, Opcode.ArrayLoad, Opcode.FieldArrayLoad, Opcode.RefLoad -> reads or traps
-    Opcode.FieldStore, Opcode.ArrayStore, Opcode.FieldArrayStore, Opcode.RefStore -> writes or traps
+    Opcode.FieldStore, Opcode.ArrayStore, Opcode.FieldArrayStore, Opcode.RefStore -> writes or traps or explicitStore
+    Opcode.GlobalStore -> allEffects or explicitStore
     Opcode.ArrayNew, Opcode.ClosureNew -> allocates or traps
     Opcode.Print -> externalEffect or traps
     else -> allEffects
 }
 
 // Reuse the verifier's overload resolution. Only call after successful verification.
-internal fun inferEffects(vc: VerifyContext): Array<Int> {
+internal fun inferEffects(vc: VerifyContext): Array<Int> = analyzeEffects(vc).bits
+
+class EffectAnalysis(val bits: Array<Int>, val stores: Array<Boolean>)
+
+internal fun analyzeEffects(vc: VerifyContext): EffectAnalysis {
     val functions = vc.img.functions
     val n = functions.size()
     val bits = Array<Int>(n)
@@ -96,5 +110,10 @@ internal fun inferEffects(vc: VerifyContext): Array<Int> {
             }
         }
     }
-    return bits
+    val stores = Array<Boolean>(n)
+    for (i in 0..<n) {
+        stores[i] = (bits[i] and explicitStore) != 0
+        bits[i] = bits[i] and allEffects
+    }
+    return EffectAnalysis(bits, stores)
 }

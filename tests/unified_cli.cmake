@@ -598,6 +598,43 @@ m4_expect_json("query callers" "${out}" welcome callers 0 callerName)
 m4_expect_json("query callers" "${out}" 17 callers 0 line)
 m4_expect_json("query callers" "${out}" 41 callers 0 col)
 
+# Effects use the checked overload at the call site and the full linked project.
+run_match("query effects overload" 0 "lib.pick: none" ${KIT_SELF} query effects ${M4_MAIN}:22:33)
+m4_capture("query effects dispatch" 0 out ${KIT_SELF} query effects welcome --path ${M4} --json)
+m4_expect_json("query effects dispatch" "${out}" welcome symbol name)
+m4_expect_json("query effects dispatch" "${out}" may-diverge effects 5)
+m4_capture("query effects class" 1 out ${KIT_SELF} query effects Friendly --path ${M4} --json)
+m4_expect_json("query effects class" "${out}" OFF ok)
+
+set(EFFECTS_SOURCE "${WORK}/effects.kit")
+file(WRITE "${EFFECTS_SOURCE}" [==[
+fun <T> identity(value: T): T = value
+class Counter(var n: Int) {
+    val value: Int get() = n
+    val next: Int get() = bump()
+    fun bump(): Int {
+        n++
+        return n
+    }
+    val direct: Int get() { n = 0; return n }
+    val unknown: String get() = "constant"
+}
+error object Oops
+fun main(): Oops!Int = 42
+]==])
+run_match("query fallible body" 0 "main: none" ${KIT_SELF} query effects main --path ${EFFECTS_SOURCE})
+run_match("query generic effects" 0 "identity: none" ${KIT_SELF} query effects identity --path ${EFFECTS_SOURCE})
+m4_capture("query getter effects" 0 out ${KIT_SELF} query effects Counter.next --path ${EFFECTS_SOURCE} --json)
+m4_expect_json("query getter effects" "${out}" write effects 0)
+m4_capture("getter diagnostics" 0 out ${KIT_SELF} query diagnostics --path ${EFFECTS_SOURCE} --json)
+string(JSON getter_count LENGTH "${out}" diagnostics)
+if(NOT getter_count EQUAL 2)
+  message(FATAL_ERROR "expected warnings only for direct and transitive stores:\n${out}")
+endif()
+m4_expect_json("getter warning" "${out}" getter-writes diagnostics 0 code)
+m4_expect_json("transitive store" "${out}" 4 diagnostics 0 line)
+m4_expect_json("direct store" "${out}" 9 diagnostics 1 line)
+
 run_match("query impls name" 0 "class +Friendly " ${KIT_SELF} query impls lib.Greeter --path ${M4})
 run_match("query impls position" 0 "method +Friendly\\.greet " ${KIT_SELF} query impls ${M4_LIB}:6:9)
 m4_capture("query impls --json" 0 out ${KIT_SELF} query impls lib.Greeter --path ${M4} --json)

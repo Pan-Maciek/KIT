@@ -391,6 +391,9 @@ Design: [developer tooling](design/tooling.md).
   subcommands are in [Commands.kit](../compiler/cli/Commands.kit). `kit query diagnostics` prints errors and the analysis
   warnings (redundant `!!`/casts/safe calls, unused imports and variables) with codes and locations, without editing;
   the warnings come from `AnalysisBuilder` and `CodeActions` in [compiler/analysis](../compiler/analysis/).
+  `kit query effects` and the `getter-writes` warning in CLI and LSP diagnostics share
+  [WorkspaceEffects.kit](../compiler/cli/WorkspaceEffects.kit). It lowers the checked snapshot, links it with
+  std and maps the verifier's [effect summaries](../compiler/verify/Effects.kit) back to source declarations.
   A `// kit:ignore-diagnostics` comment among a file's leading blank/`//` lines (fixtures that are broken on
   purpose, benchmarks) makes `kit query diagnostics` skip that file and `kit fmt --fix` apply no semantic fixes to
   it (`semanticIgnoresDiagnostics` / `textIgnoresDiagnostics` in `QueryCommand.kit`); it does not affect `kit check`
