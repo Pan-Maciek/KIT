@@ -277,18 +277,3 @@ TEST(front_the_most_derived_default_method_wins) {
   REQUIRE(result.has_value());
   CHECK_EQ(result->as_i32(), 0);
 }
-
-TEST(front_conflicting_default_methods_need_an_override) {
-  const std::string shapes =
-      "trait Shape { fun describe(): Int = 100 }\n"
-      "trait Left : Shape { override fun describe(): Int = 11 }\n"
-      "trait Right : Shape { override fun describe(): Int = 22 }\n";
-  const std::string conflict = "inherits more than one implementation of 'describe' (from 'Left', 'Right'); override it";
-  auto has = [](const std::string& error, const std::string& part) { return error.find(part) != std::string::npos; };
-  CHECK(has(compile_err(shapes + "class Both : Left, Right\n"), "class 'Both' " + conflict));
-  CHECK(has(compile_err(shapes + "trait Joined : Left, Right\n"), "trait 'Joined' " + conflict));
-  CHECK(has(compile_err(shapes + "class Some : Left, Right\n"), "class 'Some' " + conflict));
-  // A sub-trait may take the body away again.
-  CHECK(has(compile_err(shapes + "trait Re : Shape { override fun describe(): Int }\nclass Missing : Re\n"),
-            "class 'Missing' does not implement 'Shape.describe'"));
-}

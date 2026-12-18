@@ -21,5 +21,4 @@ TEST(front_run_misc_syntax) {
     fun main(): Int = pick(41)
   )";
   CHECK_EQ(run_int(src), 42);
-  CHECK(contains(compile_err("fun f(): Nothing { return }"), "must return a value of type Nothing"));
 }

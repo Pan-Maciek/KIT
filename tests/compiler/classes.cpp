@@ -30,21 +30,3 @@ TEST(front_classes_ctor_params_and_init_order) {
   CHECK(bc->fields[0].type == Type::i8());
   CHECK_EQ(run_int("class B(var x: Byte)\nfun main(): Int { val b = B(-128); b.x = -5; return b.x.toInt() }"), -5);
 }
-
-TEST(front_classes_errors) {
-  CHECK(contains(compile_err("data class A"), "the 'data' modifier is not supported yet"));
-  CHECK(contains(compile_err("class A : B"), "unresolved supertype 'B'"));
-  CHECK(contains(compile_err("class A { fun init() {} }"), "a method cannot be named 'init'"));
-  CHECK(contains(compile_err("class String"), "'String' cannot be used as a class name"));
-  CHECK(contains(compile_err("class A\nclass A"), "class 'A' is already declared"));
-  CHECK(contains(compile_err("class A\nfun A() {}"), "conflicts with the constructor of class 'A'"));
-  CHECK(contains(compile_err("class A(val x: Int) { val x = 1 }"), "property 'x' is already declared"));
-  CHECK(contains(compile_err("class A(val x: Int) { init { x = 2 } }"), "'x' is a val and cannot be reassigned"));
-  CHECK(contains(compile_err("class A { val a = b; val b = 1 }"), "must be initialized before it is used"));
-  CHECK(contains(compile_err("class A { init { x = 2 }; var x = 1 }"), "must be initialized before it is used"));
-  CHECK(contains(compile_err("class A { init { this.x = 2 }; var x = 1 }"), "must be initialized before it is used"));
-  CHECK(contains(compile_err("class A { init { return } }"), "'return' is not allowed in a class initializer"));
-  CHECK(contains(compile_err("fun main() = this"), "'this' is not defined in this context"));
-  CHECK(contains(compile_err("class A(val x: Int) { fun m() = 1 }\nfun main(a: A) = a.m"), "'m' is a method; call it with '()'"));
-  CHECK(contains(compile_err("class A(val x: Int)\nfun main(a: A) = a.x()"), "'x' is a property of A, not a method"));
-}

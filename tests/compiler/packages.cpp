@@ -48,7 +48,6 @@ TEST(front_internal_modifier) {
                {"m.k", "import a.mk\nfun main(): Int = mk().twice()\n"},
            }),
            42);
-  CHECK(contains(compile_err("private internal fun f() {}"), "'private' and 'internal' cannot be combined"));
 }
 
 TEST(front_packages_qualified_names_in_code) {

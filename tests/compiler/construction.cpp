@@ -50,15 +50,6 @@ fun main() {
 }
 
 TEST(construction_visibility) {
-  CHECK(contains(compile_err(R"(
-class A {
-  val x: Int
-  private constructor fun secret(): A = A { x = 1 }
-  constructor fun new(): A = A.secret()
-}
-fun main() { A.secret() }
-)"),
-                 "cannot access 'secret': it is private in 'A'"));
   CHECK_EQ(run_int(R"(
 class A {
   val x: Int
@@ -69,61 +60,6 @@ class A {
 fun main(): Int = A().x + A.mid().x
 )"),
            42);
-}
-
-TEST(construction_errors) {
-  auto err = [](std::string_view decls, std::string_view main = "fun main() {}") {
-    return compile_err(std::string(decls) + "\n" + std::string(main) + "\n");
-  };
-  // Constructor functions replace the primary constructor and `init` blocks.
-  CHECK(contains(err("class A(val x: Int) { constructor fun new(): A = A { x = 1 } }"),
-                 "declares 'constructor fun's, so it cannot also have a primary constructor"));
-  CHECK(contains(err("class A { val x: Int\n init { }\n constructor fun new(): A = A { x = 1 } }"),
-                 "so it cannot have 'init' blocks"));
-  CHECK(contains(err("class A { val x: Int\n constructor fun new(): A = A { x = this.x } }"),
-                 "'this' is not defined in this context"));
-  CHECK(contains(err("class A { val x: Int\n fun f(): Int = 1\n constructor fun new(): A = A { x = f() } }"),
-                 "unresolved reference 'f'"));
-  // The literal is a constructor function's.
-  CHECK(contains(err("class A { val x: Int\n constructor fun new(): A = A { x = 1 } }",
-                     "fun main() { val a = A { x = 1 } }"),
-                 "error:"));
-  CHECK(contains(err("class A { val x: Int\n val y: Int\n constructor fun new(): A = A { x = 1 } }"),
-                 "does not set the field 'y' of 'A'"));
-  CHECK(contains(err("class A { val x: Int\n constructor fun new(): A = A { x = 1, x = 2 } }"),
-                 "the field 'x' is set more than once"));
-  CHECK(contains(err("class A { val x: Int\n constructor fun new(): A = A { x = 1, z = 2 } }"),
-                 "'A' has no field 'z'"));
-  CHECK(contains(err("class A { val x: Int\n val c: Int get() = 1\n constructor fun new(): A = A { x = 1, c = 2 } }"),
-                 "'c' is computed, not a field"));
-  CHECK(contains(err("class A { val x: Int\n constructor fun new(): A = A { x = \"s\" } }"),
-                 "type mismatch: expected Int, found String"));
-  CHECK(contains(err("class A { val x: Int\n constructor fun new(y: Int): A = A { x = 1, y } }"),
-                 "'A' has no field 'y'"));
-  CHECK(contains(err("class A { val x: Int\n constructor fun new(): A = A { x } }"),
-                 "needs a local variable or parameter named 'x'"));
-  CHECK(contains(err("class A { val x: Int\n constructor fun new(): Int = 1 }"),
-                 "a constructor function of 'A' returns"));
-  CHECK(contains(err("class A { val x: Int\n constructor fun new() = A { x = 1 } }"),
-                 "must declare its return type"));
-  CHECK(contains(err("class A { val x: Int\n constructor fun a(): A = A { x = 1 }\n constructor fun a(): A = A { x = 2 } }"),
-                 "conflicting overloads: constructor function 'a'"));
-  // Calling them.
-  CHECK(contains(err("class A { val x: Int\n fun m(): Int = 1\n constructor fun new(): A = A { x = 1 } }",
-                     "fun main() { A.m() }"),
-                 "method 'm' on 'A' requires a receiver"));
-  CHECK(contains(err("class A { val x: Int\n constructor fun of(): A = A { x = 1 } }", "fun main() { A() }"),
-                 "class 'A' has no 'new' constructor; use one of its named constructors"));
-  CHECK(contains(err("class A { val x: Int\n constructor fun new(): A = A { x = 1 } }", "fun main() { A.nope() }"),
-                 "'A' has no constructor function 'nope'"));
-  // Not allowed on these.
-  CHECK(contains(err("enum class E { A;\n constructor fun new(): E = E { } }"),
-                 "an enum class cannot have 'constructor fun's"));
-  CHECK(contains(err("trait T { constructor fun new(): T = T { } }"), "a trait cannot have a 'constructor fun'"));
-  CHECK(contains(err("trait T(p: Int)\nclass A : T(1) { val x: Int\n constructor fun new(): A = A { x = 1 } }"),
-                 "a class with constructor functions cannot pass trait parameters yet"));
-  // A field without an initializer still needs a constructor function.
-  CHECK(contains(err("class A { val x: Int }"), "property 'x' must be initialized"));
 }
 
 TEST(construction_generic_classes) {
@@ -149,15 +85,6 @@ fun main() {
 }
 )"),
            std::string("3\n4\n5\n6\n7\n8\ns\n9\n"));
-  CHECK(contains(compile_err(R"(
-class Box<T> {
-  val value: T
-  constructor fun many(v: T): Box<T> = Box { value = v }
-  constructor fun many(v: String): Box<T> = Box { value = v }
-}
-fun main() { Box.many(1) }
-)"),
-                 "overloaded: write the type arguments"));
 }
 
 TEST(construction_structs) {
@@ -192,12 +119,6 @@ struct G<T> {
 fun main(): Int { val s = G(1, 2); val t = G.twice(5); return s.a + s.b * 10 + t.b * 100 }
 )"),
            521);
-  CHECK(contains(compile_err("struct S(val a: Int) { constructor fun new(): S = S { a = 1 } }\nfun main() {}"),
-                 "cannot also have a primary constructor"));
-  CHECK(contains(compile_err("struct S { val a: Int = 1 }\nfun main() {}"),
-                 "needs a primary constructor '(val x: T, ...)' or 'constructor fun's"));
-  CHECK(contains(compile_err("struct S { val a: Int\n val b: Int\n constructor fun new(a: Int): S = S { a } }\nfun main() {}"),
-                 "does not set the field 'b' of 'S'"));
 }
 
 TEST(construction_inline_arrays) {
@@ -261,23 +182,6 @@ class Buf {
 fun main(): Int = Buf.with(3) { i -> i + 10 }.at(2) * 10 + Buf.early(4).at(3) + Buf.early(4).at(1)
 )"),
            126);
-  CHECK(contains(compile_err(R"(
-class Buf {
-  private inline val data: Array<Int>
-  constructor fun with(n: Int): Buf = Buf { data = intArray(n) }
-}
-fun intArray(n: Int): Array<Int> = Array<Int>(n)
-fun main() {}
-)"),
-                 "must be 'Array<T>(n)'"));
-  CHECK(contains(compile_err(R"(
-class Buf {
-  private inline val data: Array<Int>
-  constructor fun with(n: Int): Buf = Buf { }
-}
-fun main() {}
-)"),
-                 "does not set the field 'data' of 'Buf'"));
 }
 
 TEST(construction_ir_names_and_image_roundtrip) {

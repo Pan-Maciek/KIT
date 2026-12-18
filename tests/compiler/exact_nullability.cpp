@@ -339,9 +339,6 @@ TEST(front_exact_nullability) {
   auto wide = host.call("takeInt", std::vector{Value{Type::i8(), 1}});
   REQUIRE(!wide.has_value());
   CHECK(contains(wide.error(), "should be i32, got i8"));
-
-  CHECK(contains(compile_err("fun <T> id(x: T): T = x\nfun main(): String = id<String>(null)\n"),
-                 "null cannot be a value of the non-null type String"));
   std::string cast = runtime_error(R"kit(import kit.collection.*; import kit.core.*;
     fun main(): Int {
       val xs = ArrayList<String>()

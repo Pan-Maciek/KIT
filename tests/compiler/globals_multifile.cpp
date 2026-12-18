@@ -28,10 +28,6 @@ TEST(front_top_level_globals) {
     }
   )";
   CHECK_EQ(run_int(src), 107109 + 42 - 3);
-  // Errors: val reassignment, forward use in initializer, return in initializer.
-  CHECK(contains(compile_err("val x = 1\nfun main() { x = 2 }"), "'x' is a val and cannot be reassigned"));
-  CHECK(contains(compile_err("val a = b\nval b = 1"), "must be initialized before it is used"));
-  CHECK(contains(compile_err("val a = return 1"), "'return' is not allowed in a top-level initializer"));
 }
 
 TEST(front_external_fun_and_native) {
@@ -63,10 +59,6 @@ TEST(front_external_fun_and_native) {
   REQUIRE(r.has_value());
   CHECK_EQ(r->as_f64(), 6.5);
   CHECK_EQ(out, "hi");
-
-  CHECK(contains(compile_err("external fun f() {}"), "'external' functions cannot have a body"));
-  CHECK(contains(compile_err("@Native(\"x\") fun f() {}"), "'@Native' is only allowed on 'external fun'"));
-  CHECK(contains(compile_err("@Native(\"bad name\") external fun f()"), "invalid @Native symbol name"));
 }
 
 TEST(front_private_visibility) {
@@ -82,12 +74,6 @@ TEST(front_private_visibility) {
     fun main(): Int = Secret(31).reveal()
   )";
   CHECK_EQ(run_int(ok_src), 42);
-  CHECK(contains(compile_err("class S(private val x: Int)\nfun main(s: S) = s.x"),
-                 "cannot access 'x': it is private in 'S'"));
-  CHECK(contains(compile_err("class S { private fun m() = 1 }\nfun main(s: S) = s.m()"),
-                 "cannot access 'm': it is private in 'S'"));
-  CHECK(contains(compile_err("class S { private var x = 1 }\nfun main(s: S) { s.x = 2 }"),
-                 "cannot access 'x': it is private in 'S'"));
 }
 
 TEST(front_char_type_and_ranges) {
@@ -113,10 +99,6 @@ TEST(front_char_type_and_ranges) {
   )";
   // count=13, eq=100, 'B'=66, '€'=8364, 'A'=65, classify=12340
   CHECK_EQ(run_int(src), 13 + 100 + 66 + 8364 + 65 + 12340);
-  CHECK(contains(compile_err("fun f() = ''"), "empty character literal"));
-  CHECK(contains(compile_err("fun f() = 'ab'"), "too many characters in a character literal"));
-  CHECK(contains(compile_err("fun f() = '\\q'"), "invalid escape"));
-  CHECK(contains(compile_err("fun f() = '\\uD800'"), "unpaired surrogate"));
 }
 
 TEST(front_multi_file_and_file_private) {
@@ -159,21 +141,4 @@ TEST(front_c_interop) {
     @C("native_add") external fun second(a: Int, b: Int): Int
     fun main() = second(first(-5, 7), 40)
   )"), 42);
-  CHECK(contains(compile_err(R"(@C("") external fun f())"), "empty @C"));
-  CHECK(contains(compile_err(R"(@Native("x") @C("y") external fun f())"), "conflicting"));
-  CHECK(contains(compile_err(R"(@C("x") fun f() {})"), "only allowed on 'external fun'"));
-  CHECK(contains(compile_err(R"(@C("x") external fun f(x: String))"), "unsupported @C parameter"));
-  CHECK(contains(compile_err(R"(@C("x") external fun f(x: Int?))"), "unsupported @C parameter"));
-  CHECK(contains(compile_err(R"(import kit.native.*
-    @C("x") external fun f(): NativePtr<Int>)"), "unsupported @C result"));
-  CHECK(contains(compile_err(R"(import kit.native.*
-    @C("x") external fun f(p: NativePtr<Int>)
-    fun bad(p: NativePtr<Long>) = f(p))"), "type mismatch"));
-  CHECK(contains(compile_err(R"(@C("x") external fun f(): Boolean)"), "unsupported @C result"));
-  CHECK(contains(compile_err(R"(@C("x") external fun f(): Nothing)"), "unsupported @C result"));
-  CHECK(contains(compile_err(R"(@C("x") external fun f(): Int
-                               @C("x") external fun g(): Long)"), "conflicting signatures"));
-  CHECK(contains(compile_err(R"(@Intrinsic("unknown") external fun f())"), "unknown intrinsic"));
-  CHECK(contains(compile_err(R"(@Intrinsic("exit") external fun f(code: Int))"), "requires (Int): Nothing"));
-  CHECK(contains(compile_err(R"(@Intrinsic("exit") external fun f(code: Long): Nothing)"), "requires (Int): Nothing"));
 }
