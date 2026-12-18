@@ -1,0 +1,30 @@
+import kit.console.*
+import kit.core.*
+
+// Arguments are standalone specs: each one is declared before the commands that use it.
+private val shout = flag("loud", "Shout the greeting")
+private val times = option("times", "How many greetings to print", intValue).value("N").default("1")
+private val who = positional("NAME", "Who to greet", stringValue).default("world")
+
+// The text of one greeting. Kept pure, so the tests can check it without printing.
+fun greeting(name: String, loud: Boolean): String =
+    if (loud) "HELLO, $name!!" else "Hello, $name!"
+
+// `out` is the coloured standard output stream from kit.console. Colour turns itself off
+// when the output is not a terminal, so the program is safe to pipe.
+val greetCmd: Command =
+    Command("greet", "Print a greeting")
+        .args(arrayOf(shout, times, who))
+        .example("{{name}} greet Ada")
+        .example("{{name}} greet --loud --times 3 Ada")
+        .action { m ->
+            for (i in 0..<m.get(times)) out.println(out.bold(greeting(m.get(who), m.get(shout))))
+        }
+
+val app: Command =
+    Command("{{name}}", "Greets people from the command line")
+        .version("0.1.0")
+        .subcommand(greetCmd)
+        .completions()
+
+fun main(args: Array<String>) = exitProcess(app.run(args))

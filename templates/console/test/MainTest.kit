@@ -1,0 +1,15 @@
+import kit.console.*
+import kit.test.*
+
+@Test
+fun greetingNamesTheGuest() {
+    assertThat(greeting("Ada", false)).isEqualTo("Hello, Ada!")
+    assertThat(greeting("Ada", true)).isEqualTo("HELLO, Ada!!")
+}
+
+@Test
+fun commandLineRunsAndRejectsBadInput() {
+    assertThat(app.run(arrayOf("greet", "--times", "2", "Ada"))).isEqualTo(0)
+    assertThat(app.run(arrayOf("greet", "--times", "many"))).isEqualTo(2)
+    assertThat(app.run(arrayOf("greet", "--nope"))).isEqualTo(2)
+}

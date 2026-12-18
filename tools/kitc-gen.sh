@@ -40,7 +40,7 @@ while IFS= read -r f; do
   RES+=(--resource "$f=$f")
 done < <(find std -type f -name '*.kit' | LC_ALL=C sort)
 
-for kind in app lib; do
+for kind in app lib console; do
   RES+=(--resource-zip "templates/$kind.zip=templates/$kind")
 done
 

@@ -54,5 +54,6 @@ fun cmdNew(kind: String, name: String) {
         if (!toolMakeDirectories(parentPath(path))) newError("cannot create directory '${parentPath(path)}'")
         try writeFile(path, text) catch { else -> newError("cannot write '$path'") }
     }
-    println("created ${if (kind == "app") "app" else "library"} '$name' in $name/")
+    val what = if (kind == "lib") "library" else "app"
+    println("created $what '$name' in $name/")
 }

@@ -12,7 +12,7 @@ file(REMOVE_RECURSE ${WORK})
 file(MAKE_DIRECTORY ${WORK})
 
 include("${SRC_DIR}/cmake/stdlib.cmake")
-foreach(kind app lib)
+foreach(kind app lib console)
   list(APPEND RES_ARGS --resource-zip "templates/${kind}.zip=${SRC_DIR}/templates/${kind}")
 endforeach()
 

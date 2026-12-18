@@ -115,6 +115,7 @@ kit check examples/*.kit
 kit build examples/wc.kit -o wc
 
 kit new app hello                                # kit.toml + src/ + test/
+kit new console greeter                          # app with kit.console commands, completions, tests
 kit run tests/data/projects/app
 kit check compiler
 kit test tests/data/projects/metrics-core
