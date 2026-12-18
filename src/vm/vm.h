@@ -215,7 +215,16 @@ class Vm {
   void flush_stdout();
   // Reads up to `max_len` bytes of stdin into `dst` (one read(2), retried on EINTR; 0 at
   // end of input). -1 on failure, with the errno in `last_io_errno`.
+  // Bytes that readLine read ahead are served first.
   int32_t read_stdin(uint8_t* dst, std::size_t max_len);
+  // The next line of stdin without its "\n" (and a preceding "\r"); nullopt at end of input
+  // with nothing read, or on failure (errno in `last_io_errno`, 0 at end). Reads ahead
+  // into `stdin_pending`, which read_stdin drains first.
+  std::optional<std::string> read_stdin_line();
+  std::string stdin_pending;
+  std::size_t stdin_pending_pos = 0;
+  // One read(2) of the process stdin (or the injected bytes), bypassing `stdin_pending`.
+  int32_t read_stdin_raw(uint8_t* dst, std::size_t max_len);
   // Test hook: when set, read_stdin serves these bytes from `inject_stdin_pos` instead of
   // the process stdin.
   const std::string* inject_stdin = nullptr;

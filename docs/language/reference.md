@@ -445,8 +445,17 @@ bb.clear()                                      // reuse the allocation
 
 Packages: `kit.core` (language types, `StringBuilder`, conversions, exceptions),
 `kit.collection` (`List`, `Map`, `Set`, `Deque`, `PriorityQueue`, `Counter`, `Grid`, `Result`),
-`kit.text` (ASCII helpers), `kit.io` (`print`, files, `ByteBuffer`), `kit.json`, and `kit.test`
-(assertions in test builds).
+`kit.text` (ASCII helpers), `kit.io` (`print`, files, `ByteBuffer`), `kit.json`, `kit.console`
+(terminal and coloured output), and `kit.test` (assertions in test builds).
+`kit.console` (`import kit.console.*`) currently has: terminal functions `isTty(fd)`,
+`terminalWidth(fd): Int?`, `getEnv(name): String?`, `setEcho(on)` and `readLine(): String?`;
+an immutable `Style` (top-level `plain`/`bold`/`dim`/`underline`/`red`/`green`/..., combine with
+`+`, `Style.render(s)`) with `Color`; `ColorMode` (`Auto`/`Always`/`Never`, `parseColorMode`) and
+`colorEnabled(...)` (`--color`, `NO_COLOR`, `CLICOLOR_FORCE`, `TERM=dumb`, tty); and `Stream`
+with the instances `out`/`err`: `isTty`, `width` (80 if unknown), mutable `mode`, `usesColor()`,
+`paint(style, s)`, colour shortcuts (`out.green("ok")`), `print`/`println` and `wrap(text, indent)`.
+Argument parsing, help and completion are not implemented yet (see
+[console design](../design/console.md)).
 Other helpers: `stringFromBytes` (`InvalidUtf8!String`), `stringOf(x)`,
 `parseInt`/`parseLong`/`parseDouble` (`ParseError!T`), `min(a, b)`/`max(a, b)`,
 `Int`/`Long`/`UInt`/`ULong` `popcount()`/`leadingZeros()`/`trailingZeros()`,

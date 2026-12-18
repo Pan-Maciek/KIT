@@ -725,6 +725,54 @@ void Vm::flush_stdout() {
 }
 
 int32_t Vm::read_stdin(uint8_t* dst, std::size_t max_len) {
+  if (stdin_pending_pos < stdin_pending.size() && max_len > 0) {
+    const std::size_t n = std::min(max_len, stdin_pending.size() - stdin_pending_pos);
+    std::memcpy(dst, stdin_pending.data() + stdin_pending_pos, n);
+    stdin_pending_pos += n;
+    if (stdin_pending_pos == stdin_pending.size()) {
+      stdin_pending.clear();
+      stdin_pending_pos = 0;
+    }
+    last_io_errno = 0;
+    return static_cast<int32_t>(n);
+  }
+  return read_stdin_raw(dst, max_len);
+}
+
+std::optional<std::string> Vm::read_stdin_line() {
+  std::size_t scanned = stdin_pending_pos;
+  while (true) {
+    const std::size_t nl = stdin_pending.find('\n', scanned);
+    if (nl != std::string::npos) {
+      std::string line = stdin_pending.substr(stdin_pending_pos, nl - stdin_pending_pos);
+      stdin_pending_pos = nl + 1;
+      if (stdin_pending_pos == stdin_pending.size()) {
+        stdin_pending.clear();
+        stdin_pending_pos = 0;
+      }
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      last_io_errno = 0;
+      return line;
+    }
+    scanned = stdin_pending.size();
+    uint8_t chunk[4096];
+    const int32_t n = read_stdin_raw(chunk, sizeof chunk);
+    if (n < 0) return std::nullopt;
+    if (n == 0) {
+      // End of input: the unterminated rest is the last line.
+      if (stdin_pending_pos == stdin_pending.size()) return std::nullopt;
+      std::string line = stdin_pending.substr(stdin_pending_pos);
+      stdin_pending.clear();
+      stdin_pending_pos = 0;
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      last_io_errno = 0;
+      return line;
+    }
+    stdin_pending.append(reinterpret_cast<const char*>(chunk), static_cast<std::size_t>(n));
+  }
+}
+
+int32_t Vm::read_stdin_raw(uint8_t* dst, std::size_t max_len) {
   if (inject_stdin) {
     const std::size_t avail = inject_stdin_pos < inject_stdin->size() ? inject_stdin->size() - inject_stdin_pos : 0;
     std::size_t n = std::min(max_len, avail);

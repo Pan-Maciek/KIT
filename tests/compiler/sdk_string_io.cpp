@@ -105,6 +105,57 @@ TEST(front_sdk_io_stdin_flush_cwd) {
   CHECK_EQ(run("cwdCase", ""), std::filesystem::current_path().string() + "\nafter\n");
 }
 
+TEST(front_sdk_console_term) {
+  const char* src = R"(import kit.core.*; import kit.io.*; import kit.console.*;
+    fun envCase() {
+      println("path=${getEnv("PATH") != null}")
+      println("missing=${getEnv("KIT_SURELY_NOT_SET_12345")}")
+    }
+    fun ttyCase() {
+      println("tty0=${isTty(0)} tty9=${isTty(9)} tty-1=${isTty(-1)}")
+      println("width0=${terminalWidth(0)} width-1=${terminalWidth(-1)}")
+      println("echo=${setEcho(false)} ${setEcho(true)}")
+    }
+    fun linesCase() {
+      while (true) {
+        val l = readLine() ?: break
+        println("[$l]")
+      }
+      println("end ${readLine()}")
+    }
+    fun mixCase() {
+      println("first=${readLine()}")
+      val buf = Array<UByte>(3)
+      val n = try! readStdin(buf, 3)
+      println("$n:${try! stringFromBytes(buf, n)}")
+      println("rest=[${try! readStdinText()}]")
+      println("eof=${readLine()}")
+    }
+    fun badCase() {
+      println("bad=${readLine()}")
+    }
+  )";
+  Module m = compile_ok(src);
+  auto run = [&](const char* fn, const std::string& input) {
+    std::string in = input;
+    std::string out;
+    Vm vm(m);
+    vm.capture_output = &out;
+    vm.inject_stdin = &in;
+    std::vector<Value> no_args;
+    auto r = vm.call(fn, no_args);
+    REQUIRE(r.has_value());
+    return out;
+  };
+  CHECK_EQ(run("envCase", ""), "path=true\nmissing=null\n");
+  CHECK_EQ(run("ttyCase", ""), "tty0=false tty9=false tty-1=false\nwidth0=null width-1=null\necho=false false\n");
+  CHECK_EQ(run("linesCase", "a\r\nb\n\nc d\r\n€\nlast"), "[a]\n[b]\n[]\n[c d]\n[€]\n[last]\nend null\n");
+  CHECK_EQ(run("linesCase", ""), "end null\n");
+  CHECK_EQ(run("linesCase", "x\n"), "[x]\nend null\n");
+  CHECK_EQ(run("mixCase", "one\nabcdefg\nh"), "first=one\n3:abc\nrest=[defg\nh]\neof=null\n");
+  CHECK_EQ(run("badCase", std::string("\xC3\x28\n", 3)), "bad=null\n");
+}
+
 TEST(front_stdlib_is_a_module) {
   // std is not compiled into the program's part: the program declares only
   // its own functions and is linked with the prebuilt std part.

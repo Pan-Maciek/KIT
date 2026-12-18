@@ -406,7 +406,10 @@ sees the same source order when it rebuilds itself. Add API tests in
 and `hashSetOf`). `String` has `trim`, `split` and `splitWhitespace`; `kit.core` has numeric
 `min`/`max` and bit counts on `Int`/`Long` (delegated by `UInt`/`ULong`). Bit counts and
 `Double` bit conversions use bundled C functions in [bundled.c](../src/native/bundled.c).
-Legacy bootstrap handlers in `src/vm/natives.cpp` call the same functions. JSON array/object internals are encapsulated behind read-only
+Legacy bootstrap handlers in `src/vm/natives.cpp` call the same functions.
+`kit.console` (`std/kit/console/`: `Term.k` natives, `Style.k`, `ColorPolicy.k`, `Stream.k`)
+follows [the console design](design/console.md); `Style`/`ColorPolicy` are pure and must not
+depend on `Stream.k`, whose `out`/`err` top-level vals read the environment lazily. JSON array/object internals are encapsulated behind read-only
 `items`/`entries` views. Std API declarations use `///` doc comments.
 
 ## Change the IR or image layout

@@ -14,8 +14,10 @@
 #include <limits>
 #include <spawn.h>
 #include <string>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <unistd.h>
 #include <vector>
 
@@ -834,6 +836,72 @@ std::expected<Value, std::string> rt_current_dir(NativeContext& ctx, std::span<c
   return alloc_u8_array(ctx, out);
 }
 
+// kit.rt.isTty(%fd: i32): bool
+// Whether descriptor `fd` is a terminal (never the injected test stdin).
+std::expected<Value, std::string> rt_is_tty(NativeContext& ctx, std::span<const Value> args) {
+  const int32_t fd = args[0].as_i32();
+  if (fd == 0 && ctx.vm.inject_stdin) return Value::of_bool(false);
+  return Value::of_bool(fd >= 0 && ::isatty(fd) == 1);
+}
+
+// kit.rt.terminalWidth(%fd: i32): i32
+// The columns of the terminal on `fd`; -1 if `fd` is not a terminal or the width is unknown.
+std::expected<Value, std::string> rt_terminal_width(NativeContext& ctx, std::span<const Value> args) {
+  const int32_t fd = args[0].as_i32();
+  if (fd < 0 || (fd == 0 && ctx.vm.inject_stdin) || ::isatty(fd) != 1) return Value::of_i32(-1);
+  struct winsize ws {};
+  if (::ioctl(fd, TIOCGWINSZ, &ws) != 0 || ws.ws_col == 0) return Value::of_i32(-1);
+  return Value::of_i32(ws.ws_col);
+}
+
+// The stdin terminal state from before the first setEcho(false), restored by setEcho(true)
+// and at normal process exit.
+bool g_echo_saved = false;
+struct termios g_echo_orig;
+
+void restore_echo_at_exit() {
+  if (g_echo_saved) ::tcsetattr(STDIN_FILENO, TCSANOW, &g_echo_orig);
+}
+
+// kit.rt.setEcho(%on: bool): bool
+// Turns the echo of the stdin terminal on or off; true if the terminal state changed
+// (false when stdin is not a terminal or already in that state).
+std::expected<Value, std::string> rt_set_echo(NativeContext& ctx, std::span<const Value> args) {
+  if (ctx.vm.inject_stdin || ::isatty(STDIN_FILENO) != 1) return Value::of_bool(false);
+  const bool on = args[0].as_bool();
+  struct termios t;
+  if (::tcgetattr(STDIN_FILENO, &t) != 0) return Value::of_bool(false);
+  if (on) {
+    if (!g_echo_saved) {
+      if (t.c_lflag & ECHO) return Value::of_bool(false);
+      t.c_lflag |= ECHO;
+      return Value::of_bool(::tcsetattr(STDIN_FILENO, TCSAFLUSH, &t) == 0);
+    }
+    const bool ok = ::tcsetattr(STDIN_FILENO, TCSAFLUSH, &g_echo_orig) == 0;
+    if (ok) g_echo_saved = false;
+    return Value::of_bool(ok);
+  }
+  if (!(t.c_lflag & ECHO)) return Value::of_bool(false);
+  if (!g_echo_saved) {
+    static const bool registered = (std::atexit(restore_echo_at_exit), true);
+    (void)registered;
+    g_echo_orig = t;
+    g_echo_saved = true;
+  }
+  t.c_lflag &= ~static_cast<tcflag_t>(ECHO);
+  const bool ok = ::tcsetattr(STDIN_FILENO, TCSAFLUSH, &t) == 0;
+  if (!ok) g_echo_saved = false;
+  return Value::of_bool(ok);
+}
+
+// kit.rt.stdinReadLine(): ref<Array<u8>?>
+// The next line of stdin without its line terminator; null at end of input (or on failure).
+std::expected<Value, std::string> rt_stdin_read_line(NativeContext& ctx, std::span<const Value>) {
+  auto line = ctx.vm.read_stdin_line();
+  if (!line) return Value{Type::ref_array(Type::u8()).or_null(), 0};
+  return alloc_u8_array(ctx, *line);
+}
+
 }  // namespace
 
 void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out) {
@@ -905,6 +973,10 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
   out.emplace("kit.rt.captureStdoutStart", NativeEntry{{}, Type::void_(), rt_capture_stdout_start});
   out.emplace("kit.rt.captureStdoutTake", NativeEntry{{}, str, rt_capture_stdout_take});
   out.emplace("kit.rt.currentDir", NativeEntry{{}, u8arr_null, rt_current_dir});
+  out.emplace("kit.rt.isTty", NativeEntry{{Type::i32()}, Type::bool_(), rt_is_tty});
+  out.emplace("kit.rt.terminalWidth", NativeEntry{{Type::i32()}, Type::i32(), rt_terminal_width});
+  out.emplace("kit.rt.setEcho", NativeEntry{{Type::bool_()}, Type::bool_(), rt_set_echo});
+  out.emplace("kit.rt.stdinReadLine", NativeEntry{{}, u8arr_null, rt_stdin_read_line});
 }
 
 }  // namespace kit

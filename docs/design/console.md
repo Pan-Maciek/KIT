@@ -1,6 +1,6 @@
 # `kit.console`: building CLI applications
 
-**Status: design agreed, not implemented (2026-12-18).**
+**Status: phase 1 (natives, terminal, styling) is implemented in `std/kit/console/`; phases 2-5 are pending (2026-12-18).**
 Companion to [tooling.md](tooling.md). The first user is the compiler itself:
 `compiler/cli/Commands.k` hand-parses arguments and keeps a hand-written usage banner.
 
