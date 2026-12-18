@@ -9,8 +9,8 @@ and JIT free to choose different data layouts. Start with today's precompilation
 then add non-speculative T2 precompilation, native AOT and eventually freestanding
 AOT. Retire the C++ JIT. Reuse the planned profile format.
 
-**Still open.** Integer naming, layouts wider than one word, enum syntax, lifetime
-rules, task context, allocation effects and the VM boundary below are proposals.
+**Still open.** Integer naming, layouts wider than one word, enum syntax, large frame
+policy, task context, allocation effects and the VM boundary below are proposals.
 A collector written in Kit is a possible later project. It has separate requirements
 for roots, barriers and safepoints and is outside this plan.
 
@@ -119,104 +119,27 @@ merely because its bits fit. Test sparse tags, invalid native bytes and compleme
 
 ## 3. Borrowing and arenas
 
-Build on [structs and byrefs](../language/structs.md), [spans](../internals/memory.md#ref-structs)
-and [native buffers](c-interop.md). Today local byrefs and byte views allow a
-prototype using offsets into a NativeBuffer. A managed wrapper still owns that
-buffer. Full ref structs and scoped escape checking remain language work.
-
-Prefer a library API with ordinary calls. No dedicated arena block syntax is
-proposed. A caller supplies scratch and separate output storage.
+The [scoped types plan](scoped-plan.md) sequences the language work.
+[Scoped structs and classes](lifetimes.md) support value copies and shared
+identity respectively. Managed fields require GC-visible frame storage.
+[Reusable arenas](allocators.md) lend a fresh region per scope and never
+contain managed references. Keep output storage independent of scratch.
 
 ```kotlin
-// Sketch. The caller owns both allocations.
-fun encode(input: ReadOnlySpan<Op>, scratch: Arena, output: CodeBuffer) {
-    val labels = scratch.alloc<Label>(input.length)
-    // Resolve labels locally. Publish offsets or copied bytes into output.
+// Sketch. Each iteration reuses the backing memory.
+for (method in methods) {
+    arena.scope {
+        val graph = buildGraph(method)
+        emit(graph, output)
+    }
 }
 ```
-
-1. Define a transitive unmanaged constraint and size/alignment queries for closed
-   types. Exclude managed references and borrowed views from raw arena elements.
-   Validate alignment, count multiplication, end offsets and exhaustion. Define
-   initialization before allowing typed reads. Reference-free alone does not
-   imply every bit pattern is a valid value.
-2. Tie views to their owner and scope. A derived slice cannot outlive its source.
-   Reject storing scratch views in heap fields, boxes, escaping closures, child
-   tasks or longer-lived results. A returned input slice may borrow the caller's
-   lifetime. A result cannot borrow a local arena.
-3. Keep chunks stationary during growth. Give an owning scope exclusive authority
-   to release, close or rewind. A borrowed allocator can allocate but cannot reset.
-   A nested scope may rewind only once its derived views are dead. Prevent reset
-   through another alias too. Stack-only ref structs alone cannot enforce this.
-4. Test failure and cancellation paths as well as success. A stale span after
-   reset, a returned scratch slice and a captured span crossing task boundaries
-   must fail checking. Growth must preserve prior views. Reclaim scratch on every
-   exit and retain valid output after release.
-
-Open choice: lexical regions with scoped callbacks versus explicit lifetime
-parameters for APIs returning borrows. Start by specifying the accepted and
-rejected examples above. A callback implementation must avoid allocating a
-closure on a path advertised as allocation-free.
-
-### Scoped values and scoped identity
-
-Consider making `scoped` the common lifetime vocabulary. Separate three questions:
-does assignment copy a value or alias an object, where does storage come from,
-and how far may a reference travel? A byref to a variable is still useful for
-in-place mutation regardless of the declaration syntax.
-
-| Proposed form | Assignment | Example | Lifetime |
-|---|---|---|---|
-| `ref` local or parameter | Aliases an existing storage location | Update a caller's cursor | Bounded by the borrowed location |
-| `scoped struct` | Copies the value, including any borrowed views | Span, instruction reader | Bounded by all embedded borrows |
-| `scoped class` | Copies a reference with shared identity | Arena cursor, mutable encoder | Bounded by the object's region and its borrows |
-
-Try `scoped struct` as the spelling for the planned ref-struct semantics. Compare
-it with keeping `ref struct` and using `scoped` only for parameter escape promises.
-Do not introduce two equivalent value categories. A scoped class would add a
-distinct capability. Copying an arena's bump cursor by value can hand out the
-same bytes twice. Aliasing one cursor lets two helpers advance it consistently.
-
-```kotlin
-// Sketch. Both helpers advance the same state.
-scoped class Cursor(var next: Int)
-scoped struct Window(val bytes: Span<UByte>)
-
-fun reserve(cursor: Cursor, count: Int) {
-    // Update cursor.next after checking capacity.
-}
-```
-
-Prototype this example with a struct passed by ref first. Adopt scoped classes
-if shared identity simplifies real APIs enough to justify region-aware references.
-For a first design, construct them in a lexical region, forbid conversion to an
-unrestricted object or interface, and allow links only to objects guaranteed to
-outlive the link. Reject returning a local cursor or saving it in an ordinary
-class. A caller-owned cursor may be passed through a helper without extending
-its lifetime. Decide whether to support cycles, inheritance and managed fields.
-Managed fields in non-heap storage require GC root tracking.
-
-A scoped declaration alone gives no promise of stack placement, zero allocation
-or unique ownership. Require an explicit storage policy for freestanding code.
-Even two aliases in one region can invalidate each other's views by resetting
-a cursor. Keep rewind authority separate from shared allocation access.
 
 ## 4. Task context and allocation effects
 
-Design alongside green threads. Explore a task-owned context with inherited
-bindings for a default allocator, task-local values, cancellation and deadlines.
-A derived context shadows selected bindings and leaves the parent unchanged.
-Use a snapshot of bindings at spawn, propagate parent cancellation downward and
-cap child deadlines at the parent's. Restore the previous context on every exit.
-Suspension and migration preserve context with the task, independent of OS thread.
-
-Inheritance of a binding does not extend the lifetime of its target. A detached
-child must receive a long-lived allocator or its own scratch space. A scoped
-child may borrow only if joined before release and access is safe. Keep scratch
-explicit at the JIT entry point. Test sibling isolation, cancellation during a
-nested override and attempted inheritance of a stack-backed allocator. Decide
-which bindings are implicit, how keys are typed and whether context lookup can
-allocate before standardizing the API.
+Prefer [inferred region arguments](context.md) supplied by lexical scopes.
+Coordinate inherited task context with green threads. The JIT entry point can
+receive scratch directly from the runtime without a scheduler dependency.
 
 Explore a checked **no managed allocation** effect. The name `NoGc` could also
 suggest no safepoints or no collector activity elsewhere, both stronger claims.

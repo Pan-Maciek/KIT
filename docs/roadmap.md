@@ -71,7 +71,7 @@ implementing features that depend on it.
 4. **Struct interfaces, boxed mutation policy & byrefs**
    ([structs.md §4–§5, §7](language/structs.md#4-boxing-verified-metadata-ordinary-ir-operations))
    — unboxed constrained `call.t`, defensive-copy policy on boxes, `ref`/`inout`
-   parameters, `readonly struct`, `ref struct`, and `scoped` escape rules.
+   parameters, `readonly struct` and [scoped types](design/lifetimes.md) with lexical escape rules.
    *Unblocks `Span<T>`, `StringView`, and tuple → `readonly struct` migration.*
 5. **`indy` & reflection/metadata scope**
    ([design.md §5](design/design.md#reflection-and-loading),
@@ -106,12 +106,13 @@ implementing features that depend on it.
    fields, structs, and captures. O1 (IR, runtime, JIT) and O2 (language) are done; O3 (flattening) is open.
 10. **Language foundations for a JIT written in Kit**
     ([design draft](design/self-hosted-jit.md)) — design these before porting the JIT.
-    1. Specify packed field widths, numeric enums and flags, including checked
+    1. Follow the [scoped types implementation plan](design/scoped-plan.md) with #3–4.
+       Start with [lexical lifetimes](design/lifetimes.md), then GC-visible
+       frames, [reusable arenas](design/allocators.md) and [inferred region arguments](design/context.md).
+    2. Coordinate inherited task context with green threads and a checked
+       no-managed-allocation effect with [effects](design/proofs.md).
+    3. Specify packed field widths, numeric enums and flags, including checked
        stores, proof facts and generic storage. Leave primitive renaming open.
-    2. With #3–4, compare scoped structs and scoped classes with byrefs. Specify
-       arena ownership, reset safety, unmanaged constraints and borrowed views.
-    3. With green threads and [effects](design/proofs.md), design inherited task
-       context, allocator lifetimes and a checked no-managed-allocation effect.
     4. Exercise these decisions on a host x86-64 encoder with caller-owned output.
        Defer the exact VM interface until the lifetime rules are clear.
 
@@ -186,7 +187,7 @@ bootstrap and dependency graph as each project moves. This can start before AOT.
 |---|---|---|
 | Weak references, prebaked MethodTables & mmap-able image | Wave 2 inline `String` bytes (weak refs still need design) | [object-model.md](design/object-model.md), [image.md §3](internals/image.md#3-future-an-mmap-able-image) |
 | Whole-program CHA & metadata roots | Design #5 (`indy` & reflection metadata) | [design.md §5](design/design.md#reflection-and-loading) |
-| Struct interfaces, `ref` params, `readonly`/`ref struct`, `Span<T>`, `StringView`, tuple migration | Design #3 & #4 | [structs.md](language/structs.md), [ir-v2.md P4–P5](design/ir-v2.md#phases) |
+| Struct interfaces, `ref` params, `readonly struct`, scoped types, `Span<T>`, `StringView`, tuple migration | Designs #3, #4 and #10 | [scoped plan](design/scoped-plan.md), [structs.md](language/structs.md), [ir-v2.md P4–P5](design/ir-v2.md#phases) |
 | Full T2 backend (cross-block regalloc, escape analysis, vectorization) & `--pgo` | Wave 3 green threads (Design #6 ABI is done) | [jit-optimizations.md](internals/jit-optimizations.md#large) |
 | ZGC stages 2–5 (regions → concurrent mark → concurrent relocation → generations) | Wave 2 inline `String` + Wave 3 safepoint polls | [design.md §4](design/design.md#gc-a-zgc-style-collector) |
 | M:N scheduler, epoll I/O, static musl runtime, restructuring Phases 4 & 5 | Later | [status.md](status.md), [restructuring.md](restructuring.md) |
