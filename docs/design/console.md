@@ -66,10 +66,21 @@ val check = app.subcommand("check", "Compile or verify")
 fun main(args: Array<String>) = exitProcess(app.run(args))
 ```
 
-- `Flag`, `Option<T>` and `Positional<T>` implement the trait `Arg`, which is what `.arg` and
-  `.args(List<Arg>)` take. Kit has no `vararg`, so `.args` takes a list.
-- `option<T>` returns an `Option<T>` handle. `m.get(handle)` returns `T`.
-  A value parser is `(String) -> ParseError!T`. std ships `int`, `long`, `double`, `path`
+- Arguments are standalone typed handles over a shared, non-generic, mutable `ArgDef`
+  (name, about, short, value name, kind, many, required, default text, hint, erased validator;
+  `id` from a private counter since Kit has no identity hash). Two traits:
+  `ArgSpec` (non-generic, exposes the `ArgDef`; what `.arg` and `.args(List<ArgSpec>)` take) and
+  `Arg<T> : ArgSpec` with `fun read(m: Matches): T`. Kit has no `vararg`, so `.args` takes a list.
+- `m.get(a: Arg<T>): T` is the single accessor (overloads must share a return type).
+  Handles: `flag` is `Arg<Boolean>`; `option(name, about, parser)` is `Arg<T?>`;
+  `.default("text")` and `.required()` give `Arg<T>`; `.many()` gives `Arg<List<T>>`. Type-changing
+  builder methods return a new handle over the same `ArgDef`; the others mutate and return `this`.
+- `Matches` holds only raw text (`HashMap<Int, ArrayList<String>>`, flags as counts) and the matched
+  command path. `parse` validates every value with the `ArgDef`'s erased validator, so `read`
+  re-parses with the typed parser and cannot fail. No reified generics or casts are needed.
+- `.default` takes **text**, run through the parser (checked at declaration), so help can show
+  `[default: .]` without a universal `toString`.
+- A value parser is `(String) -> ParseError!T`. std ships `int`, `long`, `double`, `path`
   and `choice` for enums.
 - Forms: `--x=v`, `--x v`, `-abc`, `-xv`, `--`, repeated and required options, `--no-x`.
 - Global options (`--color`, `--help`, `--version`) are inherited by subcommands.
