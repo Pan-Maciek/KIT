@@ -1,8 +1,12 @@
 # `kit.console`: building CLI applications
 
-**Status: phases 1 (natives, terminal, styling), 2 (arguments, commands, parser, help, `run`) and 3 (shell completion) are implemented in `std/kit/console/`; phases 4-5 are pending (2026-12-18).**
-Companion to [tooling.md](tooling.md). The first user is the compiler itself:
-`compiler/cli/Commands.k` hand-parses arguments and keeps a hand-written usage banner.
+**Status (2026-12-18): implemented in `std/kit/console/`: terminal and styling, arguments, commands,
+parser, help, `run`, and shell completion. The `kit` CLI itself is built on it. User input
+(section 2.6) is designed but not implemented; see section 4 for the open items.**
+Companion to [tooling.md](tooling.md). The first user is the compiler itself: before this
+library, `compiler/cli/Commands.k` hand-parsed arguments and kept a hand-written usage banner.
+Now each `kit` subcommand is a command value declared in `compiler/cli/Register*.k` and composed
+by `buildKitApp()` in `compiler/entry/Main.k`.
 
 ## 1. Goals and constraints
 
@@ -12,7 +16,8 @@ interactive, and user input.
 
 - **Package `kit.console` inside std.** Std is already embedded in `kit` and linked into every
   program, so the compiler uses it with no new dependency. Only syntax that
-  `bootstrap/kit.kimg` supports may be used. Verify in phase 0 that no seed promotion is needed.
+  `bootstrap/kit.kimg` supports may be used. This was checked: the seed compiles the library and
+  the compiler's use of it, so no seed promotion was needed.
 - **No reflection and no default or named arguments**, so a derive-style API is impossible. The
   command model is built with fluent builders, and values are read through typed handles.
 - **No implicit `toString`.** Colour helpers return `String`, so they work in templates.
@@ -192,12 +197,34 @@ Spinners, progress bars and richer tables are later work.
 ## 3. Phases
 
 1. **Natives and terminal**: natives, std wrappers, colour detection, `Style`, `Stream`.
-   Includes the seed-compatibility check. The compiler's own diagnostics can adopt it at once.
-2. **Commands, parser, help**: port the simple `kit` commands first, then `kit query` and
-   `kit refactor` as the stress test.
-3. **Completion.**
-4. **Input.**
-5. **Remove** the compiler's hand-rolled parsing and usage banner.
+   Done, including the seed-compatibility check.
+2. **Commands, parser, help**: done. Every `kit` subcommand (`version`, `run`, `build`, `test`,
+   `check`, `ir inspect`, `query`, `todos`, `refactor`, `doc`, `fmt`, `new`, `lsp`) declares its
+   arguments with the library. `kit compile ...` and `kit FILE.k` keep the low-level
+   `runCompileCommand` path.
+3. **Completion**: done (section 2.5).
+4. **Input**: not started (section 2.6).
+5. **Remove** the compiler's hand-rolled parsing and usage banner: done as part of phase 2.
 
-Update [reference.md](../language/reference.md) §11 and [changes.md](../changes.md) as each
-phase lands.
+[reference.md](../language/reference.md) §11 and [changes.md](../changes.md) describe what
+exists.
+
+## 4. Open items
+
+- **Input** (section 2.6) is not implemented. Two limits of the terminal layer matter for it:
+  `setEcho(false)` restores the terminal on normal exit only, not on a signal (an interrupted
+  password prompt could leave echo off), and `readLine()` returns `null` both at end of input
+  and for a line that is not UTF-8.
+- **Exit status of actions.** `.action` takes a `(Matches) -> Unit`, so an action that wants a
+  specific status calls `exitProcess`. An int-returning variant would let `run` return it.
+- **Behaviour changes of the `kit` port.** Usage errors are the library's (`error: ...`, usage
+  line, hint, status 2) instead of hand-written `kit X: ...` text. In `kit run a.k foo --entry x`
+  the option `--entry` is now an option (use `--` to pass it to the function). `kit doc` takes the
+  last of repeated `--path` options.
+- **Command values attach once.** A command carries its parent, so the `kit` tree can be built
+  only once per process; tests that need several trees build them with functions.
+- **Completion limits**: see the end of section 2.5. Real interactive zsh completion was not
+  exercised (the sandbox cannot open a pty), and a `Custom` completer costs a process start
+  (about 0.3 s for `kit`).
+- **Not done**: man pages and markdown generation were dropped by decision; spinners,
+  progress bars and richer tables are later work.
