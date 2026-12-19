@@ -476,7 +476,8 @@ class FnLowerer {
         for (k in 0..<n) {
             var r = if (want == null) lower(es[k]) else lower(es[k], want[k])
             if (laterMut[k] && out.isVar(r)) {
-                val t = out.temp(es[k].type)
+                val rt = out.regType(r)
+                val t = if (rt != null) out.temp(rt) else out.temp(es[k].type)
                 out.eMov(t, r)
                 r = t
             }

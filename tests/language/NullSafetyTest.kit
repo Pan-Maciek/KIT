@@ -299,3 +299,13 @@ fun checkNullableTypeParameters(): Int {
 fun nullableTypeParameters() {
     assertThat(checkNullableTypeParameters()).isEqualTo(0)
 }
+
+class NullBeforeLambda {
+    fun combine(s: String?, make: () -> Int): Int = if (s == null) make() else 0
+}
+
+@Test
+fun nullLiteralBeforeLambdaArgument() {
+    val n = NullBeforeLambda()
+    assertThat(n.combine(null) { 42 }).isEqualTo(42)
+}
