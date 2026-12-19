@@ -34,20 +34,12 @@ fun parseByteCount(s: String): InvalidValue!Long {
 // The value parser of `--log`: a comma separated list of gc, jit and all, as the `toolRunImage` flag bits.
 fun parseLogSpec(spec: String): InvalidChoice!Int {
     var flags = 0
-    var start = 0
-    var j = 0
-    while (j <= spec.length) {
-        if (j == spec.length || spec.byteAt(j).toInt() == ','.code) {
-            if (j > start) {
-                val tag = spec.substring(start, j)
-                if (tag == "gc") flags = flags or 4
-                else if (tag == "jit") flags = flags or 8
-                else if (tag == "all") flags = flags or 12
-                else return InvalidChoice(tag, arrayOf("gc", "jit", "all"))
-            }
-            start = j + 1
-        }
-        j++
+    for (tag in spec.split(',')) {
+        if (tag.isEmpty()) continue
+        if (tag == "gc") flags = flags or 4
+        else if (tag == "jit") flags = flags or 8
+        else if (tag == "all") flags = flags or 12
+        else return InvalidChoice(tag, arrayOf("gc", "jit", "all"))
     }
     return flags
 }
@@ -292,19 +284,7 @@ private fun testFailure(asJson: Boolean, listOnly: Boolean, message: String): No
 
 // The lines of a failure's message, each indented under its FAIL line.
 private fun printFailureLines(err: String) {
-    var pos = 0
-    while (pos < err.length) {
-        var nl = -1
-        for (k in pos..<err.length) {
-            if (err.byteAt(k).toInt() == '\n'.code) {
-                nl = k
-                break
-            }
-        }
-        val end = if (nl < 0) err.length else nl
-        println("     ${err.substring(pos, end)}")
-        pos = end + 1
-    }
+    for (line in err.lines()) println("     $line")
 }
 
 // `kit test`: runs the `@Test` functions of .kit files or of a project. `--list` prints them without running;
@@ -482,12 +462,5 @@ private fun checkOneJson(paths: ArrayList<String>, withTests: Boolean, out: Json
 fun irInspectCommand(
     effects: Boolean, code: Boolean, verbose: Boolean, summary: Boolean, file: String, filter: String
 ) {
-    val args = ArrayList<String>()
-    if (effects) args.add("--effects")
-    if (code) args.add("-c")
-    if (verbose) args.add("-v")
-    if (summary) args.add("-s")
-    args.add(file)
-    if (!filter.isEmpty()) args.add(filter)
-    dumpKimgCommand(Array<String>(args.size()) { idx -> args[idx] })
+    inspectImageFile(file, effects, code, verbose, summary, filter)
 }

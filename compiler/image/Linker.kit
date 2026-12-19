@@ -1122,12 +1122,7 @@ private fun isNullableSubstTarget(t: IrType): Boolean = when (t) {
     is IrArrayType -> true
     is IrFuncType -> true
     is IrParamType -> true
-    is IrNamed -> t.text != "void" && !isPrimitiveTypeName(t.text)
-    else -> false
-}
-
-private fun isPrimitiveTypeName(text: String): Boolean = when (text) {
-    "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f64", "bool", "char" -> true
+    is IrNamed -> t.text != "void" && !isIrPrimitiveName(t.text)
     else -> false
 }
 

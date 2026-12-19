@@ -439,11 +439,18 @@ fun dumpKimgCommand(args: Array<String>) {
         eprintln("usage: kit ir inspect [--effects] [-c] [-v] [-s] <file.kimg> [NAME]")
         exitProcess(2)
     }
+    inspectImageFile(filePath, effects, hasC, hasV, hasS, filter)
+}
+
+// Reads and prints one built image (`kit ir inspect` and `kit compile --dump-kimg`).
+fun inspectImageFile(
+    filePath: String, effects: Boolean, code: Boolean, verbose: Boolean, summary: Boolean, filter: String
+) {
     val bytes = try readFileBytes(filePath) catch { else -> exitWithError("kit ir inspect: cannot read '$filePath'") }
     val img = try readImage(bytes) catch { else -> exitWithError("$filePath: ${ex.message}") }
-    if (effects && hasS) exitWithError("kit ir inspect: --effects requires function details, remove --summary")
-    val opts = if (!effects && !hasC && !hasV && !hasS) ImagePrintOptions(true, true, false, filter)
-               else ImagePrintOptions(hasC, hasV, hasS, filter)
+    if (effects && summary) exitWithError("kit ir inspect: --effects requires function details, remove --summary")
+    val opts = if (!effects && !code && !verbose && !summary) ImagePrintOptions(true, true, false, filter)
+               else ImagePrintOptions(code, verbose, summary, filter)
     if (effects) {
         val errors = verifyAndSummarize(img)
         if (!errors.isEmpty()) exitWithError("$filePath: ${errors[0]}")
@@ -521,15 +528,7 @@ fun addSource(bytes: ReadOnlyArray<UByte>, path: String, module: Int, diags: Dia
 
 private fun splitComma(s: String): ArrayList<String> {
     val out = ArrayList<String>()
-    var start = 0
-    var j = 0
-    while (j <= s.length) {
-        if (j == s.length || s.byteAt(j).toInt() == ','.code) {
-            if (j > start) out.add(s.substring(start, j))
-            start = j + 1
-        }
-        j++
-    }
+    for (part in s.split(',')) if (!part.isEmpty()) out.add(part)
     return out
 }
 
