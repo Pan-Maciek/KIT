@@ -42,10 +42,12 @@ private class SnapshotBuilder {
         if (!uri.isEmpty()) uriToFileId[uri] = fileId
     }
 
+    // Returns true if any overlaid open buffer differs from the underlying file bytes.
     fun bundled(
         files: ArrayList<SourceFile>, module: Int, byPath: HashMap<String, OpenDoc>,
         rootPath: String?
-    ) {
+    ): Boolean {
+        var diverged = false
         for (f in files) {
             val disk =
                 if (isFile(f.filename)) f.filename
@@ -55,12 +57,14 @@ private class SnapshotBuilder {
             val canonical = if (disk.isEmpty()) "" else try? canonicalPath(disk) ?: disk
             val doc = if (canonical.isEmpty()) null else byPath[canonical]
             if (doc != null) {
+                if (!bytesEqual(doc.text.toByteArray(), f.source)) diverged = true
                 overlay(doc, module)
             } else {
                 val uri = if (canonical.isEmpty()) "" else filePathToUri(canonical)
                 add(f.filename, f.source, module, uri)
             }
         }
+        return diverged
     }
 
     fun overlay(doc: OpenDoc, module: Int) {
@@ -117,6 +121,15 @@ class LspWorkspace {
         snapshots.remove("")
         val path = uriToFilePath(uri)
         val canonical = if (path == null) null else try? canonicalPath(path) ?: path
+        val repo =
+            findStdRepoRoot(canonical ?: path) ?: (if (rootPath == null) null else findStdRepoRoot(rootPath))
+        if (repo != null) {
+            val candidate = canonical ?: path ?: ""
+            if (candidate.startsWith("$repo/std/kit/") || candidate.startsWith("$repo/std/test/")) {
+                snapshots.clear()
+                return
+            }
+        }
         val canonicalUri = if (canonical == null) "" else filePathToUri(canonical)
         val root = if (path == null) null else findProjectRoot(path)
         if (root != null) snapshots.remove(root)
@@ -175,18 +188,42 @@ class LspWorkspace {
     ): WorkspaceSnapshot? {
         val path = uriToFilePath(uri)
         val requestedPath = if (path == null) null else try? canonicalPath(path) ?: path
-        val project = if (root == null) null else try? loadProject(root, bundledStdTestFiles())
+        val std = resolveStdSources(path ?: root ?: rootPath)
+        val project = if (root == null) null else try? loadProject(root, std.tests)
         if (uri.isEmpty() && root != null && project == null) return null
         val docs = openDocs.values()
         val byPath = HashMap<String, OpenDoc>()
         for (i in 0..<docs.size()) byPath[docs[i].canonicalOrKey] = docs[i]
         val b = SnapshotBuilder()
         b.program.externalModule = b.program.addModule("std", false)
-        val std = bundledStdFiles()
-        b.bundled(std, 0, byPath, rootPath)
-        b.program.numStdlibFiles = std.size()
+        val stdEdited = b.bundled(std.files, 0, byPath, rootPath)
+        var stdDiverged = std.diverged || stdEdited
+        val stdRepo = std.root
+        if (stdRepo != null) {
+            val stdKitPrefix = "$stdRepo/std/kit/"
+            for (i in 0..<docs.size()) {
+                val doc = docs[i]
+                if (doc.uri !in b.uriToFileId && doc.canonicalOrKey.startsWith(stdKitPrefix) &&
+                    isSourceFile(doc.canonicalOrKey)) {
+                    b.overlay(doc, 0)
+                    stdDiverged = true
+                }
+            }
+        }
+        b.program.numStdlibFiles = b.fileUris.size()
+        b.program.stdDiverged = stdDiverged
         val testId = b.program.addModule(testModule, true)
-        b.bundled(bundledStdTestFiles(), testId, byPath, rootPath)
+        b.bundled(std.tests, testId, byPath, rootPath)
+        if (stdRepo != null) {
+            val stdTestPrefix = "$stdRepo/std/test/"
+            for (i in 0..<docs.size()) {
+                val doc = docs[i]
+                if (doc.uri !in b.uriToFileId && doc.canonicalOrKey.startsWith(stdTestPrefix) &&
+                    isSourceFile(doc.canonicalOrKey)) {
+                    b.overlay(doc, testId)
+                }
+            }
+        }
         val firstUser = b.fileUris.size()
         var mainModule = -1
         if (project != null) {

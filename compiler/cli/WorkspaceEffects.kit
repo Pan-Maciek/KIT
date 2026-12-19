@@ -38,6 +38,11 @@ class WorkspaceEffects(index: ImageIndex, val effects: EffectAnalysis) {
 internal fun workspaceEffects(program: Program): CompileError!WorkspaceEffects {
     val parts = ArrayList<ImgImage>()
     if (program.externalModule != null) {
+        if (program.stdDiverged) {
+            return CompileError(
+                "effects unavailable while std/ differs from bundled std.kimg (rebuild kit)", null
+            )
+        }
         parts.add(bundledStdImage() ?: return CompileError("missing bundled std.kimg", null))
     }
     val part = try readImage(encodeImagePart(lowerProgram(program))) catch {

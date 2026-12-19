@@ -1,7 +1,9 @@
-// Bundled std, std/test, and std.kimg loader backed by the executable's Resources section.
+// Bundled std, std/test, and std.kimg loader backed by the executable's Resources section,
+// with on-disk auto-discovery inside a Kit repository checkout so tooling and LSP see live edits.
 
 import kit.collection.*
 import kit.core.*
+import kit.io.*
 import kit.project.*
 
 private var gResourcesLoaded = false
@@ -48,4 +50,98 @@ fun bundledStdImage(): ImgImage? {
 fun bundledTemplate(kind: String): ReadOnlyArray<UByte>? {
     ensureBundledResources()
     return gTemplates["templates/$kind.zip"]
+}
+
+class StdSources(
+    // Canonical repo root when loaded from disk; null when using bundled resources.
+    val root: String?,
+    val files: ArrayList<SourceFile>,
+    val tests: ArrayList<SourceFile>,
+    // True when `files` differ from the bundled `std.kimg` sources (added, removed, or edited).
+    val diverged: Boolean
+)
+
+internal fun bytesEqual(a: ReadOnlyArray<UByte>, b: ReadOnlyArray<UByte>): Boolean {
+    if (a.size != b.size) return false
+    for (i in 0..<a.size) if (a[i] != b[i]) return false
+    return true
+}
+
+private fun canonicalDirOf(startPath: String?): String {
+    val raw = if (startPath == null || startPath.isEmpty()) "." else startPath
+    val abs = try? canonicalPath(raw)
+    if (abs != null) return if (isDirectory(abs)) abs else parentPath(abs)
+    // `raw` may be a not-yet-saved file; canonicalize the deepest existing ancestor.
+    var dir =
+        if (raw.startsWith("/")) parentPath(raw)
+        else joinPath(try? currentDir() ?: ".", parentPath(raw))
+    while (!dir.isEmpty()) {
+        val c = try? canonicalPath(dir)
+        if (c != null) return c
+        val p = parentPath(dir)
+        if (p == dir) break
+        dir = p
+    }
+    return ""
+}
+
+// Walks upward from `startPath` looking for a Kit repo root (both `compiler/kit.toml` and
+// `std/kit/core/Any.kit` so unrelated projects with a `std/` folder never match).
+fun findStdRepoRoot(startPath: String?): String? {
+    var dir = canonicalDirOf(startPath)
+    while (!dir.isEmpty()) {
+        if (isFile(joinPath(dir, "compiler/kit.toml")) &&
+            isFile(joinPath(dir, "std/kit/core/Any.kit"))) {
+            return dir
+        }
+        val parent = parentPath(dir)
+        if (parent == dir) break
+        dir = parent
+    }
+    return null
+}
+
+private fun loadStdDir(dir: String, module: String): ArrayList<SourceFile> {
+    val out = ArrayList<SourceFile>()
+    if (!isDirectory(dir)) return out
+    val paths = ArrayList<String>()
+    try collectKitFiles(dir, true, paths) catch { else -> return out }
+    paths.sortWith { a, b -> a.compareTo(b) }
+    for (p in paths) {
+        val bytes = try? readFileBytes(p) ?: continue
+        out.add(SourceFile(p, bytes, module, null))
+    }
+    return out
+}
+
+private fun stdMatchesBundle(
+    repo: String, diskFiles: ArrayList<SourceFile>, bundled: ArrayList<SourceFile>
+): Boolean {
+    if (diskFiles.size() != bundled.size()) return false
+    val byRel = HashMap<String, ReadOnlyArray<UByte>>()
+    for (f in bundled) byRel[f.filename] = f.source
+    val prefix = "$repo/"
+    for (f in diskFiles) {
+        if (!f.filename.startsWith(prefix)) return false
+        val rel = f.filename.substring(prefix.length)
+        val expected = byRel[rel] ?: return false
+        if (!bytesEqual(f.source, expected)) return false
+    }
+    return true
+}
+
+// Loads `std/kit/` and `std/test/` from disk when `startPath` lies inside a Kit repo checkout,
+// falling back to the executable's bundled resources otherwise.
+fun resolveStdSources(startPath: String?): StdSources {
+    val bundled = bundledStdFiles()
+    val repo = findStdRepoRoot(startPath)
+    if (repo != null) {
+        val files = loadStdDir(joinPath(repo, "std/kit"), "std")
+        if (!files.isEmpty()) {
+            val tests = loadStdDir(joinPath(repo, "std/test"), testModule)
+            val diverged = !stdMatchesBundle(repo, files, bundled)
+            return StdSources(repo, files, tests, diverged)
+        }
+    }
+    return StdSources(null, bundled, bundledStdTestFiles(), false)
 }

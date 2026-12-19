@@ -107,7 +107,8 @@ private fun fmtAutoFix(path: String, original: String): String? {
     // Stdin has no on-disk counterpart. Analyze it as an extra file in the working directory.
     val targetPath = if (path == "<stdin>") null else try? canonicalPath(path) ?: path
     val root = findProjectRoot(targetPath ?: joinPath(try? canonicalPath(".") ?: ".", path))
-    val stdTests = bundledStdTestFiles()
+    val std = resolveStdSources(targetPath)
+    val stdTests = std.tests
     val project =
         if (root == null) null
         else try loadProject(root, stdTests) catch {
@@ -121,9 +122,9 @@ private fun fmtAutoFix(path: String, original: String): String? {
     val diags = Diagnostics()
     val stdModule = program.addModule("std", false)
     program.externalModule = stdModule
-    val std = bundledStdFiles()
-    for (f in std) addFmtSource(program, diags, f.filename, f.source, stdModule)
-    program.numStdlibFiles = std.size()
+    for (f in std.files) addFmtSource(program, diags, f.filename, f.source, stdModule)
+    program.numStdlibFiles = std.files.size()
+    program.stdDiverged = std.diverged
 
     val bytes = original.toByteArray()
     var fileId: Int? = null

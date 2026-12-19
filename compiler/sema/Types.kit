@@ -1072,6 +1072,8 @@ class Program {
 
     fun moduleOf(fileId: Int): Int = if (fileId in 0..<fileModule.size()) fileModule[fileId] else 0
     var numStdlibFiles = 0
+    // True when stdlib sources were loaded from disk/overlay and differ from bundled `std.kimg`.
+    var stdDiverged = false
     val globals = ArrayList<GlobalSym>()
     val classes = ArrayList<ClassSym>()
     val funs = ArrayList<FunSym>()

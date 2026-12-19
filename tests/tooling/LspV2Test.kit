@@ -1065,6 +1065,83 @@ private fun v2BundledStdOverlay() {
     )
 }
 
+// Auto-discovery loads std/ from disk inside a Kit repo, places new unsaved std/kit/ buffers in
+// module "std", invalidates all cached snapshots on std changes, and guards workspaceEffects when
+// std/ diverges from bundled std.kimg.
+private fun v2StdDiscovery(project: String) {
+    val root = try! canonicalPath(".")
+    v2Check("findStdRepoRoot discovers repo from nested project", findStdRepoRoot(project) == root)
+    v2Check("findStdRepoRoot ignores directories outside repo", findStdRepoRoot("/tmp") == null)
+    val repoStd = resolveStdSources(root)
+    v2Check(
+        "resolveStdSources loads std/kit from disk",
+        repoStd.root == root && !repoStd.files.isEmpty()
+    )
+    val outsideStd = resolveStdSources("/tmp")
+    v2Check(
+        "resolveStdSources falls back outside repo",
+        outsideStd.root == null && !outsideStd.diverged
+    )
+
+    val divergedProgram = Program()
+    divergedProgram.externalModule = divergedProgram.addModule("std", false)
+    divergedProgram.stdDiverged = true
+    var effectsRejected = false
+    try workspaceEffects(divergedProgram) catch {
+        else -> {
+            effectsRejected = ex.message.contains("std.kimg")
+            v2Check("workspaceEffects rejects diverged std: ${ex.message}", effectsRejected)
+        }
+    }
+    v2Check("workspaceEffects fails when stdDiverged is true", effectsRejected)
+
+    val server = LspServer()
+    v2Request(server, "initialize", JsonObject().put("rootUri", filePathToUri(project)))
+    val userUri = filePathToUri("$project/src/StdProbeUser.kit")
+    val userText = "import kit.core.*\nfun probeUse(): Int = LspDiscoveryProbe.value()\n"
+    val userOpen =
+        JsonObject().put("uri", userUri).put("languageId", "kit").put("version", 1)
+            .put("text", userText)
+    val beforeReplies =
+        v2Notify(server, "textDocument/didOpen", JsonObject().put("textDocument", userOpen))
+    val beforeDiags = v2DiagnosticsFor(beforeReplies, userUri)
+    v2Check(
+        "user file fails before unsaved std file exists: $beforeDiags",
+        beforeDiags != null && beforeDiags.size() > 0
+    )
+
+    val newStdUri = filePathToUri("$root/std/kit/core/__LspDiscoveryProbe.kit")
+    val newStdDoc =
+        JsonObject().put("uri", newStdUri).put("languageId", "kit").put("version", 1)
+            .put("text", "package kit.core\nobject LspDiscoveryProbe {\n    fun value(): Int = 42\n}\n")
+    val stdOpenReplies =
+        v2Notify(server, "textDocument/didOpen", JsonObject().put("textDocument", newStdDoc))
+    val stdOpenDiags = v2DiagnosticsFor(stdOpenReplies, newStdUri)
+    v2Check("unsaved std file publishes empty diagnostics: $stdOpenDiags", stdOpenDiags == JsonArray())
+
+    val userTouch1 =
+        JsonObject().put("textDocument", JsonObject().put("uri", userUri).put("version", 2))
+            .put("contentChanges", JsonArray().add(JsonObject().put("text", "$userText ")))
+    val withStdReplies = v2Notify(server, "textDocument/didChange", userTouch1)
+    val withStdDiags = v2DiagnosticsFor(withStdReplies, userUri)
+    v2Check(
+        "unsaved std/kit file is visible as module std across snapshots: ${withStdDiags?.toJson()}",
+        withStdDiags == JsonArray()
+    )
+
+    v2Notify(server, "textDocument/didClose", v2Doc(newStdUri))
+    val userTouch2 =
+        JsonObject().put("textDocument", JsonObject().put("uri", userUri).put("version", 3))
+            .put("contentChanges", JsonArray().add(JsonObject().put("text", userText)))
+    val afterCloseReplies = v2Notify(server, "textDocument/didChange", userTouch2)
+    val afterCloseDiags = v2DiagnosticsFor(afterCloseReplies, userUri)
+    v2Check(
+        "closing unsaved std file invalidates snapshot: $afterCloseDiags",
+        afterCloseDiags != null && afterCloseDiags.size() > 0
+    )
+    v2Notify(server, "textDocument/didClose", v2Doc(userUri))
+}
+
 fun toolingCheckLspV2(project: String) {
     val main = filePathToUri("$project/src/Main.kit")
     val lib = filePathToUri("$project/src/Lib.kit")
@@ -1120,6 +1197,7 @@ fun toolingCheckLspV2(project: String) {
     v2UnusedTags(project, main)
     v2CompletionSnippets(project, main)
     v2BundledStdOverlay()
+    v2StdDiscovery(project)
 
     val type = v2Request(server, "textDocument/typeDefinition", v2At(main, 4, 8))
     v2Check("type definition of inferred widget local: $type", type == v2Location(lib, 6, 6, 6))

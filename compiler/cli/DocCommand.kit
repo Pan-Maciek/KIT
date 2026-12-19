@@ -406,15 +406,16 @@ private class DocProgram {
     val program: Program
     val diags: Diagnostics  // documentation is best-effort: never reported
 
-    constructor fun new(): DocProgram {
+    constructor fun new(startPath: String?): DocProgram {
         val program = Program()
         val diags = Diagnostics()
+        val std = resolveStdSources(startPath)
         program.externalModule = program.addModule("std", false)
-        val std = bundledStdFiles()
-        for (f in std) addProgramSource(program, diags, f.filename, f.source, 0, true)
-        program.numStdlibFiles = std.size()
+        for (f in std.files) addProgramSource(program, diags, f.filename, f.source, 0, true)
+        program.numStdlibFiles = std.files.size()
+        program.stdDiverged = std.diverged
         val tests = program.addModule(testModule, true)
-        for (f in bundledStdTestFiles())
+        for (f in std.tests)
             addProgramSource(program, diags, f.filename, f.source, tests, true)
         return DocProgram { program, diags }
     }
@@ -445,7 +446,7 @@ private fun docLoadIndex(path: String?): ProjectError!AnalysisIndex {
         if (root == null && files.isEmpty()) return ProjectError("no .kit files in '$path'")
     }
 
-    val loaded = DocProgram()
+    val loaded = DocProgram(root ?: path)
     val program = loaded.program
     var mainModule = -1
     val projectFiles = HashSet<String>()

@@ -76,6 +76,7 @@ private fun semRebuild(base: SemanticSnapshot, overrides: HashMap<Int, String>):
     program.externalModule = old.externalModule
     program.emitModule = old.emitModule
     program.numStdlibFiles = old.numStdlibFiles
+    program.stdDiverged = old.stdDiverged
     val parseErrors = HashMap<Int, Int>()
     for (id in 0..<old.files.size()) {
         val module = old.moduleOf(id)
@@ -983,13 +984,13 @@ class SemanticLoadResult(val snapshot: SemanticSnapshot?, val error: String)
 private fun semLoadError(message: String): SemanticLoadResult = SemanticLoadResult(null, message)
 
 // std (module 0), then the files of the user.
-private fun semStart(program: Program, diags: Diagnostics): Boolean {
-    val std = bundledStdFiles()
-    if (std.isEmpty()) return false
+private fun semStart(program: Program, diags: Diagnostics, std: StdSources): Boolean {
+    if (std.files.isEmpty()) return false
     val stdModule = program.addModule("std", false)
     program.externalModule = stdModule
-    for (f in std) semAddSource(program, diags, f.filename, f.source, stdModule)
-    program.numStdlibFiles = std.size()
+    for (f in std.files) semAddSource(program, diags, f.filename, f.source, stdModule)
+    program.numStdlibFiles = std.files.size()
+    program.stdDiverged = std.diverged
     return true
 }
 
@@ -1001,12 +1002,13 @@ private fun semRelativePath(cwd: String, path: String): String {
 }
 
 private fun semLoadProject(root: String, extra: String): SemanticLoadResult {
-    val project = try loadProject(root, bundledStdTestFiles()) catch {
+    val std = resolveStdSources(root)
+    val project = try loadProject(root, std.tests) catch {
         else -> return semLoadError(ex.message)
     }
     val program = Program()
     val diags = Diagnostics()
-    if (!semStart(program, diags)) return semLoadError("this kit has no bundled standard library")
+    if (!semStart(program, diags, std)) return semLoadError("this kit has no bundled standard library")
     for (spec in project.specs) {
         val id = program.addModule(spec.name, true)
         program.moduleDeps[id].addAll(spec.deps)
@@ -1034,11 +1036,12 @@ private fun semLoadProject(root: String, extra: String): SemanticLoadResult {
 }
 
 private fun semLoadFiles(files: ArrayList<String>): SemanticLoadResult {
+    val std = resolveStdSources(if (files.isEmpty()) null else files[0])
     val program = Program()
     val diags = Diagnostics()
-    if (!semStart(program, diags)) return semLoadError("this kit has no bundled standard library")
+    if (!semStart(program, diags, std)) return semLoadError("this kit has no bundled standard library")
     val tests = program.addModule(testModule, true)
-    for (f in bundledStdTestFiles()) semAddSource(program, diags, f.filename, f.source, tests)
+    for (f in std.tests) semAddSource(program, diags, f.filename, f.source, tests)
     val app = program.addModule("app", false)
     val cwd = try? currentDir() ?: ""
     for (path in files) {
