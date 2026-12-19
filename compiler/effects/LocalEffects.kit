@@ -11,13 +11,13 @@ internal fun externEffects(fn: ImgFunction): Int {
     return allEffects
 }
 
-internal class LocalEffects(private val vc: VerifyContext) {
+internal class LocalEffects(private val ix: ImageIndex) {
     // Primary constructors bypass the no-escape proof. Even another function
     // may be handed a partly initialized object by C::init or an immortal init.
     private val legacy = HashSet<String>()
 
     init {
-        for (fn in vc.img.functions) {
+        for (fn in ix.img.functions) {
             if (fn.name.endsWith("::init")) legacy.add(fn.name.substring(0, fn.name.length - 6))
         }
     }
@@ -45,7 +45,7 @@ internal class LocalEffects(private val vc: VerifyContext) {
     }
 
     fun instructionEffects(caller: Int, block: Int, index: Int): Int {
-        val fn = vc.img.functions[caller]
+        val fn = ix.img.functions[caller]
         val bb = fn.blocks[block]
         val ins = bb.instrs[index]
         return when (ins.op) {
@@ -81,13 +81,13 @@ internal class LocalEffects(private val vc: VerifyContext) {
                 if (kind == ArrayKind.Immutable) traps else reads or traps
             }
             Opcode.FieldArrayLoad -> {
-                val cls = vc.img.classes[vc.findClass(verifyClassName(fn.regs[ins.a].type))]
+                val cls = ix.img.classes[ix.findClass(verifyClassName(fn.regs[ins.a].type))]
                 val field = cls.fields[inlineFieldIndex(cls)]
                 if (stable(cls) && verifyArrayKind(field.type) == ArrayKind.Immutable) traps else reads or traps
             }
             Opcode.FieldLoad -> {
-                val info = vc.fnInfos[caller]
-                val cls = vc.img.classes[info.memberClassIndices[ins.imm]]
+                val info = ix.fnInfos[caller]
+                val cls = ix.img.classes[info.memberClassIndices[ins.imm]]
                 val field = cls.fields[info.memberFieldIndices[ins.imm]]
                 if (stable(cls) && field.readonly) traps else reads or traps
             }
@@ -98,12 +98,12 @@ internal class LocalEffects(private val vc: VerifyContext) {
                 if (fresh(bb, index, ins.a)) traps else writes or traps or explicitStore
             // Lazy initialization can transitively invoke arbitrary code.
             Opcode.GlobalLoad, Opcode.GlobalStore -> {
-                val global = vc.img.globals[vc.fnInfos[caller].globalIndices[ins.imm]]
+                val global = ix.img.globals[ix.fnInfos[caller].globalIndices[ins.imm]]
                 val init = if (global.init.isEmpty()) 0 else allEffects
                 if (ins.op == Opcode.GlobalStore) init or writes or explicitStore else init or reads or traps
             }
             Opcode.ConstObj, Opcode.ConstEntries -> {
-                val cls = vc.img.classes[vc.fnInfos[caller].memberClassIndices[ins.imm]]
+                val cls = ix.img.classes[ix.fnInfos[caller].memberClassIndices[ins.imm]]
                 if (cls.immortalInit.isEmpty()) 0 else allEffects
             }
             // Includes unresolved calls and runtime-only quickened operations.

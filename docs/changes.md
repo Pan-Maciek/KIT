@@ -416,7 +416,7 @@ Design: [developer tooling](design/tooling.md).
   the warnings come from `AnalysisBuilder` and `CodeActions` in [compiler/analysis](../compiler/analysis/).
   `kit query effects --explain`, LSP hover and the `getter-writes` warning in CLI and LSP diagnostics share
   [WorkspaceEffects.kit](../compiler/cli/WorkspaceEffects.kit). It lowers the checked snapshot, links it with
-  std and maps the verifier's [effect summaries](../compiler/verify/Effects.kit) back to source declarations.
+  std and maps the [effect summaries](../compiler/effects/Effects.kit) back to source declarations.
   A `// kit:ignore-diagnostics` comment among a file's leading blank/`//` lines (fixtures that are broken on
   purpose, benchmarks) makes `kit query diagnostics` skip that file and `kit fmt --fix` apply no semantic fixes to
   it (`semanticIgnoresDiagnostics` / `textIgnoresDiagnostics` in `QueryCommand.kit`); it does not affect `kit check`
@@ -476,14 +476,18 @@ Keep conversions from checked types in [LowerTypes.kit](../compiler/lowering/Low
 and source tree shaking in [Reachability.kit](../compiler/lowering/Reachability.kit).
 The checker and lowering share [interface method resolution](../compiler/sema/InterfaceMethods.kit).
 
-Classify verified opcodes and bindings in [LocalEffects.kit](../compiler/verify/LocalEffects.kit),
-resolve indirect calls in [EffectTargets.kit](../compiler/verify/EffectTargets.kit), and propagate
-effects and explanations in [Effects.kit](../compiler/verify/Effects.kit). Keep unknown targets
-conservative. Add tests beside the corresponding cases in [tests/verify](../tests/verify).
-For linked effect summaries, call `verifyAndSummarize` in [Effects.kit](../compiler/verify/Effects.kit)
-after the final IR change. Discard `storedEffects` when rewriting the function table, as in
+Effect inference is a tooling feature in [compiler/effects](../compiler/effects), not part of the verifier.
+It runs over the [ImageIndex](../compiler/image/ImageIndex.kit) (resolved calls, vtables, interface
+implementations) of an image that verified cleanly. Classify verified opcodes and bindings in
+[LocalEffects.kit](../compiler/effects/LocalEffects.kit),
+resolve indirect calls in [EffectTargets.kit](../compiler/effects/EffectTargets.kit), and propagate
+effects and explanations in [Effects.kit](../compiler/effects/Effects.kit). Keep unknown targets
+conservative. Add tests beside the corresponding cases in [tests/effects](../tests/effects).
+For linked effect summaries, call `verifyAndSummarize` in [Effects.kit](../compiler/effects/Effects.kit)
+after the final IR change; `verifyImageEffects` also rejects stale stored summaries without writing
+(`verifyImage` ignores them). Discard `storedEffects` when rewriting the function table, as in
 [TreeShake.kit](../compiler/image/TreeShake.kit). The optional Effects section is Kit-only.
-Test changes with [Effects.kit](../tests/verify/Effects.kit) and the image tests below.
+Test changes with [Effects.kit](../tests/effects/Effects.kit) and the image tests below.
 
 For layout changes, update the [format](internals/image.md), Kit writer and
 [reader](../compiler/image/ImageReader.kit), and [native loader](../src/image/image.cpp)

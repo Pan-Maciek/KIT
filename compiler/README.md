@@ -31,7 +31,8 @@ support.
   hand, and do not use new language syntax in compiler or driver sources until
   a seed that supports it has been promoted.
 - Keep diagnostics at the phase that has the source context. IR verification
-  is Kit code in `verify/`, and the image encoder is `image/`. The native
+  is Kit code in `verify/`, effect inference for tooling (`kit query`, image inspection) is
+  `effects/`, and the image encoder is `image/`. The native
   `../src/ir/` and `../src/image/` only load and link images for the runtime.
 
 ## Focused checks

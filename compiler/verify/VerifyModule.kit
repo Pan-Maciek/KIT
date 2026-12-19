@@ -6,11 +6,10 @@ import kit.core.*
 
 fun verifyImage(img: ImgImage): ArrayList<String> = verifyImageContext(img).errors
 
-internal fun verifyImageContext(img: ImgImage): VerifyContext = verifyImageContext(img, false)
-
-internal fun verifyImageContext(img: ImgImage, summarize: Boolean): VerifyContext {
-    val vc = VerifyContext(img)
-    resolveImageForVerify(vc)
+internal fun verifyImageContext(img: ImgImage): VerifyContext {
+    val index = buildImageIndex(img)
+    val vc = VerifyContext(img, index)
+    vc.errors.addAll(index.errors)
 
     if (!img.entry.isEmpty()) {
         val entry = vc.resolveFn(img.entry)
@@ -86,285 +85,7 @@ internal fun verifyImageContext(img: ImgImage, summarize: Boolean): VerifyContex
         verifyFunction(vc, fi)
     }
 
-    // Resolve every operand and check the CFG before walking the call graph.
-    if (summarize && (img.flags and kFlagPart) != 0u) vc.errors.add("link module parts before inferring effects")
-    val stored = img.storedEffects
-    if (stored != null && stored.size != img.functions.size()) vc.errors.add("wrong effect summary count")
-    if ((summarize || stored != null) && vc.errors.isEmpty()) {
-        val inferred = inferEffects(vc)
-        // Older producers may conservatively set more bits. A clear bit is
-        // a guarantee, so missing effects and reserved bits are always errors.
-        if (stored != null) for (i in 0..<inferred.size) {
-            val mask = stored[i].toInt()
-            if (mask > allEffects || (mask and inferred[i]) != inferred[i]) {
-                vc.errors.add("function '${img.functions[i].name}': stale effect summary (stored $mask, inferred ${inferred[i]})")
-            }
-        }
-        if (summarize && vc.errors.isEmpty()) {
-            img.storedEffects = Array<UByte>(inferred.size) { i -> inferred[i].toUByte() }
-        }
-    }
     return vc
-}
-
-private fun resolveImageForVerify(vc: VerifyContext) {
-    val img = vc.img
-    for (i in 0..<img.globals.size()) {
-        val name = img.globals[i].name
-        if (vc.globalMap[name] == null) vc.globalMap[name] = VerifyIndex(i)
-    }
-    for (i in 0..<img.structs.size()) {
-        val name = img.structs[i].name
-        if (vc.structMap[name] == null) vc.structMap[name] = VerifyIndex(i)
-    }
-    for (i in 0..<img.classes.size()) {
-        val name = img.classes[i].name
-        if (vc.classMap[name] == null) vc.classMap[name] = VerifyIndex(i)
-    }
-    vc.indexFunctions()
-
-    for (c in img.classes) {
-        val siIndices = ArrayList<Int>()
-        for (si in c.superInterfaces) siIndices.add(vc.findClass(si))
-        val iiList = ArrayList<VerifyIfaceImpl>()
-        for (ii in c.ifaceImpls) {
-            iiList.add(VerifyIfaceImpl(ii.iface, vc.findClass(ii.iface), ii.ifaceArgs, ArrayList<String>(), ArrayList<Int>()))
-        }
-        vc.classInfos.add(VerifyClassInfo(siIndices, ArrayList<VerifyVSlot>(), iiList))
-    }
-
-    // Build the trait tables (mirrors link_dispatch in src/ir/link.cpp).
-    for (ci in 0..<img.classes.size()) {
-        val c = img.classes[ci]
-        if (c.isInterface) addDeclaredVerifySlots(vc, ci)
-    }
-    for (ci in 0..<img.classes.size()) {
-        resolveVerifyIfaceImpls(vc, ci)
-    }
-
-    // Resolve call/member/global indices per function.
-    for (f in img.functions) {
-        val callCallee = ArrayList<Int>()
-        val callSlot = ArrayList<Int>()
-        for (ci in f.calls) {
-            if (ci.callee.isEmpty() && ci.method.isEmpty()) {
-                callCallee.add(-1)
-                callSlot.add(-1)
-            } else if (ci.method.isEmpty()) {
-                callCallee.add(vc.resolveFn(ci.callee + ci.sig))
-                callSlot.add(-1)
-            } else {
-                val clsIdx = vc.findClass(ci.callee)
-                callCallee.add(clsIdx)
-                callSlot.add(if (clsIdx < 0) -1 else findVMethodSlot(vc, clsIdx, ci.method, ci.sig))
-            }
-        }
-        val memCls = ArrayList<Int>()
-        val memSt = ArrayList<Int>()
-        val memFld = ArrayList<Int>()
-        for (mr in f.members) {
-            val cIdx = vc.findClass(mr.cls)
-            var sIdx = -1
-            var fIdx = -1
-            if (cIdx < 0) {
-                sIdx = vc.findStruct(mr.cls)
-            }
-            if (!mr.field.isEmpty()) {
-                if (sIdx >= 0) {
-                    val fields = img.structs[sIdx].fields
-                    for (k in 0..<fields.size()) {
-                        if (fields[k].name == mr.field) {
-                            fIdx = k
-                            break
-                        }
-                    }
-                } else if (cIdx >= 0) {
-                    val fields = img.classes[cIdx].fields
-                    for (k in 0..<fields.size()) {
-                        if (fields[k].name == mr.field) {
-                            fIdx = k
-                            break
-                        }
-                    }
-                }
-            }
-            memCls.add(cIdx)
-            memSt.add(sIdx)
-            memFld.add(fIdx)
-        }
-        val glbIndices = ArrayList<Int>()
-        for (gn in f.globals) glbIndices.add(vc.findGlobal(gn))
-        vc.fnInfos.add(VerifyFnInfo(callCallee, callSlot, memCls, memSt, memFld, glbIndices))
-    }
-}
-
-// A method's parameter types, result and type parameters in the context `classArgs` puts its class's parameters in.
-// The method's own are renamed `$j`, so that no class's can capture them. null: not valid there.
-private class VerifyMethodView(val params: ArrayList<IrType>, val ret: IrType, val typeParams: ArrayList<IrTypeParam>)
-
-private fun verifyMethodView(
-    params: ArrayList<IrType>,
-    ret: IrType,
-    own: ArrayList<IrTypeParam>,
-    classTps: ArrayList<IrTypeParam>,
-    classArgs: ArrayList<IrType>
-): VerifyMethodView? {
-    val scope = vmethodScope(classTps, own)
-    var args = classArgs
-    if (!own.isEmpty()) {
-        args = ArrayList<IrType>()
-        args.addAll(classArgs)
-        for (j in 0..<own.size()) args.add(IrParamType("\$$j", false))
-    }
-    val ps = ArrayList<IrType>()
-    for (p in params) {
-        val sub = verifyTypeSubst(p, args, scope)
-        if (sub == null) return null
-        ps.add(sub)
-    }
-    val r = verifyTypeSubst(ret, args, scope)
-    if (r == null) return null
-    val tps = ArrayList<IrTypeParam>()
-    for (j in 0..<own.size()) {
-        val b = own[j].bound
-        var bound: IrType? = null
-        if (b != null) {
-            bound = verifyTypeSubst(b, args, scope)
-            if (bound == null) return null
-        }
-        tps.add(IrTypeParam("\$$j", bound, false))
-    }
-    return VerifyMethodView(ps, r, tps)
-}
-
-private fun addDeclaredVerifySlots(vc: VerifyContext, ci: Int) {
-    val c = vc.img.classes[ci]
-    val info = vc.classInfos[ci]
-    val n = c.vdecls.size()
-    val indices = ArrayList<Int>()
-    val sigs = ArrayList<String>()
-    for (i in 0..<n) {
-        indices.add(i)
-        sigs.add(verifySignatureSuffix(c.vdecls[i].params, vmethodScope(c.typeParams, c.vdecls[i].typeParams)))
-    }
-    for (i in 1..<n) {
-        val keyIdx = indices[i]
-        val keyName = c.vdecls[keyIdx].name
-        val keySig = sigs[keyIdx]
-        var j = i - 1
-        while (j >= 0) {
-            val jIdx = indices[j]
-            val jName = c.vdecls[jIdx].name
-            val cmp = if (jName != keyName) jName.compareTo(keyName) else sigs[jIdx].compareTo(keySig)
-            if (cmp <= 0) break
-            indices[j + 1] = jIdx
-            j--
-        }
-        indices[j + 1] = keyIdx
-    }
-    for (idx in indices) {
-        val vd = c.vdecls[idx]
-        val declSig = sigs[idx]
-        var params = vd.params
-        var ret = vd.ret
-        var own = vd.typeParams
-        if (!own.isEmpty()) {
-            val classArgs = ArrayList<IrType>()
-            for (tp in c.typeParams) classArgs.add(IrParamType(tp.name, false))
-            // (One that is not valid is reported with the declaration.)
-            val view = verifyMethodView(vd.params, vd.ret, vd.typeParams, c.typeParams, classArgs)
-            if (view != null) {
-                params = view.params
-                ret = view.ret
-                own = view.typeParams
-            }
-        }
-        var dup = false
-        var dupFallible = vd.fallible
-        for (have in info.vtable) {
-            if (have.name == vd.name && have.params.size() == params.size()) {
-                var same = true
-                for (k in 0..<params.size()) {
-                    if (!verifyTypeEquals(have.params[k], params[k])) {
-                        same = false
-                        break
-                    }
-                }
-                if (same) {
-                    dup = true
-                    dupFallible = have.fallible
-                    break
-                }
-            }
-        }
-        if (dupFallible != vd.fallible) vc.error("virtual method ${c.name}.${vd.name} and the slot it repeats differ in fallibility")
-        if (dup) continue
-        val implIdx = if (vd.impl.isEmpty()) -1 else vc.resolveFn(vd.impl)
-        val slotSig = verifySignatureSuffix(params, vmethodScope(c.typeParams, own))
-        info.vtable.add(VerifyVSlot(vd.name, vd.impl, implIdx, ret, params, ci, declSig, slotSig, own, vd.fallible))
-    }
-}
-
-// What a class's implementation of each interface slot is: an explicit entry, else the interface's default method.
-private fun resolveVerifyIfaceImpls(vc: VerifyContext, ci: Int) {
-    val c = vc.img.classes[ci]
-    if (c.isInterface) return
-    val info = vc.classInfos[ci]
-    for (iii in 0..<c.ifaceImpls.size()) {
-        val iiSrc = c.ifaceImpls[iii]
-        val iiDst = info.ifaceImpls[iii]
-        val ifaceIdx = iiDst.ifaceIndex
-        if (ifaceIdx !in 0..<vc.img.classes.size()) continue
-        val iface = vc.img.classes[ifaceIdx]
-        if (!iface.isInterface) continue
-        val ifaceInfo = vc.classInfos[ifaceIdx]
-        val n = ifaceInfo.vtable.size()
-        val explicit = ArrayList<Boolean>()
-        for (k in 0..<n) {
-            iiDst.impls.add("")
-            iiDst.implIndices.add(-1)
-            explicit.add(false)
-        }
-        for (e in iiSrc.entries) {
-            var slot = -1
-            for (k in 0..<n) {
-                if (ifaceInfo.vtable[k].name == e.name && ifaceInfo.vtable[k].declSig == e.sig) {
-                    slot = k
-                    break
-                }
-            }
-            if (slot < 0) {
-                vc.error("class '${c.name}': interface '${iiSrc.iface}' declares no virtual method '${e.name}${e.sig}'")
-                continue
-            }
-            if (explicit[slot]) {
-                vc.error("class '${c.name}': '${iiSrc.iface}.${e.name}${e.sig}' is implemented twice")
-                continue
-            }
-            explicit[slot] = true
-            iiDst.impls[slot] = e.impl
-            iiDst.implIndices[slot] = if (e.impl.isEmpty()) -1 else vc.resolveFn(e.impl)
-        }
-
-        for (k in 0..<n) {
-            if (explicit[k]) continue
-            iiDst.impls[k] = ifaceInfo.vtable[k].impl
-            iiDst.implIndices[k] = ifaceInfo.vtable[k].implIndex
-        }
-    }
-}
-
-private fun findVMethodSlot(vc: VerifyContext, clsIdx: Int, method: String, sig: String): Int {
-    val info = vc.classInfos[clsIdx]
-    var match = -1
-    for (i in 0..<info.vtable.size()) {
-        val vm = info.vtable[i]
-        if (vm.name != method) continue
-        if (!sig.isEmpty() && vm.sig != sig) continue
-        if (match >= 0) return -1
-        match = i
-    }
-    return match
 }
 
 // Whether a value of struct type `name` (with its arguments, if any) contains struct `outer` by value: in a field,
@@ -742,7 +463,7 @@ private fun verifyVMethodImpl(
     vc: VerifyContext,
     ownerIdx: Int,
     label: String,
-    slot: VerifyMethodView,
+    slot: ImageMethodView,
     implName: String,
     implIdx: Int,
     fallible: Boolean
@@ -980,10 +701,10 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
             checkTypeWf(vc, pt, what)
         }
         if (!vm.impl.isEmpty()) {
-            var view = VerifyMethodView(vm.params, vm.ret, vm.typeParams)
+            var view = ImageMethodView(vm.params, vm.ret, vm.typeParams)
             for (slot in info.vtable) {
                 if (slot.declClass == ci && slot.name == vm.name && slot.declSig == sig) {
-                    view = VerifyMethodView(slot.params, slot.ret, slot.typeParams)
+                    view = ImageMethodView(slot.params, slot.ret, slot.typeParams)
                 }
             }
             vc.ctx = vmethodScope(c.typeParams, view.typeParams)
@@ -1025,12 +746,12 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
                 if (!c.isAbstract) vc.error("$label is unimplemented on concrete class")
             } else {
                 val fnIdx = if (j < ii.implIndices.size()) ii.implIndices[j] else -1
-                var view = verifyMethodView(slot.params, slot.ret, slot.typeParams, iface.typeParams, ii.ifaceArgs)
+                var view = imageMethodView(slot.params, slot.ret, slot.typeParams, iface.typeParams, ii.ifaceArgs)
                 if (view == null) {
                     val none = IrNamed("void", false)
                     val params = ArrayList<IrType>()
                     for (k in 0..<slot.params.size()) params.add(none)
-                    view = VerifyMethodView(params, none, slot.typeParams)
+                    view = ImageMethodView(params, none, slot.typeParams)
                 }
                 vc.ctx = vmethodScope(c.typeParams, view.typeParams)
                 verifyVMethodImpl(vc, ci, label, view, ii.impls[j], fnIdx, slot.fallible)

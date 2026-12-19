@@ -278,6 +278,11 @@ file(GLOB KIT_VERIFY_TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/v
 list(SORT KIT_VERIFY_TESTS)
 kit_k_test_expected(verifier verify ${KIT_VERIFY_SOURCES} ${KIT_VERIFY_TESTS})
 
+# Effect inference tests (tests/effects/): same compiler sources, with the verifier tests' Suite harness.
+file(GLOB KIT_EFFECT_TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/effects/*.kit)
+list(SORT KIT_EFFECT_TESTS)
+kit_k_test_expected(effects effects ${KIT_VERIFY_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/tests/verify/Harness.kit ${KIT_EFFECT_TESTS})
+
 # Smoke test: the pinned asmjit builds, links statically and can JIT code.
 add_executable(asmjit_smoke tests/asmjit_smoke.cpp)
 target_link_libraries(asmjit_smoke PRIVATE asmjit::asmjit kit_warnings)

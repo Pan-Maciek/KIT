@@ -1,4 +1,5 @@
-// Rejection tests for the IR verifier (compiler/verify/). Each case builds an
+// Rejection tests for the IR verifier (compiler/verify/), also the harness of the
+// effect tests (tests/effects/). Each case builds an
 // IrModule, encodes it, reads the image back and verifies it. The program prints
 // every case with its full error list; CTest compares that with
 // tests/expected/verify.out. A `rejects` case also names a fragment its errors
@@ -38,6 +39,11 @@ class Suite {
     // Like rejects, for an image altered after loading (things the builders cannot express).
     fun rejectsImage(name: String, needle: String, img: ImgImage) {
         check(name, needle, verifyImage(img))
+    }
+
+    // Like rejectsImage, also checking the image's stored effect summaries (compiler/effects/).
+    fun rejectsImageEffects(name: String, needle: String, img: ImgImage) {
+        check(name, needle, verifyImageEffects(img))
     }
 
     fun rejectsLoad(name: String, needle: String, bytes: ReadOnlyArray<UByte>) {

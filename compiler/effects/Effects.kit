@@ -30,12 +30,47 @@ fun renderEffects(bits: Int): String {
     return if (names.isEmpty()) "none" else joinToString(names, ", ")
 }
 
-// Only final linked images carry summaries. Never overwrite an incoming
-// claim before the verifier has checked it, including reserved bits.
-fun verifyAndSummarize(img: ImgImage): ArrayList<String> = verifyImageContext(img, true).errors
+// Effects are inferred only for an image that verified cleanly. These compose
+// the verifier with the summary checks; `verifyImage` alone ignores summaries.
+//
+// Verifies `img`, then rejects stored summaries that are stale. Never changes `img`.
+fun verifyImageEffects(img: ImgImage): ArrayList<String> = verifyEffects(img, false)
 
-// Reuse the verifier's overload resolution. Only call after successful verification.
-internal fun inferEffects(vc: VerifyContext): Array<Int> = analyzeEffects(vc, false).bits
+// Like verifyImageEffects, then stores the inferred summaries in `img`. Only
+// final linked images carry summaries. Never overwrite an incoming claim
+// before it has been checked, including reserved bits.
+fun verifyAndSummarize(img: ImgImage): ArrayList<String> = verifyEffects(img, true)
+
+private fun verifyEffects(img: ImgImage, summarize: Boolean): ArrayList<String> {
+    val vc = verifyImageContext(img)
+    summarizeEffects(img, vc.index, vc.errors, summarize)
+    return vc.errors
+}
+
+// Checks the stored summaries against the inferred ones and, if `summarize`, replaces them. `errors` holds the
+// verifier's findings: nothing is inferred unless it is empty, and problems are appended to it.
+internal fun summarizeEffects(img: ImgImage, index: ImageIndex, errors: ArrayList<String>, summarize: Boolean) {
+    if (summarize && (img.flags and kFlagPart) != 0u) errors.add("link module parts before inferring effects")
+    val stored = img.storedEffects
+    if (stored != null && stored.size != img.functions.size()) errors.add("wrong effect summary count")
+    if ((summarize || stored != null) && errors.isEmpty()) {
+        val inferred = inferEffects(index)
+        // Older producers may conservatively set more bits. A clear bit is
+        // a guarantee, so missing effects and reserved bits are always errors.
+        if (stored != null) for (i in 0..<inferred.size) {
+            val mask = stored[i].toInt()
+            if (mask > allEffects || (mask and inferred[i]) != inferred[i]) {
+                errors.add("function '${img.functions[i].name}': stale effect summary (stored $mask, inferred ${inferred[i]})")
+            }
+        }
+        if (summarize && errors.isEmpty()) {
+            img.storedEffects = Array<UByte>(inferred.size) { i -> inferred[i].toUByte() }
+        }
+    }
+}
+
+// Reuse the index's overload resolution. Only call after successful verification.
+internal fun inferEffects(index: ImageIndex): Array<Int> = analyzeEffects(index, false).bits
 
 // The first witness for a bit is either a local instruction, an extern,
 // a CFG cycle or an edge to another function with the same effect.
@@ -122,13 +157,13 @@ private fun effectFlow(fn: ImgFunction, analysis: EffectAnalysis, caller: Int): 
     return state
 }
 
-internal fun analyzeEffects(vc: VerifyContext): EffectAnalysis = analyzeEffects(vc, true)
+internal fun analyzeEffects(index: ImageIndex): EffectAnalysis = analyzeEffects(index, true)
 
-private fun analyzeEffects(vc: VerifyContext, explain: Boolean): EffectAnalysis {
-    val result = EffectAnalysis(vc.img, explain)
-    val dispatch = EffectTargets(vc)
-    val local = LocalEffects(vc)
-    val functions = vc.img.functions
+private fun analyzeEffects(index: ImageIndex, explain: Boolean): EffectAnalysis {
+    val result = EffectAnalysis(index.img, explain)
+    val dispatch = EffectTargets(index)
+    val local = LocalEffects(index)
+    val functions = index.img.functions
     val n = functions.size()
     val bits = result.bits
     val pending = Array<Int>(n)
@@ -149,7 +184,7 @@ private fun analyzeEffects(vc: VerifyContext, explain: Boolean): EffectAnalysis 
                 val ins = block.instrs[j]
                 val op = plainCall(ins.op)
                 if (op == Opcode.Call) {
-                    val target = vc.fnInfos[i].callCalleeIndices[ins.imm]
+                    val target = index.fnInfos[i].callCalleeIndices[ins.imm]
                     callers[target].add(i)
                     pending[i]++
                 } else if (op == Opcode.CallIface || op == Opcode.ClosureCall) {

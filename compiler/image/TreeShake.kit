@@ -4,7 +4,7 @@ import kit.core.*
 // Standalone executables have one entry. Trace lazy initializers and trait
 // dispatch along with direct calls, preserving class identity and field layout.
 private class LiveFunctions(val img: ImgImage) {
-    val index = VerifyContext(img)
+    val index = ImageIndex(img)
     val live = Array<Boolean>(img.functions.size())
     val queue = ArrayList<Int>()
 

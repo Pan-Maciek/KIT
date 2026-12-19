@@ -12,6 +12,7 @@ Tests are grouped by the subsystem that owns the behavior. Start with the
 | `tooling/` | Kit tests compiled with the compiler and driver for source text, diagnostics, formatting, docs, queries, refactoring and LSP |
 | `diagnostics/` | Compile-error cases written in Kit: `assertRejects(src, message)` / `compileErr(src)` from `DiagHarness.kit` compile a snippet against std and check the diagnostics |
 | `verify/` | IR verifier cases, written in Kit |
+| `effects/` | Effect inference cases, written in Kit (use the `verify/` harness) |
 | `language/` | `@Test` cases for language semantics and std behaviour |
 | `runtime/` | Layout, objects, allocation and GC |
 | `vm/` | Calls, values and execution behavior |
@@ -78,6 +79,9 @@ SRC=$(find compiler -name '*.kit' ! -path 'compiler/entry/*' ! -path 'compiler/c
 build/kit run $SRC tests/verify/*.kit > tests/expected/verify.out
 git diff -- tests/expected/verify.out
 ```
+
+`effects/*.kit` runs the same way as the CTest test `effects` (compiler sources, `verify/Harness.kit`
+and `effects/*.kit`) against `expected/effects.out`.
 
 Before committing, `../tools/check.sh` builds and tests both the Debug and
 sanitizer trees. Add `--bootstrap` only when intentionally regenerating and

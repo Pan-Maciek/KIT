@@ -1,6 +1,6 @@
 # Proofs: contracts the compiler checks for every input
 
-**Status: P1a implemented (2026-12-18).** The Kit verifier infers effects and
+**Status: P1a implemented (2026-12-18).** The Kit effect analysis (`compiler/effects/`, run after verification) infers effects and
 checks the optional [Effects section](../internals/image.md#sections) on linked
 images. The current JIT ignores the section. Contracts and optimization remain proposals.
 
@@ -369,18 +369,18 @@ Unknown targets, unclassified operations and externs without a trusted summary g
 bits set. The verifier recomputes summaries from linked IR before accepting them in the
 image, so adding an implementation cannot leave callers with stale guarantees.
 
-The [implementation](../../compiler/verify/Effects.kit) visits reachable blocks
+The [implementation](../../compiler/effects/Effects.kit) visits reachable blocks
 with an iterative depth-first traversal, including exception edges. A cycle
 on the active path sets possible divergence. The call graph also propagates
 divergence from recursive components. Explanations and store evidence stay in
 the compiler. Only the six-bit mask is serialized.
 
-- [Indirect calls](../../compiler/verify/EffectTargets.kit) include every linked
+- [Indirect calls](../../compiler/effects/EffectTargets.kit) include every linked
   concrete implementation of the trait slot, across generic instantiations and
   defaults. Closure calls follow local definitions through moves and null checks.
   Any unknown source, including a closure parameter, forces all bits. Generic
   `call.t` dispatch also keeps all bits.
-- [Local effects](../../compiler/verify/LocalEffects.kit) distinguish immutable arrays
+- [Local effects](../../compiler/effects/LocalEffects.kit) distinguish immutable arrays
   from read-only views. Readonly fields retain a possible read of mutable memory
   for legacy primary constructors and immortal initialization. A store can be
   classified as initialization if the allocation is within the preceding 32

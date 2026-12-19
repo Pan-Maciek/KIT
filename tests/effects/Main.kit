@@ -1,0 +1,7 @@
+import kit.io.*
+
+fun main() {
+    val s = Suite()
+    runEffects(s)
+    if (s.failures > 0) exitProcess(1)
+}

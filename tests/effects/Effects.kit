@@ -38,7 +38,7 @@ fun runEffects(s: Suite) {
     s.accepts("inferred effects", m)
     val vc = verifyImageContext(loadModule(m))
     if (!vc.errors.isEmpty()) return
-    val analysis = analyzeEffects(vc)
+    val analysis = analyzeEffects(vc.index)
     val bits = analysis.bits
     val causes = explainEffects(analysis, 0)
     require(causes[0].contains("root -> left -> right -> entry[1] print.i32"))
@@ -64,7 +64,7 @@ private fun effectImages(s: Suite) {
     require(verifyAndSummarize(img).isEmpty())
     val bytes = encodeImage(img)
     val decoded = try! readImage(bytes)
-    require(verifyImage(decoded).isEmpty())
+    require(verifyImageEffects(decoded).isEmpty())
     val stored = decoded.storedEffects!!
     require(stored.size == 3 && stored[0].toInt() == 16 && stored[1].toInt() == 0 && stored[2].toInt() == 0)
     val part = try! readImage(encodeImagePart(decoded))
@@ -78,7 +78,7 @@ private fun effectImages(s: Suite) {
     patchInstr(decoded, 2, 0, 0, decoded.functions[0].blocks[0].instrs[0])
     // The trap references the declaring function's message pool.
     decoded.functions[2].strings.add("oops")
-    s.rejectsImage("effects.changedCallee", "function 'main': stale effect summary", try! readImage(encodeImage(decoded)))
+    s.rejectsImageEffects("effects.changedCallee", "function 'main': stale effect summary", try! readImage(encodeImage(decoded)))
     s.also("function 'leaf': stale effect summary")
 
     val parts = ArrayList<ImgImage>()
@@ -99,7 +99,7 @@ private fun effectImages(s: Suite) {
     require(verifyAndSummarize(conservative).isEmpty())
     require(conservative.storedEffects!![0].toInt() == 0)
     img.storedEffects = Array<UByte>(2) { i -> if (i == 0) 64.toUByte() else 0.toUByte() }
-    s.rejectsImage("effects.reservedBit", "stale effect summary", try! readImage(encodeImage(img)))
+    s.rejectsImageEffects("effects.reservedBit", "stale effect summary", try! readImage(encodeImage(img)))
     img.storedEffects = Array<UByte>(1)
     val malformed = try? readImage(encodeImage(img))
     require(malformed == null, "truncated effects section accepted")
@@ -124,7 +124,7 @@ private fun effectFlowCases() {
 
     val vc = verifyImageContext(loadModule(m))
     require(vc.errors.isEmpty())
-    val analysis = analyzeEffects(vc)
+    val analysis = analyzeEffects(vc.index)
     require(analysis.bits[0] == 0 && explainEffects(analysis, 0).isEmpty())
     require((analysis.bits[1] and diverges) != 0)
     require(explainEffects(analysis, 1).pop().contains("control-flow cycle"))

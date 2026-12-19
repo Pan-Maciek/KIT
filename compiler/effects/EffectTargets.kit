@@ -3,12 +3,12 @@
 import kit.collection.*
 import kit.core.*
 
-class EffectTargets(private val vc: VerifyContext) {
+class EffectTargets(private val ix: ImageIndex) {
     private val slots = HashMap<Long, ArrayList<Int>>()
     private var closures: ClosureDefinitions? = null
 
     fun targets(caller: Int, ins: ImgInstr): ArrayList<Int>? {
-        val info = vc.fnInfos[caller]
+        val info = ix.fnInfos[caller]
         when (plainCall(ins.op)) {
             Opcode.CallIface -> {
                 val iface = info.callCalleeIndices[ins.imm]
@@ -23,7 +23,7 @@ class EffectTargets(private val vc: VerifyContext) {
             Opcode.ClosureCall -> {
                 // Inference visits one function at a time. Release its definitions
                 // when visiting the next function with a closure call.
-                if (closures?.caller != caller) closures = ClosureDefinitions(vc, caller)
+                if (closures?.caller != caller) closures = ClosureDefinitions(ix, caller)
                 return closures!!.targets(ins.a)
             }
             else -> return null
@@ -34,17 +34,17 @@ class EffectTargets(private val vc: VerifyContext) {
         val seen = HashSet<Int>()
         val result = ArrayList<Int>()
         // Arrays and closures adopt Any's defaults without an image class.
-        if (vc.img.classes[iface].name == "Any") {
-            val target = vc.classInfos[iface].vtable[slot].implIndex
+        if (ix.img.classes[iface].name == "Any") {
+            val target = ix.classInfos[iface].vtable[slot].implIndex
             if (target < 0) return null
             seen.add(target)
             result.add(target)
         }
-        // VerifyIfaceImpl already resolves overloaded and default slots. Include
+        // ImageIfaceImpl already resolves overloaded and default slots. Include
         // every instantiation: an open receiver may match more than one.
-        for (i in 0..<vc.classInfos.size()) {
-            if (vc.img.classes[i].isAbstract) continue
-            val c = vc.classInfos[i]
+        for (i in 0..<ix.classInfos.size()) {
+            if (ix.img.classes[i].isAbstract) continue
+            val c = ix.classInfos[i]
             for (impl in c.ifaceImpls) {
                 if (impl.ifaceIndex != iface) continue
                 val target = impl.implIndices[slot]
@@ -59,8 +59,8 @@ class EffectTargets(private val vc: VerifyContext) {
 // Registers are mutable. Union all definitions, including across branches
 // and loop iterations. Any unknown source poisons the entire set. A closure
 // register cannot be aliased via ref.local (only structs are addressable).
-private class ClosureDefinitions(private val vc: VerifyContext, val caller: Int) {
-    private val fn = vc.img.functions[caller]
+private class ClosureDefinitions(private val ix: ImageIndex, val caller: Int) {
+    private val fn = ix.img.functions[caller]
     private val defs = arrayOfNulls<ArrayList<ImgInstr>>(fn.regs.size())
     private val unknown = Array<Boolean>(fn.regs.size())
 
@@ -96,7 +96,7 @@ private class ClosureDefinitions(private val vc: VerifyContext, val caller: Int)
             val sources = defs[r] ?: return null
             for (ins in sources) {
                 if (ins.op == Opcode.ClosureNew) {
-                    val target = vc.fnInfos[caller].callCalleeIndices[ins.imm]
+                    val target = ix.fnInfos[caller].callCalleeIndices[ins.imm]
                     if (target < 0) return null
                     if (targets.add(target)) result.add(target)
                 } else work.add(ins.a)

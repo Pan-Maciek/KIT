@@ -1,0 +1,16 @@
+== inferred effects
+ok
+root: external, trap, may-diverge
+left: external, trap, may-diverge
+right: external, trap, may-diverge
+forever: may-diverge
+arith: none
+arith: trap
+square: none
+array: write, read, allocate, trap
+indirect: write, read, allocate, external, trap, may-diverge
+== effects.changedCallee
+function 'main': stale effect summary (stored 0, inferred 16)
+function 'leaf': stale effect summary (stored 0, inferred 16)
+== effects.reservedBit
+function 'main': stale effect summary (stored 64, inferred 0)

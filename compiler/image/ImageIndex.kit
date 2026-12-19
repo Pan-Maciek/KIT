@@ -1,0 +1,371 @@
+// Resolved lookups over an image, shared by the verifier and the effect analysis: functions by reference,
+// classes, structs and globals by name, and per class the vtable slots and interface implementations. Per function
+// it resolves every call, member and global operand. Resolution problems it finds (a repeated or unknown interface
+// entry) are collected in `errors`; the verifier reports them first.
+
+import kit.collection.*
+import kit.core.*
+
+class ImageVSlot(
+    val name: String,
+    var impl: String,
+    var implIndex: Int,
+    val ret: IrType,
+    val params: ArrayList<IrType>,
+    val declClass: Int,
+    val declSig: String,
+    val sig: String,
+    // A generic method's own parameters, named `$j`; bounds are in the table's class context.
+    val typeParams: ArrayList<IrTypeParam>,
+    val fallible: Boolean
+)
+
+class ImageIfaceImpl(
+    val iface: String,
+    val ifaceIndex: Int,
+    val ifaceArgs: ArrayList<IrType>,
+    val impls: ArrayList<String>,
+    val implIndices: ArrayList<Int>
+)
+
+class ImageClassInfo(
+    val superInterfaceIndices: ArrayList<Int>,
+    val vtable: ArrayList<ImageVSlot>,
+    val ifaceImpls: ArrayList<ImageIfaceImpl>
+)
+
+class ImageFnInfo(
+    val callCalleeIndices: ArrayList<Int>,
+    val callSlotIndices: ArrayList<Int>,
+    val memberClassIndices: ArrayList<Int>,
+    val memberStructIndices: ArrayList<Int>,
+    val memberFieldIndices: ArrayList<Int>,
+    val globalIndices: ArrayList<Int>
+)
+
+class ImageRef(val at: Int)
+
+class ImageIndex(val img: ImgImage) {
+    val errors = ArrayList<String>()
+
+    val globalMap = HashMap<String, ImageRef>()
+    val structMap = HashMap<String, ImageRef>()
+    val classMap = HashMap<String, ImageRef>()
+    val fnNames = HashMap<String, ImageRef>()
+    val fnOverloaded = HashSet<String>()
+    val fnKeys = HashMap<String, ImageRef>()
+    val fnSigs = ArrayList<String>()
+
+    val classInfos = ArrayList<ImageClassInfo>()
+    val fnInfos = ArrayList<ImageFnInfo>()
+
+    fun findClass(name: String): Int {
+        val idx = classMap[name]
+        return if (idx == null) -1 else idx.at
+    }
+
+    // `name` may carry type arguments (`Pair<i32, i64>`): the struct is found by its base name.
+    fun findStruct(name: String): Int {
+        val idx = structMap[if (name.indexOf('<') < 0) name else IrQualName.parse(name).base]
+        return if (idx == null) -1 else idx.at
+    }
+
+    fun findGlobal(name: String): Int {
+        val idx = globalMap[name]
+        return if (idx == null) -1 else idx.at
+    }
+
+    fun indexFunctions() {
+        for (i in 0..<img.functions.size()) {
+            val f = img.functions[i]
+            if (fnNames[f.name] == null) fnNames[f.name] = ImageRef(i)
+            else fnOverloaded.add(f.name)
+            val sig = verifyFnSig(f)
+            fnSigs.add(sig)
+            val key = f.name + sig
+            if (fnKeys[key] == null) fnKeys[key] = ImageRef(i)
+        }
+    }
+
+    fun resolveFn(ref: String): Int {
+        val bracket = splitFnRefPos(ref)
+        if (bracket < 0) {
+            if (ref in fnOverloaded) return -1
+            val idx = fnNames[ref]
+            return if (idx == null) -1 else idx.at
+        }
+        val idx = fnKeys[ref]
+        return if (idx == null) -1 else idx.at
+    }
+
+    fun matchesFnRef(fnIdx: Int, ref: String): Boolean {
+        if (fnIdx !in 0..<img.functions.size()) return false
+        val f = img.functions[fnIdx]
+        val bracket = splitFnRefPos(ref)
+        if (bracket < 0) return f.name == ref
+        val rName = ref.substring(0, bracket)
+        val rSig = ref.substring(bracket, ref.length)
+        return f.name == rName && fnIdx < fnSigs.size() && fnSigs[fnIdx] == rSig
+    }
+}
+
+fun buildImageIndex(img: ImgImage): ImageIndex {
+    val ix = ImageIndex(img)
+    for (i in 0..<img.globals.size()) {
+        val name = img.globals[i].name
+        if (ix.globalMap[name] == null) ix.globalMap[name] = ImageRef(i)
+    }
+    for (i in 0..<img.structs.size()) {
+        val name = img.structs[i].name
+        if (ix.structMap[name] == null) ix.structMap[name] = ImageRef(i)
+    }
+    for (i in 0..<img.classes.size()) {
+        val name = img.classes[i].name
+        if (ix.classMap[name] == null) ix.classMap[name] = ImageRef(i)
+    }
+    ix.indexFunctions()
+
+    for (c in img.classes) {
+        val siIndices = ArrayList<Int>()
+        for (si in c.superInterfaces) siIndices.add(ix.findClass(si))
+        val iiList = ArrayList<ImageIfaceImpl>()
+        for (ii in c.ifaceImpls) {
+            iiList.add(ImageIfaceImpl(ii.iface, ix.findClass(ii.iface), ii.ifaceArgs, ArrayList<String>(), ArrayList<Int>()))
+        }
+        ix.classInfos.add(ImageClassInfo(siIndices, ArrayList<ImageVSlot>(), iiList))
+    }
+
+    // Build the trait tables (mirrors link_dispatch in src/ir/link.cpp).
+    for (ci in 0..<img.classes.size()) {
+        val c = img.classes[ci]
+        if (c.isInterface) addDeclaredSlots(ix, ci)
+    }
+    for (ci in 0..<img.classes.size()) {
+        resolveIfaceImpls(ix, ci)
+    }
+
+    // Resolve call/member/global indices per function.
+    for (f in img.functions) {
+        val callCallee = ArrayList<Int>()
+        val callSlot = ArrayList<Int>()
+        for (ci in f.calls) {
+            if (ci.callee.isEmpty() && ci.method.isEmpty()) {
+                callCallee.add(-1)
+                callSlot.add(-1)
+            } else if (ci.method.isEmpty()) {
+                callCallee.add(ix.resolveFn(ci.callee + ci.sig))
+                callSlot.add(-1)
+            } else {
+                val clsIdx = ix.findClass(ci.callee)
+                callCallee.add(clsIdx)
+                callSlot.add(if (clsIdx < 0) -1 else findVMethodSlot(ix, clsIdx, ci.method, ci.sig))
+            }
+        }
+        val memCls = ArrayList<Int>()
+        val memSt = ArrayList<Int>()
+        val memFld = ArrayList<Int>()
+        for (mr in f.members) {
+            val cIdx = ix.findClass(mr.cls)
+            var sIdx = -1
+            var fIdx = -1
+            if (cIdx < 0) {
+                sIdx = ix.findStruct(mr.cls)
+            }
+            if (!mr.field.isEmpty()) {
+                if (sIdx >= 0) {
+                    val fields = img.structs[sIdx].fields
+                    for (k in 0..<fields.size()) {
+                        if (fields[k].name == mr.field) {
+                            fIdx = k
+                            break
+                        }
+                    }
+                } else if (cIdx >= 0) {
+                    val fields = img.classes[cIdx].fields
+                    for (k in 0..<fields.size()) {
+                        if (fields[k].name == mr.field) {
+                            fIdx = k
+                            break
+                        }
+                    }
+                }
+            }
+            memCls.add(cIdx)
+            memSt.add(sIdx)
+            memFld.add(fIdx)
+        }
+        val glbIndices = ArrayList<Int>()
+        for (gn in f.globals) glbIndices.add(ix.findGlobal(gn))
+        ix.fnInfos.add(ImageFnInfo(callCallee, callSlot, memCls, memSt, memFld, glbIndices))
+    }
+    return ix
+}
+
+// A method's parameter types, result and type parameters in the context `classArgs` puts its class's parameters in.
+// The method's own are renamed `$j`, so that no class's can capture them. null: not valid there.
+class ImageMethodView(val params: ArrayList<IrType>, val ret: IrType, val typeParams: ArrayList<IrTypeParam>)
+
+fun imageMethodView(
+    params: ArrayList<IrType>,
+    ret: IrType,
+    own: ArrayList<IrTypeParam>,
+    classTps: ArrayList<IrTypeParam>,
+    classArgs: ArrayList<IrType>
+): ImageMethodView? {
+    val scope = vmethodScope(classTps, own)
+    var args = classArgs
+    if (!own.isEmpty()) {
+        args = ArrayList<IrType>()
+        args.addAll(classArgs)
+        for (j in 0..<own.size()) args.add(IrParamType("\$$j", false))
+    }
+    val ps = ArrayList<IrType>()
+    for (p in params) {
+        val sub = verifyTypeSubst(p, args, scope)
+        if (sub == null) return null
+        ps.add(sub)
+    }
+    val r = verifyTypeSubst(ret, args, scope)
+    if (r == null) return null
+    val tps = ArrayList<IrTypeParam>()
+    for (j in 0..<own.size()) {
+        val b = own[j].bound
+        var bound: IrType? = null
+        if (b != null) {
+            bound = verifyTypeSubst(b, args, scope)
+            if (bound == null) return null
+        }
+        tps.add(IrTypeParam("\$$j", bound, false))
+    }
+    return ImageMethodView(ps, r, tps)
+}
+
+private fun addDeclaredSlots(ix: ImageIndex, ci: Int) {
+    val c = ix.img.classes[ci]
+    val info = ix.classInfos[ci]
+    val n = c.vdecls.size()
+    val indices = ArrayList<Int>()
+    val sigs = ArrayList<String>()
+    for (i in 0..<n) {
+        indices.add(i)
+        sigs.add(verifySignatureSuffix(c.vdecls[i].params, vmethodScope(c.typeParams, c.vdecls[i].typeParams)))
+    }
+    for (i in 1..<n) {
+        val keyIdx = indices[i]
+        val keyName = c.vdecls[keyIdx].name
+        val keySig = sigs[keyIdx]
+        var j = i - 1
+        while (j >= 0) {
+            val jIdx = indices[j]
+            val jName = c.vdecls[jIdx].name
+            val cmp = if (jName != keyName) jName.compareTo(keyName) else sigs[jIdx].compareTo(keySig)
+            if (cmp <= 0) break
+            indices[j + 1] = jIdx
+            j--
+        }
+        indices[j + 1] = keyIdx
+    }
+    for (idx in indices) {
+        val vd = c.vdecls[idx]
+        val declSig = sigs[idx]
+        var params = vd.params
+        var ret = vd.ret
+        var own = vd.typeParams
+        if (!own.isEmpty()) {
+            val classArgs = ArrayList<IrType>()
+            for (tp in c.typeParams) classArgs.add(IrParamType(tp.name, false))
+            // (One that is not valid is reported with the declaration.)
+            val view = imageMethodView(vd.params, vd.ret, vd.typeParams, c.typeParams, classArgs)
+            if (view != null) {
+                params = view.params
+                ret = view.ret
+                own = view.typeParams
+            }
+        }
+        var dup = false
+        var dupFallible = vd.fallible
+        for (have in info.vtable) {
+            if (have.name == vd.name && have.params.size() == params.size()) {
+                var same = true
+                for (k in 0..<params.size()) {
+                    if (!verifyTypeEquals(have.params[k], params[k])) {
+                        same = false
+                        break
+                    }
+                }
+                if (same) {
+                    dup = true
+                    dupFallible = have.fallible
+                    break
+                }
+            }
+        }
+        if (dupFallible != vd.fallible) ix.errors.add("virtual method ${c.name}.${vd.name} and the slot it repeats differ in fallibility")
+        if (dup) continue
+        val implIdx = if (vd.impl.isEmpty()) -1 else ix.resolveFn(vd.impl)
+        val slotSig = verifySignatureSuffix(params, vmethodScope(c.typeParams, own))
+        info.vtable.add(ImageVSlot(vd.name, vd.impl, implIdx, ret, params, ci, declSig, slotSig, own, vd.fallible))
+    }
+}
+
+// What a class's implementation of each interface slot is: an explicit entry, else the interface's default method.
+private fun resolveIfaceImpls(ix: ImageIndex, ci: Int) {
+    val c = ix.img.classes[ci]
+    if (c.isInterface) return
+    val info = ix.classInfos[ci]
+    for (iii in 0..<c.ifaceImpls.size()) {
+        val iiSrc = c.ifaceImpls[iii]
+        val iiDst = info.ifaceImpls[iii]
+        val ifaceIdx = iiDst.ifaceIndex
+        if (ifaceIdx !in 0..<ix.img.classes.size()) continue
+        val iface = ix.img.classes[ifaceIdx]
+        if (!iface.isInterface) continue
+        val ifaceInfo = ix.classInfos[ifaceIdx]
+        val n = ifaceInfo.vtable.size()
+        val explicit = ArrayList<Boolean>()
+        for (k in 0..<n) {
+            iiDst.impls.add("")
+            iiDst.implIndices.add(-1)
+            explicit.add(false)
+        }
+        for (e in iiSrc.entries) {
+            var slot = -1
+            for (k in 0..<n) {
+                if (ifaceInfo.vtable[k].name == e.name && ifaceInfo.vtable[k].declSig == e.sig) {
+                    slot = k
+                    break
+                }
+            }
+            if (slot < 0) {
+                ix.errors.add("class '${c.name}': interface '${iiSrc.iface}' declares no virtual method '${e.name}${e.sig}'")
+                continue
+            }
+            if (explicit[slot]) {
+                ix.errors.add("class '${c.name}': '${iiSrc.iface}.${e.name}${e.sig}' is implemented twice")
+                continue
+            }
+            explicit[slot] = true
+            iiDst.impls[slot] = e.impl
+            iiDst.implIndices[slot] = if (e.impl.isEmpty()) -1 else ix.resolveFn(e.impl)
+        }
+
+        for (k in 0..<n) {
+            if (explicit[k]) continue
+            iiDst.impls[k] = ifaceInfo.vtable[k].impl
+            iiDst.implIndices[k] = ifaceInfo.vtable[k].implIndex
+        }
+    }
+}
+
+private fun findVMethodSlot(ix: ImageIndex, clsIdx: Int, method: String, sig: String): Int {
+    val info = ix.classInfos[clsIdx]
+    var match = -1
+    for (i in 0..<info.vtable.size()) {
+        val vm = info.vtable[i]
+        if (vm.name != method) continue
+        if (!sig.isEmpty() && vm.sig != sig) continue
+        if (match >= 0) return -1
+        match = i
+    }
+    return match
+}

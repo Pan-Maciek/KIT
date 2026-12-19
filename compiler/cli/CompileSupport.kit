@@ -99,7 +99,7 @@ private fun linkAndVerifyParts(
 fun loadSingleKimg(path: String): CompileError!CompiledImage {
     val bytes = try readFileBytes(path) catch { else -> return CompileError("kit: cannot read '$path'", null) }
     val img = try readImage(bytes) catch { else -> return CompileError("$path: ${ex.message}", null) }
-    val errs = verifyImage(img)
+    val errs = verifyImageEffects(img)
     if (!errs.isEmpty()) return CompileError(formatVerifyErrors("", errs), null)
     return CompiledImage(img, copyOfRange(bytes, 0, bytes.size), null)
 }

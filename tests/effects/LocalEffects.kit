@@ -58,7 +58,7 @@ fun testLocalEffects() {
 
     val vc = verifyImageContext(loadModule(m))
     if (!vc.errors.isEmpty()) panic(vc.errors[0])
-    val analysis = analyzeEffects(vc)
+    val analysis = analyzeEffects(vc.index)
     val bits = analysis.bits
     require(bits[0] == traps && bits[1] == (reads or traps) && bits[2] == (reads or traps))
     require(bits[3] == traps && bits[4] == (reads or traps) && bits[5] == (reads or traps))

@@ -294,7 +294,7 @@ private fun verifyCommand(files: ArrayList<String>) {
     val path = files[0]
     val bytes = try readFileBytes(path) catch { else -> exitWithError("kitc: cannot read '$path'") }
     val img = try readImage(bytes) catch { else -> exitWithError("$path: ${ex.message}") }
-    val errs = verifyImage(img)
+    val errs = verifyImageEffects(img)
     if (!errs.isEmpty()) {
         for (e in errs) eprintln(e)
         exitProcess(1)
