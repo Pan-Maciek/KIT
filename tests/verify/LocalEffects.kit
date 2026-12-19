@@ -41,7 +41,7 @@ fun testLocalEffects() {
     freeze.add(retVoid())
 
     val native = IrFunction("replaceable", ty("i32"), BindingKind.Native)
-    native.bindingName = "kit.rt.intPopcount"
+    native.bindingName = "kit.rt.doubleToBytes"
     native.params.addAll(regs("x:i32"))
     m.functions.add(native)
     val exit = IrFunction("terminate", ty("void"), BindingKind.Intrinsic)

@@ -1,9 +1,7 @@
 // The `kit` tool subcommands (doc, fmt, new, lsp) as standalone command values that `buildKitApp()` in
 // Main.kit attaches to the root. Argument handles are private top-level values of this file.
 
-import kit.collection.*
 import kit.console.*
-import kit.core.*
 
 private val docAll = flag("all", "Include private and internal declarations").short('a')
 private val docJson = flag("json", "Print JSON instead of text")

@@ -668,6 +668,6 @@ fun captureOutput(body: () -> Unit): String {
         thrown = e
     }
     val out = rtCaptureStdoutTake()
-    if (thrown != null) throw thrown!!
+    if (thrown != null) throw thrown
     return out
 }

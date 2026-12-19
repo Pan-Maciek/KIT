@@ -723,7 +723,7 @@ val v = try {
 }
 fun later(): Int = TODO("write me")                     // Nothing: panics "not implemented: write me"; `TODO()` has no reason
                                                         // `kit todos` lists every TODO call (needs `import kit.core.*`)
-                                                        // and every `// TODO: text` comment (same as `TODO("text")`)
+                                                        // and every `// TODO: text` comment line (same as `TODO("text")`)
 ```
 
 ## 13. Tests (`kit test`)

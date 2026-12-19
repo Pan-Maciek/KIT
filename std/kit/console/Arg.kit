@@ -80,13 +80,13 @@ private fun <T> allValues(d: ArgDef, parse: (String) -> T?, m: Matches): List<T>
         val dflt = d.default
         if (dflt != null) {
             val v = parse(dflt)
-            if (v != null) out.add(v!!)
+            if (v != null) out.add(v)
         }
         return out
     }
     for (i in 0..vs.size() - 1) {
         val v = parse(vs[i])
-        if (v != null) out.add(v!!)
+        if (v != null) out.add(v)
     }
     return out
 }

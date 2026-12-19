@@ -7,8 +7,7 @@
 //                  (the two are one u64 `header_word`: forwarding address | 1 during GC)
 //   class          +8  fields (ref fields first, then by alignment 8/4/1)
 //   array          +8  u32 length, +12 u32 padding, +16 elements
-//   String         legacy: regular class, +8 ArrayObject* bytes (immutable u8[len+1], trailing NUL), +16 u32 length
-//                  inline: +8 u32 length, +12 the bytes (a class with one `private inline val` u8 array)
+//   String         +8 u32 length, +12 the bytes (a class with one `private inline val` u8 array)
 //   inline array   class whose last "field" is a dynamic array: the fixed fields, then at `inline_len_off` a u32 count and
 //                  from `base_size` the elements (MethodTable::inline_len_off)
 //

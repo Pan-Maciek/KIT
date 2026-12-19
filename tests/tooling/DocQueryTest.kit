@@ -787,6 +787,9 @@ fun toolingCheckTodos(stdDir: String) {
         "todo.kit",
         "import kit.core.*\n\nfun later(x: Int): Int = TODO(\"handle \" + stringOf(x))\n\n" +
             "fun other(): String {\n    TODO()\n}\n\nfun fine(): Int = 1 // TODO: tune it\n" +
+            "// prose mentioning TODO: is not an entry\n" +
+            "/* text TODO: also prose */\n" +
+            "/*\n * TODO: block entry\n */\n" +
             "val quoted = \"TODO: in a string\"\n"
     )
     val snap = semanticSnapshotOf(fixture.program, fixture.diags)
@@ -796,18 +799,21 @@ fun toolingCheckTodos(stdDir: String) {
     dqHas("todos text", text, "TODO(\"handle \" + stringOf(x))")
     dqHas("todos text", text, "todo.kit:6:5")
     dqHas("todos comment", text, "todo.kit:9:24  TODO: tune it")
+    dqHas("todos block comment", text, "todo.kit:13:4  TODO: block entry")
+    dqLacks("todos prose comment", text, "is not an entry")
+    dqLacks("todos prose block", text, "also prose")
     dqLacks("todos string literal", text, "in a string")
     dqLacks("todos skip std", text, "Panic.kit")
     val json = dqJson("todos --json", todosOutcome(snap, true).output)
-    dqSame("todos count", "${json.getInt("count")}", "3")
+    dqSame("todos count", "${json.getInt("count")}", "4")
     val items = dqArray("todos", json, "todos")
-    dqSame("todos functions", dqStrings(items, "function"), "later,other,")
-    dqSame("todos kinds", dqStrings(items, "kind"), "call,call,comment")
-    dqSame("todos messages", dqStrings(items, "message"), "handle ,,tune it")
+    dqSame("todos functions", dqStrings(items, "function"), "later,other,,")
+    dqSame("todos kinds", dqStrings(items, "kind"), "call,call,comment,comment")
+    dqSame("todos messages", dqStrings(items, "message"), "handle ,,tune it,block entry")
     dqCheck(
         "todos lines: ${items.toJson()}",
         dqObject("todos", items, 0).getInt("line") == 3 && dqObject("todos", items, 1).getInt("line") == 6 &&
-            dqObject("todos", items, 2).getInt("line") == 9
+            dqObject("todos", items, 2).getInt("line") == 9 && dqObject("todos", items, 3).getInt("line") == 13
     )
 }
 

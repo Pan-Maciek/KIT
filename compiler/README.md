@@ -1,7 +1,7 @@
 # Self-hosted Kit compiler
 
-`kitc` is the sole `.kit` front end. The native host in `src/cli/compile.cpp`
-invokes its embedded image; it does not implement Kit syntax. See the
+`kitc` is the sole `.kit` front end. It runs as the self-hosted image embedded in
+`src/cli/kitrt.cpp`, whose native host does not implement Kit syntax. See the
 [language reference](../docs/language/language.md) and
 [pipeline overview](../docs/architecture.md).
 

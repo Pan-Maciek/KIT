@@ -60,8 +60,7 @@ struct HeapOptions {
   // enabled by the environment variable KIT_GC_STRESS=1.
   bool stress = false;
   // Whether KIT_GC_STRESS=1 and KIT_LOG=gc may turn `stress` and `log` on. Off for
-  // heaps that are an implementation detail, such as the one kitc runs in
-  // (src/cli/compile.cpp).
+  // heaps that are an implementation detail, such as the one the compiler runs in.
   bool stress_from_env = true;
   // Print a line per collection to stderr (runtime/log.h; KIT_LOG=gc, `kit run --log gc`).
   bool log = false;

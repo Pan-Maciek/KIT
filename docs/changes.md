@@ -423,8 +423,8 @@ Design: [developer tooling](design/tooling.md).
   or the LSP.
 - **TODOs.** `TODO()` / `TODO(reason)` are plain std functions in [Panic.kit](../std/kit/core/Panic.kit) returning
   `Nothing`. `kit todos` (`runTodos`, `todosOutcome` in [QueryCommand.kit](../compiler/cli/QueryCommand.kit)) lists the
-  references of those definitions from the `AnalysisIndex` (resolution, not text), plus `TODO: text` entries of the
-  lexer's comment trivia (`todoCommentSites`; string literals never match). Test:
+  references of those definitions from the `AnalysisIndex` (resolution, not text), plus `TODO: text` entries that
+  start a comment line in the lexer's comment trivia (`todoCommentSites`; string literals never match). Test:
   `toolingCheckTodos` in [DocQueryTest.kit](../tests/tooling/DocQueryTest.kit).
 - **Editors.** [editors/vscode](../editors/vscode/README.md) and [editors/zed](../editors/zed/README.md). VS Code
   depends on the output of `kit test --list --json` and `kit test --json`, on the CodeLens commands `kit.runFile`
@@ -458,7 +458,6 @@ sees the same source order when it rebuilds itself. Add API tests in
 and `hashSetOf`). `String` has `trim`, `split` and `splitWhitespace`; `kit.core` has numeric
 `min`/`max` and bit counts on `Int`/`Long` (delegated by `UInt`/`ULong`). Bit counts and
 `Double` bit conversions use bundled C functions in [bundled.c](../src/native/bundled.c).
-Legacy bootstrap handlers in `src/vm/natives.cpp` call the same functions.
 `kit.console` (`std/kit/console/`: `Term.kit` natives, `Style.kit`, `ColorPolicy.kit`, `Stream.kit`,
 and the command-line layer `Arg.kit`, `Matches.kit`, `Command.kit`, `Values.kit`, `Suggest.kit`, `Parse.kit`,
 `Help.kit`, `Run.kit`, `Completion.kit` and its three generators `CompletionBash.kit`, `CompletionZsh.kit`,

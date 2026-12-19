@@ -918,7 +918,7 @@ operand.
 
 ## Front-end structure
 
-`compiler/` (self-hosted `.kit` compiler) and `src/cli/compile.*` (driver running embedded `kitc.kimg`):
+`compiler/` (self-hosted `.kit` compiler, executed by the `src/cli/kitrt.cpp` host):
 
 | file | contents |
 |------|----------|

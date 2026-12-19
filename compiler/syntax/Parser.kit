@@ -4,8 +4,6 @@
 
 import kit.collection.*
 
-import kit.core.*
-
 class Parser(toks: ArrayList<Token>, diags: Diagnostics) {
     internal val cursor = ParserCursor(toks, diags)
     internal val types = TypeParser(cursor)

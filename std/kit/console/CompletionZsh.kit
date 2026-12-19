@@ -60,7 +60,6 @@ private fun zshAction(d: ArgDef, p: String): String {
 // The `_arguments` specs of one option or flag: one per form.
 private fun zshOptionSpecs(d: ArgDef, p: String, out: ArrayList<String>) {
     val forms = compForms(d)
-    val sh = d.short
     val about = zshSpecText(compFirstLine(d.about))
     var excl = ""
     if (!(d.many && d.kind == ArgKind.Option)) excl = "(" + compJoin(forms, " ") + ")"

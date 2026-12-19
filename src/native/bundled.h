@@ -6,7 +6,7 @@
 extern "C" {
 #endif
 
-// Shared by std's @C bindings and compatibility handlers for the bootstrap image.
+// Shared by std's @C bindings.
 int64_t kit_double_to_bits(double value);
 double kit_bits_to_double(int64_t bits);
 int32_t kit_i32_popcount(int32_t x);

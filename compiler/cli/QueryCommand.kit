@@ -1205,7 +1205,7 @@ fun runQuery(sub: String, target: String, o: QryOptions) {
 
 private class TodoSite(val span: Span, val kind: String, val message: String)
 
-private fun todoIsWordByte(b: Int): Boolean = b in 48..57 || b in 65..90 || b in 97..122 || b == 95
+private fun todoIsSpaceByte(b: Int): Boolean = b == 32 || b == 9 || b == 13
 
 // The reason of the call `TODO("reason")` starting at the line of `span`: the first string literal after `TODO(`.
 private fun todoCallMessage(line: String): String {
@@ -1217,29 +1217,39 @@ private fun todoCallMessage(line: String): String {
     return line.substring(from, end)
 }
 
-// The `TODO: text` entries inside the comment at `t` (one per line of a block comment).
+// The `TODO: text` entries at the start of a comment line (after its // or /* marker and optional
+// leading `*` or spaces) inside the comment at `t`.
 private fun todoCommentSites(src: SourceText, t: Trivia, out: ArrayList<TodoSite>) {
     val text = src.textOf(t.span)
-    var i = 0
-    while (i + 5 <= text.length) {
-        val isTodo =
-            text.byteAt(i).toInt() == 84 && text.substring(i, i + 5) == "TODO:" &&
-                (i == 0 || !todoIsWordByte(text.byteAt(i - 1).toInt()))
-        if (!isTodo) {
-            i++
-            continue
+    var lineStart = 0
+    while (lineStart <= text.length) {
+        var lineEnd = lineStart
+        while (lineEnd < text.length && text.byteAt(lineEnd).toInt() != 10) lineEnd++
+        var i = lineStart
+        while (i < lineEnd && todoIsSpaceByte(text.byteAt(i).toInt())) i++
+        // Strip the comment marker so `TODO:` only matches as the first text of the comment line.
+        if (i + 1 < lineEnd && text.byteAt(i).toInt() == 47 && text.byteAt(i + 1).toInt() == 47) {
+            while (i < lineEnd && text.byteAt(i).toInt() == 47) i++
+        } else if (i + 1 < lineEnd && text.byteAt(i).toInt() == 47 && text.byteAt(i + 1).toInt() == 42) {
+            i += 2
+            while (i < lineEnd && text.byteAt(i).toInt() == 42) i++
+        } else if (i < lineEnd && text.byteAt(i).toInt() == 42) {
+            while (i < lineEnd && text.byteAt(i).toInt() == 42) i++
         }
-        var end = i + 5
-        while (end < text.length && text.byteAt(end).toInt() != 10 &&
-            !(text.byteAt(end).toInt() == 42 && end + 1 < text.length &&
-                text.byteAt(end + 1).toInt() == 47)) end++
-        out.add(
-            TodoSite(
-                Span(t.span.fileId, t.span.start + i, 5), "comment",
-                qryTrim(text.substring(i + 5, end))
+        while (i < lineEnd && todoIsSpaceByte(text.byteAt(i).toInt())) i++
+        if (i + 5 <= lineEnd && text.substring(i, i + 5) == "TODO:") {
+            var end = i + 5
+            while (end < lineEnd && !(text.byteAt(end).toInt() == 42 && end + 1 < lineEnd &&
+                    text.byteAt(end + 1).toInt() == 47)) end++
+            out.add(
+                TodoSite(
+                    Span(t.span.fileId, t.span.start + i, 5), "comment",
+                    qryTrim(text.substring(i + 5, end))
+                )
             )
-        )
-        i = end
+        }
+        if (lineEnd >= text.length) break
+        lineStart = lineEnd + 1
     }
 }
 

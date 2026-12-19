@@ -28,7 +28,6 @@
 #include "runtime/heap.h"
 #include "runtime/layout.h"
 #include "runtime/object.h"
-#include "native/bundled.h"
 #include "vm/run.h"
 #include "vm/vm.h"
 
@@ -270,41 +269,6 @@ std::expected<Value, std::string> rt_out_of_bounds(NativeContext& ctx, std::span
 std::expected<Value, std::string> rt_double_to_bytes(NativeContext& ctx, std::span<const Value> args) {
   std::string s = format_f64(args[0].as_f64());
   return alloc_u8_array(ctx, s);
-}
-
-// Older images, including the bootstrap seed, bind these through @Native.
-std::expected<Value, std::string> rt_double_to_bits(NativeContext&, std::span<const Value> args) {
-  return Value::of_i64(kit_double_to_bits(args[0].as_f64()));
-}
-
-// kit.rt.bitsToDouble(%bits: i64): f64 — inverse of doubleToBits.
-std::expected<Value, std::string> rt_bits_to_double(NativeContext&, std::span<const Value> args) {
-  return Value::of_f64(kit_bits_to_double(args[0].as_i64()));
-}
-
-// Bit-counting intrinsics for i32 and i64 values.
-std::expected<Value, std::string> rt_int_popcount(NativeContext&, std::span<const Value> args) {
-  return Value::of_i32(kit_i32_popcount(args[0].as_i32()));
-}
-
-std::expected<Value, std::string> rt_int_leading_zeros(NativeContext&, std::span<const Value> args) {
-  return Value::of_i32(kit_i32_leading_zeros(args[0].as_i32()));
-}
-
-std::expected<Value, std::string> rt_int_trailing_zeros(NativeContext&, std::span<const Value> args) {
-  return Value::of_i32(kit_i32_trailing_zeros(args[0].as_i32()));
-}
-
-std::expected<Value, std::string> rt_long_popcount(NativeContext&, std::span<const Value> args) {
-  return Value::of_i32(kit_i64_popcount(args[0].as_i64()));
-}
-
-std::expected<Value, std::string> rt_long_leading_zeros(NativeContext&, std::span<const Value> args) {
-  return Value::of_i32(kit_i64_leading_zeros(args[0].as_i64()));
-}
-
-std::expected<Value, std::string> rt_long_trailing_zeros(NativeContext&, std::span<const Value> args) {
-  return Value::of_i32(kit_i64_trailing_zeros(args[0].as_i64()));
 }
 
 // kit.rt.parseDouble(%bytes: ref<ReadOnlyArray<u8>>, %len: i32): f64
@@ -947,14 +911,6 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
   out.emplace("kit.rt.panic", NativeEntry{{u8view, Type::i32()}, Type::void_(), rt_panic});
   out.emplace("kit.rt.indexOutOfBounds", NativeEntry{{u8view, Type::i32()}, Type::void_(), rt_out_of_bounds});
   out.emplace("kit.rt.doubleToBytes", NativeEntry{{Type::f64()}, u8arr, rt_double_to_bytes});
-  out.emplace("kit.rt.doubleToBits", NativeEntry{{Type::f64()}, Type::i64(), rt_double_to_bits});
-  out.emplace("kit.rt.bitsToDouble", NativeEntry{{Type::i64()}, Type::f64(), rt_bits_to_double});
-  out.emplace("kit.rt.intPopcount", NativeEntry{{Type::i32()}, Type::i32(), rt_int_popcount});
-  out.emplace("kit.rt.intLeadingZeros", NativeEntry{{Type::i32()}, Type::i32(), rt_int_leading_zeros});
-  out.emplace("kit.rt.intTrailingZeros", NativeEntry{{Type::i32()}, Type::i32(), rt_int_trailing_zeros});
-  out.emplace("kit.rt.longPopcount", NativeEntry{{Type::i64()}, Type::i32(), rt_long_popcount});
-  out.emplace("kit.rt.longLeadingZeros", NativeEntry{{Type::i64()}, Type::i32(), rt_long_leading_zeros});
-  out.emplace("kit.rt.longTrailingZeros", NativeEntry{{Type::i64()}, Type::i32(), rt_long_trailing_zeros});
   out.emplace("kit.rt.parseDouble", NativeEntry{{u8view, Type::i32()}, Type::f64(), rt_parse_double});
   out.emplace("kit.rt.parseDoubleStrict", NativeEntry{{u8view, Type::i32()}, Type::f64(), rt_parse_double_strict});
   out.emplace("kit.rt.lastParseStatus", NativeEntry{{}, Type::i32(), rt_last_parse_status});

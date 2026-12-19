@@ -106,10 +106,10 @@ val queryCmd: Command =
 
 val todosCmd: Command =
     Command(
-        "todos", "List every TODO(...) call and `TODO: text` comment in a project's own sources"
+        "todos", "List every TODO(...) call and `TODO: text` comment line in a project's own sources"
     )
         .longAbout(
-            "Lists every call of the std `TODO(...)` function and every `TODO: text` comment (the same as `TODO(\"text\")`) in the workspace's own sources, sorted by location. With --json it prints {\"ok\", \"count\", \"todos\": [{\"file\", \"line\", \"col\", \"kind\", \"message\", \"text\", \"function\"}]}; kind is \"call\" or \"comment\", message the reason (\"\" for `TODO()`)."
+            "Lists every call of the std `TODO(...)` function and every `TODO: text` entry at the start of a comment line (the same as `TODO(\"text\")`) in the workspace's own sources, sorted by location. With --json it prints {\"ok\", \"count\", \"todos\": [{\"file\", \"line\", \"col\", \"kind\", \"message\", \"text\", \"function\"}]}; kind is \"call\" or \"comment\", message the reason (\"\" for `TODO()`)."
         )
         .args(arrayOf(pathOpt, jsonFlag))
         .example("kit todos")
