@@ -447,13 +447,13 @@ class TypeContext {
 
     private fun sortedErrors(members: ArrayList<ClassSym>): ArrayList<ClassSym> {
         val sorted = ArrayList<ClassSym>()
-        for (m in members) {
-            var i = 0
-            while (i < sorted.size() && sorted[i].id < m.id) i++
-            if (i < sorted.size() && sorted[i] === m) continue
-            sorted.addAt(i, m)
+        sorted.addAll(members)
+        sorted.sortWith { a, b -> a.id < b.id }
+        val out = ArrayList<ClassSym>()
+        for (m in sorted) {
+            if (out.isEmpty() || out.last() !== m) out.add(m)
         }
-        return sorted
+        return out
     }
 
     // The same union as a set even when it is of one error or none: the form of

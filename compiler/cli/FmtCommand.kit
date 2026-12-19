@@ -60,14 +60,11 @@ private fun collectProjectFmtFiles(dir: String, out: ArrayList<String>) {
     }
 }
 
-// Sorts `files` by path (insertion sort: the lists are short) and drops duplicates.
+// Sorts `files` by path and drops duplicates.
 private fun sortedUniqueFiles(files: ArrayList<String>): ArrayList<String> {
     val sorted = ArrayList<String>()
-    for (f in files) {
-        var at = sorted.size()
-        while (at > 0 && sorted[at - 1].compareTo(f) > 0) at--
-        sorted.addAt(at, f)
-    }
+    sorted.addAll(files)
+    sorted.sortWith { a, b -> a < b }
     val out = ArrayList<String>()
     for (f in sorted) if (out.lastOrNull() != f) out.add(f)
     return out

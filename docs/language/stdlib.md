@@ -35,11 +35,13 @@ done yet.
   `isNotEmpty()`, `byteAt(i)`, `toByteArray()`, `equals`, `compareTo`, `hashCode`, `plus`, `substring(start[, end])`,
   `startsWith`, `endsWith`, `removePrefix`, `removeSuffix`, `replace(old, new)` (non-overlapping; `old` must
   be non-empty), `indexOf` / `lastIndexOf` (a `Char`, a `String` or a `UByte` byte, optionally from an
-  offset), `contains` (a `String` or `Char`), `repeat(n)`, ASCII-only `toLowerCase()` / `toUpperCase()`,
-  `trim()` / `trimStart()` / `trimEnd()` (ASCII whitespace), `split(separator)` (a `Char` or a non-empty
-  `String`; empty fields kept), `splitWhitespace()` (no empty fields), and `lines()` (CRLF, LF or CR; a final
-  terminator adds no empty line). `==`, `!=`, `+` and `when` on strings are built in. `substring` with an
-  index inside a UTF-8 character throws `IllegalArgumentException`.
+  offset), `contains` (a `String` or `Char`), `substringBefore` / `substringAfter` and `...Last` (a `Char`
+  or `String` delimiter, optionally with a missing-delimiter value), `repeat(n)`, ASCII-only
+  `toLowerCase()` / `toUpperCase()`, `trim()` / `trimStart()` / `trimEnd()` (ASCII whitespace),
+  `split(separator)` (a `Char` or a non-empty `String`; empty fields kept), `splitWhitespace()` (no empty
+  fields), and `lines()` (CRLF, LF or CR; a final terminator adds no empty line). `==`, `!=`, `+` and
+  `when` on strings are built in. `substring` with an index inside a UTF-8 character throws
+  `IllegalArgumentException`.
 - **`StringBuilder`** (`withCapacity(n)` reserves `n` bytes): `append` of a `String` (or a UTF-8 byte range
   `append(s, start, end)` copied without a temporary substring), `Int`, `Long`, `UInt`, `ULong`, `Double`,
   `Boolean` or `Char`; `appendByte`; `appendJoined`.
@@ -61,11 +63,13 @@ done yet.
 - **`List`** (`List` / `MutableList` / `ArrayList`). `List` requires only `size()` and `get(index)`. It
   provides `isEmpty`, `isNotEmpty`, `indexOf`, `contains`, `toArray`, `first`, `last`, `getOrNull`,
   `firstOrNull`, `lastOrNull`, and the higher-order `forEach`, `map`, `filter`, `any`, `all`, `none`,
-  `fold` and `indexOfFirst`, which an implementation may override. `map` and `filter` return `List` and
-  fail with the errors of their function argument, stopping at the first one: `try paths.map { try readFile(it) }`.
+  `fold`, `indexOfFirst` and stable `sortedWith(comesBefore)` (`(T, T) -> Boolean`), which an
+  implementation may override. `map` and `filter` return `List` and fail with the errors of their
+  function argument, stopping at the first one: `try paths.map { try readFile(it) }`.
   Each has an error parameter, so an override declares it too:
   `override fun <R, error E = {}> map(transform: (T) -> E!R): E!List<R>`. `MutableList` adds `addAll`,
-  `remove(element)` and `pop`. `ArrayList.withCapacity(n)` reserves space.
+  `remove(element)`, `pop` and stable in-place `sortWith(comesBefore)`. `ArrayList.withCapacity(n)`
+  reserves space.
 - **`Map`** (`Map` / `MutableMap` / `HashMap`): `get` returns `V?`, `entries()` of `MapEntry`s,
   `containsValue`, `forEach`, `any`, `all`, `none`, and `MutableMap.getOrPut(key) { ... }`.
   `hashMapOf()` builds one.

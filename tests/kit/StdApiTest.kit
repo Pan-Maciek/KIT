@@ -253,6 +253,43 @@ fun dequeOperations() {
 }
 
 @Test
+fun listSorting() {
+    val values = ArrayList<String>()
+    values.add("b1")
+    values.add("a1")
+    values.add("b2")
+    values.add("a2")
+    values.add("c1")
+    values.sortWith { a, b -> a.byteAt(0).toInt() < b.byteAt(0).toInt() }
+    assertThat(joinToString(values, ",")).isEqualTo("a1,a2,b1,b2,c1")
+
+    val nums = ArrayList<Int>()
+    nums.add(3)
+    nums.add(1)
+    nums.add(2)
+    nums.add(1)
+    val sorted = nums.sortedWith { a, b -> a < b }
+    assertThat(sorted.size()).isEqualTo(4)
+    assertThat(sorted[0]).isEqualTo(1)
+    assertThat(sorted[1]).isEqualTo(1)
+    assertThat(sorted[2]).isEqualTo(2)
+    assertThat(sorted[3]).isEqualTo(3)
+    assertThat(nums[0]).isEqualTo(3)
+    assertThat(nums[3]).isEqualTo(1)
+    nums.sortWith { a, b -> a > b }
+    assertThat(nums[0]).isEqualTo(3)
+    assertThat(nums[3]).isEqualTo(1)
+
+    val single = ArrayList<Int>()
+    single.add(7)
+    single.sortWith { a, b -> a < b }
+    assertThat(single[0]).isEqualTo(7)
+    val empty = ArrayList<Int>()
+    empty.sortWith { a, b -> a < b }
+    assertTrue(empty.isEmpty(), "sorting empty list")
+}
+
+@Test
 fun priorityQueueOrdering() {
     val pq = PriorityQueue<Int> { a, b -> a < b }
     assertTrue(pq.isEmpty() && !pq.isNotEmpty() && pq.peek() == null, "empty queue")

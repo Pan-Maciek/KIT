@@ -174,13 +174,9 @@ private class ArgParser(val root: Command, val args: Array<String>) {
 
     fun handleLong(a: String): String? {
         val body = a.substring(2)
-        val eq = body.indexOf('=')
-        var name = body
+        val name = body.substringBefore('=')
         var inline: String? = null
-        if (eq >= 0) {
-            name = body.substring(0, eq)
-            inline = body.substring(eq + 1)
-        }
+        if (body.contains('=')) inline = body.substringAfter('=')
         val shown = "--" + name
         val def = cur.findLong(name)
         if (def != null) return applyDef(def, shown, inline)

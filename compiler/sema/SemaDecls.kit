@@ -204,18 +204,10 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             if (sym != null) checker.typeRes.aliasType(sym, a.loc)
         }
 
-        // Sort globals by (file, line, col) via insertion sort (stable).
+        // Sort globals by (file, line, col) (stable).
         val gDecls = ArrayList<GlobalDecl>()
         gDecls.addAll(prog.file.globals)
-        for (i in 1..<gDecls.size()) {
-            val key = gDecls[i]
-            var j = i - 1
-            while (j >= 0 && locLess(key.loc, gDecls[j].loc)) {
-                gDecls[j + 1] = gDecls[j]
-                j--
-            }
-            gDecls[j + 1] = key
-        }
+        gDecls.sortWith { a, b -> locLess(a.loc, b.loc) }
         for (gd in gDecls) {
             var gt: SemType? = null
             val tn = gd.typeNode
@@ -247,19 +239,11 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         val repeated = HashSet<String>()
         for (f in prog.file.funs) if (!funNames.add(f.name)) repeated.add(f.name)
 
-        // Sort classes and functions together in source order.
+        // Sort classes and functions together in source order (stable).
         val items = ArrayList<DeclItem>()
         for (c in prog.file.classes) items.add((c.loc, c, null))
         for (f in prog.file.funs) items.add((f.loc, null, f))
-        for (i in 1..<items.size()) {
-            val key = items[i]
-            var j = i - 1
-            while (j >= 0 && locLess(key.loc, items[j].loc)) {
-                items[j + 1] = items[j]
-                j--
-            }
-            items[j + 1] = key
-        }
+        items.sortWith { a, b -> locLess(a.loc, b.loc) }
         for (item in items) {
             val cd = item.cls
             if (cd != null) {

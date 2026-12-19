@@ -119,6 +119,15 @@ trait List<T> {
 
     /// The last element. Fails when the list is empty.
     fun last(): T = get(size() - 1)
+
+    /// A new list of the elements in sorted order, using a stable sort. `comesBefore(a, b)` is
+    /// true when `a` should come before `b`; equal elements keep their relative order.
+    fun sortedWith(comesBefore: (T, T) -> Boolean): List<T> {
+        val out = ArrayList<T>.withCapacity(size())
+        for (i in 0..<size()) out.add(get(i))
+        out.sortWith(comesBefore)
+        return out
+    }
 }
 
 /// A list that can be changed.
@@ -154,6 +163,48 @@ trait MutableList<T> : List<T> {
 
     /// Removes and returns the last element. Fails when the list is empty.
     fun pop(): T = removeAt(size() - 1)
+
+    /// Sorts the elements in place with a stable sort. `comesBefore(a, b)` is true when `a`
+    /// should come before `b`; equal elements keep their relative order.
+    fun sortWith(comesBefore: (T, T) -> Boolean) {
+        val n = size()
+        if (n < 2) return
+        val tmp = allocArray<T>(n)
+        var width = 1
+        while (width < n) {
+            var start = 0
+            while (start < n) {
+                val mid = if (start + width < n) start + width else n
+                val end = if (mid + width < n) mid + width else n
+                var i = start
+                var j = mid
+                var k = start
+                while (i < mid && j < end) {
+                    if (comesBefore(this[j], this[i])) {
+                        tmp[k] = this[j]
+                        j++
+                    } else {
+                        tmp[k] = this[i]
+                        i++
+                    }
+                    k++
+                }
+                while (i < mid) {
+                    tmp[k] = this[i]
+                    i++
+                    k++
+                }
+                while (j < end) {
+                    tmp[k] = this[j]
+                    j++
+                    k++
+                }
+                start = end
+            }
+            for (k in 0..<n) this[k] = tmp[k]
+            width *= 2
+        }
+    }
 }
 
 /// A resizable array-backed `MutableList`.

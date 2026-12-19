@@ -332,12 +332,13 @@ private fun linkCommand(
 
 // The two sides of a NAME=PATH resource argument.
 private fun splitResource(spec: String, expected: String): (name: String, path: String) {
-    val eq = spec.indexOf("=")
-    if (eq <= 0 || eq + 1 >= spec.length) {
+    val name = spec.substringBefore('=')
+    val path = spec.substringAfter('=')
+    if (!spec.contains('=') || name.isEmpty() || path.isEmpty()) {
         eprintln("kitc: expected $expected, got '$spec'")
         exitProcess(2)
     }
-    return (spec.substring(0, eq), spec.substring(eq + 1, spec.length))
+    return (name, path)
 }
 
 // Every file under `dir`, in path order; `prefix` is its path inside the archive.

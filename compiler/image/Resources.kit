@@ -11,18 +11,8 @@ import kit.io.*
 class ImgResource(val name: String, val data: ReadOnlyArray<UByte>)
 
 fun encodeResourcesSection(resources: ArrayList<ImgResource>): ImmutableArray<UByte> {
-    val sorted = ArrayList<ImgResource>()
-    for (r in resources) sorted.add(r)
-    // Insertion sort by name for deterministic fixed-point `.kimg` builds.
-    for (i in 1..<sorted.size()) {
-        val key = sorted[i]
-        var j = i - 1
-        while (j >= 0 && sorted[j].name > key.name) {
-            sorted[j + 1] = sorted[j]
-            j--
-        }
-        sorted[j + 1] = key
-    }
+    // Stable sort by name for deterministic fixed-point `.kimg` builds.
+    val sorted = resources.sortedWith { a, b -> a.name < b.name }
 
     val sink = ByteSink()
     sink.u32(sorted.size().toUInt())

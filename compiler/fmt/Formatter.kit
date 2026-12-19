@@ -167,16 +167,8 @@ class Formatter {
             comments.trailingCommentOnSameLine(d.endLoc.end(), imp.tail)
             sorted.add(imp)
         }
-        // Insertion sort, which keeps equal imports in order.
-        for (i in 1..<sorted.size()) {
-            val imp = sorted[i]
-            var at = i
-            while (at > 0 && sorted[at - 1].compare(imp) > 0) {
-                sorted[at] = sorted[at - 1]
-                at--
-            }
-            sorted[at] = imp
-        }
+        // Stable sort keeps equal imports in order.
+        sorted.sortWith { a, b -> a.compare(b) < 0 }
         var i = 0
         var firstLine = true
         while (i < sorted.size()) {

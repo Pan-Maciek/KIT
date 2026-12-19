@@ -29,42 +29,12 @@ internal fun analysisHover(index: AnalysisIndex, fileId: Int, offset: Int): Hove
     return HoverInfo(site.span, site.typeText, "", site.errorSetText)
 }
 
-// Stable merge sort. Files can have thousands of tokens, with definitions and uses arriving separately.
+// Stable source order. Files can have thousands of tokens, with definitions and uses arriving separately.
 internal fun <T> sourceOrder(items: ArrayList<T>, span: (T) -> Span) {
-    var width = 1
-    val tmp = ArrayList<T>()
-    val n = items.size()
-    while (width < n) {
-        tmp.clear()
-        var start = 0
-        while (start < n) {
-            val mid = start + width
-            val end = mid + width
-            var i = start
-            var j = mid
-            while (i < mid && i < n && j < end && j < n) {
-                val a = span(items[i])
-                val b = span(items[j])
-                if (a.start < b.start || (a.start == b.start && a.len <= b.len)) {
-                    tmp.add(items[i])
-                    i++
-                } else {
-                    tmp.add(items[j])
-                    j++
-                }
-            }
-            while (i < mid && i < n) {
-                tmp.add(items[i])
-                i++
-            }
-            while (j < end && j < n) {
-                tmp.add(items[j])
-                j++
-            }
-            start = end
-        }
-        for (i in 0..<n) items[i] = tmp[i]
-        width *= 2
+    items.sortWith { a, b ->
+        val sa = span(a)
+        val sb = span(b)
+        sa.start < sb.start || (sa.start == sb.start && sa.len < sb.len)
     }
 }
 

@@ -11,7 +11,7 @@ fun joinPath(dir: String, path: String): String {
 }
 
 /// What follows the last '/'.
-fun fileName(path: String): String = path.substring(path.lastIndexOf('/') + 1)
+fun fileName(path: String): String = path.substringAfterLast('/')
 
 /// What precedes the last '/' ("" if there is none).
 fun parentPath(path: String): String {

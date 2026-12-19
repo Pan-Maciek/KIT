@@ -652,23 +652,13 @@ private fun slotArgs(classArgs: ArrayList<IrType>, own: Int): ArrayList<IrType> 
 private fun addDeclaredSlots(owner: Int, c: LinkClass): LinkError!Unit {
     val indices = ArrayList<Int>()
     for (i in 0..<c.vdecls.size()) indices.add(i)
-    // Stable insertion sort by (name, sig).
+    // Stable sort by (name, sig).
     val sigs = ArrayList<String>()
     for (vd in c.vdecls) sigs.add(verifySignatureSuffix(vd.params, vmethodScope(c.typeParams, vd.typeParams)))
-    for (i in 1..<indices.size()) {
-        val keyIdx = indices[i]
-        val keyName = c.vdecls[keyIdx].name
-        val keySig = sigs[keyIdx]
-        var j = i - 1
-        while (j >= 0) {
-            val jIdx = indices[j]
-            val jName = c.vdecls[jIdx].name
-            val cmp = if (jName != keyName) jName.compareTo(keyName) else sigs[jIdx].compareTo(keySig)
-            if (cmp <= 0) break
-            indices[j + 1] = jIdx
-            j--
-        }
-        indices[j + 1] = keyIdx
+    indices.sortWith { a, b ->
+        val an = c.vdecls[a].name
+        val bn = c.vdecls[b].name
+        if (an != bn) an.compareTo(bn) < 0 else sigs[a].compareTo(sigs[b]) < 0
     }
 
     for (idx in indices) {
@@ -792,8 +782,7 @@ private fun checkModules(
 }
 
 private fun moduleOfName(name: String, implicitMod: String): String {
-    val sep = name.indexOf("::")
-    val type = if (sep < 0) name else name.substring(0, sep)
+    val type = name.substringBefore("::")
     if (type == "Any" || type == "String") return "std"
     if (name.isEmpty() || name.byteAt(0).toInt() != 91) return implicitMod
     val close = name.indexOf(']')

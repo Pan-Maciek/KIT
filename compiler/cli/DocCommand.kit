@@ -167,8 +167,8 @@ private fun docFindMembers(db: DocDb, query: String): ArrayList<DocMemberHit> {
     val hits = ArrayList<DocMemberHit>()
     val dot = query.lastIndexOf('.')
     if (dot <= 0 || dot + 1 >= query.length) return hits
-    val name = query.substring(dot + 1)
-    for (type in docFindTops(db, query.substring(0, dot))) {
+    val name = query.substringAfterLast('.')
+    for (type in docFindTops(db, query.substringBeforeLast('.'))) {
         if (!isAnalysisType(type.kind)) continue
         var found = false
         for (m in db.membersOf(type)) {
@@ -183,21 +183,11 @@ private fun docFindMembers(db: DocDb, query: String): ArrayList<DocMemberHit> {
 }
 
 // Sorted by package then name; overloads keep their declaration order.
-private fun docSorted(items: ArrayList<DefSite>): ArrayList<DefSite> {
-    val out = ArrayList<DefSite>()
-    for (d in items) {
-        var lo = 0
-        var hi = out.size()
-        while (lo < hi) {
-            val mid = (lo + hi) / 2
-            var order = out[mid].containerName.compareTo(d.containerName)
-            if (order == 0) order = out[mid].name.compareTo(d.name)
-            if (order <= 0) lo = mid + 1 else hi = mid
-        }
-        out.addAt(lo, d)
+private fun docSorted(items: ArrayList<DefSite>): List<DefSite> =
+    items.sortedWith { a, b ->
+        val byContainer = a.containerName.compareTo(b.containerName)
+        if (byContainer != 0) byContainer < 0 else a.name.compareTo(b.name) < 0
     }
-    return out
-}
 
 // --- rendering ----------------------------------------------------------------------
 
@@ -206,10 +196,7 @@ private fun docSignature(db: DocDb, d: DefSite): String {
     return if (v == "public") d.signature else "$v ${d.signature}"
 }
 
-private fun docSummary(d: DefSite): String {
-    val end = d.docComment.indexOf('\n')
-    return if (end < 0) d.docComment else d.docComment.substring(0, end)
-}
+private fun docSummary(d: DefSite): String = d.docComment.substringBefore('\n')
 
 // The declaring file, relative to the working directory when it is inside it.
 private fun docFile(db: DocDb, d: DefSite, cwd: String): String {
@@ -259,7 +246,7 @@ private class DocReport(val db: DocDb, val query: String) {
     }
 
     // One line per symbol under a header per package. `items` must be sorted.
-    fun listing(items: ArrayList<DefSite>, rootName: String) {
+    fun listing(items: List<DefSite>, rootName: String) {
         var pkg: String? = null
         for (d in items) {
             if (pkg == null || pkg != d.containerName) {

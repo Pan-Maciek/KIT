@@ -424,9 +424,8 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
     private fun slotText(iface: ClassSym, fn: FunSym): String {
         val d = fn.decl
         if (d != null && d.isAccessor) {
-            val key = fn.name.substring(4)
-            val at = key.indexOf('$')
-            return "property '${iface.prettyName()}.${if (at >= 0) key.substring(at + 1) else key}'" +
+            val key = fn.name.substring(4).substringAfter('$')
+            return "property '${iface.prettyName()}.$key'" +
                 (if (fn.name.startsWith("set")) " (a 'var': it needs a stored 'var' or 'set(v)')" else "")
         }
         return "'${iface.prettyName()}.${fn.name}'"
@@ -601,11 +600,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
     }
 
     // `x` of the accessor `get$x` or `set$x` (a trait's private field `T$x`: `x`).
-    private fun accessorKey(d: FunSym): String {
-        val key = d.name.substring(4)
-        val at = key.indexOf('$')
-        return if (at >= 0) key.substring(at + 1) else key
-    }
+    private fun accessorKey(d: FunSym): String = d.name.substring(4).substringAfter('$')
 
     // The method of class `c` that calls `d` on its field `p`.
     private fun forwarder(c: ClassSym, d: FunSym, p: PropSym): FunSym {

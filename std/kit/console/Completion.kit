@@ -76,11 +76,7 @@ fun completeWordList(root: Command, words: List<String>): ArrayList<Candidate> {
 // ---- helpers shared with the generators ----
 
 // The text up to the first line break (a one-line description), trimmed.
-internal fun compFirstLine(s: String): String {
-    val ls = s.lines()
-    if (ls.size() == 0) return ""
-    return ls[0].trim()
-}
+internal fun compFirstLine(s: String): String = s.substringBefore('\n').trim()
 
 // `s` as one single-quoted word for bash and zsh.
 internal fun compQuoteSh(s: String): String = "'" + s.replace("'", "'\\''") + "'"
@@ -268,12 +264,11 @@ private class CompWalker(val root: Command) {
 
     fun longOption(w: String) {
         val body = w.substring(2)
-        val eq = body.indexOf('=')
-        val name = if (eq >= 0) body.substring(0, eq) else body
+        val name = body.substringBefore('=')
         val d = cur.findLong(name)
         if (d != null) {
             used.add(d.name)
-            if (d.kind == ArgKind.Option && eq < 0) pending = d
+            if (d.kind == ArgKind.Option && !body.contains('=')) pending = d
             return
         }
         if (name.startsWith("no-")) {
@@ -283,7 +278,7 @@ private class CompWalker(val root: Command) {
         }
         if (name == "color") {
             used.add("color")
-            if (eq < 0) pendingColor = true
+            if (!body.contains('=')) pendingColor = true
         }
     }
 
@@ -381,11 +376,11 @@ private class CompWalker(val root: Command) {
             return out
         }
         if (!dashdash && word.startsWith("--")) {
-            val eq = word.indexOf('=')
-            if (eq >= 0) {
-                val name = word.substring(2, eq)
-                val value = word.substring(eq + 1)
-                val keep = word.substring(0, eq + 1)
+            val body = word.substring(2)
+            if (body.contains('=')) {
+                val name = body.substringBefore('=')
+                val value = body.substringAfter('=')
+                val keep = "--" + name + "="
                 val d = cur.findLong(name)
                 if (d != null) {
                     if (d.kind == ArgKind.Option) addValues(out, d, value, keep)

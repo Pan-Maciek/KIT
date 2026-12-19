@@ -246,6 +246,90 @@ class String {
     /// The bytes from `start` to the end of the string.
     fun substring(start: Int): String = substring(start, data.size)
 
+    /// The text before the first occurrence of `delimiter`, or this string when absent.
+    fun substringBefore(delimiter: Char): String = substringBefore(delimiter, this)
+
+    /// The text before the first occurrence of `delimiter`, or `missingDelimiterValue` when absent.
+    fun substringBefore(delimiter: Char, missingDelimiterValue: String): String {
+        val at = indexOf(delimiter)
+        return if (at < 0) missingDelimiterValue else String.slice(this, 0, at)
+    }
+
+    /// The text before the first occurrence of `delimiter`, or this string when absent.
+    fun substringBefore(delimiter: String): String = substringBefore(delimiter, this)
+
+    /// The text before the first occurrence of `delimiter`, or `missingDelimiterValue` when absent.
+    fun substringBefore(delimiter: String, missingDelimiterValue: String): String {
+        val at = indexOf(delimiter)
+        return if (at < 0) missingDelimiterValue else String.slice(this, 0, at)
+    }
+
+    /// The text after the first occurrence of `delimiter`, or this string when absent.
+    fun substringAfter(delimiter: Char): String = substringAfter(delimiter, this)
+
+    /// The text after the first occurrence of `delimiter`, or `missingDelimiterValue` when absent.
+    fun substringAfter(delimiter: Char, missingDelimiterValue: String): String {
+        val code = delimiter.code
+        if (code < 0x80) {
+            val at = indexOf(code.toUByte(), 0)
+            return if (at < 0) missingDelimiterValue else String.slice(this, at + 1, data.size)
+        }
+        val d = stringOf(delimiter)
+        val at = indexOf(d)
+        return if (at < 0) missingDelimiterValue else String.slice(this, at + d.length, data.size)
+    }
+
+    /// The text after the first occurrence of `delimiter`, or this string when absent.
+    fun substringAfter(delimiter: String): String = substringAfter(delimiter, this)
+
+    /// The text after the first occurrence of `delimiter`, or `missingDelimiterValue` when absent.
+    fun substringAfter(delimiter: String, missingDelimiterValue: String): String {
+        val at = indexOf(delimiter)
+        return if (at < 0) missingDelimiterValue else String.slice(this, at + delimiter.length, data.size)
+    }
+
+    /// The text before the last occurrence of `delimiter`, or this string when absent.
+    fun substringBeforeLast(delimiter: Char): String = substringBeforeLast(delimiter, this)
+
+    /// The text before the last occurrence of `delimiter`, or `missingDelimiterValue` when absent.
+    fun substringBeforeLast(delimiter: Char, missingDelimiterValue: String): String {
+        val at = lastIndexOf(delimiter)
+        return if (at < 0) missingDelimiterValue else String.slice(this, 0, at)
+    }
+
+    /// The text before the last occurrence of `delimiter`, or this string when absent.
+    fun substringBeforeLast(delimiter: String): String = substringBeforeLast(delimiter, this)
+
+    /// The text before the last occurrence of `delimiter`, or `missingDelimiterValue` when absent.
+    fun substringBeforeLast(delimiter: String, missingDelimiterValue: String): String {
+        val at = lastIndexOf(delimiter)
+        return if (at < 0) missingDelimiterValue else String.slice(this, 0, at)
+    }
+
+    /// The text after the last occurrence of `delimiter`, or this string when absent.
+    fun substringAfterLast(delimiter: Char): String = substringAfterLast(delimiter, this)
+
+    /// The text after the last occurrence of `delimiter`, or `missingDelimiterValue` when absent.
+    fun substringAfterLast(delimiter: Char, missingDelimiterValue: String): String {
+        val code = delimiter.code
+        if (code < 0x80) {
+            val at = lastIndexOf(code.toUByte(), data.size - 1)
+            return if (at < 0) missingDelimiterValue else String.slice(this, at + 1, data.size)
+        }
+        val d = stringOf(delimiter)
+        val at = lastIndexOf(d)
+        return if (at < 0) missingDelimiterValue else String.slice(this, at + d.length, data.size)
+    }
+
+    /// The text after the last occurrence of `delimiter`, or this string when absent.
+    fun substringAfterLast(delimiter: String): String = substringAfterLast(delimiter, this)
+
+    /// The text after the last occurrence of `delimiter`, or `missingDelimiterValue` when absent.
+    fun substringAfterLast(delimiter: String, missingDelimiterValue: String): String {
+        val at = lastIndexOf(delimiter)
+        return if (at < 0) missingDelimiterValue else String.slice(this, at + delimiter.length, data.size)
+    }
+
     // Whether `other` occurs in this string at byte offset `off`.
     private fun regionMatches(off: Int, other: String): Boolean {
         if (off < 0 || off + other.data.size > data.size) return false

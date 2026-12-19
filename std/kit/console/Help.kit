@@ -16,11 +16,7 @@ private val helpNameStyle: Style = cyan
 private val helpMaxNameColumn: Int = 28
 
 // The text up to the first line break (a one-line `about`).
-private fun helpFirstLine(s: String): String {
-    val ls = s.lines()
-    if (ls.size() == 0) return ""
-    return ls[0].trim()
-}
+private fun helpFirstLine(s: String): String = s.substringBefore('\n').trim()
 
 // How an argument appears in usage and in the `Arguments:` section: `<FILE>`, `[FILE]...`.
 private fun helpPositional(d: ArgDef): String {
