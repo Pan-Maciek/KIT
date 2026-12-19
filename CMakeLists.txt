@@ -65,6 +65,18 @@ FetchContent_Declare(asmjit
   GIT_REPOSITORY https://github.com/asmjit/asmjit.git
   GIT_TAG        ${KIT_ASMJIT_COMMIT}
   SYSTEM)  # treat its headers as system headers: no kit warnings inside asmjit
+# Share one checkout between the trees (build/, build/asan, build/release): the first tree clones
+# it into build/_deps/asmjit-src and the others reuse it, so no per-tree clone or network access.
+# It is only reused while it is at the pinned commit; asmjit itself is still compiled per tree.
+set(_kit_asmjit_shared "${CMAKE_CURRENT_SOURCE_DIR}/build/_deps/asmjit-src")
+if(NOT FETCHCONTENT_SOURCE_DIR_ASMJIT AND NOT CMAKE_BINARY_DIR STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/build"
+   AND EXISTS "${_kit_asmjit_shared}/CMakeLists.txt" AND EXISTS "${_kit_asmjit_shared}/.git/HEAD")
+  file(READ "${_kit_asmjit_shared}/.git/HEAD" _kit_asmjit_head)
+  string(STRIP "${_kit_asmjit_head}" _kit_asmjit_head)
+  if(_kit_asmjit_head STREQUAL KIT_ASMJIT_COMMIT)
+    set(FETCHCONTENT_SOURCE_DIR_ASMJIT "${_kit_asmjit_shared}" CACHE PATH "Shared asmjit checkout" FORCE)
+  endif()
+endif()
 set(ASMJIT_STATIC ON CACHE BOOL "" FORCE)
 set(ASMJIT_TEST OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(asmjit)

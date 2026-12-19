@@ -88,8 +88,8 @@ ui_skip()   { _ui_line skip "$C_D" '–' "$1" "${2:-}"; }
 # The most useful lines of a failed step's log: the error lines with context, else the tail.
 _ui_excerpt() {
   local log=$1
-  if grep -E -q -e "$UI_FAIL_PATTERN" "$log" 2>/dev/null; then
-    grep -E -A6 -e "$UI_FAIL_PATTERN" "$log" | head -n 40
+  if grep -a -E -q -e "$UI_FAIL_PATTERN" "$log" 2>/dev/null; then
+    grep -a -E -A6 -e "$UI_FAIL_PATTERN" "$log" | head -n 40
   else
     tail -n 30 "$log"
   fi

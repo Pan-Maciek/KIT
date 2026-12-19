@@ -2,7 +2,8 @@
 # The pre-commit check: tiered, content-cached build and test across Debug and ASan trees.
 #
 #   tools/check.sh                 auto-select tier, skipping dedicated GC-stress runs
-#   tools/check.sh --full          include GC stress in full Debug + ASan (still uses cache)
+#   tools/check.sh --full          include GC stress and the whole suite under ASan (still uses cache);
+#                                  by default ASan runs only the C++ unit shards and a smoke subset
 #   tools/check.sh --no-cache      bypass reading cached passing stamps (still writes on pass)
 #   tools/check.sh --bootstrap     first run kitc-next and kitc-promote (implies --full --no-cache)
 #   tools/check.sh --fast          Debug tree only, for iterating (not enough to commit)
@@ -51,32 +52,26 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-# Two runs in one checkout would overwrite each other's build trees and stage/.
-# util-linux flock is Linux-only; on macOS lock the inherited fd via fcntl (same ofd semantics).
-kit_flock() {
-  local nonblock=0
-  [ "${1:-}" = "-n" ] && nonblock=1
-  if command -v flock >/dev/null 2>&1; then
-    if [ "$nonblock" = 1 ]; then flock -n 9; else flock 9; fi
-  else
-    python3 -c "
-import fcntl, os, sys
-try:
-    fd = os.open('/dev/fd/9', os.O_RDONLY)
-except OSError:
-    sys.exit(0)  # fd 9 not inherited (wrapped python3): run without the lock
-flags = fcntl.LOCK_EX
-if int(sys.argv[1]):
-    flags |= fcntl.LOCK_NB
-try:
-    fcntl.flock(fd, flags)
-except BlockingIOError:
-    sys.exit(1)
-" "$nonblock"
+# Two runs in one checkout would overwrite each other's build trees, logs and the fixed work
+# directories of some tests (unified_cli). Lock with an atomic mkdir (portable, no flock or fd
+# inheritance needed); a lock whose pid is gone is stale and gets taken over.
+LOCK_DIR=build/.check.lock
+mkdir -p build
+lock_waited=0
+until mkdir "$LOCK_DIR" 2>/dev/null; do
+  holder=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+  if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+    rm -rf "$LOCK_DIR"  # stale: the holder is gone
+    continue
   fi
-}
-exec 9<tools/check.sh
-kit_flock -n || { ui_note "waiting for another check.sh in this checkout..."; kit_flock; }
+  if [ "$lock_waited" = 0 ]; then
+    ui_note "waiting for another check.sh in this checkout (pid ${holder:-?})..."
+    lock_waited=1
+  fi
+  sleep 2
+done
+echo $$ >"$LOCK_DIR/pid"
+trap 'rm -rf "$LOCK_DIR"' EXIT
 
 git_common=$(git rev-parse --git-common-dir 2>/dev/null || true)
 if [ -n "$git_common" ]; then
@@ -240,8 +235,15 @@ except (OSError, subprocess.CalledProcessError):
 for p in paths:
     if p.startswith("./"):
         p = p[2:]
+    # Scripts that only drive builds and checks never change what a test exercises
+    # (tools/gen_op_table.py and tools/fetch-llvm.sh etc. still count).
     if (
         p.startswith("docs/")
+        or p.startswith(("tools/lib/", "tools/iterate/", ".githooks/"))
+        or p in (
+            "Makefile", "tools/check.sh", "tools/build.sh", "tools/kitc-gen.sh", "tools/limits.sh",
+            "tools/iterate.py", "tools/check_docs.py", "tools/install-git-hooks.sh", "tools/lsp_bench.py",
+        )
         or p.endswith(".md")
         or p.split("/")[0].startswith("build")
         or p.startswith("stage/")
@@ -303,10 +305,10 @@ run() {
 # Build warnings are worth seeing even when the build passed.
 show_warnings() {
   local n
-  n=$(grep -c 'warning:' "$1" 2>/dev/null || true)
+  n=$(grep -a -c 'warning:' "$1" 2>/dev/null || true)
   if [ "${n:-0}" -gt 0 ]; then
     ui_warn "$n compiler warning(s) in $1"
-    grep -E 'warning:' "$1" | head -n 10 | sed 's/^/    /'
+    grep -a -E 'warning:' "$1" | head -n 10 | sed 's/^/    /'
   fi
 }
 
@@ -350,12 +352,12 @@ tree() {
   fi
 
   run "$name: test" "$LOGS/$name-test.log" ctest --test-dir "$dir" -j"$JOBS" --output-on-failure ${ctest_arr[@]+"${ctest_arr[@]}"} ${filter[@]+"${filter[@]}"}
-  grep -E 'tests passed|No tests were found' "$LOGS/$name-test.log" | sed 's/^/    /' || true
+  grep -a -E 'tests passed|No tests were found' "$LOGS/$name-test.log" | sed 's/^/    /' || true
 
-  if [ ${#filter[@]} -eq 0 ] && grep -q 'tests passed' "$LOGS/$name-test.log"; then
+  if [ ${#filter[@]} -eq 0 ] && grep -a -q 'tests passed' "$LOGS/$name-test.log"; then
     {
       date -u '+%Y-%m-%dT%H:%M:%SZ'
-      grep -E 'tests passed' "$LOGS/$name-test.log" || true
+      grep -a -E 'tests passed' "$LOGS/$name-test.log" || true
     } > "$stamp.tmp" && mv -f "$stamp.tmp" "$stamp"
     prune_cache
     # Remember that this exact source/config was built and verified, and keep
@@ -366,6 +368,10 @@ tree() {
   fi
 }
 
+# The sanitizer tree exists to check the C++ runtime, GC and JIT helpers: the unit shards plus a few
+# end-to-end programs run through kitrt. The `.kit` project/CLI/diagnostics tests spend their time in
+# the compiler (already run by the Debug tree), so they only run under ASan with --full.
+asan_smoke='^(verifier|driver|project_check_compiler|example_k_fib|example_arrays|example_strings)$'
 asan_ctest_args="-LE bootstrap"
 
 if [ $bootstrap = 1 ]; then
@@ -385,15 +391,15 @@ else
       ;;
     kit-only)
       ui_head "check: tier=kit-only (debug + asan smoke)"
-      asan_ctest_args="-R ^(verifier|driver|project_check_compiler|example_k_fib|example_arrays|example_strings)$"
+      asan_ctest_args="-R $asan_smoke"
       ;;
     cpp-tests-only)
       ui_head "check: tier=cpp-tests-only (debug + asan unit shards)"
       asan_ctest_args="-R ^kit_tests"
       ;;
     clean|full)
-      ui_head "check: tier=full (debug + asan)"
-      asan_ctest_args="-LE bootstrap"
+      ui_head "check: tier=full (debug + asan unit shards and smoke; --full for all of asan)"
+      asan_ctest_args="-R ^(kit_tests_shard[0-9]+|${asan_smoke#^(})"
       ;;
   esac
 fi
