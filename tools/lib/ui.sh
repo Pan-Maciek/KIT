@@ -85,15 +85,23 @@ _ui_line() {
 ui_cached() { _ui_line cached "$C_C" '↺' "$1" "${2:-}"; }
 ui_skip()   { _ui_line skip "$C_D" '–' "$1" "${2:-}"; }
 
+# Strip ANSI colour/control sequences and CR from a display line. Build tools
+# (CMake makefiles) keep colours in redirected logs, so terminal display must
+# remove the whole CSI sequence, not just its ESC byte.
+_ui_strip_ansi() {
+  local esc=$'\033'
+  sed -e "s/${esc}\[[0-9;?]*[A-Za-z]//g" -e 's/\r//g'
+}
+
 # The most useful lines of a failed step's log: the error lines with context, else the tail.
 _ui_excerpt() {
   local log=$1
   if grep -a -E -q -e "$UI_FAIL_PATTERN" "$log" 2>/dev/null; then
-    grep -a -E -A6 -e "$UI_FAIL_PATTERN" "$log" | head -n 40
+    grep -a -E -A6 -e "$UI_FAIL_PATTERN" "$log" | head -n 40 | _ui_strip_ansi
   else
-    tail -n 30 "$log"
+    tail -n 30 "$log" | _ui_strip_ansi
   fi
-  sed -n '/tests passed,/,$p' "$log" 2>/dev/null | head -n 40
+  sed -n '/tests passed,/,$p' "$log" 2>/dev/null | head -n 40 | _ui_strip_ansi
 }
 
 # ui_run LABEL LOG CMD...  [UI_EXPECT_MS=N for an "expected" hint; UI_LAST_MS receives the duration]
@@ -109,7 +117,7 @@ ui_run() {
     local el=$(( $(ui_now_ms) - t0 ))
     if [ "$UI_TTY" = 1 ]; then
       if [ $(( i % 4 )) = 0 ]; then
-        last=$(tail -n 1 "$log" 2>/dev/null | tr -d '\r' | tr -c '[:print:]' ' ')
+        last=$(tail -n 1 "$log" 2>/dev/null | _ui_strip_ansi | tr -c '[:print:]' ' ')
         last=${last:0:$(( UI_COLS - UI_LABEL_WIDTH - 20 > 10 ? UI_COLS - UI_LABEL_WIDTH - 20 : 10 ))}
       fi
       printf '\r\033[K  %s%s%s %-*s %s%s  %s%s' "$C_C" "${frames[i % 10]}" "$C_X" "$UI_LABEL_WIDTH" "$label" \
