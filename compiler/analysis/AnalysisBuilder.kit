@@ -223,6 +223,10 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
     private fun resolved(site: AnalysisUse) {
         val loc = syntax?.pathTail(site.loc, site.path, index) ?: site.loc
         if (!loc.isValid()) return
+        // The primitive may have a std method declaration or no source target.
+        // Match the written spelling too, so Int8 references stay untouched.
+        if (!stdlib && site.path == "Byte" && site.target == classLocation(program.primitiveClasses["Byte"]))
+            current.signedBytes.add(SpanEdit(loc.fileId, loc, "Int8"))
         if (site.target.isValid()) ref(loc, site.target, false)
         else {
             index.extraTokens.add(SemToken(loc, 1, 12))
@@ -590,6 +594,8 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
     }
 
     private fun memberCall(e: MemberCallExpr, owner: String) {
+        if (!stdlib && e.builtin == Builtin.ToByte && e.name == "toByte")
+            current.signedBytes.add(SpanEdit(e.nameLoc.fileId, e.nameLoc, "toInt8"))
         val q = e.qualified
         if (!e.infix) receiver(e.receiver, e.nameLoc)
         val target = functionLocation(calledFn(q) ?: e.opCall?.fn ?: e.fn)

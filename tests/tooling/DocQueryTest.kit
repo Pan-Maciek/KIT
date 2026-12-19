@@ -865,8 +865,29 @@ fun tooling_todos() {
     assertThat(captureOutput { toolingCheckTodos("std") }).isEqualTo("")
 }
 
+private fun dqSignedBytes(stdDir: String) {
+    val fixture = DqProgram(stdDir)
+    val source = fixture.add(
+        "bytes.kit",
+        "fun <T> bytes(x: T, n: Int): Array<Byte> = arrayOf<Byte>(n.toByte())\n" +
+            "fun already(n: Int): Int8 = n.toInt8()\n"
+    )
+    fixture.add("other.kit", "fun other(n: Byte): Byte = n\n")
+    val snap = semanticSnapshotOf(fixture.program, fixture.diags)
+    assertFalse(fixture.diags.hasErrors(), fixture.diags.formatAll())
+    val ids = ArrayList<Int>()
+    ids.add(source.fileId)
+    val edits = snap.index.signedByteEdits(ids)
+    assertThat(edits.size()).isEqualTo(3)
+    assertThat(applySpanEdits(semanticSourceText(source), edits, source.fileId)).isEqualTo(
+        "fun <T> bytes(x: T, n: Int): Array<Int8> = arrayOf<Int8>(n.toInt8())\n" +
+            "fun already(n: Int): Int8 = n.toInt8()\n"
+    )
+}
+
 @Test
 fun tooling_query_refactor() {
+    dqSignedBytes("std")
     assertThat(
         captureOutput {
             toolingCheckQueryRefactor("std", fixture("Greet"), fixture("Extra"), fixture("Main"))
