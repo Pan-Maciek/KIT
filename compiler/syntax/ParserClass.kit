@@ -20,18 +20,10 @@ class ClassParser(private val parser: Parser) {
             val sname = c.expect(Tk.Ident, "(supertype name)")
             if (c.failed()) return
             val stName = parser.types.qualifiedRest(sname.text)
-            val targs = ArrayList<TypeNode>()
+            var targs = ArrayList<TypeNode>()
             if (c.at(Tk.Lt) && !c.nl()) {
                 if (!c.enter(1)) return
-                c.advance()
-                c.pushNl(true)
-                while (!c.failed()) {
-                    targs.add(parser.types.parseType())
-                    if (!c.at(Tk.Comma)) break
-                    c.advance()
-                }
-                c.expect(Tk.Gt, "to close the type arguments")
-                c.popNl()
+                targs = parser.types.parseTypeArgs(false)
                 c.leave(1)
             }
             var hasCtor = false
@@ -94,14 +86,7 @@ class ClassParser(private val parser: Parser) {
         c.pushNl(true)
         while (!c.at(Tk.RParen) && !c.failed()) {
             val startLoc = c.cur().loc
-            var priv = false
-            var intl = false
-            if (c.at(Tk.Ident) && (c.cur().text == "private" || c.cur().text == "internal") &&
-                (c.peek(1).kind == Tk.KwVal || c.peek(1).kind == Tk.KwVar)) {
-                priv = c.cur().text == "private"
-                intl = !priv
-                c.advance()
-            }
+            val (priv, intl) = parseFieldVisibility(c, true)
             var isField = false
             var isVal = true
             if (c.at(Tk.KwVal)) {
@@ -159,14 +144,7 @@ class ClassParser(private val parser: Parser) {
             c.advance()
             c.pushNl(true)
             while (!c.at(Tk.RParen) && !c.failed()) {
-                var priv = false
-                var intl = false
-                if (c.at(Tk.Ident) && (c.cur().text == "private" || c.cur().text == "internal") &&
-                    (c.peek(1).kind == Tk.KwVal || c.peek(1).kind == Tk.KwVar)) {
-                    priv = c.cur().text == "private"
-                    intl = !priv
-                    c.advance()
-                }
+                val (priv, intl) = parseFieldVisibility(c, true)
                 var kind = CtorParamKind.Plain
                 if (c.at(Tk.KwVal)) {
                     kind = CtorParamKind.Val
@@ -376,14 +354,7 @@ class ClassParser(private val parser: Parser) {
         c.advance()  // '('
         c.pushNl(true)
         while (!c.at(Tk.RParen) && !c.failed()) {
-            var priv = false
-            var intl = false
-            if (c.at(Tk.Ident) && (c.cur().text == "private" || c.cur().text == "internal") &&
-                c.peek(1).kind == Tk.KwVal) {
-                priv = c.cur().text == "private"
-                intl = !priv
-                c.advance()
-            }
+            val (priv, intl) = parseFieldVisibility(c, false)
             if (!c.at(Tk.KwVal)) {
                 c.fail("the fields of an 'error class' are 'val' parameters")
                 break
@@ -438,14 +409,7 @@ class ClassParser(private val parser: Parser) {
                         bitOffset = parseOffsetValue(c, "BitOffset", 4096 * 8 - 1)
                     } else offset = parseFieldOffset()
                 }
-                var priv = false
-                var intl = false
-                if (c.at(Tk.Ident) && (c.cur().text == "private" || c.cur().text == "internal") &&
-                    (c.peek(1).kind == Tk.KwVal || c.peek(1).kind == Tk.KwVar)) {
-                    priv = c.cur().text == "private"
-                    intl = !priv
-                    c.advance()
-                }
+                val (priv, intl) = parseFieldVisibility(c, true)
                 var kind = CtorParamKind.Val
                 if (c.at(Tk.KwVar)) kind = CtorParamKind.Var
                 else if (!c.at(Tk.KwVal)) c.fail("a struct field is declared with 'val' or 'var'")

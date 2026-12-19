@@ -100,6 +100,18 @@ internal fun parseOffsetValue(c: ParserCursor, name: String, max: Int): Int {
     return tok.intValue.toInt()
 }
 
+// `private` or `internal` directly before a field's `val`/`var`.
+internal fun parseFieldVisibility(c: ParserCursor, allowVar: Boolean): (isPrivate: Boolean, isInternal: Boolean) {
+    val next = c.peek(1).kind
+    val nextIsField = next == Tk.KwVal || (allowVar && next == Tk.KwVar)
+    if (c.at(Tk.Ident) && (c.cur().text == "private" || c.cur().text == "internal") && nextIsField) {
+        val priv = c.cur().text == "private"
+        c.advance()
+        return (priv, !priv)
+    }
+    return (false, false)
+}
+
 internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
     val mods = DeclMods()
     while (c.at(Tk.At) && !c.failed()) {

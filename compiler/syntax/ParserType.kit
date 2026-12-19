@@ -123,6 +123,23 @@ class TypeParser(private val c: ParserCursor) {
         return TypeNode(tname, t.loc, args, nullable)
     }
 
+    // Type arguments after a '<' (consumed here), as in `Box<A, B>`.
+    // `stopAtListEnd` breaks at ')'/'}'/EOF instead of failing on a missing '>'.
+    internal fun parseTypeArgs(stopAtListEnd: Boolean): ArrayList<TypeNode> {
+        val args = ArrayList<TypeNode>()
+        c.advance()
+        c.pushNl(true)
+        while (!c.failed()) {
+            args.add(parseType())
+            if (!c.at(Tk.Comma)) break
+            c.advance()
+            if (stopAtListEnd && c.typeListEnds("(type name)")) break
+        }
+        c.expect(Tk.Gt, "to close the type arguments")
+        c.popNl()
+        return args
+    }
+
     // A return type: `T`, `E!T`, `{ A, B }!T` or `!T`. The result is the node of
     // `T`, which carries the error side.
     internal fun parseReturnType(): TypeNode {

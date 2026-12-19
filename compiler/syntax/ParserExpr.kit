@@ -306,17 +306,7 @@ class ExprParser(private val parser: Parser) {
             // Keep the receiver of a member that is still being typed (`s.`), for tools.
             if (c.failed()) return MemberExpr(e.loc, e, "", dotLoc, safe)
             if (c.at(Tk.Lt) && !c.nl() && c.typeArgsThenCall(0)) {
-                val targs = ArrayList<TypeNode>()
-                c.advance()
-                c.pushNl(true)
-                while (!c.failed()) {
-                    targs.add(parser.types.parseType())
-                    if (!c.at(Tk.Comma)) break
-                    c.advance()
-                    if (c.typeListEnds("(type name)")) break
-                }
-                c.expect(Tk.Gt, "to close the type arguments")
-                c.popNl()
+                val targs = parser.types.parseTypeArgs(true)
                 val args = if (c.at(Tk.LParen) && !c.cur().nlBefore) parseCallArgs() else ArrayList<Expr>()
                 val trailing = c.at(Tk.LBrace) && !c.cur().nlBefore
                 if (trailing) args.add(parseLambda())
@@ -494,17 +484,7 @@ class ExprParser(private val parser: Parser) {
                     if (!c.enter(1)) return c.dummyExpr()
                     val callee = t.text
                     c.advance()
-                    c.advance() // '<'
-                    val targs = ArrayList<TypeNode>()
-                    c.pushNl(true)
-                    while (!c.failed()) {
-                        targs.add(parser.types.parseType())
-                        if (!c.at(Tk.Comma)) break
-                        c.advance()
-                        if (c.typeListEnds("(type name)")) break
-                    }
-                    c.expect(Tk.Gt, "to close the type arguments")
-                    c.popNl()
+                    val targs = parser.types.parseTypeArgs(true)
                     // In a `constructor fun` of `callee`, `callee<...> { ... }` is an object literal.
                     if (!c.failed() && callee == parser.ctorClass && c.at(Tk.LBrace) && !c.cur().nlBefore) {
                         val lit = parseObjectLit(loc, callee, targs)
@@ -522,17 +502,7 @@ class ExprParser(private val parser: Parser) {
                     // `Box<Int>.of(1)`: the type a constructor function is called on.
                     if (!c.enter(1)) return c.dummyExpr()
                     c.advance()
-                    c.advance() // '<'
-                    val targs = ArrayList<TypeNode>()
-                    c.pushNl(true)
-                    while (!c.failed()) {
-                        targs.add(parser.types.parseType())
-                        if (!c.at(Tk.Comma)) break
-                        c.advance()
-                        if (c.typeListEnds("(type name)")) break
-                    }
-                    c.expect(Tk.Gt, "to close the type arguments")
-                    c.popNl()
+                    val targs = parser.types.parseTypeArgs(true)
                     c.leave(1)
                     TypeRefExpr(loc, TypeNode(t.text, loc, targs, false))
                 } else {
@@ -614,15 +584,7 @@ class ExprParser(private val parser: Parser) {
                 // `Named(raw)` or `Box<T>(x)`: the arguments of a trait that takes parameters.
                 val targs = ArrayList<TypeNode>()
                 if (c.at(Tk.Lt)) {
-                    c.advance()
-                    c.pushNl(true)
-                    while (!c.failed()) {
-                        targs.add(parser.types.parseType())
-                        if (!c.at(Tk.Comma)) break
-                        c.advance()
-                    }
-                    c.expect(Tk.Gt, "to close the type arguments")
-                    c.popNl()
+                    targs.addAll(parser.types.parseTypeArgs(false))
                     if (c.failed()) break
                 }
                 if (!c.at(Tk.LParen) || c.nl()) {
@@ -724,13 +686,7 @@ class ExprParser(private val parser: Parser) {
         return TryBlockExpr(loc, body, catches)
     }
 
-    // The branches of `catch { ... }`, as a `when` on `ex`.
-    private fun parseCatch(tryLoc: SourceLoc): WhenExpr {
-        val loc = c.cur().loc
-        c.advance()  // 'catch'
-        val lbrace = c.cur().loc
-        c.expect(Tk.LBrace, "to open the 'catch' body")
-        c.pushNl(false)
+    private fun parseBranches(what: String, parseCond: (ArrayList<WhenCond>) -> Unit): ArrayList<WhenBranch> {
         val branches = ArrayList<WhenBranch>()
         while (!c.at(Tk.RBrace) && !c.at(Tk.Eof) && !c.failed()) {
             if (c.at(Tk.Semi)) {
@@ -744,26 +700,39 @@ class ExprParser(private val parser: Parser) {
                 isElse = true
                 c.advance()
             } else {
-                while (!c.failed()) {
-                    if (!c.at(Tk.KwIs)) {
-                        c.fail("'catch' branches are 'is ErrorType -> ...' or 'else -> ...'")
-                        break
-                    }
-                    c.advance()
-                    c.pushNl(true)
-                    val tn = parser.types.parseType()
-                    c.popNl()
-                    conds.add(WhenCond(WhenCondKind.Is, null, tn))
-                    if (!c.at(Tk.Comma)) break
-                    c.advance()
-                    if (c.at(Tk.Arrow)) break
-                }
+                parseCond(conds)
             }
-            c.expect(Tk.Arrow, "in 'catch' branch")
+            c.expect(Tk.Arrow, "in '$what' branch")
             val body = parser.stmts.parseControlBody()
             branches.add(WhenBranch(brLoc, isElse, conds, body))
             if (!c.at(Tk.Semi) && !c.at(Tk.RBrace) && !c.at(Tk.Eof) && !c.cur().nlBefore) {
-                c.fail("unexpected ${c.describe(c.cur())}; use ';' or a newline to separate 'catch' branches")
+                c.fail("unexpected ${c.describe(c.cur())}; use ';' or a newline to separate '$what' branches")
+            }
+        }
+        return branches
+    }
+
+    // The branches of `catch { ... }`, as a `when` on `ex`.
+    private fun parseCatch(tryLoc: SourceLoc): WhenExpr {
+        val loc = c.cur().loc
+        c.advance()  // 'catch'
+        val lbrace = c.cur().loc
+        c.expect(Tk.LBrace, "to open the 'catch' body")
+        c.pushNl(false)
+        val branches = parseBranches("catch") { conds ->
+            while (!c.failed()) {
+                if (!c.at(Tk.KwIs)) {
+                    c.fail("'catch' branches are 'is ErrorType -> ...' or 'else -> ...'")
+                    break
+                }
+                c.advance()
+                c.pushNl(true)
+                val tn = parser.types.parseType()
+                c.popNl()
+                conds.add(WhenCond(WhenCondKind.Is, null, tn))
+                if (!c.at(Tk.Comma)) break
+                c.advance()
+                if (c.at(Tk.Arrow)) break
             }
         }
         val rbrace = c.cur().loc
@@ -832,60 +801,41 @@ class ExprParser(private val parser: Parser) {
         val lbrace = c.cur().loc
         c.expect(Tk.LBrace, "to open the 'when' body")
         c.pushNl(false)
-        val branches = ArrayList<WhenBranch>()
-        while (!c.at(Tk.RBrace) && !c.at(Tk.Eof) && !c.failed()) {
-            if (c.at(Tk.Semi)) {
-                c.advance()
-                continue
-            }
-            val brLoc = c.cur().loc
-            var isElse = false
-            val conds = ArrayList<WhenCond>()
-            if (c.at(Tk.KwElse)) {
-                isElse = true
-                c.advance()
-            } else {
-                while (!c.failed()) {
-                    var ckind = WhenCondKind.Value
-                    var cexpr: Expr? = null
-                    var ctype: TypeNode? = null
-                    if (c.at(Tk.KwIn)) {
-                        ckind = WhenCondKind.In
-                        c.advance()
-                    } else if (c.at(Tk.Bang) && c.peek(1).kind == Tk.KwIn) {
-                        ckind = WhenCondKind.NotIn
-                        c.advance()
-                        c.advance()
-                    } else if (c.at(Tk.KwIs)) {
-                        ckind = WhenCondKind.Is
-                        c.advance()
-                        c.pushNl(true)
-                        ctype = parser.types.parseType()
-                        c.popNl()
-                    } else if (c.at(Tk.Bang) && c.peek(1).kind == Tk.KwIs) {
-                        ckind = WhenCondKind.NotIs
-                        c.advance()
-                        c.advance()
-                        c.pushNl(true)
-                        ctype = parser.types.parseType()
-                        c.popNl()
-                    }
-                    if (ckind != WhenCondKind.Is && ckind != WhenCondKind.NotIs) {
-                        c.pushNl(true)
-                        cexpr = parseExpr()
-                        c.popNl()
-                    }
-                    conds.add(WhenCond(ckind, cexpr, ctype))
-                    if (!c.at(Tk.Comma)) break
+        val branches = parseBranches("when") { conds ->
+            while (!c.failed()) {
+                var ckind = WhenCondKind.Value
+                var cexpr: Expr? = null
+                var ctype: TypeNode? = null
+                if (c.at(Tk.KwIn)) {
+                    ckind = WhenCondKind.In
                     c.advance()
-                    if (c.at(Tk.Arrow)) break
+                } else if (c.at(Tk.Bang) && c.peek(1).kind == Tk.KwIn) {
+                    ckind = WhenCondKind.NotIn
+                    c.advance()
+                    c.advance()
+                } else if (c.at(Tk.KwIs)) {
+                    ckind = WhenCondKind.Is
+                    c.advance()
+                    c.pushNl(true)
+                    ctype = parser.types.parseType()
+                    c.popNl()
+                } else if (c.at(Tk.Bang) && c.peek(1).kind == Tk.KwIs) {
+                    ckind = WhenCondKind.NotIs
+                    c.advance()
+                    c.advance()
+                    c.pushNl(true)
+                    ctype = parser.types.parseType()
+                    c.popNl()
                 }
-            }
-            c.expect(Tk.Arrow, "in 'when' branch")
-            val body = parser.stmts.parseControlBody()
-            branches.add(WhenBranch(brLoc, isElse, conds, body))
-            if (!c.at(Tk.Semi) && !c.at(Tk.RBrace) && !c.at(Tk.Eof) && !c.cur().nlBefore) {
-                c.fail("unexpected ${c.describe(c.cur())}; use ';' or a newline to separate 'when' branches")
+                if (ckind != WhenCondKind.Is && ckind != WhenCondKind.NotIs) {
+                    c.pushNl(true)
+                    cexpr = parseExpr()
+                    c.popNl()
+                }
+                conds.add(WhenCond(ckind, cexpr, ctype))
+                if (!c.at(Tk.Comma)) break
+                c.advance()
+                if (c.at(Tk.Arrow)) break
             }
         }
         val rbrace = c.cur().loc
