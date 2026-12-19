@@ -11,8 +11,8 @@ when moving responsibility. Keep the rules here; CLAUDE.md imports this file.
 ## Working in this tree
 
 - Source syntax lives in `compiler/syntax/`; `kit` compiles `.kit` files and inspects `.kimg` images (`tools/kitc-gen.sh` and `bootstrap/kit.kimg` manage the binary bootstrap seed).
-- The compiler is a project: `compiler/kit.toml` compiles every `.kit` file under `compiler/` and
-  depends on `driver/`, so new files need no registration. Never hand-edit `bootstrap/kit.kimg`.
+- The compiler is a project: `compiler/kit.toml` compiles every `.kit` file under `compiler/`,
+  including `compiler/project/`, so new files need no registration. Never hand-edit `bootstrap/kit.kimg`.
 - Enable the tracked docs/manifest pre-commit hook once per clone with `make hooks`
   (`git config core.hooksPath .githooks`). It runs [tools/check_docs.py](tools/check_docs.py) in
   ~0.15 s on every git commit, regardless of which harness makes the commit.
@@ -93,11 +93,12 @@ agents and editors; query/refactor commands accept `--path P` (project, `.kit` f
   and `--fast -R REGEX` for a focused Debug CTest run.
 - **Self-hosted `.kit` compiler and unified `kit` (`compiler/kit.toml`).** `kit` is a unified
   self-hosted executable (`kitrt` + precompiled `kit.kimg` with bundled `Resources`): it is built
-  from the `compiler/kit.toml` project (with `driver/`) using `bootstrap/kit.kimg` (via
+  from the `compiler/kit.toml` project using `bootstrap/kit.kimg` (via
   `kitrt --image bootstrap/kit.kimg`), and cross-checked with `self_host_bootstrap` (fixed-point
   `.kimg` check). There is no interpreter: all code runs compiled, and the VM tests compare
   behaviour with the records in `tests/expected/vm` (`KIT_UPDATE_OUTCOMES=1 build/kit_tests`
   rewrites them; review the diff).
-  `compiler/` also contains `driver/src/*.kit` (kit.toml projects, `.klib` bundles; tests in `driver/test`).
-  When adding a language feature used by `compiler/` or `driver/src/*.kit`, promote a new bootstrap
-  seed first (`make kitc-next && make kitc-promote`) before using the new syntax there.
+  `compiler/project/` holds the project loader: `kit.toml` manifests, dependency resolution, source
+  discovery and `.klib` bundles (tests in `tests/project/`). When adding a language feature used by
+  `compiler/`, promote a new bootstrap seed first (`make kitc-next && make kitc-promote`) before
+  using the new syntax there.

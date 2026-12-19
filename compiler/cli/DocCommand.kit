@@ -2,12 +2,11 @@
 // the symbols of a project, some .kit files or the bundled std. Everything shown comes from an
 // AnalysisIndex, the same snapshot the language server answers from.
 
-import driver.*
-
 import kit.collection.*
 import kit.core.*
 import kit.io.*
 import kit.json.*
+import kit.project.*
 
 // What a query printed. `output` is the text or JSON for stdout (empty for a failed text
 // query) and `error` says why the query failed.
@@ -444,16 +443,16 @@ private class DocProgram {
         addProgramSource(program, diags, path, bytes, module, true)
     }
 
-    fun addFromDisk(path: String, module: Int): DriverError!Unit {
+    fun addFromDisk(path: String, module: Int): ProjectError!Unit {
         val bytes = try readFileBytes(path) catch {
-            else -> return DriverError("cannot read '$path'")
+            else -> return ProjectError("cannot read '$path'")
         }
         add(path, bytes, module)
     }
 }
 
 // Analyzes what `--path` names, or the working directory without it.
-private fun docLoadIndex(path: String?): DriverError!AnalysisIndex {
+private fun docLoadIndex(path: String?): ProjectError!AnalysisIndex {
     val files = ArrayList<String>()  // sources to add beside those of a project
     var root: String? = null
     if (path == null) {
@@ -463,7 +462,7 @@ private fun docLoadIndex(path: String?): DriverError!AnalysisIndex {
     } else {
         root = findProjectRoot(path)
         if (isFile(path)) files.add(path) else try collectKitFiles(path, true, files)
-        if (root == null && files.isEmpty()) return DriverError("no .kit files in '$path'")
+        if (root == null && files.isEmpty()) return ProjectError("no .kit files in '$path'")
     }
 
     val loaded = DocProgram()

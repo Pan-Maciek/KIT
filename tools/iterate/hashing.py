@@ -205,7 +205,6 @@ def compiler_sources_hash(root: str | os.PathLike[str] | None = None) -> str:
     root = repo_root(root)
     prefixes = (
         "compiler/",
-        "driver/",
         "std/",
         "templates/",
         "bootstrap/",
@@ -215,7 +214,7 @@ def compiler_sources_hash(root: str | os.PathLike[str] | None = None) -> str:
     entries: list[tuple[str, Path]] = []
     for rel in _git_files(root, prefixes):
         entries.append((rel, root / rel))
-    for extra in ("CMakeLists.txt", "compiler/kit.toml", "driver/kit.toml"):
+    for extra in ("CMakeLists.txt", "compiler/kit.toml"):
         p = root / extra
         if p.is_file():
             entries.append((extra, p))

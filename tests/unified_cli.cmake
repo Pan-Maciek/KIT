@@ -60,11 +60,13 @@ run_match("test Failing.kit" 1 "FAIL "
 run_match("test Failing.kit --filter still" 0 "1 passed, 0 failed\n$"
   ${KIT_SELF} test ${SRC_DIR}/tests/data/testrunner/Failing.kit --filter still)
 
-execute_process(COMMAND ${KIT_SELF} test driver
+file(GLOB PROJECT_SOURCES "${SRC_DIR}/compiler/project/*.kit")
+file(GLOB PROJECT_TESTS "${SRC_DIR}/tests/project/*.kit")
+execute_process(COMMAND ${KIT_SELF} test ${PROJECT_SOURCES} ${PROJECT_TESTS}
                 WORKING_DIRECTORY ${SRC_DIR}
-                OUTPUT_VARIABLE drv_out ERROR_VARIABLE drv_err RESULT_VARIABLE drv_rc)
-if(NOT drv_rc EQUAL 0 OR NOT drv_out MATCHES "passed, 0 failed\n$")
-  message(FATAL_ERROR "test driver failed (rc=${drv_rc}):\n${drv_out}\n${drv_err}")
+                OUTPUT_VARIABLE prj_out ERROR_VARIABLE prj_err RESULT_VARIABLE prj_rc)
+if(NOT prj_rc EQUAL 0 OR NOT prj_out MATCHES "passed, 0 failed\n$")
+  message(FATAL_ERROR "project tests failed (rc=${prj_rc}):\n${prj_out}\n${prj_err}")
 endif()
 
 # 3b. version, machine-readable check and test output

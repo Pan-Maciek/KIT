@@ -1,9 +1,10 @@
-package driver
+// Self-tests for std/kit/zip/Zip.kit: CRC-32, deterministic archives and corrupt input.
 
 import kit.collection.*
 import kit.core.*
 import kit.io.*
 import kit.test.*
+import kit.zip.*
 
 private fun bytes(s: String): Array<UByte> = s.toByteArray()
 
@@ -22,11 +23,14 @@ private fun sample(): ArrayList<ZipEntry> {
     return out
 }
 
-private fun entriesOf(archive: ReadOnlyArray<UByte>): List<ZipEntry> =
-    try readZip(archive) catch { else -> panic(ex.message) }
+private fun entriesOf(archive: ReadOnlyArray<UByte>): List<ZipEntry> = try readZip(archive) catch {
+    else -> panic(ex.message)
+}
 
 private fun errorOf(archive: ReadOnlyArray<UByte>): String {
-    try readZip(archive) catch { else -> return ex.message }
+    try readZip(archive) catch {
+        else -> return ex.message
+    }
     panic("the archive was accepted")
 }
 
@@ -88,7 +92,8 @@ fun zipRejectsCorruption() {
         val entries = try? readZip(copy)
         if (entries != null) {
             assertThat(entries.size()).isEqualTo(sample().size())
-            for (k in 0..<entries.size()) assertThat(sameBytes(entries[k].data, sample()[k].data)).isTrue()
+            for (k in 0..<entries.size())
+                assertThat(sameBytes(entries[k].data, sample()[k].data)).isTrue()
         }
     }
     // Compressed entries are not supported (method 8 = deflate). The method is

@@ -1,6 +1,6 @@
 # Builds the self-hosted `kit` image (`kit.kimg`), `std.kimg`, and unified
 # self-contained `kit` executable using `KITRT --image BOOT_KIMG`:
-#   1. Compile std/**/*.kit and the compiler/kit.toml project (with driver/) as parts.
+#   1. Compile std/**/*.kit and the compiler/kit.toml project as parts.
 #   2. Link and verify -> TMP_KIMG (deterministic, un-precompiled).
 #   3. Use TMP_KIMG to compile std/**/*.kit -> TMP_STD_KIMG (`std.kimg`).
 #   4. Use TMP_KIMG to package `kit` (`kitrt` + `kit.kimg` + Resources + `--precompile`).
@@ -22,9 +22,9 @@ include("${CMAKE_CURRENT_LIST_DIR}/project_parts.cmake")
 # from and, when it matches the stamp from the last successful run and the outputs exist, just
 # refresh the outputs' timestamps instead of re-bootstrapping the compiler (~10 s).
 file(GLOB_RECURSE _KIT_INPUTS
-  "${SRC_DIR}/compiler/*.kit" "${SRC_DIR}/driver/src/*.kit" "${SRC_DIR}/templates/*")
+  "${SRC_DIR}/compiler/*.kit" "${SRC_DIR}/templates/*")
 list(APPEND _KIT_INPUTS "${KITRT}" "${BOOT_KIMG}" ${STD_FILES} ${STD_TEST_FILES}
-  "${SRC_DIR}/compiler/kit.toml" "${SRC_DIR}/driver/kit.toml"
+  "${SRC_DIR}/compiler/kit.toml"
   "${CMAKE_CURRENT_LIST_FILE}" "${CMAKE_CURRENT_LIST_DIR}/stdlib.cmake"
   "${CMAKE_CURRENT_LIST_DIR}/project_parts.cmake")
 if(PREBUILT_KIMG_DIR)
@@ -83,11 +83,10 @@ if(PREBUILT_KIMG_DIR
    AND EXISTS "${PREBUILT_KIMG_DIR}/kit.kimg"
    AND EXISTS "${PREBUILT_KIMG_DIR}/std.kimg")
   set(USE_PREBUILT TRUE)
-  file(GLOB_RECURSE COMPILER_INPUTS "${SRC_DIR}/compiler/*.kit" "${SRC_DIR}/driver/src/*.kit")
+  file(GLOB_RECURSE COMPILER_INPUTS "${SRC_DIR}/compiler/*.kit")
   list(APPEND COMPILER_INPUTS
     "${BOOT_KIMG}"
     "${SRC_DIR}/compiler/kit.toml"
-    "${SRC_DIR}/driver/kit.toml"
     ${STD_FILES})
   foreach(f ${COMPILER_INPUTS})
     if(NOT "${PREBUILT_KIMG_DIR}/kit.kimg" IS_NEWER_THAN "${f}"

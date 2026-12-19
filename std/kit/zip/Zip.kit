@@ -1,4 +1,4 @@
-package driver
+package kit.zip
 
 import kit.collection.*
 import kit.core.*
@@ -10,7 +10,10 @@ import kit.io.*
 // stored entries only (no deflate, encryption, data descriptors or zip64) and
 // bounds-checks everything, so a corrupt archive is an error, never a panic.
 
-// `name` is '/'-separated, relative, with no "." or ".." parts.
+/// A failure to read or write a zip archive.
+error class ZipError(val message: String)
+
+/// One entry of a zip archive. `name` is '/'-separated, relative, with no "." or ".." parts.
 class ZipEntry(val name: String, val data: ReadOnlyArray<UByte>)
 
 private val localSig = 0x04034b50u
@@ -19,23 +22,25 @@ private val endSig = 0x06054b50u
 private val localSize = 30
 private val centralSize = 46
 private val endSize = 22
-private val version: UShort = 20u       // 2.0: stored entries, directories
+private val version: UShort = 20u  // 2.0: stored entries, directories
 private val utf8Flag: UShort = 0x0800u
-private val dosDate: UShort = 33u       // 1980-01-01, the earliest DOS date
+private val dosDate: UShort = 33u  // 1980-01-01, the earliest DOS date
 
 private val crcTable: ImmutableArray<UInt> = ImmutableArray(256) { i ->
     var c = i.toUInt()
-    for (k in 0..<8) c = if ((c and 1u) != 0u) 0xedb88320u xor (c shr 1) else c shr 1
+    for (k in 0..<8) c = if (c and 1u != 0u) 0xedb88320u xor (c shr 1) else c shr 1
     c
 }
 
+/// The CRC-32 checksum of `bytes`.
 fun crc32(bytes: ReadOnlyArray<UByte>): UInt {
     var c = 0xffffffffu
-    for (i in 0..<bytes.size) c = crcTable[((c xor bytes[i].toUInt()) and 0xFFu).toInt()] xor (c shr 8)
+    for (i in 0..<bytes.size)
+        c = crcTable[(c xor bytes[i].toUInt() and 0xFFu).toInt()] xor (c shr 8)
     return c.inv()
 }
 
-// Whether `name` is a safe relative entry name (see ZipEntry).
+/// Whether `name` is a safe relative entry name (see ZipEntry).
 fun validEntryName(name: String): Boolean {
     val n = name.length
     if (n == 0 || n > 0xffff || name.startsWith("/") || name.endsWith("/")) return false
@@ -53,6 +58,7 @@ fun validEntryName(name: String): Boolean {
     return true
 }
 
+/// Encodes `entries` as a deterministic zip archive with stored entries.
 fun writeZip(entries: List<ZipEntry>): ImmutableArray<UByte> {
     val out = ByteBuffer()
     val central = ByteBuffer()
@@ -67,19 +73,19 @@ fun writeZip(entries: List<ZipEntry>): ImmutableArray<UByte> {
         out.putUInt(localSig)
         out.putUShort(version)
         out.putUShort(utf8Flag)
-        out.putUShort(0)             // stored
-        out.putUShort(0)             // time
+        out.putUShort(0)  // stored
+        out.putUShort(0)  // time
         out.putUShort(dosDate)
         out.putUInt(crc)
         out.putUInt(size)
         out.putUInt(size)
         out.putUShort(nameSize)
-        out.putUShort(0)             // extra
+        out.putUShort(0)  // extra
         out.putAll(name)
         out.putAll(e.data)
 
         central.putUInt(centralSig)
-        central.putUShort(version)   // made by: MS-DOS, 2.0
+        central.putUShort(version)  // made by: MS-DOS, 2.0
         central.putUShort(version)
         central.putUShort(utf8Flag)
         central.putUShort(0)
@@ -89,11 +95,11 @@ fun writeZip(entries: List<ZipEntry>): ImmutableArray<UByte> {
         central.putUInt(size)
         central.putUInt(size)
         central.putUShort(nameSize)
-        central.putUShort(0)         // extra
-        central.putUShort(0)         // comment
-        central.putUShort(0)         // disk
-        central.putUShort(0)         // internal attributes
-        central.putUInt(0)         // external attributes
+        central.putUShort(0)  // extra
+        central.putUShort(0)  // comment
+        central.putUShort(0)  // disk
+        central.putUShort(0)  // internal attributes
+        central.putUInt(0)  // external attributes
         central.putUInt(offset)
         central.putAll(name)
     }
@@ -106,33 +112,36 @@ fun writeZip(entries: List<ZipEntry>): ImmutableArray<UByte> {
     out.putUShort(entries.size().toUShort())
     out.putUInt(central.size.toUInt())
     out.putUInt(cdOffset)
-    out.putUShort(0)                 // comment
+    out.putUShort(0)  // comment
     return out.toImmutableArray()
 }
 
-private fun invalid(message: String): DriverError = DriverError("not a valid zip archive: $message")
+private fun invalid(message: String): ZipError = ZipError("not a valid zip archive: $message")
 
 // The end record is the last thing in the file, followed by a comment of at
 // most 64 KiB. Returns its offset, or -1.
 private fun findEnd(b: ReadOnlyArray<UByte>): Int {
     val lowest = if (b.size > endSize + 0xffff) b.size - endSize - 0xffff else 0
     for (at in b.size - endSize downTo lowest) {
-        if (readUInt(b, at) == endSig && at + endSize + readUShort(b, at + 20).toInt() == b.size) return at
+        if (readUInt(b, at) == endSig && at + endSize + readUShort(b, at + 20).toInt() == b.size)
+            return at
     }
     return -1
 }
 
-// Entries in central-directory order. Rejects duplicate and unsafe names.
-fun readZip(b: ReadOnlyArray<UByte>): DriverError!List<ZipEntry> {
+/// Entries in central-directory order. Rejects duplicate and unsafe names.
+fun readZip(b: ReadOnlyArray<UByte>): ZipError!List<ZipEntry> {
     if (b.size < endSize) return invalid("too short")
     val end = findEnd(b)
     if (end < 0) return invalid("no end of central directory record")
-    if (u16(b, end + 4) != 0 || u16(b, end + 6) != 0) return invalid("multi-disk archives are not supported")
+    if (u16(b, end + 4) != 0 || u16(b, end + 6) != 0)
+        return invalid("multi-disk archives are not supported")
     val count = u16(b, end + 10)
     if (u16(b, end + 8) != count) return invalid("inconsistent entry counts")
     val cdSize = readUInt(b, end + 12)
     val cdOffset = readUInt(b, end + 16)
-    if (cdOffset == 0xffffffffu || count == 0xffff) return invalid("zip64 archives are not supported")
+    if (cdOffset == 0xffffffffu || count == 0xffff)
+        return invalid("zip64 archives are not supported")
     // Offsets and sizes are untrusted 32-bit values, so their sums are taken
     // as ULongs; once in bounds they fit an Int.
     val cdEnd = cdOffset.toULong() + cdSize.toULong()
@@ -154,30 +163,35 @@ fun readZip(b: ReadOnlyArray<UByte>): DriverError!List<ZipEntry> {
         val next = at + centralSize + nameLen + u16(b, at + 30) + u16(b, at + 32)
         if (next.toULong() > cdEnd) return invalid("central directory entry out of bounds")
         val nameBytes = copyOfRange(b, at + centralSize, at + centralSize + nameLen)
-        val name = try stringFromBytes(nameBytes, nameLen) catch { else -> return invalid("entry name is not valid UTF-8") }
+        val name = try stringFromBytes(nameBytes, nameLen) catch {
+            else -> return invalid("entry name is not valid UTF-8")
+        }
         at = next
 
-        if ((flags and 0x0001) != 0) return DriverError("'$name': encrypted entries are not supported")
-        if ((flags and 0x0008) != 0) return DriverError("'$name': data descriptors are not supported")
+        if (flags and 0x0001 != 0) return ZipError("'$name': encrypted entries are not supported")
+        if (flags and 0x0008 != 0) return ZipError("'$name': data descriptors are not supported")
         if (name.endsWith("/")) {
             if (csize != 0u || usize != 0u) return invalid("directory entry '$name' has data")
             continue  // directories are implied by file names
         }
         if (!validEntryName(name)) return invalid("unsafe entry name '$name'")
         if (method != 0)
-            return DriverError("'$name': compression method $method is not supported (only stored entries)")
+            return ZipError(
+                "'$name': compression method $method is not supported (only stored entries)"
+            )
         if (csize != usize) return invalid("'$name': stored entry with different sizes")
         if (!seen.add(name)) return invalid("duplicate entry '$name'")
 
-        if (local.toULong() + localSize.toULong() > cdOffset.toULong() || readUInt(b, local.toInt()) != localSig)
-            return invalid("'$name': bad local header")
+        if (local.toULong() + localSize.toULong() > cdOffset.toULong() ||
+            readUInt(b, local.toInt()) != localSig) return invalid("'$name': bad local header")
         val header = local.toInt()
         val data = header + localSize + u16(b, header + 26) + u16(b, header + 28)
         // The name length is checked first, so the name bytes are in bounds
         // once the data is.
         if (u16(b, header + 8) != method || u16(b, header + 26) != nameLen)
             return invalid("'$name': local header does not match the central directory")
-        if (data.toULong() + usize.toULong() > cdOffset.toULong()) return invalid("'$name': data out of bounds")
+        if (data.toULong() + usize.toULong() > cdOffset.toULong())
+            return invalid("'$name': data out of bounds")
         for (k in 0..<nameLen) {
             if (b[header + localSize + k] != nameBytes[k])
                 return invalid("'$name': local header does not match the central directory")

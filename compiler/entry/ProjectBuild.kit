@@ -1,13 +1,12 @@
 // `kitc --project`: compiles a kit.toml project and its dependencies, one
 // module part each (docs/design/modules.md). Reading the project and its bundles is
-// driver/; linking and verifying the parts is the caller's (compiler/entry/Main.kit).
-
-import driver.*
+// compiler/project/; linking and verifying the parts is the caller's (compiler/entry/Main.kit).
 
 import kit.collection.*
 import kit.core.*
 import kit.io.*
 import kit.json.*
+import kit.project.*
 
 // `testInfos`: the `@Test` functions of the root module.
 class InMemoryProjectBuild(

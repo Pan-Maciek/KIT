@@ -1,14 +1,13 @@
 // In-memory compilation, linking, and verification helpers for the unified `kit` CLI.
 
-import driver.*
-
 import kit.collection.*
 import kit.core.*
 import kit.io.*
 import kit.json.*
+import kit.project.*
 
 // Why a program could not be compiled, linked or loaded: the complete message for the
-// user. The lower layers (`DriverError`, `ImageError`, `LinkError`, `ExeError`) are caught
+// user. The lower layers (`ProjectError`, `ImageError`, `LinkError`, `ExeError`) are caught
 // where their message gets its context, such as the path of the file that was read.
 // `diags` holds the source diagnostics of a parse or check failure (for `kit check --json`),
 // and is null for the others.

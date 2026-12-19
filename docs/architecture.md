@@ -13,7 +13,7 @@ below are responsibilities, not separate Kit packages.
    `compiler/sema/` (symbols, types and checked bodies) and `compiler/lowering/`
    (checked bodies to [typed IR](../compiler/ir)). The front-end files are listed below; the language is in the
    [language reference](language/reference.md).
-3. For projects, [the driver](../driver/src/Project.kit) discovers dependencies.
+3. For projects, [the project loader](../compiler/project/Project.kit) discovers dependencies.
    [ProjectBuild.kit](../compiler/entry/ProjectBuild.kit) compiles module parts in memory
    (or emits a link plan under `kit compile --project`). [Module design](design/modules.md).
 4. `compiler/image/` encodes `IrModule` into binary `.kimg` modules, links parts
@@ -112,7 +112,7 @@ The [IR spec](internals/ir.md) defines what lowering may emit. Here is how the c
 ## Building the compiler itself
 
 `kitrt --image bootstrap/kit.kimg` runs the checked-in seed. [The build script](../cmake/build_kit.cmake)
-compiles the [compiler project](../compiler/kit.toml) and its `driver` dependency to produce `std.kimg`,
+compiles the [compiler project](../compiler/kit.toml) (including `compiler/project/`) to produce `std.kimg`,
 `kit.kimg`, and the unified `kit` executable. The [bootstrap test](../tests/bootstrap.cmake)
 checks successive compiler generations for a fixed point (`kit1.kimg == kit2.kimg`). A seed
 promotion is a separate operation; see [repository rules](../AGENTS.md).

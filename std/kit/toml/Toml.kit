@@ -1,4 +1,4 @@
-package driver
+package kit.toml
 
 import kit.collection.*
 import kit.core.*
@@ -8,16 +8,26 @@ import kit.text.*
 // with string, integer, boolean, string-array and inline-table values, and
 // `#` comments.
 
+/// A TOML syntax error, with the source file and 1-based line.
+error class TomlError(val message: String)
+
+/// A parsed TOML value.
 sealed trait TomlValue
 
+/// A TOML string value.
 class TomlString(val text: String) : TomlValue
+/// A TOML integer value, kept as its source text.
 class TomlInteger(val text: String) : TomlValue
+/// A TOML boolean value.
 class TomlBoolean(val value: Boolean) : TomlValue
+/// A TOML array of strings.
 class TomlArray(val items: ArrayList<String>) : TomlValue
+/// A TOML inline table whose fields are strings.
 class TomlInlineTable(val fields: SortedMap<String>) : TomlValue
 
 // String keys iterated in byte order, so that what is built from a manifest
 // does not depend on hashing.
+/// A map whose string keys iterate in byte order.
 class SortedMap<V> {
     private val map = HashMap<String, V>()
     val keys = ArrayList<String>()
@@ -38,19 +48,20 @@ class SortedMap<V> {
     }
 }
 
-// table name ("" for keys before any header) -> key -> value.
+/// Table name ("" for keys before any header) -> key -> value.
 type TomlDocument = SortedMap<SortedMap<TomlValue>>
 
-private fun isSpace(c: Int): Boolean = c == 32 || (c in 9..13)
+private fun isSpace(c: Int): Boolean = c == 32 || c in 9..13
 
-private fun isBareKeyByte(c: Int): Boolean = isAsciiLetterOrDigit(c) || c == '_'.code || c == '-'.code
+private fun isBareKeyByte(c: Int): Boolean =
+    isAsciiLetterOrDigit(c) || c == '_'.code || c == '-'.code
 
 // Parsing stops at the first error, which names the file and line.
 private class TomlParser(val src: String, val filename: String) {
     var pos = 0
     var line = 1
 
-    fun fail(message: String): DriverError = DriverError("$filename:$line: error: $message")
+    fun fail(message: String): TomlError = TomlError("$filename:$line: error: $message")
 
     // The byte at `pos`, or -1 at the end of input.
     fun peek(): Int = if (pos < src.length) src.byteAt(pos).toInt() else -1
@@ -76,7 +87,7 @@ private class TomlParser(val src: String, val filename: String) {
         return true
     }
 
-    fun parse(): DriverError!TomlDocument {
+    fun parse(): TomlError!TomlDocument {
         val doc = SortedMap<SortedMap<TomlValue>>()
         var table = SortedMap<TomlValue>()
         doc[""] = table
@@ -96,7 +107,8 @@ private class TomlParser(val src: String, val filename: String) {
                 if (tableName.isEmpty()) return fail("empty table name")
                 pos++
                 val old = doc[tableName]
-                if (old != null && !old.isEmpty()) return fail("table '[$tableName]' is defined twice")
+                if (old != null && !old.isEmpty())
+                    return fail("table '[$tableName]' is defined twice")
                 table = SortedMap<TomlValue>()
                 doc[tableName] = table
             } else {
@@ -114,13 +126,13 @@ private class TomlParser(val src: String, val filename: String) {
     }
 
     // `=` and the space around it, after a key.
-    fun expectEquals(key: String): DriverError!Unit {
+    fun expectEquals(key: String): TomlError!Unit {
         skipSpace()
         if (!eat('=')) return fail("expected '=' after key '$key'")
         skipSpace()
     }
 
-    fun parseKey(): DriverError!String {
+    fun parseKey(): TomlError!String {
         if (peek() == '"'.code) return try parseString()
         val start = pos
         while (isBareKeyByte(peek())) pos++
@@ -128,7 +140,7 @@ private class TomlParser(val src: String, val filename: String) {
         return src.substring(start, pos)
     }
 
-    fun parseString(): DriverError!String {
+    fun parseString(): TomlError!String {
         pos++  // opening quote
         val out = StringBuilder()
         var runStart = pos  // start of the bytes not yet copied to `out`
@@ -161,7 +173,7 @@ private class TomlParser(val src: String, val filename: String) {
         return out.toString()
     }
 
-    fun parseValue(): DriverError!TomlValue {
+    fun parseValue(): TomlError!TomlValue {
         if (peek() == -1) return fail("expected a value")
         if (peek() == '"'.code) return TomlString(try parseString())
         if (eat('[')) return try parseArray()
@@ -170,7 +182,7 @@ private class TomlParser(val src: String, val filename: String) {
     }
 
     // After the '['.
-    fun parseArray(): DriverError!TomlValue {
+    fun parseArray(): TomlError!TomlValue {
         val items = ArrayList<String>()
         while (true) {
             skipSpace()
@@ -183,7 +195,7 @@ private class TomlParser(val src: String, val filename: String) {
     }
 
     // After the '{'.
-    fun parseInlineTable(): DriverError!TomlValue {
+    fun parseInlineTable(): TomlError!TomlValue {
         val fields = SortedMap<String>()
         while (true) {
             skipSpace()
@@ -195,12 +207,13 @@ private class TomlParser(val src: String, val filename: String) {
             if (key in fields) return fail("key '$key' is defined twice")
             fields[key] = s
             skipSpace()
-            if (!eat(',') && peek() != '}'.code) return fail("expected ',' or '}' in an inline table")
+            if (!eat(',') && peek() != '}'.code)
+                return fail("expected ',' or '}' in an inline table")
         }
     }
 
     // A boolean or an integer.
-    fun parseWord(): DriverError!TomlValue {
+    fun parseWord(): TomlError!TomlValue {
         val start = pos
         while (peek() != -1 && !isSpace(peek()) && peek() != '#'.code) pos++
         val word = src.substring(start, pos)
@@ -217,4 +230,6 @@ private class TomlParser(val src: String, val filename: String) {
     }
 }
 
-fun parseToml(src: String, filename: String): DriverError!TomlDocument = try TomlParser(src, filename).parse()
+/// Parses the supported TOML subset; errors name `filename` and its 1-based line.
+fun parseToml(src: String, filename: String): TomlError!TomlDocument =
+    try TomlParser(src, filename).parse()

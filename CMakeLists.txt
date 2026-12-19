@@ -178,12 +178,11 @@ add_dependencies(kitrt kit_link_files)
 
 # Unified self-hosted `kit` executable (kitrt + kit.kimg with bundled Resources + precompiled Code),
 # built from bootstrap/kit.kimg via `kitrt --image`.
-# The compiler is a kit.toml project (compiler/) depending on driver/.
-file(GLOB_RECURSE KIT_COMPILER_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/compiler/*.kit"
-  "${CMAKE_CURRENT_SOURCE_DIR}/driver/src/*.kit")
+# The compiler is a kit.toml project (compiler/).
+file(GLOB_RECURSE KIT_COMPILER_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/compiler/*.kit")
 file(GLOB_RECURSE KIT_TEMPLATE_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/templates/*")
 set(KITC_SRCS ${KIT_COMPILER_SOURCES} ${KIT_TEMPLATE_FILES})
-list(APPEND KITC_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/compiler/kit.toml" "${CMAKE_CURRENT_SOURCE_DIR}/driver/kit.toml")
+list(APPEND KITC_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/compiler/kit.toml")
 set(KIT_PREBUILT_KIMG_DIR "" CACHE PATH "Directory containing prebuilt kit.kimg and std.kimg")
 set(KIT_BOOT_KIMG ${CMAKE_CURRENT_SOURCE_DIR}/bootstrap/kit.kimg)
 set(KIT_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/kit.kimg)
@@ -272,7 +271,7 @@ set_tests_properties(example_linked_list_oom PROPERTIES PASS_REGULAR_EXPRESSION 
 # IR verifier rejection tests (tests/verify/): Kit programs run against the compiler's
 # own sources; their output, every case with its errors, must match the snapshot.
 file(GLOB_RECURSE KIT_VERIFY_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/compiler/*.kit)
-list(FILTER KIT_VERIFY_SOURCES EXCLUDE REGEX "/compiler/(entry|cli|lsp)/")
+list(FILTER KIT_VERIFY_SOURCES EXCLUDE REGEX "/compiler/(entry|cli|lsp|project)/")
 list(SORT KIT_VERIFY_SOURCES)
 file(GLOB KIT_VERIFY_TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/verify/*.kit)
 list(SORT KIT_VERIFY_TESTS)
@@ -374,8 +373,11 @@ kit_k_test(kit_std_console_completion_gc_stress "15 passed, 0 failed\n$" test --
 kit_k_test(kit_std_preconditions "4 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdPreconditionTest.kit)
 kit_k_test(kit_std_api "11 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdApiTest.kit)
 kit_k_test(kit_std_json "30 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdJsonTest.kit)
+kit_k_test(kit_std_toml "2 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdTomlTest.kit)
+kit_k_test(kit_std_zip "4 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdZipTest.kit)
+kit_k_test(kit_std_path "1 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdPathTest.kit)
 
-# Compile the tooling tests with the compiler and driver once. The doc and
+# Compile the tooling tests with the compiler once. The doc and
 # formatter cases read std sources and corpus files relative to the repo root.
 file(GLOB KIT_TOOLING_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tooling/*.kit")
 kit_k_test(tooling "17 passed, 0 failed\n$" test ${KIT_COMPILER_SOURCES}
@@ -431,10 +433,12 @@ set_tests_properties(project_new PROPERTIES PASS_REGULAR_EXPRESSION
   "1 passed, 0 failed\n.*1 passed, 0 failed\nHello, hello-app!\n.*already exists.*invalid module name")
 # The compiler's own manifest, checked by the `kit` it produced.
 kit_k_test(project_check_compiler "compiler: ok" check ${CMAKE_CURRENT_SOURCE_DIR}/compiler)
-# The build tooling being rewritten in kit has its tests as @Test functions.
-kit_k_test(driver "[0-9]+ passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/driver)
+# Project-loading tests compiled with the compiler's project package.
+file(GLOB KIT_PROJECT_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/compiler/project/*.kit")
+file(GLOB KIT_PROJECT_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/project/*.kit")
+kit_k_test(project_tests "[0-9]+ passed, 0 failed\n$" test ${KIT_PROJECT_SOURCES} ${KIT_PROJECT_TESTS})
 # Its project tests read tests/data/projects by relative path.
-set_tests_properties(driver PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+set_tests_properties(project_tests PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 # An executable built from a project starts at its module-qualified entry ([demo-app]main).
 add_test(NAME project_build_exe COMMAND sh -c
   "${KIT_BIN} build ${KIT_PROJECTS}/app -o ${CMAKE_CURRENT_BINARY_DIR}/demo-app && ${CMAKE_CURRENT_BINARY_DIR}/demo-app")

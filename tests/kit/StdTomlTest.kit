@@ -1,12 +1,18 @@
-package driver
+// Self-tests for std/kit/toml/Toml.kit: parsing the supported subset and its errors.
 
+import kit.collection.*
 import kit.core.*
 import kit.test.*
+import kit.toml.*
 
-private fun documentOf(src: String): TomlDocument = try parseToml(src, "kit.toml") catch { else -> panic(ex.message) }
+private fun documentOf(src: String): TomlDocument = try parseToml(src, "kit.toml") catch {
+    else -> panic(ex.message)
+}
 
 private fun tomlError(src: String): String {
-    try parseToml(src, "kit.toml") catch { else -> return ex.message }
+    try parseToml(src, "kit.toml") catch {
+        else -> return ex.message
+    }
     panic("the document was accepted")
 }
 
@@ -42,8 +48,9 @@ fun tomlSubset() {
 
 @Test
 fun tomlErrors() {
-    assertThat(tomlError("[module]\nname = \"x\"\nname = \"y\"\n"))
-        .isEqualTo("kit.toml:3: error: key 'name' is defined twice")
+    assertThat(tomlError("[module]\nname = \"x\"\nname = \"y\"\n")).isEqualTo(
+        "kit.toml:3: error: key 'name' is defined twice"
+    )
     assertThat(tomlError("[module\n")).contains("expected ']'")
     assertThat(tomlError("a = \"unterminated\n")).contains("unterminated string")
     assertThat(tomlError("a = 1.5\n")).contains("unsupported value '1.5'")

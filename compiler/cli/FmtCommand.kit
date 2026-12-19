@@ -1,11 +1,10 @@
 // `kit fmt` (docs/design/tooling.md §3.4): formats .kit files in place, or checks, diffs
 // or prints them. The formatting itself is compiler/fmt (formatText).
 
-import driver.*
-
 import kit.collection.*
 import kit.core.*
 import kit.io.*
+import kit.project.*
 
 // A usage error: the message, then exit 2.
 private fun fmtUsage(message: String): Nothing {

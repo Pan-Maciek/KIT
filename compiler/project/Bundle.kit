@@ -1,0 +1,106 @@
+package kit.project
+
+import kit.collection.*
+import kit.core.*
+import kit.io.*
+import kit.zip.*
+
+// `.klib` bundles (docs/design/modules.md §4): a zip with META/module.toml,
+// module.kimg (the module's compiled part) and src/ (its sources).
+
+private val metaEntry = "META/module.toml"
+private val imageEntry = "module.kimg"
+
+// --- bundles ------------------------------------------------------------------------
+
+// Whether `path` is a `.klib` file.
+fun isBundlePath(path: String): Boolean = hasExtension(path, ".klib") && isFile(path)
+
+// A `.klib` bundle's bytes as a dependency; `path` names it in messages.
+fun parseBundle(bytes: ReadOnlyArray<UByte>, path: String): ProjectError!Manifest {
+    val entries = try readZip(bytes) catch {
+        else -> return ProjectError("$path: error: ${ex.message}")
+    }
+    return try bundleOf(entries, path)
+}
+
+private fun findEntry(entries: List<ZipEntry>, name: String): ZipEntry? {
+    for (i in 0..<entries.size()) {
+        if (entries[i].name == name) return entries[i]
+    }
+    return null
+}
+
+private fun bundleOf(entries: List<ZipEntry>, path: String): ProjectError!Manifest {
+    val meta =
+        findEntry(entries, metaEntry) ?: return ProjectError("$path: error: missing $metaEntry")
+    val text = try stringFromBytes(meta.data, meta.data.size) catch {
+        else -> return ProjectError("$path: error: $metaEntry is not valid UTF-8")
+    }
+    val m = try parseManifest(text, "$path!/$metaEntry", path, true)
+    val image =
+        findEntry(entries, imageEntry) ?: return ProjectError("$path: error: missing $imageEntry")
+    m.prebuilt = copyOfRange(image.data, 0, image.data.size)
+    for (i in 0..<entries.size()) {
+        val e = entries[i]
+        if (e.name.startsWith("src/") && isSourceFile(e.name))
+            m.bundleSources.add(SourceFile("$path!/${e.name}", e.data, m.name, null))
+    }
+    return m
+}
+
+fun readBundle(path: String): ProjectError!Manifest {
+    val bytes = try readFileBytes(path) catch {
+        else -> return ProjectError("error: cannot read '$path'")
+    }
+    return try parseBundle(bytes, path)
+}
+
+private fun tomlString(s: String): String {
+    val out = StringBuilder()
+    out.append('"')
+    for (i in 0..<s.length) {
+        val c = s.byteAt(i).toInt()
+        if (c == '"'.code || c == '\\'.code) out.append('\\')
+        out.appendByte(s.byteAt(i))
+    }
+    out.append('"')
+    return out.toString()
+}
+
+private fun bundleMeta(project: Project): String {
+    val m = project.root
+    val meta = StringBuilder()
+    meta.append($"""
+        [bundle]
+        format = $bundleFormat
+
+        [module]
+        name = ${tomlString(m.name)}
+        version = ${tomlString(m.version)}
+
+        """)
+    meta.append("kind = ${tomlString(m.kind.text)}\n")
+    var header = false
+    for (dep in m.deps) {
+        for (d in project.modules) {
+            if (d.name != dep.name) continue
+            if (!header) meta.append("\n[dependencies]\n")
+            header = true
+            meta.append("${dep.name} = { version = ${tomlString(d.version)} }\n")
+        }
+    }
+    return meta.toString()
+}
+
+// The `.klib` bytes for the project's root module, given the image of its part.
+fun writeBundle(project: Project, partImage: ReadOnlyArray<UByte>): ImmutableArray<UByte> {
+    val entries = ArrayList<ZipEntry>()
+    entries.add(ZipEntry(metaEntry, bundleMeta(project).toByteArray()))
+    entries.add(ZipEntry(imageEntry, partImage))
+    for (f in project.files) {
+        val name = f.bundleName
+        if (name != null) entries.add(ZipEntry(name, f.source))
+    }
+    return writeZip(entries)
+}

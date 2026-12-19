@@ -2,10 +2,10 @@
 // bundled as `templates/KIND.zip` (cmake/build_kit.cmake); its files are copied
 // with `{{name}}` and `{{package}}` replaced.
 
-import driver.*
-
 import kit.core.*
 import kit.io.*
+import kit.project.*
+import kit.zip.*
 
 // `text` with every `from` replaced by `to`.
 private fun substitute(text: String, from: String, to: String): String {

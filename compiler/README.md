@@ -11,6 +11,7 @@
 |---|---|
 | `entry/Main.kit` | Command-line compilation, diagnostics, emitted `.kimg` / `.kir`, and `kit ir inspect` dump |
 | `entry/ProjectBuild.kit` | Project module parts and link plans |
+| `project/` | `kit.toml` manifests, dependencies, source discovery and `.klib` bundles |
 | `syntax/` | Lexer and AST; the parser entry point is `Parser.kit` (`parse`), with declarations, classes, statements, expressions and types in `Parser{Decl,Class,Stmt,Expr,Type}.kit` |
 | `sema/` | Symbols, types, flow facts, bodies and overload selection. `Sema.kit` (`Checker`) covers declarations, inheritance and generics; `SemaBody.kit` (`BodyChecker`) is the entry point for bodies, with the `Sema*.kit` helpers beneath it |
 | `lowering/` | Reachability, type conversion and checked-body lowering. `Lower.kit` (`FnLowerer`) dispatches to the `Lower*.kit` helpers, which emit through `FnEmitter.kit`; `ProgramLowering.kit` assembles the module |
@@ -19,8 +20,7 @@
 | `Diag.kit` | Source diagnostics shared by the phases |
 
 `kit.toml` makes this directory the app module `kit`; it compiles every `.kit`
-file under it and depends on `../driver/`, which supplies project and bundle
-support.
+file under it, including the project and bundle loader in `project/`.
 
 ## Invariants
 
@@ -28,7 +28,7 @@ support.
   Lowering preserves those choices in open signatures and generic type
   arguments; the linker and runtime do not repeat source overload resolution.
 - The checked-in `../bootstrap/kit.kimg` is a generated binary seed. Never edit it by
-  hand, and do not use new language syntax in compiler or driver sources until
+  hand, and do not use new language syntax in compiler sources until
   a seed that supports it has been promoted.
 - Keep diagnostics at the phase that has the source context. IR verification
   is Kit code in `verify/`, effect inference for tooling (`kit query`, image inspection) is

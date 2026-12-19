@@ -45,15 +45,13 @@ fun imageHex(b: ImmutableArray<UByte>): String {
 }
 )";
 
-// The sources of the compiler and driver projects: a driver compiled with them
-// can build real IrModules.
+// The sources of the compiler project: a driver compiled with them can build
+// real IrModules.
 inline std::vector<SourceFile> compiler_sources() {
   const std::filesystem::path root(KIT_SOURCE_DIR);
   std::vector<std::string> names;
-  for (const char* dir : {"compiler", "driver/src"}) {
-    for (const auto& entry : std::filesystem::recursive_directory_iterator(root / dir)) {
-      if (entry.path().extension() == ".kit") names.push_back(entry.path().lexically_relative(root).generic_string());
-    }
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(root / "compiler")) {
+    if (entry.path().extension() == ".kit") names.push_back(entry.path().lexically_relative(root).generic_string());
   }
   std::sort(names.begin(), names.end());
   std::vector<SourceFile> files;

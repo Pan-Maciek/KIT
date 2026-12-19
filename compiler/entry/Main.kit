@@ -24,12 +24,12 @@
 // Stack traces name std's files from `std/`, a project's from their module's directory, a file below a
 // `--source-root DIR` from DIR, and any other file as its path was given.
 
-import driver.*
-
 import kit.collection.*
 import kit.console.*
 import kit.core.*
 import kit.io.*
+import kit.project.*
+import kit.zip.*
 
 // The `kit` command tree: every subcommand is a standalone command value that declares its own
 // arguments (see Register*.kit) and is attached here, in the order `kit --help` lists them; `kit.console`

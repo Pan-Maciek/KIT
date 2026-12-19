@@ -1,44 +1,40 @@
-package driver
+// Tests for compiler/project/Project.kit: project paths, dependencies and bundles.
 
 import kit.collection.*
 import kit.core.*
+import kit.io.*
+import kit.project.*
 import kit.test.*
+import kit.zip.*
 
 // These read the projects in tests/data/projects, so they run from the
 // repository root (as CTest does).
 
 private val projects = "tests/data/projects"
 
-private fun load(path: String, testLibrary: ArrayList<SourceFile>?): Project =
-    try loadProject(path, testLibrary) catch { else -> panic(ex.message) }
+private fun load(path: String, testLibrary: ArrayList<SourceFile>?): Project = try loadProject(
+    path, testLibrary
+) catch {
+    else -> panic(ex.message)
+}
 
 private fun loadError(path: String): String {
-    try loadProject(path, null) catch { else -> return ex.message }
+    try loadProject(path, null) catch {
+        else -> return ex.message
+    }
     panic("the project was loaded")
 }
 
 private fun bundleError(bytes: ReadOnlyArray<UByte>): String {
-    try parseBundle(bytes, "x.klib") catch { else -> return ex.message }
+    try parseBundle(bytes, "x.klib") catch {
+        else -> return ex.message
+    }
     panic("the bundle was accepted")
 }
 
 private fun moduleNames(p: Project): String = joinToString(p.modules.map { it.name }, " ")
 
 private fun fileNames(p: Project): String = joinToString(p.files.map { it.filename }, " ")
-
-@Test
-fun textPaths() {
-    assertThat(joinPath("a", "b")).isEqualTo("a/b")
-    assertThat(joinPath("a/", "b")).isEqualTo("a/b")
-    assertThat(joinPath("", "b")).isEqualTo("b")
-    assertThat(joinPath("a", "/b")).isEqualTo("/b")
-    assertThat(fileName("a/b/kit.toml")).isEqualTo("kit.toml")
-    assertThat(parentPath("a/b/kit.toml")).isEqualTo("a/b")
-    assertThat(parentPath("kit.toml")).isEqualTo("")
-    assertThat(parentPath("/kit.toml")).isEqualTo("/")
-    assertThat(hasExtension("a/x.kit", ".kit")).isTrue()
-    assertThat(hasExtension("a/.kit", ".kit")).isFalse()
-}
 
 @Test
 fun projectPaths() {
@@ -74,9 +70,13 @@ fun testBuilds() {
 
 @Test
 fun projectErrors() {
-    assertThat(loadError("$projects/bad-cycle-a")).isEqualTo("error: module dependency cycle: cycle-a -> cycle-b -> cycle-a")
+    assertThat(loadError("$projects/bad-cycle-a")).isEqualTo(
+        "error: module dependency cycle: cycle-a -> cycle-b -> cycle-a"
+    )
     assertThat(loadError("$projects/bad-rename")).contains("dependencies cannot be renamed")
-    assertThat(loadError("$projects/none")).isEqualTo("error: cannot read '$projects/none/kit.toml'")
+    assertThat(loadError("$projects/none")).isEqualTo(
+        "error: cannot read '$projects/none/kit.toml'"
+    )
 }
 
 @Test
@@ -84,7 +84,9 @@ fun bundleRoundTrip() {
     val p = load("$projects/metrics-prometheus", null)
     val image = "not really an image".toByteArray()
     val bytes = writeBundle(p, image)
-    val m = try parseBundle(bytes, "x.klib") catch { else -> panic(ex.message) }
+    val m = try parseBundle(bytes, "x.klib") catch {
+        else -> panic(ex.message)
+    }
     assertThat(m.name).isEqualTo("metrics-prometheus")
     assertThat(m.fromBundle).isTrue()
     assertThat(m.bundleDeps[0].name).isEqualTo("metrics-core")
@@ -95,6 +97,10 @@ fun bundleRoundTrip() {
 
 @Test
 fun brokenBundles() {
-    assertThat(bundleError("junk".toByteArray())).startsWith("x.klib: error: not a valid zip archive")
-    assertThat(bundleError(writeZip(ArrayList<ZipEntry>()))).isEqualTo("x.klib: error: missing META/module.toml")
+    assertThat(bundleError("junk".toByteArray())).startsWith(
+        "x.klib: error: not a valid zip archive"
+    )
+    assertThat(bundleError(writeZip(ArrayList<ZipEntry>()))).isEqualTo(
+        "x.klib: error: missing META/module.toml"
+    )
 }

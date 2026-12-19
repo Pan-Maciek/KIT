@@ -132,8 +132,7 @@ Build options and the development workflow are in [AGENTS.md](AGENTS.md).
 
 | Path | Role |
 |------|------|
-| [`compiler/`](compiler/README.md) | Self-hosted compiler, linker, verifier, packaging, CLI |
-| `driver/` | Projects and `.klib` bundles (built into `kit`) |
+| [`compiler/`](compiler/README.md) | Self-hosted compiler, project loader, linker, verifier, packaging, CLI |
 | [`src/`](src/runtime/README.md) | Native runtime (`kitrt`), image loader, VM, GC, [JIT](src/jit/README.md) |
 | `std/kit/`, `std/test/` | Standard library and test support (`std-test` module) |
 | [`tests/`](tests/README.md) | Suites and fixtures |

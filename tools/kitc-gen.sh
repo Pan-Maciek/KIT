@@ -197,7 +197,7 @@ cmd_next() {
   mkdir -p "$dst"
   mv "$WORK/b" "$dst/kit"; mv "$WORK/b.kimg" "$dst/kit.kimg"; mv "$WORK/logs" "$dst/logs"
   git rev-parse --short HEAD >"$dst/source-commit" 2>/dev/null || true
-  git diff --quiet -- compiler driver std 2>/dev/null || echo "(uncommitted changes in compiler/, driver/ or std/)" >>"$dst/source-commit"
+  git diff --quiet -- compiler std 2>/dev/null || echo "(uncommitted changes in compiler/ or std/)" >>"$dst/source-commit"
   local level=full; [ "${QUICK:-0}" = 1 ] && level=quick
   echo "$hash $level" >"$dst/inputs"
   rm -rf "$WORK"

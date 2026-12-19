@@ -1,10 +1,8 @@
-import driver.*
-
 import kit.collection.*
+import kit.core.*
 import kit.io.*
 import kit.json.*
-
-import kit.core.*
+import kit.project.*
 
 class OpenDoc(
     val uri: String, val path: String, val canonicalOrKey: String, val version: Int,
@@ -125,7 +123,7 @@ class LspWorkspace {
         return snapshots.values()
     }
 
-    // Stop at manifests so the driver controls source directories and dependencies.
+    // Stop at manifests so the project loader controls source directories and dependencies.
     private fun discover(dir: String, loose: ArrayList<String>, seen: HashSet<String>) {
         val path = try? canonicalPath(dir) ?: return
         if (!seen.add(path)) return
@@ -195,7 +193,7 @@ class LspWorkspace {
                     b.add(f.filename, f.source, module, target)
                 }
             }
-            // New files may not yet exist in the driver's directory listing.
+            // New files may not yet exist in the project loader's directory listing.
             for (i in 0..<docs.size()) {
                 val doc = docs[i]
                 if (doc.uri !in b.uriToFileId && doc.path.startsWith("/") &&

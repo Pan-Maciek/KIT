@@ -20,13 +20,13 @@ The command list and flags are owned by [AGENTS.md](../../AGENTS.md) and `./buil
 ## 1. Principles
 
 1. **Single binary, zero drift.** `kit fmt`, `kit lsp`, `kit doc`, `kit query`, and `kit refactor` live in
-   `kit` and share the compiler's own lexer, parser, sema, and `driver.loadProject`. Language changes stay in
+   `kit` and share the compiler's own lexer, parser, sema, and `kit.project.loadProject`. Language changes stay in
    sync without a second parser.
 2. **Humans and agents.** Every tool serves interactive editors and non-interactive agent workflows:
    token-efficient formatting, `--json` output, symbol lookup, and compiler-checked edits from the CLI.
 3. **Zero cost on normal builds.** Trivia capture and analysis indexing are opt-in. `kit build`, `kit run`,
    and `kit test` skip them.
-4. **Bootstrap invariant.** Tooling under `compiler/` and `driver/` stays valid under `bootstrap/kit.kimg`
+4. **Bootstrap invariant.** Tooling under `compiler/` stays valid under `bootstrap/kit.kimg`
    and keeps the fixed-point bootstrap check passing.
 
 ## 2. Formatter (`kit fmt`)
@@ -49,14 +49,14 @@ cheap in tokens for LLMs, so the formatter removes vertical bloat, redundant syn
   redundant `?.`/`!!`/identity casts, `_`-prefixing unused locals). The same fix engine backs LSP code actions.
 - **Verification:** idempotency (`fmt(fmt(x)) == fmt(x)`), AST equivalence after reparse (modulo spans,
   parens, semicolons), comment preservation in order, and a repo corpus gate (`kit fmt --check` over
-  `compiler/`, `driver/`, `std/`, `examples/`).
+  `compiler/`, `std/`, `examples/`).
 
 ## 3. Language server (`kit lsp`)
 
 - **Transport:** LSP JSON-RPC 2.0 over stdio with `Content-Length` framing, built on `std/kit/json` and the
   stdin/flush natives.
 - **Workspace and overlays.** Open documents live in an in-memory map (`didOpen`/`didChange`/`didClose`).
-  Project context comes from [driver/src/Project.kit](../../driver/src/Project.kit) (enclosing `kit.toml`,
+  Project context comes from [compiler/project/Project.kit](../../compiler/project/Project.kit) (enclosing `kit.toml`,
   compiled with `--with-tests`). Scratch files fall back to a standalone file plus bundled `std`.
 - **Cost model.** Each edit re-lexes, re-parses, and re-checks the project plus `std` (about 80 ms for a
   scratch file, about 700 ms for `compiler/`). The checker annotates the AST in place, so a tree cannot be

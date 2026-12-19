@@ -1,0 +1,15 @@
+package kit.project
+
+import kit.core.*
+import kit.io.*
+
+// Kit source-discovery conventions, shared by project loading and tooling.
+
+/// Whether a directory walk for source files skips the directory `name`: hidden directories,
+/// build outputs and package caches.
+fun skipsSourceDirectory(name: String): Boolean =
+    name == "stage" || name == "target" || name == "node_modules" || name.startsWith(".") ||
+        name.startsWith("build")
+
+/// Whether `path` names a kit source file (`.kit`).
+fun isSourceFile(path: String): Boolean = hasExtension(path, ".kit")

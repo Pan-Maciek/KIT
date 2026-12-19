@@ -9,7 +9,8 @@ Tests are grouped by the subsystem that owns the behavior. Start with the
 |---|---|
 | `compiler/` | `.kit` syntax, semantics, diagnostics and end-to-end source cases |
 | `ir/` | Native IR types, constants and UTF-8 validation |
-| `tooling/` | Kit tests compiled with the compiler and driver for source text, diagnostics, formatting, docs, queries, refactoring and LSP |
+| `tooling/` | Kit tests compiled with the compiler for source text, diagnostics, formatting, docs, queries, refactoring and LSP |
+| `project/` | Project-loader tests compiled with `compiler/project/` (manifests, dependencies and bundles) |
 | `diagnostics/` | Compile-error cases written in Kit: `assertRejects(src, message)` / `compileErr(src)` from `DiagHarness.kit` compile a snippet against std and check the diagnostics |
 | `verify/` | IR verifier cases, written in Kit |
 | `effects/` | Effect inference cases, written in Kit (use the `verify/` harness) |
@@ -19,7 +20,7 @@ Tests are grouped by the subsystem that owns the behavior. Start with the
 | `jit/` | Code generation, tiering, SSA, inlining and deoptimization |
 | `image/` | Binary image and executable packaging |
 | `integration/` | Cross-subsystem generics, linking, closures and structs |
-| `data/` | Source, project, bundle and driver fixtures; preserve referenced paths |
+| `data/` | Source, project, bundle and tooling fixtures; preserve referenced paths |
 | `expected/` | Golden example output and VM outcome records |
 
 `language/*.kit` files are compiled together in one `kit test` invocation; each

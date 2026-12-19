@@ -1,8 +1,10 @@
-package driver
+package kit.project
 
 import kit.collection.*
 import kit.core.*
+import kit.io.*
 import kit.text.*
+import kit.toml.*
 
 // kit.toml (and a bundle's META/module.toml), docs/design/modules.md §3 and §4.
 
@@ -22,7 +24,7 @@ class Manifest(val dir: String, val fromBundle: Boolean) {
     var sources = ArrayList<String>()
     var tests = ArrayList<String>()
     val staticLibs = ArrayList<String>()  // resolved archive paths in link order
-    val deps = ArrayList<Dependency>()        // name -> directory (or .klib)
+    val deps = ArrayList<Dependency>()  // name -> directory (or .klib)
     val bundleDeps = ArrayList<Dependency>()  // name -> version
     // A module read from a bundle (`dir` is the .klib file): its part is
     // precompiled and its sources are only type-checked against.
@@ -41,17 +43,17 @@ fun validModuleName(s: String): Boolean {
 
 // Reads the typed keys of [module].
 private class ModuleTable(val table: SortedMap<TomlValue>) {
-    fun string(key: String, fallback: String): DriverError!String {
+    fun string(key: String, fallback: String): ProjectError!String {
         val v = table[key] ?: return fallback
         if (v is TomlString) return v.text
-        return DriverError("'$key' must be a string")
+        return ProjectError("'$key' must be a string")
     }
 
-    fun list(key: String, fallback: String): DriverError!ArrayList<String> {
+    fun list(key: String, fallback: String): ProjectError!ArrayList<String> {
         val v = table[key]
         if (v != null) {
             if (v is TomlArray) return v.items
-            return DriverError("'$key' must be an array of strings")
+            return ProjectError("'$key' must be an array of strings")
         }
         val out = ArrayList<String>()
         out.add(fallback)
@@ -61,7 +63,7 @@ private class ModuleTable(val table: SortedMap<TomlValue>) {
 
 private fun knownKey(key: String, bundle: Boolean): Boolean =
     key == "name" || key == "version" || key == "kind" ||
-        (!bundle && (key == "sources" || key == "tests"))
+        !bundle && (key == "sources" || key == "tests")
 
 // The only field of `{ field = "..." }`, or null if `value` is anything else.
 private fun onlyField(value: TomlValue?, field: String): String? {
@@ -71,26 +73,34 @@ private fun onlyField(value: TomlValue?, field: String): String? {
 }
 
 // kit.toml (`bundle == false`) or a bundle's META/module.toml (`bundle == true`).
-fun parseManifest(src: String, filename: String, dir: String, bundle: Boolean): DriverError!Manifest {
-    val doc = try parseToml(src, filename)
+fun parseManifest(
+    src: String, filename: String, dir: String, bundle: Boolean
+): ProjectError!Manifest {
+    val doc = try parseToml(src, filename) catch {
+        else -> return ProjectError(ex.message)
+    }
     val m = Manifest(dir, bundle)
-    try fillManifest(m, doc) catch { else -> return DriverError("$filename: error: ${ex.message}") }
+    try fillManifest(m, doc) catch {
+        else -> return ProjectError("$filename: error: ${ex.message}")
+    }
     return m
 }
 
 // Fills `m` from the document; the error says what is wrong with it.
-private fun fillManifest(m: Manifest, doc: TomlDocument): DriverError!Unit {
+private fun fillManifest(m: Manifest, doc: TomlDocument): ProjectError!Unit {
     val bundle = m.fromBundle
     for (table in doc.keys) {
         if (table.isEmpty()) {
-            if (!doc[table]!!.isEmpty()) return DriverError("keys must be inside a table such as [module]")
-        } else if (table != "module" && table != "dependencies" && table != (if (bundle) "bundle" else "native")) {
-            return DriverError("unknown table '[$table]'")
+            if (!doc[table]!!.isEmpty())
+                return ProjectError("keys must be inside a table such as [module]")
+        } else if (table != "module" && table != "dependencies" &&
+            table != if (bundle) "bundle" else "native") {
+            return ProjectError("unknown table '[$table]'")
         }
     }
-    val module = doc["module"] ?: return DriverError("missing table [module]")
+    val module = doc["module"] ?: return ProjectError("missing table [module]")
     for (key in module.keys) {
-        if (!knownKey(key, bundle)) return DriverError("unknown key '$key' in [module]")
+        if (!knownKey(key, bundle)) return ProjectError("unknown key '$key' in [module]")
     }
     val keys = ModuleTable(module)
     m.name = try keys.string("name", m.name)
@@ -98,31 +108,39 @@ private fun fillManifest(m: Manifest, doc: TomlDocument): DriverError!Unit {
     val kindText = try keys.string("kind", m.kind.text)
     m.sources = try keys.list("sources", "src")
     m.tests = try keys.list("tests", "test")
-    if (m.name.isEmpty()) return DriverError("[module] needs a 'name'")
+    if (m.name.isEmpty()) return ProjectError("[module] needs a 'name'")
     if (!validModuleName(m.name))
-        return DriverError("invalid module name '${m.name}' (letters, digits, '_' and '-'; not 'std' or 'app')")
+        return ProjectError(
+            "invalid module name '${m.name}' (letters, digits, '_' and '-'; not 'std' or 'app')"
+        )
     if (kindText != "app" && kindText != "library")
-        return DriverError("'kind' must be \"app\" or \"library\", not \"$kindText\"")
+        return ProjectError("'kind' must be \"app\" or \"library\", not \"$kindText\"")
     m.kind = if (kindText == "app") ModuleKind.App else ModuleKind.Library
     if (bundle) {
-        if (m.kind != ModuleKind.Library) return DriverError("a bundle must hold a library")
+        if (m.kind != ModuleKind.Library) return ProjectError("a bundle must hold a library")
         val format = doc["bundle"]?.get("format")
-        if (format !is TomlInteger) return DriverError("[bundle] needs an integer 'format'")
+        if (format !is TomlInteger) return ProjectError("[bundle] needs an integer 'format'")
         if (format.text != stringOf(bundleFormat))
-            return DriverError("bundle format ${format.text} is not supported (this kit reads format $bundleFormat)")
+            return ProjectError(
+                "bundle format ${format.text} is not supported (this kit reads format $bundleFormat)"
+            )
     }
 
     val nativeTable = doc["native"]
     if (nativeTable != null) {
         for (key in nativeTable.keys) {
-            if (key != "static_libs") return DriverError("unknown key '$key' in [native]")
-            if (m.kind != ModuleKind.App) return DriverError("[native] static_libs belongs in the root app manifest")
+            if (key != "static_libs") return ProjectError("unknown key '$key' in [native]")
+            if (m.kind != ModuleKind.App)
+                return ProjectError("[native] static_libs belongs in the root app manifest")
             val libs = nativeTable[key]
-            if (libs !is TomlArray) return DriverError("[native] static_libs must be an array of strings")
+            if (libs !is TomlArray)
+                return ProjectError("[native] static_libs must be an array of strings")
             for (i in 0..<libs.items.size()) {
                 val path = libs.items[i]
                 if (path.startsWith("/") || !hasExtension(path, ".a"))
-                    return DriverError("[native] static_libs requires relative static archive paths (.a), got '$path'")
+                    return ProjectError(
+                        "[native] static_libs requires relative static archive paths (.a), got '$path'"
+                    )
                 m.staticLibs.add(joinPath(m.dir, path))
             }
         }
@@ -131,12 +149,16 @@ private fun fillManifest(m: Manifest, doc: TomlDocument): DriverError!Unit {
     val deps = doc["dependencies"] ?: return
     for (name in deps.keys) {
         if (bundle) {
-            val version = onlyField(deps[name], "version")
-                ?: return DriverError($"""dependency '$name' must be { version = "..." }""")
+            val version =
+                onlyField(deps[name], "version") ?:
+                    return ProjectError($"""dependency '$name' must be { version = "..." }""")
             m.bundleDeps.add((name, version))
         } else {
-            val path = onlyField(deps[name], "path")
-                ?: return DriverError($"""dependency '$name' must be { path = "..." } (only local paths are supported)""")
+            val path =
+                onlyField(deps[name], "path") ?:
+                    return ProjectError(
+                        $"""dependency '$name' must be { path = "..." } (only local paths are supported)"""
+                    )
             m.deps.add((name, joinPath(m.dir, path)))
         }
     }

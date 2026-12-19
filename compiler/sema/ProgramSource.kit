@@ -1,6 +1,6 @@
 // The one place a source file is registered into a `Program`, so that its file id, the parallel
 // per-file arrays (`files`, `fileModule`, `fileNames`) and `Diagnostics.addSource` stay in step.
-// Lives in `sema/` (not `entry/` / `driver`) so the verifier test can compile it with the rest of
+// Lives in `sema/` (not `entry/` / `project/`) so the verifier test can compile it with the rest of
 // `compiler/` excluding `entry/`, `cli/` and `lsp/`.
 
 import kit.collection.*

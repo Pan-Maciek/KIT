@@ -139,7 +139,6 @@ def is_doc(p):
 def is_kit_only(p):
     return p.startswith((
         "compiler/",
-        "driver/",
         "std/",
         "examples/",
         "templates/",
@@ -372,7 +371,7 @@ tree() {
 # The sanitizer tree exists to check the C++ runtime, GC and JIT helpers: the unit shards plus a few
 # end-to-end programs run through kitrt. The `.kit` project/CLI/diagnostics tests spend their time in
 # the compiler (already run by the Debug tree), so they only run under ASan with --full.
-asan_smoke='^(verifier|effects|driver|project_check_compiler|example_k_fib|example_arrays|example_strings)$'
+asan_smoke='^(verifier|effects|project_tests|project_check_compiler|example_k_fib|example_arrays|example_strings)$'
 asan_ctest_args="-LE bootstrap"
 
 if [ $bootstrap = 1 ]; then

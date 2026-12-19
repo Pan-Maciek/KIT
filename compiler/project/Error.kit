@@ -1,0 +1,7 @@
+package kit.project
+
+import kit.core.*
+
+// What went wrong while loading a kit.toml project or a `.klib` bundle: a complete
+// message for the user, such as `kit.toml:3: error: key 'name' is defined twice`.
+error class ProjectError(val message: String)

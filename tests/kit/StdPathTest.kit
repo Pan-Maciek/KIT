@@ -1,0 +1,19 @@
+// Self-tests for the lexical path helpers in std/kit/io/Path.kit.
+
+import kit.core.*
+import kit.io.*
+import kit.test.*
+
+@Test
+fun textPaths() {
+    assertThat(joinPath("a", "b")).isEqualTo("a/b")
+    assertThat(joinPath("a/", "b")).isEqualTo("a/b")
+    assertThat(joinPath("", "b")).isEqualTo("b")
+    assertThat(joinPath("a", "/b")).isEqualTo("/b")
+    assertThat(fileName("a/b/kit.toml")).isEqualTo("kit.toml")
+    assertThat(parentPath("a/b/kit.toml")).isEqualTo("a/b")
+    assertThat(parentPath("kit.toml")).isEqualTo("")
+    assertThat(parentPath("/kit.toml")).isEqualTo("/")
+    assertThat(hasExtension("a/x.kit", ".kit")).isTrue()
+    assertThat(hasExtension("a/.kit", ".kit")).isFalse()
+}

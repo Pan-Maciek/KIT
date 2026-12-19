@@ -347,7 +347,7 @@ and `tests/runtime/`. Repeat the relevant test with `KIT_GC_STRESS=1`.
 
 ## Project builds and linking
 
-For manifests and bundles start in [driver/src](../driver/src/).
+For manifests and bundles start in [compiler/project/](../compiler/project/).
 For module plans see [ProjectBuild.kit](../compiler/entry/ProjectBuild.kit);
 for visibility and module lines see [DeclarationMetadata.kit](../compiler/lowering/DeclarationMetadata.kit).
 Native runtime linking lives in `link_module` in [link.cpp](../src/ir/link.cpp), while
@@ -355,10 +355,10 @@ build-time module linking lives in [Linker.kit](../compiler/image/Linker.kit).
 For standalone executables, [TreeShake.kit](../compiler/image/TreeShake.kit) prunes functions,
 lazy globals and trait slots before precompilation. When adding a function reference to image metadata or a new kind of
 call, update its reachability walk and the regression in [unified_cli.cmake](../tests/unified_cli.cmake).
-Run `build/kit test driver` and `ctest --test-dir build -R 'project|bundle' --output-on-failure`.
-Preserve [fixture paths](../tests/data/projects/) used by the driver tests.
+Run `ctest --test-dir build -R 'project|bundle' --output-on-failure`; `project_tests` covers manifests,
+projects and bundles. Preserve [fixture paths](../tests/data/projects/) used by the project tests.
 
-For project C archives, [Manifest.kit](../driver/src/Manifest.kit) resolves the ordered paths.
+For project C archives, [Manifest.kit](../compiler/project/Manifest.kit) resolves the ordered paths.
 [NativeBindings.kit](../compiler/cli/NativeBindings.kit) emits C prototypes and the symbol table
 from the linked image. The verifier and emitter share [CAbi.kit](../compiler/ir/CAbi.kit).
 Keep the signature codes in sync with [bindings.h](../src/native/bindings.h). Exercise each new
@@ -440,7 +440,7 @@ The LSP protocol tests use [fixture projects](../tests/data/lsp) for workspace d
 The `verifier` test compiles
 `compiler/` without `entry/`, `cli/` and `lsp/` (`KIT_VERIFY_SOURCES` in [CMakeLists.txt](../CMakeLists.txt)), so
 code in `analysis/`, `fmt/` and `sema/` (including [ProgramSource.kit](../compiler/sema/ProgramSource.kit))
-must not depend on those directories or on `driver/`.
+must not depend on those directories or on `project/`.
 Source display names live in `ProgramSource.kit` (`sourceDisplayName`).
 
 ## Change the standard library

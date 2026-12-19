@@ -589,7 +589,7 @@ validation and inspection in Kit. Leave the current C++ JIT unchanged.
 | **P4** | `pure (T) -> R`; recursive `pure fun` with `decreases`; `proof fun` lemmas (ghost, erased) | Facts through higher-order code |
 | **P5** | Facts over `var` fields and mutable arrays, using the effect summaries; bit-precise reasoning for `xor`/`and`/shifts | Facts survive calls; hashing and bit tricks |
 
-P1 needs no syntax. From P2 on, new syntax used in `compiler/` or `driver/` needs a promoted seed
+P1 needs no syntax. From P2 on, new syntax used in `compiler/` needs a promoted seed
 first ([AGENTS.md](../../AGENTS.md)).
 
 ## 10. Open questions

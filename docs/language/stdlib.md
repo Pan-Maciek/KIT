@@ -12,6 +12,8 @@ Adding a file or a declaration is covered in [changes.md](../changes.md#change-t
 | `kit.text` | `std/kit/text/` | ASCII helpers |
 | `kit.io` | `std/kit/io/` | Printing, stdin, files, `ByteBuffer` |
 | `kit.json` | `std/kit/json/` | JSON values, builders and parser |
+| `kit.toml` | `std/kit/toml/` | Small TOML parser (tables, strings, integers, booleans, inline tables) |
+| `kit.zip` | `std/kit/zip/` | Deterministic stored-entry ZIP writer/reader and CRC-32 |
 | `kit.console` | `std/kit/console/` | Terminal output, styles, command-line apps, shell completion |
 | `kit.native` | `std/kit/native/` | Native (C) buffers, pointers and handles |
 | `kit.test` | `std/test/` | Assertions, visible to test builds only |
@@ -105,12 +107,31 @@ ASCII helpers, each taking a `Char` or an `Int`: `isAsciiDigit`, `isAsciiLetter`
   `put` of a `UByte`, little-endian `putUShort`, `putUInt`, `putULong`, `putAll`, `clear()` (keeps the
   allocation), and `toImmutableArray()`. Arrays of `UByte` have `readUShort`, `readUInt`, `readULong` and
   `copyOfRange`.
+- **Paths.** Pure text helpers: `joinPath(dir, path)`, `fileName(path)`, `parentPath(path)` and
+  `hasExtension(path, extension)`.
 
 ## kit.json
 
 `parseJson` (`JsonParseError` on failure) gives a `JsonValue`, a sealed trait with the JSON value
 classes. `jsonObject` and `jsonArray` build values. `JsonArray.items` and `JsonObject.entries` are
 read-only `List` views, and `addAll` appends existing values.
+
+## kit.toml
+
+`parseToml(text, filename)` (`TomlError!TomlDocument` on failure) parses the subset used by `kit.toml`:
+`[table]` headers, `key = value` with string, integer, boolean, string-array and inline-table values,
+and `#` comments. `TomlDocument` is a `SortedMap` of tables (`""` holds keys before any header) to
+`SortedMap<TomlValue>`; values are `TomlString`, `TomlInteger`, `TomlBoolean`, `TomlArray` and
+`TomlInlineTable`. `SortedMap.keys` iterates in byte order.
+
+## kit.zip
+
+- **`ZipEntry(name, data)`** and `validEntryName(name)`, which accepts relative '/'-separated names
+  without `.`/`..` parts, backslashes, colons or control bytes.
+- **`writeZip(entries)`** makes a deterministic, uncompressed archive with fixed timestamps.
+  **`readZip(bytes)`** returns entries in central-directory order and rejects encryption, compression,
+  data descriptors, zip64, duplicate or unsafe names, out-of-bounds records and checksum mismatches,
+  failing with `ZipError`. `crc32(bytes)` computes the checksum.
 
 ## kit.console
 
