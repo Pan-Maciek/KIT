@@ -25,6 +25,7 @@ LOGS=${KIT_LOG_DIR:-build/logs}
 KIT_JOBS=${KIT_CHECK_JOBS:-${KIT_JOBS:-}}
 . tools/limits.sh
 . tools/lib/ui.sh
+. tools/lib/trees.sh
 ui_init
 mkdir -p "$LOGS"
 
@@ -322,13 +323,13 @@ tree() {
        ! grep -q '^KIT_PREBUILT_KIMG_DIR:' "$dir/CMakeCache.txt"; then
     need_cfg=1
   fi
-  [ "$need_cfg" = 0 ] || run "$name: configure" "$LOGS/$name-configure.log" cmake -S . -B "$dir" "$@"
+  [ "$need_cfg" = 0 ] || KIT_RUN=run kit_configure "$dir" "$name: configure" "$LOGS/$name-configure.log" "$@"
   # Reuse a compiler whose exact sources/config were already verified for a
   # commit, then let CMake incrementally build whatever else changed (kitrt/C++).
   if [ "$no_cache" = 0 ] && [ -f "$ITERATE" ] && command -v python3 >/dev/null 2>&1; then
     python3 "$ITERATE" restore-compiler --build-dir "$dir" --quiet >/dev/null 2>&1 || true
   fi
-  run "$name: build" "$LOGS/$name-build.log" cmake --build "$dir" -j"$JOBS"
+  KIT_RUN=run kit_build "$dir" "$name: build" "$LOGS/$name-build.log"
   show_warnings "$LOGS/$name-build.log"
 
   local ctest_arr=()

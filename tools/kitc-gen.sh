@@ -42,6 +42,7 @@ LOGS="$ROOT/build/logs"
 unset KIT_KITC KIT_IMAGE
 . tools/limits.sh
 . tools/lib/ui.sh
+. tools/lib/trees.sh
 UI_LABEL_WIDTH=46
 ui_init
 mkdir -p "$ROOT/build" "$LOGS"
@@ -80,11 +81,11 @@ sources_hash() {
 
 ensure_kit() {
   if [ ! -f "$KIT_BUILD/CMakeCache.txt" ]; then
-    ui_run "configure $KIT_BUILD" "$LOGS/kitc-gen-configure.log" \
-      cmake -S . -B "$KIT_BUILD" -DCMAKE_BUILD_TYPE=Release || die "configure failed"
+    kit_configure "$KIT_BUILD" "configure $KIT_BUILD" "$LOGS/kitc-gen-configure.log" \
+      -DCMAKE_BUILD_TYPE=Release || die "configure failed"
   fi
-  ui_run "build kitrt, kit, kit_tests ($KIT_BUILD)" "$LOGS/kitc-gen-build.log" \
-    cmake --build "$KIT_BUILD" -j"$JOBS" --target kitrt kit_exe kit_tests || die "build failed"
+  kit_build "$KIT_BUILD" "build kitrt, kit, kit_tests ($KIT_BUILD)" "$LOGS/kitc-gen-build.log" \
+    --target kitrt kit_exe kit_tests || die "build failed"
 }
 
 # step LABEL CMD...: run CMD with its output in a per-step log under $WORK/logs/.
