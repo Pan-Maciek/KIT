@@ -84,6 +84,19 @@ class StringBuilder {
         return this
     }
 
+    /// Appends the bytes of `s` in `[start, end)` and returns this builder. Both indices must be
+    /// UTF-8 character boundaries; otherwise fails with IllegalArgumentException or
+    /// IndexOutOfBoundsException.
+    fun append(s: String, start: Int, end: Int): StringBuilder {
+        s.checkRange(start, end, "append")
+        val n = end - start
+        if (n == 0) return this
+        ensure(n)
+        copyStringRangeInto(s, buf, length, start, end)
+        length += n
+        return this
+    }
+
     /// Appends `s` followed by a newline and returns this builder.
     fun appendLine(s: String): StringBuilder = append(s).appendByte(10.toUByte())
 

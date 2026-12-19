@@ -103,6 +103,28 @@ class String {
         for (i in 0..<data.size) dst[at + i] = data[i]
     }
 
+    // Copies the bytes in `[start, end)` into `dst` starting at `at` (the caller made room and
+    // checked the range).
+    internal fun copyRangeInto(dst: Array<UByte>, at: Int, start: Int, end: Int) {
+        val n = end - start
+        for (i in 0..<n) dst[at + i] = data[start + i]
+    }
+
+    // Checks the byte range `[start, end)`; `what` names the operation in the boundary error.
+    internal fun checkRange(start: Int, end: Int, what: String) {
+        val length = data.size
+        if (start < 0 || end !in start..length) {
+            outOfBounds(
+                "range [" + stringOf(start) + ", " + stringOf(end) + ") out of bounds for length " +
+                    stringOf(length)
+            )
+        }
+        if (start < length && data[start].toInt() and 0xC0 == 0x80 ||
+            end < length && data[end].toInt() and 0xC0 == 0x80) {
+            throw IllegalArgumentException(what + " index is not on a UTF-8 character boundary")
+        }
+    }
+
     // The byte at `index`, which the caller knows is in range.
     internal fun rawByte(index: Int): UByte = data[index]
 
@@ -182,17 +204,7 @@ class String {
     /// The bytes `[start, end)`. Both indices must be UTF-8 character boundaries;
     /// otherwise fails with IllegalArgumentException or IndexOutOfBoundsException.
     fun substring(start: Int, end: Int): String {
-        val length = data.size
-        if (start < 0 || end !in start..length) {
-            outOfBounds(
-                "range [" + stringOf(start) + ", " + stringOf(end) + ") out of bounds for length " +
-                    stringOf(length)
-            )
-        }
-        if (start < length && data[start].toInt() and 0xC0 == 0x80 ||
-            end < length && data[end].toInt() and 0xC0 == 0x80) {
-            throw IllegalArgumentException("substring index is not on a UTF-8 character boundary")
-        }
+        checkRange(start, end, "substring")
         return String.slice(this, start, end)
     }
 
@@ -229,6 +241,23 @@ class String {
             if (data[i] == target) return i
         }
         return -1
+    }
+
+    /// Returns a new string with every non-overlapping `old` replaced by `new`. Fails with
+    /// IllegalArgumentException when `old` is empty.
+    fun replace(old: String, new: String): String {
+        require(old.isNotEmpty(), "empty old string")
+        val out = StringBuilder.withCapacity(data.size)
+        var start = 0
+        while (true) {
+            val at = indexOf(old, start)
+            if (at < 0) break
+            out.append(this, start, at)
+            out.append(new)
+            start = at + old.length
+        }
+        out.append(this, start, data.size)
+        return out.toString()
     }
 
     /// The byte offset of `ch`, or -1 when it does not occur.
@@ -369,6 +398,11 @@ internal fun makeStringFromReversed(rev: Long, count: Int, neg: Boolean): String
 
 // Appends the bytes of `s` to `dst` at `at` (the caller made room).
 internal fun copyStringInto(s: String, dst: Array<UByte>, at: Int) = s.copyInto(dst, at)
+
+// Appends the bytes of `s` in `[start, end)` to `dst` at `at` (the caller made room and checked the range).
+internal fun copyStringRangeInto(
+    s: String, dst: Array<UByte>, at: Int, start: Int, end: Int
+) = s.copyRangeInto(dst, at, start, end)
 
 // The decimal text of a number: `count` digits stored least significant first in `digits`, after a '-' if `neg`.
 internal fun makeStringFromDigits(digits: ReadOnlyArray<UByte>, count: Int, neg: Boolean): String =

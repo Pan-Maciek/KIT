@@ -33,13 +33,15 @@ done yet.
   `panic(message)`, and `TODO()` / `TODO(reason)`, which return `Nothing` and panic "not implemented".
 - **`String`** is a class backed by a byte array. `length` is the UTF-8 byte count; also `isEmpty()`,
   `isNotEmpty()`, `byteAt(i)`, `toByteArray()`, `equals`, `compareTo`, `hashCode`, `plus`, `substring(start[, end])`,
-  `startsWith`, `endsWith`, `removePrefix`, `removeSuffix`, `indexOf` (a `Char`, a `String` or a `UByte`, from an
-  offset), `contains`, `trim()` (ASCII whitespace), `split(separator)` (a `Char` or a non-empty `String`;
-  empty fields kept), `splitWhitespace()` (no empty fields), and `lines()` (CRLF, LF or CR; a final
-  terminator adds no empty line). `==`, `!=`, `+` and `when` on strings are built in.
-  `substring` with an index inside a UTF-8 character throws `IllegalArgumentException`.
-- **`StringBuilder`** (`withCapacity(n)` reserves `n` bytes): `append` of a `String`, `Int`, `Long`, `UInt`,
-  `ULong`, `Double`, `Boolean` or `Char`; `appendByte`; `appendJoined`.
+  `startsWith`, `endsWith`, `removePrefix`, `removeSuffix`, `replace(old, new)` (non-overlapping; `old` must
+  be non-empty), `indexOf` (a `Char`, a `String` or a `UByte`, from an offset), `contains`, `trim()` (ASCII
+  whitespace), `split(separator)` (a `Char` or a non-empty `String`; empty fields kept), `splitWhitespace()`
+  (no empty fields), and `lines()` (CRLF, LF or CR; a final terminator adds no empty line). `==`, `!=`, `+`
+  and `when` on strings are built in. `substring` with an index inside a UTF-8 character throws
+  `IllegalArgumentException`.
+- **`StringBuilder`** (`withCapacity(n)` reserves `n` bytes): `append` of a `String` (or a UTF-8 byte range
+  `append(s, start, end)` copied without a temporary substring), `Int`, `Long`, `UInt`, `ULong`, `Double`,
+  `Boolean` or `Char`; `appendByte`; `appendJoined`.
 - **Conversions.** `stringOf(x)` for a primitive (an `Int8` prints as a number), `byteToString`,
   `stringFromBytes` (`InvalidUtf8!String`), `isValidUtf8`, `doubleToBits`, `joinToString(parts, separator)`,
   and `parseInt` / `parseLong` / `parseDouble` (`ParseError!T`, where `error set ParseError = { InvalidNumber,
