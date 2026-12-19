@@ -137,10 +137,6 @@ class LambdaChecker(val body: BodyChecker) {
 
         scopes.popScope()
         scopes.leave(saved)
-        if (finalRet is WidthType) {
-            checker.error(lam.loc, "a lambda cannot return a constrained integer of type ${finalRet.name()}")
-            return tc.errorT
-        }
         if (finalRet.isError()) return tc.errorT
         for (pt in paramTypes) if (pt.isError()) return tc.errorT
         var errors = expErrors

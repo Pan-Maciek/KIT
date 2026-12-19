@@ -65,7 +65,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
 
     fun checkTypeArgValid(t: SemType, loc: SourceLoc): Boolean {
         if (t.isError()) return false
-        if (t is WidthType || t.isUnit() || t.isNothing()) {
+        if (mentionsWidth(t) || t.isUnit() || t.isNothing()) {
             checker.error(loc, "type '${t.name()}' cannot be used as a type argument")
             return false
         }
@@ -79,7 +79,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         // Tuple literals also instantiate a class, without a generic call.
         for (a in args) {
             if (a.isError()) return null
-            if (a is WidthType && !checkTypeArgValid(a, useLoc)) return null
+            if (mentionsWidth(a) && !checkTypeArgValid(a, useLoc)) return null
         }
         val def = tpl.sym!!
         val key: ClassInstKey = (tpl, args)

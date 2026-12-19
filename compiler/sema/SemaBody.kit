@@ -203,10 +203,6 @@ class BodyChecker(val checker: Checker) {
     }
 
     internal fun inferDeclType(t: SemType, loc: SourceLoc, what: String, name: String): SemType {
-        if (t is WidthType) {
-            error(loc, "cannot infer $what '$name' as ${t.name()}; convert to a standard integer first")
-            return tc.errorT
-        }
         if (t.isKind(SemTypeKind.Range)) return tc.errorT
         if (t.isKind(SemTypeKind.Null)) {
             error(loc, "cannot infer $what '$name' from 'null'")

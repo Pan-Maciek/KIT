@@ -455,14 +455,12 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
     }
 
     private fun emitWidthShift(m: MemberCallExpr, r: String, dst: String, t: WidthType) {
-        // The receiver of a safe call is nullable; `r` holds its present value.
-        val value = lowerer.prog.types.nonNull(t)
         val op = bitwiseOp(m.builtin, t.kind)
         val arg = m.args[0]
         var src = r
         if (m.builtin == Builtin.Ushr) {
             // Logical right shift must not pull the carrier's sign bits in.
-            src = out.temp(value)
+            src = out.temp(opType(t.kind))
             out.eBinaryImm(irOp(Opcode.And, arithMod(t.kind)), src, r, IrIntImm(-1L ushr (64 - t.width)))
         }
         if (arg is IntLitExpr) {
@@ -471,7 +469,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
             out.eBinaryImm(op, dst, src, IrIntImm(n))
         } else {
             val n = widthShiftCount(arg, t.width)
-            val count = if (t.kind == SemTypeKind.Int) n else out.temp(value)
+            val count = if (t.kind == SemTypeKind.Int) n else out.temp(opType(t.kind))
             if (t.kind == SemTypeKind.UInt) emitToUInt(count, n, SemTypeKind.Int)
             else if (t.kind == SemTypeKind.ULong) emitToULong(count, n, SemTypeKind.Int)
             else if (t.kind == SemTypeKind.Long) emitToLong(count, n, SemTypeKind.Int)

@@ -9,6 +9,7 @@ class StructLayout(val checker: Checker) {
     // alignment; 0 if not a primitive.
     private fun fieldSize(t: SemType): Int {
         if (t.nullable) return 0
+        if (t is WidthType) return t.storageBytes()
         return when (t.kind) {
             SemTypeKind.Int8, SemTypeKind.UInt8, SemTypeKind.Boolean -> 1
             SemTypeKind.Short, SemTypeKind.UShort -> 2
@@ -61,6 +62,7 @@ class StructLayout(val checker: Checker) {
         var end = 0
         var align = 1
         var hasRefs = false
+        var hasWidths = false
         var zeroValid = true
         for (param in decl.params) {
             val p = c.propsByName[param.name] ?: continue
@@ -107,6 +109,7 @@ class StructLayout(val checker: Checker) {
                 checker.error(param.typeNode.loc,
                     "a struct field must have a primitive, reference or struct type, not ${t.name()}")
             }
+            if (t is WidthType || (t is StructType && t.cls.structHasWidths)) hasWidths = true
             if (size == 0) {
                 size = 1
                 fieldAlign = 1
@@ -118,8 +121,9 @@ class StructLayout(val checker: Checker) {
             if (at + size > end) end = at + size
         }
         if (decl.params.isEmpty()) checker.error(decl.loc, "a struct needs at least one field")
-        if (decl.explicitLayout && hasRefs) checkRefOverlaps(c)
+        if (decl.explicitLayout && (hasRefs || hasWidths)) checkOverlaps(c)
         c.structHasRefs = hasRefs
+        c.structHasWidths = hasWidths
         c.structZeroValid = zeroValid
         c.structAlign = align
         c.structSize = (end + align - 1) / align * align
@@ -128,8 +132,9 @@ class StructLayout(val checker: Checker) {
     }
 
     // In an explicit layout nothing may overlap a reference, so the GC never
-    // reads other bytes as a reference, and no write tears one.
-    private fun checkRefOverlaps(c: ClassSym) {
+    // reads other bytes as a reference, and no write tears one; nor a
+    // constrained integer, which other bytes could put out of range.
+    private fun checkOverlaps(c: ClassSym) {
         val ps = c.decl.params
         for (i in 0..<ps.size()) {
             val a = c.propsByName[ps[i].name] ?: continue
@@ -138,14 +143,18 @@ class StructLayout(val checker: Checker) {
             for (k in 0..<ps.size()) {
                 if (k == i) continue
                 val b = c.propsByName[ps[k].name] ?: continue
-                if (!refsInside(a.type!!) && !refsInside(b.type!!)) continue
+                val refs = refsInside(a.type!!) || refsInside(b.type!!)
+                if (!refs && !widthsInside(a.type!!) && !widthsInside(b.type!!)) continue
                 val bAt = c.structOffsets[b.index]
                 if (k > i && aAt < bAt + storedSize(b.type!!) && bAt < aEnd)
                     checker.error(ps[k].typeNode.loc,
-                        "field '${ps[k].name}' overlaps field '${ps[i].name}', and one of them holds a reference")
+                        "field '${ps[k].name}' overlaps field '${ps[i].name}', and one of them holds " +
+                        (if (refs) "a reference" else "a constrained integer"))
             }
         }
     }
 
     private fun refsInside(t: SemType): Boolean = isRefField(t) || (t is StructType && t.cls.structHasRefs)
+
+    private fun widthsInside(t: SemType): Boolean = t is WidthType || (t is StructType && t.cls.structHasWidths)
 }

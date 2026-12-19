@@ -35,6 +35,7 @@ enum TypeTag : uint8_t {
   kTagStruct = 23,    // u32 struct name (string index); n × u32 type argument (earlier types)
   kTagByref = 24,     // u32 element type (index of an earlier type): byref<E>
   kTagFuncFallible = 25,  // as kTagFunc, for fn<(...) -> !R>
+  kTagWidth = 26,         // u8 width, u8 signed: a constrained integer (`i3`, `u33`)
   kTagNullable = 0x80,  // or-ed into a ref tag (6, 16, 17, 18, 20, 21, 22) or 19: the value may be null
 };
 
@@ -341,7 +342,8 @@ class Loader {
       uint32_t ai = r.u32();
       if (ai >= types.size()) corrupt(std::format("types: argument of type {} is not an earlier type", i));
       a = types[ai];
-      if (!a.is_register_type()) corrupt(std::format("types: invalid type argument in type {}", i));
+      if (!a.is_register_type() || mentions_width(a))
+        corrupt(std::format("types: invalid type argument in type {}", i));
     }
     return args;
   }
@@ -379,6 +381,12 @@ class Loader {
         types.push_back(Type::param(name, index));
       } else if (tag <= kTagPrimitiveLast || (tag >= kTagIntFirst && tag <= kTagIntLast)) {
         types.push_back(Type(static_cast<TypeKind>(tag)));
+      } else if (tag == kTagWidth) {
+        const uint8_t width = r.u8();
+        const uint8_t is_signed = r.u8();
+        if (!is_constrained_width(width)) corrupt(std::format("types: invalid integer width {} in type {}", width, i));
+        if (is_signed > 1) corrupt(std::format("types: invalid signedness {} in type {}", is_signed, i));
+        types.push_back(Type::constrained(width, is_signed != 0));
       } else if (tag == kTagString) {
         types.push_back(Type::ref_string());
       } else if (tag == kTagClass) {
@@ -389,7 +397,7 @@ class Loader {
         uint32_t elem = r.u32();
         if (elem >= types.size()) corrupt(std::format("types: element of type {} is not an earlier type", i));
         Type e = types[elem];
-        if (e.is_void())
+        if (e.is_void() || mentions_width(e))
           corrupt(std::format("types: invalid array element type in type {}", i));
         ArrayKind kind = tag == kTagArray ? ArrayKind::Mutable
                          : tag == kTagImmArray ? ArrayKind::Immutable
@@ -489,7 +497,7 @@ class Loader {
       if (flags & 4u) {  // a box: the value type it holds and the field holding it
         c.box_of = type(r.u32());
         c.box_field = str(r.u32());
-        if (c.box_of.is_void() || c.box_of.nullable || c.box_of.is_ref() || c.box_of.is_param() || c.box_of.is_byref())
+        if (c.box_of.is_void() || c.box_of.width != 0 || c.box_of.nullable || c.box_of.is_ref() || c.box_of.is_param() || c.box_of.is_byref())
           corrupt(std::format("class '{}': a box must hold a struct or primitive", c.name));
       }
       if (flags & 8u) {  // immortal: the number of instances and the initializer ("" for none)

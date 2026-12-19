@@ -54,6 +54,8 @@ noncanonical inputs, explicit truncation and cross-module calls. Reject
 `List<UInt3>` and verify a concrete wrapper in a list. Malformed IR must not
 manufacture a range fact. Exercise both optimized and unoptimized paths.
 
+**Complete, except feeding range facts into proofs.**
+
 **Local arithmetic implemented.** [The language reference](../language/reference.md)
 lists the supported operations. Widths are interned separately from their
 signed or unsigned 32/64-bit arithmetic carriers. Locals need no new image
@@ -69,12 +71,22 @@ test when every source value fits. A failing `as` throws
 [Boundary tests](../../tests/language/WidthBoundariesTest.kit) compare literal
 operands, which the JIT folds, with values loaded at run time.
 
-Before admitting fields or signatures, version the IR and image to preserve
-logical width and signedness in layout and interface identity. Validate
-widths against carrier types and effective storage sizes during linking and
-verification. Require normalization at untrusted boundaries before relying
-on any range fact. Cross-module tests and a concrete wrapper in a list remain
-open.
+**Fields, signatures, globals and captures implemented.** The IR has `iN` and
+`uN` [types](../internals/ir.md#constrained-integers), and [image](../internals/image.md)
+version 33 encodes width and signedness. A register of a width keeps that type,
+so calls, results, fields and globals match exactly, in the verifier and across
+linked modules. Arithmetic moves the value to its 32- or 64-bit carrier and
+normalizes it on every read and write, so no code relies on a stored value
+being in range. The native loader decodes a width as its storage integer plus
+the logical width, which only identifies the type.
+[Language tests](../../tests/language/WidthDeclarationsTest.kit), the
+[two-module project](../../tests/data/projects/widths-app/src/Main.kit), the
+[verifier cases](../../tests/verify/Widths.kit) and the
+[image tests](../../tests/image/image.cpp) cover them.
+
+Open: range facts from widths are not yet fed into [proofs](proofs.md), so no
+check is removed because of a width. Generic arguments, array elements, boxing,
+run-time type tests and string templates of widths stay rejected.
 Division, remainder and shifts follow the [numeric rules](numeric-types.md#widths-arithmetic-and-conversions).
 
 ## N3. Numeric enums and flags

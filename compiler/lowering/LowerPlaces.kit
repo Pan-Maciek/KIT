@@ -15,6 +15,7 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
 
     // The cell class holding a captured `var` of type `t`.
     private fun cellName(t: SemType): IrQualName {
+        if (t is WidthType) return IrQualName.simple(widthCellName(prog, prog.emitModule, t))
         val args = ArrayList<IrType>()
         args.add(irInnerType(t))
         return IrQualName(cellClass, args)
@@ -237,7 +238,25 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
         out.emit(IrFieldStore(irStorageOp(Opcode.FieldStore, t), cellReg, cellMember(t), cv))
     }
 
-    // A struct or optional-value global is kept in a one-element array.
+    // The cell of a global `P?` of a constrained integer, which no array can hold.
+    private fun globalWidthCell(g: GlobalSym): String {
+        val module = if (prog.emitModule == null) null else prog.moduleOf(g.loc.fileId)
+        return widthCellName(prog, module, g.type!! as WidthType)
+    }
+
+    private fun loadWidthCell(g: GlobalSym): String {
+        val cell = out.temp(IrRefType(IrNamed(globalWidthCell(g), false), false))
+        out.emit(IrGlobalLoad(cell, irOp(Opcode.GlobalLoad, TypeKind.Ref), g.ir()))
+        return cell
+    }
+
+    private fun emitWidthCellStore(cell: String, g: GlobalSym, v: String) {
+        val t = irTypeOf(g.type!!)
+        out.emit(IrFieldStore(irStorageOp(Opcode.FieldStore, g.type!!), cell, IrMemberRef(globalWidthCell(g), "v"),
+            out.coerce(v, t)))
+    }
+
+    // Any other struct or optional-value global is kept in a one-element array.
     private fun globalCell(g: GlobalSym): String {
         val arr = out.temp(prog.types.arrayOf(g.type!!))
         out.emit(IrGlobalLoad(arr, irOp(Opcode.GlobalLoad, TypeKind.Ref), g.ir()))
@@ -252,6 +271,12 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
     }
 
     internal fun emitGlobalLoad(dst: String, g: GlobalSym) {
+        val gt = g.type!!
+        if (gt is WidthType && gt.nullable) {
+            val cell = loadWidthCell(g)
+            out.emit(IrFieldOp(dst, irStorageOp(Opcode.FieldLoad, gt), cell, IrMemberRef(globalWidthCell(g), "v")))
+            return
+        }
         if (inGlobalCell(g.type!!)) {
             val arr = globalCell(g)
             out.emitArrayLoad(dst, arr, out.constI32(0), null, g.type!!)
@@ -261,7 +286,12 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
     }
 
     internal fun emitGlobalStore(g: GlobalSym, v: String) {
-        val st = irTypeOf(g.type!!)
+        val gt = g.type!!
+        if (gt is WidthType && gt.nullable) {
+            emitWidthCellStore(loadWidthCell(g), g, v)
+            return
+        }
+        val st = irTypeOf(gt)
         if (inGlobalCell(g.type!!)) {
             val arr = globalCell(g)
             out.emit(IrStore(irStorageOp(Opcode.ArrayStore, g.type!!), arr, IrOperand.imm(IrIntImm(0L)), out.coerce(v, st)))
@@ -271,6 +301,15 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
     }
 
     internal fun emitGlobalInit(g: GlobalSym, v: String) {
+        val gt = g.type!!
+        if (gt is WidthType && gt.nullable) {
+            val name = globalWidthCell(g)
+            val cell = out.temp(IrRefType(IrNamed(name, false), false))
+            out.emit(IrNewOp(cell, IrQualName.simple(name)).withSite(out.site()))
+            emitWidthCellStore(cell, g, v)
+            out.emit(IrGlobalStore(irOp(Opcode.GlobalStore, TypeKind.Ref), g.ir(), cell))
+            return
+        }
         if (inGlobalCell(g.type!!)) {
             val st = irTypeOf(g.type!!)
             val arr = out.temp(prog.types.arrayOf(g.type!!))

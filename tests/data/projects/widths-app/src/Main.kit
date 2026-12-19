@@ -1,0 +1,34 @@
+package demo
+
+import bits.*
+
+class Doubler : Stage {
+    override fun step(x: Int7): Int7 = x * 2
+    override fun step(x: Int33): Int33 = x * 2
+}
+
+fun drive(s: Stage, x: Int7): Int7 = s.twice(x)
+
+fun main() {
+    val p = Packed(7, -16, -4096)
+    println(p.a)
+    println(p.b)
+    println(p.c ?: 0)
+    println(p == Packed(7, -16, -4096))
+    val c = Counter(8191)
+    println(c.bump(3))
+    seed += 3
+    println(seed)
+    last = 255
+    println(last ?: 0)
+    println(pick(truncate<UInt3>(1)))
+    println(pick(truncate<UInt4>(1)))
+    println(pick(truncate<UInt8>(1)))
+    println(drive(Adder(60), 10))
+    println(drive(Doubler(), 40))
+    val wide: Int33 = 4294967295
+    println(Adder(1).step(wide))
+    val f = adder(50)
+    println(f(1))
+    println(f(1))
+}

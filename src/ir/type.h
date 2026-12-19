@@ -109,9 +109,13 @@ constexpr std::optional<ArrayKind> array_kind_named(std::string_view name) {
 // Optionals (docs/internals/ir.md "Optional values"): a nullable primitive or struct (`i32?`, `struct<P>?`) is a
 // value holding a presence flag and the payload, stored inline. Nothing converts to or from it implicitly:
 // `opt.lift` and `opt.unwrap` do.
+// Constrained integers (`i3`, `u33`): `kind` is the smallest same-signed integer of 8, 16, 32 or 64 bits that
+// stores the value, which is all that layout and code generation look at, and `width` the logical width, which is
+// part of the type's identity (and of its spelling, so of signatures).
 struct Type {
   TypeKind kind = TypeKind::Void;
   bool nullable = false;  // refs, type parameters, primitives and structs
+  uint8_t width = 0;      // the logical width of a constrained integer, else 0
   const RefType* ref_type = nullptr;
 
   constexpr Type() = default;
@@ -132,6 +136,15 @@ struct Type {
   static constexpr Type u64() { return TypeKind::U64; }
   static constexpr Type char_() { return TypeKind::Char; }
   static constexpr Type ref() { return TypeKind::Ref; }  // untyped, nullable (`ref?`)
+  // `i<width>` or `u<width>`; `width` must be in 1..63 and not 8, 16 or 32 (is_constrained_width).
+  static constexpr Type constrained(uint32_t width, bool is_signed) {
+    Type t(width < 8 ? (is_signed ? TypeKind::I8 : TypeKind::U8)
+           : width < 16 ? (is_signed ? TypeKind::I16 : TypeKind::U16)
+           : width < 32 ? (is_signed ? TypeKind::I32 : TypeKind::U32)
+                        : (is_signed ? TypeKind::I64 : TypeKind::U64));
+    t.width = static_cast<uint8_t>(width);
+    return t;
+  }
   static Type ref_class(std::string_view class_name);   // ref<Name>
   // ref<Name<args...>>; an empty `args` is the plain class.
   static Type ref_class(std::string_view class_name, std::span<const Type> args);
@@ -256,6 +269,14 @@ struct RefType {
   static const RefType* struct_(std::string_view name, std::span<const Type> args);
   static const RefType* byref(Type elem);
 };
+
+// Whether `width` is that of a constrained integer: 1..63 and not a primitive's own.
+constexpr bool is_constrained_width(uint32_t width) {
+  return width >= 1 && width <= 63 && width != 8 && width != 16 && width != 32;
+}
+
+// Whether `t` is a constrained integer, or a function or array type naming one.
+bool mentions_width(Type t);
 
 std::string_view type_kind_name(TypeKind k);
 std::string to_string(Type t);

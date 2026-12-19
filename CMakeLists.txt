@@ -436,6 +436,12 @@ kit_k_test(project_tuples "^11 22\ntrue\ntrue\n$" run ${KIT_PROJECTS}/tuples-app
 add_test(NAME project_tuples_bundle COMMAND ${CMAKE_COMMAND} -DKIT=${KIT_BIN} -DPROJECTS=${KIT_PROJECTS}
   -DWORK=${CMAKE_CURRENT_BINARY_DIR}/bundles-tuples -DMODE=tuples -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bundle_project.cmake)
 set_tests_properties(project_tuples_bundle PROPERTIES PASS_REGULAR_EXPRESSION "^11 22\ntrue\ntrue\nexit 0\n$")
+# Constrained integer widths across a module boundary, from sources and from a .klib bundle.
+set(KIT_WIDTHS_OUTPUT "7\n-16\n-4096\ntrue\n2\n1\n255\nu3\nu4\nu8\n2\n32\n-4294967296\n51\n-27\n")
+kit_k_test(project_widths "^${KIT_WIDTHS_OUTPUT}$" run ${KIT_PROJECTS}/widths-app)
+add_test(NAME project_widths_bundle COMMAND ${CMAKE_COMMAND} -DKIT=${KIT_BIN} -DPROJECTS=${KIT_PROJECTS}
+  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/bundles-widths -DMODE=widths -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bundle_project.cmake)
+set_tests_properties(project_widths_bundle PROPERTIES PASS_REGULAR_EXPRESSION "^${KIT_WIDTHS_OUTPUT}exit 0\n$")
 foreach(bad cycle rename internal)
   set(dir ${KIT_PROJECTS}/bad-${bad})
   if(bad STREQUAL "cycle")
@@ -493,7 +499,7 @@ set_tests_properties(build_image_only PROPERTIES PASS_REGULAR_EXPRESSION "^1229\
 add_test(NAME cli_ir_inspect
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
     sh -c "${KIT_BIN} build --image-only ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kit -o fib_inspect.kimg && ${KIT_BIN} ir inspect -c fib_inspect.kimg main && ${KIT_BIN} ir inspect -s fib_inspect.kimg")
-set_tests_properties(cli_ir_inspect PROPERTIES PASS_REGULAR_EXPRESSION "fun main\\(%n: i32\\): i32.*0: %t\\.1 = call fibLong\\[i32\\]\\(%n\\).*header: version 32.*sections \\(9\\):.*Effects +offset")
+set_tests_properties(cli_ir_inspect PROPERTIES PASS_REGULAR_EXPRESSION "fun main\\(%n: i32\\): i32.*0: %t\\.1 = call fibLong\\[i32\\]\\(%n\\).*header: version 33.*sections \\(9\\):.*Effects +offset")
 # KIT_JIT_DUMP makes an executable compile afresh instead of loading its code.
 add_test(NAME build_exe_jit_dump
   COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}

@@ -49,6 +49,7 @@ Why not SSA, or a stack machine?
 | `u32`  | unsigned 32-bit integer                    | zero-extended low 32 bits       |
 | `u64`  | unsigned 64-bit integer                    | as is                           |
 | `char` | Unicode scalar value, 32 bits              | zero-extended low 32 bits       |
+| `iN` / `uN` | constrained integer of N bits (see "Constrained integers") | that of its storage integer |
 | `struct<S>` | a value of struct `S` (see "Structs and byrefs") | the struct's bytes, in the frame |
 | `byref<E>` | address of an `E` (a primitive, reference or struct) | two slots: object (or null) and byte offset |
 | `void` | function return type only ("no value")     | none                            |
@@ -82,6 +83,35 @@ zero like the signed ones.
 **Storage ops** are chosen by width and extension: `.i8 .u8 .i16 .u16 .i32
 .i64`, with `u32` and `char` using `.i32` and `u64` using `.i64`. Stores to
 8- and 16-bit storage take an `i32` and truncate it.
+
+### Constrained integers
+
+`i1`..`i63` and `u1`..`u63`, except the widths 8, 16 and 32, are the IR types
+of `.kit`'s `IntN` / `UIntN`. A width is **stored** as the same-signed integer
+of 8, 16, 32 or 64 bits that holds it (`i13` as `i16`), which is its size and
+alignment in structs and objects and the suffix of its storage ops
+(`field.load.i16`; `.t` when nullable). Its **carrier**, in which arithmetic
+runs, is 32 bits for widths below 32 and 64 bits otherwise.
+
+A width is a type of its own. Registers, parameters, results, fields, globals,
+captures and struct fields keep it, and signatures spell it, so `f[u3]`,
+`f[u4]` and `f[u8]` are different functions, also across linked modules.
+Nothing widens or converts implicitly:
+
+- `mov` goes between `uN` and exactly its storage type, either way
+  (`%b = mov %x` with `b:u8`, `x:u3`); the carrier then widens from the
+  storage type. No other op takes a width register as a number, nor does
+  `switch`. Ops that keep a type (loads, stores, calls, `ret`, `opt.*`,
+  `call.t`) take it as it is.
+- A width is not a type argument or an array element, nor is a function type
+  that names one. No box holds one, `is.type`, `cast` and `ref.view` of a
+  struct holding one are rejected, and `extern` functions cannot use one.
+  In an explicit struct layout nothing overlaps such a field.
+
+A width proves nothing about the bits. The storage integer may hold any value,
+for instance one a host passed in, so kitc masks or sign-extends every value it
+reads into a carrier and every carrier it writes back. Neither the verifier nor
+the JIT infers a range from the type.
 
 ### Reference types
 
@@ -211,7 +241,9 @@ fields, array elements, captures and type arguments (`Box<i64?>`). `void?` and
 byref types cannot be optional. Struct fields can be optional (of a primitive or
 a struct); globals and `extern` functions cannot have an optional primitive or
 struct type, so kitc keeps a `.kit` top-level property of such a type, or of a
-struct type, in a one-element array.
+struct type, in a one-element array. An optional constrained integer (`u3?`),
+which no array can hold, is kept in a cell class of its own
+(`__kit_cell.u3.opt`), as is a captured `var` of a width (`__kit_cell.u3`).
 
 **`struct<P>?`** is an optional struct, also inline. The struct is at offset 0, so
 its fields are where they were, and the presence byte takes the first byte no
@@ -1187,6 +1219,7 @@ targs     := '<' elem (',' elem)* '>'
 param     := REG ':' type
 type      := prim | 'ref' ['?'] | 'void'
 prim      := 'i8' | 'u8' | 'i16' | 'u16' | 'i32' | 'u32' | 'i64' | 'u64' | 'char' | 'f64' | 'bool'
+           | ('i' | 'u') WIDTH                 ; 1..63 except 8, 16 and 32 ("Constrained integers")
            | TPARAM ['?']
            | 'ref' '<' elem '>'
            | 'struct' '<' IDENT '>' | 'byref' '<' prim-or-struct '>'
@@ -1324,6 +1357,10 @@ verifier. It reports every problem it finds:
 - nullability: `const.null` into a non-null register, and a nullable value
   where a non-null one is expected (see "Nullability")
 - definite assignment: a non-null or `T` register read before it is written
+- constrained integers: exact width and signedness everywhere; no width as a
+  number (except `mov` with its storage type), type argument, array element,
+  boxed value, type-test target or extern type; no overlapping or viewed
+  struct field holding one
 - generics: type arguments (count, register types, bounds), type parameters
   out of scope or shadowing a class the declaration uses, the `this` parameters of
   methods, `.t` vs concrete ops, operations a `T` does not support,

@@ -323,8 +323,9 @@ class ExprChecker(val body: BodyChecker) {
     }
 
     // `is` and `as` test the box, so a struct smart cast is taken back.
-    private fun checkBoxOperand(operand: Expr): SemType {
-        val t = body.checkExpr(operand)
+    private fun checkBoxOperand(operand: Expr): SemType = boxOperand(operand, body.checkExpr(operand))
+
+    private fun boxOperand(operand: Expr, t: SemType): SemType {
         val v = localOf(operand)
         if (t.nullable || v == null || !checker.boxes(t, v.type)) return t
         operand.type = v.type
@@ -337,6 +338,11 @@ class ExprChecker(val body: BodyChecker) {
     internal fun checkTypeTest(kw: String, loc: SourceLoc, targetLoc: SourceLoc, ot: SemType, tt: SemType): SemType? {
         val p = body.binaryRules.poisonedPair(ot, tt)
         if (p != null) return p
+        if (mentionsWidth(tt)) {
+            checker.error(targetLoc,
+                "'${kw}' cannot test for ${tt.name()}: constrained integers have no run-time type")
+            return tc.errorT
+        }
         if (!ot.isRef()) {
             checker.error(loc, "'${kw}' requires a reference operand, found ${ot.name()}")
             return tc.errorT
@@ -380,12 +386,16 @@ class ExprChecker(val body: BodyChecker) {
     internal fun checkCast(e: CastExpr): SemType {
         // No box holds a constrained width, so such a cast only converts integers.
         if (constrainedWidth(e.target.name) != 0) return checkWidthCast(e)
-        val ot = checkBoxOperand(e.operand)
+        val st = body.checkExpr(e.operand)
         e.mutates = e.operand.mutates
+        var ot = st
+        val v0 = localOf(e.operand)
+        if (v0 != null && !st.nullable && checker.boxes(st, v0.type)) ot = v0.type
         val tt = checker.resolveTestType(e.target, ot)
         e.targetType = tt
-        // A statically known integer has no box to test: convert its value.
-        if (ot.isInteger() && tt.isInteger()) return integerCast(e, tt)
+        // A statically known integer, also by a smart cast, has no box to test: convert its value.
+        if (st.isInteger() && tt.isInteger()) return integerCast(e, tt)
+        ot = boxOperand(e.operand, st)
         val p = checkTypeTest("as", e.loc, e.target.loc, ot, tt)
         if (p != null) return p
         if (tt is ClassType && tt.errors != null) {
@@ -402,7 +412,7 @@ class ExprChecker(val body: BodyChecker) {
     private fun checkWidthCast(e: CastExpr): SemType {
         val ot = body.checkExpr(e.operand)
         e.mutates = e.operand.mutates
-        val tt = checker.typeRes.resolveLocalType(e.target)
+        val tt = checker.resolveType(e.target)
         e.targetType = tt
         val p = body.binaryRules.poisonedPair(ot, tt)
         if (p != null) return p

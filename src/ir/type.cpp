@@ -34,12 +34,20 @@ RefTypeTable& table() {
   return *t;
 }
 
+// The name of a primitive type without its `?`: `i32`, or `u3` for a constrained integer.
+std::string primitive_spelling(Type t) {
+  if (t.width == 0) return std::string(type_kind_name(t.kind));
+  const bool is_signed =
+      t.kind == TypeKind::I8 || t.kind == TypeKind::I16 || t.kind == TypeKind::I32 || t.kind == TypeKind::I64;
+  return (is_signed ? "i" : "u") + std::to_string(t.width);
+}
+
 // Interning key of `t` as an element (with its `?`).
 std::string element_key(Type t) {
   std::string s;
   if (t.kind == TypeKind::Ref) s = t.ref_type ? t.ref_type->key : "ref";
   else if (t.kind == TypeKind::Param || t.is_struct() || t.is_byref()) s = t.ref_type->key;
-  else s = std::string(type_kind_name(t.kind));
+  else s = primitive_spelling(t);
   if (t.nullable) s += '?';
   return s;
 }
@@ -58,6 +66,14 @@ std::optional<Type> parse_primitive(std::string_view name) {
   if (name == "char") return Type::char_();
   if (name == "ref") return Type::ref().non_null();
   if (name == "void") return Type::void_();
+  if ((name.size() == 2 || name.size() == 3) && (name[0] == 'i' || name[0] == 'u') && name[1] != '0') {
+    uint32_t width = 0;
+    for (char c : name.substr(1)) {
+      if (c < '0' || c > '9') return std::nullopt;
+      width = width * 10 + static_cast<uint32_t>(c - '0');
+    }
+    if (is_constrained_width(width)) return Type::constrained(width, name[0] == 'i');
+  }
   return std::nullopt;
 }
 
@@ -143,7 +159,7 @@ std::string element_spelling(Type t) {
   else if (t.kind == TypeKind::Param) s = param_spelling(t.ref_type->name);
   else if (t.kind == TypeKind::Struct) s = "struct<" + t.ref_type->name + ">";
   else if (t.kind == TypeKind::Byref) s = t.ref_type->name;
-  else s = std::string(type_kind_name(t.kind));
+  else s = primitive_spelling(t);
   if (t.nullable) s += '?';
   return s;
 }
@@ -354,6 +370,17 @@ std::optional<Type> Type::subst(std::span<const Type> args) const {
   }
   if (is_struct()) return Type::struct_(struct_name(), out).with_nullable(nullable);
   return Type(RefType::class_(class_name(), out), nullable);
+}
+
+bool mentions_width(Type t) {
+  if (t.width != 0) return true;
+  if (t.is_array()) return mentions_width(t.element());
+  if (t.is_func()) {
+    for (Type p : t.fn_params())
+      if (mentions_width(p)) return true;
+    return mentions_width(t.fn_ret());
+  }
+  return false;
 }
 
 std::string_view type_kind_name(TypeKind k) {

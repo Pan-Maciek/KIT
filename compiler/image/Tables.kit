@@ -23,6 +23,7 @@ internal val kTagRoArray = 22
 internal val kTagStruct = 23
 internal val kTagByref = 24
 internal val kTagFuncFallible = 25
+internal val kTagWidth = 26  // a constrained integer: u8 width, u8 signed
 internal val kTagNullable: Int = 0x80
 
 // A type is nullable at one place only: the `?` of a ref type or a type
@@ -109,6 +110,7 @@ fun typeKey(t: IrType, tps: ArrayList<IrTypeParam>): String = when (t) {
         if (t.nullable) sb.append('?')
         sb.toString()
     }
+    is IrWidthType -> "width(${t.render()})"
     is IrByrefType -> {
         val sb = StringBuilder()
         sb.append("byref(")
@@ -315,6 +317,11 @@ class Tables(val canonicalize: Boolean) {
                 sink.u32(name)
                 sink.u32(args.size().toUInt())
                 for (a in args) sink.u32(a)
+            }
+            is IrWidthType -> {
+                sink.u8(kTagWidth or nullBit(t.nullable))
+                sink.u8(t.width)
+                sink.u8(if (t.unsigned) 0 else 1)
             }
             is IrByrefType -> {
                 val elem = type(t.elem, tps)

@@ -1,0 +1,6 @@
+[module]
+name = "widths-app"
+kind = "app"
+
+[dependencies]
+widths-lib = { path = "../widths-lib" }

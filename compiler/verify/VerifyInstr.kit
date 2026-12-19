@@ -32,6 +32,11 @@ private fun checkKind(vc: VerifyContext, r: Int, want: TypeKind, role: String, i
     if (!checkReg(vc, r, role)) return false
     if (want == TypeKind.Void) return true
     val got = regType(vc, r)
+    if (got is IrWidthType) {  // only `mov` to its carrier gives it to typed ops
+        vc.error("$role %${vc.fn!!.regs[r].name} has constrained type ${got.render()}, move it to " +
+            "${got.carrier().render()} first")
+        return false
+    }
     val gotKind = verifyTypeKindOf(got)
     val fits = if (isDst) verifyWidens(want, gotKind) else verifyWidens(gotKind, want)
     if (!fits && !(want == TypeKind.Ref && verifyKnownRef(vc.ctx, got))) {
@@ -73,6 +78,13 @@ private fun checkErrorEdges(vc: VerifyContext, ins: ImgInstr, ci: ImgCall) {
         vc.error("error register %${vc.fn!!.regs[err].name} has type ${regType(vc, err).render()}, " +
             "expected ref or ref<Error>")
     }
+}
+
+// A `mov` between a constrained integer and exactly its storage type, either way.
+private fun isWidthStorageMove(from: IrType, to: IrType): Boolean = when {
+    from is IrWidthType -> !from.nullable && verifyTypeEquals(from.storage(), to)
+    to is IrWidthType -> !to.nullable && verifyTypeEquals(to.storage(), from)
+    else -> false
 }
 
 private fun checkNoImm(vc: VerifyContext, ins: ImgInstr) {
@@ -177,7 +189,8 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
         Shape.Mov -> {
             checkNoImm(vc, ins)
             if (checkReg(vc, ins.dst, "destination") && checkReg(vc, ins.a, "source") &&
-                !verifyIsSubtype(vc, regType(vc, ins.a), regType(vc, ins.dst))) {
+                !verifyIsSubtype(vc, regType(vc, ins.a), regType(vc, ins.dst)) &&
+                !isWidthStorageMove(regType(vc, ins.a), regType(vc, ins.dst))) {
                 vc.error("mov between different types (${regType(vc, ins.dst).render()} <- ${regType(vc, ins.a).render()})")
             }
         }
@@ -241,7 +254,7 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
             if (checkReg(vc, ins.a, "switch scrutinee")) {
                 val got = regType(vc, ins.a)
                 val gk = verifyTypeKindOf(got)
-                if (gk != TypeKind.U32 && !verifyWidens(gk, TypeKind.I32)) {
+                if (got is IrWidthType || (gk != TypeKind.U32 && !verifyWidens(gk, TypeKind.I32))) {
                     vc.error("switch scrutinee %${fn.regs[ins.a].name} has type ${got.render()}, expected i32/u32/char")
                 }
             }
@@ -400,6 +413,8 @@ private fun verifyRefOp(vc: VerifyContext, ins: ImgInstr) {
                     vc.error("'ref.view' destination must be a byref to a struct, got ${dt.render()}")
                 } else if (verifyStructHasRefs(vc, (dt.elem as IrStructType).name)) {
                     vc.error("'ref.view' cannot view bytes as ${dt.elem.render()}, which holds references")
+                } else if (verifyStructHasWidths(vc, (dt.elem as IrStructType).name)) {
+                    vc.error("'ref.view' cannot view bytes as ${dt.elem.render()}, which holds constrained integers")
                 }
             }
         }
@@ -596,6 +611,10 @@ private fun verifyTypeOp(vc: VerifyContext, ins: ImgInstr) {
     val target = fn.typeOps[ins.imm]
     if (!verifyIsRef(target) || verifyIsUntypedRef(target)) {
         vc.error("'${ins.info.name}' target type must be a typed ref, got ${target.render()}")
+        return
+    }
+    if (verifyMentionsWidth(target)) {
+        vc.error("'${ins.info.name}' cannot name a constrained integer type, got ${target.render()}")
         return
     }
     if (!checkTypeWf(vc, target, ins.info.name)) return
@@ -807,6 +826,10 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
             vc.error("type argument ${ta.render()} is not a register type")
             return
         }
+        if (verifyMentionsWidth(ta)) {
+            vc.error("type argument ${ta.render()} is a constrained integer type")
+            return
+        }
         if (!checkTypeWf(vc, ta, "type argument")) return
     }
 
@@ -937,6 +960,10 @@ private fun verifyClosureNew(vc: VerifyContext, ins: ImgInstr) {
     for (ta in ci.typeArgs) {
         if (!verifyIsRegisterType(ta) || verifyIsByref(ta)) {
             vc.error("type argument ${ta.render()} is not a register type")
+            return
+        }
+        if (verifyMentionsWidth(ta)) {
+            vc.error("type argument ${ta.render()} is a constrained integer type")
             return
         }
         if (!checkTypeWf(vc, ta, "type argument")) return

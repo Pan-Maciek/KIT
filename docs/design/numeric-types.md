@@ -75,6 +75,8 @@ val e = truncate<UInt3>(value) // low three bits
   logical widths across module boundaries. Reject boxing, erased overload
   collisions or runtime type tests that would lose their meaning until supported.
   No per-width runtime primitive family or general refinement types are required.
+  A function type naming a width is excluded from generic arguments and type
+  tests as well, since a run-time test could not tell widths apart.
 
 ## Numeric enums and flags
 

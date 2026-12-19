@@ -1,0 +1,40 @@
+package bits
+
+import kit.core.*
+
+struct Packed(val a: UInt3, val b: Int5, val c: Int13?)
+
+class Counter(var n: UInt13) {
+    fun bump(by: UInt13): UInt13 {
+        n += by
+        return n
+    }
+}
+
+var seed: UInt3 = 6
+var last: Int9? = null
+
+fun pick(x: UInt3): String = "u3"
+
+fun pick(x: UInt4): String = "u4"
+
+fun pick(x: UInt8): String = "u8"
+
+trait Stage {
+    fun step(x: Int7): Int7
+    fun step(x: Int33): Int33
+    fun twice(x: Int7): Int7 = step(step(x))
+}
+
+class Adder(val by: Int7) : Stage {
+    override fun step(x: Int7): Int7 = x + by
+    override fun step(x: Int33): Int33 = x + 1
+}
+
+fun adder(by: Int7): (Int7) -> Int7 {
+    var total: Int7 = 0
+    return { x ->
+        total += by
+        x + total
+    }
+}

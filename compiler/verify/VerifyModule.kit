@@ -607,17 +607,20 @@ private fun verifyStruct(vc: VerifyContext, st: ImgStruct) {
     val refs = ArrayList<ULong>()
     structRefSlots(vc, st.name, 0uL, refs, 0)
     if (!refs.isEmpty() && st.align != 8u) vc.error("struct '${st.name}' holds references, so its alignment must be 8")
-    if (refs.isEmpty()) return
+    // Nor may one overlap a constrained integer, which other bytes could put out of range.
+    if (refs.isEmpty() && !verifyStructHasWidths(vc, st.name)) return
     for (i in 0..<st.fields.size()) {
         val a = st.fields[i]
         val aAt = a.offset.toULong()
         val aEnd = aAt + verifyFieldSize(vc, a.type)
         for (k in i + 1..<st.fields.size()) {
             val b = st.fields[k]
-            if (!fieldHoldsRefs(vc, a.type) && !fieldHoldsRefs(vc, b.type)) continue
+            val holdsRefs = fieldHoldsRefs(vc, a.type) || fieldHoldsRefs(vc, b.type)
+            if (!holdsRefs && !fieldHoldsWidths(vc, a.type) && !fieldHoldsWidths(vc, b.type)) continue
             val bAt = b.offset.toULong()
             if (aAt < bAt + verifyFieldSize(vc, b.type) && bAt < aEnd) {
-                vc.error("struct fields ${st.name}.${a.name} and ${b.name} overlap, and one of them holds a reference")
+                vc.error("struct fields ${st.name}.${a.name} and ${b.name} overlap, and one of them holds " +
+                    (if (holdsRefs) "a reference" else "a constrained integer"))
             }
         }
     }
@@ -657,6 +660,23 @@ private fun verifyGenericStruct(vc: VerifyContext, st: ImgStruct) {
 
 private fun fieldHoldsRefs(vc: VerifyContext, t: IrType): Boolean =
     verifyIsRef(t) || (t is IrStructType && verifyStructHasRefs(vc, t.name))
+
+private fun fieldHoldsWidths(vc: VerifyContext, t: IrType): Boolean =
+    t is IrWidthType || (t is IrStructType && verifyStructHasWidths(vc, t.name))
+
+// Whether struct type `name` holds a constrained integer, here or in a nested struct.
+fun verifyStructHasWidths(vc: VerifyContext, name: String): Boolean = structHasWidths(vc, name, 0)
+
+private fun structHasWidths(vc: VerifyContext, name: String, depth: Int): Boolean {
+    val idx = vc.findStruct(name)
+    if (idx < 0 || depth > 64) return false
+    for (f in vc.img.structs[idx].fields) {
+        val ft = f.type
+        if (ft is IrWidthType) return true
+        if (ft is IrStructType && structHasWidths(vc, ft.name, depth + 1)) return true
+    }
+    return false
+}
 
 // The bytes a struct field of closed type `t` takes (0 for an unknown struct).
 private fun verifyFieldSize(vc: VerifyContext, t: IrType): ULong {
@@ -777,7 +797,7 @@ private fun verifyBox(vc: VerifyContext, c: ImgClass, bo: IrType, structNames: H
     val isStruct = bo is IrStructType && !bo.nullable
     if (bo is IrStructType && !isStruct) vc.error("$what holds ${bo.render()}, not a value type")
     else if (isStruct && IrQualName.parse((bo as IrStructType).name).base !in structNames) vc.error("$what holds unknown ${bo.render()}")
-    else if (!isStruct && (!verifyIsStructFieldType(bo) || verifyIsNullable(bo))) vc.error("$what holds ${bo.render()}, not a value type")
+    else if (!isStruct && (bo is IrWidthType || !verifyIsStructFieldType(bo) || verifyIsNullable(bo))) vc.error("$what holds ${bo.render()}, not a value type")
     // A generic struct's box is generic in the same (unbounded) parameters and holds `struct<S<#P0, ...>>` in its own.
     var generic = false
     if (isStruct) {

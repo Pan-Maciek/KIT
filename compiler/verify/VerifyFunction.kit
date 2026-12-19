@@ -103,6 +103,10 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
             }
         }
         if (hasWide) vc.error("extern function cannot take or return structs or byrefs")
+        // Native code would not keep a value within its width.
+        var hasWidth = verifyMentionsWidth(fn.ret)
+        for (r in fn.regs) if (verifyMentionsWidth(r.type)) hasWidth = true
+        if (hasWidth) vc.error("extern function cannot take or return constrained integers")
         if (!fn.typeParams.isEmpty()) vc.error("extern function cannot be generic")
         if (!fn.captures.isEmpty()) vc.error("extern function cannot have captures")
         if (fn.regs.size() != fn.numParams) vc.error("extern function cannot declare local registers")

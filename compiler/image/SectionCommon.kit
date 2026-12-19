@@ -129,6 +129,7 @@ private fun typeHasNamedParam(t: IrType): Boolean = when (t) {
         false
     }
     is IrByrefType -> typeHasNamedParam(t.elem)
+    is IrWidthType -> false
     is IrStructType -> {
         if (t.name.indexOf('<') < 0) return false
         for (a in IrQualName.parse(t.name).args) if (typeHasNamedParam(a)) return true
@@ -184,6 +185,7 @@ fun canonicalType(t: IrType, tps: ArrayList<IrTypeParam>): IrType? = when (t) {
             }
         }
     }
+    is IrWidthType -> t
     is IrByrefType -> {
         val e = canonicalType(t.elem, tps)
         if (e == null) null else IrByrefType(e)

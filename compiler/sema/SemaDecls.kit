@@ -377,6 +377,11 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             if (rt.isFallible() && !inst) checker.errorChecks.declare(fn, decl, rt)
         }
         else if (!decl.exprBody || decl.isExternal || decl.isAbstract) fn.ret = tc.unitT
+        if (decl.isExternal) {  // native code would not keep a value within its width
+            var bad = mentionsWidth(fn.ret!!)
+            for (p in fn.params) if (mentionsWidth(p.type)) bad = true
+            if (bad) checker.error(decl.loc, "an 'external' function cannot take or return constrained integers")
+        }
         if (decl.bindingKind == BindingKind.C) {
             for (p in fn.params) if (!p.type.isNumeric() && !p.type.isBorrowedBuffer() && !p.type.isNativePointer())
                 checker.error(decl.loc, "unsupported @C parameter type ${p.type.name()}")

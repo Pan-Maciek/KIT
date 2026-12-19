@@ -833,3 +833,62 @@ function 'main': stale effect summary (stored 0, inferred 16)
 function 'leaf': stale effect summary (stored 0, inferred 16)
 == effects.reservedBit
 function 'main': stale effect summary (stored 64, inferred 0)
+== widths.valid
+ok
+== widths.otherWidth
+function 'f', block 'entry', `%x = mov %y`: mov between different types (u3 <- u4)
+== widths.toCarrier
+function 'f', block 'entry', `%w = mov %x`: mov between different types (u32 <- u3)
+== widths.fromCarrier
+function 'f', block 'entry', `%x = mov %w`: mov between different types (u3 <- u32)
+== widths.otherSign
+function 'f', block 'entry', `%w = mov %x`: mov between different types (i8 <- u3)
+== widths.signedness
+function 'f', block 'entry', `%w = mov %x`: mov between different types (i3 <- u3)
+== widths.implicitLift
+function 'f', block 'entry', `%o = mov %x`: mov between different types (u3? <- u3)
+== widths.operand
+function 'f', block 'entry', `%w = add.u32 %x, %x`: first operand %x has constrained type u3, move it to u32 first
+function 'f', block 'entry', `%w = add.u32 %x, %x`: second operand %x has constrained type u3, move it to u32 first
+== widths.destination
+function 'f', block 'entry', `%x = add.u32 %w, %w`: destination %x has constrained type u3, move it to u32 first
+== widths.print
+function 'f', block 'entry', `print.i32 %x`: operand %x has constrained type u3, move it to u32 first
+== widths.const
+function 'f', block 'entry', `%x = const.i32 100`: destination %x has constrained type u3, move it to u32 first
+== widths.switch
+function 'f', block 'entry', `switch %x, done, []`: switch scrutinee %x has type u3, expected i32/u32/char
+== widths.argument
+function 'f', block 'entry', `call g[u3](%y)`: argument 1 %y has type u4, expected u3
+== widths.otherSignature
+function 'f', block 'entry', `call g[u8](%y)`: unresolved call to 'g'
+== widths.liftOther
+function 'f', block 'entry', `%o = opt.lift %x`: operand %x has type u3, expected u4
+== widths.return
+function 'f', block 'entry', `ret %x`: return value %x has type u3, expected u4
+== widths.fieldStore
+function 'f', block 'entry', `field.store.u8 %c, C::f, %y`: value operand %y has type u4, expected u3
+function 'f', block 'entry', `field.store.u8 %c, C::f, %z`: value operand %z has type u32, expected u3
+function 'f', block 'entry', `%y = field.load.u8 %c, C::f`: destination %y has type u4, expected u3
+== widths.globalStore
+function 'f', block 'entry', `global.store.i16 g, %v`: value operand %v has type i16, expected i9
+== widths.optionalGlobal
+global 'g' has type u3?
+== widths.typeArgument
+load: corrupt image: types: invalid type argument in type 2
+== widths.arrayElement
+load: corrupt image: types: invalid array element type in type 2
+== widths.nestedTypeArgument
+load: corrupt image: types: invalid type argument in type 3
+== widths.box
+box 'UInt3.__box' holds u3, not a value type
+box 'UInt3.__box' must implement Any and have no superclass
+== widths.typeTest
+function 'f', block 'entry', `%b = is.type %x, ref<fn<(u3) -> void>>`: 'is.type' cannot name a constrained integer type, got ref<fn<(u3) -> void>>
+== widths.extern
+function 'g': intrinsic 'exit' requires (i32): void
+function 'g': extern function cannot take or return constrained integers
+== widths.overlap
+struct fields S.a and b overlap, and one of them holds a constrained integer
+== widths.byteView
+function 'f', block 'entry', `%r = ref.view %bytes, %at`: 'ref.view' cannot view bytes as struct<W>, which holds constrained integers

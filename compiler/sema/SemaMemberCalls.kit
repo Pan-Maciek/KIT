@@ -51,6 +51,11 @@ class MemberCallChecker(val body: BodyChecker) {
             checker.error(m.typeArgs[0].loc, "'asRef' cannot view bytes as ${t.name()}, which holds references")
             return tc.errorT
         }
+        if (t.cls.structHasWidths) {  // any bytes would have to be a value of the width
+            checker.error(m.typeArgs[0].loc,
+                "'asRef' cannot view bytes as ${t.name()}, which holds constrained integers")
+            return tc.errorT
+        }
         if (!body.require(m.args[0], tc.intT)) return tc.errorT
         m.builtin = Builtin.StructView
         return t

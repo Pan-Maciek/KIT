@@ -157,7 +157,23 @@ fun verifyReservedTypeName(name: String): Boolean = when (name) {
     "void", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64",
     "f64", "bool", "char", "ref", "fn", "struct", "byref",
     "Array", "ImmutableArray", "ReadOnlyArray" -> true
-    else -> false
+    else -> irWidthOf(name) != 0
+}
+
+// Whether `t` is a constrained integer, or a function or array type naming one (class and struct
+// type arguments are checked where the type is).
+fun verifyMentionsWidth(t: IrType): Boolean {
+    if (t is IrWidthType) return true
+    if (t is IrRefType) {
+        val inner = t.inner
+        return inner != null && verifyMentionsWidth(inner)
+    }
+    if (t is IrArrayType) return verifyMentionsWidth(t.elem)
+    if (t is IrFuncType) {
+        for (p in t.params) if (verifyMentionsWidth(p)) return true
+        return verifyMentionsWidth(t.ret)
+    }
+    return false
 }
 
 fun verifyPrimitiveName(name: String): Boolean = primitiveTypeKind(name) != null
@@ -165,7 +181,8 @@ fun verifyPrimitiveName(name: String): Boolean = primitiveTypeKind(name) != null
 // An optional value (`i32?`) has a kind of its own, unlike every stored one, so no op
 // but the `opt.*`, `.t` and register moves takes one.
 fun verifyIsOptValue(t: IrType): Boolean =
-    (t is IrNamed && t.nullable && verifyPrimitiveName(t.text)) || (t is IrStructType && t.nullable)
+    (t is IrNamed && t.nullable && verifyPrimitiveName(t.text)) || (t is IrStructType && t.nullable) ||
+        (t is IrWidthType && t.nullable)
 
 fun verifyTypeKindOf(t: IrType): TypeKind = when (t) {
     is IrNamed ->
@@ -178,6 +195,8 @@ fun verifyTypeKindOf(t: IrType): TypeKind = when (t) {
     is IrByrefType -> TypeKind.Byref
     is IrArrayType -> TypeKind.Ref
     is IrFuncType -> TypeKind.Ref
+    // The kind it is stored as; only `mov` and the ops that keep the type take it as that.
+    is IrWidthType -> if (t.nullable) TypeKind.Opt else primitiveTypeKind(t.storage().text)!!
 }
 
 fun verifyWidens(fromKind: TypeKind, toKind: TypeKind): Boolean {
@@ -233,6 +252,7 @@ fun verifyIsNullable(t: IrType): Boolean = when (t) {
     is IrArrayType -> t.nullable
     is IrFuncType -> t.nullable
     is IrStructType -> t.nullable
+    is IrWidthType -> t.nullable
     else -> false
 }
 
@@ -284,6 +304,7 @@ fun verifyWithNullable(t: IrType, n: Boolean): IrType = when (t) {
     is IrArrayType -> if (t.nullable == n) t else IrArrayType(t.name, t.elem, n)
     is IrFuncType -> if (t.nullable == n) t else IrFuncType(t.params, t.ret, n, t.fallible)
     is IrStructType -> if (t.nullable == n) t else IrStructType(t.name, n)
+    is IrWidthType -> if (t.nullable == n) t else IrWidthType(t.width, t.unsigned, n)
     else -> t
 }
 
@@ -372,7 +393,7 @@ fun verifyRefFunc(params: ArrayList<IrType>, ret: IrType, fallible: Boolean): Ir
     IrRefType(IrFuncType(params, ret, false, fallible), false)
 
 fun verifyStoredType(t: IrType): IrType =
-    if (verifyIsNarrowKind(verifyTypeKindOf(t))) IrNamed("i32", false) else t
+    if (t !is IrWidthType && verifyIsNarrowKind(verifyTypeKindOf(t))) IrNamed("i32", false) else t
 
 fun verifyTypeHasParams(t: IrType): Boolean = when (t) {
     is IrParamType -> true
@@ -392,6 +413,7 @@ fun verifyTypeHasParams(t: IrType): Boolean = when (t) {
         false
     }
     is IrByrefType -> verifyTypeHasParams(t.elem)
+    is IrWidthType -> false
     is IrStructType -> {
         if (t.name.indexOf('<') < 0) return false
         for (a in IrQualName.parse(t.name).args) if (verifyTypeHasParams(a)) return true
@@ -425,6 +447,7 @@ fun verifyTypeEquals(a: IrType, b: IrType): Boolean {
     }
     if (a is IrStructType && b is IrStructType) return a.name == b.name && a.nullable == b.nullable
     if (a is IrByrefType && b is IrByrefType) return verifyTypeEquals(a.elem, b.elem)
+    if (a is IrWidthType && b is IrWidthType) return a == b
     return false
 }
 
@@ -486,6 +509,7 @@ private fun verifyTypeSubstWork(t: IrType, args: ArrayList<IrType>, tps: ArrayLi
             IrNamed(IrQualName(parts.base, outArgs).render(), t.nullable)
         }
     }
+    is IrWidthType -> t
     is IrByrefType -> {
         val e = verifyTypeSubst(t.elem, args, tps)
         if (e == null) null else IrByrefType(e)
@@ -551,6 +575,7 @@ private fun verifyCanonicalParamWork(t: IrType, tps: ArrayList<IrTypeParam>): Ir
             IrNamed(IrQualName(parts.base, outArgs).render(), t.nullable)
         }
     }
+    is IrWidthType -> t
     is IrByrefType -> IrByrefType(verifyCanonicalParam(t.elem, tps))
     is IrStructType -> {
         if (t.name.indexOf('<') < 0) return t
@@ -617,6 +642,9 @@ fun verifyStorageClass(ctx: ArrayList<IrTypeParam>?, t: IrType): TypeKind {
 fun verifyElementSpelling(t: IrType): String = imgUnwrapRef(t).render()
 
 fun wfError(vc: VerifyContext, t: IrType): String? {
+    if (t is IrWidthType) {
+        return if (irWidthOf(t.nonNull().render()) == t.width) null else "is not a constrained integer width"
+    }
     if (t is IrParamType) {
         val ctx = vc.ctx
         if (ctx == null || paramNameIndex(t.name, ctx) == null) {
@@ -636,6 +664,7 @@ fun wfError(vc: VerifyContext, t: IrType): String? {
             if (!verifyIsRegisterType(a) || verifyIsByref(a)) {
                 return "has type argument ${a.render()}, which is not a register type"
             }
+            if (verifyMentionsWidth(a)) return "has constrained integer type argument ${a.render()}"
             val ae = wfError(vc, a)
             if (ae != null) return ae
         }
@@ -652,6 +681,7 @@ fun wfError(vc: VerifyContext, t: IrType): String? {
     if (verifyIsArray(t)) {
         val elem = verifyArrayElem(t)
         if (verifyIsByref(elem)) return "is an array of byrefs"
+        if (verifyMentionsWidth(elem)) return "is an array of constrained integers"
         return wfError(vc, elem)
     }
     if (t is IrRefType) {
@@ -728,6 +758,7 @@ private fun wfClassWithArgs(vc: VerifyContext, cname: String, text: String): Str
         if (!verifyIsRegisterType(a) || verifyIsByref(a)) {
             return "has type argument ${a.render()}, which is not a register type"
         }
+        if (verifyMentionsWidth(a)) return "has constrained integer type argument ${a.render()}"
         val ae = wfError(vc, a)
         if (ae != null) return ae
     }
@@ -771,6 +802,8 @@ fun checkTypeParams(vc: VerifyContext, tps: ArrayList<IrTypeParam>, owner: Strin
 }
 
 fun verifyIsAssignable(from: IrType, to: IrType): Boolean {
+    // Widths never widen implicitly, not even to their carriers.
+    if (from is IrWidthType || to is IrWidthType) return verifyTypeEquals(from, to)
     val fk = verifyTypeKindOf(from)
     val tk = verifyTypeKindOf(to)
     if (fk != tk) return verifyWidens(fk, tk)

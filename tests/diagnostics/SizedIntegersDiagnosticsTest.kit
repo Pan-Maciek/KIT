@@ -44,46 +44,89 @@ fun constrainedIntegerErrors() {
     assertRejects("fun f() { val a: UInt3 = 1; val b: UInt4 = a }", "type mismatch")
     assertRejects("fun f() { val a: Int3 = 1; val b: Int = a }", "type mismatch")
     assertRejects("fun f() { val a: UInt3 = 1; val b: Any = a }", "type mismatch")
-    assertRejects("fun f() { val x: UInt3 = 0; val xs = arrayOf(x) }", "arrays of UInt3")
-    assertRejects("fun <T> id(t: T): T = t\nfun f() { val x: Int3 = 1; id(x) }", "cannot be used as a type argument")
-    assertRejects("fun f(x: UInt3) {}", "only supported as a local variable type")
-    assertRejects("fun f() = truncate<Int3>(1)", "cannot infer the return type")
-    assertRejects("fun f() { val x: UInt3 = 1; val g = { x.toInt() } }", "cannot capture")
     assertRejects("fun f() { val a: Int3 = 1; val b: Int4 = 1; a + b }", "cannot be applied")
     assertRejects("fun f() { val a: UInt3 = 1; val b: UInt4 = 1; a / b }", "cannot be applied")
     assertRejects("fun f() { val a: Int3 = 1; a shl a }", "type mismatch")
     assertRejects("fun f() { val a: UInt3 = 1; a ushr 1 }", "unresolved infix function")
     assertRejects("fun f() { val a: Int3 = 1; a % 4 }", "out of range for Int3")
-    assertRejects("fun f() { val a: Array<Int3> = arrayOf() }", "only supported as a local variable type")
     assertRejects("fun f() { truncate<Int3>(true) }", "requires an integer operand")
     assertRejects("fun f() { truncate<Double>(1) }", "requires an integer destination")
+    assertRejects("fun f(x: UInt3<Int>) {}", "type 'UInt3' does not take type arguments")
 }
 
 @Test
-fun nullableConstrainedIntegerErrors() {
-    assertRejects("fun f(x: UInt3?) {}", "only supported as a local variable type")
-    assertRejects("fun f(): UInt3? = null", "only supported as a local variable type")
-    assertRejects("class C(val p: UInt3?)", "only supported as a local variable type")
-    assertRejects("val g: UInt3? = null", "only supported as a local variable type")
-    assertRejects("import kit.collection.*\nfun f() { val xs = ArrayList<UInt3?>() }", "only supported as a local variable type")
-    assertRejects("fun f() = 1 as? UInt3", "cannot infer the return type")
-    assertRejects("class C { val p = 1 as? UInt3 }", "cannot infer the type of property")
+fun constrainedDeclarationsKeepTheirWidth() {
+    assertThat(compileDiagnostics(
+        "class C(var a: UInt3, val b: Int13?)\n" +
+            "struct S(val a: UInt63, val b: Int1?)\n" +
+            "var g: UInt5 = 1\n" +
+            "val h: Int33? = null\n" +
+            "fun inferred() = truncate<Int3>(1)\n" +
+            "fun safe() = 1 as? UInt3\n" +
+            "fun f(x: UInt3, y: UInt4?): Int7 { var v: Int7 = 1; val g = { v += 1; x.toInt() }; g(); return v }\n"
+    )).isEqualTo("")
+    assertRejects("fun f(x: UInt3) {}\nfun g(x: UInt4) { f(x) }", "expected UInt3, found UInt4")
+    assertRejects("fun f(x: UInt3) {}\nfun g(x: UInt8) { f(x) }", "expected UInt3, found UInt8")
+    assertRejects("fun f(x: UInt3): UInt4 = x", "type mismatch")
+    assertRejects("class C(var a: UInt3)\nfun f(c: C, x: UInt4) { c.a = x }", "type mismatch")
+    assertRejects("var g: UInt3 = 8", "out of range for UInt3")
+    assertRejects("fun f(x: UInt3) {}\nfun f(x: UInt3) {}", "conflicting overloads")
+    assertRejects("val f: (UInt3) -> Unit = {}\nfun g(h: (UInt8) -> Unit) {}\nfun k() { g(f) }", "type mismatch")
     assertRejects("fun f() { val a: UInt3? = 1; val b: Any? = a }", "type mismatch")
     assertRejects("fun f() { val a: UInt3? = 1; val b: Int? = a }", "type mismatch")
     assertRejects("fun f() { val a: UInt3? = 1; val b: UInt4? = a }", "type mismatch")
-    assertRejects("fun f() { val a: UInt3? = 1; val g = { a } }", "cannot capture")
-    assertRejects("fun <T> id(t: T): T = t\nfun f() { val x: Int3? = 1; id(x) }", "cannot be used as a type argument")
-    assertRejects("fun f() { val x: Int3? = 1; val p = (x, 1) }", "cannot be used as a type argument")
-    assertRejects("fun f() { val xs = arrayOf(1 as? UInt3) }", "arrays of UInt3?")
     assertRejects("fun f(n: Int) { val x = n as? Int3; x + 1 }", "cannot be applied")
     assertRejects("fun f(n: Int) { val x = n as? Int3; x.toInt() }", "nullable receiver")
+    assertRejects("class C(val a: UInt3)\nfun f(c: C) { val x: Any = c.a }", "type mismatch")
 }
 
 @Test
-fun constrainedContainerErrors() {
-    assertRejects("import kit.collection.*\nfun f(x: List<UInt3>) {}", "only supported as a local variable type")
-    assertRejects("import kit.collection.*\nfun f() { val xs = ArrayList<UInt3>() }", "only supported as a local variable type")
-    assertRejects("fun f() { val xs = Array<Int13>(1) { 0 } }", "only supported as a local variable type")
+fun constrainedGenericErrors() {
+    val generic = "cannot be used as a type argument"
+    assertRejects("fun <T> id(t: T): T = t\nfun f() { val x: Int3 = 1; id(x) }", generic)
+    assertRejects("fun <T> id(t: T): T = t\nfun f(x: Int3?) { id(x) }", generic)
+    assertRejects("fun <T> id(t: T): T = t\nfun f() { id<UInt3>(1) }", generic)
+    assertRejects("fun f(x: Int3) { val p = (x, 1) }", generic)
+    assertRejects("class Cell<T>(val v: T)\nfun f(c: Cell<UInt3>) {}", generic)
+    assertRejects("class Cell<T>(val v: T)\nfun f(x: UInt3) { Cell(x) }", generic)
+    assertRejects("import kit.collection.*\nfun f(x: List<UInt3>) {}", generic)
+    assertRejects("import kit.collection.*\nfun f() { val xs = ArrayList<UInt3?>() }", generic)
+    assertRejects("import kit.collection.*\nfun f() { val m = HashMap<Int, UInt3>() }", generic)
+    assertRejects("import kit.collection.*\nfun f(x: List<(UInt3) -> Unit>) {}", generic)
+    assertRejects("fun <T> id(t: T): T = t\nfun f(g: (UInt3) -> Int) { id(g) }", generic)
+    assertRejects("fun <R> run1(g: () -> R): R = g()\nfun f() { run1 { truncate<UInt3>(1) } }", generic)
+    assertRejects("fun f() { val x: UInt3 = 0; val xs = arrayOf(x) }", "arrays of UInt3")
+    assertRejects("fun f() { val xs = arrayOf(1 as? UInt3) }", "arrays of UInt3?")
+    assertRejects("fun f() { val a: Array<Int3> = arrayOf() }", "arrays of Int3 are not supported")
+    assertRejects("fun f() { val xs = Array<Int13>(1) { 0 } }", "arrays of Int13")
+    assertRejects("fun f() { val xs = Array<Int13>(1) }", "arrays of Int13")
+    assertRejects("fun f() { val xs = Array(1) { truncate<Int13>(it) } }", "arrays of Int13")
+    assertRejects("fun f(x: ImmutableArray<UInt3?>) {}", "arrays of UInt3? are not supported")
+}
+
+@Test
+fun constrainedBoundaryErrors() {
+    val noType = "constrained integers have no run-time type"
+    assertRejects("fun f(a: Any) { a is UInt3 }", noType)
+    assertRejects("fun f(a: Any?) { a !is Int5? }", noType)
+    assertRejects("fun f(a: Any) { a as (UInt3) -> Unit }", noType)
+    assertRejects("fun f(a: Any) { a as? (Int) -> Int9 }", noType)
+    assertRejects("fun f(a: Any) { when (a) { is UInt3 -> {}\n else -> {} } }", noType)
+    assertRejects("@C(\"abs\") external fun abs(x: Int3): Int", "cannot take or return constrained integers")
+    assertRejects("@C(\"abs\") external fun abs(x: Int): UInt9", "cannot take or return constrained integers")
+    assertRejects(
+        "struct S(val a: UInt3, val b: Int)\nfun f(bytes: Array<UByte>) { bytes.asRef<S>(0) }",
+        "which holds constrained integers"
+    )
+    assertRejects(
+        "struct S(val a: UInt3)\nstruct T(val s: S)\nfun f(bytes: Array<UByte>) { bytes.asRef<T>(0) }",
+        "which holds constrained integers"
+    )
+    assertRejects(
+        "import kit.interop.*\n@StructLayout(LayoutKind.Explicit)\n" +
+            "struct S(@FieldOffset(0) val a: UInt3, @FieldOffset(0) val b: UInt8)",
+        "one of them holds a constrained integer"
+    )
 }
 
 @Test
@@ -100,7 +143,6 @@ fun checkedCastErrors() {
     assertRejects("fun f() { 1 as? UInt3? }", "'as?' needs a non-nullable integer target")
     assertRejects("fun f() { 1.5 as Int }", "requires a reference operand")
     assertRejects("fun f(a: Int?) { a as Int }", "requires a reference operand")
-    assertRejects("fun f(a: Any) { a is UInt3 }", "only supported as a local variable type")
     assertRejects("fun f() { val a: UInt4 = 1 as UInt3 }", "type mismatch")
     assertRejects("fun f() { val a: UInt3 = 1 as? UInt3 }", "type mismatch")
     // A cast converts the value; it does not narrow the operand's type.

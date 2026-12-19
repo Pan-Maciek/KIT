@@ -50,6 +50,7 @@ sealed trait IrType {
             is IrFuncType -> t.nullable
             is IrParamType -> t.nullable
             is IrStructType -> t.nullable
+            is IrWidthType -> t.nullable
             is IrByrefType -> false
         }
     }
@@ -60,6 +61,7 @@ sealed trait IrType {
         return when (t) {
             is IrParamType -> t.nullable
             is IrStructType -> t.nullable
+            is IrWidthType -> t.nullable
             is IrNamed -> t.nullable && isIrPrimitiveName(t.text)
             else -> false
         }
@@ -74,6 +76,7 @@ sealed trait IrType {
 
     fun isPrimitive(): Boolean {
         val t: IrType = this
+        if (t is IrWidthType) return !t.nullable
         return t is IrNamed && !t.nullable && isIrPrimitiveName(t.text)
     }
 
@@ -93,6 +96,7 @@ sealed trait IrType {
     // The op suffix for loads/stores of this storage type.
     fun storageSuffix(): String {
         val t: IrType = this
+        if (t is IrWidthType && !t.nullable) return t.storage().storageSuffix()
         if (t is IrNamed && !t.nullable) {
             return when (t.text) {
                 "i8" -> "i8"
@@ -113,6 +117,7 @@ sealed trait IrType {
     // The TypeKind modifier for storage ops of this type.
     fun storageMod(): TypeKind {
         val t: IrType = this
+        if (t is IrWidthType && !t.nullable) return t.storage().storageMod()
         if (t is IrNamed && !t.nullable) {
             val k = primitiveTypeKind(t.text)
             if (k != null) {
@@ -132,6 +137,49 @@ sealed trait IrType {
 internal fun isIrPrimitiveName(t: String): Boolean = when (t) {
     "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f64", "bool", "char" -> true
     else -> false
+}
+
+// The bits of the smallest integer of 8, 16, 32 or 64 bits that holds `width` bits.
+fun storageBits(width: Int): Int = if (width <= 8) 8 else if (width <= 16) 16 else if (width <= 32) 32 else 64
+
+// The width that `name` spells if it is a constrained integer type, such as
+// `i3` or `u33`; else 0. The standard widths are ordinary primitives.
+fun irWidthOf(name: String): Int {
+    if (name.length < 2 || name.length > 3) return 0
+    if (!name.startsWith("i") && !name.startsWith("u")) return 0
+    var width = 0
+    for (i in 1..<name.length) {
+        val digit = name.byteAt(i).toInt() - '0'.code
+        if (digit !in 0..9 || (i == 1 && digit == 0)) return 0
+        width = width * 10 + digit
+    }
+    return if (width >= 64 || width == 8 || width == 16 || width == 32) 0 else width
+}
+
+// `i13` or `u3`: an integer of `width` bits (signed or unsigned), stored in
+// `storage()`; `?` when nullable.
+class IrWidthType(val width: Int, val unsigned: Boolean, val nullable: Boolean) : IrType {
+    // The integer it is stored as.
+    fun storage(): IrNamed = intType(storageBits(width))
+
+    // The integer its arithmetic runs in.
+    fun carrier(): IrNamed = intType(if (width < 32) 32 else 64)
+
+    private fun intType(bits: Int): IrNamed = when (bits) {
+        8 -> if (unsigned) IrPrim.U8 else IrPrim.I8
+        16 -> if (unsigned) IrPrim.U16 else IrPrim.I16
+        32 -> if (unsigned) IrPrim.U32 else IrPrim.I32
+        else -> if (unsigned) IrPrim.U64 else IrPrim.I64
+    }
+
+    override fun nonNull(): IrType = if (nullable) IrWidthType(width, unsigned, false) else this
+    override fun render(): String = (if (unsigned) "u" else "i") + "$width" + (if (nullable) "?" else "")
+
+    override operator fun equals(other: IrType): Boolean =
+        other is IrWidthType && width == other.width && unsigned == other.unsigned && nullable == other.nullable
+
+    override fun hashCode(): ULong =
+        (width.toULong() * 4uL + (if (unsigned) 2uL else 0uL) + (if (nullable) 1uL else 0uL)) * 31uL + 8uL
 }
 
 // A primitive, `void`, `String`, `Any`, a class or a struct name; `?` when nullable.
@@ -422,6 +470,8 @@ object IrTypes {
                 return IrArrayType(name, parse(text.substring(name.length + 1, text.length - 1)), nullable)
             }
         }
+        val width = irWidthOf(text)
+        if (width != 0) return IrWidthType(width, text.startsWith("u"), nullable)
         return IrNamed(text, nullable)
     }
 }

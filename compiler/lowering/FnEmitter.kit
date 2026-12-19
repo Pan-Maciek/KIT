@@ -25,6 +25,18 @@ internal fun irBoxClassOf(ir: IrType): String {
     return "$name.__box"
 }
 
+// The ops that read or write numbers in an arithmetic type, rather than a value of exactly its own type.
+private fun computesNumbers(op: Opcode): Boolean = when (op) {
+    Opcode.Add, Opcode.Sub, Opcode.Mul, Opcode.Div, Opcode.Rem, Opcode.And, Opcode.Or, Opcode.Xor,
+    Opcode.Shl, Opcode.Shr, Opcode.Ushr, Opcode.Neg, Opcode.Not, Opcode.Eq, Opcode.Ne, Opcode.Lt,
+    Opcode.Le, Opcode.Gt, Opcode.Ge, Opcode.I32ToI64, Opcode.I64ToI32, Opcode.I32ToF64, Opcode.I64ToF64,
+    Opcode.F64ToI32, Opcode.F64ToI64, Opcode.I32ToI8, Opcode.I32ToU8, Opcode.I32ToI16, Opcode.I32ToU16,
+    Opcode.I32ToChar, Opcode.I32ToU32, Opcode.U32ToI32, Opcode.I64ToU64, Opcode.U64ToI64, Opcode.U32ToI64,
+    Opcode.U32ToU64, Opcode.U64ToU32, Opcode.U32ToF64, Opcode.U64ToF64, Opcode.F64ToU32, Opcode.F64ToU64,
+    Opcode.Hash -> true
+    else -> false
+}
+
 // Owns the function being built: register allocation and types, the current
 // block and the order blocks are emitted in, and the `!site` numbering. It
 // knows nothing about the AST.
@@ -203,12 +215,19 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
 
     internal fun emit(instr: IrInstr) {
         ensureOpen()
+        if (!emitThroughCarrier(instr)) append(instr)
+    }
+
+    private fun append(instr: IrInstr) {
         instr.loc = loc
         curBlock!!.add(instr)
     }
 
-    internal fun emitTerm(instr: IrInstr) {
+    internal fun emitTerm(input: IrInstr) {
         if (!open) return
+        val instr = if (input is IrSwitch && widthOf(input.scrutinee) != null)
+            IrSwitch(load(input.scrutinee), input.defaultLabel, input.cases)
+        else input
         instr.loc = loc
         val b = curBlock!!
         b.add(instr)
@@ -285,6 +304,26 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
     internal fun eMov(dst: String, src: String) {
         if (dst == src || dst.isEmpty() || src.isEmpty()) return
         val dstT = regTypes[dst]
+        // Between `T?` and `T` with a constrained integer on either side, convert the value as well.
+        if (dstT != null && isOptionalReg(dst) && !isNullableReg(src)) {
+            val payload = dstT.nonNull()
+            if ((payload is IrWidthType || widthOf(src) != null) && regTypes[src] != payload) {
+                val v = temp(payload)
+                eMov(v, src)
+                eUnary(irOp(Opcode.OptLift), dst, v)
+                return
+            }
+        }
+        val srcT = regTypes[src]
+        if (srcT != null && isOptionalReg(src) && !isNullableReg(dst)) {
+            val payload = srcT.nonNull()
+            if ((payload is IrWidthType || widthOf(dst) != null) && dstT != payload) {
+                val v = temp(payload)
+                eUnary(irOp(Opcode.OptUnwrap), v, src)
+                eMov(dst, v)
+                return
+            }
+        }
         var op = if (isNullableReg(src) && dstT != null && dstT.isNonNullRef()) irOp(Opcode.NonNull) else irOp(Opcode.Mov)
         if (isOptionalReg(dst) && !isNullableReg(src)) op = irOp(Opcode.OptLift)
         else if (isOptionalReg(src) && !isNullableReg(dst)) op = irOp(Opcode.OptUnwrap)
@@ -323,12 +362,143 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
         if (needsNonNull(r, want)) return asNonNull(r)
         if (r.isEmpty()) return r
         if (want.isOptional() && !isNullableReg(r)) {
+            val v = fitWidth(r, want.nonNull())
             val d = temp(want)
-            eUnary(irOp(Opcode.OptLift), d, r)
+            eUnary(irOp(Opcode.OptLift), d, v)
             return d
         }
-        if (isOptionalReg(r) && !want.isNullable()) return asNonNull(r)
-        return r
+        val v = if (isOptionalReg(r) && !want.isNullable()) asNonNull(r) else r
+        return fitWidth(v, want)
+    }
+
+    // `r` converted to `want` if one of the two is a constrained integer.
+    private fun fitWidth(r: String, want: IrType): String {
+        val have = regTypes[r] ?: return r
+        if (have == want || have.isNullable() || want.isNullable()) return r
+        if (have !is IrWidthType && want !is IrWidthType) return r
+        val d = temp(want)
+        eMov(d, r)
+        return d
+    }
+
+    // --- Constrained integers ---
+    // A register of a constrained width has exactly that IR type, so calls,
+    // returns, fields and globals keep it. Numbers are computed in the carrier:
+    // here operands are widened and normalized before each op that reads them,
+    // and results normalized and narrowed into the register.
+
+    private fun widthOf(r: String): IrWidthType? {
+        val t = regTypes[r]
+        return if (t is IrWidthType && !t.nullable) t else null
+    }
+
+    // Emits `instr` if it involves a constrained integer as a number; false otherwise.
+    private fun emitThroughCarrier(instr: IrInstr): Boolean {
+        if (instr is IrConst) {
+            val w = widthOf(instr.dst) ?: return false
+            val c = temp(w.carrier())
+            append(IrConst(c, instr.op, instr.imm))
+            store(instr.dst, c)
+            return true
+        }
+        if (instr is IrUnary && instr.op.op == Opcode.Mov) {
+            val from = widthOf(instr.a)
+            val to = widthOf(instr.dst)
+            if ((from == null && to == null) || regTypes[instr.a] == regTypes[instr.dst]) return false
+            if (from != null) {
+                val v = load(instr.a)
+                if (to != null) store(instr.dst, v)
+                else append(IrUnary(instr.dst, instr.op, v))
+            } else {
+                val c = temp(to!!.carrier())
+                append(IrUnary(c, instr.op, instr.a))
+                store(instr.dst, c)
+            }
+            return true
+        }
+        if (instr is IrUnary) {
+            if (!computesNumbers(instr.op.op) || (widthOf(instr.a) == null && widthOf(instr.dst) == null)) return false
+            val a = load(instr.a)
+            val w = widthOf(instr.dst)
+            if (w == null) {
+                append(IrUnary(instr.dst, instr.op, a))
+            } else {
+                val c = temp(w.carrier())
+                append(IrUnary(c, instr.op, a))
+                store(instr.dst, c)
+            }
+            return true
+        }
+        if (instr is IrBinary) {
+            val rhs = instr.b.reg
+            if (!computesNumbers(instr.op.op) || (widthOf(instr.a) == null && widthOf(instr.dst) == null &&
+                    (rhs == null || widthOf(rhs) == null))) return false
+            val a = load(instr.a)
+            val b = if (rhs == null) instr.b else IrOperand.reg(load(rhs))
+            val w = widthOf(instr.dst)
+            if (w == null) {
+                append(IrBinary(instr.dst, instr.op, a, b))
+            } else {
+                val c = temp(w.carrier())
+                append(IrBinary(c, instr.op, a, b))
+                store(instr.dst, c)
+            }
+            return true
+        }
+        if (instr is IrEffect && instr.op.op == Opcode.Print) {
+            val args = ArrayList<String>()
+            for (a in instr.args) args.add(load(a))
+            append(IrEffect(instr.op, args))
+            return true
+        }
+        return false
+    }
+
+    // `r` as a number: `r` itself, or a new carrier temp holding the value of
+    // a constrained integer. Its stored bits are not trusted to be in range.
+    private fun load(r: String): String {
+        val w = widthOf(r) ?: return r
+        val stored = temp(w.storage())
+        append(IrUnary(stored, irOp(Opcode.Mov), r))
+        var c = stored
+        if (w.storage() != w.carrier()) {
+            c = temp(w.carrier())
+            append(IrUnary(c, irOp(Opcode.Mov), stored))
+        }
+        normalize(c, w)
+        return c
+    }
+
+    // Keeps the low bits of carrier temp `c` and puts them in `dst`.
+    private fun store(dst: String, c: String) {
+        val w = widthOf(dst)!!
+        normalize(c, w)
+        val storage = w.storage()
+        var v = c
+        if (storageBits(w.width) < 32) {
+            var low = c
+            if (w.unsigned) {
+                low = temp(IrPrim.I32)
+                append(IrUnary(low, irOp(Opcode.U32ToI32), c))
+            }
+            v = temp(storage)
+            append(IrUnary(v, irConvertOp("i32", storage.render()), low))
+        }
+        append(IrUnary(dst, irOp(Opcode.Mov), v))
+    }
+
+    // Masks or sign-extends carrier register `c` to the width of `w`.
+    private fun normalize(c: String, w: IrWidthType) {
+        val wide = w.width > 32
+        val mod = if (w.unsigned) (if (wide) TypeKind.U64 else TypeKind.U32)
+            else if (wide) TypeKind.I64 else TypeKind.I32
+        if (w.unsigned) {
+            append(IrBinary(c, irOp(Opcode.And, mod), c, IrOperand.imm(IrIntImm(-1L ushr (64 - w.width)))))
+        } else {
+            val shift = IrOperand.imm(IrIntImm(((if (wide) 64 else 32) - w.width).toLong()))
+            append(IrBinary(c, irOp(Opcode.Shl, mod), c, shift))
+            append(IrBinary(c, irOp(Opcode.Shr, mod), c, shift))
+        }
     }
 
     internal fun site(): Int {
@@ -352,7 +522,7 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
     // Width-constrained locals use ordinary registers. Restore the canonical
     // carrier after each operation, before any enclosing expression reads it.
     internal fun wrapWidth(dst: String, t: SemType) {
-        if (t !is WidthType) return
+        if (t !is WidthType || widthOf(dst) != null) return  // a constrained register is normalized as written
         val mod = arithMod(t.kind)
         if (t.isUnsigned()) {
             eBinaryImm(irOp(Opcode.And, mod), dst, dst, IrIntImm(-1L ushr (64 - t.width)))

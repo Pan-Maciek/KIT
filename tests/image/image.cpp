@@ -555,3 +555,144 @@ TEST(image_c_interop_bindings) {
   REQUIRE(!mismatch);
   CHECK(contains(mismatch.error(), "signature mismatch for C symbol 'native_add'"));
 }
+
+// --- constrained integer widths --------------------------------------------------
+
+namespace {
+
+constexpr uint8_t kWidthTag = 26, kArrayTag = 18, kClassTag = 16, kNullableTag = 0x80;
+
+uint32_t get_u32(const std::vector<uint8_t>& b, std::size_t at) {
+  REQUIRE(at <= b.size() && b.size() - at >= 4);
+  uint32_t v = 0;
+  for (int i = 0; i < 4; ++i) v |= uint32_t{b[at + static_cast<std::size_t>(i)]} << (8 * i);
+  return v;
+}
+
+// The offset of every entry of the Types section: its tag byte.
+std::vector<std::size_t> type_entries(const std::vector<uint8_t>& b) {
+  const uint32_t sections = get_u32(b, 16);
+  for (uint32_t i = 0; i < sections; ++i) {
+    const std::size_t entry = image::kHeaderSize + i * image::kSectionEntrySize;
+    if (get_u32(b, entry) != static_cast<uint32_t>(image::SectionKind::Types)) continue;
+    std::size_t at = get_u32(b, entry + 8);
+    const uint32_t count = get_u32(b, at);
+    at += 4;
+    std::vector<std::size_t> out;
+    for (uint32_t t = 0; t < count; ++t) {
+      out.push_back(at);
+      const uint8_t tag = b[at++] & static_cast<uint8_t>(~kNullableTag);
+      if (tag == kClassTag || tag == 23 || tag == 20 || tag == 25) at += 4 + 4 + 4 * get_u32(b, at + 4);
+      else if (tag == 19) at += 8;
+      else if (tag == kArrayTag || tag == 21 || tag == 22 || tag == 24) at += 4;
+      else if (tag == kWidthTag) at += 2;
+    }
+    return out;
+  }
+  REQUIRE(false);
+  return {};
+}
+
+std::vector<uint8_t> widths_image() {
+  return compile_k_bytes(R"(
+struct P(val a: UInt3, val b: Int13?)
+class Box<T>(val v: T)
+fun f(x: UInt3): Int = x.toInt()
+fun f(x: UInt8): Int = 1000 + x.toInt()
+fun g(x: Int33?, y: Array<Int>, z: Box<Int>): UInt63 = 1
+fun main(): Int = f(truncate<UInt3>(5))
+)");
+}
+
+}  // namespace
+
+TEST(image_width_types_roundtrip) {
+  const std::vector<uint8_t> img = widths_image();
+  auto loaded = image::load(img);
+  if (!loaded) std::println(stderr, "  {}", loaded.error());
+  REQUIRE(loaded.has_value());
+  std::vector<std::string> sigs;
+  bool saw_optional = false;
+  for (const Function& fn : loaded->functions) {
+    if (fn.name == "f") sigs.push_back(fn.sig());
+    if (fn.name != "g") continue;
+    // Stored as the smallest same-signed integer, spelled with the logical width.
+    CHECK(fn.regs[0].type == Type::constrained(33, true).or_null());
+    CHECK(fn.regs[0].type.kind == TypeKind::I64);
+    CHECK(fn.ret == Type::constrained(63, false));
+    CHECK(fn.ret.kind == TypeKind::U64);
+    CHECK_EQ(to_string(fn.regs[0].type), std::string("i33?"));
+    saw_optional = true;
+  }
+  CHECK(saw_optional);
+  std::ranges::sort(sigs);
+  CHECK(sigs == (std::vector<std::string>{"[u3]", "[u8]"}));
+  CHECK(Type::constrained(3, false) != Type::u8());
+  CHECK(parse_type("u13").value() == Type::constrained(13, false));
+  CHECK(!parse_type("u64x").has_value());
+  CHECK(is_reserved_type_name("i7"));
+  CHECK(!is_reserved_type_name("i64x"));
+}
+
+// A host is not held to a width: the function normalizes what it reads.
+TEST(image_width_params_normalize_untrusted_values) {
+  auto loaded = image::load(widths_image());
+  REQUIRE(loaded.has_value());
+  Vm vm(*loaded);
+  Value arg{Type::constrained(3, false), 201};
+  auto res = vm.call("f[u3]", std::span(&arg, 1));
+  if (!res) std::println(stderr, "  {}", res.error());
+  REQUIRE(res.has_value());
+  CHECK_EQ(res->as_i32(), 1);
+  Value plain = Value{Type::u8(), 1};
+  CHECK(!vm.call("f[u3]", std::span(&plain, 1)).has_value());
+}
+
+TEST(image_width_types_rejected) {
+  const std::vector<uint8_t> img = widths_image();
+  std::size_t width_at = 0, array_at = 0, class_at = 0;
+  uint32_t width_index = 0;
+  const std::vector<std::size_t> entries = type_entries(img);
+  for (std::size_t i = 0; i < entries.size(); ++i) {
+    const uint8_t tag = img[entries[i]] & static_cast<uint8_t>(~kNullableTag);
+    if (tag == kWidthTag && width_at == 0) {
+      width_at = entries[i];
+      width_index = static_cast<uint32_t>(i);
+    }
+  }
+  for (std::size_t i = width_index + 1; i < entries.size(); ++i) {
+    if (img[entries[i]] == kArrayTag) array_at = entries[i];
+    if (img[entries[i]] == kClassTag && get_u32(img, entries[i] + 5) == 1) class_at = entries[i];
+  }
+  REQUIRE(width_at != 0);
+
+  auto rejects = [&](std::vector<uint8_t> b, std::string_view needle) {
+    fix_checksum(b);
+    auto r = image::load(b);
+    REQUIRE(!r.has_value());
+    CHECK(contains(r.error(), needle));
+  };
+  for (uint8_t width : {0, 8, 16, 32, 64, 200}) {
+    auto b = img;
+    b[width_at + 1] = width;
+    rejects(std::move(b), "invalid integer width");
+  }
+  {
+    auto b = img;
+    b[width_at + 2] = 2;
+    rejects(std::move(b), "invalid signedness");
+  }
+  // A width can be neither an array element nor a type argument.
+  REQUIRE(array_at != 0);
+  {
+    auto b = img;
+    put_u32(b, array_at + 1, width_index);
+    rejects(std::move(b), "invalid array element type");
+  }
+  REQUIRE(class_at != 0);
+  {
+    auto b = img;
+    put_u32(b, class_at + 9, width_index);
+    rejects(std::move(b), "invalid type argument");
+  }
+}

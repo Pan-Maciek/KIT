@@ -134,13 +134,28 @@ sealed trait SemType {
     fun name(): String = if (nullable) "${baseName()}?" else baseName()
 }
 
-// A local integer with narrower logical precision than its arithmetic carrier.
+// Whether `t` is a constrained integer, or a function or array type naming one.
+// Neither has a generic representation or a run-time type.
+internal fun mentionsWidth(t: SemType): Boolean {
+    if (t is WidthType) return true
+    if (t is ArrayType) return mentionsWidth(t.elem)
+    if (t is FuncType) {
+        for (p in t.params) if (mentionsWidth(p)) return true
+        return mentionsWidth(t.ret)
+    }
+    return false
+}
+
+// An integer with narrower logical precision than its arithmetic carrier.
 // Keep width in interning so distinct widths never become implicitly assignable.
 class WidthType(val id: Int, val kind: SemTypeKind, val width: Int, val nullable: Boolean) : SemType {
     override operator fun equals(other: SemType): Boolean =
         other is WidthType && kind == other.kind && width == other.width && nullable == other.nullable
     override fun hashCode(): ULong = (kind.ordinal.toULong() * 64uL + width.toULong()) * 2uL + (if (nullable) 1uL else 0uL)
     override fun baseName(): String = if (isUnsigned()) "UInt$width" else "Int$width"
+
+    // The bytes of the smallest same-signed integer that stores this width.
+    fun storageBytes(): Int = storageBits(width) / 8
 
     fun fits(magnitude: ULong, negative: Boolean): Boolean {
         if (isUnsigned()) return (!negative || magnitude == 0uL) && magnitude < (1uL shl width)
@@ -895,6 +910,9 @@ class ClassSym(
     var structAlign = 1
     // The struct holds references (in its own fields or nested structs), so the GC scans it.
     var structHasRefs = false
+    // The struct holds constrained integers (in its own fields or nested structs), so no bytes may be
+    // reinterpreted as it.
+    var structHasWidths = false
     // All-zero bytes are a valid value: no non-null reference, here or in a nested non-optional struct.
     var structZeroValid = true
     var layout: CheckState = CheckState.Pending

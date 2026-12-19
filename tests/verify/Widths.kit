@@ -1,0 +1,194 @@
+// Constrained integers (`i3`, `u33`): exact width identity, `mov` only to and
+// from the storage type, and no place a value could lose its width.
+
+import kit.collection.*
+import kit.core.*
+
+fun runWidths(s: Suite) {
+    widthsValid(s)
+    widthsMoves(s)
+    widthsArithmetic(s)
+    widthsSwitch(s)
+    widthsSignatures(s)
+    widthsStorage(s)
+    widthsGenericAndArray(s)
+    widthsBoxAndTypeOps(s)
+    widthsExtern(s)
+    widthsStructOverlap(s)
+}
+
+private fun widthsValid(s: Suite) {
+    val m = IrModule()
+    val st = IrStruct("S", 4, 2)
+    st.fields.add(IrStructField("a", ty("u3"), 0))
+    st.fields.add(IrStructField("b", ty("i13"), 2))
+    m.structs.add(st)
+    addClass(m, "C", "")
+    addField(m.classes[0], "f", "u33")
+    addField(m.classes[0], "o", "i5?")
+    m.globals.add(IrGlobal("g", ty("u9"), null))
+    val g = addBlock(addFun(m, "g", "u3", "x:u3", ""), "entry")
+    g.add(ret("x"))
+    val e = addBlock(addFun(m, "f", "u3", "x:u3; c:ref<C>", "r:u8; w:u32; y:u3; o:u3?; q:i5?; n:u33; z:u64; v:u9; h:u16"),
+        "entry")
+    e.add(mov("r", "x"))
+    e.add(mov("w", "r"))
+    e.add(mov("y", "r"))
+    e.add(IrUnary("o", irOpInfo("opt.lift"), "y"))
+    e.add(IrUnary("y", irOpInfo("opt.unwrap"), "o"))
+    e.add(call("y", "g", "u3", "y"))
+    e.add(fieldLoad("n", "field.load.i64", "c", "C", "f"))
+    e.add(fieldStore("field.store.i64", "c", "C", "f", "n"))
+    e.add(fieldLoad("q", "field.load.t", "c", "C", "o"))
+    e.add(mov("z", "n"))
+    e.add(IrGlobalLoad("v", irOpInfo("global.load.u16"), "g"))
+    e.add(IrGlobalStore(irOpInfo("global.store.u16"), "g", "v"))
+    e.add(ret("y"))
+    s.accepts("widths.valid", m)
+}
+
+// `f(x:u3, y:u4)` with `locals`, running `body`.
+private fun rejectsBody(s: Suite, name: String, needle: String, locals: String, body: IrInstr) {
+    val m = IrModule()
+    val e = addBlock(addFun(m, "f", "void", "x:u3; y:u4", locals), "entry")
+    e.add(body)
+    e.add(retVoid())
+    s.rejects(name, needle, m)
+}
+
+private fun widthsMoves(s: Suite) {
+    rejectsBody(s, "widths.otherWidth", "mov between different types (u3 <- u4)", "", mov("x", "y"))
+    rejectsBody(s, "widths.toCarrier", "mov between different types (u32 <- u3)", "w:u32", mov("w", "x"))
+    rejectsBody(s, "widths.fromCarrier", "mov between different types (u3 <- u32)", "w:u32", mov("x", "w"))
+    rejectsBody(s, "widths.otherSign", "mov between different types (i8 <- u3)", "w:i8", mov("w", "x"))
+    rejectsBody(s, "widths.signedness", "mov between different types (i3 <- u3)", "w:i3", mov("w", "x"))
+    rejectsBody(s, "widths.implicitLift", "mov between different types (u3? <- u3)", "o:u3?", mov("o", "x"))
+}
+
+private fun widthsArithmetic(s: Suite) {
+    rejectsBody(s, "widths.operand", "has constrained type u3, move it to u32 first", "w:u32",
+        bin("w", "add.u32", "x", "x"))
+    rejectsBody(s, "widths.destination", "has constrained type u3, move it to u32 first", "w:u32",
+        bin("x", "add.u32", "w", "w"))
+    rejectsBody(s, "widths.print", "has constrained type u3", "", IrEffect(irOpInfo("print.i32"), items("x")))
+    rejectsBody(s, "widths.const", "has constrained type u3", "", constInt("x", "const.i32", 100L))
+}
+
+private fun widthsSwitch(s: Suite) {
+    val m = IrModule()
+    val f = addFun(m, "f", "void", "x:u3", "")
+    val e = addBlock(f, "entry")
+    val done = addBlock(f, "done")
+    e.add(IrSwitch("x", "done", ArrayList<IrSwitchCase>()))
+    done.add(retVoid())
+    s.rejects("widths.switch", "switch scrutinee %x has type u3", m)
+}
+
+private fun widthsSignatures(s: Suite) {
+    val m = IrModule()
+    addBlock(addFun(m, "g", "void", "x:u3", ""), "entry").add(retVoid())
+    val e = addBlock(addFun(m, "f", "u4", "y:u4", ""), "entry")
+    e.add(call("", "g", "u3", "y"))
+    e.add(ret("y"))
+    s.rejects("widths.argument", "has type u4, expected u3", m)
+
+    val link = IrModule()
+    addBlock(addFun(link, "g", "void", "x:u3", ""), "entry").add(retVoid())
+    val l = addBlock(addFun(link, "f", "void", "y:u8", ""), "entry")
+    l.add(call("", "g", "u8", "y"))
+    l.add(retVoid())
+    s.rejects("widths.otherSignature", "unresolved call to 'g'", link)
+
+    rejectsBody(s, "widths.liftOther", "has type u3, expected u4", "o:u4?", IrUnary("o", irOpInfo("opt.lift"), "x"))
+
+    val r = IrModule()
+    addBlock(addFun(r, "f", "u4", "x:u3", ""), "entry").add(ret("x"))
+    s.rejects("widths.return", "return value %x has type u3, expected u4", r)
+}
+
+private fun widthsStorage(s: Suite) {
+    val m = IrModule()
+    val c = addClass(m, "C", "")
+    addField(c, "f", "u3")
+    val e = addBlock(addFun(m, "f", "void", "c:ref<C>; y:u4; z:u32", ""), "entry")
+    e.add(fieldStore("field.store.u8", "c", "C", "f", "y"))
+    e.add(fieldStore("field.store.u8", "c", "C", "f", "z"))
+    e.add(fieldLoad("y", "field.load.u8", "c", "C", "f"))
+    e.add(retVoid())
+    s.rejects("widths.fieldStore", "value operand %y has type u4, expected u3", m)
+    s.also("value operand %z has type u32, expected u3")
+    s.also("destination %y has type u4, expected u3")
+
+    val g = IrModule()
+    g.globals.add(IrGlobal("g", ty("i9"), null))
+    val ge = addBlock(addFun(g, "f", "void", "v:i16", ""), "entry")
+    ge.add(IrGlobalStore(irOpInfo("global.store.i16"), "g", "v"))
+    ge.add(retVoid())
+    s.rejects("widths.globalStore", "value operand %v has type i16, expected i9", g)
+
+    val o = IrModule()
+    o.globals.add(IrGlobal("g", ty("u3?"), null))
+    s.rejects("widths.optionalGlobal", "has type u3?", o)
+}
+
+private fun widthsGenericAndArray(s: Suite) {
+    val m = IrModule()
+    val box = addClass(m, "Box", "")
+    box.typeParams.add(IrTypeParam("T", null, false))
+    addBlock(addFun(m, "f", "void", "x:ref<Box<u3>>", ""), "entry").add(retVoid())
+    s.rejects("widths.typeArgument", "load: corrupt image: types: invalid type argument", m)
+
+    val a = IrModule()
+    addBlock(addFun(a, "f", "void", "x:ref<Array<u13>>", ""), "entry").add(retVoid())
+    s.rejects("widths.arrayElement", "load: corrupt image: types: invalid array element type", a)
+
+    val n = IrModule()
+    val b = addClass(n, "Box", "")
+    b.typeParams.add(IrTypeParam("T", null, false))
+    addBlock(addFun(n, "f", "void", "x:ref<Box<ref<fn<(u3) -> void>>>>", ""), "entry").add(retVoid())
+    s.rejects("widths.nestedTypeArgument", "types: invalid type argument", n)
+}
+
+private fun widthsBoxAndTypeOps(s: Suite) {
+    val m = IrModule()
+    val any = addInterface(m, "Any")
+    any.typeParams.clear()
+    val box = addClass(m, "UInt3.__box", "")
+    addField(box, "value", "u3")
+    box.boxOf = ty("u3")
+    box.boxField = "value"
+    s.rejects("widths.box", "box 'UInt3.__box' holds u3, not a value type", m)
+
+    val c = IrModule()
+    val e = addBlock(addFun(c, "f", "void", "x:ref", "b:bool"), "entry")
+    e.add(IrTypeOp("b", irOpInfo("is.type"), "x", ty("ref<fn<(u3) -> void>>")))
+    e.add(retVoid())
+    s.rejects("widths.typeTest", "'is.type' cannot name a constrained integer type", c)
+}
+
+private fun widthsExtern(s: Suite) {
+    val m = IrModule()
+    val f = IrFunction("g", ty("void"), BindingKind.Intrinsic)
+    f.bindingName = "exit"
+    f.params.addAll(regs("x:u3"))
+    m.functions.add(f)
+    s.rejects("widths.extern", "extern function cannot take or return constrained integers", m)
+}
+
+private fun widthsStructOverlap(s: Suite) {
+    val m = IrModule()
+    val st = IrStruct("S", 4, 4)
+    st.fields.add(IrStructField("a", ty("u3"), 0))
+    st.fields.add(IrStructField("b", ty("u32"), 0))
+    m.structs.add(st)
+    s.rejects("widths.overlap", "one of them holds a constrained integer", m)
+
+    val v = IrModule()
+    val w = IrStruct("W", 1, 1)
+    w.fields.add(IrStructField("a", ty("u3"), 0))
+    v.structs.add(w)
+    val e = addBlock(addFun(v, "f", "void", "bytes:ref<Array<u8>>; at:i32", "r:byref<struct<W>>"), "entry")
+    e.add(IrBinary("r", irOpInfo("ref.view"), "bytes", IrOperand.reg("at")))
+    e.add(retVoid())
+    s.rejects("widths.byteView", "which holds constrained integers", v)
+}

@@ -366,6 +366,7 @@ internal fun imgSetNullable(t: IrType, nullable: Boolean): IrType {
         is IrArrayType -> IrArrayType(t.name, t.elem, true)
         is IrFuncType -> IrFuncType(t.params, t.ret, true, t.fallible)
         is IrParamType -> IrParamType(t.name, true)
+        is IrWidthType -> IrWidthType(t.width, t.unsigned, true)
         else -> t
     }
 }
@@ -429,7 +430,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                         corrupt("types: argument of type $i is not an earlier type")
                     }
                     val a = types[ai.toInt()]
-                    if (!isRegisterType(a)) {
+                    if (!isRegisterType(a) || verifyMentionsWidth(a)) {
                         corrupt("types: invalid type argument in type $i")
                     }
                     args.add(imgUnwrapRef(a))
@@ -464,6 +465,18 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                 types.add(IrRefType(null, nullable))
                 continue
             }
+            if (tag == kTagWidth) {
+                val width = r.u8()
+                val signed = r.u8()
+                if (width !in 1..<64 || width == 8 || width == 16 || width == 32) {
+                    corrupt("types: invalid integer width $width in type $i")
+                }
+                if (signed > 1) {
+                    corrupt("types: invalid signedness $signed in type $i")
+                }
+                types.add(IrWidthType(width, signed == 0, nullable))
+                continue
+            }
             val prim = primitiveName(tag)
             if (prim != null) {
                 types.add(IrNamed(prim, nullable))
@@ -479,7 +492,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                     corrupt("types: element of type $i is not an earlier type")
                 }
                 val e = types[elemIdx.toInt()]
-                if (isVoidType(e)) {
+                if (isVoidType(e) || verifyMentionsWidth(e)) {
                     corrupt("types: invalid array element type in type $i")
                 }
                 val arrName = when (tag) {

@@ -12,6 +12,17 @@ class Reachability(val prog: Program) {
     private val globalQueue = ArrayList<GlobalSym>()
 
     var usesCell = false
+    // The constrained integer types of captured `var`s: each has a cell class of its own.
+    val widthCells = ArrayList<WidthType>()
+
+    private fun noteCell(t: SemType) {
+        if (t !is WidthType) {
+            usesCell = true
+            return
+        }
+        for (w in widthCells) if (w === t) return
+        widthCells.add(t)
+    }
 
     fun has(c: ClassSym): Boolean = c in classes
     fun has(f: FunSym): Boolean = f in funs
@@ -240,7 +251,7 @@ class Reachability(val prog: Program) {
                 val sym = s.sym
                 if (sym != null) {
                     mark(sym.type)
-                    if (sym.boxed) usesCell = true
+                    if (sym.boxed) noteCell(sym.type)
                 }
                 walk(s.init)
             }
@@ -248,7 +259,7 @@ class Reachability(val prog: Program) {
                 for (n in s.names) {
                     val sym = n.sym ?: continue
                     mark(sym.type)
-                    if (sym.boxed) usesCell = true
+                    if (sym.boxed) noteCell(sym.type)
                     mark(n.prop!!.owner)
                 }
                 walk(s.init)
@@ -379,7 +390,7 @@ class Reachability(val prog: Program) {
                 for (p in e.paramSyms) mark(p.type)
                 for (c in e.captures) {
                     mark(c.type)
-                    if (c.boxed) usesCell = true
+                    if (c.boxed) noteCell(c.type)
                 }
                 walk(e.body)
             }

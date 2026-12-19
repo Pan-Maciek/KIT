@@ -46,7 +46,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
                 return tc.errorT
             }
             if (!builtinArity(c, 1)) return tc.errorT
-            val dest = checker.typeRes.resolveLocalType(c.typeArgs[0])
+            val dest = checker.resolveType(c.typeArgs[0])
             if (dest.isError()) return tc.errorT
             if (!dest.isInteger()) {
                 checker.error(c.typeArgs[0].loc, "'truncate' requires an integer destination")
@@ -151,7 +151,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
                     "cannot infer the element type of 'arrayOf'; add a type argument, as in 'arrayOf<String>()'")
                 return tc.errorT
             }
-            if (fin is WidthType || fin.isUnit() || fin.isNothing()) {
+            if (mentionsWidth(fin) || fin.isUnit() || fin.isNothing()) {
                 checker.error(c.loc, "arrays of ${fin.name()} are not supported")
                 return tc.errorT
             }
@@ -259,6 +259,11 @@ class BuiltinCallChecker(val body: BodyChecker) {
                 var zeroed: SemType? = null
                 if (c.typeArgs.size() == 1) zeroed = checker.resolveType(c.typeArgs[0])
                 else if (expected != null && expected is ArrayType) zeroed = expected.elem
+                if (zeroed != null && mentionsWidth(zeroed)) {
+                    checkAllArgs(c, tc.intT)
+                    checker.error(c.loc, "arrays of ${zeroed.name()} are not supported")
+                    return tc.errorT
+                }
                 if (zeroed != null && zeroed is StructType && !zeroed.nullable && !zeroed.cls.structZeroValid) {
                     checkAllArgs(c, tc.intT)
                     checker.error(c.loc,
@@ -333,7 +338,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
             if (p != null) return p
             val fin = elem
             if (fin.isError()) return tc.errorT
-            if (fin is WidthType || fin.isUnit() || fin.isNothing()) {
+            if (mentionsWidth(fin) || fin.isUnit() || fin.isNothing()) {
                 checker.error(c.loc, "arrays of ${fin.name()} are not supported")
                 return tc.errorT
             }

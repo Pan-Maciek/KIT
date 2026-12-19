@@ -12,6 +12,23 @@ internal fun cellClassName(program: Program): String {
     return "${program.irPrefixOfModule(emit)}__kit_cell"
 }
 
+// A constrained integer cannot be the type argument of `__kit_cell`, so a cell
+// holding one (or its optional) has a class of its own, in module `module` of a
+// separate compilation.
+internal fun widthCellName(program: Program, module: Int?, t: WidthType): String {
+    val prefix = if (module == null) "" else program.irPrefixOfModule(module)
+    val spelled = irTypeOf(t).nonNull().render()
+    return "${prefix}__kit_cell.$spelled" + if (t.nullable) ".opt" else ""
+}
+
+private fun addWidthCell(mod: IrModule, added: HashSet<String>, name: String, t: WidthType) {
+    if (!added.add(name)) return
+    val cell = IrClass(name, false, false, null)
+    cell.fields.add(IrField("v", irTypeOf(t), false))
+    cell.meta = IrMeta(Visibility.Public, GeneratedKind.Cell, "", "")
+    mod.classes.add(cell)
+}
+
 internal fun byrefIr(t: SemType): IrType = IrByrefType(irTypeValueOf(t))
 
 // A fallible main has a trapping entry wrapper. Source queries refer to its body.
@@ -45,12 +62,25 @@ fun lowerProgram(program: Program): IrModule {
         cell.meta = IrMeta(Visibility.Public, GeneratedKind.Cell, "", "")
         mod.classes.add(cell)
     }
+    val widthCells = HashSet<String>()
+    for (t in reach.widthCells) addWidthCell(mod, widthCells, widthCellName(program, program.emitModule, t), t)
     val emittedGlobals = ArrayList<GlobalSym>()
     for (g in program.globals) {
         if (!reach.has(g) || !program.emits(g.loc.fileId)) continue
         val t = g.type!!
-        val stored = if (inGlobalCell(t)) program.types.arrayOf(t) else t
-        val ig = IrGlobal(g.ir(), irTypeValueOf(stored), IrDeclTarget(IrQualName.simple(globalInitName(program, g)), IrSignature(ArrayList<IrType>())))
+        // An optional constrained integer is in a cell, as an array cannot hold one.
+        val widthCell = t is WidthType && t.nullable
+        if (widthCell) {
+            val module = if (program.emitModule == null) null else program.moduleOf(g.loc.fileId)
+            addWidthCell(mod, widthCells, widthCellName(program, module, t as WidthType), t)
+        }
+        val stored: IrType = if (widthCell) {
+            val module = if (program.emitModule == null) null else program.moduleOf(g.loc.fileId)
+            IrRefType(IrNamed(widthCellName(program, module, t as WidthType), false), false)
+        } else {
+            irTypeValueOf(if (inGlobalCell(t)) program.types.arrayOf(t) else t)
+        }
+        val ig = IrGlobal(g.ir(), stored, IrDeclTarget(IrQualName.simple(globalInitName(program, g)), IrSignature(ArrayList<IrType>())))
         ig.meta = globalMeta(program, g)
         mod.globals.add(ig)
         emittedGlobals.add(g)

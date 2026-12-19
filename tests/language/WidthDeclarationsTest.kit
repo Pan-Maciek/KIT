@@ -1,0 +1,338 @@
+// Constrained integer widths in fields, parameters, return types, globals and
+// captures.
+
+package language.width_declarations
+
+import kit.collection.*
+import kit.core.*
+import kit.test.*
+
+private struct Widths(
+    val s1: Int1, val u1: UInt1, val s3: Int3, val u3: UInt3, val s7: Int7, val u7: UInt7,
+    val s9: Int9, val u9: UInt9, val s13: Int13, val u13: UInt13, val s31: Int31, val u31: UInt31,
+    val s33: Int33, val u33: UInt33, val s63: Int63, val u63: UInt63
+)
+
+private struct OptionalWidths(
+    val s1: Int1?, val u3: UInt3?, val s7: Int7?, val u9: UInt9?, val s13: Int13?, val u31: UInt31?,
+    val s33: Int33?, val u63: UInt63?
+)
+
+private class Fields(
+    var s1: Int1, var u3: UInt3, var s7: Int7, var u9: UInt9, var s13: Int13, var u31: UInt31,
+    var s33: Int33, var u63: UInt63
+) {
+    var o3: Int3? = null
+    var small: UInt3 = 5
+    val fixed: UInt7 = 100
+}
+
+private struct One1(val v: Int1)
+private struct One3(val v: UInt3)
+private struct One7(val v: Int7)
+private struct One9(val v: UInt9)
+private struct One13(val v: Int13)
+private struct One31(val v: UInt31)
+private struct One33(val v: Int33)
+private struct One63(val v: UInt63)
+
+@Test
+fun storageSizes() {
+    assertThat(sizeOf<One1>()).isEqualTo(1)
+    assertThat(sizeOf<One3>()).isEqualTo(1)
+    assertThat(sizeOf<One7>()).isEqualTo(1)
+    assertThat(sizeOf<One9>()).isEqualTo(2)
+    assertThat(sizeOf<One13>()).isEqualTo(2)
+    assertThat(sizeOf<One31>()).isEqualTo(4)
+    assertThat(sizeOf<One33>()).isEqualTo(8)
+    assertThat(sizeOf<One63>()).isEqualTo(8)
+    assertThat(alignOf<One1>()).isEqualTo(1)
+    assertThat(alignOf<One13>()).isEqualTo(2)
+    assertThat(alignOf<One31>()).isEqualTo(4)
+    assertThat(alignOf<One63>()).isEqualTo(8)
+    // Four 1-byte, four 2-byte, two 4-byte and four 8-byte fields, in order.
+    assertThat(sizeOf<Widths>()).isEqualTo(56)
+    assertThat(alignOf<Widths>()).isEqualTo(8)
+}
+
+private fun extremes(): Widths = Widths(
+    -1, 1, -4, 7, -64, 127, -256, 511, -4096, 8191, -1073741824, 2147483647,
+    -4294967296, 8589934591, -4611686018427387904, 9223372036854775807
+)
+
+@Test
+fun structFields() {
+    val a = extremes()
+    assertThat(a.s1.toInt()).isEqualTo(-1)
+    assertThat(a.u1.toInt()).isEqualTo(1)
+    assertThat(a.s3.toInt()).isEqualTo(-4)
+    assertThat(a.u3.toInt()).isEqualTo(7)
+    assertThat(a.s7.toInt()).isEqualTo(-64)
+    assertThat(a.u7.toInt()).isEqualTo(127)
+    assertThat(a.s9.toInt()).isEqualTo(-256)
+    assertThat(a.u9.toInt()).isEqualTo(511)
+    assertThat(a.s13.toInt()).isEqualTo(-4096)
+    assertThat(a.u13.toInt()).isEqualTo(8191)
+    assertThat(a.s31.toInt()).isEqualTo(-1073741824)
+    assertThat(a.u31.toLong()).isEqualTo(2147483647L)
+    assertThat(a.s33.toLong()).isEqualTo(-4294967296L)
+    assertThat(a.u33.toLong()).isEqualTo(8589934591L)
+    assertThat(a.s63.toLong()).isEqualTo(-4611686018427387904L)
+    assertThat(a.u63.toLong()).isEqualTo(9223372036854775807L)
+    assertThat(a == extremes()).isTrue()
+    assertThat(a.hashCode() == extremes().hashCode()).isTrue()
+    assertThat(a == Widths(
+        a.s1, a.u1, a.s3, 6, a.s7, a.u7, a.s9, a.u9, a.s13, a.u13, a.s31, a.u31, a.s33, a.u33, a.s63, a.u63
+    )).isFalse()
+}
+
+@Test
+fun optionalStructFields() {
+    val none = OptionalWidths(null, null, null, null, null, null, null, null)
+    val some = OptionalWidths(-1, 7, -64, 511, -4096, 2147483647, -4294967296, 9223372036854775807)
+    assertThat(none.s1 == null).isTrue()
+    assertThat(none.u63 == null).isTrue()
+    assertThat(some.s1 == -1).isTrue()
+    assertThat(some.u3 == 7).isTrue()
+    assertThat(some.s7 == -64).isTrue()
+    assertThat(some.u9 == 511).isTrue()
+    assertThat(some.s13 == -4096).isTrue()
+    assertThat(some.u31 == 2147483647).isTrue()
+    assertThat(some.s33 == -4294967296).isTrue()
+    assertThat(some.u63 == 9223372036854775807).isTrue()
+    assertThat(none == OptionalWidths(null, null, null, null, null, null, null, null)).isTrue()
+    assertThat(some == OptionalWidths(some.s1, some.u3, some.s7, some.u9, some.s13, some.u31, some.s33, some.u63))
+        .isTrue()
+    assertThat(some == none).isFalse()
+    assertThat(some == OptionalWidths(some.s1, null, some.s7, some.u9, some.s13, some.u31, some.s33, some.u63))
+        .isFalse()
+}
+
+@Test
+fun classFields() {
+    val c = Fields(0, 7, 63, 511, 4095, 2147483647, 4294967295, 9223372036854775807)
+    assertThat(c.fixed.toInt()).isEqualTo(100)
+    assertThat(c.small.toInt()).isEqualTo(5)
+    assertThat(c.o3 == null).isTrue()
+    c.s1 += -1
+    c.u3 += 1
+    c.s7 += 1
+    c.u9 += 2
+    c.s13 += 1
+    c.u31 += 1
+    c.s33 += 1
+    c.u63 += 1
+    c.o3 = -4
+    assertThat(c.s1.toInt()).isEqualTo(-1)
+    assertThat(c.u3.toInt()).isEqualTo(0)
+    assertThat(c.s7.toInt()).isEqualTo(-64)
+    assertThat(c.u9.toInt()).isEqualTo(1)
+    assertThat(c.s13.toInt()).isEqualTo(-4096)
+    assertThat(c.u31.toInt()).isEqualTo(0)
+    assertThat(c.s33.toLong()).isEqualTo(-4294967296L)
+    assertThat(c.u63.toLong()).isEqualTo(0L)
+    assertThat(c.o3 == -4).isTrue()
+    c.u3--
+    c.s7++
+    assertThat(c.u3.toInt()).isEqualTo(7)
+    assertThat(c.s7.toInt()).isEqualTo(-63)
+}
+
+private struct PackedByte(val a: UInt3, val b: Int5)
+
+@Test
+fun wrapperInCollections() {
+    val all = ArrayList<PackedByte>()
+    for (i in 0..<64) all.add(PackedByte(truncate<UInt3>(i), truncate<Int5>(i)))
+    var sum = 0
+    for (p in all) sum += p.a.toInt() * 100 + p.b.toInt()
+    assertThat(sum).isEqualTo(22368)
+    assertThat(all[9] == PackedByte(1, 9)).isTrue()
+    assertThat(all.contains(PackedByte(7, -1))).isTrue()
+
+    val array = Array<PackedByte>(8) { PackedByte(truncate<UInt3>(it), -1) }
+    assertThat(array[7].a.toInt()).isEqualTo(7)
+    assertThat(array[7].b.toInt()).isEqualTo(-1)
+
+    val map = HashMap<PackedByte, PackedByte>()
+    for (p in all) map[p] = PackedByte(p.a, 0)
+    assertThat(map.size()).isEqualTo(32)
+    assertThat(map[PackedByte(3, -13)]?.a == 3).isTrue()
+}
+
+private fun sum(a: Int3, b: UInt5, c: Int33): Long = a.toLong() + b.toLong() + c.toLong()
+private fun next(x: UInt3): UInt3 = x + 1
+private fun maybeNext(x: Int7?): Int7? = if (x == null) null else x + 1
+private fun inferred(n: Int) = truncate<Int3>(n)
+
+private fun which(x: UInt3): String = "UInt3"
+private fun which(x: UInt4): String = "UInt4"
+private fun which(x: UInt8): String = "UInt8"
+private fun which(x: Int3): String = "Int3"
+private fun which(x: UInt3?): String = "UInt3?"
+
+private class Meter(val limit: UInt9) {
+    fun clamp(x: UInt9): UInt9 = if (x.toInt() > limit.toInt()) limit else x
+}
+
+@Test
+fun parametersAndReturns() {
+    assertThat(sum(-4, 31, 4294967295)).isEqualTo(4294967322L)
+    assertThat(next(7).toInt()).isEqualTo(0)
+    assertThat(next(next(3)).toInt()).isEqualTo(5)
+    assertThat(maybeNext(null) == null).isTrue()
+    assertThat(maybeNext(63) == -64).isTrue()
+    assertThat(inferred(4).toInt()).isEqualTo(-4)
+    assertThat(Meter(300).clamp(511).toInt()).isEqualTo(300)
+    assertThat(Meter(300).clamp(12).toInt()).isEqualTo(12)
+}
+
+@Test
+fun overloadsByWidth() {
+    val a: UInt3 = 1
+    val b: UInt4 = 1
+    val c: UInt8 = 1
+    val d: Int3 = 1
+    val e: UInt3? = if (a == 1) 1 else null   // not a smart cast
+    assertThat(which(a)).isEqualTo("UInt3")
+    assertThat(which(b)).isEqualTo("UInt4")
+    assertThat(which(c)).isEqualTo("UInt8")
+    assertThat(which(d)).isEqualTo("Int3")
+    assertThat(which(e)).isEqualTo("UInt3?")
+}
+
+private trait Codec {
+    fun tag(x: UInt3): String
+    fun tag(x: UInt8): String
+    fun step(x: Int7): Int7
+    fun twice(x: Int7): Int7 = step(step(x))
+    fun echo(x: UInt13?): UInt13? = x
+}
+
+private class Plus(val by: Int7) : Codec {
+    override fun tag(x: UInt3): String = "narrow"
+    override fun tag(x: UInt8): String = "byte"
+    override fun step(x: Int7): Int7 = x + by
+}
+
+private class Times : Codec {
+    override fun tag(x: UInt3): String = "3"
+    override fun tag(x: UInt8): String = "8"
+    override fun step(x: Int7): Int7 = x * 2
+    override fun echo(x: UInt13?): UInt13? = null
+}
+
+@Test
+fun virtualMethods() {
+    val codecs = arrayOf<Codec>(Plus(60), Times())
+    assertThat(codecs[0].tag(truncate<UInt3>(1))).isEqualTo("narrow")
+    assertThat(codecs[0].tag(truncate<UInt8>(1))).isEqualTo("byte")
+    assertThat(codecs[1].tag(truncate<UInt3>(1))).isEqualTo("3")
+    assertThat(codecs[1].tag(truncate<UInt8>(1))).isEqualTo("8")
+    assertThat(codecs[0].twice(10).toInt()).isEqualTo(2)
+    assertThat(codecs[1].twice(40).toInt()).isEqualTo(32)
+    assertThat(codecs[0].echo(8191) == 8191).isTrue()
+    assertThat(codecs[1].echo(8191) == null).isTrue()
+}
+
+private var counter: UInt3 = 6
+private var lastSeen: Int9? = null
+private val origin: Int33 = -4294967296
+private var missing: UInt63? = 9223372036854775807
+
+@Test
+fun globals() {
+    counter += 3
+    assertThat(counter.toInt()).isEqualTo(1)
+    assertThat(lastSeen == null).isTrue()
+    lastSeen = -256
+    assertThat(lastSeen == -256).isTrue()
+    lastSeen = null
+    assertThat(lastSeen == null).isTrue()
+    assertThat(origin.toLong()).isEqualTo(-4294967296L)
+    assertThat(missing == 9223372036854775807).isTrue()
+    missing = null
+    assertThat(missing == null).isTrue()
+}
+
+private fun apply(f: (Int7) -> Int7, x: Int7): Int7 = f(x)
+
+private fun accumulator(start: UInt5): (UInt5) -> UInt5 {
+    var total = start
+    return { x ->
+        total += x
+        total
+    }
+}
+
+@Test
+fun captures() {
+    val by: Int7 = 63
+    var hits: UInt3 = 7
+    var last: Int5? = null
+    val bump: (Int7) -> Int7 = { x ->
+        hits += 1
+        last = -16
+        x + by
+    }
+    assertThat(apply(bump, 1).toInt()).isEqualTo(-64)
+    assertThat(hits.toInt()).isEqualTo(0)
+    assertThat(last == -16).isTrue()
+    val add = accumulator(30)
+    assertThat(add(1).toInt()).isEqualTo(31)
+    assertThat(add(1).toInt()).isEqualTo(0)
+}
+
+// Hot enough to be recompiled with optimizations while running.
+private fun churn(c: Fields, rounds: Int): Long {
+    var u: UInt3 = 0
+    var s: Int13 = 0
+    var total = 0L
+    for (i in 0..<rounds) {
+        u += 3
+        s -= 5
+        c.u9 = c.u9 + 7
+        c.s33 = c.s33 + 4294967295
+        total += u.toLong() + s.toLong() + c.u9.toLong() + next(u).toLong() + (c.s33.toLong() % 1000)
+    }
+    return total
+}
+
+private fun churnModel(rounds: Int): Long {
+    var total = 0L
+    var u9 = 0L
+    var s33 = 0L
+    for (i in 1..rounds) {
+        val u = (3 * i).toLong() % 8L
+        val s = (((-5 * i + 4096).toLong() % 8192L) + 8192L) % 8192L - 4096L
+        u9 = (u9 + 7) % 512
+        s33 = (((s33 + 4294967295L + 4294967296L) % 8589934592L) + 8589934592L) % 8589934592L - 4294967296L
+        total += u + s + u9 + (u + 1) % 8 + (s33 % 1000)
+    }
+    return total
+}
+
+@Test
+fun optimizedCodeKeepsWidths() {
+    val expected = churnModel(20000)
+    for (i in 0..<5) assertThat(churn(Fields(0, 0, 0, 0, 0, 0, 0, 0), 20000)).isEqualTo(expected)
+}
+
+@Test
+fun castsOfSmartCastIntegers() {
+    val values = arrayOf<Any>(7, 300, -1)
+    var converted = 0
+    for (a in values) {
+        if (a is Int) {
+            assertThat((a as? UInt3) == null).isEqualTo(a != 7)
+            assertThat((a as? UInt8) == null).isEqualTo(a != 7)
+            assertThat((a as? Long) == a.toLong()).isTrue()
+            if (a == 7) {
+                assertThat((a as UInt3).toInt()).isEqualTo(7)
+                assertThat((a as UInt8).toInt()).isEqualTo(7)
+                converted++
+            }
+        }
+    }
+    assertThat(converted).isEqualTo(1)
+}

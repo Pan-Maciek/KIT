@@ -11,7 +11,8 @@ fun irTypeOf(t: SemType): IrType {
     return built
 }
 
-internal fun computeIrType(t: SemType, tps: ArrayList<TypeParamSym>?): IrType = when (t.kind) {
+internal fun computeIrType(t: SemType, tps: ArrayList<TypeParamSym>?): IrType =
+    if (t is WidthType) IrWidthType(t.width, t.isUnsigned(), t.nullable) else when (t.kind) {
     SemTypeKind.Int, SemTypeKind.Char, SemTypeKind.Int8, SemTypeKind.Long, SemTypeKind.UInt8,
     SemTypeKind.Short, SemTypeKind.UShort, SemTypeKind.UInt, SemTypeKind.ULong,
     SemTypeKind.Double, SemTypeKind.Boolean -> IrNamed(t.kind.irName, t.nullable)
@@ -91,7 +92,8 @@ internal fun irInnerTypeIn(t: SemType, tps: ArrayList<TypeParamSym>?): IrType {
             IrFuncType(params, irRegTypeIn(t.ret, tps), flag, t.errors != null)
         }
         is RangeType -> IrNamed("void", flag)
-        is SimpleType, is WidthType -> IrNamed(t.kind.irName, flag)
+        is SimpleType -> IrNamed(t.kind.irName, flag)
+        is WidthType -> IrWidthType(t.width, t.isUnsigned(), flag)
     }
 }
 

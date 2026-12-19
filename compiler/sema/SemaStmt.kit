@@ -164,13 +164,13 @@ class StmtChecker(val body: BodyChecker) {
 
     internal fun checkVarDecl(v: VarDeclStmt) {
         val tn = v.typeNode
-        val declared = if (tn != null) checker.typeRes.resolveLocalType(tn) else null
+        val declared = if (tn != null) checker.resolveType(tn) else null
         val t = body.checkExpr(v.init, declared)
         val varType = if (declared != null) {
             body.require(v.init, declared)
             declared
         } else {
-            if (t is WidthType) t else body.inferDeclType(t, v.loc, "the type of", v.name)
+            body.inferDeclType(t, v.loc, "the type of", v.name)
         }
         val sym = checker.newVar(v.name, varType, v.isVal, v.loc)
         if (v.isRef && !varType.isError()) {

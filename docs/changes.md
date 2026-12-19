@@ -269,6 +269,17 @@ Changing the binary `.kimg` format requires updating the Kit writer in
 [ImagePrinter.kit](../compiler/image/ImagePrinter.kit)), and the image tests
 (`build/kit_tests image_`, which includes `kit ir inspect` output).
 
+## Constrained integer widths
+
+[The IR rules](internals/ir.md#constrained-integers) are the contract. `WidthType`
+([Types.kit](../compiler/sema/Types.kit)) lowers to `IrWidthType`; `mentionsWidth` marks the
+places sema excludes. `FnEmitter.emitThroughCarrier` converts between a width register and its
+carrier, so lowering code can treat widths like other integers: a new op that computes numbers
+goes into `computesNumbers`. Temps holding intermediate bits must have carrier types.
+`VerifyTypes.kit` and `VerifyInstr.kit` check exact identity, and the native loader keeps the
+width on `Type`. Run `build/kit test tests/language/WidthDeclarationsTest.kit`,
+`ctest --test-dir build -R 'verifier|diagnostics|project_widths'` and `build/kit_tests image_width`.
+
 ## Source positions and stack traces
 
 See [the IR spec](internals/ir.md#source-positions). The compiler sets `FnEmitter.loc` while

@@ -105,11 +105,17 @@ stored as is (string literals are checked for UTF-8 by the verifier).
 | 23 | `struct<S>` | `str` struct name, `u32 n`, `n × type` arguments (*earlier* entries), as 16 |
 | 24 | `byref<E>` | `type` element, an *earlier* entry |
 | 25 | `ref<fn<(P...) -> !R>>`, a fallible function type | as 20 |
+| 26 | `iN` / `uN`, a constrained integer ([IR](ir.md#constrained-integers)) | `u8 width` (1..63, not 8, 16 or 32), `u8 signed` (0 or 1) |
 
 Bit 7 (`0x80`) of a ref tag (6, 16, 17, 18, 20, 25) or of tag 19 marks the type nullable (`ref?`,
-`ref<Node?>`, `ref<String?>`, `ref<Array<E>?>`, `ref<fn<...>?>`, `T?`); without it the type is non-null. An array
+`ref<Node?>`, `ref<String?>`, `ref<Array<E>?>`, `ref<fn<...>?>`, `T?`); without it the type is non-null.
+On tag 26 the bit makes the optional `iN?` / `uN?`. An array
 element's and a type argument's nullability is part of its own (earlier) entry. The bit on any
 other tag is corrupt.
+
+A tag 26 entry, or a function type naming one, cannot be a type argument or an array element.
+The native loader decodes it as its storage integer (`i8`..`u64`) with the logical width kept
+on the `Type`, which layout and code generation ignore and type identity and signatures use.
 
 Loading turns entries back into interned types (`RefType::class_` / `string` / `array`), so
 `ref<Node>` from an image is the same `Type` as `ref<Node>` parsed from text. Class names are

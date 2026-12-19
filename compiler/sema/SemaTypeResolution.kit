@@ -29,13 +29,6 @@ class TypeResolution(val checker: Checker) {
     private var testNode: TypeNode? = null
     private var testSubject: SemType? = null
 
-    internal fun resolveLocalType(tn: TypeNode): SemType {
-        val width = constrainedWidth(tn.name)
-        if (width == 0 || !tn.args.isEmpty()) return resolveType(tn)
-        checker.analysis?.typeUse(tn, noSpan())
-        return tc.widthType(width, tn.name.startsWith("U"), tn.nullable)
-    }
-
     fun resolveType(tn: TypeNode): SemType {
         if (tn.name == "<error>") return tc.errorT
         val t = resolveBaseType(tn)
@@ -326,9 +319,14 @@ class TypeResolution(val checker: Checker) {
             checker.analysis?.parameter(tn, envT)
             return envT
         }
-        if (constrainedWidth(n) != 0) {
-            checker.error(tn.loc, "$n is only supported as a local variable type")
-            return tc.errorT
+        val width = constrainedWidth(n)
+        if (width != 0) {
+            if (!tn.args.isEmpty()) {
+                checker.error(tn.loc, "type '$n' does not take type arguments")
+                return tc.errorT
+            }
+            checker.analysis?.typeUse(tn, noSpan())
+            return tc.widthType(width, n.startsWith("U"), false)
         }
         val arrayKind = arrayKindOf(n)
         if (arrayKind != null) {
@@ -340,7 +338,7 @@ class TypeResolution(val checker: Checker) {
             val a0 = tn.args[0]
             val elem = resolveType(a0)
             if (elem.isError()) return elem
-            if (elem.isUnit() || elem.isNothing()) {
+            if (elem.isUnit() || elem.isNothing() || mentionsWidth(elem)) {
                 checker.error(a0.loc, "arrays of ${elem.name()} are not supported")
                 return tc.errorT
             }

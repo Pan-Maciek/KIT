@@ -118,7 +118,7 @@ exactly because the linker cannot check C function signatures.
 |---|---|
 | `Int`, `Long`, `UInt`, `ULong`, `Double` | Arithmetic, bit ops (`and or xor shl shr ushr inv()`). **No `Float`.** |
 | `Int8`, `Short`, `Byte`, `UShort` | Narrow ints: comparisons & conversions only, **no arithmetic**. `Byte` (`UInt8`, `UByte`) is unsigned, 0..255: the raw byte. `Int8` is −128..127. |
-| `IntN`, `UIntN` | Local variables only; see [checked casts](#checked-integer-casts) and below. |
+| `IntN`, `UIntN` | Widths 1 to 63; no generics or boxing. See below and [checked casts](#checked-integer-casts). |
 | `Boolean`, `Char` | `Char` is 32-bit Unicode scalar (`.code`, `.toInt()`, `Int.toChar()`). |
 | `String` | Immutable UTF-8 bytes; `.length` is **byte count**; use `.byteAt(i)` (no `s[i]`). |
 | `T?` | Nullable ref (`Node?`) or unboxed optional (`Int?`, `Point?`, `T?`). |
@@ -154,8 +154,10 @@ The command refuses a project of the current edition, where `Byte` already means
 `UInt8`. A `.klib` that records no edition counts as 2025: rebuild it from
 migrated sources.
 
-Nonstandard widths from 1 to 63 are available for local integers, including
-nullable ones (`IntN?`, `UIntN?`).
+Nonstandard widths from 1 to 63 are types of locals, fields, parameters,
+results, top-level properties and lambda captures, including nullable ones
+(`IntN?`, `UIntN?`). Each width is a distinct type, also across modules and in
+overloads: `f(UInt3)`, `f(UInt4)` and `f(UInt8)` are three functions.
 A signed `IntN` ranges from −2^(N−1) through 2^(N−1)−1. A `UIntN` ranges from
 0 through 2^N−1. Widths 8, 16, 32 and 64 keep the standard rules above.
 
@@ -190,9 +192,27 @@ val b = x ushr 1       //  3 (011)
 val c = x shl 3        // -2 (110)
 ```
 
-Convert to a standard integer before passing a value across a function
-boundary, capturing it, boxing it or storing it in a collection. Nonstandard
-widths currently exclude fields, ranges, string templates and type tests (`is`).
+A width is stored as the smallest same-signed integer of 8, 16, 32 or 64 bits:
+`Int13` takes two bytes aligned to two, `UInt33` eight.
+
+```kotlin
+struct Pixel(val red: UInt5, val green: UInt6, val blue: UInt5)   // 3 bytes
+
+fun next(x: UInt3): UInt3 = x + 1
+fun sign(x: Int) = truncate<Int3>(x)          // an inferred width result
+```
+
+A width has no generic representation or run-time type. These are errors:
+
+- a type argument (`List<UInt3>`, `Cell<Int9?>`, a tuple component, or `T`
+  inferred as a width) and an array element (`Array<Int13>`, `arrayOf(x)`);
+  a function type that names a width is excluded too. A concrete struct holding
+  widths is an ordinary element: `List<Pixel>` and `Array<Pixel>` work.
+- boxing to `Any`, and `is`, `as` or `when` with a width target from `Any`
+- `external` parameters and results
+- `asRef` byte views of a struct holding widths, and a `@FieldOffset` overlap
+  with such a field
+- ranges and string templates: convert first (`x.toInt()`)
 
 A nullable width local works like an `Int?`: compare it with `null` or a
 literal, smart-cast it, or use `?:`, `!!` and `?.` (`x?.toInt()`).
@@ -233,7 +253,15 @@ val d = b as? Int4 ?: -8        // Int4, -8: 8 is above 7
 
 A constrained target takes no other operand, and there is no `as UInt3?`: use
 `as?`. An `Any` operand with a standard target is still a type test of the box
-(`x as Int`), never a numeric conversion.
+(`x as Int`), never a numeric conversion. An operand that a smart cast has made
+an integer converts its value, whatever the target:
+
+```kotlin
+if (a is Int) {                 // a: Any
+    val x = a as UInt8          // checked conversion of the Int
+    val y = a as? UInt3
+}
+```
 
 ## 3. Strings & templates
 
