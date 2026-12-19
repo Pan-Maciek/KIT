@@ -370,3 +370,28 @@ fun sdkStringFastPaths() {
     assertThat("a\r\nb\rc\n".lines().size()).isEqualTo(3)
     assertThat(" a  é ".splitWhitespace()[1]).isEqualTo("é")
 }
+
+@Test
+fun sdkStringConvenienceMethods() {
+    assertThat("aBc-É".toLowerCase()).isEqualTo("abc-É")
+    assertThat("aBc-é".toUpperCase()).isEqualTo("ABC-é")
+    assertThat("hello".contains('e')).isEqualTo(true)
+    assertThat('e' in "hello").isEqualTo(true)
+    assertThat("hello".contains('z')).isEqualTo(false)
+    assertThat("banana".lastIndexOf('a')).isEqualTo(5)
+    assertThat("banana".lastIndexOf('a', 4)).isEqualTo(3)
+    assertThat("banana".lastIndexOf('z')).isEqualTo(-1)
+    assertThat("aéé".lastIndexOf('é')).isEqualTo(3)
+    assertThat("abcabc".lastIndexOf("bc")).isEqualTo(4)
+    assertThat("abcabc".lastIndexOf("abc", 2)).isEqualTo(0)
+    assertThat("abc".lastIndexOf("")).isEqualTo(3)
+    assertThat("  hi \t".trimStart()).isEqualTo("hi \t")
+    assertThat("  hi \t".trimEnd()).isEqualTo("  hi")
+    assertThat(" \t".trimStart()).isEqualTo("")
+    assertThat("abc".trimStart()).isEqualTo("abc")
+    assertThat("ab".repeat(3)).isEqualTo("ababab")
+    assertThat("é".repeat(2)).isEqualTo("éé")
+    assertThat("x".repeat(0)).isEqualTo("")
+    assertThat("".repeat(5)).isEqualTo("")
+    assertTrue(assertThrows { "x".repeat(-1) } is IllegalArgumentException, "negative repeat count")
+}

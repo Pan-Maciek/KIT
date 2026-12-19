@@ -194,22 +194,12 @@ internal fun analysisImplementations(index: AnalysisIndex, fileId: Int, offset: 
     return out
 }
 
-// The lexer accepts ASCII identifiers.
-internal fun analysisLower(text: String): String {
-    val sb = StringBuilder()
-    for (i in 0..<text.length) {
-        val b = text.byteAt(i).toInt()
-        sb.appendByte((if (b in 65..90) b + 32 else b).toUByte())
-    }
-    return sb.toString()
-}
-
 internal fun analysisWorkspaceSymbols(index: AnalysisIndex, query: String): ArrayList<DefSite> {
     val out = ArrayList<DefSite>()
-    val q = analysisLower(query)
+    val q = query.toLowerCase()
     for (d in index.defs) {
         if (d.isStdlib || isAnalysisLocal(d.kind) || d.kind == AnalysisSymKind.EnumMember) continue
-        if (q.isEmpty() || analysisLower(d.name).contains(q)) out.add(d)
+        if (q.isEmpty() || d.name.toLowerCase().contains(q)) out.add(d)
     }
     return out
 }

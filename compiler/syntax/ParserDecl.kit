@@ -66,7 +66,7 @@ class DeclParser(private val parser: Parser) {
                 }
                 addImport(file, ImportDecl(loc, path, alias.text, false))
             } else {
-                if (path.indexOf('.') < 0) {
+                if (!path.contains('.')) {
                     c.fail(loc, "import of '$path' needs a package (import a declaration as 'pkg.Name')")
                     addIncompleteImport(file, loc, path)
                     syncImport(start)

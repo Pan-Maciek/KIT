@@ -60,7 +60,7 @@ class PackageResolver(val checker: Checker) {
             var p = f.pkg
             while (!p.isEmpty()) {
                 checker.packageScope.packageNames.add(p)
-                val dot = lastDot(p)
+                val dot = p.lastIndexOf('.')
                 p = if (dot < 0) "" else p.substring(0, dot)
             }
         }
@@ -80,7 +80,7 @@ class PackageResolver(val checker: Checker) {
                     checker.error(imp.loc, "unresolved import '${imp.path}'")
                     continue
                 }
-                val simple = if (imp.alias.isEmpty()) imp.path.substring(lastDot(imp.path) + 1) else imp.alias
+                val simple = if (imp.alias.isEmpty()) imp.path.substring(imp.path.lastIndexOf('.') + 1) else imp.alias
                 val prev = aliases[simple]
                 if (prev != null && prev != imp.path) {
                     checker.error(imp.loc, "conflicting imports: '$simple' is already imported as '$prev'")
@@ -111,7 +111,7 @@ class PackageResolver(val checker: Checker) {
     // `loc`: an explicit import, then the file's own package, then star
     // imports (more than one match is ambiguous), then the root package.
     fun topKey(name: String, loc: SourceLoc): String {
-        if (name in checker.packageScope.declaredNames && lastDot(name) >= 0) return name  // already qualified
+        if (name in checker.packageScope.declaredNames && name.lastIndexOf('.') >= 0) return name  // already qualified
         val fi = loc.fileId
         if (fi !in 0..<prog.files.size()) return name
         val al = checker.packageScope.importAliases[fi][name]
@@ -135,14 +135,4 @@ class PackageResolver(val checker: Checker) {
         }
         return if (found.isEmpty()) name else found
     }
-}
-
-// Index of the last '.' in `s`, or -1.
-internal fun lastDot(s: String): Int {
-    var i = s.length - 1
-    while (i >= 0) {
-        if (s.byteAt(i).toInt() == '.'.code) return i
-        i--
-    }
-    return -1
 }

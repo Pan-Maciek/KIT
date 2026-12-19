@@ -165,7 +165,7 @@ private class DocMemberHit(val owner: DefSite, val member: DefSite)
 // `Type.member`: the members declared by the type, or else those it inherits.
 private fun docFindMembers(db: DocDb, query: String): ArrayList<DocMemberHit> {
     val hits = ArrayList<DocMemberHit>()
-    val dot = lastDot(query)
+    val dot = query.lastIndexOf('.')
     if (dot <= 0 || dot + 1 >= query.length) return hits
     val name = query.substring(dot + 1)
     for (type in docFindTops(db, query.substring(0, dot))) {

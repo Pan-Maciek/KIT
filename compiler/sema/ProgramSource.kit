@@ -6,14 +6,8 @@
 import kit.collection.*
 import kit.core.*
 
-private fun lastSlash(path: String): Int {
-    var i = path.length - 1
-    while (i >= 0 && path.byteAt(i).toInt() != '/'.code) i--
-    return i
-}
-
 // What follows the last '/'.
-private fun sourceFileName(path: String): String = path.substring(lastSlash(path) + 1)
+private fun sourceFileName(path: String): String = path.substring(path.lastIndexOf('/') + 1)
 
 // How stack traces name the file at `path`, so that images do not depend on where the sources lie:
 // std's from `std/`, a file below one of `roots` (module directories and `--source-root`s) from there,

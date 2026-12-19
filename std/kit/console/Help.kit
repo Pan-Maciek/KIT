@@ -15,23 +15,6 @@ private val helpNameStyle: Style = cyan
 // The widest name column (in characters) before a description moves to its own line.
 private val helpMaxNameColumn: Int = 28
 
-private fun helpPad(n: Int): String {
-    val sb = StringBuilder.new()
-    var i = 0
-    while (i < n) {
-        sb.append(" ")
-        i += 1
-    }
-    return sb.toString()
-}
-
-// ASCII-uppercases `s`; other bytes are kept.
-private fun helpUpper(s: String): String = String.create(s.length) { i ->
-    val b = s.byteAt(i)
-    val c = b.toInt()
-    if (c >= 97 && c <= 122) (c - 32).toUByte() else b
-}
-
 // The text up to the first line break (a one-line `about`).
 private fun helpFirstLine(s: String): String {
     val ls = s.lines()
@@ -41,7 +24,7 @@ private fun helpFirstLine(s: String): String {
 
 // How an argument appears in usage and in the `Arguments:` section: `<FILE>`, `[FILE]...`.
 private fun helpPositional(d: ArgDef): String {
-    val n = helpUpper(d.valueName)
+    val n = d.valueName.toUpperCase()
     val base = if (d.required) "<" + n + ">" else "[" + n + "]"
     return if (d.many) base + "..." else base
 }
@@ -95,7 +78,7 @@ private fun helpSection(
             sb.append("\n")
             sb.append(wrapped)
         } else {
-            sb.append(helpPad(w - left.length + 2))
+            sb.append(" ".repeat(w - left.length + 2))
             sb.append(wrapped.substring(col))
         }
     }
@@ -139,7 +122,7 @@ fun usageLine(cmd: Command): String {
         }
     }
     val tr = cmd.trailingName
-    if (tr != null) sb.append(" [-- <" + helpUpper(tr) + ">...]")
+    if (tr != null) sb.append(" [-- <" + tr.toUpperCase() + ">...]")
     if (helpVisibleChildren(cmd).size() > 0) {
         sb.append(if (cmd.action == null) " <COMMAND>" else " [COMMAND]")
     }
@@ -205,7 +188,7 @@ fun helpTextWidth(cmd: Command, long: Boolean, s: Stream, width: Int): String {
     }
     val tr = cmd.trailingName
     if (tr != null) {
-        pl.add("[" + helpUpper(tr) + "]...")
+        pl.add("[" + tr.toUpperCase() + "]...")
         pd.add("Arguments after `--`")
     }
     if (pl.size() > 0) blocks.add(helpSection(s, "Arguments:", pl, pd, width))

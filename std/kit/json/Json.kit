@@ -539,5 +539,5 @@ fun writeJsonString(sb: StringBuilder, s: String) {
 }
 
 private fun writeIndent(sb: StringBuilder, n: Int) {
-    for (i in 0..<n) sb.appendByte(32.toUByte())
+    sb.append(" ".repeat(n))
 }

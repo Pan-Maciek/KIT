@@ -196,6 +196,41 @@ class String {
         return h
     }
 
+    /// This string repeated `times` times. Fails with IllegalArgumentException when `times` is
+    /// negative or the result would be too long.
+    fun repeat(times: Int): String {
+        require(times >= 0, "negative repeat count")
+        val n = data.size
+        if (times == 0 || n == 0) return ""
+        if (times == 1) return this
+        require(times <= 2147483647 / n, "repeated string is too long")
+        return String.create(n * times) { i -> data[i % n] }
+    }
+
+    /// The string with ASCII `A`-`Z` converted to `a`-`z`; all other bytes are unchanged.
+    fun toLowerCase(): String {
+        var i = 0
+        while (i < data.size && data[i].toInt() !in 65..90) i++
+        if (i == data.size) return this
+        return String.create(data.size) { j ->
+            val b = data[j]
+            val c = b.toInt()
+            if (c >= 65 && c <= 90) (c + 32).toUByte() else b
+        }
+    }
+
+    /// The string with ASCII `a`-`z` converted to `A`-`Z`; all other bytes are unchanged.
+    fun toUpperCase(): String {
+        var i = 0
+        while (i < data.size && data[i].toInt() !in 97..122) i++
+        if (i == data.size) return this
+        return String.create(data.size) { j ->
+            val b = data[j]
+            val c = b.toInt()
+            if (c >= 97 && c <= 122) (c - 32).toUByte() else b
+        }
+    }
+
     /// Concatenates this string and `other` into a new string.
     operator fun plus(other: String): String {
         return String.concat(this, other)
@@ -290,8 +325,56 @@ class String {
         return -1
     }
 
+    /// The byte offset of the last `target` byte at or before `fromIndex`, or -1.
+    fun lastIndexOf(target: UByte, fromIndex: Int): Int {
+        var i = if (fromIndex >= data.size) data.size - 1 else fromIndex
+        while (i >= 0) {
+            if (data[i] == target) return i
+            i--
+        }
+        return -1
+    }
+
+    /// The byte offset of the last occurrence of `ch`, or -1.
+    fun lastIndexOf(ch: Char): Int = lastIndexOf(ch, data.size - 1)
+
+    /// The byte offset of the last occurrence of `ch` at or before `fromIndex`, or -1.
+    fun lastIndexOf(ch: Char, fromIndex: Int): Int {
+        val code = ch.code
+        if (code < 0x80) return lastIndexOf(code.toUByte(), fromIndex)
+        return lastIndexOf(stringOf(ch), fromIndex)
+    }
+
+    /// The byte offset of the last occurrence of `sub`, or -1.
+    fun lastIndexOf(sub: String): Int = lastIndexOf(sub, data.size)
+
+    /// The byte offset of the last occurrence of `sub` starting at or before `fromIndex`, or -1.
+    fun lastIndexOf(sub: String, fromIndex: Int): Int {
+        val m = sub.data.size
+        if (m == 0) {
+            val at = if (fromIndex > data.size) data.size else fromIndex
+            return if (at < 0) -1 else at
+        }
+        val last = data.size - m
+        var i = if (fromIndex > last) last else fromIndex
+        if (i < 0) return -1
+        val first = sub.data[0]
+        while (i >= 0) {
+            if (data[i] == first) {
+                var j = 1
+                while (j < m && data[i + j] == sub.data[j]) j++
+                if (j == m) return i
+            }
+            i--
+        }
+        return -1
+    }
+
     /// Whether `sub` occurs in this string.
     operator fun contains(sub: String): Boolean = indexOf(sub) >= 0
+
+    /// Whether `ch` occurs in this string.
+    operator fun contains(ch: Char): Boolean = indexOf(ch) >= 0
 
     /// This string without leading and trailing ASCII whitespace (space, tab,
     /// CR, LF, VT, FF).
@@ -302,6 +385,22 @@ class String {
         while (end > start && isAsciiSpace(data[end - 1].toInt())) end--
         if (start == 0 && end == data.size) return this
         return String.slice(this, start, end)  // ASCII whitespace edges are character boundaries
+    }
+
+    /// This string without leading ASCII whitespace (space, tab, CR, LF, VT, FF).
+    fun trimStart(): String {
+        var start = 0
+        while (start < data.size && isAsciiSpace(data[start].toInt())) start++
+        if (start == 0) return this
+        return String.slice(this, start, data.size)
+    }
+
+    /// This string without trailing ASCII whitespace (space, tab, CR, LF, VT, FF).
+    fun trimEnd(): String {
+        var end = data.size
+        while (end > 0 && isAsciiSpace(data[end - 1].toInt())) end--
+        if (end == data.size) return this
+        return String.slice(this, 0, end)
     }
 
     /// Splits the string at every occurrence of `separator`. Empty fields are kept.

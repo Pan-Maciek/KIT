@@ -39,17 +39,10 @@ val doubleValue: (String) -> ParseError!Double = { s -> try parseDouble(s) }
 /// validity; fails with `EmptyPath` on empty text.
 val pathValue: (String) -> EmptyPath!String = { s -> if (s.isEmpty()) return EmptyPath else s }
 
-// ASCII-lowercases `s`; other bytes (and so all UTF-8 sequences) are kept.
-private fun asciiLower(s: String): String = String.create(s.length) { i ->
-    val b = s.byteAt(i)
-    val c = b.toInt()
-    if (c >= 65 && c <= 90) (c + 32).toUByte() else b
-}
-
 /// A boolean: `true`/`yes`/`1` give true, `false`/`no`/`0` give false, compared ASCII
 /// case-insensitively. Anything else fails with `InvalidBool`.
 val boolValue: (String) -> InvalidBool!Boolean = { s ->
-    val t = asciiLower(s)
+    val t = s.toLowerCase()
     if (t == "true" || t == "yes" || t == "1") true
     else if (t == "false" || t == "no" || t == "0") false
     else return InvalidBool(s)

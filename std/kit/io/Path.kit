@@ -10,18 +10,12 @@ fun joinPath(dir: String, path: String): String {
     return if (dir.endsWith("/")) dir + path else "$dir/$path"
 }
 
-private fun lastSlash(path: String): Int {
-    var i = path.length - 1
-    while (i >= 0 && path.byteAt(i).toInt() != '/'.code) i--
-    return i
-}
-
 /// What follows the last '/'.
-fun fileName(path: String): String = path.substring(lastSlash(path) + 1)
+fun fileName(path: String): String = path.substring(path.lastIndexOf('/') + 1)
 
 /// What precedes the last '/' ("" if there is none).
 fun parentPath(path: String): String {
-    val slash = lastSlash(path)
+    val slash = path.lastIndexOf('/')
     if (slash < 0) return ""
     return if (slash == 0) "/" else path.substring(0, slash)
 }

@@ -21,12 +21,11 @@ class LspReader {
     private fun headerLine(): String? {
         val line = StringBuilder()
         while (refill()) {
-            var b = buf[at].toInt()
+            val b = buf[at].toInt()
             at++
-            if (b == 10) return line.toString()
+            if (b == 10) return line.toString().toLowerCase()
             if (b == 13) continue
             if (b > 127) return null
-            if (b in 65..90) b += 32
             line.appendByte(b.toUByte())
         }
         return null

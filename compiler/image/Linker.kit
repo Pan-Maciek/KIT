@@ -792,8 +792,8 @@ private fun checkModules(
 }
 
 private fun moduleOfName(name: String, implicitMod: String): String {
-    val sep = findSubstr(name, "::")
-    val type = if (sep == null) name else name.substring(0, sep)
+    val sep = name.indexOf("::")
+    val type = if (sep < 0) name else name.substring(0, sep)
     if (type == "Any" || type == "String") return "std"
     if (name.isEmpty() || name.byteAt(0).toInt() != 91) return implicitMod
     val close = name.indexOf(']')
@@ -1140,19 +1140,6 @@ private fun isNullableSubstTarget(t: IrType): Boolean = when (t) {
 private fun isPrimitiveTypeName(text: String): Boolean = when (text) {
     "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f64", "bool", "char" -> true
     else -> false
-}
-
-// The index of the first `sub` in `s`, or null.
-private fun findSubstr(s: String, sub: String): Int? {
-    if (sub.isEmpty()) return 0
-    if (sub.length > s.length) return null
-    var i = 0
-    val limit = s.length - sub.length
-    while (i <= limit) {
-        if (s.substring(i, i + sub.length) == sub) return i
-        i++
-    }
-    return null
 }
 
 // --- Structural equality for shared tuple shapes and extern natives ---

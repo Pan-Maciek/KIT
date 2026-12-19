@@ -72,7 +72,7 @@ private fun constOrImmText(fn: ImgFunction, instr: ImgInstr, kind: TypeKind, imm
 // Replaces `#0`, `#1`, ... in a canonical signature with the names in `tps`,
 // mirroring `name_sig_params` in `src/ir/link.cpp`.
 private fun nameSigParams(sig: String, tps: ArrayList<IrTypeParam>): String {
-    if (sig.isEmpty() || tps.isEmpty() || sig.indexOf('#') < 0) return sig
+    if (sig.isEmpty() || tps.isEmpty() || !sig.contains('#')) return sig
     val sb = StringBuilder()
     var i = 0
     while (i < sig.length) {
@@ -152,7 +152,7 @@ private fun findVMethodDeclClass(img: ImgImage, cls: ImgClass, method: String, s
 }
 
 private fun namedImgCallSig(img: ImgImage?, c: ImgCall): String {
-    if (img == null || c.sig.isEmpty() || c.sig.indexOf('#') < 0) return c.sig
+    if (img == null || c.sig.isEmpty() || !c.sig.contains('#')) return c.sig
     if (c.method.isEmpty()) {
         for (f in img.functions) {
             if (f.name == c.callee && imgFunctionCanonicalSig(f) == c.sig) {
@@ -369,13 +369,8 @@ fun renderImgInstr(img: ImgImage?, fn: ImgFunction, instr: ImgInstr): String {
     return sb.toString()
 }
 
-private fun padRight(s: String, width: Int): String {
-    if (s.length >= width) return s
-    val sb = StringBuilder()
-    sb.append(s)
-    for (i in 0..<width - s.length) sb.append(' ')
-    return sb.toString()
-}
+private fun padRight(s: String, width: Int): String =
+    if (s.length >= width) s else s + " ".repeat(width - s.length)
 
 private fun matchesFilter(name: String, filter: String): Boolean {
     if (filter.isEmpty()) return true

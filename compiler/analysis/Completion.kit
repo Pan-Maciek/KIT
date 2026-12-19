@@ -90,7 +90,7 @@ private class CompletionQuery(
     private fun offer(
         label: String, kind: Int, detail: String, doc: String, rank: Int
     ): CompletionCandidate? {
-        if (label.isEmpty() || !prefix.isEmpty() && !analysisLower(label).contains(prefix))
+        if (label.isEmpty() || !prefix.isEmpty() && !label.toLowerCase().contains(prefix))
             return null
         if (!seen.add(label)) return null
         val c = CompletionCandidate(label, kind, detail, doc, label, "${rank}_$label")
@@ -122,7 +122,7 @@ private class CompletionQuery(
         for (d in index.defs) {
             if (!isAnalysisTop(d.kind) || d.containerName.isEmpty() || d.containerName == file.pkg)
                 continue
-            if (!analysisLower(d.name).startsWith(prefix) || d.name in seen ||
+            if (!d.name.toLowerCase().startsWith(prefix) || d.name in seen ||
                 d.nameSpan in index.internalNames) continue
             if (!analysisAccessible(index, d, id, owner) || !analysisVisibleName(file, d).isEmpty())
                 continue
@@ -190,7 +190,7 @@ private class CompletionQuery(
         if (i >= 0 && tokens[i].loc.end() >= offset) {
             val t = tokens[i]
             if (!t.text.isEmpty() && (isAsciiLetter(t.text.byteAt(0).toInt()) || t.text.startsWith("_"))) {
-                prefix = analysisLower(source.textOf(t.loc.start, offset))
+                prefix = source.textOf(t.loc.start, offset).toLowerCase()
                 i--
             }
         }

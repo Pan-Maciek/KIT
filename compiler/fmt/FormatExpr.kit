@@ -195,8 +195,8 @@ class ExprFormatter(private val fmt: Formatter) {
         is TryBlockExpr -> true
         is ObjectLitExpr -> true
         is LambdaExpr -> true
-        is StringLitExpr -> literalText(e.loc).indexOf('\n') >= 0
-        is TemplateExpr -> source.textOf(e.loc.start, e.endLoc.end()).indexOf('\n') >= 0
+        is StringLitExpr -> literalText(e.loc).contains('\n')
+        is TemplateExpr -> source.textOf(e.loc.start, e.endLoc.end()).contains('\n')
         is TryExpr -> e.handler != null || hugs(e.operand)
         is IfExpr -> isBracedBody(e.thenBranch) && !e.usedAsValue
         is CallExpr -> hasBlockLambda(e.args, e.trailingLambda)
@@ -898,13 +898,13 @@ class ExprFormatter(private val fmt: Formatter) {
     private fun literalText(loc: SourceLoc): String = withoutCarriageReturns(source.textOf(loc))
 
     private fun withoutCarriageReturns(s: String): String {
-        if (s.indexOf('\r') < 0) return s
+        if (!s.contains('\r')) return s
         val sb = StringBuilder()
         for (i in 0..<s.length) if (s.byteAt(i).toInt() != '\r'.code) sb.appendByte(s.byteAt(i))
         return sb.toString()
     }
 
-    private fun verbatim(s: String): Doc = if (s.indexOf('\n') >= 0) DocRaw(s) else dText(s)
+    private fun verbatim(s: String): Doc = if (s.contains('\n')) DocRaw(s) else dText(s)
 
     // `e` without parentheses around it.
     private fun bare(e: Expr, followed: Boolean): Doc = when (e) {

@@ -588,7 +588,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
     // `private` or `protected` field (`get$Trait$x`).
     private fun isHidden(d: FunSym): Boolean {
         val decl = d.decl
-        return d.isProtected || (decl != null && decl.isAccessor && d.name.substring(4).indexOf('$') >= 0)
+        return d.isProtected || (decl != null && decl.isAccessor && d.name.substring(4).contains('$'))
     }
 
     private fun fieldNames(fields: ArrayList<PropSym>): String {

@@ -168,7 +168,7 @@ class CommentCursor(private val source: SourceText, trivia: ArrayList<Trivia>) {
 
     private fun commentDoc(t: Trivia): Doc {
         val text = commentText(t)
-        return if (text.indexOf('\n') >= 0) DocRaw(text) else DocText(text)
+        return if (text.contains('\n')) DocRaw(text) else DocText(text)
     }
 
     private fun suffixDoc(t: Trivia): Doc = DocLineSuffix(DocText("  " + commentText(t)), true)

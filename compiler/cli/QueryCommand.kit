@@ -210,18 +210,12 @@ private fun qryDigits(s: String): Int {
     return n
 }
 
-private fun qryLastColon(s: String, end: Int): Int {
-    var i = end - 1
-    while (i >= 0 && s.byteAt(i).toInt() != ':'.code) i--
-    return i
-}
-
 // FILE:LINE:COL, read from the right so that the file name may contain colons.
 private fun qryParsePosition(target: String): QryPosition? {
-    val last = qryLastColon(target, target.length)
+    val last = target.lastIndexOf(':', target.length - 1)
     if (last <= 0) return null
     val col = qryDigits(target.substring(last + 1))
-    val prev = qryLastColon(target, last)
+    val prev = target.lastIndexOf(':', last - 1)
     if (col < 0 || prev <= 0) return null
     val line = qryDigits(target.substring(prev + 1, last))
     if (line < 0) return null
@@ -261,7 +255,7 @@ private fun qrySymbolMatches(index: AnalysisIndex, name: String): ArrayList<DefS
     val out = ArrayList<DefSite>()
     for (d in index.defs) if (!isAnalysisLocal(d.kind) && d.qualifiedName == name) out.add(d)
     if (!out.isEmpty()) return out
-    val dot = lastDot(name)
+    val dot = name.lastIndexOf('.')
     if (dot > 0) {
         val container = name.substring(0, dot)
         val member = name.substring(dot + 1)
@@ -291,7 +285,7 @@ private fun qryResolveSymbol(snap: SemanticSnapshot, name: String): QueryTarget 
     for (d in found) rows.add(qryDefRow(snap, d))
     return qryTargetError(
         "'$name' is ambiguous; use a qualified name or FILE:LINE:COL:\n" +
-            qryIndent(qryTrimEnd(qryTable(rows)), "  ")
+            qryIndent(qryTable(rows).trimEnd(), "  ")
     )
 }
 
@@ -360,24 +354,10 @@ private fun qryPutLocation(obj: JsonObject, diags: Diagnostics, span: Span): Jso
         .put("endCol", end.col)
 }
 
-private fun qryTrim(s: String): String {
-    var a = 0
-    var b = s.length
-    while (a < b && s.byteAt(a).toInt() <= 32) a++
-    while (b > a && s.byteAt(b - 1).toInt() <= 32) b--
-    return s.substring(a, b)
-}
-
-private fun qryTrimEnd(s: String): String {
-    var b = s.length
-    while (b > 0 && s.byteAt(b - 1).toInt() <= 32) b--
-    return s.substring(0, b)
-}
-
 // The source line of `span`, without surrounding whitespace.
 private fun qryLineText(diags: Diagnostics, span: Span): String {
     val src = diags.sourceOf(span.fileId) ?: return ""
-    return qryTrim(src.lineText(src.lineCol(span.start).line - 1))
+    return src.lineText(src.lineCol(span.start).line - 1).trim()
 }
 
 private fun qryIndent(text: String, prefix: String): String {
@@ -407,14 +387,10 @@ private fun qryTable(rows: ArrayList<ArrayList<String>>): String {
             val cell = row[i]
             line.append(cell)
             if (i + 1 < row.size()) {
-                var pad = widths[i] - cell.length + 2
-                while (pad > 0) {
-                    line.append(" ")
-                    pad--
-                }
+                line.append(" ".repeat(widths[i] - cell.length + 2))
             }
         }
-        sb.append(qryTrimEnd(line.toString())).append("\n")
+        sb.append(line.toString().trimEnd()).append("\n")
     }
     return sb.toString()
 }
@@ -609,9 +585,8 @@ private fun qryOutline(
                     .put("signature", s.detail), snap.diags, s.selectionRange
             )
     val row = ArrayList<String>()
-    val indent = StringBuilder()
-    for (i in 0..<depth) indent.append("  ")
-    row.add(indent.toString() + queryKindName(s.kind))
+    val indent = "  ".repeat(depth)
+    row.add(indent + queryKindName(s.kind))
     row.add(s.name)
     row.add(qryWhere(snap.diags, s.selectionRange))
     row.add(s.detail)
@@ -634,8 +609,8 @@ private fun qrySymbols(snap: SemanticSnapshot, req: QueryRequest): QueryOutcome 
     }
     val defs = ArrayList<DefSite>()
     if (req.showAll) {
-        val q = analysisLower(req.target)
-        for (d in snap.index.defs) if (q.isEmpty() || analysisLower(d.name).contains(q)) defs.add(d)
+        val q = req.target.toLowerCase()
+        for (d in snap.index.defs) if (q.isEmpty() || d.name.toLowerCase().contains(q)) defs.add(d)
     } else {
         for (d in snap.index.workspaceSymbols(req.target))
             if (semanticIsUserFile(snap.program, d.fileId)) defs.add(d)
@@ -1244,7 +1219,7 @@ private fun todoCommentSites(src: SourceText, t: Trivia, out: ArrayList<TodoSite
             out.add(
                 TodoSite(
                     Span(t.span.fileId, t.span.start + i, 5), "comment",
-                    qryTrim(text.substring(i + 5, end))
+                    text.substring(i + 5, end).trim()
                 )
             )
         }

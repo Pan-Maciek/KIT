@@ -187,7 +187,7 @@ private class DocPrinter(private val maxWidth: Int) {
         todo.add(DocCmd(0, false, doc))
         while (!todo.isEmpty()) step(todo.pop())
         flushSuffixes(0)
-        if (line.length > 0) out.append(trimmed(line.toString()))
+        if (line.length > 0) out.append(line.toString().trimEnd())
         return withFinalNewline(out.toString())
     }
 
@@ -254,7 +254,7 @@ private class DocPrinter(private val maxWidth: Int) {
             // like the deeper of the lines around it.
             if (i > 0 && isLineCommentText(suffixes[i - 1])) {
                 breakLine(if (nextIndent > lineIndent) nextIndent else lineIndent)
-                line.append(trimmedStart(suffixes[i]))
+                line.append(suffixes[i].trimStart())
             } else {
                 line.append(suffixes[i])
             }
@@ -268,10 +268,10 @@ private class DocPrinter(private val maxWidth: Int) {
     }
 
     private fun breakLine(indent: Int) {
-        out.append(trimmed(line.toString()))
+        out.append(line.toString().trimEnd())
         out.append("\n")
         line = StringBuilder()
-        for (i in 0..<indent) line.append(" ")
+        line.append(" ".repeat(indent))
         column = indent
         lineIndent = indent
     }
@@ -320,19 +320,6 @@ private class DocPrinter(private val maxWidth: Int) {
         }
         return false
     }
-}
-
-// `s` without trailing spaces and tabs.
-private fun trimmed(s: String): String {
-    var end = s.length
-    while (end > 0 && (s.byteAt(end - 1).toInt() == ' '.code || s.byteAt(end - 1).toInt() == '\t'.code)) end--
-    return if (end == s.length) s else s.substring(0, end)
-}
-
-private fun trimmedStart(s: String): String {
-    var start = 0
-    while (start < s.length && s.byteAt(start).toInt() == ' '.code) start++
-    return s.substring(start)
 }
 
 // `s` ending in exactly one '\n', or "".
