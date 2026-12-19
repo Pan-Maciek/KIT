@@ -74,6 +74,16 @@ class MemberCallChecker(val body: BodyChecker) {
 
     private fun isArrayMethod(n: String): Boolean = n == "unsafeFreeze" || n == "toImmutableArray" || n == "toArray"
 
+    private fun finishMemberCall(m: MemberCallExpr, rt: SemType, res: SemType, ret: SemType): SemType {
+        if (!m.safe && rt.nullable) {
+            body.nullableReceiverError(m.nameLoc, rt)
+            return tc.errorT
+        }
+        if (res.isError()) return res
+        if (res.isNothing() && !m.safe) return res
+        return if (m.safe) body.names.safeResult(ret, m.nameLoc) else ret
+    }
+
     // The conversions between the array types. `unsafeFreeze` makes the array
     // itself immutable without a copy; nothing checks that it is not written
     // through an older reference afterwards.
@@ -149,13 +159,7 @@ class MemberCallChecker(val body: BodyChecker) {
                 if (m.safe) scopes.fnState().facts = checker.intersectFacts(before, scopes.fnState().facts)
                 for (a in m.args) if (a.mutates) m.mutates = true
                 val ret = body.ensureReturnType(ofn, m.nameLoc)
-                if (!m.safe && rt.nullable) {
-                    body.nullableReceiverError(m.nameLoc, rt)
-                    return tc.errorT
-                }
-                if (res.isError()) return res
-                if (res.isNothing() && !m.safe) return res
-                return if (m.safe) body.names.safeResult(ret, m.nameLoc) else ret
+                return finishMemberCall(m, rt, res, ret)
             }
             val gmOwner = checker.findGenericMethodOwner(c, m.name)
             if (gmOwner != null) {
@@ -179,13 +183,7 @@ class MemberCallChecker(val body: BodyChecker) {
                     scopes.fnState().facts)
                 for (a in m.args) if (a.mutates) m.mutates = true
                 val ret = body.ensureReturnType(gfn, m.nameLoc)
-                if (!m.safe && rt.nullable) {
-                    body.nullableReceiverError(m.nameLoc, rt)
-                    return tc.errorT
-                }
-                if (res.isError()) return res
-                if (res.isNothing() && !m.safe) return res
-                return if (m.safe) body.names.safeResult(ret, m.nameLoc) else ret
+                return finishMemberCall(m, rt, res, ret)
             }
             val fn = checker.findMethod(c, m.name)
             if (fn == null) {
@@ -222,13 +220,7 @@ class MemberCallChecker(val body: BodyChecker) {
                         val before = scopes.fnState().facts.copy()
                         val res = body.calls.checkFuncCallArgs(m.nameLoc, m.args, pt, m.name)
                         if (m.safe) scopes.fnState().facts = checker.intersectFacts(before, scopes.fnState().facts)
-                        if (!m.safe && rt.nullable) {
-                            body.nullableReceiverError(m.nameLoc, rt)
-                            return tc.errorT
-                        }
-                        if (res.isError()) return res
-                        if (res.isNothing() && !m.safe) return res
-                        return if (m.safe) body.names.safeResult(res, m.nameLoc) else res
+                        return finishMemberCall(m, rt, res, res)
                     }
                     for (a in m.args) body.checkExpr(a)
                     checker.error(m.nameLoc, "'${m.name}' is a property of ${c.prettyName()}, not a method")
@@ -251,13 +243,7 @@ class MemberCallChecker(val body: BodyChecker) {
             if (m.safe) scopes.fnState().facts = checker.intersectFacts(before, scopes.fnState().facts)
             for (a in m.args) if (a.mutates) m.mutates = true
             val ret = body.ensureReturnType(fn, m.nameLoc)
-            if (!m.safe && rt.nullable) {
-                body.nullableReceiverError(m.nameLoc, rt)
-                return tc.errorT
-            }
-            if (res.isError()) return res
-            if (res.isNothing() && !m.safe) return res
-            return if (m.safe) body.names.safeResult(ret, m.nameLoc) else ret
+            return finishMemberCall(m, rt, res, ret)
         }
 
         if (base.isKind(SemTypeKind.Func) && !rt.isError() && m.name == "invoke") {
@@ -273,13 +259,7 @@ class MemberCallChecker(val body: BodyChecker) {
             val res = body.calls.checkFuncCallArgs(m.nameLoc, m.args, base, "invoke")
             if (m.safe) scopes.fnState().facts = checker.intersectFacts(before, scopes.fnState().facts)
             if (rt.isNothing()) return tc.nothingT
-            if (!m.safe && rt.nullable) {
-                body.nullableReceiverError(m.nameLoc, rt)
-                return tc.errorT
-            }
-            if (res.isError()) return res
-            if (res.isNothing() && !m.safe) return res
-            return if (m.safe) body.names.safeResult(res, m.nameLoc) else res
+            return finishMemberCall(m, rt, res, res)
         }
 
         if (base is ArrayType && !rt.isError() && isArrayMethod(m.name)) return checkArrayMethod(m, rt, base)
