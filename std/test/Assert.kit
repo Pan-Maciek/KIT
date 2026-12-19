@@ -73,39 +73,39 @@ class ValueAssert<T>(private val actual: T) : Assert<T> {
 /// Wraps a value for assertions.
 fun <T> assertThat(actual: T): ValueAssert<T> = ValueAssert<T>(actual)
 
-/// Assertions for `Byte` values.
-class ByteAssert(private val actual: Byte) : Assert<Byte> {
+/// Assertions for `Int8` values.
+class ByteAssert(private val actual: Int8) : Assert<Int8> {
     /// Asserts that the value equals `expected`.
-    override fun isEqualTo(expected: Byte) {
+    override fun isEqualTo(expected: Int8) {
         if (actual != expected) failExpected(stringOf(expected), stringOf(actual))
     }
     /// Asserts that the value does not equal `other`.
-    override fun isNotEqualTo(other: Byte) {
+    override fun isNotEqualTo(other: Int8) {
         if (actual == other) failExpected("a value other than " + stringOf(other), stringOf(actual))
     }
     /// Asserts that the value is greater than `other`.
-    fun isGreaterThan(other: Byte) {
+    fun isGreaterThan(other: Int8) {
         if (actual <= other)
             failExpected("a value greater than " + stringOf(other), stringOf(actual))
     }
     /// Asserts that the value is at least `other`.
-    fun isGreaterThanOrEqualTo(other: Byte) {
+    fun isGreaterThanOrEqualTo(other: Int8) {
         if (actual < other) failExpected("a value >= " + stringOf(other), stringOf(actual))
     }
     /// Asserts that the value is less than `other`.
-    fun isLessThan(other: Byte) {
+    fun isLessThan(other: Int8) {
         if (actual >= other) failExpected("a value less than " + stringOf(other), stringOf(actual))
     }
     /// Asserts that the value is at most `other`.
-    fun isLessThanOrEqualTo(other: Byte) {
+    fun isLessThanOrEqualTo(other: Int8) {
         if (actual > other) failExpected("a value <= " + stringOf(other), stringOf(actual))
     }
     /// Asserts that the numeric value is zero.
-    fun isZero() = isEqualTo(0.toByte())
+    fun isZero() = isEqualTo(0.toInt8())
 }
 
-/// Wraps a `Byte` for assertions.
-fun assertThat(actual: Byte): ByteAssert = ByteAssert(actual)
+/// Wraps an `Int8` for assertions.
+fun assertThat(actual: Int8): ByteAssert = ByteAssert(actual)
 
 /// Assertions for `UByte` values.
 class UByteAssert(private val actual: UByte) : Assert<UByte> {

@@ -111,7 +111,7 @@ struct GsPair<A, B>(var first: A, var second: B) {
     fun setFirst(a: A) { first = a }
 }
 struct GsPoint(var x: Int, var y: Int)
-struct GsLine(val from: GsPair<Int, Int>, val to: GsPair<Byte, Long>)
+struct GsLine(val from: GsPair<Int, Int>, val to: GsPair<Int8, Long>)
 class GsHolder<T>(var p: GsPair<T, Int>)
 fun <T> gsDup(x: T): GsPair<T, T> = GsPair(x, x)
 fun <T> gsFirstOf(p: GsPair<T, T>): T = p.first
@@ -127,7 +127,7 @@ fun genericStructs() {
     }
     for (p in arr) total += (p.first.length + p.second).toLong()                    // (10*4 + 40*5) + 1225 = 1465
     // a non-generic struct holding instantiations
-    val l = GsLine(GsPair(1, 2), GsPair(3.toByte(), 4000000000L))
+    val l = GsLine(GsPair(1, 2), GsPair(3.toInt8(), 4000000000L))
     total += (l.from.first + l.from.second + l.to.first.toInt()).toLong() + l.to.second  // 6 + 4e9
     // class fields and generic functions
     val h = GsHolder<String>(GsPair("abc", 7))
@@ -177,7 +177,7 @@ fun genericStructNesting() {
     val ti = GnTwice(GnPair(1, 2), 3, 4)
     val tn = GnTwice(GnPair(1, 2), 3, null)
     total += (ti.both.first + ti.both.second + ti.count + (ti.extra ?: 0) + (tn.extra ?: 50)).toLong()   // 60
-    val nested = GnPair(GnPair(1.toByte(), 2L), GnPair(3, 4))
+    val nested = GnPair(GnPair(1.toInt8(), 2L), GnPair(3, 4))
     total += nested.first.second + nested.second.first.toLong()                                        // 5
     if (ti == GnTwice(GnPair(1, 2), 3, 4)) total += 1000L
     if (ti != tn) total += 2000L
@@ -256,7 +256,7 @@ fun places() {
 struct NestedVec(var x: Int, var y: Int) {
     fun bump() { x++; y++ }
 }
-struct NestedBody(var pos: NestedVec, val origin: NestedVec, var id: Byte)
+struct NestedBody(var pos: NestedVec, val origin: NestedVec, var id: Int8)
 struct NestedSeg(var a: NestedBody, var len: Long)
 class NestedC(var s: NestedSeg)
 
@@ -373,7 +373,7 @@ fun whenUsesGenericEquality() {
 
 // ---- generics, closures and hot paths --------------------------------------
 
-struct GenBig(var a: Long, var p: Point, var f: Double, var flag: Boolean, var b: Byte)
+struct GenBig(var a: Long, var p: Point, var f: Double, var flag: Boolean, var b: Int8)
 class GenBox<T>(var v: T) { fun get(): T = v }
 trait GenMaker<T> { fun make(t: T): T }
 class GenTwice : GenMaker<Point> { override fun make(t: Point): Point = Point(t.x * 2, t.y * 2) }
@@ -401,7 +401,7 @@ fun generics() {
     a[2].x = 1
     r = r * 1000L + (a[0].x * 100 + a[2].x * 10 + a[1].y).toLong()  // 718
     // Field by field: NaN equals NaN here, as for a Double type argument.
-    val big = GenBig(1L, Point(2, 3), 0.0 / 0.0, true, (-1).toByte())
+    val big = GenBig(1L, Point(2, 3), 0.0 / 0.0, true, (-1).toInt8())
     val bigs = ArrayList<GenBig>()
     bigs.add(big)
     bigs.add(big)
@@ -587,7 +587,7 @@ fun boxing() {
 
 // `P?` keeps the struct at the start of the value and a presence byte in padding (`Padded`, `Tail`, `Nest`)
 // or after it (`Point`).
-struct OptPadded(val a: Byte, val b: Int)
+struct OptPadded(val a: Int8, val b: Int)
 struct OptTail(val a: Long, val b: Boolean)
 struct OptNest(val p: OptPadded, val c: Short)
 struct OptSeg(var p: OptPadded)
@@ -598,7 +598,7 @@ struct OptMod(val v: Int) {
 class OptHolder(var p: Point?, var q: OptPadded?)
 class OptNode(var seg: OptNest?)
 fun optFind(i: Int): Point? = if (i % 3 == 0) null else Point(i, i * 2)
-fun optPad(i: Int): OptPadded? = if (i % 3 == 0) null else OptPadded(i.toByte(), i)
+fun optPad(i: Int): OptPadded? = if (i % 3 == 0) null else OptPadded(i.toInt8(), i)
 fun <T> optFirst(xs: ArrayList<T>, i: Int): T? = if (i < xs.size()) xs[i] else null
 fun <T> optSame(a: T?, b: T?): Boolean = a == b
 fun optShow(p: Point?): String = if (p == null) "-" else "${p.x}:${p.y}"
@@ -626,7 +626,7 @@ fun optWrites(): Boolean {
     }
     p!!.y += 1
     if (optShow(p) != "23:13") return false
-    val h = OptHolder(optFind(1), OptPadded(1.toByte(), 2))
+    val h = OptHolder(optFind(1), OptPadded(1.toInt8(), 2))
     h.p?.bump()
     h.p!!.x += 100
     val hn: OptHolder? = h
@@ -645,9 +645,9 @@ fun optWrites(): Boolean {
     c!!.x += 3
     val v: Point? = optFind(1)
     v?.bump()  // a `val` keeps its value
-    val n: OptSeg? = OptSeg(OptPadded(1.toByte(), 2))
+    val n: OptSeg? = OptSeg(OptPadded(1.toInt8(), 2))
     var m = n
-    if (m != null) m.p = OptPadded(4.toByte(), 5)
+    if (m != null) m.p = OptPadded(4.toInt8(), 5)
     return optShow(h.p) == "-" && optShow(a[0]) == "7:12" && a[1] == null && get() == "5:12" &&
         optShow(v) == "1:2" && n!!.p.b == 2 && m!!.p.b == 5
 }
@@ -666,7 +666,7 @@ fun optEquality(): Boolean {
 
 fun optLayouts(): Boolean {
     val t: OptTail? = OptTail(7L, true)
-    val n: OptNest? = OptNest(OptPadded(1.toByte(), 2), 3.toShort())
+    val n: OptNest? = OptNest(OptPadded(1.toInt8(), 2), 3.toShort())
     val node: OptNode? = OptNode(n)
     if (t!!.a != 7L || !t!!.b || n!!.c.toInt() != 3) return false
     if (node?.seg?.p?.b != 2 || node?.seg?.c?.toInt() != 3) return false
@@ -739,8 +739,8 @@ fun optional() {
 
 // ---- optional fields and globals -------------------------------------------
 
-struct OfgPad(val a: Byte, val b: Int)
-struct OfgQ(var i: Int?, var d: Double?, var p: Point?, var pad: OfgPad?, val tail: Byte)
+struct OfgPad(val a: Int8, val b: Int)
+struct OfgQ(var i: Int?, var d: Double?, var p: Point?, var pad: OfgPad?, val tail: Int8)
 struct OfgDeep(var q: OfgQ?, var n: Long)
 struct OfgMod(val v: Int) {
     operator fun equals(other: OfgMod): Boolean = v % 10 == other.v % 10
@@ -756,8 +756,8 @@ var ofgGd: OfgDeep = OfgDeep(null, 9L)
 
 fun ofgS(p: Point?): String = if (p == null) "-" else "${p.x},${p.y}"
 fun ofgSq(q: OfgQ): String = "${q.i} ${q.d} ${ofgS(q.p)} ${q.pad?.b} ${q.tail.toInt()}"
-fun ofgEmpty(): OfgQ = OfgQ(null, null, null, null, 7.toByte())
-fun ofgFull(): OfgQ = OfgQ(1, 2.5, Point(8, 9), OfgPad(1.toByte(), 2), 7.toByte())
+fun ofgEmpty(): OfgQ = OfgQ(null, null, null, null, 7.toInt8())
+fun ofgFull(): OfgQ = OfgQ(1, 2.5, Point(8, 9), OfgPad(1.toInt8(), 2), 7.toInt8())
 
 fun ofgFields(): Boolean {
     if (ofgSq(ofgEmpty()) != "null null - null 7" || ofgSq(ofgFull()) != "1 2.5 8,9 2 7") return false
@@ -812,9 +812,9 @@ fun optionalFieldsAndGlobals() {
     assertTrue(ofgGlobals(), "globals")
 }
 
-struct LayoutSeq(val a: Byte, val b: Long, val c: Short)
-struct LayoutInner(val flag: Byte, val n: Int)
-struct LayoutOuter(val inner: LayoutInner, val tail: Byte)
+struct LayoutSeq(val a: Int8, val b: Long, val c: Short)
+struct LayoutInner(val flag: Int8, val n: Int)
+struct LayoutOuter(val inner: LayoutInner, val tail: Int8)
 @StructLayout(LayoutKind.Explicit)
 struct LayoutExplicit(@FieldOffset(0) val lo: Int, @FieldOffset(4) val hi: Int)
 struct LayoutOne(val v: UByte)
@@ -1057,7 +1057,7 @@ fun pbKind(a: Any?): String = when (a) {
     is Double -> "Double ${a + 0.5}"
     is Boolean -> "Boolean ${!a}"
     is Char -> "Char $a"
-    is Byte -> "Byte $a"
+    is Int8 -> "Byte $a"
     is UByte -> "UByte $a"
     is Short -> "Short $a"
     is UShort -> "UShort $a"
@@ -1070,7 +1070,7 @@ fun pbKind(a: Any?): String = when (a) {
 
 fun pbKinds(): Boolean {
     var s = ""
-    for (x in arrayOf<Any?>(null, 1, 2L, 1.5, true, 'c', (-3).toByte(), 200.toUByte(), (-4).toShort(),
+    for (x in arrayOf<Any?>(null, 1, 2L, 1.5, true, 'c', (-3).toInt8(), 200.toUByte(), (-4).toShort(),
         500.toUShort(), 7u, 8uL, "s", Point(9, 0), PbHolder(null))) s = s + pbKind(x) + ";"
     return s == "null;Int 2;Long 4;Double 2.0;Boolean false;Char c;Byte -3;UByte 200;Short -4;UShort 500;" +
         "UInt 7;ULong 8;String s;Point 9;other;"

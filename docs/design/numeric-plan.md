@@ -22,9 +22,16 @@ identity and overload behavior. Promote a seed that accepts both spellings
 before using new names in self-hosted sources. Verify the fixed point again
 after switching the alias.
 
-**First step implemented.** The compiler accepts the eight standard-width
-names and their conversion methods as aliases. Diagnostics retain the old
-primitive names. Signed-byte migration and the seed transition remain open.
+**Migration available.** The compiler and bootstrap seed accept the eight
+standard-width names and their conversion methods as aliases. Diagnostics
+retain the old primitive names. The standard library now spells signed byte
+uses `Int8` except for the primitive declaration itself. Compatibility tests
+still exercise both spellings. Run [`kit refactor signed-bytes`](../language/reference.md)
+on each source project separately. It leaves dependencies untouched.
+
+`Byte` and `toByte()` still have signed semantics. A source version boundary
+and migration diagnostic are still required before rebinding them. The
+primitive declaration, lookup and boxing names must transition together.
 
 ## N2. Implement constrained integer widths
 

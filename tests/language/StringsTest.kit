@@ -133,7 +133,7 @@ fun evalInt(f: () -> Int) = f()
 fun stringTemplates() {
     assertThat(captureOutput {
   val i = 42
-  val b: Byte = -5
+  val b: Int8 = -5
   println("i=$i l=${1234567890123L} d=${1.5} z=${i > 0} c=${'x'} b=$b")
   println("$i$i ${i + 1}$ $ 5$")
   println("\$i ${"in ${"ner $i"} \"q\""}")

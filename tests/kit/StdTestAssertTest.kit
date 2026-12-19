@@ -11,14 +11,14 @@ class Item(val id: Int) {
 
 @Test
 fun sizedIntegerAssertions() {
-    val b: Byte = (-5).toByte()
-    assertThat(b).isEqualTo((-5).toByte())
-    assertThat(b).isNotEqualTo(5.toByte())
-    assertThat(b).isLessThan(0.toByte())
-    assertThat(b).isLessThanOrEqualTo((-5).toByte())
-    assertThat(b).isGreaterThan((-6).toByte())
-    assertThat(b).isGreaterThanOrEqualTo((-5).toByte())
-    assertThat(0.toByte()).isZero()
+    val b: Int8 = (-5).toInt8()
+    assertThat(b).isEqualTo((-5).toInt8())
+    assertThat(b).isNotEqualTo(5.toInt8())
+    assertThat(b).isLessThan(0.toInt8())
+    assertThat(b).isLessThanOrEqualTo((-5).toInt8())
+    assertThat(b).isGreaterThan((-6).toInt8())
+    assertThat(b).isGreaterThanOrEqualTo((-5).toInt8())
+    assertThat(0.toInt8()).isZero()
 
     val ub: UByte = 200.toUByte()
     assertThat(ub).isEqualTo(200.toUByte())

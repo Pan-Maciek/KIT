@@ -187,11 +187,11 @@ private fun captureLoopCells(): Int {
 }
 
 private fun captureBoxedTypes(): Int {
-    var b: Byte = 5.toByte()
+    var b: Int8 = 5.toInt8()
     var d: Double = 2.5
     var s: String? = "hi"
     val f = { ->
-        b = (b.toInt() + 1).toByte()
+        b = (b.toInt() + 1).toInt8()
         d += 1.5
         s = if (s == null) "x" else "yo!"
     }
@@ -301,7 +301,7 @@ fun arrayInitializers() {
     val longs = Array<Long>(3) { it.toLong() * 10L }
     val doubles = Array<Double>(2) { (it + 1).toDouble() }
     val bools = Array<Boolean>(3) { it % 2 == 0 }
-    val bytes = Array<Byte>(3) { (it + 1).toByte() }
+    val bytes = Array<Int8>(3) { (it + 1).toInt8() }
     val chars = Array<Char>(2) { (65 + it).toChar() }
 
     val strs = Array(3) { i -> if (i == 0) "a" else "bc" }

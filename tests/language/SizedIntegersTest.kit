@@ -15,7 +15,7 @@ fun unsignedArithmetic() {
         println("${max + 1u} ${max / 2u} ${max > 1u} ${max shr 28} ${max.inv()}")
         println("$big ${big % 10u} ${big shr 60}")
         println("${(-1).toUInt()} ${(-1).toULong()} ${max.toLong()} ${max.toInt()} ${3.9e9.toUInt()}")
-        println("${200.toUByte().toByte()} ${40000.toShort()} ${(-1).toShort().toUShort()} ${big.toUByte()}")
+        println("${200.toUByte().toInt8()} ${40000.toShort()} ${(-1).toShort().toUShort()} ${big.toUByte()}")
     }).isEqualTo(
         "0 2147483647 true 15 0\n" +
         "18446744073709551615 5 15\n" +
@@ -24,7 +24,7 @@ fun unsignedArithmetic() {
     )
 }
 
-class Box(var a: UByte, var b: Short, var d: UInt, var c: Byte)
+class Box(var a: UByte, var b: Short, var d: UInt, var c: Int8)
 class Cell<T>(var v: T)
 
 @Test

@@ -20,7 +20,7 @@ fun primitiveAndRefArrays() {
     val longs = arrayOf<Long>(100L, 200L)
     val dbls = arrayOf<Double>(1.5, 2.5)
     val bools = arrayOf<Boolean>(true, false, true)
-    val bytes = arrayOf<Byte>(-128, -1, 0, 127)
+    val bytes = arrayOf<Int8>(-128, -1, 0, 127)
     val bsum = bytes[0].toInt() + bytes[1].toInt() + bytes[2].toInt() + bytes[3].toInt()
 
     val items = arrayOfNulls<Item>(3)
@@ -146,8 +146,8 @@ fun arrayViews() {
         back[1] = 7
         println(back[1] + i[1])
 
-        val raw = Array<Byte>(2)
-        raw[0] = (-1).toByte()
+        val raw = Array<Int8>(2)
+        raw[0] = (-1).toInt8()
         val frozen = raw.unsafeFreeze()
         val same: Any = raw
         println(frozen[0].toInt())

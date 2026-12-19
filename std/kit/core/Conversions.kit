@@ -73,7 +73,7 @@ fun stringFromBytes(bytes: ReadOnlyArray<UByte>, len: Int): InvalidUtf8!String =
 /// The decimal text of `n`; string templates call these overloads.
 fun stringOf(n: Int): String = stringOf(n.toLong())
 /// The decimal text of `b`.
-fun stringOf(b: Byte): String = stringOf(b.toInt())
+fun stringOf(b: Int8): String = stringOf(b.toInt())
 /// The decimal text of `b`.
 fun stringOf(b: UByte): String = stringOf(b.toInt())
 /// The decimal text of `n`.
@@ -150,7 +150,7 @@ fun stringOf(x: Boolean?): String = if (x == null) "null" else stringOf(x)
 /// `"null"` for an absent value, else the UTF-8 text of the character.
 fun stringOf(x: Char?): String = if (x == null) "null" else stringOf(x)
 /// `"null"` for an absent value, else the decimal text of the value.
-fun stringOf(x: Byte?): String = if (x == null) "null" else stringOf(x)
+fun stringOf(x: Int8?): String = if (x == null) "null" else stringOf(x)
 /// `"null"` for an absent value, else the decimal text of the value.
 fun stringOf(x: UByte?): String = if (x == null) "null" else stringOf(x)
 /// `"null"` for an absent value, else the decimal text of the value.
@@ -259,14 +259,14 @@ fun <T> __sameValue(a: T, b: T): Boolean = a == b
 // The primitives' methods. `this` is the value; the box that carries one as
 // `Any` is generated from these.
 
-/// The methods of a `Byte` value.
+/// The methods of an `Int8` value.
 class Byte {
     /// The decimal text of the value.
     fun toString(): String = stringOf(this)
     /// The hash code of the value.
     fun hashCode(): ULong = hashOf(this)
     /// Whether `other` has the same value.
-    fun equals(other: Byte): Boolean = this == other
+    fun equals(other: Int8): Boolean = this == other
 }
 
 /// The methods of a `UByte` value.

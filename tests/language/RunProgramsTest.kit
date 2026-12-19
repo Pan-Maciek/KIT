@@ -157,7 +157,7 @@ private fun code(c: Char): Int = when (c) {
     else -> 4
 }
 
-private fun narrow(b: Byte): Int = when (b) {
+private fun narrow(b: Int8): Int = when (b) {
     127 -> 1
     -1 -> 2
     0 -> 3
@@ -187,7 +187,7 @@ fun whenSwitch() {
     // keys, narrow signed/unsigned keys, a non-matching statement `when`.
     val a = rank(Color.Red) + rank(Color.Green) * 10 + rank(Color.Blue) * 100
     val b = code('a') + code('c') * 10 + code('d') * 100 + code('z') * 1000
-    val c = narrow(127.toByte()) + narrow(255.toByte()) * 10 + narrow(0.toByte()) * 100
+    val c = narrow(127.toInt8()) + narrow(255.toInt8()) * 10 + narrow(0.toInt8()) * 100
     val d = unsignedMatch(0u) + unsignedMatch(4294967295u) * 10 + unsignedMatch(1u) * 100
     assertThat(a * 1000000 + b * 1000 + c - d - whenStatement(9) - 1)
         .isEqualTo(321 * 1000000 + 4321 * 1000 + 321 - 321 - 1)

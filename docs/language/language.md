@@ -276,7 +276,7 @@ to each other in any order, including recursively.
     struct's size a multiple of its widest field's. With
     `@StructLayout(LayoutKind.Explicit)` every field gives its
     `@FieldOffset`, and fields may overlap, except a reference, which must be
-    at a multiple of 8 and overlap nothing. `Boolean` and `Byte` take 1 byte,
+    at a multiple of 8 and overlap nothing. `Boolean` and `Int8` take 1 byte,
     `Short` 2, `Int` and `Char` 4, `Long` and `Double` 8. A struct field has
     its struct's size and alignment.
   - **Values are copied** by assignment, argument passing and `return`.
@@ -321,10 +321,10 @@ to each other in any order, including recursively.
 | `Long` | `i64` | |
 | `Double` | `f64` | |
 | `Boolean` | `bool` | |
-| `Byte`, `Short` | `i8`, `i16` | narrow signed integers: they compare and convert, but have no arithmetic |
+| `Int8`, `Short` | `i8`, `i16` | narrow signed integers (`Byte` still aliases `Int8`): they compare and convert, but have no arithmetic |
 | `UByte`, `UShort` | `u8`, `u16` | narrow unsigned integers, likewise. `UByte` is the type of raw bytes (strings, files) |
 | `UInt`, `ULong` | `u32`, `u64` | unsigned integers with arithmetic, comparisons and bit operations |
-| `Char` | `char` | 32-bit Unicode scalar value (`'a'`, `'\n'`, `'€'`); widens to `i32` for arithmetic; `.code`, `.toInt()`, `.toByte()`, `Int.toChar()` |
+| `Char` | `char` | 32-bit Unicode scalar value (`'a'`, `'\n'`, `'€'`); widens to `i32` for arithmetic; `.code`, `.toInt()`, `.toInt8()`, `Int.toChar()` |
 | `String` | `ref<String>` | immutable UTF-8 string |
 | `C` (class) | `ref<C>` | non-null reference to an instance of class `C` |
 | `Array<T>` | `ref<Array<E>>` | invariant array; primitive elements are unboxed (`Array<Int>` is `ref<Array<i32>>`). Nullable primitive elements are not supported |
@@ -423,7 +423,7 @@ function types and lambda literals:
 
 **Arrays.**
 - Arrays of primitives are unboxed: `Array<Int>(n)` is zero-initialized (as
-  for `Long`, `Double`, `Boolean`, `Byte` and `Char`; other element types
+  for `Long`, `Double`, `Boolean`, `Int8` and `Char`; other element types
   need an initializer lambda).
 - Arrays of any element type: `Array(n) { i -> ... }` / `Array<T>(n) { ... }`,
   `arrayOfNulls<T>(n)` (returns `Array<T?>`), and
@@ -513,7 +513,7 @@ function types and lambda literals:
   `Int`, `Long`, `UInt`, `ULong`, `Double`, `Boolean` or `Char`, `appendByte` for a raw byte, `appendJoined`,
   and the top-level `joinToString(parts, separator)`); `stringFromBytes`
   (`InvalidUtf8!String`: the bytes must be valid UTF-8),
-  `stringOf(x)` for a primitive (a `Byte` as a number; `byteToString` makes a
+  `stringOf(x)` for a primitive (an `Int8` as a number; `byteToString` makes a
   one-byte string), `parseInt`/`parseLong`/`parseDouble` (`ParseError!Int`,
   `ParseError!Long`, `ParseError!Double`, where `error set ParseError = { InvalidNumber,
   NumberOverflow }`: the whole text must be a number with an optional sign, so `""`, `"-"`
@@ -665,7 +665,7 @@ primitives are built in. `==` uses `operator fun equals` (below). Not supported:
 
 | receiver | members |
 |----------|---------|
-| any integer | `toByte()`, `toShort()`, `toInt()`, `toLong()`, `toUByte()`, `toUShort()`, `toUInt()`, `toULong()`, `toDouble()` |
+| any integer | `toInt8()`, `toShort()`, `toInt()`, `toLong()`, `toUByte()`, `toUShort()`, `toUInt()`, `toULong()`, `toDouble()` |
 | `Double` | `toInt()`, `toLong()`, `toUInt()`, `toULong()`, `toDouble()` |
 | `Int`, `Long`, `UInt`, `ULong` | `inv()`; infix `and or xor` (same type), `shl shr` and, if signed, `ushr` (shift count is `Int`) |
 | `Boolean` | `not()`; infix `and or xor` (not short-circuiting) |
@@ -679,7 +679,7 @@ becoming 0 (as on the JVM).
 `if` needs an `else`, and `when` needs an `else` branch (or, with a
 `Boolean` subject, both `true` and `false`). The value of a block branch is
 its last expression. `when` takes an optional subject (`Int`, `Long`,
-`Double`, `Boolean`, `Byte`, `Char`, `String`, or an `enum class`, including
+`Double`, `Boolean`, `Int8`, `Char`, `String`, or an `enum class`, including
 nullable `String?` and `Enum?`), which can also be declared: `when (val y =
 f(x)) { ... }`. A branch can list several conditions (`1, 2 -> ...`) and
 use `in`/`!in` range checks. Without a subject, every condition is a
