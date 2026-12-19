@@ -2,7 +2,7 @@
 
 #include "support/fixture.h"
 
-// Immortal classes (docs/design/objects.md §4-§5): every way compiled code reaches an instance or the entries.
+// Immortal classes (docs/internals/ir.md, Immortal classes; docs/design/objects.md): every way compiled code reaches an instance or the entries.
 inline kit::Module kImmortal() {
   using namespace kit;
   return kit::test::fixture([](Module& m) {

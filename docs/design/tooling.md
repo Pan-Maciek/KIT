@@ -1,299 +1,78 @@
-# Developer & Agent Tooling (`kit fmt`, `kit lsp`, `kit doc`, Semantic CLI, VS Code)
+# Developer & Agent Tooling (`kit fmt`, `kit lsp`, `kit doc`, `kit query`, `kit refactor`, VS Code)
 
-**Status: design draft (2026-12-15).** Design #7 in [roadmap.md](../roadmap.md#design-track).
-Companion to [observability.md](observability.md) (runtime profiling, JIT inspection, heap dumps,
-and `kit debug`). Relates to [architecture.md](../architecture.md), [modules.md](modules.md), and
-[errors.md](errors.md).
+Status: mostly shipped; open items are listed under [Remaining](#remaining).
+Companion to [observability.md](observability.md) (runtime profiling, JIT inspection, `kit debug`).
+Relates to [architecture.md](../architecture.md), [modules.md](modules.md), and [errors.md](errors.md).
 
-## 1. Goals & Architectural Principles
+## Status
 
-Kit's compiler, linker, verifier, project driver, and CLI are already self-hosted in a single `kit`
-executable (`compiler/` + `driver/` + `kitrt`). Developer tooling builds directly on that same
-foundation:
-
-1. **Single binary, zero drift.** `kit fmt`, `kit lsp`, `kit doc`, and semantic search/edit
-   commands all live inside `kit` and share the compiler's own `Lexer`, `Parser`, `Sema`, and
-   `driver.loadProject`. Language changes (traits, structs, error sets, constraints) stay in sync
-   automatically.
-2. **First-class for both humans and AI coding agents.** Every tool serves interactive editors
-   (VS Code, Zed, Neovim) *and* non-interactive agent workflows: LLM-token-efficient formatting,
-   `--json` machine-readable outputs, `kit doc` symbol lookup, and semantic search & safe code
-   modification from the CLI. (Runtime profiling, JIT/heap inspection, and debugging are covered in
-   [observability.md](observability.md).)
-3. **Zero cost on normal builds.** Trivia capture and semantic analysis indexing are opt-in modes.
-   `kit build`, `kit run`, and `kit test` skip them completely.
-4. **Respect the bootstrap invariant.** All tooling under `compiler/` and `driver/` stays valid
-   under `bootstrap/kit.kimg` and preserves the 2-stage fixed-point bootstrap check.
-
----
-
-## 2. Phase 0 — Shared Compiler & Runtime Foundations
-
-Every downstream tool depends on four small, orthogonal upgrades to the compiler and runtime.
-
-### 2.1 Zero-copy source slices (`SourceText`, `Span`, `TextSlice`)
-
-Today [SourceLoc](../../compiler/Diag.kit) stores only `(line, col, file)` with no end offset, and
-[Lexer.textOf](../../compiler/syntax/Lexer.kit) allocates a `StringBuilder` + `String` for every
-token (including punctuation and keywords).
-
-- **`SourceText`:** holds `(fileId: Int, path: String, bytes: ImmutableArray<UByte>, lineStarts: Array<Int>)`,
-  populated via a regular file read (or an in-memory UTF-8 buffer for LSP `didChange` overlays).
-  - *Why regular `read` instead of `mmap` for `.kit` sources:* `mmap` on mutable workspace files
-    risks `SIGBUS` when an editor, `git checkout`, or `kit fmt` truncates a file, and LSP open
-    buffers do not live on disk anyway. For typical 1–50 KB `.kit` files, a single read into
-    `ImmutableArray<UByte>` is simple, GC-safe, and fast. Keeping `SourceText` behind a thin
-    abstraction allows `StringView` / `ReadOnlySpan<UByte>` (Roadmap Wave 4) to drop in later.
-- **`struct Span(val fileId: Int, val start: Int, val len: Int)`:** a 12-byte value struct with
-  **zero GC references**, stored on tokens and AST nodes. `SourceText` maps byte offsets to
-  `(line, col)` and LSP UTF-16 code-unit columns on demand via binary search over `lineStarts`.
-- **`struct TextSlice(val src: SourceText, val start: Int, val len: Int)`:** a zero-allocation
-  view over `SourceText.bytes` for comparing, hashing, and emitting token text without allocating
-  a `String` per token. Full `String`s are materialized only where needed (decoded string escapes,
-  interned identifiers).
-
-### 2.2 Opt-in lexer trivia & doc comments
-
-[Lexer.skipTrivia](../../compiler/syntax/Lexer.kit) currently discards comments and blank lines.
-
-- Add an opt-in trivia mode (`collectTrivia: Boolean`, off for normal builds) that records
-  `Trivia(kind: TriviaKind, span: Span)` entries in source order:
-  - `LineComment`
-  - `BlockComment`
-  - `DocComment`
-  - `BlankLine`
-- Isolate the `DocComment` recognizer in a single small helper in `Lexer.kit` so the exact doc
-  comment syntax (e.g. `/** ... */`, `///`, or both) can be settled or adjusted later without
-  touching the formatter, LSP, or `kit doc`.
-
-### 2.3 Minimal runtime I/O & `std/kit/json/Json.kit`
-
-[std/kit/io/IO.kit](../../std/kit/io/IO.kit) and [src/vm/natives.cpp](../../src/vm/natives.cpp) currently expose
-stdout/stderr write and filesystem helpers, but no stdin or stdout flushing.
-
-- **Runtime natives (`src/vm/natives.cpp` + `std/kit/io/IO.kit`):**
-  - `kit.rt.stdinRead(buf, maxLen): Int` (blocking read; 0 on EOF)
-  - `kit.rt.stdoutFlush()` (required for framed JSON-RPC over stdio)
-  - `kit.rt.currentDir(): Array<UByte>?` (for resolving project paths and LSP roots)
-- **JSON (`std/kit/json/Json.kit`):** a compact, dependency-free JSON parser and serializer in `std/` (using
-  Kit's error values for parse errors). Reused across `kit lsp`, `kit check --json`,
-  `kit test --json`, `kit doc --json`, semantic CLI tools, and `kit debug`.
-
-### 2.4 Parser resilience & structured diagnostics
-
-- **Targeted parser recovery:** [ParserCursor](../../compiler/syntax/ParserCursor.kit) already has
-  `syncTop`/`syncStmt`. Extend it to preserve partial AST nodes on common in-progress edits so
-  LSP completion works on incomplete code:
-  - Trailing member access (`expr.` and `expr?.`) → `MemberAccessExpr` with empty member name
-  - Incomplete call / type argument lists and missing closing delimiters
-  - Incomplete `import` paths and top-level declarations
-- **Diagnostics:** upgrade [Diagnostics](../../compiler/Diag.kit) to carry `Span`,
-  `Severity` (`Error` | `Warning`), an optional diagnostic code (e.g. `unused-import`), and
-  optional related-location notes.
-
----
-
-## 3. Phase 1 — `kit fmt` (Opinionated Formatter & Autofixer)
-
-### 3.1 Philosophy
-
-Inspired by `gofmt`: **strictly opinionated, zero configuration**, designed to be both crisp for
-human readers and **token-efficient for LLMs**.
-
-What saves LLM tokens in modern BPE tokenizers without sacrificing readability is eliminating
-vertical bloat, redundant syntax, and high-entropy formatting variance:
-
-- **Indentation:** start with **4 spaces** (matching existing `compiler/` and `std/`). Keep the
-  indent string as a single internal constant so switching to 2 spaces later is trivial if
-  benchmarks/experience favor it.
-- **Generous line width (100–120 columns, starting at 100):** avoids splitting ordinary calls and
-  signatures across 5+ lines of newline + indent tokens.
-- **Concise single-line forms when they fit:** expression-body functions
-  (`fun add(a: Int, b: Int): Int = a + b`), compact class/struct headers, single-line `when`
-  branches, and short lambdas stay on one line instead of expanding vertically.
-- **No decorative padding or visual noise:** no column-aligned `=`/`val` spacing, collapse
-  consecutive blank lines to at most 1, strip trailing whitespace, always end with a single `\n`.
-- **Canonical ordering:** sorted & deduplicated `import` statements, fixed modifier order
-  (`public`/`internal`/`private` → `open`/`sealed`/`abstract` → `inline`/`override`/`operator`/`external`).
-
-### 3.2 Architecture
-
-- **AST + Comment Attachment + Wadler-Lindig Doc Printer** (`Group`, `Indent`, `Line`,
-  `SoftLine`, `HardLine`). Reuses the compiler's own AST rather than maintaining a separate CST
-  parser while the language syntax is still evolving.
-- Raw literal text (`0xFF`, `1_000`, raw strings, escape sequences) is sliced directly from
-  `SourceText` via token `Span`s so formatting never alters literal representation unintentionally.
-- Comments from the trivia list are attached as leading, trailing (same-line), or dangling
-  (inside empty blocks) using byte offsets.
-- **Safety:** like `gofmt` / `zig fmt`, `kit fmt` refuses to rewrite files with syntax errors and
-  exits non-zero without modifying the file.
-
-### 3.3 Two-tier rewrites (`kit fmt` vs `kit fmt --fix`)
-
-1. **Always-on safe syntax rewrites (`kit fmt`, pure AST, no sema):**
-   - Strip redundant semicolons `;`
-   - Strip redundant outer parentheses (e.g. `return (x)` → `return x`, `((a + b))` → `(a + b)`)
-   - Sort and deduplicate `import` lines
-   - Normalize modifier order
-   - Canonicalize unambiguous equivalent syntax where one form is preferred
-2. **Semantic autofixes (`kit fmt --fix`, runs sema):**
-   - Remove unused imports
-   - Simplify redundant `?.`, `!!`, or identity casts
-   - Prefix unused locals/parameters with `_` (or apply other safe mechanical fixes)
-   - Keeping syntax-only `kit fmt` separate from sema-backed `--fix` ensures default formatting is
-     instant and works on standalone files even when a sibling file has type errors. The exact same
-     semantic fix engine powers LSP Code Actions.
-
-### 3.4 CLI & Testing
-
-```sh
-kit fmt [paths...]          # format .kit files in place (default: current project / dir)
-kit fmt --check [paths...]  # exit non-zero if any file would change (CI gate)
-kit fmt --diff [paths...]   # print unified diff without modifying files
-kit fmt --stdin             # read stdin, print formatted output to stdout
-kit fmt --stdout FILE.kit     # print formatted output without writing
-kit fmt --fix [paths...]    # format + apply safe sema-backed autofixes
-```
-
-Verification suite:
-- **Idempotency:** `fmt(fmt(x)) == fmt(x)` across all fixtures.
-- **AST equivalence:** re-parsing `fmt(x)` produces an identical AST (modulo spans/parens/semis).
-- **Comment preservation:** every comment token in the input appears in the output in order.
-- **Repo corpus gate:** run `kit fmt --check` over `compiler/`, `driver/`, `std/`,
-  and `examples/`.
-
----
-
-## 4. Phase 2 — `kit lsp` & Machine-Readable CLI Plumbing
-
-### 4.1 CLI plumbing (small prerequisites for editors & CI)
-
-- `kit version` / `kit --version` — prints compiler version and target info so editor extensions
-  can check compatibility.
-- `kit check --json` — emits diagnostics as JSON (`file`, `span`, `line`, `col`, `severity`,
-  `code`, `message`).
-- `kit test --list` and `kit test --json` — lists discovered `@Test` functions (with file/line)
-  and reports structured pass/fail results for native editor Test Explorers and CI.
-
-### 4.2 LSP server architecture (`kit lsp`)
-
-- **Transport:** standard LSP JSON-RPC 2.0 over stdio (`Content-Length` framing), built on
-  `std/kit/json/Json.kit` + `stdinRead`/`stdoutFlush`.
-- **Workspace & overlay model:**
-  - Maintains an in-memory map of open editor documents (`didOpen`/`didChange`/`didClose`).
-  - Resolves project context via [driver/src/Project.kit](../../driver/src/Project.kit) (locating the
-    enclosing `kit.toml` and compiling with `--with-tests` so test files see `std-test`), with
-    fallback to standalone `.kit` file + bundled `std` for scratch files.
-  - `kit lsp` skips lowering, encoding, and IR verification, but each edit still re-lexes,
-    re-parses and re-checks the whole project plus bundled `std` (about 80 ms for a scratch file,
-    about 700 ms for `compiler/`). The checker annotates the AST in place, so a parsed tree cannot
-    be reused between runs; real incremental analysis needs interface metadata (see v3 below).
-    Instead the server avoids redundant rebuilds (`tools/lsp_bench.py` measures them):
-    - `didChange`/`didSave` with the text already analyzed is a no-op.
-    - Edits only drop the snapshots that contain the document (or its project), not other projects.
-    - While more input is already buffered, diagnostics are deferred, so a burst of edits costs
-      one rebuild instead of one per keystroke.
-- **Opt-in Sema Analysis Index (`AnalysisIndex`):** populated only when `Checker` runs in analysis
-  mode:
-  - `DefSite(span, symbol, docSpan)` for every declaration
-  - `RefSite(span, symbol)` for every resolved name, member, call/overload, type reference,
-    import, and trait implementation
-  - `ExprType(span, SemType)` for hover and inlay hints
-  - Cursor scope / expected-type query helper for completion
-
-### 4.3 Staged LSP capabilities
-
-| Milestone | Capabilities |
+| Area | State |
 |---|---|
-| **LSP v1 (Core)** | Live diagnostics (syntax + sema, exact ranges, errors & warnings), Hover (resolved type, `E!T` error set, signature, doc comment), Go-to-definition, Document symbols (outline & breadcrumbs), Document formatting (in-process `kit fmt`), Semantic tokens (types, structs, traits, error types, mutable `var` vs `val`) |
-| **LSP v2 (Interactive)** | Autocomplete (locals, top-levels, imports, `expr.` / `expr?.` members, error-set members), Signature help (parameter names/types & overloads), Find all references, Rename symbol, Inlay hints (inferred `val`/`var` types, inferred `!T` error sets, lambda param types) |
-| **LSP v3 (Polish & Scale)** | Document highlight, folding ranges (declarations and the import block), call hierarchy (incoming/outgoing, sharing its caller logic with `kit query callers`), semantic tokens range and `full/delta`, and file watching (the server registers `**/*.kit` and `**/kit.toml` watchers when the client supports dynamic registration, so disk changes invalidate the affected snapshots), Quick fixes / Code actions (shared with `kit fmt --fix`: add missing import, insert `try`/`?.`/`!!`, stub missing trait members, fix unused vars), CodeLens (`Run` on `main`, `Run Test` on `@Test`), a whole-file `source.fixAll` action (the `kit fmt --fix` edits; `context.only` is honoured), `Unnecessary` diagnostic tags for unused variables and imports, completion that inserts calls as snippets and adds missing imports as `additionalTextEdits`, parameter-name inlay hints (inferred-type hints are short names and skipped when the initializer is a literal or constructor call), type hierarchy (direct supertypes and subtypes from the ancestor relation), Go-to-type-definition / Go-to-implementation, Workspace symbols, incremental/cached module analysis (pairs with Roadmap Wave 2 #6 `.kimg` interface metadata) |
+| Foundations: source spans, lexer trivia, diagnostic severity and codes, stdin/flush natives, `std/kit/json`, declaration/statement sync in the parser | Shipped (recovery that keeps partial AST nodes for incomplete code is not confirmed) |
+| `kit fmt`, `kit fmt --fix` (shared semantic fix engine) | Shipped |
+| `kit lsp` v1 and v2 | Shipped |
+| `kit lsp` v3 (highlight, folding, call/type hierarchy, code actions, CodeLens, workspace symbols, and the rest) | Shipped, except incremental/cached module analysis |
+| `kit doc`, `kit query`, `kit refactor`, `kit todos`, `kit version`, `--json` on `check`/`test` | Shipped |
+| VS Code extension with Test Explorer; Zed wiring | Shipped; Marketplace publishing open |
 
----
+The command list and flags are owned by [AGENTS.md](../../AGENTS.md) and `./build/kit --help`.
 
-## 5. Phase 3 — `kit doc`, Semantic Search/Refactor CLI & VS Code Extension
+## 1. Principles
 
-### 5.1 `kit doc` (Symbol-level documentation lookup)
+1. **Single binary, zero drift.** `kit fmt`, `kit lsp`, `kit doc`, `kit query`, and `kit refactor` live in
+   `kit` and share the compiler's own lexer, parser, sema, and `driver.loadProject`. Language changes stay in
+   sync without a second parser.
+2. **Humans and agents.** Every tool serves interactive editors and non-interactive agent workflows:
+   token-efficient formatting, `--json` output, symbol lookup, and compiler-checked edits from the CLI.
+3. **Zero cost on normal builds.** Trivia capture and analysis indexing are opt-in. `kit build`, `kit run`,
+   and `kit test` skip them.
+4. **Bootstrap invariant.** Tooling under `compiler/` and `driver/` stays valid under `bootstrap/kit.kimg`
+   and keeps the fixed-point bootstrap check passing.
 
-Inspired by `go doc`, designed for both humans and coding agents to inspect APIs without grepping
-source trees (exact query syntax to be finalized during implementation):
+## 2. Formatter (`kit fmt`)
 
-- Inspect a module, package, class, struct, trait, error type, function, or member across the
-  current project, its dependencies, and bundled `std` (e.g. `kit doc kit.collection.List`,
-  `kit doc kit.collection.List.map`, `kit doc MyTrait`).
-- Output: compact, token-efficient summary showing exact signature (generics, bounds, `E!T` error
-  set), cleaned doc comment, and member overview for types.
-- Flags: `--all` (include `internal`/`private`), `--json` (structured output for tools/agents).
-- Shares doc-comment extraction and signature formatting directly with `kit lsp` hover.
+Inspired by `gofmt`: strictly opinionated, no configuration. Output is meant to be crisp for humans and
+cheap in tokens for LLMs, so the formatter removes vertical bloat, redundant syntax, and formatting variance.
 
-### 5.2 Semantic code search & modification CLI
+- **Style:** 4-space indent (a single constant, so 2 spaces is a one-line change if ever wanted); 100-column
+  target so ordinary calls and signatures do not wrap; concise one-line forms when they fit (expression-body
+  functions, short `when` branches, short lambdas); no column alignment; at most one blank line in a row;
+  trailing whitespace stripped; single final newline.
+- **Canonical ordering:** sorted, deduplicated imports; fixed modifier order.
+- **Architecture:** AST plus comment attachment plus a Wadler-Lindig doc printer. The compiler's own AST is
+  reused rather than a separate CST parser, because the syntax is still changing. Literal text (`0xFF`,
+  `1_000`, raw strings, escapes) is sliced from the source, so formatting never changes literal spelling.
+  Comments are attached as leading, trailing, or dangling (inside empty blocks) by byte offset.
+- **Safety:** files with syntax errors are refused with a non-zero exit and left unchanged.
+- **Two tiers.** Plain `kit fmt` is pure AST and needs no sema, so it works on a standalone file even when a
+  sibling has type errors. `kit fmt --fix` runs sema and applies safe mechanical fixes (unused imports,
+  redundant `?.`/`!!`/identity casts, `_`-prefixing unused locals). The same fix engine backs LSP code actions.
+- **Verification:** idempotency (`fmt(fmt(x)) == fmt(x)`), AST equivalence after reparse (modulo spans,
+  parens, semicolons), comment preservation in order, and a repo corpus gate (`kit fmt --check` over
+  `compiler/`, `driver/`, `std/`, `examples/`).
 
-Rather than locking semantic navigation and refactoring inside LSP, expose the same
-`AnalysisIndex` + span-based edit engine directly through CLI subcommands (exact command/flag
-naming TBD — e.g. `kit query` / `kit search` / `kit refactor`, or focused verbs):
+## 3. Language server (`kit lsp`)
 
-- **Semantic search & inspection (read-only, text + `--json`):**
-  - List outline/symbols of a file, module, or project
-  - List errors and analysis warnings with codes (redundant `!!`, casts, safe calls; unused imports and variables)
-  - Find definition, all references, callers, and trait implementors of a symbol
-  - Query the inferred type and error set (`E!T`) at a symbol or `file:line:col`
-- **Safe semantic code modification (with `--check` / `--diff` preview):**
-  - Project-wide semantic rename of a symbol (updates declarations, references, imports; refuses
-    on name collisions)
-  - Apply mechanical autofixes (`kit fmt --fix`) and targeted code actions (organize imports,
-    stub missing trait members)
-  - Every modification validates cleanly against the parser/sema before writing.
+- **Transport:** LSP JSON-RPC 2.0 over stdio with `Content-Length` framing, built on `std/kit/json` and the
+  stdin/flush natives.
+- **Workspace and overlays.** Open documents live in an in-memory map (`didOpen`/`didChange`/`didClose`).
+  Project context comes from [driver/src/Project.kit](../../driver/src/Project.kit) (enclosing `kit.toml`,
+  compiled with `--with-tests`). Scratch files fall back to a standalone file plus bundled `std`.
+- **Cost model.** Each edit re-lexes, re-parses, and re-checks the project plus `std` (about 80 ms for a
+  scratch file, about 700 ms for `compiler/`). The checker annotates the AST in place, so a tree cannot be
+  reused between runs. The server avoids rebuilds instead: unchanged text is a no-op; edits drop only the
+  snapshots that contain the document; diagnostics are deferred while input is buffered, so a burst of
+  keystrokes costs one rebuild. `tools/lsp_bench.py` measures this.
+- **Analysis index.** Populated only when the checker runs in analysis mode: declaration sites, resolved
+  reference sites (names, members, calls and overloads, types, imports, trait implementations), expression
+  types for hover and inlay hints, and a scope/expected-type query for completion.
+- **Diagnostics** map severity, codes, and related notes; `unused-variable` and `unused-import` carry the
+  Unnecessary tag so editors fade them.
 
-This gives coding agents and terminal workflows exact, compiler-verified code navigation and
-edits without fragile regex search-and-replace.
+## Remaining
 
-### 5.3 VS Code Extension (`editors/vscode/`) & Zed (`editors/zed/`)
-
-Upgrade the existing TextMate-only [editors/vscode/](../../editors/vscode/) scaffold for
-Marketplace publication:
-
-- **Thin TypeScript client (`vscode-languageclient`):** spawns `kit lsp` over stdio.
-- **Binary discovery:** users install `kit` independently; the extension resolves `kit` via
-  `kit.path` setting or `PATH`, showing a clear, actionable setup notice if missing (no bundled
-  binaries or auto-downloader).
-- **Syntax & highlighting:** update `syntaxes/kit.tmLanguage.json` to match current Kit syntax
-  (`trait`, `struct`, `error object`/`class`/`set`, `try?`/`try!`, tuples, unsigned literals),
-  layered with LSP semantic tokens.
-- **Formatting:** format-on-save and format-document wired directly through `kit lsp` (`kit fmt`).
-- **Testing & tasks:**
-  - Native VS Code Test Explorer (`vscode.tests.createTestController`) backed by
-    `kit test --list` and `kit test --json`, plus CodeLens Run/Test actions.
-  - Built-in tasks & problem matchers for `kit build`, `kit run`, `kit test`, `kit check`.
-  - `kit.toml` manifest schema/snippets and optional `.kir` syntax highlighting.
-- **Marketplace polish:** publisher metadata, icon, README, changelog, `vsce` packaging & release
-  checklist.
-- **Zed:** wire [editors/zed/](../../editors/zed/) to launch `kit lsp` so Zed gets diagnostics,
-  hover, completion, go-to-definition, and formatting from the same server.
-
----
-
-## 6. Implementation Order & Open Decisions
-
-### Dependency order
-
-```text
-Phase 0 (SourceText/Span + Trivia + stdin/flush + std/Json + Parser recovery)
-  ├─▶ Phase 1 (kit fmt + syntax rewrites)
-  └─▶ Phase 2 (kit version/check --json/test --json + AnalysisIndex + kit lsp v1 → v2 → v3)
-        ├─▶ kit fmt --fix (shares sema fix engine with LSP v3)
-        ├─▶ Phase 3a (kit doc + semantic search/modify CLI)
-        └─▶ Phase 3b (VS Code extension polish + Zed LSP wiring)
-```
-
-Runtime profiling, JIT/heap inspection, and `kit debug` (DAP + agent mode) proceed in parallel
-under [observability.md](observability.md) and plug into the same VS Code extension.
-
-### Deferred / open decisions (intentionally light to revisit)
-
-| Topic | Initial default | Easy to change later? |
-|---|---|---|
-| Indentation width in `kit fmt` | 4 spaces (100-col width) | Yes — single constant + one repo reformat |
-| Doc-comment syntax | Isolated in one `Lexer.kit` helper | Yes — minimal lexer & formatter tweak |
-| Exact CLI verb names for `kit doc` / search / modify | TBD when Phase 3 starts | Yes — CLI dispatch layer only |
-| VS Code Marketplace publish timing | Publish whenever v1 or v2 feels ready | Independent of architecture |
-| REPL (`kit repl`) | Deferred (out of scope for now) | Can be added later if wanted |
+- **Incremental and cached module analysis.** Needs per-module interface metadata (see
+  [modules.md](modules.md#7-remaining)); the current server re-checks the whole project on each rebuild.
+- **VS Code Marketplace publishing.** The packaging and release checklist is in
+  [editors/vscode/README.md](../../editors/vscode/README.md#packaging-and-publishing). Timing is independent of the
+  architecture.

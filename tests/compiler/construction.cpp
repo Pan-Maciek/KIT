@@ -2,7 +2,7 @@
 #include "compiler/image_support.h"
 #include "image/image.h"
 
-// `constructor fun`s and object literals (docs/design/object-construction.md, stage 2): classes and structs
+// `constructor fun`s and object literals (docs/design/construction.md): classes and structs
 // are built by functions that write `Person { name = n, age }`, which allocates and stores every field at once.
 
 namespace {

@@ -1,227 +1,173 @@
 # kit roadmap
 
-The single prioritized backlog for kit: what is already done, what needs design
-first, and what is ready to implement now. Detailed specifications and subsystem
-checklists stay in their own documents (linked below); this page owns the order
-of work.
+The single place for project status and the order of work. Subsystem docs hold the design and
+specs; this page says what is shipped, what is open, and what comes next.
 
-## Shipped foundation
+**Difficulty:** Easy = a day or two; Medium = days to a week; Hard = weeks; Very Hard =
+multi-month / architectural.
 
-- **IR & binary image:** typed register IR with orthogonal base-opcode + modifier
-  encoding, compact variable-length `.kimg` bytecode stream, `switch`/`trap`,
-  closures, unboxed optionals (`opt.*`), generic IR, generic virtual/interface
-  methods, and self-contained executables ([ir.md](internals/ir.md),
-  [image.md](internals/image.md)); per-instruction source positions in the IR and
-  image, shown in stack traces ([ir.md](internals/ir.md#source-positions)).
-- **Self-hosted compiler & modules:** unified `kit` executable (`compiler/` +
-  `driver/` + `kitrt`) verified by 2-stage fixed-point bootstrap; `kit.toml`
-  projects, `.klib` bundles, `std` as a module, structured linking (L1–L4), and
-  `@Test` runner ([language.md](language/language.md),
-  [modules.md](design/modules.md)).
-- **Type system & structs:** exact runtime nullability (N1–N4), unsigned
-  primitives, `Char`, `ImmutableArray`/`ReadOnlyArray`, structs with sequential
-  and explicit layouts, reference fields, generic structs, `Point?` / `T?`,
-  `ValueLayout` descriptors, and verified box links
-  ([nullability.md](language/nullability.md), [structs.md](language/structs.md)).
-- **Error model:** error values (`error object`/`error class`, root `Error`,
-  structural Zig-style error sets, `E!T`/`!T`, error-set polymorphism
-  `error E = {}`, `try`/`try?`/`try!`/`try ... catch`, `std/kit/collection/Result.kit`,
-  error-polymorphic `List` HOFs, dedicated `rdx` return channel) and
-  zero-happy-path-cost exceptions (`throw`, `try { } catch`, cold handler
-  tables, stack traces, catchable runtime faults, `std/kit/core/Exception.kit`;
-  [errors.md](design/errors.md)).
-- **Runtime & JIT:** compact 8-byte object header with offset-based `MethodTable`
-  arena and weak identity (no `identityHash`/`hash.ref`,
-  [object-model.md](design/object-model.md)); generational parallel stop-the-world
-  GC (GC v2, [memory.md](internals/memory.md)); tiered x86-64 JIT (T0/T1/T2, OSR,
-  deopt, guarded devirtualization, branch pruning, small-call inlining, in-memory
-  SSA with constant folding and null/bounds-check elision, precompiled T0, and
-  generic code sharing, [jit.md](internals/jit.md),
-  [jit-optimizations.md](internals/jit-optimizations.md)).
+## Shipped
+
+- **IR & image:** typed register IR with base-opcode + modifier encoding, compact `.kimg`
+  bytecode (format version 34), `switch`/`trap`, closures, unboxed optionals, generic IR and
+  generic virtual/trait methods, per-instruction source positions in stack traces, self-contained
+  executables ([ir.md](internals/ir.md), [image.md](internals/image.md)).
+- **Self-hosted compiler & modules:** unified `kit` executable verified by a fixed-point
+  bootstrap; `kit.toml` projects, `.klib` bundles, `std` as a module, modules M1–M5 and structured
+  linking L1–L4, link-time DCE of functions/globals/trait methods, `@Test` runner
+  ([modules.md](design/modules.md)).
+- **Objects & traits:** final classes, stateful `trait`/`sealed trait` with uniform-offset fields
+  and selector-colored O(1) dispatch, `by` delegation, `constructor fun` + object literals with the
+  no-`this` construction rule, `object` declarations and immortal enums (O1 + O2), inline fields
+  Phase 1 including inline `String`, compact 8-byte header with weak identity
+  ([traits-and-composition.md](design/traits-and-composition.md),
+  [construction.md](design/construction.md), [objects.md](design/objects.md),
+  [inline-fields.md](design/inline-fields.md), [object-model.md](design/object-model.md)).
+- **Type system:** exact runtime nullability N1–N4, unsigned and sized integers, width integers
+  (`UInt3`), numeric enums/flags and packed layouts (numeric N1–N5), `Char`,
+  `ImmutableArray`/`ReadOnlyArray`, structs with sequential/explicit layouts and generic structs,
+  `ref var` locals ([reference.md](language/reference.md),
+  [nullability.md](language/nullability.md), [numeric-types.md](design/numeric-types.md)).
+- **Errors:** error values and error sets, `E!T`, `try`/`catch` forms, `rdx` error channel, and
+  zero-happy-path-cost exceptions (E1–E6, [errors.md](design/errors.md)).
+- **Effects P1a:** inferred effects, `kit query effects`, `getter-writes`
+  ([effects.md](internals/effects.md)).
+- **C interop stages 1–2b, 3a:** `@C`, `@Intrinsic`, static libraries, `NativeBuffer`,
+  `NativePtr`, `NativeHandle` (adopt/release), `sizeOf`/`alignOf` ([c-interop.md](design/c-interop.md)).
+- **Runtime & JIT:** generational parallel stop-the-world GC (GC v2, [memory.md](internals/memory.md));
+  tiered x86-64 JIT T0–T2 with OSR, deopt, guarded devirtualization, nested inlining, SSA with
+  value numbering, LICM, null/bounds-check elision, precompiled T0 and generic code sharing
+  ([jit.md](internals/jit.md), [jit-optimizations.md](internals/jit-optimizations.md)).
+- **Tooling:** `kit fmt` (+`--fix`), `kit lsp` (v1, v2 and most of v3), `kit doc`, `kit query`,
+  `kit refactor`, `kit todos`, VS Code extension with Test Explorer, Zed wiring, `kit.console`
+  command-line library ([tooling.md](design/tooling.md), [console.md](design/console.md)).
+- **Repository structure:** JIT split into real translation units, compiler split by
+  responsibility, verification moved into Kit, IR linking separated, subsystem READMEs, doc-link
+  and compiler-manifest checks ([tools/check_docs.py](../tools/check_docs.py)).
 
 ---
 
 ## Design track
 
-Open designs, ordered by leverage and dependencies. Settle each before
-implementing features that depend on it.
+Open designs, ordered by leverage and dependencies. Settle each before building on it.
 
-1. ~~**Object model: 8-byte header & identity**~~ **Done** ([object-model.md](design/object-model.md))
-   — compact 8-byte header, offset-based `MethodTable` arena, and weak identity
-   (`identityHash`/`hash.ref` removed) are implemented. Remaining items from
-   that doc: `Equatable`/`Hashable` (with Design #3), value classes (with
-   Design #2), and weak references (Wave 4).
-2. **Object construction, traits & inline fields**
-   ([object-construction.md](design/object-construction.md),
-   [traits-and-composition.md](design/traits-and-composition.md),
-   [inline-fields.md](design/inline-fields.md))
-   — replace classic class inheritance (`open`/`abstract`/`sealed class`, `interface`) with
-   stateful `trait` / `sealed trait` (uniform-offset aligned, O(1) selector-colored dispatch),
-   `by` delegation (traits & zero-allocation `struct` property delegates), and `private inline val`
-   flat array storage, keeping compact class syntax alongside constructor functions, object
-   literals, readonly/initialization proofs, and value classes. Traits, `by` delegation, inline
-   fields Phase 1 (including inline `String`), constructor functions, object literals, verifier
-   readonly/definite-init proofs, and removal of class inheritance/vtables/`call.virt`
-   are done; what remains here is value classes (plus open trait questions and inline fields
-   Phases 2–4), and [initialization.md](design/initialization.md): a verifier construction rule,
-   `lateinit` as an IR field kind, and fill-at-creation array constructors.
-3. **Constraints** ([design.md §3](design/design.md#named-constraints-and-generic-math),
-   [nullability.md](language/nullability.md#generic-bounds-and-map-absence)) —
-   `constraint`, `implicit interface`, `NonNull`, `Map` key/value bounds, and
-   `static` interface members for generic math.
-4. **Struct interfaces, boxed mutation policy & byrefs**
-   ([structs.md §4–§5, §7](language/structs.md#4-boxing-verified-metadata-ordinary-ir-operations))
-   — unboxed constrained `call.t`, defensive-copy policy on boxes, `ref`/`inout`
-   parameters, `readonly struct` and [scoped types](design/lifetimes.md) with lexical escape rules.
-   *Unblocks `Span<T>`, `StringView`, and tuple → `readonly struct` migration.*
-5. **`indy` & reflection/metadata scope**
-   ([design.md §5](design/design.md#reflection-and-loading),
-   [ir-v2.md D8](design/ir-v2.md#d8-switch-trap-indy-and-generic-virtualinterface-methods-decided-2026-12-12))
-   — `CallSite` / bootstrap protocol and which metadata/members survive tree
-   shaking. *Unblocks whole-program CHA and metadata-root passes.*
-6. ~~**Error model**~~ **Done** ([errors.md](design/errors.md)) —
-   `error object`/`error class`, root `Error`, structural Zig-style error sets,
-   `E!T`/`!T`, error-set polymorphism, `try`/`try?`/`try!`/`try ... catch`,
-   `std/kit/collection/Result.kit`, dedicated `rdx` error-return channel, and zero-cost
-   exceptions (`throw`, `try { } catch`, stack traces, catchable runtime faults,
-   `std/kit/core/Exception.kit`). Implemented (Phases E1–E6); unblocks freezing the
-   optimizing T2 ABI. Deferred: `finally`/`defer`, debug error return traces,
-   and first-class storable `E!T`.
-7. **Developer & agent tooling** ([tooling.md](design/tooling.md)) —
-   zero-copy `SourceText`/`Span` + opt-in lexer trivia, `std/kit/json/Json.kit`, zero-config
-   LLM-token-efficient `kit fmt` (with `--fix`), integrated `kit lsp`, `kit doc` +
-   semantic search/modify CLI, and VS Code Marketplace extension (with Test Explorer).
-8. **Runtime observability, profiling & debugging** ([observability.md](design/observability.md)) —
-   unified `.kprof` profile artifact (shared with future `--pgo`), CPU sampling +
-   exact method timing & per-method memory allocation, structured JIT code &
-   optimization inspection (`--perf-map`, runtime capture + offline tier inspect),
-   precise heap histograms & `.kheap` dumps (dominators, retaining paths, leak diff),
-   and agent-capable `kit debug` (DAP + scriptable JSON mode; Wave 1 #2 source
-   positions are done).
-9. **Singleton objects (`object`), immortal enums & compact flattening** ([objects.md](design/objects.md)) —
-   top-level Kotlin-style `object` declarations unified with `error object` and `enum class`
-   (immortal `ImmutableArray<E>` for `E.entries`), IR-level `class ... immortal N [init F]`,
-   `const.obj` and `const.entries`, load-time contiguous immortal storage (with `RootRegistry`
-   rooting for ref-bearing classes), JIT constant-address inlining and pointer-compare `is`/`as`,
-   and Phase 2 zero-byte (`Foo`) / 1-byte (`Foo?`, `Enum`, `Enum?`) storage flattening in arrays,
-   fields, structs, and captures. O1 (IR, runtime, JIT) and O2 (language) are done; O3 (flattening) is open.
-10. **Language foundations for a JIT written in Kit**
-    ([design draft](design/self-hosted-jit.md)) — design these before porting the JIT.
-    1. Follow the [scoped types implementation plan](design/scoped-plan.md) with #3–4.
-       Start with [lexical lifetimes](design/lifetimes.md), then GC-visible
-       frames, [reusable arenas](design/allocators.md) and [inferred region arguments](design/context.md).
-    2. Coordinate inherited task context with green threads and a checked
-       no-managed-allocation effect with [effects](design/proofs.md).
-    3. Follow the [numeric types design](design/numeric-types.md) and
-       [implementation plan](design/numeric-plan.md). `Byte` is `UInt8`, and
-       local integer widths wrap. Add numeric enums and flags, then packed
-       layouts and graphical layout inspection.
-    4. Exercise these decisions on a host x86-64 encoder with caller-owned output.
-       Defer the exact VM interface until the lifetime rules are clear.
+| # | Design | State | Unblocks | Docs |
+|---|---|---|---|---|
+| 1 | **Construction follow-ups:** verifier construction rule, `lateinit` as an IR field kind, fill-at-creation array constructors (`Array.fill`/`resize`/`of`), drop `defaultValue<T>()` from collections. Construction cycles are an open question. | Agreed, not started | Removes null checks on non-null fields | [construction.md](design/construction.md) |
+| 2 | **Value classes**, `Equatable`/`Hashable` (remove `equals`/`hashCode` from `Any`), weak references | Draft | Flattening, generic equality | [object-model.md](design/object-model.md) |
+| 3 | **Constraints & generic math:** named constraints, implicit interfaces, `NonNull`, `Map` key/value bounds, static trait members | Direction decided, syntax illustrative | #2, std collections | [constraints.md](design/constraints.md), [nullability.md](language/nullability.md) |
+| 4 | **Struct traits, boxed-mutation policy & byrefs:** unboxed constrained `call.t`, defensive copies on boxes, `ref`/`inout` params, `readonly struct`, scoped types with lexical escape rules | Planned | `Span<T>`, `StringView`, tuple → `readonly struct` | [structs.md](design/structs.md), [lifetimes.md](design/lifetimes.md), [spans.md](design/spans.md) |
+| 5 | **`indy` & reflection/metadata scope:** `CallSite` bootstrap protocol, which metadata survives tree shaking | Partial design | Metadata-root passes | [ir.md planned extensions](internals/ir.md) |
+| 6 | **Language foundations for a JIT written in Kit:** regions and arenas, inferred region arguments, contracts/purity, no-managed-allocation effect, host encoder with caller-owned output | Draft | Self-hosted JIT | [self-hosted-jit.md](design/self-hosted-jit.md), [lifetimes.md](design/lifetimes.md), [allocators.md](design/allocators.md), [context.md](design/context.md), [proofs.md](design/proofs.md) |
+| 7 | **Native pointers:** typed single-object pointers, managed owners with synchronous `free()`, scoped native arrays | Draft | C interop later slices | [pointers.md](design/pointers.md) |
+| 8 | **Compressed references** — conflicts with ZGC colored pointers; decide encoding first | Proposal | Smaller heap | [compressed-refs.md](design/compressed-refs.md) |
+| — | Not designed yet: tagged unions / general union types; function references `::foo`, labels and non-local returns, local functions; `finally`/`defer`, error-return traces, storable `E!T`; remote deps, lockfiles, bundle signing | — | — | [errors.md §6](design/errors.md), [modules.md](design/modules.md) |
 
 ---
 
-## Implementation track (already designed)
+## Implementation track
 
 Ordered so ready work compounds without being invalidated by upcoming designs.
 
-### Wave 1 — High-ROI foundations (ready now)
+### Wave 1 — ready now
 
-1. ~~**JIT Phase 1 restructuring**~~ **Done**
-   ([restructuring.md](restructuring.md#phase-1--jit-compilation-boundaries))
-   — replaced the 14 `src/jit/*.inc` fragments with real `.cpp`/`.h` translation
-   units.
-2. ~~**Source positions in IR & `.kimg`**~~ **Done**
-   ([ir.md](internals/ir.md#source-positions), [ir-v2.md P6](design/ir-v2.md#phases)) —
-   compact file/line/column side table (image version 32), used by stack traces and
-   available to later PGO.
-3. **Struct safety fixes** ([structs.md §6–§7](language/structs.md#6-internal-calling-convention-and-jit)):
-   - Generic storage audit (`allocArray<T>` / `defaultValue<T>` in `List`, `Set`,
-     `Map` with reference-bearing structs).
-   - Caller-owned result temporary for large or GC-bearing struct returns
-     (removes the fragile popped-window convention before green threads).
-4. **D7 KIR prefix-type syntax** ([ir-v2.md D7](design/ir-v2.md#d7-prefix-types-and-nullability))
-   — migrate KIR parser, printer, and kitc to `ref String`, `opt $T`, `$T`.
+1. **Struct safety** ([structs.md](design/structs.md)): audit generic storage
+   (`allocArray<T>`/`defaultValue<T>` with reference-bearing structs in `List`/`Set`/`Map`), and a
+   caller-owned result temporary for large or GC-bearing struct returns. *Medium.*
+2. **KIR prefix-type syntax** (`ref String`, `opt $T`, `$T`) in the KIR parser, printer and kitc
+   ([ir.md planned extensions](internals/ir.md)). *Medium.*
+3. **Checked arithmetic:** `checked(expr)` / `checked { }` and an overflow-checking IR modifier
+   bit across all tiers. *Medium.*
+4. **Compiler representation cleanups** (from a December 2026 review of `compiler/`; structured
+   IR types in lowering are done). Roughly in order of payoff:
+   1. One desugaring link on `Expr` instead of `qualified`/`opCall`/`ctorCall`/`concat` fields
+      checked by hand at ~25 sites.
+   2. A sealed `MemberTarget` for member calls, like `CallTarget`.
+   3. One table of built-in members shared by sema, assignment and completion.
+   4. A registry of well-known std declarations instead of name + `isStdlib` lookups.
+   5. Primitive and array tables derived from `SemTypeKind.entries`/`ArrayKind.entries`.
+   6. Operator facts on `BinaryOp`, with one precedence table shared by parser and formatter.
+   7. Typed modifiers and declaration sites in the parser.
+   8. A generic AST child walker (after item 1).
+   9. Lookup indexes in sema, lowering, image writer and linker (method-by-name index,
+      nullability twins, cached signatures, per-class field maps, diagnostic dedup sets).
+5. **Independent compiler projects:** extract common semantics, compiler IR, frontend, image,
+   tooling and CLI projects; keep the assembler independent
+   ([self-hosted-jit.md §5](design/self-hosted-jit.md)). *Medium.*
 
-**Independent compiler project split** ([project boundaries](design/self-hosted-jit.md#5-projects-and-runtime-boundary)).
-Extract common semantics, compiler IR, frontend, image, tooling and CLI projects.
-Keep the assembler independent and JIT representations private. Validate the
-bootstrap and dependency graph as each project moves. This can start before AOT.
+### Wave 2 — toolchain
 
-### Wave 2 — Toolchain & heap hygiene
+6. **Link-time DCE** for unused types and individual overloads. *Medium.*
+7. **`.kimg` interface metadata, interface hash & dev-mode IR cache:** type-check `.klib`
+   dependencies from `module.kimg`, cache unchanged modules in `kit run`. *Medium–Hard.*
+8. **`import ... from <module>`** for cross-module name ambiguities. *Easy–Medium.*
+9. **Numeric N6:** `kit query layout`, JSON and graphical LSP layout hover. *Medium.*
+10. **Tooling polish:** incremental/cached analysis in `kit lsp`, Marketplace publishing,
+    interactive console input (`prompt`, `confirm`, `select`, `password`). *Easy–Medium each.*
+11. **Repository hygiene:** document critical invariants beside the code that enforces them;
+    extend [change recipes](changes.md); check dependency boundaries; warn about unusually large
+    files; record naming/placement conventions in [AGENTS.md](../AGENTS.md). *Easy.*
 
-5. **Link-time dead-code elimination** ([modules.md M5](design/modules.md#5-implementation-plan))
-   — standalone builds prune unreachable functions, globals and trait methods
-   across modules. Extend this to unused types and individual overloads.
-6. **`.kimg` interface metadata, interface hash & dev-mode IR cache**
-   ([modules.md §4](design/modules.md#4-library-bundle-klib-initial-format-chosen-by-claude-may-change))
-   — type-check `.klib` dependencies from `module.kimg` instead of bundled
-   `src/`, and cache unchanged modules in `kit run`.
-7. **`import ... from <module>`** ([modules.md §2](design/modules.md#namespaces-and-identity))
-   — resolve cross-module name ambiguities.
-8. ~~**Inline `String` bytes into `StringObject`**~~ **Done** ([inline-fields.md](design/inline-fields.md),
-   [ir-v2.md P5](design/ir-v2.md#phases),
-   [design.md §4](design/design.md#gc-a-zgc-style-collector)) — `private inline val` array fields
-   removed the extra `ImmutableArray<UByte>` indirection and the trailing NUL, and with them the
-   last `load_ref` GC barrier exception (`StringObject::c_str()`).
-9. **Checked arithmetic** ([ir-v2.md P6](design/ir-v2.md#phases)) —
-   `checked(expr)` / `checked { }` and overflow-checking IR modifier bit.
+### Wave 3 — JIT & runtime systems
 
-### Wave 3 — JIT quick wins & runtime systems
+12. **Cheap and medium SSA optimizations** — the Planned list in
+    [jit-optimizations.md](internals/jit-optimizations.md). Measure first: a benchmark set
+    (self-compile, collection loops, trait and closure calls, `Int?`), counts of why bodies are
+    rejected from inlining or SSA, and an OSR live-in coverage check. Then `array.len` CSE, wide
+    registers in SSA, guarded trait/closure inlining as a CFG diamond with load elimination, range
+    facts, and loop work. *Easy–Hard per entry.*
+13. **Observability O1:** structured JIT report, `--perf-map`, live `--heap-summary`
+    ([observability.md](design/observability.md)). *Easy–Medium.*
+14. **Green threads (N:1):** per-task stacks, safepoint polls at calls and back-edges, `spawn` +
+    channels; coordinate task context with Design #6. *Hard.*
+15. **C interop later slices:** structs by value, narrow ints, variadics, callbacks, buffer
+    slices and ownership transfer ([c-interop.md](design/c-interop.md)); dynamic linking deferred.
+    *Medium–Very Hard.*
 
-10. **Cheap & medium SSA optimizations** ([jit-optimizations.md](internals/jit-optimizations.md#planned))
-    — compare fusion, redundant write-through elimination, wider bounds-check
-    ranges, CSE / redundant loads, LICM, type-test elimination, null profiles,
-    inlining guarded virtual calls, and struct SROA (`ref.local` → `ref.field`).
-11. **Green threads (N:1)** ([design.md §8](design/design.md#8-order-of-work)) —
-    per-Task native stacks (or `g0` switch), safepoint polls at calls and loop
-    back-edges, `spawn` + channels. Coordinate task context with Design #10.
-12. **C interop (`@C`, `@Intrinsic`, `external fun`)** ([c-interop.md](design/c-interop.md)) —
-    Stages 1–2b and 3a are done (static C libraries, asmjit C-ABI stubs, JIT intrinsics,
-    `NativeBuffer`/`NativePtr`/`NativeHandle`, C struct layout); later slices (structs by value,
-    callbacks, ownership transfer, dynamic linking) remain.
-    - Follow the [native pointer design](design/pointers.md) and
-      [implementation plan](design/pointers-plan.md) for typed single-object access.
-    - Add managed owners with synchronous `free()` and exactly-once fallback
-      cleanup outside GC pauses. Validate alias and borrow races before exposing
-      scoped native arrays.
-13. ~~**Compiler restructuring (Phase 2)**~~ **Done**
-    ([restructuring.md](restructuring.md#phase-2--compiler-responsibilities))
-    — `SemaBody.kit`, `Lower.kit`, `Sema.kit`, and `Parser.kit` split by responsibility.
+### Wave 4 — blocked
 
-### Wave 4 — Blocked on designs (wait to avoid rework)
-
-| Work | Waits on | Reference |
+| Work | Waits on | Docs |
 |---|---|---|
-| Weak references, prebaked MethodTables & mmap-able image | Wave 2 inline `String` bytes (weak refs still need design) | [object-model.md](design/object-model.md), [image.md §3](internals/image.md#3-future-an-mmap-able-image) |
-| Whole-program CHA & metadata roots | Design #5 (`indy` & reflection metadata) | [design.md §5](design/design.md#reflection-and-loading) |
-| Struct interfaces, `ref` params, `readonly struct`, scoped types, `Span<T>`, `StringView`, tuple migration | Designs #3, #4 and #10 | [scoped plan](design/scoped-plan.md), [structs.md](language/structs.md), [ir-v2.md P4–P5](design/ir-v2.md#phases) |
-| Full T2 backend (cross-block regalloc, escape analysis, vectorization) & `--pgo` | Wave 3 green threads (Design #6 ABI is done) | [jit-optimizations.md](internals/jit-optimizations.md#large) |
-| ZGC stages 2–5 (regions → concurrent mark → concurrent relocation → generations) | Wave 2 inline `String` + Wave 3 safepoint polls | [design.md §4](design/design.md#gc-a-zgc-style-collector) |
-| M:N scheduler, epoll I/O, static musl runtime, restructuring Phases 4 & 5 | Later | [status.md](status.md), [restructuring.md](restructuring.md) |
+| Value classes, weak references, objects O3 (1-byte enum/nullable flattening) | Design #2 | [object-model.md](design/object-model.md), [objects.md](design/objects.md) |
+| Inline fields Phases 2–4 (span views, fixed-size arrays, transitive inline) | Designs #2, #4 | [inline-fields.md](design/inline-fields.md) |
+| Struct traits, `ref` params, `readonly struct`, scoped types, `Span<T>`, `StringView` | Designs #3, #4, #6 | [lifetimes.md](design/lifetimes.md), [spans.md](design/spans.md) |
+| Prebaked MethodTables & mmap-able image | — (needs design pass) | [image.md §3](internals/image.md#3-future-an-mmap-able-image) |
+| Metadata-root passes | Design #5 | [ir.md](internals/ir.md) |
+| Observability O2–O4 (`.kprof`, `.kheap`, `kit debug`), `kit build --pgo` | O1; green threads for full debugging | [observability.md](design/observability.md) |
+| Cross-block register allocation, escape analysis, vectorization, struct SROA | Green threads | [jit-optimizations.md](internals/jit-optimizations.md) |
+| ZGC stages 2–5 (regions → concurrent mark → concurrent relocation → generations), tearing prevention | Safepoint polls | [design.md](design/design.md), [object-model.md](design/object-model.md) |
+| 4-byte object header | Design pass | [object-model.md](design/object-model.md) |
+| M:N scheduler, epoll I/O, static musl runtime | Green threads | — |
 
-### Numeric types and binary layouts
+## Open questions
 
-The [N1–N6 plan](design/numeric-plan.md) can progress alongside scoped types.
+Cross-cutting questions without a single owning doc. Per-design questions stay in each doc.
 
-1. Introduce canonical names and verify bootstrap compatibility.
-2. Implement constrained widths and numeric enums with unnamed values handled by `else`.
-3. Define both endian mappings before lowering packed fields and `@BitOffset` overlays.
-4. Share layout data between `kit query layout`, JSON and graphical LSP hover.
-   Check the diagrams against actual bytes before using packed records in the JIT.
+- **Construction cycles:** how two objects that refer to each other are built without `this` in
+  initializers ([construction.md](design/construction.md)).
+- **`Any`:** revisit it last, after constraints, boxing and reflection. Decide which operations belong on
+  a common reference base and which are capabilities of every type.
+- **Union types:** a separate feature from errors, if ever. Errors are not unions.
+- **Struct ABI:** register limits, and when large structs use caller-owned return storage
+  ([structs.md §6](design/structs.md#6-internal-calling-convention-and-jit)).
+- **Reflection scope:** which metadata is public beyond what the GC and JIT need. **Precompiled code
+  selection:** what `kit build` precompiles beyond "everything reachable".
+- **Optimizer ideas, not planned:** closed-world escape summaries in the image, build-time evaluation of
+  pure global initializers, immutable-array snapshot copy elision, a non-null `ArrayList`
+  specialization, and hot code replacement as a debugging experiment.
+- **Naming clashes to resolve before implementing:** `Span` (already the source-location struct in
+  `compiler/syntax/SourceText.kit`) and `Arena` (already the runtime MethodTable arena)
+  ([spans.md](design/spans.md), [allocators.md](design/allocators.md)).
+- **Native ownership:** whether `NativeHandle.adopt` should keep accepting any `NativePtr`
+  ([pointers.md](design/pointers.md)).
 
-### Self-hosted JIT milestones
+## Self-hosted JIT milestones
 
-After Design #10, use the [delivery and bootstrap plan](design/self-hosted-jit.md#6-delivery-and-bootstrap).
-These milestones build on the waves above. Only host code generation is in scope.
+After Design #6, follow the [delivery plan](design/self-hosted-jit.md):
 
-1. Develop the [Kit assembler](design/assembler.md) and baseline against C++
-   using existing T0 precompilation. Follow the [encoder plan](design/assembler-plan.md)
-   for instruction tests, fixups and fixed-capacity scratch recovery.
-   Validate complete coverage of the JIT itself, including cold paths.
-2. Add non-speculative T2 precompilation. Port optimizing tiers and compare behavior
-   with C++. Reuse Design #8 profiles for optional training when PGO is available.
-3. Produce host-native AOT objects. Verify historical bootstrap, seed promotion
-   and fixed points before retiring the C++ JIT and remaining AsmJit dependencies.
-4. Long term, make the JIT freestanding with explicit runtime imports and scratch
-   storage. Revisit a collector written in Kit separately after that milestone.
+1. Build the [Kit assembler](design/assembler.md) and baseline it against C++ using T0
+   precompilation, covering the whole JIT including cold paths.
+2. Add non-speculative T2 precompilation; port the optimizing tiers and compare with C++.
+3. Produce host-native AOT objects; verify bootstrap and fixed points before retiring the C++ JIT
+   and AsmJit.
+4. Long term: a freestanding JIT with explicit runtime imports; a collector in Kit after that.

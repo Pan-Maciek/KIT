@@ -1,6 +1,6 @@
 #include "jit/support.h"
 
-// Generic code: one compiled body per instantiation (ir-v2.md D1).
+// Generic code: one compiled body per instantiation (docs/internals/ir.md, Generics).
 TEST(jit_generics) {
   Module m = test::kGenerics();
   CHECK_EQ(same(m, "sum_i32", {Value::of_i32(100)}).value.as_i32(), 4950);

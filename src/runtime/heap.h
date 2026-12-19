@@ -137,7 +137,7 @@ class Heap {
   // An image array of `length` zeroed elements (the `entries` of an immortal class). It is never scanned: its
   // elements must not be GC-heap objects.
   ArrayObject* alloc_image_array(const MethodTable* mt, uint32_t length);
-  // The `count` instances of an immortal class (docs/design/objects.md §4.1), align8(mt->base_size) apart, zeroed
+  // The `count` instances of an immortal class (docs/internals/ir.md, Immortal classes), align8(mt->base_size) apart, zeroed
   // apart from their headers, non-moving and never collected. A ref-free class goes to the image area; one with ref
   // fields to the immortal arena, and the caller must register those slots with roots().
   std::byte* alloc_immortal_instances(const MethodTable* mt, uint32_t count);

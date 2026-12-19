@@ -202,8 +202,9 @@ dereference of a null one traps like any other.
 recorded and the verifier checks it like a register's (a non-null field only
 takes non-null values, and only a non-null field may be loaded into a non-null
 register). But a new object's fields, a new array's elements and a global
-without an initializer start out null, and a constructor may let `this` escape
-before it has stored every field. So a load whose destination is non-null
+without an initializer start out null. kitc never lets code see an object before
+every field is stored (there are no `init` blocks and no `this` in initializers; see
+[reference.md](../language/reference.md)), but the verifier does not check that. So a load whose destination is non-null
 (`field.load`, `array.load`, `global.load`, `ref.load` of a ref, with `T`
 closed) checks what it read and traps with `uninitialized non-null value in
 '...'` if it is null, also when the result is unused. A load into a nullable
@@ -559,9 +560,9 @@ end
 ```
 
 `box TYPE FIELD` names the value type and the field holding it. The verifier
-requires a non-generic concrete class extending `ValueType` (a struct's box) or
+requires a non-generic concrete class that implements `ValueType` (a struct's box) or
 `Any` (a primitive's), with exactly that one field, and at most one box per type.
-No class may extend a box, so neither a subclass nor a lookalike passes for
+Only the declared box class carries the link, so a lookalike class cannot pass for
 another value's box. The runtime finds a struct's box through this link
 (`StructInfo::box_class`), never by its name.
 
@@ -569,7 +570,7 @@ another value's box. The runtime finds a struct's box through this link
 
 Classes, interfaces and functions may declare **type parameters**; the IR
 keeps them (it is not monomorphized) and the runtime instantiates them
-(reified, as in .NET; [ir-v2.md](../design/ir-v2.md) D1–D3).
+(reified, as in .NET).
 
 ```
 interface Getter<#T>
@@ -710,10 +711,10 @@ generic code).
 **Reified type tests.** `is.type` and `cast` targets may mention type
 parameters (`is.type %o, ref<Box<T>>`); the test is exact per
 instantiation, nullability of the arguments included (`Box<String?>` does not
-pass `is.type %o, ref<Box<String>>`). A subclass of an
-instantiation passes for it (`IntBox` is a `Box<i32>`, not a `Box<f64>`).
+pass `is.type %o, ref<Box<String>>`). Classes have no parent, so only the exact
+instantiation passes: `IntBox` is a `Getter<i32>` through its `iface`, not a `Box<i32>`.
 
-**Runtime model** ( [ir-v2.md](../design/ir-v2.md) D1, D2):
+**Runtime model:**
 
 - **One MethodTable per exact instantiation**, created lazily on first use and
   cached, with its own layout: `Box<i32>` has an `i32` field at offset 8,
@@ -840,7 +841,7 @@ The [linker](../../compiler/image/Linker.kit) rejects a module given twice or a 
 reference from one module to another's declaration (call, field or global
 access, `new`, supertype) that is not public or whose module is not a
 dependency, directly or transitively (std always is one). Method tables may name
-inherited implementations of any visibility. A `tuple` declaration belongs to no
+implementations of any visibility, such as an interface's default method. A `tuple` declaration belongs to no
 module: every part that uses a shape defines it and one copy is kept. Parts
 without `module` lines are not checked. Types expected across parts (parameters,
 results, fields) are checked by the verifier on the linked program.
@@ -997,11 +998,13 @@ library. Do not build on them.
 
 ### Profile sites
 
-The parser still accepts and ignores an optional trailing `!site N` (where `N`
-is a `uint32` other than `0xFFFFFFFF`) on any instruction for compatibility
-with existing `.kir` files (such as `bootstrap/kitc.kir`). `Instr` no longer
-carries a per-instruction `site` field ([ir-v2.md](../design/ir-v2.md) D4), and
-printing omits `!site` annotations.
+The text parser accepts and ignores an optional trailing `!site N` on an
+instruction, so older `.kir` files still load (`tests/data/ir/fib.kir`). `Instr` has no
+per-instruction `site` field, so the parser drops the number. kitc's printer
+(`compiler/ir/IrPrinter.kit`, via `IrInstr.renderWithSite`) writes `!site N` after each
+call, `new`, `array.new`, `new.inline` and closure instruction that lowering numbered
+(`FnEmitter.site()`), so `kit compile --emit-kir` output carries them. The C++ printer
+(`src/ir`) never prints them.
 
 ### Closures
 
@@ -1342,7 +1345,7 @@ verifier. It reports every problem it finds:
 - exceptions: `throw` of anything but a non-null ref; handlers of an extern function, with an empty
   or out-of-range block range, an entry or out-of-range handler block, an unknown, interface or
   generic class, or a register that cannot hold the class
-- immortal classes: an interface, abstract, generic or boxed one, or one with an inline array; an `init`
+- immortal classes: an interface, generic or boxed one, or one with an inline array; an `init`
   of the wrong shape; `new` of one; `const.obj` / `const.entries` of another class, or
   an instance index out of range
 - nullability: `const.null` into a non-null register, and a nullable value
@@ -1389,3 +1392,94 @@ instantiation), which the GC uses to find and update the roots in every frame of
 Each `Vm` owns a GC heap (`kit::Heap`) and the module's MethodTables. Recursion depth is capped
 (`max_frames`) and overflowing it is a "stack overflow" error. Runtime errors include a
 kit-level stack trace with [source positions](#source-positions). The VM assumes its input has been verified.
+
+## Planned extensions (not implemented)
+
+Design only: none of this is in [`src/ir/ops.def`](../../src/ir/ops.def) or `compiler/ir/`.
+Status and order live in [roadmap.md](../roadmap.md).
+
+### Prefix type syntax
+
+Decided 2026-12-13. The current spelling (`ref<T>`, `#T`, `i32?`) stays until this lands.
+Optional values and the `opt.*` ops already exist in the IR, and kitc lowers `.kit`'s `Int?`
+to them. Only the text spelling is pending.
+
+- Tags are prefixes: `ref T`, `struct S`, `byref E`, `opt T`. The same type syntax is used in
+  signatures, registers, fields and nested type arguments. `<...>` is reserved for generic
+  parameters and arguments: `ref Map<$K, $V>`.
+- Type parameters are `$T`, at declaration and at use. `$` is still an identifier character in the
+  C++ lexer (`src/ir/lexer.cpp`), and the lexical rules above describe it as the separator of
+  overloaded names. Confirm that no name uses it any more before the switch.
+- `ref T` is a non-null reference to a nominal type named `T`, never to a type parameter. A bare
+  `ref` is the untyped non-null reference. Do not infer `ref` inside `<...>`. An unbound `$T` is an
+  error, not a class name.
+- `opt` applies to the complete type that follows. It may qualify a reference, a primitive, a struct
+  or a type parameter, not `void` or a `byref`. Print it once, and never print `?` in prefix IR.
+  `.kit` source keeps `T?`.
+- `opt $T` with `$T = opt ref String` is `opt ref String`, not a second layer. Normalize before
+  interning. `Type::nullable` extends to value types, and `$T` stands for the exact argument, which
+  may already be nullable. `opt $T` alone does not prove a reference representation.
+- Layout is chosen after substitution: `opt ref String` is one pointer (zero is absent), and optional
+  primitives and structs carry a presence flag and an inline payload (see "Optional values").
+
+```text
+fun lookup<$K, $V>(%map: ref Map<$K, $V>, %key: $K): opt $V
+fun read<$T: ref Any>(%box: ref Box<$T>): $T
+fun apply<$T>(%f: opt ref fn($T) -> $T, %x: $T): $T
+
+ref Array<opt ref String>       ; non-null array, nullable elements
+opt ref Array<ref String>       ; nullable array, non-null elements
+ref Map<ref String, opt struct Point>
+byref struct Point
+```
+
+Work: the KIR parser, printer, verifier and kitc. Promote a bootstrap seed
+(`make kitc-next && make kitc-promote`) before `compiler/` uses the new spelling.
+
+### `indy`: call sites with bootstrap methods
+
+Open: the text syntax is not designed. The intent:
+
+- A call site is backed by a bootstrap method that returns a `CallSite`.
+- **Constant bootstraps** (string concatenation for templates, pattern and `String` switches,
+  structural `toString` and serializers) resolve at link time to direct targets, which T2 inlines
+  through.
+- **Mutable `CallSite`s** bind and relink a target inside the fixed module graph. A change
+  invalidates dependent T2 code through the deopt machinery. They never load a module or add a
+  subclass ([design.md](../design/design.md#reflection-and-loading)).
+- Targets and `CallSite`s reuse the structured method references (modules.md, L1-L3).
+
+### Checked arithmetic
+
+Decided: the C# model. Arithmetic wraps by default, and `checked(expr)` / `checked { }` trap on
+overflow. The default is the same in dev and build.
+
+- Overflow-checking variants of `add`, `sub` and `mul`, and of narrowing conversions, are a
+  modifier value in `Instr::mod` (the D6 orthogonal encoding), not new base opcodes. Text spelling
+  is open.
+- The trap should use the same exception as division by zero (see [errors.md](../design/errors.md)
+  section 3). Proposed, not decided.
+
+### Remaining struct and byref ops (P4)
+
+Already in the IR: `struct`, `byref`, `ref.local`, `ref.field`, `ref.elem`, `ref.view`, `ref.load.*`,
+`ref.store.*`, and byref parameters. Not yet:
+
+- `ref.add %r, n`: byref arithmetic, `(base, offset + n)`. Open: element or byte scaling, and whether
+  it checks the target range.
+- `ref.from_addr`: a byref to native memory, with a null base and an absolute offset (the
+  `NativePtr` interop case).
+- `ref` / `inout` parameters at the language level, with the escape rules (`scoped`, no returning a
+  byref to a local). See [structs.md](../design/structs.md).
+- `readonly struct`, `ref struct`, and the tuple migration to `readonly struct`s.
+- Inlining and SSA for functions that use structs; they are baseline-only today.
+
+### Spans and string views (P5)
+
+Pure stdlib with no `span.*` ops: `Span<T>`, `MutableSpan<T>` and `StringView`
+([spans.md](../design/spans.md); naming is open there) are `ref struct` / `readonly struct` types over
+`byref<T>` and `ref.add`.
+
+Dropping the null check on non-null field loads does not need a general definite-initialization
+proof: the planned verifier construction rule in [construction.md](../design/construction.md) gives the
+same guarantee more cheaply.

@@ -25,7 +25,7 @@
 namespace kit {
 
 // What runs for one (function, instantiation), and what the JIT compiles:
-// ir-v2.md D1.
+// docs/internals/ir.md, Generics.
 // Non-generic functions have exactly one (instantiation `{}`), which runs
 // the Function's own instructions. A generic function gets one per distinct
 // instantiation (closed type arguments, nullability included), built on its
@@ -318,7 +318,7 @@ class Vm {
   // before asking again. nullptr: nothing, the access goes ahead. An error: a
   // cyclic initialization.
   std::expected<const FnBody*, std::string> prepare_global(uint32_t gi, bool load);
-  // Immortal classes (docs/design/objects.md §4), all per class (null / 0 for a normal one): instance 0, the
+  // Immortal classes (docs/internals/ir.md, Immortal classes), all per class (null / 0 for a normal one): instance 0, the
   // distance to the next, the `ImmutableArray<C>` of all of them (made on first request), and the state of their
   // initializer: 0 not run, 1 ready (also without one), 2 running. Compiled code holds these addresses.
   std::vector<std::byte*> immortal_base_;

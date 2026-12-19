@@ -132,68 +132,28 @@ try {
 
 ## 4. IR and `.kimg` representation
 
-The IR delta is intentionally minimal and keeps `Instr` at 16 bytes ([ir.h](../../src/ir/ir.h)):
+The specification is in [ir.md](../internals/ir.md#error-values) (error values) and
+[ir.md](../internals/ir.md#exceptions) (exceptions). In short:
 
-### 4.1 Error values in KIR
+- A `fallible` flag on functions, virtual methods and function types. At run time an error is a
+  non-null `ref`; exact error-set membership is enforced by Sema and recorded in declaration metadata.
+- `error object` lowers to an [immortal class](../internals/ir.md#immortal-classes), so returning or
+  matching one allocates nothing and `is` is a pointer compare. `error class` is an ordinary final class.
+- `ret.err %e` returns on the error channel. Fallible calls are terminators with an ok and an error
+  successor: `call.try`, `call.iface.try` and `closure.call.try`. `%v` is defined only on the ok edge and
+  `%e` only on the error edge, which keeps GC roots and verifier liveness sound.
+- `throw %ex` and a per-function handler table, innermost first. Handlers add no instructions to normal blocks.
 
-1. **Function / vmethod / closure flag:** `fallible: bool` on `Function`, `VMethodInfo`, and function types. At runtime every error is a `ref<Error>`; exact error-set membership is enforced by Sema and recorded in declaration metadata.
-2. **Error singletons:** `error object Name` lowers to an [immortal class](../internals/ir.md#immortal-classes) (`immortal 1`, [objects](objects.md)), its instance loaded with `const.obj` and zero allocation. `error class Name` lowers as a normal final class. Every `is` test is `is.type` (a pointer compare for a singleton); `is IoError` is a branch chain of them.
-3. **`ret.err %e`** (`Op::RetErr`, terminator): returns non-null `%e: ref<Error>` on the error channel. Only valid in `fallible` functions.
-4. **Fallible call terminators:** `call.try`, `call.virt.try`, `call.iface.try`, `closure.call.try`:
-   ```
-   %v = call.try readFile(%p) -> ok_bb, err(%e) -> err_bb
-   ```
-   `CallInfo` carries `err_reg: Reg`, `ok_block: BlockId`, `err_block: BlockId` (leaving `Instr` at 16 bytes and preserving `in.a` for the closure operand on `closure.call.try`).
-   - `%v` is only defined on the `ok_bb` edge; `%e` is only defined on the `err_bb` edge. This keeps verifier liveness and GC root scanning sound when `T` is a non-null ref or struct.
-
-### 4.2 Exceptions in KIR
-
-1. **`throw %ex`** (`Op::Throw`, terminator): `%ex: ref<Exception>` (non-null).
-2. **Cold exception table on `Function`:**
-   ```
-   struct ExceptionHandler {
-       BlockId start_block;   // inclusive
-       BlockId end_block;     // exclusive (or inclusive block range)
-       uint32_t catch_class;  // Module::classes index (Exception or subclass)
-       BlockId handler_block;
-       Reg ex_reg;            // ref<CatchClass> slot populated on catch
-   };
-   ```
-   Ordered innermost-first (JVM/CLR model). Adds **zero instructions** to normal basic blocks.
+`Instr` stays 16 bytes; the extra per-call data lives in `CallInfo` side tables.
 
 ---
 
-## 5. JIT ABI and unwinding (x86-64)
+## 5. JIT ABI and unwinding
 
-### 5.1 Error-value ABI (`rax` + `rdx`)
-
-Kit's internal calling convention ([jit.md](../internals/jit.md#code-generation)) returns the normal result in `rax` (or a caller-owned result buffer for large structs) and treats `rdx` as a free scratch register at call boundaries.
-
-- **Normal `ret` in a fallible function:** clears `rdx` (`xor edx, edx` — 2 bytes, zero-cycle idiom on x86-64) and returns `rax`.
-- **`ret.err %e`:** loads `%e` into `rdx` (non-null `Object*`) and returns.
-- **Fallible call (`call*.try`):** immediately after `call_body_in_rax()` (and **before** `take_result(in)`, which may clobber `rdx` when copying structs):
-  ```asm
-  test rdx, rdx
-  jnz  err_bb          ; predicted not-taken
-  ; take_result(in) -> %v, fall through / jmp to ok_bb
-  ```
-  The entry of `err_bb` immediately spills `rdx` to `err_reg`'s frame slot (`mov [rbx + e_slot*8], rdx`) before any safepoint or allocation can occur, so the error reference is immediately GC-visible.
-- **Error-polymorphic generic sharing:** `List<T>.map` compiles **one shared body** for all error sets `E`. Non-fallible functions called via a fallible `(T) -> E!R` closure clear `edx` (either directly on return or via a 1-instruction adapter thunk), so passing a non-failing lambda `{ it * 2 }` into a shared fallible `map` works with zero specialization overhead.
-- **T2 inlining (`src/jit/inliner.cpp`):** inlining a fallible callee rewrites `ret %val` → `mov %v, %val; jmp ok_bb` and `ret.err %e` → `mov %err_reg, %e; jmp err_bb`, eliminating the `rdx` check completely.
-- **T1/T2 profiling:** `err_bb` is a normal CFG edge, so T1 branch profiling and T2 cold-path layout work automatically.
-
-### 5.2 Zero-cost exception unwinding
-
-Builds directly on the existing `h_raise` / `EntryRecord` machinery ([jit.md](../internals/jit.md#errors-and-unwinding)):
-
-- `BodyCompiler` records a cold table of `[native_start_pc, native_end_pc) -> (catch_mt, handler_pc, ex_slot)` for functions with `ExceptionHandler` entries.
-- On `throw` (or runtime fault), `h_throw`:
-  1. Captures the Kit stack trace from `Task::Frame` chain (shared across T0, T1, and T2).
-  2. Walks `Task::Frame`s upward to the innermost `EntryRecord` (stopping at C++/native boundaries so no C++ frames are jumped over, propagating across native frames via the existing `pending` slot).
-  3. For each frame, looks up `Frame::pc` (or native return PC) in the compiled body's cold handler table and checks `is_instance(ex, catch_mt)`.
-  4. On match: resets `Task::frame_top`, restores `rbx`/`r15` and native `rsp` for that activation, stores `ex` into `ex_slot`, and jumps to `handler_pc`.
-  5. If no handler matches: unwinds to the entry trampoline as an uncaught exception.
-- **T2 / SSA constraint:** in functions *with* exception handlers, any register read in a `handler_block` must be flushed to its frame slot before any potentially throwing instruction inside the corresponding `try` range. Functions *without* exception handlers pay zero optimization penalty.
+Error values return on the `rdx` channel beside the normal `rax` result. A fallible call costs one test
+after the call, and inlining a fallible callee removes that test. Exceptions use cold, table-driven
+unwinding and cost nothing on the happy path. The x86-64 sequences and the unwinder are in
+[jit.md](../internals/jit.md#error-values) and [jit.md](../internals/jit.md#errors-and-unwinding).
 
 ---
 
@@ -207,30 +167,9 @@ Builds directly on the existing `h_raise` / `EntryRecord` machinery ([jit.md](..
 
 ---
 
-## 7. Implementation phases
+## 7. Implementation status
 
-Each phase keeps `tools/check.sh` (both `build` and `build/asan`) and `self_host_bootstrap` green. New syntax is not used inside `compiler/` itself until after a bootstrap seed is promoted.
-
-1. **E1 — Error-value IR, `.kimg`, verifier & JIT ABI**
-   - Add `fallible` flag, `Op::RetErr`, `Op::CallTry`/`CallVirtTry`/`CallIfaceTry`/`ClosureCallTry`, and `CallInfo` error-edge fields in `src/ir/`, `compiler/ir/IrModule.kit`, `compiler/image/`, `src/image/image.cpp`, `compiler/verify/`, and `tools/gen_op_table.py`.
-   - Implement `rdx` return/check codegen in `src/jit/cpu/x64/calls.cpp` & `branches.cpp`, plus support in `src/jit/share/analysis.cpp`, `src/jit/ssa.cpp`, and `src/jit/inliner.cpp`.
-   - Add KIR roundtrip, verifier, JIT, inliner, tier-up/deopt, and `KIT_GC_STRESS=1` tests.
-2. **E2 — Error declarations, error sets & consumption in `kitc`**
-   - Lexer/AST/Parser (`compiler/syntax/`): `error object`, `error class`, `error set`, `E!T`, `!T`, `try`, `try?`, `try!`, `try ... catch { ... }`.
-   - Sema (`compiler/sema/`): built-in `Error` root type, structural error sets, flattening, subset widening, Level-1 error values (`val e: IoError`, `when (e)`), `!T` inference (including fixed-point for recursion), exhaustiveness and `ex` smart casts in `catch { ... }`.
-   - Lowering (`compiler/lowering/`): prebaked `error object` singletons, `error class`, `call*.try`, `ret.err`, `is` checks on error sets.
-   - End-to-end compiler and runtime integration tests (initially `try!` lowers to `trap` until E5).
-3. **E3 — Error-set polymorphism & `std/kit/collection/Result.kit`**
-   - Generic `error E = {}` parameters on functions, methods, and function types; `{}!T == T` collapse; non-fallible closure ABI compatibility with `(T) -> E!R`.
-   - Update `std/kit/collection/List.kit` (`map`, `filter`, `forEach`, `fold`, etc.) and add `std/kit/collection/Result.kit` (`Result<T, error E>`, `resultOf`).
-4. **E4 — Exceptions IR, `.kimg`, verifier & zero-cost unwinder**
-   - Add `Op::Throw` and `Function::handlers` in IR, `.kimg` reader/writer/printer, and verifier.
-   - Emit cold handler PC ranges in `BodyCompiler`, teach `analysis.cpp` / `ssa.cpp` / `inliner.cpp` about handler edges, and evolve `h_raise` into `h_throw` unwinding across T0/T1/T2 frames with stack trace capture.
-   - Add KIR, JIT, tier-up, inlining, deopt, native-boundary, and GC-stress unwinding tests.
-5. **E5 — Exceptions in `kitc` & `std/kit/core/Exception.kit`**
-   - Add `Exception` hierarchy to `std/kit/core/Exception.kit`.
-   - Lexer/AST/Parser/Sema/Lowering for `throw` and `try { ... } catch (e: SomeException) { ... }`.
-   - Wire `try!` and runtime traps (`!!`, bounds, `as`, div-by-zero, `panic`) to throw standard exceptions.
-6. **E6 — Documentation & optional bootstrap promotion**
-   - Update `docs/language/language.md`, `docs/internals/ir.md`, `docs/internals/jit.md`, and `docs/changes.md`.
-   - Optionally promote a new bootstrap seed (`make kitc-next && make kitc-promote`) once stable so `compiler/` can adopt error values.
+Shipped in E1–E6 (2026-12-15): the error-value and exception IR, the `.kimg` encoding, the verifier and
+JIT ABI, error declarations and error sets in kitc, error-set polymorphism with `Result<T, error E>`,
+the exception IR with the zero-cost unwinder, and exceptions in kitc with the std hierarchy. The details
+live in [ir.md](../internals/ir.md) and [jit.md](../internals/jit.md). The phase checklist is no longer kept here.

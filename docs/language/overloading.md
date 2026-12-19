@@ -3,16 +3,16 @@
 Several functions, or several methods of a class, may share a name if their parameter lists
 differ.
 
-Decided by the user (2026-12-11): kit has overloading; overloads must have something in common,
-including their return types, and the compiler **infers** that; the choice of overload is
-**static**. The precise rules below were chosen by Claude and may change.
+Overloads must share a return type or a return shape (below). The choice of overload is **static**:
+it is made from the static types of the arguments where the call is checked.
 
 ## What can be overloaded
 
 - Top-level functions, generic or not. All overloads of a name are in one module and package.
-- Methods, including `open`, `abstract`, `override` and interface methods. A class's overloads of
-  a name include the inherited ones.
-- Not constructors, built-ins or `main`.
+- Methods of a class, struct, trait or object, including overrides of trait methods.
+- Constructor functions (`constructor fun`) of the same name, chosen as below. A primary constructor
+  cannot be overloaded: a class has at most one, and a class with constructor functions has none.
+- Not built-ins or `main`.
 
 Two declarations conflict if their parameter types are the same. Return types, parameter names,
 type parameter names and bounds do not tell them apart. `f(String)` and `f(String?)` differ.
@@ -34,7 +34,7 @@ time. (Picking per instantiation would be a separate, explicit feature.)
    No single most specific candidate is an ambiguity error.
 
 If type arguments make two of a class's methods equal (`f(T)` and `f(Int)` on `B<Int>`), calls
-are ambiguous. The expected type of the call never takes part. A local function value, then a method of the
+are ambiguous. The expected type of the call never takes part. A local variable of function type, then a method of the
 enclosing class, hides top-level functions of the same name, as without overloading.
 
 ## Return types
@@ -71,7 +71,7 @@ fun Box::convert<this #T, #U>(%this: ref<Box<#T>>, %x: #U): ref<String>
 ```
 
 Direct function signatures include the receiver (and hidden constructor parameters);
-virtual and interface declaration signatures exclude it. Type parameters are written by
+trait method declarations (the IR `interface`s that lower traits) exclude it. Type parameters are written by
 the declaration's own name as `#T`; the linker maps each name to its position, with the
 declaring class's parameters first and the method's after them.
 Nested type arguments and nullability are preserved, and binding happens before call-site
@@ -90,7 +90,7 @@ A `@Native` function has an ordinary Kit name; its native symbol is a separate b
 
 ## Limits for now
 
-- Operators resolve overloads like written-out calls ([language.md](language.md)
-  "Operator functions"). `for` takes the first `size` and `get` with the right parameter count.
+- Operators resolve overloads like written-out calls ([reference.md §2](reference.md#operators)).
+  `for` takes the first `size` and `get` with the right parameter count.
 - A module cannot add overloads to a name from another one, so user code cannot extend std's
   `stringOf` for its own types.

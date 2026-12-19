@@ -54,7 +54,7 @@ void add_ref_slot(std::vector<GcRun>& runs, uint32_t offset);
 // the slots of an optional struct are there whether it is present or not, and null while absent).
 void add_value_refs(const ValueLayout& v, uint32_t base, std::vector<GcRun>& runs);
 
-// The layout and value behaviour of a closed struct type (docs/language/structs.md §3): runtime metadata built once
+// The layout and value behaviour of a closed struct type (docs/internals/ir.md, Structs and byrefs): runtime metadata built once
 // per struct and shared by frames, captures, fields, arrays, equality and boxing, not a heap object or a header on
 // each value. There is one per non-generic struct and one per instantiation of a generic one (`Pair<i32, i64>`).
 struct ValueLayout {

@@ -11,7 +11,8 @@ below are responsibilities, not separate Kit packages.
    `kit compile` provides the low-level compiler/linker/packager plumbing.
 2. [Main.kit](../compiler/entry/Main.kit) drives `compiler/syntax/` (tokens and AST),
    `compiler/sema/` (symbols, types and checked bodies) and `compiler/lowering/`
-   (checked bodies to [typed IR](../compiler/ir)). [Language reference](language/language.md).
+   (checked bodies to [typed IR](../compiler/ir)). The front-end files are listed below; the language is in the
+   [language reference](language/reference.md).
 3. For projects, [the driver](../driver/src/Project.kit) discovers dependencies.
    [ProjectBuild.kit](../compiler/entry/ProjectBuild.kit) compiles module parts in memory
    (or emits a link plan under `kit compile --project`). [Module design](design/modules.md).
@@ -21,6 +22,80 @@ below are responsibilities, not separate Kit packages.
    debugging. `compiler/effects/` infers per-function effect summaries of a verified image for
    `kit query` and `kit ir inspect --effects`; the runtime and JIT do not use it. The native [image loader](../src/image/image.cpp) reads verified images into the
    [module model](../src/ir/ir.h).
+
+## Front-end components
+
+`compiler/` is the self-hosted `.kit` compiler. It runs inside the [kitrt host](../src/cli/kitrt.cpp).
+Per-construct entry points are in [change recipes](changes.md).
+
+| Path | Contents |
+|------|----------|
+| `compiler/Diag.kit` | source positions and error collection |
+| `compiler/syntax/Lexer.kit` | tokens with source positions, UTF-8 string escapes, and a "newline before" flag |
+| `compiler/syntax/Ast.kit` | AST: `Expr`, `Stmt`, `FunDecl`, `ClassDecl`, `File` |
+| `compiler/syntax/Parser.kit` | parser entry point (`parse`) and shared parser state |
+| `compiler/syntax/ParserDecl.kit`, `ParserClass.kit`, `ParserModifiers.kit` | declarations, class, trait, object and struct bodies, and modifiers |
+| `compiler/syntax/ParserStmt.kit` | statements |
+| `compiler/syntax/ParserExpr.kit` | Pratt parsing for binary operators, primaries, lambdas and object literals |
+| `compiler/syntax/ParserType.kit`, `ParserCursor.kit`, `ParserLookahead.kit` | type syntax, token cursor and lookahead |
+| `compiler/sema/Types.kit` | semantic types (primitives, `String`, classes, arrays, generics, `T?`, `Null`) |
+| `compiler/sema/Sema.kit` | the `Checker`: declarations, types and generics |
+| `compiler/sema/SemaDecls.kit`, `SemaInheritance.kit`, `SemaGenerics.kit` | declarations, trait members and generic instantiation |
+| `compiler/sema/SemaConstructors.kit`, `SemaStructLayout.kit`, `PackedLayout.kit` | constructor functions and object literals; struct and packed layout |
+| `compiler/sema/SemaBody.kit` | type checking of bodies and initializers, calls and flow-sensitive smart casts (`BodyChecker`) |
+| `compiler/sema/SemaExpr.kit`, `SemaStmt.kit`, `SemaCalls.kit`, `SemaMemberCalls.kit`, `SemaLambda.kit` | expressions, statements, calls and lambdas, under `BodyChecker` |
+| `compiler/sema/SemaFlow.kit` | per-body state: scopes, loops and smart-cast facts |
+| `compiler/sema/SemaBinaryOps.kit` | binary operand compatibility and result types |
+| `compiler/sema/SemaMembers.kit` | member lookup (`MemberLookup`, `methodsNamed`) |
+| `compiler/sema/SemaTables.kit` | the checker's declaration tables and instance bookkeeping |
+| `compiler/sema/GenericCall.kit` | argument checking order and overload selection |
+| `compiler/sema/GenericTypeInference.kit` | unification of signature patterns with actual and expected types |
+| `compiler/sema/OverloadResolution.kit` | applicability, specificity and candidate signatures |
+| `compiler/sema/OverloadReturnCheck.kit` | return shapes shared by overloads |
+| `compiler/lowering/DeclarationMetadata.kit` | module and declaration visibility metadata |
+| `compiler/ir/IrModule.kit` | IR declarations and function bodies |
+| `compiler/lowering/Lower.kit` | `FnLowerer`: dispatches checked AST to the lowering helpers below |
+| `compiler/lowering/FnEmitter.kit` | per-function instruction emission shared by the helpers |
+| `compiler/lowering/LowerExpr.kit`, `LowerOps.kit` | unary and binary expressions, operator spellings, literal immediates, and equality (`genEqualTo`) |
+| `compiler/lowering/LowerAccess.kit`, `LowerPlaces.kit`, `LowerAssign.kit` | member and index reads, assignable places (including `__kit_cell<T>` boxes for captured mutable locals), assignment |
+| `compiler/lowering/LowerCalls.kit`, `LowerBuiltins.kit` | calls and compiler builtins |
+| `compiler/lowering/LowerControlFlow.kit` | conditions, `if`, `when`, loops, `break`/`continue` |
+| `compiler/lowering/LowerClosure.kit` | lambda lifting (`ClosureLowering.genLambda`) and closure calls |
+| `compiler/lowering/LowerObjects.kit`, `LowerImmortal.kit` | object literals and constructor functions; immortal (object and enum) classes |
+| `compiler/lowering/ProgramLowering.kit` | module assembly, declarations, global initializers and function emission |
+| `compiler/lowering/OpenSignatures.kit` | open generic signatures and call references |
+| `compiler/lowering/StructLowering.kit` | struct boxes, equality and hashing |
+| `compiler/lowering/EqualityLowering.kit` | equality dispatch and virtual method references |
+| `compiler/entry/Main.kit` | CLI entry (`kit`) |
+| `bootstrap/kit.kimg` | checked-in binary seed that builds the `compiler/` project (see [AGENTS.md](../AGENTS.md)) |
+
+### Lowering strategies
+
+The [IR spec](internals/ir.md) defines what lowering may emit. Here is how the compiler uses it:
+
+- **Classes and methods.** Each class becomes an IR `class` whose fields are its properties in source order.
+  A method `m` lowers to a direct function `C.m(%this: ref<C>, ...)`. Source identifiers cannot contain `.`,
+  so these names never collide with top-level functions. Primary constructors and `constructor fun`s
+  build the object with one object literal (`LowerObjects.kit`).
+- **Nullability.** Sema handles smart casts, which are flow-sensitive, and the IR does not. Wherever a
+  nullable register flows into a non-null slot, lowering re-types it with `nonnull`, which cannot trap
+  there. `x!!` is also a `nonnull`, and that one can trap. Safe-call chains branch to one shared
+  null/elvis block. Optional primitives, structs and unbounded `T?` use the `opt.*` ops.
+- **Registers.** Each parameter and local gets its own register, named after the variable. A shadowed
+  name gets a suffix (`%x.1`). Expression temporaries (`%t.N`) come from a per-type pool and are freed
+  at the end of the statement. `Unit` and `Nothing` values have no register.
+- **Evaluation order** is left to right. An operand is copied to a temporary only when a later operand of
+  the same expression can assign it (`x + x++`). A literal right operand becomes an immediate.
+- **Conditions** lower to jumping code. `&&`, `||`, `!` and range checks in conditions become branches,
+  never `and.bool`/`or.bool`. `if`/`when` used as an expression write the result (or the target
+  variable) at the end of each branch.
+- **`for` range loops** evaluate their bounds once and keep a hidden `last` register. The loop tests
+  `i == last` before stepping, so `0..Int.MAX_VALUE` cannot overflow. A `step` rounds `last` to the last
+  element the loop actually reaches. `for (x in arr)` reads `array.len` once.
+- **Unreachable code** after `return`/`break`/`continue` goes into a fresh block, so every block ends in
+  a terminator. Blocks keep their emission order, so the IR reads top to bottom.
+- **Verification.** `compile()` always verifies its output. A verifier error is an internal compiler
+  error, and the tests assert that it never happens.
 
 ## Execution and packaging
 

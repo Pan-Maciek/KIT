@@ -12,7 +12,7 @@ and [parser](../compiler/syntax/Parser.kit). The parser is split by construct:
 [statements](../compiler/syntax/ParserStmt.kit), [expressions](../compiler/syntax/ParserExpr.kit) and
 [types](../compiler/syntax/ParserType.kit), with the rest in `compiler/syntax/Parser*.kit`.
 Diagnostics use [Diag.kit](../compiler/Diag.kit).
-Check [language semantics](language/language.md) and add successful and rejected
+Check [language semantics](language/reference.md) and add successful and rejected
 examples under [tests/compiler](../tests/compiler/). `build/kit_tests front_`
 runs the source-language cases. Put new rejected-source (diagnostic) cases in
 [tests/diagnostics](../tests/diagnostics/) as `assertRejects(source, message)`; run them with
@@ -59,15 +59,13 @@ Run `build/kit_tests front_overload` and `build/kit test tests/data/overloading/
 
 ## Traits
 
-Design: [traits and composition](design/traits-and-composition.md), stages 2A and 2B; stage 2E-1 removed classic
-class inheritance (`open`/`abstract`/`sealed class`, `interface`, `super`) from the Kit frontend and lowering, and
-stage 2E-2 removed class vtables, `call.virt`/`call.virt.try` and class `parent`/`overrides` from the IR, linker, runtime,
-JIT, VM and verifier. An IR `interface` is the lowering of a trait; only it has `vdecls`, `link_dispatch` colors its slots
-(`call.iface` is one indexed load), and `MethodTable::parent_off` remains only for closures and arrays. The opcode slots of
-`call.virt`/`call.virt.try` stay as `retired.*` so image opcode numbers (and the bootstrap seed) do not move; the reader
-rejects them, and a class with a parent, overrides or virtual declarations is `corrupt` (the verifier says so too:
-[VerifyModule.kit](../compiler/verify/VerifyModule.kit)). Hand-written KIR/JIT tests use `interface` + `iface`/`implement` +
-`call.iface`.
+Design and rationale: [traits and composition](design/traits-and-composition.md). Traits are the only way to share
+behavior; classes have no inheritance. An IR `interface` is the lowering of a trait. Only it has `vdecls`, and
+`link_dispatch` colors its slots (`call.iface` is one indexed load). `MethodTable::parent_off` remains only for closures
+and arrays. The retired `call.virt`/`call.virt.try` opcode slots stay as `retired.*` so image opcode numbers do not move;
+the reader rejects them, and a class with a parent, overrides or virtual declarations is `corrupt` (the verifier checks
+this too: [VerifyModule.kit](../compiler/verify/VerifyModule.kit)). Hand-written KIR/JIT tests use `interface` +
+`iface`/`implement` + `call.iface`.
 `trait` and `sealed trait` are parsed by `parseTrait` ([ParserClass.kit](../compiler/syntax/ParserClass.kit));
 `protected` is a modifier ([ParserModifiers.kit](../compiler/syntax/ParserModifiers.kit)). A `val`/`var` trait parameter
 (`trait T(val x: Int)`) is desugared by `parseTraitParams` into the plain parameter plus the stored field `val x: T = x`
@@ -87,7 +85,7 @@ property that implements a trait's abstract one. `final fun` of a trait has no s
 directly); `protected` is checked by `NameChecker.checkFunAccess` / `checkPropAccess` and `chooseOverload`.
 Run `build/kit_tests front_traits` ([tests/compiler/traits.cpp](../tests/compiler/traits.cpp)).
 
-`by` (stage 2B): `: T by field` is `SuperTypeEntry.delegate` ([ParserClass.kit](../compiler/syntax/ParserClass.kit)
+`by`: `: T by field` is `SuperTypeEntry.delegate` ([ParserClass.kit](../compiler/syntax/ParserClass.kit)
 `parseSupertypes`), kept as `ClassSym.delegations`; `Inheritance.resolveDelegations` checks the field and fills
 `ClassSym.delegatedVia` (the delegated trait and those it extends, which `isDelegated` tells to the field and
 parameter code that skips them), and `synthesizeDelegates` adds a forwarder `FunSym` (`delegateProp`, `delegateTarget`) for
@@ -97,7 +95,7 @@ accessors calling `getValue()` and `setValue(v)`, so the stage-2A property machi
 `BodyChecker.ensureType` taking the getter's (and the `set(v)` parameter of a `var`, `ParamDecl.inferred`, its).
 Run `build/kit_tests front_delegation` ([tests/compiler/delegation.cpp](../tests/compiler/delegation.cpp)).
 
-Dispatch and layout (stage 2C): `color_selectors` ([link.cpp](../src/ir/link.cpp)) colors the interface slots,
+Dispatch and layout: `color_selectors` ([link.cpp](../src/ir/link.cpp)) colors the interface slots,
 `TypeTable::make_class` allocates `MethodTable::dispatch_ids` and `Vm::dispatch` fills it; `BodyCompiler::emit_call`
 ([calls.cpp](../src/jit/cpu/x64/calls.cpp)) reads it by `CallInfo::color`. `TypeTable::trait_prefix_fields` and
 `compute_class_layout(..., leading)` put the stored fields of a class's first field-bearing trait first, and
@@ -157,7 +155,7 @@ Run `build/kit_tests errors_std`.
 
 ## Exceptions
 
-`throw` and `try { } catch (e: T) { }` ([language](language/language.md), [design](design/errors.md)):
+`throw` and `try { } catch (e: T) { }` ([reference](language/reference.md), [design](design/errors.md)):
 parsed in [ParserExpr.kit](../compiler/syntax/ParserExpr.kit), checked in
 [SemaExceptions.kit](../compiler/sema/SemaExceptions.kit) and lowered in
 [LowerExceptions.kit](../compiler/lowering/LowerExceptions.kit) to `throw` and handler tables
@@ -178,7 +176,7 @@ Run `build/kit_tests exceptions`, which covers the source forms, faults, the JIT
 
 ## Constructor functions and object literals
 
-`constructor fun`s and `Person { name = n, age }` ([design](design/object-construction.md)). Parsing: the soft
+`constructor fun`s and `Person { name = n, age }` ([design](design/construction.md)). Parsing: the soft
 keyword in [ParserModifiers](../compiler/syntax/ParserModifiers.kit) (`DeclMods.isConstructor`, `@FieldOffset`);
 [ParserClass](../compiler/syntax/ParserClass.kit) sets `ClassDecl.hasConstructorFuns`, treats an init-less body field
 as a `PropertyDecl.isLiteralField`, lifts a struct's body fields to `decl.params`, and reports an `init { }` member
@@ -416,14 +414,13 @@ Design: [developer tooling](design/tooling.md).
   into snippets in `lspCompletion`; parameter-name hints come from `callArgs` in `AnalysisFile`
   (recorded by `AnalysisBuilder.arguments`, resolved in `analysisHints`); type hierarchy is in
   `AnalysisNavigation.kit`.
-- **Documentation and semantic CLI.** `kit doc` is [DocCommand.kit](../compiler/cli/DocCommand.kit) and the semantic
-  search and edit commands [QueryCommand.kit](../compiler/cli/QueryCommand.kit), both in [compiler/cli](../compiler/cli/); usage text and the shared
-  subcommands are in [Commands.kit](../compiler/cli/Commands.kit). `kit query diagnostics` prints errors and the analysis
-  warnings (redundant `!!`/casts/safe calls, unused imports and variables) with codes and locations, without editing;
-  the warnings come from `AnalysisBuilder` and `CodeActions` in [compiler/analysis](../compiler/analysis/).
-  `kit query effects --explain`, LSP hover and the `getter-writes` warning in CLI and LSP diagnostics share
-  [WorkspaceEffects.kit](../compiler/cli/WorkspaceEffects.kit). It lowers the checked snapshot, links it with
-  std and maps the [effect summaries](../compiler/effects/Effects.kit) back to source declarations.
+- **Documentation and semantic CLI.** `kit doc` is [DocCommand.kit](../compiler/cli/DocCommand.kit); the query and
+  refactor commands are in [QueryCommand.kit](../compiler/cli/QueryCommand.kit), and shared usage text is in
+  [Commands.kit](../compiler/cli/Commands.kit). Diagnostics and analysis warnings come from `AnalysisBuilder` and
+  `CodeActions` in [compiler/analysis](../compiler/analysis/). Effect summaries (`kit query effects --explain`, LSP
+  hover, the `getter-writes` warning) are computed in [WorkspaceEffects.kit](../compiler/cli/WorkspaceEffects.kit)
+  from [Effects.kit](../compiler/effects/Effects.kit). Command behavior is listed under Tooling in
+  [AGENTS.md](../AGENTS.md); the design is in [design/tooling.md](design/tooling.md).
   A `// kit:ignore-diagnostics` comment among a file's leading blank/`//` lines (fixtures that are broken on
   purpose, benchmarks) makes `kit query diagnostics` skip that file and `kit fmt --fix` apply no semantic fixes to
   it (`semanticIgnoresDiagnostics` / `textIgnoresDiagnostics` in `QueryCommand.kit`); it does not affect `kit check`
@@ -458,22 +455,14 @@ There is no source list to update. Keep the two paths in sync so the compiler
 sees the same source order when it rebuilds itself. Add API tests in
 [tests/kit](../tests/kit) and run `ctest --test-dir build -R 'kit_std_|self_host_bootstrap|unified_cli'`.
 
-`List.map`/`filter` return `List`, `List` has defaults over `size`/`get`, `MutableList` adds
-`addAll`/`remove`/`pop`, `Deque`/`MutableDeque`/`ArrayDeque` add O(1) end operations,
-`PriorityQueue` is a comparator-ordered binary heap, and `Map`/`Set` expose
-`forEach`/`any`/`all`/`none` (plus `MapEntry`, `entries`, `containsValue`, `MutableMap.getOrPut`
-and `hashSetOf`). `String` has `trim`, `split` and `splitWhitespace`; `kit.core` has numeric
-`min`/`max` and bit counts on `Int`/`Long` (delegated by `UInt`/`ULong`). Bit counts and
-`Double` bit conversions use bundled C functions in [bundled.c](../src/native/bundled.c).
-`kit.console` (`std/kit/console/`: `Term.kit` natives, `Style.kit`, `ColorPolicy.kit`, `Stream.kit`,
-and the command-line layer `Arg.kit`, `Matches.kit`, `Command.kit`, `Values.kit`, `Suggest.kit`, `Parse.kit`,
-`Help.kit`, `Run.kit`, `Completion.kit` and its three generators `CompletionBash.kit`, `CompletionZsh.kit`,
-`CompletionFish.kit`) follows [the console design](design/console.md); `Style`/`ColorPolicy` are pure
+The API of each package is in [stdlib.md](language/stdlib.md). Bit counts and `Double` bit conversions use
+bundled C functions in [bundled.c](../src/native/bundled.c).
+`kit.console` (`std/kit/console/`) follows [the console design](design/console.md). `Style` and `ColorPolicy` are pure
 and must not depend on `Stream.kit`, whose `out`/`err` top-level vals read the environment lazily.
 Keep file dependencies one-directional (top-level initialisation is lazy per file and a cycle is a
 runtime error): the model (`Arg`, `Matches`, `Command`) knows nothing of `Parse`, `Help` or `Run`
-at initialisation, and the argument id counter lives alone in `ArgIds.kit`. JSON array/object internals are encapsulated behind read-only
-`items`/`entries` views. Std API declarations use `///` doc comments.
+at initialisation, and the argument id counter lives alone in `ArgIds.kit`. JSON array/object internals are
+encapsulated behind read-only `items`/`entries` views. Std API declarations use `///` doc comments.
 
 ## Change the IR or image layout
 

@@ -326,7 +326,7 @@ class TraitArgsInit(
 }
 
 // `Person { name = n, age }`: allocates `Person` and stores every field at once. Only written in a
-// `constructor fun` of the same class or struct (docs/design/object-construction.md). A primary constructor is the
+// `constructor fun` of the same class or struct (docs/design/construction.md). A primary constructor is the
 // same literal, made by the checker.
 class ObjectLitExpr(
     val loc: SourceLoc,
@@ -580,7 +580,7 @@ class FunDecl(
     // The accessor of a property (`get$x`, `set$x`), made by the parser: implicit `override`.
     var isAccessor = false
     // `constructor fun name(...)`: a function of the class or struct without `this`, which builds it with an object
-    // literal (docs/design/object-construction.md).
+    // literal (docs/design/construction.md).
     var isConstructor = false
     // The first token (annotations and modifiers included) and the last one, for tools.
     var startLoc: SourceLoc = loc

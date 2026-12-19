@@ -1,8 +1,13 @@
 # Compressed references
 
-Status: **proposal, not implemented** (2026-12-14). The direction is wanted; the points under
-"Open questions" are not decided. Today every reference is a raw 8-byte pointer
-([memory.md](../internals/memory.md)).
+Status: proposal, not implemented. The direction is wanted; the open questions below are not decided.
+Today every reference is a raw 8-byte pointer ([memory.md](../internals/memory.md)).
+
+> **Conflict with the ZGC plan.** The planned collector ([design.md](design.md) §4) keeps
+> colored pointers in ref slots: metadata bits live in the 64-bit pointer, and the load barrier
+> reads them. A 32-bit compressed ref has no room for those bits, so the two plans cannot both
+> hold as written. Choose before the ZGC collector is built: fit color bits into 32-bit refs (a smaller heap),
+> go back to 64-bit refs, or use another barrier design. Open question 2 covers the choice.
 
 ## Limits and later GC work
 
@@ -10,10 +15,7 @@ Status: **proposal, not implemented** (2026-12-14). The direction is wanted; the
   so everything a ref can name, including the image area and the collector's headroom, lies in one
   32 GiB range. `max_size` is capped at 16 GiB today (`kMaxHeap`, `src/runtime/heap.cpp`), so no
   supported setting is lost, but raising that cap stops being a local change.
-- **This may affect later GC work.** The long-term ZGC-style collector
-  ([design.md](design.md) §4) colors bits of 64-bit refs, and HotSpot's ZGC does not compress.
-  Before that collector is built, choose between fitting color bits into 32-bit refs (a smaller
-  heap), going back to 64-bit refs, or another barrier design.
+- HotSpot's ZGC does not compress references. Keep that in mind when weighing the ZGC conflict above.
 
 ## Representation
 
@@ -24,7 +26,11 @@ A ref held as a plain value is a full pointer.**
 |---|---|
 | class fields, `Array<T>` elements of ref type, closure captures, image objects | 32-bit |
 | ref fields inside structs, wherever the struct is (heap or frame) | 32-bit |
-| scalar registers and parameters, the base slot of a byref, globals, `Handle`s, `kit::Value` | 64-bit |
+| scalar registers and parameters, the base slot of a byref, globals, GC `Handle`s, `kit::Value` | 64-bit |
+
+"Handle" here means the C++ GC root `Handle` in `src/runtime/heap.h`. It is not
+`NativeHandle`, the Kit type for owned native resources
+([C interop](c-interop.md#owning-opaque-resources)). Compression does not affect `NativeHandle`.
 
 Structs in frames are compressed because a `byref<ref<X>>` may point into a class field or into a
 struct local, and `ref.load.ref` / `ref.store.ref` must work for both.
@@ -66,24 +72,27 @@ and the sanitizer build would then not test the code that ships.
 
 Each stage builds and passes on its own.
 
-1. **Preparation, refs still 8 bytes.** Move the image area into the reservation; put every
+1. **Preparation, refs still 8 bytes.** Move the image area into the reservation. Put every
    ref-slot read and write (GC, natives, `runtime_helpers`, JIT) behind one `RefSlot` type and one
    pair of JIT emitters.
 2. **Compress.** 32-bit refs in class fields, ref arrays, captures and structs. Struct ref fields
-   **keep their 8-byte-aligned offsets** and use the low 4 bytes, so kitc's layout, the image format
+   keep their 8-byte-aligned offsets and use the low 4 bytes, so kitc's layout, the image format
    and the bootstrap seed do not change.
-3. **Pack structs.** Ref fields take 4 bytes with 4-byte alignment: `compiler/sema/SemaStructLayout.kit`,
-   the verifier, explicit-layout rules, 4-byte granularity in the `RefMap`, and a new seed.
+3. **Pack structs.** Ref fields take 4 bytes with 4-byte alignment. This touches
+   `compiler/sema/SemaStructLayout.kit`, the verifier, explicit-layout rules, 4-byte granularity in
+   the `RefMap`, and needs a new seed.
 
 ## Open questions
 
 1. **Encoding.** Proposed: base-relative only. Alternative: zero-based in normal builds, with a
    second mode for ASan.
-2. **Stage 3.** Is packing structs worth it? Without it, structs and struct arrays with refs do not
+2. **ZGC conflict.** Choose among 32-bit refs with color bits (smaller heap), 64-bit refs, or
+   another barrier design. See the note at the top.
+3. **Stage 3.** Is packing structs worth it? Without it, structs and struct arrays with refs do not
    shrink.
-3. **Switch.** Proposed: no flag to turn compression off; two representations would double the JIT
+4. **Switch.** Proposed: no flag to turn compression off; two representations would double the JIT
    and GC paths. A before/after measurement uses two builds.
-4. **Payoff.** Unmeasured. A heap census of the self-hosted compiler compiling itself (live bytes
+5. **Payoff.** Unmeasured. A heap census of the self-hosted compiler compiling itself (live bytes
    that are refs, and object sizes after 8-byte rounding) should come before stage 1. A class with
    one ref field and nothing else stays at 16 bytes.
 

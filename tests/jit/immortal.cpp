@@ -1,7 +1,7 @@
 #include "jit/support.h"
 #include "immortal_module.h"
 
-// Immortal classes (docs/design/objects.md §4-§5): storage, lazy initialization, `const.obj` / `const.entries`, type
+// Immortal classes (docs/internals/ir.md, Immortal classes; docs/design/objects.md): storage, lazy initialization, `const.obj` / `const.entries`, type
 // tests and calls on them, in every tier and from precompiled code.
 
 namespace {

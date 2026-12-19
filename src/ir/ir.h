@@ -66,7 +66,7 @@ enum InstrFlags : uint8_t {
 //   New        dst; imm = index into Function::members; const.obj also a = the instance index (not a register)
 struct Instr {
   Op op{};
-  uint8_t mod = 0;  // parameterized opcodes: the TypeKind spelling (docs/internals/ir.md, ir-v2.md D6)
+  uint8_t mod = 0;  // parameterized opcodes: the TypeKind spelling (docs/internals/ir.md, In-memory encoding)
   uint8_t flags = 0;
   Reg dst = kNoReg;
   uint16_t a = kNoReg;
@@ -477,7 +477,7 @@ struct ClassInfo {
   std::vector<IfaceImplInfo> iface_impls = {};   // classes: all implemented interfaces (transitively)
   std::vector<VMethodInfo> vtable = {};          // derived: an interface's slots (empty for a class)
   std::vector<TypeParam> type_params = {};       // generic classes: `class Box<T>`
-  // A box (docs/language/structs.md §4, `box TYPE FIELD`): the struct or primitive value type it holds in its own
+  // A box (docs/design/structs.md §4, `box TYPE FIELD`): the struct or primitive value type it holds in its own
   // field `box_field`; void if the class is not a box.
   Type box_of = {};
   std::string box_field = {};

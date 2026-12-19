@@ -185,7 +185,7 @@ struct JitImpl {
   };
   std::vector<Initializing> initializing;
   // Unwinding cut the frames from `top` on: the initializers among them did not finish, so their classes are not
-  // initialized (docs/design/objects.md §4.3).
+  // initialized (docs/design/objects.md §2.3).
   void abandon_inits(const Task::Frame* top) {
     while (!initializing.empty() && initializing.back().frame >= top) {
       vm.immortal_ready_[initializing.back().class_index] = 0;

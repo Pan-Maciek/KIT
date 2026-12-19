@@ -1,9 +1,11 @@
 # Scoped types and lexical lifetimes
 
-**Design, not implemented.** See [references and spans](spans.md). Examples sketch future syntax. See the
-[implementation plan](scoped-plan.md), [allocators](allocators.md) and
-[context inference](context.md). Earlier [struct](../language/structs.md) and
-[memory](../internals/memory.md#ref-structs) plans call scoped structs `ref struct`.
+Status: design, not implemented. Examples sketch future syntax.
+
+This doc uses **scoped** for types whose values cannot outlive a lexical region. C# calls them
+`ref struct`, and the [struct](structs.md) and [memory](../internals/memory.md#ref-structs)
+notes use that name. Read with [references and spans](spans.md), [allocators](allocators.md) and
+[context inference](context.md). The phases are in the [implementation plan](#implementation-plan).
 
 ## What assignment means
 
@@ -13,29 +15,27 @@
 | `scoped struct` | A value, including any borrowed views | Within every contained borrow |
 | `scoped class` | A reference to one mutable object | Within the object's storage lifetime |
 
-Declare `scoped` on the type. Ordinary classes keep their heap semantics. A
-scoped class never lives on the managed heap. Its constructor may still call
-code that allocates managed objects. Shared mutation and cycles within one
-region are legal. Lifetime checking does not imply thread safety or uniqueness.
+Declare `scoped` on the type. Ordinary classes keep their heap semantics. A scoped class never
+lives on the managed heap. Its constructor may still call code that allocates managed objects.
+Shared mutation and cycles within one region are legal. Lifetime checking does not imply thread
+safety or uniqueness.
 
 ## Scoped class representation
 
-Start with concrete, headerless scoped classes and static dispatch. Use a
-native pointer to stable storage in a frame or arena. No object header,
-method table, boxing, inheritance or runtime type tests are required. Reject
-uses requiring dynamic dispatch in the first version. Preserve distinct
-identity even for two live empty instances, reserving a byte if necessary.
-Scalar replacement must preserve observable aliasing. Frame root maps still
-describe managed fields independently of the object layout.
+Start with concrete, headerless scoped classes and static dispatch. Use a native pointer to stable
+storage in a frame or arena. No object header, method table, boxing, inheritance or runtime type
+tests are required. Reject uses that need dynamic dispatch in the first version. Preserve distinct
+identity even for two live empty instances, reserving a byte if necessary. Scalar replacement must
+preserve observable aliasing. Frame root maps still describe managed fields independently of the
+object layout.
 
 ## Which values may escape?
 
-Use lexical regions, with a fresh lifetime on each invocation of a scope.
-An outer region outlives its children. Treat unrelated caller borrows as
-independent unless a signature establishes a relationship. A result may
-depend on caller storage. Reject a result that depends on a local frame or
-a region closed by the callee. Returning a newly constructed object can instead
-request caller storage through [region inference](context.md).
+Use lexical regions, with a fresh lifetime on each invocation of a scope. An outer region outlives
+its children. Treat unrelated caller borrows as independent unless a signature establishes a
+relationship. A result may depend on caller storage. Reject a result that depends on a local frame
+or a region closed by the callee. Returning a newly constructed object can instead request caller
+storage through [region inference](context.md).
 
 ```kotlin
 fun tail(data: Span<Int>): Span<Int> = data.slice(1)
@@ -46,19 +46,16 @@ fun search(source: Span<Char>, pattern: Span<Char>): Span<Char> {
 }
 ```
 
-Infer simple origins, including slices and copies. At control-flow joins keep
-all possible origins. A selection of two inputs can be used only while both
-remain valid. For complex APIs allow verified relationships in
-[contracts](proofs.md). The example promises that the result needs no borrow
-from `pattern`. Reject an implementation that returns a slice of it. Predicate
-names are provisional. No explicit lifetime parameters are planned initially.
+Infer simple origins, including slices and copies. At control-flow joins keep all possible origins.
+A selection of two inputs can be used only while both remain valid. For complex APIs, allow verified
+relationships in [contracts](proofs.md). The example promises that the result needs no borrow from
+`pattern`. Reject an implementation that returns a slice of it. No explicit lifetime parameters are
+planned initially.
 
-Reject escapes through globals, ordinary heap fields, boxes, unrestricted
-generic containers, retained callbacks and detached tasks. Check hidden captures
-and implicit conversions too. Start with inline callbacks whose bodies cannot
-escape. Machine-code inlining is never a safety requirement. Defer general
-scoped closures, scoped generic bounds and interface conversions until their
-escape guarantees can be expressed.
+Reject escapes through globals, ordinary heap fields, boxes, unrestricted generic containers,
+retained callbacks and detached tasks. Check hidden captures and implicit conversions too. Start
+with inline callbacks whose bodies cannot escape. Machine-code inlining is never a safety
+requirement.
 
 ## Mutating through aliases
 
@@ -71,12 +68,11 @@ fun link(owner: Node, target: Node) {
 }
 ```
 
-A stored borrow must outlive the **destination storage**. Borrowing an outer
-node for a short call cannot shorten that storage lifetime. Otherwise a helper
-could install a temporary child through one alias and leave a dangling link
-visible through another. Check this rule for constructors, setters, indirect
-writes and byref parameters. Preserve destination identity across calls.
-Initially require explicit contracts for ambiguous writes or reject them.
+A stored borrow must outlive the **destination storage**. Borrowing an outer node for a short call
+cannot shorten that storage lifetime. Otherwise a helper could install a temporary child through one
+alias and leave a dangling link visible through another. Check this rule for constructors, setters,
+indirect writes and byref parameters. Preserve destination identity across calls. Initially require
+explicit contracts for ambiguous writes, or reject them.
 
 | Store | Verdict |
 |---|---|
@@ -87,148 +83,77 @@ Initially require explicit contracts for ambiguous writes or reject them.
 
 ## Managed fields and moving GC
 
-Both scoped forms can contain managed references. Such values require
-**GC-visible frame storage**. An arena never holds managed references. Compute
-this property through nested fields and closed generic substitutions. A type
-with a potentially managed base stays ineligible even when a particular base
-is null. Separately check the lifetime of every scoped link.
+Both scoped forms can contain managed references. Such values require **GC-visible frame
+storage**. An arena never holds managed references. Compute this property through nested fields
+and closed generic substitutions. A type with a potentially managed base stays ineligible even when
+a particular base is null. Separately check the lifetime of every scoped link.
 
 ```kotlin
 scoped struct StringView(val source: String, val start: Int, val length: Int)
 scoped class Parser(val source: String, var position: Int)
 ```
 
-A local view retains the string and relative offsets. At a safepoint the frame
-reference map identifies the string slot. If the collector moves the string,
-it updates that slot. Recompute the byte address from the updated base. Never
-carry a raw interior pointer across a safepoint. Scalar replacement must preserve
-the same roots. For a parser, all aliases still observe the same updated field.
+A local view retains the string and relative offsets. At a safepoint the frame reference map
+identifies the string slot. If the collector moves the string, it updates that slot. Recompute the
+byte address from the updated base. Never carry a raw interior pointer across a safepoint. Scalar
+replacement must preserve the same roots. For a parser, all aliases still observe the same updated
+field.
 
-A local parser inside an arena scope still lives in a frame. Reject a request
-to return that local parser in caller arena storage or embed the view in an
-arena node. A parser can instead store byte ranges in arena tokens and keep
-the source in its own frame. For native calls, lifetime alone cannot guarantee
-address stability or prevent C from retaining a pointer. Require stable backing
-and a trusted non-retention contract at the [FFI boundary](c-interop.md).
+A local parser inside an arena scope still lives in a frame. Reject a request to return that local
+parser in caller arena storage, or to embed the view in an arena node. A parser can instead store
+byte ranges in arena tokens and keep the source in its own frame. For native calls, lifetime alone
+cannot guarantee address stability or prevent C from retaining a pointer. Require stable backing and
+a trusted non-retention contract at the [FFI boundary](c-interop.md).
 
 ## Enforcement
 
-Use a dedicated region analysis over typed control flow. Share contract parsing,
-symbol resolution, call graph traversal, summary storage and diagnostic witnesses
-with [proofs](proofs.md). Solve outlives relationships by reachability and
-lexical containment. Lifetime checks apply even with optional proofs disabled.
-An unproved lifetime contract is an error.
+Use a dedicated region analysis over typed control flow. Share contract parsing, symbol resolution,
+call graph traversal, summary storage and diagnostic witnesses with [proofs](proofs.md). Solve
+outlives relationships by reachability and lexical containment. Lifetime checks apply even with
+optional proofs disabled. An unproved lifetime contract is an error.
 
-Export result dependencies, write constraints and required contexts in module
-interfaces. Check implementations against declarations. Recheck safety at the
-IR verification boundary before erasing region information. See the [verification boundary](#verification-boundary) for the S1 design.
+Export result dependencies, write constraints and required contexts in module interfaces. Check
+implementations against declarations. Recheck safety at the IR verification boundary before erasing
+region information (see [verification boundary](#verification-boundary)).
 
 ## Verification boundary
 
-### Today
+Today:
 
-For `var p = P(...)` followed by `ref var r = p`, the checker in
-[SemaStmt](../../compiler/sema/SemaStmt.kit) requires a struct in a mutable
-place and excludes an optional payload. [Lower](../../compiler/lowering/Lower.kit)
-asks [LowerPlaces](../../compiler/lowering/LowerPlaces.kit) for the address.
-For an unboxed local this gives `ref.local`, followed by a `mov` into the
-byref register for `r`. Reading the value uses `ref.load.t`. Taking the
-address of a field preserves the containing storage via `ref.field`.
+- The verifier checks memory safety, operand and pointee types, and byref definite assignment
+  ([VerifyFunction](../../compiler/verify/VerifyFunction.kit)). It rejects every byref return.
+  Readonly construction is enforced by sema, not the verifier. Nothing in the verifier reasons about
+  regions.
+- A byref in an image records only its element type, with no origin
+  ([Tables](../../compiler/image/Tables.kit), [ImageReader](../../compiler/image/ImageReader.kit)).
+  The [IR storage rules](../internals/ir.md#structs-and-byrefs) keep a callee from saving a byref in
+  an ordinary object, but a helper can still write a caller's struct through a byref parameter.
+- Fixtures in [tests/verify/Closures.kit](../../tests/verify/Closures.kit): `closures.aliasStore`
+  (a scalar write through a copied address passed to a helper) is accepted. `closures.localEscape`
+  and `closures.structByrefReturn` are rejected. Only the second can become legal, with a verified
+  summary.
 
-[Tables](../../compiler/image/Tables.kit) writes type tag 24 and the element
-type index. [ImageReader](../../compiler/image/ImageReader.kit) reconstructs
-`IrByrefType`. There is no origin in this encoding.
-[VerifyInstr](../../compiler/verify/VerifyInstr.kit) checks operand and
-pointee types. [VerifyFunction](../../compiler/verify/VerifyFunction.kit)
-checks initialization and rejects **all** byref returns. The
-[IR storage rules](../internals/ir.md#structs-and-byrefs) prevent a callee
-from saving a byref in an ordinary object. A direct helper can still mutate
-a caller's struct through a byref parameter.
+Proposed:
 
-The [verifier fixtures](../../tests/verify/Closures.kit) round-trip images.
-`closures.aliasStore` permits a scalar write through a copied address passed to
-a helper. `closures.localEscape` rejects returning the address of a field
-of a by-value parameter. `closures.structByrefReturn` also rejects forwarding
-a caller borrow. Only the last case may become legal with a verified summary.
+- A new image version adds a Regions section for scoped code, indexed by linked function ID. It
+  holds the lexical scope tree, the active scope at each block entry (blocks split at scope changes),
+  explicit enter and exit operations (including arena checkpoint and rewind), and a function summary.
+  The summary lists borrowed result components, input origins, required outlives pairs, writes
+  through parameter paths, and required region arguments. Inputs are identified by parameter number
+  and fields by declared index. The existing byref encoding stays.
+- The verifier re-derives origins from typed IR rather than trusting per-register proofs in the
+  image. It checks each body against its declared summary, so a forged narrower result set fails
+  the body check. Recursive components need explicit summaries at first.
+- Scope entry and exit must match on every normal and exceptional edge. A jump into a scope, an
+  unmatched exit, or a return with pending cleanup is rejected. Each iteration that reenters a scope
+  starts a fresh lifetime, and values from earlier iterations are invalid on the backedge.
+- Scoped code without this metadata is rejected. Embedded, already verified images keep their
+  current trust boundary.
 
-### Proposed image and control flow
+### Verifier fixtures (S2-S4)
 
-Use a new [image version](../internals/image.md) when scoped instructions
-land. Keep the existing byref element encoding. Require a Regions section
-for scoped code, with these records indexed by the linked function ID.
-
-- A parent-indexed tree of lexical scopes rooted at the invocation, with
-  the declaring scope of each addressable local and each storage capability.
-- The active scope at each block entry. Split blocks at scope changes.
-  Explicit enter and exit instructions identify the scope and the storage
-  operation, including checkpoint and rewind for an arena. Represent
-  exceptional cleanup edges too.
-- A function summary listing borrowed result components and their possible
-  input origins, required outlives pairs, writes through parameter paths and
-  required region arguments. Identify inputs by parameter number, including
-  receivers and implicit arguments. Identify field paths by declared field
-  indices. Whole-value summaries conservatively cover every borrowed field.
-
-Validate indices, types, acyclic parents and paths before analysis. Require
-each scoped allocation to name an active owner. A frame local cannot acquire
-an input origin by changing a record. Only a parameter or an operation on
-caller-provided storage can supply one. Tie storage reuse and release to the
-scope operations themselves. Forbid independent raw reset or free of scoped
-storage. The source checker enforces lexical boundaries even if a longer
-physical storage lifetime would be safe.
-
-Start entry at the root. Derive the active stack along each normal and
-exceptional edge and compare it with the target. Reject jumps into a scope,
-unmatched exits, returns with outstanding cleanup and a rewind without its
-matching exit. Every iteration reentering a scope starts a fresh lifetime.
-On exit invalidate all values depending on that activation, including copies
-on loop backedges. A use requires validity on every incoming path. Dropping
-an exit therefore fails at the next edge, cleanup or return. Deleting the
-scope records as well cannot make an unowned allocation or independent
-rewind legal.
-
-### Proposed verifier analysis
-
-Reconstruct facts from typed IR before code generation. Do not serialize
-per-register proofs. Track a set of possible origins for each borrowed value
-and a separate set of possible destination owners for each writable alias.
-
-- Give incoming borrows independent symbolic origins. `ref.local` creates
-  a local origin even for a by-value parameter. Managed interiors retain
-  their tracked base. Neither managed storage nor a raw address grants a
-  caller region capability.
-- Copy facts on `mov`, preserve owners on field projections and slices, and
-  propagate embedded borrows on aggregate copies. Union alternatives at joins
-  and iterate loops to a fixed point. An uninitialized path remains invalid.
-- For each store require **every** source origin to outlive **every** possible
-  destination owner. A shorter borrow of the destination changes no owner.
-  For aliased loads conservatively bound the stored borrow by the destination
-  lifetime unless a stronger invariant is verified. Reject unsupported
-  aliasing, opaque calls and any scoped escape into unrestricted storage.
-- Substitute actual origins and owners at calls. Prove the required pairs
-  by lexical containment and the caller's declared constraints. Check writes
-  as stores and propagate the union of possible result origins. At return
-  reject local origins and any dependency absent from the declared result.
-
-Infer simple summaries bottom-up. For recursive call graph components require
-explicit summaries for scoped signatures initially. Assume those contracts
-at internal calls, check every body against them and accept the component
-only as a unit. A concrete return or store must still satisfy the contract.
-Reject a missing implementation unless it is a trusted primitive with a
-verifier-defined transfer rule. Include normalized summaries in library
-interface hashes and recheck all bodies and call sites after linking, as for
-[effects](proofs.md). A forged narrower result set fails its body check.
-A weakened caller obligation fails at the write or nested call that needs it.
-
-Keep version 32 under its existing restrictions. Rebuild libraries and the
-bootstrap seed for the new version following the [image change recipe](../changes.md#change-the-ir-or-image-layout).
-Reject missing metadata on scoped code. Preserve the existing trust boundary
-for embedded, already verified images.
-
-### S2–S4 acceptance fixtures
-
-These require future IR forms. Run each through the image round trip and
-repeat negative cases after mutating a valid linked image.
+These need future IR forms. Run each through the image round trip, and repeat the negative cases
+after mutating a valid linked image.
 
 | Fixture | Expected verification |
 |---|---|
@@ -237,3 +162,28 @@ repeat negative cases after mutating a valid linked image.
 | Return a field address derived from `ref.local` via a copy | Reject even if the summary claims an input origin. |
 | Copy an outer node alias and call `link(alias, child)` inside a child scope | Reject the failed outlives pair. Accept the reverse link and same-region cycles. |
 | Remove the child exit on a backedge or exceptional edge | Reject the inconsistent stack. With the exit restored, reject a stale borrow read on reentry. |
+
+## Implementation plan
+
+Sequencing only. Rules live in the design docs above, and priority lives in [roadmap](../roadmap.md).
+
+| Phase | Exit criteria |
+|---|---|
+| S1 Verification boundary | Fixtures cover a legal returned slice, a local escape and a store through an alias. The verifier design says how a forged summary or dropped region boundary is caught before code generation. |
+| S2 Scoped values and contracts | Positive cases in `tests/language/`, negatives in `tests/diagnostics/`, malformed IR in `tests/verify/`. Covers multiple origins, an unused short-lived pattern, hidden captures, boxing, separate compilation and a lying contract. |
+| S3 Scoped identity and GC-visible frames | Shared mutation and cycles tested. A short-lived link through an alias is rejected. Relocation forced while a parser and a string view are live, and both see updated references across calls and tier changes. Frame cost measured before settling large-object policy. Full GC stress run for root or barrier changes. |
+| S4 Reusable regions | Exact capacity, overflow, alignment, allocation-free exhaustion, repeated reuse, aliased close, nested rewind, early return and faults tested. Retained capacity and surviving outer data checked. Managed fields, escaping results and child-to-parent writes rejected. Cancellation tested once tasks exist. |
+| S5 Inferred region arguments | Fresh factory, borrow and forwarding call compared across module boundaries. Missing providers, recursive diagnostics, field shadowing, reassignment, duplicate providers, context-free fallback, overload ranking and ties tested. No hidden task lookup or managed closure allocation on the encoder path. |
+| S6 JIT workload | The [encoder workload](self-hosted-jit.md#1-design-the-language-against-a-small-workload) with output and scratch lifetimes matches the existing backend in bytes, relocations and execution. Throughput, peak frame and arena use, managed allocations and reuse measured over many methods, including a large graph and deep calls. Results set frame limits, scratch budgets and generic priorities. |
+
+Keep unfinished features out of compiler sources until the bootstrap seed supports them
+([AGENTS.md](../../AGENTS.md)).
+
+## Open questions
+
+- Predicate names (`borrows`, `outlives`) are provisional.
+- Which trusted contract proves non-retention at a native boundary? See
+  [C interop](c-interop.md).
+- General scoped closures, scoped generic bounds and interface conversions are deferred until
+  their escape guarantees can be stated.
+- Large-object policy for frame and arena storage: see [allocators](allocators.md).

@@ -369,7 +369,7 @@ private fun structsWidthFollowsField(s: Suite) {
     s.rejects("closures.structWidthFollowsField", "accesses i64", m)
 }
 
-// ---- boxes (docs/language/structs.md §4) ------------------------------------
+// ---- boxes (docs/design/structs.md §4) --------------------------------------
 
 // `Any`, `ValueType` and struct `P` (two i32s), for the box cases.
 private fun boxBase(m: IrModule) {
@@ -456,7 +456,7 @@ private fun boxesUnknownStruct(s: Suite) {
     s.rejects("boxes.unknownStruct", "box 'Q.__box' holds unknown struct<Q>", m)
 }
 
-// ---- reference fields (docs/language/structs.md §7) ---------------------------
+// ---- reference fields (docs/design/structs.md §7) -----------------------------
 
 // Struct `N` (a `ref<String>` at `refAt`, an i32 at `intAt`; size, alignment) with
 // equality functions, so only the case's own point is wrong.

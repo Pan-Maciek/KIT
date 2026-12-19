@@ -2,7 +2,7 @@
 
 `kitc` is the sole `.kit` front end. It runs as the self-hosted image embedded in
 `src/cli/kitrt.cpp`, whose native host does not implement Kit syntax. See the
-[language reference](../docs/language/language.md) and
+[language reference](../docs/language/reference.md) and
 [pipeline overview](../docs/architecture.md).
 
 ## Where behavior lives

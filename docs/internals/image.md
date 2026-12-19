@@ -1,11 +1,8 @@
 # kit module images and self-contained executables
 
-The prototype uses **format version 34** for every image and executable footer.
-Both readers reject any other version. Version 1 is reserved for the stable language.
-When the layout changes, rebuild images and regenerate the bootstrap seed. Version 32
-added source positions to function records, version 33 added constrained integer widths,
-and version 34 adds packed struct metadata.
-Module versions in the Modules section are independent of this format number.
+The current format version is **34** for every image and executable footer. Both readers reject
+any other version. Version 1 is reserved for the stable language. When the layout changes, rebuild
+images and regenerate the bootstrap seed.
 
 [The compiler](../../compiler/image) writes and reads images. The native runtime
 loads them through [image.cpp](../../src/image/image.cpp) and reads executable
@@ -69,14 +66,12 @@ version N`), checksum, flags, section table bounds, section contents, link.
 
 ### Module parts
 
-A separately compiled module (a library in a `.klib` bundle, docs/design/modules.md §4) is saved as a
-**part**: header flag bit 0, same sections. Calls and implementation references carry an open
-signature; classes, fields and globals still use names, so a part names declarations of other
-parts without resolving their indices. `load` refuses a
-part (`this image is a module part ...`) unless called with `LoadOptions::link = false`, which
-skips linking and returns the part as is; the [linker](../../compiler/image/Linker.kit) merges parts,
-rejects a name defined twice and two different `entry` names, links and checks the modules
-([ir.md](ir.md) "Modules and metadata"); and verifies the whole program.
+A separately compiled module is saved as a **part**: header flag bit 0, same sections. Parts name
+declarations of other modules rather than resolving their indices. `load` refuses a part
+(`this image is a module part ...`) unless called with `LoadOptions::link = false`. The
+[linker](../../compiler/image/Linker.kit) merges parts and then verifies the whole program. Bundles
+and the linking model are in [modules.md](../design/modules.md) §4 and §5, and
+[ir.md](ir.md) "Modules and metadata".
 
 ### Sections
 
@@ -235,8 +230,7 @@ emission use the recomputed masks. An absent section conveys no guarantees.
 Linking and executable pruning discard the old table and recompute it before emission.
 The native loader skips this extension.
 
-An `instr` is a variable-length record of a compact stream (
-[ir-v2.md](../design/ir-v2.md) D6), not a copy of `kit::Instr`:
+An `instr` is a variable-length record of a compact stream (IR v2 D6), not a copy of `kit::Instr`:
 
 ```
 u8   opcode    base opcode; bit 7 means a modifier byte follows
@@ -263,11 +257,10 @@ are not stored: `link()` recomputes them from the names after loading.
 
 ### Structured linking metadata
 
-[Structured linking](../design/modules.md#structured-linking) L2 is in the format above: modules,
-declaration metadata, native bindings and shared call references. Records are variable
-length and names, including signatures, are string-pool indices; module identity is the
-`[module]` prefix of a name. A referenced declaration's type arguments stay with each call
-site. At final link, references are resolved to program indices, which are not stored.
+The [structured linking](../design/modules.md#structured-linking) metadata is part of the format above:
+modules, declaration metadata, native bindings and shared call references. Signatures are string-pool
+indices. A referenced declaration's type arguments stay with each call site. At final link, references
+are resolved to program indices, which are not stored.
 
 Interfaces store virtual declarations. Classes store interface entries.
 The linker assigns slots when it loads a program (see [trait dispatch](ir.md)).
@@ -319,9 +312,8 @@ Footer (the last 40 bytes of the file):
   A non-void result is printed on stdout like `kit run`. Exit code 0 on success; on a bad
   argument, a damaged image or a runtime error the message goes to stderr (prefixed with the
   program name) and the exit code is 1.
-- All arguments belong to the program, so GC options come from the environment only:
-  `KIT_GC_STRESS=1` (collect at every allocation), `KIT_GC_STATS=1` (statistics on stderr),
-  `KIT_HEAP_SIZE=BYTES` (initial young generation), `KIT_MAX_HEAP=BYTES`.
+- All arguments belong to the program, so GC options come from the environment only
+  (see [memory.md](memory.md) §5).
 
 The entry point is always `main`; `kit build` refuses a module without one.
 
@@ -354,11 +346,9 @@ A later version can be mapped in place instead:
 - **Code in final form.** Instructions are already fixed-size records; the VM and the JIT
   could read them straight from the mapping, with call/member side tables holding resolved
   indices / field offsets instead of names.
-- **Sparse side tables for site metadata (planned, [ir-v2.md](../design/ir-v2.md) D4).** Optional
-  site metadata, beside the source position tables each function already has.
-- **Visibility metadata and stripped release images.** Record `private`/`internal` visibility on
-  declarations so `.klib` dependents can type-check directly from `module.kimg` without bundling
-  sources ([modules.md](../design/modules.md) §4), and strip register/block debug names from release
-  executables (stack traces no longer need the block names).
+- **Sparse side tables for site metadata (planned).** Optional site metadata, beside the source
+  position tables each function already has.
+- **Stripped release images.** Strip register/block debug names from release executables (stack
+  traces would no longer show block names). Declaration visibility is already in the meta byte (§1).
 - **Extra sections** for an embedded PGO profile (`--pgo`) and, later, AOT code. These are
   the kind of additions the section table and "skip unknown kinds" rule are there for.

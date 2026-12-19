@@ -41,7 +41,7 @@ struct Point(var x: Int, var y: Int) {
 }  // namespace
 
 // A struct's box and a primitive's carry an explicit link to the value they hold
-// (docs/language/structs.md §4): written by kitc, read from the image, resolved
+// (docs/design/structs.md §4): written by kitc, read from the image, resolved
 // by link(), printed and parsed back.
 TEST(struct_box_links) {
   auto r = compile(R"(import kit.core.*;

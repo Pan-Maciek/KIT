@@ -1,7 +1,7 @@
 # A JIT written in Kit
 
-**Design draft, 2026-12-18.** The first work is language design. Examples illustrate
-proposals and are not accepted syntax today. The [roadmap](../roadmap.md) owns priority.
+Status: design draft, not implemented. Examples illustrate proposals, not accepted syntax. The
+[roadmap](../roadmap.md) owns priority.
 
 **Agreed direction.** Split the compiler into projects independently of the JIT.
 Write the assembler and JIT in Kit for the host architecture only. Keep the compiler
@@ -16,12 +16,9 @@ for roots, barriers and safepoints and is outside this plan.
 
 ## 1. Design the language against a small workload
 
-Follow the [assembler design](assembler.md) and [implementation plan](assembler-plan.md).
-Start with a host x86-64 encoder that reads a bounded instruction sequence, builds
-a label table, fixes forward branches and returns bytes and relocations. Exercise
-it first under the existing runtime. The input belongs to the caller, label data
-dies together, and output must survive scratch reclamation. This tests the language
-without requiring a second working JIT.
+Start with a host x86-64 encoder, as designed in [assembler.md](assembler.md) and
+planned in its implementation section. Exercise it first under the existing runtime.
+This tests the language without requiring a second working JIT.
 
 | Design question | Workload | Evidence before adopting it |
 |---|---|---|
@@ -37,8 +34,7 @@ prototype built with ordinary integers and arrays.
 
 ## 2. Bit-packed values
 
-Use [numeric types and packed layouts](numeric-types.md) and the
-[implementation plan](numeric-plan.md) for range guarantees, wrapping
+Use [numeric types and packed layouts](numeric-types.md) for range guarantees, wrapping
 arithmetic, manual offsets, byte order, enum matching and layout inspection.
 
 ```kotlin
@@ -60,7 +56,7 @@ arguments such as `UInt3` are initially restricted.
 
 ## 3. Borrowing and arenas
 
-The [scoped types plan](scoped-plan.md) sequences the language work.
+The scoped-type stages in [lifetimes.md](lifetimes.md) sequence the language work.
 [Scoped structs and classes](lifetimes.md) support value copies and shared
 identity respectively. Managed fields require GC-visible frame storage.
 [Reusable arenas](allocators.md) lend a fresh region per scope and never
@@ -94,7 +90,14 @@ runtime services, even when they allocate nothing.
 ## 5. Projects and runtime boundary
 
 Split the current compiler project independently of AOT. Proposed project roots
-under `compiler/` each own a manifest and private implementation.
+under `compiler/` each own a manifest and private implementation. Today `compiler/`
+is one project (`compiler/kit.toml`). Its directories already include `ir/`, `image/`
+and `cli/`, plus the frontend pieces `syntax/`, `sema/` and `lowering/`, the tooling
+pieces `lsp/`, `fmt/` and `analysis/`, and `verify/`, `effects/` and `entry/`. The
+proposed roots below that do not exist yet are `common/`, `frontend/`, `tooling/`,
+`asm/x64/` and `jit/`. `frontend/` and `tooling/` would group the existing directories
+named above, and `common/` would take the opcode specification, which is in
+`src/ir/ops.def` today.
 
 | Project | Responsibility |
 |---|---|

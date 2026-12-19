@@ -31,7 +31,7 @@ constexpr bool is_compare(Family f) { return f >= Family::Eq && f <= Family::Ge;
 
 // One base opcode per operation. A parameterized base (arithmetic,
 // comparison, memory access, print, hash) is spelled per type: the exact
-// spelling is (op, Instr::mod), see ops.def and docs/design/ir-v2.md D6.
+// spelling is (op, Instr::mod), see ops.def and docs/internals/ir.md (In-memory encoding).
 enum class Op : uint8_t {
 #define OPCODE(name) name,
 #define SPELLING(base, text, family, type, shape, res, a, b, c)
@@ -49,7 +49,7 @@ inline constexpr std::size_t kNumOps = 0
     ;
 
 // A base opcode is one byte, and the compact image stream uses bit 7 as "a
-// modifier byte follows" (docs/design/ir-v2.md D6), so bases must stay below 128.
+// modifier byte follows" (docs/internals/image.md), so bases must stay below 128.
 static_assert(kNumOps < 128, "too many base opcodes for the one-byte opcode encoding");
 
 struct Instr;  // ir.h

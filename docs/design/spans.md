@@ -1,9 +1,13 @@
 # References and spans
 
-**Design draft.** Use `ref T` and `ref mut T` as type modifiers. The remaining
-choices below are provisional. Revisit them with the language designer before
-freezing the API or image format. See [lexical lifetimes](lifetimes.md) and
-the [implementation plan](scoped-plan.md).
+Status: design draft, not implemented.
+
+The syntax below is **proposed**. The parser accepts only `ref var p = place` for locals
+(`compiler/syntax/ParserStmt.kit`) and rejects `ref val`. The `ref T` type, `ref mut`, and `ref`
+at call sites are new syntax, and so are the names `Span<T>` and `MutableSpan<T>`. The remaining
+choices are provisional. Revisit them with the language designer before freezing the API or image
+format. Lifetime rules are in [lifetimes](lifetimes.md); the phases are in its
+[implementation plan](lifetimes.md#implementation-plan).
 
 ## Borrowing a location
 
@@ -19,25 +23,24 @@ increment(ref mut counter)
 counter = 42                  // Writes numbers[0]. observed now reads 42.
 ```
 
-- Require explicit borrowing for new local references and returned references.
-  Allow an implicit read-only borrow of an addressable argument when the
-  parameter is unambiguous. Require `ref mut` at mutable call sites. Reject
-  borrowing a computed temporary or a getter that returns a copy.
-- A reference binding is fixed. Start with `val` bindings only. Assignment
-  writes through a mutable reference. Reject rebinding and nested reference
-  types. Borrowing an existing reference borrows its target.
-- Allow a mutable borrow to become read-only while preserving its origin.
-  Reject the reverse. Read-only access is shallow. Other aliases may write.
-  Require a verified non-mutating receiver for struct methods called through
-  a read-only borrow. Reject unknown receiver effects without a defensive copy.
-- Allow `ref mut T` in a generic signature such as `swap<T>`. Reject references
-  as type arguments, boxing, escaping captures and ordinary heap fields.
-  Scoped fields must satisfy the destination lifetime and GC rules.
+- Require explicit borrowing for new local references and returned references. Allow an implicit
+  read-only borrow of an addressable argument when the parameter is unambiguous. Require `ref mut`
+  at mutable call sites. Reject borrowing a computed temporary or a getter that returns a copy.
+- A reference binding is fixed. Start with `val` bindings only. Assignment writes through a mutable
+  reference. Reject rebinding and nested reference types. Borrowing an existing reference borrows
+  its target.
+- A mutable borrow may become read-only while keeping its origin. The reverse is rejected.
+  Read-only access is shallow: other aliases may still write. A struct method called through a
+  read-only borrow needs a verified non-mutating receiver. Unknown receiver effects are rejected
+  without a defensive copy.
+- `ref mut T` may appear in a generic signature such as `swap<T>`. References are rejected as type
+  arguments, in boxes, in escaping captures and in ordinary heap fields. Scoped fields must satisfy
+  the destination lifetime and GC rules.
 
 ## Contiguous views
 
-Propose two invariant scoped structs. Copies share storage. Neither view
-owns or resizes it. Consumers use the same API for all backing stores.
+Two invariant scoped structs. Copies share storage. Neither view owns or resizes it. Consumers use
+the same API for every backing store.
 
 | Operation | `Span<T>` | `MutableSpan<T>` |
 |---|---|---|
@@ -47,32 +50,37 @@ owns or resizes it. Consumers use the same API for all backing stores.
 | `copyTo(destination: MutableSpan<T>)` | Yes | Yes |
 | `fill(value: T)` | No | Yes |
 
-Allow implicit conversion from mutable to read-only views. Keep the mechanism
-open. Indexing in a value context copies the element. A mutable element
-reference supports direct field writes such as `instructions[i].destination = r`.
-Check bounds before access. For slicing, check `0 <= start <= size` before
-checking `0 <= length <= size - start`. Permit an empty suffix without forming
-a dereferenceable reference. Validate destination capacity before copying and
-support overlap. Start with named slicing. Defer range operators and open ends.
+Allow implicit conversion from mutable to read-only views. Indexing in a value context copies the
+element. A mutable element reference supports direct field writes such as
+`instructions[i].destination = r`. Check bounds before access. For slicing, check
+`0 <= start <= size` before checking `0 <= length <= size - start`. An empty suffix needs no
+dereferenceable reference. Validate destination capacity before copying, and support overlap. Start
+with named slicing, and defer range operators and open ends.
 
-Arrays expose `asSpan()`. Writable arrays also expose `asMutableSpan()`.
-Use `MutableSpan<Int>(32)` for fresh zeroed storage and `Span<Int>(32) { i -> i }`
-for initialized read-only data. Require an initializer where no valid default
-exists. Follow [allocation contexts](context.md) for bounded frames and arena
-storage. Reject unsupported sizes or missing providers. Never silently fall
-back to the managed heap.
+Arrays expose `asSpan()`, and writable arrays also expose `asMutableSpan()`. Use `MutableSpan<Int>(32)`
+for fresh zeroed storage and `Span<Int>(32) { i -> i }` for initialized read-only data. Require an
+initializer where no valid default exists. Storage comes from [allocation contexts](context.md):
+bounded frames or arena regions. Reject unsupported sizes and missing providers. Never fall back
+silently to the managed heap.
 
-## Representation and decisions to revisit
+## Representation
 
-Keep a managed owner rooted with a relative offset across safepoints. Recompute
-addresses after relocation. For stable native storage, aim for an address and
-length. Until the verifier can prove a representation contains no managed
-references, keep the view in GC-visible frame storage, even if its elements
-are in an arena. Never scan native arenas or let a view outlive its backing.
+A view is a scoped struct that holds either a managed owner with a relative offset, or a native
+address and length. Relocation and safepoint rules are in
+[lifetimes](lifetimes.md#managed-fields-and-moving-gc). Until the verifier can prove a representation
+holds no managed references, a view stays in GC-visible frame storage, even when its elements live in
+an arena. Native arenas are never scanned, and a view never outlives its backing. No raw
+reinterpretation by default.
 
-Before S2, revisit implicit read-only arguments, fixed bindings and receiver
-effect inference. Before S3, compare a shared representation with specialized
-managed and native views using the [encoder workload](self-hosted-jit.md).
-Check relocation, empty slices, overlapping copies and generated code for
-native indexing. Decide how to express capability conversion, range indexing
-and safe binary access separately. No raw reinterpretation by default.
+## Open questions
+
+- **Name clash.** `struct Span` in [SourceText.kit](../../compiler/syntax/SourceText.kit) is a source
+  location (file id, start, length). `ReadOnlySpan<T>` and `asReadOnlySpan()` appear in
+  [inline fields](inline-fields.md) and [memory](../internals/memory.md#3-spans). This doc uses
+  `Span<T>` and `MutableSpan<T>` for the views. Which names survive is open, and the other docs need
+  the same choice.
+- Before S2: implicit read-only arguments, fixed bindings, and receiver effect inference.
+- Before S3: a shared representation against specialized managed and native views, measured on the
+  [encoder workload](self-hosted-jit.md).
+- Relocation, empty slices, overlapping copies and generated native indexing must be tested. Capability
+  conversion, range indexing and safe binary access are separate decisions.

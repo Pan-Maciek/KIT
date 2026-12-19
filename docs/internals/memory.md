@@ -1,16 +1,14 @@
 # kit memory model and object layout
 
-Status: **partly implemented (GC v2)**. Sections marked **[implemented]** describe what
-the code does today; everything else is still the design draft. This document fixes the
-shapes the heap, the GC and the IR share, so the VM, the JIT and the GC can be
-built against one plan.
+Status: partly implemented (GC v2). Sections marked **[implemented]** match the code; the rest is
+design. The document fixes the shapes the heap, the GC and the IR share.
 
 ## Implementation status
 
 | area | status | code |
 |---|---|---|
 | object header (§2) | implemented: 8 bytes, `u32 mt_off` and `u32 flags` (there is no identity hash) | `src/runtime/object.h` |
-| class instances (§2) | implemented for fields of primitive / ref / struct type, with inheritance (parent-prefix field layout) | `src/runtime/layout.cpp` |
+| class instances (§2) | implemented for fields of primitive / ref / struct type, and inline arrays | `src/runtime/layout.cpp` |
 | arrays (§2) | implemented for `i32 i64 f64 bool i8 u8 i16 u16 u32 u64 char`, struct and ref elements | `object.h`, `heap.cpp` |
 | `String` (§2) | implemented as an SDK class (`std/kit/core/String.kit`) with a `private inline val` byte array: one object, bytes at `+12`, no trailing NUL, 0 ref slots; literals live in the image area | `std/kit/core/String.kit`, `object.h`, `heap.cpp` |
 | [NativeBuffer](../design/c-interop.md#owned-buffers-stage-2a-implemented) | implemented: hidden weak allocation table index, no managed fields; native bytes charged to the heap | `src/runtime/heap.cpp`, `scavenge.cpp`, `mark_compact.cpp` |
@@ -21,10 +19,11 @@ built against one plan.
 | GC (§5) | generational, parallel, stop-the-world: copying young collection, card-marking store barrier, mark-compact full collection; stress mode, verifier, poisoning | `src/runtime/` |
 | statics | implemented: module globals (`Module::globals`), static GC root blocks, `__kit_init` | `src/runtime/heap.*`, `src/vm/vm.*` |
 
-Deviations from the draft, decided while implementing:
+Decisions made while implementing:
 
-- **Layout is computed at load time**, not at build time: the module image (version 1,
-  [image.md](image.md)) stores only the IR; pre-baked layouts are future work.
+- **Layout is computed at load time**, not at build time: the module image
+  ([image.md](image.md), format version 34) stores only the IR; pre-baked layouts are future work
+  ([image.md](image.md#3-future-an-mmap-able-image)).
   `TypeTable` (`src/runtime/layout.h`) builds one MethodTable per class, for `String`, and
   for every array type the module mentions (register, return and field types). Instantiations
   of generic classes (`Box<i32>`, `Box<String>`, `Box<String?>`) get their own MethodTable and layout, created
@@ -32,7 +31,7 @@ Deviations from the draft, decided while implementing:
 - **The "image heap" is a stand-in:** a non-moving, never-scanned chunk list owned by the
   `Heap` (`alloc_image_string`), filled when the VM loads a module. Image objects
   have no header bit of their own: they are recognised by address.
-- **Immortal instances** (`class C immortal N`, [objects.md](../design/objects.md) §4) are made when the VM loads
+- **Immortal instances** (`class C immortal N`, [objects.md](../design/objects.md), [ir.md](ir.md#immortal-classes)) are made when the VM loads
   the module, `align8(size)` apart, with headers like any object: in the image area if the class has no ref field,
   else in a second non-moving area of the `Heap` (`alloc_immortal_instances`) whose ref slots the VM registers with
   the `RootRegistry`, one block per class, as for globals. So a ref field of an immortal object needs no card: the
@@ -77,9 +76,9 @@ readonly struct Rgb(val r: Byte, val g: Byte, val b: Byte)
 - **Boxing.** Converting a struct to `Any` or to an interface allocates a heap copy
   (a *boxed struct*) whose method table is the struct's method table. Unboxing copies
   back out.
-- **Nullable ([D7](../design/ir-v2.md#d7-prefix-types-and-nullability)).** `T?` lowers to `opt $T`.
-  Flatten during substitution, then use a single pointer (`0` = null) for references
-  or an inline presence flag and payload for primitives and structs (never boxed).
+- **Nullable (planned, [prefix type syntax](ir.md#prefix-type-syntax), D7).** `T?` would lower
+  to `opt $T`: flatten during substitution, then use a single pointer (`0` = null) for references or an
+  inline presence flag and payload for primitives and structs (never boxed).
 - **Mutation in place.** `pts[i].x = 5` writes into the array element through a
   byref (see §6). Without byrefs, `pts[i]` would be a copy and the write would be lost.
   This is the well-known C# mutable-struct pitfall. `readonly struct` avoids it.
@@ -144,19 +143,16 @@ is the header alone).
 +8   fields
 ```
 
-Field layout is computed at build time (closed world, so it is baked into the module image;
-**today: at load time**, see the status table):
+Field layout is computed at load time (see the status table). Classes are final and have no parent.
 
-1. **Reference fields first**, contiguous. A class's ref fields then form one run, so the
-   GC descriptor is usually a single `(offset, count)` pair. Classes are final and have no
-   parent, so only trait fields (the uniform-offset prefix) come first.
+1. **Reference fields first**, contiguous, so the GC descriptor is usually a single `(offset, count)`
+   pair. Trait fields (the uniform-offset prefix) come first.
 2. Then struct fields that contain refs, then the other fields, ordered by alignment
    (8, 4, 2, 1) to minimize padding.
 
-**[implemented]** without inheritance and structs: ref fields first in declaration order
-(one `GcRun`), then 8-, 4- and 1-byte fields (`bool` and `u8` are 1 byte), each group in
-declaration order; the instance size is rounded up to 8. Example: `{a: u8, b: i64,
-c: ref<X>, d: i32}` gives `c`@8, `b`@16, `d`@24, `a`@28, size 32.
+**[implemented]** the current order: ref fields in declaration order (one `GcRun`), then 8-, 4- and
+1-byte fields (`bool` and `u8` are 1 byte), each group in declaration order; the instance size is rounded
+up to 8. Example: `{a: u8, b: i64, c: ref<X>, d: i32}` gives `c`@8, `b`@16, `d`@24, `a`@28, size 32.
 
 **[implemented]** A class may end in an **inline array** (`private inline val`, [inline-fields.md](../design/inline-fields.md)),
 an `Array` or `ImmutableArray` of a primitive whose elements live in the object. The array is not a slot: the
@@ -256,30 +252,8 @@ struct StringView(val str: String, val offset: Int, val length: Int)   // byte o
 
 ## 3. Spans
 
-Spans are **pure `.kit` stdlib `ref struct`s** built on `byref<T>` (no `span.*` IR opcodes, as in
-.NET/CIL):
-
-```kotlin
-readonly ref struct Span<T>(val data: byref<T>, val length: Int)
-readonly ref struct ReadOnlySpan<T>(val data: byref<T>, val length: Int)
-```
-
-Because `byref<T>` is `(base: ref?, offset: Long)` (see §6), a `Span<T>` has the exact 3-slot
-representation `(base, offset, length)`:
-
-- **`base`** is the object that owns the memory (an array or a `String`), and is the only
-  thing the GC sees. A span never holds an interior pointer, so the moving GC needs no
-  interior-pointer support.
-- **`offset`** is a byte offset from the start of `base`, header included, so `ref.add data, i`
-  advances `offset` by `i * size(T)` while keeping `base` unchanged. The same formula works for
-  arrays and strings.
-- **Native memory (C interop).** If `base` is `null` (via `ref.from_addr`), `offset` is an absolute
-  address, so `Span<Byte>` can cover a native buffer.
-- **`length`** is counted in elements.
-- **`ReadOnlySpan` has the same layout.** Read-only is enforced only by the type system.
-- **JIT freedom.** A span never reaches the heap, so the JIT may cache `base + offset` as a
-  raw pointer *between safepoints*. At a safepoint only `base` and `offset` are
-  authoritative.
+Not implemented. The design (`ref struct` spans over `byref<T>`, a `(base, offset, length)` triple
+whose `base` is the only reference the GC sees) is in [spans.md](../design/spans.md).
 
 ## 4. Method tables (type metadata)
 
@@ -314,30 +288,17 @@ The fields JIT code reads come first, in the first 40 bytes:
 +32  u32 dispatch_ids_off    u32[num_dispatch_colors]: cached body id per interface slot color (CallInfo::color), 0 = none
 ```
 
-The rest of this section is the design draft, where all tables are built at build time and
-live in the module image (the offset encoding carries over: an `mmap`ed metadata section
-would sit at `mt_base`).
-
-```
-struct MethodTable {
-  u32 flags;              // kind: class / struct / array / string; has_refs; is_value_type; ...
-  u32 base_size;          // instance size incl. header (class), header size (array/string)
-  u32 component_size;     // array element size, 0 otherwise
-  const MethodTable* parent;      // closures and arrays only
-  const MethodTable* element;    // arrays: element type
-  const GcDesc* refs;            // offsets of ref slots in the payload (see §5)
-  const InterfaceMap* ifaces;    // implemented interfaces -> their method slots
-  const char* name;
-};
-```
-
 - **There are no class vtables** (removed in stage 2E-2): classes are final, and every dynamic call is a
   trait call. Method entry points are per-method stubs: they first point at "compile this method", and
   when the method moves up a tier the runtime patches the entry to the JIT-compiled code, like the CLR's
   precode fixups. Direct calls use the same per-method entry.
-- **Trait dispatch:** implemented as selector coloring (`dispatch_ids_off`, one indexed load); the design draft's
-  first scheme looked the interface up in `ifaces` and then indexed its slot block, which `itables_fast` still
-  does for uncolored interfaces. PGO-driven inline caches are a later step.
+- **Trait dispatch:** selector coloring (`dispatch_ids_off`, one indexed load); `itables_fast` serves
+  uncolored interfaces. PGO-driven inline caches are a later step.
+- **Shared generic code:** the body ID passed to shared code selects the exact `FnBody` and frame RefMap.
+  Code is shared only when its bytes are equal, so only across compatible slot layouts; the context is not
+  a managed reference slot ([jit.md](jit.md#shared-generic-code)).
+- **Serialized metadata** would sit in the image and be addressed by `mt_base` offsets, so an mmapped image
+  could use it unchanged ([image.md](image.md#3-future-an-mmap-able-image)).
 
 ## 5. GC v2: generational, parallel, stop-the-world
 
@@ -404,27 +365,21 @@ Afterwards the young generation is empty and the old one has no gaps.
 
 ### Threads, debugging, statistics
 
-- **Threads:** one per hardware thread up to 4 (`HeapOptions::threads`, `KIT_GC_THREADS`;
-  1 makes it a serial collector), started at the first collection that needs them. Collections of less than 512 KiB run on the
-  allocating thread alone.
-- **Stress mode** (`HeapOptions::stress`, `kit run --gc-stress`, `KIT_GC_STRESS=1`, which applies
-  to every heap; CTest runs the unit tests and examples both ways): every allocation collects,
-  every 8th time fully.
-- **Verification** (`HeapOptions::verify`, `KIT_GC_VERIFY=1`, always on under stress): before
-  each collection, every ref must point at an object and every old-to-young slot must be on a
-  marked card. A missed store barrier aborts here instead of corrupting the heap later.
-- **Poisoning** (debug and sanitizer builds, `HeapOptions::poison`): evacuated memory is filled
-  with `0xDB` and, under ASan, marked unaddressable. Eden alternates between two areas so it
-  stays poisoned until the next collection.
-- **Statistics:** `Heap::stats()`; `kit run --gc-stats` prints them to stderr.
-- **Log:** `KIT_LOG=gc` or `kit run --log gc` (`HeapOptions::log`, `runtime/log.h`) prints one line per
-  collection to stderr, JVM-style: `[0.076s][gc] Pause Young: 3.2M->3.2M (heap 68.0M), promoted 2.8M,
-  survivors 409K, 3.102 ms` (used before->after, sizing, bytes promoted, pause); `Pause Full` shows the
-  old generation instead.
+- **Threads:** up to 4 workers (one per hardware thread; `KIT_GC_THREADS`, and 1 makes it serial),
+  started at the first collection that needs them. Collections under 512 KiB run on the allocating
+  thread alone.
+- **Stress and verification:** `KIT_GC_STRESS=1` collects at every allocation (every 8th fully);
+  `KIT_GC_VERIFY=1` checks every ref and every old-to-young card before each collection, so a missed store
+  barrier aborts early. Stress implies verify.
+- **Poisoning** (debug and sanitizer builds): evacuated memory is filled with `0xDB` and, under ASan,
+  marked unaddressable.
+- **Options and logs:** `KIT_HEAP_SIZE`, `KIT_MAX_HEAP`, `KIT_GC_STATS=1` (in [kitrt.cpp](../../src/cli/kitrt.cpp))
+  and `KIT_LOG=gc` (format in [log.h](../../src/runtime/log.h)) are read by the runtime; the `HeapOptions`
+  fields they set are in [heap.h](../../src/runtime/heap.h).
 
 ## 6. Registers, structs and the IR
 
-**Packed struct locals (updated 2026-12-12).** Scalar registers hold 64-bit slots today. Struct and
+**Packed struct locals.** Scalar registers hold 64-bit slots today. Struct and
 ref-struct locals in baseline T0 use the **same packed byte layout** as heap fields and array
 elements (aligned to 8 bytes in the frame so ref fields inside them sit at 8-byte-aligned slots):
 
@@ -442,8 +397,8 @@ registers or on the stack. It follows the same escape rules as ref structs and i
 in-place mutation (`pts[i].x = 5`) and pure-stdlib `Span<T>` work. There are never interior pointers
 into the GC heap; the JIT may form `base + offset` only between safepoints.
 
-**Opcode sketch** (to be finalized in ir.md under the orthogonal x86-style encoding in [ir-v2.md](../design/ir-v2.md)
-D6–D7; type-driven memory ops replace the per-width `.i32`/`.t` suffix explosion, and there are **no
+**Opcode sketch** (to be finalized in [ir.md](ir.md) under the orthogonal x86-style encoding, IR v2 D6–D7;
+type-driven memory ops replace the per-width `.i32`/`.t` suffix explosion, and there are **no
 `span.*` or `struct.get`/`struct.set` ops**):
 
 ```
@@ -469,12 +424,9 @@ D6–D7; type-driven memory ops replace the per-width `.i32`/`.t` suffix explosi
 
 - **Byref syntax** in `.kit`: byrefs are decided (IR v2); the surface syntax (`ref` locals,
   parameters and returns, and C#-style `scoped` escape rules) is still open.
-- **Generic context passing** (done, [jit.md](jit.md#shared-generic-code)): the body ID passed to
-  shared code selects the exact `FnBody` and frame RefMap. Code is shared only when its bytes are
-  equal, so only across compatible slot layouts; the context is not a managed reference slot.
 - **Color bits:** which pointer bits ZGC-style coloring uses, and whether ref slots in the
   image heap (which the GC never scans) need colors at all.
-- **Interface dispatch** after v1: selector coloring vs inline caches.
+- **Interface dispatch:** whether PGO-driven inline caches are needed on top of selector coloring.
 - **Finalizers:** none, by decision ([design.md](../design/design.md) §6); weak references only.
 - **Large objects:** their own non-moving regions above some size threshold (GC stage 2; today
   they are allocated in the old generation and slid with it).
