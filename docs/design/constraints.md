@@ -93,6 +93,56 @@ discriminator.
 reject `String?`. `T : Any` is a reference bound and cannot express this. The constraint needs no marker
 trait on the admitted types. See [nullability.md](../language/nullability.md#generic-bounds-and-map-absence).
 
+### Natural ordering
+
+The nominal trait in `OrderedKey<T>` returns a three-way comparison result. The receiver is
+the left operand, so `a.compareTo(b)` returns `Less` when `a < b`.
+
+```kotlin
+enum Ordering : Int8 {
+    Less = -1,
+    Equal = 0,
+    Greater = 1;
+
+    fun then(next: () -> Ordering): Ordering =
+        if (this == Ordering.Equal) next() else this
+
+    fun reversed(): Ordering = when (this) {
+        Ordering.Less -> Ordering.Greater
+        Ordering.Equal -> Ordering.Equal
+        Ordering.Greater -> Ordering.Less
+    }
+}
+
+trait Comparable<T> {
+    operator fun compareTo(other: T): Ordering
+}
+```
+
+For example, compare surnames first and read given names only on a tie. Reversing the
+second result changes only the order within each surname.
+
+```kotlin
+a.surname.compareTo(b.surname)
+    .then { a.givenName.compareTo(b.givenName).reversed() }
+```
+
+Natural ordering must be total and transitive, with `Equal` exactly when the values are
+equal under `==`. Equality still calls `equals`. Relational operators can test the signed
+result against zero. An adapter for an integer comparator can return `result.toInt()`.
+In the other direction, map by sign since a comparator may return any negative or positive
+integer. The existing Boolean `sortWith` predicate can use `a.compareTo(b) == Ordering.Less`.
+
+**Implementation requirements.** [Numeric enums](numeric-types.md) need signed backing types
+and instance methods. The exhaustive `when` in `reversed` also requires a guarantee that only
+the three declared values can inhabit `Ordering`. Today all bit patterns are valid. How to
+express that guarantee while preserving existing open enums remains undecided. Casts and
+truncation must respect it before the checker can omit the fallback.
+
+The compiler currently requires `Int` from operator `compareTo`. Migrating it requires updating
+operator checking and lowering (including chains), `String.compareTo` and callers that inspect
+its integer result. Bootstrap the compiler support before using the new syntax in the compiler.
+
 ### Generic math
 
 Put C#-style static operations on the constituent traits. `Summable<T>` can require addition and an
