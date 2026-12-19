@@ -57,8 +57,6 @@ struct field B.a: struct 'B' cannot contain itself
 struct 'S': size 6 is not a multiple of alignment 4
 == basics.structFieldPastSize
 struct field S.x ends at byte 8, past the size 4
-== basics.structBadEquals
-struct 'S': 'bad_eq[i32]' does not have the signature of its equals function
 == basics.duplicateClass
 duplicate class 'C'
 == basics.classSuperclass
@@ -222,26 +220,18 @@ function 'f', block 'entry', `%r = mov %n`: mov between different types (ref<P> 
 function 'g', block 'entry', `ret %n`: return value %n has type ref<P?>, expected ref<P>
 == heap.nullConstNullIntoRefP
 function 'f', block 'entry', `%r = const.null`: const.null into non-null register %r of type ref<P>
-== heap.definiteUnwritten
-function 'f', block 'done', `ret %p`: register %p may be read before it is written
 == heap.definiteAllPathsAccepts
 ok
 == heap.definiteDeadBlockAccepts
 ok
-== heap.definiteLoopCarried
-function 'f', block 'use', `%v = field.load.i32 %p, P::x`: register %p may be read before it is written
 == heap.defaultAll
 ok
 == heap.defaultClears
 ok
-== heap.defaultReturned
-function 'f', block 'entry', `ret %o`: register %o of non-null type holds 'default': it may only be stored to a field or array element
 == inline.acceptsProgram
 ok
 == inline.acceptsImmutableConstruction
 ok
-== inline.immutableStoreOutsideInit
-function 'poke', block 'entry', `field.array.store.u8 %b, 0, %v`: field Bytes.data is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new Bytes' (or in Bytes::init)
 == inline.plainNew
 function 'f', block 'entry', `%b = new Buf`: class 'Buf' has an inline array: allocate it with 'new.inline'
 == inline.fieldLoad
@@ -321,27 +311,6 @@ function 'f', block 'entry', `%o = const.obj Zero<i32>, 0`: class operand has ty
 function 'f', block 'entry', `%o = const.obj Zero, 0`: destination %o has type ref<One>, expected ref<Zero>
 == immortal.entriesDestination
 function 'f', block 'entry', `%o = const.entries Op`: destination %o has type ref<Array<Op>>, expected ref<ImmutableArray<Op>>
-== immortal.readonlyMissing
-function 'One::__init', block 'entry', `ret`: the One object in %this is returned from its initializer before its readonly field(s) are stored: x
-== immortal.readonlyTwice
-function 'One::__init', block 'entry', `field.store.i32 %this, One::x, %v`: field One.x is readonly: it may already have been stored on the object in %this
-== immortal.readonlyEscapes
-function 'One::__init', block 'entry', `%t = mov %this`: the One object in %this escapes before its readonly field(s) are stored: x
-function 'One::__init', block 'entry', `field.store.i32 %this, One::x, %v`: field One.x is readonly: it is stored after the object in %this escaped
-== immortal.readonlyAlias
-function 'One::__init', block 'entry', `field.store.i32 %t, One::x, %v`: field One.x is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new One' (or in One::init)
-== immortal.receiverAssigned
-function 'One::__init': the initializer of 'One' cannot assign its receiver %this
-== immortal.readonlyOutsideInit
-function 'poke', block 'entry', `field.store.i32 %o, One::x, %v`: field One.x is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new One' (or in One::init)
-== immortal.readonlyOnConstObj
-function 'poke', block 'entry', `field.store.i32 %o, One::x, %v`: field One.x is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new One' (or in One::init)
-== immortal.enumEntryStore
-ok
-== immortal.enumStoreNotAnEntry
-function 'Op::__init', block 'entry', `field.store.i32 %e, Op::ordinal, %v`: field Op.ordinal is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new Op' (or in Op::init)
-== immortal.initCalled
-function 'f', block 'entry', `call One::__init[ref<One>](%o)`: 'One::__init' initializes an immortal class: only the runtime calls it
 == flow.integerTypesValid
 ok
 == flow.integerTypesMovCharI32
@@ -380,73 +349,6 @@ function 'f', block 'entry', `%b = mov %a`: mov between different types (ref<Imm
 function 'f', block 'entry', `%a = mov %c`: mov between different types (ref<Array<i32>> <- ref<ReadOnlyArray<i32>>)
 == flow.movReadonlyWidth
 function 'f', block 'entry', `%c = mov %l`: mov between different types (ref<ReadOnlyArray<i32>> <- ref<ReadOnlyArray<i64>>)
-== flow.readonlyStoreInConstructorAccepted
-ok
-== flow.readonlyStoreOutsideConstructor
-function 'f', block 'entry', `field.store.i32 %a, A::x, %v`: field A.x is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new A' (or in A::init)
-== flow.readonlyStoreToOtherObjectParam
-function 'A::init', block 'entry', `field.store.i32 %other, A::x, %v`: field A.x is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new A' (or in A::init)
-== flow.readonlyStoreToOtherObjectMov
-function 'A::init', block 'entry', `field.store.i32 %this, A::x, %v`: field A.x is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new A' (or in A::init)
-== flow.ctorFreshAccepted
-ok
-== flow.ctorBranchesAccepted
-ok
-== flow.ctorLoopReallocAccepted
-ok
-== flow.ctorEscapeRet
-function 'A::bad', block 'entry', `ret %a`: the A object in %a escapes before its readonly field(s) are stored: z
-== flow.ctorEscapeCall
-function 'A::bad', block 'entry', `call sink[ref<A>](%a)`: the A object in %a escapes before its readonly field(s) are stored: x, z
-function 'A::bad', block 'entry', `field.store.i32 %a, A::x, %v`: field A.x is readonly: it is stored after the object in %a escaped
-function 'A::bad', block 'entry', `field.store.i32 %a, A::z, %v`: field A.z is readonly: it is stored after the object in %a escaped
-== flow.ctorEscapeMov
-function 'A::bad', block 'entry', `%b = mov %a`: the A object in %a escapes before its readonly field(s) are stored: x, z
-function 'A::bad', block 'entry', `field.store.i32 %a, A::x, %v`: field A.x is readonly: it is stored after the object in %a escaped
-function 'A::bad', block 'entry', `field.store.i32 %a, A::z, %v`: field A.z is readonly: it is stored after the object in %a escaped
-== flow.ctorEscapeFieldLoad
-function 'A::bad', block 'entry', `%l = field.load.i32 %a, A::y`: the A object in %a escapes before its readonly field(s) are stored: z
-function 'A::bad', block 'entry', `field.store.i32 %a, A::z, %v`: field A.z is readonly: it is stored after the object in %a escaped
-== flow.ctorReadBeforeComplete
-function 'A::bad', block 'entry', `%l = field.load.i32 %a, A::x`: the A object in %a escapes before its readonly field(s) are stored: z
-function 'A::bad', block 'entry', `field.store.i32 %a, A::z, %v`: field A.z is readonly: it is stored after the object in %a escaped
-== flow.ctorEscapeOneBranch
-function 'A::pick', block 'done', `ret %a`: the A object in %a escapes before its readonly field(s) are stored: z
-== flow.ctorDuplicateStore
-function 'A::bad', block 'entry', `field.store.i32 %a, A::x, %v`: field A.x is readonly: it may already have been stored on the object in %a
-== flow.ctorDuplicateStoreInLoop
-function 'A::loop', block 'body', `field.store.i32 %a, A::z, %v`: field A.z is readonly: it may already have been stored on the object in %a
-function 'A::loop', block 'done', `ret %a`: the A object in %a escapes before its readonly field(s) are stored: z
-== flow.ctorStoreAfterCall
-function 'A::bad', block 'entry', `field.store.i32 %a, A::x, %v`: field A.x is readonly: it is stored after the object in %a escaped
-== flow.ctorStoreAfterMov
-function 'A::bad', block 'entry', `field.store.i32 %a, A::z, %v`: field A.z is readonly: it is stored after the object in %a escaped
-== flow.ctorStoreThroughAlias
-function 'A::bad', block 'entry', `field.store.i32 %b, A::x, %v`: field A.x is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new A' (or in A::init)
-== flow.ctorStoreOnParameter
-function 'A::poke', block 'entry', `field.store.i32 %this, A::x, %v`: field A.x is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new A' (or in A::init)
-== flow.ctorStoreOnMixedRegister
-function 'A::mixed', block 'done', `field.store.i32 %a, A::x, %v`: field A.x is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new A' (or in A::init)
-function 'A::mixed', block 'done', `field.store.i32 %a, A::z, %v`: field A.z is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new A' (or in A::init)
-== flow.ctorStoreBeforeAllocation
-function 'A::dead', block 'dead', `field.store.i32 %a, A::x, %v`: field A.x is readonly: %a does not hold an object allocated by 'new A' here
-== flow.ctorSelfEscape
-function 'N::loop', block 'entry', `field.store.ref %a, N::self, %a`: the N object in %a escapes before its readonly field(s) are stored: self
-== flow.ctorManyFields
-ok
-== flow.ctorManyFieldsMissingLast
-function 'W::of', block 'entry', `ret %a`: the W object in %a escapes before its readonly field(s) are stored: f69
-== flow.ctorEscapeInHandler
-function 'A::guarded', block 'catch', `ret %a`: the A object in %a escapes before its readonly field(s) are stored: z
-== flow.ctorEscapeInTryCall
-function 'A::tried', block 'entry', `call.try fsink[ref<A>](%a) -> ok, err(%e) -> bad`: the A object in %a escapes before its readonly field(s) are stored: z
-function 'A::tried', block 'ok', `field.store.i32 %a, A::z, %v`: field A.z is readonly: it is stored after the object in %a escaped
-== flow.ctorInlineFillAccepted
-ok
-== flow.ctorInlineStoreAfterEscape
-function 'Ibuf::bad', block 'entry', `field.array.store.i32 %b, 0, %v`: inline array Ibuf.data is immutable: it is stored after the object in %b escaped
-== flow.ctorInlineStoreOnParameter
-function 'Ibuf::poke', block 'entry', `field.array.store.i32 %b, 0, %v`: field Ibuf.data is readonly: it may only be stored once, before the object escapes, on a register that holds only objects this function allocates with 'new Ibuf' (or in Ibuf::init)
 == flow.trapValid
 ok
 == flow.trapMidBlock
@@ -495,8 +397,6 @@ function 'f', block 'entry', `switch %x, done, [0 -> done]`: switch scrutinee %x
 function 'f', block 'entry', `switch %x, done, [0 -> done]`: switch scrutinee %x has type bool, expected i32/u32/char
 == flow.switchScrutineeTypeParam
 function 'f', block 'entry', `switch %x, done, [0 -> done]`: switch scrutinee %x has type #T, expected i32/u32/char
-== flow.switchDefiniteAssignment
-function 'f', block 'join', `ret %r`: register %r may be read before it is written
 == flow.switchStructural
 ok
 == flow.switchStructuralDst
@@ -541,21 +441,12 @@ function 'main', block 'entry', `closure.call %r()`: closure operand %r has type
 function 'main', block 'entry', `%r = closure.call %f()`: closure call expects 1 argument(s), got 0
 == closures.callReturnsVoid
 function 'main', block 'entry', `%r = closure.call %f()`: closure returns void; cannot assign its result
-== closures.callReadBeforeWrite
-function 'main', block 'entry', `closure.call %f()`: register %f may be read before it is written
 == closures.structSizeTooSmall
 struct field P.x ends at byte 8, past the size 4
 == closures.structSizeNotMultiple
 struct 'P': size 6 is not a multiple of alignment 4
 == closures.structRefFieldUnknownClass
 struct field P.x has type ref<P>, which names an unknown class
-struct 'P' holds references, so it needs an 'equals' function
-struct 'P' holds references, so it needs a 'hash' function
-== closures.structBadHash
-struct 'P': 'f[]' does not have the signature of its hash function
-== closures.structRefFieldNeedsEquality
-struct 'P' holds references, so it needs an 'equals' function
-struct 'P' holds references, so it needs a 'hash' function
 == closures.structByrefReturn
 function 'f': a function cannot return a byref
 == closures.localEscape
@@ -607,9 +498,6 @@ struct 'N' holds references, so its alignment must be 8
 function 'f', block 'entry', `%r = ref.view %b, %z`: 'ref.view' cannot view bytes as struct<N>, which holds references
 == genericStructs.accepted
 ok
-== genericStructs.needEquality
-generic struct 'Pair' needs an 'equals' function
-generic struct 'Pair' needs a 'hash' function
 == genericStructs.sized
 generic struct 'Pair' must have size and alignment 0, it is laid out per instantiation
 struct field Pair.second has offset 4, a generic struct's fields have offset 0
@@ -621,8 +509,6 @@ struct 'Pair': type parameter 'A' cannot have a bound
 function 'f', block 'entry', `%q = ref.field %p, Pair<i32, i64>::first`: object operand has type byref<struct<Pair<i64, i32>>>, expected byref<struct<Pair<i32, i64>>>
 == genericStructs.nestedLayout
 struct field L.p ends at byte 16, past the size 12
-struct 'L' needs an 'equals' function, as its field p has one
-struct 'L' needs a 'hash' function, as its field p has one
 == genericStructs.boxParams
 box 'Pair.__box' holds struct<Pair<#X, #X>>: a generic struct's box takes its type parameters, unbounded
 == generics.rawClassArgs
@@ -679,16 +565,12 @@ function 'Box.get': 'this' type parameters need a first parameter of type ref<C<
 function 'ext': extern function cannot be generic
 == generics.typeParamShadowsClassAccepts
 ok
-== generics.typeParamShadowsClass
-field Plain2.x has type ref<Plain>, which names class 'Plain', which type parameter 'Plain' shadows
 == generics.boundNotRef
 function 'f': function: bound of 'T' must be a ref type, got i32
 == generics.genericVirtual
 class 'C' iface 'I.m' implementation 'C.m' has 1 type parameter(s) of its own, slot needs 0
 == generics.implReturnMismatch
 class 'D' iface 'G.get' implementation 'D.get' returns f64, expected i32
-== generics.uninitializedTRegister
-function 'f', block 'entry', `ret %v`: register %v may be read before it is written
 == generics.eqHashRefArgsAccepted
 ok
 == generics.eqHashMixedArgs
@@ -746,10 +628,6 @@ function 'f', block 'entry', `ret.err %x`: 'ret.err' needs a non-null ref, %x ha
 function 'use', block 'entry', `call fail[ref](%x)`: 'fail' is fallible: 'call' cannot call it (use 'call.try')
 == errors.tryCallToInfallible
 function 'use', block 'entry', `call.try g[]() -> ok, err(%e) -> bad`: 'call.try' needs a fallible target, 'g' is not
-== errors.resultOnErrorEdge
-function 'use', block 'bad', `%c = mov %r`: register %r may be read before it is written
-== errors.errorOnOkEdge
-function 'use', block 'ok', `%x = mov %e`: register %e may be read before it is written
 == errors.errorRegisterType
 function 'use', block 'entry', `call.try fail[ref](%x) -> ok, err(%e) -> bad`: error register %e has type ref<C>, expected ref or ref<Error>
 == errors.sameTargets
@@ -808,10 +686,6 @@ function 'f': handler 0: register %e has type ref<Boom>, which cannot hold a ref
 function 'f': handler 0: the entry block cannot be a handler block
 == exceptions.emptyRange
 function 'f': handler 0: invalid block range [2, 1) of 3 blocks
-== exceptions.assignedInRange
-function 'f', block 'catch', `ret %c`: register %c may be read before it is written
-== exceptions.registerOnNormalPath
-function 'f', block 'catch', `ret %e`: register %e may be read before it is written
 == exceptions.blocksOutOfRange
 function 'f': handler 0: invalid block range [1, 9) of 3 blocks
 function 'f': handler 0: handler block 7 out of range

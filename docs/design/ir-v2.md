@@ -245,7 +245,7 @@ Every phase keeps the Debug and `build/asan` builds green, keeps the kitc parity
      gives null for non-null refs and for a `T` instantiated with one. That is the documented
      escape for clearing slots (`defaultValue<T>()`); such values are a hint, like loads from
      fields and elements.
-   - **Definite assignment covers non-null ref and `T` registers only.** Primitive and nullable
+   - **(Superseded: the verifier now checks byref registers only.) Definite assignment covers non-null ref and `T` registers only.** Primitive and nullable
      registers start zeroed, so the zero is a valid value and the check would only reject sound
      code. kitc now writes its dead-path registers with
      `default` (exhaustive `when` without `else`, the `ret` after a call returning `Nothing`) and

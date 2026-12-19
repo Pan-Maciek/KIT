@@ -64,17 +64,7 @@ class VerifyContext(val img: ImgImage) {
     val fnSigs = ArrayList<String>()
 
     val classInfos = ArrayList<VerifyClassInfo>()
-    val structEqualsIndices = ArrayList<Int>()
-    val structHashIndices = ArrayList<Int>()
     val fnInfos = ArrayList<VerifyFnInfo>()
-    // Function index -> the immortal class whose `init` it is.
-    val immortalInits = HashMap<Int, VerifyIndex>()
-
-    // The immortal class the current function initializes, or -1.
-    fun immortalInitClass(): Int {
-        val idx = immortalInits[fnIndex]
-        return if (idx == null) -1 else idx.at
-    }
 
     fun error(msg: String) {
         val f = fn
@@ -718,14 +708,6 @@ fun wfError(vc: VerifyContext, t: IrType): String? {
     val ci = vc.findClass(cname)
     if (ci < 0) return "names an unknown class"
     val c = vc.img.classes[ci]
-    val ctx = vc.ctx
-    if (ctx != null) {
-        for (tp in ctx) {
-            if (tp.name == c.name) {
-                return "names class '${c.name}', which type parameter '${tp.name}' shadows"
-            }
-        }
-    }
     if (!c.typeParams.isEmpty()) {
         return "names class '${c.name}' with 0 type argument(s), it takes ${c.typeParams.size()}"
     }
@@ -736,21 +718,10 @@ private fun wfClassWithArgs(vc: VerifyContext, cname: String, text: String): Str
     val parts = IrQualName.parse(text)
     val args = ArrayList<IrType>()
     for (a in parts.args) args.add(verifyWrapElem(a))
-    if (cname == "Any") {
-        if (!args.isEmpty()) return "gives 'Any' type arguments"
-        return null
-    }
+    if (cname == "Any") return null
     val ci = vc.findClass(cname)
     if (ci < 0) return "names an unknown class"
     val c = vc.img.classes[ci]
-    val ctx = vc.ctx
-    if (ctx != null) {
-        for (tp in ctx) {
-            if (tp.name == c.name) {
-                return "names class '${c.name}', which type parameter '${tp.name}' shadows"
-            }
-        }
-    }
     if (args.size() != c.typeParams.size()) {
         return "names class '${c.name}' with ${args.size()} type argument(s), it takes ${c.typeParams.size()}"
     }

@@ -28,7 +28,6 @@ fun runBasics(s: Suite) {
     basicsStructCycle(s)
     basicsStructSizeNotMultiple(s)
     basicsStructFieldPastSize(s)
-    basicsStructBadEquals(s)
     basicsDuplicateClass(s)
     basicsClassSuperclass(s)
     basicsClassOverride(s)
@@ -289,18 +288,6 @@ private fun basicsStructFieldPastSize(s: Suite) {
     val m = IrModule()
     addStructField(addStruct(m, "S", 4, 4), "x", "i64", 0)
     s.rejects("basics.structFieldPastSize", "past the size 4", m)
-}
-
-private fun basicsStructBadEquals(s: Suite) {
-    val m = IrModule()
-    val f = addFun(m, "bad_eq", "bool", "a:i32", "r:bool")
-    val e = addBlock(f, "entry")
-    e.add(IrConst("r", irOpInfo("const.bool"), IrBoolImm(true)))
-    e.add(ret("r"))
-    val st = addStruct(m, "S", 4, 4)
-    addStructField(st, "x", "i32", 0)
-    st.equals = declTarget("bad_eq", "i32")
-    s.rejects("basics.structBadEquals", "equals", m)
 }
 
 private fun basicsDuplicateClass(s: Suite) {

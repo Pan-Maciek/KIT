@@ -19,7 +19,7 @@ are also marked complete in [restructuring.md](restructuring.md).
 | Core language/IR/compiler foundation | Final | Done | 100% | None | — | Shipped |
 | Traits & composition (stateful traits, `by`, selector-colored dispatch, inheritance removal) | Draft, mostly settled | Mostly done | ~90% | Resolve override/default-call/diamond/struct-trait open questions; docs sync | Easy–Medium | Stages 2A–2E done |
 | Constructor functions & object literals | Final | Done | ~95% | Trait constructor parameters on classes with `constructor fun`s; edge-case tests | Very Easy–Easy | Code + `tests/compiler/construction.cpp`; roadmap is stale |
-| Verifier structural readonly / definite-init proof | Final | Done | 100% | None | — | Implemented in `VerifyFunction.kit` (`checkConstruction`); roadmap is stale |
+| Verifier structural readonly / definite-init proof | Final | Removed | — | None | — | Dropped: the verifier keeps only memory-safety checks (byref definite assignment stays); `val` stores are rejected by sema |
 | Value classes | Draft | Not started | 0% | Finish design, implement identity-free value classes, later flattening | Hard | `object-model.md` |
 | `Equatable` / `Hashable`, remove `equals`/`hashCode` from `Any` | Draft | Not started | 0% | Blocked on constraints design | Hard | `object-model.md` |
 | Weak references | Draft | Not started | 0% | Finish design (weak slots, cleanup, maps), implement GC/JIT support | Medium–Hard | `object-model.md §2` |

@@ -33,11 +33,9 @@ fun runGenerics(s: Suite) {
     genericsThisParamNotRef(s)
     genericsExternGeneric(s)
     genericsTypeParamShadowsClassAccepts(s)
-    genericsTypeParamShadowsClass(s)
     genericsBoundNotRef(s)
     genericsGenericVirtual(s)
     genericsImplReturnMismatch(s)
-    genericsUninitializedTRegister(s)
     genericsEqHashRefArgs(s)
     genericsEqHashMixedArgs(s)
     genericsEqHashHashCodeBool(s)
@@ -384,23 +382,13 @@ private fun genericsExternGeneric(s: Suite) {
     s.rejects("generics.externGeneric", "extern function cannot be generic", m)
 }
 
-// A type parameter may share a class's name; referring to the shadowed class inside is an error.
+// A type parameter may share a class's name.
 private fun genericsTypeParamShadowsClassAccepts(s: Suite) {
     val m = IrModule()
     genericsDecls(m)
     val c = declClass(m, "Plain2", "Plain", "")
     addField(c, "x", "i32")
     s.accepts("generics.typeParamShadowsClassAccepts", m)
-}
-
-private fun genericsTypeParamShadowsClass(s: Suite) {
-    val m = IrModule()
-    genericsDecls(m)
-    // The old test renamed the parameter `P` to `Plain` after parsing; the same class is built here.
-    val c = declClass(m, "Plain2", "Plain", "")
-    addField(c, "x", "ref<Plain>")
-    s.rejects("generics.typeParamShadowsClass",
-        "names class 'Plain', which type parameter 'Plain' shadows", m)
 }
 
 private fun genericsBoundNotRef(s: Suite) {
@@ -443,16 +431,6 @@ private fun genericsImplReturnMismatch(s: Suite) {
     addBlock(dGet, "entry").add(ret("v"))
     s.rejects("generics.implReturnMismatch",
         "implementation 'D.get' returns f64, expected i32", m)
-}
-
-// Definite assignment covers T registers (the argument may be a non-null ref).
-private fun genericsUninitializedTRegister(s: Suite) {
-    val m = IrModule()
-    genericsDecls(m)
-    val f = addFun(m, "f", "#T", "", "v:#T")
-    addTp(f.typeParams, "T", "")
-    addBlock(f, "entry").add(ret("v"))
-    s.rejects("generics.uninitializedTRegister", "register %v may be read before it is written", m)
 }
 
 // ---- generics.eq_hash_verifier ----------------------------------------------

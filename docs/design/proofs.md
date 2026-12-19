@@ -44,8 +44,8 @@ Decided (user, 2026-12-18, after review):
 - A loop invariant holds at the head, at the start of the body and on every back edge, but
   not necessarily in between (§3).
 
-kit already proves a few things: nullability is a VM contract, the verifier checks definite
-initialization and readonly construction (`checkConstruction`), and the tier 2/3 JIT removes
+kit already proves a few things: nullability is a VM contract, the verifier checks byref
+definite assignment (readonly construction is enforced by sema, not the verifier), and the tier 2/3 JIT removes
 null and bounds checks it can show are redundant (`elide_checks`, [jit.md](../internals/jit.md)).
 This design generalizes that into a **built-in proof checker**. Programmers state facts in
 `contract { }` blocks: preconditions, postconditions, loop invariants and type invariants. The

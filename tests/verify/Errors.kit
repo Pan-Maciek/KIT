@@ -9,8 +9,6 @@ fun runErrors(s: Suite) {
     errorsRetErrNotRef(s)
     errorsPlainCallToFallible(s)
     errorsTryCallToInfallible(s)
-    errorsResultOnErrorEdge(s)
-    errorsErrorOnOkEdge(s)
     errorsErrorRegisterType(s)
     errorsSameTargets(s)
     errorsMidBlock(s)
@@ -126,28 +124,6 @@ private fun errorsTryCallToInfallible(s: Suite) {
     f.blocks[1].add(retVoid())
     f.blocks[2].add(retVoid())
     s.rejects("errors.tryCallToInfallible", "'call.try' needs a fallible target", m)
-}
-
-private fun errorsResultOnErrorEdge(s: Suite) {
-    val m = IrModule()
-    erModule(m)
-    val f = erCaller(m, "r:ref<C>; c:ref<C>; e:ref")
-    f.blocks[0].add(erTry("r", "make", "ref", "x"))
-    f.blocks[1].add(retVoid())
-    f.blocks[2].add(IrUnary("c", irOpInfo("mov"), "r"))
-    f.blocks[2].add(retVoid())
-    s.rejects("errors.resultOnErrorEdge", "register %r may be read before it is written", m)
-}
-
-private fun errorsErrorOnOkEdge(s: Suite) {
-    val m = IrModule()
-    erModule(m)
-    val f = erCaller(m, "r:ref<C>; e:ref")
-    f.blocks[0].add(erTry("r", "make", "ref", "x"))
-    f.blocks[1].add(IrUnary("x", irOpInfo("mov"), "e"))
-    f.blocks[1].add(retVoid())
-    f.blocks[2].add(retVoid())
-    s.rejects("errors.errorOnOkEdge", "register %e may be read before it is written", m)
 }
 
 private fun errorsErrorRegisterType(s: Suite) {

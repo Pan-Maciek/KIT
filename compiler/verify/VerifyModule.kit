@@ -49,7 +49,6 @@ internal fun verifyImageContext(img: ImgImage, summarize: Boolean): VerifyContex
         val st = img.structs[si]
         if (!structNames.add(st.name)) vc.error("duplicate struct '${st.name}'")
         verifyStruct(vc, st)
-        verifyStructEquality(vc, si)
     }
 
     val classNames = HashSet<String>()
@@ -123,18 +122,6 @@ private fun resolveImageForVerify(vc: VerifyContext) {
         if (vc.classMap[name] == null) vc.classMap[name] = VerifyIndex(i)
     }
     vc.indexFunctions()
-
-    for (ci in 0..<img.classes.size()) {
-        val c = img.classes[ci]
-        if (c.immortalCount == 0 || c.immortalInit.isEmpty()) continue
-        val fi = vc.resolveFn(c.immortalInit)
-        if (fi >= 0) vc.immortalInits[fi] = VerifyIndex(ci)
-    }
-
-    for (st in img.structs) {
-        vc.structEqualsIndices.add(if (st.equalsFn.isEmpty()) -1 else vc.resolveFn(st.equalsFn))
-        vc.structHashIndices.add(if (st.hashFn.isEmpty()) -1 else vc.resolveFn(st.hashFn))
-    }
 
     for (c in img.classes) {
         val siIndices = ArrayList<Int>()
@@ -481,69 +468,6 @@ private fun optLayoutSize(l: VerifyValueLayout): ULong {
     }
     if (free < l.size) return l.size
     return (l.size + l.align) / l.align * l.align
-}
-
-private fun verifyStructEquality(vc: VerifyContext, si: Int) {
-    val st = vc.img.structs[si]
-    verifyStructEqFn(vc, st, st.equalsFn, vc.structEqualsIndices[si], "equals", 2, IrNamed("bool", false))
-    verifyStructEqFn(vc, st, st.hashFn, vc.structHashIndices[si], "hash", 1, IrNamed("u64", false))
-    if (!st.typeParams.isEmpty()) {  // a type argument may be a reference
-        if (st.equalsFn.isEmpty()) vc.error("generic struct '${st.name}' needs an 'equals' function")
-        if (st.hashFn.isEmpty()) vc.error("generic struct '${st.name}' needs a 'hash' function")
-    } else if (verifyStructHasRefs(vc, st.name)) {  // the runtime compares raw bytes, not references by `equals`
-        if (st.equalsFn.isEmpty()) vc.error("struct '${st.name}' holds references, so it needs an 'equals' function")
-        if (st.hashFn.isEmpty()) vc.error("struct '${st.name}' holds references, so it needs a 'hash' function")
-    }
-
-    for (f in st.fields) {
-        val ft = f.type
-        if (!(ft is IrStructType)) continue
-        val innerIdx = vc.findStruct(ft.name)
-        if (innerIdx < 0) continue
-        val inner = vc.img.structs[innerIdx]
-        if (st.equalsFn.isEmpty() && !inner.equalsFn.isEmpty()) {
-            vc.error("struct '${st.name}' needs an 'equals' function, as its field ${f.name} has one")
-        }
-        if (st.hashFn.isEmpty() && !inner.hashFn.isEmpty()) {
-            vc.error("struct '${st.name}' needs a 'hash' function, as its field ${f.name} has one")
-        }
-    }
-}
-
-// A struct's equality function takes the struct by value; a generic struct's is generic in the same parameters
-// (unbounded) and takes `struct<S<#P0, ...>>` in its own.
-private fun verifyStructEqFn(
-    vc: VerifyContext,
-    st: ImgStruct,
-    fnName: String,
-    fnIdx: Int,
-    what: String,
-    params: Int,
-    ret: IrType
-) {
-    if (fnName.isEmpty()) return
-    if (fnIdx < 0 || !vc.matchesFnRef(fnIdx, fnName)) {
-        vc.error("struct '${st.name}': unresolved $what function '$fnName'")
-        return
-    }
-    val f = vc.img.functions[fnIdx]
-    var ok = !f.isExtern && !f.fallible && f.typeParams.size() == st.typeParams.size() && f.captures.isEmpty() &&
-        f.numParams == params && verifyTypeEquals(f.ret, ret) && f.regs.size() >= params
-    val selfArgs = ArrayList<IrType>()
-    for (tp in f.typeParams) {
-        val b = tp.bound
-        if (tp.isThis || (b != null && !verifyIsVoid(b))) ok = false
-        selfArgs.add(IrParamType(tp.name, false))
-    }
-    val self = IrStructType(IrQualName(st.name, selfArgs).render(), false)
-    var i = 0
-    while (ok && i < params) {
-        ok = verifyTypeEquals(f.regs[i].type, self)
-        i++
-    }
-    if (!ok) {
-        vc.error("struct '${st.name}': '$fnName' does not have the signature of its $what function")
-    }
 }
 
 private fun packedIntegerWidth(t: IrType, unsignedOnly: Boolean): Int {

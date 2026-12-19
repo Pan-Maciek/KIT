@@ -23,12 +23,9 @@ fun runClosures(s: Suite) {
     closureCallNotFunction(s)
     closureCallArity(s)
     closureCallReturnsVoid(s)
-    closureCallReadBeforeWrite(s)
     structsSizeTooSmall(s)
     structsSizeNotMultiple(s)
     structsRefFieldUnknownClass(s)
-    structsBadHash(s)
-    structsRefFieldNotPrimitive(s)
     structsByrefReturn(s)
     structsLocalEscape(s)
     structsAliasStore(s)
@@ -53,7 +50,6 @@ fun runClosures(s: Suite) {
     refFieldsAlignment(s)
     refFieldsView(s)
     genericStructsAccepted(s)
-    genericStructsNeedEquality(s)
     genericStructsSized(s)
     genericStructsArgCount(s)
     genericStructsBound(s)
@@ -251,14 +247,6 @@ private fun closureCallReturnsVoid(s: Suite) {
     s.rejects("closures.callReturnsVoid", "closure returns void; cannot assign its result", m)
 }
 
-private fun closureCallReadBeforeWrite(s: Suite) {
-    val m = IrModule()
-    val e = addBlock(addFun(m, "main", "void", "", "f:ref<fn<() -> void>>"), "entry")
-    e.add(clCall("", "f", ""))
-    e.add(retVoid())
-    s.rejects("closures.callReadBeforeWrite", "register %f may be read before it is written", m)
-}
-
 // ---- structs (struct_verifier_rejects) --------------------------------------
 
 private fun structsSizeTooSmall(s: Suite) {
@@ -273,30 +261,10 @@ private fun structsSizeNotMultiple(s: Suite) {
     s.rejects("closures.structSizeNotMultiple", "not a multiple", m)
 }
 
-private fun structsBadHash(s: Suite) {
-    val m = IrModule()
-    addBlock(addFun(m, "f", "void", "", ""), "entry").add(retVoid())
-    val st = IrStruct("P", 4, 4)
-    st.fields.add(IrStructField("x", ty("i32"), 0))
-    st.hash = declTarget("f", "")
-    m.structs.add(st)
-    s.rejects("closures.structBadHash", "does not have the signature of its hash function", m)
-}
-
 private fun structsRefFieldUnknownClass(s: Suite) {
     val m = IrModule()
     clStruct(m, "P", 8, 8, "x", "ref<P>", 0)
     s.rejects("closures.structRefFieldUnknownClass", "struct field P.x has type ref<P>, which names an unknown class", m)
-}
-
-private fun structsRefFieldNotPrimitive(s: Suite) {
-    val m = IrModule()
-    val c = addClass(m, "C", "")
-    addField(c, "v", "i32")
-    clStruct(m, "P", 8, 8, "x", "ref<C>", 0)
-    // A reference field is allowed, but the runtime cannot compare one byte by byte.
-    s.rejects("closures.structRefFieldNeedsEquality", "struct 'P' holds references, so it needs an 'equals' function", m)
-    s.also("struct 'P' holds references, so it needs a 'hash' function")
 }
 
 private fun structsByrefReturn(s: Suite) {
@@ -622,13 +590,6 @@ private fun genericStructsAccepted(s: Suite) {
     l.hash = declTarget("L.hash", "struct<L>")
     m.structs.add(l)
     s.accepts("genericStructs.accepted", m)
-}
-
-private fun genericStructsNeedEquality(s: Suite) {
-    val m = IrModule()
-    genericPair(m, false)
-    s.rejects("genericStructs.needEquality", "generic struct 'Pair' needs an 'equals' function", m)
-    s.also("generic struct 'Pair' needs a 'hash' function")
 }
 
 private fun genericStructsSized(s: Suite) {

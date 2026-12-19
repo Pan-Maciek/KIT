@@ -51,13 +51,10 @@ fun runHeap(s: Suite) {
     heapNullMovOfNullableRegister(s)
     heapNullReturnNullable(s)
     heapNullConstNullIntoRefP(s)
-    heapDefiniteUnwritten(s)
     heapDefiniteAllPathsAccepts(s)
     heapDefiniteDeadBlockAccepts(s)
-    heapDefiniteLoopCarried(s)
     heapDefaultAll(s)
     heapDefaultClears(s)
-    heapDefaultEscapes(s)
 }
 
 // ---- helpers ----------------------------------------------------------------
@@ -320,8 +317,7 @@ private fun heapEqRefAcceptsAnyRefs(s: Suite) {
 
 // ---- builder-level metadata ------------------------------------------------
 
-// Metadata the parser would refuse, built directly. The C++ test also put an
-// invalid UTF-8 string literal in the function; Kit strings are always UTF-8.
+// Metadata the parser would refuse, built directly.
 private fun heapBadMetadataModule(): IrModule {
     val m = IrModule()
     addClass(m, "String", "")
@@ -548,23 +544,6 @@ private fun heapNullConstNullIntoRefP(s: Suite) {
 
 // ---- definite assignment and default -----------------------------------------
 
-// A non-null register read on some path before its first write.
-private fun heapDefiniteUnwritten(s: Suite) {
-    val m = IrModule()
-    val p = addClass(m, "P", "")
-    addField(p, "x", "i32")
-    val f = addFun(m, "f", "ref<P>", "c:bool", "p:ref<P>")
-    val entry = addBlock(f, "entry")
-    entry.add(IrBr("c", "make", "done"))
-    val make = addBlock(f, "make")
-    make.add(newObject("p", "P"))
-    make.add(IrJmp("done"))
-    val done = addBlock(f, "done")
-    done.add(ret("p"))
-    s.rejects("heap.definiteUnwritten",
-        "function 'f', block 'done', `ret %p`: register %p may be read before it is written", m)
-}
-
 // Written on every path (and through a loop): fine. Parameters count as written.
 private fun heapDefiniteAllPathsAccepts(s: Suite) {
     val m = IrModule()
@@ -605,24 +584,6 @@ private fun heapDefiniteDeadBlockAccepts(s: Suite) {
     s.accepts("heap.definiteDeadBlockAccepts", m)
 }
 
-// A loop-carried read: the back edge does not make it assigned.
-private fun heapDefiniteLoopCarried(s: Suite) {
-    val m = IrModule()
-    val p = addClass(m, "P", "")
-    addField(p, "x", "i32")
-    val f = addFun(m, "f", "void", "c:bool", "p:ref<P>; v:i32")
-    addBlock(f, "entry").add(IrJmp("loop"))
-    val loop = addBlock(f, "loop")
-    loop.add(IrBr("c", "use", "init"))
-    val use = addBlock(f, "use")
-    use.add(fieldLoad("v", "field.load.i32", "p", "P", "x"))
-    use.add(IrJmp("loop"))
-    val init = addBlock(f, "init")
-    init.add(newObject("p", "P"))
-    init.add(IrJmp("loop"))
-    s.rejects("heap.definiteLoopCarried", "register %p may be read before it is written", m)
-}
-
 private fun heapDefaultAll(s: Suite) {
     val m = IrModule()
     val p = addClass(m, "P", "")
@@ -650,13 +611,4 @@ private fun heapDefaultClears(s: Suite) {
     b.add(IrStore(irOpInfo("array.store.ref"), "a", heapIdx0(), "o"))
     s.accepts("heap.defaultClears",
         heapFn(m, "o:ref<A>; s:ref<String>; p:ref<A>; a:ref<Array<ref<A>>>; len:i32", "void", "", b))
-}
-
-private fun heapDefaultEscapes(s: Suite) {
-    val m = heapModule()
-    val b = ArrayList<IrInstr>()
-    b.add(IrNullary("o", irOpInfo("default")))
-    s.rejects("heap.defaultReturned",
-        "register %o of non-null type holds 'default': it may only be stored",
-        heapFn(m, "o:ref<A>", "ref<A>", "o", b))
 }

@@ -191,10 +191,12 @@ The verifier enforces nullability on **registers**:
   is nullable (`%d` must accept that). `is.type %a, T` is false for null and
   ignores `T`'s `?`.
 
-**Registers: a guarantee, through definite assignment.** The verifier
-rejects reading a non-null ref register (or a register of a type parameter
-`T`, whose argument may be a non-null ref) on any path before it is written
-(see "Definite assignment"). So a non-null register is never null.
+**Registers: kitc's guarantee, not the verifier's.** kitc writes every non-null
+ref register (and every register of a type parameter `T`, whose argument may be
+a non-null ref) before it reads it, so such a register is never null. The
+verifier does not check this (it only checks byref registers, see "Definite
+assignment"): a register starts out zeroed, which is memory safe, and a
+dereference of a null one traps like any other.
 
 **Fields, array elements and globals: checked on load.** Their nullability is
 recorded and the verifier checks it like a register's (a non-null field only
@@ -211,9 +213,9 @@ register checks nothing.
 `null` for every ref type, non-null ones and type parameters instantiated
 with a non-null ref included. It is the one explicit way to put null into
 non-null storage, and exists for clearing slots (kitc's `defaultValue<T>()`:
-generic collections drop references when they remove elements). A register of
-a non-null ref or `T` type that any `default` writes may only be read as the
-value of a `field.store` or `array.store`, so the null cannot reach a call, a
+generic collections drop references when they remove elements). The verifier
+does not restrict where such a register is read; kitc only uses it as the value
+of a `field.store` or `array.store`, so the null does not reach a call, a
 return or another register.
 
 Nullability is part of runtime identity. `Array<Node?>` and `Array<Node>` have
@@ -368,8 +370,8 @@ Nothing allocates one: `new` is rejected, and the instances are reached with
 The class is concrete, not generic, not a box and has no inline array. `F`, if given, initializes the
 instances on first access; without it they are ready, zeroed, when the module loads. `F` returns nothing,
 is not generic, extern or fallible, and takes `ref<C>` (the instance) when `N = 1`, or
-`ref<ImmutableArray<C>>` (the entries) when `N > 1`. Only the runtime runs it: a `call` or `closure.new`
-of it is rejected.
+`ref<ImmutableArray<C>>` (the entries) when `N > 1`. Only the runtime runs it; kitc never calls it
+(the verifier does not check that).
 
 kitc emits `object` and `error object` as `immortal 1` and an `enum class` with `N` entries as `immortal N`
 (an enum without entries is an ordinary class). `F` is `C::__init`, omitted when there is nothing to run. An
@@ -389,52 +391,17 @@ is uninitialized again and the next access runs `F` again, on the instances as `
 `field name: type readonly` declares a field that is stored to only while its
 object is constructed; kitc marks every `val` property so. The same rule covers an
 inline `ImmutableArray` (see below), whose elements are stored with `field.array.store`.
-The verifier accepts a store to a readonly field of `C` only
 
-- **structurally**, in any function, on a *fresh* register of `C`, or
-- **legacy**, in `C::init`, on a local register whose every write is `new C` / `new.inline C`
-  (primary constructors still run `init { ... }` blocks and trait field helpers there; they
-  get no ordering proof).
+The **verifier does not enforce this**: it accepts a `field.store` or `field.array.store` to a readonly
+field anywhere, and checks only the store's kind and width like any other store. The rule is kept by
+kitc's sema, which rejects assignment to a `val` property (`'x' is a val and cannot be reassigned`,
+`SemaAssign.kit`; tested in `tests/diagnostics/`) and to an element of an `ImmutableArray`. Only
+construction code lowered by kitc stores to a readonly field. The flag is the one thing the verifier still
+uses: `ref.field` of a readonly field is rejected, since the byref would allow writes to it.
 
-A register is **fresh** for `C` if it is a local (not a parameter, not an exception or
-error-edge target), is written at least once, and every write is `new C` or
-`new.inline C` (there is no `mov` into it). A forward dataflow over the CFG (normal, `.try`
-error and handler edges) tracks each fresh register of a class that has a readonly field or an
-inline `ImmutableArray`, and proves:
-
-- **Single write.** A `field.store` to a readonly (non-inline) field `f` of `C` on `%r` needs
-  `%r` to hold a live fresh object that has not escaped and on which no path has stored `f`
-  already (*may-have-been-written*). Stores to mutable fields are unrestricted and do not escape
-  the object.
-- **No write after escape.** A `field.array.store` to an inline `ImmutableArray` on `%r` needs the
-  object not to have escaped; any number of stores (a fill loop) is fine before that.
-  `field.array.len` is not an escape (`new.inline` fixed it).
-- **Definite initialization at escape.** Any other read of `%r` is an *escape*: `mov`, a call
-  argument (also `.try`, `call.iface`, closures), `ret`, `throw`, `field.load`, `field.array.load`,
-  a `field.store` whose *value* is `%r`, a cast, etc. At an escape every readonly field of `C` must
-  be *must-have-been-written* on every path reaching it (intersection at merges); otherwise the
-  verifier names the missing fields. An exception edge sees the object as at any point of the
-  covered block, so a handler that lets it escape needs the fields written throughout.
-- `new C` / `new.inline C` into `%r` resets the object (not escaped, nothing written), so a loop may
-  allocate and initialize one object per iteration in the same register.
-
-Two more stores are accepted in the `init` function of an immortal class `C`, which fills objects it did
-not allocate. With `N = 1` its parameter is tracked like a fresh register, live on entry: the same rules
-apply, every readonly field must also be stored before `ret`, and the parameter cannot be assigned. With
-`N > 1` a store is allowed on a register whose every write is `array.load.ref` from the parameter (which is
-never assigned); like `C::init`, this path has no ordering proof.
-
-Otherwise, stores through an alias (`mov`), on a parameter such as `this`, on a loaded field, or in a block that no
-path reaches without a `new` are rejected. The readonly field bitsets are not limited to 64 fields.
-
-The flag is shallow: a readonly reference field can point to a mutable object.
-
-Because a fresh object is complete (every readonly field stored exactly once) before anything can
-see it, a tier may treat a load of a readonly field as immutable, and drop the null check on a
-non-null one (see "Nullability"). That does not yet cover the legacy `C::init` path, where a
-constructor may still call methods on, or leak, a half-built `this`; closing it is the delivery step
-"migrate primary constructors onto the strict verifier path" in
-[object-construction.md](../design/object-construction.md#5-delivery-order).
+The flag is shallow: a readonly reference field can point to a mutable object. Because the verifier does not
+prove that a readonly field is stored once before its object escapes, a tier must not treat a load of one as
+immutable, or drop the null check on a non-null one (see "Nullability"), on the strength of the flag alone.
 
 ### Inline array fields
 
@@ -811,14 +778,13 @@ every use, so they cannot fail at runtime.
   registers follow in declaration order. On entry, every non-parameter
   register holds zero (`0`, `0.0`, `false` or `null`). The GC relies on this
   because a `ref` slot is never garbage.
-- **Definite assignment.** A register of a non-null ref type, or of a type
-  parameter `T` (not `T?`), must be written on every path from the entry
-  before it is read; parameters count as written. Primitive and nullable
-  registers may be read unwritten and give their zero (which is a value of
-  their type). The verifier
+- **Definite assignment.** A `byref` register must be written on every path
+  from the entry before it is read; parameters count as written. The verifier
   checks this with a forward "must" dataflow over the CFG (unreachable blocks
-  are not checked); use `default` to give a primitive or nullable register its
-  zero explicitly (see "Nullability" for non-null ones).
+  are not checked). Every other register may be read unwritten and gives its
+  zero; kitc still writes non-null refs and `T` registers first, but the
+  verifier does not enforce it. Use `default` to give a register its zero
+  explicitly (see "Nullability").
 - Register, label and function names must be unique in their scope.
 - The first block is the entry block. Each block is a non-empty list of
   instructions. The block ends with exactly one terminator (`jmp`, `br`,
@@ -1078,7 +1044,7 @@ reference. The design is in [errors.md](../design/errors.md).
   ```
 
   `%v` is written only on the edge to `ok`, and `%e` only on the edge to `bad`: on the other edge
-  each keeps what it held, and definite assignment treats them so. `%e` has type `ref` (or
+  each keeps what it held, and definite assignment (of byrefs) treats them so. `%e` has type `ref` (or
   `ref?`); `cast` and `is.type` recover the class.
 - Fallibility is part of a signature. It is not converted: an implementation is fallible exactly
   when its slot is, and `fn<(P) -> R>` and `fn<(P) -> !R>` are different types.
@@ -1359,7 +1325,6 @@ verifier. It reports every problem it finds:
 - class / field operands that are unresolved; field and array element types
   that do not match the opcode's storage suffix; exact ref types for objects,
   arrays, strings and ref values (see "Reference types")
-- string literals that are not valid UTF-8
 - empty or unterminated blocks, and terminators in the middle of a block
 - register indices that are out of range, and operand or destination types
   that do not match the opcode
@@ -1377,17 +1342,17 @@ verifier. It reports every problem it finds:
   or out-of-range block range, an entry or out-of-range handler block, an unknown, interface or
   generic class, or a register that cannot hold the class
 - immortal classes: an interface, abstract, generic or boxed one, or one with an inline array; an `init`
-  of the wrong shape, or called directly; `new` of one; `const.obj` / `const.entries` of another class, or
+  of the wrong shape; `new` of one; `const.obj` / `const.entries` of another class, or
   an instance index out of range
 - nullability: `const.null` into a non-null register, and a nullable value
   where a non-null one is expected (see "Nullability")
-- definite assignment: a non-null or `T` register read before it is written
+- definite assignment: a byref register read before it is written
 - constrained integers: exact width and signedness everywhere; no width as a
   number (except `mov` with its storage type), type argument, array element,
   boxed value, type-test target or extern type; no overlapping or viewed
   struct field holding one
 - generics: type arguments (count, register types, bounds), type parameters
-  out of scope or shadowing a class the declaration uses, the `this` parameters of
+  out of scope, the `this` parameters of
   methods, `.t` vs concrete ops, operations a `T` does not support,
   invariant instantiated types, slot signatures under the
   interface's type arguments, generic externs and generic virtual methods
@@ -1398,6 +1363,14 @@ verifier. It reports every problem it finds:
   closures; matching captures on `closure.new`; valid `closure.cap` index on
   parameter 0; matching arity/argument/return types on `closure.call`
 - runtime-internal opcodes
+
+The verifier keeps what the runtime, the JIT and the GC depend on for memory safety: register kinds and
+field / array store widths, reference typing, call arity and argument kinds, error edges, byref escape and
+definite assignment, control flow, struct layout, and extern ABI rules. It does not check language
+semantics. Those are the front end's job: that a `readonly` field is stored only while its object is
+constructed (kitc rejects assignment to a `val`; see "Readonly fields"), that a non-null register is written
+before it is read, what a `default` register flows into, that an immortal class's `init` is called only by
+the runtime, and that a struct's `equals` / `hash` functions exist and have the right signature.
 
 ## Execution
 

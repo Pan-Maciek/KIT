@@ -13,8 +13,6 @@ fun runExceptions(s: Suite) {
     exceptionsRegisterType(s)
     exceptionsEntryHandler(s)
     exceptionsEmptyRange(s)
-    exceptionsAssignedInRange(s)
-    exceptionsRegisterOnNormalPath(s)
     exceptionsOutOfRange(s)
 }
 
@@ -127,32 +125,6 @@ private fun exceptionsEmptyRange(s: Suite) {
     val f = exThrower(m, "e:ref")
     f.handlers.add(exHandler("Exception", "catch", "entry", "try", "e"))
     s.rejects("exceptions.emptyRange", "invalid block range", m)
-}
-
-// A covered block may be left from any instruction, so what it assigns is not assigned
-// for its handler.
-private fun exceptionsAssignedInRange(s: Suite) {
-    val m = IrModule()
-    exClasses(m)
-    val f = addFun(m, "f", "ref<C>", "x:ref<Exception>", "c:ref<C>; e:ref")
-    addBlock(f, "entry").add(IrJmp("try"))
-    val t = addBlock(f, "try")
-    t.add(newObject("c", "C"))
-    t.add(IrThrow("x"))
-    addBlock(f, "catch").add(ret("c"))
-    f.handlers.add(exHandler("Exception", "try", "try", "catch", "e"))
-    s.rejects("exceptions.assignedInRange", "register %c may be read before it is written", m)
-}
-
-private fun exceptionsRegisterOnNormalPath(s: Suite) {
-    val m = IrModule()
-    exClasses(m)
-    val f = addFun(m, "f", "ref", "x:ref<Exception>; z:bool", "e:ref")
-    addBlock(f, "entry").add(IrBr("z", "try", "catch"))
-    addBlock(f, "try").add(IrThrow("x"))
-    addBlock(f, "catch").add(ret("e"))
-    f.handlers.add(exHandler("Exception", "try", "try", "catch", "e"))
-    s.rejects("exceptions.registerOnNormalPath", "register %e may be read before it is written", m)
 }
 
 // What the builders cannot express: indices out of range.

@@ -10,9 +10,6 @@ fun runImmortals(s: Suite) {
     immortalInitSignatures(s)
     immortalNew(s)
     immortalOperands(s)
-    immortalReadonly(s)
-    immortalEnumStores(s)
-    immortalInitCalls(s)
 }
 
 private fun addImmortal(m: IrModule, name: String, count: Int, init: String, param: String): IrClass {
@@ -160,80 +157,3 @@ private fun immortalOperands(s: Suite) {
         "expected ref<ImmutableArray<Op>>")
 }
 
-private fun oneCase(s: Suite, name: String, locals: String, body: ArrayList<IrInstr>, needle: String) {
-    val m = immortalModule()
-    oneInit(m, locals, body)
-    opInit(m, "", ArrayList<IrInstr>())
-    s.rejects("immortal.$name", needle, m)
-}
-
-private fun immortalReadonly(s: Suite) {
-    oneCase(s, "readonlyMissing", "", ArrayList<IrInstr>(), "is returned from its initializer before its readonly field(s) are stored: x")
-
-    var b = plainOneBody()
-    b.add(storeX("this"))
-    oneCase(s, "readonlyTwice", "v:i32", b, "may already have been stored")
-
-    b = ArrayList<IrInstr>()
-    b.add(mov("t", "this"))
-    b.add(constInt("v", "const.i32", 1L))
-    b.add(storeX("this"))
-    oneCase(s, "readonlyEscapes", "v:i32; t:ref<One>", b, "escapes before its readonly field(s) are stored: x")
-
-    b = plainOneBody()
-    b.add(mov("t", "this"))
-    b.add(storeX("t"))
-    oneCase(s, "readonlyAlias", "v:i32; t:ref<One>", b, "field One.x is readonly")
-
-    b = ArrayList<IrInstr>()
-    b.add(IrConstObj("this", IrQualName("One", noTypes()), 0))
-    oneCase(s, "receiverAssigned", "v:i32", b, "cannot assign its receiver")
-
-    var m = immortalModule()
-    addInits(m)
-    var e = addBlock(addFun(m, "poke", "void", "o:ref<One>", "v:i32"), "entry")
-    e.add(constInt("v", "const.i32", 2L))
-    e.add(storeX("o"))
-    e.add(retVoid())
-    s.rejects("immortal.readonlyOutsideInit", "field One.x is readonly", m)
-
-    m = immortalModule()
-    addInits(m)
-    e = addBlock(addFun(m, "poke", "void", "", "o:ref<One>; v:i32"), "entry")
-    e.add(constInt("v", "const.i32", 2L))
-    e.add(IrConstObj("o", IrQualName("One", noTypes()), 0))
-    e.add(storeX("o"))
-    e.add(retVoid())
-    s.rejects("immortal.readonlyOnConstObj", "field One.x is readonly", m)
-}
-
-private fun entryStore(): IrInstr = fieldStore("field.store.i32", "e", "Op", "ordinal", "v")
-
-private fun immortalEnumStores(s: Suite) {
-    var m = immortalModule()
-    oneInit(m, "v:i32", plainOneBody())
-    var b = ArrayList<IrInstr>()
-    b.add(constInt("v", "const.i32", 0L))
-    b.add(IrBinary("e", irOpInfo("array.load.ref"), "entries", IrOperand.imm(IrIntImm(0L))))
-    b.add(entryStore())
-    opInit(m, "e:ref<Op>; v:i32", b)
-    s.accepts("immortal.enumEntryStore", m)
-
-    m = immortalModule()
-    oneInit(m, "v:i32", plainOneBody())
-    b = ArrayList<IrInstr>()
-    b.add(constInt("v", "const.i32", 0L))
-    b.add(IrConstObj("e", IrQualName("Op", noTypes()), 0))
-    b.add(entryStore())
-    opInit(m, "e:ref<Op>; v:i32", b)
-    s.rejects("immortal.enumStoreNotAnEntry", "field Op.ordinal is readonly", m)
-}
-
-private fun immortalInitCalls(s: Suite) {
-    val m = immortalModule()
-    addInits(m)
-    val e = addBlock(addFun(m, "f", "void", "o:ref<One>", ""), "entry")
-    e.add(call("", "One::__init", "ref<One>", "o"))
-    e.add(retVoid())
-    s.rejects("immortal.initCalled", "only the runtime calls it", m)
-}

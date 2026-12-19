@@ -234,7 +234,6 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
         Shape.Call -> {
             checkNoImm(vc, ins)
             verifyCall(vc, ins)
-            checkNotImmortalInit(vc, ins)
         }
         Shape.Jmp -> {
             checkNoImm(vc, ins)
@@ -329,7 +328,6 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
         Shape.ClosureNew -> {
             checkNoImm(vc, ins)
             verifyClosureNew(vc, ins)
-            checkNotImmortalInit(vc, ins)
         }
         Shape.ClosureCap -> {
             checkNoImm(vc, ins)
@@ -541,17 +539,6 @@ private fun verifyMemberOp(vc: VerifyContext, ins: ImgInstr, info: IrOpInfo) {
     } else {
         if (ins.dst != kImgNoReg) vc.error("field.store has no destination")
         checkTyped(vc, ins.c, verifyStoredType(ft), "value operand")
-        if (f.readonly) checkReadonlyStore(vc, ins, cIdx, f)
-    }
-}
-
-// Only the runtime runs an immortal class's initializer, once: a second run would write its readonly fields again.
-private fun checkNotImmortalInit(vc: VerifyContext, ins: ImgInstr) {
-    val calls = vc.fn!!.calls
-    if (ins.imm !in 0..<calls.size() || !calls[ins.imm].method.isEmpty()) return
-    val callee = vc.fnInfos[vc.fnIndex].callCalleeIndices[ins.imm]
-    if (vc.immortalInits[callee] != null) {
-        vc.error("'${calls[ins.imm].callee}' initializes an immortal class: only the runtime calls it")
     }
 }
 
@@ -745,8 +732,6 @@ private fun verifyHeapTypes(vc: VerifyContext, ins: ImgInstr) {
                 }
             } else {
                 checkTyped(vc, ins.c, verifyStoredType(elem), "value operand")
-                // An ImmutableArray is written only while its object is constructed, like a readonly field.
-                if (verifyArrayKind(f.type) != ArrayKind.Mutable) checkReadonlyStore(vc, ins, ci, f)
             }
         }
         Opcode.StringLen, Opcode.Print -> {

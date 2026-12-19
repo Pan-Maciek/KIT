@@ -6,7 +6,6 @@ import kit.collection.*
 fun runInlineArrays(s: Suite) {
     inlineAcceptsProgram(s)
     inlineAcceptsImmutableConstruction(s)
-    inlineImmutableStoreOutsideInit(s)
     inlinePlainNew(s)
     inlineFieldLoadAndStore(s)
     inlineNewOnPlainClass(s)
@@ -69,13 +68,6 @@ private fun inlineAcceptsImmutableConstruction(s: Suite) {
     b.add(IrStore(irOpInfo("field.array.store.u8"), "b", inlineIdx(), "v"))
     s.accepts("inline.acceptsImmutableConstruction",
         inlineFn(inlineModule(), "Bytes::init", "ref<Bytes>", "n:i32; v:u8", "b:ref<Bytes>", b, "b"))
-}
-
-private fun inlineImmutableStoreOutsideInit(s: Suite) {
-    val b = ArrayList<IrInstr>()
-    b.add(IrStore(irOpInfo("field.array.store.u8"), "b", inlineIdx(), "v"))
-    s.rejects("inline.immutableStoreOutsideInit", "field Bytes.data is readonly",
-        inlineFn(inlineModule(), "poke", "void", "b:ref<Bytes>; v:u8", "", b, ""))
 }
 
 private fun inlinePlainNew(s: Suite) {

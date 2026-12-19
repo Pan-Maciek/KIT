@@ -220,8 +220,8 @@ and [Linker.kit](../compiler/image/Linker.kit); the Kit side is `IrClass.immorta
 `IrConstObj` / `IrConstEntries` and `ImgClass`. `const.obj` has shape New and keeps its instance index in
 `Instr::a` (`ImgInstr.a`), which is not a register: a pass that rewrites operands by shape leaves it alone.
 The verifier rules are `verifyImmortalClass` ([VerifyModule.kit](../compiler/verify/VerifyModule.kit)),
-`verifyImmortalOp` ([VerifyInstr.kit](../compiler/verify/VerifyInstr.kit)) and `checkReadonlyStore` /
-`addReceiverTrack` ([VerifyFunction.kit](../compiler/verify/VerifyFunction.kit)).
+`verifyImmortalOp` ([VerifyInstr.kit](../compiler/verify/VerifyInstr.kit)); the verifier does not check an
+initializer's stores or who calls it.
 
 `object`, `error object` and `enum class` are the source forms. Parsing is `ClassParser.parseObject`
 ([ParserClass.kit](../compiler/syntax/ParserClass.kit)). In sema `ClassSym.immortalCount` ([Types.kit](../compiler/sema/Types.kit))

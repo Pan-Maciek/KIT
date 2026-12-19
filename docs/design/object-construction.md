@@ -1,6 +1,6 @@
 # Object construction: constructor functions and object literals
 
-**Status: implemented — constructor functions, object literals, verifier structural readonly/definite-init proofs, and the Stage 1 foundations (classes, structs, inline `String`); only the deferred/edge items below remain open.**
+**Status: implemented — constructor functions, object literals (the verifier's readonly/definite-init proof was removed), and the Stage 1 foundations (classes, structs, inline `String`); only the deferred/edge items below remain open.**
 Split out of [object-model.md](object-model.md) (Design #2 in [roadmap.md](../roadmap.md#design-track)).
 Related: the readonly-field rules in [ir.md](../internals/ir.md#readonly-fields),
 [inline-fields.md](inline-fields.md), and initialization proofs in
@@ -82,27 +82,15 @@ class Person {
      - `ImmutableArray<T>.copyOf(src, from, len)` and `ImmutableArray<T>.copyConcat(a, b)` for
        zero-closure, single-allocation bulk initialization (used by `std/kit/core/String.kit`).
 
-## 2. Verifier: structural readonly & definite-initialization proof
+## 2. Verifier: no readonly proof (removed)
 
-In IR ([ir.md](../internals/ir.md#readonly-fields)), readonly-field initialization is verified
-**structurally** without a new opcode, function flag, or image-format bump:
-
-- A local register `%r` is **fresh** for class `C` if every write to `%r` is `new C` or
-  `new.inline C`.
-- A forward dataflow pass tracks, per fresh register `%r`, the set of `readonly` fields stored so
-  far and whether `%r` has **escaped** (any use other than `field.store` of a field of `C` or
-  `field.array.store` on `%r`: e.g. `mov`, call argument, field/array value store, `ret`, closure
-  capture, `throw`, or exception edge).
-- **Rules on a fresh register `%r`:**
-  1. `field.store` to a `readonly` field of `C` on `%r` is legal iff `%r` has not escaped and that
-     field has not already been stored (**single-write**).
-  2. `field.array.store` to an inline `ImmutableArray` field of `C` on `%r` is legal iff `%r` has
-     not escaped (allowing fill loops before escape, and forbidding mutation after escape).
-  3. At every escape point (and before reading a field of `%r`), **every** `readonly` field of `C`
-     must be definitely initialized along all paths (**definite-init**, **no reads before init**).
-- **Transition:** The legacy `C::init`-by-name rule remains as a secondary path solely for primary
-  constructors (which may run `init { ... }` blocks and trait `$fields` helpers); dead
-  `::__init_body` rules are removed.
+The verifier used to prove, by a forward dataflow over fresh registers (`checkConstruction`), that a
+`readonly` field is stored once, before its object escapes. That proof was removed: nothing at run time
+depends on it, and the verifier keeps only memory-safety checks ([ir.md](../internals/ir.md#readonly-fields)).
+The verifier accepts a store to a `readonly` field anywhere. The rule is kept at the source level: sema
+rejects assignment to a `val` property (`SemaAssign.kit`), so only constructor code that kitc lowers stores to
+one. Sema does not check that a constructor stores each `val` exactly once or keeps `this` from escaping
+early; a loaded non-null field is still checked at run time ([ir.md](../internals/ir.md#nullability)).
 
 ## 3. Resolved: no class inheritance
 
@@ -122,7 +110,7 @@ cannot be built directly. Options, in order of preference:
 
 ## 5. Delivery order
 
-1. **[Done]** Verifier structural readonly/definite-init proof (`checkConstruction` in `compiler/verify/VerifyFunction.kit`; dead `__init_body` removal).
+1. **[Done, later removed]** Verifier structural readonly/definite-init proof (`checkConstruction`; dead `__init_body` removal). The verifier no longer checks it (section 2).
 2. **[Done]** `constructor fun`s + object literals for classes and structs, plus zero-closure
    inline-array initializers (`copyOf`/`copyConcat` + inlined lambda fill) and bootstrap seed.
 3. **[Done]** Migrate `std/kit/core/String.kit` to `private inline val data: ImmutableArray<UByte>` using
@@ -131,4 +119,4 @@ cannot be built directly. Options, in order of preference:
    `String` shape check in `VerifyModule.kit` to `ImmutableArray<u8>` only.
 4. **[Next]** Value classes ([object-model.md](object-model.md#value-classes-identity-free)),
    initially heap-allocated, then flattened under the atomic-width rule.
-5. **[Later]** Cycles (if needed) and migrating primary constructors onto the strict verifier path.
+5. **[Later]** Cycles (if needed).
