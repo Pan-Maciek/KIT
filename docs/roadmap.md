@@ -63,7 +63,8 @@ implementing features that depend on it.
    fields Phase 1 (including inline `String`), constructor functions, object literals, verifier
    readonly/definite-init proofs, and removal of class inheritance/vtables/`call.virt`
    are done; what remains here is value classes (plus open trait questions and inline fields
-   Phases 2–4).
+   Phases 2–4), and [initialization.md](design/initialization.md): a verifier construction rule,
+   `lateinit` as an IR field kind, and fill-at-creation array constructors.
 3. **Constraints** ([design.md §3](design/design.md#named-constraints-and-generic-math),
    [nullability.md](language/nullability.md#generic-bounds-and-map-absence)) —
    `constraint`, `implicit interface`, `NonNull`, `Map` key/value bounds, and

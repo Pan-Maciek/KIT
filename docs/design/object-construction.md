@@ -115,6 +115,8 @@ The verifier accepts a store to a `readonly` field anywhere. The rule is kept at
 rejects assignment to a `val` property (`SemaAssign.kit`), so only constructor code that kitc lowers stores to
 one. Sema guarantees that no code sees `this` before the object is complete (rule 0), and an object literal stores
 each field once; a loaded non-null field is still checked at run time ([ir.md](../internals/ir.md#nullability)).
+A smaller, local verifier rule that lets tiers drop that check is planned in
+[initialization.md](initialization.md#3-verifier-construction-rule).
 
 ## 3. Resolved: no class inheritance
 
@@ -129,7 +131,9 @@ If every field is set at once, two objects that point at each other through non-
 cannot be built directly. Options, in order of preference:
 
 1. A mutable collection behind a `val` (`val children = ArrayList<TreeNode>()`).
-2. A nullable or `lateinit` back-pointer.
+2. A nullable or `lateinit` back-pointer. The agreed next step is a write-once `lateinit val`
+   and, later, phase-2 initializers that may use `this`
+   ([initialization.md](initialization.md#4-lateinit-as-an-ir-field-kind)).
 3. Later, if needed: a recursive literal group (like OCaml's `let rec`).
 
 ## 5. Delivery order
