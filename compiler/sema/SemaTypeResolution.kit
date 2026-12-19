@@ -262,13 +262,9 @@ class TypeResolution(val checker: Checker) {
         }
         a.state = CheckState.InProgress
         val isSet = a.decl.target.isErrorSet
-        val savedEnv = checker.typeEnv
-        val savedSuppress = checker.suppress
-        checker.typeEnv = HashMap<String, SemType>()
-        checker.suppress = 0
+        val state = checker.enterState(HashMap<String, SemType>(), 0)
         val t = resolveType(a.decl.target)
-        checker.typeEnv = savedEnv
-        checker.suppress = savedSuppress
+        checker.leaveState(state)
         a.state = CheckState.Done
         // A cycle found on the way has already set it.
         val cycle = a.type

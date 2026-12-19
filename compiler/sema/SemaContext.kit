@@ -16,3 +16,10 @@ class CheckContext(
     val enumArgsOf: ClassSym?,
     val enumArgsOrdinal: Int
 )
+
+// What a semantic pass saves while it switches `typeEnv`, `suppress` or generic-instantiation depth.
+class SemaState(
+    val typeEnv: HashMap<String, SemType>,
+    val suppress: Int,
+    val depth: Int
+)

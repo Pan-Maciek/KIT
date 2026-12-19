@@ -130,6 +130,43 @@ class Checker {
     fun newVar(name: String, type: SemType, isVal: Boolean, loc: SourceLoc): VarSym =
         VarSym(prog.allocId(), name, type, isVal, loc)
 
+    // Saves typeEnv, suppress and instantiation depth; pair with `leaveState`.
+    fun enterEnv(env: HashMap<String, SemType>): SemaState {
+        val saved = SemaState(typeEnv, suppress, instances.depth)
+        typeEnv = env
+        return saved
+    }
+
+    fun enterState(env: HashMap<String, SemType>, suppression: Int): SemaState {
+        val saved = SemaState(typeEnv, suppress, instances.depth)
+        typeEnv = env
+        suppress = suppression
+        return saved
+    }
+
+    fun enterInstantiation(env: HashMap<String, SemType>): SemaState {
+        val saved = SemaState(typeEnv, suppress, instances.depth)
+        typeEnv = env
+        instances.depth++
+        return saved
+    }
+
+    fun leaveState(saved: SemaState) {
+        typeEnv = saved.typeEnv
+        suppress = saved.suppress
+        instances.depth = saved.depth
+    }
+
+    fun enterSuppress(): Int {
+        val saved = suppress
+        suppress++
+        return saved
+    }
+
+    fun leaveSuppress(saved: Int) {
+        suppress = saved
+    }
+
     // --- Names and visibility ---
 
     fun checkTopAccess(declFile: Int, isPrivate: Boolean, name: String, loc: SourceLoc) {

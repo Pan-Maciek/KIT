@@ -105,19 +105,13 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         instances.classes.add(c)
         instances.classCache[key] = c
 
-        // TODO: save/restore typeEnv, suppress and instances.depth through a CheckContext-style enter/leave
-        // (see CheckContext in SemaContext.kit); left as is because it only nudges suppress and has no body state.
-        val savedEnv = checker.typeEnv
-        checker.typeEnv = c.typeEnv
-        instances.depth++
-
+        val state = checker.enterInstantiation(c.typeEnv)
         for (i in 0..<tpl.typeParams.size()) {
             val bnd = tpl.typeParams[i].bound
             if (bnd != null) {
-                val saved = checker.suppress
-                checker.suppress++
+                val saved = checker.enterSuppress()
                 val bt = checker.resolveType(bnd)
-                checker.suppress = saved
+                checker.leaveSuppress(saved)
                 if (!bt.isError() && !checker.assignable(args[i], bt)) {
                     checker.error(useLoc, "type argument ${args[i].name()} does not satisfy upper bound ${bt.name()}")
                 }
@@ -131,8 +125,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
             checker.inheritance.resolveHierarchyOne(c)
         }
 
-        instances.depth--
-        checker.typeEnv = savedEnv
+        checker.leaveState(state)
         return c
     }
 
@@ -166,35 +159,28 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         }
         for (i in 0..<tpl.typeParams.size()) env[tpl.typeParams[i].name] = args[i]
 
-        // TODO: as in instantiateClass, move this typeEnv/suppress/depth save-restore onto CheckContext.
-        val savedEnv = checker.typeEnv
-        checker.typeEnv = env
-        instances.depth++
-
+        val state = checker.enterInstantiation(env)
         for (i in 0..<tpl.typeParams.size()) {
             val bnd = tpl.typeParams[i].bound
             if (bnd != null) {
-                val saved = checker.suppress
-                checker.suppress++
+                val saved = checker.enterSuppress()
                 val bt = checker.resolveType(bnd)
-                checker.suppress = saved
+                checker.leaveSuppress(saved)
                 if (!bt.isError() && !checker.assignable(args[i], bt)) {
                     checker.error(useLoc, "type argument ${args[i].name()} does not satisfy upper bound ${bt.name()}")
                 }
             }
         }
 
-        val saved = checker.suppress
-        checker.suppress++
+        val saved = checker.enterSuppress()
         val fn = checker.decls.declareFun(tpl, owner, def.irName, true)
-        checker.suppress = saved
+        checker.leaveSuppress(saved)
         fn.typeEnv = env
         fn.ownTypeArgs = args
         fn.defFun = def
         instances.funCache[key] = fn
 
-        instances.depth--
-        checker.typeEnv = savedEnv
+        checker.leaveState(state)
         return fn
     }
 
@@ -254,15 +240,14 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         val tps = ArrayList<TypeParamSym>()
         val targs = ArrayList<SemType>()
         newTypeParams(fd.typeParams, tps, targs, env)
-        val savedEnv = checker.typeEnv
-        checker.typeEnv = env
+        val state = checker.enterEnv(env)
         resolveBounds(tps)
         val fn = checker.decls.declareFun(fd, owner, "", false)
         fn.typeEnv = env
         fn.ownTypeParams.addAll(tps)
         fn.ownTypeArgs = targs
         instances.funCache[(fd, owner, targs)] = fn
-        checker.typeEnv = savedEnv
+        checker.leaveState(state)
         return fn
     }
 
@@ -278,14 +263,13 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         val tps = ArrayList<TypeParamSym>()
         val targs = ArrayList<SemType>()
         newTypeParams(fd.typeParams, tps, targs, env)
-        val savedEnv = checker.typeEnv
-        checker.typeEnv = env
+        val state = checker.enterEnv(env)
         resolveBounds(tps)
         val fn = checker.decls.declareFun(fd, owner, "${owner.irBase()}::${fd.name}", true)
         fn.typeEnv = env
         fn.ownTypeParams.addAll(tps)
         fn.ownTypeArgs = targs
-        checker.typeEnv = savedEnv
+        checker.leaveState(state)
         return fn
     }
 
@@ -325,10 +309,9 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
                 val nargs = ArrayList<SemType>()
                 for (a in c.typeArgs) nargs.add(subst(a, ps, args, loc))
                 if (nargs == c.typeArgs) return t
-                val saved = checker.suppress
-                checker.suppress++
+                val saved = checker.enterSuppress()
                 val inst = instantiateClass(c.genericTemplate!!, nargs, loc)
-                checker.suppress = saved
+                checker.leaveSuppress(saved)
                 if (inst == null) return tc.errorT
                 val r = inst.type
                 return if (t.nullable) tc.nullable(r) else r
@@ -349,10 +332,9 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
                 val nargs = ArrayList<SemType>()
                 for (a in c.typeArgs) nargs.add(subst(a, ps, args, loc))
                 if (nargs == c.typeArgs) return t
-                val saved = checker.suppress
-                checker.suppress++
+                val saved = checker.enterSuppress()
                 val inst = instantiateClass(c.genericTemplate!!, nargs, loc)
-                checker.suppress = saved
+                checker.leaveSuppress(saved)
                 if (inst == null) return tc.errorT
                 val r = inst.type
                 return if (t.nullable) tc.nullable(r) else r

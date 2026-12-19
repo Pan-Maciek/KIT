@@ -182,10 +182,9 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
 
         for (c in prog.classes) {
             if (!c.isGenericDef()) continue
-            val savedEnv = checker.typeEnv
-            checker.typeEnv = c.typeEnv
+            val state = checker.enterEnv(c.typeEnv)
             checker.instantiation.resolveBounds(c.typeParams)
-            checker.typeEnv = savedEnv
+            checker.leaveState(state)
         }
 
         for (a in prog.file.aliases) {
@@ -437,13 +436,9 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
     }
 
     internal fun declareClass(c: ClassSym) {
-        val savedEnv = checker.typeEnv
-        val savedSuppress = checker.suppress
-        checker.typeEnv = c.typeEnv
-        checker.suppress = if (c.isInstance()) 1 else 0
+        val state = checker.enterState(c.typeEnv, if (c.isInstance()) 1 else 0)
         declareClassInner(c)
-        checker.typeEnv = savedEnv
-        checker.suppress = savedSuppress
+        checker.leaveState(state)
     }
 
     private fun checkStructMembers(c: ClassSym) {
