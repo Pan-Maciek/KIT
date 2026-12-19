@@ -38,12 +38,12 @@ fi
 
 // `s` inside an `_arguments` spec: the characters that structure a spec are backslash-escaped.
 private fun zshSpecText(s: String): String {
-    var t = compReplace(s, "\\", "\\\\")
-    t = compReplace(t, "[", "\\[")
-    t = compReplace(t, "]", "\\]")
-    t = compReplace(t, ":", "\\:")
-    t = compReplace(t, "\$", "\\\$")
-    t = compReplace(t, "`", "\\`")
+    var t = s.replace("\\", "\\\\")
+    t = t.replace("[", "\\[")
+    t = t.replace("]", "\\]")
+    t = t.replace(":", "\\:")
+    t = t.replace("\$", "\\\$")
+    t = t.replace("`", "\\`")
     return t
 }
 
@@ -148,7 +148,7 @@ private fun zshKidsTail(c: Command, root: Command, p: String): String {
         val al = k.aliases()
         for (j in 0..al.size() - 1) names.add(al[j])
         for (j in 0..names.size() - 1) {
-            val entry = compReplace(names[j], ":", "\\:") + ":" + about
+            val entry = names[j].replace(":", "\\:") + ":" + about
             list.append("                " + compQuoteSh(entry) + "\n")
         }
         cases.append(
@@ -156,9 +156,9 @@ private fun zshKidsTail(c: Command, root: Command, p: String): String {
                 " && ret=0 ;;\n"
         )
     }
-    var t = compReplace(zshKidsTailTemplate(), "@LIST@\n", list.toString())
-    t = compReplace(t, "@CASES@\n", cases.toString())
-    return compReplace(t, "@PATH@", compReplace(c.path(), "'", ""))
+    var t = zshKidsTailTemplate().replace("@LIST@\n", list.toString())
+    t = t.replace("@CASES@\n", cases.toString())
+    return t.replace("@PATH@", c.path().replace("'", ""))
 }
 
 internal fun zshCompletionScript(root: Command): String {
@@ -172,7 +172,7 @@ internal fun zshCompletionScript(root: Command): String {
         "# Save it as `_" + prog +
             "` in a directory on your fpath, or source it after compinit.\n\n"
     )
-    sb.append(compReplace(compReplace(zshPrelude(), "@P@", p), "@N@", prog))
+    sb.append(zshPrelude().replace("@P@", p).replace("@N@", prog))
     sb.append("\n")
     for (ci in 0..cmds.size() - 1) {
         val c = cmds[ci]
@@ -183,20 +183,20 @@ internal fun zshCompletionScript(root: Command): String {
         for (i in 0..ds.size() - 1) zshOptionSpecs(ds[i], p, specs)
         sb.append("_" + ident + "() {\n")
         if (kids.size() == 0) {
-            if (c === root) sb.append(compReplace(zshAllInit(), "@P@", p) + "\n")
+            if (c === root) sb.append(zshAllInit().replace("@P@", p) + "\n")
             zshPositionalSpecs(c, p, specs)
             sb.append(zshArguments(specs, false))
             sb.append("\n}\n\n")
             continue
         }
         sb.append(zshKidsHead() + "\n")
-        if (c === root) sb.append(compReplace(zshAllInit(), "@P@", p) + "\n")
+        if (c === root) sb.append(zshAllInit().replace("@P@", p) + "\n")
         specs.add("1:command:->command")
         specs.add("*::arg:->args")
         sb.append(zshArguments(specs, true))
         sb.append(" && ret=0\n")
         sb.append(zshKidsTail(c, root, p) + "\n")
     }
-    sb.append(compReplace(compReplace(zshEpilogue(), "@P@", p), "@N@", prog) + "\n")
+    sb.append(zshEpilogue().replace("@P@", p).replace("@N@", prog) + "\n")
     return sb.toString()
 }

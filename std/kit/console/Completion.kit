@@ -82,27 +82,12 @@ internal fun compFirstLine(s: String): String {
     return ls[0].trim()
 }
 
-internal fun compReplace(s: String, from: String, to: String): String {
-    if (s.indexOf(from) < 0) return s
-    val sb = StringBuilder.new()
-    var i = 0
-    while (true) {
-        val j = s.indexOf(from, i)
-        if (j < 0) break
-        sb.append(s.substring(i, j))
-        sb.append(to)
-        i = j + from.length
-    }
-    sb.append(s.substring(i))
-    return sb.toString()
-}
-
 // `s` as one single-quoted word for bash and zsh.
-internal fun compQuoteSh(s: String): String = "'" + compReplace(s, "'", "'\\''") + "'"
+internal fun compQuoteSh(s: String): String = "'" + s.replace("'", "'\\''") + "'"
 
 // `s` as one single-quoted word for fish (inside single quotes fish only treats `\\` and `\'`).
 internal fun compQuoteFish(s: String): String =
-    "'" + compReplace(compReplace(s, "\\", "\\\\"), "'", "\\'") + "'"
+    "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 // `s` with every byte that is not an ASCII letter or digit replaced by `_`: a shell identifier part.
 internal fun compIdentPart(s: String): String {

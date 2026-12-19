@@ -384,30 +384,6 @@ class String {
     }
 }
 
-// A String of `len` bytes of `src` from `from`, which must be valid UTF-8 (one allocation).
-internal fun makeString(src: ReadOnlyArray<UByte>, from: Int, len: Int): String =
-    String.copyOf(src, from, len)
-
-internal fun makeStringFromByte(b: UByte): String = String.ofByte(b)
-
-internal fun makeStringFromCodePoint(cp: Int): String = String.ofCodePoint(cp)
-
-// The decimal text of a number of at most 18 digits given as `rev`, its digits reversed (see `String.ofReversed`).
-internal fun makeStringFromReversed(rev: Long, count: Int, neg: Boolean): String =
-    String.ofReversed(rev, count, neg)
-
-// Appends the bytes of `s` to `dst` at `at` (the caller made room).
-internal fun copyStringInto(s: String, dst: Array<UByte>, at: Int) = s.copyInto(dst, at)
-
-// Appends the bytes of `s` in `[start, end)` to `dst` at `at` (the caller made room and checked the range).
-internal fun copyStringRangeInto(
-    s: String, dst: Array<UByte>, at: Int, start: Int, end: Int
-) = s.copyRangeInto(dst, at, start, end)
-
-// The decimal text of a number: `count` digits stored least significant first in `digits`, after a '-' if `neg`.
-internal fun makeStringFromDigits(digits: ReadOnlyArray<UByte>, count: Int, neg: Boolean): String =
-    String.ofDigits(digits, count, neg)
-
 // TODO(indy): `concatStrings3` / `concatStrings4` are a stopgap with fixed arities. Replace them with an
 // indy-style concat (a call site bootstrapped once per template shape, any number of parts, sizes summed
 // up front) and delete these and the 3/4-part grouping in `SemaTemplates.joinStrings`.

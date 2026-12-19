@@ -79,7 +79,7 @@ class StringBuilder {
         val n = s.length
         if (n == 0) return this
         ensure(n)
-        copyStringInto(s, buf, length)
+        s.copyInto(buf, length)
         length += n
         return this
     }
@@ -92,7 +92,7 @@ class StringBuilder {
         val n = end - start
         if (n == 0) return this
         ensure(n)
-        copyStringRangeInto(s, buf, length, start, end)
+        s.copyRangeInto(buf, length, start, end)
         length += n
         return this
     }
@@ -151,7 +151,7 @@ class StringBuilder {
 
     /// A new String of the written bytes.
     override fun toString(): String {
-        return makeString(buf, 0, length)
+        return String.copyOf(buf, 0, length)
     }
 }
 

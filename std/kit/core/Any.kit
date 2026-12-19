@@ -77,7 +77,7 @@ private fun shortName(raw: ImmutableArray<UByte>): String {
     }
     var to = from
     while (to < raw.size && raw[to] != 60.toUByte()) to++  // '<'
-    return makeString(raw, from, to - from)
+    return String.copyOf(raw, from, to - from)
 }
 
 @Native("kit.rt.typeName")

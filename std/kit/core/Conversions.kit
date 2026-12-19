@@ -105,7 +105,7 @@ fun stringOf(n: Long): String {
             v /= 10L
             count++
         }
-        return makeStringFromReversed(rev, count, neg)
+        return String.ofReversed(rev, count, neg)
     }
     val tmp = Array<UByte>(24)
     var count = 0
@@ -115,7 +115,7 @@ fun stringOf(n: Long): String {
         count++
         v /= 10L
     }
-    return makeStringFromDigits(tmp, count, neg)
+    return String.ofDigits(tmp, count, neg)
 }
 
 /// The `toString()` of a numeric enum value `raw` that no entry of `name` names, such as `Operation(3)`; `hex` for
@@ -146,14 +146,14 @@ fun bitsToDouble(bits: Long): Double = rtBitsToDouble(bits)
 /// The decimal text of `d`.
 fun stringOf(d: Double): String {
     val raw = rtDoubleToBytes(d)
-    return makeString(raw, 0, raw.size)
+    return String.copyOf(raw, 0, raw.size)
 }
 
 /// `"true"` or `"false"`.
 fun stringOf(b: Boolean): String = if (b) "true" else "false"
 
 /// The UTF-8 text of the character `c`.
-fun stringOf(c: Char): String = makeStringFromCodePoint(c.code)
+fun stringOf(c: Char): String = String.ofCodePoint(c.code)
 
 // An absent value reads as "null", as string templates print it.
 
@@ -235,7 +235,7 @@ fun parseDouble(s: String): ParseError!Double {
 }
 
 /// A one-byte String holding `b`.
-fun byteToString(b: UByte): String = makeStringFromByte(b)
+fun byteToString(b: UByte): String = String.ofByte(b)
 
 /// Whether bytes[from, to) is valid UTF-8 (no overlongs, surrogates or code
 /// points above U+10FFFF); the same rules as kit::is_valid_utf8.

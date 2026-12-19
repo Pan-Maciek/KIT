@@ -7,21 +7,6 @@ import kit.io.*
 import kit.project.*
 import kit.zip.*
 
-// `text` with every `from` replaced by `to`.
-private fun substitute(text: String, from: String, to: String): String {
-    val out = StringBuilder()
-    var start = 0
-    while (true) {
-        val at = text.indexOf(from, start)
-        if (at < 0) break
-        out.append(text.substring(start, at))
-        out.append(to)
-        start = at + from.length
-    }
-    out.append(text.substring(start))
-    return out.toString()
-}
-
 // A module name as a package name: '-' is not allowed there.
 private fun packageName(name: String): String {
     val out = StringBuilder()
@@ -49,7 +34,7 @@ fun cmdNew(kind: String, name: String) {
     for (i in 0..<entries.size()) {
         val e = entries[i]
         val raw = try stringFromBytes(e.data, e.data.size) catch { else -> newError("template file '${e.name}' is not UTF-8") }
-        val text = substitute(substitute(raw, "{{name}}", name), "{{package}}", pkg)
+        val text = raw.replace("{{name}}", name).replace("{{package}}", pkg)
         val path = joinPath(name, e.name)
         if (!toolMakeDirectories(parentPath(path))) newError("cannot create directory '${parentPath(path)}'")
         try writeFile(path, text) catch { else -> newError("cannot write '$path'") }
