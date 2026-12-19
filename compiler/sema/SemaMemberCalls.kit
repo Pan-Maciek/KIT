@@ -75,13 +75,16 @@ class MemberCallChecker(val body: BodyChecker) {
     private fun isArrayMethod(n: String): Boolean = n == "unsafeFreeze" || n == "toImmutableArray" || n == "toArray"
 
     private fun finishMemberCall(m: MemberCallExpr, rt: SemType, res: SemType, ret: SemType): SemType {
-        if (!m.safe && rt.nullable) {
-            body.nullableReceiverError(m.nameLoc, rt)
-            return tc.errorT
-        }
+        if (rejectNullableReceiver(m, rt)) return tc.errorT
         if (res.isError()) return res
         if (res.isNothing() && !m.safe) return res
         return if (m.safe) body.names.safeResult(ret, m.nameLoc) else ret
+    }
+
+    private fun rejectNullableReceiver(m: MemberCallExpr, rt: SemType): Boolean {
+        if (m.safe || !rt.nullable) return false
+        body.nullableReceiverError(m.nameLoc, rt)
+        return true
     }
 
     private fun rejectNullableProperty(loc: SourceLoc, name: String, t: SemType, args: ArrayList<Expr>): Boolean {
@@ -105,10 +108,7 @@ class MemberCallChecker(val body: BodyChecker) {
             checker.error(m.nameLoc, "'${m.name}' expects 0 arguments")
             return tc.errorT
         }
-        if (rt.nullable && !m.safe) {
-            body.nullableReceiverError(m.nameLoc, rt)
-            return tc.errorT
-        }
+        if (rejectNullableReceiver(m, rt)) return tc.errorT
         var kind = ArrayKind.Immutable
         if (m.name == "toArray") {
             m.builtin = Builtin.ArrayToArray
@@ -267,10 +267,7 @@ class MemberCallChecker(val body: BodyChecker) {
         for (a in m.args) if (a.type.isError()) return tc.errorT
         if (rt.isNothing()) return tc.nothingT
         for (a in m.args) if (a.type.isNothing()) return tc.nothingT
-        if (rt.nullable && !m.safe) {
-            body.nullableReceiverError(m.nameLoc, rt)
-            return tc.errorT
-        }
+        if (rejectNullableReceiver(m, rt)) return tc.errorT
         val pt = tc.nonNull(rt)
         val isCh = pt.isKind(SemTypeKind.Char)
         var conversion = conversionBuiltin(n)
@@ -337,10 +334,7 @@ class MemberCallChecker(val body: BodyChecker) {
             if (a.mutates) m.mutates = true
         }
         if (before != null) scopes.fnState().facts = checker.intersectFacts(before, scopes.fnState().facts)
-        if (rt.nullable && !m.safe) {
-            body.nullableReceiverError(m.nameLoc, rt)
-            return tc.errorT
-        }
+        if (rejectNullableReceiver(m, rt)) return tc.errorT
         if (flagOp && !numeric.isFlags) {
             checker.error(m.nameLoc, "'$n' is only defined for 'enum flags', not for the enum '${c.name}'")
             return tc.errorT

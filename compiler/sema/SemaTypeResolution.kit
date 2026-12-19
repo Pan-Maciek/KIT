@@ -29,6 +29,12 @@ class TypeResolution(val checker: Checker) {
     private var testNode: TypeNode? = null
     private var testSubject: SemType? = null
 
+    private fun rejectTypeArgs(tn: TypeNode, what: String): Boolean {
+        if (tn.args.isEmpty()) return false
+        checker.error(tn.loc, "$what '${tn.name}' does not take type arguments")
+        return true
+    }
+
     fun resolveType(tn: TypeNode): SemType {
         if (tn.name == "<error>") return tc.errorT
         val t = resolveBaseType(tn)
@@ -308,19 +314,13 @@ class TypeResolution(val checker: Checker) {
         val n = tn.name
         val envT = checker.typeEnv[n]
         if (envT != null) {
-            if (!tn.args.isEmpty()) {
-                checker.error(tn.loc, "type parameter '$n' does not take type arguments")
-                return tc.errorT
-            }
+            if (rejectTypeArgs(tn, "type parameter")) return tc.errorT
             checker.analysis?.parameter(tn, envT)
             return envT
         }
         val width = constrainedWidth(n)
         if (width != 0) {
-            if (!tn.args.isEmpty()) {
-                checker.error(tn.loc, "type '$n' does not take type arguments")
-                return tc.errorT
-            }
+            if (rejectTypeArgs(tn, "type")) return tc.errorT
             checker.analysis?.typeUse(tn, Span.empty())
             return tc.widthType(width, n.startsWith("U"), false)
         }
@@ -363,16 +363,10 @@ class TypeResolution(val checker: Checker) {
         if (alias != null) {
             checker.analysis?.typeUse(tn, alias.decl.loc)
             checker.checkTopAccess(alias.decl.loc.fileId, alias.decl.isPrivate, alias.decl.name, tn.loc)
-            if (!tn.args.isEmpty()) {
-                checker.error(tn.loc, "type '$n' does not take type arguments")
-                return tc.errorT
-            }
+            if (rejectTypeArgs(tn, "type")) return tc.errorT
             return aliasType(alias, tn.loc)
         }
-        if (!tn.args.isEmpty()) {
-            checker.error(tn.loc, "type '$n' does not take type arguments")
-            return tc.errorT
-        }
+        if (rejectTypeArgs(tn, "type")) return tc.errorT
         var primitive = primitiveSpelling(n)
         checker.analysis?.classUse(tn, checker.topLevel.classes[nk] ?: prog.primitiveClasses[primitive])
         return when (primitive) {

@@ -125,14 +125,18 @@ class CallChecker(val body: BodyChecker) {
         return call.type
     }
 
+    private fun invokeCallable(c: CallExpr, expected: SemType?): SemType {
+        val target = NameExpr(c.loc, c.callee)
+        body.checkExpr(target)
+        return invokeValue(c, target, expected)
+    }
+
     internal fun checkCall(c: CallExpr, expected: SemType?): SemType {
         val locV = scopes.peekLocal(c.callee)
         if (locV != null) {
             val vt = scopes.fnState().facts.find(locV) ?: locV.type
             if (c.typeArgs.isEmpty() && body.operators.has(vt, "invoke")) {
-                val target = NameExpr(c.loc, c.callee)
-                body.checkExpr(target)
-                return invokeValue(c, target, expected)
+                return invokeCallable(c, expected)
             }
             if (tc.nonNull(vt).isKind(SemTypeKind.Func)) {
                 scopes.lookupLocal(c.callee)
@@ -179,9 +183,7 @@ class CallChecker(val body: BodyChecker) {
                 if (prop != null) {
                     val pt = body.ensureType(prop, c.loc)
                     if (c.typeArgs.isEmpty() && body.operators.has(pt, "invoke")) {
-                        val target = NameExpr(c.loc, c.callee)
-                        body.checkExpr(target)
-                        return invokeValue(c, target, expected)
+                        return invokeCallable(c, expected)
                     }
                     if (tc.nonNull(pt).isKind(SemTypeKind.Func)) {
                         body.names.checkPropAccess(prop, c.loc)
@@ -289,9 +291,7 @@ class CallChecker(val body: BodyChecker) {
         if (g != null) {
             val gt = body.ensureType(g, c.loc)
             if (c.typeArgs.isEmpty() && body.operators.has(gt, "invoke")) {
-                val target = NameExpr(c.loc, c.callee)
-                body.checkExpr(target)
-                return invokeValue(c, target, expected)
+                return invokeCallable(c, expected)
             }
             if (tc.nonNull(gt).isKind(SemTypeKind.Func)) {
                 checker.checkTopAccess(g.loc.fileId, g.isPrivate, g.name, c.loc)
