@@ -976,6 +976,95 @@ private fun v2UnusedTags(project: String, main: String) {
     )
 }
 
+private fun v2HasToken(data: JsonArray, targetLine: Int, targetCol: Int, targetLen: Int): Boolean {
+    var line = 0
+    var col = 0
+    var i = 0
+    while (i + 4 < data.size()) {
+        val dl = data[i].asInt() ?: return false
+        val dc = data[i + 1].asInt() ?: return false
+        val len = data[i + 2].asInt() ?: return false
+        line += dl
+        col = if (dl == 0) col + dc else dc
+        if (line == targetLine && col == targetCol && len == targetLen) return true
+        i += 5
+    }
+    return false
+}
+
+private fun v2DiagnosticsFor(replies: ArrayList<String>, uri: String): JsonArray? {
+    var result: JsonArray? = null
+    for (raw in replies) {
+        val msg = (try? parseJson(raw))?.asObject() ?: continue
+        if (msg.getString("method") != "textDocument/publishDiagnostics") continue
+        val params = msg.getObject("params") ?: continue
+        if (params.getString("uri") == uri) result = params.getArray("diagnostics")
+    }
+    return result
+}
+
+private fun v2Notify(server: LspServer, method: String, params: JsonObject): ArrayList<String> {
+    val msg = jsonObject().put("jsonrpc", "2.0").put("method", method).put("params", params)
+    return server.handleMessage(msg.toJson())
+}
+
+// Editing a bundled stdlib file must overlay the bundled copy so semantic tokens and diagnostics
+// track the open buffer rather than the bytes baked into the compiler binary.
+private fun v2BundledStdOverlay() {
+    val path = try! canonicalPath("std/kit/core/Error.kit")
+    val uri = filePathToUri(path)
+    val base = try! readFileText(path)
+    val server = LspServer()
+    val root = try! canonicalPath(".")
+    v2Request(server, "initialize", jsonObject().put("rootUri", filePathToUri(root)))
+
+    val v1 = base + "\nfun overlayProbe(probeArg: Int): Int = probeArg\n"
+    val baseLines = base.split("\n").size()
+    val probeLine = if (base.endsWith("\n")) baseLines else baseLines + 1
+    val openDoc =
+        jsonObject().put("uri", uri).put("languageId", "kit").put("version", 1).put("text", v1)
+    val openReplies =
+        v2Notify(server, "textDocument/didOpen", jsonObject().put("textDocument", openDoc))
+    val openDiags = v2DiagnosticsFor(openReplies, uri)
+    v2Check("open bundled std file publishes empty diagnostics: $openDiags", openDiags == jsonArray())
+    val full = v2Request(server, "textDocument/semanticTokens/full", v2Doc(uri)).asObject()
+    val fullData = full?.getArray("data") ?: jsonArray()
+    val fullId = full?.getString("resultId") ?: ""
+    v2Check(
+        "semantic tokens cover live bundled std edit: $full",
+        v2HasToken(fullData, probeLine, 4, 12)
+    )
+
+    val v2 = base + "\n\nfun overlayProbe(probeArg: Int): Int = missingName\n"
+    val changeDoc = jsonObject().put("uri", uri).put("version", 2)
+    val change = jsonObject().put("text", v2)
+    val changeReplies = v2Notify(
+        server, "textDocument/didChange",
+        jsonObject().put("textDocument", changeDoc).put("contentChanges", jsonArray().add(change))
+    )
+    val changeDiags = v2DiagnosticsFor(changeReplies, uri)
+    v2Check(
+        "editing bundled std file publishes its diagnostics: $changeDiags",
+        changeDiags != null && changeDiags.size() > 0
+    )
+    val deltaParams = v2Doc(uri).put("previousResultId", fullId)
+    val delta = v2Request(server, "textDocument/semanticTokens/full/delta", deltaParams).asObject()
+    val edits = delta?.getArray("edits") ?: jsonArray()
+    v2Check("delta reflects edits to bundled std file: $delta", edits.size() > 0)
+    val after = v2Request(server, "textDocument/semanticTokens/full", v2Doc(uri)).asObject()
+    val afterData = after?.getArray("data") ?: jsonArray()
+    v2Check(
+        "updated semantic tokens track shifted line in bundled std file: $after",
+        !v2HasToken(afterData, probeLine, 4, 12) && v2HasToken(afterData, probeLine + 1, 4, 12)
+    )
+
+    val closeReplies = v2Notify(server, "textDocument/didClose", v2Doc(uri))
+    v2Check(
+        "closing bundled std file clears diagnostics",
+        v2DiagnosticsFor(closeReplies, uri) == jsonArray()
+    )
+}
+
 fun toolingCheckLspV2(project: String) {
     val main = filePathToUri("$project/src/Main.kit")
     val lib = filePathToUri("$project/src/Lib.kit")
@@ -1030,6 +1119,7 @@ fun toolingCheckLspV2(project: String) {
     v2FileWatching()
     v2UnusedTags(project, main)
     v2CompletionSnippets(project, main)
+    v2BundledStdOverlay()
 
     val type = v2Request(server, "textDocument/typeDefinition", v2At(main, 4, 8))
     v2Check("type definition of inferred widget local: $type", type == v2Location(lib, 6, 6, 6))

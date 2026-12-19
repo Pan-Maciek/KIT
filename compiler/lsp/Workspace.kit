@@ -42,10 +42,24 @@ private class SnapshotBuilder {
         if (!uri.isEmpty()) uriToFileId[uri] = fileId
     }
 
-    fun bundled(files: ArrayList<SourceFile>, module: Int) {
+    fun bundled(
+        files: ArrayList<SourceFile>, module: Int, byPath: HashMap<String, OpenDoc>,
+        rootPath: String?
+    ) {
         for (f in files) {
-            val uri = if (isFile(f.filename)) filePathToUri(f.filename) else ""
-            add(f.filename, f.source, module, uri)
+            val disk =
+                if (isFile(f.filename)) f.filename
+                else if (rootPath != null && !f.filename.startsWith("/") &&
+                    isFile(joinPath(rootPath, f.filename))) joinPath(rootPath, f.filename)
+                else ""
+            val canonical = if (disk.isEmpty()) "" else try? canonicalPath(disk) ?: disk
+            val doc = if (canonical.isEmpty()) null else byPath[canonical]
+            if (doc != null) {
+                overlay(doc, module)
+            } else {
+                val uri = if (canonical.isEmpty()) "" else filePathToUri(canonical)
+                add(f.filename, f.source, module, uri)
+            }
         }
     }
 
@@ -102,12 +116,15 @@ class LspWorkspace {
         scannedRoot = false
         snapshots.remove("")
         val path = uriToFilePath(uri)
+        val canonical = if (path == null) null else try? canonicalPath(path) ?: path
+        val canonicalUri = if (canonical == null) "" else filePathToUri(canonical)
         val root = if (path == null) null else findProjectRoot(path)
         if (root != null) snapshots.remove(root)
         snapshots.remove(uri)
         for (key in snapshots.keys()) {
             val s = snapshots[key] ?: continue
-            if (uri in s.uriToFileId) snapshots.remove(key)
+            if (uri in s.uriToFileId || (!canonicalUri.isEmpty() && canonicalUri in s.uriToFileId))
+                snapshots.remove(key)
         }
     }
 
@@ -160,15 +177,17 @@ class LspWorkspace {
         val requestedPath = if (path == null) null else try? canonicalPath(path) ?: path
         val project = if (root == null) null else try? loadProject(root, bundledStdTestFiles())
         if (uri.isEmpty() && root != null && project == null) return null
+        val docs = openDocs.values()
+        val byPath = HashMap<String, OpenDoc>()
+        for (i in 0..<docs.size()) byPath[docs[i].canonicalOrKey] = docs[i]
         val b = SnapshotBuilder()
         b.program.externalModule = b.program.addModule("std", false)
         val std = bundledStdFiles()
-        b.bundled(std, 0)
+        b.bundled(std, 0, byPath, rootPath)
         b.program.numStdlibFiles = std.size()
         val testId = b.program.addModule(testModule, true)
-        b.bundled(bundledStdTestFiles(), testId)
+        b.bundled(bundledStdTestFiles(), testId, byPath, rootPath)
         val firstUser = b.fileUris.size()
-        val docs = openDocs.values()
         var mainModule = -1
         if (project != null) {
             for (spec in project.specs) {
@@ -177,8 +196,6 @@ class LspWorkspace {
                 b.program.moduleDeps[id].addAll(spec.deps)
             }
             mainModule = b.program.moduleIndex(project.root.name)!!
-            val byPath = HashMap<String, OpenDoc>()
-            for (i in 0..<docs.size()) byPath[docs[i].canonicalOrKey] = docs[i]
             for (f in project.files) {
                 if (f.module == testModule) continue
                 val module = b.program.moduleIndex(f.module)!!

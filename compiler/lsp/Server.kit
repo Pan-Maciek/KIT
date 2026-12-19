@@ -405,10 +405,10 @@ class LspServer {
                 if (open !in groups) groups[open] = jsonArray()
             }
             for (d in s.diags.allDiagnostics()) {
-                if (d.loc.fileId < s.firstUserFile) continue
                 val src = s.diags.sourceOf(d.loc.fileId) ?: continue
                 val target = s.fileUris[d.loc.fileId]
                 if (target.isEmpty()) continue
+                if (d.loc.fileId < s.firstUserFile && target !in workspace.openDocs) continue
                 val items = groups[target] ?: jsonArray()
                 // Shared dependencies may be checked in several project snapshots.
                 val diagnostic = lspDiagnostic(s, src, d)
