@@ -352,7 +352,7 @@ tree() {
     fi
   fi
 
-  run "$name: test" "$LOGS/$name-test.log" ctest --test-dir "$dir" -j"$JOBS" --output-on-failure ${ctest_arr[@]+"${ctest_arr[@]}"} ${filter[@]+"${filter[@]}"}
+  run "$name: test" "$LOGS/$name-test.log" ctest --test-dir "$dir" -j"$JOBS" --output-on-failure --no-tests=error ${ctest_arr[@]+"${ctest_arr[@]}"} ${filter[@]+"${filter[@]}"}
   grep -a -E 'tests passed|No tests were found' "$LOGS/$name-test.log" | sed 's/^/    /' || true
 
   if [ ${#filter[@]} -eq 0 ] && grep -a -q 'tests passed' "$LOGS/$name-test.log"; then
@@ -400,7 +400,7 @@ else
       ;;
     clean|full)
       ui_head "check: tier=full (debug + asan unit shards and smoke; --full for all of asan)"
-      asan_ctest_args="-R ^(kit_tests_shard[0-9]+|${asan_smoke#^(})"
+      asan_ctest_args="-R ^(kit_tests_shard[0-9]+|${asan_smoke#^(}"
       ;;
   esac
 fi
