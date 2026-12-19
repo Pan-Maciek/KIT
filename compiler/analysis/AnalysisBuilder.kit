@@ -429,6 +429,13 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                 "$name.${e.name}", name, "", false)
             index.typeTargets[e.loc] = c.loc
         }
+        val outer = scope
+        scope = range
+        for (m in c.members) {
+            val f = m.method
+            if (f != null && !f.isSynthetic) function(f, c.name, true)
+        }
+        scope = outer
     }
 
     private fun property(c: ClassDecl, p: PropertyDecl) {

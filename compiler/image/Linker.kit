@@ -269,8 +269,12 @@ private fun checkEnumBackings(parts: ArrayList<ImgImage>, backings: HashMap<Stri
         val base = t.name.substring(0, suffix)
         val actual = backings[base] ?: continue
         val expected = t.name.substring(suffix + numericEnumIrSuffix.length)
-        if (expected != actual)
-            return LinkError("incompatible backing width for numeric enum '$base': expected $expected, found $actual")
+        if (expected == actual) continue
+        val oldWidth = expected.substringBefore('_')
+        val newWidth = actual.substringBefore('_')
+        if (oldWidth != newWidth)
+            return LinkError("incompatible backing width for numeric enum '$base': expected $oldWidth, found $newWidth")
+        return LinkError("incompatible entries for numeric enum '$base'")
     }
 }
 
@@ -659,7 +663,7 @@ private fun addDeclaredSlots(owner: Int, c: LinkClass): LinkError!Unit {
     indices.sortWith { a, b ->
         val an = c.vdecls[a].name
         val bn = c.vdecls[b].name
-        if (an != bn) an.compareTo(bn) < 0 else sigs[a].compareTo(sigs[b]) < 0
+        if (an != bn) an.compareTo(bn) else sigs[a].compareTo(sigs[b])
     }
 
     for (idx in indices) {
@@ -784,7 +788,8 @@ private fun checkModules(
 
 private fun moduleOfName(name: String, implicitMod: String): String {
     val type = name.substringBefore("::")
-    if (type == "Any" || type == "String") return "std"
+    // Primitive methods, like String methods, have an unprefixed owner in std.
+    if (type == "Any" || type == "String" || (type != name && isBuiltinTypeName(type))) return "std"
     if (name.isEmpty() || name.byteAt(0).toInt() != 91) return implicitMod
     val close = name.indexOf(']')
     return if (close < 0) "" else name.substring(1, close)

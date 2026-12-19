@@ -343,7 +343,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
     private fun compareLink(call: MemberCallExpr, op: BinaryOp, dst: String, a: String, b: String) {
         (call.receiver as TempExpr).reg = a
         (call.args[0] as TempExpr).reg = b
-        val order = lowerer.lower(call)
+        val order = lowerer.builtins.comparisonValue(call)
         out.eBinary(arithOp(op, SemTypeKind.Int), dst, order, out.constI32(0))
     }
 

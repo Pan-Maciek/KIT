@@ -21,7 +21,7 @@ fun operatorErrors() {
     )
     assertRejects(
         withV("operator fun compareTo(o: V): Boolean = true }\nfun f() { V() < V() }"),
-        "must return Int"
+        "must return Ordering"
     )
     assertRejects(
         withV(

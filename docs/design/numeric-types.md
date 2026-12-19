@@ -20,8 +20,8 @@ design rules and rationale. The packed-layout workload is in
   [WidthDeclarationsTest](../../tests/language/WidthDeclarationsTest.kit),
   [WidthBoundariesTest](../../tests/language/WidthBoundariesTest.kit),
   [verifier cases](../../tests/verify/Widths.kit).
-- **Numeric enums and flags.** Nominal structs with one unsigned `raw` field; unnamed values
-  are valid. Owning code: `compiler/sema/SemaNumericEnum.kit`, `compiler/sema/Types.kit`
+- **Numeric enums and flags.** Nominal structs with one integer `raw` field. Only flags admit
+  unnamed values. Owning code: `compiler/sema/SemaNumericEnum.kit`, `compiler/sema/Types.kit`
   (`NumericEnum`). Tests: [NumericEnumsTest](../../tests/language/NumericEnumsTest.kit),
   [diagnostics](../../tests/diagnostics/NumericEnumsDiagnosticsTest.kit).
 - **Packed layouts.** One logical-to-physical field mapping for both bit orders, computed in
@@ -70,21 +70,21 @@ A width is a source-level range guarantee. Storage uses the smallest same-signed
 
 ## Numeric enums and flags
 
-Numeric enums are nominal values with an unsigned backing. [Enum classes](objects.md) keep
-object semantics.
+Ordinary numeric enums contain exactly their declared values. Flags accept every pattern
+of their unsigned backing. [Enum classes](objects.md) keep object semantics.
 
-- **Every bit pattern is valid.** Unnamed values survive loads, casts and round trips. Equality
-  and hashing use the raw bits, and generic storage and boxing keep the enum's identity.
-- **Width inference.** The compiler picks the smallest width that fits the highest tag, with a
-  minimum of one bit. Implicit tags start at zero and count up; implicit flag masks are
-  successive single bits from the low bit. Duplicate tags, negative values and backing overflow
-  are errors.
-- **Matching.** An expression needs `else` unless its arms cover every bit pattern. Coverage is
-  counted over distinct values, not by enumerating the domain. A 64-bit backing always needs
-  `else`, and a nullable subject needs a `null` arm.
-- **Stale consumers.** The IR declares each enum as a struct whose name includes the backing
-  width, so the linker rejects a consumer built against a different width. Pin the backing type
-  for external layouts, because adding a tag can change an inferred width.
+- **Casts.** Check range before narrowing. A closed domain with consecutive tags uses an
+  unsigned offset check, including for intervals spanning zero. Sparse domains compare
+  against their tags. A full domain only needs the backing range test.
+- **Storage.** Propagate zero validity and restrictions on byte views through struct fields.
+  A mutable view could invalidate a tag after validation. Use integer fields to retain unknown
+  values in binary data and decode at the point of use.
+- **Matching.** Count distinct covered tags for ordinary enums and distinct covered bit
+  patterns for flags. Include null for nullable subjects. Numeric enum methods cannot
+  override raw equality because switches and equality chains must agree.
+- **Stale consumers.** The nominal IR name includes backing sign, width and the sequence of
+  closed tags. Changing entries can invalidate an exhaustive switch in another module even
+  with the same width. Pin the backing type for external layouts.
 
 ## Packed storage and manual layout
 

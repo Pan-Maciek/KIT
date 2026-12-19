@@ -244,6 +244,12 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
         out.eUnary(irOp(Opcode.OptLift), dst, value)
     }
 
+    // A relational operator tests the sign of the signed byte returned by compareTo.
+    internal fun comparisonValue(call: MemberCallExpr): String {
+        val result = lowerer.lower(call)
+        return emitRaw((call.type as StructType).cls, result)
+    }
+
     // --- Numeric enums ---
     // Read and construct numeric enum values through the struct's only field, `raw`.
 
@@ -304,6 +310,45 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
         emitValue(dst, result, wide.kind, c.type)
     }
 
+    // Check membership before narrowing. The range test also rules out signed/unsigned
+    // aliases such as ULong.MAX_VALUE and -1, which have identical low bits.
+    private fun enumTest(r: String, from: SemType, domain: NumericEnum): String {
+        val range = emitRangeTest(r, from, domain.backing)
+        if (domain.allPatternsValid()) return range
+        val wide = out.temp(IrPrim.U64)
+        emitToULong(wide, r, from.kind)
+        val found = out.temp(IrPrim.Bool)
+        // Tags are unique. A dense interval needs one unsigned offset check, including
+        // intervals that straddle zero, such as Ordering's -1..1.
+        var first = domain.entries[0].tag
+        var last = first
+        for (entry in domain.entries) {
+            val v = entry.tag
+            if (domain.backing.isUnsigned()) {
+                if (v.toULong() < first.toULong()) first = v
+                if (v.toULong() > last.toULong()) last = v
+            } else {
+                if (v < first) first = v
+                if (v > last) last = v
+            }
+        }
+        if (last - first == domain.entries.size().toLong() - 1L) {
+            if (first != 0L) out.eBinaryImm(irOp(Opcode.Sub, TypeKind.U64), wide, wide, IrIntImm.unsigned(first))
+            out.eBinaryImm(irOp(Opcode.Le, TypeKind.U64), found, wide, IrIntImm(last - first))
+        } else emitSparseTest(domain, wide, found)
+        if (!range.isEmpty()) out.eBinary(irOp(Opcode.And, TypeKind.Bool), found, found, range)
+        return found
+    }
+
+    private fun emitSparseTest(domain: NumericEnum, wide: String, found: String) {
+        val hit = out.temp(IrPrim.Bool)
+        for (i in 0..<domain.entries.size()) {
+            val tag = domain.entries[i].tag
+            out.eBinaryImm(irOp(Opcode.Eq, TypeKind.U64), if (i == 0) found else hit, wide, IrIntImm.unsigned(tag))
+            if (i > 0) out.eBinary(irOp(Opcode.Or, TypeKind.Bool), found, found, hit)
+        }
+    }
+
     // `n as T` throws `ArithmeticException` if `n` is not a value of `T`;
     // `n as? T` is null then.
     internal fun genCheckedCast(e: CastExpr, dst: String) {
@@ -314,7 +359,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
             r = emitRaw(from.cls, r)
             from = from.cls.numeric!!.backing
         }
-        val ok = emitRangeTest(r, from, if (to is StructType) to.cls.numeric!!.backing else to)
+        val ok = if (to is StructType) enumTest(r, from, to.cls.numeric!!) else emitRangeTest(r, from, to)
         if (!e.safe) {
             if (!ok.isEmpty()) {
                 val fits = out.newBlock("fits")

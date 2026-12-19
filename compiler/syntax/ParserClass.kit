@@ -228,6 +228,7 @@ class ClassParser(private val parser: Parser) {
             c.advance()
             backing = parser.types.parseType()
         }
+        val members = ArrayList<ClassMember>()
         val entries = ArrayList<NumericEntryDecl>()
         var lbrace = Span.empty()
         var rbrace = Span.empty()
@@ -246,6 +247,26 @@ class ClassParser(private val parser: Parser) {
                 if (c.failed() || !c.at(Tk.Comma)) break
                 c.advance()
             }
+            if (!c.failed() && c.at(Tk.Semi)) {
+                c.advance()
+                c.popNl()
+                c.pushNl(false)
+                while (!c.failed() && !c.at(Tk.RBrace) && !c.at(Tk.Eof)) {
+                    if (c.at(Tk.Semi)) {
+                        c.advance()
+                        continue
+                    }
+                    val m = parseMember(false, name.text, members, false)
+                    if (c.failed()) break
+                    if (m == null || m.method == null || m.method!!.isConstructor) {
+                        c.fail("numeric enums can only declare methods")
+                        break
+                    }
+                    members.add(m)
+                    if (!c.at(Tk.Semi) && !c.at(Tk.RBrace) && !c.cur().nlBefore)
+                        c.fail("use ';' or a newline to separate declarations")
+                }
+            }
             if (!c.failed()) {
                 rbrace = c.cur().loc
                 c.expect(Tk.RBrace, "to close the enum body")
@@ -254,7 +275,7 @@ class ClassParser(private val parser: Parser) {
         }
         val cd = ClassDecl(
             declName(name), name.loc, ArrayList<TypeParam>(), mods.isPrivate, false, false,
-            ArrayList<CtorParam>(), ArrayList<SuperTypeEntry>(), ArrayList<EnumEntryDecl>(), ArrayList<ClassMember>()
+            ArrayList<CtorParam>(), ArrayList<SuperTypeEntry>(), ArrayList<EnumEntryDecl>(), members
         )
         cd.isInternal = mods.isInternal
         cd.isStruct = true

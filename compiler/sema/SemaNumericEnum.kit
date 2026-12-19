@@ -18,11 +18,16 @@ internal fun numericPattern(e: Expr, c: ClassSym): Long? {
     if (e is MemberExpr) return e.numericRef?.tag
     if (e is CastExpr && e.numeric && e.operand is IntLitExpr) {
         val literal = e.operand as IntLitExpr
-        val tag = literal.magnitude
-        if ((!literal.negative || tag == 0L) && (tag and mask) == tag) return tag
+        val tag = literal.signedValue()
+        if (c.numeric!!.isFlags) {
+            if ((!literal.negative || tag == 0L) && (tag and mask) == tag) return tag
+        } else if (c.numeric!!.admits(tag)) return tag
     }
-    if (e is CallExpr && e.builtinKind() == Builtin.TruncateWidth && e.args[0] is IntLitExpr)
-        return (e.args[0] as IntLitExpr).signedValue() and mask
+    if (e is CallExpr && e.builtinKind() == Builtin.TruncateWidth && e.args[0] is IntLitExpr) {
+        val bits = (e.args[0] as IntLitExpr).signedValue() and mask
+        val shift = 64 - c.numeric!!.width
+        return if (c.numeric!!.backing.isUnsigned()) bits else (bits shl shift) shr shift
+    }
     if (e is MemberCallExpr && c.numeric!!.isFlags) {
         val left = numericPattern(e.receiver, c) ?: return null
         if (e.builtin == Builtin.Inv) return left xor mask
@@ -49,14 +54,16 @@ class NumericEnums(val checker: Checker) {
         val node = syntax.backing
         if (node != null) {
             val t = checker.resolveType(node)
-            explicit = unsignedWidth(t)
+            explicit = integerWidth(t, syntax.isFlags)
             if (explicit != 0) backing = t
             else if (!t.isError()) checker.error(node.loc,
-                "the backing type of an $what must be an unsigned integer type, not ${t.name()}")
+                "the backing type of an $what must be an ${if (syntax.isFlags) "unsigned " else ""}integer type, not ${t.name()}")
         }
         if (syntax.entries.isEmpty()) checker.error(decl.loc, "$what '$name' needs at least one entry")
 
-        val limit = if (explicit == 0) (-1L).toULong() else (-1L ushr (64 - explicit)).toULong()
+        val signed = !backing.isUnsigned()
+        val limit = if (signed) (1uL shl (explicit - 1)) - 1uL
+            else if (explicit == 0) (-1L).toULong() else (-1L ushr (64 - explicit)).toULong()
         val values = ArrayList<EntryValue>()
         val names = HashSet<String>()
         val tags = HashMap<ULong, String>()
@@ -70,7 +77,7 @@ class NumericEnums(val checker: Checker) {
             val given: Constant? = if (value != null) constant(value) else null
             if (value != null) {
                 if (given == null) continue
-                if (given.negative) {
+                if (given.negative && !signed) {
                     checker.error(startOf(value), "an entry's value cannot be negative")
                     continue
                 }
@@ -79,11 +86,15 @@ class NumericEnums(val checker: Checker) {
                     else "the value of '${e.name}' overflows 64 bits")
                 continue
             }
-            val tag = if (given != null) given.bits else next!!
+            val tag = if (given == null) next!! else if (given.negative) 0uL - given.bits else given.bits
+            val negative = if (given == null) signed && tag.toLong() < 0L else given.negative
             next = if (syntax.isFlags) (if (tag > 9223372036854775807uL) null else (tag.toLong() shl 1).toULong())
-                else if (tag == (-1L).toULong()) null else tag + 1uL
-            if (tag > limit) {
-                checker.error(e.loc, "value ${stringOf(tag)} of '${e.name}' does not fit ${backing.name()}")
+                else if (tag == 9223372036854775807uL && signed || tag == (-1L).toULong() && !signed) null
+                else tag + 1uL
+            val overflow = if (negative) 0uL - tag > limit + 1uL else tag > limit
+            if (overflow) {
+                val text = if (negative) "-${stringOf(0uL - tag)}" else stringOf(tag)
+                checker.error(e.loc, "value $text of '${e.name}' does not fit ${backing.name()}")
                 continue
             }
             if (syntax.isFlags && (tag == 0uL || (tag.toLong() and (tag - 1uL).toLong()) != 0L)) {
@@ -115,26 +126,39 @@ class NumericEnums(val checker: Checker) {
             numeric.byName[v.decl.name] = ref
         }
         c.numeric = numeric
-        c.irBaseName = c.irPrefix + c.name + numericEnumIrSuffix + "u$width"
+        // Include the closed domain: a stale consumer may have compiled an exhaustive switch.
+        var suffix = if (signed) "i$width" else "u$width"
+        if (!syntax.isFlags) {
+            val tagsText = StringBuilder()
+            for (v in values) tagsText.append("_").append(stringOf(v.tag))
+            suffix = suffix + tagsText.toString()
+        }
+        c.irBaseName = c.irBase() + numericEnumIrSuffix + suffix
 
         // The one field of the struct. The same declaration may be checked again, so both are replaced.
         val typeName = if (explicit != 0) node!! else TypeNode("UInt$width", decl.loc, ArrayList<TypeNode>(), false)
         decl.params.clear()
         decl.params.add(CtorParam(CtorParamKind.Val, false, "raw", decl.loc, typeName))
-        decl.members.clear()
+        while (!decl.members.isEmpty() && decl.members.last().method?.isSynthetic == true) decl.members.pop()
+        for (m in decl.members) {
+            val method = m.method ?: continue
+            if (method.name == "__equals")
+                checker.error(method.loc, "numeric enums compare by their raw value and cannot override equality")
+            if (numericBuiltinName(method.name))
+                checker.error(method.loc, "'${method.name}' is reserved for a built-in numeric enum operation")
+        }
         addToString(decl, name, numeric)
         addHashCode(decl, width)
     }
 
-    // The width of `t` if it is an unsigned integer type, else 0.
-    private fun unsignedWidth(t: SemType): Int {
-        if (t.nullable) return 0
-        if (t is WidthType) return if (t.isUnsigned()) t.width else 0
+    private fun integerWidth(t: SemType, flags: Boolean): Int {
+        if (t.nullable || (flags && !t.isUnsigned())) return 0
+        if (t is WidthType) return t.width
         return when (t.kind) {
-            SemTypeKind.UInt8 -> 8
-            SemTypeKind.UShort -> 16
-            SemTypeKind.UInt -> 32
-            SemTypeKind.ULong -> 64
+            SemTypeKind.Int8, SemTypeKind.UInt8 -> 8
+            SemTypeKind.Short, SemTypeKind.UShort -> 16
+            SemTypeKind.Int, SemTypeKind.UInt -> 32
+            SemTypeKind.Long, SemTypeKind.ULong -> 64
             else -> 0
         }
     }
@@ -222,7 +246,7 @@ class NumericEnums(val checker: Checker) {
         val branches = ArrayList<WhenBranch>()
         for (e in numeric.entries) {
             val conds = ArrayList<WhenCond>()
-            conds.add(WhenCond(WhenCondKind.Value, IntLitExpr(loc, e.tag, false, !narrow, true), null))
+            conds.add(WhenCond(WhenCondKind.Value, IntLitExpr(loc, if (narrow) e.tag and 0xffffffffL else e.tag, false, !narrow, true), null))
             branches.add(WhenBranch(loc, false, conds, StringLitExpr(loc, e.name)))
         }
         val args = ArrayList<Expr>()

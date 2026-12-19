@@ -34,7 +34,7 @@ internal fun <T> sourceOrder(items: ArrayList<T>, span: (T) -> Span) {
     items.sortWith { a, b ->
         val sa = span(a)
         val sb = span(b)
-        sa.start < sb.start || (sa.start == sb.start && sa.len < sb.len)
+        sa.start.compareTo(sb.start).then { sa.len.compareTo(sb.len) }
     }
 }
 

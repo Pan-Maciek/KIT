@@ -83,7 +83,9 @@ class StructLayout(val checker: Checker) {
         var align = 1
         var hasRefs = false
         var hasWidths = false
-        var zeroValid = true
+        val domain = c.numeric
+        c.structHasClosedEnum = domain != null && !domain.allPatternsValid()
+        var zeroValid = domain == null || domain.admits(0L)
         for (param in decl.params) {
             val p = c.propsByName[param.name] ?: continue
             val t = p.type!!
@@ -121,6 +123,7 @@ class StructLayout(val checker: Checker) {
                 size = 8
                 fieldAlign = 8
                 hasRefs = true
+                if (!t.nullable) zeroValid = false
             } else if (t.isValueOptional()) {  // a presence byte, then the payload at half the size
                 val payload = fieldSize(tc.nonNull(t))
                 size = 2 * payload
@@ -129,6 +132,7 @@ class StructLayout(val checker: Checker) {
                 checker.error(param.typeNode.loc,
                     "a struct field must have a primitive, reference or struct type, not ${t.name()}")
             }
+            if (closedInside(t)) c.structHasClosedEnum = true
             if (t is WidthType || (t is StructType && t.cls.structHasWidths)) hasWidths = true
             if (size == 0) {
                 size = 1
@@ -141,7 +145,7 @@ class StructLayout(val checker: Checker) {
             if (at + size > end) end = at + size
         }
         if (decl.params.isEmpty()) checker.error(decl.loc, "a struct needs at least one field")
-        if (decl.explicitLayout && (hasRefs || hasWidths)) checkOverlaps(c)
+        if (decl.explicitLayout && (hasRefs || hasWidths || c.structHasClosedEnum)) checkOverlaps(c)
         c.structHasRefs = hasRefs
         c.structHasWidths = hasWidths
         c.structZeroValid = zeroValid
@@ -168,8 +172,6 @@ class StructLayout(val checker: Checker) {
                     "packed field '${param.name}' cannot have type ${t.name()}")
                 valid = false
             }
-            // Only physical u8 fields are stored. Every byte pattern
-            // decodes to a canonical value, including constrained widths.
             PackedFieldSpec(width, if (param.bitOffset >= 0) param.bitOffset else null, param.kind == CtorParamKind.Var)
         }
         if (!valid) return
@@ -192,6 +194,14 @@ class StructLayout(val checker: Checker) {
         c.structHasRefs = false
         c.structZeroValid = true
         for (i in 0..<params.size()) {
+            val domain = numericEnumOf(c.propsByName[params[i].name]!!.type!!)
+            if (domain != null && !domain.allPatternsValid()) {
+                c.structHasClosedEnum = true
+                if (!domain.admits(0L)) c.structZeroValid = false
+                for (j in 0..<params.size()) if (i != j && layout.fields[i].overlaps(layout.fields[j])) {
+                    checker.error(params[i].loc, "closed enum field '${params[i].name}' overlaps '${params[j].name}'")
+                }
+            }
             if (params[i].defaultValue == null) continue
             for (j in 0..<i) {
                 if (params[j].defaultValue != null && layout.fields[i].overlaps(layout.fields[j])) {
@@ -215,17 +225,20 @@ class StructLayout(val checker: Checker) {
                 if (k == i) continue
                 val b = c.propsByName[ps[k].name] ?: continue
                 val refs = refsInside(a.type!!) || refsInside(b.type!!)
-                if (!refs && !widthsInside(a.type!!) && !widthsInside(b.type!!)) continue
+                val closed = closedInside(a.type!!) || closedInside(b.type!!)
+                if (!refs && !closed && !widthsInside(a.type!!) && !widthsInside(b.type!!)) continue
                 val bAt = c.structOffsets[b.index]
                 if (k > i && aAt < bAt + storedSize(b.type!!) && bAt < aEnd)
                     checker.error(ps[k].typeNode.loc,
                         "field '${ps[k].name}' overlaps field '${ps[i].name}', and one of them holds " +
-                        (if (refs) "a reference" else "a constrained integer"))
+                        (if (refs) "a reference" else if (closed) "a closed enum" else "a constrained integer"))
             }
         }
     }
 
     private fun refsInside(t: SemType): Boolean = isRefField(t) || (t is StructType && t.cls.structHasRefs)
+
+    private fun closedInside(t: SemType): Boolean = t is StructType && t.cls.structHasClosedEnum
 
     private fun widthsInside(t: SemType): Boolean = t is WidthType || (t is StructType && t.cls.structHasWidths)
 }

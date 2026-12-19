@@ -14,7 +14,7 @@ private fun isAsciiSpace(b: Int): Boolean = b == 32 || (b in 9..13)
 
 /// An immutable UTF-8 string. `s.length` is its byte count (not its character
 /// count), and bytes are indexed with `byteAt(index)`.
-class String {
+class String : Comparable<String> {
     private inline val data: ImmutableArray<UByte>
 
     // A String of `len` bytes of `src` from `from`.
@@ -176,15 +176,15 @@ class String {
         return true
     }
 
-    /// Lexicographic comparison by UTF-8 bytes: negative, zero or positive.
-    operator fun compareTo(other: String): Int {
+    /// Lexicographic comparison by UTF-8 bytes.
+    override fun compareTo(other: String): Ordering {
         val n = if (data.size < other.data.size) data.size else other.data.size
         for (i in 0..<n) {
             val a = data[i].toInt()
             val b = other.data[i].toInt()
-            if (a != b) return a - b
+            if (a != b) return a.compareTo(b)
         }
-        return data.size - other.data.size
+        return data.size.compareTo(other.data.size)
     }
 
     /// The FNV-1a hash of the UTF-8 bytes.

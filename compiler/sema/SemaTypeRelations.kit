@@ -43,6 +43,8 @@ class TypeRelations(val checker: Checker) {
         val tb = tc.nonNull(to)
         if (fb === tb) return true
         if (tb.isKind(SemTypeKind.Any)) return from.isRef()
+        if (fb === tc.stringT && tb is ClassType && prog.stringClass != null)
+            return isSubtypeClass(prog.stringClass!!, tb.cls)
         if (fb is ClassType && tb is ClassType) {
             // Sets of errors widen by inclusion; a set is under `Error` only.
             if (tb.errors != null) return errorsWithin(fb, tb)

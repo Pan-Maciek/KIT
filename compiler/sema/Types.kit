@@ -448,7 +448,7 @@ class TypeContext {
     private fun sortedErrors(members: ArrayList<ClassSym>): ArrayList<ClassSym> {
         val sorted = ArrayList<ClassSym>()
         sorted.addAll(members)
-        sorted.sortWith { a, b -> a.id < b.id }
+        sorted.sortWith { a, b -> a.id.compareTo(b.id) }
         val out = ArrayList<ClassSym>()
         for (m in sorted) {
             if (out.isEmpty() || out.last() !== m) out.add(m)
@@ -622,11 +622,18 @@ class EnumRef(val owner: ClassSym, val ordinal: Int, val loc: SourceLoc) {
     fun isEntries(): Boolean = ordinal < 0
 }
 
-// A numeric `enum` or `enum flags`: a struct whose one field `raw`, of type `backing`, holds any `width`-bit
-// pattern, named or not. `entries` are the named ones, without those in error.
+// Numeric enums contain exactly their declared tags. Flags admit arbitrary combinations.
 class NumericEnum(val isFlags: Boolean, val width: Int, val backing: SemType) {
     val entries = ArrayList<NumericEntryRef>()
     val byName = HashMap<String, NumericEntryRef>()
+
+    fun allPatternsValid(): Boolean = isFlags || (width < 64 && entries.size().toULong() == (1uL shl width))
+
+    fun admits(tag: Long): Boolean {
+        if (isFlags) return true
+        for (entry in entries) if (entry.tag == tag) return true
+        return false
+    }
 
     // The bits a value can have.
     fun mask(): Long = -1L ushr (64 - width)
@@ -963,7 +970,8 @@ class ClassSym(
     // The struct holds constrained integers (in its own fields or nested structs), so no bytes may be
     // reinterpreted as it.
     var structHasWidths = false
-    // All-zero bytes are a valid value: no non-null reference, here or in a nested non-optional struct.
+    var structHasClosedEnum = false
+    // Zero initialization requires valid references and enum tags throughout the stored value.
     var structZeroValid = true
     var layout: CheckState = CheckState.Pending
     val structOffsets = ArrayList<Int>()
@@ -1083,6 +1091,7 @@ class Program {
     val primitiveClasses = HashMap<String, ClassSym>()
     val primitiveClassList = ArrayList<ClassSym>()  // in declaration order
     var anyEqualsFn: FunSym? = null
+    var orderingClass: ClassSym? = null
     var stringClass: ClassSym? = null
     var stringEqualsFn: FunSym? = null
     var stringPlusFn: FunSym? = null

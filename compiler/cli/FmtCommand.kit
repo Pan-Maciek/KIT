@@ -64,7 +64,7 @@ private fun collectProjectFmtFiles(dir: String, out: ArrayList<String>) {
 private fun sortedUniqueFiles(files: ArrayList<String>): ArrayList<String> {
     val sorted = ArrayList<String>()
     sorted.addAll(files)
-    sorted.sortWith { a, b -> a < b }
+    sorted.sortWith { a, b -> a.compareTo(b) }
     val out = ArrayList<String>()
     for (f in sorted) if (out.lastOrNull() != f) out.add(f)
     return out

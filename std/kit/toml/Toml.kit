@@ -41,7 +41,7 @@ class SortedMap<V> {
     operator fun set(key: String, value: V) {
         if (key !in map) {
             keys.add(key)
-            keys.sortWith { a, b -> a < b }
+            keys.sortWith { a, b -> a.compareTo(b) }
         }
         map[key] = value
     }

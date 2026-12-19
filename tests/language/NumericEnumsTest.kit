@@ -7,12 +7,12 @@ import kit.test.*
 internal enum Opcode { Add, Sub, Mul, Div, }
 private enum Operation : UInt2 { Add, Sub, Mul }
 private enum Sparse { First = 1uL shl 12, Next, Zero = 0 }
-private enum Other : UInt2 { Add }
+private enum Other : UInt2 { Add, Mul = 2 }
 private enum flags Permission : UInt3 { Read, Write, Execute }
 private enum flags Status : Byte { Ready = 0x01, Busy = 0x02, Error = 0x80 }
 private enum flags Toggle { On }
 private enum flags Pair : UInt2 { First, Second }
-private enum Wide { Largest = 0xffffffffffffffffuL }
+private enum Wide { High = 65535, Largest = 0xffffffffffffffffuL }
 private enum flags WideFlags : UInt64 { Low, High = 1uL shl 63 }
 private enum NearWide : UInt63 { High = 1uL shl 62 }
 private enum flags Boundary : UInt32 { High = 1uL shl 31 }
@@ -32,7 +32,6 @@ private fun optionalCode(op: Opcode?): Int = when (op) {
 
 private fun operationCode(op: Operation): String = when (op) {
     Operation.Add, Operation.Sub, Operation.Mul -> "named"
-    else -> "unnamed"
 }
 
 private fun toggleCode(toggle: Toggle): Boolean = when (toggle) {
@@ -48,12 +47,11 @@ private fun pairCode(pair: Pair): Int = when (pair) {
 
 private fun wideName(w: Wide): String = when (w) {
     Wide.Largest -> "max"
-    else -> "other"
+    Wide.High -> "high"
 }
 
 @Test
 fun numericEnumWhenAndNames() {
-    val unknown = 3 as Operation
     val sparse: UInt13 = Sparse.Next.raw
     val byte: Byte = Status.Error.raw
     val flags: flags = flags.Value
@@ -63,39 +61,37 @@ fun numericEnumWhenAndNames() {
     assertThat(opCode(Opcode.Div)).isEqualTo(3)
     assertThat(optionalCode(Opcode.Mul)).isEqualTo(2)
     assertThat(optionalCode(null)).isEqualTo(3)
-    assertThat(operationCode(unknown)).isEqualTo("unnamed")
     assertThat(operationCode(Operation.Mul)).isEqualTo("named")
     assertThat(toggleCode(Toggle.On.inv())).isFalse()
     assertThat(pairCode(Pair.First or Pair.Second)).isEqualTo(3)
     assertThat(pairCode(0 as Pair)).isEqualTo(0)
     assertThat(wideName(Wide.Largest)).isEqualTo("max")
-    assertThat(wideName(0 as Wide)).isEqualTo("other")
-    assertThat(unknown.toString()).isEqualTo("Operation(3)")
-    assertThat(stringOf(unknown)).isEqualTo("Operation(3)")
+    assertThat(wideName(Wide.High)).isEqualTo("high")
     assertThat(stringOf(Operation.Mul)).isEqualTo("Mul")
     val missing: Operation? = null
     assertThat(stringOf(missing)).isEqualTo("null")
-    assertThat(stringOf(0 as Wide)).isEqualTo("Wide(0)")
+    assertThat((0 as? Wide) == null).isTrue()
 }
 
 @Test
 fun numericEnumConversions() {
-    val unknown = 3 as Operation
-    val raw: UInt2 = unknown.raw
-    assertThat(raw.toInt()).isEqualTo(3)
-    assertThat((raw as Operation) == unknown).isTrue()
-    assertThat((3L as? Operation) == unknown).isTrue()
+    val op = 2 as Operation
+    val raw: UInt2 = op.raw
+    assertThat(raw.toInt()).isEqualTo(2)
+    assertThat((raw as Operation) == op).isTrue()
+    assertThat((2L as? Operation) == op).isTrue()
+    assertThat((3L as? Operation) == null).isTrue()
     assertThat((4uL as? Operation) == null).isTrue()
     assertThat((-1 as? Operation) == null).isTrue()
-    assertThat(truncate<Operation>(-1L) == unknown).isTrue()
-    assertThat(truncate<Operation>(4u) == Operation.Add).isTrue()
-    assertThat((unknown as Int)).isEqualTo(3)
-    assertThat((unknown as UInt) == 3u).isTrue()
-    assertThat((unknown as ULong) == 3uL).isTrue()
-    assertThat((unknown as UInt3).toInt()).isEqualTo(3)
-    assertThat((unknown as? Int2) == null).isTrue()
-    assertThat((unknown as? Int3)?.toInt() == 3).isTrue()
-    assertThat(truncate<Int2>(unknown).toInt()).isEqualTo(-1)
+    assertThat(truncate<Opcode>(-1L) == Opcode.Div).isTrue()
+    assertThat(truncate<Opcode>(4u) == Opcode.Add).isTrue()
+    assertThat((op as Int)).isEqualTo(2)
+    assertThat((op as UInt) == 2u).isTrue()
+    assertThat((op as ULong) == 2uL).isTrue()
+    assertThat((op as UInt3).toInt()).isEqualTo(2)
+    assertThat((op as? Int2) == null).isTrue()
+    assertThat((op as? Int3)?.toInt() == 2).isTrue()
+    assertThat(truncate<Int2>(op).toInt()).isEqualTo(-2)
     assertThat((NearWide.High as? Int63) == null).isTrue()
     assertThat((NearWide.High as UInt63).toULong() == (1uL shl 62)).isTrue()
     assertThat((Wide.Largest as? Long) == null).isTrue()
@@ -116,8 +112,8 @@ fun numericEnumConversions() {
     assertThat(high.toUInt8().toInt()).isEqualTo(255)
     assertThat(high.toInt16().toInt()).isEqualTo(-1)
     assertThat(high.toUInt16().toInt()).isEqualTo(65535)
-    val optional: Operation? = unknown
-    assertThat(optional?.toInt() == 3).isTrue()
+    val optional: Operation? = op
+    assertThat(optional?.toInt() == 2).isTrue()
 
     var inputFailed = false
     var outputFailed = false
@@ -137,29 +133,29 @@ private fun sameBox(a: Any, b: Any): Boolean = a == b
 
 @Test
 fun numericEnumNominalStorage() {
-    val unknown = 3 as Operation
-    val array = Array<Operation>(4) { it as Operation }
+    val mul = 2 as Operation
+    val array = Array<Operation>(3) { it as Operation }
     val items = ArrayList<Operation>()
     val map = HashMap<Operation, Int>()
-    for (i in 0..<4) {
+    for (i in 0..<3) {
         items.add(array[i])
         map[array[i]] = i
     }
     val list: List<Operation> = items
-    assertThat(list[3] == unknown && list.contains(unknown)).isTrue()
-    assertThat(array[3] == unknown && map[unknown] == 3).isTrue()
-    assertThat(Wrapper(unknown).value == unknown).isTrue()
-    val optArray: Array<Operation?> = arrayOf(null, unknown)
-    assertThat(optArray[0] == null && optArray[1] == unknown).isTrue()
-    assertThat(unknown.hashCode() == hashOf(unknown.raw)).isTrue()
-    assertThat(unknown.hashCode() == (3 as Operation).hashCode()).isTrue()
-    assertThat(unknown != Operation.Add).isTrue()
-    val boxed: Any = unknown
-    val other: Any = 3 as Other
-    assertThat(sameBox(boxed, unknown) && !sameBox(boxed, other)).isTrue()
+    assertThat(list[2] == mul && list.contains(mul)).isTrue()
+    assertThat(array[2] == mul && map[mul] == 2).isTrue()
+    assertThat(Wrapper(mul).value == mul).isTrue()
+    val optArray: Array<Operation?> = arrayOf(null, mul)
+    assertThat(optArray[0] == null && optArray[1] == mul).isTrue()
+    assertThat(mul.hashCode() == hashOf(mul.raw)).isTrue()
+    assertThat(mul.hashCode() == (2 as Operation).hashCode()).isTrue()
+    assertThat(mul != Operation.Add).isTrue()
+    val boxed: Any = mul
+    val other: Any = 2 as Other
+    assertThat(sameBox(boxed, mul) && !sameBox(boxed, other)).isTrue()
     assertThat((other as? Operation) == null).isTrue()
-    assertThat((boxed as Operation) == unknown).isTrue()
-    assertThat(kind(unknown)).isEqualTo(1)
+    assertThat((boxed as Operation) == mul).isTrue()
+    assertThat(kind(mul)).isEqualTo(1)
     assertThat(kind(Other.Add)).isEqualTo(2)
 }
 
@@ -186,4 +182,87 @@ fun numericEnumFlagOperations() {
     assertThat(yes?.inv() == Permission.Write).isTrue()
     assertThat(no?.or(Permission.Write) == null).isTrue()
     assertThat(no?.or(panic("a null receiver skips the argument")) == null).isTrue()
+}
+
+private fun asOperation(value: UInt2): Operation = value as Operation
+private fun asSparse(value: Int): Sparse? = value as? Sparse
+
+@Test
+fun numericEnumRejectsHoles() {
+    var failed = false
+    try { println(asOperation(3)) } catch (e: ArithmeticException) {
+        failed = true
+    }
+    assertThat(failed).isTrue()
+    assertThat(asSparse(0) == Sparse.Zero).isTrue()
+    assertThat(asSparse(1) == null).isTrue()
+    assertThat(asSparse(4095) == null).isTrue()
+    assertThat(asSparse(4096) == Sparse.First).isTrue()
+    assertThat(asSparse(4097) == Sparse.Next).isTrue()
+    assertThat(asSparse(4098) == null).isTrue()
+    val values = Array<Wide>(2) { Wide.High }
+    assertThat(values[0] == Wide.High).isTrue()
+}
+
+private enum Direction : Int8 {
+    Less = -1,
+    Equal = 0,
+    Greater = 1;
+
+    fun then(next: () -> Direction): Direction =
+        if (this == Direction.Equal) next() else this
+
+    fun reversed(): Direction = when (this) {
+        Direction.Less -> Direction.Greater
+        Direction.Equal -> Direction.Equal
+        Direction.Greater -> Direction.Less
+    }
+}
+
+private enum Limits : Int8 { Min = -128, Next, Max = 127 }
+
+private fun asDirection(value: Int): Direction? = value as? Direction
+
+@Test
+fun numericEnumSignedMethods() {
+    val raw: Int8 = Direction.Less.raw
+    assertThat(raw.toInt()).isEqualTo(-1)
+    assertThat(Direction.Less.toInt()).isEqualTo(-1)
+    assertThat((Direction.Less as Long)).isEqualTo(-1L)
+    assertThat((Direction.Less as? Byte) == null).isTrue()
+    assertThat((raw as Direction) == Direction.Less).isTrue()
+    assertThat(asDirection(-2) == null).isTrue()
+    assertThat(asDirection(-1) == Direction.Less).isTrue()
+    assertThat(asDirection(0) == Direction.Equal).isTrue()
+    assertThat(asDirection(1) == Direction.Greater).isTrue()
+    assertThat(asDirection(2) == null).isTrue()
+    assertThat(asDirection(255) == null).isTrue()
+    assertThat((255u as? Direction) == null).isTrue()
+    assertThat(Direction.Less.reversed() == Direction.Greater).isTrue()
+    assertThat(Direction.Greater.reversed() == Direction.Less).isTrue()
+    assertThat(Direction.Equal.reversed() == Direction.Equal).isTrue()
+    val kept = Direction.Less.then { panic("must skip tie-breaker") }
+    val tie = Direction.Equal.then { Direction.Greater }
+    assertThat(kept == Direction.Less && tie == Direction.Greater).isTrue()
+    assertThat(stringOf(kept)).isEqualTo("Less")
+    assertThat(Limits.Min.toInt()).isEqualTo(-128)
+    assertThat(Limits.Next.toInt()).isEqualTo(-127)
+    assertThat(Limits.Max.toInt()).isEqualTo(127)
+}
+
+private packed struct SignedField(var direction: Direction)
+private enum flags Mask : Byte {
+    First = 1, Second = 2;
+    fun hasFirst(): Boolean = (this and Mask.First) == Mask.First
+}
+
+@Test
+fun numericEnumPackedSignedAndFlagMethods() {
+    var field = SignedField(direction = Direction.Less)
+    assertThat(field.direction == Direction.Less).isTrue()
+    field.direction = Direction.Greater
+    assertThat(field.direction.raw.toInt()).isEqualTo(1)
+    assertThat((0x81 as Mask).hasFirst()).isTrue()
+    assertThat((0x80 as Mask).hasFirst()).isFalse()
+    assertThat((0xffffffffffffffffuL as? Direction) == null).isTrue()
 }

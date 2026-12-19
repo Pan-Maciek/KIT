@@ -321,7 +321,7 @@ class IrStructType(val name: String, val nullable: Boolean) : IrType {
     override fun hashCode(): ULong = name.hashCode() * 31uL + (if (nullable) 1uL else 0uL) + 7uL
 }
 
-// The width is part of a numeric enum's nominal IR name, including in signatures that only pass it along.
+// A numeric enum carries its backing and closed tag set in its IR name, even in signatures.
 internal val numericEnumIrSuffix = "\$enum."
 
 // A declaration name with type arguments: `Box<i32>`, or `Box` with none.

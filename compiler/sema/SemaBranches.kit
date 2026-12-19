@@ -334,10 +334,10 @@ class BranchChecker(val body: BodyChecker) {
 
         val enumExh = isEnumSub && coveredEnums.size() == subjectCls!!.enumEntries.size() && (!subject!!.nullable ||
             coveredNull)
-        // A numeric enum holds any pattern of its width: no number of entries covers 64 bits.
-        val numericExh = numericCls != null && numericCls.numeric!!.width < 64 &&
-            coveredTags.size().toULong() == (1uL shl numericCls.numeric!!.width) && (!subject!!.nullable ||
-            coveredNull)
+        val domain = numericCls?.numeric
+        val numericExh = domain != null && (!subject!!.nullable || coveredNull) &&
+            (if (domain.isFlags) domain.width < 64 && coveredTags.size().toULong() == (1uL shl domain.width)
+             else coveredTags.size() == domain.entries.size())
         val sealedExh = isClosedSub && isSealedCovered(subjectCls!!, coveredSealed) && (!subject!!.nullable ||
             coveredNull)
         var uncaught = ""

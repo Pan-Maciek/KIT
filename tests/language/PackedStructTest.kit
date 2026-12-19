@@ -5,7 +5,7 @@ import kit.core.*
 import kit.native.*
 import kit.test.*
 
-private enum AddressMode { Memory = 0, Register = 3 }
+private enum AddressMode { Memory = 0, Disp8, Disp32, Register = 3 }
 
 private packed struct ModRM : Byte {
     var rm: UInt3

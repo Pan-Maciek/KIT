@@ -259,7 +259,7 @@ private fun addDeclaredSlots(ix: ImageIndex, ci: Int) {
             val jIdx = indices[j]
             val jName = c.vdecls[jIdx].name
             val cmp = if (jName != keyName) jName.compareTo(keyName) else sigs[jIdx].compareTo(keySig)
-            if (cmp <= 0) break
+            if (cmp != Ordering.Greater) break
             indices[j + 1] = jIdx
             j--
         }

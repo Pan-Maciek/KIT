@@ -17,7 +17,7 @@ private packed struct PackedInstructionBE(
     @BitOffset(28) var flags: UInt4,
 ) : UInt32
 
-private enum PackedMode { Memory = 0, Register = 3 }
+private enum PackedMode { Memory = 0, Disp8, Disp32, Register = 3 }
 
 private packed struct PackedModRM : Byte {
     @BitOffset(0) var rm: UInt3
@@ -73,7 +73,7 @@ fun packedDeclarationDiagnostics() {
 @Test
 fun packedConstructorChecking() {
     val source = """
-        enum Mode { Memory = 0, Register = 3 }
+        enum Mode { Memory = 0, Disp8, Disp32, Register = 3 }
         packed struct P : Byte {
             var rm: UInt3
             var reg: UInt3

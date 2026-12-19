@@ -10,3 +10,7 @@ private enum flags Permission:Byte { // from the wire
 
 enum flags{Entry}
 fun flags(n: flags) = n.raw
+
+enum Signed:Int8{Negative=-1,Zero=0;
+fun isNegative():Boolean=this==Signed.Negative
+}

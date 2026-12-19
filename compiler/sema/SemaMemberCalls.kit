@@ -14,6 +14,13 @@ private fun conversionBuiltin(n: String): Builtin? = when (n) {
     else -> null
 }
 
+private fun isFlagOp(n: String): Boolean = n == "and" || n == "or" || n == "xor" || n == "inv"
+
+internal fun numericBuiltinName(n: String): Boolean {
+    val conversion = conversionBuiltin(n)
+    return isFlagOp(n) || (conversion != null && conversion != Builtin.ToDouble)
+}
+
 // Calls on a receiver: methods, function-valued members, and the
 // built-in methods of arrays and primitives.
 
@@ -49,6 +56,10 @@ class MemberCallChecker(val body: BodyChecker) {
         }
         if ((t as StructType).cls.structHasRefs) {  // bytes are never references
             checker.error(m.typeArgs[0].loc, "'asRef' cannot view bytes as ${t.name()}, which holds references")
+            return tc.errorT
+        }
+        if (t.cls.structHasClosedEnum) {
+            checker.error(m.typeArgs[0].loc, "'asRef' cannot view bytes as ${t.name()}, which holds a closed enum")
             return tc.errorT
         }
         if (t.cls.structHasWidths) {  // any bytes would have to be a value of the width
@@ -119,7 +130,7 @@ class MemberCallChecker(val body: BodyChecker) {
         // A method std declares on a primitive; its builtin methods are below.
         if (c == null && (!rt.nullable || m.safe)) c = checker.primitiveClassWith(base, m.name)
         val numeric = c?.numeric
-        if (numeric != null && !rt.isError() && (isFlagOp(m.name) || isIntegerConversion(m.name)))
+        if (numeric != null && !rt.isError() && numericBuiltinName(m.name))
             return checkNumericEnumCall(m, rt, c!!, numeric)
         if (c != null && !rt.isError()) {
             val ms = checker.methodsNamed(c, m.name)
@@ -342,13 +353,6 @@ class MemberCallChecker(val body: BodyChecker) {
         else
             checker.error(m.nameLoc, "unresolved reference '$n' on ${rt.name()}")
         return tc.errorT
-    }
-
-    private fun isFlagOp(n: String): Boolean = n == "and" || n == "or" || n == "xor" || n == "inv"
-
-    private fun isIntegerConversion(n: String): Boolean {
-        val b = conversionBuiltin(n)
-        return b != null && b != Builtin.ToDouble
     }
 
     // `toInt()` and the other integer conversions of a numeric enum value, and `and`, `or`, `xor` and `inv()`

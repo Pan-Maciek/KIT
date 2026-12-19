@@ -4,6 +4,19 @@ Run commands from the repository root after `cmake --build build --target kit ki
 Use [the pipeline](architecture.md) for context and [AGENTS.md](../AGENTS.md)
 for full checks. Keep entries keyed to symbols rather than line numbers.
 
+## Numeric enums and ordering
+
+`ClassParser.parseNumericEnum` reads tags and methods. `NumericEnums.declare` checks signed
+and unsigned domains and builds the IR name used by `checkEnumBackings` in the linker.
+Keep `numericPattern` in sync with `BranchChecker` coverage and `LowerBuiltins.kit` cast checks.
+For layout changes check `SemaStructLayout.kit`, packed construction, array initialization,
+`asRef`, `VerifyModule.kit` and `src/image/image.cpp`. Exercise `NumericEnumsTest.kit`,
+`NumericEnumsDiagnosticsTest.kit` and the `project_numeric_enums` CTest.
+
+Change the comparison contract in `std/kit/core/Ordering.kit`, `SemaOperators.kit` and
+`comparisonValue` in `LowerBuiltins.kit`. Both binary and chained comparisons use it.
+Exercise `OperatorsTest.kit` and `StdApiTest.kit` for generic dispatch and stable sorting.
+
 ## Kit syntax and diagnostics
 
 Start with [the lexer](../compiler/syntax/Lexer.kit), [AST](../compiler/syntax/Ast.kit)

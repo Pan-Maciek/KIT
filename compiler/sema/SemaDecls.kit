@@ -28,9 +28,9 @@ private fun isReservedIrTypeName(n: String): Boolean = when (n) {
     else -> false
 }
 
-private fun locLess(a: SourceLoc, b: SourceLoc): Boolean {
-    if (a.fileId != b.fileId) return a.fileId < b.fileId
-    return a.start < b.start
+private fun compareLoc(a: SourceLoc, b: SourceLoc): Ordering {
+    if (a.fileId != b.fileId) return a.fileId.compareTo(b.fileId)
+    return a.start.compareTo(b.start)
 }
 
 private type DeclItem = (loc: SourceLoc, cls: ClassDecl?, fn: FunDecl?)
@@ -167,6 +167,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 c.type = if (stdString) tc.stringT else if (stdAny) tc.anyT else if (decl.isStruct) tc.structType(c)
                          else tc.classType(c)
             }
+            if (simple == "Ordering" && prog.isStdlib(decl.loc.fileId) && decl.numeric != null) prog.orderingClass = c
             if (stdString) prog.stringClass = c
             if (stdAny) prog.anyClass = c
             if (simple == "ValueType" && prog.isStdlib(decl.loc.fileId)) prog.valueTypeClass = c
@@ -207,7 +208,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         // Sort globals by (file, line, col) (stable).
         val gDecls = ArrayList<GlobalDecl>()
         gDecls.addAll(prog.file.globals)
-        gDecls.sortWith { a, b -> locLess(a.loc, b.loc) }
+        gDecls.sortWith { a, b -> compareLoc(a.loc, b.loc) }
         for (gd in gDecls) {
             var gt: SemType? = null
             val tn = gd.typeNode
@@ -243,7 +244,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         val items = ArrayList<DeclItem>()
         for (c in prog.file.classes) items.add((c.loc, c, null))
         for (f in prog.file.funs) items.add((f.loc, null, f))
-        items.sortWith { a, b -> locLess(a.loc, b.loc) }
+        items.sortWith { a, b -> compareLoc(a.loc, b.loc) }
         for (item in items) {
             val cd = item.cls
             if (cd != null) {

@@ -22,7 +22,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             lowerer.gen(call, dst)
             return
         }
-        val order = lowerer.lower(call)
+        val order = lowerer.builtins.comparisonValue(call)
         out.eBinary(arithOp(b.op, SemTypeKind.Int), out.need(dst, b.type), order, out.constI32(0))
     }
 

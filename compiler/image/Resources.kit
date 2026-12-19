@@ -12,7 +12,7 @@ class ImgResource(val name: String, val data: ReadOnlyArray<UByte>)
 
 fun encodeResourcesSection(resources: ArrayList<ImgResource>): ImmutableArray<UByte> {
     // Stable sort by name for deterministic fixed-point `.kimg` builds.
-    val sorted = resources.sortedWith { a, b -> a.name < b.name }
+    val sorted = resources.sortedWith { a, b -> a.name.compareTo(b.name) }
 
     val sink = ByteSink()
     sink.u32(sorted.size().toUInt())

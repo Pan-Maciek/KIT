@@ -1,0 +1,25 @@
+package kit.core
+
+/// The order of the left operand relative to the right operand.
+enum Ordering : Int8 {
+    Less = -1,
+    Equal = 0,
+    Greater = 1;
+
+    /// Evaluate the next comparison only on a tie.
+    fun then(next: () -> Ordering): Ordering =
+        if (this == Ordering.Equal) next() else this
+
+    /// Swap the operands' order, preserving ties.
+    fun reversed(): Ordering = when (this) {
+        Ordering.Less -> Ordering.Greater
+        Ordering.Equal -> Ordering.Equal
+        Ordering.Greater -> Ordering.Less
+    }
+}
+
+/// Natural order. Reversing the operands must reverse the result, and the order must be transitive.
+trait Comparable<T> {
+    /// Compare this value to other, returning Equal when the two values are equal.
+    operator fun compareTo(other: T): Ordering
+}

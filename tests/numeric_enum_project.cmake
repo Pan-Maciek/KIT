@@ -6,7 +6,7 @@ file(COPY "${PROJECTS}/numeric-enums-app" "${PROJECTS}/numeric-enums-lib"
 set(app "${WORK}/numeric-enums-app")
 set(lib "${WORK}/numeric-enums-lib")
 set(relay "${WORK}/numeric-enums-relay")
-set(expected "Operation(3)\nPermission(0x5)\ntrue\n")
+set(expected "Mul\ntrue\nPermission(0x5)\ntrue\n")
 
 function(expect_output path)
   execute_process(COMMAND "${KIT}" run "${path}" OUTPUT_VARIABLE out COMMAND_ERROR_IS_FATAL ANY)
@@ -40,3 +40,12 @@ endfunction()
 
 expect_incompatible(Operation 2 3)
 expect_incompatible(Permission 3 4)
+
+# A previously exhaustive consumer may not handle a new tag even if the width is unchanged.
+string(REPLACE "Add, Sub, Mul" "Add, Sub, Mul, Div" changed "${original}")
+file(WRITE "${lib}/src/Numbers.kit" "${changed}")
+execute_process(COMMAND "${KIT}" build "${lib}" -o "${lib}.klib" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${KIT}" run "${app}" RESULT_VARIABLE rc ERROR_VARIABLE err)
+if(rc EQUAL 0 OR NOT err MATCHES "incompatible.*Operation")
+  message(FATAL_ERROR "Expected a stale enum membership error, got exit ${rc}: ${err}")
+endif()

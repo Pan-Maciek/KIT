@@ -231,7 +231,16 @@ class ConstructorChecker(val body: BodyChecker) {
         // explicit view of its bits, even when only part of it overlaps.
         if (layout != null) {
             for (i in 0..<c.decl.params.size()) {
-                val init = c.decl.params[i].defaultValue ?: continue
+                val param = c.decl.params[i]
+                val init = param.defaultValue
+                if (init == null) {
+                    val domain = numericEnumOf(c.propsByName[param.name]!!.type!!)
+                    if (domain != null && !domain.admits(0L) && i !in fields) {
+                        checker.error(call.loc, "closed enum field '${param.name}' needs an initializer")
+                        return tc.errorT
+                    }
+                    continue
+                }
                 var covered = false
                 for (j in 0..<call.args.size()) {
                     if (layout.fields[i].overlaps(layout.fields[fields[j]])) covered = true

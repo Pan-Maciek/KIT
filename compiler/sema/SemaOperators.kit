@@ -142,8 +142,8 @@ class OperatorChecker(val body: BodyChecker) {
     }
 
     private fun comparisonResult(m: MemberCallExpr, loc: SourceLoc): SemType {
-        if (m.type.isKind(SemTypeKind.Int) && !m.type.nullable) return tc.boolT
-        checker.error(loc, "'compareTo' must return Int to be used for comparisons, not ${m.type.name()}")
+        if (m.type === checker.prog.orderingClass?.type) return tc.boolT
+        checker.error(loc, "'compareTo' must return Ordering to be used for comparisons, not ${m.type.name()}")
         return tc.errorT
     }
 

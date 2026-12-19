@@ -5,12 +5,18 @@ import kit.test.*
 
 @Test
 fun numericEnumDeclarationErrors() {
+    assertRejects("enum E { A, B; operator fun equals(other: E): Boolean = false }", "cannot override equality")
+    assertRejects("enum E { A; fun toInt(): Int = 0 }", "reserved for a built-in")
     assertRejects("enum E<T> { A }", "numeric enums cannot have type parameters")
     assertRejects("enum E {}", "needs at least one entry")
     assertRejects("enum flags E {}", "needs at least one entry")
-    for (backing in arrayOf("Int", "Int3", "Boolean", "Double", "UInt2?")) {
-        assertRejects("enum E : $backing { A }", "backing type of an enum must be an unsigned integer type")
+    for (backing in arrayOf("Boolean", "Double", "UInt2?")) {
+        assertRejects("enum E : $backing { A }", "must be an integer type")
     }
+    assertRejects("enum flags F : Int8 { A }", "unsigned integer")
+    assertRejects("enum E : Int8 { A = 128 }", "does not fit")
+    assertRejects("enum E : Int8 { A = -129 }", "does not fit")
+    assertRejects("enum E : Int8 { A = 127, B }", "does not fit")
     assertRejects("enum E { A = 0, B = 0 }", "'B' has the same value as 'A'")
     assertRejects("enum E { A, A }", "enum entry 'A' is already declared")
     assertRejects("enum E { A = -1 }", "an entry's value cannot be negative")
@@ -55,10 +61,26 @@ fun numericEnumNominalErrors() {
 @Test
 fun numericEnumWhenErrors() {
     val exhaustive = "'when' expression must be exhaustive"
-    assertRejects("enum E : UInt2 { A, B, C }\nfun f(e: E) = when (e) { E.A, E.B, E.C -> 1 }", exhaustive)
-    assertRejects("enum E : UInt2 { A, B, C }\nfun f(e: E) = when (e) { E.A, E.B, E.C, E.A -> 1 }", exhaustive)
-    assertRejects("enum E : Byte { A, B, C, D }\nfun f(e: E) = when (e) { E.A, E.B, E.C, E.D -> 1 }", exhaustive)
+    assertRejects("enum E : Int1 { A = -1, B = 0 }\nfun f(e: E) = when (e) { E.A -> 1; truncate<E>(1) -> 2 }",
+        exhaustive)
+    assertRejects("enum E : UInt2 { A, B, C }\nfun f(e: E) = when (e) { E.A, E.B -> 1 }", exhaustive)
+    assertRejects("enum E : UInt2 { A, B, C }\nfun f(e: E) = when (e) { E.A, E.B, E.A -> 1 }", exhaustive)
+    assertRejects("enum E : Byte { A, B, C, D }\nfun f(e: E) = when (e) { E.A, E.B, E.C -> 1 }", exhaustive)
     assertRejects("enum E { A, B }\nfun f(e: E?) = when (e) { E.A, E.B -> 1 }", exhaustive)
-    assertRejects("enum E : UInt64 { A, B }\nfun f(e: E) = when (e) { E.A, E.B -> 1 }", exhaustive)
+    assertRejects("enum E : UInt64 { A, B }\nfun f(e: E) = when (e) { E.A -> 1 }", exhaustive)
     assertRejects("enum flags F { A, B }\nfun f(x: F) = when (x) { F.A, F.B, 0 as F -> 1 }", exhaustive)
+}
+
+@Test
+fun numericEnumInvalidStorage() {
+    val sparse = "enum E : Byte { A = 1, B = 3 }\n"
+    assertRejects(sparse + "fun f(n: Int) = truncate<E>(n)", "closed enum")
+    assertRejects(sparse + "fun f() = Array<E>(2)", "needs an initializer lambda")
+    assertRejects(sparse + "struct Inner(val e: E)\nstruct Outer(val i: Inner)\nfun f() = Array<Outer>(2)",
+        "needs an initializer lambda")
+    assertRejects(sparse + "struct S(val e: E)\nfun f(bytes: Array<Byte>) = bytes.asRef<S>(0)", "closed enum")
+    assertRejects(sparse + "packed struct P(var e: E, @BitOffset(0) var raw: Byte)", "closed enum")
+    assertRejects(sparse + "packed struct P(var e: E)\nfun f() = P()", "needs an initializer")
+    assertRejects(sparse + "packed struct P(var e: E)\nfun f(bytes: Array<Byte>) = bytes.asRef<P>(0)", "closed enum")
+    assertTrue(compiles("enum E : Byte { A, B }\nfun f() = Array<E>(2)"), "zero is a named enum tag")
 }

@@ -63,6 +63,11 @@ class BuiltinCallChecker(val body: BodyChecker) {
                 checker.error(c.loc, "'truncate' requires an integer operand when converting to a numeric enum")
                 return tc.errorT
             }
+            val domain = numericEnumOf(dest)
+            if (domain != null && !domain.allPatternsValid()) {
+                checker.error(c.loc, "'truncate' cannot construct closed enum ${dest.name()}, use 'as' or 'as?'")
+                return tc.errorT
+            }
             return dest
         }
         if (n == "println") {
@@ -273,7 +278,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
                     checkAllArgs(c, tc.intT)
                     checker.error(c.loc,
                         "'$n<${zeroed.name()}>(n)' needs an initializer lambda: zero bytes are not a valid " +
-                        "${zeroed.name()}, which holds a non-null reference")
+                        zeroed.name() + (if (zeroed.cls.structHasClosedEnum) ", which holds a closed enum" else ", which holds a non-null reference"))
                     return tc.errorT
                 }
                 if (zeroed != null && (zeroed.isPrimitiveKind() || zeroed.kind == SemTypeKind.Struct)) {

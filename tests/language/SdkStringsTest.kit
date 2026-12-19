@@ -29,7 +29,7 @@ private fun sdkStringMethodsScore(): Int {
     if (c.endsWith("world") && !c.endsWith("hello")) ok += 32
     if (c.contains("lo wo") && !c.contains("xyz")) ok += 64
     if (c.indexOf('w') == 6 && c.indexOf('z') == -1) ok += 128
-    if (a.compareTo("hf") < 0 && a.compareTo("hello") == 0 && b.compareTo(" a") > 0) ok += 256
+    if (a.compareTo("hf") == Ordering.Less && a.compareTo("hello") == Ordering.Equal && b.compareTo(" a") == Ordering.Greater) ok += 256
     if (c.hashCode() == ("hello" + " world").hashCode()) ok += 512
     if (a.byteAt(0) == 104.toUByte() && !a.isEmpty() && "".isEmpty()) ok += 1024
     val nullS: String? = null

@@ -734,14 +734,17 @@ bool packed_field_type_matches(const PackedField& field, const StructsByName& st
   if (!type.type_args().empty()) return false;
   const std::string_view name = type.struct_name();
   const auto suffix = name.find("$enum.");
-  if (suffix == std::string_view::npos || suffix == 0 || name.substr(suffix) != std::format("$enum.u{}", width))
-    return false;
+  if (suffix == std::string_view::npos || suffix == 0) return false;
+  const auto tag = name.substr(suffix, name.find('_', suffix) - suffix);
+  const bool is_unsigned = tag == std::format("$enum.u{}", width);
+  if (!is_unsigned && tag != std::format("$enum.i{}", width)) return false;
   const auto found = structs.find(name);
   if (found == structs.end()) return part;  // a complete image must also define the enum
   const auto& st = *found->second;
   if (st.packed || st.is_generic() || st.fields.size() != 1) return false;
   const auto& raw = st.fields.front();
-  return raw.name == "raw" && raw.offset == 0 && packed_integer_width(raw.type, true) == width;
+  return raw.name == "raw" && raw.offset == 0 && packed_integer_width(raw.type, false) == width &&
+         (packed_integer_width(raw.type, true) != 0) == is_unsigned;
 }
 
 void validate_packed_structs(const std::vector<StructInfo>& structs, bool part) {

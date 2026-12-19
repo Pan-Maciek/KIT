@@ -15,7 +15,7 @@ class OpVec(val x: Int, val y: Int) {
     operator fun unaryMinus(): OpVec = OpVec(-x, -y)
     operator fun unaryPlus(): OpVec = OpVec(x + 100, y)
     operator fun not(): Boolean = x == 0 && y == 0
-    operator fun compareTo(o: OpVec): Int = x - o.x
+    operator fun compareTo(o: OpVec): Ordering = x.compareTo(o.x)
 }
 
 private var opChainTrace = 0
@@ -170,12 +170,12 @@ fun operatorContainsTuple() {
 
 trait OpNum<T> {
     operator fun plus(o: T): T
-    operator fun compareTo(o: T): Int
+    operator fun compareTo(o: T): Ordering
 }
 
 class OpN(val v: Int) : OpNum<OpN> {
     override fun plus(o: OpN): OpN = OpN(v + o.v)
-    override fun compareTo(o: OpN): Int = v - o.v
+    override fun compareTo(o: OpN): Ordering = v.compareTo(o.v)
 }
 
 struct OpP(var x: Int) {
@@ -200,4 +200,42 @@ fun operatorTraitsGenericsStructs() {
     ps[0][0] = 5
     val r = opSum(OpN(1), OpN(2)).v * 100000 + opMax(OpN(4), OpN(9)).v * 10000 + p.x * 10 + ps[0].x
     assertThat(r).isEqualTo(300000 + 90000 + 1050 + 5)
+}
+
+private class Version(val major: Int, val minor: Int) : Comparable<Version> {
+    override fun compareTo(other: Version): Ordering =
+        major.compareTo(other.major).then { minor.compareTo(other.minor) }
+}
+
+private fun <T : Comparable<T>> naturalOrder(left: T, right: T): Ordering = left.compareTo(right)
+
+@Test
+fun naturalOrdering() {
+    val a = Version(1, 2)
+    val b = Version(1, 3)
+    val c = Version(2, 0)
+    assertThat(a < b < c && c >= b && b <= b && c > a).isTrue()
+    assertThat(naturalOrder(a, b) == Ordering.Less).isTrue()
+    assertThat(naturalOrder("ab", "a") == Ordering.Greater).isTrue()
+    val key: Comparable<String> = "abc"
+    assertThat(key.compareTo("abc") == Ordering.Equal).isTrue()
+    assertThat((-2147483648).compareTo(2147483647) == Ordering.Less).isTrue()
+    assertThat(0xffffffffffffffffuL.compareTo(0uL) == Ordering.Greater).isTrue()
+    val versions = ArrayList<Version>()
+    versions.add(a)
+    versions.add(c)
+    versions.add(b)
+    val sorted = versions.sortedWith { x, y -> x.compareTo(y).reversed() }
+    assertThat(sorted[0] == c && sorted[1] == b && sorted[2] == a).isTrue()
+}
+
+@Test
+fun primitiveOrdering() {
+    val nan = 0.0 / 0.0
+    assertThat(nan.compareTo(nan) == Ordering.Equal).isTrue()
+    assertThat(nan.compareTo(1.0) == Ordering.Greater).isTrue()
+    assertThat(1.0.compareTo(nan) == Ordering.Less).isTrue()
+    assertThat((-0.0).compareTo(0.0) == Ordering.Equal).isTrue()
+    assertThat(false.compareTo(true) == Ordering.Less).isTrue()
+    assertThat('b'.compareTo('a') == Ordering.Greater).isTrue()
 }

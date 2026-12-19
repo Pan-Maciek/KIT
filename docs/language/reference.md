@@ -321,7 +321,7 @@ for a written-out call. An operator cannot be fallible.
 | `a + b`, `- * / %` | `a.plus(b)`, `minus`, `times`, `div`, `rem` |
 | `-a`, `+a`, `!a` | `a.unaryMinus()`, `a.unaryPlus()`, `a.not()` |
 | `a += b`, `-= *= /= %=` | `a.plusAssign(b)` (returns `Unit`; works on a `val`), else `a = a.plus(b)` |
-| `a < b`, `<= > >=`, chains | `a.compareTo(b) < 0` (returns `Int`) |
+| `a < b`, `<= > >=`, chains | `a.compareTo(b)` returns `Ordering`, tested against `Less`, `Equal` or `Greater` |
 | `x in a`, `x !in a`, `in a ->` in `when` | `a.contains(x)` (returns `Boolean`; `x` is evaluated first) |
 | `a[i]`, `a[i, j]` | `a.get(i, j)`, any number of indices |
 | `a[i, j] = v` | `a.set(i, j, v)` |
@@ -805,37 +805,44 @@ enum Operation : UInt2 { Add, Sub, Mul }
 enum flags Permission : UInt3 { Read, Write, Execute }
 enum flags Status : Byte { Ready = 0x01, Busy = 0x02, Error = 0x80 }
 
-val op = 3 as Operation                          // valid unnamed value
-val raw: UInt2 = op.raw
+enum Sign : Int8 {
+    Negative = -1, Zero, Positive;
+    fun isNegative(): Boolean = this == Sign.Negative
+}
+
+val op = 3 as? Operation                         // null
+val raw: UInt2 = Operation.Mul.raw               // 2
 val flags = Permission.Read or Permission.Execute
 println(flags)                                   // Permission(0x5)
 println(flags.inv())                             // Write
 ```
 
-The backing type is an unsigned integer. Each declaration has at least one entry
-and takes no type parameters. Implicit enum tags start at zero and increment from
-the previous entry. Implicit flag masks start at 1 and shift left one bit from
-the previous entry. Use `= expression` for an explicit unsigned integer constant.
-Flags must name distinct nonzero single bits. The compiler infers the smallest
-width that covers the declared values when the backing type is omitted.
+**Ordinary numeric enums are closed.** Only declared tags are valid. Implicit tags start
+at zero and increase by one after each entry. An explicit integer backing may be signed
+or unsigned. Negative tags require an explicit signed backing. Without a backing the compiler
+infers the smallest unsigned width that fits. Entries must be distinct and fit the backing.
+A semicolon separates entries from instance methods. The same rules for methods apply to
+flags. Neither form takes type parameters, extra fields or constructors.
 
-Every bit pattern of the backing width is valid. Integer casts to and from an enum
-check the mathematical range. `as` throws `ArithmeticException` on overflow and
-`as?` returns `null`. Use `truncate<T>(value)` to keep the low bits or use
-conversion methods such as `op.toInt()` to convert with the backing type's
-integer conversion rules. Equality and hashing use the raw bits. `toString()`
-and `stringOf` print the entry name, with decimal fallback for enums and
-hexadecimal fallback for flags.
+**Flags are open.** Every bit pattern of the unsigned backing is valid, including zero and
+unknown bits. Each named flag must be a distinct nonzero single bit. Implicit flags start at
+1 and shift left one bit from the preceding flag. Only flags support `or`, `and`, `xor`
+and `inv()`. The result has the same flag type and inversion stays within the backing width.
 
-Only flags support `or`, `and`, `xor` and `inv()`. The result has the same
-flag type and `inv()` flips just the bits inside the backing width. Both forms
-retain their own types in collections, nullable values, and boxes.
+Integer casts check the mathematical range and, for ordinary enums, membership. A failing
+`as` throws `ArithmeticException` and `as?` returns `null`. Conversion methods such as
+`op.toInt()` follow the backing integer's conversion rules. Equality and hashing use the raw
+value. Printing uses the entry name, with hexadecimal fallback for unnamed flag combinations.
 
-A `when` expression needs `else` unless its arms cover every possible bit
-pattern, plus `null` for a nullable subject. The four named `Opcode` tags cover
-its domain. The three named `Operation` tags leave a fourth pattern for the
-fallback or an explicit arm such as `3 as Operation`. A 64-bit backing always
-requires `else`.
+A `when` over an ordinary enum is exhaustive when it covers all declared entries. Flags
+require every bit pattern or an `else` branch. Nullable subjects also need a `null` arm
+or `else`.
+
+Zero-initialized arrays require zero to be valid throughout the element. Otherwise supply
+an initializer such as `Array<Month>(n) { Month.January }`. A packed field without a valid
+zero needs an explicit value or default. Enums with gaps cannot be destinations of
+`truncate`, participate in overlapping fields or be read through mutable byte views.
+For a protocol that must preserve unknown tags, store a raw integer and decode it with `as?`.
 
 ## 10. Generics & lambdas
 

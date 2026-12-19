@@ -1,6 +1,6 @@
 # Constraints, implicit traits and generic math
 
-Status: decided direction (2026-12-12, 2026-12-13). Syntax is illustrative and nothing here is implemented.
+Status: decided direction (2026-12-12, 2026-12-13). Natural ordering is implemented. Named constraints and implicit traits remain proposals.
 Generic invariance and dictionaries are in [design.md](design.md#3-generics-reified-always-specialized-when-it-pays);
 the runtime side of dictionaries is in [jit.md](../internals/jit.md#shared-generic-code).
 
@@ -131,17 +131,11 @@ Natural ordering must be total and transitive, with `Equal` exactly when the val
 equal under `==`. Equality still calls `equals`. Relational operators can test the signed
 result against zero. An adapter for an integer comparator can return `result.toInt()`.
 In the other direction, map by sign since a comparator may return any negative or positive
-integer. The existing Boolean `sortWith` predicate can use `a.compareTo(b) == Ordering.Less`.
+integer. `sortWith` and `sortedWith` accept `(T, T) -> Ordering`.
 
-**Implementation requirements.** [Numeric enums](numeric-types.md) need signed backing types
-and instance methods. The exhaustive `when` in `reversed` also requires a guarantee that only
-the three declared values can inhabit `Ordering`. Today all bit patterns are valid. How to
-express that guarantee while preserving existing open enums remains undecided. Casts and
-truncation must respect it before the checker can omit the fallback.
-
-The compiler currently requires `Int` from operator `compareTo`. Migrating it requires updating
-operator checking and lowering (including chains), `String.compareTo` and callers that inspect
-its integer result. Bootstrap the compiler support before using the new syntax in the compiler.
+The [closed numeric enum rules](numeric-types.md#numeric-enums-and-flags) guarantee the
+three possible results. See [the standard library](../language/stdlib.md#kitcore) for
+primitive methods and trait conformance.
 
 ### Generic math
 

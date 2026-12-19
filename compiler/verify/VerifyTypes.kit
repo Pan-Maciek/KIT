@@ -703,7 +703,7 @@ fun verifyIsAssignable(from: IrType, to: IrType): Boolean {
 }
 
 fun verifyAsSuper(vc: VerifyContext, t: IrType, target: String, depth: Int): IrType? {
-    if (depth > 64 || !verifyIsClass(t)) return null
+    if (depth > 64 || (!verifyIsClass(t) && !verifyIsString(t))) return null
     val cname = verifyClassName(t)
     if (cname == target) return verifyNonNull(t)
     val ci = vc.findClass(cname)
@@ -755,7 +755,7 @@ fun verifyIsSubtype(vc: VerifyContext, from: IrType, to: IrType): Boolean {
     if (tIsClass) {
         val tName = verifyClassName(tnn)
         if (tName == "Any") return true
-        if (verifyIsClass(fnn)) {
+        if (verifyIsClass(fnn) || verifyIsString(fnn)) {
             val s = verifyAsSuper(vc, fnn, tName, 0)
             return s != null && verifyTypeEquals(s, tnn)
         }

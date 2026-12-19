@@ -185,8 +185,7 @@ private fun docFindMembers(db: DocDb, query: String): ArrayList<DocMemberHit> {
 // Sorted by package then name; overloads keep their declaration order.
 private fun docSorted(items: ArrayList<DefSite>): List<DefSite> =
     items.sortedWith { a, b ->
-        val byContainer = a.containerName.compareTo(b.containerName)
-        if (byContainer != 0) byContainer < 0 else a.name.compareTo(b.name) < 0
+        a.containerName.compareTo(b.containerName).then { a.name.compareTo(b.name) }
     }
 
 // --- rendering ----------------------------------------------------------------------

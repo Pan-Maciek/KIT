@@ -392,7 +392,7 @@ private fun fmtSorted(values: ArrayList<String>, unique: Boolean): ArrayList<Str
     for (i in 1..<values.size()) {
         val value = values[i]
         var at = i
-        while (at > 0 && values[at - 1].compareTo(value) > 0) {
+        while (at > 0 && values[at - 1] > value) {
             values[at] = values[at - 1]
             at--
         }
@@ -611,7 +611,9 @@ fun tooling_fmt_syntax_and_rewrites() {
                 "internal enum Opcode : UInt2 { Add, Sub, Mul = 1 + 1, Div }",
                 "private enum flags Permission : Byte {",
                 "/// Read access.\n    Read = 0x01", "Write = 1 shl 1,  // bit one",
-                "enum flags { Entry }", "fun flags(n: flags) = n.raw"
+                "enum flags { Entry }", "fun flags(n: flags) = n.raw",
+                "enum Signed : Int8 {", "Negative = -1", "Zero = 0;",
+                "fun isNegative(): Boolean = this == Signed.Negative"
             ))
         } else if (path == "comments.kit") {
             fragments(

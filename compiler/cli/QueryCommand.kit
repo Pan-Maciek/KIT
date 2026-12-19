@@ -418,12 +418,11 @@ fun queryDefinitionJson(snap: SemanticSnapshot, d: DefSite): JsonObject {
         .put("stdlib", d.isStdlib)
 }
 
-private fun qrySpanLess(a: Span, b: Span): Boolean =
-    a.fileId < b.fileId ||
-        a.fileId == b.fileId && (a.start < b.start || a.start == b.start && a.len < b.len)
+private fun qryCompareSpan(a: Span, b: Span): Ordering =
+    a.fileId.compareTo(b.fileId).then { a.start.compareTo(b.start) }.then { a.len.compareTo(b.len) }
 
 private fun qrySortDefs(defs: ArrayList<DefSite>) {
-    defs.sortWith { a, b -> qrySpanLess(a.nameSpan, b.nameSpan) }
+    defs.sortWith { a, b -> qryCompareSpan(a.nameSpan, b.nameSpan) }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -599,7 +598,7 @@ private fun qryReferences(snap: SemanticSnapshot, req: QueryRequest, d: DefSite)
     val seen = HashSet<Span>()
     val spans = ArrayList<Span>()
     for (s in snap.index.referencesOf(d.id, req.includeDecl)) if (seen.add(s)) spans.add(s)
-    spans.sortWith { a, b -> qrySpanLess(a, b) }
+    spans.sortWith { a, b -> qryCompareSpan(a, b) }
     val array = JsonArray()
     val rows = ArrayList<ArrayList<String>>()
     for (s in spans) {
@@ -629,7 +628,7 @@ private fun qryCallers(snap: SemanticSnapshot, req: QueryRequest, d: DefSite): Q
         if (r.symId != d.id || analysisInImport(snap.index, r.span) || !seen.add(r.span)) continue
         sites.add(r.span)
     }
-    sites.sortWith { a, b -> qrySpanLess(a, b) }
+    sites.sortWith { a, b -> qryCompareSpan(a, b) }
     val callables = HashMap<Int, ArrayList<DefSite>>()
     for (s in sites) if (s.fileId !in callables) callables[s.fileId] = ArrayList<DefSite>()
     for (c in snap.index.defs) {
@@ -712,10 +711,9 @@ private fun qryDiagnostics(snap: SemanticSnapshot, req: QueryRequest): QueryOutc
         if (!ignored.getOrDefault(fileId, false)) found.add(d)
     }
     found.sortWith { a, b ->
-        a.loc.fileId < b.loc.fileId ||
-            a.loc.fileId == b.loc.fileId &&
-                (a.loc.start < b.loc.start ||
-                    a.loc.start == b.loc.start && a.loc.len < b.loc.len)
+        a.loc.fileId.compareTo(b.loc.fileId)
+            .then { a.loc.start.compareTo(b.loc.start) }
+            .then { a.loc.len.compareTo(b.loc.len) }
     }
     val text = StringBuilder()
     val array = JsonArray()
@@ -857,7 +855,7 @@ fun refactorApplyEdits(snap: SemanticSnapshot, edits: ArrayList<SpanEdit>): Refa
         }
         list.add(e)
     }
-    ids.sortWith { a, b -> a < b }
+    ids.sortWith { a, b -> a.compareTo(b) }
     val files = ArrayList<RefactorFileEdit>()
     for (id in ids) {
         val src = snap.diags.sourceOf(id) ?: continue
@@ -1065,7 +1063,7 @@ fun semanticLoadWorkspace(path: String): SemanticLoadResult {
         try collectKitFiles(p, true, files) catch {
             else -> return semLoadError("'$p': cannot list directory")
         }
-        files.sortWith { a, b -> a.compareTo(b) < 0 }
+        files.sortWith { a, b -> a.compareTo(b) }
         return semLoadFiles(files)
     }
     if (isFile(p)) {
@@ -1201,7 +1199,7 @@ fun todosOutcome(snap: SemanticSnapshot, asJson: Boolean): QueryOutcome {
             if (t.kind != TriviaKind.BlankLine) todoCommentSites(src, t, sites)
         }
     }
-    sites.sortWith { a, b -> qrySpanLess(a.span, b.span) }
+    sites.sortWith { a, b -> qryCompareSpan(a.span, b.span) }
     val array = JsonArray()
     val rows = ArrayList<ArrayList<String>>()
     val callables = HashMap<Int, ArrayList<DefSite>>()
@@ -1290,7 +1288,7 @@ private fun rfSelectFiles(
             if (chosen.add(match.fileId)) ids.add(match.fileId)
         } else qryExit("refactor", o.asJson, "organize-imports", "'$p': no such file or directory")
     }
-    ids.sortWith { x, y -> x < y }
+    ids.sortWith { x, y -> x.compareTo(y) }
     return ids
 }
 

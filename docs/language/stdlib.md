@@ -24,6 +24,15 @@ done yet.
 
 ## kit.core
 
+- **Ordering.** `Comparable<T>` declares `operator fun compareTo(other: T): Ordering`.
+  The signed `Int8` enum has entries `Less = -1`, `Equal = 0` and `Greater = 1`.
+  `then { ... }` evaluates the next comparison only on a tie. `reversed()` swaps
+  less and greater. `String` implements `Comparable<String>` in UTF-8 byte order.
+  Built-in integer types, `Char`, `Boolean` and `Double` provide the same method directly.
+  Primitive types cannot yet satisfy nominal trait bounds. `false` precedes `true`.
+  `Double.compareTo` puts NaNs last and ties them with one another. Primitive relational
+  operators retain their usual floating-point behavior.
+
 - **Root types.** `Any` (the root trait of every class and of every reference type), `ValueType` (the
   marker trait of structs), `Tuple` (formats tuples), `Error` (the root of error values) and `Exception`
   with `message`, `cause` (set with `causedBy`) and `stackTrace`.
@@ -63,14 +72,15 @@ done yet.
 - **`List`** (`List` / `MutableList` / `ArrayList`). `List` requires only `size()` and `get(index)`. It
   provides `isEmpty`, `isNotEmpty`, `indexOf`, `contains`, `toArray`, `first`, `last`, `getOrNull`,
   `firstOrNull`, `lastOrNull`, and the higher-order `forEach`, `map`, `filter`, `any`, `all`, `none`,
-  `fold`, `indexOfFirst` and stable bottom-up merge `sortedWith(comesBefore)` (`(T, T) -> Boolean`),
+  `fold`, `indexOfFirst` and stable bottom-up merge `sortedWith(compare)` (`(T, T) -> Ordering`),
   which an implementation may override. `map` and `filter` return `List` and fail with the errors of their
   function argument, stopping at the first one: `try paths.map { try readFile(it) }`.
   Each has an error parameter, so an override declares it too:
   `override fun <R, error E = {}> map(transform: (T) -> E!R): E!List<R>`. `MutableList` adds `addAll`,
-  `remove(element)`, `pop` and stable in-place bottom-up merge `sortWith(comesBefore)` (O(n log n)
+  `remove(element)`, `pop` and stable in-place bottom-up merge `sortWith(compare)` (O(n log n)
   time, O(n) temporary memory; `ArrayList` overrides it with direct array access). `ArrayList.withCapacity(n)`
-  reserves space.
+  reserves space. Use `items.sortWith { a, b -> a.key.compareTo(b.key) }` for ascending order.
+  Return `Ordering.Equal` to keep tied elements in their original order.
 - **`Map`** (`Map` / `MutableMap` / `HashMap`): `get` returns `V?`, `entries()` of `MapEntry`s,
   `containsValue`, `forEach`, `any`, `all`, `none`, and `MutableMap.getOrPut(key) { ... }`.
 - **`Set`** (`Set` / `MutableSet` / `HashSet`): the same higher-order methods, plus `toList`.

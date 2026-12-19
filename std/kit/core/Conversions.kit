@@ -279,6 +279,12 @@ fun <T> __sameValue(a: T, b: T): Boolean = a == b
 
 /// The methods of an `Int8` value.
 class Int8 {
+    fun compareTo(other: Int8): Ordering {
+        if (this < other) return Ordering.Less
+        if (this > other) return Ordering.Greater
+        return Ordering.Equal
+    }
+
     /// The decimal text of the value.
     fun toString(): String = stringOf(this)
     /// The hash code of the value.
@@ -289,6 +295,12 @@ class Int8 {
 
 /// The methods of a `Byte` value, also spelled `UInt8` and `UByte`.
 class UInt8 {
+    fun compareTo(other: UInt8): Ordering {
+        if (this < other) return Ordering.Less
+        if (this > other) return Ordering.Greater
+        return Ordering.Equal
+    }
+
     /// The decimal text of the value.
     fun toString(): String = stringOf(this)
     /// The hash code of the value.
@@ -299,6 +311,12 @@ class UInt8 {
 
 /// The methods of a `Short` value.
 class Short {
+    fun compareTo(other: Short): Ordering {
+        if (this < other) return Ordering.Less
+        if (this > other) return Ordering.Greater
+        return Ordering.Equal
+    }
+
     /// The decimal text of the value.
     fun toString(): String = stringOf(this)
     /// The hash code of the value.
@@ -309,6 +327,12 @@ class Short {
 
 /// The methods of a `UShort` value.
 class UShort {
+    fun compareTo(other: UShort): Ordering {
+        if (this < other) return Ordering.Less
+        if (this > other) return Ordering.Greater
+        return Ordering.Equal
+    }
+
     /// The decimal text of the value.
     fun toString(): String = stringOf(this)
     /// The hash code of the value.
@@ -319,6 +343,12 @@ class UShort {
 
 /// The methods of an `Int` value.
 class Int {
+    fun compareTo(other: Int): Ordering {
+        if (this < other) return Ordering.Less
+        if (this > other) return Ordering.Greater
+        return Ordering.Equal
+    }
+
     /// The decimal text of the value.
     fun toString(): String = stringOf(this)
     /// The hash code of the value.
@@ -335,6 +365,12 @@ class Int {
 
 /// The methods of a `UInt` value.
 class UInt {
+    fun compareTo(other: UInt): Ordering {
+        if (this < other) return Ordering.Less
+        if (this > other) return Ordering.Greater
+        return Ordering.Equal
+    }
+
     /// The decimal text of the value.
     fun toString(): String = stringOf(this)
     /// The hash code of the value.
@@ -351,6 +387,12 @@ class UInt {
 
 /// The methods of a `Long` value.
 class Long {
+    fun compareTo(other: Long): Ordering {
+        if (this < other) return Ordering.Less
+        if (this > other) return Ordering.Greater
+        return Ordering.Equal
+    }
+
     /// The decimal text of the value.
     fun toString(): String = stringOf(this)
     /// The hash code of the value.
@@ -367,6 +409,12 @@ class Long {
 
 /// The methods of a `ULong` value.
 class ULong {
+    fun compareTo(other: ULong): Ordering {
+        if (this < other) return Ordering.Less
+        if (this > other) return Ordering.Greater
+        return Ordering.Equal
+    }
+
     /// The decimal text of the value.
     fun toString(): String = stringOf(this)
     /// The hash code of the value.
@@ -383,6 +431,12 @@ class ULong {
 
 /// The methods of a `Char` value.
 class Char {
+    fun compareTo(other: Char): Ordering {
+        if (this < other) return Ordering.Less
+        if (this > other) return Ordering.Greater
+        return Ordering.Equal
+    }
+
     /// The UTF-8 text of the character.
     fun toString(): String = stringOf(this)
     /// The hash code of the code point.
@@ -393,6 +447,11 @@ class Char {
 
 /// The methods of a `Boolean` value.
 class Boolean {
+    fun compareTo(other: Boolean): Ordering {
+        if (this == other) return Ordering.Equal
+        return if (this) Ordering.Greater else Ordering.Less
+    }
+
     /// `"true"` or `"false"`.
     fun toString(): String = stringOf(this)
     /// The hash code of the value.
@@ -403,6 +462,15 @@ class Boolean {
 
 /// The methods of a `Double` value.
 class Double {
+    fun compareTo(other: Double): Ordering {
+        // NaNs tie with each other and sort after all numbers.
+        if (this != this) return if (other != other) Ordering.Equal else Ordering.Greater
+        if (other != other) return Ordering.Less
+        if (this < other) return Ordering.Less
+        if (this > other) return Ordering.Greater
+        return Ordering.Equal
+    }
+
     /// The decimal text of the value.
     fun toString(): String = stringOf(this)
     /// The hash code of the value.

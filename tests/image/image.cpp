@@ -702,7 +702,7 @@ TEST(image_packed_struct_v34) {
   const auto bytes = compile_k_bytes(R"(
 import kit.core.*
 
-enum Mode { Direct = 0, Register = 3 }
+enum Mode { Direct = 0, Disp8, Disp32, Register = 3 }
 packed struct Rgb(var r: Byte, var g: Byte, var b: Byte)
 packed struct Crossing(var tag: UInt7, var address: UInt64)
 
