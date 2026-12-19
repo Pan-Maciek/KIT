@@ -616,14 +616,7 @@ class Formatter {
             }
         }
         comments.dangling(rbrace, inner)
-        if (!inner.isEmpty()) {
-            val lines = DocList()
-            lines.line()
-            lines.add(inner.toDoc())
-            out.add(dIndent(lines.toDoc()))
-            out.line()
-        }
-        out.text("}")
+        finishBraced(out, inner, false, true)
         return dGroup(out.toDoc())
     }
 
@@ -651,9 +644,7 @@ class Formatter {
             inner.add(member(cd, className, m))
         }
         comments.dangling(rbrace, inner)
-        if (inner.isEmpty()) {
-            if (commented) out.hardLine()
-        } else if (members.isEmpty() && !entries.isEmpty()) {
+        if (!inner.isEmpty() && members.isEmpty() && !entries.isEmpty()) {
             val lines = DocList()
             lines.line()
             lines.add(inner.toDoc())
@@ -663,14 +654,8 @@ class Formatter {
             out.add(whole.toDoc())
             out.text("}")
             return dGroup(out.toDoc())
-        } else {
-            val lines = DocList()
-            lines.hardLine()
-            lines.add(inner.toDoc())
-            out.add(dIndent(lines.toDoc()))
-            out.hardLine()
         }
-        out.text("}")
+        finishBraced(out, inner, commented, false)
         return out.toDoc()
     }
 
@@ -769,17 +754,23 @@ class Formatter {
         val commented = out.docs.size() > opened
         val inner = DocList()
         statements(blk.stmts, rbrace, inner)
+        finishBraced(out, inner, commented, false)
+        return out.toDoc()
+    }
+
+    // Closes a braced block whose opening comments were already written to `out`:
+    // indents `inner` lines, or adds a line after comments when `inner` is empty.
+    fun finishBraced(out: DocList, inner: DocList, commented: Boolean, soft: Boolean) {
         if (!inner.isEmpty()) {
             val lines = DocList()
-            lines.hardLine()
+            if (soft) lines.line() else lines.hardLine()
             lines.add(inner.toDoc())
             out.add(dIndent(lines.toDoc()))
-            out.hardLine()
+            if (soft) out.line() else out.hardLine()
         } else if (commented) {
             out.hardLine()
         }
         out.text("}")
-        return out.toDoc()
     }
 
     fun statement(s: Stmt): Doc {

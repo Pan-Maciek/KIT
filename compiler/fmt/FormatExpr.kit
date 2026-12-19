@@ -477,16 +477,7 @@ class ExprFormatter(private val fmt: Formatter) {
             inner.add(branch(b))
         }
         comments.dangling(rbrace, inner)
-        if (!inner.isEmpty()) {
-            val lines = DocList()
-            lines.hardLine()
-            lines.add(inner.toDoc())
-            out.add(dIndent(lines.toDoc()))
-            out.hardLine()
-        } else if (commented) {
-            out.hardLine()
-        }
-        out.text("}")
+        fmt.finishBraced(out, inner, commented, false)
         return out.toDoc()
     }
 
@@ -814,18 +805,12 @@ class ExprFormatter(private val fmt: Formatter) {
         val commented = out.docs.size() > opened
         val inner = DocList()
         fmt.statements(stmts, rbrace, inner)
-        if (!inner.isEmpty()) {
-            val lines = DocList()
-            lines.line()
-            lines.add(inner.toDoc())
-            out.add(dIndent(lines.toDoc()))
-            out.line()
-        } else if (commented) {
-            out.hardLine()
-        } else if (e.hasArrow) {
+        if (inner.isEmpty() && !commented && e.hasArrow) {
             out.text(" ")
+            out.text("}")
+        } else {
+            fmt.finishBraced(out, inner, commented, true)
         }
-        out.text("}")
         return dGroup(out.toDoc())
     }
 
@@ -872,16 +857,7 @@ class ExprFormatter(private val fmt: Formatter) {
             }
         }
         comments.dangling(rbrace, inner)
-        if (!inner.isEmpty()) {
-            val lines = DocList()
-            lines.line()
-            lines.add(inner.toDoc())
-            out.add(dIndent(lines.toDoc()))
-            out.line()
-        } else if (commented) {
-            out.hardLine()
-        }
-        out.text("}")
+        fmt.finishBraced(out, inner, commented, true)
         return dGroup(out.toDoc())
     }
 
