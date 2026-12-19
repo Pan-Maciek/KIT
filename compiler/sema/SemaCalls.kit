@@ -63,6 +63,24 @@ class CallChecker(val body: BodyChecker) {
         return checkArgs(callLoc, args, null, ft.params, name, ft.ret, true)
     }
 
+    // Rejects type arguments on a callable value, checking every argument first.
+    internal fun rejectTypeArgs(
+        loc: SourceLoc, name: String, typeArgs: ArrayList<TypeNode>, args: ArrayList<Expr>
+    ): Boolean {
+        if (typeArgs.isEmpty()) return false
+        for (a in args) body.checkExpr(a)
+        checker.error(loc, "'$name' does not take type arguments")
+        return true
+    }
+
+    // Rejects direct invocation of a nullable function value, checking every argument first.
+    private fun rejectNullableCallable(loc: SourceLoc, t: SemType, args: ArrayList<Expr>): Boolean {
+        if (!t.nullable) return false
+        for (a in args) body.checkExpr(a)
+        checker.error(loc, "cannot directly invoke nullable function type ${t.name()}; use '?.invoke(...)' or '!!'")
+        return true
+    }
+
     internal fun checkInvoke(inv: InvokeExpr): SemType {
         val tt = body.checkExpr(inv.target)
         inv.mutates = true
@@ -85,13 +103,7 @@ class CallChecker(val body: BodyChecker) {
             checker.error(inv.loc, "cannot invoke value of type ${tt.name()}")
             return tc.errorT
         }
-        if (tt.nullable) {
-            for (a in inv.args) body.checkExpr(a)
-            checker.error(inv.loc,
-                "cannot directly invoke nullable function type ${tt.name()}; use '?.invoke(...)' or " +
-                "'!!'")
-            return tc.errorT
-        }
+        if (rejectNullableCallable(inv.loc, tt, inv.args)) return tc.errorT
         return checkFuncCallArgs(inv.loc, inv.args, base, "closure")
     }
 
@@ -125,17 +137,8 @@ class CallChecker(val body: BodyChecker) {
             if (tc.nonNull(vt).isKind(SemTypeKind.Func)) {
                 scopes.lookupLocal(c.callee)
                 c.mutates = true
-                if (!c.typeArgs.isEmpty()) {
-                    for (a in c.args) body.checkExpr(a)
-                    checker.error(c.loc, "'${c.callee}' does not take type arguments")
-                    return tc.errorT
-                }
-                if (vt.nullable) {
-                    for (a in c.args) body.checkExpr(a)
-                    checker.error(c.loc, "cannot directly invoke nullable function type ${vt.name()}; use " +
-                        "'?.invoke(...)' or '!!'")
-                    return tc.errorT
-                }
+                if (rejectTypeArgs(c.loc, c.callee, c.typeArgs, c.args)) return tc.errorT
+                if (rejectNullableCallable(c.loc, vt, c.args)) return tc.errorT
                 c.target = CallLocalClosure(vt, locV)
                 return checkFuncCallArgs(c.loc, c.args, vt, c.callee)
             }
@@ -184,17 +187,8 @@ class CallChecker(val body: BodyChecker) {
                         body.names.checkPropAccess(prop, c.loc)
                         scopes.captureThis()
                         c.mutates = true
-                        if (!c.typeArgs.isEmpty()) {
-                            for (a in c.args) body.checkExpr(a)
-                            checker.error(c.loc, "'${c.callee}' does not take type arguments")
-                            return tc.errorT
-                        }
-                        if (pt.nullable) {
-                            for (a in c.args) body.checkExpr(a)
-                            checker.error(c.loc, "cannot directly invoke nullable function type ${pt.name()}; use " +
-                                "'?.invoke(...)' or '!!'")
-                            return tc.errorT
-                        }
+                        if (rejectTypeArgs(c.loc, c.callee, c.typeArgs, c.args)) return tc.errorT
+                        if (rejectNullableCallable(c.loc, pt, c.args)) return tc.errorT
                         c.target = CallPropClosure(pt, prop)
                         return checkFuncCallArgs(c.loc, c.args, pt, c.callee)
                     }
@@ -303,17 +297,8 @@ class CallChecker(val body: BodyChecker) {
                 checker.checkTopAccess(g.loc.fileId, g.isPrivate, g.name, c.loc)
                 body.names.checkInitialized(g, c.loc)
                 c.mutates = true
-                if (!c.typeArgs.isEmpty()) {
-                    for (a in c.args) body.checkExpr(a)
-                    checker.error(c.loc, "'${c.callee}' does not take type arguments")
-                    return tc.errorT
-                }
-                if (gt.nullable) {
-                    for (a in c.args) body.checkExpr(a)
-                    checker.error(c.loc, "cannot directly invoke nullable function type ${gt.name()}; use " +
-                        "'?.invoke(...)' or '!!'")
-                    return tc.errorT
-                }
+                if (rejectTypeArgs(c.loc, c.callee, c.typeArgs, c.args)) return tc.errorT
+                if (rejectNullableCallable(c.loc, gt, c.args)) return tc.errorT
                 c.target = CallGlobalClosure(gt, g)
                 return checkFuncCallArgs(c.loc, c.args, gt, c.callee)
             }

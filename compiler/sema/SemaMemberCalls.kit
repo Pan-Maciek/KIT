@@ -84,6 +84,14 @@ class MemberCallChecker(val body: BodyChecker) {
         return if (m.safe) body.names.safeResult(ret, m.nameLoc) else ret
     }
 
+    private fun rejectNullableProperty(loc: SourceLoc, name: String, t: SemType, args: ArrayList<Expr>): Boolean {
+        if (!t.nullable) return false
+        for (a in args) body.checkExpr(a)
+        checker.error(loc,
+            "cannot directly invoke nullable function property '$name' of type ${t.name()}; use '?.invoke(...)' or '!!'")
+        return true
+    }
+
     // The conversions between the array types. `unsafeFreeze` makes the array
     // itself immutable without a copy; nothing checks that it is not written
     // through an older reference afterwards.
@@ -203,18 +211,8 @@ class MemberCallChecker(val body: BodyChecker) {
                     }
                     if (tc.nonNull(pt).isKind(SemTypeKind.Func)) {
                         m.mutates = true
-                        if (!m.typeArgs.isEmpty()) {
-                            for (a in m.args) body.checkExpr(a)
-                            checker.error(m.nameLoc, "'${m.name}' does not take type arguments")
-                            return tc.errorT
-                        }
-                        if (pt.nullable) {
-                            for (a in m.args) body.checkExpr(a)
-                            checker.error(m.nameLoc,
-                                "cannot directly invoke nullable function property '${m.name}' of " +
-                                "type ${pt.name()}; use '?.invoke(...)' or '!!'")
-                            return tc.errorT
-                        }
+                        if (body.calls.rejectTypeArgs(m.nameLoc, m.name, m.typeArgs, m.args)) return tc.errorT
+                        if (rejectNullableProperty(m.nameLoc, m.name, pt, m.args)) return tc.errorT
                         m.prop = prop
                         m.closureType = pt
                         val before = scopes.fnState().facts.copy()
@@ -230,11 +228,7 @@ class MemberCallChecker(val body: BodyChecker) {
                 }
                 return tc.errorT
             }
-            if (!m.typeArgs.isEmpty()) {
-                for (a in m.args) body.checkExpr(a)
-                checker.error(m.nameLoc, "'${m.name}' does not take type arguments")
-                return tc.errorT
-            }
+            if (body.calls.rejectTypeArgs(m.nameLoc, m.name, m.typeArgs, m.args)) return tc.errorT
             body.names.checkFunAccess(fn, m.nameLoc)
             m.fn = fn
             m.dispatchOwner = c
@@ -248,11 +242,7 @@ class MemberCallChecker(val body: BodyChecker) {
 
         if (base.isKind(SemTypeKind.Func) && !rt.isError() && m.name == "invoke") {
             m.mutates = true
-            if (!m.typeArgs.isEmpty()) {
-                for (a in m.args) body.checkExpr(a)
-                checker.error(m.nameLoc, "'invoke' does not take type arguments")
-                return tc.errorT
-            }
+            if (body.calls.rejectTypeArgs(m.nameLoc, "invoke", m.typeArgs, m.args)) return tc.errorT
             m.builtin = Builtin.ClosureInvoke
             m.closureType = base
             val before = scopes.fnState().facts.copy()
