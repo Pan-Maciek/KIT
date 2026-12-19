@@ -28,6 +28,18 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         deferInstanceHierarchy = on
     }
 
+    private fun copyTypeEnv(owner: ClassSym?): HashMap<String, SemType> {
+        val env = HashMap<String, SemType>()
+        if (owner != null) {
+            val ks = owner.typeEnv.keys()
+            for (k in ks) {
+                val v = owner.typeEnv[k]
+                if (v != null) env[k] = v
+            }
+        }
+        return env
+    }
+
     internal fun displayName(base: String, args: ArrayList<SemType>): String {
         val sb = StringBuilder()
         sb.append(base)
@@ -149,14 +161,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         val def = tpl.sym
         if (def == null) return null
 
-        val env = HashMap<String, SemType>()
-        if (owner != null) {
-            val ks = owner.typeEnv.keys()
-            for (k in ks) {
-                val v = owner.typeEnv[k]
-                if (v != null) env[k] = v
-            }
-        }
+        val env = copyTypeEnv(owner)
         for (i in 0..<tpl.typeParams.size()) env[tpl.typeParams[i].name] = args[i]
 
         val state = checker.enterInstantiation(env)
@@ -229,14 +234,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
     // Declares the definition of generic function / method `fd` (its own
     // type parameters as Param types).
     internal fun declareGenericDef(fd: FunDecl, owner: ClassSym?): FunSym {
-        val env = HashMap<String, SemType>()
-        if (owner != null) {
-            val ks = owner.typeEnv.keys()
-            for (k in ks) {
-                val v = owner.typeEnv[k]
-                if (v != null) env[k] = v
-            }
-        }
+        val env = copyTypeEnv(owner)
         val tps = ArrayList<TypeParamSym>()
         val targs = ArrayList<SemType>()
         newTypeParams(fd.typeParams, tps, targs, env)
@@ -254,12 +252,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
     // The signature of virtual generic method `fd` on instance `owner`: its
     // own type parameters stay parameters. It is the slot's, never lowered.
     internal fun declareGenericSig(fd: FunDecl, owner: ClassSym): FunSym {
-        val env = HashMap<String, SemType>()
-        val ks = owner.typeEnv.keys()
-        for (k in ks) {
-            val v = owner.typeEnv[k]
-            if (v != null) env[k] = v
-        }
+        val env = copyTypeEnv(owner)
         val tps = ArrayList<TypeParamSym>()
         val targs = ArrayList<SemType>()
         newTypeParams(fd.typeParams, tps, targs, env)
