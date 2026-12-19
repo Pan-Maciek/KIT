@@ -11,16 +11,22 @@
 # Faster rebuilds: install ccache and mold (CMake picks them up; -DKIT_FAST_BUILD=OFF disables),
 # and use `--fast -R REGEX` while iterating; the full check is for commits.
 #
-# Exits non-zero at the first failing step. Full logs are in <build dir>/check-*.log.
-# Environment: KIT_CHECK_BUILD (default build), KIT_CHECK_ASAN (default build-asan),
+# Exits non-zero at the first failing step. Full logs are in build/logs/ (<tree>-<step>.log).
+# Output adapts to the terminal (see tools/lib/ui.sh): live spinner on a TTY, one stable line per
+# step otherwise (KIT_UI=plain|tty forces a mode). The last line is `result: ok|FAILED ...`.
+# Environment: KIT_CHECK_BUILD (default build), KIT_CHECK_ASAN (default build/asan),
 # KIT_CHECK_JOBS (parallel compiles and tests, default: see tools/limits.sh). Runs at low priority.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 DEBUG=${KIT_CHECK_BUILD:-build}
-ASAN=${KIT_CHECK_ASAN:-build-asan}
+ASAN=${KIT_CHECK_ASAN:-build/asan}
+LOGS=${KIT_LOG_DIR:-build/logs}
 KIT_JOBS=${KIT_CHECK_JOBS:-${KIT_JOBS:-}}
 . tools/limits.sh
+. tools/lib/ui.sh
+ui_init
+mkdir -p "$LOGS"
 
 case $DEBUG in
   /*) debug_abs=$DEBUG ;;
@@ -38,8 +44,8 @@ while [ $# -gt 0 ]; do
     --no-cache) no_cache=1 ;;
     --fast) fast=1 ;;
     -R) [ $# -ge 2 ] || { echo "-R needs a regex" >&2; exit 2; }; filter=(-R "$2"); shift ;;
-    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+    -h|--help) sed -n '2,/^set -/{/^set -/!p;}' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) sed -n '2,/^set -/{/^set -/!p;}' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
   esac
   shift
 done
@@ -54,7 +60,10 @@ kit_flock() {
   else
     python3 -c "
 import fcntl, os, sys
-fd = os.open('/dev/fd/9', os.O_RDONLY)
+try:
+    fd = os.open('/dev/fd/9', os.O_RDONLY)
+except OSError:
+    sys.exit(0)  # fd 9 not inherited (wrapped python3): run without the lock
 flags = fcntl.LOCK_EX
 if int(sys.argv[1]):
     flags |= fcntl.LOCK_NB
@@ -66,7 +75,7 @@ except BlockingIOError:
   fi
 }
 exec 9<tools/check.sh
-kit_flock -n || { echo "waiting for another check.sh in this checkout..."; kit_flock; }
+kit_flock -n || { ui_note "waiting for another check.sh in this checkout..."; kit_flock; }
 
 git_common=$(git rev-parse --git-common-dir 2>/dev/null || true)
 if [ -n "$git_common" ]; then
@@ -76,21 +85,8 @@ else
 fi
 mkdir -p "$CACHE_DIR" 2>/dev/null || { CACHE_DIR="${TMPDIR:-/tmp}/kit-check-cache"; mkdir -p "$CACHE_DIR"; }
 
-now_ms() {
-  if [ -n "${EPOCHREALTIME:-}" ]; then
-    local t=$EPOCHREALTIME s=${EPOCHREALTIME%.*} us=${EPOCHREALTIME#*.}
-    us=${us}000000
-    echo $(( 10#$s * 1000 + 10#${us:0:3} ))
-  else
-    python3 -c 'import time; print(int(time.time() * 1000))'
-  fi
-}
-
-fmt_ms() {
-  local d=$(( $1 < 0 ? 0 : $1 ))
-  local tenths=$(( (d + 50) / 100 ))
-  printf '%d.%ds' $(( tenths / 10 )) $(( tenths % 10 ))
-}
+now_ms() { ui_now_ms; }
+fmt_ms() { ui_fmt_ms "$1"; }
 
 # Local timing history and verified-compiler receipts (tools/iterate.py).
 ITERATE="$PWD/tools/iterate.py"
@@ -290,29 +286,26 @@ PY
 # run LABEL LOG CMD...: run CMD into LOG; on failure show the interesting lines and exit.
 run() {
   local label=$1 log=$2; shift 2
-  local t0
-  t0=$(now_ms)
   # Focused -R runs are separate metrics from the full suite.
   local metric=$label
   if [ ${#filter[@]} -gt 0 ]; then metric="$label [filtered]"; fi
-  local expected=${EXPECTED_MS["$metric"]:-}
-  local hint=""
-  [ -n "$expected" ] && hint=", expected $(fmt_ms "$expected")"
-  printf '%-28s' "$label"
-  if "$@" >"$log" 2>&1; then
-    local dur=$(( $(now_ms) - t0 ))
-    echo "ok  ($(fmt_ms $dur)$hint)"
-    iterate_record "$metric" "$dur" ok
+  UI_EXPECT_MS=${EXPECTED_MS["$metric"]:-}
+  if ui_run "$label" "$log" "$@"; then
+    iterate_record "$metric" "$UI_LAST_MS" ok
   else
-    local dur=$(( $(now_ms) - t0 ))
-    echo "FAILED  ($(fmt_ms $dur)$hint)"
-    iterate_record "$metric" "$dur" failed
-    # The first few errors, then ctest's list of everything that failed.
-    grep -E -A8 'CMake Error|error:|^FAIL|\*\*\*(Failed|Exception)|runtime error|ERROR: .*Sanitizer' "$log" |
-      head -n 40 || tail -n 30 "$log"
-    sed -n '/tests passed,/,$p' "$log"
-    echo "full log: $log"
+    iterate_record "$metric" "$UI_LAST_MS" failed
+    ui_result FAILED "$label"
     exit 1
+  fi
+}
+
+# Build warnings are worth seeing even when the build passed.
+show_warnings() {
+  local n
+  n=$(grep -c 'warning:' "$1" 2>/dev/null || true)
+  if [ "${n:-0}" -gt 0 ]; then
+    ui_warn "$n compiler warning(s) in $1"
+    grep -E 'warning:' "$1" | head -n 10 | sed 's/^/    /'
   fi
 }
 
@@ -329,14 +322,14 @@ tree() {
        ! grep -q '^KIT_PREBUILT_KIMG_DIR:' "$dir/CMakeCache.txt"; then
     need_cfg=1
   fi
-  [ "$need_cfg" = 0 ] || run "$name: configure" "$dir/check-configure.log" cmake -S . -B "$dir" "$@"
+  [ "$need_cfg" = 0 ] || run "$name: configure" "$LOGS/$name-configure.log" cmake -S . -B "$dir" "$@"
   # Reuse a compiler whose exact sources/config were already verified for a
   # commit, then let CMake incrementally build whatever else changed (kitrt/C++).
   if [ "$no_cache" = 0 ] && [ -f "$ITERATE" ] && command -v python3 >/dev/null 2>&1; then
     python3 "$ITERATE" restore-compiler --build-dir "$dir" --quiet >/dev/null 2>&1 || true
   fi
-  run "$name: build" "$dir/check-build.log" cmake --build "$dir" -j"$JOBS"
-  grep -E 'warning:' "$dir/check-build.log" | head -n 20 || true
+  run "$name: build" "$LOGS/$name-build.log" cmake --build "$dir" -j"$JOBS"
+  show_warnings "$LOGS/$name-build.log"
 
   local ctest_arr=()
   if [ -n "$ctest_args" ]; then
@@ -349,19 +342,19 @@ tree() {
     stamp="$CACHE_DIR/${name}-${scope_hash}.ok"
     if [ "$no_cache" = 0 ] && [ -f "$stamp" ] && [ -x "$dir/kit" ] && [ -x "$dir/kit_tests" ]; then
       touch "$stamp" 2>/dev/null || true
-      printf '%-28s cached ok (%.12s)\n' "$name: test" "$scope_hash"
+      ui_cached "$name: test" "passed before for identical sources (${scope_hash:0:12})"
       iterate_record "$name: test" 0 ok --cached
       return 0
     fi
   fi
 
-  run "$name: test" "$dir/check-test.log" ctest --test-dir "$dir" -j"$JOBS" --output-on-failure ${ctest_arr[@]+"${ctest_arr[@]}"} ${filter[@]+"${filter[@]}"}
-  grep -E 'tests passed|No tests were found' "$dir/check-test.log" | sed 's/^/    /' || true
+  run "$name: test" "$LOGS/$name-test.log" ctest --test-dir "$dir" -j"$JOBS" --output-on-failure ${ctest_arr[@]+"${ctest_arr[@]}"} ${filter[@]+"${filter[@]}"}
+  grep -E 'tests passed|No tests were found' "$LOGS/$name-test.log" | sed 's/^/    /' || true
 
-  if [ ${#filter[@]} -eq 0 ] && grep -q 'tests passed' "$dir/check-test.log"; then
+  if [ ${#filter[@]} -eq 0 ] && grep -q 'tests passed' "$LOGS/$name-test.log"; then
     {
       date -u '+%Y-%m-%dT%H:%M:%SZ'
-      grep -E 'tests passed' "$dir/check-test.log" || true
+      grep -E 'tests passed' "$LOGS/$name-test.log" || true
     } > "$stamp.tmp" && mv -f "$stamp.tmp" "$stamp"
     prune_cache
     # Remember that this exact source/config was built and verified, and keep
@@ -375,46 +368,45 @@ tree() {
 asan_ctest_args="-LE bootstrap"
 
 if [ $bootstrap = 1 ]; then
-  echo "check: tier=full (bootstrap + debug full + asan full)"
+  ui_head "check: tier=full (bootstrap + debug full + asan full)"
 elif [ $full = 1 ]; then
-  echo "check: tier=full (debug full + asan full)"
+  ui_head "check: tier=full (debug full + asan full)"
 elif [ $fast = 1 ] || [ ${#filter[@]} -gt 0 ]; then
   :
 else
   tier=$(detect_tier)
   case $tier in
     docs-only)
-      mkdir -p "$DEBUG"
-      run "docs: check" "$DEBUG/check-docs.log" python3 tools/check_docs.py
-      echo "check: docs-only (no code or test changes) — ok"
+      ui_head "check: tier=docs-only"
+      run "docs: check" "$LOGS/docs-check.log" python3 tools/check_docs.py
+      ui_result ok "docs-only (no code or test changes)"
       exit 0
       ;;
     kit-only)
-      echo "check: tier=kit-only (debug + asan smoke)"
+      ui_head "check: tier=kit-only (debug + asan smoke)"
       asan_ctest_args="-R ^(verifier|driver|project_check_compiler|example_k_fib|example_arrays|example_strings)$"
       ;;
     cpp-tests-only)
-      echo "check: tier=cpp-tests-only (debug + asan unit shards)"
+      ui_head "check: tier=cpp-tests-only (debug + asan unit shards)"
       asan_ctest_args="-R ^kit_tests"
       ;;
     clean|full)
-      echo "check: tier=full (debug + asan)"
+      ui_head "check: tier=full (debug + asan)"
       asan_ctest_args="-LE bootstrap"
       ;;
   esac
 fi
 
 if [ $bootstrap = 1 ]; then
-  mkdir -p "$DEBUG"
-  run "bootstrap: kitc-next" "$DEBUG/check-kitc-next.log" tools/kitc-gen.sh next
-  run "bootstrap: kitc-promote" "$DEBUG/check-kitc-promote.log" tools/kitc-gen.sh promote
+  run "bootstrap: kitc-next" "$LOGS/kitc-next.log" tools/kitc-gen.sh next
+  run "bootstrap: kitc-promote" "$LOGS/kitc-promote.log" tools/kitc-gen.sh promote
 fi
 
 # Keep ordinary tests (including their internal GC assertions). The separate
 # stress reruns are opt-in. Include the exclusion in each cached scope.
 debug_ctest_args=""
 if [ "$full" = 0 ] && [[ "${filter[1]:-}" != *gc_stress* ]]; then
-  echo "check: skipping dedicated GC stress tests (use --full to include)"
+  ui_note "skipping dedicated GC stress tests (use --full to include)"
   debug_ctest_args="-E gc_stress"
   asan_ctest_args+=" -E gc_stress"
 fi
@@ -427,5 +419,5 @@ if [ ${#filter[@]} -gt 0 ]; then total_metric="check: total [filtered]"; fi
 iterate_record "$total_metric" "$total_ms" ok
 expected_total=${EXPECTED_MS["$total_metric"]:-}
 total_hint=""
-[ -n "$expected_total" ] && total_hint=", expected $(fmt_ms "$expected_total")"
-echo "total: $(fmt_ms "$total_ms")$total_hint"
+[ -n "$expected_total" ] && total_hint="expected $(fmt_ms "$expected_total")"
+ui_result ok "${total_hint:+$total_hint; }logs in $LOGS"

@@ -1,10 +1,15 @@
 # Convenience targets. The real build is CMake (see README.md); this drives it.
-#   make                build the Release tree (build-rel)
+#   make                build the Release tree (build/release)
+#   make debug|asan     build the Debug tree (build/) or the sanitizer tree (build/asan)
 #   make test           tiered, cached Debug + sanitizer check (tools/check.sh)
 #   make test-full      unconditional full Debug + sanitizer check (--full --no-cache)
 #   make kitc-next      build the next self-hosted kit generation with the current one,
 #                       verify it (fixed point, examples, unit suite) and promote it; the
-#                       previous generations are kept in stage/ (QUICK=1 skips the unit suite)
+#                       previous generations are kept in build/stage/ (QUICK=1 skips the unit
+#                       suite; a no-op while the current generation matches the sources,
+#                       FORCE=1 rebuilds anyway)
+#   make clean          remove build/release, build/asan and the logs (keeps build/stage and the Debug tree)
+#   make distclean      remove all of build/ (including the generations in build/stage)
 #   make kitc-rollback  make the previous generation current again
 #   make kitc-list      list generations (* = current)
 #   make kitc-seed      create a new generation from bootstrap/kit.kimg
@@ -17,23 +22,36 @@
 #   make extension      package editors/vscode into a .vsix (pnpm install + vsce)
 #   make extension-install  install that .vsix into Cursor or VS Code
 #                       (EDITOR=cursor|code to force a CLI; otherwise prefers cursor, then code)
-# The current compiler is stage/current/kit.
+# Everything generated lives under build/ (trees, build/stage, build/logs). The current
+# compiler is build/stage/current/kit.
 
-KIT_BUILD ?= build-rel
+KIT_BUILD ?= build/release
 KEEP ?= 5
+FORCE ?=
 EXT_DIR := editors/vscode
 EXT_VERSION := $(shell node -p "require('./$(EXT_DIR)/package.json').version" 2>/dev/null)
 EXT_VSIX := $(EXT_DIR)/kit-lang-$(EXT_VERSION).vsix
 export KIT_BUILD
 
-.PHONY: all release test test-full hooks kitc-next kitc-rollback kitc-list kitc-seed kitc-promote kitc-prune \
-	iterate-report iterate-verified iterate-stats iterate-prune extension extension-install
+.PHONY: all release debug asan clean distclean test test-full hooks kitc-next kitc-rollback kitc-list kitc-seed \
+	kitc-promote kitc-prune iterate-report iterate-verified iterate-stats iterate-prune extension extension-install
 
 all: release
 
 release:
-	@[ -d $(KIT_BUILD) ] || cmake -S . -B $(KIT_BUILD) -DCMAKE_BUILD_TYPE=Release
-	. tools/limits.sh && cmake --build $(KIT_BUILD) -j"$$JOBS"
+	@tools/build.sh release
+
+debug:
+	@tools/build.sh debug
+
+asan:
+	@tools/build.sh asan
+
+clean:
+	rm -rf build/release build/asan build/logs
+
+distclean:
+	rm -rf build
 
 test:
 	@tools/check.sh
@@ -45,7 +63,7 @@ hooks:
 	@tools/install-git-hooks.sh
 
 kitc-next:
-	@tools/kitc-gen.sh next
+	@tools/kitc-gen.sh next $(if $(FORCE),--force)
 
 kitc-rollback:
 	@tools/kitc-gen.sh rollback

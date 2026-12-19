@@ -209,7 +209,7 @@ Builds directly on the existing `h_raise` / `EntryRecord` machinery ([jit.md](..
 
 ## 7. Implementation phases
 
-Each phase keeps `tools/check.sh` (both `build` and `build-asan`) and `self_host_bootstrap` green. New syntax is not used inside `compiler/` itself until after a bootstrap seed is promoted.
+Each phase keeps `tools/check.sh` (both `build` and `build/asan`) and `self_host_bootstrap` green. New syntax is not used inside `compiler/` itself until after a bootstrap seed is promoted.
 
 1. **E1 — Error-value IR, `.kimg`, verifier & JIT ABI**
    - Add `fallible` flag, `Op::RetErr`, `Op::CallTry`/`CallVirtTry`/`CallIfaceTry`/`ClosureCallTry`, and `CallInfo` error-edge fields in `src/ir/`, `compiler/ir/IrModule.kit`, `compiler/image/`, `src/image/image.cpp`, `compiler/verify/`, and `tools/gen_op_table.py`.

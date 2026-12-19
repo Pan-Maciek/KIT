@@ -72,7 +72,7 @@ Check the checksum (`1263141715`) and compare generated sizes with logging on.
 
 ```sh
 build/kit build --image-only tests/benchmarks/ssa.kit -o build/ssa.kimg
-KIT_LOG=jit build-rel/kitrt --image build/ssa.kimg -- 20000000
+KIT_LOG=jit build/release/kitrt --image build/ssa.kimg -- 20000000
 ```
 
 The loop-invariant benchmark exercises a chain of four hoists, including an array length
@@ -80,7 +80,7 @@ and a field read. Expect checksum `1415964608` and an OSR entry into optimized c
 
 ```sh
 build/kit build --image-only tests/benchmarks/licm.kit -o build/licm.kimg
-KIT_LOG=jit build-rel/kitrt --image build/licm.kimg -- 50000000
+KIT_LOG=jit build/release/kitrt --image build/licm.kimg -- 50000000
 ```
 
 The collection benchmark repeatedly indexes an `ArrayList<Int>`. Look for `inline sum`
@@ -88,7 +88,7 @@ in the JIT log. The checksum for 20 million accesses is `-1744967296`.
 
 ```sh
 build/kit build --image-only tests/benchmarks/collections.kit -o build/collections.kimg
-KIT_LOG=jit build-rel/kitrt --image build/collections.kimg -- 20000000
+KIT_LOG=jit build/release/kitrt --image build/collections.kimg -- 20000000
 ```
 
 ## Planned

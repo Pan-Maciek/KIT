@@ -4,7 +4,6 @@
 compile_commands.json
 .cache/
 /.claude/worktrees/
-/stage/
 __pycache__/
 .pnpm-store/
 .DS_Store

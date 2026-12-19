@@ -20,6 +20,21 @@ when moving responsibility. Keep the rules here; CLAUDE.md imports this file.
   run `build/kit_tests NAME_FRAGMENT` for a focused check. CTest filters select
   whole shards or integration tests, not individual C++ cases.
 
+## Build layout and output
+
+Everything generated lives under `build/` (git-ignored): the Debug CMake tree is `build/` itself
+(`build/kit`, `build/kit_tests`), `build/release` and `build/asan` are the other trees,
+`build/stage/` holds the self-hosted compiler generations (`build/stage/current/kit`), and
+`build/logs/` has the full log of every build/check step. `make debug|asan|release` (or
+`tools/build.sh TREE`) configures once and builds incrementally.
+
+`tools/check.sh`, `tools/kitc-gen.sh` and `tools/build.sh` share `tools/lib/ui.sh`: on a TTY they
+show a live spinner with elapsed time; otherwise (agents, CI, pipes) they print one plain line per
+step (`ok|FAIL|cached|skip`), a heartbeat every 30 s on long steps, the error excerpt plus log path
+on failure, and a final `result: ok|FAILED` line. `KIT_UI=plain|tty` forces a mode. Caches:
+`check.sh` skips tests already passed for identical sources, `kitc-gen.sh next` is a no-op while the
+current generation matches the sources (`make kitc-next FORCE=1` to rebuild).
+
 ## Tooling
 
 `./build/kit --help` lists the CLI. `kit query`, `kit doc`, `kit refactor`, `kit fmt`, and `kit lsp` are built for

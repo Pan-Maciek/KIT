@@ -193,7 +193,7 @@ allows checked loads before full initialization proofs are available.
 
 ## Phases
 
-Every phase keeps the Debug and `build-asan` builds green, keeps the kitc parity suite and
+Every phase keeps the Debug and `build/asan` builds green, keeps the kitc parity suite and
 `self_host_bootstrap` passing, and ends with ir.md, language.md and this doc updated.
 
 1. **[x] P1: Sites and nullable ref types.** Done (2026-12-10); the spec is in ir.md

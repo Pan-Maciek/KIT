@@ -44,7 +44,7 @@ describe the system of that time. For the list of optimizations (done and planne
 
 The baseline JIT is roadmap item 6: template code generated with asmjit, one stack slot per
 IR register. Its first job is to make the self-hosted compiler fast enough to replace the
-C++ front end. Baseline (Release, `build-rel`): kitc compiling itself took **1.24–1.29 s** in the
+C++ front end. Baseline (Release, `build/release`): kitc compiling itself took **1.24–1.29 s** in the
 interpreter before J1 (**1.12–1.17 s** with the J2 `Task::Frame` layout), compared with 0.08 s for
 the C++ front end; J1 cut that to **0.37–0.38 s**, and J2 reaches **0.26 s** (default thresholds,
 beating the **target: under 0.3 s**).
@@ -531,7 +531,7 @@ ranges stay in the IR. The unwinder is in `src/jit/share/exceptions.cpp`.
   with its trace, exit code) is compared with `tests/expected/vm/<test>.txt`. The records were first
   written from the interpreter. `KIT_UPDATE_OUTCOMES=1` rewrites them; review the diff.
 - ctest also runs the unit suite under GC stress and `self_host_bootstrap`. Both the Debug build
-  and `build-asan` stay green. JIT code is not instrumented, but the helpers, the runtime and the
+  and `build/asan` stay green. JIT code is not instrumented, but the helpers, the runtime and the
   heap poisoning are.
 
 ## Phases
