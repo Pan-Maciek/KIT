@@ -100,7 +100,8 @@ class BinaryOpTypeRules(val checker: Checker) {
         }
         var ok = false
         if (lt === rt) {
-            if (isArith(b.op)) ok = lt.isNumeric()
+            if (isArith(b.op)) ok = lt.isNumeric() &&
+                !(lt is WidthType && (b.op == BinaryOp.Div || b.op == BinaryOp.Rem))
             else if (isCompare(b.op)) ok = lt.isNumeric() || lt.isNarrowInt() || lt.isKind(SemTypeKind.Char)
             else ok = lt.hasValue()
         }

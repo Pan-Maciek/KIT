@@ -229,7 +229,7 @@ class Reachability(val prog: Program) {
                 val sc = prog.stringClass
                 if (sc != null && t.isKind(SemTypeKind.String)) mark(sc)
             }
-            is RangeType, is ParamType -> {}
+            is RangeType, is ParamType, is WidthType -> {}
         }
     }
 

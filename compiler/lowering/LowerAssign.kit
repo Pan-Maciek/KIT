@@ -126,6 +126,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
             out.eUnary(irOp(Opcode.I32ToChar), dst, wide)
         } else {
             out.eBinaryImm(op, dst, value, one)
+            out.wrapWidth(dst, t)
         }
     }
 
@@ -234,6 +235,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
                 out.eMov(lhs, r)
             }
             lowerer.exprs.emitBinop(arithOp(op, v.type.kind), r, lhs, a.value)
+            out.wrapWidth(r, v.type)
             return
         }
         val lv = evalLVal(tgt, a.value)
@@ -254,6 +256,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
             return
         }
         lowerer.exprs.emitBinop(arithOp(op, lv.type.kind), t, t, a.value)
+        out.wrapWidth(t, lv.type)
         storeLVal(lv, t)
     }
 }

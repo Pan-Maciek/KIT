@@ -28,6 +28,8 @@ class TypeRelations(val checker: Checker) {
     // Whether a value of `from` converts to `to` by boxing it: a struct to `Any`
     // or `ValueType`, a primitive to `Any`; `P?` and `Int?` to the nullable ones.
     fun boxes(from: SemType, to: SemType): Boolean {
+        // A carrier box would lose the logical width on an Any round trip.
+        if (from is WidthType) return false
         if (from.nullable && !to.nullable) return false
         if (from.kind == SemTypeKind.Struct) return isBoxType(to)
         return from.isPrimitiveKind() && tc.nonNull(to).isKind(SemTypeKind.Any)
@@ -88,6 +90,7 @@ class TypeRelations(val checker: Checker) {
         if (a.isNothing()) return b
         if (b.isNothing()) return a
         if (a === b) return a
+        if (a is WidthType || b is WidthType) return null
         if (a.isKind(SemTypeKind.Null)) {
             val tmp = a
             a = b

@@ -155,8 +155,31 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
         }
     }
 
+    private fun emitIntegerConversion(dst: String, r: String, k: SemTypeKind, to: SemType) {
+        when (to.kind) {
+            SemTypeKind.Byte -> emitNarrowTo(dst, r, k, SemTypeKind.Byte, IrPrim.I8)
+            SemTypeKind.UByte -> emitNarrowTo(dst, r, k, SemTypeKind.UByte, IrPrim.U8)
+            SemTypeKind.Short -> emitNarrowTo(dst, r, k, SemTypeKind.Short, IrPrim.I16)
+            SemTypeKind.UShort -> emitNarrowTo(dst, r, k, SemTypeKind.UShort, IrPrim.U16)
+            SemTypeKind.Int -> {
+                if (k == SemTypeKind.Double) out.eUnary(irOp(Opcode.F64ToI32), dst, r)
+                else out.eMov(dst, asI32(r, k))
+            }
+            SemTypeKind.UInt -> emitToUInt(dst, r, k)
+            SemTypeKind.Long -> emitToLong(dst, r, k)
+            SemTypeKind.ULong -> emitToULong(dst, r, k)
+            else -> panic("expected integer conversion target")
+        }
+        out.wrapWidth(dst, to)
+    }
+
     internal fun genBuiltinCall(c: CallExpr, bt: CallBuiltin, dst: String) {
         when (bt.kind) {
+            Builtin.TruncateWidth -> {
+                val arg = c.args[0]
+                val r = lowerer.lower(arg)
+                if (!dst.isEmpty()) emitIntegerConversion(dst, r, arg.type.kind, c.type)
+            }
             Builtin.Println -> {
                 if (c.args.isEmpty()) {
                     val s = out.temp(IrPrim.string())
@@ -314,17 +337,8 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
             return
         }
         when (m.builtin) {
-            Builtin.ToByte -> emitNarrowTo(dst, r, k, SemTypeKind.Byte, IrPrim.I8)
-            Builtin.ToUByte -> emitNarrowTo(dst, r, k, SemTypeKind.UByte, IrPrim.U8)
-            Builtin.ToShort -> emitNarrowTo(dst, r, k, SemTypeKind.Short, IrPrim.I16)
-            Builtin.ToUShort -> emitNarrowTo(dst, r, k, SemTypeKind.UShort, IrPrim.U16)
-            Builtin.ToInt -> {
-                if (k == SemTypeKind.Double) out.eUnary(irOp(Opcode.F64ToI32), dst, r)
-                else out.eMov(dst, asI32(r, k))
-            }
-            Builtin.ToUInt -> emitToUInt(dst, r, k)
-            Builtin.ToLong -> emitToLong(dst, r, k)
-            Builtin.ToULong -> emitToULong(dst, r, k)
+            Builtin.ToByte, Builtin.ToUByte, Builtin.ToShort, Builtin.ToUShort, Builtin.ToInt,
+            Builtin.ToUInt, Builtin.ToLong, Builtin.ToULong -> emitIntegerConversion(dst, r, k, m.type)
             Builtin.ToDouble -> {
                 val from = if (k == SemTypeKind.Double) "" else opTypeName(k)
                 if (from.isEmpty()) out.eMov(dst, r)
@@ -332,7 +346,11 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
             }
             Builtin.ToChar -> emitNarrowTo(dst, r, k, SemTypeKind.Char, IrPrim.Char)
             Builtin.Inv -> {
-                val ones = if (k == SemTypeKind.UInt) IrIntImm(4294967295L)
+                // Signed complement preserves sign extension. For unsigned
+                // widths flip only the value bits so the high bits stay zero.
+                val t = m.receiver.type
+                val ones = if (t is WidthType && t.isUnsigned()) IrIntImm(-1L ushr (64 - t.width))
+                    else if (k == SemTypeKind.UInt) IrIntImm(4294967295L)
                     else if (k == SemTypeKind.ULong) IrIntImm.unsigned(-1L) else IrIntImm(-1L)
                 out.eBinaryImm(irOp(Opcode.Xor, arithMod(k)), dst, r, ones)
             }

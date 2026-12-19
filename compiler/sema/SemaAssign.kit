@@ -391,7 +391,8 @@ class AssignChecker(val body: BodyChecker) {
         var t = tc.errorT
         if (op != null) {
             t = body.exprs.checkLiteralOperand(a.value, hint)
-            if (vt != null && body.binaryRules.poisonedPair(vt, t) == null && (vt !== t || !vt.isNumeric())) {
+            if (vt != null && body.binaryRules.poisonedPair(vt, t) == null && (vt !== t || !vt.isNumeric() ||
+                (vt is WidthType && (op == BinaryOp.Div || op == BinaryOp.Rem)))) {
                 checker.error(a.loc, "operator '${binOpText(op)}=' cannot be applied to ${vt.name()} and ${t.name()}")
             }
         } else {

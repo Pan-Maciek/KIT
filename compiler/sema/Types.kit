@@ -134,8 +134,27 @@ sealed trait SemType {
     fun name(): String = if (nullable) "${baseName()}?" else baseName()
 }
 
+// A local integer with narrower logical precision than its arithmetic carrier.
+// Keep width in interning so distinct widths never become implicitly assignable.
+class WidthType(val id: Int, val kind: SemTypeKind, val width: Int) : SemType {
+    val nullable: Boolean = false
+
+    override operator fun equals(other: SemType): Boolean =
+        other is WidthType && kind == other.kind && width == other.width
+    override fun hashCode(): ULong = kind.ordinal.toULong() * 64uL + width.toULong()
+    override fun baseName(): String = if (isUnsigned()) "UInt$width" else "Int$width"
+
+    fun fits(magnitude: ULong, negative: Boolean): Boolean {
+        if (isUnsigned()) return !negative && magnitude < (1uL shl width)
+        val sign = 1uL shl (width - 1)
+        return if (negative) magnitude <= sign else magnitude < sign
+    }
+}
+
 // A type without a payload: a primitive, String, null, Unit, Nothing or Error.
 class SimpleType(val id: Int, val kind: SemTypeKind, val nullable: Boolean) : SemType {
+    override operator fun equals(other: SemType): Boolean =
+        other is SimpleType && kind == other.kind && nullable == other.nullable
     override fun hashCode(): ULong = kind.ordinal.toULong() * 2uL + (if (nullable) 1uL else 0uL)
     override fun isRef(): Boolean =
         kind == SemTypeKind.String || kind == SemTypeKind.Null || kind == SemTypeKind.Any
@@ -330,6 +349,15 @@ class TypeContext {
     private fun simple(k: SemTypeKind, nullable: Boolean): SemType =
         intern(SimpleType(nextTypeId, k, nullable))
 
+    internal fun widthType(width: Int, unsigned: Boolean): SemType {
+        val carrier = if (width < 32) {
+            if (unsigned) SemTypeKind.UInt else SemTypeKind.Int
+        } else {
+            if (unsigned) SemTypeKind.ULong else SemTypeKind.Long
+        }
+        return intern(WidthType(nextTypeId, carrier, width))
+    }
+
     private val noErrorParams = ArrayList<TypeParamSym>()
 
     private fun internClass(
@@ -447,6 +475,7 @@ class TypeContext {
         if (t.nullable == nullable) return t
         return when (t) {
             is SimpleType -> simple(t.kind, nullable)
+            is WidthType -> errorT  // no optional representation for local widths
             is ClassType -> {
                 val r = internClass(t.cls, nullable, t.errors, t.errorParams)
                 if (t.errors != null && !t.setName.isEmpty()) (r as ClassType).setName = t.setName

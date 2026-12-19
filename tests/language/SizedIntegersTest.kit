@@ -80,3 +80,56 @@ fun fixedWidthIntegerNames() {
         println("$c $d $e $f $g $h")
     }).isEqualTo("-128 -1 255\n-1 65535 -1 3900000000 4294967296 18446744073709551615\n")
 }
+
+private fun wrapThree(value: Int): Int {
+    val a = truncate<UInt3>(value)
+    val next = a + 1
+    val product = next * 5
+    val inverted = product.inv()
+    return inverted.toInt()
+}
+
+@Test
+fun constrainedWrapping() {
+    for (n in -256..255) {
+        assertThat(wrapThree(n)).isEqualTo(((n + 1) * 5).inv() and 7)
+    }
+    val folded: UInt3 = 7 + 1
+    assertThat(folded.toInt()).isEqualTo(0)
+    var counter: Int3 = 3
+    assertThat((++counter).toInt()).isEqualTo(-4)
+    assertThat((counter--).toInt()).isEqualTo(-4)
+    assertThat(counter.toInt()).isEqualTo(3)
+    val mask: UInt3 = 5
+    assertThat(((mask xor 3) and 6).toInt()).isEqualTo(6)
+    val one: Int1 = -1
+    val bit: UInt1 = 1
+    assertThat((one + one).toInt()).isEqualTo(0)
+    assertThat((bit + bit).toInt()).isEqualTo(0)
+    val x: Int7 = 63
+    assertTrue(x + 1 < x, "signed wrap before comparison")
+    val y: UInt9 = 511
+    assertTrue(y + 1 < y, "unsigned wrap before comparison")
+    var z: Int13 = -4096
+    z--
+    assertThat(z.toInt()).isEqualTo(4095)
+    z += 1
+    assertThat(z.toInt()).isEqualTo(-4096)
+    assertThat((-z).toInt()).isEqualTo(-4096)
+}
+
+@Test
+fun constrainedWideCarriers() {
+    val x: Int31 = 1073741823
+    assertThat((x + 1).toInt()).isEqualTo(-1073741824)
+    val y: UInt33 = 8589934591
+    assertThat((y + 1).toLong()).isEqualTo(0L)
+    val z: Int63 = -4611686018427387904
+    assertThat((z - 1).toLong()).isEqualTo(4611686018427387903L)
+    val large: UInt63 = 9223372036854775807
+    assertThat((large * large).toLong()).isEqualTo(1L)
+    assertThat(truncate<Int3>(255.toUByte()).toInt()).isEqualTo(-1)
+    assertThat(truncate<UInt33>(-1).toLong()).isEqualTo(8589934591L)
+    assertThat(truncate<Int13>(large).toInt()).isEqualTo(-1)
+    assertThat(truncate<Int8>(large).toInt()).isEqualTo(-1)
+}

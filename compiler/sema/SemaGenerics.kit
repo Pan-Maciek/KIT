@@ -65,7 +65,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
 
     fun checkTypeArgValid(t: SemType, loc: SourceLoc): Boolean {
         if (t.isError()) return false
-        if (t.isUnit() || t.isNothing()) {
+        if (t is WidthType || t.isUnit() || t.isNothing()) {
             checker.error(loc, "type '${t.name()}' cannot be used as a type argument")
             return false
         }
@@ -76,7 +76,11 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
     // else an instance (declared from the template's type nodes under
     // `args`; its errors are the definition's, so they are not reported).
     fun instantiateClass(tpl: ClassDecl, args: ArrayList<SemType>, useLoc: SourceLoc): ClassSym? {
-        for (a in args) if (a.isError()) return null
+        // Tuple literals also instantiate a class, without a generic call.
+        for (a in args) {
+            if (a.isError()) return null
+            if (a is WidthType && !checkTypeArgValid(a, useLoc)) return null
+        }
         val def = tpl.sym!!
         val key: ClassInstKey = (tpl, args)
         val cached = instances.classCache[key]

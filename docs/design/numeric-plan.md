@@ -49,6 +49,20 @@ noncanonical inputs, explicit truncation and cross-module calls. Reject
 `List<UInt3>` and verify a concrete wrapper in a list. Malformed IR must not
 manufacture a range fact. Exercise both optimized and unoptimized paths.
 
+**Local arithmetic implemented.** [The language reference](../language/reference.md)
+lists the supported operations. Widths are interned separately from their
+signed or unsigned 32/64-bit arithmetic carriers. Locals need no new image
+encoding. The compiler emits ordinary masks or shift pairs after operations
+that can leave the range. The verifier sees only carrier operations and no
+range proof. No optimization may infer a narrower range from the carrier.
+
+Before admitting fields or signatures, version the IR and image to preserve
+logical width and signedness in layout and interface identity. Validate
+widths against carrier types and effective storage sizes during linking and
+verification. Require normalization at untrusted boundaries before relying
+on any range fact. Checked casts, shift and division rules and cross-module
+tests remain open.
+
 ## N3. Numeric enums and flags
 
 Extend parsing, formatting, symbol lookup and exhaustiveness checking alongside

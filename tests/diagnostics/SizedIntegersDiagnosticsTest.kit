@@ -24,3 +24,27 @@ fun fixedWidthIntegerErrors() {
     assertRejects("fun main() { val a: UInt8 = -1 }", "integer literal -1 is out of range for UByte")
     assertRejects("class UInt64", "cannot be used as a class name")
 }
+
+@Test
+fun constrainedIntegerErrors() {
+    assertRejects("fun f() { val a: UInt3 = 8 }", "out of range for UInt3")
+    assertRejects("fun f() { val a: UInt3 = -1 }", "out of range for UInt3")
+    assertRejects("fun f() { val a: Int1 = 1 }", "out of range for Int1")
+    assertRejects("fun f() { val a: Int13 = -4097 }", "out of range for Int13")
+    assertRejects("fun f() { val a: UInt63 = 9223372036854775808 }", "out of range for UInt63")
+    assertRejects("fun f() { val a: UInt3 = 1; val b: UInt4 = a }", "type mismatch")
+    assertRejects("fun f() { val a: Int3 = 1; val b: Int = a }", "type mismatch")
+    assertRejects("fun f() { val a: UInt3 = 1; val b: Any = a }", "type mismatch")
+    assertRejects("fun f() { val x: UInt3 = 0; val xs = arrayOf(x) }", "arrays of UInt3")
+    assertRejects("fun <T> id(t: T): T = t\nfun f() { val x: Int3 = 1; id(x) }", "cannot be used as a type argument")
+    assertRejects("fun f(x: UInt3) {}", "only supported as a non-nullable local type")
+    assertRejects("fun f() { val x: UInt3? = null }", "only supported as a non-nullable local type")
+    assertRejects("fun f() = truncate<Int3>(1)", "cannot infer the return type")
+    assertRejects("fun f() { val x: UInt3 = 1; val g = { x.toInt() } }", "cannot capture")
+    assertRejects("fun f() { val a: Int3 = 1; val b: Int4 = 1; a + b }", "cannot be applied")
+    assertRejects("fun f() { val a: UInt3 = 1; a / 1 }", "cannot be applied")
+    assertRejects("fun f() { val a: Int3 = 1; a shl 1 }", "unsupported operation")
+    assertRejects("fun f() { val a: Array<Int3> = arrayOf() }", "only supported as a non-nullable local type")
+    assertRejects("fun f() { truncate<Int3>(true) }", "requires an integer operand")
+    assertRejects("fun f() { truncate<Double>(1) }", "requires an integer destination")
+}

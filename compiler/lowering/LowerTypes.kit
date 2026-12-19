@@ -91,7 +91,7 @@ internal fun irInnerTypeIn(t: SemType, tps: ArrayList<TypeParamSym>?): IrType {
             IrFuncType(params, irRegTypeIn(t.ret, tps), flag, t.errors != null)
         }
         is RangeType -> IrNamed("void", flag)
-        is SimpleType -> IrNamed(t.kind.irName, flag)
+        is SimpleType, is WidthType -> IrNamed(t.kind.irName, flag)
     }
 }
 

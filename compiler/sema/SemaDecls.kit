@@ -20,7 +20,7 @@ internal fun isBuiltinTypeName(n: String): Boolean = when (primitiveSpelling(n))
     "Int", "Long", "Double", "Boolean", "Byte", "Char", "Unit", "Nothing", "String",
     "Array", "ImmutableArray", "ReadOnlyArray",
     "Any", "Short", "Float", "UByte", "UShort", "UInt", "ULong" -> true
-    else -> false
+    else -> constrainedWidth(n) != 0
 }
 
 private fun isReservedIrTypeName(n: String): Boolean = when (n) {

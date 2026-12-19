@@ -58,6 +58,13 @@ class ExprChecker(val body: BodyChecker) {
     internal fun checkIntLit(lit: IntLitExpr, nullableExpected: SemType?): SemType {
         val mag = lit.magnitude
         val expected = if (nullableExpected != null) tc.nonNull(nullableExpected) else null
+        if (expected is WidthType && !lit.longSuffix && (!lit.unsignedSuffix || expected.isUnsigned())) {
+            if (!expected.fits(mag.toULong(), lit.negative)) {
+                checker.error(lit.loc, "integer literal ${intLitText(lit)} is out of range for ${expected.name()}")
+                return tc.errorT
+            }
+            return expected
+        }
         val limit32 = if (lit.negative) 2147483648L else 2147483647L
         val limit64 = if (lit.negative) -9223372036854775807L - 1L else 9223372036854775807L
         if (lit.unsignedSuffix) {
@@ -130,7 +137,15 @@ class ExprChecker(val body: BodyChecker) {
         return t
     }
 
-    internal fun checkBinary(b: BinaryExpr): SemType {
+    internal fun checkBinary(b: BinaryExpr, expected: SemType?): SemType {
+        // With no typed operand to anchor a literal chain, the declaration
+        // supplies its width. Each suboperation wraps independently.
+        if (expected is WidthType && (b.op == BinaryOp.Add || b.op == BinaryOp.Sub || b.op == BinaryOp.Mul)) {
+            val lt = body.checkExpr(b.lhs, expected)
+            val rt = body.checkExpr(b.rhs, expected)
+            b.mutates = b.lhs.mutates || b.rhs.mutates
+            return body.binaryRules.resultType(b, lt, rt)
+        }
         if (b.op == BinaryOp.AndAnd || b.op == BinaryOp.OrOr) {
             val fl = body.branches.checkCondFlow(b)
             scopes.fnState().facts = checker.intersectFacts(fl.t, fl.f)
@@ -379,7 +394,7 @@ class ExprChecker(val body: BodyChecker) {
         return if (e.safe) tc.nullable(tt) else tt
     }
 
-    private fun isRangeElem(t: SemType): Boolean = t.isIntegral() || t.isKind(SemTypeKind.Char)
+    private fun isRangeElem(t: SemType): Boolean = (t !is WidthType && t.isIntegral()) || t.isKind(SemTypeKind.Char)
 
     internal fun checkRange(r: RangeExpr, allowStep: Boolean): SemType {
         val (st, et) = checkOperands(r.start, r.end)

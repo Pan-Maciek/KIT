@@ -138,6 +138,29 @@ calls to `Int8` and `toInt8()` in the project's own sources. Run the command
 separately for each dependency you maintain. Use `--check` to exit with status
 1 if edits remain. Both preview modes support `--json`.
 
+Nonstandard widths from 1 to 63 are available for non-nullable local integers.
+A signed `IntN` ranges from −2^(N−1) through 2^(N−1)−1. A `UIntN` ranges from
+0 through 2^N−1. Widths 8, 16, 32 and 64 keep the standard rules above.
+
+```kotlin
+val opcode: UInt3 = 7
+val next = opcode + 1          // UInt3, wraps to zero
+val delta = truncate<Int3>(7)  // low three bits interpreted as signed, −1
+val result: Int = delta.toInt()
+```
+
+Literals must fit. Use the same type for both operands of comparisons and
+arithmetic. Each addition, subtraction, multiplication, signed negation,
+increment and decrement wraps at the declared width. Bitwise `and`, `or`,
+`xor` and `inv()` operate on that width. `truncate<T>(n)` explicitly converts
+an integer to an integer type, retaining the low bits and extending negative
+inputs with sign bits when widening.
+
+Convert to a standard integer before passing a value across a function
+boundary, capturing it, boxing it or storing it in a collection. Nonstandard
+widths currently exclude fields, nullable types, division, remainder, shifts,
+ranges and checked numeric casts.
+
 ```kotlin
 val dec = 1_000_000                 // Int (or Long if > Int range)
 val big = 42L; val u = 10u; val ul = 10uL; val hex = 0xFF; val bin = 0b1010

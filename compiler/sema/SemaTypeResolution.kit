@@ -4,12 +4,37 @@
 import kit.collection.*
 import kit.core.*
 
+// Recognize only canonical decimal widths. Standard widths already have
+// primitive aliases with their own arithmetic and conversion rules.
+internal fun constrainedWidth(name: String): Int {
+    val start = when {
+        name.startsWith("Int") -> 3
+        name.startsWith("UInt") -> 4
+        else -> return 0
+    }
+    if (name.length <= start || name.length > start + 2 || name.byteAt(start).toInt() == '0'.code) return 0
+    var width = 0
+    for (i in start..<name.length) {
+        val digit = name.byteAt(i).toInt() - '0'.code
+        if (digit !in 0..9) return 0
+        width = width * 10 + digit
+    }
+    return if (width >= 64 || width == 8 || width == 16 || width == 32) 0 else width
+}
+
 class TypeResolution(val checker: Checker) {
     private val prog: Program = checker.prog
     private val tc: TypeContext = checker.prog.types
     // The target of the type test being resolved, and its subject (see resolveTestType).
     private var testNode: TypeNode? = null
     private var testSubject: SemType? = null
+
+    internal fun resolveLocalType(tn: TypeNode): SemType {
+        val width = constrainedWidth(tn.name)
+        if (width == 0 || tn.nullable || !tn.args.isEmpty()) return resolveType(tn)
+        checker.analysis?.typeUse(tn, noSpan())
+        return tc.widthType(width, tn.name.startsWith("U"))
+    }
 
     fun resolveType(tn: TypeNode): SemType {
         if (tn.name == "<error>") return tc.errorT
@@ -300,6 +325,10 @@ class TypeResolution(val checker: Checker) {
             }
             checker.analysis?.parameter(tn, envT)
             return envT
+        }
+        if (constrainedWidth(n) != 0) {
+            checker.error(tn.loc, "$n is only supported as a non-nullable local type")
+            return tc.errorT
         }
         val arrayKind = arrayKindOf(n)
         if (arrayKind != null) {

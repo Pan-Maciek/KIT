@@ -349,6 +349,21 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
         emit(IrBinary(dst, op, a, IrOperand.imm(imm)))
     }
 
+    // Width-constrained locals use ordinary registers. Restore the canonical
+    // carrier after each operation, before any enclosing expression reads it.
+    internal fun wrapWidth(dst: String, t: SemType) {
+        if (t !is WidthType) return
+        val mod = arithMod(t.kind)
+        if (t.isUnsigned()) {
+            eBinaryImm(irOp(Opcode.And, mod), dst, dst, IrIntImm(-1L ushr (64 - t.width)))
+        } else {
+            val bits = if (t.kind == SemTypeKind.Int) 32 else 64
+            val shift = IrIntImm((bits - t.width).toLong())
+            eBinaryImm(irOp(Opcode.Shl, mod), dst, dst, shift)
+            eBinaryImm(irOp(Opcode.Shr, mod), dst, dst, shift)
+        }
+    }
+
     internal fun emitNullTest(r: String, isNull: IrBlock, notNull: IrBlock) {
         val c = temp(IrPrim.Bool)
         if (isOptionalReg(r)) eUnary(irOp(Opcode.OptIsNone), c, r)

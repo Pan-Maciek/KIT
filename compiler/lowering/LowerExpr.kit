@@ -51,6 +51,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             SemTypeKind.Long -> out.eUnary(irOp(Opcode.Neg, TypeKind.I64), d, a)
             else -> out.eUnary(irOp(Opcode.Neg, TypeKind.F64), d, a)
         }
+        out.wrapWidth(d, u.type)
     }
 
     internal fun emitBinop(op: IrOpInfo, dst: String, a: String, rhs: Expr) {
@@ -142,7 +143,9 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             return
         }
         val a = lowerer.lowerLhs(b.lhs, b.rhs)
-        emitBinop(arithOp(b.op, b.lhs.type.kind), out.need(dst, b.type), a, b.rhs)
+        val d = out.need(dst, b.type)
+        emitBinop(arithOp(b.op, b.lhs.type.kind), d, a, b.rhs)
+        out.wrapWidth(d, b.type)
     }
 
     // Whether `==` of these types needs more than a primitive comparison.
