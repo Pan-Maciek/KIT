@@ -73,6 +73,26 @@ agents and editors; query/refactor commands accept `--path P` (project, `.kit` f
   over shelling out when you need timings or cache paths, and avoid reading internal modules
   (`common`, `hashing`, `history`, `store`, `kit`, `compiler`, `cli`) unless changing them.
 
+## Engineering principles
+
+- **Search first.** Check the standard library and relevant project code for an existing
+  implementation. Reuse or extend it where practical.
+- **Grow the standard library.** When writing new Kit code, ask where else it would be useful.
+  If it solves a general problem and fits `std`, add it there with tests and documentation.
+- **Ask about missing language features.** Explain what's missing and how it affects the task.
+  Ask the user for input before adding the feature or committing to a workaround.
+- **Keep cleanup local.** Leave code better than you found it by removing duplication and making
+  small improvements in code you're already changing. Stop when cleanup starts expanding the task.
+- **Fix small incidental bugs** when you understand the cause and can test the fix independently.
+  Include a regression test and keep unrelated fixes in separate commits.
+- **Report what you find.** Mention incidental fixes, outstanding bugs, remaining duplication,
+  and unresolved issues in the final response. Give enough context to find each issue again.
+- **Mark temporary code** with a nearby `// TODO:` explaining why it's temporary and what
+  should replace it or allow its removal.
+- **Keep migrations manageable.** You may remove old APIs of little remaining use when migration
+  is straightforward. Update callers in the same change. Discuss breaking changes that require
+  widespread edits with the user before starting.
+
 ## Rules
 
 - **Commit every turn.** At the end of every turn that changed files in this repo, commit all changes
