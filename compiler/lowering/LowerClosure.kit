@@ -87,7 +87,7 @@ internal class ClosureLowering(private val lowerer: FnLowerer, private val out: 
                 val raw = out.temp(st)
                 lowerer.places.emitCellLoad(raw, cr, cv.type)
                 if (nt == st.nonNull()) out.eMov(r, raw)
-                else out.emitNarrowCast(r, raw, irTypeValueOf(ct))
+                else out.emitNarrowCast(r, raw, irTypeOf(ct))
             }
         } else {
             r = lowerer.lookupVar(cv)
@@ -96,7 +96,7 @@ internal class ClosureLowering(private val lowerer: FnLowerer, private val out: 
             if (nt != st) {
                 val t = out.temp(nt)
                 if (nt == st.nonNull()) out.eMov(t, r)
-                else out.emitNarrowCast(t, r, irTypeValueOf(ct))
+                else out.emitNarrowCast(t, r, irTypeOf(ct))
                 r = t
             }
         }

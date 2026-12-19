@@ -100,14 +100,6 @@ internal fun irInnerTypeIn(t: SemType, tps: ArrayList<TypeParamSym>?): IrType {
 // The IR type of a value of type `t` under the open signature `tps`.
 internal fun openIrTypeValue(t: SemType, tps: ArrayList<TypeParamSym>): IrType = computeIrType(t, tps)
 
-// The op suffix for storage of type `t`: `.t` for an unbounded type
-// parameter or its `?` (the width depends on the instantiation), `.ref` for a
-// bounded one.
-fun storageSuffixOf(t: SemType): String {
-    if (t.isParam()) return if (t.isOpaqueParam()) "t" else "ref"
-    return irTypeOf(t).storageSuffix()
-}
-
 // The type parameters of `tps`; the first `numThis` are bound by the receiver.
 fun irTypeParams(tps: ArrayList<TypeParamSym>, numThis: Int): ArrayList<IrTypeParam> {
     val out = ArrayList<IrTypeParam>()
@@ -118,6 +110,3 @@ fun irTypeParams(tps: ArrayList<TypeParamSym>, numThis: Int): ArrayList<IrTypePa
     }
     return out
 }
-
-// Alias kept for call sites that already build IrType values.
-fun irTypeValueOf(t: SemType): IrType = irTypeOf(t)

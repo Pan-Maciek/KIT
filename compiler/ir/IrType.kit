@@ -26,8 +26,6 @@ object IrPrim {
 
     fun string(nullable: Boolean): IrRefType =
         IrRefType(IrNamed("String", nullable), false)
-
-    fun named(text: String): IrNamed = IrNamed(text, false)
 }
 
 sealed trait IrType {

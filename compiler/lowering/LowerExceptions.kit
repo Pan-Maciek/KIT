@@ -13,7 +13,7 @@ internal class ExceptionLowering(private val lowerer: FnLowerer, private val out
         if (e.castToException) {
             val ex = lowerer.prog.exceptionClass!!
             val c = out.temp(irTypeOf(ex.type))
-            out.emit(IrTypeOp(c, irOp(Opcode.Cast), r, irTypeValueOf(ex.type)))
+            out.emit(IrTypeOp(c, irOp(Opcode.Cast), r, irTypeOf(ex.type)))
             r = c
         }
         out.emitTerm(IrThrow(r))

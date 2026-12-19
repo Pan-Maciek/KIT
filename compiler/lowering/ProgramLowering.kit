@@ -29,7 +29,7 @@ private fun addWidthCell(mod: IrModule, added: HashSet<String>, name: String, t:
     mod.classes.add(cell)
 }
 
-internal fun byrefIr(t: SemType): IrType = IrByrefType(irTypeValueOf(t))
+internal fun byrefIr(t: SemType): IrType = IrByrefType(irTypeOf(t))
 
 // A fallible main has a trapping entry wrapper. Source queries refer to its body.
 internal fun loweredBodyName(f: FunSym): String =
@@ -78,7 +78,7 @@ fun lowerProgram(program: Program): IrModule {
             val module = if (program.emitModule == null) null else program.moduleOf(g.loc.fileId)
             IrRefType(IrNamed(widthCellName(program, module, t as WidthType), false), false)
         } else {
-            irTypeValueOf(if (inGlobalCell(t)) program.types.arrayOf(t) else t)
+            irTypeOf(if (inGlobalCell(t)) program.types.arrayOf(t) else t)
         }
         val ig = IrGlobal(g.ir(), stored, IrDeclTarget(IrQualName.simple(globalInitName(program, g)), IrSignature(ArrayList<IrType>())))
         ig.meta = globalMeta(program, g)
@@ -109,7 +109,7 @@ fun lowerProgram(program: Program): IrModule {
             if (c.decl.isPacked) lowerPackedLayout(c, st)
             else for (p in c.props) {
                 if (p.isAccessor()) continue  // computed: not stored
-                val sf = IrStructField(p.name, irTypeValueOf(p.type!!), if (generic) 0 else c.structOffsets[p.index])
+                val sf = IrStructField(p.name, irTypeOf(p.type!!), if (generic) 0 else c.structOffsets[p.index])
                 sf.meta = IrMeta(propVisibility(p), GeneratedKind.Source, "", "")
                 st.fields.add(sf)
             }
@@ -134,7 +134,7 @@ fun lowerProgram(program: Program): IrModule {
         for (p in c.props) {
             if (p.isAccessor()) continue  // a trait's property, or a computed one: not stored
             val t = p.type!!
-            val st = irTypeValueOf(if (p.isLateinit()) program.types.nullable(t) else t)
+            val st = irTypeOf(if (p.isLateinit()) program.types.nullable(t) else t)
             // A trait's `val` is written by the trait's setter slot, which the verifier cannot tell from other code.
             val field = IrField(p.name, st, p.isVal && p.fromTrait == null)
             field.inlineArray = p.isInline()
@@ -144,8 +144,8 @@ fun lowerProgram(program: Program): IrModule {
         if (c.isInterface) {
             for (vs in c.vtable) {
                 val ps = ArrayList<IrType>()
-                for (p in vs.decl.params) ps.add(irTypeValueOf(p.type))
-                val vm = IrVMethod(vs.decl.name, ps, irTypeValueOf(vs.decl.ret!!), ifaceImplRef(vs.impl))
+                for (p in vs.decl.params) ps.add(irTypeOf(p.type))
+                val vm = IrVMethod(vs.decl.name, ps, irTypeOf(vs.decl.ret!!), ifaceImplRef(vs.impl))
                 vm.fallible = vs.decl.isFallible()
                 vm.meta = IrMeta(funVisibility(vs.decl), GeneratedKind.Source, "", "")
                 vm.typeParams = irTypeParams(vs.decl.ownTypeParams, 0)
@@ -206,8 +206,8 @@ fun lowerProgram(program: Program): IrModule {
         if (fn.isCtor && (own!!.isEnum || own.isObject() || own.decl.isPacked)) continue
         if (fn.isExternal) {
             val decl = fn.decl!!
-            val ef = IrFunction(fn.irName, irTypeValueOf(fn.ret!!), decl.bindingKind)
-            for (p in fn.params) ef.params.add(IrReg(p.name, irTypeValueOf(p.type)))
+            val ef = IrFunction(fn.irName, irTypeOf(fn.ret!!), decl.bindingKind)
+            for (p in fn.params) ef.params.add(IrReg(p.name, irTypeOf(p.type)))
             ef.meta = funMeta(program, fn)
             ef.bindingName = decl.bindingName
             mod.functions.add(ef)

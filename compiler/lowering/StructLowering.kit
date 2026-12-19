@@ -38,7 +38,7 @@ internal fun lowerPackedLayout(c: ClassSym, st: IrStruct) {
     for (i in 0..<c.decl.params.size()) {
         val p = c.propsByName[c.decl.params[i].name]!!
         val f = layout.fields[i]
-        fields.add(IrPackedField(p.name, irTypeValueOf(p.type!!), f.start, f.end - f.start, f.writable))
+        fields.add(IrPackedField(p.name, irTypeOf(p.type!!), f.start, f.end - f.start, f.writable))
     }
     st.packed = IrPackedLayout(c.packedBigEndian, c.packedBackingBits, fields)
 }
@@ -47,16 +47,16 @@ internal fun lowerPackedLayout(c: ClassSym, st: IrStruct) {
 // declaration names if its equality is custom (docs/internals/ir.md "Equality and
 // hashing").
 internal fun lowerValueTypeMethods(program: Program, c: ClassSym, st: IrStruct, out: ArrayList<IrFunction>) {
-    val self = irTypeValueOf(c.type)
+    val self = irTypeOf(c.type)
     val byref = byrefIr(c.type)
     for (name in valueTypeMethodNames()) {
         val m = c.methodsByName[name] ?: continue
         if (!m.synthetic) continue
-        val wf = IrFunction(m.irName, irTypeValueOf(m.ret!!), BindingKind.None)
+        val wf = IrFunction(m.irName, irTypeOf(m.ret!!), BindingKind.None)
         wf.typeParams = irTypeParams(c.typeParams, 0)
         wf.meta = IrMeta(classVisibility(c), GeneratedKind.StructMethod, c.irBase(), "")
         wf.params.add(IrReg("this", byref))
-        wf.locals.add(IrReg("r", irTypeValueOf(m.ret!!)))
+        wf.locals.add(IrReg("r", irTypeOf(m.ret!!)))
         val entry = IrBlock("entry")
         if (name == "toString") {
             var shown = c.irBase()
@@ -111,7 +111,7 @@ private fun skipEqualityField(c: ClassSym, i: Int): Boolean {
 
 private fun loadStructField(wf: IrFunction, b: IrBlock, c: ClassSym, i: Int, a: String, dst: String) {
     val layout = c.packedLayout
-    val t = if (layout == null) irTypeValueOf(c.props[i].type!!) else IrPrim.U8
+    val t = if (layout == null) irTypeOf(c.props[i].type!!) else IrPrim.U8
     val member = if (layout == null) IrMemberRef(classIrRef(c), c.props[i].name) else packedByte(c, i)
     val mask = if (layout == null) 255 else 255 xor layout.paddingMasks[i]
     val value = if (mask == 255) dst else "${dst}_byte"
@@ -130,7 +130,7 @@ private fun loadStructField(wf: IrFunction, b: IrBlock, c: ClassSym, i: Int, a: 
 }
 
 private fun structEqualsFn(c: ClassSym): IrFunction {
-    val self = irTypeValueOf(c.type)
+    val self = irTypeOf(c.type)
     val wf = IrFunction("${c.irBase()}::__structEquals", IrNamed("bool", false), BindingKind.None)
     wf.typeParams = irTypeParams(c.typeParams, 0)
     wf.meta = IrMeta(classVisibility(c), GeneratedKind.StructEquals, c.irBase(), "")
@@ -165,7 +165,7 @@ private fun structEqualsFn(c: ClassSym): IrFunction {
 }
 
 private fun structHashFn(c: ClassSym): IrFunction {
-    val self = irTypeValueOf(c.type)
+    val self = irTypeOf(c.type)
     val wf = IrFunction("${c.irBase()}::__structHash", IrNamed("u64", false), BindingKind.None)
     wf.typeParams = irTypeParams(c.typeParams, 0)
     wf.meta = IrMeta(classVisibility(c), GeneratedKind.StructHash, c.irBase(), "")
@@ -217,7 +217,7 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
     ic.boxOf = self
     ic.boxField = "value"
     for (vs in any.vtable) {
-        val ret = irTypeValueOf(vs.decl.ret!!)
+        val ret = irTypeOf(vs.decl.ret!!)
         var imp = vs.impl.irName
         var impRef: IrCallTarget = irFunctionTarget(vs.impl)
         var generated = false
@@ -292,7 +292,7 @@ internal fun primitiveBox(program: Program, c: ClassSym, out: ArrayList<IrFuncti
     for (vs in top.vtable) {
         val name = vs.decl.name
         if (name != "equals" && name != "hashCode" && name != "toString") continue
-        val ret = irTypeValueOf(vs.decl.ret!!)
+        val ret = irTypeOf(vs.decl.ret!!)
         val own = irFunctionTarget(c.methodsByName[name]!!)
         val imp = "$box::$name"
         val wf = IrFunction(imp, ret, BindingKind.None)
