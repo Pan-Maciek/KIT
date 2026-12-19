@@ -132,6 +132,12 @@ gives the same type in overloads, arrays and generic arguments. Diagnostics use
 the shorter names. Conversion methods accept either spelling too. For example,
 `0xff.toInt8()` gives −1 because `Byte` is still signed, while `0xff.toUInt8()` gives 255.
 
+Preview a signed-byte migration with `kit refactor signed-bytes --path . --diff`.
+Omit `--diff` to rewrite primitive `Byte` references and built-in `toByte()`
+calls to `Int8` and `toInt8()` in the project's own sources. Run the command
+separately for each dependency you maintain. Use `--check` to exit with status
+1 if edits remain. Both preview modes support `--json`.
+
 ```kotlin
 val dec = 1_000_000                 // Int (or Long if > Int range)
 val big = 42L; val u = 10u; val ul = 10uL; val hex = 0xFF; val bin = 0b1010

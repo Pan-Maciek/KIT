@@ -157,6 +157,20 @@ private val organizeImportsCmd: Command =
             runRefactorOrganizeImports(m.get(organizePaths), o)
         }
 
+private val signedBytesCmd: Command =
+    Command("signed-bytes", "Make signed Byte types and toByte() conversions explicit")
+        .longAbout(
+            "Rewrite signed Byte to Int8 and built-in toByte() calls to toInt8() in the project's own sources. Dependencies are left unchanged."
+        )
+        .args(arrayOf(pathOpt, refactorCheckOnly, refactorShowDiff, jsonFlag))
+        .example("kit refactor signed-bytes --path my-project --diff")
+        .action { m ->
+            val o = queryOptions(m.get(pathOpt), m.get(jsonFlag))
+            o.check = m.get(refactorCheckOnly)
+            o.diff = m.get(refactorShowDiff)
+            runRefactorSignedBytes(o)
+        }
+
 private val stubTarget =
     positional(
         "TARGET", "FILE:LINE:COL (1-based) of a class, or the class name", stringValue
@@ -175,9 +189,9 @@ private val stubTraitCmd: Command =
 
 val refactorCmd: Command =
     Command(
-        "refactor", "Safe semantic edits: rename, organize imports, stub trait members"
+        "refactor", "Apply checked edits to workspace sources"
     )
         .longAbout(
             "Every edit is checked with the parser and the type checker before anything is written. --check lists the files that would change (exit 1 if any); --diff prints unified diffs; neither writes. With --json it prints {\"ok\", \"changed\", \"applied\", \"files\": [{\"file\", \"diff\", \"editCount\"}]}."
         )
-        .subcommands(arrayOf(renameCmd, organizeImportsCmd, stubTraitCmd))
+        .subcommands(arrayOf(renameCmd, organizeImportsCmd, signedBytesCmd, stubTraitCmd))

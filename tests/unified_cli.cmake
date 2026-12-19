@@ -757,6 +757,41 @@ m4_expect_unchanged("stub-trait --diff" "${M4_STUB}" ${stub_md5})
 run_match("stub-trait" 0 "updated [^\n]*Incomplete\\.kit" ${KIT_SELF} refactor stub-trait Silent --path ${M4_STUB})
 run_match("check after stub-trait" 0 "ok\n" ${KIT_SELF} check ${M4_STUB})
 
+# Signed-byte migration resolves builtins and keeps dependency sources read-only.
+set(BYTES "${WORK}/bytes/app")
+set(BYTES_MAIN "${BYTES}/src/Main.kit")
+set(BYTES_LIB "${WORK}/bytes/lib/src/Bytes.kit")
+file(WRITE "${WORK}/bytes/lib/kit.toml" "[module]\nname = \"lib\"\nkind = \"library\"\n")
+file(WRITE "${BYTES_LIB}" "package bytes\nfun raw(): Byte = 0xff.toByte()\n")
+file(WRITE "${BYTES}/kit.toml"
+  "[module]\nname = \"bytes-app\"\nkind = \"app\"\n[dependencies]\nlib = { path = \"../lib\" }\n")
+file(WRITE "${BYTES_MAIN}" [==[
+import bytes.raw
+
+class Label { fun toByte(): String = "Byte.toByte()" }
+fun main() {
+    val n: Byte = 0x80.toByte() // Byte
+    println(n)
+    println(raw())
+    println(Label().toByte())
+}
+]==])
+file(WRITE "${BYTES}/test/Own.kit" "fun sample(n: Byte): Byte = n\n")
+file(MD5 "${BYTES_MAIN}" bytes_md5)
+file(MD5 "${BYTES_LIB}" lib_md5)
+run_match("signed-bytes --diff" 0 "\\+ +val n: Int8 = 0x80.toInt8\\(\\) // Byte"
+  ${KIT_SELF} refactor signed-bytes --path ${BYTES} --diff)
+m4_capture("signed-bytes --check" 1 out ${KIT_SELF} refactor signed-bytes --path ${BYTES} --check --json)
+m4_expect_json("signed-bytes" "${out}" 2 changed)
+m4_expect_json("signed-bytes" "${out}" OFF applied)
+m4_expect_json("signed-bytes" "${out}" 2 files 0 editCount)
+m4_expect_json("signed-bytes" "${out}" 2 files 1 editCount)
+m4_expect_unchanged("signed-bytes preview" "${BYTES_MAIN}" ${bytes_md5})
+run_match("signed-bytes" 0 "updated [^\n]*Main\\.kit" ${KIT_SELF} refactor signed-bytes --path ${BYTES})
+m4_expect_unchanged("signed-bytes dependency" "${BYTES_LIB}" ${lib_md5})
+run_expect("signed-bytes after" 0 "" ${KIT_SELF} refactor signed-bytes --path ${BYTES} --check)
+run_expect("signed-bytes run" 0 "-128\n-1\nByte.toByte()\n" ${KIT_SELF} run ${BYTES})
+
 # 4. build (executables, .klib, --image-only)
 run_expect("build fib_self" 0 ""
   ${KIT_SELF} build ${SRC_DIR}/examples/fib.kit -o ${WORK}/fib_self)

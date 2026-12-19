@@ -14,7 +14,10 @@ import kit.json.*
 // Snapshots
 
 // A checked program with its analysis. `diags` holds every source, indexed by file id.
-class SemanticSnapshot(val program: Program, val diags: Diagnostics, val index: AnalysisIndex)
+class SemanticSnapshot(val program: Program, val diags: Diagnostics, val index: AnalysisIndex) {
+    // A project includes path dependencies for analysis. Only its root owns migration edits.
+    var rootModule: Int? = null
+}
 
 fun semanticSnapshotOf(program: Program, diags: Diagnostics): SemanticSnapshot =
     SemanticSnapshot(program, diags, analyzeProgram(program, diags))
@@ -988,6 +991,14 @@ fun refactorOrganizeImports(snap: SemanticSnapshot, fileIds: ArrayList<Int>): Re
     return refactorApplyEdits(snap, edits)
 }
 
+fun refactorSignedBytes(snap: SemanticSnapshot): RefactorOutcome {
+    val ids = ArrayList<Int>()
+    for (id in refactorUserFiles(snap)) {
+        if (snap.rootModule == null || snap.program.moduleOf(id) == snap.rootModule) ids.add(id)
+    }
+    return refactorApplyEdits(snap, snap.index.signedByteEdits(ids))
+}
+
 private fun rfIsStubTarget(k: AnalysisSymKind): Boolean =
     k == AnalysisSymKind.Class || k == AnalysisSymKind.Struct || k == AnalysisSymKind.Enum ||
         k == AnalysisSymKind.ErrorClass || k == AnalysisSymKind.ErrorObject ||
@@ -1095,15 +1106,17 @@ private fun semLoadProject(root: String, extra: String): SemanticLoadResult {
         if (!found && f.module != testModule &&
             try? canonicalPath(f.filename) ?: f.filename == wanted) found = true
     }
+    val main =
+        program.moduleIndex(project.root.name) ?:
+            return semLoadError("unknown module '${project.root.name}'")
     if (!found) {
         // A file under the project that is not one of its sources: analyze it with the root module.
         val bytes = try? readFileBytes(extra) ?: return semLoadError("cannot read '$extra'")
-        val main =
-            program.moduleIndex(project.root.name) ?:
-                return semLoadError("unknown module '${project.root.name}'")
         semAddSource(program, diags, semRelativePath(cwd, extra), bytes, main)
     }
-    return SemanticLoadResult(semanticSnapshotOf(program, diags), "")
+    val snap = semanticSnapshotOf(program, diags)
+    snap.rootModule = main
+    return SemanticLoadResult(snap, "")
 }
 
 private fun semLoadFiles(files: ArrayList<String>): SemanticLoadResult {
@@ -1421,4 +1434,10 @@ fun runRefactorOrganizeImports(paths: List<String>, o: QryOptions) {
     val where = if (p != null) p else if (paths.isEmpty()) "." else paths[0]
     val snap = qryLoad("refactor", o, "organize-imports", where)
     rfReport("organize-imports", refactorOrganizeImports(snap, rfSelectFiles(snap, paths, o)), o)
+}
+
+// `kit refactor signed-bytes`.
+fun runRefactorSignedBytes(o: QryOptions) {
+    val snap = qryLoad("refactor", o, "signed-bytes", o.path ?: ".")
+    rfReport("signed-bytes", refactorSignedBytes(snap), o)
 }
