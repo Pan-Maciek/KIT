@@ -9,29 +9,35 @@ class CallChecker(val body: BodyChecker) {
     private val tc: TypeContext = body.checker.prog.types
     private val scopes: BodyScopes = body.scopes
 
-    internal fun checkArgsList(
-        callLoc: SourceLoc, args: ArrayList<Expr>, params: ArrayList<VarSym>,
-        name: String, ret: SemType
+    // `params` and `paramTypes`: one is given, depending on whether the callee is a declaration
+    // or a function type. Missing arguments of a declaration name the parameter; of a function
+    // type they are numbered.
+    private fun checkArgs(
+        callLoc: SourceLoc, args: ArrayList<Expr>, params: ArrayList<VarSym>?, paramTypes: ArrayList<SemType>?,
+        name: String, ret: SemType, checkExprs: Boolean
     ): SemType {
+        val count = if (params != null) params.size() else paramTypes!!.size()
         var bad = false
         for (i in 0..<args.size()) {
             val a = args[i]
-            val want = if (i < params.size()) params[i].type else null
-            body.checkExpr(a, want)
+            val want = if (i < count) (if (params != null) params[i].type else paramTypes!![i]) else null
+            if (checkExprs) body.checkExpr(a, want)
             if (want != null && !body.require(a, want)) bad = true
             if (a.type.isUnit()) {
                 checker.error(startOf(a), "a Unit value cannot be passed as an argument")
                 bad = true
             }
         }
-        if (args.size() > params.size()) {
-            checker.error(startOf(args[params.size()]),
-                "too many arguments for '$name': expected ${params.size()}, got " +
-                "${args.size()}")
+        if (args.size() > count) {
+            checker.error(startOf(args[count]),
+                "too many arguments for '$name': expected $count, got ${args.size()}")
             bad = true
-        } else if (args.size() < params.size()) {
-            checker.error(callLoc, "no value passed for parameter '${params[args.size()].name}' of '$name' (expected " +
-                "${params.size()} argument${if (params.size() == 1) "" else "s"}, got ${args.size()})")
+        } else if (args.size() < count) {
+            val expected = "$count argument${if (count == 1) "" else "s"}, got ${args.size()}"
+            val message =
+                if (params != null) "no value passed for parameter '${params[args.size()].name}' of '$name' (expected $expected)"
+                else "no value passed for argument #${args.size() + 1} of '$name' (expected $expected)"
+            checker.error(callLoc, message)
             bad = true
         }
         if (bad) return tc.errorT
@@ -40,66 +46,21 @@ class CallChecker(val body: BodyChecker) {
         return ret
     }
 
+    internal fun checkArgsList(
+        callLoc: SourceLoc, args: ArrayList<Expr>, params: ArrayList<VarSym>,
+        name: String, ret: SemType
+    ): SemType = checkArgs(callLoc, args, params, null, name, ret, true)
+
     internal fun checkCheckedArgs(
         callLoc: SourceLoc, args: ArrayList<Expr>, params: ArrayList<VarSym>,
         name: String, ret: SemType
-    ): SemType {
-        var bad = false
-        for (i in 0..<args.size()) {
-            val a = args[i]
-            val want = if (i < params.size()) params[i].type else null
-            if (want != null && !body.require(a, want)) bad = true
-            if (a.type.isUnit()) {
-                checker.error(startOf(a), "a Unit value cannot be passed as an argument")
-                bad = true
-            }
-        }
-        if (args.size() > params.size()) {
-            checker.error(startOf(args[params.size()]),
-                "too many arguments for '$name': expected ${params.size()}, got " +
-                "${args.size()}")
-            bad = true
-        } else if (args.size() < params.size()) {
-            checker.error(callLoc, "no value passed for parameter '${params[args.size()].name}' of '$name' (expected " +
-                "${params.size()} argument${if (params.size() == 1) "" else "s"}, got ${args.size()})")
-            bad = true
-        }
-        if (bad) return tc.errorT
-        for (a in args) if (a.type.isError()) return tc.errorT
-        for (a in args) if (a.type.isNothing()) return tc.nothingT
-        return ret
-    }
+    ): SemType = checkArgs(callLoc, args, params, null, name, ret, false)
 
     internal fun checkFuncCallArgs(
         callLoc: SourceLoc, args: ArrayList<Expr>, fnType: SemType, name: String
     ): SemType {
         val ft = fnType as FuncType
-        val ps = ft.params
-        var bad = false
-        for (i in 0..<args.size()) {
-            val a = args[i]
-            val want = if (i < ps.size()) ps[i] else null
-            body.checkExpr(a, want)
-            if (want != null && !body.require(a, want)) bad = true
-            if (a.type.isUnit()) {
-                checker.error(startOf(a), "a Unit value cannot be passed as an argument")
-                bad = true
-            }
-        }
-        if (args.size() > ps.size()) {
-            checker.error(startOf(args[ps.size()]), "too many arguments for '$name': expected ${ps.size()}, got " +
-                "${args.size()}")
-            bad = true
-        } else if (args.size() < ps.size()) {
-            checker.error(callLoc,
-                "no value passed for argument #${args.size() + 1} of '$name' (expected ${ps.size()} " +
-                "argument${if (ps.size() == 1) "" else "s"}, got ${args.size()})")
-            bad = true
-        }
-        if (bad) return tc.errorT
-        for (a in args) if (a.type.isError()) return tc.errorT
-        for (a in args) if (a.type.isNothing()) return tc.nothingT
-        return ft.ret
+        return checkArgs(callLoc, args, null, ft.params, name, ft.ret, true)
     }
 
     internal fun checkInvoke(inv: InvokeExpr): SemType {
