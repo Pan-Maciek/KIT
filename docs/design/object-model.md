@@ -1,8 +1,8 @@
 # Object model: headers and identity
 
 **Status:** weak identity and the 8-byte header are implemented. `Equatable`/`Hashable` is decided but not implemented.
-Value classes and weak references are design drafts. Design #1 in [roadmap.md](../roadmap.md#design-track).
-Related: [construction.md](construction.md) (constructor functions and object literals, Design #2), and the header
+Value classes and weak references are design drafts ([roadmap.md](../roadmap.md#design-track)).
+Related: [construction.md](construction.md) (constructor functions and object literals), and the header
 and GC layout in [memory.md](../internals/memory.md).
 
 ## 1. Identity
@@ -46,7 +46,7 @@ Limits:
    **hash-on-move** (Lilliput: hash by address until the object first moves, then the GC appends the old address as
    a hidden field; costs 2 flag bits).
 3. **`equals` and `hashCode` move off `Any` (decided, not started).** They go to `Equatable` and
-   `Hashable : Equatable` (the Rust and Swift model), once generic constraints land (Design #3, not started).
+   `Hashable : Equatable` (the Rust and Swift model), once generic constraints land ([constraints.md](constraints.md), not started).
    `===` and `!==` stay built into all classes. This avoids silent reference-equality bugs, unrelated-type
    comparisons through `Any`, and boxing struct arguments to `Any`. Until then `Any.hashCode` traps unless
    overridden, and object-keyed classes supply their own keys.

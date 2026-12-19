@@ -1,8 +1,7 @@
 # Error model: error values and exceptions
 
-**Status: implemented (Phases E1–E6, 2026-12-15).**
-Design #6 in [roadmap.md](../roadmap.md#design-track). Unblocks freezing the
-optimizing T2 ABI.
+**Status: implemented (Phases E1–E6, 2026-12-15).** Deferred items are in §6 and
+[roadmap.md](../roadmap.md).
 
 ## 1. Core principle: two separate mechanisms
 

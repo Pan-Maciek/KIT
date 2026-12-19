@@ -84,14 +84,14 @@ All operations compile against `this` at compile-time offsets:
 - `===` is disallowed, because the value has no independent object.
 - Method calls need a `byref<Stats>` receiver built from `(base = this, offset = stats_off)`. Such methods cannot
   let `this` escape (no returning `this`, no storing it, no upcasting, no `===`). This is the same `scoped` escape
-  rule as `ref struct` and `byref` (Design #4 in [roadmap.md](../roadmap.md#design-track)). The alternative is a
+  rule as `ref struct` and `byref` ([lifetimes.md](lifetimes.md)). The alternative is a
   non-copyable `struct` (§6, question 2).
 
 ---
 
 ## 4. Phases 2-4
 
-1. **Phase 2: zero-copy span views.** `asSpan()` and `asReadOnlySpan()` on inline arrays, landing with Design #4
+1. **Phase 2: zero-copy span views.** `asSpan()` and `asReadOnlySpan()` on inline arrays, landing with scoped types
    (`byref`, `Span<T>`, `ReadOnlySpan<T>`). This unlocks zero-copy I/O and slicing over `String` and user
    inline-array classes.
 2. **Phase 3: fixed-size inline arrays and owned inline helpers.** Settle the fixed-size array syntax (§6,

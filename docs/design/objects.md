@@ -1,7 +1,7 @@
 # Singleton objects (`object`), immortal enums, and enum flattening
 
 **Status:** phases O1 (IR, image, verifier, runtime, JIT) and O2 (the language) are implemented. Enum storage
-flattening (§4) is an open idea. Design #9 in [roadmap.md](../roadmap.md#design-track).
+flattening (§4) is an open idea ([roadmap.md](../roadmap.md)).
 Related: [construction.md](construction.md), [errors.md](errors.md), [traits-and-composition.md](traits-and-composition.md),
 [ir.md](../internals/ir.md), [jit.md](../internals/jit.md), [memory.md](../internals/memory.md).
 
@@ -64,7 +64,7 @@ order, see only earlier properties as plain values, and cannot name `this`, a me
 - Type parameters (`object Box<T>`: a singleton has one instance).
 - Calling it like a constructor (`Zero()`: `is an object: use it without '()'`).
 - `private inline val` array fields (v1 requires a fixed instance size at load time).
-- `lateinit` on a property whose type is a singleton (open, §5).
+- `lateinit` on a property whose type is a singleton (to be lifted, §5).
 
 ### 2.2 Uses, `when`, equality and hashing
 
@@ -132,7 +132,10 @@ The representation is documented where it lives, so this section only points the
 ## 4. Enum flattening (open idea)
 
 **Decided:** arrays and fields of `object` types store a regular 8-byte reference. A 0-byte form for singletons is
-not planned. Only enums are candidates for compact storage.
+not planned. A slot whose static type is exactly a singleton (`class Bar(val foo: Foo)`) carries no information,
+so it is rare in practice. The common case is a slot of a trait type that happens to hold an object
+(`val order: Comparator` holding `NaturalOrder`), and specialising that would need whole-program knowledge.
+Only enums are candidates for compact storage.
 
 Enums with `N = 2..255` could store a 1-byte index, and `Op?` could store `0` for null and `index + 1` otherwise.
 Loads then compute `base + idx * stride` with no table load. Enums with `N = 256..65535` would use 2 bytes.
@@ -155,9 +158,10 @@ Loads then compute `base + idx * stride` with no table load. Enums with `N = 256
 
 ## 5. Open questions
 
-1. **`lateinit` of a singleton type.** Sema still rejects it: `'lateinit' cannot hold 'X': it has one instance,
-   which needs no storage`. That reason is gone, because singleton storage is now a regular reference, so a
-   `lateinit` singleton field would be null until set, like any reference. Decide whether to allow it or to keep
-   the rejection for another reason. A type parameter later bound to a singleton (`lateinit var x: T` with
-   `T = Zero`) is unchecked for the same reason.
-2. **Enum flattening (§4):** is it worth building, and should the uninitialized encoding be reserved?
+1. **Enum flattening (§4):** is it worth building, and should the uninitialized encoding be reserved?
+
+**Decided: `lateinit` of a singleton type is allowed** (to do: sema still rejects it with
+`'lateinit' cannot hold 'X': it has one instance, which needs no storage`, tested in
+`tests/diagnostics/ObjectsDiagnosticsTest.kit`). Singleton storage is a regular reference, so a `lateinit`
+singleton field is null until set like any other, and dropping the special case also covers a type parameter
+later bound to a singleton.

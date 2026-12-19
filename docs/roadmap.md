@@ -54,13 +54,14 @@ Open designs, ordered by leverage and dependencies. Settle each before building 
 | # | Design | State | Unblocks | Docs |
 |---|---|---|---|---|
 | 1 | **Construction follow-ups:** verifier construction rule, `lateinit` as an IR field kind, fill-at-creation array constructors (`Array.fill`/`resize`/`of`), drop `defaultValue<T>()` from collections. Construction cycles are an open question. | Agreed, not started | Removes null checks on non-null fields | [construction.md](design/construction.md) |
-| 2 | **Value classes**, `Equatable`/`Hashable` (remove `equals`/`hashCode` from `Any`), weak references | Draft | Flattening, generic equality | [object-model.md](design/object-model.md) |
-| 3 | **Constraints & generic math:** named constraints, implicit interfaces, `NonNull`, `Map` key/value bounds, static trait members | Direction decided, syntax illustrative | #2, std collections | [constraints.md](design/constraints.md), [nullability.md](language/nullability.md) |
-| 4 | **Struct traits, boxed-mutation policy & byrefs:** unboxed constrained `call.t`, defensive copies on boxes, `ref`/`inout` params, `readonly struct`, scoped types with lexical escape rules | Planned | `Span<T>`, `StringView`, tuple → `readonly struct` | [structs.md](design/structs.md), [lifetimes.md](design/lifetimes.md), [spans.md](design/spans.md) |
-| 5 | **`indy` & reflection/metadata scope:** `CallSite` bootstrap protocol, which metadata survives tree shaking | Partial design | Metadata-root passes | [ir.md planned extensions](internals/ir.md) |
-| 6 | **Language foundations for a JIT written in Kit:** regions and arenas, inferred region arguments, contracts/purity, no-managed-allocation effect, host encoder with caller-owned output | Draft | Self-hosted JIT | [self-hosted-jit.md](design/self-hosted-jit.md), [lifetimes.md](design/lifetimes.md), [allocators.md](design/allocators.md), [context.md](design/context.md), [proofs.md](design/proofs.md) |
-| 7 | **Native pointers:** typed single-object pointers, managed owners with synchronous `free()`, scoped native arrays | Draft | C interop later slices | [pointers.md](design/pointers.md) |
-| 8 | **Compressed references** — conflicts with ZGC colored pointers; decide encoding first | Proposal | Smaller heap | [compressed-refs.md](design/compressed-refs.md) |
+| 2 | **Scoped types & arenas — allocate less (current focus):** scoped classes and structs with lexical escape rules, `ref`/`inout` params, reusable arena regions, inferred region arguments, borrowed views (`Span<T>`) | Draft | Less GC allocation, `Span<T>`/`StringView`, self-hosted JIT | [lifetimes.md](design/lifetimes.md), [allocators.md](design/allocators.md), [context.md](design/context.md), [spans.md](design/spans.md) |
+| 3 | **Value classes**, `Equatable`/`Hashable` (remove `equals`/`hashCode` from `Any`), weak references | Draft | Flattening, generic equality | [object-model.md](design/object-model.md) |
+| 4 | **Constraints & generic math:** named constraints, implicit interfaces, `NonNull`, `Map` key/value bounds, static trait members | Direction decided, syntax illustrative | #3, std collections | [constraints.md](design/constraints.md), [nullability.md](language/nullability.md) |
+| 5 | **Struct traits & boxed-mutation policy:** unboxed constrained `call.t`, defensive copies on boxes, `readonly struct`, tuple → `readonly struct` | Planned | Generic code over structs | [structs.md](design/structs.md) |
+| 6 | **Rest of the JIT-in-Kit foundations:** contracts/purity, no-managed-allocation effect, host encoder with caller-owned output | Draft | Self-hosted JIT | [self-hosted-jit.md](design/self-hosted-jit.md), [proofs.md](design/proofs.md) |
+| 7 | **`indy` & reflection/metadata scope:** `CallSite` bootstrap protocol, which metadata survives tree shaking | Partial design | Metadata-root passes | [ir.md planned extensions](internals/ir.md) |
+| 8 | **Native pointers:** typed single-object pointers, managed owners with synchronous `free()`, scoped native arrays | Draft | C interop later slices | [pointers.md](design/pointers.md) |
+| — | **Deferred to the future GC work:** ZGC stages 2–5 and compressed references. They conflict (colored pointers vs 32-bit refs) and are decided together then. | Proposals | — | [design.md](design/design.md#gc-a-zgc-style-collector), [compressed-refs.md](design/compressed-refs.md) |
 | — | Not designed yet: tagged unions / general union types; function references `::foo`, labels and non-local returns, local functions; `finally`/`defer`, error-return traces, storable `E!T`; remote deps, lockfiles, bundle signing | — | — | [errors.md §6](design/errors.md), [modules.md](design/modules.md) |
 
 ---
@@ -119,7 +120,7 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
 13. **Observability O1:** structured JIT report, `--perf-map`, live `--heap-summary`
     ([observability.md](design/observability.md)). *Easy–Medium.*
 14. **Green threads (N:1):** per-task stacks, safepoint polls at calls and back-edges, `spawn` +
-    channels; coordinate task context with Design #6. *Hard.*
+    channels; coordinate task context with Design #2 (inferred regions). *Hard.*
 15. **C interop later slices:** structs by value, narrow ints, variadics, callbacks, buffer
     slices and ownership transfer ([c-interop.md](design/c-interop.md)); dynamic linking deferred.
     *Medium–Very Hard.*
@@ -128,11 +129,11 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
 
 | Work | Waits on | Docs |
 |---|---|---|
-| Value classes, weak references, objects O3 (1-byte enum/nullable flattening) | Design #2 | [object-model.md](design/object-model.md), [objects.md](design/objects.md) |
-| Inline fields Phases 2–4 (span views, fixed-size arrays, transitive inline) | Designs #2, #4 | [inline-fields.md](design/inline-fields.md) |
-| Struct traits, `ref` params, `readonly struct`, scoped types, `Span<T>`, `StringView` | Designs #3, #4, #6 | [lifetimes.md](design/lifetimes.md), [spans.md](design/spans.md) |
+| Value classes, weak references, objects O3 (1-byte enum/nullable flattening) | Design #3 | [object-model.md](design/object-model.md), [objects.md](design/objects.md) |
+| Inline fields Phases 2–4 (span views, fixed-size arrays, transitive inline) | Designs #2, #3 | [inline-fields.md](design/inline-fields.md) |
+| Scoped types, arenas, `ref` params, `Span<T>`, `StringView`; struct traits, `readonly struct` | Design #2; Designs #4, #5 | [lifetimes.md](design/lifetimes.md), [spans.md](design/spans.md) |
 | Prebaked MethodTables & mmap-able image | — (needs design pass) | [image.md §3](internals/image.md#3-future-an-mmap-able-image) |
-| Metadata-root passes | Design #5 | [ir.md](internals/ir.md) |
+| Metadata-root passes | Design #7 | [ir.md](internals/ir.md) |
 | Observability O2–O4 (`.kprof`, `.kheap`, `kit debug`), `kit build --pgo` | O1; green threads for full debugging | [observability.md](design/observability.md) |
 | Cross-block register allocation, escape analysis, vectorization, struct SROA | Green threads | [jit-optimizations.md](internals/jit-optimizations.md) |
 | ZGC stages 2–5 (regions → concurrent mark → concurrent relocation → generations), tearing prevention | Safepoint polls | [design.md](design/design.md), [object-model.md](design/object-model.md) |
@@ -163,7 +164,7 @@ Cross-cutting questions without a single owning doc. Per-design questions stay i
 
 ## Self-hosted JIT milestones
 
-After Design #6, follow the [delivery plan](design/self-hosted-jit.md):
+After Designs #2 and #6, follow the [delivery plan](design/self-hosted-jit.md):
 
 1. Build the [Kit assembler](design/assembler.md) and baseline it against C++ using T0
    precompilation, covering the whole JIT including cold paths.

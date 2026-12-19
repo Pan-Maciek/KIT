@@ -1,8 +1,8 @@
 # Construction: constructor functions, object literals, always-set storage
 
 **Status:** the construction rules in §1 are implemented. §3 (the verifier rule, `lateinit` as an IR field
-kind, fill-at-creation arrays) is an agreed design, not implemented. Design #1 in
-[roadmap.md](../roadmap.md#design-track).
+kind, fill-at-creation arrays) is an agreed design, not implemented
+([roadmap.md](../roadmap.md#design-track)).
 Related: [inline-fields.md](inline-fields.md), [objects.md](objects.md), [object-model.md](object-model.md),
 the load checks in [ir.md](../internals/ir.md#nullability), and
 [nullability.md](../language/nullability.md).
