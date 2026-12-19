@@ -511,7 +511,7 @@ class Loader {
     return classes;
   }
 
-  std::vector<StructInfo> read_structs(std::span<const uint8_t> data) {
+  std::vector<StructInfo> read_structs(std::span<const uint8_t> data, uint32_t version) {
     Reader r(data, "structs");
     std::vector<StructInfo> structs(r.count(24, "struct"));
     for (StructInfo& st : structs) {
@@ -529,6 +529,7 @@ class Loader {
       }
       st.meta = read_meta(r);
       st.type_params = read_type_params(r);
+      if (version >= 34 && r.u8() != 0) corrupt(std::format("struct '{}': invalid packed flags", st.name));
     }
     expect_end(r);
     return structs;
@@ -705,7 +706,7 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
   uint32_t section_count = h.u32();
   uint32_t reserved = h.u32();
   uint64_t checksum = h.u64();
-  if (version != kFormatVersion)
+  if (!reads_format_version(version))
     return std::unexpected(std::format("unsupported image format version {} (this kit reads version {})", version,
                                        kFormatVersion));
   if (options.verify_checksum && checksum != image_checksum(bytes))
@@ -740,7 +741,7 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
     l.read_types(*known[static_cast<uint32_t>(SectionKind::Types)]);
     l.read_refs(*known[static_cast<uint32_t>(SectionKind::Refs)]);
     m.modules = l.read_modules(*known[static_cast<uint32_t>(SectionKind::Modules)]);
-    m.structs = l.read_structs(*known[static_cast<uint32_t>(SectionKind::Structs)]);
+    m.structs = l.read_structs(*known[static_cast<uint32_t>(SectionKind::Structs)], version);
     m.globals = l.read_globals(*known[static_cast<uint32_t>(SectionKind::Globals)], m.entry);
     m.classes = l.read_classes(*known[static_cast<uint32_t>(SectionKind::Classes)]);
     m.functions = l.read_functions(*known[static_cast<uint32_t>(SectionKind::Functions)]);

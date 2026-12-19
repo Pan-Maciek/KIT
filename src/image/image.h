@@ -16,8 +16,9 @@
 
 namespace kit::image {
 
-// Constrained integer widths added in version 33. Reserve version 1 for the stable format.
-inline constexpr uint32_t kFormatVersion = 33;
+// Packed struct flags added in version 34. Reserve version 1 for the stable format.
+inline constexpr uint32_t kFormatVersion = 34;
+inline constexpr bool reads_format_version(uint32_t version) { return version == kFormatVersion || version == 33; }
 inline constexpr char kMagic[8] = {'K', 'I', 'T', 'I', 'M', 'G', '\0', '\0'};
 inline constexpr std::size_t kHeaderSize = 32;
 inline constexpr std::size_t kSectionEntrySize = 24;

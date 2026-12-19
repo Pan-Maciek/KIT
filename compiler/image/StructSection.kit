@@ -24,6 +24,7 @@ fun structsSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
         }
         writeMeta(sink, tables, s.meta)
         writeTypeParams(sink, tables, s.typeParams)
+        sink.u8(0)
     }
     return sink.toImmutableArray()
 }

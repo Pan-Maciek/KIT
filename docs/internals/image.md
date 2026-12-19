@@ -1,9 +1,9 @@
 # kit module images and self-contained executables
 
-The prototype uses **format version 33** for every image and executable footer.
-Both readers reject any other version. Version 1 is reserved for the stable language.
+The prototype uses **format version 34** for every image and executable footer.
+Both readers also accept version 33 during the seed transition. Version 1 is reserved for the stable language.
 When the layout changes, rebuild images and regenerate the bootstrap seed. Version 32
-added source positions to function records; version 33 adds constrained integer widths.
+added source positions to function records; version 33 added constrained integer widths. Version 34 adds a flags byte after each struct record. During the transition every flags byte is zero.
 Module versions in the Modules section are independent of this format number.
 
 [The compiler](../../compiler/image) writes and reads images. The native runtime
@@ -44,7 +44,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, currently 33) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 34) |
 | 12 | `u32` | flags: bit 0 = module part (below); other bits must be 0 |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |

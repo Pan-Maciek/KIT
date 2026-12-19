@@ -715,7 +715,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
         return out
     }
 
-    fun readStructs(sec: ImgSectionEntry): ArrayList<ImgStruct> {
+    fun readStructs(sec: ImgSectionEntry, version: UInt): ArrayList<ImgStruct> {
         val r = sectionReader(sec, "structs")
         val n = r.count(24, "struct")
         val out = ArrayList<ImgStruct>()
@@ -737,6 +737,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             val meta = readMeta(r)
             val st = ImgStruct(name, size, align, equalsFn, hashFn, fields, meta)
             st.typeParams = readTypeParams(r, 0)
+            if (version >= 34u && r.u8() != 0) corrupt("struct '$name': invalid packed flags")
             out.add(st)
         }
         r.expectEnd()
@@ -1075,7 +1076,7 @@ private fun decodeImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): I
     val reserved = h.u32()
     val checksum = h.u64()
 
-    if (version != kFormatVersion) {
+    if (!readsFormatVersion(version)) {
         return ImageError("unsupported image format version $version (this kit reads version $kFormatVersion)")
     }
     val checksumOk = checksum == imageChecksum(bytes)
@@ -1119,7 +1120,7 @@ private fun decodeImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): I
     loader.readTypes(known[SectionKind.Types.ordinal]!!)
     loader.readRefs(known[SectionKind.Refs.ordinal]!!)
     val modules = loader.readModules(known[SectionKind.Modules.ordinal]!!)
-    val structs = loader.readStructs(known[SectionKind.Structs.ordinal]!!)
+    val structs = loader.readStructs(known[SectionKind.Structs.ordinal]!!, version)
     val globals = loader.readGlobals(known[SectionKind.Globals.ordinal]!!)
     val classes = loader.readClasses(known[SectionKind.Classes.ordinal]!!)
     val functions = loader.readFunctions(known[SectionKind.Functions.ordinal]!!)
