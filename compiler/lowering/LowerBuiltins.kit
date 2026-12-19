@@ -173,6 +173,112 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
         out.wrapWidth(dst, to)
     }
 
+    private fun integerBits(t: SemType): Int = if (t is WidthType) t.width else when (t.kind) {
+        SemTypeKind.Byte, SemTypeKind.UByte -> 8
+        SemTypeKind.Short, SemTypeKind.UShort -> 16
+        SemTypeKind.Int, SemTypeKind.UInt -> 32
+        else -> 64
+    }
+
+    // The bounds of a `bits`-wide integer, for widths 1 to 64.
+    private fun minValue(bits: Int, unsigned: Boolean): Long = if (unsigned) 0L else -1L shl (bits - 1)
+
+    private fun maxValue(bits: Int, unsigned: Boolean): ULong {
+        val max = (-1L ushr (64 - bits)).toULong()
+        return if (unsigned) max else max shr 1
+    }
+
+    // A Bool register telling whether the integer `r` of type `from` is a value
+    // of `to`, or "" if every value of `from` is. It compares in 64 bits of the
+    // source's signedness, before any bits are dropped.
+    private fun emitRangeTest(r: String, from: SemType, to: SemType): String {
+        val srcUnsigned = from.isUnsigned()
+        val srcBits = integerBits(from)
+        val dstBits = integerBits(to)
+        val dstMin = minValue(dstBits, to.isUnsigned())
+        val dstMax = maxValue(dstBits, to.isUnsigned())
+        val low = minValue(srcBits, srcUnsigned) < dstMin
+        val high = maxValue(srcBits, srcUnsigned) > dstMax
+        if (!low && !high) return ""
+        val ok = out.temp(IrPrim.Bool)
+        if (srcUnsigned) {
+            val wide = out.temp(IrPrim.U64)
+            emitToULong(wide, r, from.kind)
+            out.eBinaryImm(irOp(Opcode.Le, TypeKind.U64), ok, wide, IrIntImm.unsigned(dstMax.toLong()))
+            return ok
+        }
+        val wide = out.temp(IrPrim.I64)
+        emitToLong(wide, r, from.kind)
+        if (low) out.eBinaryImm(irOp(Opcode.Ge, TypeKind.I64), ok, wide, IrIntImm(dstMin))
+        if (high) {
+            // Below the source's own maximum, so it is a Long too.
+            val below = if (low) out.temp(IrPrim.Bool) else ok
+            out.eBinaryImm(irOp(Opcode.Le, TypeKind.I64), below, wide, IrIntImm(dstMax.toLong()))
+            if (low) out.eBinary(irOp(Opcode.And, TypeKind.Bool), ok, ok, below)
+        }
+        return ok
+    }
+
+    private fun emitCastFault(to: SemType) {
+        val text = "integer value out of range for ${to.baseName()}"
+        val cls = lowerer.prog.arithmeticClass
+        if (cls == null) {
+            out.emitTrap(text)
+            return
+        }
+        val message = out.temp(IrPrim.string())
+        out.emit(IrConst(message, irOp(Opcode.ConstStr), IrStrImm(text)))
+        val obj = out.temp(cls.type)
+        val args = ArrayList<String>()
+        args.add(message)
+        lowerer.calls.emitCall(cls.ctor!!, obj, args)
+        out.emitTerm(IrThrow(obj))
+    }
+
+    // The optional `dst` = `r` converted to `to`.
+    private fun emitLiftedConversion(dst: String, r: String, k: SemTypeKind, to: SemType) {
+        val value = out.temp(to)
+        emitIntegerConversion(value, r, k, to)
+        out.eUnary(irOp(Opcode.OptLift), dst, value)
+    }
+
+    // `n as T` throws `ArithmeticException` if `n` is not a value of `T`;
+    // `n as? T` is null then.
+    internal fun genCheckedCast(e: CastExpr, dst: String) {
+        val from = e.operand.type
+        val to = e.targetType!!
+        val r = lowerer.lower(e.operand)
+        val ok = emitRangeTest(r, from, to)
+        if (!e.safe) {
+            if (!ok.isEmpty()) {
+                val fits = out.newBlock("fits")
+                val fault = out.newBlock("outofrange")
+                out.emitBr(ok, fits, fault)
+                out.switchTo(fault)
+                emitCastFault(to)
+                out.switchTo(fits)
+            }
+            if (!dst.isEmpty()) emitIntegerConversion(dst, r, from.kind, to)
+            return
+        }
+        if (dst.isEmpty()) return
+        if (ok.isEmpty()) {
+            emitLiftedConversion(dst, r, from.kind, to)
+            return
+        }
+        val fits = out.newBlock("fits")
+        val fail = out.newBlock("castnull")
+        val end = out.newBlock("endcast")
+        out.emitBr(ok, fits, fail)
+        out.switchTo(fits)
+        emitLiftedConversion(dst, r, from.kind, to)
+        out.emitJmp(end)
+        out.switchTo(fail)
+        out.emit(IrNullary(dst, irOp(Opcode.OptNone)))
+        out.emitJmp(end)
+        out.switchTo(end)
+    }
+
     internal fun genBuiltinCall(c: CallExpr, bt: CallBuiltin, dst: String) {
         when (bt.kind) {
             Builtin.TruncateWidth -> {
@@ -349,12 +455,14 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
     }
 
     private fun emitWidthShift(m: MemberCallExpr, r: String, dst: String, t: WidthType) {
+        // The receiver of a safe call is nullable; `r` holds its present value.
+        val value = lowerer.prog.types.nonNull(t)
         val op = bitwiseOp(m.builtin, t.kind)
         val arg = m.args[0]
         var src = r
         if (m.builtin == Builtin.Ushr) {
             // Logical right shift must not pull the carrier's sign bits in.
-            src = out.temp(t)
+            src = out.temp(value)
             out.eBinaryImm(irOp(Opcode.And, arithMod(t.kind)), src, r, IrIntImm(-1L ushr (64 - t.width)))
         }
         if (arg is IntLitExpr) {
@@ -363,7 +471,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
             out.eBinaryImm(op, dst, src, IrIntImm(n))
         } else {
             val n = widthShiftCount(arg, t.width)
-            val count = if (t.kind == SemTypeKind.Int) n else out.temp(t)
+            val count = if (t.kind == SemTypeKind.Int) n else out.temp(value)
             if (t.kind == SemTypeKind.UInt) emitToUInt(count, n, SemTypeKind.Int)
             else if (t.kind == SemTypeKind.ULong) emitToULong(count, n, SemTypeKind.Int)
             else if (t.kind == SemTypeKind.Long) emitToLong(count, n, SemTypeKind.Int)

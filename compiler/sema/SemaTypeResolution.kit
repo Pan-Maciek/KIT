@@ -31,9 +31,9 @@ class TypeResolution(val checker: Checker) {
 
     internal fun resolveLocalType(tn: TypeNode): SemType {
         val width = constrainedWidth(tn.name)
-        if (width == 0 || tn.nullable || !tn.args.isEmpty()) return resolveType(tn)
+        if (width == 0 || !tn.args.isEmpty()) return resolveType(tn)
         checker.analysis?.typeUse(tn, noSpan())
-        return tc.widthType(width, tn.name.startsWith("U"))
+        return tc.widthType(width, tn.name.startsWith("U"), tn.nullable)
     }
 
     fun resolveType(tn: TypeNode): SemType {
@@ -327,7 +327,7 @@ class TypeResolution(val checker: Checker) {
             return envT
         }
         if (constrainedWidth(n) != 0) {
-            checker.error(tn.loc, "$n is only supported as a non-nullable local type")
+            checker.error(tn.loc, "$n is only supported as a local variable type")
             return tc.errorT
         }
         val arrayKind = arrayKindOf(n)

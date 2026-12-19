@@ -1,0 +1,225 @@
+// Checked integer casts: `as` throws ArithmeticException and `as?` gives null when
+// the mathematical value is not a value of the target. Widths 8, 16, 32 and 64
+// are the standard integer types.
+
+package language.width_casts
+
+import kit.core.*
+import kit.test.*
+
+private val kLongMax = 9223372036854775807L
+private val kLongMin = -9223372036854775807L - 1L
+private val kULongMax = 18446744073709551615uL
+
+// `cast` from a Long and from a ULong to a signed target with the range min..max.
+private fun signedTarget(min: Long, max: Long, cast: (Long) -> Long?, unsigned: (ULong) -> Long?) {
+    assertThat(cast(min) == min).isTrue()
+    assertThat(cast(max) == max).isTrue()
+    assertThat(cast(0L) == 0L).isTrue()
+    assertThat(cast(-1L) == -1L).isTrue()
+    if (min != kLongMin) {
+        assertThat(cast(min - 1L) == null).isTrue()
+        assertThat(cast(kLongMin) == null).isTrue()
+    }
+    if (max != kLongMax) {
+        assertThat(cast(max + 1L) == null).isTrue()
+        assertThat(cast(kLongMax) == null).isTrue()
+    }
+    assertThat(unsigned(0uL) == 0L).isTrue()
+    assertThat(unsigned(max.toULong()) == max).isTrue()
+    assertThat(unsigned(max.toULong() + 1uL) == null).isTrue()
+    assertThat(unsigned(kULongMax) == null).isTrue()
+}
+
+// The same for an unsigned target with the range 0..max (below 64 bits).
+private fun unsignedTarget(max: Long, cast: (Long) -> Long?, unsigned: (ULong) -> Long?) {
+    assertThat(cast(0L) == 0L).isTrue()
+    assertThat(cast(max) == max).isTrue()
+    assertThat(cast(-1L) == null).isTrue()
+    assertThat(cast(kLongMin) == null).isTrue()
+    if (max != kLongMax) {
+        assertThat(cast(max + 1L) == null).isTrue()
+        assertThat(cast(kLongMax) == null).isTrue()
+    }
+    assertThat(unsigned(0uL) == 0L).isTrue()
+    assertThat(unsigned(max.toULong()) == max).isTrue()
+    assertThat(unsigned(max.toULong() + 1uL) == null).isTrue()
+    assertThat(unsigned(kULongMax) == null).isTrue()
+}
+
+@Test
+fun signedTargetsAtEveryBoundary() {
+    signedTarget(-1L, 0L, { v -> (v as? Int1)?.toLong() }, { v -> (v as? Int1)?.toLong() })
+    signedTarget(-4L, 3L, { v -> (v as? Int3)?.toLong() }, { v -> (v as? Int3)?.toLong() })
+    signedTarget(-64L, 63L, { v -> (v as? Int7)?.toLong() }, { v -> (v as? Int7)?.toLong() })
+    signedTarget(-128L, 127L, { v -> (v as? Int8)?.toLong() }, { v -> (v as? Int8)?.toLong() })
+    signedTarget(-256L, 255L, { v -> (v as? Int9)?.toLong() }, { v -> (v as? Int9)?.toLong() })
+    signedTarget(-4096L, 4095L, { v -> (v as? Int13)?.toLong() }, { v -> (v as? Int13)?.toLong() })
+    signedTarget(-32768L, 32767L, { v -> (v as? Int16)?.toLong() }, { v -> (v as? Int16)?.toLong() })
+    signedTarget(-1073741824L, 1073741823L, { v -> (v as? Int31)?.toLong() }, { v -> (v as? Int31)?.toLong() })
+    signedTarget(-2147483648L, 2147483647L, { v -> (v as? Int32)?.toLong() }, { v -> (v as? Int32)?.toLong() })
+    signedTarget(-4294967296L, 4294967295L, { v -> (v as? Int33)?.toLong() }, { v -> (v as? Int33)?.toLong() })
+    signedTarget(-4611686018427387904L, 4611686018427387903L,
+        { v -> (v as? Int63)?.toLong() }, { v -> (v as? Int63)?.toLong() })
+    signedTarget(kLongMin, kLongMax, { v -> (v as? Int64)?.toLong() }, { v -> (v as? Int64)?.toLong() })
+}
+
+@Test
+fun unsignedTargetsAtEveryBoundary() {
+    unsignedTarget(1L, { v -> (v as? UInt1)?.toLong() }, { v -> (v as? UInt1)?.toLong() })
+    unsignedTarget(7L, { v -> (v as? UInt3)?.toLong() }, { v -> (v as? UInt3)?.toLong() })
+    unsignedTarget(127L, { v -> (v as? UInt7)?.toLong() }, { v -> (v as? UInt7)?.toLong() })
+    unsignedTarget(255L, { v -> (v as? UInt8)?.toLong() }, { v -> (v as? UInt8)?.toLong() })
+    unsignedTarget(511L, { v -> (v as? UInt9)?.toLong() }, { v -> (v as? UInt9)?.toLong() })
+    unsignedTarget(8191L, { v -> (v as? UInt13)?.toLong() }, { v -> (v as? UInt13)?.toLong() })
+    unsignedTarget(65535L, { v -> (v as? UInt16)?.toLong() }, { v -> (v as? UInt16)?.toLong() })
+    unsignedTarget(2147483647L, { v -> (v as? UInt31)?.toLong() }, { v -> (v as? UInt31)?.toLong() })
+    unsignedTarget(4294967295L, { v -> (v as? UInt32)?.toLong() }, { v -> (v as? UInt32)?.toLong() })
+    unsignedTarget(8589934591L, { v -> (v as? UInt33)?.toLong() }, { v -> (v as? UInt33)?.toLong() })
+    unsignedTarget(kLongMax, { v -> (v as? UInt63)?.toLong() }, { v -> (v as? UInt63)?.toLong() })
+    // 64 bits: every non-negative Long and every ULong.
+    val signed = { v: Long -> (v as? UInt64)?.toULong() }
+    val unsigned = { v: ULong -> (v as? UInt64)?.toULong() }
+    assertThat(signed(0L) == 0uL).isTrue()
+    assertThat(signed(kLongMax) == 9223372036854775807uL).isTrue()
+    assertThat(signed(-1L) == null).isTrue()
+    assertThat(signed(kLongMin) == null).isTrue()
+    assertThat(unsigned(kULongMax) == kULongMax).isTrue()
+}
+
+private fun narrowSources(i: Int) {
+    val byte = (i - 1).toByte()                          // -1
+    val ubyte = (i + 255).toUByte()                      // 255
+    val short = (i - 300).toShort()                      // -300
+    val ushort = (i + 65535).toUShort()                  // 65535
+    val uint = (i - 1).toUInt()                          // 4294967295
+    assertThat((byte as? UInt64) == null).isTrue()
+    assertThat((byte as Int1).toInt()).isEqualTo(-1)
+    assertThat((byte as Int64)).isEqualTo(-1L)
+    assertThat((ubyte as? Int8) == null).isTrue()
+    assertThat((ubyte as Int9).toInt()).isEqualTo(255)
+    assertThat((ubyte as? UInt7) == null).isTrue()
+    assertThat((ubyte as Int16).toInt()).isEqualTo(255)
+    assertThat((short as? UInt9) == null).isTrue()
+    assertThat((short as? Int9) == null).isTrue()
+    assertThat((short as Int13).toInt()).isEqualTo(-300)
+    assertThat((ushort as? Int16) == null).isTrue()
+    assertThat((ushort as UInt16).toInt()).isEqualTo(65535)
+    assertThat((ushort as Int31).toInt()).isEqualTo(65535)
+    assertThat((uint as? Int32) == null).isTrue()
+    assertThat((uint as? UInt31) == null).isTrue()
+    assertThat((uint as Int33).toLong()).isEqualTo(4294967295L)
+    assertThat((uint as UInt33).toLong()).isEqualTo(4294967295L)
+    assertThat((i as Int64)).isEqualTo(0L)
+}
+
+private fun widthSources(i: Int) {
+    val u13: UInt13 = truncate<UInt13>(i + 4096)
+    assertThat((u13 as? Int13) == null).isTrue()
+    assertThat((u13 as Int14).toInt()).isEqualTo(4096)
+    assertThat((truncate<UInt13>(i + 4095) as Int13).toInt()).isEqualTo(4095)
+    val s13: Int13 = truncate<Int13>(i - 1)
+    assertThat((s13 as? UInt13) == null).isTrue()
+    assertThat((s13 as? UInt64) == null).isTrue()
+    assertThat((s13 as Int3).toInt()).isEqualTo(-1)
+    val s63: Int63 = truncate<Int63>(i - 1)
+    assertThat((s63 as? UInt63) == null).isTrue()
+    val u63: UInt63 = truncate<UInt63>(i - 1)            // 2^63 - 1
+    assertThat((u63 as? Int63) == null).isTrue()
+    assertThat((u63 as Int64)).isEqualTo(kLongMax)
+    val u33: UInt33 = truncate<UInt33>(i - 1)
+    assertThat((u33 as? Int32) == null).isTrue()
+    assertThat((u33 as? Int33) == null).isTrue()
+    assertThat((u33 as Int34).toLong()).isEqualTo(8589934591L)
+    val bit: UInt1 = truncate<UInt1>(i + 1)
+    assertThat((bit as? Int1) == null).isTrue()
+    assertThat((bit as Int2).toInt()).isEqualTo(1)
+    val sign: Int1 = truncate<Int1>(i + 1)
+    assertThat((sign as? UInt1) == null).isTrue()
+}
+
+private val kZero = arrayOf<Int>(0)
+
+@Test
+fun narrowAndConstrainedSources() {
+    for (i in 0..<4000) {
+        narrowSources(kZero[0])
+        widthSources(kZero[0])
+    }
+}
+
+private fun fault(value: Long): String {
+    var kept: UInt3 = 5
+    try {
+        kept = value as UInt3
+    } catch (e: ArithmeticException) {
+        return "${e.message} (kept ${kept.toInt()})"
+    }
+    return "ok ${kept.toInt()}"
+}
+
+@Test
+fun checkedCastFaults() {
+    assertThat(fault(0L)).isEqualTo("ok 0")
+    assertThat(fault(7L)).isEqualTo("ok 7")
+    assertThat(fault(8L)).isEqualTo("integer value out of range for UInt3 (kept 5)")
+    assertThat(fault(-1L)).isEqualTo("integer value out of range for UInt3 (kept 5)")
+    assertThat(captureOutput {
+        val big = 9223372036854775808uL
+        try { println(big as Int64) } catch (e: ArithmeticException) { println(e.message) }
+        try { println(-1 as Int1) } catch (e: ArithmeticException) { println(e.message) }
+        try { println(1 as Int1) } catch (e: ArithmeticException) { println(e.message) }
+        try { println(-129 as Int8) } catch (e: ArithmeticException) { println(e.message) }
+        try { println(256 as Byte) } catch (e: ArithmeticException) { println(e.message) }
+        try { println(-1 as UInt64) } catch (e: ArithmeticException) { println(e.message) }
+        try { println(4294967296L as Int33) } catch (e: ArithmeticException) { println(e.message) }
+    }).isEqualTo(
+        "integer value out of range for Long\n" +
+        "-1\n" +
+        "integer value out of range for Int1\n" +
+        "integer value out of range for Byte\n" +
+        "integer value out of range for Byte\n" +
+        "integer value out of range for ULong\n" +
+        "integer value out of range for Int33\n"
+    )
+}
+
+@Test
+fun uncheckedResultsAreStillChecked() {
+    var i = 6
+    (i++) as UInt3                                       // unused, evaluated once
+    (i++) as? UInt3
+    assertThat(i).isEqualTo(8)
+    var threw = false
+    try {
+        (i++) as UInt3
+    } catch (e: ArithmeticException) {
+        threw = true
+    }
+    assertThat(threw).isTrue()
+    assertThat(i).isEqualTo(9)
+}
+
+@Test
+fun checkedCastsInHotLoops() {
+    var sum = 0L
+    var faults = 0
+    var absent = 0
+    var wrapped: Int7 = 0
+    for (i in 0..<60000) {
+        val n = i % 20 - 10                              // -10..9
+        try {
+            sum += (n as Int3).toLong()
+        } catch (e: ArithmeticException) {
+            faults++
+        }
+        val u = n as? UInt3
+        if (u != null) sum += u.toLong() else absent++
+        wrapped += (n as Int5) as Int7
+    }
+    // Per period of 20: -4..3 fit Int3, 0..7 fit UInt3, and all fit Int5.
+    assertThat(sum).isEqualTo(3000L * (-4L + 28L))
+    assertThat(faults).isEqualTo(3000 * 12)
+    assertThat(absent).isEqualTo(3000 * 12)
+    assertThat(wrapped.toInt()).isEqualTo((3000 * -10 % 128 + 128 + 64) % 128 - 64)
+}

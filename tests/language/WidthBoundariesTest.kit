@@ -1,0 +1,1678 @@
+// Wrapping arithmetic at the boundaries of each constrained width, once with
+// literal operands (which the JIT may fold) and once with operands loaded at
+// run time. The expected values were computed with unbounded integers.
+
+package language.width_boundaries
+
+import kit.core.*
+import kit.test.*
+
+// Array elements are not constants to the compiler.
+private val inputs: Array<Long> = arrayOf<Long>(0L, 1L, -1L)
+
+private fun load(value: Long, i: Int): Long = value + inputs[i % 1]
+
+private fun same(actual: Array<Long>, expected: Array<Long>) {
+    assertThat(actual.size).isEqualTo(expected.size)
+    for (i in actual.indices) {
+        if (actual[i] != expected[i]) assertThat("$i: ${actual[i]}").isEqualTo("$i: ${expected[i]}")
+    }
+}
+
+private fun signed1Constant(i: Int): Array<Long> {
+    val lo: Int1 = -1
+    val hi: Int1 = 0
+    val one = truncate<Int1>(1)
+    val minus = truncate<Int1>(-1)
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 0).toLong(),
+        (lo shr 1).toLong(),
+        (-lo).toLong(),
+        (lo / minus).toLong(),
+        (lo % minus).toLong(),
+        ((lo / minus) / minus).toLong(),
+        (lo ushr 1).toLong(),
+        (hi shr -1).toLong(),
+        (truncate<Int1>(hi.toLong() + 1L)).toLong(),
+        (truncate<Int1>(lo.toLong() - 1L)).toLong(),
+        (hi as Int1).toLong(),
+        (lo as Int1).toLong()
+    )
+}
+
+private fun signed1Loaded(i: Int): Array<Long> {
+    val lo = truncate<Int1>(load(-1L, i))
+    val hi = truncate<Int1>(load(0L, i))
+    val one = truncate<Int1>(load(-1L, i))
+    val minus = truncate<Int1>(load(-1L, i))
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 0).toLong(),
+        (lo shr 1).toLong(),
+        (-lo).toLong(),
+        (lo / minus).toLong(),
+        (lo % minus).toLong(),
+        ((lo / minus) / minus).toLong(),
+        (lo ushr 1).toLong(),
+        (hi shr -1).toLong(),
+        (truncate<Int1>(hi.toLong() + 1L)).toLong(),
+        (truncate<Int1>(lo.toLong() - 1L)).toLong(),
+        (hi as Int1).toLong(),
+        (lo as Int1).toLong()
+    )
+}
+
+private val signed1Expected: Array<Long> = arrayOf<Long>(
+    -1L,
+    0L,
+    0L,
+    0L,
+    -1L,
+    0L,
+    -1L,
+    -1L,
+    -1L,
+    0L,
+    -1L,
+    -1L,
+    0L,
+    -1L,
+    0L,
+    0L,
+    -1L
+)
+
+private fun signed1NullableConstant(i: Int): Array<Long> {
+    val lo: Int1 = -1
+    val hi: Int1 = 0
+    return arrayOf<Long>(
+        (hi.toLong() as? Int1)?.toLong() ?: 99L,
+        (lo.toLong() as? Int1)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? Int1)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? Int1)?.toLong() ?: 99L
+    )
+}
+
+private fun signed1NullableLoaded(i: Int): Array<Long> {
+    val lo = truncate<Int1>(load(-1L, i))
+    val hi = truncate<Int1>(load(0L, i))
+    return arrayOf<Long>(
+        (hi.toLong() as? Int1)?.toLong() ?: 99L,
+        (lo.toLong() as? Int1)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? Int1)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? Int1)?.toLong() ?: 99L
+    )
+}
+
+private val signed1NullableExpected: Array<Long> = arrayOf<Long>(
+    0L,
+    -1L,
+    99L,
+    99L
+)
+
+private fun unsigned1Constant(i: Int): Array<Long> {
+    val lo: UInt1 = 0
+    val hi: UInt1 = 1
+    val one = truncate<UInt1>(1)
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 0).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (truncate<UInt1>(hi.toLong() + 1L)).toLong(),
+        (truncate<UInt1>(lo.toLong() - 1L)).toLong(),
+        (hi as UInt1).toLong(),
+        (lo as UInt1).toLong()
+    )
+}
+
+private fun unsigned1Loaded(i: Int): Array<Long> {
+    val lo = truncate<UInt1>(load(0L, i))
+    val hi = truncate<UInt1>(load(1L, i))
+    val one = truncate<UInt1>(load(1L, i))
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 0).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (truncate<UInt1>(hi.toLong() + 1L)).toLong(),
+        (truncate<UInt1>(lo.toLong() - 1L)).toLong(),
+        (hi as UInt1).toLong(),
+        (lo as UInt1).toLong()
+    )
+}
+
+private val unsigned1Expected: Array<Long> = arrayOf<Long>(
+    0L,
+    1L,
+    1L,
+    1L,
+    0L,
+    1L,
+    0L,
+    1L,
+    0L,
+    0L,
+    1L,
+    1L,
+    0L
+)
+
+private fun unsigned1NullableConstant(i: Int): Array<Long> {
+    val lo: UInt1 = 0
+    val hi: UInt1 = 1
+    return arrayOf<Long>(
+        (hi.toLong() as? UInt1)?.toLong() ?: 99L,
+        (lo.toLong() as? UInt1)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? UInt1)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? UInt1)?.toLong() ?: 99L
+    )
+}
+
+private fun unsigned1NullableLoaded(i: Int): Array<Long> {
+    val lo = truncate<UInt1>(load(0L, i))
+    val hi = truncate<UInt1>(load(1L, i))
+    return arrayOf<Long>(
+        (hi.toLong() as? UInt1)?.toLong() ?: 99L,
+        (lo.toLong() as? UInt1)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? UInt1)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? UInt1)?.toLong() ?: 99L
+    )
+}
+
+private val unsigned1NullableExpected: Array<Long> = arrayOf<Long>(
+    1L,
+    0L,
+    99L,
+    99L
+)
+
+private fun signed3Constant(i: Int): Array<Long> {
+    val lo: Int3 = -4
+    val hi: Int3 = 3
+    val one = truncate<Int3>(1)
+    val minus = truncate<Int3>(-1)
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 2).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (-lo).toLong(),
+        (lo / minus).toLong(),
+        (lo % minus).toLong(),
+        ((lo / minus) / minus).toLong(),
+        (lo ushr 1).toLong(),
+        (hi shr -1).toLong(),
+        (truncate<Int3>(hi.toLong() + 1L)).toLong(),
+        (truncate<Int3>(lo.toLong() - 1L)).toLong(),
+        (hi as Int3).toLong(),
+        (lo as Int3).toLong()
+    )
+}
+
+private fun signed3Loaded(i: Int): Array<Long> {
+    val lo = truncate<Int3>(load(-4L, i))
+    val hi = truncate<Int3>(load(3L, i))
+    val one = truncate<Int3>(load(1L, i))
+    val minus = truncate<Int3>(load(-1L, i))
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 2).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (-lo).toLong(),
+        (lo / minus).toLong(),
+        (lo % minus).toLong(),
+        ((lo / minus) / minus).toLong(),
+        (lo ushr 1).toLong(),
+        (hi shr -1).toLong(),
+        (truncate<Int3>(hi.toLong() + 1L)).toLong(),
+        (truncate<Int3>(lo.toLong() - 1L)).toLong(),
+        (hi as Int3).toLong(),
+        (lo as Int3).toLong()
+    )
+}
+
+private val signed3Expected: Array<Long> = arrayOf<Long>(
+    -4L,
+    3L,
+    1L,
+    1L,
+    -4L,
+    -4L,
+    -2L,
+    1L,
+    -1L,
+    -4L,
+    -4L,
+    0L,
+    -4L,
+    2L,
+    0L,
+    -4L,
+    3L,
+    3L,
+    -4L
+)
+
+private fun signed3NullableConstant(i: Int): Array<Long> {
+    val lo: Int3 = -4
+    val hi: Int3 = 3
+    return arrayOf<Long>(
+        (hi.toLong() as? Int3)?.toLong() ?: 99L,
+        (lo.toLong() as? Int3)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? Int3)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? Int3)?.toLong() ?: 99L
+    )
+}
+
+private fun signed3NullableLoaded(i: Int): Array<Long> {
+    val lo = truncate<Int3>(load(-4L, i))
+    val hi = truncate<Int3>(load(3L, i))
+    return arrayOf<Long>(
+        (hi.toLong() as? Int3)?.toLong() ?: 99L,
+        (lo.toLong() as? Int3)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? Int3)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? Int3)?.toLong() ?: 99L
+    )
+}
+
+private val signed3NullableExpected: Array<Long> = arrayOf<Long>(
+    3L,
+    -4L,
+    99L,
+    99L
+)
+
+private fun unsigned3Constant(i: Int): Array<Long> {
+    val lo: UInt3 = 0
+    val hi: UInt3 = 7
+    val one = truncate<UInt3>(1)
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 2).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (truncate<UInt3>(hi.toLong() + 1L)).toLong(),
+        (truncate<UInt3>(lo.toLong() - 1L)).toLong(),
+        (hi as UInt3).toLong(),
+        (lo as UInt3).toLong()
+    )
+}
+
+private fun unsigned3Loaded(i: Int): Array<Long> {
+    val lo = truncate<UInt3>(load(0L, i))
+    val hi = truncate<UInt3>(load(7L, i))
+    val one = truncate<UInt3>(load(1L, i))
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 2).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (truncate<UInt3>(hi.toLong() + 1L)).toLong(),
+        (truncate<UInt3>(lo.toLong() - 1L)).toLong(),
+        (hi as UInt3).toLong(),
+        (lo as UInt3).toLong()
+    )
+}
+
+private val unsigned3Expected: Array<Long> = arrayOf<Long>(
+    0L,
+    7L,
+    1L,
+    5L,
+    0L,
+    4L,
+    0L,
+    1L,
+    0L,
+    0L,
+    7L,
+    7L,
+    0L
+)
+
+private fun unsigned3NullableConstant(i: Int): Array<Long> {
+    val lo: UInt3 = 0
+    val hi: UInt3 = 7
+    return arrayOf<Long>(
+        (hi.toLong() as? UInt3)?.toLong() ?: 99L,
+        (lo.toLong() as? UInt3)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? UInt3)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? UInt3)?.toLong() ?: 99L
+    )
+}
+
+private fun unsigned3NullableLoaded(i: Int): Array<Long> {
+    val lo = truncate<UInt3>(load(0L, i))
+    val hi = truncate<UInt3>(load(7L, i))
+    return arrayOf<Long>(
+        (hi.toLong() as? UInt3)?.toLong() ?: 99L,
+        (lo.toLong() as? UInt3)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? UInt3)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? UInt3)?.toLong() ?: 99L
+    )
+}
+
+private val unsigned3NullableExpected: Array<Long> = arrayOf<Long>(
+    7L,
+    0L,
+    99L,
+    99L
+)
+
+private fun signed7Constant(i: Int): Array<Long> {
+    val lo: Int7 = -64
+    val hi: Int7 = 63
+    val one = truncate<Int7>(1)
+    val minus = truncate<Int7>(-1)
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 6).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (-lo).toLong(),
+        (lo / minus).toLong(),
+        (lo % minus).toLong(),
+        ((lo / minus) / minus).toLong(),
+        (lo ushr 1).toLong(),
+        (hi shr -1).toLong(),
+        (truncate<Int7>(hi.toLong() + 1L)).toLong(),
+        (truncate<Int7>(lo.toLong() - 1L)).toLong(),
+        (hi as Int7).toLong(),
+        (lo as Int7).toLong()
+    )
+}
+
+private fun signed7Loaded(i: Int): Array<Long> {
+    val lo = truncate<Int7>(load(-64L, i))
+    val hi = truncate<Int7>(load(63L, i))
+    val one = truncate<Int7>(load(1L, i))
+    val minus = truncate<Int7>(load(-1L, i))
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 6).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (-lo).toLong(),
+        (lo / minus).toLong(),
+        (lo % minus).toLong(),
+        ((lo / minus) / minus).toLong(),
+        (lo ushr 1).toLong(),
+        (hi shr -1).toLong(),
+        (truncate<Int7>(hi.toLong() + 1L)).toLong(),
+        (truncate<Int7>(lo.toLong() - 1L)).toLong(),
+        (hi as Int7).toLong(),
+        (lo as Int7).toLong()
+    )
+}
+
+private val signed7Expected: Array<Long> = arrayOf<Long>(
+    -64L,
+    63L,
+    1L,
+    61L,
+    -64L,
+    -64L,
+    -32L,
+    1L,
+    -1L,
+    -64L,
+    -64L,
+    0L,
+    -64L,
+    32L,
+    0L,
+    -64L,
+    63L,
+    63L,
+    -64L
+)
+
+private fun signed7NullableConstant(i: Int): Array<Long> {
+    val lo: Int7 = -64
+    val hi: Int7 = 63
+    return arrayOf<Long>(
+        (hi.toLong() as? Int7)?.toLong() ?: 99L,
+        (lo.toLong() as? Int7)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? Int7)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? Int7)?.toLong() ?: 99L
+    )
+}
+
+private fun signed7NullableLoaded(i: Int): Array<Long> {
+    val lo = truncate<Int7>(load(-64L, i))
+    val hi = truncate<Int7>(load(63L, i))
+    return arrayOf<Long>(
+        (hi.toLong() as? Int7)?.toLong() ?: 99L,
+        (lo.toLong() as? Int7)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? Int7)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? Int7)?.toLong() ?: 99L
+    )
+}
+
+private val signed7NullableExpected: Array<Long> = arrayOf<Long>(
+    63L,
+    -64L,
+    99L,
+    99L
+)
+
+private fun unsigned7Constant(i: Int): Array<Long> {
+    val lo: UInt7 = 0
+    val hi: UInt7 = 127
+    val one = truncate<UInt7>(1)
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 6).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (truncate<UInt7>(hi.toLong() + 1L)).toLong(),
+        (truncate<UInt7>(lo.toLong() - 1L)).toLong(),
+        (hi as UInt7).toLong(),
+        (lo as UInt7).toLong()
+    )
+}
+
+private fun unsigned7Loaded(i: Int): Array<Long> {
+    val lo = truncate<UInt7>(load(0L, i))
+    val hi = truncate<UInt7>(load(127L, i))
+    val one = truncate<UInt7>(load(1L, i))
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 6).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (truncate<UInt7>(hi.toLong() + 1L)).toLong(),
+        (truncate<UInt7>(lo.toLong() - 1L)).toLong(),
+        (hi as UInt7).toLong(),
+        (lo as UInt7).toLong()
+    )
+}
+
+private val unsigned7Expected: Array<Long> = arrayOf<Long>(
+    0L,
+    127L,
+    1L,
+    125L,
+    0L,
+    64L,
+    0L,
+    1L,
+    0L,
+    0L,
+    127L,
+    127L,
+    0L
+)
+
+private fun unsigned7NullableConstant(i: Int): Array<Long> {
+    val lo: UInt7 = 0
+    val hi: UInt7 = 127
+    return arrayOf<Long>(
+        (hi.toLong() as? UInt7)?.toLong() ?: 99L,
+        (lo.toLong() as? UInt7)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? UInt7)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? UInt7)?.toLong() ?: 99L
+    )
+}
+
+private fun unsigned7NullableLoaded(i: Int): Array<Long> {
+    val lo = truncate<UInt7>(load(0L, i))
+    val hi = truncate<UInt7>(load(127L, i))
+    return arrayOf<Long>(
+        (hi.toLong() as? UInt7)?.toLong() ?: 99L,
+        (lo.toLong() as? UInt7)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? UInt7)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? UInt7)?.toLong() ?: 99L
+    )
+}
+
+private val unsigned7NullableExpected: Array<Long> = arrayOf<Long>(
+    127L,
+    0L,
+    99L,
+    99L
+)
+
+private fun signed9Constant(i: Int): Array<Long> {
+    val lo: Int9 = -256
+    val hi: Int9 = 255
+    val one = truncate<Int9>(1)
+    val minus = truncate<Int9>(-1)
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 8).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (-lo).toLong(),
+        (lo / minus).toLong(),
+        (lo % minus).toLong(),
+        ((lo / minus) / minus).toLong(),
+        (lo ushr 1).toLong(),
+        (hi shr -1).toLong(),
+        (truncate<Int9>(hi.toLong() + 1L)).toLong(),
+        (truncate<Int9>(lo.toLong() - 1L)).toLong(),
+        (hi as Int9).toLong(),
+        (lo as Int9).toLong()
+    )
+}
+
+private fun signed9Loaded(i: Int): Array<Long> {
+    val lo = truncate<Int9>(load(-256L, i))
+    val hi = truncate<Int9>(load(255L, i))
+    val one = truncate<Int9>(load(1L, i))
+    val minus = truncate<Int9>(load(-1L, i))
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 8).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (-lo).toLong(),
+        (lo / minus).toLong(),
+        (lo % minus).toLong(),
+        ((lo / minus) / minus).toLong(),
+        (lo ushr 1).toLong(),
+        (hi shr -1).toLong(),
+        (truncate<Int9>(hi.toLong() + 1L)).toLong(),
+        (truncate<Int9>(lo.toLong() - 1L)).toLong(),
+        (hi as Int9).toLong(),
+        (lo as Int9).toLong()
+    )
+}
+
+private val signed9Expected: Array<Long> = arrayOf<Long>(
+    -256L,
+    255L,
+    1L,
+    253L,
+    -256L,
+    -256L,
+    -128L,
+    1L,
+    -1L,
+    -256L,
+    -256L,
+    0L,
+    -256L,
+    128L,
+    0L,
+    -256L,
+    255L,
+    255L,
+    -256L
+)
+
+private fun signed9NullableConstant(i: Int): Array<Long> {
+    val lo: Int9 = -256
+    val hi: Int9 = 255
+    return arrayOf<Long>(
+        (hi.toLong() as? Int9)?.toLong() ?: 99L,
+        (lo.toLong() as? Int9)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? Int9)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? Int9)?.toLong() ?: 99L
+    )
+}
+
+private fun signed9NullableLoaded(i: Int): Array<Long> {
+    val lo = truncate<Int9>(load(-256L, i))
+    val hi = truncate<Int9>(load(255L, i))
+    return arrayOf<Long>(
+        (hi.toLong() as? Int9)?.toLong() ?: 99L,
+        (lo.toLong() as? Int9)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? Int9)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? Int9)?.toLong() ?: 99L
+    )
+}
+
+private val signed9NullableExpected: Array<Long> = arrayOf<Long>(
+    255L,
+    -256L,
+    99L,
+    99L
+)
+
+private fun unsigned9Constant(i: Int): Array<Long> {
+    val lo: UInt9 = 0
+    val hi: UInt9 = 511
+    val one = truncate<UInt9>(1)
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 8).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (truncate<UInt9>(hi.toLong() + 1L)).toLong(),
+        (truncate<UInt9>(lo.toLong() - 1L)).toLong(),
+        (hi as UInt9).toLong(),
+        (lo as UInt9).toLong()
+    )
+}
+
+private fun unsigned9Loaded(i: Int): Array<Long> {
+    val lo = truncate<UInt9>(load(0L, i))
+    val hi = truncate<UInt9>(load(511L, i))
+    val one = truncate<UInt9>(load(1L, i))
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 8).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (truncate<UInt9>(hi.toLong() + 1L)).toLong(),
+        (truncate<UInt9>(lo.toLong() - 1L)).toLong(),
+        (hi as UInt9).toLong(),
+        (lo as UInt9).toLong()
+    )
+}
+
+private val unsigned9Expected: Array<Long> = arrayOf<Long>(
+    0L,
+    511L,
+    1L,
+    509L,
+    0L,
+    256L,
+    0L,
+    1L,
+    0L,
+    0L,
+    511L,
+    511L,
+    0L
+)
+
+private fun unsigned9NullableConstant(i: Int): Array<Long> {
+    val lo: UInt9 = 0
+    val hi: UInt9 = 511
+    return arrayOf<Long>(
+        (hi.toLong() as? UInt9)?.toLong() ?: 99L,
+        (lo.toLong() as? UInt9)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? UInt9)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? UInt9)?.toLong() ?: 99L
+    )
+}
+
+private fun unsigned9NullableLoaded(i: Int): Array<Long> {
+    val lo = truncate<UInt9>(load(0L, i))
+    val hi = truncate<UInt9>(load(511L, i))
+    return arrayOf<Long>(
+        (hi.toLong() as? UInt9)?.toLong() ?: 99L,
+        (lo.toLong() as? UInt9)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? UInt9)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? UInt9)?.toLong() ?: 99L
+    )
+}
+
+private val unsigned9NullableExpected: Array<Long> = arrayOf<Long>(
+    511L,
+    0L,
+    99L,
+    99L
+)
+
+private fun signed13Constant(i: Int): Array<Long> {
+    val lo: Int13 = -4096
+    val hi: Int13 = 4095
+    val one = truncate<Int13>(1)
+    val minus = truncate<Int13>(-1)
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 12).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (-lo).toLong(),
+        (lo / minus).toLong(),
+        (lo % minus).toLong(),
+        ((lo / minus) / minus).toLong(),
+        (lo ushr 1).toLong(),
+        (hi shr -1).toLong(),
+        (truncate<Int13>(hi.toLong() + 1L)).toLong(),
+        (truncate<Int13>(lo.toLong() - 1L)).toLong(),
+        (hi as Int13).toLong(),
+        (lo as Int13).toLong()
+    )
+}
+
+private fun signed13Loaded(i: Int): Array<Long> {
+    val lo = truncate<Int13>(load(-4096L, i))
+    val hi = truncate<Int13>(load(4095L, i))
+    val one = truncate<Int13>(load(1L, i))
+    val minus = truncate<Int13>(load(-1L, i))
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 12).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (-lo).toLong(),
+        (lo / minus).toLong(),
+        (lo % minus).toLong(),
+        ((lo / minus) / minus).toLong(),
+        (lo ushr 1).toLong(),
+        (hi shr -1).toLong(),
+        (truncate<Int13>(hi.toLong() + 1L)).toLong(),
+        (truncate<Int13>(lo.toLong() - 1L)).toLong(),
+        (hi as Int13).toLong(),
+        (lo as Int13).toLong()
+    )
+}
+
+private val signed13Expected: Array<Long> = arrayOf<Long>(
+    -4096L,
+    4095L,
+    1L,
+    4093L,
+    -4096L,
+    -4096L,
+    -2048L,
+    1L,
+    -1L,
+    -4096L,
+    -4096L,
+    0L,
+    -4096L,
+    2048L,
+    0L,
+    -4096L,
+    4095L,
+    4095L,
+    -4096L
+)
+
+private fun signed13NullableConstant(i: Int): Array<Long> {
+    val lo: Int13 = -4096
+    val hi: Int13 = 4095
+    return arrayOf<Long>(
+        (hi.toLong() as? Int13)?.toLong() ?: 99L,
+        (lo.toLong() as? Int13)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? Int13)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? Int13)?.toLong() ?: 99L
+    )
+}
+
+private fun signed13NullableLoaded(i: Int): Array<Long> {
+    val lo = truncate<Int13>(load(-4096L, i))
+    val hi = truncate<Int13>(load(4095L, i))
+    return arrayOf<Long>(
+        (hi.toLong() as? Int13)?.toLong() ?: 99L,
+        (lo.toLong() as? Int13)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? Int13)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? Int13)?.toLong() ?: 99L
+    )
+}
+
+private val signed13NullableExpected: Array<Long> = arrayOf<Long>(
+    4095L,
+    -4096L,
+    99L,
+    99L
+)
+
+private fun unsigned13Constant(i: Int): Array<Long> {
+    val lo: UInt13 = 0
+    val hi: UInt13 = 8191
+    val one = truncate<UInt13>(1)
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 12).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (truncate<UInt13>(hi.toLong() + 1L)).toLong(),
+        (truncate<UInt13>(lo.toLong() - 1L)).toLong(),
+        (hi as UInt13).toLong(),
+        (lo as UInt13).toLong()
+    )
+}
+
+private fun unsigned13Loaded(i: Int): Array<Long> {
+    val lo = truncate<UInt13>(load(0L, i))
+    val hi = truncate<UInt13>(load(8191L, i))
+    val one = truncate<UInt13>(load(1L, i))
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 12).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (truncate<UInt13>(hi.toLong() + 1L)).toLong(),
+        (truncate<UInt13>(lo.toLong() - 1L)).toLong(),
+        (hi as UInt13).toLong(),
+        (lo as UInt13).toLong()
+    )
+}
+
+private val unsigned13Expected: Array<Long> = arrayOf<Long>(
+    0L,
+    8191L,
+    1L,
+    8189L,
+    0L,
+    4096L,
+    0L,
+    1L,
+    0L,
+    0L,
+    8191L,
+    8191L,
+    0L
+)
+
+private fun unsigned13NullableConstant(i: Int): Array<Long> {
+    val lo: UInt13 = 0
+    val hi: UInt13 = 8191
+    return arrayOf<Long>(
+        (hi.toLong() as? UInt13)?.toLong() ?: 99L,
+        (lo.toLong() as? UInt13)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? UInt13)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? UInt13)?.toLong() ?: 99L
+    )
+}
+
+private fun unsigned13NullableLoaded(i: Int): Array<Long> {
+    val lo = truncate<UInt13>(load(0L, i))
+    val hi = truncate<UInt13>(load(8191L, i))
+    return arrayOf<Long>(
+        (hi.toLong() as? UInt13)?.toLong() ?: 99L,
+        (lo.toLong() as? UInt13)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? UInt13)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? UInt13)?.toLong() ?: 99L
+    )
+}
+
+private val unsigned13NullableExpected: Array<Long> = arrayOf<Long>(
+    8191L,
+    0L,
+    99L,
+    99L
+)
+
+private fun signed31Constant(i: Int): Array<Long> {
+    val lo: Int31 = -1073741824
+    val hi: Int31 = 1073741823
+    val one = truncate<Int31>(1)
+    val minus = truncate<Int31>(-1)
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 30).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (-lo).toLong(),
+        (lo / minus).toLong(),
+        (lo % minus).toLong(),
+        ((lo / minus) / minus).toLong(),
+        (lo ushr 1).toLong(),
+        (hi shr -1).toLong(),
+        (truncate<Int31>(hi.toLong() + 1L)).toLong(),
+        (truncate<Int31>(lo.toLong() - 1L)).toLong(),
+        (hi as Int31).toLong(),
+        (lo as Int31).toLong()
+    )
+}
+
+private fun signed31Loaded(i: Int): Array<Long> {
+    val lo = truncate<Int31>(load(-1073741824L, i))
+    val hi = truncate<Int31>(load(1073741823L, i))
+    val one = truncate<Int31>(load(1L, i))
+    val minus = truncate<Int31>(load(-1L, i))
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 30).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (-lo).toLong(),
+        (lo / minus).toLong(),
+        (lo % minus).toLong(),
+        ((lo / minus) / minus).toLong(),
+        (lo ushr 1).toLong(),
+        (hi shr -1).toLong(),
+        (truncate<Int31>(hi.toLong() + 1L)).toLong(),
+        (truncate<Int31>(lo.toLong() - 1L)).toLong(),
+        (hi as Int31).toLong(),
+        (lo as Int31).toLong()
+    )
+}
+
+private val signed31Expected: Array<Long> = arrayOf<Long>(
+    -1073741824L,
+    1073741823L,
+    1L,
+    1073741821L,
+    -1073741824L,
+    -1073741824L,
+    -536870912L,
+    1L,
+    -1L,
+    -1073741824L,
+    -1073741824L,
+    0L,
+    -1073741824L,
+    536870912L,
+    0L,
+    -1073741824L,
+    1073741823L,
+    1073741823L,
+    -1073741824L
+)
+
+private fun signed31NullableConstant(i: Int): Array<Long> {
+    val lo: Int31 = -1073741824
+    val hi: Int31 = 1073741823
+    return arrayOf<Long>(
+        (hi.toLong() as? Int31)?.toLong() ?: 99L,
+        (lo.toLong() as? Int31)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? Int31)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? Int31)?.toLong() ?: 99L
+    )
+}
+
+private fun signed31NullableLoaded(i: Int): Array<Long> {
+    val lo = truncate<Int31>(load(-1073741824L, i))
+    val hi = truncate<Int31>(load(1073741823L, i))
+    return arrayOf<Long>(
+        (hi.toLong() as? Int31)?.toLong() ?: 99L,
+        (lo.toLong() as? Int31)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? Int31)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? Int31)?.toLong() ?: 99L
+    )
+}
+
+private val signed31NullableExpected: Array<Long> = arrayOf<Long>(
+    1073741823L,
+    -1073741824L,
+    99L,
+    99L
+)
+
+private fun unsigned31Constant(i: Int): Array<Long> {
+    val lo: UInt31 = 0
+    val hi: UInt31 = 2147483647
+    val one = truncate<UInt31>(1)
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 30).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (truncate<UInt31>(hi.toLong() + 1L)).toLong(),
+        (truncate<UInt31>(lo.toLong() - 1L)).toLong(),
+        (hi as UInt31).toLong(),
+        (lo as UInt31).toLong()
+    )
+}
+
+private fun unsigned31Loaded(i: Int): Array<Long> {
+    val lo = truncate<UInt31>(load(0L, i))
+    val hi = truncate<UInt31>(load(2147483647L, i))
+    val one = truncate<UInt31>(load(1L, i))
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 30).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (truncate<UInt31>(hi.toLong() + 1L)).toLong(),
+        (truncate<UInt31>(lo.toLong() - 1L)).toLong(),
+        (hi as UInt31).toLong(),
+        (lo as UInt31).toLong()
+    )
+}
+
+private val unsigned31Expected: Array<Long> = arrayOf<Long>(
+    0L,
+    2147483647L,
+    1L,
+    2147483645L,
+    0L,
+    1073741824L,
+    0L,
+    1L,
+    0L,
+    0L,
+    2147483647L,
+    2147483647L,
+    0L
+)
+
+private fun unsigned31NullableConstant(i: Int): Array<Long> {
+    val lo: UInt31 = 0
+    val hi: UInt31 = 2147483647
+    return arrayOf<Long>(
+        (hi.toLong() as? UInt31)?.toLong() ?: 99L,
+        (lo.toLong() as? UInt31)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? UInt31)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? UInt31)?.toLong() ?: 99L
+    )
+}
+
+private fun unsigned31NullableLoaded(i: Int): Array<Long> {
+    val lo = truncate<UInt31>(load(0L, i))
+    val hi = truncate<UInt31>(load(2147483647L, i))
+    return arrayOf<Long>(
+        (hi.toLong() as? UInt31)?.toLong() ?: 99L,
+        (lo.toLong() as? UInt31)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? UInt31)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? UInt31)?.toLong() ?: 99L
+    )
+}
+
+private val unsigned31NullableExpected: Array<Long> = arrayOf<Long>(
+    2147483647L,
+    0L,
+    99L,
+    99L
+)
+
+private fun signed33Constant(i: Int): Array<Long> {
+    val lo: Int33 = -4294967296
+    val hi: Int33 = 4294967295
+    val one = truncate<Int33>(1)
+    val minus = truncate<Int33>(-1)
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 32).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (-lo).toLong(),
+        (lo / minus).toLong(),
+        (lo % minus).toLong(),
+        ((lo / minus) / minus).toLong(),
+        (lo ushr 1).toLong(),
+        (hi shr -1).toLong(),
+        (truncate<Int33>(hi.toLong() + 1L)).toLong(),
+        (truncate<Int33>(lo.toLong() - 1L)).toLong(),
+        (hi as Int33).toLong(),
+        (lo as Int33).toLong()
+    )
+}
+
+private fun signed33Loaded(i: Int): Array<Long> {
+    val lo = truncate<Int33>(load(-4294967296L, i))
+    val hi = truncate<Int33>(load(4294967295L, i))
+    val one = truncate<Int33>(load(1L, i))
+    val minus = truncate<Int33>(load(-1L, i))
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 32).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (-lo).toLong(),
+        (lo / minus).toLong(),
+        (lo % minus).toLong(),
+        ((lo / minus) / minus).toLong(),
+        (lo ushr 1).toLong(),
+        (hi shr -1).toLong(),
+        (truncate<Int33>(hi.toLong() + 1L)).toLong(),
+        (truncate<Int33>(lo.toLong() - 1L)).toLong(),
+        (hi as Int33).toLong(),
+        (lo as Int33).toLong()
+    )
+}
+
+private val signed33Expected: Array<Long> = arrayOf<Long>(
+    -4294967296L,
+    4294967295L,
+    1L,
+    4294967293L,
+    -4294967296L,
+    -4294967296L,
+    -2147483648L,
+    1L,
+    -1L,
+    -4294967296L,
+    -4294967296L,
+    0L,
+    -4294967296L,
+    2147483648L,
+    0L,
+    -4294967296L,
+    4294967295L,
+    4294967295L,
+    -4294967296L
+)
+
+private fun signed33NullableConstant(i: Int): Array<Long> {
+    val lo: Int33 = -4294967296
+    val hi: Int33 = 4294967295
+    return arrayOf<Long>(
+        (hi.toLong() as? Int33)?.toLong() ?: 99L,
+        (lo.toLong() as? Int33)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? Int33)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? Int33)?.toLong() ?: 99L
+    )
+}
+
+private fun signed33NullableLoaded(i: Int): Array<Long> {
+    val lo = truncate<Int33>(load(-4294967296L, i))
+    val hi = truncate<Int33>(load(4294967295L, i))
+    return arrayOf<Long>(
+        (hi.toLong() as? Int33)?.toLong() ?: 99L,
+        (lo.toLong() as? Int33)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? Int33)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? Int33)?.toLong() ?: 99L
+    )
+}
+
+private val signed33NullableExpected: Array<Long> = arrayOf<Long>(
+    4294967295L,
+    -4294967296L,
+    99L,
+    99L
+)
+
+private fun unsigned33Constant(i: Int): Array<Long> {
+    val lo: UInt33 = 0
+    val hi: UInt33 = 8589934591
+    val one = truncate<UInt33>(1)
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 32).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (truncate<UInt33>(hi.toLong() + 1L)).toLong(),
+        (truncate<UInt33>(lo.toLong() - 1L)).toLong(),
+        (hi as UInt33).toLong(),
+        (lo as UInt33).toLong()
+    )
+}
+
+private fun unsigned33Loaded(i: Int): Array<Long> {
+    val lo = truncate<UInt33>(load(0L, i))
+    val hi = truncate<UInt33>(load(8589934591L, i))
+    val one = truncate<UInt33>(load(1L, i))
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 32).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (truncate<UInt33>(hi.toLong() + 1L)).toLong(),
+        (truncate<UInt33>(lo.toLong() - 1L)).toLong(),
+        (hi as UInt33).toLong(),
+        (lo as UInt33).toLong()
+    )
+}
+
+private val unsigned33Expected: Array<Long> = arrayOf<Long>(
+    0L,
+    8589934591L,
+    1L,
+    8589934589L,
+    0L,
+    4294967296L,
+    0L,
+    1L,
+    0L,
+    0L,
+    8589934591L,
+    8589934591L,
+    0L
+)
+
+private fun unsigned33NullableConstant(i: Int): Array<Long> {
+    val lo: UInt33 = 0
+    val hi: UInt33 = 8589934591
+    return arrayOf<Long>(
+        (hi.toLong() as? UInt33)?.toLong() ?: 99L,
+        (lo.toLong() as? UInt33)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? UInt33)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? UInt33)?.toLong() ?: 99L
+    )
+}
+
+private fun unsigned33NullableLoaded(i: Int): Array<Long> {
+    val lo = truncate<UInt33>(load(0L, i))
+    val hi = truncate<UInt33>(load(8589934591L, i))
+    return arrayOf<Long>(
+        (hi.toLong() as? UInt33)?.toLong() ?: 99L,
+        (lo.toLong() as? UInt33)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? UInt33)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? UInt33)?.toLong() ?: 99L
+    )
+}
+
+private val unsigned33NullableExpected: Array<Long> = arrayOf<Long>(
+    8589934591L,
+    0L,
+    99L,
+    99L
+)
+
+private fun signed63Constant(i: Int): Array<Long> {
+    val lo: Int63 = -4611686018427387904
+    val hi: Int63 = 4611686018427387903
+    val one = truncate<Int63>(1)
+    val minus = truncate<Int63>(-1)
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 62).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (-lo).toLong(),
+        (lo / minus).toLong(),
+        (lo % minus).toLong(),
+        ((lo / minus) / minus).toLong(),
+        (lo ushr 1).toLong(),
+        (hi shr -1).toLong(),
+        (truncate<Int63>(hi.toLong() + 1L)).toLong(),
+        (truncate<Int63>(lo.toLong() - 1L)).toLong(),
+        (hi as Int63).toLong(),
+        (lo as Int63).toLong()
+    )
+}
+
+private fun signed63Loaded(i: Int): Array<Long> {
+    val lo = truncate<Int63>(load(-4611686018427387904L, i))
+    val hi = truncate<Int63>(load(4611686018427387903L, i))
+    val one = truncate<Int63>(load(1L, i))
+    val minus = truncate<Int63>(load(-1L, i))
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 62).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (-lo).toLong(),
+        (lo / minus).toLong(),
+        (lo % minus).toLong(),
+        ((lo / minus) / minus).toLong(),
+        (lo ushr 1).toLong(),
+        (hi shr -1).toLong(),
+        (truncate<Int63>(hi.toLong() + 1L)).toLong(),
+        (truncate<Int63>(lo.toLong() - 1L)).toLong(),
+        (hi as Int63).toLong(),
+        (lo as Int63).toLong()
+    )
+}
+
+private val signed63Expected: Array<Long> = arrayOf<Long>(
+    -4611686018427387904L,
+    4611686018427387903L,
+    1L,
+    4611686018427387901L,
+    -4611686018427387904L,
+    -4611686018427387904L,
+    -2305843009213693952L,
+    1L,
+    -1L,
+    -4611686018427387904L,
+    -4611686018427387904L,
+    0L,
+    -4611686018427387904L,
+    2305843009213693952L,
+    0L,
+    -4611686018427387904L,
+    4611686018427387903L,
+    4611686018427387903L,
+    -4611686018427387904L
+)
+
+private fun signed63NullableConstant(i: Int): Array<Long> {
+    val lo: Int63 = -4611686018427387904
+    val hi: Int63 = 4611686018427387903
+    return arrayOf<Long>(
+        (hi.toLong() as? Int63)?.toLong() ?: 99L,
+        (lo.toLong() as? Int63)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? Int63)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? Int63)?.toLong() ?: 99L
+    )
+}
+
+private fun signed63NullableLoaded(i: Int): Array<Long> {
+    val lo = truncate<Int63>(load(-4611686018427387904L, i))
+    val hi = truncate<Int63>(load(4611686018427387903L, i))
+    return arrayOf<Long>(
+        (hi.toLong() as? Int63)?.toLong() ?: 99L,
+        (lo.toLong() as? Int63)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? Int63)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? Int63)?.toLong() ?: 99L
+    )
+}
+
+private val signed63NullableExpected: Array<Long> = arrayOf<Long>(
+    4611686018427387903L,
+    -4611686018427387904L,
+    99L,
+    99L
+)
+
+private fun unsigned63Constant(i: Int): Array<Long> {
+    val lo: UInt63 = 0
+    val hi: UInt63 = 9223372036854775807
+    val one = truncate<UInt63>(1)
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 62).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (truncate<UInt63>(hi.toLong() + 1L)).toLong(),
+        (truncate<UInt63>(lo.toLong() - 1L)).toLong(),
+        (hi as UInt63).toLong(),
+        (lo as UInt63).toLong()
+    )
+}
+
+private fun unsigned63Loaded(i: Int): Array<Long> {
+    val lo = truncate<UInt63>(load(0L, i))
+    val hi = truncate<UInt63>(load(9223372036854775807L, i))
+    val one = truncate<UInt63>(load(1L, i))
+    return arrayOf<Long>(
+        (hi + one).toLong(),
+        (lo - one).toLong(),
+        (hi * hi).toLong(),
+        (hi + hi + hi).toLong(),
+        (hi.inv()).toLong(),
+        (hi shl 62).toLong(),
+        (lo shr 1).toLong(),
+        (hi / hi).toLong(),
+        (lo % hi).toLong(),
+        (truncate<UInt63>(hi.toLong() + 1L)).toLong(),
+        (truncate<UInt63>(lo.toLong() - 1L)).toLong(),
+        (hi as UInt63).toLong(),
+        (lo as UInt63).toLong()
+    )
+}
+
+private val unsigned63Expected: Array<Long> = arrayOf<Long>(
+    0L,
+    9223372036854775807L,
+    1L,
+    9223372036854775805L,
+    0L,
+    4611686018427387904L,
+    0L,
+    1L,
+    0L,
+    0L,
+    9223372036854775807L,
+    9223372036854775807L,
+    0L
+)
+
+private fun unsigned63NullableConstant(i: Int): Array<Long> {
+    val lo: UInt63 = 0
+    val hi: UInt63 = 9223372036854775807
+    return arrayOf<Long>(
+        (hi.toLong() as? UInt63)?.toLong() ?: 99L,
+        (lo.toLong() as? UInt63)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? UInt63)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? UInt63)?.toLong() ?: 99L
+    )
+}
+
+private fun unsigned63NullableLoaded(i: Int): Array<Long> {
+    val lo = truncate<UInt63>(load(0L, i))
+    val hi = truncate<UInt63>(load(9223372036854775807L, i))
+    return arrayOf<Long>(
+        (hi.toLong() as? UInt63)?.toLong() ?: 99L,
+        (lo.toLong() as? UInt63)?.toLong() ?: 99L,
+        ((hi.toLong() + 1L) as? UInt63)?.toLong() ?: 99L,
+        ((lo.toLong() - 1L) as? UInt63)?.toLong() ?: 99L
+    )
+}
+
+private val unsigned63NullableExpected: Array<Long> = arrayOf<Long>(
+    9223372036854775807L,
+    0L,
+    99L,
+    99L
+)
+
+@Test
+fun width1Boundaries() {
+    for (i in 0..<4000) {
+        same(signed1Constant(i), signed1Expected)
+        same(signed1Loaded(i), signed1Expected)
+        same(signed1NullableConstant(i), signed1NullableExpected)
+        same(signed1NullableLoaded(i), signed1NullableExpected)
+        same(unsigned1Constant(i), unsigned1Expected)
+        same(unsigned1Loaded(i), unsigned1Expected)
+        same(unsigned1NullableConstant(i), unsigned1NullableExpected)
+        same(unsigned1NullableLoaded(i), unsigned1NullableExpected)
+    }
+}
+
+@Test
+fun width3Boundaries() {
+    for (i in 0..<4000) {
+        same(signed3Constant(i), signed3Expected)
+        same(signed3Loaded(i), signed3Expected)
+        same(signed3NullableConstant(i), signed3NullableExpected)
+        same(signed3NullableLoaded(i), signed3NullableExpected)
+        same(unsigned3Constant(i), unsigned3Expected)
+        same(unsigned3Loaded(i), unsigned3Expected)
+        same(unsigned3NullableConstant(i), unsigned3NullableExpected)
+        same(unsigned3NullableLoaded(i), unsigned3NullableExpected)
+    }
+}
+
+@Test
+fun width7Boundaries() {
+    for (i in 0..<4000) {
+        same(signed7Constant(i), signed7Expected)
+        same(signed7Loaded(i), signed7Expected)
+        same(signed7NullableConstant(i), signed7NullableExpected)
+        same(signed7NullableLoaded(i), signed7NullableExpected)
+        same(unsigned7Constant(i), unsigned7Expected)
+        same(unsigned7Loaded(i), unsigned7Expected)
+        same(unsigned7NullableConstant(i), unsigned7NullableExpected)
+        same(unsigned7NullableLoaded(i), unsigned7NullableExpected)
+    }
+}
+
+@Test
+fun width9Boundaries() {
+    for (i in 0..<4000) {
+        same(signed9Constant(i), signed9Expected)
+        same(signed9Loaded(i), signed9Expected)
+        same(signed9NullableConstant(i), signed9NullableExpected)
+        same(signed9NullableLoaded(i), signed9NullableExpected)
+        same(unsigned9Constant(i), unsigned9Expected)
+        same(unsigned9Loaded(i), unsigned9Expected)
+        same(unsigned9NullableConstant(i), unsigned9NullableExpected)
+        same(unsigned9NullableLoaded(i), unsigned9NullableExpected)
+    }
+}
+
+@Test
+fun width13Boundaries() {
+    for (i in 0..<4000) {
+        same(signed13Constant(i), signed13Expected)
+        same(signed13Loaded(i), signed13Expected)
+        same(signed13NullableConstant(i), signed13NullableExpected)
+        same(signed13NullableLoaded(i), signed13NullableExpected)
+        same(unsigned13Constant(i), unsigned13Expected)
+        same(unsigned13Loaded(i), unsigned13Expected)
+        same(unsigned13NullableConstant(i), unsigned13NullableExpected)
+        same(unsigned13NullableLoaded(i), unsigned13NullableExpected)
+    }
+}
+
+@Test
+fun width31Boundaries() {
+    for (i in 0..<4000) {
+        same(signed31Constant(i), signed31Expected)
+        same(signed31Loaded(i), signed31Expected)
+        same(signed31NullableConstant(i), signed31NullableExpected)
+        same(signed31NullableLoaded(i), signed31NullableExpected)
+        same(unsigned31Constant(i), unsigned31Expected)
+        same(unsigned31Loaded(i), unsigned31Expected)
+        same(unsigned31NullableConstant(i), unsigned31NullableExpected)
+        same(unsigned31NullableLoaded(i), unsigned31NullableExpected)
+    }
+}
+
+@Test
+fun width33Boundaries() {
+    for (i in 0..<4000) {
+        same(signed33Constant(i), signed33Expected)
+        same(signed33Loaded(i), signed33Expected)
+        same(signed33NullableConstant(i), signed33NullableExpected)
+        same(signed33NullableLoaded(i), signed33NullableExpected)
+        same(unsigned33Constant(i), unsigned33Expected)
+        same(unsigned33Loaded(i), unsigned33Expected)
+        same(unsigned33NullableConstant(i), unsigned33NullableExpected)
+        same(unsigned33NullableLoaded(i), unsigned33NullableExpected)
+    }
+}
+
+@Test
+fun width63Boundaries() {
+    for (i in 0..<4000) {
+        same(signed63Constant(i), signed63Expected)
+        same(signed63Loaded(i), signed63Expected)
+        same(signed63NullableConstant(i), signed63NullableExpected)
+        same(signed63NullableLoaded(i), signed63NullableExpected)
+        same(unsigned63Constant(i), unsigned63Expected)
+        same(unsigned63Loaded(i), unsigned63Expected)
+        same(unsigned63NullableConstant(i), unsigned63NullableExpected)
+        same(unsigned63NullableLoaded(i), unsigned63NullableExpected)
+    }
+}

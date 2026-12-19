@@ -469,8 +469,12 @@ class Reachability(val prog: Program) {
             }
             is CastExpr -> {
                 walk(e.operand)
-                mark(e.targetType)
-                markBox(e.targetType)
+                if (e.numeric) {
+                    if (!e.safe) markThrown(prog.arithmeticClass)
+                } else {
+                    mark(e.targetType)
+                    markBox(e.targetType)
+                }
             }
             is RangeExpr -> {
                 walk(e.start)

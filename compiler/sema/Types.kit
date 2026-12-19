@@ -136,16 +136,14 @@ sealed trait SemType {
 
 // A local integer with narrower logical precision than its arithmetic carrier.
 // Keep width in interning so distinct widths never become implicitly assignable.
-class WidthType(val id: Int, val kind: SemTypeKind, val width: Int) : SemType {
-    val nullable: Boolean = false
-
+class WidthType(val id: Int, val kind: SemTypeKind, val width: Int, val nullable: Boolean) : SemType {
     override operator fun equals(other: SemType): Boolean =
-        other is WidthType && kind == other.kind && width == other.width
-    override fun hashCode(): ULong = kind.ordinal.toULong() * 64uL + width.toULong()
+        other is WidthType && kind == other.kind && width == other.width && nullable == other.nullable
+    override fun hashCode(): ULong = (kind.ordinal.toULong() * 64uL + width.toULong()) * 2uL + (if (nullable) 1uL else 0uL)
     override fun baseName(): String = if (isUnsigned()) "UInt$width" else "Int$width"
 
     fun fits(magnitude: ULong, negative: Boolean): Boolean {
-        if (isUnsigned()) return !negative && magnitude < (1uL shl width)
+        if (isUnsigned()) return (!negative || magnitude == 0uL) && magnitude < (1uL shl width)
         val sign = 1uL shl (width - 1)
         return if (negative) magnitude <= sign else magnitude < sign
     }
@@ -349,13 +347,13 @@ class TypeContext {
     private fun simple(k: SemTypeKind, nullable: Boolean): SemType =
         intern(SimpleType(nextTypeId, k, nullable))
 
-    internal fun widthType(width: Int, unsigned: Boolean): SemType {
+    internal fun widthType(width: Int, unsigned: Boolean, nullable: Boolean): SemType {
         val carrier = if (width < 32) {
             if (unsigned) SemTypeKind.UInt else SemTypeKind.Int
         } else {
             if (unsigned) SemTypeKind.ULong else SemTypeKind.Long
         }
-        return intern(WidthType(nextTypeId, carrier, width))
+        return intern(WidthType(nextTypeId, carrier, width, nullable))
     }
 
     private val noErrorParams = ArrayList<TypeParamSym>()
@@ -475,7 +473,7 @@ class TypeContext {
         if (t.nullable == nullable) return t
         return when (t) {
             is SimpleType -> simple(t.kind, nullable)
-            is WidthType -> errorT  // no optional representation for local widths
+            is WidthType -> widthType(t.width, t.isUnsigned(), nullable)
             is ClassType -> {
                 val r = internClass(t.cls, nullable, t.errors, t.errorParams)
                 if (t.errors != null && !t.setName.isEmpty()) (r as ClassType).setName = t.setName
@@ -1006,6 +1004,8 @@ class Program {
     // the classes compiled code makes for runtime faults.
     var exceptionClass: ClassSym? = null
     var unhandledErrorClass: ClassSym? = null
+    // std's `ArithmeticException`, which a failing checked integer cast throws.
+    var arithmeticClass: ClassSym? = null
     val faultClasses = ArrayList<ClassSym>()
     // std's `class Int` and the like: they hold the methods of the primitive.
     val primitiveClasses = HashMap<String, ClassSym>()

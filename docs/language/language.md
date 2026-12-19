@@ -177,6 +177,9 @@ to each other in any order, including recursively.
     bounds; the names may differ. Type arguments are inferred or written against the method the
     static type shows, and each combination of receiver class and type arguments runs its own
     instantiation.
+  - [Checked casts between integers](reference.md#checked-integer-casts):
+    `n as T` throws `ArithmeticException` if the value does not fit `T`, and
+    `n as? T` gives `null`.
   - Runtime type checks and casts: `x is T`, `x !is T`, `x as T`, `x as? T`
     on reference types, with flow-sensitive smart casts after `is`/`!is`,
     `as`, and inside `when` `is` branches. A generic class can be named
@@ -672,7 +675,7 @@ primitives are built in. `==` uses `operator fun equals` (below). Not supported:
 | `String` | `length` (byte length) |
 | arrays | `size`, `lastIndex`, `indices` (in `for`) |
 
-For [constrained integer locals](reference.md), arithmetic wraps at the declared
+For [constrained integer locals](reference.md), nullable ones included, arithmetic wraps at the declared
 width N. Division truncates toward zero, including a wrapped result for the
 signed minimum divided by −1. The remainder in that case is zero. Shift counts
 are reduced modulo N into 0 through N−1 before shifting. Use `truncate<IntN>(x)`
@@ -808,7 +811,7 @@ Other programs, including `kit run` on loose files, do not see `std-test`.
   exceptions too: `NullPointerException` (`!!`),
   `IndexOutOfBoundsException` (indexing, negative array length),
   `ClassCastException` (`as`), `ArithmeticException` (integer division by
-  zero, a non-positive `step`), `PanicException` (`panic`), and `try!` throws
+  zero, a non-positive `step`, a checked integer cast out of range), `PanicException` (`panic`), and `try!` throws
   `UnhandledErrorException`, whose `error` is the error. std also declares
   `IllegalArgumentException` and `IllegalStateException`, and the Kotlin-style
   preconditions `require(condition)` / `require(condition, message)` (throw

@@ -118,6 +118,7 @@ exactly because the linker cannot check C function signatures.
 |---|---|
 | `Int`, `Long`, `UInt`, `ULong`, `Double` | Arithmetic, bit ops (`and or xor shl shr ushr inv()`). **No `Float`.** |
 | `Byte`, `Short`, `UByte`, `UShort` | Narrow ints: comparisons & conversions only, **no arithmetic**. `UByte` = raw byte. |
+| `IntN`, `UIntN` | Local variables only; see [checked casts](#checked-integer-casts) and below. |
 | `Boolean`, `Char` | `Char` is 32-bit Unicode scalar (`.code`, `.toInt()`, `Int.toChar()`). |
 | `String` | Immutable UTF-8 bytes; `.length` is **byte count**; use `.byteAt(i)` (no `s[i]`). |
 | `T?` | Nullable ref (`Node?`) or unboxed optional (`Int?`, `Point?`, `T?`). |
@@ -138,7 +139,8 @@ calls to `Int8` and `toInt8()` in the project's own sources. Run the command
 separately for each dependency you maintain. Use `--check` to exit with status
 1 if edits remain. Both preview modes support `--json`.
 
-Nonstandard widths from 1 to 63 are available for non-nullable local integers.
+Nonstandard widths from 1 to 63 are available for local integers, including
+nullable ones (`IntN?`, `UIntN?`).
 A signed `IntN` ranges from −2^(N−1) through 2^(N−1)−1. A `UIntN` ranges from
 0 through 2^N−1. Widths 8, 16, 32 and 64 keep the standard rules above.
 
@@ -175,7 +177,10 @@ val c = x shl 3        // -2 (110)
 
 Convert to a standard integer before passing a value across a function
 boundary, capturing it, boxing it or storing it in a collection. Nonstandard
-widths currently exclude fields, nullable types, ranges and checked numeric casts.
+widths currently exclude fields, ranges, string templates and type tests (`is`).
+
+A nullable width local works like an `Int?`: compare it with `null` or a
+literal, smart-cast it, or use `?:`, `!!` and `?.` (`x?.toInt()`).
 
 ```kotlin
 val dec = 1_000_000                 // Int (or Long if > Int range)
@@ -195,6 +200,25 @@ val p: (x: Int, y: Int) = (3, 4)    // field names inferred from expected type
 val (px, _) = p                     // positional destructuring; `_` skips
 val q = (x = 3, y = 4)
 ```
+
+### Checked integer casts
+
+`n as T` converts an integer to another integer type only if the mathematical
+value fits, and otherwise throws `ArithmeticException` ("integer value out of
+range for UInt3"). `n as? T` gives `null` then. `T` is a constrained width or a
+standard integer type, and `n` has any non-nullable integer type.
+
+```kotlin
+val n = 8
+val a = n as? UInt3             // UInt3?, null: 8 is outside 0..7
+val b = n as UInt4              // UInt4, 8
+val c = -1 as? UInt64           // ULong?, null: no bit reinterpretation
+val d = b as? Int4 ?: -8        // Int4, -8: 8 is above 7
+```
+
+A constrained target takes no other operand, and there is no `as UInt3?`: use
+`as?`. An `Any` operand with a standard target is still a type test of the box
+(`x as Int`), never a numeric conversion.
 
 ## 3. Strings & templates
 

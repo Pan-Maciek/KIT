@@ -388,6 +388,8 @@ class CastExpr(
     val safe: Boolean
 ) : Expr {
     var targetType: SemType? = null
+    // A checked conversion between integers, not a type test.
+    var numeric = false
 }
 
 class IfExpr(

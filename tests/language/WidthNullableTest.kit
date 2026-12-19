@@ -1,0 +1,125 @@
+// Nullable constrained integer locals.
+
+package language.width_nullable
+
+import kit.core.*
+import kit.test.*
+
+private fun maybe(n: Int): Int {
+    val x: Int3? = if (n > 3 || n < -4) null else truncate<Int3>(n)
+    return x?.toInt() ?: 100
+}
+
+@Test
+fun nullChecksAndSafeCalls() {
+    for (n in -10..10) assertThat(maybe(n)).isEqualTo(if (n > 3 || n < -4) 100 else n)
+    var a: UInt3? = null
+    assertThat(a == null).isTrue()
+    assertThat(a?.toInt() == null).isTrue()
+    assertThat((a ?: 2).toInt()).isEqualTo(2)
+    a = 5
+    assertThat(a != null).isTrue()
+    assertThat(a == 5).isTrue()
+    assertThat(a?.toLong() == 5L).isTrue()
+    val b: UInt3 = a!!
+    assertThat(b.toInt()).isEqualTo(5)
+    val inverted = a?.inv()                              // UInt3?
+    assertThat(inverted?.toInt() == 2).isTrue()
+    val copy: UInt3? = inverted ?: a
+    assertThat(copy == inverted).isTrue()
+    assertThat(copy != a).isTrue()
+    a = null
+    assertThat(a != copy).isTrue()
+    assertThat(a == null).isTrue()
+}
+
+private fun safeOps(n: Int) {
+    val present: Boolean = n >= 0
+    val s: Int3? = if (present) 3 else null
+    assertThat(s?.shl(1)?.toInt() == (if (present) -2 else null)).isTrue()
+    assertThat(s?.shr(n)?.toInt() == (if (present) 3 shr (n % 3) else null)).isTrue()
+    assertThat(s?.ushr(4)?.toInt() == (if (present) 1 else null)).isTrue()
+    assertThat(s?.and(2)?.toInt() == (if (present) 2 else null)).isTrue()
+    assertThat(s?.xor(-1)?.toInt() == (if (present) -4 else null)).isTrue()
+    val u: UInt33? = if (present) 8589934591 else null
+    assertThat(u?.shl(n)?.toLong() == (if (present) (8589934591L shl n) and 8589934591L else null)).isTrue()
+    assertThat(u?.shr(1)?.toLong() == (if (present) 4294967295L else null)).isTrue()
+}
+
+@Test
+fun safeShiftsAndBits() {
+    for (n in -5..20) safeOps(n)
+}
+
+@Test
+fun smartCastsWrapAtTheDeclaredWidth() {
+    var s: Int3? = 3
+    if (s != null) {
+        s += 1
+        assertThat(s.toInt()).isEqualTo(-4)
+        s--
+        assertThat(s.toInt()).isEqualTo(3)
+        assertThat((++s).toInt()).isEqualTo(-4)
+        assertThat((s++).toInt()).isEqualTo(-4)
+        assertThat((-s).toInt()).isEqualTo(3)
+        s *= 3
+        assertThat((s + s).toInt()).isEqualTo(-2)
+    }
+    var u: UInt3? = null
+    u = 7
+    u++
+    assertThat(u.toInt()).isEqualTo(0)
+    u = null
+    if (u != null) assertTrue(false, "null is not present")
+    assertThat(u == null).isTrue()
+}
+
+private fun bangBang(n: Int): String {
+    val x = n as? UInt3
+    try {
+        return x!!.toInt().toString()
+    } catch (e: NullPointerException) {
+        return "absent"
+    }
+}
+
+private fun elvisReturn(n: Int): Int {
+    val x = n as? Int5 ?: return 1000
+    return (x + 1).toInt()
+}
+
+// Without a smart cast, literals still take the operand's width.
+private fun classify(n: Int): String {
+    val x = n as? Int3
+    val flags = "${x == 3}${x != -4}${-1 == x}"
+    return when (x) {
+        null -> "null $flags"
+        -4 -> "min $flags"
+        3 -> "max $flags"
+        else -> "other $flags"
+    }
+}
+
+@Test
+fun nullableComparisonsWithLiterals() {
+    assertThat(classify(3)).isEqualTo("max truetruefalse")
+    assertThat(classify(-4)).isEqualTo("min falsefalsefalse")
+    assertThat(classify(-1)).isEqualTo("other falsetruetrue")
+    assertThat(classify(4)).isEqualTo("null falsetruefalse")
+}
+
+@Test
+fun nullableCastResults() {
+    assertThat(bangBang(7)).isEqualTo("7")
+    assertThat(bangBang(8)).isEqualTo("absent")
+    assertThat(elvisReturn(15)).isEqualTo(-16)
+    assertThat(elvisReturn(16)).isEqualTo(1000)
+    val x = 300 as? UInt9
+    assertThat(x != null).isTrue()
+    if (x != null) assertThat((x + 212).toInt()).isEqualTo(0)
+    val y: UInt3? = when {
+        x == null -> null
+        else -> x as? UInt3
+    }
+    assertThat(y == null).isTrue()
+}

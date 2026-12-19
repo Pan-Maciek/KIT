@@ -314,6 +314,10 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             lowerer.gen(e.operand, "")
             return
         }
+        if (e.numeric) {
+            lowerer.builtins.genCheckedCast(e, dst)
+            return
+        }
         val v = lowerer.lower(e.operand)
         val targetIr = irTypeOf(e.targetType!!)
         val targetVal = irTypeValueOf(e.targetType!!)

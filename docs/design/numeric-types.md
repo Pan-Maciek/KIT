@@ -54,7 +54,8 @@ val e = truncate<UInt3>(value) // low three bits
 - Checked conversions test the mathematical input before narrowing. Explicit
   truncation interprets retained bits with the destination signedness.
   The three spellings above are provisional. Treat truncation as an intrinsic.
-  The checked-cast fault remains open.
+  A failing `as` throws `ArithmeticException`, as other integer faults do;
+  `as?` gives null. Neither narrows the type of its operand.
 - Constrained division truncates toward zero and wraps the signed minimum
   divided by −1. Its remainder is zero. Zero divisors still throw
   `ArithmeticException`. Reduce an `Int` shift count modulo the logical

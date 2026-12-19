@@ -39,7 +39,7 @@ Resolve width names in `compiler/syntax/` and `compiler/sema/`. Carry logical
 width and signedness through module signatures, constant evaluation, lowering
 and verification. Specify the [image](../internals/image.md) compatibility
 strategy before erasing widths into standard carriers. Reject unsupported
-generic, boxing and overload cases. Settle cast faults.
+generic, boxing and overload cases.
 Lower wrapping operations, checked casts, nullable casts and explicit truncation.
 Integrate range facts with [proofs](proofs.md) after correctness is established.
 
@@ -56,11 +56,20 @@ encoding. The compiler emits ordinary masks or shift pairs after operations
 that can leave the range. The verifier sees only carrier operations and no
 range proof. No optimization may infer a narrower range from the carrier.
 
+**Nullable locals and checked casts implemented.** `IntN?` locals are ordinary
+unboxed optionals of the carrier. `as` and `as?` between integers compare the
+value in 64 bits of the source's signedness before converting, and omit the
+test when every source value fits. A failing `as` throws
+`ArithmeticException` from emitted IR, so the image format is unchanged.
+[Boundary tests](../../tests/language/WidthBoundariesTest.kit) compare literal
+operands, which the JIT folds, with values loaded at run time.
+
 Before admitting fields or signatures, version the IR and image to preserve
 logical width and signedness in layout and interface identity. Validate
 widths against carrier types and effective storage sizes during linking and
 verification. Require normalization at untrusted boundaries before relying
-on any range fact. Checked casts and cross-module tests remain open.
+on any range fact. Cross-module tests and a concrete wrapper in a list remain
+open.
 Division, remainder and shifts follow the [numeric rules](numeric-types.md#widths-arithmetic-and-conversions).
 
 ## N3. Numeric enums and flags

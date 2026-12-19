@@ -226,6 +226,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
                 val x = out.temp(tgt.type)
                 out.eMov(x, r)
                 lowerer.exprs.emitBinop(arithOp(op, v.type.kind), x, x, a.value)
+                out.wrapWidth(x, v.type)
                 out.eMov(r, x)
                 return
             }

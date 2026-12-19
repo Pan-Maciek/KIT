@@ -35,7 +35,8 @@ class ExprChecker(val body: BodyChecker) {
             allowIntToDouble = false
             return t
         }
-        val hint = if (other != null && (other.isNumeric() || other.isNarrowInt() ||
+        // `IntN?` types a literal too: unlike `Int`, no other literal type compares with it.
+        val hint = if (other != null && (other.isNumeric() || other.isNarrowInt() || other is WidthType ||
             (e is TupleExpr && tupleClass(other) != null))) other else null
         return body.checkExpr(e, hint)
     }
@@ -377,10 +378,14 @@ class ExprChecker(val body: BodyChecker) {
     }
 
     internal fun checkCast(e: CastExpr): SemType {
+        // No box holds a constrained width, so such a cast only converts integers.
+        if (constrainedWidth(e.target.name) != 0) return checkWidthCast(e)
         val ot = checkBoxOperand(e.operand)
         e.mutates = e.operand.mutates
         val tt = checker.resolveTestType(e.target, ot)
         e.targetType = tt
+        // A statically known integer has no box to test: convert its value.
+        if (ot.isInteger() && tt.isInteger()) return integerCast(e, tt)
         val p = checkTypeTest("as", e.loc, e.target.loc, ot, tt)
         if (p != null) return p
         if (tt is ClassType && tt.errors != null) {
@@ -391,6 +396,32 @@ class ExprChecker(val body: BodyChecker) {
             val v = localOf(e.operand)
             if (v != null) checker.narrowFact(scopes.fnState().facts, v, tt)
         }
+        return if (e.safe) tc.nullable(tt) else tt
+    }
+
+    private fun checkWidthCast(e: CastExpr): SemType {
+        val ot = body.checkExpr(e.operand)
+        e.mutates = e.operand.mutates
+        val tt = checker.typeRes.resolveLocalType(e.target)
+        e.targetType = tt
+        val p = body.binaryRules.poisonedPair(ot, tt)
+        if (p != null) return p
+        val kw = if (e.safe) "as?" else "as"
+        if (tt.nullable) {
+            checker.error(e.target.loc, "'$kw' needs a non-nullable integer target, found ${tt.name()}" +
+                (if (e.safe) "" else "; 'as?' returns ${tt.name()}"))
+            return tc.errorT
+        }
+        if (!ot.isInteger()) {
+            checker.error(e.loc, "'$kw ${tt.name()}' requires a non-nullable integer operand, found ${ot.name()}")
+            return tc.errorT
+        }
+        return integerCast(e, tt)
+    }
+
+    // `n as T` and `n as? T` between integer types check the value. They prove nothing about `n` itself.
+    private fun integerCast(e: CastExpr, tt: SemType): SemType {
+        e.numeric = true
         return if (e.safe) tc.nullable(tt) else tt
     }
 

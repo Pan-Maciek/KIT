@@ -90,7 +90,12 @@ class TypeRelations(val checker: Checker) {
         if (a.isNothing()) return b
         if (b.isNothing()) return a
         if (a === b) return a
-        if (a is WidthType || b is WidthType) return null
+        if (a is WidthType || b is WidthType) {
+            // A width only joins with `null` and with its own optional.
+            if (a.isKind(SemTypeKind.Null)) return tc.nullable(b)
+            if (b.isKind(SemTypeKind.Null)) return tc.nullable(a)
+            return if (tc.nonNull(a) === tc.nonNull(b)) tc.nullable(a) else null
+        }
         if (a.isKind(SemTypeKind.Null)) {
             val tmp = a
             a = b

@@ -101,7 +101,11 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         when (simpleNameOf(c.name)) {
             "Exception" -> prog.exceptionClass = c
             "UnhandledErrorException" -> prog.unhandledErrorClass = c
-            "NullPointerException", "IndexOutOfBoundsException", "ClassCastException", "ArithmeticException",
+            "ArithmeticException" -> {
+                prog.arithmeticClass = c
+                prog.faultClasses.add(c)
+            }
+            "NullPointerException", "IndexOutOfBoundsException", "ClassCastException",
             "IllegalStateException", "PanicException" -> prog.faultClasses.add(c)
             else -> {}
         }
