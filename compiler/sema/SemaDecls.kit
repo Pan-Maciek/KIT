@@ -44,8 +44,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
     private val tc: TypeContext = checker.prog.types
 
     private fun primitiveNamed(name: String): SemType? = when (name) {
-        "Byte" -> tc.byteT
-        "UByte" -> tc.ubyteT
+        "Byte", "Int8" -> tc.byteT
+        "UByte", "UInt8" -> tc.ubyteT
         "Short" -> tc.shortT
         "UShort" -> tc.ushortT
         "Int" -> tc.intT
@@ -62,7 +62,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
     // taking the value as `this`. The class is in no list of classes: it has no
     // constructor, fields or supertypes, and its box is generated.
     private fun declarePrimitive(decl: ClassDecl, type: SemType) {
-        val simple = simpleNameOf(decl.name)
+        // Keyed by the type's own name: std may declare an 8-bit class under either spelling.
+        val simple = type.baseName()
         val c = ClassSym(
             prog.allocId(), simple, "", decl, null, ArrayList<SemType>(),
             false, false, false, false, decl.loc.fileId
