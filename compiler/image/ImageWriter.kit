@@ -455,12 +455,10 @@ private fun writeImgInstr(sink: ByteSink, i: ImgInstr) {
     }
 }
 
-// 64-bit FNV-1a, the image checksum (offset basis and prime; docs/internals/image.md).
+// 64-bit FNV-1a, the image checksum (docs/internals/image.md).
 private fun fnv1a64(sink: ByteSink): ULong {
-    var h = 14695981039346656037uL
+    var h = Fnv1a64.offset
     val n = sink.size()
-    for (i in 0..<n) {
-        h = (h xor sink.byteAt(i).toULong()) * 1099511628211uL
-    }
+    for (i in 0..<n) h = Fnv1a64.step(h, sink.byteAt(i))
     return h
 }

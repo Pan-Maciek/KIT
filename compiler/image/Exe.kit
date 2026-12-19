@@ -21,14 +21,6 @@ class ExeFooter(
 // Why an executable could not be read or written, as a message for the user.
 error class ExeError(val message: String)
 
-private fun fnv1a64Bytes(bytes: ReadOnlyArray<UByte>): ULong {
-    var h = 14695981039346656037uL
-    for (i in 0..<bytes.size) {
-        h = (h xor bytes[i].toULong()) * 1099511628211uL
-    }
-    return h
-}
-
 private fun hasExeMagic(bytes: ReadOnlyArray<UByte>, at: Int): Boolean {
     if (at + 8 > bytes.size) return false
     return bytes[at].toInt() == 'K'.code &&
@@ -49,7 +41,7 @@ fun makeExeFooter(imageOffset: Long, image: ReadOnlyArray<UByte>): ImmutableArra
     sink.u64(image.size.toULong())
     sink.u32(kFormatVersion)
     sink.u32(0u)
-    sink.u64(fnv1a64Bytes(image))
+    sink.u64(Fnv1a64.hash(image))
     return sink.toImmutableArray()
 }
 
@@ -89,7 +81,7 @@ fun readEmbeddedImage(path: String): ExeError!Array<UByte>? {
     if (f.imageSize > 2147483647L) return ExeError("'$path': embedded image too large")
     val image = toolReadFileRange(path, f.imageOffset, f.imageSize.toInt())
         ?: return ExeError("cannot read the embedded image of '$path'")
-    if (fnv1a64Bytes(image) != f.checksum) return ExeError("'$path': corrupt embedded image (checksum mismatch)")
+    if (Fnv1a64.hash(image) != f.checksum) return ExeError("'$path': corrupt embedded image (checksum mismatch)")
     return image
 }
 

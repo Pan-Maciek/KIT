@@ -1,0 +1,29 @@
+package kit.core
+
+/// 64-bit FNV-1a hashing (offset basis `14695981039346656037`, prime `1099511628211`).
+///
+/// `offset` and `step` let streaming callers hash bytes they hold in pieces;
+/// `hash` and `hashZeroed` cover the usual whole-buffer cases.
+object Fnv1a64 {
+    /// The FNV-1a offset basis, the hash of no bytes.
+    val offset: ULong = 14695981039346656037uL
+
+    /// `h` with `byte` folded in.
+    fun step(h: ULong, byte: UByte): ULong = (h xor byte.toULong()) * 1099511628211uL
+
+    /// The 64-bit FNV-1a hash of `bytes`.
+    fun hash(bytes: ReadOnlyArray<UByte>): ULong {
+        var h = offset
+        for (i in 0..<bytes.size) h = step(h, bytes[i])
+        return h
+    }
+
+    /// The 64-bit FNV-1a hash of `bytes` with the range `[zeroFrom, zeroTo)` read as zero.
+    fun hashZeroed(bytes: ReadOnlyArray<UByte>, zeroFrom: Int, zeroTo: Int): ULong {
+        var h = offset
+        for (i in 0..<bytes.size) {
+            h = step(h, if (i >= zeroFrom && i < zeroTo) 0u else bytes[i])
+        }
+        return h
+    }
+}

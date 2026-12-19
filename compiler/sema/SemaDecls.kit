@@ -669,9 +669,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             addSynthetic(decl, "toString", "String", name)
         }
         if (!declaresNullary(decl, "hashCode")) {
-            val text = c.irBase()
-            var h = 14695981039346656037uL
-            for (i in 0..<text.length) h = (h xor text.byteAt(i).toULong()) * 1099511628211uL
+            val h = c.irBase().hashCode()
             addSynthetic(decl, "hashCode", "ULong", IntLitExpr(loc, h.toLong(), false, true, true))
         }
     }

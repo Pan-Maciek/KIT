@@ -189,10 +189,8 @@ class String : Comparable<String> {
 
     /// The FNV-1a hash of the UTF-8 bytes.
     override fun hashCode(): ULong {
-        var h = 14695981039346656037uL
-        for (i in 0..<data.size) {
-            h = (h xor data[i].toULong()) * 1099511628211uL
-        }
+        var h = Fnv1a64.offset
+        for (i in 0..<data.size) h = Fnv1a64.step(h, data[i])
         return h
     }
 

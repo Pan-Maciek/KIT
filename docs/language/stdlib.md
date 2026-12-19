@@ -60,6 +60,8 @@ done yet.
   NumberOverflow }`). The whole text must be a number with an optional sign, so `""`, `"-"` and `"12x"` are
   `InvalidNumber`. A value outside the type's range is `NumberOverflow`. A `Double` too small to represent is 0.
 - **Bits.** `popcount()`, `leadingZeros()` and `trailingZeros()` on `Int`, `UInt`, `Long` and `ULong`.
+- **Hashing.** `Fnv1a64.hash(bytes)` is the 64-bit FNV-1a hash of a byte array; `hashZeroed(bytes, from, to)`
+  reads a range as zero, and `offset` / `step(h, byte)` let streaming callers continue a hash incrementally.
 - **Math.** `min(a, b)` and `max(a, b)` for the numeric types.
 - **`Lazy<T>`** / `lazy { ... }`: a property delegate that runs its initializer on the first read and
   keeps the result (also `null`): `val config by lazy { load() }`. It is a struct, stored inline in the

@@ -278,15 +278,6 @@ private class ImgReader(
     }
 }
 
-private fun imageChecksum(bytes: ReadOnlyArray<UByte>): ULong {
-    var h = 14695981039346656037uL
-    for (i in 0..<bytes.size) {
-        val b = if (i in kChecksumAt..<kChecksumAt + 8) 0uL else bytes[i].toULong()
-        h = (h xor b) * 1099511628211uL
-    }
-    return h
-}
-
 private fun isValidMagic(bytes: ReadOnlyArray<UByte>): Boolean {
     if (bytes.size < 8) return false
     return bytes[0].toInt() == 'K'.code &&
@@ -1095,7 +1086,7 @@ private fun decodeImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): I
     if (version != kFormatVersion) {
         return ImageError("unsupported image format version $version (this kit reads version $kFormatVersion)")
     }
-    val checksumOk = checksum == imageChecksum(bytes)
+    val checksumOk = checksum == Fnv1a64.hashZeroed(bytes, kChecksumAt, kChecksumAt + 8)
     if (verifyChecksum && !checksumOk) return ImageError("corrupt image: checksum mismatch")
     if ((flags and kFlagPart.inv()) != 0u || reserved != 0u) return ImageError("corrupt image: unknown header flags")
     val maxSections = ((bytes.size - kHeaderSize) / kSectionEntrySize).toUInt()
