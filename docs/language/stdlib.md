@@ -63,12 +63,13 @@ done yet.
 - **`List`** (`List` / `MutableList` / `ArrayList`). `List` requires only `size()` and `get(index)`. It
   provides `isEmpty`, `isNotEmpty`, `indexOf`, `contains`, `toArray`, `first`, `last`, `getOrNull`,
   `firstOrNull`, `lastOrNull`, and the higher-order `forEach`, `map`, `filter`, `any`, `all`, `none`,
-  `fold`, `indexOfFirst` and stable `sortedWith(comesBefore)` (`(T, T) -> Boolean`), which an
-  implementation may override. `map` and `filter` return `List` and fail with the errors of their
+  `fold`, `indexOfFirst` and stable bottom-up merge `sortedWith(comesBefore)` (`(T, T) -> Boolean`),
+  which an implementation may override. `map` and `filter` return `List` and fail with the errors of their
   function argument, stopping at the first one: `try paths.map { try readFile(it) }`.
   Each has an error parameter, so an override declares it too:
   `override fun <R, error E = {}> map(transform: (T) -> E!R): E!List<R>`. `MutableList` adds `addAll`,
-  `remove(element)`, `pop` and stable in-place `sortWith(comesBefore)`. `ArrayList.withCapacity(n)`
+  `remove(element)`, `pop` and stable in-place bottom-up merge `sortWith(comesBefore)` (O(n log n)
+  time, O(n) temporary memory; `ArrayList` overrides it with direct array access). `ArrayList.withCapacity(n)`
   reserves space.
 - **`Map`** (`Map` / `MutableMap` / `HashMap`): `get` returns `V?`, `entries()` of `MapEntry`s,
   `containsValue`, `forEach`, `any`, `all`, `none`, and `MutableMap.getOrPut(key) { ... }`.

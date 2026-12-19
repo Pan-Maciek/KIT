@@ -120,8 +120,9 @@ trait List<T> {
     /// The last element. Fails when the list is empty.
     fun last(): T = get(size() - 1)
 
-    /// A new list of the elements in sorted order, using a stable sort. `comesBefore(a, b)` is
-    /// true when `a` should come before `b`; equal elements keep their relative order.
+    /// A new list of the elements in sorted order, using a stable bottom-up merge sort.
+    /// `comesBefore(a, b)` is true when `a` should come before `b`; equal elements keep their
+    /// relative order. Runs in O(n log n) time with O(n) temporary memory.
     fun sortedWith(comesBefore: (T, T) -> Boolean): List<T> {
         val out = ArrayList<T>.withCapacity(size())
         for (i in 0..<size()) out.add(get(i))
@@ -164,8 +165,9 @@ trait MutableList<T> : List<T> {
     /// Removes and returns the last element. Fails when the list is empty.
     fun pop(): T = removeAt(size() - 1)
 
-    /// Sorts the elements in place with a stable sort. `comesBefore(a, b)` is true when `a`
-    /// should come before `b`; equal elements keep their relative order.
+    /// Sorts the elements in place with a stable bottom-up merge sort. `comesBefore(a, b)` is
+    /// true when `a` should come before `b`; equal elements keep their relative order. Runs in
+    /// O(n log n) time with O(n) temporary memory.
     fun sortWith(comesBefore: (T, T) -> Boolean) {
         val n = size()
         if (n < 2) return
@@ -291,6 +293,54 @@ class ArrayList<T> : MutableList<T> {
     override fun clear() {
         for (i in 0..<count) data[i] = defaultValue<T>()
         count = 0
+    }
+
+    /// Sorts the elements in place with a stable bottom-up merge sort over the backing array,
+    /// alternating with one temporary array of `n` elements. Runs in O(n log n) time with O(n)
+    /// temporary memory.
+    override fun sortWith(comesBefore: (T, T) -> Boolean) {
+        if (count < 2) return
+        var src = data
+        var dst = allocArray<T>(count)
+        var width = 1
+        while (width < count) {
+            var start = 0
+            while (start < count) {
+                val mid = if (start + width < count) start + width else count
+                val end = if (mid + width < count) mid + width else count
+                var i = start
+                var j = mid
+                var k = start
+                while (i < mid && j < end) {
+                    if (comesBefore(src[j], src[i])) {
+                        dst[k] = src[j]
+                        j++
+                    } else {
+                        dst[k] = src[i]
+                        i++
+                    }
+                    k++
+                }
+                while (i < mid) {
+                    dst[k] = src[i]
+                    i++
+                    k++
+                }
+                while (j < end) {
+                    dst[k] = src[j]
+                    j++
+                    k++
+                }
+                start = end
+            }
+            val old = src
+            src = dst
+            dst = old
+            width *= 2
+        }
+        if (src !== data) {
+            for (i in 0..<count) data[i] = src[i]
+        }
     }
 
     /// The index of the first element equal to `element`, or -1.
