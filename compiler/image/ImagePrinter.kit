@@ -98,27 +98,10 @@ private fun nameSigParams(sig: String, tps: ArrayList<IrTypeParam>): String {
     return sb.toString()
 }
 
-private fun canonicalImgType(t: IrType): IrType = when (t) {
-    is IrParamType -> IrParamType(t.name, t.nullable)
-    else -> t
-}
-
-private fun imgParamListCanonicalSig(params: ArrayList<IrType>, tps: ArrayList<IrTypeParam>): String {
-    val sb = StringBuilder()
-    sb.append('[')
-    for (i in 0..<params.size()) {
-        if (i > 0) sb.append(", ")
-        val c = canonicalType(params[i], tps)
-        sb.append((if (c == null) canonicalImgType(params[i]) else c).render())
-    }
-    sb.append(']')
-    return sb.toString()
-}
-
 private fun imgFunctionCanonicalSig(f: ImgFunction): String {
     val params = ArrayList<IrType>()
     for (i in 0..<f.numParams) params.add(f.regs[i].type)
-    return imgParamListCanonicalSig(params, f.typeParams)
+    return verifySignatureSuffix(params, f.typeParams)
 }
 
 private fun findImgClass(img: ImgImage, name: String): ImgClass? {
@@ -128,7 +111,7 @@ private fun findImgClass(img: ImgImage, name: String): ImgClass? {
 
 private fun findVMethodDeclClass(img: ImgImage, cls: ImgClass, method: String, sig: String): ImgClass? {
     for (vd in cls.vdecls) {
-        if (vd.name == method && imgParamListCanonicalSig(vd.params, cls.typeParams) == sig) {
+        if (vd.name == method && verifySignatureSuffix(vd.params, cls.typeParams) == sig) {
             return cls
         }
     }
