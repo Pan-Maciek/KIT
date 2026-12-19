@@ -41,6 +41,40 @@ fun constructionErrors() {
         withMain("class A { val x: Int\n fun f(): Int = 1\n constructor fun new(): A = A { x = f() } }"),
         "'f' is a member of 'A' and cannot be used while it is constructed"
     )
+    // Trait arguments are given in the literal, once for each trait that takes parameters.
+    val named = "trait T(p: Int) { val q: Int = p }\n"
+    assertRejects(
+        withMain(named + "class A : T { constructor fun new(): A = A { } }"),
+        "the object literal must pass the parameters of trait 'T'"
+    )
+    assertRejects(
+        withMain(named + "class A : T { constructor fun new(): A = A { T(1), T(2) } }"),
+        "the arguments of trait 'T' are given more than once"
+    )
+    assertRejects(
+        withMain(named + "class A : T { constructor fun new(): A = A { T(1, 2) } }"),
+        "too many arguments for 'T'"
+    )
+    assertRejects(
+        withMain(named + "class A : T { constructor fun new(): A = A { T(1), q = 3 } }"),
+        "the field 'q' belongs to trait 'T', which takes parameters"
+    )
+    assertRejects(
+        withMain(named + "class A { constructor fun new(): A = A { T(1) } }"),
+        "'T' is not a trait of 'A'"
+    )
+    assertRejects(
+        withMain("trait U { val x: Int = 1 }\nclass A : U { constructor fun new(): A = A { U(1) } }"),
+        "trait 'U' does not take parameters"
+    )
+    assertRejects(
+        withMain(named + "class A : T(1) { constructor fun new(): A = A { T(1) } }"),
+        "passes the parameters of trait 'T' in its object literals"
+    )
+    assertRejects(
+        withMain(named + "class A : T { val n: Int\n constructor fun new(n: Int): A = A { T(this.n), n } }"),
+        "'this' cannot be used while 'A' is constructed"
+    )
     // The literal is a constructor function's.
     assertRejects(
         withMainFun(
@@ -121,7 +155,7 @@ fun constructionErrors() {
     )
     assertRejects(
         withMain("trait T(p: Int)\nclass A : T(1) { val x: Int\n constructor fun new(): A = A { x = 1 } }"),
-        "a class with constructor functions cannot pass trait parameters yet"
+        "passes the parameters of trait 'T' in its object literals"
     )
     // A field without an initializer still needs a constructor function.
     assertRejects(withMain("class A { val x: Int }"), "property 'x' must be initialized")

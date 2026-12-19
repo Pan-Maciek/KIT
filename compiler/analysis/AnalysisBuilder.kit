@@ -657,6 +657,10 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                     ref(f.nameLoc, propLocation(f.prop), false)
                     expr(f.expr ?: f.value, owner)
                 }
+                for (t in e.traits) {
+                    ref(t.loc, classLocation(t.trait), false)
+                    expressions(t.args, owner)
+                }
             }
             is InvokeExpr -> {
                 call(startOf(e), e.loc, functionLocation(e.opCall?.fn), checkedType(e.target))

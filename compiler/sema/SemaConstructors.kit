@@ -322,9 +322,17 @@ class ConstructorChecker(val body: BodyChecker) {
         val def = c.genericDef ?: c
         body.checkDefaults(def)
         val seen = HashSet<String>()
-        var bad = false
+        var bad = !checkTraitEntries(e, c)
         for (fi in e.fields) {
             val prop = c.propsByName[fi.name]
+            val owner = prop?.fromTrait
+            if (prop != null && owner != null && !owner.decl.params.isEmpty()) {
+                if (fi.value != null) checkFieldValue(fi, null)
+                checker.error(fi.nameLoc, "the field '${fi.name}' belongs to trait '${owner.prettyName()}', which takes " +
+                    "parameters: it is set only through them, by '${simpleNameOf(owner.name)}(...)' in the object literal")
+                bad = true
+                continue
+            }
             if (prop == null || prop.isAccessor() || prop.getter != null) {
                 if (fi.value != null) checkFieldValue(fi, null)
                 if (prop == null) checker.error(fi.nameLoc, "'${c.prettyName()}' has no field '${fi.name}'")
@@ -360,6 +368,60 @@ class ConstructorChecker(val body: BodyChecker) {
         collectDefaults(e, c, seen)
         e.type = c.type
         return if (bad) tc.errorT else c.type
+    }
+
+    // `Named(raw)` entries of an object literal: each trait of the class that takes parameters (and is not delegated)
+    // gets its arguments exactly once, checked against the trait's parameters. They run before the fields.
+    private fun checkTraitEntries(e: ObjectLitExpr, c: ClassSym): Boolean {
+        var ok = true
+        val given = HashSet<ClassSym>()
+        for (ti in e.traits) {
+            var t: ClassSym? = null
+            for (i in c.allInterfaces) {
+                val tpl = i.genericTemplate
+                if (simpleNameOf(i.name) == ti.name || (tpl != null && simpleNameOf(tpl.name) == ti.name)) t = i
+            }
+            val tr = t
+            if (tr == null) {
+                for (a in ti.args) body.checkExpr(a)
+                checker.error(ti.loc, "'${ti.name}' is not a trait of '${c.prettyName()}'")
+                ok = false
+                continue
+            }
+            ti.trait = tr
+            if (tr.decl.params.isEmpty()) {
+                for (a in ti.args) body.checkExpr(a)
+                checker.error(ti.loc, "trait '${tr.prettyName()}' does not take parameters")
+                ok = false
+                continue
+            }
+            if (!ti.typeArgs.isEmpty() && tr.genericTemplate == null) {
+                checker.error(ti.loc, "'${tr.prettyName()}' does not take type arguments")
+                ok = false
+            }
+            if (c.isDelegated(tr)) {
+                for (a in ti.args) body.checkExpr(a)
+                checker.error(ti.loc, "trait '${tr.prettyName()}' is delegated, so it takes no arguments")
+                ok = false
+                continue
+            }
+            if (!given.add(tr)) {
+                for (a in ti.args) body.checkExpr(a)
+                checker.error(ti.loc, "the arguments of trait '${tr.prettyName()}' are given more than once in the " +
+                    "object literal")
+                ok = false
+                continue
+            }
+            body.calls.checkArgsList(ti.loc, ti.args, tr.traitParams, tr.prettyName(), tr.type)
+            for (a in ti.args) if (a.mutates) e.mutates = true
+        }
+        for (t in c.allInterfaces) {
+            if (t.decl.params.isEmpty() || c.isDelegated(t) || t in given) continue
+            checker.error(e.loc, "the object literal must pass the parameters of trait '${t.prettyName()}': write " +
+                "'${simpleNameOf(t.name)}(...)' in it")
+            ok = false
+        }
+        return ok
     }
 
     // A primary constructor is sugar for `constructor fun new(params): C = C { field = <initializer>, ... }`: each `val`

@@ -77,10 +77,10 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                         "trait '${sup.prettyName()}' does not take parameters")
                     else if (c.isInterface) checker.error(st.loc, "trait '${c.prettyName()}' cannot pass arguments to " +
                         "trait '${sup.prettyName()}': the class that implements them does")
-                    else if (c.decl.hasConstructorFuns) {
-                        checker.error(st.loc, "a class with constructor functions cannot pass trait parameters yet")
-                        c.traitArgs[sup] = st.ctorArgs
-                    } else c.traitArgs[sup] = st.ctorArgs
+                    else if (c.decl.hasConstructorFuns) checker.error(st.loc, "a class with constructor functions passes " +
+                        "the parameters of trait '${sup.prettyName()}' in its object literals: write '" +
+                        "${c.name} { ${sup.name}(...), ... }'")
+                    else c.traitArgs[sup] = st.ctorArgs
                 }
                 if (sup in seenIfaces) {
                     checker.error(st.loc,
@@ -434,6 +434,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
 
     // The traits a class implements that take parameters must get their arguments.
     private fun checkTraitParams(c: ClassSym) {
+        if (c.decl.hasConstructorFuns) return  // its object literals pass them
         for (t in c.allInterfaces) {
             if (t.decl.params.isEmpty() || t in c.traitArgs || c.isDelegated(t)) continue
             checker.error(c.decl.loc, "class '${c.prettyName()}' must pass the parameters of trait '${t.prettyName()}': " +

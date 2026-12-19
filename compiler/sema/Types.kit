@@ -886,7 +886,7 @@ class FunSym(
     }
 
     // Type arguments of a call: the owner class's (for methods, constructors
-    // and init bodies of generic classes), then the function's own.
+    // of generic classes), then the function's own.
     fun callTypeArgs(): ArrayList<SemType> {
         val out = ArrayList<SemType>()
         val own = owner

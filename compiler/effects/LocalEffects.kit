@@ -11,20 +11,10 @@ internal fun externEffects(fn: ImgFunction): Int {
     return allEffects
 }
 
-private fun classesWithInit(ix: ImageIndex): HashSet<String> {
-    val out = HashSet<String>()
-    for (fn in ix.img.functions) {
-        if (fn.name.endsWith("::init")) out.add(fn.name.substring(0, fn.name.length - 6))
-    }
-    return out
-}
-
 internal class LocalEffects(private val ix: ImageIndex) {
-    // Primary constructors bypass the no-escape proof. Even another function
-    // may be handed a partly initialized object by C::init or an immortal init.
-    private val legacy = classesWithInit(ix)
-
-    private fun stable(c: ImgClass): Boolean = c.immortalCount == 0 && c.name !in legacy
+    // Every constructor allocates the object and stores its fields from values computed before, so only an
+    // immortal class (whose instance exists before its initializer runs) can be seen partly initialized.
+    private fun stable(c: ImgClass): Boolean = c.immortalCount == 0
 
     // A straight-line initialization sequence: follow the receiver back to an
     // allocation through constants and stores into that same receiver. Stop at

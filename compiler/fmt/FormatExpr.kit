@@ -834,17 +834,36 @@ class ExprFormatter(private val fmt: Formatter) {
         out.text("${e.typeName}${fmt.typeArgsText(e.typeArgs)} {")
         val rbrace = e.rbrace.start
         val opened = out.docs.size()
-        comments.lineEnd(if (e.fields.isEmpty()) rbrace else e.fields[0].nameLoc.start, out)
+        var firstStart = rbrace
+        if (!e.fields.isEmpty()) firstStart = e.fields[0].nameLoc.start
+        if (!e.traits.isEmpty() && e.traits[0].loc.start < firstStart) firstStart = e.traits[0].loc.start
+        comments.lineEnd(firstStart, out)
         val commented = out.docs.size() > opened
         val inner = DocList()
-        for (i in 0..<e.fields.size()) {
-            val field = e.fields[i]
-            if (i > 0) {
+        // The trait arguments and the fields, in the order written.
+        var fi = 0
+        var ti = 0
+        var written = 0
+        while (fi < e.fields.size() || ti < e.traits.size()) {
+            val takeTrait = ti < e.traits.size() &&
+                (fi >= e.fields.size() || e.traits[ti].loc.start < e.fields[fi].nameLoc.start)
+            val start = if (takeTrait) e.traits[ti].loc.start else e.fields[fi].nameLoc.start
+            if (written > 0) {
                 inner.text(",")
-                comments.lineEnd(field.nameLoc.start, inner)
+                comments.lineEnd(start, inner)
                 inner.line()
             }
-            comments.inlineBefore(field.nameLoc.start, inner)
+            written++
+            comments.inlineBefore(start, inner)
+            if (takeTrait) {
+                val entry = e.traits[ti]
+                ti++
+                inner.text("${entry.name}${fmt.typeArgsText(entry.typeArgs)}")
+                inner.add(arguments(entry.args, entry.loc.start))
+                continue
+            }
+            val field = e.fields[fi]
+            fi++
             inner.text(field.name)
             val value = field.value
             if (value != null) {

@@ -85,7 +85,7 @@ class ClassParser(private val parser: Parser) {
         return cd
     }
 
-    // `(path: String, size: Int)`: the parameters of a trait, which only its field initializers and `init` blocks
+    // `(path: String, size: Int)`: the parameters of a trait, which only its field initializers
     // see; the class that implements it passes them. `val x: T` / `var x: T` (optionally `private` or `internal`)
     // is the parameter `x` plus the stored field `val x: T = x` (the parameter shadows the field in its own
     // initializer), added to `members` ahead of the body's.

@@ -602,6 +602,7 @@ class ExprParser(private val parser: Parser) {
     // separated by ',' or a newline; `{}` has none; `name` alone reads the local or parameter of that name.
     private fun parseObjectLit(loc: SourceLoc, typeName: String, typeArgs: ArrayList<TypeNode>): Expr {
         val fields = ArrayList<FieldInit>()
+        val traits = ArrayList<TraitArgsInit>()
         if (!c.enter(1)) return c.dummyExpr()
         val lbrace = c.cur().loc
         c.advance()  // '{'
@@ -609,6 +610,33 @@ class ExprParser(private val parser: Parser) {
         while (!c.at(Tk.RBrace) && !c.at(Tk.Eof) && !c.failed()) {
             val name = c.expect(Tk.Ident, "(a field name of the object literal)")
             if (c.failed()) break
+            if ((c.at(Tk.LParen) || c.at(Tk.Lt)) && !c.nl()) {
+                // `Named(raw)` or `Box<T>(x)`: the arguments of a trait that takes parameters.
+                val targs = ArrayList<TypeNode>()
+                if (c.at(Tk.Lt)) {
+                    c.advance()
+                    c.pushNl(true)
+                    while (!c.failed()) {
+                        targs.add(parser.types.parseType())
+                        if (!c.at(Tk.Comma)) break
+                        c.advance()
+                    }
+                    c.expect(Tk.Gt, "to close the type arguments")
+                    c.popNl()
+                    if (c.failed()) break
+                }
+                if (!c.at(Tk.LParen) || c.nl()) {
+                    c.fail("expected '(' with the arguments of the trait '${name.text}'")
+                    break
+                }
+                traits.add(TraitArgsInit(name.text, name.loc, targs, parser.exprs.parseCallArgs()))
+                if (c.at(Tk.Comma)) {
+                    c.advance()
+                } else if (!c.at(Tk.RBrace) && !c.cur().nlBefore) {
+                    c.fail("expected ',' or a newline after '${name.text}(...)', found ${c.describe(c.cur())}")
+                }
+                continue
+            }
             var value: Expr? = null
             if (c.at(Tk.Assign) && !c.nl()) {
                 c.advance()
@@ -627,6 +655,7 @@ class ExprParser(private val parser: Parser) {
         c.popNl()
         c.leave(1)
         val literal = ObjectLitExpr(loc, typeName, typeArgs, fields)
+        literal.traits.addAll(traits)
         literal.lbrace = lbrace
         literal.rbrace = rbrace
         return literal
