@@ -379,16 +379,23 @@ class TypeResolution(val checker: Checker) {
             checker.error(tn.loc, "type '$n' does not take type arguments")
             return tc.errorT
         }
-        val primitive = primitiveSpelling(n)
+        var primitive = primitiveSpelling(n)
+        if (n == "Byte" && prog.usesSignedByte(tn.loc.fileId)) {
+            // The type keeps its old meaning, so that the migration is the only error.
+            checker.error(tn.loc, "'Byte' changed from signed Int8 to unsigned UInt8 in edition 2026, " +
+                "and this module uses edition 2025: run 'kit refactor signed-bytes' or write Int8, " +
+                "then set edition = \"2026\"")
+            primitive = "Int8"
+        }
         checker.analysis?.classUse(tn, checker.topLevel.classes[nk] ?: prog.primitiveClasses[primitive])
         return when (primitive) {
             "Int" -> tc.intT
             "Long" -> tc.longT
             "Double" -> tc.doubleT
             "Boolean" -> tc.boolT
-            "Byte" -> tc.byteT
+            "Int8" -> tc.int8T
             "Char" -> tc.charT
-            "UByte" -> tc.ubyteT
+            "UInt8" -> tc.uint8T
             "Short" -> tc.shortT
             "UShort" -> tc.ushortT
             "UInt" -> tc.uintT

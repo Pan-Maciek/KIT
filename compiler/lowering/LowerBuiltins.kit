@@ -130,7 +130,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
     private fun emitToUInt(dst: String, r: String, k: SemTypeKind) {
         if (k == SemTypeKind.Double) out.eUnary(irOp(Opcode.F64ToU32), dst, r)
         else if (k == SemTypeKind.ULong) out.eUnary(irOp(Opcode.U64ToU32), dst, r)
-        else if (k == SemTypeKind.UInt || k == SemTypeKind.UByte || k == SemTypeKind.UShort) out.eMov(dst, r)
+        else if (k == SemTypeKind.UInt || k == SemTypeKind.UInt8 || k == SemTypeKind.UShort) out.eMov(dst, r)
         else out.eUnary(irOp(Opcode.I32ToU32), dst, asI32(r, k))
     }
 
@@ -146,7 +146,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
     private fun emitToULong(dst: String, r: String, k: SemTypeKind) {
         if (k == SemTypeKind.Double) out.eUnary(irOp(Opcode.F64ToU64), dst, r)
         else if (k == SemTypeKind.ULong) out.eMov(dst, r)
-        else if (k == SemTypeKind.UInt || k == SemTypeKind.UByte || k == SemTypeKind.UShort)
+        else if (k == SemTypeKind.UInt || k == SemTypeKind.UInt8 || k == SemTypeKind.UShort)
             out.eUnary(irOp(Opcode.U32ToU64), dst, r)
         else {
             val wide = out.temp(IrPrim.I64)
@@ -157,8 +157,8 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
 
     private fun emitIntegerConversion(dst: String, r: String, k: SemTypeKind, to: SemType) {
         when (to.kind) {
-            SemTypeKind.Byte -> emitNarrowTo(dst, r, k, SemTypeKind.Byte, IrPrim.I8)
-            SemTypeKind.UByte -> emitNarrowTo(dst, r, k, SemTypeKind.UByte, IrPrim.U8)
+            SemTypeKind.Int8 -> emitNarrowTo(dst, r, k, SemTypeKind.Int8, IrPrim.I8)
+            SemTypeKind.UInt8 -> emitNarrowTo(dst, r, k, SemTypeKind.UInt8, IrPrim.U8)
             SemTypeKind.Short -> emitNarrowTo(dst, r, k, SemTypeKind.Short, IrPrim.I16)
             SemTypeKind.UShort -> emitNarrowTo(dst, r, k, SemTypeKind.UShort, IrPrim.U16)
             SemTypeKind.Int -> {
@@ -174,7 +174,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
     }
 
     private fun integerBits(t: SemType): Int = if (t is WidthType) t.width else when (t.kind) {
-        SemTypeKind.Byte, SemTypeKind.UByte -> 8
+        SemTypeKind.Int8, SemTypeKind.UInt8 -> 8
         SemTypeKind.Short, SemTypeKind.UShort -> 16
         SemTypeKind.Int, SemTypeKind.UInt -> 32
         else -> 64
@@ -302,7 +302,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                 }
                 val v = lowerer.lower(a)
                 val op = when (t.kind) {
-                    SemTypeKind.Int, SemTypeKind.Byte, SemTypeKind.UByte, SemTypeKind.Short,
+                    SemTypeKind.Int, SemTypeKind.Int8, SemTypeKind.UInt8, SemTypeKind.Short,
                     SemTypeKind.UShort -> irOp(Opcode.Print, TypeKind.I32)
                     SemTypeKind.Long -> irOp(Opcode.Print, TypeKind.I64)
                     SemTypeKind.UInt -> irOp(Opcode.Print, TypeKind.U32)
@@ -488,7 +488,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
             return
         }
         when (m.builtin) {
-            Builtin.ToByte, Builtin.ToUByte, Builtin.ToShort, Builtin.ToUShort, Builtin.ToInt,
+            Builtin.ToInt8, Builtin.ToUInt8, Builtin.ToShort, Builtin.ToUShort, Builtin.ToInt,
             Builtin.ToUInt, Builtin.ToLong, Builtin.ToULong -> emitIntegerConversion(dst, r, k, m.type)
             Builtin.ToDouble -> {
                 val from = if (k == SemTypeKind.Double) "" else opTypeName(k)

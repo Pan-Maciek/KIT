@@ -260,7 +260,7 @@ fun <T> __sameValue(a: T, b: T): Boolean = a == b
 // `Any` is generated from these.
 
 /// The methods of an `Int8` value.
-class Byte {
+class Int8 {
     /// The decimal text of the value.
     fun toString(): String = stringOf(this)
     /// The hash code of the value.
@@ -269,14 +269,14 @@ class Byte {
     fun equals(other: Int8): Boolean = this == other
 }
 
-/// The methods of a `UByte` value.
-class UByte {
+/// The methods of a `Byte` value, also spelled `UInt8` and `UByte`.
+class UInt8 {
     /// The decimal text of the value.
     fun toString(): String = stringOf(this)
     /// The hash code of the value.
     fun hashCode(): ULong = hashOf(this)
     /// Whether `other` has the same value.
-    fun equals(other: UByte): Boolean = this == other
+    fun equals(other: UInt8): Boolean = this == other
 }
 
 /// The methods of a `Short` value.

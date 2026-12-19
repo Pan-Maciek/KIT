@@ -46,7 +46,7 @@ TEST(front_lateinit) {
 TEST(front_println_types) {
   std::string out = run_output(R"(import kit.core.*;
     fun main() {
-      val b: Byte = -5
+      val b: Int8 = -5
       val s: String? = null
       val t: String? = "ok"
       println(42)

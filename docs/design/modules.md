@@ -109,7 +109,7 @@ dependencies and visibility.
 [module]
 name = "micrometer-prometheus"   # module identity; unique in a program
 version = "0.1.0"                # recorded in the bundle; not used for resolution yet
-edition = "2026"                 # language edition of this module
+edition = "2026"                 # language edition of this module; default: the current one
 kind = "library"                 # "library" (bundle) or "app" (has `main`)
 sources = ["src"]                # default ["src"]
 tests = ["test"]                 # default ["test"]; compiled into the module for testing only
@@ -117,6 +117,12 @@ tests = ["test"]                 # default ["test"]; compiled into the module fo
 [dependencies]
 micrometer-core = { path = "../micrometer-core" }   # key must equal the dependency's own name
 ```
+
+**Editions.** `"2026"` is current and `"2025"` the only older one; other values are
+rejected. The edition is per module, so dependencies of both can be in one program.
+In edition 2025, `Byte` and `toByte()` were signed: each use is an error that
+[`kit refactor signed-bytes`](../language/reference.md#editions-and-the-signed-byte-migration)
+fixes. A bundle always records its edition, and one without it counts as 2025.
 
 ## 4. Library bundle (`.klib`, initial format, chosen by Claude; may change)
 

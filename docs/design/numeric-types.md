@@ -12,16 +12,18 @@ overloads and generic instantiations as their targets.
 
 | Spelling | Meaning |
 |---|---|
-| `Byte` | `UInt8` after the signed-byte migration |
+| `Byte` | `UInt8` (signed `Int8` before edition 2026) |
 | `Int`, `UInt` | `Int32`, `UInt32` |
 | `Double` | Existing 64-bit floating point |
 | `Float` | Reserve as the convenient name for future 32-bit floating point |
 | `Char` | One Unicode scalar, stored in 32 bits |
 | `String` | Immutable UTF-8 text with byte offsets |
 
-Migrate signed `Byte` to `Int8` **before** changing the alias. Move `UByte`,
-`Short`, `UShort`, `Long` and `ULong` uses toward explicit widths. Keep their
-unambiguous old spellings during migration. Floating-point aliases and new
+**Implemented.** `Byte` changed from signed to unsigned in edition 2026.
+[Modules of edition 2025](../language/reference.md#editions-and-the-signed-byte-migration)
+get an error on each `Byte` and `toByte()` until they are migrated to `Int8`. Move
+`UByte`, `Short`, `UShort`, `Long` and `ULong` uses toward explicit widths. Keep
+their unambiguous old spellings during migration. Floating-point aliases and new
 floating-point operations are outside the first implementation.
 
 Keep `String.length` in bytes and `byteAt` as explicit byte access. For example,

@@ -434,7 +434,7 @@ TEST(trait_dispatch_uniform_trait_fields) {
         lateinit var type: String
         var mutates: Boolean = false
         var weight: Long = 0L
-        var tiny: Byte = 0
+        var tiny: Int8 = 0
         fun render(): String
     }
     class IntLit(val loc: Int, val value: Long) : Expr {
@@ -450,7 +450,7 @@ TEST(trait_dispatch_uniform_trait_fields) {
         e.type = "t" + n.toString()
         e.mutates = !e.mutates
         e.weight = e.weight + 10L
-        e.tiny = (e.tiny.toInt() + 1).toByte()
+        e.tiny = (e.tiny.toInt() + 1).toInt8()
         return e.loc + e.weight.toInt() + e.tiny.toInt() + (if (e.mutates) 1000 else 0) + e.type.length
     }
     fun main(): Int {

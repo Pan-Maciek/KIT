@@ -22,16 +22,21 @@ identity and overload behavior. Promote a seed that accepts both spellings
 before using new names in self-hosted sources. Verify the fixed point again
 after switching the alias.
 
-**Migration available.** The compiler and bootstrap seed accept the eight
-standard-width names and their conversion methods as aliases. Diagnostics
-retain the old primitive names. The standard library now spells signed byte
-uses `Int8` except for the primitive declaration itself. Compatibility tests
-still exercise both spellings. Run [`kit refactor signed-bytes`](../language/reference.md)
-on each source project separately. It leaves dependencies untouched.
+**Complete.** `Byte`, `UInt8` and `UByte` are one unsigned type, `toByte()`
+converts to it, and `Int8` is the signed type. The primitive declarations, lookup,
+boxes and diagnostics use `Int8` and `UInt8`.
 
-`Byte` and `toByte()` still have signed semantics. A source version boundary
-and migration diagnostic are still required before rebinding them. The
-primitive declaration, lookup and boxing names must transition together.
+The version boundary is the module's
+[edition](modules.md#3-kittoml-initial-format-chosen-by-claude-may-change): edition
+2025 keeps the signed reading only to report each use and to drive
+[`kit refactor signed-bytes`](../language/reference.md#editions-and-the-signed-byte-migration).
+An undeclared edition is the current one, except in a `.klib`, where it dates the
+bundle before the change. A project written for the signed `Byte` without an
+edition must declare 2025 to be diagnosed.
+[Diagnostic tests](../../tests/diagnostics/SizedIntegersDiagnosticsTest.kit),
+[boundary tests](../../tests/language/SizedIntegersTest.kit) and the migration case
+of [the CLI test](../../tests/unified_cli.cmake) cover negative values, 0x80 and
+0xff across the transition.
 
 ## N2. Implement constrained integer widths
 

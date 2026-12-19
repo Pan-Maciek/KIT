@@ -526,7 +526,7 @@
       "patterns": [
         {
           "name": "support.type.primitive.kit",
-          "match": "\\b(Int|Long|Double|Boolean|Byte|Short|UByte|UShort|UInt|ULong|Char|String|Unit|Nothing|Any)\\b"
+          "match": "\\b(Int|Long|Double|Boolean|Byte|Short|UByte|UShort|UInt|ULong|Int8|UInt8|Char|String|Unit|Nothing|Any)\\b"
         },
         {
           "name": "support.type.kit",

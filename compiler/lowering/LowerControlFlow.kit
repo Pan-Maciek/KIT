@@ -53,7 +53,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
     // char and the narrower integers (widened into those 32-bit forms), and an
     // enum, which switches on its ordinal.
     private fun isSwitchScalar(t: SemType): Boolean = when (t.kind) {
-        SemTypeKind.Int, SemTypeKind.Char, SemTypeKind.Byte, SemTypeKind.UByte,
+        SemTypeKind.Int, SemTypeKind.Char, SemTypeKind.Int8, SemTypeKind.UInt8,
         SemTypeKind.Short, SemTypeKind.UShort, SemTypeKind.UInt -> true
         SemTypeKind.Class -> !t.nullable && (t as ClassType).cls.isEnum
         else -> false
@@ -80,8 +80,8 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
     // `v` narrowed to the 32 bits the IR holds for a value of kind `k`: narrow
     // integers are sign- or zero-extended, as their registers are.
     private fun switchKey(v: Long, k: SemTypeKind): Int = when (k) {
-        SemTypeKind.Byte -> (v.toInt() shl 24) shr 24
-        SemTypeKind.UByte -> v.toInt() and 0xFF
+        SemTypeKind.Int8 -> (v.toInt() shl 24) shr 24
+        SemTypeKind.UInt8 -> v.toInt() and 0xFF
         SemTypeKind.Short -> (v.toInt() shl 16) shr 16
         SemTypeKind.UShort -> v.toInt() and 0xFFFF
         else -> v.toInt()

@@ -22,7 +22,7 @@ class SourceFile(
 )
 
 // A module that sees itself, std and the modules in `deps`.
-class ModuleSpec(val name: String, val deps: ArrayList<String>)
+class ModuleSpec(val name: String, val deps: ArrayList<String>, val signedByte: Boolean)
 
 class Project(
     val root: Manifest,
@@ -66,6 +66,8 @@ private fun bundleOf(entries: List<ZipEntry>, path: String): DriverError!Manifes
     val text = try stringFromBytes(meta.data, meta.data.size)
         catch { else -> return DriverError("$path: error: $metaEntry is not valid UTF-8") }
     val m = try parseManifest(text, "$path!/$metaEntry", path, true)
+    // Every bundle written since editions matter records one: without it, the sources are older.
+    if (m.edition.isEmpty()) m.edition = signedByteEdition
     val image = findEntry(entries, imageEntry) ?: return DriverError("$path: error: missing $imageEntry")
     m.prebuilt = copyOfRange(image.data, 0, image.data.size)
     for (i in 0..<entries.size()) {
@@ -105,7 +107,7 @@ private fun bundleMeta(project: Project): String {
         version = ${tomlString(m.version)}
 
         """)
-    if (!m.edition.isEmpty()) meta.append("edition = ${tomlString(m.edition)}\n")
+    meta.append("edition = ${tomlString(if (m.edition.isEmpty()) currentEdition else m.edition)}\n")
     meta.append("kind = ${tomlString(m.kind.text)}\n")
     var header = false
     for (dep in m.deps) {
@@ -291,7 +293,7 @@ fun loadProject(path: String, testLibrary: ArrayList<SourceFile>?): DriverError!
     val files = ArrayList<SourceFile>()
     for (i in 0..<modules.size()) {
         val m = modules[i]
-        specs.add(ModuleSpec(m.name, dependencyNames(m)))
+        specs.add(ModuleSpec(m.name, dependencyNames(m), m.usesSignedByte()))
         if (m.fromBundle) {
             files.addAll(m.bundleSources)
             continue
@@ -306,7 +308,7 @@ fun loadProject(path: String, testLibrary: ArrayList<SourceFile>?): DriverError!
         val library = Manifest("", false)
         library.name = testModule
         modules.addAt(0, library)
-        specs.addAt(0, ModuleSpec(testModule, ArrayList<String>()))
+        specs.addAt(0, ModuleSpec(testModule, ArrayList<String>(), false))
         val withLibrary = ArrayList<SourceFile>()
         withLibrary.addAll(testLibrary)
         withLibrary.addAll(files)

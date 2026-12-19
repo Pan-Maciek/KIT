@@ -105,9 +105,9 @@ class ExprChecker(val body: BodyChecker) {
     private fun sizedIntLit(lit: IntLitExpr, expected: SemType): SemType {
         // The largest magnitude, as an unsigned value, of each sign.
         val max = when (expected.kind) {
-            SemTypeKind.Byte -> if (lit.negative) 128L else 127L
+            SemTypeKind.Int8 -> if (lit.negative) 128L else 127L
             SemTypeKind.Short -> if (lit.negative) 32768L else 32767L
-            SemTypeKind.UByte -> if (lit.negative) 0L else 255L
+            SemTypeKind.UInt8 -> if (lit.negative) 0L else 255L
             SemTypeKind.UShort -> if (lit.negative) 0L else 65535L
             SemTypeKind.UInt -> if (lit.negative) 0L else 4294967295L
             else -> if (lit.negative) 0L else -1L

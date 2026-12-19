@@ -5,7 +5,7 @@ TEST(front_top_level_globals) {
     class Box(val n: Int)
     val base = 100
     var counter = base + 5
-    var tag: Byte = -7
+    var tag: Int8 = -7
     val holder = Box(42)
 
     fun bump(d: Int): Int {

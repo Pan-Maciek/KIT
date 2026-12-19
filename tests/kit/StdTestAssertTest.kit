@@ -28,6 +28,14 @@ fun sizedIntegerAssertions() {
     assertThat(ub).isLessThanOrEqualTo(200.toUByte())
     assertThat(0.toUByte()).isZero()
 
+    val byte: Byte = 200
+    assertThat(byte).isEqualTo(200)
+    assertThat(byte).isGreaterThan(127)
+    val wide: UInt8 = (-1).toByte()
+    assertThat(wide).isEqualTo(255)
+    val signed: Int8 = -128
+    assertThat(signed).isEqualTo(-128)
+
     val s: Short = (-1234).toShort()
     assertThat(s).isEqualTo((-1234).toShort())
     assertThat(s).isGreaterThan((-2000).toShort())

@@ -5,11 +5,10 @@ import kit.text.*
 // Normalize only at primitive lookup. Keep source spelling for references,
 // and use the same SemType and primitive class for either spelling.
 internal fun primitiveSpelling(n: String): String = when (n) {
-    "Int8" -> "Byte"
     "Int16" -> "Short"
     "Int32" -> "Int"
     "Int64" -> "Long"
-    "UInt8" -> "UByte"
+    "Byte", "UByte" -> "UInt8"
     "UInt16" -> "UShort"
     "UInt32" -> "UInt"
     "UInt64" -> "ULong"
@@ -17,9 +16,9 @@ internal fun primitiveSpelling(n: String): String = when (n) {
 }
 
 internal fun isBuiltinTypeName(n: String): Boolean = when (primitiveSpelling(n)) {
-    "Int", "Long", "Double", "Boolean", "Byte", "Char", "Unit", "Nothing", "String",
+    "Int", "Long", "Double", "Boolean", "Int8", "Char", "Unit", "Nothing", "String",
     "Array", "ImmutableArray", "ReadOnlyArray",
-    "Any", "Short", "Float", "UByte", "UShort", "UInt", "ULong" -> true
+    "Any", "Short", "Float", "UInt8", "UShort", "UInt", "ULong" -> true
     else -> constrainedWidth(n) != 0
 }
 
@@ -44,8 +43,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
     private val tc: TypeContext = checker.prog.types
 
     private fun primitiveNamed(name: String): SemType? = when (name) {
-        "Byte", "Int8" -> tc.byteT
-        "UByte", "UInt8" -> tc.ubyteT
+        "Int8" -> tc.int8T
+        "UInt8" -> tc.uint8T
         "Short" -> tc.shortT
         "UShort" -> tc.ushortT
         "Int" -> tc.intT
@@ -62,8 +61,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
     // taking the value as `this`. The class is in no list of classes: it has no
     // constructor, fields or supertypes, and its box is generated.
     private fun declarePrimitive(decl: ClassDecl, type: SemType) {
-        // Keyed by the type's own name: std may declare an 8-bit class under either spelling.
-        val simple = type.baseName()
+        val simple = simpleNameOf(decl.name)
         val c = ClassSym(
             prog.allocId(), simple, "", decl, null, ArrayList<SemType>(),
             false, false, false, false, decl.loc.fileId

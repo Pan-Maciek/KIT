@@ -9,6 +9,11 @@ import kit.text.*
 // Version of the `.klib` layout ([bundle] format in META/module.toml).
 val bundleFormat = 2
 
+// Language editions (docs/design/modules.md §3). `Byte` and `toByte()` were signed (Int8)
+// in `signedByteEdition`; an undeclared edition means the current one.
+val currentEdition = "2026"
+val signedByteEdition = "2025"
+
 // `value` is a path for a kit.toml dependency and a version for a bundle's.
 type Dependency = (name: String, value: String)
 
@@ -29,6 +34,8 @@ class Manifest(val dir: String, val fromBundle: Boolean) {
     // precompiled and its sources are only type-checked against.
     var prebuilt: ImmutableArray<UByte>? = null  // the part's image
     val bundleSources = ArrayList<SourceFile>()
+
+    fun usesSignedByte(): Boolean = edition == signedByteEdition
 }
 
 fun validModuleName(s: String): Boolean {
@@ -101,6 +108,8 @@ private fun fillManifest(m: Manifest, doc: TomlDocument): DriverError!Unit {
     m.sources = try keys.list("sources", "src")
     m.tests = try keys.list("tests", "test")
     if (m.name.isEmpty()) return DriverError("[module] needs a 'name'")
+    if (!m.edition.isEmpty() && m.edition != currentEdition && m.edition != signedByteEdition)
+        return DriverError("unsupported edition \"${m.edition}\" (this kit reads \"$signedByteEdition\" and \"$currentEdition\")")
     if (!validModuleName(m.name))
         return DriverError("invalid module name '${m.name}' (letters, digits, '_' and '-'; not 'std' or 'app')")
     if (kindText != "app" && kindText != "library")

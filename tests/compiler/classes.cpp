@@ -4,7 +4,7 @@ TEST(front_classes_ctor_params_and_init_order) {
   // Plain ctor params vs val/var ctor properties, init block ordering, and
   // mutating a `var` ctor property inside `init`.
   const char* src = R"(
-    class Box(seed: Int, var count: Int, val tag: Byte) {
+    class Box(seed: Int, var count: Int, val tag: Int8) {
       val first = seed + count
       init {
         count = count * 10
@@ -21,12 +21,12 @@ TEST(front_classes_ctor_params_and_init_order) {
     }
   )";
   CHECK_EQ(run_int(src), 7 * 100000 + 41 * 1000 + 48 * 10 + 6 - 10);
-  // A Byte field is stored as i8 in IR.
-  Module bm = compile_ok("class B(var x: Byte)\nfun main(): Int { val b = B(-128); b.x = -5; return b.x.toInt() }");
+  // An Int8 field is stored as i8 in IR.
+  Module bm = compile_ok("class B(var x: Int8)\nfun main(): Int { val b = B(-128); b.x = -5; return b.x.toInt() }");
   const ClassInfo* bc = bm.find_class("B");
   REQUIRE(bc != nullptr);
   REQUIRE(bc->fields.size() == 1u);
   CHECK_EQ(bc->fields[0].name, std::string("x"));
   CHECK(bc->fields[0].type == Type::i8());
-  CHECK_EQ(run_int("class B(var x: Byte)\nfun main(): Int { val b = B(-128); b.x = -5; return b.x.toInt() }"), -5);
+  CHECK_EQ(run_int("class B(var x: Int8)\nfun main(): Int { val b = B(-128); b.x = -5; return b.x.toInt() }"), -5);
 }

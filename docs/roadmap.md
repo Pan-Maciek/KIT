@@ -112,9 +112,9 @@ implementing features that depend on it.
     2. Coordinate inherited task context with green threads and a checked
        no-managed-allocation effect with [effects](design/proofs.md).
     3. Follow the [numeric types design](design/numeric-types.md) and
-       [implementation plan](design/numeric-plan.md). Migrate signed `Byte`
-       before switching to `UInt8`. Add wrapping integer widths, numeric enums
-       and flags, then packed layouts and graphical layout inspection.
+       [implementation plan](design/numeric-plan.md). `Byte` is `UInt8` since
+       edition 2026, and local integer widths wrap. Add numeric enums and flags,
+       then packed layouts and graphical layout inspection.
     4. Exercise these decisions on a host x86-64 encoder with caller-owned output.
        Defer the exact VM interface until the lifetime rules are clear.
 

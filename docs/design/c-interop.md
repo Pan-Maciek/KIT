@@ -225,8 +225,8 @@ Stage 1 type mapping:
 | `Unit` | `void` |
 | `Nothing` | intrinsic-only non-returning control flow |
 
-No implicit widening or narrowing between Kit types. Narrow integer types (`Byte`, `Short`,
-`UByte`, `UShort`, `Boolean`, `Char`) are added only after their register-extension and
+No implicit widening or narrowing between Kit types. Narrow integer types (`Int8`, `Short`,
+`Byte`, `UShort`, `Boolean`, `Char`) are added only after their register-extension and
 return-truncation rules are tested. No `Float` type exists in Kit yet. Structs, variadic
 functions, callbacks, and pointers are later stages.
 

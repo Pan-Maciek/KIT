@@ -58,6 +58,11 @@ private class DqProgram(stdDir: String) {
 
     fun add(path: String, text: String): SourceText =
         dqParse(path, text.toByteArray(), module, diags, program)
+
+    // Makes the user's module one of edition 2025.
+    fun useSignedByte() {
+        program.moduleSignedByte[module] = true
+    }
 }
 
 private fun dqJson(label: String, raw: String): JsonObject {
@@ -865,16 +870,23 @@ fun tooling_todos() {
     assertThat(captureOutput { toolingCheckTodos("std") }).isEqualTo("")
 }
 
-private fun dqSignedBytes(stdDir: String) {
-    val fixture = DqProgram(stdDir)
+private fun dqByteSources(fixture: DqProgram): SourceText {
     val source = fixture.add(
         "bytes.kit",
         "fun <T> bytes(x: T, n: Int): Array<Byte> = arrayOf<Byte>(n.toByte())\n" +
             "fun already(n: Int): Int8 = n.toInt8()\n"
     )
     fixture.add("other.kit", "fun other(n: Byte): Byte = n\n")
+    return source
+}
+
+private fun dqSignedBytes(stdDir: String) {
+    val fixture = DqProgram(stdDir)
+    fixture.useSignedByte()
+    val source = dqByteSources(fixture)
     val snap = semanticSnapshotOf(fixture.program, fixture.diags)
-    assertFalse(fixture.diags.hasErrors(), fixture.diags.formatAll())
+    // Edition 2025: every old spelling is an error that the edits fix.
+    assertThat(fixture.diags.count()).isEqualTo(5)
     val ids = ArrayList<Int>()
     ids.add(source.fileId)
     val edits = snap.index.signedByteEdits(ids)
@@ -883,6 +895,18 @@ private fun dqSignedBytes(stdDir: String) {
         "fun <T> bytes(x: T, n: Int): Array<Int8> = arrayOf<Int8>(n.toInt8())\n" +
             "fun already(n: Int): Int8 = n.toInt8()\n"
     )
+    val outcome = refactorSignedBytes(snap)
+    assertTrue(outcome.ok, outcome.error)
+    assertThat(outcome.changed()).isEqualTo(2)
+
+    // In the current edition `Byte` is unsigned, and rewriting it would change the program.
+    val current = DqProgram(stdDir)
+    dqByteSources(current)
+    val currentSnap = semanticSnapshotOf(current.program, current.diags)
+    assertFalse(current.diags.hasErrors(), current.diags.formatAll())
+    val refused = refactorSignedBytes(currentSnap)
+    assertFalse(refused.ok, "signed-bytes rewrote current sources")
+    assertThat(refused.error).contains("'Byte' already means UInt8")
 }
 
 @Test

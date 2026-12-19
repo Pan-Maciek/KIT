@@ -10,8 +10,8 @@ internal fun irBoxClassOf(ir: IrType): String {
     if (ir is IrStructType) return boxClassName(ir)
     val text = if (ir is IrNamed) ir.text else ""
     val name = when (text) {
-        "i8" -> "Byte"
-        "u8" -> "UByte"
+        "i8" -> "Int8"
+        "u8" -> "UInt8"
         "i16" -> "Short"
         "u16" -> "UShort"
         "i32" -> "Int"
@@ -247,10 +247,10 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
             SemTypeKind.Int ->
                 emit(IrConst(dst, irOp(Opcode.ConstI32), IrIntImm(raw.toInt().toLong())))
             SemTypeKind.Char -> eSizedConst(dst, "i32", "char", raw.toInt().toLong())
-            SemTypeKind.Byte -> eSizedConst(dst, "i32", "i8", raw.toInt().toLong())
+            SemTypeKind.Int8 -> eSizedConst(dst, "i32", "i8", raw.toInt().toLong())
             SemTypeKind.Long ->
                 emit(IrConst(dst, irOp(Opcode.ConstI64), IrIntImm(raw)))
-            SemTypeKind.UByte -> eSizedConst(dst, "i32", "u8", raw.toInt().toLong())
+            SemTypeKind.UInt8 -> eSizedConst(dst, "i32", "u8", raw.toInt().toLong())
             SemTypeKind.Short -> eSizedConst(dst, "i32", "i16", raw.toInt().toLong())
             SemTypeKind.UShort -> eSizedConst(dst, "i32", "u16", raw.toInt().toLong())
             SemTypeKind.UInt -> eSizedConst(dst, "i32", "u32", raw.toInt().toLong())

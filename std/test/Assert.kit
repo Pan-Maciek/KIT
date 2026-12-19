@@ -74,7 +74,7 @@ class ValueAssert<T>(private val actual: T) : Assert<T> {
 fun <T> assertThat(actual: T): ValueAssert<T> = ValueAssert<T>(actual)
 
 /// Assertions for `Int8` values.
-class ByteAssert(private val actual: Int8) : Assert<Int8> {
+class Int8Assert(private val actual: Int8) : Assert<Int8> {
     /// Asserts that the value equals `expected`.
     override fun isEqualTo(expected: Int8) {
         if (actual != expected) failExpected(stringOf(expected), stringOf(actual))
@@ -105,10 +105,10 @@ class ByteAssert(private val actual: Int8) : Assert<Int8> {
 }
 
 /// Wraps an `Int8` for assertions.
-fun assertThat(actual: Int8): ByteAssert = ByteAssert(actual)
+fun assertThat(actual: Int8): Int8Assert = Int8Assert(actual)
 
-/// Assertions for `UByte` values.
-class UByteAssert(private val actual: UByte) : Assert<UByte> {
+/// Assertions for `Byte` (`UInt8`) values.
+class UInt8Assert(private val actual: UByte) : Assert<UByte> {
     /// Asserts that the value equals `expected`.
     override fun isEqualTo(expected: UByte) {
         if (actual != expected) failExpected(stringOf(expected), stringOf(actual))
@@ -138,8 +138,8 @@ class UByteAssert(private val actual: UByte) : Assert<UByte> {
     fun isZero() = isEqualTo(0.toUByte())
 }
 
-/// Wraps a `UByte` for assertions.
-fun assertThat(actual: UByte): UByteAssert = UByteAssert(actual)
+/// Wraps a `Byte` (`UInt8`) for assertions.
+fun assertThat(actual: UByte): UInt8Assert = UInt8Assert(actual)
 
 /// Assertions for `Short` values.
 class ShortAssert(private val actual: Short) : Assert<Short> {

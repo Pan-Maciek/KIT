@@ -88,7 +88,7 @@ fun unsignedTargetsAtEveryBoundary() {
 }
 
 private fun narrowSources(i: Int) {
-    val byte = (i - 1).toByte()                          // -1
+    val byte = (i - 1).toInt8()                          // -1
     val ubyte = (i + 255).toUByte()                      // 255
     val short = (i - 300).toShort()                      // -300
     val ushort = (i + 65535).toUShort()                  // 65535
@@ -177,8 +177,8 @@ fun checkedCastFaults() {
         "integer value out of range for Long\n" +
         "-1\n" +
         "integer value out of range for Int1\n" +
-        "integer value out of range for Byte\n" +
-        "integer value out of range for Byte\n" +
+        "integer value out of range for Int8\n" +
+        "integer value out of range for UInt8\n" +
         "integer value out of range for ULong\n" +
         "integer value out of range for Int33\n"
     )

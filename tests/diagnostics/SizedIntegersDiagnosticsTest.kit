@@ -6,7 +6,7 @@ import kit.test.*
 
 @Test
 fun sizedIntErrors() {
-    assertRejects("fun main() { val a: UByte = 256 }", "integer literal 256 is out of range for UByte")
+    assertRejects("fun main() { val a: UByte = 256 }", "integer literal 256 is out of range for UInt8")
     assertRejects("fun main() { val a: UInt = -1 }", "integer literal -1 is out of range for UInt")
     assertRejects("fun main() { val a = -1u }", "unary operator cannot be applied to an unsigned literal")
     assertRejects("fun main() { val a = 1u; val b = -a }", "unary operator cannot be applied to UInt")
@@ -19,9 +19,18 @@ fun sizedIntErrors() {
 
 @Test
 fun fixedWidthIntegerErrors() {
-    assertRejects("fun f(x: Byte) {}\nfun f(x: Int8) {}", "conflicting overloads")
-    assertRejects("fun main() { val a: Int8 = 128 }", "integer literal 128 is out of range for Byte")
-    assertRejects("fun main() { val a: UInt8 = -1 }", "integer literal -1 is out of range for UByte")
+    assertRejects("fun f(x: Byte) {}\nfun f(x: UInt8) {}", "conflicting overloads")
+    assertRejects("fun f(x: UByte) {}\nfun f(x: Byte) {}", "conflicting overloads")
+    assertThat(compileDiagnostics("fun f(x: Byte) {}\nfun f(x: Int8) {}")).isEqualTo("")
+    assertThat(compileDiagnostics("fun main() { val a: Byte = 255; val b: Byte = 0x80 }")).isEqualTo("")
+    assertRejects("fun main() { val a: Byte = -1 }", "integer literal -1 is out of range for UInt8")
+    assertRejects("fun main() { val a: Byte = 256 }", "integer literal 256 is out of range for UInt8")
+    assertRejects("fun main() { val a: Int8 = 128 }", "integer literal 128 is out of range for Int8")
+    assertRejects("fun main() { val a: Int8 = -129 }", "integer literal -129 is out of range for Int8")
+    assertRejects("fun main() { val a: UInt8 = -1 }", "integer literal -1 is out of range for UInt8")
+    assertRejects("fun main() { val a: Int8 = 1; val b: Byte = a }", "expected UInt8, found Int8")
+    assertRejects("class Byte", "cannot be used as a class name")
+    assertRejects("class Int8", "cannot be used as a class name")
     assertRejects("class UInt64", "cannot be used as a class name")
 }
 
@@ -97,4 +106,37 @@ fun checkedCastErrors() {
     // A cast converts the value; it does not narrow the operand's type.
     assertRejects("fun f(i: Int) { i as UInt3; val x: UInt3 = i }", "type mismatch")
     assertRejects("fun f() { truncate<UInt3?>(1) }", "requires an integer destination")
+}
+
+private val byteChanged = "'Byte' changed from signed Int8 to unsigned UInt8 in edition 2026"
+private val toByteChanged = "'toByte()' changed from signed toInt8() to unsigned toUInt8() in edition 2026"
+
+// The one diagnostic of `text` in a module of edition 2025.
+private fun assertMigration(text: String, message: String) {
+    val err = signedByteDiagnostics(text)
+    assertThat(err).contains(message)
+    assertThat(err).contains("kit refactor signed-bytes")
+    assertThat(countOf(err, "error:")).isEqualTo(1)
+}
+
+@Test
+fun signedByteEditionErrors() {
+    assertMigration("fun f(x: Byte) {}", byteChanged)
+    assertMigration("fun f(): Byte = -128", byteChanged)
+    assertMigration("fun f() { val a: Byte = -1 }", byteChanged)
+    assertMigration("fun f(x: Array<Byte>) {}", byteChanged)
+    assertMigration("fun f(a: Any): Boolean = a is Byte", byteChanged)
+    assertMigration("type Raw = Byte\nfun f(x: Raw): Int8 = x", byteChanged)
+    assertMigration("class C(var x: Byte)", byteChanged)
+    assertMigration("fun f(n: Int): Int8 = n.toByte()", toByteChanged)
+    assertMigration("fun f(n: Int?): Int8? = n?.toByte()", toByteChanged)
+}
+
+@Test
+fun signedByteEditionAcceptsExplicitNames() {
+    assertThat(signedByteDiagnostics(
+        "class Label { fun toByte(): String = \"\" }\n" +
+            "fun f(n: Int8): UByte = n.toUByte()\n" +
+            "fun g(): Int8 { val x: UInt8 = 255; Label().toByte(); return x.toInt8() }\n"
+    )).isEqualTo("")
 }

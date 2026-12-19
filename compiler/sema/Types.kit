@@ -25,7 +25,7 @@ fun stdIrClassName(declName: String): String {
 enum class SemTypeKind(val sourceName: String, val irName: String) {
     Error("<error>", "void"), Nothing("Nothing", "void"), Unit("Unit", "void"),
     Int("Int", "i32"), Long("Long", "i64"), Double("Double", "f64"), Boolean("Boolean", "bool"),
-    Byte("Byte", "i8"), Char("Char", "char"), UByte("UByte", "u8"), Short("Short", "i16"),
+    Int8("Int8", "i8"), Char("Char", "char"), UInt8("UInt8", "u8"), Short("Short", "i16"),
     UShort("UShort", "u16"), UInt("UInt", "u32"), ULong("ULong", "u64"),
     Range("", ""), Null("Nothing?", ""), String("String", "String"), Class("", ""), Array("", ""), Func("", ""),
     Any("Any", "Any"),  // the top of the reference types
@@ -70,7 +70,7 @@ sealed trait SemType {
     final fun isNothing(): Boolean = kind == SemTypeKind.Nothing
     final fun isUnit(): Boolean = kind == SemTypeKind.Unit
 
-    // Types with arithmetic. The narrow integers (Byte, UByte, Short, UShort)
+    // Types with arithmetic. The narrow integers (Int8, UInt8, Short, UShort)
     // only compare and convert.
     final fun isNumeric(): Boolean = isIntegral() || (!nullable && kind == SemTypeKind.Double)
 
@@ -92,20 +92,20 @@ sealed trait SemType {
     }
 
     final fun isNarrowInt(): Boolean = !nullable && when (kind) {
-        SemTypeKind.Byte, SemTypeKind.UByte, SemTypeKind.Short, SemTypeKind.UShort -> true
+        SemTypeKind.Int8, SemTypeKind.UInt8, SemTypeKind.Short, SemTypeKind.UShort -> true
         else -> false
     }
 
     final fun isInteger(): Boolean = isIntegral() || isNarrowInt()
 
     final fun isUnsigned(): Boolean = when (kind) {
-        SemTypeKind.UByte, SemTypeKind.UShort, SemTypeKind.UInt, SemTypeKind.ULong -> true
+        SemTypeKind.UInt8, SemTypeKind.UShort, SemTypeKind.UInt, SemTypeKind.ULong -> true
         else -> false
     }
 
     final fun isPrimitiveKind(): Boolean = when (kind) {
-        SemTypeKind.Int, SemTypeKind.Long, SemTypeKind.Double, SemTypeKind.Boolean, SemTypeKind.Byte,
-        SemTypeKind.Char, SemTypeKind.UByte, SemTypeKind.Short, SemTypeKind.UShort, SemTypeKind.UInt,
+        SemTypeKind.Int, SemTypeKind.Long, SemTypeKind.Double, SemTypeKind.Boolean, SemTypeKind.Int8,
+        SemTypeKind.Char, SemTypeKind.UInt8, SemTypeKind.Short, SemTypeKind.UShort, SemTypeKind.UInt,
         SemTypeKind.ULong -> true
         else -> false
     }
@@ -324,9 +324,9 @@ class TypeContext {
     val longT: SemType = simple(SemTypeKind.Long, false)
     val doubleT: SemType = simple(SemTypeKind.Double, false)
     val boolT: SemType = simple(SemTypeKind.Boolean, false)
-    val byteT: SemType = simple(SemTypeKind.Byte, false)
+    val int8T: SemType = simple(SemTypeKind.Int8, false)
     val charT: SemType = simple(SemTypeKind.Char, false)
-    val ubyteT: SemType = simple(SemTypeKind.UByte, false)
+    val uint8T: SemType = simple(SemTypeKind.UInt8, false)
     val shortT: SemType = simple(SemTypeKind.Short, false)
     val ushortT: SemType = simple(SemTypeKind.UShort, false)
     val uintT: SemType = simple(SemTypeKind.UInt, false)
@@ -971,6 +971,8 @@ class Program {
     val moduleRestricted = ArrayList<Boolean>()
     val moduleDeps = ArrayList<ArrayList<String>>()
     val moduleVersions = ArrayList<String>()  // "" if unknown
+    // Modules of an edition in which `Byte` was still the signed Int8 (driver/src/Manifest.kit).
+    val moduleSignedByte = ArrayList<Boolean>()
     // Per source file: its path without directories.
     val fileNames = ArrayList<String>()
     val fileModule = ArrayList<Int>()
@@ -982,6 +984,7 @@ class Program {
         moduleRestricted.add(restricted)
         moduleDeps.add(ArrayList<String>())
         moduleVersions.add("")
+        moduleSignedByte.add(false)
         return moduleNames.size() - 1
     }
 
@@ -991,6 +994,11 @@ class Program {
     }
 
     fun moduleOf(fileId: Int): Int = if (fileId in 0..<fileModule.size()) fileModule[fileId] else 0
+    // Whether `Byte` and `toByte()` in `fileId` were written for the signed meaning.
+    fun usesSignedByte(fileId: Int): Boolean {
+        val m = moduleOf(fileId)
+        return m in 0..<moduleSignedByte.size() && moduleSignedByte[m]
+    }
     var numStdlibFiles = 0
     val globals = ArrayList<GlobalSym>()
     val classes = ArrayList<ClassSym>()

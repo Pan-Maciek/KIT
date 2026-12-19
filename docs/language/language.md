@@ -324,8 +324,8 @@ to each other in any order, including recursively.
 | `Long` | `i64` | |
 | `Double` | `f64` | |
 | `Boolean` | `bool` | |
-| `Int8`, `Short` | `i8`, `i16` | narrow signed integers (`Byte` still aliases `Int8`): they compare and convert, but have no arithmetic |
-| `UByte`, `UShort` | `u8`, `u16` | narrow unsigned integers, likewise. `UByte` is the type of raw bytes (strings, files) |
+| `Int8`, `Short` | `i8`, `i16` | narrow signed integers: they compare and convert, but have no arithmetic |
+| `Byte`, `UShort` | `u8`, `u16` | narrow unsigned integers, likewise. `Byte` (also `UInt8` and `UByte`) is the type of raw bytes (strings, files); it was signed before [edition 2026](reference.md#editions-and-the-signed-byte-migration) |
 | `UInt`, `ULong` | `u32`, `u64` | unsigned integers with arithmetic, comparisons and bit operations |
 | `Char` | `char` | 32-bit Unicode scalar value (`'a'`, `'\n'`, `'€'`); widens to `i32` for arithmetic; `.code`, `.toInt()`, `.toInt8()`, `Int.toChar()` |
 | `String` | `ref<String>` | immutable UTF-8 string |
@@ -668,7 +668,7 @@ primitives are built in. `==` uses `operator fun equals` (below). Not supported:
 
 | receiver | members |
 |----------|---------|
-| any integer | `toInt8()`, `toShort()`, `toInt()`, `toLong()`, `toUByte()`, `toUShort()`, `toUInt()`, `toULong()`, `toDouble()` |
+| any integer | `toInt8()`, `toShort()`, `toInt()`, `toLong()`, `toByte()` (also `toUInt8()`, `toUByte()`), `toUShort()`, `toUInt()`, `toULong()`, `toDouble()` |
 | `Double` | `toInt()`, `toLong()`, `toUInt()`, `toULong()`, `toDouble()` |
 | `Int`, `Long`, `UInt`, `ULong`, constrained integers | `inv()`; infix `and or xor` (same type), `shl shr` and, if signed, `ushr` (shift count is `Int`) |
 | `Boolean` | `not()`; infix `and or xor` (not short-circuiting) |

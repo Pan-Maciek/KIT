@@ -117,7 +117,7 @@ exactly because the linker cannot check C function signatures.
 | Kit type | Notes |
 |---|---|
 | `Int`, `Long`, `UInt`, `ULong`, `Double` | Arithmetic, bit ops (`and or xor shl shr ushr inv()`). **No `Float`.** |
-| `Byte`, `Short`, `UByte`, `UShort` | Narrow ints: comparisons & conversions only, **no arithmetic**. `UByte` = raw byte. |
+| `Int8`, `Short`, `Byte`, `UShort` | Narrow ints: comparisons & conversions only, **no arithmetic**. `Byte` (`UInt8`, `UByte`) is unsigned, 0..255: the raw byte. `Int8` is −128..127. |
 | `IntN`, `UIntN` | Local variables only; see [checked casts](#checked-integer-casts) and below. |
 | `Boolean`, `Char` | `Char` is 32-bit Unicode scalar (`.code`, `.toInt()`, `Int.toChar()`). |
 | `String` | Immutable UTF-8 bytes; `.length` is **byte count**; use `.byteAt(i)` (no `s[i]`). |
@@ -126,18 +126,33 @@ exactly because the linker cannot check C function signatures.
 | `(x: Int, y: Int)` | Named immutable tuple (structural `==`/hash, no `===`). |
 | `Unit`, `Nothing` | `Unit` = void (cannot be a type arg); `Nothing` = `return`/`break`/`continue`/`throw`/`null!!`. |
 
-The fixed-width names `Int8`, `Int16`, `Int32` and `Int64` denote `Byte`, `Short`,
-`Int` and `Long` respectively. Their unsigned counterparts `UInt8`, `UInt16`,
-`UInt32` and `UInt64` denote `UByte`, `UShort`, `UInt` and `ULong`. Either spelling
-gives the same type in overloads, arrays and generic arguments. Diagnostics use
-the shorter names. Conversion methods accept either spelling too. For example,
-`0xff.toInt8()` gives −1 because `Byte` is still signed, while `0xff.toUInt8()` gives 255.
+The fixed-width names `Int16`, `Int32` and `Int64` denote `Short`, `Int` and
+`Long`. `UInt16`, `UInt32` and `UInt64` denote `UShort`, `UInt` and `ULong`.
+`Int8` is the signed 8-bit type. `UInt8`, `Byte` and `UByte` are one unsigned
+8-bit type. Every spelling of a type gives the same type in overloads, arrays and
+generic arguments. Diagnostics say `Int8` and `UInt8` for the 8-bit types and use
+the shorter names for the others. Conversion methods follow the type names:
+`(-1).toInt8()` is −1, while `(-1).toByte()`, `toUInt8()` and `toUByte()` give 255.
 
-Preview a signed-byte migration with `kit refactor signed-bytes --path . --diff`.
-Omit `--diff` to rewrite primitive `Byte` references and built-in `toByte()`
-calls to `Int8` and `toInt8()` in the project's own sources. Run the command
-separately for each dependency you maintain. Use `--check` to exit with status
-1 if edits remain. Both preview modes support `--json`.
+### Editions and the signed `Byte` migration
+
+`Byte` and `toByte()` were signed before edition 2026. A module states its
+[edition](../design/modules.md#3-kittoml-initial-format-chosen-by-claude-may-change)
+in `kit.toml`; an undeclared edition, and a loose `.kit` file, mean the current
+one, where `Byte` is unsigned. **Set `edition = "2025"` in a project written for
+the signed `Byte`** before building it with this compiler. Every `Byte` type and
+`toByte()` conversion in it is then an error, so nothing changes meaning silently.
+
+1. Preview with `kit refactor signed-bytes --path . --diff`.
+2. Omit `--diff` to rewrite them to `Int8` and `toInt8()` in the project's own
+   sources. Run the command separately for each dependency you maintain, each
+   with `edition = "2025"`.
+3. Set `edition = "2026"` in each `kit.toml`.
+
+`--check` exits with status 1 if edits remain. Both preview modes support `--json`.
+The command refuses a project of the current edition, where `Byte` already means
+`UInt8`. A `.klib` that records no edition counts as 2025: rebuild it from
+migrated sources.
 
 Nonstandard widths from 1 to 63 are available for local integers, including
 nullable ones (`IntN?`, `UIntN?`).

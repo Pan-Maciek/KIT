@@ -1057,8 +1057,8 @@ fun pbKind(a: Any?): String = when (a) {
     is Double -> "Double ${a + 0.5}"
     is Boolean -> "Boolean ${!a}"
     is Char -> "Char $a"
-    is Int8 -> "Byte $a"
-    is UByte -> "UByte $a"
+    is Int8 -> "Int8 $a"
+    is UByte -> "Byte $a"
     is Short -> "Short $a"
     is UShort -> "UShort $a"
     is UInt -> "UInt $a"
@@ -1072,7 +1072,7 @@ fun pbKinds(): Boolean {
     var s = ""
     for (x in arrayOf<Any?>(null, 1, 2L, 1.5, true, 'c', (-3).toInt8(), 200.toUByte(), (-4).toShort(),
         500.toUShort(), 7u, 8uL, "s", Point(9, 0), PbHolder(null))) s = s + pbKind(x) + ";"
-    return s == "null;Int 2;Long 4;Double 2.0;Boolean false;Char c;Byte -3;UByte 200;Short -4;UShort 500;" +
+    return s == "null;Int 2;Long 4;Double 2.0;Boolean false;Char c;Int8 -3;Byte 200;Short -4;UShort 500;" +
         "UInt 7;ULong 8;String s;Point 9;other;"
 }
 fun pbConversions(): Boolean {

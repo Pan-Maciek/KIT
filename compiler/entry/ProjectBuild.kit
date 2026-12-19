@@ -160,6 +160,7 @@ private fun compilePartInMemory(
         if (s.name !in needed) continue
         val index = program.addModule(s.name, true)
         for (d in s.deps) program.moduleDeps[index].add(d)
+        program.moduleSignedByte[index] = s.signedByte
     }
     val emitIndex = program.moduleIndex(spec.name)!!
     program.emitModule = emitIndex

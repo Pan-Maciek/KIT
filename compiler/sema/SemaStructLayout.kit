@@ -10,7 +10,7 @@ class StructLayout(val checker: Checker) {
     private fun fieldSize(t: SemType): Int {
         if (t.nullable) return 0
         return when (t.kind) {
-            SemTypeKind.Byte, SemTypeKind.UByte, SemTypeKind.Boolean -> 1
+            SemTypeKind.Int8, SemTypeKind.UInt8, SemTypeKind.Boolean -> 1
             SemTypeKind.Short, SemTypeKind.UShort -> 2
             SemTypeKind.Int, SemTypeKind.UInt, SemTypeKind.Char -> 4
             SemTypeKind.Long, SemTypeKind.ULong, SemTypeKind.Double -> 8

@@ -66,7 +66,7 @@ fun doubleBits() {
 @Test
 fun fixedWidthIntegerNames() {
     assertThat(captureOutput {
-        val signed: Array<Byte> = arrayOf<Int8>(-1, 0x80.toInt8(), 0xff.toInt8())
+        val signed: Array<Int8> = arrayOf<Int8>(-1, 0x80.toInt8(), 0xff.toInt8())
         val raw: Cell<UByte> = Cell<UInt8>(signed[0].toUInt8())
         val a: Int8 = signed[1]
         val b: UInt8 = raw.v
@@ -79,6 +79,37 @@ fun fixedWidthIntegerNames() {
         val h: UInt64 = (-1).toUInt64()
         println("$c $d $e $f $g $h")
     }).isEqualTo("-128 -1 255\n-1 65535 -1 3900000000 4294967296 18446744073709551615\n")
+}
+
+private fun eightBit(x: Int8): String = "Int8 $x"
+private fun eightBit(x: Byte): String = "UInt8 $x"
+private fun eightBitBoxed(a: Any): String = when (a) {
+    is Int8 -> "Int8 $a"
+    is Byte -> "UInt8 $a"
+    else -> "other"
+}
+
+@Test
+fun byteIsUnsignedAndInt8Signed() {
+    val max: Byte = 255
+    val high: Byte = 0x80
+    // Byte, UInt8 and UByte are one type, also as a type argument.
+    val wide: UInt8 = max
+    val raw: UByte = high
+    val bytes: Array<Byte> = arrayOf<UInt8>(max, high)
+    val same: Array<UByte> = bytes
+    assertThat(eightBit(wide)).isEqualTo("UInt8 255")
+    assertThat(eightBit(raw)).isEqualTo("UInt8 128")
+    assertThat(eightBit(same[0])).isEqualTo("UInt8 255")
+    assertThat(eightBitBoxed(Cell<Byte>(high).v)).isEqualTo("UInt8 128")
+    assertThat(eightBitBoxed((-1).toInt8())).isEqualTo("Int8 -1")
+    // The conversions of a negative value and of both boundaries.
+    assertThat("${(-1).toByte()} ${(-1).toUByte()} ${(-1).toUInt8()} ${(-1).toInt8()}").isEqualTo("255 255 255 -1")
+    assertThat("${0x80.toByte()} ${0x80.toInt8()} ${0xff.toByte()} ${0xff.toInt8()}").isEqualTo("128 -128 255 -1")
+    assertThat(eightBit((-1).toByte())).isEqualTo("UInt8 255")
+    assertThat(eightBit((-1).toInt8())).isEqualTo("Int8 -1")
+    val signed: Int8 = -128
+    assertThat("${signed.toByte()} ${high.toInt8()} ${max.toInt()} ${signed.toInt()}").isEqualTo("128 -128 255 -128")
 }
 
 private fun wrapThree(value: Int): Int {

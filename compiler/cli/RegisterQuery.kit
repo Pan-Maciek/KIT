@@ -158,9 +158,10 @@ private val organizeImportsCmd: Command =
         }
 
 private val signedBytesCmd: Command =
-    Command("signed-bytes", "Make signed Byte types and toByte() conversions explicit")
+    Command("signed-bytes", "Migrate edition 2025 Byte types and toByte() conversions to Int8")
         .longAbout(
-            "Rewrite signed Byte to Int8 and built-in toByte() calls to toInt8() in the project's own sources. Dependencies are left unchanged."
+            "Rewrite signed Byte to Int8 and built-in toByte() calls to toInt8() in the project's own sources. " +
+                "The project must declare edition = \"2025\" in kit.toml. Dependencies are left unchanged."
         )
         .args(arrayOf(pathOpt, refactorCheckOnly, refactorShowDiff, jsonFlag))
         .example("kit refactor signed-bytes --path my-project --diff")

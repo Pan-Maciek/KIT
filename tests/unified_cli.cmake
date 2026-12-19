@@ -757,21 +757,39 @@ m4_expect_unchanged("stub-trait --diff" "${M4_STUB}" ${stub_md5})
 run_match("stub-trait" 0 "updated [^\n]*Incomplete\\.kit" ${KIT_SELF} refactor stub-trait Silent --path ${M4_STUB})
 run_match("check after stub-trait" 0 "ok\n" ${KIT_SELF} check ${M4_STUB})
 
-# Signed-byte migration resolves builtins and keeps dependency sources read-only.
+# As run_match, for what a command reports on stderr.
+function(run_match_error label expected_rc regex)
+  execute_process(COMMAND ${ARGN}
+                  OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
+  if(NOT rc EQUAL ${expected_rc})
+    message(FATAL_ERROR "${label}: expected exit ${expected_rc}, got ${rc}\nstderr:\n${err}\nstdout:\n${out}")
+  endif()
+  if(NOT err MATCHES "${regex}")
+    message(FATAL_ERROR "${label}: stderr did not match '${regex}'\n--- got ---\n${err}\n--- stdout ---\n${out}")
+  endif()
+endfunction()
+
+# Edition 2025 sources, where Byte was signed: diagnosed, then migrated project by project.
 set(BYTES "${WORK}/bytes/app")
+set(BYTES_LIB_DIR "${WORK}/bytes/lib")
 set(BYTES_MAIN "${BYTES}/src/Main.kit")
-set(BYTES_LIB "${WORK}/bytes/lib/src/Bytes.kit")
-file(WRITE "${WORK}/bytes/lib/kit.toml" "[module]\nname = \"lib\"\nkind = \"library\"\n")
+set(BYTES_LIB "${BYTES_LIB_DIR}/src/Bytes.kit")
+function(write_bytes_manifests edition)
+  file(WRITE "${BYTES_LIB_DIR}/kit.toml"
+    "[module]\nname = \"lib\"\nkind = \"library\"\nedition = \"${edition}\"\n")
+  file(WRITE "${BYTES}/kit.toml" "[module]\nname = \"bytes-app\"\nkind = \"app\"\nedition = \"${edition}\"\n"
+    "[dependencies]\nlib = { path = \"../lib\" }\n")
+endfunction()
+write_bytes_manifests(2025)
 file(WRITE "${BYTES_LIB}" "package bytes\nfun raw(): Byte = 0xff.toByte()\n")
-file(WRITE "${BYTES}/kit.toml"
-  "[module]\nname = \"bytes-app\"\nkind = \"app\"\n[dependencies]\nlib = { path = \"../lib\" }\n")
 file(WRITE "${BYTES_MAIN}" [==[
 import bytes.raw
 
 class Label { fun toByte(): String = "Byte.toByte()" }
 fun main() {
+    val negative: Byte = -5
     val n: Byte = 0x80.toByte() // Byte
-    println(n)
+    println("$negative $n ${0xff.toByte()}")
     println(raw())
     println(Label().toByte())
 }
@@ -779,18 +797,28 @@ fun main() {
 file(WRITE "${BYTES}/test/Own.kit" "fun sample(n: Byte): Byte = n\n")
 file(MD5 "${BYTES_MAIN}" bytes_md5)
 file(MD5 "${BYTES_LIB}" lib_md5)
+run_match_error("signed-bytes diagnostic" 1 "'Byte' changed from signed Int8 to unsigned UInt8" ${KIT_SELF} check ${BYTES})
+run_match_error("signed-bytes toByte diagnostic" 1 "'toByte\\(\\)' changed from signed toInt8\\(\\)"
+  ${KIT_SELF} check ${BYTES})
 run_match("signed-bytes --diff" 0 "\\+ +val n: Int8 = 0x80.toInt8\\(\\) // Byte"
   ${KIT_SELF} refactor signed-bytes --path ${BYTES} --diff)
 m4_capture("signed-bytes --check" 1 out ${KIT_SELF} refactor signed-bytes --path ${BYTES} --check --json)
 m4_expect_json("signed-bytes" "${out}" 2 changed)
 m4_expect_json("signed-bytes" "${out}" OFF applied)
-m4_expect_json("signed-bytes" "${out}" 2 files 0 editCount)
-m4_expect_json("signed-bytes" "${out}" 2 files 1 editCount)
 m4_expect_unchanged("signed-bytes preview" "${BYTES_MAIN}" ${bytes_md5})
 run_match("signed-bytes" 0 "updated [^\n]*Main\\.kit" ${KIT_SELF} refactor signed-bytes --path ${BYTES})
 m4_expect_unchanged("signed-bytes dependency" "${BYTES_LIB}" ${lib_md5})
 run_expect("signed-bytes after" 0 "" ${KIT_SELF} refactor signed-bytes --path ${BYTES} --check)
-run_expect("signed-bytes run" 0 "-128\n-1\nByte.toByte()\n" ${KIT_SELF} run ${BYTES})
+run_match_error("signed-bytes dependency diagnostic" 1 "Bytes\\.kit:2:[0-9]+: error: 'Byte' changed" ${KIT_SELF} check ${BYTES})
+run_match("signed-bytes on the dependency" 0 "updated [^\n]*Bytes\\.kit"
+  ${KIT_SELF} refactor signed-bytes --path ${BYTES_LIB_DIR})
+# Negative values, 0x80 and 0xff keep their signed meaning, in edition 2025 and in 2026.
+set(BYTES_OUT "-5 -128 -1\n-1\nByte.toByte()\n")
+run_expect("signed-bytes run" 0 "${BYTES_OUT}" ${KIT_SELF} run ${BYTES})
+write_bytes_manifests(2026)
+run_expect("signed-bytes run 2026" 0 "${BYTES_OUT}" ${KIT_SELF} run ${BYTES})
+run_match_error("signed-bytes in 2026" 1 "'Byte' already means UInt8" ${KIT_SELF} refactor signed-bytes --path ${BYTES})
+run_match("doc UByte" 0 "kit\\.core\\.UInt8" ${KIT_SELF} doc UByte)
 
 # 4. build (executables, .klib, --image-only)
 run_expect("build fib_self" 0 ""

@@ -85,3 +85,12 @@ fun manifestStaticLibraries() {
         .contains("root app")
     assertThat(manifestError(head + "[]", true)).contains("unknown table '[native]'")
 }
+
+@Test
+fun manifestEditions() {
+    val head = "[module]\nname = \"a\"\n"
+    assertThat(manifestOf(head, false).usesSignedByte()).isFalse()
+    assertThat(manifestOf(head + "edition = \"2026\"\n", false).usesSignedByte()).isFalse()
+    assertThat(manifestOf(head + "edition = \"2025\"\n", false).usesSignedByte()).isTrue()
+    assertThat(manifestError(head + "edition = \"2024\"\n", false)).contains("unsupported edition \"2024\"")
+}
