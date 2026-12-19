@@ -16,9 +16,8 @@ import kit.collection.*
 
 import kit.core.*
 
-// Packed struct flags added in version 34. Reserve version 1 for the stable format.
+// Packed struct metadata added in version 34. Reserve version 1 for the stable format.
 internal val kFormatVersion: UInt = 34u
-internal fun readsFormatVersion(version: UInt): Boolean = version == kFormatVersion || version == 33u
 internal val kHeaderSize = 32
 internal val kSectionEntrySize = 24
 internal val kChecksumAt = 24
@@ -259,7 +258,7 @@ private fun imgStructsSection(img: ImgImage, tables: Tables): ImmutableArray<UBy
         }
         writeMeta(sink, tables, s.meta)
         writeTypeParams(sink, tables, s.typeParams)
-        sink.u8(0)
+        writePackedLayout(sink, tables, s.packed, s.typeParams)
     }
     return sink.toImmutableArray()
 }

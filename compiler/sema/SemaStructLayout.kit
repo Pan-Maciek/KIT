@@ -2,6 +2,20 @@
 
 import kit.core.*
 
+internal fun packedFieldWidth(t: SemType): Int {
+    if (t.nullable) return 0
+    if (t is WidthType) return t.width
+    if (t is StructType) return t.cls.numeric?.width ?: 0
+    return when (t.kind) {
+        SemTypeKind.Boolean -> 1
+        SemTypeKind.Int8, SemTypeKind.UInt8 -> 8
+        SemTypeKind.Short, SemTypeKind.UShort -> 16
+        SemTypeKind.Int, SemTypeKind.UInt -> 32
+        SemTypeKind.Long, SemTypeKind.ULong -> 64
+        else -> 0
+    }
+}
+
 class StructLayout(val checker: Checker) {
     private val tc: TypeContext = checker.prog.types
 
@@ -34,6 +48,7 @@ class StructLayout(val checker: Checker) {
     // The size of `P?`: the struct, with a presence byte in the first byte no
     // field covers, else after it (the runtime's opt_struct_layout).
     private fun optStructSize(c: ClassSym): Int {
+        if (c.decl.isPacked) return c.structSize + 1
         var free = 0
         var moved = true
         while (moved) {
@@ -58,6 +73,11 @@ class StructLayout(val checker: Checker) {
     internal fun layoutStruct(c: ClassSym) {
         if (c.layout != CheckState.Pending) return
         c.layout = CheckState.InProgress
+        if (c.decl.isPacked) {
+            layoutPacked(c)
+            c.layout = CheckState.Done
+            return
+        }
         val decl = c.decl
         var end = 0
         var align = 1
@@ -129,6 +149,57 @@ class StructLayout(val checker: Checker) {
         c.structSize = (end + align - 1) / align * align
         if (c.structSize > 4096) checker.error(decl.loc, "struct '${c.prettyName()}' is larger than 4096 bytes")
         c.layout = CheckState.Done
+    }
+
+    private fun layoutPacked(c: ClassSym) {
+        val params = c.decl.params
+        if (params.isEmpty()) {
+            checker.error(c.decl.loc, "a packed struct needs at least one field")
+            return
+        }
+        if (c.packedBackingBits < 0) return
+        var valid = true
+        val specs = Array<PackedFieldSpec>(params.size()) { i ->
+            val param = params[i]
+            val t = c.propsByName[param.name]!!.type!!
+            val width = packedFieldWidth(t)
+            if (width == 0) {
+                if (!t.isError()) checker.error(param.typeNode.loc,
+                    "packed field '${param.name}' cannot have type ${t.name()}")
+                valid = false
+            }
+            if (t is WidthType || (t is StructType && width != 0 && width != 8 &&
+                width != 16 && width != 32 && width != 64)) c.structHasWidths = true
+            PackedFieldSpec(width, if (param.bitOffset >= 0) param.bitOffset else null, param.kind == CtorParamKind.Var)
+        }
+        if (!valid) return
+        val backing = if (c.packedBackingBits == 0) null else c.packedBackingBits
+        val layout = computePackedLayout(specs, c.packedBigEndian, backing, { i, j ->
+            val p = params[i]
+            if (j < 0) {
+                val limit = if (backing == null) "the 4096-byte size limit" else "the $backing-bit backing"
+                checker.error(p.loc, "packed field '${p.name}' extends past $limit")
+            } else {
+                val writable = if (specs[i].writable) p else params[j]
+                val immutable = if (specs[i].writable) params[j] else p
+                checker.error(p.loc, "writable packed field '${writable.name}' overlaps immutable field '${immutable.name}'")
+            }
+        }) ?: return
+        c.packedFieldSpecs = specs
+        c.packedLayout = layout
+        c.structSize = layout.byteSize
+        c.structAlign = 1
+        c.structHasRefs = false
+        c.structZeroValid = true
+        for (i in 0..<params.size()) {
+            if (params[i].defaultValue == null) continue
+            for (j in 0..<i) {
+                if (params[j].defaultValue != null && layout.fields[i].overlaps(layout.fields[j])) {
+                    checker.error(params[i].loc,
+                        "default for packed field '${params[i].name}' overlaps default for '${params[j].name}'")
+                }
+            }
+        }
     }
 
     // In an explicit layout nothing may overlap a reference, so the GC never

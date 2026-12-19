@@ -107,7 +107,8 @@ fun lowerProgram(program: Program): IrModule {
             val st = IrStruct(c.irBase(), if (generic) 0 else c.structSize, if (generic) 0 else c.structAlign)
             st.meta = classMeta(program, c)
             st.typeParams = irTypeParams(c.typeParams, 0)
-            for (p in c.props) {
+            if (c.decl.isPacked) lowerPackedLayout(c, st)
+            else for (p in c.props) {
                 if (p.isAccessor()) continue  // computed: not stored
                 val sf = IrStructField(p.name, irTypeValueOf(p.type!!), if (generic) 0 else c.structOffsets[p.index])
                 sf.meta = IrMeta(propVisibility(p), GeneratedKind.Source, "", "")
@@ -207,7 +208,7 @@ fun lowerProgram(program: Program): IrModule {
         if (!reach.has(fn) || !(if (own != null) program.emits(own) else program.emits(fn.fileId))) continue
         if (fn.isAbstract) continue
         // An immortal class is never constructed: its initializer is lowered above.
-        if (fn.isCtor && (own!!.isEnum || own.isObject())) continue
+        if (fn.isCtor && (own!!.isEnum || own.isObject() || own.decl.isPacked)) continue
         if (fn.isExternal) {
             val decl = fn.decl!!
             val ef = IrFunction(fn.irName, irTypeValueOf(fn.ret!!), decl.bindingKind)

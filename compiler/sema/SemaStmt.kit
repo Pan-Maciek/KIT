@@ -174,7 +174,9 @@ class StmtChecker(val body: BodyChecker) {
         }
         val sym = checker.newVar(v.name, varType, v.isVal, v.loc)
         if (v.isRef && !varType.isError()) {
-            if (!varType.isStruct()) checker.error(v.loc, "'ref var' needs a struct, not ${varType.name()}")
+            val packed = packedFieldOf(v.init)
+            if (packed != null) checker.error(startOf(v.init), "cannot take a ref to packed field '${packed.name}'")
+            else if (!varType.isStruct()) checker.error(v.loc, "'ref var' needs a struct, not ${varType.name()}")
             else if (!body.assign.isMutablePlace(v.init) ||
                 body.assign.isOptionalPayload(v.init)) checker.error(startOf(v.init),
                 "'ref var' needs a struct that is stored in " +

@@ -18,7 +18,14 @@ class Suite {
 
     // The program must verify.
     fun accepts(name: String, m: IrModule) {
-        val errs = verifyModule(m)
+        accept(name, verifyModule(m))
+    }
+
+    fun acceptsImage(name: String, img: ImgImage) {
+        accept(name, verifyImage(img))
+    }
+
+    private fun accept(name: String, errs: ArrayList<String>) {
         report(name, errs)
         if (!errs.isEmpty()) fail(name, "expected no errors")
     }
@@ -31,6 +38,18 @@ class Suite {
     // Like rejects, for an image altered after loading (things the builders cannot express).
     fun rejectsImage(name: String, needle: String, img: ImgImage) {
         check(name, needle, verifyImage(img))
+    }
+
+    fun rejectsLoad(name: String, needle: String, bytes: ReadOnlyArray<UByte>) {
+        val errs = ArrayList<String>()
+        try readImage(bytes, false) catch { else -> errs.add(ex.message) }
+        check(name, needle, errs)
+    }
+
+    fun rejectsLink(name: String, needle: String, parts: ArrayList<ImgImage>) {
+        val errs = ArrayList<String>()
+        try linkImages(parts) catch { else -> errs.add(ex.message) }
+        check(name, needle, errs)
     }
 
     // A further fragment the previous rejection's errors must contain.

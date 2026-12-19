@@ -1,9 +1,10 @@
 # kit module images and self-contained executables
 
 The prototype uses **format version 34** for every image and executable footer.
-Both readers also accept version 33 during the seed transition. Version 1 is reserved for the stable language.
+Both readers reject any other version. Version 1 is reserved for the stable language.
 When the layout changes, rebuild images and regenerate the bootstrap seed. Version 32
-added source positions to function records; version 33 added constrained integer widths. Version 34 adds a flags byte after each struct record. During the transition every flags byte is zero.
+added source positions to function records, version 33 added constrained integer widths,
+and version 34 adds packed struct metadata.
 Module versions in the Modules section are independent of this format number.
 
 [The compiler](../../compiler/image) writes and reads images. The native runtime
@@ -205,10 +206,19 @@ cannot fail; a `.try` call follows it with `u16 ok_block, u16 err_block`
 empty for none), then `str entry` (Module::entry, the entry function; empty means
 `main`).
 
-**Structs (kind 7)** — `n × { str name, u32 size, u32 align, str equals, str hash, n × { str name, type type, u32 offset, meta }, meta, tparams }`
+**Structs (kind 7)** — `n × { str name, u32 size, u32 align, str equals, str hash, n × { str name, type type, u32 offset, meta }, meta, tparams, packed }`
 (the count is 0 for a module without structs; `tparams`, as for functions). A generic
 struct has size, alignment and offsets 0: the runtime lays out each instantiation. (Kind 6 is the
 executable's `Code` section, §2.)
+
+The `packed` tail starts with `u8 flags`: 0 for an ordinary struct, 1 for a
+little-endian packed struct and 3 for a big-endian packed struct. A packed
+struct has `u16 backingBits` (0 for inferred), followed by
+`n × { str name, u32 typeIdx, u32 bitOffset, u16 bitWidth, u8 writable }`.
+`n` is a nonzero `u32` count. `writable` is 0 for `val` or 1 for `var`.
+Endianness describes the packed value's bits. Image integers are always encoded
+little endian. The Kit verifier and native loader validate the byte fields,
+logical field types and widths, storage extent, and overlay mutability.
 
 **Resources (kind 10)** — optional section skipped by loaders that do not need it (such as
 `kitrt`'s `image::load`), holding named binary blobs sorted by `name` for deterministic

@@ -256,6 +256,8 @@ fun runCompileCommand(args: Array<String>) {
     for (k in 0..<srcPaths.size()) loadFile(srcPaths[k], srcModules[k], diags, program)
 
     checkSources(program, diags)
+    program.reportPackedLoweringErrors(diags)
+    if (diags.hasErrors()) exitWithError(diags.formatAll())
 
     if (!testsPath.isEmpty()) writeTestList(program, testsPath)
 

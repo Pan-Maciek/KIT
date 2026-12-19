@@ -1,0 +1,104 @@
+import kit.core.*
+import kit.test.*
+
+@LittleEndian
+private packed struct PackedInstructionLE : UInt32 {
+    @BitOffset(0) var opcode: UInt5
+    @BitOffset(5) var register: UInt3
+    @BitOffset(8) var immediate: Int16
+    @BitOffset(28) var flags: UInt4
+}
+
+@BigEndian
+private packed struct PackedInstructionBE(
+    @BitOffset(0) var opcode: UInt5,
+    @BitOffset(5) var register: UInt3,
+    @BitOffset(8) var immediate: Int16,
+    @BitOffset(28) var flags: UInt4,
+) : UInt32
+
+private enum PackedMode { Memory = 0, Register = 3 }
+
+private packed struct PackedModRM : Byte {
+    @BitOffset(0) var rm: UInt3
+    var reg: UInt3
+    var mode: PackedMode
+    @BitOffset(0) var raw: Byte
+}
+
+private packed struct PackedRGB(val blue: Byte, val green: Byte, val red: Byte)
+private packed struct PackedRecord(var opcode: UInt5, var register: UInt3, var address: UInt64)
+private packed struct PackedCrossing(var tag: UInt7, var address: UInt64)
+private packed struct PackedBackward(val payload: Byte, val second: Byte, @BitOffset(0) val flag: Boolean)
+private struct PackedOptional(val value: PackedBackward?)
+
+@Test
+fun packedSourceSizeAndAlignment() {
+    assertThat(sizeOf<PackedInstructionLE>()).isEqualTo(4)
+    assertThat(sizeOf<PackedInstructionBE>()).isEqualTo(4)
+    assertThat(sizeOf<PackedModRM>()).isEqualTo(1)
+    assertThat(sizeOf<PackedRGB>()).isEqualTo(3)
+    assertThat(sizeOf<PackedRecord>()).isEqualTo(9)
+    assertThat(sizeOf<PackedCrossing>()).isEqualTo(9)
+    assertThat(sizeOf<PackedBackward>()).isEqualTo(2)
+    assertThat(sizeOf<PackedOptional>()).isEqualTo(3)
+    assertThat(alignOf<PackedInstructionLE>()).isEqualTo(1)
+    assertThat(alignOf<PackedCrossing>()).isEqualTo(1)
+}
+
+@Test
+fun packedDeclarationDiagnostics() {
+    assertRejects("packed struct P(@BitOffset(32768) var x: Boolean)", "integer literal from 0 to 32767")
+    assertRejects("packed struct P { @BitOffset(-1) var x: Boolean }", "integer literal from 0 to 32767")
+    assertRejects("packed struct P(@BitOffset(32767) var x: UInt2)", "4096-byte size limit")
+    assertRejects("packed struct P(val x: UInt9) : Byte", "8-bit backing")
+    for (t in arrayOf("String", "Any", "Array<Int>", "Int?", "Boolean?", "UInt3?", "Double", "Char", "Nested", "Managed")) {
+        assertRejects("struct Nested(val x: Byte)\nenum class Managed { X }\npacked struct P(val x: $t)",
+            "packed field 'x' cannot have type")
+    }
+    for (t in arrayOf("Int8", "UInt24", "Boolean", "Byte?")) {
+        assertRejects("packed struct P(val x: Boolean) : $t", "backing must be an unsigned integer")
+    }
+    assertRejects("packed struct P<T>(val x: T)", "packed struct cannot be generic")
+    assertRejects("packed struct P {}", "packed struct needs at least one field")
+    assertRejects("@BigEndian @LittleEndian packed struct P(val x: Boolean)", "conflicting packed endian")
+    assertRejects("@BigEndian struct P(val x: Boolean)", "only allowed on a packed struct")
+    assertRejects("@StructLayout(LayoutKind.Sequential) packed struct P(val x: Boolean)", "cannot be combined")
+    assertRejects("struct P { @BitOffset(0) val x: Boolean }", "only allowed on a packed struct field")
+    assertRejects("packed struct P { @FieldOffset(0) val x: Boolean }", "cannot be used on a packed struct field")
+    assertRejects("packed struct P(val flag: Boolean, @BitOffset(0) var raw: Byte)",
+        "writable packed field 'raw' overlaps immutable field 'flag'")
+}
+
+@Test
+fun packedConstructorChecking() {
+    val source = """
+        enum Mode { Memory = 0, Register = 3 }
+        packed struct P : Byte {
+            var rm: UInt3
+            var reg: UInt3
+            var mode: Mode
+            @BitOffset(0) var raw: Byte
+        }
+    """
+    assertTrue(compiles(source + """
+        fun packed(): P = P()
+        fun raw(): P = P(raw = 0xc9)
+        fun fields(): P = P(reg = 2, rm = 1, mode = Mode.Register)
+        fun positional(): P = P(1, 2, Mode.Register)
+        fun reference(inst: P) { var copy = inst; ref var r = copy }
+    """), "packed constructor calls and whole-value ref")
+    assertRejects(source + "\nfun f(): P = P(rm = 1, raw = 0xc9)", "overlaps argument for 'rm'")
+    assertRejects(source + "\nfun f(): P = P(1, 2, Mode.Register, 0xc9)", "overlaps argument for 'rm'")
+    assertRejects(source + "\nfun f(): P = P(rm = 1, rm = 2)", "initialized more than once")
+    assertRejects(source + "\nfun f(): P = P(other = 0)", "has no field 'other'")
+    assertRejects(source + "\nfun f(inst: P) { var copy = inst; ref var bad = copy.mode }",
+        "cannot take a ref to packed field 'mode'")
+    assertRejects(
+        "packed struct P(var rm: UInt3 = 1, @BitOffset(0) var raw: Byte = 0xc9)",
+        "default for packed field 'raw' overlaps default for 'rm'"
+    )
+    assertTrue(compiles("packed struct P { var rm: UInt3 = 1; var rest: UInt5 = 3 }\nfun f(): P = P()"),
+        "nonoverlapping body field defaults")
+    assertRejects("fun f(x: Int): Int = x\nfun g(): Int = f(x = 1)", "named arguments are only allowed")
+}

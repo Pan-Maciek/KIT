@@ -85,7 +85,8 @@ private class LinkStruct(
     var hashFn: String,
     val fields: ArrayList<ImgStructField>,
     val meta: IrMeta,
-    val typeParams: ArrayList<IrTypeParam>
+    val typeParams: ArrayList<IrTypeParam>,
+    val packed: IrPackedLayout?
 )
 
 private class LinkCall(
@@ -126,7 +127,7 @@ private class LinkFunction(
 fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImgImage {
     val modSet = HashSet<String>()
     val glbSet = HashSet<String>()
-    val stSet = HashSet<String>()
+    val stMap = HashMap<String, LinkIndex>()
     val clsMap = HashMap<String, LinkIndex>()
     val cSymbols = HashMap<String, ImgFunction>()
     val fnMap = HashMap<String, LinkIndex>()
@@ -155,11 +156,19 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImgImage {
             outGlobals.add(LinkGlobal(g.name, g.type, g.init, g.meta))
         }
         for (st in part.structs) {
-            if (!stSet.add(st.name)) return LinkError("duplicate struct '${st.name}'")
+            val prior = stMap[st.name]
+            if (prior != null) {
+                if (!samePackedLayout(outStructs[prior.at].packed, st.packed))
+                    return LinkError("incompatible packed layout for struct '${st.name}'")
+                return LinkError("duplicate struct '${st.name}'")
+            }
+            stMap[st.name] = LinkIndex(outStructs.size())
             val suffix = st.name.indexOf(numericEnumIrSuffix)
             if (suffix >= 0) enumBackings[st.name.substring(0, suffix)] =
                 st.name.substring(suffix + numericEnumIrSuffix.length)
-            outStructs.add(LinkStruct(st.name, st.size, st.align, st.equalsFn, st.hashFn, st.fields, st.meta, st.typeParams))
+            outStructs.add(LinkStruct(
+                st.name, st.size, st.align, st.equalsFn, st.hashFn, st.fields, st.meta, st.typeParams, st.packed
+            ))
         }
         for (c in part.classes) {
             val existing = clsMap[c.name]
@@ -210,6 +219,7 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImgImage {
     for (st in outStructs) {
         val out = ImgStruct(st.name, st.size, st.align, st.equalsFn, st.hashFn, st.fields, st.meta)
         out.typeParams = st.typeParams
+        out.packed = st.packed
         finalStructs.add(out)
     }
 
@@ -235,6 +245,18 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImgImage {
         finalStructs,
         finalFunctions
     )
+}
+
+private fun samePackedLayout(a: IrPackedLayout?, b: IrPackedLayout?): Boolean {
+    if (a == null || b == null) return a == null && b == null
+    if (a.bigEndian != b.bigEndian || a.backingBits != b.backingBits || a.fields.size() != b.fields.size()) return false
+    for (i in 0..<a.fields.size()) {
+        val x = a.fields[i]
+        val y = b.fields[i]
+        if (x.name != y.name || !verifyTypeEquals(x.type, y.type) || x.bitOffset != y.bitOffset ||
+            x.bitWidth != y.bitWidth || x.writable != y.writable) return false
+    }
+    return true
 }
 
 // The type table includes the types nested in signatures, fields and generic arguments.

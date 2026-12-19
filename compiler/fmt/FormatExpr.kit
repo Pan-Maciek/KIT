@@ -307,9 +307,12 @@ class ExprFormatter(private val fmt: Formatter) {
 
     private fun firstArguments(args: ArrayList<Expr>, count: Int, from: Int): Doc {
         val starts = ArrayList<Int>()
-        for (i in 0..<count) starts.add(startOf(args[i]).start)
-        return bracketed("(", ')', starts, count == 1 && hugs(args[0]), from,
-            { i -> expr(args[i], kFmtLowest, false) })
+        for (i in 0..<count) starts.add(args[i].argumentName?.loc?.start ?: startOf(args[i]).start)
+        return bracketed("(", ')', starts, count == 1 && args[0].argumentName == null && hugs(args[0]), from, { i ->
+            val arg = args[i]
+            val name = arg.argumentName
+            if (name == null) expr(arg, kFmtLowest, false) else dConcat2(dText("${name.text} = "), expr(arg, kFmtLowest, false))
+        })
     }
 
     // The arguments of a call, the trailing lambda behind the `)`.

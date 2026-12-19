@@ -318,6 +318,7 @@ class CallChecker(val body: BodyChecker) {
             }
             if (implicitThis) body.names.checkFunAccess(fn, c.loc)
             else checker.checkTopAccess(fn.fileId, fn.isPrivate, fn.name, c.loc)
+            if (fn.isCtor && fn.owner!!.decl.isPacked) return body.ctors.checkPackedCall(c, fn)
             val res = checkArgsList(c.loc, c.args, fn.params, fn.name, tc.unitT)
             for (a in c.args) if (a.mutates) c.mutates = true
             val ret = if (fn.isCtor) fn.ret!! else body.ensureReturnType(fn, c.loc)

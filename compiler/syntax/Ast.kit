@@ -100,6 +100,7 @@ sealed trait Expr {
     // (TypeRelations.adapts).
     var adaptFrom: SemType? = null
     var mutates: Boolean = false
+    var argumentName: Token? = null
     // The value of a `return` (or of an expression body) that goes out on the error channel.
     var isErrorReturn: Boolean = false
 }
@@ -196,6 +197,7 @@ class CallExpr(
 ) : Expr {
     // What the checker resolved `callee` to; null until then, and after an error.
     var target: CallTarget? = null
+    var packedArgFields: ArrayList<Int>? = null
     var trailingLambda = false  // the last argument is a `{ ... }` written after the `(...)`
 
     // The built-in this call is, or `Builtin.None`.
@@ -598,6 +600,9 @@ class CtorParam(
 ) {
     var isInternal = false
     var offset = -1  // `@FieldOffset(n)` on a struct field
+    var bitOffset = -1
+    var defaultValue: Expr? = null
+    var startLoc: SourceLoc = loc
 }
 
 class PropertyDecl(
@@ -626,6 +631,7 @@ class PropertyDecl(
     var isLiteralField = false
     // `@FieldOffset(n)` on a struct's body field (the checker sees it as a constructor parameter, `CtorParam.offset`).
     var offset = -1
+    var bitOffset = -1
     var startLoc: SourceLoc = loc
     var endLoc: SourceLoc = loc
     var delegateInit: Expr? = null  // the `e` of `by e`
@@ -688,6 +694,9 @@ class ClassDecl(
     var isStruct = false
     // A numeric enum: also a struct, whose one field `raw` the checker adds.
     var numeric: NumericEnumDecl? = null
+    var isPacked = false
+    var packedEndian = ""  // "LittleEndian" or "BigEndian" when explicit
+    var packedBacking: TypeNode? = null
     var explicitLayout = false  // `@StructLayout(LayoutKind.Explicit)`
     var isInternal = false
     // Declared with the `trait` or `sealed trait` keyword.

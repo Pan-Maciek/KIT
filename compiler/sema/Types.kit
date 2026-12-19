@@ -552,6 +552,7 @@ class PropSym(
     // On a class's own copy of a trait's field: the trait.
     var fromTrait: ClassSym? = null
     fun isAccessor(): Boolean = getter != null
+    fun isPackedField(): Boolean = owner.decl.isPacked && decl == null
     // A `lateinit var`: stored nullable, checked on every read.
     fun isLateinit(): Boolean {
         val d = decl
@@ -933,6 +934,10 @@ class ClassSym(
     var structZeroValid = true
     var layout: CheckState = CheckState.Pending
     val structOffsets = ArrayList<Int>()
+    var packedLayout: PackedLayout? = null
+    val packedBigEndian: Boolean get() = decl.packedEndian == "BigEndian"
+    var packedBackingBits = 0
+    var packedFieldSpecs: Array<PackedFieldSpec>? = null
 
     fun isStruct(): Boolean = decl.isStruct
     override fun hashCode(): ULong = id.toULong()
@@ -996,6 +1001,12 @@ class ClassSym(
 
 class Program {
     val types = TypeContext()
+    // Source checking can resolve these operations before their lowering is available.
+    val packedLoweringErrors = ArrayList<(loc: SourceLoc, message: String)>()
+
+    fun reportPackedLoweringErrors(diags: Diagnostics) {
+        for (e in packedLoweringErrors) if (emits(e.loc.fileId)) diags.error(e.loc, e.message)
+    }
     val file = AstFile()
     // Per source file (indexed by file id): its package and imports.
     val files = ArrayList<AstFile>()

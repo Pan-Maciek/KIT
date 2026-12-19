@@ -9,6 +9,16 @@ import kit.core.*
 
 type ClassRef = (cls: ClassSym?, tpl: ClassDecl?, bad: Boolean)
 
+internal fun packedFieldOf(e: Expr): PropSym? {
+    val p = when (e) {
+        is NameExpr -> e.prop
+        is MemberExpr -> e.prop
+        is NotNullExpr -> return packedFieldOf(e.operand)
+        else -> null
+    }
+    return if (p != null && p.isPackedField()) p else null
+}
+
 class ConstructorChecker(val body: BodyChecker) {
     private val checker: Checker = body.checker
     private val prog: Program = body.checker.prog
@@ -156,6 +166,58 @@ class ConstructorChecker(val body: BodyChecker) {
         val ret = body.ensureReturnType(fn, loc)
         if (res.isError() || res.isNothing()) return res
         return ret
+    }
+
+    internal fun checkPackedCall(call: CallExpr, ctor: FunSym): SemType {
+        val c = ctor.owner!!
+        val layout = c.packedLayout
+        val fields = ArrayList<Int>()
+        val used = HashSet<Int>()
+        var named = false
+        var bad = false
+        var exits = false
+        for (i in 0..<call.args.size()) {
+            val arg = call.args[i]
+            val name = arg.argumentName
+            var field = i
+            if (name != null) {
+                named = true
+                field = -1
+                for (j in 0..<ctor.params.size()) if (ctor.params[j].name == name.text) field = j
+                if (field < 0) checker.error(name.loc, "packed struct '${c.prettyName()}' has no field '${name.text}'")
+            } else if (named) {
+                checker.error(startOf(arg), "a positional argument cannot follow a named argument")
+                bad = true
+            } else if (field >= ctor.params.size()) {
+                checker.error(startOf(arg), "too many arguments for packed struct '${c.prettyName()}'")
+            }
+            val param = if (field in 0..<ctor.params.size()) ctor.params[field] else null
+            val t = body.checkPackedArgument(arg, param?.type)
+            if (arg.mutates) call.mutates = true
+            if (param == null || t.isError()) bad = true
+            if (t.isNothing()) exits = true
+            if (param == null) continue
+            if (!body.require(arg, param.type)) bad = true
+            if (!used.add(field)) {
+                checker.error(startOf(arg), "packed field '${param.name}' is initialized more than once")
+                bad = true
+            } else if (layout != null) {
+                for (prior in fields) if (layout.fields[field].overlaps(layout.fields[prior])) {
+                    checker.error(startOf(arg), "argument for packed field '${param.name}' overlaps argument for " +
+                        "'${ctor.params[prior].name}'")
+                    bad = true
+                }
+            }
+            fields.add(field)
+        }
+        if (!call.typeArgs.isEmpty()) {
+            checker.error(call.loc, "'${call.callee}' does not take type arguments")
+            bad = true
+        }
+        if (bad) return tc.errorT
+        call.packedArgFields = fields
+        prog.packedLoweringErrors.add((call.loc, "packed struct construction requires packed lowering"))
+        return if (exits) tc.nothingT else c.type
     }
 
     // `Foo(...)` of a class that has `constructor fun`s and no primary constructor: it calls `new`.

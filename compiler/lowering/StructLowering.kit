@@ -16,6 +16,7 @@ internal fun boxClassName(st: IrStructType): String {
 // one cannot compare by `equals`: then kitc generates the function.
 private fun hasCustomEquality(c: ClassSym, hash: Boolean): Boolean {
     if (declaredMethod(c, if (hash) "hashCode" else "__equals") != null) return true
+    if (c.decl.isPacked) return false  // packed equality and hashing are lowered separately
     if (c.structHasRefs || c.genericDef != null) return true  // a generic struct always has them (arguments may be references)
     for (p in c.props) {
         if (p.isAccessor()) continue  // computed: not a field
@@ -28,6 +29,18 @@ private fun hasCustomEquality(c: ClassSym, hash: Boolean): Boolean {
 private fun declaredMethod(c: ClassSym, name: String): FunSym? {
     val m = c.methodsByName[name] ?: return null
     return if (m.synthetic) null else m
+}
+
+internal fun lowerPackedLayout(c: ClassSym, st: IrStruct) {
+    val layout = c.packedLayout!!
+    for (i in 0..<layout.byteSize) st.fields.add(IrStructField("__b$i", IrPrim.U8, i))
+    val fields = ArrayList<IrPackedField>()
+    for (i in 0..<c.decl.params.size()) {
+        val p = c.propsByName[c.decl.params[i].name]!!
+        val f = layout.fields[i]
+        fields.add(IrPackedField(p.name, irTypeValueOf(p.type!!), f.start, f.end - f.start, f.writable))
+    }
+    st.packed = IrPackedLayout(c.packedBigEndian, c.packedBackingBits, fields)
 }
 
 // The methods struct `c` gets from ValueType, and the functions its IR

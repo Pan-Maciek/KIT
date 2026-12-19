@@ -892,3 +892,31 @@ function 'g': extern function cannot take or return constrained integers
 struct fields S.a and b overlap, and one of them holds a constrained integer
 == widths.byteView
 function 'f', block 'entry', `%r = ref.view %bytes, %at`: 'ref.view' cannot view bytes as struct<W>, which holds constrained integers
+== packed v34 overlay
+ok
+== packed v34 linked image re-encoding
+ok
+== packed byte layout survives linking
+packed struct 'Packed' has invalid backing width 16
+== packed linker layout mismatch
+incompatible packed layout for struct 'Packed'
+== packed unknown flags
+corrupt image: struct 'Packed': invalid packed flags
+== packed invalid writable flag
+corrupt image: struct 'Packed': invalid packed field writable flag
+== packed alignment
+packed struct 'Packed' requires alignment 1, size 1 to 4096 and no type parameters
+== packed size
+packed struct 'Packed' requires alignment 1, size 1 to 4096 and no type parameters
+== packed physical fields
+packed struct 'Packed' has an invalid physical byte field at offset 0
+== packed backing
+packed struct 'Packed' has invalid backing width 24
+== packed extent
+packed struct 'Packed' has a size inconsistent with its packed field extent
+== packed bit offset
+packed struct 'Packed' field 'flag' is outside the packed storage
+== packed bit width
+packed struct 'Packed' field 'flag' has invalid bit width 2 for bool
+== packed writable alias
+packed struct 'Packed' field 'flag' overlaps bits with conflicting mutability

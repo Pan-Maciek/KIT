@@ -696,3 +696,114 @@ TEST(image_width_types_rejected) {
     rejects(std::move(b), "invalid type argument");
   }
 }
+
+TEST(image_packed_struct_v34) {
+  if (gc_stress_env()) return;
+  const auto bytes = compile_k_bytes(R"(
+import kit.core.*
+
+enum Mode { Direct = 0, Register = 3 }
+
+@BigEndian
+packed struct Instruction : Byte {
+    @BitOffset(0) var mode: Mode
+    var opcode: UInt5
+    var flag: Boolean
+    @BitOffset(0) var raw: Byte
+}
+fun main(): Int = (sizeOf<Instruction>() + alignOf<Instruction>()).toInt()
+)");
+  REQUIRE(get_u32(bytes, 8) == 34u);
+  auto loaded = image::load(bytes);
+  if (!loaded) std::println(stderr, "  {}", loaded.error());
+  REQUIRE(loaded.has_value());
+  const auto* st = loaded->find_struct("Instruction");
+  REQUIRE(st != nullptr);
+  CHECK_EQ(st->size, 1u);
+  CHECK_EQ(st->align, 1u);
+  REQUIRE(st->packed);
+  CHECK(st->packed->big_endian);
+  CHECK_EQ(st->packed->backing_bits, 8);
+  REQUIRE(st->packed->fields.size() == 4u);
+  CHECK_EQ(st->packed->fields[0].bit_width, 2);
+  CHECK_EQ(st->packed->fields[1].bit_offset, 2u);
+  CHECK(st->packed->fields[1].type == Type::constrained(5, false));
+  CHECK(st->packed->fields[2].type == Type::bool_());
+  CHECK(st->packed->fields[3].writable);
+  Vm vm(*loaded);
+  const auto* value_layout = vm.types().value_layout(Type::struct_(st->name));
+  REQUIRE(value_layout != nullptr);
+  CHECK_EQ(value_layout->size, 1u);
+  CHECK_EQ(value_layout->opt.flag, 1u);
+  CHECK_EQ(value_layout->opt.size, 2u);
+  CHECK(value_layout->ref_runs.empty());
+  auto result = vm.call(loaded->entry_name(), {});
+  REQUIRE(result.has_value());
+  CHECK_EQ(result->as_i32(), 2);
+}
+
+TEST(image_packed_struct_rejects_malformed_metadata) {
+  if (gc_stress_env()) return;
+  const std::array<SourceFile, 1> files{{
+      {"packed.kit", "packed struct Record(var raw: Byte, @BitOffset(1) var bit: Boolean) : Byte", "pack"},
+  }};
+  const std::array<ModuleSpec, 1> modules{{{"pack", {}}}};
+  auto part = compile_module(files, modules, "pack");
+  if (!part) std::println(stderr, "  {}", part.error());
+  REQUIRE(part.has_value());
+  REQUIRE(image::load(*part, {.link = false}).has_value());
+
+  size_t sec = 0;
+  for (uint32_t i = 0; i < get_u32(*part, 16); ++i) {
+    const auto entry = image::kHeaderSize + i * image::kSectionEntrySize;
+    if (get_u32(*part, entry) == static_cast<uint32_t>(image::SectionKind::Structs))
+      sec = get_u32(*part, entry + 8);
+  }
+  REQUIRE(sec != 0);
+  REQUIRE(get_u32(*part, sec) == 1u);
+  const auto size = sec + 8;
+  const auto align = sec + 12;
+  const auto physical_type = sec + 32;
+  const auto physical_offset = sec + 36;
+  const auto after_meta = [&](size_t at) { return at + (((*part)[at] & 0x80) ? 9 : 1); };
+  const auto flags = after_meta(after_meta(sec + 40)) + 4;  // no type parameters
+  REQUIRE((*part)[flags] == 1u);
+  REQUIRE(get_u32(*part, flags + 3) == 2u);
+  const auto raw = flags + 7;
+  const auto bit = raw + 15;
+  const auto reject = [&](std::string_view message, auto mutate) {
+    auto bad = *part;
+    mutate(bad);
+    fix_checksum(bad);
+    auto result = image::load(bad, {.link = false});
+    REQUIRE(!result.has_value());
+    CHECK(contains(result.error(), message));
+  };
+
+  reject("requires alignment 1", [&](auto& b) { put_u32(b, align, 2); });
+  reject("size 1 to 4096", [&](auto& b) { put_u32(b, size, 4097); });
+  reject("one physical u8 field per byte", [&](auto& b) { put_u32(b, size, 2); });
+  reject("invalid physical byte field", [&](auto& b) { put_u32(b, physical_offset, 1); });
+  reject("invalid physical byte field", [&](auto& b) { put_u32(b, physical_type, get_u32(b, bit + 4)); });
+  reject("invalid packed flags", [&](auto& b) { b[flags] = 5; });
+  reject("invalid packed flags", [&](auto& b) { b[flags] = 2; });
+  reject("invalid backing width", [&](auto& b) { b[flags + 1] = 24; });
+  reject("invalid backing width", [&](auto& b) { b[flags + 1] = 16; });
+  reject("outside the packed storage", [&](auto& b) { put_u32(b, bit + 8, 0xFFFFFFFFu); });
+  reject("invalid bit width for type", [&](auto& b) { b[bit + 12] = 2; });
+  reject("invalid packed field writable flag", [&](auto& b) { b[bit + 14] = 2; });
+  reject("overlaps bits with conflicting mutability", [&](auto& b) { b[raw + 14] = 0; });
+}
+
+TEST(image_packed_struct_deferred_lowering_diagnostics) {
+  if (gc_stress_env()) return;
+  const std::string decl = "packed struct Record(var flag: Boolean)\n";
+  const auto reject = [&](std::string_view fn, std::string_view message) {
+    auto result = compile_kimg(std::array{SourceFile{"packed.kit", decl + std::string(fn)}});
+    REQUIRE(!result.has_value());
+    CHECK(contains(result.error(), message));
+  };
+  reject("fun make(): Record = Record(flag = true)", "packed struct construction requires packed lowering");
+  reject("fun read(r: Record): Boolean = r.flag", "packed field 'flag' access requires packed lowering");
+  reject("fun write(r: Record) { var copy = r; copy.flag = true }", "packed field 'flag' access requires packed lowering");
+}

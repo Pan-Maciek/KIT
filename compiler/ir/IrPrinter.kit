@@ -44,6 +44,16 @@ fun renderIrTypeParams(tps: ArrayList<IrTypeParam>): String {
     return sb.toString()
 }
 
+internal fun printPackedLayout(sb: StringBuilder, layout: IrPackedLayout, indent: String) {
+    val endian = if (layout.bigEndian) "big" else "little"
+    val backing = if (layout.backingBits == 0) "inferred" else "u${layout.backingBits}"
+    sb.appendLine("${indent}packed $endian backing $backing")
+    for (f in layout.fields) {
+        val kind = if (f.writable) "var" else "val"
+        sb.appendLine("${indent}bitfield $kind ${f.name}: ${f.type.render()} at ${f.bitOffset} width ${f.bitWidth}")
+    }
+}
+
 object IrPrinter {
     fun render(module: IrModule): String {
         val sb = StringBuilder()
@@ -87,6 +97,8 @@ object IrPrinter {
                 if (generic) sb.appendLine("  field ${f.name}: ${f.type.render()}")
                 else sb.appendLine("  field ${f.name}: ${f.type.render()} at ${f.offset}")
             }
+            val packed = st.packed
+            if (packed != null) printPackedLayout(sb, packed, "  ")
             val se = st.equals
             if (se != null) sb.appendLine("  equals ${se.render()}")
             val sh = st.hash

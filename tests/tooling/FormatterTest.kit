@@ -63,6 +63,7 @@ private class FmtAstDump {
             atom("absent")
             return
         }
+        atom(e.argumentName?.text ?: "")
         when (e) {
             is IntLitExpr ->
                 atom("int ${e.magnitude} ${e.negative} ${e.longSuffix} ${e.unsignedSuffix}")
@@ -299,7 +300,7 @@ private class FmtAstDump {
         atom(
             "${p.isVal} ${p.isPrivate} ${p.isInternal} ${p.isProtected} ${p.isLateinit} ${p.isInline}"
         )
-        atom("${p.isDelegated} ${p.isDelegateField} ${p.isLiteralField} ${p.offset}")
+        atom("${p.isDelegated} ${p.isDelegateField} ${p.isLiteralField} ${p.offset} ${p.bitOffset}")
         type(p.typeNode)
         expr(p.init)
         expr(p.delegateInit)
@@ -310,6 +311,9 @@ private class FmtAstDump {
     private fun klass(c: ClassDecl) {
         atom(c.name)
         atom(c.layout)
+        atom(stringOf(c.isPacked))
+        atom(c.packedEndian)
+        type(c.packedBacking)
         atom("${c.isPrivate} ${c.isInternal} ${c.isSealed} ${c.isEnum} ${c.isTrait} ${c.isStruct}")
         atom(
             "${c.explicitLayout} ${c.isError} ${c.isErrorObject} ${c.hasConstructorFuns} ${c.hasBody} ${c.hasParens}"
@@ -318,8 +322,9 @@ private class FmtAstDump {
         count(c.params.size())
         for (p in c.params) {
             atom(p.name)
-            atom("${p.kind.name} ${p.isPrivate} ${p.isInternal} ${p.offset}")
+            atom("${p.kind.name} ${p.isPrivate} ${p.isInternal} ${p.offset} ${p.bitOffset}")
             type(p.typeNode)
+            expr(p.defaultValue)
         }
         count(c.supertypes.size())
         for (s in c.supertypes) {
@@ -676,4 +681,24 @@ fun tooling_fmt_repo_corpus() {
     )) {
         checkInvariants(path, try! readFileText(path), false)
     }
+}
+
+@Test
+fun packedFormatterRoundTrip() {
+    val input = """
+        @BigEndian packed struct Header:UInt16{
+        @BitOffset(3) var x:UInt5=2
+        @BitOffset(0) var raw:Byte
+        }
+        @LittleEndian packed struct Word(@BitOffset(1) var bit:Boolean):Byte
+        fun make():Header=Header(raw=2)
+    """
+    val diags = Diagnostics()
+    val formatted = formatText("packed.kit", input, diags)!!
+    assertFalse(diags.hasErrors(), diags.formatAll())
+    assertThat(formatted).contains("@BigEndian\npacked struct Header : UInt16 {")
+    assertThat(formatted).contains("@BitOffset(3) var x: UInt5 = 2")
+    assertThat(formatted).contains("@LittleEndian\npacked struct Word(@BitOffset(1) var bit: Boolean) : Byte")
+    assertThat(formatted).contains("Header(raw = 2)")
+    assertThat(formatText("packed.kit", formatted, Diagnostics())!!).isEqualTo(formatted)
 }

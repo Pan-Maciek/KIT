@@ -22,12 +22,19 @@ class IrStructField(val name: String, val type: IrType, val offset: Int) {
     var meta: IrMeta = IrMeta.source()
 }
 
+class IrPackedField(
+    val name: String, val type: IrType, val bitOffset: Int, val bitWidth: Int, val writable: Boolean
+)
+
+class IrPackedLayout(val bigEndian: Boolean, val backingBits: Int, val fields: ArrayList<IrPackedField>)
+
 // `equals` and `hash` name the struct's own equality and hashing functions, if custom.
 class IrStruct(val name: String, val size: Int, val align: Int) {
     var meta: IrMeta = IrMeta.source()
     // A generic struct's parameters (`struct Pair<#A, #B>`): laid out per instantiation, size, align and offsets 0.
     var typeParams = ArrayList<IrTypeParam>()
     val fields = ArrayList<IrStructField>()
+    var packed: IrPackedLayout? = null
     var equals: IrCallTarget? = null
     var hash: IrCallTarget? = null
 }

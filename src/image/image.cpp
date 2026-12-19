@@ -3,6 +3,7 @@
 #include "ir/link.h"
 #include "native/bindings.h"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <format>
@@ -511,9 +512,30 @@ class Loader {
     return classes;
   }
 
-  std::vector<StructInfo> read_structs(std::span<const uint8_t> data, uint32_t version) {
+  std::optional<PackedLayout> read_packed_layout(Reader& r, std::string_view name) {
+    const auto flags = r.u8();
+    if (flags == 0) return std::nullopt;
+    if (flags != 1 && flags != 3)
+      corrupt(std::format("struct '{}': invalid packed flags", name));
+    PackedLayout layout;
+    layout.big_endian = flags == 3;
+    layout.backing_bits = r.u16();
+    layout.fields.resize(r.count(15, "packed field"));
+    for (auto& f : layout.fields) {
+      f.name = str(r.u32());
+      f.type = type(r.u32());
+      f.bit_offset = r.u32();
+      f.bit_width = r.u16();
+      const auto writable = r.u8();
+      if (writable > 1) corrupt(std::format("struct '{}': invalid packed field writable flag", name));
+      f.writable = writable == 1;
+    }
+    return layout;
+  }
+
+  std::vector<StructInfo> read_structs(std::span<const uint8_t> data) {
     Reader r(data, "structs");
-    std::vector<StructInfo> structs(r.count(24, "struct"));
+    std::vector<StructInfo> structs(r.count(30, "struct"));
     for (StructInfo& st : structs) {
       st.name = str(r.u32());
       st.size = r.u32();
@@ -529,7 +551,7 @@ class Loader {
       }
       st.meta = read_meta(r);
       st.type_params = read_type_params(r);
-      if (version >= 34 && r.u8() != 0) corrupt(std::format("struct '{}': invalid packed flags", st.name));
+      st.packed = read_packed_layout(r, st.name);
     }
     expect_end(r);
     return structs;
@@ -684,6 +706,88 @@ class Loader {
   }
 };
 
+uint32_t packed_integer_width(Type type, bool unsigned_only) {
+  if (type.nullable) return 0;
+  uint32_t width = 0;
+  switch (type.kind) {
+    case TypeKind::U8: width = 8; break;
+    case TypeKind::U16: width = 16; break;
+    case TypeKind::U32: width = 32; break;
+    case TypeKind::U64: width = 64; break;
+    case TypeKind::I8: width = unsigned_only ? 0 : 8; break;
+    case TypeKind::I16: width = unsigned_only ? 0 : 16; break;
+    case TypeKind::I32: width = unsigned_only ? 0 : 32; break;
+    case TypeKind::I64: width = unsigned_only ? 0 : 64; break;
+    default: break;
+  }
+  return width && type.width ? type.width : width;
+}
+
+using StructsByName = std::unordered_map<std::string_view, const StructInfo*>;
+
+bool packed_field_type_matches(const PackedField& field, const StructsByName& structs, bool part) {
+  const auto type = field.type;
+  const auto width = field.bit_width;
+  if (width == 0 || width > 64 || type.nullable) return false;
+  if (type == Type::bool_()) return width == 1;
+  if (!type.is_struct()) return packed_integer_width(type, false) == width;
+  if (!type.type_args().empty()) return false;
+  const std::string_view name = type.struct_name();
+  const auto suffix = name.find("$enum.");
+  if (suffix == std::string_view::npos || suffix == 0 || name.substr(suffix) != std::format("$enum.u{}", width))
+    return false;
+  const auto found = structs.find(name);
+  if (found == structs.end()) return part;  // a complete image must also define the enum
+  const auto& st = *found->second;
+  if (st.packed || st.is_generic() || st.fields.size() != 1) return false;
+  const auto& raw = st.fields.front();
+  return raw.name == "raw" && raw.offset == 0 && packed_integer_width(raw.type, true) == width;
+}
+
+void validate_packed_structs(const std::vector<StructInfo>& structs, bool part) {
+  if (std::ranges::none_of(structs, [](const auto& st) { return st.packed.has_value(); })) return;
+  StructsByName by_name;
+  for (const auto& st : structs) by_name.emplace(st.name, &st);
+  for (const auto& st : structs) {
+    if (!st.packed) continue;
+    const auto& layout = *st.packed;
+    const auto bad = [&](std::string_view why) { corrupt(std::format("packed struct '{}': {}", st.name, why)); };
+    if (st.align != 1 || st.size == 0 || st.size > kMaxStructSize || st.is_generic())
+      bad("requires alignment 1, size 1 to 4096 and no type parameters");
+    if (st.fields.size() != st.size) bad("must have one physical u8 field per byte");
+    for (uint32_t i = 0; i < st.size; ++i) {
+      const auto& f = st.fields[i];
+      if (f.offset != i || f.type != Type::u8() || f.name != std::format("__b{}", i))
+        bad(std::format("invalid physical byte field at offset {}", i));
+    }
+    const auto bits = st.size * 8;
+    const auto backing = layout.backing_bits;
+    if (backing != 0 && ((backing != 8 && backing != 16 && backing != 32 && backing != 64) || backing != bits))
+      bad("invalid backing width");
+    if (layout.fields.empty()) bad("has no packed fields");
+    std::unordered_set<std::string_view> names;
+    // Bit state: 0 is unused, 1 is immutable and 2 is writable.
+    std::vector<uint8_t> access(bits);
+    uint32_t extent = 0;
+    for (const auto& f : layout.fields) {
+      if (f.name.empty() || !names.insert(f.name).second) bad("empty or duplicate packed field name");
+      if (!packed_field_type_matches(f, by_name, part))
+        bad(std::format("field '{}': invalid bit width for type", f.name));
+      if (f.bit_width > bits || f.bit_offset > bits - f.bit_width)
+        bad(std::format("field '{}': outside the packed storage", f.name));
+      const auto end = f.bit_offset + f.bit_width;
+      extent = std::max(extent, end);
+      const uint8_t mode = f.writable ? 2 : 1;
+      for (auto bit = f.bit_offset; bit < end; ++bit) {
+        if (access[bit] != 0 && access[bit] != mode)
+          bad(std::format("field '{}': overlaps bits with conflicting mutability", f.name));
+        access[bit] = mode;
+      }
+    }
+    if (backing == 0 && (extent + 7) / 8 != st.size) bad("size inconsistent with its packed field extent");
+  }
+}
+
 struct Section {
   uint32_t kind;
   uint64_t offset;
@@ -706,7 +810,7 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
   uint32_t section_count = h.u32();
   uint32_t reserved = h.u32();
   uint64_t checksum = h.u64();
-  if (!reads_format_version(version))
+  if (version != kFormatVersion)
     return std::unexpected(std::format("unsupported image format version {} (this kit reads version {})", version,
                                        kFormatVersion));
   if (options.verify_checksum && checksum != image_checksum(bytes))
@@ -741,7 +845,8 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
     l.read_types(*known[static_cast<uint32_t>(SectionKind::Types)]);
     l.read_refs(*known[static_cast<uint32_t>(SectionKind::Refs)]);
     m.modules = l.read_modules(*known[static_cast<uint32_t>(SectionKind::Modules)]);
-    m.structs = l.read_structs(*known[static_cast<uint32_t>(SectionKind::Structs)], version);
+    m.structs = l.read_structs(*known[static_cast<uint32_t>(SectionKind::Structs)]);
+    validate_packed_structs(m.structs, is_part);
     m.globals = l.read_globals(*known[static_cast<uint32_t>(SectionKind::Globals)], m.entry);
     m.classes = l.read_classes(*known[static_cast<uint32_t>(SectionKind::Classes)]);
     m.functions = l.read_functions(*known[static_cast<uint32_t>(SectionKind::Functions)]);

@@ -347,6 +347,22 @@ struct StructField {
   bool operator==(const StructField&) const = default;
 };
 
+struct PackedField {
+  std::string name;
+  Type type;
+  uint32_t bit_offset = 0;
+  uint16_t bit_width = 0;
+  bool writable = false;
+  bool operator==(const PackedField&) const = default;
+};
+
+struct PackedLayout {
+  bool big_endian = false;
+  uint16_t backing_bits = 0;
+  std::vector<PackedField> fields;
+  bool operator==(const PackedLayout&) const = default;
+};
+
 // The largest struct the IR allows, in bytes.
 inline constexpr uint32_t kMaxStructSize = 4096;
 
@@ -367,6 +383,8 @@ struct StructInfo {
   uint32_t equals_index = kUnresolved, hash_index = kUnresolved;  // into Module::functions
   DeclMeta meta = {};
   uint32_t box_class = kUnresolved;  // derived by the linker: the class whose `box` names this struct, if any
+
+  std::optional<PackedLayout> packed = std::nullopt;
 
   uint32_t field_index(std::string_view field) const;  // kUnresolved if missing
   bool is_generic() const { return !type_params.empty(); }

@@ -22,6 +22,11 @@ class PackedLayout(val fields: ArrayList<PackedFieldLayout>, val paddingMasks: A
 // the sequential cursor. Check before adding to avoid overflow on bad offsets.
 fun computePackedLayout(
     specs: Array<PackedFieldSpec>, bigEndian: Boolean, backingBits: Int?
+): PackedLayout? = computePackedLayout(specs, bigEndian, backingBits, { _, _ -> })
+
+// On failure report the affected field and, for an immutable overlap, the other field.
+fun computePackedLayout(
+    specs: Array<PackedFieldSpec>, bigEndian: Boolean, backingBits: Int?, onError: (Int, Int) -> Unit
 ): PackedLayout? {
     if (backingBits != null && backingBits != 8 && backingBits != 16 && backingBits != 32 &&
         backingBits != 64) return null
@@ -29,9 +34,13 @@ fun computePackedLayout(
     val fields = ArrayList<PackedFieldLayout>()
     var cursor = 0
     var extent = backingBits ?: 0
-    for (spec in specs) {
+    for (i in specs.indices) {
+        val spec = specs[i]
         val start = spec.offset ?: cursor
-        if (spec.width !in 1..64 || start < 0 || start > limit - spec.width) return null
+        if (spec.width !in 1..64 || start < 0 || start > limit - spec.width) {
+            onError(i, -1)
+            return null
+        }
         cursor = start + spec.width
         if (cursor > extent) extent = cursor
         val field = PackedFieldLayout(start, cursor, spec.writable)
@@ -48,14 +57,24 @@ fun computePackedLayout(
     }
     val padding = Array<Int>((extent + 7) / 8) { 255 }
     val writable = Array<Int>(padding.size)
-    for (field in fields) {
+    for (i in 0..<fields.size()) {
+        val field = fields[i]
         for (s in field.segments) {
             val mask = (1 shl s.width) - 1 shl s.byteBit
             // A write must never change bits visible through a val.
             val occupied = 255 xor padding[s.byteIndex]
             val forbidden =
                 if (field.writable) occupied xor writable[s.byteIndex] else writable[s.byteIndex]
-            if (mask and forbidden != 0) return null
+            if (mask and forbidden != 0) {
+                for (j in 0..<i) {
+                    val prior = fields[j]
+                    if (field.writable != prior.writable && field.overlaps(prior)) {
+                        onError(i, j)
+                        break
+                    }
+                }
+                return null
+            }
             if (field.writable) writable[s.byteIndex] = writable[s.byteIndex] or mask
             padding[s.byteIndex] = padding[s.byteIndex] and mask.inv()
         }

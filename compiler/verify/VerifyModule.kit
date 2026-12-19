@@ -546,9 +546,107 @@ private fun verifyStructEqFn(
     }
 }
 
+private fun packedIntegerWidth(t: IrType, unsignedOnly: Boolean): Int {
+    if (t is IrWidthType) {
+        if (t.nullable || (unsignedOnly && !t.unsigned) || irWidthOf(t.render()) == 0) return 0
+        return t.width
+    }
+    if (t !is IrNamed || t.nullable) return 0
+    return when (t.text) {
+        "u8" -> 8
+        "u16" -> 16
+        "u32" -> 32
+        "u64" -> 64
+        "i8" -> if (unsignedOnly) 0 else 8
+        "i16" -> if (unsignedOnly) 0 else 16
+        "i32" -> if (unsignedOnly) 0 else 32
+        "i64" -> if (unsignedOnly) 0 else 64
+        else -> 0
+    }
+}
+
+private fun verifyPackedFieldWidth(vc: VerifyContext, t: IrType): Int {
+    if (verifyTypeEquals(t, IrPrim.Bool)) return 1
+    if (t !is IrStructType) return packedIntegerWidth(t, false)
+    if (t.nullable || t.name.indexOf('<') >= 0) return 0
+    val suffix = t.name.indexOf(numericEnumIrSuffix)
+    if (suffix <= 0) return 0
+    val index = vc.findStruct(t.name)
+    if (index < 0) return 0
+    val st = vc.img.structs[index]
+    if (st.packed != null || !st.typeParams.isEmpty() || st.fields.size() != 1) return 0
+    val raw = st.fields[0]
+    val width = packedIntegerWidth(raw.type, true)
+    if (width == 0 || raw.name != "raw" || raw.offset != 0u || !st.name.endsWith("${numericEnumIrSuffix}u$width")) return 0
+    return width
+}
+
+private fun verifyPackedStruct(vc: VerifyContext, st: ImgStruct, layout: IrPackedLayout) {
+    val what = "packed struct '${st.name}'"
+    if (st.align != 1u || st.size == 0u || st.size > kVerifyMaxStructSize || !st.typeParams.isEmpty()) {
+        vc.error("$what requires alignment 1, size 1 to $kVerifyMaxStructSize and no type parameters")
+        return
+    }
+    if (st.fields.size().toUInt() != st.size) {
+        vc.error("$what must have one physical u8 field per byte")
+        return
+    }
+    for (i in 0..<st.fields.size()) {
+        val f = st.fields[i]
+        if (f.name != "__b$i" || !verifyTypeEquals(f.type, IrPrim.U8) || f.offset != i.toUInt()) {
+            vc.error("$what has an invalid physical byte field at offset $i")
+            return
+        }
+    }
+    val bits = st.size.toInt() * 8
+    val backing = layout.backingBits
+    if (backing != 0 && ((backing != 8 && backing != 16 && backing != 32 && backing != 64) || backing != bits)) {
+        vc.error("$what has invalid backing width $backing")
+        return
+    }
+    if (layout.fields.isEmpty()) {
+        vc.error("$what has no packed fields")
+        return
+    }
+    val names = HashSet<String>()
+    // 0 is unused, 1 is immutable and 2 is writable.
+    val occupied = Array<Int>(bits)
+    var extent = 0
+    for (f in layout.fields) {
+        val field = "$what field '${f.name}'"
+        if (f.name.isEmpty() || !names.add(f.name)) vc.error("$field has an empty or duplicate name")
+        val width = verifyPackedFieldWidth(vc, f.type)
+        if (width == 0 || width != f.bitWidth) {
+            vc.error("$field has invalid bit width ${f.bitWidth} for ${f.type.render()}")
+            continue
+        }
+        val start = f.bitOffset
+        if (start < 0 || start > bits - width) {
+            vc.error("$field is outside the packed storage")
+            continue
+        }
+        val end = start + width
+        if (end > extent) extent = end
+        val access = if (f.writable) 2 else 1
+        var conflict = false
+        for (bit in start..<end) {
+            if (occupied[bit] != 0 && occupied[bit] != access) conflict = true
+            occupied[bit] = access
+        }
+        if (conflict) vc.error("$field overlaps bits with conflicting mutability")
+    }
+    if (backing == 0 && (extent + 7) / 8 != st.size.toInt())
+        vc.error("$what has a size inconsistent with its packed field extent")
+}
+
 private fun verifyStruct(vc: VerifyContext, st: ImgStruct) {
     if (verifyReservedTypeName(st.name) || st.name == "String" || st.name == "Any") {
         vc.error("struct name '${st.name}' is reserved")
+    }
+    val packed = st.packed
+    if (packed != null) {
+        verifyPackedStruct(vc, st, packed)
+        return
     }
     if (!st.typeParams.isEmpty()) {
         verifyGenericStruct(vc, st)

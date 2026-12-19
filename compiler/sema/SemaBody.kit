@@ -413,7 +413,16 @@ class BodyChecker(val checker: Checker) {
 
     internal fun checkExpr(e: Expr, expected: SemType?): SemType = checkExpr(e, expected, true)
 
-    internal fun checkExpr(e: Expr, expected: SemType?, used: Boolean): SemType {
+    internal fun checkExpr(e: Expr, expected: SemType?, used: Boolean): SemType =
+        checkExpression(e, expected, used, false)
+
+    internal fun checkPackedArgument(e: Expr, expected: SemType?): SemType =
+        checkExpression(e, expected, true, true)
+
+    private fun checkExpression(e: Expr, expected: SemType?, used: Boolean, allowNamed: Boolean): SemType {
+        val name = e.argumentName
+        if (name != null && !allowNamed)
+            error(name.loc, "named arguments are only allowed in packed struct constructors")
         e.unboxed = null
         e.adaptFrom = null
         e.isErrorReturn = false
@@ -430,9 +439,29 @@ class BodyChecker(val checker: Checker) {
             }
         }
         checker.analysis?.checked(e)
+        notePackedFieldAccess(e)
         if (e !== consumed && (e is CallExpr || e is InvokeExpr || (e is MemberCallExpr && e.qualified == null)))
             checker.errorChecks.checkHandled(e)
         return t
+    }
+
+    internal fun notePackedFieldAccess(e: Expr) {
+        val p = packedFieldOf(e) ?: return
+        prog.packedLoweringErrors.add((e.loc, "packed field '${p.name}' access requires packed lowering"))
+    }
+
+    internal fun checkPackedDefaults(c: ClassSym) {
+        val ctx = enterContext(c.typeEnv, FnState(null), true)
+        scopes.pushScope()
+        for (field in c.decl.params) {
+            val init = field.defaultValue ?: continue
+            val want = c.propsByName[field.name]!!.type!!
+            checkExpr(init, want)
+            require(init, want)
+        }
+        scopes.popScope()
+        reportInlineRefs()
+        leaveContext(ctx)
     }
 
     private fun checkInner(e: Expr, expected: SemType?, used: Boolean): SemType = when (e) {

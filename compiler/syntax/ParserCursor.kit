@@ -145,7 +145,7 @@ class ParserCursor(private val toks: ArrayList<Token>, private val diags: Diagno
         while (!at(Tk.Eof)) {
             val k = cur().kind
             if ((k == Tk.KwFun || k == Tk.KwClass || k == Tk.KwInterface || k == Tk.KwVal || k == Tk.KwVar ||
-                 k == Tk.KwObject || k == Tk.At || (k == Tk.Ident && isSoftDeclWord(cur().text))) && (cur().nlBefore || pos == 0)) {
+                 k == Tk.KwObject || k == Tk.At || startsPackedStruct(this, 0) || (k == Tk.Ident && isSoftDeclWord(cur().text))) && (cur().nlBefore || pos == 0)) {
                 return
             }
             advance()

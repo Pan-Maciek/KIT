@@ -76,6 +76,7 @@ class ImgStruct(
     val fields: ArrayList<ImgStructField>,
     val meta: IrMeta
 ) {
+    var packed: IrPackedLayout? = null
     // A generic struct's parameters (unbounded); its size, alignment and offsets are 0.
     var typeParams = ArrayList<IrTypeParam>()
 }
@@ -715,9 +716,9 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
         return out
     }
 
-    fun readStructs(sec: ImgSectionEntry, version: UInt): ArrayList<ImgStruct> {
+    fun readStructs(sec: ImgSectionEntry): ArrayList<ImgStruct> {
         val r = sectionReader(sec, "structs")
-        val n = r.count(24, "struct")
+        val n = r.count(30, "struct")
         val out = ArrayList<ImgStruct>()
         for (i in 0..<n) {
             val name = str(r.u32())
@@ -737,11 +738,30 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             val meta = readMeta(r)
             val st = ImgStruct(name, size, align, equalsFn, hashFn, fields, meta)
             st.typeParams = readTypeParams(r, 0)
-            if (version >= 34u && r.u8() != 0) corrupt("struct '$name': invalid packed flags")
+            st.packed = readPackedLayout(r, name)
             out.add(st)
         }
         r.expectEnd()
         return out
+    }
+
+    private fun readPackedLayout(r: ImgReader, name: String): IrPackedLayout? {
+        val flags = r.u8()
+        if (flags == 0) return null
+        if (flags != 1 && flags != 3) corrupt("struct '$name': invalid packed flags")
+        val backing = r.u16()
+        val count = r.count(15, "packed field")
+        val fields = ArrayList<IrPackedField>()
+        for (i in 0..<count) {
+            val field = str(r.u32())
+            val t = type(r.u32())
+            val offset = r.u32().toInt()
+            val width = r.u16()
+            val writable = r.u8()
+            if (writable > 1) corrupt("struct '$name': invalid packed field writable flag")
+            fields.add(IrPackedField(field, t, offset, width, writable == 1))
+        }
+        return IrPackedLayout(flags == 3, backing, fields)
     }
 
     fun readFunctions(sec: ImgSectionEntry): ArrayList<ImgFunction> {
@@ -1076,7 +1096,7 @@ private fun decodeImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): I
     val reserved = h.u32()
     val checksum = h.u64()
 
-    if (!readsFormatVersion(version)) {
+    if (version != kFormatVersion) {
         return ImageError("unsupported image format version $version (this kit reads version $kFormatVersion)")
     }
     val checksumOk = checksum == imageChecksum(bytes)
@@ -1120,7 +1140,7 @@ private fun decodeImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): I
     loader.readTypes(known[SectionKind.Types.ordinal]!!)
     loader.readRefs(known[SectionKind.Refs.ordinal]!!)
     val modules = loader.readModules(known[SectionKind.Modules.ordinal]!!)
-    val structs = loader.readStructs(known[SectionKind.Structs.ordinal]!!, version)
+    val structs = loader.readStructs(known[SectionKind.Structs.ordinal]!!)
     val globals = loader.readGlobals(known[SectionKind.Globals.ordinal]!!)
     val classes = loader.readClasses(known[SectionKind.Classes.ordinal]!!)
     val functions = loader.readFunctions(known[SectionKind.Functions.ordinal]!!)

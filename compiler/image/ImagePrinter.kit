@@ -453,6 +453,8 @@ fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: ReadO
                     val fmText = if (fm.isEmpty()) "" else " ($fm)"
                     sb.appendLine("    field ${f.name}: ${f.type.render()} @${f.offset}$fmText")
                 }
+                val packed = st.packed
+                if (packed != null) printPackedLayout(sb, packed, "    ")
             }
         }
         if (!img.globals.isEmpty() || !img.entry.isEmpty()) {

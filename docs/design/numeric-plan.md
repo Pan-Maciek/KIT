@@ -115,12 +115,13 @@ a backward offset, a raw overlay, three-byte RGB, a nine-byte record and an
 unaligned 64-bit field beginning at bit 7. Reject out-of-range offsets,
 managed fields and immutable aliases writable through another view.
 
-**Layout calculation implemented.** [PackedLayout.kit](../../compiler/sema/PackedLayout.kit)
-takes resolved scalar widths, offsets and mutability. It computes byte segments
-and padding masks and rejects writable aliases of immutable bits.
-[Layout tests](../../tests/diagnostics/PackedLayoutTest.kit) exercise this API
-directly. Source declarations, type eligibility, constructor checks, diagnostics
-and IR/image integration remain open.
+**Complete.** [PackedLayout.kit](../../compiler/sema/PackedLayout.kit) computes
+byte segments and padding masks from resolved scalar widths, offsets and
+mutability. The checker uses it for declarations, defaults and constructor
+arguments. Image v34 records the logical layout next to the physical byte
+fields. The verifier and native loader validate the metadata independently.
+Packed constructor calls and field accesses type-check and report a compile
+diagnostic if emitted before N5.
 
 ## N5. Lower reads, writes and native views
 

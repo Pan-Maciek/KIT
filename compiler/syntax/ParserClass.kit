@@ -397,8 +397,10 @@ class ClassParser(private val parser: Parser) {
         val kwLoc = c.cur().loc
         c.advance()  // 'struct'
         val name = c.expect(Tk.Ident, "(struct name)")
+        val packed = mods.isPacked
         val explicit = mods.layout == "Explicit"
         val tps = if (c.at(Tk.Lt) && !c.nl()) parser.types.parseTypeParams() else ArrayList<TypeParam>()
+        if (!c.failed() && packed && !tps.isEmpty()) c.fail(name.loc, "a packed struct cannot be generic")
         if (!c.failed() && explicit && !tps.isEmpty()) {
             c.fail(name.loc, "a generic struct cannot have an explicit layout: it is laid out per type argument")
         }
@@ -413,8 +415,18 @@ class ClassParser(private val parser: Parser) {
             c.advance()
             c.pushNl(true)
             while (!c.at(Tk.RParen) && !c.failed()) {
+                val startLoc = c.cur().loc
                 var offset = -1
-                if (c.at(Tk.At)) offset = parseFieldOffset()
+                var bitOffset = -1
+                if (c.at(Tk.At)) {
+                    if (packed) {
+                        c.advance()
+                        val annotation = c.expect(Tk.Ident, "annotation name after '@'")
+                        if (annotation.text != "BitOffset") c.fail(annotation.loc,
+                            "only '@BitOffset' is allowed on a packed struct field")
+                        bitOffset = parseOffsetValue(c, "BitOffset", 4096 * 8 - 1)
+                    } else offset = parseFieldOffset()
+                }
                 var priv = false
                 var intl = false
                 if (c.at(Tk.Ident) && (c.cur().text == "private" || c.cur().text == "internal") &&
@@ -437,6 +449,12 @@ class ClassParser(private val parser: Parser) {
                 val cp = CtorParam(kind, priv, pname.text, pname.loc, pt)
                 cp.isInternal = intl
                 cp.offset = offset
+                cp.bitOffset = bitOffset
+                cp.startLoc = startLoc
+                if (packed && c.at(Tk.Assign) && !c.failed()) {
+                    c.advance()
+                    cp.defaultValue = parser.exprs.parseExpr()
+                }
                 if (pname.kind == Tk.Ident) params.add(cp)
                 if (!c.at(Tk.Comma)) break
                 c.advance()
@@ -445,19 +463,29 @@ class ClassParser(private val parser: Parser) {
             c.popNl()
         }
         val supers = ArrayList<SuperTypeEntry>()  // rejected by the checker: a struct cannot implement a trait yet
-        if (!c.failed()) parseSupertypes(supers)
+        var backing: TypeNode? = null
+        if (!c.failed() && packed && c.at(Tk.Colon)) {
+            c.advance()
+            backing = parser.types.parseType()
+        } else if (!c.failed()) parseSupertypes(supers)
         val entries = ArrayList<EnumEntryDecl>()
         val members = ArrayList<ClassMember>()
         var body = BodyBraces(noSpan(), noSpan())
-        if (!c.failed() && c.at(Tk.LBrace)) body = parseClassBody(false, false, name.text, entries, members)
+        if (!c.failed() && c.at(Tk.LBrace)) body = parseClassBody(false, false, name.text, entries, members, packed)
         val ctorFun = firstConstructorFun(members)
-        if (!c.failed()) liftStructFields(name, explicit, hasParens, ctorFun != null, params, members)
+        if (!c.failed()) {
+            if (packed && ctorFun != null) c.fail(ctorFun.loc, "a packed struct cannot declare 'constructor fun's")
+            else liftStructFields(name, explicit, packed, hasParens, ctorFun != null, params, members)
+        }
         val cd = ClassDecl(
             declName(name), name.loc, tps, mods.isPrivate, false, false,
             params, supers, entries, members
         )
         cd.isInternal = mods.isInternal
         cd.isStruct = true
+        cd.isPacked = packed
+        cd.packedEndian = mods.packedEndian
+        cd.packedBacking = backing
         cd.explicitLayout = explicit
         cd.hasConstructorFuns = ctorFun != null
         cd.hasParens = hasParens
@@ -465,11 +493,11 @@ class ClassParser(private val parser: Parser) {
         return cd
     }
 
-    // A struct with `constructor fun`s declares its fields in the body, `val x: Int` or `var x: Int` (with
-    // `@FieldOffset(n)` in an explicit layout); they become its constructor parameters for the layout, as for a struct
-    // with a primary constructor, which the checker does not give it.
+    // Put body-declared fields into the same list as primary-constructor fields. Packed structs
+    // can specify defaults on these fields and use them as primary-constructor parameters.
     private fun liftStructFields(
-        name: Token, explicit: Boolean, hasParens: Boolean, hasCtorFuns: Boolean, params: ArrayList<CtorParam>,
+        name: Token, explicit: Boolean, packed: Boolean, hasParens: Boolean, hasCtorFuns: Boolean,
+        params: ArrayList<CtorParam>,
         members: ArrayList<ClassMember>
     ) {
         if (hasParens && hasCtorFuns) {
@@ -477,7 +505,7 @@ class ClassParser(private val parser: Parser) {
                 "constructor '(...)': declare its fields in the body")
             return
         }
-        if (!hasParens && !hasCtorFuns) {
+        if (!packed && !hasParens && !hasCtorFuns) {
             c.fail(name.loc, "struct '${name.text}' needs a primary constructor '(val x: T, ...)' or 'constructor fun's")
             return
         }
@@ -492,12 +520,20 @@ class ClassParser(private val parser: Parser) {
         val kept = ArrayList<ClassMember>()
         for (m in members) {
             val pd = m.prop
-            if (pd == null || !pd.isLiteralField) {
+            val stored = pd != null && pd.getter == null && pd.setter == null && !pd.isDelegateField
+            val lift = pd != null && (pd.isLiteralField || (packed && stored && pd.init != null))
+            if (!lift || pd == null) {
+                if (pd != null && pd.bitOffset >= 0)
+                    c.fail(pd.loc, "'@BitOffset' is only allowed on a stored packed struct field")
                 kept.add(m)
                 continue
             }
             if (hasParens) {
                 c.fail(pd.loc, "property '${pd.name}' must be initialized")
+                return
+            }
+            if (pd.typeNode == null) {
+                c.fail(pd.loc, "packed field '${pd.name}' needs a type")
                 return
             }
             if (pd.isInline) {
@@ -515,6 +551,9 @@ class ClassParser(private val parser: Parser) {
             val cp = CtorParam(if (pd.isVal) CtorParamKind.Val else CtorParamKind.Var, pd.isPrivate, pd.name, pd.loc, pd.typeNode!!)
             cp.isInternal = pd.isInternal
             cp.offset = pd.offset
+            cp.bitOffset = pd.bitOffset
+            cp.defaultValue = pd.init
+            cp.startLoc = pd.startLoc
             params.add(cp)
         }
         members.clear()
@@ -524,7 +563,10 @@ class ClassParser(private val parser: Parser) {
     private fun parseFieldOffset(): Int {
         c.advance()  // '@'
         val name = c.expect(Tk.Ident, "annotation name after '@'")
-        if (!c.failed() && name.text != "FieldOffset") c.fail(name.loc, "only '@FieldOffset' is allowed on a struct field")
+        if (!c.failed() && name.text != "FieldOffset") {
+            c.fail(name.loc, if (name.text == "BitOffset") "'@BitOffset' is only allowed on a packed struct field"
+                else "only '@FieldOffset' is allowed on a struct field")
+        }
         c.expect(Tk.LParen, "after '@FieldOffset'")
         if (c.failed()) return -1
         if (!c.at(Tk.IntLit)) {
@@ -575,6 +617,11 @@ class ClassParser(private val parser: Parser) {
         className: String,
         entries: ArrayList<EnumEntryDecl>,
         members: ArrayList<ClassMember>
+    ): BodyBraces = parseClassBody(inInterface, isEnum, className, entries, members, false)
+
+    private fun parseClassBody(
+        inInterface: Boolean, isEnum: Boolean, className: String, entries: ArrayList<EnumEntryDecl>,
+        members: ArrayList<ClassMember>, packed: Boolean
     ): BodyBraces {
         val lbrace = c.cur().loc
         c.expect(Tk.LBrace, "")
@@ -600,7 +647,7 @@ class ClassParser(private val parser: Parser) {
             }
             val start = c.mark()
             c.clearFailure()
-            val m = parseMember(inInterface, className, members)
+            val m = parseMember(inInterface, className, members, packed)
             if (c.failed()) {
                 if (m != null) members.add(m)
                 c.syncStmt(start)
@@ -741,8 +788,12 @@ class ClassParser(private val parser: Parser) {
     }
 
     // Adds a property (and its accessor methods) to `members` itself, and returns null; any other member is returned.
-    private fun parseMember(inInterface: Boolean, className: String, members: ArrayList<ClassMember>): ClassMember? {
+    private fun parseMember(
+        inInterface: Boolean, className: String, members: ArrayList<ClassMember>, packed: Boolean
+    ): ClassMember? {
         val mods = parseDeclMods(c, false)
+        if (mods.bitOffset >= 0 && !packed) c.fail("'@BitOffset' is only allowed on a packed struct field")
+        if (mods.fieldOffset >= 0 && packed) c.fail("'@FieldOffset' cannot be used on a packed struct field")
         if (c.failed()) return null
         if (c.at(Tk.KwObject)) {
             c.fail("nested objects are not supported yet: declare the object at the top level")
@@ -769,6 +820,8 @@ class ClassParser(private val parser: Parser) {
                 c.advance()
                 tn = parser.types.parseType()
             }
+            if (packed && mods.bitOffset >= 0 && (mods.isLateinit || (c.at(Tk.Ident) && c.cur().text == "by")))
+                c.fail("'@BitOffset' is only allowed on a stored packed struct field")
             if (c.at(Tk.Ident) && c.cur().text == "by" && !c.cur().nlBefore)
                 return parseDelegatedProperty(isVal, mods, name, tn, inInterface, members, startLoc)
             var initExpr: Expr? = null
@@ -818,6 +871,7 @@ class ClassParser(private val parser: Parser) {
             prop.isLateinit = mods.isLateinit
             prop.isLiteralField = literalField
             prop.offset = mods.fieldOffset
+            prop.bitOffset = mods.bitOffset
             val key = if (inInterface && (mods.isPrivate || mods.isProtected)) "$className\$${name.text}" else name.text
             if (!stored) {
                 parseAccessors(prop, key, tn!!)

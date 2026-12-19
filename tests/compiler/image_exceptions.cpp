@@ -165,7 +165,7 @@ TEST(image_bootstrap_uses_prototype_format) {
   REQUIRE(in.good());
   const std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
   REQUIRE(bytes.size() >= image::kHeaderSize);
-  CHECK(image::reads_format_version(bytes[8]));
+  CHECK_EQ(bytes[8], image::kFormatVersion);
   auto loaded = image::load(bytes);
   if (!loaded) std::println(stderr, "  {}", loaded.error());
   CHECK(loaded.has_value());

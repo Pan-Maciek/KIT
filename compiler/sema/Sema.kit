@@ -48,6 +48,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
         instantiation.startHierarchy()
         inheritance.resolveHierarchy()
         body.checkEnumEntries()
+        for (c in prog.classes) if (c.decl.isPacked) body.checkPackedDefaults(c)
         var gi = 0
         while (gi < prog.globals.size()) {
             val g = prog.globals[gi]

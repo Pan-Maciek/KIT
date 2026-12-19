@@ -461,6 +461,37 @@ hdr.length = 64u.toUShort()
 val boxed: Any = p                              // boxes into ValueType; `boxed is Point`, `boxed as Point`
 ```
 
+### Packed structs
+
+```kotlin
+@BigEndian
+packed struct Header : Byte {
+    @BitOffset(0) var opcode: UInt5
+    var flags: UInt3
+    @BitOffset(0) var raw: Byte
+}
+```
+
+Packed structs store integers, booleans and numeric enums or flags as bit
+fields. Both body and primary-constructor fields are supported. A boolean
+takes one bit and a numeric enum uses its logical backing width. Alignment is
+one byte. Bit offsets are absolute, and each unannotated field starts at the
+previous field's end. The default bit order is `@LittleEndian`. Use
+`@BigEndian` to number from the most significant bit in each byte. See the
+[bit mapping](../design/numeric-types.md#packed-storage-and-manual-layout).
+
+An optional standard unsigned backing type fixes the byte size. Otherwise,
+the size covers the highest occupied bit, up to 4096 bytes. Fields may
+overlap, but writable fields cannot alias immutable bits. A `ref var` may
+refer to the whole stored packed struct. Bit fields cannot be borrowed by
+ordinary reference.
+
+The checker accepts positional and named arguments, including omitted fields,
+and rejects overlapping explicit arguments or overlapping defaults. The
+compiler emits layout metadata and supports `sizeOf<P>()` and `alignOf<P>()`.
+Packed field access and construction currently stop at code generation with
+a diagnostic. Logical packed equality is also planned for N5.
+
 ## 9. Objects & enums
 
 ```kotlin

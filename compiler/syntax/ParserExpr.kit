@@ -222,7 +222,15 @@ class ExprParser(private val parser: Parser) {
         c.expect(Tk.LParen, "")
         c.pushNl(true)
         while (!c.at(Tk.RParen) && !c.at(Tk.RBrace) && !c.at(Tk.Eof) && !c.failed()) {
-            args.add(parseExpr())
+            var name: Token? = null
+            if (c.at(Tk.Ident) && c.peek(1).kind == Tk.Assign) {
+                name = c.cur()
+                c.advance()
+                c.advance()
+            }
+            val arg = parseExpr()
+            arg.argumentName = name
+            args.add(arg)
             if (!c.at(Tk.Comma)) break
             c.advance()
         }

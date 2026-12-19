@@ -1,9 +1,10 @@
 // The Structs section (docs/internals/image.md): each struct
 // `{str name, u32 size, u32 align, str equals, str hash, fields, meta}` with
-// fields `{str name, type, u32 offset, meta}`, then the type parameters.
+// fields `{str name, type, u32 offset, meta}`, then the type parameters and packed metadata.
 // `equals` and `hash` are the custom functions' call references, "" for the field-wise
 // defaults. A generic struct has size, alignment and offsets 0.
 
+import kit.collection.*
 import kit.core.*
 
 fun structsSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
@@ -24,7 +25,24 @@ fun structsSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
         }
         writeMeta(sink, tables, s.meta)
         writeTypeParams(sink, tables, s.typeParams)
-        sink.u8(0)
+        writePackedLayout(sink, tables, s.packed, s.typeParams)
     }
     return sink.toImmutableArray()
+}
+
+internal fun writePackedLayout(sink: ByteSink, tables: Tables, layout: IrPackedLayout?, tps: ArrayList<IrTypeParam>) {
+    if (layout == null) {
+        sink.u8(0)
+        return
+    }
+    sink.u8(if (layout.bigEndian) 3 else 1)
+    sink.u16(layout.backingBits)
+    sink.u32(layout.fields.size().toUInt())
+    for (f in layout.fields) {
+        sink.u32(tables.str(f.name))
+        sink.u32(tables.type(f.type, tps))
+        sink.u32(f.bitOffset.toUInt())
+        sink.u16(f.bitWidth)
+        sink.u8(if (f.writable) 1 else 0)
+    }
 }

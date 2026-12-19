@@ -27,6 +27,9 @@ class DeclMods {
     var isConstructor = false
     // `@FieldOffset(n)` on a struct's body field; -1 if absent.
     var fieldOffset = -1
+    var bitOffset = -1
+    var isPacked = false
+    var packedEndian = ""
     // The first annotation or modifier.
     var startLoc: SourceLoc = noSpan()
 }
@@ -48,6 +51,7 @@ private fun nextStartsDecl(c: ParserCursor, ahead: Int): Boolean {
     val t = c.peek(ahead)
     val k = t.kind
     // `constructor` is a modifier only in front of `fun`.
+    if (startsPackedStruct(c, ahead)) return true
     if (k == Tk.Ident && t.text == "constructor") return c.peek(ahead + 1).kind == Tk.KwFun
     if (k == Tk.KwClass || k == Tk.KwInterface || k == Tk.KwFun ||
         k == Tk.KwVal || k == Tk.KwVar || k == Tk.KwObject) return true
@@ -76,6 +80,26 @@ internal fun startsNumericEnum(c: ParserCursor, ahead: Int): Boolean {
     return !isSupportedMod(name.text) || !nextStartsDecl(c, ahead + 2)
 }
 
+internal fun startsPackedStruct(c: ParserCursor, ahead: Int): Boolean {
+    val t = c.peek(ahead)
+    val next = c.peek(ahead + 1)
+    return t.kind == Tk.Ident && t.text == "packed" && next.kind == Tk.Ident && next.text == "struct"
+}
+
+internal fun parseOffsetValue(c: ParserCursor, name: String, max: Int): Int {
+    c.expect(Tk.LParen, "after '@$name'")
+    if (c.failed()) return -1
+    val tok = c.cur()
+    if (tok.kind != Tk.IntLit || tok.intValue < 0L || tok.intValue > max.toLong() ||
+        tok.longSuffix || tok.unsignedSuffix) {
+        c.fail("'@$name' requires an integer literal from 0 to $max")
+        return -1
+    }
+    c.advance()
+    c.expect(Tk.RParen, "to close '@$name(...)'")
+    return tok.intValue.toInt()
+}
+
 internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
     val mods = DeclMods()
     while (c.at(Tk.At) && !c.failed()) {
@@ -87,6 +111,18 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
             if (!allowExternal) c.fail("'@Test' is only allowed on top-level functions")
             else if (mods.isTest) c.fail("duplicate '@Test' annotation")
             mods.isTest = true
+            continue
+        }
+        if (name.text == "LittleEndian" || name.text == "BigEndian") {
+            if (!allowExternal) c.fail(name.loc, "'@${name.text}' is only allowed on a packed struct")
+            else if (!mods.packedEndian.isEmpty()) c.fail(name.loc, "duplicate or conflicting packed endian annotations")
+            mods.packedEndian = name.text
+            continue
+        }
+        if (name.text == "BitOffset") {
+            if (allowExternal) c.fail(name.loc, "'@BitOffset' is only allowed on a packed struct field")
+            else if (mods.bitOffset >= 0) c.fail(name.loc, "duplicate '@BitOffset' annotation")
+            else mods.bitOffset = parseOffsetValue(c, name.text, 4096 * 8 - 1)
             continue
         }
         if (name.text == "FieldOffset") {
@@ -144,6 +180,12 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
         c.popNl()
     }
     while (!c.failed()) {
+        if (allowExternal && startsPackedStruct(c, 0)) {
+            if (!mods.startLoc.isValid()) mods.startLoc = c.cur().loc
+            mods.isPacked = true
+            c.advance()
+            break
+        }
         if (allowExternal && startsNumericEnum(c, 0)) break
         if (c.at(Tk.Ident) && isSupportedMod(c.cur().text) && nextStartsDecl(c, 1)) {
             val m = c.cur().text
@@ -218,6 +260,12 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
         }
         break
     }
+    if (!mods.packedEndian.isEmpty() && !mods.isPacked && !c.failed())
+        c.fail("'@${mods.packedEndian}' is only allowed on a packed struct")
+    if (mods.isPacked && !mods.layout.isEmpty() && !c.failed())
+        c.fail("'@StructLayout' cannot be combined with 'packed struct'")
+    if (mods.bitOffset >= 0 && !c.failed() && !(c.at(Tk.KwVal) || c.at(Tk.KwVar)))
+        c.fail("'@BitOffset' is only allowed on a packed struct field")
     if (mods.fieldOffset >= 0 && !c.failed() && !(c.at(Tk.KwVal) || c.at(Tk.KwVar)))
         c.fail("'@FieldOffset' is only allowed on a struct field")
     if (mods.isTest && (mods.isExternal || !c.at(Tk.KwFun)))

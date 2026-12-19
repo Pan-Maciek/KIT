@@ -480,6 +480,26 @@ field, `raw`. Their nominal IR names include the backing width (for example
 `Operation$enum.u2`) so references in separate module parts carry the width
 even in signatures that merely pass values along.
 
+Packed structs carry physical byte fields and a separate logical layout:
+
+```
+struct HeaderBits size 1 align 1
+  field __b0: u8 at 0
+  packed big backing u8
+  bitfield var opcode: u5 at 0 width 5
+  bitfield var flags: u3 at 5 width 3
+end
+```
+
+`packed` records `little` or `big` endian order and the explicit backing
+(`u8`, `u16`, `u32`, `u64`) or `inferred`. Each `bitfield` records the
+logical offset and width, type and mutability. Packed structs have no type
+parameters, have alignment 1, and have one `u8` field named `__bN` at each
+byte offset N. They have no GC reference slots. Size is the backing extent or
+the greatest field end rounded up to bytes. A mutable bit field may overlap
+other mutable fields. Immutable fields may only alias other immutable fields.
+See [packed bit order](../design/numeric-types.md#packed-storage-and-manual-layout).
+
 A struct with its own equality names the functions after its fields:
 
 ```

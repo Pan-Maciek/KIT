@@ -540,6 +540,14 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         val inst = c.isInstance()
         if (decl.numeric != null) checker.numericEnums.declare(c)
         if (decl.isStruct) checkStructMembers(c)
+        val backing = decl.packedBacking
+        if (backing != null) {
+            val t = checker.resolveType(backing)
+            val width = if (t is WidthType || !t.isUnsigned()) 0 else packedFieldWidth(t)
+            c.packedBackingBits = if (width == 0) -1 else width
+            if (width == 0 && !t.isError()) checker.error(backing.loc,
+                "a packed struct backing must be an unsigned integer of 8, 16, 32 or 64 bits")
+        }
         if (c.isInterface && !inst) declareTraitParts(c)
         if (!c.isInterface) {
             // A class or struct with `constructor fun`s has no primary constructor (an enum's are an error).

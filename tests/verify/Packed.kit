@@ -1,0 +1,57 @@
+import kit.collection.*
+import kit.core.*
+
+private fun packedModule(size: Int, align: Int, backing: Int, offset: Int, width: Int, rawWritable: Boolean): IrModule {
+    val m = IrModule()
+    val s = IrStruct("Packed", size, align)
+    for (i in 0..<size) s.fields.add(IrStructField("__b$i", IrPrim.U8, i))
+    val fields = ArrayList<IrPackedField>()
+    fields.add(IrPackedField("raw", IrPrim.U8, 0, 8, rawWritable))
+    fields.add(IrPackedField("flag", IrPrim.Bool, offset, width, true))
+    s.packed = IrPackedLayout(true, backing, fields)
+    m.structs.add(s)
+    return m
+}
+
+fun runPacked(s: Suite) {
+    val good = packedModule(1, 1, 8, 7, 1, true)
+    s.accepts("packed v34 overlay", good)
+    val parts = ArrayList<ImgImage>()
+    parts.add(try! readImage(encodeImagePart(good)))
+    val linked = try! linkImages(parts)
+    val roundTrip = try! readImage(encodeImage(linked))
+    s.acceptsImage("packed v34 linked image re-encoding", roundTrip)
+    val layout = roundTrip.structs[0].packed!!
+    roundTrip.structs[0].packed = IrPackedLayout(true, 16, layout.fields)
+    s.rejectsImage("packed byte layout survives linking", "invalid backing width", roundTrip)
+    val other = loadModule(good)
+    other.structs[0].packed = IrPackedLayout(false, 8, layout.fields)
+    parts.add(other)
+    s.rejectsLink("packed linker layout mismatch", "incompatible packed layout", parts)
+    val raw = encodeImage(good)
+    val damaged = Array<UByte>(raw.size) { i -> raw[i] }
+    val section = decodedStructs(loadModule(good))
+    val end = (section.offset + section.size).toInt()
+    val flags = end - 37  // one flags byte, backing, count and two 15-byte fields
+    damaged[flags] = 5
+    s.rejectsLoad("packed unknown flags", "invalid packed flags", damaged)
+    damaged[flags] = 3
+    damaged[end - 1] = 2
+    s.rejectsLoad("packed invalid writable flag", "invalid packed field writable flag", damaged)
+    s.rejects("packed alignment", "requires alignment 1", packedModule(1, 2, 8, 7, 1, true))
+    s.rejects("packed size", "requires alignment 1", packedModule(0, 1, 0, 7, 1, true))
+    val physical = packedModule(1, 1, 8, 7, 1, true)
+    physical.structs[0].fields[0] = IrStructField("__b0", IrPrim.Bool, 0)
+    s.rejects("packed physical fields", "invalid physical byte field", physical)
+    s.rejects("packed backing", "invalid backing width", packedModule(1, 1, 24, 7, 1, true))
+    s.rejects("packed extent", "inconsistent with its packed field extent", packedModule(2, 1, 0, 7, 1, true))
+    s.rejects("packed bit offset", "outside the packed storage", packedModule(1, 1, 8, -1, 1, true))
+    s.rejects("packed bit width", "invalid bit width", packedModule(1, 1, 8, 7, 2, true))
+    s.rejects("packed writable alias", "overlaps bits with conflicting mutability", packedModule(1, 1, 8, 7, 1, false))
+}
+
+
+private fun decodedStructs(img: ImgImage): ImgSectionEntry {
+    for (section in img.sections) if (section.kind == SectionKind.Structs.id()) return section
+    return panic("missing Structs section")
+}

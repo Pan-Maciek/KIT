@@ -60,7 +60,7 @@ private class AnalysisSyntax(val source: SourceText, comments: ArrayList<Trivia>
         if (property && first > 0) {
             if (tokens[first - 1].kind == Tk.KwVar || tokens[first - 1].kind == Tk.KwVal) first--
             if (first > 0 && (tokens[first - 1].text == "private" || tokens[first - 1].text == "internal")) first--
-            if (first >= 5 && tokens[first - 4].text == "FieldOffset") first -= 5
+            if (first >= 5 && (tokens[first - 4].text == "FieldOffset" || tokens[first - 4].text == "BitOffset")) first -= 5
         }
         if (i + 1 >= tokens.size() || tokens[i + 1].kind != Tk.Colon) return loc
         return tokens[first].loc.merge(extent(i, false))
@@ -367,7 +367,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             AnalysisSymKind.ErrorObject -> "error object"
             AnalysisSymKind.ErrorClass -> "error class"
             AnalysisSymKind.Enum -> "enum class"
-            AnalysisSymKind.Struct -> "struct"
+            AnalysisSymKind.Struct -> if (c.isPacked) "packed struct" else "struct"
             AnalysisSymKind.Trait -> if (c.isSealed) "sealed trait" else "trait"
             AnalysisSymKind.Object -> "object"
             else -> "class"
@@ -398,8 +398,11 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         }
         var sig = "$kw $name$tp"
         if (c.hasParens) sig = sig + "(${joinToString(params, ", ")})"
+        val backing = c.packedBacking
+        if (backing != null) sig = "$sig : ${fmt.typeText(backing)}"
         define(kind, name, pkg, c.loc, scope, sig, name, "", false)
         if (!c.hasConstructorFuns && !c.isTrait && !c.isObject) signature(c.loc, info)
+        for (p in c.params) expr(p.defaultValue, c.name)
         for (s in c.supertypes) expressions(s.ctorArgs, c.name)
         for (e in c.enumEntries) {
             define(AnalysisSymKind.EnumMember, e.name, c.name, e.loc, syntax?.entryRange(e) ?: e.loc,
@@ -883,6 +886,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         var last = name.start
         val sites = ArrayList<ArgSite>()
         for (a in args) {
+            if (a.argumentName != null) break  // named arguments already show their field
             val start = startOf(a)
             if (start.fileId != name.fileId || start.start <= last) break
             last = start.start

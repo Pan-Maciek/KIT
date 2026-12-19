@@ -16,9 +16,8 @@
 
 namespace kit::image {
 
-// Packed struct flags added in version 34. Reserve version 1 for the stable format.
+// Packed struct metadata added in version 34. Reserve version 1 for the stable format.
 inline constexpr uint32_t kFormatVersion = 34;
-inline constexpr bool reads_format_version(uint32_t version) { return version == kFormatVersion || version == 33; }
 inline constexpr char kMagic[8] = {'K', 'I', 'T', 'I', 'M', 'G', '\0', '\0'};
 inline constexpr std::size_t kHeaderSize = 32;
 inline constexpr std::size_t kSectionEntrySize = 24;
@@ -32,7 +31,7 @@ enum class SectionKind : uint32_t {
   Functions = 4,  // Function list (registers, side tables, blocks, instructions)
   Globals = 5,    // GlobalInfo list (module statics)
   Code = 6,       // optional: precompiled code (jit/precompiled.h), not part of the Module
-  Structs = 7,    // StructInfo list
+  Structs = 7,    // StructInfo list, including packed metadata
   Modules = 8,    // ModuleDef list
   Refs = 9,       // method references shared by call sites
   Resources = 10, // optional: sorted named binary blobs (skipped by image::load)

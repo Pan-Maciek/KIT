@@ -407,16 +407,22 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
     private fun ctorParam(p: CtorParam): Doc {
         val out = DocList()
         if (p.offset >= 0) out.text("@FieldOffset(${p.offset}) ")
+        if (p.bitOffset >= 0) out.text("@BitOffset(${p.bitOffset}) ")
         out.text(visibility(p.isPrivate, p.isInternal))
         if (p.kind == CtorParamKind.Val) out.text("val ")
         else if (p.kind == CtorParamKind.Var) out.text("var ")
         out.text("${p.name}: ${typeText(p.typeNode)}")
+        val init = p.defaultValue
+        if (init != null) {
+            out.text(" =")
+            out.add(exprs.assigned(init))
+        }
         return out.toDoc()
     }
 
     private fun ctorParams(params: ArrayList<CtorParam>, from: Int): Doc {
         val starts = ArrayList<Int>()
-        for (p in params) starts.add(p.loc.start)
+        for (p in params) starts.add(p.startLoc.start)
         return exprs.delimited("(", ')', starts, from, { i -> ctorParam(params[i]) })
     }
 
@@ -453,6 +459,10 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
             out.text("@StructLayout(LayoutKind.${cd.layout})")
             out.hardLine()
         }
+        if (!cd.packedEndian.isEmpty()) {
+            out.text("@${cd.packedEndian}")
+            out.hardLine()
+        }
         out.text(visibility(cd.isPrivate, cd.isInternal))
         val name = unqualified(cd.name)
         val numeric = cd.numeric
@@ -468,10 +478,13 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
         }
         if (cd.isSealed) out.text("sealed ")
         if (cd.isEnum) out.text("enum ")
+        if (cd.isPacked) out.text("packed ")
         out.text(if (cd.isTrait) "trait " else if (cd.isStruct) "struct " else if (cd.isObject) "object " else "class ")
         out.text(name)
         out.text(typeParamsText(cd.typeParams))
         if (cd.hasParens) out.add(ctorParams(cd.params, cd.loc.start))
+        val backing = cd.packedBacking
+        if (backing != null) out.text(" : ${typeText(backing)}")
         if (!cd.supertypes.isEmpty()) {
             out.text(" : ")
             out.add(supertypes(cd.supertypes))
@@ -512,7 +525,7 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
             }
             members.add(FmtMember(start, m, null))
         }
-        if (!cd.isStruct || !cd.hasConstructorFuns) return members
+        if (!cd.isStruct || cd.hasParens) return members
         // The fields of such a struct were moved to its parameters; put them back where they were.
         val all = ArrayList<FmtMember>()
         var at = 0
@@ -521,7 +534,7 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
                 all.add(members[at])
                 at++
             }
-            all.add(FmtMember(p.loc.start, null, p))
+            all.add(FmtMember(p.startLoc.start, null, p))
         }
         while (at < members.size()) {
             all.add(members[at])
