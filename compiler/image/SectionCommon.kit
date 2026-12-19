@@ -139,74 +139,20 @@ private fun typeHasNamedParam(t: IrType): Boolean = when (t) {
 
 // `t` with every named type parameter replaced by its index in `tps`; null when
 // a name is not one of `tps` (the encoder gives up).
-fun canonicalType(t: IrType, tps: ArrayList<IrTypeParam>): IrType? = when (t) {
-    is IrParamType -> {
-        if (isDigits(t.name)) t
-        else {
-            val at = paramNameIndex(t.name, tps)
-            if (at == null) null else IrParamType(stringOf(at), t.nullable)
-        }
-    }
-    is IrRefType -> {
-        val inner = t.inner
-        if (inner == null) t
-        else {
-            val c = canonicalType(inner, tps)
-            if (c == null) null else IrRefType(c, t.nullable)
-        }
-    }
-    is IrArrayType -> {
-        val e = canonicalType(t.elem, tps)
-        if (e == null) null else IrArrayType(t.name, e, t.nullable)
-    }
-    is IrFuncType -> {
-        val params = ArrayList<IrType>()
-        for (p in t.params) {
-            val c = canonicalType(p, tps)
-            if (c == null) return null
-            params.add(imgUnwrapRef(c))
-        }
-        val ret = canonicalType(t.ret, tps)
-        if (ret == null) null else IrFuncType(params, imgUnwrapRef(ret), t.nullable, t.fallible)
-    }
-    is IrNamed -> {
-        if (t.text.indexOf('<') < 0) t
-        else {
-            val parts = IrQualName.parse(t.text)
-            if (parts.args.isEmpty()) t
+fun canonicalType(t: IrType, tps: ArrayList<IrTypeParam>): IrType? =
+    mapIrType(
+        t,
+        { p ->
+            if (isDigits(p.name)) p
             else {
-                val args = ArrayList<IrType>()
-                for (a in parts.args) {
-                    val c = canonicalType(a, tps)
-                    if (c == null) return null
-                    args.add(c)
-                }
-                IrNamed(IrQualName(parts.base, args).render(), t.nullable)
+                val at = paramNameIndex(p.name, tps)
+                if (at == null) null else IrParamType(stringOf(at), p.nullable)
             }
-        }
-    }
-    is IrWidthType -> t
-    is IrByrefType -> {
-        val e = canonicalType(t.elem, tps)
-        if (e == null) null else IrByrefType(e)
-    }
-    is IrStructType -> {
-        if (t.name.indexOf('<') < 0) t
-        else {
-            val parts = IrQualName.parse(t.name)
-            if (parts.args.isEmpty()) t
-            else {
-                val args = ArrayList<IrType>()
-                for (a in parts.args) {
-                    val c = canonicalType(a, tps)
-                    if (c == null) return null
-                    args.add(c)
-                }
-                IrStructType(IrQualName(parts.base, args).render(), t.nullable)
-            }
-        }
-    }
-}
+        },
+        { e -> e },
+        { e -> e },
+        { e -> imgUnwrapRef(e) }
+    )
 
 // The signature with its named type parameters resolved against `tps`.
 fun canonicalSignature(sig: IrSignature, tps: ArrayList<IrTypeParam>): IrSignature? {

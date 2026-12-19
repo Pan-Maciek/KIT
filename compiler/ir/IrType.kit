@@ -433,6 +433,92 @@ class IrRegTarget(val reg: String) : IrCallTarget {
     override fun render(): String = "%$reg"
 }
 
+// Rewrites every nested type. `param` resolves a parameter; `wrapValue`/`unwrapValue`
+// adjust array elements and class/struct arguments, and `unwrapFunc` adjusts function
+// parameters and its result. Returns null when any step does.
+internal fun mapIrType(
+    t: IrType,
+    param: (IrParamType) -> IrType?,
+    wrapValue: (IrType) -> IrType,
+    unwrapValue: (IrType) -> IrType,
+    unwrapFunc: (IrType) -> IrType
+): IrType? = when (t) {
+    is IrParamType -> param(t)
+    is IrRefType -> {
+        val inner = t.inner
+        if (inner == null) t
+        else {
+            val s = mapIrType(inner, param, wrapValue, unwrapValue, unwrapFunc)
+            if (s == null) null else if (s === inner) t else IrRefType(s, t.nullable)
+        }
+    }
+    is IrArrayType -> {
+        val e = mapIrType(wrapValue(t.elem), param, wrapValue, unwrapValue, unwrapFunc)
+        if (e == null) null
+        else {
+            val u = unwrapValue(e)
+            if (u === t.elem) t else IrArrayType(t.name, u, t.nullable)
+        }
+    }
+    is IrFuncType -> {
+        val ps = ArrayList<IrType>()
+        var same = true
+        for (p in t.params) {
+            val s = mapIrType(p, param, wrapValue, unwrapValue, unwrapFunc)
+            if (s == null) return null
+            val u = unwrapFunc(s)
+            if (u !== p) same = false
+            ps.add(u)
+        }
+        val r = mapIrType(t.ret, param, wrapValue, unwrapValue, unwrapFunc)
+        if (r == null) null
+        else {
+            val ur = unwrapFunc(r)
+            if (ur !== t.ret) same = false
+            if (same) t else IrFuncType(ps, ur, t.nullable, t.fallible)
+        }
+    }
+    is IrNamed -> {
+        if (t.text.indexOf('<') < 0) return t
+        val parts = IrQualName.parse(t.text)
+        if (parts.args.isEmpty()) t
+        else {
+            val outArgs = ArrayList<IrType>()
+            var same = true
+            for (a in parts.args) {
+                val s = mapIrType(wrapValue(a), param, wrapValue, unwrapValue, unwrapFunc)
+                if (s == null) return null
+                val u = unwrapValue(s)
+                if (u !== a) same = false
+                outArgs.add(u)
+            }
+            if (same) t else IrNamed(IrQualName(parts.base, outArgs).render(), t.nullable)
+        }
+    }
+    is IrWidthType -> t
+    is IrByrefType -> {
+        val e = mapIrType(t.elem, param, wrapValue, unwrapValue, unwrapFunc)
+        if (e == null) null else if (e === t.elem) t else IrByrefType(e)
+    }
+    is IrStructType -> {
+        if (t.name.indexOf('<') < 0) return t
+        val parts = IrQualName.parse(t.name)
+        if (parts.args.isEmpty()) t
+        else {
+            val outArgs = ArrayList<IrType>()
+            var same = true
+            for (a in parts.args) {
+                val s = mapIrType(wrapValue(a), param, wrapValue, unwrapValue, unwrapFunc)
+                if (s == null) return null
+                val u = unwrapValue(s)
+                if (u !== a) same = false
+                outArgs.add(u)
+            }
+            if (same) t else IrStructType(IrQualName(parts.base, outArgs).render(), t.nullable)
+        }
+    }
+}
+
 // Read canonical KIR types from register and signature spellings.
 object IrTypes {
     // Reads a canonical type spelling back into its typed form. Used for tests
