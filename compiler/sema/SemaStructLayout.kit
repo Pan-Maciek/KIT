@@ -168,8 +168,8 @@ class StructLayout(val checker: Checker) {
                     "packed field '${param.name}' cannot have type ${t.name()}")
                 valid = false
             }
-            if (t is WidthType || (t is StructType && width != 0 && width != 8 &&
-                width != 16 && width != 32 && width != 64)) c.structHasWidths = true
+            // Only physical u8 fields are stored. Every byte pattern
+            // decodes to a canonical value, including constrained widths.
             PackedFieldSpec(width, if (param.bitOffset >= 0) param.bitOffset else null, param.kind == CtorParamKind.Var)
         }
         if (!valid) return

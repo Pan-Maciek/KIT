@@ -1,0 +1,310 @@
+package language.packed
+
+import kit.collection.*
+import kit.core.*
+import kit.native.*
+import kit.test.*
+
+private enum AddressMode { Memory = 0, Register = 3 }
+
+private packed struct ModRM : Byte {
+    var rm: UInt3
+    var reg: UInt3
+    var mode: AddressMode
+    @BitOffset(0) var raw: Byte
+}
+
+private fun matches(m: ModRM, raw: Int): Boolean =
+    m.rm.toInt() == raw and 7 && m.reg.toInt() == raw shr 3 and 7 && m.mode.raw.toInt() == raw shr 6
+
+@Test
+fun packedOverlay() {
+    var m = ModRM()
+    assertThat(m.raw.toInt()).isEqualTo(0)
+    ref var alias = m
+    for (i in 0..<256) {
+        alias.raw = i.toByte()
+        assertThat(matches(m, i)).isTrue()
+        val built = ModRM(
+            reg = (i shr 3 and 7) as UInt3, mode = (i shr 6) as AddressMode, rm = (i and 7) as UInt3
+        )
+        assertThat(built.raw.toInt()).isEqualTo(i)
+        m.rm = 5
+        assertThat(alias.raw.toInt()).isEqualTo(i and 248 or 5)
+        m.raw = i.toByte()
+        alias.reg = 6
+        assertThat(m.raw.toInt()).isEqualTo(i and 199 or 48)
+        m.raw = i.toByte()
+        m.mode = AddressMode.Register
+        assertThat(m.raw.toInt()).isEqualTo(i or 192)
+    }
+    assertThat(ModRM(raw = 0xc9).reg.toInt()).isEqualTo(1)
+    assertThat(ModRM(rm = 1, reg = 2, mode = AddressMode.Register).raw.toInt()).isEqualTo(0xd1)
+}
+
+@Test
+fun packedHotAliases() {
+    val items = Array<ModRM>(2)
+    ref var alias = items[1]
+    var failures = 0
+    for (j in 0..<40000) {
+        val raw = j and 255
+        items[1].raw = raw.toByte()
+        if (alias.rm.toInt() != raw and 7) failures++
+        if (alias.reg.toInt() != raw shr 3 and 7) failures++
+        if (alias.mode.toInt() != raw shr 6) failures++
+        alias.rm++
+        if (items[1].raw.toInt() != raw and 248 or (raw + 1 and 7)) failures++
+    }
+    assertThat(failures).isEqualTo(0)
+    assertThat(items[0] == ModRM()).isTrue()
+}
+
+@LittleEndian
+private packed struct Instruction : UInt32 {
+    var opcode: UInt5
+    var register: UInt3
+    var immediate: Int16
+    @BitOffset(28) var flags: UInt4
+}
+
+@BigEndian
+private packed struct NetworkInstruction(
+    var opcode: UInt5, var register: UInt3, var immediate: Int16, @BitOffset(28) var flags: UInt4
+) : UInt32
+
+private fun make(): Instruction = Instruction(17, 5, 0x1234, 10)
+private class Holder(var inst: Instruction)
+private struct Wrapper(var inst: Instruction)
+private var global = ModRM()
+
+@Test
+fun packedPlaces() {
+    val items = Array<ModRM>(2)
+    var i = 0
+    items[i++].rm += 1
+    assertThat(i).isEqualTo(1)
+    assertThat(items[0].rm++.toInt()).isEqualTo(1)
+    assertThat((--items[0].reg).toInt()).isEqualTo(7)
+    assertThat(items[0].raw.toInt()).isEqualTo(58)
+    global = items[0]
+    global.rm = 3
+    assertThat(global.raw.toInt()).isEqualTo(59)
+    val holder = Holder(make())
+    holder.inst.flags = 4
+    var wrapper = Wrapper(holder.inst)
+    wrapper.inst.immediate = -123
+    assertThat(wrapper.inst.immediate.toInt()).isEqualTo(-123)
+    assertThat(wrapper.inst.flags.toInt()).isEqualTo(4)
+    assertThat(make().opcode.toInt()).isEqualTo(17)
+    var opt: Instruction? = null
+    assertThat(opt?.opcode == null).isTrue()
+    opt = make()
+    opt!!.register = 2
+    assertThat(opt?.register?.toInt() == 2).isTrue()
+}
+
+private fun checkBytes(bytes: Array<Byte>, expected: Array<Int>) {
+    assertThat(bytes.size).isEqualTo(expected.size)
+    for (i in bytes.indices) assertThat(bytes[i].toInt()).isEqualTo(expected[i])
+}
+
+@Test
+fun packedInstructionBytes() {
+    val bytes = Array<Byte>(9)
+    bytes[0] = 0xee
+    ref var le = bytes.asRef<Instruction>(1)
+    ref var be = bytes.asRef<NetworkInstruction>(5)
+    le = make()
+    be = NetworkInstruction(17, 5, 0x1234, 10)
+    checkBytes(bytes, arrayOf(0xee, 0xb1, 0x34, 0x12, 0xa0, 0x8d, 0x12, 0x34, 0x0a))
+    assertThat(be.immediate.toInt()).isEqualTo(0x1234)
+    bytes[4] = 0xaf
+    bytes[8] = 0xfa
+    le.flags = 2
+    be.flags = 2
+    assertThat(bytes[4].toInt()).isEqualTo(0x2f)
+    assertThat(bytes[8].toInt()).isEqualTo(0xf2)
+    val fresh = Instruction(17, 5, 0x1234, 2)
+    assertThat(le == fresh && le.hashCode() == fresh.hashCode()).isTrue()
+    val padded = bytes.asRef<Instruction>(1)
+    bytes[4] = 0x25
+    assertThat(padded == le && padded.hashCode() == le.hashCode()).isTrue()
+    assertThat(Wrapper(le) == Wrapper(fresh)).isTrue()
+    val a: Any = le
+    val b: Any = fresh
+    assertThat(a == b && a.hashCode() == b.hashCode()).isTrue()
+    assertThat((a as Instruction).opcode.toInt()).isEqualTo(17)
+    val map = HashMap<Instruction, String>()
+    map[le] = "first"
+    map[fresh] = "second"
+    assertThat(map.size() == 1 && map[le] == "second").isTrue()
+    val set = HashSet<Instruction>()
+    assertThat(set.add(le) && !set.add(fresh)).isTrue()
+    le.opcode = 1
+    assertThat(le != fresh && !set.contains(le)).isTrue()
+}
+
+private enum flags Permissions : UInt3 { Read, Write }
+private packed struct Scalars(var a: Int8, var b: Int32, var c: UInt32, var d: UInt16)
+
+private packed struct Signed(
+    var sign: Int1, var small: Int3, var medium: Int13, var short: Int16, var large: Int33,
+    var full: Int64, var bit: Boolean, var permissions: Permissions
+)
+
+@Test
+fun packedSignedAndFlags() {
+    val scalars = Scalars(-128, -2147483648, 0xffffffffu, 65535)
+    assertThat(scalars.a.toInt()).isEqualTo(-128)
+    assertThat(scalars.b).isEqualTo(-2147483648)
+    assertThat(scalars.c == 0xffffffffu && scalars.d.toInt() == 65535).isTrue()
+    var values = Signed(
+        -1, -3, -3001, -32768, -4294967296L as Int33, -9223372036854775807L, true, 5 as Permissions
+    )
+    assertThat(values.sign.toInt()).isEqualTo(-1)
+    assertThat(values.small.toInt()).isEqualTo(-3)
+    assertThat(values.medium.toInt()).isEqualTo(-3001)
+    assertThat(values.short.toInt()).isEqualTo(-32768)
+    assertThat(values.large.toLong()).isEqualTo(-4294967296L)
+    assertThat(values.full).isEqualTo(-9223372036854775807L)
+    assertThat(values.bit).isTrue()
+    values.bit = false
+    values.permissions = values.permissions or Permissions.Write
+    assertThat(values.permissions.raw.toInt()).isEqualTo(7)
+    assertThat(values.bit).isFalse()
+    values.small -= 1
+    assertThat(values.small.toInt()).isEqualTo(-4)
+    values.medium = -1
+    assertThat(values.medium.toInt()).isEqualTo(-1)
+    assertThat(values.short.toInt()).isEqualTo(-32768)
+}
+
+private packed struct Crossing(var tag: UInt7, var address: UInt64)
+@BigEndian
+private packed struct NetworkCrossing(var tag: UInt7, var address: UInt64)
+private packed struct Rgb(var r: Byte, var g: Byte, var b: Byte)
+
+@Test
+fun packedCrossWord() {
+    val bytes = Array<Byte>(9)
+    val address = 0xfedcba9876543210uL
+    ref var le = bytes.asRef<Crossing>(0)
+    le = Crossing(0x55, address)
+    checkBytes(bytes, arrayOf(0x55, 8, 0x19, 0x2a, 0x3b, 0x4c, 0x5d, 0x6e, 0x7f))
+    assertThat(le.address == address).isTrue()
+    bytes[8] = 0xff
+    le.address = 0uL
+    assertThat(bytes[8].toInt()).isEqualTo(128)
+    assertThat(le.tag.toInt()).isEqualTo(0x55)
+    ref var be = bytes.asRef<NetworkCrossing>(0)
+    be = NetworkCrossing(0x55, address)
+    checkBytes(bytes, arrayOf(0xab, 0xfd, 0xb9, 0x75, 0x30, 0xec, 0xa8, 0x64, 0x20))
+    assertThat(be.address == address).isTrue()
+    bytes[8] = 0x21
+    be.address = 0xffffffffffffffffuL
+    assertThat(be.address == 0xffffffffffffffffuL).isTrue()
+    assertThat(be.tag.toInt()).isEqualTo(0x55)
+    assertThat(bytes[8].toInt()).isEqualTo(255)
+    val failure = assertThrows { bytes.asRef<Crossing>(1) }
+    assertThat(failure.message.contains("out of bounds")).isTrue()
+}
+
+@Test
+fun packedArrayStride() {
+    assertThat(sizeOf<Rgb>()).isEqualTo(3)
+    assertThat(sizeOf<Crossing>()).isEqualTo(9)
+    assertThat(alignOf<Crossing>()).isEqualTo(1)
+    val colors = Array<Rgb>(64)
+    val wide = Array<Crossing>(64)
+    val rgbList = ArrayList<Rgb>()
+    val wideList = ArrayList<Crossing>()
+    for (i in colors.indices) {
+        colors[i] = Rgb(i.toByte(), 2, 255)
+        colors[i].g = (i + 1).toByte()
+        wide[i].tag = i as UInt7
+        wide[i].address = 0xff00000000000000uL or i.toULong()
+        rgbList.add(colors[i])
+        wideList.add(wide[i])
+    }
+    val list: List<Rgb> = rgbList
+    for (i in colors.indices) {
+        assertThat(colors[i] == Rgb(i.toByte(), (i + 1).toByte(), 255)).isTrue()
+        assertThat(list[i] == colors[i]).isTrue()
+        assertThat(wide[i] == Crossing(i as UInt7, 0xff00000000000000uL or i.toULong())).isTrue()
+        assertThat(wideList[i] == wide[i]).isTrue()
+    }
+}
+
+private packed struct Gaps : UInt32 {
+    @BitOffset(18) var high: UInt3
+    @BitOffset(1) var low: UInt2
+    var next: Boolean
+}
+
+@Test
+fun packedNativeBuffer() {
+    val buffer = NativeBuffer.allocate(10L)
+    buffer[0L] = 0xcc
+    buffer[5L] = 0xdd
+    val bytes = Array<Byte>(sizeOf<Gaps>().toInt())
+    ref var view = bytes.asRef<Gaps>(0)
+    view = Gaps(5, 2, true)
+    checkBytes(bytes, arrayOf(12, 0, 20, 0))
+    buffer.copyFrom(bytes, 1L)
+    buffer.copyFrom(bytes, 6L)
+    buffer[7L] = 0xff
+    buffer[8L] = 0xf7
+    buffer[9L] = 0xee
+    buffer.copyInto(bytes, 6L)
+    val clean = Gaps(5, 2, true)
+    assertThat(view == clean && view.hashCode() == clean.hashCode()).isTrue()
+    view.high = 1
+    view.next = false
+    buffer.copyFrom(bytes, 6L)
+    checkBytes(bytes, arrayOf(4, 255, 0xe7, 0xee))
+    buffer.copyInto(bytes, 1L)
+    assertThat(view == clean).isTrue()
+    buffer.copyInto(bytes, 6L)
+    checkBytes(bytes, arrayOf(4, 255, 0xe7, 0xee))
+    assertThat(buffer[0L].toInt()).isEqualTo(0xcc)
+    assertThat(buffer[5L].toInt()).isEqualTo(0xdd)
+    assertThrows { buffer.copyInto(bytes, 7L) }
+    assertThrows { buffer.copyFrom(bytes, 7L) }
+    buffer.close()
+}
+
+private packed struct ForwardDefault(val t: Boolean = Later().x, var u: UInt3 = 7) {
+    fun bump() {
+        u++
+    }
+}
+
+private packed struct Later(val x: Boolean = true)
+private var order = 0
+private fun note(digit: Int): Byte {
+    order = order * 10 + digit
+    return digit.toByte()
+}
+
+private packed struct Defaults(
+    var a: Byte = note(1), var b: Byte = note(2), var c: Byte, @BitOffset(0) var raw: UShort
+)
+
+@Test
+fun packedDefaults() {
+    var f = ForwardDefault()
+    f.bump()
+    assertThat(f.t && f.u.toInt() == 0).isTrue()
+    order = 0
+    var d = Defaults(c = note(3), b = note(4))
+    assertThat(order).isEqualTo(341)
+    assertThat(d.raw.toInt()).isEqualTo(0x401)
+    d = Defaults(raw = 0x1234, c = d.a)
+    assertThat(order).isEqualTo(341)
+    assertThat(d.a.toInt()).isEqualTo(0x34)
+    assertThat(d.c.toInt()).isEqualTo(1)
+    assertThat(Defaults().raw.toInt()).isEqualTo(0x201)
+    assertThat(order).isEqualTo(34112)
+    assertThat(Array<Defaults>(1)[0].raw.toInt()).isEqualTo(0)
+}

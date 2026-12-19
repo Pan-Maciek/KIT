@@ -216,7 +216,22 @@ class ConstructorChecker(val body: BodyChecker) {
         }
         if (bad) return tc.errorT
         call.packedArgFields = fields
-        prog.packedLoweringErrors.add((call.loc, "packed struct construction requires packed lowering"))
+        // Explicit arguments run first. A default is suppressed by any
+        // explicit view of its bits, even when only part of it overlaps.
+        if (layout != null) {
+            for (i in 0..<c.decl.params.size()) {
+                val init = c.decl.params[i].defaultValue ?: continue
+                var covered = false
+                for (j in 0..<call.args.size()) {
+                    if (layout.fields[i].overlaps(layout.fields[fields[j]])) covered = true
+                }
+                if (covered) continue
+                if (!body.checkPackedDefault(c, c.decl.params[i])) return tc.errorT
+                fields.add(i)
+                if (init.mutates) call.mutates = true
+                if (init.type.isNothing()) exits = true
+            }
+        }
         return if (exits) tc.nothingT else c.type
     }
 

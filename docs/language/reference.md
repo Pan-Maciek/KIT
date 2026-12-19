@@ -486,11 +486,32 @@ overlap, but writable fields cannot alias immutable bits. A `ref var` may
 refer to the whole stored packed struct. Bit fields cannot be borrowed by
 ordinary reference.
 
-The checker accepts positional and named arguments, including omitted fields,
-and rejects overlapping explicit arguments or overlapping defaults. The
-compiler emits layout metadata and supports `sizeOf<P>()` and `alignOf<P>()`.
-Packed field access and construction currently stop at code generation with
-a diagnostic. Logical packed equality is also planned for N5.
+Construction starts with zero bytes. Positional and named arguments run in
+source order, followed by declaration defaults in field order. An explicit
+argument suppresses any default that overlaps its bits. Two explicit
+arguments cannot overlap, and two defaults cannot overlap. Zero-initialized
+array elements skip defaults. The array stride is `sizeOf<P>()` bytes.
+
+Writes preserve every unrelated bit, including unknown padding. Overlapping
+views see the change immediately. Field updates are non-atomic. Equality
+and hashing ignore padding, including when a value is boxed or used as a
+map key. Declare a reserved field for bits that should count toward equality.
+
+```kotlin
+var h = Header(opcode = 17, flags = 5)          // raw == 0x8d
+h.raw = 0xff                                   // opcode == 31, flags == 7
+h.flags++                                      // wraps to 0, raw == 0xf8
+
+val bytes = Array<Byte>(sizeOf<Header>().toInt())
+ref var view = bytes.asRef<Header>(0)
+view = h                                       // copies all bytes, including padding
+buffer.copyFrom(bytes, offset)                  // write to an open NativeBuffer
+buffer.copyInto(bytes, offset)                  // read back into the same view
+```
+
+`asRef` aliases a mutable byte array at a checked byte offset. The native
+buffer operations copy exactly the array length at a `Long` byte offset.
+After editing the view, call `copyFrom` to write the changes back.
 
 ## 9. Objects & enums
 

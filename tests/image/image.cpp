@@ -703,6 +703,8 @@ TEST(image_packed_struct_v34) {
 import kit.core.*
 
 enum Mode { Direct = 0, Register = 3 }
+packed struct Rgb(var r: Byte, var g: Byte, var b: Byte)
+packed struct Crossing(var tag: UInt7, var address: UInt64)
 
 @BigEndian
 packed struct Instruction : Byte {
@@ -711,7 +713,13 @@ packed struct Instruction : Byte {
     var flag: Boolean
     @BitOffset(0) var raw: Byte
 }
-fun main(): Int = (sizeOf<Instruction>() + alignOf<Instruction>()).toInt()
+fun main(): Int {
+    val colors = Array<Rgb>(2)
+    val records = Array<Crossing>(2)
+    var ins = Instruction(mode = Mode.Register, opcode = 17)
+    ins.flag = true
+    return ins.raw.toInt()
+}
 )");
   REQUIRE(get_u32(bytes, 8) == 34u);
   auto loaded = image::load(bytes);
@@ -737,9 +745,15 @@ fun main(): Int = (sizeOf<Instruction>() + alignOf<Instruction>()).toInt()
   CHECK_EQ(value_layout->opt.flag, 1u);
   CHECK_EQ(value_layout->opt.size, 2u);
   CHECK(value_layout->ref_runs.empty());
+  const auto* colors = vm.types().mt_for(Type::ref_array(Type::struct_("Rgb")));
+  const auto* records = vm.types().mt_for(Type::ref_array(Type::struct_("Crossing")));
+  REQUIRE(colors != nullptr);
+  REQUIRE(records != nullptr);
+  CHECK_EQ(colors->component_size, 3u);
+  CHECK_EQ(records->component_size, 9u);
   auto result = vm.call(loaded->entry_name(), {});
   REQUIRE(result.has_value());
-  CHECK_EQ(result->as_i32(), 2);
+  CHECK_EQ(result->as_i32(), 0xe3);
 }
 
 TEST(image_packed_struct_rejects_malformed_metadata) {
@@ -793,17 +807,4 @@ TEST(image_packed_struct_rejects_malformed_metadata) {
   reject("invalid bit width for type", [&](auto& b) { b[bit + 12] = 2; });
   reject("invalid packed field writable flag", [&](auto& b) { b[bit + 14] = 2; });
   reject("overlaps bits with conflicting mutability", [&](auto& b) { b[raw + 14] = 0; });
-}
-
-TEST(image_packed_struct_deferred_lowering_diagnostics) {
-  if (gc_stress_env()) return;
-  const std::string decl = "packed struct Record(var flag: Boolean)\n";
-  const auto reject = [&](std::string_view fn, std::string_view message) {
-    auto result = compile_kimg(std::array{SourceFile{"packed.kit", decl + std::string(fn)}});
-    REQUIRE(!result.has_value());
-    CHECK(contains(result.error(), message));
-  };
-  reject("fun make(): Record = Record(flag = true)", "packed struct construction requires packed lowering");
-  reject("fun read(r: Record): Boolean = r.flag", "packed field 'flag' access requires packed lowering");
-  reject("fun write(r: Record) { var copy = r; copy.flag = true }", "packed field 'flag' access requires packed lowering");
 }

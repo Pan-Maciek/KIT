@@ -181,8 +181,6 @@ private fun compilePartInMemory(
     if (diags.hasErrors() || !checkProgram(program, diags)) {
         return CompileError(diags.formatAll(), diags)
     }
-    program.reportPackedLoweringErrors(diags)
-    if (diags.hasErrors()) return CompileError(diags.formatAll(), diags)
     if (testInfos != null) testInfos.addAll(collectTestInfos(program, diags))
     if (warningsOut != null) addWarningsJson(diags, warningsOut)
     return lowerProgram(program)

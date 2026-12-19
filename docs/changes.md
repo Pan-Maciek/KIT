@@ -32,6 +32,18 @@ Compound assignment is in [SemaAssign](../compiler/sema/SemaAssign.kit) and
 with no `else`: a new Expr kind fails to compile until it is listed (leaf kinds get an explicit empty arm), and
 `collectAssigned` in [SemaFlow.kit](../compiler/sema/SemaFlow.kit) is exhaustive the same way. Run `build/kit_tests front_operator`.
 
+## Packed structs
+
+[StructLayout](../compiler/sema/SemaStructLayout.kit) resolves scalar widths and
+[computePackedLayout](../compiler/sema/PackedLayout.kit) maps fields to byte segments.
+`ConstructorChecker.checkPackedCall` records argument and default order on the call.
+[PackedLowering](../compiler/lowering/LowerPacked.kit) consumes that order and the
+same segments for construction and field accesses. Route reads and writes through
+`PlaceLowering` so compound assignments evaluate their receiver once.
+[StructLowering](../compiler/lowering/StructLowering.kit) emits physical fields,
+layout metadata and padding-aware equality and hashing. Run
+`build/kit test tests/language/PackedStructTest.kit` and `build/kit_tests image_packed`.
+
 ## Overloads and generics
 
 [Checker.methodsNamed](../compiler/sema/Sema.kit) delegates to

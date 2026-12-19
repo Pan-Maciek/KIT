@@ -40,9 +40,6 @@ internal fun workspaceEffects(program: Program): CompileError!WorkspaceEffects {
     if (program.externalModule != null) {
         parts.add(bundledStdImage() ?: return CompileError("missing bundled std.kimg", null))
     }
-    val diags = Diagnostics()
-    program.reportPackedLoweringErrors(diags)
-    if (diags.hasErrors()) return CompileError(diags.formatAll(), diags)
     val part = try readImage(encodeImagePart(lowerProgram(program))) catch {
         else -> return CompileError(ex.message, null)
     }

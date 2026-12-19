@@ -154,7 +154,7 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
     // struct's `val` field that is only read. (A class's `readonly` field has
     // no byref.)
     private fun stableField(p: PropSym, forCall: Boolean): Boolean =
-        !p.isAccessor() && (!p.isVal || (p.owner.isStruct() && !forCall))
+        !p.isPackedField() && !p.isAccessor() && (!p.isVal || (p.owner.isStruct() && !forCall))
 
     internal fun refLocal(reg: String, t: SemType, copy: Boolean): String {
         var r = reg
@@ -187,6 +187,10 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
     private fun accessorDispatch(p: PropSym): ClassSym? = if (p.owner.isInterface) p.owner else null
 
     internal fun emitFieldLoad(dst: String, obj: String, p: PropSym) {
+        if (p.isPackedField()) {
+            lowerer.packed.load(dst, obj, p)
+            return
+        }
         val getter = p.getter
         if (getter != null) {
             val regs = ArrayList<String>()
@@ -210,6 +214,10 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
     }
 
     internal fun emitFieldStore(obj: String, p: PropSym, v: String) {
+        if (p.isPackedField()) {
+            lowerer.packed.store(obj, p, v)
+            return
+        }
         val setter = p.setter
         if (setter != null) {
             val regs = ArrayList<String>()

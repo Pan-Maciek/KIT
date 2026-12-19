@@ -88,6 +88,10 @@ class Reachability(val prog: Program) {
                 if (own != null) mark(own)
                 if (fn.isCtor) {
                     val o = own!!
+                    if (o.decl.isPacked) for (p in o.decl.params) {
+                        val init = p.defaultValue
+                        if (init != null) walk(init)
+                    }
                     for (e in o.decl.enumEntries) for (a in e.args) walk(a)
                     for (m in o.decl.members) {
                         val pd = m.prop

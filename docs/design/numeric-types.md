@@ -185,9 +185,10 @@ result. Independent bit-order overrides are deferred.
 Packed fields can be declared in the body or primary constructor. Constructor
 arguments may be positional or named. Two explicit arguments may never cover
 the same bits, and two field defaults may never cover the same bits. Omitted
-fields need no argument, and uninitialized bits start at zero. Both the checker
-and image metadata use the same calculated source layout. Packed construction,
-bit-field reads and writes, and logical equality are planned for N5.
+fields need no argument, and uninitialized bits start at zero. Explicit arguments
+run in source order. Defaults run afterward in declaration order, skipping
+any default whose bits intersect an explicit argument. The checker, lowering
+and image metadata use the same calculated source layout.
 
 ## Inspecting layout
 

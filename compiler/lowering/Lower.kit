@@ -38,6 +38,7 @@ class FnLowerer(
     private var immortalSelf: ClassSym? = null
     private var entriesReg = ""
 
+    internal val packed = PackedLowering(this, out)
     internal val places = PlaceLowering(this, out)
     internal val assign = AssignLowering(this, out)
     internal val calls = CallLowering(this, out)

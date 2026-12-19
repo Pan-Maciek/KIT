@@ -267,7 +267,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
 
     // `dst` = the integer `r` of kind `k` as a value of `to`, an integer type or a numeric enum, keeping the
     // low bits.
-    private fun emitValue(dst: String, r: String, k: SemTypeKind, to: SemType) {
+    internal fun emitValue(dst: String, r: String, k: SemTypeKind, to: SemType) {
         if (to is StructType) {
             val c = to.cls
             val raw = out.temp(c.numeric!!.backing)

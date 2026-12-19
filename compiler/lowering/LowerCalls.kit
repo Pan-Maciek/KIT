@@ -136,6 +136,10 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
 
     private fun genDirectCall(c: CallExpr, t: CallDirect, dst: String) {
         val fn = t.fn
+        if (c.packedArgFields != null) {
+            lowerer.packed.construct(fn.owner!!, c, dst)
+            return
+        }
         if (t.implicitThis) {
             val regs = ArrayList<String>()
             regs.add(lowerer.thisReg())

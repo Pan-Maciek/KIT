@@ -1,0 +1,131 @@
+// A packed place is a byref to the whole record. All views of a bit use
+// exactly the same physical field, including for overlapping declarations.
+import kit.core.*
+
+internal fun packedByte(c: ClassSym, index: Int): IrMemberRef =
+    IrMemberRef(classIrRef(c), "__b$index")
+
+internal class PackedLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
+    private val tc = lowerer.prog.types
+
+    internal fun construct(c: ClassSym, call: CallExpr, dst: String) {
+        // Keep the result separate until all arguments have run: they may
+        // themselves read or mutate the destination.
+        val self = out.temp(c.type)
+        out.emit(IrNullary(self, irOp(Opcode.Default)))
+        val ref = lowerer.places.refLocal(self, c.type, false)
+        val fields = call.packedArgFields!!
+        for (i in 0..<fields.size()) {
+            val param = c.decl.params[fields[i]]
+            val arg = if (i < call.args.size()) call.args[i] else param.defaultValue!!
+            val p = c.propsByName[param.name]!!
+            val mark = out.mark()
+            val v = lowerer.lower(arg, irTypeOf(p.type!!))
+            if (arg.type.isNothing()) return
+            store(ref, p, v)
+            out.release(mark)
+        }
+        out.eMov(dst, self)
+    }
+
+    private fun address(obj: String, p: PropSym, s: PackedSegment): String {
+        val at = out.temp(IrByrefType(IrPrim.U8))
+        out.emit(IrFieldOp(at, irOp(Opcode.RefField), obj, packedByte(p.owner, s.byteIndex)))
+        return at
+    }
+
+    private fun read(at: String): String {
+        val byte = out.temp(IrPrim.U8)
+        out.eUnary(irStorageOp(Opcode.RefLoad, IrPrim.U8), byte, at)
+        return byte
+    }
+
+    // Each shift starts strictly inside the carrier. Masks never exceed
+    // eight bits, even for a 64-bit field spanning nine bytes.
+    internal fun load(dst: String, obj: String, p: PropSym) {
+        val field = p.owner.packedLayout!!.fields[p.index]
+        val carrier = if (field.end - field.start > 32) tc.ulongT else tc.uintT
+        val mod = arithMod(carrier.kind)
+        val result = out.temp(carrier)
+        var first = true
+        for (s in field.segments) {
+            val mark = out.mark()
+            val part = out.temp(carrier)
+            lowerer.builtins.emitValue(part, read(address(obj, p, s)), SemTypeKind.UInt8, carrier)
+            if (s.byteBit != 0) shift(part, mod, Opcode.Shr, s.byteBit)
+            if (s.width + s.byteBit < 8) mask(part, mod, (1 shl s.width) - 1)
+            if (s.valueBit != 0) shift(part, mod, Opcode.Shl, s.valueBit)
+            if (first) out.eMov(result, part)
+            else out.eBinary(irOp(Opcode.Or, mod), result, result, part)
+            first = false
+            out.release(mark)
+        }
+        val t = p.type!!
+        if (t.kind == SemTypeKind.Boolean) {
+            out.eBinaryImm(irOp(Opcode.Ne, mod), dst, result, IrIntImm(0L))
+        } else {
+            // The usual integer conversion normalizes signed widths from
+            // their sign bit and constructs numeric enums via their raw field.
+            lowerer.builtins.emitValue(dst, result, carrier.kind, t)
+        }
+    }
+
+    private fun shift(r: String, mod: TypeKind, op: Opcode, count: Int) {
+        out.eBinaryImm(irOp(op, mod), r, r, IrIntImm(count.toLong()))
+    }
+
+    private fun mask(r: String, mod: TypeKind, bits: Int) {
+        out.eBinaryImm(irOp(Opcode.And, mod), r, r, IrIntImm(bits.toLong()))
+    }
+
+    private fun rawValue(v: String, t: SemType, carrier: SemType): String {
+        val raw = out.temp(carrier)
+        if (t.kind == SemTypeKind.Boolean) {
+            val yes = out.newBlock("setbit")
+            val no = out.newBlock("clearbit")
+            val end = out.newBlock("bit")
+            out.emitBr(v, yes, no)
+            out.switchTo(yes)
+            out.eConst(raw, carrier, 1L)
+            out.emitJmp(end)
+            out.switchTo(no)
+            out.eConst(raw, carrier, 0L)
+            out.emitJmp(end)
+            out.switchTo(end)
+        } else if (t is StructType) {
+            val value = lowerer.builtins.emitRaw(t.cls, v)
+            lowerer.builtins.emitValue(raw, value, t.cls.numeric!!.backing.kind, carrier)
+        } else {
+            lowerer.builtins.emitValue(raw, v, t.kind, carrier)
+        }
+        return raw
+    }
+
+    internal fun store(obj: String, p: PropSym, v: String) {
+        val field = p.owner.packedLayout!!.fields[p.index]
+        val carrier = if (field.end - field.start > 32) tc.ulongT else tc.uintT
+        val mod = arithMod(carrier.kind)
+        val raw = rawValue(v, p.type!!, carrier)
+        for (s in field.segments) {
+            val mark = out.mark()
+            val at = address(obj, p, s)
+            val part = out.temp(carrier)
+            out.eMov(part, raw)
+            if (s.valueBit != 0) shift(part, mod, Opcode.Shr, s.valueBit)
+            // Narrowing to a byte alone suffices for a full segment.
+            if (s.width != 8) {
+                val bits = (1 shl s.width) - 1
+                mask(part, mod, bits)
+                if (s.byteBit != 0) shift(part, mod, Opcode.Shl, s.byteBit)
+                val old = out.temp(carrier)
+                lowerer.builtins.emitValue(old, read(at), SemTypeKind.UInt8, carrier)
+                mask(old, mod, 255 xor (bits shl s.byteBit))
+                out.eBinary(irOp(Opcode.Or, mod), part, part, old)
+            }
+            val byte = out.temp(IrPrim.U8)
+            lowerer.builtins.emitValue(byte, part, carrier.kind, tc.uint8T)
+            out.emit(IrEffect(irStorageOp(Opcode.RefStore, IrPrim.U8), IrArgs.of(at, byte)))
+            out.release(mark)
+        }
+    }
+}

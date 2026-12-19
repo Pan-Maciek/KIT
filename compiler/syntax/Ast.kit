@@ -197,6 +197,7 @@ class CallExpr(
 ) : Expr {
     // What the checker resolved `callee` to; null until then, and after an error.
     var target: CallTarget? = null
+    // Explicit fields in argument order, then applicable defaults in declaration order.
     var packedArgFields: ArrayList<Int>? = null
     var trailingLambda = false  // the last argument is a `{ ... }` written after the `(...)`
 

@@ -439,29 +439,34 @@ class BodyChecker(val checker: Checker) {
             }
         }
         checker.analysis?.checked(e)
-        notePackedFieldAccess(e)
         if (e !== consumed && (e is CallExpr || e is InvokeExpr || (e is MemberCallExpr && e.qualified == null)))
             checker.errorChecks.checkHandled(e)
         return t
     }
 
-    internal fun notePackedFieldAccess(e: Expr) {
-        val p = packedFieldOf(e) ?: return
-        prog.packedLoweringErrors.add((e.loc, "packed field '${p.name}' access requires packed lowering"))
-    }
-
-    internal fun checkPackedDefaults(c: ClassSym) {
+    // A default can construct another packed record, including one
+    // declared later. Check only the defaults that call actually needs
+    // before inspecting their effects, and reject cyclic expansion.
+    internal fun checkPackedDefault(c: ClassSym, field: CtorParam): Boolean {
+        val init = field.defaultValue ?: return true
+        val p = c.propsByName[field.name]!!
+        val state = p.packedDefaultState
+        if (state == CheckState.Done) return true
+        if (state == CheckState.InProgress) {
+            error(field.loc, "recursive default for packed field '${field.name}'")
+            return false
+        }
+        p.packedDefaultState = CheckState.InProgress
         val ctx = enterContext(c.typeEnv, FnState(null), true)
         scopes.pushScope()
-        for (field in c.decl.params) {
-            val init = field.defaultValue ?: continue
-            val want = c.propsByName[field.name]!!.type!!
-            checkExpr(init, want)
-            require(init, want)
-        }
+        val want = p.type!!
+        checkExpr(init, want)
+        require(init, want)
         scopes.popScope()
         reportInlineRefs()
         leaveContext(ctx)
+        p.packedDefaultState = CheckState.Done
+        return true
     }
 
     private fun checkInner(e: Expr, expected: SemType?, used: Boolean): SemType = when (e) {

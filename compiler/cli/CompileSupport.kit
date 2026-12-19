@@ -224,8 +224,6 @@ fun compileKFiles(
     }
 
     if (diags.hasErrors() || !checkProgram(program, diags)) return CompileError(diags.formatAll(), diags)
-    program.reportPackedLoweringErrors(diags)
-    if (diags.hasErrors()) return CompileError(diags.formatAll(), diags)
     if (testInfosOut != null) testInfosOut.addAll(collectTestInfos(program, diags))
     if (warningsOut != null) addWarningsJson(diags, warningsOut)
 

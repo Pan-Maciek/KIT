@@ -98,6 +98,7 @@ fun packedConstructorChecking() {
         "packed struct P(var rm: UInt3 = 1, @BitOffset(0) var raw: Byte = 0xc9)",
         "default for packed field 'raw' overlaps default for 'rm'"
     )
+    assertRejects("packed struct P(var x: Byte = P().x)", "recursive default for packed field 'x'")
     assertTrue(compiles("packed struct P { var rm: UInt3 = 1; var rest: UInt5 = 3 }\nfun f(): P = P()"),
         "nonoverlapping body field defaults")
     assertRejects("fun f(x: Int): Int = x\nfun g(): Int = f(x = 1)", "named arguments are only allowed")

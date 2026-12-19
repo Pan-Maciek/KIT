@@ -95,7 +95,6 @@ class AssignChecker(val body: BodyChecker) {
                 if (prop != null) {
                     scopes.captureThis()
                     target.prop = prop
-                    body.notePackedFieldAccess(target)
                     body.names.checkPropAccess(prop, target.loc)
                     body.names.checkInitialized(prop, target.loc)
                     val pt = body.ensureType(prop, target.loc)
@@ -173,7 +172,6 @@ class AssignChecker(val body: BodyChecker) {
                     return (null, null)
                 }
                 target.prop = prop
-                body.notePackedFieldAccess(target)
                 body.names.checkPropAccess(prop, target.nameLoc)
                 if (target.receiver is ThisExpr) body.names.checkInitialized(prop, target.nameLoc)
                 val pt = body.ensureType(prop, target.nameLoc)

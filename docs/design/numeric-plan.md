@@ -120,8 +120,6 @@ byte segments and padding masks from resolved scalar widths, offsets and
 mutability. The checker uses it for declarations, defaults and constructor
 arguments. Image v34 records the logical layout next to the physical byte
 fields. The verifier and native loader validate the metadata independently.
-Packed constructor calls and field accesses type-check and report a compile
-diagnostic if emitted before N5.
 
 ## N5. Lower reads, writes and native views
 
@@ -136,6 +134,17 @@ masks. For the instruction example compare exact bytes `b1 34 12 a0` and
 `8d 12 34 0a`. Test nonzero padding, negative fields, unchanged guard bytes,
 end-of-buffer views, generic collections and equality with different padding.
 Compare live JIT tiers and precompiled execution.
+
+**Complete.** [Packed lowering](../../compiler/lowering/LowerPacked.kit) uses
+the N4 segments to load and update individual bytes. All aliases address
+the same physical fields. Smart casts track variables only, and the verifier
+treats byref loads and stores as memory reads and writes. Synthetic equality
+and hashing mask padding. [Language tests](../../tests/language/PackedStructTest.kit)
+cover both bit orders, overlays, collections and bounded byte views. The
+[image tests](../../tests/image/image.cpp) check array strides of 3 and 9.
+The x86-64 JIT emits byte loads and stores with ordinary shifts and masks.
+The tests agree across live tiers with SSA enabled or disabled and with
+precompiled code. Bodies with byrefs use the JIT's existing non-SSA path.
 
 ## N6. Render layouts in the CLI and LSP
 
