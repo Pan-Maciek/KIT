@@ -67,16 +67,14 @@ private fun fmtCommentCounts(source: SourceText, trivia: ArrayList<Trivia>): Fmt
 }
 
 // One `import` with the comments that move with it.
-private class FmtImport(val decl: ImportDecl) {
+private class FmtImport(val decl: ImportDecl) : Comparable<FmtImport> {
     val lead = ArrayList<Doc>()
     val tail = DocList()
 
-    fun compare(other: FmtImport): Ordering {
-        val byPath = decl.path.compareTo(other.decl.path)
-        if (byPath != Ordering.Equal) return byPath
-        if (decl.star != other.decl.star) return if (decl.star) Ordering.Greater else Ordering.Less
-        return decl.alias.compareTo(other.decl.alias)
-    }
+    override fun compareTo(other: FmtImport): Ordering =
+        decl.path.compareTo(other.decl.path)
+            .then { decl.star.compareTo(other.decl.star) }
+            .then { decl.alias.compareTo(other.decl.alias) }
 
     fun text(): String =
         if (decl.star) "import ${decl.path}.*"
@@ -168,12 +166,12 @@ class Formatter {
             sorted.add(imp)
         }
         // Stable sort keeps equal imports in order.
-        sorted.sortWith { a, b -> a.compare(b) }
+        sorted.sortWith { a, b -> a.compareTo(b) }
         var i = 0
         var firstLine = true
         while (i < sorted.size()) {
             var same = i + 1
-            while (same < sorted.size() && sorted[same].compare(sorted[i]) == Ordering.Equal) same++
+            while (same < sorted.size() && sorted[same].compareTo(sorted[i]) == Ordering.Equal) same++
             // A blank line between the `package` or file comment and the imports.
             if (firstLine && !out.isEmpty()) out.hardLine()
             firstLine = false
