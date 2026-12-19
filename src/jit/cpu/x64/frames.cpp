@@ -87,7 +87,11 @@ Label BodyCompiler::deopt_stub(const DeoptPoint& p) {
     a_.mov(x86::rdi, kCtx);
     emit_runtime_ptr(x86::rsi, RelocKind::Body);
     a_.mov(x86::edx, id);
+    // Inlining can remove the last ordinary call. A frameless leaf
+    // skipped the prologue push, so align just for this runtime call.
+    if (leaf_no_frame_) a_.sub(x86::rsp, 8);
     call_helper(Helper::Deopt);
+    if (leaf_no_frame_) a_.add(x86::rsp, 8);
     a_.jmp(x86::rax);
   });
   return l;

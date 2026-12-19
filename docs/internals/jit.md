@@ -187,7 +187,8 @@ rely on the same property.
   and installs tier 3. A failing guard jumps to a stub that calls `h_deopt`, which returns the
   baseline entry point for that bet and the stub jumps there. This works because both versions
   keep every IR value in its slot at a guard (receiver guards flush first) and use the same frame
-  and native stack (`push r15` only), so there is nothing to convert. The copies of blocks ending
+  and native stack. When inlining leaves a frameless leaf, the x86-64 stub aligns the stack
+  for `h_deopt` and restores it before jumping to the baseline entry. The copies of blocks ending
   in a jump to other blocks, so baseline code with entry points never gives a block registers
   inherited from its one predecessor (`can_fallthrough_cache`); it only loses a little speed.
 

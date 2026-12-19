@@ -262,3 +262,40 @@ TEST(jit_deopt) {
   CHECK_EQ(vm.jit().stats().deopts, 2u);
   CHECK(vm.jit().stats().t2_compiled >= 2u);
 }
+
+// Inlining the last call can turn a profiled caller into a frameless
+// leaf. Its cold branch still calls the runtime to abandon a failed bet.
+TEST(jit_deopt_inlined_leaf) {
+  Module m = kit::test::fixture([](Module& m) {
+    auto& id = m.functions.emplace_back();
+    id.name = "identity";
+    id.ret = Type::i32();
+    id.num_params = 1;
+    id.regs = {{"x", Type::i32()}};
+    id.blocks = {{"entry", {{.op = Op::Ret, .a = 0}}}};
+
+    auto& fn = m.functions.emplace_back();
+    fn.name = "choose";
+    fn.ret = Type::i32();
+    fn.num_params = 2;
+    fn.regs = {{"take", Type::bool_()}, {"x", Type::i32()}, {"r", Type::i32()}};
+    fn.calls = {{.callee = "identity", .args = {1}}};
+    fn.blocks = {{"entry", {{.op = Op::Br, .a = 0, .b = 1, .c = 2}}},
+                 {"hot", {{.op = Op::Call, .dst = 2}, {.op = Op::Ret, .a = 2}}},
+                 {"cold", {{.op = Op::ConstI32, .dst = 2, .imm = 42}, {.op = Op::Ret, .a = 2}}}};
+  });
+  JitOptions options;
+  options.tier_calls = 0;
+  options.t1_calls = 3;
+  options.bet_samples = 2;
+  options.sharing = false;
+  Vm vm(m, {}, options);
+  auto choose = [&](bool take) {
+    return vm.call("choose", std::vector{Value::of_bool(take), Value::of_i32(7)})->as_i32();
+  };
+  for (int i = 0; i < 10; ++i) CHECK_EQ(choose(true), 7);
+  CHECK(vm.jit().stats().inlined > 0);
+  CHECK_EQ(choose(false), 42);
+  CHECK_EQ(vm.jit().stats().deopts, 1u);
+  CHECK_EQ(choose(true), 7);
+}
