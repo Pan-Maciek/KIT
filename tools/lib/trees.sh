@@ -23,6 +23,12 @@ kit_tree() {
   esac
 }
 
+# True when DIR has no usable configuration: no cache, or a configure that failed halfway
+# (the cache is written before the build files).
+kit_needs_configure() {
+  [ ! -f "$1/CMakeCache.txt" ] || { [ ! -f "$1/build.ninja" ] && [ ! -f "$1/Makefile" ]; }
+}
+
 kit_hint_accelerators() {
   [ -z "${KIT_NO_HINTS:-}" ] || return 0
   local missing=()

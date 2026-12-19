@@ -17,6 +17,40 @@ endforeach()
 
 include("${CMAKE_CURRENT_LIST_DIR}/project_parts.cmake")
 
+# Content-keyed skip. The build system re-runs this step whenever a dependency's timestamp changes
+# (checkout, stash, a relinked but byte-identical kitrt, ...). Hash everything the outputs derive
+# from and, when it matches the stamp from the last successful run and the outputs exist, just
+# refresh the outputs' timestamps instead of re-bootstrapping the compiler (~10 s).
+file(GLOB_RECURSE _KIT_INPUTS
+  "${SRC_DIR}/compiler/*.kit" "${SRC_DIR}/driver/src/*.kit" "${SRC_DIR}/templates/*")
+list(APPEND _KIT_INPUTS "${KITRT}" "${BOOT_KIMG}" ${STD_FILES} ${STD_TEST_FILES}
+  "${SRC_DIR}/compiler/kit.toml" "${SRC_DIR}/driver/kit.toml"
+  "${CMAKE_CURRENT_LIST_FILE}" "${CMAKE_CURRENT_LIST_DIR}/stdlib.cmake"
+  "${CMAKE_CURRENT_LIST_DIR}/project_parts.cmake")
+if(PREBUILT_KIMG_DIR)
+  list(APPEND _KIT_INPUTS "${PREBUILT_KIMG_DIR}/kit.kimg" "${PREBUILT_KIMG_DIR}/std.kimg")
+endif()
+set(_KIT_KEY "")
+foreach(f IN LISTS _KIT_INPUTS)
+  if(EXISTS "${f}")
+    file(SHA256 "${f}" _h)
+  else()
+    set(_h missing)
+  endif()
+  string(APPEND _KIT_KEY "${f} ${_h}\n")
+endforeach()
+string(SHA256 _KIT_KEY "${_KIT_KEY}")
+set(_KIT_STAMP "${OUT_KIT}.inputs")
+if(EXISTS "${_KIT_STAMP}" AND EXISTS "${OUT_KIMG}" AND EXISTS "${OUT_STD_KIMG}" AND EXISTS "${OUT_KIT}")
+  file(READ "${_KIT_STAMP}" _old_key)
+  string(STRIP "${_old_key}" _old_key)
+  if(_old_key STREQUAL _KIT_KEY)
+    message(STATUS "kit inputs unchanged (${_KIT_KEY}); keeping existing kit, kit.kimg, std.kimg")
+    file(TOUCH_NOCREATE "${OUT_KIMG}" "${OUT_STD_KIMG}" "${OUT_KIT}")
+    return()
+  endif()
+endif()
+
 set(CLEAN_ENV
   ${CMAKE_COMMAND} -E env
   --unset=KIT_GC_STRESS
@@ -100,3 +134,4 @@ run_step("package kit executable"
 file(RENAME "${TMP_KIMG}" "${OUT_KIMG}")
 file(RENAME "${TMP_STD_KIMG}" "${OUT_STD_KIMG}")
 file(RENAME "${TMP_KIT}" "${OUT_KIT}")
+file(WRITE "${_KIT_STAMP}" "${_KIT_KEY}\n")

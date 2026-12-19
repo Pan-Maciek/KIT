@@ -29,7 +29,7 @@ kit_tree "$tree" || ui_die "unknown tree '$tree' (release, debug or asan)"
 LOGS="$ROOT/build/logs"
 mkdir -p "$LOGS"
 ui_head "build: $tree ($TREE_DIR)"
-if [ ! -f "$TREE_DIR/CMakeCache.txt" ]; then
+if kit_needs_configure "$TREE_DIR"; then
   kit_configure "$TREE_DIR" configure "$LOGS/$tree-configure.log" "${TREE_CFG[@]}" || { ui_result FAILED "configure $tree"; exit 1; }
 fi
 kit_build "$TREE_DIR" build "$LOGS/$tree-build.log" "$@" || { ui_result FAILED "build $tree"; exit 1; }

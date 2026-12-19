@@ -80,7 +80,7 @@ sources_hash() {
 }
 
 ensure_kit() {
-  if [ ! -f "$KIT_BUILD/CMakeCache.txt" ]; then
+  if kit_needs_configure "$KIT_BUILD"; then
     kit_configure "$KIT_BUILD" "configure $KIT_BUILD" "$LOGS/kitc-gen-configure.log" \
       -DCMAKE_BUILD_TYPE=Release || die "configure failed"
   fi

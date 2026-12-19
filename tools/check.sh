@@ -316,7 +316,7 @@ tree() {
   local dir=$1 name=$2 ctest_args=$3; shift 3
   mkdir -p "$dir"
   local need_cfg=0
-  if [ ! -f "$dir/CMakeCache.txt" ]; then
+  if kit_needs_configure "$dir"; then
     need_cfg=1
   elif [[ "$*" == *KIT_PREBUILT_KIMG_DIR* ]] && \
        grep -q KIT_PREBUILT_KIMG_DIR CMakeLists.txt cmake/build_kit.cmake 2>/dev/null && \
