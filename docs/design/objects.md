@@ -68,11 +68,7 @@ object Zero : Expr {
 
 private object Config : Configurable {
     val host: String = readEnvOrDefault("HOST", "localhost")
-    var retries: Int = 3
-
-    init {
-        require(retries >= 0, "retries must be non-negative")
-    }
+    var retries: Int = nonNegative(3)    // initializers have no `this`; validate in a top-level function
 
     fun summary(): String = "$host ($retries)"
 }
@@ -80,8 +76,9 @@ private object Config : Configurable {
 
 **Allowed on an `object`:**
 - `val` and `var` properties (stored or computed `get()`/`set()`), `lateinit var` fields of
-  non-immortal reference types, and `init { ... }` blocks (evaluated in source order, matching
-  classes).
+  non-immortal reference types. There are no `init { ... }` blocks (a compile error, as for every
+  declaration): property initializers run in source order, see only earlier properties as plain values,
+  and cannot name `this`, a member or the object itself.
 - Methods and `operator` functions.
 - Implementing traits (`: Trait`, `: Trait(args)`, `: Trait by field`), including `sealed trait`s
   in the same file/package.
@@ -127,7 +124,7 @@ private object Config : Configurable {
 
 ### 2.4 Initialization semantics
 
-- **Stateless / zero-initialized objects** (`immortal_init` empty — no `init` blocks, no
+- **Stateless / zero-initialized objects** (`immortal_init` empty — no
   non-zero/non-trivial field initializers, no trait initializers, including all `error object`s and
   empty ADT cases like `object Zero : Expr`): **ready at load time**. Accessing them has zero
   runtime initialization check.
@@ -140,7 +137,8 @@ private object Config : Configurable {
       `this` / `C`'s own members does not re-enter `const.obj`.
     - For `N > 1` (`enum`): `C::__init(%entries: ref<ImmutableArray<C>>)` receives the pre-allocated
       immortal `ImmutableArray<C>`, loads each pre-allocated entry `k` from `%entries`, and
-      populates its fields (`name`, `ordinal`, constructor args, body fields, `init` blocks).
+      populates its fields (`name`, `ordinal`, constructor args, body fields): every value is computed first, then
+      the header and the fields are stored.
   - Indirect cyclic initialization (`A.__init` → `B.__init` → `A`) traps at runtime with
     `"cyclic initialization"`, matching global initializers.
   - `x is Config` and `x as Config` do **not** trigger `Config::__init`: before `Config` is
@@ -149,9 +147,10 @@ private object Config : Configurable {
 As implemented (O2):
 
 - `Obj ->` in a `when` is an identity test, whatever `equals` the object declares, as `is Obj ->` is.
-- A singleton initializer that lets `this` be read before its last `val` is stored (a trait with stored fields or
-  `init`, a method call, a field read, a closure) is legal; the class's fields are then not `readonly` in the IR
-  ([ir.md](../internals/ir.md#immortal-classes)). §3.3's strict proof applies to the rest.
+- An initializer of an object or enum cannot name `this`, a member or the object itself (`'Config' cannot be used
+  while it is constructed`); `C::__init` evaluates every field value into registers, then stores them all into the
+  preallocated instance (the enum header `name`/`ordinal` first). A top-level function that an initializer calls can
+  still read the instance through its global reference, and then sees the zeroed instance (known limitation).
 - An enum entry's arguments can name earlier entries only, and the rest of an enum's initializer cannot name its
   entries (a compile error instead of a runtime one).
 - A one-entry enum is a singleton too (`lateinit` of its type is rejected); an enum without entries is an ordinary

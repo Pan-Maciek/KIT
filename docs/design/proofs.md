@@ -282,11 +282,11 @@ it (except under `--check-facts`):
   flattened, or boxed). This is moot with today's single mutator, but it must hold before
   green threads ship. See [tearing prevention](object-model.md#4-tearing-prevent-by-default).
 
-**Classes are deferred.** The [legacy constructor path](../internals/ir.md#readonly-fields)
-can pass a half-built `this` to a method before an `init` block finishes. Proving the
-invariant only at constructor return would let that method assume a false fact. Require
-verified initialization and proof of the invariant before the first escape, including
-virtual calls, on every construction path before admitting class invariants.
+**Classes are deferred.** Source can no longer pass a half-built `this` anywhere (no `init`
+blocks; initializers and constructor functions have no `this`, and every constructor is an
+object literal that stores all fields right after allocation), but the verifier does not prove
+it. Require verified initialization and proof of the invariant before the first escape on every
+construction path before admitting class invariants.
 
 Without `0 <= start`, the checker cannot prove `length >= 0`: `start = Int.MIN_VALUE,
 end = Int.MAX_VALUE` wraps. Wrapping itself is not a trap.

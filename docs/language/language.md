@@ -3,7 +3,7 @@
 > For a short, example-driven cheat sheet, see [reference.md](reference.md).
 
 kit source files (`.kit`) use Kotlin syntax. Front end v1 supports
-top-level functions, final classes (properties, `init` blocks, non-virtual
+top-level functions, final classes (properties, non-virtual
 methods), strings, `println`, primitive and reference arrays, and Kotlin
 null safety (`T?`, `?.`, `?:`, `!!`, smart casts), on top of Kotlin's
 primitive types (without `Float`) and control flow. Where
@@ -92,13 +92,19 @@ to each other in any order, including recursively.
   `class Name(val x: Int, var y: Int, seed: Int) : Trait1, Trait2 by inner { ... }`.
   Primary constructor parameters marked `val`/`var` become properties; plain
   parameters are visible in body property
-  initializers and `init` blocks. Body members are `val`/`var` properties
-  (always initialized; type optional), `init { ... }` blocks, and `fun`
-  methods (closed; `override` implements a trait method). Inside a class, `this` refers to the receiver,
+  initializers. Body members are `val`/`var` properties
+  (always initialized; type optional) and `fun`
+  methods (closed; `override` implements a trait method). In a method, `this` refers to the receiver,
   and properties/methods of `this` (including those a trait provides) can be used
-  without qualifying them. Property initializers and `init` blocks run in
-  source order, the traits' first; reading or assigning a property of `this`
-  before its initializer runs is a compile error. `open`, `abstract`, `super` and a class
+  without qualifying them. **No code runs on a partly built object:** there are no `init` blocks (`init { }` is a
+  compile error), and a property initializer has no `this` (the same scope as a `constructor fun` body). It sees the
+  constructor and trait parameters, the properties declared before it as plain values, and top-level declarations;
+  `this`, methods and computed properties of the class or its traits (abstract ones too) and lambdas capturing
+  them are errors (`'greet' is a member of 'Person' and cannot be used while it is constructed`), and reading a later
+  property is an error. A primary constructor is sugar for
+  `constructor fun new(params): C = C { field = <initializer>, ... }`: parameters and initializers are evaluated
+  in source order (the traits' fields first), then the object is allocated and every field stored once. Code that
+  needs `this` after construction belongs in a `constructor fun`. `open`, `abstract`, `super` and a class
   supertype are compile errors that point at traits.
 - **Constructor functions** ([design](../design/object-construction.md)): a class or struct can declare
   `constructor fun`s instead of a primary constructor. Its fields are declared in the body (a field with no
@@ -119,10 +125,13 @@ to each other in any order, including recursively.
   The return type is `C`, `C?`, `E!C` or `!C`, so a constructor can fail before it allocates. `Person { ... }` (fields
   separated by commas or newlines, a trailing comma allowed, `{}` for none) is an object literal only inside a
   `constructor fun` of `Person`; elsewhere it is a call with a trailing lambda (`Person({ ... })` always is). The
-  values are evaluated first, in the order written and then the initializers of the fields left out (the traits'
-  first); only then is the object allocated and every field stored once. A constructor function has no `this`,
-  and the members of its class are not in scope. A class with constructor functions has no primary constructor,
-  no `init` block (a trait's still runs), and cannot pass trait parameters yet. Generic classes work as
+  values are evaluated first, in the order written (the trait arguments, then the fields) and then the initializers
+  of the fields left out (the traits' first); only then is the object allocated and every field stored once. A
+  constructor function has no `this`, and the members of its class are not in scope. A class with constructor
+  functions has no primary constructor. It passes the arguments of its parameterized traits in the literal, as an
+  entry `Named(raw)` (generic: `Box<T>(x)`) beside the fields: `Person { Named(raw), age = 3 }`. Each parameterized
+  trait is given exactly once (not in the supertype list), and the fields of such a trait are set only through its
+  parameters (setting one in the literal is an error). Traits without parameters work as before. Generic classes work as
   `Box(1)`, `Box<Int>(1)`, `Box.of(1)`, `Box<Int>.of(1)` and `Box.of<Int>(1)`; the type arguments are inferred from
   the arguments and from the expected type. A struct writes its fields in the body (`@FieldOffset(n)` for an
   explicit layout) and has either `(...)` or constructor functions. An `inline` field is given in the literal:
@@ -149,12 +158,14 @@ to each other in any order, including recursively.
       written. Each class that implements a trait with stored fields has its own copy of them. Two traits cannot
       both have a public stored field of one name (unless it comes from one trait they both extend); each
       `private` or `protected` field is scoped to its trait, so two traits can both have a `private var dirty`.
-    - parameters, `trait Resource(path: String)`: only the field initializers and `init` blocks of the trait see
-      them (the initializers cannot use `this`). A sub-trait does not pass arguments; the class does, and must:
-      `class ConfigFile(val path: String) : Resource(path)`.
-    - `init { ... }`: runs when a class that implements the trait has been constructed (after its own
-      initializers and `init` blocks, the traits it extends first). The field initializers of a trait run before
-      any of the class's own.
+    - parameters, `trait Resource(path: String)`: only the field initializers of the trait see them (the
+      initializers cannot use `this`). A trait is initialized only through its parameter list: parameters plus field
+      initializers are a pure function from the arguments to its fields, evaluated before the object exists, so an
+      initializer may validate (`val label: String = checkedLabel(raw)`, a top-level function that calls
+      `require`). A trait has no `init` block and no `constructor fun`. A sub-trait does not pass arguments; the
+      class does, and must: `class ConfigFile(val path: String) : Resource(path)`, or in the object literal of
+      its `constructor fun`s: `ConfigFile { Resource(path), ... }`. The field initializers of a trait run before
+      any of the class's own (the traits it extends first).
     - `class C(val inner: T) : T by inner` forwards the trait `T` (and the traits it extends) to a `val` field of the
       class, the primary-constructor `val` or a body field with a declared type, of a non-null type that is a `T`.
       `C` stores none of `T`'s fields, passes none of its parameters and implements none of its `protected` hooks:
@@ -197,7 +208,7 @@ to each other in any order, including recursively.
     are checked as the instances those arguments give. A generic subclass with
     a parameter the subject does not fix needs an `else` branch.
 - `enum class` declares a closed set of singleton entries, optionally with
-  primary constructor parameters, body properties, `init` blocks, and
+  primary constructor parameters, body properties, and
   methods (separated from entries by `;`):
   `enum class Op(val prec: Int) { Add(1), Mul(2); fun isHigh() = prec > 1 }`.
   Every enum entry has built-in `val name: String` and `val ordinal: Int`,
@@ -206,22 +217,21 @@ to each other in any order, including recursively.
   `E?` with `null`) checks exhaustiveness without requiring an `else`
   branch. The entries are built, one after another, on the first use of any:
   an entry's arguments can name only the entries before it, and the rest of
-  the initializer (body properties, `init` blocks) cannot name entries of
-  the enum.
+  the initializer (body properties) cannot name entries of
+  the enum, nor `name`, `ordinal` or any member (it has no `this`).
 
 - `object Name [: Traits] [{ ... }]` ([design](../design/objects.md)) declares
   a class with one instance, at the top level (`public`, `internal` or
   `private`). `Name` is both its type and the value. Its body has properties
-  (stored, computed, `lateinit var`, delegated), `init` blocks, methods and
+  (stored, computed, `lateinit var`, delegated), methods and
   operator functions; it implements traits like a class does. It has no
   constructor, `constructor fun`, type parameters or `inline` property, and
   `Name()` is an error.
-  - It is initialized on first use (trait fields, then properties and `init`
-    blocks in source order, then the traits' `init` blocks); an object with
+  - It is initialized on first use (trait fields, then properties in source
+    order); an object with
     nothing to initialize needs no check at all. `x is Name` and `x as Name`
-    do not initialize it. Inside its own initializer `Name` means `this`; a
-    method or lambda the initializer calls that names the object is a runtime
-    error "cyclic initialization".
+    do not initialize it. An initializer has no `this` and cannot name the
+    object (`'Name' cannot be used while it is constructed`).
   - `when (x) { Name -> ... }` is the same as `is Name ->`: an identity test
     that counts for exhaustiveness of a sealed trait and smart-casts `x`.
   - Unless declared, `toString()` returns the simple name and `hashCode()` a
@@ -875,7 +885,7 @@ funDecl     := 'fun' IDENT '(' [param (',' param)* [',']] ')' [':' type]
 classDecl   := 'class' IDENT ['(' [ctorParam (',' ctorParam)* [',']] ')']
                ['{' (member (NL | ';'))* '}']
 ctorParam   := ['val' | 'var'] IDENT ':' type
-member      := funDecl | ('val' | 'var') IDENT [':' type] '=' expr | 'init' block
+member      := funDecl | ('val' | 'var') IDENT [':' type] '=' expr
 param       := IDENT ':' type
 type        := (IDENT ['<' type (',' type)* '>']
              | '(' [[IDENT ':'] type (',' [IDENT ':'] type)*] ')' ['->' type]) ['?']
@@ -964,9 +974,10 @@ operand.
 **Classes and methods.** Each class `C` becomes an IR `class C` whose
 fields are its properties (constructor properties first, then body
 properties, in source order). The primary
-constructor lowers to an IR function `C.init(params): ref<C>` that emits
-`new C`, stores constructor properties, runs body property initializers
-and `init` blocks in source order, and returns `this`. Each method `m`
+constructor lowers to an IR function `C.init(params): ref<C>` that evaluates the parameters,
+trait arguments and body property initializers in source order (an object literal, see
+[object-construction.md](../design/object-construction.md)), then emits `new C`, stores every
+field once, and returns the object. Each method `m`
 lowers to a direct IR function `C.m(%this: ref<C>, params)`. Because
 source identifiers cannot contain `.`, these names cannot collide with
 top-level functions.

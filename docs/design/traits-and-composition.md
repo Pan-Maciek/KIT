@@ -85,8 +85,10 @@ class ConfigFile : Resource {
 ```
 
 Rules:
-- **No half-built `this`:** field initializers using trait parameters may only reference the trait's
-  parameters, never `this`.
+- **No half-built `this`:** field initializers see the trait's parameters and its earlier fields (as
+  values), never `this` or a member (not even an abstract one).
+- **Parameterized traits are initialized only through their parameters:** their fields cannot be set
+  in an object literal; each parameterized trait of a class is given exactly once.
 - **No diamond ambiguity:** sub-traits (`trait ManagedResource : Resource`) do *not* pass arguments
   to `Resource`; only the concrete `final` class supplies `Resource(path)`, so initialization runs
   **exactly once**.
@@ -105,8 +107,11 @@ Rules:
 - **`protected` hooks (`protected fun load(key: K): V`, `protected fun onClose()`):**
   implementable by implementing classes and callable inside the trait's own methods, but **not
   callable by external callers**—enabling the Template Method pattern without leaking internal hooks.
-- **Optional `init { ... }` validation:** a trait may declare an `init { require(...) }` block that
-  runs automatically right after an implementing class constructs its fields (before returning `this`).
+- **Validation is in the initializers:** a trait has no `init { ... }` block (no code runs on a
+  partly built object). A field initializer may validate its parameters by calling a top-level
+  function that uses `require` (`val label: String = checkedLabel(rawName)`); the parameters and the
+  initializers are a pure function from the arguments to the trait's fields, evaluated before the
+  implementing class is allocated.
 
 ### Examples
 
@@ -414,7 +419,7 @@ opcodes as `retired.call.virt` / `retired.call.virt.try` so opcode numbers (and 
 
 1. **Introduce `trait` / `sealed trait`** (initially aliasing/superseding `interface`):
    abstract/computed/default-valued/`lateinit` properties, `private`/`protected` defaulted fields,
-   trait parameters, default/`final`/`protected` methods, optional `init { ... }`, and `by`
+   trait parameters, default/`final`/`protected` methods, and `by`
    delegation (traits + properties), alongside existing class inheritance.
 2. **Migrate `std/`, `compiler/`, and `driver/`:**
    - `std/kit/core/Exception.kit` → `trait Exception` + concrete exception classes.

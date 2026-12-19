@@ -33,8 +33,18 @@ class Person {
 
 ### Rules
 
+0. **Nothing observes a partly built object.** Every declaration initializes from values computed
+   before allocation, with no `this`. There are no `init` blocks anywhere (`init { }` is a compile
+   error). A field initializer is checked in the scope of a `constructor fun` body: it sees the
+   constructor/trait parameters and the *earlier* fields of the declaration (as plain values bound to
+   the registers that computed them), and top-level declarations; it cannot name `this`, a member
+   (method, computed property, even an abstract one) or a lambda capturing one. A **primary
+   constructor is pure sugar** for `constructor fun new(params): C = C { field = <initializer>, ... }`,
+   and is lowered through the object-literal path (`FunSym.ctorLit`, built by
+   `ConstructorChecker.buildCtorLiteral`); there is no separate construction code. Code that needs
+   `this` after construction runs in a `constructor fun` (`val c = C { ... }; register(c); return c`).
 1. **Mutual exclusion.** If a `class` or `struct` declares any `constructor fun`, it **cannot**
-   declare primary constructor parameters `(...)` or `init { ... }` blocks. For a `struct` with
+   declare primary constructor parameters `(...)`. For a `struct` with
    `constructor fun`s, fields are declared as `val`/`var` in the struct body (supporting
    `@FieldOffset(n)` under `@StructLayout(LayoutKind.Explicit)`).
 2. **Multiple & named constructor functions.**
@@ -62,17 +72,31 @@ class Person {
      trait fields and `private inline val` array fields) must be supplied exactly once. Fields with
      default initializers or `lateinit var` may be omitted (defaulted fields may be overridden).
      Computed (`get()`/`set()`) properties cannot be listed.
-   - **Evaluation order:** All supplied field expressions are evaluated first in written order,
-     followed by omitted default field initializers in declaration order. Only after every value is
-     computed (and no validation/argument expression can fail) does allocation occur (`new` /
-     `new.inline`), followed immediately by field stores, and finally any trait `init { ... }`
-     epilogues on the fully initialized object.
+   - **Evaluation order:** The trait arguments are evaluated first (in written order), then the
+     supplied field expressions in written order, followed by the omitted default field initializers:
+     the traits' fields first (the traits a trait extends first), then the class's own in declaration
+     order. Only after every value is computed (and no validation/argument expression can fail) does
+     allocation occur (`new` / `new.inline`), followed immediately by the field stores, each field
+     once. The same order holds for a primary constructor (its parameters are the first locals) and for
+     an immortal class (`object`, `enum class`), where the stores go into the preallocated instance.
 4. **Traits interaction.**
-   - Defaulted trait fields are initialized as direct stores during literal construction; trait
-     `init { ... }` runs after the object is fully initialized.
+   - A trait is initialized **only through its parameter list**: its parameters and field initializers
+     are a pure function from the arguments to its fields, evaluated before allocation. A field
+     initializer may validate by calling a top-level function that uses `require`. A trait has no
+     `init` block and no `constructor fun`.
+   - **Trait arguments in a literal.** A class with `constructor fun`s passes the arguments of its
+     parameterized traits as an entry in the literal beside the fields:
+     `Person { Named(raw), age = 3 }` (generic traits as in the supertype list, `Box<T>(x)`). Each
+     parameterized, non-delegated trait of the class is given exactly once; the entry is checked
+     against the trait's parameters. Listing the arguments in the supertype list of such a class is an
+     error (`a class with constructor functions passes the parameters of trait 'T' in its object
+     literals`). A primary-constructor class `class P(raw: String) : Named(raw)` desugars to exactly
+     that literal.
+   - The fields of a trait that takes parameters cannot be set directly in a literal (error: the
+     field belongs to trait 'T', which takes parameters). A trait without parameters works as before:
+     its stored fields with initializers are defaults, those without are set in the literal.
+   - Field order: the traits' fields first (a trait's own supertypes first), then the class's fields.
    - Delegated traits (`: T by field`) work normally when `field` is initialized in the literal.
-   - Trait constructor parameters (`: Resource(path)`) on a class with `constructor fun`s are
-     deferred (rejected with a compile error for now).
 5. **Inline arrays in object literals.**
    - A `private inline val data: Array<T>` or `ImmutableArray<T>` field may omit its initializer on
      the declaration and be supplied in the object literal via:
@@ -89,8 +113,8 @@ The verifier used to prove, by a forward dataflow over fresh registers (`checkCo
 depends on it, and the verifier keeps only memory-safety checks ([ir.md](../internals/ir.md#readonly-fields)).
 The verifier accepts a store to a `readonly` field anywhere. The rule is kept at the source level: sema
 rejects assignment to a `val` property (`SemaAssign.kit`), so only constructor code that kitc lowers stores to
-one. Sema does not check that a constructor stores each `val` exactly once or keeps `this` from escaping
-early; a loaded non-null field is still checked at run time ([ir.md](../internals/ir.md#nullability)).
+one. Sema guarantees that no code sees `this` before the object is complete (rule 0), and an object literal stores
+each field once; a loaded non-null field is still checked at run time ([ir.md](../internals/ir.md#nullability)).
 
 ## 3. Resolved: no class inheritance
 

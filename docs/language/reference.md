@@ -305,11 +305,10 @@ Classes are **always final** (no class inheritance, no `open`/`abstract`/`sealed
 
 ```kotlin
 class Counter(val name: String, seed: Int) {    // `val`/`var` = property; plain = ctor-only param
-    var count: Int = seed                       // initialized in source order with `init`
+    var count: Int = start(seed)                // initializers run in source order, before the object exists
+    val double: Int = count * 2                 // sees params and EARLIER fields as plain values
     val isZero: Boolean get() = count == 0      // computed property
     lateinit var tag: String                    // non-null ref only; traps if read before set
-
-    init { require(seed >= 0, "seed < 0") }
 
     fun inc() { count++ }
     override fun toString(): String = "$name=$count"
@@ -317,6 +316,14 @@ class Counter(val name: String, seed: Int) {    // `val`/`var` = property; plain
     override fun hashCode(): ULong = hashOf(name) * 31uL + count.toULong()
 }
 ```
+
+**Nothing sees a partly built object.** There are no `init` blocks (an `init { }` is a compile error). A field
+initializer, like a `constructor fun` body, has no `this`: it sees the constructor/trait parameters, the fields declared
+*before* it (as plain values) and top-level declarations, but not `this`, not the class's methods or computed
+properties (even abstract ones), and no lambda capturing those; reading a later field is an error. A primary
+constructor is sugar for `constructor fun new(params): C = C { field = <initializer>, ... }`: parameters and
+initializers are evaluated in source order, then the object is allocated and each field stored once. Code that needs
+`this` after construction goes in a `constructor fun` (`val c = C { ... }; register(c); return c`).
 
 **Constructor functions & object literals** (alternative to primary constructor; can return `C`, `C?`, `E!C`, `!C`):
 
@@ -386,9 +393,8 @@ sealed trait Expr {
     protected fun onEval() {}                   // callable in trait & implementors (`override fun onEval()`)
 }
 
-trait Named(rawName: String) {                  // trait parameter: visible in field inits & trait `init`
-    val label: String = rawName
-    init { require(label.length > 0) }
+trait Named(rawName: String) {                  // trait parameter: visible in the trait's field initializers only
+    val label: String = checkedLabel(rawName)   // a pure function of the arguments (top-level `checkedLabel` may `require`)
 }
 
 trait Sized(val size: Int, private var cap: Int)  // `val`/`var` parameter = parameter + stored field of that name
@@ -396,6 +402,13 @@ trait Sized(val size: Int, private var cap: Int)  // `val`/`var` parameter = par
 class Lit(val value: Int) : Expr, Named("lit") {
     val tag: String = "lit"
     override fun eval(): Int = value
+}
+
+// A class with `constructor fun`s passes trait arguments in its literal (a primary-constructor class: `: Named("lit")`);
+// every parameterized trait exactly once, and its fields are set only through its parameters:
+class Tagged : Named {
+    val id: Int
+    constructor fun new(raw: String, id: Int): Tagged = Tagged { Named(raw), id }
 }
 
 // Trait delegation (`: T by field`) — wrapper owns none of T's fields; overrides win:
@@ -502,8 +515,7 @@ class Lit(val v: Int) : Expr { override fun eval(): Int = v }
 
 private object Config {                              // top level only; `public` default, `internal`, `private`
     val host: String = "localhost"                   // `val`/`var` (stored or computed), `lateinit var`
-    var retries: Int = 3
-    init { require(retries >= 0, "retries < 0") }    // runs on first use, once
+    var retries: Int = checked(3)                    // initializers run on first use, once; no `this`, no own name
     fun url(): String = "http://$host"
 }
 
@@ -516,8 +528,8 @@ fun f(e: Expr): Int = when (e) {
 An object has no constructor, type parameters or `inline` property, and is never called (`Zero()` is an error).
 Traits work as for classes (`: Trait`, `: Trait(args)`, `: Trait by field`). Unless declared, `toString()` is the
 simple name and `hashCode()` an FNV-1a hash of the module-qualified name. Initialization is lazy; `is` tests do
-not trigger it. Inside the initializer the object is `this` (a method it calls that names the object fails with
-`cyclic initialization`). `lateinit` cannot have the type of an object or a one-entry enum.
+not trigger it. An initializer has no `this` and cannot name the object itself (`'Config' cannot be used while it is
+constructed`). `lateinit` cannot have the type of an object or a one-entry enum.
 `error object` (§12) is an object too.
 
 ```kotlin

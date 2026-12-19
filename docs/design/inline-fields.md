@@ -263,7 +263,7 @@ Under Kit's current constructors (`class C(args) { ... }`), if `C` has a dynamic
   `ImmutableArray<UByte>(n) { i -> ... }`) may reference only constructor parameters (not `this`).
 - Lowering turns `C`'s constructor into a **factory function** `C::new(args): ref<C>` that evaluates
   the length, emits `new.inline C, len`, initializes fixed fields, runs the inline element
-  initializer, and runs any `init` body.
+  initializer, all after every operand has been evaluated (there are no `init` bodies).
 - Inside the constructor body (before `this` returns), writes to an `inline val data: ImmutableArray<T>`
   are permitted only via the initializer (preserving immutability after construction).
 
