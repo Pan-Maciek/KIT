@@ -16,8 +16,10 @@ import kit.collection.*
 
 import kit.core.*
 
-// Source positions added in version 32. Reserve version 1 for the stable format.
-internal val kFormatVersion: UInt = 32u
+// Constrained integer widths added in version 33. Reserve version 1 for the stable format.
+internal val kFormatVersion: UInt = 33u
+// TRANSITION: read the previous seed until one of the current version is promoted.
+internal fun readsFormatVersion(version: UInt): Boolean = version == kFormatVersion || version == 32u
 internal val kHeaderSize = 32
 internal val kSectionEntrySize = 24
 internal val kChecksumAt = 24

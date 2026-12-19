@@ -697,7 +697,7 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
   uint32_t section_count = h.u32();
   uint32_t reserved = h.u32();
   uint64_t checksum = h.u64();
-  if (version != kFormatVersion)
+  if (!reads_format_version(version))
     return std::unexpected(std::format("unsupported image format version {} (this kit reads version {})", version,
                                        kFormatVersion));
   if (options.verify_checksum && checksum != image_checksum(bytes))

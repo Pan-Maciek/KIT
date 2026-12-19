@@ -16,8 +16,10 @@
 
 namespace kit::image {
 
-// Source positions added in version 32. Reserve version 1 for the stable format.
-inline constexpr uint32_t kFormatVersion = 32;
+// Constrained integer widths added in version 33. Reserve version 1 for the stable format.
+inline constexpr uint32_t kFormatVersion = 33;
+// TRANSITION: read the previous seed until one of the current version is promoted.
+inline constexpr bool reads_format_version(uint32_t version) { return version == kFormatVersion || version == 32; }
 inline constexpr char kMagic[8] = {'K', 'I', 'T', 'I', 'M', 'G', '\0', '\0'};
 inline constexpr std::size_t kHeaderSize = 32;
 inline constexpr std::size_t kSectionEntrySize = 24;
