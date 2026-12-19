@@ -118,6 +118,13 @@ private val refactorCheckOnly =
     flag("check", "List the files that would change and exit 1 if any, without writing")
 private val refactorShowDiff = flag("diff", "Print unified diffs without writing")
 
+private fun refactorOptions(m: Matches): QryOptions {
+    val o = QryOptions(m.get(pathOpt), m.get(jsonFlag))
+    o.check = m.get(refactorCheckOnly)
+    o.diff = m.get(refactorShowDiff)
+    return o
+}
+
 private val renameTarget = positional("TARGET", targetAbout(), stringValue).required()
 private val renameNewName = positional("NEW_NAME", "The new name of the symbol", stringValue).required()
 
@@ -127,10 +134,7 @@ private val renameCmd: Command =
         .example("kit refactor rename Type.member newName --diff")
         .example("kit refactor rename src/Main.kit:12:5 newName --check")
         .action { m ->
-            val o = QryOptions(m.get(pathOpt), m.get(jsonFlag))
-            o.check = m.get(refactorCheckOnly)
-            o.diff = m.get(refactorShowDiff)
-            runRefactorRename(m.get(renameTarget), m.get(renameNewName), o)
+            runRefactorRename(m.get(renameTarget), m.get(renameNewName), refactorOptions(m))
         }
 
 private val organizePaths =
@@ -148,10 +152,7 @@ private val organizeImportsCmd: Command =
         .example("kit refactor organize-imports --check")
         .example("kit refactor organize-imports src/Main.kit --diff")
         .action { m ->
-            val o = QryOptions(m.get(pathOpt), m.get(jsonFlag))
-            o.check = m.get(refactorCheckOnly)
-            o.diff = m.get(refactorShowDiff)
-            runRefactorOrganizeImports(m.get(organizePaths), o)
+            runRefactorOrganizeImports(m.get(organizePaths), refactorOptions(m))
         }
 
 private val stubTarget =
@@ -164,10 +165,7 @@ private val stubTraitCmd: Command =
         .args(arrayOf(stubTarget, pathOpt, refactorCheckOnly, refactorShowDiff, jsonFlag))
         .example("kit refactor stub-trait src/Main.kit:12:7 --diff")
         .action { m ->
-            val o = QryOptions(m.get(pathOpt), m.get(jsonFlag))
-            o.check = m.get(refactorCheckOnly)
-            o.diff = m.get(refactorShowDiff)
-            runRefactorStubTrait(m.get(stubTarget), o)
+            runRefactorStubTrait(m.get(stubTarget), refactorOptions(m))
         }
 
 val refactorCmd: Command =
