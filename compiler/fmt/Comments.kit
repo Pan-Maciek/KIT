@@ -5,21 +5,30 @@
 import kit.collection.*
 import kit.core.*
 
+private fun commentsOf(trivia: ArrayList<Trivia>): ArrayList<Trivia> {
+    val out = ArrayList<Trivia>()
+    for (t in trivia) {
+        if (t.kind != TriviaKind.BlankLine) out.add(t)
+    }
+    return out
+}
+
+private fun blankLinesOf(source: SourceText, trivia: ArrayList<Trivia>): HashSet<Int> {
+    val out = HashSet<Int>()
+    for (t in trivia) {
+        if (t.kind == TriviaKind.BlankLine) out.add(source.lineCol(t.span.start).line)
+    }
+    return out
+}
+
 class CommentCursor(private val source: SourceText, trivia: ArrayList<Trivia>) {
-    private val comments = ArrayList<Trivia>()
+    private val comments = commentsOf(trivia)
     // The numbers (1-based) of the blank lines.
-    private val blankLines = HashSet<Int>()
+    private val blankLines = blankLinesOf(source, trivia)
     // For where brackets open and close.
     private val tokens: ArrayList<Token> = lexSource(source, Diagnostics())
     // The first comment not yet given out.
     private var next = 0
-
-    init {
-        for (t in trivia) {
-            if (t.kind == TriviaKind.BlankLine) blankLines.add(source.lineCol(t.span.start).line)
-            else comments.add(t)
-        }
-    }
 
     // --- Queries ---
 

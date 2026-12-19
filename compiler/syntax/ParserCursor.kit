@@ -15,19 +15,22 @@ internal fun isSoftDeclWord(s: String): Boolean = when (s) {
     else -> false
 }
 
+// The newline-sensitivity stack with the file's top level (newlines count) on it.
+private fun initialNlStack(): ArrayList<Boolean> {
+    val stack = ArrayList<Boolean>()
+    stack.add(false)
+    return stack
+}
+
 class ParserCursor(private val toks: ArrayList<Token>, private val diags: Diagnostics) {
     // The text the tokens came from, to quote a literal in an error.
     internal var source: SourceText? = null
     private var pos = 0
-    private val nlIgnored = ArrayList<Boolean>()
+    private val nlIgnored = initialNlStack()
     private var failed = false
     private var depth = 0
     // Set when nesting is too deep: parsing stops (the rest of the file is skipped).
     private var fatal = false
-
-    init {
-        nlIgnored.add(false)
-    }
 
     internal fun cur(): Token = toks[pos]
 

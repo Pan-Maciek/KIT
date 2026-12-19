@@ -39,7 +39,10 @@ class IrBlockCode(val label: String, val count: Int, val code: ImmutableArray<UB
 class IndexAt(val at: Int)
 
 // The registers and blocks of a function, and what its instructions intern.
-class FunctionBuilder(val fn: IrFunction, val module: IrModule, val tables: Tables) {
+class FunctionBuilder {
+    val fn: IrFunction
+    val module: IrModule
+    val tables: Tables
     val strings = ArrayList<String>()
     val consts = ArrayList<Long>()
     val calls = ArrayList<IrCallSite>()
@@ -54,16 +57,19 @@ class FunctionBuilder(val fn: IrFunction, val module: IrModule, val tables: Tabl
     private val sourceIndex = HashMap<String, IndexAt>()
 
     // Register indices match the order written to the function section.
-    val registers: ArrayList<IrReg> = ArrayList<IrReg>.withCapacity(fn.params.size() + fn.locals.size())
-    private val regs = HashMap<String, IndexAt>()
-    private val labels = HashMap<String, IndexAt>()
+    val registers: ArrayList<IrReg>
+    private val regs: HashMap<String, IndexAt>
+    private val labels: HashMap<String, IndexAt>
     private val stringIndex = HashMap<String, IndexAt>()
     private val constIndexMap = HashMap<Long, IndexAt>()
     private val memberIndexMap = HashMap<String, IndexAt>()
     private val globalIndexMap = HashMap<String, IndexAt>()
     private val typeOpIndexMap = HashMap<String, IndexAt>()
 
-    init {
+    constructor fun new(fn: IrFunction, module: IrModule, tables: Tables): FunctionBuilder {
+        val registers = ArrayList<IrReg>.withCapacity(fn.params.size() + fn.locals.size())
+        val regs = HashMap<String, IndexAt>()
+        val labels = HashMap<String, IndexAt>()
         registers.addAll(fn.params)
         registers.addAll(fn.locals)
         if (registers.size() >= 65535) panic("image encoder: function '${fn.name}' has too many registers")
@@ -76,6 +82,13 @@ class FunctionBuilder(val fn: IrFunction, val module: IrModule, val tables: Tabl
             if (fn.blocks[i].label in labels) panic("image encoder: duplicate block '${fn.blocks[i].label}'")
             labels[fn.blocks[i].label] = IndexAt(i)
         }
+        val b = FunctionBuilder { fn, module, tables, registers, regs, labels }
+        b.encodeBlocks()
+        return b
+    }
+
+    // Encodes the instructions of each block, interning what they name.
+    private fun encodeBlocks() {
         var start = 0
         for (i in 0..<fn.blocks.size()) {
             val instrs = fn.instructions(i)

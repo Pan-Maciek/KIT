@@ -21,17 +21,24 @@ class Multiply(val factor: Long) : Button {
     override fun apply(value: Long): Long = value * factor
 }
 
-class Divide(val divisor: Long) : Button {
-    init {
+class Divide : Button {
+    val divisor: Long
+
+    constructor fun new(divisor: Long): Divide {
         require(divisor > 0L, "division by zero button")
+        return Divide { divisor }
     }
 
     override fun apply(value: Long): Long = value / divisor
 }
 
-class ReplaceDigit(val from: Int, val to: Int) : Button {
-    init {
+class ReplaceDigit : Button {
+    val from: Int
+    val to: Int
+
+    constructor fun new(from: Int, to: Int): ReplaceDigit {
         require(from in 0..9 && to in 0..9, "replacement must use digits")
+        return ReplaceDigit { from, to }
     }
 
     override fun apply(value: Long): Long {

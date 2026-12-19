@@ -59,29 +59,46 @@ class EffectTargets(private val ix: ImageIndex) {
 // Registers are mutable. Union all definitions, including across branches
 // and loop iterations. Any unknown source poisons the entire set. A closure
 // register cannot be aliased via ref.local (only structs are addressable).
-private class ClosureDefinitions(private val ix: ImageIndex, val caller: Int) {
-    private val fn = ix.img.functions[caller]
-    private val defs = arrayOfNulls<ArrayList<ImgInstr>>(fn.regs.size())
-    private val unknown = Array<Boolean>(fn.regs.size())
+private fun isClosureDef(op: Opcode): Boolean =
+    op == Opcode.ClosureNew || op == Opcode.Mov || op == Opcode.NonNull
 
-    init {
-        for (i in 0..<fn.numParams) unknown[i] = true
-        for (h in fn.handlers) unknown[h.exReg] = true
-        for (block in fn.blocks) {
-            for (ins in block.instrs) {
-                if (isTryCall(ins.op)) {
-                    val err = fn.calls[ins.imm].errReg
-                    if (err != null) unknown[err] = true
-                }
-                val d = ins.dst
-                if (d == kImgNoReg) continue
-                if (ins.op == Opcode.ClosureNew || ins.op == Opcode.Mov || ins.op == Opcode.NonNull) {
-                    if (defs[d] == null) defs[d] = ArrayList<ImgInstr>()
-                    defs[d]!!.add(ins)
-                } else unknown[d] = true
+// The registers with a definition other than a closure or a copy of one.
+private fun unknownRegs(fn: ImgFunction): Array<Boolean> {
+    val unknown = Array<Boolean>(fn.regs.size())
+    for (i in 0..<fn.numParams) unknown[i] = true
+    for (h in fn.handlers) unknown[h.exReg] = true
+    for (block in fn.blocks) {
+        for (ins in block.instrs) {
+            if (isTryCall(ins.op)) {
+                val err = fn.calls[ins.imm].errReg
+                if (err != null) unknown[err] = true
             }
+            val d = ins.dst
+            if (d == kImgNoReg) continue
+            if (!isClosureDef(ins.op)) unknown[d] = true
         }
     }
+    return unknown
+}
+
+// The closure-producing definitions of each register.
+private fun closureDefs(fn: ImgFunction): Array<ArrayList<ImgInstr>?> {
+    val defs = arrayOfNulls<ArrayList<ImgInstr>>(fn.regs.size())
+    for (block in fn.blocks) {
+        for (ins in block.instrs) {
+            val d = ins.dst
+            if (d == kImgNoReg || !isClosureDef(ins.op)) continue
+            if (defs[d] == null) defs[d] = ArrayList<ImgInstr>()
+            defs[d]!!.add(ins)
+        }
+    }
+    return defs
+}
+
+private class ClosureDefinitions(private val ix: ImageIndex, val caller: Int) {
+    private val fn = ix.img.functions[caller]
+    private val defs = closureDefs(fn)
+    private val unknown = unknownRegs(fn)
 
     fun targets(reg: Int): ArrayList<Int>? {
         val result = ArrayList<Int>()

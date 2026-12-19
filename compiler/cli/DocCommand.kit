@@ -32,15 +32,36 @@ private fun docIsMemberKind(k: AnalysisSymKind): Boolean =
         k == AnalysisSymKind.Property || k == AnalysisSymKind.EnumMember
 
 // The visible symbols of an index, arranged for lookup.
-private class DocDb(val index: AnalysisIndex, val showAll: Boolean) {
-    val userTops = ArrayList<DefSite>()  // the loaded project's top-level symbols
-    val libraryTops = ArrayList<DefSite>()  // std and std/test
-    val stdTops = ArrayList<DefSite>()
-    private val members = HashMap<String, ArrayList<DefSite>>()
-    private val traits = HashMap<String, ArrayList<DefSite>>()
-    private val traitList = ArrayList<DefSite>()
+private fun docVisible(index: AnalysisIndex, showAll: Boolean, d: DefSite): Boolean {
+    if (showAll) return true
+    val v = docVisibility(index, d)
+    return v != "private" && v != "internal"
+}
 
-    init {
+// std/test is bundled but, unlike std/kit, is not numbered among the stdlib files.
+private fun docIsLibrary(index: AnalysisIndex, d: DefSite): Boolean {
+    if (d.isStdlib) return true
+    val source = index.sources[d.fileId] ?: return false
+    return source.path.startsWith("std/test/")
+}
+
+private class DocDb {
+    val index: AnalysisIndex
+    val showAll: Boolean
+    val userTops: ArrayList<DefSite>  // the loaded project's top-level symbols
+    val libraryTops: ArrayList<DefSite>  // std and std/test
+    val stdTops: ArrayList<DefSite>
+    private val members: HashMap<String, ArrayList<DefSite>>
+    private val traits: HashMap<String, ArrayList<DefSite>>
+    private val traitList: ArrayList<DefSite>
+
+    constructor fun new(index: AnalysisIndex, showAll: Boolean): DocDb {
+        val userTops = ArrayList<DefSite>()
+        val libraryTops = ArrayList<DefSite>()
+        val stdTops = ArrayList<DefSite>()
+        val members = HashMap<String, ArrayList<DefSite>>()
+        val traits = HashMap<String, ArrayList<DefSite>>()
+        val traitList = ArrayList<DefSite>()
         for (d in index.defs) {
             if (d.kind == AnalysisSymKind.Trait) {
                 traitList.add(d)
@@ -51,9 +72,9 @@ private class DocDb(val index: AnalysisIndex, val showAll: Boolean) {
                 }
                 same.add(d)
             }
-            if (!visible(d)) continue
+            if (!docVisible(index, showAll, d)) continue
             if (isAnalysisTop(d.kind)) {
-                if (isLibrary(d)) libraryTops.add(d) else userTops.add(d)
+                if (docIsLibrary(index, d)) libraryTops.add(d) else userTops.add(d)
                 if (d.isStdlib) stdTops.add(d)
             } else if (docIsMemberKind(d.kind)) {
                 val key = docOwnerKey(d.fileId, d.containerName)
@@ -65,20 +86,10 @@ private class DocDb(val index: AnalysisIndex, val showAll: Boolean) {
                 list.add(d)
             }
         }
+        return DocDb { index, showAll, userTops, libraryTops, stdTops, members, traits, traitList }
     }
 
-    fun visible(d: DefSite): Boolean {
-        if (showAll) return true
-        val v = docVisibility(index, d)
-        return v != "private" && v != "internal"
-    }
-
-    // std/test is bundled but, unlike std/kit, is not numbered among the stdlib files.
-    private fun isLibrary(d: DefSite): Boolean {
-        if (d.isStdlib) return true
-        val source = index.sources[d.fileId] ?: return false
-        return source.path.startsWith("std/test/")
-    }
+    fun visible(d: DefSite): Boolean = docVisible(index, showAll, d)
 
     fun membersOf(type: DefSite): ArrayList<DefSite> =
         members[docOwnerKey(type.fileId, type.qualifiedName)] ?: ArrayList<DefSite>()
@@ -413,16 +424,20 @@ fun docRenderIndex(
 // The program being documented: std and std/test, then whatever is added. Sources are
 // parsed with their trivia, which holds the doc comments.
 private class DocProgram {
-    val program = Program()
-    val diags = Diagnostics()  // documentation is best-effort: never reported
+    val program: Program
+    val diags: Diagnostics  // documentation is best-effort: never reported
 
-    init {
+    constructor fun new(): DocProgram {
+        val program = Program()
+        val diags = Diagnostics()
         program.externalModule = program.addModule("std", false)
         val std = bundledStdFiles()
-        for (f in std) add(f.filename, f.source, 0)
+        for (f in std) addProgramSource(program, diags, f.filename, f.source, 0, true)
         program.numStdlibFiles = std.size()
         val tests = program.addModule(testModule, true)
-        for (f in bundledStdTestFiles()) add(f.filename, f.source, tests)
+        for (f in bundledStdTestFiles())
+            addProgramSource(program, diags, f.filename, f.source, tests, true)
+        return DocProgram { program, diags }
     }
 
     fun add(path: String, bytes: ReadOnlyArray<UByte>, module: Int) {
