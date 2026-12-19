@@ -462,7 +462,6 @@ private fun docLoadIndex(path: String?): DriverError!AnalysisIndex {
             if (spec.name == testModule) continue
             val id = program.addModule(spec.name, true)
             program.moduleDeps[id].addAll(spec.deps)
-            program.moduleSignedByte[id] = spec.signedByte
         }
         mainModule = program.moduleIndex(project.root.name)!!
         for (f in project.files) {

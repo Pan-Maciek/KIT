@@ -1011,8 +1011,6 @@ class Program {
     val moduleRestricted = ArrayList<Boolean>()
     val moduleDeps = ArrayList<ArrayList<String>>()
     val moduleVersions = ArrayList<String>()  // "" if unknown
-    // Modules of an edition in which `Byte` was still the signed Int8 (driver/src/Manifest.kit).
-    val moduleSignedByte = ArrayList<Boolean>()
     // Per source file: its path without directories.
     val fileNames = ArrayList<String>()
     val fileModule = ArrayList<Int>()
@@ -1024,7 +1022,6 @@ class Program {
         moduleRestricted.add(restricted)
         moduleDeps.add(ArrayList<String>())
         moduleVersions.add("")
-        moduleSignedByte.add(false)
         return moduleNames.size() - 1
     }
 
@@ -1034,11 +1031,6 @@ class Program {
     }
 
     fun moduleOf(fileId: Int): Int = if (fileId in 0..<fileModule.size()) fileModule[fileId] else 0
-    // Whether `Byte` and `toByte()` in `fileId` were written for the signed meaning.
-    fun usesSignedByte(fileId: Int): Boolean {
-        val m = moduleOf(fileId)
-        return m in 0..<moduleSignedByte.size() && moduleSignedByte[m]
-    }
     var numStdlibFiles = 0
     val globals = ArrayList<GlobalSym>()
     val classes = ArrayList<ClassSym>()

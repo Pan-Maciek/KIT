@@ -98,22 +98,3 @@ fun brokenBundles() {
     assertThat(bundleError("junk".toByteArray())).startsWith("x.klib: error: not a valid zip archive")
     assertThat(bundleError(writeZip(ArrayList<ZipEntry>()))).isEqualTo("x.klib: error: missing META/module.toml")
 }
-
-private fun libraryBundle(edition: String): Manifest {
-    val meta = "[bundle]\nformat = 2\n[module]\nname = \"a\"\nkind = \"library\"\n$edition"
-    val entries = ArrayList<ZipEntry>()
-    entries.add(ZipEntry("META/module.toml", meta.toByteArray()))
-    entries.add(ZipEntry("module.kimg", "image".toByteArray()))
-    return try parseBundle(writeZip(entries), "x.klib") catch { else -> panic(ex.message) }
-}
-
-@Test
-fun bundleEditions() {
-    // A bundle that records no edition was written when `Byte` was signed.
-    assertThat(libraryBundle("").usesSignedByte()).isTrue()
-    assertThat(libraryBundle("edition = \"2026\"\n").usesSignedByte()).isFalse()
-    // A new bundle always records one.
-    val p = load("$projects/metrics-prometheus", null)
-    val written = try parseBundle(writeBundle(p, "image".toByteArray()), "x.klib") catch { else -> panic(ex.message) }
-    assertThat(written.edition).isEqualTo(currentEdition)
-}

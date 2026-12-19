@@ -325,7 +325,7 @@ to each other in any order, including recursively.
 | `Double` | `f64` | |
 | `Boolean` | `bool` | |
 | `Int8`, `Short` | `i8`, `i16` | narrow signed integers: they compare and convert, but have no arithmetic |
-| `Byte`, `UShort` | `u8`, `u16` | narrow unsigned integers, likewise. `Byte` (also `UInt8` and `UByte`) is the type of raw bytes (strings, files); it was signed before [edition 2026](reference.md#editions-and-the-signed-byte-migration) |
+| `Byte`, `UShort` | `u8`, `u16` | narrow unsigned integers, likewise. `Byte` (also `UInt8` and `UByte`) is the type of raw bytes (strings, files) |
 | `UInt`, `ULong` | `u32`, `u64` | unsigned integers with arithmetic, comparisons and bit operations |
 | `Char` | `char` | 32-bit Unicode scalar value (`'a'`, `'\n'`, `'€'`); widens to `i32` for arithmetic; `.code`, `.toInt()`, `.toInt8()`, `Int.toChar()` |
 | `String` | `ref<String>` | immutable UTF-8 string |

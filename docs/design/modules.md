@@ -16,8 +16,7 @@ dependencies and visibility.
   kit copies this model.
 - **Kotlin:** `internal` = module, `private` = file; `package` declarations not tied to directories.
 - **Go / Rust:** reproducible builds, static linking of the whole program, no cycles between
-  compilation units (Go forbids them even between packages, which is where it hurts). Rust's
-  editions let the language evolve per crate.
+  compilation units (Go forbids them even between packages, which is where it hurts).
 
 ## 2. Decided
 
@@ -78,7 +77,6 @@ dependencies and visibility.
   `kit.io`, `kit.json`, and `kit.test` for test builds). There is no implicit std prelude:
   every package is imported explicitly.
 - **Entry point:** a top-level `main` keeps its plain name in any package (also in the IR).
-- **Editions:** each module can choose its language version.
 
 ### Namespaces and identity
 
@@ -109,7 +107,6 @@ dependencies and visibility.
 [module]
 name = "micrometer-prometheus"   # module identity; unique in a program
 version = "0.1.0"                # recorded in the bundle; not used for resolution yet
-edition = "2026"                 # language edition of this module; default: the current one
 kind = "library"                 # "library" (bundle) or "app" (has `main`)
 sources = ["src"]                # default ["src"]
 tests = ["test"]                 # default ["test"]; compiled into the module for testing only
@@ -117,12 +114,6 @@ tests = ["test"]                 # default ["test"]; compiled into the module fo
 [dependencies]
 micrometer-core = { path = "../micrometer-core" }   # key must equal the dependency's own name
 ```
-
-**Editions.** `"2026"` is current and `"2025"` the only older one; other values are
-rejected. The edition is per module, so dependencies of both can be in one program.
-In edition 2025, `Byte` and `toByte()` were signed: each use is an error that
-[`kit refactor signed-bytes`](../language/reference.md#editions-and-the-signed-byte-migration)
-fixes. A bundle always records its edition, and one without it counts as 2025.
 
 ## 4. Library bundle (`.klib`, initial format, chosen by Claude; may change)
 
@@ -132,7 +123,7 @@ reader accepts stored entries, and deflate can be added later.
 
 ```
 micrometer-prometheus-0.1.0.klib
-├── META/module.toml     [bundle] format = 2; [module] name, version, edition, kind;
+├── META/module.toml     [bundle] format = 2; [module] name, version, kind;
 │                        [dependencies] name = { version = "..." }
 ├── module.kimg          the module's compiled part (a part image, docs/internals/image.md), all of its
 │                        declarations, referring to other modules by name

@@ -134,26 +134,6 @@ generic arguments. Diagnostics say `Int8` and `UInt8` for the 8-bit types and us
 the shorter names for the others. Conversion methods follow the type names:
 `(-1).toInt8()` is −1, while `(-1).toByte()`, `toUInt8()` and `toUByte()` give 255.
 
-### Editions and the signed `Byte` migration
-
-`Byte` and `toByte()` were signed before edition 2026. A module states its
-[edition](../design/modules.md#3-kittoml-initial-format-chosen-by-claude-may-change)
-in `kit.toml`; an undeclared edition, and a loose `.kit` file, mean the current
-one, where `Byte` is unsigned. **Set `edition = "2025"` in a project written for
-the signed `Byte`** before building it with this compiler. Every `Byte` type and
-`toByte()` conversion in it is then an error, so nothing changes meaning silently.
-
-1. Preview with `kit refactor signed-bytes --path . --diff`.
-2. Omit `--diff` to rewrite them to `Int8` and `toInt8()` in the project's own
-   sources. Run the command separately for each dependency you maintain, each
-   with `edition = "2025"`.
-3. Set `edition = "2026"` in each `kit.toml`.
-
-`--check` exits with status 1 if edits remain. Both preview modes support `--json`.
-The command refuses a project of the current edition, where `Byte` already means
-`UInt8`. A `.klib` that records no edition counts as 2025: rebuild it from
-migrated sources.
-
 Nonstandard widths from 1 to 63 are types of locals, fields, parameters,
 results, top-level properties and lambda captures, including nullable ones
 (`IntN?`, `UIntN?`). Each width is a distinct type, also across modules and in

@@ -112,9 +112,9 @@ implementing features that depend on it.
     2. Coordinate inherited task context with green threads and a checked
        no-managed-allocation effect with [effects](design/proofs.md).
     3. Follow the [numeric types design](design/numeric-types.md) and
-       [implementation plan](design/numeric-plan.md). `Byte` is `UInt8` since
-       edition 2026, and local integer widths wrap. Add numeric enums and flags,
-       then packed layouts and graphical layout inspection.
+       [implementation plan](design/numeric-plan.md). `Byte` is `UInt8`, and
+       local integer widths wrap. Add numeric enums and flags, then packed
+       layouts and graphical layout inspection.
     4. Exercise these decisions on a host x86-64 encoder with caller-owned output.
        Defer the exact VM interface until the lifetime rules are clear.
 
@@ -203,7 +203,7 @@ bootstrap and dependency graph as each project moves. This can start before AOT.
 
 The [N1–N6 plan](design/numeric-plan.md) can progress alongside scoped types.
 
-1. Introduce canonical names, migrate signed bytes and verify bootstrap compatibility.
+1. Introduce canonical names and verify bootstrap compatibility.
 2. Implement constrained widths and numeric enums with unnamed values handled by `else`.
 3. Define both endian mappings before lowering packed fields and `@BitOffset` overlays.
 4. Share layout data between `kit query layout`, JSON and graphical LSP hover.

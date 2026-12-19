@@ -14,10 +14,7 @@ import kit.json.*
 // Snapshots
 
 // A checked program with its analysis. `diags` holds every source, indexed by file id.
-class SemanticSnapshot(val program: Program, val diags: Diagnostics, val index: AnalysisIndex) {
-    // A project includes path dependencies for analysis. Only its root owns migration edits.
-    var rootModule: Int? = null
-}
+class SemanticSnapshot(val program: Program, val diags: Diagnostics, val index: AnalysisIndex)
 
 fun semanticSnapshotOf(program: Program, diags: Diagnostics): SemanticSnapshot =
     SemanticSnapshot(program, diags, analyzeProgram(program, diags))
@@ -75,7 +72,6 @@ private fun semRebuild(base: SemanticSnapshot, overrides: HashMap<Int, String>):
         val id = program.addModule(old.moduleNames[m], old.moduleRestricted[m])
         program.moduleDeps[id].addAll(old.moduleDeps[m])
         program.moduleVersions[id] = old.moduleVersions[m]
-        program.moduleSignedByte[id] = old.moduleSignedByte[m]
     }
     program.externalModule = old.externalModule
     program.emitModule = old.emitModule
@@ -992,21 +988,6 @@ fun refactorOrganizeImports(snap: SemanticSnapshot, fileIds: ArrayList<Int>): Re
     return refactorApplyEdits(snap, edits)
 }
 
-// Only sources of edition 2025 are rewritten: in any other, `Byte` already means UInt8.
-fun refactorSignedBytes(snap: SemanticSnapshot): RefactorOutcome {
-    val ids = ArrayList<Int>()
-    var signed = false
-    for (id in refactorUserFiles(snap)) {
-        if (snap.rootModule == null || snap.program.moduleOf(id) == snap.rootModule) {
-            ids.add(id)
-            if (snap.program.usesSignedByte(id)) signed = true
-        }
-    }
-    if (!signed) return rfFail("nothing to migrate: 'Byte' already means UInt8 here. For sources written " +
-        "before edition 2026, set edition = \"2025\" in kit.toml and run this again")
-    return refactorApplyEdits(snap, snap.index.signedByteEdits(ids))
-}
-
 private fun rfIsStubTarget(k: AnalysisSymKind): Boolean =
     k == AnalysisSymKind.Class || k == AnalysisSymKind.Struct || k == AnalysisSymKind.Enum ||
         k == AnalysisSymKind.ErrorClass || k == AnalysisSymKind.ErrorObject ||
@@ -1102,7 +1083,6 @@ private fun semLoadProject(root: String, extra: String): SemanticLoadResult {
     for (spec in project.specs) {
         val id = program.addModule(spec.name, true)
         program.moduleDeps[id].addAll(spec.deps)
-        program.moduleSignedByte[id] = spec.signedByte
     }
     val cwd = try? currentDir() ?: ""
     val wanted = if (extra.isEmpty()) "" else try? canonicalPath(extra) ?: extra
@@ -1115,17 +1095,15 @@ private fun semLoadProject(root: String, extra: String): SemanticLoadResult {
         if (!found && f.module != testModule &&
             try? canonicalPath(f.filename) ?: f.filename == wanted) found = true
     }
-    val main =
-        program.moduleIndex(project.root.name) ?:
-            return semLoadError("unknown module '${project.root.name}'")
     if (!found) {
         // A file under the project that is not one of its sources: analyze it with the root module.
         val bytes = try? readFileBytes(extra) ?: return semLoadError("cannot read '$extra'")
+        val main =
+            program.moduleIndex(project.root.name) ?:
+                return semLoadError("unknown module '${project.root.name}'")
         semAddSource(program, diags, semRelativePath(cwd, extra), bytes, main)
     }
-    val snap = semanticSnapshotOf(program, diags)
-    snap.rootModule = main
-    return SemanticLoadResult(snap, "")
+    return SemanticLoadResult(semanticSnapshotOf(program, diags), "")
 }
 
 private fun semLoadFiles(files: ArrayList<String>): SemanticLoadResult {
@@ -1443,10 +1421,4 @@ fun runRefactorOrganizeImports(paths: List<String>, o: QryOptions) {
     val where = if (p != null) p else if (paths.isEmpty()) "." else paths[0]
     val snap = qryLoad("refactor", o, "organize-imports", where)
     rfReport("organize-imports", refactorOrganizeImports(snap, rfSelectFiles(snap, paths, o)), o)
-}
-
-// `kit refactor signed-bytes`.
-fun runRefactorSignedBytes(o: QryOptions) {
-    val snap = qryLoad("refactor", o, "signed-bytes", o.path ?: ".")
-    rfReport("signed-bytes", refactorSignedBytes(snap), o)
 }

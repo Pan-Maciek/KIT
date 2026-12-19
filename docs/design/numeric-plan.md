@@ -5,7 +5,7 @@ defines the language direction. The [roadmap](../roadmap.md) owns priority.
 Each phase below has an independently testable exit condition. The layout work
 can proceed alongside [scoped types](scoped-plan.md) using existing byte views.
 
-## N1. Introduce canonical names and migrate signed bytes
+## N1. Introduce canonical names
 
 Add canonical 8, 16, 32 and 64 bit names to syntax, semantic lookup, diagnostics
 and tooling while preserving machine kinds. Keep the old signed meaning of
@@ -25,18 +25,9 @@ after switching the alias.
 **Complete.** `Byte`, `UInt8` and `UByte` are one unsigned type, `toByte()`
 converts to it, and `Int8` is the signed type. The primitive declarations, lookup,
 boxes and diagnostics use `Int8` and `UInt8`.
-
-The version boundary is the module's
-[edition](modules.md#3-kittoml-initial-format-chosen-by-claude-may-change): edition
-2025 keeps the signed reading only to report each use and to drive
-[`kit refactor signed-bytes`](../language/reference.md#editions-and-the-signed-byte-migration).
-An undeclared edition is the current one, except in a `.klib`, where it dates the
-bundle before the change. A project written for the signed `Byte` without an
-edition must declare 2025 to be diagnosed.
-[Diagnostic tests](../../tests/diagnostics/SizedIntegersDiagnosticsTest.kit),
-[boundary tests](../../tests/language/SizedIntegersTest.kit) and the migration case
-of [the CLI test](../../tests/unified_cli.cmake) cover negative values, 0x80 and
-0xff across the transition.
+[Diagnostic tests](../../tests/diagnostics/SizedIntegersDiagnosticsTest.kit) and
+[boundary tests](../../tests/language/SizedIntegersTest.kit) cover negative values,
+0x80 and 0xff.
 
 ## N2. Implement constrained integer widths
 

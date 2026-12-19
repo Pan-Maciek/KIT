@@ -306,12 +306,6 @@ class MemberCallChecker(val body: BodyChecker) {
                     checker.error(m.nameLoc, "'$n' expects 0 arguments")
                     return tc.errorT
                 }
-                if (n == "toByte" && checker.prog.usesSignedByte(m.nameLoc.fileId)) {
-                    checker.error(m.nameLoc, "'toByte()' changed from signed toInt8() to unsigned toUInt8() " +
-                        "in edition 2026, and this module uses edition 2025: run 'kit refactor signed-bytes' " +
-                        "or write toInt8(), then set edition = \"2026\"")
-                    conversion = Builtin.ToInt8
-                }
                 m.builtin = conversion
                 return primitiveResult(m, conversionResult(conversion))
             }
@@ -397,11 +391,6 @@ class MemberCallChecker(val body: BodyChecker) {
             return primitiveResult(m, pt)
         }
         var conversion = conversionBuiltin(n)!!
-        if (n == "toByte" && checker.prog.usesSignedByte(m.nameLoc.fileId)) {
-            checker.error(m.nameLoc, "'toByte()' changed from signed toInt8() to unsigned toUInt8() " +
-                "in edition 2026, and this module uses edition 2025: write toInt8() or toUInt8()")
-            conversion = Builtin.ToInt8
-        }
         m.builtin = conversion
         return primitiveResult(m, conversionResult(conversion))
     }

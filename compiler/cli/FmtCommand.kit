@@ -139,7 +139,6 @@ private fun fmtAutoFix(path: String, original: String): String? {
         for (spec in project.specs) {
             val id = program.addModule(spec.name, true)
             program.moduleDeps[id].addAll(spec.deps)
-            program.moduleSignedByte[id] = spec.signedByte
         }
         for (f in project.files) {
             val module = program.moduleIndex(f.module)!!

@@ -9,11 +9,6 @@ import kit.text.*
 // Version of the `.klib` layout ([bundle] format in META/module.toml).
 val bundleFormat = 2
 
-// Language editions (docs/design/modules.md §3). `Byte` and `toByte()` were signed (Int8)
-// in `signedByteEdition`; an undeclared edition means the current one.
-val currentEdition = "2026"
-val signedByteEdition = "2025"
-
 // `value` is a path for a kit.toml dependency and a version for a bundle's.
 type Dependency = (name: String, value: String)
 
@@ -23,7 +18,6 @@ enum class ModuleKind(val text: String) { App("app"), Library("library") }
 class Manifest(val dir: String, val fromBundle: Boolean) {
     var name = ""
     var version = "0.0.0"
-    var edition = ""
     var kind = ModuleKind.App
     var sources = ArrayList<String>()
     var tests = ArrayList<String>()
@@ -34,8 +28,6 @@ class Manifest(val dir: String, val fromBundle: Boolean) {
     // precompiled and its sources are only type-checked against.
     var prebuilt: ImmutableArray<UByte>? = null  // the part's image
     val bundleSources = ArrayList<SourceFile>()
-
-    fun usesSignedByte(): Boolean = edition == signedByteEdition
 }
 
 fun validModuleName(s: String): Boolean {
@@ -68,7 +60,7 @@ private class ModuleTable(val table: SortedMap<TomlValue>) {
 }
 
 private fun knownKey(key: String, bundle: Boolean): Boolean =
-    key == "name" || key == "version" || key == "edition" || key == "kind" ||
+    key == "name" || key == "version" || key == "kind" ||
         (!bundle && (key == "sources" || key == "tests"))
 
 // The only field of `{ field = "..." }`, or null if `value` is anything else.
@@ -103,13 +95,10 @@ private fun fillManifest(m: Manifest, doc: TomlDocument): DriverError!Unit {
     val keys = ModuleTable(module)
     m.name = try keys.string("name", m.name)
     m.version = try keys.string("version", m.version)
-    m.edition = try keys.string("edition", m.edition)
     val kindText = try keys.string("kind", m.kind.text)
     m.sources = try keys.list("sources", "src")
     m.tests = try keys.list("tests", "test")
     if (m.name.isEmpty()) return DriverError("[module] needs a 'name'")
-    if (!m.edition.isEmpty() && m.edition != currentEdition && m.edition != signedByteEdition)
-        return DriverError("unsupported edition \"${m.edition}\" (this kit reads \"$signedByteEdition\" and \"$currentEdition\")")
     if (!validModuleName(m.name))
         return DriverError("invalid module name '${m.name}' (letters, digits, '_' and '-'; not 'std' or 'app')")
     if (kindText != "app" && kindText != "library")

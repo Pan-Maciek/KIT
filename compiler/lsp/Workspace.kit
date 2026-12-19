@@ -177,7 +177,6 @@ class LspWorkspace {
                 if (spec.name == testModule) continue
                 val id = b.program.addModule(spec.name, true)
                 b.program.moduleDeps[id].addAll(spec.deps)
-                b.program.moduleSignedByte[id] = spec.signedByte
             }
             mainModule = b.program.moduleIndex(project.root.name)!!
             val byPath = HashMap<String, OpenDoc>()

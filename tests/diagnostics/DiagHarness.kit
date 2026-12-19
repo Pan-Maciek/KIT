@@ -2,19 +2,13 @@
 // Compile-diagnostic harness for tests/diagnostics: the Kit counterpart of `compile_err` in
 // tests/compiler/support.h. Std is read from disk (the test runs from the repo root).
 
-import kit.collection.*
 import kit.core.*
 import kit.io.*
 import kit.test.*
 
 // Parses and checks `text` as `t.kit` of an `app` module on top of std. Returns the formatted
 // diagnostics, or "" when it compiles.
-fun compileDiagnostics(text: String): String = diagnosticsOf(text, false)
-
-// The same with the `app` module of edition 2025, where `Byte` was signed.
-fun signedByteDiagnostics(text: String): String = diagnosticsOf(text, true)
-
-private fun diagnosticsOf(text: String, signedByte: Boolean): String {
+fun compileDiagnostics(text: String): String {
     val diags = Diagnostics()
     val program = Program()
     program.externalModule = program.addModule("std", false)
@@ -26,7 +20,6 @@ private fun diagnosticsOf(text: String, signedByte: Boolean): String {
         program.numStdlibFiles++
     }
     val module = program.addModule("app", false)
-    program.moduleSignedByte[module] = signedByte
     addSource(text.toByteArray(), "t.kit", module, diags, program)
     val ok = !diags.hasErrors() && checkProgram(program, diags)
     return if (ok) "" else diags.formatAll()
