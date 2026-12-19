@@ -500,10 +500,6 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                 expr(s.cond, owner)
                 expr(s.body, owner)
             }
-            is DoWhileStmt -> {
-                expr(s.body, owner)
-                expr(s.cond, owner)
-            }
             is ForStmt -> {
                 variable(AnalysisSymKind.Local, s.varName, owner, s.varLoc,
                     syntax?.paramRange(s.varLoc, false) ?: s.varLoc, typeText(s.varType, s.sym?.type), false)

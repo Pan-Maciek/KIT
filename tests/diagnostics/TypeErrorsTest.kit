@@ -59,7 +59,6 @@ fun typeErrorReturn() {
     assertRejects("fun f() = return", "'return' is not allowed in 'f'")
     // A loop that may exit does not count as a return.
     assertRejects("fun f(c: Boolean): Int { while (true) { if (c) break } }", "missing 'return'")
-    assertRejects("fun f(c: Boolean): Int { do { if (c) continue; return 1 } while (c) }", "missing 'return'")
 }
 
 @Test

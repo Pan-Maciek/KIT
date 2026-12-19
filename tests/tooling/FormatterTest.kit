@@ -255,7 +255,6 @@ private class FmtAstDump {
             }
             is AssignStmt -> pair("assign ${s.op?.name ?: "-"}", s.target, s.value)
             is WhileStmt -> pair("while", s.cond, s.body)
-            is DoWhileStmt -> pair("do-while", s.body, s.cond)
             is ForStmt -> {
                 atom("for")
                 atom(s.varName)

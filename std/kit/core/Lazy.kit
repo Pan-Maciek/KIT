@@ -1,0 +1,35 @@
+package kit.core
+
+// Lazy: a property delegate computed on first read (`val x by lazy { ... }`).
+
+/// A value that `init` computes the first time it is read, then keeps.
+///
+/// Use it as a property delegate: `val config by lazy { loadConfig() }`. The struct is
+/// stored inline in the object, and `init` is dropped once it has run, so what it
+/// captures can be collected. A `null` result is kept like any other value.
+struct Lazy<T>(private var init: (() -> T)?, private var value: T) {
+    /// The value, computing it with `init` on the first call.
+    fun getValue(): T {
+        val f = init
+        if (f != null) {
+            value = f()
+            init = null
+        }
+        return value
+    }
+
+    /// Whether the value has been computed.
+    fun isInitialized(): Boolean = init == null
+
+    // For `lazy`: `value` can only be left unset inside a whole defaulted struct.
+    internal fun start(f: () -> T) {
+        init = f
+    }
+}
+
+/// A `Lazy` that runs `init` on the first read: `val x by lazy { ... }`.
+fun <T> lazy(init: () -> T): Lazy<T> {
+    var result = defaultValue<Lazy<T>>()
+    result.start(init)
+    return result
+}

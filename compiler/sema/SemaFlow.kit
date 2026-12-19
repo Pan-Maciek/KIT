@@ -20,10 +20,6 @@ fun collectAssigned(s: Stmt, out: HashSet<String>) {
             collectAssigned(s.cond, out)
             collectAssigned(s.body, out)
         }
-        is DoWhileStmt -> {
-            collectAssigned(s.body, out)
-            collectAssigned(s.cond, out)
-        }
         is ForStmt -> {
             collectAssigned(s.iterable, out)
             collectAssigned(s.body, out)
@@ -112,7 +108,6 @@ fun collectAssigned(e: Expr?, out: HashSet<String>) {
 
 class LoopInfo {
     var hasBreak = false
-    var hasContinue = false
 }
 
 private class FactEntry(val v: VarSym, val t: SemType)

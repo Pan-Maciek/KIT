@@ -399,7 +399,6 @@ module.exports = grammar({
       $._declaration,
       $.assignment,
       $.while_statement,
-      $.do_while_statement,
       $.for_statement,
       $._expression,
       ';',
@@ -417,15 +416,6 @@ module.exports = grammar({
       field('condition', $._expression),
       ')',
       field('body', choice($.block, $._statement)),
-    )),
-
-    do_while_statement: ($) => prec.right(seq(
-      'do',
-      optional(field('body', choice($.block, $._statement))),
-      'while',
-      '(',
-      field('condition', $._expression),
-      ')',
     )),
 
     for_statement: ($) => prec.right(seq(

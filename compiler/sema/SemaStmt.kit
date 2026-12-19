@@ -137,28 +137,6 @@ class StmtChecker(val body: BodyChecker) {
             val cond = s.cond
             cond.type.isNothing() || (cond is BoolLitExpr && cond.value && !loop.hasBreak)
         }
-        is DoWhileStmt -> {
-            val entry = loopEntryFacts(s)
-            scopes.fnState().facts = entry.copy()
-            scopes.fnState().loops.add(LoopInfo())
-            scopes.pushScope()
-            val b = s.body
-            val bt = if (b is BlockExpr) {
-                val r = checkBlock(b, null, false, false)
-                b.type = r
-                r
-            } else {
-                body.checkExpr(b, null, false)
-            }
-            if (scopes.fnState().loops[scopes.fnState().loops.size() - 1].hasContinue) scopes.fnState().facts = entry.copy()
-            val fl = body.branches.checkCondFlow(s.cond)
-            scopes.popScope()
-            val loop = scopes.fnState().loops.pop()
-            scopes.fnState().facts = if (loop.hasBreak) entry else fl.f
-            val cond = s.cond
-            val bodyExits = bt.isNothing() && !loop.hasContinue
-            !loop.hasBreak && (bodyExits || cond.type.isNothing() || (cond is BoolLitExpr && cond.value))
-        }
         is ForStmt -> checkFor(s)
     }
 

@@ -583,7 +583,7 @@ class ExprParser(private val parser: Parser) {
                 else c.fail("anonymous 'object' expressions are not supported yet")
                 c.dummyExpr()
             }
-            Tk.KwWhile, Tk.KwDo, Tk.KwFor -> {
+            Tk.KwWhile, Tk.KwFor -> {
                 c.fail("'${t.text}' is a statement and cannot be used as an expression")
                 c.dummyExpr()
             }

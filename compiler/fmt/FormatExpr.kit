@@ -155,7 +155,7 @@ private fun manyStatements(e: LambdaExpr): Boolean {
         val x = only.expr
         return x is WhenExpr || x is TryBlockExpr
     }
-    return only is WhileStmt || only is ForStmt || only is DoWhileStmt
+    return only is WhileStmt || only is ForStmt
 }
 
 // A call whose trailing lambda spans lines.

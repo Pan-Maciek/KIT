@@ -124,11 +124,12 @@ fun unnamedEnumText(name: String, raw: ULong, hex: Boolean): String {
     if (!hex) return name + "(" + stringOf(raw) + ")"
     var digits = ""
     var rest = raw
-    do {
+    while (true) {
         val d = (rest % 16uL).toInt()
         digits = stringOf((if (d < 10) '0'.code + d else 'a'.code + d - 10).toChar()) + digits
         rest /= 16uL
-    } while (rest != 0uL)
+        if (rest == 0uL) break
+    }
     return name + "(0x" + digits + ")"
 }
 

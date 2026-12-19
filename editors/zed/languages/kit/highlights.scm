@@ -65,7 +65,6 @@
   "else"
   "when"
   "while"
-  "do"
   "for"
   "try"
   "try?"

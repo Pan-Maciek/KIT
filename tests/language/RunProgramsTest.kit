@@ -466,25 +466,7 @@ fun ranges() {
     assertThat(rangeContainsLong()).isTrue()
 }
 
-// --- do/while, if, unit and Nothing ---
-
-private fun doWhileMain(): Int {
-    var i = 0
-    var s = 0
-    do {
-        val sq = i * i
-        s += sq
-        i++
-        if (i == 2) continue
-    } while (sq < 50)   // the condition sees the body's locals
-    return s * 100 + i
-}
-
-@Test
-fun doWhile() {
-    // squares of 0..8: sum = 204, i = 9
-    assertThat(doWhileMain()).isEqualTo(20409)
-}
+// --- if, unit and Nothing ---
 
 private fun pickIfBlock(a: Int, b: Int): Int {
     val m = if (a > b) {
@@ -530,16 +512,10 @@ private fun loopForever(): Int {
     }
 }
 
-private fun pickDo(c: Boolean): Int {
-    do {
-        return 3
-    } while (c)
-}
-
 private fun unitAndNothingMain(): Int {
     nop()
     val u = nop()
-    return early(20) * 10000 + early(-5) * 1000 + early(2) * 100 + loopForever() + twice(1) + pickDo(true) * 0
+    return early(20) * 10000 + early(-5) * 1000 + early(2) * 100 + loopForever() + twice(1)
 }
 
 @Test

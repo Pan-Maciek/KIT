@@ -45,6 +45,9 @@ done yet.
   `InvalidNumber`. A value outside the type's range is `NumberOverflow`. A `Double` too small to represent is 0.
 - **Bits.** `popcount()`, `leadingZeros()` and `trailingZeros()` on `Int`, `UInt`, `Long` and `ULong`.
 - **Math.** `min(a, b)` and `max(a, b)` for the numeric types.
+- **`Lazy<T>`** / `lazy { ... }`: a property delegate that runs its initializer on the first read and
+  keeps the result (also `null`): `val config by lazy { load() }`. It is a struct, stored inline in the
+  object, and drops the initializer after running it. `isInitialized()` says whether it has run.
 - **Primitives** are classes declared by std (`class Int { fun toString(): String = ... }`), so each has
   `toString()`, `hashCode()` and `equals()`.
 

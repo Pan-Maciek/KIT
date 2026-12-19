@@ -414,7 +414,6 @@ for (i in 10 downTo 0 step 2) { ... }
 for (item in arr) { ... }
 for (i in arr.indices) { ... }
 while (cond) { ... }
-do { val t = step() } while (t > 0)             // condition sees body locals
 ```
 
 - **`if` and `when`** are statements and expressions. As an expression, `if` needs an `else`, and
@@ -427,9 +426,9 @@ do { val t = step() } while (t > 0)             // condition sees body locals
   `Long`, `UInt`, `ULong` or `Char`. A range is only a `for` iterable or the right side of `in`/`!in`
   (including `when` branches). `step` is not supported in `in` checks. A non-positive `step` throws
   `ArithmeticException`.
-- **Loops** are `while`, `do { } while ()`, and `for` over a range, an array or `array.indices`.
-  `break` and `continue` are unlabeled. `while (true)` or `do ... while (true)` with no `break` never
-  completes, so a function ending in one needs no `return`.
+- **Loops** are `while` and `for` over a range, an array or `array.indices`; there is no `do { } while`
+  (write `while (true) { ...; if (done) break }`). `break` and `continue` are unlabeled. `while (true)`
+  with no `break` never completes, so a function ending in one needs no `return`.
 - A local or a property must be initialized when declared (except `lateinit` properties). Parameters and
   `for` loop variables are read-only.
 - Type inference for a local cannot start from a bare `null`.
@@ -589,6 +588,7 @@ class LoggingExpr(val inner: Expr) : Expr by inner {
 // Property delegation (`val`/`var x by delegate`) — calls `getValue()` / `setValue(v)`:
 class Holder {
     var count: Int by BoxDelegate(0)            // struct delegate is stored inline
+    val config by lazy { loadConfig() }         // kit.core.lazy: computed on first read
 }
 ```
 
@@ -1142,7 +1142,6 @@ block       := '{' (stmt (NL | ';'))* '}'
 stmt        := ('val' | 'var') IDENT [':' type] '=' expr
              | ('val' | 'var') '(' IDENT (',' IDENT)* ')' '=' expr
              | 'while' '(' expr ')' (body | ';')
-             | 'do' [body] 'while' '(' expr ')'
              | 'for' '(' IDENT [':' type] 'in' expr ')' (body | ';')
              | expr [assignOp expr]           // no newline before assignOp
 assignOp    := '=' | '+=' | '-=' | '*=' | '/=' | '%='
@@ -1168,8 +1167,7 @@ whenCond    := expr | ('in' | '!in') expr
 **Newlines.** The lexer marks each token that follows a line break.
 Inside braces, a line break ends the expression unless the next token is
 one that cannot start a statement and may continue a line in Kotlin:
-`.`, `?.`, `?:`, `&&`, `||`, `else` (after an `if` branch), or `while`
-(after a `do` body). An operator at the end of a line continues onto the
+`.`, `?.`, `?:`, `&&`, `||`, or `else` (after an `if` branch). An operator at the end of a line continues onto the
 next line. Inside parentheses and brackets, line breaks never matter.
 Postfix `(`, `[`, `!!`, `++` and `--` must be on the same line as their
 operand.

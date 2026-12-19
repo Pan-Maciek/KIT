@@ -442,7 +442,7 @@
       "patterns": [
         {
           "name": "keyword.control.kit",
-          "match": "\\btry\\b[?!]?|\\b(if|else|when|while|do|for|return|break|continue|catch|throw)\\b"
+          "match": "\\btry\\b[?!]?|\\b(if|else|when|while|for|return|break|continue|catch|throw)\\b"
         },
         {
           "name": "storage.modifier.kit",

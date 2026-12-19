@@ -419,19 +419,6 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         out.switchTo(exit)
     }
 
-    internal fun lowerDoWhile(w: DoWhileStmt) {
-        val body = out.newBlock("do")
-        val cond = out.newBlock("dowhile")
-        val exit = out.newBlock("enddo")
-        out.switchTo(body)
-        loops.add((exit, cond))
-        lowerer.gen(w.body, "")
-        loops.pop()
-        out.switchTo(cond)
-        lowerCond(w.cond, body, exit)
-        out.switchTo(exit)
-    }
-
     private fun emitMod(x: String, c: String, k: SemTypeKind): String {
         val r = out.temp(opType(k))
         val neg = out.temp(IrPrim.Bool)

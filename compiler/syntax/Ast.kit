@@ -526,7 +526,6 @@ class AssignStmt(
 }
 
 class WhileStmt(val loc: SourceLoc, val cond: Expr, val body: Expr) : Stmt
-class DoWhileStmt(val loc: SourceLoc, val body: Expr, val cond: Expr) : Stmt
 
 class ForStmt(
     val loc: SourceLoc,

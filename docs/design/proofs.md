@@ -151,7 +151,7 @@ fun clamp(x: Int, lo: Int, hi: Int): Int {
 |---|---|
 | `fun`, method, `constructor fun` | `requires`, `ensures`; `decreases` on recursive `pure fun` |
 | trait method | `requires`, `ensures` |
-| `while`, `do`, `for` body | `invariant` |
+| `while`, `for` body | `invariant` |
 | immutable `struct` body | `invariant` (classes deferred; see below) |
 
 ### Call sites and flow facts

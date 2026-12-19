@@ -75,7 +75,6 @@ class StmtParser(private val parser: Parser) {
             return v
         }
         if (k == Tk.KwWhile) return parseWhile()
-        if (k == Tk.KwDo) return parseDoWhile()
         if (k == Tk.KwFor) return parseFor()
         val loc = c.cur().loc
         val e = parser.exprs.parseExpr()
@@ -174,16 +173,6 @@ class StmtParser(private val parser: Parser) {
         val cond = parseParenCond("while")
         val body = parseLoopBody()
         return WhileStmt(loc, cond, body)
-    }
-
-    private fun parseDoWhile(): Stmt {
-        val loc = c.cur().loc
-        c.advance()
-        val body = if (c.at(Tk.KwWhile)) BlockExpr(c.cur().loc, ArrayList<Stmt>(), c.cur().loc) else parseControlBody()
-        if (c.at(Tk.Semi) && c.peek(1).kind == Tk.KwWhile) c.advance()
-        c.expect(Tk.KwWhile, "after the body of 'do'")
-        val cond = parseParenCond("while")
-        return DoWhileStmt(loc, body, cond)
     }
 
     private fun parseFor(): Stmt {

@@ -744,7 +744,6 @@ class Formatter {
         is ExprStmt -> s.loc.start
         is DestructureStmt -> s.loc.start
         is WhileStmt -> s.loc.start
-        is DoWhileStmt -> s.loc.start
         is ForStmt -> s.loc.start
     }
 
@@ -815,13 +814,6 @@ class Formatter {
                 out.add(exprs.enclosed(s.cond))
                 out.text(")")
                 out.add(exprs.body(s.body))
-            }
-            is DoWhileStmt -> {
-                out.text("do")
-                out.add(exprs.body(s.body))
-                out.text(" while (")
-                out.add(exprs.enclosed(s.cond))
-                out.text(")")
             }
             is ForStmt -> {
                 out.text("for (")

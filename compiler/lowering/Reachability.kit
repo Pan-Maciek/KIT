@@ -260,10 +260,6 @@ class Reachability(val prog: Program) {
                 walk(s.cond)
                 walk(s.body)
             }
-            is DoWhileStmt -> {
-                walk(s.body)
-                walk(s.cond)
-            }
             is ForStmt -> {
                 val sym = s.sym
                 if (sym != null) mark(sym.type)

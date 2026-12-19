@@ -251,18 +251,6 @@ fun delegationNestedWrappers() {
     }).isEqualTo("b(a(real:/z))\n")
 }
 
-struct Lazy<T>(private var init: () -> T, private var value: T?, private var computed: Boolean) {
-    fun getValue(): T {
-        if (!computed) {
-            value = init()
-            computed = true
-        }
-        return value!!
-    }
-}
-
-fun <T> lazy(init: () -> T): Lazy<T> = Lazy<T>(init, null, false)
-
 struct Clamped(var v: Int, val lo: Int, val hi: Int) {
     fun getValue(): Int = v
     fun setValue(n: Int) {
@@ -365,6 +353,21 @@ fun delegationPropertySatisfiesTrait() {
         println(c.summary())
         println(app.evals.n)
     }).isEqualTo("example\nt1@example\nt1@example\n1\n")
+}
+
+class NullableLazy {
+    val evals = EvalCount()
+    val missing: String? by lazy<String?> { evals.n = evals.n + 1; null }
+}
+
+@Test
+fun delegationPropertyLazyKeepsNull() {
+    assertThat(captureOutput {
+        val c = NullableLazy()
+        println(c.missing ?: "none")
+        println(c.missing ?: "none")
+        println(c.evals.n)
+    }).isEqualTo("none\nnone\n1\n")
 }
 
 class Box<T>(init: T) {

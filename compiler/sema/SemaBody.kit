@@ -540,8 +540,6 @@ class BodyChecker {
             if (st.loops.isEmpty()) {
                 if (scopes.enclosesLoop()) error(e.loc, "'continue' cannot cross a lambda boundary")
                 else error(e.loc, "'continue' is not allowed outside a loop")
-            } else {
-                st.loops.last().hasContinue = true
             }
             tc.nothingT
         }

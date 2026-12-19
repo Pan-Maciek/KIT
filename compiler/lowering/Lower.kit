@@ -664,7 +664,6 @@ class FnLowerer {
             is DestructureStmt -> lowerDestructure(s)
             is AssignStmt -> assign.lowerAssign(s)
             is WhileStmt -> flow.lowerWhile(s)
-            is DoWhileStmt -> flow.lowerDoWhile(s)
             is ForStmt -> flow.lowerFor(s)
         }
         out.loc = previous

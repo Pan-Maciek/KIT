@@ -18,7 +18,7 @@ enum class Tk {
     TemplateStart, TemplateExprStart, TemplateExprEnd, TemplateEnd,
 
     // Hard keywords
-    KwFun, KwVal, KwVar, KwIf, KwElse, KwWhile, KwDo, KwFor, KwIn,
+    KwFun, KwVal, KwVar, KwIf, KwElse, KwWhile, KwFor, KwIn,
     KwReturn, KwBreak, KwContinue, KwWhen, KwTrue, KwFalse, KwIs, KwAs,
     KwNull, KwClass, KwObject, KwInterface, KwThis, KwSuper, KwThrow,
     KwTry, KwPackage, KwTypealias, KwTypeof,
@@ -74,7 +74,6 @@ fun tkName(k: Tk): String = when (k) {
     Tk.KwIf -> "'if'"
     Tk.KwElse -> "'else'"
     Tk.KwWhile -> "'while'"
-    Tk.KwDo -> "'do'"
     Tk.KwFor -> "'for'"
     Tk.KwIn -> "'in'"
     Tk.KwReturn -> "'return'"
@@ -163,7 +162,6 @@ private fun keywordKindSlice(bytes: ReadOnlyArray<UByte>, start: Int, len: Int):
             if (spells(bytes, start, len, "class")) Tk.KwClass
             else if (spells(bytes, start, len, "continue")) Tk.KwContinue
             else Tk.Ident
-        'd' -> if (spells(bytes, start, len, "do")) Tk.KwDo else Tk.Ident
         'e' -> if (spells(bytes, start, len, "else")) Tk.KwElse else Tk.Ident
         'f' ->
             if (spells(bytes, start, len, "fun")) Tk.KwFun
@@ -262,7 +260,6 @@ private fun staticTokenText(k: Tk): String = when (k) {
     Tk.KwIf -> "if"
     Tk.KwElse -> "else"
     Tk.KwWhile -> "while"
-    Tk.KwDo -> "do"
     Tk.KwFor -> "for"
     Tk.KwIn -> "in"
     Tk.KwReturn -> "return"

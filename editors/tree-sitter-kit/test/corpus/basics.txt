@@ -836,7 +836,6 @@ fun compute(a: Int, b: Int?): Int {
     }
     for (i in 10 downTo 0 step 2) { println(i) }
     while (a > 0) { break }
-    do { a += 1 } while (a < 3)
     val n = (a shl 1) and 3
     val eq = a === 3 && a !== 4
     val x = b ?: 0
@@ -1050,16 +1049,6 @@ fun compute(a: Int, b: Int?): Int {
           (integer_literal))
         (lambda_literal
           (break_expression)))
-      (do_while_statement
-        (block
-          (assignment
-            (simple_identifier
-              (identifier))
-            (integer_literal)))
-        (binary_expression
-          (simple_identifier
-            (identifier))
-          (integer_literal)))
       (property_declaration
         (variable_declaration
           (simple_identifier
