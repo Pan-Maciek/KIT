@@ -252,26 +252,16 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
         self: String, srcExpr: Expr, src: String, from: String, len: String, to: String, elem: SemType
     ) {
         val i = out.temp(IrPrim.I32)
-        out.emit(IrConst(i, irOp(Opcode.ConstI32), IrIntImm(0L)))
-        val test = out.newBlock("arrcopy")
-        val body = out.newBlock("arrcbody")
-        val exit = out.newBlock("arrcend")
-        out.switchTo(test)
-        val cmp = out.temp(IrPrim.Bool)
-        out.eBinary(irOp(Opcode.Lt, TypeKind.I32), cmp, i, len)
-        out.emitBr(cmp, body, exit)
-        out.switchTo(body)
-        val from2 = out.temp(IrPrim.I32)
-        out.eBinary(irOp(Opcode.Add, TypeKind.I32), from2, from, i)
-        val to2 = out.temp(IrPrim.I32)
-        out.eBinary(irOp(Opcode.Add, TypeKind.I32), to2, to, i)
-        val x = out.temp(irTypeOf(elem))
-        if (isInlineArray(srcExpr)) out.emitFieldArrayLoad(x, src, from2, null, elem)
-        else out.emitArrayLoad(x, src, from2, null, elem)
-        out.emitFieldArrayStore(self, to2, null, x, elem)
-        out.eBinaryImm(irOp(Opcode.Add, TypeKind.I32), i, i, IrIntImm(1L))
-        out.emitJmp(test)
-        out.switchTo(exit)
+        out.countedLoop("arrcopy", "arrcbody", "arrcend", len, i) { idx ->
+            val from2 = out.temp(IrPrim.I32)
+            out.eBinary(irOp(Opcode.Add, TypeKind.I32), from2, from, idx)
+            val to2 = out.temp(IrPrim.I32)
+            out.eBinary(irOp(Opcode.Add, TypeKind.I32), to2, to, idx)
+            val x = out.temp(irTypeOf(elem))
+            if (isInlineArray(srcExpr)) out.emitFieldArrayLoad(x, src, from2, null, elem)
+            else out.emitArrayLoad(x, src, from2, null, elem)
+            out.emitFieldArrayStore(self, to2, null, x, elem)
+        }
     }
 
     // The value of the lambda body with its parameter bound to register `i`, evaluated where it is.
@@ -302,20 +292,10 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
         val lenR = out.temp(IrPrim.I32)
         out.eUnary(irOp(Opcode.FieldArrayLen), lenR, self)
         val i = out.temp(IrPrim.I32)
-        out.emit(IrConst(i, irOp(Opcode.ConstI32), IrIntImm(0L)))
-        val test = out.newBlock("arrinit")
-        val body = out.newBlock("arrbody")
-        val exit = out.newBlock("arrend")
-        out.switchTo(test)
-        val cmp = out.temp(IrPrim.Bool)
-        out.eBinary(irOp(Opcode.Lt, TypeKind.I32), cmp, i, lenR)
-        out.emitBr(cmp, body, exit)
-        out.switchTo(body)
-        val valR = lowerInPlace(lam, i, elem)
-        out.emitFieldArrayStore(self, i, null, valR, elem)
-        out.eBinaryImm(irOp(Opcode.Add, TypeKind.I32), i, i, IrIntImm(1L))
-        out.emitJmp(test)
-        out.switchTo(exit)
+        out.countedLoop("arrinit", "arrbody", "arrend", lenR, i) { idx ->
+            val valR = lowerInPlace(lam, idx, elem)
+            out.emitFieldArrayStore(self, idx, null, valR, elem)
+        }
         if (!dst.isEmpty()) out.eMov(dst, self)
         out.release(mark)
     }
@@ -336,25 +316,15 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
         val lenR = out.temp(IrPrim.I32)
         out.eUnary(irOp(Opcode.FieldArrayLen), lenR, self)
         val i = out.temp(IrPrim.I32)
-        out.emit(IrConst(i, irOp(Opcode.ConstI32), IrIntImm(0L)))
-        val test = out.newBlock("arrinit")
-        val body = out.newBlock("arrbody")
-        val exit = out.newBlock("arrend")
-        out.switchTo(test)
-        val cmp = out.temp(IrPrim.Bool)
-        out.eBinary(irOp(Opcode.Lt, TypeKind.I32), cmp, i, lenR)
-        out.emitBr(cmp, body, exit)
-        out.switchTo(body)
-        var valR = ""
-        if (inlined != null) {
-            valR = lowerInPlace(inlined, i, elem)
-        } else {
-            valR = out.temp(irTypeOf(elem))
-            out.emit(IrCall(valR, irOp(Opcode.ClosureCall), IrRegTarget(fnReg), IrArgs.of(i)).withSite(out.site()))
+        out.countedLoop("arrinit", "arrbody", "arrend", lenR, i) { idx ->
+            var valR = ""
+            if (inlined != null) {
+                valR = lowerInPlace(inlined, idx, elem)
+            } else {
+                valR = out.temp(irTypeOf(elem))
+                out.emit(IrCall(valR, irOp(Opcode.ClosureCall), IrRegTarget(fnReg), IrArgs.of(idx)).withSite(out.site()))
+            }
+            out.emitFieldArrayStore(self, idx, null, valR, elem)
         }
-        out.emitFieldArrayStore(self, i, null, valR, elem)
-        out.eBinaryImm(irOp(Opcode.Add, TypeKind.I32), i, i, IrIntImm(1L))
-        out.emitJmp(test)
-        out.switchTo(exit)
     }
 }

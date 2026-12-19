@@ -255,6 +255,47 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
         emitTerm(IrBr(condReg, t.label, f.label))
     }
 
+    // `for (i in 0..<limit)` with `testName`, `bodyName` and `endName` blocks.
+    internal fun countedLoop(
+        testName: String, bodyName: String, endName: String, limit: String, i: String, body: (String) -> Unit
+    ) {
+        emit(IrConst(i, irOp(Opcode.ConstI32), IrIntImm(0L)))
+        val test = newBlock(testName)
+        val bodyBlock = newBlock(bodyName)
+        val exit = newBlock(endName)
+        switchTo(test)
+        val cmp = temp(IrPrim.Bool)
+        eBinary(irOp(Opcode.Lt, TypeKind.I32), cmp, i, limit)
+        emitBr(cmp, bodyBlock, exit)
+        switchTo(bodyBlock)
+        body(i)
+        eBinaryImm(irOp(Opcode.Add, TypeKind.I32), i, i, IrIntImm(1L))
+        emitJmp(test)
+        switchTo(exit)
+    }
+
+    // Same, with `continueName` before the step; `body` receives the index, continue and exit blocks.
+    internal fun countedLoopWithContinue(
+        testName: String, bodyName: String, continueName: String, endName: String,
+        limit: String, i: String, body: (String, IrBlock, IrBlock) -> Unit
+    ) {
+        emit(IrConst(i, irOp(Opcode.ConstI32), IrIntImm(0L)))
+        val test = newBlock(testName)
+        val bodyBlock = newBlock(bodyName)
+        val cont = newBlock(continueName)
+        val exit = newBlock(endName)
+        switchTo(test)
+        val cmp = temp(IrPrim.Bool)
+        eBinary(irOp(Opcode.Lt, TypeKind.I32), cmp, i, limit)
+        emitBr(cmp, bodyBlock, exit)
+        switchTo(bodyBlock)
+        body(i, cont, exit)
+        switchTo(cont)
+        eBinaryImm(irOp(Opcode.Add, TypeKind.I32), i, i, IrIntImm(1L))
+        emitJmp(test)
+        switchTo(exit)
+    }
+
     internal fun emitRet(reg: String) {
         if (!open) return
         if (reg.isEmpty()) emitTerm(IrRet(null))

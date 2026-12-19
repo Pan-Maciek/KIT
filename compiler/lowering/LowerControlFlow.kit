@@ -472,27 +472,15 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         lowerer.calls.emitMethodCall(f.iterOwner, f.iterSizeFn!!, len, szRegs)
         val i = out.temp(IrPrim.I32)
         val x = lowerer.varReg(f.sym!!)
-        out.emit(IrConst(i, irOp(Opcode.ConstI32), IrIntImm(0L)))
-        val test = out.newBlock("for")
-        val body = out.newBlock("forbody")
-        val cont = out.newBlock("forcont")
-        val exit = out.newBlock("endfor")
-        out.switchTo(test)
-        val c = out.temp(IrPrim.Bool)
-        out.eBinary(irOp(Opcode.Lt, TypeKind.I32), c, i, len)
-        out.emitBr(c, body, exit)
-        out.switchTo(body)
-        val gRegs = ArrayList<String>()
-        gRegs.add(col)
-        gRegs.add(i)
-        lowerer.calls.emitMethodCall(f.iterOwner, f.iterGetFn!!, x, gRegs)
-        loops.add((exit, cont))
-        lowerer.gen(f.body, "")
-        loops.pop()
-        out.switchTo(cont)
-        out.eBinaryImm(irOp(Opcode.Add, TypeKind.I32), i, i, IrIntImm(1L))
-        out.emitJmp(test)
-        out.switchTo(exit)
+        out.countedLoopWithContinue("for", "forbody", "forcont", "endfor", len, i) { idx, cont, exit ->
+            val gRegs = ArrayList<String>()
+            gRegs.add(col)
+            gRegs.add(idx)
+            lowerer.calls.emitMethodCall(f.iterOwner, f.iterGetFn!!, x, gRegs)
+            loops.add((exit, cont))
+            lowerer.gen(f.body, "")
+            loops.pop()
+        }
     }
 
     private fun lowerForArray(f: ForStmt) {
@@ -507,27 +495,15 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         out.eUnary(if (inl) irOp(Opcode.FieldArrayLen) else irOp(Opcode.ArrayLen), len, arr)
         val i = if (indices) lowerer.varReg(f.sym!!) else out.temp(IrPrim.I32)
         val x = if (indices) "" else lowerer.varReg(f.sym!!)
-        out.emit(IrConst(i, irOp(Opcode.ConstI32), IrIntImm(0L)))
-        val test = out.newBlock("for")
-        val body = out.newBlock("forbody")
-        val cont = out.newBlock("forcont")
-        val exit = out.newBlock("endfor")
-        out.switchTo(test)
-        val c = out.temp(IrPrim.Bool)
-        out.eBinary(irOp(Opcode.Lt, TypeKind.I32), c, i, len)
-        out.emitBr(c, body, exit)
-        out.switchTo(body)
-        if (!indices) {
-            if (inl) out.emitFieldArrayLoad(x, arr, i, null, f.sym!!.type)
-            else out.emitArrayLoad(x, arr, i, null, f.sym!!.type)
+        out.countedLoopWithContinue("for", "forbody", "forcont", "endfor", len, i) { idx, cont, exit ->
+            if (!indices) {
+                if (inl) out.emitFieldArrayLoad(x, arr, idx, null, f.sym!!.type)
+                else out.emitArrayLoad(x, arr, idx, null, f.sym!!.type)
+            }
+            loops.add((exit, cont))
+            lowerer.gen(f.body, "")
+            loops.pop()
         }
-        loops.add((exit, cont))
-        lowerer.gen(f.body, "")
-        loops.pop()
-        out.switchTo(cont)
-        out.eBinaryImm(irOp(Opcode.Add, TypeKind.I32), i, i, IrIntImm(1L))
-        out.emitJmp(test)
-        out.switchTo(exit)
     }
 
     private fun lowerForRange(f: ForStmt) {
