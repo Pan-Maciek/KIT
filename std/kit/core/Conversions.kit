@@ -118,6 +118,23 @@ fun stringOf(n: Long): String {
     return makeStringFromDigits(tmp, count, neg)
 }
 
+/// The `toString()` of a numeric enum value `raw` that no entry of `name` names, such as `Operation(3)`; `hex` for
+/// flags, as in `Permission(0x5)`.
+fun unnamedEnumText(name: String, raw: ULong, hex: Boolean): String {
+    if (!hex) return name + "(" + stringOf(raw) + ")"
+    var digits = ""
+    var rest = raw
+    do {
+        val d = (rest % 16uL).toInt()
+        digits = stringOf((if (d < 10) '0'.code + d else 'a'.code + d - 10).toChar()) + digits
+        rest /= 16uL
+    } while (rest != 0uL)
+    return name + "(0x" + digits + ")"
+}
+
+/// The string representation of a struct or numeric enum, or `"null"`.
+fun stringOf(value: ValueType?): String = value?.toString() ?: "null"
+
 /// The 64-bit pattern of a double: the IR's i64 value for f64 constants
 /// (`const.f64`, 64-bit constant-pool entries).
 fun doubleToBits(d: Double): Long = rtDoubleToBits(d)

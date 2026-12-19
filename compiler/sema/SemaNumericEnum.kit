@@ -1,0 +1,251 @@
+import kit.collection.*
+import kit.core.*
+
+// Numeric `enum` and `enum flags`: the values of the entries, the backing type, and the members every such
+// struct gets (docs/design/numeric-types.md "Numeric enums and flags").
+
+// The value of a constant entry expression: `bits` as an unsigned 64-bit number, or that negated.
+private class Constant(val bits: ULong, val negative: Boolean)
+
+private class EntryValue(val decl: NumericEntryDecl, val tag: ULong)
+
+// Patterns whose raw value is known at compile time. Other expressions can match at run time, but
+// cannot prove coverage. Checked casts of in-range literals and flag compositions are constant too.
+internal fun numericPattern(e: Expr, c: ClassSym): Long? {
+    val type = e.type
+    if (type !is StructType || type.cls !== c) return null
+    val mask = c.numeric!!.mask()
+    if (e is MemberExpr) return e.numericRef?.tag
+    if (e is CastExpr && e.numeric && e.operand is IntLitExpr) {
+        val literal = e.operand as IntLitExpr
+        val tag = literal.magnitude
+        if ((!literal.negative || tag == 0L) && (tag and mask) == tag) return tag
+    }
+    if (e is CallExpr && e.builtinKind() == Builtin.TruncateWidth && e.args[0] is IntLitExpr)
+        return (e.args[0] as IntLitExpr).signedValue() and mask
+    if (e is MemberCallExpr && c.numeric!!.isFlags) {
+        val left = numericPattern(e.receiver, c) ?: return null
+        if (e.builtin == Builtin.Inv) return left xor mask
+        if (e.builtin == Builtin.And || e.builtin == Builtin.Or || e.builtin == Builtin.Xor) {
+            val right = numericPattern(e.args[0], c) ?: return null
+            return if (e.builtin == Builtin.And) left and right else if (e.builtin == Builtin.Or) left or right
+                else left xor right
+        }
+    }
+    return null
+}
+
+class NumericEnums(val checker: Checker) {
+    private val tc: TypeContext = checker.prog.types
+
+    // Evaluates `c`'s declaration, makes `raw` the parameter of its struct and adds `toString` and `hashCode`.
+    internal fun declare(c: ClassSym) {
+        val decl = c.decl
+        val syntax = decl.numeric!!
+        val what = if (syntax.isFlags) "enum flags" else "enum"
+        val name = simpleNameOf(c.name)
+        var explicit = 0
+        var backing = tc.ulongT
+        val node = syntax.backing
+        if (node != null) {
+            val t = checker.resolveType(node)
+            explicit = unsignedWidth(t)
+            if (explicit != 0) backing = t
+            else if (!t.isError()) checker.error(node.loc,
+                "the backing type of an $what must be an unsigned integer type, not ${t.name()}")
+        }
+        if (syntax.entries.isEmpty()) checker.error(decl.loc, "$what '$name' needs at least one entry")
+
+        val limit = if (explicit == 0) (-1L).toULong() else (-1L ushr (64 - explicit)).toULong()
+        val values = ArrayList<EntryValue>()
+        val names = HashSet<String>()
+        val tags = HashMap<ULong, String>()
+        var next: ULong? = if (syntax.isFlags) 1uL else 0uL  // null: past the last 64-bit value
+        for (e in syntax.entries) {
+            if (!names.add(e.name)) {
+                checker.error(e.loc, "enum entry '${e.name}' is already declared in $what '$name'")
+                continue
+            }
+            val value = e.value
+            val given: Constant? = if (value != null) constant(value) else null
+            if (value != null) {
+                if (given == null) continue
+                if (given.negative) {
+                    checker.error(startOf(value), "an entry's value cannot be negative")
+                    continue
+                }
+            } else if (next == null) {
+                checker.error(e.loc, if (syntax.isFlags) "no bit is left for '${e.name}': the one before it is bit 63"
+                    else "the value of '${e.name}' overflows 64 bits")
+                continue
+            }
+            val tag = if (given != null) given.bits else next!!
+            next = if (syntax.isFlags) (if (tag > 9223372036854775807uL) null else (tag.toLong() shl 1).toULong())
+                else if (tag == (-1L).toULong()) null else tag + 1uL
+            if (tag > limit) {
+                checker.error(e.loc, "value ${stringOf(tag)} of '${e.name}' does not fit ${backing.name()}")
+                continue
+            }
+            if (syntax.isFlags && (tag == 0uL || (tag.toLong() and (tag - 1uL).toLong()) != 0L)) {
+                checker.error(e.loc, "flag '${e.name}' must be a single nonzero bit, not ${stringOf(tag)}")
+                continue
+            }
+            val other = tags[tag]
+            if (other != null) {
+                checker.error(e.loc, "'${e.name}' has the same ${if (syntax.isFlags) "bit" else "value"} as '$other'")
+                continue
+            }
+            tags[tag] = e.name
+            values.add(EntryValue(e, tag))
+        }
+
+        var width = explicit
+        if (explicit == 0) {
+            var max = 0uL
+            for (v in values) if (v.tag > max) max = v.tag
+            width = 1
+            while (width < 64 && (max.toLong() ushr width) != 0L) width++
+            backing = if (width == 8) tc.uint8T else if (width == 16) tc.ushortT else if (width == 32) tc.uintT
+                else if (width == 64) tc.ulongT else tc.widthType(width, true, false)
+        }
+        val numeric = NumericEnum(syntax.isFlags, width, backing)
+        for (v in values) {
+            val ref = NumericEntryRef(c, v.decl.name, v.tag.toLong(), v.decl.loc)
+            numeric.entries.add(ref)
+            numeric.byName[v.decl.name] = ref
+        }
+        c.numeric = numeric
+        c.irBaseName = c.irPrefix + c.name + numericEnumIrSuffix + "u$width"
+
+        // The one field of the struct. The same declaration may be checked again, so both are replaced.
+        val typeName = if (explicit != 0) node!! else TypeNode("UInt$width", decl.loc, ArrayList<TypeNode>(), false)
+        decl.params.clear()
+        decl.params.add(CtorParam(CtorParamKind.Val, false, "raw", decl.loc, typeName))
+        decl.members.clear()
+        addToString(decl, name, numeric)
+        addHashCode(decl, width)
+    }
+
+    // The width of `t` if it is an unsigned integer type, else 0.
+    private fun unsignedWidth(t: SemType): Int {
+        if (t.nullable) return 0
+        if (t is WidthType) return if (t.isUnsigned()) t.width else 0
+        return when (t.kind) {
+            SemTypeKind.UInt8 -> 8
+            SemTypeKind.UShort -> 16
+            SemTypeKind.UInt -> 32
+            SemTypeKind.ULong -> 64
+            else -> 0
+        }
+    }
+
+    // The value of a constant expression (integer literals, `+ - *`, `/ %`, `shl`, `shr`, `or`, `and`, `xor`), or
+    // null after an error.
+    private fun constant(e: Expr): Constant? {
+        if (e is IntLitExpr) {
+            val mag = e.magnitude.toULong()
+            return Constant(mag, e.negative && mag != 0uL)
+        }
+        if (e is UnaryExpr && (e.op == UnaryOp.Neg || e.op == UnaryOp.Plus)) {
+            val v = constant(e.operand) ?: return null
+            return if (e.op == UnaryOp.Plus) v else Constant(v.bits, !v.negative && v.bits != 0uL)
+        }
+        if (e is BinaryExpr && isArith(e.op)) {
+            val a = constant(e.lhs) ?: return null
+            val b = constant(e.rhs) ?: return null
+            return combine(e.loc, binOpText(e.op), a, b)
+        }
+        if (e is MemberCallExpr && e.infix && e.args.size() == 1) {
+            val n = e.name
+            if (n == "shl" || n == "shr" || n == "or" || n == "and" || n == "xor") {
+                val a = constant(e.receiver) ?: return null
+                val b = constant(e.args[0]) ?: return null
+                return combine(e.nameLoc, n, a, b)
+            }
+        }
+        checker.error(startOf(e), "an entry's value must be a constant unsigned integer")
+        return null
+    }
+
+    private fun combine(loc: SourceLoc, op: String, a: Constant, b: Constant): Constant? {
+        if (a.negative || b.negative) {
+            checker.error(loc, "an entry's value cannot be computed from a negative number")
+            return null
+        }
+        val x = a.bits
+        val y = b.bits
+        var r = 0uL
+        var overflow = false
+        if (op == "+") {
+            r = x + y
+            overflow = r < x
+        } else if (op == "-") {
+            if (y > x) return Constant(y - x, true)
+            r = x - y
+        } else if (op == "*") {
+            r = x * y
+            overflow = x != 0uL && r / x != y
+        } else if (op == "/" || op == "%") {
+            if (y == 0uL) {
+                checker.error(loc, "division by zero")
+                return null
+            }
+            r = if (op == "/") x / y else x % y
+        } else if (op == "shl") {
+            overflow = x != 0uL && (y > 63uL || (x.toLong() shl y.toInt()) ushr y.toInt() != x.toLong())
+            r = if (overflow || x == 0uL) 0uL else (x.toLong() shl y.toInt()).toULong()
+        } else if (op == "shr") {
+            r = if (y > 63uL) 0uL else (x.toLong() ushr y.toInt()).toULong()
+        } else if (op == "or") {
+            r = (x.toLong() or y.toLong()).toULong()
+        } else if (op == "and") {
+            r = (x.toLong() and y.toLong()).toULong()
+        } else {
+            r = (x.toLong() xor y.toLong()).toULong()
+        }
+        if (overflow) {
+            checker.error(loc, "the value overflows 64 bits")
+            return null
+        }
+        return Constant(r, false)
+    }
+
+    private fun rawAs(loc: SourceLoc, conversion: String): Expr = MemberCallExpr(loc,
+        MemberExpr(loc, ThisExpr(loc), "raw", loc, false), conversion, loc, ArrayList<TypeNode>(), ArrayList<Expr>(),
+        false, false)
+
+    // `override fun toString()`: the name of the entry with the value, else `Name(value)`; flags show it in hex.
+    private fun addToString(decl: ClassDecl, name: String, numeric: NumericEnum) {
+        val loc = decl.loc
+        val narrow = numeric.width <= 32  // compared as UInt, which a `switch` takes
+        val conversion = if (narrow) "toUInt" else "toULong"
+        val branches = ArrayList<WhenBranch>()
+        for (e in numeric.entries) {
+            val conds = ArrayList<WhenCond>()
+            conds.add(WhenCond(WhenCondKind.Value, IntLitExpr(loc, e.tag, false, !narrow, true), null))
+            branches.add(WhenBranch(loc, false, conds, StringLitExpr(loc, e.name)))
+        }
+        val args = ArrayList<Expr>()
+        args.add(StringLitExpr(loc, name))
+        args.add(rawAs(loc, "toULong"))
+        args.add(BoolLitExpr(loc, numeric.isFlags))
+        branches.add(WhenBranch(loc, true, ArrayList<WhenCond>(),
+            CallExpr(loc, "kit.core.unnamedEnumText", ArrayList<TypeNode>(), args)))
+        addMethod(decl, "toString", "String", WhenExpr(loc, rawAs(loc, conversion), null, branches))
+    }
+
+    // `override fun hashCode()`: that of `raw`.
+    private fun addHashCode(decl: ClassDecl, width: Int) {
+        val loc = decl.loc
+        val raw = rawAs(loc, if (width <= 32) "toUInt" else "toULong")
+        addMethod(decl, "hashCode", "ULong", MemberCallExpr(loc, raw, "hashCode", loc,
+            ArrayList<TypeNode>(), ArrayList<Expr>(), false, false))
+    }
+
+    private fun addMethod(decl: ClassDecl, name: String, ret: String, body: Expr) {
+        val fd = FunDecl(name, decl.loc, ArrayList<TypeParam>(), ArrayList<ParamDecl>(),
+            TypeNode(ret, decl.loc, ArrayList<TypeNode>(), false), body, true, false, false, false, true, false, "")
+        fd.isSynthetic = true
+        decl.members.add(ClassMember(ClassMemberKind.Method, null, null, fd))
+    }
+}

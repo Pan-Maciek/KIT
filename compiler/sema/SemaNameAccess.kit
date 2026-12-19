@@ -107,6 +107,9 @@ class NameChecker(val body: BodyChecker) {
             if (ct.isEnum)
                 checker.error(n.loc, "enum class '${n.name}' cannot be used as a value (access an entry like " +
                     "'${n.name}.Entry')")
+            else if (ct.decl.numeric != null)
+                checker.error(n.loc, "enum '${n.name}' cannot be used as a value (access an entry like " +
+                    "'${n.name}.Entry')")
             else if (ct.isInterface)
                 checker.error(n.loc, "trait '${n.name}' cannot be used as a value")
             else
@@ -164,7 +167,7 @@ class NameChecker(val body: BodyChecker) {
     internal fun resolveEnumReceiver(recv: Expr): ClassSym? {
         if (recv is MemberExpr && isPackageRef(recv.receiver)) {
             val qc = checker.topLevel.classes["${dottedPath(recv.receiver)}.${recv.name}"]
-            return if (qc != null && qc.isEnum) qc else null
+            return if (qc != null && namesEntries(qc)) qc else null
         }
         if (recv !is NameExpr) return null
         if (scopes.lookupLocal(recv.name) != null) return null
@@ -173,9 +176,12 @@ class NameChecker(val body: BodyChecker) {
         val rk = checker.topKey(recv.name, recv.loc)
         if (rk in checker.topLevel.globals) return null
         val c = checker.topLevel.classes[rk]
-        if (c != null && c.isEnum) return c
+        if (c != null && namesEntries(c)) return c
         return null
     }
+
+    // Whether `c.Name` names an entry: an `enum class` or a numeric enum.
+    private fun namesEntries(c: ClassSym): Boolean = c.isEnum || c.decl.numeric != null
 
     // Whether `e` names the object whose initializer is being checked: it is `this` there.
     private fun isOwnObject(e: Expr): Boolean {
@@ -233,7 +239,20 @@ class NameChecker(val body: BodyChecker) {
             checker.checkTopAccess(ec.fileId, ec.isPrivate, ec.name, m.receiver.loc)
             m.receiver.type = ec.type
             if (m.safe) {
-                checker.error(m.nameLoc, "safe access '?.' cannot be used on enum class '${ec.name}'")
+                val what = if (ec.isEnum) "enum class" else "enum"
+                checker.error(m.nameLoc, "safe access '?.' cannot be used on $what '${ec.name}'")
+                return tc.errorT
+            }
+            val numeric = ec.numeric
+            if (numeric != null) {
+                val entry = numeric.byName[m.name]
+                if (entry != null) {
+                    m.numericRef = entry
+                    return ec.type
+                }
+                // An entry in error is declared, and reported there.
+                for (e in ec.decl.numeric!!.entries) if (e.name == m.name) return tc.errorT
+                checker.error(m.nameLoc, "unresolved enum entry '${m.name}' on '${ec.name}'")
                 return tc.errorT
             }
             if (m.name == "entries") {

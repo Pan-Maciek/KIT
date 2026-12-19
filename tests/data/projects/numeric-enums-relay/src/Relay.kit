@@ -1,0 +1,8 @@
+package relay
+
+import numbers.Operation
+import numbers.Permission
+
+// Neither function reads a backing field. Linking must still detect a width change.
+fun relayOperation(value: Operation): Operation = value
+fun relayPermission(values: Array<Permission?>): Array<Permission?> = values

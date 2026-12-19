@@ -140,7 +140,9 @@ class AssignChecker(val body: BodyChecker) {
             if (ec != null) {
                 checker.checkTopAccess(ec.fileId, ec.isPrivate, ec.name, target.receiver.loc)
                 target.type = tc.errorT
-                if (target.name == "entries" || target.name in ec.enumEntriesByName)
+                val numeric = ec.numeric
+                if ((ec.isEnum && target.name == "entries") || target.name in ec.enumEntriesByName ||
+                    (numeric != null && target.name in numeric.byName))
                     checker.error(target.nameLoc, "'${target.name}' is a val and cannot be reassigned")
                 else
                     checker.error(target.nameLoc, "unresolved enum entry '${target.name}' on '${ec.name}'")

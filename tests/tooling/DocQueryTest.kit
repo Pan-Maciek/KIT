@@ -342,6 +342,28 @@ fun toolingCheckDoc(stdDir: String, library: String, client: String) {
     dqDocMembers(index)
 }
 
+private fun dqNumericEnums() {
+    val fixture = DqProgram("std")
+    val text = "/// Wire flags.\nenum flags Status : Byte {\n    /// A valid status.\n    Ready = 1, Busy = 2\n}\n" +
+        "enum Opcode { Add, Sub, Mul, Div }\nfun status() = Status.Ready.raw\n"
+    val source = fixture.add("numeric-enums.kit", text)
+    val index = analyzeProgram(fixture.program, fixture.diags)
+    dqSame("numeric enum diagnostics", fixture.diags.formatAll(), "")
+    val status = dqDoc(index, "Status", false)
+    dqHas("flag declaration", status, "enum flags Status : Byte")
+    dqHas("flag doc comment", status, "Wire flags.")
+    dqHas("flag entry doc comment", status, "A valid status.")
+    dqHas("inferred backing", dqDoc(index, "Opcode", false), "enum Opcode : UInt2")
+    val entry = text.indexOf("Status.Ready") + "Status.".length
+    val definition = index.definitionAt(source.fileId, entry)
+    dqCheck("entry definition", definition?.kind == AnalysisSymKind.EnumMember &&
+        definition?.nameSpan?.start == text.indexOf("Ready ="))
+    val hover = index.hoverAt(source.fileId, entry)
+    dqSame("entry hover", hover?.signature ?: "", "Status.Ready")
+    dqSame("entry hover docs", hover?.docComment ?: "", "A valid status.")
+    dqSame("raw hover", index.hoverAt(source.fileId, entry + "Ready.".length)?.signature ?: "", "UInt8")
+}
+
 // --- kit query ------------------------------------------------------------------------
 
 private fun dqAt(src: SourceText, marker: String, name: String): LineCol {
@@ -858,6 +880,7 @@ fun tooling_doc() {
     assertThat(
         captureOutput { toolingCheckDoc("std", fixture("DocLibrary"), fixture("DocClient")) }
     ).isEqualTo("")
+    assertThat(captureOutput { dqNumericEnums() }).isEqualTo("")
 }
 
 @Test

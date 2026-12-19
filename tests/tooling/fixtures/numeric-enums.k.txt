@@ -1,0 +1,12 @@
+/// Operation tags.
+internal enum  Opcode:UInt2 { Add,Sub,Mul=1+1,Div, }
+
+private enum flags Permission:Byte { // from the wire
+    /// Read access.
+    Read=0x01,
+    Write=1 shl 1, // bit one
+    Execute=0x80,
+}
+
+enum flags{Entry}
+fun flags(n: flags) = n.raw

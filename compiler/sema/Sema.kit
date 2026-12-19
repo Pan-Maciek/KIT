@@ -24,6 +24,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
     internal val relations = TypeRelations(this)
     internal val members = MemberLookup(this)
     internal val decls = Declarations(this, instances)
+    internal val numericEnums = NumericEnums(this)
     internal val layout = StructLayout(this)
     internal val inheritance = Inheritance(this, instances)
     internal val overrides = OverrideRules(this)

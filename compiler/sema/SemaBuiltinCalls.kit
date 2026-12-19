@@ -42,20 +42,25 @@ class BuiltinCallChecker(val body: BodyChecker) {
             c.target = CallBuiltin(Builtin.TruncateWidth)
             checkAllArgs(c, null)
             if (c.typeArgs.size() != 1) {
-                checker.error(c.loc, "'truncate' needs one integer type argument")
+                checker.error(c.loc, "'truncate' needs one integer or numeric enum type argument")
                 return tc.errorT
             }
             if (!builtinArity(c, 1)) return tc.errorT
             val dest = checker.resolveType(c.typeArgs[0])
             if (dest.isError()) return tc.errorT
-            if (!dest.isInteger()) {
-                checker.error(c.typeArgs[0].loc, "'truncate' requires an integer destination")
+            if (!dest.isInteger() && numericEnumOf(dest) == null) {
+                checker.error(c.typeArgs[0].loc, "'truncate' requires an integer destination or a numeric enum")
                 return tc.errorT
             }
             val poison = poisonedArgs(c)
             if (poison != null) return poison
-            if (!c.args[0].type.isInteger()) {
-                checker.error(startOf(c.args[0]), "'truncate' requires an integer operand")
+            val src = c.args[0].type
+            if (!src.isInteger() && numericEnumOf(src) == null) {
+                checker.error(startOf(c.args[0]), "'truncate' requires an integer operand or a numeric enum")
+                return tc.errorT
+            }
+            if (!dest.isInteger() && !src.isInteger()) {
+                checker.error(c.loc, "'truncate' requires an integer operand when converting to a numeric enum")
                 return tc.errorT
             }
             return dest

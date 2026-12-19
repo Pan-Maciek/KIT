@@ -18,6 +18,8 @@ private fun bitwiseOp(b: Builtin, k: SemTypeKind): IrOpInfo {
 
 // Operations the language provides without a declaration to call.
 internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
+    private val prog: Program = lowerer.prog
+
     internal fun isArrayMethod(b: Builtin): Boolean =
         b == Builtin.ArrayFreeze || b == Builtin.ArrayToImmutable || b == Builtin.ArrayToArray
 
@@ -238,17 +240,81 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
     // The optional `dst` = `r` converted to `to`.
     private fun emitLiftedConversion(dst: String, r: String, k: SemTypeKind, to: SemType) {
         val value = out.temp(to)
-        emitIntegerConversion(value, r, k, to)
+        emitValue(value, r, k, to)
         out.eUnary(irOp(Opcode.OptLift), dst, value)
+    }
+
+    // --- Numeric enums ---
+    // Read and construct numeric enum values through the struct's only field, `raw`.
+
+    // `raw` of the value of numeric enum `c` in register `r`, which may also be a byref to it.
+    internal fun emitRaw(c: ClassSym, r: String): String {
+        val self = c.type
+        val t = out.regType(r)
+        val ref = if (t is IrByrefType) r else lowerer.places.refLocal(r, self, false)
+        val raw = out.temp(c.numeric!!.backing)
+        lowerer.places.emitFieldLoad(raw, ref, c.propsByName["raw"]!!)
+        return raw
+    }
+
+    // `dst` = the value of numeric enum `c` whose `raw` is register `raw`, of the backing type.
+    internal fun emitFromRaw(dst: String, c: ClassSym, raw: String) {
+        val self = out.temp(c.type)
+        val ref = lowerer.places.refLocal(self, c.type, false)
+        lowerer.places.emitFieldStore(ref, c.propsByName["raw"]!!, raw)
+        out.eMov(dst, self)
+    }
+
+    // `dst` = the integer `r` of kind `k` as a value of `to`, an integer type or a numeric enum, keeping the
+    // low bits.
+    private fun emitValue(dst: String, r: String, k: SemTypeKind, to: SemType) {
+        if (to is StructType) {
+            val c = to.cls
+            val raw = out.temp(c.numeric!!.backing)
+            emitIntegerConversion(raw, r, k, c.numeric!!.backing)
+            emitFromRaw(dst, c, raw)
+        } else {
+            emitIntegerConversion(dst, r, k, to)
+        }
+    }
+
+    // `E.entry`.
+    internal fun genNumericEntry(entry: NumericEntryRef, dst: String) {
+        val c = entry.owner
+        val raw = out.temp(c.numeric!!.backing)
+        out.eConst(raw, c.numeric!!.backing, entry.tag)
+        emitFromRaw(dst, c, raw)
+    }
+
+    // `and`, `or`, `xor` and `inv()` of flags, computed in 32 or 64 bits and cut to the backing width.
+    private fun emitFlagOp(m: MemberCallExpr, c: ClassSym, r: String, dst: String) {
+        val numeric = c.numeric!!
+        val wide = if (numeric.width <= 32) prog.types.uintT else prog.types.ulongT
+        val a = out.temp(wide)
+        emitIntegerConversion(a, emitRaw(c, r), numeric.backing.kind, wide)
+        val result = out.temp(wide)
+        if (m.builtin == Builtin.Inv) {
+            val mask = if (numeric.width == 64) IrIntImm.unsigned(-1L) else IrIntImm(numeric.mask())
+            out.eBinaryImm(irOp(Opcode.Xor, arithMod(wide.kind)), result, a, mask)
+        } else {
+            val other = out.temp(wide)
+            emitIntegerConversion(other, emitRaw(c, lowerer.lower(m.args[0])), numeric.backing.kind, wide)
+            out.eBinary(bitwiseOp(m.builtin, wide.kind), result, a, other)
+        }
+        emitValue(dst, result, wide.kind, c.type)
     }
 
     // `n as T` throws `ArithmeticException` if `n` is not a value of `T`;
     // `n as? T` is null then.
     internal fun genCheckedCast(e: CastExpr, dst: String) {
-        val from = e.operand.type
+        var from = e.operand.type
         val to = e.targetType!!
-        val r = lowerer.lower(e.operand)
-        val ok = emitRangeTest(r, from, to)
+        var r = lowerer.lower(e.operand)
+        if (from is StructType) {  // a numeric enum converts as its `raw`
+            r = emitRaw(from.cls, r)
+            from = from.cls.numeric!!.backing
+        }
+        val ok = emitRangeTest(r, from, if (to is StructType) to.cls.numeric!!.backing else to)
         if (!e.safe) {
             if (!ok.isEmpty()) {
                 val fits = out.newBlock("fits")
@@ -258,7 +324,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                 emitCastFault(to)
                 out.switchTo(fits)
             }
-            if (!dst.isEmpty()) emitIntegerConversion(dst, r, from.kind, to)
+            if (!dst.isEmpty()) emitValue(dst, r, from.kind, to)
             return
         }
         if (dst.isEmpty()) return
@@ -283,8 +349,14 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
         when (bt.kind) {
             Builtin.TruncateWidth -> {
                 val arg = c.args[0]
-                val r = lowerer.lower(arg)
-                if (!dst.isEmpty()) emitIntegerConversion(dst, r, arg.type.kind, c.type)
+                var r = lowerer.lower(arg)
+                if (dst.isEmpty()) return
+                var from = arg.type
+                if (from is StructType) {
+                    r = emitRaw(from.cls, r)
+                    from = from.cls.numeric!!.backing
+                }
+                emitValue(dst, r, from.kind, c.type)
             }
             Builtin.Println -> {
                 if (c.args.isEmpty()) {
@@ -479,11 +551,22 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
         if (m.builtin != Builtin.Shr) out.wrapWidth(dst, t)
     }
 
-    internal fun emitPrimitiveCall(m: MemberCallExpr, r: String, dst: String) {
-        val k = m.receiver.type.kind
+    internal fun emitPrimitiveCall(m: MemberCallExpr, receiver: String, dst: String) {
+        var k = m.receiver.type.kind
         if (dst.isEmpty()) {
             for (a in m.args) lowerer.gen(a, "")
             return
+        }
+        var r = receiver
+        val recv = prog.types.nonNull(m.receiver.type)
+        if (recv is StructType) {  // a numeric enum: its conversions read `raw`
+            if (m.builtin == Builtin.And || m.builtin == Builtin.Or || m.builtin == Builtin.Xor ||
+                m.builtin == Builtin.Inv) {
+                emitFlagOp(m, recv.cls, r, dst)
+                return
+            }
+            r = emitRaw(recv.cls, r)
+            k = recv.cls.numeric!!.backing.kind
         }
         when (m.builtin) {
             Builtin.ToInt8, Builtin.ToUInt8, Builtin.ToShort, Builtin.ToUShort, Builtin.ToInt,

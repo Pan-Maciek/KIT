@@ -1,0 +1,189 @@
+package language.numeric_enums
+
+import kit.collection.*
+import kit.core.*
+import kit.test.*
+
+internal enum Opcode { Add, Sub, Mul, Div, }
+private enum Operation : UInt2 { Add, Sub, Mul }
+private enum Sparse { First = 1uL shl 12, Next, Zero = 0 }
+private enum Other : UInt2 { Add }
+private enum flags Permission : UInt3 { Read, Write, Execute }
+private enum flags Status : Byte { Ready = 0x01, Busy = 0x02, Error = 0x80 }
+private enum flags Toggle { On }
+private enum flags Pair : UInt2 { First, Second }
+private enum Wide { Largest = 0xffffffffffffffffuL }
+private enum flags WideFlags : UInt64 { Low, High = 1uL shl 63 }
+private enum NearWide : UInt63 { High = 1uL shl 62 }
+private enum flags Boundary : UInt32 { High = 1uL shl 31 }
+private enum flags { Value }
+
+private fun opCode(op: Opcode): Int = when (op) {
+    Opcode.Add, Opcode.Sub -> 1
+    Opcode.Mul -> 2
+    Opcode.Div -> 3
+}
+
+private fun optionalCode(op: Opcode?): Int = when (op) {
+    Opcode.Add -> 1
+    Opcode.Sub, Opcode.Mul, Opcode.Div -> 2
+    null -> 3
+}
+
+private fun operationCode(op: Operation): String = when (op) {
+    Operation.Add, Operation.Sub, Operation.Mul -> "named"
+    else -> "unnamed"
+}
+
+private fun toggleCode(toggle: Toggle): Boolean = when (toggle) {
+    Toggle.On -> true
+    0 as Toggle -> false
+}
+
+private fun pairCode(pair: Pair): Int = when (pair) {
+    (Pair.First or Pair.Second) -> 3
+    Pair.First, Pair.Second -> 1
+    Pair.First xor Pair.First -> 0
+}
+
+private fun wideName(w: Wide): String = when (w) {
+    Wide.Largest -> "max"
+    else -> "other"
+}
+
+@Test
+fun numericEnumWhenAndNames() {
+    val unknown = 3 as Operation
+    val sparse: UInt13 = Sparse.Next.raw
+    val byte: Byte = Status.Error.raw
+    val flags: flags = flags.Value
+    assertThat(sparse.toInt()).isEqualTo(4097)
+    assertThat(byte.toInt()).isEqualTo(128)
+    assertThat(flags.raw.toInt()).isEqualTo(0)
+    assertThat(opCode(Opcode.Div)).isEqualTo(3)
+    assertThat(optionalCode(Opcode.Mul)).isEqualTo(2)
+    assertThat(optionalCode(null)).isEqualTo(3)
+    assertThat(operationCode(unknown)).isEqualTo("unnamed")
+    assertThat(operationCode(Operation.Mul)).isEqualTo("named")
+    assertThat(toggleCode(Toggle.On.inv())).isFalse()
+    assertThat(pairCode(Pair.First or Pair.Second)).isEqualTo(3)
+    assertThat(pairCode(0 as Pair)).isEqualTo(0)
+    assertThat(wideName(Wide.Largest)).isEqualTo("max")
+    assertThat(wideName(0 as Wide)).isEqualTo("other")
+    assertThat(unknown.toString()).isEqualTo("Operation(3)")
+    assertThat(stringOf(unknown)).isEqualTo("Operation(3)")
+    assertThat(stringOf(Operation.Mul)).isEqualTo("Mul")
+    val missing: Operation? = null
+    assertThat(stringOf(missing)).isEqualTo("null")
+    assertThat(stringOf(0 as Wide)).isEqualTo("Wide(0)")
+}
+
+@Test
+fun numericEnumConversions() {
+    val unknown = 3 as Operation
+    val raw: UInt2 = unknown.raw
+    assertThat(raw.toInt()).isEqualTo(3)
+    assertThat((raw as Operation) == unknown).isTrue()
+    assertThat((3L as? Operation) == unknown).isTrue()
+    assertThat((4uL as? Operation) == null).isTrue()
+    assertThat((-1 as? Operation) == null).isTrue()
+    assertThat(truncate<Operation>(-1L) == unknown).isTrue()
+    assertThat(truncate<Operation>(4u) == Operation.Add).isTrue()
+    assertThat((unknown as Int)).isEqualTo(3)
+    assertThat((unknown as UInt) == 3u).isTrue()
+    assertThat((unknown as ULong) == 3uL).isTrue()
+    assertThat((unknown as UInt3).toInt()).isEqualTo(3)
+    assertThat((unknown as? Int2) == null).isTrue()
+    assertThat((unknown as? Int3)?.toInt() == 3).isTrue()
+    assertThat(truncate<Int2>(unknown).toInt()).isEqualTo(-1)
+    assertThat((NearWide.High as? Int63) == null).isTrue()
+    assertThat((NearWide.High as UInt63).toULong() == (1uL shl 62)).isTrue()
+    assertThat((Wide.Largest as? Long) == null).isTrue()
+    assertThat((Wide.Largest as ULong) == 0xffffffffffffffffuL).isTrue()
+    assertThat(Wide.Largest.toLong()).isEqualTo(-1L)
+
+    val high = 65535 as Wide
+    assertThat(high.toInt()).isEqualTo(65535)
+    assertThat(high.toInt32()).isEqualTo(65535)
+    assertThat(high.toUInt() == 65535u).isTrue()
+    assertThat(high.toUInt32() == 65535u).isTrue()
+    assertThat(high.toLong()).isEqualTo(65535L)
+    assertThat(high.toULong() == 65535uL).isTrue()
+    assertThat(high.toInt64()).isEqualTo(65535L)
+    assertThat(high.toUInt64() == 65535uL).isTrue()
+    assertThat(high.toInt8().toInt()).isEqualTo(-1)
+    assertThat(high.toByte().toInt()).isEqualTo(255)
+    assertThat(high.toUInt8().toInt()).isEqualTo(255)
+    assertThat(high.toInt16().toInt()).isEqualTo(-1)
+    assertThat(high.toUInt16().toInt()).isEqualTo(65535)
+    val optional: Operation? = unknown
+    assertThat(optional?.toInt() == 3).isTrue()
+
+    var inputFailed = false
+    var outputFailed = false
+    try { println(4 as Operation) } catch (e: ArithmeticException) {
+        inputFailed = e.message.contains("out of range")
+    }
+    try { println(Wide.Largest as Long) } catch (e: ArithmeticException) {
+        outputFailed = e.message.contains("out of range")
+    }
+    assertThat(inputFailed && outputFailed).isTrue()
+}
+
+private fun kind(x: Operation): Int = 1
+private fun kind(x: Other): Int = 2
+private struct Wrapper(val value: Operation?)
+private fun sameBox(a: Any, b: Any): Boolean = a == b
+
+@Test
+fun numericEnumNominalStorage() {
+    val unknown = 3 as Operation
+    val array = Array<Operation>(4) { it as Operation }
+    val items = ArrayList<Operation>()
+    val map = HashMap<Operation, Int>()
+    for (i in 0..<4) {
+        items.add(array[i])
+        map[array[i]] = i
+    }
+    val list: List<Operation> = items
+    assertThat(list[3] == unknown && list.contains(unknown)).isTrue()
+    assertThat(array[3] == unknown && map[unknown] == 3).isTrue()
+    assertThat(Wrapper(unknown).value == unknown).isTrue()
+    val optArray: Array<Operation?> = arrayOf(null, unknown)
+    assertThat(optArray[0] == null && optArray[1] == unknown).isTrue()
+    assertThat(unknown.hashCode() == hashOf(unknown.raw)).isTrue()
+    assertThat(unknown.hashCode() == (3 as Operation).hashCode()).isTrue()
+    assertThat(unknown != Operation.Add).isTrue()
+    val boxed: Any = unknown
+    val other: Any = 3 as Other
+    assertThat(sameBox(boxed, unknown) && !sameBox(boxed, other)).isTrue()
+    assertThat((other as? Operation) == null).isTrue()
+    assertThat((boxed as Operation) == unknown).isTrue()
+    assertThat(kind(unknown)).isEqualTo(1)
+    assertThat(kind(Other.Add)).isEqualTo(2)
+}
+
+@Test
+fun numericEnumFlagOperations() {
+    val both = Permission.Read or Permission.Execute
+    assertThat((both and Permission.Execute) == Permission.Execute).isTrue()
+    assertThat((both xor Permission.Execute) == Permission.Read).isTrue()
+    assertThat(both.inv() == Permission.Write).isTrue()
+    assertThat((0 as Permission).inv().toInt()).isEqualTo(7)
+    assertThat(stringOf(both)).isEqualTo("Permission(0x5)")
+    assertThat(stringOf(truncate<Permission>(0))).isEqualTo("Permission(0x0)")
+    val unknown = Status.Error or (0x40 as Status)
+    assertThat(unknown.toString()).isEqualTo("Status(0xc0)")
+    assertThat(unknown.inv().toInt()).isEqualTo(0x3f)
+    assertThat(Boundary.High.inv().toUInt() == 0x7fffffffu).isTrue()
+    val all = (0 as WideFlags).inv()
+    assertThat(all.raw == 0xffffffffffffffffuL).isTrue()
+    assertThat((all and WideFlags.High) == WideFlags.High).isTrue()
+    assertThat((WideFlags.High or WideFlags.Low).toString()).isEqualTo("WideFlags(0x8000000000000001)")
+    assertThat((WideFlags.High xor WideFlags.High).raw == 0uL).isTrue()
+    val yes: Permission? = both
+    val no: Permission? = null
+    assertThat(yes?.inv() == Permission.Write).isTrue()
+    assertThat(no?.or(Permission.Write) == null).isTrue()
+    assertThat(no?.or(panic("a null receiver skips the argument")) == null).isTrue()
+}

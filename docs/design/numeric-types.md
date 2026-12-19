@@ -88,17 +88,28 @@ enum flags Permission : UInt3 { Read, Write, Execute }
 enum flags Status : Byte { Ready = 0x01, Busy = 0x02, Error = 0x80 }
 ```
 
-Numeric enums are nominal integer values. [Enum classes](objects.md) retain
-object semantics. Infer the smallest unsigned width that fits the highest
-tag, with a minimum of one bit. Start implicit tags at zero and increment.
-Pin the backing type for external layouts. Adding a tag can change an inferred
-width. Reject duplicate tags and out-of-range values. Start with unsigned tags.
-Nominal enums can be generic arguments with their own identity even when their
-backing width cannot be used directly.
+Numeric enums are nominal values with an unsigned integer backing. [Enum
+classes](objects.md) retain object semantics. The compiler infers the smallest
+width that fits the highest tag, with a minimum of one bit. Implicit tags start
+at zero and increment from the previous tag. Explicit tags are unsigned
+integer constant expressions. Duplicate tags, negative values, and overflow of
+the backing type are errors.
 
 **Every underlying bit pattern is valid.** Preserve unnamed values on loads,
-casts and round trips. No declaration marker is needed. A conversion from a
-wider integer checks representability, never membership in the named cases.
+casts and round trips. `n as E` checks representability and throws
+`ArithmeticException` on overflow. `n as? E` returns `null` on overflow and
+`truncate<E>(n)` keeps the low bits. `e.raw` gives the backing value and enum
+values also convert directly to integers with the same checked casts, truncation,
+and `toInt()`-style methods as their backing. Equality and hashing use the raw
+bits. `toString()` and `stringOf(e)` print the named entry or a fallback such as
+`Operation(3)` or `Permission(0x5)`.
+
+In IR and image format v33, each declaration occupies a nominal struct with one
+unsigned field. Its type name includes the backing width, so the linker rejects
+a stale consumer even when it only mentions the enum in a signature or generic
+argument. Pin the backing type for external layouts. Adding a tag can change an
+inferred width. Numeric enums retain their identity in generic storage and
+when boxed to `Any`.
 
 ```kotlin
 when (operation) {
@@ -109,17 +120,17 @@ when (operation) {
 }
 ```
 
-Require `else` when named arms leave a possible representation uncovered.
+An expression requires `else` when its arms leave a possible representation uncovered.
 Four distinct arms cover all of `Opcode`. Changing its backing to `Byte`
 requires a fallback. Count distinct covered values without enumerating the
-domain or computing 2^64 in a 64-bit integer.
+domain. A 64-bit backing always requires `else`. Nullable subjects also need a
+`null` arm for exhaustive matching without a fallback.
 
-Flags default to successive single bits. Allow explicit masks and reject
-overlap. Proposed initial rule: named flags are nonzero single bits, with
-composites expressed as constants. Decide whether to admit disjoint multibit
-declarations later. Zero, combinations and unknown bits remain valid values.
-Define union, intersection, xor and complement over the full declared width.
-Matching individual flags rarely covers all combinations.
+Flags default to successive single bits, starting with the low bit. Each
+implicit mask is twice the previous mask. Explicit masks must be unique,
+nonzero single bits. Zero, combinations and unknown bits are all valid
+values. The `or`, `and`, `xor`, and `inv()` operations work across the full
+declared width, including unknown bits.
 
 ## Packed storage and manual layout
 

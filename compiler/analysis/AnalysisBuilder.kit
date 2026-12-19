@@ -354,6 +354,11 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
 
     private fun classDecl(c: ClassDecl, pkg: String) {
         val name = simpleAnalysisName(c.name)
+        val numeric = c.numeric
+        if (numeric != null) {
+            numericEnumDecl(c, pkg, name, numeric)
+            return
+        }
         val kind = if (c.isErrorObject) AnalysisSymKind.ErrorObject else if (c.isError) AnalysisSymKind.ErrorClass
                    else if (c.isEnum) AnalysisSymKind.Enum else if (c.isStruct) AnalysisSymKind.Struct
                    else if (c.isTrait) AnalysisSymKind.Trait else if (c.isObject) AnalysisSymKind.Object
@@ -415,6 +420,20 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         val cls = c.sym
         if (cls != null) hierarchy(cls, scope)
         scope = outer
+    }
+
+    private fun numericEnumDecl(c: ClassDecl, pkg: String, name: String, decl: NumericEnumDecl) {
+        val range = syntax?.classRange(c) ?: c.startLoc.merge(c.rbrace)
+        visibility(c.loc, c.isPrivate, c.isInternal, false)
+        val kw = if (decl.isFlags) "enum flags" else "enum"
+        val backing = typeText(decl.backing, c.sym?.numeric?.backing)
+        val suffix = if (backing.isEmpty()) "" else " : $backing"
+        define(AnalysisSymKind.Enum, name, pkg, c.loc, range, "$kw $name$suffix", name, "", false)
+        for (e in decl.entries) {
+            define(AnalysisSymKind.EnumMember, e.name, c.name, e.loc, e.loc.merge(e.endLoc),
+                "$name.${e.name}", name, "", false)
+            index.typeTargets[e.loc] = c.loc
+        }
     }
 
     private fun property(c: ClassDecl, p: PropertyDecl) {
@@ -584,15 +603,20 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         receiver(e.receiver, e.nameLoc)
         val q = e.qualified
         val entry = e.enumRef
+        val numeric = e.numericRef
         if (q != null) {
             namespace(e.receiver)
             ref(e.nameLoc, nameTarget(q), write)
         } else if (entry != null) {
             typeReceiver(e.receiver, entry.owner)
             if (!entry.isEntries()) ref(e.nameLoc, entry.loc, write)
+        } else if (numeric != null) {
+            typeReceiver(e.receiver, numeric.owner)
+            ref(e.nameLoc, numeric.loc, write)
         } else {
             expr(e.receiver, owner)
-            ref(e.nameLoc, propLocation(e.prop), write)
+            // `raw` is implicit and has no property declaration to navigate to.
+            if (e.prop?.owner?.numeric == null) ref(e.nameLoc, propLocation(e.prop), write)
         }
     }
 

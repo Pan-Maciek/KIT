@@ -136,6 +136,10 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
         val r = genSafeReceiver(receiverOf(e), onNull)
         val call = if (e is MemberCallExpr && e.fn == null && e.prop == null && e.builtin != Builtin.ClosureInvoke &&
             !lowerer.builtins.isArrayMethod(e.builtin)) e else null  // a primitive's builtin method
+        if (call != null && lowerer.anyNothing(call.args)) {
+            lowerer.genUntilNothing(call.args)
+            return
+        }
         // Into an optional `dst`, a member that is not itself optional is lifted.
         val lift = out.isOptionalReg(dst) && (call != null || !givesOptional(e))
         val to = if (lift) out.temp(out.regType(dst)!!.nonNull()) else dst
@@ -162,6 +166,11 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
         val q = m.qualified
         if (q != null) {
             lowerer.gen(q, dst)
+            return
+        }
+        val entry = m.numericRef
+        if (entry != null) {
+            if (!dst.isEmpty()) lowerer.builtins.genNumericEntry(entry, dst)
             return
         }
         val eg = m.enumRef

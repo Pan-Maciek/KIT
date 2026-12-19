@@ -305,6 +305,12 @@ class CallChecker(val body: BodyChecker) {
         }
         if (fn != null) {
             c.target = CallDirect(fn, implicitThis)
+            if (fn.isCtor && fn.owner!!.decl.numeric != null) {
+                for (a in c.args) body.checkExpr(a)
+                val name = fn.owner!!.name
+                checker.error(c.loc, "enum '$name' has no constructor: convert a value with 'n as $name'")
+                return tc.errorT
+            }
             if (fn.isCtor && fn.owner!!.isEnum) {
                 for (a in c.args) body.checkExpr(a)
                 checker.error(c.loc, "enum class '${fn.owner!!.name}' cannot be instantiated directly")

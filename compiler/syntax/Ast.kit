@@ -285,6 +285,7 @@ class MemberExpr(
 ) : Expr {
     var prop: PropSym? = null
     var enumRef: EnumRef? = null  // `E.entry` or `E.entries`
+    var numericRef: NumericEntryRef? = null  // `E.entry` of a numeric enum
     var builtin: Builtin = Builtin.None
     // `pkg.name`: the receiver is a package; checked and lowered as this name.
     var qualified: NameExpr? = null
@@ -645,6 +646,12 @@ class EnumEntryDecl(
     val args: ArrayList<Expr>
 )
 
+// An entry of a numeric enum: `Name` or `Name = <constant>`.
+class NumericEntryDecl(val name: String, val loc: SourceLoc, val endLoc: SourceLoc, val value: Expr?)
+
+// `enum E [: B] { ... }` and `enum flags F [: B] { ... }`: a nominal unsigned integer.
+class NumericEnumDecl(val isFlags: Boolean, val backing: TypeNode?, val entries: ArrayList<NumericEntryDecl>)
+
 class SuperTypeEntry(
     val name: String,
     val loc: SourceLoc,
@@ -679,6 +686,8 @@ class ClassDecl(
     var sym: ClassSym? = null
     var tuple: TupleShape? = null  // the hidden class of a tuple shape
     var isStruct = false
+    // A numeric enum: also a struct, whose one field `raw` the checker adds.
+    var numeric: NumericEnumDecl? = null
     var explicitLayout = false  // `@StructLayout(LayoutKind.Explicit)`
     var isInternal = false
     // Declared with the `trait` or `sealed trait` keyword.

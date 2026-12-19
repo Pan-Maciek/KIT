@@ -67,6 +67,15 @@ internal fun startsErrorDecl(c: ParserCursor, ahead: Int): Boolean {
     return next.kind == Tk.Ident && next.text == "set" && c.peek(ahead + 2).kind == Tk.Ident
 }
 
+// Here `enum` introduces a declaration. In `enum class` it is a modifier.
+internal fun startsNumericEnum(c: ParserCursor, ahead: Int): Boolean {
+    val t = c.peek(ahead)
+    val name = c.peek(ahead + 1)
+    if (t.kind != Tk.Ident || t.text != "enum" || name.kind != Tk.Ident) return false
+    // Enum classes can put visibility and other modifiers between `enum` and `class`.
+    return !isSupportedMod(name.text) || !nextStartsDecl(c, ahead + 2)
+}
+
 internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
     val mods = DeclMods()
     while (c.at(Tk.At) && !c.failed()) {
@@ -135,6 +144,7 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
         c.popNl()
     }
     while (!c.failed()) {
+        if (allowExternal && startsNumericEnum(c, 0)) break
         if (c.at(Tk.Ident) && isSupportedMod(c.cur().text) && nextStartsDecl(c, 1)) {
             val m = c.cur().text
             if (!mods.startLoc.isValid()) mods.startLoc = c.cur().loc

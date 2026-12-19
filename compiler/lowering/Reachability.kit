@@ -452,6 +452,8 @@ class Reachability(val prog: Program) {
                 val eg = e.enumRef
                 if (q != null) {
                     walk(q)
+                } else if (e.numericRef != null) {
+                    // the receiver names the type; `walk` marked it
                 } else if (eg != null) {
                     mark(eg.owner)
                 } else {

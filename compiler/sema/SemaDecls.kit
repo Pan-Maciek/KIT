@@ -538,6 +538,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             return
         }
         val inst = c.isInstance()
+        if (decl.numeric != null) checker.numericEnums.declare(c)
         if (decl.isStruct) checkStructMembers(c)
         if (c.isInterface && !inst) declareTraitParts(c)
         if (!c.isInterface) {

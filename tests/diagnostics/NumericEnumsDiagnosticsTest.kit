@@ -1,0 +1,64 @@
+// kit:ignore-diagnostics
+
+import kit.core.*
+import kit.test.*
+
+@Test
+fun numericEnumDeclarationErrors() {
+    assertRejects("enum E<T> { A }", "numeric enums cannot have type parameters")
+    assertRejects("enum E {}", "needs at least one entry")
+    assertRejects("enum flags E {}", "needs at least one entry")
+    for (backing in arrayOf("Int", "Int3", "Boolean", "Double", "UInt2?")) {
+        assertRejects("enum E : $backing { A }", "backing type of an enum must be an unsigned integer type")
+    }
+    assertRejects("enum E { A = 0, B = 0 }", "'B' has the same value as 'A'")
+    assertRejects("enum E { A, A }", "enum entry 'A' is already declared")
+    assertRejects("enum E { A = -1 }", "an entry's value cannot be negative")
+    assertRejects("enum E { A = 1 - 2 }", "an entry's value cannot be negative")
+    assertRejects("enum E { A = 1 / 0 }", "division by zero")
+    assertRejects("enum E { A = 0xffffffffffffffffuL + 1 }", "overflows 64 bits")
+    assertRejects("enum E { A = 1uL shl 64 }", "overflows 64 bits")
+    assertRejects("val tag = 1\nenum E { A = tag }", "must be a constant unsigned integer")
+    assertRejects("enum E { A = 0xffffffffffffffffuL, B }", "value of 'B' overflows 64 bits")
+    assertRejects("enum E : UInt2 { A = 3, B }", "value 4 of 'B' does not fit UInt2")
+    assertRejects("enum E : Byte { A = 256 }", "value 256 of 'A' does not fit UInt8")
+    assertRejects("enum flags F : UInt2 { A, B, C }", "value 4 of 'C' does not fit UInt2")
+    assertRejects("enum flags F { A = 1uL shl 63, B }", "the one before it is bit 63")
+    assertRejects("enum flags F { A = 0 }", "must be a single nonzero bit")
+    assertRejects("enum flags F { A, B = 3 }", "must be a single nonzero bit")
+    assertRejects("enum flags F { A, B = 1 }", "'B' has the same bit as 'A'")
+}
+
+@Test
+fun numericEnumNominalErrors() {
+    assertRejects("enum E { A }\nenum F { A }\nval wrong: E = F.A", "type mismatch")
+    assertRejects("enum E { A }\nenum F { A }\nval wrong = E.A == F.A", "cannot be applied")
+    assertRejects("enum E { A }\nenum F { A }\nval wrong = E.A as F", "requires a reference operand")
+    assertRejects("enum E { A }\nenum F { A }\nval wrong = truncate<F>(E.A)", "requires an integer operand")
+    assertRejects("enum E { A }\nval wrong: Int = E.A", "type mismatch")
+    assertRejects("enum E { A }\nval wrong: E = 0", "type mismatch")
+    assertRejects("enum E { A }\nval wrong = E(0)", "has no constructor")
+    assertRejects("enum E { A }\nval wrong = E.Unknown", "unresolved enum entry 'Unknown'")
+    assertRejects("enum E { A }\nfun f() { E.A = E.A }", "is a val and cannot be reassigned")
+    for (op in arrayOf("+", "-", "*", "/", "%")) {
+        assertRejects("enum E { A }\nval wrong = E.A $op E.A", "cannot be applied")
+        assertRejects("enum flags F { A }\nval wrong = F.A $op F.A", "cannot be applied")
+    }
+    for (op in arrayOf("or", "and", "xor")) {
+        assertRejects("enum E { A }\nval wrong = E.A $op E.A", "only defined for 'enum flags'")
+    }
+    assertRejects("enum E { A }\nval wrong = E.A.inv()", "only defined for 'enum flags'")
+    assertRejects("enum flags F { A }\nenum flags E { A }\nval wrong = F.A or E.A", "expected F, found E")
+    assertRejects("enum flags F { A }\nval wrong = F.A or 1", "expected F, found Int")
+}
+
+@Test
+fun numericEnumWhenErrors() {
+    val exhaustive = "'when' expression must be exhaustive"
+    assertRejects("enum E : UInt2 { A, B, C }\nfun f(e: E) = when (e) { E.A, E.B, E.C -> 1 }", exhaustive)
+    assertRejects("enum E : UInt2 { A, B, C }\nfun f(e: E) = when (e) { E.A, E.B, E.C, E.A -> 1 }", exhaustive)
+    assertRejects("enum E : Byte { A, B, C, D }\nfun f(e: E) = when (e) { E.A, E.B, E.C, E.D -> 1 }", exhaustive)
+    assertRejects("enum E { A, B }\nfun f(e: E?) = when (e) { E.A, E.B -> 1 }", exhaustive)
+    assertRejects("enum E : UInt64 { A, B }\nfun f(e: E) = when (e) { E.A, E.B -> 1 }", exhaustive)
+    assertRejects("enum flags F { A, B }\nfun f(x: F) = when (x) { F.A, F.B, 0 as F -> 1 }", exhaustive)
+}

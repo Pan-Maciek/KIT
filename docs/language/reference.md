@@ -251,10 +251,10 @@ val c = -1 as? UInt64           // ULong?, null: no bit reinterpretation
 val d = b as? Int4 ?: -8        // Int4, -8: 8 is above 7
 ```
 
-A constrained target takes no other operand, and there is no `as UInt3?`: use
-`as?`. An `Any` operand with a standard target is still a type test of the box
-(`x as Int`), never a numeric conversion. An operand that a smart cast has made
-an integer converts its value, whatever the target:
+Numeric enum operands convert through their backing values. Use `as?` for an
+optional result such as `UInt3?`. An `Any` operand with a standard target tests
+the type of the box (`x as Int`). An operand that a smart cast has made an
+integer converts its value:
 
 ```kotlin
 if (a is Int) {                 // a: Any
@@ -498,6 +498,46 @@ enum class Op(val prec: Int) {
 
 Entries are built in order on first use. An entry's arguments can name earlier entries only; the rest of the
 initializer cannot name the enum's entries.
+
+### Numeric enums and flags
+
+```kotlin
+enum Opcode { Add, Sub, Mul, Div }                // inferred UInt2
+enum Operation : UInt2 { Add, Sub, Mul }
+enum flags Permission : UInt3 { Read, Write, Execute }
+enum flags Status : Byte { Ready = 0x01, Busy = 0x02, Error = 0x80 }
+
+val op = 3 as Operation                          // valid unnamed value
+val raw: UInt2 = op.raw
+val flags = Permission.Read or Permission.Execute
+println(flags)                                   // Permission(0x5)
+println(flags.inv())                             // Write
+```
+
+The backing type is an unsigned integer. Each declaration has at least one entry
+and takes no type parameters. Implicit enum tags start at zero and increment from
+the previous entry. Implicit flag masks start at 1 and shift left one bit from
+the previous entry. Use `= expression` for an explicit unsigned integer constant.
+Flags must name distinct nonzero single bits. The compiler infers the smallest
+width that covers the declared values when the backing type is omitted.
+
+Every bit pattern of the backing width is valid. Integer casts to and from an enum
+check the mathematical range. `as` throws `ArithmeticException` on overflow and
+`as?` returns `null`. Use `truncate<T>(value)` to keep the low bits or use
+conversion methods such as `op.toInt()` to convert with the backing type's
+integer conversion rules. Equality and hashing use the raw bits. `toString()`
+and `stringOf` print the entry name, with decimal fallback for enums and
+hexadecimal fallback for flags.
+
+Only flags support `or`, `and`, `xor` and `inv()`. The result has the same
+flag type and `inv()` flips just the bits inside the backing width. Both forms
+retain their own types in collections, nullable values, and boxes.
+
+A `when` expression needs `else` unless its arms cover every possible bit
+pattern, plus `null` for a nullable subject. The four named `Opcode` tags cover
+its domain. The three named `Operation` tags leave a fourth pattern for the
+fallback or an explicit arm such as `3 as Operation`. A 64-bit backing always
+requires `else`.
 
 ## 10. Generics & lambdas
 

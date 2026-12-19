@@ -196,6 +196,8 @@ class BranchChecker(val body: BodyChecker) {
         var hasFalse = false
         var coveredNull = false
         val coveredEnums = HashSet<Int>()
+        // Numeric enum subjects: the distinct values the branches name.
+        val coveredTags = HashSet<ULong>()
         val coveredSealed = HashSet<ClassSym>()
         // Error subjects: the errors the branches so far take.
         val errorSubject: SemType? = if (subject != null && isErrorType(subject)) tc.nonNull(subject) else null
@@ -206,6 +208,8 @@ class BranchChecker(val body: BodyChecker) {
         val isSealedSub = subjectCls != null && subjectCls.isSealed
         val isObjectSub = subjectCls != null && subjectCls.isObject()
         val isClosedSub = isSealedSub || isObjectSub
+        var numericCls: ClassSym? = null
+        if (subject is StructType && subject.cls.numeric != null) numericCls = subject.cls
         var result: SemType? = null
         var allNothing = true
         var next = scopes.fnState().facts.copy()
@@ -290,6 +294,9 @@ class BranchChecker(val body: BodyChecker) {
                             checker.narrowNonNull(scopes.fnState().facts, subjectLocal)
                             checker.narrowNonNull(condTrue, subjectLocal)
                         }
+                    } else if (numericCls != null) {
+                        val tag = numericPattern(ce, numericCls)
+                        if (tag != null) coveredTags.add(tag.toULong())
                     } else if (isEnumSub && ce is MemberExpr) {
                         val eg = ce.enumRef
                         if (eg != null && eg.owner === subjectCls && !eg.isEntries()) {
@@ -327,6 +334,10 @@ class BranchChecker(val body: BodyChecker) {
 
         val enumExh = isEnumSub && coveredEnums.size() == subjectCls!!.enumEntries.size() && (!subject!!.nullable ||
             coveredNull)
+        // A numeric enum holds any pattern of its width: no number of entries covers 64 bits.
+        val numericExh = numericCls != null && numericCls.numeric!!.width < 64 &&
+            coveredTags.size().toULong() == (1uL shl numericCls.numeric!!.width) && (!subject!!.nullable ||
+            coveredNull)
         val sealedExh = isClosedSub && isSealedCovered(subjectCls!!, coveredSealed) && (!subject!!.nullable ||
             coveredNull)
         var uncaught = ""
@@ -352,7 +363,7 @@ class BranchChecker(val body: BodyChecker) {
             }
             uncaught = sb.toString()
         }
-        val exhaustive = hasElse || (hasTrue && hasFalse) || enumExh || sealedExh || errorExh || lenient
+        val exhaustive = hasElse || (hasTrue && hasFalse) || enumExh || numericExh || sealedExh || errorExh || lenient
         if (!exhaustive) {
             val jf = joined
             joined = if (jf != null) checker.intersectFacts(jf, next) else next

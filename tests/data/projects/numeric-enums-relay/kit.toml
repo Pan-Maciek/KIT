@@ -1,0 +1,7 @@
+[module]
+name = "numeric-enums-relay"
+version = "0.1.0"
+kind = "library"
+
+[dependencies]
+numeric-enums-lib = { path = "../numeric-enums-lib" }

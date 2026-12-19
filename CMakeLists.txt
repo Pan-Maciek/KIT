@@ -442,6 +442,8 @@ kit_k_test(project_widths "^${KIT_WIDTHS_OUTPUT}$" run ${KIT_PROJECTS}/widths-ap
 add_test(NAME project_widths_bundle COMMAND ${CMAKE_COMMAND} -DKIT=${KIT_BIN} -DPROJECTS=${KIT_PROJECTS}
   -DWORK=${CMAKE_CURRENT_BINARY_DIR}/bundles-widths -DMODE=widths -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bundle_project.cmake)
 set_tests_properties(project_widths_bundle PROPERTIES PASS_REGULAR_EXPRESSION "^${KIT_WIDTHS_OUTPUT}exit 0\n$")
+add_test(NAME project_numeric_enums COMMAND ${CMAKE_COMMAND} -DKIT=${KIT_BIN} -DPROJECTS=${KIT_PROJECTS}
+  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/numeric-enum-project -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/numeric_enum_project.cmake)
 foreach(bad cycle rename internal)
   set(dir ${KIT_PROJECTS}/bad-${bad})
   if(bad STREQUAL "cycle")

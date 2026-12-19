@@ -1,0 +1,7 @@
+[module]
+name = "numeric-enums-app"
+kind = "app"
+
+[dependencies]
+numeric-enums-lib = { path = "../numeric-enums-lib" }
+numeric-enums-relay = { path = "../numeric-enums-relay" }

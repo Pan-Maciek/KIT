@@ -455,6 +455,11 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
         }
         out.text(visibility(cd.isPrivate, cd.isInternal))
         val name = unqualified(cd.name)
+        val numeric = cd.numeric
+        if (numeric != null) {
+            out.add(numericEnum(cd, name, numeric))
+            return out.toDoc()
+        }
         if (cd.isError) {
             out.text(if (cd.isErrorObject) "error object " else "error class ")
             out.text(name)
@@ -569,6 +574,56 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
                 out.add(dGroup(next.toDoc()))
             }
         }
+    }
+
+    private fun numericEntry(entry: NumericEntryDecl): Doc {
+        val value = entry.value ?: return dText(entry.name)
+        val out = DocList()
+        out.text("${entry.name} =")
+        out.add(exprs.assigned(value))
+        return out.toDoc()
+    }
+
+    // `enum [flags] Name [: Backing] { ... }`: on one line if it fits, else as many entries to a line as fit.
+    private fun numericEnum(cd: ClassDecl, name: String, numeric: NumericEnumDecl): Doc {
+        val out = DocList()
+        out.text(if (numeric.isFlags) "enum flags " else "enum ")
+        out.text(name)
+        val backing = numeric.backing
+        if (backing != null) out.text(" : ${typeText(backing)}")
+        out.text(" {")
+        val entries = numeric.entries
+        val rbrace = cd.rbrace.start
+        comments.lineEnd(if (entries.isEmpty()) rbrace else entries[0].loc.start, out)
+        val inner = DocList()
+        for (i in 0..<entries.size()) {
+            val e = entries[i]
+            if (i == 0) {
+                comments.leadingCommentsBefore(e.loc.start, inner, false)
+                inner.add(numericEntry(e))
+                continue
+            }
+            inner.text(",")
+            if (comments.hasBefore(e.loc.start)) {
+                comments.leadingCommentsBefore(e.loc.start, inner, false)
+                inner.add(numericEntry(e))
+            } else {
+                val next = DocList()
+                next.line()
+                next.add(numericEntry(e))
+                inner.add(dGroup(next.toDoc()))
+            }
+        }
+        comments.dangling(rbrace, inner)
+        if (!inner.isEmpty()) {
+            val lines = DocList()
+            lines.line()
+            lines.add(inner.toDoc())
+            out.add(dIndent(lines.toDoc()))
+            out.line()
+        }
+        out.text("}")
+        return dGroup(out.toDoc())
     }
 
     private fun classBody(cd: ClassDecl, className: String): Doc {

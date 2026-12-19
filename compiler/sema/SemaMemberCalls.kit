@@ -118,6 +118,9 @@ class MemberCallChecker(val body: BodyChecker) {
         var c = checker.classOf(base)
         // A method std declares on a primitive; its builtin methods are below.
         if (c == null && (!rt.nullable || m.safe)) c = checker.primitiveClassWith(base, m.name)
+        val numeric = c?.numeric
+        if (numeric != null && !rt.isError() && (isFlagOp(m.name) || isIntegerConversion(m.name)))
+            return checkNumericEnumCall(m, rt, c!!, numeric)
         if (c != null && !rt.isError()) {
             val ms = checker.methodsNamed(c, m.name)
             if (ms.size() > 1) {
@@ -346,6 +349,61 @@ class MemberCallChecker(val body: BodyChecker) {
         else
             checker.error(m.nameLoc, "unresolved reference '$n' on ${rt.name()}")
         return tc.errorT
+    }
+
+    private fun isFlagOp(n: String): Boolean = n == "and" || n == "or" || n == "xor" || n == "inv"
+
+    private fun isIntegerConversion(n: String): Boolean {
+        val b = conversionBuiltin(n)
+        return b != null && b != Builtin.ToDouble
+    }
+
+    // `toInt()` and the other integer conversions of a numeric enum value, and `and`, `or`, `xor` and `inv()`
+    // of flags.
+    private fun checkNumericEnumCall(m: MemberCallExpr, rt: SemType, c: ClassSym, numeric: NumericEnum): SemType {
+        val pt = tc.nonNull(rt)
+        val n = m.name
+        val flagOp = isFlagOp(n)
+        val before = if (m.safe && !m.args.isEmpty()) scopes.fnState().facts.copy() else null
+        for (a in m.args) {
+            body.checkExpr(a, if (flagOp) pt else null)
+            if (a.mutates) m.mutates = true
+        }
+        if (before != null) scopes.fnState().facts = checker.intersectFacts(before, scopes.fnState().facts)
+        if (rt.nullable && !m.safe) {
+            body.nullableReceiverError(m.nameLoc, rt)
+            return tc.errorT
+        }
+        if (flagOp && !numeric.isFlags) {
+            checker.error(m.nameLoc, "'$n' is only defined for 'enum flags', not for the enum '${c.name}'")
+            return tc.errorT
+        }
+        if (!m.typeArgs.isEmpty()) {
+            checker.error(m.nameLoc, "'$n' does not take type arguments")
+            return tc.errorT
+        }
+        val arity = if (n == "and" || n == "or" || n == "xor") 1 else 0
+        if (m.args.size() != arity) {
+            checker.error(m.nameLoc, "'$n' expects $arity argument${if (arity == 1) "" else "s"}")
+            return tc.errorT
+        }
+        if (arity == 1) {
+            if (m.args[0].type.isError() || !body.require(m.args[0], pt)) return tc.errorT
+            if (m.args[0].type.isNothing() && !m.safe) return tc.nothingT
+        }
+        if (flagOp) {
+            m.builtin = if (n == "and") Builtin.And else if (n == "or") Builtin.Or else if (n == "xor") Builtin.Xor
+                else Builtin.Inv
+            return primitiveResult(m, pt)
+        }
+        var conversion = conversionBuiltin(n)!!
+        if (n == "toByte" && checker.prog.usesSignedByte(m.nameLoc.fileId)) {
+            checker.error(m.nameLoc, "'toByte()' changed from signed toInt8() to unsigned toUInt8() " +
+                "in edition 2026, and this module uses edition 2025: write toInt8() or toUInt8()")
+            conversion = Builtin.ToInt8
+        }
+        m.builtin = conversion
+        return primitiveResult(m, conversionResult(conversion))
     }
 
     // `x?.toLong()` on an `Int?` gives `Long?`.

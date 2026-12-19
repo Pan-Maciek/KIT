@@ -137,6 +137,7 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImgImage {
     val outStructs = ArrayList<LinkStruct>()
     val outClasses = ArrayList<LinkClass>()
     val outFunctions = ArrayList<LinkFunction>()
+    val enumBackings = HashMap<String, String>()
 
     for (part in parts) {
         for (d in part.modules) {
@@ -155,6 +156,9 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImgImage {
         }
         for (st in part.structs) {
             if (!stSet.add(st.name)) return LinkError("duplicate struct '${st.name}'")
+            val suffix = st.name.indexOf(numericEnumIrSuffix)
+            if (suffix >= 0) enumBackings[st.name.substring(0, suffix)] =
+                st.name.substring(suffix + numericEnumIrSuffix.length)
             outStructs.add(LinkStruct(st.name, st.size, st.align, st.equalsFn, st.hashFn, st.fields, st.meta, st.typeParams))
         }
         for (c in part.classes) {
@@ -191,6 +195,7 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImgImage {
         }
     }
 
+    if (!enumBackings.isEmpty()) try checkEnumBackings(parts, enumBackings)
     try linkProgram(outModules, outGlobals, outStructs, outClasses, outFunctions)
     try checkModules(outModules, outGlobals, outStructs, outClasses, outFunctions)
 
@@ -230,6 +235,20 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImgImage {
         finalStructs,
         finalFunctions
     )
+}
+
+// The type table includes the types nested in signatures, fields and generic arguments.
+private fun checkEnumBackings(parts: ArrayList<ImgImage>, backings: HashMap<String, String>): LinkError!Unit {
+    for (part in parts) for (t in part.types) {
+        if (t !is IrStructType) continue
+        val suffix = t.name.indexOf(numericEnumIrSuffix)
+        if (suffix < 0 || t.name.indexOf('<') >= 0) continue
+        val base = t.name.substring(0, suffix)
+        val actual = backings[base] ?: continue
+        val expected = t.name.substring(suffix + numericEnumIrSuffix.length)
+        if (expected != actual)
+            return LinkError("incompatible backing width for numeric enum '$base': expected $expected, found $actual")
+    }
 }
 
 private fun fromImgClass(c: ImgClass): LinkClass {

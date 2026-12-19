@@ -586,6 +586,21 @@ class EnumRef(val owner: ClassSym, val ordinal: Int, val loc: SourceLoc) {
     fun isEntries(): Boolean = ordinal < 0
 }
 
+// A numeric `enum` or `enum flags`: a struct whose one field `raw`, of type `backing`, holds any `width`-bit
+// pattern, named or not. `entries` are the named ones, without those in error.
+class NumericEnum(val isFlags: Boolean, val width: Int, val backing: SemType) {
+    val entries = ArrayList<NumericEntryRef>()
+    val byName = HashMap<String, NumericEntryRef>()
+
+    // The bits a value can have.
+    fun mask(): Long = -1L ushr (64 - width)
+}
+
+// The numeric enum `t` is a value of, or null (also for `E?`).
+internal fun numericEnumOf(t: SemType): NumericEnum? = if (t is StructType && !t.nullable) t.cls.numeric else null
+
+class NumericEntryRef(val owner: ClassSym, val name: String, val tag: Long, val loc: SourceLoc)
+
 // Whether two methods take the same parameter types.
 // Whether `a` and `b` take the same parameters. Generic methods' own type parameters match by position.
 fun sameParams(a: FunSym, b: FunSym): Boolean {
@@ -901,6 +916,7 @@ class ClassSym(
     // and passes none of their arguments: the delegate owns that state.
     val delegations = ArrayList<DelegationSym>()
     val delegatedVia = HashMap<ClassSym, ArrayList<PropSym>>()
+    var numeric: NumericEnum? = null
     val enumEntries = ArrayList<EnumRef>()
     val enumEntriesByName = HashMap<String, EnumRef>()
     var supertypesResolved = false

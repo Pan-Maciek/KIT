@@ -168,6 +168,14 @@ class DeclParser(private val parser: Parser) {
             val isTrait = c.at(Tk.Ident) && c.cur().text == "trait" && c.peek(1).kind == Tk.Ident
             if (!mods.layout.isEmpty() && !isStruct) {
                 c.fail("'@StructLayout' is only allowed on structs")
+            } else if (startsNumericEnum(c, 0)) {
+                if (mods.isExternal || !mods.bindingName.isEmpty() || mods.isEnum ||
+                    mods.isSealed || mods.isOverride || mods.isFinal || mods.isOperator ||
+                    mods.isLateinit || mods.isInline || mods.isTest) {
+                    c.fail("invalid modifier on enum declaration")
+                } else {
+                    addClass(file, parser.classes.parseNumericEnum(mods))
+                }
             } else if (startsErrorDecl(c, 0)) {
                 if (mods.isExternal || !mods.bindingName.isEmpty() || mods.isEnum ||
                     mods.isSealed || mods.isOverride || mods.isFinal) {

@@ -214,6 +214,55 @@ class ClassParser(private val parser: Parser) {
         return cd
     }
 
+    // `enum [flags] Name [: Backing] { A, B = 2 }`, at the `enum`: a struct whose field `raw` the checker adds,
+    // as its type may follow from the entries.
+    internal fun parseNumericEnum(mods: DeclMods): ClassDecl {
+        val kwLoc = c.cur().loc
+        c.advance()  // 'enum'
+        val isFlags = c.cur().text == "flags" && c.peek(1).kind == Tk.Ident
+        if (isFlags) c.advance()
+        val name = c.expect(Tk.Ident, "(enum name)")
+        if (!c.failed() && c.at(Tk.Lt)) c.fail("numeric enums cannot have type parameters")
+        var backing: TypeNode? = null
+        if (!c.failed() && c.at(Tk.Colon)) {
+            c.advance()
+            backing = parser.types.parseType()
+        }
+        val entries = ArrayList<NumericEntryDecl>()
+        var lbrace = noSpan()
+        var rbrace = noSpan()
+        if (!c.failed()) {
+            lbrace = c.cur().loc
+            c.expect(Tk.LBrace, "to open the enum body")
+            c.pushNl(true)
+            while (!c.at(Tk.RBrace) && !c.at(Tk.Eof) && !c.failed()) {
+                val ename = c.expect(Tk.Ident, "(enum entry name)")
+                var value: Expr? = null
+                if (!c.failed() && c.at(Tk.Assign)) {
+                    c.advance()
+                    value = parser.exprs.parseExpr()
+                }
+                if (ename.kind == Tk.Ident) entries.add(NumericEntryDecl(ename.text, ename.loc, c.peek(-1).loc, value))
+                if (c.failed() || !c.at(Tk.Comma)) break
+                c.advance()
+            }
+            if (!c.failed()) {
+                rbrace = c.cur().loc
+                c.expect(Tk.RBrace, "to close the enum body")
+            }
+            c.popNl()
+        }
+        val cd = ClassDecl(
+            declName(name), name.loc, ArrayList<TypeParam>(), mods.isPrivate, false, false,
+            ArrayList<CtorParam>(), ArrayList<SuperTypeEntry>(), ArrayList<EnumEntryDecl>(), ArrayList<ClassMember>()
+        )
+        cd.isInternal = mods.isInternal
+        cd.isStruct = true
+        cd.numeric = NumericEnumDecl(isFlags, backing, entries)
+        noteExtent(cd, mods, kwLoc, BodyBraces(lbrace, rbrace))
+        return cd
+    }
+
     // `object Name [: Traits] [{ ... }]`: a class with one instance (docs/design/objects.md).
     internal fun parseObject(mods: DeclMods): ClassDecl {
         val kwLoc = c.expect(Tk.KwObject, "").loc

@@ -51,17 +51,28 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
 
     // Kinds whose values a `switch` scrutinee may have (docs/internals/ir.md): i32/u32,
     // char and the narrower integers (widened into those 32-bit forms), and an
-    // enum, which switches on its ordinal.
+    // enum, which switches on its ordinal, or a numeric enum, on its value.
     private fun isSwitchScalar(t: SemType): Boolean = when (t.kind) {
         SemTypeKind.Int, SemTypeKind.Char, SemTypeKind.Int8, SemTypeKind.UInt8,
         SemTypeKind.Short, SemTypeKind.UShort, SemTypeKind.UInt -> true
         SemTypeKind.Class -> !t.nullable && (t as ClassType).cls.isEnum
+        SemTypeKind.Struct -> {  // a numeric enum of up to 32 bits switches on its `raw`
+            val numeric = numericEnumOf(t)
+            numeric != null && numeric.width <= 32
+        }
         else -> false
     }
 
     // The i32 key of a constant `when` condition on a subject of type
     // `subType`, or null if the condition is not one `switch` can take.
     private fun switchKeyOf(e: Expr, subType: SemType): SwitchKey? {
+        if (subType.isKind(SemTypeKind.Struct)) {
+            if (e is MemberExpr) {
+                val entry = e.numericRef
+                if (entry != null) return SwitchKey(entry.tag.toInt())
+            }
+            return null
+        }
         if (subType.isKind(SemTypeKind.Class)) {
             if (e is MemberExpr) {
                 val g = e.enumRef
@@ -123,7 +134,9 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         plan: ArrayList<ArrayList<Int>>
     ) {
         var subReg = subRegIn
-        if (subType.isKind(SemTypeKind.Class)) {
+        if (subType is StructType) {
+            subReg = lowerer.builtins.emitRaw(subType.cls, subReg)
+        } else if (subType.isKind(SemTypeKind.Class)) {
             val ord = out.temp(IrPrim.I32)
             lowerer.places.emitFieldLoad(ord, subReg, (subType as ClassType).cls.propsByName["ordinal"]!!)
             subReg = ord

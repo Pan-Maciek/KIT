@@ -395,6 +395,9 @@ class ExprChecker(val body: BodyChecker) {
         e.targetType = tt
         // A statically known integer, also by a smart cast, has no box to test: convert its value.
         if (st.isInteger() && tt.isInteger()) return integerCast(e, tt)
+        // So do the conversions between integers and numeric enums.
+        if (st.isInteger() && numericEnumOf(tt) != null) return integerCast(e, tt)
+        if (numericEnumOf(st) != null && tt.isInteger()) return integerCast(e, tt)
         ot = boxOperand(e.operand, st)
         val p = checkTypeTest("as", e.loc, e.target.loc, ot, tt)
         if (p != null) return p
@@ -422,7 +425,7 @@ class ExprChecker(val body: BodyChecker) {
                 (if (e.safe) "" else "; 'as?' returns ${tt.name()}"))
             return tc.errorT
         }
-        if (!ot.isInteger()) {
+        if (!ot.isInteger() && numericEnumOf(ot) == null) {
             checker.error(e.loc, "'$kw ${tt.name()}' requires a non-nullable integer operand, found ${ot.name()}")
             return tc.errorT
         }

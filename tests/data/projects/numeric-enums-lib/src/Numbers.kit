@@ -1,0 +1,14 @@
+package numbers
+
+import kit.collection.*
+
+enum Operation : UInt2 { Add, Sub, Mul }
+enum flags Permission : UInt3 { Read, Write, Execute }
+
+fun store(op: Operation, permission: Permission): ArrayList<Operation> {
+    val result = ArrayList<Operation>()
+    val permissions = HashMap<Operation, Permission>()
+    permissions[op] = permission
+    if (permissions[op] == permission) result.add(op)
+    return result
+}

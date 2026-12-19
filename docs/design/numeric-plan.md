@@ -91,15 +91,15 @@ Division, remainder and shifts follow the [numeric rules](numeric-types.md#width
 
 ## N3. Numeric enums and flags
 
-Extend parsing, formatting, symbol lookup and exhaustiveness checking alongside
-existing enum classes. Implement nominal identity, inferred widths, explicit
-tags and masks, conversions and flag operators. Carry unnamed patterns through
-serialization, generic storage and matching. Include backing changes in module
-interface compatibility.
+**Implemented.** Numeric enums and flags are nominal structs with a single
+unsigned field in image v33. The semantic declaration records the backing type,
+logical width, and named patterns. Packed layout can use that logical width
+even when the ordinary struct occupies a larger storage unit.
 
-**Exit:** a three-tag two-bit value of 3 reaches `else` and round-trips. Four
-distinct two-bit tags need no fallback. Test sparse tags, missing fallback,
-duplicate tags, overlapping masks, unknown flag bits and a 64-bit domain.
+Language tests cover exhaustive two-bit matches, unnamed tags, unknown flag
+bits, and 64-bit backings. Module tests round-trip unnamed patterns through a
+linked image and reject library replacements that change the width used by a
+prebuilt consumer. See [numeric enums and flags](numeric-types.md#numeric-enums-and-flags).
 
 ## N4. Compute packed layouts before emitting code
 

@@ -1,0 +1,13 @@
+import kit.core.*
+import numbers.*
+import relay.*
+
+fun main() {
+    val op = relayOperation(3 as Operation)
+    val mask = Permission.Read or Permission.Execute
+    val returned = relayPermission(arrayOf<Permission?>(mask, null))
+    val boxed: Any = store(op, returned[0]!!)[0]
+    println(boxed as Operation)
+    println(stringOf(returned[0]))
+    println(returned[1] == null)
+}

@@ -475,6 +475,11 @@ the GC finds every reference slot from the layout alone. `ref.view` cannot view
 bytes as such a struct. `ref.field` on a struct-typed field gives a
 `byref<struct<S>>`.
 
+The compiler lowers numeric enums and flags to structs with a single unsigned
+field, `raw`. Their nominal IR names include the backing width (for example
+`Operation$enum.u2`) so references in separate module parts carry the width
+even in signatures that merely pass values along.
+
 A struct with its own equality names the functions after its fields:
 
 ```
