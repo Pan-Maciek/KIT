@@ -667,10 +667,16 @@ primitives are built in. `==` uses `operator fun equals` (below). Not supported:
 |----------|---------|
 | any integer | `toInt8()`, `toShort()`, `toInt()`, `toLong()`, `toUByte()`, `toUShort()`, `toUInt()`, `toULong()`, `toDouble()` |
 | `Double` | `toInt()`, `toLong()`, `toUInt()`, `toULong()`, `toDouble()` |
-| `Int`, `Long`, `UInt`, `ULong` | `inv()`; infix `and or xor` (same type), `shl shr` and, if signed, `ushr` (shift count is `Int`) |
+| `Int`, `Long`, `UInt`, `ULong`, constrained integers | `inv()`; infix `and or xor` (same type), `shl shr` and, if signed, `ushr` (shift count is `Int`) |
 | `Boolean` | `not()`; infix `and or xor` (not short-circuiting) |
 | `String` | `length` (byte length) |
 | arrays | `size`, `lastIndex`, `indices` (in `for`) |
+
+For [constrained integer locals](reference.md), arithmetic wraps at the declared
+width N. Division truncates toward zero, including a wrapped result for the
+signed minimum divided by −1. The remainder in that case is zero. Shift counts
+are reduced modulo N into 0 through N−1 before shifting. Use `truncate<IntN>(x)`
+or `truncate<UIntN>(x)` with a concrete width to retain the low N bits.
 
 `Double` to integer conversions truncate toward zero and saturate, with NaN
 becoming 0 (as on the JVM).

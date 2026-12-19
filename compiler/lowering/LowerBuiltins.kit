@@ -330,6 +330,49 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
         }
     }
 
+    // Reduce an Int count modulo the logical width, before converting to
+    // the carrier. Correct a negative remainder without negating Int.MIN_VALUE.
+    private fun widthShiftCount(arg: Expr, width: Int): String {
+        val n = lowerer.lower(arg)
+        val count = out.temp(IrPrim.I32)
+        if ((width and (width - 1)) == 0) {
+            out.eBinaryImm(irOp(Opcode.And, TypeKind.I32), count, n, IrIntImm((width - 1).toLong()))
+        } else {
+            val w = IrIntImm(width.toLong())
+            val adjust = out.temp(IrPrim.I32)
+            out.eBinaryImm(irOp(Opcode.Rem, TypeKind.I32), count, n, w)
+            out.eBinaryImm(irOp(Opcode.Shr, TypeKind.I32), adjust, count, IrIntImm(31L))
+            out.eBinaryImm(irOp(Opcode.And, TypeKind.I32), adjust, adjust, w)
+            out.eBinary(irOp(Opcode.Add, TypeKind.I32), count, count, adjust)
+        }
+        return count
+    }
+
+    private fun emitWidthShift(m: MemberCallExpr, r: String, dst: String, t: WidthType) {
+        val op = bitwiseOp(m.builtin, t.kind)
+        val arg = m.args[0]
+        var src = r
+        if (m.builtin == Builtin.Ushr) {
+            // Logical right shift must not pull the carrier's sign bits in.
+            src = out.temp(t)
+            out.eBinaryImm(irOp(Opcode.And, arithMod(t.kind)), src, r, IrIntImm(-1L ushr (64 - t.width)))
+        }
+        if (arg is IntLitExpr) {
+            val w = t.width.toLong()
+            val n = (arg.signedValue() % w + w) % w
+            out.eBinaryImm(op, dst, src, IrIntImm(n))
+        } else {
+            val n = widthShiftCount(arg, t.width)
+            val count = if (t.kind == SemTypeKind.Int) n else out.temp(t)
+            if (t.kind == SemTypeKind.UInt) emitToUInt(count, n, SemTypeKind.Int)
+            else if (t.kind == SemTypeKind.ULong) emitToULong(count, n, SemTypeKind.Int)
+            else if (t.kind == SemTypeKind.Long) emitToLong(count, n, SemTypeKind.Int)
+            out.eBinary(op, dst, src, count)
+        }
+        // A zero-count ushr must restore sign extension too.
+        if (m.builtin != Builtin.Shr) out.wrapWidth(dst, t)
+    }
+
     internal fun emitPrimitiveCall(m: MemberCallExpr, r: String, dst: String) {
         val k = m.receiver.type.kind
         if (dst.isEmpty()) {
@@ -359,6 +402,11 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                 val op = bitwiseOp(m.builtin, k)
                 val arg = m.args[0]
                 val shift = m.builtin == Builtin.Shl || m.builtin == Builtin.Shr || m.builtin == Builtin.Ushr
+                val t = m.receiver.type
+                if (shift && t is WidthType) {
+                    emitWidthShift(m, r, dst, t)
+                    return
+                }
                 // The shift count is an Int; the op wants its own type.
                 if (shift && k != SemTypeKind.Int && literalImm(arg) == null) {
                     val count = out.temp(opType(k))

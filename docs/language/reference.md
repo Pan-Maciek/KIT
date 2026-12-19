@@ -156,10 +156,26 @@ increment and decrement wraps at the declared width. Bitwise `and`, `or`,
 an integer to an integer type, retaining the low bits and extending negative
 inputs with sign bits when widening.
 
+Division rounds toward zero. A nonzero remainder has the sign of the
+dividend. The minimum signed value divided by −1 wraps to itself with
+remainder zero. Both `/` and `%` throw `ArithmeticException` for a zero divisor.
+
+For a constrained width N, `shl`, `shr` and signed-only `ushr` take an `Int`
+count reduced modulo N into 0 through N−1. For example, shifting by −1
+means shifting by N−1. Left shifts discard bits beyond N. Right shifts
+extend the sign for signed `shr` and fill with zeros for unsigned `shr` and
+signed `ushr`. The result keeps its original type.
+
+```kotlin
+val x: Int3 = -2       // bits 110
+val a = x shr 1        // -1 (111)
+val b = x ushr 1       //  3 (011)
+val c = x shl 3        // -2 (110)
+```
+
 Convert to a standard integer before passing a value across a function
 boundary, capturing it, boxing it or storing it in a collection. Nonstandard
-widths currently exclude fields, nullable types, division, remainder, shifts,
-ranges and checked numeric casts.
+widths currently exclude fields, nullable types, ranges and checked numeric casts.
 
 ```kotlin
 val dec = 1_000_000                 // Int (or Long if > Int range)

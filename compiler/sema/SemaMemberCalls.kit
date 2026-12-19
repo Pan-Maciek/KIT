@@ -284,10 +284,6 @@ class MemberCallChecker(val body: BodyChecker) {
             return tc.errorT
         }
         val pt = tc.nonNull(rt)
-        if (pt is WidthType && isShift) {
-            checker.error(m.nameLoc, "unsupported operation '$n' on ${pt.name()}")
-            return tc.errorT
-        }
         val isCh = pt.isKind(SemTypeKind.Char)
         val conversion = conversionBuiltin(n)
         if (conversion != null) {

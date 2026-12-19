@@ -39,7 +39,7 @@ Resolve width names in `compiler/syntax/` and `compiler/sema/`. Carry logical
 width and signedness through module signatures, constant evaluation, lowering
 and verification. Specify the [image](../internals/image.md) compatibility
 strategy before erasing widths into standard carriers. Reject unsupported
-generic, boxing and overload cases. Settle cast faults, division and shifts.
+generic, boxing and overload cases. Settle cast faults.
 Lower wrapping operations, checked casts, nullable casts and explicit truncation.
 Integrate range facts with [proofs](proofs.md) after correctness is established.
 
@@ -60,8 +60,8 @@ Before admitting fields or signatures, version the IR and image to preserve
 logical width and signedness in layout and interface identity. Validate
 widths against carrier types and effective storage sizes during linking and
 verification. Require normalization at untrusted boundaries before relying
-on any range fact. Checked casts, shift and division rules and cross-module
-tests remain open.
+on any range fact. Checked casts and cross-module tests remain open.
+Division, remainder and shifts follow the [numeric rules](numeric-types.md#widths-arithmetic-and-conversions).
 
 ## N3. Numeric enums and flags
 

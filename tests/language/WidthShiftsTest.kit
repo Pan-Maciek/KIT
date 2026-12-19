@@ -1,0 +1,48 @@
+package language.width_shifts
+
+import kit.core.*
+import kit.test.*
+
+private fun checkShift3(n: Int) {
+    val count = (n % 3 + 3) % 3
+    val negative: Int3 = -3
+    val positive: UInt3 = 5
+    val left = 5 shl count and 7
+    val right = 5 shr count
+    assertThat((negative shl n).toInt()).isEqualTo(if (left >= 4) left - 8 else left)
+    assertThat((negative shr n).toInt()).isEqualTo(-3 shr count)
+    assertThat((negative ushr n).toInt()).isEqualTo(if (right >= 4) right - 8 else right)
+    assertThat((positive shl n).toInt()).isEqualTo(left)
+    assertThat((positive shr n).toInt()).isEqualTo(right)
+}
+
+@Test
+fun constrainedShiftCounts() {
+    for (n in -10..10) checkShift3(n)
+    checkShift3(-2147483648)
+    checkShift3(2147483647)
+    val x: Int3 = -3
+    assertThat((x ushr 3).toInt()).isEqualTo(-3)
+    assertThat((x ushr -1).toInt()).isEqualTo(1)
+    assertThat((x shl 4).toInt()).isEqualTo(2)
+    val one: Int1 = -1
+    var i = 9
+    assertThat((one ushr i++).toInt()).isEqualTo(-1)
+    assertThat(i).isEqualTo(10)
+    var source: Int3 = 1
+    val shifted = source shl (source++).toInt()
+    assertThat(shifted.toInt()).isEqualTo(2)
+    assertThat(source.toInt()).isEqualTo(2)
+}
+
+@Test
+fun constrainedWideShifts() {
+    val signed: Int63 = -4611686018427387904
+    val wide: UInt33 = 4294967296
+    val n = 64
+    assertThat((signed ushr n).toLong()).isEqualTo(2305843009213693952L)
+    assertThat((signed shr n).toLong()).isEqualTo(-2305843009213693952L)
+    assertThat((wide shr n).toLong()).isEqualTo(2L)
+    assertThat((wide shl 33).toLong()).isEqualTo(4294967296L)
+    assertThat((wide shl 34).toLong()).isEqualTo(0L)
+}

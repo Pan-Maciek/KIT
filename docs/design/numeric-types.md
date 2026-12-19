@@ -54,8 +54,13 @@ val e = truncate<UInt3>(value) // low three bits
 - Checked conversions test the mathematical input before narrowing. Explicit
   truncation interprets retained bits with the destination signedness.
   The three spellings above are provisional. Treat truncation as an intrinsic.
-  Settle the precise fault, shift counts and signed division overflow before
-  enabling those operations. Preserve existing divide-by-zero behavior.
+  The checked-cast fault remains open.
+- Constrained division truncates toward zero and wraps the signed minimum
+  divided by −1. Its remainder is zero. Zero divisors still throw
+  `ArithmeticException`. Reduce an `Int` shift count modulo the logical
+  width into 0 through N−1, including for negative counts. This agrees with
+  the existing count masks for power-of-two widths. For signed `ushr`, zero-fill
+  from bit N−1 and interpret the result again as a signed N-bit value.
 - Reuse [proofs](proofs.md) to remove proven checks. Account for wrap in code
   arithmetic even when specifications use mathematical integers. A range
   guarantee cannot depend on optional analysis. Mask packed loads and validate

@@ -1,0 +1,69 @@
+package language.width_division
+
+import kit.core.*
+import kit.test.*
+
+private fun checkSignedDivision(n: Int, d: Int) {
+    val dividend = truncate<Int7>(n)
+    val divisor = truncate<Int7>(d)
+    val quotient = dividend / divisor
+    val remainder = dividend % divisor
+    val expected = if (n == -64 && d == -1) -64 else n / d
+    assertThat(quotient.toInt()).isEqualTo(expected)
+    assertThat(remainder.toInt()).isEqualTo(n % d)
+}
+
+@Test
+fun signedWidthDivision() {
+    for (n in -64..63) {
+        for (d in -64..63) {
+            if (d != 0) checkSignedDivision(n, d)
+        }
+    }
+
+    // The quotient wraps before it enters the outer division.
+    val chain: Int3 = -4 / -1 / 2
+    val rem: Int3 = -4 % 3
+    assertThat(chain.toInt()).isEqualTo(-2)
+    assertThat(rem.toInt()).isEqualTo(-1)
+    var wide: Int63 = -4611686018427387904
+    wide /= -1
+    assertThat(wide.toLong()).isEqualTo(-4611686018427387904L)
+    wide %= -1
+    assertThat(wide.toLong()).isEqualTo(0L)
+}
+
+@Test
+fun unsignedWidthDivision() {
+    var small: UInt3 = 7
+    small /= 2
+    assertThat(small.toInt()).isEqualTo(3)
+    small %= 2
+    assertThat(small.toInt()).isEqualTo(1)
+    val wide: UInt63 = 9223372036854775807
+    val divisor: UInt63 = 4294967296
+    assertThat((wide / divisor).toLong()).isEqualTo(2147483647L)
+    assertThat((wide % divisor).toLong()).isEqualTo(4294967295L)
+}
+
+private fun widthFaults(zero: Int) {
+    var a: UInt3 = 5
+    var b: Int33 = -7
+    try {
+        a /= truncate<UInt3>(zero)
+    } catch (e: ArithmeticException) {
+        println(e.message)
+    }
+    try {
+        b %= truncate<Int33>(zero)
+    } catch (e: ArithmeticException) {
+        println(e.message)
+    }
+    assertThat(a.toInt()).isEqualTo(5)
+    assertThat(b.toInt()).isEqualTo(-7)
+}
+
+@Test
+fun widthDivisionByZero() {
+    assertThat(captureOutput { widthFaults(0) }).isEqualTo("division by zero\ndivision by zero\n")
+}
