@@ -1,8 +1,7 @@
 # kit module images and self-contained executables
 
 The prototype uses **format version 33** for every image and executable footer.
-Both readers reject any other version, except that they also read version 32 while the
-seed moves to 33. Version 1 is reserved for the stable language.
+Both readers reject any other version. Version 1 is reserved for the stable language.
 When the layout changes, rebuild images and regenerate the bootstrap seed. Version 32
 added source positions to function records; version 33 adds constrained integer widths.
 Module versions in the Modules section are independent of this format number.
@@ -218,7 +217,7 @@ recomputes every byte. It rejects missing effect bits and nonzero reserved bits.
 Older producers can conservatively set extra known bits. Inspection and fresh
 emission use the recomputed masks. An absent section conveys no guarantees.
 Linking and executable pruning discard the old table and recompute it before emission.
-The native loader skips this extension. Older version 32 images remain readable.
+The native loader skips this extension.
 
 An `instr` is a variable-length record of a compact stream (
 [ir-v2.md](../design/ir-v2.md) D6), not a copy of `kit::Instr`:

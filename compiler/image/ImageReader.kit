@@ -1062,7 +1062,7 @@ private fun decodeImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): I
     val reserved = h.u32()
     val checksum = h.u64()
 
-    if (!readsFormatVersion(version)) {
+    if (version != kFormatVersion) {
         return ImageError("unsupported image format version $version (this kit reads version $kFormatVersion)")
     }
     val checksumOk = checksum == imageChecksum(bytes)

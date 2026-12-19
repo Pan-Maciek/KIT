@@ -84,7 +84,7 @@ fun readImageResources(kimgBytes: ReadOnlyArray<UByte>): ArrayList<ImgResource>?
         return null
     }
     val version = readUInt(kimgBytes, 8)
-    if (!readsFormatVersion(version)) return null
+    if (version != kFormatVersion) return null
     val sectionCount = readUInt(kimgBytes, 16)
     val maxSections = ((kimgBytes.size - kHeaderSize) / kSectionEntrySize).toUInt()
     if (sectionCount > maxSections) return null
