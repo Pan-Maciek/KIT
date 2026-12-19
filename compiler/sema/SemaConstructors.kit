@@ -25,10 +25,21 @@ class ConstructorChecker(val body: BodyChecker) {
     private val tc: TypeContext = body.checker.prog.types
     private val scopes: BodyScopes = body.scopes
 
-    // Whether the code being checked is in a `constructor fun` (which has no `this` and no members in scope).
-    internal fun inConstructorFun(): Boolean {
-        val fn = scopes.fnState().fn
-        return fn != null && fn.isConstructorFun
+    // `name` was not found, and `built` is the class whose object the code builds (a `constructor fun` or a field
+    // initializer), which has no `this`: if `name` is one of its members, says why it cannot be used, and returns true.
+    internal fun rejectMember(built: ClassSym, name: String, loc: SourceLoc): Boolean {
+        val p = checker.findProp(built, name)
+        if (p != null && scopes.initializing() && p.owner === built && p.decl != null && p.fromTrait == null &&
+            p.decl!!.valueSym == null &&
+            !p.isLateinit() && !p.isInline() && !p.isAccessor() && p.getter == null) {
+            // A field of its own declaration that is not initialized yet.
+            checker.error(loc, "property '$name' must be initialized before it is used")
+            return true
+        }
+        if (p == null && checker.findMethod(built, name) == null && name !in built.genericMethods) return false
+        checker.error(loc, "'$name' is a member of '${built.prettyName()}' and cannot be used while it is constructed: " +
+            "it has no 'this'")
+        return true
     }
 
     // --- Calls ---
@@ -51,8 +62,8 @@ class ConstructorChecker(val body: BodyChecker) {
         }
         if (recv is NameExpr) {
             if (scopes.peekLocal(recv.name) != null) return null
-            val cc = scopes.curClass()
-            if (cc != null && !inConstructorFun() && checker.findProp(cc, recv.name) != null) return null
+            val cc = scopes.memberScope()
+            if (cc != null && checker.findProp(cc, recv.name) != null) return null
             return classNamed(checker.topKey(recv.name, recv.loc), recv.loc)
         }
         if (recv is MemberExpr && !recv.safe && body.names.isPackageRef(recv.receiver)) {
@@ -349,6 +360,58 @@ class ConstructorChecker(val body: BodyChecker) {
         collectDefaults(e, c, seen)
         e.type = c.type
         return if (bad) tc.errorT else c.type
+    }
+
+    // A primary constructor is sugar for `constructor fun new(params): C = C { field = <initializer>, ... }`: each `val`
+    // and `var` parameter is a field set to the parameter, the trait arguments are those after the colon of the class
+    // header, and the other fields run their initializers (the traits' first), all before the object exists.
+    internal fun buildCtorLiteral(fn: FunSym) {
+        val c = fn.owner!!
+        val lit = ObjectLitExpr(c.decl.loc, c.name, ArrayList<TypeNode>(), ArrayList<FieldInit>())
+        lit.cls = c
+        lit.type = c.type
+        val seen = HashSet<String>()
+        val params = c.decl.params
+        for (i in 0..<params.size()) {
+            val p = params[i]
+            if (p.kind == CtorParamKind.Plain) continue
+            val fi = FieldInit(p.name, p.loc, null)
+            fi.prop = c.propsByName[p.name]
+            val ref = NameExpr(p.loc, p.name)
+            ref.sym = fn.params[i]
+            ref.type = fn.params[i].type
+            fi.expr = ref
+            lit.fields.add(fi)
+            seen.add(p.name)
+        }
+        for (m in c.decl.members) {
+            if (m.kind != ClassMemberKind.Property) continue
+            val pd = m.prop!!
+            val init = pd.init as? CallExpr ?: continue
+            var ps: PropSym? = null
+            for (p in c.props) if (p.decl === pd && p.fromTrait == null) ps = p
+            if (ps == null || !ps.isInline()) continue
+            val fi = FieldInit(pd.name, pd.loc, init)
+            fi.prop = ps
+            fi.expr = init
+            lit.fields.add(fi)
+            seen.add(pd.name)
+            val kind = init.builtinKind()
+            if (kind != Builtin.NewArray && kind != Builtin.ArrayInit) continue
+            lit.inlineField = fi
+            lit.inlineKind = if (kind == Builtin.ArrayInit) InlineInit.SizedInit else InlineInit.Sized
+            lit.inlineArgs.add(init.args[0])
+            if (kind == Builtin.ArrayInit) lit.inlineArgs.add(init.args[1])
+        }
+        for (t in c.allInterfaces) {
+            val targs = c.traitArgs[t] ?: continue
+            if (c.isDelegated(t)) continue
+            val entry = TraitArgsInit(t.name, c.decl.loc, ArrayList<TypeNode>(), targs)
+            entry.trait = t
+            lit.traits.add(entry)
+        }
+        collectDefaults(lit, c, seen)
+        fn.ctorLit = lit
     }
 
     // The fields the literal leaves out that have an initializer: the traits' (those they extend first), then the

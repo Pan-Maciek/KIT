@@ -30,7 +30,6 @@ class LambdaChecker(val body: BodyChecker) {
         st.lambda = lam
         st.expectedRet = expRet
         if (expErrors != null || inferErrors) st.errs = FunErrors(expErrors)
-        st.ctorInitialized = saved.ctorInitialized
         st.globalInitialized = saved.globalInitialized
         for (fi in 0..<saved.facts.entries.size()) {
             val fe = saved.facts.entries[fi]

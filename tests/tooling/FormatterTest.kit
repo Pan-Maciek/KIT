@@ -353,7 +353,6 @@ private class FmtAstDump {
         for (m in c.members) {
             atom(m.kind.name)
             property(m.prop)
-            expr(m.initBlock)
             function(m.method)
         }
     }

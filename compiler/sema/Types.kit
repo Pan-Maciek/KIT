@@ -328,27 +328,61 @@ class ParamType(val id: Int, val tp: TypeParamSym, val nullable: Boolean) : SemT
     override fun baseName(): String = tp.name
 }
 
-class TypeContext {
-    private var nextTypeId = 1
-    private val interned = HashMap<SemType, SemType>()
+// The one object for the simple types equal to the one of kind `k`; type ids count the types interned.
+private fun internSimple(interned: HashMap<SemType, SemType>, k: SemTypeKind, nullable: Boolean): SemType {
+    val t = SimpleType(interned.size() + 1, k, nullable)
+    val found = interned[t]
+    if (found != null) return found
+    interned[t] = t
+    return t
+}
 
-    val errorT: SemType = simple(SemTypeKind.Error, false)
-    val nothingT: SemType = simple(SemTypeKind.Nothing, false)
-    val unitT: SemType = simple(SemTypeKind.Unit, false)
-    val intT: SemType = simple(SemTypeKind.Int, false)
-    val longT: SemType = simple(SemTypeKind.Long, false)
-    val doubleT: SemType = simple(SemTypeKind.Double, false)
-    val boolT: SemType = simple(SemTypeKind.Boolean, false)
-    val int8T: SemType = simple(SemTypeKind.Int8, false)
-    val charT: SemType = simple(SemTypeKind.Char, false)
-    val uint8T: SemType = simple(SemTypeKind.UInt8, false)
-    val shortT: SemType = simple(SemTypeKind.Short, false)
-    val ushortT: SemType = simple(SemTypeKind.UShort, false)
-    val uintT: SemType = simple(SemTypeKind.UInt, false)
-    val ulongT: SemType = simple(SemTypeKind.ULong, false)
-    val stringT: SemType = simple(SemTypeKind.String, false)
-    val anyT: SemType = simple(SemTypeKind.Any, false)
-    val nullT: SemType = simple(SemTypeKind.Null, true)
+class TypeContext {
+    private var nextTypeId: Int
+    private val interned: HashMap<SemType, SemType>
+
+    val errorT: SemType
+    val nothingT: SemType
+    val unitT: SemType
+    val intT: SemType
+    val longT: SemType
+    val doubleT: SemType
+    val boolT: SemType
+    val int8T: SemType
+    val charT: SemType
+    val uint8T: SemType
+    val shortT: SemType
+    val ushortT: SemType
+    val uintT: SemType
+    val ulongT: SemType
+    val stringT: SemType
+    val anyT: SemType
+    val nullT: SemType
+
+    constructor fun new(): TypeContext {
+        val interned = HashMap<SemType, SemType>()
+        val errorT = internSimple(interned, SemTypeKind.Error, false)
+        val nothingT = internSimple(interned, SemTypeKind.Nothing, false)
+        val unitT = internSimple(interned, SemTypeKind.Unit, false)
+        val intT = internSimple(interned, SemTypeKind.Int, false)
+        val longT = internSimple(interned, SemTypeKind.Long, false)
+        val doubleT = internSimple(interned, SemTypeKind.Double, false)
+        val boolT = internSimple(interned, SemTypeKind.Boolean, false)
+        val int8T = internSimple(interned, SemTypeKind.Int8, false)
+        val charT = internSimple(interned, SemTypeKind.Char, false)
+        val uint8T = internSimple(interned, SemTypeKind.UInt8, false)
+        val shortT = internSimple(interned, SemTypeKind.Short, false)
+        val ushortT = internSimple(interned, SemTypeKind.UShort, false)
+        val uintT = internSimple(interned, SemTypeKind.UInt, false)
+        val ulongT = internSimple(interned, SemTypeKind.ULong, false)
+        val stringT = internSimple(interned, SemTypeKind.String, false)
+        val anyT = internSimple(interned, SemTypeKind.Any, false)
+        val nullT = internSimple(interned, SemTypeKind.Null, true)
+        return TypeContext {
+            nextTypeId = interned.size() + 1, interned, errorT, nothingT, unitT, intT, longT, doubleT, boolT, int8T,
+            charT, uint8T, shortT, ushortT, uintT, ulongT, stringT, anyT, nullT
+        }
+    }
 
     // The one object for the types equal to `t`, which was made with `nextTypeId`.
     private fun intern(t: SemType): SemType {
@@ -807,9 +841,9 @@ class FunSym(
     // A getter or setter the compiler generates (no declaration) for a stored property that implements the
     // accessor slot of a trait property, and what it reads or writes.
     var accessorProp: PropSym? = null
-    // A trait's generated function (no declaration): 1, `T::$fields(this, params)` stores the initial values of its
-    // fields; 2, `T::$init(this, params)` runs its `init` blocks.
-    var traitRole = 0
+    // A primary constructor (`isCtor`, not of a struct) is the object literal the checker makes of its parameters and
+    // initializers: `constructor fun new(params): C = C { field = <initializer>, ... }`. Null before it is checked.
+    var ctorLit: ObjectLitExpr? = null
     // A forwarder the compiler generates (no declaration) for a class that delegates a trait (`: T by inner`): `this`'s
     // field `delegateProp` receives `delegateTarget`, the trait's method (or property accessor), with the same arguments.
     var delegateProp: PropSym? = null
@@ -905,12 +939,10 @@ class ClassSym(
     // The `constructor fun`s of a class or struct, which then has no `ctor`; `new` is what `C(...)` calls.
     val ctorFuns = ArrayList<FunSym>()
     val ctorFunsByName = HashMap<String, ArrayList<FunSym>>()
-    // A class with `constructor fun`s: the initializers of its fields are checked (in `checkDefaults`).
+    // The initializers of the fields of a class, trait, enum or object are checked together (in `checkDefaults`).
     var defaultsState: CheckState = CheckState.Pending
-    // A trait: its parameters, and `$fields` and `$init` (null if it has nothing to run).
+    // A trait: its parameters, which its field initializers see as plain values.
     val traitParams = ArrayList<VarSym>()
-    var traitFields: FunSym? = null
-    var traitInit: FunSym? = null
     // A class: the arguments it passes to the traits that take parameters (`: Resource(path)`).
     val traitArgs = HashMap<ClassSym, ArrayList<Expr>>()
     // A class: the traits it delegates (`: Reader by r`), as written; `delegatedVia` has, for each trait it forwards (those

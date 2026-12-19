@@ -315,8 +315,19 @@ enum class InlineInit {
     CopyConcat   // `ImmutableArray<T>.copyConcat(a, b)`
 }
 
+// `Named(raw)` in an object literal: the arguments of a trait that takes parameters. The checker gives `trait`.
+class TraitArgsInit(
+    val name: String,
+    val loc: SourceLoc,
+    val typeArgs: ArrayList<TypeNode>,
+    val args: ArrayList<Expr>
+) {
+    var trait: ClassSym? = null
+}
+
 // `Person { name = n, age }`: allocates `Person` and stores every field at once. Only written in a
-// `constructor fun` of the same class or struct (docs/design/object-construction.md).
+// `constructor fun` of the same class or struct (docs/design/object-construction.md). A primary constructor is the
+// same literal, made by the checker.
 class ObjectLitExpr(
     val loc: SourceLoc,
     val typeName: String,
@@ -325,6 +336,8 @@ class ObjectLitExpr(
 ) : Expr {
     // The class (or struct) it makes: an instance for a generic one.
     var cls: ClassSym? = null
+    // The arguments of the traits that take parameters (`Person { Named(raw), age = 3 }`), in the order written.
+    val traits = ArrayList<TraitArgsInit>()
     var lbrace: SourceLoc = noSpan()
     var rbrace: SourceLoc = noSpan()
     // The fields not written that run an initializer (their own, then those of the traits), in the order the
@@ -636,14 +649,16 @@ class PropertyDecl(
     var startLoc: SourceLoc = loc
     var endLoc: SourceLoc = loc
     var delegateInit: Expr? = null  // the `e` of `by e`
+    // The checker's local that stands for this field's initial value in the initializers of the fields declared
+    // after it (a field is only read as a plain value while its object is constructed).
+    var valueSym: VarSym? = null
 }
 
-enum class ClassMemberKind { Property, Init, Method }
+enum class ClassMemberKind { Property, Method }
 
 class ClassMember(
     val kind: ClassMemberKind,
     val prop: PropertyDecl?,
-    val initBlock: BlockExpr?,
     val method: FunDecl?
 )
 

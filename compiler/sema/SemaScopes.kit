@@ -22,11 +22,40 @@ class BodyScopes(val checker: Checker) {
     // The function being checked; only for code that runs inside one.
     internal fun fnState(): FnState = cur!!
 
+    // The class whose code this is, for what it may access (`private`, `protected`).
     internal fun curClass(): ClassSym? {
         val st = cur ?: return null
-        val fn = st.fn ?: return null
-        return fn.owner
+        val fn = st.fn
+        if (fn != null) return fn.owner
+        return constructing()
     }
+
+    // The class whose object is built by the code being checked: its `constructor fun`s and the initializers of its
+    // fields (lambdas inside them too). Such code has no `this`.
+    internal fun constructing(): ClassSym? {
+        var st = cur
+        while (st != null) {
+            val k = st.constructing
+            if (k != null) return k
+            val fn = st.fn
+            if (fn != null && fn.isConstructorFun) return fn.owner
+            st = st.parent
+        }
+        return null
+    }
+
+    // Whether the code being checked is a field initializer (and not a `constructor fun`).
+    internal fun initializing(): Boolean {
+        var st = cur
+        while (st != null) {
+            if (st.constructing != null) return true
+            st = st.parent
+        }
+        return false
+    }
+
+    // The class whose members a plain name may mean: its own, unless its object is being built.
+    internal fun memberScope(): ClassSym? = if (constructing() != null) null else curClass()
 
     internal fun pushScope() {
         fnState().scopes.add(HashMap<String, VarSym>())
@@ -77,22 +106,7 @@ class BodyScopes(val checker: Checker) {
         }
     }
 
-    // While an `inline` property's initializer is checked, any use of `this` is recorded and reported.
-    private var thisBanned = false
-    private var thisBannedUsed = false
-
-    // Starts (true) or ends (false) the ban; ending returns whether `this` was used.
-    internal fun banThis(on: Boolean): Boolean {
-        thisBanned = on
-        if (on) {
-            thisBannedUsed = false
-            return false
-        }
-        return thisBannedUsed
-    }
-
     internal fun captureThis() {
-        if (thisBanned) thisBannedUsed = true
         var st = cur
         if (st == null || st.lambda == null) return
         val fn = st.fn ?: return

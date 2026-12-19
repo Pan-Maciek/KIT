@@ -32,15 +32,16 @@ fun objectUseErrors() {
     assertRejects("object A\nfun f() { A = 1 }", "'A' is an object and cannot be reassigned")
     assertRejects(
         "object A { val p: Int = A.q\n val q: Int = 1 }",
-        "property 'q' must be initialized before it is used"
+        "'A' cannot be used while it is constructed"
     )
+    assertRejects("object A { val p: Int = q\n val q: Int = 1 }", "property 'q' must be initialized before it is used")
     assertRejects("object A { val x: Int = 1 }\nfun f() { A.x = 2 }", "cannot be reassigned")
     val notYet = "is not initialized yet"
     assertRejects("enum class E(val v: Int) { X(E.Y.v), Y(1) }", notYet)
     assertRejects("enum class E(val v: Int) { X(E.X.v) }", notYet)
     assertRejects("enum class E(val v: Int) { X(E.entries.size) }", notYet)
     assertRejects("enum class E { P; val n: Int = E.entries.size }", notYet)
-    assertRejects("enum class E { P; init { val p = E.P } }", notYet)
+    assertRejects("enum class E { P; val p: E = E.P }", notYet)
     assertRejects("enum class E { X }\nfun f() { val a: Array<E> = E.entries }", "Array<E>")
     assertRejects(
         "sealed trait S\n" +

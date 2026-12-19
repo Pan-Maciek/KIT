@@ -47,14 +47,6 @@ class NameChecker(val body: BodyChecker) {
         checkMemberAccess(owner!!, fn.isPrivate, fn.name, loc)
     }
 
-    internal fun checkInitialized(p: PropSym, loc: SourceLoc) {
-        val fn = scopes.fnState().fn
-        if (p.isLateinit() || p.isAccessor() || p.fromTrait != null) return  // checked at run time, not stored, or a trait's: set first
-        if (fn != null && fn.isCtor && p.owner === fn.owner && p.index >= scopes.fnState().ctorInitialized) {
-            checker.error(loc, "property '${p.name}' must be initialized before it is used")
-        }
-    }
-
     internal fun checkInitialized(g: GlobalSym, loc: SourceLoc) {
         // Globals are initialized lazily per file: only a later property of
         // the same file is certainly unset here (other files run their own
@@ -72,7 +64,8 @@ class NameChecker(val body: BodyChecker) {
             val narrowed = scopes.fnState().facts.find(v)
             return if (narrowed != null) narrowed else v.type
         }
-        val cc = if (body.ctors.inConstructorFun()) null else scopes.curClass()  // a `constructor fun` has no `this`
+        // A `constructor fun` and a field initializer have no `this`: the members are not in scope.
+        val cc = scopes.memberScope()
         if (cc != null) {
             val prop = checker.findProp(cc, n.name)
             if (prop != null) {
@@ -80,10 +73,10 @@ class NameChecker(val body: BodyChecker) {
                 n.prop = prop
                 body.noteInlineRef(n, prop)
                 checkPropAccess(prop, n.loc)
-                checkInitialized(prop, n.loc)
                 return body.ensureType(prop, n.loc)
             }
         }
+        val built = scopes.constructing()
         val nKey = checker.topKey(n.name, n.loc)
         val g = checker.topLevel.globals[nKey]
         if (g != null) {
@@ -92,10 +85,15 @@ class NameChecker(val body: BodyChecker) {
             checkInitialized(g, n.loc)
             return body.ensureType(g, n.loc)
         }
-        val cc2 = scopes.curClass()
+        val cc2 = scopes.memberScope()
         val ct = checker.topLevel.classes[nKey]
         val gct = checker.topLevel.genericClasses[nKey]
         if (ct != null && ct.isObject()) {
+            if (ct === built) {
+                checker.error(n.loc, "'${ct.name}' cannot be used while it is constructed: it is not built until " +
+                    "all its fields are")
+                return tc.errorT
+            }
             checker.checkTopAccess(ct.fileId, ct.isPrivate, ct.name, n.loc)
             n.objectRef = ct
             return ct.type
@@ -119,7 +117,7 @@ class NameChecker(val body: BodyChecker) {
                 checker.error(n.loc, "trait '${n.name}' cannot be used as a value")
             else
                 checker.error(n.loc, "class '${n.name}' cannot be used as a value (call its constructor with '()')")
-        } else {
+        } else if (built == null || !body.ctors.rejectMember(built, n.name, n.loc)) {
             checker.error(n.loc, "unresolved reference '${n.name}'")
         }
         return tc.errorT
@@ -156,7 +154,7 @@ class NameChecker(val body: BodyChecker) {
         if (path.isEmpty() || path !in checker.packageScope.packageNames) return false
         val first = firstName(e)
         if (scopes.lookupLocal(first) != null) return false
-        val cc = scopes.curClass()
+        val cc = scopes.memberScope()
         if (cc != null && (first in cc.propsByName || checker.findMethod(cc, first) != null)) return false
         val k = checker.topKey(first, e.loc)
         return !(k in checker.topLevel.globals || k in checker.topLevel.classes ||
@@ -171,7 +169,7 @@ class NameChecker(val body: BodyChecker) {
         }
         if (recv !is NameExpr) return null
         if (scopes.lookupLocal(recv.name) != null) return null
-        val cc = scopes.curClass()
+        val cc = scopes.memberScope()
         if (cc != null && recv.name in cc.propsByName) return null
         val rk = checker.topKey(recv.name, recv.loc)
         if (rk in checker.topLevel.globals) return null
@@ -183,22 +181,13 @@ class NameChecker(val body: BodyChecker) {
     // Whether `c.Name` names an entry: an `enum class` or a numeric enum.
     private fun namesEntries(c: ClassSym): Boolean = c.isEnum || c.decl.numeric != null
 
-    // Whether `e` names the object whose initializer is being checked: it is `this` there.
-    private fun isOwnObject(e: Expr): Boolean {
-        val obj = objectOf(e) ?: return false
-        val fn = scopes.fnState().fn
-        return fn != null && fn.isCtor && fn.owner === obj
-    }
-
     // An enum's entries are built one at a time, in order: inside its initializer only what is built can be named.
     private fun checkEnumReady(ec: ClassSym, ref: EnumRef, m: MemberExpr) {
         var bad = false
         if (body.enumArgsOf === ec) {
             bad = ref.isEntries() || ref.ordinal >= body.enumArgsOrdinal
         } else {
-            val st = scopes.fnState()
-            val fn = st.fn
-            bad = st.lambda == null && fn != null && fn.isCtor && fn.owner === ec
+            bad = scopes.fnState().lambda == null && scopes.constructing() === ec
         }
         if (bad) checker.error(m.nameLoc, "'${ec.name}.${m.name}' is not initialized yet: an enum's initializer can " +
             "only name entries declared before the one being built, in its arguments")
@@ -291,8 +280,6 @@ class NameChecker(val body: BodyChecker) {
                 m.prop = prop
                 body.noteInlineRef(m, prop)
                 checkPropAccess(prop, m.nameLoc)
-                val recv = m.receiver
-                if (recv is ThisExpr || isOwnObject(recv)) checkInitialized(prop, m.nameLoc)
                 t = body.ensureType(prop, m.nameLoc)
             } else if (checker.findMethod(c, m.name) != null) {
                 checker.error(m.nameLoc, "'${m.name}' is a method; call it with '()'")

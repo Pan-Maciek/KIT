@@ -7,10 +7,7 @@ import kit.test.*
 
 class Vec2(val x: Int, var y: Int) {
     val sum = x + y
-    var scaled: Int = sum * 2
-    init {
-        scaled += 1
-    }
+    var scaled: Int = sum * 2 + 1
     fun dot(other: Vec2): Int = x * other.x + this.y * other.y
     fun shift(dx: Int, dy: Int) {
         y += dy

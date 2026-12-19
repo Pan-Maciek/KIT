@@ -389,22 +389,22 @@ private fun v2Renames(index: AnalysisIndex, a: SourceText, b: SourceText) {
     v2Refused(index, b, "label: String", "String", "Text", "cannot rename this symbol")
 }
 
+private fun loadV2Std(stdDir: String, program: Program, diags: Diagnostics): Int {
+    program.externalModule = program.addModule("std", false)
+    for (path in testStdPaths(stdDir)) {
+        val bytes = try readFileBytes(path) catch {
+            else -> panic("cannot read $path")
+        }
+        addSource(bytes, path, 0, diags, program)
+        program.numStdlibFiles++
+    }
+    return program.addModule("app", false)
+}
+
 private class V2Program(stdDir: String) {
     val diags = Diagnostics()
     val program = Program()
-    val module = loadStd(stdDir)
-
-    private fun loadStd(stdDir: String): Int {
-        program.externalModule = program.addModule("std", false)
-        for (path in testStdPaths(stdDir)) {
-            val bytes = try readFileBytes(path) catch {
-                else -> panic("cannot read $path")
-            }
-            addSource(bytes, path, 0, diags, program)
-            program.numStdlibFiles++
-        }
-        return program.addModule("app", false)
-    }
+    val module = loadV2Std(stdDir, program, diags)
 
     fun add(path: String, text: String): SourceText {
         val id = program.files.size()

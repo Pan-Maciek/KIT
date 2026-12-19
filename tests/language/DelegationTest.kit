@@ -275,27 +275,29 @@ class Signal<T>(var v: T) {
     fun setValue(n: T) { v = n }
 }
 
+class EvalCount { var n: Int = 0 }
+
 class LazyEvalConfig {
-    var evals: Int = 0
-    val host: String by lazy { evals = evals + 1; "example.org" }
-    val port: Int by lazy { evals = evals + 10; 8080 }
+    val evals = EvalCount()
+    val host: String by lazy { evals.n = evals.n + 1; "example.org" }
+    val port: Int by lazy { evals.n = evals.n + 10; 8080 }
 }
 
 @Test
 fun delegationPropertyLazySingleEvaluation() {
     assertThat(captureOutput {
         val c = LazyEvalConfig()
-        println(c.evals)
+        println(c.evals.n)
         println(c.host)
         println(c.host)
-        println(c.evals)
+        println(c.evals.n)
         println(c.port + 1)
         println(c.port + 2)
-        println(c.evals)
+        println(c.evals.n)
         val d = LazyEvalConfig()
         println(d.host)
-        println(d.evals)
-        println(c.evals)
+        println(d.evals.n)
+        println(c.evals.n)
     }).isEqualTo("0\nexample.org\nexample.org\n1\n8081\n8082\n11\nexample.org\n1\n11\n")
 }
 
@@ -347,8 +349,8 @@ trait PropertyConfig {
 }
 
 class AppConfig : PropertyConfig {
-    var evals: Int = 0
-    val host: String by lazy { evals = evals + 1; "example" }
+    val evals = EvalCount()
+    val host: String by lazy { evals.n = evals.n + 1; "example" }
     var title: String by Signal<String>("t0")
 }
 
@@ -361,7 +363,7 @@ fun delegationPropertySatisfiesTrait() {
         c.title = "t1"
         println(c.summary())
         println(c.summary())
-        println(app.evals)
+        println(app.evals.n)
     }).isEqualTo("example\nt1@example\nt1@example\n1\n")
 }
 
@@ -370,8 +372,8 @@ class Box<T>(init: T) {
 }
 
 class Cached(val inner: HttpClient) : HttpClient by inner {
-    var hits: Int = 0
-    val banner: String by lazy { hits = hits + 1; "client" }
+    val hits = EvalCount()
+    val banner: String by lazy { hits.n = hits.n + 1; "client" }
     override fun send(req: Request): Response = Response(banner + ":" + inner.send(req).body)
 }
 
@@ -384,6 +386,6 @@ fun delegationPropertyGenericAndTrait() {
         val c = Cached(RealClient())
         println(c.get("/1").body)
         println(c.get("/2").body)
-        println(c.hits)
+        println(c.hits.n)
     }).isEqualTo("ab\nclient:real:/1\nclient:real:/2\n1\n")
 }

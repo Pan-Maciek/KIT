@@ -46,12 +46,9 @@ enum class Op(val prec: Int, val sym: String, seed: Int) {
     Sub(1, "-", 20),
     Mul(2, "*", 30);
 
-    val weight = prec * 100 + seed + ordinal
-    var hits = 0
-
-    init {
-        hits = name.length
-    }
+    // An initializer sees the parameters and the fields before it (not `name`, `ordinal` or any member).
+    val weight = prec * 100 + seed
+    var hits = weight / 10
 
     fun describe(): String = name + "(" + sym + ")"
     fun bump(n: Int): Int {
@@ -63,9 +60,9 @@ enum class Op(val prec: Int, val sym: String, seed: Int) {
 @Test
 fun enumPropertiesMethodsAndInit() {
     var ok = 0
-    if (Op.Add.weight == 110 && Op.Sub.weight == 121 && Op.Mul.weight == 232) ok += 1
+    if (Op.Add.weight == 110 && Op.Sub.weight == 120 && Op.Mul.weight == 230) ok += 1
     if (Op.Mul.describe() == "Mul(*)") ok += 2
-    if (Op.Add.hits == 3 && Op.Add.bump(4) == 7 && Op.Add.hits == 7) ok += 4
+    if (Op.Add.hits == 11 && Op.Add.bump(4) == 15 && Op.Add.hits == 15) ok += 4
     // Allocate garbage to trigger GC and verify enum singletons + strings survive intact.
     var i = 0
     while (i < 200) {
@@ -73,6 +70,6 @@ fun enumPropertiesMethodsAndInit() {
         junk[0] = i
         i++
     }
-    if (Op.Sub.describe() == "Sub(-)" && Op.Add.hits == 7 && Op.entries[2] === Op.Mul) ok += 8
+    if (Op.Sub.describe() == "Sub(-)" && Op.Add.hits == 15 && Op.entries[2] === Op.Mul) ok += 8
     assertThat(ok).isEqualTo(15)
 }

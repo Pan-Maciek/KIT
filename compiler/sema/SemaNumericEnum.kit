@@ -246,6 +246,6 @@ class NumericEnums(val checker: Checker) {
         val fd = FunDecl(name, decl.loc, ArrayList<TypeParam>(), ArrayList<ParamDecl>(),
             TypeNode(ret, decl.loc, ArrayList<TypeNode>(), false), body, true, false, false, false, true, false, "")
         fd.isSynthetic = true
-        decl.members.add(ClassMember(ClassMemberKind.Method, null, null, fd))
+        decl.members.add(ClassMember(ClassMemberKind.Method, null, fd))
     }
 }

@@ -411,7 +411,6 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             val f = m.method
             if (p != null && !p.isDelegateField) property(c, p)
             if (f != null && !f.isAccessor) function(f, c.name, true)
-            expr(m.initBlock, c.name)
         }
         val cls = c.sym
         if (cls != null) hierarchy(cls, scope)

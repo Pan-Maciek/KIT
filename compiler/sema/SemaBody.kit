@@ -11,29 +11,61 @@ private val kMaxInferDepth = 64
 // This class owns bodies and initializers, on-demand type inference, coercion
 // and expression dispatch. Scope and capture state is BodyScopes'; the rest of
 // the checking is split by construct between the collaborators below.
-class BodyChecker(val checker: Checker) {
-    private val prog: Program = checker.prog
-    private val tc: TypeContext = checker.prog.types
-    internal val scopes = BodyScopes(checker)
-    private val overloads = OverloadResolution(checker)
-    internal val genericCall = GenericCall(checker, overloads, GenericTypeInference(checker))
-    internal val binaryRules = BinaryOpTypeRules(checker)
-    private val overloadReturns = OverloadReturnCheck(checker, overloads)
-    internal val names = NameChecker(this)
-    internal val exprs = ExprChecker(this)
-    internal val operators = OperatorChecker(this)
-    internal val tuples = TupleChecker(this)
-    internal val templates = TemplateChecker(this)
-    internal val calls = CallChecker(this)
-    internal val builtins = BuiltinCallChecker(this)
-    internal val memberCalls = MemberCallChecker(this)
-    internal val ctors = ConstructorChecker(this)
-    internal val lambdas = LambdaChecker(this)
-    internal val assign = AssignChecker(this)
-    internal val branches = BranchChecker(this)
-    internal val stmts = StmtChecker(this)
-    private val exceptions = ExceptionChecker(this)
+class BodyChecker {
+    val checker: Checker
+    private val prog: Program
+    private val tc: TypeContext
+    internal val scopes: BodyScopes
+    private val overloads: OverloadResolution
+    internal val genericCall: GenericCall
+    internal val binaryRules: BinaryOpTypeRules
+    private val overloadReturns: OverloadReturnCheck
+    // The checkers that go back to this one: set once it exists.
+    internal lateinit var names: NameChecker
+    internal lateinit var exprs: ExprChecker
+    internal lateinit var operators: OperatorChecker
+    internal lateinit var tuples: TupleChecker
+    internal lateinit var templates: TemplateChecker
+    internal lateinit var calls: CallChecker
+    internal lateinit var builtins: BuiltinCallChecker
+    internal lateinit var memberCalls: MemberCallChecker
+    internal lateinit var ctors: ConstructorChecker
+    internal lateinit var lambdas: LambdaChecker
+    internal lateinit var assign: AssignChecker
+    internal lateinit var branches: BranchChecker
+    internal lateinit var stmts: StmtChecker
+    private lateinit var exceptions: ExceptionChecker
     private var inferDepth = 0
+
+    constructor fun new(checker: Checker): BodyChecker {
+        val overloads = OverloadResolution(checker)
+        val b = BodyChecker {
+            checker,
+            prog = checker.prog,
+            tc = checker.prog.types,
+            scopes = BodyScopes(checker),
+            overloads,
+            genericCall = GenericCall(checker, overloads, GenericTypeInference(checker)),
+            binaryRules = BinaryOpTypeRules(checker),
+            overloadReturns = OverloadReturnCheck(checker, overloads)
+        }
+        b.names = NameChecker(b)
+        b.exprs = ExprChecker(b)
+        b.operators = OperatorChecker(b)
+        b.tuples = TupleChecker(b)
+        b.templates = TemplateChecker(b)
+        b.calls = CallChecker(b)
+        b.builtins = BuiltinCallChecker(b)
+        b.memberCalls = MemberCallChecker(b)
+        b.ctors = ConstructorChecker(b)
+        b.lambdas = LambdaChecker(b)
+        b.assign = AssignChecker(b)
+        b.branches = BranchChecker(b)
+        b.stmts = StmtChecker(b)
+        b.exceptions = ExceptionChecker(b)
+        return b
+    }
+
     // The call the enclosing `try` consumes.
     internal var consumed: Expr? = null
     // Uses of `inline` properties not yet seen as the receiver of one of the few accesses allowed.
@@ -149,17 +181,7 @@ class BodyChecker(val checker: Checker) {
         val ctx = enterContext(env, st, true)
         scopes.pushScope()
         if (fn.isCtor) {
-            val declParams = fn.owner!!.decl.params
-            for (i in 0..<fn.params.size()) {
-                if (declParams[i].kind == CtorParamKind.Plain) {
-                    val sc = st.scopes.last()
-                    if (fn.params[i].name !in sc) sc[fn.params[i].name] = fn.params[i]
-                }
-            }
             checkCtorBody(fn)
-        } else if (fn.traitRole != 0) {
-            for (p in fn.params) scopes.declareLocal(p)
-            checkTraitRole(fn)
         } else {
             val decl = fn.decl!!
             if (!decl.params.isEmpty() && decl.params[0].inferred) {  // `var x by D`: `set(v)` takes x's type
@@ -227,21 +249,36 @@ class BodyChecker(val checker: Checker) {
         }
     }
 
-    // The inline property's own initializer: `Array<T>(n)` or `Array<T>(n) { i -> ... }`, built from the
-    // constructor parameters alone, since the object does not exist yet.
-    private fun checkInlineInit(pd: PropertyDecl, ps: PropSym) {
-        val init = pd.init
-        if (init == null) {
-            error(pd.loc, "an 'inline' property needs an initializer such as 'Array<Int>(n)'")
-            ps.type = tc.errorT
-            return
-        }
+    // The initializer of the field `ps` (declared by `pd`) of `c`, a class, trait, enum class or object. It runs before
+    // the object exists, so it sees no `this` and none of the members (see `BodyScopes.constructing`): only
+    // `locals`, which are the parameters of the constructor or trait and the fields declared before this one, as the
+    // plain values they were initialized to. An `inline` field's is `Array<T>(n)` or `Array<T>(n) { i -> ... }`.
+    private fun checkFieldInit(c: ClassSym, pd: PropertyDecl, ps: PropSym, init: Expr, locals: ArrayList<VarSym>) {
+        val st = FnState(null)  // each initializer has a state of its own
+        st.constructing = c
+        val saved = scopes.enter(st)
+        scopes.pushScope()
+        val sc = st.scopes.last()
+        for (v in locals) sc[v.name] = v
         val declared = if (pd.typeNode != null) ps.type else null
-        scopes.banThis(true)
         val t = checkExpr(init, declared)
-        val used = scopes.banThis(false)
-        if (used) error(startOf(init), "the initializer of an 'inline' property cannot use 'this': " +
-            "it runs before the object exists, so only constructor parameters are available")
+        if (ps.isInline()) {
+            checkInlineInit(pd, ps, init, t, declared)
+        } else if (declared != null) {
+            require(init, declared)
+        } else {
+            var inf = inferDeclType(t, pd.loc, "the type of property", pd.name)
+            if (inf.isUnit() || inf.isNothing()) {
+                if (inf.isUnit()) error(pd.loc, "properties of type Unit are not supported")
+                inf = tc.errorT
+            }
+            ps.type = inf
+        }
+        scopes.popScope()
+        scopes.leave(saved)
+    }
+
+    private fun checkInlineInit(pd: PropertyDecl, ps: PropSym, init: Expr, t: SemType, declared: SemType?) {
         if (declared != null) require(init, declared) else ps.type = inferDeclType(t, pd.loc, "the type of property", pd.name)
         val it = ps.type
         if (it == null || it.isError()) return
@@ -254,63 +291,48 @@ class BodyChecker(val checker: Checker) {
         }
     }
 
-    // The function of a trait that stores its fields' initial values (they use its parameters, and not `this`: it is
-    // not built yet), or runs its `init` blocks (which see `this`).
-    private fun checkTraitRole(fn: FunSym) {
-        val c = fn.owner!!
-        for (m in c.decl.members) {
-            if (fn.traitRole == 1 && m.kind == ClassMemberKind.Property) {
-                val pd = m.prop!!
-                val init = pd.init ?: continue
-                val ps = c.propsByName[pd.name]!!
-                val declared = ps.type!!
-                scopes.banThis(true)
-                checkExpr(init, declared)
-                val used = scopes.banThis(false)
-                if (used) error(startOf(init), "the initializer of the field '${pd.name}' of a trait cannot use 'this': " +
-                    "the object is not built yet, so only the trait's parameters are available")
-                require(init, declared)
-            } else if (fn.traitRole == 2 && m.kind == ClassMemberKind.Init) {
-                stmts.checkBlock(m.initBlock!!, null, false, true)
-            }
-        }
-    }
-
-    // The initializers of the fields of a class with `constructor fun`s. They run before the object exists, in the
-    // object literal that makes it, so they see nothing of it (no `this`, no other field); they may call anything else.
+    // The initializers of the fields of a class, trait, enum class or object, in the order declared. They run before
+    // the object exists, in the object literal that makes it (a primary constructor is one), so a field's initializer
+    // sees the parameters and the fields before it as values; it may call anything else but the members.
     internal fun checkDefaults(c: ClassSym) {
         if (c.defaultsState != CheckState.Pending) return
         c.defaultsState = CheckState.InProgress
-        val ctx = enterContext(c.typeEnv, FnState(null), true)  // each initializer below has a state of its own
+        val ctx = enterContext(c.typeEnv, FnState(null), true)
+        val locals = ArrayList<VarSym>()
+        val ctor = c.ctor
+        if (ctor != null) locals.addAll(ctor.params)
+        locals.addAll(c.traitParams)
         for (m in c.decl.members) {
             if (m.kind != ClassMemberKind.Property) continue
             val pd = m.prop!!
             var prop: PropSym? = null
             for (p in c.props) if (p.decl === pd && p.fromTrait == null) prop = p
             val ps = prop ?: continue
-            val init = pd.init ?: continue
-            if (ps.isInline()) {
-                error(pd.loc, "an 'inline' field of a class with constructor functions is not initialized here: " +
-                    "give it in the object literal")
-                continue
-            }
-            val st = FnState(null)
-            val saved = scopes.enter(st)
-            scopes.pushScope()
-            val declared = if (pd.typeNode != null) ps.type else null
-            val t = checkExpr(init, declared)
-            if (declared != null) {
-                require(init, declared)
-            } else {
-                var inf = inferDeclType(t, pd.loc, "the type of property", pd.name)
-                if (inf.isUnit() || inf.isNothing()) {
-                    if (inf.isUnit()) error(pd.loc, "properties of type Unit are not supported")
-                    inf = tc.errorT
+            val init = pd.init
+            if (init != null) {
+                if (ps.isInline() && c.decl.hasConstructorFuns) {
+                    error(pd.loc, "an 'inline' field of a class with constructor functions is not initialized here: " +
+                        "give it in the object literal")
+                    continue
                 }
-                ps.type = inf
+                checkFieldInit(c, pd, ps, init, locals)
+            } else if (ps.isInline()) {
+                if (!c.decl.hasConstructorFuns) {
+                    error(pd.loc, "an 'inline' property needs an initializer such as 'Array<Int>(n)'")
+                    ps.type = tc.errorT
+                }
             }
-            scopes.popScope()
-            scopes.leave(saved)
+            // The fields after this one read it as a value (a field with no initializer is set in the literal).
+            val stored = init != null || pd.isLiteralField
+            if (stored && !ps.isInline() && !pd.isLateinit) {
+                var taken = false
+                for (v in locals) if (v.name == pd.name) taken = true
+                if (!taken) {
+                    val v = checker.newVar(pd.name, ps.type ?: tc.errorT, true, pd.loc)
+                    pd.valueSym = v
+                    locals.add(v)
+                }
+            }
         }
         for (p in c.props) if (p.type == null && !hasInferredGetter(p)) p.type = tc.errorT
         reportInlineRefs()
@@ -318,11 +340,14 @@ class BodyChecker(val checker: Checker) {
         c.defaultsState = CheckState.Done
     }
 
+    // A primary constructor: the arguments to the traits that take parameters, which see its parameters, and then the
+    // field initializers; the constructor is the object literal made of them (`ctorLit`).
     private fun checkCtorBody(fn: FunSym) {
         val c = fn.owner!!
         for (t in c.allInterfaces) {
             val targs = c.traitArgs[t] ?: continue
             val st = FnState(null)
+            st.constructing = c
             val saved = scopes.enter(st)
             scopes.pushScope()
             val sc = st.scopes.last()
@@ -331,39 +356,10 @@ class BodyChecker(val checker: Checker) {
             scopes.popScope()
             scopes.leave(saved)
         }
-        var initialized = 0
-        while (initialized < c.props.size() && c.props[initialized].decl == null) initialized++
-        scopes.fnState().ctorInitialized = initialized
-        for (m in c.decl.members) {
-            if (m.kind == ClassMemberKind.Property) {
-                val pd = m.prop!!
-                var prop: PropSym? = null
-                for (p in c.props) if (p.decl === pd) prop = p
-                val ps = prop ?: continue  // a struct's field that is not a constructor parameter: reported
-                val init = pd.init
-                if (ps.isInline()) {
-                    checkInlineInit(pd, ps)
-                } else if (init != null) {
-                    val declared = if (pd.typeNode != null) ps.type else null
-                    val t = checkExpr(init, declared)
-                    if (declared != null) {
-                        require(init, declared)
-                    } else {
-                        var inf = inferDeclType(t, pd.loc, "the type of property", pd.name)
-                        if (inf.isUnit() || inf.isNothing()) {
-                            if (inf.isUnit()) error(pd.loc, "properties of type Unit are not supported")
-                            inf = tc.errorT
-                        }
-                        ps.type = inf
-                    }
-                }
-                scopes.fnState().ctorInitialized = ps.index + 1
-            } else if (m.kind == ClassMemberKind.Init) {
-                stmts.checkBlock(m.initBlock!!, null, false, true)
-            }
-        }
+        checkDefaults(c)
         // (A delegated property without a declared type has the type of its getter: see ensureType.)
         for (p in c.props) if (p.type == null && !hasInferredGetter(p)) p.type = tc.errorT
+        if (!c.isStruct()) ctors.buildCtorLiteral(fn)
     }
 
     // A delegated property without a declared type: computed, and typed by what `getValue()` returns.
@@ -480,7 +476,12 @@ class BodyChecker(val checker: Checker) {
         is ThisExpr -> {
             val fn = scopes.fnState().fn
             val tv = if (fn != null) fn.thisVar else null
-            if (tv == null) {
+            val built = scopes.constructing()
+            if (built != null) {
+                error(e.loc, "'this' cannot be used while '${built.prettyName()}' is constructed: its object does not " +
+                    "exist yet")
+                tc.errorT
+            } else if (tv == null) {
                 error(e.loc, "'this' is not defined in this context")
                 tc.errorT
             } else {
@@ -555,12 +556,9 @@ class BodyChecker(val checker: Checker) {
             p.type = t
             return t
         }
-        val ctor = p.owner.ctor
-        if (ctor == null) {
-            checkDefaults(p.owner)  // a class with constructor functions: the initializers are checked alone
-        } else if (ctor.state == CheckState.Pending && inferDepth < kMaxInferDepth) {
+        if (p.owner.defaultsState == CheckState.Pending && inferDepth < kMaxInferDepth) {
             inferDepth++
-            checkFunction(ctor)
+            checkDefaults(p.owner)  // the initializers of a declaration are checked together
             inferDepth--
         }
         val pt2 = p.type

@@ -465,11 +465,9 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         for (m in c.decl.members) {
             if (m.kind == ClassMemberKind.Property && isComputed(m.prop!!)) continue  // `val size: Int get() = ...`
             if (m.kind != ClassMemberKind.Method) {
-                val pd = m.prop
-                val loc = if (pd != null) pd.loc else m.initBlock!!.loc
-                checker.error(loc, if (pd != null && pd.isDelegateField) "a struct cannot have a delegated property"
-                           else if (pd != null) "a struct's fields are declared in its constructor"
-                           else "a struct cannot have 'init' blocks")
+                val pd = m.prop!!
+                checker.error(pd.loc, if (pd.isDelegateField) "a struct cannot have a delegated property"
+                           else "a struct's fields are declared in its constructor")
                 continue
             }
             val md = m.method!!
@@ -483,8 +481,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         }
     }
 
-    // A trait's parameters, and the functions that store the initial values of its fields (`$fields`) and run its
-    // `init` blocks (`$init`) for each class that implements it.
+    // A trait's parameters. With its field initializers they are a function of the arguments the class passes: the
+    // fields' initial values, which the class computes before its object exists.
     private fun declareTraitParts(c: ClassSym) {
         val decl = c.decl
         val generic = !decl.typeParams.isEmpty()
@@ -500,32 +498,13 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             c.traitParams.add(checker.newVar(param.name, t, true, param.loc))
         }
         var fields = false
-        var inits = false
         for (m in decl.members) {
             val pd = m.prop
             if (pd != null && pd.init != null) fields = true
-            if (m.kind == ClassMemberKind.Init) inits = true
         }
-        if (generic && (fields || inits || !decl.params.isEmpty())) {
-            checker.error(decl.loc, "a generic trait cannot have parameters, field initializers or 'init' blocks yet")
-            return
+        if (generic && (fields || !decl.params.isEmpty())) {
+            checker.error(decl.loc, "a generic trait cannot have parameters or field initializers yet")
         }
-        if (fields) c.traitFields = traitFun(c, "\$fields", 1)
-        if (inits) c.traitInit = traitFun(c, "\$init", 2)
-    }
-
-    private fun traitFun(c: ClassSym, name: String, role: Int): FunSym {
-        val fn = FunSym(
-            prog.allocId(), name, "${c.irBase()}::$name", null, c,
-            false, false, false, false, false, false, c.fileId
-        )
-        fn.traitRole = role
-        fn.ret = tc.unitT
-        fn.thisVar = checker.newVar("this", c.type, true, c.decl.loc)
-        fn.typeEnv = c.typeEnv
-        fn.params.addAll(c.traitParams)
-        prog.funs.add(fn)
-        return fn
     }
 
     // A property made of `get()` (and `set(v)`) only: it has no field.
@@ -724,7 +703,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         val fd = FunDecl(name, decl.loc, ArrayList<TypeParam>(), ArrayList<ParamDecl>(),
             TypeNode(ret, decl.loc, ArrayList<TypeNode>(), false), body, true, false, false, false, true, false, "")
         fd.isSynthetic = true
-        decl.members.add(ClassMember(ClassMemberKind.Method, null, null, fd))
+        decl.members.add(ClassMember(ClassMemberKind.Method, null, fd))
     }
 
     // The methods a struct inherits from ValueType and does not declare.

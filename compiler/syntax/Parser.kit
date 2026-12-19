@@ -4,16 +4,27 @@
 
 import kit.collection.*
 
-class Parser(toks: ArrayList<Token>, diags: Diagnostics) {
-    internal val cursor = ParserCursor(toks, diags)
-    internal val types = TypeParser(cursor)
-    internal val exprs = ExprParser(this)
-    internal val stmts = StmtParser(this)
-    internal val classes = ClassParser(this)
-    internal val decls = DeclParser(this)
+class Parser {
+    internal val cursor: ParserCursor
+    internal val types: TypeParser
+    // The parsers that go back to this one: set once it exists.
+    internal lateinit var exprs: ExprParser
+    internal lateinit var stmts: StmtParser
+    internal lateinit var classes: ClassParser
+    internal lateinit var decls: DeclParser
     // The name of the class or struct whose `constructor fun` is being parsed, else "": `Name { ... }` there is an
     // object literal, not a call with a trailing lambda.
     internal var ctorClass = ""
+
+    constructor fun new(toks: ArrayList<Token>, diags: Diagnostics): Parser {
+        val cursor = ParserCursor(toks, diags)
+        val p = Parser { cursor, types = TypeParser(cursor) }
+        p.exprs = ExprParser(p)
+        p.stmts = StmtParser(p)
+        p.classes = ClassParser(p)
+        p.decls = DeclParser(p)
+        return p
+    }
 
     fun parseFile(): AstFile = decls.parseFile()
 }

@@ -31,15 +31,15 @@ fun constructionErrors() {
     )
     assertRejects(
         withMain("class A { val x: Int\n init { }\n constructor fun new(): A = A { x = 1 } }"),
-        "so it cannot have 'init' blocks"
+        "'init' blocks are not supported"
     )
     assertRejects(
         withMain("class A { val x: Int\n constructor fun new(): A = A { x = this.x } }"),
-        "'this' is not defined in this context"
+        "'this' cannot be used while 'A' is constructed"
     )
     assertRejects(
         withMain("class A { val x: Int\n fun f(): Int = 1\n constructor fun new(): A = A { x = f() } }"),
-        "unresolved reference 'f'"
+        "'f' is a member of 'A' and cannot be used while it is constructed"
     )
     // The literal is a constructor function's.
     assertRejects(

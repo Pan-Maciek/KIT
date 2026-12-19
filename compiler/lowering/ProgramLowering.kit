@@ -86,8 +86,7 @@ fun lowerProgram(program: Program): IrModule {
         emittedGlobals.add(g)
     }
 
-    // The initializers of immortal classes first: how a singleton's uses `this` decides which of its fields can be
-    // `readonly`.
+    // The initializers of immortal classes.
     val extraFns = ArrayList<IrFunction>()
     val immortalInits = HashMap<ClassSym, ImmortalInit>()
     val immortalFns = ArrayList<IrFunction>()
@@ -127,21 +126,17 @@ fun lowerProgram(program: Program): IrModule {
         if (c.isInterface) {
             for (si in c.interfaces) ic.superInterfaces.add(LowerNames.ofClass(si))
         }
-        var earlyEscape = false
         if (c.isImmortal()) {
             ic.immortalCount = c.immortalCount()
             val init = immortalInits[c]
-            if (init != null) {
-                ic.immortalInit = init.target
-                earlyEscape = init.earlyEscape
-            }
+            if (init != null) ic.immortalInit = init.target
         }
         for (p in c.props) {
             if (p.isAccessor()) continue  // a trait's property, or a computed one: not stored
             val t = p.type!!
             val st = irTypeValueOf(if (p.isLateinit()) program.types.nullable(t) else t)
             // A trait's `val` is written by the trait's setter slot, which the verifier cannot tell from other code.
-            val field = IrField(p.name, st, p.isVal && p.fromTrait == null && !earlyEscape)
+            val field = IrField(p.name, st, p.isVal && p.fromTrait == null)
             field.inlineArray = p.isInline()
             field.meta = IrMeta(propVisibility(p), GeneratedKind.Source, "", "")
             ic.fields.add(field)

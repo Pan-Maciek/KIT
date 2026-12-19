@@ -87,11 +87,19 @@ private class FmtImport(val decl: ImportDecl) {
 // A member of a class body, or a struct field that the parser made a constructor parameter.
 private class FmtMember(val start: Int, val member: ClassMember?, val field: CtorParam?)
 
-class Formatter(val source: SourceText, val comments: CommentCursor) {
-    val exprs = ExprFormatter(this)
+class Formatter {
+    val source: SourceText
+    val comments: CommentCursor
+    lateinit var exprs: ExprFormatter  // goes back to this one: set once it exists
     private var pkgPrefix = ""
     // The name of the class or struct whose `constructor fun` is being written, else "".
     var ctorClass = ""
+
+    constructor fun new(source: SourceText, comments: CommentCursor): Formatter {
+        val f = Formatter { source, comments }
+        f.exprs = ExprFormatter(f)
+        return f
+    }
 
     // --- The file ---
 
@@ -496,16 +504,6 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
         return out.toDoc()
     }
 
-    private fun initStart(blk: BlockExpr): Int {
-        var at = blk.loc.start
-        while (at > 0) {
-            val b = source.bytes[at - 1].toInt()
-            if (b != ' '.code && b != '\t'.code && b != '\r'.code && b != '\n'.code) break
-            at--
-        }
-        return if (at >= 4 && source.textOf(at - 4, at) == "init") at - 4 else blk.loc.start
-    }
-
     // The members written in the body, in source order.
     private fun bodyMembers(cd: ClassDecl): ArrayList<FmtMember> {
         val members = ArrayList<FmtMember>()
@@ -513,15 +511,12 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
             var start = 0
             val prop = m.prop
             val method = m.method
-            val init = m.initBlock
             if (prop != null) {
                 if (prop.isDelegateField) continue
                 start = prop.startLoc.start
             } else if (method != null) {
                 if (method.isAccessor || method.isSynthetic) continue
                 start = method.startLoc.start
-            } else if (init != null) {
-                start = initStart(init)
             }
             members.add(FmtMember(start, m, null))
         }
@@ -549,17 +544,11 @@ class Formatter(val source: SourceText, val comments: CommentCursor) {
         val cm = m.member!!
         val prop = cm.prop
         if (prop != null) return property(prop)
-        val method = cm.method
-        if (method != null) {
-            if (method.isConstructor) ctorClass = className
-            val doc = function(method)
-            ctorClass = ""
-            return doc
-        }
-        val out = DocList()
-        out.text("init ")
-        out.add(block(cm.initBlock!!))
-        return out.toDoc()
+        val method = cm.method!!
+        if (method.isConstructor) ctorClass = className
+        val doc = function(method)
+        ctorClass = ""
+        return doc
     }
 
     private fun entryDoc(entry: EnumEntryDecl): Doc {

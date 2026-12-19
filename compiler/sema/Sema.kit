@@ -8,28 +8,48 @@
 import kit.collection.*
 import kit.core.*
 
-class Checker(val prog: Program, val diags: Diagnostics) {
+class Checker {
+    val prog: Program
+    val diags: Diagnostics
     var analysis: AnalysisCollector? = null
     val topLevel = TopLevelNames()
     val packageScope = PackageScope()
-    private val tc: TypeContext = prog.types
-    private val instances = InstanceTable()
+    private val tc: TypeContext
+    private val instances: InstanceTable
     var typeEnv = HashMap<String, SemType>()
     // > 0 while declaring or resolving an instance of a generic class: its
     // errors are those of the definition, reported there.
     var suppress = 0
-    internal val packages = PackageResolver(this)
-    internal val typeRes = TypeResolution(this)
-    internal val instantiation = Instantiation(this, instances)
-    internal val relations = TypeRelations(this)
-    internal val members = MemberLookup(this)
-    internal val decls = Declarations(this, instances)
-    internal val numericEnums = NumericEnums(this)
-    internal val layout = StructLayout(this)
-    internal val inheritance = Inheritance(this, instances)
-    internal val overrides = OverrideRules(this)
-    internal val errorChecks = ErrorChecker(this)
+    // The parts that go back to this one: set once it exists.
+    internal lateinit var packages: PackageResolver
+    internal lateinit var typeRes: TypeResolution
+    internal lateinit var instantiation: Instantiation
+    internal lateinit var relations: TypeRelations
+    internal lateinit var members: MemberLookup
+    internal lateinit var decls: Declarations
+    internal lateinit var numericEnums: NumericEnums
+    internal lateinit var layout: StructLayout
+    internal lateinit var inheritance: Inheritance
+    internal lateinit var overrides: OverrideRules
+    internal lateinit var errorChecks: ErrorChecker
     private lateinit var body: BodyChecker  // set by run
+
+    constructor fun new(prog: Program, diags: Diagnostics): Checker {
+        val instances = InstanceTable()
+        val c = Checker { prog, diags, tc = prog.types, instances }
+        c.packages = PackageResolver(c)
+        c.typeRes = TypeResolution(c)
+        c.instantiation = Instantiation(c, instances)
+        c.relations = TypeRelations(c)
+        c.members = MemberLookup(c)
+        c.decls = Declarations(c, instances)
+        c.numericEnums = NumericEnums(c)
+        c.layout = StructLayout(c)
+        c.inheritance = Inheritance(c, instances)
+        c.overrides = OverrideRules(c)
+        c.errorChecks = ErrorChecker(c)
+        return c
+    }
 
     fun run(): Boolean {
         body = BodyChecker(this)
@@ -63,7 +83,7 @@ class Checker(val prog: Program, val diags: Diagnostics) {
             if (fn.state == CheckState.Pending) body.checkFunction(fn)
             fi++
         }
-        for (c in prog.classes) if (c.decl.hasConstructorFuns && !c.isInstance()) body.checkDefaults(c)
+        for (c in prog.classes) if (!c.isInstance()) body.checkDefaults(c)
         inheritance.verifyInferredOverrideReturns()
         finishInstances()
         errorChecks.finish()

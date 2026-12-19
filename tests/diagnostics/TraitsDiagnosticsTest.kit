@@ -46,7 +46,12 @@ fun traitsErrors() {
     )
     assertRejects(
         "trait R(p: Int) { val q: Int = p + this.z()\n fun z(): Int = 1 }\nclass C : R(1)\nfun main(): Int = 0\n",
-        "cannot use 'this'"
+        "'this' cannot be used while 'R' is constructed"
+    )
+    assertRejects(
+        "trait Person(name: String) { val name: String = greet(name)\n fun greet(name: String): String }\n" +
+            "fun main(): Int = 0\n",
+        "'greet' is a member of 'Person' and cannot be used while it is constructed"
     )
     assertRejects(
         "trait R(p: Int) { val q: Int = p }\nclass C : R(1, 2)\nfun main(): Int = 0\n",

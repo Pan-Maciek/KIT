@@ -132,8 +132,7 @@ trait Named {
 }
 
 trait Counter {
-    var n: Int = 10
-    init { n = n + 1 }
+    var n: Int = 10 + 1
 }
 
 class TraitItem : Named, Counter {

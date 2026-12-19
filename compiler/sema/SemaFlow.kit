@@ -165,8 +165,10 @@ class FnState(val fn: FunSym?) {
     val scopes = ArrayList<HashMap<String, VarSym>>()
     val loops = ArrayList<LoopInfo>()
     var facts = Facts()
-    var ctorInitialized = 2147483647
     var globalInitialized = 2147483647
+    // The class (or trait, enum or object) whose object the code being checked builds: its field initializers. There
+    // is no `this` there, and none of its members is in scope (a `constructor fun` is the same, see `constructing`).
+    var constructing: ClassSym? = null
     var parent: FnState? = null
     var lambda: LambdaExpr? = null
     var expectedRet: SemType? = null

@@ -7,20 +7,95 @@ import kit.collection.*
 
 import kit.core.*
 
-internal class LitOp(val expr: Expr, val want: IrType, val srcOwner: Boolean)
+internal class LitOp(val expr: Expr, val want: IrType, val srcOwner: Boolean, val bind: VarSym?)
 
-// Lowers an object literal. Every value (the fields as written, then the defaults of those left out) is computed
-// first; only then is the object allocated, its fields stored once each and its `inline` array filled, so that the
-// object is complete before anything else can see it.
+// What a literal evaluates, in order, and where each value goes: the field `storeProps[k]` is set from the operand
+// `storeAt[k]`; the operands of the `inline` field start at `inlineAt` (`inlineLam`: its lambda, if that runs in place).
+internal class LitPlan(
+    val ops: ArrayList<LitOp>,
+    val storeProps: ArrayList<PropSym>,
+    val storeAt: ArrayList<Int>,
+    val inlineAt: Int,
+    val inlineLam: LambdaExpr?
+)
+
+// The registers of a plan's operands once they are evaluated.
+internal class LitValues(val plan: LitPlan, val regs: ArrayList<String>)
+
+// Lowers an object literal. Every value is computed first, in this order: the arguments of the traits, the fields as
+// written, then the initializers of the fields left out (the traits' fields, those they extend first, then the
+// class's own, in the order declared). Only then is the object allocated, its fields stored once each and its
+// `inline` array filled, so that the object is complete before anything else can see it. The parameters of a trait
+// and the fields an initializer reads are the values computed before it. A primary constructor is such a literal.
 internal class ObjectLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
     internal fun genObjectLit(e: ObjectLitExpr, dst: String) {
         val c = e.cls!!
+        val mark = out.mark()
+        val v = evaluateLit(e)
+        if (v == null) {
+            out.release(mark)
+            return
+        }
+        val self = out.addLocalReg(if (c.isStruct()) "lit" else "obj", irTypeOf(c.type), true)
+        if (c.isStruct()) {
+            val r = out.temp(byrefIr(c.type))
+            out.eUnary(irOp(Opcode.RefLocal), r, self)
+            val plan = v.plan
+            for (k in 0..<plan.storeProps.size()) {
+                lowerer.places.emitFieldStore(r, plan.storeProps[k], v.regs[plan.storeAt[k]])
+            }
+            if (!dst.isEmpty()) out.eMov(dst, self)
+            out.release(mark)
+            return
+        }
+        if (e.inlineKind != InlineInit.None) {
+            val len = inlineLength(e, v.regs, v.plan.inlineAt)
+            out.emit(IrUnary(self, irOp(Opcode.NewInline), len).withSite(out.site()))
+        } else {
+            out.emit(IrNewOp(self, LowerNames.ofClass(c)).withSite(out.site()))
+        }
+        storeLit(e, v, self)
+        if (!dst.isEmpty()) out.eMov(dst, self)
+        out.release(mark)
+    }
+
+    // Computes the values of the literal `e`; null if one of them never completes (it throws or returns), which
+    // ends the block.
+    internal fun evaluateLit(e: ObjectLitExpr): LitValues? {
+        val plan = planOf(e)
+        val regs = evaluate(plan.ops) ?: return null
+        return LitValues(plan, regs)
+    }
+
+    // Stores every field of `e` into `self`, an object that has none yet, and fills its `inline` array.
+    internal fun storeLit(e: ObjectLitExpr, v: LitValues, self: String) {
+        val plan = v.plan
+        for (k in 0..<plan.storeProps.size()) {
+            lowerer.places.emitFieldStore(self, plan.storeProps[k], v.regs[plan.storeAt[k]])
+        }
+        if (e.inlineKind != InlineInit.None) fillInline(e, self, v.regs, plan.inlineAt, plan.inlineLam)
+    }
+
+    // The local that holds the value of a field for the initializers after it.
+    private fun valueOf(p: PropSym): VarSym? {
+        val d = p.decl ?: return null
+        return d.valueSym
+    }
+
+    private fun planOf(e: ObjectLitExpr): LitPlan {
         val plan = ArrayList<LitOp>()
         val storeProps = ArrayList<PropSym>()
         val storeAt = ArrayList<Int>()
         var inlineAt = 0
         var inlineLam: LambdaExpr? = null
         val fill = e.inlineField
+        for (ti in e.traits) {
+            val t = ti.trait!!
+            for (k in 0..<ti.args.size()) {
+                val param = t.traitParams[k]
+                plan.add(LitOp(ti.args[k], irTypeOf(param.type), false, param))
+            }
+        }
         for (fi in e.fields) {
             val p = fi.prop!!
             if (fi === fill) {
@@ -31,51 +106,15 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
             val v = fi.expr!!
             storeProps.add(p)
             storeAt.add(plan.size())
-            plan.add(LitOp(v, irTypeOf(p.type!!), false))
+            plan.add(LitOp(v, irTypeOf(p.type!!), false, valueOf(p)))
         }
         for (j in 0..<e.defaultProps.size()) {
             val p = e.defaultProps[j]
             storeProps.add(p)
             storeAt.add(plan.size())
-            plan.add(LitOp(e.defaultInits[j], irTypeOf(p.type!!), false))
+            plan.add(LitOp(e.defaultInits[j], irTypeOf(p.type!!), false, valueOf(p)))
         }
-        val all = ArrayList<Expr>()
-        for (op in plan) all.add(op.expr)
-        if (lowerer.anyNothing(all)) {
-            lowerer.genUntilNothing(all)
-            return
-        }
-        val mark = out.mark()
-        val regs = evaluate(plan)
-        val self = out.addLocalReg(if (c.isStruct()) "lit" else "obj", irTypeOf(c.type), true)
-        if (c.isStruct()) {
-            val r = out.temp(byrefIr(c.type))
-            out.eUnary(irOp(Opcode.RefLocal), r, self)
-            for (k in 0..<storeProps.size()) lowerer.places.emitFieldStore(r, storeProps[k], regs[storeAt[k]])
-            if (!dst.isEmpty()) out.eMov(dst, self)
-            out.release(mark)
-            return
-        }
-        if (e.inlineKind != InlineInit.None) {
-            val len = inlineLength(e, regs, inlineAt)
-            out.emit(IrUnary(self, irOp(Opcode.NewInline), len).withSite(out.site()))
-        } else {
-            out.emit(IrNewOp(self, LowerNames.ofClass(c)).withSite(out.site()))
-        }
-        for (k in 0..<storeProps.size()) lowerer.places.emitFieldStore(self, storeProps[k], regs[storeAt[k]])
-        if (e.inlineKind != InlineInit.None) fillInline(e, self, regs, inlineAt, inlineLam)
-        var ti = c.allInterfaces.size() - 1
-        while (ti >= 0) {  // the `init` blocks of the traits, those they extend first
-            val t = c.allInterfaces[ti]
-            ti--
-            if (c.isDelegated(t)) continue
-            val tin = t.traitInit ?: continue
-            val targs = ArrayList<String>()
-            targs.add(self)
-            lowerer.calls.emitCall(tin, "", targs)
-        }
-        if (!dst.isEmpty()) out.eMov(dst, self)
-        out.release(mark)
+        return LitPlan(plan, storeProps, storeAt, inlineAt, inlineLam)
     }
 
     // The operands of the `inline` field's value, in the order written. A lambda that can run in place is not one.
@@ -90,16 +129,16 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
                     inlined = lam
                     continue
                 }
-                plan.add(LitOp(a, irTypeOf(a.type), false))
+                plan.add(LitOp(a, irTypeOf(a.type), false, null))
                 continue
             }
             val isSource = (kind == InlineInit.CopyOf && k == 0) || kind == InlineInit.CopyConcat
             if (isSource && isInlineArray(a)) {
-                plan.add(LitOp((a as MemberExpr).receiver, IrPrim.Void, true))
+                plan.add(LitOp((a as MemberExpr).receiver, IrPrim.Void, true, null))
                 // The receiver is the operand; the source is read from it.
                 continue
             }
-            plan.add(LitOp(a, if (isSource) irTypeOf(a.type) else IrPrim.I32, false))
+            plan.add(LitOp(a, if (isSource) irTypeOf(a.type) else IrPrim.I32, false, null))
         }
         return inlined
     }
@@ -122,8 +161,9 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
         return a
     }
 
-    // Evaluates the operands in order. A later one that assigns a variable an earlier one read forces a copy.
-    private fun evaluate(plan: ArrayList<LitOp>): ArrayList<String> {
+    // Evaluates the operands in order, binding the local an operand stands for. A later one that assigns a variable
+    // an earlier one read forces a copy. Null if an operand never completes.
+    private fun evaluate(plan: ArrayList<LitOp>): ArrayList<String>? {
         val n = plan.size()
         val laterMut = Array<Boolean>(n)
         var i = n - 1
@@ -144,6 +184,10 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
                     r = t
                 }
             } else {
+                if (op.expr.type.isNothing()) {
+                    lowerer.gen(op.expr, "")
+                    return null
+                }
                 r = lowerer.lower(op.expr, op.want)
                 if (laterMut[k] && out.isVar(r)) {
                     val t = out.temp(op.expr.type)
@@ -151,6 +195,8 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
                     r = t
                 }
             }
+            val bound = op.bind
+            if (bound != null) lowerer.bindVar(bound, r)
             regs.add(r)
         }
         return regs

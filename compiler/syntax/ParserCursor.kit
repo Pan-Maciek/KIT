@@ -88,6 +88,11 @@ class ParserCursor(private val toks: ArrayList<Token>, private val diags: Diagno
         }
     }
 
+    // An error that leaves the construct being parsed intact, so parsing goes on without recovery.
+    internal fun report(loc: SourceLoc, msg: String) {
+        diags.error(loc, msg)
+    }
+
     internal fun fail(msg: String) {
         if (!failed) {
             if (!at(Tk.Error)) diags.error(cur().loc, msg)

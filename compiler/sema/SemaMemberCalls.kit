@@ -181,7 +181,6 @@ class MemberCallChecker(val body: BodyChecker) {
                 val prop = checker.findProp(c, m.name)
                 if (prop != null) {
                     body.names.checkPropAccess(prop, m.nameLoc)
-                    if (m.receiver is ThisExpr) body.names.checkInitialized(prop, m.nameLoc)
                     val pt = body.ensureType(prop, m.nameLoc)
                     if (!m.safe && !rt.nullable && m.typeArgs.isEmpty() && body.operators.has(pt, "invoke")) {
                         val target = MemberExpr(m.loc, m.receiver, m.name, m.nameLoc, false)

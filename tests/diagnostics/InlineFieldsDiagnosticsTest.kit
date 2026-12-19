@@ -62,12 +62,12 @@ fun inlineArrayDiagnostics() {
         "must be 'Array<T>(n)'"
     )
     assertRejects(
-        inlineClass("class A(n: Int) { val m = 2\n private inline val a = Array<Int>(m) }"),
-        "cannot use 'this'"
+        inlineClass("class A(n: Int) { val m = 2\n private inline val a = Array<Int>(m + m2) \n val m2 = 3 }"),
+        "must be initialized before it is used"
     )
     assertRejects(
         inlineClass("class A(n: Int) { fun n2(): Int = 2\n private inline val a = Array<Int>(n2()) }"),
-        "cannot use 'this'"
+        "'n2' is a member of 'A' and cannot be used while it is constructed"
     )
     // A class with an inline array is final: nothing can extend any class.
     assertRejects(

@@ -214,14 +214,10 @@ trait LambdaThisBaseObj {
 }
 
 class LambdaThisWorker(val baseVal: Int, var total: Int) : LambdaThisBaseObj {
-    val initClosure: (Int) -> Int = { it + total }
-    var viaInit = 0
+    // Field initializers see the parameters as plain values (no `this`).
+    val viaInit = { delta: Int -> total + delta }(3)
 
-    init {
-        val f = { delta: Int -> total += delta }
-        f(3)
-        viaInit = total
-    }
+    fun initClosure(): (Int) -> Int = { it + total }
 
     fun makeUpdater(step: Int): () -> Int {
         return {
@@ -271,12 +267,12 @@ class LambdaThisBoxedStr(val v: String)
 
 @Test
 fun lambdaThisAndGenerics() {
-    val w = LambdaThisWorker(5, 10)  // init sets total=13, viaInit=13
+    val w = LambdaThisWorker(5, 10)  // viaInit = 10 + 3 = 13; total stays 10
     val up = w.makeUpdater(4)
-    val u1 = up()  // total=17, helper=22
-    val u2 = up()  // total=21, helper=26
+    val u1 = up()  // total=14, helper=19
+    val u2 = up()  // total=18, helper=23
     val sc = w.callSuperInLambda(7)  // 5+7=12
-    val ic = w.initClosure(2)  // 2 + total(21) = 23
+    val ic = w.initClosure()(2)  // 2 + total(18) = 20
 
     val gb = LambdaThisGenericBox<String>("ok") { "empty" }
     val gfn = gb.transformWithClosure(0)
@@ -290,7 +286,7 @@ fun lambdaThisAndGenerics() {
     val p2 = lambdaThisPipe2(7, { it + 3 }, { it * 2 })  // 20
 
     val result = w.viaInit + u1 + u2 + sc + ic + s1.length + s2.length + piped + ig + p2 + lambdaThisGcStressClosures()
-    assertThat(result).isEqualTo(1445)
+    assertThat(result).isEqualTo(1436)
 }
 
 private fun <T> arrayFillGeneric(n: Int, fn: (Int) -> T): Array<T> = Array<T>(n) { i -> fn(i) }

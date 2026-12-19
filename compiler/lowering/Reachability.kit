@@ -93,28 +93,8 @@ class Reachability(val prog: Program) {
                         if (init != null) walk(init)
                     }
                     for (e in o.decl.enumEntries) for (a in e.args) walk(a)
-                    for (m in o.decl.members) {
-                        val pd = m.prop
-                        val init = if (pd != null) pd.init else null
-                        if (init != null) walk(init)
-                        if (m.kind == ClassMemberKind.Init) walk(m.initBlock!!)
-                    }
-                    for (t in o.allInterfaces) {  // the traits it takes on: their arguments and what they run
-                        if (o.isDelegated(t)) continue  // its delegate does
-                        val targs = o.traitArgs[t]
-                        if (targs != null) for (a in targs) walk(a)
-                        val tf = t.traitFields
-                        if (tf != null) mark(tf)
-                        val ti = t.traitInit
-                        if (ti != null) mark(ti)
-                    }
-                } else if (fn.traitRole != 0) {
-                    for (m in own!!.decl.members) {
-                        val pd = m.prop
-                        val init = if (pd != null) pd.init else null
-                        if (init != null) walk(init)
-                        if (m.kind == ClassMemberKind.Init) walk(m.initBlock!!)
-                    }
+                    val lit = fn.ctorLit  // the field initializers and the arguments to the traits
+                    if (lit != null) walk(lit)
                 } else if (!fn.isExternal && !fn.isAbstract) {
                     val decl = fn.decl
                     val body = if (decl != null) decl.body else null
@@ -435,6 +415,7 @@ class Reachability(val prog: Program) {
                 val c = e.cls
                 if (c != null) {
                     mark(c)
+                    for (ti in e.traits) for (a in ti.args) walk(a)
                     for (fi in e.fields) {
                         val x = fi.expr
                         val p = fi.prop
@@ -444,11 +425,6 @@ class Reachability(val prog: Program) {
                     for (a in e.inlineArgs) walk(a)
                     for (d in e.defaultInits) walk(d)
                     for (p in e.defaultProps) mark(p.type)
-                    for (t in c.allInterfaces) {
-                        if (c.isDelegated(t)) continue
-                        val ti = t.traitInit
-                        if (ti != null) mark(ti)
-                    }
                 }
             }
             is MemberExpr -> {

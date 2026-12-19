@@ -179,8 +179,8 @@ class CallChecker(val body: BodyChecker) {
                 return checkFuncCallArgs(c.loc, c.args, vt, c.callee)
             }
         }
-        // A `constructor fun` has no `this`: the members of its class are not in scope.
-        val cls = if (body.ctors.inConstructorFun()) null else scopes.curClass()
+        // A `constructor fun` and a field initializer have no `this`: the members of their class are not in scope.
+        val cls = scopes.memberScope()
         var fn: FunSym? = null
         var implicitThis = false
         if (cls != null) {
@@ -221,7 +221,6 @@ class CallChecker(val body: BodyChecker) {
                     }
                     if (tc.nonNull(pt).isKind(SemTypeKind.Func)) {
                         body.names.checkPropAccess(prop, c.loc)
-                        body.names.checkInitialized(prop, c.loc)
                         scopes.captureThis()
                         c.mutates = true
                         if (!c.typeArgs.isEmpty()) {
@@ -359,9 +358,10 @@ class CallChecker(val body: BodyChecker) {
             }
         }
         for (a in c.args) body.checkExpr(a)
+        val built = scopes.constructing()
         if (locV != null || (cls != null && checker.findProp(cls, c.callee) != null) || g != null)
             checker.error(c.loc, "'${c.callee}' is not a function")
-        else
+        else if (built == null || !body.ctors.rejectMember(built, c.callee, c.loc))
             checker.error(c.loc, "unresolved reference '${c.callee}'")
         return tc.errorT
     }

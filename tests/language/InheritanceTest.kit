@@ -9,11 +9,15 @@ private fun errorOf(body: () -> Unit): String = assertThrows(body).message
 
 var log = ""
 
+// Records that a trait's field initializer ran: they run in order, the supertraits' first, before the object exists.
+fun note(s: String): String {
+    log = log + s
+    return s
+}
+
 trait Animal {
     val name: String
-    init {
-        log = log + "A:" + name + ";"
-    }
+    val animalNote: String = note("A;")
     fun speak(): String = "..."
     fun intro(): String = name + ":" + speak()
 }
@@ -22,9 +26,7 @@ class Cat(val name: String) : Animal
 
 trait Dog : Animal {
     val breed: String
-    init {
-        log = log + "D:" + breed + ";"
-    }
+    val dogNote: String = note("D;")
     override fun speak(): String = "woof(...)"
 }
 
@@ -32,9 +34,7 @@ class Rex(val name: String, val breed: String) : Dog
 
 trait Puppy : Dog {
     val age: Int
-    init {
-        log = log + "P;"
-    }
+    val puppyNote: String = note("P;")
 }
 
 class Pip(val name: String, val breed: String, val age: Int) : Puppy {
@@ -71,7 +71,7 @@ fun traitsDispatchAndInitOrder() {
     if (a.intro() == "Cat:...") ok += 1
     if (d.intro() == "Rex:woof(...)") ok += 2
     if (p.intro() == "Pip:yip+woof(...)") ok += 4
-    if (log == "A:Cat;A:Rex;D:Lab;A:Pip;D:Pug;P;") ok += 8
+    if (log == "A;A;D;A;D;P;" && p.animalNote == "A;") ok += 8
 
     val shapes = arrayOf<Shape>(Rect(1, 3, 4), Square(2, 5))
     // Rect: area=12, tag=11; Square: area=25, tag=20 -> 68

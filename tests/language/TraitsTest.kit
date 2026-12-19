@@ -149,11 +149,17 @@ fun traitsFinalProtectedAndPrivateFields() {
 
 private var traitParamLog = ""
 
+private fun noteParam(path: String): String {
+    traitParamLog = traitParamLog + "init:" + path + ";"
+    return path
+}
+
 trait ParamResource(path: String) {
     private val fd: Int = path.length
     var tag: String = path + "!"
+    // A field initializer may validate and run code: it is a function of the parameters.
+    val noted: String = noteParam(path)
     fun fdv(): Int = fd
-    init { traitParamLog = traitParamLog + "init:" + path + ";" }
 }
 
 trait ParamManaged : ParamResource {
@@ -168,9 +174,27 @@ fun traitsParamsInitAndOrder() {
     val cfg = ParamCfg("hello")
     var r = 0
     if (cfg.fdv() == 5 && cfg.tag == "hello!") r += 1
-    if (traitParamLog == "init:hello;") r += 2
+    if (traitParamLog == "init:hello;" && cfg.noted == "hello") r += 2
     if (cfg.managed()) r += 4
     assertThat(r).isEqualTo(7)
+}
+
+private fun checkedLabel(raw: String): String {
+    require(raw.length > 0, "empty label")
+    return raw + "#"
+}
+
+// A field initializer validates the parameter with a top-level function; nothing exists yet when it fails.
+trait ParamChecked(raw: String) {
+    val label: String = checkedLabel(raw)
+}
+
+class ParamCheckedImpl(val raw: String) : ParamChecked(raw)
+
+@Test
+fun traitsFieldInitializerValidatesParameter() {
+    assertThat(ParamCheckedImpl("a").label).isEqualTo("a#")
+    assertThrows { ParamCheckedImpl("") }
 }
 
 // `val` / `var` trait parameters are the parameter plus a stored field of the same name.
@@ -259,22 +283,21 @@ fun traitsDiamondAndInheritedClass() {
 }
 
 var log = ""
-trait T { var a: Int = mark(1)
-    init { log = log + "T-init;" } }
+trait T { var a: Int = mark(1) }
 fun mark(n: Int): Int { log = log + "f" + n.toString() + ";"
     return n }
 class C : T {
     val b: Int = mark(2)
-    init { log = log + "C-init;" }
+    val c: Int = b + mark(3)
 }
 
 @Test
-fun traitsInitOrder() {
+fun traitsFieldInitOrder() {
     assertThat(captureOutput {
         log = ""
-        C()
-        println(log)
-    }).isEqualTo("f1;f2;C-init;T-init;\n")
+        val o = C()
+        println(log + o.a.toString() + o.b.toString() + o.c.toString())
+    }).isEqualTo("f1;f2;f3;125\n")
 }
 
 // Ported from tests/integration/linking.cpp: overloads share a name and bind by signature.

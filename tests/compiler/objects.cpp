@@ -73,10 +73,10 @@ TEST(front_object_lazy_initialization) {
   const char* src = R"(
     import kit.core.*
     import kit.io.*
+    fun announce(s: String): String { println("init $s"); return s }
     object Registry {
       var count: Int = 0
-      val name: String = "registry"
-      init { println("init $name") }
+      val name: String = announce("registry")
       fun add(): Int { count++; return count }
     }
     object Stateless { fun f(): Int = 1 }
@@ -92,26 +92,25 @@ TEST(front_object_lazy_initialization) {
   CHECK_EQ(run_output(src), "start false\ninit registry\n1\n2\n12 1\n");
 }
 
-TEST(front_object_initializer_uses_this) {
-  // Traits with fields, field reads, method calls and closures before the last `val` is stored: the initializer
-  // lets `this` out early, so its fields are not `readonly` in the IR.
+TEST(front_object_initializer_values) {
+  // Traits with fields, earlier fields read as values and closures over them: an initializer has no `this`.
   const char* src = R"(
     import kit.core.*
     import kit.io.*
+    fun announce(s: String): String { println("greeter $s"); return s }
     trait Named { var label: String = "none" }
     trait Greeter(name: String) {
       val greeting: String
         get() = "hi $label2"
       var label2: String = name
-      init { println("greeter $name") }
+      val note: String = announce(name)
     }
     object Config : Named, Greeter("cfg") {
       val host: String = "localhost"
       val size: Int = host.length
       lateinit var late: String
-      init { println("init ${this.summary()}") }
-      val after: Int = Config.size + 1
-      val again: () -> Int = { Config.after + 1 }
+      val after: Int = size + 1
+      val again: () -> Int = { after + 1 }
       fun summary(): String = "$host/$size"
     }
     object Plain {
@@ -124,12 +123,11 @@ TEST(front_object_initializer_uses_this) {
       println("${Config.late} ${Plain.x + Plain.y}")
     }
   )";
-  CHECK_EQ(run_output(src), "init localhost/9\ngreeter cfg\nlocalhost/9 none hi cfg 10 11\nset 30\n");
+  CHECK_EQ(run_output(src), "greeter cfg\nlocalhost/9 none hi cfg 10 11\nset 30\n");
   Module m = compile_ok(src);
   const ClassInfo& plain = class_named(m, "Plain");
   CHECK_EQ(plain.immortal_count, 1u);
   for (const FieldInfo& f : plain.fields) CHECK(f.readonly);
-  for (const FieldInfo& f : class_named(m, "Config").fields) CHECK(!f.readonly);
   CHECK(m.find_global("Config::instance") == nullptr);
 }
 
@@ -164,8 +162,9 @@ TEST(front_enum_immortal_entries) {
       var uses: Int = 0
       val square: Int = prec * prec
       val doubled: () -> Int = { prec * 2 }
-      init { println("init $name $ordinal") }
+      val note: String = announce(prec)
     }
+    fun announce(p: Int): String { println("init $p"); return "n$p" }
     enum class One { Only }
     enum class Nothing0 {}
     fun total(ops: ReadOnlyArray<Op>): Int { var s = 0; for (o in ops) s += o.prec; return s }
@@ -179,7 +178,7 @@ TEST(front_enum_immortal_entries) {
     }
   )";
   CHECK_EQ(run_output(src),
-           "start\ninit Add 0\ninit Mul 1\ninit Pow 2\n"
+           "start\ninit 1\ninit 2\ninit 3\n"
            "Add 1 0 1 2 1\nMul 2 11 4 4 0\nPow 3 1 9 6 0\n"
            "6 true true\nOnly 1 true 0\n");
   Module m = compile_ok(src);

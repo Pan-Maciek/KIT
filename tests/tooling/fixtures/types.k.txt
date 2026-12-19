@@ -1,7 +1,7 @@
 error object A
 object Bare
 private object Config:Named("x"){val a=1
-init{use(a)}
+val b=use(a)
 fun f()=a}
 error class B(val n:Int)
 error set S={A,B}

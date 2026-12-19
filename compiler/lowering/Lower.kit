@@ -21,36 +21,56 @@ internal fun inGlobalCell(t: SemType): Boolean = t.kind == SemTypeKind.Struct ||
 // Lowers one function body. It owns the variables in scope, evaluates operands
 // in order and dispatches each expression and statement to the class for its
 // kind; the IR function itself belongs to `out`.
-class FnLowerer(
-    val prog: Program,
-    val fnSym: FunSym?,
-    fnName: String,
-    retIr: IrType,
-    val lamBase: String,
-    val lamCounter: SuffixCounter,
-    val extraFns: ArrayList<IrFunction>,
+class FnLowerer {
+    val prog: Program
+    val fnSym: FunSym?
+    val lamBase: String
+    val lamCounter: SuffixCounter
+    val extraFns: ArrayList<IrFunction>
     val enclosingTps: ArrayList<TypeParamSym>
-) {
-    private val out = FnEmitter(fnName, retIr)
+    private val out: FnEmitter
     private val vars = HashMap<VarSym, String>()
-    // The immortal class whose initializer this lowers (not in its lambdas, which run when called): there the object
-    // is `this`, and enum entries are elements of `%entries`.
+    // The immortal class whose initializer this lowers (not in its lambdas, which run when called): enum entries
+    // are elements of `%entries`.
     private var immortalSelf: ClassSym? = null
     private var entriesReg = ""
 
-    internal val packed = PackedLowering(this, out)
-    internal val places = PlaceLowering(this, out)
-    internal val assign = AssignLowering(this, out)
-    internal val calls = CallLowering(this, out)
-    internal val closures = ClosureLowering(this, out)
-    internal val builtins = BuiltinLowering(this, out)
-    internal val access = AccessLowering(this, out)
-    internal val exprs = ExprLowering(this, out)
-    internal val flow = ControlFlowLowering(this, out)
-    internal val errors = ErrorLowering(this, out)
-    private val exceptions = ExceptionLowering(this, out)
-    internal val adapt = AdaptLowering(this, out)
-    internal val objects = ObjectLowering(this, out)
+    // The lowerings that go back to this one: set once it exists.
+    internal lateinit var packed: PackedLowering
+    internal lateinit var places: PlaceLowering
+    internal lateinit var assign: AssignLowering
+    internal lateinit var calls: CallLowering
+    internal lateinit var closures: ClosureLowering
+    internal lateinit var builtins: BuiltinLowering
+    internal lateinit var access: AccessLowering
+    internal lateinit var exprs: ExprLowering
+    internal lateinit var flow: ControlFlowLowering
+    internal lateinit var errors: ErrorLowering
+    private lateinit var exceptions: ExceptionLowering
+    internal lateinit var adapt: AdaptLowering
+    internal lateinit var objects: ObjectLowering
+
+    constructor fun new(
+        prog: Program, fnSym: FunSym?, fnName: String, retIr: IrType, lamBase: String, lamCounter: SuffixCounter,
+        extraFns: ArrayList<IrFunction>, enclosingTps: ArrayList<TypeParamSym>
+    ): FnLowerer {
+        val out = FnEmitter(fnName, retIr)
+        val l = FnLowerer { prog, fnSym, lamBase, lamCounter, extraFns, enclosingTps, out }
+        l.packed = PackedLowering(l, out)
+        l.places = PlaceLowering(l, out)
+        l.assign = AssignLowering(l, out)
+        l.calls = CallLowering(l, out)
+        l.closures = ClosureLowering(l, out)
+        l.builtins = BuiltinLowering(l, out)
+        l.access = AccessLowering(l, out)
+        l.exprs = ExprLowering(l, out)
+        l.flow = ControlFlowLowering(l, out)
+        l.errors = ErrorLowering(l, out)
+        l.exceptions = ExceptionLowering(l, out)
+        l.adapt = AdaptLowering(l, out)
+        l.objects = ObjectLowering(l, out)
+        return l
+    }
 
     internal fun varReg(v: VarSym): String {
         val t = if (v.boxed) places.cellIrType(v.type) else if (v.isRef) byrefIr(v.type) else irTypeOf(v.type)
@@ -142,18 +162,14 @@ class FnLowerer(
         immortalSelf = c
         if (count == 1) {
             val self = out.addParam("this", irTypeOf(c.type))
-            vars[fn.thisVar!!] = self
             out.beginEntry()
             if (c.isEnum) {
                 for (p in fn.params) vars[p] = out.addLocalReg(p.name, irTypeOf(p.type), true)
                 val name = out.addLocalReg("name", IrPrim.string(), true)
                 genEnumArgs(c, 0, name)
-                if (out.isOpen()) {
-                    storeEnumHeader(c, self, name, out.constI32(0))
-                    lowerInitBody(self)
-                }
+                if (out.isOpen()) initFields(c, self, name, out.constI32(0))
             } else {
-                lowerInitBody(self)
+                initFields(c, self, "", "")
             }
             if (out.isOpen()) out.emitRet("")
             return out.finalize()
@@ -161,7 +177,6 @@ class FnLowerer(
         entriesReg = out.addParam("entries", irTypeOf(prog.types.arrayOfKind(c.type, ArrayKind.Immutable)))
         out.beginEntry()
         val self = out.addLocalReg("this", irTypeOf(c.type), true)
-        vars[fn.thisVar!!] = self
         for (p in fn.params) vars[p] = out.addLocalReg(p.name, irTypeOf(p.type), true)
         val name = out.addLocalReg("name", IrPrim.string(), true)
         val k = out.addLocalReg("k", IrPrim.I32, true)
@@ -188,8 +203,7 @@ class FnLowerer(
             out.release(mark)
         }
         out.at(body)
-        storeEnumHeader(c, self, name, k)
-        lowerInitBody(self)
+        initFields(c, self, name, k)
         if (out.isOpen()) {
             out.eBinaryImm(irOp(Opcode.Add, TypeKind.I32), k, k, IrIntImm(1L))
             val more = out.temp(IrPrim.Bool)
@@ -221,10 +235,23 @@ class FnLowerer(
         places.emitFieldStore(self, c.propsByName["ordinal"]!!, ordinal)
     }
 
+    // Initializes the immortal object `self`, which holds nothing yet: every value (the constructor's literal, with the
+    // parameters and, for an entry of an enum, its arguments in them) is computed first, then the enum's name and
+    // ordinal and the fields are stored.
+    private fun initFields(c: ClassSym, self: String, name: String, ordinal: String) {
+        val lit = fnSym!!.ctorLit ?: return
+        val mark = out.mark()
+        val v = objects.evaluateLit(lit)
+        if (v != null) {
+            if (c.isEnum) storeEnumHeader(c, self, name, ordinal)
+            objects.storeLit(lit, v, self)
+        }
+        out.release(mark)
+    }
+
     // The instance of object `c`.
     internal fun genObject(c: ClassSym, dst: String) {
-        if (immortalSelf === c) out.eMov(dst, lookupVar(fnSym!!.thisVar!!))
-        else out.emit(IrConstObj(dst, LowerNames.ofClass(c), 0))
+        out.emit(IrConstObj(dst, LowerNames.ofClass(c), 0))
     }
 
     // `E.entry` or `E.entries`.
@@ -286,8 +313,6 @@ class FnLowerer(
             lowerGeneratedAccessor(fn)
         } else if (fn.delegateProp != null) {
             lowerDelegateForward(fn)
-        } else if (fn.traitRole != 0) {
-            lowerTraitRole(fn)
         } else {
             val decl = fn.decl!!
             if (decl.exprBody) {
@@ -341,30 +366,6 @@ class FnLowerer(
             calls.emitMethodCall(target.owner, target, v, regs)
             if (out.isOpen()) out.emitRet(v)
         }
-    }
-
-    // `T::$fields(this, params)` stores each field's initial value through its setter slot; `T::$init(this, params)`
-    // runs the `init` blocks.
-    private fun lowerTraitRole(fn: FunSym) {
-        val c = fn.owner!!
-        for (m in c.decl.members) {
-            if (fn.traitRole == 1 && m.kind == ClassMemberKind.Property) {
-                val pd = m.prop!!
-                val init = pd.init ?: continue
-                val tp = c.propsByName[pd.name]!!
-                val mark = out.mark()
-                if (init.type.isNothing()) {
-                    gen(init, "")
-                } else {
-                    val v = lower(init, irTypeOf(tp.type!!))
-                    places.emitFieldStore(thisReg(), tp, v)
-                }
-                out.release(mark)
-            } else if (fn.traitRole == 2 && m.kind == ClassMemberKind.Init) {
-                genBlock(m.initBlock!!, "")
-            }
-        }
-        if (out.isOpen()) out.emitRet("")
     }
 
     fun runLambda(lam: LambdaExpr): IrFunction {
@@ -692,102 +693,7 @@ class FnLowerer(
 
     // --- Constructors ---
 
-    private fun lowerInitBody(self: String) {
-        val fn = fnSym!!
-        val c = fn.owner!!
-        // The traits this class takes on, those they extend first: their fields get their initial values before the
-        // class's own, and their `init` blocks run when it is built.
-        val traits = ArrayList<ClassSym>()
-        val traitRegs = ArrayList<ArrayList<String>>()
-        var ti = c.allInterfaces.size() - 1
-        while (ti >= 0) {
-            val t = c.allInterfaces[ti]
-            ti--
-            if (c.isDelegated(t) || (t.traitFields == null && t.traitInit == null)) continue
-            val regs = ArrayList<String>()
-            regs.add(self)
-            val targs = c.traitArgs[t]
-            if (targs != null) {
-                val mark = out.mark()
-                val vals = lowerArgs(targs, t.traitFields ?: t.traitInit!!)
-                for (k in 0..<vals.size()) {  // kept: the arguments are used again at the end
-                    val keep = out.addLocalReg(t.traitParams[k].name, irTypeOf(t.traitParams[k].type), false)
-                    out.eMov(keep, vals[k])
-                    regs.add(keep)
-                }
-                out.release(mark)
-            }
-            traits.add(t)
-            traitRegs.add(regs)
-            val tf = t.traitFields
-            if (tf != null) calls.emitCall(tf, "", regs)
-        }
-        val params = c.decl.params
-        for (i in 0..<params.size()) {
-            if (params[i].kind == CtorParamKind.Plain) continue
-            val p = c.propsByName[params[i].name]!!
-            places.emitFieldStore(self, p, lookupVar(fn.params[i]))
-        }
-        for (m in c.decl.members) {
-            if (m.kind == ClassMemberKind.Property) {
-                val pd = m.prop!!
-                val p = c.propsByName[pd.name]!!
-                val init = pd.init ?: continue  // lateinit: left null
-                if (p.isInline()) {
-                    lowerInlineFill(self, init as CallExpr, p)
-                    continue
-                }
-                val mark = out.mark()
-                if (init.type.isNothing()) {
-                    gen(init, "")
-                } else {
-                    val v = lower(init, irTypeOf(p.type!!))
-                    places.emitFieldStore(self, p, v)
-                }
-                out.release(mark)
-            } else if (m.kind == ClassMemberKind.Init) {
-                genBlock(m.initBlock!!, "")
-            }
-        }
-        for (k in 0..<traits.size()) {
-            val ti2 = traits[k].traitInit
-            if (ti2 != null) calls.emitCall(ti2, "", traitRegs[k])
-        }
-    }
-
-    // The `inline` property's `Array<T>(n)` allocates with the object (`new.inline`, in `lowerCtor`); here, at
-    // its place among the members, a lambda fills it: `Array<T>(n) { i -> ... }`.
-    private fun lowerInlineFill(self: String, init: CallExpr, p: PropSym) {
-        if (init.builtinKind() != Builtin.ArrayInit) return
-        val mark = out.mark()
-        var fnReg = out.asNonNull(lower(init.args[1]))
-        if (out.isVar(fnReg)) {
-            val ft = out.temp(init.args[1].type)
-            out.eMov(ft, fnReg)
-            fnReg = ft
-        }
-        val elem = (p.type as ArrayType).elem
-        val lenR = out.temp(IrPrim.I32)
-        out.eUnary(irOp(Opcode.FieldArrayLen), lenR, self)
-        val i = out.temp(IrPrim.I32)
-        out.emit(IrConst(i, irOp(Opcode.ConstI32), IrIntImm(0L)))
-        val test = out.newBlock("arrinit")
-        val body = out.newBlock("arrbody")
-        val exit = out.newBlock("arrend")
-        out.switchTo(test)
-        val cmp = out.temp(IrPrim.Bool)
-        out.eBinary(irOp(Opcode.Lt, TypeKind.I32), cmp, i, lenR)
-        out.emitBr(cmp, body, exit)
-        out.switchTo(body)
-        val valR = out.temp(irTypeOf(elem))
-        out.emit(IrCall(valR, irOp(Opcode.ClosureCall), IrRegTarget(fnReg), IrArgs.of(i)).withSite(out.site()))
-        out.emitFieldArrayStore(self, i, null, valR, elem)
-        out.eBinaryImm(irOp(Opcode.Add, TypeKind.I32), i, i, IrIntImm(1L))
-        out.emitJmp(test)
-        out.switchTo(exit)
-        out.release(mark)
-    }
-
+    // A primary constructor is the object literal the checker made of it (`ctorLit`); a struct's stores its parameters.
     private fun lowerCtor() {
         val fn = fnSym!!
         val c = fn.owner!!
@@ -801,17 +707,7 @@ class FnLowerer(
             out.emitRet(self)
             return
         }
-        vars[fn.thisVar!!] = self
-        var inlineProp: PropSym? = null
-        for (p in c.props) if (p.isInline()) inlineProp = p
-        if (inlineProp != null) {
-            // The length comes first: the object is allocated with its array in one piece.
-            val len = lower((inlineProp.decl!!.init as CallExpr).args[0], IrPrim.I32)
-            out.emit(IrUnary(self, irOp(Opcode.NewInline), len).withSite(out.site()))
-        } else {
-            out.emit(IrNewOp(self, LowerNames.ofClass(c)).withSite(out.site()))
-        }
-        lowerInitBody(self)
-        out.emitRet(self)
+        objects.genObjectLit(fn.ctorLit!!, self)
+        if (out.isOpen()) out.emitRet(self)
     }
 }

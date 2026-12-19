@@ -16,11 +16,12 @@ TEST(front_lateinit) {
       lateinit var f: () -> Int
       lateinit var a: Array<Int>
       val early: Int = 5
-      init { name = "n$early" }
+      fun setup() { name = "n$early" }
       fun show() = "$name ${f()} ${a.size}"
     }
     fun main() {
       val n = Node()
+      n.setup()
       n.next = n
       n.f = { 7 }
       n.a = Array<Int>(3)
@@ -37,7 +38,7 @@ TEST(front_lateinit) {
   const char* unset[] = {
     "class C { lateinit var s: String }\nfun main() { val x = C().s }",
     "class C { lateinit var s: String }\nfun main() { C().s }",
-    "class C { lateinit var s: String\n init { s } }\nfun main() { C() }",
+    "class C { lateinit var s: String\n fun peek() { s } }\nfun main() { C().peek() }",
     "class C { lateinit var f: () -> Unit }\nfun main() { C().f() }",
   };
   for (const char* src : unset) CHECK(contains(runtime_error(src), "null reference"));

@@ -869,8 +869,7 @@ file(WRITE ${WORK}/trace/app/kit.toml
 file(WRITE ${WORK}/trace/app/src/Main.kit
   "import shapes.*\nclass Square : Shape\nfun main() {\n  println(Square().area)\n}\n")
 set(TRACE "  at [lib]shapes.boom (src/Shape.kit:2:21)
-  at [lib]shapes.Shape::$fields (src/Shape.kit:4:19)
-  at [trace-app]Square::init (src/Main.kit:2:7)
+  at [trace-app]Square::init (src/Shape.kit:4:19)
   at [trace-app]main (src/Main.kit:4:11)
 ")
 execute_process(COMMAND ${KIT_SELF} run ${WORK}/trace/app
