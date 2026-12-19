@@ -818,13 +818,18 @@ private fun verifyCallT(vc: VerifyContext, ins: ImgInstr, ci: ImgCall, calleeIdx
     checkTyped(vc, ins.dst, ret, "destination")
 }
 
-private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
+private fun callSideTable(vc: VerifyContext, ins: ImgInstr): ImgCall? {
     val fn = vc.fn!!
     if (ins.imm !in 0..<fn.calls.size()) {
         vc.error("call side-table index out of range")
-        return
+        return null
     }
-    val ci = fn.calls[ins.imm]
+    return fn.calls[ins.imm]
+}
+
+private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
+    val fn = vc.fn!!
+    val ci = callSideTable(vc, ins) ?: return
     val fInfo = vc.fnInfos[vc.fnIndex]
     val calleeIdx = fInfo.callCalleeIndices[ins.imm]
     val slotIdx = fInfo.callSlotIndices[ins.imm]
@@ -930,12 +935,7 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
 }
 
 private fun verifyClosureNew(vc: VerifyContext, ins: ImgInstr) {
-    val fn = vc.fn!!
-    if (ins.imm !in 0..<fn.calls.size()) {
-        vc.error("call side-table index out of range")
-        return
-    }
-    val ci = fn.calls[ins.imm]
+    val ci = callSideTable(vc, ins) ?: return
     val calleeIdx = vc.fnInfos[vc.fnIndex].callCalleeIndices[ins.imm]
     if (!checkCallTypeArgs(vc, ci.typeArgs)) return
     checkErrorEdges(vc, ins, ci)
@@ -1002,11 +1002,7 @@ private fun verifyClosureCap(vc: VerifyContext, ins: ImgInstr) {
 
 private fun verifyClosureCall(vc: VerifyContext, ins: ImgInstr) {
     val fn = vc.fn!!
-    if (ins.imm !in 0..<fn.calls.size()) {
-        vc.error("call side-table index out of range")
-        return
-    }
-    val ci = fn.calls[ins.imm]
+    val ci = callSideTable(vc, ins) ?: return
     checkErrorEdges(vc, ins, ci)
     if (!ci.callee.isEmpty() || !ci.method.isEmpty() || !ci.typeArgs.isEmpty()) {
         vc.error("'closure.call' must not have a static callee, method, or type arguments")
