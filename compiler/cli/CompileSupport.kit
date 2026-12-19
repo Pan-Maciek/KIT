@@ -120,11 +120,11 @@ fun diagnosticToJson(diags: Diagnostics, d: Diagnostic): JsonObject {
     val startLc = diags.lineColOf(d.loc)
     val endLc = if (d.loc.len > 0) diags.lineColOf(Span(d.loc.fileId, d.loc.end(), 0)) else startLc
     val sev = if (d.severity == DiagSeverity.Warning) "warning" else "error"
-    val notesArr = jsonArray()
+    val notesArr = JsonArray()
     for (n in d.notes) {
         val nFile = if (n.span.fileId in 0..<diags.files.size()) diags.files[n.span.fileId] else ""
         val nLc = diags.lineColOf(n.span)
-        val note = jsonObject()
+        val note = JsonObject()
         note.put("file", nFile)
         note.put("start", n.span.start)
         note.put("len", n.span.len)
@@ -133,7 +133,7 @@ fun diagnosticToJson(diags: Diagnostics, d: Diagnostic): JsonObject {
         note.put("message", n.message)
         notesArr.add(note)
     }
-    val obj = jsonObject()
+    val obj = JsonObject()
     obj.put("file", file)
     obj.put("start", d.loc.start)
     obj.put("len", d.loc.len)
@@ -150,7 +150,7 @@ fun diagnosticToJson(diags: Diagnostics, d: Diagnostic): JsonObject {
 
 // Every diagnostic of `diags` (errors, then warnings) as JSON objects.
 fun diagnosticsToJsonArray(diags: Diagnostics): JsonArray {
-    val arr = jsonArray()
+    val arr = JsonArray()
     for (d in diags.allDiagnostics()) arr.add(diagnosticToJson(diags, d))
     return arr
 }
@@ -162,7 +162,7 @@ fun addWarningsJson(diags: Diagnostics, out: JsonArray) {
 
 // One error with no source position (I/O, manifest, link or verification failure).
 fun plainErrorJsonObject(msg: String): JsonObject {
-    val obj = jsonObject()
+    val obj = JsonObject()
     obj.put("file", "")
     obj.put("start", 0)
     obj.put("len", 0)
@@ -173,7 +173,7 @@ fun plainErrorJsonObject(msg: String): JsonObject {
     obj.put("severity", "error")
     obj.put("code", "")
     obj.put("message", msg)
-    obj.put("notes", jsonArray())
+    obj.put("notes", JsonArray())
     return obj
 }
 

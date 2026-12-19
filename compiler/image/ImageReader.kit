@@ -5,6 +5,7 @@
 import kit.collection.*
 import kit.core.*
 import kit.io.*
+import kit.text.*
 
 val kImgNoReg = -1
 private val kMaxImgRegs = 65535
@@ -298,34 +299,29 @@ private fun isValidMagic(bytes: ReadOnlyArray<UByte>): Boolean {
         bytes[7].toInt() == 0
 }
 
-private fun isIdentStartByte(b: Int): Boolean =
-    (b in 97..122) || (b in 65..90) || b == 95
-
-private fun isDigitByte(b: Int): Boolean = b in 48..57
-
 private fun isIdentByte(b: Int): Boolean =
-    isIdentStartByte(b) || isDigitByte(b) || b == 46 || b == 36
+    isAsciiIdentPart(b) || b == 46 || b == 36
 
 private fun isModuleByte(b: Int): Boolean =
-    isIdentStartByte(b) || isDigitByte(b) || b == 46 || b == 45
+    isAsciiIdentPart(b) || b == 46 || b == 45
 
 private fun isIrIdentifier(s: String): Boolean {
     if (s.isEmpty()) return false
     var i = 0
     if (s.byteAt(0).toInt() == 91) {
         var j = 1
-        if (j >= s.length || !isIdentStartByte(s.byteAt(j).toInt())) return false
+        if (j >= s.length || !isAsciiIdentStart(s.byteAt(j).toInt())) return false
         while (j < s.length && isModuleByte(s.byteAt(j).toInt())) j = j + 1
-        if (j + 1 >= s.length || s.byteAt(j).toInt() != 93 || !isIdentStartByte(s.byteAt(j + 1).toInt())) return false
+        if (j + 1 >= s.length || s.byteAt(j).toInt() != 93 || !isAsciiIdentStart(s.byteAt(j + 1).toInt())) return false
         i = j + 1
     }
-    if (i >= s.length || !isIdentStartByte(s.byteAt(i).toInt())) return false
+    if (i >= s.length || !isAsciiIdentStart(s.byteAt(i).toInt())) return false
     while (i < s.length) {
         val c = s.byteAt(i).toInt()
         if (isIdentByte(c)) {
             i = i + 1
         } else if (i + 2 < s.length && c == 58 && s.byteAt(i + 1).toInt() == 58 &&
-            isIdentStartByte(s.byteAt(i + 2).toInt())) {
+            isAsciiIdentStart(s.byteAt(i + 2).toInt())) {
             i = i + 2
         } else {
             return false

@@ -4,6 +4,7 @@
 
 import kit.collection.*
 import kit.core.*
+import kit.text.*
 
 private class AnalysisSyntax(val source: SourceText, comments: ArrayList<Trivia>?) {
     private val lexed = if (comments == null) lexSourceWithTrivia(source, Diagnostics())
@@ -22,22 +23,22 @@ private class AnalysisSyntax(val source: SourceText, comments: ArrayList<Trivia>
     }
 
     fun pathTail(loc: Span, path: String, index: AnalysisIndex): Span {
-        if (!loc.isValid() || loc.end() > source.bytes.size) return noSpan()
+        if (!loc.isValid() || loc.end() > source.bytes.size) return Span.empty()
         if (loc.len == path.length && source.slice(loc).equalsString(path)) return loc
         var i = at(loc.start)
         var from = 0
         while (i < tokens.size()) {
             val token = tokens[i]
-            if (token.kind != Tk.Ident) return noSpan()
+            if (token.kind != Tk.Ident) return Span.empty()
             val end = from + token.text.length
-            if (end > path.length || token.text != path.substring(from, end)) return noSpan()
+            if (end > path.length || token.text != path.substring(from, end)) return Span.empty()
             if (end == path.length) return token.loc
             index.extraTokens.add(SemToken(token.loc, 0, 0))
-            if (i + 1 >= tokens.size() || tokens[i + 1].kind != Tk.Dot) return noSpan()
+            if (i + 1 >= tokens.size() || tokens[i + 1].kind != Tk.Dot) return Span.empty()
             from = end + 1
             i += 2
         }
-        return noSpan()
+        return Span.empty()
     }
 
     // Statements have no end token. The next statement or closing brace bounds a local's initializer.
@@ -51,7 +52,7 @@ private class AnalysisSyntax(val source: SourceText, comments: ArrayList<Trivia>
 
     fun setterParam(loc: Span, name: String): Span {
         val i = at(loc.start) + 2
-        return if (i < tokens.size() && tokens[i].text == name) tokens[i].loc else noSpan()
+        return if (i < tokens.size() && tokens[i].text == name) tokens[i].loc else Span.empty()
     }
 
     fun paramRange(loc: Span, property: Boolean): Span {
@@ -80,7 +81,7 @@ private class AnalysisSyntax(val source: SourceText, comments: ArrayList<Trivia>
     // End of a list item, or of a class header with no body. Keep nested lists intact.
     private fun extent(first: Int, header: Boolean): Span {
         var depth = 0
-        var result = noSpan()
+        var result = Span.empty()
         for (i in first..<tokens.size()) {
             val token = tokens[i]
             val k = token.kind
@@ -119,8 +120,7 @@ private fun shortTypeText(text: String): String {
             segment = StringBuilder()
             continue
         }
-        val identifier = c == '_'.code || c in '0'.code..'9'.code || c in 'a'.code..'z'.code ||
-            c in 'A'.code..'Z'.code
+        val identifier = isAsciiIdentPart(c)
         if (identifier) {
             segment.appendByte(b)
         } else {
@@ -150,18 +150,18 @@ private fun functionErrors(tc: TypeContext, fn: FunSym?): String {
 }
 
 private fun classLocation(c: ClassSym?): Span =
-    if (c == null) noSpan() else (c.genericDef ?: c).decl.loc
+    if (c == null) Span.empty() else (c.genericDef ?: c).decl.loc
 
 private fun functionLocation(fn: FunSym?): Span {
-    if (fn == null) return noSpan()
+    if (fn == null) return Span.empty()
     if (fn.isCtor) return classLocation(fn.owner)
     val f = fn.delegateTarget ?: fn
-    if (f.decl == null) return noSpan()
-    return f.definition().decl?.loc ?: noSpan()
+    if (f.decl == null) return Span.empty()
+    return f.definition().decl?.loc ?: Span.empty()
 }
 
 private fun propLocation(p: PropSym?): Span {
-    if (p == null) return noSpan()
+    if (p == null) return Span.empty()
     return p.decl?.loc ?: p.loc
 }
 
@@ -171,8 +171,8 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
     private val program: Program = checker.prog
     private val index = AnalysisIndex()
     private val ids = index.byLocation
-    private var scope = noSpan()
-    private var current = AnalysisFile("", noSpan(), 0)
+    private var scope = Span.empty()
+    private var current = AnalysisFile("", Span.empty(), 0)
     private var stdlib = false
     private val locals = ArrayList<Span>()
     private val pending = ArrayList<PendingRef>()

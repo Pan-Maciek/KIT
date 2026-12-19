@@ -325,12 +325,12 @@ class TypeResolution(val checker: Checker) {
                 checker.error(tn.loc, "type '$n' does not take type arguments")
                 return tc.errorT
             }
-            checker.analysis?.typeUse(tn, noSpan())
+            checker.analysis?.typeUse(tn, Span.empty())
             return tc.widthType(width, n.startsWith("U"), false)
         }
         val arrayKind = arrayKindOf(n)
         if (arrayKind != null) {
-            checker.analysis?.typeUse(tn, noSpan())
+            checker.analysis?.typeUse(tn, Span.empty())
             if (tn.args.size() != 1) {
                 checker.error(tn.loc, "'$n' needs one type argument")
                 return tc.errorT

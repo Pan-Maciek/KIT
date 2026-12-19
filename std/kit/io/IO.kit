@@ -191,6 +191,13 @@ fun currentDir(): IoError!String {
     return try stringFromBytes(out, out.size)
 }
 
+/// The absolute path for `path`: `path` itself when absolute, else joined to the working directory.
+fun absolutePath(path: String): String {
+    if (path.startsWith("/")) return path
+    val cwd = try? currentDir() ?: ""
+    return joinPath(cwd, path)
+}
+
 /// A file at `path`.
 class File(val path: String) {
     /// All bytes of the file.

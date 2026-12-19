@@ -72,7 +72,7 @@ class ClassParser(private val parser: Parser) {
         val supers = ArrayList<SuperTypeEntry>()
         if (!c.failed()) parseSupertypes(supers)
         val entries = ArrayList<EnumEntryDecl>()
-        var body = BodyBraces(noSpan(), noSpan())
+        var body = BodyBraces(Span.empty(), Span.empty())
         if (!c.failed() && c.at(Tk.LBrace)) body = parseClassBody(true, false, name.text, entries, members)
         val cd = ClassDecl(
             declName(name), name.loc, tps, mods.isPrivate, mods.isSealed, false,
@@ -191,7 +191,7 @@ class ClassParser(private val parser: Parser) {
         if (!c.failed()) parseSupertypes(supers)
         val entries = ArrayList<EnumEntryDecl>()
         val members = ArrayList<ClassMember>()
-        var body = BodyBraces(noSpan(), noSpan())
+        var body = BodyBraces(Span.empty(), Span.empty())
         if (!c.failed() && c.at(Tk.LBrace)) body = parseClassBody(false, mods.isEnum, name.text, entries, members)
         val ctorFun = firstConstructorFun(members)
         if (ctorFun != null && !c.failed()) checkConstructorClass(name, hasParens)
@@ -229,8 +229,8 @@ class ClassParser(private val parser: Parser) {
             backing = parser.types.parseType()
         }
         val entries = ArrayList<NumericEntryDecl>()
-        var lbrace = noSpan()
-        var rbrace = noSpan()
+        var lbrace = Span.empty()
+        var rbrace = Span.empty()
         if (!c.failed()) {
             lbrace = c.cur().loc
             c.expect(Tk.LBrace, "to open the enum body")
@@ -275,7 +275,7 @@ class ClassParser(private val parser: Parser) {
         if (!c.failed()) parseSupertypes(supers)
         val entries = ArrayList<EnumEntryDecl>()
         val members = ArrayList<ClassMember>()
-        var body = BodyBraces(noSpan(), noSpan())
+        var body = BodyBraces(Span.empty(), Span.empty())
         if (!c.failed() && c.at(Tk.LBrace)) body = parseClassBody(false, false, name.text, entries, members)
         val ctorFun = firstConstructorFun(members)
         if (ctorFun != null && !c.failed())
@@ -347,7 +347,7 @@ class ClassParser(private val parser: Parser) {
         cd.isErrorObject = isObject
         cd.isObject = isObject
         cd.hasParens = hasParens
-        noteExtent(cd, mods, kwLoc, BodyBraces(noSpan(), noSpan()))
+        noteExtent(cd, mods, kwLoc, BodyBraces(Span.empty(), Span.empty()))
         return cd
     }
 
@@ -460,7 +460,7 @@ class ClassParser(private val parser: Parser) {
         } else if (!c.failed()) parseSupertypes(supers)
         val entries = ArrayList<EnumEntryDecl>()
         val members = ArrayList<ClassMember>()
-        var body = BodyBraces(noSpan(), noSpan())
+        var body = BodyBraces(Span.empty(), Span.empty())
         if (!c.failed() && c.at(Tk.LBrace)) body = parseClassBody(false, false, name.text, entries, members, packed)
         val ctorFun = firstConstructorFun(members)
         if (!c.failed()) {

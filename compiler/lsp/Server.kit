@@ -3,62 +3,62 @@ import kit.core.*
 import kit.io.*
 import kit.json.*
 
-private fun rpcEnvelope(): JsonObject = jsonObject().put("jsonrpc", "2.0")
+private fun rpcEnvelope(): JsonObject = JsonObject().put("jsonrpc", "2.0")
 
 private fun rpcError(id: JsonValue, code: Int, message: String): String {
-    val error = jsonObject().put("code", code).put("message", message)
+    val error = JsonObject().put("code", code).put("message", message)
     return rpcEnvelope().put("id", id).put("error", error).toJson()
 }
 
 private fun lspInitialize(): JsonObject {
-    val types = jsonArray().add("namespace").add("type").add("class").add("struct").add("interface")
+    val types = JsonArray().add("namespace").add("type").add("class").add("struct").add("interface")
     types.add("enum").add("enumMember").add("typeParameter").add("function").add("method")
     types.add("property").add("variable").add("parameter")
     val mods =
-        jsonArray()
+        JsonArray()
             .add("declaration")
             .add("definition")
             .add("readonly")
             .add("defaultLibrary")
             .add("modification")
-    val legend = jsonObject().put("tokenTypes", types).put("tokenModifiers", mods)
+    val legend = JsonObject().put("tokenTypes", types).put("tokenModifiers", mods)
     val sync =
-        jsonObject()
+        JsonObject()
             .put("openClose", true)
             .put("change", 1)
-            .put("save", jsonObject().put("includeText", true))
+            .put("save", JsonObject().put("includeText", true))
     val caps =
-        jsonObject()
+        JsonObject()
             .put("textDocumentSync", sync)
             .put("hoverProvider", true)
             .put("definitionProvider", true)
     caps.put("documentSymbolProvider", true).put("documentFormattingProvider", true)
     val tokens =
-        jsonObject().put("legend", legend).put("range", true).put("full", jsonObject().put("delta", true))
+        JsonObject().put("legend", legend).put("range", true).put("full", JsonObject().put("delta", true))
     caps.put("semanticTokensProvider", tokens)
     caps.put("documentHighlightProvider", true).put("foldingRangeProvider", true)
     caps.put("callHierarchyProvider", true).put("typeHierarchyProvider", true)
-    caps.put("completionProvider", jsonObject().put("triggerCharacters", jsonArray().add(".").add("?")))
-    caps.put("signatureHelpProvider", jsonObject().put("triggerCharacters", jsonArray().add("(").add(",")))
+    caps.put("completionProvider", JsonObject().put("triggerCharacters", JsonArray().add(".").add("?")))
+    caps.put("signatureHelpProvider", JsonObject().put("triggerCharacters", JsonArray().add("(").add(",")))
     caps.put("referencesProvider", true)
-    caps.put("renameProvider", jsonObject().put("prepareProvider", true))
+    caps.put("renameProvider", JsonObject().put("prepareProvider", true))
     caps.put("inlayHintProvider", true)
-    val kinds = jsonArray().add("quickfix").add("source.organizeImports").add("source.fixAll")
-    caps.put("codeActionProvider", jsonObject().put("codeActionKinds", kinds))
-    caps.put("codeLensProvider", jsonObject().put("resolveProvider", false))
+    val kinds = JsonArray().add("quickfix").add("source.organizeImports").add("source.fixAll")
+    caps.put("codeActionProvider", JsonObject().put("codeActionKinds", kinds))
+    caps.put("codeLensProvider", JsonObject().put("resolveProvider", false))
     caps.put("typeDefinitionProvider", true)
     caps.put("implementationProvider", true)
     caps.put("workspaceSymbolProvider", true)
-    val info = jsonObject().put("name", "kit").put("version", kKitVersion)
-    return jsonObject().put("capabilities", caps).put("serverInfo", info)
+    val info = JsonObject().put("name", "kit").put("version", kKitVersion)
+    return JsonObject().put("capabilities", caps).put("serverInfo", info)
 }
 
 internal fun lspPosition(pos: LspPos): JsonObject =
-    jsonObject().put("line", pos.line).put("character", pos.character)
+    JsonObject().put("line", pos.line).put("character", pos.character)
 
 internal fun lspRange(src: SourceText, span: Span): JsonObject {
     val start = lspPosition(src.toLspPos(span.start))
-    return jsonObject().put("start", start).put("end", lspPosition(src.toLspPos(span.end())))
+    return JsonObject().put("start", start).put("end", lspPosition(src.toLspPos(span.end())))
 }
 
 internal fun lspLocation(s: WorkspaceSnapshot, span: Span): JsonObject? {
@@ -66,21 +66,21 @@ internal fun lspLocation(s: WorkspaceSnapshot, span: Span): JsonObject? {
     val src = s.diags.sourceOf(span.fileId) ?: return null
     val uri = s.fileUris[span.fileId]
     if (uri.isEmpty()) return null
-    return jsonObject().put("uri", uri).put("range", lspRange(src, span))
+    return JsonObject().put("uri", uri).put("range", lspRange(src, span))
 }
 
 private fun lspDiagnostic(s: WorkspaceSnapshot, src: SourceText, d: Diagnostic): JsonObject {
     val severity = if (d.severity == DiagSeverity.Error) 1 else 2
-    val obj = jsonObject().put("range", lspRange(src, d.loc)).put("severity", severity)
+    val obj = JsonObject().put("range", lspRange(src, d.loc)).put("severity", severity)
     obj.put("source", "kit").put("message", d.message)
     if (!d.code.isEmpty()) obj.put("code", d.code)
     // DiagnosticTag.Unnecessary: editors fade unused code.
     if (d.code == "unused-variable" || d.code == "unused-import")
-        obj.put("tags", jsonArray().add(1))
-    val notes = jsonArray()
+        obj.put("tags", JsonArray().add(1))
+    val notes = JsonArray()
     for (note in d.notes) {
         val location = lspLocation(s, note.span) ?: continue
-        notes.add(jsonObject().put("location", location).put("message", note.message))
+        notes.add(JsonObject().put("location", location).put("message", note.message))
     }
     if (notes.size() > 0) obj.put("relatedInformation", notes)
     return obj
@@ -102,10 +102,10 @@ internal fun lspSymbolKind(kind: AnalysisSymKind): Int = when (kind) {
 }
 
 private fun lspSymbols(src: SourceText, symbols: ArrayList<DocSymbol>): JsonArray {
-    val result = jsonArray()
+    val result = JsonArray()
     for (sym in symbols) {
         val obj =
-            jsonObject()
+            JsonObject()
                 .put("name", sym.name)
                 .put("detail", sym.detail)
                 .put("kind", lspSymbolKind(sym.kind))
@@ -145,7 +145,7 @@ private fun lspTokenData(
 }
 
 private fun lspIntArray(data: ArrayList<Int>, from: Int, to: Int): JsonArray {
-    val array = jsonArray()
+    val array = JsonArray()
     for (i in from..<to) array.add(data[i])
     return array
 }
@@ -154,11 +154,11 @@ private fun lspIntArray(data: ArrayList<Int>, from: Int, to: Int): JsonArray {
 private class TokenResult(val id: String, val data: ArrayList<Int>)
 
 private fun lspFormat(src: SourceText): JsonArray {
-    val edits = jsonArray()
+    val edits = JsonArray()
     val formatted = formatSource(src, Diagnostics()) ?: return edits
     if (formatted != src.textOf(0, src.bytes.size)) {
         val range = lspRange(src, Span(src.fileId, 0, src.bytes.size))
-        edits.add(jsonObject().put("range", range).put("newText", formatted))
+        edits.add(JsonObject().put("range", range).put("newText", formatted))
     }
     return edits
 }
@@ -169,8 +169,8 @@ private fun lspHover(src: SourceText, info: HoverInfo, effects: String?): JsonOb
         markdown = markdown + "\n\nErrors: `" + info.errorSetText + "`"
     if (effects != null) markdown = markdown + "\n\nPossible effects: `$effects`"
     if (!info.docComment.isEmpty()) markdown = markdown + "\n\n" + info.docComment
-    val contents = jsonObject().put("kind", "markdown").put("value", markdown)
-    return jsonObject().put("contents", contents).put("range", lspRange(src, info.span))
+    val contents = JsonObject().put("kind", "markdown").put("value", markdown)
+    return JsonObject().put("contents", contents).put("range", lspRange(src, info.span))
 }
 
 class LspServer {
@@ -223,7 +223,7 @@ class LspServer {
             return out
         }
         val id = msg["id"]
-        val params = msg.getObject("params") ?: jsonObject()
+        val params = msg.getObject("params") ?: JsonObject()
         if (id == null) {
             if (method == "exit") {
                 exiting = true
@@ -285,7 +285,7 @@ class LspServer {
             val from = lspOffset(src, range.getObject("start") ?: return JsonNull())
             val to = lspOffset(src, range.getObject("end") ?: return JsonNull())
             val data = lspTokenData(src, s.index.semanticTokens(fileId), from, to)
-            return jsonObject().put("data", lspIntArray(data, 0, data.size()))
+            return JsonObject().put("data", lspIntArray(data, 0, data.size()))
         }
         if (method == "textDocument/semanticTokens/full" ||
             method == "textDocument/semanticTokens/full/delta")
@@ -312,31 +312,31 @@ class LspServer {
         val id = "$tokenSeq"
         tokenResults[uri] = TokenResult(id, data)
         if (previous == null || previousResultId == null || previous.id != previousResultId)
-            return jsonObject().put("resultId", id).put("data", lspIntArray(data, 0, data.size()))
+            return JsonObject().put("resultId", id).put("data", lspIntArray(data, 0, data.size()))
         val old = previous.data
         var prefix = 0
         while (prefix < old.size() && prefix < data.size() && old[prefix] == data[prefix]) prefix++
         var suffix = 0
         while (suffix < old.size() - prefix && suffix < data.size() - prefix &&
             old[old.size() - 1 - suffix] == data[data.size() - 1 - suffix]) suffix++
-        val edits = jsonArray()
+        val edits = JsonArray()
         if (prefix + suffix < old.size() || prefix + suffix < data.size()) {
-            val edit = jsonObject().put("start", prefix).put("deleteCount", old.size() - prefix - suffix)
+            val edit = JsonObject().put("start", prefix).put("deleteCount", old.size() - prefix - suffix)
             edits.add(edit.put("data", lspIntArray(data, prefix, data.size() - suffix)))
         }
-        return jsonObject().put("resultId", id).put("edits", edits)
+        return JsonObject().put("resultId", id).put("edits", edits)
     }
 
     private fun registerWatchers(out: ArrayList<String>) {
-        val watchers = jsonArray()
-        watchers.add(jsonObject().put("globPattern", "**/*.kit"))
-        watchers.add(jsonObject().put("globPattern", "**/kit.toml"))
+        val watchers = JsonArray()
+        watchers.add(JsonObject().put("globPattern", "**/*.kit"))
+        watchers.add(JsonObject().put("globPattern", "**/kit.toml"))
         val registration =
-            jsonObject()
+            JsonObject()
                 .put("id", "kit-watch")
                 .put("method", "workspace/didChangeWatchedFiles")
-                .put("registerOptions", jsonObject().put("watchers", watchers))
-        val params = jsonObject().put("registrations", jsonArray().add(registration))
+                .put("registerOptions", JsonObject().put("watchers", watchers))
+        val params = JsonObject().put("registrations", JsonArray().add(registration))
         out.add(
             rpcEnvelope()
                 .put("id", "kit-watch-registration")
@@ -402,14 +402,14 @@ class LspServer {
             val s = workspace.snapshot(uri) ?: continue
             for (open in s.openUris) {
                 seen.add(open)
-                if (open !in groups) groups[open] = jsonArray()
+                if (open !in groups) groups[open] = JsonArray()
             }
             for (d in s.diags.allDiagnostics()) {
                 val src = s.diags.sourceOf(d.loc.fileId) ?: continue
                 val target = s.fileUris[d.loc.fileId]
                 if (target.isEmpty()) continue
                 if (d.loc.fileId < s.firstUserFile && target !in workspace.openDocs) continue
-                val items = groups[target] ?: jsonArray()
+                val items = groups[target] ?: JsonArray()
                 // Shared dependencies may be checked in several project snapshots.
                 val diagnostic = lspDiagnostic(s, src, d)
                 if (!reported.add(target + "\n" + diagnostic.toJson())) continue
@@ -417,14 +417,14 @@ class LspServer {
                 groups[target] = items
             }
         }
-        for (uri in published) if (uri !in groups) groups[uri] = jsonArray()
+        for (uri in published) if (uri !in groups) groups[uri] = JsonArray()
         published.clear()
         val targets = groups.keys()
         for (i in 0..<targets.size()) {
             val uri = targets[i]
             val items = groups[uri]!!
             if (items.size() > 0 || uri in workspace.openDocs) published.add(uri)
-            val params = jsonObject().put("uri", uri).put("diagnostics", items)
+            val params = JsonObject().put("uri", uri).put("diagnostics", items)
             out.add(
                 rpcEnvelope()
                     .put("method", "textDocument/publishDiagnostics")

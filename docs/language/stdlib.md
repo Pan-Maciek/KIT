@@ -72,9 +72,7 @@ done yet.
   reserves space.
 - **`Map`** (`Map` / `MutableMap` / `HashMap`): `get` returns `V?`, `entries()` of `MapEntry`s,
   `containsValue`, `forEach`, `any`, `all`, `none`, and `MutableMap.getOrPut(key) { ... }`.
-  `hashMapOf()` builds one.
-- **`Set`** (`Set` / `MutableSet` / `HashSet`): the same higher-order methods, plus `toList`. `hashSetOf()`
-  builds one.
+- **`Set`** (`Set` / `MutableSet` / `HashSet`): the same higher-order methods, plus `toList`.
 - **`Deque`** (`Deque` / `MutableDeque` / `ArrayDeque`): `first`, `last`, `firstOrNull`, `lastOrNull`,
   `addFirst`, `addLast`, `add`, `removeFirst`, `removeLast` (and their `...OrNull` forms), and `clear`, all
   O(1) at both ends.
@@ -94,16 +92,16 @@ done yet.
 ## kit.text
 
 ASCII helpers, each taking a `Char` or an `Int`: `isAsciiDigit`, `isAsciiLetter`, `isAsciiLetterOrDigit`,
-`isAsciiHexDigit`, and `hexDigitValue`.
+`isAsciiHexDigit`, `isAsciiIdentStart`, `isAsciiIdentPart`, and `hexDigitValue`.
 
 ## kit.io
 
 - **Output and input.** `print` (takes only a `String`), `eprint`, `eprintln`, `flushStdout`,
   `readStdin`, `readStdinAll`, `readStdinText`. `println` is a builtin that accepts any value a string
   template accepts (primitives, `String`, `null`, objects, structs and enums, nullable or not).
-- **Process and directories.** `exitProcess(code)`, `currentDir()`, `isFile(path)`, `isDirectory(path)`,
-  `canonicalPath(path)`, `listDirectory(path)` (`IoError!List<DirEntry>`, sorted by name; a symlink to a
-  directory is not one).
+- **Process and directories.** `exitProcess(code)`, `currentDir()`, `absolutePath(path)`, `isFile(path)`,
+  `isDirectory(path)`, `canonicalPath(path)`, `listDirectory(path)` (`IoError!List<DirEntry>`, sorted by
+  name; a symlink to a directory is not one).
 - **Files.** `readFileBytes` (`IoError!Array<UByte>`), `readFileText` (`IoError!String`; a file that is
   not UTF-8 gives `InvalidUtf8`), `writeFile` (`IoError!Unit`, of a `String` or an array of `UByte`), and
   `File`, whose `readBytes`, `readText`, `writeBytes` and `writeText` do the same.
@@ -114,13 +112,13 @@ ASCII helpers, each taking a `Char` or an `Int`: `isAsciiDigit`, `isAsciiLetter`
   `put` of a `UByte`, little-endian `putUShort`, `putUInt`, `putULong`, `putAll`, `clear()` (keeps the
   allocation), and `toImmutableArray()`. Arrays of `UByte` have `readUShort`, `readUInt`, `readULong` and
   `copyOfRange`.
-- **Paths.** Pure text helpers: `joinPath(dir, path)`, `fileName(path)`, `parentPath(path)` and
-  `hasExtension(path, extension)`.
+- **Paths.** Pure text helpers: `joinPath(dir, path)`, `fileName(path)`, `parentPath(path)`,
+  `hasExtension(path, extension)` and `normalizePath(path)`.
 
 ## kit.json
 
 `parseJson` (`JsonParseError` on failure) gives a `JsonValue`, a sealed trait with the JSON value
-classes. `jsonObject` and `jsonArray` build values. `JsonArray.items` and `JsonObject.entries` are
+classes. `JsonObject()` and `JsonArray()` build values. `JsonArray.items` and `JsonObject.entries` are
 read-only `List` views, and `addAll` appends existing values.
 
 ## kit.toml

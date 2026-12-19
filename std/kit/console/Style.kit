@@ -63,32 +63,30 @@ class Style {
         flags = flags
     }
 
-    private fun make(fg: Int, bg: Int, flags: Int): Style = Style.raw(fg, bg, flags)
-
     /// Whether this style has no attributes (renders text unchanged).
     val isEmpty: Boolean get() = fgCode < 0 && bgCode < 0 && flags == 0
 
-    fun fg(c: Color): Style = make(c.ordinal, bgCode, flags)
-    fun bg(c: Color): Style = make(fgCode, c.ordinal, flags)
+    fun fg(c: Color): Style = Style.raw(c.ordinal, bgCode, flags)
+    fun bg(c: Color): Style = Style.raw(fgCode, c.ordinal, flags)
     /// Foreground from the 256-colour palette; `n` is clamped to 0..255.
-    fun fgIndex(n: Int): Style = make(clampByte(n), bgCode, flags)
+    fun fgIndex(n: Int): Style = Style.raw(clampByte(n), bgCode, flags)
     /// Background from the 256-colour palette; `n` is clamped to 0..255.
-    fun bgIndex(n: Int): Style = make(fgCode, clampByte(n), flags)
+    fun bgIndex(n: Int): Style = Style.raw(fgCode, clampByte(n), flags)
     /// 24-bit foreground; components are clamped to 0..255.
     fun fgRgb(r: Int, g: Int, b: Int): Style =
-        make(rgbFlag + (clampByte(r) shl 16) + (clampByte(g) shl 8) + clampByte(b), bgCode, flags)
+        Style.raw(rgbFlag + (clampByte(r) shl 16) + (clampByte(g) shl 8) + clampByte(b), bgCode, flags)
     /// 24-bit background; components are clamped to 0..255.
     fun bgRgb(r: Int, g: Int, b: Int): Style =
-        make(fgCode, rgbFlag + (clampByte(r) shl 16) + (clampByte(g) shl 8) + clampByte(b), flags)
+        Style.raw(fgCode, rgbFlag + (clampByte(r) shl 16) + (clampByte(g) shl 8) + clampByte(b), flags)
 
-    fun bold(): Style = make(fgCode, bgCode, flags or 1)
-    fun dim(): Style = make(fgCode, bgCode, flags or 2)
-    fun italic(): Style = make(fgCode, bgCode, flags or 4)
-    fun underline(): Style = make(fgCode, bgCode, flags or 8)
-    fun strikethrough(): Style = make(fgCode, bgCode, flags or 16)
+    fun bold(): Style = Style.raw(fgCode, bgCode, flags or 1)
+    fun dim(): Style = Style.raw(fgCode, bgCode, flags or 2)
+    fun italic(): Style = Style.raw(fgCode, bgCode, flags or 4)
+    fun underline(): Style = Style.raw(fgCode, bgCode, flags or 8)
+    fun strikethrough(): Style = Style.raw(fgCode, bgCode, flags or 16)
 
     /// This style with `other` layered on top (see the class comment).
-    fun and(other: Style): Style = make(
+    fun and(other: Style): Style = Style.raw(
         if (other.fgCode >= 0) other.fgCode else fgCode,
         if (other.bgCode >= 0) other.bgCode else bgCode, flags or other.flags
     )

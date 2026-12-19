@@ -38,9 +38,9 @@ fun nullAndBooleans() {
     assertThat(f.asBool()).isEqualTo(false)
     assertThat(f.toJson()).isEqualTo("false")
 
-    assertThat(jsonNull().toJson()).isEqualTo("null")
-    assertThat(jsonBool(true).toJson()).isEqualTo("true")
-    assertThat(jsonBool(false).toJson()).isEqualTo("false")
+    assertThat(JsonNull().toJson()).isEqualTo("null")
+    assertThat(JsonBool(true).toJson()).isEqualTo("true")
+    assertThat(JsonBool(false).toJson()).isEqualTo("false")
 }
 
 @Test
@@ -69,9 +69,9 @@ fun integersAndLongs() {
     assertThat(huge.asDouble()).isEqualTo(9223372036854775808.0)
     assertThat(huge.toJson()).isEqualTo("9223372036854775808")
 
-    assertThat(jsonInt(-5).toJson()).isEqualTo("-5")
-    assertThat(jsonLong(-9223372036854775807L - 1L).toJson()).isEqualTo("-9223372036854775808")
-    assertThat(jsonLong(9223372036854775807L).toJson()).isEqualTo("9223372036854775807")
+    assertThat(JsonNumber(-5).toJson()).isEqualTo("-5")
+    assertThat(JsonNumber(-9223372036854775807L - 1L).toJson()).isEqualTo("-9223372036854775808")
+    assertThat(JsonNumber(9223372036854775807L).toJson()).isEqualTo("9223372036854775807")
 }
 
 @Test
@@ -89,12 +89,12 @@ fun doubles() {
     assertThat(parsed("1e3").asDouble()).isEqualTo(1000.0)
     assertThat(parsed("1e-400").asDouble()).isEqualTo(0.0)
 
-    assertThat(jsonDouble(1.5).toJson()).isEqualTo("1.5")
-    assertThat(jsonDouble(0.0).toJson()).isEqualTo("0.0")
-    assertThat(jsonDouble(-2.0).toJson()).isEqualTo("-2.0")
+    assertThat(JsonNumber(1.5).toJson()).isEqualTo("1.5")
+    assertThat(JsonNumber(0.0).toJson()).isEqualTo("0.0")
+    assertThat(JsonNumber(-2.0).toJson()).isEqualTo("-2.0")
 
     // A value written by a builder parses back to an equal value.
-    val big: JsonValue = jsonDouble(1e21)
+    val big: JsonValue = JsonNumber(1e21)
     assertThat(parsed(big.toJson())).isEqualTo(big)
 }
 
@@ -121,16 +121,16 @@ fun multiByteUtf8PassesThrough() {
     val v = parsed("\"€ and 😀\"")
     assertThat(v.asString()).isEqualTo("€ and 😀")
     assertThat(v.toJson()).isEqualTo("\"€ and 😀\"")
-    assertThat(jsonString("日本").toJson()).isEqualTo("\"日本\"")
+    assertThat(JsonString("日本").toJson()).isEqualTo("\"日本\"")
 }
 
 @Test
 fun controlCharactersAreEscapedOnOutput() {
-    assertThat(jsonString("a" + stringOf(1.toChar()) + "b").toJson()).isEqualTo("\"a\\u0001b\"")
-    assertThat(jsonString("a" + stringOf(31.toChar())).toJson()).isEqualTo("\"a\\u001f\"")
-    assertThat(jsonString("\"\\").toJson()).isEqualTo("\"\\\"\\\\\"")
-    assertThat(jsonString("tab\there").toJson()).isEqualTo("\"tab\\there\"")
-    assertThat(jsonString("a/b").toJson()).isEqualTo("\"a/b\"")
+    assertThat(JsonString("a" + stringOf(1.toChar()) + "b").toJson()).isEqualTo("\"a\\u0001b\"")
+    assertThat(JsonString("a" + stringOf(31.toChar())).toJson()).isEqualTo("\"a\\u001f\"")
+    assertThat(JsonString("\"\\").toJson()).isEqualTo("\"\\\"\\\\\"")
+    assertThat(JsonString("tab\there").toJson()).isEqualTo("\"tab\\there\"")
+    assertThat(JsonString("a/b").toJson()).isEqualTo("\"a/b\"")
 }
 
 @Test
@@ -142,22 +142,22 @@ fun builderWritesStringsDirectly() {
 
 @Test
 fun arraysBuildAndWrite() {
-    assertThat(jsonArray().toJson()).isEqualTo("[]")
-    assertThat(jsonArray().isEmpty()).isTrue()
-    val a = jsonArray().add(1).add(2L).add(1.5).add("s").add(true).addNull()
+    assertThat(JsonArray().toJson()).isEqualTo("[]")
+    assertThat(JsonArray().isEmpty()).isTrue()
+    val a = JsonArray().add(1).add(2L).add(1.5).add("s").add(true).addNull()
     assertThat(a.size()).isEqualTo(6)
     assertThat(a.toJson()).isEqualTo("[1,2,1.5,\"s\",true,null]")
     assertThat(a[1].asLong()).isEqualTo(2L)
-    val nested = jsonArray().add(jsonArray().add(1)).add(jsonObject())
+    val nested = JsonArray().add(JsonArray().add(1)).add(JsonObject())
     assertThat(nested.toJson()).isEqualTo("[[1],{}]")
     assertThat(parsed(" [ 1 , [ ] , { } ] ").toJson()).isEqualTo("[1,[],{}]")
 }
 
 @Test
 fun objectsBuildAndWrite() {
-    assertThat(jsonObject().toJson()).isEqualTo("{}")
-    assertThat(jsonObject().isEmpty()).isTrue()
-    val o = jsonObject().put("name", "kit").put("n", 3).put("ok", true).putNull("none")
+    assertThat(JsonObject().toJson()).isEqualTo("{}")
+    assertThat(JsonObject().isEmpty()).isTrue()
+    val o = JsonObject().put("name", "kit").put("n", 3).put("ok", true).putNull("none")
     assertThat(o.size()).isEqualTo(4)
     assertThat(o.toJson()).isEqualTo("{\"name\":\"kit\",\"n\":3,\"ok\":true,\"none\":null}")
     assertThat(o.getString("name")).isEqualTo("kit")
@@ -176,7 +176,7 @@ fun objectsBuildAndWrite() {
 
 @Test
 fun duplicateKeysOverwriteInPlace() {
-    val o = jsonObject().put("b", 1).put("a", "x").put("b", 2)
+    val o = JsonObject().put("b", 1).put("a", "x").put("b", 2)
     assertThat(o.size()).isEqualTo(2)
     assertThat(o.toJson()).isEqualTo("{\"b\":2,\"a\":\"x\"}")
     assertThat(o.getInt("b")).isEqualTo(2)
@@ -200,22 +200,22 @@ fun nestedObjectsAndArraysParse() {
 
 @Test
 fun objectEqualityIgnoresKeyOrder() {
-    val a: JsonValue = jsonObject().put("x", 1).put("y", jsonArray().add("s"))
-    val b: JsonValue = jsonObject().put("y", jsonArray().add("s")).put("x", 1)
+    val a: JsonValue = JsonObject().put("x", 1).put("y", JsonArray().add("s"))
+    val b: JsonValue = JsonObject().put("y", JsonArray().add("s")).put("x", 1)
     assertThat(a).isEqualTo(b)
     assertThat(a.hashCode()).isEqualTo(b.hashCode())
 
-    val c: JsonValue = jsonObject().put("x", 1).put("y", jsonArray().add("t"))
+    val c: JsonValue = JsonObject().put("x", 1).put("y", JsonArray().add("t"))
     assertThat(a).isNotEqualTo(c)
 
-    val fewer: JsonValue = jsonObject().put("x", 1)
+    val fewer: JsonValue = JsonObject().put("x", 1)
     assertThat(a).isNotEqualTo(fewer)
 }
 
 @Test
 fun arrayEqualityKeepsOrder() {
-    val a: JsonValue = jsonArray().add(1).add(2)
-    val b: JsonValue = jsonArray().add(2).add(1)
+    val a: JsonValue = JsonArray().add(1).add(2)
+    val b: JsonValue = JsonArray().add(2).add(1)
     assertThat(a).isNotEqualTo(b)
     assertThat(a).isEqualTo(parsed("[1, 2]"))
     assertThat(a.hashCode()).isEqualTo(parsed("[1,2]").hashCode())
@@ -223,28 +223,28 @@ fun arrayEqualityKeepsOrder() {
 
 @Test
 fun equalNumbersHashAlike() {
-    val one: JsonValue = jsonInt(1)
+    val one: JsonValue = JsonNumber(1)
     assertThat(parsed("1.0")).isEqualTo(one)
     assertThat(parsed("1.0").hashCode()).isEqualTo(one.hashCode())
     assertThat(parsed("-0")).isEqualTo(parsed("0"))
     assertThat(parsed("-0").hashCode()).isEqualTo(parsed("0").hashCode())
-    assertThat(jsonLong(7L)).isEqualTo(jsonInt(7))
+    assertThat(JsonNumber(7L)).isEqualTo(JsonNumber(7))
     assertThat(parsed("1")).isNotEqualTo(parsed("\"1\""))
 }
 
 @Test
 fun prettyOutputIsIndented() {
-    val v = jsonObject().put("a", 1).put("b", jsonArray().add(true).add("x")).put("c", jsonObject()).put("d", jsonArray())
+    val v = JsonObject().put("a", 1).put("b", JsonArray().add(true).add("x")).put("c", JsonObject()).put("d", JsonArray())
     val expected = "{\n  \"a\": 1,\n  \"b\": [\n    true,\n    \"x\"\n  ],\n  \"c\": {},\n  \"d\": []\n}"
     assertThat(v.toPrettyJson()).isEqualTo(expected)
-    assertThat(jsonArray().toPrettyJson()).isEqualTo("[]")
-    assertThat(jsonInt(5).toPrettyJson()).isEqualTo("5")
+    assertThat(JsonArray().toPrettyJson()).isEqualTo("[]")
+    assertThat(JsonNumber(5).toPrettyJson()).isEqualTo("5")
 }
 
 @Test
 fun prettyOutputRoundTrips() {
-    val deep = jsonObject().put("deep", jsonArray().add(jsonObject().put("k", false)))
-    val v = jsonObject().put("s", "line\nbreak \"quoted\" €").put("n", jsonArray().add(-1).add(2.5).addNull()).put("o", deep)
+    val deep = JsonObject().put("deep", JsonArray().add(JsonObject().put("k", false)))
+    val v = JsonObject().put("s", "line\nbreak \"quoted\" €").put("n", JsonArray().add(-1).add(2.5).addNull()).put("o", deep)
     assertThat(parsed(v.toPrettyJson())).isEqualTo(v)
     assertThat(parsed(v.toJson())).isEqualTo(v)
 }
@@ -375,13 +375,13 @@ private fun entryOf(key: String, value: JsonValue): JsonEntry = (key = key, valu
 @Test
 fun nullAndBoolSingletonsAreShared() {
     assertTrue(JsonNull() === JsonNull(), "JsonNull() is one shared instance")
-    assertTrue(jsonNull() === JsonNull(), "jsonNull() is the shared instance")
+    assertTrue(JsonNull() === JsonNull(), "JsonNull() is the shared instance")
     assertTrue(parsed("null") === JsonNull(), "parsed null is the shared instance")
 
     assertTrue(JsonBool(true) === JsonBool(true), "true is shared")
     assertTrue(JsonBool(false) === JsonBool(false), "false is shared")
     assertTrue(JsonBool(true) !== JsonBool(false), "true and false are distinct")
-    assertTrue(jsonBool(true) === JsonBool(true), "jsonBool(true) is the shared instance")
+    assertTrue(JsonBool(true) === JsonBool(true), "JsonBool(true) is the shared instance")
     assertTrue(parsed("true") === JsonBool(true), "parsed true is the shared instance")
     assertTrue(parsed("false") === JsonBool(false), "parsed false is the shared instance")
     assertThat(JsonBool(true).value).isEqualTo(true)
@@ -437,12 +437,12 @@ fun numberFromStringIsStrict() {
 fun objectConstructorsAndEntries() {
     assertThat(JsonObject().toJson()).isEqualTo("{}")
     assertTrue(JsonObject().isEmpty(), "a new object is empty")
-    assertThat(jsonObject().toJson()).isEqualTo("{}")
+    assertThat(JsonObject().toJson()).isEqualTo("{}")
 
     val items = ArrayList<JsonEntry>()
-    items.add(entryOf("b", jsonInt(1)))
+    items.add(entryOf("b", JsonNumber(1)))
     items.add(entryOf("a", JsonString("x")))
-    items.add(entryOf("b", jsonInt(2)))
+    items.add(entryOf("b", JsonNumber(2)))
     val o = JsonObject.of(items)
     assertThat(items.size()).isEqualTo(3)
     assertThat(o.size()).isEqualTo(2)

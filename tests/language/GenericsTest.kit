@@ -226,7 +226,7 @@ private fun arrayListScore(): Int {
     val has100 = if (ints.contains(100)) 1 else 0
     val idx52 = ints.indexOf(52)
 
-    val strs = arrayListOf<String>()
+    val strs = ArrayList<String>()
     strs.add("alpha")
     strs.add("beta")
     strs.addAt(1, "mid")
@@ -307,7 +307,7 @@ private fun hashMapScore(): Int {
     if (mapLookup(m, "missing") == "none") ok += 32
     if (m.size() == 22 && m.keys().size() == 22 && m.values().size() == 22) ok += 64
 
-    val im = hashMapOf<Int, IntBox>()
+    val im = HashMap<Int, IntBox>()
     for (i in 0..<30) im[i] = IntBox(i * i)
     val sq = im[12]?.value ?: -1
 

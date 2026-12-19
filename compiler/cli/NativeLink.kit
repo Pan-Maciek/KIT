@@ -39,12 +39,6 @@ private fun startsWithAscii(bytes: ReadOnlyArray<UByte>, text: String): Boolean 
 private fun hasArchiveMagic(bytes: ReadOnlyArray<UByte>): Boolean =
     startsWithAscii(bytes, "!<arch>\n") || startsWithAscii(bytes, "!<thin>\n")
 
-private fun absolutePath(path: String): String {
-    if (path.startsWith("/")) return path
-    val cwd = try? currentDir() ?: ""
-    return joinPath(cwd, path)
-}
-
 private fun writeWorkspaceFile(path: String, bytes: ReadOnlyArray<UByte>): Boolean {
     try writeFile(path, bytes) catch { else -> return false }
     return true

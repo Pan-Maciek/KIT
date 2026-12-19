@@ -78,7 +78,7 @@ fun encodeAndDumpSource(stdDir: String, source: String) {
             return
         }
     }
-    print(printImage(img, defaultImagePrintOptions()))
+    print(printImage(img, ImagePrintOptions(true, true, false, "")))
 }
 )";
 

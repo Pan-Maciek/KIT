@@ -63,19 +63,19 @@ private class DqProgram(stdDir: String) {
 private fun dqJson(label: String, raw: String): JsonObject {
     val value = (try? parseJson(raw))?.asObject()
     dqCheck("$label: not a JSON object: $raw", value != null)
-    return value ?: jsonObject()
+    return value ?: JsonObject()
 }
 
 private fun dqArray(label: String, obj: JsonObject, key: String): JsonArray {
     val value = obj.getArray(key)
     dqCheck("$label: no array '$key' in ${obj.toJson()}", value != null)
-    return value ?: jsonArray()
+    return value ?: JsonArray()
 }
 
 private fun dqObject(label: String, items: JsonArray, i: Int): JsonObject {
     val value = if (i < items.size()) items[i].asObject() else null
     dqCheck("$label: no object at $i of ${items.toJson()}", value != null)
-    return value ?: jsonObject()
+    return value ?: JsonObject()
 }
 
 // The `key` strings of the objects in `items`, comma separated.
@@ -91,7 +91,7 @@ private fun dqNamed(label: String, items: JsonArray, name: String): JsonObject {
         if (item.getString("name") == name) return item
     }
     println("$label: no item named '$name' in ${items.toJson()}")
-    return jsonObject()
+    return JsonObject()
 }
 
 // --- kit doc --------------------------------------------------------------------------
@@ -490,7 +490,7 @@ private fun dqDefinitions(snap: SemanticSnapshot, greet: SourceText, main: Sourc
         dqRunJson(snap, "def", dqPos(main, "who.greet", "greet"), false, false).getObject(
             "definition"
         ) ?:
-            jsonObject()
+            JsonObject()
     val at = dqAt(greet, "fun greet", "greet")
     dqSame("def --json name", def.getString("qualifiedName") ?: "", "greet.Greeter.greet")
     dqSame("def --json kind", def.getString("kind") ?: "", "method")
@@ -612,7 +612,7 @@ private fun dqTypes(snap: SemanticSnapshot, main: SourceText) {
     val text = dqRun(snap, "type", local, false, false)
     dqHas("type of a local", text, "signature: val friend: greet.Hello")
     dqHas("type definition", text, "defined:   greet.Hello")
-    val typed = dqRunJson(snap, "type", local, false, false).getObject("type") ?: jsonObject()
+    val typed = dqRunJson(snap, "type", local, false, false).getObject("type") ?: JsonObject()
     dqSame("local signature", typed.getString("signature") ?: "", "val friend: greet.Hello")
     dqSame(
         "local type definition",
@@ -624,19 +624,19 @@ private fun dqTypes(snap: SemanticSnapshot, main: SourceText) {
     val fallible = dqRun(snap, "type", call, false, false)
     dqHas("fallible call", fallible, "fun failIfZero(n: Int): greet.Zero!Int")
     dqHas("fallible call errors", fallible, "errors:    greet.Zero")
-    val atCall = dqRunJson(snap, "type", call, false, false).getObject("type") ?: jsonObject()
+    val atCall = dqRunJson(snap, "type", call, false, false).getObject("type") ?: JsonObject()
     dqSame("call error set", atCall.getString("errorSet") ?: "", "greet.Zero")
 
     dqHas("type by name", dqRun(snap, "type", "failIfZero", false, false), "errors:    greet.Zero")
     val named =
-        dqRunJson(snap, "type", "greet.failIfZero", false, false).getObject("type") ?: jsonObject()
+        dqRunJson(snap, "type", "greet.failIfZero", false, false).getObject("type") ?: JsonObject()
     dqSame(
         "named signature", named.getString("signature") ?: "",
         "fun failIfZero(n: Int): greet.Zero!Int"
     )
     dqSame("named error set", named.getString("errorSet") ?: "", "greet.Zero")
     dqSame("named doc", named.getString("doc") ?: "", "Fails for zero.")
-    val global = dqRunJson(snap, "type", "counter", false, false).getObject("type") ?: jsonObject()
+    val global = dqRunJson(snap, "type", "counter", false, false).getObject("type") ?: JsonObject()
     dqSame("global signature", global.getString("signature") ?: "", "var counter: Int")
     dqRunFails(snap, "type", "NoSuchThing", "no symbol named")
 }

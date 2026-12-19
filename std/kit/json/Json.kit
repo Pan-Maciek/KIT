@@ -6,7 +6,7 @@ import kit.core.*
 // JSON (RFC 8259): values, a builder API for making them, and a strict parser.
 //
 // Builders chain, and `put` / `add` return the receiver:
-//     jsonObject().put("name", "kit").put("tags", jsonArray().add("json"))
+//     JsonObject().put("name", "kit").put("tags", JsonArray().add("json"))
 // Parse with `parseJson`. A failure is a `JsonParseError`: `offset` is the 0-based
 // byte offset of the problem, and `line` / `col` (1-based) give the same place in
 // the text. `col` counts bytes, not characters.
@@ -283,13 +283,13 @@ class JsonArray : JsonValue {
     fun add(v: String): JsonArray = add(JsonString(v))
 
     /// Appends an integer value and returns this array.
-    fun add(v: Int): JsonArray = add(jsonInt(v))
+    fun add(v: Int): JsonArray = add(JsonNumber(v))
 
     /// Appends an integer value and returns this array.
-    fun add(v: Long): JsonArray = add(jsonLong(v))
+    fun add(v: Long): JsonArray = add(JsonNumber(v))
 
     /// Appends a number value and returns this array.
-    fun add(v: Double): JsonArray = add(jsonDouble(v))
+    fun add(v: Double): JsonArray = add(JsonNumber(v))
 
     /// Appends a boolean value and returns this array.
     fun add(v: Boolean): JsonArray = add(JsonBool(v))
@@ -417,13 +417,13 @@ class JsonObject : JsonValue {
     fun put(key: String, value: String): JsonObject = put(key, JsonString(value))
 
     /// Stores an Int value and returns this object.
-    fun put(key: String, value: Int): JsonObject = put(key, jsonInt(value))
+    fun put(key: String, value: Int): JsonObject = put(key, JsonNumber(value))
 
     /// Stores a Long value and returns this object.
-    fun put(key: String, value: Long): JsonObject = put(key, jsonLong(value))
+    fun put(key: String, value: Long): JsonObject = put(key, JsonNumber(value))
 
     /// Stores a number value and returns this object.
-    fun put(key: String, value: Double): JsonObject = put(key, jsonDouble(value))
+    fun put(key: String, value: Double): JsonObject = put(key, JsonNumber(value))
 
     /// Stores a Boolean value and returns this object.
     fun put(key: String, value: Boolean): JsonObject = put(key, JsonBool(value))
@@ -480,30 +480,6 @@ class JsonObject : JsonValue {
         return h
     }
 }
-
-/// The shared JSON null value.
-fun jsonNull(): JsonNull = JsonNull()
-
-/// The shared JSON Boolean value for `v`.
-fun jsonBool(v: Boolean): JsonBool = JsonBool(v)
-
-/// A JSON number holding `v`.
-fun jsonInt(v: Int): JsonNumber = JsonNumber(v)
-
-/// A JSON number holding `v`.
-fun jsonLong(v: Long): JsonNumber = JsonNumber(v)
-
-/// A finite JSON number holding `v`.
-fun jsonDouble(v: Double): JsonNumber = JsonNumber(v)
-
-/// A JSON string holding `v`.
-fun jsonString(v: String): JsonString = JsonString(v)
-
-/// An empty JSON array.
-fun jsonArray(): JsonArray = JsonArray()
-
-/// An empty JSON object.
-fun jsonObject(): JsonObject = JsonObject()
 
 private val jsonHexDigits: String = "0123456789abcdef"
 

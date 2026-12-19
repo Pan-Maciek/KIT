@@ -6,7 +6,17 @@
 import kit.core.*
 import kit.io.*
 
-struct Span(val fileId: Int, val start: Int, val len: Int) {
+struct Span {
+    val fileId: Int
+    val start: Int
+    val len: Int
+
+    constructor fun new(fileId: Int, start: Int, len: Int): Span =
+        Span { fileId = fileId, start = start, len = len }
+
+    /// The invalid span, outside every source file.
+    constructor fun empty(): Span = Span { fileId = -1, start = 0, len = 0 }
+
     fun end(): Int = start + len
 
     fun isValid(): Boolean = fileId >= 0 && start >= 0
@@ -20,8 +30,6 @@ struct Span(val fileId: Int, val start: Int, val len: Int) {
         return Span(fileId, s, e - s)
     }
 }
-
-fun noSpan(): Span = Span(-1, 0, 0)
 
 // As in diagnostics: both 1-based, the column counted in bytes.
 struct LineCol(val line: Int, val col: Int)

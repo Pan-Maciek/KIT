@@ -31,7 +31,7 @@ class DeclMods {
     var isPacked = false
     var packedEndian = ""
     // The first annotation or modifier.
-    var startLoc: SourceLoc = noSpan()
+    var startLoc: SourceLoc = Span.empty()
 }
 
 private fun isSupportedMod(s: String): Boolean =

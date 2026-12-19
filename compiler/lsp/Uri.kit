@@ -6,10 +6,7 @@ import kit.text.*
 
 fun filePathToUri(path: String): String {
     var absolute = path
-    if (!path.startsWith("/")) {
-        val cwd = try? currentDir() ?: ""
-        absolute = try? canonicalPath(path) ?: "$cwd/$path"
-    }
+    if (!path.startsWith("/")) absolute = try? canonicalPath(path) ?: absolutePath(path)
     val hex = "0123456789ABCDEF"
     val out = StringBuilder()
     out.append("file://")

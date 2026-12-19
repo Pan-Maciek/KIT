@@ -15,6 +15,12 @@ fun isAsciiLetterOrDigit(c: Int): Boolean = isAsciiLetter(c) || isAsciiDigit(c)
 /// Whether `c` is an ASCII hexadecimal digit (`0`-`9`, `a`-`f` or `A`-`F`).
 fun isAsciiHexDigit(c: Int): Boolean = isAsciiDigit(c) || c in 97..102 || c in 65..70
 
+/// Whether `c` can start an ASCII identifier: an ASCII letter or `_`.
+fun isAsciiIdentStart(c: Int): Boolean = isAsciiLetter(c) || c == 95
+
+/// Whether `c` can continue an ASCII identifier: an ASCII letter, digit or `_`.
+fun isAsciiIdentPart(c: Int): Boolean = isAsciiLetterOrDigit(c) || c == 95
+
 /// The value of a hex digit (0-9, a-f, A-F), or -1 if `c` is not one.
 fun hexDigitValue(c: Int): Int {
     if (isAsciiDigit(c)) return c - 48
@@ -31,5 +37,9 @@ fun isAsciiLetter(c: Char): Boolean = isAsciiLetter(c.code)
 fun isAsciiLetterOrDigit(c: Char): Boolean = isAsciiLetterOrDigit(c.code)
 /// Whether `c` is an ASCII hexadecimal digit.
 fun isAsciiHexDigit(c: Char): Boolean = isAsciiHexDigit(c.code)
+/// Whether `c` can start an ASCII identifier.
+fun isAsciiIdentStart(c: Char): Boolean = isAsciiIdentStart(c.code)
+/// Whether `c` can continue an ASCII identifier.
+fun isAsciiIdentPart(c: Char): Boolean = isAsciiIdentPart(c.code)
 /// The value of a hex digit, or -1 if `c` is not one.
 fun hexDigitValue(c: Char): Int = hexDigitValue(c.code)

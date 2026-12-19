@@ -203,7 +203,7 @@ class AnalysisCollector {
 
     internal fun classUse(tn: TypeNode, c: ClassSym?) {
         if (c != null) typeUse(tn, (c.genericDef ?: c).decl.loc)
-        else if (isBuiltinTypeName(tn.name)) typeUse(tn, noSpan())
+        else if (isBuiltinTypeName(tn.name)) typeUse(tn, Span.empty())
     }
 
     internal fun supertype(st: SuperTypeEntry, c: ClassSym) {

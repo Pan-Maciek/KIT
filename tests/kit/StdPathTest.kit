@@ -16,4 +16,7 @@ fun textPaths() {
     assertThat(parentPath("/kit.toml")).isEqualTo("/")
     assertThat(hasExtension("a/x.kit", ".kit")).isTrue()
     assertThat(hasExtension("a/.kit", ".kit")).isFalse()
+    assertThat(normalizePath("./a/./b")).isEqualTo("a/b")
+    assertThat(normalizePath("/./a/./b")).isEqualTo("/a/b")
+    assertThat(absolutePath("/a/b")).isEqualTo("/a/b")
 }

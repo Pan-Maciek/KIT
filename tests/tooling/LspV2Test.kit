@@ -527,34 +527,34 @@ fun toolingCheckActionsV2(stdDir: String, library: String, fixes: String, broken
 }
 
 private fun v2Doc(uri: String): JsonObject =
-    jsonObject().put("textDocument", jsonObject().put("uri", uri))
+    JsonObject().put("textDocument", JsonObject().put("uri", uri))
 
 private fun v2Position(line: Int, character: Int): JsonObject =
-    jsonObject().put("line", line).put("character", character)
+    JsonObject().put("line", line).put("character", character)
 
 private fun v2Range(sl: Int, sc: Int, el: Int, ec: Int): JsonObject =
-    jsonObject().put("start", v2Position(sl, sc)).put("end", v2Position(el, ec))
+    JsonObject().put("start", v2Position(sl, sc)).put("end", v2Position(el, ec))
 
 private fun v2Location(uri: String, line: Int, column: Int, len: Int): JsonObject =
-    jsonObject().put("uri", uri).put("range", v2Range(line, column, line, column + len))
+    JsonObject().put("uri", uri).put("range", v2Range(line, column, line, column + len))
 
 private fun v2At(uri: String, line: Int, column: Int): JsonObject =
     v2Doc(uri).put("position", v2Position(line, column))
 
 private fun v2Exchange(server: LspServer, method: String, params: JsonObject): JsonObject {
     val message =
-        jsonObject().put("jsonrpc", "2.0").put("id", 1).put("method", method).put("params", params)
+        JsonObject().put("jsonrpc", "2.0").put("id", 1).put("method", method).put("params", params)
     val replies = server.handleMessage(message.toJson())
     if (replies.size() != 1) {
         println("expected one response for $method, got $replies")
-        return jsonObject()
+        return JsonObject()
     }
     val reply = (try? parseJson(replies[0]))?.asObject()
     v2Check(
         "JSON-RPC response envelope for $method: $reply",
         reply?.getString("jsonrpc") == "2.0" && reply?.getInt("id") == 1
     )
-    return reply ?: jsonObject()
+    return reply ?: JsonObject()
 }
 
 private fun v2Request(server: LspServer, method: String, params: JsonObject): JsonValue {
@@ -565,8 +565,8 @@ private fun v2Request(server: LspServer, method: String, params: JsonObject): Js
 }
 
 private fun v2Capabilities(server: LspServer, root: String) {
-    val initialized = v2Request(server, "initialize", jsonObject().put("rootUri", root))
-    val caps = initialized.asObject()?.getObject("capabilities") ?: jsonObject()
+    val initialized = v2Request(server, "initialize", JsonObject().put("rootUri", root))
+    val caps = initialized.asObject()?.getObject("capabilities") ?: JsonObject()
     for (name in arrayOf(
         "referencesProvider", "inlayHintProvider", "typeDefinitionProvider",
         "implementationProvider", "workspaceSymbolProvider"
@@ -574,12 +574,12 @@ private fun v2Capabilities(server: LspServer, root: String) {
     v2Check(
         "advertised completion triggers",
         caps.getObject("completionProvider")?.getArray("triggerCharacters") ==
-            jsonArray().add(".").add("?")
+            JsonArray().add(".").add("?")
     )
     v2Check(
         "advertised signature triggers",
         caps.getObject("signatureHelpProvider")?.getArray("triggerCharacters") ==
-            jsonArray().add("(").add(",")
+            JsonArray().add("(").add(",")
     )
     v2Check(
         "advertised prepare rename",
@@ -588,7 +588,7 @@ private fun v2Capabilities(server: LspServer, root: String) {
     v2Check(
         "advertised action kinds",
         caps.getObject("codeActionProvider")?.getArray("codeActionKinds") ==
-            jsonArray().add("quickfix").add("source.organizeImports").add("source.fixAll")
+            JsonArray().add("quickfix").add("source.organizeImports").add("source.fixAll")
     )
     v2Check(
         "advertised code lenses",
@@ -608,21 +608,21 @@ private fun v2Capabilities(server: LspServer, root: String) {
 private fun v2Highlights(server: LspServer, main: String) {
     val highlights = v2Request(server, "textDocument/documentHighlight", v2At(main, 4, 8))
     val expected =
-        jsonArray()
-            .add(jsonObject().put("range", v2Range(4, 8, 4, 14)).put("kind", 3))
-            .add(jsonObject().put("range", v2Range(6, 15, 6, 21)).put("kind", 2))
+        JsonArray()
+            .add(JsonObject().put("range", v2Range(4, 8, 4, 14)).put("kind", 3))
+            .add(JsonObject().put("range", v2Range(6, 15, 6, 21)).put("kind", 2))
     v2Check("highlights of the widget local: $highlights", highlights == expected)
     val none = v2Request(server, "textDocument/documentHighlight", v2At(main, 8, 0))
-    v2Check("no highlights off a symbol: $none", none == jsonArray())
+    v2Check("no highlights off a symbol: $none", none == JsonArray())
 }
 
 private fun v2Folds(server: LspServer, main: String) {
     val folds = v2Request(server, "textDocument/foldingRange", v2Doc(main))
-    val imports = jsonObject().put("startLine", 0).put("endLine", 1).put("kind", "imports").toJson()
+    val imports = JsonObject().put("startLine", 0).put("endLine", 1).put("kind", "imports").toJson()
     // `main` spans lines 3-7; its closing brace stays visible.
-    val body = jsonObject().put("startLine", 3).put("endLine", 6).toJson()
+    val body = JsonObject().put("startLine", 3).put("endLine", 6).toJson()
     val actual = HashSet<String>()
-    for (fold in (folds.asArray() ?: jsonArray()).items) actual.add(fold.toJson())
+    for (fold in (folds.asArray() ?: JsonArray()).items) actual.add(fold.toJson())
     v2Check("import and function folds: $folds", imports in actual && body in actual)
     // `editorTest() {}` fits on one line.
     v2Check("one-line declarations do not fold: $folds", actual.size() == 2)
@@ -630,7 +630,7 @@ private fun v2Folds(server: LspServer, main: String) {
 
 private fun v2SemanticTokens(server: LspServer, main: String) {
     val full = v2Request(server, "textDocument/semanticTokens/full", v2Doc(main)).asObject()
-    val data = full?.getArray("data") ?: jsonArray()
+    val data = full?.getArray("data") ?: JsonArray()
     val id = full?.getString("resultId")
     v2Check(
         "full tokens carry a result id: $full",
@@ -641,7 +641,7 @@ private fun v2SemanticTokens(server: LspServer, main: String) {
     val range = v2Range(4, 0, 5, 0)
     val partial =
         v2Request(server, "textDocument/semanticTokens/range", v2Doc(main).put("range", range))
-    val part = partial.asObject()?.getArray("data") ?: jsonArray()
+    val part = partial.asObject()?.getArray("data") ?: JsonArray()
     v2Check(
         "range tokens are a self-contained subset: $partial",
         part.size() > 0 && part.size() < data.size() && part.size() % 5 == 0 &&
@@ -652,7 +652,7 @@ private fun v2SemanticTokens(server: LspServer, main: String) {
     val same = v2Request(server, "textDocument/semanticTokens/full/delta", sameParams).asObject()
     v2Check(
         "unchanged delta has no edits: $same",
-        same?.getArray("edits") == jsonArray() && same?.getString("resultId") != id
+        same?.getArray("edits") == JsonArray() && same?.getString("resultId") != id
     )
     val unknown = v2Doc(main).put("previousResultId", "no-such-result")
     val fallback = v2Request(server, "textDocument/semanticTokens/full/delta", unknown).asObject()
@@ -663,74 +663,74 @@ private fun v2SemanticTokens(server: LspServer, main: String) {
 
 private fun v2CallHierarchy(server: LspServer, main: String) {
     val prepared = v2Request(server, "textDocument/prepareCallHierarchy", v2At(main, 6, 22))
-    val items = prepared.asArray() ?: jsonArray()
-    val read = items[0].asObject() ?: jsonObject()
+    val items = prepared.asArray() ?: JsonArray()
+    val read = items[0].asObject() ?: JsonObject()
     v2Check(
         "prepared call hierarchy item: $prepared",
         items.size() == 1 && read.getString("name") == "read"
     )
     val notCallable = v2Request(server, "textDocument/prepareCallHierarchy", v2At(main, 4, 8))
-    v2Check("a local is not callable: $notCallable", notCallable == jsonArray())
+    v2Check("a local is not callable: $notCallable", notCallable == JsonArray())
 
-    val incoming = v2Request(server, "callHierarchy/incomingCalls", jsonObject().put("item", read))
-    val callers = incoming.asArray() ?: jsonArray()
+    val incoming = v2Request(server, "callHierarchy/incomingCalls", JsonObject().put("item", read))
+    val callers = incoming.asArray() ?: JsonArray()
     val from = callers[0].asObject()?.getObject("from")
     v2Check(
         "main calls read: ${incoming.toJson()}",
         callers.size() == 1 && from?.getString("name") == "main" &&
-            callers[0].asObject()?.getArray("fromRanges") == jsonArray().add(v2Range(6, 22, 6, 26))
+            callers[0].asObject()?.getArray("fromRanges") == JsonArray().add(v2Range(6, 22, 6, 26))
     )
 
     val mainItem = v2Request(server, "textDocument/prepareCallHierarchy", v2At(main, 3, 4))
     val outgoing = v2Request(
         server, "callHierarchy/outgoingCalls",
-        jsonObject().put("item", mainItem.asArray()?.get(0)?.asObject() ?: jsonObject())
+        JsonObject().put("item", mainItem.asArray()?.get(0)?.asObject() ?: JsonObject())
     )
     var callsRead = false
-    for (call in (outgoing.asArray() ?: jsonArray()).items)
+    for (call in (outgoing.asArray() ?: JsonArray()).items)
         if (call.asObject()?.getObject("to")?.getString("name") == "read") callsRead = true
     v2Check("main calls read (outgoing): $outgoing", callsRead)
 }
 
 private fun v2TypeHierarchyProtocol(server: LspServer, lib: String, main: String) {
     val source = v2Request(server, "textDocument/prepareTypeHierarchy", v2At(lib, 2, 6))
-    val items = source.asArray() ?: jsonArray()
-    val trait = items[0].asObject() ?: jsonObject()
+    val items = source.asArray() ?: JsonArray()
+    val trait = items[0].asObject() ?: JsonObject()
     v2Check(
         "prepared type hierarchy item: $source",
         items.size() == 1 && trait.getString("name") == "Source" && trait.getInt("kind") == 11
     )
-    val subs = v2Request(server, "typeHierarchy/subtypes", jsonObject().put("item", trait))
-    val widget = subs.asArray()?.get(0)?.asObject() ?: jsonObject()
+    val subs = v2Request(server, "typeHierarchy/subtypes", JsonObject().put("item", trait))
+    val widget = subs.asArray()?.get(0)?.asObject() ?: JsonObject()
     v2Check(
         "Widget implements Source: $subs",
         subs.asArray()?.size() == 1 && widget.getString("name") == "Widget" &&
             widget.getString("uri") == lib
     )
-    val supers = v2Request(server, "typeHierarchy/supertypes", jsonObject().put("item", widget))
+    val supers = v2Request(server, "typeHierarchy/supertypes", JsonObject().put("item", widget))
     v2Check(
         "Widget's supertype is Source: $supers",
         supers.asArray()?.size() == 1 &&
             supers.asArray()?.get(0)?.asObject()?.getString("name") == "Source"
     )
-    val none = v2Request(server, "typeHierarchy/supertypes", jsonObject().put("item", trait))
-    v2Check("Source has no supertypes: $none", none == jsonArray())
+    val none = v2Request(server, "typeHierarchy/supertypes", JsonObject().put("item", trait))
+    v2Check("Source has no supertypes: $none", none == JsonArray())
     val local = v2Request(server, "textDocument/prepareTypeHierarchy", v2At(main, 4, 8))
-    v2Check("a local is no type: $local", local == jsonArray())
+    v2Check("a local is no type: $local", local == JsonArray())
 }
 
 private fun v2FileWatching() {
     val server = LspServer()
-    val caps = jsonObject().put(
+    val caps = JsonObject().put(
         "workspace",
-        jsonObject().put("didChangeWatchedFiles", jsonObject().put("dynamicRegistration", true))
+        JsonObject().put("didChangeWatchedFiles", JsonObject().put("dynamicRegistration", true))
     )
-    v2Request(server, "initialize", jsonObject().put("capabilities", caps))
+    v2Request(server, "initialize", JsonObject().put("capabilities", caps))
     val replies = server.handleMessage(
-        jsonObject()
+        JsonObject()
             .put("jsonrpc", "2.0")
             .put("method", "initialized")
-            .put("params", jsonObject())
+            .put("params", JsonObject())
             .toJson()
     )
     val registration = (try? parseJson(if (replies.size() == 1) replies[0] else "{}"))?.asObject()
@@ -748,18 +748,18 @@ private fun v2FileWatching() {
             registration?.getString("id") != null && watchers?.size() == 2
     )
     // The client's answer to that request needs no reply of its own.
-    val answer = jsonObject().put("jsonrpc", "2.0").put("id", registration?.getString("id") ?: "")
+    val answer = JsonObject().put("jsonrpc", "2.0").put("id", registration?.getString("id") ?: "")
     v2Check(
         "registration response is ignored",
         server.handleMessage(answer.put("result", JsonNull()).toJson()).isEmpty()
     )
-    val change = jsonObject().put("uri", "file:///nowhere/Gone.kit").put("type", 3)
-    val event = jsonObject().put("changes", jsonArray().add(change))
+    val change = JsonObject().put("uri", "file:///nowhere/Gone.kit").put("type", 3)
+    val event = JsonObject().put("changes", JsonArray().add(change))
     v2Check(
         "a watched file change outside any document is accepted",
         server
             .handleMessage(
-                jsonObject()
+                JsonObject()
                     .put("jsonrpc", "2.0")
                     .put("method", "workspace/didChangeWatchedFiles")
                     .put("params", event)
@@ -775,8 +775,8 @@ private fun v2References(server: LspServer, main: String, lib: String) {
     val constructed = v2Location(main, 4, 17, 6)
     for (include in arrayOf(true, false)) {
         val params =
-            v2At(main, 4, 17).put("context", jsonObject().put("includeDeclaration", include))
-        val refs = v2Request(server, "textDocument/references", params).asArray() ?: jsonArray()
+            v2At(main, 4, 17).put("context", JsonObject().put("includeDeclaration", include))
+        val refs = v2Request(server, "textDocument/references", params).asArray() ?: JsonArray()
         val actual = HashSet<String>()
         for (ref in refs.items) actual.add(ref.toJson())
         v2Check(
@@ -790,17 +790,17 @@ private fun v2References(server: LspServer, main: String, lib: String) {
     val prepare = v2Request(server, "textDocument/prepareRename", v2At(main, 4, 17))
     v2Check(
         "prepare rename of Widget: $prepare",
-        prepare == jsonObject().put("range", range).put("placeholder", "Widget")
+        prepare == JsonObject().put("range", range).put("placeholder", "Widget")
     )
     val renamed =
         v2Request(server, "textDocument/rename", v2At(main, 4, 17).put("newName", "Gadget"))
     val changes = renamed.asObject()?.getObject("changes")
     val expectedLib =
-        jsonArray().add(jsonObject().put("range", v2Range(6, 6, 6, 12)).put("newText", "Gadget"))
-    val mainEdits = changes?.getArray(main) ?: jsonArray()
+        JsonArray().add(JsonObject().put("range", v2Range(6, 6, 6, 12)).put("newText", "Gadget"))
+    val mainEdits = changes?.getArray(main) ?: JsonArray()
     val want = HashSet<String>()
     for (r in arrayOf(v2Range(0, 16, 0, 22), range))
-        want.add(jsonObject().put("range", r).put("newText", "Gadget").toJson())
+        want.add(JsonObject().put("range", r).put("newText", "Gadget").toJson())
     v2Check(
         "rename groups edits by URI: $renamed",
         changes?.getArray(lib) == expectedLib && mainEdits.size() == 2
@@ -819,9 +819,9 @@ private fun v2References(server: LspServer, main: String, lib: String) {
 
 // The distinct kinds of the code actions answered for `context.only = [only]`, in first-seen order.
 private fun v2ActionKinds(server: LspServer, main: String, only: String): String {
-    val context = jsonObject().put("diagnostics", jsonArray()).put("only", jsonArray().add(only))
+    val context = JsonObject().put("diagnostics", JsonArray()).put("only", JsonArray().add(only))
     val params = v2Doc(main).put("range", v2Range(0, 0, 10, 19)).put("context", context)
-    val actions = v2Request(server, "textDocument/codeAction", params).asArray() ?: jsonArray()
+    val actions = v2Request(server, "textDocument/codeAction", params).asArray() ?: JsonArray()
     val kinds = ArrayList<String>()
     for (value in actions.items) {
         val kind = value.asObject()?.getString("kind") ?: continue
@@ -836,8 +836,8 @@ private fun v2EditorActions(server: LspServer, main: String) {
     v2Check(
         "inlay hint response: ${hints.toJson()}",
         hints ==
-            jsonArray().add(
-                jsonObject()
+            JsonArray().add(
+                JsonObject()
                     .put("position", v2Position(6, 12))
                     .put("label", ": Int")
                     .put("kind", 1)
@@ -849,8 +849,8 @@ private fun v2EditorActions(server: LspServer, main: String) {
     val params =
         v2Doc(main)
             .put("range", v2Range(0, 0, 10, 19))
-            .put("context", jsonObject().put("diagnostics", jsonArray()))
-    val actions = v2Request(server, "textDocument/codeAction", params).asArray() ?: jsonArray()
+            .put("context", JsonObject().put("diagnostics", JsonArray()))
+    val actions = v2Request(server, "textDocument/codeAction", params).asArray() ?: JsonArray()
     var prefix = false
     var organize = false
     for (value in actions.items) {
@@ -860,8 +860,8 @@ private fun v2EditorActions(server: LspServer, main: String) {
             prefix =
                 action.getString("kind") == "quickfix" && action.getBool("isPreferred") == true &&
                     edits ==
-                        jsonArray().add(
-                            jsonObject().put("range", v2Range(5, 8, 5, 8)).put("newText", "_")
+                        JsonArray().add(
+                            JsonObject().put("range", v2Range(5, 8, 5, 8)).put("newText", "_")
                         )
         }
         if (action.getString("title") == "Organize imports") {
@@ -895,19 +895,19 @@ private fun v2EditorActions(server: LspServer, main: String) {
 
     val lenses = v2Request(server, "textDocument/codeLens", v2Doc(main))
     val runFile =
-        jsonObject()
+        JsonObject()
             .put("title", "Run")
             .put("command", "kit.runFile")
-            .put("arguments", jsonArray().add(main).add("main"))
+            .put("arguments", JsonArray().add(main).add("main"))
     val runTest =
-        jsonObject()
+        JsonObject()
             .put("title", "Run Test")
             .put("command", "kit.runTest")
-            .put("arguments", jsonArray().add(main).add("editorTest"))
+            .put("arguments", JsonArray().add(main).add("editorTest"))
     val expected =
-        jsonArray()
-            .add(jsonObject().put("range", v2Range(3, 4, 3, 8)).put("command", runFile))
-            .add(jsonObject().put("range", v2Range(10, 4, 10, 14)).put("command", runTest))
+        JsonArray()
+            .add(JsonObject().put("range", v2Range(3, 4, 3, 8)).put("command", runFile))
+            .add(JsonObject().put("range", v2Range(10, 4, 10, 14)).put("command", runTest))
     v2Check("code lens commands, locations and arguments: $lenses", lenses == expected)
 }
 
@@ -915,19 +915,19 @@ private fun v2Open(
     project: String, main: String, extra: String, replies: ArrayList<String>
 ): LspServer {
     val server = LspServer()
-    v2Request(server, "initialize", jsonObject().put("rootUri", filePathToUri(project)))
+    v2Request(server, "initialize", JsonObject().put("rootUri", filePathToUri(project)))
     val text = try! readFileText("$project/src/Main.kit")
     val doc =
-        jsonObject()
+        JsonObject()
             .put("uri", main)
             .put("languageId", "kit")
             .put("version", 1)
             .put("text", text + extra)
     val open =
-        jsonObject()
+        JsonObject()
             .put("jsonrpc", "2.0")
             .put("method", "textDocument/didOpen")
-            .put("params", jsonObject().put("textDocument", doc))
+            .put("params", JsonObject().put("textDocument", doc))
     replies.addAll(server.handleMessage(open.toJson()))
     return server
 }
@@ -938,7 +938,7 @@ private fun v2CompletionSnippets(project: String, main: String) {
     val server = v2Open(project, main, extra, ArrayList<String>())
     val members = v2Request(server, "textDocument/completion", v2At(main, 12, 8)).asObject()
     var read: JsonObject? = null
-    for (value in (members?.getArray("items") ?: jsonArray()).items)
+    for (value in (members?.getArray("items") ?: JsonArray()).items)
         if (value.asObject()?.getString("label") == "read") read = value.asObject()
     v2Check(
         "method completion is a snippet: $read",
@@ -946,7 +946,7 @@ private fun v2CompletionSnippets(project: String, main: String) {
     )
     val scope = v2Request(server, "textDocument/completion", v2At(main, 13, 14)).asObject()
     var mainItem: JsonObject? = null
-    for (value in (scope?.getArray("items") ?: jsonArray()).items)
+    for (value in (scope?.getArray("items") ?: JsonArray()).items)
         if (value.asObject()?.getString("label") == "main") mainItem = value.asObject()
     v2Check(
         "function completion is a snippet: $mainItem",
@@ -963,12 +963,12 @@ private fun v2UnusedTags(project: String, main: String) {
     for (raw in replies) {
         val params = (try? parseJson(raw))?.asObject()?.getObject("params") ?: continue
         if (params.getString("uri") != main) continue
-        for (d in (params.getArray("diagnostics") ?: jsonArray()).items) {
+        for (d in (params.getArray("diagnostics") ?: JsonArray()).items) {
             val item = d.asObject() ?: continue
             val code = item.getString("code")
             if (code != "unused-variable" && code != "unused-import") continue
             unused++
-            if (item.getArray("tags") == jsonArray().add(1)) tagged++
+            if (item.getArray("tags") == JsonArray().add(1)) tagged++
         }
     }
     v2Check(
@@ -1004,7 +1004,7 @@ private fun v2DiagnosticsFor(replies: ArrayList<String>, uri: String): JsonArray
 }
 
 private fun v2Notify(server: LspServer, method: String, params: JsonObject): ArrayList<String> {
-    val msg = jsonObject().put("jsonrpc", "2.0").put("method", method).put("params", params)
+    val msg = JsonObject().put("jsonrpc", "2.0").put("method", method).put("params", params)
     return server.handleMessage(msg.toJson())
 }
 
@@ -1016,19 +1016,19 @@ private fun v2BundledStdOverlay() {
     val base = try! readFileText(path)
     val server = LspServer()
     val root = try! canonicalPath(".")
-    v2Request(server, "initialize", jsonObject().put("rootUri", filePathToUri(root)))
+    v2Request(server, "initialize", JsonObject().put("rootUri", filePathToUri(root)))
 
     val v1 = base + "\nfun overlayProbe(probeArg: Int): Int = probeArg\n"
     val baseLines = base.split("\n").size()
     val probeLine = if (base.endsWith("\n")) baseLines else baseLines + 1
     val openDoc =
-        jsonObject().put("uri", uri).put("languageId", "kit").put("version", 1).put("text", v1)
+        JsonObject().put("uri", uri).put("languageId", "kit").put("version", 1).put("text", v1)
     val openReplies =
-        v2Notify(server, "textDocument/didOpen", jsonObject().put("textDocument", openDoc))
+        v2Notify(server, "textDocument/didOpen", JsonObject().put("textDocument", openDoc))
     val openDiags = v2DiagnosticsFor(openReplies, uri)
-    v2Check("open bundled std file publishes empty diagnostics: $openDiags", openDiags == jsonArray())
+    v2Check("open bundled std file publishes empty diagnostics: $openDiags", openDiags == JsonArray())
     val full = v2Request(server, "textDocument/semanticTokens/full", v2Doc(uri)).asObject()
-    val fullData = full?.getArray("data") ?: jsonArray()
+    val fullData = full?.getArray("data") ?: JsonArray()
     val fullId = full?.getString("resultId") ?: ""
     v2Check(
         "semantic tokens cover live bundled std edit: $full",
@@ -1036,11 +1036,11 @@ private fun v2BundledStdOverlay() {
     )
 
     val v2 = base + "\n\nfun overlayProbe(probeArg: Int): Int = missingName\n"
-    val changeDoc = jsonObject().put("uri", uri).put("version", 2)
-    val change = jsonObject().put("text", v2)
+    val changeDoc = JsonObject().put("uri", uri).put("version", 2)
+    val change = JsonObject().put("text", v2)
     val changeReplies = v2Notify(
         server, "textDocument/didChange",
-        jsonObject().put("textDocument", changeDoc).put("contentChanges", jsonArray().add(change))
+        JsonObject().put("textDocument", changeDoc).put("contentChanges", JsonArray().add(change))
     )
     val changeDiags = v2DiagnosticsFor(changeReplies, uri)
     v2Check(
@@ -1049,10 +1049,10 @@ private fun v2BundledStdOverlay() {
     )
     val deltaParams = v2Doc(uri).put("previousResultId", fullId)
     val delta = v2Request(server, "textDocument/semanticTokens/full/delta", deltaParams).asObject()
-    val edits = delta?.getArray("edits") ?: jsonArray()
+    val edits = delta?.getArray("edits") ?: JsonArray()
     v2Check("delta reflects edits to bundled std file: $delta", edits.size() > 0)
     val after = v2Request(server, "textDocument/semanticTokens/full", v2Doc(uri)).asObject()
-    val afterData = after?.getArray("data") ?: jsonArray()
+    val afterData = after?.getArray("data") ?: JsonArray()
     v2Check(
         "updated semantic tokens track shifted line in bundled std file: $after",
         !v2HasToken(afterData, probeLine, 4, 12) && v2HasToken(afterData, probeLine + 1, 4, 12)
@@ -1061,7 +1061,7 @@ private fun v2BundledStdOverlay() {
     val closeReplies = v2Notify(server, "textDocument/didClose", v2Doc(uri))
     v2Check(
         "closing bundled std file clears diagnostics",
-        v2DiagnosticsFor(closeReplies, uri) == jsonArray()
+        v2DiagnosticsFor(closeReplies, uri) == JsonArray()
     )
 }
 
@@ -1072,20 +1072,20 @@ fun toolingCheckLspV2(project: String) {
     v2Capabilities(server, filePathToUri(project))
 
     // Query before opening any document to exercise root discovery from disk.
-    val symbols = v2Request(server, "workspace/symbol", jsonObject().put("query", "iDg"))
-    val expected = jsonArray().add(
-        jsonObject()
+    val symbols = v2Request(server, "workspace/symbol", JsonObject().put("query", "iDg"))
+    val expected = JsonArray().add(
+        JsonObject()
             .put("name", "Widget")
             .put("kind", 5)
             .put("containerName", "fixtures")
             .put("location", v2Location(lib, 6, 6, 6))
     )
     v2Check("workspace symbol from unopened Lib.kit: $symbols", symbols == expected)
-    val ignored = v2Request(server, "workspace/symbol", jsonObject().put("query", "Ignored"))
-    v2Check("workspace excludes build/Ignored.kit: $ignored", ignored == jsonArray())
+    val ignored = v2Request(server, "workspace/symbol", JsonObject().put("query", "Ignored"))
+    v2Check("workspace excludes build/Ignored.kit: $ignored", ignored == JsonArray())
 
     val completion = v2Request(server, "textDocument/completion", v2At(main, 6, 22)).asObject()
-    val items = completion?.getArray("items") ?: jsonArray()
+    val items = completion?.getArray("items") ?: JsonArray()
     var method = false
     var property = false
     for (value in items.items) {
@@ -1100,13 +1100,13 @@ fun toolingCheckLspV2(project: String) {
     )
 
     val sig = v2Request(server, "textDocument/signatureHelp", v2At(main, 4, 24)).asObject()
-    val signatures = sig?.getArray("signatures") ?: jsonArray()
+    val signatures = sig?.getArray("signatures") ?: JsonArray()
     v2Check(
         "constructor signature response: $sig",
         sig?.getInt("activeSignature") == 0 && sig?.getInt("activeParameter") == 0 &&
             signatures.size() == 1 &&
             signatures[0].asObject()?.getArray("parameters") ==
-                jsonArray().add(jsonObject().put("label", "value").put("documentation", "Int"))
+                JsonArray().add(JsonObject().put("label", "value").put("documentation", "Int"))
     )
 
     v2References(server, main, lib)
@@ -1126,7 +1126,7 @@ fun toolingCheckLspV2(project: String) {
     val implementations = v2Request(server, "textDocument/implementation", v2At(lib, 2, 6))
     v2Check(
         "trait implementation location: $implementations",
-        implementations == jsonArray().add(v2Location(lib, 6, 6, 6))
+        implementations == JsonArray().add(v2Location(lib, 6, 6, 6))
     )
 }
 

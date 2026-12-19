@@ -25,3 +25,15 @@ fun hasExtension(path: String, extension: String): Boolean {
     val name = fileName(path)
     return name.length > extension.length && name.endsWith(extension)
 }
+
+/// `path` without redundant `.` segments such as a leading `./` or an interior `/./`.
+fun normalizePath(path: String): String {
+    var p = path
+    while (p.startsWith("./")) p = p.substring(2)
+    var at = p.indexOf("/./")
+    while (at >= 0) {
+        p = p.substring(0, at) + p.substring(at + 2)
+        at = p.indexOf("/./", at)
+    }
+    return p
+}

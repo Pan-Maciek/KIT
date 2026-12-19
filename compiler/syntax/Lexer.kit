@@ -142,9 +142,6 @@ fun tkName(k: Tk): String = when (k) {
 // Bound on strings nested in templates, as the lexer recurses on them.
 private val kMaxTemplateNesting = 32
 
-private fun isIdentStart(c: Char): Boolean = isAsciiLetter(c) || c == '_'
-
-private fun isIdentChar(c: Char): Boolean = isAsciiLetterOrDigit(c) || c == '_'
 
 // Whether the `len` bytes from `start` spell `s`.
 private fun spells(bytes: ReadOnlyArray<UByte>, start: Int, len: Int, s: String): Boolean {
@@ -556,7 +553,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
                 advance()
                 continue
             }
-            if (c == '$' && (isIdentStart(peek(1)) || peek(1) == '{')) {
+            if (c == '$' && (isAsciiIdentStart(peek(1)) || peek(1) == '{')) {
                 if (!template) {
                     push(makeToken(Tk.TemplateStart, "\"", Span(fileId, start, 1)))
                     template = true
@@ -683,7 +680,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
             if (c == '$' && dollars > 0) {
                 val run = runLength('$', 0)
                 val next = peek(run)
-                val hole = run >= dollars && (isIdentStart(next) || next == '{')
+                val hole = run >= dollars && (isAsciiIdentStart(next) || next == '{')
                 val literal = if (hole) run - dollars else run
                 for (i in 0..<literal) {
                     value.append('$')
@@ -970,8 +967,8 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
             longSuffix = true
             advance()
         }
-        if (isIdentChar(peek(0)) || (peek(0) == '.' && isAsciiDigit(peek(1)))) {
-            while (isIdentChar(peek(0)) || (peek(0) == '.' && isAsciiDigit(peek(1)))) advance()
+        if (isAsciiIdentPart(peek(0)) || (peek(0) == '.' && isAsciiDigit(peek(1)))) {
+            while (isAsciiIdentPart(peek(0)) || (peek(0) == '.' && isAsciiDigit(peek(1)))) advance()
             return errTok(start, start, "invalid number literal '${source.textOf(start, pos)}'")
         }
         if (!ok) return errTok(start, start, "malformed number literal '${source.textOf(start, pos)}'")
@@ -1011,8 +1008,8 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
         if (atEnd()) return make(Tk.Eof, start)
         val c = peek(0)
 
-        if (isIdentStart(c)) {
-            while (isIdentChar(peek(0))) advance()
+        if (isAsciiIdentStart(c)) {
+            while (isAsciiIdentPart(peek(0))) advance()
             val kind = keywordKindSlice(bytes, start, pos - start)
             if (kind != Tk.Ident) return make(kind, start)
             val text = internSoftKeyword(bytes, start, pos - start) ?: source.textOf(start, pos)

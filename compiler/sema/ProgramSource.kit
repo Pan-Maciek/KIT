@@ -5,9 +5,7 @@
 
 import kit.collection.*
 import kit.core.*
-
-// What follows the last '/'.
-private fun sourceFileName(path: String): String = path.substring(path.lastIndexOf('/') + 1)
+import kit.io.*
 
 // How stack traces name the file at `path`, so that images do not depend on where the sources lie:
 // std's from `std/`, a file below one of `roots` (module directories and `--source-root`s) from there,
@@ -26,14 +24,7 @@ fun sourceDisplayName(path: String, isStd: Boolean, roots: ArrayList<String>): S
             if (dir.length > cut && path.startsWith(dir)) cut = dir.length
         }
     }
-    var name = path.substring(cut, path.length)
-    while (name.startsWith("./")) name = name.substring(2, name.length)
-    var dot = name.indexOf("/./", 0)
-    while (dot >= 0) {
-        name = name.substring(0, dot) + name.substring(dot + 2, name.length)
-        dot = name.indexOf("/./", dot)
-    }
-    return name
+    return normalizePath(path.substring(cut, path.length))
 }
 
 // Registers `bytes` (read from `path`) as a file of `module`: adds it to `diags`, lexes and parses it,
@@ -56,7 +47,7 @@ fun addProgramSource(
     }
     program.files.add(parsed)
     program.fileModule.add(module)
-    program.fileNames.add(sourceFileName(path))
+    program.fileNames.add(fileName(path))
     program.file.globals.addAll(parsed.globals)
     program.file.classes.addAll(parsed.classes)
     program.file.funs.addAll(parsed.funs)

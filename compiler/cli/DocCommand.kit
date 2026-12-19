@@ -201,16 +201,10 @@ private fun docSummary(d: DefSite): String = d.docComment.substringBefore('\n')
 // The declaring file, relative to the working directory when it is inside it.
 private fun docFile(db: DocDb, d: DefSite, cwd: String): String {
     val source = db.index.sources[d.fileId] ?: return ""
-    var path = source.path
     // A project whose sources are "." lists them as `dir/./file.kit`.
-    var dot = path.indexOf("/./")
-    while (dot >= 0) {
-        path = path.substring(0, dot) + path.substring(dot + 2)
-        dot = path.indexOf("/./")
-    }
+    var path = normalizePath(source.path)
     if (cwd.isNotEmpty()) path = path.removePrefix("$cwd/")
-    while (path.startsWith("./")) path = path.substring(2)
-    return path
+    return normalizePath(path)
 }
 
 private class DocReport(val db: DocDb, val query: String) {
@@ -321,12 +315,12 @@ private class DocReport(val db: DocDb, val query: String) {
     fun json(d: DefSite, withMembers: Boolean): JsonObject {
         val source = db.index.sources[d.fileId]
         val at = if (source == null) LineCol(0, 0) else source.lineCol(d.nameSpan.start)
-        val members = jsonArray()
+        val members = JsonArray()
         if (withMembers && isAnalysisType(d.kind)) {
             for (m in db.membersOf(d)) members.add(json(m, false))
             for (m in inheritedShown(d)) members.add(json(m, false))
         }
-        return jsonObject()
+        return JsonObject()
             .put("name", d.name)
             .put("qualifiedName", d.qualifiedName)
             .put("kind", queryKindName(d.kind))
@@ -345,12 +339,12 @@ private class DocReport(val db: DocDb, val query: String) {
 }
 
 private fun docSuccess(query: String, kind: String, items: JsonArray): DocQueryOutcome {
-    val out = jsonObject().put("ok", true).put("query", query).put("kind", kind).put("items", items)
+    val out = JsonObject().put("ok", true).put("query", query).put("kind", kind).put("items", items)
     return DocQueryOutcome(true, out.toJson(), "")
 }
 
 private fun docFailure(message: String, asJson: Boolean): DocQueryOutcome {
-    val output = if (asJson) jsonObject().put("ok", false).put("error", message).toJson() else ""
+    val output = if (asJson) JsonObject().put("ok", false).put("error", message).toJson() else ""
     return DocQueryOutcome(false, output, message)
 }
 
@@ -360,7 +354,7 @@ private fun docList(
 ): DocQueryOutcome {
     val sorted = docSorted(items)
     if (asJson) {
-        val arr = jsonArray()
+        val arr = JsonArray()
         for (d in sorted) arr.add(printer.json(d, false))
         return docSuccess(printer.query, kind, arr)
     }
@@ -385,7 +379,7 @@ fun docRenderIndex(
     if (inPackage.isEmpty()) for (d in db.libraryTops) if (d.containerName == query) inPackage.add(d)
     if (!inPackage.isEmpty()) return docList(printer, "package", inPackage, "<default>", asJson)
 
-    val items = jsonArray()
+    val items = JsonArray()
     val tops = docFindTops(db, query)
     for (d in tops) {
         if (asJson) items.add(printer.json(d, true)) else printer.symbol(d)

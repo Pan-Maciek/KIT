@@ -144,12 +144,6 @@ private fun semErrorsIn(diags: Diagnostics, fileId: Int): String {
 
 private class SemFileMatch(val fileId: Int, val error: String)
 
-private fun semStripDot(path: String): String {
-    var p = path
-    while (p.startsWith("./")) p = p.substring(2)
-    return p
-}
-
 // File ids with the user's sources first, so that they win over bundled ones.
 private fun semFileOrder(snap: SemanticSnapshot): ArrayList<Int> {
     val order = ArrayList<Int>()
@@ -162,11 +156,11 @@ private fun semFileOrder(snap: SemanticSnapshot): ArrayList<Int> {
 // By exact path, then by canonical path, then by a unique path suffix.
 private fun semFindFile(snap: SemanticSnapshot, path: String): SemFileMatch {
     val diags = snap.diags
-    val want = semStripDot(path)
+    val want = normalizePath(path)
     val order = semFileOrder(snap)
     for (id in order) {
         val src = diags.sourceOf(id) ?: continue
-        if (semStripDot(src.path) == want) return SemFileMatch(id, "")
+        if (normalizePath(src.path) == want) return SemFileMatch(id, "")
     }
     val canonical = try? canonicalPath(path)
     if (canonical != null)
@@ -178,7 +172,7 @@ private fun semFindFile(snap: SemanticSnapshot, path: String): SemFileMatch {
     val matches = ArrayList<Int>()
     for (id in order) {
         val src = diags.sourceOf(id) ?: continue
-        if (semStripDot(src.path).endsWith("/$want")) matches.add(id)
+        if (normalizePath(src.path).endsWith("/$want")) matches.add(id)
     }
     if (matches.size() == 1) return SemFileMatch(matches[0], "")
     if (matches.isEmpty())
@@ -410,7 +404,7 @@ private fun qryDefRow(snap: SemanticSnapshot, d: DefSite): ArrayList<String> {
 
 fun queryDefinitionJson(snap: SemanticSnapshot, d: DefSite): JsonObject {
     val obj =
-        jsonObject()
+        JsonObject()
             .put("name", d.name)
             .put("qualifiedName", d.qualifiedName)
             .put("kind", queryKindName(d.kind))
@@ -484,7 +478,7 @@ private fun qryEffects(snap: SemanticSnapshot, req: QueryRequest, d: DefSite): Q
     val idx = analysis.indexOf(fn)
     if (idx < 0) return qryError(req, "no linked body for '${d.qualifiedName}'")
     val bits = analysis.effects.bits[idx]
-    val effects = jsonArray()
+    val effects = JsonArray()
     val names = effectNames(bits)
     for (name in names) effects.add(name)
     val json = qryEnvelope(req).put("symbol", queryDefinitionJson(snap, d)).put("effects", effects)
@@ -492,7 +486,7 @@ private fun qryEffects(snap: SemanticSnapshot, req: QueryRequest, d: DefSite): Q
     text.appendLine("${d.qualifiedName}: ${renderEffects(bits)}")
     if (req.explain) {
         val reasons = explainEffects(analysis.effects, idx)
-        val explanations = jsonObject()
+        val explanations = JsonObject()
         for (i in 0..<names.size()) {
             explanations.put(names[i], reasons[i])
             text.appendLine("  ${names[i]}: ${reasons[i]}")
@@ -518,7 +512,7 @@ private fun qryError(req: QueryRequest, message: String): QueryOutcome {
     val out =
         if (!req.asJson) ""
         else
-            jsonObject()
+            JsonObject()
                 .put("ok", false)
                 .put("subcommand", req.subcommand)
                 .put("error", message)
@@ -527,7 +521,7 @@ private fun qryError(req: QueryRequest, message: String): QueryOutcome {
 }
 
 private fun qryEnvelope(req: QueryRequest): JsonObject =
-    jsonObject().put("ok", true).put("subcommand", req.subcommand)
+    JsonObject().put("ok", true).put("subcommand", req.subcommand)
 
 private fun qryOk(req: QueryRequest, json: JsonObject, text: String): QueryOutcome =
     QueryOutcome(true, 0, if (req.asJson) json.toJson() + "\n" else text, "")
@@ -541,7 +535,7 @@ private fun qryOutline(
         if (d != null) queryDefinitionJson(snap, d)
         else
             qryPutLocation(
-                jsonObject()
+                JsonObject()
                     .put("name", s.name)
                     .put("qualifiedName", s.name)
                     .put("kind", queryKindName(s.kind))
@@ -554,7 +548,7 @@ private fun qryOutline(
     row.add(qryWhere(snap.diags, s.selectionRange))
     row.add(s.detail)
     rows.add(row)
-    val children = jsonArray()
+    val children = JsonArray()
     for (c in s.children) qryOutline(snap, c, depth + 1, children, rows)
     out.add(obj.put("children", children))
 }
@@ -562,7 +556,7 @@ private fun qryOutline(
 private fun qrySymbols(snap: SemanticSnapshot, req: QueryRequest): QueryOutcome {
     val json = qryEnvelope(req)
     val rows = ArrayList<ArrayList<String>>()
-    val array = jsonArray()
+    val array = JsonArray()
     if (!req.file.isEmpty() && req.target.isEmpty()) {
         val match = semFindFile(snap, req.file)
         if (!match.error.isEmpty()) return qryError(req, match.error)
@@ -606,14 +600,14 @@ private fun qryReferences(snap: SemanticSnapshot, req: QueryRequest, d: DefSite)
     val spans = ArrayList<Span>()
     for (s in snap.index.referencesOf(d.id, req.includeDecl)) if (seen.add(s)) spans.add(s)
     spans.sortWith { a, b -> qrySpanLess(a, b) }
-    val array = jsonArray()
+    val array = JsonArray()
     val rows = ArrayList<ArrayList<String>>()
     for (s in spans) {
         val isDecl = s == d.nameSpan && s.fileId == d.fileId
         val isWrite = !isDecl && s in writes
         val line = qryLineText(snap.diags, s)
         array.add(
-            qryPutLocation(jsonObject(), snap.diags, s)
+            qryPutLocation(JsonObject(), snap.diags, s)
                 .put("isWrite", isWrite)
                 .put("isDecl", isDecl)
                 .put("text", line)
@@ -643,7 +637,7 @@ private fun qryCallers(snap: SemanticSnapshot, req: QueryRequest, d: DefSite): Q
         val list = callables[c.fileId] ?: continue
         list.add(c)
     }
-    val array = jsonArray()
+    val array = JsonArray()
     val rows = ArrayList<ArrayList<String>>()
     for (s in sites) {
         val caller = analysisEnclosing(callables[s.fileId] ?: ArrayList<DefSite>(), s)
@@ -652,7 +646,7 @@ private fun qryCallers(snap: SemanticSnapshot, req: QueryRequest, d: DefSite): Q
         val name = caller?.qualifiedName ?: "<top-level>"
         val kind = if (caller == null) "top-level" else queryKindName(caller.kind)
         val obj =
-            jsonObject()
+            JsonObject()
                 .put("callerName", name)
                 .put("callerKind", kind)
                 .put("callerSignature", caller?.signature ?: "")
@@ -692,7 +686,7 @@ private fun qryImplementations(
     val seen = HashSet<Int>()
     for (impl in found) if (seen.add(impl.id)) impls.add(impl)
     qrySortDefs(impls)
-    val array = jsonArray()
+    val array = JsonArray()
     val rows = ArrayList<ArrayList<String>>()
     for (impl in impls) {
         array.add(queryDefinitionJson(snap, impl))
@@ -724,7 +718,7 @@ private fun qryDiagnostics(snap: SemanticSnapshot, req: QueryRequest): QueryOutc
                     a.loc.start == b.loc.start && a.loc.len < b.loc.len)
     }
     val text = StringBuilder()
-    val array = jsonArray()
+    val array = JsonArray()
     var errors = 0
     for (d in found) {
         val isError = d.severity == DiagSeverity.Error
@@ -744,7 +738,7 @@ private fun qryDiagnostics(snap: SemanticSnapshot, req: QueryRequest): QueryOutc
         text.append("\n")
     }
     val json =
-        jsonObject()
+        JsonObject()
             .put("ok", errors == 0)
             .put("subcommand", req.subcommand)
             .put("diagnostics", array)
@@ -767,7 +761,7 @@ private fun qryType(snap: SemanticSnapshot, req: QueryRequest, target: QueryTarg
     val doc = hover?.docComment ?: d?.docComment ?: ""
     val type = if (d != null && !d.typeText.isEmpty()) d.typeText else signature
     val obj =
-        jsonObject()
+        JsonObject()
             .put("signature", signature)
             .put("type", type)
             .put("errorSet", errors)
@@ -780,7 +774,7 @@ private fun qryType(snap: SemanticSnapshot, req: QueryRequest, target: QueryTarg
     if (typeDef != null) {
         obj.put(
             "typeDefinition",
-            jsonObject()
+            JsonObject()
                 .put("name", typeDef.name)
                 .put("qualifiedName", typeDef.qualifiedName)
                 .put("kind", queryKindName(typeDef.kind))
@@ -1003,7 +997,7 @@ private fun semStart(program: Program, diags: Diagnostics): Boolean {
 
 // `path` relative to the working directory when it is inside it, without a leading "./".
 private fun semRelativePath(cwd: String, path: String): String {
-    val p = semStripDot(path)
+    val p = normalizePath(path)
     if (!cwd.isEmpty() && p.startsWith("$cwd/")) return p.substring(cwd.length + 1)
     return p
 }
@@ -1101,7 +1095,7 @@ class QryOptions(val path: String?, val asJson: Boolean) {
 // Reports an error (a JSON document on stdout with --json) and exits with status 1.
 private fun qryExit(command: String, asJson: Boolean, sub: String, message: String): Nothing {
     if (asJson)
-        println(jsonObject().put("ok", false).put("subcommand", sub).put("error", message).toJson())
+        println(JsonObject().put("ok", false).put("subcommand", sub).put("error", message).toJson())
     else eprintln("kit $command: $message")
     flushStdout()
     exitProcess(1)
@@ -1208,7 +1202,7 @@ fun todosOutcome(snap: SemanticSnapshot, asJson: Boolean): QueryOutcome {
         }
     }
     sites.sortWith { a, b -> qrySpanLess(a.span, b.span) }
-    val array = jsonArray()
+    val array = JsonArray()
     val rows = ArrayList<ArrayList<String>>()
     val callables = HashMap<Int, ArrayList<DefSite>>()
     for (s in sites)
@@ -1226,7 +1220,7 @@ fun todosOutcome(snap: SemanticSnapshot, asJson: Boolean): QueryOutcome {
             )?.qualifiedName ?:
                 ""
         array.add(
-            qryPutLocation(jsonObject(), snap.diags, s.span)
+            qryPutLocation(JsonObject(), snap.diags, s.span)
                 .put("kind", s.kind)
                 .put("message", s.message)
                 .put("text", text)
@@ -1239,7 +1233,7 @@ fun todosOutcome(snap: SemanticSnapshot, asJson: Boolean): QueryOutcome {
     }
     val out =
         if (asJson)
-            jsonObject().put("ok", true).put("count", sites.size()).put("todos", array).toJson() +
+            JsonObject().put("ok", true).put("count", sites.size()).put("todos", array).toJson() +
                 "\n"
         else qryTable(rows)
     return QueryOutcome(true, 0, out, "")
@@ -1319,13 +1313,13 @@ private fun rfReport(sub: String, outcome: RefactorOutcome, a: QryOptions) {
             if (err != null) failures.add("${f.path}: $err") else written++
         }
     if (a.asJson) {
-        val files = jsonArray()
+        val files = JsonArray()
         for (f in outcome.files)
             files.add(
-                jsonObject().put("file", f.path).put("diff", f.diff()).put("editCount", f.editCount)
+                JsonObject().put("file", f.path).put("diff", f.diff()).put("editCount", f.editCount)
             )
         val obj =
-            jsonObject()
+            JsonObject()
                 .put("ok", failures.isEmpty())
                 .put("subcommand", sub)
                 .put("changed", outcome.files.size())

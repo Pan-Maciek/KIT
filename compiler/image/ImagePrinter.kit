@@ -12,8 +12,6 @@ class ImagePrintOptions(
     val filter: String
 )
 
-fun defaultImagePrintOptions(): ImagePrintOptions = ImagePrintOptions(true, true, false, "")
-
 internal fun sectionKindName(id: Int): String =
     if (id in 1..SectionKind.entries.size) SectionKind.entries[id - 1].name else "Kind($id)"
 

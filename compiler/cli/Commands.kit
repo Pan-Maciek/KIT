@@ -65,7 +65,7 @@ fun sliceArgs(args: Array<String>, start: Int): Array<String> {
 // `kit version [--json]`: the version and architecture of this kit.
 fun versionCommand(asJson: Boolean) {
     if (asJson) {
-        println(jsonObject().put("version", kKitVersion).put("arch", kKitArch).toJson())
+        println(JsonObject().put("version", kKitVersion).put("arch", kKitArch).toJson())
     } else {
         println("kit $kKitVersion ($kKitArch)")
     }
@@ -168,9 +168,9 @@ fun runCommand(
 
     val libs = built.staticLibs
     if (libs != null && !libs.isEmpty()) {
-        val values = jsonArray()
+        val values = JsonArray()
         for (arg in fnArgs) values.add(arg)
-        val request = jsonObject().put("op", "run").put("entry", resolved).put("args", values)
+        val request = JsonObject().put("op", "run").put("entry", resolved).put("args", values)
         request.put("heapInit", heapInit).put("heapMax", heapMax).put("flags", flags)
         try linkProject(img, built.bytes, libs, request) catch {
             else -> exitWithError(ex.message)
@@ -248,7 +248,7 @@ fun buildCommand(files: ArrayList<String>, outArg: String, imageOnly: Boolean) {
     val bytes = encodeImage(finalImg)
     val libs = built.staticLibs
     if (libs != null && !libs.isEmpty()) {
-        val request = jsonObject().put("op", "build").put("out", out)
+        val request = JsonObject().put("op", "build").put("out", out)
         try linkProject(finalImg, bytes, libs, request) catch {
             else -> exitWithError(ex.message)
         }
@@ -276,14 +276,14 @@ private fun packageExecutable(finalImg: ImgImage, bytes: ReadOnlyArray<UByte>, o
 private fun testFailure(asJson: Boolean, listOnly: Boolean, message: String): Nothing {
     if (!asJson) exitWithError(message)
     if (listOnly) {
-        println(jsonObject().put("error", message).put("tests", jsonArray()).toJson())
+        println(JsonObject().put("error", message).put("tests", JsonArray()).toJson())
     } else {
         println(
-            jsonObject()
+            JsonObject()
                 .put("error", message)
                 .put("passed", 0)
                 .put("failed", 0)
-                .put("tests", jsonArray())
+                .put("tests", JsonArray())
                 .toJson()
         )
     }
@@ -341,11 +341,11 @@ fun testCommand(
 
     if (listOnly) {
         if (asJson) {
-            val arr = jsonArray()
+            val arr = JsonArray()
             for (t in selected) {
                 arr.add(testMetadata(t))
             }
-            println(jsonObject().put("tests", arr).toJson())
+            println(JsonObject().put("tests", arr).toJson())
         } else {
             for (t in selected) println("${t.name}\t${t.file}:${t.line}")
         }
@@ -354,10 +354,10 @@ fun testCommand(
 
     val libs = built.staticLibs
     if (libs != null && !libs.isEmpty()) {
-        val rows = jsonArray()
+        val rows = JsonArray()
         for (t in selected) rows.add(testMetadata(t).put("ref", t.irRef))
         val request =
-            jsonObject()
+            JsonObject()
                 .put("op", "test")
                 .put("tests", rows)
                 .put("gcStress", gcStress)
@@ -370,7 +370,7 @@ fun testCommand(
 }
 
 private fun testMetadata(t: TestInfo): JsonObject =
-    jsonObject().put("name", t.name).put("file", t.file).put("line", t.line).put("col", t.col)
+    JsonObject().put("name", t.name).put("file", t.file).put("line", t.line).put("col", t.col)
 
 private fun runTests(
     imageBytes: ReadOnlyArray<UByte>, selected: ArrayList<TestInfo>, gcStress: Boolean,
@@ -378,7 +378,7 @@ private fun runTests(
 ) {
     var passed = 0
     var failed = 0
-    val results = jsonArray()
+    val results = JsonArray()
     for (t in selected) {
         val err = toolRunTest(imageBytes, t.irRef, gcStress)
         if (err == null) {
@@ -405,7 +405,7 @@ private fun runTests(
     if (passed + failed == 0) testFailure(asJson, false, "kit: no tests found")
     if (asJson) {
         println(
-            jsonObject().put("passed", passed).put("failed", failed).put("tests", results).toJson()
+            JsonObject().put("passed", passed).put("failed", failed).put("tests", results).toJson()
         )
     } else {
         println("$passed passed, $failed failed")
@@ -449,7 +449,7 @@ fun checkCommand(files: ArrayList<String>, asModule: Boolean, withTests: Boolean
 
 // `kit check --json`: one JSON object on stdout with every diagnostic, and nothing on stderr. Returns the status.
 private fun checkJson(files: ArrayList<String>, asModule: Boolean, withTests: Boolean): Int {
-    val diags = jsonArray()
+    val diags = JsonArray()
     var allOk = true
     if (asModule) {
         if (!checkOneJson(files, withTests, diags)) allOk = false
@@ -460,13 +460,13 @@ private fun checkJson(files: ArrayList<String>, asModule: Boolean, withTests: Bo
             if (!checkOneJson(single, withTests, diags)) allOk = false
         }
     }
-    println(jsonObject().put("ok", allOk).put("diagnostics", diags).toJson())
+    println(JsonObject().put("ok", allOk).put("diagnostics", diags).toJson())
     return if (allOk) 0 else 1
 }
 
 // Checks `paths` as one input, adding its diagnostics to `out`. True when it compiles without errors.
 private fun checkOneJson(paths: ArrayList<String>, withTests: Boolean, out: JsonArray): Boolean {
-    val warnings = jsonArray()
+    val warnings = JsonArray()
     try loadCliInputs(paths, withTests, warnings) catch {
         else -> {
             out.addAll(warnings.items)

@@ -10,7 +10,7 @@ sealed trait IrInstr {
 
     // The source the instruction was lowered from, invalid if none (docs/internals/ir.md "Source positions"). The
     // image stores its line and column (IrModule.sources).
-    var loc: Span = noSpan()
+    var loc: Span = Span.empty()
 
     // The `.kir` text of this instruction, without indentation or newline.
     fun render(): String

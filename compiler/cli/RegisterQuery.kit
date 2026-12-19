@@ -19,8 +19,6 @@ private val pathOpt =
         .hint(ValueHint.File)
 private val jsonFlag = flag("json", "Print JSON instead of text")
 
-private fun queryOptions(path: String?, json: Boolean): QryOptions = QryOptions(path, json)
-
 // `kit query SUB TARGET [--path P] [--json]` for the subcommands that take just a target.
 private fun targetQuery(sub: String, about: String): Command {
     val target = positional("TARGET", targetAbout(), stringValue).required()
@@ -28,7 +26,7 @@ private fun targetQuery(sub: String, about: String): Command {
         .args(arrayOf(target, pathOpt, jsonFlag))
         .example("kit query $sub src/Main.kit:12:5")
         .example("kit query $sub Type.member --json")
-        .action { m -> runQuery(sub, m.get(target), queryOptions(m.get(pathOpt), m.get(jsonFlag))) }
+        .action { m -> runQuery(sub, m.get(target), QryOptions(m.get(pathOpt), m.get(jsonFlag))) }
 }
 
 private val symbolsAll = flag("all", "Include std declarations and locals")
@@ -43,7 +41,7 @@ private val symbolsCmd: Command =
         .example("kit query symbols Parser")
         .example("kit query symbols --path src/Main.kit")
         .action { m ->
-            val o = queryOptions(m.get(pathOpt), m.get(jsonFlag))
+            val o = QryOptions(m.get(pathOpt), m.get(jsonFlag))
             o.showAll = m.get(symbolsAll)
             val f = m.get(symbolsFilter)
             runQuery("symbols", if (f == null) "" else f, o)
@@ -57,7 +55,7 @@ private val diagnosticsCmd: Command =
         .args(arrayOf(pathOpt, jsonFlag))
         .example("kit query diagnostics")
         .example("kit query diagnostics --path src --json")
-        .action { m -> runQuery("diagnostics", "", queryOptions(m.get(pathOpt), m.get(jsonFlag))) }
+        .action { m -> runQuery("diagnostics", "", QryOptions(m.get(pathOpt), m.get(jsonFlag))) }
 
 private val effectsExplain = flag("explain", "Show one call chain or instruction for each possible effect")
 private val effectsTarget = positional("TARGET", targetAbout(), stringValue).required()
@@ -68,7 +66,7 @@ private val effectsCmd: Command =
         .example("kit query effects src/Main.kit:12:5 --explain")
         .example("kit query effects Type.member --explain --json")
         .action { m ->
-            val o = queryOptions(m.get(pathOpt), m.get(jsonFlag))
+            val o = QryOptions(m.get(pathOpt), m.get(jsonFlag))
             o.explain = m.get(effectsExplain)
             runQuery("effects", m.get(effectsTarget), o)
         }
@@ -82,7 +80,7 @@ private val refsCmd: Command =
         .example("kit query refs src/Main.kit:12:5")
         .example("kit query refs Type.member --include-decl --json")
         .action { m ->
-            val o = queryOptions(m.get(pathOpt), m.get(jsonFlag))
+            val o = QryOptions(m.get(pathOpt), m.get(jsonFlag))
             o.includeDecl = m.get(refsIncludeDecl)
             runQuery("refs", m.get(refsTarget), o)
         }
@@ -114,7 +112,7 @@ val todosCmd: Command =
         .args(arrayOf(pathOpt, jsonFlag))
         .example("kit todos")
         .example("kit todos --path src --json")
-        .action { m -> runTodos(queryOptions(m.get(pathOpt), m.get(jsonFlag))) }
+        .action { m -> runTodos(QryOptions(m.get(pathOpt), m.get(jsonFlag))) }
 
 private val refactorCheckOnly =
     flag("check", "List the files that would change and exit 1 if any, without writing")
@@ -129,7 +127,7 @@ private val renameCmd: Command =
         .example("kit refactor rename Type.member newName --diff")
         .example("kit refactor rename src/Main.kit:12:5 newName --check")
         .action { m ->
-            val o = queryOptions(m.get(pathOpt), m.get(jsonFlag))
+            val o = QryOptions(m.get(pathOpt), m.get(jsonFlag))
             o.check = m.get(refactorCheckOnly)
             o.diff = m.get(refactorShowDiff)
             runRefactorRename(m.get(renameTarget), m.get(renameNewName), o)
@@ -150,7 +148,7 @@ private val organizeImportsCmd: Command =
         .example("kit refactor organize-imports --check")
         .example("kit refactor organize-imports src/Main.kit --diff")
         .action { m ->
-            val o = queryOptions(m.get(pathOpt), m.get(jsonFlag))
+            val o = QryOptions(m.get(pathOpt), m.get(jsonFlag))
             o.check = m.get(refactorCheckOnly)
             o.diff = m.get(refactorShowDiff)
             runRefactorOrganizeImports(m.get(organizePaths), o)
@@ -166,7 +164,7 @@ private val stubTraitCmd: Command =
         .args(arrayOf(stubTarget, pathOpt, refactorCheckOnly, refactorShowDiff, jsonFlag))
         .example("kit refactor stub-trait src/Main.kit:12:7 --diff")
         .action { m ->
-            val o = queryOptions(m.get(pathOpt), m.get(jsonFlag))
+            val o = QryOptions(m.get(pathOpt), m.get(jsonFlag))
             o.check = m.get(refactorCheckOnly)
             o.diff = m.get(refactorShowDiff)
             runRefactorStubTrait(m.get(stubTarget), o)

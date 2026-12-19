@@ -57,7 +57,7 @@ fun parseDeepNestingDoesNotCrash() {
 
 @Test
 fun parseGarbageDoesNotCrash() {
-    val inputs = arrayListOf<String>()
+    val inputs = ArrayList<String>()
     inputs.add("fun")
     inputs.add("fun (")
     inputs.add("fun f(")

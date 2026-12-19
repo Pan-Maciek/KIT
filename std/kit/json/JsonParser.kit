@@ -256,7 +256,7 @@ internal class JsonParser(private val text: String) {
         val level = depth + 1
         if (level > 256) return failAt(pos, "JSON nesting is deeper than 256 levels")
         pos++
-        val obj = jsonObject()
+        val obj = JsonObject()
         skipWhitespace()
         if (peekAt(pos) == 125) {
             pos++

@@ -323,7 +323,7 @@ class ListItem(val name: String, val score: Int)
 
 @Test
 fun listHigherOrderHelpers() {
-    val nums = arrayListOf<Int>()
+    val nums = ArrayList<Int>()
     for (i in 1..6) nums.add(i)
 
     var sumForEach = 0
@@ -343,7 +343,7 @@ fun listHigherOrderHelpers() {
     optMapped.forEach { if (it != null) optCount++ }  // 3
 
     // any / all / none / indexOfFirst on custom class list and empty list
-    val items = arrayListOf<ListItem>()
+    val items = ArrayList<ListItem>()
     items.add(ListItem("a", 5))
     items.add(ListItem("bb", 15))
     items.add(ListItem("ccc", 25))
@@ -359,7 +359,7 @@ fun listHigherOrderHelpers() {
     val idxMiss = items.indexOfFirst { it.name == "z" }  // -1
     if (idxHit == 1 && idxMiss == -1) flags += 64
 
-    val empty = arrayListOf<Int>()
+    val empty = ArrayList<Int>()
     if (!empty.any { it > 0 } && empty.all { it > 0 } && empty.none { it > 0 } && empty.indexOfFirst { it > 0 } == -1) {
         flags += 128
     }

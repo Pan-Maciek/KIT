@@ -95,7 +95,7 @@ fun imageExceptionsDump() {
         }
     }
     for (e in verifyImage(img)) println("VERIFY: " + e)
-    println(printImage(img, defaultImagePrintOptions()))
+    println(printImage(img, ImagePrintOptions(true, true, false, "")))
 }
 )";
 

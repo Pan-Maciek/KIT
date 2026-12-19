@@ -61,7 +61,7 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
     private var siteCounter = 0
 
     // The source position of what is being lowered: emitted instructions get it.
-    internal var loc: Span = noSpan()
+    internal var loc: Span = Span.empty()
 
     // Moves to the position of `at`, if it is one; returns the previous position, to restore.
     internal fun enterLoc(at: Span): Span {

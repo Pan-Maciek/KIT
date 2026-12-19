@@ -338,8 +338,8 @@ class ObjectLitExpr(
     var cls: ClassSym? = null
     // The arguments of the traits that take parameters (`Person { Named(raw), age = 3 }`), in the order written.
     val traits = ArrayList<TraitArgsInit>()
-    var lbrace: SourceLoc = noSpan()
-    var rbrace: SourceLoc = noSpan()
+    var lbrace: SourceLoc = Span.empty()
+    var rbrace: SourceLoc = Span.empty()
     // The fields not written that run an initializer (their own, then those of the traits), in the order the
     // initializers run; `defaultProps[i]` is the class's field and `defaultInits[i]` the initializer's expression.
     val defaultProps = ArrayList<PropSym>()
@@ -443,8 +443,8 @@ class WhenExpr(
     val branches: ArrayList<WhenBranch>
 ) : Expr {
     var usedAsValue = false
-    var lbrace: SourceLoc = noSpan()
-    var rbrace: SourceLoc = noSpan()
+    var lbrace: SourceLoc = Span.empty()
+    var rbrace: SourceLoc = Span.empty()
     // The local whose box `is` conditions test, when the subject is that local
     // narrowed from a box to its value.
     var testBox: VarSym? = null
@@ -722,8 +722,8 @@ class ClassDecl(
     // `(...)` after its name, and its `@StructLayout` kind ("" if none).
     var startLoc: SourceLoc = loc
     var hasBody = false
-    var lbrace: SourceLoc = noSpan()
-    var rbrace: SourceLoc = noSpan()
+    var lbrace: SourceLoc = Span.empty()
+    var rbrace: SourceLoc = Span.empty()
     var layout = ""
     var hasParens = false
 }
@@ -739,7 +739,7 @@ class AstFile {
     // The file's `package` (empty: the root package). Top-level declaration
     // names are stored fully qualified (`a.b.Foo`), except `main`.
     var pkg = ""
-    var pkgLoc: SourceLoc = noSpan()  // the `package` keyword
+    var pkgLoc: SourceLoc = Span.empty()  // the `package` keyword
     // The text the file was parsed from, and its comments and blank lines if the parser was asked for them.
     var source: SourceText? = null
     var displayName = ""  // how stack traces name the file

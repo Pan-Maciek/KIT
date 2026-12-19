@@ -5,6 +5,7 @@
 
 import kit.collection.*
 import kit.core.*
+import kit.text.*
 
 error class LinkError(val message: String)
 
@@ -951,16 +952,10 @@ private fun fixDeclSig(
     return sig
 }
 
-private fun isSigNameStart(c: Int): Boolean =
-    (c in 97..122) || (c in 65..90) || c == 95
-
-private fun isSigNameChar(c: Int): Boolean =
-    isSigNameStart(c) || (c in 48..57)
-
 private fun hasNamedSigParams(sig: String): Boolean {
     var i = 0
     while (i + 1 < sig.length) {
-        if (sig.byteAt(i).toInt() == 35 && isSigNameStart(sig.byteAt(i + 1).toInt())) return true
+        if (sig.byteAt(i).toInt() == 35 && isAsciiIdentStart(sig.byteAt(i + 1).toInt())) return true
         i++
     }
     return false
@@ -971,13 +966,13 @@ private fun resolveParamNames(sig: String, scope: ArrayList<IrTypeParam>): Strin
     var i = 0
     while (i < sig.length) {
         val c = sig.byteAt(i).toInt()
-        if (c != 35 || i + 1 >= sig.length || !isSigNameStart(sig.byteAt(i + 1).toInt())) {
+        if (c != 35 || i + 1 >= sig.length || !isAsciiIdentStart(sig.byteAt(i + 1).toInt())) {
             sb.appendByte(sig.byteAt(i))
             i++
             continue
         }
         var end = i + 1
-        while (end < sig.length && isSigNameChar(sig.byteAt(end).toInt())) end++
+        while (end < sig.length && isAsciiIdentPart(sig.byteAt(end).toInt())) end++
         val name = sig.substring(i + 1, end)
         val k = paramNameIndex(name, scope)
         if (k == null) return null

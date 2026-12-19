@@ -55,8 +55,8 @@ fun toolingSpans() {
     val b = Span(0, 10, 4)
     val m = a.merge(b)
     println("${a.end()} ${m.start} ${m.len} ${m == Span(0, 2, 12)} ${a != b} ${b.merge(a) == m}")
-    println("${noSpan().merge(a) == a} ${a.merge(noSpan()) == a} ${a.merge(Span(1, 0, 100)) == a}")
-    println("${a.hashCode() == Span(0, 2, 3).hashCode()} ${a.isValid()} ${noSpan().isValid()}")
+    println("${Span.empty().merge(a) == a} ${a.merge(Span.empty()) == a} ${a.merge(Span(1, 0, 100)) == a}")
+    println("${a.hashCode() == Span(0, 2, 3).hashCode()} ${a.isValid()} ${Span.empty().isValid()}")
 }
 
 fun toolingSlices() {
@@ -120,13 +120,13 @@ fun toolingDiagnostics() {
     notes.add(DiagNote(Span(0, 0, 1), "declared here"))
     diags.error(Span(0, 5, 1), "bad", "E1", notes)
     diags.error(Span(0, 5, 1), "bad")
-    diags.error(noSpan(), "global")
+    diags.error(Span.empty(), "global")
     println("${diags.hasErrors()} ${diags.count()}")
     for (d in diags.allDiagnostics())
         println("${d.severity.name} '${d.code}' ${d.message} ${d.notes.size()}")
     println(diags.formatAll())
     val at = diags.lineColOf(Span(0, 5, 1))
-    val none = diags.lineColOf(noSpan())
+    val none = diags.lineColOf(Span.empty())
     println("${at.line},${at.col} ${none.line},${none.col}")
     val virtual = diags.addFile("virtual")
     println(

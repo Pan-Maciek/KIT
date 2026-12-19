@@ -764,11 +764,10 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
 
 // Whether `s` can be used as an IR function name: [A-Za-z_][A-Za-z0-9_.]*.
 private fun validIrIdent(s: String): Boolean {
-    if (s.isEmpty()) return false
-    for (i in 0..<s.length) {
+    if (s.isEmpty() || !isAsciiIdentStart(s.byteAt(0).toInt())) return false
+    for (i in 1..<s.length) {
         val c = s.byteAt(i).toInt()
-        val start = isAsciiLetter(c) || c == '_'.code
-        if (!start && (i == 0 || !(isAsciiDigit(c) || c == '.'.code))) return false
+        if (!isAsciiIdentPart(c) && c != '.'.code) return false
     }
     return true
 }

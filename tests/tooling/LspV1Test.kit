@@ -289,18 +289,18 @@ fun toolingRecovery(text: String) {
 }
 
 private fun rpc(method: String, params: JsonObject): JsonObject =
-    jsonObject().put("jsonrpc", "2.0").put("method", method).put("params", params)
+    JsonObject().put("jsonrpc", "2.0").put("method", method).put("params", params)
 
 private fun parsed(raw: String): JsonObject {
     val result = (try? parseJson(raw))?.asObject()
     verify("valid JSON object: $raw", result != null)
-    return result ?: jsonObject()
+    return result ?: JsonObject()
 }
 
 private fun exchange(server: LspServer, raw: String): JsonObject {
     val replies = server.handleMessage(raw)
     verify("one reply for $raw: $replies", replies.size() == 1)
-    if (replies.size() != 1) return jsonObject()
+    if (replies.size() != 1) return JsonObject()
     val reply = parsed(replies[0])
     verify("JSON-RPC response envelope: $reply", reply.getString("jsonrpc") == "2.0")
     return reply
@@ -316,35 +316,35 @@ private fun request(server: LspServer, method: String, params: JsonObject): Json
 }
 
 private fun docParams(uri: String): JsonObject =
-    jsonObject().put("textDocument", jsonObject().put("uri", uri))
+    JsonObject().put("textDocument", JsonObject().put("uri", uri))
 
 private fun position(line: Int, character: Int): JsonObject =
-    jsonObject().put("line", line).put("character", character)
+    JsonObject().put("line", line).put("character", character)
 
 private fun range(sl: Int, sc: Int, el: Int, ec: Int): JsonObject =
-    jsonObject().put("start", position(sl, sc)).put("end", position(el, ec))
+    JsonObject().put("start", position(sl, sc)).put("end", position(el, ec))
 
 private fun notify(server: LspServer, method: String, params: JsonObject): ArrayList<String> =
     server.handleMessage(rpc(method, params).toJson())
 
 private fun open(server: LspServer, uri: String, text: String): ArrayList<String> {
     val doc =
-        jsonObject().put("uri", uri).put("languageId", "kit").put("version", 1).put("text", text)
-    return notify(server, "textDocument/didOpen", jsonObject().put("textDocument", doc))
+        JsonObject().put("uri", uri).put("languageId", "kit").put("version", 1).put("text", text)
+    return notify(server, "textDocument/didOpen", JsonObject().put("textDocument", doc))
 }
 
 private fun change(server: LspServer, uri: String, version: Int, text: String): ArrayList<String> {
-    val doc = jsonObject().put("uri", uri).put("version", version)
-    val changes = jsonArray().add(jsonObject().put("text", text))
+    val doc = JsonObject().put("uri", uri).put("version", version)
+    val changes = JsonArray().add(JsonObject().put("text", text))
     return notify(
         server, "textDocument/didChange",
-        jsonObject().put("textDocument", doc).put("contentChanges", changes)
+        JsonObject().put("textDocument", doc).put("contentChanges", changes)
     )
 }
 
 private fun published(messages: ArrayList<String>, uri: String): JsonArray {
     var found = 0
-    var items = jsonArray()
+    var items = JsonArray()
     for (raw in messages) {
         val msg = parsed(raw)
         verify(
@@ -369,7 +369,7 @@ private fun equalJson(label: String, actual: JsonValue?, expected: JsonValue) {
 }
 
 private fun decodedTokens(result: JsonValue) {
-    val data = result.asObject()?.getArray("data") ?: jsonArray()
+    val data = result.asObject()?.getArray("data") ?: JsonArray()
     verify(
         "nonempty semantic token data in groups of five: $result",
         data.size() >= 5 && data.size() % 5 == 0
@@ -416,7 +416,7 @@ fun toolingCheckLsp(project: String) {
     )
 
     val server = LspServer()
-    val init = request(server, "initialize", jsonObject()).asObject()
+    val init = request(server, "initialize", JsonObject()).asObject()
     verify("server name", init?.getObject("serverInfo")?.getString("name") == "kit")
     val caps = init?.getObject("capabilities")
     for (key in arrayOf(
@@ -430,7 +430,7 @@ fun toolingCheckLsp(project: String) {
     val legend = semantic?.getObject("legend")
     equalJson(
         "13 token types in legend order", legend?.getArray("tokenTypes"),
-        jsonArray()
+        JsonArray()
             .add("namespace")
             .add("type")
             .add("class")
@@ -447,7 +447,7 @@ fun toolingCheckLsp(project: String) {
     )
     equalJson(
         "5 token modifiers in legend order", legend?.getArray("tokenModifiers"),
-        jsonArray()
+        JsonArray()
             .add("declaration")
             .add("definition")
             .add("readonly")
@@ -455,15 +455,15 @@ fun toolingCheckLsp(project: String) {
             .add("modification")
     )
     verify(
-        "initialized produces no messages", notify(server, "initialized", jsonObject()).isEmpty()
+        "initialized produces no messages", notify(server, "initialized", JsonObject()).isEmpty()
     )
 
     val bad = open(server, uri, "fun bad() { /*é😀*/ missing }\n")
     val diagnostics = published(bad, uri)
     equalJson(
         "diagnostic UTF-16 range and metadata", diagnostics,
-        jsonArray().add(
-            jsonObject()
+        JsonArray().add(
+            JsonObject()
                 .put("range", range(0, 20, 0, 27))
                 .put("severity", 1)
                 .put("source", "kit")
@@ -477,40 +477,40 @@ fun toolingCheckLsp(project: String) {
             "struct Point(val x: Int)\nfun  main(){}\n" +
             "fun emoji(): Int = /*é😀*/ try! run(false)\nfun cross(): Int = helper()\n"
     equalJson(
-        "didChange clears diagnostics", published(change(server, uri, 2, fixed), uri), jsonArray()
+        "didChange clears diagnostics", published(change(server, uri, 2, fixed), uri), JsonArray()
     )
     verify("an unchanged didChange publishes nothing", change(server, uri, 3, fixed).isEmpty())
-    val saved = jsonObject().put("textDocument", jsonObject().put("uri", uri)).put("text", fixed)
+    val saved = JsonObject().put("textDocument", JsonObject().put("uri", uri)).put("text", fixed)
     verify(
         "a save of the analyzed text publishes nothing",
         notify(server, "textDocument/didSave", saved).isEmpty()
     )
     val peerOpen = open(server, peer, "/// Overlay.\nfun helper(): Int = 8\n")
-    equalJson("peer overlay diagnostics", published(peerOpen, peer), jsonArray())
-    equalJson("original document diagnostics", published(peerOpen, uri), jsonArray())
+    equalJson("peer overlay diagnostics", published(peerOpen, peer), JsonArray())
+    equalJson("original document diagnostics", published(peerOpen, uri), JsonArray())
 
     val onDecl = docParams(uri).put("position", position(2, 4))
     val onCall = docParams(uri).put("position", position(8, 32))
     val markdown =
-        jsonObject()
+        JsonObject()
             .put("kind", "markdown")
             .put("value", "```kit\nfun run(fail: Boolean): Boom!Int\n```\n\nPossible effects: `none`\n\nComputes a number.")
     equalJson(
         "declaration hover", request(server, "textDocument/hover", onDecl),
-        jsonObject().put("contents", markdown).put("range", range(2, 4, 2, 7))
+        JsonObject().put("contents", markdown).put("range", range(2, 4, 2, 7))
     )
     equalJson(
         "emoji-shifted call hover", request(server, "textDocument/hover", onCall),
-        jsonObject().put("contents", markdown).put("range", range(8, 32, 8, 35))
+        JsonObject().put("contents", markdown).put("range", range(8, 32, 8, 35))
     )
     equalJson(
         "same-file definition", request(server, "textDocument/definition", onCall),
-        jsonObject().put("uri", uri).put("range", range(2, 4, 2, 7))
+        JsonObject().put("uri", uri).put("range", range(2, 4, 2, 7))
     )
     val onCross = docParams(uri).put("position", position(9, 19))
     equalJson(
         "cross-file overlay definition", request(server, "textDocument/definition", onCross),
-        jsonObject().put("uri", peer).put("range", range(1, 4, 1, 10))
+        JsonObject().put("uri", peer).put("range", range(1, 4, 1, 10))
     )
 
     val crossDecl = docParams(uri).put("position", position(9, 4))
@@ -551,36 +551,36 @@ fun toolingCheckLsp(project: String) {
     decodedTokens(request(server, "textDocument/semanticTokens/full", docParams(uri)))
 
     val formatting =
-        docParams(uri).put("options", jsonObject().put("tabSize", 4).put("insertSpaces", true))
+        docParams(uri).put("options", JsonObject().put("tabSize", 4).put("insertSpaces", true))
     published(change(server, uri, 3, "fun  main(){}"), uri)
     val formatted = "fun main() {}\n"
     equalJson(
         "single full-document formatting edit",
         request(server, "textDocument/formatting", formatting),
-        jsonArray().add(jsonObject().put("range", range(0, 0, 0, 13)).put("newText", formatted))
+        JsonArray().add(JsonObject().put("range", range(0, 0, 0, 13)).put("newText", formatted))
     )
     published(change(server, uri, 4, formatted), uri)
     equalJson(
-        "already formatted", request(server, "textDocument/formatting", formatting), jsonArray()
+        "already formatted", request(server, "textDocument/formatting", formatting), JsonArray()
     )
     val broken = published(change(server, uri, 5, "fun main("), uri)
     verify("broken overlay has syntax diagnostics", broken.size() > 0)
     equalJson(
         "broken source formatting", request(server, "textDocument/formatting", formatting),
-        jsonArray()
+        JsonArray()
     )
 
     equalJson(
         "didClose clears diagnostics",
-        published(notify(server, "textDocument/didClose", docParams(uri)), uri), jsonArray()
+        published(notify(server, "textDocument/didClose", docParams(uri)), uri), JsonArray()
     )
     equalJson(
         "disk source restored after didClose",
         request(server, "textDocument/definition", docParams(uri).put("position", position(0, 4))),
-        jsonObject().put("uri", uri).put("range", range(0, 4, 0, 8))
+        JsonObject().put("uri", uri).put("range", range(0, 4, 0, 8))
     )
 
-    val unknown = exchange(server, rpc("noSuchMethod", jsonObject()).put("id", 42).toJson())
+    val unknown = exchange(server, rpc("noSuchMethod", JsonObject()).put("id", 42).toJson())
     verify(
         "unknown method error",
         unknown.getInt("id") == 42 && unknown.getObject("error")?.getInt("code") == -32601 &&
@@ -591,12 +591,12 @@ fun toolingCheckLsp(project: String) {
         "parse error",
         invalid["id"]?.isNull() == true && invalid.getObject("error")?.getInt("code") == -32700
     )
-    equalJson("shutdown result", request(server, "shutdown", jsonObject()), JsonNull())
+    equalJson("shutdown result", request(server, "shutdown", JsonObject()), JsonNull())
     verify("shutdown waits for exit", !server.exiting)
-    verify("exit after shutdown emits nothing", notify(server, "exit", jsonObject()).isEmpty())
+    verify("exit after shutdown emits nothing", notify(server, "exit", JsonObject()).isEmpty())
     verify("orderly exit status", server.exiting && server.exitCode == 0)
     val premature = LspServer()
-    verify("premature exit emits nothing", notify(premature, "exit", jsonObject()).isEmpty())
+    verify("premature exit emits nothing", notify(premature, "exit", JsonObject()).isEmpty())
     verify("premature exit status", premature.exiting && premature.exitCode == 1)
 }
 

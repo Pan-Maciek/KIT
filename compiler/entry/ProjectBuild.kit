@@ -92,7 +92,7 @@ fun buildProject(
         val tests: ArrayList<TestInfo>? = if (i + 1 == n) ArrayList<TestInfo>() else null
         val mod = compilePart(project, project.specs[i], std, tests)
         if (emitKir) {
-            writeOutput("$outDir/$i.kir", IrPrinter.render(mod).toByteArray())
+            writeOutput("$outDir/$i.kir", IrPrinter.render(mod))
             if (emitPartKimg) writeOutput("$outDir/$i.kimg", encodeImagePart(mod))
             plan.appendLine("part\t$i.kir")
         } else {
@@ -103,7 +103,7 @@ fun buildProject(
             for (t in tests) plan.appendLine("test\t${t.irRef}")
         }
     }
-    writeOutput("$outDir/plan.txt", plan.toString().toByteArray())
+    writeOutput("$outDir/plan.txt", plan.toString())
 }
 
 // `kitc --project --bundle`: the `.klib` of the root module, given the image
@@ -117,12 +117,16 @@ private fun openProject(path: String, testLibrary: ArrayList<SourceFile>?): Proj
     return try loadProject(path, testLibrary) catch { else -> exitWithError(ex.message) }
 }
 
-private fun readSource(path: String): Array<UByte> {
+internal fun readSource(path: String): Array<UByte> {
     return try readFileBytes(path) catch { else -> exitWithError("kitc: cannot read '$path'") }
 }
 
-private fun writeOutput(path: String, data: ReadOnlyArray<UByte>) {
+internal fun writeOutput(path: String, data: ReadOnlyArray<UByte>) {
     try writeFile(path, data) catch { else -> exitWithError("kitc: cannot write '$path'") }
+}
+
+internal fun writeOutput(path: String, text: String) {
+    try writeFile(path, text) catch { else -> exitWithError("kitc: cannot write '$path'") }
 }
 
 // The names of `spec`'s module and of everything it depends on, transitively.
