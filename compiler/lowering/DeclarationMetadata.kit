@@ -3,10 +3,14 @@
 import kit.collection.*
 import kit.core.*
 
-private fun visibilityOf(isPrivate: Boolean, isInternal: Boolean): Visibility =
-    if (isPrivate) Visibility.Private else if (isInternal) Visibility.Internal else Visibility.Public
+// `protected` is enforced in the checker; lowered code sees it as public.
+private fun visibilityOf(v: DeclVisibility): Visibility = when (v) {
+    DeclVisibility.Private -> Visibility.Private
+    DeclVisibility.Internal -> Visibility.Internal
+    else -> Visibility.Public
+}
 
-internal fun classVisibility(c: ClassSym): Visibility = visibilityOf(c.isPrivate, c.decl.isInternal)
+internal fun classVisibility(c: ClassSym): Visibility = visibilityOf(c.visibility)
 
 // Constructors and generated methods are as visible as their class.
 internal fun funVisibility(fn: FunSym): Visibility {
@@ -15,15 +19,19 @@ internal fun funVisibility(fn: FunSym): Visibility {
         val own = fn.owner
         return if (own != null) classVisibility(own) else Visibility.Public
     }
-    return visibilityOf(fn.isPrivate, decl.isInternal)
+    return visibilityOf(fn.visibility)
 }
 
 internal fun propVisibility(p: PropSym): Visibility {
-    var isInternal = false
     val decl = p.decl
-    if (decl != null) isInternal = decl.isInternal
-    else for (param in p.owner.decl.params) if (param.name == p.name) isInternal = param.isInternal
-    return visibilityOf(p.isPrivate, isInternal)
+    if (decl != null) {
+        return when {
+            p.visibility == DeclVisibility.Private || decl.visibility == DeclVisibility.Private -> Visibility.Private
+            decl.visibility == DeclVisibility.Internal -> Visibility.Internal
+            else -> Visibility.Public
+        }
+    }
+    return visibilityOf(p.visibility)
 }
 
 // The file of a file-private top-level declaration.
@@ -46,8 +54,7 @@ internal fun funMeta(program: Program, fn: FunSym): IrMeta {
 }
 
 internal fun globalMeta(program: Program, g: GlobalSym): IrMeta {
-    val decl = g.decl
-    val v = visibilityOf(g.isPrivate, decl != null && decl.isInternal)
+    val v = visibilityOf(g.visibility)
     return IrMeta(v, GeneratedKind.Source, "", privateFile(program, v, g.loc.fileId))
 }
 

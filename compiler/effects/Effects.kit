@@ -2,30 +2,45 @@
 import kit.collection.*
 import kit.core.*
 
-internal val writes = 1
-internal val reads = 2
-internal val allocates = 4
-internal val externalEffect = 8
-internal val traps = 16
-internal val diverges = 32
-internal val allEffects = 63
+// Bits 0-5 are the inferred may-effects; `ExplicitStore` (bit 6) is diagnostic
+// evidence only, never serialized. Bit 7 is reserved.
+enum flags Effect : Byte {
+    Writes,
+    Reads,
+    Allocates,
+    External,
+    Traps,
+    Diverges,
+    ExplicitStore;
 
-// Diagnostic evidence only. Propagate it alongside the six may-effects, but
-// never infer a concrete store from an unknown call's conservative summary.
-internal val explicitStore = 64
+    fun isEmpty(): Boolean = this.raw.toInt() == 0
+    fun has(bit: Effect): Boolean = (this and bit) == bit
+}
 
-fun effectNames(bits: Int): ArrayList<String> {
+internal val noEffects = 0 as Effect
+
+// The six inferred effects in bit/explanation order.
+internal val kEffectBits = arrayOf(
+    Effect.Writes, Effect.Reads, Effect.Allocates, Effect.External, Effect.Traps, Effect.Diverges
+)
+
+internal val allEffects =
+    Effect.Writes or Effect.Reads or Effect.Allocates or Effect.External or Effect.Traps or Effect.Diverges
+
+internal fun effectOf(raw: Int): Effect = raw as Effect
+
+fun effectNames(bits: Effect): ArrayList<String> {
     val names = ArrayList<String>()
-    if ((bits and writes) != 0) names.add("write")
-    if ((bits and reads) != 0) names.add("read")
-    if ((bits and allocates) != 0) names.add("allocate")
-    if ((bits and externalEffect) != 0) names.add("external")
-    if ((bits and traps) != 0) names.add("trap")
-    if ((bits and diverges) != 0) names.add("may-diverge")
+    if (bits.has(Effect.Writes)) names.add("write")
+    if (bits.has(Effect.Reads)) names.add("read")
+    if (bits.has(Effect.Allocates)) names.add("allocate")
+    if (bits.has(Effect.External)) names.add("external")
+    if (bits.has(Effect.Traps)) names.add("trap")
+    if (bits.has(Effect.Diverges)) names.add("may-diverge")
     return names
 }
 
-fun renderEffects(bits: Int): String {
+fun renderEffects(bits: Effect): String {
     val names = effectNames(bits)
     return if (names.isEmpty()) "none" else joinToString(names, ", ")
 }
@@ -60,37 +75,40 @@ internal fun summarizeEffects(img: ImgImage, index: ImageIndex, errors: ArrayLis
         // Older producers may conservatively set more bits. A clear bit is
         // a guarantee, so missing effects and reserved bits are always errors.
         if (stored != null) for (i in 0..<inferred.size) {
-            val mask = stored[i].toInt()
-            if (mask > allEffects || (mask and inferred[i]) != inferred[i]) {
-                errors.add("function '${img.functions[i].name}': stale effect summary (stored $mask, inferred ${inferred[i]})")
+            val mask = effectOf(stored[i].toInt())
+            if (!(mask and allEffects.inv()).isEmpty() || !mask.has(inferred[i])) {
+                errors.add("function '${img.functions[i].name}': stale effect summary (stored ${mask.toInt()}, " +
+                    "inferred ${inferred[i].toInt()})")
             }
         }
         if (summarize && errors.isEmpty()) {
-            img.storedEffects = Array<UByte>(inferred.size) { i -> inferred[i].toUByte() }
+            img.storedEffects = Array<UByte>(inferred.size) { i -> inferred[i].raw }
         }
     }
 }
 
 // Reuse the index's overload resolution. Only call after successful verification.
-internal fun inferEffects(index: ImageIndex): Array<Int> = analyzeEffects(index, false).bits
+internal fun inferEffects(index: ImageIndex): Array<Effect> = analyzeEffects(index, false).bits
 
 // The first witness for a bit is either a local instruction, an extern,
 // a CFG cycle or an edge to another function with the same effect.
 class EffectWitness(val callee: Int, val block: Int, val index: Int, val unknown: Boolean)
 
 class EffectAnalysis(val img: ImgImage, explain: Boolean) {
-    val bits = Array<Int>(img.functions.size())
+    val bits = Array<Effect>(img.functions.size())
     val stores = BitSet(img.functions.size())
-    val witnesses = arrayOfNulls<EffectWitness>(if (explain) img.functions.size() * 6 else 0)
+    val witnesses = arrayOfNulls<EffectWitness>(
+        if (explain) img.functions.size() * kEffectBits.size else 0
+    )
 
-    fun add(fn: Int, mask: Int, callee: Int, block: Int, index: Int) {
+    fun add(fn: Int, mask: Effect, callee: Int, block: Int, index: Int) {
         val added = mask and bits[fn].inv()
-        if (added == 0) return
+        if (added.isEmpty()) return
         bits[fn] = bits[fn] or added
-        if (witnesses.size == 0 || (added and allEffects) == 0) return
+        if (witnesses.size == 0 || (added and allEffects).isEmpty()) return
         val witness = EffectWitness(callee, block, index, mask == allEffects)
-        for (bit in 0..<6) {
-            if ((added and (1 shl bit)) != 0) witnesses[fn * 6 + bit] = witness
+        for (i in 0..<kEffectBits.size) {
+            if (added.has(kEffectBits[i])) witnesses[fn * kEffectBits.size + i] = witness
         }
     }
 }
@@ -99,8 +117,8 @@ class EffectAnalysis(val img: ImgImage, explain: Boolean) {
 // on the first repeated function. Format lazily, only for --explain.
 fun explainEffects(analysis: EffectAnalysis, idx: Int): ArrayList<String> {
     val out = ArrayList<String>()
-    for (bit in 0..<6) {
-        if ((analysis.bits[idx] and (1 shl bit)) == 0) continue
+    for (bit in 0..<kEffectBits.size) {
+        if (!analysis.bits[idx].has(kEffectBits[bit])) continue
         val path = ArrayList<String>()
         val seen = BitSet(analysis.img.functions.size())
         var i = idx
@@ -111,7 +129,7 @@ fun explainEffects(analysis: EffectAnalysis, idx: Int): ArrayList<String> {
                 path.add("recursive call cycle")
                 break
             }
-            val w = analysis.witnesses[i * 6 + bit]!!
+            val w = analysis.witnesses[i * kEffectBits.size + bit]!!
             if (w.callee >= 0) {
                 i = w.callee
                 continue
@@ -146,7 +164,7 @@ private fun effectFlow(fn: ImgFunction, analysis: EffectAnalysis, caller: Int): 
             state[b.inv()] = 2
             continue
         }
-        if (state[b] == 1) analysis.add(caller, diverges, -1, b, -1)
+        if (state[b] == 1) analysis.add(caller, Effect.Diverges, -1, b, -1)
         if (state[b] != 0) continue
         state[b] = 1
         stack.add(b.inv())
@@ -194,7 +212,7 @@ private fun analyzeEffects(index: ImageIndex, explain: Boolean): EffectAnalysis 
                     if (targets == null) result.add(i, allEffects, -1, b, j)
                     else {
                         // Receiver checks can trap independently of the selected body.
-                        result.add(i, traps, -1, b, j)
+                        result.add(i, Effect.Traps, -1, b, j)
                         for (target in targets) {
                             callers[target].add(i)
                             pending[i]++
@@ -221,9 +239,9 @@ private fun analyzeEffects(index: ImageIndex, explain: Boolean): EffectAnalysis 
     work.clear()
     for (callee in 0..<n) {
         if (pending[callee] == 0) continue
-        for (caller in callers[callee]) result.add(caller, diverges, callee, -1, -1)
+        for (caller in callers[callee]) result.add(caller, Effect.Diverges, callee, -1, -1)
     }
-    for (i in 0..<n) if (bits[i] != 0) work.add(i)
+    for (i in 0..<n) if (!bits[i].isEmpty()) work.add(i)
 
     // Each bit only changes once per function, including store evidence.
     cursor = 0
@@ -236,7 +254,7 @@ private fun analyzeEffects(index: ImageIndex, explain: Boolean): EffectAnalysis 
         }
     }
     for (i in 0..<n) {
-        if ((bits[i] and explicitStore) != 0) result.stores.set(i)
+        if (bits[i].has(Effect.ExplicitStore)) result.stores.set(i)
         bits[i] = bits[i] and allEffects
     }
     return result

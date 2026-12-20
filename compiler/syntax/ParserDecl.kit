@@ -107,7 +107,7 @@ class DeclParser(private val parser: Parser) {
         c.expect(Tk.Assign, "in type alias")
         if (c.failed()) return
         val target = parser.types.parseType()
-        if (!c.failed()) addAlias(file, TypeAliasDecl(qualify(file, name.text), name.loc, target, mods.isPrivate, mods.isInternal),
+        if (!c.failed()) addAlias(file, TypeAliasDecl(qualify(file, name.text), name.loc, target, mods.visibility),
             mods, kwLoc)
     }
 
@@ -130,7 +130,7 @@ class DeclParser(private val parser: Parser) {
             val target = parser.types.parseErrorSet()
             if (!c.failed() && target.args.isEmpty()) c.fail(name.loc, "an error set needs at least one member")
             if (!c.failed())
-                addAlias(file, TypeAliasDecl(qualify(file, name.text), name.loc, target, mods.isPrivate, mods.isInternal),
+                addAlias(file, TypeAliasDecl(qualify(file, name.text), name.loc, target, mods.visibility),
                     mods, kwLoc)
             return
         }
@@ -166,7 +166,7 @@ class DeclParser(private val parser: Parser) {
             }
             val isStruct = c.at(Tk.Ident) && c.cur().text == "struct" && c.peek(1).kind == Tk.Ident
             val isTrait = c.at(Tk.Ident) && c.cur().text == "trait" && c.peek(1).kind == Tk.Ident
-            if (!mods.layout.isEmpty() && !isStruct) {
+            if (mods.layout != StructLayoutKind.None && !isStruct) {
                 c.fail("'@StructLayout' is only allowed on structs")
             } else if (startsNumericEnum(c, 0)) {
                 if (mods.isExternal || !mods.bindingName.isEmpty() || mods.isEnum ||
@@ -222,8 +222,7 @@ class DeclParser(private val parser: Parser) {
                     c.fail("invalid modifier on top-level property")
                 } else {
                     val kwLoc = c.cur().loc
-                    val g = parseGlobal(mods.isPrivate)
-                    g.isInternal = mods.isInternal
+                    val g = parseGlobal(mods.visibility)
                     g.startLoc = if (mods.startLoc.isValid()) mods.startLoc else kwLoc
                     g.endLoc = c.peek(-1).loc
                     if (!g.name.isEmpty()) {
@@ -260,7 +259,7 @@ class DeclParser(private val parser: Parser) {
         return file
     }
 
-    private fun parseGlobal(isPrivate: Boolean): GlobalDecl {
+    private fun parseGlobal(visibility: DeclVisibility): GlobalDecl {
         val isVal = c.at(Tk.KwVal)
         c.advance()
         val name = c.expect(Tk.Ident, "(property name)")
@@ -272,11 +271,11 @@ class DeclParser(private val parser: Parser) {
         }
         if (!c.at(Tk.Assign) || c.nl()) {
             c.fail("property '${name.text}' must be initialized")
-            return GlobalDecl(isVal, isPrivate, gname, name.loc, tn, c.dummyExpr())
+            return GlobalDecl(isVal, visibility, gname, name.loc, tn, c.dummyExpr())
         }
         c.advance()
         val initExpr = parser.exprs.parseExpr()
-        return GlobalDecl(isVal, isPrivate, gname, name.loc, tn, initExpr)
+        return GlobalDecl(isVal, visibility, gname, name.loc, tn, initExpr)
     }
 
     internal fun parseFun(mods: DeclMods, inInterface: Boolean): FunDecl {
@@ -342,11 +341,9 @@ class DeclParser(private val parser: Parser) {
         if (mods.isOperator && fnName == "equals") fnName = "__equals"
         val fd = FunDecl(
             fnName, name.loc, typeParams, params, retType, body, exprBody,
-            mods.isPrivate, mods.isExternal, isAbs, mods.isOverride, mods.isFinal, mods.bindingName
+            mods.visibility, mods.isExternal, isAbs, mods.isOverride, mods.isFinal, mods.bindingName
         )
         fd.bindingKind = mods.bindingKind
-        fd.isInternal = mods.isInternal
-        fd.isProtected = mods.isProtected
         fd.isOperator = mods.isOperator
         fd.isTest = mods.isTest
         fd.isConstructor = mods.isConstructor

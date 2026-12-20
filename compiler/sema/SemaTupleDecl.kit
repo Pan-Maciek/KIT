@@ -16,7 +16,7 @@ internal fun tupleClassDecl(shape: TupleShape): ClassDecl {
         typeParams.add(TypeParam("T$i", loc, null))
         val t = TypeNode("T$i", loc, ArrayList<TypeNode>(), false)
         typeArgs.add(t)
-        params.add(CtorParam(CtorParamKind.Val, false, shape.fields[i], loc, t))
+        params.add(CtorParam(CtorParamKind.Val, DeclVisibility.Public, shape.fields[i], loc, t))
     }
     var equal: Expr? = null
     var hash: Expr? = null
@@ -37,17 +37,17 @@ internal fun tupleClassDecl(shape: TupleShape): ClassDecl {
     otherParams.add(ParamDecl("__other", loc, TypeNode(name, loc, typeArgs, false)))
     val equalsFn = FunDecl("__equals", loc, ArrayList<TypeParam>(), otherParams,
         TypeNode("Boolean", loc, ArrayList<TypeNode>(), false), equal, true,
-        false, false, false, false, false, "")
+        DeclVisibility.Public, false, false, false, false, "")
     equalsFn.isOperator = true
     val hashFn = FunDecl("hashCode", loc, ArrayList<TypeParam>(), ArrayList<ParamDecl>(),
         TypeNode("ULong", loc, ArrayList<TypeNode>(), false), hash, true,
-        false, false, false, true, false, "")
+        DeclVisibility.Public, false, false, true, false, "")
     val members = ArrayList<ClassMember>()
     members.add(ClassMember(ClassMemberKind.Method, null, equalsFn))
     members.add(ClassMember(ClassMemberKind.Method, null, hashFn))
     val supertypes = ArrayList<SuperTypeEntry>()
     supertypes.add(SuperTypeEntry("kit.core.Tuple", loc, ArrayList<TypeNode>(), false, ArrayList<Expr>()))
-    val decl = ClassDecl(name, loc, typeParams, false, false, false,
+    val decl = ClassDecl(name, loc, typeParams, DeclVisibility.Public, false, false,
         params, supertypes, ArrayList<EnumEntryDecl>(), members)
     decl.tuple = shape
     return decl

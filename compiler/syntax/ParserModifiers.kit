@@ -3,11 +3,10 @@
 import kit.core.*
 
 class DeclMods {
-    var isPrivate = false
-    // `protected`: visible in the declaring trait and in the classes that implement it.
-    var isProtected = false
-    // `internal`: visible only inside the declaring module.
-    var isInternal = false
+    var visibility = DeclVisibility.Public
+    val isPrivate: Boolean get() = visibility == DeclVisibility.Private
+    val isInternal: Boolean get() = visibility == DeclVisibility.Internal
+    val isProtected: Boolean get() = visibility == DeclVisibility.Protected
     var isExternal = false
     var isEnum = false
     var isSealed = false
@@ -19,8 +18,8 @@ class DeclMods {
     var isInline = false
     var bindingKind: BindingKind = BindingKind.Native
     var bindingName = ""
-    // `@StructLayout(LayoutKind.X)`: "", "Sequential" or "Explicit".
-    var layout = ""
+    // `@StructLayout(LayoutKind.X)`.
+    var layout = StructLayoutKind.None
     // `@Test`: a function `kit test` runs.
     var isTest = false
     // `constructor fun` (`constructor` is a soft keyword: a modifier only in front of `fun`).
@@ -29,7 +28,7 @@ class DeclMods {
     var fieldOffset = -1
     var bitOffset = -1
     var isPacked = false
-    var packedEndian = ""
+    var packedEndian = PackedEndian.None
     // The first annotation or modifier.
     var startLoc: SourceLoc = Span.empty()
 }
@@ -101,15 +100,15 @@ internal fun parseOffsetValue(c: ParserCursor, name: String, max: Int): Int {
 }
 
 // `private` or `internal` directly before a field's `val`/`var`.
-internal fun parseFieldVisibility(c: ParserCursor, allowVar: Boolean): (isPrivate: Boolean, isInternal: Boolean) {
+internal fun parseFieldVisibility(c: ParserCursor, allowVar: Boolean): DeclVisibility {
     val next = c.peek(1).kind
     val nextIsField = next == Tk.KwVal || (allowVar && next == Tk.KwVar)
     if (c.at(Tk.Ident) && (c.cur().text == "private" || c.cur().text == "internal") && nextIsField) {
-        val priv = c.cur().text == "private"
+        val visibility = if (c.cur().text == "private") DeclVisibility.Private else DeclVisibility.Internal
         c.advance()
-        return (priv, !priv)
+        return visibility
     }
-    return (false, false)
+    return DeclVisibility.Public
 }
 
 internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
@@ -127,8 +126,8 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
         }
         if (name.text == "LittleEndian" || name.text == "BigEndian") {
             if (!allowExternal) c.fail(name.loc, "'@${name.text}' is only allowed on a packed struct")
-            else if (!mods.packedEndian.isEmpty()) c.fail(name.loc, "duplicate or conflicting packed endian annotations")
-            mods.packedEndian = name.text
+            else if (mods.packedEndian != PackedEndian.None) c.fail(name.loc, "duplicate or conflicting packed endian annotations")
+            mods.packedEndian = if (name.text == "BigEndian") PackedEndian.Big else PackedEndian.Little
             continue
         }
         if (name.text == "BitOffset") {
@@ -162,7 +161,7 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
             val value = c.expect(Tk.Ident, "('Sequential' or 'Explicit')")
             if (!c.failed() && (kind.text != "LayoutKind" || (value.text != "Sequential" && value.text != "Explicit")))
                 c.fail(kind.loc, "expected 'LayoutKind.Sequential' or 'LayoutKind.Explicit'")
-            if (!c.failed()) mods.layout = value.text
+            if (!c.failed()) mods.layout = if (value.text == "Explicit") StructLayoutKind.Explicit else StructLayoutKind.Sequential
             c.expect(Tk.RParen, "to close '@StructLayout(...)'")
             c.popNl()
             continue
@@ -203,21 +202,22 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
             val m = c.cur().text
             if (!mods.startLoc.isValid()) mods.startLoc = c.cur().loc
             if (m == "private") {
-                if (mods.isPrivate) c.fail("duplicate 'private' modifier")
-                else if (mods.isInternal) c.fail("'private' and 'internal' cannot be combined")
-                else if (mods.isProtected) c.fail("'private' and 'protected' cannot be combined")
-                mods.isPrivate = true
+                if (mods.visibility == DeclVisibility.Private) c.fail("duplicate 'private' modifier")
+                else if (mods.visibility == DeclVisibility.Internal) c.fail("'private' and 'internal' cannot be combined")
+                else if (mods.visibility == DeclVisibility.Protected) c.fail("'private' and 'protected' cannot be combined")
+                mods.visibility = DeclVisibility.Private
             } else if (m == "protected") {
                 if (allowExternal) c.fail("'protected' is only allowed on members of a trait or class")
-                else if (mods.isProtected) c.fail("duplicate 'protected' modifier")
-                else if (mods.isPrivate || mods.isInternal) c.fail("'protected' cannot be combined with 'private' or " +
-                    "'internal'")
-                mods.isProtected = true
+                else if (mods.visibility == DeclVisibility.Protected) c.fail("duplicate 'protected' modifier")
+                else if (mods.visibility == DeclVisibility.Private || mods.visibility == DeclVisibility.Internal)
+                    c.fail("'protected' cannot be combined with 'private' or 'internal'")
+                mods.visibility = DeclVisibility.Protected
             } else if (m == "internal") {
-                if (mods.isInternal) c.fail("duplicate 'internal' modifier")
-                else if (mods.isPrivate) c.fail("'private' and 'internal' cannot be combined")
-                else if (mods.isProtected) c.fail("'protected' cannot be combined with 'private' or 'internal'")
-                mods.isInternal = true
+                if (mods.visibility == DeclVisibility.Internal) c.fail("duplicate 'internal' modifier")
+                else if (mods.visibility == DeclVisibility.Private) c.fail("'private' and 'internal' cannot be combined")
+                else if (mods.visibility == DeclVisibility.Protected)
+                    c.fail("'protected' cannot be combined with 'private' or 'internal'")
+                mods.visibility = DeclVisibility.Internal
             } else if (m == "open") {
                 c.fail("'open' is not supported: classes are always final and methods cannot be overridden; " +
                     "use a 'trait'")
@@ -272,9 +272,9 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
         }
         break
     }
-    if (!mods.packedEndian.isEmpty() && !mods.isPacked && !c.failed())
-        c.fail("'@${mods.packedEndian}' is only allowed on a packed struct")
-    if (mods.isPacked && !mods.layout.isEmpty() && !c.failed())
+    if (mods.packedEndian != PackedEndian.None && !mods.isPacked && !c.failed())
+        c.fail("'@${mods.packedEndian.text}' is only allowed on a packed struct")
+    if (mods.isPacked && mods.layout != StructLayoutKind.None && !c.failed())
         c.fail("'@StructLayout' cannot be combined with 'packed struct'")
     if (mods.bitOffset >= 0 && !c.failed() && !(c.at(Tk.KwVal) || c.at(Tk.KwVar)))
         c.fail("'@BitOffset' is only allowed on a packed struct field")

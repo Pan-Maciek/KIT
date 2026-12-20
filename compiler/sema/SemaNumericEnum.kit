@@ -134,7 +134,7 @@ class NumericEnums(val checker: Checker) {
         // The one field of the struct. The same declaration may be checked again, so both are replaced.
         val typeName = if (explicit != 0) node!! else TypeNode("UInt$width", decl.loc, ArrayList<TypeNode>(), false)
         decl.params.clear()
-        decl.params.add(CtorParam(CtorParamKind.Val, false, "raw", decl.loc, typeName))
+        decl.params.add(CtorParam(CtorParamKind.Val, DeclVisibility.Public, "raw", decl.loc, typeName))
         while (!decl.members.isEmpty() && decl.members.last().method?.isSynthetic == true) decl.members.pop()
         for (m in decl.members) {
             val method = m.method ?: continue
@@ -252,7 +252,8 @@ class NumericEnums(val checker: Checker) {
 
     private fun addMethod(decl: ClassDecl, name: String, ret: String, body: Expr) {
         val fd = FunDecl(name, decl.loc, ArrayList<TypeParam>(), ArrayList<ParamDecl>(),
-            TypeNode(ret, decl.loc, ArrayList<TypeNode>(), false), body, true, false, false, false, true, false, "")
+            TypeNode(ret, decl.loc, ArrayList<TypeNode>(), false), body, true, DeclVisibility.Public,
+            false, false, true, false, "")
         fd.isSynthetic = true
         decl.members.add(ClassMember(ClassMemberKind.Method, null, fd))
     }

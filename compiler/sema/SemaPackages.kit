@@ -8,8 +8,8 @@ import kit.core.*
 class PackageResolver(val checker: Checker) {
     private val prog: Program = checker.prog
 
-    fun checkTopAccess(declFile: Int, isPrivate: Boolean, name: String, loc: SourceLoc) {
-        if (isPrivate && declFile != loc.fileId) {
+    fun checkTopAccess(declFile: Int, visibility: DeclVisibility, name: String, loc: SourceLoc) {
+        if (visibility == DeclVisibility.Private && declFile != loc.fileId) {
             checker.error(loc, "cannot access '$name': it is private in another file")
             return
         }
@@ -24,10 +24,10 @@ class PackageResolver(val checker: Checker) {
         }
     }
 
-    private fun noteDecl(name: String, loc: SourceLoc, isInternal: Boolean) {
+    private fun noteDecl(name: String, loc: SourceLoc, visibility: DeclVisibility) {
         checker.analysis?.topLevel(name, loc)
         checker.packageScope.declaredNames.add(name)
-        if (isInternal) checker.packageScope.internalNames.add(name)
+        if (visibility == DeclVisibility.Internal) checker.packageScope.internalNames.add(name)
         val m = prog.moduleOf(loc.fileId)
         val prev = checker.packageScope.declModule[name]
         if (prev == null) {
@@ -43,19 +43,22 @@ class PackageResolver(val checker: Checker) {
         for (shape in prog.file.tuples) {
             if (shapes.add(shape.className())) prog.file.classes.add(tupleClassDecl(shape))
         }
-        for (a in prog.file.aliases) noteDecl(a.name, a.loc, a.isInternal)
+        for (a in prog.file.aliases) noteDecl(a.name, a.loc, a.visibility)
         for (c in prog.file.classes) {
-            noteDecl(c.name, c.loc, c.isInternal)
-            for (p in c.params) if (p.isInternal) checker.packageScope.internalMembers.add((c.name, p.name))
+            noteDecl(c.name, c.loc, c.visibility)
+            for (p in c.params) if (p.visibility == DeclVisibility.Internal)
+                checker.packageScope.internalMembers.add((c.name, p.name))
             for (mb in c.members) {
                 val pd = mb.prop
-                if (pd != null && pd.isInternal) checker.packageScope.internalMembers.add((c.name, pd.name))
+                if (pd != null && pd.visibility == DeclVisibility.Internal)
+                    checker.packageScope.internalMembers.add((c.name, pd.name))
                 val md = mb.method
-                if (md != null && md.isInternal) checker.packageScope.internalMembers.add((c.name, md.name))
+                if (md != null && md.visibility == DeclVisibility.Internal)
+                    checker.packageScope.internalMembers.add((c.name, md.name))
             }
         }
-        for (f in prog.file.funs) noteDecl(f.name, f.loc, f.isInternal)
-        for (g in prog.file.globals) noteDecl(g.name, g.loc, g.isInternal)
+        for (f in prog.file.funs) noteDecl(f.name, f.loc, f.visibility)
+        for (g in prog.file.globals) noteDecl(g.name, g.loc, g.visibility)
         for (f in prog.files) {
             var p = f.pkg
             while (!p.isEmpty()) {

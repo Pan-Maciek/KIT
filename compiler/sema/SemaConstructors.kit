@@ -77,12 +77,12 @@ class ConstructorChecker(val body: BodyChecker) {
         val c = checker.topLevel.classes[key]
         if (c != null) {
             if (c.isInterface || c.isEnum || c.isObject()) return null
-            checker.packages.checkTopAccess(c.fileId, c.isPrivate, c.name, loc)
+            checker.packages.checkTopAccess(c.fileId, c.visibility, c.name, loc)
             return (c, null, false)
         }
         val g = checker.topLevel.genericClasses[key]
         if (g != null && !g.isTrait) {
-            checker.packages.checkTopAccess(g.loc.fileId, g.isPrivate, g.name, loc)
+            checker.packages.checkTopAccess(g.loc.fileId, g.visibility, g.name, loc)
             return (null, g, false)
         }
         return null

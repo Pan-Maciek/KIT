@@ -20,7 +20,7 @@ internal fun effectTarget(program: Program, d: DefSite): FunSym? {
 // LSP snapshots keep just the index and summaries, releasing the linked image
 // and explanation graph after the first query.
 class EffectSummaries(
-    private val functions: FunctionIndex, val bits: Array<Int>, val stores: BitSet
+    private val functions: FunctionIndex, val bits: Array<Effect>, val stores: BitSet
 ) {
     fun indexOf(fn: FunSym): Int {
         // Match the verifier's overload keys, including generic parameters and receivers.

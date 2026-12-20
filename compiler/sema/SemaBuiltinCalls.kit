@@ -244,7 +244,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
                 val hm = checker.members.findByArity(hc, "hashCode", 0)
                 if (hm != null && hm.params.isEmpty()) {
                     val hr = body.ensureReturnType(hm, c.loc)
-                    if (hr.isKind(SemTypeKind.ULong) && (!hm.isPrivate || scopes.curClass() === hm.owner)) {
+                    if (hr.isKind(SemTypeKind.ULong) && (hm.visibility != DeclVisibility.Private || scopes.curClass() === hm.owner)) {
                         bt.hashFn = hm
                         bt.hashOwner = hc
                     }

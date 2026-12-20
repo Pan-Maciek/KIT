@@ -336,7 +336,7 @@ class TypeResolution(val checker: Checker) {
         val gtpl = checker.topLevel.genericClasses[nk]
         if (gtpl != null) {
             checker.analysis?.typeUse(tn, gtpl.loc)
-            checker.packages.checkTopAccess(gtpl.loc.fileId, gtpl.isPrivate, gtpl.name, tn.loc)
+            checker.packages.checkTopAccess(gtpl.loc.fileId, gtpl.visibility, gtpl.name, tn.loc)
             val args = ArrayList<SemType>()
             if (tn.args.isEmpty() && testNode === tn) {
                 args.addAll(inferTestArgs(tn, gtpl, testSubject) ?: return tc.errorT)
@@ -351,7 +351,7 @@ class TypeResolution(val checker: Checker) {
         val alias = checker.topLevel.aliases[nk]
         if (alias != null) {
             checker.analysis?.typeUse(tn, alias.decl.loc)
-            checker.packages.checkTopAccess(alias.decl.loc.fileId, alias.decl.isPrivate, alias.decl.name, tn.loc)
+            checker.packages.checkTopAccess(alias.decl.loc.fileId, alias.decl.visibility, alias.decl.name, tn.loc)
             if (rejectTypeArgs(tn, "type")) return tc.errorT
             return aliasType(alias, tn.loc)
         }
@@ -366,7 +366,7 @@ class TypeResolution(val checker: Checker) {
             else -> {
                 val c = checker.topLevel.classes[nk]
                 if (c != null) {
-                    checker.packages.checkTopAccess(c.fileId, c.isPrivate, c.name, tn.loc)
+                    checker.packages.checkTopAccess(c.fileId, c.visibility, c.name, tn.loc)
                     c.type
                 } else {
                     checker.error(tn.loc, "unresolved type '$n'")

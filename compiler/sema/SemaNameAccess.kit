@@ -9,8 +9,8 @@ class NameChecker(val body: BodyChecker) {
     private val tc: TypeContext = body.checker.prog.types
     private val scopes: BodyScopes = body.scopes
 
-    internal fun checkMemberAccess(owner: ClassSym, isPrivate: Boolean, name: String, loc: SourceLoc) {
-        if (!isPrivate) {
+    internal fun checkMemberAccess(owner: ClassSym, visibility: DeclVisibility, name: String, loc: SourceLoc) {
+        if (visibility != DeclVisibility.Private) {
             val dm = prog.moduleOf(owner.fileId)
             if (dm != prog.moduleOf(loc.fileId) && (owner.decl.name, name) in checker.packageScope.internalMembers) {
                 checker.error(loc, "cannot access '$name': it is internal in module '${prog.moduleNames[dm]}'")
@@ -26,25 +26,25 @@ class NameChecker(val body: BodyChecker) {
     // Where a property is visible: `private` in its class (or trait), `protected` also in the classes that implement
     // its trait.
     internal fun checkPropAccess(p: PropSym, loc: SourceLoc) {
-        if (p.isProtected) {
+        if (p.visibility == DeclVisibility.Protected) {
             val cc = scopes.curClass()
             if (cc != null && cc.seesProtectedOf(p.owner)) return
             checker.error(loc, "cannot access '${p.name}': it is protected in '${p.owner.prettyName()}'")
             return
         }
-        checkMemberAccess(p.owner, p.isPrivate, p.name, loc)
+        checkMemberAccess(p.owner, p.visibility, p.name, loc)
     }
 
     // The same for a method.
     internal fun checkFunAccess(fn: FunSym, loc: SourceLoc) {
         val owner = fn.owner
-        if (fn.isProtected && owner != null) {
+        if (fn.visibility == DeclVisibility.Protected && owner != null) {
             val cc = scopes.curClass()
             if (cc != null && cc.seesProtectedOf(owner)) return
             checker.error(loc, "cannot access '${fn.name}': it is protected in '${owner.prettyName()}'")
             return
         }
-        checkMemberAccess(owner!!, fn.isPrivate, fn.name, loc)
+        checkMemberAccess(owner!!, fn.visibility, fn.name, loc)
     }
 
     internal fun checkInitialized(g: GlobalSym, loc: SourceLoc) {
@@ -81,7 +81,7 @@ class NameChecker(val body: BodyChecker) {
         val g = checker.topLevel.globals[nKey]
         if (g != null) {
             n.global = g
-            checker.packages.checkTopAccess(g.loc.fileId, g.isPrivate, g.name, n.loc)
+            checker.packages.checkTopAccess(g.loc.fileId, g.visibility, g.name, n.loc)
             checkInitialized(g, n.loc)
             return body.ensureType(g, n.loc)
         }
@@ -94,7 +94,7 @@ class NameChecker(val body: BodyChecker) {
                     "all its fields are")
                 return tc.errorT
             }
-            checker.packages.checkTopAccess(ct.fileId, ct.isPrivate, ct.name, n.loc)
+            checker.packages.checkTopAccess(ct.fileId, ct.visibility, ct.name, n.loc)
             n.objectRef = ct
             return ct.type
         }
@@ -205,7 +205,7 @@ class NameChecker(val body: BodyChecker) {
         if (isPackageRef(recv)) return
         val ec = resolveEnumReceiver(recv)
         if (ec != null) {
-            checker.packages.checkTopAccess(ec.fileId, ec.isPrivate, ec.name, recv.loc)
+            checker.packages.checkTopAccess(ec.fileId, ec.visibility, ec.name, recv.loc)
             recv.type = ec.type
             return
         }
@@ -232,7 +232,7 @@ class NameChecker(val body: BodyChecker) {
         }
         val ec = resolveEnumReceiver(m.receiver)
         if (ec != null) {
-            checker.packages.checkTopAccess(ec.fileId, ec.isPrivate, ec.name, m.receiver.loc)
+            checker.packages.checkTopAccess(ec.fileId, ec.visibility, ec.name, m.receiver.loc)
             m.receiver.type = ec.type
             if (m.safe) {
                 val what = if (ec.isEnum) "enum class" else "enum"

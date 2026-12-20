@@ -188,7 +188,7 @@ class CallChecker(val body: BodyChecker) {
             val gmOwner = checker.members.findGenericMethodOwner(cls, c.callee)
             if (gmOwner != null) {
                 val tpl = gmOwner.genericMethods[c.callee]!!
-                body.names.checkMemberAccess(gmOwner, tpl.isPrivate, tpl.name, c.loc)
+                body.names.checkMemberAccess(gmOwner, tpl.visibility, tpl.name, c.loc)
                 val pnodes = ArrayList<TypeNode>()
                 for (p in tpl.params) pnodes.add(p.typeNode)
                 val tr = body.genericCall.resolveOrInferTypeArgs(body, tpl.name, c.loc, tpl.typeParams, pnodes,
@@ -228,12 +228,12 @@ class CallChecker(val body: BodyChecker) {
                 for (f in set) cands.add(Overload(f, checker.members.paramTypes(f), null))
                 val r = body.genericCall.chooseOverload(body, c.callee, c.loc, c.typeArgs, c.args, cands,
                     expected) ?: return tc.errorT
-                checker.packages.checkTopAccess(r.fn.fileId, r.fn.isPrivate, r.fn.name, c.loc)
+                checker.packages.checkTopAccess(r.fn.fileId, r.fn.visibility, r.fn.name, c.loc)
                 return finishGenericCall(c, r.fn, false, r.argsChecked)
             }
             val gfn = checker.topLevel.genericFuns[calleeKey]
             if (gfn != null) {
-                checker.packages.checkTopAccess(gfn.loc.fileId, gfn.isPrivate, gfn.name, c.loc)
+                checker.packages.checkTopAccess(gfn.loc.fileId, gfn.visibility, gfn.name, c.loc)
                 val pnodes = ArrayList<TypeNode>()
                 for (p in gfn.params) pnodes.add(p.typeNode)
                 val tr = body.genericCall.resolveOrInferTypeArgs(body, gfn.name, c.loc, gfn.typeParams, pnodes,
@@ -244,7 +244,7 @@ class CallChecker(val body: BodyChecker) {
             }
             val gcls = checker.topLevel.genericClasses[calleeKey]
             if (gcls != null) {
-                checker.packages.checkTopAccess(gcls.loc.fileId, gcls.isPrivate, gcls.name, c.loc)
+                checker.packages.checkTopAccess(gcls.loc.fileId, gcls.visibility, gcls.name, c.loc)
                 if (gcls.isTrait) {
                     for (a in c.args) body.checkExpr(a)
                     checker.error(c.loc, "trait '${gcls.name}' cannot be instantiated")
@@ -295,7 +295,7 @@ class CallChecker(val body: BodyChecker) {
                 return tc.errorT
             }
             if (implicitThis) body.names.checkFunAccess(fn, c.loc)
-            else checker.packages.checkTopAccess(fn.fileId, fn.isPrivate, fn.name, c.loc)
+            else checker.packages.checkTopAccess(fn.fileId, fn.visibility, fn.name, c.loc)
             if (fn.isCtor && fn.owner!!.decl.isPacked) return body.ctors.checkPackedCall(c, fn)
             val t = checkResolvedCall(c, c.loc, c.args, fn, false, false)
             if (!c.typeArgs.isEmpty()) {
@@ -313,7 +313,7 @@ class CallChecker(val body: BodyChecker) {
                 return invokeCallable(c, expected)
             }
             if (tc.nonNull(gt).isKind(SemTypeKind.Func)) {
-                checker.packages.checkTopAccess(g.loc.fileId, g.isPrivate, g.name, c.loc)
+                checker.packages.checkTopAccess(g.loc.fileId, g.visibility, g.name, c.loc)
                 body.names.checkInitialized(g, c.loc)
                 return checkClosureValue(c, gt, CallGlobalClosure(gt, g))
             }

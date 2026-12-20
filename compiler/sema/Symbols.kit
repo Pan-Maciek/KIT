@@ -55,14 +55,12 @@ class PropSym(
     val name: String,
     var type: SemType?,
     val isVal: Boolean,
-    val isPrivate: Boolean,
+    val visibility: DeclVisibility,
     val loc: SourceLoc,
     val owner: ClassSym,
     val index: Int,
     val decl: PropertyDecl?
 ) {
-    // `protected`: readable by the trait that declares it and by the classes that implement it.
-    var isProtected = false
     // A property of a trait, or a computed one of a class: it is not stored. Reads and writes call these accessors
     // (the slots `get$x` and `set$x` of a trait; a trait's stored field has them too, and each class that
     // implements the trait stores it and implements the slots).
@@ -93,7 +91,7 @@ class GlobalSym(
     val name: String,
     var type: SemType?,
     val isVal: Boolean,
-    val isPrivate: Boolean,
+    val visibility: DeclVisibility,
     val loc: SourceLoc,
     val index: Int,
     val decl: GlobalDecl?
@@ -161,7 +159,7 @@ class FunSym(
     val owner: ClassSym?,
     val isCtor: Boolean,
     val isExternal: Boolean,
-    val isPrivate: Boolean,
+    val visibility: DeclVisibility,
     val isAbstract: Boolean,
     val isOverride: Boolean,
     val isFinal: Boolean,
@@ -191,8 +189,6 @@ class FunSym(
     var defFun: FunSym? = null
     // It overrides a method that cannot fail.
     var matchedInfallible = false
-    // `protected fun`: not callable from outside the trait and its implementors.
-    var isProtected = false
     // A getter or setter the compiler generates (no declaration) for a stored property that implements the
     // accessor slot of a trait property, and what it reads or writes.
     var accessorProp: PropSym? = null
@@ -261,7 +257,7 @@ class ClassSym(
     var decl: ClassDecl,
     val genericTemplate: ClassDecl?,
     val typeArgs: ArrayList<SemType>,
-    val isPrivate: Boolean,
+    val visibility: DeclVisibility,
     val isInterface: Boolean,
     val isSealed: Boolean,
     val isEnum: Boolean,
@@ -324,7 +320,7 @@ class ClassSym(
     var layout: CheckState = CheckState.Pending
     val structOffsets = ArrayList<Int>()
     var packedLayout: PackedLayout? = null
-    val packedBigEndian: Boolean get() = decl.packedEndian == "BigEndian"
+    val packedBigEndian: Boolean get() = decl.packedEndian == PackedEndian.Big
     var packedBackingBits = 0
     var packedFieldSpecs: Array<PackedFieldSpec>? = null
 

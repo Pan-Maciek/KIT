@@ -46,8 +46,8 @@ fun testEffectTargets() {
     val one = lookup.targets(4, vc.img.functions[4].blocks[0].instrs[0])!!
     require(one.size() == 1 && one[0] == 3)
     val effects = analyzeEffects(vc.index)
-    require(effects.bits[2] == (writes or traps) && 2 in effects.stores)
-    require(effects.bits[4] == traps)
+    require(effects.bits[2] == (Effect.Writes or Effect.Traps) && 2 in effects.stores)
+    require(effects.bits[4] == Effect.Traps)
     testClosureTargets()
     testAnyEffects()
 }
@@ -84,7 +84,7 @@ private fun testClosureTargets() {
     require(known.size() == 2 && 0 in known && 1 in known)
     require(lookup.targets(3, vc.img.functions[3].blocks[0].instrs[2]) == null)
     val bits = inferEffects(vc.index)
-    require(bits[2] == (allocates or externalEffect or traps))
+    require(bits[2] == (Effect.Allocates or Effect.External or Effect.Traps))
     require(bits[3] == allEffects)
 }
 
@@ -102,5 +102,5 @@ private fun testAnyEffects() {
     action.add(retVoid())
     val vc = verifyImageContext(loadModule(m))
     if (!vc.errors.isEmpty()) panic(vc.errors[0])
-    require(inferEffects(vc.index)[1] == (externalEffect or traps))
+    require(inferEffects(vc.index)[1] == (Effect.External or Effect.Traps))
 }

@@ -506,7 +506,7 @@ fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: ReadO
             }
         }
         sb.appendLine(sig.toString())
-        if (effects != null) sb.appendLine("    effects: ${renderEffects(effects[idx].toInt())}")
+        if (effects != null) sb.appendLine("    effects: ${renderEffects(effectOf(effects[idx].toInt()))}")
         if (effects != null && !opts.code && !opts.verbose) continue
         if (fn.isExtern) continue
 

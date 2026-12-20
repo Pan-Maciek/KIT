@@ -115,7 +115,7 @@ class OverrideRules(val checker: Checker) {
         }
         val d = own.decl!!
         if (c.isEnum) checker.error(d.loc, "enum classes cannot declare 'operator fun equals'")
-        if (own.isPrivate) checker.error(d.loc, "'operator fun equals' cannot be private")
+        if (own.visibility == DeclVisibility.Private) checker.error(d.loc, "'operator fun equals' cannot be private")
         val ret = own.ret
         if (own.params.size() != 1 || ret == null || ret !== tc.boolT) {
             checker.error(d.loc, "'operator fun equals' takes one parameter and must declare ': Boolean'")
@@ -128,7 +128,7 @@ class OverrideRules(val checker: Checker) {
         val h = checker.members.declaredByArity(c, "hashCode", 0)
         val hr = if (h != null) h.ret else null
         // An override keeps the inherited hashCode() unless it declares its own.
-        if (base == null && (h == null || h.synthetic || !h.params.isEmpty() || h.isPrivate || hr == null ||
+        if (base == null && (h == null || h.synthetic || !h.params.isEmpty() || h.visibility == DeclVisibility.Private || hr == null ||
             hr !== tc.ulongT)) {
             checker.error(d.loc, "'${c.prettyName()}' declares 'operator fun equals' and needs 'fun hashCode(): ULong'")
         }

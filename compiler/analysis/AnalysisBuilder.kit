@@ -264,7 +264,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             if (tail != null && tail.isValid()) index.extraTokens.add(SemToken(tail, 0, 0))
         }
         for (a in file.aliases) {
-            visibility(a.loc, a.isPrivate, a.isInternal, false)
+            visibility(a.loc, a.visibility)
             typed(a.loc, checker.topLevel.aliases[a.name]?.type)
             val name = simpleAnalysisName(a.name)
             val text = fmt.typeText(a.target)
@@ -273,7 +273,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             define(kind, name, file.pkg, a.loc, a.startLoc.merge(a.endLoc), "$kw $name = $text", text, "", false)
         }
         for (g in file.globals) {
-            visibility(g.loc, g.isPrivate, g.isInternal, false)
+            visibility(g.loc, g.visibility)
             inferred(g.loc, g.typeNode, g.sym?.type, g.init)
             variable(AnalysisSymKind.Global, simpleAnalysisName(g.name), file.pkg, g.loc, g.startLoc.merge(g.endLoc),
                 typeText(g.typeNode, g.sym?.type), !g.isVal)
@@ -305,7 +305,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         val params = ArrayList<String>()
         val outer = scope
         scope = f.startLoc.merge(f.endLoc)
-        visibility(f.loc, f.isPrivate, f.isInternal, f.isProtected)
+        visibility(f.loc, f.visibility)
         typed(f.loc, f.sym?.ret)
         val info = ArrayList<SigParamInfo>()
         val tp = typeParams(f.typeParams, owner)
@@ -367,7 +367,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         }
         val outer = scope
         scope = syntax?.classRange(c) ?: c.startLoc.merge(c.rbrace)
-        visibility(c.loc, c.isPrivate, c.isInternal, false)
+        visibility(c.loc, c.visibility)
         val info = ArrayList<SigParamInfo>()
         val tp = typeParams(c.typeParams, c.name)
         val params = ArrayList<String>()
@@ -377,7 +377,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             val prefix = if (!property) "" else if (mutable) "var " else "val "
             val text = fmt.typeText(p.typeNode)
             info.add(SigParamInfo(p.name, text))
-            visibility(p.loc, p.isPrivate, p.isInternal, false)
+            visibility(p.loc, p.visibility)
             val cls = c.sym
             if (cls != null) {
                 val ctor = cls.ctor
@@ -419,7 +419,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
 
     private fun numericEnumDecl(c: ClassDecl, pkg: String, name: String, decl: NumericEnumDecl) {
         val range = syntax?.classRange(c) ?: c.startLoc.merge(c.rbrace)
-        visibility(c.loc, c.isPrivate, c.isInternal, false)
+        visibility(c.loc, c.visibility)
         val kw = if (decl.isFlags) "enum flags" else "enum"
         val backing = typeText(decl.backing, c.sym?.numeric?.backing)
         val suffix = if (backing.isEmpty()) "" else " : $backing"
@@ -441,7 +441,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
     private fun property(c: ClassDecl, p: PropertyDecl) {
         val sym = c.sym
         val prop = if (sym == null) null else sym.propsByName[p.name]
-        visibility(p.loc, p.isPrivate, p.isInternal, p.isProtected)
+        visibility(p.loc, p.visibility)
         typed(p.loc, prop?.type)
         val text = typeText(p.typeNode, prop?.type)
         val owner = qualifiedAnalysisName(c.name, p.name)
@@ -751,10 +751,10 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             else -> {}
         }
     }
-    private fun visibility(loc: Span, hidden: Boolean, restricted: Boolean, protectedMember: Boolean) {
-        if (hidden) index.privateNames.add(loc)
-        if (restricted) index.internalNames.add(loc)
-        if (protectedMember) index.protectedNames.add(loc)
+    private fun visibility(loc: Span, visibility: DeclVisibility) {
+        if (visibility == DeclVisibility.Private) index.privateNames.add(loc)
+        else if (visibility == DeclVisibility.Internal) index.internalNames.add(loc)
+        else if (visibility == DeclVisibility.Protected) index.protectedNames.add(loc)
     }
 
     private fun bodyScope(body: Expr, limit: Span): Span {

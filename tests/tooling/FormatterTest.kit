@@ -274,7 +274,7 @@ private class FmtAstDump {
         atom(f.bindingKind.annotation)
         atom(f.bindingName)
         atom(
-            "${f.exprBody} ${f.isPrivate} ${f.isInternal} ${f.isProtected} ${f.isExternal} ${f.isAbstract}"
+            "${f.exprBody} ${f.visibility.name} ${f.isExternal} ${f.isAbstract}"
         )
         atom(
             "${f.isOverride} ${f.isFinal} ${f.isOperator} ${f.isTest} ${f.isAccessor} ${f.isConstructor} ${f.isSynthetic}"
@@ -297,7 +297,7 @@ private class FmtAstDump {
         }
         atom(p.name)
         atom(
-            "${p.isVal} ${p.isPrivate} ${p.isInternal} ${p.isProtected} ${p.isLateinit} ${p.isInline}"
+            "${p.isVal} ${p.visibility.name} ${p.isLateinit} ${p.isInline}"
         )
         atom("${p.isDelegated} ${p.isDelegateField} ${p.isLiteralField} ${p.offset} ${p.bitOffset}")
         type(p.typeNode)
@@ -309,11 +309,11 @@ private class FmtAstDump {
 
     private fun klass(c: ClassDecl) {
         atom(c.name)
-        atom(c.layout)
+        atom(c.layout.name)
         atom(stringOf(c.isPacked))
-        atom(c.packedEndian)
+        atom(c.packedEndian.name)
         type(c.packedBacking)
-        atom("${c.isPrivate} ${c.isInternal} ${c.isSealed} ${c.isEnum} ${c.isTrait} ${c.isStruct}")
+        atom("${c.visibility.name} ${c.isSealed} ${c.isEnum} ${c.isTrait} ${c.isStruct}")
         atom(
             "${c.explicitLayout} ${c.isError} ${c.isErrorObject} ${c.hasConstructorFuns} ${c.hasBody} ${c.hasParens}"
         )
@@ -321,7 +321,7 @@ private class FmtAstDump {
         count(c.params.size())
         for (p in c.params) {
             atom(p.name)
-            atom("${p.kind.name} ${p.isPrivate} ${p.isInternal} ${p.offset} ${p.bitOffset}")
+            atom("${p.kind.name} ${p.visibility.name} ${p.offset} ${p.bitOffset}")
             type(p.typeNode)
             expr(p.defaultValue)
         }
@@ -364,7 +364,7 @@ private class FmtAstDump {
         count(f.globals.size())
         for (g in f.globals) {
             atom(g.name)
-            atom("${g.isVal} ${g.isPrivate} ${g.isInternal}")
+            atom("${g.isVal} ${g.visibility.name}")
             type(g.typeNode)
             expr(g.init)
         }
@@ -375,7 +375,7 @@ private class FmtAstDump {
         count(f.aliases.size())
         for (a in f.aliases) {
             atom(a.name)
-            atom("${a.isPrivate} ${a.isInternal}")
+            atom("${a.visibility.name}")
             type(a.target)
         }
         count(f.tuples.size())

@@ -4,9 +4,9 @@ import kit.core.*
 
 // Native handlers, including kit.rt.*, can be replaced by Vm::register_native.
 // No name or signature establishes the implementation of a Native or C call.
-internal fun externEffects(fn: ImgFunction): Int {
+internal fun externEffects(fn: ImgFunction): Effect {
     if (fn.bindingKind == BindingKind.Intrinsic && lookupIntrinsic(fn.bindingName) == Intrinsic.Exit)
-        return externalEffect or traps or diverges
+        return Effect.External or Effect.Traps or Effect.Diverges
     return allEffects
 }
 
@@ -35,7 +35,7 @@ internal class LocalEffects(private val ix: ImageIndex) {
         return false
     }
 
-    fun instructionEffects(caller: Int, block: Int, index: Int): Int {
+    fun instructionEffects(caller: Int, block: Int, index: Int): Effect {
         val fn = ix.img.functions[caller]
         val bb = fn.blocks[block]
         val ins = bb.instrs[index]
@@ -51,51 +51,54 @@ internal class LocalEffects(private val ix: ImageIndex) {
             Opcode.U64ToI64, Opcode.U32ToI64, Opcode.U32ToU64, Opcode.U64ToU32, Opcode.U32ToF64,
             Opcode.U64ToF64, Opcode.F64ToU32, Opcode.F64ToU64, Opcode.Jmp, Opcode.Br,
             Opcode.Switch, Opcode.Ret, Opcode.RetErr, Opcode.OptNone, Opcode.OptLift,
-            Opcode.OptIsNone, Opcode.RefLocal -> 0
+            Opcode.OptIsNone, Opcode.RefLocal -> noEffects
             Opcode.IsType, Opcode.Cast -> {
                 // A freeze changes the result of an array kind test on the same identity.
                 val target = fn.typeOps[ins.imm]
-                val check = if (ins.op == Opcode.Cast) traps else 0
-                if (isIrArray(target) && irArrayKind(target) != ArrayKind.ReadOnly) check or reads else check
+                val check = if (ins.op == Opcode.Cast) Effect.Traps else noEffects
+                if (isIrArray(target) && irArrayKind(target) != ArrayKind.ReadOnly) check or Effect.Reads else check
             }
-            Opcode.Div, Opcode.Rem -> if (ins.mod == TypeKind.F64) 0 else traps
+            Opcode.Div, Opcode.Rem -> if (ins.mod == TypeKind.F64) noEffects else Effect.Traps
             Opcode.Trap, Opcode.NonNull, Opcode.ArrayLen,
             Opcode.FieldArrayLen, Opcode.StringLen, Opcode.OptUnwrap, Opcode.ClosureCap,
-            Opcode.RefField, Opcode.RefElem, Opcode.RefView -> traps
-            Opcode.New, Opcode.NewInline, Opcode.ArrayNew, Opcode.ClosureNew -> allocates or traps
+            Opcode.RefField, Opcode.RefElem, Opcode.RefView -> Effect.Traps
+            Opcode.New, Opcode.NewInline, Opcode.ArrayNew, Opcode.ClosureNew -> Effect.Allocates or Effect.Traps
             // The first throw can install an allocated stack trace on the exception.
-            Opcode.Throw -> reads or writes or allocates or traps
-            Opcode.Print -> externalEffect or traps
+            Opcode.Throw -> Effect.Reads or Effect.Writes or Effect.Allocates or Effect.Traps
+            Opcode.Print -> Effect.External or Effect.Traps
             Opcode.ArrayLoad -> {
                 // A ReadOnlyArray view may still alias a mutable array.
                 val kind = irArrayKind(fn.regs[ins.a].type)
-                if (kind == ArrayKind.Immutable) traps else reads or traps
+                if (kind == ArrayKind.Immutable) Effect.Traps else Effect.Reads or Effect.Traps
             }
             Opcode.FieldArrayLoad -> {
                 val cls = ix.img.classes[ix.findClass(irClassName(fn.regs[ins.a].type))]
                 val field = cls.fields[inlineFieldIndex(cls)]
-                if (stable(cls) && irArrayKind(field.type) == ArrayKind.Immutable) traps else reads or traps
+                if (stable(cls) && irArrayKind(field.type) == ArrayKind.Immutable) Effect.Traps
+                else Effect.Reads or Effect.Traps
             }
             Opcode.FieldLoad -> {
                 val info = ix.fnInfos[caller]
                 val cls = ix.img.classes[info.memberClassIndices[ins.imm]]
                 val field = cls.fields[info.memberFieldIndices[ins.imm]]
-                if (stable(cls) && field.readonly) traps else reads or traps
+                if (stable(cls) && field.readonly) Effect.Traps else Effect.Reads or Effect.Traps
             }
-            Opcode.RefLoad -> reads or traps
-            Opcode.RefStore -> writes or traps or explicitStore
+            Opcode.RefLoad -> Effect.Reads or Effect.Traps
+            Opcode.RefStore -> Effect.Writes or Effect.Traps or Effect.ExplicitStore
             // Freezing rewrites the array header in place.
             Opcode.ArrayFreeze, Opcode.FieldStore, Opcode.FieldArrayStore, Opcode.ArrayStore ->
-                if (fresh(bb, index, ins.a)) traps else writes or traps or explicitStore
+                if (fresh(bb, index, ins.a)) Effect.Traps
+                else Effect.Writes or Effect.Traps or Effect.ExplicitStore
             // Lazy initialization can transitively invoke arbitrary code.
             Opcode.GlobalLoad, Opcode.GlobalStore -> {
                 val global = ix.img.globals[ix.fnInfos[caller].globalIndices[ins.imm]]
-                val init = if (global.init.isEmpty()) 0 else allEffects
-                if (ins.op == Opcode.GlobalStore) init or writes or explicitStore else init or reads or traps
+                val init = if (global.init.isEmpty()) noEffects else allEffects
+                if (ins.op == Opcode.GlobalStore) init or Effect.Writes or Effect.ExplicitStore
+                else init or Effect.Reads or Effect.Traps
             }
             Opcode.ConstObj, Opcode.ConstEntries -> {
                 val cls = ix.img.classes[ix.fnInfos[caller].memberClassIndices[ins.imm]]
-                if (cls.immortalInit.isEmpty()) 0 else allEffects
+                if (cls.immortalInit.isEmpty()) noEffects else allEffects
             }
             // Includes unresolved calls and runtime-only quickened operations.
             else -> allEffects

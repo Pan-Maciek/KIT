@@ -35,13 +35,18 @@ fun tupleClassName(fields: ArrayList<String>, named: Boolean): String {
     return sb.toString()
 }
 
+// Who can use a declaration written in source. The IR's own `Visibility`
+// (IrModule.kit) drops `Protected`, which is checked before lowering.
+enum class DeclVisibility(val modifier: String) {
+    Public(""), Internal("internal "), Private("private "), Protected("protected ")
+}
+
 // `type Name = Type`.
 class TypeAliasDecl(
     var name: String,
     val loc: SourceLoc,
     val target: TypeNode,
-    val isPrivate: Boolean,
-    val isInternal: Boolean
+    val visibility: DeclVisibility
 ) {
     // The first token (modifiers included) and the last one, for tools.
     var startLoc: SourceLoc = loc
@@ -596,7 +601,7 @@ class FunDecl(
     val retType: TypeNode?,
     val body: Expr?,
     val exprBody: Boolean,
-    val isPrivate: Boolean,
+    val visibility: DeclVisibility,
     val isExternal: Boolean,
     val isAbstract: Boolean,
     val isOverride: Boolean,
@@ -607,11 +612,8 @@ class FunDecl(
     // Part of the instantiation-cache keys; consistent with identity equality.
     override fun hashCode(): ULong = loc.hashCode()
     var sym: FunSym? = null
-    var isInternal = false
     var isOperator = false
     var isTest = false
-    // `protected fun`: callable in the trait and in the types that implement it.
-    var isProtected = false
     // The accessor of a property (`get$x`, `set$x`), made by the parser: implicit `override`.
     var isAccessor = false
     // `constructor fun name(...)`: a function of the class or struct without `this`, which builds it with an object
@@ -626,28 +628,36 @@ class FunDecl(
 
 class GlobalDecl(
     val isVal: Boolean,
-    val isPrivate: Boolean,
+    val visibility: DeclVisibility,
     var name: String,
     val loc: SourceLoc,
     val typeNode: TypeNode?,
     val init: Expr
 ) {
     var sym: GlobalSym? = null
-    var isInternal = false
     var startLoc: SourceLoc = loc
     var endLoc: SourceLoc = loc
 }
 
 enum class CtorParamKind { Plain, Val, Var }
 
+// `@StructLayout(LayoutKind.Sequential)` or `(LayoutKind.Explicit)`; `None` when not written.
+enum class StructLayoutKind(val text: String) {
+    None(""), Sequential("Sequential"), Explicit("Explicit")
+}
+
+// `@LittleEndian` / `@BigEndian` on a packed struct; `None` when not written.
+enum class PackedEndian(val text: String) {
+    None(""), Little("LittleEndian"), Big("BigEndian")
+}
+
 class CtorParam(
     val kind: CtorParamKind,
-    val isPrivate: Boolean,
+    val visibility: DeclVisibility,
     val name: String,
     val loc: SourceLoc,
     val typeNode: TypeNode
 ) {
-    var isInternal = false
     var offset = -1  // `@FieldOffset(n)` on a struct field
     var bitOffset = -1
     var defaultValue: Expr? = null
@@ -656,14 +666,12 @@ class CtorParam(
 
 class PropertyDecl(
     val isVal: Boolean,
-    val isPrivate: Boolean,
+    val visibility: DeclVisibility,
     val name: String,
     val loc: SourceLoc,
     val typeNode: TypeNode?,
     val init: Expr?   // null: `lateinit`, computed or (in a trait) abstract
 ) {
-    var isInternal = false
-    var isProtected = false
     var isLateinit = false
     // `get() = ...` and `set(v) { ... }`: the accessor methods `get$name` and `set$name`, which the parser also
     // lists as methods of the class. A property of a trait without an initializer, `lateinit` or `get()` is abstract;
@@ -725,7 +733,7 @@ class ClassDecl(
     var name: String,
     val loc: SourceLoc,
     val typeParams: ArrayList<TypeParam>,
-    val isPrivate: Boolean,
+    val visibility: DeclVisibility,
     val isSealed: Boolean,
     val isEnum: Boolean,
     val params: ArrayList<CtorParam>,
@@ -746,21 +754,20 @@ class ClassDecl(
     // A numeric enum: also a struct, whose one field `raw` the checker adds.
     var numeric: NumericEnumDecl? = null
     var isPacked = false
-    var packedEndian = ""  // "LittleEndian" or "BigEndian" when explicit
+    var packedEndian = PackedEndian.None
     var packedBacking: TypeNode? = null
     var explicitLayout = false  // `@StructLayout(LayoutKind.Explicit)`
-    var isInternal = false
     // Declared with the `trait` or `sealed trait` keyword.
     var isTrait = false
     // Declares at least one `constructor fun`: it has no primary constructor, and builds itself with object literals.
     var hasConstructorFuns = false
     // What was written, for tools: where the declaration starts, the braces of its body, whether it has a
-    // `(...)` after its name, and its `@StructLayout` kind ("" if none).
+    // `(...)` after its name, and its `@StructLayout` kind.
     var startLoc: SourceLoc = loc
     var hasBody = false
     var lbrace: SourceLoc = Span.empty()
     var rbrace: SourceLoc = Span.empty()
-    var layout = ""
+    var layout = StructLayoutKind.None
     var hasParens = false
 }
 

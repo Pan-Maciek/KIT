@@ -17,7 +17,7 @@ The bits and their names (`compiler/effects/Effects.kit`):
 | 16 | `trap` | throw or trap: checks, division, casts, unwraps, lazy initialization |
 | 32 | `may-diverge` | loop or recursive cycle without a termination proof |
 
-Bit 64 is diagnostic evidence for explicit stores (`explicitStore`). It is never serialized.
+Bit 64 is diagnostic evidence for explicit stores (`Effect.ExplicitStore`). It is never serialized.
 
 ### Local rules (`compiler/effects/LocalEffects.kit`)
 

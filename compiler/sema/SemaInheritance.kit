@@ -25,7 +25,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             val stKey = checker.packages.topKey(st.name, st.loc)
             val gtpl = checker.topLevel.genericClasses[stKey]
             if (gtpl != null) {
-                checker.packages.checkTopAccess(gtpl.loc.fileId, gtpl.isPrivate, gtpl.name, st.loc)
+                checker.packages.checkTopAccess(gtpl.loc.fileId, gtpl.visibility, gtpl.name, st.loc)
                 val targs = checker.typeRes.resolveExplicitTypeArgs(gtpl.typeParams, st.typeArgs,
                     if (gtpl.isTrait) "trait" else "class", gtpl.name, st.loc) ?: continue
                 sup = checker.instantiation.instantiateClass(gtpl, targs, st.loc)
@@ -36,7 +36,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                         checker.error(st.loc, "type '${st.name}' does not take type arguments")
                         continue
                     }
-                    checker.packages.checkTopAccess(found.fileId, found.isPrivate, found.name, st.loc)
+                    checker.packages.checkTopAccess(found.fileId, found.visibility, found.name, st.loc)
                     sup = found
                 } else {
                     checker.error(st.loc, "unresolved supertype '${st.name}'")
@@ -182,11 +182,11 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         for (fn in checker.members.declaredMethods(c)) {
             val md = fn.decl!!
             if (c.isInterface) {
-                if (fn.isPrivate) checker.error(md.loc, "private methods in traits are not supported yet")
+                if (fn.visibility == DeclVisibility.Private) checker.error(md.loc, "private methods in traits are not supported yet")
                 if (fn.isFinal && fn.isOverride) checker.error(md.loc, "a 'final' method of a trait cannot be an " +
                     "'override'")
                 else if (fn.isFinal && md.body == null) checker.error(md.loc, "'final' method '${fn.name}' needs a body")
-                if (fn.isProtected && fn.isFinal) checker.error(md.loc, "a 'protected' method of a trait is a hook to " +
+                if (fn.visibility == DeclVisibility.Protected && fn.isFinal) checker.error(md.loc, "a 'protected' method of a trait is a hook to " +
                     "implement, so it cannot be 'final'")
                 var superIm: FunSym? = null
                 for (found in checker.overrides.overridden(c.allInterfaces, fn)) {
@@ -212,7 +212,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                 continue
             }
 
-            if (fn.isPrivate && fn.isOverride) {
+            if (fn.visibility == DeclVisibility.Private && fn.isOverride) {
                 checker.error(md.loc, "method '${fn.name}' cannot be both 'private' and overriding")
             }
             if (fn.isFinal && !fn.isOverride) {
@@ -465,7 +465,8 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                 "field of trait '${t.prettyName()}'")
             return
         }
-        val p = PropSym(key, tp.type, tp.isVal, tp.isPrivate, tp.loc, c, c.props.size(), tp.decl)
+        val visibility = if (tp.visibility == DeclVisibility.Private) DeclVisibility.Private else DeclVisibility.Public
+        val p = PropSym(key, tp.type, tp.isVal, visibility, tp.loc, c, c.props.size(), tp.decl)
         p.fromTrait = t
         c.props.add(p)
         c.propsByName[key] = p
@@ -572,7 +573,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
     // `private` or `protected` field (`get$Trait$x`).
     private fun isHidden(d: FunSym): Boolean {
         val decl = d.decl
-        return d.isProtected || (decl != null && decl.isAccessor && d.name.substring(4).contains('$'))
+        return d.visibility == DeclVisibility.Protected || (decl != null && decl.isAccessor && d.name.substring(4).contains('$'))
     }
 
     private fun fieldNames(fields: ArrayList<PropSym>): String {
@@ -591,11 +592,12 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
     private fun forwarder(c: ClassSym, d: FunSym, p: PropSym): FunSym {
         val fn = FunSym(
             prog.allocId(), d.name, "${c.irBase()}::${d.name}", null, c,
-            false, false, false, false, true, false, c.fileId
+            false, false,
+            if (d.visibility == DeclVisibility.Protected) DeclVisibility.Protected else DeclVisibility.Public,
+            false, true, false, c.fileId
         )
         fn.delegateProp = p
         fn.delegateTarget = d
-        fn.isProtected = d.isProtected
         fn.slotName = d.slotName
         fn.thisVar = checker.newVar("this", c.type, true, c.decl.loc)
         fn.typeEnv = c.typeEnv
@@ -621,7 +623,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         val isGet = d.name.startsWith("get")
         val key = d.name.substring(4)
         val p = c.propsByName[key]
-        if (p == null || p.isAccessor() || p.isInline() || (p.isPrivate && p.fromTrait == null)) return
+        if (p == null || p.isAccessor() || p.isInline() || (p.visibility == DeclVisibility.Private && p.fromTrait == null)) return
         val want = if (isGet) d.ret else d.params[0].type
         val have = p.type
         if (have == null) {
@@ -636,7 +638,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         if (!isGet && p.isVal && p.fromTrait == null) return  // not implemented: reported with the others
         val fn = FunSym(
             prog.allocId(), d.name, "${c.irBase()}::${d.name}", null, c,
-            false, false, false, false, true, false, c.fileId
+            false, false, DeclVisibility.Public, false, true, false, c.fileId
         )
         fn.accessorProp = p
         fn.thisVar = checker.newVar("this", c.type, true, c.decl.loc)

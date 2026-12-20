@@ -48,7 +48,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         val simple = simpleNameOf(decl.name)
         val c = ClassSym(
             prog.allocId(), simple, "", decl, null, ArrayList<SemType>(),
-            false, false, false, false, decl.loc.fileId
+            DeclVisibility.Public, false, false, false, decl.loc.fileId
         )
         c.type = type
         decl.sym = c
@@ -71,7 +71,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 continue
             val c = ClassSym(
                 prog.allocId(), decl.name, "", decl, null, ArrayList<SemType>(),
-                decl.isPrivate, decl.isTrait, decl.isSealed, decl.isEnum, decl.loc.fileId
+                decl.visibility, decl.isTrait, decl.isSealed, decl.isEnum, decl.loc.fileId
             )
             c.type = tc.classType(c)
             c.isErrorRoot = true
@@ -124,7 +124,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 checker.instantiation.newTypeParams(decl.typeParams, tps, targs, HashMap<String, SemType>(), null)
                 val def = ClassSym(
                     prog.allocId(), decl.name, checker.instantiation.displayName(decl, targs), decl, decl, targs,
-                    decl.isPrivate, decl.isTrait, decl.isSealed, decl.isEnum, decl.loc.fileId
+                    decl.visibility, decl.isTrait, decl.isSealed, decl.isEnum, decl.loc.fileId
                 )
                 def.genericDef = def
                 if (decl.tuple == null) def.irPrefix = prog.irPrefixOfFile(decl.loc.fileId)
@@ -142,7 +142,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             val root = prog.errorClass
             val c = if (root != null && root.decl === decl) root else ClassSym(
                 prog.allocId(), decl.name, "", decl, null, ArrayList<SemType>(),
-                decl.isPrivate, decl.isTrait, decl.isSealed, decl.isEnum, decl.loc.fileId
+                decl.visibility, decl.isTrait, decl.isSealed, decl.isEnum, decl.loc.fileId
             )
             if (!stdString && !stdAny) c.irPrefix = prog.irPrefixOfFile(decl.loc.fileId)
             if (prog.isStdlib(decl.loc.fileId)) c.irBaseName = stdIrClassName(decl.name)
@@ -205,7 +205,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 }
             }
             val g = GlobalSym(
-                prog.allocId(), gd.name, gt, gd.isVal, gd.isPrivate, gd.loc,
+                prog.allocId(), gd.name, gt, gd.isVal, gd.visibility, gd.loc,
                 prog.globals.size(), gd
             )
             val gSimple = if (prog.isStdlib(gd.loc.fileId)) simpleNameOf(gd.name) else gd.name
@@ -315,12 +315,11 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                          (if (prog.isStdlib(decl.loc.fileId)) simpleNameOf(decl.name) else decl.name)
         val fn = FunSym(
             prog.allocId(), decl.name, irName, decl, owner,
-            false, decl.isExternal, decl.isPrivate,
+            false, decl.isExternal, decl.visibility,
             decl.isAbstract, decl.isOverride, decl.isFinal, decl.loc.fileId
         )
         if (!decl.bindingName.isEmpty() && !validIrIdent(decl.bindingName))
             checker.error(decl.loc, "invalid @${decl.bindingKind.annotation} symbol name '${decl.bindingName}'")
-        fn.isProtected = decl.isProtected
         if (inst) {
             fn.isInstance = true
             instances.funs.add(fn)
@@ -373,9 +372,9 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
 
     private fun addProp(
         c: ClassSym, name: String, type: SemType?, isVal: Boolean,
-        isPrivate: Boolean, loc: SourceLoc, decl: PropertyDecl?
+        visibility: DeclVisibility, loc: SourceLoc, decl: PropertyDecl?
     ): PropSym {
-        val p = PropSym(name, type, isVal, isPrivate, loc, c, c.props.size(), decl)
+        val p = PropSym(name, type, isVal, visibility, loc, c, c.props.size(), decl)
         c.props.add(p)
         if (name in c.propsByName) {
             checker.error(loc, "property '$name' is already declared in class '${c.name}'")
@@ -498,7 +497,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             if (!decl.hasConstructorFuns || c.isEnum) {
                 val pc = FunSym(
                     prog.allocId(), c.name, "${c.irBase()}::init", null, c,
-                    true, false, c.isPrivate, false, false, false, c.fileId
+                    true, false, c.visibility, false, false, false, c.fileId
                 )
                 pc.ret = c.type
                 pc.thisVar = checker.newVar("this", c.type, true, decl.loc)
@@ -513,8 +512,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 ctor = pc
             }
             if (c.isEnum) {
-                addProp(c, "name", tc.stringT, true, false, decl.loc, null)
-                addProp(c, "ordinal", tc.intT, true, false, decl.loc, null)
+                addProp(c, "name", tc.stringT, true, DeclVisibility.Public, decl.loc, null)
+                addProp(c, "ordinal", tc.intT, true, DeclVisibility.Public, decl.loc, null)
             }
             val pnames = HashSet<String>()
             for (param in decl.params) {
@@ -528,7 +527,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 else pnames.add(param.name)
                 if (ctor != null) ctor.params.add(checker.newVar(param.name, t, true, param.loc))
                 if (param.kind != CtorParamKind.Plain) {
-                    addProp(c, param.name, t, param.kind == CtorParamKind.Val, param.isPrivate, param.loc, null)
+                    addProp(c, param.name, t, param.kind == CtorParamKind.Val, param.visibility, param.loc, null)
                 }
             }
         }
@@ -561,8 +560,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                         }
                     }
                 }
-                val ps = addProp(c, pd.name, t, pd.isVal, pd.isPrivate, pd.loc, pd)
-                ps.isProtected = pd.isProtected
+                val ps = addProp(c, pd.name, t, pd.isVal, pd.visibility, pd.loc, pd)
                 val storedHere = pd.init != null || pd.isLateinit
                 if (c.isInterface && storedHere) {
                     ps.isTraitField = true
@@ -663,7 +661,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
 
     private fun addSynthetic(decl: ClassDecl, name: String, ret: String, body: Expr) {
         val fd = FunDecl(name, decl.loc, ArrayList<TypeParam>(), ArrayList<ParamDecl>(),
-            TypeNode(ret, decl.loc, ArrayList<TypeNode>(), false), body, true, false, false, false, true, false, "")
+            TypeNode(ret, decl.loc, ArrayList<TypeNode>(), false), body, true, DeclVisibility.Public,
+            false, false, true, false, "")
         fd.isSynthetic = true
         decl.members.add(ClassMember(ClassMemberKind.Method, null, fd))
     }
@@ -681,7 +680,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         val loc = c.decl.loc
         val fn = FunSym(
             prog.allocId(), name, "${c.irBase()}::$name", null, c,
-            false, false, false, false, false, true, c.fileId
+            false, false, DeclVisibility.Public, false, false, true, c.fileId
         )
         fn.synthetic = true
         fn.isInstance = c.isInstance()  // its definition is the generic struct's (FunSym.definition)
@@ -701,7 +700,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             return
         }
         if (!inst) {
-            if (md.isOverride || md.isFinal || md.isAbstract || md.isExternal || md.isOperator || md.isProtected)
+            if (md.isOverride || md.isFinal || md.isAbstract || md.isExternal || md.isOperator ||
+                md.visibility == DeclVisibility.Protected)
                 checker.error(md.loc, "a constructor function cannot be 'override', 'final', 'abstract', 'external', " +
                     "'operator' or 'protected'")
             if (!md.typeParams.isEmpty())

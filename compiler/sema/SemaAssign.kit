@@ -108,7 +108,7 @@ class AssignChecker(val body: BodyChecker) {
             val g = checker.topLevel.globals[checker.packages.topKey(target.name, target.loc)]
             if (g != null) {
                 target.global = g
-                checker.packages.checkTopAccess(g.loc.fileId, g.isPrivate, g.name, target.loc)
+                checker.packages.checkTopAccess(g.loc.fileId, g.visibility, g.name, target.loc)
                 body.names.checkInitialized(g, target.loc)
                 val gt = body.ensureType(g, target.loc)
                 target.type = gt
@@ -137,7 +137,7 @@ class AssignChecker(val body: BodyChecker) {
         if (target is MemberExpr) {
             val ec = body.names.resolveEnumReceiver(target.receiver)
             if (ec != null) {
-                checker.packages.checkTopAccess(ec.fileId, ec.isPrivate, ec.name, target.receiver.loc)
+                checker.packages.checkTopAccess(ec.fileId, ec.visibility, ec.name, target.receiver.loc)
                 target.type = tc.errorT
                 val numeric = ec.numeric
                 if ((ec.isEnum && target.name == "entries") || target.name in ec.enumEntriesByName ||

@@ -126,7 +126,7 @@ private fun effectFlowCases() {
     val vc = verifyImageContext(loadModule(m))
     require(vc.errors.isEmpty())
     val analysis = analyzeEffects(vc.index)
-    require(analysis.bits[0] == 0 && explainEffects(analysis, 0).isEmpty())
-    require((analysis.bits[1] and diverges) != 0)
+    require(analysis.bits[0].isEmpty() && explainEffects(analysis, 0).isEmpty())
+    require(analysis.bits[1].has(Effect.Diverges))
     require(explainEffects(analysis, 1).pop().contains("control-flow cycle"))
 }

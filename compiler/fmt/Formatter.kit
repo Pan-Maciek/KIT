@@ -282,12 +282,9 @@ class Formatter {
 
     // --- Declarations ---
 
-    private fun visibility(isPrivate: Boolean, isInternal: Boolean): String =
-        if (isPrivate) "private " else if (isInternal) "internal " else ""
-
     private fun global(g: GlobalDecl): Doc {
         val out = DocList()
-        out.text(visibility(g.isPrivate, g.isInternal))
+        out.text(g.visibility.modifier)
         out.text(if (g.isVal) "val " else "var ")
         out.text(unqualified(g.name))
         val tn = g.typeNode
@@ -299,7 +296,7 @@ class Formatter {
 
     private fun typeAlias(alias: TypeAliasDecl): Doc {
         val out = DocList()
-        out.text(visibility(alias.isPrivate, alias.isInternal))
+        out.text(alias.visibility.modifier)
         val target = alias.target
         if (target.isErrorSet && !target.args.isEmpty() && !target.nullable) {
             out.text("error set ${unqualified(alias.name)} = ")
@@ -356,8 +353,7 @@ class Formatter {
             out.text(bindingText(fn.bindingKind, fn.bindingName))
             out.hardLine()
         }
-        out.text(visibility(fn.isPrivate, fn.isInternal))
-        if (fn.isProtected) out.text("protected ")
+        out.text(fn.visibility.modifier)
         if (fn.isFinal) out.text("final ")
         if (fn.isOverride) out.text("override ")
         if (fn.isOperator) out.text("operator ")
@@ -396,7 +392,7 @@ class Formatter {
         val out = DocList()
         if (p.offset >= 0) out.text("@FieldOffset(${p.offset}) ")
         if (p.bitOffset >= 0) out.text("@BitOffset(${p.bitOffset}) ")
-        out.text(visibility(p.isPrivate, p.isInternal))
+        out.text(p.visibility.modifier)
         if (p.kind == CtorParamKind.Val) out.text("val ")
         else if (p.kind == CtorParamKind.Var) out.text("var ")
         out.text("${p.name}: ${typeText(p.typeNode)}")
@@ -443,15 +439,15 @@ class Formatter {
 
     private fun classDecl(cd: ClassDecl): Doc {
         val out = DocList()
-        if (!cd.layout.isEmpty()) {
-            out.text("@StructLayout(LayoutKind.${cd.layout})")
+        if (cd.layout != StructLayoutKind.None) {
+            out.text("@StructLayout(LayoutKind.${cd.layout.text})")
             out.hardLine()
         }
-        if (!cd.packedEndian.isEmpty()) {
-            out.text("@${cd.packedEndian}")
+        if (cd.packedEndian != PackedEndian.None) {
+            out.text("@${cd.packedEndian.text}")
             out.hardLine()
         }
-        out.text(visibility(cd.isPrivate, cd.isInternal))
+        out.text(cd.visibility.modifier)
         val name = unqualified(cd.name)
         val numeric = cd.numeric
         if (numeric != null) {
@@ -651,8 +647,7 @@ class Formatter {
 
     private fun property(p: PropertyDecl): Doc {
         val out = DocList()
-        out.text(visibility(p.isPrivate, p.isInternal))
-        if (p.isProtected) out.text("protected ")
+        out.text(p.visibility.modifier)
         if (p.isLateinit) out.text("lateinit ")
         if (p.isInline) out.text("inline ")
         out.text(if (p.isVal) "val " else "var ")
