@@ -142,7 +142,7 @@ Already holds: objects and enums run their field initializers once, lazily, with
 re-entry (`cyclic initialization of 'C'`). Top-level globals have the same trap. Every non-null,
 non-`lateinit` field of a class built by kitc is stored by its literal before the reference is used.
 "Const after initialization" is shallow (a `val` can point at a mutable object). It is a sema rule: the
-verifier does not check readonly stores, so hand-written `.kir` can break it.
+verifier does not check readonly stores, so a hand-built module can break it.
 
 ### 3.2 Verifier construction rule, and `lateinit` as an IR field kind
 

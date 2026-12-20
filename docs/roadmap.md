@@ -75,11 +75,9 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
 1. **Struct safety** ([structs.md](design/structs.md)): audit generic storage
    (`allocArray<T>`/`defaultValue<T>` with reference-bearing structs in `List`/`Set`/`Map`), and a
    caller-owned result temporary for large or GC-bearing struct returns. *Medium.*
-2. **KIR prefix-type syntax** (`ref String`, `opt $T`, `$T`) in the KIR parser, printer and kitc
-   ([ir.md planned extensions](internals/ir.md)). *Medium.*
-3. **Checked arithmetic:** `checked(expr)` / `checked { }` and an overflow-checking IR modifier
+2. **Checked arithmetic:** `checked(expr)` / `checked { }` and an overflow-checking IR modifier
    bit across all tiers. *Medium.*
-4. **Compiler representation cleanups** (from a December 2026 review of `compiler/`; structured
+3. **Compiler representation cleanups** (from a December 2026 review of `compiler/`; structured
    IR types in lowering, shared operator metadata and sealed member call targets are done). Roughly in order of payoff:
    1. One desugaring link on `Expr` instead of `qualified`/`opCall`/`ctorCall`/`concat` fields
       checked by hand at ~25 sites.
@@ -90,36 +88,36 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
    6. A generic AST child walker (after item 1).
    7. Lookup indexes in sema, lowering, image writer and linker (method-by-name index,
       nullability twins, cached signatures, per-class field maps, diagnostic dedup sets).
-5. **Independent compiler projects:** extract common semantics, compiler IR, frontend, image,
+4. **Independent compiler projects:** extract common semantics, compiler IR, frontend, image,
    tooling and CLI projects; keep the assembler independent
    ([self-hosted-jit.md §5](design/self-hosted-jit.md)). *Medium.*
 
 ### Wave 2 — toolchain
 
-6. **Link-time DCE** for unused types and individual overloads. *Medium.*
-7. **`.kimg` interface metadata, interface hash & dev-mode IR cache:** type-check `.klib`
+5. **Link-time DCE** for unused types and individual overloads. *Medium.*
+6. **`.kimg` interface metadata, interface hash & dev-mode IR cache:** type-check `.klib`
    dependencies from `module.kimg`, cache unchanged modules in `kit run`. *Medium–Hard.*
-8. **`import ... from <module>`** for cross-module name ambiguities. *Easy–Medium.*
-9. **Numeric N6:** `kit query layout`, JSON and graphical LSP layout hover. *Medium.*
-10. **Tooling polish:** incremental/cached analysis in `kit lsp`, Marketplace publishing,
-    interactive console input (`prompt`, `confirm`, `select`, `password`). *Easy–Medium each.*
-11. **Repository hygiene:** document critical invariants beside the code that enforces them;
+7. **`import ... from <module>`** for cross-module name ambiguities. *Easy–Medium.*
+8. **Numeric N6:** `kit query layout`, JSON and graphical LSP layout hover. *Medium.*
+9. **Tooling polish:** incremental/cached analysis in `kit lsp`, Marketplace publishing,
+   interactive console input (`prompt`, `confirm`, `select`, `password`). *Easy–Medium each.*
+10. **Repository hygiene:** document critical invariants beside the code that enforces them;
     extend [change recipes](changes.md); check dependency boundaries; warn about unusually large
     files; record naming/placement conventions in [AGENTS.md](../AGENTS.md). *Easy.*
 
 ### Wave 3 — JIT & runtime systems
 
-12. **Cheap and medium SSA optimizations** — the Planned list in
+11. **Cheap and medium SSA optimizations** — the Planned list in
     [jit-optimizations.md](internals/jit-optimizations.md). Measure first: a benchmark set
     (self-compile, collection loops, trait and closure calls, `Int?`), counts of why bodies are
     rejected from inlining or SSA, and an OSR live-in coverage check. Then `array.len` CSE, wide
     registers in SSA, guarded trait/closure inlining as a CFG diamond with load elimination, range
     facts, and loop work. *Easy–Hard per entry.*
-13. **Observability O1:** structured JIT report, `--perf-map`, live `--heap-summary`
+12. **Observability O1:** structured JIT report, `--perf-map`, live `--heap-summary`
     ([observability.md](design/observability.md)). *Easy–Medium.*
-14. **Green threads (N:1):** per-task stacks, safepoint polls at calls and back-edges, `spawn` +
+13. **Green threads (N:1):** per-task stacks, safepoint polls at calls and back-edges, `spawn` +
     channels; coordinate task context with Design #2 (inferred regions). *Hard.*
-15. **C interop later slices:** structs by value, narrow ints, variadics, callbacks, buffer
+14. **C interop later slices:** structs by value, narrow ints, variadics, callbacks, buffer
     slices and ownership transfer ([c-interop.md](design/c-interop.md)); dynamic linking deferred.
     *Medium–Very Hard.*
 

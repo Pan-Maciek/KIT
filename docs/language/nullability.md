@@ -70,14 +70,12 @@ stored. The rest needs arrays published only when every element is written, and 
 in place of `allocArray`/`defaultValue`. Readonly fields are still not stable values until then
 ([ir.md](../internals/ir.md#readonly-fields)).
 
-## D7. Nullability in planned IR
+## KIR representation
 
-Prefix tags make each level explicit. `List<String?>` becomes `ref List<opt ref String>`, while
-`List<String>?` becomes `opt ref List<ref String>`. Source `T?` becomes `opt $T`. Normalize after
-substitution, then key by the full resulting type. Lifting an already nullable argument preserves
-absence; unwrapping it must still trap on absence.
-
-Pointer-sized `opt ref String` and inline `opt struct Point` need different storage
-strategies, but neither may lose its presence information. Nullable primitives,
-[nullable structs](../design/structs.md#8-optionals-and-future-unions) and a public buffer API
-are not prerequisites for fixing `List<String?>` with the current reference types.
+Nullability is explicit at each level: `Box<String?>` lowers to `ref<Box<String?>>` (the inner
+nullable reference), while `Box<String>?` lowers to `ref<Box<String>?>`. Source `T?` on a type
+parameter, primitive or struct uses that type's nullable form, and substitution flattens nested
+optionals before keying by the full resulting type; lifting an already nullable argument preserves
+absence, and unwrapping it still traps on absence. References are pointer-sized with zero as null;
+optional primitives and structs store an inline presence flag and payload and are never boxed
+([optional values](../internals/ir.md#optional-values)).

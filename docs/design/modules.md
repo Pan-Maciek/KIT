@@ -56,7 +56,7 @@ shaking, structured linking). Open items are under [Remaining](#7-remaining).
 - **Symbol names in textual KIR** follow ILAsm (C#'s IL assembler):
   `[module]package.path.Name::member`. `[module]` names the module (it may contain `-`), `.` only
   separates the package path from the declaration name, `::` separates a class from its members
-  (methods, `init`, properties, enum entries). In a `.kir` file the module is declared once
+  (methods, `init`, properties, enum entries). In KIR text the module is declared once
   (`module metrics-core`) and unprefixed names mean that module. [Structured linking](#structured-linking)
   gives each declaration an explicit open signature in the image. `main`
   keeps its plain name in source; in the IR it is `[app-module]main`, and the image records which

@@ -76,9 +76,9 @@ readonly struct Rgb(val r: Byte, val g: Byte, val b: Byte)
 - **Boxing.** Converting a struct to `Any` or to an interface allocates a heap copy
   (a *boxed struct*) whose method table is the struct's method table. Unboxing copies
   back out.
-- **Nullable (planned, [prefix type syntax](ir.md#prefix-type-syntax), D7).** `T?` would lower
-  to `opt $T`: flatten during substitution, then use a single pointer (`0` = null) for references or an
-  inline presence flag and payload for primitives and structs (never boxed).
+- **Nullable and optional values.** `T?` is flattened during substitution, then uses a single
+  pointer (`0` = null) for references or an inline presence flag and payload for primitives and
+  structs (never boxed); see [ir.md](ir.md#optional-values).
 - **Mutation in place.** `pts[i].x = 5` writes into the array element through a
   byref (see §6). Without byrefs, `pts[i]` would be a copy and the write would be lost.
   This is the well-known C# mutable-struct pitfall. `readonly struct` avoids it.
@@ -397,7 +397,7 @@ registers or on the stack. It follows the same escape rules as ref structs and i
 in-place mutation (`pts[i].x = 5`) and pure-stdlib `Span<T>` work. There are never interior pointers
 into the GC heap; the JIT may form `base + offset` only between safepoints.
 
-**Opcode sketch** (to be finalized in [ir.md](ir.md) under the orthogonal x86-style encoding, IR v2 D6–D7;
+**Opcode sketch** (to be finalized in [ir.md](ir.md) under the orthogonal x86-style encoding, IR v2 D6;
 type-driven memory ops replace the per-width `.i32`/`.t` suffix explosion, and there are **no
 `span.*` or `struct.get`/`struct.set` ops**):
 

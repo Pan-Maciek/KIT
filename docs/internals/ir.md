@@ -1003,13 +1003,11 @@ library. Do not build on them.
 
 ### Profile sites
 
-The text parser accepts and ignores an optional trailing `!site N` on an
-instruction, so older `.kir` files still load (`tests/data/ir/fib.kir`). `Instr` has no
-per-instruction `site` field, so the parser drops the number. kitc's printer
-(`compiler/ir/IrPrinter.kit`, via `IrInstr.renderWithSite`) writes `!site N` after each
-call, `new`, `array.new`, `new.inline` and closure instruction that lowering numbered
-(`FnEmitter.site()`), so `kit compile --emit-kir` output carries them. The C++ printer
-(`src/ir`) never prints them.
+`Instr` has no per-instruction `site` field. `kit compile --emit-kir` writes an optional
+trailing `!site N` after each call, `new`, `array.new`, `new.inline` and closure instruction
+that lowering numbered ([`FnEmitter.site()`](../../compiler/lowering/FnEmitter.kit)), via
+`compiler/ir/IrPrinter.kit` (`IrInstr.renderWithSite`). The C++ printer (`src/ir`) never
+prints them.
 
 ### Closures
 
@@ -1131,6 +1129,12 @@ The image stores the table per function ([image.md](image.md)).
 
 ## Text format
 
+`kit compile --emit-kir` writes the diagnostic form shown below (`.kir`). It is output only:
+nothing parses it back, and tests construct typed IR directly. The printer writes structs, then
+classes (in order), then functions, with two-space indentation, one `regs` line per function,
+`, ` separators, the return type omitted for `void`, f64 in its shortest round-trip form (always
+with a `.`, an exponent, `inf` or `nan`), comments dropped, and one blank line between functions.
+
 ```
 fun sum_to(%n: i32): i32
   regs %total: i32, %i: i32, %c: bool
@@ -1152,9 +1156,9 @@ end
 
 ### Lexical rules
 
-- `;` starts a comment that runs to the end of the line.
+- Text examples use `;` for comments; emitted output contains none.
 - The format is line-oriented: each instruction, label, header and `regs`
-  line ends with a newline. Blank lines are ignored.
+  line ends with a newline.
 - Identifiers match `[A-Za-z_][A-Za-z0-9_.$]*`. Mnemonics, labels and
   function names may contain `.`; `$` separates the parameter types in an
   overloaded function's name ([overloading.md](../language/overloading.md)).
@@ -1172,82 +1176,14 @@ end
 - Registers are written `%name`, where the name uses the same characters as
   identifiers (`%0` is allowed).
 - Numbers are an optional `-` followed by decimal digits. Floats also allow
-  `.`, an exponent (`1e-9`, `1e+20`), `inf`, `-inf` and `nan`. A literal is
-  read according to the type its opcode expects, so `add.f64 %x, 1` means
-  `1.0`. Integer literals are range-checked for `i32`.
+  `.`, an exponent (`1e-9`, `1e+20`), `inf`, `-inf` and `nan`. A literal's type
+  comes from its opcode, so `add.f64 %x, 1` means `1.0`.
 - String literals are written `"..."` on one line (see the escapes above).
 - The printer writes type parameters as `#Name` when their declarations are available
   and retains `#N` otherwise. Inside an open signature (`[...]`), positions refer to the
   target declaration. Actual type arguments use the caller's scope. For example, in
   `identity<#U>[#T]`, the caller's `U` and the callee's `T` may both occupy position zero.
   Renaming either leaves the stored signature `[#0]` unchanged.
-- `fun`, `class`, `field`, `regs` and `end` are keywords only where the grammar expects them.
-  A block may be labelled `end:`, but nothing else may be named `end`.
-
-### Grammar
-
-```
-module    := NL* (moduledef NL+)* ['entry' IDENT (NL+ | EOF)] ((global | struct | class | function) NL*)* EOF
-moduledef := 'module' STRING STRING ['deps' STRING (',' STRING)*] ['implicit']
-meta      := 'meta' ('public' | 'internal' | 'private') [IDENT] ['owner' STRING] ['file' STRING] NL
-             ; optional before struct, global, class, function, field and virtual
-binding   := ('native' | 'c' | 'intrinsic') IDENT NL                ; optional before an extern function
-struct    := 'struct' IDENT 'size' NUMBER 'align' NUMBER NL ('field' IDENT ':' type 'at' NUMBER NL)* smember* 'end' (NL | EOF)
-           | 'struct' IDENT tparams NL ('field' IDENT ':' type NL)* smember* 'end' (NL | EOF)   ; generic: laid out per instantiation
-smember   := 'equals' IDENT sig NL | 'hash' IDENT sig NL
-global    := 'global' IDENT ':' type ['init' IDENT] NL
-class     := 'class' IDENT [tparams] ['immortal' NUMBER ['init' IDENT [sig]]] NL member* 'end' (NL | EOF)
-           | 'interface' IDENT [tparams] ['extends' IDENT [targs] (',' IDENT [targs])*] NL member* 'end' (NL | EOF)
-member    := 'box' type IDENT NL                ; a box: the struct or primitive it holds, and its field
-           | 'field' IDENT ':' type ['readonly'] ['inline'] NL
-           | 'virtual' IDENT '(' [type (',' type)*] ')' [':' ['!'] type] ['=' IDENT [sig]] NL
-           | 'iface' IDENT [targs] NL
-           | 'implement' IDENT [targs] '::' IDENT sig ['=' IDENT [sig]] NL   ; after its 'iface' line
-function  := ['extern'] 'fun' IDENT [tparams] '(' [param (',' param)*] ')' [':' ['!'] type] ['captures' type (',' type)*] NL
-             ('regs' param (',' param)* NL)*
-             block+
-             handler*
-             'end' (NL | EOF)               ; extern functions have only the header line
-handler   := 'catch' IDENT '[' IDENT ',' IDENT ']' '->' IDENT '(' REG ')' NL
-sig       := '[' [type (',' type)*] ']'     ; open signature; '#T' (or '#N') for the declaration's type parameters
-tparams   := '<' tparam (',' tparam)* '>'
-tparam    := ['this'] '#'IDENT [':' type]     ; 'this' parameters first, functions only; used as '#IDENT'
-targs     := '<' elem (',' elem)* '>'
-param     := REG ':' type
-type      := prim | 'ref' ['?'] | 'void'
-prim      := 'i8' | 'u8' | 'i16' | 'u16' | 'i32' | 'u32' | 'i64' | 'u64' | 'char' | 'f64' | 'bool'
-           | ('i' | 'u') WIDTH                 ; 1..63 except 8, 16 and 32 ("Constrained integers")
-           | TPARAM ['?']
-           | 'ref' '<' elem '>'
-           | 'struct' '<' IDENT '>' | 'byref' '<' prim-or-struct '>'
-elem      := (prim | 'ref' | TPARAM | fn_elem | array_elem | IDENT [targs]) ['?']
-array_elem := ('Array' | 'ImmutableArray' | 'ReadOnlyArray') '<' elem '>'
-fn_elem   := 'fn' '<' '(' [elem (',' elem)*] ')' '->' ('void' | elem) '>'
-block     := IDENT ':' NL (instr NL)*
-; const.obj: IDENT [targs] [',' NUMBER]   (the instance index, 0 if left out)
-instr     := [REG '='] MNEMONIC operands ['!' 'site' NUMBER]  ; `!site` parsed and ignored
-operands  := (depends on the opcode's shape, see the opcode tables)
-callee    := IDENT [targs]                     ; call
-           | IDENT targs '::' IDENT | IDENT    ; call.iface: Interface<args>::method or Class::method
-member    := IDENT [targs] ('::' IDENT)?       ; new Box<T>, Box<T>::value (or Box::value without arguments)
-```
-
-`TPARAM` is a type parameter in scope (of the class or function); inside
-`ref<...>` an identifier that is not a primitive, `Array`, `ImmutableArray`,
-`ReadOnlyArray`, `fn`, or a type parameter names a class (`Array<E>`,
-`ImmutableArray<E>`, and `ReadOnlyArray<E>` name the mutable, immutable, and
-read-only array types). `::` is part of an identifier when followed by an
-identifier start (`Box::value`), and two `:` tokens after type arguments
-(`Box<T>::value`).
-
-### Canonical form
-
-`kit compile --emit-kir` prints the canonical form: structs, then classes (in order), then
-functions, two-space indentation, one `regs` line, `, ` separators, return type omitted for `void`, f64 printed in its
-shortest round-trip form (always with a `.`, an exponent, `inf` or `nan`),
-comments dropped, and one blank line between functions. Parsing text and
-printing it again gives the canonical form, and parsing the canonical form
-gives back an identical module. The tests check this round trip.
 
 ## In-memory encoding
 
@@ -1399,44 +1335,6 @@ kit-level stack trace with [source positions](#source-positions). The VM assumes
 
 Design only: none of this is in [`src/ir/ops.def`](../../src/ir/ops.def) or `compiler/ir/`.
 Status and order live in [roadmap.md](../roadmap.md).
-
-### Prefix type syntax
-
-Decided 2026-12-13. The current spelling (`ref<T>`, `#T`, `i32?`) stays until this lands.
-Optional values and the `opt.*` ops already exist in the IR, and kitc lowers `.kit`'s `Int?`
-to them. Only the text spelling is pending.
-
-- Tags are prefixes: `ref T`, `struct S`, `byref E`, `opt T`. The same type syntax is used in
-  signatures, registers, fields and nested type arguments. `<...>` is reserved for generic
-  parameters and arguments: `ref Map<$K, $V>`.
-- Type parameters are `$T`, at declaration and at use. `$` is still an identifier character in the
-  C++ lexer (`src/ir/lexer.cpp`), and the lexical rules above describe it as the separator of
-  overloaded names. Confirm that no name uses it any more before the switch.
-- `ref T` is a non-null reference to a nominal type named `T`, never to a type parameter. A bare
-  `ref` is the untyped non-null reference. Do not infer `ref` inside `<...>`. An unbound `$T` is an
-  error, not a class name.
-- `opt` applies to the complete type that follows. It may qualify a reference, a primitive, a struct
-  or a type parameter, not `void` or a `byref`. Print it once, and never print `?` in prefix IR.
-  `.kit` source keeps `T?`.
-- `opt $T` with `$T = opt ref String` is `opt ref String`, not a second layer. Normalize before
-  interning. `Type::nullable` extends to value types, and `$T` stands for the exact argument, which
-  may already be nullable. `opt $T` alone does not prove a reference representation.
-- Layout is chosen after substitution: `opt ref String` is one pointer (zero is absent), and optional
-  primitives and structs carry a presence flag and an inline payload (see "Optional values").
-
-```text
-fun lookup<$K, $V>(%map: ref Map<$K, $V>, %key: $K): opt $V
-fun read<$T: ref Any>(%box: ref Box<$T>): $T
-fun apply<$T>(%f: opt ref fn($T) -> $T, %x: $T): $T
-
-ref Array<opt ref String>       ; non-null array, nullable elements
-opt ref Array<ref String>       ; nullable array, non-null elements
-ref Map<ref String, opt struct Point>
-byref struct Point
-```
-
-Work: the KIR parser, printer, verifier and kitc. Promote a bootstrap seed
-(`make kitc-next && make kitc-promote`) before `compiler/` uses the new spelling.
 
 ### `indy`: call sites with bootstrap methods
 

@@ -62,7 +62,7 @@ smart casts (already checked by Sema), property syntax.
 a T0 template. Richer ops, yes; an AST, no. The binary encoding is a base opcode plus a modifier byte and
 variable-length operands ([ir.md](../internals/ir.md#in-memory-encoding)).
 
-Planned ops (`indy` call sites, the prefix type spelling, checked arithmetic) are in
+Planned ops (`indy` call sites, checked arithmetic) are in
 [ir.md](../internals/ir.md#planned-extensions-not-implemented).
 
 ## 3. Generics: reified always, specialized when it pays
