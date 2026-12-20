@@ -235,11 +235,10 @@ private fun resolveIfaceImpls(ix: ImageIndex, ci: Int) {
         if (!iface.isInterface) continue
         val ifaceInfo = ix.classInfos[ifaceIdx]
         val n = ifaceInfo.vtable.size()
-        val explicit = ArrayList<Boolean>()
+        val explicit = BitSet(n)
         for (k in 0..<n) {
             iiDst.impls.add("")
             iiDst.implIndices.add(-1)
-            explicit.add(false)
         }
         for (e in iiSrc.entries) {
             val slot = findVMethodSlot(ifaceInfo, e.name, e.sig)
@@ -247,17 +246,17 @@ private fun resolveIfaceImpls(ix: ImageIndex, ci: Int) {
                 ix.errors.add("class '${c.name}': interface '${iiSrc.iface}' declares no virtual method '${e.name}${e.sig}'")
                 continue
             }
-            if (explicit[slot]) {
+            if (slot in explicit) {
                 ix.errors.add("class '${c.name}': '${iiSrc.iface}.${e.name}${e.sig}' is implemented twice")
                 continue
             }
-            explicit[slot] = true
+            explicit.set(slot)
             iiDst.impls[slot] = e.impl
             iiDst.implIndices[slot] = if (e.impl.isEmpty()) -1 else ix.resolveFn(e.impl)
         }
 
         for (k in 0..<n) {
-            if (explicit[k]) continue
+            if (k in explicit) continue
             iiDst.impls[k] = ifaceInfo.vtable[k].method.impl
             iiDst.implIndices[k] = ifaceInfo.vtable[k].implIndex
         }

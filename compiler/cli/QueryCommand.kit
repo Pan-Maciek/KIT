@@ -632,11 +632,7 @@ private fun qryCallers(snap: SemanticSnapshot, req: QueryRequest, d: DefSite): Q
     sites.sortWith { a, b -> qryCompareSpan(a, b) }
     val callables = HashMap<Int, ArrayList<DefSite>>()
     for (s in sites) if (s.fileId !in callables) callables[s.fileId] = ArrayList<DefSite>()
-    for (c in snap.index.defs) {
-        if (!analysisIsCaller(c.kind)) continue
-        val list = callables[c.fileId] ?: continue
-        list.add(c)
-    }
+    analysisAddCallers(snap.index, callables)
     val array = JsonArray()
     val rows = ArrayList<ArrayList<String>>()
     for (s in sites) {
@@ -1208,11 +1204,7 @@ fun todosOutcome(snap: SemanticSnapshot, asJson: Boolean): QueryOutcome {
     val callables = HashMap<Int, ArrayList<DefSite>>()
     for (s in sites)
         if (s.span.fileId !in callables) callables[s.span.fileId] = ArrayList<DefSite>()
-    for (c in snap.index.defs) {
-        if (!analysisIsCaller(c.kind)) continue
-        val list = callables[c.fileId] ?: continue
-        list.add(c)
-    }
+    analysisAddCallers(snap.index, callables)
     for (s in sites) {
         val text = if (s.kind == "call") qryLineText(snap.diags, s.span) else "TODO: ${s.message}"
         val owner =

@@ -1,35 +1,6 @@
-// Binary-operator classification and operand type rules.
+// Binary-operator operand type rules.
 
 import kit.core.*
-
-internal fun binOpText(op: BinaryOp): String = when (op) {
-    BinaryOp.Add -> "+"
-    BinaryOp.Sub -> "-"
-    BinaryOp.Mul -> "*"
-    BinaryOp.Div -> "/"
-    BinaryOp.Rem -> "%"
-    BinaryOp.Eq -> "=="
-    BinaryOp.Ne -> "!="
-    BinaryOp.Lt -> "<"
-    BinaryOp.Le -> "<="
-    BinaryOp.Gt -> ">"
-    BinaryOp.Ge -> ">="
-    BinaryOp.AndAnd -> "&&"
-    BinaryOp.OrOr -> "||"
-    BinaryOp.In -> "in"
-    BinaryOp.NotIn -> "!in"
-    BinaryOp.Identical -> "==="
-    BinaryOp.NotIdentical -> "!=="
-}
-
-internal fun isArith(op: BinaryOp): Boolean =
-    op == BinaryOp.Add || op == BinaryOp.Sub || op == BinaryOp.Mul || op == BinaryOp.Div || op == BinaryOp.Rem
-
-private fun isCompare(op: BinaryOp): Boolean =
-    op == BinaryOp.Lt || op == BinaryOp.Le || op == BinaryOp.Gt || op == BinaryOp.Ge
-
-internal fun isEquality(op: BinaryOp): Boolean =
-    op == BinaryOp.Eq || op == BinaryOp.Ne || op == BinaryOp.Identical || op == BinaryOp.NotIdentical
 
 class BinaryOpTypeRules(val checker: Checker) {
     private val tc: TypeContext = checker.prog.types
@@ -50,7 +21,7 @@ class BinaryOpTypeRules(val checker: Checker) {
         if (lt.kind == SemTypeKind.Struct || rt.kind == SemTypeKind.Struct) {
             if ((b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) && (tc.nonNull(lt) === tc.nonNull(rt) ||
                 lt.isKind(SemTypeKind.Null) || rt.isKind(SemTypeKind.Null))) return tc.boolT
-            checker.error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
+            checker.error(b.loc, "operator '${b.op.text}' cannot be applied to ${lt.name()} and ${rt.name()}")
             return tc.errorT
         }
         if ((b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) && lt.isParam() && rt.isParam() &&
@@ -66,9 +37,9 @@ class BinaryOpTypeRules(val checker: Checker) {
              (rt.isValueOptional() && lt.isKind(SemTypeKind.Null)))) {
             return tc.boolT
         }
-        if (isEquality(b.op) && (lt.isRef() || rt.isRef())) {
+        if (b.op.isEquality() && (lt.isRef() || rt.isRef())) {
             if (!lt.isRef() || !rt.isRef()) {
-                checker.error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
+                checker.error(b.loc, "operator '${b.op.text}' cannot be applied to ${lt.name()} and ${rt.name()}")
                 return tc.errorT
             }
             val withNull = lt.isKind(SemTypeKind.Null) || rt.isKind(SemTypeKind.Null)
@@ -78,11 +49,11 @@ class BinaryOpTypeRules(val checker: Checker) {
                 (lb is ClassType && rb is ClassType && (lb.cls.isInterface || rb.cls.isInterface))
             val equals = b.op == BinaryOp.Eq || b.op == BinaryOp.Ne
             if (!equals && !withNull && (tupleClass(lb) != null || tupleClass(rb) != null)) {
-                checker.error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to tuples: they have no identity")
+                checker.error(b.loc, "operator '${b.op.text}' cannot be applied to tuples: they have no identity")
                 return tc.errorT
             }
             if (!refCompat && !equals) {
-                checker.error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
+                checker.error(b.loc, "operator '${b.op.text}' cannot be applied to ${lt.name()} and ${rt.name()}")
                 return tc.errorT
             }
             if (!withNull && equals) {
@@ -95,19 +66,19 @@ class BinaryOpTypeRules(val checker: Checker) {
             return tc.stringT
         }
         if (b.op == BinaryOp.Identical || b.op == BinaryOp.NotIdentical) {
-            checker.error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
+            checker.error(b.loc, "operator '${b.op.text}' cannot be applied to ${lt.name()} and ${rt.name()}")
             return tc.errorT
         }
         var ok = false
         if (lt === rt) {
-            if (isArith(b.op)) ok = lt.isNumeric()
-            else if (isCompare(b.op)) ok = lt.isNumeric() || lt.isNarrowInt() || lt.isKind(SemTypeKind.Char)
+            if (b.op.isArithmetic()) ok = lt.isNumeric()
+            else if (b.op.isComparison()) ok = lt.isNumeric() || lt.isNarrowInt() || lt.isKind(SemTypeKind.Char)
             else ok = lt.hasValue()
         }
         if (!ok) {
-            checker.error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and ${rt.name()}")
+            checker.error(b.loc, "operator '${b.op.text}' cannot be applied to ${lt.name()} and ${rt.name()}")
             return tc.errorT
         }
-        return if (isArith(b.op)) lt else tc.boolT
+        return if (b.op.isArithmetic()) lt else tc.boolT
     }
 }

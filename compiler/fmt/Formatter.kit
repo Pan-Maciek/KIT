@@ -809,14 +809,6 @@ class Formatter {
         return out.toDoc()
     }
 
-    private fun assignText(op: BinaryOp?): String {
-        if (op == null) return " ="
-        return when (op) {
-            BinaryOp.Add -> " +="
-            BinaryOp.Sub -> " -="
-            BinaryOp.Mul -> " *="
-            BinaryOp.Div -> " /="
-            else -> " %="
-        }
-    }
+    private fun assignText(op: BinaryOp?): String =
+        if (op == null) " =" else " ${op.text}="
 }

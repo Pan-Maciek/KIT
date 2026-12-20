@@ -475,45 +475,45 @@ internal fun mapIrType(
             if (same) t else IrFuncType(ps, ur, t.nullable, t.fallible)
         }
     }
-    is IrNamed -> {
-        if (t.text.indexOf('<') < 0) return t
-        val parts = IrQualName.parse(t.text)
-        if (parts.args.isEmpty()) t
-        else {
-            val outArgs = ArrayList<IrType>()
-            var same = true
-            for (a in parts.args) {
-                val s = mapIrType(wrapValue(a), param, wrapValue, unwrapValue, unwrapFunc)
-                if (s == null) return null
-                val u = unwrapValue(s)
-                if (u !== a) same = false
-                outArgs.add(u)
-            }
-            if (same) t else IrNamed(IrQualName(parts.base, outArgs).render(), t.nullable)
-        }
-    }
+    is IrNamed -> mapIrQualifiedType(
+        t, t.text, t.nullable, false, param, wrapValue, unwrapValue, unwrapFunc
+    )
     is IrWidthType -> t
     is IrByrefType -> {
         val e = mapIrType(t.elem, param, wrapValue, unwrapValue, unwrapFunc)
         if (e == null) null else if (e === t.elem) t else IrByrefType(e)
     }
-    is IrStructType -> {
-        if (t.name.indexOf('<') < 0) return t
-        val parts = IrQualName.parse(t.name)
-        if (parts.args.isEmpty()) t
-        else {
-            val outArgs = ArrayList<IrType>()
-            var same = true
-            for (a in parts.args) {
-                val s = mapIrType(wrapValue(a), param, wrapValue, unwrapValue, unwrapFunc)
-                if (s == null) return null
-                val u = unwrapValue(s)
-                if (u !== a) same = false
-                outArgs.add(u)
-            }
-            if (same) t else IrStructType(IrQualName(parts.base, outArgs).render(), t.nullable)
-        }
+    is IrStructType -> mapIrQualifiedType(
+        t, t.name, t.nullable, true, param, wrapValue, unwrapValue, unwrapFunc
+    )
+}
+
+// Maps a named or struct type's generic arguments, rebuilding it only when one changes.
+private fun mapIrQualifiedType(
+    t: IrType,
+    name: String,
+    nullable: Boolean,
+    struct: Boolean,
+    param: (IrParamType) -> IrType?,
+    wrapValue: (IrType) -> IrType,
+    unwrapValue: (IrType) -> IrType,
+    unwrapFunc: (IrType) -> IrType
+): IrType? {
+    if (name.indexOf('<') < 0) return t
+    val parts = IrQualName.parse(name)
+    if (parts.args.isEmpty()) return t
+    val outArgs = ArrayList<IrType>()
+    var same = true
+    for (a in parts.args) {
+        val s = mapIrType(wrapValue(a), param, wrapValue, unwrapValue, unwrapFunc)
+        if (s == null) return null
+        val u = unwrapValue(s)
+        if (u !== a) same = false
+        outArgs.add(u)
     }
+    if (same) return t
+    val text = IrQualName(parts.base, outArgs).render()
+    return if (struct) IrStructType(text, nullable) else IrNamed(text, nullable)
 }
 
 // Read canonical KIR types from register and signature spellings.

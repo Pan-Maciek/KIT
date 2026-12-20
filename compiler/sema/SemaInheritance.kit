@@ -26,14 +26,8 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             val gtpl = checker.topLevel.genericClasses[stKey]
             if (gtpl != null) {
                 checker.checkTopAccess(gtpl.loc.fileId, gtpl.isPrivate, gtpl.name, st.loc)
-                if (st.typeArgs.size() > gtpl.typeParams.size() ||
-                    st.typeArgs.size() < requiredTypeArgs(gtpl.typeParams)) {
-                    checker.error(st.loc, typeArgCountError(if (gtpl.isTrait) "trait" else "class", gtpl.name,
-                        gtpl.typeParams.size(), st.typeArgs.size()))
-                    continue
-                }
-                val targs = ArrayList<SemType>()
-                if (!checker.typeRes.resolveTypeArgs(gtpl.typeParams, st.typeArgs, targs)) continue
+                val targs = checker.typeRes.resolveExplicitTypeArgs(gtpl.typeParams, st.typeArgs,
+                    if (gtpl.isTrait) "trait" else "class", gtpl.name, st.loc) ?: continue
                 sup = checker.instantiateClass(gtpl, targs, st.loc)
             } else {
                 val found = checker.topLevel.classes[stKey]

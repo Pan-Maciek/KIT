@@ -158,10 +158,10 @@ class NumericEnums(val checker: Checker) {
             val v = constant(e.operand) ?: return null
             return if (e.op == UnaryOp.Plus) v else Constant(v.bits, !v.negative && v.bits != 0uL)
         }
-        if (e is BinaryExpr && isArith(e.op)) {
+        if (e is BinaryExpr && e.op.isArithmetic()) {
             val a = constant(e.lhs) ?: return null
             val b = constant(e.rhs) ?: return null
-            return combine(e.loc, binOpText(e.op), a, b)
+            return combine(e.loc, e.op.text, a, b)
         }
         if (e is MemberCallExpr && e.infix && e.args.size() == 1) {
             val n = e.name

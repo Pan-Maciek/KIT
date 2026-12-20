@@ -101,7 +101,7 @@ class ExprChecker(val body: BodyChecker) {
     internal fun checkBinary(b: BinaryExpr, expected: SemType?): SemType {
         // With no typed operand to anchor a literal chain, the declaration
         // supplies its width. Each suboperation wraps independently.
-        if (expected is WidthType && isArith(b.op)) {
+        if (expected is WidthType && b.op.isArithmetic()) {
             val lt = body.checkExpr(b.lhs, expected)
             val rt = body.checkExpr(b.rhs, expected)
             b.mutates = b.lhs.mutates || b.rhs.mutates
@@ -121,14 +121,14 @@ class ExprChecker(val body: BodyChecker) {
             val p = body.binaryRules.poisonedPair(lt, elem)
             if (p != null) return p
             if (lt !== elem) {
-                checker.error(b.loc, "operator '${binOpText(b.op)}' cannot be applied to ${lt.name()} and " +
+                checker.error(b.loc, "operator '${b.op.text}' cannot be applied to ${lt.name()} and " +
                     "${r.type.name()}")
                 return tc.errorT
             }
             return tc.boolT
         }
 
-        val name = binaryOperatorName(b.op)
+        val name = b.op.operatorName()
         if (name != null && !isPlainIntLit(b.lhs) && b.lhs !is TupleExpr) {
             val lt = body.checkExpr(b.lhs)
             if (body.operators.overloads(b.op, lt)) return body.operators.binary(b, name)
@@ -178,7 +178,7 @@ class ExprChecker(val body: BodyChecker) {
             val a = e.operands[i]
             val b = e.operands[i + 1]
             if (isUpward(op) != upward) {
-                checker.error(e.opLocs[i], "cannot mix '${binOpText(e.ops[0])}' and '${binOpText(op)}' " +
+                checker.error(e.opLocs[i], "cannot mix '${e.ops[0].text}' and '${op.text}' " +
                     "in a comparison chain; join two comparisons with '&&'")
                 failed = true
                 break

@@ -2,59 +2,11 @@
 // dropped. A line is only broken where the newline cannot change the parse: after a binary operator, `=`, `(`,
 // `,` or `->`, and before the `.` of a member.
 
-// Binding strengths, as in ParserExpr.kit.
-
 import kit.collection.*
 import kit.core.*
 
-private val kFmtLowest = 0       // `if`, `return`, `throw`: they take in whatever follows
-private val kFmtDisjunction = 1
-private val kFmtConjunction = 2
-private val kFmtEquality = 3
-private val kFmtComparison = 4
-private val kFmtNamedCheck = 5
-private val kFmtElvis = 6
-private val kFmtInfix = 7
-private val kFmtRange = 8
-private val kFmtAdditive = 9
-private val kFmtMultiplicative = 10
-private val kFmtCast = 11
-private val kFmtPrefix = 12
-private val kFmtPostfix = 13
-private val kFmtPrimary = 14
-
 // Up to this many columns in front of its last call, a chain whose last call spans lines is not split.
 private val kFmtShortChain = 60
-
-private fun binaryPrecedence(op: BinaryOp): Int = when (op) {
-    BinaryOp.OrOr -> kFmtDisjunction
-    BinaryOp.AndAnd -> kFmtConjunction
-    BinaryOp.Eq, BinaryOp.Ne, BinaryOp.Identical, BinaryOp.NotIdentical -> kFmtEquality
-    BinaryOp.Lt, BinaryOp.Le, BinaryOp.Gt, BinaryOp.Ge -> kFmtComparison
-    BinaryOp.In, BinaryOp.NotIn -> kFmtNamedCheck
-    BinaryOp.Add, BinaryOp.Sub -> kFmtAdditive
-    BinaryOp.Mul, BinaryOp.Div, BinaryOp.Rem -> kFmtMultiplicative
-}
-
-private fun binaryText(op: BinaryOp): String = when (op) {
-    BinaryOp.OrOr -> "||"
-    BinaryOp.AndAnd -> "&&"
-    BinaryOp.Eq -> "=="
-    BinaryOp.Ne -> "!="
-    BinaryOp.Identical -> "==="
-    BinaryOp.NotIdentical -> "!=="
-    BinaryOp.Lt -> "<"
-    BinaryOp.Le -> "<="
-    BinaryOp.Gt -> ">"
-    BinaryOp.Ge -> ">="
-    BinaryOp.In -> "in"
-    BinaryOp.NotIn -> "!in"
-    BinaryOp.Add -> "+"
-    BinaryOp.Sub -> "-"
-    BinaryOp.Mul -> "*"
-    BinaryOp.Div -> "/"
-    BinaryOp.Rem -> "%"
-}
 
 private fun isNegativeDouble(d: Double): Boolean = d < 0.0 || (d == 0.0 && 1.0 / d < 0.0)
 
@@ -65,28 +17,28 @@ private fun isNegativeLiteral(e: Expr): Boolean = when (e) {
 }
 
 private fun precedenceOf(e: Expr): Int = when (e) {
-    is IfExpr -> kFmtLowest
-    is ReturnExpr -> kFmtLowest
-    is ThrowExpr -> kFmtLowest
-    is BinaryExpr -> binaryPrecedence(e.op)
-    is ChainExpr -> kFmtComparison
-    is IsExpr -> kFmtNamedCheck
-    is ElvisExpr -> kFmtElvis
-    is MemberCallExpr -> if (e.infix) kFmtInfix else kFmtPostfix
+    is IfExpr -> kPrecLowest
+    is ReturnExpr -> kPrecLowest
+    is ThrowExpr -> kPrecLowest
+    is BinaryExpr -> e.op.precedence
+    is ChainExpr -> kPrecComparison
+    is IsExpr -> kPrecNamedCheck
+    is ElvisExpr -> kPrecElvis
+    is MemberCallExpr -> if (e.infix) kPrecInfix else kPrecPostfix
     is RangeExpr ->
-        if (e.step != null || e.rangeKind == RangeKind.DownTo) kFmtInfix else kFmtRange
-    is CastExpr -> kFmtCast
-    is UnaryExpr -> kFmtPrefix
-    is TryExpr -> kFmtPrefix
-    is IncDecExpr -> if (e.prefix) kFmtPrefix else kFmtPostfix
-    is IntLitExpr -> if (e.negative) kFmtPrefix else kFmtPrimary
-    is DoubleLitExpr -> if (isNegativeDouble(e.value)) kFmtPrefix else kFmtPrimary
-    is MemberExpr -> kFmtPostfix
-    is CallExpr -> kFmtPostfix
-    is InvokeExpr -> kFmtPostfix
-    is IndexExpr -> kFmtPostfix
-    is NotNullExpr -> kFmtPostfix
-    else -> kFmtPrimary
+        if (e.step != null || e.rangeKind == RangeKind.DownTo) kPrecInfix else kPrecRange
+    is CastExpr -> kPrecCast
+    is UnaryExpr -> kPrecPrefix
+    is TryExpr -> kPrecPrefix
+    is IncDecExpr -> if (e.prefix) kPrecPrefix else kPrecPostfix
+    is IntLitExpr -> if (e.negative) kPrecPrefix else kPrecPrimary
+    is DoubleLitExpr -> if (isNegativeDouble(e.value)) kPrecPrefix else kPrecPrimary
+    is MemberExpr -> kPrecPostfix
+    is CallExpr -> kPrecPostfix
+    is InvokeExpr -> kPrecPostfix
+    is IndexExpr -> kPrecPostfix
+    is NotNullExpr -> kPrecPostfix
+    else -> kPrecPrimary
 }
 
 // Whether `e` extends as far to the right as it can, so that nothing may follow it outside parentheses.
@@ -172,7 +124,7 @@ class ExprFormatter(private val fmt: Formatter) {
     // `e` where an operator binding at least as tightly as `minPrec` is needed; `followed`: an operator or a
     // member comes right after it.
     fun expr(e: Expr, minPrec: Int, followed: Boolean): Doc {
-        val parens = if (isGreedy(e)) followed || minPrec >= kFmtPrefix else precedenceOf(e) < minPrec
+        val parens = if (isGreedy(e)) followed || minPrec >= kPrecPrefix else precedenceOf(e) < minPrec
         return if (parens) parenthesized(e) else bare(e, followed)
     }
 
@@ -185,7 +137,7 @@ class ExprFormatter(private val fmt: Formatter) {
     fun enclosed(e: Expr): Doc {
         val out = DocList()
         comments.safeBefore(startOf(e).start, out)
-        out.add(expr(e, kFmtLowest, false))
+        out.add(expr(e, kPrecLowest, false))
         return out.toDoc()
     }
 
@@ -208,13 +160,13 @@ class ExprFormatter(private val fmt: Formatter) {
     // What follows `=`: on the same line, or indented on the next one.
     fun assigned(e: Expr): Doc {
         val start = startOf(e).start
-        if (hugs(e) && !comments.hasBefore(start)) return dConcat2(dText(" "), expr(e, kFmtLowest, false))
-        if (opensList(e) && !comments.hasBefore(start)) return dHanging(expr(e, kFmtLowest, false))
+        if (hugs(e) && !comments.hasBefore(start)) return dConcat2(dText(" "), expr(e, kPrecLowest, false))
+        if (opensList(e) && !comments.hasBefore(start)) return dHanging(expr(e, kPrecLowest, false))
         val inner = DocList()
         comments.lineEnd(start, inner)
         inner.line()
         comments.inlineBefore(start, inner)
-        inner.add(expr(e, kFmtLowest, false))
+        inner.add(expr(e, kPrecLowest, false))
         return dGroup(dIndent(inner.toDoc()))
     }
 
@@ -311,7 +263,7 @@ class ExprFormatter(private val fmt: Formatter) {
         return bracketed("(", ')', starts, count == 1 && args[0].argumentName == null && hugs(args[0]), from, { i ->
             val arg = args[i]
             val name = arg.argumentName
-            if (name == null) expr(arg, kFmtLowest, false) else dConcat2(dText("${name.text} = "), expr(arg, kFmtLowest, false))
+            if (name == null) expr(arg, kPrecLowest, false) else dConcat2(dText("${name.text} = "), expr(arg, kPrecLowest, false))
         })
     }
 
@@ -324,7 +276,7 @@ class ExprFormatter(private val fmt: Formatter) {
         out.text(" ")
         val lambda = args[inside]
         comments.safeBefore(lambda.loc.start, out)
-        out.add(expr(lambda, kFmtLowest, false))
+        out.add(expr(lambda, kPrecLowest, false))
         return out.toDoc()
     }
 
@@ -347,12 +299,12 @@ class ExprFormatter(private val fmt: Formatter) {
         }
         val start = startOf(e).start
         val brace = startsWithBrace(e)
-        if (!brace && hugs(e) && !comments.hasBefore(start)) return dConcat2(dText(" "), expr(e, kFmtLowest, false))
+        if (!brace && hugs(e) && !comments.hasBefore(start)) return dConcat2(dText(" "), expr(e, kPrecLowest, false))
         val inner = DocList()
         comments.lineEnd(start, inner)
         inner.line()
         comments.inlineBefore(start, inner)
-        inner.add(if (brace) parenthesized(e) else expr(e, kFmtLowest, false))
+        inner.add(if (brace) parenthesized(e) else expr(e, kPrecLowest, false))
         return dGroup(dIndent(inner.toDoc()))
     }
 
@@ -365,7 +317,7 @@ class ExprFormatter(private val fmt: Formatter) {
             lines.add(fmt.statement(e.stmts[0]))
         } else {
             comments.inlineBefore(startOf(e).start, lines)
-            lines.add(expr(e, kFmtLowest, false))
+            lines.add(expr(e, kPrecLowest, false))
         }
         val out = DocList()
         out.text(" {")
@@ -504,7 +456,7 @@ class ExprFormatter(private val fmt: Formatter) {
                 else if (cond.kind == WhenCondKind.NotIn) conds.text("!in ")
                 else if (cond.kind == WhenCondKind.Is) conds.text("is ")
                 else if (cond.kind == WhenCondKind.NotIs) conds.text("!is ")
-                if (x != null) conds.add(expr(x, kFmtLowest, false))
+                if (x != null) conds.add(expr(x, kPrecLowest, false))
                 else if (t != null) conds.text(fmt.typeText(t))
             }
             out.add(dGroup(dIndent(conds.toDoc())))
@@ -518,28 +470,28 @@ class ExprFormatter(private val fmt: Formatter) {
 
     // `lhs op rhs`, a run of operators of one strength broken as a whole.
     private fun binary(e: BinaryExpr, followed: Boolean): Doc {
-        val level = binaryPrecedence(e.op)
-        val run = level == kFmtDisjunction || level == kFmtConjunction || level == kFmtAdditive ||
-            level == kFmtMultiplicative
+        val level = e.op.precedence
+        val run = level == kPrecDisjunction || level == kPrecConjunction || level == kPrecAdditive ||
+            level == kPrecMultiplicative
         val ops = ArrayList<BinaryOp>()
         val rights = ArrayList<Expr>()
         var cur: Expr = e
         while (run || ops.isEmpty()) {
             val c = cur
-            if (!(c is BinaryExpr) || binaryPrecedence(c.op) != level) break
+            if (!(c is BinaryExpr) || c.op.precedence != level) break
             ops.add(c.op)
             rights.add(c.rhs)
             cur = c.lhs
         }
         // A comparison inside a comparison keeps its parentheses, or the two would make a chain.
-        val minLeft = if (level == kFmtComparison) kFmtComparison + 1 else level
+        val minLeft = if (level == kPrecComparison) kPrecComparison + 1 else level
         val out = DocList()
         out.add(
             if (e.op == BinaryOp.Lt && endsInType(cur)) parenthesized(cur) else expr(cur, minLeft, true))
         val rest = DocList()
         var lines = false
         for (i in ops.size() - 1 downTo 0) {
-            rest.text(" ${binaryText(ops[i])}")
+            rest.text(" ${ops[i].text}")
             lines = filled(rest, startOf(rights[i]).start, lines, { expr(rights[i], level + 1, i > 0 || followed) })
         }
         out.add(dIndent(rest.toDoc()))
@@ -553,13 +505,13 @@ class ExprFormatter(private val fmt: Formatter) {
             val x = e.operands[i]
             val last = i == e.operands.size() - 1
             if (i > 0) {
-                rest.text(" ${binaryText(e.ops[i - 1])}")
+                rest.text(" ${e.ops[i - 1].text}")
                 comments.lineEnd(startOf(x).start, rest)
                 rest.line()
                 comments.inlineBefore(startOf(x).start, rest)
             }
             val doc = if (!last && e.ops[i] == BinaryOp.Lt && endsInType(x)) parenthesized(x)
-                else expr(x, kFmtComparison + 1, !last || followed)
+                else expr(x, kPrecComparison + 1, !last || followed)
             if (i == 0) out.add(doc) else rest.add(doc)
         }
         out.add(dIndent(rest.toDoc()))
@@ -576,14 +528,14 @@ class ExprFormatter(private val fmt: Formatter) {
             cur = c.lhs
         }
         val out = DocList()
-        out.add(expr(cur, kFmtElvis, true))
+        out.add(expr(cur, kPrecElvis, true))
         val rest = DocList()
         for (i in rights.size() - 1 downTo 0) {
             rest.text(" ?:")
             comments.lineEnd(startOf(rights[i]).start, rest)
             rest.line()
             comments.inlineBefore(startOf(rights[i]).start, rest)
-            rest.add(expr(rights[i], kFmtElvis + 1, i > 0 || followed))
+            rest.add(expr(rights[i], kPrecElvis + 1, i > 0 || followed))
         }
         out.add(dIndent(rest.toDoc()))
         return dGroup(out.toDoc())
@@ -594,16 +546,16 @@ class ExprFormatter(private val fmt: Formatter) {
         val more = followed || step != null
         val out = DocList()
         val word = e.rangeKind == RangeKind.DownTo
-        out.add(expr(e.start, if (word) kFmtInfix else kFmtRange, true))
+        out.add(expr(e.start, if (word) kPrecInfix else kPrecRange, true))
         if (word) out.text(" downTo ")
         else if (e.rangeKind == RangeKind.Until) out.text("..<")
         else out.text("..")
         comments.safeBefore(startOf(e.end).start, out)
-        out.add(expr(e.end, (if (word) kFmtInfix else kFmtRange) + 1, more))
+        out.add(expr(e.end, (if (word) kPrecInfix else kPrecRange) + 1, more))
         if (step != null) {
             out.text(" step ")
             comments.safeBefore(startOf(step).start, out)
-            out.add(expr(step, kFmtInfix + 1, followed))
+            out.add(expr(step, kPrecInfix + 1, followed))
         }
         return out.toDoc()
     }
@@ -619,9 +571,9 @@ class ExprFormatter(private val fmt: Formatter) {
             parens = (x is UnaryExpr && x.op == UnaryOp.Plus) || (x is IncDecExpr && x.prefix && x.increment)
         }
         val out = DocList()
-        out.text(if (e.op == UnaryOp.Neg) "-" else if (e.op == UnaryOp.Plus) "+" else "!")
+        out.text(e.op.text)
         comments.safeBefore(startOf(x).start, out)
-        out.add(if (parens) parenthesized(x) else expr(x, kFmtPrefix, followed))
+        out.add(if (parens) parenthesized(x) else expr(x, kPrecPrefix, followed))
         return out.toDoc()
     }
 
@@ -633,9 +585,9 @@ class ExprFormatter(private val fmt: Formatter) {
         val handler = e.handler
         comments.safeBefore(startOf(x).start, out)
         // `try !x` would read as `try!`, and `try {` as a block.
-        val parens = precedenceOf(x) < kFmtPrefix || x is TryExpr || x is WhenExpr || startsWithBrace(x) ||
+        val parens = precedenceOf(x) < kPrecPrefix || x is TryExpr || x is WhenExpr || startsWithBrace(x) ||
             (x is UnaryExpr && x.op == UnaryOp.Not && (e.kind == TryKind.Propagate || e.kind == TryKind.Catch))
-        out.add(if (parens) parenthesized(x) else expr(x, kFmtPrefix, followed || handler != null))
+        out.add(if (parens) parenthesized(x) else expr(x, kPrecPrefix, followed || handler != null))
         if (handler != null) {
             out.text(" catch ")
             out.add(branches(handler))
@@ -671,7 +623,7 @@ class ExprFormatter(private val fmt: Formatter) {
         if (e is IndexExpr) {
             val starts = ArrayList<Int>()
             for (a in e.args) starts.add(startOf(a).start)
-            return delimited("[", ']', starts, e.loc.start, { i -> expr(e.args[i], kFmtLowest, false) })
+            return delimited("[", ']', starts, e.loc.start, { i -> expr(e.args[i], kPrecLowest, false) })
         }
         if (e is NotNullExpr) return dText("!!")
         val step = e as IncDecExpr
@@ -722,7 +674,7 @@ class ExprFormatter(private val fmt: Formatter) {
         } else if (headParens) {
             prefix.add(parenthesized(head))
         } else {
-            prefix.add(expr(head, kFmtPostfix, !segments.isEmpty()))
+            prefix.add(expr(head, kPrecPostfix, !segments.isEmpty()))
         }
         // The pieces a broken chain puts on their own lines: the comments before one, then its text.
         val leads = ArrayList<DocList>()
@@ -865,7 +817,7 @@ class ExprFormatter(private val fmt: Formatter) {
         val starts = ArrayList<Int>()
         for (x in e.elems) starts.add(startOf(x).start)
         return delimited("(", ')', starts, e.loc.start, { i ->
-            val value = expr(e.elems[i], kFmtLowest, false)
+            val value = expr(e.elems[i], kPrecLowest, false)
             if (e.names.isEmpty()) value else dConcat2(dText("${e.names[i]} = "), value)
         })
     }
@@ -897,7 +849,7 @@ class ExprFormatter(private val fmt: Formatter) {
         is BinaryExpr -> binary(e, followed)
         is ChainExpr -> comparisonChain(e, followed)
         is IncDecExpr ->
-            if (e.prefix) dConcat2(dText(if (e.increment) "++" else "--"), expr(e.target, kFmtPrefix, followed))
+            if (e.prefix) dConcat2(dText(if (e.increment) "++" else "--"), expr(e.target, kPrecPrefix, followed))
             else postfix(e)
         is CallExpr -> postfix(e)
         is LambdaExpr -> lambda(e)
@@ -913,10 +865,10 @@ class ExprFormatter(private val fmt: Formatter) {
         is ElvisExpr -> elvis(e, followed)
         is RangeExpr -> range(e, followed)
         is IsExpr -> dConcat2(
-            expr(e.operand, kFmtNamedCheck, true),
+            expr(e.operand, kPrecNamedCheck, true),
             dText((if (e.negated) " !is " else " is ") + fmt.typeText(e.target)))
         is CastExpr -> dConcat2(
-            expr(e.operand, kFmtCast, true), dText((if (e.safe) " as? " else " as ") + fmt.typeText(e.target)))
+            expr(e.operand, kPrecCast, true), dText((if (e.safe) " as? " else " as ") + fmt.typeText(e.target)))
         is IfExpr -> ifExpr(e)
         is WhenExpr -> whenExpr(e)
         is BlockExpr -> fmt.block(e)
@@ -936,10 +888,10 @@ class ExprFormatter(private val fmt: Formatter) {
 
     private fun infix(e: MemberCallExpr, followed: Boolean): Doc {
         val out = DocList()
-        out.add(expr(e.receiver, kFmtInfix, true))
+        out.add(expr(e.receiver, kPrecInfix, true))
         out.text(" ${e.name} ")
         comments.safeBefore(startOf(e.args[0]).start, out)
-        out.add(expr(e.args[0], kFmtInfix + 1, followed))
+        out.add(expr(e.args[0], kPrecInfix + 1, followed))
         return out.toDoc()
     }
 
@@ -949,7 +901,7 @@ class ExprFormatter(private val fmt: Formatter) {
         val out = DocList()
         out.text("return ")
         comments.safeBefore(startOf(value).start, out)
-        out.add(expr(value, kFmtLowest, followed))
+        out.add(expr(value, kPrecLowest, followed))
         return out.toDoc()
     }
 
@@ -957,7 +909,7 @@ class ExprFormatter(private val fmt: Formatter) {
         val out = DocList()
         out.text("throw ")
         comments.safeBefore(startOf(e.value).start, out)
-        out.add(expr(e.value, kFmtLowest, followed))
+        out.add(expr(e.value, kPrecLowest, followed))
         return out.toDoc()
     }
 }

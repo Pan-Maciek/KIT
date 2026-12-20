@@ -42,7 +42,7 @@ class BranchChecker(val body: BodyChecker) {
         checkCond(e)
         val ft = scopes.fnState().facts.copy()
         val ff = scopes.fnState().facts.copy()
-        if (e is BinaryExpr && isEquality(e.op)) {
+        if (e is BinaryExpr && e.op.isEquality()) {
             var other: Expr? = null
             if (e.rhs is NullLitExpr) other = e.lhs
             else if (e.lhs is NullLitExpr) other = e.rhs

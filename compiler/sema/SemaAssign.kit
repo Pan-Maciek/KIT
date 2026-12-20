@@ -12,7 +12,7 @@ private class TargetUse(
     var stored = false    // `set` already checked the value
 }
 
-private fun augmentedName(op: BinaryOp): String = binaryOperatorName(op)!! + "Assign"
+private fun augmentedName(op: BinaryOp): String = op.operatorName()!! + "Assign"
 
 // Assignment: targets, compound assignment, `++`/`--`, and which struct
 // values can be written in place.
@@ -321,8 +321,8 @@ class AssignChecker(val body: BodyChecker) {
     // `target += value` on an object: `plusAssign`, or else `target = target.plus(value)`.
     private fun checkCompoundOperator(a: AssignStmt, op: BinaryOp, t: SemType, use: TargetUse): Boolean {
         val ops = body.operators
-        val name = binaryOperatorName(op)!!
-        val spelled = "operator '${binOpText(op)}='"
+        val name = op.operatorName()!!
+        val spelled = "operator '${op.text}='"
         val target = a.target
         val indexed = target is IndexExpr && target.receiverTemp != null
         // `plusAssign` would change only the copy of a struct that `get` returns.
@@ -392,7 +392,7 @@ class AssignChecker(val body: BodyChecker) {
         if (op != null) {
             t = body.exprs.checkLiteralOperand(a.value, hint)
             if (vt != null && body.binaryRules.poisonedPair(vt, t) == null && (vt !== t || !vt.isNumeric())) {
-                checker.error(a.loc, "operator '${binOpText(op)}=' cannot be applied to ${vt.name()} and ${t.name()}")
+                checker.error(a.loc, "operator '${op.text}=' cannot be applied to ${vt.name()} and ${t.name()}")
             }
         } else {
             t = body.checkExpr(a.value, hint)

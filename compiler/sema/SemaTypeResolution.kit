@@ -62,6 +62,20 @@ class TypeResolution(val checker: Checker) {
         return true
     }
 
+    // Explicit type arguments `nodes` of generic declaration `tps`: checks the
+    // count, resolves each, and returns them, or null after reporting an error.
+    internal fun resolveExplicitTypeArgs(
+        tps: ArrayList<TypeParam>, nodes: ArrayList<TypeNode>, kind: String, name: String, loc: SourceLoc
+    ): ArrayList<SemType>? {
+        if (nodes.size() > tps.size() || nodes.size() < requiredTypeArgs(tps)) {
+            checker.error(loc, typeArgCountError(kind, name, tps.size(), nodes.size()))
+            return null
+        }
+        val out = ArrayList<SemType>()
+        if (!resolveTypeArgs(tps, nodes, out)) return null
+        return out
+    }
+
     fun resolveType(tn: TypeNode): SemType {
         if (tn.name == "<error>") return tc.errorT
         val t = resolveBaseType(tn)
@@ -327,12 +341,9 @@ class TypeResolution(val checker: Checker) {
             if (tn.args.isEmpty() && testNode === tn) {
                 args.addAll(inferTestArgs(tn, gtpl, testSubject) ?: return tc.errorT)
             } else {
-                if (tn.args.size() > gtpl.typeParams.size() || tn.args.size() < requiredTypeArgs(gtpl.typeParams)) {
-                    checker.error(tn.loc, typeArgCountError(if (gtpl.isTrait) "trait" else "class", gtpl.name,
-                        gtpl.typeParams.size(), tn.args.size()))
-                    return tc.errorT
-                }
-                if (!resolveTypeArgs(gtpl.typeParams, tn.args, args)) return tc.errorT
+                val resolved = resolveExplicitTypeArgs(gtpl.typeParams, tn.args,
+                    if (gtpl.isTrait) "trait" else "class", gtpl.name, tn.loc) ?: return tc.errorT
+                args.addAll(resolved)
             }
             val inst = checker.instantiateClass(gtpl, args, tn.loc) ?: return tc.errorT
             return inst.type

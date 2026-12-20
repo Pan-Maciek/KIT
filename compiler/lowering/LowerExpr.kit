@@ -18,7 +18,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             else out.eMov(out.need(dst, b.type), found)
             return
         }
-        if (binaryOperatorName(b.op) != "compareTo") {
+        if (b.op.operatorName() != "compareTo") {
             lowerer.gen(call, dst)
             return
         }

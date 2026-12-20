@@ -1,24 +1,14 @@
-// State of the semantic checker: declaration tables, instances and the
-// nullable type parameter bookkeeping.
-
-// An instantiation of type parameter `tp` with primitive `arg` at `loc`: an
-// error if `tp` turns out to be used as `tp?` (checked at the end).
+// State of the semantic checker: declaration tables, instances and
+// package visibility bookkeeping.
 
 import kit.collection.*
 
 import kit.core.*
 
-private type PrimInst = (tp: TypeParamSym, arg: SemType, loc: SourceLoc)
-
 // Cache and set keys, compared by contents.
 type ClassInstKey = (template: ClassDecl, args: ArrayList<SemType>)
 
-private type PrimInstSite = (tp: TypeParamSym, loc: SourceLoc)
 private type MemberKey = (owner: String, member: String)
-
-// `target` is instantiated with type parameter `arg` (in generic code): if
-// `target` is used nullable, so is `arg`.
-private type ParamEdge = (target: TypeParamSym, arg: TypeParamSym)
 
 // Generic function or method `decl` (of `owner`) with type arguments `args`.
 type FunInstKey = (decl: FunDecl, owner: ClassSym?, args: ArrayList<SemType>)

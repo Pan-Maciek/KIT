@@ -59,14 +59,51 @@ class TypeParam(
     var emptyDefault = false
 }
 
-enum class UnaryOp { Neg, Plus, Not }
+// Binding strengths, from loosest to tightest; shared by the parser and formatter.
+internal val kPrecLowest = 0
+internal val kPrecDisjunction = 1
+internal val kPrecConjunction = 2
+internal val kPrecEquality = 3
+internal val kPrecComparison = 4
+internal val kPrecNamedCheck = 5
+internal val kPrecElvis = 6
+internal val kPrecInfix = 7
+internal val kPrecRange = 8
+internal val kPrecAdditive = 9
+internal val kPrecMultiplicative = 10
+internal val kPrecCast = 11
+internal val kPrecPrefix = 12
+internal val kPrecPostfix = 13
+internal val kPrecPrimary = 14
 
-enum class BinaryOp {
-    Add, Sub, Mul, Div, Rem,
-    Eq, Ne, Lt, Le, Gt, Ge,
-    AndAnd, OrOr,
-    In, NotIn,
-    Identical, NotIdentical
+enum class UnaryOp(val text: String) { Neg("-"), Plus("+"), Not("!") }
+
+enum class BinaryOp(val text: String, val precedence: Int) {
+    Add("+", kPrecAdditive), Sub("-", kPrecAdditive), Mul("*", kPrecMultiplicative),
+    Div("/", kPrecMultiplicative), Rem("%", kPrecMultiplicative),
+    Eq("==", kPrecEquality), Ne("!=", kPrecEquality), Lt("<", kPrecComparison), Le("<=", kPrecComparison),
+    Gt(">", kPrecComparison), Ge(">=", kPrecComparison),
+    AndAnd("&&", kPrecConjunction), OrOr("||", kPrecDisjunction),
+    In("in", kPrecNamedCheck), NotIn("!in", kPrecNamedCheck),
+    Identical("===", kPrecEquality), NotIdentical("!==", kPrecEquality);
+
+    // The member function an overloadable binary operator calls, if any.
+    fun operatorName(): String? = when (this) {
+        BinaryOp.Add -> "plus"
+        BinaryOp.Sub -> "minus"
+        BinaryOp.Mul -> "times"
+        BinaryOp.Div -> "div"
+        BinaryOp.Rem -> "rem"
+        BinaryOp.Lt, BinaryOp.Le, BinaryOp.Gt, BinaryOp.Ge -> "compareTo"
+        else -> null
+    }
+
+    fun isArithmetic(): Boolean =
+        precedence == kPrecAdditive || precedence == kPrecMultiplicative
+
+    fun isComparison(): Boolean = precedence == kPrecComparison
+
+    fun isEquality(): Boolean = precedence == kPrecEquality
 }
 
 enum class RangeKind { Inclusive, Until, DownTo }

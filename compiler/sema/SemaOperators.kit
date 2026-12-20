@@ -2,21 +2,9 @@
 // Each use becomes a MemberCallExpr on an already checked receiver, so overloads, generics and dispatch work as
 // for a call written out.
 
-// The function a binary operator calls, if it can be overloaded.
-
 import kit.collection.*
 
 import kit.core.*
-
-internal fun binaryOperatorName(op: BinaryOp): String? = when (op) {
-    BinaryOp.Add -> "plus"
-    BinaryOp.Sub -> "minus"
-    BinaryOp.Mul -> "times"
-    BinaryOp.Div -> "div"
-    BinaryOp.Rem -> "rem"
-    BinaryOp.Lt, BinaryOp.Le, BinaryOp.Gt, BinaryOp.Ge -> "compareTo"
-    else -> null
-}
 
 private fun isComparison(name: String): Boolean = name == "compareTo"
 
@@ -62,7 +50,7 @@ class OperatorChecker(val body: BodyChecker) {
 
     // Whether `op` on a left operand of type `lt` is a call. `String + String` is built in.
     fun overloads(op: BinaryOp, lt: SemType): Boolean {
-        val name = binaryOperatorName(op) ?: return false
+        val name = op.operatorName() ?: return false
         if (lt.isKind(SemTypeKind.String) && !isComparison(name)) return false
         return has(lt, name)
     }
@@ -116,20 +104,17 @@ class OperatorChecker(val body: BodyChecker) {
     }
 
     fun unary(u: UnaryExpr, name: String): SemType {
-        val m = call(u.loc, u.operand, name, ArrayList<Expr>(), null, "operator '${unaryText(u.op)}'")
+        val m = call(u.loc, u.operand, name, ArrayList<Expr>(), null, "operator '${u.op.text}'")
         u.opCall = m
         u.mutates = m.mutates
         return m.type
     }
 
-    private fun unaryText(op: UnaryOp): String =
-        if (op == UnaryOp.Not) "!" else if (op == UnaryOp.Neg) "-" else "+"
-
     // `b.lhs` is checked and `overloads(b.op, ...)`.
     fun binary(b: BinaryExpr, name: String): SemType {
         val args = ArrayList<Expr>()
         args.add(b.rhs)
-        val use = "operator '${binOpText(b.op)}'"
+        val use = "operator '${b.op.text}'"
         val m = call(b.loc, b.lhs, name, args, null, use)
         b.opCall = m
         b.mutates = m.mutates
@@ -150,14 +135,14 @@ class OperatorChecker(val body: BodyChecker) {
         val b = e.operands[i + 1]
         val args = ArrayList<Expr>()
         args.add(temp(b))
-        val m = call(e.opLocs[i], temp(a), "compareTo", args, null, "operator '${binOpText(e.ops[i])}'")
+        val m = call(e.opLocs[i], temp(a), "compareTo", args, null, "operator '${e.ops[i].text}'")
         e.calls.add(m)
         return !m.type.isError() && !comparisonResult(m, e.opLocs[i]).isError()
     }
 
     // `x in c` / `x !in c`: `c.contains(x)`, with `x` evaluated first.
     fun contains(b: BinaryExpr): SemType {
-        val use = "operator '${binOpText(b.op)}'"
+        val use = "operator '${b.op.text}'"
         // A literal, or a tuple with its names left out, takes its type from `contains`.
         val literal = isPlainIntLit(b.lhs) || b.lhs is TupleExpr
         var lt = tc.errorT
@@ -168,7 +153,7 @@ class OperatorChecker(val body: BodyChecker) {
         val p = body.binaryRules.poisonedPair(lt, rt)
         if (p != null) return p
         if (!has(rt, "contains")) {
-            checker.error(startOf(b.rhs), "the right side of '${binOpText(b.op)}' must be a range or have " +
+            checker.error(startOf(b.rhs), "the right side of '${b.op.text}' must be a range or have " +
                 "'operator fun contains'")
             return tc.errorT
         }

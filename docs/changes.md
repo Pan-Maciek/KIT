@@ -24,6 +24,8 @@ and [parser](../compiler/syntax/Parser.kit). The parser is split by construct:
 [declarations](../compiler/syntax/ParserDecl.kit), [classes](../compiler/syntax/ParserClass.kit),
 [statements](../compiler/syntax/ParserStmt.kit), [expressions](../compiler/syntax/ParserExpr.kit) and
 [types](../compiler/syntax/ParserType.kit), with the rest in `compiler/syntax/Parser*.kit`.
+Operator spellings, precedence levels and overload names live on `UnaryOp`/`BinaryOp` in
+[Ast.kit](../compiler/syntax/Ast.kit); the parser and formatter share them.
 Diagnostics use [Diag.kit](../compiler/Diag.kit).
 Check [language semantics](language/reference.md) and add successful and rejected
 examples under [tests/compiler](../tests/compiler/). `build/kit_tests front_`
@@ -90,7 +92,9 @@ and check sealed `when` exhaustiveness as well as positive matches.
 Both searches descend into arrays and function parameters and returns. Only the type
 parameter search follows generic arguments and inspects error parameters.
 [GenericTypeInference](../compiler/sema/GenericTypeInference.kit) matches syntax against resolved types.
-[OverloadReturnCheck](../compiler/sema/OverloadReturnCheck.kit) checks return shapes across declarations.
+`TypeResolution.resolveExplicitTypeArgs` checks and resolves explicit type arguments for type syntax
+and supertypes. [OverloadReturnCheck](../compiler/sema/OverloadReturnCheck.kit) checks return shapes
+across declarations.
 See [overloading](language/overloading.md), [module cases](../tests/compiler/modules.cpp)
 and [generic runtime cases](../tests/integration/generics.cpp).
 Run `build/kit_tests front_overload` and `build/kit test tests/data/overloading/Overloads.kit`.

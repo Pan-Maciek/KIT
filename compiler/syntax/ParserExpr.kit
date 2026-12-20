@@ -5,36 +5,23 @@ import kit.collection.*
 
 import kit.core.*
 
-private val kPrecNone = 0
-private val kPrecDisj = 1
-private val kPrecConj = 2
-private val kPrecEquality = 3
-private val kPrecComparison = 4
-private val kPrecNamedCheck = 5
-private val kPrecElvis = 6
-private val kPrecInfix = 7
-private val kPrecRange = 8
-private val kPrecAdditive = 9
-private val kPrecMultiplicative = 10
-private val kPrecCast = 11
-
 class ExprParser(private val parser: Parser) {
     private val c: ParserCursor = parser.cursor
 
     private fun infixPrec(): Int {
         val t = c.cur()
         if (c.nl()) {
-            if (t.kind != Tk.AndAnd && t.kind != Tk.OrOr && t.kind != Tk.Elvis) return kPrecNone
+            if (t.kind != Tk.AndAnd && t.kind != Tk.OrOr && t.kind != Tk.Elvis) return kPrecLowest
         }
         return when (t.kind) {
-            Tk.OrOr -> kPrecDisj
-            Tk.AndAnd -> kPrecConj
+            Tk.OrOr -> kPrecDisjunction
+            Tk.AndAnd -> kPrecConjunction
             Tk.EqEq, Tk.NotEq, Tk.EqEqEq, Tk.NotEqEq -> kPrecEquality
             Tk.Lt, Tk.Gt, Tk.Le, Tk.Ge -> kPrecComparison
             Tk.KwIn, Tk.KwIs -> kPrecNamedCheck
             Tk.Bang -> {
                 val n = c.peek(1).kind
-                if (n == Tk.KwIn || n == Tk.KwIs) kPrecNamedCheck else kPrecNone
+                if (n == Tk.KwIn || n == Tk.KwIs) kPrecNamedCheck else kPrecLowest
             }
             Tk.Elvis -> kPrecElvis
             Tk.Ident -> kPrecInfix
@@ -42,11 +29,11 @@ class ExprParser(private val parser: Parser) {
             Tk.Plus, Tk.Minus -> kPrecAdditive
             Tk.Star, Tk.Slash, Tk.Percent -> kPrecMultiplicative
             Tk.KwAs -> kPrecCast
-            else -> kPrecNone
+            else -> kPrecLowest
         }
     }
 
-    internal fun parseExpr(): Expr = parseOperators(kPrecNone)
+    internal fun parseExpr(): Expr = parseOperators(kPrecLowest)
 
     // Operators binding tighter than `minPrec`.
     private fun parseOperators(minPrec: Int): Expr {
@@ -57,7 +44,7 @@ class ExprParser(private val parser: Parser) {
         var compared: Expr? = null
         while (!c.failed()) {
             val prec = infixPrec()
-            if (prec == kPrecNone || prec <= minPrec) break
+            if (prec == kPrecLowest || prec <= minPrec) break
             // Left-associative chains nest to the left: count them as depth too.
             chain++
             if (!c.enter(chain)) break

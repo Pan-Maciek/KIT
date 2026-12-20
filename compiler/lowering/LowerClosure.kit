@@ -76,29 +76,10 @@ internal class ClosureLowering(private val lowerer: FnLowerer, private val out: 
     internal fun genLocalClosureCall(c: CallExpr, target: CallLocalClosure, dst: String) {
         val cv = target.local
         val ct = target.type
-        var r = ""
-        if (cv.boxed) {
+        var r = lowerer.lookupVar(cv)
+        if (cv.boxed || cv.isRef || irTypeOf(ct) != irTypeOf(cv.type)) {
             r = out.temp(ct)
-            val cr = lowerer.lookupVar(cv)
-            val nt = irTypeOf(ct)
-            val st = irTypeOf(cv.type)
-            if (nt == st) lowerer.places.emitCellLoad(r, cr, cv.type)
-            else {
-                val raw = out.temp(st)
-                lowerer.places.emitCellLoad(raw, cr, cv.type)
-                if (nt == st.nonNull()) out.eMov(r, raw)
-                else out.emitNarrowCast(r, raw, ct)
-            }
-        } else {
-            r = lowerer.lookupVar(cv)
-            val nt = irTypeOf(ct)
-            val st = irTypeOf(cv.type)
-            if (nt != st) {
-                val t = out.temp(nt)
-                if (nt == st.nonNull()) out.eMov(t, r)
-                else out.emitNarrowCast(t, r, ct)
-                r = t
-            }
+            lowerer.genLocalRead(cv, ct, r)
         }
         var argsMut = false
         for (a in c.args) if (a.mutates) argsMut = true

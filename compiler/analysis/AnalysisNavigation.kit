@@ -40,7 +40,7 @@ internal fun analysisEnclosing(callables: ArrayList<DefSite>, s: Span): DefSite?
 }
 
 // Fills the lists of the files already in `byFile` with their callers.
-private fun addCallers(index: AnalysisIndex, byFile: HashMap<Int, ArrayList<DefSite>>) {
+internal fun analysisAddCallers(index: AnalysisIndex, byFile: HashMap<Int, ArrayList<DefSite>>) {
     for (c in index.defs) {
         if (!analysisIsCaller(c.kind)) continue
         val list = byFile[c.fileId] ?: continue
@@ -102,7 +102,7 @@ internal fun analysisIncomingCalls(index: AnalysisIndex, d: DefSite): ArrayList<
         if (r.span.fileId !in callables) callables[r.span.fileId] = ArrayList<DefSite>()
     }
     sourceOrder(sites, { s -> s })
-    addCallers(index, callables)
+    analysisAddCallers(index, callables)
     val out = ArrayList<CallHierarchyEdge>()
     val byCaller = HashMap<Int, CallHierarchyEdge>()
     for (s in sites) {
@@ -122,7 +122,7 @@ internal fun analysisOutgoingCalls(index: AnalysisIndex, d: DefSite): ArrayList<
     val callables = HashMap<Int, ArrayList<DefSite>>()
     val here = ArrayList<DefSite>()
     callables[d.fileId] = here
-    addCallers(index, callables)
+    analysisAddCallers(index, callables)
     val full = d.fullSpan
     val sites = ArrayList<RefSite>()
     val seen = HashSet<Span>()

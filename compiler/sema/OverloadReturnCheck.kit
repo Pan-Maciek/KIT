@@ -19,10 +19,7 @@ class OverloadReturnCheck(val checker: Checker, val overloads: OverloadResolutio
         }
         for (c in prog.classes) {
             val names = HashSet<String>()
-            val own = ArrayList<FunSym>()
-            own.addAll(c.declaredFuns)
-            own.addAll(c.genericDefs)
-            for (fn in own) {
+            for (fn in checker.members.declaredMethods(c)) {
                 if (!names.add(fn.name)) continue
                 val os = checker.members.methodsNamed(c, fn.name)
                 if (os.size() > 1) checkReturnsOf(body, fn.name, os)
