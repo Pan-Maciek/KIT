@@ -1,0 +1,460 @@
+// Definite validity, poison, scope invalidation, structured components and
+// store checks for scoped types (docs/design/scoped-types-s1-s2-plan.md,
+// §3.1-§3.2).
+//
+// The lattice is deliberately small and pure:
+// - may-origins join by union;
+// - definite validity joins by intersection (valid only when valid on every
+//   path);
+// - poison survives joins and re-entry until a definite overwrite;
+// - popping a scope invalidates its storage and poisons every component that
+//   depends on a local origin in that scope (or a descendant scope).
+
+import kit.collection.*
+import kit.core.*
+
+private fun stateHashStep(h: ULong, value: ULong): ULong = h * 31uL + value + 23uL
+
+private fun stateHashBool(value: Boolean): ULong = if (value) 13uL else 17uL
+
+// Definite validity of one component. `valid` means initialized on every
+// incoming path; `poisoned` means some path invalidated it (scope pop or an
+// invalidating event) and a definite overwrite is required before a read.
+class DefiniteValidity {
+    val valid: Boolean
+    val poisoned: Boolean
+
+    constructor fun validValue(): DefiniteValidity = DefiniteValidity {
+        valid = true,
+        poisoned = false
+    }
+
+    constructor fun uninitialized(): DefiniteValidity = DefiniteValidity {
+        valid = false,
+        poisoned = false
+    }
+
+    constructor fun poisonedValue(): DefiniteValidity = DefiniteValidity {
+        valid = false,
+        poisoned = true
+    }
+
+    constructor fun of(
+        validValue: Boolean, poisonedValue: Boolean
+    ): DefiniteValidity = DefiniteValidity { valid = validValue, poisoned = poisonedValue }
+
+    fun isReadable(): Boolean = valid && !poisoned
+
+    fun isUninitialized(): Boolean = !valid && !poisoned
+
+    fun join(other: DefiniteValidity): DefiniteValidity =
+        DefiniteValidity.of(valid && other.valid, poisoned || other.poisoned)
+
+    fun overwrite(): DefiniteValidity = DefiniteValidity.validValue()
+
+    operator fun equals(other: DefiniteValidity): Boolean =
+        valid == other.valid && poisoned == other.poisoned
+
+    override fun hashCode(): ULong {
+        var h = stateHashBool(valid)
+        return stateHashStep(h, stateHashBool(poisoned))
+    }
+
+    fun render(): String =
+        if (valid && !poisoned) "valid" else if (poisoned) "poisoned" else "uninitialized"
+
+    override fun toString(): String = render()
+}
+
+class ValidityEntry(val path: RegionPath, val validity: DefiniteValidity) {
+    fun compareTo(other: ValidityEntry): Ordering = path.compareTo(other.path)
+
+    operator fun equals(other: ValidityEntry): Boolean =
+        path == other.path && validity == other.validity
+
+    override fun hashCode(): ULong = stateHashStep(path.hashCode(), validity.hashCode())
+
+    fun render(): String = path.render() + ":" + validity.render()
+
+    override fun toString(): String = render()
+}
+
+// Canonical component validity map. Missing paths are uninitialized; explicit
+// uninitialized entries are omitted so equality is canonical.
+class ValidityMap {
+    private val items: ArrayList<ValidityEntry>
+
+    constructor fun empty(): ValidityMap = ValidityMap { items = ArrayList<ValidityEntry>() }
+
+    constructor fun of(entries: List<ValidityEntry>): ValidityMap {
+        val sorted = ArrayList<ValidityEntry>()
+        for (entry in entries) sorted.add(entry)
+        sorted.sortWith { a, b -> a.compareTo(b) }
+        val merged = ArrayList<ValidityEntry>()
+        var i = 0
+        while (i < sorted.size()) {
+            val path = sorted[i].path
+            var validity = sorted[i].validity
+            var j = i + 1
+            while (j < sorted.size() && sorted[j].path == path) {
+                validity = validity.join(sorted[j].validity)
+                j++
+            }
+            if (!validity.isUninitialized()) merged.add(ValidityEntry(path, validity))
+            i = j
+        }
+        return ValidityMap { items = merged }
+    }
+
+    fun entries(): ArrayList<ValidityEntry> {
+        val out = ArrayList<ValidityEntry>()
+        out.addAll(items)
+        return out
+    }
+
+    fun isEmpty(): Boolean = items.isEmpty()
+
+    fun get(path: RegionPath): DefiniteValidity {
+        for (item in items) if (item.path == path) return item.validity
+        return DefiniteValidity.uninitialized()
+    }
+
+    fun set(path: RegionPath, validity: DefiniteValidity): ValidityMap {
+        val entries = ArrayList<ValidityEntry>()
+        for (item in items) if (item.path != path) entries.add(item)
+        entries.add(ValidityEntry(path, validity))
+        return ValidityMap.of(entries)
+    }
+
+    fun initialize(path: RegionPath): ValidityMap = set(path, DefiniteValidity.validValue())
+
+    fun poison(path: RegionPath): ValidityMap = set(path, DefiniteValidity.poisonedValue())
+
+    fun removeSubtree(path: RegionPath): ValidityMap {
+        val entries = ArrayList<ValidityEntry>()
+        for (item in items) {
+            if (path.isPrefixOf(item.path)) continue
+            entries.add(item)
+        }
+        return ValidityMap.of(entries)
+    }
+
+    fun readAllowed(path: RegionPath): Boolean = get(path).isReadable()
+
+    // Join: intersection of definite validity and union of may-poison. A path
+    // valid on one side and missing on the other is not definitely valid.
+    fun join(other: ValidityMap): ValidityMap {
+        val paths = ArrayList<RegionPath>()
+        for (item in items) paths.add(item.path)
+        for (item in other.items) paths.add(item.path)
+        paths.sortWith { a, b -> a.compareTo(b) }
+        val entries = ArrayList<ValidityEntry>()
+        for (path in paths) {
+            if (!entries.isEmpty() && entries.last().path == path) continue
+            val joined = get(path).join(other.get(path))
+            if (!joined.isUninitialized()) entries.add(ValidityEntry(path, joined))
+        }
+        return ValidityMap.of(entries)
+    }
+
+    operator fun equals(other: ValidityMap): Boolean {
+        if (items.size() != other.items.size()) return false
+        for (i in 0..<items.size()) if (items[i] != other.items[i]) return false
+        return true
+    }
+
+    override fun hashCode(): ULong {
+        var h = 61uL
+        for (item in items) h = stateHashStep(h, item.hashCode())
+        return h
+    }
+
+    fun render(): String {
+        val sb = StringBuilder()
+        sb.append("{")
+        for (i in 0..<items.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(items[i].render())
+        }
+        sb.append("}")
+        return sb.toString()
+    }
+
+    override fun toString(): String = render()
+}
+
+// One tracked value/component state: per-component origins (may-set) plus
+// per-component definite validity/poison.
+class ValueState {
+    val origins: ComponentOrigins
+    val validity: ValidityMap
+
+    constructor fun empty(): ValueState = ValueState {
+        origins = ComponentOrigins.empty(),
+        validity = ValidityMap.empty()
+    }
+
+    constructor fun of(
+        originMap: ComponentOrigins, validityMap: ValidityMap
+    ): ValueState = ValueState { origins = originMap, validity = validityMap }
+
+    // Convenience for an independent initialized scalar root.
+    constructor fun independent(): ValueState =
+        ValueState.of(ComponentOrigins.empty(), ValidityMap.empty().initialize(RegionPath.root()))
+
+    fun readable(path: RegionPath): Boolean = validity.readAllowed(path)
+
+    // May-origins union and definite validity intersection.
+    fun join(other: ValueState): ValueState =
+        ValueState.of(origins.join(other.origins), validity.join(other.validity))
+
+    // Overwrite the component at `path` strongly: replace its origins, drop
+    // descendants in both maps, and mark it valid (clearing poison).
+    fun overwrite(path: RegionPath, newOrigins: OriginSet): ValueState {
+        val nextOrigins = origins.replace(path, newOrigins)
+        val nextValidity = validity.removeSubtree(path).initialize(path)
+        return ValueState.of(nextOrigins, nextValidity)
+    }
+
+    // Whole-value replacement with component origins; all supplied components
+    // and the root become valid and any prior poison is cleared.
+    fun overwriteComponents(components: ComponentOrigins): ValueState {
+        var nextValidity = ValidityMap.empty().initialize(RegionPath.root())
+        for (entry in components.entries()) nextValidity = nextValidity.initialize(entry.path)
+        return ValueState.of(components, nextValidity)
+    }
+
+    fun poisonAll(): ValueState {
+        val paths = collectComponentPaths(origins, validity)
+        if (paths.isEmpty()) paths.add(RegionPath.root())
+        var nextValidity = validity
+        for (path in paths) nextValidity = nextValidity.poison(path)
+        return ValueState.of(origins, nextValidity)
+    }
+
+    // Poison every component whose origins depend on a local storage scope
+    // equal to `scope` or a descendant of it.
+    fun poisonDependentOn(scope: Int, scopes: ScopeTree): ValueState {
+        val paths = collectComponentPaths(origins, validity)
+        var nextValidity = validity
+        for (path in paths) {
+            if (dependsOnScope(origins.originsAt(path), scope, scopes)) {
+                nextValidity = nextValidity.poison(path)
+            }
+        }
+        return ValueState.of(origins, nextValidity)
+    }
+
+    operator fun equals(other: ValueState): Boolean =
+        origins == other.origins && validity == other.validity
+
+    override fun hashCode(): ULong = stateHashStep(origins.hashCode(), validity.hashCode())
+
+    fun render(): String =
+        "state(origins=" + origins.render() + ", validity=" + validity.render() + ")"
+
+    override fun toString(): String = render()
+}
+
+private fun addPathUnique(paths: ArrayList<RegionPath>, path: RegionPath) {
+    for (existing in paths) if (existing == path) return
+    paths.add(path)
+}
+
+private fun collectComponentPaths(
+    origins: ComponentOrigins, validity: ValidityMap
+): ArrayList<RegionPath> {
+    val paths = ArrayList<RegionPath>()
+    for (entry in origins.entries()) addPathUnique(paths, entry.path)
+    for (entry in validity.entries()) addPathUnique(paths, entry.path)
+    paths.sortWith { a, b -> a.compareTo(b) }
+    return paths
+}
+
+private fun dependsOnScope(origins: OriginSet, scope: Int, scopes: ScopeTree): Boolean {
+    for (origin in origins.list()) {
+        if (origin.isLocal() && scopes.contains(scope, origin.scopeIndex())) return true
+    }
+    return false
+}
+
+// A storage place (usually a root register/local) and its current value state.
+class Binding(val place: RegionPlace, val value: ValueState) {
+    fun compareTo(other: Binding): Ordering = place.compareTo(other.place)
+
+    operator fun equals(other: Binding): Boolean = place == other.place && value == other.value
+
+    override fun hashCode(): ULong = stateHashStep(place.hashCode(), value.hashCode())
+
+    fun render(): String = place.render() + "=" + value.render()
+
+    override fun toString(): String = render()
+}
+
+// A map of tracked storage bindings for one abstract state.
+class RegionState {
+    private val items: ArrayList<Binding>
+
+    constructor fun empty(): RegionState = RegionState { items = ArrayList<Binding>() }
+
+    constructor fun of(bindings: List<Binding>): RegionState {
+        val sorted = ArrayList<Binding>()
+        for (binding in bindings) sorted.add(binding)
+        sorted.sortWith { a, b -> a.compareTo(b) }
+        val merged = ArrayList<Binding>()
+        var i = 0
+        while (i < sorted.size()) {
+            val place = sorted[i].place
+            var value = sorted[i].value
+            var j = i + 1
+            while (j < sorted.size() && sorted[j].place == place) {
+                value = value.join(sorted[j].value)
+                j++
+            }
+            merged.add(Binding(place, value))
+            i = j
+        }
+        return RegionState { items = merged }
+    }
+
+    fun entries(): ArrayList<Binding> {
+        val out = ArrayList<Binding>()
+        out.addAll(items)
+        return out
+    }
+
+    fun isEmpty(): Boolean = items.isEmpty()
+
+    fun lookup(place: RegionPlace): ValueState? {
+        for (item in items) if (item.place == place) return item.value
+        return null
+    }
+
+    fun bind(place: RegionPlace, value: ValueState): RegionState {
+        val out = ArrayList<Binding>()
+        for (item in items) if (item.place != place) out.add(item)
+        out.add(Binding(place, value))
+        return RegionState.of(out)
+    }
+
+    fun readAllowed(place: RegionPlace, path: RegionPath): Boolean {
+        val value = lookup(place) ?: return false
+        return value.readable(path)
+    }
+
+    fun join(other: RegionState): RegionState {
+        val places = ArrayList<RegionPlace>()
+        for (item in items) places.add(item.place)
+        for (item in other.items) places.add(item.place)
+        places.sortWith { a, b -> a.compareTo(b) }
+        val out = ArrayList<Binding>()
+        for (place in places) {
+            if (!out.isEmpty() && out.last().place == place) continue
+            val a = lookup(place) ?: ValueState.empty()
+            val b = other.lookup(place) ?: ValueState.empty()
+            out.add(Binding(place, a.join(b)))
+        }
+        return RegionState.of(out)
+    }
+
+    // Popping `scope`: invalidate storage in that scope (and descendants) and
+    // poison every component whose origins depend on a local origin there.
+    // Bindings remain present carrying poison until a definite overwrite.
+    fun popScope(scope: Int, scopes: ScopeTree): RegionState {
+        val out = ArrayList<Binding>()
+        for (item in items) {
+            var value = item.value
+            if (item.place.isLocal() && scopes.contains(scope, item.place.scopeIndex())) {
+                value = value.poisonAll()
+            }
+            value = value.poisonDependentOn(scope, scopes)
+            out.add(Binding(item.place, value))
+        }
+        return RegionState.of(out)
+    }
+
+    operator fun equals(other: RegionState): Boolean {
+        if (items.size() != other.items.size()) return false
+        for (i in 0..<items.size()) if (items[i] != other.items[i]) return false
+        return true
+    }
+
+    override fun hashCode(): ULong {
+        var h = 67uL
+        for (item in items) h = stateHashStep(h, item.hashCode())
+        return h
+    }
+
+    fun render(): String {
+        val sb = StringBuilder()
+        sb.append("state{")
+        for (i in 0..<items.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(items[i].render())
+        }
+        sb.append("}")
+        return sb.toString()
+    }
+
+    override fun toString(): String = render()
+}
+
+// Check every dependency origin against every possible destination place
+// (Cartesian product), using the current lexical + declared relations.
+fun checkStore(
+    origins: OriginSet, destinations: PlaceSet, relations: RegionRelations
+): ArrayList<String> {
+    val errors = ArrayList<String>()
+    for (origin in origins.list()) {
+        for (destination in destinations.list()) {
+            if (!relations.outlivesOrigin(origin, destination)) {
+                errors.add("store of ${origin.render()} does not outlive ${destination.render()}")
+            }
+        }
+    }
+    errors.sortWith { a, b -> a.compareTo(b) }
+    return errors
+}
+
+// A store through an unknown/unbounded alias can only be accepted when the
+// stored value has no lifetime dependencies (for example a scalar store).
+fun checkStoreThrough(
+    aliases: AliasSet, origins: OriginSet, relations: RegionRelations
+): ArrayList<String> {
+    if (!aliases.isUnknown()) return checkStore(origins, aliases.targets(), relations)
+    val errors = ArrayList<String>()
+    if (!origins.isEmpty()) {
+        for (origin in origins.list()) {
+            errors.add("unbounded write of lifetime-bearing origin ${origin.render()}")
+        }
+    }
+    errors.sortWith { a, b -> a.compareTo(b) }
+    return errors
+}
+
+// View layout helpers used by structured-transfer tests and later lowering:
+// hidden field 0 is the managed owner; fields 1 (offset) and 2 (length) are
+// scalar bounds and add no origins. A slice/read-only conversion propagates
+// only the owner component and yields fresh empty scalar bounds.
+fun regionViewOwnerPath(): RegionPath = RegionPath.root().field(0)
+
+fun regionViewOffsetPath(): RegionPath = RegionPath.root().field(1)
+
+fun regionViewLengthPath(): RegionPath = RegionPath.root().field(2)
+
+fun regionViewComponents(ownerOrigins: OriginSet): ComponentOrigins {
+    val entries = ArrayList<ComponentOriginEntry>()
+    entries.add(ComponentOriginEntry(regionViewOwnerPath(), ownerOrigins))
+    entries.add(ComponentOriginEntry(regionViewOffsetPath(), OriginSet.empty()))
+    entries.add(ComponentOriginEntry(regionViewLengthPath(), OriginSet.empty()))
+    return ComponentOrigins.of(entries)
+}
+
+fun regionViewOwnerOrigins(view: ComponentOrigins): OriginSet =
+    view.originsAt(regionViewOwnerPath())
+
+fun regionSliceView(view: ComponentOrigins): ComponentOrigins =
+    regionViewComponents(regionViewOwnerOrigins(view))
+
+fun regionReadOnlyView(view: ComponentOrigins): ComponentOrigins =
+    regionViewComponents(regionViewOwnerOrigins(view))

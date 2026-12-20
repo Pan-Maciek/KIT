@@ -1,0 +1,812 @@
+// Pure model tests for compiler/regions/ (M0 of scoped-types-s1-s2-plan.md).
+// These construct records directly; they do not encode images or run the IR
+// verifier yet.
+
+import kit.collection.*
+import kit.core.*
+import kit.test.*
+
+private fun one(o: Origin): OriginSet = OriginSet.one(o)
+
+private fun two(a: Origin, b: Origin): OriginSet {
+    val list = ArrayList<Origin>()
+    list.add(a)
+    list.add(b)
+    return OriginSet.of(list)
+}
+
+private fun three(a: Origin, b: Origin, c: Origin): OriginSet {
+    val list = ArrayList<Origin>()
+    list.add(a)
+    list.add(b)
+    list.add(c)
+    return OriginSet.of(list)
+}
+
+private fun fieldPath(index: Int): RegionPath = RegionPath.root().field(index)
+
+private fun entry(path: RegionPath, origins: OriginSet): ComponentOriginEntry =
+    ComponentOriginEntry(path, origins)
+
+private fun requirementList(
+    requirements: List<OutlivesRequirement>
+): ArrayList<OutlivesRequirement> {
+    val out = ArrayList<OutlivesRequirement>()
+    out.addAll(requirements)
+    return out
+}
+
+private fun obligationList(obligations: List<OutlivesObligation>): ArrayList<OutlivesObligation> {
+    val out = ArrayList<OutlivesObligation>()
+    out.addAll(obligations)
+    return out
+}
+
+@Test
+fun regionsCanonicalPathsAndOrdering() {
+    val root = RegionPath.root()
+    val p0 = root.field(0)
+    val p01 = p0.field(1)
+    val p1 = root.field(1)
+    assertTrue(root.isEmpty() && root.size() == 0, "root path is empty")
+    assertTrue(p01.size() == 2 && p01.fieldAt(1) == 1 && p01.fieldAt(0) == 0, "path fields")
+    assertTrue(root.render() == "$" && p01.render() == "$.0.1", "path rendering")
+    assertTrue(p0.isPrefixOf(p01) && p0.isProperPrefixOf(p01), "path prefix")
+    assertTrue(!p01.isPrefixOf(p0) && !p0.isPrefixOf(p1), "path non-prefix")
+    assertTrue(p0.overlaps(p01) && !p0.overlaps(p1), "path overlap")
+    assertTrue(p01.parent() == p0 && root.parent() == null, "path parent")
+    assertTrue(p01.relativeTo(p0) == p1, "path relative suffix")
+    assertTrue(
+        root.compareTo(p0) == Ordering.Less && p0.compareTo(p01) == Ordering.Less &&
+            p01.compareTo(p1) == Ordering.Less, "canonical lexicographic path ordering"
+    )
+
+    val input1 = Origin.input(1, p0)
+    val input0 = Origin.input(0, p1)
+    val place0 = Origin.place(0, root)
+    val managed = Origin.managed()
+    val local = Origin.local(2, 3, p01)
+    val opaque = Origin.opaque()
+    assertTrue(
+        input1.render() == "input(1)$.0" && place0.render() == "place(0)$" &&
+            local.render() == "local(2:3)$.0.1" && managed.render() == "managed" &&
+            opaque.render() == "opaque", "origin rendering"
+    )
+    val raw = ArrayList<Origin>()
+    raw.add(input1)
+    raw.add(input0)
+    raw.add(place0)
+    raw.add(input1)
+    raw.add(managed)
+    val canonical = OriginSet.of(raw)
+    assertTrue(canonical.size() == 4, "origin set deduplicates")
+    val sorted = canonical.list()
+    assertTrue(
+        sorted[0] == input0 && sorted[1] == input1 && sorted[2] == place0 && sorted[3] == managed,
+        "origin set sorts by kind, index, scope and path"
+    )
+    val sameList = ArrayList<Origin>()
+    sameList.add(managed)
+    sameList.add(place0)
+    sameList.add(input1)
+    sameList.add(input0)
+    val same = OriginSet.of(sameList)
+    assertTrue(
+        canonical == same && canonical.hashCode() == same.hashCode(), "structural origin equality"
+    )
+    assertTrue(
+        canonical.render() == "{input(0)$.1, input(1)$.0, place(0)$, managed}",
+        "canonical origin formatting"
+    )
+    assertTrue(
+        !OriginSet.empty().contains(managed) && canonical != OriginSet.empty(), "empty origin set"
+    )
+
+    val entries = ArrayList<ComponentOriginEntry>()
+    entries.add(entry(p1, one(input1)))
+    entries.add(entry(p0, one(input0)))
+    entries.add(entry(p1, one(place0)))
+    val components = ComponentOrigins.of(entries)
+    assertTrue(components.size() == 2, "component map deduplicates paths")
+    assertTrue(
+        components.entries()[0].path == p0 && components.entries()[1].path == p1,
+        "component paths sorted"
+    )
+    assertTrue(
+        components.entries()[1].origins == two(input1, place0), "duplicate path origins unioned"
+    )
+}
+
+@Test
+fun regionsOutlivesAndRelations() {
+    val scopes = ScopeTree.root().addLexical(0).addLexical(1).addLexical(0)
+    assertTrue(scopes.size() == 4 && scopes.kind(0) == ScopeKind.Frame, "scope tree root")
+    assertTrue(scopes.contains(0, 2) && scopes.isAncestor(0, 1), "scope ancestor")
+    assertTrue(scopes.contains(2, 2) && scopes.contains(1, 1), "scope reflexive containment")
+    assertTrue(!scopes.contains(2, 1), "child scope does not contain parent")
+    assertTrue(!scopes.isAncestor(1, 3), "sibling scopes are unrelated")
+    assertTrue(scopes.depth(2) == 2 && scopes.parentId(2) == 1, "scope depth and parent")
+
+    val relations = RegionRelations.lexical(scopes)
+    val root = RegionPath.root()
+    val target = root.field(0)
+    val innerDestination = RegionPlace.local(2, 0, target)
+    val outerDestination = RegionPlace.local(1, 0, target)
+
+    assertTrue(
+        relations.outlivesOrigin(Origin.local(1, 9, root), innerDestination),
+        "outer local outlives inner destination"
+    )
+    assertTrue(
+        !relations.outlivesOrigin(Origin.local(2, 9, root), outerDestination),
+        "inner local does not outlive outer destination"
+    )
+    assertTrue(
+        relations.outlivesOrigin(Origin.input(0, root), innerDestination),
+        "caller input outlives callee frame"
+    )
+    assertTrue(
+        relations.outlivesOrigin(Origin.place(0, root), innerDestination),
+        "caller place outlives callee frame"
+    )
+    assertTrue(
+        !relations.outlivesOrigin(Origin.local(1, 9, root), RegionPlace.parameter(1, root)),
+        "local storage does not outlive caller storage"
+    )
+    assertTrue(
+        relations.outlivesOrigin(Origin.managed(), RegionPlace.parameter(1, root)),
+        "managed owner outlives every destination"
+    )
+    assertTrue(
+        !relations.outlivesOrigin(Origin.opaque(), innerDestination),
+        "opaque provenance has no ordering"
+    )
+
+    val p1 = RegionPlace.parameter(1, root)
+    val p2 = RegionPlace.parameter(2, root)
+    assertTrue(
+        !relations.outlivesOrigin(Origin.place(0, root), p1),
+        "unrelated caller places have no ordering"
+    )
+    assertTrue(
+        !relations.outlivesOrigin(Origin.input(0, root), p1),
+        "unrelated caller inputs have no ordering"
+    )
+    assertTrue(
+        relations.outlivesOrigin(Origin.place(1, root), p1), "same caller parameter root is ordered"
+    )
+    assertTrue(
+        !relations.outlivesOrigin(Origin.place(1, root), p2),
+        "different caller parameter roots are unrelated"
+    )
+
+    val requirements = ArrayList<OutlivesRequirement>()
+    requirements.add(OutlivesRequirement.dependencyToPlace(Origin.input(0, root), p1))
+    requirements.add(OutlivesRequirement.placeToPlace(p1, p2))
+    val declared = RegionRelations.withDeclared(scopes, requirements)
+    assertTrue(declared.outlivesOrigin(Origin.input(0, root), p1), "direct declared relation")
+    assertTrue(declared.outlivesOrigin(Origin.input(0, root), p2), "transitive declared relation")
+    assertTrue(
+        declared.outlivesOrigin(Origin.input(0, root.field(0)), p2),
+        "descendant input path covered by declared root path"
+    )
+    assertTrue(
+        !declared.outlivesOrigin(Origin.input(3, root), p2),
+        "unrelated input not implied by declaration"
+    )
+    assertTrue(!declared.outlivesOrigin(Origin.place(2, root), p1), "declaration is one-way")
+
+    val metObligation = OutlivesObligation(Origin.input(0, root), p2)
+    val failedObligation = OutlivesObligation(Origin.place(2, root), p1)
+    val obligations = ArrayList<OutlivesObligation>()
+    obligations.add(metObligation)
+    obligations.add(failedObligation)
+    val unmet = declared.unmet(obligations)
+    assertTrue(unmet.size() == 1 && unmet[0] == failedObligation, "unmet obligation filtered")
+    assertTrue(declared.met(metObligation), "met obligation accepted")
+}
+
+@Test
+fun regionsSubstitutionAndInstantiation() {
+    val root = RegionPath.root()
+    val p0 = root.field(0)
+    val p2 = root.field(2)
+    val p4 = root.field(4)
+    val callerOrigin = Origin.input(5, root.field(3))
+    val refContentsOrigin = Origin.input(6, root)
+
+    val actualPlace = RegionPlace.parameter(2, p4)
+    val actuals = ArrayList<ActualArgument>()
+    actuals.add(ActualArgument.value(ComponentOrigins.single(p0, one(callerOrigin))))
+    actuals.add(
+        ActualArgument.reference(actualPlace, ComponentOrigins.single(p2, one(refContentsOrigin)))
+    )
+
+    val modes = ArrayList<ParamMode>()
+    modes.add(ParamMode.Value)
+    modes.add(ParamMode.ReadOnlyRef)
+    val resultEntries = ArrayList<ComponentOriginEntry>()
+    resultEntries.add(entry(root.field(0), one(Origin.input(0, p0))))
+    resultEntries.add(entry(root.field(1), one(Origin.place(1, p2))))
+    val results = ComponentOrigins.of(resultEntries)
+    val requirements = ArrayList<OutlivesRequirement>()
+    requirements.add(
+        OutlivesRequirement.dependencyToPlace(Origin.input(0, p0), RegionPlace.parameter(1, root))
+    )
+    val summary =
+        RegionSummary.inferredWithRequirements(modes, results, WriteMap.empty(), requirements)
+    val instantiated = instantiateSummary(summary, actuals)
+    assertTrue(instantiated.errors.isEmpty(), "no substitution errors: " + instantiated.render())
+    assertTrue(
+        instantiated.results.originsAt(root.field(0)) == one(callerOrigin),
+        "by-value input substituted with actual component origins"
+    )
+    val expectedPlaceOrigin = Origin.place(2, p4.append(p2))
+    assertTrue(
+        instantiated.results.originsAt(root.field(1)) == one(expectedPlaceOrigin),
+        "byref place origin projected onto actual caller place"
+    )
+    assertTrue(
+        instantiated.obligations.size() == 1 &&
+            instantiated.obligations[0].source == callerOrigin &&
+            instantiated.obligations[0].destination == actualPlace,
+        "requirement source/destination substituted"
+    )
+
+    val reqPlaceSource = ArrayList<OutlivesRequirement>()
+    reqPlaceSource.add(
+        OutlivesRequirement.placeToPlace(
+            RegionPlace.parameter(1, p2), RegionPlace.parameter(1, root)
+        )
+    )
+    val placeSourceSummary = RegionSummary.inferredWithRequirements(
+        modes, ComponentOrigins.single(root, one(Origin.place(1, p2))), WriteMap.empty(),
+        reqPlaceSource
+    )
+    val placeInstantiated = instantiateSummary(placeSourceSummary, actuals)
+    assertTrue(placeInstantiated.errors.isEmpty(), "place source substitution")
+    assertTrue(
+        placeInstantiated.obligations.size() == 1 &&
+            placeInstantiated.obligations[0].source == expectedPlaceOrigin &&
+            placeInstantiated.obligations[0].destination == actualPlace,
+        "place requirement projects through actual place"
+    )
+
+    val wrongActuals = ArrayList<ActualArgument>()
+    wrongActuals.add(ActualArgument.reference(actualPlace, ComponentOrigins.empty()))
+    wrongActuals.add(ActualArgument.reference(actualPlace, ComponentOrigins.empty()))
+    val wrong = instantiateSummary(summary, wrongActuals)
+    assertTrue(!wrong.errors.isEmpty(), "parameter mode mismatch reported")
+}
+
+@Test
+fun regionsIndependentComponentsAndViews() {
+    val root = RegionPath.root()
+    val f0 = root.field(0)
+    val f1 = root.field(1)
+    val f2 = root.field(2)
+    val a = Origin.input(0, root)
+    val b = Origin.input(1, root)
+    val c = Origin.place(0, root)
+
+    val fields = ArrayList<OriginSet>()
+    fields.add(one(a))
+    fields.add(one(b))
+    fields.add(OriginSet.empty())
+    val aggregate = ComponentOrigins.fields(fields)
+    assertTrue(
+        aggregate.size() == 3 && aggregate.originsAt(f0) == one(a) &&
+            aggregate.originsAt(f1) == one(b) && aggregate.originsAt(f2).isEmpty(),
+        "aggregate fields are independent components"
+    )
+    assertTrue(aggregate.originsAt(root) == two(a, b), "whole aggregate unions components")
+    val replaced = aggregate.replace(f0, one(c))
+    assertTrue(
+        replaced.originsAt(f0) == one(c) && replaced.originsAt(f1) == one(b),
+        "replacing one component leaves siblings independent"
+    )
+    assertTrue(replaced.originsAt(root) == two(b, c), "aggregate union after replacement")
+    assertTrue(
+        !aggregate.allOrigins().contains(Origin.local(0, 0, root)),
+        "constructing a plain aggregate adds no local dependency"
+    )
+
+    val rootOnly = ComponentOrigins.single(root, one(a))
+    assertTrue(
+        rootOnly.originsAt(f0) == one(Origin.input(0, f0)),
+        "projecting from ancestor entry refines the origin path"
+    )
+    assertTrue(
+        rootOnly.originsAt(f2.field(1)) == one(Origin.input(0, f2.field(1))),
+        "nested projection refines the origin path"
+    )
+
+    val joined = aggregate.join(replaced)
+    assertTrue(
+        joined.originsAt(f0) == two(a, c) && joined.originsAt(f1) == one(b),
+        "join unions may-origins per component"
+    )
+    val parentOnly = ComponentOrigins.single(root, one(a))
+    val childOnly = ComponentOrigins.single(f0, one(c))
+    val mixedJoin = parentOnly.join(childOnly)
+    assertTrue(
+        mixedJoin.originsAt(f0) == two(Origin.input(0, f0), c) &&
+            mixedJoin.originsAt(f1) == one(Origin.input(0, f1)),
+        "join refines a parent entry against an explicit child entry on the other branch"
+    )
+
+    val owner = Origin.input(0, root)
+    val view = regionViewComponents(one(owner))
+    assertTrue(regionViewOwnerOrigins(view) == one(owner), "view owner component origins")
+    assertTrue(
+        view.originsAt(regionViewOffsetPath()).isEmpty() &&
+            view.originsAt(regionViewLengthPath()).isEmpty(), "scalar bounds add no origins"
+    )
+    val weirdEntries = ArrayList<ComponentOriginEntry>()
+    weirdEntries.add(entry(regionViewOwnerPath(), one(owner)))
+    weirdEntries.add(entry(regionViewOffsetPath(), one(c)))
+    weirdEntries.add(entry(regionViewLengthPath(), OriginSet.empty()))
+    val weird = ComponentOrigins.of(weirdEntries)
+    val sliced = regionSliceView(weird)
+    assertTrue(regionViewOwnerOrigins(sliced) == one(owner), "slice propagates owner origins")
+    assertTrue(
+        sliced.originsAt(regionViewOffsetPath()).isEmpty() &&
+            sliced.originsAt(regionViewLengthPath()).isEmpty(), "slice scalar bounds add no origins"
+    )
+    val readOnly = regionReadOnlyView(weird)
+    assertTrue(
+        regionViewOwnerOrigins(readOnly) == one(owner) &&
+            readOnly.originsAt(regionViewOffsetPath()).isEmpty(),
+        "mutable-to-readonly conversion preserves owner and clears scalar bounds"
+    )
+    val freshView = regionViewComponents(one(Origin.managed()))
+    assertTrue(
+        regionViewOwnerOrigins(freshView) == one(Origin.managed()),
+        "fresh managed owner travels in the view owner component"
+    )
+}
+
+@Test
+fun regionsAliasesWritesAndStoreChecks() {
+    val root = RegionPath.root()
+    val p0 = root.field(0)
+    val p1 = root.field(1)
+    val placeA = RegionPlace.parameter(1, root)
+    val dest1 = RegionPlace.parameter(2, p0)
+    val dest2 = RegionPlace.parameter(2, p1)
+    val localPlace = RegionPlace.localRoot(1, 0)
+
+    val rawPlaces = ArrayList<RegionPlace>()
+    rawPlaces.add(dest2)
+    rawPlaces.add(placeA)
+    rawPlaces.add(dest2)
+    rawPlaces.add(localPlace)
+    val places = PlaceSet.of(rawPlaces)
+    assertTrue(
+        places.size() == 3 && places.list()[0] == placeA && places.list()[1] == dest2 &&
+            places.list()[2] == localPlace, "destination set sorted and deduplicated"
+    )
+
+    val aliases = AliasSet.single(placeA).union(AliasSet.single(dest2))
+    assertTrue(
+        !aliases.isUnknown() && aliases.targets().size() == 2 &&
+            aliases.targets().contains(placeA) && aliases.targets().contains(dest2),
+        "alias set union"
+    )
+    val projectedAliases = aliases.project(p0)
+    assertTrue(
+        projectedAliases.targets().contains(placeA.project(p0)) &&
+            projectedAliases.targets().contains(dest2.project(p0)), "alias projection"
+    )
+    assertTrue(
+        AliasSet.single(placeA).overlaps(AliasSet.single(placeA.field(0))),
+        "overlapping places alias"
+    )
+    assertTrue(
+        !AliasSet.single(placeA.field(0)).overlaps(AliasSet.single(placeA.field(1))),
+        "distinct sibling fields do not alias"
+    )
+    assertTrue(AliasSet.unknownAlias().overlaps(aliases), "unknown alias overlaps anything")
+
+    val originA = Origin.input(0, root)
+    val originB = Origin.input(1, root)
+    val originC = Origin.input(2, root)
+    var writes = WriteMap.empty()
+    writes = writes.applyStore(PlaceSet.single(dest1), one(originA))
+    assertTrue(writes.exact(dest1) == one(originA), "single destination write recorded")
+    writes = writes.applyStore(PlaceSet.single(dest1), one(originB))
+    assertTrue(writes.exact(dest1) == one(originB), "unique destination updated strongly")
+    val targetPlaces = ArrayList<RegionPlace>()
+    targetPlaces.add(dest1)
+    targetPlaces.add(dest2)
+    val targets = PlaceSet.of(targetPlaces)
+    writes = writes.applyStore(targets, one(originC))
+    assertTrue(
+        writes.exact(dest1) == two(originB, originC) && writes.exact(dest2) == one(originC),
+        "multiple destinations updated weakly"
+    )
+
+    val left = WriteMap.empty().recordWeak(dest1, one(originA))
+    val right =
+        WriteMap.empty().recordWeak(dest1, one(originC)).recordWeak(dest2, OriginSet.empty())
+    val joined = left.weakJoin(right)
+    assertTrue(
+        joined.exact(dest1) == two(originA, originC) && joined.exact(dest2) == OriginSet.empty(),
+        "weak join unions possible write origins"
+    )
+
+    val old = WriteMap.empty().recordWeak(dest1.field(0), one(originA))
+    val replacement = old.recordReplacement(dest1, ComponentOrigins.single(p1, one(originB)))
+    assertTrue(
+        replacement.exact(dest1.field(0)) == null &&
+            replacement.exact(dest1.field(1)) == one(originB),
+        "whole-value replacement drops old component writes"
+    )
+    val independent = old.recordReplacement(dest1, ComponentOrigins.empty())
+    assertTrue(
+        independent.exact(dest1) == OriginSet.empty() && independent.exact(dest1.field(0)) == null,
+        "replacement by an independent value records an empty-origin write"
+    )
+
+    val scopes = ScopeTree.root().addLexical(0).addLexical(1)
+    val relations = RegionRelations.lexical(scopes)
+    val outerDestination = RegionPlace.local(1, 1, root)
+    val innerDestination = RegionPlace.local(2, 2, root)
+    assertTrue(
+        checkStore(
+            one(Origin.local(1, 0, root)), PlaceSet.single(innerDestination), relations
+        ).isEmpty(), "outer local may be stored into inner destination"
+    )
+    assertTrue(
+        checkStore(
+            one(Origin.local(2, 0, root)), PlaceSet.single(outerDestination), relations
+        ).size() == 1, "inner local cannot be stored into outer destination"
+    )
+    assertTrue(
+        checkStore(
+            one(Origin.managed()), PlaceSet.single(RegionPlace.parameter(3, root)), relations
+        ).isEmpty(), "managed owner needs no lexical outlives proof"
+    )
+    assertTrue(
+        checkStoreThrough(AliasSet.unknownAlias(), OriginSet.empty(), relations).isEmpty(),
+        "scalar store through an unknown alias is legal"
+    )
+    assertTrue(
+        checkStoreThrough(
+            AliasSet.unknownAlias(), one(Origin.local(1, 0, root)), relations
+        ).size() == 1, "lifetime-bearing store through an unknown alias is rejected"
+    )
+    val unbounded = AliasSet.single(RegionPlace.parameter(3, root)).union(AliasSet.unknownAlias())
+    assertTrue(
+        checkStoreThrough(unbounded, one(Origin.input(0, root)), relations).size() == 1,
+        "unbounded alias write of caller-dependent value is rejected"
+    )
+
+    val modes = ArrayList<ParamMode>()
+    modes.add(ParamMode.MutableRef)
+    modes.add(ParamMode.MutableRef)
+    val writeEntries = ArrayList<WriteEntry>()
+    writeEntries.add(WriteEntry(RegionPlace.parameter(0, root), one(Origin.input(0, root))))
+    writeEntries.add(WriteEntry(RegionPlace.parameter(1, root), one(Origin.input(1, root))))
+    val writeSummary =
+        RegionSummary.inferred(modes, ComponentOrigins.empty(), WriteMap.of(writeEntries))
+    val callerPlace = RegionPlace.parameter(4, root)
+    val actuals = ArrayList<ActualArgument>()
+    actuals.add(ActualArgument.reference(callerPlace, ComponentOrigins.single(root, one(originA))))
+    actuals.add(ActualArgument.reference(callerPlace, ComponentOrigins.single(root, one(originB))))
+    val repeated = instantiateSummary(writeSummary, actuals)
+    assertTrue(repeated.errors.isEmpty(), "repeated actuals instantiate writes")
+    assertTrue(
+        repeated.writes.size() == 1 && repeated.writes.exact(callerPlace) == two(originA, originB),
+        "repeated actuals merge writes to one caller destination"
+    )
+    val overlappingActuals = ArrayList<ActualArgument>()
+    overlappingActuals.add(
+        ActualArgument.reference(callerPlace, ComponentOrigins.single(root, one(originA)))
+    )
+    overlappingActuals.add(
+        ActualArgument.reference(callerPlace.field(0), ComponentOrigins.single(root, one(originB)))
+    )
+    val overlapping = instantiateSummary(writeSummary, overlappingActuals)
+    assertTrue(overlapping.errors.isEmpty(), "overlapping actuals instantiate writes")
+    assertTrue(
+        overlapping.writes.exact(callerPlace) == one(originA) &&
+            overlapping.writes.exact(callerPlace.field(0)) == one(originB) &&
+            overlapping.writes.destinations().overlaps(PlaceSet.single(callerPlace)),
+        "overlapping receiver/argument destination paths are retained"
+    )
+}
+
+@Test
+fun regionsSummaryBoundsAndChecks() {
+    val root = RegionPath.root()
+    val f0 = root.field(0)
+    val f1 = root.field(1)
+    val o0 = Origin.input(0, root)
+    val o1 = Origin.input(1, root)
+    val o0Field = Origin.input(0, f0)
+
+    val bound = ResultBounds.empty().borrow(root, 0, root)
+    val allowed = ComponentOrigins.single(f0, one(o0Field))
+    assertTrue(
+        bound.violations(allowed).isEmpty(), "descendant input origin allowed by input root path"
+    )
+    assertTrue(bound.allows(f0, o0Field), "result bound path prefix allows descendant component")
+    assertTrue(!bound.allows(root, Origin.input(1, root)), "wrong input parameter rejected")
+    assertTrue(
+        bound.violations(ComponentOrigins.single(f0, one(Origin.input(1, root)))).size() == 1,
+        "extra input origin rejected"
+    )
+    assertTrue(
+        bound.violations(ComponentOrigins.single(root, one(Origin.managed()))).size() == 1,
+        "named input bound rejects fresh managed owner"
+    )
+    assertTrue(
+        bound.violations(ComponentOrigins.single(root, one(Origin.opaque()))).size() == 1,
+        "opaque provenance rejected at summary boundary"
+    )
+    assertTrue(
+        bound.violations(ComponentOrigins.single(root, one(Origin.local(1, 0, root)))).size() == 1,
+        "local origin cannot escape in a result"
+    )
+
+    val fresh = ResultBounds.empty().freshOwner(root)
+    assertTrue(
+        fresh.violations(ComponentOrigins.single(root, one(Origin.managed()))).isEmpty(),
+        "fresh-owner allowance permits managed owner"
+    )
+    assertTrue(
+        fresh.violations(ComponentOrigins.single(root, one(o0))).size() == 1,
+        "bare borrows rejects named input dependency"
+    )
+
+    val fieldBound = ResultBounds.empty().borrow(f0, 0, root)
+    assertTrue(
+        fieldBound.violations(ComponentOrigins.single(f0, one(o0Field))).isEmpty(),
+        "component-specific bound allows that component"
+    )
+    assertTrue(
+        fieldBound.violations(ComponentOrigins.single(f1, one(o0Field))).size() == 1,
+        "unmentioned leaf has an empty bound"
+    )
+
+    val unionBound = ResultBounds.empty().borrow(root, 0, root).borrow(root, 1, root)
+    assertTrue(
+        unionBound.allows(root, o0) && unionBound.allows(root, o1) &&
+            !unionBound.allows(root, Origin.input(2, root)),
+        "repeated result clauses union per component"
+    )
+    assertTrue(
+        unionBound.effectiveOrigins().originsAt(root) == two(o0, o1),
+        "declared effective origins preserve every allowed input"
+    )
+    assertTrue(
+        fresh.effectiveOrigins().originsAt(root) == one(Origin.managed()),
+        "fresh-owner effective origin is managed"
+    )
+
+    val modes = ArrayList<ParamMode>()
+    modes.add(ParamMode.Value)
+    val inferred =
+        RegionSummary.inferred(modes, ComponentOrigins.single(root, one(o0)), WriteMap.empty())
+    assertTrue(
+        !inferred.declared && inferred.bounds == null &&
+            inferred.effectiveResults() == inferred.results, "inferred summary representation"
+    )
+    val sameDerived =
+        RegionSummary.inferred(modes, ComponentOrigins.single(root, one(o0)), WriteMap.empty())
+    assertTrue(
+        summaryViolations(inferred, sameDerived).isEmpty(), "equal inferred summary accepted"
+    )
+    val changedDerived =
+        RegionSummary.inferred(modes, ComponentOrigins.single(root, one(o1)), WriteMap.empty())
+    assertTrue(
+        summaryViolations(inferred, changedDerived).size() >= 1, "inferred result mismatch detected"
+    )
+
+    val emptyRequirements = ArrayList<OutlivesRequirement>()
+    val declared =
+        RegionSummary.declaredSummary(modes, unionBound, emptyRequirements, WriteMap.empty())
+    assertTrue(
+        declared.declared && declared.bounds != null &&
+            declared.effectiveResults() == unionBound.effectiveOrigins(),
+        "declared summary uses bounds"
+    )
+    val derivedSubset =
+        RegionSummary.inferred(modes, ComponentOrigins.single(root, one(o0)), WriteMap.empty())
+    assertTrue(summaryViolations(declared, derivedSubset).isEmpty(), "declared bounds allow subset")
+    val derivedExtra = RegionSummary.inferred(
+        modes, ComponentOrigins.single(root, one(Origin.input(2, root))), WriteMap.empty()
+    )
+    assertTrue(
+        summaryViolations(declared, derivedExtra).size() >= 1, "declared bounds reject extra origin"
+    )
+    val statusMismatch = RegionSummary.inferred(modes, declared.results, WriteMap.empty())
+    assertTrue(
+        summaryAgreementViolations(declared, statusMismatch).size() >= 1,
+        "declared/inferred status mismatch detected by interface agreement"
+    )
+    val expectedInferred = RegionSummary.inferred(modes, declared.results, WriteMap.empty())
+    assertTrue(
+        summaryViolations(expectedInferred, declared).size() >= 1,
+        "inferred summary rejects a declared summary as derived facts"
+    )
+
+    val otherModes = ArrayList<ParamMode>()
+    otherModes.add(ParamMode.MutableRef)
+    val wrongMode =
+        RegionSummary.inferred(otherModes, ComponentOrigins.single(root, one(o0)), WriteMap.empty())
+    assertTrue(
+        summaryViolations(inferred, wrongMode).size() >= 1, "parameter mode mismatch detected"
+    )
+    val writeMismatch =
+        inferred.withWrites(WriteMap.empty().recordWeak(RegionPlace.parameter(0, root), one(o0)))
+    assertTrue(summaryViolations(inferred, writeMismatch).size() >= 1, "write mismatch detected")
+
+    val requirements = ArrayList<OutlivesRequirement>()
+    requirements.add(OutlivesRequirement.dependencyToPlace(o0, RegionPlace.parameter(1, root)))
+    val reqSummary = RegionSummary.inferredWithRequirements(
+        modes, ComponentOrigins.single(root, one(o0)), WriteMap.empty(), requirements
+    )
+    assertTrue(
+        summaryViolations(inferred, reqSummary).size() >= 1, "requirements mismatch detected"
+    )
+
+    val twoModes = ArrayList<ParamMode>()
+    twoModes.add(ParamMode.Value)
+    twoModes.add(ParamMode.Value)
+    val wideBounds = ResultBounds.empty().borrow(root, 0, root).borrow(root, 1, root)
+    val wideSummary = RegionSummary.declaredSummary(
+        twoModes, wideBounds, ArrayList<OutlivesRequirement>(), WriteMap.empty()
+    )
+    val wideActuals = ArrayList<ActualArgument>()
+    wideActuals.add(ActualArgument.value(ComponentOrigins.single(root, one(Origin.input(7, root)))))
+    wideActuals.add(ActualArgument.value(ComponentOrigins.single(root, one(Origin.input(8, root)))))
+    val wideInstantiated = instantiateSummary(wideSummary, wideActuals)
+    assertTrue(wideInstantiated.errors.isEmpty(), "declared summary instantiates at call")
+    assertTrue(
+        wideInstantiated.results.originsAt(root) ==
+            two(Origin.input(7, root), Origin.input(8, root)),
+        "call site sees the full declared bound even when the body uses fewer inputs"
+    )
+
+    val freshSummary = RegionSummary.declaredSummary(
+        modes, fresh, ArrayList<OutlivesRequirement>(), WriteMap.empty()
+    )
+    val freshActuals = ArrayList<ActualArgument>()
+    freshActuals.add(ActualArgument.value(ComponentOrigins.empty()))
+    val freshInstantiated = instantiateSummary(freshSummary, freshActuals)
+    assertTrue(freshInstantiated.errors.isEmpty(), "fresh-owner summary instantiates")
+    assertTrue(
+        freshInstantiated.results.originsAt(root) == one(Origin.managed()),
+        "call site sees managed owner for a fresh-owner result"
+    )
+}
+
+@Test
+fun regionsValidityPoisonAndScopePop() {
+    val valid = DefiniteValidity.validValue()
+    val uninitialized = DefiniteValidity.uninitialized()
+    val poisoned = DefiniteValidity.poisonedValue()
+    assertTrue(
+        valid.isReadable() && !uninitialized.isReadable() && !poisoned.isReadable(),
+        "validity readability"
+    )
+    assertTrue(
+        valid.join(valid) == valid && valid.join(uninitialized) == uninitialized &&
+            valid.join(poisoned) == poisoned && poisoned.join(uninitialized) == poisoned &&
+            poisoned.join(valid) == poisoned,
+        "definite validity joins by intersection; poison survives joins"
+    )
+    assertTrue(poisoned.overwrite().isReadable(), "overwrite clears poison")
+
+    val root = RegionPath.root()
+    val f0 = root.field(0)
+    val f1 = root.field(1)
+    val f2 = root.field(2)
+    val entriesA = ArrayList<ValidityEntry>()
+    entriesA.add(ValidityEntry(f0, valid))
+    entriesA.add(ValidityEntry(f1, poisoned))
+    val entriesB = ArrayList<ValidityEntry>()
+    entriesB.add(ValidityEntry(f0, valid))
+    entriesB.add(ValidityEntry(f1, valid))
+    entriesB.add(ValidityEntry(f2, valid))
+    val joinedValidity = ValidityMap.of(entriesA).join(ValidityMap.of(entriesB))
+    assertTrue(
+        joinedValidity.readAllowed(f0) && !joinedValidity.readAllowed(f1) &&
+            !joinedValidity.readAllowed(f2),
+        "validity join intersects definite validity and preserves poison"
+    )
+
+    val originA = Origin.input(0, root)
+    val originB = Origin.input(1, root)
+    val initialValidity = ValidityMap.empty().initialize(root).initialize(f0)
+    val stateA = ValueState.of(ComponentOrigins.single(f0, one(originA)), initialValidity)
+    assertTrue(
+        stateA.readable(root) && stateA.readable(f0) && !stateA.readable(f1),
+        "initialized components readable; missing component uninitialized"
+    )
+    val statePoison = ValueState.of(stateA.origins, stateA.validity.poison(f0))
+    val joinedState = stateA.join(statePoison)
+    assertTrue(!joinedState.readable(f0), "poison survives a join with a valid branch")
+    val overwritten = statePoison.overwrite(f0, one(originB))
+    assertTrue(
+        overwritten.readable(f0) && overwritten.origins.originsAt(f0) == one(originB),
+        "definite overwrite clears poison and replaces origins"
+    )
+    val independent = overwritten.overwrite(f0, OriginSet.empty())
+    assertTrue(
+        independent.readable(f0) && independent.origins.originsAt(f0).isEmpty(),
+        "independent definite overwrite is readable"
+    )
+    val rootReplaced = stateA.overwrite(root, one(originB))
+    assertTrue(
+        rootReplaced.readable(root) && rootReplaced.origins.exact(f0) == null,
+        "whole-value overwrite drops child entries and initializes the root"
+    )
+
+    val scopes = ScopeTree.root().addLexical(0).addLexical(1)
+    val outerPlace = RegionPlace.localRoot(1, 0)
+    val innerPlace = RegionPlace.localRoot(2, 1)
+    val safePlace = RegionPlace.localRoot(1, 2)
+    val innerLocalOrigin = Origin.local(2, 1, root)
+    val outerValue = ValueState.of(
+        ComponentOrigins.single(f0, one(innerLocalOrigin)), ValidityMap.empty().initialize(f0)
+    )
+    val innerValue =
+        ValueState.of(ComponentOrigins.single(f0, one(originA)), ValidityMap.empty().initialize(f0))
+    val safeValue =
+        ValueState.of(ComponentOrigins.single(f0, one(originA)), ValidityMap.empty().initialize(f0))
+    var state = RegionState.empty()
+    state = state.bind(outerPlace, outerValue)
+    state = state.bind(innerPlace, innerValue)
+    state = state.bind(safePlace, safeValue)
+    assertTrue(
+        state.readAllowed(outerPlace, f0) && state.readAllowed(innerPlace, f0) &&
+            state.readAllowed(safePlace, f0), "initial bindings readable"
+    )
+
+    val popped = state.popScope(2, scopes)
+    assertTrue(!popped.readAllowed(innerPlace, f0), "popped scope storage invalidated")
+    assertTrue(
+        !popped.readAllowed(outerPlace, f0), "component depending on popped scope is poisoned"
+    )
+    assertTrue(popped.readAllowed(safePlace, f0), "unrelated outer value remains valid")
+
+    var enteredAgain = RegionState.empty()
+    enteredAgain = enteredAgain.bind(innerPlace, innerValue)
+    enteredAgain = enteredAgain.bind(outerPlace, outerValue)
+    enteredAgain = enteredAgain.bind(safePlace, safeValue)
+    val joinedStateAtLoop = popped.join(enteredAgain)
+    assertTrue(
+        !joinedStateAtLoop.readAllowed(innerPlace, f0) &&
+            !joinedStateAtLoop.readAllowed(outerPlace, f0) &&
+            joinedStateAtLoop.readAllowed(safePlace, f0),
+        "poison survives joins and re-entry until overwritten"
+    )
+
+    val repaired =
+        joinedStateAtLoop
+            .bind(outerPlace, outerValue.overwrite(f0, one(originB)))
+            .bind(innerPlace, innerValue)
+    assertTrue(
+        repaired.readAllowed(outerPlace, f0) && repaired.readAllowed(innerPlace, f0),
+        "definite overwrites clear poison after re-entry"
+    )
+
+    val poppedOuter = state.popScope(1, scopes)
+    assertTrue(
+        !poppedOuter.readAllowed(innerPlace, f0) && !poppedOuter.readAllowed(outerPlace, f0),
+        "popping an outer scope invalidates nested storage too"
+    )
+
+    val onlyInner = RegionState.empty().bind(innerPlace, innerValue)
+    assertTrue(
+        !onlyInner.join(RegionState.empty()).readAllowed(innerPlace, f0),
+        "valid on one branch and missing on another is not definitely valid"
+    )
+    assertTrue(
+        onlyInner.join(onlyInner).readAllowed(innerPlace, f0),
+        "valid on both branches remains definitely valid"
+    )
+}

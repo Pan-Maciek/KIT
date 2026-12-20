@@ -1,0 +1,1159 @@
+// Canonical paths, origins, places, lexical scopes and outlives relations for
+// scoped types (docs/design/scoped-types-s1-s2-plan.md, §3.2).
+//
+// This is a dependency-light leaf: it imports only std core/collections. The
+// source checker, lowering, image codecs and verifier share these pure records
+// and helpers; none of them is allowed to imply a different ordering.
+
+import kit.collection.*
+import kit.core.*
+
+private fun regionHashStep(h: ULong, value: ULong): ULong = h * 31uL + value + 17uL
+
+private fun regionHashBool(value: Boolean): ULong = if (value) 3uL else 5uL
+
+private fun regionHashString(value: String): ULong = value.hashCode()
+
+// How a dependency was obtained. `Input` is the contents copied from a
+// parameter; `Place` is caller storage exposed by a byref/receiver parameter;
+// `Local` is frame storage inside the current body (never exported in a
+// summary); `Managed` is a fresh managed owner; `Opaque` is unknown
+// provenance and must never become an empty set.
+enum class OriginKind { Input, Place, Local, Managed, Opaque }
+
+enum class PlaceRootKind { Parameter, Local }
+
+// Parameter modes are serialized by ordinal; `Receiver` is parameter 0 of a
+// method and never exempt from byref/lifetime checks.
+enum class ParamMode(val text: String) {
+    Value("value"), Receiver("receiver"), ReadOnlyRef("read-only ref"), MutableRef("mutable ref")
+}
+
+enum class ScopeKind { Frame, Lexical }
+
+enum class EndpointKind { Dependency, Place }
+
+// A declared field-index path from a value root (`$`, no segments) through
+// aggregate fields (`.0`, `.0.1`, ...). Lexicographic order is canonical:
+// shorter prefixes sort before their children.
+class RegionPath {
+    private val segments: ArrayList<Int>
+
+    constructor fun root(): RegionPath = RegionPath { segments = ArrayList<Int>() }
+
+    constructor fun of(fields: List<Int>): RegionPath {
+        val copy = ArrayList<Int>()
+        for (field in fields) {
+            require(field >= 0, "negative region path field index")
+            copy.add(field)
+        }
+        return RegionPath { segments = copy }
+    }
+
+    fun size(): Int = segments.size()
+
+    fun isEmpty(): Boolean = segments.isEmpty()
+
+    fun fieldAt(index: Int): Int {
+        if (index !in 0..<segments.size()) indexOutOfBounds(index, segments.size())
+        return segments[index]
+    }
+
+    fun field(index: Int): RegionPath {
+        require(index >= 0, "negative region path field index")
+        val next = ArrayList<Int>()
+        next.addAll(segments)
+        next.add(index)
+        return RegionPath.of(next)
+    }
+
+    fun append(relative: RegionPath): RegionPath {
+        if (relative.isEmpty()) return this
+        if (isEmpty()) return relative
+        val next = ArrayList<Int>()
+        next.addAll(segments)
+        for (i in 0..<relative.size()) next.add(relative.fieldAt(i))
+        return RegionPath.of(next)
+    }
+
+    fun prefix(length: Int): RegionPath {
+        require(length in 0..segments.size(), "invalid region path prefix length")
+        val next = ArrayList<Int>()
+        for (i in 0..<length) next.add(segments[i])
+        return RegionPath.of(next)
+    }
+
+    fun parent(): RegionPath? {
+        if (segments.isEmpty()) return null
+        return prefix(segments.size() - 1)
+    }
+
+    // The suffix after `prefix`, or null when `prefix` is not a prefix.
+    fun relativeTo(prefix: RegionPath): RegionPath? {
+        if (!prefix.isPrefixOf(this)) return null
+        val next = ArrayList<Int>()
+        for (i in prefix.size()..<segments.size()) next.add(segments[i])
+        return RegionPath.of(next)
+    }
+
+    fun isPrefixOf(other: RegionPath): Boolean {
+        if (segments.size() > other.segments.size()) return false
+        for (i in 0..<segments.size()) {
+            if (segments[i] != other.segments[i]) return false
+        }
+        return true
+    }
+
+    fun isProperPrefixOf(other: RegionPath): Boolean =
+        segments.size() < other.segments.size() && isPrefixOf(other)
+
+    // Component paths overlap when one is an ancestor of the other.
+    fun overlaps(other: RegionPath): Boolean = isPrefixOf(other) || other.isPrefixOf(this)
+
+    fun compareTo(other: RegionPath): Ordering {
+        val shared =
+            if (segments.size() < other.segments.size()) segments.size() else other.segments.size()
+        for (i in 0..<shared) {
+            if (segments[i] != other.segments[i]) {
+                return if (segments[i] < other.segments[i]) Ordering.Less else Ordering.Greater
+            }
+        }
+        if (segments.size() == other.segments.size()) return Ordering.Equal
+        return if (segments.size() < other.segments.size()) Ordering.Less else Ordering.Greater
+    }
+
+    operator fun equals(other: RegionPath): Boolean {
+        if (segments.size() != other.segments.size()) return false
+        for (i in 0..<segments.size()) {
+            if (segments[i] != other.segments[i]) return false
+        }
+        return true
+    }
+
+    override fun hashCode(): ULong {
+        var h = 7uL
+        for (field in segments) h = regionHashStep(h, field.toULong())
+        return h
+    }
+
+    fun render(): String {
+        if (segments.isEmpty()) return "$"
+        val sb = StringBuilder()
+        sb.append("$")
+        for (field in segments) {
+            sb.append(".")
+            sb.append(field)
+        }
+        return sb.toString()
+    }
+
+    override fun toString(): String = render()
+}
+
+// Where bytes live. A parameter place is caller storage rooted at a parameter
+// ordinal; a local place is frame storage rooted at a scope and slot. The
+// path is relative to that root.
+class RegionPlace {
+    val kind: PlaceRootKind
+    val index: Int
+    val scope: Int
+    val path: RegionPath
+
+    constructor fun parameter(param: Int, path: RegionPath): RegionPlace {
+        require(param >= 0, "negative parameter index")
+        return RegionPlace {
+            kind = PlaceRootKind.Parameter,
+            index = param,
+            scope = -1,
+            path = path
+        }
+    }
+
+    constructor fun parameterRoot(param: Int): RegionPlace =
+        RegionPlace.parameter(param, RegionPath.root())
+
+    constructor fun local(scope: Int, slot: Int, path: RegionPath): RegionPlace {
+        require(scope >= 0, "negative scope index")
+        require(slot >= 0, "negative local slot")
+        return RegionPlace { kind = PlaceRootKind.Local, index = slot, scope = scope, path = path }
+    }
+
+    constructor fun localRoot(scope: Int, slot: Int): RegionPlace =
+        RegionPlace.local(scope, slot, RegionPath.root())
+
+    fun isParameter(): Boolean = kind == PlaceRootKind.Parameter
+
+    fun isLocal(): Boolean = kind == PlaceRootKind.Local
+
+    fun paramIndex(): Int = if (isParameter()) index else -1
+
+    fun slotIndex(): Int = if (isLocal()) index else -1
+
+    fun scopeIndex(): Int = if (isLocal()) scope else -1
+
+    fun rootPlace(): RegionPlace = withPath(RegionPath.root())
+
+    fun withPath(next: RegionPath): RegionPlace =
+        if (isParameter()) RegionPlace.parameter(index, next)
+        else RegionPlace.local(scope, index, next)
+
+    fun project(relative: RegionPath): RegionPlace = withPath(path.append(relative))
+
+    fun field(fieldIndex: Int): RegionPlace = project(RegionPath.root().field(fieldIndex))
+
+    fun sameRoot(other: RegionPlace): Boolean =
+        kind == other.kind && index == other.index && scope == other.scope
+
+    fun overlaps(other: RegionPlace): Boolean = sameRoot(other) && path.overlaps(other.path)
+
+    fun compareTo(other: RegionPlace): Ordering {
+        if (kind != other.kind)
+            return if (kind.ordinal < other.kind.ordinal) Ordering.Less else Ordering.Greater
+        if (scope != other.scope)
+            return if (scope < other.scope) Ordering.Less else Ordering.Greater
+        if (index != other.index)
+            return if (index < other.index) Ordering.Less else Ordering.Greater
+        return path.compareTo(other.path)
+    }
+
+    operator fun equals(other: RegionPlace): Boolean =
+        kind == other.kind && index == other.index && scope == other.scope && path == other.path
+
+    override fun hashCode(): ULong {
+        var h = kind.ordinal.toULong() + 1uL
+        h = regionHashStep(h, index.toULong())
+        h = regionHashStep(h, scope.toULong())
+        return regionHashStep(h, path.hashCode())
+    }
+
+    fun render(): String {
+        val sb = StringBuilder()
+        if (isParameter()) {
+            sb.append("param(").append(index).append(")")
+        } else {
+            sb.append("local(").append(scope).append(":").append(index).append(")")
+        }
+        sb.append(path.render())
+        return sb.toString()
+    }
+
+    override fun toString(): String = render()
+}
+
+// A dependency of a value component. `Input(i, path)` names component `path`
+// of parameter `i`'s contents; `Place(i, path)` names caller storage reached
+// through byref/receiver parameter `i`; `Local(scope, slot, path)` names
+// current-frame storage; `Managed` is a fresh managed owner; `Opaque` is
+// unknown provenance.
+class Origin {
+    val kind: OriginKind
+    val index: Int
+    val scope: Int
+    val path: RegionPath
+
+    constructor fun input(param: Int, path: RegionPath): Origin {
+        require(param >= 0, "negative parameter index")
+        return Origin { kind = OriginKind.Input, index = param, scope = -1, path = path }
+    }
+
+    constructor fun place(param: Int, path: RegionPath): Origin {
+        require(param >= 0, "negative parameter index")
+        return Origin { kind = OriginKind.Place, index = param, scope = -1, path = path }
+    }
+
+    constructor fun local(scope: Int, slot: Int, path: RegionPath): Origin {
+        require(scope >= 0, "negative scope index")
+        require(slot >= 0, "negative local slot")
+        return Origin { kind = OriginKind.Local, index = slot, scope = scope, path = path }
+    }
+
+    constructor fun managed(): Origin = Origin {
+        kind = OriginKind.Managed,
+        index = -1,
+        scope = -1,
+        path = RegionPath.root()
+    }
+
+    constructor fun opaque(): Origin = Origin {
+        kind = OriginKind.Opaque,
+        index = -1,
+        scope = -1,
+        path = RegionPath.root()
+    }
+
+    constructor fun fromPlace(place: RegionPlace): Origin =
+        if (place.isParameter()) Origin.place(place.paramIndex(), place.path)
+        else Origin.local(place.scopeIndex(), place.slotIndex(), place.path)
+
+    fun isInput(): Boolean = kind == OriginKind.Input
+
+    fun isPlace(): Boolean = kind == OriginKind.Place
+
+    fun isLocal(): Boolean = kind == OriginKind.Local
+
+    fun isManaged(): Boolean = kind == OriginKind.Managed
+
+    fun isOpaque(): Boolean = kind == OriginKind.Opaque
+
+    fun paramIndex(): Int = if (isInput() || isPlace()) index else -1
+
+    fun slotIndex(): Int = if (isLocal()) index else -1
+
+    fun scopeIndex(): Int = if (isLocal()) scope else -1
+
+    // Local frame origins never belong to an exported summary.
+    fun isCallerVisible(): Boolean = !isLocal()
+
+    fun appendPath(relative: RegionPath): Origin {
+        if (relative.isEmpty()) return this
+        val next = path.append(relative)
+        return when (kind) {
+            OriginKind.Input -> Origin.input(index, next)
+            OriginKind.Place -> Origin.place(index, next)
+            OriginKind.Local -> Origin.local(scope, index, next)
+            OriginKind.Managed -> this
+            OriginKind.Opaque -> this
+        }
+    }
+
+    fun compareTo(other: Origin): Ordering {
+        if (kind != other.kind)
+            return if (kind.ordinal < other.kind.ordinal) Ordering.Less else Ordering.Greater
+        if (index != other.index)
+            return if (index < other.index) Ordering.Less else Ordering.Greater
+        if (scope != other.scope)
+            return if (scope < other.scope) Ordering.Less else Ordering.Greater
+        return path.compareTo(other.path)
+    }
+
+    operator fun equals(other: Origin): Boolean =
+        kind == other.kind && index == other.index && scope == other.scope && path == other.path
+
+    override fun hashCode(): ULong {
+        var h = kind.ordinal.toULong() + 11uL
+        h = regionHashStep(h, index.toULong())
+        h = regionHashStep(h, scope.toULong())
+        return regionHashStep(h, path.hashCode())
+    }
+
+    fun render(): String {
+        val sb = StringBuilder()
+        when (kind) {
+            OriginKind.Input -> sb.append("input(").append(index).append(")")
+            OriginKind.Place -> sb.append("place(").append(index).append(")")
+            OriginKind.Local ->
+                sb.append("local(").append(scope).append(":").append(index).append(")")
+            OriginKind.Managed -> return "managed"
+            OriginKind.Opaque -> return "opaque"
+        }
+        sb.append(path.render())
+        return sb.toString()
+    }
+
+    override fun toString(): String = render()
+}
+
+// A canonical sorted, deduplicated origin set. The empty set is an
+// initialized independent value; unknown provenance is `Opaque`, never empty.
+class OriginSet {
+    private val items: ArrayList<Origin>
+
+    constructor fun empty(): OriginSet = OriginSet { items = ArrayList<Origin>() }
+
+    constructor fun of(origins: List<Origin>): OriginSet {
+        val sorted = ArrayList<Origin>()
+        for (origin in origins) sorted.add(origin)
+        sorted.sortWith { a, b -> a.compareTo(b) }
+        val unique = ArrayList<Origin>()
+        for (origin in sorted) {
+            if (unique.isEmpty() || unique.last() != origin) unique.add(origin)
+        }
+        return OriginSet { items = unique }
+    }
+
+    constructor fun one(origin: Origin): OriginSet {
+        val list = ArrayList<Origin>()
+        list.add(origin)
+        return OriginSet { items = list }
+    }
+
+    fun list(): ArrayList<Origin> {
+        val out = ArrayList<Origin>()
+        out.addAll(items)
+        return out
+    }
+
+    fun size(): Int = items.size()
+
+    fun isEmpty(): Boolean = items.isEmpty()
+
+    fun contains(origin: Origin): Boolean {
+        for (item in items) if (item == origin) return true
+        return false
+    }
+
+    fun union(other: OriginSet): OriginSet {
+        val combined = ArrayList<Origin>()
+        combined.addAll(items)
+        combined.addAll(other.items)
+        return OriginSet.of(combined)
+    }
+
+    fun intersect(other: OriginSet): OriginSet {
+        val out = ArrayList<Origin>()
+        for (item in items) if (other.contains(item)) out.add(item)
+        return OriginSet.of(out)
+    }
+
+    fun isSubsetOf(other: OriginSet): Boolean {
+        for (item in items) if (!other.contains(item)) return false
+        return true
+    }
+
+    fun refinePaths(relative: RegionPath): OriginSet {
+        if (relative.isEmpty() || items.isEmpty()) return this
+        val out = ArrayList<Origin>()
+        for (item in items) out.add(item.appendPath(relative))
+        return OriginSet.of(out)
+    }
+
+    fun compareTo(other: OriginSet): Ordering {
+        val shared = if (items.size() < other.items.size()) items.size() else other.items.size()
+        for (i in 0..<shared) {
+            val c = items[i].compareTo(other.items[i])
+            if (c != Ordering.Equal) return c
+        }
+        if (items.size() == other.items.size()) return Ordering.Equal
+        return if (items.size() < other.items.size()) Ordering.Less else Ordering.Greater
+    }
+
+    operator fun equals(other: OriginSet): Boolean {
+        if (items.size() != other.items.size()) return false
+        for (i in 0..<items.size()) if (items[i] != other.items[i]) return false
+        return true
+    }
+
+    override fun hashCode(): ULong {
+        var h = 19uL
+        for (item in items) h = regionHashStep(h, item.hashCode())
+        return h
+    }
+
+    fun render(): String {
+        val sb = StringBuilder()
+        sb.append("{")
+        for (i in 0..<items.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(items[i].render())
+        }
+        sb.append("}")
+        return sb.toString()
+    }
+
+    override fun toString(): String = render()
+}
+
+// One component path and the origins of its value.
+class ComponentOriginEntry(val path: RegionPath, val origins: OriginSet) {
+    fun compareTo(other: ComponentOriginEntry): Ordering = path.compareTo(other.path)
+
+    operator fun equals(other: ComponentOriginEntry): Boolean =
+        path == other.path && origins == other.origins
+
+    override fun hashCode(): ULong = regionHashStep(path.hashCode(), origins.hashCode())
+
+    fun render(): String = path.render() + "=" + origins.render()
+
+    override fun toString(): String = render()
+}
+
+// Per-component origin map with stable field-index paths. Components not
+// mentioned under a path inherit from the nearest ancestor entry (with their
+// path refined); explicitly empty entries remain initialized independent
+// values (for example scalar bounds of a view).
+class ComponentOrigins {
+    private val items: ArrayList<ComponentOriginEntry>
+
+    constructor fun empty(): ComponentOrigins = ComponentOrigins {
+        items = ArrayList<ComponentOriginEntry>()
+    }
+
+    constructor fun of(entries: List<ComponentOriginEntry>): ComponentOrigins {
+        val sorted = ArrayList<ComponentOriginEntry>()
+        for (entry in entries) sorted.add(entry)
+        sorted.sortWith { a, b -> a.compareTo(b) }
+        val merged = ArrayList<ComponentOriginEntry>()
+        var i = 0
+        while (i < sorted.size()) {
+            val path = sorted[i].path
+            val origins = ArrayList<Origin>()
+            for (origin in sorted[i].origins.list()) origins.add(origin)
+            var j = i + 1
+            while (j < sorted.size() && sorted[j].path == path) {
+                for (origin in sorted[j].origins.list()) origins.add(origin)
+                j++
+            }
+            merged.add(ComponentOriginEntry(path, OriginSet.of(origins)))
+            i = j
+        }
+        return ComponentOrigins { items = merged }
+    }
+
+    constructor fun single(path: RegionPath, origins: OriginSet): ComponentOrigins {
+        val entries = ArrayList<ComponentOriginEntry>()
+        entries.add(ComponentOriginEntry(path, origins))
+        return ComponentOrigins.of(entries)
+    }
+
+    constructor fun fields(fieldOrigins: List<OriginSet>): ComponentOrigins {
+        val entries = ArrayList<ComponentOriginEntry>()
+        var index = 0
+        for (origins in fieldOrigins) {
+            entries.add(ComponentOriginEntry(RegionPath.root().field(index), origins))
+            index++
+        }
+        return ComponentOrigins.of(entries)
+    }
+
+    fun entries(): ArrayList<ComponentOriginEntry> {
+        val out = ArrayList<ComponentOriginEntry>()
+        out.addAll(items)
+        return out
+    }
+
+    fun isEmpty(): Boolean = items.isEmpty()
+
+    fun size(): Int = items.size()
+
+    fun exact(path: RegionPath): OriginSet? {
+        for (item in items) if (item.path == path) return item.origins
+        return null
+    }
+
+    // Origins of the component at `path`: exact/contained components unioned;
+    // if none exist below it, the nearest ancestor entry is refined by the
+    // remaining suffix; otherwise the component is independent (empty).
+    fun originsAt(path: RegionPath): OriginSet {
+        val collected = ArrayList<Origin>()
+        var any = false
+        for (item in items) {
+            if (path.isPrefixOf(item.path)) {
+                any = true
+                for (origin in item.origins.list()) collected.add(origin)
+            }
+        }
+        if (any) return OriginSet.of(collected)
+        var best: ComponentOriginEntry? = null
+        for (item in items) {
+            if (item.path.isProperPrefixOf(path)) {
+                if (best == null || item.path.size() > best.path.size()) best = item
+            }
+        }
+        if (best == null) return OriginSet.empty()
+        val suffix = path.relativeTo(best.path)
+        if (suffix == null) return OriginSet.empty()
+        return best.origins.refinePaths(suffix)
+    }
+
+    fun allOrigins(): OriginSet = originsAt(RegionPath.root())
+
+    fun set(path: RegionPath, origins: OriginSet): ComponentOrigins {
+        val entries = ArrayList<ComponentOriginEntry>()
+        for (item in items) if (item.path != path) entries.add(item)
+        entries.add(ComponentOriginEntry(path, origins))
+        return ComponentOrigins.of(entries)
+    }
+
+    // Replaces the component at `path`, dropping its descendants.
+    fun replace(path: RegionPath, origins: OriginSet): ComponentOrigins {
+        val entries = ArrayList<ComponentOriginEntry>()
+        for (item in items) {
+            if (item.path == path || path.isPrefixOf(item.path)) continue
+            entries.add(item)
+        }
+        entries.add(ComponentOriginEntry(path, origins))
+        return ComponentOrigins.of(entries)
+    }
+
+    // Re-roots every entry at or below `prefixPath` under the root.
+    fun subComponents(prefixPath: RegionPath): ComponentOrigins {
+        val entries = ArrayList<ComponentOriginEntry>()
+        for (item in items) {
+            if (!prefixPath.isPrefixOf(item.path)) continue
+            val relative = item.path.relativeTo(prefixPath)
+            if (relative != null) entries.add(ComponentOriginEntry(relative, item.origins))
+        }
+        return ComponentOrigins.of(entries)
+    }
+
+    // Exact entry or nearest ancestor default for `path`, excluding descendants.
+    private fun inheritedAt(path: RegionPath): OriginSet {
+        val exactEntry = exact(path)
+        if (exactEntry != null) return exactEntry
+        var best: ComponentOriginEntry? = null
+        for (item in items) {
+            if (item.path.isProperPrefixOf(path)) {
+                if (best == null || item.path.size() > best.path.size()) best = item
+            }
+        }
+        if (best == null) return OriginSet.empty()
+        val suffix = path.relativeTo(best.path)
+        if (suffix == null) return OriginSet.empty()
+        return best.origins.refinePaths(suffix)
+    }
+
+    // Control-flow join: may-origins union per component, retaining paths
+    // present on either side. A parent default on one branch is refined into
+    // an explicit child on the other without leaking into sibling children.
+    fun join(other: ComponentOrigins): ComponentOrigins {
+        val paths = ArrayList<RegionPath>()
+        for (item in items) paths.add(item.path)
+        for (item in other.items) paths.add(item.path)
+        paths.sortWith { a, b -> a.compareTo(b) }
+        val entries = ArrayList<ComponentOriginEntry>()
+        for (path in paths) {
+            if (!entries.isEmpty() && entries.last().path == path) continue
+            entries.add(
+                ComponentOriginEntry(path, inheritedAt(path).union(other.inheritedAt(path)))
+            )
+        }
+        return ComponentOrigins.of(entries)
+    }
+
+    operator fun equals(other: ComponentOrigins): Boolean {
+        if (items.size() != other.items.size()) return false
+        for (i in 0..<items.size()) if (items[i] != other.items[i]) return false
+        return true
+    }
+
+    override fun hashCode(): ULong {
+        var h = 23uL
+        for (item in items) h = regionHashStep(h, item.hashCode())
+        return h
+    }
+
+    fun render(): String {
+        val sb = StringBuilder()
+        sb.append("{")
+        for (i in 0..<items.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(items[i].render())
+        }
+        sb.append("}")
+        return sb.toString()
+    }
+
+    override fun toString(): String = render()
+}
+
+// Canonical sorted, deduplicated set of storage places.
+class PlaceSet {
+    private val items: ArrayList<RegionPlace>
+
+    constructor fun empty(): PlaceSet = PlaceSet { items = ArrayList<RegionPlace>() }
+
+    constructor fun of(places: List<RegionPlace>): PlaceSet {
+        val sorted = ArrayList<RegionPlace>()
+        for (place in places) sorted.add(place)
+        sorted.sortWith { a, b -> a.compareTo(b) }
+        val unique = ArrayList<RegionPlace>()
+        for (place in sorted) {
+            if (unique.isEmpty() || unique.last() != place) unique.add(place)
+        }
+        return PlaceSet { items = unique }
+    }
+
+    constructor fun single(place: RegionPlace): PlaceSet {
+        val list = ArrayList<RegionPlace>()
+        list.add(place)
+        return PlaceSet { items = list }
+    }
+
+    fun list(): ArrayList<RegionPlace> {
+        val out = ArrayList<RegionPlace>()
+        out.addAll(items)
+        return out
+    }
+
+    fun size(): Int = items.size()
+
+    fun isEmpty(): Boolean = items.isEmpty()
+
+    fun contains(place: RegionPlace): Boolean {
+        for (item in items) if (item == place) return true
+        return false
+    }
+
+    fun union(other: PlaceSet): PlaceSet {
+        val combined = ArrayList<RegionPlace>()
+        combined.addAll(items)
+        combined.addAll(other.items)
+        return PlaceSet.of(combined)
+    }
+
+    fun intersect(other: PlaceSet): PlaceSet {
+        val out = ArrayList<RegionPlace>()
+        for (item in items) if (other.contains(item)) out.add(item)
+        return PlaceSet.of(out)
+    }
+
+    fun overlaps(other: PlaceSet): Boolean {
+        for (a in items) for (b in other.items) if (a.overlaps(b)) return true
+        return false
+    }
+
+    fun project(relative: RegionPath): PlaceSet {
+        val out = ArrayList<RegionPlace>()
+        for (item in items) out.add(item.project(relative))
+        return PlaceSet.of(out)
+    }
+
+    operator fun equals(other: PlaceSet): Boolean {
+        if (items.size() != other.items.size()) return false
+        for (i in 0..<items.size()) if (items[i] != other.items[i]) return false
+        return true
+    }
+
+    override fun hashCode(): ULong {
+        var h = 29uL
+        for (item in items) h = regionHashStep(h, item.hashCode())
+        return h
+    }
+
+    fun render(): String {
+        val sb = StringBuilder()
+        sb.append("{")
+        for (i in 0..<items.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(items[i].render())
+        }
+        sb.append("}")
+        return sb.toString()
+    }
+
+    override fun toString(): String = render()
+}
+
+// Possible storage targets of a reference/alias. `unknown` is unbounded and
+// may reach caller storage; writes of lifetime-bearing values through it are
+// rejected.
+class AliasSet {
+    private val possible: PlaceSet
+    private val unbounded: Boolean
+
+    constructor fun known(targets: PlaceSet): AliasSet = AliasSet {
+        possible = targets,
+        unbounded = false
+    }
+
+    constructor fun single(place: RegionPlace): AliasSet = AliasSet {
+        possible = PlaceSet.single(place),
+        unbounded = false
+    }
+
+    constructor fun unknownAlias(): AliasSet = AliasSet {
+        possible = PlaceSet.empty(),
+        unbounded = true
+    }
+
+    fun targets(): PlaceSet = possible
+
+    fun isUnknown(): Boolean = unbounded
+
+    fun isEmpty(): Boolean = !unbounded && possible.isEmpty()
+
+    fun union(other: AliasSet): AliasSet {
+        if (unbounded || other.unbounded) return AliasSet.unknownAlias()
+        return AliasSet.known(possible.union(other.possible))
+    }
+
+    fun project(relative: RegionPath): AliasSet =
+        if (unbounded) AliasSet.unknownAlias() else AliasSet.known(possible.project(relative))
+
+    fun overlaps(other: AliasSet): Boolean =
+        if (unbounded || other.unbounded) true else possible.overlaps(other.possible)
+
+    operator fun equals(other: AliasSet): Boolean =
+        unbounded == other.unbounded && possible == other.possible
+
+    override fun hashCode(): ULong = regionHashStep(possible.hashCode(), regionHashBool(unbounded))
+
+    fun render(): String = if (unbounded) "aliases{*}" else "aliases" + possible.render()
+
+    override fun toString(): String = render()
+}
+
+// One end of an `outlives` relation or obligation. A dependency endpoint is a
+// value's origin; a place endpoint is destination storage.
+class RegionEndpoint {
+    val kind: EndpointKind
+    val origin: Origin?
+    val place: RegionPlace?
+
+    constructor fun dependency(origin: Origin): RegionEndpoint = RegionEndpoint {
+        kind = EndpointKind.Dependency,
+        origin = origin,
+        place = null
+    }
+
+    constructor fun place(place: RegionPlace): RegionEndpoint = RegionEndpoint {
+        kind = EndpointKind.Place,
+        origin = null,
+        place = place
+    }
+
+    operator fun equals(other: RegionEndpoint): Boolean =
+        kind == other.kind && origin == other.origin && place == other.place
+
+    override fun hashCode(): ULong {
+        var h = kind.ordinal.toULong() + 31uL
+        val o = origin
+        val p = place
+        if (o != null) h = regionHashStep(h, o.hashCode())
+        if (p != null) h = regionHashStep(h, p.hashCode())
+        return h
+    }
+
+    fun render(): String {
+        val o = origin
+        if (kind == EndpointKind.Dependency && o != null) return o.render()
+        val p = place
+        if (p != null) return p.render()
+        return "?"
+    }
+
+    override fun toString(): String = render()
+}
+
+// A declared `requires(outlives(a, b))` clause. `a` must be a dependency or
+// place source; `b` denotes destination storage.
+class OutlivesRequirement {
+    val source: RegionEndpoint
+    val destination: RegionEndpoint
+
+    constructor fun between(
+        sourceEndpoint: RegionEndpoint, destinationEndpoint: RegionEndpoint
+    ): OutlivesRequirement = OutlivesRequirement {
+        source = sourceEndpoint,
+        destination = destinationEndpoint
+    }
+
+    constructor fun dependencyToPlace(
+        source: Origin, destination: RegionPlace
+    ): OutlivesRequirement = OutlivesRequirement.between(
+        RegionEndpoint.dependency(source), RegionEndpoint.place(destination)
+    )
+
+    constructor fun placeToPlace(
+        source: RegionPlace, destination: RegionPlace
+    ): OutlivesRequirement =
+        OutlivesRequirement.between(RegionEndpoint.place(source), RegionEndpoint.place(destination))
+
+    fun compareTo(other: OutlivesRequirement): Ordering {
+        val a = source.render().compareTo(other.source.render())
+        if (a != Ordering.Equal) return a
+        return destination.render().compareTo(other.destination.render())
+    }
+
+    operator fun equals(other: OutlivesRequirement): Boolean =
+        source == other.source && destination == other.destination
+
+    override fun hashCode(): ULong = regionHashStep(source.hashCode(), destination.hashCode())
+
+    fun render(): String = "outlives(" + source.render() + ", " + destination.render() + ")"
+
+    override fun toString(): String = render()
+}
+
+// A concrete outlives obligation: `source` must outlive `destination`.
+class OutlivesObligation(val source: Origin, val destination: RegionPlace) {
+    fun compareTo(other: OutlivesObligation): Ordering {
+        val a = source.compareTo(other.source)
+        if (a != Ordering.Equal) return a
+        return destination.compareTo(other.destination)
+    }
+
+    operator fun equals(other: OutlivesObligation): Boolean =
+        source == other.source && destination == other.destination
+
+    override fun hashCode(): ULong = regionHashStep(source.hashCode(), destination.hashCode())
+
+    fun render(): String = "outlives(" + source.render() + ", " + destination.render() + ")"
+
+    override fun toString(): String = render()
+}
+
+// Lexical scope tree: root Frame(0), then nested Frame/Lexical scopes whose
+// parent always has a smaller index.
+class ScopeTree {
+    private val parents: ArrayList<Int>
+    private val kinds: ArrayList<ScopeKind>
+
+    constructor fun root(): ScopeTree {
+        val p = ArrayList<Int>()
+        p.add(-1)
+        val k = ArrayList<ScopeKind>()
+        k.add(ScopeKind.Frame)
+        return ScopeTree { parents = p, kinds = k }
+    }
+
+    constructor fun of(parents: List<Int>, kinds: List<ScopeKind>): ScopeTree {
+        require(parents.size() == kinds.size(), "scope parents and kinds differ in size")
+        require(!parents.isEmpty(), "scope tree needs a root")
+        require(parents[0] == -1 && kinds[0] == ScopeKind.Frame, "scope root must be Frame(0)")
+        val ps = ArrayList<Int>()
+        val ks = ArrayList<ScopeKind>()
+        for (i in 0..<parents.size()) {
+            val parent = parents[i]
+            require(i == 0 || parent >= 0 && parent < i, "invalid scope parent")
+            ps.add(parent)
+            ks.add(kinds[i])
+        }
+        return ScopeTree { parents = ps, kinds = ks }
+    }
+
+    fun size(): Int = parents.size()
+
+    fun parentId(scope: Int): Int {
+        require(scope in 0..<parents.size(), "unknown scope")
+        return parents[scope]
+    }
+
+    fun kind(scope: Int): ScopeKind {
+        require(scope in 0..<parents.size(), "unknown scope")
+        return kinds[scope]
+    }
+
+    fun depth(scope: Int): Int {
+        require(scope in 0..<parents.size(), "unknown scope")
+        var depth = 0
+        var current = scope
+        while (parents[current] >= 0) {
+            current = parents[current]
+            depth++
+        }
+        return depth
+    }
+
+    // True when `outer` is `inner` or one of its ancestors.
+    fun contains(outer: Int, inner: Int): Boolean {
+        require(outer in 0..<parents.size(), "unknown scope")
+        require(inner in 0..<parents.size(), "unknown scope")
+        var current = inner
+        while (current >= 0) {
+            if (current == outer) return true
+            current = parents[current]
+        }
+        return false
+    }
+
+    fun isAncestor(outer: Int, inner: Int): Boolean = outer != inner && contains(outer, inner)
+
+    fun add(kind: ScopeKind, parent: Int): ScopeTree {
+        require(parent in 0..<parents.size(), "unknown parent scope")
+        val ps = ArrayList<Int>()
+        ps.addAll(parents)
+        ps.add(parent)
+        val ks = ArrayList<ScopeKind>()
+        ks.addAll(kinds)
+        ks.add(kind)
+        return ScopeTree.of(ps, ks)
+    }
+
+    fun addLexical(parent: Int): ScopeTree = add(ScopeKind.Lexical, parent)
+
+    operator fun equals(other: ScopeTree): Boolean {
+        if (parents.size() != other.parents.size()) return false
+        for (i in 0..<parents.size()) {
+            if (parents[i] != other.parents[i] || kinds[i] != other.kinds[i]) return false
+        }
+        return true
+    }
+
+    override fun hashCode(): ULong {
+        var h = 37uL
+        for (i in 0..<parents.size()) {
+            h = regionHashStep(h, parents[i].toULong())
+            h = regionHashStep(h, kinds[i].ordinal.toULong())
+        }
+        return h
+    }
+}
+
+private class RelationNode(val kind: Int, val index: Int, val scope: Int, val path: RegionPath) {
+    operator fun equals(other: RelationNode): Boolean =
+        kind == other.kind && index == other.index && scope == other.scope && path == other.path
+
+    override fun hashCode(): ULong {
+        var h = kind.toULong() + 41uL
+        h = regionHashStep(h, index.toULong())
+        h = regionHashStep(h, scope.toULong())
+        return regionHashStep(h, path.hashCode())
+    }
+}
+
+private fun relationNodeOf(endpoint: RegionEndpoint): RelationNode {
+    val place = endpoint.place
+    if (endpoint.kind == EndpointKind.Place && place != null) {
+        if (place.isParameter()) return RelationNode(2, place.paramIndex(), -1, place.path)
+        return RelationNode(3, place.slotIndex(), place.scopeIndex(), place.path)
+    }
+    val origin = endpoint.origin ?: return RelationNode(5, -1, -1, RegionPath.root())
+    return relationNodeOfOrigin(origin)
+}
+
+private fun relationNodeOfOrigin(origin: Origin): RelationNode {
+    if (origin.isInput()) return RelationNode(0, origin.index, -1, origin.path)
+    if (origin.isPlace()) return RelationNode(2, origin.index, -1, origin.path)
+    if (origin.isLocal()) return RelationNode(3, origin.index, origin.scope, origin.path)
+    if (origin.isManaged()) return RelationNode(4, -1, -1, origin.path)
+    return RelationNode(5, -1, -1, origin.path)
+}
+
+private fun relationNodeOf(origin: Origin): RelationNode = relationNodeOfOrigin(origin)
+
+private fun sameRelationRoot(a: RelationNode, b: RelationNode): Boolean =
+    a.kind == b.kind && a.index == b.index && a.scope == b.scope
+
+private fun relationNodeCovers(outer: RelationNode, inner: RelationNode): Boolean =
+    sameRelationRoot(outer, inner) && outer.path.isPrefixOf(inner.path)
+
+// Lexical containment plus declared/reflexive/transitive caller-visible
+// relations. Unrelated caller places have no ordering; a caller place or
+// input always outlives callee-local storage; a managed owner outlives every
+// destination and needs no lexical proof.
+class RegionRelations {
+    private val scopeTree: ScopeTree
+    private val declared: ArrayList<OutlivesRequirement>
+
+    constructor fun lexical(scopes: ScopeTree): RegionRelations = RegionRelations {
+        scopeTree = scopes,
+        declared = ArrayList<OutlivesRequirement>()
+    }
+
+    constructor fun withDeclared(
+        scopes: ScopeTree, requirements: List<OutlivesRequirement>
+    ): RegionRelations {
+        val list = canonicalOutlivesRequirements(requirements)
+        return RegionRelations { scopeTree = scopes, declared = list }
+    }
+
+    fun scopes(): ScopeTree = scopeTree
+
+    fun requirements(): ArrayList<OutlivesRequirement> {
+        val out = ArrayList<OutlivesRequirement>()
+        out.addAll(declared)
+        return out
+    }
+
+    private fun declaredPath(source: RelationNode, target: RelationNode): Boolean {
+        if (relationNodeCovers(source, target)) return true
+        val queue = ArrayList<RelationNode>()
+        val visited = ArrayList<RelationNode>()
+        queue.add(source)
+        visited.add(source)
+        var head = 0
+        while (head < queue.size()) {
+            val current = queue[head]
+            head++
+            for (req in declared) {
+                val from = relationNodeOf(req.source)
+                if (!sameRelationRoot(from, current) || !from.path.isPrefixOf(current.path))
+                    continue
+                val to = relationNodeOf(req.destination)
+                if (relationNodeCovers(to, target)) return true
+                if (!visited.contains(to)) {
+                    visited.add(to)
+                    queue.add(to)
+                }
+            }
+        }
+        return false
+    }
+
+    // Does `origin` (a value dependency) live at least as long as destination
+    // storage `destination`?
+    fun outlivesOrigin(origin: Origin, destination: RegionPlace): Boolean {
+        if (origin.isManaged()) return true
+        if (origin.isOpaque()) return false
+        if (origin.isLocal()) {
+            if (destination.isLocal() &&
+                scopeTree.contains(origin.scopeIndex(), destination.scopeIndex())) {
+                return true
+            }
+            return declaredPath(
+                relationNodeOf(origin), relationNodeOf(RegionEndpoint.place(destination))
+            )
+        }
+        // Caller inputs/places outlive the entire callee frame.
+        if (destination.isLocal()) return true
+        val param = origin.paramIndex()
+        if (param >= 0 && param == destination.paramIndex()) return true
+        return declaredPath(
+            relationNodeOf(origin), relationNodeOf(RegionEndpoint.place(destination))
+        )
+    }
+
+    fun outlivesPlace(source: RegionPlace, destination: RegionPlace): Boolean =
+        outlivesOrigin(Origin.fromPlace(source), destination)
+
+    fun outlivesEndpoint(source: RegionEndpoint, destination: RegionEndpoint): Boolean {
+        val sourcePlace = source.place
+        val sourceOrigin =
+            if (sourcePlace != null) Origin.fromPlace(sourcePlace) else source.origin!!
+        val destPlace = destination.place
+        if (destPlace != null) return outlivesOrigin(sourceOrigin, destPlace)
+        val destOrigin = destination.origin!!
+        if (destOrigin.isPlace()) {
+            return outlivesOrigin(
+                sourceOrigin, RegionPlace.parameter(destOrigin.index, destOrigin.path)
+            )
+        }
+        if (destOrigin.isLocal()) {
+            return outlivesOrigin(
+                sourceOrigin, RegionPlace.local(destOrigin.scope, destOrigin.index, destOrigin.path)
+            )
+        }
+        if (sourceOrigin.isManaged()) return true
+        if (sourceOrigin.isOpaque() || destOrigin.isOpaque()) return sourceOrigin == destOrigin
+        return declaredPath(relationNodeOf(sourceOrigin), relationNodeOf(destination))
+    }
+
+    fun met(obligation: OutlivesObligation): Boolean =
+        outlivesOrigin(obligation.source, obligation.destination)
+
+    fun unmet(obligations: List<OutlivesObligation>): ArrayList<OutlivesObligation> {
+        val out = ArrayList<OutlivesObligation>()
+        for (obligation in obligations) {
+            if (!met(obligation)) out.add(obligation)
+        }
+        out.sortWith { a, b -> a.compareTo(b) }
+        return out
+    }
+}
+
+fun canonicalOutlivesRequirements(
+    requirements: List<OutlivesRequirement>
+): ArrayList<OutlivesRequirement> {
+    val sorted = ArrayList<OutlivesRequirement>()
+    for (requirement in requirements) sorted.add(requirement)
+    sorted.sortWith { a, b -> a.compareTo(b) }
+    val unique = ArrayList<OutlivesRequirement>()
+    for (requirement in sorted) {
+        if (unique.isEmpty() || unique.last() != requirement) unique.add(requirement)
+    }
+    return unique
+}
+
+fun canonicalOutlivesObligations(
+    obligations: List<OutlivesObligation>
+): ArrayList<OutlivesObligation> {
+    val sorted = ArrayList<OutlivesObligation>()
+    for (obligation in obligations) sorted.add(obligation)
+    sorted.sortWith { a, b -> a.compareTo(b) }
+    val unique = ArrayList<OutlivesObligation>()
+    for (obligation in sorted) {
+        if (unique.isEmpty() || unique.last() != obligation) unique.add(obligation)
+    }
+    return unique
+}

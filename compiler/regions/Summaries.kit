@@ -1,0 +1,830 @@
+// Summaries, result bounds, write maps and call-site substitution for scoped
+// types (docs/design/scoped-types-s1-s2-plan.md, §2.2 and §3.2-§3.3).
+//
+// Everything here is pure and independent of image/verifier representations.
+// Origin sets and write maps are canonical so equality is structural and
+// deterministic for later serialization.
+
+import kit.collection.*
+import kit.core.*
+
+private fun summaryHashStep(h: ULong, value: ULong): ULong = h * 31uL + value + 19uL
+
+private fun summaryHashBool(value: Boolean): ULong = if (value) 7uL else 11uL
+
+// Whether `actual` is covered by an allowed origin. A path in an allowed input
+// covers that component and every descendant (a contract names a whole
+// aggregate while the inferred origin may sit at a dependency-bearing leaf).
+fun originAllowedBy(allowed: Origin, actual: Origin): Boolean {
+    if (allowed == actual) return true
+    if (allowed.isManaged() && actual.isManaged()) return true
+    if (allowed.isInput() && actual.isInput()) {
+        return allowed.index == actual.index && allowed.path.isPrefixOf(actual.path)
+    }
+    if (allowed.isPlace() && actual.isPlace()) {
+        return allowed.index == actual.index && allowed.path.isPrefixOf(actual.path)
+    }
+    if (allowed.isLocal() && actual.isLocal()) {
+        return allowed.scope == actual.scope && allowed.index == actual.index &&
+            allowed.path.isPrefixOf(actual.path)
+    }
+    return false
+}
+
+// Allowed origins for one result component. Empty `allowed` with
+// `allowsFreshOwner` is `ensures(borrows(result))`: fresh managed owners are
+// permitted, named input dependencies are not.
+class ResultBound(val allowed: OriginSet, val allowsFreshOwner: Boolean) {
+    fun merge(other: ResultBound): ResultBound =
+        ResultBound(allowed.union(other.allowed), allowsFreshOwner || other.allowsFreshOwner)
+
+    fun effectiveOrigins(): OriginSet {
+        var out = allowed
+        if (allowsFreshOwner) out = out.union(OriginSet.one(Origin.managed()))
+        return out
+    }
+
+    fun allows(origin: Origin): Boolean {
+        if (origin.isLocal()) return false
+        if (origin.isOpaque()) return false
+        if (origin.isManaged()) {
+            if (allowsFreshOwner) return true
+        }
+        for (item in allowed.list()) if (originAllowedBy(item, origin)) return true
+        return false
+    }
+
+    operator fun equals(other: ResultBound): Boolean =
+        allowed == other.allowed && allowsFreshOwner == other.allowsFreshOwner
+
+    override fun hashCode(): ULong =
+        summaryHashStep(allowed.hashCode(), summaryHashBool(allowsFreshOwner))
+
+    fun render(): String {
+        val sb = StringBuilder()
+        sb.append(allowed.render())
+        if (allowsFreshOwner) sb.append("+fresh-owner")
+        return sb.toString()
+    }
+
+    override fun toString(): String = render()
+}
+
+class ResultBoundEntry(val path: RegionPath, val bound: ResultBound) {
+    fun compareTo(other: ResultBoundEntry): Ordering = path.compareTo(other.path)
+
+    operator fun equals(other: ResultBoundEntry): Boolean =
+        path == other.path && bound == other.bound
+
+    override fun hashCode(): ULong = summaryHashStep(path.hashCode(), bound.hashCode())
+
+    fun render(): String = path.render() + "->" + bound.render()
+
+    override fun toString(): String = render()
+}
+
+// Declared `ensures(borrows(...))` bounds, keyed by result component path.
+// Repeated clauses union per component. Once any clause is present, an
+// unmentioned leaf has an empty bound (no input and no fresh owner).
+class ResultBounds {
+    private val items: ArrayList<ResultBoundEntry>
+
+    constructor fun empty(): ResultBounds = ResultBounds { items = ArrayList<ResultBoundEntry>() }
+
+    constructor fun of(entries: List<ResultBoundEntry>): ResultBounds {
+        val sorted = ArrayList<ResultBoundEntry>()
+        for (entry in entries) sorted.add(entry)
+        sorted.sortWith { a, b -> a.compareTo(b) }
+        val merged = ArrayList<ResultBoundEntry>()
+        var i = 0
+        while (i < sorted.size()) {
+            val path = sorted[i].path
+            var bound = sorted[i].bound
+            var j = i + 1
+            while (j < sorted.size() && sorted[j].path == path) {
+                bound = bound.merge(sorted[j].bound)
+                j++
+            }
+            merged.add(ResultBoundEntry(path, bound))
+            i = j
+        }
+        return ResultBounds { items = merged }
+    }
+
+    constructor fun single(path: RegionPath, bound: ResultBound): ResultBounds {
+        val entries = ArrayList<ResultBoundEntry>()
+        entries.add(ResultBoundEntry(path, bound))
+        return ResultBounds.of(entries)
+    }
+
+    fun entries(): ArrayList<ResultBoundEntry> {
+        val out = ArrayList<ResultBoundEntry>()
+        out.addAll(items)
+        return out
+    }
+
+    fun isEmpty(): Boolean = items.isEmpty()
+
+    fun add(resultPath: RegionPath, bound: ResultBound): ResultBounds {
+        val entries = ArrayList<ResultBoundEntry>()
+        entries.addAll(items)
+        entries.add(ResultBoundEntry(resultPath, bound))
+        return ResultBounds.of(entries)
+    }
+
+    fun borrow(resultPath: RegionPath, inputParam: Int, inputPath: RegionPath): ResultBounds =
+        add(resultPath, ResultBound(OriginSet.one(Origin.input(inputParam, inputPath)), false))
+
+    fun borrowOrigin(resultPath: RegionPath, allowedOrigin: Origin): ResultBounds =
+        add(resultPath, ResultBound(OriginSet.one(allowedOrigin), false))
+
+    fun freshOwner(resultPath: RegionPath): ResultBounds =
+        add(resultPath, ResultBound(OriginSet.empty(), true))
+
+    fun union(other: ResultBounds): ResultBounds {
+        val entries = ArrayList<ResultBoundEntry>()
+        entries.addAll(items)
+        for (entry in other.items) entries.add(entry)
+        return ResultBounds.of(entries)
+    }
+
+    // Effective bound for a result component: clauses on its path or an
+    // ancestor path union; if none apply, the bound is empty.
+    fun boundAt(path: RegionPath): ResultBound {
+        var out = ResultBound(OriginSet.empty(), false)
+        for (item in items) {
+            if (item.path.isPrefixOf(path)) out = out.merge(item.bound)
+        }
+        return out
+    }
+
+    fun allows(path: RegionPath, origin: Origin): Boolean = boundAt(path).allows(origin)
+
+    // The conservative symbolic origins a caller sees for a declared result.
+    fun effectiveOrigins(): ComponentOrigins {
+        val entries = ArrayList<ComponentOriginEntry>()
+        for (item in items) {
+            entries.add(ComponentOriginEntry(item.path, item.bound.effectiveOrigins()))
+        }
+        return ComponentOrigins.of(entries)
+    }
+
+    fun violations(actual: ComponentOrigins): ArrayList<String> {
+        val out = ArrayList<String>()
+        for (entry in actual.entries()) {
+            val bound = boundAt(entry.path)
+            for (origin in entry.origins.list()) {
+                if (origin.isLocal()) {
+                    out.add(
+                        "result ${entry.path.render()}: local origin ${origin.render()} escapes"
+                    )
+                } else if (origin.isOpaque()) {
+                    out.add("result ${entry.path.render()}: opaque provenance ${origin.render()}")
+                } else if (!bound.allows(origin)) {
+                    out.add(
+                        "result ${entry.path.render()}: origin ${origin.render()} exceeds declared borrows"
+                    )
+                }
+            }
+        }
+        out.sortWith { a, b -> a.compareTo(b) }
+        return out
+    }
+
+    operator fun equals(other: ResultBounds): Boolean {
+        if (items.size() != other.items.size()) return false
+        for (i in 0..<items.size()) if (items[i] != other.items[i]) return false
+        return true
+    }
+
+    override fun hashCode(): ULong {
+        var h = 43uL
+        for (item in items) h = summaryHashStep(h, item.hashCode())
+        return h
+    }
+
+    fun render(): String {
+        val sb = StringBuilder()
+        sb.append("bounds{")
+        for (i in 0..<items.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(items[i].render())
+        }
+        sb.append("}")
+        return sb.toString()
+    }
+
+    override fun toString(): String = render()
+}
+
+// One caller-visible (or internal) write: destination storage receives a
+// value whose possible new origins are `origins`. An empty origin set records
+// a definite write of an independent value.
+class WriteEntry(val destination: RegionPlace, val origins: OriginSet) {
+    fun compareTo(other: WriteEntry): Ordering = destination.compareTo(other.destination)
+
+    operator fun equals(other: WriteEntry): Boolean =
+        destination == other.destination && origins == other.origins
+
+    override fun hashCode(): ULong = summaryHashStep(destination.hashCode(), origins.hashCode())
+
+    fun render(): String = destination.render() + "->" + origins.render()
+
+    override fun toString(): String = render()
+}
+
+// Write map: destination place -> possible new component origins. Weak joins
+// union origins per destination; a unique known destination is updated
+// strongly, several possible destinations are updated weakly in each.
+class WriteMap {
+    private val items: ArrayList<WriteEntry>
+
+    constructor fun empty(): WriteMap = WriteMap { items = ArrayList<WriteEntry>() }
+
+    constructor fun of(entries: List<WriteEntry>): WriteMap {
+        val sorted = ArrayList<WriteEntry>()
+        for (entry in entries) sorted.add(entry)
+        sorted.sortWith { a, b -> a.compareTo(b) }
+        val merged = ArrayList<WriteEntry>()
+        var i = 0
+        while (i < sorted.size()) {
+            val destination = sorted[i].destination
+            var origins = sorted[i].origins
+            var j = i + 1
+            while (j < sorted.size() && sorted[j].destination == destination) {
+                origins = origins.union(sorted[j].origins)
+                j++
+            }
+            merged.add(WriteEntry(destination, origins))
+            i = j
+        }
+        return WriteMap { items = merged }
+    }
+
+    fun entries(): ArrayList<WriteEntry> {
+        val out = ArrayList<WriteEntry>()
+        out.addAll(items)
+        return out
+    }
+
+    fun isEmpty(): Boolean = items.isEmpty()
+
+    fun size(): Int = items.size()
+
+    fun exact(destination: RegionPlace): OriginSet? {
+        for (item in items) if (item.destination == destination) return item.origins
+        return null
+    }
+
+    fun destinations(): PlaceSet {
+        val out = ArrayList<RegionPlace>()
+        for (item in items) out.add(item.destination)
+        return PlaceSet.of(out)
+    }
+
+    fun recordWeak(destination: RegionPlace, origins: OriginSet): WriteMap {
+        var found = false
+        val out = ArrayList<WriteEntry>()
+        for (item in items) {
+            if (item.destination == destination) {
+                out.add(WriteEntry(destination, item.origins.union(origins)))
+                found = true
+            } else {
+                out.add(item)
+            }
+        }
+        if (!found) out.add(WriteEntry(destination, origins))
+        return WriteMap.of(out)
+    }
+
+    fun recordStrong(destination: RegionPlace, origins: OriginSet): WriteMap {
+        val out = ArrayList<WriteEntry>()
+        for (item in items) {
+            if (item.destination.sameRoot(destination) &&
+                destination.path.isPrefixOf(item.destination.path)) continue
+            out.add(item)
+        }
+        out.add(WriteEntry(destination, origins))
+        return WriteMap.of(out)
+    }
+
+    // Whole-value replacement at `destination`: old entries at or below it are
+    // replaced by the new component origins (an empty component map records an
+    // independent replacement).
+    fun recordReplacement(destination: RegionPlace, components: ComponentOrigins): WriteMap {
+        val out = ArrayList<WriteEntry>()
+        for (item in items) {
+            if (item.destination.sameRoot(destination) &&
+                destination.path.isPrefixOf(item.destination.path)) continue
+            out.add(item)
+        }
+        val entries = components.entries()
+        if (entries.isEmpty()) {
+            out.add(WriteEntry(destination, OriginSet.empty()))
+        } else {
+            for (entry in entries)
+                out.add(WriteEntry(destination.project(entry.path), entry.origins))
+        }
+        return WriteMap.of(out)
+    }
+
+    // Store through the possible destination aliases: a unique known slot is
+    // updated strongly; otherwise every possible target is weakly unioned.
+    fun applyStore(targets: PlaceSet, origins: OriginSet): WriteMap {
+        if (targets.isEmpty()) return this
+        val places = targets.list()
+        if (places.size() == 1) return recordStrong(places[0], origins)
+        var out = this
+        for (target in places) out = out.recordWeak(target, origins)
+        return out
+    }
+
+    // Weak join across outcomes/branches: destinations and possible origins
+    // are unioned.
+    fun weakJoin(other: WriteMap): WriteMap {
+        val entries = ArrayList<WriteEntry>()
+        entries.addAll(items)
+        entries.addAll(other.items)
+        return WriteMap.of(entries)
+    }
+
+    fun callerVisible(): WriteMap {
+        val out = ArrayList<WriteEntry>()
+        for (item in items) if (item.destination.isParameter()) out.add(item)
+        return WriteMap.of(out)
+    }
+
+    operator fun equals(other: WriteMap): Boolean {
+        if (items.size() != other.items.size()) return false
+        for (i in 0..<items.size()) if (items[i] != other.items[i]) return false
+        return true
+    }
+
+    override fun hashCode(): ULong {
+        var h = 47uL
+        for (item in items) h = summaryHashStep(h, item.hashCode())
+        return h
+    }
+
+    fun render(): String {
+        val sb = StringBuilder()
+        sb.append("writes{")
+        for (i in 0..<items.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(items[i].render())
+        }
+        sb.append("}")
+        return sb.toString()
+    }
+
+    override fun toString(): String = render()
+}
+
+// An actual argument at a call site. A by-value argument carries its value
+// component origins; a byref/receiver argument carries the caller storage
+// place and the origins of its current contents (for `Input` substitution).
+class ActualArgument {
+    val place: RegionPlace?
+    val components: ComponentOrigins
+
+    constructor fun value(valueComponents: ComponentOrigins): ActualArgument = ActualArgument {
+        place = null,
+        components = valueComponents
+    }
+
+    constructor fun reference(
+        storage: RegionPlace, contents: ComponentOrigins
+    ): ActualArgument = ActualArgument { place = storage, components = contents }
+
+    fun isReference(): Boolean = place != null
+
+    operator fun equals(other: ActualArgument): Boolean =
+        place == other.place && components == other.components
+
+    override fun hashCode(): ULong {
+        val p = place
+        var h = if (p == null) 53uL else p.hashCode()
+        return summaryHashStep(h, components.hashCode())
+    }
+
+    fun render(): String {
+        val p = place
+        if (p == null) return "value" + components.render()
+        return "ref(" + p.render() + ")" + components.render()
+    }
+
+    override fun toString(): String = render()
+}
+
+// A function region summary. `declared` means explicit result bounds govern
+// the result (the body may use a subset); otherwise results and writes are
+// inferred and checked for equality. Requirements are always declared
+// preconditions, never inferred.
+class RegionSummary {
+    val paramModes: ArrayList<ParamMode>
+    val declared: Boolean
+    val results: ComponentOrigins
+    val bounds: ResultBounds?
+    val requirements: ArrayList<OutlivesRequirement>
+    val writes: WriteMap
+
+    constructor fun inferred(
+        paramModes: List<ParamMode>, results: ComponentOrigins, writes: WriteMap
+    ): RegionSummary = RegionSummary.inferredWithRequirements(
+        paramModes, results, writes, ArrayList<OutlivesRequirement>()
+    )
+
+    constructor fun inferredWithRequirements(
+        modesIn: List<ParamMode>, resultOrigins: ComponentOrigins, writeMap: WriteMap,
+        requirementsIn: List<OutlivesRequirement>
+    ): RegionSummary {
+        val modes = ArrayList<ParamMode>()
+        modes.addAll(modesIn)
+        val reqs = canonicalOutlivesRequirements(requirementsIn)
+        return RegionSummary {
+            paramModes = modes,
+            declared = false,
+            results = resultOrigins,
+            bounds = null,
+            requirements = reqs,
+            writes = writeMap
+        }
+    }
+
+    constructor fun declaredSummary(
+        modesIn: List<ParamMode>, resultBounds: ResultBounds,
+        requirementsIn: List<OutlivesRequirement>, writeMap: WriteMap
+    ): RegionSummary {
+        val modes = ArrayList<ParamMode>()
+        modes.addAll(modesIn)
+        val reqs = canonicalOutlivesRequirements(requirementsIn)
+        return RegionSummary {
+            paramModes = modes,
+            declared = true,
+            results = resultBounds.effectiveOrigins(),
+            bounds = resultBounds,
+            requirements = reqs,
+            writes = writeMap
+        }
+    }
+
+    fun withWrites(writes: WriteMap): RegionSummary = if (declared) {
+        RegionSummary.declaredSummary(paramModes, bounds!!, requirements, writes)
+    } else {
+        RegionSummary.inferredWithRequirements(paramModes, results, writes, requirements)
+    }
+
+    fun withRequirements(requirements: List<OutlivesRequirement>): RegionSummary = if (declared) {
+        RegionSummary.declaredSummary(paramModes, bounds!!, requirements, writes)
+    } else {
+        RegionSummary.inferredWithRequirements(paramModes, results, writes, requirements)
+    }
+
+    // Symbolic origins exposed at call sites: inferred results, or the
+    // declared upper bound (never the body's narrower subset).
+    fun effectiveResults(): ComponentOrigins {
+        val b = bounds
+        if (b != null) return b.effectiveOrigins()
+        return results
+    }
+
+    operator fun equals(other: RegionSummary): Boolean {
+        if (!paramModesEqual(paramModes, other.paramModes)) return false
+        if (declared != other.declared) return false
+        if (results != other.results) return false
+        if (bounds != other.bounds) return false
+        if (!requirementsEqual(requirements, other.requirements)) return false
+        return writes == other.writes
+    }
+
+    override fun hashCode(): ULong {
+        var h = 59uL
+        for (mode in paramModes) h = summaryHashStep(h, mode.ordinal.toULong())
+        h = summaryHashStep(h, summaryHashBool(declared))
+        h = summaryHashStep(h, results.hashCode())
+        val b = bounds
+        if (b != null) h = summaryHashStep(h, b.hashCode())
+        for (req in requirements) h = summaryHashStep(h, req.hashCode())
+        return summaryHashStep(h, writes.hashCode())
+    }
+
+    fun render(): String {
+        val sb = StringBuilder()
+        sb.append(if (declared) "declared" else "inferred")
+        sb.append("(params=[")
+        for (i in 0..<paramModes.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(paramModes[i].text)
+        }
+        sb.append("] results=").append(results.render())
+        val b = bounds
+        if (b != null) sb.append(" ").append(b.render())
+        sb.append(" requirements=[")
+        for (i in 0..<requirements.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(requirements[i].render())
+        }
+        sb.append("] ").append(writes.render()).append(")")
+        return sb.toString()
+    }
+
+    override fun toString(): String = render()
+}
+
+private fun paramModesEqual(a: List<ParamMode>, b: List<ParamMode>): Boolean {
+    if (a.size() != b.size()) return false
+    for (i in 0..<a.size()) if (a[i] != b[i]) return false
+    return true
+}
+
+private fun requirementsEqual(a: List<OutlivesRequirement>, b: List<OutlivesRequirement>): Boolean {
+    if (a.size() != b.size()) return false
+    for (i in 0..<a.size()) if (a[i] != b[i]) return false
+    return true
+}
+
+// Substitute one origin from a callee summary into caller origins/places.
+fun substituteOrigin(
+    origin: Origin, actuals: List<ActualArgument>, errors: ArrayList<String>
+): OriginSet {
+    if (origin.isManaged() || origin.isOpaque()) return OriginSet.one(origin)
+    if (origin.isInput()) {
+        if (origin.index < 0 || origin.index >= actuals.size()) {
+            errors.add("origin ${origin.render()} has no actual parameter")
+            return OriginSet.empty()
+        }
+        return actuals[origin.index].components.originsAt(origin.path)
+    }
+    if (origin.isPlace()) {
+        if (origin.index < 0 || origin.index >= actuals.size()) {
+            errors.add("origin ${origin.render()} has no actual parameter")
+            return OriginSet.empty()
+        }
+        val actual = actuals[origin.index]
+        val place = actual.place
+        if (place == null) {
+            errors.add("place origin ${origin.render()} is rooted at a by-value parameter")
+            return OriginSet.empty()
+        }
+        return OriginSet.one(Origin.fromPlace(place.project(origin.path)))
+    }
+    if (origin.isLocal()) {
+        errors.add("local origin ${origin.render()} cannot appear in a summary")
+        return OriginSet.empty()
+    }
+    return OriginSet.one(origin)
+}
+
+fun substituteOrigins(
+    origins: OriginSet, actuals: List<ActualArgument>, errors: ArrayList<String>
+): OriginSet {
+    val out = ArrayList<Origin>()
+    for (origin in origins.list()) {
+        for (item in substituteOrigin(origin, actuals, errors).list()) out.add(item)
+    }
+    return OriginSet.of(out)
+}
+
+fun substituteComponents(
+    components: ComponentOrigins, actuals: List<ActualArgument>, errors: ArrayList<String>
+): ComponentOrigins {
+    val entries = ArrayList<ComponentOriginEntry>()
+    for (entry in components.entries()) {
+        entries.add(
+            ComponentOriginEntry(entry.path, substituteOrigins(entry.origins, actuals, errors))
+        )
+    }
+    return ComponentOrigins.of(entries)
+}
+
+// Instantiate a callee parameter-rooted destination place at a call.
+fun substitutePlace(
+    place: RegionPlace, actuals: List<ActualArgument>, errors: ArrayList<String>
+): RegionPlace? {
+    if (!place.isParameter()) {
+        errors.add("local place ${place.render()} cannot appear in a summary")
+        return null
+    }
+    val param = place.paramIndex()
+    if (param < 0 || param >= actuals.size()) {
+        errors.add("destination ${place.render()} has no actual parameter")
+        return null
+    }
+    val actual = actuals[param]
+    val actualPlace = actual.place
+    if (actualPlace == null) {
+        errors.add("destination ${place.render()} is rooted at a by-value parameter")
+        return null
+    }
+    return actualPlace.project(place.path)
+}
+
+private fun endpointSourceOrigins(
+    endpoint: RegionEndpoint, actuals: List<ActualArgument>, errors: ArrayList<String>
+): ArrayList<Origin> {
+    val out = ArrayList<Origin>()
+    val place = endpoint.place
+    if (place != null) {
+        val projected = substitutePlace(place, actuals, errors)
+        if (projected != null) out.add(Origin.fromPlace(projected))
+        return out
+    }
+    val origin = endpoint.origin
+    if (origin == null) {
+        errors.add("empty requirement source endpoint")
+        return out
+    }
+    for (item in substituteOrigin(origin, actuals, errors).list()) out.add(item)
+    return out
+}
+
+private fun endpointDestinationPlaces(
+    endpoint: RegionEndpoint, actuals: List<ActualArgument>, errors: ArrayList<String>
+): ArrayList<RegionPlace> {
+    val out = ArrayList<RegionPlace>()
+    val place = endpoint.place
+    if (place != null) {
+        val projected = substitutePlace(place, actuals, errors)
+        if (projected != null) out.add(projected)
+        return out
+    }
+    val origin = endpoint.origin
+    if (origin == null) {
+        errors.add("empty requirement destination endpoint")
+        return out
+    }
+    if (origin.isPlace() || origin.isLocal()) {
+        for (item in substituteOrigin(origin, actuals, errors).list()) {
+            if (item.isPlace()) {
+                out.add(RegionPlace.parameter(item.index, item.path))
+            } else if (item.isLocal()) {
+                out.add(RegionPlace.local(item.scope, item.index, item.path))
+            }
+        }
+        return out
+    }
+    errors.add("requirement destination ${endpoint.render()} is not a storage place")
+    return out
+}
+
+// Substitute requirements and expand the Cartesian product of sources and
+// destination places, as demanded at every call site.
+fun instantiateRequirements(
+    requirements: List<OutlivesRequirement>, actuals: List<ActualArgument>,
+    errors: ArrayList<String>
+): ArrayList<OutlivesObligation> {
+    val obligations = ArrayList<OutlivesObligation>()
+    for (requirement in requirements) {
+        val sources = endpointSourceOrigins(requirement.source, actuals, errors)
+        val destinations = endpointDestinationPlaces(requirement.destination, actuals, errors)
+        for (source in sources) {
+            for (destination in destinations) {
+                obligations.add(OutlivesObligation(source, destination))
+            }
+        }
+    }
+    return canonicalOutlivesObligations(obligations)
+}
+
+class InstantiatedSummary {
+    val results: ComponentOrigins
+    val writes: WriteMap
+    val obligations: ArrayList<OutlivesObligation>
+    val errors: ArrayList<String>
+
+    constructor fun of(
+        resultOrigins: ComponentOrigins, writeMap: WriteMap,
+        obligationList: List<OutlivesObligation>, errorList: List<String>
+    ): InstantiatedSummary {
+        val obs = canonicalOutlivesObligations(obligationList)
+        val errs = ArrayList<String>()
+        errs.addAll(errorList)
+        errs.sortWith { a, b -> a.compareTo(b) }
+        return InstantiatedSummary {
+            results = resultOrigins,
+            writes = writeMap,
+            obligations = obs,
+            errors = errs
+        }
+    }
+
+    fun unmet(relations: RegionRelations): ArrayList<OutlivesObligation> =
+        relations.unmet(obligations)
+
+    fun violations(relations: RegionRelations): ArrayList<String> {
+        val out = ArrayList<String>()
+        out.addAll(errors)
+        for (obligation in relations.unmet(obligations)) {
+            out.add("unmet " + obligation.render())
+        }
+        out.sortWith { a, b -> a.compareTo(b) }
+        return out
+    }
+
+    fun render(): String {
+        val sb = StringBuilder()
+        sb.append("instantiated(results=").append(results.render())
+        sb.append(", ").append(writes.render())
+        sb.append(", obligations=[")
+        for (i in 0..<obligations.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(obligations[i].render())
+        }
+        sb.append("], errors=[")
+        for (i in 0..<errors.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(errors[i])
+        }
+        sb.append("])")
+        return sb.toString()
+    }
+
+    override fun toString(): String = render()
+}
+
+// Substitute actual origins/places into a callee summary. Returned results
+// are what the caller sees, writes are destinations projected onto caller
+// places and weakly merged on repeated/overlapping actuals, and requirements
+// become concrete outlives obligations.
+fun instantiateSummary(summary: RegionSummary, actuals: List<ActualArgument>): InstantiatedSummary {
+    val errors = ArrayList<String>()
+    if (summary.paramModes.size() != actuals.size()) {
+        errors.add(
+            "summary expects ${summary.paramModes.size()} argument(s), got ${actuals.size()}"
+        )
+    } else {
+        for (i in 0..<actuals.size()) {
+            val mode = summary.paramModes[i]
+            val expectsRef = mode != ParamMode.Value
+            if (expectsRef != actuals[i].isReference()) {
+                errors.add("argument $i does not match parameter mode '${mode.text}'")
+            }
+        }
+    }
+    val results = substituteComponents(summary.effectiveResults(), actuals, errors)
+    var writes = WriteMap.empty()
+    for (entry in summary.writes.entries()) {
+        val destination = substitutePlace(entry.destination, actuals, errors)
+        if (destination != null) {
+            writes =
+                writes.recordWeak(destination, substituteOrigins(entry.origins, actuals, errors))
+        }
+    }
+    val obligations = instantiateRequirements(summary.requirements, actuals, errors)
+    return InstantiatedSummary.of(results, writes, obligations, errors)
+}
+
+// Check a stored/expected summary against facts derived from a body or another
+// summary. Inferred result facts and writes must match exactly; declared result
+// bounds allow the derived origins to be a subset (the derived facts may be
+// inferred even when the expected summary is declared); modes, requirements
+// and writes must agree.
+fun summaryViolations(expected: RegionSummary, derived: RegionSummary): ArrayList<String> {
+    val out = ArrayList<String>()
+    if (!paramModesEqual(expected.paramModes, derived.paramModes)) {
+        out.add(
+            "summary parameter modes differ: expected ${expected.paramModes.size()}, " +
+                "derived ${derived.paramModes.size()}"
+        )
+    }
+    if (!expected.declared && derived.declared) {
+        out.add("summary declared/inferred status differs")
+    }
+    if (!requirementsEqual(expected.requirements, derived.requirements)) {
+        out.add("summary requirements differ")
+    }
+    if (expected.writes != derived.writes) {
+        out.add(
+            "summary writes differ: expected ${expected.writes.render()}, derived ${derived.writes.render()}"
+        )
+    }
+    if (expected.declared) {
+        val bounds = expected.bounds
+        if (bounds == null) {
+            out.add("declared summary has no result bounds")
+        } else {
+            for (violation in bounds.violations(derived.results)) out.add(violation)
+        }
+    } else if (expected.results != derived.results) {
+        out.add(
+            "inferred results differ: expected ${expected.results.render()}, " +
+                "derived ${derived.results.render()}"
+        )
+    }
+    out.sortWith { a, b -> a.compareTo(b) }
+    return out
+}
+
+// Interface agreement between two summaries (for example an imported
+// expectation and a linked definition): in addition to the fact checks,
+// declared versus inferred classification must match exactly.
+fun summaryAgreementViolations(expected: RegionSummary, other: RegionSummary): ArrayList<String> {
+    val out = summaryViolations(expected, other)
+    if (expected.declared != other.declared) {
+        var present = false
+        for (error in out) if (error == "summary declared/inferred status differs") present = true
+        if (!present) out.add("summary declared/inferred status differs")
+    }
+    out.sortWith { a, b -> a.compareTo(b) }
+    return out
+}

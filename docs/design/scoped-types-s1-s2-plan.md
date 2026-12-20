@@ -331,10 +331,16 @@ as appropriate. Run `tools/check.sh` once per batch before committing. Use `--fu
 collector, root or barrier changes. Stop and revisit the representation if normal struct
 root maps or existing typed stores cannot support views.
 
-**Open M0 decision: scalar-local borrowing.** This cut keeps S2 on existing byref shapes, so
-`ref.local` requires a struct register and `ref`/`ref mut` to standalone scalar locals is
-rejected. Confirm that restriction, or extend lowering/IR/verifier for scalar places before
-M3 with scalar read/write/reborrow, alias/loop, and poison-path tests.
+**M0 recommendation: defer scalar-local borrowing for S1/S2.** Keep S2 on existing byref
+shapes: `ref.local` requires a struct or nullable-struct register, and sema rejects `ref`/
+`ref mut` to standalone scalar locals and scalar parameters with a source-place diagnostic
+rather than borrowing a temporary copy. Scalar places remain supported through struct fields,
+mutable array elements, existing `ref` parameters and reborrowing; lowering must still
+generalize scalar `ref.load`/`ref.store` and `++`/`--` through those references. The verifier
+keeps the `ref.local` struct-register rule and gains a negative test. Revisit standalone
+scalars after M2/M3 with an explicit `ref.local` widening plan covering JIT cache/alias fences,
+reference targets, width/nullable storage, shared/precompiled generics and poison scopes; do
+not change the v36 encoding for this.
 
 Related designs: [spans](spans.md), [proofs](proofs.md), [structs](structs.md),
 [context](context.md), [allocators](allocators.md). Implementation references:

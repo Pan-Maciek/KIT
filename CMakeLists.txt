@@ -392,6 +392,12 @@ kit_k_test(diagnostics "passed, 0 failed\n$" test ${KIT_COMPILER_SOURCES}
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/fixtures/StdPaths.kit" ${KIT_DIAGNOSTIC_TESTS})
 set_tests_properties(diagnostics PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
+# Pure region-model tests (compiler/regions/): canonical records and transfers only;
+# no image codec or verifier pass yet.
+file(GLOB KIT_REGION_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/regions/*.kit")
+list(SORT KIT_REGION_TESTS)
+kit_k_test(regions "[0-9]+ passed, 0 failed\n$" test ${KIT_VERIFY_SOURCES} ${KIT_REGION_TESTS})
+
 # Kit-language behavioural tests: one `kit test` invocation compiles every file
 # once and runs each `@Test` in a fresh in-process VM; GC stress is the same suite.
 file(GLOB KIT_LANGUAGE_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/*.kit")
