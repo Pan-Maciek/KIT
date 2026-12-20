@@ -126,7 +126,7 @@ enum class Builtin {
     Println,
     NewArray, ArrayOf,
     AllocArray, DefaultValue, HashOf, SizeOf, AlignOf, TruncateWidth,
-    ArrayInit, ClosureInvoke,
+    ArrayInit,
     ArrayFreeze, ArrayToImmutable, ArrayToArray
 }
 
@@ -271,6 +271,34 @@ class CallGlobalClosure(val type: SemType, val global: GlobalSym) : CallTarget
 // `x(args)` where `x` has `operator fun invoke`: lowered as this call.
 class CallOperator(val opCall: MemberCallExpr) : CallTarget
 
+// What a `MemberCallExpr` calls. Exactly one case holds, so lowering takes it by `when`.
+sealed trait MemberCallTarget
+
+// A declared method; `dispatchOwner` is the class the call dispatches through.
+class MemberMethod(val fn: FunSym, val dispatchOwner: ClassSym) : MemberCallTarget
+
+// A `constructor fun` called on a type name.
+class MemberStatic(val fn: FunSym) : MemberCallTarget
+
+// A property of function type called directly.
+class MemberPropClosure(val prop: PropSym, val type: SemType) : MemberCallTarget
+
+// `f.invoke(args)` where `f` has a function type.
+class MemberClosureInvoke(val type: SemType) : MemberCallTarget
+
+// A built-in method.
+class MemberBuiltin(val kind: Builtin) : MemberCallTarget
+
+// `a.f(args)` where `f` is a property with `operator fun invoke`.
+class MemberOperator(val opCall: MemberCallExpr) : MemberCallTarget
+
+// `pkg.fn(...)` / `pkg.Class(...)`: the receiver is a package; checked and lowered as this call.
+class MemberQualified(val call: CallExpr) : MemberCallTarget
+
+// `ImmutableArray.copyOf(...)` / `copyConcat(...)` and an unresolved static receiver: the receiver is a type
+// and is never checked or lowered as a value.
+class MemberTypeOnly() : MemberCallTarget
+
 class LambdaParam(val loc: SourceLoc, val name: String, val typeNode: TypeNode?)
 
 class LambdaExpr(
@@ -304,20 +332,23 @@ class MemberCallExpr(
     val infix: Boolean,
     var safe: Boolean
 ) : Expr {
-    var builtin: Builtin = Builtin.None
-    var fn: FunSym? = null
-    var prop: PropSym? = null
-    var closureType: SemType? = null
-    var dispatchOwner: ClassSym? = null
-    // `Foo.of(x)`, `Box<Int>.of(x)`: a call of a `constructor fun` on the type name; `fn` is it, and there is
-    // no receiver value (the receiver is a name or a TypeRefExpr and is never checked or lowered).
-    var isStaticCall = false
-    // `pkg.fn(...)` / `pkg.Class(...)`: the receiver is a package; checked and lowered as this call.
-    var qualified: CallExpr? = null
+    // Unset before resolution, on failure, or when a Nothing operand prevents dispatch.
+    var target: MemberCallTarget? = null
     // The receiver was checked before this call was made (an operator).
     var receiverChecked = false
-    var opCall: MemberCallExpr? = null  // `a.f(x)` where `f` is a property with `operator fun invoke`
     var trailingLambda = false
+
+    // The built-in this call is, or `Builtin.None`.
+    fun builtinKind(): Builtin {
+        val t = target
+        return if (t is MemberBuiltin) t.kind else Builtin.None
+    }
+
+    // The declared method this call is, or null.
+    fun methodFn(): FunSym? {
+        val t = target
+        return if (t is MemberMethod) t.fn else null
+    }
 }
 
 class MemberExpr(

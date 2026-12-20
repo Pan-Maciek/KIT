@@ -404,7 +404,7 @@ class BodyChecker {
         }
         checker.analysis?.checked(e)
         if (mode != ExprMode.HandledCall &&
-            (e is CallExpr || e is InvokeExpr || (e is MemberCallExpr && e.qualified == null)))
+            (e is CallExpr || e is InvokeExpr || (e is MemberCallExpr && e.target !is MemberQualified)))
             checker.errorChecks.checkHandled(e)
         return t
     }

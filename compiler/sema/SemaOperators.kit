@@ -75,7 +75,7 @@ class OperatorChecker(val body: BodyChecker) {
         val m = MemberCallExpr(loc, receiver, name, loc, ArrayList<TypeNode>(), args, false, false)
         m.receiverChecked = true
         body.checkHandledCall(m, expected)  // requireInfallible reports operator failures below
-        val fn = m.fn
+        val fn = m.methodFn()
         if (fn != null) {
             requireOperator(fn, loc, use)
             checker.errorChecks.requireInfallible(fn, loc, use)

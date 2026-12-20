@@ -64,11 +64,21 @@ and turns each use into a `MemberCallExpr` on an already checked receiver, which
 A bare `CallExpr` keeps its resolution in `target: CallTarget?` (`CallDirect`, `CallBuiltin`,
 closures, `CallOperator`) in [Ast.kit](../compiler/syntax/Ast.kit); lowering matches on that in
 [LowerCalls.kit](../compiler/lowering/LowerCalls.kit).
+A `MemberCallExpr` holds one `MemberCallTarget`. Resolve it in
+[SemaMemberCalls](../compiler/sema/SemaMemberCalls.kit) before checking arguments so tools can
+navigate a known method even when an argument is invalid. A type receiver has no runtime value.
+`MemberTypeOnly` covers inline array copies and failed static resolution. An unchecked call or a
+call that stops at a `Nothing` operand can have no target. For a new target, check error propagation,
+[LowerAccess](../compiler/lowering/LowerAccess.kit), [Reachability](../compiler/lowering/Reachability.kit)
+and [AnalysisBuilder](../compiler/analysis/AnalysisBuilder.kit). Reachability follows rewritten calls
+once. Analysis indexes the original receiver and arguments once.
+
 Compound assignment is in [SemaAssign](../compiler/sema/SemaAssign.kit) and
 [LowerAssign](../compiler/lowering/LowerAssign.kit). A new field holding a call needs a walk in
-[Reachability.kit](../compiler/lowering/Reachability.kit), whose `walk(Expr)` and `walk(Stmt)` are exhaustive `when`s
-with no `else`: a new Expr kind fails to compile until it is listed (leaf kinds get an explicit empty arm), and
-`collectAssigned` in [SemaFlow.kit](../compiler/sema/SemaFlow.kit) is exhaustive the same way. Run `build/kit_tests front_operator`.
+[Reachability.kit](../compiler/lowering/Reachability.kit). List new expression kinds there and in
+`collectAssigned` in [SemaFlow.kit](../compiler/sema/SemaFlow.kit), including leaves.
+Kit checks exhaustiveness for `when` expressions that produce a value. A statement can omit cases.
+Run `build/kit_tests front_operator` and the language and tooling suites.
 
 ## Packed structs
 

@@ -255,8 +255,7 @@ class ConstructorChecker(val body: BodyChecker) {
 
     // `Foo.of(...)`, `Box<Int>.of(...)`, `pkg.Foo.of(...)`: a call of a constructor function on its type.
     internal fun checkStaticCall(m: MemberCallExpr, ref: ClassRef, expected: SemType?): SemType {
-        m.isStaticCall = true
-        m.dispatchOwner = null
+        m.target = MemberTypeOnly()
         if (ref.bad) {
             for (a in m.args) body.checkExpr(a)
             return tc.errorT
@@ -269,7 +268,7 @@ class ConstructorChecker(val body: BodyChecker) {
         val r = chooseCtorFun(ref, m.name, m.typeArgs, m.args, m.nameLoc, expected) ?: return tc.errorT
         val fn = r.fn
         body.names.checkFunAccess(fn, m.nameLoc)
-        m.fn = fn
+        m.target = MemberStatic(fn)
         m.receiver.type = fn.owner!!.type
         return body.calls.checkResolvedCall(m, m.nameLoc, m.args, fn, r.argsChecked, false)
     }
@@ -575,7 +574,7 @@ class ConstructorChecker(val body: BodyChecker) {
             checker.error(v.nameLoc, "'${v.name}' is only available as 'ImmutableArray<T>.${v.name}(...)'")
             return false
         }
-        v.isStaticCall = true
+        v.target = MemberTypeOnly()
         v.type = at
         r.type = at
         var ok = true

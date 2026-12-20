@@ -155,8 +155,17 @@ class ErrorChecker(val checker: Checker) {
     fun calleeOf(e: Expr): Callee? = when (e) {
         is CallExpr -> calleeOfCall(e)
         is MemberCallExpr -> {
-            val q = e.qualified
-            if (q != null) calleeOf(q) else calleeFrom(e.fn, e.closureType)
+            val t = e.target
+            if (t == null) null else when (t) {
+                is MemberMethod -> calleeFrom(t.fn, null)
+                is MemberStatic -> calleeFrom(t.fn, null)
+                is MemberPropClosure -> calleeFrom(null, t.type)
+                is MemberClosureInvoke -> calleeFrom(null, t.type)
+                is MemberBuiltin -> null
+                is MemberOperator -> null
+                is MemberQualified -> calleeOf(t.call)
+                is MemberTypeOnly -> null
+            }
         }
         is InvokeExpr -> calleeFrom(null, e.target.type)
         else -> null

@@ -122,12 +122,12 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
     }
 
     // `Foo.of(args)`: a `constructor fun` is a plain function; the type in front of the dot is not a value.
-    internal fun genStaticCall(m: MemberCallExpr, dst: String) {
+    internal fun genStaticCall(m: MemberCallExpr, fn: FunSym, dst: String) {
         if (lowerer.anyNothing(m.args)) {
             lowerer.genUntilNothing(m.args)
             return
         }
-        genPlainCall(m.fn!!, m.loc.fileId, m.args, dst)
+        genPlainCall(fn, m.loc.fileId, m.args, dst)
     }
 
     private fun genPlainCall(fn: FunSym, fileId: Int, args: ArrayList<Expr>, dst: String) {

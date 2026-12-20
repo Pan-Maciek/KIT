@@ -60,7 +60,7 @@ class MemberCallChecker(val body: BodyChecker) {
             return tc.errorT
         }
         if (!body.require(m.args[0], tc.intT)) return tc.errorT
-        m.builtin = Builtin.StructView
+        m.target = MemberBuiltin(Builtin.StructView)
         return t
     }
 
@@ -72,9 +72,9 @@ class MemberCallChecker(val body: BodyChecker) {
     }
 
     private fun finishMemberFunction(
-        m: MemberCallExpr, rt: SemType, fn: FunSym, argsChecked: Boolean
+        m: MemberCallExpr, rt: SemType, fn: FunSym, dispatchOwner: ClassSym, argsChecked: Boolean
     ): SemType {
-        m.fn = fn
+        m.target = MemberMethod(fn, dispatchOwner)
         val t = body.calls.checkResolvedCall(m, m.nameLoc, m.args, fn, argsChecked, m.safe)
         return finishMemberCall(m, rt, t)
     }
@@ -109,16 +109,16 @@ class MemberCallChecker(val body: BodyChecker) {
         if (rejectNullableReceiver(m, rt)) return tc.errorT
         var kind = ArrayKind.Immutable
         if (m.name == "toArray") {
-            m.builtin = Builtin.ArrayToArray
+            m.target = MemberBuiltin(Builtin.ArrayToArray)
             kind = ArrayKind.Mutable
         } else if (m.name == "toImmutableArray") {
-            m.builtin = Builtin.ArrayToImmutable
+            m.target = MemberBuiltin(Builtin.ArrayToImmutable)
         } else {
             if (base.arrayKind != ArrayKind.Mutable) {
                 checker.error(m.nameLoc, "'unsafeFreeze' needs an Array, found ${rt.name()}; use 'toImmutableArray()'")
                 return tc.errorT
             }
-            m.builtin = Builtin.ArrayFreeze
+            m.target = MemberBuiltin(Builtin.ArrayFreeze)
         }
         val result = tc.arrayOfKind(base.elem, kind)
         return body.calls.safeCallResult(m.safe, result, m.nameLoc)
@@ -127,7 +127,7 @@ class MemberCallChecker(val body: BodyChecker) {
     internal fun checkMemberCall(m: MemberCallExpr, expected: SemType?, handled: Boolean): SemType {
         if (!m.safe && !m.infix && !m.receiverChecked && body.names.isPackageRef(m.receiver)) {
             val q = CallExpr(m.nameLoc, body.names.qualifiedMemberName(m.receiver, m.name), m.typeArgs, m.args)
-            m.qualified = q
+            m.target = MemberQualified(q)
             // The qualified call is the same expression as m, unlike its arguments.
             val qt = if (handled) body.checkHandledCall(q, expected) else body.checkExpr(q, expected)
             m.mutates = q.mutates
@@ -169,9 +169,8 @@ class MemberCallChecker(val body: BodyChecker) {
                 if (r == null) return tc.errorT
                 val ofn = r.fn
                 body.names.checkFunAccess(ofn, m.nameLoc)
-                m.fn = ofn
-                m.dispatchOwner = if (ofn.ownTypeParams.isEmpty() && ofn.ownTypeArgs.isEmpty()) c else ofn.owner
-                return finishMemberFunction(m, rt, ofn, r.argsChecked)
+                val dispatchOwner = if (ofn.ownTypeParams.isEmpty() && ofn.ownTypeArgs.isEmpty()) c else ofn.owner!!
+                return finishMemberFunction(m, rt, ofn, dispatchOwner, r.argsChecked)
             }
             val gmOwner = checker.members.findGenericMethodOwner(c, m.name)
             if (gmOwner != null) {
@@ -184,8 +183,7 @@ class MemberCallChecker(val body: BodyChecker) {
                     tpl.retType, null, m.typeArgs, m.args, expHint, gmOwner.typeEnv, null)
                 val targs = tr.args ?: return tc.errorT
                 val gfn = checker.instantiation.instantiateFun(tpl, gmOwner, targs, m.nameLoc) ?: return tc.errorT
-                m.dispatchOwner = gmOwner
-                return finishMemberFunction(m, rt, gfn, tr.argsChecked)
+                return finishMemberFunction(m, rt, gfn, gmOwner, tr.argsChecked)
             }
             val fn = checker.members.findMethod(c, m.name)
             if (fn == null) {
@@ -199,7 +197,7 @@ class MemberCallChecker(val body: BodyChecker) {
                         target.type = pt
                         target.mutates = m.receiver.mutates
                         val call = body.operators.call(m.nameLoc, target, "invoke", m.args, expected, "a call")
-                        m.opCall = call
+                        m.target = MemberOperator(call)
                         m.mutates = call.mutates
                         return call.type
                     }
@@ -207,8 +205,7 @@ class MemberCallChecker(val body: BodyChecker) {
                         m.mutates = true
                         if (body.calls.rejectTypeArgs(m.nameLoc, m.name, m.typeArgs, m.args)) return tc.errorT
                         if (rejectNullableProperty(m.nameLoc, m.name, pt, m.args)) return tc.errorT
-                        m.prop = prop
-                        m.closureType = pt
+                        m.target = MemberPropClosure(prop, pt)
                         val t = body.calls.checkResolvedFuncCall(m, m.nameLoc, m.args, pt, m.name, m.safe)
                         return finishMemberCall(m, rt, t)
                     }
@@ -222,15 +219,13 @@ class MemberCallChecker(val body: BodyChecker) {
             }
             if (body.calls.rejectTypeArgs(m.nameLoc, m.name, m.typeArgs, m.args)) return tc.errorT
             body.names.checkFunAccess(fn, m.nameLoc)
-            m.dispatchOwner = c
-            return finishMemberFunction(m, rt, fn, false)
+            return finishMemberFunction(m, rt, fn, c, false)
         }
 
         if (base.isKind(SemTypeKind.Func) && !rt.isError() && m.name == "invoke") {
             m.mutates = true
             if (body.calls.rejectTypeArgs(m.nameLoc, "invoke", m.typeArgs, m.args)) return tc.errorT
-            m.builtin = Builtin.ClosureInvoke
-            m.closureType = base
+            m.target = MemberClosureInvoke(base)
             val t = body.calls.checkResolvedFuncCall(m, m.nameLoc, m.args, base, "invoke", m.safe)
             if (rt.isNothing()) return tc.nothingT
             return finishMemberCall(m, rt, t)
@@ -264,33 +259,33 @@ class MemberCallChecker(val body: BodyChecker) {
                     checker.error(m.nameLoc, "'$n' expects 0 arguments")
                     return tc.errorT
                 }
-                m.builtin = if (conversion === tc.doubleT) Builtin.ToDouble else Builtin.ToInteger
+                m.target = MemberBuiltin(if (conversion === tc.doubleT) Builtin.ToDouble else Builtin.ToInteger)
                 return primitiveResult(m, conversion)
             }
         }
         if (n == "toChar" && (pt.isKind(SemTypeKind.Int) || isCh)) {
             if (m.args.size() != 0) return tc.errorT
-            m.builtin = Builtin.ToChar
+            m.target = MemberBuiltin(Builtin.ToChar)
             return primitiveResult(m, tc.charT)
         }
         if (n == "inv" && pt.isIntegral()) {
             if (m.args.size() != 0) return tc.errorT
-            m.builtin = Builtin.Inv
+            m.target = MemberBuiltin(Builtin.Inv)
             return primitiveResult(m, pt)
         }
         if (n == "not" && pt.isKind(SemTypeKind.Boolean)) {
             if (m.args.size() != 0) return tc.errorT
-            m.builtin = Builtin.Not
+            m.target = MemberBuiltin(Builtin.Not)
             return primitiveResult(m, pt)
         }
         if ((n == "and" || n == "or" || n == "xor") && (pt.isIntegral() || pt.isKind(SemTypeKind.Boolean))) {
             if (m.args.size() != 1 || !body.require(m.args[0], pt)) return tc.errorT
-            m.builtin = if (n == "and") Builtin.And else if (n == "or") Builtin.Or else Builtin.Xor
+            m.target = MemberBuiltin(if (n == "and") Builtin.And else if (n == "or") Builtin.Or else Builtin.Xor)
             return primitiveResult(m, pt)
         }
         if (isShift && pt.isIntegral() && !(n == "ushr" && pt.isUnsigned())) {
             if (m.args.size() != 1 || !body.require(m.args[0], tc.intT)) return tc.errorT
-            m.builtin = if (n == "shl") Builtin.Shl else if (n == "shr") Builtin.Shr else Builtin.Ushr
+            m.target = MemberBuiltin(if (n == "shl") Builtin.Shl else if (n == "shr") Builtin.Shr else Builtin.Ushr)
             return primitiveResult(m, pt)
         }
         if (m.infix && n == "by")
@@ -332,11 +327,11 @@ class MemberCallChecker(val body: BodyChecker) {
             if (m.args[0].type.isNothing() && !m.safe) return tc.nothingT
         }
         if (flagOp) {
-            m.builtin = if (n == "and") Builtin.And else if (n == "or") Builtin.Or else if (n == "xor") Builtin.Xor
-                else Builtin.Inv
+            m.target = MemberBuiltin(if (n == "and") Builtin.And else if (n == "or") Builtin.Or
+                else if (n == "xor") Builtin.Xor else Builtin.Inv)
             return primitiveResult(m, pt)
         }
-        m.builtin = Builtin.ToInteger
+        m.target = MemberBuiltin(Builtin.ToInteger)
         return primitiveResult(m, conversionTarget(tc, n)!!)
     }
 

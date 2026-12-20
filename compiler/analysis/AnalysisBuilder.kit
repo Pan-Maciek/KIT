@@ -559,7 +559,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
     // The `invoke` an operator call of `c` makes.
     private fun invokeFn(c: CallExpr): FunSym? {
         val t = c.target
-        return if (t is CallOperator) t.opCall.fn else null
+        return if (t is CallOperator) t.opCall.methodFn() else null
     }
 
     // The type of the function value `c` calls, if it calls one.
@@ -622,22 +622,38 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
     }
 
     private fun memberCall(e: MemberCallExpr, owner: String) {
-        val q = e.qualified
+        val t = e.target
         if (!e.infix) receiver(e.receiver, e.nameLoc)
-        val target = functionLocation(calledFn(q) ?: e.opCall?.fn ?: e.fn)
-        val closure = e.closureType ?: closureTypeOf(q)
+        // The invoked method supplies hints, but the written name may refer to a property.
+        val fn = if (t == null) null else when (t) {
+            is MemberMethod -> t.fn
+            is MemberStatic -> t.fn
+            is MemberOperator -> t.opCall.methodFn()
+            is MemberQualified -> calledFn(t.call)
+            is MemberPropClosure, is MemberClosureInvoke, is MemberBuiltin, is MemberTypeOnly -> null
+        }
+        val closure = when (t) {
+            is MemberPropClosure -> t.type
+            is MemberClosureInvoke -> t.type
+            is MemberQualified -> closureTypeOf(t.call)
+            else -> null
+        }
+        val target = functionLocation(fn)
         call(startOf(e), e.nameLoc, target, closure)
         if (!e.infix && closure == null) arguments(e.nameLoc, target, e.args)
-        if (q != null) {
-            namespace(e.receiver)
-            ref(e.nameLoc, callTarget(q), false)
-        } else {
-            if (e.isStaticCall) typeReceiver(e.receiver, e.fn?.owner)
-            else expr(e.receiver, owner)
-            val callee = e.opCall?.receiver
-            val prop = if (callee is MemberExpr) callee.prop else e.prop
-            ref(e.nameLoc, if (prop != null) propLocation(prop) else functionLocation(e.fn), false)
+        when (t) {
+            is MemberQualified -> namespace(e.receiver)
+            is MemberStatic -> typeReceiver(e.receiver, t.fn.owner)
+            is MemberTypeOnly -> typeReceiver(e.receiver, null)
+            else -> expr(e.receiver, owner)
         }
+        val written = when (t) {
+            is MemberQualified -> callTarget(t.call)
+            is MemberPropClosure -> propLocation(t.prop)
+            is MemberOperator -> propLocation((t.opCall.receiver as? MemberExpr)?.prop)
+            else -> target
+        }
+        ref(e.nameLoc, written, false)
         expressions(e.args, owner)
     }
 
@@ -669,7 +685,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                 }
             }
             is InvokeExpr -> {
-                call(startOf(e), e.loc, functionLocation(e.opCall?.fn), checkedType(e.target))
+                call(startOf(e), e.loc, functionLocation(e.opCall?.methodFn()), checkedType(e.target))
                 expr(e.target, owner)
                 expressions(e.args, owner)
             }

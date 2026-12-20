@@ -50,15 +50,15 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
     }
 
     // unsafeFreeze(), toImmutableArray() and toArray() on the array in `r`.
-    internal fun emitArrayMethod(mc: MemberCallExpr, r: String, dst: String) {
+    internal fun emitArrayMethod(mc: MemberCallExpr, kind: Builtin, r: String, dst: String) {
         // The receiver may be nullable here (`a?.toArray()`); `src` is not.
         val from = mc.receiver.type as ArrayType
         val elem = from.elem
         val src = out.asNonNull(r)
         val d = if (!dst.isEmpty()) dst else out.temp(mc.type)
-        if (mc.builtin == Builtin.ArrayFreeze) {
+        if (kind == Builtin.ArrayFreeze) {
             emitFreeze(d, src, elem)
-        } else if (mc.builtin == Builtin.ArrayToArray) {
+        } else if (kind == Builtin.ArrayToArray) {
             out.eMov(d, emitArrayCopy(src, elem))
         } else if (from.arrayKind == ArrayKind.Immutable) {
             out.eMov(d, src)
@@ -264,19 +264,19 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
     }
 
     // `and`, `or`, `xor` and `inv()` of flags, computed in 32 or 64 bits and cut to the backing width.
-    private fun emitFlagOp(m: MemberCallExpr, c: ClassSym, r: String, dst: String) {
+    private fun emitFlagOp(m: MemberCallExpr, kind: Builtin, c: ClassSym, r: String, dst: String) {
         val numeric = c.numeric!!
         val wide = if (numeric.width <= 32) prog.types.uintT else prog.types.ulongT
         val a = out.temp(wide)
         emitIntegerConversion(a, emitRaw(c, r), numeric.backing.kind, wide)
         val result = out.temp(wide)
-        if (m.builtin == Builtin.Inv) {
+        if (kind == Builtin.Inv) {
             val mask = if (numeric.width == 64) IrIntImm.unsigned(-1L) else IrIntImm(numeric.mask())
             out.eBinaryImm(irOp(Opcode.Xor, arithMod(wide.kind)), result, a, mask)
         } else {
             val other = out.temp(wide)
             emitIntegerConversion(other, emitRaw(c, lowerer.lower(m.args[0])), numeric.backing.kind, wide)
-            out.eBinary(bitwiseOp(m.builtin, wide.kind), result, a, other)
+            out.eBinary(bitwiseOp(kind, wide.kind), result, a, other)
         }
         emitValue(dst, result, wide.kind, c.type)
     }
@@ -524,11 +524,11 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
         return count
     }
 
-    private fun emitWidthShift(m: MemberCallExpr, r: String, dst: String, t: WidthType) {
-        val op = bitwiseOp(m.builtin, t.kind)
+    private fun emitWidthShift(m: MemberCallExpr, kind: Builtin, r: String, dst: String, t: WidthType) {
+        val op = bitwiseOp(kind, t.kind)
         val arg = m.args[0]
         var src = r
-        if (m.builtin == Builtin.Ushr) {
+        if (kind == Builtin.Ushr) {
             // Logical right shift must not pull the carrier's sign bits in.
             src = out.temp(opType(t.kind))
             out.eBinaryImm(irOp(Opcode.And, arithMod(t.kind)), src, r, IrIntImm(-1L ushr (64 - t.width)))
@@ -546,10 +546,10 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
             out.eBinary(op, dst, src, count)
         }
         // A zero-count ushr must restore sign extension too.
-        if (m.builtin != Builtin.Shr) out.wrapWidth(dst, t)
+        if (kind != Builtin.Shr) out.wrapWidth(dst, t)
     }
 
-    internal fun emitPrimitiveCall(m: MemberCallExpr, receiver: String, dst: String) {
+    internal fun emitPrimitiveCall(m: MemberCallExpr, kind: Builtin, receiver: String, dst: String) {
         var k = m.receiver.type.kind
         if (dst.isEmpty()) {
             for (a in m.args) lowerer.gen(a, "")
@@ -558,15 +558,15 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
         var r = receiver
         val recv = prog.types.nonNull(m.receiver.type)
         if (recv is StructType) {  // a numeric enum: its conversions read `raw`
-            if (m.builtin == Builtin.And || m.builtin == Builtin.Or || m.builtin == Builtin.Xor ||
-                m.builtin == Builtin.Inv) {
-                emitFlagOp(m, recv.cls, r, dst)
+            if (kind == Builtin.And || kind == Builtin.Or || kind == Builtin.Xor ||
+                kind == Builtin.Inv) {
+                emitFlagOp(m, kind, recv.cls, r, dst)
                 return
             }
             r = emitRaw(recv.cls, r)
             k = recv.cls.numeric!!.backing.kind
         }
-        when (m.builtin) {
+        when (kind) {
             Builtin.ToInteger -> emitIntegerConversion(dst, r, k, m.type)
             Builtin.ToDouble -> {
                 val from = if (k == SemTypeKind.Double) "" else opTypeName(k)
@@ -585,12 +585,12 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
             }
             Builtin.Not -> out.eUnary(irOp(Opcode.Not), dst, r)
             Builtin.And, Builtin.Or, Builtin.Xor, Builtin.Shl, Builtin.Shr, Builtin.Ushr -> {
-                val op = bitwiseOp(m.builtin, k)
+                val op = bitwiseOp(kind, k)
                 val arg = m.args[0]
-                val shift = m.builtin == Builtin.Shl || m.builtin == Builtin.Shr || m.builtin == Builtin.Ushr
+                val shift = kind == Builtin.Shl || kind == Builtin.Shr || kind == Builtin.Ushr
                 val t = m.receiver.type
                 if (shift && t is WidthType) {
-                    emitWidthShift(m, r, dst, t)
+                    emitWidthShift(m, kind, r, dst, t)
                     return
                 }
                 // The shift count is an Int; the op wants its own type.

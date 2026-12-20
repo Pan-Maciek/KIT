@@ -80,16 +80,15 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
 3. **Checked arithmetic:** `checked(expr)` / `checked { }` and an overflow-checking IR modifier
    bit across all tiers. *Medium.*
 4. **Compiler representation cleanups** (from a December 2026 review of `compiler/`; structured
-   IR types in lowering and shared operator metadata are done). Roughly in order of payoff:
+   IR types in lowering, shared operator metadata and sealed member call targets are done). Roughly in order of payoff:
    1. One desugaring link on `Expr` instead of `qualified`/`opCall`/`ctorCall`/`concat` fields
       checked by hand at ~25 sites.
-   2. A sealed `MemberTarget` for member calls, like `CallTarget`.
-   3. One table of built-in members shared by sema, assignment and completion.
-   4. A registry of well-known std declarations instead of name + `isStdlib` lookups.
-   5. Primitive and array tables derived from `SemTypeKind.entries`/`ArrayKind.entries`.
-   6. Typed modifiers and declaration sites in the parser.
-   7. A generic AST child walker (after item 1).
-   8. Lookup indexes in sema, lowering, image writer and linker (method-by-name index,
+   2. One table of built-in members shared by sema, assignment and completion.
+   3. A registry of well-known std declarations instead of name + `isStdlib` lookups.
+   4. Primitive and array tables derived from `SemTypeKind.entries`/`ArrayKind.entries`.
+   5. Typed modifiers and declaration sites in the parser.
+   6. A generic AST child walker (after item 1).
+   7. Lookup indexes in sema, lowering, image writer and linker (method-by-name index,
       nullability twins, cached signatures, per-class field maps, diagnostic dedup sets).
 5. **Independent compiler projects:** extract common semantics, compiler IR, frontend, image,
    tooling and CLI projects; keep the assembler independent

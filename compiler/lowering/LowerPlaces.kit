@@ -84,7 +84,7 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
                 return d
             }
         }
-        if (e is MemberCallExpr && e.builtin == Builtin.StructView) {
+        if (e is MemberCallExpr && e.builtinKind() == Builtin.StructView) {
             val arr = lowerer.lowerLhs(e.receiver, e.args[0])
             val off = lowerer.lower(e.args[0])
             val d = out.temp(byrefIr(e.type))

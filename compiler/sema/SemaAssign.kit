@@ -50,7 +50,7 @@ class AssignChecker(val body: BodyChecker) {
             val t = e.target.type
             return t is ArrayType && t.arrayKind == ArrayKind.Mutable
         }
-        return e is MemberCallExpr && e.builtin == Builtin.StructView
+        return e is MemberCallExpr && e.builtinKind() == Builtin.StructView
     }
 
     // The struct held by a `P?` itself. No `ref var` to it: a whole store could

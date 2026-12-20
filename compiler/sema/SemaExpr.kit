@@ -652,8 +652,7 @@ class ExprChecker(val body: BodyChecker) {
         val nullable = p.type.nullable
         val call = MemberCallExpr(p.loc, p, "toString", p.loc, ArrayList<TypeNode>(), ArrayList<Expr>(), false,
             nullable)
-        call.fn = fn
-        call.dispatchOwner = c
+        call.target = MemberMethod(fn, c)
         return safeString(call, nullable, true)
     }
 

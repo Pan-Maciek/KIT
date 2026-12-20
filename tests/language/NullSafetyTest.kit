@@ -309,3 +309,13 @@ fun nullLiteralBeforeLambdaArgument() {
     val n = NullBeforeLambda()
     assertThat(n.combine(null) { 42 }).isEqualTo(42)
 }
+
+// Resolution can stop at a Nothing operand before selecting a builtin.
+private fun guardedArgument(n: Int?) { n?.and(panic("argument")) }
+
+@Test
+fun memberCallStopsBeforeDispatch() {
+    guardedArgument(null)
+    assertThat(errorOf { guardedArgument(1) }).isEqualTo("argument")
+    assertThat(errorOf { panic("receiver").missing() }).isEqualTo("receiver")
+}

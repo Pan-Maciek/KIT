@@ -311,6 +311,32 @@ class Reachability(val prog: Program) {
         }
     }
 
+    private fun walkMemberCall(e: MemberCallExpr) {
+        // Rewritten calls already include the arguments. A type receiver has no value to walk.
+        val hasReceiver = when (val t = e.target) {
+            null -> true  // a Nothing operand stopped resolution
+            is MemberOperator -> return walk(t.opCall)
+            is MemberQualified -> return walk(t.call)
+            is MemberStatic -> {
+                mark(t.fn)
+                false
+            }
+            is MemberTypeOnly -> false
+            is MemberMethod -> {
+                if (!t.fn.isAbstract) mark(t.fn)
+                mark(t.dispatchOwner)
+                true
+            }
+            is MemberPropClosure -> {
+                mark(t.prop.owner)
+                true
+            }
+            is MemberClosureInvoke, is MemberBuiltin -> true
+        }
+        if (hasReceiver) walk(e.receiver)
+        for (a in e.args) walk(a)
+    }
+
     private fun walk(e: Expr) {
         mark(e.type)
         markBox(e.unboxed)
@@ -383,26 +409,7 @@ class Reachability(val prog: Program) {
                 walk(e.target)
                 for (a in e.args) walk(a)
             }
-            is MemberCallExpr -> {
-                val op = e.opCall
-                if (op != null) {
-                    walk(op)
-                    return
-                }
-                val q = e.qualified
-                if (q != null) {
-                    walk(q)
-                    return
-                }
-                if (!e.isStaticCall) walk(e.receiver)
-                val fn = e.fn
-                if (fn != null && !fn.isAbstract) mark(fn)
-                val cp = e.prop
-                if (cp != null) mark(cp.owner)
-                val d = e.dispatchOwner
-                if (d != null) mark(d)
-                for (a in e.args) walk(a)
-            }
+            is MemberCallExpr -> walkMemberCall(e)
             is TupleExpr -> {
                 val call = e.ctorCall
                 if (call != null) walk(call)

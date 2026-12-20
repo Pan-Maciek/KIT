@@ -432,9 +432,11 @@ fun toolingCheckAnalysisV2(stdDir: String, library: String, client: String, alia
     val lib = withAlias.add("library.kit", library)
     withAlias.add("aliased.kit", aliased)
     val partial =
-        withAlias.add("partial.kit", "import library.Box\nfun partial(box: Box) { box.g }\n")
+        withAlias.add("partial.kit", "import library.Box\nfun partial(box: Box) { box.g; box.missing(); box.get(42) }\n")
     val aliasIndex = analyzeProgram(withAlias.program, withAlias.diags)
     v2Check("partial member has a semantic error", withAlias.diags.hasErrors())
+    val known = v2Name(partial, "box.get", "get")
+    v2Check("known method with invalid arguments", aliasIndex.definitionAt(partial.fileId, known.start)?.name == "get")
     v2Completion(aliasIndex, partial, "box.g", arrayOf("get"), "value")
     v2Refused(
         aliasIndex, lib, "fun choice", "choice", "add",
