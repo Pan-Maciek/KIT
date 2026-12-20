@@ -1,0 +1,142 @@
+// Generated tuples from separate parts may share a declaration only when their definitions agree.
+import kit.collection.*
+import kit.core.*
+
+private fun imgMetaEquals(a: IrMeta, b: IrMeta): Boolean =
+    a.visibility == b.visibility && a.kind == b.kind && a.owner == b.owner && a.file == b.file
+
+private fun imgTypeParamsEquals(a: ArrayList<IrTypeParam>, b: ArrayList<IrTypeParam>): Boolean {
+    if (a.size() != b.size()) return false
+    for (i in 0..<a.size()) {
+        val x = a[i]
+        val y = b[i]
+        if (x.name != y.name || x.isThis != y.isThis) return false
+        val xb = x.bound
+        val yb = y.bound
+        if (xb == null && yb == null) continue
+        if (xb == null || yb == null) return false
+        if (xb != yb) return false
+    }
+    return true
+}
+
+internal fun imgClassEquals(a: ImgClass, b: ImgClass): Boolean {
+    if (a.name != b.name || a.isInterface != b.isInterface || a.isAbstract != b.isAbstract || a.parent != b.parent) {
+        return false
+    }
+    if (a.superInterfaces != b.superInterfaces) return false
+    val ab = a.boxOf
+    val bb = b.boxOf
+    if ((ab == null) != (bb == null) || a.boxField != b.boxField) return false
+    if (a.immortalCount != b.immortalCount || a.immortalInit != b.immortalInit) return false
+    if (ab != null && bb != null && ab != bb) return false
+    if (a.fields.size() != b.fields.size()) return false
+    for (i in 0..<a.fields.size()) {
+        val x = a.fields[i]
+        val y = b.fields[i]
+        if (x.name != y.name || x.readonly != y.readonly || x.inlineArray != y.inlineArray || x.type != y.type || !imgMetaEquals(x.meta, y.meta)) {
+            return false
+        }
+    }
+    if (a.vdecls.size() != b.vdecls.size()) return false
+    for (i in 0..<a.vdecls.size()) {
+        val x = a.vdecls[i]
+        val y = b.vdecls[i]
+        if (x.name != y.name || x.impl != y.impl || x.fallible != y.fallible || x.ret != y.ret ||
+            x.params != y.params || !imgTypeParamsEquals(x.typeParams, y.typeParams) ||
+            !imgMetaEquals(x.meta, y.meta)) {
+            return false
+        }
+    }
+    if (a.overrides.size() != b.overrides.size()) return false
+    for (i in 0..<a.overrides.size()) {
+        val x = a.overrides[i]
+        val y = b.overrides[i]
+        if (x.cls != y.cls || x.name != y.name || x.sig != y.sig || x.impl != y.impl) return false
+    }
+    if (a.ifaceImpls.size() != b.ifaceImpls.size()) return false
+    for (i in 0..<a.ifaceImpls.size()) {
+        val x = a.ifaceImpls[i]
+        val y = b.ifaceImpls[i]
+        if (x.iface != y.iface || x.ifaceArgs != y.ifaceArgs || x.entries.size() != y.entries.size()) {
+            return false
+        }
+        for (j in 0..<x.entries.size()) {
+            val xe = x.entries[j]
+            val ye = y.entries[j]
+            if (xe.name != ye.name || xe.sig != ye.sig || xe.impl != ye.impl) return false
+        }
+    }
+    if (!imgTypeParamsEquals(a.typeParams, b.typeParams)) return false
+    if (a.parentArgs != b.parentArgs) return false
+    if (a.superInterfaceArgs != b.superInterfaceArgs) return false
+    return imgMetaEquals(a.meta, b.meta)
+}
+
+internal fun imgFunctionEquals(a: ImgFunction, b: ImgFunction): Boolean {
+    if (a.name != b.name || a.numParams != b.numParams || a.bindingKind != b.bindingKind ||
+        a.numThisTparams != b.numThisTparams || a.bindingName != b.bindingName || a.fallible != b.fallible) {
+        return false
+    }
+    if (a.ret != b.ret) return false
+    if (!imgTypeParamsEquals(a.typeParams, b.typeParams)) return false
+    if (a.captures != b.captures) return false
+    if (a.regs.size() != b.regs.size()) return false
+    for (i in 0..<a.regs.size()) {
+        if (a.regs[i].name != b.regs[i].name || a.regs[i].type != b.regs[i].type) return false
+    }
+    if (a.strings != b.strings) return false
+    if (!imgMetaEquals(a.meta, b.meta)) return false
+    if (a.calls.size() != b.calls.size()) return false
+    for (i in 0..<a.calls.size()) {
+        val x = a.calls[i]
+        val y = b.calls[i]
+        if (x.callee != y.callee || x.method != y.method || x.sig != y.sig ||
+            x.errReg != y.errReg || x.okBlock != y.okBlock || x.errBlock != y.errBlock ||
+            x.args != y.args || x.typeArgs != y.typeArgs) {
+            return false
+        }
+    }
+    if (a.members.size() != b.members.size()) return false
+    for (i in 0..<a.members.size()) {
+        val x = a.members[i]
+        val y = b.members[i]
+        if (x.cls != y.cls || x.field != y.field || x.typeArgs != y.typeArgs) return false
+    }
+    if (a.globals != b.globals) return false
+    if (a.typeOps != b.typeOps) return false
+    if (a.consts != b.consts) return false
+    if (a.switches.size() != b.switches.size()) return false
+    for (i in 0..<a.switches.size()) {
+        val x = a.switches[i]
+        val y = b.switches[i]
+        if (x.defaultBlock != y.defaultBlock || x.cases.size() != y.cases.size()) return false
+        for (j in 0..<x.cases.size()) {
+            if (x.cases[j].value != y.cases[j].value || x.cases[j].target != y.cases[j].target) return false
+        }
+    }
+    if (a.handlers.size() != b.handlers.size()) return false
+    for (i in 0..<a.handlers.size()) {
+        val x = a.handlers[i]
+        val y = b.handlers[i]
+        if (x.startBlock != y.startBlock || x.endBlock != y.endBlock || x.catchClass != y.catchClass ||
+            x.handlerBlock != y.handlerBlock || x.exReg != y.exReg) {
+            return false
+        }
+    }
+    if (a.blocks.size() != b.blocks.size()) return false
+    for (i in 0..<a.blocks.size()) {
+        val x = a.blocks[i]
+        val y = b.blocks[i]
+        if (x.label != y.label || x.instrs.size() != y.instrs.size()) return false
+        for (j in 0..<x.instrs.size()) {
+            val xi = x.instrs[j]
+            val yi = y.instrs[j]
+            if (xi.op != yi.op || xi.mod != yi.mod || xi.dst != yi.dst || xi.a != yi.a ||
+                xi.b != yi.b || xi.c != yi.c || xi.imm != yi.imm || xi.immB != yi.immB) {
+                return false
+            }
+        }
+    }
+    return true
+}

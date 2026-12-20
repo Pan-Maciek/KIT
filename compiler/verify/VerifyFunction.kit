@@ -175,7 +175,7 @@ private fun checkReceiverParams(vc: VerifyContext, fn: ImgFunction) {
             i++
         }
         if (ok) {
-            ok = verifyTypeEquals(verifyNonNull(fn.regs[0].type), verifyClassSelfType(c))
+            ok = verifyNonNull(fn.regs[0].type) == verifyClassSelfType(c)
         }
     }
     if (!ok) {

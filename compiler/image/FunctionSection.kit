@@ -7,92 +7,204 @@
 // here in the image's order, which is also when the string and type pools are
 // filled for them.
 
+import kit.collection.*
 import kit.core.*
 
-fun functionsSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
-    val sink = ByteSink()
-    sink.u32(m.functions.size().toUInt())
-    for (fn in m.functions) {
-        val b = FunctionBuilder(fn, m, tables)
+internal fun writeIrFunction(sink: ByteSink, tables: Tables, m: IrModule, fn: IrFunction) {
+    val b = FunctionBuilder(fn, m, tables)
+    var thisParams = 0
+    for (tp in fn.typeParams) if (tp.isThis) thisParams++
+    val handlers = ArrayList<ImgHandler>()
+    for (h in fn.handlers) {
+        handlers.add(ImgHandler(b.block(h.firstLabel), b.block(h.lastLabel) + 1, h.catchClass,
+            b.block(h.handlerLabel), b.reg(h.exReg)))
+    }
+    val record = ImageFunction<IrBlockCode>(
+        fn.name, fn.ret, fn.params.size(), fn.bindingKind, fn.fallible, thisParams, fn.typeParams,
+        fn.captures, b.registers, b.strings, fn.bindingName, fn.meta, b.calls, b.members, b.globals,
+        b.typeOps, b.consts, b.switches, handlers, b.blocks, b.sources
+    )
+    writeFunction(sink, tables, record, b.marks, { block -> block })
+}
 
-        sink.u32(tables.str(fn.name))
-        sink.u32(tables.type(fn.ret, fn.typeParams))
-        sink.u32(fn.params.size().toUInt())
-        sink.u8(fn.bindingKind.flags or (if (fn.fallible) 2 else 0))
-        var thisParams = 0
-        for (tp in fn.typeParams) if (tp.isThis) thisParams = thisParams + 1
-        sink.u16(thisParams)
-        writeTypeParams(sink, tables, fn.typeParams)
-        writeTypes(sink, tables, fn.captures, fn.typeParams)
+internal fun writeImgFunction(sink: ByteSink, tables: Tables, fn: ImgFunction) {
+    val marks = ArrayList<ImgMark>()
+    var start = 0
+    writeFunction(sink, tables, fn, marks, { block ->
+        for (m in block.marks) marks.add(ImgMark(start + m.instr, m.file, m.line, m.column))
+        start += block.instrs.size()
+        val code = ByteSink()
+        for (ins in block.instrs) writeImgInstr(code, ins)
+        IrBlockCode(block.label, block.instrs.size(), code.toImmutableArray())
+    })
+}
 
-        sink.u32(b.registers.size().toUInt())
-        for (r in b.registers) {
-            sink.u32(tables.str(r.name))
-            sink.u32(tables.type(r.type, fn.typeParams))
+private fun <B> writeFunction(
+    sink: ByteSink, tables: Tables, fn: ImageFunction<B>, marks: ArrayList<ImgMark>, encode: (B) -> IrBlockCode
+) {
+    sink.u32(tables.str(fn.name))
+    sink.u32(tables.type(fn.ret, fn.typeParams))
+    sink.u32(fn.numParams.toUInt())
+    sink.u8(fn.bindingKind.flags or (if (fn.fallible) 2 else 0))
+    sink.u16(fn.numThisTparams)
+    writeTypeParams(sink, tables, fn.typeParams)
+    writeTypes(sink, tables, fn.captures, fn.typeParams)
+
+    sink.u32(fn.regs.size().toUInt())
+    for (r in fn.regs) {
+        sink.u32(tables.str(r.name))
+        sink.u32(tables.type(r.type, fn.typeParams))
+    }
+
+    sink.u32(fn.strings.size().toUInt())
+    for (s in fn.strings) sink.u32(tables.str(s))
+    sink.u32(tables.str(fn.bindingName))
+    writeMeta(sink, tables, fn.meta)
+
+    sink.u32(fn.calls.size().toUInt())
+    for (c in fn.calls) {
+        sink.u32(tables.ref(c.callee, c.method, c.sig))
+        sink.u32(c.args.size().toUInt())
+        for (a in c.args) sink.u16(a)
+        writeTypes(sink, tables, c.typeArgs, fn.typeParams)
+        writeErrorEdge(sink, c.errReg, c.okBlock, c.errBlock)
+    }
+
+    sink.u32(fn.members.size().toUInt())
+    for (mr in fn.members) {
+        sink.u32(tables.str(mr.cls))
+        sink.u32(tables.str(mr.field))
+        writeTypes(sink, tables, mr.typeArgs, fn.typeParams)
+    }
+
+    sink.u32(fn.globals.size().toUInt())
+    for (g in fn.globals) sink.u32(tables.str(g))
+
+    sink.u32(fn.typeOps.size().toUInt())
+    for (t in fn.typeOps) sink.u32(tables.type(t, fn.typeParams))
+
+    sink.u32(fn.consts.size().toUInt())
+    for (v in fn.consts) sink.u64(v.toULong())
+
+    sink.u32(fn.switches.size().toUInt())
+    for (sw in fn.switches) {
+        sink.u16(sw.defaultBlock)
+        sink.u32(sw.cases.size().toUInt())
+        for (c in sw.cases) {
+            sink.u32(c.value.toUInt())
+            sink.u16(c.target)
         }
+    }
 
-        // The string literals of const.str/trap, in first-use order.
-        sink.u32(b.strings.size().toUInt())
-        for (s in b.strings) sink.u32(tables.str(s))
-        sink.u32(tables.str(fn.bindingName))
-        writeMeta(sink, tables, fn.meta)
+    sink.u32(fn.handlers.size().toUInt())
+    for (h in fn.handlers) {
+        sink.u16(h.startBlock)
+        sink.u16(h.endBlock)
+        sink.u32(tables.str(h.catchClass))
+        sink.u16(h.handlerBlock)
+        sink.u16(h.exReg)
+    }
 
-        // Call sites: the shared reference, the argument registers, the type
-        // arguments.
-        sink.u32(b.calls.size().toUInt())
-        for (c in b.calls) {
-            sink.u32(tables.ref(c.callee, c.method, c.sig))
-            sink.u32(c.args.size().toUInt())
-            for (a in c.args) sink.u16(a)
-            writeTypes(sink, tables, c.typeArgs, fn.typeParams)
-            writeErrorEdge(sink, c.errReg, c.okBlock, c.errBlock)
-        }
+    sink.u32(fn.blocks.size().toUInt())
+    for (block in fn.blocks) {
+        val bl = encode(block)
+        sink.u32(tables.str(bl.label))
+        sink.u32(bl.count.toUInt())
+        sink.u32(bl.code.size.toUInt())
+        sink.raw(bl.code)
+    }
+    writeSourcePositions(sink, tables, fn.sources, marks)
+}
 
-        sink.u32(b.members.size().toUInt())
-        for (mr in b.members) {
-            sink.u32(tables.str(mr.cls))
-            sink.u32(tables.str(mr.field))
-            writeTypes(sink, tables, mr.args, fn.typeParams)
-        }
+private fun writeImgReg(sink: ByteSink, index: Int) {
+    sink.uvarint((index + 1).toUInt())
+}
 
-        sink.u32(b.globals.size().toUInt())
-        for (g in b.globals) sink.u32(tables.str(g))
-
-        sink.u32(b.typeOps.size().toUInt())
-        for (t in b.typeOps) sink.u32(tables.type(t, fn.typeParams))
-
-        sink.u32(b.consts.size().toUInt())
-        for (v in b.consts) sink.u64(v.toULong())
-
-        sink.u32(b.switches.size().toUInt())
-        for (sw in b.switches) {
-            sink.u16(sw.defaultBlock)
-            sink.u32(sw.values.size().toUInt())
-            for (k in 0..<sw.values.size()) {
-                sink.u32(sw.values[k].toUInt())
-                sink.u16(sw.targets[k])
+private fun writeImgInstr(sink: ByteSink, i: ImgInstr) {
+    sink.u8(i.op.ordinal or (if (i.mod != TypeKind.Void) 0x80 else 0))
+    if (i.mod != TypeKind.Void) sink.u8(i.mod.ordinal)
+    val shape = i.info.shape
+    when (shape) {
+        Shape.Const -> {
+            writeImgReg(sink, i.dst)
+            if (i.op != Opcode.ConstNull && i.op != Opcode.Default && i.op != Opcode.OptNone) {
+                if (usesConstPool(i.info, false)) sink.uvarint(i.imm.toUInt())
+                else sink.svarint(i.imm)
             }
         }
-
-        // The exception handlers, innermost first.
-        sink.u32(fn.handlers.size().toUInt())
-        for (h in fn.handlers) {
-            sink.u16(b.block(h.firstLabel))
-            sink.u16(b.block(h.lastLabel) + 1)
-            sink.u32(tables.str(h.catchClass))
-            sink.u16(b.block(h.handlerLabel))
-            sink.u16(b.reg(h.exReg))
+        Shape.Mov, Shape.Unary -> {
+            writeImgReg(sink, i.dst)
+            writeImgReg(sink, i.a)
         }
-
-        // Each block: label, instruction count, byte length and the bytes.
-        sink.u32(b.blocks.size().toUInt())
-        for (bl in b.blocks) {
-            sink.u32(tables.str(bl.label))
-            sink.u32(bl.count.toUInt())
-            sink.u32(bl.code.size.toUInt())
-            sink.raw(bl.code)
+        Shape.Binary -> {
+            writeImgReg(sink, i.dst)
+            writeImgReg(sink, i.a)
+            if (!i.immB) {
+                writeImgReg(sink, i.b)
+            } else {
+                sink.uvarint(0u)
+                if (usesConstPool(i.info, true)) sink.uvarint(i.imm.toUInt())
+                else sink.svarint(i.imm)
+            }
         }
-        writeSourcePositions(sink, tables, b.sources, b.marks)
+        Shape.Store -> {
+            writeImgReg(sink, i.a)
+            if (!i.immB) {
+                writeImgReg(sink, i.b)
+            } else {
+                sink.uvarint(0u)
+                if (usesConstPool(i.info, true)) sink.uvarint(i.imm.toUInt())
+                else sink.svarint(i.imm)
+            }
+            writeImgReg(sink, i.c)
+        }
+        Shape.Call, Shape.ClosureNew -> {
+            writeImgReg(sink, i.dst)
+            sink.uvarint(i.imm.toUInt())
+        }
+        Shape.Jmp -> {
+            sink.uvarint(i.b.toUInt())
+        }
+        Shape.Br -> {
+            writeImgReg(sink, i.a)
+            sink.uvarint(i.b.toUInt())
+            sink.uvarint(i.c.toUInt())
+        }
+        Shape.Switch -> {
+            writeImgReg(sink, i.a)
+            sink.uvarint(i.imm.toUInt())
+        }
+        Shape.Ret -> {
+            writeImgReg(sink, i.a)
+        }
+        Shape.Trap -> {
+            sink.uvarint(i.imm.toUInt())
+        }
+        Shape.ConstStr, Shape.New, Shape.GlobalLoad -> {
+            writeImgReg(sink, i.dst)
+            sink.uvarint(i.imm.toUInt())
+            if (i.op == Opcode.ConstObj) sink.uvarint(i.a.toUInt())  // the instance index
+        }
+        Shape.FieldLoad, Shape.TypeOp, Shape.ClosureCap, Shape.ClosureCall -> {
+            writeImgReg(sink, i.dst)
+            writeImgReg(sink, i.a)
+            sink.uvarint(i.imm.toUInt())
+        }
+        Shape.FieldStore -> {
+            writeImgReg(sink, i.a)
+            sink.uvarint(i.imm.toUInt())
+            writeImgReg(sink, i.c)
+        }
+        Shape.GlobalStore -> {
+            writeImgReg(sink, i.a)
+            sink.uvarint(i.imm.toUInt())
+        }
+        Shape.Effect -> {
+            writeImgReg(sink, i.a)
+        }
+        Shape.RefStore -> {
+            writeImgReg(sink, i.a)
+            writeImgReg(sink, i.c)
+        }
     }
-    return sink.toImmutableArray()
 }

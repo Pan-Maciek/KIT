@@ -285,19 +285,10 @@ private fun addDeclaredSlots(ix: ImageIndex, ci: Int) {
         var dup = false
         var dupFallible = vd.fallible
         for (have in info.vtable) {
-            if (have.name == vd.name && have.params.size() == params.size()) {
-                var same = true
-                for (k in 0..<params.size()) {
-                    if (!verifyTypeEquals(have.params[k], params[k])) {
-                        same = false
-                        break
-                    }
-                }
-                if (same) {
-                    dup = true
-                    dupFallible = have.fallible
-                    break
-                }
+            if (have.name == vd.name && have.params == params) {
+                dup = true
+                dupFallible = have.fallible
+                break
             }
         }
         if (dupFallible != vd.fallible) ix.errors.add("virtual method ${c.name}.${vd.name} and the slot it repeats differ in fallibility")

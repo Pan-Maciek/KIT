@@ -498,6 +498,12 @@ after the final IR change; `verifyImageEffects` also rejects stale stored summar
 [TreeShake.kit](../compiler/image/TreeShake.kit). The optional Effects section is Kit-only.
 Test changes with [Effects.kit](../tests/effects/Effects.kit) and the image tests below.
 
+[ImageWriter.kit](../compiler/image/ImageWriter.kit) fills the pools in section order.
+Each `*Section.kit` shares one record layout between lowered IR and decoded images.
+Keep IR reference resolution in the adapters. [FunctionSection.kit](../compiler/image/FunctionSection.kit)
+writes both pre-encoded IR blocks and decoded blocks. For generated tuples, keep
+[definition equality](../compiler/image/ImageEquality.kit) in sync with declaration changes.
+
 For layout changes, update the [format](internals/image.md), Kit writer and
 [reader](../compiler/image/ImageReader.kit), and [native loader](../src/image/image.cpp)
 together. Keep version 1 reserved for the stable format. Regenerate the seed with a compiler

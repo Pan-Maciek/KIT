@@ -8,82 +8,112 @@
 // arguments follow in their own type lists. The typed model keeps them in the
 // qualified names (`Base<i32>`), which is exactly why step 1 typed them.
 
+import kit.collection.*
 import kit.core.*
 
-fun classesSection(m: IrModule, tables: Tables): ImmutableArray<UByte> {
-    val sink = ByteSink()
-    sink.u32(m.classes.size().toUInt())
-    for (c in m.classes) {
-        sink.u32(tables.str(c.name))
-        var flags = 0
-        if (c.isInterface) flags = flags or 1
-        else if (c.isAbstract) flags = flags or 2
-        val boxOf = c.boxOf
-        if (boxOf != null) flags = flags or 4
-        if (c.immortalCount > 0) flags = flags or 8
-        sink.u8(flags)
-
-        val parent = c.parent
-        sink.u32(tables.str(if (parent == null) "" else parent.base))
-        sink.u32(c.superInterfaces.size().toUInt())
-        for (si in c.superInterfaces) sink.u32(tables.str(si.base))
-
-        sink.u32(c.fields.size().toUInt())
-        for (f in c.fields) {
-            sink.u32(tables.str(f.name))
-            sink.u32(tables.type(f.type, c.typeParams))
-            sink.u8((if (f.readonly) 1 else 0) or (if (f.inlineArray) 2 else 0))
-            writeMeta(sink, tables, f.meta)
+// Split qualified names and resolve references before writing the shared record.
+internal fun imageClass(m: IrModule, tables: Tables, c: IrClass): ImgClass {
+    val supers = ArrayList<String>()
+    val superArgs = ArrayList<ArrayList<IrType>>()
+    for (si in c.superInterfaces) {
+        supers.add(si.base)
+        superArgs.add(si.args)
+    }
+    val fields = ArrayList<ImgField>()
+    for (f in c.fields) fields.add(ImgField(f.name, f.type, f.readonly, f.meta, f.inlineArray))
+    val methods = ArrayList<ImgVMethod>()
+    for (v in c.vdecls) {
+        methods.add(ImgVMethod(v.name, imageFnRefOrEmpty(m, tables, v.impl), v.ret, v.params,
+            v.meta, v.typeParams, v.fallible))
+    }
+    val overrides = ArrayList<ImgOverride>()
+    for (o in c.overrides) {
+        overrides.add(ImgOverride(o.cls, o.name, imageDeclSig(m, tables, o.cls, o.name, o.sig),
+            imageFnRefOrEmpty(m, tables, o.impl)))
+    }
+    val impls = ArrayList<ImgIfaceImpl>()
+    for (ii in c.ifaceImpls) {
+        val entries = ArrayList<ImgIfaceEntry>()
+        for (e in ii.entries) {
+            entries.add(ImgIfaceEntry(e.name, imageDeclSig(m, tables, ii.iface.base, e.name, e.sig),
+                imageFnRefOrEmpty(m, tables, e.impl)))
         }
+        impls.add(ImgIfaceImpl(ii.iface.base, ii.iface.args, entries))
+    }
+    val out = ImgClass(c.name, c.isInterface, c.isAbstract, c.parent?.base ?: "", supers, fields,
+        methods, overrides, impls, c.typeParams, c.parent?.args ?: ArrayList<IrType>(), superArgs, c.meta)
+    out.boxOf = c.boxOf
+    out.boxField = c.boxField
+    out.immortalCount = c.immortalCount
+    out.immortalInit = imageFnRefOrEmpty(m, tables, c.immortalInit)
+    return out
+}
 
-        sink.u32(c.vdecls.size().toUInt())
-        for (v in c.vdecls) {
-            sink.u32(tables.str(v.name))
-            sink.u32(tables.str(imageFnRefOrEmpty(m, tables, v.impl)))
-            val scope = vmethodScope(c.typeParams, v.typeParams)
-            sink.u32(tables.type(v.ret, scope))
-            writeTypes(sink, tables, v.params, scope)
-            writeVMethodTypeParams(sink, tables, c.typeParams, v.typeParams)
-            writeMeta(sink, tables, v.meta)
-            sink.u8(if (v.fallible) 1 else 0)
-        }
+internal fun writeClass(sink: ByteSink, tables: Tables, c: ImgClass) {
+    sink.u32(tables.str(c.name))
+    var flags = 0
+    if (c.isInterface) flags = flags or 1
+    else if (c.isAbstract) flags = flags or 2
+    val boxOf = c.boxOf
+    if (boxOf != null) flags = flags or 4
+    if (c.immortalCount > 0) flags = flags or 8
+    sink.u8(flags)
 
-        sink.u32(c.overrides.size().toUInt())
-        for (ov in c.overrides) {
-            sink.u32(tables.str(ov.cls))
-            sink.u32(tables.str(ov.name))
-            sink.u32(tables.str(imageDeclSig(m, tables, ov.cls, ov.name, ov.sig)))
-            sink.u32(tables.str(imageFnRefOrEmpty(m, tables, ov.impl)))
-        }
+    sink.u32(tables.str(c.parent))
+    sink.u32(c.superInterfaces.size().toUInt())
+    for (si in c.superInterfaces) sink.u32(tables.str(si))
 
-        sink.u32(c.ifaceImpls.size().toUInt())
-        for (ii in c.ifaceImpls) {
-            sink.u32(tables.str(ii.iface.base))
-            writeTypes(sink, tables, ii.iface.args, c.typeParams)
-            sink.u32(ii.entries.size().toUInt())
-            for (e in ii.entries) {
-                sink.u32(tables.str(e.name))
-                sink.u32(tables.str(imageDeclSig(m, tables, ii.iface.base, e.name, e.sig)))
-                sink.u32(tables.str(imageFnRefOrEmpty(m, tables, e.impl)))
-            }
-        }
+    sink.u32(c.fields.size().toUInt())
+    for (f in c.fields) {
+        sink.u32(tables.str(f.name))
+        sink.u32(tables.type(f.type, c.typeParams))
+        sink.u8((if (f.readonly) 1 else 0) or (if (f.inlineArray) 2 else 0))
+        writeMeta(sink, tables, f.meta)
+    }
 
-        writeTypeParams(sink, tables, c.typeParams)
-        if (parent == null) sink.u32(0u)
-        else writeTypes(sink, tables, parent.args, c.typeParams)
-        // One argument list per super interface (the model keeps the arguments
-        // on the interface's qualified name).
-        sink.u32(c.superInterfaces.size().toUInt())
-        for (si in c.superInterfaces) writeTypes(sink, tables, si.args, c.typeParams)
-        writeMeta(sink, tables, c.meta)
-        if (boxOf != null) {  // flag 4: the value it boxes and the field holding it
-            sink.u32(tables.type(boxOf, c.typeParams))
-            sink.u32(tables.str(c.boxField))
-        }
-        if (c.immortalCount > 0) {  // flag 8: an immortal class
-            sink.u32(c.immortalCount.toUInt())
-            sink.u32(tables.str(imageFnRefOrEmpty(m, tables, c.immortalInit)))
+    sink.u32(c.vdecls.size().toUInt())
+    for (v in c.vdecls) {
+        sink.u32(tables.str(v.name))
+        sink.u32(tables.str(v.impl))
+        val scope = vmethodScope(c.typeParams, v.typeParams)
+        sink.u32(tables.type(v.ret, scope))
+        writeTypes(sink, tables, v.params, scope)
+        writeVMethodTypeParams(sink, tables, c.typeParams, v.typeParams)
+        writeMeta(sink, tables, v.meta)
+        sink.u8(if (v.fallible) 1 else 0)
+    }
+
+    sink.u32(c.overrides.size().toUInt())
+    for (ov in c.overrides) {
+        sink.u32(tables.str(ov.cls))
+        sink.u32(tables.str(ov.name))
+        sink.u32(tables.str(ov.sig))
+        sink.u32(tables.str(ov.impl))
+    }
+
+    sink.u32(c.ifaceImpls.size().toUInt())
+    for (ii in c.ifaceImpls) {
+        sink.u32(tables.str(ii.iface))
+        writeTypes(sink, tables, ii.ifaceArgs, c.typeParams)
+        sink.u32(ii.entries.size().toUInt())
+        for (e in ii.entries) {
+            sink.u32(tables.str(e.name))
+            sink.u32(tables.str(e.sig))
+            sink.u32(tables.str(e.impl))
         }
     }
-    return sink.toImmutableArray()
+
+    writeTypeParams(sink, tables, c.typeParams)
+    writeTypes(sink, tables, c.parentArgs, c.typeParams)
+    sink.u32(c.superInterfaceArgs.size().toUInt())
+    for (sa in c.superInterfaceArgs) writeTypes(sink, tables, sa, c.typeParams)
+    writeMeta(sink, tables, c.meta)
+    if (boxOf != null) {
+        sink.u32(tables.type(boxOf, c.typeParams))
+        sink.u32(tables.str(c.boxField))
+    }
+    if (c.immortalCount > 0) {
+        sink.u32(c.immortalCount.toUInt())
+        sink.u32(tables.str(c.immortalInit))
+    }
 }

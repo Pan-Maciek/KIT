@@ -211,7 +211,7 @@ private fun packedIntegerWidth(t: IrType, unsignedOnly: Boolean): Int {
 }
 
 private fun verifyPackedFieldWidth(vc: VerifyContext, t: IrType): Int {
-    if (verifyTypeEquals(t, IrPrim.Bool)) return 1
+    if (t == IrPrim.Bool) return 1
     if (t !is IrStructType) return packedIntegerWidth(t, false)
     if (t.nullable || t.name.indexOf('<') >= 0) return 0
     val suffix = t.name.indexOf(numericEnumIrSuffix)
@@ -240,7 +240,7 @@ private fun verifyPackedStruct(vc: VerifyContext, st: ImgStruct, layout: IrPacke
     }
     for (i in 0..<st.fields.size()) {
         val f = st.fields[i]
-        if (f.name != "__b$i" || !verifyTypeEquals(f.type, IrPrim.U8) || f.offset != i.toUInt()) {
+        if (f.name != "__b$i" || f.type != IrPrim.U8 || f.offset != i.toUInt()) {
             vc.error("$what has an invalid physical byte field at offset $i")
             return
         }
@@ -511,7 +511,7 @@ private fun verifyVMethodImpl(
             val have = fn.typeParams[fn.numThisTparams + j].bound
             val want = slot.typeParams[j].bound
             val seen = if (have == null) null else verifyTypeSubst(have, view, fn.typeParams)
-            val same = if (seen == null) want == null && have == null else want != null && verifyTypeEquals(seen, want)
+            val same = if (seen == null) want == null && have == null else want != null && seen == want
             if (!same) vc.error("$label implementation '${fn.name}' declares other bounds for its type parameters than the slot")
         }
     }
@@ -521,13 +521,13 @@ private fun verifyVMethodImpl(
     }
     for (k in 0..<params.size()) {
         val pSeen = verifyTypeSubst(fn.regs[1 + k].type, view, fn.typeParams)
-        if (pSeen == null || !verifyTypeEquals(pSeen, params[k])) {
+        if (pSeen == null || pSeen != params[k]) {
             val pStr = if (pSeen != null) pSeen.render() else "void"
             vc.error("$label implementation '${fn.name}' parameter ${k + 2} has type $pStr, expected ${params[k].render()}")
         }
     }
     val rSeen = verifyTypeSubst(fn.ret, view, fn.typeParams)
-    if (rSeen == null || !verifyTypeEquals(rSeen, ret)) {
+    if (rSeen == null || rSeen != ret) {
         val rStr = if (rSeen != null) rSeen.render() else "void"
         vc.error("$label implementation '${fn.name}' returns $rStr, expected ${ret.render()}")
     }
@@ -552,7 +552,7 @@ private fun verifyBox(vc: VerifyContext, c: ImgClass, bo: IrType, structNames: H
             val args = ArrayList<IrType>()
             for (tp in c.typeParams) args.add(IrParamType(tp.name, false))
             val want = IrStructType(IrQualName(vc.img.structs[si].name, args).render(), false)
-            var ok = c.typeParams.size() == vc.img.structs[si].typeParams.size() && verifyTypeEquals(bo, want)
+            var ok = c.typeParams.size() == vc.img.structs[si].typeParams.size() && bo == want
             for (tp in c.typeParams) {
                 val b = tp.bound
                 if (b != null && !verifyIsVoid(b)) ok = false
@@ -576,7 +576,7 @@ private fun verifyBox(vc: VerifyContext, c: ImgClass, bo: IrType, structNames: H
         vc.error("$what must implement ${if (isStruct) "ValueType and Any" else "Any"} and have no superclass")
     }
     if (c.fields.size() != 1 || c.fields[0].name != c.boxField || c.fields[0].readonly ||
-        !verifyTypeEquals(c.fields[0].type, bo)) {
+        c.fields[0].type != bo) {
         vc.error("$what must have exactly one field, '${c.boxField}: ${bo.render()}'")
     }
 }
@@ -623,7 +623,7 @@ private fun verifyImmortalClass(vc: VerifyContext, c: ImgClass) {
     var want = verifyNonNull(verifyRefClass(c.name, ArrayList<IrType>()))
     if (c.immortalCount > 1) want = verifyRefArray(want, ArrayKind.Immutable)
     if (f.isExtern || f.fallible || !f.typeParams.isEmpty() || !f.captures.isEmpty() || !verifyIsVoid(f.ret) ||
-        f.numParams != 1 || f.regs.isEmpty() || !verifyTypeEquals(f.regs[0].type, want)) {
+        f.numParams != 1 || f.regs.isEmpty() || f.regs[0].type != want) {
         vc.error("$what: initializer '${c.immortalInit}' must be a non-generic function taking ${want.render()} with no result")
     }
 }
@@ -786,7 +786,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         // The one layout the runtime knows (StringObject): the immutable bytes inline in the object, no other field.
         val expectedBytes = verifyRefArray(IrNamed("u8", false), ArrayKind.Immutable)
         val inlineBytes = c.fields.size() == 1 && c.fields[0].inlineArray &&
-            verifyTypeEquals(c.fields[0].type, expectedBytes)
+            c.fields[0].type == expectedBytes
         if (!inlineBytes) {
             vc.error("class 'String' must have a single inline ref<ImmutableArray<u8>>")
         }

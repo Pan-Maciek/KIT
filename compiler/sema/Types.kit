@@ -669,13 +669,7 @@ fun sameTypeUnder(a: SemType, ags: ArrayList<TypeParamSym>, b: SemType, bs: Arra
     }
     if (a is StructType) {
         if (b !is StructType) return false
-        val x = a.cls
-        val y = b.cls
-        if (x === y && x.typeArgs.isEmpty()) return true
-        val xt = x.genericTemplate
-        if (xt == null || xt !== y.genericTemplate || x.typeArgs.size() != y.typeArgs.size()) return false
-        for (i in 0..<x.typeArgs.size()) if (!sameTypeUnder(x.typeArgs[i], ags, y.typeArgs[i], bs)) return false
-        return true
+        return sameInstanceUnder(a.cls, ags, b.cls, bs)
     }
     if (a is ClassType) {
         if (b !is ClassType) return false
@@ -684,13 +678,7 @@ fun sameTypeUnder(a: SemType, ags: ArrayList<TypeParamSym>, b: SemType, bs: Arra
             if (a.errorParams.isEmpty() && b.errorParams.isEmpty()) return a === b
             return sameErrorsUnder(a, ags, b, bs)
         }
-        val x = a.cls
-        val y = b.cls
-        if (x === y && x.typeArgs.isEmpty()) return true
-        val xt = x.genericTemplate
-        if (xt == null || xt !== y.genericTemplate || x.typeArgs.size() != y.typeArgs.size()) return false
-        for (i in 0..<x.typeArgs.size()) if (!sameTypeUnder(x.typeArgs[i], ags, y.typeArgs[i], bs)) return false
-        return true
+        return sameInstanceUnder(a.cls, ags, b.cls, bs)
     }
     if (a is FuncType) {
         if (b !is FuncType || a.params.size() != b.params.size()) return false
@@ -705,6 +693,14 @@ fun sameTypeUnder(a: SemType, ags: ArrayList<TypeParamSym>, b: SemType, bs: Arra
         return sameTypeUnder(a.ret, ags, b.ret, bs)
     }
     return a === b
+}
+
+private fun sameInstanceUnder(x: ClassSym, ags: ArrayList<TypeParamSym>, y: ClassSym, bs: ArrayList<TypeParamSym>): Boolean {
+    if (x === y && x.typeArgs.isEmpty()) return true
+    val xt = x.genericTemplate
+    if (xt == null || xt !== y.genericTemplate || x.typeArgs.size() != y.typeArgs.size()) return false
+    for (i in 0..<x.typeArgs.size()) if (!sameTypeUnder(x.typeArgs[i], ags, y.typeArgs[i], bs)) return false
+    return true
 }
 
 // Whether `a` and `b` are the same errors, however written: one class, or a set

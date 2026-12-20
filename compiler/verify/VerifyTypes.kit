@@ -327,36 +327,6 @@ fun verifyTypeHasParams(t: IrType): Boolean = when (t) {
     }
 }
 
-fun verifyTypeEquals(a: IrType, b: IrType): Boolean {
-    if (a is IrNamed && b is IrNamed) {
-        return a.text == b.text && a.nullable == b.nullable
-    }
-    if (a is IrRefType && b is IrRefType) {
-        val ai = a.inner
-        val bi = b.inner
-        if (ai == null && bi == null) return a.nullable == b.nullable
-        if (ai == null || bi == null) return false
-        return a.nullable == b.nullable && verifyTypeEquals(ai, bi)
-    }
-    if (a is IrArrayType && b is IrArrayType) {
-        return a.name == b.name && a.nullable == b.nullable && verifyTypeEquals(a.elem, b.elem)
-    }
-    if (a is IrFuncType && b is IrFuncType) {
-        if (a.nullable != b.nullable || a.fallible != b.fallible || a.params.size() != b.params.size()) return false
-        for (i in 0..<a.params.size()) {
-            if (!verifyTypeEquals(a.params[i], b.params[i])) return false
-        }
-        return verifyTypeEquals(a.ret, b.ret)
-    }
-    if (a is IrParamType && b is IrParamType) {
-        return a.name == b.name && a.nullable == b.nullable
-    }
-    if (a is IrStructType && b is IrStructType) return a.name == b.name && a.nullable == b.nullable
-    if (a is IrByrefType && b is IrByrefType) return verifyTypeEquals(a.elem, b.elem)
-    if (a is IrWidthType && b is IrWidthType) return a == b
-    return false
-}
-
 fun verifyTypeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypeParam>): IrType? =
     mapIrType(
         t,
@@ -381,7 +351,7 @@ fun verifyTypeParamsEqual(a: IrTypeParam, b: IrTypeParam): Boolean {
     val bb = b.bound
     if (ab == null && bb == null) return true
     if (ab == null || bb == null) return false
-    return verifyTypeEquals(ab, bb)
+    return ab == bb
 }
 
 private fun verifyCanonicalParam(t: IrType, tps: ArrayList<IrTypeParam>): IrType =
@@ -594,15 +564,15 @@ fun checkTypeParams(vc: VerifyContext, tps: ArrayList<IrTypeParam>, owner: Strin
 
 fun verifyIsAssignable(from: IrType, to: IrType): Boolean {
     // Widths never widen implicitly, not even to their carriers.
-    if (from is IrWidthType || to is IrWidthType) return verifyTypeEquals(from, to)
+    if (from is IrWidthType || to is IrWidthType) return from == to
     val fk = verifyTypeKindOf(from)
     val tk = verifyTypeKindOf(to)
     if (fk != tk) return verifyWidens(fk, tk)
-    if (verifyTypeEquals(from, to) || (verifyIsNullable(to) && verifyTypeEquals(verifyOrNull(from), to))) {
+    if (from == to || (verifyIsNullable(to) && verifyOrNull(from) == to)) {
         return true
     }
     return verifyIsArray(to) && verifyArrayKind(to) == ArrayKind.ReadOnly && verifyIsArray(from) &&
-        verifyTypeEquals(verifyArrayElem(from), verifyArrayElem(to)) &&
+        verifyArrayElem(from) == verifyArrayElem(to) &&
         (verifyIsNullable(to) || !verifyIsNullable(from))
 }
 
@@ -642,7 +612,7 @@ fun verifyIsSubtype(vc: VerifyContext, from: IrType, to: IrType): Boolean {
     // An unbounded `T` does not go into `T?` by itself: that takes `opt.lift`.
     if (from is IrParamType && to is IrParamType && !from.nullable && to.nullable &&
         verifyIsVoid(verifyBoundOf(vc.ctx, from))) return false
-    if (verifyTypeEquals(from, to)) return true
+    if (from == to) return true
     if (verifyIsAssignable(from, to)) return true
     val fromNullable = verifyIsNullable(from)
     if (fromNullable && !verifyIsNullable(to)) return false
@@ -654,14 +624,14 @@ fun verifyIsSubtype(vc: VerifyContext, from: IrType, to: IrType): Boolean {
     if (!verifyIsRef(from) || !verifyIsRef(to)) return false
     val fnn = if (fromNullable) verifyNonNull(from) else from
     val tnn = if (verifyIsNullable(to)) verifyNonNull(to) else to
-    if (verifyTypeEquals(fnn, tnn)) return true
+    if (fnn == tnn) return true
     val tIsClass = verifyIsClass(tnn)
     if (tIsClass) {
         val tName = verifyClassName(tnn)
         if (tName == "Any") return true
         if (verifyIsClass(fnn) || verifyIsString(fnn)) {
             val s = verifyAsSuper(vc, fnn, tName, 0)
-            return s != null && verifyTypeEquals(s, tnn)
+            return s != null && s == tnn
         }
     }
     return false

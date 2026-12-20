@@ -6,32 +6,8 @@
 // stream starts with the lowering's entry prefix. The pools (Tables) are filled later, when the function section
 // is written in the image's field order.
 
-// A call site's side-table entry (src/ir/ir.h CallInfo, as far as the image
-// stores it): the shared method reference plus the argument registers and type
-// arguments.
-
 import kit.collection.*
 import kit.core.*
-
-class IrCallSite(
-    val callee: String,
-    val method: String,
-    val sig: String,
-    val args: ArrayList<Int>,
-    val typeArgs: ArrayList<IrType>
-) {
-    // A `.try` call's error edge (CallInfo::err_reg and blocks); null registers for other calls.
-    var errReg: Int? = null
-    var okBlock = 0
-    var errBlock = 0
-}
-
-// A member operand (`New`, `FieldLoad`, `FieldStore`): the class (or struct)
-// name, the field ("" for `new`) and the type arguments.
-class IrMemberSite(val cls: String, val field: String, val args: ArrayList<IrType>)
-
-// A `switch`: the default target and the value/target pairs, all block indices.
-class IrSwitchSite(val defaultBlock: Int, val values: ArrayList<Int>, val targets: ArrayList<Int>)
 
 // One block's instruction stream: its instruction count and encoded bytes.
 class IrBlockCode(val label: String, val count: Int, val code: ImmutableArray<UByte>)
@@ -45,11 +21,11 @@ class FunctionBuilder {
     val tables: Tables
     val strings = ArrayList<String>()
     val consts = ArrayList<Long>()
-    val calls = ArrayList<IrCallSite>()
-    val members = ArrayList<IrMemberSite>()
+    val calls = ArrayList<ImgCall>()
+    val members = ArrayList<ImgMember>()
     val globals = ArrayList<String>()
     val typeOps = ArrayList<IrType>()
-    val switches = ArrayList<IrSwitchSite>()
+    val switches = ArrayList<ImgSwitch>()
     val blocks = ArrayList<IrBlockCode>()
     // The source files the position marks name, in first-use order, and the marks.
     val sources = ArrayList<String>()
@@ -164,8 +140,12 @@ class FunctionBuilder {
     }
 
     fun addCall(callee: String, method: String, sig: String, args: ArrayList<Int>,
-                typeArgs: ArrayList<IrType>): Int {
-        calls.add(IrCallSite(callee, method, sig, args, typeArgs))
+                typeArgs: ArrayList<IrType>, edges: IrErrorEdges?): Int {
+        // The writer interns the reference in section order, so there is no pool index yet.
+        calls.add(ImgCall(-1, callee, method, sig, args, typeArgs,
+            if (edges == null) null else reg(edges.errReg),
+            if (edges == null) 0 else block(edges.okLabel),
+            if (edges == null) 0 else block(edges.errLabel)))
         return calls.size() - 1
     }
 
@@ -174,7 +154,7 @@ class FunctionBuilder {
         val at = memberIndexMap[key]
         if (at != null) return at.at
         val index = members.size()
-        members.add(IrMemberSite(cls, field, args))
+        members.add(ImgMember(cls, field, args))
         memberIndexMap[key] = IndexAt(index)
         return index
     }
@@ -199,13 +179,9 @@ class FunctionBuilder {
     }
 
     fun addSwitch(sw: IrSwitch): Int {
-        val values = ArrayList<Int>()
-        val targets = ArrayList<Int>()
-        for (i in 0..<sw.cases.size()) {
-            values.add(sw.cases[i].value)
-            targets.add(block(sw.cases[i].label))
-        }
-        switches.add(IrSwitchSite(block(sw.defaultLabel), values, targets))
+        val cases = ArrayList<ImgSwitchCase>()
+        for (c in sw.cases) cases.add(ImgSwitchCase(c.value, block(c.label)))
+        switches.add(ImgSwitch(block(sw.defaultLabel), cases))
         return switches.size() - 1
     }
 
