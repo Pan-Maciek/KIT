@@ -56,9 +56,11 @@ done yet.
   `Boolean` or `Char`; `appendByte`; `appendJoined`.
 - **Conversions.** `stringOf(x)` for a primitive (an `Int8` prints as a number), `byteToString`,
   `stringFromBytes` (`InvalidUtf8!String`), `isValidUtf8`, `doubleToBits`, `joinToString(parts, separator)`,
-  and `parseInt` / `parseLong` / `parseDouble` (`ParseError!T`, where `error set ParseError = { InvalidNumber,
-  NumberOverflow }`). The whole text must be a number with an optional sign, so `""`, `"-"` and `"12x"` are
-  `InvalidNumber`. A value outside the type's range is `NumberOverflow`. A `Double` too small to represent is 0.
+  and `parseInt` / `parseUnsignedInt` / `parseLong` / `parseUnsignedLong` / `parseDouble` (`ParseError!T`,
+  where `error set ParseError = { InvalidNumber, NumberOverflow }`). The whole text must be a number with
+  an optional sign, so `""`, `"-"` and `"12x"` are `InvalidNumber`; the `parseUnsigned*` functions take
+  decimal digits only, with no sign. A value outside the type's range is `NumberOverflow`. A `Double` too
+  small to represent is 0.
 - **Bits.** `popcount()`, `leadingZeros()` and `trailingZeros()` on `Int`, `UInt`, `Long` and `ULong`.
 - **Hashing.** `Fnv1a64.hash(bytes)` is the 64-bit FNV-1a hash of a byte array; `hashZeroed(bytes, from, to)`
   reads a range as zero, and `offset` / `step(h, byte)` let streaming callers continue a hash incrementally.

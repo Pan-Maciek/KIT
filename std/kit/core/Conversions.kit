@@ -188,6 +188,14 @@ fun parseInt(s: String): ParseError!Int {
     return v.toInt()
 }
 
+/// A decimal integer with no sign: the whole text must be decimal digits within
+/// the range of `Int`.
+fun parseUnsignedInt(s: String): ParseError!Int {
+    val v = try parseUnsignedLong(s)
+    if (v > 2147483647L) return NumberOverflow
+    return v.toInt()
+}
+
 /// A decimal integer with an optional sign: the whole text must be a number
 /// within the range of `Long`.
 fun parseLong(s: String): ParseError!Long {
@@ -221,6 +229,15 @@ fun parseLong(s: String): ParseError!Long {
     if (neg) return acc
     if (acc == -9223372036854775807L - 1L) return NumberOverflow
     return -acc
+}
+
+/// A decimal integer with no sign: the whole text must be decimal digits within
+/// the range of `Long`.
+fun parseUnsignedLong(s: String): ParseError!Long {
+    if (s.isEmpty()) return InvalidNumber
+    val first = s.byteAt(0)
+    if (first == 43.toUByte() || first == 45.toUByte()) return InvalidNumber
+    return try parseLong(s)
 }
 
 /// A decimal number with an optional sign, fraction and exponent (or inf / nan),

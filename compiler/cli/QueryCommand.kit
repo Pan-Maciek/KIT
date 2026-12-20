@@ -195,14 +195,8 @@ private class QryPosition(val file: String, val line: Int, val col: Int)
 
 // A decimal number of at most nine digits, or -1.
 private fun qryDigits(s: String): Int {
-    if (s.isEmpty() || s.length > 9) return -1
-    var n = 0
-    for (i in 0..<s.length) {
-        val d = s.byteAt(i).toInt() - '0'.code
-        if (d !in 0..9) return -1
-        n = n * 10 + d
-    }
-    return n
+    if (s.length > 9) return -1
+    return try? parseUnsignedInt(s) ?: -1
 }
 
 // FILE:LINE:COL, read from the right so that the file name may contain colons.

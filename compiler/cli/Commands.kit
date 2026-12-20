@@ -12,22 +12,11 @@ import kit.project.*
 val kKitVersion = "0.1.0"
 val kKitArch = "x86_64"
 
-private fun parseUnsignedLong(s: String): Long {
-    if (s.isEmpty()) return -1L
-    var acc = 0L
-    for (i in 0..<s.length) {
-        val d = s.byteAt(i).toInt() - '0'.code
-        if (d !in 0..9) return -1L
-        if (acc > (9223372036854775807L - d.toLong()) / 10L) return -1L
-        acc = acc * 10L + d.toLong()
-    }
-    return acc
-}
-
 // The value parser of `--heap-size` and `--max-heap`: decimal digits that fit a Long.
 fun parseByteCount(s: String): InvalidValue!Long {
-    val v = parseUnsignedLong(s)
-    if (v < 0L) return InvalidValue(s, "a number of bytes")
+    val v = try parseUnsignedLong(s) catch {
+        else -> return InvalidValue(s, "a number of bytes")
+    }
     return v
 }
 

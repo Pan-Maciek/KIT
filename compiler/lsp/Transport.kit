@@ -41,13 +41,7 @@ class LspReader {
             while (i < line.length && (line.byteAt(i).toInt() == 32 || line.byteAt(i).toInt() == 9))
                 i++
             if (i == line.length || length >= 0) return null
-            length = 0
-            while (i < line.length) {
-                val digit = line.byteAt(i).toInt() - 48
-                if (digit !in 0..9 || length > (2147483647 - digit) / 10) return null
-                length = length * 10 + digit
-                i++
-            }
+            length = try? parseUnsignedInt(line.substring(i)) ?: return null
         }
         if (length < 0) return null
         val body = ByteBuffer()

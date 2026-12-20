@@ -471,6 +471,20 @@ fun stringTrimAndSplit() {
 }
 
 @Test
+fun unsignedIntegerParsing() {
+    assertThat(try! parseUnsignedInt("0")).isEqualTo(0)
+    assertThat(try! parseUnsignedInt("00042")).isEqualTo(42)
+    assertThat(try! parseUnsignedInt("2147483647")).isEqualTo(2147483647)
+    assertThat(try! parseUnsignedLong("9223372036854775807")).isEqualTo(9223372036854775807L)
+    assertThat(resultOf { try parseUnsignedInt("") }).hasError(InvalidNumber)
+    assertThat(resultOf { try parseUnsignedInt("+1") }).hasError(InvalidNumber)
+    assertThat(resultOf { try parseUnsignedInt("-0") }).hasError(InvalidNumber)
+    assertThat(resultOf { try parseUnsignedInt("12x") }).hasError(InvalidNumber)
+    assertThat(resultOf { try parseUnsignedInt("2147483648") }).hasError(NumberOverflow)
+    assertThat(resultOf { try parseUnsignedLong("9223372036854775808") }).hasError(NumberOverflow)
+}
+
+@Test
 fun bitIntrinsicsAndBounds() {
     assertThat(0.popcount()).isEqualTo(0)
     assertThat(13.popcount()).isEqualTo(3)
