@@ -8,11 +8,13 @@ import kit.core.*
 /// O(1) and iteration visits bits in ascending order. `unionWith`,
 /// `intersectWith` and `andNot` require two sets with the same capacity.
 class BitSet {
-    private val words: Array<ULong>
     private var count: Int = 0
 
     /// The number of bit positions the set can hold.
     val capacity: Int
+
+    // The words live inline in the object; capacity is fixed at construction.
+    private inline val words: Array<ULong>
 
     /// Creates an empty set with `capacity` bit positions.
     constructor fun new(capacity: Int): BitSet {

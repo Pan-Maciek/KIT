@@ -96,7 +96,7 @@ done yet.
   `topK` / `bottomK`. `get` gives 0 for an absent key.
 - **`Grid<T>`**: a fixed rectangular 2D array with `width`, `height`, `size`, `inBounds`, `fill`, and
   bounds-checked `grid[row, col]` get and set.
-- **`BitSet`**: a fixed-capacity packed set of non-negative `Int` indices. `capacity`, `size`,
+- **`BitSet`**: a fixed-capacity packed set of non-negative `Int` indices, with its words stored inline in the object. `capacity`, `size`,
   `isEmpty` / `isNotEmpty`, `x in bits`, `add`, `remove`, `clear`, `toList` (set bits ascending),
   and in-place `unionWith`, `intersectWith`, `andNot` (same capacity required).
 - **`Interner<T>`**: assigns each distinct value a dense index in first-interned order. `intern(value)`,
