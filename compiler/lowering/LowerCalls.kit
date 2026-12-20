@@ -91,27 +91,52 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
         emitCall(fn, dst, regs)
     }
 
+    // The checked object literal of a constructor function that forwards its two parameters, in order,
+    // to its `SizedInit` inline array. Same-module callers can allocate and fill it in place.
+    private fun forwardedLiteral(fn: FunSym, callFileId: Int, args: ArrayList<Expr>): ObjectLitExpr? {
+        if (!fn.isConstructorFun || fn.isFallible() || fn.params.size() != 2 || args.size() != 2) return null
+        val owner = fn.owner ?: return null
+        if (fn.ret !== owner.type) return null
+        if (owner !== prog.stringClass && prog.moduleOf(callFileId) != prog.moduleOf(fn.fileId)) return null
+        val lam = lowerer.objects.inlinableLambda(args[1]) ?: return null
+        val decl = fn.decl ?: return null
+        if (!decl.exprBody) return null
+        val lit = decl.body as? ObjectLitExpr ?: return null
+        if (lit.cls !== owner || lit.inlineKind != InlineInit.SizedInit) return null
+        val field = lit.inlineField ?: return null
+        if (lit.fields.size() != 1 || !lit.traits.isEmpty() || !lit.defaultProps.isEmpty() ||
+            !lit.defaultInits.isEmpty() || lit.inlineArgs.size() != 2) return null
+        val lenArg = lit.inlineArgs[0] as? NameExpr ?: return null
+        val initArg = lit.inlineArgs[1] as? NameExpr ?: return null
+        if (lenArg.sym !== fn.params[0] || initArg.sym !== fn.params[1]) return null
+        if (lenArg.adaptFrom != null || initArg.adaptFrom != null || lenArg.unboxed != null ||
+            initArg.unboxed != null || fn.params[0].isRef || fn.params[1].isRef) return null
+        val fieldType = field.prop?.type as? ArrayType ?: return null
+        val elem = fieldType.elem
+        val tc = prog.types
+        if (fn.params[0].type !== tc.intT) return null
+        val initType = fn.params[1].type as? FuncType ?: return null
+        if (initType.nullable || initType.errors != null || initType.params.size() != 1 ||
+            initType.params[0] !== tc.intT || initType.ret !== elem || lam.type !== initType) return null
+        return lit
+    }
+
     // `Foo.of(args)`: a `constructor fun` is a plain function; the type in front of the dot is not a value.
     internal fun genStaticCall(m: MemberCallExpr, dst: String) {
         if (lowerer.anyNothing(m.args)) {
             lowerer.genUntilNothing(m.args)
             return
         }
-        val fn = m.fn!!
-        if (m.args.size() == 2 && fn === prog.stringCreateFn) {
-            // `String.create(len) { i -> ... }`: the lambda runs in place when it can.
-            // TODO: improve. This special-cases one resolved std function (`String.create`).
-            // Make it a general rule: a `constructor fun` (or an `inline fun`) with a function-typed parameter,
-            // called with a literal lambda, is expanded in place, so `Array.create`, `List.create` etc. need no
-            // compiler change and the special case goes away.
-            val lam = lowerer.objects.inlinableLambda(m.args[1])
-            if (lam != null) {
-                lowerer.objects.genInlineCreate(m, lam, dst)
-                return
-            }
+        genPlainCall(m.fn!!, m.loc.fileId, m.args, dst)
+    }
+
+    private fun genPlainCall(fn: FunSym, fileId: Int, args: ArrayList<Expr>, dst: String) {
+        val lit = forwardedLiteral(fn, fileId, args)
+        if (lit != null) {
+            lowerer.objects.genObjectLit(lit, args, dst)
+            return
         }
-        val regs = lowerer.lowerArgs(m.args, fn)
-        emitCall(fn, dst, regs)
+        emitCall(fn, dst, lowerer.lowerArgs(args, fn))
     }
 
     internal fun genCall(c: CallExpr, dst: String) {
@@ -147,8 +172,7 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
             regs.addAll(aRegs)
             emitMethodCall(fnSym!!.owner, fn, dst, regs)
         } else {
-            val regs = lowerer.lowerArgs(c.args, fn)
-            emitCall(fn, dst, regs)
+            genPlainCall(fn, c.loc.fileId, c.args, dst)
         }
     }
 }

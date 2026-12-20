@@ -86,6 +86,39 @@ fun main() {
   CHECK(fillIr.find("field.array.store") == std::string::npos);
 }
 
+TEST(construction_inline_array_forwarding) {
+  const auto m = compile_ok(R"(
+class Buffer {
+  private inline val cells: Array<Int>
+  constructor fun new(n: Int, f: (Int) -> Int): Buffer = Buffer { cells = Array<Int>(n, f) }
+  constructor fun make(n: Int, f: (Int) -> Int): Buffer = Buffer { cells = Array<Int>(n, f) }
+  constructor fun extra(n: Int, f: (Int) -> Int): Buffer = Buffer { cells = Array<Int>(n + 1, f) }
+  fun at(i: Int): Int = cells[i]
+}
+class Tagged {
+  val tag: Int = 7
+  private inline val cells: Array<Int>
+  constructor fun new(n: Int, f: (Int) -> Int): Tagged = Tagged { cells = Array<Int>(n, f) }
+}
+fun tagged(): Tagged = Tagged(3) { i -> i }
+fun named(): Buffer = Buffer.make(3) { i -> i + 1 }
+fun direct(): Buffer = Buffer(3) { i -> i + 2 }
+fun changed(): Buffer = Buffer.extra(3) { i -> i }
+fun early(): Buffer = Buffer.make(3) { i -> if (i == 1) { return 7 }; i }
+fun main(): Int = named().at(1) + direct().at(1) + changed().at(3) + early().at(1) + tagged().tag
+)");
+  for (auto name : {"named", "direct"}) {
+    const auto ir = ir_of(m, name);
+    CHECK(contains(ir, "new.inline"));
+    CHECK(contains(ir, "field.array.store.i32"));
+    CHECK(ir.find("closure.new") == std::string::npos);
+    CHECK(ir.find("closure.call") == std::string::npos);
+  }
+  CHECK(contains(ir_of(m, "tagged"), "Tagged::new"));
+  CHECK(contains(ir_of(m, "changed"), "Buffer::extra"));
+  CHECK(contains(ir_of(m, "early"), "Buffer::make"));
+}
+
 TEST(construction_visibility) {
   CHECK_EQ(run_int(R"(
 class A {

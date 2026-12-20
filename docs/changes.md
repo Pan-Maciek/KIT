@@ -256,10 +256,11 @@ used by `FnLowerer.lowerCtor` for a primary constructor and by `FnLowerer.initFi
 
 ## Inline array fields
 
-For `String.create`, `Declarations.stdStringCreate` binds the standard constructor by signature.
-`CallLowering.genStaticCall` checks that symbol before expanding a literal lambda through
-`ObjectLowering.genInlineCreate`. Keep the expansion in sync with the constructor body and run
-`build/kit_tests construction_string_create` when changing either.
+`CallLowering` recognizes constructor functions that forward their length and initializer
+unchanged to a single inline array. `ObjectLowering.genObjectLit` uses the caller's
+arguments in the object literal plan. Keep ordinary library calls intact so private field
+initializers can change without recompiling clients. The built-in `String` retains its
+cross-module optimization. Run `build/kit_tests construction` and the separate compilation tests.
 
 `private inline val a = Array<T>(n)` (primitive `T`, also `ImmutableArray`) stores the elements in the object
 itself ([design](design/inline-fields.md), [IR](internals/ir.md#inline-array-fields)). The modifier is parsed in

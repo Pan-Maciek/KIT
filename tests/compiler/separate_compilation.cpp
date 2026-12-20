@@ -5,9 +5,15 @@ TEST(separate_compilation_and_link) {
   std::vector<ModuleSpec> specs = {{"core", {}}, {"app2", {"core"}}};
   SourceFile core{"core.kit",
                   "package core\nclass Box(val v: Int) { fun twice(): Int = v * 2 }\n"
+                  "class InlineBuf {\n"
+                  "  private inline val data: Array<Int>\n"
+                  "  constructor fun new(n: Int, init: (Int) -> Int): InlineBuf = InlineBuf { data = Array<Int>(n, init) }\n"
+                  "  fun at(i: Int): Int = data[i]\n"
+                  "}\n"
                   "fun unusedHelper(): Int = 7\nval seed = 20\nenum class K { A, B }\n",
                   "core"};
-  SourceFile app{"m.kit", "package app\nimport core.*\nimport kit.collection.*\nfun main(): Int = Box(seed).twice() + K.B.ordinal + listOf()\n"
+  SourceFile app{"m.kit", "package app\nimport core.*\nimport kit.collection.*\nfun main(): Int = Box(seed).twice() + K.B.ordinal + listOf() + bufferValue()\n"
+                        "fun bufferValue(): Int = InlineBuf(3) { i -> i + 10 }.at(2)\n"
                         "fun listOf(): Int {\n  val l = ArrayList<Int>()\n  l.add(1)\n  return l.size()\n}\n",
                  "app2"};
   auto std_part = compile_module({}, {}, "std");
@@ -33,6 +39,9 @@ TEST(separate_compilation_and_link) {
   CHECK(core_ir->find("fun [std]") == std::string::npos);
   CHECK(app_ir->find("fun [core]") == std::string::npos);
   CHECK(contains(*app_ir, "entry [app2]main[]"));
+  // Private construction details must stay in the separately compiled library.
+  CHECK(contains(*app_ir, "InlineBuf::new"));
+  CHECK(app_ir->find("new.inline") == std::string::npos);
   auto core_part = compile_module(core_files, core_specs, "core");
   auto app_part = compile_module(all, specs, "app2");
   REQUIRE(core_part.has_value() && app_part.has_value());
@@ -43,7 +52,7 @@ TEST(separate_compilation_and_link) {
   Vm vm(*r.module);
   auto v = vm.call(r.module->entry_name(), {});
   REQUIRE(v.has_value());
-  CHECK_EQ(v->as_i32(), 40 + 1 + 1);
+  CHECK_EQ(v->as_i32(), 40 + 1 + 1 + 12);
   // The same module linked twice: every name is defined twice.
   std::vector<std::vector<uint8_t>> dup_parts = {*std_part, *core_part, *core_part, *app_part};
   auto dup = link_parts(dup_parts);

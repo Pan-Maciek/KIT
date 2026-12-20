@@ -1019,6 +1019,8 @@ fun later(): Int = TODO("write me")                     // Nothing: panics "not 
   `IndexOutOfBoundsException`.
 - Stack overflow and out of memory cannot be caught. An uncaught exception ends the program with its
   message and a stack trace, one line per call, innermost first: `  at NAME (FILE:LINE:COLUMN)`.
+  When the compiler inlines an inline-array constructor and its initializer lambda, their frames
+  may be absent from the trace. This applies to same-module calls and to `String.create`.
 
 ## 13. Tests (`kit test`)
 

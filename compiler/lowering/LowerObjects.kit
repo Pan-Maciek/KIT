@@ -29,9 +29,15 @@ internal class LitValues(val plan: LitPlan, val regs: ArrayList<String>)
 // and the fields an initializer reads are the values computed before it. A primary constructor is such a literal.
 internal class ObjectLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
     internal fun genObjectLit(e: ObjectLitExpr, dst: String) {
+        genObjectLit(e, e.inlineArgs, dst)
+    }
+
+    // A forwarding constructor supplies the caller's expressions for the inline field.
+    // The checked literal stays shared and no callee variables enter the caller's scope.
+    internal fun genObjectLit(e: ObjectLitExpr, args: ArrayList<Expr>, dst: String) {
         val c = e.cls!!
         val mark = out.mark()
-        val v = evaluateLit(e)
+        val v = evaluateLit(e, args)
         if (v == null) {
             out.release(mark)
             return
@@ -62,7 +68,11 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
     // Computes the values of the literal `e`; null if one of them never completes (it throws or returns), which
     // ends the block.
     internal fun evaluateLit(e: ObjectLitExpr): LitValues? {
-        val plan = planOf(e)
+        return evaluateLit(e, e.inlineArgs)
+    }
+
+    private fun evaluateLit(e: ObjectLitExpr, args: ArrayList<Expr>): LitValues? {
+        val plan = planOf(e, args)
         val regs = evaluate(plan.ops) ?: return null
         return LitValues(plan, regs)
     }
@@ -82,7 +92,7 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
         return d.valueSym
     }
 
-    private fun planOf(e: ObjectLitExpr): LitPlan {
+    private fun planOf(e: ObjectLitExpr, args: ArrayList<Expr>): LitPlan {
         val plan = ArrayList<LitOp>()
         val storeProps = ArrayList<PropSym>()
         val storeAt = ArrayList<Int>()
@@ -100,7 +110,7 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
             val p = fi.prop!!
             if (fi === fill) {
                 inlineAt = plan.size()
-                inlineLam = planInline(e, plan)
+                inlineLam = planInline(e.inlineKind, args, plan)
                 continue
             }
             val v = fi.expr!!
@@ -118,11 +128,10 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
     }
 
     // The operands of the `inline` field's value, in the order written. A lambda that can run in place is not one.
-    private fun planInline(e: ObjectLitExpr, plan: ArrayList<LitOp>): LambdaExpr? {
-        val kind = e.inlineKind
+    private fun planInline(kind: InlineInit, args: ArrayList<Expr>, plan: ArrayList<LitOp>): LambdaExpr? {
         var inlined: LambdaExpr? = null
-        for (k in 0..<e.inlineArgs.size()) {
-            val a = e.inlineArgs[k]
+        for (k in 0..<args.size()) {
+            val a = args[k]
             if (kind == InlineInit.SizedInit && k == 1) {
                 val lam = inlinableLambda(a)
                 if (lam != null) {
@@ -296,25 +305,6 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
             }
             if (!valR.isEmpty() && out.isOpen()) out.emitFieldArrayStore(self, idx, null, valR, elem)
         }
-    }
-
-    // `String.create(len) { i -> ... }` with the lambda written out: what the constructor function does (allocate
-    // the object with its inline array, fill it) with the lambda body lowered in place, so no closure is made and
-    // there is no call per element. `lam` is `inlinableLambda(m.args[1])`.
-    internal fun genInlineCreate(m: MemberCallExpr, lam: LambdaExpr, dst: String) {
-        val elem = (lam.type as FuncType).ret
-        val mark = out.mark()
-        var len = lowerer.lower(m.args[0], IrPrim.I32)
-        if (out.isVar(len)) {  // the lambda may assign the variable the length was read from
-            val t = out.temp(IrPrim.I32)
-            out.eMov(t, len)
-            len = t
-        }
-        val self = out.addLocalReg("obj", irTypeOf(m.type), true)
-        out.emit(IrUnary(self, irOp(Opcode.NewInline), len).withSite(out.site()))
-        fillInlineLoop(self, elem, lam, "")
-        if (!dst.isEmpty()) out.eMov(dst, self)
-        out.release(mark)
     }
 
     // `Array<T>(n) { i -> ... }`: the lambda body runs in place for each index (or, if it cannot, is called).
