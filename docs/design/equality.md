@@ -34,6 +34,16 @@ trait Hashable {
     fun hashCode(): ULong
 }
 
+/// Natural order, refining `Equals<T>`.
+///
+/// The default `equals` matches `compareTo(other) == Ordering.Equal` as required by
+/// the `Comparable` contract. Types with a cheaper equality check (such as `String`'s
+/// length check) override `equals`.
+trait Comparable<T> : Equals<T> {
+    operator fun compareTo(other: T): Ordering
+    override operator fun equals(other: T): Boolean = compareTo(other) == Ordering.Equal
+}
+
 // Named constraints (docs/design/constraints.md) keep generic bounds short:
 constraint HashKey<T> = NonNull & Equals<T> & Hashable
 ```
@@ -52,6 +62,13 @@ constraint HashKey<T> = NonNull & Equals<T> & Hashable
   See §6 for the open question on `Double` and `NaN`.
 - **Nominal, not implicit:** matching [constraints.md](constraints.md), a class explicitly opts into
   value equality rather than accidentally changing `==` by declaring a method named `equals`.
+- **`Comparable<T>` extends `Equals<T>`:** [constraints.md](constraints.md#natural-ordering) already
+  requires `compareTo(other) == Ordering.Equal` iff `this == other`. Having `Comparable<T>` extend
+  `Equals<T>` with a default `equals` enforces consistency by default, lets generic functions bound
+  on `<T : Comparable<T>>` use both `<`/`>` and `==`/`!=` without an extra bound, and still lets
+  types like `String` override `equals` for fast paths (length check). It depends on separating
+  `Hashable` from `Equals<T>`, so `Comparable`-only types (like `FmtImport`) are not forced to
+  implement `hashCode()`.
 
 ## 2. Semantics of `==`, `!=`, `===` and `!==`
 
@@ -154,6 +171,7 @@ Rules for `a == b`:
    - Lift `Equals<T>` and `Hashable` automatically over `T?`.
    - Replace `SemaOverrides.resolveEquality`'s forced `equals` + `hashCode` pair with normal trait
      checking, keeping the generated `===` and null short-circuit in lowering.
+   - Update `Comparable<T>` to extend `Equals<T>` with the default `equals` implementation.
    - Remove `equals` and `hashCode` from `Any` and retire `anyEquals`.
 3. **Apply to existing collections:**
    - `HashMap<K : HashKey<K>, V>`, `HashSet<T : HashKey<T>>`, `Counter<T : HashKey<T>>`.
@@ -168,9 +186,9 @@ Rules for `a == b`:
 
 - **`Double` equality and `NaN`:** today `Double.equals` and `Double.compareTo` use same-value
   semantics (`NaN == NaN`, `-0.0 == +0.0`), while raw `Double == Double` uses IEEE-754 (`NaN != NaN`).
-  Decide whether `Double`'s `Equals<Double>` should match `Double.equals` (making `HashMap<Double, V>`
-  and `Array<Double> == Array<Double>` reflexive) while raw `Double == Double` keeps IEEE-754, or
-  whether `==` on `Double` itself stays separate from `Equals<Double>`.
+  Because `Double.compareTo` is already total (and matches `__sameValue` on `NaN` and `-0.0`),
+  `Comparable<Double>`'s default `equals` agrees with `Double.equals`. Decide whether raw
+  `Double == Double` keeps IEEE-754 separately from `Equals<Double>`.
 - **Syntax for conditional methods and conformances:** `where T : Equals<T>` on methods and trait
   headers vs Swift-style separate conditional extension blocks.
 - **Deriving on classes:** whether to ship opt-in `deriving Equals, Hashable` (or wait for
