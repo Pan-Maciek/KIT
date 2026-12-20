@@ -59,7 +59,7 @@ internal fun analysisHighlights(
     val out = ArrayList<HighlightSite>()
     val d = index.definitionAt(fileId, offset) ?: return out
     val seen = HashSet<Span>()
-    if (d.fileId == fileId && seen.add(d.nameSpan)) {
+    if (d.fileId == fileId && d.nameSpan.len > 0 && seen.add(d.nameSpan)) {
         val variable =
             d.kind == AnalysisSymKind.Local || d.kind == AnalysisSymKind.Global ||
                 d.kind == AnalysisSymKind.Property

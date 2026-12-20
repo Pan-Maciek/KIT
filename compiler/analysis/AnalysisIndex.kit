@@ -184,7 +184,7 @@ class AnalysisIndex {
     fun referencesOf(symId: Int, includeDecl: Boolean): ArrayList<Span> {
         val result = ArrayList<Span>()
         val d = defById(symId) ?: return result
-        if (includeDecl) result.add(d.nameSpan)
+        if (includeDecl && d.nameSpan.len > 0) result.add(d.nameSpan)
         for (r in refs) if (r.symId == symId) result.add(r.span)
         return result
     }

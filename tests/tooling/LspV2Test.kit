@@ -1213,6 +1213,104 @@ fun toolingCheckLspV2(project: String) {
     )
 }
 
+private fun v2ImplicitEx(stdDir: String) {
+    val program = V2Program(stdDir)
+    val src = program.add(
+        "implicit_ex.kit",
+        "error object Boom\nerror class Fizz(val code: Int)\n" +
+            "private fun fail(k: Int): { Boom, Fizz }!Int {\n" +
+            "    if (k == 0) return Boom\n    if (k == 1) return Fizz(7)\n    return 1\n}\n" +
+            "fun demo(): Int {\n" +
+            "    val a = try fail(0) catch {\n" +
+            "        is Boom -> 1\n" +
+            "        else -> 2\n" +
+            "    }\n" +
+            "    val b = try fail(1) catch {\n" +
+            "        is Boom -> 2\n" +
+            "        is Fizz -> ex.code\n" +
+            "        else -> ex.hashCode().toInt()\n" +
+            "    }\n" +
+            "    // after catch\n" +
+            "    val c = try fail(1) catch {\n" +
+            "        else -> ex.hashCode().toInt()\n" +
+            "    }\n" +
+            "    return a + b + c\n}\n"
+    )
+    val index = analyzeProgram(program.program, program.diags)
+    v2Check("implicit ex fixture has errors: ${program.diags.formatAll()}", !program.diags.hasErrors())
+    val catchB = v2Name(src, "val b = try fail(1) catch", "catch")
+    val exB1 = v2Name(src, "is Fizz -> ex", "ex")
+    val exB2 = v2Name(src, "        is Fizz -> ex.code\n        else -> ex", "ex")
+    val catchC = v2Name(src, "val c = try fail(1) catch", "catch")
+    val exC = v2Name(
+        src, "    // after catch\n    val c = try fail(1) catch {\n        else -> ex", "ex"
+    )
+    val dB = index.definitionAt(src.fileId, exB1.start)
+    v2Check(
+        "implicit ex local keyed to catch: $dB",
+        dB != null && dB.name == "ex" && dB.kind == AnalysisSymKind.Local &&
+            dB.fileId == src.fileId && dB.nameSpan.len == 0 &&
+            dB.nameSpan.start == catchB.start && dB.signature.startsWith("val ex:")
+    )
+    val refsB = index.referencesOf(dB?.id ?: 0, false)
+    v2Check(
+        "implicit ex references: $refsB",
+        refsB.size() == 2 && exB1 in refsB && exB2 in refsB
+    )
+    v2Check(
+        "implicit ex has no declaration span", index.referencesOf(dB?.id ?: 0, true) == refsB
+    )
+    v2Check(
+        "catch keyword is not a definition or synthetic type",
+        index.definitionAt(src.fileId, catchB.start) == null &&
+            index.definitionAt(src.fileId, catchB.start + 2) == null &&
+            index.hoverAt(src.fileId, catchB.start) == null &&
+            index.hoverAt(src.fileId, catchB.start + 2) == null
+    )
+    val hoverB = index.hoverAt(src.fileId, exB1.start)
+    v2Check(
+        "implicit ex hover",
+        hoverB != null && hoverB.span == exB1 && hoverB.signature.startsWith("val ex:")
+    )
+    val dC = index.definitionAt(src.fileId, exC.start)
+    val refsC = index.referencesOf(dC?.id ?: 0, false)
+    v2Check(
+        "each catch has its own ex: $dC $refsC",
+        dB != null && dC != null && dB.id != dC.id && dC.nameSpan.len == 0 &&
+            dC.nameSpan.start == catchC.start && refsC.size() == 1 && exC in refsC
+    )
+
+    v2Completion(
+        index, src, "val b = try fail(1) catch {\n        is Boom -> 2\n        ", arrayOf("ex"), ""
+    )
+    v2Completion(index, src, "val c = try fail(1) catch {\n        ", arrayOf("ex"), "")
+    val outside = HashSet<String>()
+    for (item in index.completionsAt(
+        src.fileId, v2End(src, "    }\n    // after catch\n    ")
+    )) outside.add(item.label)
+    v2Check("ex completion stays in its catch", "ex" !in outside)
+
+    var catchToken = false
+    var exToken = false
+    for (t in index.semanticTokens(src.fileId)) {
+        if (t.span.fileId != src.fileId) continue
+        if (t.span.start <= catchB.start && catchB.start < t.span.end()) catchToken = true
+        if (t.span == exB1 && t.tokenType == SemTokenType.Variable) exToken = true
+    }
+    v2Check("no token on catch keyword, token on ex use", !catchToken && exToken)
+
+    v2Check(
+        "prepare rename on catch keyword",
+        index.prepareRenameAt(src.fileId, catchB.start) == null
+    )
+    val renamed = index.renameAt(src.fileId, exB1.start, "problem")
+    v2Check(
+        "implicit ex has no editable declaration",
+        index.prepareRenameAt(src.fileId, exB1.start) == null &&
+            !renamed.error.isEmpty() && renamed.edits.isEmpty()
+    )
+}
+
 @Test
 fun tooling_analysis_v2() {
     val library = fixture("LspV2Library")
@@ -1228,6 +1326,7 @@ fun tooling_analysis_v2() {
             )
         }
     ).isEqualTo("")
+    assertThat(captureOutput { v2ImplicitEx("std") }).isEqualTo("")
 }
 
 @Test

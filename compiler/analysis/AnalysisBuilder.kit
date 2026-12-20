@@ -747,15 +747,16 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                     index.scopes[v.loc] = e.lbrace.merge(e.rbrace)
                 }
                 expr(e.subject, owner)
-                for (b in e.branches) {
-                    for (cond in b.conds) expr(cond.expr, owner)
-                    expr(b.body, owner)
-                }
+                branches(e, owner)
             }
             is TryExpr -> {
                 handler(e)
                 expr(e.operand, owner)
-                expr(e.handler, owner)
+                val h = e.handler
+                if (h != null) {
+                    implicitEx(e, h, owner)
+                    branches(h, owner)
+                }
             }
             is TryBlockExpr -> {
                 expr(e.body, owner)
@@ -770,6 +771,31 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             else -> {}
         }
     }
+    private fun branches(e: WhenExpr, owner: String) {
+        for (b in e.branches) {
+            for (cond in b.conds) expr(cond.expr, owner)
+            expr(b.body, owner)
+        }
+    }
+
+    // `ex` is implicitly bound by `catch { ... }`. Key it at the `catch` token so uses resolve,
+    // but give the symbol a zero-width name: there is no written declaration to edit or tokenize.
+    private fun implicitEx(e: TryExpr, h: WhenExpr, owner: String) {
+        val ex = e.exSym ?: return
+        val key = ex.loc
+        if (!key.isValid() || key.len == 0 || key in ids) return
+        val nameSpan = Span(key.fileId, key.start, 0)
+        val type = semText(ex.type)
+        val sig = if (type.isEmpty()) "val ex" else "val ex: $type"
+        val scopeSpan = h.lbrace.merge(h.rbrace)
+        val localScope = if (scopeSpan.isValid()) scopeSpan else scope
+        val id = index.defs.size() + 1
+        index.scopes[nameSpan] = localScope
+        ids[key] = id
+        index.defs.add(DefSite(id, AnalysisSymKind.Local, "ex", qualifiedAnalysisName(owner, "ex"),
+            key.fileId, nameSpan, key, "", sig, type, "", owner, false, program.isStdlib(key.fileId)))
+    }
+
     private fun visibility(loc: Span, visibility: DeclVisibility) {
         if (visibility == DeclVisibility.Private) index.privateNames.add(loc)
         else if (visibility == DeclVisibility.Internal) index.internalNames.add(loc)

@@ -88,7 +88,8 @@ internal fun analysisTokens(index: AnalysisIndex, fileId: Int): ArrayList<SemTok
     val items = ArrayList<SemToken>()
     val source = index.sources[fileId] ?: return items
     val declaration = SemTokenModifier.Declaration or SemTokenModifier.Definition
-    for (d in index.defs) if (d.fileId == fileId) items.add(symbolToken(d, d.nameSpan, declaration))
+    for (d in index.defs) if (d.fileId == fileId && d.nameSpan.len > 0)
+        items.add(symbolToken(d, d.nameSpan, declaration))
     for (r in index.refs) {
         if (r.span.fileId != fileId) continue
         val d = index.defById(r.symId) ?: continue
