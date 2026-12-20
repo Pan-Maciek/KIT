@@ -111,21 +111,12 @@ class FunctionBuilder {
         return calls.size() - 1
     }
 
-    fun memberIndex(cls: String, field: String, args: ArrayList<IrType>): Int {
-        val key = memberKey(cls, field, args)
-        val at = members.indexOf(key)
-        if (at >= 0) return at
-        return members.add(key, ImgMember(cls, field, args))
-    }
+    fun memberIndex(cls: String, field: String, args: ArrayList<IrType>): Int =
+        members.getOrAdd(memberKey(cls, field, args)) { ImgMember(cls, field, args) }
 
     fun globalIndex(name: String): Int = globals.getOrAdd(name)
 
-    fun typeOpIndex(t: IrType): Int {
-        val key = typeKey(t)
-        val at = typeOps.indexOf(key)
-        if (at >= 0) return at
-        return typeOps.add(key, t)
-    }
+    fun typeOpIndex(t: IrType): Int = typeOps.getOrAdd(typeKey(t)) { t }
 
     fun addSwitch(sw: IrSwitch): Int {
         val cases = ArrayList<ImgSwitchCase>()

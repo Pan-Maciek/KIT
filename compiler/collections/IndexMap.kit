@@ -25,6 +25,18 @@ class IndexMap<K, V> {
         return index
     }
 
+    /// Returns the index of `key`, calling `create` and storing its value only
+    /// when `key` is absent.
+    fun getOrAdd(key: K, create: () -> V): Int {
+        val existing = indices[key]
+        if (existing != null) return existing
+        val value = create()
+        val index = values.size()
+        indices[key] = index
+        values.add(value)
+        return index
+    }
+
     /// The value at `index`. Fails with IndexOutOfBoundsException when out of range.
     operator fun get(index: Int): V {
         if (index !in 0..<values.size()) indexOutOfBounds(index, values.size())

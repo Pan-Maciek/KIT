@@ -111,11 +111,11 @@ class TypePool(private val strings: StringPool) {
             }
         }
         val key = typeKey(t)
-        val at = entries.indexOf(key)
-        if (at >= 0) return at.toUInt()
-        val sink = ByteSink()
-        encodeType(sink, t)
-        return entries.add(key, sink.toImmutableArray()).toUInt()
+        return entries.getOrAdd(key) {
+            val sink = ByteSink()
+            encodeType(sink, t)
+            sink.toImmutableArray()
+        }.toUInt()
     }
 
     /// The Types section: a count, then each type entry (a tag byte and its
