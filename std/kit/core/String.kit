@@ -588,7 +588,3 @@ fun concatStrings4(a: String, b: String, c: String, d: String): String {
         else d.rawByte(i - labc)
     }
 }
-
-// TODO: remove once bootstrap/kit.kimg is promoted past the removal of `stringEqualsFn`.
-fun stringEquals(a: String?, b: String?): Boolean =
-    if (a == null) b == null else b != null && a.contentEquals(b)
