@@ -73,11 +73,16 @@ class FunctionBuilder {
         var file = -1
         var line = 0
         var column = 0
+        var lastFileId = -1
+        var lastStart = -1
         for (k in 0..<instrs.size()) {
             val loc = instrs[k].loc
             if (!loc.isValid() || loc.fileId >= module.sources.size()) continue
+            if (loc.fileId == lastFileId && loc.start == lastStart) continue
             val source = module.sources[loc.fileId]
             val text = source.text ?: continue
+            lastFileId = loc.fileId
+            lastStart = loc.start
             val at = text.lineCol(loc.start)
             val col = if (at.col > 65535) 65535 else at.col
             val f = internSource(source.name)
