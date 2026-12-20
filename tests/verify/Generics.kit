@@ -34,6 +34,7 @@ fun runGenerics(s: Suite) {
     genericsExternGeneric(s)
     genericsTypeParamShadowsClassAccepts(s)
     genericsBoundNotRef(s)
+    linkGenericParts()
     genericsGenericVirtual(s)
     genericsImplReturnMismatch(s)
     genericsEqHashRefArgs(s)
@@ -397,6 +398,34 @@ private fun genericsBoundNotRef(s: Suite) {
     addTp(f.typeParams, "T", "i32")
     addBlock(f, "entry").add(retVoid())
     s.rejects("generics.boundNotRef", "bound of 'T' must be a ref type", m)
+}
+
+// A named slot signature is resolved against a declaration in another part.
+// Pruning a linked program must leave both parts available for the next link.
+private fun linkGenericParts() {
+    val lib = IrModule()
+    val g = addInterface(lib, "G")
+    addTp(g.typeParams, "T", "")
+    addVirtual(g, "put", "#T", "void", "")
+    val app = IrModule()
+    val d = addClass(app, "D", "")
+    val ii = IrIfaceImpl(IrQualName("G", tys("i32")))
+    ii.entries.add(IrIfaceEntry("put", IrSignature(tys("#T")), declTarget("D.put", "ref<D>; i32")))
+    d.ifaceImpls.add(ii)
+    addBlock(addFun(app, "D.put", "void", "this:ref<D>; value:i32", ""), "entry").add(retVoid())
+    addBlock(addFun(app, "main", "void", "", ""), "entry").add(retVoid())
+
+    val parts = ArrayList<ImgImage>()
+    parts.add(try! readImage(encodeImagePart(lib)))
+    parts.add(try! readImage(encodeImagePart(app)))
+    val linked = try! linkImages(parts)
+    require(linked.classes[1].ifaceImpls[0].entries[0].sig == "[#0]")
+    pruneExecutableFunctions(linked, "main")
+    require(linked.classes[0].vdecls.isEmpty())
+    require(parts[0].classes[0].vdecls.size() == 1)
+    require(parts[1].classes[0].ifaceImpls[0].entries[0].sig == "[#T]")
+    val again = try! linkImages(parts)
+    require(verifyImage(again).isEmpty())
 }
 
 // Generic virtual methods are not supported (an impl takes its context from the receiver).

@@ -234,7 +234,7 @@ parameterized array access ([heap.cpp](../src/jit/cpu/x64/heap.cpp)). Run `build
 `class C immortal N [init F]`, `const.obj` and `const.entries` ([design](design/objects.md),
 [IR](internals/ir.md#immortal-classes)). `ClassInfo::immortal_count` / `immortal_init` /
 `immortal_init_index` ([ir.h](../src/ir/ir.h)) are resolved by `link_module` ([link.cpp](../src/ir/link.cpp))
-and [Linker.kit](../compiler/image/Linker.kit); the Kit side is `IrClass.immortalCount` / `immortalInit`,
+and [ImageLinker.kit](../compiler/image/ImageLinker.kit); the Kit side is `IrClass.immortalCount` / `immortalInit`,
 `IrConstObj` / `IrConstEntries` and `ImgClass`. `const.obj` has shape New and keeps its instance index in
 `Instr::a` (`ImgInstr.a`), which is not a register: a pass that rewrites operands by shape leaves it alone.
 The verifier rules are `verifyImmortalClass` ([VerifyModule.kit](../compiler/verify/VerifyModule.kit)),
@@ -364,7 +364,7 @@ For manifests and bundles start in [compiler/project/](../compiler/project/).
 For module plans see [ProjectBuild.kit](../compiler/entry/ProjectBuild.kit);
 for visibility and module lines see [DeclarationMetadata.kit](../compiler/lowering/DeclarationMetadata.kit).
 Native runtime linking lives in `link_module` in [link.cpp](../src/ir/link.cpp), while
-build-time module linking lives in [Linker.kit](../compiler/image/Linker.kit).
+build-time module linking lives in [ImageLinker.kit](../compiler/image/ImageLinker.kit).
 For standalone executables, [TreeShake.kit](../compiler/image/TreeShake.kit) prunes functions,
 lazy globals and trait slots before precompilation. When adding a function reference to image metadata or a new kind of
 call, update its reachability walk and the regression in [unified_cli.cmake](../tests/unified_cli.cmake).

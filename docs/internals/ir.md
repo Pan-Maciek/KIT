@@ -837,7 +837,7 @@ The linker also numbers the dispatch *colors* of interface slots (`VMethodInfo::
 sets `CallInfo::color` of each `call.iface`; they are derived, never written in text or images. `Any`, if declared, is an interface (a trait) with no
 type parameters or fields (the verifier rejects a class `Any`).
 
-The [linker](../../compiler/image/Linker.kit) rejects a module given twice or a missing dependency, and a
+The [linker](../../compiler/image/ImageLinker.kit) rejects a module given twice or a missing dependency, and a
 reference from one module to another's declaration (call, field or global
 access, `new`, supertype) that is not public or whose module is not a
 dependency, directly or transitively (std always is one). Method tables may name

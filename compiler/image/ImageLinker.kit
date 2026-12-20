@@ -1,0 +1,771 @@
+// Build-time image linker. Merge parts, normalize symbolic references and check
+// module visibility. The runtime independently links one image in src/ir/link.cpp.
+
+import kit.collection.*
+import kit.core.*
+import kit.text.*
+
+error class LinkError(val message: String)
+
+private class LinkVSlot(
+    val name: String,
+    var impl: String,
+    val ret: IrType,
+    val params: ArrayList<IrType>,
+    val meta: IrMeta,
+    val declClass: Int,
+    val declSig: String,
+    // A generic method's own parameters, renamed `$j` here so that a subclass's cannot capture them.
+    val typeParams: ArrayList<IrTypeParam>,
+    // What a signature of this method can name: the declaring class's parameters, then the method's as declared.
+    val sigScope: ArrayList<IrTypeParam>,
+    val fallible: Boolean
+)
+
+// Only dispatch state is specific to linking. Declarations and operand indices
+// live in the merged image and its ImageIndex.
+private class LinkClass(val decl: ImgClass) {
+    var parentIndex = -1
+    val vtable = ArrayList<LinkVSlot>()
+}
+
+fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImgImage {
+    val modSet = HashSet<String>()
+    val glbSet = HashSet<String>()
+    val stMap = HashMap<String, ImageRef>()
+    val clsMap = HashMap<String, ImageRef>()
+    val cSymbols = HashMap<String, ImgFunction>()
+    val fnMap = HashMap<String, ImageRef>()
+
+    val outModules = ArrayList<IrModuleDecl>()
+    var outEntry = ""
+    val outGlobals = ArrayList<ImgGlobal>()
+    val outStructs = ArrayList<ImgStruct>()
+    val outClasses = ArrayList<ImgClass>()
+    val outFunctions = ArrayList<ImgFunction>()
+    val enumBackings = HashMap<String, String>()
+
+    for (part in parts) {
+        for (d in part.modules) {
+            if (!modSet.add(d.name)) return LinkError("duplicate module '${d.name}'")
+            outModules.add(d)
+        }
+        if (!part.entry.isEmpty()) {
+            if (!outEntry.isEmpty() && outEntry != part.entry) {
+                return LinkError("two entry functions, '$outEntry' and '${part.entry}'")
+            }
+            outEntry = part.entry
+        }
+        for (g in part.globals) {
+            if (!glbSet.add(g.name)) return LinkError("duplicate global '${g.name}'")
+            outGlobals.add(g)
+        }
+        for (st in part.structs) {
+            val prior = stMap[st.name]
+            if (prior != null) {
+                if (!samePackedLayout(outStructs[prior.at].packed, st.packed))
+                    return LinkError("incompatible packed layout for struct '${st.name}'")
+                return LinkError("duplicate struct '${st.name}'")
+            }
+            stMap[st.name] = ImageRef(outStructs.size())
+            val suffix = st.name.indexOf(numericEnumIrSuffix)
+            if (suffix >= 0) enumBackings[st.name.substring(0, suffix)] =
+                st.name.substring(suffix + numericEnumIrSuffix.length)
+            outStructs.add(st)
+        }
+        for (c in part.classes) {
+            val existing = clsMap[c.name]
+            if (existing != null) {
+                val other = outClasses[existing.at]
+                if (c.meta.kind == GeneratedKind.Tuple && imgClassEquals(other, c)) continue
+                return LinkError("duplicate class '${c.name}'")
+            }
+            clsMap[c.name] = ImageRef(outClasses.size())
+            outClasses.add(c)
+        }
+        for (f in part.functions) {
+            if (f.bindingKind == BindingKind.C) {
+                val prior = cSymbols[f.bindingName]
+                if (prior != null && !sameExternSig(f, prior))
+                    return LinkError("conflicting signatures for C symbol '${f.bindingName}'")
+                cSymbols[f.bindingName] = f
+            }
+            val sig = verifyFnSig(f)
+            val key = f.name + sig
+            val existing = fnMap[key]
+            if (existing != null) {
+                val other = outFunctions[existing.at]
+                if (f.isExtern && f.bindingKind == other.bindingKind &&
+                    f.binding() == other.binding() && sameExternSig(f, other)) {
+                    continue
+                }
+                if (f.meta.kind == GeneratedKind.Tuple && imgFunctionEquals(other, f)) continue
+                return LinkError("duplicate function '${f.name}' with signature $sig")
+            }
+            fnMap[key] = ImageRef(outFunctions.size())
+            outFunctions.add(f)
+        }
+    }
+
+    if (!enumBackings.isEmpty()) try checkEnumBackings(parts, enumBackings)
+    val img = ImgImage(
+        kFormatVersion,
+        0u,
+        0uL,
+        true,
+        ArrayList<ImgSectionEntry>(),
+        ArrayList<String>(),
+        ArrayList<IrType>(),
+        ArrayList<ImgMethodRef>(),
+        outModules,
+        outGlobals,
+        outEntry,
+        outClasses,
+        outStructs,
+        outFunctions
+    )
+    val fnsByName = canonicalizeDeclarations(img)
+    val ix = indexImageDeclarations(img)
+    val classes = ArrayList<LinkClass>()
+    for (c in img.classes) classes.add(LinkClass(c))
+    try linkProgram(ix, classes, fnsByName)
+    try checkModules(ix, classes)
+    if (!outEntry.isEmpty() && ix.resolveFn(outEntry) < 0) {
+        return LinkError("unknown entry function '$outEntry'")
+    }
+    return img
+}
+
+private fun samePackedLayout(a: IrPackedLayout?, b: IrPackedLayout?): Boolean {
+    if (a == null || b == null) return a == null && b == null
+    if (a.bigEndian != b.bigEndian || a.backingBits != b.backingBits || a.fields.size() != b.fields.size()) return false
+    for (i in 0..<a.fields.size()) {
+        val x = a.fields[i]
+        val y = b.fields[i]
+        if (x.name != y.name || x.type != y.type || x.bitOffset != y.bitOffset ||
+            x.bitWidth != y.bitWidth || x.writable != y.writable) return false
+    }
+    return true
+}
+
+// The type table includes the types nested in signatures, fields and generic arguments.
+private fun checkEnumBackings(parts: ArrayList<ImgImage>, backings: HashMap<String, String>): LinkError!Unit {
+    for (part in parts) for (t in part.types) {
+        if (t !is IrStructType) continue
+        val suffix = t.name.indexOf(numericEnumIrSuffix)
+        if (suffix < 0 || t.name.indexOf('<') >= 0) continue
+        val base = t.name.substring(0, suffix)
+        val actual = backings[base] ?: continue
+        val expected = t.name.substring(suffix + numericEnumIrSuffix.length)
+        if (expected == actual) continue
+        val oldWidth = expected.substringBefore('_')
+        val newWidth = actual.substringBefore('_')
+        if (oldWidth != newWidth)
+            return LinkError("incompatible backing width for numeric enum '$base': expected $oldWidth, found $newWidth")
+        return LinkError("incompatible entries for numeric enum '$base'")
+    }
+}
+
+private fun linkProgram(
+    ix: ImageIndex, classes: ArrayList<LinkClass>, fnsByName: HashMap<String, ArrayList<ImgFunction>>
+): LinkError!Unit {
+    val globals = ix.img.globals
+    val structs = ix.img.structs
+    val clsMap = ix.classMap
+    for (g in globals) {
+        if (g.init.isEmpty()) continue
+        if (ix.resolveFn(g.init) < 0) {
+            return LinkError("global '${g.name}': unknown initializer function '${g.init}'")
+        }
+    }
+
+    for (st in structs) {
+        if (!st.equalsFn.isEmpty() && ix.resolveFn(st.equalsFn) < 0) {
+            return LinkError("struct '${st.name}': unknown function '${st.equalsFn}'")
+        }
+        if (!st.hashFn.isEmpty() && ix.resolveFn(st.hashFn) < 0) {
+            return LinkError("struct '${st.name}': unknown function '${st.hashFn}'")
+        }
+    }
+
+    for (i in 0..<classes.size()) {
+        val c = classes[i].decl
+        if (!c.immortalInit.isEmpty() && ix.resolveFn(c.immortalInit) < 0) {
+            return LinkError("class '${c.name}': unknown initializer function '${c.immortalInit}'")
+        }
+        if (!c.parent.isEmpty()) {
+            classes[i].parentIndex = clsMap[c.parent]?.at
+                ?: return LinkError("class '${c.name}': unknown parent class '${c.parent}'")
+        }
+        val info = ix.classInfos[i]
+        for (j in 0..<c.superInterfaces.size()) {
+            if (info.superInterfaceIndices[j] < 0)
+                return LinkError("interface '${c.name}': unknown super-interface '${c.superInterfaces[j]}'")
+        }
+        for (ii in info.ifaceImpls) {
+            if (ii.ifaceIndex < 0) return LinkError("class '${c.name}': unknown interface '${ii.iface}'")
+        }
+    }
+
+    try linkDispatch(ix, classes)
+    canonicalizeCalls(ix, classes, fnsByName)
+    indexImageOperands(ix, true, { cls, method, sig -> vmethodIndex(classes[cls], method, sig) })
+
+    for (i in 0..<ix.img.functions.size()) {
+        val fn = ix.img.functions[i]
+        val info = ix.fnInfos[i]
+        val fName = fn.name
+        for (j in 0..<fn.calls.size()) {
+            val ci = fn.calls[j]
+            if (ci.callee.isEmpty() && ci.method.isEmpty()) continue
+            if (ci.method.isEmpty()) {
+                if (info.callCalleeIndices[j] < 0) {
+                    val kind = if (ci.callee in ix.fnNames) "unknown or ambiguous" else "unknown"
+                    return LinkError("function '$fName': call to $kind function '${ci.callee}${ci.sig}'")
+                }
+            } else {
+                if (info.callCalleeIndices[j] < 0)
+                    return LinkError("function '$fName': virtual call on unknown type '${ci.callee}'")
+                if (info.callSlotIndices[j] < 0)
+                    return LinkError("function '$fName': type '${ci.callee}' has no (unambiguous) virtual method '${ci.method}${ci.sig}'")
+            }
+        }
+        for (j in 0..<fn.members.size()) {
+            val mr = fn.members[j]
+            if (info.memberClassIndices[j] < 0 && info.memberStructIndices[j] < 0)
+                return LinkError("function '$fName': unknown class '${mr.cls}'")
+            if (!mr.field.isEmpty() && info.memberFieldIndices[j] < 0) {
+                val kind = if (info.memberStructIndices[j] >= 0) "struct" else "class"
+                return LinkError("function '$fName': $kind '${mr.cls}' has no field '${mr.field}'")
+            }
+        }
+        for (j in 0..<fn.globals.size()) {
+            if (info.globalIndices[j] < 0) return LinkError("function '$fName': unknown global '${fn.globals[j]}'")
+        }
+        for (h in fn.handlers) {
+            if (h.catchClass !in clsMap) return LinkError("function '$fName': catch of unknown class '${h.catchClass}'")
+        }
+    }
+}
+
+private fun linkDispatch(ix: ImageIndex, classes: ArrayList<LinkClass>): LinkError!Unit {
+    for (c in ix.img.classes) {
+        for (vd in c.vdecls) {
+            val impl = vd.impl
+            if (!impl.isEmpty() && ix.resolveFn(impl) < 0) {
+                return LinkError("class '${c.name}': virtual method '${vd.name}' references unknown function '$impl'")
+            }
+        }
+        for (ov in c.overrides) {
+            if (!ov.impl.isEmpty() && ix.resolveFn(ov.impl) < 0) {
+                return LinkError("class '${c.name}': override of '${ov.cls}::${ov.name}' references unknown function '${ov.impl}'")
+            }
+        }
+        for (ii in c.ifaceImpls) {
+            for (e in ii.entries) {
+                if (!e.impl.isEmpty() && ix.resolveFn(e.impl) < 0) {
+                    return LinkError("class '${c.name}': interface '${ii.iface}' entry '${e.name}' references unknown function '${e.impl}'")
+                }
+            }
+        }
+    }
+
+    for (i in 0..<classes.size()) {
+        val c = classes[i]
+        c.vtable.clear()
+        if (c.decl.isInterface) {
+            try addDeclaredSlots(i, c)
+        }
+    }
+
+    val state = ArrayList<Int>()
+    for (i in 0..<classes.size()) state.add(0)
+
+    for (i in 0..<classes.size()) {
+        try buildClassVtable(i, classes, ix.classMap, state)
+    }
+}
+
+private fun buildClassVtable(
+    i: Int,
+    classes: ArrayList<LinkClass>,
+    clsMap: HashMap<String, ImageRef>,
+    state: ArrayList<Int>
+): LinkError!Unit {
+    val c = classes[i]
+    if (c.decl.isInterface || state[i] == 2) return
+    if (state[i] == 1) return
+    state[i] = 1
+    c.vtable.clear()
+
+    var parent: LinkClass? = null
+    if (!c.decl.parent.isEmpty()) {
+        if (c.parentIndex !in 0..<classes.size() || classes[c.parentIndex].decl.name != c.decl.parent) {
+            return LinkError("class '${c.decl.name}': unknown parent class '${c.decl.parent}'")
+        }
+        try buildClassVtable(c.parentIndex, classes, clsMap, state)
+        if (!classes[c.parentIndex].decl.isInterface) parent = classes[c.parentIndex]
+    }
+
+    if (parent != null) {
+        if (c.decl.parentArgs.size() != parent.decl.typeParams.size()) {
+            return LinkError("class '${c.decl.name}': parent '${parent.decl.name}' takes ${parent.decl.typeParams.size()} type argument(s), got ${c.decl.parentArgs.size()}")
+        }
+        for (slot in parent.vtable) {
+            val view = imageMethodView(slot.params, slot.ret, slot.typeParams, parent.decl.typeParams,
+                c.decl.parentArgs, { t, args, scope -> typeSubst(t, args, scope) })
+                ?: return LinkError("class '${c.decl.name}': inherited '${parent.decl.name}.${slot.name}' is not valid for the parent's type arguments")
+            c.vtable.add(LinkVSlot(slot.name, slot.impl, view.ret, view.params, slot.meta, slot.declClass,
+                slot.declSig, view.typeParams, slot.sigScope, slot.fallible))
+        }
+    }
+
+    val ovSlots = ArrayList<Int>()
+    for (ov in c.decl.overrides) {
+        val clsIdxObj = clsMap[ov.cls]
+        if (clsIdxObj == null) return LinkError("class '${c.decl.name}': override names unknown class '${ov.cls}'")
+        val ovClsIdx = clsIdxObj.at
+        var ancestor = false
+        var p = c.parentIndex
+        var steps = 0
+        while (p in 0..<classes.size() && !ancestor && steps <= classes.size()) {
+            if (p == ovClsIdx) ancestor = true
+            p = classes[p].parentIndex
+            steps++
+        }
+        if (!ancestor) {
+            return LinkError("class '${c.decl.name}': cannot override '${ov.cls}::${ov.name}${ov.sig}': '${ov.cls}' is not a superclass")
+        }
+        var foundSlot = -1
+        for (k in 0..<c.vtable.size()) {
+            val slot = c.vtable[k]
+            if (slot.declClass == ovClsIdx && slot.name == ov.name && slot.declSig == ov.sig) {
+                foundSlot = k
+                break
+            }
+        }
+        if (foundSlot < 0) {
+            return LinkError("class '${c.decl.name}': '${ov.cls}' declares no virtual method '${ov.name}${ov.sig}'")
+        }
+        for (prev in ovSlots) {
+            if (prev == foundSlot) {
+                return LinkError("class '${c.decl.name}': '${ov.cls}::${ov.name}${ov.sig}' is overridden twice")
+            }
+        }
+        ovSlots.add(foundSlot)
+        c.vtable[foundSlot].impl = ov.impl
+    }
+
+    try addDeclaredSlots(i, c)
+
+    for (ii in c.decl.ifaceImpls) {
+        val idx = clsMap[ii.iface] ?: return LinkError("class '${c.decl.name}': unknown interface '${ii.iface}'")
+        val iface = classes[idx.at]
+        if (!iface.decl.isInterface) continue
+        val n = iface.vtable.size()
+        val seenExplicit = ArrayList<Boolean>()
+        for (k in 0..<n) seenExplicit.add(false)
+        for (e in ii.entries) {
+            var slot = -1
+            for (k in 0..<n) {
+                if (iface.vtable[k].name == e.name && iface.vtable[k].declSig == e.sig) {
+                    slot = k
+                    break
+                }
+            }
+            if (slot < 0) {
+                return LinkError("class '${c.decl.name}': interface '${ii.iface}' declares no virtual method '${e.name}${e.sig}'")
+            }
+            if (seenExplicit[slot]) {
+                return LinkError("class '${c.decl.name}': '${ii.iface}.${e.name}${e.sig}' is implemented twice")
+            }
+            seenExplicit[slot] = true
+        }
+    }
+
+    state[i] = 2
+}
+
+private fun addDeclaredSlots(owner: Int, c: LinkClass): LinkError!Unit {
+    for (decl in orderedImageMethods(c.decl)) {
+        val vd = decl.method
+        val declSig = decl.sig
+        val scope = vmethodScope(c.decl.typeParams, vd.typeParams)
+        var params = vd.params
+        var ret = vd.ret
+        var own = vd.typeParams
+        if (!vd.typeParams.isEmpty()) {
+            val classArgs = ArrayList<IrType>()
+            for (tp in c.decl.typeParams) classArgs.add(IrParamType(tp.name, false))
+            val view = imageMethodView(vd.params, vd.ret, vd.typeParams, c.decl.typeParams, classArgs,
+                { t, args, tps -> typeSubst(t, args, tps) })
+                ?: return LinkError("class '${c.decl.name}': virtual method '${vd.name}' has invalid type parameters")
+            params = view.params
+            ret = view.ret
+            own = view.typeParams
+        }
+        for (have in c.vtable) {
+            if (have.name == vd.name && have.params == params) {
+                val kind = if (c.decl.isInterface) "interface" else "class"
+                return LinkError("$kind '${c.decl.name}' declares virtual method '${vd.name}$declSig' twice or redeclares an inherited one (use 'override')")
+            }
+        }
+        c.vtable.add(LinkVSlot(vd.name, vd.impl, ret, params, vd.meta, owner, declSig, own, scope,
+            vd.fallible))
+    }
+}
+
+private fun checkModules(ix: ImageIndex, classes: ArrayList<LinkClass>): LinkError!Unit {
+    val modules = ix.img.modules
+    val functions = ix.img.functions
+    val structs = ix.img.structs
+    val globals = ix.img.globals
+    val defs = HashMap<String, IrModuleDecl>()
+    var implicitMod = ""
+    for (d in modules) {
+        defs[d.name] = d
+        if (d.implicit) implicitMod = d.name
+    }
+    for (d in modules) {
+        for (dep in d.deps) {
+            if (dep !in defs) return LinkError("module '${d.name}' depends on missing module '$dep'")
+        }
+    }
+
+    val emptyMeta = IrMeta.source()
+    for (i in 0..<functions.size()) {
+        val f = functions[i]
+        val info = ix.fnInfos[i]
+        for (j in 0..<f.calls.size()) {
+            val ci = f.calls[j]
+            if (ci.callee.isEmpty() && ci.method.isEmpty()) continue
+            if (ci.method.isEmpty()) {
+                val to = functions[info.callCalleeIndices[j]]
+                try checkUse(f.name, f.meta, to.name, to.meta, "", defs, implicitMod)
+            } else {
+                val target = classes[info.callCalleeIndices[j]]
+                val c = target.decl
+                try checkUse(f.name, f.meta, c.name, c.meta, "", defs, implicitMod)
+                if (c.meta.kind != GeneratedKind.Tuple) {
+                    try checkUse(f.name, f.meta, c.name, target.vtable[info.callSlotIndices[j]].meta, ci.method, defs, implicitMod)
+                }
+            }
+        }
+        for (j in 0..<f.members.size()) {
+            val mr = f.members[j]
+            val field = info.memberFieldIndices[j]
+            if (info.memberStructIndices[j] >= 0) {
+                val st = structs[info.memberStructIndices[j]]
+                try checkUse(f.name, f.meta, st.name, st.meta, "", defs, implicitMod)
+                if (field >= 0) {
+                    try checkUse(f.name, f.meta, st.name, st.fields[field].meta, mr.field, defs, implicitMod)
+                }
+            } else {
+                val c = ix.img.classes[info.memberClassIndices[j]]
+                try checkUse(f.name, f.meta, c.name, c.meta, "", defs, implicitMod)
+                if (field >= 0 && c.meta.kind != GeneratedKind.Tuple) {
+                    try checkUse(f.name, f.meta, c.name, c.fields[field].meta, mr.field, defs, implicitMod)
+                }
+            }
+        }
+        for (idx in info.globalIndices) {
+            val g = globals[idx]
+            try checkUse(f.name, f.meta, g.name, g.meta, "", defs, implicitMod)
+        }
+        for (h in f.handlers) {
+            val c = ix.img.classes[ix.findClass(h.catchClass)]
+            try checkUse(f.name, f.meta, c.name, c.meta, "", defs, implicitMod)
+        }
+    }
+
+    for (i in 0..<classes.size()) {
+        val c = classes[i].decl
+        val info = ix.classInfos[i]
+        if (classes[i].parentIndex >= 0) {
+            val p = ix.img.classes[classes[i].parentIndex]
+            try checkUse(c.name, emptyMeta, p.name, p.meta, "", defs, implicitMod)
+        }
+        for (idx in info.superInterfaceIndices) {
+            val si = ix.img.classes[idx]
+            try checkUse(c.name, emptyMeta, si.name, si.meta, "", defs, implicitMod)
+        }
+        for (ii in info.ifaceImpls) {
+            val iface = ix.img.classes[ii.ifaceIndex]
+            try checkUse(c.name, emptyMeta, iface.name, iface.meta, "", defs, implicitMod)
+        }
+    }
+}
+
+private fun moduleOfName(name: String, implicitMod: String): String {
+    val type = name.substringBefore("::")
+    // Primitive methods, like String methods, have an unprefixed owner in std.
+    if (type == "Any" || type == "String" || (type != name && isBuiltinTypeName(type))) return "std"
+    if (name.isEmpty() || name.byteAt(0).toInt() != 91) return implicitMod
+    val close = name.indexOf(']')
+    return if (close < 0) "" else name.substring(1, close)
+}
+
+private fun moduleDepends(from: IrModuleDecl, to: String, defs: HashMap<String, IrModuleDecl>): Boolean {
+    if (from.implicit || to == "std") return true
+    val queue = ArrayList<IrModuleDecl>()
+    queue.add(from)
+    val seen = HashSet<String>()
+    while (!queue.isEmpty()) {
+        val last = queue.size() - 1
+        val d = queue[last]
+        queue.removeAt(last)
+        for (dep in d.deps) {
+            if (dep == to) return true
+            if (seen.add(dep)) {
+                val target = defs[dep]
+                if (target != null) queue.add(target)
+            }
+        }
+    }
+    return false
+}
+
+private fun checkUse(
+    from: String,
+    fromMeta: IrMeta,
+    to: String,
+    toMeta: IrMeta,
+    member: String,
+    defs: HashMap<String, IrModuleDecl>,
+    implicitMod: String
+): LinkError!Unit {
+    if (toMeta.kind == GeneratedKind.Tuple || fromMeta.kind == GeneratedKind.Tuple) return
+    val a = moduleOfName(from, implicitMod)
+    val b = moduleOfName(to, implicitMod)
+    if (a == b) return
+    val modA = defs[a] ?: return
+    if (b !in defs) return
+    val shown = if (member.isEmpty()) to else "$to::$member"
+    if (toMeta.visibility != Visibility.Public) {
+        var msg = "'$from' uses '$shown', which is ${toMeta.visibility.text} to module '$b'"
+        if (!toMeta.file.isEmpty()) msg = "$msg (file '${toMeta.file}')"
+        return LinkError(msg)
+    }
+    if (!moduleDepends(modA, b, defs)) {
+        return LinkError("'$from' uses '$shown', but module '$a' does not depend on module '$b'")
+    }
+}
+
+// --- Signature canonicalization and lookup ---
+
+// Replace records in the merged lists only. The caller can link the same parts again.
+private fun canonicalizeDeclarations(img: ImgImage): HashMap<String, ArrayList<ImgFunction>> {
+    val fns = HashMap<String, ArrayList<ImgFunction>>()
+    for (fn in img.functions) {
+        var list = fns[fn.name]
+        if (list == null) {
+            list = ArrayList<ImgFunction>()
+            fns[fn.name] = list
+        }
+        list.add(fn)
+    }
+    val classes = HashMap<String, ImgClass>()
+    for (c in img.classes) classes[c.name] = c
+    for (i in 0..<img.globals.size()) {
+        val g = img.globals[i]
+        img.globals[i] = ImgGlobal(g.name, g.type, fixFnRef(g.init, fns), g.meta)
+    }
+    for (i in 0..<img.structs.size()) {
+        val st = img.structs[i]
+        val out = ImgStruct(st.name, st.size, st.align, fixFnRef(st.equalsFn, fns),
+            fixFnRef(st.hashFn, fns), st.fields, st.meta)
+        out.typeParams = st.typeParams
+        out.packed = st.packed
+        img.structs[i] = out
+    }
+    for (i in 0..<img.classes.size()) {
+        val c = img.classes[i]
+        val vds = ArrayList<ImgVMethod>()
+        for (vd in c.vdecls) {
+            vds.add(ImgVMethod(vd.name, fixFnRef(vd.impl, fns), vd.ret, vd.params, vd.meta, vd.typeParams, vd.fallible))
+        }
+        val ovs = ArrayList<ImgOverride>()
+        for (ov in c.overrides) {
+            ovs.add(ImgOverride(ov.cls, ov.name, fixDeclSig(ov.cls, ov.name, ov.sig, classes), fixFnRef(ov.impl, fns)))
+        }
+        val impls = ArrayList<ImgIfaceImpl>()
+        for (ii in c.ifaceImpls) {
+            val entries = ArrayList<ImgIfaceEntry>()
+            for (e in ii.entries) {
+                entries.add(ImgIfaceEntry(e.name, fixDeclSig(ii.iface, e.name, e.sig, classes), fixFnRef(e.impl, fns)))
+            }
+            impls.add(ImgIfaceImpl(ii.iface, ii.ifaceArgs, entries))
+        }
+        val out = ImgClass(c.name, c.isInterface, c.isAbstract, c.parent, c.superInterfaces, c.fields,
+            vds, ovs, impls, c.typeParams, c.parentArgs, c.superInterfaceArgs, c.meta)
+        out.boxOf = c.boxOf
+        out.boxField = c.boxField
+        out.immortalCount = c.immortalCount
+        out.immortalInit = fixFnRef(c.immortalInit, fns)
+        img.classes[i] = out
+    }
+    return fns
+}
+
+private fun canonicalizeCalls(
+    ix: ImageIndex, classes: ArrayList<LinkClass>, fns: HashMap<String, ArrayList<ImgFunction>>
+) {
+    for (i in 0..<ix.img.functions.size()) {
+        val f = ix.img.functions[i]
+        val calls = ArrayList<ImgCall>()
+        for (ci in f.calls) {
+            var sig = ci.sig
+            if (ci.method.isEmpty()) {
+                if (!ci.callee.isEmpty()) sig = fixFnSig(ci.callee, sig, fns)
+            } else if (hasNamedSigParams(sig)) {
+                val cls = ix.findClass(ci.callee)
+                if (cls >= 0) sig = canonicalSlotSig(classes[cls], ci)
+            }
+            calls.add(ImgCall(ci.refIndex, ci.callee, ci.method, sig, ci.args, ci.typeArgs,
+                ci.errReg, ci.okBlock, ci.errBlock))
+        }
+        ix.img.functions[i] = ImageFunction<ImgBlock>(
+            f.name, f.ret, f.numParams, f.bindingKind, f.fallible, f.numThisTparams,
+            f.typeParams, f.captures, f.regs, f.strings, f.bindingName, f.meta,
+            calls, f.members, f.globals, f.typeOps, f.consts, f.switches, f.handlers, f.blocks, f.sources
+        )
+    }
+}
+
+private fun canonicalSlotSig(c: LinkClass, ci: ImgCall): String {
+    var i = c.vtable.size() - 1
+    while (i >= 0) {
+        val slot = c.vtable[i]
+        if (slot.name == ci.method) {
+            val r = resolveParamNames(ci.sig, slot.sigScope)
+            if (r != null && r == slot.declSig) return r
+        }
+        i--
+    }
+    return ci.sig
+}
+
+private fun fixFnSig(name: String, sig: String, fnsByName: HashMap<String, ArrayList<ImgFunction>>): String {
+    if (!hasNamedSigParams(sig)) return sig
+    val list = fnsByName[name] ?: return sig
+    for (f in list) {
+        val r = resolveParamNames(sig, f.typeParams)
+        if (r != null && r == verifyFnSig(f)) return r
+    }
+    return sig
+}
+
+private fun fixFnRef(ref: String, fnsByName: HashMap<String, ArrayList<ImgFunction>>): String {
+    if (ref.isEmpty()) return ref
+    val split = splitFnRefPos(ref)
+    if (split < 0) return ref
+    val n = ref.substring(0, split)
+    val s = ref.substring(split)
+    if (!hasNamedSigParams(s)) return ref
+    val sg = fixFnSig(n, s, fnsByName)
+    return if (sg != s) n + sg else ref
+}
+
+private fun fixDeclSig(
+    cls: String,
+    method: String,
+    sig: String,
+    clsByName: HashMap<String, ImgClass>
+): String {
+    if (!hasNamedSigParams(sig)) return sig
+    val c = clsByName[cls] ?: return sig
+    for (vd in c.vdecls) {
+        if (vd.name != method) continue
+        val scope = vmethodScope(c.typeParams, vd.typeParams)
+        val r = resolveParamNames(sig, scope)
+        if (r != null && r == verifySignatureSuffix(vd.params, scope)) return r
+    }
+    return sig
+}
+
+private fun hasNamedSigParams(sig: String): Boolean {
+    var i = 0
+    while (i + 1 < sig.length) {
+        if (sig.byteAt(i).toInt() == 35 && isAsciiIdentStart(sig.byteAt(i + 1).toInt())) return true
+        i++
+    }
+    return false
+}
+
+private fun resolveParamNames(sig: String, scope: ArrayList<IrTypeParam>): String? {
+    val sb = StringBuilder()
+    var i = 0
+    while (i < sig.length) {
+        val c = sig.byteAt(i).toInt()
+        if (c != 35 || i + 1 >= sig.length || !isAsciiIdentStart(sig.byteAt(i + 1).toInt())) {
+            sb.appendByte(sig.byteAt(i))
+            i++
+            continue
+        }
+        var end = i + 1
+        while (end < sig.length && isAsciiIdentPart(sig.byteAt(end).toInt())) end++
+        val name = sig.substring(i + 1, end)
+        val k = paramNameIndex(name, scope)
+        if (k == null) return null
+        sb.append('#')
+        sb.append(stringOf(k))
+        i = end
+    }
+    return sb.toString()
+}
+
+private fun vmethodIndex(c: LinkClass, name: String, sig: String): Int {
+    var found = -1
+    var i = c.vtable.size() - 1
+    while (i >= 0) {
+        val slot = c.vtable[i]
+        if (slot.name == name) {
+            if (!sig.isEmpty()) {
+                if (slot.declSig == sig) return i
+            } else {
+                if (found >= 0) return -1
+                found = i
+            }
+        }
+        i--
+    }
+    return found
+}
+
+private fun typeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypeParam>): IrType? =
+    mapIrType(
+        t,
+        { p ->
+            val idx = if (isDigits(p.name)) try? parseInt(p.name) else paramNameIndex(p.name, tps)
+            if (idx == null || idx !in 0..<args.size()) null
+            else {
+                val a = args[idx]
+                if (!p.nullable) a
+                else if (!isNullableSubstTarget(a)) null
+                else imgSetNullable(a, true)
+            }
+        },
+        { e -> e },
+        { e -> e },
+        { e -> e }
+    )
+
+private fun isNullableSubstTarget(t: IrType): Boolean = when (t) {
+    is IrRefType -> true
+    is IrArrayType -> true
+    is IrFuncType -> true
+    is IrParamType -> true
+    is IrNamed -> t.text != "void" && !isIrPrimitiveName(t.text)
+    else -> false
+}
+
+// Extern declarations with the same binding must agree on their signature.
+
+internal fun sameExternSig(a: ImgFunction, b: ImgFunction): Boolean {
+    if (a.ret != b.ret) return false
+    if (a.numParams != b.numParams) return false
+    for (i in 0..<a.numParams) {
+        if (a.regs[i].type != b.regs[i].type) return false
+    }
+    return true
+}

@@ -69,7 +69,7 @@ version N`), checksum, flags, section table bounds, section contents, link.
 A separately compiled module is saved as a **part**: header flag bit 0, same sections. Parts name
 declarations of other modules rather than resolving their indices. `load` refuses a part
 (`this image is a module part ...`) unless called with `LoadOptions::link = false`. The
-[linker](../../compiler/image/Linker.kit) merges parts and then verifies the whole program. Bundles
+[linker](../../compiler/image/ImageLinker.kit) merges parts and then verifies the whole program. Bundles
 and the linking model are in [modules.md](../design/modules.md) §4 and §5, and
 [ir.md](ir.md) "Modules and metadata".
 

@@ -17,11 +17,17 @@ below are responsibilities, not separate Kit packages.
    [ProjectBuild.kit](../compiler/entry/ProjectBuild.kit) compiles module parts in memory
    (or emits a link plan under `kit compile --project`). [Module design](design/modules.md).
 4. `compiler/image/` encodes `IrModule` into binary `.kimg` modules, links parts
-   (`Linker.kit`), verifies the [IR contract](internals/ir.md) (`compiler/verify/`, over the
+   ([ImageLinker.kit](../compiler/image/ImageLinker.kit)), verifies the [IR contract](internals/ir.md) (`compiler/verify/`, over the
    resolved lookups of `ImageIndex.kit`), and packages standalone executables (`Exe.kit`). `kit compile --emit-kir` emits textual IR for
    debugging. `compiler/effects/` infers per-function effect summaries of a verified image for
    `kit query` and `kit ir inspect --effects`; the runtime and JIT do not use it. The native [image loader](../src/image/image.cpp) reads verified images into the
    [module model](../src/ir/ir.h).
+
+   The **image linker** combines parts and checks module visibility at build time. It shares
+   image declarations and reference lookups with the verifier. The **runtime linker**
+   ([link_module](../src/ir/link.cpp)) resolves one loaded image into runtime indices,
+   dispatch slots and box links, including when code is precompiled. Standalone programs
+   depend on the runtime model and the image format, independently of compiler types.
 
 ## Front-end components
 
