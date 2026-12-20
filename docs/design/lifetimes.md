@@ -1,6 +1,7 @@
 # Scoped types and lexical lifetimes
 
-Status: design, not implemented. Examples sketch future syntax.
+Status: design, not implemented. Examples sketch future syntax. An implementation-oriented
+research plan for S1/S2 is in [scoped-types-s1-s2-plan.md](scoped-types-s1-s2-plan.md).
 
 This doc uses **scoped** for types whose values cannot outlive a lexical region. C# calls them
 `ref struct`, and the [struct](structs.md) and [memory](../internals/memory.md#ref-structs)
