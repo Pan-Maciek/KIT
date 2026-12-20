@@ -81,7 +81,7 @@ internal fun verifyImageContext(img: ImgImage): VerifyContext {
                 vc.error("conflicting signatures for C symbol '${f.bindingName}'")
             cSymbols[f.bindingName] = f
         }
-        val sig = vc.fnSigs[fi]
+        val sig = vc.fnSignature(fi)
         if (!fnSigKeys.add(f.name + sig)) {
             vc.error("duplicate function '${f.name}' with signature $sig")
         }

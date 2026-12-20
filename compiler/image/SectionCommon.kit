@@ -58,13 +58,6 @@ fun writeMeta(sink: ByteSink, tables: Tables, meta: IrMeta) {
     sink.u32(tables.str(meta.file))
 }
 
-// The index of the '[' that starts the signature of a function reference `[module]name[sig]`,
-// or -1 when it has none.
-fun splitFnRefPos(ref: String): Int {
-    val start = if (ref.startsWith("[")) ref.indexOf(']') + 1 else 0
-    return ref.indexOf("[", start)
-}
-
 // A function's source files and position table (docs/internals/image.md): per mark the instruction, counted through
 // the blocks, as the distance from the previous mark, shifted left once with bit 0 saying that the file differs from
 // the previous mark's (the first one's: from 0); the file's index in `sources` if so; the line, as the difference;

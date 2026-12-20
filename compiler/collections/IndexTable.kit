@@ -40,7 +40,7 @@ class IndexTable<T> {
     fun isNotEmpty(): Boolean = !isEmpty()
 
     /// The values in index order.
-    fun toList(): List<T> {
+    fun toList(): ArrayList<T> {
         val out = ArrayList<T>.withCapacity(items.size())
         out.addAll(items)
         return out

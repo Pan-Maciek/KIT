@@ -20,18 +20,18 @@ internal fun effectTarget(program: Program, d: DefSite): FunSym? {
 // LSP snapshots keep just the index and summaries, releasing the linked image
 // and explanation graph after the first query.
 class EffectSummaries(
-    private val keys: HashMap<String, ImageRef>, val bits: Array<Int>, val stores: BitSet
+    private val functions: FunctionIndex, val bits: Array<Int>, val stores: BitSet
 ) {
     fun indexOf(fn: FunSym): Int {
         // Match the verifier's overload keys, including generic parameters and receivers.
         val params = irFunctionTarget(fn).sig.parts
         val sig = verifySignatureSuffix(params)
-        return keys[loweredBodyName(fn) + sig]?.at ?: -1
+        return functions.resolve(loweredBodyName(fn) + sig)
     }
 }
 
 class WorkspaceEffects(index: ImageIndex, val effects: EffectAnalysis) {
-    val summaries = EffectSummaries(index.fnKeys, effects.bits, effects.stores)
+    val summaries = EffectSummaries(index.functions, effects.bits, effects.stores)
     fun indexOf(fn: FunSym): Int = summaries.indexOf(fn)
 }
 

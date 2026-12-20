@@ -17,7 +17,7 @@ class VerifyContext(val img: ImgImage, val index: ImageIndex) {
     var instr: ImgInstr? = null
     var ctx: ArrayList<IrTypeParam>? = null
 
-    val fnSigs = index.fnSigs
+    val functions = index.functions
     val classInfos = index.classInfos
     val fnInfos = index.fnInfos
 
@@ -55,9 +55,11 @@ class VerifyContext(val img: ImgImage, val index: ImageIndex) {
 
     fun findGlobal(name: String): Int = index.findGlobal(name)
 
-    fun resolveFn(ref: String): Int = index.resolveFn(ref)
+    fun resolveFn(ref: String): Int = functions.resolve(ref)
 
-    fun matchesFnRef(fnIdx: Int, ref: String): Boolean = index.matchesFnRef(fnIdx, ref)
+    fun matchesFnRef(fnIdx: Int, ref: String): Boolean = functions.matches(fnIdx, ref)
+
+    fun fnSignature(fnIdx: Int): String = functions.signature(fnIdx)
 }
 
 fun verifyReservedTypeName(name: String): Boolean = when (name) {

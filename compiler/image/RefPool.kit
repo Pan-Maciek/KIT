@@ -1,0 +1,35 @@
+// The method-reference pool of the binary module encoder (docs/internals/image.md).
+
+import kit.collection.*
+import kit.core.*
+
+/// Assigns each method reference `(callee, method, sig)` a dense index in
+/// first-use order.
+class RefPool(private val strings: StringPool) {
+    private val indices = HashMap<String, UInt>()
+    private val bytes = ByteSink()
+    private var count: UInt = 0u
+
+    /// The index of `(callee, method, sig)` in the Refs section, adding it at
+    /// first use; call sites share one entry.
+    fun ref(callee: String, method: String, sig: String): UInt {
+        val key = callee + "\u0000" + method + "\u0000" + sig
+        val at = indices[key]
+        if (at != null) return at
+        val index = count
+        indices[key] = index
+        bytes.u32(strings.str(callee))
+        bytes.u32(strings.str(method))
+        bytes.u32(strings.str(sig))
+        count = count + 1u
+        return index
+    }
+
+    /// The Refs section: a count, then each (callee, method, signature) triple.
+    fun section(): ImmutableArray<UByte> {
+        val sink = ByteSink()
+        sink.u32(count)
+        sink.raw(bytes.toImmutableArray())
+        return sink.toImmutableArray()
+    }
+}

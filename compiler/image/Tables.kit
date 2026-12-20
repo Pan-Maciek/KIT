@@ -29,9 +29,7 @@ internal val kTagNullable: Int = 0x80
 class Tables(val part: Boolean) {
     private val strings = StringPool()
     private val types = TypePool(strings)
-    private val refIndex = HashMap<String, UInt>()
-    private val refBytes = ByteSink()
-    private var refCount: UInt = 0u
+    private val refs = RefPool(strings)
 
     // The index of `s` in the string pool, adding it at first use.
     fun str(s: String): UInt = strings.str(s)
@@ -39,6 +37,10 @@ class Tables(val part: Boolean) {
     // The index of `t` in the type pool, adding it (after its element types,
     // whose indices only point backwards) at first use.
     fun type(t: IrType): UInt = types.type(t)
+
+    // The index of the method reference `(callee, method, sig)` in the Refs
+    // section, adding it at first use; call sites share one entry.
+    fun ref(callee: String, method: String, sig: String): UInt = refs.ref(callee, method, sig)
 
     // The Strings section: a count, then each string as a u32 length and its
     // raw bytes (the 8-byte alignment is per section).
@@ -48,26 +50,6 @@ class Tables(val part: Boolean) {
     // payload) written back to back, with no per-entry length.
     fun typesSection(): ImmutableArray<UByte> = types.section()
 
-    // The index of the method reference `(callee, method, sig)` in the Refs
-    // section, adding it at first use; call sites share one entry.
-    fun ref(callee: String, method: String, sig: String): UInt {
-        val key = callee + "\u0000" + method + "\u0000" + sig
-        val at = refIndex[key]
-        if (at != null) return at
-        val index = refCount
-        refIndex[key] = index
-        refBytes.u32(str(callee))
-        refBytes.u32(str(method))
-        refBytes.u32(str(sig))
-        refCount = refCount + 1u
-        return index
-    }
-
     // The Refs section: a count, then each (callee, method, signature) triple.
-    fun refsSection(): ImmutableArray<UByte> {
-        val sink = ByteSink()
-        sink.u32(refCount)
-        sink.raw(refBytes.toImmutableArray())
-        return sink.toImmutableArray()
-    }
+    fun refsSection(): ImmutableArray<UByte> = refs.section()
 }

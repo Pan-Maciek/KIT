@@ -132,18 +132,18 @@ class ImageFunction<B>(
     val typeParams: ArrayList<IrTypeParam>,
     val captures: ArrayList<IrType>,
     val regs: ArrayList<IrReg>,
-    val strings: List<String>,
+    val strings: ArrayList<String>,
     val bindingName: String,
     val meta: IrMeta,
     val calls: ArrayList<ImgCall>,
     val members: ArrayList<ImgMember>,
-    val globals: List<String>,
+    val globals: ArrayList<String>,
     val typeOps: ArrayList<IrType>,
-    val consts: List<Long>,
+    val consts: ArrayList<Long>,
     val switches: ArrayList<ImgSwitch>,
     val handlers: ArrayList<ImgHandler>,
     val blocks: ArrayList<B>,
-    val sources: List<String>
+    val sources: ArrayList<String>
 ) {
     val isExtern: Boolean = bindingKind != BindingKind.None
     fun binding(): String = if (bindingName.isEmpty()) name else bindingName

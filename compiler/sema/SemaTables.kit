@@ -20,8 +20,6 @@ private type MemberKey = (owner: String, member: String)
 // `target` is used nullable, so is `arg`.
 private type ParamEdge = (target: TypeParamSym, arg: TypeParamSym)
 
-class ModRef(val m: Int)
-
 // Generic function or method `decl` (of `owner`) with type arguments `args`.
 type FunInstKey = (decl: FunDecl, owner: ClassSym?, args: ArrayList<SemType>)
 
@@ -70,7 +68,7 @@ class PackageScope {
     val declaredNames = HashSet<String>()
     val packageNames = HashSet<String>()
     val importAliases = ArrayList<HashMap<String, String>>()
-    val declModule = HashMap<String, ModRef>()
+    val declModule = HashMap<String, Int>()
     val internalNames = HashSet<String>()
     val internalMembers = HashSet<MemberKey>()
 }

@@ -42,88 +42,44 @@ class ImageFnInfo(
     val globalIndices: ArrayList<Int>
 )
 
-class ImageRef(val at: Int)
-
 class ImageIndex(val img: ImgImage) {
     val errors = ArrayList<String>()
 
-    val globalMap = HashMap<String, ImageRef>()
-    val structMap = HashMap<String, ImageRef>()
-    val classMap = HashMap<String, ImageRef>()
-    val fnNames = HashMap<String, ImageRef>()
-    val fnOverloaded = HashSet<String>()
-    val fnKeys = HashMap<String, ImageRef>()
-    val fnSigs = ArrayList<String>()
+    val globalMap = HashMap<String, Int>()
+    val structMap = HashMap<String, Int>()
+    val classMap = HashMap<String, Int>()
+    val functions = FunctionIndex(img)
 
     val classInfos = ArrayList<ImageClassInfo>()
     val fnInfos = ArrayList<ImageFnInfo>()
 
-    fun findClass(name: String): Int {
-        val idx = classMap[name]
-        return if (idx == null) -1 else idx.at
-    }
+    fun findClass(name: String): Int = classMap[name] ?: -1
 
     // `name` may carry type arguments (`Pair<i32, i64>`): the struct is found by its base name.
-    fun findStruct(name: String): Int {
-        val idx = structMap[if (name.indexOf('<') < 0) name else IrQualName.parse(name).base]
-        return if (idx == null) -1 else idx.at
-    }
+    fun findStruct(name: String): Int =
+        structMap[if (name.indexOf('<') < 0) name else IrQualName.parse(name).base] ?: -1
 
-    fun findGlobal(name: String): Int {
-        val idx = globalMap[name]
-        return if (idx == null) -1 else idx.at
-    }
+    fun findGlobal(name: String): Int = globalMap[name] ?: -1
 
-    fun indexFunctions() {
-        for (i in 0..<img.functions.size()) {
-            val f = img.functions[i]
-            if (fnNames[f.name] == null) fnNames[f.name] = ImageRef(i)
-            else fnOverloaded.add(f.name)
-            val sig = verifyFnSig(f)
-            fnSigs.add(sig)
-            val key = f.name + sig
-            if (fnKeys[key] == null) fnKeys[key] = ImageRef(i)
-        }
-    }
+    fun resolveFn(ref: String): Int = functions.resolve(ref)
 
-    fun resolveFn(ref: String): Int {
-        val bracket = splitFnRefPos(ref)
-        if (bracket < 0) {
-            if (ref in fnOverloaded) return -1
-            val idx = fnNames[ref]
-            return if (idx == null) -1 else idx.at
-        }
-        val idx = fnKeys[ref]
-        return if (idx == null) -1 else idx.at
-    }
-
-    fun matchesFnRef(fnIdx: Int, ref: String): Boolean {
-        if (fnIdx !in 0..<img.functions.size()) return false
-        val f = img.functions[fnIdx]
-        val bracket = splitFnRefPos(ref)
-        if (bracket < 0) return f.name == ref
-        val rName = ref.substring(0, bracket)
-        val rSig = ref.substring(bracket, ref.length)
-        return f.name == rName && fnIdx < fnSigs.size() && fnSigs[fnIdx] == rSig
-    }
+    fun matchesFnRef(fnIdx: Int, ref: String): Boolean = functions.matches(fnIdx, ref)
 }
 
 internal fun indexImageDeclarations(img: ImgImage): ImageIndex {
     val ix = ImageIndex(img)
     for (i in 0..<img.globals.size()) {
         val name = img.globals[i].name
-        if (ix.globalMap[name] == null) ix.globalMap[name] = ImageRef(i)
+        if (ix.globalMap[name] == null) ix.globalMap[name] = i
     }
     for (i in 0..<img.structs.size()) {
         val name = img.structs[i].name
-        if (ix.structMap[name] == null) ix.structMap[name] = ImageRef(i)
+        if (ix.structMap[name] == null) ix.structMap[name] = i
     }
     for (i in 0..<img.classes.size()) {
         val name = img.classes[i].name
-        if (ix.classMap[name] == null) ix.classMap[name] = ImageRef(i)
+        if (ix.classMap[name] == null) ix.classMap[name] = i
     }
-    ix.indexFunctions()
-
     for (c in img.classes) {
         val siIndices = ArrayList<Int>()
         for (si in c.superInterfaces) siIndices.add(ix.findClass(si))
@@ -182,7 +138,7 @@ internal fun indexImageOperands(
             var sIdx = -1
             var fIdx = -1
             if (cIdx < 0) {
-                sIdx = if (exactStructNames) ix.structMap[mr.cls]?.at ?: -1 else ix.findStruct(mr.cls)
+                sIdx = if (exactStructNames) ix.structMap[mr.cls] ?: -1 else ix.findStruct(mr.cls)
             }
             if (!mr.field.isEmpty()) {
                 if (sIdx >= 0) {

@@ -30,10 +30,10 @@ private class LinkClass(val decl: ImgClass) {
 fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImgImage {
     val modSet = HashSet<String>()
     val glbSet = HashSet<String>()
-    val stMap = HashMap<String, ImageRef>()
-    val clsMap = HashMap<String, ImageRef>()
+    val stMap = HashMap<String, Int>()
+    val clsMap = HashMap<String, Int>()
     val cSymbols = HashMap<String, ImgFunction>()
-    val fnMap = HashMap<String, ImageRef>()
+    val fnMap = HashMap<String, Int>()
 
     val outModules = ArrayList<IrModuleDecl>()
     var outEntry = ""
@@ -61,11 +61,11 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImgImage {
         for (st in part.structs) {
             val prior = stMap[st.name]
             if (prior != null) {
-                if (!samePackedLayout(outStructs[prior.at].packed, st.packed))
+                if (!samePackedLayout(outStructs[prior].packed, st.packed))
                     return LinkError("incompatible packed layout for struct '${st.name}'")
                 return LinkError("duplicate struct '${st.name}'")
             }
-            stMap[st.name] = ImageRef(outStructs.size())
+            stMap[st.name] = outStructs.size()
             val suffix = st.name.indexOf(numericEnumIrSuffix)
             if (suffix >= 0) enumBackings[st.name.substring(0, suffix)] =
                 st.name.substring(suffix + numericEnumIrSuffix.length)
@@ -74,11 +74,11 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImgImage {
         for (c in part.classes) {
             val existing = clsMap[c.name]
             if (existing != null) {
-                val other = outClasses[existing.at]
+                val other = outClasses[existing]
                 if (c.meta.kind == GeneratedKind.Tuple && imgClassEquals(other, c)) continue
                 return LinkError("duplicate class '${c.name}'")
             }
-            clsMap[c.name] = ImageRef(outClasses.size())
+            clsMap[c.name] = outClasses.size()
             outClasses.add(copyClassForLink(c))
         }
         for (f in part.functions) {
@@ -92,7 +92,7 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImgImage {
             val key = f.name + sig
             val existing = fnMap[key]
             if (existing != null) {
-                val other = outFunctions[existing.at]
+                val other = outFunctions[existing]
                 if (f.isExtern && f.bindingKind == other.bindingKind &&
                     f.binding() == other.binding() && sameExternSig(f, other)) {
                     continue
@@ -100,7 +100,7 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImgImage {
                 if (f.meta.kind == GeneratedKind.Tuple && imgFunctionEquals(other, f)) continue
                 return LinkError("duplicate function '${f.name}' with signature $sig")
             }
-            fnMap[key] = ImageRef(outFunctions.size())
+            fnMap[key] = outFunctions.size()
             outFunctions.add(f)
         }
     }
@@ -210,7 +210,7 @@ private fun linkProgram(
             return LinkError("class '${c.name}': unknown initializer function '${c.immortalInit}'")
         }
         if (!c.parent.isEmpty()) {
-            classes[i].parentIndex = clsMap[c.parent]?.at
+            classes[i].parentIndex = clsMap[c.parent]
                 ?: return LinkError("class '${c.name}': unknown parent class '${c.parent}'")
         }
         val info = ix.classInfos[i]
@@ -235,7 +235,7 @@ private fun linkProgram(
             if (ci.callee.isEmpty() && ci.method.isEmpty()) continue
             if (ci.method.isEmpty()) {
                 if (info.callCalleeIndices[j] < 0) {
-                    val kind = if (ci.callee in ix.fnNames) "unknown or ambiguous" else "unknown"
+                    val kind = if (ix.functions.hasName(ci.callee)) "unknown or ambiguous" else "unknown"
                     return LinkError("function '$fName': call to $kind function '${ci.callee}${ci.sig}'")
                 }
             } else {
@@ -304,7 +304,7 @@ private fun linkDispatch(ix: ImageIndex, classes: ArrayList<LinkClass>): LinkErr
 private fun buildClassVtable(
     i: Int,
     classes: ArrayList<LinkClass>,
-    clsMap: HashMap<String, ImageRef>,
+    clsMap: HashMap<String, Int>,
     state: ArrayList<Int>
 ): LinkError!Unit {
     val c = classes[i]
@@ -339,7 +339,7 @@ private fun buildClassVtable(
     for (ov in c.decl.overrides) {
         val clsIdxObj = clsMap[ov.cls]
         if (clsIdxObj == null) return LinkError("class '${c.decl.name}': override names unknown class '${ov.cls}'")
-        val ovClsIdx = clsIdxObj.at
+        val ovClsIdx = clsIdxObj
         var ancestor = false
         var p = c.parentIndex
         var steps = 0
@@ -375,7 +375,7 @@ private fun buildClassVtable(
 
     for (ii in c.decl.ifaceImpls) {
         val idx = clsMap[ii.iface] ?: return LinkError("class '${c.decl.name}': unknown interface '${ii.iface}'")
-        val iface = classes[idx.at]
+        val iface = classes[idx]
         if (!iface.decl.isInterface) continue
         val n = iface.vtable.size()
         val seenExplicit = ArrayList<Boolean>()

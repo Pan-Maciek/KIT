@@ -1,0 +1,56 @@
+// Function name and signature lookups over an image.
+
+import kit.collection.*
+import kit.core.*
+
+// The index of the '[' that starts the signature of a function reference `[module]name[sig]`,
+// or -1 when it has none.
+private fun splitFnRefPos(ref: String): Int {
+    val start = if (ref.startsWith("[")) ref.indexOf(']') + 1 else 0
+    return ref.indexOf("[", start)
+}
+
+/// Resolves function names and `name[sig]` references in an image.
+class FunctionIndex {
+    private val img: ImgImage
+    // -1 when a name has more than one overload.
+    private val names: HashMap<String, Int>
+    private val refs: HashMap<String, Int>
+    private val sigs: ArrayList<String>
+
+    constructor fun new(img: ImgImage): FunctionIndex {
+        val names = HashMap<String, Int>()
+        val refs = HashMap<String, Int>()
+        val sigs = ArrayList<String>()
+        for (i in 0..<img.functions.size()) {
+            val f = img.functions[i]
+            names[f.name] = if (f.name in names) -1 else i
+            val sig = verifyFnSig(f)
+            sigs.add(sig)
+            val key = f.name + sig
+            if (key !in refs) refs[key] = i
+        }
+        return FunctionIndex { img = img, names = names, refs = refs, sigs = sigs }
+    }
+
+    /// The index of `ref` (a function name or `name[sig]`), or -1 when it is unknown or ambiguous.
+    fun resolve(ref: String): Int =
+        if (splitFnRefPos(ref) < 0) names[ref] ?: -1 else refs[ref] ?: -1
+
+    /// Whether any function has the given name.
+    fun hasName(name: String): Boolean = name in names
+
+    /// The signature suffix of the function at `fnIdx`.
+    fun signature(fnIdx: Int): String = sigs[fnIdx]
+
+    /// Whether the function at `fnIdx` matches `ref`.
+    fun matches(fnIdx: Int, ref: String): Boolean {
+        if (fnIdx !in 0..<img.functions.size()) return false
+        val f = img.functions[fnIdx]
+        val bracket = splitFnRefPos(ref)
+        if (bracket < 0) return f.name == ref
+        val rName = ref.substring(0, bracket)
+        val rSig = ref.substring(bracket, ref.length)
+        return f.name == rName && fnIdx < sigs.size() && sigs[fnIdx] == rSig
+    }
+}

@@ -31,9 +31,9 @@ class PackageResolver(val checker: Checker) {
         val m = prog.moduleOf(loc.fileId)
         val prev = checker.packageScope.declModule[name]
         if (prev == null) {
-            checker.packageScope.declModule[name] = ModRef(m)
-        } else if (prev.m != m) {
-            checker.error(loc, "'$name' is declared in both module '${prog.moduleNames[prev.m]}' and module " +
+            checker.packageScope.declModule[name] = m
+        } else if (prev != m) {
+            checker.error(loc, "'$name' is declared in both module '${prog.moduleNames[prev]}' and module " +
                 "'${prog.moduleNames[m]}' (equal names in different modules are not supported yet)")
         }
     }
@@ -103,7 +103,7 @@ class PackageResolver(val checker: Checker) {
     private fun visibleName(k: String, loc: SourceLoc): Boolean {
         if (k !in checker.packageScope.declaredNames) return false
         val dm = checker.packageScope.declModule[k] ?: return true
-        return canSee(prog.moduleOf(loc.fileId), dm.m)
+        return canSee(prog.moduleOf(loc.fileId), dm)
     }
 
     // The qualified name a simple top-level name refers to in the file of

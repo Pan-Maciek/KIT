@@ -52,7 +52,6 @@ private class LiveFunctions(val img: ImgImage) {
     }
 
     fun trace(entry: String) {
-        index.indexFunctions()
         mark(entry)
         for (f in img.functions) {
             if (f.name == "__kit_init") mark(f.name + verifyFnSig(f))

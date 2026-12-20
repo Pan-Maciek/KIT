@@ -849,7 +849,7 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
         }
         val callee = vc.img.functions[calleeIdx]
         checkCallFallibility(vc, ins, callee.fallible, "'${callee.name}'")
-        val calleeSig = vc.fnSigs[calleeIdx]
+        val calleeSig = vc.fnSignature(calleeIdx)
         if (!ci.sig.isEmpty() && calleeSig != ci.sig) {
             vc.error("call to '${ci.callee}${ci.sig}' resolved to '${callee.name}$calleeSig'")
             return
