@@ -2,6 +2,7 @@
 
 import kit.collection.*
 import kit.core.*
+import kit.text.*
 
 // Replaces `#0`, `#1`, ... in a canonical signature with the names in `tps`,
 // mirroring `name_sig_params` in `src/ir/printer.cpp`.
@@ -11,22 +12,15 @@ internal fun nameSigParams(sig: String, tps: ArrayList<IrTypeParam>): String {
     var i = 0
     while (i < sig.length) {
         val c = sig.byteAt(i).toInt()
-        if (c == 35 && i + 1 < sig.length) {
-            val d = sig.byteAt(i + 1).toInt()
-            if (d in 48..57) {
-                var j = i + 1
-                var idx = 0
-                while (j < sig.length && sig.byteAt(j).toInt() in 48..57) {
-                    if (idx >= tps.size()) break
-                    idx = idx * 10 + (sig.byteAt(j).toInt() - 48)
-                    j = j + 1
-                }
-                if (idx in 0..<tps.size()) {
-                    sb.append('#')
-                    sb.append(tps[idx].name)
-                    i = j
-                    continue
-                }
+        if (c == 35 && i + 1 < sig.length && isAsciiDigit(sig.byteAt(i + 1).toInt())) {
+            var j = i + 1
+            while (j < sig.length && isAsciiDigit(sig.byteAt(j).toInt())) j++
+            val idx = try? parseUnsignedInt(sig.substring(i + 1, j))
+            if (idx != null && idx in 0..<tps.size()) {
+                sb.append('#')
+                sb.append(tps[idx].name)
+                i = j
+                continue
             }
         }
         sb.appendByte(c.toUByte())

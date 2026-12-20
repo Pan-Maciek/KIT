@@ -2,6 +2,7 @@ package kit.console
 
 import kit.collection.*
 import kit.core.*
+import kit.text.*
 
 // Shell completion: the dynamic walker (`completeWords`), the script entry point
 // (`completionScript`) and the helpers the three generators (CompletionBash.kit, CompletionZsh.kit,
@@ -90,9 +91,7 @@ internal fun compIdentPart(s: String): String {
     val sb = StringBuilder.new()
     for (i in 0..s.length - 1) {
         val b = s.byteAt(i)
-        val c = b.toInt()
-        val ok = c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122
-        if (ok) sb.appendByte(b) else sb.append("_")
+        if (isAsciiLetterOrDigit(b.toInt())) sb.appendByte(b) else sb.append("_")
     }
     return sb.toString()
 }

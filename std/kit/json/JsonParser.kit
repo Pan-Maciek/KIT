@@ -24,7 +24,7 @@ internal class JsonParser(private val text: String) {
     // For `JsonNumber.fromString`: the whole text must be one number, with no whitespace around it.
     fun parseStandaloneNumber(): JsonParseError!JsonNumber {
         val c = peekAt(0)
-        if (c != 45 && !(c in 48..57))
+        if (c != 45 && !isAsciiDigit(c))
             return failAt(0, "a JSON number must start with '-' or a digit")
         val v = try parseNumberValue()
         if (pos != n) return failAt(pos, "unexpected text after the JSON number")
@@ -34,10 +34,7 @@ internal class JsonParser(private val text: String) {
     // The byte at `i`, or -1 past the end.
     private fun peekAt(i: Int): Int = if (i >= 0 && i < n) text.rawByte(i).toInt() else -1
 
-    private fun isDigitAt(i: Int): Boolean {
-        val c = peekAt(i)
-        return c in 48..57
-    }
+    private fun isDigitAt(i: Int): Boolean = isAsciiDigit(peekAt(i))
 
     private fun skipWhitespace() {
         while (pos < n) {
@@ -71,7 +68,7 @@ internal class JsonParser(private val text: String) {
             val s = try parseString()
             return JsonString(s)
         }
-        if (c == 45 || c in 48..57) return try parseNumber()
+        if (c == 45 || isAsciiDigit(c)) return try parseNumber()
         if (c == 116) {
             if (!matchWord("true")) return failAt(pos, "invalid literal")
             return JsonBool(true)

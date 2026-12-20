@@ -12,8 +12,7 @@ fun filePathToUri(path: String): String {
     out.append("file://")
     for (i in 0..<absolute.length) {
         val b = absolute.byteAt(i).toInt()
-        if (b in 65..90 || b in 97..122 || b in 48..57 || b == 47 || b == 45 || b == 95 ||
-            b == 46 || b == 126) {
+        if (isAsciiLetterOrDigit(b) || b == 47 || b == 45 || b == 95 || b == 46 || b == 126) {
             out.appendByte(b.toUByte())
         } else {
             out.append('%')

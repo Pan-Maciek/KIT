@@ -262,7 +262,7 @@ private fun parenAfterWord(source: SourceText, offset: Int): Boolean {
     var at = offset
     while (at < source.bytes.size) {
         val b = source.bytes[at].toInt()
-        if (!(isAsciiLetter(b) || b >= 48 && b <= 57 || b == 95)) break
+        if (!isAsciiIdentPart(b)) break
         at++
     }
     return at < source.bytes.size && source.bytes[at].toInt() == 40

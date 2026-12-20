@@ -142,12 +142,7 @@ internal fun isConstrainedWidth(width: Int): Boolean = width in 1..<64 && storag
 
 internal fun constrainedWidthSuffix(name: String, start: Int): Int {
     if (name.length <= start || name.length > start + 2 || name.byteAt(start).toInt() == '0'.code) return 0
-    var width = 0
-    for (i in start..<name.length) {
-        val digit = name.byteAt(i).toInt() - '0'.code
-        if (digit !in 0..9) return 0
-        width = width * 10 + digit
-    }
+    val width = try? parseUnsignedInt(name.substring(start)) ?: return 0
     return if (isConstrainedWidth(width)) width else 0
 }
 
