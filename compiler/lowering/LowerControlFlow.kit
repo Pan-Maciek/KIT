@@ -264,7 +264,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
             out.emitJmp(if (e.value) t else f)
             return
         }
-        if (e is UnaryExpr && e.op == UnaryOp.Not && e.opCall == null) {
+        if (e is UnaryExpr && e.op == UnaryOp.Not && e.desugared == null) {
             lowerCond(e.operand, f, t)
             return
         }

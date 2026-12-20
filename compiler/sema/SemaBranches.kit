@@ -475,8 +475,7 @@ class BranchChecker(val body: BodyChecker) {
 }
 
 // The object `e` names (`Obj`, `pkg.Obj`), or null.
-internal fun objectOf(e: Expr): ClassSym? = when (e) {
-    is NameExpr -> e.objectRef
-    is MemberExpr -> e.qualified?.objectRef
-    else -> null
+internal fun objectOf(e: Expr): ClassSym? {
+    val r = e.desugared ?: e
+    return if (r is NameExpr) r.objectRef else null
 }

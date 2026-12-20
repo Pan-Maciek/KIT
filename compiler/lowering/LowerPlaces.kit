@@ -35,6 +35,8 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
     // written through or `forCall` is false and it cannot change anyway, else
     // to a copy (a method must not write a `val`).
     internal fun structAddr(e: Expr, forCall: Boolean): String {
+        val d = e.desugared
+        if (d != null && e.unboxed == null && e.adaptFrom == null) return structAddr(d, forCall)
         if (e is TempExpr) {
             val source = e.source ?: e
             if (source.byRef) return source.reg
@@ -68,8 +70,6 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
             if (e.operand.type.isStruct()) return structAddr(e.operand, forCall)
         }
         if (e is MemberExpr) {
-            val q = e.qualified
-            if (q != null) return structAddr(q, forCall)
             val prop = e.prop
             if (prop != null && !e.safe && stableField(prop, forCall))
                 return refField(lowerReceiver(e.receiver, forCall), prop)
@@ -98,6 +98,8 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
     // The `P?` stored at `e`, if it can be written through (and `forCall` need
     // not keep it): its value, and a byref to the struct inside it.
     internal fun optionalPlace(e: Expr, forCall: Boolean): OptionalPlace? {
+        val d = e.desugared
+        if (d != null && e.unboxed == null && e.adaptFrom == null) return optionalPlace(d, forCall)
         if (e is NameExpr) {
             val sym = e.sym
             if (sym != null) {
@@ -122,8 +124,6 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
             return OptionalPlace(value, globalRef(g))
         }
         if (e is MemberExpr) {
-            val q = e.qualified
-            if (q != null) return optionalPlace(q, forCall)
             val prop = e.prop ?: return null
             if (e.safe || prop.isVal || !prop.type!!.isValueOptional()) return null
             return optionalField(lowerReceiver(e.receiver, forCall), prop)

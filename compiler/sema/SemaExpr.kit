@@ -461,7 +461,7 @@ class ExprChecker(val body: BodyChecker) {
         call.target = CallDirect(c.ctor!!, false)
         call.type = c.type
         call.mutates = e.mutates
-        e.ctorCall = call
+        e.desugared = call
         e.type = c.type
     }
 
@@ -522,7 +522,7 @@ class ExprChecker(val body: BodyChecker) {
         }
         if (bad || strings.isEmpty()) return tc.errorT
         val concat = if (nothing) addChain(strings) else joinStrings(strings)
-        e.concat = concat
+        e.desugared = concat
         return concat.type
     }
 

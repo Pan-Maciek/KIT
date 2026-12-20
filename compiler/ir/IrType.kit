@@ -233,6 +233,11 @@ enum class ArrayKind(val typeName: String) {
     Mutable("Array"), Immutable("ImmutableArray"), ReadOnly("ReadOnlyArray")
 }
 
+fun arrayKindByName(name: String): ArrayKind? {
+    for (k in ArrayKind.entries) if (k.typeName == name) return k
+    return null
+}
+
 // `Array<E>`, `ImmutableArray<E>` or `ReadOnlyArray<E>`; `name` is the array's spelling.
 class IrArrayType(val name: String, val elem: IrType, val nullable: Boolean) : IrType {
     override fun nonNull(): IrType = if (nullable) IrArrayType(name, elem, false) else this

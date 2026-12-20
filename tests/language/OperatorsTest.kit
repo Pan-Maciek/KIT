@@ -239,3 +239,31 @@ fun primitiveOrdering() {
     assertThat(false.compareTo(true) == Ordering.Less).isTrue()
     assertThat('b'.compareTo('a') == Ordering.Greater).isTrue()
 }
+
+private class TrapOp {
+    operator fun unaryMinus(): Nothing {
+        throw IllegalStateException("neg")
+    }
+    operator fun plus(other: Int): Nothing {
+        throw IllegalStateException("plus $other")
+    }
+}
+
+@Test
+fun nothingReturningOperatorsRun() {
+    val t = TrapOp()
+    var caught = ""
+    try {
+        -t
+    } catch (e: Exception) {
+        caught = e.message
+    }
+    assertThat(caught).isEqualTo("neg")
+    caught = ""
+    try {
+        t + 7
+    } catch (e: Exception) {
+        caught = e.message
+    }
+    assertThat(caught).isEqualTo("plus 7")
+}

@@ -37,10 +37,8 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
     }
 
     private fun evalLVal(target: Expr, later: Expr?): LVal {
-        if (target is MemberExpr) {
-            val q = target.qualified
-            if (q != null) return evalLVal(q, later)
-        }
+        val d = target.desugared
+        if (d != null && target.unboxed == null && target.adaptFrom == null) return evalLVal(d, later)
         val laterMut = later != null && later.mutates
         if (target is NameExpr) {
             val sym = target.sym

@@ -294,3 +294,23 @@ class ParamType(val id: Int, val tp: TypeParamSym, val nullable: Boolean) : SemT
     override fun isOpaqueParam(): Boolean = tp.bound == null
     override fun baseName(): String = tp.name
 }
+
+// A built-in read-only property on a non-class type (shared by sema, assignment and completion).
+class BuiltinProp(
+    val owner: SemTypeKind,
+    val name: String,
+    val builtin: Builtin,
+    val typeKind: SemTypeKind
+)
+
+internal val kBuiltinProps = arrayOf(
+    BuiltinProp(SemTypeKind.String, "length", Builtin.StringLength, SemTypeKind.Int),
+    BuiltinProp(SemTypeKind.Char, "code", Builtin.CharCode, SemTypeKind.Int),
+    BuiltinProp(SemTypeKind.Array, "size", Builtin.ArraySize, SemTypeKind.Int),
+    BuiltinProp(SemTypeKind.Array, "lastIndex", Builtin.ArrayLastIndex, SemTypeKind.Int)
+)
+
+internal fun findBuiltinProp(owner: SemTypeKind, name: String): BuiltinProp? {
+    for (p in kBuiltinProps) if (p.owner == owner && p.name == name) return p
+    return null
+}

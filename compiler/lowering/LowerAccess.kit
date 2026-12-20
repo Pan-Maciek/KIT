@@ -167,11 +167,6 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
     }
 
     internal fun genMember(m: MemberExpr, dst: String) {
-        val q = m.qualified
-        if (q != null) {
-            lowerer.gen(q, dst)
-            return
-        }
         val entry = m.numericRef
         if (entry != null) {
             if (!dst.isEmpty()) lowerer.builtins.genNumericEntry(entry, dst)

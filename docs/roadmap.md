@@ -77,19 +77,17 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
    caller-owned result temporary for large or GC-bearing struct returns. *Medium.*
 2. **Compiler representation cleanups** (from a December 2026 review of `compiler/`). Done:
    structured IR types in lowering, operator metadata on `BinaryOp`, sealed member-call targets,
-   shared primitive and width metadata, enum-based visibility/layout/effect flags, and
-   diagnostic dedup sets. Remaining, roughly in order of payoff:
-   1. One desugaring link on `Expr` instead of `qualified`/`opCall`/`ctorCall`/`concat` fields
-      checked by hand at ~25 sites.
-   2. One table of built-in members shared by sema, assignment and completion.
-   3. A registry of well-known std declarations instead of name + `isStdlib` lookups.
-   4. Derive the remaining primitive and array tables from `SemTypeKind.entries`/
-      `ArrayKind.entries` (array-kind lookups, reserved names, generated op-table spelling).
-   5. Typed modifiers and declaration sites in the parser: replace `DeclMods` bools, the
+   shared primitive and width metadata, enum-based visibility/layout/effect flags, diagnostic
+   dedup sets, one `desugared` link on `Expr`, a shared built-in property table (`BuiltinProp`),
+   and `ArrayKind.entries`-derived array-kind lookups. Remaining, roughly in order of payoff:
+   1. A registry of well-known std declarations instead of name + `isStdlib` lookups.
+   2. Derive the remaining primitive tables (reserved names, generated op-table spelling) from
+      `SemTypeKind.entries` / `TypeKind.entries`.
+   3. Typed modifiers and declaration sites in the parser: replace `DeclMods` bools, the
       string modifier ladder and the duplicated soft-keyword lists in `ParserCursor`/`Lexer`/
       `Completion` with `DeclSite` (`TopLevel`/`Member`) and a `Modifier` lookup.
-   6. A generic AST child walker (after item 1).
-   7. Lookup indexes in sema, lowering, image writer and linker: overload lists in
+   4. A generic AST child walker.
+   5. Lookup indexes in sema, lowering, image writer and linker: overload lists in
       `MemberLookup`, nullability twins, `topKey`/overload caches, cached IR signatures,
       per-class field maps and vtable/field lookup in the image writer and linker.
 3. **Independent compiler projects:** extract common semantics, compiler IR, frontend, image,

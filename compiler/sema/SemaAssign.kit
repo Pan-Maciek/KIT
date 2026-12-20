@@ -29,6 +29,8 @@ class AssignChecker(val body: BodyChecker) {
     // including a local smart-cast from a box (`Any`, `ValueType`, `T`): its
     // slot holds a reference, and the struct read from it is a temporary.
     internal fun isMutablePlace(e: Expr): Boolean {
+        val d = e.desugared
+        if (d != null) return isMutablePlace(d)
         if (e is NameExpr) {
             val sym = e.sym
             if (sym != null) return !sym.isVal && tc.nonNull(sym.type).isStruct()
@@ -40,8 +42,6 @@ class AssignChecker(val body: BodyChecker) {
         if (e is ThisExpr) return true
         if (e is NotNullExpr) return e.type.isStruct() && isMutablePlace(e.operand)
         if (e is MemberExpr) {
-            val q = e.qualified
-            if (q != null) return isMutablePlace(q)
             val prop = e.prop
             // A field of a struct is stored wherever its struct is.
             return prop != null && !prop.isVal && !e.safe && (!prop.owner.isStruct() || isMutablePlace(e.receiver))
@@ -129,7 +129,7 @@ class AssignChecker(val body: BodyChecker) {
         }
         if (target is MemberExpr && !target.safe && body.names.isPackageRef(target.receiver)) {
             val q = NameExpr(target.nameLoc, body.names.qualifiedMemberName(target.receiver, target.name))
-            target.qualified = q
+            target.desugared = q
             val r = checkAssignTarget(q, what, needsRead, use)
             target.type = q.type
             return r
@@ -163,6 +163,10 @@ class AssignChecker(val body: BodyChecker) {
                 body.nullableReceiverError(target.nameLoc, rt)
                 return (null, null)
             }
+            if (findBuiltinProp(rt.kind, target.name) != null) {
+                checker.error(target.nameLoc, "'${target.name}' is a val and cannot be reassigned")
+                return (null, null)
+            }
             val c = checker.classOf(rt)
             if (c != null) {
                 val prop = checker.members.findProp(c, target.name)
@@ -185,11 +189,6 @@ class AssignChecker(val body: BodyChecker) {
                     return (null, null)
                 }
                 return (null, if (pt.isError()) null else pt)
-            }
-            if ((rt.isKind(SemTypeKind.String) && target.name == "length") ||
-                (rt.isKind(SemTypeKind.Array) && (target.name == "size" || target.name == "lastIndex"))) {
-                checker.error(target.nameLoc, "'${target.name}' is a val and cannot be reassigned")
-                return (null, null)
             }
             checker.error(target.nameLoc, "unresolved reference '${target.name}' on ${rt.name()}")
             return (null, null)

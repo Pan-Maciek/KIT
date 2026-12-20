@@ -4,9 +4,8 @@ import kit.collection.*
 import kit.core.*
 
 fun isIrReservedTypeName(name: String): Boolean = when (name) {
-    "void", "ref", "fn", "struct", "byref",
-    "Array", "ImmutableArray", "ReadOnlyArray" -> true
-    else -> isIrPrimitiveName(name) || irWidthOf(name) != 0
+    "void", "ref", "fn", "struct", "byref" -> true
+    else -> arrayKindByName(name) != null || isIrPrimitiveName(name) || irWidthOf(name) != 0
 }
 
 // Whether `t` is a constrained integer, or a function or array type naming one (class and struct
@@ -109,13 +108,7 @@ fun irArrayElem(t: IrType): IrType {
 fun irArrayKind(t: IrType): ArrayKind {
     if (t is IrRefType) {
         val inner = t.inner
-        if (inner is IrArrayType) {
-            return when (inner.name) {
-                "ImmutableArray" -> ArrayKind.Immutable
-                "ReadOnlyArray" -> ArrayKind.ReadOnly
-                else -> ArrayKind.Mutable
-            }
-        }
+        if (inner is IrArrayType) return arrayKindByName(inner.name) ?: ArrayKind.Mutable
     }
     return ArrayKind.Mutable
 }

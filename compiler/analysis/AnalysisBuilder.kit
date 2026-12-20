@@ -602,7 +602,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
 
     private fun member(e: MemberExpr, owner: String, write: Boolean) {
         receiver(e.receiver, e.nameLoc)
-        val q = e.qualified
+        val q = e.desugared as? NameExpr
         val entry = e.enumRef
         val numeric = e.numericRef
         if (q != null) {
@@ -685,7 +685,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                 }
             }
             is InvokeExpr -> {
-                call(startOf(e), e.loc, functionLocation(e.opCall?.methodFn()), checkedType(e.target))
+                call(startOf(e), e.loc, functionLocation((e.desugared as? MemberCallExpr)?.methodFn()), checkedType(e.target))
                 expr(e.target, owner)
                 expressions(e.args, owner)
             }

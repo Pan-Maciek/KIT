@@ -121,7 +121,7 @@ class CallChecker(val body: BodyChecker) {
         val base = tc.nonNull(tt)
         if (!base.isKind(SemTypeKind.Func) && body.operators.has(base, "invoke")) {
             val call = body.operators.call(inv.loc, inv.target, "invoke", inv.args, null, "a call")
-            inv.opCall = call
+            inv.desugared = call
             return call.type
         }
         if (!base.isKind(SemTypeKind.Func)) {

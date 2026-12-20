@@ -224,15 +224,8 @@ private class CompletionQuery(
         }
         val receiver = file.receivers[tokens[i].loc.start]
         if (receiver != null) {
-            when (receiver.builtin) {
-                SemTypeKind.String -> offer("length", CompletionKind.Field, "val length: Int", "", 0)
-                SemTypeKind.Char -> offer("code", CompletionKind.Field, "val code: Int", "", 0)
-                SemTypeKind.Array -> {
-                    offer("size", CompletionKind.Field, "val size: Int", "", 0)
-                    offer("lastIndex", CompletionKind.Field, "val lastIndex: Int", "", 0)
-                }
-                else -> {}
-            }
+            for (p in kBuiltinProps) if (p.owner == receiver.builtin)
+                offer(p.name, CompletionKind.Field, "val ${p.name}: ${p.typeKind.sourceName}", "", 0)
             members(index.atLocation(receiver.target)?.qualifiedName ?: "", false)
             return
         }

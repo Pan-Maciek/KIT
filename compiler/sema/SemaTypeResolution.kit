@@ -316,7 +316,7 @@ class TypeResolution(val checker: Checker) {
             checker.analysis?.typeUse(tn, Span.empty())
             return tc.widthType(width, n.startsWith("U"), false)
         }
-        val arrayKind = arrayKindOf(n)
+        val arrayKind = arrayKindByName(n)
         if (arrayKind != null) {
             checker.analysis?.typeUse(tn, Span.empty())
             if (tn.args.size() != 1) {
@@ -375,14 +375,6 @@ class TypeResolution(val checker: Checker) {
             }
         }
     }
-}
-
-// The array type named `n`, or null.
-fun arrayKindOf(n: String): ArrayKind? = when (n) {
-    "Array" -> ArrayKind.Mutable
-    "ImmutableArray" -> ArrayKind.Immutable
-    "ReadOnlyArray" -> ArrayKind.ReadOnly
-    else -> null
 }
 
 // The type arguments that cannot be left out: all up to the last parameter

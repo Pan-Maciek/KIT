@@ -252,7 +252,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
             }
             return tc.ulongT
         }
-        val ctorKind = arrayKindOf(n)
+        val ctorKind = arrayKindByName(n)
         if (ctorKind == ArrayKind.ReadOnly) {
             checkAllArgs(c, null)
             checker.error(c.loc,

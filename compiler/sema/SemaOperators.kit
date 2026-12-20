@@ -105,7 +105,7 @@ class OperatorChecker(val body: BodyChecker) {
 
     fun unary(u: UnaryExpr, name: String): SemType {
         val m = call(u.loc, u.operand, name, ArrayList<Expr>(), null, "operator '${u.op.text}'")
-        u.opCall = m
+        u.desugared = m
         u.mutates = m.mutates
         return m.type
     }
@@ -116,10 +116,13 @@ class OperatorChecker(val body: BodyChecker) {
         args.add(b.rhs)
         val use = "operator '${b.op.text}'"
         val m = call(b.loc, b.lhs, name, args, null, use)
-        b.opCall = m
         b.mutates = m.mutates
+        if (!isComparison(name)) {
+            b.desugared = m
+            return m.type
+        }
+        b.opCall = m
         if (m.type.isError() || m.type.isNothing()) return m.type
-        if (!isComparison(name)) return m.type
         return comparisonResult(m, b.loc)
     }
 

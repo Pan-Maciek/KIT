@@ -341,6 +341,11 @@ class Reachability(val prog: Program) {
         mark(e.type)
         markBox(e.unboxed)
         mark(e.adaptFrom)
+        val d = e.desugared
+        if (d != null) {
+            walk(d)
+            return
+        }
         when (e) {
             is NameExpr -> {
                 val g = e.global
@@ -350,12 +355,9 @@ class Reachability(val prog: Program) {
                 val p = e.prop
                 if (p != null) markProp(p)
             }
-            is TemplateExpr -> walk(e.concat!!)
+            is TemplateExpr, is TupleExpr -> {}
             is TempExpr -> {}  // a register already holding an evaluated operand
-            is UnaryExpr -> {
-                val op = e.opCall
-                if (op != null) walk(op) else walk(e.operand)
-            }
+            is UnaryExpr -> walk(e.operand)
             is ChainExpr -> {
                 for (x in e.operands) walk(x)
                 for (c in e.calls) if (c != null) walk(c)
@@ -363,7 +365,7 @@ class Reachability(val prog: Program) {
             is BinaryExpr -> {
                 val op = e.opCall
                 if (op != null) {
-                    walk(e.lhs)
+                    if (e.opArg != null) walk(e.lhs)
                     walk(op)
                     return
                 }
@@ -401,19 +403,10 @@ class Reachability(val prog: Program) {
                 walk(e.body)
             }
             is InvokeExpr -> {
-                val op = e.opCall
-                if (op != null) {
-                    walk(op)
-                    return
-                }
                 walk(e.target)
                 for (a in e.args) walk(a)
             }
             is MemberCallExpr -> walkMemberCall(e)
-            is TupleExpr -> {
-                val call = e.ctorCall
-                if (call != null) walk(call)
-            }
             is ObjectLitExpr -> {
                 val c = e.cls
                 if (c != null) {
@@ -431,11 +424,8 @@ class Reachability(val prog: Program) {
                 }
             }
             is MemberExpr -> {
-                val q = e.qualified
                 val eg = e.enumRef
-                if (q != null) {
-                    walk(q)
-                } else if (e.numericRef != null) {
+                if (e.numericRef != null) {
                     // the receiver names the type; `walk` marked it
                 } else if (eg != null) {
                     mark(eg.owner)

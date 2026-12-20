@@ -18,10 +18,6 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             else out.eMov(out.need(dst, b.type), found)
             return
         }
-        if (b.op.operatorName() != "compareTo") {
-            lowerer.gen(call, dst)
-            return
-        }
         val order = lowerer.builtins.comparisonValue(call)
         out.eBinary(arithOp(b.op, SemTypeKind.Int), out.need(dst, b.type), order, out.constI32(0))
     }
@@ -29,11 +25,6 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
     internal fun genUnary(u: UnaryExpr, dst: String) {
         if (u.type.isNothing()) {
             lowerer.gen(u.operand, "")
-            return
-        }
-        val call = u.opCall
-        if (call != null) {
-            lowerer.gen(call, dst)
             return
         }
         if (u.op == UnaryOp.Plus) {

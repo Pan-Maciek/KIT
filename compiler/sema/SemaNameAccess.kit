@@ -225,7 +225,7 @@ class NameChecker(val body: BodyChecker) {
         }
         if (!m.safe && isPackageRef(m.receiver)) {
             val q = NameExpr(m.nameLoc, qualifiedMemberName(m.receiver, m.name))
-            m.qualified = q
+            m.desugared = q
             val qt = body.checkExpr(q, null)
             m.mutates = q.mutates
             return qt
@@ -276,10 +276,12 @@ class NameChecker(val body: BodyChecker) {
         val base = tc.nonNull(rt)
         m.safe = normalizedSafe(m.safe, base, rt)
         var t: SemType? = null
+        val bp = findBuiltinProp(base.kind, m.name)
         val c = checker.classOf(base)
-        if (m.name == "length" && c != null && c === prog.stringClass) {
-            // The byte count lives in the object (the class has no property for it).
-            m.builtin = Builtin.StringLength
+        if (bp != null) {
+            // Built-in properties live in the object layout (even String has no property for `length`).
+            m.builtin = bp.builtin
+            if (base.isKind(SemTypeKind.Array)) body.allowInlineRef(m.receiver)
             t = tc.intT
         } else if (c != null) {
             val prop = checker.members.findProp(c, m.name)
@@ -292,16 +294,6 @@ class NameChecker(val body: BodyChecker) {
                 checker.error(m.nameLoc, "'${m.name}' is a method; call it with '()'")
                 return tc.errorT
             }
-        } else if (base.isKind(SemTypeKind.Char) && m.name == "code") {
-            m.builtin = Builtin.CharCode
-            t = tc.intT
-        } else if (base.isKind(SemTypeKind.String) && m.name == "length") {
-            m.builtin = Builtin.StringLength
-            t = tc.intT
-        } else if (base.isKind(SemTypeKind.Array) && (m.name == "size" || m.name == "lastIndex")) {
-            m.builtin = if (m.name == "size") Builtin.ArraySize else Builtin.ArrayLastIndex
-            body.allowInlineRef(m.receiver)
-            t = tc.intT
         } else if (base.isKind(SemTypeKind.Array) && m.name == "indices") {
             checker.error(m.nameLoc, "'indices' can only be used as a 'for' loop iterable (for now)")
             return tc.errorT

@@ -135,7 +135,7 @@ class GenericTypeInference(val checker: Checker) {
             }
             return
         }
-        val patKind = arrayKindOf(pat.name)
+        val patKind = arrayKindByName(pat.name)
         if (patKind != null && pat.args.size() == 1 && base is ArrayType &&
             (patKind == ArrayKind.ReadOnly || patKind == base.arrayKind)) {
             unifyTypePattern(pat.args[0], base.elem, tpNames, ownerEnv, inferred)

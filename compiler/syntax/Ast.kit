@@ -144,6 +144,8 @@ sealed trait Expr {
     var argumentName: Token? = null
     // The value of a `return` (or of an expression body) that goes out on the error channel.
     var isErrorReturn: Boolean = false
+    // The expression the checker lowered this syntax to, when it is lowered directly as that expression.
+    var desugared: Expr? = null
 }
 
 enum class TryKind {
@@ -181,10 +183,9 @@ class CharLitExpr(val loc: SourceLoc, val value: Int) : Expr
 class NullLitExpr(val loc: SourceLoc) : Expr
 
 // A string with templates. `parts` are the literal chunks and embedded
-// expressions in order; Sema builds `concat`, the String expression that
-// converts and joins them, which is what gets lowered.
+// expressions in order; Sema stores the String expression that converts and
+// joins them in `desugared`.
 class TemplateExpr(val loc: SourceLoc, val parts: ArrayList<Expr>) : Expr {
-    var concat: Expr? = null
     var endLoc: SourceLoc = loc  // the closing quotes
 }
 
@@ -199,14 +200,12 @@ class NameExpr(val loc: SourceLoc, val name: String) : Expr {
     var objectRef: ClassSym? = null  // the name of an `object`: its instance
 }
 
-class UnaryExpr(val loc: SourceLoc, val op: UnaryOp, val operand: Expr) : Expr {
-    var opCall: MemberCallExpr? = null
-}
+class UnaryExpr(val loc: SourceLoc, val op: UnaryOp, val operand: Expr) : Expr
 
 class BinaryExpr(val loc: SourceLoc, val op: BinaryOp, val lhs: Expr, val rhs: Expr) : Expr {
     var equality: Equality? = null  // `==` / `!=`
-    // The operator call: `plus` and friends, `compareTo` for comparisons, `contains` for `in` (whose argument,
-    // the left operand, is `opArg`).
+    // For `compareTo` and `contains` (`in`/`!in`), whose call result is transformed; arithmetic operators use `desugared`.
+    // For `contains`, the left operand is `opArg`.
     var opCall: MemberCallExpr? = null
     var opArg: TempExpr? = null
 }
@@ -318,7 +317,6 @@ class InvokeExpr(
     val target: Expr,
     val args: ArrayList<Expr>
 ) : Expr {
-    var opCall: MemberCallExpr? = null  // `target.invoke(args)`
     var trailingLambda = false
 }
 
@@ -362,8 +360,6 @@ class MemberExpr(
     var enumRef: EnumRef? = null  // `E.entry` or `E.entries`
     var numericRef: NumericEntryRef? = null  // `E.entry` of a numeric enum
     var builtin: Builtin = Builtin.None
-    // `pkg.name`: the receiver is a package; checked and lowered as this name.
-    var qualified: NameExpr? = null
 }
 
 // `Box<Int>` in front of `.name(...)`: the type a `constructor fun` is called on. Only the receiver of a
@@ -424,14 +420,12 @@ class ObjectLitExpr(
     val inlineArgs = ArrayList<Expr>()
 }
 
-// `(a, b)` or `(x = a, y = b)`.
+// `(a, b)` or `(x = a, y = b)`. The checker stores the constructor call in `desugared`.
 class TupleExpr(
     val loc: SourceLoc,
     val names: ArrayList<String>,   // empty: unnamed
     val elems: ArrayList<Expr>
-) : Expr {
-    var ctorCall: CallExpr? = null  // set by the checker; what is lowered
-}
+) : Expr
 
 // The value of an operand that lowering has already put in the register `reg`: how operator calls made by the
 // checker evaluate an operand once. `source`: the temp that holds it, if not this one.

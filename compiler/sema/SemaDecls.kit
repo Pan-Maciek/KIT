@@ -19,8 +19,8 @@ internal fun isBuiltinTypeName(n: String): Boolean {
     val name = primitiveSpelling(n)
     for (k in SemTypeKind.entries) if (k.sourceName == name && k.storageBytes() != 0) return true
     return when (name) {
-        "Unit", "Nothing", "String", "Array", "ImmutableArray", "ReadOnlyArray", "Any", "Float" -> true
-        else -> constrainedWidth(n) != 0
+        "Unit", "Nothing", "String", "Any", "Float" -> true
+        else -> arrayKindByName(name) != null || constrainedWidth(n) != 0
     }
 }
 
