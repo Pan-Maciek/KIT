@@ -46,6 +46,7 @@ trait Comparable<T> : Equals<T> {
 
 // Named constraints (docs/design/constraints.md) keep generic bounds short:
 constraint HashKey<T> = NonNull & Equals<T> & Hashable
+// (Also consider `constraint OrderedHashKey<T> = NonNull & Comparable<T> & Hashable`.)
 ```
 
 ### Why `Equals<T>` instead of `Equatable`
@@ -69,6 +70,11 @@ constraint HashKey<T> = NonNull & Equals<T> & Hashable
   types like `String` override `equals` for fast paths (length check). It depends on separating
   `Hashable` from `Equals<T>`, so `Comparable`-only types (like `FmtImport`) are not forced to
   implement `hashCode()`.
+- **One `Comparable<T>` per type hierarchy:** implementing two different `Comparable<A>` /
+  `Comparable<B>` instantiations on the same type is disallowed (it invites ambiguous operators,
+  transitivity bugs, and duplicate `Equals` inheritance). If a type ever needs to compare against a
+  borrowed view (like a future `StringView`), prefer a single common comparison target or explicit
+  helper rather than multiple `Comparable` conformances.
 
 ## 2. Semantics of `==`, `!=`, `===` and `!==`
 
@@ -119,10 +125,24 @@ Rules for `a == b`:
 
 ## 4. Ergonomics
 
-1. **Keep collection type parameters unbounded; constrain methods instead.**
+1. **Named constraints (one bound name per concept):**
+   Combine `NonNull`, `Equals<T>`, and `Hashable` into reusable constraints like
+   `constraint HashKey<T> = NonNull & Equals<T> & Hashable` and
+   `constraint OrderedHashKey<T> = NonNull & Comparable<T> & Hashable`, so library and application
+   code never repeats multi-trait bounds.
+
+2. **Implied bounds from type signatures (avoid Rust's bound repetition):**
+   In Rust, functions that take `HashMap<K, V>` have to repeat `K: Eq + Hash`. In Kit, a generic
+   type parameter bound on a class/trait (`class HashMap<K : HashKey<K>, V>`) is already guaranteed
+   wherever `HashMap<K, V>` is valid, so methods inside `HashMap` — and functions taking
+   `HashMap<K, V>` — should **infer** `K : HashKey<K>` instead of forcing callers and library
+   authors to repeat it.
+
+3. **Keep collection type parameters unbounded; constrain methods with `where`:**
    You must be able to store identity-only objects in `ArrayList<Node>` or `Array<Callback>`.
-   Putting `Equals<T>` on `List<T>` itself would break that. Instead, Kit needs conditional
-   conformances / method-level bounds (`where`):
+   Putting `Equals<T>` on `List<T>` itself would break that. Instead, support conditional bounds
+   inside the existing class/trait body (keeping all members in one place, no separate `extension`
+   blocks needed):
 
    ```kotlin
    // Illustrative syntax — `where` bounds are not implemented yet.
@@ -130,29 +150,34 @@ Rules for `a == b`:
        fun size(): Int
        operator fun get(index: Int): T
 
-       fun indexOf(element: T): Int where T : Equals<T>
-       operator fun contains(element: T): Boolean where T : Equals<T>
+       // Single-method form when only one member needs the bound:
+       //   fun indexOf(element: T): Int where T : Equals<T>
+       // Grouped block when several members share the bound:
+       where (T : Equals<T>) {
+           fun indexOf(element: T): Int { ... }
+           operator fun contains(element: T): Boolean = indexOf(element) >= 0
+           operator fun equals(other: List<T>): Boolean { ... }
+       }
    }
 
-   class ArrayList<T> : MutableList<T> { ... }
-   // Conditional conformance:
-   //   Equals<List<T>> where T : Equals<T>
-   //   Hashable        where T : Hashable
+   class ArrayList<T> : MutableList<T>,
+       Equals<List<T>> where T : Equals<T>,
+       Hashable where T : Hashable { ... }
    ```
 
-2. **Automatic derivation for value aggregates:**
+4. **Automatic derivation only for value aggregates (not plain classes):**
    - Primitives, numeric enums, enum classes, tuples, and structs (when all fields conform) get
      `Equals` and `Hashable` automatically.
-   - A future `deriving Equals, Hashable` (or `value class`) can eliminate boilerplate on plain
-     classes whose fields already conform.
+   - Plain classes do **not** get automatic derivation — that belongs to `data class` / `value class`
+     later ([object-model.md](object-model.md)).
 
-3. **Simple hashing helpers:**
+5. **Simple hashing helpers:**
    - `hashOf<T : Hashable>(value: T): ULong` becomes a regular generic function (no special-case
      compiler builtin beyond primitive/array/tuple hashing).
    - Provide a small combining helper (or keep `Fnv1a64`) so user `hashCode()` implementations do
      not repeat ad-hoc `* 31uL` arithmetic.
 
-4. **Clear diagnostics:**
+6. **Clear diagnostics:**
    - `a == b` on a class without `Equals` suggests `===` or implementing `Equals<ClassName>`.
    - `HashMap<K, V>` with an unhashable `K` points directly to the missing `Equals<K>` / `Hashable`
      conformance at the type argument site.
@@ -182,18 +207,23 @@ Rules for `a == b`:
    - `JsonValue : Equals<JsonValue>, Hashable` and `Style : Equals<Style>, Hashable`.
    - Migrate compiler collections and promote a new bootstrap seed if needed.
 
-## 6. Open questions
+## 6. Settled and open questions
 
-- **`Double` equality and `NaN`:** today `Double.equals` and `Double.compareTo` use same-value
-  semantics (`NaN == NaN`, `-0.0 == +0.0`), while raw `Double == Double` uses IEEE-754 (`NaN != NaN`).
-  Because `Double.compareTo` is already total (and matches `__sameValue` on `NaN` and `-0.0`),
-  `Comparable<Double>`'s default `equals` agrees with `Double.equals`. Decide whether raw
-  `Double == Double` keeps IEEE-754 separately from `Equals<Double>`.
-- **Syntax for conditional methods and conformances:** `where T : Equals<T>` on methods and trait
-  headers vs Swift-style separate conditional extension blocks.
-- **Deriving on classes:** whether to ship opt-in `deriving Equals, Hashable` (or wait for
-  `value class` in [object-model.md](object-model.md)).
-- **`Map<K, V>` non-null bound:** `HashKey<K>` makes `K` non-null; value nullability stays governed
-  by [nullability.md](../language/nullability.md).
-- **Generic `equals` dispatch on open traits:** confirm how `a == b` lowers when `a` and `b` have a
-  trait type `I : Equals<I>` (same `CallIface` dispatch as today, with the `===` / null wrapper).
+- **Plain classes do not derive `Equals` / `Hashable`:** automatic derivation is deferred to
+  `data class` / `value class`.
+- **Single `Comparable<T>` per type hierarchy:** disallow multiple `Comparable<A>` / `Comparable<B>`
+  implementations on one type.
+- **Dispatch:** concrete classes are final and call `equals` directly (static call); only trait-typed
+  receivers (`I : Equals<I>`) use `call.iface`, and generic `<T : Equals<T>>` dispatches through the
+  generic dictionary / `call.t`, matching the rest of Kit.
+- **Deferred — `Double` equality and `NaN`:** today `Double.equals` and `Double.compareTo` use
+  same-value semantics (`NaN == NaN`, `-0.0 == +0.0`), while raw `Double == Double` uses IEEE-754
+  (`NaN != NaN`). Decide later whether raw `Double == Double` stays separate from `Equals<Double>`.
+- **Open — conditional syntax details:** finalize exact spelling for inline `where T : Bound` vs
+  grouped `where (T : Bound) { ... }` blocks inside class/trait bodies (and whether multiple
+  `Equals<T>` conformances are allowed on one type, e.g. `Equals<Self>` plus `Equals<StringView>`).
+- **Open — `HashKey<T>` vs `Hashable` requiring `Equals`:** confirm whether `HashKey<T>` stays a
+  named constraint combining `NonNull & Equals<T> & Hashable` (allowing `Hashable` alone) or whether
+  a single bound name is preferred across stdlib.
+- **Open — `Map<K, V>` non-null bound:** `HashKey<K>` makes `K` non-null; value nullability stays
+  governed by [nullability.md](../language/nullability.md).
