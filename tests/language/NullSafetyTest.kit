@@ -319,3 +319,17 @@ fun memberCallStopsBeforeDispatch() {
     assertThat(errorOf { guardedArgument(1) }).isEqualTo("argument")
     assertThat(errorOf { panic("receiver").missing() }).isEqualTo("receiver")
 }
+
+private fun nullableWhenSubject(s: String?): Int {
+    val n = when (s) {
+        null -> if (s is String) 99 else 0
+        else -> s.length
+    }
+    return if (s is String) n + 1 else n
+}
+
+@Test
+fun whenNullKeepsSubjectNullable() {
+    assertThat(nullableWhenSubject(null)).isEqualTo(0)
+    assertThat(nullableWhenSubject("ab")).isEqualTo(3)
+}

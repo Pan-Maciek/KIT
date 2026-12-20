@@ -286,10 +286,9 @@ class BranchChecker(val body: BodyChecker) {
                     }
                     if (ce is NullLitExpr) {
                         coveredNull = true
-                        if (subjectLocal != null) {
+                        // Only the path that failed to match null can assume a non-null subject.
+                        if (subjectLocal != null)
                             checker.relations.narrowNonNull(scopes.fnState().facts, subjectLocal)
-                            checker.relations.narrowNonNull(condTrue, subjectLocal)
-                        }
                     } else if (numericCls != null) {
                         val tag = numericPattern(ce, numericCls)
                         if (tag != null) coveredTags.add(tag.toULong())
