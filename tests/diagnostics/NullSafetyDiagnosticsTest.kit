@@ -29,3 +29,52 @@ fun nullSafetyErrors() {
         "only safe (?.) or non-null asserted (!!.) calls are allowed"
     )
 }
+
+@Test
+fun safeCallArgumentFacts() {
+    val e = compileErr(
+        "class C {\n" +
+            "  fun m(x: Int) {}\n" +
+            "  fun m(x: String) {}\n" +
+            "}\n" +
+            "class D { fun n(x: Int) {} }\n" +
+            "fun primitive(a: Int?, b: Int?): Int {\n" +
+            "  val x = a?.and(b!!)\n" +
+            "  return b\n" +
+            "}\n" +
+            "fun overload(a: C?, b: Int?): Int {\n" +
+            "  val r = a?.m(b!!, 1)\n" +
+            "  return b\n" +
+            "}\n" +
+            "fun typeArgs(a: D?, b: Int?): Int {\n" +
+            "  val r = a?.n<Int>(b!!)\n" +
+            "  return b\n" +
+            "}\n" +
+            "fun arrayArg(a: Array<Int>?, b: Int?): Int {\n" +
+            "  val r = a?.toArray(b!!)\n" +
+            "  return b\n" +
+            "}\n"
+    )
+    assertThat(e).contains("no overload of 'm' takes these arguments")
+    assertThat(e).contains("'n' does not take type arguments")
+    assertThat(e).contains("'toArray' expects 0 arguments")
+    assertThat(countOf(e, "type mismatch: expected Int, found Int?")).isEqualTo(4)
+}
+
+@Test
+fun safeCallArgumentFactsKeepEarlierProofs() {
+    assertThat(compileDiagnostics(
+        "import kit.core.*\n" +
+            "class C { fun m(x: Int) {} }\n" +
+            "class Holder(val cb: (Int) -> Int)\n" +
+            "fun method(a: C?, b: Int?): Int {\n" +
+            "  if (b == null) return 0\n" +
+            "  val r = a?.m(b)\n" +
+            "  return b\n" +
+            "}\n" +
+            "fun closure(h: Holder?): Int? {\n" +
+            "  val r = h?.cb(panic(\"not called when null\"))\n" +
+            "  return r\n" +
+            "}\n"
+    )).isEqualTo("")
+}

@@ -56,12 +56,37 @@ class CallChecker(val body: BodyChecker) {
         name: String, ret: SemType
     ): SemType = checkArgs(callLoc, args, params, null, name, ret, false)
 
-    internal fun checkFuncCallArgs(
-        callLoc: SourceLoc, args: ArrayList<Expr>, fnType: SemType, name: String
+    // Checks a call once its callee is known: checks or reuses its arguments,
+    // records mutation, infers the return type, and propagates Error/Nothing and
+    // safe-call nullability. Target selection and AST bookkeeping stay with the caller.
+    internal fun checkResolvedCall(
+        call: Expr, loc: SourceLoc, args: ArrayList<Expr>, fn: FunSym, argsChecked: Boolean, safe: Boolean
+    ): SemType {
+        val res = if (argsChecked) checkCheckedArgs(loc, args, fn.params, fn.name, tc.unitT)
+                  else checkArgsList(loc, args, fn.params, fn.name, tc.unitT)
+        for (a in args) if (a.mutates) call.mutates = true
+        val ret = if (fn.isCtor) fn.ret!! else body.ensureReturnType(fn, loc)
+        return finishResolvedCall(res, ret, safe, loc)
+    }
+
+    // The same for a call of a function value, whose signature is already resolved.
+    internal fun checkResolvedFuncCall(
+        call: Expr, loc: SourceLoc, args: ArrayList<Expr>, fnType: SemType, name: String, safe: Boolean
     ): SemType {
         val ft = fnType as FuncType
-        return checkArgs(callLoc, args, null, ft.params, name, ft.ret, true)
+        val res = checkArgs(loc, args, null, ft.params, name, ft.ret, true)
+        for (a in args) if (a.mutates) call.mutates = true
+        return finishResolvedCall(res, ft.ret, safe, loc)
     }
+
+    private fun finishResolvedCall(res: SemType, ret: SemType, safe: Boolean, loc: SourceLoc): SemType {
+        if (res.isError()) return res
+        if (res.isNothing() && !safe) return res
+        return safeCallResult(safe, ret, loc)
+    }
+
+    internal fun safeCallResult(safe: Boolean, t: SemType, loc: SourceLoc): SemType =
+        if (safe) body.names.safeResult(t, loc) else t
 
     // Rejects type arguments on a callable value, checking every argument first.
     internal fun rejectTypeArgs(
@@ -104,18 +129,13 @@ class CallChecker(val body: BodyChecker) {
             return tc.errorT
         }
         if (rejectNullableCallable(inv.loc, tt, inv.args)) return tc.errorT
-        return checkFuncCallArgs(inv.loc, inv.args, base, "closure")
+        return checkResolvedFuncCall(inv, inv.loc, inv.args, base, "closure", false)
     }
 
     private fun finishGenericCall(c: CallExpr, fn: FunSym?, implicitThis: Boolean, argsChecked: Boolean): SemType {
         if (fn == null) return tc.errorT
         c.target = CallDirect(fn, implicitThis)
-        val res = if (argsChecked) checkCheckedArgs(c.loc, c.args, fn.params, fn.name, tc.unitT)
-                  else checkArgsList(c.loc, c.args, fn.params, fn.name, tc.unitT)
-        for (a in c.args) if (a.mutates) c.mutates = true
-        val ret = if (fn.isCtor) fn.ret!! else body.ensureReturnType(fn, c.loc)
-        if (res.isError() || res.isNothing()) return res
-        return ret
+        return checkResolvedCall(c, c.loc, c.args, fn, argsChecked, false)
     }
 
     private fun invokeValue(c: CallExpr, target: Expr, expected: SemType?): SemType {
@@ -144,7 +164,7 @@ class CallChecker(val body: BodyChecker) {
                 if (rejectTypeArgs(c.loc, c.callee, c.typeArgs, c.args)) return tc.errorT
                 if (rejectNullableCallable(c.loc, vt, c.args)) return tc.errorT
                 c.target = CallLocalClosure(vt, locV)
-                return checkFuncCallArgs(c.loc, c.args, vt, c.callee)
+                return checkResolvedFuncCall(c, c.loc, c.args, vt, c.callee, false)
             }
         }
         // A `constructor fun` and a field initializer have no `this`: the members of their class are not in scope.
@@ -192,7 +212,7 @@ class CallChecker(val body: BodyChecker) {
                         if (rejectTypeArgs(c.loc, c.callee, c.typeArgs, c.args)) return tc.errorT
                         if (rejectNullableCallable(c.loc, pt, c.args)) return tc.errorT
                         c.target = CallPropClosure(pt, prop)
-                        return checkFuncCallArgs(c.loc, c.args, pt, c.callee)
+                        return checkResolvedFuncCall(c, c.loc, c.args, pt, c.callee, false)
                     }
                 }
             }
@@ -275,15 +295,12 @@ class CallChecker(val body: BodyChecker) {
             if (implicitThis) body.names.checkFunAccess(fn, c.loc)
             else checker.checkTopAccess(fn.fileId, fn.isPrivate, fn.name, c.loc)
             if (fn.isCtor && fn.owner!!.decl.isPacked) return body.ctors.checkPackedCall(c, fn)
-            val res = checkArgsList(c.loc, c.args, fn.params, fn.name, tc.unitT)
-            for (a in c.args) if (a.mutates) c.mutates = true
-            val ret = if (fn.isCtor) fn.ret!! else body.ensureReturnType(fn, c.loc)
+            val t = checkResolvedCall(c, c.loc, c.args, fn, false, false)
             if (!c.typeArgs.isEmpty()) {
                 checker.error(c.loc, "'${c.callee}' does not take type arguments")
                 return tc.errorT
             }
-            if (res.isError() || res.isNothing()) return res
-            return ret
+            return t
         }
         val bt = body.builtins.checkBuiltinCall(c, expected)
         if (bt != null) return bt
@@ -300,7 +317,7 @@ class CallChecker(val body: BodyChecker) {
                 if (rejectTypeArgs(c.loc, c.callee, c.typeArgs, c.args)) return tc.errorT
                 if (rejectNullableCallable(c.loc, gt, c.args)) return tc.errorT
                 c.target = CallGlobalClosure(gt, g)
-                return checkFuncCallArgs(c.loc, c.args, gt, c.callee)
+                return checkResolvedFuncCall(c, c.loc, c.args, gt, c.callee, false)
             }
         }
         for (a in c.args) body.checkExpr(a)

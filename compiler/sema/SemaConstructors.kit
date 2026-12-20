@@ -170,15 +170,6 @@ class ConstructorChecker(val body: BodyChecker) {
         return null
     }
 
-    // The type of a call of `fn`, with its arguments checked here or by `chooseOverload`.
-    private fun finishCall(loc: SourceLoc, args: ArrayList<Expr>, fn: FunSym, argsChecked: Boolean): SemType {
-        val res = if (argsChecked) body.calls.checkCheckedArgs(loc, args, fn.params, fn.name, tc.unitT)
-                  else body.calls.checkArgsList(loc, args, fn.params, fn.name, tc.unitT)
-        val ret = body.ensureReturnType(fn, loc)
-        if (res.isError() || res.isNothing()) return res
-        return ret
-    }
-
     internal fun checkPackedCall(call: CallExpr, ctor: FunSym): SemType {
         val c = ctor.owner!!
         val layout = c.packedLayout
@@ -260,9 +251,7 @@ class ConstructorChecker(val body: BodyChecker) {
         val r = chooseCtorFun(ref, "new", c.typeArgs, c.args, c.loc, expected) ?: return tc.errorT
         body.names.checkFunAccess(r.fn, c.loc)
         c.target = CallDirect(r.fn, false)
-        val t = finishCall(c.loc, c.args, r.fn, r.argsChecked)
-        for (a in c.args) if (a.mutates) c.mutates = true
-        return t
+        return body.calls.checkResolvedCall(c, c.loc, c.args, r.fn, r.argsChecked, false)
     }
 
     // `Foo.of(...)`, `Box<Int>.of(...)`, `pkg.Foo.of(...)`: a call of a constructor function on its type.
@@ -283,9 +272,7 @@ class ConstructorChecker(val body: BodyChecker) {
         body.names.checkFunAccess(fn, m.nameLoc)
         m.fn = fn
         m.receiver.type = fn.owner!!.type
-        val t = finishCall(m.nameLoc, m.args, fn, r.argsChecked)
-        for (a in m.args) if (a.mutates) m.mutates = true
-        return t
+        return body.calls.checkResolvedCall(m, m.nameLoc, m.args, fn, r.argsChecked, false)
     }
 
     // --- Object literals ---

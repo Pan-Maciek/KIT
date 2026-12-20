@@ -46,6 +46,14 @@ an integer literal where an operand expects a Double, and `checkHandledCall` let
 handle a fallible call. A package-qualified call keeps that decision when rewritten.
 Its arguments are checked independently.
 
+`CallChecker.checkResolvedCall` and `checkResolvedFuncCall` finish a call after its target is
+selected: they check or reuse arguments, propagate mutation, infer the return type, and apply
+`Error`, `Nothing` and safe-call result rules. Callers keep target selection and AST bookkeeping.
+`MemberCallChecker.checkMemberCall` checks a value receiver before a single safe-call facts
+boundary around resolution and argument evaluation: facts from a safe call's arguments are
+intersected with the facts before them on every exit, and no snapshot is taken for ordinary or
+argument-less calls.
+
 ## Operator functions
 
 [SemaOperators](../compiler/sema/SemaOperators.kit) has the allowed names (`checkOperatorDecl`)
