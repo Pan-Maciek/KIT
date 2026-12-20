@@ -26,7 +26,7 @@ class TupleChecker(val body: BodyChecker) {
         for (i in 0..<e.elems.size()) {
             if (c.typeArgs.size() != e.elems.size()) return false
             val x = e.elems[i]
-            if (!checker.assignable(x.type, c.typeArgs[i]) && !retarget(x, c.typeArgs[i])) return false
+            if (!checker.relations.assignable(x.type, c.typeArgs[i]) && !retarget(x, c.typeArgs[i])) return false
         }
         buildTuple(e, c)
         return true
@@ -98,7 +98,7 @@ class TupleChecker(val body: BodyChecker) {
             if (n.name == "_") continue
             var type = tc.errorT
             if (c != null) {
-                val prop = checker.findProp(c, c.decl.tuple!!.fields[i])!!
+                val prop = checker.members.findProp(c, c.decl.tuple!!.fields[i])!!
                 n.prop = prop
                 type = body.ensureType(prop, n.loc)
             }

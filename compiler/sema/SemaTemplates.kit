@@ -107,7 +107,7 @@ class TemplateChecker(val body: BodyChecker) {
         // Arrays and function values have `Any`'s.
         val c = checker.classOf(base) ?: if (base is ArrayType || base is FuncType) prog.anyClass else null
         if (c != null) {
-            val fn = checker.findByArity(c, "toString", 0)
+            val fn = checker.members.findByArity(c, "toString", 0)
             if (fn != null) return toStringCall(p, c, fn)
         }
         checker.error(startOf(p), "a value of type ${t.name()} cannot be $use: it has no " +

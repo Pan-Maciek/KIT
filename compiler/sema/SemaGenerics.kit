@@ -138,7 +138,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
             val saved = checker.enterSuppress()
             val bt = checker.resolveType(bound)
             checker.leaveSuppress(saved)
-            if (!bt.isError() && !checker.assignable(args[i], bt)) {
+            if (!bt.isError() && !checker.relations.assignable(args[i], bt)) {
                 checker.error(useLoc, "type argument ${args[i].name()} does not satisfy upper bound ${bt.name()}")
             }
         }

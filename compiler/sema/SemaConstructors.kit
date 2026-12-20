@@ -28,7 +28,7 @@ class ConstructorChecker(val body: BodyChecker) {
     // `name` was not found, and `built` is the class whose object the code builds (a `constructor fun` or a field
     // initializer), which has no `this`: if `name` is one of its members, says why it cannot be used, and returns true.
     internal fun rejectMember(built: ClassSym, name: String, loc: SourceLoc): Boolean {
-        val p = checker.findProp(built, name)
+        val p = checker.members.findProp(built, name)
         if (p != null && scopes.initializing() && p.owner === built && p.decl != null && p.fromTrait == null &&
             p.decl!!.valueSym == null &&
             !p.isLateinit() && !p.isInline() && !p.isAccessor() && p.getter == null) {
@@ -36,7 +36,7 @@ class ConstructorChecker(val body: BodyChecker) {
             checker.error(loc, "property '$name' must be initialized before it is used")
             return true
         }
-        if (p == null && checker.findMethod(built, name) == null && name !in built.genericMethods) return false
+        if (p == null && checker.members.findMethod(built, name) == null && name !in built.genericMethods) return false
         checker.error(loc, "'$name' is a member of '${built.prettyName()}' and cannot be used while it is constructed: " +
             "it has no 'this'")
         return true
@@ -63,7 +63,7 @@ class ConstructorChecker(val body: BodyChecker) {
         if (recv is NameExpr) {
             if (scopes.peekLocal(recv.name) != null) return null
             val cc = scopes.memberScope()
-            if (cc != null && checker.findProp(cc, recv.name) != null) return null
+            if (cc != null && checker.members.findProp(cc, recv.name) != null) return null
             return classNamed(checker.topKey(recv.name, recv.loc), recv.loc)
         }
         if (recv is MemberExpr && !recv.safe && body.names.isPackageRef(recv.receiver)) {
@@ -91,7 +91,7 @@ class ConstructorChecker(val body: BodyChecker) {
     private fun noConstructorError(c: ClassSym, name: String, loc: SourceLoc) {
         if (name == "new") {
             checker.error(loc, "class '${c.prettyName()}' has no 'new' constructor; use one of its named constructors")
-        } else if (checker.findMethod(c, name) != null) {
+        } else if (checker.members.findMethod(c, name) != null) {
             checker.error(loc, "method '$name' on '${c.prettyName()}' requires a receiver")
         } else {
             checker.error(loc, "'${c.prettyName()}' has no constructor function '$name'")
@@ -124,7 +124,7 @@ class ConstructorChecker(val body: BodyChecker) {
         }
         if (set.size() == 1) return (set[0], false)  // its access is checked by the caller
         val ms = ArrayList<Overload>()
-        for (f in set) ms.add(Overload(f, checker.paramTypes(f), c))
+        for (f in set) ms.add(Overload(f, checker.members.paramTypes(f), c))
         return body.genericCall.chooseOverload(body, name, loc, ArrayList<TypeNode>(), args, ms, null)
     }
 
@@ -639,7 +639,7 @@ class ConstructorChecker(val body: BodyChecker) {
         }
         if (t.isError()) return false
         val want = tc.arrayOfKind(elem, ArrayKind.ReadOnly)
-        if (!checker.assignable(t, want)) {
+        if (!checker.relations.assignable(t, want)) {
             checker.error(startOf(a), "type mismatch: expected ${want.name()}, found ${t.name()}")
             return false
         }

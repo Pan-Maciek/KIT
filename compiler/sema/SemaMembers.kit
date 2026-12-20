@@ -10,9 +10,7 @@ class Overload(val fn: FunSym, val params: ArrayList<SemType>, val owner: ClassS
 // signature keys that decide whether two parameter lists are the same.
 // (docs/language/overloading.md)
 
-class MemberLookup(val checker: Checker) {
-    private val prog: Program = checker.prog
-
+class MemberLookup(private val prog: Program, private val instantiation: Instantiation) {
     // The methods `c` declares that override checks and slots cover.
     internal fun declaredMethods(c: ClassSym): ArrayList<FunSym> {
         val out = ArrayList<FunSym>()
@@ -193,7 +191,7 @@ class MemberLookup(val checker: Checker) {
         for (g in generics) {
             if (g.name != name) continue
             val types = ArrayList<SemType>()
-            for (p in g.params) types.add(if (def != null && c !== def) checker.substFor(c, p.type, p.loc) else p.type)
+            for (p in g.params) types.add(if (def != null && c !== def) instantiation.substFor(c, p.type, p.loc) else p.type)
             val key = sigKey(types, g.ownTypeParams)
             if (key !in seen) out.add(Overload(g, types, c))
             keys.add(key)

@@ -1,9 +1,8 @@
 // Semantic analysis, type checking, generic monomorphization, and smart casts.
 
 // Declarations, types and generics of a program. This class owns the declaration
-// tables, the type environment and error suppression, and runs the passes; each
-// concern below is a collaborator, and the operations the rest of sema needs are
-// forwarded to them. Bodies are BodyChecker's.
+// tables, the type environment and error suppression. Each run creates a
+// BodyChecker for function bodies and initializers.
 
 import kit.collection.*
 import kit.core.*
@@ -14,7 +13,7 @@ class Checker {
     var analysis: AnalysisCollector? = null
     val topLevel = TopLevelNames()
     val packageScope = PackageScope()
-    private val tc: TypeContext
+    internal val relations: TypeRelations
     private val instances: InstanceTable
     var typeEnv = HashMap<String, SemType>()
     // > 0 while declaring or resolving an instance of a generic class: its
@@ -24,7 +23,6 @@ class Checker {
     internal lateinit var packages: PackageResolver
     internal lateinit var typeRes: TypeResolution
     internal lateinit var instantiation: Instantiation
-    internal lateinit var relations: TypeRelations
     internal lateinit var members: MemberLookup
     internal lateinit var decls: Declarations
     internal lateinit var numericEnums: NumericEnums
@@ -32,16 +30,14 @@ class Checker {
     internal lateinit var inheritance: Inheritance
     internal lateinit var overrides: OverrideRules
     internal lateinit var errorChecks: ErrorChecker
-    private lateinit var body: BodyChecker  // set by run
 
     constructor fun new(prog: Program, diags: Diagnostics): Checker {
         val instances = InstanceTable()
-        val c = Checker { prog, diags, tc = prog.types, instances }
+        val c = Checker { prog, diags, relations = TypeRelations(prog), instances }
         c.packages = PackageResolver(c)
         c.typeRes = TypeResolution(c)
         c.instantiation = Instantiation(c, instances)
-        c.relations = TypeRelations(c)
-        c.members = MemberLookup(c)
+        c.members = MemberLookup(prog, c.instantiation)
         c.decls = Declarations(c, instances)
         c.numericEnums = NumericEnums(c)
         c.layout = StructLayout(c)
@@ -52,7 +48,7 @@ class Checker {
     }
 
     fun run(): Boolean {
-        body = BodyChecker(this)
+        val body = BodyChecker(this)
         val errsBefore = diags.count()
         packages.collectNames()
         decls.declareAll()
@@ -85,7 +81,7 @@ class Checker {
         }
         for (c in prog.classes) if (!c.isInstance()) body.checkDefaults(c)
         inheritance.verifyInferredOverrideReturns()
-        finishInstances()
+        finishInstances(body)
         errorChecks.finish()
         body.checkOverloadReturns()
         return diags.count() == errsBefore
@@ -97,7 +93,7 @@ class Checker {
 
     // Instances' inferred member types come from their definitions, which
     // are all checked now; lowering needs them all.
-    private fun finishInstances() {
+    private fun finishInstances(body: BodyChecker) {
         var i = 0
         while (i < instances.funs.size()) {
             val fn = instances.funs[i]
@@ -199,45 +195,6 @@ class Checker {
     fun substFor(c: ClassSym, t: SemType, loc: SourceLoc): SemType = instantiation.substFor(c, t, loc)
 
     fun substFor(fn: FunSym, t: SemType, loc: SourceLoc): SemType = instantiation.substFor(fn, t, loc)
-
-    // --- Type relations ---
-
-    fun boxes(from: SemType, to: SemType): Boolean = relations.boxes(from, to)
-
-    fun assignable(from: SemType, to: SemType): Boolean = relations.assignable(from, to)
-
-    fun join(aIn: SemType, bIn: SemType): SemType? = relations.join(aIn, bIn)
-
-    fun adapts(from: SemType, to: SemType): Boolean = relations.adapts(from, to)
-
-    fun narrowFact(f: Facts, v: VarSym, narrowed: SemType) {
-        relations.narrowFact(f, v, narrowed)
-    }
-
-    fun narrowNonNull(f: Facts, v: VarSym) {
-        relations.narrowNonNull(f, v)
-    }
-
-    fun intersectFacts(a: Facts, b: Facts): Facts = relations.intersectFacts(a, b)
-
-    // --- Members ---
-
-    fun findProp(c: ClassSym, name: String): PropSym? = members.findProp(c, name)
-
-    fun findMethod(c: ClassSym, name: String): FunSym? = members.findMethod(c, name)
-
-    fun findGenericMethodOwner(c: ClassSym, name: String): ClassSym? = members.findGenericMethodOwner(c, name)
-
-    fun primitiveClassWith(t: SemType, name: String): ClassSym? = members.primitiveClassWith(t, name)
-
-    fun paramTypes(fn: FunSym): ArrayList<SemType> = members.paramTypes(fn)
-
-    fun findByArity(c: ClassSym, name: String, arity: Int): FunSym? = members.findByArity(c, name, arity)
-
-    fun methodsNamed(c: ClassSym, name: String): ArrayList<Overload> = members.methodsNamed(c, name)
-    fun hasMethodNamed(c: ClassSym, name: String): Boolean = members.hasMethodNamed(c, name)
-
-    fun superClasses(c: ClassSym): ArrayList<ClassSym> = members.superClasses(c)
 
     // --- Equality ---
 

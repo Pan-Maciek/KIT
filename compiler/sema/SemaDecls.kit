@@ -274,11 +274,11 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         }
         if (overloaded) {
             if (simpleNameOf(fd.name) == "main") checker.error(fd.loc, "conflicting overloads: 'main' cannot be overloaded")
-            val key = checker.members.sigKey(checker.paramTypes(fn), fn.ownTypeParams)
+            val key = checker.members.sigKey(checker.members.paramTypes(fn), fn.ownTypeParams)
             for (other in set) {
                 // Overloads are in one module; `collectNames` reports the others.
                 if (prog.moduleOf(other.fileId) != prog.moduleOf(fn.fileId)) return
-                if (checker.members.sigKey(checker.paramTypes(other), other.ownTypeParams) == key) {
+                if (checker.members.sigKey(checker.members.paramTypes(other), other.ownTypeParams) == key) {
                     checker.error(fd.loc,
                         "conflicting overloads: function '${fd.name}' is already declared with these " +
                         "parameter types")
@@ -587,7 +587,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                     if (md.name !in c.genericMethods) c.genericMethods[md.name] = md
                     if (!inst) {
                         val def = checker.instantiation.declareGenericDef(md, c)
-                        if (declaredSigs.add("${md.name}(${checker.members.sigKey(checker.paramTypes(def), def.ownTypeParams)}")) {
+                        if (declaredSigs.add("${md.name}(${checker.members.sigKey(checker.members.paramTypes(def), def.ownTypeParams)}")) {
                             c.genericDefs.add(def)
                             if (virtual) c.virtualGenerics.add(def)
                         } else duplicateMethod(md, c)
@@ -599,7 +599,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 if (fn.name == "init") checker.error(md.loc,
                     "a method cannot be named 'init' in kit (the name is used by the constructor)")
                 // Substitution may make an instance's overloads equal; calls report that.
-                if (!declaredSigs.add("${fn.name}(${checker.members.sigKey(checker.paramTypes(fn), fn.ownTypeParams)}") && !inst) {
+                if (!declaredSigs.add("${fn.name}(${checker.members.sigKey(checker.members.paramTypes(fn), fn.ownTypeParams)}") && !inst) {
                     duplicateMethod(md, c)
                 } else {
                     c.methods.add(fn)
@@ -720,7 +720,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             checker.error(rtn.loc, "a constructor function of '${c.prettyName()}' returns '${c.prettyName()}', " +
                 "'${c.prettyName()}?' or 'E!${c.prettyName()}', not ${rt.name()}")
         }
-        if (!declaredSigs.add("constructor ${fn.name}(${checker.members.sigKey(checker.paramTypes(fn), fn.ownTypeParams)}") && !inst) {
+        if (!declaredSigs.add("constructor ${fn.name}(${checker.members.sigKey(checker.members.paramTypes(fn), fn.ownTypeParams)}") && !inst) {
             checker.error(md.loc, "conflicting overloads: constructor function '${md.name}' is already declared in " +
                 "'${c.prettyName()}' with these parameter types")
             return

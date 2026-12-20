@@ -395,7 +395,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                 if (ivs.name == "__equals" || (any != null && declaredSame(any, ivs.decl) != null)) continue
                 if (declaredSame(c, ivs.decl) != null) continue
                 val defaults = inheritedDefaults(c, ivs.decl)
-                if (defaults.size() < 2 || !seen.add(checker.members.sigKey(checker.paramTypes(ivs.decl),
+                if (defaults.size() < 2 || !seen.add(checker.members.sigKey(checker.members.paramTypes(ivs.decl),
                     ivs.decl.ownTypeParams) + ivs.decl.name)) {
                     continue
                 }
@@ -505,7 +505,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             } else if (ft.nullable) {
                 checker.error(d.loc, "'${d.field}' has type ${ft.name()}: '${t.prettyName()}' is delegated to a non-null " +
                     "value")
-            } else if (!checker.assignable(ft, t.type)) {
+            } else if (!checker.relations.assignable(ft, t.type)) {
                 checker.error(d.loc, "'${d.field}' has type ${ft.name()}, which is not a '${t.prettyName()}'")
             } else {
                 d.prop = p

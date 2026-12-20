@@ -205,8 +205,8 @@ class StmtChecker(val body: BodyChecker) {
                 elem = tc.errorT
             } else if (t.isKind(SemTypeKind.Class) && !t.nullable) {
                 val c = checker.classOf(t)!!
-                val sz = checker.findByArity(c, "size", 0)
-                val gt = checker.findByArity(c, "get", 1)
+                val sz = checker.members.findByArity(c, "size", 0)
+                val gt = checker.members.findByArity(c, "get", 1)
                 if (sz != null && sz.params.isEmpty() && body.ensureReturnType(sz,
                     startOf(iter)).isKind(SemTypeKind.Int) &&
                     gt != null && gt.params.size() == 1 && gt.params[0].type.isKind(SemTypeKind.Int)) {

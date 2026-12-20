@@ -14,7 +14,7 @@ class OverloadReturnCheck(val checker: Checker, val overloads: OverloadResolutio
             val set = checker.topLevel.overloads[name]!!
             if (set.size() < 2) continue
             val os = ArrayList<Overload>()
-            for (f in set) os.add(Overload(f, checker.paramTypes(f), null))
+            for (f in set) os.add(Overload(f, checker.members.paramTypes(f), null))
             checkReturnsOf(body, name, os)
         }
         for (c in prog.classes) {
@@ -24,7 +24,7 @@ class OverloadReturnCheck(val checker: Checker, val overloads: OverloadResolutio
             own.addAll(c.genericDefs)
             for (fn in own) {
                 if (!names.add(fn.name)) continue
-                val os = checker.methodsNamed(c, fn.name)
+                val os = checker.members.methodsNamed(c, fn.name)
                 if (os.size() > 1) checkReturnsOf(body, fn.name, os)
             }
         }
@@ -97,7 +97,7 @@ class OverloadReturnCheck(val checker: Checker, val overloads: OverloadResolutio
         out.add(shapeText(ret, hole))
         val c = checker.classOf(tc.nonNull(ret))
         if (c != null) {
-            for (s in checker.superClasses(c)) {
+            for (s in checker.members.superClasses(c)) {
                 if (s === c || s === prog.anyClass) continue
                 out.add(shapeText(if (ret.nullable) tc.nullable(s.type) else s.type, hole))
             }

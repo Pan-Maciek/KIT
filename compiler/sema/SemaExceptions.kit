@@ -63,7 +63,7 @@ internal class ExceptionChecker(private val body: BodyChecker) {
             e.mutates = e.mutates || clause.body.mutates
             if (t.isNothing()) continue
             val end = st.facts
-            joined = if (joined == null) end else checker.intersectFacts(joined, end)
+            joined = if (joined == null) end else checker.relations.intersectFacts(joined, end)
             if (used) {
                 val boxed = body.boxBranch(clause.body, t, expected)
                 result = if (allNothing) boxed else body.unify(result, boxed, clause.loc, "'try'")

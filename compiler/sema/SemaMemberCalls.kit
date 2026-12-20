@@ -138,12 +138,12 @@ class MemberCallChecker(val body: BodyChecker) {
         if (!base.isRef() && !rt.nullable) m.safe = false
         var c = checker.classOf(base)
         // A method std declares on a primitive; its builtin methods are below.
-        if (c == null && (!rt.nullable || m.safe)) c = checker.primitiveClassWith(base, m.name)
+        if (c == null && (!rt.nullable || m.safe)) c = checker.members.primitiveClassWith(base, m.name)
         val numeric = c?.numeric
         if (numeric != null && !rt.isError() && numericBuiltinName(tc, m.name))
             return checkNumericEnumCall(m, rt, c!!, numeric)
         if (c != null && !rt.isError()) {
-            val ms = checker.methodsNamed(c, m.name)
+            val ms = checker.members.methodsNamed(c, m.name)
             if (ms.size() > 1) {
                 val before = scopes.fnState().facts.copy()
                 val expHint = if (m.safe) null else expected
@@ -156,12 +156,12 @@ class MemberCallChecker(val body: BodyChecker) {
                 val res = if (r.argsChecked) body.calls.checkCheckedArgs(m.nameLoc, m.args, ofn.params, ofn.name,
                     tc.unitT)
                           else body.calls.checkArgsList(m.nameLoc, m.args, ofn.params, ofn.name, tc.unitT)
-                if (m.safe) scopes.fnState().facts = checker.intersectFacts(before, scopes.fnState().facts)
+                if (m.safe) scopes.fnState().facts = checker.relations.intersectFacts(before, scopes.fnState().facts)
                 for (a in m.args) if (a.mutates) m.mutates = true
                 val ret = body.ensureReturnType(ofn, m.nameLoc)
                 return finishMemberCall(m, rt, res, ret)
             }
-            val gmOwner = checker.findGenericMethodOwner(c, m.name)
+            val gmOwner = checker.members.findGenericMethodOwner(c, m.name)
             if (gmOwner != null) {
                 val tpl = gmOwner.genericMethods[m.name]!!
                 body.names.checkMemberAccess(gmOwner, tpl.isPrivate, tpl.name, m.nameLoc)
@@ -171,7 +171,7 @@ class MemberCallChecker(val body: BodyChecker) {
                 val expHint = if (m.safe) null else expected
                 val tr = body.genericCall.resolveOrInferTypeArgs(body, tpl.name, m.nameLoc, tpl.typeParams, pnodes,
                     tpl.retType, null, m.typeArgs, m.args, expHint, gmOwner.typeEnv, null)
-                if (m.safe) scopes.fnState().facts = checker.intersectFacts(before, scopes.fnState().facts)
+                if (m.safe) scopes.fnState().facts = checker.relations.intersectFacts(before, scopes.fnState().facts)
                 val targs = tr.args ?: return tc.errorT
                 val gfn = checker.instantiateFun(tpl, gmOwner, targs, m.nameLoc) ?: return tc.errorT
                 m.fn = gfn
@@ -179,15 +179,15 @@ class MemberCallChecker(val body: BodyChecker) {
                 val res = if (tr.argsChecked) body.calls.checkCheckedArgs(m.nameLoc, m.args, gfn.params, gfn.name,
                     tc.unitT)
                           else body.calls.checkArgsList(m.nameLoc, m.args, gfn.params, gfn.name, tc.unitT)
-                if (m.safe && !tr.argsChecked) scopes.fnState().facts = checker.intersectFacts(before,
+                if (m.safe && !tr.argsChecked) scopes.fnState().facts = checker.relations.intersectFacts(before,
                     scopes.fnState().facts)
                 for (a in m.args) if (a.mutates) m.mutates = true
                 val ret = body.ensureReturnType(gfn, m.nameLoc)
                 return finishMemberCall(m, rt, res, ret)
             }
-            val fn = checker.findMethod(c, m.name)
+            val fn = checker.members.findMethod(c, m.name)
             if (fn == null) {
-                val prop = checker.findProp(c, m.name)
+                val prop = checker.members.findProp(c, m.name)
                 if (prop != null) {
                     body.names.checkPropAccess(prop, m.nameLoc)
                     val pt = body.ensureType(prop, m.nameLoc)
@@ -209,7 +209,7 @@ class MemberCallChecker(val body: BodyChecker) {
                         m.closureType = pt
                         val before = scopes.fnState().facts.copy()
                         val res = body.calls.checkFuncCallArgs(m.nameLoc, m.args, pt, m.name)
-                        if (m.safe) scopes.fnState().facts = checker.intersectFacts(before, scopes.fnState().facts)
+                        if (m.safe) scopes.fnState().facts = checker.relations.intersectFacts(before, scopes.fnState().facts)
                         return finishMemberCall(m, rt, res, res)
                     }
                     for (a in m.args) body.checkExpr(a)
@@ -226,7 +226,7 @@ class MemberCallChecker(val body: BodyChecker) {
             m.dispatchOwner = c
             val before = scopes.fnState().facts.copy()
             val res = body.calls.checkArgsList(m.nameLoc, m.args, fn.params, fn.name, tc.unitT)
-            if (m.safe) scopes.fnState().facts = checker.intersectFacts(before, scopes.fnState().facts)
+            if (m.safe) scopes.fnState().facts = checker.relations.intersectFacts(before, scopes.fnState().facts)
             for (a in m.args) if (a.mutates) m.mutates = true
             val ret = body.ensureReturnType(fn, m.nameLoc)
             return finishMemberCall(m, rt, res, ret)
@@ -239,7 +239,7 @@ class MemberCallChecker(val body: BodyChecker) {
             m.closureType = base
             val before = scopes.fnState().facts.copy()
             val res = body.calls.checkFuncCallArgs(m.nameLoc, m.args, base, "invoke")
-            if (m.safe) scopes.fnState().facts = checker.intersectFacts(before, scopes.fnState().facts)
+            if (m.safe) scopes.fnState().facts = checker.relations.intersectFacts(before, scopes.fnState().facts)
             if (rt.isNothing()) return tc.nothingT
             return finishMemberCall(m, rt, res, res)
         }
@@ -322,7 +322,7 @@ class MemberCallChecker(val body: BodyChecker) {
             body.checkExpr(a, if (flagOp) pt else null)
             if (a.mutates) m.mutates = true
         }
-        if (before != null) scopes.fnState().facts = checker.intersectFacts(before, scopes.fnState().facts)
+        if (before != null) scopes.fnState().facts = checker.relations.intersectFacts(before, scopes.fnState().facts)
         if (rejectNullableReceiver(m, rt)) return tc.errorT
         if (flagOp && !numeric.isFlags) {
             checker.error(m.nameLoc, "'$n' is only defined for 'enum flags', not for the enum '${c.name}'")

@@ -372,13 +372,13 @@ class BodyChecker {
 
     internal fun require(e: Expr, want: SemType): Boolean {
         val t = e.type
-        if (checker.assignable(t, want) || tuples.retarget(e, want)) return true
-        if (checker.adapts(t, want)) {  // converted where it is lowered
+        if (checker.relations.assignable(t, want) || tuples.retarget(e, want)) return true
+        if (checker.relations.adapts(t, want)) {  // converted where it is lowered
             e.adaptFrom = t
             e.type = want
             return true
         }
-        if (checker.boxes(t, want)) {  // boxed where it is lowered
+        if (checker.relations.boxes(t, want)) {  // boxed where it is lowered
             e.unboxed = t
             e.type = if (t.nullable) want else tc.nonNull(want)
             return true
@@ -390,7 +390,7 @@ class BodyChecker {
     }
 
     internal fun unify(a: SemType, b: SemType, loc: SourceLoc, what: String): SemType {
-        val j = checker.join(a, b)
+        val j = checker.relations.join(a, b)
         if (j != null) {
             return j
         }
@@ -601,7 +601,7 @@ class BodyChecker {
     // The type of an `if`, `when` or `?:` branch: a struct where `Any` is
     // expected is boxed there, so it can join the other branches.
     internal fun boxBranch(body: Expr, t: SemType, expected: SemType?): SemType {
-        if (expected == null || !(checker.boxes(t, expected) || checker.adapts(t, expected))) return t
+        if (expected == null || !(checker.relations.boxes(t, expected) || checker.relations.adapts(t, expected))) return t
         require(body, expected)
         return body.type
     }

@@ -12,27 +12,27 @@ private class OverloadMatcher(val checker: Checker, val own: ArrayList<TypeParam
 
     fun accepts(pattern: SemType, actual: SemType, top: Boolean): Boolean {
         if (actual.isError() || actual.isNothing()) return true
-        if (top && (checker.boxes(actual, pattern) || checker.adapts(actual, pattern))) return true
+        if (top && (checker.relations.boxes(actual, pattern) || checker.relations.adapts(actual, pattern))) return true
         if (pattern is ParamType) {
             if (pattern.tp in own) {
                 if (actual.isKind(SemTypeKind.Null)) return true
                 val a = if (pattern.nullable) tc.nonNull(actual) else actual
                 if (!a.hasValue()) return false
                 val prior = bind[pattern.tp]
-                if (prior != null) return a === prior || (top && checker.assignable(a, prior))
+                if (prior != null) return a === prior || (top && checker.relations.assignable(a, prior))
                 bind[pattern.tp] = a
                 val bound = pattern.tp.bound
                 return bound == null || accepts(bound, a, true)
             }
         }
-        if (!mentionsTypeParams(pattern, own)) return if (top) checker.assignable(actual, pattern) else actual === pattern
+        if (!mentionsTypeParams(pattern, own)) return if (top) checker.relations.assignable(actual, pattern) else actual === pattern
         if (actual.nullable && !pattern.nullable) return false
         val a = tc.nonNull(actual)
         if (pattern is ClassType) {
             // An error set that mentions an error parameter takes any error set.
             if (mentionsErrors(pattern, own)) return isErrorType(a)
             val ac = checker.classOf(a) ?: return false
-            for (s in checker.superClasses(ac)) {
+            for (s in checker.members.superClasses(ac)) {
                 if (sameDefinition(pattern.cls, s)) return matchTypes(pattern.cls.typeArgs, s.typeArgs)
             }
             return false
@@ -46,7 +46,7 @@ private class OverloadMatcher(val checker: Checker, val own: ArrayList<TypeParam
     override fun matchErrors(pattern: SemType?, actual: SemType?, adapt: Boolean): Boolean {
         if (pattern == null) return actual == null || (adapt && isEmptyErrorSet(actual))
         if (actual == null) return adapt
-        return mentionsErrors(pattern, own) || checker.assignable(actual, pattern)
+        return mentionsErrors(pattern, own) || checker.relations.assignable(actual, pattern)
     }
 }
 

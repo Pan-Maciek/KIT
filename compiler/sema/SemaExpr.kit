@@ -114,7 +114,7 @@ class ExprChecker(val body: BodyChecker) {
         }
         if (b.op == BinaryOp.AndAnd || b.op == BinaryOp.OrOr) {
             val fl = body.branches.checkCondFlow(b)
-            scopes.fnState().facts = checker.intersectFacts(fl.t, fl.f)
+            scopes.fnState().facts = checker.relations.intersectFacts(fl.t, fl.f)
             return b.type
         }
         if (b.op == BinaryOp.In || b.op == BinaryOp.NotIn) {
@@ -148,7 +148,7 @@ class ExprChecker(val body: BodyChecker) {
 
     internal fun checkChain(e: ChainExpr): SemType {
         val fl = body.branches.checkCondFlow(e)
-        scopes.fnState().facts = checker.intersectFacts(fl.t, fl.f)
+        scopes.fnState().facts = checker.relations.intersectFacts(fl.t, fl.f)
         return e.type
     }
 
@@ -201,7 +201,7 @@ class ExprChecker(val body: BodyChecker) {
         else e.type = tc.boolT
 
         val all = scopes.fnState().facts.copy()
-        return (all, checker.intersectFacts(sure, all))
+        return (all, checker.relations.intersectFacts(sure, all))
     }
 
     private fun isUpward(op: BinaryOp): Boolean = op == BinaryOp.Lt || op == BinaryOp.Le
@@ -257,7 +257,7 @@ class ExprChecker(val body: BodyChecker) {
         if (t.isNothing()) return tc.nothingT
         if (t.isKind(SemTypeKind.Null)) return tc.nothingT
         val v = localOf(e.operand)
-        if (v != null) checker.narrowNonNull(scopes.fnState().facts, v)
+        if (v != null) checker.relations.narrowNonNull(scopes.fnState().facts, v)
         return tc.nonNull(t)
     }
 
@@ -265,7 +265,7 @@ class ExprChecker(val body: BodyChecker) {
         var lt = body.checkExpr(e.lhs, if (expected != null) tc.nullable(expected) else null)
         // An `Int?` or `P?` where `Any` is wanted is boxed first, keeping null.
         // (Also when a smart cast has made it non-null.)
-        if (expected != null && !lt.isKind(SemTypeKind.Null) && checker.boxes(tc.nonNull(lt), expected)) {
+        if (expected != null && !lt.isKind(SemTypeKind.Null) && checker.relations.boxes(tc.nonNull(lt), expected)) {
             body.require(e.lhs, if (lt.nullable) tc.nullable(expected) else expected)
             lt = e.lhs.type
         }
@@ -277,9 +277,9 @@ class ExprChecker(val body: BodyChecker) {
         if (rt.isNothing()) {
             scopes.fnState().facts = afterLhs
             val v = localOf(e.lhs)
-            if (v != null) checker.narrowNonNull(scopes.fnState().facts, v)
+            if (v != null) checker.relations.narrowNonNull(scopes.fnState().facts, v)
         } else {
-            scopes.fnState().facts = checker.intersectFacts(afterLhs, scopes.fnState().facts)
+            scopes.fnState().facts = checker.relations.intersectFacts(afterLhs, scopes.fnState().facts)
         }
         if (lt.isError() || rt.isError()) return tc.errorT
         if (lt.isNothing()) return lt
@@ -292,7 +292,7 @@ class ExprChecker(val body: BodyChecker) {
 
     private fun boxOperand(operand: Expr, t: SemType): SemType {
         val v = localOf(operand)
-        if (t.nullable || v == null || !checker.boxes(t, v.type)) return t
+        if (t.nullable || v == null || !checker.relations.boxes(t, v.type)) return t
         operand.type = v.type
         return v.type
     }
@@ -313,7 +313,7 @@ class ExprChecker(val body: BodyChecker) {
             return tc.errorT
         }
         if (!tt.nullable && (tt.kind == SemTypeKind.Struct || tt.isPrimitiveKind())) {  // the box is tested
-            if (!checker.boxes(tt, ot)) {
+            if (!checker.relations.boxes(tt, ot)) {
                 checker.error(loc, "incompatible types: ${ot.name()} is never ${tt.name()}")
                 return tc.errorT
             }
@@ -355,7 +355,7 @@ class ExprChecker(val body: BodyChecker) {
         e.mutates = e.operand.mutates
         var ot = st
         val v0 = localOf(e.operand)
-        if (v0 != null && !st.nullable && checker.boxes(st, v0.type)) ot = v0.type
+        if (v0 != null && !st.nullable && checker.relations.boxes(st, v0.type)) ot = v0.type
         val tt = checker.resolveTestType(e.target, ot)
         e.targetType = tt
         // A statically known integer, also by a smart cast, has no box to test: convert its value.
@@ -372,7 +372,7 @@ class ExprChecker(val body: BodyChecker) {
         }
         if (!e.safe && !tt.nullable) {
             val v = localOf(e.operand)
-            if (v != null) checker.narrowFact(scopes.fnState().facts, v, tt)
+            if (v != null) checker.relations.narrowFact(scopes.fnState().facts, v, tt)
         }
         return if (e.safe) tc.nullable(tt) else tt
     }

@@ -103,7 +103,7 @@ class GenericTypeInference(val checker: Checker) {
         val rest = tc.erasedUnion(root, members, params)
         val prev = inferred[target]
         if (prev == null) inferred[target] = rest
-        else inferred[target] = checker.join(prev, rest) ?: prev
+        else inferred[target] = checker.relations.join(prev, rest) ?: prev
     }
 
     fun unifyTypePattern(
@@ -118,7 +118,7 @@ class GenericTypeInference(val checker: Checker) {
             if (prev == null) {
                 inferred[pat.name] = cand
             } else {
-                val j = checker.join(prev, cand)
+                val j = checker.relations.join(prev, cand)
                 if (j != null) inferred[pat.name] = j
             }
             return

@@ -4,9 +4,8 @@
 import kit.collection.*
 import kit.core.*
 
-class TypeRelations(val checker: Checker) {
-    private val prog: Program = checker.prog
-    private val tc: TypeContext = checker.prog.types
+class TypeRelations(private val prog: Program) {
+    private val tc: TypeContext = prog.types
 
     private fun isSubtypeClass(sub: ClassSym, sup: ClassSym): Boolean {
         if (sub === sup) return true

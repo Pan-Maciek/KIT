@@ -59,8 +59,7 @@ layout metadata and padding-aware equality and hashing. Run
 
 ## Overloads and generics
 
-[Checker.methodsNamed](../compiler/sema/Sema.kit) delegates to
-[MemberLookup.methodsNamed](../compiler/sema/SemaMembers.kit), which collects methods.
+[MemberLookup.methodsNamed](../compiler/sema/SemaMembers.kit) collects methods.
 [GenericCall.chooseOverload](../compiler/sema/GenericCall.kit) checks visibility,
 arguments and ambiguity; [OverloadResolution](../compiler/sema/OverloadResolution.kit)
 owns `applicable`, `fits` and signature formatting.

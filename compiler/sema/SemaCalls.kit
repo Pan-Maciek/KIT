@@ -152,7 +152,7 @@ class CallChecker(val body: BodyChecker) {
         var fn: FunSym? = null
         var implicitThis = false
         if (cls != null) {
-            val ms = checker.methodsNamed(cls, c.callee)
+            val ms = checker.members.methodsNamed(cls, c.callee)
             if (ms.size() > 1) {
                 val r = body.genericCall.chooseOverload(body, c.callee, c.loc, c.typeArgs, c.args, ms,
                     expected) ?: return tc.errorT
@@ -160,7 +160,7 @@ class CallChecker(val body: BodyChecker) {
                 scopes.captureThis()
                 return finishGenericCall(c, r.fn, true, r.argsChecked)
             }
-            val gmOwner = checker.findGenericMethodOwner(cls, c.callee)
+            val gmOwner = checker.members.findGenericMethodOwner(cls, c.callee)
             if (gmOwner != null) {
                 val tpl = gmOwner.genericMethods[c.callee]!!
                 body.names.checkMemberAccess(gmOwner, tpl.isPrivate, tpl.name, c.loc)
@@ -173,13 +173,13 @@ class CallChecker(val body: BodyChecker) {
                 val inst = checker.instantiateFun(tpl, gmOwner, targs, c.loc)
                 return finishGenericCall(c, inst, true, tr.argsChecked)
             }
-            val m = checker.findMethod(cls, c.callee)
+            val m = checker.members.findMethod(cls, c.callee)
             if (m != null) {
                 fn = m
                 implicitThis = true
                 scopes.captureThis()
             } else {
-                val prop = checker.findProp(cls, c.callee)
+                val prop = checker.members.findProp(cls, c.callee)
                 if (prop != null) {
                     val pt = body.ensureType(prop, c.loc)
                     if (c.typeArgs.isEmpty() && body.operators.has(pt, "invoke")) {
@@ -204,7 +204,7 @@ class CallChecker(val body: BodyChecker) {
             val set = checker.topLevel.overloads[calleeKey]
             if (set != null && set.size() > 1) {
                 val cands = ArrayList<Overload>()
-                for (f in set) cands.add(Overload(f, checker.paramTypes(f), null))
+                for (f in set) cands.add(Overload(f, checker.members.paramTypes(f), null))
                 val r = body.genericCall.chooseOverload(body, c.callee, c.loc, c.typeArgs, c.args, cands,
                     expected) ?: return tc.errorT
                 checker.checkTopAccess(r.fn.fileId, r.fn.isPrivate, r.fn.name, c.loc)
@@ -305,7 +305,7 @@ class CallChecker(val body: BodyChecker) {
         }
         for (a in c.args) body.checkExpr(a)
         val built = scopes.constructing()
-        if (locV != null || (cls != null && checker.findProp(cls, c.callee) != null) || g != null)
+        if (locV != null || (cls != null && checker.members.findProp(cls, c.callee) != null) || g != null)
             checker.error(c.loc, "'${c.callee}' is not a function")
         else if (built == null || !body.ctors.rejectMember(built, c.callee, c.loc))
             checker.error(c.loc, "unresolved reference '${c.callee}'")

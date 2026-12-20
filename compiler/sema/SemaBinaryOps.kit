@@ -74,7 +74,7 @@ class BinaryOpTypeRules(val checker: Checker) {
             val withNull = lt.isKind(SemTypeKind.Null) || rt.isKind(SemTypeKind.Null)
             val lb = tc.nonNull(lt)
             val rb = tc.nonNull(rt)
-            val refCompat = withNull || lb === rb || checker.assignable(lb, rb) || checker.assignable(rb, lb) ||
+            val refCompat = withNull || lb === rb || checker.relations.assignable(lb, rb) || checker.relations.assignable(rb, lb) ||
                 (lb is ClassType && rb is ClassType && (lb.cls.isInterface || rb.cls.isInterface))
             val equals = b.op == BinaryOp.Eq || b.op == BinaryOp.Ne
             if (!equals && !withNull && (tupleClass(lb) != null || tupleClass(rb) != null)) {

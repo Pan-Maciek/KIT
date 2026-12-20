@@ -358,7 +358,7 @@ class ErrorChecker(val checker: Checker) {
         scopes.popScope()
         // What holds afterwards holds on success and after every branch that goes on.
         scopes.fnState().facts = if (t.isNothing()) before
-                                 else checker.intersectFacts(before, scopes.fnState().facts)
+                                 else checker.relations.intersectFacts(before, scopes.fnState().facts)
         e.mutates = e.mutates || handler.mutates
     }
 
@@ -369,7 +369,7 @@ class ErrorChecker(val checker: Checker) {
     private fun isErrorValue(t: SemType, ok: SemType?): Boolean {
         if (!isErrorType(t) || t.nullable) return false
         if (ok == null) return true
-        return !isErrorType(ok) || (!checker.assignable(t, ok) && !checker.adapts(t, ok))
+        return !isErrorType(ok) || (!checker.relations.assignable(t, ok) && !checker.relations.adapts(t, ok))
     }
 
     // `v`, already checked, is returned: if it is an error of a fallible body,

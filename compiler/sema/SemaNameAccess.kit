@@ -67,7 +67,7 @@ class NameChecker(val body: BodyChecker) {
         // A `constructor fun` and a field initializer have no `this`: the members are not in scope.
         val cc = scopes.memberScope()
         if (cc != null) {
-            val prop = checker.findProp(cc, n.name)
+            val prop = checker.members.findProp(cc, n.name)
             if (prop != null) {
                 scopes.captureThis()
                 n.prop = prop
@@ -99,7 +99,7 @@ class NameChecker(val body: BodyChecker) {
             return ct.type
         }
         if (nKey in checker.topLevel.funs || nKey in checker.topLevel.genericFuns ||
-            (cc2 != null && (checker.findMethod(cc2, n.name) != null || n.name in cc2.genericMethods))) {
+            (cc2 != null && (checker.members.findMethod(cc2, n.name) != null || n.name in cc2.genericMethods))) {
             checker.error(n.loc, "function '${n.name}' cannot be used as a value (call it with '()')")
         } else if (ct != null) {
             if (ct.isEnum)
@@ -155,7 +155,7 @@ class NameChecker(val body: BodyChecker) {
         val first = firstName(e)
         if (scopes.lookupLocal(first) != null) return false
         val cc = scopes.memberScope()
-        if (cc != null && (first in cc.propsByName || checker.findMethod(cc, first) != null)) return false
+        if (cc != null && (first in cc.propsByName || checker.members.findMethod(cc, first) != null)) return false
         val k = checker.topKey(first, e.loc)
         return !(k in checker.topLevel.globals || k in checker.topLevel.classes ||
             k in checker.topLevel.funs ||
@@ -275,13 +275,13 @@ class NameChecker(val body: BodyChecker) {
             m.builtin = Builtin.StringLength
             t = tc.intT
         } else if (c != null) {
-            val prop = checker.findProp(c, m.name)
+            val prop = checker.members.findProp(c, m.name)
             if (prop != null) {
                 m.prop = prop
                 body.noteInlineRef(m, prop)
                 checkPropAccess(prop, m.nameLoc)
                 t = body.ensureType(prop, m.nameLoc)
-            } else if (checker.findMethod(c, m.name) != null) {
+            } else if (checker.members.findMethod(c, m.name) != null) {
                 checker.error(m.nameLoc, "'${m.name}' is a method; call it with '()'")
                 return tc.errorT
             }

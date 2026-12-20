@@ -103,10 +103,10 @@ class LambdaChecker(val body: BodyChecker) {
                     (lam.body.stmts.last() as ExprStmt).expr else null
                 if (last != null && checker.errorChecks.checkErrorReturn(body, last, expRet)) {
                     // goes out on the error channel
-                } else if ((checker.boxes(bodyRet, expRet) || checker.adapts(bodyRet, expRet)) && last != null) {
+                } else if ((checker.relations.boxes(bodyRet, expRet) || checker.relations.adapts(bodyRet, expRet)) && last != null) {
                     body.require(last, expRet)
                     lam.body.type = last.type  // computed from the value before the conversion
-                } else if (!checker.assignable(bodyRet, expRet)) {
+                } else if (!checker.relations.assignable(bodyRet, expRet)) {
                     val errLoc = if (!lam.body.stmts.isEmpty() && lam.body.stmts.last() is ExprStmt)
                                      startOf((lam.body.stmts.last() as ExprStmt).expr)
                                  else lam.body.rbrace

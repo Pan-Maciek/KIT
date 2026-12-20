@@ -91,7 +91,7 @@ class AssignChecker(val body: BodyChecker) {
             }
             val cc = scopes.memberScope()
             if (cc != null) {
-                val prop = checker.findProp(cc, target.name)
+                val prop = checker.members.findProp(cc, target.name)
                 if (prop != null) {
                     scopes.captureThis()
                     target.prop = prop
@@ -165,7 +165,7 @@ class AssignChecker(val body: BodyChecker) {
             }
             val c = checker.classOf(rt)
             if (c != null) {
-                val prop = checker.findProp(c, target.name)
+                val prop = checker.members.findProp(c, target.name)
                 if (prop == null) {
                     checker.error(target.nameLoc, "unresolved reference '${target.name}' on ${rt.name()}")
                     return (null, null)

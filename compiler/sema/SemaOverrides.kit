@@ -73,7 +73,7 @@ class OverrideRules(val checker: Checker) {
         val lc = checker.classOf(lb)
         if (lc != null && lc.isErrorType()) return null  // errors cannot declare `equals`
         val q = if (lc != null) lc.equality else null
-        if (q != null) return Equality(q, lc, !checker.assignable(rb, q.params[0].type))
+        if (q != null) return Equality(q, lc, !checker.relations.assignable(rb, q.params[0].type))
         // The object may be of a class that declares `equals`.
         val open = lc != null && (lc === prog.anyClass || lc.isInterface)
         return if (open) Equality(null, null, false) else null
@@ -106,7 +106,7 @@ class OverrideRules(val checker: Checker) {
             // Inherited from an interface: Any's identity hash would not match it.
             val top = prog.anyClass
             if (base != null && top != null && !c.isInterface) {
-                val h = checker.findByArity(c, "hashCode", 0)
+                val h = checker.members.findByArity(c, "hashCode", 0)
                 if (h != null && h.owner === top) {
                     checker.error(c.decl.loc, "'${c.prettyName()}' has 'operator fun equals' and needs 'hashCode()'")
                 }
@@ -177,7 +177,7 @@ class OverrideRules(val checker: Checker) {
             }
             var own = 0
             for (other in all) if (other.name == fn.name) own++
-            val mangled = "${fn.name}\$${checker.members.sigKey(checker.paramTypes(fn), fn.ownTypeParams)}"
+            val mangled = "${fn.name}\$${checker.members.sigKey(checker.members.paramTypes(fn), fn.ownTypeParams)}"
             if (base != null && (fn.ownTypeParams.isEmpty() || fn.isGenericVirtual())) {
                 fn.slotName = base.slotName
             } else if (own > 1 || inherited) {

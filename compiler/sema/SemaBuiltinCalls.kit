@@ -142,7 +142,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
                 } else if (joined == null) {
                     joined = t
                 } else {
-                    val j = checker.join(joined, t)
+                    val j = checker.relations.join(joined, t)
                     if (j != null) {
                         joined = j
                     } else {
@@ -241,7 +241,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
             }
             val hc = checker.classOf(base)
             if (hc != null) {
-                val hm = checker.findByArity(hc, "hashCode", 0)
+                val hm = checker.members.findByArity(hc, "hashCode", 0)
                 if (hm != null && hm.params.isEmpty()) {
                     val hr = body.ensureReturnType(hm, c.loc)
                     if (hr.isKind(SemTypeKind.ULong) && (!hm.isPrivate || scopes.curClass() === hm.owner)) {
