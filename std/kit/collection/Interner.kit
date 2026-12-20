@@ -1,0 +1,57 @@
+package kit.collection
+
+import kit.core.*
+
+/// Assigns each distinct value a dense index in first-interned order.
+///
+/// Values are compared with `==` and `hashCode()`; do not mutate a value while
+/// it is interned. Index lookup for a value is O(1).
+class Interner<T> {
+    private val indices = HashMap<T, Int>()
+    private val items = ArrayList<T>()
+
+    /// The number of interned values.
+    fun size(): Int = items.size()
+
+    /// Whether no value has been interned.
+    fun isEmpty(): Boolean = items.isEmpty()
+
+    /// Whether at least one value has been interned.
+    fun isNotEmpty(): Boolean = !isEmpty()
+
+    /// Returns the index of `value`, adding it when it is not interned yet.
+    fun intern(value: T): Int {
+        val existing = indices[value]
+        if (existing != null) return existing
+        val index = items.size()
+        items.add(value)
+        indices[value] = index
+        return index
+    }
+
+    /// The index of `value`, or -1 when `value` is not interned.
+    fun indexOf(value: T): Int = indices[value] ?: -1
+
+    /// Whether `value` is interned. Same as `value in interner`.
+    operator fun contains(value: T): Boolean = indices.containsKey(value)
+
+    /// The value at `index`. Fails with IndexOutOfBoundsException when `index`
+    /// is out of range.
+    operator fun get(index: Int): T {
+        if (index !in 0..<items.size()) indexOutOfBounds(index, items.size())
+        return items[index]
+    }
+
+    /// The interned values in index order.
+    fun toList(): List<T> {
+        val out = ArrayList<T>.withCapacity(items.size())
+        for (i in 0..<items.size()) out.add(items[i])
+        return out
+    }
+
+    /// Removes every interned value.
+    fun clear() {
+        indices.clear()
+        items.clear()
+    }
+}

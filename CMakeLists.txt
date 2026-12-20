@@ -371,7 +371,7 @@ kit_k_test(kit_std_console_run "6 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOUR
 kit_k_test(kit_std_console_completion "15 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleCompletionTest.kit)
 kit_k_test(kit_std_console_completion_gc_stress "15 passed, 0 failed\n$" test --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdConsoleCompletionTest.kit)
 kit_k_test(kit_std_preconditions "5 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdPreconditionTest.kit)
-kit_k_test(kit_std_api "12 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdApiTest.kit)
+kit_k_test(kit_std_api "14 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdApiTest.kit)
 kit_k_test(kit_std_json "30 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdJsonTest.kit)
 kit_k_test(kit_std_toml "2 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdTomlTest.kit)
 kit_k_test(kit_std_zip "4 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdZipTest.kit)

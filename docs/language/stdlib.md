@@ -96,6 +96,12 @@ done yet.
   `topK` / `bottomK`. `get` gives 0 for an absent key.
 - **`Grid<T>`**: a fixed rectangular 2D array with `width`, `height`, `size`, `inBounds`, `fill`, and
   bounds-checked `grid[row, col]` get and set.
+- **`BitSet`**: a fixed-capacity packed set of non-negative `Int` indices. `capacity`, `size`,
+  `isEmpty` / `isNotEmpty`, `x in bits`, `add`, `remove`, `clear`, `toList` (set bits ascending),
+  and in-place `unionWith`, `intersectWith`, `andNot` (same capacity required).
+- **`Interner<T>`**: assigns each distinct value a dense index in first-interned order. `intern(value)`,
+  `indexOf(value)` (-1 when absent), `x in interner`, `get(index)` / `interner[index]`, `size`,
+  `isEmpty` / `isNotEmpty`, `toList` (index order) and `clear`. Values use `==` and `hashCode()`.
 - **`Result<T, error E>`**: a fallible call's outcome as a value. `resultOf { try f() }` runs a function and
   keeps its result or its error; `resultOk(value)` and `resultErr(e)` build one directly. Members: `isOk()`,
   `isError()`, `valueOrNull()`, `errorOrNull()` and `unwrap()` (fails with the stored error). A success

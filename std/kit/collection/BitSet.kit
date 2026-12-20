@@ -1,0 +1,119 @@
+package kit.collection
+
+import kit.core.*
+
+/// A fixed-capacity set of non-negative `Int` indices stored as packed bits.
+///
+/// Bit `i` is in the set when it is set and `i in 0..<capacity`. Membership is
+/// O(1) and iteration visits bits in ascending order. `unionWith`,
+/// `intersectWith` and `andNot` require two sets with the same capacity.
+class BitSet {
+    private val words: Array<ULong>
+    private var count: Int = 0
+
+    /// The number of bit positions the set can hold.
+    val capacity: Int
+
+    /// Creates an empty set with `capacity` bit positions.
+    constructor fun new(capacity: Int): BitSet {
+        require(capacity >= 0, "negative bitset capacity")
+        return BitSet { capacity = capacity, words = Array<ULong>((capacity + 63) / 64) }
+    }
+
+    /// The number of set bits.
+    fun size(): Int = count
+
+    /// Whether no bits are set.
+    fun isEmpty(): Boolean = count == 0
+
+    /// Whether at least one bit is set.
+    fun isNotEmpty(): Boolean = !isEmpty()
+
+    private fun checkBit(bit: Int) {
+        if (bit !in 0..<capacity) indexOutOfBounds(bit, capacity)
+    }
+
+    /// Whether `bit` is set; false for an index outside `0..<capacity`.
+    operator fun contains(bit: Int): Boolean {
+        if (bit !in 0..<capacity) return false
+        return words[bit / 64] and (1uL shl bit % 64) != 0uL
+    }
+
+    /// Sets `bit`; returns true when it was not set before. Fails with
+    /// IndexOutOfBoundsException when `bit` is outside `0..<capacity`.
+    fun add(bit: Int): Boolean {
+        checkBit(bit)
+        val word = bit / 64
+        val mask = 1uL shl bit % 64
+        if (words[word] and mask != 0uL) return false
+        words[word] = words[word] or mask
+        count++
+        return true
+    }
+
+    /// Clears `bit`; returns true when it was set before. An index outside
+    /// `0..<capacity` is absent and returns false.
+    fun remove(bit: Int): Boolean {
+        if (bit !in 0..<capacity) return false
+        val word = bit / 64
+        val mask = 1uL shl bit % 64
+        if (words[word] and mask == 0uL) return false
+        words[word] = words[word] xor mask
+        count--
+        return true
+    }
+
+    /// Clears every bit.
+    fun clear() {
+        for (i in 0..<words.size) words[i] = 0uL
+        count = 0
+    }
+
+    /// The set bits in ascending order.
+    fun toList(): List<Int> {
+        val out = ArrayList<Int>.withCapacity(count)
+        for (w in 0..<words.size) {
+            var word = words[w]
+            while (word != 0uL) {
+                val bit = w * 64 + word.trailingZeros()
+                if (bit < capacity) out.add(bit)
+                word = word and word - 1uL
+            }
+        }
+        return out
+    }
+
+    private fun requireSameCapacity(other: BitSet) {
+        require(other.capacity == capacity, "bitsets differ in capacity")
+    }
+
+    /// Sets every bit that is set in `other`.
+    fun unionWith(other: BitSet) {
+        requireSameCapacity(other)
+        for (i in 0..<words.size) {
+            val merged = words[i] or other.words[i]
+            count += (merged xor words[i]).popcount()
+            words[i] = merged
+        }
+    }
+
+    /// Clears every bit that is not set in `other`.
+    fun intersectWith(other: BitSet) {
+        requireSameCapacity(other)
+        for (i in 0..<words.size) {
+            val kept = words[i] and other.words[i]
+            count -= (words[i] xor kept).popcount()
+            words[i] = kept
+        }
+    }
+
+    /// Clears every bit that is set in `other`.
+    fun andNot(other: BitSet) {
+        requireSameCapacity(other)
+        for (i in 0..<words.size) {
+            val removed = words[i] and other.words[i]
+            words[i] = words[i] xor removed
+            count -= removed.popcount()
+        }
+    }
+}
