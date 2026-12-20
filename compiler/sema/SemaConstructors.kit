@@ -174,7 +174,6 @@ class ConstructorChecker(val body: BodyChecker) {
         val c = ctor.owner!!
         val layout = c.packedLayout
         val fields = ArrayList<Int>()
-        val used = BitSet(ctor.params.size())
         var named = false
         var bad = false
         var exits = false
@@ -200,7 +199,7 @@ class ConstructorChecker(val body: BodyChecker) {
             if (t.isNothing()) exits = true
             if (param == null) continue
             if (!body.require(arg, param.type)) bad = true
-            if (!used.set(field)) {
+            if (field in fields) {
                 checker.error(startOf(arg), "packed field '${param.name}' is initialized more than once")
                 bad = true
             } else if (layout != null) {
