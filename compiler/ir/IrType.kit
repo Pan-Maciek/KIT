@@ -4,7 +4,6 @@
 
 import kit.collection.*
 import kit.core.*
-import kit.text.*
 
 // Common IR primitives and refs used as register types in lowering.
 object IrPrim {
@@ -35,6 +34,25 @@ sealed trait IrType {
     // The non-null twin of a type: `ref<Foo?>` becomes `ref<Foo>`, `ref?` becomes
     // `ref`, `T?` becomes `T`; other types are unchanged.
     fun nonNull(): IrType = this
+
+    // A typed reference carries nullability on its inner type. Void and byrefs stay unchanged.
+    fun orNull(): IrType {
+        val t: IrType = this
+        if (t.isNullable()) return t
+        return when (t) {
+            is IrRefType -> {
+                val inner = t.inner
+                if (inner == null) IrPrim.RefNull else IrRefType(inner.orNull(), false)
+            }
+            is IrParamType -> IrParamType(t.index, true)
+            is IrNamed -> if (t.isVoid()) t else IrNamed(t.text, true)
+            is IrArrayType -> IrArrayType(t.name, t.elem, true)
+            is IrFuncType -> IrFuncType(t.params, t.ret, true, t.fallible)
+            is IrStructType -> IrStructType(t.name, true)
+            is IrWidthType -> IrWidthType(t.width, t.unsigned, true)
+            is IrByrefType -> t
+        }
+    }
 
     operator fun equals(other: IrType): Boolean
     override fun hashCode(): ULong
@@ -92,40 +110,13 @@ sealed trait IrType {
         }
     }
 
-    // The op suffix for loads/stores of this storage type.
-    fun storageSuffix(): String {
-        val t: IrType = this
-        if (t is IrWidthType && !t.nullable) return t.storage().storageSuffix()
-        if (t is IrNamed && !t.nullable) {
-            return when (t.text) {
-                "i8" -> "i8"
-                "u8" -> "u8"
-                "i16" -> "i16"
-                "u16" -> "u16"
-                "i32", "u32", "char" -> "i32"
-                "i64", "u64" -> "i64"
-                "f64" -> "f64"
-                "bool" -> "bool"
-                else -> "ref"
-            }
-        }
-        if (t is IrStructType || t.isOptional()) return "t"
-        return "ref"
-    }
-
     // The TypeKind modifier for storage ops of this type.
     fun storageMod(): TypeKind {
         val t: IrType = this
         if (t is IrWidthType && !t.nullable) return t.storage().storageMod()
         if (t is IrNamed && !t.nullable) {
             val k = primitiveTypeKind(t.text)
-            if (k != null) {
-                return when (k) {
-                    TypeKind.U32, TypeKind.Char -> TypeKind.I32
-                    TypeKind.U64 -> TypeKind.I64
-                    else -> k
-                }
-            }
+            if (k != null) return irAccessKind(k)
         }
         // `.t` spellings use TypeKind.Param (width-neutral / struct / optional).
         if (t is IrStructType || t.isOptional()) return TypeKind.Param
@@ -133,10 +124,7 @@ sealed trait IrType {
     }
 }
 
-internal fun isIrPrimitiveName(t: String): Boolean = when (t) {
-    "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f64", "bool", "char" -> true
-    else -> false
-}
+internal fun isIrPrimitiveName(t: String): Boolean = primitiveTypeKind(t) != null
 
 // The bits of the smallest integer of 8, 16, 32 or 64 bits that holds `width` bits.
 fun storageBits(width: Int): Int = if (width <= 8) 8 else if (width <= 16) 16 else if (width <= 32) 32 else 64

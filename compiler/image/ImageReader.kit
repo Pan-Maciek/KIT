@@ -317,42 +317,13 @@ private fun isIrIdentifier(s: String): Boolean {
     return true
 }
 
-private fun validClassName(name: String): Boolean = !verifyReservedTypeName(name) && isIrIdentifier(name)
+private fun validClassName(name: String): Boolean = !isIrReservedTypeName(name) && isIrIdentifier(name)
 
 // The spelling of the type a tag stands for, when it is `void` or a primitive.
 private fun primitiveName(tag: Int): String? {
     if (tag !in 0..<TypeKind.entries.size) return null
     val kind = TypeKind.entries[tag]
     return if (kind == TypeKind.Void || primitiveTypeKind(kind.text) != null) kind.text else null
-}
-
-private fun isVoidType(t: IrType): Boolean = t is IrNamed && t.text == "void"
-
-private fun isRegisterType(t: IrType): Boolean = !isVoidType(t) && !(t is IrByrefType)
-
-fun imgUnwrapRef(t: IrType): IrType {
-    if (t is IrRefType) {
-        val inner = t.inner
-        if (inner != null) return inner
-    }
-    return t
-}
-
-internal fun imgSetNullable(t: IrType, nullable: Boolean): IrType {
-    if (!nullable) return t
-    return when (t) {
-        is IrRefType -> {
-            val inner = t.inner
-            if (inner == null) IrRefType(null, true)
-            else IrRefType(imgSetNullable(inner, true), false)
-        }
-        is IrNamed -> IrNamed(t.text, true)
-        is IrArrayType -> IrArrayType(t.name, t.elem, true)
-        is IrFuncType -> IrFuncType(t.params, t.ret, true, t.fallible)
-        is IrParamType -> IrParamType(t.index, true)
-        is IrWidthType -> IrWidthType(t.width, t.unsigned, true)
-        else -> t
-    }
 }
 
 private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
@@ -414,10 +385,10 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                         corrupt("types: argument of type $i is not an earlier type")
                     }
                     val a = types[ai.toInt()]
-                    if (!isRegisterType(a) || verifyMentionsWidth(a)) {
+                    if (!isIrValueType(a) || irMentionsWidth(a)) {
                         corrupt("types: invalid type argument in type $i")
                     }
-                    args.add(imgUnwrapRef(a))
+                    args.add(irUnwrapRef(a))
                 }
                 val qualified = IrQualName(name, args).render()
                 if (tag == kTagStruct) types.add(IrStructType(qualified, nullable))
@@ -430,7 +401,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                     corrupt("types: target of type $i is not an earlier type")
                 }
                 val e = types[elemIdx.toInt()]
-                if (isVoidType(e) || e is IrByrefType) {
+                if (!isIrValueType(e)) {
                     corrupt("types: invalid byref target in type $i")
                 }
                 types.add(IrByrefType(e))
@@ -475,7 +446,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                     corrupt("types: element of type $i is not an earlier type")
                 }
                 val e = types[elemIdx.toInt()]
-                if (isVoidType(e) || verifyMentionsWidth(e)) {
+                if (e.isVoid() || irMentionsWidth(e)) {
                     corrupt("types: invalid array element type in type $i")
                 }
                 val arrName = when (tag) {
@@ -483,7 +454,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                     kTagImmArray -> "ImmutableArray"
                     else -> "ReadOnlyArray"
                 }
-                types.add(IrRefType(IrArrayType(arrName, imgUnwrapRef(e), nullable), false))
+                types.add(IrRefType(IrArrayType(arrName, irUnwrapRef(e), nullable), false))
                 continue
             }
             if (tag == kTagFunc || tag == kTagFuncFallible) {
@@ -492,7 +463,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                     corrupt("types: return type of type $i is not an earlier type")
                 }
                 val ret = types[ri.toInt()]
-                if (!isVoidType(ret) && !isRegisterType(ret)) {
+                if (ret is IrByrefType) {
                     corrupt("types: invalid return type in function type $i")
                 }
                 val paramCount = r.count(4, "function parameter")
@@ -503,7 +474,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                         corrupt("types: parameter of type $i is not an earlier type")
                     }
                     val p = types[pi.toInt()]
-                    if (!isRegisterType(p)) {
+                    if (!isIrValueType(p)) {
                         corrupt("types: invalid parameter type in function type $i")
                     }
                     params.add(p)

@@ -35,7 +35,7 @@ private fun formatImgTypeArgs(args: ArrayList<IrType>): String {
     sb.append('<')
     for (i in 0..<args.size()) {
         if (i > 0) sb.append(", ")
-        sb.append(imgUnwrapRef(args[i]).render())
+        sb.append(irUnwrapRef(args[i]).render())
     }
     sb.append('>')
     return sb.toString()
@@ -74,7 +74,7 @@ private fun findImgClass(img: ImgImage, name: String): ImgClass? {
 
 private fun findVMethodScope(img: ImgImage, cls: ImgClass, method: String, sig: String): ArrayList<IrTypeParam>? {
     for (vd in cls.vdecls) {
-        if (vd.name == method && verifySignatureSuffix(vd.params) == sig) {
+        if (vd.name == method && irSignatureSuffix(vd.params) == sig) {
             return vmethodScope(cls.typeParams, vd.typeParams)
         }
     }
@@ -99,7 +99,7 @@ private fun namedImgCallSig(img: ImgImage?, c: ImgCall): String {
     if (img == null || c.sig.isEmpty() || !c.sig.contains('#')) return c.sig
     if (c.method.isEmpty()) {
         for (f in img.functions) {
-            if (f.name == c.callee && verifyFnSig(f) == c.sig) {
+            if (f.name == c.callee && imageFunctionSignature(f) == c.sig) {
                 return nameSigParams(c.sig, f.typeParams)
             }
         }

@@ -179,18 +179,18 @@ fun imageMethodView(
     }
     val ps = ArrayList<IrType>()
     for (p in params) {
-        val sub = verifyTypeSubst(p, args)
+        val sub = substituteIrType(p, args)
         if (sub == null) return null
         ps.add(sub)
     }
-    val r = verifyTypeSubst(ret, args)
+    val r = substituteIrType(ret, args)
     if (r == null) return null
     val tps = ArrayList<IrTypeParam>()
     for (j in 0..<own.size()) {
         val b = own[j].bound
         var bound: IrType? = null
         if (b != null) {
-            bound = verifyTypeSubst(b, args)
+            bound = substituteIrType(b, args)
             if (bound == null) return null
         }
         tps.add(IrTypeParam(own[j].name, bound, false))
@@ -204,7 +204,7 @@ private fun addDeclaredSlots(ix: ImageIndex, ci: Int) {
     val slots = ix.classInfos[ci].vtable
     val seen = HashMap<String, ImageVSlot>()
     for (vd in c.vdecls) {
-        val sig = verifySignatureSuffix(vd.params)
+        val sig = irSignatureSuffix(vd.params)
         val key = vd.name + sig
         val prev = seen[key]
         if (prev != null) {

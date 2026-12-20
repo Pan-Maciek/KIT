@@ -56,7 +56,7 @@ internal class LocalEffects(private val ix: ImageIndex) {
                 // A freeze changes the result of an array kind test on the same identity.
                 val target = fn.typeOps[ins.imm]
                 val check = if (ins.op == Opcode.Cast) traps else 0
-                if (verifyIsArray(target) && verifyArrayKind(target) != ArrayKind.ReadOnly) check or reads else check
+                if (isIrArray(target) && irArrayKind(target) != ArrayKind.ReadOnly) check or reads else check
             }
             Opcode.Div, Opcode.Rem -> if (ins.mod == TypeKind.F64) 0 else traps
             Opcode.Trap, Opcode.NonNull, Opcode.ArrayLen,
@@ -68,13 +68,13 @@ internal class LocalEffects(private val ix: ImageIndex) {
             Opcode.Print -> externalEffect or traps
             Opcode.ArrayLoad -> {
                 // A ReadOnlyArray view may still alias a mutable array.
-                val kind = verifyArrayKind(fn.regs[ins.a].type)
+                val kind = irArrayKind(fn.regs[ins.a].type)
                 if (kind == ArrayKind.Immutable) traps else reads or traps
             }
             Opcode.FieldArrayLoad -> {
-                val cls = ix.img.classes[ix.findClass(verifyClassName(fn.regs[ins.a].type))]
+                val cls = ix.img.classes[ix.findClass(irClassName(fn.regs[ins.a].type))]
                 val field = cls.fields[inlineFieldIndex(cls)]
-                if (stable(cls) && verifyArrayKind(field.type) == ArrayKind.Immutable) traps else reads or traps
+                if (stable(cls) && irArrayKind(field.type) == ArrayKind.Immutable) traps else reads or traps
             }
             Opcode.FieldLoad -> {
                 val info = ix.fnInfos[caller]

@@ -1,0 +1,247 @@
+// IR type classification, register and element forms, and positional substitution.
+
+import kit.collection.*
+import kit.core.*
+
+fun isIrReservedTypeName(name: String): Boolean = when (name) {
+    "void", "ref", "fn", "struct", "byref",
+    "Array", "ImmutableArray", "ReadOnlyArray" -> true
+    else -> isIrPrimitiveName(name) || irWidthOf(name) != 0
+}
+
+// Whether `t` is a constrained integer, or a function or array type naming one (class and struct
+// type arguments are checked where the type is).
+fun irMentionsWidth(t: IrType): Boolean {
+    if (t is IrWidthType) return true
+    if (t is IrRefType) {
+        val inner = t.inner
+        return inner != null && irMentionsWidth(inner)
+    }
+    if (t is IrArrayType) return irMentionsWidth(t.elem)
+    if (t is IrFuncType) {
+        for (p in t.params) if (irMentionsWidth(p)) return true
+        return irMentionsWidth(t.ret)
+    }
+    return false
+}
+
+// A nullable parameter keeps TypeKind.Param until its argument is known.
+fun isIrOptionalValue(t: IrType): Boolean = t !is IrParamType && t.isOptional()
+
+fun irTypeKindOf(t: IrType): TypeKind = when (t) {
+    is IrNamed ->
+        if (isIrOptionalValue(t)) TypeKind.Opt
+        else if (t.text == "void") TypeKind.Void
+        else primitiveTypeKind(t.text) ?: TypeKind.Ref
+    is IrRefType -> TypeKind.Ref
+    is IrParamType -> TypeKind.Param
+    is IrStructType -> if (t.nullable) TypeKind.Opt else TypeKind.Struct
+    is IrByrefType -> TypeKind.Byref
+    is IrArrayType -> TypeKind.Ref
+    is IrFuncType -> TypeKind.Ref
+    // The kind it is stored as; only `mov` and the ops that keep the type take it as that.
+    is IrWidthType -> if (t.nullable) TypeKind.Opt else primitiveTypeKind(t.storage().text)!!
+}
+
+fun irAccessKind(k: TypeKind): TypeKind = when (k) {
+    TypeKind.U32, TypeKind.Char -> TypeKind.I32
+    TypeKind.U64 -> TypeKind.I64
+    else -> k
+}
+
+fun isIrNarrowKind(k: TypeKind): Boolean = when (k) {
+    TypeKind.I8, TypeKind.U8, TypeKind.I16, TypeKind.U16 -> true
+    else -> false
+}
+
+// Byrefs can occupy registers, but cannot be passed as type arguments or stored as values.
+fun isIrValueType(t: IrType): Boolean = !t.isVoid() && t !is IrByrefType
+
+fun isIrNonNullStruct(t: IrType): Boolean = t is IrStructType && !t.nullable
+
+fun isIrWide(t: IrType): Boolean = t is IrStructType || t is IrByrefType || isIrOptionalValue(t)
+
+fun isIrUntypedRef(t: IrType): Boolean = t is IrRefType && t.inner == null
+
+fun isIrClass(t: IrType): Boolean {
+    if (!(t is IrRefType)) return false
+    val inner = t.inner
+    return inner is IrNamed && inner.text != "String" && !isIrPrimitiveName(inner.text) && inner.text != "void"
+}
+
+fun isIrString(t: IrType): Boolean {
+    if (!(t is IrRefType)) return false
+    val inner = t.inner
+    return inner is IrNamed && inner.text == "String"
+}
+
+fun isIrArray(t: IrType): Boolean {
+    if (!(t is IrRefType)) return false
+    return t.inner is IrArrayType
+}
+
+fun irTypeSize(t: IrType): Int = when (irTypeKindOf(t)) {
+    TypeKind.I64, TypeKind.U64, TypeKind.F64 -> 8
+    TypeKind.I32, TypeKind.U32, TypeKind.Char -> 4
+    TypeKind.I16, TypeKind.U16 -> 2
+    else -> 1
+}
+
+fun irUnwrapRef(t: IrType): IrType {
+    return if (t is IrRefType) t.inner ?: t else t
+}
+
+fun irWrapElem(e: IrType): IrType = when (e) {
+    is IrNamed -> if (e.text == "void" || isIrPrimitiveName(e.text)) e else IrRefType(e, false)
+    is IrArrayType -> IrRefType(e, false)
+    is IrFuncType -> IrRefType(e, false)
+    else -> e
+}
+
+fun irArrayElem(t: IrType): IrType {
+    if (t is IrRefType) {
+        val inner = t.inner
+        if (inner is IrArrayType) return irWrapElem(inner.elem)
+    }
+    return IrPrim.Void
+}
+
+fun irArrayKind(t: IrType): ArrayKind {
+    if (t is IrRefType) {
+        val inner = t.inner
+        if (inner is IrArrayType) {
+            return when (inner.name) {
+                "ImmutableArray" -> ArrayKind.Immutable
+                "ReadOnlyArray" -> ArrayKind.ReadOnly
+                else -> ArrayKind.Mutable
+            }
+        }
+    }
+    return ArrayKind.Mutable
+}
+
+fun irClassName(t: IrType): String {
+    if (t is IrRefType) {
+        val inner = t.inner
+        if (inner is IrNamed) {
+            val text = inner.text
+            if (text.indexOf('<') < 0) return text
+            return IrQualName.parse(text).base
+        }
+    }
+    return ""
+}
+
+// Qualified names use element spelling. Consumers of the arguments need register types.
+private fun irTypeArguments(name: String): ArrayList<IrType> {
+    val out = ArrayList<IrType>()
+    if (name.indexOf('<') >= 0) {
+        for (a in IrQualName.parse(name).args) out.add(irWrapElem(a))
+    }
+    return out
+}
+
+fun irStructTypeArgs(t: IrStructType): ArrayList<IrType> = irTypeArguments(t.name)
+
+fun irClassTypeArgs(t: IrType): ArrayList<IrType> {
+    val inner = if (t is IrRefType) t.inner else null
+    return if (inner is IrNamed) irTypeArguments(inner.text) else ArrayList<IrType>()
+}
+
+fun irRefClass(name: String, args: ArrayList<IrType>): IrType {
+    if (args.isEmpty()) return IrRefType(IrNamed(name, false), false)
+    return IrRefType(IrNamed(IrQualName(name, irUnwrapArgs(args)).render(), false), false)
+}
+
+private fun irUnwrapArgs(args: ArrayList<IrType>): ArrayList<IrType> {
+    val out = ArrayList<IrType>()
+    for (a in args) out.add(irUnwrapRef(a))
+    return out
+}
+
+fun irRefArray(elem: IrType, kind: ArrayKind): IrType =
+    IrRefType.array(irUnwrapRef(elem), kind)
+
+fun irRefFunc(params: ArrayList<IrType>, ret: IrType, fallible: Boolean): IrType =
+    IrRefType(IrFuncType(params, ret, false, fallible), false)
+
+fun irStoredType(t: IrType): IrType =
+    if (t !is IrWidthType && isIrNarrowKind(irTypeKindOf(t))) IrPrim.I32 else t
+
+fun irTypeHasParams(t: IrType): Boolean = when (t) {
+    is IrParamType -> true
+    is IrRefType -> {
+        val inner = t.inner
+        if (inner == null) false else irTypeHasParams(inner)
+    }
+    is IrArrayType -> irTypeHasParams(t.elem)
+    is IrFuncType -> {
+        for (p in t.params) if (irTypeHasParams(p)) return true
+        irTypeHasParams(t.ret)
+    }
+    is IrNamed -> {
+        if (t.text.indexOf('<') < 0) return false
+        val parts = IrQualName.parse(t.text)
+        for (a in parts.args) if (irTypeHasParams(a)) return true
+        false
+    }
+    is IrByrefType -> irTypeHasParams(t.elem)
+    is IrWidthType -> false
+    is IrStructType -> {
+        if (t.name.indexOf('<') < 0) return false
+        for (a in IrQualName.parse(t.name).args) if (irTypeHasParams(a)) return true
+        false
+    }
+}
+
+// Substitute register types by position, preserving element spelling inside containers.
+fun substituteIrType(t: IrType, args: ArrayList<IrType>): IrType? =
+    mapIrType(
+        t,
+        { p ->
+            val idx = p.index
+            if (idx !in 0..<args.size()) null
+            else {
+                val a = args[idx]
+                if (!p.nullable) a
+                else if (!isIrValueType(a)) null
+                else a.orNull()
+            }
+        },
+        { e -> irWrapElem(e) },
+        { e -> irUnwrapRef(e) },
+        { e -> e }
+    )
+
+fun irBoundOf(ctx: ArrayList<IrTypeParam>?, p: IrParamType): IrType {
+    if (ctx == null) return IrPrim.Void
+    val idx = p.index
+    if (idx !in 0..<ctx.size()) return IrPrim.Void
+    val b = ctx[idx].bound
+    return if (b == null) IrPrim.Void else b
+}
+
+fun irKnownRef(ctx: ArrayList<IrTypeParam>?, t: IrType): Boolean {
+    if (t is IrRefType) return true
+    if (t is IrParamType) {
+        // Only a bound makes it a reference: an unbounded `T?` is an optional of whatever T is.
+        return !irBoundOf(ctx, t).isVoid()
+    }
+    return false
+}
+
+fun irStorageClass(ctx: ArrayList<IrTypeParam>?, t: IrType): TypeKind {
+    if (isIrNonNullStruct(t) || isIrOptionalValue(t)) return TypeKind.Param
+    if (t is IrParamType) return if (irKnownRef(ctx, t)) TypeKind.Ref else TypeKind.Param
+    return irAccessKind(irTypeKindOf(t))
+}
+
+fun irElementSpelling(t: IrType): String = irUnwrapRef(t).render()
+
+// Function types in the image hold register types. Their signature spelling
+// uses the element form (String inside fn<...>, ref<String> at top level).
+fun irSignatureSuffix(params: ArrayList<IrType>): String {
+    val parts = ArrayList<IrType>()
+    for (p in params) parts.add(mapIrType(p, { t -> t }, { t -> t }, { t -> t }, { t -> irUnwrapRef(t) })!!)
+    return IrSignature(parts).render()
+}

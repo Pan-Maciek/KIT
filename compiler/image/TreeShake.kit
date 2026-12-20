@@ -54,7 +54,7 @@ private class LiveFunctions(val img: ImgImage) {
     fun trace(entry: String) {
         mark(entry)
         for (f in img.functions) {
-            if (f.name == "__kit_init") mark(f.name + verifyFnSig(f))
+            if (f.name == "__kit_init") mark(f.name + imageFunctionSignature(f))
         }
         for (g in img.globals) globals[g.name] = g
         for (st in img.structs) {

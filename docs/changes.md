@@ -485,6 +485,12 @@ Keep conversions from checked types in [LowerTypes.kit](../compiler/lowering/Low
 and source tree shaking in [Reachability.kit](../compiler/lowering/Reachability.kit).
 The checker and lowering share [interface method resolution](../compiler/sema/InterfaceMethods.kit).
 
+Keep shared type operations in [IrTypeOps.kit](../compiler/ir/IrTypeOps.kit). Use
+`substituteIrType` with positional register types and `irSignatureSuffix` for open
+signatures from decoded parameters. Keep image-specific parameter extraction in
+[FunctionIndex.kit](../compiler/image/FunctionIndex.kit) and well-formedness checks in
+[VerifyTypes.kit](../compiler/verify/VerifyTypes.kit).
+
 [ImageIndex.kit](../compiler/image/ImageIndex.kit) assigns trait slots, resolves explicit and
 default implementations, and indexes call operands. Keep slot ordering consistent with
 `link_dispatch` in [link.cpp](../src/ir/link.cpp). Pass the index returned by `linkImages`

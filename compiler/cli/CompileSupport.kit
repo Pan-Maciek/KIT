@@ -52,7 +52,7 @@ private fun findImageFunction(img: ImgImage, ref: String): Int? {
         val f = img.functions[i]
         if (f.name != name) continue
         if (!sig.isEmpty()) {
-            if (verifyFnSig(f) == sig) return i
+            if (imageFunctionSignature(f) == sig) return i
             continue
         }
         if (found != null) return null

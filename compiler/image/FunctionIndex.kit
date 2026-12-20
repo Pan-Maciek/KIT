@@ -3,6 +3,16 @@
 import kit.collection.*
 import kit.core.*
 
+fun imageFunctionSignature(f: ImgFunction): String {
+    val params = ArrayList<IrType>()
+    var i = 0
+    while (i < f.numParams && i < f.regs.size()) {
+        params.add(f.regs[i].type)
+        i++
+    }
+    return irSignatureSuffix(params)
+}
+
 // The index of the '[' that starts the signature of a function reference `[module]name[sig]`,
 // or -1 when it has none.
 private fun splitFnRefPos(ref: String): Int {
@@ -25,7 +35,7 @@ class FunctionIndex {
         for (i in 0..<img.functions.size()) {
             val f = img.functions[i]
             names[f.name] = if (f.name in names) -1 else i
-            val sig = verifyFnSig(f)
+            val sig = imageFunctionSignature(f)
             sigs.add(sig)
             val key = f.name + sig
             if (key !in refs) refs[key] = i

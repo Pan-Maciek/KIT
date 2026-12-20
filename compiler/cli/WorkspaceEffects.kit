@@ -25,7 +25,7 @@ class EffectSummaries(
     fun indexOf(fn: FunSym): Int {
         // Match the verifier's overload keys, including generic parameters and receivers.
         val params = irFunctionTarget(fn).sig.parts
-        val sig = verifySignatureSuffix(params)
+        val sig = irSignatureSuffix(params)
         return functions.resolve(loweredBodyName(fn) + sig)
     }
 }

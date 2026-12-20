@@ -19,22 +19,22 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
     checkTypeParams(vc, fn.typeParams, "function")
     checkReceiverParams(vc, fn)
     checkTypeWf(vc, fn.ret, "return value")
-    if (verifyIsByref(fn.ret)) vc.error("a function cannot return a byref")
+    if (fn.ret is IrByrefType) vc.error("a function cannot return a byref")
 
     for (i in 0..<fn.captures.size()) {
         val ct = fn.captures[i]
-        if (!verifyIsRegisterType(ct) || verifyIsByref(ct)) {
+        if (!isIrValueType(ct)) {
             vc.error("capture $i has type ${ct.render()}")
         }
         checkTypeWf(vc, ct, "capture $i")
     }
-    if (!fn.captures.isEmpty() && (fn.numParams == 0 || fn.regs.isEmpty() || !verifyIsUntypedRef(fn.regs[0].type))) {
+    if (!fn.captures.isEmpty() && (fn.numParams == 0 || fn.regs.isEmpty() || !isIrUntypedRef(fn.regs[0].type))) {
         vc.error("capturing function must take '%env: ref' as its first parameter")
     }
 
     val regNames = HashSet<String>()
     for (r in fn.regs) {
-        if (!verifyIsRegisterType(r.type)) vc.error("register %${r.name} has type ${r.type.render()}")
+        if (r.type.isVoid()) vc.error("register %${r.name} has type ${r.type.render()}")
         checkTypeWf(vc, r.type, "register %${r.name}")
         if (!regNames.add(r.name)) vc.error("duplicate register %${r.name}")
     }
@@ -56,10 +56,10 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
     }
     if (fn.isExtern) {
         if (fn.fallible) vc.error("extern function cannot be fallible")
-        var hasWide = verifyIsWide(fn.ret)
+        var hasWide = isIrWide(fn.ret)
         if (!hasWide) {
             for (r in fn.regs) {
-                if (verifyIsWide(r.type)) {
+                if (isIrWide(r.type)) {
                     hasWide = true
                     break
                 }
@@ -67,8 +67,8 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
         }
         if (hasWide) vc.error("extern function cannot take or return structs or byrefs")
         // Native code would not keep a value within its width.
-        var hasWidth = verifyMentionsWidth(fn.ret)
-        for (r in fn.regs) if (verifyMentionsWidth(r.type)) hasWidth = true
+        var hasWidth = irMentionsWidth(fn.ret)
+        for (r in fn.regs) if (irMentionsWidth(r.type)) hasWidth = true
         if (hasWidth) vc.error("extern function cannot take or return constrained integers")
         if (!fn.typeParams.isEmpty()) vc.error("extern function cannot be generic")
         if (!fn.captures.isEmpty()) vc.error("extern function cannot have captures")
@@ -148,7 +148,7 @@ private fun checkHandlers(vc: VerifyContext, fn: ImgFunction) {
         } else {
             val caught = verifyClassSelfType(c)
             val t = fn.regs[h.exReg].type
-            if (!verifyIsUntypedRef(t) && !verifyIsSubtype(vc, caught, t)) {
+            if (!isIrUntypedRef(t) && !verifyIsSubtype(vc, caught, t)) {
                 vc.error("handler $i: register %${fn.regs[h.exReg].name} has type ${t.render()}, " +
                     "which cannot hold a ${caught.render()}")
             }
@@ -163,8 +163,8 @@ private fun checkReceiverParams(vc: VerifyContext, fn: ImgFunction) {
         return
     }
     var cIdx = -1
-    if (fn.numParams > 0 && !fn.regs.isEmpty() && verifyIsClass(fn.regs[0].type)) {
-        cIdx = vc.findClass(verifyClassName(fn.regs[0].type))
+    if (fn.numParams > 0 && !fn.regs.isEmpty() && isIrClass(fn.regs[0].type)) {
+        cIdx = vc.findClass(irClassName(fn.regs[0].type))
     }
     var ok = cIdx >= 0 && vc.img.classes[cIdx].typeParams.size() == fn.numThisTparams
     if (ok) {
@@ -175,7 +175,7 @@ private fun checkReceiverParams(vc: VerifyContext, fn: ImgFunction) {
             i++
         }
         if (ok) {
-            ok = verifyNonNull(fn.regs[0].type) == verifyClassSelfType(c)
+            ok = fn.regs[0].type.nonNull() == verifyClassSelfType(c)
         }
     }
     if (!ok) {
@@ -259,7 +259,7 @@ private fun edgeDef(fn: ImgFunction, b: ImgBlock, succ: Int): Int {
 }
 
 // Only a byref must be written before it is read: the JIT would otherwise dereference an unset pointer.
-private fun needsDefiniteAssignment(t: IrType): Boolean = verifyIsByref(t)
+private fun needsDefiniteAssignment(t: IrType): Boolean = t is IrByrefType
 
 // Narrows the registers assigned on entry of block `s` to those in `from`, plus `def`, and queues it on change.
 private fun assignmentFlow(

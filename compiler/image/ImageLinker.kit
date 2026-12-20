@@ -68,7 +68,7 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImageIndex {
                     return LinkError("conflicting signatures for C symbol '${f.bindingName}'")
                 cSymbols[f.bindingName] = f
             }
-            val sig = verifyFnSig(f)
+            val sig = imageFunctionSignature(f)
             val key = f.name + sig
             val existing = fnMap[key]
             if (existing != null) {

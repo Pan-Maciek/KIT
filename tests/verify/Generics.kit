@@ -6,7 +6,24 @@
 import kit.collection.*
 import kit.core.*
 
+// Register types keep their ref wrapper. Array elements and nested signature types omit it.
+private fun positionalTypeOperations() {
+    val args = tys("ref<String>; i32")
+    val array = substituteIrType(ty("ref<Array<#0?>>"), args)!!
+    require(array == ty("ref<Array<String?>>"))
+    require(irArrayElem(array) == IrPrim.string(true))
+    require(array.orNull().nonNull() == array)
+    require(substituteIrType(ty("#1?"), args)!! == ty("i32?"))
+    require(substituteIrType(ty("#2"), args) == null)
+    require(substituteIrType(ty("#0?"), tys("byref<i32>")) == null)
+    val fn = irRefFunc(tys("#0"), ty("#1"), false)
+    val types = tys("ref<String>")
+    types.add(substituteIrType(fn, args)!!)
+    require(irSignatureSuffix(types) == "[ref<String>, ref<fn<(String) -> i32>>]")
+}
+
 fun runGenerics(s: Suite) {
+    positionalTypeOperations()
     genericsRawClassArgs(s)
     genericsTooManyTypeArgs(s)
     genericsBoundedTypeArg(s)
