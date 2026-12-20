@@ -1,0 +1,181 @@
+# Equality, hashing and array `==`
+
+**Status:** design draft (2026-12-20). Supersedes the `Equatable` spelling in
+[object-model.md](object-model.md#1-identity). Depends on generic constraints
+([constraints.md](constraints.md)) and unboxed struct traits ([structs.md](structs.md#5-reified-generics-and-constrained-calls)).
+
+## Goals
+
+- Remove `equals` and `hashCode` from `Any` so unrelated comparisons and unhashable map keys fail at
+  compile time rather than returning `false` or trapping.
+- Match Kit's existing `Comparable<T>` convention without requiring `Self` types.
+- Keep `==` ergonomics strong for everyday code, generic containers, nullability, and arrays.
+- Eliminate compiler-only equality helpers (`stringEquals` is already gone; `anyEquals` goes once
+  `Any.equals` is removed).
+
+## 1. Core traits
+
+```kotlin
+package kit.core
+
+/// Structural equality against values of `T`.
+///
+/// The `==` operator handles identity (`===`) and `null` itself, so `equals`
+/// is only called with two non-null, non-identical values.
+trait Equals<T> {
+    /// Whether this value equals `other`.
+    operator fun equals(other: T): Boolean
+}
+
+/// A deterministic 64-bit hash consistent with `==`:
+/// if `a == b`, then `a.hashCode() == b.hashCode()`.
+trait Hashable {
+    /// The hash code matching `==`.
+    fun hashCode(): ULong
+}
+
+// Named constraints (docs/design/constraints.md) keep generic bounds short:
+constraint HashKey<T> = NonNull & Equals<T> & Hashable
+```
+
+### Why `Equals<T>` instead of `Equatable`
+
+- Kit already chose a parameterized nominal trait for ordering ([Ordering.kit](../../std/kit/core/Ordering.kit)):
+  `trait Comparable<T> { operator fun compareTo(other: T): Ordering }`. `Equals<T>` is symmetric with it
+  and needs no `Self` type.
+- **Cross-type equality** works naturally when explicitly declared: `JsonValue : Equals<JsonValue>`,
+  `Array<T> : Equals<ReadOnlyArray<T>>`, or a future `String : Equals<StringView>`.
+- **Separate `Hashable`:** types that only need `==` do not have to write a dummy `hashCode()`, and
+  hash collections require `HashKey<T>` (`NonNull & Equals<T> & Hashable`) so unhashable keys are
+  rejected at compile time.
+- **One equality trait (no `PartialEq` / `Eq` split):** simpler to learn and use than Rust's pair.
+  See §6 for the open question on `Double` and `NaN`.
+- **Nominal, not implicit:** matching [constraints.md](constraints.md), a class explicitly opts into
+  value equality rather than accidentally changing `==` by declaring a method named `equals`.
+
+## 2. Semantics of `==`, `!=`, `===` and `!==`
+
+| Operator | Works on | Meaning |
+|---|---|---|
+| `===`, `!==` | All reference types (classes, traits, arrays, functions) | Pointer identity. Rejected on primitives, structs, and tuples. |
+| `==`, `!=` | Types with `Equals<U>` (and `null` checks on any `T?`) | Null-safe, identity-short-circuited structural equality. |
+
+Rules for `a == b`:
+
+1. **`null` is handled automatically by `==`.**
+   - `null == null` is `true`.
+   - `x == null` and `null == x` compile for **any** nullable type `T?`, even when `T` does not
+     implement `Equals<T>`.
+   - `Equals<T>.equals` only ever receives non-null values, so implementations never write null guards.
+2. **Identity short-circuit on references:** when comparing references with `Equals<T>`, lowering
+   checks `a === b` first and returns `true` before calling `a.equals(b)`.
+3. **Compile-time resolution:** `a == b` (with `a: A`, `b: B`, neither `null`) compiles iff `A`
+   implements `Equals<U>` and `B` is assignable to `U`.
+   - No implicit symmetry: if `A : Equals<B>`, `b == a` compiles only if `B : Equals<A>` or both
+     share a common `Equals<Super>`.
+   - Unrelated types (`user == order`) and `Any == Any` are compile errors.
+   - A class without `Equals<T>` gives a direct diagnostic pointing to `===` or `Equals<Self>`.
+4. **Optional lifting:** if `T : Equals<T>`, then `T?` supports `==` against `T?`, `T`, and `null`.
+   If `T : Hashable`, then `T?` is `Hashable` (with `null` hashing to a fixed sentinel, e.g. `0uL`).
+5. **`when` value arms** use the exact same `==` rule (`is` and `null` arms always work).
+6. **Cross-type `Equals` and `Hashable`:** `HashKey<T>` requires same-type `Equals<T>` plus
+   `Hashable`. Cross-type `Equals<B>` never makes `A` and `B` interchangeable as map keys.
+
+## 3. Arrays
+
+| Type | `===` / `!==` | `==` / `!=` | `Hashable` |
+|---|---|---|---|
+| `Array<T>` | Always | When `T : Equals<T>` | **No** (mutable) |
+| `ImmutableArray<T>` | Always | When `T : Equals<T>` | When `T : Hashable` |
+| `ReadOnlyArray<T>` | Always | When `T : Equals<T>` | **No** (may alias a mutable `Array<T>`) |
+
+- All three array types conform to `Equals<ReadOnlyArray<T>>` when `T : Equals<T>`. Because
+  `Array<T>` and `ImmutableArray<T>` are assignable to `ReadOnlyArray<T>`, both same-kind and
+  cross-kind comparisons (`Array<Int> == ImmutableArray<Int>`, `Array<Int> == ReadOnlyArray<Int>`)
+  compile in either operand order — matching Rust's `Vec<T> == &[T]` while avoiding the JVM `Array`
+  reference-equality footgun.
+- Equality checks `a === b` first, then `a.size == b.size`, then element-by-element `a[i] == b[i]`.
+- Only `ImmutableArray<T>` is `Hashable`, matching [inline-fields.md](inline-fields.md), so mutable
+  arrays cannot silently corrupt `HashMap` or `HashSet` entries after insertion.
+- `String` is backed by an inline `ImmutableArray<UByte>` and implements `Equals<String>` and
+  `Hashable`.
+
+## 4. Ergonomics
+
+1. **Keep collection type parameters unbounded; constrain methods instead.**
+   You must be able to store identity-only objects in `ArrayList<Node>` or `Array<Callback>`.
+   Putting `Equals<T>` on `List<T>` itself would break that. Instead, Kit needs conditional
+   conformances / method-level bounds (`where`):
+
+   ```kotlin
+   // Illustrative syntax — `where` bounds are not implemented yet.
+   trait List<T> {
+       fun size(): Int
+       operator fun get(index: Int): T
+
+       fun indexOf(element: T): Int where T : Equals<T>
+       operator fun contains(element: T): Boolean where T : Equals<T>
+   }
+
+   class ArrayList<T> : MutableList<T> { ... }
+   // Conditional conformance:
+   //   Equals<List<T>> where T : Equals<T>
+   //   Hashable        where T : Hashable
+   ```
+
+2. **Automatic derivation for value aggregates:**
+   - Primitives, numeric enums, enum classes, tuples, and structs (when all fields conform) get
+     `Equals` and `Hashable` automatically.
+   - A future `deriving Equals, Hashable` (or `value class`) can eliminate boilerplate on plain
+     classes whose fields already conform.
+
+3. **Simple hashing helpers:**
+   - `hashOf<T : Hashable>(value: T): ULong` becomes a regular generic function (no special-case
+     compiler builtin beyond primitive/array/tuple hashing).
+   - Provide a small combining helper (or keep `Fnv1a64`) so user `hashCode()` implementations do
+     not repeat ad-hoc `* 31uL` arithmetic.
+
+4. **Clear diagnostics:**
+   - `a == b` on a class without `Equals` suggests `===` or implementing `Equals<ClassName>`.
+   - `HashMap<K, V>` with an unhashable `K` points directly to the missing `Equals<K>` / `Hashable`
+     conformance at the type argument site.
+
+## 5. Rollout plan
+
+1. **Language prerequisites:**
+   - Generic constraints and named `constraint`s ([constraints.md](constraints.md)).
+   - `where` clauses for conditional methods and conditional trait conformance.
+   - Trait conformance for primitives, arrays, tuples, and unboxed structs
+     ([structs.md](structs.md#5-reified-generics-and-constrained-calls)).
+2. **Core traits & compiler cleanup:**
+   - Add `trait Equals<T>`, `trait Hashable`, and `constraint HashKey<T>` to `kit.core`.
+   - Implement them for primitives, `String`, `Ordering` / enums, tuples, structs (derived), and
+     arrays (`Equals<ReadOnlyArray<T>>` on all three; `Hashable` on `ImmutableArray<T>` only).
+   - Lift `Equals<T>` and `Hashable` automatically over `T?`.
+   - Replace `SemaOverrides.resolveEquality`'s forced `equals` + `hashCode` pair with normal trait
+     checking, keeping the generated `===` and null short-circuit in lowering.
+   - Remove `equals` and `hashCode` from `Any` and retire `anyEquals`.
+3. **Apply to existing collections:**
+   - `HashMap<K : HashKey<K>, V>`, `HashSet<T : HashKey<T>>`, `Counter<T : HashKey<T>>`.
+   - `List<T>` / `ArrayList<T>`: keep `T` unbounded; bound `indexOf`, `contains`, `equals` on
+     `T : Equals<T>` and `hashCode` on `T : Hashable`.
+   - `Map<K, V>`, `Set<T>`: conditional `Equals` / `Hashable` (and `containsValue` on `V : Equals<V>`).
+   - `Result<T, E>`: conditional `Equals<Result<T, E>>` / `Hashable` on `T` and `E`.
+   - `JsonValue : Equals<JsonValue>, Hashable` and `Style : Equals<Style>, Hashable`.
+   - Migrate compiler collections and promote a new bootstrap seed if needed.
+
+## 6. Open questions
+
+- **`Double` equality and `NaN`:** today `Double.equals` and `Double.compareTo` use same-value
+  semantics (`NaN == NaN`, `-0.0 == +0.0`), while raw `Double == Double` uses IEEE-754 (`NaN != NaN`).
+  Decide whether `Double`'s `Equals<Double>` should match `Double.equals` (making `HashMap<Double, V>`
+  and `Array<Double> == Array<Double>` reflexive) while raw `Double == Double` keeps IEEE-754, or
+  whether `==` on `Double` itself stays separate from `Equals<Double>`.
+- **Syntax for conditional methods and conformances:** `where T : Equals<T>` on methods and trait
+  headers vs Swift-style separate conditional extension blocks.
+- **Deriving on classes:** whether to ship opt-in `deriving Equals, Hashable` (or wait for
+  `value class` in [object-model.md](object-model.md)).
+- **`Map<K, V>` non-null bound:** `HashKey<K>` makes `K` non-null; value nullability stays governed
+  by [nullability.md](../language/nullability.md).
+- **Generic `equals` dispatch on open traits:** confirm how `a == b` lowers when `a` and `b` have a
+  trait type `I : Equals<I>` (same `CallIface` dispatch as today, with the `===` / null wrapper).

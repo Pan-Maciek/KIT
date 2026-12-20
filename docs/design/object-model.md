@@ -1,6 +1,7 @@
 # Object model: headers and identity
 
-**Status:** weak identity and the 8-byte header are implemented. `Equatable`/`Hashable` is decided but not implemented.
+**Status:** weak identity and the 8-byte header are implemented. `Equals<T>`/`Hashable` is designed
+in [equality.md](equality.md) (not implemented).
 Value classes and weak references are design drafts ([roadmap.md](../roadmap.md#design-track)).
 Related: [construction.md](construction.md) (constructor functions and object literals), and the header
 and GC layout in [memory.md](../internals/memory.md).
@@ -45,8 +46,9 @@ Limits:
    runtime, not stored in each object: a GC-aware `IdentityMap` (hashes by address, rehashed after moving GCs), or
    **hash-on-move** (Lilliput: hash by address until the object first moves, then the GC appends the old address as
    a hidden field; costs 2 flag bits).
-3. **`equals` and `hashCode` move off `Any` (decided, not started).** They go to `Equatable` and
-   `Hashable : Equatable` (the Rust and Swift model), once generic constraints land ([constraints.md](constraints.md), not started).
+3. **`equals` and `hashCode` move off `Any` (designed, not started).** They go to `Equals<T>` and
+   `Hashable` (matching `Comparable<T>`; see [equality.md](equality.md)), once generic constraints
+   and `where` bounds land ([constraints.md](constraints.md), not started).
    `===` and `!==` stay built into all classes. This avoids silent reference-equality bugs, unrelated-type
    comparisons through `Any`, and boxing struct arguments to `Any`. Until then `Any.hashCode` traps unless
    overridden, and object-keyed classes supply their own keys.
@@ -114,8 +116,8 @@ half old and half new. That breaks invariants the constructor checked (for examp
 
 ## 5. Remaining order
 
-1. Move `equals` and `hashCode` to `Equatable` and `Hashable` once generic constraints exist (§1, issue 3). Decided,
-   not started.
+1. Move `equals` and `hashCode` to `Equals<T>` and `Hashable` once generic constraints exist
+   (§1, issue 3; [equality.md](equality.md)). Designed, not started.
 2. Weak references (§2).
 3. Value classes, initially heap-allocated, then flattened under the atomic-width rule (§4). Construction details are
    in [construction.md](construction.md).
