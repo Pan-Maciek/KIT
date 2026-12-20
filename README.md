@@ -124,6 +124,7 @@ Build options and the development workflow are in [AGENTS.md](AGENTS.md).
 | [docs/language/stdlib.md](docs/language/stdlib.md) | Standard library packages |
 | [docs/architecture.md](docs/architecture.md) | How a program goes from source to execution |
 | [docs/roadmap.md](docs/roadmap.md) | What has shipped and what is planned |
+| [docs/design/language-runtime-comparison.md](docs/design/language-runtime-comparison.md) | How Kit's language and runtime compare with other performance-oriented languages |
 | [docs/changes.md](docs/changes.md) | Where to make a change |
 
 ---
