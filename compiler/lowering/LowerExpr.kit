@@ -42,6 +42,10 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
     }
 
     internal fun emitBinop(op: IrOpInfo, dst: String, a: String, rhs: Expr) {
+        if (rhs.type.isNothing()) {
+            lowerer.gen(rhs, "")
+            return
+        }
         val imm = literalImm(rhs)
         if (imm != null) {
             out.eBinaryImm(op, dst, a, imm)
@@ -142,6 +146,10 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
     // `d = a == rhs` (or `!=` when `negate`), with `a` already lowered at type `at`.
     // Shared by binary `==` and `when` value conditions so both pick the same equality.
     internal fun genEqualTo(a: String, at: SemType, rhs: Expr, q: Equality?, negate: Boolean, d: String) {
+        if (rhs.type.isNothing()) {
+            lowerer.gen(rhs, "")
+            return
+        }
         if (comparesOptional(at, rhs.type)) {
             val prim = if (at.isKind(SemTypeKind.Null)) rhs.type else at
             val r = lowerer.lower(rhs, irTypeOf(prog.types.nullable(prim)))

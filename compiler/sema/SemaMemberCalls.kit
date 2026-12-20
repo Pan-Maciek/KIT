@@ -152,6 +152,13 @@ class MemberCallChecker(val body: BodyChecker) {
         return res
     }
 
+    // Built-in methods of primitives take no type arguments.
+    private fun rejectBuiltinTypeArgs(m: MemberCallExpr): Boolean {
+        if (m.typeArgs.isEmpty()) return false
+        checker.error(m.nameLoc, "'${m.name}' does not take type arguments")
+        return true
+    }
+
     private fun checkReceiverCall(
         m: MemberCallExpr, rt: SemType, base: SemType, expected: SemType?
     ): SemType {
@@ -255,6 +262,7 @@ class MemberCallChecker(val body: BodyChecker) {
             // Double only to the 32- and 64-bit ones.
             val fromDouble = pt === tc.doubleT && !conversion.isNarrowInt()
             if (pt.isInteger() || isCh || fromDouble) {
+                if (rejectBuiltinTypeArgs(m)) return tc.errorT
                 if (m.args.size() != 0) {
                     checker.error(m.nameLoc, "'$n' expects 0 arguments")
                     return tc.errorT
@@ -264,27 +272,49 @@ class MemberCallChecker(val body: BodyChecker) {
             }
         }
         if (n == "toChar" && (pt.isKind(SemTypeKind.Int) || isCh)) {
-            if (m.args.size() != 0) return tc.errorT
+            if (rejectBuiltinTypeArgs(m)) return tc.errorT
+            if (m.args.size() != 0) {
+                checker.error(m.nameLoc, "'$n' expects 0 arguments")
+                return tc.errorT
+            }
             m.target = MemberBuiltin(Builtin.ToChar)
             return primitiveResult(m, tc.charT)
         }
         if (n == "inv" && pt.isIntegral()) {
-            if (m.args.size() != 0) return tc.errorT
+            if (rejectBuiltinTypeArgs(m)) return tc.errorT
+            if (m.args.size() != 0) {
+                checker.error(m.nameLoc, "'$n' expects 0 arguments")
+                return tc.errorT
+            }
             m.target = MemberBuiltin(Builtin.Inv)
             return primitiveResult(m, pt)
         }
         if (n == "not" && pt.isKind(SemTypeKind.Boolean)) {
-            if (m.args.size() != 0) return tc.errorT
+            if (rejectBuiltinTypeArgs(m)) return tc.errorT
+            if (m.args.size() != 0) {
+                checker.error(m.nameLoc, "'$n' expects 0 arguments")
+                return tc.errorT
+            }
             m.target = MemberBuiltin(Builtin.Not)
             return primitiveResult(m, pt)
         }
         if ((n == "and" || n == "or" || n == "xor") && (pt.isIntegral() || pt.isKind(SemTypeKind.Boolean))) {
-            if (m.args.size() != 1 || !body.require(m.args[0], pt)) return tc.errorT
+            if (rejectBuiltinTypeArgs(m)) return tc.errorT
+            if (m.args.size() != 1) {
+                checker.error(m.nameLoc, "'$n' expects 1 argument")
+                return tc.errorT
+            }
+            if (!body.require(m.args[0], pt)) return tc.errorT
             m.target = MemberBuiltin(if (n == "and") Builtin.And else if (n == "or") Builtin.Or else Builtin.Xor)
             return primitiveResult(m, pt)
         }
         if (isShift && pt.isIntegral() && !(n == "ushr" && pt.isUnsigned())) {
-            if (m.args.size() != 1 || !body.require(m.args[0], tc.intT)) return tc.errorT
+            if (rejectBuiltinTypeArgs(m)) return tc.errorT
+            if (m.args.size() != 1) {
+                checker.error(m.nameLoc, "'$n' expects 1 argument")
+                return tc.errorT
+            }
+            if (!body.require(m.args[0], tc.intT)) return tc.errorT
             m.target = MemberBuiltin(if (n == "shl") Builtin.Shl else if (n == "shr") Builtin.Shr else Builtin.Ushr)
             return primitiveResult(m, pt)
         }

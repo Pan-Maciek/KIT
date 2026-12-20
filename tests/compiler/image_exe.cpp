@@ -1,5 +1,6 @@
 // Tests for `.kimg` Resources section (kind 10) and Kit executable packager
 // (`compiler/image/Resources.kit`, `compiler/image/Exe.kit`, `--package`).
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -243,4 +244,55 @@ TEST(image_exe_package_precompile_resources_and_run) {
   auto out = vm.call("verifyExe", {});
   REQUIRE(out.has_value());
   CHECK_EQ(s, std::string("OK"));
+}
+
+TEST(image_exe_package_with_resources_keeps_code) {
+  if (image_test::gc_stress_env()) return;
+  TempDir dir("e2e-keep-code");
+  std::vector<SourceFile> fib_src = {{"examples/fib.kit", image_test::read_source("examples/fib.kit")}};
+  auto fib_kimg = compile_kimg(fib_src);
+  REQUIRE(fib_kimg.has_value());
+  fs::path kimg_path = dir.path / "fib.kimg";
+  write_bytes(kimg_path, *fib_kimg);
+
+  fs::path kitrt_path = fs::path(KIT_BINARY_DIR) / "kitrt";
+  fs::path std_io_path = fs::path(KIT_SOURCE_DIR) / "std/kit/io/IO.kit";
+  REQUIRE(fs::exists(kitrt_path));
+  REQUIRE(fs::exists(std_io_path));
+
+  // Precompile once to get an image with a Code section.
+  fs::path precompiled = dir.path / "fib_pre";
+  auto pre_res = run_kitc_compile({"--package",
+                                   "--runtime", kitrt_path.string(),
+                                   "--kimg", kimg_path.string(),
+                                   "--precompile",
+                                   "-o", precompiled.string()});
+  if (pre_res.exit_code != 0) std::println(stderr, "{}", pre_res.output);
+  REQUIRE(pre_res.exit_code == 0);
+  auto embedded = image::read_embedded_image(precompiled.string());
+  REQUIRE(embedded.has_value());
+  REQUIRE(embedded->has_value());
+  const auto original_code = image::code_section(**embedded);
+  CHECK(!original_code.empty());
+  fs::path pre_kimg_path = dir.path / "fib_pre.kimg";
+  write_bytes(pre_kimg_path, **embedded);
+
+  // Adding a resource without --precompile must keep the existing Code section.
+  fs::path repackaged = dir.path / "fib_repack";
+  auto res = run_kitc_compile({"--package",
+                               "--runtime", kitrt_path.string(),
+                               "--kimg", pre_kimg_path.string(),
+                               "--resource", "std/kit/io/IO.kit=" + std_io_path.string(),
+                               "-o", repackaged.string()});
+  if (res.exit_code != 0) std::println(stderr, "{}", res.output);
+  REQUIRE(res.exit_code == 0);
+  auto embedded2 = image::read_embedded_image(repackaged.string());
+  REQUIRE(embedded2.has_value());
+  REQUIRE(embedded2->has_value());
+  const auto kept_code = image::code_section(**embedded2);
+  CHECK(!kept_code.empty());
+  CHECK(std::equal(kept_code.begin(), kept_code.end(), original_code.begin(), original_code.end()));
+  auto run_res = run_exe(repackaged, {"10"});
+  CHECK_EQ(run_res.exit_code, 0);
+  CHECK_EQ(run_res.stdout_text, std::string("55\n"));
 }

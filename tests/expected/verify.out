@@ -517,6 +517,8 @@ box 'Pair.__box' holds struct<Pair<#X, #X>>: a generic struct's box takes its ty
 function 'f': register %b has type ref<Box>, which names class 'Box' with 0 type argument(s), it takes 1
 == generics.tooManyTypeArgs
 function 'f': register %b has type ref<Box<i32, i32>>, which names class 'Box' with 2 type argument(s), it takes 1
+== generics.missingSuperInterfaceArgs
+interface 'Derived': super-interface has type ref<Base>, which names class 'Base' with 0 type argument(s), it takes 1
 == generics.boundedTypeArg
 function 'f': register %b has type ref<Bounded<Plain>>, which has type argument Plain for 'T', which is not within its bound ref<Getter<i32>>
 == generics.fieldLoadTConcrete

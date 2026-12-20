@@ -90,6 +90,7 @@ private class LiveFunctions(val img: ImgImage) {
 // Compact a verified image in declaration order before encoding fresh tables.
 fun pruneExecutableFunctions(img: ImgImage, entry: String) {
     img.storedEffects = null  // compaction changes function indices
+    img.storedCode = null
     val reachable = LiveFunctions(img)
     reachable.trace(entry)
     // Remove declarations and corresponding implementation entries together.

@@ -166,8 +166,9 @@ class ImgImage(
     val functions: ArrayList<ImgFunction>
 ) {
     // Untrusted until verified against this exact function table. Linking
-    // creates a new image and deliberately leaves this unset.
+    // creates a new image and deliberately leaves these unset.
     var storedEffects: ReadOnlyArray<UByte>? = null
+    var storedCode: ReadOnlyArray<UByte>? = null
 }
 
 // Why an image could not be read, as a message for the user ("corrupt image: ...").
@@ -1064,6 +1065,7 @@ private fun decodeImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): I
     val table = ImgReader(bytes, kHeaderSize, tableEnd, "section table")
     val sections = ArrayList<ImgSectionEntry>()
     val known = arrayOfNulls<ImgSectionEntry>(SectionKind.entries.size)
+    var codeEntry: ImgSectionEntry? = null
     for (i in 0..<sectionCount.toInt()) {
         val kindU = table.u32()
         val secFlags = table.u32()
@@ -1079,7 +1081,11 @@ private fun decodeImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): I
         // Unknown kinds, Resources (optional) and Code are skipped here.
         if (kind !in 1..SectionKind.entries.size) continue
         val section = SectionKind.entries[kind - 1]
-        if (section == SectionKind.Code || section == SectionKind.Resources) continue
+        if (section == SectionKind.Code) {
+            codeEntry = entry
+            continue
+        }
+        if (section == SectionKind.Resources) continue
         if (known[section.ordinal] != null) return ImageError("corrupt image: duplicate section kind $kind")
         known[section.ordinal] = entry
     }
@@ -1111,6 +1117,11 @@ private fun decodeImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): I
         if (effects.size != functions.size().toULong()) return ImageError("corrupt image: wrong effects section size")
         val start = effects.offset.toInt()
         img.storedEffects = copyOfRange(bytes, start, start + functions.size())
+    }
+    val code = codeEntry
+    if (code != null) {
+        val start = code.offset.toInt()
+        img.storedCode = copyOfRange(bytes, start, start + code.size.toInt())
     }
     return img
 }

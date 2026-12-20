@@ -19,7 +19,15 @@ private class OverloadMatcher(val checker: Checker, val own: ArrayList<TypeParam
                 val a = if (pattern.nullable) tc.nonNull(actual) else actual
                 if (!a.hasValue()) return false
                 val prior = bind[pattern.tp]
-                if (prior != null) return a === prior || (top && checker.relations.assignable(a, prior))
+                if (prior != null) {
+                    if (a === prior) return true
+                    if (!top) return false
+                    val joined = checker.relations.join(prior, a)
+                    if (joined == null) return false
+                    bind[pattern.tp] = joined
+                    val bound = pattern.tp.bound
+                    return bound == null || accepts(bound, joined, true)
+                }
                 bind[pattern.tp] = a
                 val bound = pattern.tp.bound
                 return bound == null || accepts(bound, a, true)

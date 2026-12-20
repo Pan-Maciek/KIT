@@ -104,3 +104,26 @@ fun brokenBundles() {
         "x.klib: error: missing META/module.toml"
     )
 }
+
+@Test
+fun sourceDirectoriesSkipBuildOutputs() {
+    val p = load("$projects/skip-source-dirs", null)
+    assertThat(fileNames(p)).contains("Main.kit")
+    assertThat(fileNames(p).contains("Bad.kit")).isFalse()
+}
+
+@Test
+fun bundleEscapesStringValues() {
+    val root = Manifest("", false)
+    root.name = "esc"
+    root.version = "1.0\n\t\"\\boom"
+    root.kind = ModuleKind.Library
+    val modules = ArrayList<Manifest>()
+    modules.add(root)
+    val p = Project(root, modules, ArrayList<ModuleSpec>(), ArrayList<SourceFile>())
+    val bytes = writeBundle(p, "image".toByteArray())
+    val m = try parseBundle(bytes, "x.klib") catch {
+        else -> panic(ex.message)
+    }
+    assertThat(m.version).isEqualTo(root.version)
+}

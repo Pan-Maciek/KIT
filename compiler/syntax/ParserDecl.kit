@@ -204,6 +204,7 @@ class DeclParser(private val parser: Parser) {
                 if (mods.isExternal || !mods.bindingName.isEmpty()) c.fail("'external'/'@${mods.bindingKind.annotation}' is only allowed on functions")
                 else if (mods.isOverride) c.fail("'override' is not allowed on class declarations")
                 else if (mods.isSealed) c.fail("sealed classes are not supported: use 'sealed trait'")
+                else if (mods.isFinal) c.fail("invalid modifier on class declaration: classes are final")
                 else {
                     addClass(file, parser.classes.parseClass(mods))
                 }

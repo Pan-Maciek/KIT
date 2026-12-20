@@ -595,3 +595,18 @@ fun genericsDefaultsAndNullableParams() {
     assertThat(gpOptOf<String>("abc").v?.length ?: -1).isEqualTo(3)
     assertThat(gpOptOf<Int>(7).v ?: -1).isEqualTo(7)
 }
+
+// Overload matching with a repeated type parameter joins the bindings, regardless of argument order.
+trait GbAnimal
+class GbDog : GbAnimal
+fun <T> gbOverloaded(a: T, b: T): Int = 1
+fun gbOverloaded(a: Int, b: Int): Int = 2
+
+@Test
+fun genericsOverloadRepeatedTypeParameter() {
+    val d: GbDog = GbDog()
+    val a: GbAnimal = GbDog()
+    assertThat(gbOverloaded(a, d)).isEqualTo(1)
+    assertThat(gbOverloaded(d, a)).isEqualTo(1)
+    assertThat(gbOverloaded(1, 2)).isEqualTo(2)
+}

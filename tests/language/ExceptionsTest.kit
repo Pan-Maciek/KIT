@@ -454,3 +454,44 @@ fun errorsTogether() {
         
         """)
 }
+
+private fun nothingBoom(): Nothing = throw IllegalStateException("x")
+
+@Test
+fun nothingOperandInWhenAndBinary() {
+    var caughtWhen = 0
+    try {
+        when (1) {
+            nothingBoom() -> println("branch")
+            else -> println("else")
+        }
+    } catch (e: IllegalStateException) {
+        caughtWhen = 1
+    }
+    var caughtSubject = 0
+    try {
+        when (nothingBoom()) {
+            1 -> println("one")
+            else -> println("else")
+        }
+    } catch (e: IllegalStateException) {
+        caughtSubject = 1
+    }
+    var caughtBinary = 0
+    try {
+        val y = 1 + nothingBoom()
+        println(y)
+    } catch (e: IllegalStateException) {
+        caughtBinary = 1
+    }
+    var caughtCond = 0
+    try {
+        if (nothingBoom()) println("yes")
+    } catch (e: IllegalStateException) {
+        caughtCond = 1
+    }
+    assertThat(caughtWhen).isEqualTo(1)
+    assertThat(caughtSubject).isEqualTo(1)
+    assertThat(caughtBinary).isEqualTo(1)
+    assertThat(caughtCond).isEqualTo(1)
+}

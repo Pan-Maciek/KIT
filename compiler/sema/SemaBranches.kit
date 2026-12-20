@@ -23,6 +23,7 @@ class BranchChecker(val body: BodyChecker) {
             val fl = checkCondFlow(e.operand, true)
             e.mutates = e.operand.mutates
             e.type = body.exprs.checkNotType(e)
+            body.require(e, tc.boolT)
             return (fl.f, fl.t)
         }
         if (e is BinaryExpr && (e.op == BinaryOp.AndAnd || e.op == BinaryOp.OrOr)) {

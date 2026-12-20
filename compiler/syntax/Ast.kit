@@ -360,6 +360,8 @@ class MemberExpr(
     var enumRef: EnumRef? = null  // `E.entry` or `E.entries`
     var numericRef: NumericEntryRef? = null  // `E.entry` of a numeric enum
     var builtin: Builtin = Builtin.None
+    // The receiver was checked before this access was made.
+    var receiverChecked = false
 }
 
 // `Box<Int>` in front of `.name(...)`: the type a `constructor fun` is called on. Only the receiver of a
@@ -709,6 +711,8 @@ class PropertyDecl(
     // and `setValue(v)`, and added the field `$x$delegate` (the one with `isDelegateField`) holding the delegate.
     var isDelegated = false
     var isDelegateField = false
+    // Made by the parser, not written (the field a trait's `val`/`var` parameter desugars to).
+    var isSynthetic = false
     // A stored field with no initializer (and not `lateinit`): an object literal has to supply it.
     var isLiteralField = false
     // `@FieldOffset(n)` on a struct's body field (the checker sees it as a constructor parameter, `CtorParam.offset`).

@@ -380,7 +380,7 @@ kit_k_test(kit_std_path "1 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}
 # Compile the tooling tests with the compiler once. The doc and
 # formatter cases read std sources and corpus files relative to the repo root.
 file(GLOB KIT_TOOLING_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tooling/*.kit")
-kit_k_test(tooling "18 passed, 0 failed\n$" test ${KIT_COMPILER_SOURCES}
+kit_k_test(tooling "20 passed, 0 failed\n$" test ${KIT_COMPILER_SOURCES}
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/fixtures/StdPaths.kit" ${KIT_TOOLING_TESTS})
 set_tests_properties(tooling PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 

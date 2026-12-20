@@ -269,6 +269,10 @@ class BuiltinCallChecker(val body: BodyChecker) {
                 var zeroed: SemType? = null
                 if (c.typeArgs.size() == 1) zeroed = checker.typeRes.resolveType(c.typeArgs[0])
                 else if (expected != null && expected is ArrayType) zeroed = expected.elem
+                if (zeroed != null && zeroed.isError()) {
+                    checkAllArgs(c, tc.intT)
+                    return tc.errorT
+                }
                 if (zeroed != null && mentionsWidth(zeroed)) {
                     checkAllArgs(c, tc.intT)
                     checker.error(c.loc, "arrays of ${zeroed.name()} are not supported")

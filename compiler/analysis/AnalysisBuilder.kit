@@ -411,7 +411,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         for (m in c.members) {
             val p = m.prop
             val f = m.method
-            if (p != null && !p.isDelegateField) property(c, p)
+            if (p != null && !p.isDelegateField && !p.isSynthetic) property(c, p)
             if (f != null && !f.isAccessor) function(f, c.name, true)
         }
         val cls = c.sym

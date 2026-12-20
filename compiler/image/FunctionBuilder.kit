@@ -39,7 +39,7 @@ class FunctionBuilder {
         val labels = HashMap<String, Int>()
         registers.addAll(fn.params)
         registers.addAll(fn.locals)
-        if (registers.size() >= 65535) panic("image encoder: function '${fn.name}' has too many registers")
+        if (registers.size() > 65535) panic("image encoder: function '${fn.name}' has too many registers")
         for (i in 0..<registers.size()) {
             if (registers[i].name in regs) panic("image encoder: duplicate register %${registers[i].name}")
             regs[registers[i].name] = i

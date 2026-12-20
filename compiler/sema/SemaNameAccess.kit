@@ -265,7 +265,7 @@ class NameChecker(val body: BodyChecker) {
             checker.error(m.nameLoc, "unresolved enum entry '${m.name}' on '${ec.name}'")
             return tc.errorT
         }
-        val rt = body.checkExpr(m.receiver)
+        val rt = if (m.receiverChecked) m.receiver.type else body.checkExpr(m.receiver)
         m.mutates = m.receiver.mutates
         if (rt.isError()) return tc.errorT
         if (rt.isNothing()) return tc.nothingT

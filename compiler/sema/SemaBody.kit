@@ -168,6 +168,11 @@ class BodyChecker {
                     error(body.rbrace, "missing 'return' in function '${fn.name}' with return type ${r.name()}")
                 }
             }
+            if (decl.isTest) {
+                val r = fn.ret
+                if (r != null && !r.isError() && !r.isUnit())
+                    error(decl.loc, "a '@Test' function takes no parameters or type parameters and returns Unit")
+            }
         }
         scopes.popScope()
         leaveContext(ctx)

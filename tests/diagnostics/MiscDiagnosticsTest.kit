@@ -22,3 +22,86 @@ fun exactNullabilityDiagnostics() {
         "null cannot be a value of the non-null type String"
     )
 }
+
+@Test
+fun forLoopDiagnostics() {
+    assertThat(compiles(
+        "class C {\n" +
+            "    val indices: ImmutableArray<Int> = ImmutableArray<Int>(2) { i -> i * 10 }\n" +
+            "}\n" +
+            "fun main() {\n" +
+            "    val c = C()\n" +
+            "    for (i in c.indices) { println(i) }\n" +
+            "}\n"
+    )).isTrue()
+    assertRejects(
+        "class C { fun size(): Int? = 3\n operator fun get(i: Int): Int = i }\n" +
+            "fun main() { for (x in C()) println(x) }\n",
+        "for loops can only iterate over ranges and arrays"
+    )
+    assertRejects(
+        "class C { fun size(): Int = 3\n operator fun get(i: Int?): Int = 0 }\n" +
+            "fun main() { for (x in C()) println(x) }\n",
+        "for loops can only iterate over ranges and arrays"
+    )
+}
+
+@Test
+fun primitiveBuiltinMethodDiagnostics() {
+    assertRejects("fun main() { println(1.toLong<Int>()) }", "'toLong' does not take type arguments")
+    assertRejects("fun main() { println(1.shl<Int>(1)) }", "'shl' does not take type arguments")
+    assertRejects("fun main() { println(1.toChar(2)) }", "'toChar' expects 0 arguments")
+    assertRejects("fun main() { println(1.inv(2)) }", "'inv' expects 0 arguments")
+    assertRejects("fun main() { println(true.not(2)) }", "'not' expects 0 arguments")
+    assertRejects("fun main() { println(1.and()) }", "'and' expects 1 argument")
+    assertRejects("fun main() { println(1.shl()) }", "'shl' expects 1 argument")
+}
+
+@Test
+fun conditionNegationDiagnostics() {
+    assertRejects(
+        "class C { operator fun not(): Int = 0 }\n" +
+            "fun main() {\n" +
+            "    val x = C()\n" +
+            "    if (!x) { println(1) }\n" +
+            "}\n",
+        "type mismatch: expected Boolean, found Int"
+    )
+}
+
+@Test
+fun testAnnotationInferredReturnDiagnostics() {
+    assertRejects(
+        "@Test fun t() = 1\n",
+        "a '@Test' function takes no parameters or type parameters and returns Unit"
+    )
+}
+
+@Test
+fun modifierDiagnostics() {
+    assertRejects("final class C {}\nfun main() {}", "invalid modifier on class declaration")
+    assertRejects("final enum class E { A }\nfun main() {}", "invalid modifier on class declaration")
+    assertRejects("operator object O {}\nfun main() {}", "'operator' is only allowed on member functions")
+    assertRejects("operator struct S(val x: Int)\nfun main() {}", "'operator' is only allowed on member functions")
+    assertRejects("operator type T = Int\nfun main() {}", "'operator' is only allowed on member functions")
+    assertRejects("operator error object E\nfun main() {}", "'operator' is only allowed on member functions")
+}
+
+@Test
+fun qualifiedTypeInLambdaDiagnostics() {
+    assertThat(compiles(
+        "package p\n" +
+            "class B\n" +
+            "fun main() {\n" +
+            "    val f = { x: p.B -> 1 }\n" +
+            "    println(f(B()))\n" +
+            "}\n"
+    )).isTrue()
+}
+
+@Test
+fun arrayElementTypeErrorDiagnostics() {
+    val err = compileErr("fun f() = Array<NoSuch>(2)\n")
+    assertThat(err).contains("unresolved type 'NoSuch'")
+    assertThat(err.contains("needs an initializer lambda")).isFalse()
+}

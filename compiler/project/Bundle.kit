@@ -61,8 +61,18 @@ private fun tomlString(s: String): String {
     out.append('"')
     for (i in 0..<s.length) {
         val c = s.byteAt(i).toInt()
-        if (c == '"'.code || c == '\\'.code) out.append('\\')
-        out.appendByte(s.byteAt(i))
+        if (c == '"'.code || c == '\\'.code) {
+            out.append('\\')
+            out.appendByte(s.byteAt(i))
+        } else if (c == '\n'.code) {
+            out.append('\\')
+            out.append('n')
+        } else if (c == '\t'.code) {
+            out.append('\\')
+            out.append('t')
+        } else {
+            out.appendByte(s.byteAt(i))
+        }
     }
     out.append('"')
     return out.toString()

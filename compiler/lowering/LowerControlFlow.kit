@@ -173,10 +173,18 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         val sv = e.subjectVar
         val se = e.subject
         if (sv != null) {
+            if (sv.init.type.isNothing()) {
+                lowerer.gen(sv.init, "")
+                return
+            }
             subReg = lowerer.varReg(sv.sym!!)
             lowerer.gen(sv.init, subReg)
             subType = sv.sym!!.type
         } else if (se != null) {
+            if (se.type.isNothing()) {
+                lowerer.gen(se, "")
+                return
+            }
             subType = se.type
             subReg = lowerer.lower(se)
             if (out.isVar(subReg)) {
@@ -260,6 +268,10 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
     }
 
     internal fun lowerCond(e: Expr, t: IrBlock, f: IrBlock) {
+        if (e.type.isNothing()) {
+            lowerer.gen(e, "")
+            return
+        }
         if (e is BoolLitExpr) {
             out.emitJmp(if (e.value) t else f)
             return

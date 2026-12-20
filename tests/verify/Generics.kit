@@ -26,6 +26,7 @@ fun runGenerics(s: Suite) {
     positionalTypeOperations()
     genericsRawClassArgs(s)
     genericsTooManyTypeArgs(s)
+    genericsMissingSuperInterfaceArgs(s)
     genericsBoundedTypeArg(s)
     genericsFieldLoadTConcrete(s)
     genericsFieldLoadConcreteOnParam(s)
@@ -138,6 +139,20 @@ private fun genericsTooManyTypeArgs(s: Suite) {
     val f = addBlock(addFun(m, "f", "void", "b:ref<Box<i32, i32>>", ""), "entry")
     f.add(retVoid())
     s.rejects("generics.tooManyTypeArgs", "with 2 type argument(s), it takes 1", m)
+}
+
+private fun genericsMissingSuperInterfaceArgs(s: Suite) {
+    val m = IrModule()
+    val base = IrClass("Base", true, false, null)
+    addTp(base.typeParams, "T", "")
+    m.classes.add(base)
+    val derived = IrClass("Derived", true, false, null)
+    derived.superInterfaces.add(IrQualName("Base", tys("i32")))
+    m.classes.add(derived)
+    val img = loadModule(m)
+    img.classes[1].superInterfaceArgs.clear()
+    s.rejectsImage("generics.missingSuperInterfaceArgs",
+        "interface 'Derived': super-interface has type ref<Base>, which names class 'Base' with 0 type argument(s), it takes 1", img)
 }
 
 private fun genericsBoundedTypeArg(s: Suite) {

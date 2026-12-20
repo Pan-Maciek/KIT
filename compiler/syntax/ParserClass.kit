@@ -99,7 +99,11 @@ class ClassParser(private val parser: Parser) {
             c.expect(Tk.Colon, "after parameter name")
             val pt = parser.types.parseType()
             if (pname.kind == Tk.Ident) {
-                params.add(CtorParam(CtorParamKind.Plain, DeclVisibility.Public, pname.text, pname.loc, pt))
+                val kind = if (!isField) CtorParamKind.Plain
+                           else if (isVal) CtorParamKind.Val else CtorParamKind.Var
+                val cp = CtorParam(kind, visibility, pname.text, pname.loc, pt)
+                cp.startLoc = startLoc
+                params.add(cp)
                 if (isField && !c.failed()) addTraitParamField(members, traitName, pname, pt, isVal, visibility, startLoc)
             }
             if (!c.at(Tk.Comma)) break
@@ -115,6 +119,7 @@ class ClassParser(private val parser: Parser) {
         visibility: DeclVisibility, startLoc: SourceLoc
     ) {
         val prop = PropertyDecl(isVal, visibility, name.text, name.loc, tn, NameExpr(name.loc, name.text))
+        prop.isSynthetic = true
         prop.startLoc = startLoc
         prop.endLoc = c.peek(-1).loc
         val key = if (visibility == DeclVisibility.Private) "$traitName\$${name.text}" else name.text

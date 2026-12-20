@@ -59,6 +59,18 @@ fun primitiveAndRefArrays() {
     }).contains("negative")
 }
 
+class IndexedHolder {
+    val indices: ImmutableArray<Int> = ImmutableArray<Int>(2) { i -> i * 10 }
+}
+
+@Test
+fun forLoopCustomIndicesProperty() {
+    val it = IndexedHolder()
+    var sum = 0
+    for (i in it.indices) sum += i
+    assertThat(sum).isEqualTo(10)
+}
+
 private fun first(a: Array<Int>): Int = a[0]
 
 @Test

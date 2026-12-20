@@ -151,6 +151,27 @@ fun badConstEncodingMessages() {
     out.add(encodeConstFailure("opt.none", false))
     print(joinToString(out, "|"))
 }
+
+fun registerLimitProbe() {
+    val m = IrModule()
+    val f = IrFunction("f", IrTypes.parse("void"), BindingKind.None)
+    m.functions.add(f)
+    for (i in 0..<65535) f.locals.add(IrReg("r$i", IrTypes.parse("i32")))
+    val body = IrBlock("entry")
+    f.blocks.add(body)
+    body.add(IrRet(null))
+    val img = try! readImage(encodeImage(m))
+    val ok = if (img.functions[0].regs.size() == 65535) "ok" else "wrong count"
+    val over = IrModule()
+    val g = IrFunction("g", IrTypes.parse("void"), BindingKind.None)
+    over.functions.add(g)
+    for (i in 0..<65536) g.locals.add(IrReg("r$i", IrTypes.parse("i32")))
+    val gb = IrBlock("entry")
+    g.blocks.add(gb)
+    gb.add(IrRet(null))
+    val msg = try { encodeImage(over); "NO PANIC" } catch (e: PanicException) { e.message }
+    print(ok + "|" + msg)
+}
 )";
 
 Vm& driver_vm() {
@@ -423,6 +444,12 @@ TEST(image_printer_const_roundtrip_and_reject_mismatch) {
   CHECK(contains(messages, "image encoder: 'const.null' takes no immediate"));
   CHECK(contains(messages, "image encoder: 'default' takes no immediate"));
   CHECK(contains(messages, "image encoder: 'opt.none' takes no immediate"));
+}
+
+TEST(image_register_limit_boundary) {
+  if (image_test::gc_stress_env()) return;
+  CHECK_EQ(capture_driver_output("registerLimitProbe"),
+           "ok|image encoder: function 'g' has too many registers");
 }
 
 // The disassembly marks where the source position changes, and the reader rejects a damaged position table.

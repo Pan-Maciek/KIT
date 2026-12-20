@@ -214,7 +214,7 @@ class ExprChecker(val body: BodyChecker) {
         }
         if (tt.isKind(SemTypeKind.String)) {
             skipIndices(x)
-            checker.error(x.loc, "indexing a String is not supported yet (there is no Char type)")
+            checker.error(x.loc, "indexing a String is not supported yet")
             return tc.errorT
         }
         if (tt is ArrayType) {

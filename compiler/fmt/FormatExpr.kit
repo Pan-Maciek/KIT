@@ -828,7 +828,11 @@ class ExprFormatter(private val fmt: Formatter) {
     private fun withoutCarriageReturns(s: String): String {
         if (!s.contains('\r')) return s
         val sb = StringBuilder()
-        for (i in 0..<s.length) if (s.byteAt(i).toInt() != '\r'.code) sb.appendByte(s.byteAt(i))
+        for (i in 0..<s.length) {
+            if (s.byteAt(i).toInt() == '\r'.code && i + 1 < s.length &&
+                s.byteAt(i + 1).toInt() == '\n'.code) continue
+            sb.appendByte(s.byteAt(i))
+        }
         return sb.toString()
     }
 

@@ -488,7 +488,7 @@ class Formatter {
             val prop = m.prop
             val method = m.method
             if (prop != null) {
-                if (prop.isDelegateField) continue
+                if (prop.isDelegateField || prop.isSynthetic) continue
                 start = prop.startLoc.start
             } else if (method != null) {
                 if (method.isAccessor || method.isSynthetic) continue

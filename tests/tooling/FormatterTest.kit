@@ -702,3 +702,22 @@ fun packedFormatterRoundTrip() {
     assertThat(formatted).contains("Header(raw = 2)")
     assertThat(formatText("packed.kit", formatted, Diagnostics())!!).isEqualTo(formatted)
 }
+
+@Test
+fun traitFieldParameterRoundTrip() {
+    val input = "trait T(val x: Int)\nclass C : T(7) {\n    fun get(): Int = x\n}\n"
+    val diags = Diagnostics()
+    val formatted = formatText("trait.kit", input, diags)!!
+    assertFalse(diags.hasErrors(), diags.formatAll())
+    assertThat(formatted).contains("trait T(val x: Int)")
+    assertThat(formatText("trait.kit", formatted, Diagnostics())!!).isEqualTo(formatted)
+}
+
+@Test
+fun bareCarriageReturnInLiteralIsPreserved() {
+    val input = "fun main() { println(\"a\rb\".length) }\n"
+    val diags = Diagnostics()
+    val formatted = formatText("cr.kit", input, diags)!!
+    assertFalse(diags.hasErrors(), diags.formatAll())
+    assertThat(formatted).contains("\"a\rb\"")
+}

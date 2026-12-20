@@ -646,10 +646,9 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
     if (c.superInterfaceArgs.size() > c.superInterfaces.size()) {
         vc.error("interface '${c.name}' has more super-interface argument lists than super-interfaces")
     }
-    var siArgIdx = 0
-    while (siArgIdx < c.superInterfaces.size() && siArgIdx < c.superInterfaceArgs.size()) {
-        checkTypeWf(vc, irRefClass(c.superInterfaces[siArgIdx], c.superInterfaceArgs[siArgIdx]), "interface '${c.name}': super-interface")
-        siArgIdx++
+    for (siArgIdx in 0..<c.superInterfaces.size()) {
+        val args = if (siArgIdx < c.superInterfaceArgs.size()) c.superInterfaceArgs[siArgIdx] else ArrayList<IrType>()
+        checkTypeWf(vc, irRefClass(c.superInterfaces[siArgIdx], args), "interface '${c.name}': super-interface")
     }
 
     if (c.isInterface) {

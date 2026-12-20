@@ -239,10 +239,6 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
                 mods.isFinal = true
             } else if (m == "operator") {
                 if (mods.isOperator) c.fail("duplicate 'operator' modifier")
-                val nk = c.peek(1).kind
-                if (nk == Tk.KwClass || nk == Tk.KwInterface || nk == Tk.KwVal || nk == Tk.KwVar) {
-                    c.fail("'operator' is only allowed on member functions")
-                }
                 mods.isOperator = true
             } else if (m == "lateinit") {
                 if (mods.isLateinit) c.fail("duplicate 'lateinit' modifier")
@@ -282,6 +278,8 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
         c.fail("'@FieldOffset' is only allowed on a struct field")
     if (mods.isTest && (mods.isExternal || !c.at(Tk.KwFun)))
         c.fail("'@Test' is only allowed on top-level functions with a body")
+    if (mods.isOperator && !c.failed() && !c.at(Tk.KwFun))
+        c.fail("'operator' is only allowed on member functions")
     // `allowExternal` marks the top level.
     if (mods.isLateinit && (allowExternal || !c.at(Tk.KwVar)))
         c.fail("'lateinit' is only allowed on 'var' properties in a class body")

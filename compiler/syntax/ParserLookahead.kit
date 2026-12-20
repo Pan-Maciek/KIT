@@ -109,6 +109,8 @@ private fun skipTypeAt(toks: ArrayList<Token>, start: Int, depth: Int): Int {
     }
     if (toks[i].kind == Tk.Ident) {
         i++
+        while (i + 1 < toks.size() && toks[i].kind == Tk.Dot && !toks[i].nlBefore &&
+            toks[i + 1].kind == Tk.Ident) i += 2
         if (i < toks.size() && toks[i].kind == Tk.Lt && !toks[i].nlBefore) {
             i++
             while (true) {

@@ -155,7 +155,7 @@ private fun collectSources(
         val e = entries[i]
         val path = joinPath(dir, e.name)
         if (e.isDirectory) {
-            try collectSources(path, "$prefix${e.name}/", module, inBundle, out)
+            if (!skipsSourceDirectory(e.name)) try collectSources(path, "$prefix${e.name}/", module, inBundle, out)
         } else if (e.isFile && isSourceFile(e.name)) {
             val source = try readFileBytes(path) catch {
                 else -> return ProjectError("error: cannot read '$path'")
