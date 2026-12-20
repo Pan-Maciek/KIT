@@ -71,6 +71,29 @@ class BitSet {
         count = 0
     }
 
+    /// Replaces every bit with the bits of `other` (same capacity required).
+    fun copyFrom(other: BitSet) {
+        requireSameCapacity(other)
+        for (i in 0..<words.size) words[i] = other.words[i]
+        count = other.count
+    }
+
+    /// A new set with the same capacity and bits.
+    fun copy(): BitSet {
+        val out = BitSet(capacity)
+        out.copyFrom(this)
+        return out
+    }
+
+    /// Sets every bit in `0..<capacity`.
+    fun setAll() {
+        for (i in 0..<words.size) words[i] = 0uL.inv()
+        if (words.size > 0 && capacity % 64 != 0) {
+            words[words.size - 1] = words[words.size - 1] and (1uL shl capacity % 64) - 1uL
+        }
+        count = capacity
+    }
+
     /// The set bits in ascending order.
     fun toList(): List<Int> {
         val out = ArrayList<Int>.withCapacity(count)

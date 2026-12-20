@@ -216,6 +216,27 @@ fun bitSetOperations() {
         assertThrows { bits.intersectWith(wider) } is IllegalArgumentException, "capacity mismatch"
     )
     assertTrue(assertThrows { bits.andNot(wider) } is IllegalArgumentException, "capacity mismatch")
+    assertTrue(
+        assertThrows { bits.copyFrom(wider) } is IllegalArgumentException, "capacity mismatch"
+    )
+
+    val saved = bits.copy()
+    bits.add(3)
+    assertThat(bitSetText(saved)).isEqualTo("2")
+    saved.copyFrom(bits)
+    assertThat(bitSetText(saved)).isEqualTo("2,3")
+    val full = BitSet(70)
+    full.setAll()
+    assertThat(full.size()).isEqualTo(70)
+    assertTrue(0 in full && 63 in full && 64 in full && 69 in full, "all bits set")
+    full.andNot(bits)
+    assertThat(full.size()).isEqualTo(68)
+    val tail = BitSet(0)
+    tail.setAll()
+    assertTrue(tail.isEmpty(), "setAll on zero capacity")
+    val eight = BitSet(8)
+    eight.setAll()
+    assertThat(bitSetText(eight)).isEqualTo("0,1,2,3,4,5,6,7")
 }
 
 @Test

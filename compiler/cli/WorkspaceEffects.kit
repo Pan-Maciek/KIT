@@ -20,7 +20,7 @@ internal fun effectTarget(program: Program, d: DefSite): FunSym? {
 // LSP snapshots keep just the index and summaries, releasing the linked image
 // and explanation graph after the first query.
 class EffectSummaries(
-    private val keys: HashMap<String, ImageRef>, val bits: Array<Int>, val stores: Array<Boolean>
+    private val keys: HashMap<String, ImageRef>, val bits: Array<Int>, val stores: BitSet
 ) {
     fun indexOf(fn: FunSym): Int {
         // Match the verifier's overload keys, including generic parameters and receivers.
@@ -91,7 +91,7 @@ class EffectCache(private val program: Program, private val diags: Diagnostics) 
         val analysis = summaries() ?: return
         for (p in candidates) {
             val idx = analysis.indexOf(p.getter!!)
-            if (idx >= 0 && analysis.stores[idx]) {
+            if (idx >= 0 && idx in analysis.stores) {
                 diags.warning(p.loc, "getter for '${p.name}' may write to memory", "getter-writes")
             }
         }

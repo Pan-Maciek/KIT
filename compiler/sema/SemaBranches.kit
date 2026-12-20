@@ -195,7 +195,6 @@ class BranchChecker(val body: BodyChecker) {
         var hasTrue = false
         var hasFalse = false
         var coveredNull = false
-        val coveredEnums = HashSet<Int>()
         // Numeric enum subjects: the distinct values the branches name.
         val coveredTags = HashSet<ULong>()
         val coveredSealed = HashSet<ClassSym>()
@@ -205,6 +204,7 @@ class BranchChecker(val body: BodyChecker) {
         var subjectCls: ClassSym? = null
         if (subject != null && subject is ClassType) subjectCls = subject.cls
         val isEnumSub = subjectCls != null && subjectCls.isEnum
+        val coveredEnums = BitSet(if (isEnumSub) subjectCls!!.enumEntries.size() else 0)
         val isSealedSub = subjectCls != null && subjectCls.isSealed
         val isObjectSub = subjectCls != null && subjectCls.isObject()
         val isClosedSub = isSealedSub || isObjectSub

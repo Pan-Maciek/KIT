@@ -31,7 +31,7 @@ class EffectTargets(private val ix: ImageIndex) {
     }
 
     private fun implementations(iface: Int, slot: Int): ArrayList<Int>? {
-        val seen = HashSet<Int>()
+        val seen = BitSet(ix.img.functions.size())
         val result = ArrayList<Int>()
         // Arrays and closures adopt Any's defaults without an image class.
         if (ix.img.classes[iface].name == "Any") {
@@ -63,19 +63,19 @@ private fun isClosureDef(op: Opcode): Boolean =
     op == Opcode.ClosureNew || op == Opcode.Mov || op == Opcode.NonNull
 
 // The registers with a definition other than a closure or a copy of one.
-private fun unknownRegs(fn: ImgFunction): Array<Boolean> {
-    val unknown = Array<Boolean>(fn.regs.size())
-    for (i in 0..<fn.numParams) unknown[i] = true
-    for (h in fn.handlers) unknown[h.exReg] = true
+private fun unknownRegs(fn: ImgFunction): BitSet {
+    val unknown = BitSet(fn.regs.size())
+    for (i in 0..<fn.numParams) unknown.add(i)
+    for (h in fn.handlers) unknown.add(h.exReg)
     for (block in fn.blocks) {
         for (ins in block.instrs) {
             if (isTryCall(ins.op)) {
                 val err = fn.calls[ins.imm].errReg
-                if (err != null) unknown[err] = true
+                if (err != null) unknown.add(err)
             }
             val d = ins.dst
             if (d == kImgNoReg) continue
-            if (!isClosureDef(ins.op)) unknown[d] = true
+            if (!isClosureDef(ins.op)) unknown.add(d)
         }
     }
     return unknown
@@ -102,14 +102,14 @@ private class ClosureDefinitions(private val ix: ImageIndex, val caller: Int) {
 
     fun targets(reg: Int): ArrayList<Int>? {
         val result = ArrayList<Int>()
-        val targets = HashSet<Int>()
-        val visited = HashSet<Int>()
+        val targets = BitSet(ix.img.functions.size())
+        val visited = BitSet(fn.regs.size())
         val work = ArrayList<Int>()
         work.add(reg)
         while (!work.isEmpty()) {
             val r = work.pop()
             if (!visited.add(r)) continue
-            if (unknown[r]) return null
+            if (r in unknown) return null
             val sources = defs[r] ?: return null
             for (ins in sources) {
                 if (ins.op == Opcode.ClosureNew) {

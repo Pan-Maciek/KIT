@@ -78,7 +78,7 @@ class EffectWitness(val callee: Int, val block: Int, val index: Int, val unknown
 
 class EffectAnalysis(val img: ImgImage, explain: Boolean) {
     val bits = Array<Int>(img.functions.size())
-    val stores = Array<Boolean>(img.functions.size())
+    val stores = BitSet(img.functions.size())
     val witnesses = arrayOfNulls<EffectWitness>(if (explain) img.functions.size() * 6 else 0)
 
     fun add(fn: Int, mask: Int, callee: Int, block: Int, index: Int) {
@@ -100,7 +100,7 @@ fun explainEffects(analysis: EffectAnalysis, idx: Int): ArrayList<String> {
     for (bit in 0..<6) {
         if ((analysis.bits[idx] and (1 shl bit)) == 0) continue
         val path = ArrayList<String>()
-        val seen = HashSet<Int>()
+        val seen = BitSet(analysis.img.functions.size())
         var i = idx
         while (true) {
             val fn = analysis.img.functions[i]
@@ -234,7 +234,7 @@ private fun analyzeEffects(index: ImageIndex, explain: Boolean): EffectAnalysis 
         }
     }
     for (i in 0..<n) {
-        result.stores[i] = (bits[i] and explicitStore) != 0
+        if ((bits[i] and explicitStore) != 0) result.stores.add(i)
         bits[i] = bits[i] and allEffects
     }
     return result

@@ -5,7 +5,7 @@ import kit.core.*
 // dispatch along with direct calls, preserving class identity and field layout.
 private class LiveFunctions(val img: ImgImage) {
     val index = ImageIndex(img)
-    val live = Array<Boolean>(img.functions.size())
+    val live = BitSet(img.functions.size())
     val queue = ArrayList<Int>()
 
     val globals = HashMap<String, ImgGlobal>()
@@ -47,8 +47,7 @@ private class LiveFunctions(val img: ImgImage) {
     }
 
     fun markIndex(i: Int) {
-        if (i < 0 || live[i]) return
-        live[i] = true
+        if (i < 0 || !live.add(i)) return
         queue.add(i)
     }
 
@@ -125,7 +124,7 @@ fun pruneExecutableFunctions(img: ImgImage, entry: String) {
     val functions = img.functions
     var kept = 0
     for (i in 0..<functions.size()) {
-        if (!reachable.live[i]) continue
+        if (i !in reachable.live) continue
         functions[kept] = functions[i]
         kept++
     }

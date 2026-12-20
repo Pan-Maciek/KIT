@@ -183,7 +183,7 @@ class ConstructorChecker(val body: BodyChecker) {
         val c = ctor.owner!!
         val layout = c.packedLayout
         val fields = ArrayList<Int>()
-        val used = HashSet<Int>()
+        val used = BitSet(ctor.params.size())
         var named = false
         var bad = false
         var exits = false

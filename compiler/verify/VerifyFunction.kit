@@ -261,35 +261,21 @@ private fun edgeDef(fn: ImgFunction, b: ImgBlock, succ: Int): Int {
 // Only a byref must be written before it is read: the JIT would otherwise dereference an unset pointer.
 private fun needsDefiniteAssignment(t: IrType): Boolean = verifyIsByref(t)
 
-private fun bitSet(bits: ArrayList<ULong>, r: Int) {
-    val w = r / 64
-    val bit = 1uL shl (r % 64)
-    bits[w] = bits[w] or bit
-}
-
-private fun bitTest(bits: ArrayList<ULong>, r: Int): Boolean {
-    val w = r / 64
-    val bit = 1uL shl (r % 64)
-    return (bits[w] and bit) != 0uL
-}
-
 // Narrows the registers assigned on entry of block `s` to those in `from`, plus `def`, and queues it on change.
 private fun assignmentFlow(
-    s: Int, from: ArrayList<ULong>, def: Int, nregs: Int, inBits: ArrayList<ArrayList<ULong>>,
-    reached: ArrayList<Boolean>, queued: ArrayList<Boolean>, work: ArrayList<Int>
+    s: Int, from: BitSet, def: Int, nregs: Int, inBits: ArrayList<BitSet>,
+    reached: BitSet, queued: BitSet, work: ArrayList<Int>, candidate: BitSet
 ) {
-    var changed = !reached[s]
-    reached[s] = true
+    var changed = s !in reached
+    reached.add(s)
+    candidate.copyFrom(from)
+    if (def in 0..<nregs) candidate.add(def)
     val targetBits = inBits[s]
-    for (w in 0..<from.size()) {
-        var bits = from[w]
-        if (def in 0..<nregs && def / 64 == w) bits = bits or (1uL shl (def % 64))
-        val v = targetBits[w] and bits
-        if (v != targetBits[w]) changed = true
-        targetBits[w] = v
-    }
-    if (changed && !queued[s]) {
-        queued[s] = true
+    val before = targetBits.size()
+    targetBits.intersectWith(candidate)
+    if (targetBits.size() != before) changed = true
+    if (changed && s !in queued) {
+        queued.add(s)
         work.add(s)
     }
 }
@@ -304,69 +290,69 @@ private fun checkDefiniteAssignment(vc: VerifyContext, fn: ImgFunction) {
     }
     if (!anyNeeds) return
     val nregs = fn.regs.size()
-    val nwords = (nregs + 63) / 64
     val nblocks = fn.blocks.size()
     if (nblocks == 0) return
 
-    val allOnes = 0uL.inv()
-    val inBits = ArrayList<ArrayList<ULong>>()
-    val reached = ArrayList<Boolean>()
-    val queued = ArrayList<Boolean>()
+    val inBits = ArrayList<BitSet>()
     for (bi in 0..<nblocks) {
-        val wordList = ArrayList<ULong>()
-        for (w in 0..<nwords) wordList.add(allOnes)
-        inBits.add(wordList)
-        reached.add(false)
-        queued.add(false)
+        val bits = BitSet(nregs)
+        bits.setAll()
+        inBits.add(bits)
     }
 
-    val entryBits = ArrayList<ULong>()
-    for (w in 0..<nwords) entryBits.add(0uL)
-    for (r in 0..<fn.numParams) bitSet(entryBits, r)
+    val entryBits = BitSet(nregs)
+    for (r in 0..<fn.numParams) entryBits.add(r)
     inBits[0] = entryBits
-    reached[0] = true
+    val reached = BitSet(nblocks)
+    val queued = BitSet(nblocks)
+    reached.add(0)
 
     val work = ArrayList<Int>()
     work.add(0)
-    queued[0] = true
+    queued.add(0)
     val succ = ArrayList<Int>()
+    val cur = BitSet(nregs)
+    val candidate = BitSet(nregs)
 
     while (!work.isEmpty()) {
         val b = work[work.size() - 1]
         work.removeAt(work.size() - 1)
-        queued[b] = false
+        queued.remove(b)
 
-        val cur = ArrayList<ULong>()
-        for (w in 0..<nwords) cur.add(inBits[b][w])
+        cur.copyFrom(inBits[b])
         for (ins in fn.blocks[b].instrs) {
             // A fallible call writes its result on the `ok` edge only.
-            if (!isTryCall(ins.op) && ins.dst != kImgNoReg && ins.dst < nregs) bitSet(cur, ins.dst)
+            if (!isTryCall(ins.op) && ins.dst != kImgNoReg && ins.dst < nregs) cur.add(ins.dst)
         }
         collectSuccessors(fn, fn.blocks[b], succ)
-        for (si in 0..<succ.size()) assignmentFlow(succ[si], cur, edgeDef(fn, fn.blocks[b], si), nregs, inBits, reached, queued, work)
+        for (si in 0..<succ.size()) {
+            assignmentFlow(succ[si], cur, edgeDef(fn, fn.blocks[b], si), nregs, inBits, reached, queued, work,
+                candidate)
+        }
         // Exceptional edges: a covered block may be left from its first instruction on, so a handler sees
         // what was assigned on entry of the block, plus the exception.
         for (h in fn.handlers) {
-            if (b >= h.startBlock && b < h.endBlock) assignmentFlow(h.handlerBlock, inBits[b], h.exReg, nregs, inBits, reached, queued, work)
+            if (b >= h.startBlock && b < h.endBlock) {
+                assignmentFlow(h.handlerBlock, inBits[b], h.exReg, nregs, inBits, reached, queued, work, candidate)
+            }
         }
     }
 
     val reads = ArrayList<Int>()
     for (bi in 0..<nblocks) {
-        if (!reached[bi]) continue
+        if (bi !in reached) continue
         vc.block = fn.blocks[bi]
-        val cur = ArrayList<ULong>()
-        for (w in 0..<nwords) cur.add(inBits[bi][w])
+        cur.copyFrom(inBits[bi])
         for (ins in fn.blocks[bi].instrs) {
             vc.instr = ins
             collectReads(fn, ins, reads)
             for (r in reads) {
-                if (r in 0..<nregs && !bitTest(cur, r) && needsDefiniteAssignment(fn.regs[r].type)) {
+                if (r in 0..<nregs && r !in cur && needsDefiniteAssignment(fn.regs[r].type)) {
                     vc.error("register %${fn.regs[r].name} may be read before it is written")
-                    bitSet(cur, r)
+                    cur.add(r)
                 }
             }
-            if (ins.dst != kImgNoReg && ins.dst < nregs) bitSet(cur, ins.dst)
+            if (ins.dst != kImgNoReg && ins.dst < nregs) cur.add(ins.dst)
         }
     }
     vc.block = null

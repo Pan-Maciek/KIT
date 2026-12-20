@@ -454,7 +454,7 @@ fun verifyStructHasRefs(vc: VerifyContext, name: String): Boolean {
     return !refs.isEmpty()
 }
 
-private fun interfaceExtends(vc: VerifyContext, subIdx: Int, targetIdx: Int, seen: HashSet<Int>): Boolean {
+private fun interfaceExtends(vc: VerifyContext, subIdx: Int, targetIdx: Int, seen: BitSet): Boolean {
     if (subIdx == targetIdx) return true
     if (!seen.add(subIdx)) return false
     val info = vc.classInfos[subIdx]
@@ -650,7 +650,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
     if (c.isInterface) {
         if (!c.fields.isEmpty()) vc.error("interface '${c.name}' cannot have fields")
         if (!c.ifaceImpls.isEmpty()) vc.error("interface '${c.name}' cannot have iface impls")
-        val seenSi = HashSet<Int>()
+        val seenSi = BitSet(vc.img.classes.size())
         for (i in 0..<c.superInterfaces.size()) {
             val si = if (i < info.superInterfaceIndices.size()) info.superInterfaceIndices[i] else -1
             if (si !in 0..<vc.img.classes.size() || vc.img.classes[si].name != c.superInterfaces[i]) {
@@ -661,7 +661,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
                 if (!seenSi.add(si)) {
                     vc.error("interface '${c.name}' lists super-interface '${c.superInterfaces[i]}' twice")
                 }
-                val cycleSeen = HashSet<Int>()
+                val cycleSeen = BitSet(vc.img.classes.size())
                 if (interfaceExtends(vc, si, ci, cycleSeen)) {
                     vc.error("interface '${c.name}' has an inheritance cycle")
                 }
@@ -718,7 +718,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         vc.ctx = c.typeParams
     }
 
-    val implementedIfaces = HashSet<Int>()
+    val implementedIfaces = BitSet(vc.img.classes.size())
     val implementedIfaceList = ArrayList<Int>()
     for (ii in info.ifaceImpls) {
         val ifaceIdx = ii.ifaceIndex

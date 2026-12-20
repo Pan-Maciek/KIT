@@ -42,7 +42,7 @@ fun testEffectTargets() {
     val one = lookup.targets(4, vc.img.functions[4].blocks[0].instrs[0])!!
     require(one.size() == 1 && one[0] == 3)
     val effects = analyzeEffects(vc.index)
-    require(effects.bits[2] == (writes or traps) && effects.stores[2])
+    require(effects.bits[2] == (writes or traps) && 2 in effects.stores)
     require(effects.bits[4] == traps)
     testClosureTargets()
     testAnyEffects()
