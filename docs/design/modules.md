@@ -172,7 +172,8 @@ receiver), so the linker never reruns overload selection and the runtime never s
 Overloads that differ only in parameter types share a source name; the image stores signatures, not
 mangled names. The image stores module lines and metadata with one shared reference table; the linker
 resolves references by name and signature, checks dependencies and visibility, and the verifier checks
-the types the parts expect of each other.
+the types the parts expect of each other. Open signatures identify generic parameters by
+position, so a library can rename one without invalidating existing callers.
 
 - **Dispatch slots** are assigned by the linker, not kitc. kitc records virtual declarations, overrides and
   interface entries; the linker gives overrides their base slot, new overloads new slots, and fills the

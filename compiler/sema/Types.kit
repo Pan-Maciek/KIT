@@ -39,6 +39,7 @@ class TypeParamSym(
     val id: Int,
     val name: String,
     val index: Int,  // among the parameters that are not error parameters
+    val irIndex: Int,  // includes enclosing class parameters for a method
     val loc: SourceLoc,
     val boundNode: TypeNode?
 ) {

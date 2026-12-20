@@ -500,7 +500,10 @@ Test changes with [Effects.kit](../tests/effects/Effects.kit) and the image test
 
 [ImageWriter.kit](../compiler/image/ImageWriter.kit) fills the pools in section order.
 Each `*Section.kit` shares one record layout between lowered IR and decoded images.
-Keep IR reference resolution in the adapters. [FunctionSection.kit](../compiler/image/FunctionSection.kit)
+Assign runtime type parameter positions in [SemaGenerics.kit](../compiler/sema/SemaGenerics.kit)
+and use them directly in lowering. Keep type references and open signatures positional through
+encoding and linking. Recover names for display in [IrPrinter.kit](../compiler/ir/IrPrinter.kit)
+and [ImagePrinter.kit](../compiler/image/ImagePrinter.kit). [FunctionSection.kit](../compiler/image/FunctionSection.kit)
 writes both pre-encoded IR blocks and decoded blocks. For generated tuples, keep
 [definition equality](../compiler/image/ImageEquality.kit) in sync with declaration changes.
 

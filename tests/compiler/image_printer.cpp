@@ -178,7 +178,7 @@ std::vector<std::string> module_instr_lines(const Module& m) {
           }
           std::string line;
           if (in.dst != kNoReg) line += "%" + fn.regs[in.dst].name + " = ";
-          line += std::string(info.name) + " " + ci.callee + type_args_text(ci.type_args) +
+          line += std::string(info.name) + " " + ci.callee + name_sig_params(type_args_text(ci.type_args), fn.type_params) +
                   (ci.method.empty() ? "" : "::" + ci.method) + sig + "(";
           for (std::size_t i = 0; i < ci.args.size(); ++i) {
             if (i) line += ", ";
@@ -373,7 +373,7 @@ TEST(image_printer_flags_and_golden) {
 
   // Full default output includes header, sections, classes, globals, and functions.
   const std::string full = run_dump(bytes);
-  CHECK(contains(full, "header: version 34, flags 0 (program)"));
+  CHECK(contains(full, "header: version 35, flags 0 (program)"));
   CHECK(contains(full, "sections (9):"));
   CHECK(contains(full, "class Box"));
   CHECK(contains(full, "fun addOne("));
@@ -381,7 +381,7 @@ TEST(image_printer_flags_and_golden) {
 
   // `-s` prints summary only.
   const std::string summary = run_dump(bytes, false, false, true);
-  CHECK(contains(summary, "header: version 34, flags 0 (program)"));
+  CHECK(contains(summary, "header: version 35, flags 0 (program)"));
   CHECK(contains(summary, "sections (9):"));
   CHECK(contains(summary, "Effects "));
   CHECK(summary.find("Strings (") == std::string::npos);

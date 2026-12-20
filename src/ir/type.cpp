@@ -148,15 +148,10 @@ std::optional<Type> parse_element(std::string_view& s) {
 
 }  // namespace
 
-// A type parameter is written `#Name`; the canonical signature form is already `#N`.
-std::string param_spelling(std::string_view name) {
-  return name.starts_with('#') ? std::string(name) : "#" + std::string(name);
-}
-
 std::string element_spelling(Type t) {
   std::string s;
   if (t.kind == TypeKind::Ref) s = t.ref_type ? t.ref_type->name : "ref";
-  else if (t.kind == TypeKind::Param) s = param_spelling(t.ref_type->name);
+  else if (t.kind == TypeKind::Param) s = t.ref_type->name;
   else if (t.kind == TypeKind::Struct) s = "struct<" + t.ref_type->name + ">";
   else if (t.kind == TypeKind::Byref) s = t.ref_type->name;
   else s = primitive_spelling(t);
@@ -203,8 +198,9 @@ const RefType* RefType::array(Type elem, ArrayKind kind) {
   return table().get(std::move(p));
 }
 
-const RefType* RefType::param(std::string_view name, uint32_t index) {
-  RefType p = make(Kind::Param, std::string(name), std::string(name) + "#" + std::to_string(index));
+const RefType* RefType::param(uint32_t index) {
+  const auto spelling = "#" + std::to_string(index);
+  RefType p = make(Kind::Param, spelling, spelling);
   p.index = index;
   p.has_params = true;
   return table().get(std::move(p));
@@ -274,10 +270,10 @@ Type Type::ref_array(Type elem, ArrayKind kind) { return Type(RefType::array(ele
 Type Type::ref_func(std::span<const Type> params, Type ret, bool fallible) {
   return Type(RefType::func(params, ret, fallible));
 }
-Type Type::param(std::string_view name, uint32_t index) {
+Type Type::param(uint32_t index) {
   Type t;
   t.kind = TypeKind::Param;
-  t.ref_type = RefType::param(name, index);
+  t.ref_type = RefType::param(index);
   return t;
 }
 
@@ -323,10 +319,6 @@ std::span<const Type> Type::fn_params() const {
 Type Type::fn_ret() const { return is_func() ? ref_type->ret : Type::void_(); }
 bool Type::fn_fallible() const { return is_func() && ref_type->fallible; }
 uint32_t Type::param_index() const { return is_param() ? ref_type->index : 0; }
-const std::string& Type::param_name() const {
-  static const std::string empty;
-  return is_param() ? ref_type->name : empty;
-}
 bool Type::has_params() const { return ref_type && ref_type->has_params; }
 
 std::optional<Type> Type::subst(std::span<const Type> args) const {
@@ -410,44 +402,11 @@ std::string to_string(Type t) {
   return element_spelling(t);
 }
 
-Type canonical_params(Type t) {
-  if (!t.ref_type) return t;
-  switch (t.kind) {
-    case TypeKind::Param: {
-      uint32_t i = t.param_index();
-      if (i == kNamedParam) return t;  // `#Name` in a signature: resolved against its declaration at link time
-      return Type::param("#" + std::to_string(i), i).with_nullable(t.nullable);
-    }
-    case TypeKind::Byref: return Type::byref(canonical_params(t.byref_elem()));
-    case TypeKind::Struct: {
-      if (!t.ref_type->has_params) return t;
-      std::vector<Type> args;
-      for (Type a : t.type_args()) args.push_back(canonical_params(a));
-      return Type::struct_(t.struct_name(), args).with_nullable(t.nullable);
-    }
-    case TypeKind::Ref:
-      if (!t.ref_type->has_params) return t;
-      if (t.is_array()) return Type(RefType::array(canonical_params(t.element()), t.array_kind()), t.nullable);
-      if (t.is_func()) {
-        std::vector<Type> ps;
-        for (Type p : t.fn_params()) ps.push_back(canonical_params(p));
-        return Type(RefType::func(ps, canonical_params(t.fn_ret()), t.fn_fallible()), t.nullable);
-      }
-      if (t.is_class()) {
-        std::vector<Type> args;
-        for (Type a : t.type_args()) args.push_back(canonical_params(a));
-        return Type(RefType::class_(t.class_name(), args), t.nullable);
-      }
-      return t;
-    default: return t;
-  }
-}
-
 std::string signature_suffix(std::span<const Type> params) {
   std::string s = "[";
   for (std::size_t i = 0; i < params.size(); ++i) {
     if (i) s += ", ";
-    s += to_string(canonical_params(params[i]));
+    s += to_string(params[i]);
   }
   s += ']';
   return s;

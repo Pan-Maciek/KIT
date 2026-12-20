@@ -53,7 +53,7 @@ TEST(types_parse_and_print) {
   CHECK(parse_type("ref<Array<Node?>?>")->non_null() != *parse_type("ref<Array<Node>>"));
   CHECK(parse_type("ref<Array<Array<i32>?>?>")->non_null() == *parse_type("ref<Array<Array<i32>?>>"));
   CHECK(Type::ref().non_null() == *parse_type("ref"));
-  Type tparam = Type::param("T", 0);
+  Type tparam = Type::param(0);
   Type list_tq = Type::ref_class("List", std::vector{tparam.or_null()});
   auto as_string = list_tq.subst(std::vector{Type::ref_string()});
   auto as_string_q = list_tq.subst(std::vector{Type::ref_string().or_null()});

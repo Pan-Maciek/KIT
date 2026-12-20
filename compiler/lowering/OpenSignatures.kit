@@ -16,16 +16,15 @@ internal fun funAllTypeParams(fn: FunSym?): ArrayList<TypeParamSym> {
 // signature excludes it.
 private fun openIrFunctionSignature(fn: FunSym, direct: Boolean): IrSignature {
     val d = fn.definition()
-    val tps = funAllTypeParams(d)
     val parts = ArrayList<IrType>()
     if (direct) {
         val tv = d.thisVar
         if (tv != null && !d.isCtor) {
-            val receiver = openIrTypeValue(tv.type, tps)
+            val receiver = irTypeOf(tv.type)
             parts.add(if (tv.type.isStruct()) IrByrefType(receiver) else receiver)
         }
     }
-    for (p in d.params) parts.add(openIrTypeValue(p.type, tps))
+    for (p in d.params) parts.add(irTypeOf(p.type))
     return IrSignature(parts)
 }
 

@@ -96,7 +96,7 @@ constexpr std::optional<ArrayKind> array_kind_named(std::string_view name) {
 // (ClassInfo).
 //
 // Generics (docs/internals/ir.md "Generics"): a type parameter is a Type of kind Param
-// whose ref_type is an interned RefType of kind Param (name and index into
+// whose ref_type is an interned RefType of kind Param (index into
 // the enclosing type-parameter list). `T?` is the nullable twin. Instantiated
 // classes (`ref<Box<i32>>`, `ref<Map<String, T>>`) are RefTypes of kind Class
 // with type arguments.
@@ -153,7 +153,7 @@ struct Type {
   // ref<fn<(params...) -> ret>>, or with `fallible` ref<fn<(params...) -> !ret>>.
   static Type ref_func(std::span<const Type> params, Type ret, bool fallible = false);
   // Type parameter number `index` (non-null: `T`).
-  static Type param(std::string_view name, uint32_t index);
+  static Type param(uint32_t index);
   static Type struct_(std::string_view name);  // struct<Name>
   static Type struct_(std::string_view name, std::span<const Type> args);  // struct<Name<args...>>
   static Type byref(Type elem);                // byref<elem>
@@ -199,9 +199,8 @@ struct Type {
   Type fn_ret() const;
   // Function types: called with closure.call.try (false if not a function type).
   bool fn_fallible() const;
-  // Param types: the index into the enclosing type-parameter list, and the name.
+  // Param types: the index into the enclosing type-parameter list.
   uint32_t param_index() const;
-  const std::string& param_name() const;
   // Struct types: the struct's name without type arguments.
   const std::string& struct_name() const;
   // Byref types: what it points at (void if not a byref).
@@ -228,7 +227,7 @@ struct Type {
 //   Array   ref<Array<E>>    name "Array<E>", e.g. "Array<i32>", "Array<Node?>", "Array<ref?>", "Array<T>";
 //                            or "ImmutableArray<E>" / "ReadOnlyArray<E>" (ArrayKind)
 //   Func    ref<fn<(P) -> R>> name "fn<(P) -> R>"; fallible: "fn<(P) -> !R>"
-//   Param   T                name "T"            index 0
+//   Param   #0               name "#0"            index 0
 //   Struct  struct<Point>    name "Point"        cls "Point"
 //           struct<Pair<i32, T>> name "Pair<i32, T>" cls "Pair" args {i32, T}
 //   Byref   byref<E>         name "byref<E>"     elem E
@@ -264,7 +263,7 @@ struct RefType {
   static const RefType* string();
   static const RefType* array(Type elem, ArrayKind kind = ArrayKind::Mutable);
   static const RefType* func(std::span<const Type> params, Type ret, bool fallible = false);
-  static const RefType* param(std::string_view name, uint32_t index);
+  static const RefType* param(uint32_t index);
   static const RefType* struct_(std::string_view name);
   static const RefType* struct_(std::string_view name, std::span<const Type> args);
   static const RefType* byref(Type elem);
@@ -282,20 +281,11 @@ std::string_view type_kind_name(TypeKind k);
 std::string to_string(Type t);
 
 // Structured linking (docs/design/modules.md "Structured linking"): an open signature identifies a declaration
-// by its parameter types. Type parameters are identified by their ordinal in the declaring scope's list
-// (class parameters first), never by spelling, so `canonical_params` renames each `T` of index i to `#i`
-// (the spelling used inside signature brackets) and `signature_suffix` prints `[p0, p1]`
-// (`[]` for no parameters) from such types, canonicalizing them first.
-Type canonical_params(Type t);
-// The index of a type parameter written by name inside a signature (`[ref<Box<#T>>, #T]`). It exists only while a
-// signature is being parsed: Module::canonicalize_* turn the name into `#i` using the declaration the signature names.
-inline constexpr uint32_t kNamedParam = 0xFFFFFFFFu;
+// by its parameter types. Type parameters are identified by their ordinal in the declaring scope's list (class parameters first).
 std::string signature_suffix(std::span<const Type> params);
 // Spelling of `t` as an element / type argument inside ref<...> (with its `?`):
 // "i32", "Node?", "Box<T>", "Array<i32>", "T?".
 std::string element_spelling(Type t);
-// The text of a type parameter: `#T` for the one named T (`#N` names are kept as they are).
-std::string param_spelling(std::string_view name);
 // Parses "i32" (and the other primitives), "ref", "ref?", "void", "ref<Node>",
 // "ref<Node?>", "ref<String>", "ref<Array<i32>>", "ref<Array<i32>?>", "ref<Array<Array<Node?>>>", ...
 // (whitespace not allowed; no type arguments or parameters: use the IR parser).

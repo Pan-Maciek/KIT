@@ -16,8 +16,8 @@
 
 namespace kit::image {
 
-// Packed struct metadata added in version 34. Reserve version 1 for the stable format.
-inline constexpr uint32_t kFormatVersion = 34;
+// Positional type parameters in version 35. Reserve version 1 for the stable format.
+inline constexpr uint32_t kFormatVersion = 35;
 inline constexpr char kMagic[8] = {'K', 'I', 'T', 'I', 'M', 'G', '\0', '\0'};
 inline constexpr std::size_t kHeaderSize = 32;
 inline constexpr std::size_t kSectionEntrySize = 24;

@@ -65,23 +65,23 @@ TEST(jit_inline_cold_generic_call) {
     {
       auto& fn = m.functions.emplace_back();
       fn.name = "identity";
-      fn.ret = Type::param("T", 0);
+      fn.ret = Type::param(0);
       fn.num_params = 1;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
-      fn.regs = {{"x", Type::param("T", 0)}};
+      fn.regs = {{"x", Type::param(0)}};
       fn.blocks = {{"entry", {{.op = Op::Ret, .a = 0}}}};
     }
     {
       auto& fn = m.functions.emplace_back();
       fn.name = "relay";
-      fn.ret = Type::param("T", 0);
+      fn.ret = Type::param(0);
       fn.num_params = 2;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
-      fn.regs = {{"x", Type::param("T", 0)}, {"skip", Type::bool_()}, {"r", Type::param("T", 0)}};
+      fn.regs = {{"x", Type::param(0)}, {"skip", Type::bool_()}, {"r", Type::param(0)}};
       fn.blocks = {{"entry", {{.op = Op::Br, .a = 1, .b = 1, .c = 2}}},
                    {"bypass", {{.op = Op::Ret, .a = 0}}},
                    {"invoke", {{.op = Op::Call, .dst = 2}, {.op = Op::Ret, .a = 2}}}};
-      fn.calls = {{.callee = "identity", .args = {0}, .type_args = {Type::param("T", 0)}}};
+      fn.calls = {{.callee = "identity", .args = {0}, .type_args = {Type::param(0)}}};
     }
     {
       auto& fn = m.functions.emplace_back();

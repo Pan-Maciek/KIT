@@ -16,8 +16,8 @@ import kit.collection.*
 
 import kit.core.*
 
-// Packed struct metadata added in version 34. Reserve version 1 for the stable format.
-internal val kFormatVersion: UInt = 34u
+// Positional type parameters in version 35. Reserve version 1 for the stable format.
+internal val kFormatVersion: UInt = 35u
 internal val kHeaderSize = 32
 internal val kSectionEntrySize = 24
 internal val kChecksumAt = 24
@@ -61,7 +61,7 @@ fun encodeImage(
     code: ReadOnlyArray<UByte>?,
     resources: ArrayList<ImgResource>?
 ): ImmutableArray<UByte> {
-    val tables = Tables(!part)
+    val tables = Tables(part)
     val globals = globalsSection(img.globals, img.entry, tables, { g -> g })
     val classes = section(img.classes, { sink, c -> writeClass(sink, tables, c) })
     val functions = section(img.functions, { sink, fn -> writeImgFunction(sink, tables, fn) })
@@ -76,13 +76,13 @@ private fun encodeImage(
     code: ReadOnlyArray<UByte>?,
     resources: ArrayList<ImgResource>?
 ): ImmutableArray<UByte> {
-    val tables = Tables(!part)
+    val tables = Tables(part)
     val globals = globalsSection(m.globals, m.entry?.render() ?: "", tables, { g ->
-        ImgGlobal(g.name, g.type, imageFnRefOrEmpty(m, tables, g.init), g.meta)
+        ImgGlobal(g.name, g.type, g.init?.render() ?: "", g.meta)
     })
-    val classes = section(m.classes, { sink, c -> writeClass(sink, tables, imageClass(m, tables, c)) })
+    val classes = section(m.classes, { sink, c -> writeClass(sink, tables, imageClass(c)) })
     val functions = section(m.functions, { sink, fn -> writeIrFunction(sink, tables, m, fn) })
-    val structs = section(m.structs, { sink, s -> writeStruct(sink, tables, imageStruct(m, tables, s)) })
+    val structs = section(m.structs, { sink, s -> writeStruct(sink, tables, imageStruct(s)) })
     return assembleImage(tables, globals, classes, functions, structs, m.modules, code, resources, null)
 }
 
@@ -104,7 +104,7 @@ private fun assembleImage(
     resources: ArrayList<ImgResource>?,
     effects: ReadOnlyArray<UByte>?
 ): ImmutableArray<UByte> {
-    val part = !tables.canonicalize
+    val part = tables.part
     val modules = modulesSection(declarations, tables)
     val refs = tables.refsSection()
     val types = tables.typesSection()

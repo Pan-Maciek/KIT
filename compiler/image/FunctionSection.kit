@@ -11,7 +11,7 @@ import kit.collection.*
 import kit.core.*
 
 internal fun writeIrFunction(sink: ByteSink, tables: Tables, m: IrModule, fn: IrFunction) {
-    val b = FunctionBuilder(fn, m, tables)
+    val b = FunctionBuilder(fn, m)
     var thisParams = 0
     for (tp in fn.typeParams) if (tp.isThis) thisParams++
     val handlers = ArrayList<ImgHandler>()
@@ -43,17 +43,17 @@ private fun <B> writeFunction(
     sink: ByteSink, tables: Tables, fn: ImageFunction<B>, marks: ArrayList<ImgMark>, encode: (B) -> IrBlockCode
 ) {
     sink.u32(tables.str(fn.name))
-    sink.u32(tables.type(fn.ret, fn.typeParams))
+    sink.u32(tables.type(fn.ret))
     sink.u32(fn.numParams.toUInt())
     sink.u8(fn.bindingKind.flags or (if (fn.fallible) 2 else 0))
     sink.u16(fn.numThisTparams)
     writeTypeParams(sink, tables, fn.typeParams)
-    writeTypes(sink, tables, fn.captures, fn.typeParams)
+    writeTypes(sink, tables, fn.captures)
 
     sink.u32(fn.regs.size().toUInt())
     for (r in fn.regs) {
         sink.u32(tables.str(r.name))
-        sink.u32(tables.type(r.type, fn.typeParams))
+        sink.u32(tables.type(r.type))
     }
 
     sink.u32(fn.strings.size().toUInt())
@@ -66,7 +66,7 @@ private fun <B> writeFunction(
         sink.u32(tables.ref(c.callee, c.method, c.sig))
         sink.u32(c.args.size().toUInt())
         for (a in c.args) sink.u16(a)
-        writeTypes(sink, tables, c.typeArgs, fn.typeParams)
+        writeTypes(sink, tables, c.typeArgs)
         writeErrorEdge(sink, c.errReg, c.okBlock, c.errBlock)
     }
 
@@ -74,14 +74,14 @@ private fun <B> writeFunction(
     for (mr in fn.members) {
         sink.u32(tables.str(mr.cls))
         sink.u32(tables.str(mr.field))
-        writeTypes(sink, tables, mr.typeArgs, fn.typeParams)
+        writeTypes(sink, tables, mr.typeArgs)
     }
 
     sink.u32(fn.globals.size().toUInt())
     for (g in fn.globals) sink.u32(tables.str(g))
 
     sink.u32(fn.typeOps.size().toUInt())
-    for (t in fn.typeOps) sink.u32(tables.type(t, fn.typeParams))
+    for (t in fn.typeOps) sink.u32(tables.type(t))
 
     sink.u32(fn.consts.size().toUInt())
     for (v in fn.consts) sink.u64(v.toULong())

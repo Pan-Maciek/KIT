@@ -178,7 +178,7 @@ inline kit::Module kLoops() {
       fn.ret = Type::i32();
       fn.num_params = 3;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
-      fn.regs = {{"n", Type::i32()},   {"a", Type::param("T", 0)}, {"b", Type::param("T", 0)}, {"i", Type::i32()},
+      fn.regs = {{"n", Type::i32()},   {"a", Type::param(0)}, {"b", Type::param(0)}, {"i", Type::i32()},
                  {"acc", Type::i32()}, {"c", Type::bool_()},       {"eq", Type::bool_()}};
       fn.blocks = {
           {"entry", {{.op = Op::ConstI32, .dst = 3}, {.op = Op::ConstI32, .dst = 4}, {.op = Op::Jmp, .b = 1}}},

@@ -1,10 +1,15 @@
 #pragma once
 
+#include <span>
 #include <string>
+#include <string_view>
 
 #include "ir/ir.h"
 
 namespace kit {
+
+// Display positional references in a type or signature using declaration names.
+std::string name_sig_params(std::string_view sig, std::span<const TypeParam> scope);
 
 // One instruction without indentation or newline. Robust against invalid
 // operands (prints `%?N` / `?N`) so the verifier and JIT logs can use it.

@@ -349,7 +349,7 @@ internal fun imgSetNullable(t: IrType, nullable: Boolean): IrType {
         is IrNamed -> IrNamed(t.text, true)
         is IrArrayType -> IrArrayType(t.name, t.elem, true)
         is IrFuncType -> IrFuncType(t.params, t.ret, true, t.fallible)
-        is IrParamType -> IrParamType(t.name, true)
+        is IrParamType -> IrParamType(t.index, true)
         is IrWidthType -> IrWidthType(t.width, t.unsigned, true)
         else -> t
     }
@@ -437,12 +437,11 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                 continue
             }
             if (tag == kTagParam) {
-                val name = str(r.u32())
                 val index = r.u32()
-                if (!validClassName(name) || index > 65535u) {
+                if (index > 65535u) {
                     corrupt("types: invalid type parameter in type $i")
                 }
-                types.add(IrParamType(name, nullable))
+                types.add(IrParamType(index.toInt(), nullable))
                 continue
             }
             if (tag == TypeKind.Ref.ordinal) {

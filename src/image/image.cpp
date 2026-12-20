@@ -29,7 +29,7 @@ enum TypeTag : uint8_t {
   kTagClass = 16,   // u32 class name (string index), n × u32 type argument (earlier types)
   kTagString = 17,  // ref<String>
   kTagArray = 18,   // u32 element type (index of an earlier type)
-  kTagParam = 19,   // u32 name (string index), u32 index into the type-parameter list
+  kTagParam = 19,   // u32 index into the type-parameter list
   kTagFunc = 20,    // u32 ret type, u32 n params, n × u32 param types (all earlier types)
   kTagImmArray = 21,  // as kTagArray: ref<ImmutableArray<E>>
   kTagRoArray = 22,   // as kTagArray: ref<ReadOnlyArray<E>>
@@ -376,10 +376,9 @@ class Loader {
         continue;
       }
       if (tag == kTagParam) {
-        const std::string& name = str(r.u32());
         uint32_t index = r.u32();
-        if (!valid_class_name(name) || index > 0xFFFF) corrupt(std::format("types: invalid type parameter in type {}", i));
-        types.push_back(Type::param(name, index));
+        if (index > 0xFFFF) corrupt(std::format("types: invalid type parameter in type {}", i));
+        types.push_back(Type::param(index));
       } else if (tag <= kTagPrimitiveLast || (tag >= kTagIntFirst && tag <= kTagIntLast)) {
         types.push_back(Type(static_cast<TypeKind>(tag)));
       } else if (tag == kTagWidth) {

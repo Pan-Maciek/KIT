@@ -10,7 +10,7 @@ private fun imgTypeParamsEquals(a: ArrayList<IrTypeParam>, b: ArrayList<IrTypePa
     for (i in 0..<a.size()) {
         val x = a[i]
         val y = b[i]
-        if (x.name != y.name || x.isThis != y.isThis) return false
+        if (x.isThis != y.isThis) return false
         val xb = x.bound
         val yb = y.bound
         if (xb == null && yb == null) continue

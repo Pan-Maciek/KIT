@@ -3,6 +3,89 @@
 import kit.collection.*
 import kit.core.*
 
+// Replaces `#0`, `#1`, ... in a canonical signature with the names in `tps`,
+// mirroring `name_sig_params` in `src/ir/printer.cpp`.
+internal fun nameSigParams(sig: String, tps: ArrayList<IrTypeParam>): String {
+    if (sig.isEmpty() || tps.isEmpty() || !sig.contains('#')) return sig
+    val sb = StringBuilder()
+    var i = 0
+    while (i < sig.length) {
+        val c = sig.byteAt(i).toInt()
+        if (c == 35 && i + 1 < sig.length) {
+            val d = sig.byteAt(i + 1).toInt()
+            if (d in 48..57) {
+                var j = i + 1
+                var idx = 0
+                while (j < sig.length && sig.byteAt(j).toInt() in 48..57) {
+                    if (idx >= tps.size()) break
+                    idx = idx * 10 + (sig.byteAt(j).toInt() - 48)
+                    j = j + 1
+                }
+                if (idx in 0..<tps.size()) {
+                    sb.append('#')
+                    sb.append(tps[idx].name)
+                    i = j
+                    continue
+                }
+            }
+        }
+        sb.appendByte(c.toUByte())
+        i = i + 1
+    }
+    return sb.toString()
+}
+
+// Actual type arguments use the caller's scope. An open signature belongs to
+// its target, which may be absent when printing a separately compiled part.
+private class IrPrintNames {
+    val emptyScope = ArrayList<IrTypeParam>()
+    val functions = HashMap<String, ArrayList<IrTypeParam>>()
+    val methods = HashMap<String, ArrayList<IrTypeParam>>()
+
+    fun index(m: IrModule) {
+        for (f in m.functions) {
+            if (f.typeParams.isEmpty()) continue
+            val ps = ArrayList<IrType>()
+            for (p in f.params) ps.add(p.type)
+            functions[f.name + IrSignature(ps).render()] = f.typeParams
+        }
+        for (c in m.classes) for (v in c.vdecls) {
+            val scope = vmethodScope(c.typeParams, v.typeParams)
+            if (!scope.isEmpty()) methods["${c.name}::${v.name}" + IrSignature(v.params).render()] = scope
+        }
+    }
+
+    fun signature(name: String, sig: IrSignature, method: Boolean): String {
+        val scopes = if (method) methods else functions
+        val raw = sig.render()
+        val scope = scopes[name + raw] ?: return raw
+        return nameSigParams(raw, scope)
+    }
+
+    fun target(t: IrCallTarget, caller: ArrayList<IrTypeParam>): String {
+        if (t is IrDeclTarget) return nameSigParams(t.name.render(), caller) + signature(t.name.base, t.sig, false)
+        if (t is IrMemberTarget) {
+            val raw = t.render()
+            val prefix = raw.substring(0, raw.length - t.sig.render().length)
+            return nameSigParams(prefix, caller) + signature(IrQualName.parse(t.owner).base + "::" + t.member, t.sig, true)
+        }
+        return t.render()
+    }
+
+    fun instruction(ins: IrInstr, scope: ArrayList<IrTypeParam>): String {
+        if (ins is IrCall) {
+            val text = ins.renderCall(target(ins.callee, scope))
+            return if (ins.site == null) text else "$text !site ${ins.site}"
+        }
+        val text = ins.renderWithSite()
+        return when (ins) {
+            is IrTypeOp, is IrNewOp, is IrFieldOp, is IrFieldStore, is IrConstObj, is IrConstEntries ->
+                nameSigParams(text, scope)
+            else -> text
+        }
+    }
+}
+
 fun encodeIrString(s: String): String {
     val sb = StringBuilder()
     sb.append('"')
@@ -26,7 +109,9 @@ fun encodeIrString(s: String): String {
 }
 
 // `<this #T, #U: ref<Foo>>`, empty for none.
-fun renderIrTypeParams(tps: ArrayList<IrTypeParam>): String {
+fun renderIrTypeParams(tps: ArrayList<IrTypeParam>): String = renderIrTypeParams(tps, tps)
+
+private fun renderIrTypeParams(tps: ArrayList<IrTypeParam>, scope: ArrayList<IrTypeParam>): String {
     if (tps.isEmpty()) return ""
     val sb = StringBuilder()
     sb.append("<")
@@ -37,7 +122,7 @@ fun renderIrTypeParams(tps: ArrayList<IrTypeParam>): String {
         val b = tps[i].bound
         if (b != null) {
             sb.append(": ")
-            sb.append(b.render())
+            sb.append(nameSigParams(b.render(), scope))
         }
     }
     sb.append(">")
@@ -57,6 +142,8 @@ internal fun printPackedLayout(sb: StringBuilder, layout: IrPackedLayout, indent
 object IrPrinter {
     fun render(module: IrModule): String {
         val sb = StringBuilder()
+        val names = IrPrintNames()
+        names.index(module)
         var first = true
         for (line in module.modules) {
             sb.appendLine(line.render())
@@ -94,31 +181,31 @@ object IrPrinter {
             else sb.appendLine("struct ${st.name} size ${st.size} align ${st.align}")
             for (f in st.fields) {
                 if (!f.meta.isEmpty()) sb.appendLine("  ${f.meta.render()}")
-                if (generic) sb.appendLine("  field ${f.name}: ${f.type.render()}")
-                else sb.appendLine("  field ${f.name}: ${f.type.render()} at ${f.offset}")
+                if (generic) sb.appendLine("  field ${f.name}: ${nameSigParams(f.type.render(), st.typeParams)}")
+                else sb.appendLine("  field ${f.name}: ${nameSigParams(f.type.render(), st.typeParams)} at ${f.offset}")
             }
             val packed = st.packed
             if (packed != null) printPackedLayout(sb, packed, "  ")
             val se = st.equals
-            if (se != null) sb.appendLine("  equals ${se.render()}")
+            if (se != null) sb.appendLine("  equals ${names.target(se, names.emptyScope)}")
             val sh = st.hash
-            if (sh != null) sb.appendLine("  hash ${sh.render()}")
+            if (sh != null) sb.appendLine("  hash ${names.target(sh, names.emptyScope)}")
             sb.appendLine("end")
         }
         for (c in module.classes) {
             if (!first) sb.append('\n')
             first = false
-            printClass(sb, c)
+            printClass(sb, c, names)
         }
         for (fn in module.functions) {
             if (!first) sb.append('\n')
             first = false
-            printFunction(sb, fn)
+            printFunction(sb, fn, names)
         }
         return sb.toString()
     }
 
-    private fun printClass(sb: StringBuilder, c: IrClass) {
+    private fun printClass(sb: StringBuilder, c: IrClass, names: IrPrintNames) {
         if (!c.meta.isEmpty()) sb.appendLine(c.meta.render())
         if (c.isInterface) {
             sb.append("interface ")
@@ -128,7 +215,7 @@ object IrPrinter {
                 sb.append(" extends ")
                 for (i in 0..<c.superInterfaces.size()) {
                     if (i > 0) sb.append(", ")
-                    sb.append(c.superInterfaces[i].render())
+                    sb.append(nameSigParams(c.superInterfaces[i].render(), c.typeParams))
                 }
             }
         } else {
@@ -139,7 +226,7 @@ object IrPrinter {
             val cp = c.parent
             if (cp != null) {
                 sb.append(" extends ")
-                sb.append(cp.render())
+                sb.append(nameSigParams(cp.render(), c.typeParams))
             }
         }
         if (c.immortalCount > 0) {
@@ -149,37 +236,38 @@ object IrPrinter {
         }
         sb.append('\n')
         val bo = c.boxOf
-        if (bo != null) sb.appendLine("  box ${bo.render()} ${c.boxField}")
+        if (bo != null) sb.appendLine("  box ${nameSigParams(bo.render(), c.typeParams)} ${c.boxField}")
         for (f in c.fields) {
             if (!f.meta.isEmpty()) sb.appendLine("  ${f.meta.render()}")
             sb.append("  field ")
             sb.append(f.name)
             sb.append(": ")
-            sb.append(f.type.render())
+            sb.append(nameSigParams(f.type.render(), c.typeParams))
             if (f.readonly) sb.append(" readonly")
             if (f.inlineArray) sb.append(" inline")
             sb.append('\n')
         }
         for (vm in c.vdecls) {
+            val scope = vmethodScope(c.typeParams, vm.typeParams)
             if (!vm.meta.isEmpty()) sb.appendLine("  ${vm.meta.render()}")
             sb.append("  virtual ")
             sb.append(vm.name)
-            if (!vm.typeParams.isEmpty()) sb.append(renderIrTypeParams(vm.typeParams))
+            if (!vm.typeParams.isEmpty()) sb.append(renderIrTypeParams(vm.typeParams, scope))
             sb.append("(")
             for (i in 0..<vm.params.size()) {
                 if (i > 0) sb.append(", ")
-                sb.append(vm.params[i].render())
+                sb.append(nameSigParams(vm.params[i].render(), scope))
             }
             sb.append(")")
             if (vm.fallible || vm.ret.render() != "void") {
                 sb.append(": ")
                 if (vm.fallible) sb.append("!")
-                sb.append(vm.ret.render())
+                sb.append(nameSigParams(vm.ret.render(), scope))
             }
             val vi = vm.impl
             if (vi != null) {
                 sb.append(" = ")
-                sb.append(vi.render())
+                sb.append(names.target(vi, names.emptyScope))
             }
             sb.append('\n')
         }
@@ -188,27 +276,27 @@ object IrPrinter {
             sb.append(ov.cls)
             sb.append("::")
             sb.append(ov.name)
-            sb.append(ov.sig.render())
+            sb.append(names.signature(ov.cls + "::" + ov.name, ov.sig, true))
             val oi = ov.impl
             if (oi != null) {
                 sb.append(" = ")
-                sb.append(oi.render())
+                sb.append(names.target(oi, names.emptyScope))
             }
             sb.append('\n')
         }
         for (ii in c.ifaceImpls) {
             sb.append("  iface ")
-            sb.appendLine(ii.iface.render())
+            sb.appendLine(nameSigParams(ii.iface.render(), c.typeParams))
             for (e in ii.entries) {
                 sb.append("  implement ")
-                sb.append(ii.iface.render())
+                sb.append(nameSigParams(ii.iface.render(), c.typeParams))
                 sb.append("::")
                 sb.append(e.name)
-                sb.append(e.sig.render())
+                sb.append(names.signature(ii.iface.base + "::" + e.name, e.sig, true))
                 val ei = e.impl
                 if (ei != null) {
                     sb.append(" = ")
-                    sb.append(ei.render())
+                    sb.append(names.target(ei, names.emptyScope))
                 }
                 sb.append('\n')
             }
@@ -216,7 +304,7 @@ object IrPrinter {
         sb.appendLine("end")
     }
 
-    private fun printFunction(sb: StringBuilder, fn: IrFunction) {
+    private fun printFunction(sb: StringBuilder, fn: IrFunction, names: IrPrintNames) {
         if (!fn.meta.isEmpty()) sb.appendLine(fn.meta.render())
         if (!fn.bindingName.isEmpty()) sb.appendLine("${fn.bindingKind.text} ${fn.bindingName}")
         if (fn.isExtern) sb.append("extern fun ")
@@ -229,19 +317,19 @@ object IrPrinter {
             sb.append("%")
             sb.append(fn.params[i].name)
             sb.append(": ")
-            sb.append(fn.params[i].type.render())
+            sb.append(nameSigParams(fn.params[i].type.render(), fn.typeParams))
         }
         sb.append(")")
         if (fn.fallible || fn.ret.render() != "void") {
             sb.append(": ")
             if (fn.fallible) sb.append("!")
-            sb.append(fn.ret.render())
+            sb.append(nameSigParams(fn.ret.render(), fn.typeParams))
         }
         if (!fn.captures.isEmpty()) {
             sb.append(" captures ")
             for (i in 0..<fn.captures.size()) {
                 if (i > 0) sb.append(", ")
-                sb.append(fn.captures[i].render())
+                sb.append(nameSigParams(fn.captures[i].render(), fn.typeParams))
             }
         }
         sb.append('\n')
@@ -253,7 +341,7 @@ object IrPrinter {
                 sb.append("%")
                 sb.append(fn.locals[i].name)
                 sb.append(": ")
-                sb.append(fn.locals[i].type.render())
+                sb.append(nameSigParams(fn.locals[i].type.render(), fn.typeParams))
             }
             sb.append('\n')
         }
@@ -263,7 +351,7 @@ object IrPrinter {
             sb.appendLine(":")
             for (ins in fn.instructions(bi)) {
                 sb.append("  ")
-                sb.appendLine(ins.renderWithSite())
+                sb.appendLine(names.instruction(ins, fn.typeParams))
             }
         }
         for (h in fn.handlers) sb.appendLine("  ${h.render()}")

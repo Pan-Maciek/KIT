@@ -1,4 +1,4 @@
-// Build-time image linker. Merge parts, normalize symbolic references and check
+// Build-time image linker. Merge parts, resolve references and check
 // module visibility. The runtime independently links one image in src/ir/link.cpp.
 
 import kit.collection.*
@@ -15,10 +15,8 @@ private class LinkVSlot(
     val meta: IrMeta,
     val declClass: Int,
     val declSig: String,
-    // A generic method's own parameters, renamed `$j` here so that a subclass's cannot capture them.
+    // Method parameters follow the current owner's parameters.
     val typeParams: ArrayList<IrTypeParam>,
-    // What a signature of this method can name: the declaring class's parameters, then the method's as declared.
-    val sigScope: ArrayList<IrTypeParam>,
     val fallible: Boolean
 )
 
@@ -81,7 +79,7 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImgImage {
                 return LinkError("duplicate class '${c.name}'")
             }
             clsMap[c.name] = ImageRef(outClasses.size())
-            outClasses.add(c)
+            outClasses.add(copyClassForLink(c))
         }
         for (f in part.functions) {
             if (f.bindingKind == BindingKind.C) {
@@ -124,16 +122,34 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImgImage {
         outStructs,
         outFunctions
     )
-    val fnsByName = canonicalizeDeclarations(img)
     val ix = indexImageDeclarations(img)
     val classes = ArrayList<LinkClass>()
     for (c in img.classes) classes.add(LinkClass(c))
-    try linkProgram(ix, classes, fnsByName)
+    try linkProgram(ix, classes)
     try checkModules(ix, classes)
     if (!outEntry.isEmpty() && ix.resolveFn(outEntry) < 0) {
         return LinkError("unknown entry function '$outEntry'")
     }
     return img
+}
+
+// Standalone pruning removes virtual declarations and implementation entries.
+private fun copyClassForLink(c: ImgClass): ImgClass {
+    val methods = ArrayList<ImgVMethod>()
+    methods.addAll(c.vdecls)
+    val impls = ArrayList<ImgIfaceImpl>()
+    for (ii in c.ifaceImpls) {
+        val entries = ArrayList<ImgIfaceEntry>()
+        entries.addAll(ii.entries)
+        impls.add(ImgIfaceImpl(ii.iface, ii.ifaceArgs, entries))
+    }
+    val out = ImgClass(c.name, c.isInterface, c.isAbstract, c.parent, c.superInterfaces, c.fields,
+        methods, c.overrides, impls, c.typeParams, c.parentArgs, c.superInterfaceArgs, c.meta)
+    out.boxOf = c.boxOf
+    out.boxField = c.boxField
+    out.immortalCount = c.immortalCount
+    out.immortalInit = c.immortalInit
+    return out
 }
 
 private fun samePackedLayout(a: IrPackedLayout?, b: IrPackedLayout?): Boolean {
@@ -167,7 +183,7 @@ private fun checkEnumBackings(parts: ArrayList<ImgImage>, backings: HashMap<Stri
 }
 
 private fun linkProgram(
-    ix: ImageIndex, classes: ArrayList<LinkClass>, fnsByName: HashMap<String, ArrayList<ImgFunction>>
+    ix: ImageIndex, classes: ArrayList<LinkClass>
 ): LinkError!Unit {
     val globals = ix.img.globals
     val structs = ix.img.structs
@@ -208,7 +224,6 @@ private fun linkProgram(
     }
 
     try linkDispatch(ix, classes)
-    canonicalizeCalls(ix, classes, fnsByName)
     indexImageOperands(ix, true, { cls, method, sig -> vmethodIndex(classes[cls], method, sig) })
 
     for (i in 0..<ix.img.functions.size()) {
@@ -312,11 +327,11 @@ private fun buildClassVtable(
             return LinkError("class '${c.decl.name}': parent '${parent.decl.name}' takes ${parent.decl.typeParams.size()} type argument(s), got ${c.decl.parentArgs.size()}")
         }
         for (slot in parent.vtable) {
-            val view = imageMethodView(slot.params, slot.ret, slot.typeParams, parent.decl.typeParams,
-                c.decl.parentArgs, { t, args, scope -> typeSubst(t, args, scope) })
+            val view = imageMethodView(slot.params, slot.ret, slot.typeParams,
+                c.decl.parentArgs, c.decl.typeParams.size(), { t, args -> typeSubst(t, args) })
                 ?: return LinkError("class '${c.decl.name}': inherited '${parent.decl.name}.${slot.name}' is not valid for the parent's type arguments")
             c.vtable.add(LinkVSlot(slot.name, slot.impl, view.ret, view.params, slot.meta, slot.declClass,
-                slot.declSig, view.typeParams, slot.sigScope, slot.fallible))
+                slot.declSig, view.typeParams, slot.fallible))
         }
     }
 
@@ -390,27 +405,16 @@ private fun addDeclaredSlots(owner: Int, c: LinkClass): LinkError!Unit {
     for (decl in orderedImageMethods(c.decl)) {
         val vd = decl.method
         val declSig = decl.sig
-        val scope = vmethodScope(c.decl.typeParams, vd.typeParams)
-        var params = vd.params
-        var ret = vd.ret
-        var own = vd.typeParams
-        if (!vd.typeParams.isEmpty()) {
-            val classArgs = ArrayList<IrType>()
-            for (tp in c.decl.typeParams) classArgs.add(IrParamType(tp.name, false))
-            val view = imageMethodView(vd.params, vd.ret, vd.typeParams, c.decl.typeParams, classArgs,
-                { t, args, tps -> typeSubst(t, args, tps) })
-                ?: return LinkError("class '${c.decl.name}': virtual method '${vd.name}' has invalid type parameters")
-            params = view.params
-            ret = view.ret
-            own = view.typeParams
-        }
+        val params = vd.params
+        val ret = vd.ret
+        val own = vd.typeParams
         for (have in c.vtable) {
             if (have.name == vd.name && have.params == params) {
                 val kind = if (c.decl.isInterface) "interface" else "class"
                 return LinkError("$kind '${c.decl.name}' declares virtual method '${vd.name}$declSig' twice or redeclares an inherited one (use 'override')")
             }
         }
-        c.vtable.add(LinkVSlot(vd.name, vd.impl, ret, params, vd.meta, owner, declSig, own, scope,
+        c.vtable.add(LinkVSlot(vd.name, vd.impl, ret, params, vd.meta, owner, declSig, own,
             vd.fallible))
     }
 }
@@ -551,169 +555,6 @@ private fun checkUse(
     }
 }
 
-// --- Signature canonicalization and lookup ---
-
-// Replace records in the merged lists only. The caller can link the same parts again.
-private fun canonicalizeDeclarations(img: ImgImage): HashMap<String, ArrayList<ImgFunction>> {
-    val fns = HashMap<String, ArrayList<ImgFunction>>()
-    for (fn in img.functions) {
-        var list = fns[fn.name]
-        if (list == null) {
-            list = ArrayList<ImgFunction>()
-            fns[fn.name] = list
-        }
-        list.add(fn)
-    }
-    val classes = HashMap<String, ImgClass>()
-    for (c in img.classes) classes[c.name] = c
-    for (i in 0..<img.globals.size()) {
-        val g = img.globals[i]
-        img.globals[i] = ImgGlobal(g.name, g.type, fixFnRef(g.init, fns), g.meta)
-    }
-    for (i in 0..<img.structs.size()) {
-        val st = img.structs[i]
-        val out = ImgStruct(st.name, st.size, st.align, fixFnRef(st.equalsFn, fns),
-            fixFnRef(st.hashFn, fns), st.fields, st.meta)
-        out.typeParams = st.typeParams
-        out.packed = st.packed
-        img.structs[i] = out
-    }
-    for (i in 0..<img.classes.size()) {
-        val c = img.classes[i]
-        val vds = ArrayList<ImgVMethod>()
-        for (vd in c.vdecls) {
-            vds.add(ImgVMethod(vd.name, fixFnRef(vd.impl, fns), vd.ret, vd.params, vd.meta, vd.typeParams, vd.fallible))
-        }
-        val ovs = ArrayList<ImgOverride>()
-        for (ov in c.overrides) {
-            ovs.add(ImgOverride(ov.cls, ov.name, fixDeclSig(ov.cls, ov.name, ov.sig, classes), fixFnRef(ov.impl, fns)))
-        }
-        val impls = ArrayList<ImgIfaceImpl>()
-        for (ii in c.ifaceImpls) {
-            val entries = ArrayList<ImgIfaceEntry>()
-            for (e in ii.entries) {
-                entries.add(ImgIfaceEntry(e.name, fixDeclSig(ii.iface, e.name, e.sig, classes), fixFnRef(e.impl, fns)))
-            }
-            impls.add(ImgIfaceImpl(ii.iface, ii.ifaceArgs, entries))
-        }
-        val out = ImgClass(c.name, c.isInterface, c.isAbstract, c.parent, c.superInterfaces, c.fields,
-            vds, ovs, impls, c.typeParams, c.parentArgs, c.superInterfaceArgs, c.meta)
-        out.boxOf = c.boxOf
-        out.boxField = c.boxField
-        out.immortalCount = c.immortalCount
-        out.immortalInit = fixFnRef(c.immortalInit, fns)
-        img.classes[i] = out
-    }
-    return fns
-}
-
-private fun canonicalizeCalls(
-    ix: ImageIndex, classes: ArrayList<LinkClass>, fns: HashMap<String, ArrayList<ImgFunction>>
-) {
-    for (i in 0..<ix.img.functions.size()) {
-        val f = ix.img.functions[i]
-        val calls = ArrayList<ImgCall>()
-        for (ci in f.calls) {
-            var sig = ci.sig
-            if (ci.method.isEmpty()) {
-                if (!ci.callee.isEmpty()) sig = fixFnSig(ci.callee, sig, fns)
-            } else if (hasNamedSigParams(sig)) {
-                val cls = ix.findClass(ci.callee)
-                if (cls >= 0) sig = canonicalSlotSig(classes[cls], ci)
-            }
-            calls.add(ImgCall(ci.refIndex, ci.callee, ci.method, sig, ci.args, ci.typeArgs,
-                ci.errReg, ci.okBlock, ci.errBlock))
-        }
-        ix.img.functions[i] = ImageFunction<ImgBlock>(
-            f.name, f.ret, f.numParams, f.bindingKind, f.fallible, f.numThisTparams,
-            f.typeParams, f.captures, f.regs, f.strings, f.bindingName, f.meta,
-            calls, f.members, f.globals, f.typeOps, f.consts, f.switches, f.handlers, f.blocks, f.sources
-        )
-    }
-}
-
-private fun canonicalSlotSig(c: LinkClass, ci: ImgCall): String {
-    var i = c.vtable.size() - 1
-    while (i >= 0) {
-        val slot = c.vtable[i]
-        if (slot.name == ci.method) {
-            val r = resolveParamNames(ci.sig, slot.sigScope)
-            if (r != null && r == slot.declSig) return r
-        }
-        i--
-    }
-    return ci.sig
-}
-
-private fun fixFnSig(name: String, sig: String, fnsByName: HashMap<String, ArrayList<ImgFunction>>): String {
-    if (!hasNamedSigParams(sig)) return sig
-    val list = fnsByName[name] ?: return sig
-    for (f in list) {
-        val r = resolveParamNames(sig, f.typeParams)
-        if (r != null && r == verifyFnSig(f)) return r
-    }
-    return sig
-}
-
-private fun fixFnRef(ref: String, fnsByName: HashMap<String, ArrayList<ImgFunction>>): String {
-    if (ref.isEmpty()) return ref
-    val split = splitFnRefPos(ref)
-    if (split < 0) return ref
-    val n = ref.substring(0, split)
-    val s = ref.substring(split)
-    if (!hasNamedSigParams(s)) return ref
-    val sg = fixFnSig(n, s, fnsByName)
-    return if (sg != s) n + sg else ref
-}
-
-private fun fixDeclSig(
-    cls: String,
-    method: String,
-    sig: String,
-    clsByName: HashMap<String, ImgClass>
-): String {
-    if (!hasNamedSigParams(sig)) return sig
-    val c = clsByName[cls] ?: return sig
-    for (vd in c.vdecls) {
-        if (vd.name != method) continue
-        val scope = vmethodScope(c.typeParams, vd.typeParams)
-        val r = resolveParamNames(sig, scope)
-        if (r != null && r == verifySignatureSuffix(vd.params, scope)) return r
-    }
-    return sig
-}
-
-private fun hasNamedSigParams(sig: String): Boolean {
-    var i = 0
-    while (i + 1 < sig.length) {
-        if (sig.byteAt(i).toInt() == 35 && isAsciiIdentStart(sig.byteAt(i + 1).toInt())) return true
-        i++
-    }
-    return false
-}
-
-private fun resolveParamNames(sig: String, scope: ArrayList<IrTypeParam>): String? {
-    val sb = StringBuilder()
-    var i = 0
-    while (i < sig.length) {
-        val c = sig.byteAt(i).toInt()
-        if (c != 35 || i + 1 >= sig.length || !isAsciiIdentStart(sig.byteAt(i + 1).toInt())) {
-            sb.appendByte(sig.byteAt(i))
-            i++
-            continue
-        }
-        var end = i + 1
-        while (end < sig.length && isAsciiIdentPart(sig.byteAt(end).toInt())) end++
-        val name = sig.substring(i + 1, end)
-        val k = paramNameIndex(name, scope)
-        if (k == null) return null
-        sb.append('#')
-        sb.append(stringOf(k))
-        i = end
-    }
-    return sb.toString()
-}
-
 private fun vmethodIndex(c: LinkClass, name: String, sig: String): Int {
     var found = -1
     var i = c.vtable.size() - 1
@@ -732,12 +573,12 @@ private fun vmethodIndex(c: LinkClass, name: String, sig: String): Int {
     return found
 }
 
-private fun typeSubst(t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypeParam>): IrType? =
+private fun typeSubst(t: IrType, args: ArrayList<IrType>): IrType? =
     mapIrType(
         t,
         { p ->
-            val idx = if (isDigits(p.name)) try? parseInt(p.name) else paramNameIndex(p.name, tps)
-            if (idx == null || idx !in 0..<args.size()) null
+            val idx = p.index
+            if (idx !in 0..<args.size()) null
             else {
                 val a = args[idx]
                 if (!p.nullable) a

@@ -28,7 +28,7 @@ internal class ClosureLowering(private val lowerer: FnLowerer, private val out: 
         for (cap in e.captures) capRegs.add(lowerer.lookupVar(cap))
         val sigParts = ArrayList<IrType>()
         sigParts.add(IrRefType(null, false))  // the closure environment parameter
-        for (p in e.paramSyms) sigParts.add(openIrTypeValue(p.type, enclosingTps))
+        for (p in e.paramSyms) sigParts.add(irTypeOf(p.type))
         out.emit(IrCall(dst, irOp(Opcode.ClosureNew), IrDeclTarget(LowerNames.closure(lname, enclosingTps), IrSignature(sigParts)), IrArgs.regs(capRegs)).withSite(out.site()))
     }
 

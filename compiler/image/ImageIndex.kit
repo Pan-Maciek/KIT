@@ -13,9 +13,8 @@ class ImageVSlot(
     val ret: IrType,
     val params: ArrayList<IrType>,
     val declClass: Int,
-    val declSig: String,
     val sig: String,
-    // A generic method's own parameters, named `$j`; bounds are in the table's class context.
+    // A generic method's own parameters, whose bounds are in the table's class context.
     val typeParams: ArrayList<IrTypeParam>,
     val fallible: Boolean
 )
@@ -215,52 +214,51 @@ internal fun indexImageOperands(
 }
 
 // A method's parameter types, result and type parameters in the context `classArgs` puts its class's parameters in.
-// The method's own are renamed `$j`, so that no class's can capture them. null: not valid there.
+// The method's parameters start at ownerCount in the destination scope.
 class ImageMethodView(val params: ArrayList<IrType>, val ret: IrType, val typeParams: ArrayList<IrTypeParam>)
 
 fun imageMethodView(
     params: ArrayList<IrType>,
     ret: IrType,
     own: ArrayList<IrTypeParam>,
-    classTps: ArrayList<IrTypeParam>,
-    classArgs: ArrayList<IrType>
-): ImageMethodView? = imageMethodView(params, ret, own, classTps, classArgs,
-    { t, args, scope -> verifyTypeSubst(t, args, scope) })
+    classArgs: ArrayList<IrType>,
+    ownerCount: Int
+): ImageMethodView? = imageMethodView(params, ret, own, classArgs, ownerCount,
+    { t, args -> verifyTypeSubst(t, args) })
 
 // Linking substitutes symbolic types. Verification also normalizes array elements
-// and reference wrappers. Both must rename method parameters and bounds identically.
+// and reference wrappers. Both must rebase method parameters and bounds identically.
 internal fun imageMethodView(
     params: ArrayList<IrType>,
     ret: IrType,
     own: ArrayList<IrTypeParam>,
-    classTps: ArrayList<IrTypeParam>,
     classArgs: ArrayList<IrType>,
-    subst: (IrType, ArrayList<IrType>, ArrayList<IrTypeParam>) -> IrType?
+    ownerCount: Int,
+    subst: (IrType, ArrayList<IrType>) -> IrType?
 ): ImageMethodView? {
-    val scope = vmethodScope(classTps, own)
     var args = classArgs
     if (!own.isEmpty()) {
         args = ArrayList<IrType>()
         args.addAll(classArgs)
-        for (j in 0..<own.size()) args.add(IrParamType("\$$j", false))
+        for (j in 0..<own.size()) args.add(IrParamType(ownerCount + j, false))
     }
     val ps = ArrayList<IrType>()
     for (p in params) {
-        val sub = subst(p, args, scope)
+        val sub = subst(p, args)
         if (sub == null) return null
         ps.add(sub)
     }
-    val r = subst(ret, args, scope)
+    val r = subst(ret, args)
     if (r == null) return null
     val tps = ArrayList<IrTypeParam>()
     for (j in 0..<own.size()) {
         val b = own[j].bound
         var bound: IrType? = null
         if (b != null) {
-            bound = subst(b, args, scope)
+            bound = subst(b, args)
             if (bound == null) return null
         }
-        tps.add(IrTypeParam("\$$j", bound, false))
+        tps.add(IrTypeParam(own[j].name, bound, false))
     }
     return ImageMethodView(ps, r, tps)
 }
@@ -271,7 +269,7 @@ internal class ImageMethodDecl(val method: ImgVMethod, val sig: String)
 internal fun orderedImageMethods(c: ImgClass): ArrayList<ImageMethodDecl> {
     val methods = ArrayList<ImageMethodDecl>()
     for (vd in c.vdecls) {
-        methods.add(ImageMethodDecl(vd, verifySignatureSuffix(vd.params, vmethodScope(c.typeParams, vd.typeParams))))
+        methods.add(ImageMethodDecl(vd, verifySignatureSuffix(vd.params)))
     }
     methods.sortWith { a, b ->
         if (a.method.name != b.method.name) a.method.name.compareTo(b.method.name) else a.sig.compareTo(b.sig)
@@ -285,20 +283,9 @@ private fun addDeclaredSlots(ix: ImageIndex, ci: Int) {
     for (decl in orderedImageMethods(c)) {
         val vd = decl.method
         val declSig = decl.sig
-        var params = vd.params
-        var ret = vd.ret
-        var own = vd.typeParams
-        if (!own.isEmpty()) {
-            val classArgs = ArrayList<IrType>()
-            for (tp in c.typeParams) classArgs.add(IrParamType(tp.name, false))
-            // (One that is not valid is reported with the declaration.)
-            val view = imageMethodView(vd.params, vd.ret, vd.typeParams, c.typeParams, classArgs)
-            if (view != null) {
-                params = view.params
-                ret = view.ret
-                own = view.typeParams
-            }
-        }
+        val params = vd.params
+        val ret = vd.ret
+        val own = vd.typeParams
         var dup = false
         var dupFallible = vd.fallible
         for (have in info.vtable) {
@@ -311,8 +298,7 @@ private fun addDeclaredSlots(ix: ImageIndex, ci: Int) {
         if (dupFallible != vd.fallible) ix.errors.add("virtual method ${c.name}.${vd.name} and the slot it repeats differ in fallibility")
         if (dup) continue
         val implIdx = if (vd.impl.isEmpty()) -1 else ix.resolveFn(vd.impl)
-        val slotSig = verifySignatureSuffix(params, vmethodScope(c.typeParams, own))
-        info.vtable.add(ImageVSlot(vd.name, vd.impl, implIdx, ret, params, ci, declSig, slotSig, own, vd.fallible))
+        info.vtable.add(ImageVSlot(vd.name, vd.impl, implIdx, ret, params, ci, declSig, own, vd.fallible))
     }
 }
 
@@ -339,7 +325,7 @@ private fun resolveIfaceImpls(ix: ImageIndex, ci: Int) {
         for (e in iiSrc.entries) {
             var slot = -1
             for (k in 0..<n) {
-                if (ifaceInfo.vtable[k].name == e.name && ifaceInfo.vtable[k].declSig == e.sig) {
+                if (ifaceInfo.vtable[k].name == e.name && ifaceInfo.vtable[k].sig == e.sig) {
                     slot = k
                     break
                 }

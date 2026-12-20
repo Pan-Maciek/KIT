@@ -6,31 +6,22 @@ import kit.core.*
 fun irTypeOf(t: SemType): IrType {
     val cached = t.irCache
     if (cached != null) return cached
-    val built = computeIrType(t, null)
+    val built = computeIrType(t)
     t.irCache = built
     return built
 }
 
-internal fun computeIrType(t: SemType, tps: ArrayList<TypeParamSym>?): IrType =
+private fun computeIrType(t: SemType): IrType =
     if (t is WidthType) IrWidthType(t.width, t.isUnsigned(), t.nullable) else when (t.kind) {
     SemTypeKind.Int, SemTypeKind.Char, SemTypeKind.Int8, SemTypeKind.Long, SemTypeKind.UInt8,
     SemTypeKind.Short, SemTypeKind.UShort, SemTypeKind.UInt, SemTypeKind.ULong,
     SemTypeKind.Double, SemTypeKind.Boolean -> IrNamed(t.kind.irName, t.nullable)
     SemTypeKind.String, SemTypeKind.Class, SemTypeKind.Array, SemTypeKind.Func,
-    SemTypeKind.Any -> IrRefType(irInnerTypeIn(t, tps), false)
+    SemTypeKind.Any -> IrRefType(irInnerType(t), false)
     SemTypeKind.Null -> IrRefType(null, true)
-    SemTypeKind.Struct -> irInnerTypeIn(t, tps)
-    SemTypeKind.Param -> IrParamType(paramIrName(t as ParamType, tps), t.nullable)
+    SemTypeKind.Struct -> irInnerType(t)
+    SemTypeKind.Param -> IrParamType((t as ParamType).tp.irIndex, t.nullable)
     else -> IrNamed("void", false)
-}
-
-// The name of a type parameter: its own name in closed types. An open
-// signature names the declaration's parameters by name when they belong to
-// `tps`, and by index otherwise (structured linking L1).
-private fun paramIrName(t: ParamType, tps: ArrayList<TypeParamSym>?): String {
-    if (tps == null) return t.baseName()
-    for (i in 0..<tps.size()) if (tps[i] === t.tp) return t.tp.name
-    return stringOf(t.tp.index)
 }
 
 // Only lowering knows how to erase error parameters and specialize a checked class.
@@ -42,13 +33,8 @@ internal object LowerNames {
 
     fun closure(name: String, tps: ArrayList<TypeParamSym>): IrQualName {
         val args = ArrayList<IrType>()
-        for (tp in tps) if (!tp.isError) args.add(IrParamType(tp.name, false))
+        for (tp in tps) if (!tp.isError) args.add(IrParamType(tp.irIndex, false))
         return IrQualName(name, args)
-    }
-
-    fun inSignature(c: ClassSym, tps: ArrayList<TypeParamSym>?): String {
-        if (tps == null) return classIrRef(c)
-        return IrQualName(c.irBase(), irTypeArgsIn(c.runtimeTypeArgs(), tps)).render()
     }
 }
 
@@ -59,46 +45,39 @@ fun classIrRef(c: ClassSym): String {
     return c.irRefCache
 }
 
-fun irTypeArgsValue(args: ArrayList<SemType>): ArrayList<IrType> = irTypeArgsIn(args, null)
 
 // `void` for Unit and Nothing, else the inner type.
-private fun irRegTypeIn(t: SemType, tps: ArrayList<TypeParamSym>?): IrType = when (t.kind) {
+private fun irRegTypeIn(t: SemType): IrType = when (t.kind) {
     SemTypeKind.Unit, SemTypeKind.Nothing -> IrNamed("void", false)
-    else -> irInnerTypeIn(t, tps)
+    else -> irInnerType(t)
 }
 
-// The IR type of `t` inside ref<...>, as a struct field, or as an element.
-fun irInnerType(t: SemType): IrType = irInnerTypeIn(t, null)
-
 // Type arguments of an open signature or closed type, in order.
-internal fun irTypeArgsIn(args: ArrayList<SemType>, tps: ArrayList<TypeParamSym>?): ArrayList<IrType> {
+fun irTypeArgsValue(args: ArrayList<SemType>): ArrayList<IrType> {
     val out = ArrayList<IrType>()
-    for (a in args) out.add(irInnerTypeIn(a, tps))
+    for (a in args) out.add(irInnerType(a))
     return out
 }
 
 // Nullability shows as `?` on the name.
-internal fun irInnerTypeIn(t: SemType, tps: ArrayList<TypeParamSym>?): IrType {
+fun irInnerType(t: SemType): IrType {
     if (t.kind == SemTypeKind.Null) return IrRefType(null, true)
     val flag = t.nullable
     return when (t) {
-        is ClassType -> IrNamed(LowerNames.inSignature(t.cls, tps), flag)
-        is ParamType -> IrParamType(paramIrName(t, tps), flag)
-        is StructType -> IrStructType(LowerNames.inSignature(t.cls, tps), flag)
-        is ArrayType -> IrArrayType(t.arrayKind.typeName, irInnerTypeIn(t.elem, tps), flag)
+        is ClassType -> IrNamed(classIrRef(t.cls), flag)
+        is ParamType -> IrParamType(t.tp.irIndex, flag)
+        is StructType -> IrStructType(classIrRef(t.cls), flag)
+        is ArrayType -> IrArrayType(t.arrayKind.typeName, irInnerType(t.elem), flag)
         is FuncType -> {
             val params = ArrayList<IrType>()
-            for (p in t.params) params.add(irRegTypeIn(p, tps))
-            IrFuncType(params, irRegTypeIn(t.ret, tps), flag, t.errors != null)
+            for (p in t.params) params.add(irRegTypeIn(p))
+            IrFuncType(params, irRegTypeIn(t.ret), flag, t.errors != null)
         }
         is RangeType -> IrNamed("void", flag)
         is SimpleType -> IrNamed(t.kind.irName, flag)
         is WidthType -> IrWidthType(t.width, t.isUnsigned(), flag)
     }
 }
-
-// The IR type of a value of type `t` under the open signature `tps`.
-internal fun openIrTypeValue(t: SemType, tps: ArrayList<TypeParamSym>): IrType = computeIrType(t, tps)
 
 // The type parameters of `tps`; the first `numThis` are bound by the receiver.
 fun irTypeParams(tps: ArrayList<TypeParamSym>, numThis: Int): ArrayList<IrTypeParam> {

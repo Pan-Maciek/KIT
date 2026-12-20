@@ -583,8 +583,7 @@ std::vector<std::size_t> type_entries(const std::vector<uint8_t>& b) {
       out.push_back(at);
       const uint8_t tag = b[at++] & static_cast<uint8_t>(~kNullableTag);
       if (tag == kClassTag || tag == 23 || tag == 20 || tag == 25) at += 4 + 4 + 4 * get_u32(b, at + 4);
-      else if (tag == 19) at += 8;
-      else if (tag == kArrayTag || tag == 21 || tag == 22 || tag == 24) at += 4;
+      else if (tag == 19 || tag == kArrayTag || tag == 21 || tag == 22 || tag == 24) at += 4;
       else if (tag == kWidthTag) at += 2;
     }
     return out;
@@ -605,6 +604,21 @@ fun main(): Int = f(truncate<UInt3>(5))
 }
 
 }  // namespace
+
+TEST(image_type_parameter_position) {
+  auto img = compile_k_bytes("fun <T> identity(v: T): T = v\nfun main(): Int = identity(42)\n");
+  for (auto at : type_entries(img)) {
+    if (img[at] != 19) continue;
+    CHECK_EQ(get_u32(img, at + 1), 0u);
+    put_u32(img, at + 1, 65536);
+    fix_checksum(img);
+    auto loaded = image::load(img);
+    REQUIRE(!loaded.has_value());
+    CHECK(contains(loaded.error(), "invalid type parameter"));
+    return;
+  }
+  REQUIRE(false);
+}
 
 TEST(image_width_types_roundtrip) {
   const std::vector<uint8_t> img = widths_image();
@@ -697,7 +711,7 @@ TEST(image_width_types_rejected) {
   }
 }
 
-TEST(image_packed_struct_v34) {
+TEST(image_packed_struct_v35) {
   if (gc_stress_env()) return;
   const auto bytes = compile_k_bytes(R"(
 import kit.core.*
@@ -721,7 +735,7 @@ fun main(): Int {
     return ins.raw.toInt()
 }
 )");
-  REQUIRE(get_u32(bytes, 8) == 34u);
+  REQUIRE(get_u32(bytes, 8) == 35u);
   auto loaded = image::load(bytes);
   if (!loaded) std::println(stderr, "  {}", loaded.error());
   REQUIRE(loaded.has_value());

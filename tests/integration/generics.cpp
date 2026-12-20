@@ -120,7 +120,7 @@ TEST(generics_method_tables) {
   CHECK(ib->is_subtype_of(getter_i32, base));
   CHECK(bi->is_subtype_of(getter_i32, base));
   CHECK(!bf->is_subtype_of(getter_i32, base));
-  CHECK(t.mt_for(Type::ref_class("Box", std::vector{Type::param("T", 0)})) == nullptr);  // open
+  CHECK(t.mt_for(Type::ref_class("Box", std::vector{Type::param(0)})) == nullptr);  // open
   const MethodTable* opt = t.mt_for(Type::ref_class("Opt", std::vector{Type::i32()}));
   REQUIRE(opt);
   CHECK(opt->ref_runs.empty());

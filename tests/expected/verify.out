@@ -557,8 +557,8 @@ function 'f', block 'entry', `%a = call id<f64>[#T](%a)`: call result %a has typ
 function 'f', block 'entry', `%s = call id<String>[#T](%n)`: argument 1 %n has type ref<String?>, expected ref<String>
 == generics.callTypeArgNotWithinBound
 function 'f', block 'entry', `call g<Plain>[#T](%a)`: type argument Plain for 'T' is not within its bound ref<Getter<i32>>
-== generics.thisParamMismatch
-function 'Box.get': 'this' type parameters need a first parameter of type ref<C<...>> whose class C declares exactly these type parameters (got ref<Box<#U>>)
+== generics.renamedThisParam
+ok
 == generics.thisParamNotRef
 function 'Box.get': 'this' type parameters need a first parameter of type ref<C<...>> whose class C declares exactly these type parameters (got i32)
 == generics.externGeneric
@@ -750,9 +750,9 @@ function 'g': extern function cannot take or return constrained integers
 struct fields S.a and b overlap, and one of them holds a constrained integer
 == widths.byteView
 function 'f', block 'entry', `%r = ref.view %bytes, %at`: 'ref.view' cannot view bytes as struct<W>, which holds constrained integers
-== packed v34 overlay
+== packed overlay
 ok
-== packed v34 linked image re-encoding
+== packed linked image re-encoding
 ok
 == packed byte layout survives linking
 packed struct 'Packed' has invalid backing width 16

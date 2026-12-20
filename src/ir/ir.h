@@ -148,7 +148,7 @@ struct GlobalRef {
 };
 
 // A type parameter of a generic class or function (`T`, `T: ref<Getter<i32>>`).
-// Inside the declaration, `T` is Type::param(name, index).
+// Inside the declaration, `T` is Type::param(index).
 struct TypeParam {
   std::string name;
   Type bound;  // void: unbounded (any register type); else a ref type the argument must be a subtype of

@@ -616,7 +616,12 @@ end
 
 **Type parameters.** `class Name<#T, #U: bound>`, `interface Name<#T>` and
 `fun name<#T, #U: bound>(...)` declare them; inside the declaration `#T` is a
-type (`TypeKind::Param`, an index into the list). A **bound** is a ref type
+type. Lowering uses zero-based positions throughout the IR, including bodies, bounds and
+open signatures. Enclosing class parameters come first, then method parameters. Erased
+error parameters take no position. For `Box<T>.convert<U>`, `T` is `#0` and `U` is `#1`.
+Names remain on declarations for display.
+
+A **bound** is a ref type
 (it may mention the parameters: `T: ref<Comparable<T>>`); an argument must
 be a subtype of it. Without a bound, an argument may be any register type
 (a primitive or a ref type). Type-parameter names must not
@@ -1171,14 +1176,11 @@ end
   read according to the type its opcode expects, so `add.f64 %x, 1` means
   `1.0`. Integer literals are range-checked for `i32`.
 - String literals are written `"..."` on one line (see the escapes above).
-- A type parameter is written `#Name` where it is declared and where it is used, like a
-  register's `%`. The sigil is required. Inside `[...]` an open signature names the type
-  parameters of the declaration it identifies: a function's own (class parameters first,
-  then the method's), or the declaring class's for a virtual method. So `ArrayList::add[ref<ArrayList<#T>>, #T]`
-  uses `ArrayList`'s `T`, and `implement MutableList<#T>::add[#T]` uses `MutableList`'s.
-  The linker resolves each name to its position in that declaration (`canonicalize_decl_sigs`,
-  `canonicalize_call_sigs`), and the printer writes the names back. Identity stays positional
-  (`Function::sig()` is `[#0]`), and the ordinal form `#N` is still accepted as input.
+- The printer writes type parameters as `#Name` when their declarations are available
+  and retains `#N` otherwise. Inside an open signature (`[...]`), positions refer to the
+  target declaration. Actual type arguments use the caller's scope. For example, in
+  `identity<#U>[#T]`, the caller's `U` and the callee's `T` may both occupy position zero.
+  Renaming either leaves the stored signature `[#0]` unchanged.
 - `fun`, `class`, `field`, `regs` and `end` are keywords only where the grammar expects them.
   A block may be labelled `end:`, but nothing else may be named `end`.
 

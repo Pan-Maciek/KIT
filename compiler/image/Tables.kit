@@ -35,28 +35,17 @@ private class PoolIndex(val at: UInt)
 
 private fun nullBit(nullable: Boolean): Int = if (nullable) kTagNullable else 0
 
-// The index of the type parameter named `name` in `tps`. A canonical signature
-// already carries the index as text (`#0`); a declaration's own parameters are
-// named (`#T`) and resolve against its type-parameter list, by position
-// in the declaration's own list.
-private fun paramIndex(name: String, tps: ArrayList<IrTypeParam>): UInt {
-    if (isDigits(name)) return (try! parseInt(name)).toUInt()
-    val at = paramNameIndex(name, tps)
-    if (at == null) panic("image encoder: unknown type parameter #$name")
-    return at.toUInt()
-}
-
 // The identity types are interned by: the kind, the nullability and the target
-// of a reference. `tps` resolves the elements of a declaration's open types.
-fun typeKey(t: IrType, tps: ArrayList<IrTypeParam>): String = when (t) {
-    is IrNamed -> namedKey(t, tps)
+// of a reference.
+fun typeKey(t: IrType): String = when (t) {
+    is IrNamed -> namedKey(t)
     is IrRefType -> {
         val inner = t.inner
         if (inner == null) {
             if (t.nullable) "ref?" else "ref"
         } else {
             if (t.nullable) panic("image encoder: only the inner type of a ref is nullable")
-            typeKey(inner, tps)
+            typeKey(inner)
         }
     }
     is IrArrayType -> {
@@ -64,7 +53,7 @@ fun typeKey(t: IrType, tps: ArrayList<IrTypeParam>): String = when (t) {
         sb.append("array(")
         sb.append(t.name)
         sb.append(';')
-        sb.append(typeKey(t.elem, tps))
+        sb.append(typeKey(t.elem))
         sb.append(')')
         if (t.nullable) sb.append('?')
         sb.toString()
@@ -74,25 +63,16 @@ fun typeKey(t: IrType, tps: ArrayList<IrTypeParam>): String = when (t) {
         sb.append("func((")
         for (i in 0..<t.params.size()) {
             if (i > 0) sb.append(';')
-            sb.append(typeKey(t.params[i], tps))
+            sb.append(typeKey(t.params[i]))
         }
         sb.append(")->")
         if (t.fallible) sb.append('!')
-        sb.append(typeKey(t.ret, tps))
+        sb.append(typeKey(t.ret))
         sb.append(')')
         if (t.nullable) sb.append('?')
         sb.toString()
     }
-    is IrParamType -> {
-        val sb = StringBuilder()
-        sb.append("param(")
-        sb.append(t.name)
-        sb.append('#')
-        sb.append(paramIndex(t.name, tps))
-        sb.append(')')
-        if (t.nullable) sb.append('?')
-        sb.toString()
-    }
+    is IrParamType -> t.render()
     is IrStructType -> {
         val sb = StringBuilder()
         sb.append("struct(")
@@ -103,7 +83,7 @@ fun typeKey(t: IrType, tps: ArrayList<IrTypeParam>): String = when (t) {
             sb.append(parts.base)
             for (a in parts.args) {
                 sb.append(';')
-                sb.append(typeKey(a, tps))
+                sb.append(typeKey(a))
             }
         }
         sb.append(')')
@@ -114,13 +94,13 @@ fun typeKey(t: IrType, tps: ArrayList<IrTypeParam>): String = when (t) {
     is IrByrefType -> {
         val sb = StringBuilder()
         sb.append("byref(")
-        sb.append(typeKey(t.elem, tps))
+        sb.append(typeKey(t.elem))
         sb.append(')')
         sb.toString()
     }
 }
 
-private fun namedKey(t: IrNamed, tps: ArrayList<IrTypeParam>): String {
+private fun namedKey(t: IrNamed): String {
     val text = t.text
     if (text == "void" || primitiveTypeKind(text) != null) {
         if (t.nullable && text == "void") panic("image encoder: void cannot be nullable")
@@ -134,18 +114,14 @@ private fun namedKey(t: IrNamed, tps: ArrayList<IrTypeParam>): String {
     sb.append(parts.base)
     for (a in parts.args) {
         sb.append(';')
-        sb.append(typeKey(a, tps))
+        sb.append(typeKey(a))
     }
     sb.append(')')
     if (t.nullable) sb.append('?')
     return sb.toString()
 }
 
-// The pools. `type` needs the type parameters of the declaration being written;
-// type keys are already resolved when a section is written. `canonicalize`
-// is true for whole-program images (resolving names as `link_module` does) and
-// false for unlinked module parts (`SaveOptions::part`).
-class Tables(val canonicalize: Boolean) {
+class Tables(val part: Boolean) {
     private val stringIndex = HashMap<String, PoolIndex>()
     private val stringList = ArrayList<String>()
     private val typeIndex = HashMap<String, PoolIndex>()
@@ -153,53 +129,6 @@ class Tables(val canonicalize: Boolean) {
     private val refIndex = HashMap<String, PoolIndex>()
     private val refBytes = ByteSink()
     private var refCount = 0
-    private var indexedModule: IrModule? = null
-    private val fnsByName = HashMap<String, ArrayList<IrFunction>>()
-    private val classesByName = HashMap<String, ArrayList<IrClass>>()
-    private val fnSigCache = HashMap<String, String>()
-    private val declSigCache = HashMap<String, String>()
-
-    fun indexModule(m: IrModule) {
-        if (indexedModule === m) return
-        indexedModule = m
-        fnsByName.clear()
-        classesByName.clear()
-        fnSigCache.clear()
-        declSigCache.clear()
-        for (f in m.functions) {
-            var list = fnsByName[f.name]
-            if (list == null) {
-                list = ArrayList<IrFunction>()
-                fnsByName[f.name] = list
-            }
-            list.add(f)
-        }
-        for (c in m.classes) {
-            var list = classesByName[c.name]
-            if (list == null) {
-                list = ArrayList<IrClass>()
-                classesByName[c.name] = list
-            }
-            list.add(c)
-        }
-    }
-
-    fun functionsNamed(name: String): ArrayList<IrFunction>? = fnsByName[name]
-
-    fun classesNamed(name: String): ArrayList<IrClass>? = classesByName[name]
-
-    fun cachedFnSig(key: String): String? = fnSigCache[key]
-
-    fun cacheFnSig(key: String, value: String) {
-        fnSigCache[key] = value
-    }
-
-    fun cachedDeclSig(key: String): String? = declSigCache[key]
-
-    fun cacheDeclSig(key: String, value: String) {
-        declSigCache[key] = value
-    }
-
     // The index of `s` in the string pool, adding it at first use.
     fun str(s: String): UInt {
         val at = stringIndex[s]
@@ -212,21 +141,21 @@ class Tables(val canonicalize: Boolean) {
 
     // The index of `t` in the type pool, adding it (after its element types,
     // whose indices only point backwards) at first use.
-    fun type(t: IrType, tps: ArrayList<IrTypeParam>): UInt {
+    fun type(t: IrType): UInt {
         // `ref<X>` and the element `X` are the same type: the interned
         // type for both refers to X. The wrapper is spelling only.
         if (t is IrRefType) {
             val inner = t.inner
             if (inner != null) {
                 if (t.nullable) panic("image encoder: only the inner type of a ref is nullable")
-                return type(inner, tps)
+                return type(inner)
             }
         }
-        val key = typeKey(t, tps)
+        val key = typeKey(t)
         val at = typeIndex[key]
         if (at != null) return at.at
         val sink = ByteSink()
-        encodeType(sink, t, tps)
+        encodeType(sink, t)
         val index = typeList.size().toUInt()
         typeIndex[key] = PoolIndex(index)
         typeList.add(sink.toImmutableArray())
@@ -274,15 +203,15 @@ class Tables(val canonicalize: Boolean) {
         return sink.toImmutableArray()
     }
 
-    private fun encodeType(sink: ByteSink, t: IrType, tps: ArrayList<IrTypeParam>) {
+    private fun encodeType(sink: ByteSink, t: IrType) {
         when (t) {
-            is IrNamed -> encodeNamed(sink, t, tps)
+            is IrNamed -> encodeNamed(sink, t)
             is IrRefType -> {
                 if (t.inner != null) panic("image encoder: only the untyped ref is encoded directly")
                 sink.u8(TypeKind.Ref.ordinal or nullBit(t.nullable))
             }
             is IrArrayType -> {
-                val elem = type(t.elem, tps)
+                val elem = type(t.elem)
                 val tag = when (t.name) {
                     "Array" -> kTagArray
                     "ImmutableArray" -> kTagImmArray
@@ -294,24 +223,21 @@ class Tables(val canonicalize: Boolean) {
             }
             is IrFuncType -> {
                 val params = ArrayList<UInt>()
-                for (p in t.params) params.add(type(p, tps))
-                val ret = type(t.ret, tps)
+                for (p in t.params) params.add(type(p))
+                val ret = type(t.ret)
                 sink.u8((if (t.fallible) kTagFuncFallible else kTagFunc) or nullBit(t.nullable))
                 sink.u32(ret)
                 sink.u32(params.size().toUInt())
                 for (p in params) sink.u32(p)
             }
             is IrParamType -> {
-                val index = paramIndex(t.name, tps)
-                val name = str(t.name)
                 sink.u8(kTagParam or nullBit(t.nullable))
-                sink.u32(name)
-                sink.u32(index)
+                sink.u32(t.index.toUInt())
             }
             is IrStructType -> {  // like a class: the arguments are registered first
                 val parts = IrQualName.parse(t.name)
                 val args = ArrayList<UInt>()
-                for (a in parts.args) args.add(type(a, tps))
+                for (a in parts.args) args.add(type(a))
                 val name = str(parts.base)
                 sink.u8(kTagStruct or nullBit(t.nullable))
                 sink.u32(name)
@@ -324,14 +250,14 @@ class Tables(val canonicalize: Boolean) {
                 sink.u8(if (t.unsigned) 0 else 1)
             }
             is IrByrefType -> {
-                val elem = type(t.elem, tps)
+                val elem = type(t.elem)
                 sink.u8(kTagByref)
                 sink.u32(elem)
             }
         }
     }
 
-    private fun encodeNamed(sink: ByteSink, t: IrNamed, tps: ArrayList<IrTypeParam>) {
+    private fun encodeNamed(sink: ByteSink, t: IrNamed) {
         val text = t.text
         if (text == "void") {
             sink.u8(TypeKind.Void.ordinal)
@@ -350,7 +276,7 @@ class Tables(val canonicalize: Boolean) {
         // again by the class entry and only point backwards).
         val parts = IrQualName.parse(text)
         val args = ArrayList<UInt>()
-        for (a in parts.args) args.add(type(a, tps))
+        for (a in parts.args) args.add(type(a))
         val name = str(parts.base)
         sink.u8(kTagClass or nullBit(t.nullable))
         sink.u32(name)

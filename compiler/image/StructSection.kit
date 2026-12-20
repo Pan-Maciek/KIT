@@ -7,11 +7,11 @@
 import kit.collection.*
 import kit.core.*
 
-internal fun imageStruct(m: IrModule, tables: Tables, s: IrStruct): ImgStruct {
+internal fun imageStruct(s: IrStruct): ImgStruct {
     val fields = ArrayList<ImgStructField>()
     for (f in s.fields) fields.add(ImgStructField(f.name, f.type, f.offset.toUInt(), f.meta))
-    val out = ImgStruct(s.name, s.size.toUInt(), s.align.toUInt(), imageFnRefOrEmpty(m, tables, s.equals),
-        imageFnRefOrEmpty(m, tables, s.hash), fields, s.meta)
+    val out = ImgStruct(s.name, s.size.toUInt(), s.align.toUInt(), s.equals?.render() ?: "",
+        s.hash?.render() ?: "", fields, s.meta)
     out.typeParams = s.typeParams
     out.packed = s.packed
     return out
@@ -26,16 +26,16 @@ internal fun writeStruct(sink: ByteSink, tables: Tables, s: ImgStruct) {
     sink.u32(s.fields.size().toUInt())
     for (f in s.fields) {
         sink.u32(tables.str(f.name))
-        sink.u32(tables.type(f.type, s.typeParams))
+        sink.u32(tables.type(f.type))
         sink.u32(f.offset)
         writeMeta(sink, tables, f.meta)
     }
     writeMeta(sink, tables, s.meta)
     writeTypeParams(sink, tables, s.typeParams)
-    writePackedLayout(sink, tables, s.packed, s.typeParams)
+    writePackedLayout(sink, tables, s.packed)
 }
 
-internal fun writePackedLayout(sink: ByteSink, tables: Tables, layout: IrPackedLayout?, tps: ArrayList<IrTypeParam>) {
+internal fun writePackedLayout(sink: ByteSink, tables: Tables, layout: IrPackedLayout?) {
     if (layout == null) {
         sink.u8(0)
         return
@@ -45,7 +45,7 @@ internal fun writePackedLayout(sink: ByteSink, tables: Tables, layout: IrPackedL
     sink.u32(layout.fields.size().toUInt())
     for (f in layout.fields) {
         sink.u32(tables.str(f.name))
-        sink.u32(tables.type(f.type, tps))
+        sink.u32(tables.type(f.type))
         sink.u32(f.bitOffset.toUInt())
         sink.u16(f.bitWidth)
         sink.u8(if (f.writable) 1 else 0)

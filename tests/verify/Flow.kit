@@ -459,7 +459,7 @@ private fun flowSwitchScrutineeBool(s: Suite) {
 private fun flowSwitchScrutineeTypeParam(s: Suite) {
     val tps = ArrayList<IrTypeParam>()
     tps.add(IrTypeParam("T", null, false))
-    flowSwitchBadScrutinee(s, "flow.switchScrutineeTypeParam", "switch scrutinee %x has type #T", "x:#T", tps)
+    flowSwitchBadScrutinee(s, "flow.switchScrutineeTypeParam", "switch scrutinee %x has type #T", "x:#0", tps)
 }
 
 // Structural checks on the image: a destination, and out-of-range default, case and index.

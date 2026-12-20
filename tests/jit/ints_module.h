@@ -50,16 +50,16 @@ inline kit::Module kInts() {
     {
       auto& fn = m.functions.emplace_back();
       fn.name = "last";
-      fn.ret = Type::param("T", 0);
+      fn.ret = Type::param(0);
       fn.num_params = 2;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
-      fn.regs = {{"v", Type::param("T", 0)},
+      fn.regs = {{"v", Type::param(0)},
                  {"n", Type::i32()},
                  {"u64", Type::u64()},
                  {"s64", Type::i64()},
-                 {"a", Type::ref_array(Type::param("T", 0))},
+                 {"a", Type::ref_array(Type::param(0))},
                  {"i", Type::i32()},
-                 {"r", Type::param("T", 0)},
+                 {"r", Type::param(0)},
                  {"h", Type::i32()},
                  {"eq", Type::bool_()}};
       fn.blocks = {{"entry",

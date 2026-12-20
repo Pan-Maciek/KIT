@@ -160,7 +160,7 @@ TEST(trait_dispatch_two_instantiations_stay_uncolored) {
     m.classes.push_back({.name = "Getter",
                          .fields = {},
                          .is_interface = true,
-                         .vdecls = {{.name = "get", .params = {}, .ret = Type::param("T", 0), .impl = ""}},
+                         .vdecls = {{.name = "get", .params = {}, .ret = Type::param(0), .impl = ""}},
                          .type_params = {{.name = "T", .bound = Type::void_()}}});
     m.classes.push_back({.name = "Tag",
                          .fields = {},

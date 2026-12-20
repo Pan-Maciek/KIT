@@ -67,65 +67,28 @@ private fun constOrImmText(fn: ImgFunction, instr: ImgInstr, kind: TypeKind, imm
     return immText(kind, instr.imm.toLong())
 }
 
-// Replaces `#0`, `#1`, ... in a canonical signature with the names in `tps`,
-// mirroring `name_sig_params` in `src/ir/link.cpp`.
-private fun nameSigParams(sig: String, tps: ArrayList<IrTypeParam>): String {
-    if (sig.isEmpty() || tps.isEmpty() || !sig.contains('#')) return sig
-    val sb = StringBuilder()
-    var i = 0
-    while (i < sig.length) {
-        val c = sig.byteAt(i).toInt()
-        if (c == 35 && i + 1 < sig.length) {
-            val d = sig.byteAt(i + 1).toInt()
-            if (d in 48..57) {
-                var j = i + 1
-                var idx = 0
-                while (j < sig.length && sig.byteAt(j).toInt() in 48..57) {
-                    idx = idx * 10 + (sig.byteAt(j).toInt() - 48)
-                    j = j + 1
-                }
-                if (idx < tps.size()) {
-                    sb.append('#')
-                    sb.append(tps[idx].name)
-                    i = j
-                    continue
-                }
-            }
-        }
-        sb.appendByte(c.toUByte())
-        i = i + 1
-    }
-    return sb.toString()
-}
-
-private fun imgFunctionCanonicalSig(f: ImgFunction): String {
-    val params = ArrayList<IrType>()
-    for (i in 0..<f.numParams) params.add(f.regs[i].type)
-    return verifySignatureSuffix(params, f.typeParams)
-}
-
 private fun findImgClass(img: ImgImage, name: String): ImgClass? {
     for (c in img.classes) if (c.name == name) return c
     return null
 }
 
-private fun findVMethodDeclClass(img: ImgImage, cls: ImgClass, method: String, sig: String): ImgClass? {
+private fun findVMethodScope(img: ImgImage, cls: ImgClass, method: String, sig: String): ArrayList<IrTypeParam>? {
     for (vd in cls.vdecls) {
-        if (vd.name == method && verifySignatureSuffix(vd.params, cls.typeParams) == sig) {
-            return cls
+        if (vd.name == method && verifySignatureSuffix(vd.params) == sig) {
+            return vmethodScope(cls.typeParams, vd.typeParams)
         }
     }
     if (!cls.parent.isEmpty()) {
         val p = findImgClass(img, cls.parent)
         if (p != null) {
-            val found = findVMethodDeclClass(img, p, method, sig)
+            val found = findVMethodScope(img, p, method, sig)
             if (found != null) return found
         }
     }
     for (si in cls.superInterfaces) {
         val iface = findImgClass(img, si)
         if (iface != null) {
-            val found = findVMethodDeclClass(img, iface, method, sig)
+            val found = findVMethodScope(img, iface, method, sig)
             if (found != null) return found
         }
     }
@@ -136,7 +99,7 @@ private fun namedImgCallSig(img: ImgImage?, c: ImgCall): String {
     if (img == null || c.sig.isEmpty() || !c.sig.contains('#')) return c.sig
     if (c.method.isEmpty()) {
         for (f in img.functions) {
-            if (f.name == c.callee && imgFunctionCanonicalSig(f) == c.sig) {
+            if (f.name == c.callee && verifyFnSig(f) == c.sig) {
                 return nameSigParams(c.sig, f.typeParams)
             }
         }
@@ -144,8 +107,8 @@ private fun namedImgCallSig(img: ImgImage?, c: ImgCall): String {
     }
     val cls = findImgClass(img, c.callee)
     if (cls != null) {
-        val decl = findVMethodDeclClass(img, cls, c.method, c.sig)
-        if (decl != null) return nameSigParams(c.sig, decl.typeParams)
+        val decl = findVMethodScope(img, cls, c.method, c.sig)
+        if (decl != null) return nameSigParams(c.sig, decl)
     }
     return c.sig
 }
@@ -153,7 +116,7 @@ private fun namedImgCallSig(img: ImgImage?, c: ImgCall): String {
 private fun renderCallSite(img: ImgImage?, fn: ImgFunction, c: ImgCall): String {
     val sb = StringBuilder()
     sb.append(c.callee)
-    sb.append(formatImgTypeArgs(c.typeArgs))
+    sb.append(nameSigParams(formatImgTypeArgs(c.typeArgs), fn.typeParams))
     if (!c.method.isEmpty()) {
         sb.append("::")
         sb.append(c.method)
@@ -171,7 +134,7 @@ private fun renderCallSite(img: ImgImage?, fn: ImgFunction, c: ImgCall): String 
 private fun renderMemberSite(fn: ImgFunction, imm: Int): String {
     if (imm !in 0..<fn.members.size()) return "?member$imm"
     val mr = fn.members[imm]
-    val cls = mr.cls + formatImgTypeArgs(mr.typeArgs)
+    val cls = mr.cls + nameSigParams(formatImgTypeArgs(mr.typeArgs), fn.typeParams)
     return if (mr.field.isEmpty()) cls else "$cls::${mr.field}"
 }
 
@@ -305,7 +268,7 @@ fun renderImgInstr(img: ImgImage?, fn: ImgFunction, instr: ImgInstr): String {
             if (instr.imm !in 0..<fn.typeOps.size()) {
                 sb.append("?type${instr.imm}")
             } else {
-                sb.append(fn.typeOps[instr.imm].render())
+                sb.append(nameSigParams(fn.typeOps[instr.imm].render(), fn.typeParams))
             }
         }
         Shape.Effect -> {
@@ -427,7 +390,7 @@ fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: ReadO
                 for (f in st.fields) {
                     val fm = f.meta.render()
                     val fmText = if (fm.isEmpty()) "" else " ($fm)"
-                    sb.appendLine("    field ${f.name}: ${f.type.render()} @${f.offset}$fmText")
+                    sb.appendLine("    field ${f.name}: ${nameSigParams(f.type.render(), st.typeParams)} @${f.offset}$fmText")
                 }
                 val packed = st.packed
                 if (packed != null) printPackedLayout(sb, packed, "    ")
@@ -457,10 +420,10 @@ fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: ReadO
             for (i in 0..<c.superInterfaces.size()) {
                 if (i > 0) hdr.append(", ")
                 hdr.append(c.superInterfaces[i])
-                if (i < c.superInterfaceArgs.size()) hdr.append(formatImgTypeArgs(c.superInterfaceArgs[i]))
+                if (i < c.superInterfaceArgs.size()) hdr.append(nameSigParams(formatImgTypeArgs(c.superInterfaceArgs[i]), c.typeParams))
             }
         } else if (!c.parent.isEmpty()) {
-            hdr.append(" extends ${c.parent}${formatImgTypeArgs(c.parentArgs)}")
+            hdr.append(" extends ${c.parent}${nameSigParams(formatImgTypeArgs(c.parentArgs), c.typeParams)}")
         }
         if (c.immortalCount > 0) {
             hdr.append(" immortal ${c.immortalCount}")
@@ -468,24 +431,25 @@ fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: ReadO
         }
         sb.appendLine(hdr.toString())
         val boxOf = c.boxOf
-        if (boxOf != null) sb.appendLine("  box ${boxOf.render()} ${c.boxField}")
+        if (boxOf != null) sb.appendLine("  box ${nameSigParams(boxOf.render(), c.typeParams)} ${c.boxField}")
         for (f in c.fields) {
             val fm = f.meta.render()
             val fmText = if (fm.isEmpty()) "" else " ($fm)"
             val ro = (if (f.readonly) " readonly" else "") + (if (f.inlineArray) " inline" else "")
-            sb.appendLine("  field ${f.name}: ${f.type.render()}$ro$fmText")
+            sb.appendLine("  field ${f.name}: ${nameSigParams(f.type.render(), c.typeParams)}$ro$fmText")
         }
         for (vd in c.vdecls) {
+            val scope = vmethodScope(c.typeParams, vd.typeParams)
             val vm = vd.meta.render()
             val vmText = if (vm.isEmpty()) "" else " ($vm)"
             val ps = StringBuilder()
             for (i in 0..<vd.params.size()) {
                 if (i > 0) ps.append(", ")
-                ps.append(vd.params[i].render())
+                ps.append(nameSigParams(vd.params[i].render(), scope))
             }
             val vdRet = vd.ret
-            val ret = if (vd.fallible) ": !${vdRet.render()}"
-                else if (vdRet is IrNamed && vdRet.text == "void") "" else ": ${vdRet.render()}"
+            val ret = if (vd.fallible) ": !${nameSigParams(vdRet.render(), scope)}"
+                else if (vdRet is IrNamed && vdRet.text == "void") "" else ": ${nameSigParams(vdRet.render(), scope)}"
             val impl = if (vd.impl.isEmpty()) "" else " = ${vd.impl}"
             val own = StringBuilder()
             if (!vd.typeParams.isEmpty()) {
@@ -495,7 +459,7 @@ fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: ReadO
                     val tp = vd.typeParams[i]
                     own.append("#${tp.name}")
                     val b = tp.bound
-                    if (b != null) own.append(": ${b.render()}")
+                    if (b != null) own.append(": ${nameSigParams(b.render(), scope)}")
                 }
                 own.append(">")
             }
@@ -506,7 +470,7 @@ fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: ReadO
             sb.appendLine("  override ${ov.cls}::${ov.name}${ov.sig}$impl")
         }
         for (ii in c.ifaceImpls) {
-            sb.appendLine("  iface ${ii.iface}${formatImgTypeArgs(ii.ifaceArgs)}")
+            sb.appendLine("  iface ${ii.iface}${nameSigParams(formatImgTypeArgs(ii.ifaceArgs), c.typeParams)}")
             for (e in ii.entries) {
                 val impl = if (e.impl.isEmpty()) "" else " = ${e.impl}"
                 sb.appendLine("    ${e.name}${e.sig}$impl")
@@ -525,20 +489,20 @@ fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: ReadO
         sig.append("$prefix${fn.name}${renderIrTypeParams(fn.typeParams)}(")
         for (i in 0..<fn.numParams) {
             if (i > 0) sig.append(", ")
-            sig.append("%${fn.regs[i].name}: ${fn.regs[i].type.render()}")
+            sig.append("%${fn.regs[i].name}: ${nameSigParams(fn.regs[i].type.render(), fn.typeParams)}")
         }
         sig.append(')')
         val fnRet = fn.ret
         if (fn.fallible) {
-            sig.append(": !${fnRet.render()}")
+            sig.append(": !${nameSigParams(fnRet.render(), fn.typeParams)}")
         } else if (!(fnRet is IrNamed && fnRet.text == "void")) {
-            sig.append(": ${fnRet.render()}")
+            sig.append(": ${nameSigParams(fnRet.render(), fn.typeParams)}")
         }
         if (!fn.captures.isEmpty()) {
             sig.append(" captures ")
             for (i in 0..<fn.captures.size()) {
                 if (i > 0) sig.append(", ")
-                sig.append(fn.captures[i].render())
+                sig.append(nameSigParams(fn.captures[i].render(), fn.typeParams))
             }
         }
         sb.appendLine(sig.toString())
@@ -549,7 +513,7 @@ fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: ReadO
         if (fn.regs.size() > fn.numParams) {
             sb.appendLine("  registers (${fn.regs.size()}):")
             for (i in 0..<fn.regs.size()) {
-                sb.appendLine("    %${fn.regs[i].name}: ${fn.regs[i].type.render()}")
+                sb.appendLine("    %${fn.regs[i].name}: ${nameSigParams(fn.regs[i].type.render(), fn.typeParams)}")
             }
         }
 
@@ -581,7 +545,7 @@ fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: ReadO
             }
             if (!fn.typeOps.isEmpty()) {
                 for (i in 0..<fn.typeOps.size()) {
-                    sb.appendLine("  type_ops[$i] = ${fn.typeOps[i].render()}")
+                    sb.appendLine("  type_ops[$i] = ${nameSigParams(fn.typeOps[i].render(), fn.typeParams)}")
                 }
             }
             if (!fn.switches.isEmpty()) {

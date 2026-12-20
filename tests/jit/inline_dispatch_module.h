@@ -27,7 +27,7 @@ inline kit::Module kInlineDispatch() {
     m.classes.push_back({.name = "IGet",
                          .fields = {},
                          .is_interface = true,
-                         .vdecls = {{.name = "get", .params = {}, .ret = Type::param("T", 0), .impl = ""}},
+                         .vdecls = {{.name = "get", .params = {}, .ret = Type::param(0), .impl = ""}},
                          .type_params = {{.name = "T", .bound = Type::void_()}}});
     m.classes.push_back({.name = "Other", .fields = {}});
     m.classes.push_back({.name = "F",

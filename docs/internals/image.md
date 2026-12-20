@@ -1,8 +1,9 @@
 # kit module images and self-contained executables
 
-The current format version is **34** for every image and executable footer. Both readers reject
+The current format version is **35** for every image and executable footer. Both readers reject
 any other version. Version 1 is reserved for the stable language. When the layout changes, rebuild
-images and regenerate the bootstrap seed.
+images and regenerate the bootstrap seed. Version 35 drops the name from type parameter
+references. Rebuild version 34 images and any `.klib` bundles containing them.
 
 [The compiler](../../compiler/image) writes and reads images. The native runtime
 loads them through [image.cpp](../../src/image/image.cpp) and reads executable
@@ -42,7 +43,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, currently 34) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 35) |
 | 12 | `u32` | flags: bit 0 = module part (below); other bits must be 0 |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
@@ -96,7 +97,7 @@ stored as is (string literals are checked for UTF-8 by the verifier).
 | 18 | `ref<Array<E>>` | `type` element, which must be an *earlier* entry (so no cycles) |
 | 21 | `ref<ImmutableArray<E>>` | as 18 |
 | 22 | `ref<ReadOnlyArray<E>>` | as 18 |
-| 19 | type parameter `T` | `str` name, `u32` index into the enclosing type-parameter list |
+| 19 | type parameter | `u32` zero-based index into the enclosing type-parameter list (0–65535) |
 | 20 | `ref<fn<(P...) -> R>>` | `type` return type, `n × type` parameter types (all *earlier* entries) |
 | 23 | `struct<S>` | `str` struct name, `u32 n`, `n × type` arguments (*earlier* entries), as 16 |
 | 24 | `byref<E>` | `type` element, an *earlier* entry |
@@ -123,7 +124,9 @@ bogus entry into the process-wide `RefType` table.
 
 **References (kind 9)** — `n × { str callee, str method, str sig }`, one entry per distinct
 target of a call (`method` is `""` for `call`; `sig` is the open parameter
-signature). Call sites refer to an entry by index.
+signature). Call sites refer to an entry by index. In the signature, `#N` refers to slot
+`N` of the target declaration. In the call's actual type arguments it refers to the caller's
+scope. Only parameter declarations carry names for display.
 
 **Classes (kind 3)** — `n ×` class records (classes and interfaces):
 

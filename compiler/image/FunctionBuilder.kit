@@ -18,7 +18,6 @@ class IndexAt(val at: Int)
 class FunctionBuilder {
     val fn: IrFunction
     val module: IrModule
-    val tables: Tables
     val strings = ArrayList<String>()
     val consts = ArrayList<Long>()
     val calls = ArrayList<ImgCall>()
@@ -42,7 +41,7 @@ class FunctionBuilder {
     private val globalIndexMap = HashMap<String, IndexAt>()
     private val typeOpIndexMap = HashMap<String, IndexAt>()
 
-    constructor fun new(fn: IrFunction, module: IrModule, tables: Tables): FunctionBuilder {
+    constructor fun new(fn: IrFunction, module: IrModule): FunctionBuilder {
         val registers = ArrayList<IrReg>.withCapacity(fn.params.size() + fn.locals.size())
         val regs = HashMap<String, IndexAt>()
         val labels = HashMap<String, IndexAt>()
@@ -58,7 +57,7 @@ class FunctionBuilder {
             if (fn.blocks[i].label in labels) panic("image encoder: duplicate block '${fn.blocks[i].label}'")
             labels[fn.blocks[i].label] = IndexAt(i)
         }
-        val b = FunctionBuilder { fn, module, tables, registers, regs, labels }
+        val b = FunctionBuilder { fn, module, registers, regs, labels }
         b.encodeBlocks()
         return b
     }
@@ -169,7 +168,7 @@ class FunctionBuilder {
     }
 
     fun typeOpIndex(t: IrType): Int {
-        val key = typeKey(t, fn.typeParams)
+        val key = typeKey(t)
         val at = typeOpIndexMap[key]
         if (at != null) return at.at
         val index = typeOps.size()
@@ -194,7 +193,7 @@ class FunctionBuilder {
         sb.append(field)
         for (a in args) {
             sb.appendByte(0.toUByte())
-            sb.append(typeKey(a, fn.typeParams))
+            sb.append(typeKey(a))
         }
         return sb.toString()
     }

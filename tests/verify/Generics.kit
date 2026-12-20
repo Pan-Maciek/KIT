@@ -29,7 +29,7 @@ fun runGenerics(s: Suite) {
     genericsCallTypeArgWrongParam(s)
     genericsCallTypeArgNullable(s)
     genericsCallTypeArgNotWithinBound(s)
-    genericsThisParamMismatch(s)
+    genericsRenamedThisParam(s)
     genericsThisParamNotRef(s)
     genericsExternGeneric(s)
     genericsTypeParamShadowsClassAccepts(s)
@@ -52,10 +52,10 @@ fun runGenerics(s: Suite) {
 private fun genericsDecls(m: IrModule) {
     val g = IrClass("Getter", true, false, null)
     addTp(g.typeParams, "T", "")
-    addVirtual(g, "get", "", "#T", "")
+    addVirtual(g, "get", "", "#0", "")
     m.classes.add(g)
-    addField(declClass(m, "Box", "T", ""), "value", "#T")
-    addField(declClass(m, "Bounded", "T", "ref<Getter<i32>>"), "g", "#T")
+    addField(declClass(m, "Box", "T", ""), "value", "#0")
+    addField(declClass(m, "Bounded", "T", "ref<Getter<i32>>"), "g", "#0")
     addField(declClass(m, "Plain", "", ""), "x", "i32")
 }
 
@@ -78,10 +78,10 @@ private fun addThisTp(list: ArrayList<IrTypeParam>, name: String) {
 }
 
 // `[%d = ]call name<typeArgs>(args)` for a generic function `name(...: #T)`. The open
-// signature of a direct callee is its full parameter list, so it is spelled `[#T]`.
+// signature of a direct callee is its full parameter list, so it is spelled `[#0]`.
 private fun callTa(d: String, name: String, typeArgs: String, args: String): IrInstr =
     IrCall(if (d.isEmpty()) null else d, irOpInfo("call"),
-        IrDeclTarget(IrQualName(name, tys(typeArgs)), IrSignature(tys("#T"))), items(args))
+        IrDeclTarget(IrQualName(name, tys(typeArgs)), IrSignature(tys("#0"))), items(args))
 
 // A virtual method whose implementation takes its receiver first: `implSig` is the
 // implementation's open signature including the receiver (`ref<C>`), `params` excludes it.
@@ -147,10 +147,10 @@ private fun genericsFieldLoadTConcrete(s: Suite) {
 private fun genericsFieldLoadConcreteOnParam(s: Suite) {
     val m = IrModule()
     genericsDecls(m)
-    val f = addFun(m, "f", "#T", "b:ref<Box<#T>>", "v:#T")
+    val f = addFun(m, "f", "#0", "b:ref<Box<#0>>", "v:#0")
     addTp(f.typeParams, "T", "")
     val e = addBlock(f, "entry")
-    e.add(fieldLoad("v", "field.load.i32", "b", "Box<#T>", "value"))
+    e.add(fieldLoad("v", "field.load.i32", "b", "Box<#0>", "value"))
     e.add(ret("v"))
     s.rejects("generics.fieldLoadConcreteOnParam",
         "field Box<#T>.value has type #T, whose kind depends on the instantiation: use '.t'", m)
@@ -159,7 +159,7 @@ private fun genericsFieldLoadConcreteOnParam(s: Suite) {
 private fun genericsArrayLoadRefOnParam(s: Suite) {
     val m = IrModule()
     genericsDecls(m)
-    val f = addFun(m, "f", "#T", "a:ref<Array<#T>>", "v:#T")
+    val f = addFun(m, "f", "#0", "a:ref<Array<#0>>", "v:#0")
     addTp(f.typeParams, "T", "")
     val e = addBlock(f, "entry")
     e.add(IrBinary("v", irOpInfo("array.load.ref"), "a", IrOperand.imm(IrIntImm(0L))))
@@ -170,7 +170,7 @@ private fun genericsArrayLoadRefOnParam(s: Suite) {
 private fun genericsArrayLoadTBounded(s: Suite) {
     val m = IrModule()
     genericsDecls(m)
-    val f = addFun(m, "f", "#T", "a:ref<Array<#T>>", "v:#T")
+    val f = addFun(m, "f", "#0", "a:ref<Array<#0>>", "v:#0")
     addTp(f.typeParams, "T", "ref<Plain>")
     val e = addBlock(f, "entry")
     e.add(IrBinary("v", irOpInfo("array.load.t"), "a", IrOperand.imm(IrIntImm(0L))))
@@ -182,7 +182,7 @@ private fun genericsArrayLoadTBounded(s: Suite) {
 private fun genericsEqRefOnUnbounded(s: Suite) {
     val m = IrModule()
     genericsDecls(m)
-    val f = addFun(m, "f", "bool", "a:#T; b:#T", "c:bool")
+    val f = addFun(m, "f", "bool", "a:#0; b:#0", "c:bool")
     addTp(f.typeParams, "T", "")
     val e = addBlock(f, "entry")
     e.add(IrBinary("c", irOpInfo("eq.ref"), "a", IrOperand.reg("b")))
@@ -193,7 +193,7 @@ private fun genericsEqRefOnUnbounded(s: Suite) {
 private fun genericsConstNullUnbounded(s: Suite) {
     val m = IrModule()
     genericsDecls(m)
-    val f = addFun(m, "f", "#T", "", "v:#T")
+    val f = addFun(m, "f", "#0", "", "v:#0")
     addTp(f.typeParams, "T", "")
     val e = addBlock(f, "entry")
     e.add(IrNullary("v", irOpInfo("const.null")))
@@ -204,7 +204,7 @@ private fun genericsConstNullUnbounded(s: Suite) {
 private fun genericsConstNullNonNullBounded(s: Suite) {
     val m = IrModule()
     genericsDecls(m)
-    val f = addFun(m, "f", "#T", "", "v:#T")
+    val f = addFun(m, "f", "#0", "", "v:#0")
     addTp(f.typeParams, "T", "ref<Plain>")
     val e = addBlock(f, "entry")
     e.add(IrNullary("v", irOpInfo("const.null")))
@@ -215,7 +215,7 @@ private fun genericsConstNullNonNullBounded(s: Suite) {
 private fun genericsConstNullNullableAccepts(s: Suite) {
     val m = IrModule()
     genericsDecls(m)
-    val f = addFun(m, "f", "#T?", "", "v:#T?")
+    val f = addFun(m, "f", "#0?", "", "v:#0?")
     addTp(f.typeParams, "T", "")
     val e = addBlock(f, "entry")
     e.add(IrNullary("v", irOpInfo("const.null")))
@@ -228,7 +228,7 @@ private fun genericsConstNullNullableAccepts(s: Suite) {
 private fun genericsReturnOtherParam(s: Suite) {
     val m = IrModule()
     genericsDecls(m)
-    val f = addFun(m, "f", "#U", "a:#T", "")
+    val f = addFun(m, "f", "#1", "a:#0", "")
     addTp(f.typeParams, "T", "")
     addTp(f.typeParams, "U", "")
     addBlock(f, "entry").add(ret("a"))
@@ -238,7 +238,7 @@ private fun genericsReturnOtherParam(s: Suite) {
 private fun genericsReturnParamAsI32(s: Suite) {
     val m = IrModule()
     genericsDecls(m)
-    val f = addFun(m, "f", "i32", "a:#T", "")
+    val f = addFun(m, "f", "i32", "a:#0", "")
     addTp(f.typeParams, "T", "")
     addBlock(f, "entry").add(ret("a"))
     s.rejects("generics.returnParamAsI32", "return value %a has type #T, expected i32", m)
@@ -247,7 +247,7 @@ private fun genericsReturnParamAsI32(s: Suite) {
 private fun genericsReturnNullableParam(s: Suite) {
     val m = IrModule()
     genericsDecls(m)
-    val f = addFun(m, "f", "#T", "a:#T?", "")
+    val f = addFun(m, "f", "#0", "a:#0?", "")
     addTp(f.typeParams, "T", "")
     addBlock(f, "entry").add(ret("a"))
     s.rejects("generics.returnNullableParam", "return value %a has type #T?, expected #T", m)
@@ -257,7 +257,7 @@ private fun genericsReturnNullableParam(s: Suite) {
 private fun genericsIfaceCallBoundedAccepts(s: Suite) {
     val m = IrModule()
     genericsDecls(m)
-    val f = addFun(m, "f", "i32", "g:#G", "v:i32")
+    val f = addFun(m, "f", "i32", "g:#0", "v:i32")
     addTp(f.typeParams, "G", "ref<Getter<i32>>")
     val e = addBlock(f, "entry")
     e.add(callMember("v", "call.iface", "Getter<i32>", "get", "", "g"))
@@ -268,7 +268,7 @@ private fun genericsIfaceCallBoundedAccepts(s: Suite) {
 private fun genericsIfaceCallUnbounded(s: Suite) {
     val m = IrModule()
     genericsDecls(m)
-    val f = addFun(m, "f", "i32", "g:#G", "v:i32")
+    val f = addFun(m, "f", "i32", "g:#0", "v:i32")
     addTp(f.typeParams, "G", "")
     val e = addBlock(f, "entry")
     e.add(callMember("v", "call.iface", "Getter<i32>", "get", "", "g"))
@@ -279,7 +279,7 @@ private fun genericsIfaceCallUnbounded(s: Suite) {
 private fun genericsIfaceCallWrongBound(s: Suite) {
     val m = IrModule()
     genericsDecls(m)
-    val f = addFun(m, "f", "i32", "g:#G", "v:i32")
+    val f = addFun(m, "f", "i32", "g:#0", "v:i32")
     addTp(f.typeParams, "G", "ref<Getter<f64>>")
     val e = addBlock(f, "entry")
     e.add(callMember("v", "call.iface", "Getter<i32>", "get", "", "g"))
@@ -299,7 +299,7 @@ private fun genericsInvariantInstantiation(s: Suite) {
 
 // Call type arguments: count, bounds, substituted parameter types.
 private fun addId(m: IrModule) {
-    val id = addFun(m, "id", "#T", "x:#T", "")
+    val id = addFun(m, "id", "#0", "x:#0", "")
     addTp(id.typeParams, "T", "")
     addBlock(id, "entry").add(ret("x"))
 }
@@ -310,7 +310,7 @@ private fun genericsCallTypeArgCount(s: Suite) {
     addId(m)
     val f = addFun(m, "f", "i32", "a:i32", "")
     val e = addBlock(f, "entry")
-    e.add(call("a", "id", "#T", "a"))
+    e.add(call("a", "id", "#0", "a"))
     e.add(ret("a"))
     s.rejects("generics.callTypeArgCount", "'id' takes 1 type argument(s), got 0", m)
 }
@@ -341,7 +341,7 @@ private fun genericsCallTypeArgNullable(s: Suite) {
 private fun genericsCallTypeArgNotWithinBound(s: Suite) {
     val m = IrModule()
     genericsDecls(m)
-    val g = addFun(m, "g", "void", "x:#T", "")
+    val g = addFun(m, "g", "void", "x:#0", "")
     addTp(g.typeParams, "T", "ref<Getter<i32>>")
     addBlock(g, "entry").add(retVoid())
     val f = addFun(m, "f", "void", "a:ref<Plain>", "")
@@ -352,17 +352,16 @@ private fun genericsCallTypeArgNotWithinBound(s: Suite) {
         "type argument Plain for 'T' is not within its bound ref<Getter<i32>>", m)
 }
 
-// `this` type parameters must be the receiver class's.
-private fun genericsThisParamMismatch(s: Suite) {
+// Receiver parameters agree by position and bound even when their names differ.
+private fun genericsRenamedThisParam(s: Suite) {
     val m = IrModule()
     genericsDecls(m)
-    val f = addFun(m, "Box.get", "#U", "this:ref<Box<#U>>", "v:#U")
+    val f = addFun(m, "Box.get", "#0", "this:ref<Box<#0>>", "v:#0")
     addThisTp(f.typeParams, "U")
     val e = addBlock(f, "entry")
-    e.add(fieldLoad("v", "field.load.t", "this", "Box<#U>", "value"))
+    e.add(fieldLoad("v", "field.load.t", "this", "Box<#0>", "value"))
     e.add(ret("v"))
-    s.rejects("generics.thisParamMismatch",
-        "'this' type parameters need a first parameter of type ref<C<...>>", m)
+    s.accepts("generics.renamedThisParam", m)
 }
 
 private fun genericsThisParamNotRef(s: Suite) {
@@ -377,7 +376,7 @@ private fun genericsThisParamNotRef(s: Suite) {
 private fun genericsExternGeneric(s: Suite) {
     val m = IrModule()
     val ext = IrFunction("ext", ty("void"), BindingKind.Native)
-    ext.params.addAll(regs("x:#T"))
+    ext.params.addAll(regs("x:#0"))
     addTp(ext.typeParams, "T", "")
     m.functions.add(ext)
     s.rejects("generics.externGeneric", "extern function cannot be generic", m)
@@ -400,17 +399,17 @@ private fun genericsBoundNotRef(s: Suite) {
     s.rejects("generics.boundNotRef", "bound of 'T' must be a ref type", m)
 }
 
-// A named slot signature is resolved against a declaration in another part.
+// A positional slot signature survives a parameter rename in another part.
 // Pruning a linked program must leave both parts available for the next link.
 private fun linkGenericParts() {
     val lib = IrModule()
     val g = addInterface(lib, "G")
     addTp(g.typeParams, "T", "")
-    addVirtual(g, "put", "#T", "void", "")
+    addVirtual(g, "put", "#0", "void", "")
     val app = IrModule()
     val d = addClass(app, "D", "")
     val ii = IrIfaceImpl(IrQualName("G", tys("i32")))
-    ii.entries.add(IrIfaceEntry("put", IrSignature(tys("#T")), declTarget("D.put", "ref<D>; i32")))
+    ii.entries.add(IrIfaceEntry("put", IrSignature(tys("#0")), declTarget("D.put", "ref<D>; i32")))
     d.ifaceImpls.add(ii)
     addBlock(addFun(app, "D.put", "void", "this:ref<D>; value:i32", ""), "entry").add(retVoid())
     addBlock(addFun(app, "main", "void", "", ""), "entry").add(retVoid())
@@ -423,7 +422,9 @@ private fun linkGenericParts() {
     pruneExecutableFunctions(linked, "main")
     require(linked.classes[0].vdecls.isEmpty())
     require(parts[0].classes[0].vdecls.size() == 1)
-    require(parts[1].classes[0].ifaceImpls[0].entries[0].sig == "[#T]")
+    require(parts[1].classes[0].ifaceImpls[0].entries[0].sig == "[#0]")
+    g.typeParams[0] = IrTypeParam("Renamed", null, false)
+    parts[0] = try! readImage(encodeImagePart(lib))
     val again = try! linkImages(parts)
     require(verifyImage(again).isEmpty())
 }
@@ -449,7 +450,7 @@ private fun genericsImplReturnMismatch(s: Suite) {
     val m = IrModule()
     val g = IrClass("G", true, false, null)
     addTp(g.typeParams, "T", "")
-    addVirtual(g, "get", "", "#T", "")
+    addVirtual(g, "get", "", "#0", "")
     m.classes.add(g)
     val d = IrClass("D", false, false, null)
     val ii = IrIfaceImpl(IrQualName("G", tys("i32")))
@@ -478,7 +479,7 @@ private fun genericsEqHashRefArgs(s: Suite) {
 private fun genericsEqHashMixedArgs(s: Suite) {
     val m = IrModule()
     genericsAnyDecls(m)
-    val f = addFun(m, "f", "bool", "a:#T; b:#U", "r:bool")
+    val f = addFun(m, "f", "bool", "a:#0; b:#1", "r:bool")
     addTp(f.typeParams, "T", "")
     addTp(f.typeParams, "U", "")
     val e = addBlock(f, "entry")
@@ -490,7 +491,7 @@ private fun genericsEqHashMixedArgs(s: Suite) {
 private fun genericsEqHashHashCodeBool(s: Suite) {
     val m = IrModule()
     genericsAnyDecls(m)
-    val f = addFun(m, "f", "bool", "a:#T", "r:bool")
+    val f = addFun(m, "f", "bool", "a:#0", "r:bool")
     addTp(f.typeParams, "T", "")
     val e = addBlock(f, "entry")
     e.add(callMember("r", "call.t", "Any", "hashCode", "", "a"))
@@ -501,7 +502,7 @@ private fun genericsEqHashHashCodeBool(s: Suite) {
 private fun genericsEqHashOtherMethod(s: Suite) {
     val m = IrModule()
     genericsAnyDecls(m)
-    val f = addFun(m, "f", "u64", "a:#T", "r:u64")
+    val f = addFun(m, "f", "u64", "a:#0", "r:u64")
     addTp(f.typeParams, "T", "")
     val e = addBlock(f, "entry")
     e.add(callMember("r", "call.t", "Any", "other", "", "a"))
@@ -512,7 +513,7 @@ private fun genericsEqHashOtherMethod(s: Suite) {
 private fun genericsEqHashEqualsOneArg(s: Suite) {
     val m = IrModule()
     genericsAnyDecls(m)
-    val f = addFun(m, "f", "bool", "a:#T", "r:bool")
+    val f = addFun(m, "f", "bool", "a:#0", "r:bool")
     addTp(f.typeParams, "T", "")
     val e = addBlock(f, "entry")
     e.add(callMember("r", "call.t", "Any", "equals", "ref<Any>", "a"))
@@ -523,7 +524,7 @@ private fun genericsEqHashEqualsOneArg(s: Suite) {
 // nonnull from T? into an unbounded T (T? is a reference, so T is one too).
 private fun genericsEqHashNonnullAccepts(s: Suite) {
     val m = IrModule()
-    val f = addFun(m, "f", "#T", "a:#T?", "b:#T")
+    val f = addFun(m, "f", "#0", "a:#0?", "b:#0")
     addTp(f.typeParams, "T", "")
     val e = addBlock(f, "entry")
     e.add(IrUnary("b", irOpInfo("opt.unwrap"), "a"))
@@ -533,7 +534,7 @@ private fun genericsEqHashNonnullAccepts(s: Suite) {
 
 private fun genericsEqHashNonnullNotRef(s: Suite) {
     val m = IrModule()
-    val f = addFun(m, "f", "#T", "a:#U?", "b:#T")
+    val f = addFun(m, "f", "#0", "a:#1?", "b:#0")
     addTp(f.typeParams, "T", "")
     addTp(f.typeParams, "U", "")
     val e = addBlock(f, "entry")

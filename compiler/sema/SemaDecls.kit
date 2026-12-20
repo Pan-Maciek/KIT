@@ -137,7 +137,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 // parameters as opaque types.
                 val tps = ArrayList<TypeParamSym>()
                 val targs = ArrayList<SemType>()
-                checker.instantiation.newTypeParams(decl.typeParams, tps, targs, HashMap<String, SemType>())
+                checker.instantiation.newTypeParams(decl.typeParams, tps, targs, HashMap<String, SemType>(), null)
                 val def = ClassSym(
                     prog.allocId(), decl.name, checker.instantiation.displayName(decl, targs), decl, decl, targs,
                     decl.isPrivate, decl.isTrait, decl.isSealed, decl.isEnum, decl.loc.fileId

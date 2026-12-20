@@ -12,7 +12,7 @@ import kit.collection.*
 import kit.core.*
 
 // Split qualified names and resolve references before writing the shared record.
-internal fun imageClass(m: IrModule, tables: Tables, c: IrClass): ImgClass {
+internal fun imageClass(c: IrClass): ImgClass {
     val supers = ArrayList<String>()
     val superArgs = ArrayList<ArrayList<IrType>>()
     for (si in c.superInterfaces) {
@@ -23,20 +23,20 @@ internal fun imageClass(m: IrModule, tables: Tables, c: IrClass): ImgClass {
     for (f in c.fields) fields.add(ImgField(f.name, f.type, f.readonly, f.meta, f.inlineArray))
     val methods = ArrayList<ImgVMethod>()
     for (v in c.vdecls) {
-        methods.add(ImgVMethod(v.name, imageFnRefOrEmpty(m, tables, v.impl), v.ret, v.params,
+        methods.add(ImgVMethod(v.name, v.impl?.render() ?: "", v.ret, v.params,
             v.meta, v.typeParams, v.fallible))
     }
     val overrides = ArrayList<ImgOverride>()
     for (o in c.overrides) {
-        overrides.add(ImgOverride(o.cls, o.name, imageDeclSig(m, tables, o.cls, o.name, o.sig),
-            imageFnRefOrEmpty(m, tables, o.impl)))
+        overrides.add(ImgOverride(o.cls, o.name, o.sig.render(),
+            o.impl?.render() ?: ""))
     }
     val impls = ArrayList<ImgIfaceImpl>()
     for (ii in c.ifaceImpls) {
         val entries = ArrayList<ImgIfaceEntry>()
         for (e in ii.entries) {
-            entries.add(ImgIfaceEntry(e.name, imageDeclSig(m, tables, ii.iface.base, e.name, e.sig),
-                imageFnRefOrEmpty(m, tables, e.impl)))
+            entries.add(ImgIfaceEntry(e.name, e.sig.render(),
+                e.impl?.render() ?: ""))
         }
         impls.add(ImgIfaceImpl(ii.iface.base, ii.iface.args, entries))
     }
@@ -45,7 +45,7 @@ internal fun imageClass(m: IrModule, tables: Tables, c: IrClass): ImgClass {
     out.boxOf = c.boxOf
     out.boxField = c.boxField
     out.immortalCount = c.immortalCount
-    out.immortalInit = imageFnRefOrEmpty(m, tables, c.immortalInit)
+    out.immortalInit = c.immortalInit?.render() ?: ""
     return out
 }
 
@@ -66,7 +66,7 @@ internal fun writeClass(sink: ByteSink, tables: Tables, c: ImgClass) {
     sink.u32(c.fields.size().toUInt())
     for (f in c.fields) {
         sink.u32(tables.str(f.name))
-        sink.u32(tables.type(f.type, c.typeParams))
+        sink.u32(tables.type(f.type))
         sink.u8((if (f.readonly) 1 else 0) or (if (f.inlineArray) 2 else 0))
         writeMeta(sink, tables, f.meta)
     }
@@ -75,10 +75,9 @@ internal fun writeClass(sink: ByteSink, tables: Tables, c: ImgClass) {
     for (v in c.vdecls) {
         sink.u32(tables.str(v.name))
         sink.u32(tables.str(v.impl))
-        val scope = vmethodScope(c.typeParams, v.typeParams)
-        sink.u32(tables.type(v.ret, scope))
-        writeTypes(sink, tables, v.params, scope)
-        writeVMethodTypeParams(sink, tables, c.typeParams, v.typeParams)
+        sink.u32(tables.type(v.ret))
+        writeTypes(sink, tables, v.params)
+        writeTypeParams(sink, tables, v.typeParams)
         writeMeta(sink, tables, v.meta)
         sink.u8(if (v.fallible) 1 else 0)
     }
@@ -94,7 +93,7 @@ internal fun writeClass(sink: ByteSink, tables: Tables, c: ImgClass) {
     sink.u32(c.ifaceImpls.size().toUInt())
     for (ii in c.ifaceImpls) {
         sink.u32(tables.str(ii.iface))
-        writeTypes(sink, tables, ii.ifaceArgs, c.typeParams)
+        writeTypes(sink, tables, ii.ifaceArgs)
         sink.u32(ii.entries.size().toUInt())
         for (e in ii.entries) {
             sink.u32(tables.str(e.name))
@@ -104,12 +103,12 @@ internal fun writeClass(sink: ByteSink, tables: Tables, c: ImgClass) {
     }
 
     writeTypeParams(sink, tables, c.typeParams)
-    writeTypes(sink, tables, c.parentArgs, c.typeParams)
+    writeTypes(sink, tables, c.parentArgs)
     sink.u32(c.superInterfaceArgs.size().toUInt())
-    for (sa in c.superInterfaceArgs) writeTypes(sink, tables, sa, c.typeParams)
+    for (sa in c.superInterfaceArgs) writeTypes(sink, tables, sa)
     writeMeta(sink, tables, c.meta)
     if (boxOf != null) {
-        sink.u32(tables.type(boxOf, c.typeParams))
+        sink.u32(tables.type(boxOf))
         sink.u32(tables.str(c.boxField))
     }
     if (c.immortalCount > 0) {

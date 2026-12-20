@@ -56,7 +56,7 @@ fun lowerProgram(program: Program): IrModule {
     }
     if (reach.usesCell) {
         val cell = IrClass(cellClassName(program), false, false, null)
-        cell.fields.add(IrField("v", IrParamType("T", false), false))
+        cell.fields.add(IrField("v", IrParamType(0, false), false))
         // Public: unprefixed, it serves every module lowered together.
         cell.typeParams.add(IrTypeParam("T", null, false))
         cell.meta = IrMeta(Visibility.Public, GeneratedKind.Cell, "", "")

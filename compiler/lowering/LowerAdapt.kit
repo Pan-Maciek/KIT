@@ -61,7 +61,7 @@ internal class AdaptLowering(private val lowerer: FnLowerer, private val out: Fn
         sig.add(IrRefType(null, false))  // the closure environment parameter
         for (i in 0..<to.params.size()) {
             args.add(body.addParam("p$i", irTypeOf(to.params[i])))
-            sig.add(openIrTypeValue(to.params[i], tps))
+            sig.add(irTypeOf(to.params[i]))
         }
         body.addCapture(fromIr)
         val f = body.addLocalReg("f", fromIr, true)

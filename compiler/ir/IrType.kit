@@ -4,6 +4,7 @@
 
 import kit.collection.*
 import kit.core.*
+import kit.text.*
 
 // Common IR primitives and refs used as register types in lowering.
 object IrPrim {
@@ -287,15 +288,15 @@ class IrFuncType(val params: ArrayList<IrType>, val ret: IrType, val nullable: B
     }
 }
 
-// A type parameter `#T`.
-class IrParamType(val name: String, val nullable: Boolean) : IrType {
-    override fun nonNull(): IrType = if (nullable) IrParamType(name, false) else this
-    override fun render(): String = if (nullable) "#$name?" else "#$name"
+// Zero-based in the enclosing declaration, with owner parameters first.
+class IrParamType(val index: Int, val nullable: Boolean) : IrType {
+    override fun nonNull(): IrType = if (nullable) IrParamType(index, false) else this
+    override fun render(): String = if (nullable) "#$index?" else "#$index"
 
     override operator fun equals(other: IrType): Boolean =
-        other is IrParamType && name == other.name && nullable == other.nullable
+        other is IrParamType && index == other.index && nullable == other.nullable
 
-    override fun hashCode(): ULong = name.hashCode() * 31uL + (if (nullable) 1uL else 0uL) + 5uL
+    override fun hashCode(): ULong = index.toULong() * 31uL + (if (nullable) 1uL else 0uL) + 5uL
 }
 
 // `byref<E>`.
@@ -540,7 +541,7 @@ object IrTypes {
         if (text.startsWith("struct<") && text.endsWith(">")) {
             return IrStructType(text.substring(7, text.length - 1), nullable)
         }
-        if (text.startsWith("#")) return IrParamType(text.substring(1), nullable)
+        if (text.startsWith("#")) return IrParamType(try! parseInt(text.substring(1)), nullable)
         if (text.startsWith("fn<(") && text.endsWith(">")) {
             val body = text.substring(4, text.length - 1)
             val close = matchingParen(body)

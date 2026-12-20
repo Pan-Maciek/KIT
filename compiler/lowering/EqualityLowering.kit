@@ -33,7 +33,7 @@ private fun equalsDispatchName(c: ClassSym): String = "${c.irBase()}::__dispatch
 
 private fun equalsDispatchRef(c: ClassSym): IrCallTarget {
     val parts = ArrayList<IrType>()
-    parts.add(openIrTypeValue(c.type, c.typeParams))
+    parts.add(irTypeOf(c.type))
     parts.add(IrRefType.any())
     return IrDeclTarget(IrQualName.simple(equalsDispatchName(c)), IrSignature(parts))
 }

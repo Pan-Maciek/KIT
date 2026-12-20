@@ -153,13 +153,13 @@ private fun closuresNoThisTypeParams(s: Suite) {
     val m = IrModule()
     val box = addClass(m, "Box", "")
     box.typeParams.add(IrTypeParam("T", null, false))
-    addField(box, "v", "#T")
-    val mf = addFun(m, "m", "#T", "this:ref<Box<#T>>", "v:#T")
+    addField(box, "v", "#0")
+    val mf = addFun(m, "m", "#0", "this:ref<Box<#0>>", "v:#0")
     mf.typeParams.add(IrTypeParam("T", null, true))
     val e = addBlock(mf, "entry")
-    e.add(fieldLoad("v", "field.load.t", "this", "Box<#T>", "v"))
+    e.add(fieldLoad("v", "field.load.t", "this", "Box<#0>", "v"))
     e.add(ret("v"))
-    val body = IrCall("f", irOpInfo("closure.new"), IrDeclTarget(IrQualName("m", tys("i32")), IrSignature(tys("ref<Box<#T>>"))), ArrayList<String>())
+    val body = IrCall("f", irOpInfo("closure.new"), IrDeclTarget(IrQualName("m", tys("i32")), IrSignature(tys("ref<Box<#0>>"))), ArrayList<String>())
     clMainReturningClosure(m, body)
     s.rejects("closures.thisTypeParams", "cannot have 'this' type parameters", m)
 }
@@ -526,11 +526,11 @@ private fun genericPair(m: IrModule, eq: Boolean): IrStruct {
     val st = IrStruct("Pair", 0, 0)
     st.typeParams.add(IrTypeParam("A", null, false))
     st.typeParams.add(IrTypeParam("B", null, false))
-    st.fields.add(IrStructField("first", ty("#A"), 0))
-    st.fields.add(IrStructField("second", ty("#B"), 0))
+    st.fields.add(IrStructField("first", ty("#0"), 0))
+    st.fields.add(IrStructField("second", ty("#1"), 0))
     m.structs.add(st)
     if (!eq) return st
-    val self = "struct<Pair<#A, #B>>"
+    val self = "struct<Pair<#0, #1>>"
     val ef = addFun(m, "Pair.eq", "bool", "a:$self; b:$self", "r:bool")
     ef.typeParams.add(IrTypeParam("A", null, false))
     ef.typeParams.add(IrTypeParam("B", null, false))
@@ -561,17 +561,17 @@ private fun genericStructsAccepted(s: Suite) {
     e.add(IrUnary("r", irOpInfo("ref.load.ref"), "q"))
     e.add(ret("r"))
     // An open one in generic code: `byref<#T>` and `ref.load.t`.
-    val g = addFun(m, "g", "#T", "v:struct<Pair<#T, i64>>", "p:byref<struct<Pair<#T, i64>>>; q:byref<#T>; r:#T")
+    val g = addFun(m, "g", "#0", "v:struct<Pair<#0, i64>>", "p:byref<struct<Pair<#0, i64>>>; q:byref<#0>; r:#0")
     g.typeParams.add(IrTypeParam("T", null, false))
     val ge = addBlock(g, "entry")
     ge.add(IrUnary("p", irOpInfo("ref.local"), "v"))
-    ge.add(IrFieldOp("q", irOpInfo("ref.field"), "p", IrMemberRef("Pair<#T, i64>", "first")))
+    ge.add(IrFieldOp("q", irOpInfo("ref.field"), "p", IrMemberRef("Pair<#0, i64>", "first")))
     ge.add(IrUnary("r", irOpInfo("ref.load.t"), "q"))
     ge.add(ret("r"))
     // Its box is generic in the same parameters.
     addInterface(m, "Any")
     addInterface(m, "ValueType")
-    val box = boxClassOf(m, "Pair.__box", "ValueType", "struct<Pair<#X, #Y>>")
+    val box = boxClassOf(m, "Pair.__box", "ValueType", "struct<Pair<#0, #1>>")
     box.typeParams.add(IrTypeParam("X", null, false))
     box.typeParams.add(IrTypeParam("Y", null, false))
     // A non-generic struct holding an instantiation, laid out sequentially: 16 bytes, aligned to 8.
@@ -597,8 +597,8 @@ private fun genericStructsSized(s: Suite) {
     val st = genericPair(m, true)
     val sized = IrStruct("Pair", 8, 4)
     sized.typeParams.addAll(st.typeParams)
-    sized.fields.add(IrStructField("first", ty("#A"), 0))
-    sized.fields.add(IrStructField("second", ty("#B"), 4))
+    sized.fields.add(IrStructField("first", ty("#0"), 0))
+    sized.fields.add(IrStructField("second", ty("#1"), 4))
     sized.equals = st.equals
     sized.hash = st.hash
     m.structs.clear()
@@ -647,7 +647,7 @@ private fun genericStructsBoxParams(s: Suite) {
     genericPair(m, true)
     addInterface(m, "Any")
     addInterface(m, "ValueType")
-    val box = boxClassOf(m, "Pair.__box", "ValueType", "struct<Pair<#X, #X>>")
+    val box = boxClassOf(m, "Pair.__box", "ValueType", "struct<Pair<#0, #0>>")
     box.typeParams.add(IrTypeParam("X", null, false))
     s.rejects("genericStructs.boxParams", "a generic struct's box takes its type parameters, unbounded", m)
 }

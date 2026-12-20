@@ -9,7 +9,7 @@ multi-month / architectural.
 ## Shipped
 
 - **IR & image:** typed register IR with base-opcode + modifier encoding, compact `.kimg`
-  bytecode (format version 34), `switch`/`trap`, closures, unboxed optionals, generic IR and
+  bytecode (format version 35), `switch`/`trap`, closures, unboxed optionals, generic IR and
   generic virtual/trait methods, per-instruction source positions in stack traces, self-contained
   executables ([ir.md](internals/ir.md), [image.md](internals/image.md)).
 - **Self-hosted compiler & modules:** unified `kit` executable verified by a fixed-point

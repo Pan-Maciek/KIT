@@ -375,10 +375,10 @@ inline kit::Module kExceptions() {
     {
       auto& fn = m.functions.emplace_back();
       fn.name = "pass";
-      fn.ret = Type::param("T", 0);
+      fn.ret = Type::param(0);
       fn.num_params = 2;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
-      fn.regs = {{"v", Type::param("T", 0)}, {"x", Type::i32()}, {"r", Type::i32()}};
+      fn.regs = {{"v", Type::param(0)}, {"x", Type::i32()}, {"r", Type::i32()}};
       fn.blocks = {{"entry", {{.op = Op::Call, .dst = 2}, {.op = Op::Ret, .a = 0}}}};
       fn.calls = {{.callee = "maybe", .args = {1}}};
     }
@@ -666,14 +666,14 @@ inline kit::Module kExceptions() {
     {
       auto& fn = m.functions.emplace_back();
       fn.name = "guard";
-      fn.ret = Type::param("T", 0);
+      fn.ret = Type::param(0);
       fn.num_params = 3;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
-      fn.regs = {{"x", Type::param("T", 0)},
-                 {"y", Type::param("T", 0)},
+      fn.regs = {{"x", Type::param(0)},
+                 {"y", Type::param(0)},
                  {"k", Type::i32()},
                  {"ex", Type::ref_class("Exception")},
-                 {"kept", Type::param("T", 0)}};
+                 {"kept", Type::param(0)}};
       fn.blocks = {{"entry", {{.op = Op::Mov, .dst = 4, .a = 1}, {.op = Op::Jmp, .b = 1}}},
                    {"try", {{.op = Op::Call}, {.op = Op::Ret, .a = 0}}},
                    {"handler", {{.op = Op::Ret, .a = 4}}}};

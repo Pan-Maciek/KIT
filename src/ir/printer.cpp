@@ -7,6 +7,22 @@
 
 namespace kit {
 
+std::string name_sig_params(std::string_view sig, std::span<const TypeParam> scope) {
+  std::string out;
+  for (std::size_t i = 0; i < sig.size(); ++i) {
+    if (sig[i] != '#' || i + 1 >= sig.size() || sig[i + 1] < '0' || sig[i + 1] > '9') {
+      out += sig[i];
+      continue;
+    }
+    std::size_t end = i + 1;
+    std::size_t k = 0;
+    while (end < sig.size() && sig[end] >= '0' && sig[end] <= '9') k = k * 10 + static_cast<std::size_t>(sig[end++] - '0');
+    out += k < scope.size() ? "#" + scope[k].name : std::string(sig.substr(i, end - i));
+    i = end - 1;
+  }
+  return out;
+}
+
 namespace {
 
 std::string reg_name(const Function& fn, uint16_t r) {
@@ -30,12 +46,12 @@ std::string imm_text(TypeKind t, int64_t imm) {
 }
 
 // `<a, b>` in element spelling (empty for no arguments).
-std::string type_args_text(const std::vector<Type>& args) {
+std::string type_args_text(const Function& fn, const std::vector<Type>& args) {
   if (args.empty()) return {};
   std::string s = "<";
   for (std::size_t i = 0; i < args.size(); ++i) {
     if (i) s += ", ";
-    s += element_spelling(args[i]);
+    s += name_sig_params(element_spelling(args[i]), fn.type_params);
   }
   return s + ">";
 }
@@ -43,7 +59,7 @@ std::string type_args_text(const std::vector<Type>& args) {
 std::string member_name(const Function& fn, int64_t imm) {
   if (imm < 0 || static_cast<std::size_t>(imm) >= fn.members.size()) return std::format("?member{}", imm);
   const MemberRef& mr = fn.members[static_cast<std::size_t>(imm)];
-  std::string cls = mr.cls + type_args_text(mr.type_args);
+  std::string cls = mr.cls + type_args_text(fn, mr.type_args);
   return mr.field.empty() ? cls : cls + "::" + mr.field;
 }
 
@@ -97,7 +113,7 @@ std::string print_instr(const Function& fn, const Instr& in) {
         break;
       }
       const CallInfo& ci = fn.calls[static_cast<std::size_t>(in.imm)];
-      s += " " + ci.callee + type_args_text(ci.type_args) + (ci.method.empty() ? "" : "::" + ci.method) +
+      s += " " + ci.callee + type_args_text(fn, ci.type_args) + (ci.method.empty() ? "" : "::" + ci.method) +
            ci.sig + "(";
       for (std::size_t i = 0; i < ci.args.size(); ++i) {
         if (i) s += ", ";
@@ -158,7 +174,7 @@ std::string print_instr(const Function& fn, const Instr& in) {
       if (in.imm < 0 || static_cast<std::size_t>(in.imm) >= fn.type_ops.size())
         s += std::format("?type{}", in.imm);
       else
-        s += to_string(fn.type_ops[static_cast<std::size_t>(in.imm)]);
+        s += name_sig_params(to_string(fn.type_ops[static_cast<std::size_t>(in.imm)]), fn.type_params);
       break;
     case Shape::Effect:
       s += " " + reg_name(fn, in.a);

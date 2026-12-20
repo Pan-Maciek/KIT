@@ -1,5 +1,5 @@
 #include "compiler/support.h"
-#include "ir/link.h"
+#include "ir/printer.h"
 
 TEST(front_modules_internal_and_deps) {
   std::vector<ModuleSpec> mods = {{"core", {}}, {"ext", {"core"}}, {"app2", {"ext", "core"}}};
@@ -155,8 +155,7 @@ TEST(front_open_signatures_use_the_declaration_scope) {
   Module m = compile_ok(src);
   const Function* m_main = m.find("main");
   REQUIRE(m_main != nullptr);
-  // A signature names the callee's own parameters (the class's, then the method's), not the arguments at this
-  // call site; the linker resolves each name to its position. Virtual signatures exclude `this`.
+  // Open signatures use callee positions, class first and then method. Virtual signatures exclude `this`.
   bool saw_conv_gen = false, saw_conv_pair = false, saw_put_i32 = false, saw_put_str = false;
   for (const Block& b : m_main->blocks) {
     for (const Instr& in : b.instrs) {
@@ -167,9 +166,9 @@ TEST(front_open_signatures_use_the_declaration_scope) {
         named_sig = name_sig_params(ci.sig, m.functions[ci.callee_index].type_params);
       if (in.op == Op::Call && ci.callee == "Box::convert" && ci.method.empty()) {
         if (ci.type_args == std::vector<Type>{Type::ref_string(), Type::i32()} && named_sig == "[ref<Box<#T>>, #U]")
-          saw_conv_gen = true;
+          saw_conv_gen = ci.sig == "[ref<Box<#0>>, #1]";
         if (ci.type_args == std::vector<Type>{Type::ref_string()} && named_sig == "[ref<Box<#T>>, i32, i32]")
-          saw_conv_pair = true;
+          saw_conv_pair = ci.sig == "[ref<Box<#0>>, i32, i32]";
       }
       if (in.op == Op::CallIface && ci.callee == "Base" && ci.method == "put") {
         if (ci.sig == "[i32]") saw_put_i32 = true;

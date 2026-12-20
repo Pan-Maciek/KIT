@@ -108,7 +108,7 @@ fun patchInstr(img: ImgImage, function: Int, block: Int, index: Int, instr: ImgI
 
 // ---- types, registers and names -------------------------------------------
 
-// A type from its .kir spelling: "i32", "ref<A?>", "ref<Array<i64>>", "#T".
+// A type from its .kir spelling: "i32", "ref<A?>", "ref<Array<i64>>", "#0".
 fun ty(text: String): IrType = IrTypes.parse(text)
 
 // Splits "a; b; c" (";" because type spellings contain commas). "" is empty.

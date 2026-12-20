@@ -82,16 +82,16 @@ class IrCallParts(
     val typeArgs: ArrayList<IrType>
 )
 
-private fun callParts(b: FunctionBuilder, target: IrCallTarget): IrCallParts = when (target) {
+private fun callParts(target: IrCallTarget): IrCallParts = when (target) {
     is IrDeclTarget -> IrCallParts(
         target.name.base, "",
-        imageFnSig(b.module, b.tables, target.name.base, target.sig), target.name.args
+        target.sig.render(), target.name.args
     )
     is IrMemberTarget -> {
         val parts = IrQualName.parse(target.owner)
         IrCallParts(
             parts.base, target.member,
-            imageDeclSig(b.module, b.tables, parts.base, target.member, target.sig), joinTypes(parts.args, target.typeArgs)
+            target.sig.render(), joinTypes(parts.args, target.typeArgs)
         )
     }
     is IrRegTarget -> panic("image encoder: only closure.call names a register")
@@ -199,7 +199,7 @@ fun encodeInstr(sink: ByteSink, i: IrInstr, b: FunctionBuilder) {
                 }
                 Shape.Call, Shape.ClosureNew -> {
                     writeRegOrNone(sink, b, i.dst)
-                    val parts = callParts(b, i.callee)
+                    val parts = callParts(i.callee)
                     val index = b.addCall(parts.callee, parts.method, parts.sig, regArgs(b, i.args), parts.typeArgs, i.edges)
                     sink.uvarint(index.toUInt())
                 }

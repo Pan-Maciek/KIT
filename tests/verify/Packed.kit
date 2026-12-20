@@ -15,12 +15,12 @@ private fun packedModule(size: Int, align: Int, backing: Int, offset: Int, width
 
 fun runPacked(s: Suite) {
     val good = packedModule(1, 1, 8, 7, 1, true)
-    s.accepts("packed v34 overlay", good)
+    s.accepts("packed overlay", good)
     val parts = ArrayList<ImgImage>()
     parts.add(try! readImage(encodeImagePart(good)))
     val linked = try! linkImages(parts)
     val roundTrip = try! readImage(encodeImage(linked))
-    s.acceptsImage("packed v34 linked image re-encoding", roundTrip)
+    s.acceptsImage("packed linked image re-encoding", roundTrip)
     val layout = roundTrip.structs[0].packed!!
     roundTrip.structs[0].packed = IrPackedLayout(true, 16, layout.fields)
     s.rejectsImage("packed byte layout survives linking", "invalid backing width", roundTrip)

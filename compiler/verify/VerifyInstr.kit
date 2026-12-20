@@ -511,7 +511,7 @@ private fun verifyMemberOp(vc: VerifyContext, ins: ImgInstr, info: IrOpInfo) {
     }
     checkTyped(vc, ins.a, objType, "object operand")
     val f = c.fields[fldIdx]
-    val ft = verifyTypeSubst(f.type, mr.typeArgs, c.typeParams)
+    val ft = verifyTypeSubst(f.type, mr.typeArgs)
     val what = "field ${verifyElementSpelling(verifyNonNull(objType))}.${f.name}"
     if (ft == null) {
         vc.error("$what has type ${f.type.render()}, which is not valid for these type arguments")
@@ -577,7 +577,7 @@ private fun verifyStructRefField(vc: VerifyContext, ins: ImgInstr, mr: ImgMember
         return
     }
     val f = st.fields[fldIdx]
-    val ft = if (args.isEmpty()) f.type else verifyTypeSubst(f.type, mr.typeArgs, st.typeParams)
+    val ft = if (args.isEmpty()) f.type else verifyTypeSubst(f.type, mr.typeArgs)
     if (ft == null) {
         vc.error("field ${st.name}.${f.name} has type ${f.type.render()}, which is not valid for these type arguments")
         return
@@ -733,8 +733,8 @@ private fun verifyHeapTypes(vc: VerifyContext, ins: ImgInstr) {
     }
 }
 
-private fun instantiateType(vc: VerifyContext, t: IrType, args: ArrayList<IrType>, tps: ArrayList<IrTypeParam>): IrType? {
-    val r = verifyTypeSubst(t, args, tps)
+private fun instantiateType(vc: VerifyContext, t: IrType, args: ArrayList<IrType>): IrType? {
+    val r = verifyTypeSubst(t, args)
     if (r == null) vc.error("type ${t.render()} is not valid for these type arguments")
     return r
 }
@@ -768,7 +768,7 @@ private fun checkTypeArgBounds(
     for (i in from..<params.size()) {
         val bound = params[i].bound
         if (bound == null || verifyIsVoid(bound)) continue
-        val b = instantiateType(vc, bound, typeArgs, params)
+        val b = instantiateType(vc, bound, typeArgs)
         if (b != null && !verifyIsSubtype(vc, typeArgs[i], b)) {
             val what = if (numbered) "type parameter ${i - from + 1} of '$owner'" else "'${params[i].name}'"
             vc.error("type argument ${verifyElementSpelling(typeArgs[i])} for $what is not within its bound ${b.render()}")
@@ -865,13 +865,13 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
         } else {
             var i = 0
             while (i < ci.args.size() && i < callee.regs.size()) {
-                val pt = instantiateType(vc, callee.regs[i].type, ci.typeArgs, callee.typeParams)
+                val pt = instantiateType(vc, callee.regs[i].type, ci.typeArgs)
                 if (pt != null) checkTyped(vc, ci.args[i], pt, "argument ${i + 1}")
                 i++
             }
         }
         if (ins.dst != kImgNoReg) {
-            val ret = instantiateType(vc, callee.ret, ci.typeArgs, callee.typeParams)
+            val ret = instantiateType(vc, callee.ret, ci.typeArgs)
             if (verifyIsVoid(callee.ret)) {
                 vc.error("'${callee.name}' returns void; cannot assign its result")
             } else if (ret != null) {
@@ -920,12 +920,12 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
     } else {
         checkTyped(vc, ci.args[0], owner, "receiver")
         for (i in 0..<vm.params.size()) {
-            val pt = instantiateType(vc, vm.params[i], ci.typeArgs, scope)
+            val pt = instantiateType(vc, vm.params[i], ci.typeArgs)
             if (pt != null) checkTyped(vc, ci.args[1 + i], pt, "argument ${i + 2}")
         }
     }
     if (ins.dst != kImgNoReg) {
-        val ret = instantiateType(vc, vm.ret, ci.typeArgs, scope)
+        val ret = instantiateType(vc, vm.ret, ci.typeArgs)
         if (verifyIsVoid(vm.ret)) {
             vc.error("'${cls.name}.${vm.name}' returns void; cannot assign its result")
         } else if (ret != null) {
@@ -966,19 +966,19 @@ private fun verifyClosureNew(vc: VerifyContext, ins: ImgInstr) {
         vc.error("'closure.new ${callee.name}' expects ${callee.captures.size()} capture(s), got ${ci.args.size()}")
     } else {
         for (i in 0..<ci.args.size()) {
-            val ct = instantiateType(vc, callee.captures[i], ci.typeArgs, callee.typeParams)
+            val ct = instantiateType(vc, callee.captures[i], ci.typeArgs)
             if (ct != null) checkTyped(vc, ci.args[i], ct, "capture $i")
         }
     }
     val params = ArrayList<IrType>()
     var i = 1
     while (i < callee.numParams && i < callee.regs.size()) {
-        val pt = instantiateType(vc, callee.regs[i].type, ci.typeArgs, callee.typeParams)
+        val pt = instantiateType(vc, callee.regs[i].type, ci.typeArgs)
         if (pt == null) return
         params.add(pt)
         i++
     }
-    val ret = instantiateType(vc, callee.ret, ci.typeArgs, callee.typeParams)
+    val ret = instantiateType(vc, callee.ret, ci.typeArgs)
     if (ret == null) return
     val fnTy = verifyRefFunc(params, ret, callee.fallible)
     checkDest(vc, ins.dst, fnTy, "destination")

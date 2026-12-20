@@ -23,7 +23,7 @@ fun testEffectTargets() {
 
     val generic = addInterface(m, "Generic")
     generic.typeParams.add(IrTypeParam("T", null, false))
-    addVirtual(generic, "act", "", "#T", "")
+    addVirtual(generic, "act", "", "#0", "")
     val typed = IrIfaceImpl(IrQualName("Generic", tys("i32")))
     typed.entries.add(IrIfaceEntry("act", IrSignature(noTypes()), declTarget("Number.act", "ref<Number>")))
     addClass(m, "Number", "").ifaceImpls.add(typed)

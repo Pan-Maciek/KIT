@@ -1,6 +1,5 @@
 // Pieces shared by the sections of the binary module encoder
-// (docs/internals/image.md): the meta byte, the type / type-parameter lists, and the
-// normalized signature and reference strings.
+// (docs/internals/image.md): the meta byte, the type / type-parameter lists, and references.
 
 // A type parameter without a bound (`kNoBound` in image.cpp).
 
@@ -9,9 +8,6 @@ import kit.core.*
 
 val kNoBound: UInt = 4294967295u
 
-// Declarations without type parameters (structs, globals).
-val kNoTypeParams = ArrayList<IrTypeParam>()
-
 // `n × { str name, u32 bound }`: a declaration's type parameters, each bound a
 // type index or kNoBound. Bounds are resolved in the same list.
 fun writeTypeParams(sink: ByteSink, tables: Tables, tps: ArrayList<IrTypeParam>) {
@@ -19,7 +15,7 @@ fun writeTypeParams(sink: ByteSink, tables: Tables, tps: ArrayList<IrTypeParam>)
     for (tp in tps) {
         sink.u32(tables.str(tp.name))
         val bound = tp.bound
-        sink.u32(if (bound == null) kNoBound else tables.type(bound, tps))
+        sink.u32(if (bound == null) kNoBound else tables.type(bound))
     }
 }
 
@@ -30,17 +26,6 @@ fun vmethodScope(cls: ArrayList<IrTypeParam>, own: ArrayList<IrTypeParam>): Arra
     out.addAll(cls)
     out.addAll(own)
     return out
-}
-
-// A virtual method's own type parameters; their bounds are in the whole scope.
-fun writeVMethodTypeParams(sink: ByteSink, tables: Tables, cls: ArrayList<IrTypeParam>, own: ArrayList<IrTypeParam>) {
-    val scope = vmethodScope(cls, own)
-    sink.u32(own.size().toUInt())
-    for (tp in own) {
-        sink.u32(tables.str(tp.name))
-        val bound = tp.bound
-        sink.u32(if (bound == null) kNoBound else tables.type(bound, scope))
-    }
 }
 
 // The end of a call-table entry: the error register of a `.try` call and its two blocks,
@@ -56,9 +41,9 @@ fun writeErrorEdge(sink: ByteSink, errReg: Int?, okBlock: Int, errBlock: Int) {
 }
 
 // `n × type`, in the declaration's type-parameter context.
-fun writeTypes(sink: ByteSink, tables: Tables, types: ArrayList<IrType>, tps: ArrayList<IrTypeParam>) {
+fun writeTypes(sink: ByteSink, tables: Tables, types: ArrayList<IrType>) {
     sink.u32(types.size().toUInt())
-    for (t in types) sink.u32(tables.type(t, tps))
+    for (t in types) sink.u32(tables.type(t))
 }
 
 // A declaration's meta byte: visibility in bits 0-1, the generated kind in
@@ -73,188 +58,11 @@ fun writeMeta(sink: ByteSink, tables: Tables, meta: IrMeta) {
     sink.u32(tables.str(meta.file))
 }
 
-// --- canonical signatures and references ------------------------------------
-//
-// Signature strings are normalized before an image is written (the native
-// loader applies the same rule in `canonicalize_decl_sigs` /
-// `canonicalize_call_sigs`, src/ir/link.cpp): a `[#T]` naming a declaration's own type parameter becomes `[#0]`, but only
-// when the resolved form is exactly the declaration's signature and the
-// declaration is part of this module. The encoder must produce the same strings,
-// because they are also the keys of the Refs section.
-
 // The index of the '[' that starts the signature of a function reference `[module]name[sig]`,
 // or -1 when it has none.
 fun splitFnRefPos(ref: String): Int {
     val start = if (ref.startsWith("[")) ref.indexOf(']') + 1 else 0
     return ref.indexOf("[", start)
-}
-
-// True for the decimal text of a type-parameter index (`#0`).
-fun isDigits(text: String): Boolean {
-    if (text.isEmpty()) return false
-    for (i in 0..<text.length) {
-        val c = text.byteAt(i).toInt()
-        if (c !in 48..57) return false
-    }
-    return true
-}
-
-// The index of the type parameter called `name` in `tps`, or null.
-fun paramNameIndex(name: String, tps: ArrayList<IrTypeParam>): Int? {
-    for (i in 0..<tps.size()) if (tps[i].name == name) return i
-    return null
-}
-
-// True when a signature names a type parameter (`#T`), the only case the
-// normalizer rewrites.
-fun sigHasNamedParams(sig: IrSignature): Boolean {
-    for (p in sig.parts) if (typeHasNamedParam(p)) return true
-    return false
-}
-
-private fun typeHasNamedParam(t: IrType): Boolean = when (t) {
-    is IrParamType -> !isDigits(t.name)
-    is IrRefType -> {
-        val inner = t.inner
-        if (inner == null) false else typeHasNamedParam(inner)
-    }
-    is IrArrayType -> typeHasNamedParam(t.elem)
-    is IrFuncType -> {
-        for (p in t.params) if (typeHasNamedParam(p)) return true
-        typeHasNamedParam(t.ret)
-    }
-    is IrNamed -> {
-        if (t.text.indexOf('<') < 0) return false
-        for (a in IrQualName.parse(t.text).args) if (typeHasNamedParam(a)) return true
-        false
-    }
-    is IrByrefType -> typeHasNamedParam(t.elem)
-    is IrWidthType -> false
-    is IrStructType -> {
-        if (t.name.indexOf('<') < 0) return false
-        for (a in IrQualName.parse(t.name).args) if (typeHasNamedParam(a)) return true
-        false
-    }
-}
-
-// `t` with every named type parameter replaced by its index in `tps`; null when
-// a name is not one of `tps` (the encoder gives up).
-fun canonicalType(t: IrType, tps: ArrayList<IrTypeParam>): IrType? =
-    mapIrType(
-        t,
-        { p ->
-            if (isDigits(p.name)) p
-            else {
-                val at = paramNameIndex(p.name, tps)
-                if (at == null) null else IrParamType(stringOf(at), p.nullable)
-            }
-        },
-        { e -> e },
-        { e -> e },
-        { e -> imgUnwrapRef(e) }
-    )
-
-// The signature with its named type parameters resolved against `tps`.
-fun canonicalSignature(sig: IrSignature, tps: ArrayList<IrTypeParam>): IrSignature? {
-    val parts = ArrayList<IrType>()
-    for (p in sig.parts) {
-        val c = canonicalType(p, tps)
-        if (c == null) return null
-        parts.add(c)
-    }
-    return IrSignature(parts)
-}
-
-private fun canonicalOrKeep(t: IrType, tps: ArrayList<IrTypeParam>): IrType {
-    val c = canonicalType(t, tps)
-    return if (c == null) t else c
-}
-
-// One function's own parameter list as a signature string (the `sig()` the
-// normalizer compares against), with type parameters as indices.
-private fun functionSig(f: IrFunction): String {
-    val parts = ArrayList<IrType>()
-    for (p in f.params) parts.add(canonicalOrKeep(p.type, f.typeParams))
-    return IrSignature(parts).render()
-}
-
-// A virtual declaration's parameter list as a signature string (`open_sig()`).
-private fun methodSig(vd: IrVMethod, c: IrClass): String {
-    val parts = ArrayList<IrType>()
-    val scope = vmethodScope(c.typeParams, vd.typeParams)
-    for (p in vd.params) parts.add(canonicalOrKeep(p, scope))
-    return IrSignature(parts).render()
-}
-
-// The image text of the signature half of `name[sig]`: resolved against the
-// function `name` if that resolves to its own signature (`fix_fn_sig`).
-fun imageFnSig(m: IrModule, tables: Tables, name: String, sig: IrSignature): String {
-    if (!tables.canonicalize) return sig.render()
-    if (!sigHasNamedParams(sig)) return sig.render()
-    tables.indexModule(m)
-    val raw = sig.render()
-    val key = name + "\u0000" + raw
-    val cached = tables.cachedFnSig(key)
-    if (cached != null) return cached
-    var result = raw
-    val matches = tables.functionsNamed(name)
-    if (matches != null) {
-        for (f in matches) {
-            val canon = canonicalSignature(sig, f.typeParams)
-            if (canon == null) continue
-            if (canon.render() == functionSig(f)) {
-                result = canon.render()
-                break
-            }
-        }
-    }
-    tables.cacheFnSig(key, result)
-    return result
-}
-
-// The image text of a function reference (`name[sig]`), as `fix_ref` leaves it.
-fun imageFnRef(m: IrModule, tables: Tables, target: IrCallTarget): String = when (target) {
-    is IrDeclTarget -> {
-        val name = target.name.render()
-        name + imageFnSig(m, tables, name, target.sig)
-    }
-    else -> target.render()
-}
-
-fun imageFnRefOrEmpty(m: IrModule, tables: Tables, target: IrCallTarget?): String =
-    if (target == null) "" else imageFnRef(m, tables, target)
-
-// The image text of a declared method's signature (`fix_decl_sig`): resolved
-// against `cls`'s type parameters when the class is in the module and the
-// result is exactly that method's signature.
-fun imageDeclSig(m: IrModule, tables: Tables, cls: String, method: String, sig: IrSignature): String {
-    if (!tables.canonicalize) return sig.render()
-    if (!sigHasNamedParams(sig)) return sig.render()
-    tables.indexModule(m)
-    val raw = sig.render()
-    val key = cls + "\u0000" + method + "\u0000" + raw
-    val cached = tables.cachedDeclSig(key)
-    if (cached != null) return cached
-    var result = raw
-    val matches = tables.classesNamed(cls)
-    if (matches != null) {
-        var found = false
-        for (c in matches) {
-            for (vd in c.vdecls) {
-                if (vd.name != method) continue
-                val canon = canonicalSignature(sig, vmethodScope(c.typeParams, vd.typeParams))
-                if (canon == null) continue
-                if (canon.render() == methodSig(vd, c)) {
-                    result = canon.render()
-                    found = true
-                    break
-                }
-            }
-            if (found) break
-        }
-    }
-    tables.cacheDeclSig(key, result)
-    return result
 }
 
 // A function's source files and position table (docs/internals/image.md): per mark the instruction, counted through

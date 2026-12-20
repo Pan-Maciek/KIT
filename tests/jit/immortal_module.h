@@ -13,7 +13,7 @@ inline kit::Module kImmortal() {
     m.classes.push_back({.name = "Get",
                          .fields = {},
                          .is_interface = true,
-                         .vdecls = {{.name = "get", .params = {}, .ret = Type::param("T", 0), .impl = ""}},
+                         .vdecls = {{.name = "get", .params = {}, .ret = Type::param(0), .impl = ""}},
                          .type_params = {{.name = "T", .bound = Type::void_()}}});
     m.classes.push_back(
         {.name = "Box",
@@ -722,7 +722,7 @@ inline kit::Module kImmortal() {
       fn.ret = Type::i32();
       fn.num_params = 1;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
-      fn.regs = {{"x", Type::param("T", 0)},
+      fn.regs = {{"x", Type::param(0)},
                  {"z", Type::ref_class("Zero")},
                  {"c", Type::ref_class("Config")},
                  {"es", Type::ref_array(Type::ref_class("Op"), ArrayKind::Immutable)},

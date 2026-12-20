@@ -13,7 +13,7 @@ internal fun <T> globalsSection(
     for (item in globals) {
         val g = record(item)
         sink.u32(tables.str(g.name))
-        sink.u32(tables.type(g.type, kNoTypeParams))
+        sink.u32(tables.type(g.type))
         sink.u32(tables.str(g.init))
         writeMeta(sink, tables, g.meta)
     }

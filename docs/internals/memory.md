@@ -22,7 +22,7 @@ design. The document fixes the shapes the heap, the GC and the IR share.
 Decisions made while implementing:
 
 - **Layout is computed at load time**, not at build time: the module image
-  ([image.md](image.md), format version 34) stores only the IR; pre-baked layouts are future work
+  ([image.md](image.md), format version 35) stores only the IR; pre-baked layouts are future work
   ([image.md](image.md#3-future-an-mmap-able-image)).
   `TypeTable` (`src/runtime/layout.h`) builds one MethodTable per class, for `String`, and
   for every array type the module mentions (register, return and field types). Instantiations

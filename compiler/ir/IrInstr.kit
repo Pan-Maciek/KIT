@@ -111,7 +111,9 @@ class IrCall : IrInstr {
         okLabel: String, errReg: String, errLabel: String
     ): IrCall = IrCall { dst, op, callee, args, edges = IrErrorEdges(okLabel, errReg, errLabel) }
 
-    override fun render(): String {
+    override fun render(): String = renderCall(callee.render())
+
+    fun renderCall(target: String): String {
         val sb = StringBuilder()
         val d = dst
         if (d != null) {
@@ -121,7 +123,7 @@ class IrCall : IrInstr {
         }
         sb.append(op.name)
         sb.append(" ")
-        sb.append(callee.render())
+        sb.append(target)
         sb.append("(")
         for (i in 0..<args.size()) {
             if (i > 0) sb.append(", ")

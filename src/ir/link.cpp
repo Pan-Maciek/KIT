@@ -11,43 +11,6 @@ namespace kit {
 
 namespace {
 
-bool is_name_start(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
-bool is_name_char(char c) { return is_name_start(c) || (c >= '0' && c <= '9'); }
-
-// True if the signature writes a type parameter by name (`#T`) and not only by ordinal (`#0`).
-bool has_named_params(std::string_view sig) {
-  for (std::size_t i = 0; i + 1 < sig.size(); ++i)
-    if (sig[i] == '#' && is_name_start(sig[i + 1])) return true;
-  return false;
-}
-
-// Rewrites each `#Name` of `sig` to `#i`, i being the position of Name in `scope`; nullopt if a name is not in scope.
-std::optional<std::string> resolve_param_names(std::string_view sig, std::span<const TypeParam> scope) {
-  std::string out;
-  for (std::size_t i = 0; i < sig.size(); ++i) {
-    if (sig[i] != '#' || i + 1 >= sig.size() || !is_name_start(sig[i + 1])) {
-      out += sig[i];
-      continue;
-    }
-    std::size_t end = i + 1;
-    while (end < sig.size() && is_name_char(sig[end])) ++end;
-    std::string_view name = sig.substr(i + 1, end - i - 1);
-    std::size_t k = 0;
-    while (k < scope.size() && scope[k].name != name) ++k;
-    if (k == scope.size()) return std::nullopt;
-    out += '#' + std::to_string(k);
-    i = end - 1;
-  }
-  return out;
-}
-
-// The type parameters a signature of `vm`, a method of `c`, can name.
-std::vector<TypeParam> method_scope(const ClassInfo& c, const VMethodInfo& vm) {
-  std::vector<TypeParam> out = c.type_params;
-  out.insert(out.end(), vm.type_params.begin(), vm.type_params.end());
-  return out;
-}
-
 // Function references: (name, signature), or a bare name while it is unique. Same answers as Module::index_of,
 // without its linear search. Holds views of the function names, which linking does not change.
 class FunctionRefs {
@@ -136,116 +99,6 @@ void color_selectors(Module& m) {
 
 }  // namespace
 
-std::string name_sig_params(std::string_view sig, std::span<const TypeParam> scope) {
-  std::string out;
-  for (std::size_t i = 0; i < sig.size(); ++i) {
-    if (sig[i] != '#' || i + 1 >= sig.size() || sig[i + 1] < '0' || sig[i + 1] > '9') {
-      out += sig[i];
-      continue;
-    }
-    std::size_t end = i + 1;
-    std::size_t k = 0;
-    while (end < sig.size() && sig[end] >= '0' && sig[end] <= '9') k = k * 10 + static_cast<std::size_t>(sig[end++] - '0');
-    out += k < scope.size() ? "#" + scope[k].name : std::string(sig.substr(i, end - i));
-    i = end - 1;
-  }
-  return out;
-}
-
-void canonicalize_decl_sigs(Module& m) {
-  std::unordered_map<std::string_view, std::vector<uint32_t>> fns_by_name;
-  std::unordered_map<std::string_view, uint32_t> cls_by_name;
-  bool indexed = false;
-  auto index = [&] {
-    if (indexed) return;
-    indexed = true;
-    for (std::size_t i = 0; i < m.functions.size(); ++i)
-      fns_by_name[m.functions[i].name].push_back(static_cast<uint32_t>(i));
-    for (std::size_t i = 0; i < m.classes.size(); ++i)
-      cls_by_name.try_emplace(m.classes[i].name, static_cast<uint32_t>(i));
-  };
-  // The signature of the function `name`, which names that function's own type parameters.
-  auto fix_fn_sig = [&](std::string_view name, std::string& sig) {
-    if (!has_named_params(sig)) return;
-    index();
-    auto it = fns_by_name.find(name);
-    if (it == fns_by_name.end()) return;
-    for (uint32_t idx : it->second) {
-      const Function& f = m.functions[idx];
-      auto r = resolve_param_names(sig, f.type_params);
-      if (r && *r == f.sig()) {
-        sig = std::move(*r);
-        return;
-      }
-    }
-  };
-  auto fix_ref = [&](std::string& ref) {
-    auto [n, s] = split_fn_ref(ref);
-    if (s.empty() || !has_named_params(s)) return;
-    std::string sg(s);
-    fix_fn_sig(n, sg);
-    if (sg != s) {
-      std::string fixed = std::string(n) + sg;
-      ref = std::move(fixed);
-    }
-  };
-  // The signature of the method `method` declared by interface `cls`, which names the interface's type parameters.
-  auto fix_decl_sig = [&](std::string_view cls, std::string_view method, std::string& sig) {
-    if (!has_named_params(sig)) return;
-    index();
-    auto it = cls_by_name.find(cls);
-    if (it == cls_by_name.end()) return;
-    const ClassInfo& c = m.classes[it->second];
-    for (const VMethodInfo& vd : c.vdecls) {
-      if (vd.name != method) continue;
-      auto r = resolve_param_names(sig, method_scope(c, vd));
-      if (r && *r == vd.sig()) {
-        sig = std::move(*r);
-        return;
-      }
-    }
-  };
-  for (GlobalInfo& g : m.globals) fix_ref(g.init);
-  for (StructInfo& st : m.structs) {
-    fix_ref(st.equals_fn);
-    fix_ref(st.hash_fn);
-  }
-  for (ClassInfo& c : m.classes) {
-    fix_ref(c.immortal_init);
-    for (VMethodInfo& vm : c.vdecls) fix_ref(vm.impl);
-    for (IfaceImplInfo& ii : c.iface_impls)
-      for (IfaceEntryInfo& e : ii.entries) {
-        fix_decl_sig(ii.iface, e.name, e.sig);
-        fix_ref(e.impl);
-      }
-  }
-  for (Function& fn : m.functions)
-    for (CallInfo& ci : fn.calls)
-      if (ci.method.empty() && !ci.callee.empty()) fix_fn_sig(ci.callee, ci.sig);
-}
-
-void canonicalize_call_sigs(Module& m) {
-  std::unordered_map<std::string_view, uint32_t> cls_by_name;
-  for (std::size_t i = 0; i < m.classes.size(); ++i)
-    cls_by_name.try_emplace(m.classes[i].name, static_cast<uint32_t>(i));
-  for (Function& fn : m.functions)
-    for (CallInfo& ci : fn.calls) {
-      if (ci.method.empty() || !has_named_params(ci.sig)) continue;
-      auto it = cls_by_name.find(ci.callee);
-      if (it == cls_by_name.end()) continue;
-      const ClassInfo& c = m.classes[it->second];
-      for (std::size_t i = c.vtable.size(); i-- > 0;) {
-        const VMethodInfo& slot = c.vtable[i];
-        if (slot.name != ci.method || slot.decl_class >= m.classes.size()) continue;
-        auto r = resolve_param_names(ci.sig, method_scope(m.classes[slot.decl_class], slot));
-        if (r && *r == slot.open_sig()) {
-          ci.sig = std::move(*r);
-          break;
-        }
-      }
-    }
-}
-
 void assign_call_colors(Module& m) {
   for (Function& fn : m.functions)
     for (CallInfo& ci : fn.calls) {
@@ -257,7 +110,6 @@ void assign_call_colors(Module& m) {
 }
 
 std::expected<void, std::string> link_module(Module& m) {
-  canonicalize_decl_sigs(m);
   // Name -> index maps (the first of duplicate names wins, like the linear lookups).
   const FunctionRefs fns(m);
   std::unordered_map<std::string_view, uint32_t> cls, gls;
@@ -308,7 +160,6 @@ std::expected<void, std::string> link_module(Module& m) {
   }
   if (auto r = link_boxes(m); !r) return r;
   if (auto r = link_dispatch(m); !r) return r;
-  canonicalize_call_sigs(m);
   for (Function& fn : m.functions) {
     for (CallInfo& ci : fn.calls) {
       ci.slot_index = kUnresolved;
@@ -387,7 +238,6 @@ std::expected<void, std::string> link_dispatch(Module& m, uint32_t* at_class) {
     if (at_class) *at_class = static_cast<uint32_t>(cls);
     return std::unexpected(std::move(msg));
   };
-  canonicalize_decl_sigs(m);
   const FunctionRefs fns(m);
   auto fidx = [&](std::string_view ref) { return fns.index_of(ref); };
   // The functions named by declarations and interface entries.

@@ -83,7 +83,7 @@ std::vector<Type> ClassInfo::param_types() const {
   std::vector<Type> out;
   out.reserve(type_params.size());
   for (std::size_t i = 0; i < type_params.size(); ++i)
-    out.push_back(Type::param(type_params[i].name, static_cast<uint32_t>(i)));
+    out.push_back(Type::param(static_cast<uint32_t>(i)));
   return out;
 }
 

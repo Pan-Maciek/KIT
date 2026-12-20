@@ -95,7 +95,7 @@ private fun optionalsExtern(s: Suite) {
 
 // `fun f<T>(a: #T): #T?` with `body` before `ret %o`.
 private fun optParamFun(m: IrModule, body: IrInstr) {
-    val f = addFun(m, "f", "#T?", "a:#T", "o:#T?")
+    val f = addFun(m, "f", "#0?", "a:#0", "o:#0?")
     f.typeParams.add(IrTypeParam("T", null, false))
     val e = addBlock(f, "entry")
     e.add(body)

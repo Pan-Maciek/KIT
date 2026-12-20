@@ -183,11 +183,12 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
     // (in `targs`), and those names in `env`.
     internal fun newTypeParams(
         decls: ArrayList<TypeParam>, tps: ArrayList<TypeParamSym>, targs: ArrayList<SemType>,
-        env: HashMap<String, SemType>
+        env: HashMap<String, SemType>, owner: ClassSym?
     ) {
+        val offset = owner?.runtimeTypeArgs()?.size() ?: 0
         var types = 0  // the parameters before that are not error parameters
         for (tp in decls) {
-            val sym = TypeParamSym(prog.allocId(), tp.name, types, tp.loc, tp.bound)
+            val sym = TypeParamSym(prog.allocId(), tp.name, types, offset + types, tp.loc, tp.bound)
             tps.add(sym)
             var pt = tc.errorT
             if (tp.isError) {
@@ -227,7 +228,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         val env = copyTypeEnv(owner)
         val tps = ArrayList<TypeParamSym>()
         val targs = ArrayList<SemType>()
-        newTypeParams(fd.typeParams, tps, targs, env)
+        newTypeParams(fd.typeParams, tps, targs, env, owner)
         val state = checker.enterEnv(env)
         resolveBounds(tps)
         val fn = checker.decls.declareFun(fd, owner, "", false)
@@ -245,7 +246,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         val env = copyTypeEnv(owner)
         val tps = ArrayList<TypeParamSym>()
         val targs = ArrayList<SemType>()
-        newTypeParams(fd.typeParams, tps, targs, env)
+        newTypeParams(fd.typeParams, tps, targs, env, owner)
         val state = checker.enterEnv(env)
         resolveBounds(tps)
         val fn = checker.decls.declareFun(fd, owner, "${owner.irBase()}::${fd.name}", true)

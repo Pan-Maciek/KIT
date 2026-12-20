@@ -14,13 +14,13 @@ inline kit::Module kGenerics() {
     m.classes.push_back({.name = "Getter",
                          .fields = {},
                          .is_interface = true,
-                         .vdecls = {{.name = "get", .params = {}, .ret = Type::param("T", 0), .impl = ""}},
+                         .vdecls = {{.name = "get", .params = {}, .ret = Type::param(0), .impl = ""}},
                          .type_params = {{.name = "T", .bound = Type::void_()}}});
     m.classes.push_back({.name = "Box",
-                         .fields = {{"value", Type::param("T", 0)}},
+                         .fields = {{"value", Type::param(0)}},
                          .iface_impls = {{.iface = "Obj"},
                                          {.iface = "Getter",
-                                          .iface_args = {Type::param("T", 0)},
+                                          .iface_args = {Type::param(0)},
                                           .entries = {{.name = "get", .sig = "[]", .impl = "Box.get"}}}},
                          .type_params = {{.name = "T", .bound = Type::void_()}}});
     m.classes.push_back({.name = "IntBox",
@@ -31,60 +31,60 @@ inline kit::Module kGenerics() {
                                           .entries = {{.name = "get", .sig = "[]", .impl = "IntBox.get"}}}}});
     m.classes.push_back(
         {.name = "Pair",
-         .fields = {{"value", Type::param("A", 0)}, {"second", Type::param("B", 1)}},
+         .fields = {{"value", Type::param(0)}, {"second", Type::param(1)}},
          .iface_impls = {{.iface = "Obj"},
                          {.iface = "Getter",
-                          .iface_args = {Type::param("A", 0)},
+                          .iface_args = {Type::param(0)},
                           .entries = {{.name = "get", .sig = "[]", .impl = "Pair.get"}}}},
          .type_params = {{.name = "A", .bound = Type::void_()}, {.name = "B", .bound = Type::void_()}}});
     m.classes.push_back({.name = "Vec",
-                         .fields = {{"data", Type::ref_array(Type::param("T", 0))}, {"size", Type::i32()}},
+                         .fields = {{"data", Type::ref_array(Type::param(0))}, {"size", Type::i32()}},
                          .type_params = {{.name = "T", .bound = Type::void_()}}});
     m.classes.push_back(
         {.name = "Node", .fields = {{"next", Type::ref_class("Node").or_null()}, {"value", Type::i32()}}});
     m.classes.push_back({.name = "Opt",
-                         .fields = {{"v", Type::param("T", 0).or_null()}},
+                         .fields = {{"v", Type::param(0).or_null()}},
                          .type_params = {{.name = "T", .bound = Type::void_()}}});
     {
       auto& fn = m.functions.emplace_back();
       fn.name = "Box.get";
-      fn.ret = Type::param("T", 0);
+      fn.ret = Type::param(0);
       fn.num_params = 1;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
       fn.num_this_tparams = 1;
-      fn.regs = {{"this", Type::ref_class("Box", std::vector<Type>{Type::param("T", 0)})}, {"v", Type::param("T", 0)}};
+      fn.regs = {{"this", Type::ref_class("Box", std::vector<Type>{Type::param(0)})}, {"v", Type::param(0)}};
       fn.blocks = {
           {"entry",
            {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::Param), .dst = 1, .a = 0}, {.op = Op::Ret, .a = 1}}}};
-      fn.members = {{.cls = "Box", .field = "value", .type_args = {Type::param("T", 0)}}};
+      fn.members = {{.cls = "Box", .field = "value", .type_args = {Type::param(0)}}};
     }
     {
       auto& fn = m.functions.emplace_back();
       fn.name = "Box.make";
-      fn.ret = Type::ref_class("Box", std::vector<Type>{Type::param("T", 0)});
+      fn.ret = Type::ref_class("Box", std::vector<Type>{Type::param(0)});
       fn.num_params = 1;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
-      fn.regs = {{"v", Type::param("T", 0)}, {"b", Type::ref_class("Box", std::vector<Type>{Type::param("T", 0)})}};
+      fn.regs = {{"v", Type::param(0)}, {"b", Type::ref_class("Box", std::vector<Type>{Type::param(0)})}};
       fn.blocks = {{"entry",
                     {{.op = Op::New, .dst = 1},
                      {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::Param), .a = 1, .c = 0, .imm = 1},
                      {.op = Op::Ret, .a = 1}}}};
-      fn.members = {{.cls = "Box", .field = "", .type_args = {Type::param("T", 0)}},
-                    {.cls = "Box", .field = "value", .type_args = {Type::param("T", 0)}}};
+      fn.members = {{.cls = "Box", .field = "", .type_args = {Type::param(0)}},
+                    {.cls = "Box", .field = "value", .type_args = {Type::param(0)}}};
     }
     {
       auto& fn = m.functions.emplace_back();
       fn.name = "Pair.get";
-      fn.ret = Type::param("A", 0);
+      fn.ret = Type::param(0);
       fn.num_params = 1;
       fn.type_params = {{.name = "A", .bound = Type::void_()}, {.name = "B", .bound = Type::void_()}};
       fn.num_this_tparams = 2;
-      fn.regs = {{"this", Type::ref_class("Pair", std::vector<Type>{Type::param("A", 0), Type::param("B", 1)})},
-                 {"v", Type::param("A", 0)}};
+      fn.regs = {{"this", Type::ref_class("Pair", std::vector<Type>{Type::param(0), Type::param(1)})},
+                 {"v", Type::param(0)}};
       fn.blocks = {
           {"entry",
            {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::Param), .dst = 1, .a = 0}, {.op = Op::Ret, .a = 1}}}};
-      fn.members = {{.cls = "Pair", .field = "value", .type_args = {Type::param("A", 0), Type::param("B", 1)}}};
+      fn.members = {{.cls = "Pair", .field = "value", .type_args = {Type::param(0), Type::param(1)}}};
     }
     {
       auto& fn = m.functions.emplace_back();
@@ -102,10 +102,10 @@ inline kit::Module kGenerics() {
     {
       auto& fn = m.functions.emplace_back();
       fn.name = "Vec.new";
-      fn.ret = Type::ref_class("Vec", std::vector<Type>{Type::param("T", 0)});
+      fn.ret = Type::ref_class("Vec", std::vector<Type>{Type::param(0)});
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
-      fn.regs = {{"v", Type::ref_class("Vec", std::vector<Type>{Type::param("T", 0)})},
-                 {"a", Type::ref_array(Type::param("T", 0))},
+      fn.regs = {{"v", Type::ref_class("Vec", std::vector<Type>{Type::param(0)})},
+                 {"a", Type::ref_array(Type::param(0))},
                  {"n", Type::i32()}};
       fn.blocks = {{"entry",
                     {{.op = Op::New, .dst = 0},
@@ -113,8 +113,8 @@ inline kit::Module kGenerics() {
                      {.op = Op::ArrayNew, .mod = kit::test::mod(TypeKind::Param), .dst = 1, .a = 2},
                      {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::Ref), .a = 0, .c = 1, .imm = 1},
                      {.op = Op::Ret, .a = 0}}}};
-      fn.members = {{.cls = "Vec", .field = "", .type_args = {Type::param("T", 0)}},
-                    {.cls = "Vec", .field = "data", .type_args = {Type::param("T", 0)}}};
+      fn.members = {{.cls = "Vec", .field = "", .type_args = {Type::param(0)}},
+                    {.cls = "Vec", .field = "data", .type_args = {Type::param(0)}}};
     }
     {
       auto& fn = m.functions.emplace_back();
@@ -122,15 +122,15 @@ inline kit::Module kGenerics() {
       fn.num_params = 2;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
       fn.num_this_tparams = 1;
-      fn.regs = {{"this", Type::ref_class("Vec", std::vector<Type>{Type::param("T", 0)})},
-                 {"x", Type::param("T", 0)},
-                 {"a", Type::ref_array(Type::param("T", 0))},
-                 {"b", Type::ref_array(Type::param("T", 0))},
+      fn.regs = {{"this", Type::ref_class("Vec", std::vector<Type>{Type::param(0)})},
+                 {"x", Type::param(0)},
+                 {"a", Type::ref_array(Type::param(0))},
+                 {"b", Type::ref_array(Type::param(0))},
                  {"n", Type::i32()},
                  {"cap", Type::i32()},
                  {"i", Type::i32()},
                  {"c", Type::bool_()},
-                 {"e", Type::param("T", 0)}};
+                 {"e", Type::param(0)}};
       fn.blocks = {{"entry",
                     {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::Ref), .dst = 2, .a = 0},
                      {.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::I32), .dst = 4, .a = 0, .imm = 1},
@@ -159,25 +159,25 @@ inline kit::Module kGenerics() {
                      {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 4, .a = 4, .imm = 1},
                      {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::I32), .a = 0, .c = 4, .imm = 1},
                      {.op = Op::Ret}}}};
-      fn.members = {{.cls = "Vec", .field = "data", .type_args = {Type::param("T", 0)}},
-                    {.cls = "Vec", .field = "size", .type_args = {Type::param("T", 0)}}};
+      fn.members = {{.cls = "Vec", .field = "data", .type_args = {Type::param(0)}},
+                    {.cls = "Vec", .field = "size", .type_args = {Type::param(0)}}};
     }
     {
       auto& fn = m.functions.emplace_back();
       fn.name = "Vec.get";
-      fn.ret = Type::param("T", 0);
+      fn.ret = Type::param(0);
       fn.num_params = 2;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
       fn.num_this_tparams = 1;
-      fn.regs = {{"this", Type::ref_class("Vec", std::vector<Type>{Type::param("T", 0)})},
+      fn.regs = {{"this", Type::ref_class("Vec", std::vector<Type>{Type::param(0)})},
                  {"i", Type::i32()},
-                 {"a", Type::ref_array(Type::param("T", 0))},
-                 {"e", Type::param("T", 0)}};
+                 {"a", Type::ref_array(Type::param(0))},
+                 {"e", Type::param(0)}};
       fn.blocks = {{"entry",
                     {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::Ref), .dst = 2, .a = 0},
                      {.op = Op::ArrayLoad, .mod = kit::test::mod(TypeKind::Param), .dst = 3, .a = 2, .b = 1},
                      {.op = Op::Ret, .a = 3}}}};
-      fn.members = {{.cls = "Vec", .field = "data", .type_args = {Type::param("T", 0)}}};
+      fn.members = {{.cls = "Vec", .field = "data", .type_args = {Type::param(0)}}};
     }
     {
       auto& fn = m.functions.emplace_back();
@@ -185,24 +185,24 @@ inline kit::Module kGenerics() {
       fn.num_params = 2;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
       fn.num_this_tparams = 1;
-      fn.regs = {{"this", Type::ref_class("Vec", std::vector<Type>{Type::param("T", 0)})},
+      fn.regs = {{"this", Type::ref_class("Vec", std::vector<Type>{Type::param(0)})},
                  {"i", Type::i32()},
-                 {"a", Type::ref_array(Type::param("T", 0))},
-                 {"d", Type::param("T", 0)}};
+                 {"a", Type::ref_array(Type::param(0))},
+                 {"d", Type::param(0)}};
       fn.blocks = {{"entry",
                     {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::Ref), .dst = 2, .a = 0},
                      {.op = Op::Default, .dst = 3},
                      {.op = Op::ArrayStore, .mod = kit::test::mod(TypeKind::Param), .a = 2, .b = 1, .c = 3},
                      {.op = Op::Ret}}}};
-      fn.members = {{.cls = "Vec", .field = "data", .type_args = {Type::param("T", 0)}}};
+      fn.members = {{.cls = "Vec", .field = "data", .type_args = {Type::param(0)}}};
     }
     {
       auto& fn = m.functions.emplace_back();
       fn.name = "fill";
       fn.num_params = 3;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
-      fn.regs = {{"v", Type::ref_class("Vec", std::vector<Type>{Type::param("T", 0)})},
-                 {"x", Type::param("T", 0)},
+      fn.regs = {{"v", Type::ref_class("Vec", std::vector<Type>{Type::param(0)})},
+                 {"x", Type::param(0)},
                  {"n", Type::i32()},
                  {"i", Type::i32()},
                  {"c", Type::bool_()}};
@@ -215,23 +215,23 @@ inline kit::Module kGenerics() {
                      {.op = Op::Add, .mod = kit::test::mod(TypeKind::I32), .flags = kImmB, .dst = 3, .a = 3, .imm = 1},
                      {.op = Op::Jmp, .b = 1}}},
                    {"done", {{.op = Op::Ret}}}};
-      fn.calls = {{.callee = "Vec.push", .args = {0, 1}, .type_args = {Type::param("T", 0)}}};
+      fn.calls = {{.callee = "Vec.push", .args = {0, 1}, .type_args = {Type::param(0)}}};
     }
     {
       auto& fn = m.functions.emplace_back();
       fn.name = "id";
-      fn.ret = Type::param("T", 0);
+      fn.ret = Type::param(0);
       fn.num_params = 1;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
-      fn.regs = {{"x", Type::param("T", 0)}};
+      fn.regs = {{"x", Type::param(0)}};
       fn.blocks = {{"entry", {{.op = Op::Ret, .a = 0}}}};
     }
     {
       auto& fn = m.functions.emplace_back();
       fn.name = "zero";
-      fn.ret = Type::param("T", 0);
+      fn.ret = Type::param(0);
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
-      fn.regs = {{"d", Type::param("T", 0)}};
+      fn.regs = {{"d", Type::param(0)}};
       fn.blocks = {{"entry", {{.op = Op::Default, .dst = 0}, {.op = Op::Ret, .a = 0}}}};
     }
     {
@@ -240,19 +240,19 @@ inline kit::Module kGenerics() {
       fn.ret = Type::i32();
       fn.num_params = 1;
       fn.type_params = {{.name = "G", .bound = Type::ref_class("Getter", std::vector<Type>{Type::i32()})}};
-      fn.regs = {{"g", Type::param("G", 0)}, {"v", Type::i32()}};
+      fn.regs = {{"g", Type::param(0)}, {"v", Type::i32()}};
       fn.blocks = {{"entry", {{.op = Op::CallIface, .dst = 1}, {.op = Op::Ret, .a = 1}}}};
       fn.calls = {{.callee = "Getter", .args = {0}, .method = "get", .type_args = {Type::i32()}}};
     }
     {
       auto& fn = m.functions.emplace_back();
       fn.name = "get_any";
-      fn.ret = Type::param("T", 0);
+      fn.ret = Type::param(0);
       fn.num_params = 1;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
-      fn.regs = {{"g", Type::ref_class("Getter", std::vector<Type>{Type::param("T", 0)})}, {"v", Type::param("T", 0)}};
+      fn.regs = {{"g", Type::ref_class("Getter", std::vector<Type>{Type::param(0)})}, {"v", Type::param(0)}};
       fn.blocks = {{"entry", {{.op = Op::CallIface, .dst = 1}, {.op = Op::Ret, .a = 1}}}};
-      fn.calls = {{.callee = "Getter", .args = {0}, .method = "get", .type_args = {Type::param("T", 0)}}};
+      fn.calls = {{.callee = "Getter", .args = {0}, .method = "get", .type_args = {Type::param(0)}}};
     }
     {
       auto& fn = m.functions.emplace_back();
@@ -262,36 +262,36 @@ inline kit::Module kGenerics() {
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
       fn.regs = {{"o", Type::ref_class("Obj").or_null()}, {"b", Type::bool_()}};
       fn.blocks = {{"entry", {{.op = Op::IsType, .dst = 1, .a = 0}, {.op = Op::Ret, .a = 1}}}};
-      fn.type_ops = {Type::ref_class("Box", std::vector<Type>{Type::param("T", 0)})};
+      fn.type_ops = {Type::ref_class("Box", std::vector<Type>{Type::param(0)})};
     }
     {
       auto& fn = m.functions.emplace_back();
       fn.name = "unbox";
-      fn.ret = Type::param("T", 0);
+      fn.ret = Type::param(0);
       fn.num_params = 1;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
       fn.regs = {{"o", Type::ref_class("Obj")},
-                 {"b", Type::ref_class("Box", std::vector<Type>{Type::param("T", 0)})},
-                 {"v", Type::param("T", 0)}};
+                 {"b", Type::ref_class("Box", std::vector<Type>{Type::param(0)})},
+                 {"v", Type::param(0)}};
       fn.blocks = {
           {"entry", {{.op = Op::Cast, .dst = 1, .a = 0}, {.op = Op::Call, .dst = 2}, {.op = Op::Ret, .a = 2}}}};
-      fn.calls = {{.callee = "Box.get", .args = {1}, .type_args = {Type::param("T", 0)}}};
-      fn.type_ops = {Type::ref_class("Box", std::vector<Type>{Type::param("T", 0)})};
+      fn.calls = {{.callee = "Box.get", .args = {1}, .type_args = {Type::param(0)}}};
+      fn.type_ops = {Type::ref_class("Box", std::vector<Type>{Type::param(0)})};
     }
     {
       auto& fn = m.functions.emplace_back();
       fn.name = "opt_of";
-      fn.ret = Type::ref_class("Opt", std::vector<Type>{Type::param("T", 0)});
+      fn.ret = Type::ref_class("Opt", std::vector<Type>{Type::param(0)});
       fn.num_params = 1;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
-      fn.regs = {{"x", Type::param("T", 0).or_null()},
-                 {"o", Type::ref_class("Opt", std::vector<Type>{Type::param("T", 0)})}};
+      fn.regs = {{"x", Type::param(0).or_null()},
+                 {"o", Type::ref_class("Opt", std::vector<Type>{Type::param(0)})}};
       fn.blocks = {{"entry",
                     {{.op = Op::New, .dst = 1},
                      {.op = Op::FieldStore, .mod = kit::test::mod(TypeKind::Param), .a = 1, .c = 0, .imm = 1},
                      {.op = Op::Ret, .a = 1}}}};
-      fn.members = {{.cls = "Opt", .field = "", .type_args = {Type::param("T", 0)}},
-                    {.cls = "Opt", .field = "v", .type_args = {Type::param("T", 0)}}};
+      fn.members = {{.cls = "Opt", .field = "", .type_args = {Type::param(0)}},
+                    {.cls = "Opt", .field = "v", .type_args = {Type::param(0)}}};
     }
     {
       auto& fn = m.functions.emplace_back();
@@ -798,7 +798,7 @@ inline kit::Module kEqHash() {
     m.classes.push_back({.name = "Plain", .fields = {{"id", Type::i32()}}, .iface_impls = {{.iface = "Any"}}});
     m.classes.push_back(
         {.name = "Box",
-         .fields = {{"v", Type::param("T", 0)}},
+         .fields = {{"v", Type::param(0)}},
          .iface_impls = {{.iface = "Any", .entries = {{.name = "hashCode", .sig = "[]", .impl = "Box.h"}}}},
          .type_params = {{.name = "T", .bound = Type::void_()}}});
     m.classes.push_back(
@@ -874,11 +874,11 @@ inline kit::Module kEqHash() {
       fn.num_params = 1;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
       fn.num_this_tparams = 1;
-      fn.regs = {{"b", Type::ref_class("Box", std::vector<Type>{Type::param("T", 0)})},
+      fn.regs = {{"b", Type::ref_class("Box", std::vector<Type>{Type::param(0)})},
                  {"v32", Type::u32()},
                  {"u64", Type::u64()},
                  {"s64", Type::i64()},
-                 {"v", Type::param("T", 0)},
+                 {"v", Type::param(0)},
                  {"h", Type::i32()}};
       fn.blocks = {{"entry",
                     {{.op = Op::FieldLoad, .mod = kit::test::mod(TypeKind::Param), .dst = 4, .a = 0},
@@ -890,7 +890,7 @@ inline kit::Module kEqHash() {
                      {.op = Op::U32ToU64, .dst = 2, .a = 1},
                      {.op = Op::Ret, .a = 2}}}};
       fn.calls = {{.callee = "Any", .args = {4}, .method = "hashCode"}};
-      fn.members = {{.cls = "Box", .field = "v", .type_args = {Type::param("T", 0)}}};
+      fn.members = {{.cls = "Box", .field = "v", .type_args = {Type::param(0)}}};
     }
     {
       auto& fn = m.functions.emplace_back();
@@ -917,7 +917,7 @@ inline kit::Module kEqHash() {
       fn.ret = Type::bool_();
       fn.num_params = 2;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
-      fn.regs = {{"a", Type::param("T", 0)}, {"b", Type::param("T", 0)}, {"r", Type::bool_()}};
+      fn.regs = {{"a", Type::param(0)}, {"b", Type::param(0)}, {"r", Type::bool_()}};
       fn.blocks = {{"entry", {{.op = Op::CallT, .dst = 2}, {.op = Op::Ret, .a = 2}}}};
       fn.calls = {{.callee = "Any", .args = {0, 1}, .method = "equals"}};
     }
@@ -927,7 +927,7 @@ inline kit::Module kEqHash() {
       fn.ret = Type::bool_();
       fn.num_params = 2;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
-      fn.regs = {{"a", Type::param("T", 0).or_null()}, {"b", Type::param("T", 0)}, {"r", Type::bool_()}};
+      fn.regs = {{"a", Type::param(0).or_null()}, {"b", Type::param(0)}, {"r", Type::bool_()}};
       fn.blocks = {{"entry", {{.op = Op::CallT, .dst = 2}, {.op = Op::Ret, .a = 2}}}};
       fn.calls = {{.callee = "Any", .args = {0, 1}, .method = "equals"}};
     }
@@ -937,7 +937,7 @@ inline kit::Module kEqHash() {
       fn.ret = Type::i32();
       fn.num_params = 1;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
-      fn.regs = {{"a", Type::param("T", 0)}, {"u64", Type::u64()}, {"s64", Type::i64()}, {"r", Type::i32()}};
+      fn.regs = {{"a", Type::param(0)}, {"u64", Type::u64()}, {"s64", Type::i64()}, {"r", Type::i32()}};
       fn.blocks = {{"entry",
                     {{.op = Op::CallT, .dst = 1},
                      {.op = Op::U64ToI64, .dst = 2, .a = 1},
@@ -951,7 +951,7 @@ inline kit::Module kEqHash() {
       fn.ret = Type::i32();
       fn.num_params = 1;
       fn.type_params = {{.name = "T", .bound = Type::void_()}};
-      fn.regs = {{"a", Type::param("T", 0).or_null()}, {"u64", Type::u64()}, {"s64", Type::i64()}, {"r", Type::i32()}};
+      fn.regs = {{"a", Type::param(0).or_null()}, {"u64", Type::u64()}, {"s64", Type::i64()}, {"r", Type::i32()}};
       fn.blocks = {{"entry",
                     {{.op = Op::CallT, .dst = 1},
                      {.op = Op::U64ToI64, .dst = 2, .a = 1},
