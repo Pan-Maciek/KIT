@@ -37,7 +37,7 @@ class EffectTargets(private val ix: ImageIndex) {
         if (ix.img.classes[iface].name == "Any") {
             val target = ix.classInfos[iface].vtable[slot].implIndex
             if (target < 0) return null
-            seen.add(target)
+            seen.set(target)
             result.add(target)
         }
         // ImageIfaceImpl already resolves overloaded and default slots. Include
@@ -49,7 +49,7 @@ class EffectTargets(private val ix: ImageIndex) {
                 if (impl.ifaceIndex != iface) continue
                 val target = impl.implIndices[slot]
                 if (target < 0) return null
-                if (seen.add(target)) result.add(target)
+                if (seen.set(target)) result.add(target)
             }
         }
         return if (result.isEmpty()) null else result
@@ -65,17 +65,17 @@ private fun isClosureDef(op: Opcode): Boolean =
 // The registers with a definition other than a closure or a copy of one.
 private fun unknownRegs(fn: ImgFunction): BitSet {
     val unknown = BitSet(fn.regs.size())
-    for (i in 0..<fn.numParams) unknown.add(i)
-    for (h in fn.handlers) unknown.add(h.exReg)
+    for (i in 0..<fn.numParams) unknown.set(i)
+    for (h in fn.handlers) unknown.set(h.exReg)
     for (block in fn.blocks) {
         for (ins in block.instrs) {
             if (isTryCall(ins.op)) {
                 val err = fn.calls[ins.imm].errReg
-                if (err != null) unknown.add(err)
+                if (err != null) unknown.set(err)
             }
             val d = ins.dst
             if (d == kImgNoReg) continue
-            if (!isClosureDef(ins.op)) unknown.add(d)
+            if (!isClosureDef(ins.op)) unknown.set(d)
         }
     }
     return unknown
@@ -108,14 +108,14 @@ private class ClosureDefinitions(private val ix: ImageIndex, val caller: Int) {
         work.add(reg)
         while (!work.isEmpty()) {
             val r = work.pop()
-            if (!visited.add(r)) continue
+            if (!visited.set(r)) continue
             if (r in unknown) return null
             val sources = defs[r] ?: return null
             for (ins in sources) {
                 if (ins.op == Opcode.ClosureNew) {
                     val target = ix.fnInfos[caller].callCalleeIndices[ins.imm]
                     if (target < 0) return null
-                    if (targets.add(target)) result.add(target)
+                    if (targets.set(target)) result.add(target)
                 } else work.add(ins.a)
             }
         }

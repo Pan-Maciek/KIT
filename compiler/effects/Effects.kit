@@ -105,7 +105,7 @@ fun explainEffects(analysis: EffectAnalysis, idx: Int): ArrayList<String> {
         while (true) {
             val fn = analysis.img.functions[i]
             path.add(fn.name)
-            if (!seen.add(i)) {
+            if (!seen.set(i)) {
                 path.add("recursive call cycle")
                 break
             }
@@ -234,7 +234,7 @@ private fun analyzeEffects(index: ImageIndex, explain: Boolean): EffectAnalysis 
         }
     }
     for (i in 0..<n) {
-        if ((bits[i] and explicitStore) != 0) result.stores.add(i)
+        if ((bits[i] and explicitStore) != 0) result.stores.set(i)
         bits[i] = bits[i] and allEffects
     }
     return result

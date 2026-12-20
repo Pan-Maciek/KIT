@@ -300,7 +300,7 @@ class BranchChecker(val body: BodyChecker) {
                     } else if (isEnumSub && ce is MemberExpr) {
                         val eg = ce.enumRef
                         if (eg != null && eg.owner === subjectCls && !eg.isEntries()) {
-                            coveredEnums.add(eg.ordinal)
+                            coveredEnums.set(eg.ordinal)
                         }
                     }
                     bodyFacts = if (bodyFacts != null) checker.intersectFacts(bodyFacts, condTrue) else condTrue

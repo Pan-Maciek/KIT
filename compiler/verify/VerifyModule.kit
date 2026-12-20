@@ -456,7 +456,7 @@ fun verifyStructHasRefs(vc: VerifyContext, name: String): Boolean {
 
 private fun interfaceExtends(vc: VerifyContext, subIdx: Int, targetIdx: Int, seen: BitSet): Boolean {
     if (subIdx == targetIdx) return true
-    if (!seen.add(subIdx)) return false
+    if (!seen.set(subIdx)) return false
     val info = vc.classInfos[subIdx]
     for (si in info.superInterfaceIndices) {
         if (si in 0..<vc.img.classes.size() && interfaceExtends(vc, si, targetIdx, seen)) return true
@@ -658,7 +658,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
             } else if (!vc.img.classes[si].isInterface) {
                 vc.error("interface '${c.name}' cannot extend class '${c.superInterfaces[i]}'")
             } else {
-                if (!seenSi.add(si)) {
+                if (!seenSi.set(si)) {
                     vc.error("interface '${c.name}' lists super-interface '${c.superInterfaces[i]}' twice")
                 }
                 val cycleSeen = BitSet(vc.img.classes.size())
@@ -731,7 +731,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
             vc.error("class '${c.name}' iface entry '${ii.iface}' is not an interface")
             continue
         }
-        if (!implementedIfaces.add(ifaceIdx)) {
+        if (!implementedIfaces.set(ifaceIdx)) {
             vc.error("class '${c.name}' lists interface '${ii.iface}' twice")
         } else {
             implementedIfaceList.add(ifaceIdx)

@@ -47,7 +47,7 @@ private class LiveFunctions(val img: ImgImage) {
     }
 
     fun markIndex(i: Int) {
-        if (i < 0 || !live.add(i)) return
+        if (i < 0 || !live.set(i)) return
         queue.add(i)
     }
 

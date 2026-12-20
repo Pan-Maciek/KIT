@@ -43,30 +43,31 @@ class BitSet {
 
     /// Sets `bit`; returns true when it was not set before. Fails with
     /// IndexOutOfBoundsException when `bit` is outside `0..<capacity`.
-    fun add(bit: Int): Boolean {
-        checkBit(bit)
-        val word = bit / 64
-        val mask = 1uL shl bit % 64
-        if (words[word] and mask != 0uL) return false
-        words[word] = words[word] or mask
-        count++
-        return true
-    }
+    fun set(bit: Int): Boolean = set(bit, true)
 
     /// Clears `bit`; returns true when it was set before. An index outside
     /// `0..<capacity` is absent and returns false.
-    fun remove(bit: Int): Boolean {
-        if (bit !in 0..<capacity) return false
+    fun clear(bit: Int): Boolean = set(bit, false)
+
+    /// Sets `bit` to `value`; returns true when the bit changed.
+    fun set(bit: Int, value: Boolean): Boolean {
+        if (value) checkBit(bit) else if (bit !in 0..<capacity) return false
         val word = bit / 64
         val mask = 1uL shl bit % 64
-        if (words[word] and mask == 0uL) return false
-        words[word] = words[word] xor mask
-        count--
+        val wasSet = words[word] and mask != 0uL
+        if (wasSet == value) return false
+        if (value) {
+            words[word] = words[word] or mask
+            count++
+        } else {
+            words[word] = words[word] xor mask
+            count--
+        }
         return true
     }
 
     /// Clears every bit.
-    fun clear() {
+    fun clearAll() {
         for (i in 0..<words.size) words[i] = 0uL
         count = 0
     }

@@ -267,15 +267,15 @@ private fun assignmentFlow(
     reached: BitSet, queued: BitSet, work: ArrayList<Int>, candidate: BitSet
 ) {
     var changed = s !in reached
-    reached.add(s)
+    reached.set(s)
     candidate.copyFrom(from)
-    if (def in 0..<nregs) candidate.add(def)
+    if (def in 0..<nregs) candidate.set(def)
     val targetBits = inBits[s]
     val before = targetBits.size()
     targetBits.intersectWith(candidate)
     if (targetBits.size() != before) changed = true
     if (changed && s !in queued) {
-        queued.add(s)
+        queued.set(s)
         work.add(s)
     }
 }
@@ -301,15 +301,15 @@ private fun checkDefiniteAssignment(vc: VerifyContext, fn: ImgFunction) {
     }
 
     val entryBits = BitSet(nregs)
-    for (r in 0..<fn.numParams) entryBits.add(r)
+    for (r in 0..<fn.numParams) entryBits.set(r)
     inBits[0] = entryBits
     val reached = BitSet(nblocks)
     val queued = BitSet(nblocks)
-    reached.add(0)
+    reached.set(0)
 
     val work = ArrayList<Int>()
     work.add(0)
-    queued.add(0)
+    queued.set(0)
     val succ = ArrayList<Int>()
     val cur = BitSet(nregs)
     val candidate = BitSet(nregs)
@@ -317,12 +317,12 @@ private fun checkDefiniteAssignment(vc: VerifyContext, fn: ImgFunction) {
     while (!work.isEmpty()) {
         val b = work[work.size() - 1]
         work.removeAt(work.size() - 1)
-        queued.remove(b)
+        queued.clear(b)
 
         cur.copyFrom(inBits[b])
         for (ins in fn.blocks[b].instrs) {
             // A fallible call writes its result on the `ok` edge only.
-            if (!isTryCall(ins.op) && ins.dst != kImgNoReg && ins.dst < nregs) cur.add(ins.dst)
+            if (!isTryCall(ins.op) && ins.dst != kImgNoReg && ins.dst < nregs) cur.set(ins.dst)
         }
         collectSuccessors(fn, fn.blocks[b], succ)
         for (si in 0..<succ.size()) {
@@ -349,10 +349,10 @@ private fun checkDefiniteAssignment(vc: VerifyContext, fn: ImgFunction) {
             for (r in reads) {
                 if (r in 0..<nregs && r !in cur && needsDefiniteAssignment(fn.regs[r].type)) {
                     vc.error("register %${fn.regs[r].name} may be read before it is written")
-                    cur.add(r)
+                    cur.set(r)
                 }
             }
-            if (ins.dst != kImgNoReg && ins.dst < nregs) cur.add(ins.dst)
+            if (ins.dst != kImgNoReg && ins.dst < nregs) cur.set(ins.dst)
         }
     }
     vc.block = null

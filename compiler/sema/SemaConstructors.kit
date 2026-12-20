@@ -209,7 +209,7 @@ class ConstructorChecker(val body: BodyChecker) {
             if (t.isNothing()) exits = true
             if (param == null) continue
             if (!body.require(arg, param.type)) bad = true
-            if (!used.add(field)) {
+            if (!used.set(field)) {
                 checker.error(startOf(arg), "packed field '${param.name}' is initialized more than once")
                 bad = true
             } else if (layout != null) {
