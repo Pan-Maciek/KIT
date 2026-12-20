@@ -127,13 +127,13 @@ class BranchChecker(val body: BodyChecker) {
         }
         for (t in tpl.sealedGenericSubs) {
             val binds = HashMap<TypeParamSym, SemType>()
-            if (!checker.bindFromSupertypes(t, s, binds)) continue  // not a subclass of this instance
+            if (!checker.typeRes.bindFromSupertypes(t, s, binds)) continue  // not a subclass of this instance
             val args = ArrayList<SemType>()
             for (tp in t.typeParams) {
                 val b = binds[tp] ?: return null
                 args.add(b)
             }
-            out.add(checker.instantiateClass(t.decl, args, t.decl.loc) ?: return null)
+            out.add(checker.instantiation.instantiateClass(t.decl, args, t.decl.loc) ?: return null)
         }
         return out
     }
@@ -226,7 +226,7 @@ class BranchChecker(val body: BodyChecker) {
             var bodyFacts: Facts? = null
             for (c in br.conds) {
                 if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) {
-                    val tt = checker.resolveTestType(c.typeTarget!!, testSubject)
+                    val tt = checker.typeRes.resolveTestType(c.typeTarget!!, testSubject)
                     c.resolvedType = tt
                     if (testSubject != null && (catchOk == null || isErrorType(tt))) {  // else: `checkCaught`
                         body.exprs.checkTypeTest("is", c.typeTarget!!.loc, c.typeTarget!!.loc, testSubject, tt)
@@ -273,7 +273,7 @@ class BranchChecker(val body: BodyChecker) {
                     // `Obj ->` is an identity test, like `is Obj`, whatever `equals` says.
                     val obj = if (anyRefs) objectOf(ce) else null
                     if (anyRefs && obj == null && !t.isKind(SemTypeKind.Null)) {
-                        c.equality = checker.equalityOf(tc.nonNull(subject), tc.nonNull(t))
+                        c.equality = checker.overrides.equalityOf(tc.nonNull(subject), tc.nonNull(t))
                     }
                     if (body.binaryRules.poisonedPair(t, subject) == null && !compat && !anyRefs)
                         checker.error(startOf(ce), "incompatible types: ${subject.name()} subject and ${t.name()} " +

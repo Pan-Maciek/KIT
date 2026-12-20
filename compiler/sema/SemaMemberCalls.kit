@@ -40,7 +40,7 @@ class MemberCallChecker(val body: BodyChecker) {
             checker.error(m.nameLoc, "expected 'asRef<Struct>(offset)'")
             return tc.errorT
         }
-        val t = checker.resolveType(m.typeArgs[0])
+        val t = checker.typeRes.resolveType(m.typeArgs[0])
         if (t.isError()) return t
         if (!t.isStruct()) {
             checker.error(m.typeArgs[0].loc, "'asRef' needs a struct type, not ${t.name()}")
@@ -176,7 +176,7 @@ class MemberCallChecker(val body: BodyChecker) {
                 val tr = body.genericCall.resolveOrInferTypeArgs(body, tpl.name, m.nameLoc, tpl.typeParams, pnodes,
                     tpl.retType, null, m.typeArgs, m.args, expHint, gmOwner.typeEnv, null)
                 val targs = tr.args ?: return tc.errorT
-                val gfn = checker.instantiateFun(tpl, gmOwner, targs, m.nameLoc) ?: return tc.errorT
+                val gfn = checker.instantiation.instantiateFun(tpl, gmOwner, targs, m.nameLoc) ?: return tc.errorT
                 m.fn = gfn
                 m.dispatchOwner = gmOwner
                 val t = body.calls.checkResolvedCall(m, m.nameLoc, m.args, gfn, tr.argsChecked, m.safe)

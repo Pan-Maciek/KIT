@@ -77,11 +77,11 @@ class NameChecker(val body: BodyChecker) {
             }
         }
         val built = scopes.constructing()
-        val nKey = checker.topKey(n.name, n.loc)
+        val nKey = checker.packages.topKey(n.name, n.loc)
         val g = checker.topLevel.globals[nKey]
         if (g != null) {
             n.global = g
-            checker.checkTopAccess(g.loc.fileId, g.isPrivate, g.name, n.loc)
+            checker.packages.checkTopAccess(g.loc.fileId, g.isPrivate, g.name, n.loc)
             checkInitialized(g, n.loc)
             return body.ensureType(g, n.loc)
         }
@@ -94,7 +94,7 @@ class NameChecker(val body: BodyChecker) {
                     "all its fields are")
                 return tc.errorT
             }
-            checker.checkTopAccess(ct.fileId, ct.isPrivate, ct.name, n.loc)
+            checker.packages.checkTopAccess(ct.fileId, ct.isPrivate, ct.name, n.loc)
             n.objectRef = ct
             return ct.type
         }
@@ -156,7 +156,7 @@ class NameChecker(val body: BodyChecker) {
         if (scopes.lookupLocal(first) != null) return false
         val cc = scopes.memberScope()
         if (cc != null && (first in cc.propsByName || checker.members.findMethod(cc, first) != null)) return false
-        val k = checker.topKey(first, e.loc)
+        val k = checker.packages.topKey(first, e.loc)
         return !(k in checker.topLevel.globals || k in checker.topLevel.classes ||
             k in checker.topLevel.funs ||
             k in checker.topLevel.genericClasses || k in checker.topLevel.genericFuns)
@@ -171,7 +171,7 @@ class NameChecker(val body: BodyChecker) {
         if (scopes.lookupLocal(recv.name) != null) return null
         val cc = scopes.memberScope()
         if (cc != null && recv.name in cc.propsByName) return null
-        val rk = checker.topKey(recv.name, recv.loc)
+        val rk = checker.packages.topKey(recv.name, recv.loc)
         if (rk in checker.topLevel.globals) return null
         val c = checker.topLevel.classes[rk]
         if (c != null && namesEntries(c)) return c
@@ -199,7 +199,7 @@ class NameChecker(val body: BodyChecker) {
         if (isPackageRef(recv)) return
         val ec = resolveEnumReceiver(recv)
         if (ec != null) {
-            checker.checkTopAccess(ec.fileId, ec.isPrivate, ec.name, recv.loc)
+            checker.packages.checkTopAccess(ec.fileId, ec.isPrivate, ec.name, recv.loc)
             recv.type = ec.type
             return
         }
@@ -226,7 +226,7 @@ class NameChecker(val body: BodyChecker) {
         }
         val ec = resolveEnumReceiver(m.receiver)
         if (ec != null) {
-            checker.checkTopAccess(ec.fileId, ec.isPrivate, ec.name, m.receiver.loc)
+            checker.packages.checkTopAccess(ec.fileId, ec.isPrivate, ec.name, m.receiver.loc)
             m.receiver.type = ec.type
             if (m.safe) {
                 val what = if (ec.isEnum) "enum class" else "enum"

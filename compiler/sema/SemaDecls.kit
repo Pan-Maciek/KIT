@@ -196,7 +196,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             var gt: SemType? = null
             val tn = gd.typeNode
             if (tn != null) {
-                val rt = checker.resolveType(tn)
+                val rt = checker.typeRes.resolveType(tn)
                 if (rt.isUnit() || rt.isNothing()) {
                     checker.error(tn.loc, "properties of type ${rt.name()} are not supported")
                     gt = tc.errorT
@@ -332,7 +332,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             fn.typeEnv = owner.typeEnv
         }
         for (p in decl.params) {
-            var t = if (p.inferred) tc.errorT else checker.resolveType(p.typeNode)  // inferred: set when it is known
+            var t = if (p.inferred) tc.errorT else checker.typeRes.resolveType(p.typeNode)  // inferred: set when it is known
             if (t.isUnit() || t.isNothing()) {
                 checker.error(p.typeNode.loc, "parameters of type ${t.name()} are not supported")
                 t = tc.errorT
@@ -341,7 +341,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         }
         val rt = decl.retType
         if (rt != null) {
-            fn.ret = checker.resolveType(rt)
+            fn.ret = checker.typeRes.resolveType(rt)
             if (rt.isFallible() && !inst) checker.errorChecks.declare(fn, decl, rt)
         }
         else if (!decl.exprBody || decl.isExternal || decl.isAbstract) fn.ret = tc.unitT
@@ -452,7 +452,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         val generic = !decl.typeParams.isEmpty()
         val pnames = HashSet<String>()
         for (param in decl.params) {
-            var t = checker.resolveType(param.typeNode)
+            var t = checker.typeRes.resolveType(param.typeNode)
             if (t.isUnit() || t.isNothing()) {
                 checker.error(param.typeNode.loc, "parameters of type ${t.name()} are not supported")
                 t = tc.errorT
@@ -485,7 +485,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         if (decl.isStruct) checkStructMembers(c)
         val backing = decl.packedBacking
         if (backing != null) {
-            val t = checker.resolveType(backing)
+            val t = checker.typeRes.resolveType(backing)
             val width = if (t is WidthType || !t.isUnsigned()) 0 else packedFieldWidth(t)
             c.packedBackingBits = if (width == 0) -1 else width
             if (width == 0 && !t.isError()) checker.error(backing.loc,
@@ -518,7 +518,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             }
             val pnames = HashSet<String>()
             for (param in decl.params) {
-                var t = checker.resolveType(param.typeNode)
+                var t = checker.typeRes.resolveType(param.typeNode)
                 if (t.isUnit() || t.isNothing()) {
                     checker.error(param.typeNode.loc, "parameters of type ${t.name()} are not supported")
                     t = tc.errorT
@@ -542,7 +542,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 var t: SemType? = null
                 val ptn = pd.typeNode
                 if (ptn != null) {
-                    val rt = checker.resolveType(ptn)
+                    val rt = checker.typeRes.resolveType(ptn)
                     if (rt.isUnit() || rt.isNothing()) {
                         checker.error(ptn.loc, "properties of type ${rt.name()} are not supported")
                         t = tc.errorT

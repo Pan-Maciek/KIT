@@ -47,7 +47,7 @@ class ConstructorChecker(val body: BodyChecker) {
     // The class (or generic class) an expression in front of `.name(...)` names, or null if it is a value.
     internal fun resolveClassRef(recv: Expr): ClassRef? {
         if (recv is TypeRefExpr) {
-            val t = checker.resolveType(recv.typeNode)
+            val t = checker.typeRes.resolveType(recv.typeNode)
             if (t.isError()) return (null, null, true)
             val c = checker.classOf(tc.nonNull(t))
             if (c == null || recv.typeNode.nullable || t is ParamType) {
@@ -64,7 +64,7 @@ class ConstructorChecker(val body: BodyChecker) {
             if (scopes.peekLocal(recv.name) != null) return null
             val cc = scopes.memberScope()
             if (cc != null && checker.members.findProp(cc, recv.name) != null) return null
-            return classNamed(checker.topKey(recv.name, recv.loc), recv.loc)
+            return classNamed(checker.packages.topKey(recv.name, recv.loc), recv.loc)
         }
         if (recv is MemberExpr && !recv.safe && body.names.isPackageRef(recv.receiver)) {
             return classNamed("${body.names.dottedPath(recv.receiver)}.${recv.name}", recv.loc)
@@ -77,12 +77,12 @@ class ConstructorChecker(val body: BodyChecker) {
         val c = checker.topLevel.classes[key]
         if (c != null) {
             if (c.isInterface || c.isEnum || c.isObject()) return null
-            checker.checkTopAccess(c.fileId, c.isPrivate, c.name, loc)
+            checker.packages.checkTopAccess(c.fileId, c.isPrivate, c.name, loc)
             return (c, null, false)
         }
         val g = checker.topLevel.genericClasses[key]
         if (g != null && !g.isTrait) {
-            checker.checkTopAccess(g.loc.fileId, g.isPrivate, g.name, loc)
+            checker.packages.checkTopAccess(g.loc.fileId, g.isPrivate, g.name, loc)
             return (null, g, false)
         }
         return null
@@ -161,7 +161,7 @@ class ConstructorChecker(val body: BodyChecker) {
         val tr = body.genericCall.resolveOrInferTypeArgs(body, name, loc, tpl.typeParams, pnodes, null, tpl, typeArgs,
             args, expected, null, null)
         val targs = tr.args ?: return null
-        val inst = checker.instantiateClass(tpl, targs, loc) ?: return null
+        val inst = checker.instantiation.instantiateClass(tpl, targs, loc) ?: return null
         if (pick == null) return chooseIn(inst, name, args, loc)
         val set = inst.ctorFunsByName[name]
         if (set != null) for (f in set) if (f.decl === pick.decl) return (f, tr.argsChecked)
@@ -304,7 +304,7 @@ class ConstructorChecker(val body: BodyChecker) {
                 checkFieldValues(e)
                 return tc.errorT
             }
-            val inst = checker.instantiateClass(tpl, targs, e.loc)
+            val inst = checker.instantiation.instantiateClass(tpl, targs, e.loc)
             if (inst == null) {
                 checkFieldValues(e)
                 return tc.errorT
@@ -588,7 +588,7 @@ class ConstructorChecker(val body: BodyChecker) {
             checker.error(v.nameLoc, "'ImmutableArray' takes one type argument")
             ok = false
         } else if (written.size() == 1) {
-            val w = checker.resolveType(written[0])
+            val w = checker.typeRes.resolveType(written[0])
             if (!w.isError() && w !== at.elem) {
                 checker.error(written[0].loc, "the field holds ${at.elem.name()}, not ${w.name()}")
                 ok = false

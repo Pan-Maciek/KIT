@@ -53,7 +53,7 @@ class NumericEnums(val checker: Checker) {
         var backing = tc.ulongT
         val node = syntax.backing
         if (node != null) {
-            val t = checker.resolveType(node)
+            val t = checker.typeRes.resolveType(node)
             explicit = if (t.isInteger() && (!syntax.isFlags || t.isUnsigned())) t.integerBits() else 0
             if (explicit != 0) backing = t
             else if (!t.isError()) checker.error(node.loc,

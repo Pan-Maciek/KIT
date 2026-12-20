@@ -74,7 +74,7 @@ class TupleChecker(val body: BodyChecker) {
         if (named) fields.addAll(e.names)
         else for (i in 0..<e.elems.size()) fields.add("_$i")
         val tpl = checker.topLevel.genericClasses[tupleClassName(fields, named)]!!
-        val c = checker.instantiateClass(tpl, types, e.loc) ?: return tc.errorT
+        val c = checker.instantiation.instantiateClass(tpl, types, e.loc) ?: return tc.errorT
         buildTuple(e, c)
         return c.type
     }

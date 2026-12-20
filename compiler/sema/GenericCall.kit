@@ -39,8 +39,8 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
             val out = ArrayList<SemType>()
             for (i in 0..<explicitTypeArgs.size()) {
                 val ta = explicitTypeArgs[i]
-                val t = checker.resolveType(ta)
-                if (!checker.checkTypeArgValid(t, ta.loc) ||
+                val t = checker.typeRes.resolveType(ta)
+                if (!checker.instantiation.checkTypeArgValid(t, ta.loc) ||
                     !checker.instantiation.checkErrorArg(typeParams[i], t, ta.loc)) {
                     for (a in callArgs) body.checkExpr(a)
                     return (null, true)
@@ -145,7 +145,7 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
                 checker.error(callLoc, "cannot infer type argument for '${tp.name}' in '$calleeName'")
                 return (null, argsChecked)
             }
-            if (!checker.checkTypeArgValid(t, callLoc)) return (null, argsChecked)
+            if (!checker.instantiation.checkTypeArgValid(t, callLoc)) return (null, argsChecked)
             if (!checker.instantiation.checkErrorArg(tp, t, callLoc)) return (null, argsChecked)
             out.add(checker.instantiation.typeArg(tp, t))
         }
@@ -273,7 +273,7 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
         val tr = resolveOrInferTypeArgs(body, tpl.name, loc, tpl.typeParams, pnodes, tpl.retType, null, typeArgs, args,
             expected, env, done)
         val targs = tr.args ?: return null
-        val fn = checker.instantiateFun(tpl, owner, targs, loc) ?: return null
+        val fn = checker.instantiation.instantiateFun(tpl, owner, targs, loc) ?: return null
         if (done == null) return (fn, tr.argsChecked)
         if (!tr.argsChecked) {
             for (i in 0..<args.size()) if (!done[i]) body.checkExpr(args[i], fn.params[i].type)

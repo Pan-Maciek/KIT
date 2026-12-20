@@ -67,7 +67,7 @@ class LambdaChecker(val body: BodyChecker) {
                 var pt = tc.errorT
                 val tn = lp.typeNode
                 if (tn != null) {
-                    pt = checker.resolveType(tn)
+                    pt = checker.typeRes.resolveType(tn)
                     if (pt.isUnit() || pt.isNothing()) {
                         checker.error(tn.loc, "parameters of type ${pt.name()} are not supported")
                         pt = tc.errorT

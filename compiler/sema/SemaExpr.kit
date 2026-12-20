@@ -336,7 +336,7 @@ class ExprChecker(val body: BodyChecker) {
     internal fun checkIs(e: IsExpr): SemType {
         val ot = checkBoxOperand(e.operand)
         e.mutates = e.operand.mutates
-        val tt = checker.resolveTestType(e.target, ot)
+        val tt = checker.typeRes.resolveTestType(e.target, ot)
         e.targetType = tt
         val p = checkTypeTest("is", e.loc, e.target.loc, ot, tt)
         if (p != null) return p
@@ -351,7 +351,7 @@ class ExprChecker(val body: BodyChecker) {
         var ot = st
         val v0 = localOf(e.operand)
         if (v0 != null && !st.nullable && checker.relations.boxes(st, v0.type)) ot = v0.type
-        val tt = checker.resolveTestType(e.target, ot)
+        val tt = checker.typeRes.resolveTestType(e.target, ot)
         e.targetType = tt
         // A statically known integer, also by a smart cast, has no box to test: convert its value.
         if (st.isInteger() && tt.isInteger()) return integerCast(e, tt)
@@ -375,7 +375,7 @@ class ExprChecker(val body: BodyChecker) {
     private fun checkWidthCast(e: CastExpr): SemType {
         val ot = body.checkExpr(e.operand)
         e.mutates = e.operand.mutates
-        val tt = checker.resolveType(e.target)
+        val tt = checker.typeRes.resolveType(e.target)
         e.targetType = tt
         val p = body.binaryRules.poisonedPair(ot, tt)
         if (p != null) return p

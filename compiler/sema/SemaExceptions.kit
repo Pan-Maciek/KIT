@@ -77,7 +77,7 @@ internal class ExceptionChecker(private val body: BodyChecker) {
 
     // The type a `catch` clause binds: a non-generic subclass of Exception that no earlier one takes.
     private fun clauseType(clause: CatchClause, earlier: ArrayList<ClassSym>): SemType {
-        val t = checker.resolveType(clause.typeNode)
+        val t = checker.typeRes.resolveType(clause.typeNode)
         if (t.isError()) return t
         if (isErrorType(t)) {
             checker.error(clause.typeNode.loc, "'catch (...)' takes exceptions, not the error type ${t.name()}: " +

@@ -528,7 +528,7 @@ class BodyChecker {
         if (pt != null) return pt
         if (p.owner.isInstance()) {
             val dp = p.owner.genericDef!!.propsByName[p.name] ?: return tc.errorT
-            val t = checker.substFor(p.owner, ensureType(dp, loc), loc)
+            val t = checker.instantiation.substFor(p.owner, ensureType(dp, loc), loc)
             p.type = t
             return t
         }
@@ -553,7 +553,7 @@ class BodyChecker {
         val r = fn.ret
         if (r != null) return r
         if (fn.isInstance) {
-            val t = checker.substFor(fn, ensureReturnType(fn.definition(), loc), loc)
+            val t = checker.instantiation.substFor(fn, ensureReturnType(fn.definition(), loc), loc)
             fn.ret = t
             return t
         }

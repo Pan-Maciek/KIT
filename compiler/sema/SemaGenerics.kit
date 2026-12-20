@@ -136,7 +136,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         for (i in 0..<params.size()) {
             val bound = params[i].bound ?: continue
             val saved = checker.context.enterSuppression(true)
-            val bt = checker.resolveType(bound)
+            val bt = checker.typeRes.resolveType(bound)
             checker.context.leave(saved)
             if (!bt.isError() && !checker.relations.assignable(args[i], bt)) {
                 checker.error(useLoc, "type argument ${args[i].name()} does not satisfy upper bound ${bt.name()}")
@@ -262,7 +262,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
     internal fun resolveBounds(tps: ArrayList<TypeParamSym>) {
         for (tp in tps) {
             val bn = tp.boundNode ?: continue
-            val bt = checker.resolveType(bn)
+            val bt = checker.typeRes.resolveType(bn)
             if (bt.isKind(SemTypeKind.Any)) checker.error(bn.loc, "'Any' is not supported as a bound yet")
             if (bt.isKind(SemTypeKind.Class) && !bt.nullable) tp.bound = bt
         }

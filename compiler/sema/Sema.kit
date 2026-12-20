@@ -4,7 +4,6 @@
 // tables and coordinates the passes. Each run creates a BodyChecker for
 // function bodies and initializers.
 
-import kit.collection.*
 import kit.core.*
 
 class Checker {
@@ -124,43 +123,6 @@ class Checker {
 
     fun newVar(name: String, type: SemType, isVal: Boolean, loc: SourceLoc): VarSym =
         VarSym(prog.allocId(), name, type, isVal, loc)
-
-    // --- Names and visibility ---
-
-    fun checkTopAccess(declFile: Int, isPrivate: Boolean, name: String, loc: SourceLoc) {
-        packages.checkTopAccess(declFile, isPrivate, name, loc)
-    }
-
-    fun topKey(name: String, loc: SourceLoc): String = packages.topKey(name, loc)
-
-    // --- Types ---
-
-    fun resolveType(tn: TypeNode): SemType = typeRes.resolveType(tn)
-
-    fun resolveErrorType(tn: TypeNode): SemType = typeRes.resolveErrorType(tn)
-
-    fun resolveTestType(tn: TypeNode, subject: SemType?): SemType = typeRes.resolveTestType(tn, subject)
-
-    fun bindFromSupertypes(pat: ClassSym, act: ClassSym, binds: HashMap<TypeParamSym, SemType>): Boolean =
-        typeRes.bindFromSupertypes(pat, act, binds)
-
-    // --- Generics ---
-
-    fun checkTypeArgValid(t: SemType, loc: SourceLoc): Boolean = instantiation.checkTypeArgValid(t, loc)
-
-    fun instantiateClass(tpl: ClassDecl, args: ArrayList<SemType>, useLoc: SourceLoc): ClassSym? =
-        instantiation.instantiateClass(tpl, args, useLoc)
-
-    fun instantiateFun(tpl: FunDecl, owner: ClassSym?, args: ArrayList<SemType>, useLoc: SourceLoc): FunSym? =
-        instantiation.instantiateFun(tpl, owner, args, useLoc)
-
-    fun substFor(c: ClassSym, t: SemType, loc: SourceLoc): SemType = instantiation.substFor(c, t, loc)
-
-    fun substFor(fn: FunSym, t: SemType, loc: SourceLoc): SemType = instantiation.substFor(fn, t, loc)
-
-    // --- Equality ---
-
-    fun equalityOf(lb: SemType, rb: SemType): Equality? = overrides.equalityOf(lb, rb)
 }
 
 fun checkProgram(program: Program, diags: Diagnostics): Boolean =

@@ -49,7 +49,7 @@ class GenericTypeInference(val checker: Checker) {
             if (v != null) env[k] = v
         }
         val state = checker.context.enter(env, true)
-        val t = checker.resolveType(tn)
+        val t = checker.typeRes.resolveType(tn)
         checker.context.leave(state)
         return if (t.isError()) null else t
     }
@@ -189,7 +189,7 @@ class GenericTypeInference(val checker: Checker) {
             return
         }
         for (st in tpl.supertypes) {
-            val stKey = checker.topKey(st.name, st.loc)
+            val stKey = checker.packages.topKey(st.name, st.loc)
             if (stKey == expTpl.name && st.typeArgs.size() <= expCls.typeArgs.size()) {
                 for (i in 0..<st.typeArgs.size()) {
                     unifyTypePattern(st.typeArgs[i], expCls.typeArgs[i], tpNames, null, inferred)

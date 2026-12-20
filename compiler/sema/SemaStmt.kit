@@ -142,7 +142,7 @@ class StmtChecker(val body: BodyChecker) {
 
     internal fun checkVarDecl(v: VarDeclStmt) {
         val tn = v.typeNode
-        val declared = if (tn != null) checker.resolveType(tn) else null
+        val declared = if (tn != null) checker.typeRes.resolveType(tn) else null
         val t = body.checkExpr(v.init, declared)
         val varType = if (declared != null) {
             body.require(v.init, declared)
@@ -236,7 +236,7 @@ class StmtChecker(val body: BodyChecker) {
         }
         val vt = f.varType
         if (vt != null) {
-            val declared = checker.resolveType(vt)
+            val declared = checker.typeRes.resolveType(vt)
             if (body.binaryRules.poisonedPair(declared, elem) == null && declared !== elem) {
                 checker.error(vt.loc, "loop variable type ${declared.name()} does not match ${elem.name()}")
             }

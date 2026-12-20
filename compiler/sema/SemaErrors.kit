@@ -128,7 +128,7 @@ class ErrorChecker(val checker: Checker) {
         }
         val en = rt.errors
         if (en != null) {
-            val t = checker.resolveErrorType(en)
+            val t = checker.typeRes.resolveErrorType(en)
             fn.errors = FunErrors(if (t.isError()) rootType() else t)
             return
         }

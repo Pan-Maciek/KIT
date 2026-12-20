@@ -36,7 +36,7 @@ class InstanceTable {
 }
 
 // The top-level declarations of the program, by qualified name (a simple name
-// is qualified by Checker.topKey). Filled while declaring; read after.
+// is qualified by PackageResolver.topKey). Filled while declaring; read after.
 class TopLevelNames {
     val aliases = HashMap<String, AliasSym>()
     val funs = HashMap<String, FunSym>()
