@@ -221,10 +221,7 @@ class ErrorChecker(val checker: Checker) {
         val op = e.operand
         val isCall = op is CallExpr || op is MemberCallExpr || op is InvokeExpr
         val hint = if (expected != null && e.kind == TryKind.OrNull) tc.nonNull(expected) else expected
-        val saved = body.consumed
-        body.consumed = if (isCall) op else null
-        val t = body.checkExpr(op, hint)
-        body.consumed = saved
+        val t = if (isCall) body.checkHandledCall(op, hint) else body.checkExpr(op, hint)
         e.mutates = op.mutates
         val callee = if (isCall) calleeOf(op) else null
         val handler = e.handler

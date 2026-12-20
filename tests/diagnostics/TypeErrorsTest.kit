@@ -13,7 +13,9 @@ fun typeErrorIntPlusLong() {
         "operator '<' cannot be applied to Int and Double"
     )
     assertRejects("fun main(a: Long): Int = a", "type mismatch: expected Int, found Long")
-    assertRejects("fun f() { val x: Double = 1 }", "type mismatch: expected Double, found Int")
+    val errors = compileErr("fun f() { val y = 1 + 2.0; val x: Double = 1 }")
+    assertThat(errors).contains("type mismatch: expected Double, found Int")
+    assertThat(countOf(errors, "error:")).isEqualTo(1)
     assertRejects("fun f(b: Boolean) = b + 1", "operator '+' cannot be applied to Boolean and Int")
     assertRejects("fun f(a: Int, b: Long) = a == b", "operator '==' cannot be applied to Int and Long")
 }

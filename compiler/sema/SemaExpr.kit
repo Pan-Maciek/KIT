@@ -9,8 +9,6 @@ class ExprChecker(val body: BodyChecker) {
     private val checker: Checker = body.checker
     private val tc: TypeContext = body.checker.prog.types
     private val scopes: BodyScopes = body.scopes
-    // Set while a plain integer literal is checked against a Double operand.
-    private var allowIntToDouble = false
 
     internal fun localOf(e: Expr): VarSym? = if (e is NameExpr) e.sym else null
 
@@ -30,10 +28,7 @@ class ExprChecker(val body: BodyChecker) {
 
     internal fun checkLiteralOperand(e: Expr, other: SemType?): SemType {
         if (isPlainIntLit(e) && other != null && other.isKind(SemTypeKind.Double)) {
-            allowIntToDouble = true
-            val t = body.checkExpr(e, other)
-            allowIntToDouble = false
-            return t
+            return body.checkDoubleOperand(e, other)
         }
         // `IntN?` types a literal too: unlike `Int`, no other literal type compares with it.
         val hint = if (other != null && (other.isNumeric() || other.isNarrowInt() || other is WidthType ||
@@ -56,7 +51,7 @@ class ExprChecker(val body: BodyChecker) {
         return (lt, rt)
     }
 
-    internal fun checkIntLit(lit: IntLitExpr, nullableExpected: SemType?): SemType {
+    internal fun checkIntLit(lit: IntLitExpr, nullableExpected: SemType?, doubleOperand: Boolean): SemType {
         val mag = lit.magnitude.toULong()
         val expected = if (nullableExpected != null) tc.nonNull(nullableExpected) else null
         if (expected is WidthType && !lit.longSuffix && (!lit.unsignedSuffix || expected.isUnsigned()))
@@ -71,7 +66,7 @@ class ExprChecker(val body: BodyChecker) {
             return if (mag > tc.uintT.integerMax()) tc.ulongT else tc.uintT
         }
         if (lit.longSuffix) return sizedIntLit(lit, tc.longT)
-        if (expected != null && expected.isKind(SemTypeKind.Double) && allowIntToDouble) return tc.doubleT
+        if (expected != null && expected.isKind(SemTypeKind.Double) && doubleOperand) return tc.doubleT
         if (expected != null && expected.isInteger()) return sizedIntLit(lit, expected)
         return if (tc.intT.fitsInteger(mag, lit.negative)) tc.intT else sizedIntLit(lit, tc.longT)
     }
@@ -437,17 +432,6 @@ class ExprChecker(val body: BodyChecker) {
         }
         r.type = if (isRangeElem(elem)) tc.rangeOf(elem) else elem
         return elem
-    }
-
-    // Inferring a declaration's type does not take the conversion of the use site.
-    fun suspendIntToDouble(): Boolean {
-        val saved = allowIntToDouble
-        allowIntToDouble = false
-        return saved
-    }
-
-    fun restoreIntToDouble(saved: Boolean) {
-        allowIntToDouble = saved
     }
 }
 

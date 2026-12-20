@@ -31,6 +31,19 @@ runs the source-language cases. Put new rejected-source (diagnostic) cases in
 [tests/diagnostics](../tests/diagnostics/) as `assertRejects(source, message)`; run them with
 `ctest --test-dir build -R '^diagnostics$'`.
 
+## Checking bodies and expressions
+
+[BodyChecker](../compiler/sema/SemaBody.kit) enters a fresh [FnState](../compiler/sema/SemaFlow.kit)
+for each independent body or initializer, including those checked on demand during inference.
+`leaveContext` reports pending inline array uses and restores the caller's semantic and function state.
+Use `FnState.nested` for lexical checks such as a lambda inside an enum entry argument.
+They share pending inline uses and inherit the active enum entry.
+
+Keep rules for a single expression in `ExprMode`. For example, `checkDoubleOperand` permits
+an integer literal where an operand expects a Double, and `checkHandledCall` lets the caller
+handle a fallible call. A package-qualified call keeps that decision when rewritten.
+Its arguments are checked independently.
+
 ## Operator functions
 
 [SemaOperators](../compiler/sema/SemaOperators.kit) has the allowed names (`checkOperatorDecl`)

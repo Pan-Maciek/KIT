@@ -184,8 +184,9 @@ class NameChecker(val body: BodyChecker) {
     // An enum's entries are built one at a time, in order: inside its initializer only what is built can be named.
     private fun checkEnumReady(ec: ClassSym, ref: EnumRef, m: MemberExpr) {
         var bad = false
-        if (body.enumArgsOf === ec) {
-            bad = ref.isEntries() || ref.ordinal >= body.enumArgsOrdinal
+        val entry = scopes.fnState().enumEntry
+        if (entry != null && entry.owner === ec) {
+            bad = ref.isEntries() || ref.ordinal >= entry.ordinal
         } else {
             bad = scopes.fnState().lambda == null && scopes.constructing() === ec
         }

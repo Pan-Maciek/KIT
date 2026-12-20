@@ -25,7 +25,7 @@ class LambdaChecker(val body: BodyChecker) {
         inferErrors: Boolean
     ): SemType {
         val saved = scopes.fnState()
-        val st = FnState(saved.fn)
+        val st = FnState.nested(saved.fn, saved)
         st.parent = saved
         st.lambda = lam
         st.expectedRet = expRet

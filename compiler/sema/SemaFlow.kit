@@ -157,7 +157,18 @@ class Facts {
 
 type Flow = (t: Facts, f: Facts)  // facts if true, if false
 
-class FnState(val fn: FunSym?) {
+class FnState {
+    val fn: FunSym?
+    val inlineRefs: ArrayList<Expr>
+    var enumEntry: EnumRef? = null
+
+    constructor fun new(fn: FunSym?): FnState = FnState { fn, inlineRefs = ArrayList<Expr>() }
+
+    // Lexically nested checks share pending inline uses and enum readiness.
+    // Only lambdas link their scopes to the enclosing function for captures.
+    constructor fun nested(fn: FunSym?, outer: FnState): FnState =
+        FnState { fn, inlineRefs = outer.inlineRefs, enumEntry = outer.enumEntry }
+
     val scopes = ArrayList<HashMap<String, VarSym>>()
     val loops = ArrayList<LoopInfo>()
     var facts = Facts()

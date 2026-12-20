@@ -73,3 +73,18 @@ fun enumPropertiesMethodsAndInit() {
     if (Op.Sub.describe() == "Sub(-)" && Op.Add.hits == 15 && Op.entries[2] === Op.Mul) ok += 8
     assertThat(ok).isEqualTo(15)
 }
+
+// Inferring the helper's return type while checking First must not treat the
+// helper as part of First's argument expression.
+private enum class Step(val value: Int) {
+    First(stepValue(false)),
+    Second(2)
+}
+
+private fun stepValue(read: Boolean) = if (read) Step.Second.value else 1
+
+@Test
+fun inferredHelperInEnumArgument() {
+    assertThat(Step.First.value).isEqualTo(1)
+    assertThat(stepValue(true)).isEqualTo(2)
+}

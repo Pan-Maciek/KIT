@@ -5,6 +5,9 @@ import kit.core.*
 
 private val kMaxInferDepth = 64
 
+// Applies only to this expression. Its children start in ordinary mode.
+private enum class ExprMode { Ordinary, PackedArgument, HandledCall, DoubleOperand }
+
 // Checks the code of function bodies and initializers: statements, expressions,
 // calls and smart casts. Declarations, types and generics are Checker's.
 //
@@ -66,20 +69,11 @@ class BodyChecker {
         return b
     }
 
-    // The call the enclosing `try` consumes.
-    internal var consumed: Expr? = null
-    // Uses of `inline` properties not yet seen as the receiver of one of the few accesses allowed.
-    private var inlineRefs = ArrayList<Expr>()
-
     private fun error(loc: SourceLoc, msg: String) {
         checker.error(loc, msg)
     }
 
     // --- Bodies and initializers ---
-
-    // While the arguments of an enum entry are checked: its enum and ordinal.
-    internal var enumArgsOf: ClassSym? = null
-    internal var enumArgsOrdinal = 0
 
     fun checkEnumEntries() {
         for (c in prog.classes) {
@@ -87,46 +81,28 @@ class BodyChecker {
             val ctor = c.ctor!!
             for (i in 0..<c.decl.enumEntries.size()) {
                 val entry = c.decl.enumEntries[i]
-                enumArgsOf = c
-                enumArgsOrdinal = i
                 val st = FnState(null)
-                val saved = scopes.enter(st)
+                st.enumEntry = EnumRef(c, i, entry.loc)
+                val ctx = enterContext(c.typeEnv, st)
                 scopes.pushScope()
                 calls.checkArgsList(entry.loc, entry.args, ctor.params, c.name, c.type)
                 scopes.popScope()
-                scopes.leave(saved)
-                enumArgsOf = null
+                leaveContext(ctx)
             }
         }
     }
 
     // --- Re-entry ---
 
-    // Starts checking another body or initializer with typeEnv `env` and function state `st`, even in the middle of an
-    // expression: diagnostics are no longer suppressed, int-to-double conversion is off, and `fresh` also gives it its
-    // own `try` consumption and `inline` references. Pair with `leaveContext`, which restores everything saved here.
-    private fun enterContext(env: HashMap<String, SemType>, st: FnState, fresh: Boolean): CheckContext {
-        val ctx = CheckContext(checker.context.enter(env, false), scopes.enter(st), consumed, inlineRefs,
-            exprs.suspendIntToDouble(), enumArgsOf, enumArgsOrdinal)
-        if (fresh) {
-            consumed = null
-            inlineRefs = ArrayList<Expr>()
-        }
-        return ctx
-    }
-
-    // The `inline` property uses of the context just ending that were never allowed.
-    private fun reportInlineRefs() {
-        for (r in inlineRefs) error(startOf(r), "an 'inline' property can only be indexed, iterated, or asked for " +
-            "its 'size', 'lastIndex' or 'indices'; it cannot be used as a value")
-    }
+    // A declaration reached through inference has its own body, even mid-expression.
+    private fun enterContext(env: HashMap<String, SemType>, st: FnState): CheckContext =
+        CheckContext(checker.context.enter(env, false), scopes.enter(st))
 
     private fun leaveContext(ctx: CheckContext) {
-        enumArgsOrdinal = ctx.enumArgsOrdinal
-        enumArgsOf = ctx.enumArgsOf
-        exprs.restoreIntToDouble(ctx.intToDouble)
-        inlineRefs = ctx.inlineRefs
-        consumed = ctx.consumed
+        for (r in scopes.fnState().inlineRefs) {
+            error(startOf(r), "an 'inline' property can only be indexed, iterated, or asked for " +
+                "its 'size', 'lastIndex' or 'indices'; it cannot be used as a value")
+        }
         scopes.leave(ctx.fnState)
         checker.context.leave(ctx.sema)
     }
@@ -135,7 +111,7 @@ class BodyChecker {
         g.state = CheckState.InProgress
         val st = FnState(null)
         st.globalInitialized = g.index
-        val ctx = enterContext(HashMap<String, SemType>(), st, false)
+        val ctx = enterContext(HashMap<String, SemType>(), st)
         scopes.pushScope()
         val gd = g.decl!!
         val declared = if (gd.typeNode != null) g.type else null
@@ -175,7 +151,7 @@ class BodyChecker {
         val env = if (!fn.typeEnv.isEmpty()) fn.typeEnv else if (own != null) own.typeEnv else HashMap<String, SemType>()
         val st = FnState(fn)
         if (!fn.isCtor) st.errs = fn.errorSig()
-        val ctx = enterContext(env, st, true)
+        val ctx = enterContext(env, st)
         scopes.pushScope()
         if (fn.isCtor) {
             checkCtorBody(fn)
@@ -204,7 +180,6 @@ class BodyChecker {
             }
         }
         scopes.popScope()
-        reportInlineRefs()
         leaveContext(ctx)
         fn.state = CheckState.Done
     }
@@ -232,10 +207,11 @@ class BodyChecker {
 
     // `e` names an `inline` property: it must be the receiver of an allowed access (see allowInlineRef).
     internal fun noteInlineRef(e: Expr, prop: PropSym) {
-        if (prop.isInline()) inlineRefs.add(e)
+        if (prop.isInline()) scopes.fnState().inlineRefs.add(e)
     }
 
     internal fun allowInlineRef(e: Expr) {
+        val inlineRefs = scopes.fnState().inlineRefs
         var i = 0
         while (i < inlineRefs.size()) {
             if (inlineRefs[i] === e) {
@@ -251,7 +227,7 @@ class BodyChecker {
     // `locals`, which are the parameters of the constructor or trait and the fields declared before this one, as the
     // plain values they were initialized to. An `inline` field's is `Array<T>(n)` or `Array<T>(n) { i -> ... }`.
     private fun checkFieldInit(c: ClassSym, pd: PropertyDecl, ps: PropSym, init: Expr, locals: ArrayList<VarSym>) {
-        val st = FnState(null)  // each initializer has a state of its own
+        val st = FnState.nested(null, scopes.fnState())
         st.constructing = c
         val saved = scopes.enter(st)
         scopes.pushScope()
@@ -294,7 +270,7 @@ class BodyChecker {
     internal fun checkDefaults(c: ClassSym) {
         if (c.defaultsState != CheckState.Pending) return
         c.defaultsState = CheckState.InProgress
-        val ctx = enterContext(c.typeEnv, FnState(null), true)
+        val ctx = enterContext(c.typeEnv, FnState(null))
         val locals = ArrayList<VarSym>()
         val ctor = c.ctor
         if (ctor != null) locals.addAll(ctor.params)
@@ -332,7 +308,6 @@ class BodyChecker {
             }
         }
         for (p in c.props) if (p.type == null && !hasInferredGetter(p)) p.type = tc.errorT
-        reportInlineRefs()
         leaveContext(ctx)
         c.defaultsState = CheckState.Done
     }
@@ -343,7 +318,7 @@ class BodyChecker {
         val c = fn.owner!!
         for (t in c.allInterfaces) {
             val targs = c.traitArgs[t] ?: continue
-            val st = FnState(null)
+            val st = FnState.nested(null, scopes.fnState())
             st.constructing = c
             val saved = scopes.enter(st)
             scopes.pushScope()
@@ -407,19 +382,25 @@ class BodyChecker {
     internal fun checkExpr(e: Expr, expected: SemType?): SemType = checkExpr(e, expected, true)
 
     internal fun checkExpr(e: Expr, expected: SemType?, used: Boolean): SemType =
-        checkExpression(e, expected, used, false)
+        checkExpression(e, expected, used, ExprMode.Ordinary)
 
     internal fun checkPackedArgument(e: Expr, expected: SemType?): SemType =
-        checkExpression(e, expected, true, true)
+        checkExpression(e, expected, true, ExprMode.PackedArgument)
 
-    private fun checkExpression(e: Expr, expected: SemType?, used: Boolean, allowNamed: Boolean): SemType {
+    internal fun checkHandledCall(e: Expr, expected: SemType?): SemType =
+        checkExpression(e, expected, true, ExprMode.HandledCall)
+
+    internal fun checkDoubleOperand(e: Expr, expected: SemType): SemType =
+        checkExpression(e, expected, true, ExprMode.DoubleOperand)
+
+    private fun checkExpression(e: Expr, expected: SemType?, used: Boolean, mode: ExprMode): SemType {
         val name = e.argumentName
-        if (name != null && !allowNamed)
+        if (name != null && mode != ExprMode.PackedArgument)
             error(name.loc, "named arguments are only allowed in packed struct constructors")
         e.unboxed = null
         e.adaptFrom = null
         e.isErrorReturn = false
-        var t = checkInner(e, expected, used)
+        var t = checkInner(e, expected, used, mode)
         e.type = t
         // A set of one error that stood in for an error parameter is stored as
         // `Error`; a value read from one is that error, cast where it is lowered.
@@ -432,7 +413,8 @@ class BodyChecker {
             }
         }
         checker.analysis?.checked(e)
-        if (e !== consumed && (e is CallExpr || e is InvokeExpr || (e is MemberCallExpr && e.qualified == null)))
+        if (mode != ExprMode.HandledCall &&
+            (e is CallExpr || e is InvokeExpr || (e is MemberCallExpr && e.qualified == null)))
             checker.errorChecks.checkHandled(e)
         return t
     }
@@ -450,20 +432,19 @@ class BodyChecker {
             return false
         }
         p.packedDefaultState = CheckState.InProgress
-        val ctx = enterContext(c.typeEnv, FnState(null), true)
+        val ctx = enterContext(c.typeEnv, FnState(null))
         scopes.pushScope()
         val want = p.type!!
         checkExpr(init, want)
         require(init, want)
         scopes.popScope()
-        reportInlineRefs()
         leaveContext(ctx)
         p.packedDefaultState = CheckState.Done
         return true
     }
 
-    private fun checkInner(e: Expr, expected: SemType?, used: Boolean): SemType = when (e) {
-        is IntLitExpr -> exprs.checkIntLit(e, expected)
+    private fun checkInner(e: Expr, expected: SemType?, used: Boolean, mode: ExprMode): SemType = when (e) {
+        is IntLitExpr -> exprs.checkIntLit(e, expected, mode == ExprMode.DoubleOperand)
         is DoubleLitExpr -> tc.doubleT
         is BoolLitExpr -> tc.boolT
         is StringLitExpr -> tc.stringT
@@ -495,7 +476,7 @@ class BodyChecker {
         is ChainExpr -> exprs.checkChain(e)
         is IncDecExpr -> assign.checkIncDec(e)
         is CallExpr -> calls.checkCall(e, expected)
-        is MemberCallExpr -> memberCalls.checkMemberCall(e, expected)
+        is MemberCallExpr -> memberCalls.checkMemberCall(e, expected, mode == ExprMode.HandledCall)
         is ObjectLitExpr -> ctors.checkObjectLit(e, expected)
         is TypeRefExpr -> {
             error(e.loc, "a type cannot be used as a value; call one of its constructor functions on it " +

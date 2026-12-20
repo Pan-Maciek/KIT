@@ -80,6 +80,7 @@ fun inlineArrayDiagnostics() {
 fun inlineArrayEscapes() {
     val msg = "can only be indexed, iterated"
     assertRejects(inlineBody("  fun f(): Array<Int> = a"), msg)
+    assertRejects(inlineBody("  fun f(): () -> Array<Int> = { a }"), msg)
     assertRejects(inlineBody("  fun f(): Int { val x = a\n return x[0] }"), msg)
     assertRejects(inlineBody("  fun f(): Int = take(a)\n  fun take(x: Array<Int>): Int = x[0]"), msg)
     assertRejects(inlineBody("  fun f(): Int = this.a.toList().size"), msg)

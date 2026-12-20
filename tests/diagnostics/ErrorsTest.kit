@@ -160,3 +160,16 @@ fun errorsCatchOnAnInfallibleCall() {
     assertThat(err).contains("'catch' needs a call that can fail, and 'f' cannot")
     assertThat(countOf(err, "error:")).isEqualTo(1)
 }
+
+@Test
+fun tryHandlesOnlyTheQualifiedCall() {
+    val errors = compileErr(
+        "package nested\n" +
+            "error object Missing\n" +
+            "fun read(k: Int): Missing!Int = k\n" +
+            "fun outer(k: Int): Missing!Int = k\n" +
+            "fun test() = try? nested.outer(read(1))"
+    )
+    assertThat(errors).contains("'nested.read' can fail")
+    assertThat(countOf(errors, "can fail")).isEqualTo(1)
+}

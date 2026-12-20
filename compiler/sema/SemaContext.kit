@@ -3,18 +3,8 @@
 import kit.collection.*
 import kit.core.*
 
-// What was current when `BodyChecker.enterContext` started checking another body, initializer or default
-// mid-expression (on-demand inference: ensureType, ensureReturnType, ensureChecked). `leaveContext` puts all of it
-// back, so a new field that must survive re-entry is added here and in those two functions only.
-class CheckContext(
-    val sema: SemaState,
-    val fnState: FnState?,
-    val consumed: Expr?,
-    val inlineRefs: ArrayList<Expr>,
-    val intToDouble: Boolean,
-    val enumArgsOf: ClassSym?,
-    val enumArgsOrdinal: Int
-)
+// An independently checked body suspends its caller's semantic and function state.
+class CheckContext(val sema: SemaState, val fnState: FnState?)
 
 // Layout and scope checks only need to report errors under the active suppression policy.
 internal trait ErrorReporter {

@@ -51,3 +51,17 @@ fun objectUseErrors() {
         "'when' expression must be exhaustive"
     )
 }
+
+@Test
+fun enumArgumentRestrictionsSurviveNestedChecks() {
+    val errors = compileErr(
+        "enum class E(val x: Int) { A(helper(false) + E.B.x), B(2) }\n" +
+            "fun helper(read: Boolean) = if (read) E.B.x else 1"
+    )
+    assertThat(errors).contains("t.kit:1:")
+    assertThat(countOf(errors, "'E.B' is not initialized yet")).isEqualTo(1)
+    assertRejects(
+        "enum class E(val f: () -> Int) { A({ E.B.f() }), B({ 2 }) }",
+        "'E.B' is not initialized yet"
+    )
+}
