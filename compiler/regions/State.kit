@@ -416,15 +416,24 @@ fun checkStore(
     return errors
 }
 
-// A store through an unknown/unbounded alias can only be accepted when the
-// stored value has no lifetime dependencies (for example a scalar store).
+// A store through an unknown/unbounded alias may write empty (independent) or
+// fresh `Managed` origins (which need no lexical outlives proof). Unknown
+// (`Opaque`), `Local`, `Input` and `Place` origins are rejected because the
+// destination cannot be bounded. A known-empty destination set is also an error.
 fun checkStoreThrough(
     aliases: AliasSet, origins: OriginSet, relations: RegionRelations
 ): ArrayList<String> {
-    if (!aliases.isUnknown()) return checkStore(origins, aliases.targets(), relations)
+    if (!aliases.isUnknown()) {
+        if (aliases.targets().isEmpty()) {
+            val emptyErrs = ArrayList<String>()
+            emptyErrs.add("store through empty alias target set")
+            return emptyErrs
+        }
+        return checkStore(origins, aliases.targets(), relations)
+    }
     val errors = ArrayList<String>()
-    if (!origins.isEmpty()) {
-        for (origin in origins.list()) {
+    for (origin in origins.list()) {
+        if (!origin.isManaged()) {
             errors.add("unbounded write of lifetime-bearing origin ${origin.render()}")
         }
     }

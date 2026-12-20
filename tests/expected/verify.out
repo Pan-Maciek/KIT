@@ -788,3 +788,235 @@ packed struct 'Packed' field 'flag' is outside the packed storage
 packed struct 'Packed' field 'flag' has invalid bit width 2 for bool
 == packed writable alias
 packed struct 'Packed' field 'flag' overlaps bits with conflicting mutability
+== regions.directByrefReturn.testOnly
+ok
+== regions.directByrefReturn.prodVerifyImage
+function 'id': a function cannot return a byref
+== regions.directByrefReturn.prodVerifyRegions
+function 'id': a function cannot return a byref
+== regions.projectedByrefReturn.accept
+ok
+== regions.projectedByrefReturn.prodReject
+function 'second': a function cannot return a byref
+== regions.projectedByrefReturn.forgedField
+function 'second': inferred results differ: expected {$={place(0)$.0}}, derived {$={place(0)$.1}}
+== regions.localEscape.lyingSummary
+function 'esc', block 'entry', `ret %p`: result $: local origin local(0:0)$ escapes
+function 'esc': inferred results differ: expected {$={input(0)$}}, derived {$={local(0:0)$}}
+== regions.localEscape.copyRefLocal
+function 'copyEsc', block 'entry', `ret %q`: result $: local origin local(0:1)$ escapes
+function 'copyEsc': inferred results differ: expected {$={place(0)$}}, derived {$={local(0:1)$}}
+== regions.declaredBounds.subsetOk
+ok
+== regions.declaredBounds.exceeds
+function 'pick': result $: origin input(0)$ exceeds declared borrows
+== regions.freshOwner.allowed
+ok
+== regions.freshOwner.failsNamedInput
+function 'freshArg': result $: origin managed exceeds declared borrows
+== regions.opaqueOwner.rejected
+function 'loadOpaque': result $: opaque provenance opaque
+== regions.aliasStore.accept
+ok
+== regions.writes.forgedEmpty
+function 'set': summary writes differ: expected writes{}, derived writes{param(0)$.0->{}}
+== regions.writes.wrongPath
+function 'set': summary writes differ: expected writes{param(0)$->{}}, derived writes{param(0)$.0->{}}
+== regions.projectedStore.outlivesOk
+ok
+== regions.projectedStore.missingHelperReq
+function 'storeSecond', block 'entry', `ref.store.t %slot, %v`: store of input(1)$ does not outlive param(0)$.1
+== regions.projectedStore.callerUnmetReq
+function 'caller', block 'entry', `call storeSecond[byref<struct<BoxPair>>, byref<struct<RefBox>>](%a, %b)`: call to 'storeSecond': unmet outlives(input(1)$, param(0)$)
+== regions.readOnly.projectedStore
+function 'roStore', block 'entry', `ref.store.i32 %x, %n`: cannot store through read-only ref %x
+function 'roStore': summary writes differ: expected writes{}, derived writes{param(0)$.0->{}}
+function 'roForward', block 'entry', `call mutWrite[byref<struct<P>>](%p)`: cannot pass read-only ref %p as 'mutable ref' argument 0 to 'mutWrite'
+function 'roForward': summary writes differ: expected writes{}, derived writes{param(0)$.0->{}}
+function 'roRecv', block 'entry', `call mutWrite[byref<struct<P>>](%p)`: cannot pass read-only ref %p as 'mutable ref' argument 0 to 'mutWrite'
+function 'roRecv': summary writes differ: expected writes{}, derived writes{param(0)$.0->{}}
+== regions.readOnly.forwardToMutable
+function 'roStore', block 'entry', `ref.store.i32 %x, %n`: cannot store through read-only ref %x
+function 'roStore': summary writes differ: expected writes{}, derived writes{param(0)$.0->{}}
+function 'roForward', block 'entry', `call mutWrite[byref<struct<P>>](%p)`: cannot pass read-only ref %p as 'mutable ref' argument 0 to 'mutWrite'
+function 'roForward': summary writes differ: expected writes{}, derived writes{param(0)$.0->{}}
+function 'roRecv', block 'entry', `call mutWrite[byref<struct<P>>](%p)`: cannot pass read-only ref %p as 'mutable ref' argument 0 to 'mutWrite'
+function 'roRecv': summary writes differ: expected writes{}, derived writes{param(0)$.0->{}}
+== regions.readOnly.forwardToReceiver
+function 'roStore', block 'entry', `ref.store.i32 %x, %n`: cannot store through read-only ref %x
+function 'roStore': summary writes differ: expected writes{}, derived writes{param(0)$.0->{}}
+function 'roForward', block 'entry', `call mutWrite[byref<struct<P>>](%p)`: cannot pass read-only ref %p as 'receiver' argument 0 to 'mutWrite'
+function 'roForward': summary writes differ: expected writes{}, derived writes{param(0)$.0->{}}
+function 'roRecv', block 'entry', `call mutWrite[byref<struct<P>>](%p)`: cannot pass read-only ref %p as 'receiver' argument 0 to 'mutWrite'
+function 'roRecv': summary writes differ: expected writes{}, derived writes{param(0)$.0->{}}
+== regions.readOnly.shallowHeapWriteOk
+ok
+== regions.storage.inactiveScopeUse
+function 'badStorage', block 's2', `%p = ref.local %a`: register %a belongs to inactive storage scope 1 in scope 2
+== regions.storage.paramNonFrame
+function 'badStorage': parameter %cond must have storage scope Frame(0), got 1
+function 'badStorage', block 'entry', `br %cond, s1, s2`: register %cond belongs to inactive storage scope 1 in scope 0
+== regions.storage.missingRegScopes
+function 'badStorage': region regScopes count (2) does not match register count (4)
+== regions.edges.switchParallelOk
+ok
+== regions.edges.switchArmDropped
+function 'sw': missing region transition for block[0].succ[2]
+== regions.edges.duplicateTransition
+function 'sw': duplicate region transition for block[0].succ[0]
+== regions.edges.extraTransition
+function 'sw': unexpected extra region transition for block[0].succ[99]
+== regions.edges.returnExitDropped
+function 'sw': missing region transition for block[1].ret
+== regions.edges.tryOk
+ok
+== regions.edges.tryOkDropped
+function 'callerTry': missing region transition for block[0].succ[0]
+== regions.edges.tryErrDropped
+function 'callerTry': missing region transition for block[0].succ[1]
+== regions.edges.retErrDropped
+function 'mayFail': missing region transition for block[0].ret.err
+== regions.try.dstReadOnErrEdge
+function 'readDstOnErr', block 'bad', `ret %v`: operand %v may be uninitialized when read
+== regions.edges.uncaughtFaultOk
+ok
+== regions.edges.uncaughtFaultDropped
+function 'uncaught': missing region transition for block[0].fault
+== regions.edges.caughtThrowNoFaultExit
+ok
+== regions.edges.handlerUnwindDropped
+function 'caught': missing region transition for block[1].handler[0]
+== regions.entry.nonEntryBlock
+function 'badEntry': illegal entry into lexical scope 1 at block 2 (entry is block 1)
+== regions.entry.selfLoopBackedge
+function 'selfLoop': illegal edge block[1].succ[0] to entry block 1 of active lexical scope 1
+== regions.entry.validLoopExit
+ok
+== regions.entry.droppedBackedgeExit
+function 'loopDropExit': region transition mismatch for block[2].succ[0]: expected [exit(1)], got []
+== regions.entry.handlerNonAncestor
+function 'badHandlerScope': handler block 2 cannot be the entry block of lexical scope 1
+function 'badHandlerScope': handler 0 unwind edge block[1].handler[0] targets non-ancestor scope 1 from scope 0
+== regions.stale.readAfterLoopExit
+function 'staleAfterLoop', block 'done', `%copy = ref.load.t %outer`: operand %outer may be poisoned when read
+function 'staleAfterLoop', block 'done', `%copy = ref.load.t %outer`: read through alias %outer of invalid or poisoned place local(1:3)$
+== regions.stale.readOnReentry
+function 'staleOnReentry', block 'body', `%copy = ref.load.t %outer`: operand %outer may be poisoned when read
+function 'staleOnReentry', block 'body', `%copy = ref.load.t %outer`: read through alias %outer of invalid or poisoned place local(1:3)$
+== regions.stale.overwriteClearsPoison
+ok
+== regions.handler.stateAfterStoreCatchesLie
+function 'storeBeforeFault': result $: origin input(1)$ exceeds declared borrows
+== regions.handler.stateAfterStoreTruthful
+ok
+== regions.handler.poisonAfterUnwind
+function 'poisonOnUnwind', block 'handle', `%copy = ref.load.t %outer`: operand %outer may be poisoned when read
+function 'poisonOnUnwind', block 'handle', `%copy = ref.load.t %outer`: read through alias %outer of invalid or poisoned place local(1:2)$
+== regions.handler.calleeWritePropagates
+function 'callWriteBeforeCatch': result $: origin input(1)$ exceeds declared borrows
+== regions.recursive.requiresDeclaredBounds
+function 'rec': recursive function 'rec' with scoped/byref result requires declared result bounds
+== regions.recursive.declaredBoundsOk
+ok
+== regions.recursive.lifetimeWriteRejected
+function 'recWrite': recursive function 'recWrite' cannot declare lifetime-bearing writes
+== regions.restrict.externMeta
+function 'ext': extern function cannot have region metadata
+== regions.restrict.missingCalleeMeta
+function 'unannotated': function 'unannotated' requires region metadata
+function 'caller', block 'entry', `call unannotated[byref<struct<P>>](%p)`: call to 'unannotated' requires region metadata on callee
+== regions.missingMeta.uncalledByrefParam
+function 'uncalledByref': function 'uncalledByref' requires region metadata
+== regions.missingMeta.scopedReturn
+function 'retScoped': function 'retScoped' requires region metadata
+== regions.missingMeta.bodyOnlyRefLocal
+function 'bodyOnlyRef': function 'bodyOnlyRef' requires region metadata
+== regions.restrict.scalarRefLocal
+function 'scalarRef', block 'entry', `%p = ref.local %n`: 'ref.local' needs a struct register, got i32
+== regions.restrict.scopedIndirectCall
+function 'viaIface', block 'entry', `call.iface Consumer::take[struct<P>](%c, %s)`: scoped/byref capability cannot cross indirect call 'call.iface'
+== regions.linked.roundTripOk
+ok
+== regions.linked.mutatedReturnCaught
+function 'pickFirst': inferred results differ: expected {$={place(0)$}}, derived {$={place(1)$}}
+== regions.readOnly.returnedDirect
+function 'writeDirect', block 'entry', `ref.store.i32 %fx, %n`: cannot store through read-only ref %fx
+function 'writeProj', block 'entry', `ref.store.i32 %fx, %n`: cannot store through read-only ref %fx
+== regions.readOnly.returnedMutableOk
+ok
+== regions.unknownAlias.knownWriteAndReqOk
+ok
+== regions.unknownAlias.missingKnownReq
+function 'caller', block 'entry', `call helper[byref<i32>, byref<struct<RefBox>>, struct<RefBox>](%elem, %dst, %v)`: call to 'helper': unmet outlives(input(2)$, param(1)$)
+== regions.unknownAlias.forgedOmittedKnownWrite
+function 'caller': summary writes differ: expected writes{}, derived writes{param(1)$->{input(2)$}}
+== regions.faults.refLoadRefOk
+ok
+== regions.faults.refLoadRefDroppedFault
+function 'loadRefNoHandler': missing region transition for block[0].fault
+== regions.faults.refLoadRefDroppedHandler
+function 'loadRefHandled': missing region transition for block[1].handler[0]
+== regions.faults.trapWithoutPanicNoHandler
+ok
+== regions.faults.trapWithPanicNeedsHandler
+function 'trapWithPanic': missing region transition for block[1].handler[0]
+== regions.faults.globalLoadDroppedFault
+function 'readGlob': missing region transition for block[0].fault
+== regions.subtree.overwriteClearsSibling
+ok
+== regions.subtree.noStaleSiblingOrigin
+function 'overwriteSubtree': inferred results differ: expected {$={input(0)$.0.1}}, derived {}
+== regions.multiTarget.preservesComponentPaths
+ok
+== regions.summary.readOnlyReqDestination
+function 'badReqDst': requirement destination param(0)$ requires a writable byref/receiver parameter
+== regions.summary.declaredResultsMismatch
+function 'f11': declared summary results disagree with bounds effective origins
+== regions.summary.inferredWithBounds
+function 'f11': inferred summary cannot carry result bounds
+== regions.summary.scalarWithBounds
+function 'scalarFn': non-scoped scalar result cannot declare result bounds
+== regions.summary.valueOnByref
+function 'badModes': parameter 0 (byref<struct<P>>) is byref and cannot have mode 'value'
+function 'badModes': parameter 1 (i32) has mode 'mutable ref', expected a byref type
+== regions.summary.receiverOnParam1
+function 'badModes': receiver mode is only valid on parameter 0, got parameter 1
+== regions.owner.invalidatedByAliasingWrite
+function 'ownerInvalidated': result $: opaque provenance opaque
+== regions.recursive.ordinaryScalarOk
+ok
+== regions.recursive.managedRefNeedsBounds
+function 'recRef': recursive function 'recRef' with scoped/byref result requires declared result bounds
+== regions.recursive.managedRefDeclaredOk
+ok
+== regions.closures.scopedCaptureRejected
+function 'lam': closure capture 0 cannot have scoped or byref type struct<P>
+function 'mkClos', block 'entry', `%c = closure.new lam[ref](%s)`: scoped/byref value %s cannot be captured by closure
+== regions.closures.capRefOpaque
+function 'lamCap': result $: opaque provenance opaque
+== regions.handWritten.threeLevelAndHandler
+ok
+== regions.handWritten.siblingPopAndPush
+ok
+== regions.handWritten.reversedPopOrderRejected
+function 'sibling': region transition mismatch for block[2].succ[0]: expected [exit(2), exit(1), enter(3)], got [exit(1), exit(2), enter(3)]
+== regions.handWritten.switchParallelTryAndFault
+ok
+== regions.faults.preInstrDstUninitialized
+function 'preInstrFault', block 'handle', `%copy = mov %r`: operand %r may be uninitialized when read
+== regions.try.calleeWriteOnErrEdge
+function 'tryErrWrite': result $: origin input(1)$ exceeds declared borrows
+== regions.handWritten.nestedLoopInOuterScope
+ok
+== regions.gate.nonStructByrefReturn
+function 'retScalarByref': a function cannot return a byref
+== regions.gate.nullableStructByrefReturn
+function 'retNullStructByref': a function cannot return a byref
+== regions.gate.funcTypeByrefReturn
+corrupt image: types: invalid return type in function type 3
+== regions.gate.capturingByrefReturn
+function 'capRetByref': a function cannot return a byref
+== regions.storage.outOfRangeBlockScope
+function 'badMeta': block[1] has out-of-range scope 9
+== regions.storage.handlerExRegInactive
+function 'badMeta': handler 0 exception register %ex belongs to inactive storage scope 1 in scope 0

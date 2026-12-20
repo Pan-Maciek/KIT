@@ -2,7 +2,6 @@
 // registers, CFG/block labels/terminators, and the byref definite assignment dataflow.
 
 import kit.collection.*
-
 import kit.core.*
 
 fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
@@ -19,7 +18,13 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
     checkTypeParams(vc, fn.typeParams, "function")
     checkReceiverParams(vc, fn)
     checkTypeWf(vc, fn.ret, "return value")
-    if (fn.ret is IrByrefType) vc.error("a function cannot return a byref")
+    if (fn.ret is IrByrefType) {
+        val elem = (fn.ret as IrByrefType).elem
+        val allowed =
+            vc.allowByrefReturnsForTest && !fn.isExtern && fn.captures.isEmpty() &&
+                isIrNonNullStruct(elem)
+        if (!allowed) vc.error("a function cannot return a byref")
+    }
 
     for (i in 0..<fn.captures.size()) {
         val ct = fn.captures[i]
@@ -28,7 +33,8 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
         }
         checkTypeWf(vc, ct, "capture $i")
     }
-    if (!fn.captures.isEmpty() && (fn.numParams == 0 || fn.regs.isEmpty() || !isIrUntypedRef(fn.regs[0].type))) {
+    if (!fn.captures.isEmpty() &&
+        (fn.numParams == 0 || fn.regs.isEmpty() || !isIrUntypedRef(fn.regs[0].type))) {
         vc.error("capturing function must take '%env: ref' as its first parameter")
     }
 
@@ -50,9 +56,11 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
     } else if (fn.bindingKind == BindingKind.Intrinsic) {
         val intrinsic = lookupIntrinsic(fn.bindingName)
         if (intrinsic == null) vc.error("unknown intrinsic '${fn.bindingName}'")
-        else if (fn.numParams != 1 || fn.regs.isEmpty() || fn.regs[0].type.render() != intrinsic.parameter ||
-            fn.ret.render() != intrinsic.result)
-            vc.error("intrinsic '${intrinsic.symbol}' requires (${intrinsic.parameter}): ${intrinsic.result}")
+        else if (fn.numParams != 1 || fn.regs.isEmpty() ||
+            fn.regs[0].type.render() != intrinsic.parameter || fn.ret.render() != intrinsic.result)
+            vc.error(
+                "intrinsic '${intrinsic.symbol}' requires (${intrinsic.parameter}): ${intrinsic.result}"
+            )
     }
     if (fn.isExtern) {
         if (fn.fallible) vc.error("extern function cannot be fallible")
@@ -72,9 +80,11 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
         if (hasWidth) vc.error("extern function cannot take or return constrained integers")
         if (!fn.typeParams.isEmpty()) vc.error("extern function cannot be generic")
         if (!fn.captures.isEmpty()) vc.error("extern function cannot have captures")
-        if (fn.regs.size() != fn.numParams) vc.error("extern function cannot declare local registers")
-        if (!fn.blocks.isEmpty() || !fn.calls.isEmpty() || !fn.members.isEmpty() || !fn.globals.isEmpty() ||
-            !fn.typeOps.isEmpty() || !fn.strings.isEmpty() || !fn.switches.isEmpty() || !fn.handlers.isEmpty()) {
+        if (fn.regs.size() != fn.numParams)
+            vc.error("extern function cannot declare local registers")
+        if (!fn.blocks.isEmpty() || !fn.calls.isEmpty() || !fn.members.isEmpty() ||
+            !fn.globals.isEmpty() || !fn.typeOps.isEmpty() || !fn.strings.isEmpty() ||
+            !fn.switches.isEmpty() || !fn.handlers.isEmpty()) {
             vc.error("extern function cannot have a body")
         }
         vc.fn = null
@@ -101,10 +111,12 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
             vc.instr = ins
             val last = i + 1 == b.instrs.size()
             val shape = ins.info.shape
-            val term = isTryCall(ins.op) || shape == Shape.Jmp || shape == Shape.Br ||
-                shape == Shape.Switch || shape == Shape.Ret || shape == Shape.Trap
+            val term =
+                isTryCall(ins.op) || shape == Shape.Jmp || shape == Shape.Br ||
+                    shape == Shape.Switch || shape == Shape.Ret || shape == Shape.Trap
             if (term && !last) vc.error("terminator in the middle of a block")
-            if (!term && last) vc.error("block does not end in a terminator (jmp/br/switch/ret/trap)")
+            if (!term && last)
+                vc.error("block does not end in a terminator (jmp/br/switch/ret/trap)")
             verifyInstr(vc, ins)
         }
     }
@@ -128,7 +140,9 @@ private fun checkHandlers(vc: VerifyContext, fn: ImgFunction) {
     for (i in 0..<fn.handlers.size()) {
         val h = fn.handlers[i]
         if (h.startBlock < 0 || h.startBlock >= h.endBlock || h.endBlock > nblocks) {
-            vc.error("handler $i: invalid block range [${h.startBlock}, ${h.endBlock}) of $nblocks blocks")
+            vc.error(
+                "handler $i: invalid block range [${h.startBlock}, ${h.endBlock}) of $nblocks blocks"
+            )
         }
         if (h.handlerBlock < 0 || h.handlerBlock >= nblocks) {
             vc.error("handler $i: handler block ${h.handlerBlock} out of range")
@@ -141,7 +155,8 @@ private fun checkHandlers(vc: VerifyContext, fn: ImgFunction) {
             continue
         }
         val c = vc.img.classes[cIdx]
-        if (!c.typeParams.isEmpty()) vc.error("handler $i: cannot catch the generic class '${h.catchClass}'")
+        if (!c.typeParams.isEmpty())
+            vc.error("handler $i: cannot catch the generic class '${h.catchClass}'")
         if (!c.typeParams.isEmpty()) continue
         if (h.exReg !in 0..<fn.regs.size()) {
             vc.error("handler $i: exception register out of range")
@@ -149,8 +164,10 @@ private fun checkHandlers(vc: VerifyContext, fn: ImgFunction) {
             val caught = verifyClassSelfType(c)
             val t = fn.regs[h.exReg].type
             if (!isIrUntypedRef(t) && !verifyIsSubtype(vc, caught, t)) {
-                vc.error("handler $i: register %${fn.regs[h.exReg].name} has type ${t.render()}, " +
-                    "which cannot hold a ${caught.render()}")
+                vc.error(
+                    "handler $i: register %${fn.regs[h.exReg].name} has type ${t.render()}, " +
+                        "which cannot hold a ${caught.render()}"
+                )
             }
         }
     }
@@ -179,8 +196,12 @@ private fun checkReceiverParams(vc: VerifyContext, fn: ImgFunction) {
         }
     }
     if (!ok) {
-        val got = if (fn.numParams > 0 && !fn.regs.isEmpty()) fn.regs[0].type.render() else "no parameters"
-        vc.error("'this' type parameters need a first parameter of type ref<C<...>> whose class C declares exactly these type parameters (got $got)")
+        val got =
+            if (fn.numParams > 0 && !fn.regs.isEmpty()) fn.regs[0].type.render()
+            else "no parameters"
+        vc.error(
+            "'this' type parameters need a first parameter of type ref<C<...>> whose class C declares exactly these type parameters (got $got)"
+        )
     }
 }
 
@@ -188,7 +209,15 @@ private fun collectReads(fn: ImgFunction, ins: ImgInstr, out: ArrayList<Int>) {
     out.clear()
     val s = ins.info.shape
     when (s) {
-        Shape.Mov, Shape.Unary, Shape.Br, Shape.Switch, Shape.FieldLoad, Shape.GlobalStore, Shape.TypeOp, Shape.Effect, Shape.ClosureCap -> {
+        Shape.Mov,
+            Shape.Unary,
+            Shape.Br,
+            Shape.Switch,
+            Shape.FieldLoad,
+            Shape.GlobalStore,
+            Shape.TypeOp,
+            Shape.Effect,
+            Shape.ClosureCap -> {
             out.add(ins.a)
         }
         Shape.Ret -> {
@@ -245,7 +274,26 @@ internal fun collectSuccessors(fn: ImgFunction, b: ImgBlock, out: ArrayList<Int>
                 for (c in sw.cases) out.add(c.target)
             }
         }
-        Shape.Const, Shape.Mov, Shape.Unary, Shape.Binary, Shape.Store, Shape.Call, Shape.Ret, Shape.Trap, Shape.ConstStr, Shape.New, Shape.FieldLoad, Shape.FieldStore, Shape.GlobalLoad, Shape.GlobalStore, Shape.TypeOp, Shape.Effect, Shape.ClosureNew, Shape.ClosureCap, Shape.ClosureCall, Shape.RefStore -> {}
+        Shape.Const,
+            Shape.Mov,
+            Shape.Unary,
+            Shape.Binary,
+            Shape.Store,
+            Shape.Call,
+            Shape.Ret,
+            Shape.Trap,
+            Shape.ConstStr,
+            Shape.New,
+            Shape.FieldLoad,
+            Shape.FieldStore,
+            Shape.GlobalLoad,
+            Shape.GlobalStore,
+            Shape.TypeOp,
+            Shape.Effect,
+            Shape.ClosureNew,
+            Shape.ClosureCap,
+            Shape.ClosureCall,
+            Shape.RefStore -> {}
     }
 }
 
@@ -263,8 +311,8 @@ private fun needsDefiniteAssignment(t: IrType): Boolean = t is IrByrefType
 
 // Narrows the registers assigned on entry of block `s` to those in `from`, plus `def`, and queues it on change.
 private fun assignmentFlow(
-    s: Int, from: BitSet, def: Int, nregs: Int, inBits: ArrayList<BitSet>,
-    reached: BitSet, queued: BitSet, work: ArrayList<Int>, candidate: BitSet
+    s: Int, from: BitSet, def: Int, nregs: Int, inBits: ArrayList<BitSet>, reached: BitSet,
+    queued: BitSet, work: ArrayList<Int>, candidate: BitSet
 ) {
     var changed = s !in reached
     reached.set(s)
@@ -326,14 +374,19 @@ private fun checkDefiniteAssignment(vc: VerifyContext, fn: ImgFunction) {
         }
         collectSuccessors(fn, fn.blocks[b], succ)
         for (si in 0..<succ.size()) {
-            assignmentFlow(succ[si], cur, edgeDef(fn, fn.blocks[b], si), nregs, inBits, reached, queued, work,
-                candidate)
+            assignmentFlow(
+                succ[si], cur, edgeDef(fn, fn.blocks[b], si), nregs, inBits, reached, queued, work,
+                candidate
+            )
         }
         // Exceptional edges: a covered block may be left from its first instruction on, so a handler sees
         // what was assigned on entry of the block, plus the exception.
         for (h in fn.handlers) {
             if (b >= h.startBlock && b < h.endBlock) {
-                assignmentFlow(h.handlerBlock, inBits[b], h.exReg, nregs, inBits, reached, queued, work, candidate)
+                assignmentFlow(
+                    h.handlerBlock, inBits[b], h.exReg, nregs, inBits, reached, queued, work,
+                    candidate
+                )
             }
         }
     }

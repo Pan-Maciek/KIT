@@ -6,17 +6,25 @@ import kit.core.*
 
 fun verifyImage(img: ImgImage): ArrayList<String> = verifyImageContext(img).errors
 
-internal fun verifyImageContext(img: ImgImage): VerifyContext = verifyImageContext(buildImageIndex(img))
+internal fun verifyImageContext(img: ImgImage): VerifyContext =
+    verifyImageContext(buildImageIndex(img))
 
 internal fun verifyImageContext(index: ImageIndex): VerifyContext {
-    val img = index.img
-    val vc = VerifyContext(img, index)
+    val vc = VerifyContext(index.img, index)
+    verifyImageInto(vc)
+    return vc
+}
+
+internal fun verifyImageInto(vc: VerifyContext) {
+    val img = vc.img
+    val index = vc.index
     vc.errors.addAll(index.errors)
 
     if (!img.entry.isEmpty()) {
         val entry = vc.resolveFn(img.entry)
         if (entry < 0) vc.error("unknown entry function '${img.entry}'")
-        else if (img.functions[entry].fallible) vc.error("entry function '${img.entry}' cannot be fallible")
+        else if (img.functions[entry].fallible)
+            vc.error("entry function '${img.entry}' cannot be fallible")
     }
 
     val globalNames = HashSet<String>()
@@ -39,7 +47,9 @@ internal fun verifyImageContext(index: ImageIndex): VerifyContext {
                 val f = img.functions[fIdx]
                 if (f.isExtern || f.fallible || f.numParams != 0 || !f.ret.isVoid() ||
                     !f.typeParams.isEmpty() || !f.captures.isEmpty()) {
-                    vc.error("$what: initializer '${g.init}' must be a non-generic function with no parameters and no result")
+                    vc.error(
+                        "$what: initializer '${g.init}' must be a non-generic function with no parameters and no result"
+                    )
                 }
             }
         }
@@ -89,13 +99,13 @@ internal fun verifyImageContext(index: ImageIndex): VerifyContext {
         }
         verifyFunction(vc, fi)
     }
-
-    return vc
 }
 
 // Whether a value of struct type `name` (with its arguments, if any) contains struct `outer` by value: in a field,
 // or as a struct type argument (conservatively: the argument may be stored inline).
-private fun structContains(vc: VerifyContext, name: String, outer: String, seen: HashSet<String>): Boolean {
+private fun structContains(
+    vc: VerifyContext, name: String, outer: String, seen: HashSet<String>
+): Boolean {
     val parts = IrQualName.parse(name)
     if (parts.base == outer) return true
     for (a in parts.args) {
@@ -151,7 +161,8 @@ fun verifyValueLayout(vc: VerifyContext, name: String, depth: Int): VerifyValueL
         if (sa.align > align) align = sa.align
     }
     val size = (at + align - 1uL) / align * align
-    val l = if (generic) VerifyValueLayout(if (size == 0uL) 1uL else size, align)
+    val l =
+        if (generic) VerifyValueLayout(if (size == 0uL) 1uL else size, align)
         else VerifyValueLayout(st.size.toULong(), if (st.align == 0u) 1uL else st.align.toULong())
     l.types.addAll(types)
     l.sizes.addAll(sizes)
@@ -198,7 +209,7 @@ private fun optLayoutSize(l: VerifyValueLayout): ULong {
 
 private fun packedIntegerWidth(t: IrType, unsignedOnly: Boolean): Int {
     if (t is IrWidthType) {
-        if (t.nullable || (unsignedOnly && !t.unsigned) || !isConstrainedWidth(t.width)) return 0
+        if (t.nullable || unsignedOnly && !t.unsigned || !isConstrainedWidth(t.width)) return 0
         return t.width
     }
     if (t !is IrNamed || t.nullable) return 0
@@ -235,8 +246,11 @@ private fun verifyPackedFieldWidth(vc: VerifyContext, t: IrType): Int {
 
 private fun verifyPackedStruct(vc: VerifyContext, st: ImgStruct, layout: IrPackedLayout) {
     val what = "packed struct '${st.name}'"
-    if (st.align != 1u || st.size == 0u || st.size > kVerifyMaxStructSize || !st.typeParams.isEmpty()) {
-        vc.error("$what requires alignment 1, size 1 to $kVerifyMaxStructSize and no type parameters")
+    if (st.align != 1u || st.size == 0u || st.size > kVerifyMaxStructSize ||
+        !st.typeParams.isEmpty()) {
+        vc.error(
+            "$what requires alignment 1, size 1 to $kVerifyMaxStructSize and no type parameters"
+        )
         return
     }
     if (st.fields.size().toUInt() != st.size) {
@@ -252,7 +266,8 @@ private fun verifyPackedStruct(vc: VerifyContext, st: ImgStruct, layout: IrPacke
     }
     val bits = st.size.toInt() * 8
     val backing = layout.backingBits
-    if (backing != 0 && ((backing != 8 && backing != 16 && backing != 32 && backing != 64) || backing != bits)) {
+    if (backing != 0 &&
+        (backing != 8 && backing != 16 && backing != 32 && backing != 64 || backing != bits)) {
         vc.error("$what has invalid backing width $backing")
         return
     }
@@ -266,7 +281,8 @@ private fun verifyPackedStruct(vc: VerifyContext, st: ImgStruct, layout: IrPacke
     var extent = 0
     for (f in layout.fields) {
         val field = "$what field '${f.name}'"
-        if (f.name.isEmpty() || !names.add(f.name)) vc.error("$field has an empty or duplicate name")
+        if (f.name.isEmpty() || !names.add(f.name))
+            vc.error("$field has an empty or duplicate name")
         val width = verifyPackedFieldWidth(vc, f.type)
         if (width == 0 || width != f.bitWidth) {
             vc.error("$field has invalid bit width ${f.bitWidth} for ${f.type.render()}")
@@ -343,9 +359,12 @@ private fun verifyStruct(vc: VerifyContext, st: ImgStruct) {
         } else if (ft is IrRefType) {  // a GC-scanned slot
             checkTypeWf(vc, ft, what)
             fsize = 8uL
-            if (f.offset % 8u != 0u) vc.error("$what is a reference at offset ${f.offset}, which is not a multiple of 8")
+            if (f.offset % 8u != 0u)
+                vc.error("$what is a reference at offset ${f.offset}, which is not a multiple of 8")
         } else {
-            vc.error("$what has type ${ft.render()}, only primitives, references and structs are allowed")
+            vc.error(
+                "$what has type ${ft.render()}, only primitives, references and structs are allowed"
+            )
             continue
         }
         val end = f.offset.toULong() + fsize
@@ -356,7 +375,8 @@ private fun verifyStruct(vc: VerifyContext, st: ImgStruct) {
     // The GC reads every reference slot: no other field may overlap one.
     val refs = ArrayList<ULong>()
     structRefSlots(vc, st.name, 0uL, refs, 0)
-    if (!refs.isEmpty() && st.align != 8u) vc.error("struct '${st.name}' holds references, so its alignment must be 8")
+    if (!refs.isEmpty() && st.align != 8u)
+        vc.error("struct '${st.name}' holds references, so its alignment must be 8")
     // Nor may one overlap a constrained integer, which other bytes could put out of range.
     if (refs.isEmpty() && !verifyStructHasWidths(vc, st.name)) return
     for (i in 0..<st.fields.size()) {
@@ -366,11 +386,14 @@ private fun verifyStruct(vc: VerifyContext, st: ImgStruct) {
         for (k in i + 1..<st.fields.size()) {
             val b = st.fields[k]
             val holdsRefs = fieldHoldsRefs(vc, a.type) || fieldHoldsRefs(vc, b.type)
-            if (!holdsRefs && !fieldHoldsWidths(vc, a.type) && !fieldHoldsWidths(vc, b.type)) continue
+            if (!holdsRefs && !fieldHoldsWidths(vc, a.type) && !fieldHoldsWidths(vc, b.type))
+                continue
             val bAt = b.offset.toULong()
             if (aAt < bAt + verifyFieldSize(vc, b.type) && bAt < aEnd) {
-                vc.error("struct fields ${st.name}.${a.name} and ${b.name} overlap, and one of them holds " +
-                    (if (holdsRefs) "a reference" else "a constrained integer"))
+                vc.error(
+                    "struct fields ${st.name}.${a.name} and ${b.name} overlap, and one of them holds " +
+                        if (holdsRefs) "a reference" else "a constrained integer"
+                )
             }
         }
     }
@@ -380,12 +403,15 @@ private fun verifyStruct(vc: VerifyContext, st: ImgStruct) {
 // Its fields may also have the types of its parameters.
 private fun verifyGenericStruct(vc: VerifyContext, st: ImgStruct) {
     if (st.size != 0u || st.align != 0u) {
-        vc.error("generic struct '${st.name}' must have size and alignment 0, it is laid out per instantiation")
+        vc.error(
+            "generic struct '${st.name}' must have size and alignment 0, it is laid out per instantiation"
+        )
     }
     checkTypeParams(vc, st.typeParams, "struct '${st.name}'")
     for (tp in st.typeParams) {
         val b = tp.bound
-        if (tp.isThis || (b != null && !b.isVoid())) vc.error("struct '${st.name}': type parameter '${tp.name}' cannot have a bound")
+        if (tp.isThis || b != null && !b.isVoid())
+            vc.error("struct '${st.name}': type parameter '${tp.name}' cannot have a bound")
     }
     val saved = vc.ctx
     vc.ctx = st.typeParams
@@ -393,11 +419,14 @@ private fun verifyGenericStruct(vc: VerifyContext, st: ImgStruct) {
     for (f in st.fields) {
         val what = "struct field ${st.name}.${f.name}"
         if (!names.add(f.name)) vc.error("duplicate $what")
-        if (f.offset != 0u) vc.error("$what has offset ${f.offset}, a generic struct's fields have offset 0")
+        if (f.offset != 0u)
+            vc.error("$what has offset ${f.offset}, a generic struct's fields have offset 0")
         val ft = f.type
-        if (!(ft is IrStructType) && !(ft is IrParamType) && !isIrOptionalValue(ft) && !verifyIsStructFieldType(ft) &&
-            ft !is IrRefType) {
-            vc.error("$what has type ${ft.render()}, only primitives, references, structs and type parameters are allowed")
+        if (!(ft is IrStructType) && !(ft is IrParamType) && !isIrOptionalValue(ft) &&
+            !verifyIsStructFieldType(ft) && ft !is IrRefType) {
+            vc.error(
+                "$what has type ${ft.render()}, only primitives, references, structs and type parameters are allowed"
+            )
             continue
         }
         if (!checkTypeWf(vc, ft, what)) continue
@@ -409,10 +438,10 @@ private fun verifyGenericStruct(vc: VerifyContext, st: ImgStruct) {
 }
 
 private fun fieldHoldsRefs(vc: VerifyContext, t: IrType): Boolean =
-    t is IrRefType || (t is IrStructType && verifyStructHasRefs(vc, t.name))
+    t is IrRefType || t is IrStructType && verifyStructHasRefs(vc, t.name)
 
 private fun fieldHoldsWidths(vc: VerifyContext, t: IrType): Boolean =
-    t is IrWidthType || (t is IrStructType && verifyStructHasWidths(vc, t.name))
+    t is IrWidthType || t is IrStructType && verifyStructHasWidths(vc, t.name)
 
 // Whether struct type `name` holds a constrained integer, here or in a nested struct.
 fun verifyStructHasWidths(vc: VerifyContext, name: String): Boolean = structHasWidths(vc, name, 0)
@@ -435,13 +464,16 @@ private fun verifyFieldSize(vc: VerifyContext, t: IrType): ULong {
 }
 
 // Adds the byte offsets of the reference slots in a value of struct type `name` at `base` (nested structs included).
-private fun structRefSlots(vc: VerifyContext, name: String, base: ULong, out: ArrayList<ULong>, depth: Int) {
+private fun structRefSlots(
+    vc: VerifyContext, name: String, base: ULong, out: ArrayList<ULong>, depth: Int
+) {
     val l = verifyValueLayout(vc, name, depth)
     if (l == null) return  // unknown, open or a containment cycle, reported elsewhere
     for (i in 0..<l.types.size()) {
         val ft = l.types[i]
         if (ft is IrRefType) out.add(base + l.offsets[i])
-        else if (ft is IrStructType) structRefSlots(vc, ft.name, base + l.offsets[i], out, depth + 1)
+        else if (ft is IrStructType)
+            structRefSlots(vc, ft.name, base + l.offsets[i], out, depth + 1)
     }
 }
 
@@ -456,25 +488,22 @@ fun verifyStructHasRefs(vc: VerifyContext, name: String): Boolean {
     return !refs.isEmpty()
 }
 
-private fun interfaceExtends(vc: VerifyContext, subIdx: Int, targetIdx: Int, seen: BitSet): Boolean {
+private fun interfaceExtends(
+    vc: VerifyContext, subIdx: Int, targetIdx: Int, seen: BitSet
+): Boolean {
     if (subIdx == targetIdx) return true
     if (!seen.set(subIdx)) return false
     val info = vc.classInfos[subIdx]
     for (si in info.superInterfaceIndices) {
-        if (si in 0..<vc.img.classes.size() && interfaceExtends(vc, si, targetIdx, seen)) return true
+        if (si in 0..<vc.img.classes.size() && interfaceExtends(vc, si, targetIdx, seen))
+            return true
     }
     return false
 }
 
 private fun verifyVMethodImpl(
-    vc: VerifyContext,
-    ownerIdx: Int,
-    label: String,
-    slot: ImageMethodView,
-    implName: String,
-    implIdx: Int,
-    fallible: Boolean,
-    ifaceType: IrType?
+    vc: VerifyContext, ownerIdx: Int, label: String, slot: ImageMethodView, implName: String,
+    implIdx: Int, fallible: Boolean, ifaceType: IrType?
 ) {
     val params = slot.params
     val ret = slot.ret
@@ -485,15 +514,21 @@ private fun verifyVMethodImpl(
     }
     val fn = vc.img.functions[implIdx]
     if (fn.fallible != fallible) {
-        vc.error("$label implementation '${fn.name}' is ${if (fn.fallible) "" else "not "}fallible, unlike the slot")
+        vc.error(
+            "$label implementation '${fn.name}' is ${if (fn.fallible) "" else "not "}fallible, unlike the slot"
+        )
     }
     if (fn.numParams != 1 + params.size()) {
-        vc.error("$label implementation '${fn.name}' expects ${fn.numParams} parameter(s), slot needs ${1 + params.size()}")
+        vc.error(
+            "$label implementation '${fn.name}' expects ${fn.numParams} parameter(s), slot needs ${1 + params.size()}"
+        )
         return
     }
     val own = fn.typeParams.size() - fn.numThisTparams
     if (own != slot.typeParams.size()) {
-        vc.error("$label implementation '${fn.name}' has $own type parameter(s) of its own, slot needs ${slot.typeParams.size()}")
+        vc.error(
+            "$label implementation '${fn.name}' has $own type parameter(s) of its own, slot needs ${slot.typeParams.size()}"
+        )
         return
     }
     var view = ArrayList<IrType>()
@@ -503,7 +538,9 @@ private fun verifyVMethodImpl(
         val fromIface = if (ifaceType != null) verifyAsSuper(vc, ifaceType, targetName, 0) else null
         val v = fromIface ?: verifyAsSuper(vc, self, targetName, 0)
         if (v == null) {
-            vc.error("$label implementation '${fn.name}' receiver type ${fn.regs[0].type.render()} is not compatible with ${self.render()}")
+            vc.error(
+                "$label implementation '${fn.name}' receiver type ${fn.regs[0].type.render()} is not compatible with ${self.render()}"
+            )
             return
         }
         view = irClassTypeArgs(v)
@@ -519,19 +556,27 @@ private fun verifyVMethodImpl(
             val have = fn.typeParams[fn.numThisTparams + j].bound
             val want = slot.typeParams[j].bound
             val seen = if (have == null) null else substituteIrType(have, view)
-            val same = if (seen == null) want == null && have == null else want != null && seen == want
-            if (!same) vc.error("$label implementation '${fn.name}' declares other bounds for its type parameters than the slot")
+            val same =
+                if (seen == null) want == null && have == null else want != null && seen == want
+            if (!same)
+                vc.error(
+                    "$label implementation '${fn.name}' declares other bounds for its type parameters than the slot"
+                )
         }
     }
     val recvSeen = substituteIrType(fn.regs[0].type, view)
     if (recvSeen == null || !verifyIsSubtype(vc, self, recvSeen)) {
-        vc.error("$label implementation '${fn.name}' receiver type ${fn.regs[0].type.render()} is not compatible with ${self.render()}")
+        vc.error(
+            "$label implementation '${fn.name}' receiver type ${fn.regs[0].type.render()} is not compatible with ${self.render()}"
+        )
     }
     for (k in 0..<params.size()) {
         val pSeen = substituteIrType(fn.regs[1 + k].type, view)
         if (pSeen == null || pSeen != params[k]) {
             val pStr = if (pSeen != null) pSeen.render() else "void"
-            vc.error("$label implementation '${fn.name}' parameter ${k + 2} has type $pStr, expected ${params[k].render()}")
+            vc.error(
+                "$label implementation '${fn.name}' parameter ${k + 2} has type $pStr, expected ${params[k].render()}"
+            )
         }
     }
     val rSeen = substituteIrType(fn.ret, view)
@@ -549,8 +594,10 @@ private fun verifyBox(vc: VerifyContext, c: ImgClass, bo: IrType, structNames: H
     val what = "box '${c.name}'"
     val isStruct = bo is IrStructType && !bo.nullable
     if (bo is IrStructType && !isStruct) vc.error("$what holds ${bo.render()}, not a value type")
-    else if (isStruct && IrQualName.parse((bo as IrStructType).name).base !in structNames) vc.error("$what holds unknown ${bo.render()}")
-    else if (!isStruct && (bo is IrWidthType || !verifyIsStructFieldType(bo) || bo.isNullable())) vc.error("$what holds ${bo.render()}, not a value type")
+    else if (isStruct && IrQualName.parse((bo as IrStructType).name).base !in structNames)
+        vc.error("$what holds unknown ${bo.render()}")
+    else if (!isStruct && (bo is IrWidthType || !verifyIsStructFieldType(bo) || bo.isNullable()))
+        vc.error("$what holds ${bo.render()}, not a value type")
     // A generic struct's box is generic in the same (unbounded) parameters and holds `struct<S<#P0, ...>>` in its own.
     var generic = false
     if (isStruct) {
@@ -565,10 +612,13 @@ private fun verifyBox(vc: VerifyContext, c: ImgClass, bo: IrType, structNames: H
                 val b = tp.bound
                 if (b != null && !b.isVoid()) ok = false
             }
-            if (!ok) vc.error("$what holds ${bo.render()}: a generic struct's box takes its type parameters, unbounded")
+            if (!ok)
+                vc.error(
+                    "$what holds ${bo.render()}: a generic struct's box takes its type parameters, unbounded"
+                )
         }
     }
-    if (c.isInterface || c.isAbstract || (!generic && !c.typeParams.isEmpty())) {
+    if (c.isInterface || c.isAbstract || !generic && !c.typeParams.isEmpty()) {
         vc.error("$what must be a ${if (generic) "" else "non-generic "}concrete class")
     }
     // std's ValueType, module-qualified once linked; Any is never qualified.
@@ -581,7 +631,9 @@ private fun verifyBox(vc: VerifyContext, c: ImgClass, bo: IrType, structNames: H
     }
     val traitsOk = if (isStruct) hasValueType && hasAny else hasAny
     if (!c.parent.isEmpty() || !c.parentArgs.isEmpty() || !traitsOk) {
-        vc.error("$what must implement ${if (isStruct) "ValueType and Any" else "Any"} and have no superclass")
+        vc.error(
+            "$what must implement ${if (isStruct) "ValueType and Any" else "Any"} and have no superclass"
+        )
     }
     if (c.fields.size() != 1 || c.fields[0].name != c.boxField || c.fields[0].readonly ||
         c.fields[0].type != bo) {
@@ -598,18 +650,31 @@ private fun inlineFieldCount(c: ImgClass): Int {
 // An inline array (docs/design/inline-fields.md) is a non-null `Array` or `ImmutableArray` of a primitive element,
 // the tail of an exact class that is not generic: nothing else could size or lay out the object.
 private fun verifyInlineField(vc: VerifyContext, c: ImgClass, f: ImgField, what: String) {
-    if (c.isInterface || c.isAbstract) vc.error("$what: an interface or abstract class cannot have an inline array")
+    if (c.isInterface || c.isAbstract)
+        vc.error("$what: an interface or abstract class cannot have an inline array")
     if (!c.typeParams.isEmpty()) vc.error("$what: a generic class cannot have an inline array")
     val t = f.type
     if (!isIrArray(t) || t.isNullable() || irArrayKind(t) == ArrayKind.ReadOnly) {
-        vc.error("$what is an inline array of type ${t.render()}, expected ref<Array<T>> or ref<ImmutableArray<T>>")
+        vc.error(
+            "$what is an inline array of type ${t.render()}, expected ref<Array<T>> or ref<ImmutableArray<T>>"
+        )
         return
     }
     val elem = irArrayElem(t)
     val kind = irStorageClass(vc.ctx, elem)
     when (kind) {
-        TypeKind.I8, TypeKind.U8, TypeKind.I16, TypeKind.U16, TypeKind.I32, TypeKind.I64, TypeKind.F64, TypeKind.Bool -> {}
-        else -> vc.error("$what is an inline array of ${elem.render()}: only primitive elements are supported")
+        TypeKind.I8,
+            TypeKind.U8,
+            TypeKind.I16,
+            TypeKind.U16,
+            TypeKind.I32,
+            TypeKind.I64,
+            TypeKind.F64,
+            TypeKind.Bool -> {}
+        else ->
+            vc.error(
+                "$what is an inline array of ${elem.render()}: only primitive elements are supported"
+            )
     }
 }
 
@@ -630,9 +695,11 @@ private fun verifyImmortalClass(vc: VerifyContext, c: ImgClass) {
     val f = vc.img.functions[fi]
     var want = irRefClass(c.name, ArrayList<IrType>())
     if (c.immortalCount > 1) want = irRefArray(want, ArrayKind.Immutable)
-    if (f.isExtern || f.fallible || !f.typeParams.isEmpty() || !f.captures.isEmpty() || !f.ret.isVoid() ||
-        f.numParams != 1 || f.regs.isEmpty() || f.regs[0].type != want) {
-        vc.error("$what: initializer '${c.immortalInit}' must be a non-generic function taking ${want.render()} with no result")
+    if (f.isExtern || f.fallible || !f.typeParams.isEmpty() || !f.captures.isEmpty() ||
+        !f.ret.isVoid() || f.numParams != 1 || f.regs.isEmpty() || f.regs[0].type != want) {
+        vc.error(
+            "$what: initializer '${c.immortalInit}' must be a non-generic function taking ${want.render()} with no result"
+        )
     }
 }
 
@@ -644,11 +711,18 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
     if (isIrReservedTypeName(c.name)) vc.error("class name '${c.name}' is reserved")
     checkTypeParams(vc, c.typeParams, "class '${c.name}'")
     if (c.superInterfaceArgs.size() > c.superInterfaces.size()) {
-        vc.error("interface '${c.name}' has more super-interface argument lists than super-interfaces")
+        vc.error(
+            "interface '${c.name}' has more super-interface argument lists than super-interfaces"
+        )
     }
     for (siArgIdx in 0..<c.superInterfaces.size()) {
-        val args = if (siArgIdx < c.superInterfaceArgs.size()) c.superInterfaceArgs[siArgIdx] else ArrayList<IrType>()
-        checkTypeWf(vc, irRefClass(c.superInterfaces[siArgIdx], args), "interface '${c.name}': super-interface")
+        val args =
+            if (siArgIdx < c.superInterfaceArgs.size()) c.superInterfaceArgs[siArgIdx]
+            else ArrayList<IrType>()
+        checkTypeWf(
+            vc, irRefClass(c.superInterfaces[siArgIdx], args),
+            "interface '${c.name}': super-interface"
+        )
     }
 
     if (c.isInterface) {
@@ -656,14 +730,20 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         if (!c.ifaceImpls.isEmpty()) vc.error("interface '${c.name}' cannot have iface impls")
         val seenSi = BitSet(vc.img.classes.size())
         for (i in 0..<c.superInterfaces.size()) {
-            val si = if (i < info.superInterfaceIndices.size()) info.superInterfaceIndices[i] else -1
-            if (si !in 0..<vc.img.classes.size() || vc.img.classes[si].name != c.superInterfaces[i]) {
-                vc.error("interface '${c.name}' has unknown super-interface '${c.superInterfaces[i]}'")
+            val si =
+                if (i < info.superInterfaceIndices.size()) info.superInterfaceIndices[i] else -1
+            if (si !in 0..<vc.img.classes.size() ||
+                vc.img.classes[si].name != c.superInterfaces[i]) {
+                vc.error(
+                    "interface '${c.name}' has unknown super-interface '${c.superInterfaces[i]}'"
+                )
             } else if (!vc.img.classes[si].isInterface) {
                 vc.error("interface '${c.name}' cannot extend class '${c.superInterfaces[i]}'")
             } else {
                 if (!seenSi.set(si)) {
-                    vc.error("interface '${c.name}' lists super-interface '${c.superInterfaces[i]}' twice")
+                    vc.error(
+                        "interface '${c.name}' lists super-interface '${c.superInterfaces[i]}' twice"
+                    )
                 }
                 val cycleSeen = BitSet(vc.img.classes.size())
                 if (interfaceExtends(vc, si, ci, cycleSeen)) {
@@ -732,7 +812,9 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         }
         val ifaceInfo = vc.classInfos[ifaceIdx]
         if (ii.impls.size() != ifaceInfo.vtable.size()) {
-            vc.error("class '${c.name}' impl for interface '${ii.iface}' has ${ii.impls.size()} slot(s), expected ${ifaceInfo.vtable.size()}")
+            vc.error(
+                "class '${c.name}' impl for interface '${ii.iface}' has ${ii.impls.size()} slot(s), expected ${ifaceInfo.vtable.size()}"
+            )
             continue
         }
         for (j in 0..<ii.impls.size()) {
@@ -742,7 +824,9 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
                 if (!c.isAbstract) vc.error("$label is unimplemented on concrete class")
             } else {
                 val fnIdx = if (j < ii.implIndices.size()) ii.implIndices[j] else -1
-                var view = imageMethodView(slot.params, slot.ret, slot.typeParams, ii.ifaceArgs, c.typeParams.size())
+                var view = imageMethodView(
+                    slot.params, slot.ret, slot.typeParams, ii.ifaceArgs, c.typeParams.size()
+                )
                 if (view == null) {
                     val none = IrNamed("void", false)
                     val params = ArrayList<IrType>()
@@ -750,7 +834,10 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
                     view = ImageMethodView(params, none, slot.typeParams)
                 }
                 vc.ctx = vmethodScope(c.typeParams, view.typeParams)
-                verifyVMethodImpl(vc, ci, label, view, ii.impls[j], fnIdx, slot.fallible, irRefClass(ii.iface, ii.ifaceArgs))
+                verifyVMethodImpl(
+                    vc, ci, label, view, ii.impls[j], fnIdx, slot.fallible,
+                    irRefClass(ii.iface, ii.ifaceArgs)
+                )
                 vc.ctx = c.typeParams
             }
         }
@@ -759,7 +846,9 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
     for (ifaceIdx in implementedIfaceList) {
         for (si in vc.classInfos[ifaceIdx].superInterfaceIndices) {
             if (si in 0..<vc.img.classes.size() && si !in implementedIfaces) {
-                vc.error("class '${c.name}' implements '${vc.img.classes[ifaceIdx].name}' but is missing its super-interface '${vc.img.classes[si].name}'")
+                vc.error(
+                    "class '${c.name}' implements '${vc.img.classes[ifaceIdx].name}' but is missing its super-interface '${vc.img.classes[si].name}'"
+                )
             }
         }
     }
@@ -775,12 +864,14 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
     }
     if (c.name == "String") {
         if (c.isInterface || c.isAbstract || !c.parent.isEmpty() || !c.typeParams.isEmpty()) {
-            vc.error("class 'String' cannot be an interface, abstract, generic, or have a superclass")
+            vc.error(
+                "class 'String' cannot be an interface, abstract, generic, or have a superclass"
+            )
         }
         // The one layout the runtime knows (StringObject): the immutable bytes inline in the object, no other field.
         val expectedBytes = irRefArray(IrNamed("u8", false), ArrayKind.Immutable)
-        val inlineBytes = c.fields.size() == 1 && c.fields[0].inlineArray &&
-            c.fields[0].type == expectedBytes
+        val inlineBytes =
+            c.fields.size() == 1 && c.fields[0].inlineArray && c.fields[0].type == expectedBytes
         if (!inlineBytes) {
             vc.error("class 'String' must have a single inline ref<ImmutableArray<u8>>")
         }

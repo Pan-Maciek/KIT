@@ -468,6 +468,26 @@ class RegionSummary {
         }
     }
 
+    // Raw constructor for verifier tests constructing malformed summaries
+    // (for example declared summaries whose results disagree with bounds, or
+    // inferred summaries carrying non-null bounds).
+    constructor fun unsafeForTest(
+        modesIn: List<ParamMode>, declaredFlag: Boolean, resultOrigins: ComponentOrigins,
+        resultBounds: ResultBounds?, requirementsIn: List<OutlivesRequirement>, writeMap: WriteMap
+    ): RegionSummary {
+        val modes = ArrayList<ParamMode>()
+        modes.addAll(modesIn)
+        val reqs = canonicalOutlivesRequirements(requirementsIn)
+        return RegionSummary {
+            paramModes = modes,
+            declared = declaredFlag,
+            results = resultOrigins,
+            bounds = resultBounds,
+            requirements = reqs,
+            writes = writeMap
+        }
+    }
+
     fun withWrites(writes: WriteMap): RegionSummary = if (declared) {
         RegionSummary.declaredSummary(paramModes, bounds!!, requirements, writes)
     } else {

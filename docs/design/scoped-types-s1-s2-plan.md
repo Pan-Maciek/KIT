@@ -168,9 +168,10 @@ declared, never inferred from an unmet obligation. Keep requirement endpoints ty
 preconditions and their reflexive/transitive closure. A stronger declared requirement is
 legal if every caller proves it. A missing necessary requirement fails in the body.
 
-For recursive groups use explicit result bounds for scoped results and check every body
-against those bounds. Reject recursive lifetime-bearing writes until a group fixed point
-is implemented. Ordinary recursion remains unaffected. No unchecked summaries for indirect
+For recursive groups use explicit result bounds for scoped, byref, or dependency-bearing
+results (including managed-owner provenance) and check every body against those bounds.
+Reject recursive lifetime-bearing writes until a group fixed point is implemented.
+Ordinary scalar recursion remains unaffected. No unchecked summaries for indirect
 targets. Reject a scoped/ref capability crossing an unsupported call boundary.
 
 In `tests/verify/Regions.kit`, use a test-only verification entry for direct

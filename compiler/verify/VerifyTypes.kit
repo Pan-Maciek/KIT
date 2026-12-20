@@ -7,7 +7,6 @@ import kit.core.*
 val kVerifyMaxStructSize: UInt = 4096u
 val kVerifyMaxRegs = 65535
 
-
 // The verifier's state over the image's resolved lookups (`index`, compiler/image/ImageIndex.kit).
 class VerifyContext(val img: ImgImage, val index: ImageIndex) {
     val errors = ArrayList<String>()
@@ -16,6 +15,9 @@ class VerifyContext(val img: ImgImage, val index: ImageIndex) {
     var block: ImgBlock? = null
     var instr: ImgInstr? = null
     var ctx: ArrayList<IrTypeParam>? = null
+    // Test-only relaxation for S1 isolated verifier fixtures (tests/verify/Regions.kit).
+    // Production verification entries never set this flag.
+    var allowByrefReturnsForTest = false
 
     val functions = index.functions
     val classInfos = index.classInfos
@@ -66,7 +68,9 @@ fun verifyWidens(fromKind: TypeKind, toKind: TypeKind): Boolean {
     if (fromKind == toKind) return true
     return when (fromKind) {
         TypeKind.I8 -> toKind == TypeKind.I16 || toKind == TypeKind.I32
-        TypeKind.U8 -> toKind == TypeKind.I16 || toKind == TypeKind.U16 || toKind == TypeKind.I32 || toKind == TypeKind.U32
+        TypeKind.U8 ->
+            toKind == TypeKind.I16 || toKind == TypeKind.U16 || toKind == TypeKind.I32 ||
+                toKind == TypeKind.U32
         TypeKind.I16 -> toKind == TypeKind.I32
         TypeKind.U16, TypeKind.Char -> toKind == TypeKind.I32 || toKind == TypeKind.U32
         else -> false
@@ -81,7 +85,17 @@ fun verifyIsErrorRef(t: IrType): Boolean {
 }
 
 fun verifyIsStructFieldType(t: IrType): Boolean = when (irTypeKindOf(t)) {
-    TypeKind.I8, TypeKind.U8, TypeKind.I16, TypeKind.U16, TypeKind.I32, TypeKind.U32, TypeKind.I64, TypeKind.U64, TypeKind.F64, TypeKind.Bool, TypeKind.Char -> true
+    TypeKind.I8,
+        TypeKind.U8,
+        TypeKind.I16,
+        TypeKind.U16,
+        TypeKind.I32,
+        TypeKind.U32,
+        TypeKind.I64,
+        TypeKind.U64,
+        TypeKind.F64,
+        TypeKind.Bool,
+        TypeKind.Char -> true
     else -> false
 }
 
@@ -136,8 +150,8 @@ fun wfError(vc: VerifyContext, t: IrType): String? {
     }
     if (t is IrByrefType) {
         val e = t.elem
-        if (!(e is IrStructType) && !isIrOptionalValue(e) && !verifyIsStructFieldType(e) && !(e is IrRefType) &&
-            !(e is IrParamType)) {
+        if (!(e is IrStructType) && !isIrOptionalValue(e) && !verifyIsStructFieldType(e) &&
+            !(e is IrRefType) && !(e is IrParamType)) {
             return "points at a type that is neither a primitive, a reference nor a struct"
         }
         return wfError(vc, e)
@@ -238,16 +252,15 @@ fun verifyIsAssignable(from: IrType, to: IrType): Boolean {
     val fk = irTypeKindOf(from)
     val tk = irTypeKindOf(to)
     if (fk != tk) return verifyWidens(fk, tk)
-    if (from == to || (to.isNullable() && from.orNull() == to)) {
+    if (from == to || to.isNullable() && from.orNull() == to) {
         return true
     }
     return isIrArray(to) && irArrayKind(to) == ArrayKind.ReadOnly && isIrArray(from) &&
-        irArrayElem(from) == irArrayElem(to) &&
-        (to.isNullable() || !from.isNullable())
+        irArrayElem(from) == irArrayElem(to) && (to.isNullable() || !from.isNullable())
 }
 
 fun verifyImplements(vc: VerifyContext, t: IrType, target: IrType, depth: Int): Boolean {
-    if (depth > 64 || (!isIrClass(t) && !isIrString(t))) return false
+    if (depth > 64 || !isIrClass(t) && !isIrString(t)) return false
     val nn = t.nonNull()
     if (nn == target) return true
     val cname = irClassName(nn)
@@ -266,7 +279,8 @@ fun verifyImplements(vc: VerifyContext, t: IrType, target: IrType, depth: Int): 
         return false
     }
     for (i in 0..<c.superInterfaces.size()) {
-        val sa = if (i < c.superInterfaceArgs.size()) c.superInterfaceArgs[i] else ArrayList<IrType>()
+        val sa =
+            if (i < c.superInterfaceArgs.size()) c.superInterfaceArgs[i] else ArrayList<IrType>()
         val p = substituteIrType(irRefClass(c.superInterfaces[i], sa), args)
         if (p != null && verifyImplements(vc, p, target, depth + 1)) return true
     }
@@ -274,7 +288,7 @@ fun verifyImplements(vc: VerifyContext, t: IrType, target: IrType, depth: Int): 
 }
 
 fun verifyAsSuper(vc: VerifyContext, t: IrType, target: String, depth: Int): IrType? {
-    if (depth > 64 || (!isIrClass(t) && !isIrString(t))) return null
+    if (depth > 64 || !isIrClass(t) && !isIrString(t)) return null
     val cname = irClassName(t)
     if (cname == target) return t.nonNull()
     val ci = vc.findClass(cname)
@@ -294,7 +308,8 @@ fun verifyAsSuper(vc: VerifyContext, t: IrType, target: String, depth: Int): IrT
     if (c.superInterfaces.isEmpty()) return null
     val args = irClassTypeArgs(t)
     for (i in 0..<c.superInterfaces.size()) {
-        val sa = if (i < c.superInterfaceArgs.size()) c.superInterfaceArgs[i] else ArrayList<IrType>()
+        val sa =
+            if (i < c.superInterfaceArgs.size()) c.superInterfaceArgs[i] else ArrayList<IrType>()
         val p = substituteIrType(irRefClass(c.superInterfaces[i], sa), args)
         if (p != null) {
             val r = verifyAsSuper(vc, p, target, depth + 1)

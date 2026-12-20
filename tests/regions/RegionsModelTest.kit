@@ -472,9 +472,21 @@ fun regionsAliasesWritesAndStoreChecks() {
         "scalar store through an unknown alias is legal"
     )
     assertTrue(
+        checkStoreThrough(AliasSet.unknownAlias(), one(Origin.managed()), relations).isEmpty(),
+        "managed owner store through an unknown alias needs no lexical proof"
+    )
+    assertTrue(
+        checkStoreThrough(AliasSet.unknownAlias(), one(Origin.opaque()), relations).size() == 1,
+        "opaque origin store through an unknown alias is rejected"
+    )
+    assertTrue(
         checkStoreThrough(
             AliasSet.unknownAlias(), one(Origin.local(1, 0, root)), relations
         ).size() == 1, "lifetime-bearing store through an unknown alias is rejected"
+    )
+    assertTrue(
+        checkStoreThrough(AliasSet.known(PlaceSet.empty()), OriginSet.empty(), relations).size() ==
+            1, "store through a known-empty alias target set is rejected"
     )
     val unbounded = AliasSet.single(RegionPlace.parameter(3, root)).union(AliasSet.unknownAlias())
     assertTrue(

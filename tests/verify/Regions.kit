@@ -1,0 +1,2579 @@
+// In-memory S1 scoped-types verifier tests (docs/design/scoped-types-s1-s2-plan.md, §3 & §5.2 M1).
+//
+// Builds real IrModules, encodes/links them through `readImage`/`encodeImagePart`/`linkImages`
+// (mirroring Packed.kit), attaches `RegionProgramMeta` in memory, and mutates linked fixtures
+// independently to verify every structural, edge-transition, dataflow, summary, handler-fault,
+// alias/store, read-only, poison, and production-boundary rejection.
+
+import kit.collection.*
+import kit.core.*
+
+private fun regStruct(m: IrModule, name: String, size: Int, align: Int): IrStruct {
+    val st = IrStruct(name, size, align)
+    m.structs.add(st)
+    return st
+}
+
+private fun regStructP(m: IrModule) {
+    val p = regStruct(m, "P", 4, 4)
+    p.fields.add(IrStructField("x", IrPrim.I32, 0))
+}
+
+private fun regStructOuter(m: IrModule) {
+    regStructP(m)
+    val o = regStruct(m, "Outer", 8, 4)
+    o.fields.add(IrStructField("a", IrStructType("P", false), 0))
+    o.fields.add(IrStructField("b", IrStructType("P", false), 4))
+}
+
+private fun regStructRefBox(m: IrModule) {
+    val c = addClass(m, "Item", "")
+    addField(c, "v", "i32")
+    val b = regStruct(m, "RefBox", 8, 8)
+    b.fields.add(IrStructField("item", ty("ref<Item>"), 0))
+}
+
+private fun regStructBoxPair(m: IrModule) {
+    regStructRefBox(m)
+    val p = regStruct(m, "BoxPair", 16, 8)
+    p.fields.add(IrStructField("first", IrStructType("RefBox", false), 0))
+    p.fields.add(IrStructField("second", IrStructType("RefBox", false), 8))
+}
+
+private fun linkOne(m: IrModule): ImgImage {
+    val parts = ArrayList<ImgImage>()
+    parts.add(try! readImage(encodeImagePart(m)))
+    return (try! linkImages(parts)).img
+}
+
+private fun fnIndexOf(img: ImgImage, name: String): Int {
+    for (i in 0..<img.functions.size()) {
+        if (img.functions[i].name == name) return i
+    }
+    return panic("missing function '$name'")
+}
+
+private fun modeList(modes: List<ParamMode>): ArrayList<ParamMode> {
+    val out = ArrayList<ParamMode>()
+    out.addAll(modes)
+    return out
+}
+
+private fun oneMode(m: ParamMode): ArrayList<ParamMode> {
+    val out = ArrayList<ParamMode>()
+    out.add(m)
+    return out
+}
+
+private fun twoModes(a: ParamMode, b: ParamMode): ArrayList<ParamMode> {
+    val out = ArrayList<ParamMode>()
+    out.add(a)
+    out.add(b)
+    return out
+}
+
+private fun zeroInts(count: Int): ArrayList<Int> {
+    val out = ArrayList<Int>()
+    for (i in 0..<count) out.add(0)
+    return out
+}
+
+private fun mkTransitions(
+    img: ImgImage, fnIdx: Int, scopes: ScopeTree, blockScopes: ArrayList<Int>
+): ArrayList<RegionEdgeTransition> {
+    val index = buildImageIndex(img)
+    val vc = VerifyContext(img, index)
+    return expectedRegionTransitions(vc, img.functions[fnIdx], fnIdx, scopes, blockScopes)
+}
+
+private fun mkSimpleMeta(img: ImgImage, fnIdx: Int, summary: RegionSummary): FnRegionMeta {
+    val fn = img.functions[fnIdx]
+    val scopes = ScopeTree.root()
+    val entryBlocks = ArrayList<Int>()
+    entryBlocks.add(0)
+    val blockScopes = zeroInts(fn.blocks.size())
+    val regScopes = zeroInts(fn.regs.size())
+    val transitions = mkTransitions(img, fnIdx, scopes, blockScopes)
+    return FnRegionMeta(scopes, entryBlocks, blockScopes, regScopes, transitions, summary)
+}
+
+private fun mkScopedMeta(
+    img: ImgImage, fnIdx: Int, scopes: ScopeTree, entryBlocks: ArrayList<Int>,
+    blockScopes: ArrayList<Int>, regScopes: ArrayList<Int>, summary: RegionSummary
+): FnRegionMeta {
+    val transitions = mkTransitions(img, fnIdx, scopes, blockScopes)
+    return FnRegionMeta(scopes, entryBlocks, blockScopes, regScopes, transitions, summary)
+}
+
+private fun programMetaFor(img: ImgImage, fnIdx: Int, fm: FnRegionMeta): RegionProgramMeta {
+    val pm = emptyRegionProgramMeta(img.functions.size())
+    pm.fnMeta[fnIdx] = fm
+    return pm
+}
+
+private fun dropTransition(
+    transitions: ArrayList<RegionEdgeTransition>, src: Int, kind: RegionEdgeKind, ord: Int
+): ArrayList<RegionEdgeTransition> {
+    val key = RegionEdgeKey(src, kind, ord)
+    val out = ArrayList<RegionEdgeTransition>()
+    for (tr in transitions) {
+        if (tr.key != key) out.add(tr)
+    }
+    return out
+}
+
+private fun replaceTransition(
+    transitions: ArrayList<RegionEdgeTransition>, src: Int, kind: RegionEdgeKind, ord: Int,
+    ops: ArrayList<RegionScopeOp>
+): ArrayList<RegionEdgeTransition> {
+    val key = RegionEdgeKey(src, kind, ord)
+    val out = ArrayList<RegionEdgeTransition>()
+    for (tr in transitions) {
+        if (tr.key == key) out.add(RegionEdgeTransition(key, ops)) else out.add(tr)
+    }
+    return out
+}
+
+private fun withTransitions(
+    fm: FnRegionMeta, transitions: ArrayList<RegionEdgeTransition>
+): FnRegionMeta =
+    FnRegionMeta(fm.scopes, fm.entryBlocks, fm.blockScopes, fm.regScopes, transitions, fm.summary)
+
+private fun withSummary(fm: FnRegionMeta, summary: RegionSummary): FnRegionMeta =
+    FnRegionMeta(fm.scopes, fm.entryBlocks, fm.blockScopes, fm.regScopes, fm.transitions, summary)
+
+private fun intArray(a: Int, b: Int): ArrayList<Int> {
+    val out = ArrayList<Int>()
+    out.add(a)
+    out.add(b)
+    return out
+}
+
+private fun intArray3(a: Int, b: Int, c: Int): ArrayList<Int> {
+    val out = ArrayList<Int>()
+    out.add(a)
+    out.add(b)
+    out.add(c)
+    return out
+}
+
+private fun intArray4(a: Int, b: Int, c: Int, d: Int): ArrayList<Int> {
+    val out = ArrayList<Int>()
+    out.add(a)
+    out.add(b)
+    out.add(c)
+    out.add(d)
+    return out
+}
+
+private fun oneOrigin(o: Origin): OriginSet = OriginSet.one(o)
+
+private fun rootPath(): RegionPath = RegionPath.root()
+
+private fun fieldPath(index: Int): RegionPath = RegionPath.root().field(index)
+
+private fun refBoxSummary(
+    modes: ArrayList<ParamMode>, results: ComponentOrigins, writes: WriteMap
+): RegionSummary = RegionSummary.inferred(modes, results, writes)
+
+// ---- 1. Direct byref results & production boundary -------------------------
+
+private fun regionsDirectByrefReturn(s: Suite) {
+    val m = IrModule()
+    regStructP(m)
+    val e = addBlock(addFun(m, "id", "byref<struct<P>>", "p:byref<struct<P>>", ""), "entry")
+    e.add(ret("p"))
+    val img = linkOne(m)
+    val roundTrip = try! readImage(encodeImage(img))
+    val fi = fnIndexOf(roundTrip, "id")
+    val summary = RegionSummary.inferred(
+        oneMode(ParamMode.ReadOnlyRef),
+        ComponentOrigins.single(rootPath(), oneOrigin(Origin.place(0, rootPath()))),
+        WriteMap.empty()
+    )
+    val pm = programMetaFor(roundTrip, fi, mkSimpleMeta(roundTrip, fi, summary))
+
+    // Positive under test-only entry:
+    s.acceptsErrors("regions.directByrefReturn.testOnly", verifyImageRegionsForTest(roundTrip, pm))
+    // Same positive fixture MUST fail production verification (both verifyImage and verifyImageRegions):
+    s.rejectsImage("regions.directByrefReturn.prodVerifyImage", "cannot return a byref", roundTrip)
+    s.rejectsErrors(
+        "regions.directByrefReturn.prodVerifyRegions", "cannot return a byref",
+        verifyImageRegions(roundTrip, pm)
+    )
+}
+
+private fun regionsProjectedByrefReturn(s: Suite) {
+    val m = IrModule()
+    regStructOuter(m)
+    val e = addBlock(
+        addFun(m, "second", "byref<struct<P>>", "o:byref<struct<Outer>>", "b:byref<struct<P>>"),
+        "entry"
+    )
+    e.add(IrFieldOp("b", irOpInfo("ref.field"), "o", IrMemberRef("Outer", "b")))
+    e.add(ret("b"))
+    val img = linkOne(m)
+    val fi = fnIndexOf(img, "second")
+    val goodSummary = RegionSummary.inferred(
+        oneMode(ParamMode.ReadOnlyRef),
+        ComponentOrigins.single(rootPath(), oneOrigin(Origin.place(0, fieldPath(1)))),
+        WriteMap.empty()
+    )
+    val goodPm = programMetaFor(img, fi, mkSimpleMeta(img, fi, goodSummary))
+    s.acceptsErrors("regions.projectedByrefReturn.accept", verifyImageRegionsForTest(img, goodPm))
+    s.rejectsImage("regions.projectedByrefReturn.prodReject", "cannot return a byref", img)
+
+    // Lying summary naming field 0 instead of field 1:
+    val badSummary = RegionSummary.inferred(
+        oneMode(ParamMode.ReadOnlyRef),
+        ComponentOrigins.single(rootPath(), oneOrigin(Origin.place(0, fieldPath(0)))),
+        WriteMap.empty()
+    )
+    val badPm = programMetaFor(img, fi, mkSimpleMeta(img, fi, badSummary))
+    s.rejectsErrors(
+        "regions.projectedByrefReturn.forgedField", "inferred results differ",
+        verifyImageRegionsForTest(img, badPm)
+    )
+}
+
+// ---- 2. Local escape (including copy-then-ref.local) -----------------------
+
+private fun regionsLocalEscape(s: Suite) {
+    val m = IrModule()
+    regStructP(m)
+    val e =
+        addBlock(addFun(m, "esc", "byref<struct<P>>", "v:struct<P>", "p:byref<struct<P>>"), "entry")
+    e.add(IrUnary("p", irOpInfo("ref.local"), "v"))
+    e.add(ret("p"))
+    val img = linkOne(m)
+    val fi = fnIndexOf(img, "esc")
+    // Lie and claim result borrows input(0):
+    val lying = RegionSummary.inferred(
+        oneMode(ParamMode.Value),
+        ComponentOrigins.single(rootPath(), oneOrigin(Origin.input(0, rootPath()))),
+        WriteMap.empty()
+    )
+    val pm = programMetaFor(img, fi, mkSimpleMeta(img, fi, lying))
+    s.rejectsErrors(
+        "regions.localEscape.lyingSummary", "local origin", verifyImageRegionsForTest(img, pm)
+    )
+
+    // Copy a byref param to a local, then take ref.local and return it; lie with place(0):
+    val m2 = IrModule()
+    regStructP(m2)
+    val e2 = addBlock(
+        addFun(
+            m2, "copyEsc", "byref<struct<P>>", "p:byref<struct<P>>",
+            "copy:struct<P>; q:byref<struct<P>>"
+        ), "entry"
+    )
+    e2.add(IrUnary("copy", irOpInfo("ref.load.t"), "p"))
+    e2.add(IrUnary("q", irOpInfo("ref.local"), "copy"))
+    e2.add(ret("q"))
+    val img2 = linkOne(m2)
+    val fi2 = fnIndexOf(img2, "copyEsc")
+    val lying2 = RegionSummary.inferred(
+        oneMode(ParamMode.ReadOnlyRef),
+        ComponentOrigins.single(rootPath(), oneOrigin(Origin.place(0, rootPath()))),
+        WriteMap.empty()
+    )
+    val pm2 = programMetaFor(img2, fi2, mkSimpleMeta(img2, fi2, lying2))
+    s.rejectsErrors(
+        "regions.localEscape.copyRefLocal", "local origin", verifyImageRegionsForTest(img2, pm2)
+    )
+}
+
+// ---- 3. Declared result bounds & opaque provenance -------------------------
+
+private fun regionsDeclaredBoundsAndOpaque(s: Suite) {
+    val m = IrModule()
+    regStructRefBox(m)
+    val e = addBlock(
+        addFun(m, "pick", "struct<RefBox>", "a:struct<RefBox>; b:struct<RefBox>", ""), "entry"
+    )
+    e.add(ret("a"))
+    val img = linkOne(m)
+    val fi = fnIndexOf(img, "pick")
+
+    // Declared bound covering both inputs accepts body returning only a:
+    val wideBound =
+        ResultBounds.empty().borrow(rootPath(), 0, rootPath()).borrow(rootPath(), 1, rootPath())
+    val goodDeclared = RegionSummary.declaredSummary(
+        twoModes(ParamMode.Value, ParamMode.Value), wideBound, ArrayList<OutlivesRequirement>(),
+        WriteMap.empty()
+    )
+    s.acceptsErrors(
+        "regions.declaredBounds.subsetOk",
+        verifyImageRegions(img, programMetaFor(img, fi, mkSimpleMeta(img, fi, goodDeclared)))
+    )
+
+    // Declared bound naming only input 1 rejects body returning input 0:
+    val wrongBound = ResultBounds.empty().borrow(rootPath(), 1, rootPath())
+    val badDeclared = RegionSummary.declaredSummary(
+        twoModes(ParamMode.Value, ParamMode.Value), wrongBound, ArrayList<OutlivesRequirement>(),
+        WriteMap.empty()
+    )
+    s.rejectsErrors(
+        "regions.declaredBounds.exceeds", "exceeds declared borrows",
+        verifyImageRegions(img, programMetaFor(img, fi, mkSimpleMeta(img, fi, badDeclared)))
+    )
+
+    // Fresh managed owner fails named input bound, passes freshOwner bound:
+    val mf = IrModule()
+    val c = addClass(mf, "Item", "")
+    addField(c, "v", "i32")
+    val ef = addBlock(addFun(mf, "fresh", "ref<Item>", "", "o:ref<Item>"), "entry")
+    ef.add(newObject("o", "Item"))
+    ef.add(ret("o"))
+    val imgf = linkOne(mf)
+    val fif = fnIndexOf(imgf, "fresh")
+    val freshBound = RegionSummary.declaredSummary(
+        ArrayList<ParamMode>(), ResultBounds.empty().freshOwner(rootPath()),
+        ArrayList<OutlivesRequirement>(), WriteMap.empty()
+    )
+    s.acceptsErrors(
+        "regions.freshOwner.allowed",
+        verifyImageRegions(imgf, programMetaFor(imgf, fif, mkSimpleMeta(imgf, fif, freshBound)))
+    )
+
+    val mf2 = IrModule()
+    val c2 = addClass(mf2, "Item", "")
+    addField(c2, "v", "i32")
+    val ef2 = addBlock(addFun(mf2, "freshArg", "ref<Item>", "x:ref<Item>", "o:ref<Item>"), "entry")
+    ef2.add(newObject("o", "Item"))
+    ef2.add(ret("o"))
+    val imgf2 = linkOne(mf2)
+    val fif2 = fnIndexOf(imgf2, "freshArg")
+    val namedOnly = RegionSummary.declaredSummary(
+        oneMode(ParamMode.Value), ResultBounds.empty().borrow(rootPath(), 0, rootPath()),
+        ArrayList<OutlivesRequirement>(), WriteMap.empty()
+    )
+    s.rejectsErrors(
+        "regions.freshOwner.failsNamedInput", "exceeds declared borrows",
+        verifyImageRegions(imgf2, programMetaFor(imgf2, fif2, mkSimpleMeta(imgf2, fif2, namedOnly)))
+    )
+
+    // Opaque owner loaded from a class field fails a scoped summary boundary:
+    val mo = IrModule()
+    val co = addClass(mo, "Holder", "")
+    addField(co, "arr", "ref<Array<i32>>")
+    val eo = addBlock(
+        addFun(mo, "loadOpaque", "ref<Array<i32>>", "h:ref<Holder>", "a:ref<Array<i32>>"), "entry"
+    )
+    eo.add(fieldLoad("a", "field.load.ref", "h", "Holder", "arr"))
+    eo.add(ret("a"))
+    val imgo = linkOne(mo)
+    val fio = fnIndexOf(imgo, "loadOpaque")
+    val opaqueBound = RegionSummary.declaredSummary(
+        oneMode(ParamMode.Value), ResultBounds.empty().borrow(rootPath(), 0, rootPath()),
+        ArrayList<OutlivesRequirement>(), WriteMap.empty()
+    )
+    s.rejectsErrors(
+        "regions.opaqueOwner.rejected", "opaque provenance",
+        verifyImageRegions(imgo, programMetaFor(imgo, fio, mkSimpleMeta(imgo, fio, opaqueBound)))
+    )
+}
+
+// ---- 4. Writes summaries, aliasStore, projected store & outlives -----------
+
+private fun regionsAliasStoreAndWrites(s: Suite) {
+    // Existing closures.aliasStore shape passes with accurate region summaries:
+    val m = IrModule()
+    regStructP(m)
+    val h = addBlock(addFun(m, "set", "void", "p:byref<struct<P>>", "x:byref<i32>; n:i32"), "entry")
+    h.add(IrFieldOp("x", irOpInfo("ref.field"), "p", IrMemberRef("P", "x")))
+    h.add(constInt("n", "const.i32", 1L))
+    h.add(IrEffect(irOpInfo("ref.store.i32"), IrArgs.of("x", "n")))
+    h.add(retVoid())
+    val e = addBlock(
+        addFun(m, "f", "void", "v:struct<P>", "p:byref<struct<P>>; alias:byref<struct<P>>"), "entry"
+    )
+    e.add(IrUnary("p", irOpInfo("ref.local"), "v"))
+    e.add(mov("alias", "p"))
+    e.add(call("", "set", "byref<struct<P>>", "alias"))
+    e.add(retVoid())
+    val img = linkOne(m)
+    val setIdx = fnIndexOf(img, "set")
+    val fIdx = fnIndexOf(img, "f")
+
+    val setWrites =
+        WriteMap.empty().recordStrong(RegionPlace.parameter(0, fieldPath(0)), OriginSet.empty())
+    val setSum =
+        RegionSummary.inferred(oneMode(ParamMode.MutableRef), ComponentOrigins.empty(), setWrites)
+    val fSum =
+        RegionSummary.inferred(oneMode(ParamMode.Value), ComponentOrigins.empty(), WriteMap.empty())
+    val pm = emptyRegionProgramMeta(img.functions.size())
+    pm.fnMeta[setIdx] = mkSimpleMeta(img, setIdx, setSum)
+    pm.fnMeta[fIdx] = mkSimpleMeta(img, fIdx, fSum)
+    s.acceptsErrors("regions.aliasStore.accept", verifyImageRegions(img, pm))
+
+    // Forged summary omitting the write (caller `f` still carries its own metadata):
+    val forgedSet = RegionSummary.inferred(
+        oneMode(ParamMode.MutableRef), ComponentOrigins.empty(), WriteMap.empty()
+    )
+    val pmForged = emptyRegionProgramMeta(img.functions.size())
+    pmForged.fnMeta[setIdx] = mkSimpleMeta(img, setIdx, forgedSet)
+    pmForged.fnMeta[fIdx] = mkSimpleMeta(img, fIdx, fSum)
+    s.rejectsErrors(
+        "regions.writes.forgedEmpty", "summary writes differ", verifyImageRegions(img, pmForged)
+    )
+
+    // Forged write claiming wrong field path:
+    val wrongPathWrites =
+        WriteMap.empty().recordStrong(RegionPlace.parameter(0, rootPath()), OriginSet.empty())
+    val pmWrongPath = emptyRegionProgramMeta(img.functions.size())
+    pmWrongPath.fnMeta[setIdx] = mkSimpleMeta(
+        img, setIdx,
+        RegionSummary.inferred(
+            oneMode(ParamMode.MutableRef), ComponentOrigins.empty(), wrongPathWrites
+        )
+    )
+    pmWrongPath.fnMeta[fIdx] = mkSimpleMeta(img, fIdx, fSum)
+    s.rejectsErrors(
+        "regions.writes.wrongPath", "summary writes differ", verifyImageRegions(img, pmWrongPath)
+    )
+}
+
+private fun regionsProjectedStoreOutlives(s: Suite) {
+    val m = IrModule()
+    regStructBoxPair(m)
+    // helper(dst: mut byref<BoxPair>, src: readonly byref<RefBox>) { dst.second = *src }
+    val hb = addBlock(
+        addFun(
+            m, "storeSecond", "void", "dst:byref<struct<BoxPair>>; src:byref<struct<RefBox>>",
+            "slot:byref<struct<RefBox>>; v:struct<RefBox>"
+        ), "entry"
+    )
+    hb.add(IrFieldOp("slot", irOpInfo("ref.field"), "dst", IrMemberRef("BoxPair", "second")))
+    hb.add(IrUnary("v", irOpInfo("ref.load.t"), "src"))
+    hb.add(IrEffect(irOpInfo("ref.store.t"), IrArgs.of("slot", "v")))
+    hb.add(retVoid())
+
+    // caller(a: mut byref<BoxPair>, b: readonly byref<RefBox>) { call storeSecond(a, b) }
+    val cb = addBlock(
+        addFun(m, "caller", "void", "a:byref<struct<BoxPair>>; b:byref<struct<RefBox>>", ""),
+        "entry"
+    )
+    cb.add(call("", "storeSecond", "byref<struct<BoxPair>>; byref<struct<RefBox>>", "a; b"))
+    cb.add(retVoid())
+
+    val img = linkOne(m)
+    val hIdx = fnIndexOf(img, "storeSecond")
+    val cIdx = fnIndexOf(img, "caller")
+
+    val req = ArrayList<OutlivesRequirement>()
+    req.add(
+        OutlivesRequirement.dependencyToPlace(
+            Origin.input(1, rootPath()), RegionPlace.parameter(0, rootPath())
+        )
+    )
+    val writeDst =
+        WriteMap.empty()
+            .recordStrong(
+                RegionPlace.parameter(0, fieldPath(1)), oneOrigin(Origin.input(1, rootPath()))
+            )
+    val hGood = RegionSummary.inferredWithRequirements(
+        twoModes(ParamMode.MutableRef, ParamMode.ReadOnlyRef), ComponentOrigins.empty(), writeDst,
+        req
+    )
+    val cGood = RegionSummary.inferredWithRequirements(
+        twoModes(ParamMode.MutableRef, ParamMode.ReadOnlyRef), ComponentOrigins.empty(), writeDst,
+        req
+    )
+    val pmGood = emptyRegionProgramMeta(img.functions.size())
+    pmGood.fnMeta[hIdx] = mkSimpleMeta(img, hIdx, hGood)
+    pmGood.fnMeta[cIdx] = mkSimpleMeta(img, cIdx, cGood)
+    s.acceptsErrors("regions.projectedStore.outlivesOk", verifyImageRegions(img, pmGood))
+
+    // Missing declared requirement in helper fails in body:
+    val hNoReq = RegionSummary.inferred(
+        twoModes(ParamMode.MutableRef, ParamMode.ReadOnlyRef), ComponentOrigins.empty(), writeDst
+    )
+    val pmNoReq = emptyRegionProgramMeta(img.functions.size())
+    pmNoReq.fnMeta[hIdx] = mkSimpleMeta(img, hIdx, hNoReq)
+    pmNoReq.fnMeta[cIdx] = mkSimpleMeta(img, cIdx, cGood)
+    s.rejectsErrors(
+        "regions.projectedStore.missingHelperReq", "does not outlive",
+        verifyImageRegions(img, pmNoReq)
+    )
+
+    // Caller fails to prove helper's requirement:
+    val cNoReq = RegionSummary.inferred(
+        twoModes(ParamMode.MutableRef, ParamMode.ReadOnlyRef), ComponentOrigins.empty(), writeDst
+    )
+    val pmCallerNoReq = emptyRegionProgramMeta(img.functions.size())
+    pmCallerNoReq.fnMeta[hIdx] = mkSimpleMeta(img, hIdx, hGood)
+    pmCallerNoReq.fnMeta[cIdx] = mkSimpleMeta(img, cIdx, cNoReq)
+    s.rejectsErrors(
+        "regions.projectedStore.callerUnmetReq", "unmet outlives",
+        verifyImageRegions(img, pmCallerNoReq)
+    )
+}
+
+// ---- 5. Shallow read-only enforcement --------------------------------------
+
+private fun regionsReadOnlyEnforcement(s: Suite) {
+    val m = IrModule()
+    regStructP(m)
+    val wb = addBlock(
+        addFun(m, "mutWrite", "void", "p:byref<struct<P>>", "x:byref<i32>; n:i32"), "entry"
+    )
+    wb.add(IrFieldOp("x", irOpInfo("ref.field"), "p", IrMemberRef("P", "x")))
+    wb.add(constInt("n", "const.i32", 7L))
+    wb.add(IrEffect(irOpInfo("ref.store.i32"), IrArgs.of("x", "n")))
+    wb.add(retVoid())
+
+    val rb =
+        addBlock(addFun(m, "roStore", "void", "p:byref<struct<P>>", "x:byref<i32>; n:i32"), "entry")
+    rb.add(IrFieldOp("x", irOpInfo("ref.field"), "p", IrMemberRef("P", "x")))
+    rb.add(constInt("n", "const.i32", 9L))
+    rb.add(IrEffect(irOpInfo("ref.store.i32"), IrArgs.of("x", "n")))
+    rb.add(retVoid())
+
+    val fb = addBlock(addFun(m, "roForward", "void", "p:byref<struct<P>>", ""), "entry")
+    fb.add(call("", "mutWrite", "byref<struct<P>>", "p"))
+    fb.add(retVoid())
+
+    val recvB = addBlock(addFun(m, "roRecv", "void", "p:byref<struct<P>>", ""), "entry")
+    recvB.add(call("", "mutWrite", "byref<struct<P>>", "p"))
+    recvB.add(retVoid())
+
+    val img = linkOne(m)
+    val wIdx = fnIndexOf(img, "mutWrite")
+    val rIdx = fnIndexOf(img, "roStore")
+    val fIdx = fnIndexOf(img, "roForward")
+    val recvIdx = fnIndexOf(img, "roRecv")
+
+    val wWrites =
+        WriteMap.empty().recordStrong(RegionPlace.parameter(0, fieldPath(0)), OriginSet.empty())
+    val wSum =
+        RegionSummary.inferred(oneMode(ParamMode.MutableRef), ComponentOrigins.empty(), wWrites)
+    val roSum = RegionSummary.inferred(
+        oneMode(ParamMode.ReadOnlyRef), ComponentOrigins.empty(), WriteMap.empty()
+    )
+
+    // Projected store through ReadOnlyRef:
+    val pm1 = emptyRegionProgramMeta(img.functions.size())
+    pm1.fnMeta[rIdx] = mkSimpleMeta(img, rIdx, roSum)
+    pm1.fnMeta[wIdx] = mkSimpleMeta(img, wIdx, wSum)
+    pm1.fnMeta[fIdx] = mkSimpleMeta(img, fIdx, roSum)
+    pm1.fnMeta[recvIdx] = mkSimpleMeta(img, recvIdx, roSum)
+    s.rejectsErrors(
+        "regions.readOnly.projectedStore", "read-only ref", verifyImageRegions(img, pm1)
+    )
+
+    // Forwarding ReadOnlyRef to MutableRef:
+    val pm2 = emptyRegionProgramMeta(img.functions.size())
+    pm2.fnMeta[wIdx] = mkSimpleMeta(img, wIdx, wSum)
+    pm2.fnMeta[fIdx] = mkSimpleMeta(img, fIdx, roSum)
+    pm2.fnMeta[rIdx] = mkSimpleMeta(img, rIdx, roSum)
+    pm2.fnMeta[recvIdx] = mkSimpleMeta(img, recvIdx, roSum)
+    s.rejectsErrors(
+        "regions.readOnly.forwardToMutable", "read-only ref", verifyImageRegions(img, pm2)
+    )
+
+    // Forwarding ReadOnlyRef to byref Receiver (receiver does not exempt!):
+    val recvSum =
+        RegionSummary.inferred(oneMode(ParamMode.Receiver), ComponentOrigins.empty(), wWrites)
+    val pm3 = emptyRegionProgramMeta(img.functions.size())
+    pm3.fnMeta[wIdx] = mkSimpleMeta(img, wIdx, recvSum)
+    pm3.fnMeta[recvIdx] = mkSimpleMeta(img, recvIdx, roSum)
+    pm3.fnMeta[rIdx] = mkSimpleMeta(img, rIdx, roSum)
+    pm3.fnMeta[fIdx] = mkSimpleMeta(img, fIdx, roSum)
+    s.rejectsErrors(
+        "regions.readOnly.forwardToReceiver", "read-only ref", verifyImageRegions(img, pm3)
+    )
+
+    // Shallow read-only: loading a heap ref from a ReadOnlyRef struct and mutating its field is legal!
+    val ms = IrModule()
+    regStructRefBox(ms)
+    val es = addBlock(
+        addFun(
+            ms, "shallowOk", "void", "p:byref<struct<RefBox>>",
+            "fp:byref<ref<Item>>; obj:ref<Item>; n:i32"
+        ), "entry"
+    )
+    es.add(IrFieldOp("fp", irOpInfo("ref.field"), "p", IrMemberRef("RefBox", "item")))
+    es.add(IrUnary("obj", irOpInfo("ref.load.ref"), "fp"))
+    es.add(constInt("n", "const.i32", 42L))
+    es.add(fieldStore("field.store.i32", "obj", "Item", "v", "n"))
+    es.add(retVoid())
+    val imgs = linkOne(ms)
+    val si = fnIndexOf(imgs, "shallowOk")
+    s.acceptsErrors(
+        "regions.readOnly.shallowHeapWriteOk",
+        verifyImageRegions(imgs, programMetaFor(imgs, si, mkSimpleMeta(imgs, si, roSum)))
+    )
+}
+
+// ---- 6. Missing storage & inactive register scope --------------------------
+
+private fun regionsStorageScopes(s: Suite) {
+    val m = IrModule()
+    regStructP(m)
+    val f =
+        addFun(m, "badStorage", "void", "cond:bool", "a:struct<P>; b:struct<P>; p:byref<struct<P>>")
+    val b0 = addBlock(f, "entry")
+    val b1 = addBlock(f, "s1")
+    val b2 = addBlock(f, "s2")
+    b0.add(IrBr("cond", "s1", "s2"))
+    b1.add(IrUnary("p", irOpInfo("ref.local"), "a"))
+    b1.add(retVoid())
+    b2.add(IrUnary("p", irOpInfo("ref.local"), "a"))  // %a lives in scope 1, not active in scope 2!
+    b2.add(retVoid())
+    val img = linkOne(m)
+    val fi = fnIndexOf(img, "badStorage")
+    val scopes = ScopeTree.root().addLexical(0).addLexical(0)
+    val entries = intArray3(0, 1, 2)
+    val bscopes = intArray3(0, 1, 2)
+    val rscopes = intArray4(0, 1, 2, 0)  // cond:0, a:1, b:2, p:0
+    val sum =
+        RegionSummary.inferred(oneMode(ParamMode.Value), ComponentOrigins.empty(), WriteMap.empty())
+    val fm = mkScopedMeta(img, fi, scopes, entries, bscopes, rscopes, sum)
+    s.rejectsErrors(
+        "regions.storage.inactiveScopeUse", "inactive storage scope",
+        verifyImageRegions(img, programMetaFor(img, fi, fm))
+    )
+
+    // Parameter in non-frame scope rejected:
+    val badParamScopes = intArray4(1, 0, 0, 0)
+    val fmParam = mkScopedMeta(img, fi, scopes, entries, bscopes, badParamScopes, sum)
+    s.rejectsErrors(
+        "regions.storage.paramNonFrame", "must have storage scope Frame(0)",
+        verifyImageRegions(img, programMetaFor(img, fi, fmParam))
+    )
+
+    // Wrong regScopes length (missing storage entry):
+    val shortRegs = intArray(0, 0)
+    val fmShort = FnRegionMeta(scopes, entries, bscopes, shortRegs, fm.transitions, sum)
+    s.rejectsErrors(
+        "regions.storage.missingRegScopes", "regScopes count",
+        verifyImageRegions(img, programMetaFor(img, fi, fmShort))
+    )
+}
+
+// ---- 7. Transitions: switch, .try ok/err, backedge, ret/ret.err/fault ------
+
+private fun regionsEdgeTransitions(s: Suite) {
+    // Switch with parallel edges (two cases targeting the same block):
+    val ms = IrModule()
+    val fs = addFun(ms, "sw", "i32", "k:i32", "r:i32")
+    val sb0 = addBlock(fs, "entry")
+    val sb1 = addBlock(fs, "arm")
+    val sb2 = addBlock(fs, "def")
+    val cases = ArrayList<IrSwitchCase>()
+    cases.add(IrSwitchCase(1, "arm"))
+    cases.add(IrSwitchCase(2, "arm"))  // parallel edge to same block!
+    sb0.add(IrSwitch("k", "def", cases))
+    sb1.add(constInt("r", "const.i32", 1L))
+    sb1.add(ret("r"))
+    sb2.add(constInt("r", "const.i32", 0L))
+    sb2.add(ret("r"))
+    val imgs = linkOne(ms)
+    val fis = fnIndexOf(imgs, "sw")
+    val sumS =
+        RegionSummary.inferred(oneMode(ParamMode.Value), ComponentOrigins.empty(), WriteMap.empty())
+    val fmS = mkSimpleMeta(imgs, fis, sumS)
+    s.acceptsErrors(
+        "regions.edges.switchParallelOk", verifyImageRegions(imgs, programMetaFor(imgs, fis, fmS))
+    )
+
+    val dropSw = withTransitions(fmS, dropTransition(fmS.transitions, 0, RegionEdgeKind.Normal, 2))
+    s.rejectsErrors(
+        "regions.edges.switchArmDropped", "missing region transition for block[0].succ[2]",
+        verifyImageRegions(imgs, programMetaFor(imgs, fis, dropSw))
+    )
+
+    val dupTrans = ArrayList<RegionEdgeTransition>()
+    dupTrans.addAll(fmS.transitions)
+    dupTrans.add(fmS.transitions[0])
+    s.rejectsErrors(
+        "regions.edges.duplicateTransition", "duplicate region transition",
+        verifyImageRegions(imgs, programMetaFor(imgs, fis, withTransitions(fmS, dupTrans)))
+    )
+
+    val extraTrans = ArrayList<RegionEdgeTransition>()
+    extraTrans.addAll(fmS.transitions)
+    extraTrans.add(
+        RegionEdgeTransition(
+            RegionEdgeKey(0, RegionEdgeKind.Normal, 99), ArrayList<RegionScopeOp>()
+        )
+    )
+    s.rejectsErrors(
+        "regions.edges.extraTransition", "unexpected extra region transition",
+        verifyImageRegions(imgs, programMetaFor(imgs, fis, withTransitions(fmS, extraTrans)))
+    )
+
+    val dropRet = withTransitions(fmS, dropTransition(fmS.transitions, 1, RegionEdgeKind.Return, 0))
+    s.rejectsErrors(
+        "regions.edges.returnExitDropped", "missing region transition for block[1].ret",
+        verifyImageRegions(imgs, programMetaFor(imgs, fis, dropRet))
+    )
+
+    // `.try` ok/err edges and `ret.err` exit:
+    val mt = IrModule()
+    val errCls = addClass(mt, "MyErr", "")
+    addField(errCls, "code", "i32")
+    val gfn = addFun(mt, "mayFail", "i32", "", "e:ref<MyErr>")
+    gfn.fallible = true
+    val gb = addBlock(gfn, "entry")
+    gb.add(newObject("e", "MyErr"))
+    gb.add(IrRetErr("e"))
+
+    val tfn = addFun(mt, "callerTry", "i32", "", "v:i32; err:ref; z:i32")
+    tfn.fallible = true
+    val tb0 = addBlock(tfn, "entry")
+    val tb1 = addBlock(tfn, "ok")
+    val tb2 = addBlock(tfn, "bad")
+    tb0.add(
+        IrCall.tryCall(
+            "v", irOpInfo("call.try"), declTarget("mayFail", ""), ArrayList<String>(), "ok", "err",
+            "bad"
+        )
+    )
+    tb1.add(ret("v"))
+    tb2.add(IrRetErr("err"))
+
+    val imgt = linkOne(mt)
+    val fiG = fnIndexOf(imgt, "mayFail")
+    val fiT = fnIndexOf(imgt, "callerTry")
+    val sumG =
+        RegionSummary.inferred(ArrayList<ParamMode>(), ComponentOrigins.empty(), WriteMap.empty())
+    val fmG = mkSimpleMeta(imgt, fiG, sumG)
+    val fmT = mkSimpleMeta(imgt, fiT, sumG)
+    val pmT = emptyRegionProgramMeta(imgt.functions.size())
+    pmT.fnMeta[fiG] = fmG
+    pmT.fnMeta[fiT] = fmT
+    s.acceptsErrors("regions.edges.tryOk", verifyImageRegions(imgt, pmT))
+
+    val pmDropOk = emptyRegionProgramMeta(imgt.functions.size())
+    pmDropOk.fnMeta[fiG] = fmG
+    pmDropOk.fnMeta[fiT] =
+        withTransitions(fmT, dropTransition(fmT.transitions, 0, RegionEdgeKind.Normal, 0))
+    s.rejectsErrors(
+        "regions.edges.tryOkDropped", "missing region transition for block[0].succ[0]",
+        verifyImageRegions(imgt, pmDropOk)
+    )
+
+    val pmDropErr = emptyRegionProgramMeta(imgt.functions.size())
+    pmDropErr.fnMeta[fiG] = fmG
+    pmDropErr.fnMeta[fiT] =
+        withTransitions(fmT, dropTransition(fmT.transitions, 0, RegionEdgeKind.Normal, 1))
+    s.rejectsErrors(
+        "regions.edges.tryErrDropped", "missing region transition for block[0].succ[1]",
+        verifyImageRegions(imgt, pmDropErr)
+    )
+
+    val pmDropRetErr = emptyRegionProgramMeta(imgt.functions.size())
+    pmDropRetErr.fnMeta[fiG] =
+        withTransitions(fmG, dropTransition(fmG.transitions, 0, RegionEdgeKind.ErrorReturn, 0))
+    pmDropRetErr.fnMeta[fiT] = fmT
+    s.rejectsErrors(
+        "regions.edges.retErrDropped", "missing region transition for block[0].ret.err",
+        verifyImageRegions(imgt, pmDropRetErr)
+    )
+
+    // `.try` success payload is NOT defined on error edge:
+    val mt2 = IrModule()
+    val ec2 = addClass(mt2, "MyErr", "")
+    addField(ec2, "code", "i32")
+    val g2 = addFun(mt2, "mayFail", "i32", "", "e:ref<MyErr>")
+    g2.fallible = true
+    val gb2 = addBlock(g2, "entry")
+    gb2.add(newObject("e", "MyErr"))
+    gb2.add(IrRetErr("e"))
+
+    val t2 = addFun(mt2, "readDstOnErr", "i32", "", "v:i32; err:ref")
+    val t2b0 = addBlock(t2, "entry")
+    val t2b1 = addBlock(t2, "ok")
+    val t2b2 = addBlock(t2, "bad")
+    t2b0.add(
+        IrCall.tryCall(
+            "v", irOpInfo("call.try"), declTarget("mayFail", ""), ArrayList<String>(), "ok", "err",
+            "bad"
+        )
+    )
+    t2b1.add(ret("v"))
+    t2b2.add(ret("v"))  // reads success payload `v` on error edge!
+
+    val imgt2 = linkOne(mt2)
+    val fiG2 = fnIndexOf(imgt2, "mayFail")
+    val fiT2 = fnIndexOf(imgt2, "readDstOnErr")
+    val pmT2 = emptyRegionProgramMeta(imgt2.functions.size())
+    pmT2.fnMeta[fiG2] = mkSimpleMeta(imgt2, fiG2, sumG)
+    pmT2.fnMeta[fiT2] = mkSimpleMeta(imgt2, fiT2, sumG)
+    s.rejectsErrors(
+        "regions.try.dstReadOnErrEdge", "uninitialized", verifyImageRegions(imgt2, pmT2)
+    )
+
+    // Uncaught throw requires a Fault exit; caught throw does not:
+    val mu = IrModule()
+    addClass(mu, "Boom", "")
+    val ufn = addFun(mu, "uncaught", "void", "", "e:ref<Boom>")
+    val ub = addBlock(ufn, "entry")
+    ub.add(newObject("e", "Boom"))
+    ub.add(IrThrow("e"))
+    val imgu = linkOne(mu)
+    val fiu = fnIndexOf(imgu, "uncaught")
+    val fmU = mkSimpleMeta(imgu, fiu, sumG)
+    s.acceptsErrors(
+        "regions.edges.uncaughtFaultOk", verifyImageRegions(imgu, programMetaFor(imgu, fiu, fmU))
+    )
+    val dropFault =
+        withTransitions(fmU, dropTransition(fmU.transitions, 0, RegionEdgeKind.Fault, 0))
+    s.rejectsErrors(
+        "regions.edges.uncaughtFaultDropped", "missing region transition for block[0].fault",
+        verifyImageRegions(imgu, programMetaFor(imgu, fiu, dropFault))
+    )
+
+    // Caught throw (catch Any) transfers to handler before any frame exit:
+    val mc = IrModule()
+    addInterface(mc, "Any")
+    addClass(mc, "Boom", "")
+    val cfn = addFun(mc, "caught", "void", "", "e:ref<Boom>; ex:ref")
+    val cb0 = addBlock(cfn, "entry")
+    val cb1 = addBlock(cfn, "body")
+    val cb2 = addBlock(cfn, "handle")
+    cb0.add(IrJmp("body"))
+    cb1.add(newObject("e", "Boom"))
+    cb1.add(IrThrow("e"))
+    cb2.add(retVoid())
+    cfn.handlers.add(IrHandler("Any", "body", "body", "handle", "ex"))
+    val imgc = linkOne(mc)
+    val fic = fnIndexOf(imgc, "caught")
+    val fmC = mkSimpleMeta(imgc, fic, sumG)
+    var hasFault = false
+    for (tr in fmC.transitions)
+        if (tr.key.sourceBlock == 1 && tr.key.kind == RegionEdgeKind.Fault) hasFault = true
+    s.acceptsErrors(
+        "regions.edges.caughtThrowNoFaultExit",
+        if (hasFault) {
+            val errs = ArrayList<String>()
+            errs.add("caught throw unexpectedly required a Fault exit")
+            errs
+        } else ArrayList<String>()
+    )
+    val dropHandler =
+        withTransitions(fmC, dropTransition(fmC.transitions, 1, RegionEdgeKind.Handler, 0))
+    s.rejectsErrors(
+        "regions.edges.handlerUnwindDropped", "missing region transition for block[1].handler[0]",
+        verifyImageRegions(imgc, programMetaFor(imgc, fic, dropHandler))
+    )
+}
+
+// ---- 8. Illegal scope entries & backedges ----------------------------------
+
+private fun regionsIllegalEntries(s: Suite) {
+    // Jump into non-entry block of lexical scope 1:
+    val m = IrModule()
+    val f = addFun(m, "badEntry", "void", "cond:bool", "")
+    val b0 = addBlock(f, "entry")
+    val b1 = addBlock(f, "s1entry")
+    val b2 = addBlock(f, "s1mid")
+    b0.add(IrBr("cond", "s1entry", "s1mid"))
+    b1.add(IrJmp("s1mid"))
+    b2.add(retVoid())
+    val img = linkOne(m)
+    val fi = fnIndexOf(img, "badEntry")
+    val scopes = ScopeTree.root().addLexical(0)
+    val entries = intArray(0, 1)
+    val bscopes = intArray3(0, 1, 1)
+    val sum =
+        RegionSummary.inferred(oneMode(ParamMode.Value), ComponentOrigins.empty(), WriteMap.empty())
+    val fm = mkScopedMeta(
+        img, fi, scopes, entries, bscopes, zeroInts(img.functions[fi].regs.size()), sum
+    )
+    s.rejectsErrors(
+        "regions.entry.nonEntryBlock", "illegal entry into lexical scope 1 at block 2",
+        verifyImageRegions(img, programMetaFor(img, fi, fm))
+    )
+
+    // Backedge / self-loop to entry block of active lexical scope 1:
+    val ml = IrModule()
+    val fl = addFun(ml, "selfLoop", "void", "cond:bool", "")
+    val lb0 = addBlock(fl, "entry")
+    val lb1 = addBlock(fl, "loop")
+    val lb2 = addBlock(fl, "exit")
+    lb0.add(IrJmp("loop"))
+    lb1.add(IrBr("cond", "loop", "exit"))  // self-loop to lexical entry!
+    lb2.add(retVoid())
+    val imgl = linkOne(ml)
+    val fil = fnIndexOf(imgl, "selfLoop")
+    val bscopesL = intArray3(0, 1, 0)
+    val fmL = mkScopedMeta(
+        imgl, fil, scopes, intArray(0, 1), bscopesL, zeroInts(imgl.functions[fil].regs.size()), sum
+    )
+    s.rejectsErrors(
+        "regions.entry.selfLoopBackedge",
+        "illegal edge block[1].succ[0] to entry block 1 of active lexical scope 1",
+        verifyImageRegions(imgl, programMetaFor(imgl, fil, fmL))
+    )
+
+    // Dropped exit transition on loop backedge (header outside iteration scope):
+    val mb = IrModule()
+    val fb = addFun(mb, "loopDropExit", "void", "cond:bool", "")
+    val bb0 = addBlock(fb, "entry")
+    val bb1 = addBlock(fb, "header")
+    val bb2 = addBlock(fb, "body")
+    val bb3 = addBlock(fb, "done")
+    bb0.add(IrJmp("header"))
+    bb1.add(IrBr("cond", "body", "done"))
+    bb2.add(IrJmp("header"))
+    bb3.add(retVoid())
+    val imgb = linkOne(mb)
+    val fib = fnIndexOf(imgb, "loopDropExit")
+    val fmB = mkScopedMeta(
+        imgb, fib, scopes, intArray(0, 2), intArray4(0, 0, 1, 0),
+        zeroInts(imgb.functions[fib].regs.size()), sum
+    )
+    s.acceptsErrors(
+        "regions.entry.validLoopExit", verifyImageRegions(imgb, programMetaFor(imgb, fib, fmB))
+    )
+    val emptyOps = ArrayList<RegionScopeOp>()
+    val badBack = withTransitions(
+        fmB, replaceTransition(fmB.transitions, 2, RegionEdgeKind.Normal, 0, emptyOps)
+    )
+    s.rejectsErrors(
+        "regions.entry.droppedBackedgeExit", "region transition mismatch for block[2].succ[0]",
+        verifyImageRegions(imgb, programMetaFor(imgb, fib, badBack))
+    )
+
+    // Handler targeting a non-ancestor scope:
+    val mh = IrModule()
+    addInterface(mh, "Any")
+    addClass(mh, "Boom", "")
+    val hf = addFun(mh, "badHandlerScope", "void", "", "e:ref<Boom>; ex:ref")
+    val hb0 = addBlock(hf, "entry")
+    val hb1 = addBlock(hf, "tryb")
+    val hb2 = addBlock(hf, "hblk")
+    hb0.add(IrJmp("tryb"))
+    hb1.add(newObject("e", "Boom"))
+    hb1.add(IrThrow("e"))
+    hb2.add(retVoid())
+    hf.handlers.add(IrHandler("Any", "tryb", "tryb", "hblk", "ex"))
+    val imgh = linkOne(mh)
+    val fih = fnIndexOf(imgh, "badHandlerScope")
+    val sum0 =
+        RegionSummary.inferred(ArrayList<ParamMode>(), ComponentOrigins.empty(), WriteMap.empty())
+    val fmH = mkScopedMeta(
+        imgh, fih, scopes, intArray(0, 2), intArray3(0, 0, 1),
+        zeroInts(imgh.functions[fih].regs.size()), sum0
+    )
+    s.rejectsErrors(
+        "regions.entry.handlerNonAncestor", "targets non-ancestor scope",
+        verifyImageRegions(imgh, programMetaFor(imgh, fih, fmH))
+    )
+}
+
+// ---- 9. Stale read on loop reentry & poison recovery -----------------------
+
+private fun regionsStaleLoopReentry(s: Suite) {
+    // Initialize `outer` in `entry` so base `checkDefiniteAssignment` passes;
+    // then `body` (scope 1) overwrites `outer` with a borrow of iteration-local `lv`.
+    // Exiting scope 1 poisons `outer`, which only region dataflow catches!
+    val m = IrModule()
+    regStructP(m)
+    val f = addFun(
+        m, "staleAfterLoop", "void", "cond:bool; init:byref<struct<P>>",
+        "outer:byref<struct<P>>; lv:struct<P>; tmp:byref<struct<P>>; copy:struct<P>"
+    )
+    val b0 = addBlock(f, "entry")
+    val b1 = addBlock(f, "header")
+    val b2 = addBlock(f, "body")
+    val b3 = addBlock(f, "done")
+    b0.add(mov("outer", "init"))
+    b0.add(IrJmp("header"))
+    b1.add(IrBr("cond", "body", "done"))
+    b2.add(IrNullary("lv", irOpInfo("default")))
+    b2.add(IrUnary("tmp", irOpInfo("ref.local"), "lv"))
+    b2.add(mov("outer", "tmp"))
+    b2.add(IrJmp("header"))
+    b3.add(IrUnary("copy", irOpInfo("ref.load.t"), "outer"))
+    b3.add(retVoid())
+
+    val img = linkOne(m)
+    val fi = fnIndexOf(img, "staleAfterLoop")
+    val scopes = ScopeTree.root().addLexical(0)
+    val entries = intArray(0, 2)
+    val bscopes = intArray4(0, 0, 1, 0)
+    val rscopes = ArrayList<Int>()
+    rscopes.add(0)  // cond
+    rscopes.add(0)  // init
+    rscopes.add(0)  // outer
+    rscopes.add(1)  // lv lives in iteration scope 1
+    rscopes.add(1)  // tmp lives in iteration scope 1
+    rscopes.add(0)  // copy
+    val sum = RegionSummary.inferred(
+        twoModes(ParamMode.Value, ParamMode.ReadOnlyRef), ComponentOrigins.empty(), WriteMap.empty()
+    )
+    val fm = mkScopedMeta(img, fi, scopes, entries, bscopes, rscopes, sum)
+    s.rejectsErrors(
+        "regions.stale.readAfterLoopExit", "poisoned",
+        verifyImageRegions(img, programMetaFor(img, fi, fm))
+    )
+
+    // Stale read on reentry INSIDE body before overwriting:
+    val mr = IrModule()
+    regStructP(mr)
+    val fr = addFun(
+        mr, "staleOnReentry", "void", "cond:bool; init:byref<struct<P>>",
+        "outer:byref<struct<P>>; lv:struct<P>; tmp:byref<struct<P>>; copy:struct<P>"
+    )
+    val rb0 = addBlock(fr, "entry")
+    val rb1 = addBlock(fr, "header")
+    val rb2 = addBlock(fr, "body")
+    val rb3 = addBlock(fr, "done")
+    rb0.add(mov("outer", "init"))
+    rb0.add(IrJmp("header"))
+    rb1.add(IrBr("cond", "body", "done"))
+    rb2.add(IrUnary("copy", irOpInfo("ref.load.t"), "outer"))  // poisoned on iteration 2!
+    rb2.add(IrNullary("lv", irOpInfo("default")))
+    rb2.add(IrUnary("tmp", irOpInfo("ref.local"), "lv"))
+    rb2.add(mov("outer", "tmp"))
+    rb2.add(IrJmp("header"))
+    rb3.add(retVoid())
+    val imgr = linkOne(mr)
+    val fir = fnIndexOf(imgr, "staleOnReentry")
+    val fmr = mkScopedMeta(imgr, fir, scopes, entries, bscopes, rscopes, sum)
+    s.rejectsErrors(
+        "regions.stale.readOnReentry", "poisoned",
+        verifyImageRegions(imgr, programMetaFor(imgr, fir, fmr))
+    )
+
+    // Definite overwrite before reading inside body clears poison:
+    val ok = IrModule()
+    regStructP(ok)
+    val fo = addFun(
+        ok, "overwriteClearsPoison", "void", "cond:bool; init:byref<struct<P>>",
+        "outer:byref<struct<P>>; lv:struct<P>; tmp:byref<struct<P>>; copy:struct<P>"
+    )
+    val ob0 = addBlock(fo, "entry")
+    val ob1 = addBlock(fo, "header")
+    val ob2 = addBlock(fo, "body")
+    val ob3 = addBlock(fo, "done")
+    ob0.add(mov("outer", "init"))
+    ob0.add(IrJmp("header"))
+    ob1.add(IrBr("cond", "body", "done"))
+    ob2.add(IrNullary("lv", irOpInfo("default")))
+    ob2.add(IrUnary("tmp", irOpInfo("ref.local"), "lv"))
+    ob2.add(mov("outer", "tmp"))
+    ob2.add(IrUnary("copy", irOpInfo("ref.load.t"), "outer"))  // safe after definite overwrite!
+    ob2.add(IrJmp("header"))
+    ob3.add(retVoid())
+    val imgo = linkOne(ok)
+    val fio = fnIndexOf(imgo, "overwriteClearsPoison")
+    val fmo = mkScopedMeta(imgo, fio, scopes, entries, bscopes, rscopes, sum)
+    s.acceptsErrors(
+        "regions.stale.overwriteClearsPoison",
+        verifyImageRegions(imgo, programMetaFor(imgo, fio, fmo))
+    )
+}
+
+// ---- 10. Handler state after stores & callee writes ------------------------
+
+private fun regionsHandlerStateAfterStores(s: Suite) {
+    // Store input(1) into param(0) BEFORE a faulting throw inside covered block.
+    // Handler returns ref.load(param(0)): must see input(1), rejecting lying summary claiming only input(0)!
+    val m = IrModule()
+    addInterface(m, "Any")
+    addClass(m, "Boom", "")
+    regStructRefBox(m)
+    val req = ArrayList<OutlivesRequirement>()
+    req.add(
+        OutlivesRequirement.dependencyToPlace(
+            Origin.input(1, rootPath()), RegionPlace.parameter(0, rootPath())
+        )
+    )
+    val f = addFun(
+        m, "storeBeforeFault", "struct<RefBox>", "dst:byref<struct<RefBox>>; src:struct<RefBox>",
+        "e:ref<Boom>; ex:ref; res:struct<RefBox>"
+    )
+    val b0 = addBlock(f, "entry")
+    val b1 = addBlock(f, "tryb")
+    val b2 = addBlock(f, "handle")
+    b0.add(IrJmp("tryb"))
+    b1.add(IrEffect(irOpInfo("ref.store.t"), IrArgs.of("dst", "src")))
+    b1.add(newObject("e", "Boom"))
+    b1.add(IrThrow("e"))
+    b2.add(IrUnary("res", irOpInfo("ref.load.t"), "dst"))
+    b2.add(ret("res"))
+    f.handlers.add(IrHandler("Any", "tryb", "tryb", "handle", "ex"))
+    val img = linkOne(m)
+    val fi = fnIndexOf(img, "storeBeforeFault")
+    val writes =
+        WriteMap.empty()
+            .recordStrong(
+                RegionPlace.parameter(0, rootPath()), oneOrigin(Origin.input(1, rootPath()))
+            )
+    // Lying result bound claiming only input(0) — misses the store before the fault!
+    val lying = RegionSummary.declaredSummary(
+        twoModes(ParamMode.MutableRef, ParamMode.Value),
+        ResultBounds.empty().borrow(rootPath(), 0, rootPath()), req, writes
+    )
+    s.rejectsErrors(
+        "regions.handler.stateAfterStoreCatchesLie", "exceeds declared borrows",
+        verifyImageRegions(img, programMetaFor(img, fi, mkSimpleMeta(img, fi, lying)))
+    )
+
+    // Truthful bound allowing both input(0) and input(1) passes:
+    val truthful = RegionSummary.declaredSummary(
+        twoModes(ParamMode.MutableRef, ParamMode.Value),
+        ResultBounds.empty().borrow(rootPath(), 0, rootPath()).borrow(rootPath(), 1, rootPath()),
+        req, writes
+    )
+    s.acceptsErrors(
+        "regions.handler.stateAfterStoreTruthful",
+        verifyImageRegions(img, programMetaFor(img, fi, mkSimpleMeta(img, fi, truthful)))
+    )
+
+    // Inner-scope borrow saved in outer register before fault in covered block:
+    // unwinding scope 1 poisons outer register, so handler reading it fails!
+    // `outer` is initialized in `entry` so base definite assignment passes.
+    val m2 = IrModule()
+    addInterface(m2, "Any")
+    addClass(m2, "Boom", "")
+    regStructP(m2)
+    val f2 = addFun(
+        m2, "poisonOnUnwind", "void", "init:byref<struct<P>>",
+        "outer:byref<struct<P>>; lv:struct<P>; tmp:byref<struct<P>>; e:ref<Boom>; ex:ref; copy:struct<P>"
+    )
+    val u0 = addBlock(f2, "entry")
+    val u1 = addBlock(f2, "inner")
+    val u2 = addBlock(f2, "handle")
+    u0.add(mov("outer", "init"))
+    u0.add(IrJmp("inner"))
+    u1.add(IrNullary("lv", irOpInfo("default")))
+    u1.add(IrUnary("tmp", irOpInfo("ref.local"), "lv"))
+    u1.add(mov("outer", "tmp"))
+    u1.add(newObject("e", "Boom"))
+    u1.add(IrThrow("e"))
+    u2.add(IrUnary("copy", irOpInfo("ref.load.t"), "outer"))  // poisoned by unwind!
+    u2.add(retVoid())
+    f2.handlers.add(IrHandler("Any", "inner", "inner", "handle", "ex"))
+    val img2 = linkOne(m2)
+    val fi2 = fnIndexOf(img2, "poisonOnUnwind")
+    val scopes2 = ScopeTree.root().addLexical(0)
+    val entries2 = intArray(0, 1)
+    val bscopes2 = intArray3(0, 1, 0)
+    val rscopes2 = ArrayList<Int>()
+    rscopes2.add(0)  // init
+    rscopes2.add(0)  // outer
+    rscopes2.add(1)  // lv
+    rscopes2.add(1)  // tmp
+    rscopes2.add(1)  // e
+    rscopes2.add(0)  // ex
+    rscopes2.add(0)  // copy
+    val sum2 = RegionSummary.inferred(
+        oneMode(ParamMode.ReadOnlyRef), ComponentOrigins.empty(), WriteMap.empty()
+    )
+    val fm2 = mkScopedMeta(img2, fi2, scopes2, entries2, bscopes2, rscopes2, sum2)
+    s.rejectsErrors(
+        "regions.handler.poisonAfterUnwind", "poisoned",
+        verifyImageRegions(img2, programMetaFor(img2, fi2, fm2))
+    )
+
+    // Callee write on a faulting call inside a covered block propagates into handler!
+    val m3 = IrModule()
+    addInterface(m3, "Any")
+    addClass(m3, "Boom", "")
+    regStructRefBox(m3)
+    val wf =
+        addFun(m3, "writer", "void", "dst:byref<struct<RefBox>>; src:struct<RefBox>", "e:ref<Boom>")
+    val wb = addBlock(wf, "entry")
+    wb.add(IrEffect(irOpInfo("ref.store.t"), IrArgs.of("dst", "src")))
+    wb.add(newObject("e", "Boom"))
+    wb.add(IrThrow("e"))
+
+    val cf = addFun(
+        m3, "callWriteBeforeCatch", "struct<RefBox>",
+        "dst:byref<struct<RefBox>>; src:struct<RefBox>", "ex:ref; res:struct<RefBox>"
+    )
+    val cb0 = addBlock(cf, "entry")
+    val cb1 = addBlock(cf, "tryb")
+    val cb2 = addBlock(cf, "handle")
+    cb0.add(IrJmp("tryb"))
+    cb1.add(call("", "writer", "byref<struct<RefBox>>; struct<RefBox>", "dst; src"))
+    cb1.add(ret("src"))
+    cb2.add(IrUnary("res", irOpInfo("ref.load.t"), "dst"))
+    cb2.add(ret("res"))
+    cf.handlers.add(IrHandler("Any", "tryb", "tryb", "handle", "ex"))
+
+    val img3 = linkOne(m3)
+    val wIdx3 = fnIndexOf(img3, "writer")
+    val cIdx3 = fnIndexOf(img3, "callWriteBeforeCatch")
+    val wSum3 = RegionSummary.inferredWithRequirements(
+        twoModes(ParamMode.MutableRef, ParamMode.Value), ComponentOrigins.empty(), writes, req
+    )
+    val cLying3 = RegionSummary.declaredSummary(
+        twoModes(ParamMode.MutableRef, ParamMode.Value),
+        ResultBounds.empty().borrow(rootPath(), 0, rootPath()), req, writes
+    )
+    val pm3 = emptyRegionProgramMeta(img3.functions.size())
+    pm3.fnMeta[wIdx3] = mkSimpleMeta(img3, wIdx3, wSum3)
+    pm3.fnMeta[cIdx3] = mkSimpleMeta(img3, cIdx3, cLying3)
+    s.rejectsErrors(
+        "regions.handler.calleeWritePropagates", "exceeds declared borrows",
+        verifyImageRegions(img3, pm3)
+    )
+}
+
+// ---- 11. Recursive groups --------------------------------------------------
+
+private fun regionsRecursiveGroups(s: Suite) {
+    val m = IrModule()
+    regStructRefBox(m)
+    val rf = addFun(m, "rec", "struct<RefBox>", "a:struct<RefBox>", "r:struct<RefBox>")
+    val rb = addBlock(rf, "entry")
+    rb.add(call("r", "rec", "struct<RefBox>", "a"))
+    rb.add(ret("r"))
+    val img = linkOne(m)
+    val fi = fnIndexOf(img, "rec")
+
+    // Recursive scoped result without declared bound rejected:
+    val inferredSum = RegionSummary.inferred(
+        oneMode(ParamMode.Value),
+        ComponentOrigins.single(rootPath(), oneOrigin(Origin.input(0, rootPath()))),
+        WriteMap.empty()
+    )
+    s.rejectsErrors(
+        "regions.recursive.requiresDeclaredBounds", "requires declared result bounds",
+        verifyImageRegions(img, programMetaFor(img, fi, mkSimpleMeta(img, fi, inferredSum)))
+    )
+
+    // With explicit declared bound accepted:
+    val declaredSum = RegionSummary.declaredSummary(
+        oneMode(ParamMode.Value), ResultBounds.empty().borrow(rootPath(), 0, rootPath()),
+        ArrayList<OutlivesRequirement>(), WriteMap.empty()
+    )
+    s.acceptsErrors(
+        "regions.recursive.declaredBoundsOk",
+        verifyImageRegions(img, programMetaFor(img, fi, mkSimpleMeta(img, fi, declaredSum)))
+    )
+
+    // Recursive lifetime-bearing write rejected:
+    val mw = IrModule()
+    regStructRefBox(mw)
+    val wf = addFun(mw, "recWrite", "void", "dst:byref<struct<RefBox>>; src:struct<RefBox>", "")
+    val wb = addBlock(wf, "entry")
+    wb.add(IrEffect(irOpInfo("ref.store.t"), IrArgs.of("dst", "src")))
+    wb.add(call("", "recWrite", "byref<struct<RefBox>>; struct<RefBox>", "dst; src"))
+    wb.add(retVoid())
+    val imgw = linkOne(mw)
+    val fiw = fnIndexOf(imgw, "recWrite")
+    val req = ArrayList<OutlivesRequirement>()
+    req.add(
+        OutlivesRequirement.dependencyToPlace(
+            Origin.input(1, rootPath()), RegionPlace.parameter(0, rootPath())
+        )
+    )
+    val lifeWrites =
+        WriteMap.empty()
+            .recordStrong(
+                RegionPlace.parameter(0, rootPath()), oneOrigin(Origin.input(1, rootPath()))
+            )
+    val wSum = RegionSummary.inferredWithRequirements(
+        twoModes(ParamMode.MutableRef, ParamMode.Value), ComponentOrigins.empty(), lifeWrites, req
+    )
+    s.rejectsErrors(
+        "regions.recursive.lifetimeWriteRejected", "cannot declare lifetime-bearing writes",
+        verifyImageRegions(imgw, programMetaFor(imgw, fiw, mkSimpleMeta(imgw, fiw, wSum)))
+    )
+}
+
+// ---- 12. Production restrictions & scalar ref.local ------------------------
+
+private fun regionsProductionRestrictions(s: Suite) {
+    // Extern function with region metadata rejected:
+    val me = IrModule()
+    val ef = IrFunction("ext", ty("void"), BindingKind.Native)
+    me.functions.add(ef)
+    val imge = linkOne(me)
+    val fie = fnIndexOf(imge, "ext")
+    val extMeta = FnRegionMeta(
+        ScopeTree.root(), ArrayList<Int>(), ArrayList<Int>(), ArrayList<Int>(),
+        ArrayList<RegionEdgeTransition>(),
+        RegionSummary.inferred(ArrayList<ParamMode>(), ComponentOrigins.empty(), WriteMap.empty())
+    )
+    s.rejectsErrors(
+        "regions.restrict.externMeta", "extern function cannot have region metadata",
+        verifyImageRegions(imge, programMetaFor(imge, fie, extMeta))
+    )
+
+    // Direct call to callee missing required region metadata rejected:
+    val mm = IrModule()
+    regStructP(mm)
+    val h = addBlock(addFun(mm, "unannotated", "void", "p:byref<struct<P>>", ""), "entry")
+    h.add(retVoid())
+    val c = addBlock(addFun(mm, "caller", "void", "p:byref<struct<P>>", ""), "entry")
+    c.add(call("", "unannotated", "byref<struct<P>>", "p"))
+    c.add(retVoid())
+    val imgm = linkOne(mm)
+    val fic = fnIndexOf(imgm, "caller")
+    val roSum = RegionSummary.inferred(
+        oneMode(ParamMode.ReadOnlyRef), ComponentOrigins.empty(), WriteMap.empty()
+    )
+    s.rejectsErrors(
+        "regions.restrict.missingCalleeMeta", "requires region metadata on callee",
+        verifyImageRegions(imgm, programMetaFor(imgm, fic, mkSimpleMeta(imgm, fic, roSum)))
+    )
+    // Audit #1: uncalled byref-param function without metadata is ALSO rejected:
+    val mm2 = IrModule()
+    regStructP(mm2)
+    val ub = addBlock(addFun(mm2, "uncalledByref", "void", "p:byref<struct<P>>", ""), "entry")
+    ub.add(retVoid())
+    val imgm2 = linkOne(mm2)
+    s.rejectsErrors(
+        "regions.missingMeta.uncalledByrefParam", "requires region metadata",
+        verifyImageRegions(imgm2, emptyRegionProgramMeta(imgm2.functions.size()))
+    )
+
+    // Audit #1: scoped-struct-returning function without metadata rejected:
+    val mm3 = IrModule()
+    regStructP(mm3)
+    val sb = addBlock(addFun(mm3, "retScoped", "struct<P>", "", "v:struct<P>"), "entry")
+    sb.add(IrNullary("v", irOpInfo("default")))
+    sb.add(ret("v"))
+    val imgm3 = linkOne(mm3)
+    val pm3 = emptyRegionProgramMeta(imgm3.functions.size())
+    pm3.structKinds["P"] = RegionStructKind.Scoped
+    s.rejectsErrors(
+        "regions.missingMeta.scopedReturn", "requires region metadata",
+        verifyImageRegions(imgm3, pm3)
+    )
+
+    // Audit #1: void function with body-only ref.local without metadata rejected:
+    val mm4 = IrModule()
+    regStructP(mm4)
+    val vb =
+        addBlock(addFun(mm4, "bodyOnlyRef", "void", "", "v:struct<P>; p:byref<struct<P>>"), "entry")
+    vb.add(IrNullary("v", irOpInfo("default")))
+    vb.add(IrUnary("p", irOpInfo("ref.local"), "v"))
+    vb.add(retVoid())
+    val imgm4 = linkOne(mm4)
+    s.rejectsErrors(
+        "regions.missingMeta.bodyOnlyRefLocal", "requires region metadata",
+        verifyImageRegions(imgm4, emptyRegionProgramMeta(imgm4.functions.size()))
+    )
+
+    // M0 decision: scalar ref.local remains rejected by the base verifier:
+    val ms = IrModule()
+    val es = addBlock(addFun(ms, "scalarRef", "void", "n:i32", "p:byref<i32>"), "entry")
+    es.add(IrUnary("p", irOpInfo("ref.local"), "n"))
+    es.add(retVoid())
+    s.rejects("regions.restrict.scalarRefLocal", "'ref.local' needs a struct register", ms)
+
+    // Scoped capability cannot cross an indirect call.iface boundary:
+    val mi = IrModule()
+    regStructP(mi)
+    val iface = addInterface(mi, "Consumer")
+    addVirtual(iface, "take", "struct<P>", "void", "")
+    val fi = addBlock(addFun(mi, "viaIface", "void", "c:ref<Consumer>; s:struct<P>", ""), "entry")
+    fi.add(callMember("", "call.iface", "Consumer", "take", "struct<P>", "c; s"))
+    fi.add(retVoid())
+    val imgi = linkOne(mi)
+    val vfi = fnIndexOf(imgi, "viaIface")
+    val pmi = emptyRegionProgramMeta(imgi.functions.size())
+    pmi.structKinds["P"] = RegionStructKind.Scoped
+    val sumI = RegionSummary.inferred(
+        twoModes(ParamMode.Value, ParamMode.Value), ComponentOrigins.empty(), WriteMap.empty()
+    )
+    pmi.fnMeta[vfi] = mkSimpleMeta(imgi, vfi, sumI)
+    s.rejectsErrors(
+        "regions.restrict.scopedIndirectCall", "scoped/byref capability cannot cross indirect call",
+        verifyImageRegions(imgi, pmi)
+    )
+
+    // Mutate a linked fixture instruction independently (mirroring Packed.kit):
+    val ml = IrModule()
+    regStructP(ml)
+    val lf = addBlock(
+        addFun(ml, "pickFirst", "byref<struct<P>>", "a:byref<struct<P>>; b:byref<struct<P>>", ""),
+        "entry"
+    )
+    lf.add(ret("a"))
+    val imgl = linkOne(ml)
+    val lRound = try! readImage(encodeImage(imgl))
+    val lfi = fnIndexOf(lRound, "pickFirst")
+    val lSum = RegionSummary.inferred(
+        twoModes(ParamMode.ReadOnlyRef, ParamMode.ReadOnlyRef),
+        ComponentOrigins.single(rootPath(), oneOrigin(Origin.place(0, rootPath()))),
+        WriteMap.empty()
+    )
+    val lpm = programMetaFor(lRound, lfi, mkSimpleMeta(lRound, lfi, lSum))
+    s.acceptsErrors("regions.linked.roundTripOk", verifyImageRegionsForTest(lRound, lpm))
+    val oldRet = lRound.functions[lfi].blocks[0].instrs[0]
+    patchInstr(
+        lRound, lfi, 0, 0,
+        ImgInstr(
+            oldRet.op, oldRet.mod, oldRet.info, oldRet.dst, 1, oldRet.b, oldRet.c, oldRet.imm,
+            oldRet.immB
+        )
+    )
+    s.rejectsErrors(
+        "regions.linked.mutatedReturnCaught", "inferred results differ",
+        verifyImageRegionsForTest(lRound, lpm)
+    )
+}
+
+// ---- 13. Audit regressions (findings 2-13, 15, 16) -------------------------
+
+private fun opEnter(scope: Int): RegionScopeOp = RegionScopeOp(RegionScopeOpKind.Enter, scope)
+
+private fun opExit(scope: Int): RegionScopeOp = RegionScopeOp(RegionScopeOpKind.Exit, scope)
+
+private fun mkOpList(ops: List<RegionScopeOp>): ArrayList<RegionScopeOp> {
+    val out = ArrayList<RegionScopeOp>()
+    out.addAll(ops)
+    return out
+}
+
+private fun threeModes(a: ParamMode, b: ParamMode, c: ParamMode): ArrayList<ParamMode> {
+    val out = ArrayList<ParamMode>()
+    out.add(a)
+    out.add(b)
+    out.add(c)
+    return out
+}
+
+private fun fourModes(
+    a: ParamMode, b: ParamMode, c: ParamMode, d: ParamMode
+): ArrayList<ParamMode> {
+    val out = ArrayList<ParamMode>()
+    out.add(a)
+    out.add(b)
+    out.add(c)
+    out.add(d)
+    return out
+}
+
+private fun oneOp(a: RegionScopeOp): ArrayList<RegionScopeOp> {
+    val out = ArrayList<RegionScopeOp>()
+    out.add(a)
+    return out
+}
+
+private fun twoOps(a: RegionScopeOp, b: RegionScopeOp): ArrayList<RegionScopeOp> {
+    val out = ArrayList<RegionScopeOp>()
+    out.add(a)
+    out.add(b)
+    return out
+}
+
+private fun threeOps(
+    a: RegionScopeOp, b: RegionScopeOp, c: RegionScopeOp
+): ArrayList<RegionScopeOp> {
+    val out = ArrayList<RegionScopeOp>()
+    out.add(a)
+    out.add(b)
+    out.add(c)
+    return out
+}
+
+private fun tr(
+    src: Int, kind: RegionEdgeKind, ord: Int, ops: ArrayList<RegionScopeOp>
+): RegionEdgeTransition = RegionEdgeTransition(RegionEdgeKey(src, kind, ord), ops)
+
+private fun regionsAuditReadOnlyReturnedResult(s: Suite) {
+    // Audit #2: passing a mutable actual to a ReadOnlyRef callee param and writing
+    // through the returned direct/projected byref MUST be rejected.
+    val m = IrModule()
+    regStructOuter(m)
+    val idRo =
+        addBlock(addFun(m, "idRo", "byref<struct<Outer>>", "p:byref<struct<Outer>>", ""), "entry")
+    idRo.add(ret("p"))
+    val projRo = addBlock(
+        addFun(m, "projRo", "byref<struct<P>>", "o:byref<struct<Outer>>", "b:byref<struct<P>>"),
+        "entry"
+    )
+    projRo.add(IrFieldOp("b", irOpInfo("ref.field"), "o", IrMemberRef("Outer", "b")))
+    projRo.add(ret("b"))
+    val writeDirect = addBlock(
+        addFun(
+            m, "writeDirect", "void", "m:byref<struct<Outer>>",
+            "r:byref<struct<Outer>>; f:byref<i32>; n:i32"
+        ), "entry"
+    )
+    writeDirect.add(call("r", "idRo", "byref<struct<Outer>>", "m"))
+    val c1 =
+        addBlock(addFun(m, "idMut", "byref<struct<Outer>>", "p:byref<struct<Outer>>", ""), "entry")
+    c1.add(ret("p"))
+    val writeDirectBody = m.functions[2].blocks[0]
+    writeDirectBody.add(IrFieldOp("r", irOpInfo("ref.field"), "r", IrMemberRef("Outer", "a")))
+    writeDirectBody.instrs[1] =
+        IrFieldOp("f", irOpInfo("ref.field"), "r", IrMemberRef("Outer", "a"))
+    // Use proper Outer->P->x projection on writeDirect:
+    val m2 = IrModule()
+    regStructOuter(m2)
+    addBlock(addFun(m2, "idRo", "byref<struct<Outer>>", "p:byref<struct<Outer>>", ""), "entry").add(
+        ret("p")
+    )
+    val pr = addBlock(
+        addFun(m2, "projRo", "byref<struct<P>>", "o:byref<struct<Outer>>", "b:byref<struct<P>>"),
+        "entry"
+    )
+    pr.add(IrFieldOp("b", irOpInfo("ref.field"), "o", IrMemberRef("Outer", "b")))
+    pr.add(ret("b"))
+    addBlock(addFun(m2, "idMut", "byref<struct<P>>", "p:byref<struct<P>>", ""), "entry").add(
+        ret("p")
+    )
+    val wd = addBlock(
+        addFun(
+            m2, "writeDirect", "void", "o:byref<struct<Outer>>",
+            "r:byref<struct<Outer>>; pb:byref<struct<P>>; fx:byref<i32>; n:i32"
+        ), "entry"
+    )
+    wd.add(call("r", "idRo", "byref<struct<Outer>>", "o"))
+    wd.add(IrFieldOp("pb", irOpInfo("ref.field"), "r", IrMemberRef("Outer", "b")))
+    wd.add(IrFieldOp("fx", irOpInfo("ref.field"), "pb", IrMemberRef("P", "x")))
+    wd.add(constInt("n", "const.i32", 1L))
+    wd.add(IrEffect(irOpInfo("ref.store.i32"), IrArgs.of("fx", "n")))
+    wd.add(retVoid())
+
+    val wp = addBlock(
+        addFun(
+            m2, "writeProj", "void", "o:byref<struct<Outer>>",
+            "pb:byref<struct<P>>; fx:byref<i32>; n:i32"
+        ), "entry"
+    )
+    wp.add(call("pb", "projRo", "byref<struct<Outer>>", "o"))
+    wp.add(IrFieldOp("fx", irOpInfo("ref.field"), "pb", IrMemberRef("P", "x")))
+    wp.add(constInt("n", "const.i32", 2L))
+    wp.add(IrEffect(irOpInfo("ref.store.i32"), IrArgs.of("fx", "n")))
+    wp.add(retVoid())
+
+    val wm = addBlock(
+        addFun(
+            m2, "writeMut", "void", "p:byref<struct<P>>", "r:byref<struct<P>>; fx:byref<i32>; n:i32"
+        ), "entry"
+    )
+    wm.add(call("r", "idMut", "byref<struct<P>>", "p"))
+    wm.add(IrFieldOp("fx", irOpInfo("ref.field"), "r", IrMemberRef("P", "x")))
+    wm.add(constInt("n", "const.i32", 3L))
+    wm.add(IrEffect(irOpInfo("ref.store.i32"), IrArgs.of("fx", "n")))
+    wm.add(retVoid())
+
+    val img = linkOne(m2)
+    val fiIdRo = fnIndexOf(img, "idRo")
+    val fiProjRo = fnIndexOf(img, "projRo")
+    val fiIdMut = fnIndexOf(img, "idMut")
+    val fiWd = fnIndexOf(img, "writeDirect")
+    val fiWp = fnIndexOf(img, "writeProj")
+    val fiWm = fnIndexOf(img, "writeMut")
+    val sumIdRo = RegionSummary.inferred(
+        oneMode(ParamMode.ReadOnlyRef),
+        ComponentOrigins.single(rootPath(), oneOrigin(Origin.place(0, rootPath()))),
+        WriteMap.empty()
+    )
+    val sumProjRo = RegionSummary.inferred(
+        oneMode(ParamMode.ReadOnlyRef),
+        ComponentOrigins.single(rootPath(), oneOrigin(Origin.place(0, fieldPath(1)))),
+        WriteMap.empty()
+    )
+    val sumIdMut = RegionSummary.inferred(
+        oneMode(ParamMode.MutableRef),
+        ComponentOrigins.single(rootPath(), oneOrigin(Origin.place(0, rootPath()))),
+        WriteMap.empty()
+    )
+    val sumWd = RegionSummary.inferred(
+        oneMode(ParamMode.MutableRef), ComponentOrigins.empty(),
+        WriteMap.empty()
+            .recordStrong(RegionPlace.parameter(0, fieldPath(1).field(0)), OriginSet.empty())
+    )
+    val sumWm = RegionSummary.inferred(
+        oneMode(ParamMode.MutableRef), ComponentOrigins.empty(),
+        WriteMap.empty().recordStrong(RegionPlace.parameter(0, fieldPath(0)), OriginSet.empty())
+    )
+
+    val pmAll = emptyRegionProgramMeta(img.functions.size())
+    pmAll.fnMeta[fiIdRo] = mkSimpleMeta(img, fiIdRo, sumIdRo)
+    pmAll.fnMeta[fiProjRo] = mkSimpleMeta(img, fiProjRo, sumProjRo)
+    pmAll.fnMeta[fiIdMut] = mkSimpleMeta(img, fiIdMut, sumIdMut)
+    pmAll.fnMeta[fiWd] = mkSimpleMeta(img, fiWd, sumWd)
+    pmAll.fnMeta[fiWp] = mkSimpleMeta(img, fiWp, sumWd)
+    pmAll.fnMeta[fiWm] = mkSimpleMeta(img, fiWm, sumWm)
+    val errs = verifyImageRegionsForTest(img, pmAll)
+    s.rejectsErrors("regions.readOnly.returnedDirect", "cannot store through read-only ref", errs)
+    s.also("writeProj")
+
+    // Mutable return write alone passes:
+    val mOk = IrModule()
+    regStructP(mOk)
+    addBlock(addFun(mOk, "idMut", "byref<struct<P>>", "p:byref<struct<P>>", ""), "entry").add(
+        ret("p")
+    )
+    val wOk = addBlock(
+        addFun(
+            mOk, "writeMut", "void", "p:byref<struct<P>>",
+            "r:byref<struct<P>>; fx:byref<i32>; n:i32"
+        ), "entry"
+    )
+    wOk.add(call("r", "idMut", "byref<struct<P>>", "p"))
+    wOk.add(IrFieldOp("fx", irOpInfo("ref.field"), "r", IrMemberRef("P", "x")))
+    wOk.add(constInt("n", "const.i32", 3L))
+    wOk.add(IrEffect(irOpInfo("ref.store.i32"), IrArgs.of("fx", "n")))
+    wOk.add(retVoid())
+    val imgOk = linkOne(mOk)
+    val pmOk = emptyRegionProgramMeta(imgOk.functions.size())
+    pmOk.fnMeta[fnIndexOf(imgOk, "idMut")] =
+        mkSimpleMeta(imgOk, fnIndexOf(imgOk, "idMut"), sumIdMut)
+    pmOk.fnMeta[fnIndexOf(imgOk, "writeMut")] =
+        mkSimpleMeta(imgOk, fnIndexOf(imgOk, "writeMut"), sumWm)
+    s.acceptsErrors("regions.readOnly.returnedMutableOk", verifyImageRegionsForTest(imgOk, pmOk))
+}
+
+private fun regionsAuditUnknownAliasCall(s: Suite) {
+    // Audit #3: one unknown-alias arg (ref.elem) + one known mutable ref arg whose
+    // callee requirement & write MUST still be enforced and applied.
+    val m = IrModule()
+    regStructRefBox(m)
+    val modes = threeModes(ParamMode.MutableRef, ParamMode.MutableRef, ParamMode.Value)
+    val hf = addBlock(
+        addFun(
+            m, "helper", "void", "unk:byref<i32>; dst:byref<struct<RefBox>>; v:struct<RefBox>",
+            "z:i32"
+        ), "entry"
+    )
+    hf.add(constInt("z", "const.i32", 1L))
+    hf.add(IrEffect(irOpInfo("ref.store.i32"), IrArgs.of("unk", "z")))
+    hf.add(IrEffect(irOpInfo("ref.store.t"), IrArgs.of("dst", "v")))
+    hf.add(retVoid())
+
+    val cf = addBlock(
+        addFun(
+            m, "caller", "void", "arr:ref<Array<i32>>; dst:byref<struct<RefBox>>; v:struct<RefBox>",
+            "idx:i32; elem:byref<i32>"
+        ), "entry"
+    )
+    cf.add(constInt("idx", "const.i32", 0L))
+    cf.add(IrBinary("elem", irOpInfo("ref.elem"), "arr", IrOperand.reg("idx")))
+    cf.add(call("", "helper", "byref<i32>; byref<struct<RefBox>>; struct<RefBox>", "elem; dst; v"))
+    cf.add(retVoid())
+
+    val img = linkOne(m)
+    val hIdx = fnIndexOf(img, "helper")
+    val cIdx = fnIndexOf(img, "caller")
+    val hReqs = ArrayList<OutlivesRequirement>()
+    hReqs.add(
+        OutlivesRequirement.dependencyToPlace(
+            Origin.input(2, rootPath()), RegionPlace.parameter(1, rootPath())
+        )
+    )
+    val hWrites =
+        WriteMap.empty()
+            .recordStrong(RegionPlace.parameter(0, rootPath()), OriginSet.empty())
+            .recordStrong(
+                RegionPlace.parameter(1, rootPath()), oneOrigin(Origin.input(2, rootPath()))
+            )
+    val hSum =
+        RegionSummary.inferredWithRequirements(modes, ComponentOrigins.empty(), hWrites, hReqs)
+
+    val cModes = threeModes(ParamMode.Value, ParamMode.MutableRef, ParamMode.Value)
+    val cWrites =
+        WriteMap.empty()
+            .recordStrong(
+                RegionPlace.parameter(1, rootPath()), oneOrigin(Origin.input(2, rootPath()))
+            )
+    val cReqs = ArrayList<OutlivesRequirement>()
+    cReqs.add(
+        OutlivesRequirement.dependencyToPlace(
+            Origin.input(2, rootPath()), RegionPlace.parameter(1, rootPath())
+        )
+    )
+    val cGood =
+        RegionSummary.inferredWithRequirements(cModes, ComponentOrigins.empty(), cWrites, cReqs)
+
+    val pmGood = emptyRegionProgramMeta(img.functions.size())
+    pmGood.fnMeta[hIdx] = mkSimpleMeta(img, hIdx, hSum)
+    pmGood.fnMeta[cIdx] = mkSimpleMeta(img, cIdx, cGood)
+    s.acceptsErrors("regions.unknownAlias.knownWriteAndReqOk", verifyImageRegions(img, pmGood))
+
+    // Caller missing requirement for known destination must STILL be rejected:
+    val cNoReq = RegionSummary.inferred(cModes, ComponentOrigins.empty(), cWrites)
+    val pmNoReq = emptyRegionProgramMeta(img.functions.size())
+    pmNoReq.fnMeta[hIdx] = mkSimpleMeta(img, hIdx, hSum)
+    pmNoReq.fnMeta[cIdx] = mkSimpleMeta(img, cIdx, cNoReq)
+    s.rejectsErrors(
+        "regions.unknownAlias.missingKnownReq", "unmet outlives", verifyImageRegions(img, pmNoReq)
+    )
+
+    // Caller omitting write for known destination must STILL be rejected:
+    val cNoWrite = RegionSummary.inferredWithRequirements(
+        cModes, ComponentOrigins.empty(), WriteMap.empty(), cReqs
+    )
+    val pmNoWrite = emptyRegionProgramMeta(img.functions.size())
+    pmNoWrite.fnMeta[hIdx] = mkSimpleMeta(img, hIdx, hSum)
+    pmNoWrite.fnMeta[cIdx] = mkSimpleMeta(img, cIdx, cNoWrite)
+    s.rejectsErrors(
+        "regions.unknownAlias.forgedOmittedKnownWrite", "summary writes differ",
+        verifyImageRegions(img, pmNoWrite)
+    )
+}
+
+private fun regionsAuditFaultsAndTrap(s: Suite) {
+    // Audit #4 & #14: ref.load.ref sole fault with/without handler & dropped Fault exit.
+    val m = IrModule()
+    addInterface(m, "Any")
+    regStructRefBox(m)
+    val f = addFun(
+        m, "loadRefNoHandler", "ref<Item>", "b:byref<struct<RefBox>>",
+        "fp:byref<ref<Item>>; out:ref<Item>"
+    )
+    val fb = addBlock(f, "entry")
+    fb.add(IrFieldOp("fp", irOpInfo("ref.field"), "b", IrMemberRef("RefBox", "item")))
+    fb.add(IrUnary("out", irOpInfo("ref.load.ref"), "fp"))
+    fb.add(ret("out"))
+    val img = linkOne(m)
+    val fi = fnIndexOf(img, "loadRefNoHandler")
+    val sum = RegionSummary.inferred(
+        oneMode(ParamMode.ReadOnlyRef),
+        ComponentOrigins.single(rootPath(), oneOrigin(Origin.input(0, fieldPath(0)))),
+        WriteMap.empty()
+    )
+    val fm = mkSimpleMeta(img, fi, sum)
+    s.acceptsErrors(
+        "regions.faults.refLoadRefOk", verifyImageRegions(img, programMetaFor(img, fi, fm))
+    )
+    s.rejectsErrors(
+        "regions.faults.refLoadRefDroppedFault", "missing region transition for block[0].fault",
+        verifyImageRegions(
+            img,
+            programMetaFor(
+                img, fi,
+                withTransitions(fm, dropTransition(fm.transitions, 0, RegionEdgeKind.Fault, 0))
+            )
+        )
+    )
+
+    // ref.load.ref inside catch Any requires handler transition and NO Fault exit:
+    val mh = IrModule()
+    addInterface(mh, "Any")
+    regStructRefBox(mh)
+    val fh = addFun(
+        mh, "loadRefHandled", "void", "b:byref<struct<RefBox>>",
+        "fp:byref<ref<Item>>; out:ref<Item>; ex:ref"
+    )
+    val hb0 = addBlock(fh, "entry")
+    val hb1 = addBlock(fh, "tryb")
+    val hb2 = addBlock(fh, "handle")
+    hb0.add(IrJmp("tryb"))
+    hb1.add(IrFieldOp("fp", irOpInfo("ref.field"), "b", IrMemberRef("RefBox", "item")))
+    hb1.add(IrUnary("out", irOpInfo("ref.load.ref"), "fp"))
+    hb1.add(retVoid())
+    hb2.add(retVoid())
+    fh.handlers.add(IrHandler("Any", "tryb", "tryb", "handle", "ex"))
+    val imgh = linkOne(mh)
+    val fih = fnIndexOf(imgh, "loadRefHandled")
+    val roSum = RegionSummary.inferred(
+        oneMode(ParamMode.ReadOnlyRef), ComponentOrigins.empty(), WriteMap.empty()
+    )
+    val fmh = mkSimpleMeta(imgh, fih, roSum)
+    s.rejectsErrors(
+        "regions.faults.refLoadRefDroppedHandler",
+        "missing region transition for block[1].handler[0]",
+        verifyImageRegions(
+            imgh,
+            programMetaFor(
+                imgh, fih,
+                withTransitions(fmh, dropTransition(fmh.transitions, 1, RegionEdgeKind.Handler, 0))
+            )
+        )
+    )
+
+    // Trap WITHOUT [std]PanicException: does NOT enter handler, requires Fault exit!
+    val mt = IrModule()
+    addInterface(mt, "Any")
+    val tf = addFun(mt, "trapNoPanic", "void", "", "ex:ref")
+    val tb0 = addBlock(tf, "entry")
+    val tb1 = addBlock(tf, "tryb")
+    val tb2 = addBlock(tf, "handle")
+    tb0.add(IrJmp("tryb"))
+    tb1.add(IrTrap("boom"))
+    tb2.add(retVoid())
+    tf.handlers.add(IrHandler("Any", "tryb", "tryb", "handle", "ex"))
+    val imgt = linkOne(mt)
+    val fit = fnIndexOf(imgt, "trapNoPanic")
+    val sum0 =
+        RegionSummary.inferred(ArrayList<ParamMode>(), ComponentOrigins.empty(), WriteMap.empty())
+    val fmt = mkSimpleMeta(imgt, fit, sum0)
+    var hasTrapHandler = false
+    var hasTrapFault = false
+    for (t in fmt.transitions) {
+        if (t.key.sourceBlock == 1 && t.key.kind == RegionEdgeKind.Handler) hasTrapHandler = true
+        if (t.key.sourceBlock == 1 && t.key.kind == RegionEdgeKind.Fault) hasTrapFault = true
+    }
+    s.acceptsErrors(
+        "regions.faults.trapWithoutPanicNoHandler",
+        if (hasTrapHandler || !hasTrapFault) {
+            val es = ArrayList<String>()
+            es.add("expected Fault without Handler when [std]PanicException is absent")
+            es
+        } else ArrayList<String>()
+    )
+
+    // Trap WITH [std]PanicException: runtime throws [std]PanicException, so handler edge IS required!
+    val mtp = IrModule()
+    addInterface(mtp, "Any")
+    addClass(mtp, "[std]PanicException", "")
+    val tfp = addFun(mtp, "trapWithPanic", "void", "", "ex:ref")
+    val tpb0 = addBlock(tfp, "entry")
+    val tpb1 = addBlock(tfp, "tryb")
+    val tpb2 = addBlock(tfp, "handle")
+    tpb0.add(IrJmp("tryb"))
+    tpb1.add(IrTrap("boom"))
+    tpb2.add(retVoid())
+    tfp.handlers.add(IrHandler("Any", "tryb", "tryb", "handle", "ex"))
+    val imgtp = linkOne(mtp)
+    val fitp = fnIndexOf(imgtp, "trapWithPanic")
+    val fmtp = mkSimpleMeta(imgtp, fitp, sum0)
+    s.rejectsErrors(
+        "regions.faults.trapWithPanicNeedsHandler",
+        "missing region transition for block[1].handler[0]",
+        verifyImageRegions(
+            imgtp,
+            programMetaFor(
+                imgtp, fitp,
+                withTransitions(
+                    fmtp, dropTransition(fmtp.transitions, 1, RegionEdgeKind.Handler, 0)
+                )
+            )
+        )
+    )
+
+    // GlobalLoad sole fault requires Fault exit:
+    val mg = IrModule()
+    mg.globals.add(IrGlobal("g", IrPrim.I32, null))
+    val gf = addBlock(addFun(mg, "readGlob", "i32", "", "v:i32"), "entry")
+    gf.add(IrGlobalLoad("v", irOpInfo("global.load.i32"), "g"))
+    gf.add(ret("v"))
+    val imgg = linkOne(mg)
+    val fig = fnIndexOf(imgg, "readGlob")
+    val fmg = mkSimpleMeta(imgg, fig, sum0)
+    s.rejectsErrors(
+        "regions.faults.globalLoadDroppedFault", "missing region transition for block[0].fault",
+        verifyImageRegions(
+            imgg,
+            programMetaFor(
+                imgg, fig,
+                withTransitions(fmg, dropTransition(fmg.transitions, 0, RegionEdgeKind.Fault, 0))
+            )
+        )
+    )
+}
+
+private fun regionsAuditSubtreeAndMultiTarget(s: Suite) {
+    // Audit #6: projected strong store with sparse RHS MUST clear stale sibling origins!
+    val m = IrModule()
+    val c = addClass(m, "Item", "")
+    addField(c, "v", "i32")
+    val inner = regStruct(m, "Pair", 16, 8)
+    inner.fields.add(IrStructField("a", ty("ref<Item>"), 0))
+    inner.fields.add(IrStructField("b", ty("ref<Item>"), 8))
+    val wrap = regStruct(m, "Wrap", 16, 8)
+    wrap.fields.add(IrStructField("p", IrStructType("Pair", false), 0))
+    val f = addBlock(
+        addFun(
+            m, "overwriteSubtree", "ref<Item>", "dst:byref<struct<Wrap>>",
+            "slot:byref<struct<Pair>>; fresh:struct<Pair>; bp:byref<ref<Item>>; out:ref<Item>"
+        ), "entry"
+    )
+    f.add(IrFieldOp("slot", irOpInfo("ref.field"), "dst", IrMemberRef("Wrap", "p")))
+    f.add(IrNullary("fresh", irOpInfo("default")))
+    f.add(IrEffect(irOpInfo("ref.store.t"), IrArgs.of("slot", "fresh")))
+    f.add(IrFieldOp("bp", irOpInfo("ref.field"), "slot", IrMemberRef("Pair", "b")))
+    f.add(IrUnary("out", irOpInfo("ref.load.ref"), "bp"))
+    f.add(ret("out"))
+    val img = linkOne(m)
+    val fi = fnIndexOf(img, "overwriteSubtree")
+    val goodSum = RegionSummary.inferred(
+        oneMode(ParamMode.MutableRef), ComponentOrigins.empty(),
+        WriteMap.empty().recordStrong(RegionPlace.parameter(0, fieldPath(0)), OriginSet.empty())
+    )
+    s.acceptsErrors(
+        "regions.subtree.overwriteClearsSibling",
+        verifyImageRegions(img, programMetaFor(img, fi, mkSimpleMeta(img, fi, goodSum)))
+    )
+    // Claiming old input(0) origin survived fails:
+    val staleSum = RegionSummary.inferred(
+        oneMode(ParamMode.MutableRef),
+        ComponentOrigins.single(rootPath(), oneOrigin(Origin.input(0, fieldPath(0).field(1)))),
+        WriteMap.empty().recordStrong(RegionPlace.parameter(0, fieldPath(0)), OriginSet.empty())
+    )
+    s.rejectsErrors(
+        "regions.subtree.noStaleSiblingOrigin", "inferred results differ",
+        verifyImageRegions(img, programMetaFor(img, fi, mkSimpleMeta(img, fi, staleSum)))
+    )
+
+    // Audit #8: multi-target weak store preserves component paths canonically!
+    val mm = IrModule()
+    regStructBoxPair(mm)
+    val fm = addFun(
+        mm, "multiTarget", "void",
+        "cond:bool; a:byref<struct<BoxPair>>; b:byref<struct<BoxPair>>; v:struct<RefBox>",
+        "p:byref<struct<BoxPair>>; slot:byref<struct<RefBox>>"
+    )
+    val b0 = addBlock(fm, "entry")
+    val b1 = addBlock(fm, "t")
+    val b2 = addBlock(fm, "e")
+    val b3 = addBlock(fm, "join")
+    b0.add(IrBr("cond", "t", "e"))
+    b1.add(mov("p", "a"))
+    b1.add(IrJmp("join"))
+    b2.add(mov("p", "b"))
+    b2.add(IrJmp("join"))
+    b3.add(IrFieldOp("slot", irOpInfo("ref.field"), "p", IrMemberRef("BoxPair", "second")))
+    b3.add(IrEffect(irOpInfo("ref.store.t"), IrArgs.of("slot", "v")))
+    b3.add(retVoid())
+    val imgm = linkOne(mm)
+    val fim = fnIndexOf(imgm, "multiTarget")
+    val reqs = ArrayList<OutlivesRequirement>()
+    reqs.add(
+        OutlivesRequirement.dependencyToPlace(
+            Origin.input(3, rootPath()), RegionPlace.parameter(1, rootPath())
+        )
+    )
+    reqs.add(
+        OutlivesRequirement.dependencyToPlace(
+            Origin.input(3, rootPath()), RegionPlace.parameter(2, rootPath())
+        )
+    )
+    val multiWrites =
+        WriteMap.empty()
+            .recordWeak(
+                RegionPlace.parameter(1, fieldPath(1)), oneOrigin(Origin.input(3, rootPath()))
+            )
+            .recordWeak(
+                RegionPlace.parameter(2, fieldPath(1)), oneOrigin(Origin.input(3, rootPath()))
+            )
+    val mSum = RegionSummary.inferredWithRequirements(
+        fourModes(ParamMode.Value, ParamMode.MutableRef, ParamMode.MutableRef, ParamMode.Value),
+        ComponentOrigins.empty(), multiWrites, reqs
+    )
+    s.acceptsErrors(
+        "regions.multiTarget.preservesComponentPaths",
+        verifyImageRegions(imgm, programMetaFor(imgm, fim, mkSimpleMeta(imgm, fim, mSum)))
+    )
+}
+
+private fun regionsAuditSummaryAndOwner(s: Suite) {
+    // Audit #7: ReadOnlyRef destination in requires(outlives(...)) rejected:
+    val m = IrModule()
+    regStructRefBox(m)
+    val f = addBlock(
+        addFun(m, "badReqDst", "void", "ro:byref<struct<RefBox>>; v:struct<RefBox>", ""), "entry"
+    )
+    f.add(retVoid())
+    val img = linkOne(m)
+    val fi = fnIndexOf(img, "badReqDst")
+    val badReqs = ArrayList<OutlivesRequirement>()
+    badReqs.add(
+        OutlivesRequirement.dependencyToPlace(
+            Origin.input(1, rootPath()), RegionPlace.parameter(0, rootPath())
+        )
+    )
+    val badReqSum = RegionSummary.inferredWithRequirements(
+        twoModes(ParamMode.ReadOnlyRef, ParamMode.Value), ComponentOrigins.empty(),
+        WriteMap.empty(), badReqs
+    )
+    s.rejectsErrors(
+        "regions.summary.readOnlyReqDestination", "writable byref/receiver parameter",
+        verifyImageRegions(img, programMetaFor(img, fi, mkSimpleMeta(img, fi, badReqSum)))
+    )
+
+    // Audit #11: declared summary with mismatched results, inferred with non-null bounds, scalar result with bounds:
+    val m11 = IrModule()
+    regStructRefBox(m11)
+    addBlock(addFun(m11, "f11", "struct<RefBox>", "a:struct<RefBox>", ""), "entry").add(ret("a"))
+    val img11 = linkOne(m11)
+    val fi11 = fnIndexOf(img11, "f11")
+    val mismatchBounds = ResultBounds.empty().borrow(rootPath(), 0, rootPath())
+    val badDeclared = RegionSummary.declaredSummary(
+        oneMode(ParamMode.Value), mismatchBounds, ArrayList<OutlivesRequirement>(), WriteMap.empty()
+    )
+    val forgedDeclared = RegionSummary.unsafeForTest(
+        badDeclared.paramModes, true, ComponentOrigins.empty(), mismatchBounds,
+        ArrayList<OutlivesRequirement>(), WriteMap.empty()
+    )
+    s.rejectsErrors(
+        "regions.summary.declaredResultsMismatch", "disagree with bounds effective origins",
+        verifyImageRegions(
+            img11, programMetaFor(img11, fi11, mkSimpleMeta(img11, fi11, forgedDeclared))
+        )
+    )
+
+    val inferredWithBounds = RegionSummary.unsafeForTest(
+        oneMode(ParamMode.Value), false,
+        ComponentOrigins.single(rootPath(), oneOrigin(Origin.input(0, rootPath()))), mismatchBounds,
+        ArrayList<OutlivesRequirement>(), WriteMap.empty()
+    )
+    s.rejectsErrors(
+        "regions.summary.inferredWithBounds", "inferred summary cannot carry result bounds",
+        verifyImageRegions(
+            img11, programMetaFor(img11, fi11, mkSimpleMeta(img11, fi11, inferredWithBounds))
+        )
+    )
+
+    // Non-scoped scalar result declaring bounds rejected:
+    val ms = IrModule()
+    val fs = addBlock(addFun(ms, "scalarFn", "i32", "x:i32", ""), "entry")
+    fs.add(ret("x"))
+    val imgs = linkOne(ms)
+    val fis = fnIndexOf(imgs, "scalarFn")
+    val scalarBounds = RegionSummary.declaredSummary(
+        oneMode(ParamMode.Value), ResultBounds.empty().freshOwner(rootPath()),
+        ArrayList<OutlivesRequirement>(), WriteMap.empty()
+    )
+    s.rejectsErrors(
+        "regions.summary.scalarWithBounds", "non-scoped scalar result cannot declare result bounds",
+        verifyImageRegions(imgs, programMetaFor(imgs, fis, mkSimpleMeta(imgs, fis, scalarBounds)))
+    )
+
+    // Wrong param modes: Value on byref, MutableRef on value, Receiver on param 1:
+    val mm = IrModule()
+    regStructP(mm)
+    addBlock(addFun(mm, "badModes", "void", "p:byref<struct<P>>; x:i32", ""), "entry").add(
+        retVoid()
+    )
+    val imgm = linkOne(mm)
+    val fim = fnIndexOf(imgm, "badModes")
+    val badModeSum = RegionSummary.inferred(
+        twoModes(ParamMode.Value, ParamMode.MutableRef), ComponentOrigins.empty(), WriteMap.empty()
+    )
+    val modeErrs =
+        verifyImageRegions(imgm, programMetaFor(imgm, fim, mkSimpleMeta(imgm, fim, badModeSum)))
+    s.rejectsErrors("regions.summary.valueOnByref", "cannot have mode 'value'", modeErrs)
+    s.also("expected a byref type")
+    val badRecvSum = RegionSummary.inferred(
+        twoModes(ParamMode.ReadOnlyRef, ParamMode.Receiver), ComponentOrigins.empty(),
+        WriteMap.empty()
+    )
+    s.rejectsErrors(
+        "regions.summary.receiverOnParam1", "only valid on parameter 0",
+        verifyImageRegions(imgm, programMetaFor(imgm, fim, mkSimpleMeta(imgm, fim, badRecvSum)))
+    )
+
+    // Audit #9: owner provenance invalidated by aliasing write -> later scoped return rejected:
+    val mo = IrModule()
+    val co = addClass(mo, "Holder", "")
+    addField(co, "arr", "ref<Array<i32>>")
+    val fo = addBlock(
+        addFun(mo, "ownerInvalidated", "ref<Array<i32>>", "a:ref<Array<i32>>; h:ref<Holder>", ""),
+        "entry"
+    )
+    fo.add(fieldStore("field.store.ref", "h", "Holder", "arr", "a"))
+    fo.add(ret("a"))
+    val imgo = linkOne(mo)
+    val fio = fnIndexOf(imgo, "ownerInvalidated")
+    val ownerBound = RegionSummary.declaredSummary(
+        twoModes(ParamMode.Value, ParamMode.Value),
+        ResultBounds.empty().borrow(rootPath(), 0, rootPath()), ArrayList<OutlivesRequirement>(),
+        WriteMap.empty()
+    )
+    s.rejectsErrors(
+        "regions.owner.invalidatedByAliasingWrite", "opaque provenance",
+        verifyImageRegions(imgo, programMetaFor(imgo, fio, mkSimpleMeta(imgo, fio, ownerBound)))
+    )
+}
+
+private fun regionsAuditRecursionAndClosures(s: Suite) {
+    // Audit #12: ordinary scalar recursion passes without declared bounds:
+    val ms = IrModule()
+    val fs = addBlock(addFun(ms, "recScalar", "i32", "n:i32", "r:i32"), "entry")
+    fs.add(call("r", "recScalar", "i32", "n"))
+    fs.add(ret("r"))
+    val imgs = linkOne(ms)
+    val fis = fnIndexOf(imgs, "recScalar")
+    val scalarSum =
+        RegionSummary.inferred(oneMode(ParamMode.Value), ComponentOrigins.empty(), WriteMap.empty())
+    s.acceptsErrors(
+        "regions.recursive.ordinaryScalarOk",
+        verifyImageRegions(imgs, programMetaFor(imgs, fis, mkSimpleMeta(imgs, fis, scalarSum)))
+    )
+
+    // Managed-ref recursion requires declared bounds:
+    val mm = IrModule()
+    addClass(mm, "Item", "")
+    val fm = addBlock(addFun(mm, "recRef", "ref<Item>", "x:ref<Item>", "r:ref<Item>"), "entry")
+    fm.add(call("r", "recRef", "ref<Item>", "x"))
+    fm.add(ret("r"))
+    val imgm = linkOne(mm)
+    val fim = fnIndexOf(imgm, "recRef")
+    val refInferred = RegionSummary.inferred(
+        oneMode(ParamMode.Value),
+        ComponentOrigins.single(rootPath(), oneOrigin(Origin.input(0, rootPath()))),
+        WriteMap.empty()
+    )
+    s.rejectsErrors(
+        "regions.recursive.managedRefNeedsBounds", "requires declared result bounds",
+        verifyImageRegions(imgm, programMetaFor(imgm, fim, mkSimpleMeta(imgm, fim, refInferred)))
+    )
+    val refDeclared = RegionSummary.declaredSummary(
+        oneMode(ParamMode.Value), ResultBounds.empty().borrow(rootPath(), 0, rootPath()),
+        ArrayList<OutlivesRequirement>(), WriteMap.empty()
+    )
+    s.acceptsErrors(
+        "regions.recursive.managedRefDeclaredOk",
+        verifyImageRegions(imgm, programMetaFor(imgm, fim, mkSimpleMeta(imgm, fim, refDeclared)))
+    )
+
+    // Audit #13: capturing a scoped struct rejected; ClosureCap of ref yields opaque:
+    val mc = IrModule()
+    regStructP(mc)
+    val lam = addFun(mc, "lam", "void", "env:ref", "")
+    lam.captures.add(ty("struct<P>"))
+    addBlock(lam, "entry").add(retVoid())
+    val mk = addBlock(addFun(mc, "mkClos", "void", "s:struct<P>", "c:ref<fn<() -> void>>"), "entry")
+    mk.add(closureNew("c", "lam", "ref", "s"))
+    mk.add(retVoid())
+    val imgc = linkOne(mc)
+    val pmc = emptyRegionProgramMeta(imgc.functions.size())
+    pmc.structKinds["P"] = RegionStructKind.Scoped
+    val lamIdx = fnIndexOf(imgc, "lam")
+    val mkIdx = fnIndexOf(imgc, "mkClos")
+    pmc.fnMeta[lamIdx] = mkSimpleMeta(
+        imgc, lamIdx,
+        RegionSummary.inferred(oneMode(ParamMode.Value), ComponentOrigins.empty(), WriteMap.empty())
+    )
+    pmc.fnMeta[mkIdx] = mkSimpleMeta(
+        imgc, mkIdx,
+        RegionSummary.inferred(oneMode(ParamMode.Value), ComponentOrigins.empty(), WriteMap.empty())
+    )
+    s.rejectsErrors(
+        "regions.closures.scopedCaptureRejected", "cannot have scoped or byref type",
+        verifyImageRegions(imgc, pmc)
+    )
+
+    // ClosureCap of a ref yields opaque provenance (fails named-input bound):
+    val mcap = IrModule()
+    addClass(mcap, "Item", "")
+    val lcap = addFun(mcap, "lamCap", "ref<Item>", "env:ref", "it:ref<Item>")
+    lcap.captures.add(ty("ref<Item>"))
+    val lcb = addBlock(lcap, "entry")
+    lcb.add(IrClosureCap("it", "env", 0))
+    lcb.add(ret("it"))
+    val imgcap = linkOne(mcap)
+    val ficap = fnIndexOf(imgcap, "lamCap")
+    val capBound = RegionSummary.declaredSummary(
+        oneMode(ParamMode.Value), ResultBounds.empty().borrow(rootPath(), 0, rootPath()),
+        ArrayList<OutlivesRequirement>(), WriteMap.empty()
+    )
+    s.rejectsErrors(
+        "regions.closures.capRefOpaque", "opaque provenance",
+        verifyImageRegions(
+            imgcap, programMetaFor(imgcap, ficap, mkSimpleMeta(imgcap, ficap, capBound))
+        )
+    )
+}
+
+private fun regionsHandWrittenTransitions(s: Suite) {
+    // Audit #15: hand-written exact transition expectations (NOT generated by mkTransitions!).
+    // 3-level scope tree: Frame(0) -> s1(1) -> s2(2), plus sibling s3(3) under Frame(0).
+    val m = IrModule()
+    addInterface(m, "Any")
+    addClass(m, "Boom", "")
+    val f = addFun(m, "deep", "void", "cond:bool", "e:ref<Boom>; ex:ref")
+    val b0 = addBlock(f, "entry")  // scope 0
+    val b1 = addBlock(f, "s1")  // scope 1 (entry of 1)
+    val b2 = addBlock(f, "s2")  // scope 2 (entry of 2)
+    val b3 = addBlock(f, "s3")  // scope 3 (entry of 3, sibling of 1)
+    val b4 = addBlock(f, "h1")  // scope 1 (handler for s2 -> unwinds to 1)
+    val b5 = addBlock(f, "exit0")  // scope 0
+    b0.add(IrBr("cond", "s1", "s3"))
+    b1.add(IrJmp("s2"))
+    b2.add(newObject("e", "Boom"))
+    b2.add(IrThrow("e"))
+    b3.add(IrJmp("exit0"))
+    b4.add(IrJmp("exit0"))
+    b5.add(retVoid())
+    f.handlers.add(IrHandler("Any", "s2", "s2", "h1", "ex"))
+
+    val img = linkOne(m)
+    val fi = fnIndexOf(img, "deep")
+    val scopes = ScopeTree.root().addLexical(0).addLexical(1).addLexical(0)
+    val entries = intArray4(0, 1, 2, 3)
+    val bscopes = ArrayList<Int>()
+    bscopes.add(0)
+    bscopes.add(1)
+    bscopes.add(2)
+    bscopes.add(3)
+    bscopes.add(1)
+    bscopes.add(0)
+    val transitions = ArrayList<RegionEdgeTransition>()
+    transitions.add(tr(0, RegionEdgeKind.Normal, 0, oneOp(opEnter(1))))
+    transitions.add(tr(0, RegionEdgeKind.Normal, 1, oneOp(opEnter(3))))
+    transitions.add(tr(1, RegionEdgeKind.Normal, 0, oneOp(opEnter(2))))
+    transitions.add(tr(2, RegionEdgeKind.Handler, 0, oneOp(opExit(2))))
+    transitions.add(tr(3, RegionEdgeKind.Normal, 0, oneOp(opExit(3))))
+    transitions.add(tr(4, RegionEdgeKind.Normal, 0, oneOp(opExit(1))))
+    transitions.add(tr(5, RegionEdgeKind.Return, 0, oneOp(opExit(0))))
+    val sum =
+        RegionSummary.inferred(oneMode(ParamMode.Value), ComponentOrigins.empty(), WriteMap.empty())
+    val fm = FnRegionMeta(
+        scopes, entries, bscopes, zeroInts(img.functions[fi].regs.size()), transitions, sum
+    )
+    s.acceptsErrors(
+        "regions.handWritten.threeLevelAndHandler",
+        verifyImageRegions(img, programMetaFor(img, fi, fm))
+    )
+
+    // Wrong exit order on nested return (must exit innermost first):
+    val ms = IrModule()
+    val fs = addFun(ms, "sibling", "void", "cond:bool", "")
+    val sb0 = addBlock(fs, "entry")
+    val sb1 = addBlock(fs, "s1")
+    val sb2 = addBlock(fs, "s2")
+    val sb3 = addBlock(fs, "s3")
+    sb0.add(IrBr("cond", "s1", "s3"))
+    sb1.add(IrJmp("s2"))
+    sb2.add(IrJmp("s3"))
+    sb3.add(retVoid())
+    val imgs = linkOne(ms)
+    val fis = fnIndexOf(imgs, "sibling")
+    val sScopes = ScopeTree.root().addLexical(0).addLexical(1).addLexical(0)
+    val sEntries = intArray4(0, 1, 2, 3)
+    val sBscopes = intArray4(0, 1, 2, 3)
+    val sTrans = ArrayList<RegionEdgeTransition>()
+    sTrans.add(tr(0, RegionEdgeKind.Normal, 0, oneOp(opEnter(1))))
+    sTrans.add(tr(0, RegionEdgeKind.Normal, 1, oneOp(opEnter(3))))
+    sTrans.add(tr(1, RegionEdgeKind.Normal, 0, oneOp(opEnter(2))))
+    sTrans.add(tr(2, RegionEdgeKind.Normal, 0, threeOps(opExit(2), opExit(1), opEnter(3))))
+    sTrans.add(tr(3, RegionEdgeKind.Return, 0, twoOps(opExit(3), opExit(0))))
+    val sFm = FnRegionMeta(
+        sScopes, sEntries, sBscopes, zeroInts(imgs.functions[fis].regs.size()), sTrans, sum
+    )
+    s.acceptsErrors(
+        "regions.handWritten.siblingPopAndPush",
+        verifyImageRegions(imgs, programMetaFor(imgs, fis, sFm))
+    )
+
+    // Reversed pop order [exit(1), exit(2), enter(3)] rejected:
+    val badTrans = replaceTransition(
+        sTrans, 2, RegionEdgeKind.Normal, 0, threeOps(opExit(1), opExit(2), opEnter(3))
+    )
+    val badFm = FnRegionMeta(
+        sScopes, sEntries, sBscopes, zeroInts(imgs.functions[fis].regs.size()), badTrans, sum
+    )
+    s.rejectsErrors(
+        "regions.handWritten.reversedPopOrderRejected", "region transition mismatch",
+        verifyImageRegions(imgs, programMetaFor(imgs, fis, badFm))
+    )
+
+    // Hand-written parallel switch edges, `.try` ok/err + fault, and `ret`/`ret.err` from nested scope:
+    val msw = IrModule()
+    addClass(msw, "MyErr", "")
+    val cal = addFun(msw, "fallibleFn", "i32", "", "e:ref<MyErr>")
+    cal.fallible = true
+    val calb = addBlock(cal, "entry")
+    calb.add(newObject("e", "MyErr"))
+    calb.add(IrRetErr("e"))
+
+    val swf = addFun(msw, "switchTryNested", "i32", "k:i32", "v:i32; err:ref; z:i32")
+    swf.fallible = true
+    val swb0 = addBlock(swf, "entry")  // 0 (scope 0)
+    val swb1 = addBlock(swf, "arm")  // 1 (scope 1)
+    val swb2 = addBlock(swf, "ok")  // 2 (scope 1)
+    val swb3 = addBlock(swf, "bad")  // 3 (scope 0)
+    val swCases = ArrayList<IrSwitchCase>()
+    swCases.add(IrSwitchCase(1, "arm"))
+    swCases.add(IrSwitchCase(2, "arm"))  // parallel edge
+    swb0.add(IrSwitch("k", "bad", swCases))
+    swb1.add(
+        IrCall.tryCall(
+            "v", irOpInfo("call.try"), declTarget("fallibleFn", ""), ArrayList<String>(), "ok",
+            "err", "bad"
+        )
+    )
+    swb2.add(ret("v"))
+    swb3.add(constInt("z", "const.i32", 0L))
+    swb3.add(ret("z"))
+
+    val imgsw = linkOne(msw)
+    val fiCal = fnIndexOf(imgsw, "fallibleFn")
+    val fiSw = fnIndexOf(imgsw, "switchTryNested")
+    val calTrans = ArrayList<RegionEdgeTransition>()
+    calTrans.add(tr(0, RegionEdgeKind.ErrorReturn, 0, oneOp(opExit(0))))
+    calTrans.add(tr(0, RegionEdgeKind.Fault, 0, oneOp(opExit(0))))
+    val swScopes = ScopeTree.root().addLexical(0)
+    val swTrans = ArrayList<RegionEdgeTransition>()
+    swTrans.add(tr(0, RegionEdgeKind.Normal, 0, ArrayList<RegionScopeOp>()))  // default -> bad (0 -> 0)
+    swTrans.add(tr(0, RegionEdgeKind.Normal, 1, oneOp(opEnter(1))))  // case 1 -> arm (0 -> 1)
+    swTrans.add(tr(0, RegionEdgeKind.Normal, 2, oneOp(opEnter(1))))  // case 2 -> arm (parallel, 0 -> 1)
+    swTrans.add(tr(1, RegionEdgeKind.Normal, 0, ArrayList<RegionScopeOp>()))  // try ok -> ok (1 -> 1)
+    swTrans.add(tr(1, RegionEdgeKind.Normal, 1, oneOp(opExit(1))))  // try err -> bad (1 -> 0)
+    swTrans.add(tr(1, RegionEdgeKind.Fault, 0, twoOps(opExit(1), opExit(0))))  // uncaught fault (1 -> frame out)
+    swTrans.add(tr(2, RegionEdgeKind.Return, 0, twoOps(opExit(1), opExit(0))))  // nested ret (1 -> frame out)
+    swTrans.add(tr(3, RegionEdgeKind.Return, 0, oneOp(opExit(0))))  // outer ret (0 -> frame out)
+    val pmsw = emptyRegionProgramMeta(imgsw.functions.size())
+    pmsw.fnMeta[fiCal] = FnRegionMeta(
+        ScopeTree.root(), zeroInts(1), zeroInts(1), zeroInts(imgsw.functions[fiCal].regs.size()),
+        calTrans,
+        RegionSummary.inferred(ArrayList<ParamMode>(), ComponentOrigins.empty(), WriteMap.empty())
+    )
+    pmsw.fnMeta[fiSw] = FnRegionMeta(
+        swScopes, intArray(0, 1), intArray4(0, 1, 1, 0),
+        zeroInts(imgsw.functions[fiSw].regs.size()), swTrans, sum
+    )
+    s.acceptsErrors(
+        "regions.handWritten.switchParallelTryAndFault", verifyImageRegions(imgsw, pmsw)
+    )
+}
+
+private fun regionsRemainingAuditCoverage(s: Suite) {
+    val sum0 =
+        RegionSummary.inferred(ArrayList<ParamMode>(), ComponentOrigins.empty(), WriteMap.empty())
+
+    // Pre-instruction fault state: handler reads destination register of faulting call -> uninitialized!
+    val mp = IrModule()
+    addInterface(mp, "Any")
+    regStructRefBox(mp)
+    val callee = addBlock(addFun(mp, "boomRef", "ref<Item>", "", "o:ref<Item>"), "entry")
+    callee.add(newObject("o", "Item"))
+    callee.add(ret("o"))
+    val caller = addFun(mp, "preInstrFault", "void", "", "r:ref<Item>; ex:ref; copy:ref<Item>")
+    val pb0 = addBlock(caller, "entry")
+    val pb1 = addBlock(caller, "tryb")
+    val pb2 = addBlock(caller, "handle")
+    pb0.add(IrJmp("tryb"))
+    pb1.add(call("r", "boomRef", "", ""))
+    pb1.add(retVoid())
+    pb2.add(mov("copy", "r"))  // r was NOT yet defined at pre-instruction fault of boomRef!
+    pb2.add(retVoid())
+    caller.handlers.add(IrHandler("Any", "tryb", "tryb", "handle", "ex"))
+    val imgp = linkOne(mp)
+    val pmp = emptyRegionProgramMeta(imgp.functions.size())
+    pmp.fnMeta[fnIndexOf(imgp, "boomRef")] = mkSimpleMeta(
+        imgp, fnIndexOf(imgp, "boomRef"),
+        RegionSummary.inferred(
+            ArrayList<ParamMode>(),
+            ComponentOrigins.single(rootPath(), oneOrigin(Origin.managed())), WriteMap.empty()
+        )
+    )
+    pmp.fnMeta[fnIndexOf(imgp, "preInstrFault")] =
+        mkSimpleMeta(imgp, fnIndexOf(imgp, "preInstrFault"), sum0)
+    s.rejectsErrors(
+        "regions.faults.preInstrDstUninitialized", "uninitialized", verifyImageRegions(imgp, pmp)
+    )
+
+    // Callee write propagates on `.try` error edge:
+    val mte = IrModule()
+    addClass(mte, "MyErr", "")
+    regStructRefBox(mte)
+    val tf = addFun(
+        mte, "writeThenErr", "i32", "dst:byref<struct<RefBox>>; src:struct<RefBox>", "e:ref<MyErr>"
+    )
+    tf.fallible = true
+    val tfb = addBlock(tf, "entry")
+    tfb.add(IrEffect(irOpInfo("ref.store.t"), IrArgs.of("dst", "src")))
+    tfb.add(newObject("e", "MyErr"))
+    tfb.add(IrRetErr("e"))
+    val tc = addFun(
+        mte, "tryErrWrite", "struct<RefBox>", "dst:byref<struct<RefBox>>; src:struct<RefBox>",
+        "v:i32; err:ref; out:struct<RefBox>"
+    )
+    val tcb0 = addBlock(tc, "entry")
+    val tcb1 = addBlock(tc, "ok")
+    val tcb2 = addBlock(tc, "bad")
+    tcb0.add(
+        IrCall.tryCall(
+            "v", irOpInfo("call.try"),
+            declTarget("writeThenErr", "byref<struct<RefBox>>; struct<RefBox>"), items("dst; src"),
+            "ok", "err", "bad"
+        )
+    )
+    tcb1.add(IrUnary("out", irOpInfo("ref.load.t"), "dst"))
+    tcb1.add(ret("out"))
+    tcb2.add(IrUnary("out", irOpInfo("ref.load.t"), "dst"))
+    tcb2.add(ret("out"))
+    val imgte = linkOne(mte)
+    val req = ArrayList<OutlivesRequirement>()
+    req.add(
+        OutlivesRequirement.dependencyToPlace(
+            Origin.input(1, rootPath()), RegionPlace.parameter(0, rootPath())
+        )
+    )
+    val wMap =
+        WriteMap.empty()
+            .recordStrong(
+                RegionPlace.parameter(0, rootPath()), oneOrigin(Origin.input(1, rootPath()))
+            )
+    val tfSum = RegionSummary.inferredWithRequirements(
+        twoModes(ParamMode.MutableRef, ParamMode.Value), ComponentOrigins.empty(), wMap, req
+    )
+    val tcLying = RegionSummary.declaredSummary(
+        twoModes(ParamMode.MutableRef, ParamMode.Value),
+        ResultBounds.empty().borrow(rootPath(), 0, rootPath()), req, wMap
+    )
+    val pmte = emptyRegionProgramMeta(imgte.functions.size())
+    pmte.fnMeta[fnIndexOf(imgte, "writeThenErr")] =
+        mkSimpleMeta(imgte, fnIndexOf(imgte, "writeThenErr"), tfSum)
+    pmte.fnMeta[fnIndexOf(imgte, "tryErrWrite")] =
+        mkSimpleMeta(imgte, fnIndexOf(imgte, "tryErrWrite"), tcLying)
+    s.rejectsErrors(
+        "regions.try.calleeWriteOnErrEdge", "exceeds declared borrows",
+        verifyImageRegions(imgte, pmte)
+    )
+
+    // Nested legal loop wholly inside a live outer scope:
+    val mnl = IrModule()
+    val nl = addFun(mnl, "nestedLoop", "void", "c1:bool; c2:bool", "")
+    val nb0 = addBlock(nl, "entry")  // 0
+    val nb1 = addBlock(nl, "outer")  // 1 (scope 1)
+    val nb2 = addBlock(nl, "hdr")  // 2 (scope 1)
+    val nb3 = addBlock(nl, "inner")  // 3 (scope 2)
+    val nb4 = addBlock(nl, "done")  // 4 (scope 0)
+    nb0.add(IrJmp("outer"))
+    nb1.add(IrJmp("hdr"))
+    nb2.add(IrBr("c1", "inner", "done"))
+    nb3.add(IrBr("c2", "hdr", "done"))
+    nb4.add(retVoid())
+    val imgnl = linkOne(mnl)
+    val finl = fnIndexOf(imgnl, "nestedLoop")
+    val nlScopes = ScopeTree.root().addLexical(0).addLexical(1)
+    val nlEntries = intArray3(0, 1, 3)
+    val nlBscopes = ArrayList<Int>()
+    nlBscopes.add(0)
+    nlBscopes.add(1)
+    nlBscopes.add(1)
+    nlBscopes.add(2)
+    nlBscopes.add(0)
+    val nlTrans = ArrayList<RegionEdgeTransition>()
+    nlTrans.add(tr(0, RegionEdgeKind.Normal, 0, oneOp(opEnter(1))))
+    nlTrans.add(tr(1, RegionEdgeKind.Normal, 0, ArrayList<RegionScopeOp>()))
+    nlTrans.add(tr(2, RegionEdgeKind.Normal, 0, oneOp(opEnter(2))))
+    nlTrans.add(tr(2, RegionEdgeKind.Normal, 1, oneOp(opExit(1))))
+    nlTrans.add(tr(3, RegionEdgeKind.Normal, 0, oneOp(opExit(2))))
+    nlTrans.add(tr(3, RegionEdgeKind.Normal, 1, twoOps(opExit(2), opExit(1))))
+    nlTrans.add(tr(4, RegionEdgeKind.Return, 0, oneOp(opExit(0))))
+    val nlSum = RegionSummary.inferred(
+        twoModes(ParamMode.Value, ParamMode.Value), ComponentOrigins.empty(), WriteMap.empty()
+    )
+    val nlFm = FnRegionMeta(
+        nlScopes, nlEntries, nlBscopes, zeroInts(imgnl.functions[finl].regs.size()), nlTrans, nlSum
+    )
+    s.acceptsErrors(
+        "regions.handWritten.nestedLoopInOuterScope",
+        verifyImageRegions(imgnl, programMetaFor(imgnl, finl, nlFm))
+    )
+
+    // Production gate boundaries even under test-only entry:
+    // - non-struct byref<i32> return
+    val mns = IrModule()
+    addBlock(addFun(mns, "retScalarByref", "byref<i32>", "p:byref<i32>", ""), "entry").add(ret("p"))
+    val imgns = linkOne(mns)
+    val fins = fnIndexOf(imgns, "retScalarByref")
+    val nsSum = RegionSummary.inferred(
+        oneMode(ParamMode.ReadOnlyRef),
+        ComponentOrigins.single(rootPath(), oneOrigin(Origin.place(0, rootPath()))),
+        WriteMap.empty()
+    )
+    s.rejectsErrors(
+        "regions.gate.nonStructByrefReturn", "cannot return a byref",
+        verifyImageRegionsForTest(
+            imgns, programMetaFor(imgns, fins, mkSimpleMeta(imgns, fins, nsSum))
+        )
+    )
+
+    // - nullable-struct byref<struct<P>?> return
+    val mnu = IrModule()
+    regStructP(mnu)
+    addBlock(
+        addFun(mnu, "retNullStructByref", "byref<struct<P>?>", "p:byref<struct<P>?>", ""), "entry"
+    ).add(ret("p"))
+    val imgnu = linkOne(mnu)
+    val finu = fnIndexOf(imgnu, "retNullStructByref")
+    s.rejectsErrors(
+        "regions.gate.nullableStructByrefReturn", "cannot return a byref",
+        verifyImageRegionsForTest(
+            imgnu, programMetaFor(imgnu, finu, mkSimpleMeta(imgnu, finu, nsSum))
+        )
+    )
+
+    // - function-type byref return rejected at load time (and even under test-only entry)
+    val mft = IrModule()
+    regStructP(mft)
+    addBlock(
+        addFun(mft, "fnTypeByref", "void", "f:ref<fn<() -> byref<struct<P>>>>", ""), "entry"
+    ).add(retVoid())
+    s.rejectsLoad(
+        "regions.gate.funcTypeByrefReturn", "invalid return type in function type",
+        encodeImagePart(mft)
+    )
+
+    // - capturing closure returning byref rejected even under test-only entry
+    val mcp = IrModule()
+    regStructP(mcp)
+    val capFn = addFun(mcp, "capRetByref", "byref<struct<P>>", "env:ref; p:byref<struct<P>>", "")
+    capFn.captures.add(ty("i32"))
+    addBlock(capFn, "entry").add(ret("p"))
+    val imgcp = linkOne(mcp)
+    val ficp = fnIndexOf(imgcp, "capRetByref")
+    val cpSum = RegionSummary.inferred(
+        twoModes(ParamMode.Value, ParamMode.ReadOnlyRef),
+        ComponentOrigins.single(rootPath(), oneOrigin(Origin.place(1, rootPath()))),
+        WriteMap.empty()
+    )
+    s.rejectsErrors(
+        "regions.gate.capturingByrefReturn", "cannot return a byref",
+        verifyImageRegionsForTest(
+            imgcp, programMetaFor(imgcp, ficp, mkSimpleMeta(imgcp, ficp, cpSum))
+        )
+    )
+
+    // - out-of-range blockScope and handler exReg in inactive storage scope
+    val mbad = IrModule()
+    addInterface(mbad, "Any")
+    addClass(mbad, "Boom", "")
+    val bf = addFun(mbad, "badMeta", "void", "", "e:ref<Boom>; ex:ref")
+    val bb0 = addBlock(bf, "entry")
+    val bb1 = addBlock(bf, "tryb")
+    val bb2 = addBlock(bf, "handle")
+    bb0.add(IrJmp("tryb"))
+    bb1.add(newObject("e", "Boom"))
+    bb1.add(IrThrow("e"))
+    bb2.add(retVoid())
+    bf.handlers.add(IrHandler("Any", "tryb", "tryb", "handle", "ex"))
+    val imgbad = linkOne(mbad)
+    val fibad = fnIndexOf(imgbad, "badMeta")
+    val badScopes = ScopeTree.root().addLexical(0)
+    val oorFm = FnRegionMeta(
+        badScopes, intArray(0, 1), intArray3(0, 9, 0),
+        zeroInts(imgbad.functions[fibad].regs.size()), ArrayList<RegionEdgeTransition>(), sum0
+    )
+    s.rejectsErrors(
+        "regions.storage.outOfRangeBlockScope", "out-of-range scope",
+        verifyImageRegions(imgbad, programMetaFor(imgbad, fibad, oorFm))
+    )
+
+    val exScopeFm = mkScopedMeta(
+        imgbad, fibad, badScopes, intArray(0, 1), intArray3(0, 1, 0), intArray(1, 1), sum0
+    )
+    s.rejectsErrors(
+        "regions.storage.handlerExRegInactive",
+        "exception register %ex belongs to inactive storage scope",
+        verifyImageRegions(imgbad, programMetaFor(imgbad, fibad, exScopeFm))
+    )
+}
+
+fun runRegions(s: Suite) {
+    regionsDirectByrefReturn(s)
+    regionsProjectedByrefReturn(s)
+    regionsLocalEscape(s)
+    regionsDeclaredBoundsAndOpaque(s)
+    regionsAliasStoreAndWrites(s)
+    regionsProjectedStoreOutlives(s)
+    regionsReadOnlyEnforcement(s)
+    regionsStorageScopes(s)
+    regionsEdgeTransitions(s)
+    regionsIllegalEntries(s)
+    regionsStaleLoopReentry(s)
+    regionsHandlerStateAfterStores(s)
+    regionsRecursiveGroups(s)
+    regionsProductionRestrictions(s)
+    regionsAuditReadOnlyReturnedResult(s)
+    regionsAuditUnknownAliasCall(s)
+    regionsAuditFaultsAndTrap(s)
+    regionsAuditSubtreeAndMultiTarget(s)
+    regionsAuditSummaryAndOwner(s)
+    regionsAuditRecursionAndClosures(s)
+    regionsHandWrittenTransitions(s)
+    regionsRemainingAuditCoverage(s)
+}

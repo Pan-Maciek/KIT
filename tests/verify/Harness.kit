@@ -26,6 +26,10 @@ class Suite {
         accept(name, verifyImage(img))
     }
 
+    fun acceptsErrors(name: String, errs: ArrayList<String>) {
+        accept(name, errs)
+    }
+
     private fun accept(name: String, errs: ArrayList<String>) {
         report(name, errs)
         if (!errs.isEmpty()) fail(name, "expected no errors")
@@ -34,6 +38,10 @@ class Suite {
     // Verification must fail with an error containing `needle`.
     fun rejects(name: String, needle: String, m: IrModule) {
         check(name, needle, verifyModule(m))
+    }
+
+    fun rejectsErrors(name: String, needle: String, errs: ArrayList<String>) {
+        check(name, needle, errs)
     }
 
     // Like rejects, for an image altered after loading (things the builders cannot express).
@@ -48,13 +56,17 @@ class Suite {
 
     fun rejectsLoad(name: String, needle: String, bytes: ReadOnlyArray<UByte>) {
         val errs = ArrayList<String>()
-        try readImage(bytes, false) catch { else -> errs.add(ex.message) }
+        try readImage(bytes, false) catch {
+            else -> errs.add(ex.message)
+        }
         check(name, needle, errs)
     }
 
     fun rejectsLink(name: String, needle: String, parts: ArrayList<ImgImage>) {
         val errs = ArrayList<String>()
-        try linkImages(parts) catch { else -> errs.add(ex.message) }
+        try linkImages(parts) catch {
+            else -> errs.add(ex.message)
+        }
         check(name, needle, errs)
     }
 
@@ -187,7 +199,9 @@ fun addReadonlyField(c: IrClass, name: String, type: String) {
 // name, "" if abstract. The implementation's signature starts with the receiver.
 fun addVirtual(c: IrClass, name: String, params: String, ret: String, impl: String) {
     val self = "ref<${c.name}>"
-    val target = if (impl.isEmpty()) null else declTarget(impl, if (params.isEmpty()) self else "$self; $params")
+    val target =
+        if (impl.isEmpty()) null
+        else declTarget(impl, if (params.isEmpty()) self else "$self; $params")
     c.vdecls.add(IrVMethod(name, tys(params), ty(ret), target))
 }
 
@@ -202,10 +216,12 @@ fun declTarget(name: String, params: String): IrCallTarget =
 // classes directly (compiler/ir/IrInstr.kit).
 
 // `%d = op %a, %b`
-fun bin(d: String, op: String, a: String, b: String): IrInstr = IrBinary(d, irOpInfo(op), a, IrOperand.reg(b))
+fun bin(d: String, op: String, a: String, b: String): IrInstr =
+    IrBinary(d, irOpInfo(op), a, IrOperand.reg(b))
 
 // `%d = op %a, <integer>`
-fun binImm(d: String, op: String, a: String, v: Long): IrInstr = IrBinary(d, irOpInfo(op), a, IrOperand.imm(IrIntImm(v)))
+fun binImm(d: String, op: String, a: String, v: Long): IrInstr =
+    IrBinary(d, irOpInfo(op), a, IrOperand.imm(IrIntImm(v)))
 
 // `%d = mov %a`
 fun mov(d: String, a: String): IrInstr = IrUnary(d, irOpInfo("mov"), a)
@@ -222,12 +238,18 @@ fun call(d: String, name: String, params: String, args: String): IrInstr =
     IrCall(if (d.isEmpty()) null else d, irOpInfo("call"), declTarget(name, params), items(args))
 
 // `%d = closure.new <lambda>(caps)`: a closure over a lambda function (its environment is the first parameter).
-fun closureNew(d: String, lambda: String, params: String, caps: String): IrInstr =
-    IrCall(if (d.isEmpty()) null else d, irOpInfo("closure.new"), IrDeclTarget(IrQualName(lambda, noTypes()), IrSignature(tys(params))), items(caps))
+fun closureNew(d: String, lambda: String, params: String, caps: String): IrInstr = IrCall(
+    if (d.isEmpty()) null else d, irOpInfo("closure.new"),
+    IrDeclTarget(IrQualName(lambda, noTypes()), IrSignature(tys(params))), items(caps)
+)
 
 // `[%d = ]op Owner::member[params](args)`, op "call.iface" or "call.t".
-fun callMember(d: String, op: String, owner: String, member: String, params: String, args: String): IrInstr =
-    IrCall(if (d.isEmpty()) null else d, irOpInfo(op), IrMemberTarget(owner, member, IrSignature(tys(params))), items(args))
+fun callMember(
+    d: String, op: String, owner: String, member: String, params: String, args: String
+): IrInstr = IrCall(
+    if (d.isEmpty()) null else d, irOpInfo(op),
+    IrMemberTarget(owner, member, IrSignature(tys(params))), items(args)
+)
 
 fun newObject(d: String, cls: String): IrInstr = IrNewOp(d, IrQualName(cls, noTypes()))
 
