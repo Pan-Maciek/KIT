@@ -104,6 +104,35 @@ sources of allocation/formatting in otherwise portable logic are still being rem
 - `cpu/x64/body_compiler.*` uses templates/lambdas/`std::function` deferred slow paths; that is
   target-specific and will be rebuilt against the Kit assembler.
 
+## Open hazards and follow-ups
+
+- `BodyCompiler` still uses asmjit operand/label/condition/instruction types directly and defers slow
+  paths through `std::function<void()>` lambdas. The next backend step replaces these with explicit
+  register/condition/memory types, assembler-reported fixup offsets and a tagged slow-path record
+  list. `emit_runtime_ptr` currently assumes a `movabs` immediate starts at `offset - 8`.
+- `BodyCompiler::emit_pc` locates an instruction's block by relational pointer comparisons across
+  distinct block arrays; use block/instruction indices or offsets when porting.
+- Wide `RefStore` and struct copies use the forward `copy_bytes` helper and assume non-overlapping
+  source and destination. Reject aliasing or use an overlap-safe copy in the Kit backend.
+- Uniform trait accessors emit inline field loads/stores under the `call.iface` instruction, so
+  their trap traces name the call rather than the generated getter; decide whether parity is
+  required or document the tradeoff.
+- `emit_closure_cap` does not check a non-null reference capture or normalize a raw boolean capture;
+  check whether the verifier/IR invariant covers this before the port.
+- SSA local-value numbering identifies a field by `(MemberRef::class_index, field_index)`. That
+  assumes resolved member references for trait/interface fields name the same physical field; make
+  this identity conservative or canonical for trait storage when porting.
+- The precompiled format is same-build only: it checks magic/version, closed argument spellings and
+  structural relocation bounds, but has no architecture/ABI/layout/helper-table signature and
+  relocation indices are validated only while resolving them. Add a versioned ABI/build key for
+  bootstrap pairs.
+- `h_immortal_init(done)` and `h_global` state assume generated-code pairing; add checked pairing
+  diagnostics when the helper table moves into Kit.
+- Native/C calls are not safepoints and their argument registers are not rooted across the call;
+  callbacks are unsupported. Fix before enabling callbacks.
+- `verify_ssa` does not reject uses of dead definitions and generic views carry open register types
+  in `Function::regs` while closed types live in `FnBody::reg_types`; strengthen both in the port.
+
 ## Verification
 
 ```sh
