@@ -6,8 +6,10 @@ import kit.core.*
 
 fun verifyImage(img: ImgImage): ArrayList<String> = verifyImageContext(img).errors
 
-internal fun verifyImageContext(img: ImgImage): VerifyContext {
-    val index = buildImageIndex(img)
+internal fun verifyImageContext(img: ImgImage): VerifyContext = verifyImageContext(buildImageIndex(img))
+
+internal fun verifyImageContext(index: ImageIndex): VerifyContext {
+    val img = index.img
     val vc = VerifyContext(img, index)
     vc.errors.addAll(index.errors)
 
@@ -671,13 +673,6 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         vc.error("class '${c.name}' cannot declare super_interfaces (use iface impls)")
     }
 
-    // Classes are concrete and final: no superclass, no overrides, and no methods of their own (a trait declares
-    // them, a class implements them with `iface` entries).
-    val kindName = if (c.isInterface) "interface" else "class"
-    if (!c.parent.isEmpty() || !c.parentArgs.isEmpty()) vc.error("$kindName '${c.name}' cannot have a superclass ('${c.parent}'); use traits")
-    if (!c.overrides.isEmpty()) vc.error("$kindName '${c.name}' cannot have overrides")
-    if (!c.isInterface && !c.vdecls.isEmpty()) vc.error("class '${c.name}' cannot declare virtual methods; only a trait can")
-
     val fields = HashSet<String>()
     for (f in c.fields) {
         val what = "field ${c.name}.${f.name}"
@@ -689,12 +684,9 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
     if (inlineFieldCount(c) > 1) vc.error("class '${c.name}' has more than one inline array")
     if (c.immortalCount > 0) verifyImmortalClass(vc, c)
 
-    val vnames = HashSet<String>()
     for (vm in c.vdecls) {
         val what = "virtual method ${c.name}.${vm.name}"
         val scope = vmethodScope(c.typeParams, vm.typeParams)
-        val sig = verifySignatureSuffix(vm.params)
-        if (!vnames.add(vm.name + sig)) vc.error("duplicate $what$sig")
         vc.ctx = scope
         if (!vm.typeParams.isEmpty()) checkTypeParams(vc, scope, what)
         checkTypeWf(vc, vm.ret, what)
@@ -706,13 +698,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
             checkTypeWf(vc, pt, what)
         }
         if (!vm.impl.isEmpty()) {
-            var view = ImageMethodView(vm.params, vm.ret, vm.typeParams)
-            for (slot in info.vtable) {
-                if (slot.declClass == ci && slot.name == vm.name && slot.sig == sig) {
-                    view = ImageMethodView(slot.params, slot.ret, slot.typeParams)
-                }
-            }
-            vc.ctx = vmethodScope(c.typeParams, view.typeParams)
+            val view = ImageMethodView(vm.params, vm.ret, vm.typeParams)
             verifyVMethodImpl(vc, ci, what, view, vm.impl, vc.resolveFn(vm.impl), vm.fallible)
         }
         vc.ctx = c.typeParams
@@ -745,7 +731,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
             continue
         }
         for (j in 0..<ii.impls.size()) {
-            val slot = ifaceInfo.vtable[j]
+            val slot = ifaceInfo.vtable[j].method
             val label = "class '${c.name}' iface '${ii.iface}.${slot.name}'"
             if (ii.impls[j].isEmpty()) {
                 if (!c.isAbstract) vc.error("$label is unimplemented on concrete class")

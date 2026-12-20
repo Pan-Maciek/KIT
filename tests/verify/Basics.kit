@@ -302,6 +302,9 @@ private fun basicsClassSuperclass(s: Suite) {
     val m = IrModule()
     addClass(m, "A", "B")
     addClass(m, "B", "")
+    val parts = ArrayList<ImgImage>()
+    parts.add(loadModule(m))
+    s.rejectsLink("basics.linkClassSuperclass", "cannot have a superclass", parts)
     s.rejects("basics.classSuperclass", "class 'A' cannot have a superclass ('B'); use traits", m)
 }
 

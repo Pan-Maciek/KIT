@@ -281,8 +281,10 @@ fun runCompileCommand(args: Array<String>) {
     }
 }
 
-internal fun summarizeLinkedImage(img: ImgImage) {
-    val errors = verifyAndSummarize(img)
+internal fun summarizeLinkedImage(img: ImgImage) = summarizeLinkedImage(buildImageIndex(img))
+
+private fun summarizeLinkedImage(index: ImageIndex) {
+    val errors = verifyAndSummarize(index)
     if (!errors.isEmpty()) exitWithError("kit: invalid program: ${errors[0]}")
 }
 
@@ -320,13 +322,13 @@ private fun linkCommand(
         val bytes = readSource(p)
         parts.add(try readImage(bytes) catch { else -> exitWithError("$p: ${ex.message}") })
     }
-    val img = try linkImages(parts) catch { else -> exitWithError("kitc: ${ex.message}") }
+    val index = try linkImages(parts) catch { else -> exitWithError("kitc: ${ex.message}") }
     var codeBytes: Array<UByte>? = null
     if (!codePath.isEmpty()) {
         codeBytes = readSource(codePath)
     }
-    if (!emitPart) summarizeLinkedImage(img)
-    val outBytes = encodeImage(img, emitPart, codeBytes)
+    if (!emitPart) summarizeLinkedImage(index)
+    val outBytes = encodeImage(index.img, emitPart, codeBytes)
     writeOutput(outPath, outBytes)
 }
 

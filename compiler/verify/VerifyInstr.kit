@@ -787,7 +787,7 @@ private fun verifyCallT(vc: VerifyContext, ins: ImgInstr, ci: ImgCall, calleeIdx
         vc.error("unresolved virtual method 'Any.${ci.method}'")
         return
     }
-    val vm = vc.classInfos[calleeIdx].vtable[slotIdx]
+    val vm = vc.classInfos[calleeIdx].vtable[slotIdx].method
     if (vm.fallible) vc.error("'call.t' cannot call the fallible 'Any.${ci.method}'")
     val ret = if (eq) IrNamed("bool", false) else IrNamed("u64", false)
     val wantParams = if (eq) 1 else 0
@@ -828,7 +828,6 @@ private fun callSideTable(vc: VerifyContext, ins: ImgInstr): ImgCall? {
 }
 
 private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
-    val fn = vc.fn!!
     val ci = callSideTable(vc, ins) ?: return
     val fInfo = vc.fnInfos[vc.fnIndex]
     val calleeIdx = fInfo.callCalleeIndices[ins.imm]
@@ -897,12 +896,12 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
         vc.error("'call.iface' cannot target class '${cls.name}'")
         return
     }
-    if (slotIdx !in 0..<clsInfo.vtable.size() || clsInfo.vtable[slotIdx].name != ci.method ||
+    if (slotIdx !in 0..<clsInfo.vtable.size() || clsInfo.vtable[slotIdx].method.name != ci.method ||
         (!ci.sig.isEmpty() && clsInfo.vtable[slotIdx].sig != ci.sig)) {
         vc.error("unresolved virtual method '${ci.callee}.${ci.method}${ci.sig}'")
         return
     }
-    val vm = clsInfo.vtable[slotIdx]
+    val vm = clsInfo.vtable[slotIdx].method
     checkCallFallibility(vc, ins, vm.fallible, "'${cls.name}.${vm.name}'")
     // A generic method's call names the class's type arguments and then the method's.
     var classArgs = ci.typeArgs

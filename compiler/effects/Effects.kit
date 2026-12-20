@@ -34,16 +34,18 @@ fun renderEffects(bits: Int): String {
 // the verifier with the summary checks; `verifyImage` alone ignores summaries.
 //
 // Verifies `img`, then rejects stored summaries that are stale. Never changes `img`.
-fun verifyImageEffects(img: ImgImage): ArrayList<String> = verifyEffects(img, false)
+fun verifyImageEffects(img: ImgImage): ArrayList<String> = verifyEffects(buildImageIndex(img), false)
 
 // Like verifyImageEffects, then stores the inferred summaries in `img`. Only
 // final linked images carry summaries. Never overwrite an incoming claim
 // before it has been checked, including reserved bits.
-fun verifyAndSummarize(img: ImgImage): ArrayList<String> = verifyEffects(img, true)
+fun verifyAndSummarize(img: ImgImage): ArrayList<String> = verifyAndSummarize(buildImageIndex(img))
 
-private fun verifyEffects(img: ImgImage, summarize: Boolean): ArrayList<String> {
-    val vc = verifyImageContext(img)
-    summarizeEffects(img, vc.index, vc.errors, summarize)
+internal fun verifyAndSummarize(index: ImageIndex): ArrayList<String> = verifyEffects(index, true)
+
+private fun verifyEffects(index: ImageIndex, summarize: Boolean): ArrayList<String> {
+    val vc = verifyImageContext(index)
+    summarizeEffects(index.img, index, vc.errors, summarize)
     return vc.errors
 }
 

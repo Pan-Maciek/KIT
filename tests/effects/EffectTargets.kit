@@ -1,3 +1,4 @@
+import kit.collection.*
 import kit.core.*
 
 // An inherited default and a writing override, plus a generic trait call.
@@ -34,7 +35,10 @@ fun testEffectTargets() {
     read.add(callMember("x", "call.iface", "Generic<i32>", "act", "", "v"))
     read.add(ret("x"))
 
-    val vc = verifyImageContext(loadModule(m))
+    val parts = ArrayList<ImgImage>()
+    parts.add(loadModule(m))
+    val index = try! linkImages(parts)
+    val vc = verifyImageContext(index)
     if (!vc.errors.isEmpty()) panic(vc.errors[0])
     val lookup = EffectTargets(vc.index)
     val both = lookup.targets(2, vc.img.functions[2].blocks[0].instrs[0])!!

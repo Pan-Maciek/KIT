@@ -18,7 +18,8 @@ fun runPacked(s: Suite) {
     s.accepts("packed overlay", good)
     val parts = ArrayList<ImgImage>()
     parts.add(try! readImage(encodeImagePart(good)))
-    val linked = try! linkImages(parts)
+    val index = try! linkImages(parts)
+    val linked = index.img
     val roundTrip = try! readImage(encodeImage(linked))
     s.acceptsImage("packed linked image re-encoding", roundTrip)
     val layout = roundTrip.structs[0].packed!!

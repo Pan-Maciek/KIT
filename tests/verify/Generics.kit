@@ -34,7 +34,7 @@ fun runGenerics(s: Suite) {
     genericsExternGeneric(s)
     genericsTypeParamShadowsClassAccepts(s)
     genericsBoundNotRef(s)
-    linkGenericParts()
+    linkGenericParts(s)
     genericsGenericVirtual(s)
     genericsImplReturnMismatch(s)
     genericsEqHashRefArgs(s)
@@ -401,7 +401,7 @@ private fun genericsBoundNotRef(s: Suite) {
 
 // A positional slot signature survives a parameter rename in another part.
 // Pruning a linked program must leave both parts available for the next link.
-private fun linkGenericParts() {
+private fun linkGenericParts(s: Suite) {
     val lib = IrModule()
     val g = addInterface(lib, "G")
     addTp(g.typeParams, "T", "")
@@ -417,7 +417,8 @@ private fun linkGenericParts() {
     val parts = ArrayList<ImgImage>()
     parts.add(try! readImage(encodeImagePart(lib)))
     parts.add(try! readImage(encodeImagePart(app)))
-    val linked = try! linkImages(parts)
+    val index = try! linkImages(parts)
+    val linked = index.img
     require(linked.classes[1].ifaceImpls[0].entries[0].sig == "[#0]")
     pruneExecutableFunctions(linked, "main")
     require(linked.classes[0].vdecls.isEmpty())
@@ -426,7 +427,13 @@ private fun linkGenericParts() {
     g.typeParams[0] = IrTypeParam("Renamed", null, false)
     parts[0] = try! readImage(encodeImagePart(lib))
     val again = try! linkImages(parts)
-    require(verifyImage(again).isEmpty())
+    require(verifyImageContext(again).errors.isEmpty())
+    val entries = parts[1].classes[0].ifaceImpls[0].entries
+    entries.add(entries[0])
+    val duplicate = again.img.classes[1].ifaceImpls[0].entries
+    duplicate.add(duplicate[0])
+    s.rejectsImage("generics.duplicateImplImage", "is implemented twice", again.img)
+    s.rejectsLink("generics.duplicateImpl", "is implemented twice", parts)
 }
 
 // Generic virtual methods are not supported (an impl takes its context from the receiver).

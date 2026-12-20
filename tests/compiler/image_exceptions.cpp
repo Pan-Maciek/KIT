@@ -78,13 +78,13 @@ fun imageExceptionsHex() {
 fun imageExceptionsLinkedHex() {
     val parts = ArrayList<ImgImage>()
     parts.add(try! readImage(encodeImagePart(throwingModule())))
-    val img = try linkImages(parts) catch {
+    val index = try linkImages(parts) catch {
         else -> {
             println("ERROR: ${ex.message}")
             return
         }
     }
-    println(imageHex(encodeImage(img)))
+    println(imageHex(encodeImage(index.img)))
 }
 
 fun imageExceptionsDump() {

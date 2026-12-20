@@ -6,18 +6,7 @@
 import kit.collection.*
 import kit.core.*
 
-class ImageVSlot(
-    val name: String,
-    var impl: String,
-    var implIndex: Int,
-    val ret: IrType,
-    val params: ArrayList<IrType>,
-    val declClass: Int,
-    val sig: String,
-    // A generic method's own parameters, whose bounds are in the table's class context.
-    val typeParams: ArrayList<IrTypeParam>,
-    val fallible: Boolean
-)
+class ImageVSlot(val method: ImgVMethod, val sig: String, val implIndex: Int)
 
 class ImageIfaceImpl(
     val iface: String,
@@ -66,7 +55,7 @@ class ImageIndex(val img: ImgImage) {
     fun matchesFnRef(fnIdx: Int, ref: String): Boolean = functions.matches(fnIdx, ref)
 }
 
-internal fun indexImageDeclarations(img: ImgImage): ImageIndex {
+private fun indexImageDeclarations(img: ImgImage): ImageIndex {
     val ix = ImageIndex(img)
     for (i in 0..<img.globals.size()) {
         val name = img.globals[i].name
@@ -98,21 +87,23 @@ fun buildImageIndex(img: ImgImage): ImageIndex {
     // Build the trait tables (mirrors link_dispatch in src/ir/link.cpp).
     for (ci in 0..<img.classes.size()) {
         val c = img.classes[ci]
+        // Classes are concrete and final: no superclass, no overrides, and no methods of their own (a trait declares
+        // them, a class implements them with `iface` entries).
+        val kindName = if (c.isInterface) "interface" else "class"
+        if (!c.parent.isEmpty() || !c.parentArgs.isEmpty()) ix.errors.add("$kindName '${c.name}' cannot have a superclass ('${c.parent}'); use traits")
+        if (!c.overrides.isEmpty()) ix.errors.add("$kindName '${c.name}' cannot have overrides")
+        if (!c.isInterface && !c.vdecls.isEmpty()) ix.errors.add("class '${c.name}' cannot declare virtual methods; only a trait can")
         if (c.isInterface) addDeclaredSlots(ix, ci)
     }
     for (ci in 0..<img.classes.size()) {
         resolveIfaceImpls(ix, ci)
     }
 
-    indexImageOperands(ix, false, { cls, method, sig -> findVMethodSlot(ix, cls, method, sig) })
+    indexImageOperands(ix)
     return ix
 }
 
-// Linking checks exact symbolic names and open declaration signatures. Verification
-// also accepts instantiated struct names and looks up slots in the receiver's scope.
-internal fun indexImageOperands(
-    ix: ImageIndex, exactStructNames: Boolean, findSlot: (Int, String, String) -> Int
-) {
+private fun indexImageOperands(ix: ImageIndex) {
     val img = ix.img
     for (f in img.functions) {
         val callCallee = ArrayList<Int>()
@@ -127,7 +118,7 @@ internal fun indexImageOperands(
             } else {
                 val clsIdx = ix.findClass(ci.callee)
                 callCallee.add(clsIdx)
-                callSlot.add(if (clsIdx < 0) -1 else findSlot(clsIdx, ci.method, ci.sig))
+                callSlot.add(if (clsIdx < 0) -1 else findVMethodSlot(ix.classInfos[clsIdx], ci.method, if (ci.sig.isEmpty()) null else ci.sig))
             }
         }
         val memCls = ArrayList<Int>()
@@ -138,7 +129,7 @@ internal fun indexImageOperands(
             var sIdx = -1
             var fIdx = -1
             if (cIdx < 0) {
-                sIdx = if (exactStructNames) ix.structMap[mr.cls] ?: -1 else ix.findStruct(mr.cls)
+                sIdx = ix.findStruct(mr.cls)
             }
             if (!mr.field.isEmpty()) {
                 if (sIdx >= 0) {
@@ -179,18 +170,6 @@ fun imageMethodView(
     own: ArrayList<IrTypeParam>,
     classArgs: ArrayList<IrType>,
     ownerCount: Int
-): ImageMethodView? = imageMethodView(params, ret, own, classArgs, ownerCount,
-    { t, args -> verifyTypeSubst(t, args) })
-
-// Linking substitutes symbolic types. Verification also normalizes array elements
-// and reference wrappers. Both must rebase method parameters and bounds identically.
-internal fun imageMethodView(
-    params: ArrayList<IrType>,
-    ret: IrType,
-    own: ArrayList<IrTypeParam>,
-    classArgs: ArrayList<IrType>,
-    ownerCount: Int,
-    subst: (IrType, ArrayList<IrType>) -> IrType?
 ): ImageMethodView? {
     var args = classArgs
     if (!own.isEmpty()) {
@@ -200,18 +179,18 @@ internal fun imageMethodView(
     }
     val ps = ArrayList<IrType>()
     for (p in params) {
-        val sub = subst(p, args)
+        val sub = verifyTypeSubst(p, args)
         if (sub == null) return null
         ps.add(sub)
     }
-    val r = subst(ret, args)
+    val r = verifyTypeSubst(ret, args)
     if (r == null) return null
     val tps = ArrayList<IrTypeParam>()
     for (j in 0..<own.size()) {
         val b = own[j].bound
         var bound: IrType? = null
         if (b != null) {
-            bound = subst(b, args)
+            bound = verifyTypeSubst(b, args)
             if (bound == null) return null
         }
         tps.add(IrTypeParam(own[j].name, bound, false))
@@ -219,42 +198,26 @@ internal fun imageMethodView(
     return ImageMethodView(ps, r, tps)
 }
 
-internal class ImageMethodDecl(val method: ImgVMethod, val sig: String)
-
-// Slot numbering must be stable across linking and verification.
-internal fun orderedImageMethods(c: ImgClass): ArrayList<ImageMethodDecl> {
-    val methods = ArrayList<ImageMethodDecl>()
-    for (vd in c.vdecls) {
-        methods.add(ImageMethodDecl(vd, verifySignatureSuffix(vd.params)))
-    }
-    methods.sortWith { a, b ->
-        if (a.method.name != b.method.name) a.method.name.compareTo(b.method.name) else a.sig.compareTo(b.sig)
-    }
-    return methods
-}
-
+// Sort by open declaration signature so every consumer assigns the same slot numbers.
 private fun addDeclaredSlots(ix: ImageIndex, ci: Int) {
     val c = ix.img.classes[ci]
-    val info = ix.classInfos[ci]
-    for (decl in orderedImageMethods(c)) {
-        val vd = decl.method
-        val declSig = decl.sig
-        val params = vd.params
-        val ret = vd.ret
-        val own = vd.typeParams
-        var dup = false
-        var dupFallible = vd.fallible
-        for (have in info.vtable) {
-            if (have.name == vd.name && have.params == params) {
-                dup = true
-                dupFallible = have.fallible
-                break
-            }
+    val slots = ix.classInfos[ci].vtable
+    val seen = HashMap<String, ImageVSlot>()
+    for (vd in c.vdecls) {
+        val sig = verifySignatureSuffix(vd.params)
+        val key = vd.name + sig
+        val prev = seen[key]
+        if (prev != null) {
+            if (prev.method.fallible != vd.fallible) ix.errors.add("virtual method ${c.name}.${vd.name} and the slot it repeats differ in fallibility")
+            ix.errors.add("duplicate virtual method ${c.name}.${vd.name}$sig")
+            continue
         }
-        if (dupFallible != vd.fallible) ix.errors.add("virtual method ${c.name}.${vd.name} and the slot it repeats differ in fallibility")
-        if (dup) continue
-        val implIdx = if (vd.impl.isEmpty()) -1 else ix.resolveFn(vd.impl)
-        info.vtable.add(ImageVSlot(vd.name, vd.impl, implIdx, ret, params, ci, declSig, own, vd.fallible))
+        val slot = ImageVSlot(vd, sig, if (vd.impl.isEmpty()) -1 else ix.resolveFn(vd.impl))
+        seen[key] = slot
+        slots.add(slot)
+    }
+    slots.sortWith { a, b ->
+        if (a.method.name != b.method.name) a.method.name.compareTo(b.method.name) else a.sig.compareTo(b.sig)
     }
 }
 
@@ -279,13 +242,7 @@ private fun resolveIfaceImpls(ix: ImageIndex, ci: Int) {
             explicit.add(false)
         }
         for (e in iiSrc.entries) {
-            var slot = -1
-            for (k in 0..<n) {
-                if (ifaceInfo.vtable[k].name == e.name && ifaceInfo.vtable[k].sig == e.sig) {
-                    slot = k
-                    break
-                }
-            }
+            val slot = findVMethodSlot(ifaceInfo, e.name, e.sig)
             if (slot < 0) {
                 ix.errors.add("class '${c.name}': interface '${iiSrc.iface}' declares no virtual method '${e.name}${e.sig}'")
                 continue
@@ -301,19 +258,22 @@ private fun resolveIfaceImpls(ix: ImageIndex, ci: Int) {
 
         for (k in 0..<n) {
             if (explicit[k]) continue
-            iiDst.impls[k] = ifaceInfo.vtable[k].impl
+            iiDst.impls[k] = ifaceInfo.vtable[k].method.impl
             iiDst.implIndices[k] = ifaceInfo.vtable[k].implIndex
         }
     }
 }
 
-private fun findVMethodSlot(ix: ImageIndex, clsIdx: Int, method: String, sig: String): Int {
-    val info = ix.classInfos[clsIdx]
+// Only calls may omit a signature, and then the name must be unambiguous.
+private fun findVMethodSlot(info: ImageClassInfo, method: String, sig: String?): Int {
     var match = -1
     for (i in 0..<info.vtable.size()) {
         val vm = info.vtable[i]
-        if (vm.name != method) continue
-        if (!sig.isEmpty() && vm.sig != sig) continue
+        if (vm.method.name != method) continue
+        if (sig != null) {
+            if (vm.sig == sig) return i
+            continue
+        }
         if (match >= 0) return -1
         match = i
     }

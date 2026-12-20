@@ -485,6 +485,11 @@ Keep conversions from checked types in [LowerTypes.kit](../compiler/lowering/Low
 and source tree shaking in [Reachability.kit](../compiler/lowering/Reachability.kit).
 The checker and lowering share [interface method resolution](../compiler/sema/InterfaceMethods.kit).
 
+[ImageIndex.kit](../compiler/image/ImageIndex.kit) assigns trait slots, resolves explicit and
+default implementations, and indexes call operands. Keep slot ordering consistent with
+`link_dispatch` in [link.cpp](../src/ir/link.cpp). Pass the index returned by `linkImages`
+directly to verification and effect analysis. Rebuild it after pruning or rewriting the image.
+
 Effect inference is a tooling feature in [compiler/effects](../compiler/effects), not part of the verifier.
 It runs over the [ImageIndex](../compiler/image/ImageIndex.kit) (resolved calls, vtables, interface
 implementations) of an image that verified cleanly. Classify verified opcodes and bindings in

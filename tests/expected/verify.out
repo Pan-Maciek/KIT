@@ -59,6 +59,8 @@ struct 'S': size 6 is not a multiple of alignment 4
 struct field S.x ends at byte 8, past the size 4
 == basics.duplicateClass
 duplicate class 'C'
+== basics.linkClassSuperclass
+class 'A' cannot have a superclass ('B'); use traits
 == basics.classSuperclass
 class 'A' cannot have a superclass ('B'); use traits
 == basics.classOverride
@@ -567,6 +569,10 @@ function 'ext': extern function cannot be generic
 ok
 == generics.boundNotRef
 function 'f': function: bound of 'T' must be a ref type, got i32
+== generics.duplicateImplImage
+class 'D': 'G.put[#0]' is implemented twice
+== generics.duplicateImpl
+class 'D': 'G.put[#0]' is implemented twice
 == generics.genericVirtual
 class 'C' iface 'I.m' implementation 'C.m' has 1 type parameter(s) of its own, slot needs 0
 == generics.implReturnMismatch

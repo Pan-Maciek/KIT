@@ -89,10 +89,10 @@ private fun linkAndVerifyParts(
     parts: ArrayList<ImgImage>,
     errPrefix: String
 ): CompileError!CompiledImage {
-    val img = try linkImages(parts) catch { else -> return CompileError("$errPrefix${ex.message}", null) }
-    val errs = verifyAndSummarize(img)
+    val index = try linkImages(parts) catch { else -> return CompileError("$errPrefix${ex.message}", null) }
+    val errs = verifyAndSummarize(index)
     if (!errs.isEmpty()) return CompileError(formatVerifyErrors("${errPrefix}invalid program: ", errs), null)
-    return CompiledImage(img, encodeImage(img), null)
+    return CompiledImage(index.img, encodeImage(index.img), null)
 }
 
 fun loadSingleKimg(path: String): CompileError!CompiledImage {

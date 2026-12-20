@@ -86,13 +86,13 @@ fun immortalLinkedHex() {
     val parts = ArrayList<ImgImage>()
     parts.add(try! readImage(encodeImagePart(user)))
     parts.add(try! readImage(encodeImagePart(declarations())))
-    val img = try linkImages(parts) catch {
+    val index = try linkImages(parts) catch {
         else -> {
             println("ERROR: ${ex.message}")
             return
         }
     }
-    println(imageHex(encodeImage(img)))
+    println(imageHex(encodeImage(index.img)))
 }
 
 fun immortalDump() {
