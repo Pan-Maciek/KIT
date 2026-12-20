@@ -96,13 +96,27 @@ internal fun toolGetEnv(name: String): String? {
 internal fun toolPrecompile(kimg: ReadOnlyArray<UByte>): Array<UByte>? =
     rtPrecompile(kimg, kimg.size)
 
+// `toolRunImage` flag bits (1 gc-stress, 2 gc-stats, 4 gc log, 8 jit log).
+enum flags RunFlags : Byte {
+    GcStress,
+    GcStats,
+    GcLog,
+    JitLog;
+
+    fun isEmpty(): Boolean = this.raw.toInt() == 0
+    fun has(bit: RunFlags): Boolean = (this and bit) == bit
+    fun code(): Int = this.raw.toInt()
+}
+internal val noRunFlags = 0 as RunFlags
+internal fun runFlagsOf(code: Int): RunFlags = code as RunFlags
+
 internal fun toolRunImage(
     kimg: ReadOnlyArray<UByte>,
     entry: String,
     args: ArrayList<String>,
     heapInit: Long,
     heapMax: Long,
-    flags: Int,
+    flags: RunFlags,
     prog: String
 ): Int {
     val e = entry.toByteArray()
@@ -113,7 +127,9 @@ internal fun toolRunImage(
         buf.put(0.toUByte())
     }
     val argsBytes = buf.toImmutableArray()
-    return rtRunImage(kimg, kimg.size, e, e.size, argsBytes, argsBytes.size, heapInit, heapMax, flags, p, p.size)
+    return rtRunImage(
+        kimg, kimg.size, e, e.size, argsBytes, argsBytes.size, heapInit, heapMax, flags.code(), p, p.size
+    )
 }
 
 internal fun toolRunTest(kimg: ReadOnlyArray<UByte>, testName: String, gcStress: Boolean): String? {

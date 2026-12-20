@@ -47,8 +47,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
     private fun declarePrimitive(decl: ClassDecl, type: SemType) {
         val simple = simpleNameOf(decl.name)
         val c = ClassSym(
-            prog.allocId(), simple, "", decl, null, ArrayList<SemType>(),
-            DeclVisibility.Public, decl.kind, false, decl.loc.fileId
+            prog.allocId(), simple, "", decl, null, ArrayList<SemType>(), decl.loc.fileId
         )
         c.type = type
         decl.sym = c
@@ -70,8 +69,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             if (simpleNameOf(decl.name) != "Error" || !prog.isStdlib(decl.loc.fileId) || !decl.typeParams.isEmpty())
                 continue
             val c = ClassSym(
-                prog.allocId(), decl.name, "", decl, null, ArrayList<SemType>(),
-                decl.visibility, decl.kind, decl.isSealed, decl.loc.fileId
+                prog.allocId(), decl.name, "", decl, null, ArrayList<SemType>(), decl.loc.fileId
             )
             c.type = tc.classType(c)
             c.isErrorRoot = true
@@ -124,7 +122,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 checker.instantiation.newTypeParams(decl.typeParams, tps, targs, HashMap<String, SemType>(), null)
                 val def = ClassSym(
                     prog.allocId(), decl.name, checker.instantiation.displayName(decl, targs), decl, decl, targs,
-                    decl.visibility, decl.kind, decl.isSealed, decl.loc.fileId
+                    decl.loc.fileId
                 )
                 def.genericDef = def
                 if (decl.tuple == null) def.irPrefix = prog.irPrefixOfFile(decl.loc.fileId)
@@ -141,8 +139,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             }
             val root = prog.errorClass
             val c = if (root != null && root.decl === decl) root else ClassSym(
-                prog.allocId(), decl.name, "", decl, null, ArrayList<SemType>(),
-                decl.visibility, decl.kind, decl.isSealed, decl.loc.fileId
+                prog.allocId(), decl.name, "", decl, null, ArrayList<SemType>(), decl.loc.fileId
             )
             if (!stdString && !stdAny) c.irPrefix = prog.irPrefixOfFile(decl.loc.fileId)
             if (prog.isStdlib(decl.loc.fileId)) c.irBaseName = stdIrClassName(decl.name)

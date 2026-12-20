@@ -11,7 +11,7 @@ fun modulesSection(modules: ArrayList<IrModuleDecl>, tables: Tables): ImmutableA
     for (d in modules) {
         sink.u32(tables.str(d.name))
         sink.u32(tables.str(d.version))
-        sink.u8(if (d.implicit) 1 else 0)
+        sink.u8(boolByte(d.implicit))
         sink.u32(d.deps.size().toUInt())
         for (dep in d.deps) sink.u32(tables.str(dep))
     }

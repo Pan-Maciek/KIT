@@ -145,7 +145,7 @@ private fun irOpOf(i: IrInstr): IrOpInfo = when (i) {
 
 fun encodeInstr(sink: ByteSink, i: IrInstr, b: FunctionBuilder) {
     val info = irOpOf(i)
-    sink.u8(info.op.ordinal or (if (info.mod != TypeKind.Void) 0x80 else 0))
+    sink.u8(info.op.ordinal or (if (info.mod != TypeKind.Void) kOpModFlag else 0))
     if (info.mod != TypeKind.Void) sink.u8(info.mod.ordinal)
 
     when (i) {

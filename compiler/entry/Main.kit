@@ -546,8 +546,7 @@ private fun checkModuleGraph(program: Program) {
             }
         }
     }
-    // 0: unvisited, 1: on the current path, 2: done.
-    val state = Array<Int>(n)
+    val state = Array<CheckState>(n) { CheckState.Pending }
     for (m in 0..<n) {
         val cycle = findCycle(program, m, state)
         if (!cycle.isEmpty()) {
@@ -557,15 +556,15 @@ private fun checkModuleGraph(program: Program) {
     }
 }
 
-private fun findCycle(program: Program, m: Int, state: Array<Int>): String {
-    if (state[m] == 2) return ""
-    if (state[m] == 1) return program.moduleNames[m]
-    state[m] = 1
+private fun findCycle(program: Program, m: Int, state: Array<CheckState>): String {
+    if (state[m] == CheckState.Done) return ""
+    if (state[m] == CheckState.InProgress) return program.moduleNames[m]
+    state[m] = CheckState.InProgress
     for (d in program.moduleDeps[m]) {
         val k = program.moduleIndex(d)!!  // every dependency was checked by checkModuleGraph
         val c = findCycle(program, k, state)
         if (!c.isEmpty()) return "${program.moduleNames[m]} -> $c"
     }
-    state[m] = 2
+    state[m] = CheckState.Done
     return ""
 }

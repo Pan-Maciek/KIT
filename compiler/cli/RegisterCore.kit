@@ -37,7 +37,7 @@ private val runGcStats = flag("gc-stats", "Print GC statistics to stderr")
 private val runSizeParser: (String) -> InvalidValue!Long = { s -> try parseByteCount(s) }
 private val runHeapSize = option("heap-size", "The initial heap size", runSizeParser).value("BYTES")
 private val runMaxHeap = option("max-heap", "The maximum heap size", runSizeParser).value("BYTES")
-private val runLogParser: (String) -> InvalidChoice!Int = { s -> try parseLogSpec(s) }
+private val runLogParser: (String) -> InvalidChoice!RunFlags = { s -> try parseLogSpec(s) }
 private val runLog =
     option(
         "log",
@@ -69,9 +69,9 @@ val runCmd: Command =
         .example("kit run --gc-stats --log gc,jit app.kit")
         .example("kit run --with-tests .")
         .action { m ->
-            var flags = 0
-            if (m.get(runGcStress)) flags = flags or 1
-            if (m.get(runGcStats)) flags = flags or 2
+            var flags = noRunFlags
+            if (m.get(runGcStress)) flags = flags or RunFlags.GcStress
+            if (m.get(runGcStats)) flags = flags or RunFlags.GcStats
             for (bits in m.get(runLog)) flags = flags or bits
             runCommand(
                 m.get(runInputs), m.get(runEntry) ?: "", m.get(runWithTests), flags,

@@ -366,15 +366,15 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
         val n = r.count(1, "type")
         for (i in 0..<n) {
             val rawTag = r.u8()
-            val nullable = (rawTag and kTagNullable) != 0
-            val tag = rawTag and 0x7F
-            if (nullable && (tag == TypeKind.Void.ordinal || tag == kTagByref)) {
+            val nullable = (rawTag and kTypeNullableBit) != 0
+            val tag = rawTag and kTypeTagMask
+            if (nullable && (tag == TypeKind.Void.ordinal || tag == TypeTag.Byref.code)) {
                 corrupt("types: type $i cannot be nullable")
             }
-            if (tag == kTagStruct || tag == kTagClass) {
+            if (tag == TypeTag.Struct.code || tag == TypeTag.Class.code) {
                 val name = str(r.u32())
                 if (!validClassName(name)) {
-                    val kind = if (tag == kTagStruct) "struct" else "class"
+                    val kind = if (tag == TypeTag.Struct.code) "struct" else "class"
                     corrupt("types: invalid $kind name in type $i")
                 }
                 val args = ArrayList<IrType>()
@@ -391,11 +391,11 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                     args.add(irUnwrapRef(a))
                 }
                 val qualified = IrQualName(name, args).render()
-                if (tag == kTagStruct) types.add(IrStructType(qualified, nullable))
+                if (tag == TypeTag.Struct.code) types.add(IrStructType(qualified, nullable))
                 else types.add(IrRefType(IrNamed(qualified, nullable), false))
                 continue
             }
-            if (tag == kTagByref) {
+            if (tag == TypeTag.Byref.code) {
                 val elemIdx = r.u32()
                 if (elemIdx >= types.size().toUInt()) {
                     corrupt("types: target of type $i is not an earlier type")
@@ -407,7 +407,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                 types.add(IrByrefType(e))
                 continue
             }
-            if (tag == kTagParam) {
+            if (tag == TypeTag.Param.code) {
                 val index = r.u32()
                 if (index > 65535u) {
                     corrupt("types: invalid type parameter in type $i")
@@ -419,7 +419,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                 types.add(IrRefType(null, nullable))
                 continue
             }
-            if (tag == kTagWidth) {
+            if (tag == TypeTag.Width.code) {
                 val width = r.u8()
                 val signed = r.u8()
                 if (!isConstrainedWidth(width)) {
@@ -436,11 +436,12 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                 types.add(IrNamed(prim, nullable))
                 continue
             }
-            if (tag == kTagString) {
+            if (tag == TypeTag.String.code) {
                 types.add(IrRefType(IrNamed("String", nullable), false))
                 continue
             }
-            if (tag == kTagArray || tag == kTagImmArray || tag == kTagRoArray) {
+            if (tag == TypeTag.Array.code || tag == TypeTag.ImmutableArray.code ||
+                tag == TypeTag.ReadOnlyArray.code) {
                 val elemIdx = r.u32()
                 if (elemIdx >= types.size().toUInt()) {
                     corrupt("types: element of type $i is not an earlier type")
@@ -450,14 +451,14 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                     corrupt("types: invalid array element type in type $i")
                 }
                 val arrName = when (tag) {
-                    kTagArray -> "Array"
-                    kTagImmArray -> "ImmutableArray"
+                    TypeTag.Array.code -> "Array"
+                    TypeTag.ImmutableArray.code -> "ImmutableArray"
                     else -> "ReadOnlyArray"
                 }
                 types.add(IrRefType(IrArrayType(arrName, irUnwrapRef(e), nullable), false))
                 continue
             }
-            if (tag == kTagFunc || tag == kTagFuncFallible) {
+            if (tag == TypeTag.Func.code || tag == TypeTag.FuncFallible.code) {
                 val ri = r.u32()
                 if (ri >= types.size().toUInt()) {
                     corrupt("types: return type of type $i is not an earlier type")
@@ -479,7 +480,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                     }
                     params.add(p)
                 }
-                types.add(IrRefType(IrFuncType(params, ret, nullable, tag == kTagFuncFallible), false))
+                types.add(IrRefType(IrFuncType(params, ret, nullable, tag == TypeTag.FuncFallible.code), false))
                 continue
             }
             corrupt("types: unknown type tag $tag")
@@ -504,8 +505,8 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
 
     private fun readMeta(r: ImgReader): IrMeta {
         val b = r.u8()
-        val visibility = b and 3
-        val generated = (b shr 2) and 31
+        val visibility = metaVisibilityCode(b)
+        val generated = metaKindCode(b)
         if (visibility >= Visibility.entries.size) {
             corrupt("invalid visibility $visibility")
         }
@@ -514,7 +515,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
         }
         var owner = ""
         var file = ""
-        if ((b and 0x80) != 0) {
+        if (metaByteHasText(b)) {
             owner = str(r.u32())
             file = str(r.u32())
         }
@@ -551,7 +552,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             val name = str(r.u32())
             val version = str(r.u32())
             val imp = r.u8()
-            if (imp > 1) {
+            if (!boolByteValid(imp)) {
                 corrupt("module '$name': invalid flags")
             }
             val depCount = r.count(4, "dependency")
@@ -716,7 +717,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             val offset = r.u32().toInt()
             val width = r.u16()
             val writable = r.u8()
-            if (writable > 1) corrupt("struct '$name': invalid packed field writable flag")
+            if (!boolByteValid(writable)) corrupt("struct '$name': invalid packed field writable flag")
             fields.add(IrPackedField(field, t, offset, width, writable == 1))
         }
         return IrPackedLayout(flags.has(PackedLayoutFlags.BigEndian), backing, fields)
@@ -890,11 +891,11 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
 
     private fun readInstr(r: ImgReader, fnName: String): ImgInstr {
         val opcode = r.u8()
-        val code = opcode and 0x7F
+        val code = opcode and kOpCodeMask
         if (code >= Opcode.entries.size || isInternalOp(Opcode.entries[code])) {
             corrupt("function '$fnName': invalid opcode $code")
         }
-        val mod = if ((opcode and 0x80) != 0) r.u8() else 0
+        val mod = if ((opcode and kOpModFlag) != 0) r.u8() else 0
         val info = if (mod < TypeKind.entries.size) irOpLookup(Opcode.entries[code], TypeKind.entries[mod]) else null
         if (info == null) {
             corrupt("function '$fnName': invalid opcode modifier $mod")

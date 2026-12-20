@@ -5,8 +5,16 @@ import kit.json.*
 
 private fun rpcEnvelope(): JsonObject = JsonObject().put("jsonrpc", "2.0")
 
-private fun rpcError(id: JsonValue, code: Int, message: String): String {
-    val error = JsonObject().put("code", code).put("message", message)
+internal enum class JsonRpcError(val code: Int) {
+    ParseError(-32700),
+    InvalidRequest(-32600),
+    MethodNotFound(-32601),
+    InvalidParams(-32602),
+    ServerShutDown(-32600)
+}
+
+private fun rpcError(id: JsonValue, code: JsonRpcError, message: String): String {
+    val error = JsonObject().put("code", code.code).put("message", message)
     return rpcEnvelope().put("id", id).put("error", error).toJson()
 }
 
@@ -63,14 +71,23 @@ internal fun lspLocation(s: WorkspaceSnapshot, span: Span): JsonObject? {
     return JsonObject().put("uri", uri).put("range", lspRange(src, span))
 }
 
+internal enum class LspDiagnosticSeverity(val lspCode: Int) {
+    Error(1), Warning(2)
+}
+
+internal enum class LspDiagnosticTag(val lspCode: Int) {
+    Unnecessary(1)
+}
+
 private fun lspDiagnostic(s: WorkspaceSnapshot, src: SourceText, d: Diagnostic): JsonObject {
-    val severity = if (d.severity == DiagSeverity.Error) 1 else 2
-    val obj = JsonObject().put("range", lspRange(src, d.loc)).put("severity", severity)
+    val severity = if (d.severity == DiagSeverity.Error) LspDiagnosticSeverity.Error
+                   else LspDiagnosticSeverity.Warning
+    val obj = JsonObject().put("range", lspRange(src, d.loc)).put("severity", severity.lspCode)
     obj.put("source", "kit").put("message", d.message)
     if (!d.code.isEmpty()) obj.put("code", d.code)
     // DiagnosticTag.Unnecessary: editors fade unused code.
     if (d.code == "unused-variable" || d.code == "unused-import")
-        obj.put("tags", JsonArray().add(1))
+        obj.put("tags", JsonArray().add(LspDiagnosticTag.Unnecessary.lspCode))
     val notes = JsonArray()
     for (note in d.notes) {
         val location = lspLocation(s, note.span) ?: continue
@@ -80,19 +97,24 @@ private fun lspDiagnostic(s: WorkspaceSnapshot, src: SourceText, d: Diagnostic):
     return obj
 }
 
-internal fun lspSymbolKind(kind: AnalysisSymKind): Int = when (kind) {
-    AnalysisSymKind.Trait -> 11
-    AnalysisSymKind.Struct -> 23
-    AnalysisSymKind.Enum -> 10
-    AnalysisSymKind.EnumMember -> 22
-    AnalysisSymKind.Object -> 19
-    AnalysisSymKind.TypeAlias, AnalysisSymKind.TypeParam -> 26
-    AnalysisSymKind.Function -> 12
-    AnalysisSymKind.Method -> 6
-    AnalysisSymKind.ConstructorFun -> 9
-    AnalysisSymKind.Property -> 7
-    AnalysisSymKind.Global, AnalysisSymKind.Parameter, AnalysisSymKind.Local -> 13
-    else -> 5
+internal enum class LspSymbolKind(val lspCode: Int) {
+    Class(5), Method(6), Property(7), Constructor(9), Enum(10), Interface(11), Function(12),
+    Variable(13), Object(19), EnumMember(22), Struct(23), TypeParameter(26)
+}
+
+internal fun lspSymbolKind(kind: AnalysisSymKind): LspSymbolKind = when (kind) {
+    AnalysisSymKind.Trait -> LspSymbolKind.Interface
+    AnalysisSymKind.Struct -> LspSymbolKind.Struct
+    AnalysisSymKind.Enum -> LspSymbolKind.Enum
+    AnalysisSymKind.EnumMember -> LspSymbolKind.EnumMember
+    AnalysisSymKind.Object -> LspSymbolKind.Object
+    AnalysisSymKind.TypeAlias, AnalysisSymKind.TypeParam -> LspSymbolKind.TypeParameter
+    AnalysisSymKind.Function -> LspSymbolKind.Function
+    AnalysisSymKind.Method -> LspSymbolKind.Method
+    AnalysisSymKind.ConstructorFun -> LspSymbolKind.Constructor
+    AnalysisSymKind.Property -> LspSymbolKind.Property
+    AnalysisSymKind.Global, AnalysisSymKind.Parameter, AnalysisSymKind.Local -> LspSymbolKind.Variable
+    else -> LspSymbolKind.Class
 }
 
 private fun lspSymbols(src: SourceText, symbols: ArrayList<DocSymbol>): JsonArray {
@@ -102,7 +124,7 @@ private fun lspSymbols(src: SourceText, symbols: ArrayList<DocSymbol>): JsonArra
             JsonObject()
                 .put("name", sym.name)
                 .put("detail", sym.detail)
-                .put("kind", lspSymbolKind(sym.kind))
+                .put("kind", lspSymbolKind(sym.kind).lspCode)
         obj.put("range", lspRange(src, sym.range.merge(sym.selectionRange)))
         obj.put("selectionRange", lspRange(src, sym.selectionRange))
         if (!sym.children.isEmpty()) obj.put("children", lspSymbols(src, sym.children))
@@ -203,7 +225,7 @@ class LspServer {
         val out = ArrayList<String>()
         val value = try parseJson(rawJson) catch {
             else -> {
-                out.add(rpcError(JsonNull(), -32700, "Parse error"))
+                out.add(rpcError(JsonNull(), JsonRpcError.ParseError, "Parse error"))
                 return out
             }
         }
@@ -213,7 +235,7 @@ class LspServer {
         if (msg != null && method == null && msg["id"] != null &&
             (msg["result"] != null || msg["error"] != null)) return out
         if (msg == null || method == null) {
-            out.add(rpcError(JsonNull(), -32600, "Invalid Request"))
+            out.add(rpcError(JsonNull(), JsonRpcError.InvalidRequest, "Invalid Request"))
             return out
         }
         val id = msg["id"]
@@ -228,7 +250,7 @@ class LspServer {
             return out
         }
         if (shutdownRequested) {
-            out.add(rpcError(id, -32600, "Server has shut down"))
+            out.add(rpcError(id, JsonRpcError.ServerShutDown, "Server has shut down"))
             return out
         }
         // A request builds the snapshot the diagnostics need anyway, so they go out ahead of its reply.
@@ -238,11 +260,11 @@ class LspServer {
         }
         val result = try request(method, params) catch {
             else -> {
-                out.add(rpcError(id, -32602, ex.message))
+                out.add(rpcError(id, JsonRpcError.InvalidParams, ex.message))
                 return out
             }
         }
-        if (result == null) out.add(rpcError(id, -32601, "Method not found"))
+        if (result == null) out.add(rpcError(id, JsonRpcError.MethodNotFound, "Method not found"))
         else out.add(rpcEnvelope().put("id", id).put("result", result).toJson())
         return out
     }

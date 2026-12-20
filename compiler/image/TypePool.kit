@@ -6,7 +6,7 @@ import kit.core.*
 // A type is nullable at one place only: the `?` of a ref type or a type
 // parameter. In the typed model that is the node that names the referenced
 // type (`ref<Foo?>` carries it on `Foo`) or the type parameter itself (`T?`).
-private fun nullBit(nullable: Boolean): Int = if (nullable) kTagNullable else 0
+private fun nullBit(nullable: Boolean): Int = if (nullable) kTypeNullableBit else 0
 
 // The identity types are interned by: the kind, the nullability and the target
 // of a reference.
@@ -138,9 +138,9 @@ class TypePool(private val strings: StringPool) {
             is IrArrayType -> {
                 val elem = type(t.elem)
                 val tag = when (t.name) {
-                    "Array" -> kTagArray
-                    "ImmutableArray" -> kTagImmArray
-                    "ReadOnlyArray" -> kTagRoArray
+                    "Array" -> TypeTag.Array.code
+                    "ImmutableArray" -> TypeTag.ImmutableArray.code
+                    "ReadOnlyArray" -> TypeTag.ReadOnlyArray.code
                     else -> panic("image encoder: unknown array type '${t.name}'")
                 }
                 sink.u8(tag or nullBit(t.nullable))
@@ -150,13 +150,13 @@ class TypePool(private val strings: StringPool) {
                 val params = ArrayList<UInt>()
                 for (p in t.params) params.add(type(p))
                 val ret = type(t.ret)
-                sink.u8((if (t.fallible) kTagFuncFallible else kTagFunc) or nullBit(t.nullable))
+                sink.u8((if (t.fallible) TypeTag.FuncFallible.code else TypeTag.Func.code) or nullBit(t.nullable))
                 sink.u32(ret)
                 sink.u32(params.size().toUInt())
                 for (p in params) sink.u32(p)
             }
             is IrParamType -> {
-                sink.u8(kTagParam or nullBit(t.nullable))
+                sink.u8(TypeTag.Param.code or nullBit(t.nullable))
                 sink.u32(t.index.toUInt())
             }
             is IrStructType -> {  // like a class: the arguments are registered first
@@ -164,19 +164,19 @@ class TypePool(private val strings: StringPool) {
                 val args = ArrayList<UInt>()
                 for (a in parts.args) args.add(type(a))
                 val name = strings.str(parts.base)
-                sink.u8(kTagStruct or nullBit(t.nullable))
+                sink.u8(TypeTag.Struct.code or nullBit(t.nullable))
                 sink.u32(name)
                 sink.u32(args.size().toUInt())
                 for (a in args) sink.u32(a)
             }
             is IrWidthType -> {
-                sink.u8(kTagWidth or nullBit(t.nullable))
+                sink.u8(TypeTag.Width.code or nullBit(t.nullable))
                 sink.u8(t.width)
                 sink.u8(if (t.unsigned) 0 else 1)
             }
             is IrByrefType -> {
                 val elem = type(t.elem)
-                sink.u8(kTagByref)
+                sink.u8(TypeTag.Byref.code)
                 sink.u32(elem)
             }
         }
@@ -194,7 +194,7 @@ class TypePool(private val strings: StringPool) {
             return
         }
         if (text == "String") {
-            sink.u8(kTagString or nullBit(t.nullable))
+            sink.u8(TypeTag.String.code or nullBit(t.nullable))
             return
         }
         // A class: its type arguments are registered first (they may be used
@@ -203,7 +203,7 @@ class TypePool(private val strings: StringPool) {
         val args = ArrayList<UInt>()
         for (a in parts.args) args.add(type(a))
         val name = strings.str(parts.base)
-        sink.u8(kTagClass or nullBit(t.nullable))
+        sink.u8(TypeTag.Class.code or nullBit(t.nullable))
         sink.u32(name)
         sink.u32(args.size().toUInt())
         for (a in args) sink.u32(a)

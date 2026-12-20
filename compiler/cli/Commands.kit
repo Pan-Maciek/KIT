@@ -31,14 +31,14 @@ fun parseByteCount(s: String): InvalidValue!Long {
     return v
 }
 
-// The value parser of `--log`: a comma separated list of gc, jit and all, as the `toolRunImage` flag bits.
-fun parseLogSpec(spec: String): InvalidChoice!Int {
-    var flags = 0
+// The value parser of `--log`: a comma separated list of gc, jit and all.
+fun parseLogSpec(spec: String): InvalidChoice!RunFlags {
+    var flags = noRunFlags
     for (tag in spec.split(',')) {
         if (tag.isEmpty()) continue
-        if (tag == "gc") flags = flags or 4
-        else if (tag == "jit") flags = flags or 8
-        else if (tag == "all") flags = flags or 12
+        if (tag == "gc") flags = flags or RunFlags.GcLog
+        else if (tag == "jit") flags = flags or RunFlags.JitLog
+        else if (tag == "all") flags = flags or RunFlags.GcLog or RunFlags.JitLog
         else return InvalidChoice(tag, arrayOf("gc", "jit", "all"))
     }
     return flags
@@ -95,7 +95,7 @@ fun resumeNative(path: String, requestPath: String) {
         val entry = req.getString("entry") ?: invalidRequest()
         val init = req.getLong("heapInit") ?: invalidRequest()
         val max = req.getLong("heapMax") ?: invalidRequest()
-        val flags = req.getInt("flags") ?: invalidRequest()
+        val flags = runFlagsOf(req.getInt("flags") ?: invalidRequest())
         exitProcess(toolRunImage(bytes, entry, args, init, max, flags, "kit"))
     }
     if (op != "test") invalidRequest()
@@ -119,10 +119,9 @@ fun resumeNative(path: String, requestPath: String) {
 
 // `kit run`: runs a function of the inputs. `words` are the positional words before any `--`: the leading
 // inputs (all .kit files, or all .kimg files, as the first is), then the first word of another kind and every
-// later one are arguments of the function, followed by `trailing` (the arguments after `--`). `flags` are the
-// `toolRunImage` flag bits (1 gc-stress, 2 gc-stats, 4 gc log, 8 jit log).
+// later one are arguments of the function, followed by `trailing` (the arguments after `--`).
 fun runCommand(
-    words: List<String>, entry: String, withTests: Boolean, flags: Int, heapInit: Long,
+    words: List<String>, entry: String, withTests: Boolean, flags: RunFlags, heapInit: Long,
     heapMax: Long, trailing: List<String>
 ) {
     val files = ArrayList<String>()
@@ -163,7 +162,7 @@ fun runCommand(
         val values = JsonArray()
         for (arg in fnArgs) values.add(arg)
         val request = JsonObject().put("op", "run").put("entry", resolved).put("args", values)
-        request.put("heapInit", heapInit).put("heapMax", heapMax).put("flags", flags)
+        request.put("heapInit", heapInit).put("heapMax", heapMax).put("flags", flags.code())
         try linkProject(img, built.bytes, libs, request) catch {
             else -> exitWithError(ex.message)
         }

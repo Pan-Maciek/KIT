@@ -107,6 +107,14 @@ internal fun decodeBindingKind(flags: FunctionBindingFlags): BindingKind {
         else BindingKind.None
 }
 
+// Opcode byte: the base opcode in bits 0-6, bit 7 when a modifier byte follows.
+internal val kOpCodeMask = 0x7F
+internal val kOpModFlag = 0x80
+
+// A single boolean stored as a 0/1 byte.
+internal fun boolByte(value: Boolean): Int = if (value) 1 else 0
+internal fun boolByteValid(raw: Int): Boolean = raw == 0 || raw == 1
+
 // `n × { str name, u32 bound }`: a declaration's type parameters, each bound a
 // type index or kNoBound. Bounds are resolved in the same list.
 fun writeTypeParams(sink: ByteSink, tables: Tables, tps: ArrayList<IrTypeParam>) {
@@ -147,12 +155,25 @@ fun writeTypes(sink: ByteSink, tables: Tables, types: ArrayList<IrType>) {
 
 // A declaration's meta byte: visibility in bits 0-1, the generated kind in
 // bits 2-6, bit 7 when an owner/provenance string follows (docs/internals/image.md).
+internal val kMetaVisibilityMask = 3
+internal val kMetaKindShift = 2
+internal val kMetaKindMask = 31
+internal val kMetaTextFlag = 0x80
+
+internal fun metaHasText(meta: IrMeta): Boolean = !meta.owner.isEmpty() || !meta.file.isEmpty()
+internal fun metaByte(meta: IrMeta): Int {
+    var flags = meta.visibility.ordinal or (meta.kind.ordinal shl kMetaKindShift)
+    if (metaHasText(meta)) flags = flags or kMetaTextFlag
+    return flags
+}
+internal fun metaVisibilityCode(raw: Int): Int = raw and kMetaVisibilityMask
+internal fun metaKindCode(raw: Int): Int = (raw shr kMetaKindShift) and kMetaKindMask
+internal fun metaByteHasText(raw: Int): Boolean = (raw and kMetaTextFlag) != 0
+
 fun writeMeta(sink: ByteSink, tables: Tables, meta: IrMeta) {
-    val hasText = !meta.owner.isEmpty() || !meta.file.isEmpty()
-    var flags = meta.visibility.ordinal or (meta.kind.ordinal shl 2)
-    if (hasText) flags = flags or 0x80
+    val flags = metaByte(meta)
     sink.u8(flags)
-    if (!hasText) return
+    if (!metaByteHasText(flags)) return
     sink.u32(tables.str(meta.owner))
     sink.u32(tables.str(meta.file))
 }

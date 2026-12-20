@@ -151,7 +151,7 @@ private fun lspWorkspaceSymbols(workspace: LspWorkspace, query: String): JsonArr
             val location = lspLocation(s, d.nameSpan) ?: continue
             // File IDs differ across snapshots that share a dependency.
             if (!seen.add(location.toJson())) continue
-            val item = JsonObject().put("name", d.name).put("kind", lspSymbolKind(d.kind))
+            val item = JsonObject().put("name", d.name).put("kind", lspSymbolKind(d.kind).lspCode)
             if (!d.containerName.isEmpty()) item.put("containerName", d.containerName)
             result.add(item.put("location", location))
         }
@@ -188,7 +188,7 @@ private fun lspCallItem(s: WorkspaceSnapshot, d: DefSite): JsonObject? {
     val src = s.diags.sourceOf(d.fileId) ?: return null
     val uri = s.fileUris[d.fileId]
     if (uri.isEmpty()) return null
-    val item = JsonObject().put("name", d.name).put("kind", lspSymbolKind(d.kind))
+    val item = JsonObject().put("name", d.name).put("kind", lspSymbolKind(d.kind).lspCode)
     item.put("detail", d.signature).put("uri", uri)
     item.put("range", lspRange(src, d.fullSpan.merge(d.nameSpan)))
     return item.put("selectionRange", lspRange(src, d.nameSpan))

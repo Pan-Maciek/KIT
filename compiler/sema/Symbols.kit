@@ -255,14 +255,14 @@ class ClassSym(
     val id: Int,
     val name: String,
     val displayName: String,
-    var decl: ClassDecl,
+    val decl: ClassDecl,
     val genericTemplate: ClassDecl?,
     val typeArgs: ArrayList<SemType>,
-    val visibility: DeclVisibility,
-    val kind: ClassKind,
-    val isSealed: Boolean,
     val fileId: Int
 ) {
+    val visibility: DeclVisibility get() = decl.visibility
+    val kind: ClassKind get() = decl.kind
+    val isSealed: Boolean get() = decl.isSealed
     val isInterface: Boolean get() = kind == ClassKind.Trait
     val isEnum: Boolean get() = kind == ClassKind.EnumClass
     lateinit var type: SemType

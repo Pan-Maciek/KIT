@@ -47,6 +47,6 @@ internal fun writePackedLayout(sink: ByteSink, tables: Tables, layout: IrPackedL
         sink.u32(tables.type(f.type))
         sink.u32(f.bitOffset.toUInt())
         sink.u16(f.bitWidth)
-        sink.u8(if (f.writable) 1 else 0)
+        sink.u8(boolByte(f.writable))
     }
 }
