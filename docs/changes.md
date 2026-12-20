@@ -1,7 +1,8 @@
 # Where to make a change
 
-Run commands from the repository root after `cmake --build build --target kit kit_tests`.
-Use [the pipeline](architecture.md) for context and [AGENTS.md](../AGENTS.md)
+Run commands from the repository root after `make debug` (or
+`tools/build.sh debug --target kit_tests` for a focused build). Use
+[the pipeline](architecture.md) for context and [AGENTS.md](../AGENTS.md)
 for full checks. Keep entries keyed to symbols rather than line numbers.
 
 ## Numeric enums and ordering

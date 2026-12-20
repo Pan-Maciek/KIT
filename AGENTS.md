@@ -27,6 +27,11 @@ Everything generated lives under `build/` (git-ignored): the Debug CMake tree is
 `build/stage/` holds the self-hosted compiler generations (`build/stage/current/kit`), and
 `build/logs/` has the full log of every build/check step. `make debug|asan|release` (or
 `tools/build.sh TREE`) configures once and builds incrementally.
+The CMake target for the compiler is `kit_exe`; `kit_tests` depends on it, and `build/kit` is its
+output, not a target. Use `make debug` or `tools/build.sh debug --target kit_tests`, not
+`cmake --build build --target kit`, which can silently do nothing. Check the build's exit status
+before running tests: avoid piping build or test commands through `grep`/`head`/`tail` unless
+`set -o pipefail` is active, or a failed build can leave you testing a stale binary.
 
 `tools/check.sh`, `tools/kitc-gen.sh` and `tools/build.sh` share `tools/lib/ui.sh`: on a TTY they
 show a live spinner with elapsed time; otherwise (agents, CI, pipes) they print one plain line per
@@ -34,6 +39,28 @@ step (`ok|FAIL|cached|skip`), a heartbeat every 30 s on long steps, the error ex
 on failure, and a final `result: ok|FAILED` line. `KIT_UI=plain|tty` forces a mode. Caches:
 `check.sh` skips tests already passed for identical sources, `kitc-gen.sh next` is a no-op while the
 current generation matches the sources (`make kitc-next FORCE=1` to rebuild).
+
+## Bootstrap recovery
+
+Ordinary builds (`make debug`, `make release`, `tools/build.sh TREE`) use the checked-in
+`bootstrap/kit.kimg` to build the compiler and tests; they do not advance the bootstrap seed.
+The self-hosted seed generations live under `build/stage/`:
+
+- `make kitc-next` (`tools/kitc-gen.sh next`) compiles `compiler/` with `build/stage/current` and
+  verifies the fixed point, examples and unit suite before making `gen-N` current. It is a no-op
+  while the current generation matches the sources (`FORCE=1` or `--force` rebuilds).
+- `make kitc-promote` copies the current generation's `kit.kimg` to `bootstrap/kit.kimg`; run it
+  only when intentionally advancing the checked-in seed (for example, before using new syntax in
+  `compiler/`).
+- `make kitc-seed` recreates `build/stage/current` from the checked-in `bootstrap/kit.kimg` when
+  the local generation is missing or stale. `make kitc-rollback` switches back to the previous
+  verified generation, and `make kitc-list` lists generations and failed candidates.
+
+If `make kitc-next` fails verification, the previous generation stays current and the candidate
+plus per-step logs are kept in `build/stage/failed-N/logs/`; inspect the failed step there, fix the
+source, and rerun `make kitc-next`. `tools/check.sh --bootstrap` also runs `kitc-next` then
+`kitc-promote`, and `--bootstrap` implies `--full --no-cache`, so it is much slower than a normal
+`tools/check.sh`; use it only when intentionally advancing and promoting the seed.
 
 ## Tooling
 
@@ -109,8 +136,9 @@ agents and editors; query/refactor commands accept `--path P` (project, `.kit` f
   changed files (docs-only skips builds/tests; `.kit`-only runs Debug + fast ASan smoke;
   C++ test-only runs Debug + ASan unit shards; `src/`/`CMakeLists.txt` runs Debug + ASan)
   and caches passing test results by content hash. Use `--full` (force full Debug + ASan including GC stress),
-  `--no-cache` (ignore cached results), `--bootstrap` (also run `kitc-next` and `kitc-promote`),
-  and `--fast -R REGEX` for a focused Debug CTest run.
+  `--no-cache` (ignore cached results), `--bootstrap` (also run `kitc-next` and `kitc-promote`;
+  implies `--full --no-cache` and is much slower), and `--fast -R REGEX` for a focused Debug CTest
+  run.
 - **Self-hosted `.kit` compiler and unified `kit` (`compiler/kit.toml`).** `kit` is a unified
   self-hosted executable (`kitrt` + precompiled `kit.kimg` with bundled `Resources`): it is built
   from the `compiler/kit.toml` project using `bootstrap/kit.kimg` (via

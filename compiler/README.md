@@ -39,7 +39,7 @@ file under it, including the project and bundle loader in `project/`.
 ## Focused checks
 
 ```sh
-cmake --build build --target kit kit_tests -j
+tools/build.sh debug --target kit_tests
 build/kit_tests front_                         # source-language cases
 build/kit_tests front_overload                 # narrower example
 ctest --test-dir build -R self_host_bootstrap --output-on-failure

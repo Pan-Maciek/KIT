@@ -40,7 +40,7 @@ other new C++ test files must be added to `kit_tests` in `../CMakeLists.txt`.
 ## Focused runs
 
 ```sh
-cmake --build build --target kit kit_tests -j
+tools/build.sh debug --target kit_tests
 build/kit_tests NAME_FRAGMENT       # substring match on C++ test names
 build/kit_tests front_smart_casts
 ctest --test-dir build -R '^tooling$' --output-on-failure

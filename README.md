@@ -107,10 +107,22 @@ before installing it. Without the real files, the bootstrap build fails.
 The JIT targets Linux x86-64. Apple silicon runs it under Rosetta 2. Building needs C++23 and CMake 3.28+.
 
 ```sh
-cmake -S . -B build && cmake --build build -j
+make debug                                       # configures/builds the Debug tree under build/
 export PATH="$PWD/build:$PATH"                   # then use `kit` as above
 ctest --test-dir build                           # or: kit_tests [filter]
 ```
+
+`make debug` and `tools/build.sh` cap build parallelism using available memory; avoid bare
+`cmake --build ... -j`, which can overwhelm the machine. For a focused build (for example only the
+test runner), use `tools/build.sh debug --target kit_tests`.
+
+An ordinary `make debug`/`make release` rebuilds the compiler and tests from the existing bootstrap
+seed; it does not advance the seed. `make kitc-next` builds and verifies the next self-hosted
+generation under `build/stage/`, `make kitc-promote` updates `bootstrap/kit.kimg` when a seed
+change is intended, and `make kitc-seed` recreates the current generation from the checked-in seed
+(use it when `build/stage/current` is missing or stale). Failed candidates keep their logs under
+`build/stage/failed-N/logs/`. See [bootstrap recovery](AGENTS.md#bootstrap-recovery) for details,
+including why `tools/check.sh --bootstrap` is much slower than a normal check.
 
 Build options and the development workflow are in [AGENTS.md](AGENTS.md).
 
