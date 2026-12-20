@@ -1,0 +1,113 @@
+// Compiler-local interned identifier: a 4-byte handle into a `SymbolTable`.
+// Comparing and hashing Symbols is O(1) on `id`; the owning `SymbolTable` maps back to `String`.
+
+import kit.collection.*
+import kit.core.*
+
+struct Symbol(val id: Int) {
+    fun isValid(): Boolean = id >= 0
+
+    override fun hashCode(): ULong = id.toULong()
+
+    operator fun equals(other: Symbol): Boolean = id == other.id
+}
+
+// Scoped string interner backing `Symbol` handles.
+// `internSlice` hashes raw bytes directly and only allocates a `String` on a cache miss.
+class SymbolTable {
+    private val strings = ArrayList<String>()
+    private val hashes = ArrayList<ULong>()
+    private var buckets = Array<Int>(256) { i -> -1 }
+
+    fun size(): Int = strings.size()
+
+    fun text(sym: Symbol): String = strings[sym.id]
+
+    fun intern(s: String): Symbol {
+        val h = s.hashCode()
+        val mask = buckets.size - 1
+        var slot = h.toInt() and mask
+        while (true) {
+            val id = buckets[slot]
+            if (id == -1) return insert(s, h, slot)
+            if (hashes[id] == h && strings[id] == s) return Symbol(id)
+            slot = (slot + 1) and mask
+        }
+    }
+
+    fun internSlice(bytes: ReadOnlyArray<UByte>, start: Int, len: Int): Symbol {
+        var h = Fnv1a64.offset
+        var ascii = true
+        for (i in 0..<len) {
+            val b = bytes[start + i]
+            if (b.toInt() >= 0x80) ascii = false
+            h = Fnv1a64.step(h, b)
+        }
+        if (!ascii) return intern(decodeUtf8Slice(bytes, start, start + len))
+        val mask = buckets.size - 1
+        var slot = h.toInt() and mask
+        while (true) {
+            val id = buckets[slot]
+            if (id == -1) {
+                val s = if (len == 0) "" else String.create(len) { i -> bytes[start + i] }
+                return insert(s, h, slot)
+            }
+            if (hashes[id] == h && sliceEquals(strings[id], bytes, start, len)) return Symbol(id)
+            slot = (slot + 1) and mask
+        }
+    }
+
+    fun internString(bytes: ReadOnlyArray<UByte>, start: Int, len: Int): String =
+        strings[internSlice(bytes, start, len).id]
+
+    private fun insert(s: String, h: ULong, slot: Int): Symbol {
+        val id = strings.size()
+        strings.add(s)
+        hashes.add(h)
+        buckets[slot] = id
+        if (strings.size() * 10 >= buckets.size * 7) rehash()
+        return Symbol(id)
+    }
+
+    private fun rehash() {
+        val newCap = buckets.size * 2
+        val next = Array<Int>(newCap) { i -> -1 }
+        val mask = newCap - 1
+        for (id in 0..<hashes.size()) {
+            var slot = hashes[id].toInt() and mask
+            while (next[slot] != -1) slot = (slot + 1) and mask
+            next[slot] = id
+        }
+        buckets = next
+    }
+}
+
+private fun sliceEquals(s: String, bytes: ReadOnlyArray<UByte>, start: Int, len: Int): Boolean {
+    if (s.length != len) return false
+    for (i in 0..<len) {
+        if (s.byteAt(i) != bytes[start + i]) return false
+    }
+    return true
+}
+
+private fun decodeUtf8Slice(bytes: ReadOnlyArray<UByte>, start: Int, stop: Int): String {
+    val sb = StringBuilder()
+    var i = start
+    while (i < stop) {
+        val b = bytes[i].toInt()
+        if (b < 0x80) {
+            sb.appendByte(b.toUByte())
+            i++
+        } else {
+            var n = 1
+            while (i + n < stop && n < 4 && ((bytes[i + n].toInt() and 0xC0) == 0x80)) n++
+            if (isValidUtf8(bytes, i, i + n)) {
+                for (k in 0..<n) sb.appendByte(bytes[i + k])
+            } else {
+                sb.append('?')
+            }
+            i += n
+        }
+    }
+    return sb.toString()
+}

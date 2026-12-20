@@ -362,7 +362,10 @@ private class RawChunk(var text: String, val at: Span, val atLineStart: Boolean,
 
 // Source text is bytes, not a String: a file need not be valid UTF-8 (the
 // lexer reports invalid bytes where they appear).
-class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: Boolean) {
+class Lexer(
+    val source: SourceText, val diags: Diagnostics, val collectTrivia: Boolean,
+    val symbols: SymbolTable
+) {
     private val bytes: ReadOnlyArray<UByte> = source.bytes
     private val len: Int = source.bytes.size
     private val fileId: Int = source.fileId
@@ -1012,7 +1015,8 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
             while (isAsciiIdentPart(peek(0))) advance()
             val kind = keywordKindSlice(bytes, start, pos - start)
             if (kind != Tk.Ident) return make(kind, start)
-            val text = internSoftKeyword(bytes, start, pos - start) ?: source.textOf(start, pos)
+            val text = internSoftKeyword(bytes, start, pos - start)
+                ?: symbols.internString(bytes, start, pos - start)
             return makeToken(kind, text, spanFrom(start))
         }
         if (isAsciiDigit(c) || (c == '.' && isAsciiDigit(peek(1)))) return lexNumber(start)
@@ -1088,11 +1092,19 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
 }
 
 fun lexSource(source: SourceText, diags: Diagnostics): ArrayList<Token> =
-    Lexer(source, diags, false).run()
+    Lexer(source, diags, false, SymbolTable()).run()
+
+fun lexSource(source: SourceText, diags: Diagnostics, symbols: SymbolTable): ArrayList<Token> =
+    Lexer(source, diags, false, symbols).run()
 
 // Also keeps comments and blank lines, for tools.
-fun lexSourceWithTrivia(source: SourceText, diags: Diagnostics): LexResult {
-    val lexer = Lexer(source, diags, true)
+fun lexSourceWithTrivia(source: SourceText, diags: Diagnostics): LexResult =
+    lexSourceWithTrivia(source, diags, SymbolTable())
+
+fun lexSourceWithTrivia(
+    source: SourceText, diags: Diagnostics, symbols: SymbolTable
+): LexResult {
+    val lexer = Lexer(source, diags, true, symbols)
     val tokens = lexer.run()
     return LexResult(tokens, lexer.trivia, source)
 }

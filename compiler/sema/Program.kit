@@ -3,6 +3,7 @@ import kit.core.*
 
 class Program {
     val types = TypeContext()
+    val symbols = SymbolTable()
     val file = AstFile()
     // Per source file (indexed by file id): its package and imports.
     val files = ArrayList<AstFile>()

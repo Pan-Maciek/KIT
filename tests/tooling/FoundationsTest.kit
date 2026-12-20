@@ -468,3 +468,49 @@ fun tooling_parser_recovery() {
     }
     assertThat(out).contains("fun broken(x:<error>)\nclass Point\nclass Named\n")
 }
+
+@Test
+fun tooling_symbol_table() {
+    val symbols = SymbolTable()
+    val bytes = "alpha beta alpha gamma".toByteArray()
+    val a1 = symbols.internSlice(bytes, 0, 5)
+    val b = symbols.internSlice(bytes, 6, 4)
+    val a2 = symbols.internSlice(bytes, 11, 5)
+    val a3 = symbols.intern("alpha")
+    assertTrue(a1.isValid() && a1 == a2 && a1 == a3 && a1 != b, "symbol equality")
+    assertTrue(a1.hashCode() == a2.hashCode(), "symbol hashCode")
+    assertTrue(symbols.text(a1) === symbols.text(a2), "interned string identity")
+    assertTrue(symbols.text(a1) === symbols.text(a3), "intern matches internSlice")
+    assertTrue(symbols.size() == 2, "symbol table size")
+
+    val map = HashMap<Symbol, Int>()
+    map[a1] = 10
+    map[b] = 20
+    assertTrue(map[a2] == 10 && map[b] == 20, "Symbol as HashMap key")
+
+    // Rehash well past the initial 256-bucket table.
+    for (i in 0..<300) {
+        val s = "sym_$i"
+        val sym = symbols.intern(s)
+        val raw = s.toByteArray()
+        assertTrue(symbols.internSlice(raw, 0, raw.size) == sym, "slice matches after rehash $i")
+    }
+    assertTrue(symbols.size() == 302, "size after rehash")
+    assertTrue(symbols.intern("alpha") == a1 && symbols.intern("beta") == b, "entries preserved")
+
+    // Non-ASCII and invalid UTF-8 fallback.
+    val utf8 = "héllo".toByteArray()
+    val u1 = symbols.internSlice(utf8, 0, utf8.size)
+    assertTrue(symbols.text(u1) == "héllo" && symbols.intern("héllo") == u1, "utf8 slice")
+    val bad = arrayOf<UByte>(97u, 255u, 98u)
+    assertTrue(symbols.text(symbols.internSlice(bad, 0, bad.size)) == "a?b", "invalid utf8 slice")
+
+    // Lexer shares Program.symbols across files.
+    val diags = Diagnostics()
+    val prog = Program()
+    addProgramSource(prog, diags, "a.kit", "fun sharedName(x: Int) = x\n".toByteArray(), 0, false)
+    addProgramSource(prog, diags, "b.kit", "fun other() = sharedName(1)\n".toByteArray(), 0, true)
+    val tokA = prog.files[0].funs[0].name
+    val tokB = (prog.files[1].funs[0].body as CallExpr).callee
+    assertTrue(tokA === tokB, "lexer interns identifiers across files")
+}
