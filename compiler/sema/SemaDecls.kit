@@ -248,7 +248,6 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         }
 
         prog.anyEqualsFn = stdTopFun("anyEquals")
-        prog.stringEqualsFn = stdTopFun("stringEquals")
         val sc = prog.stringClass
         if (sc != null) prog.stringPlusFn = sc.methodsByName["plus"]
     }

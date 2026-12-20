@@ -160,14 +160,6 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
                 if (negate) out.eUnary(irOp(Opcode.Not), d, d)
                 return
             }
-            if (at.isKind(SemTypeKind.String) && rhs.type.isKind(SemTypeKind.String) && prog.stringEqualsFn != null) {
-                val regs = ArrayList<String>()
-                regs.add(a)
-                regs.add(r)
-                lowerer.calls.emitCall(prog.stringEqualsFn!!, d, regs)
-                if (negate) out.eUnary(irOp(Opcode.Not), d, d)
-                return
-            }
             out.eBinary(if (negate) irOp(Opcode.Ne, TypeKind.Ref) else irOp(Opcode.Eq, TypeKind.Ref), d, a, r)
             return
         }

@@ -375,11 +375,6 @@ class Reachability(val prog: Program) {
                     val sp = prog.stringPlusFn
                     if (sp != null) mark(sp)
                 }
-                if ((e.op == BinaryOp.Eq || e.op == BinaryOp.Ne) &&
-                    e.lhs.type.isKind(SemTypeKind.String) && e.rhs.type.isKind(SemTypeKind.String)) {
-                    val se = prog.stringEqualsFn
-                    if (se != null) mark(se)
-                }
                 if ((e.op == BinaryOp.Eq || e.op == BinaryOp.Ne) && e.lhs.type.isParam() && e.rhs.type.isParam())
                     markAny()
                 markEquality(e.equality)
@@ -486,10 +481,6 @@ class Reachability(val prog: Program) {
                     walk(sv)
                     val vs = sv.sym
                     if (vs != null) st = vs.type
-                }
-                if (st != null && st.isKind(SemTypeKind.String)) {
-                    val se = prog.stringEqualsFn
-                    if (se != null) mark(se)
                 }
                 if (st != null && st.isParam()) markAny()  // value conditions use `call.t Any::equals`
                 for (br in e.branches) {

@@ -66,10 +66,8 @@ class OverrideRules(val checker: Checker) {
         return es != null && es.size() == 1
     }
 
-    // How `==` compares non-null references of types `lb` and `rb`; null: by
-    // reference, or by content for two Strings.
+    // How `==` compares non-null references of types `lb` and `rb`; null: by reference.
     fun equalityOf(lb: SemType, rb: SemType): Equality? {
-        if (lb.isKind(SemTypeKind.String) && rb.isKind(SemTypeKind.String)) return null
         val lc = checker.classOf(lb)
         if (lc != null && lc.isErrorType()) return null  // errors cannot declare `equals`
         val q = if (lc != null) lc.equality else null
