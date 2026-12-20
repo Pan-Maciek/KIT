@@ -13,7 +13,7 @@ private fun bitwiseOp(b: Builtin, k: SemTypeKind): IrOpInfo {
         Builtin.Ushr -> Opcode.Ushr
         else -> Opcode.And
     }
-    return irOp(opcode, if (k == SemTypeKind.Boolean) TypeKind.Bool else arithMod(k))
+    return irOp(opcode, arithMod(k))
 }
 
 // Operations the language provides without a declaration to call.
@@ -389,17 +389,9 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                     return
                 }
                 val v = lowerer.lower(a)
-                val op = when (t.kind) {
-                    SemTypeKind.Int, SemTypeKind.Int8, SemTypeKind.UInt8, SemTypeKind.Short,
-                    SemTypeKind.UShort -> irOp(Opcode.Print, TypeKind.I32)
-                    SemTypeKind.Long -> irOp(Opcode.Print, TypeKind.I64)
-                    SemTypeKind.UInt -> irOp(Opcode.Print, TypeKind.U32)
-                    SemTypeKind.ULong -> irOp(Opcode.Print, TypeKind.U64)
-                    SemTypeKind.Double -> irOp(Opcode.Print, TypeKind.F64)
-                    SemTypeKind.Boolean -> irOp(Opcode.Print, TypeKind.Bool)
-                    else -> irOp(Opcode.Print, TypeKind.Ref)
-                }
-                out.emit(IrEffect(op, IrArgs.of(v)))
+                val mod = if (t.isPrimitiveKind() && t.kind != SemTypeKind.Char)
+                    arithMod(t.kind) else TypeKind.Ref
+                out.emit(IrEffect(irOp(Opcode.Print, mod), IrArgs.of(v)))
             }
             Builtin.NewArray, Builtin.AllocArray -> {
                 val n = lowerer.lower(c.args[0])
@@ -575,8 +567,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
             k = recv.cls.numeric!!.backing.kind
         }
         when (m.builtin) {
-            Builtin.ToInt8, Builtin.ToUInt8, Builtin.ToShort, Builtin.ToUShort, Builtin.ToInt,
-            Builtin.ToUInt, Builtin.ToLong, Builtin.ToULong -> emitIntegerConversion(dst, r, k, m.type)
+            Builtin.ToInteger -> emitIntegerConversion(dst, r, k, m.type)
             Builtin.ToDouble -> {
                 val from = if (k == SemTypeKind.Double) "" else opTypeName(k)
                 if (from.isEmpty()) out.eMov(dst, r)

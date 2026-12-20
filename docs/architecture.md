@@ -46,6 +46,8 @@ Per-construct entry points are in [change recipes](changes.md).
 | `compiler/syntax/ParserExpr.kit` | Pratt parsing for binary operators, primaries, lambdas and object literals |
 | `compiler/syntax/ParserType.kit`, `ParserCursor.kit`, `ParserLookahead.kit` | type syntax, token cursor and lookahead |
 | `compiler/sema/Types.kit` | semantic types (primitives, `String`, classes, arrays, generics, `T?`, `Null`) |
+| `compiler/sema/TypeContext.kit`, `TypeSearch.kit`, `TypeMatcher.kit` | type interning, signature searches and structural matching |
+| `compiler/sema/Symbols.kit`, `ErrorSets.kit`, `Program.kit` | declaration symbols, function error sets and program state |
 | `compiler/sema/Sema.kit` | the `Checker`: declarations, types and generics |
 | `compiler/sema/SemaDecls.kit`, `SemaInheritance.kit`, `SemaGenerics.kit` | declarations, trait members and generic instantiation |
 | `compiler/sema/SemaConstructors.kit`, `SemaStructLayout.kit`, `PackedLayout.kit` | constructor functions and object literals; struct and packed layout |

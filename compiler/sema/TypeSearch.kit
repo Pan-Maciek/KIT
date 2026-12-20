@@ -1,0 +1,44 @@
+import kit.collection.*
+import kit.core.*
+
+// Arrays and function signatures are structural. Each search decides what to
+// inspect on a named type and on the error side of a function. Never follow
+// declarations, fields or bounds here, as they can lead back to the same type.
+private fun anyInSignature(t: SemType, test: (SemType) -> Boolean): Boolean {
+    if (test(t)) return true
+    return when (t) {
+        is ArrayType -> anyInSignature(t.elem, test)
+        is FuncType -> {
+            for (p in t.params) if (anyInSignature(p, test)) return true
+            anyInSignature(t.ret, test)
+        }
+        is SimpleType, is WidthType, is ParamType, is RangeType, is ClassType, is StructType -> false
+    }
+}
+
+// Generic arguments are checked at instantiation. Error sets cannot contain widths.
+internal fun mentionsWidth(t: SemType): Boolean = anyInSignature(t) { part -> part is WidthType }
+
+internal fun mentionsErrors(t: SemType?, own: ArrayList<TypeParamSym>): Boolean {
+    if (t !is ClassType) return false
+    for (p in t.errorParams) if (p in own) return true
+    return false
+}
+
+internal fun mentionsTypeParams(t: SemType, own: ArrayList<TypeParamSym>): Boolean {
+    if (own.isEmpty()) return false
+    return anyInSignature(t) { part ->
+        when (part) {
+            is ParamType -> part.tp in own
+            is ClassType -> mentionsErrors(part, own) || mentionsInArgs(part.cls, own)
+            is StructType -> mentionsInArgs(part.cls, own)
+            is FuncType -> mentionsErrors(part.errors, own)
+            else -> false
+        }
+    }
+}
+
+private fun mentionsInArgs(cls: ClassSym, own: ArrayList<TypeParamSym>): Boolean {
+    for (a in cls.typeArgs) if (mentionsTypeParams(a, own)) return true
+    return false
+}

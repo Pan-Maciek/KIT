@@ -14,9 +14,7 @@ private class OverloadMatcher(val checker: Checker, val own: ArrayList<TypeParam
         if (actual.isError() || actual.isNothing()) return true
         if (top && (checker.boxes(actual, pattern) || checker.adapts(actual, pattern))) return true
         if (pattern is ParamType) {
-            var mine = false
-            for (tp in own) if (tp === pattern.tp) mine = true
-            if (mine) {
+            if (pattern.tp in own) {
                 if (actual.isKind(SemTypeKind.Null)) return true
                 val a = if (pattern.nullable) tc.nonNull(actual) else actual
                 if (!a.hasValue()) return false
@@ -50,32 +48,6 @@ private class OverloadMatcher(val checker: Checker, val own: ArrayList<TypeParam
         if (actual == null) return adapt
         return mentionsErrors(pattern, own) || checker.assignable(actual, pattern)
     }
-}
-
-private fun mentionsErrors(t: SemType, own: ArrayList<TypeParamSym>): Boolean {
-    if (t !is ClassType) return false
-    for (p in t.errorParams) for (tp in own) if (tp === p) return true
-    return false
-}
-
-internal fun mentionsTypeParams(t: SemType, own: ArrayList<TypeParamSym>): Boolean {
-    if (own.isEmpty()) return false
-    if (t is ParamType) {
-        for (tp in own) if (tp === t.tp) return true
-    } else if (t is ArrayType) {
-        return mentionsTypeParams(t.elem, own)
-    } else if (t is ClassType) {
-        if (mentionsErrors(t, own)) return true
-        for (a in t.cls.typeArgs) if (mentionsTypeParams(a, own)) return true
-    } else if (t is StructType) {
-        for (a in t.cls.typeArgs) if (mentionsTypeParams(a, own)) return true
-    } else if (t is FuncType) {
-        for (p in t.params) if (mentionsTypeParams(p, own)) return true
-        val e = t.errors
-        if (e != null && mentionsErrors(e, own)) return true
-        return mentionsTypeParams(t.ret, own)
-    }
-    return false
 }
 
 class OverloadResolution(val checker: Checker) {

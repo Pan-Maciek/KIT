@@ -1,29 +1,7 @@
 // Registers, blocks and instruction emission of one IR function.
 
-// The class of the boxes of the struct or primitive of IR type `ir`.
-
 import kit.collection.*
-
 import kit.core.*
-
-internal fun irBoxClassOf(ir: IrType): String {
-    if (ir is IrStructType) return boxClassName(ir)
-    val text = if (ir is IrNamed) ir.text else ""
-    val name = when (text) {
-        "i8" -> "Int8"
-        "u8" -> "UInt8"
-        "i16" -> "Short"
-        "u16" -> "UShort"
-        "i32" -> "Int"
-        "u32" -> "UInt"
-        "i64" -> "Long"
-        "u64" -> "ULong"
-        "char" -> "Char"
-        "bool" -> "Boolean"
-        else -> "Double"
-    }
-    return "$name.__box"
-}
 
 // The ops that read or write numbers in an arithmetic type, rather than a value of exactly its own type.
 private fun computesNumbers(op: Opcode): Boolean = when (op) {
@@ -597,23 +575,24 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
         emitTerm(IrTrap(msg))
     }
 
-    // dst = r cast to the narrower class type nt (a smart cast after `is`).
-    internal fun emitNarrowCast(dst: String, r: String, ntType: IrType) {
+    // A smart cast after `is`, including unboxing a value stored as Any.
+    internal fun emitNarrowCast(dst: String, r: String, target: SemType) {
+        val ntType = irTypeOf(target)
         if (ntType is IrStructType || ntType.isPrimitive()) {
-            emitUnbox(dst, r, ntType)
+            emitUnbox(dst, r, target)
             return
         }
         val src = if (ntType.isNonNullRef()) asNonNull(r) else r
         emit(IrTypeOp(dst, irOp(Opcode.Cast), src, ntType))
     }
 
-    // The struct or primitive of IR type `nt` in the box `r`.
-    internal fun emitUnbox(dst: String, r: String, nt: IrType) {
-        val box = irBoxClassOf(nt)
+    // Read the struct or primitive in the box `r`.
+    internal fun emitUnbox(dst: String, r: String, target: SemType) {
+        val box = LowerNames.box(target).render()
         val src = asNonNull(r)
         val obj = temp(IrRefType(IrNamed(box, false), false))
         emit(IrTypeOp(obj, irOp(Opcode.Cast), src, IrRefType(IrNamed(box, false), false)))
-        emit(IrFieldOp(dst, irStorageOp(Opcode.FieldLoad, nt), obj, IrMemberRef(box, "value")))
+        emit(IrFieldOp(dst, irStorageOp(Opcode.FieldLoad, target), obj, IrMemberRef(box, "value")))
     }
 
     internal fun constI32(n: Int): String {

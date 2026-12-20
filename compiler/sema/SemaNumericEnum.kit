@@ -113,8 +113,7 @@ class NumericEnums(val checker: Checker) {
             for (v in values) if (v.tag > max) max = v.tag
             width = 1
             while (width < 64 && (max.toLong() ushr width) != 0L) width++
-            backing = if (width == 8) tc.uint8T else if (width == 16) tc.ushortT else if (width == 32) tc.uintT
-                else if (width == 64) tc.ulongT else tc.widthType(width, true, false)
+            backing = tc.unsignedInteger(width)
         }
         val numeric = NumericEnum(syntax.isFlags, width, backing)
         for (v in values) {
@@ -141,7 +140,7 @@ class NumericEnums(val checker: Checker) {
             val method = m.method ?: continue
             if (method.name == "__equals")
                 checker.error(method.loc, "numeric enums compare by their raw value and cannot override equality")
-            if (numericBuiltinName(method.name))
+            if (numericBuiltinName(tc, method.name))
                 checker.error(method.loc, "'${method.name}' is reserved for a built-in numeric enum operation")
         }
         addToString(decl, name, numeric)

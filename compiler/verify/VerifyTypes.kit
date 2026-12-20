@@ -113,7 +113,7 @@ private fun wfTypeArgsError(vc: VerifyContext, args: ArrayList<IrType>): String?
 
 fun wfError(vc: VerifyContext, t: IrType): String? {
     if (t is IrWidthType) {
-        return if (irWidthOf(t.nonNull().render()) == t.width) null else "is not a constrained integer width"
+        return if (isConstrainedWidth(t.width)) null else "is not a constrained integer width"
     }
     if (t is IrParamType) {
         val ctx = vc.ctx

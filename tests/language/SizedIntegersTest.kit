@@ -190,3 +190,15 @@ fun integerLimitsAndSwitchKeys() {
     assertThat(min).isEqualTo(-9223372036854775808L)
     assertThat(max).isEqualTo(18446744073709551615uL)
 }
+
+private fun asShort(value: Int?): Int16? = value?.toInt16()
+
+@Test
+fun convertedValuesKeepTheirBoxType() {
+    val signed: Any = asShort(65535)!!
+    val unsigned: Any = (-1).toUInt16()
+    assertThat((signed as Short).toInt()).isEqualTo(-1)
+    assertThat((unsigned as UShort).toInt()).isEqualTo(65535)
+    assertThat((signed as? UShort) == null).isTrue()
+    assertThat(asShort(null) == null).isTrue()
+}

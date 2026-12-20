@@ -67,6 +67,9 @@ owns `applicable`, `fits` and signature formatting.
 [TypeMatcher](../compiler/sema/TypeMatcher.kit) walks pairs of resolved `SemType` values
 for signature equality, overload selection and type-test inference. Add new type shapes there
 and check sealed `when` exhaustiveness as well as positive matches.
+[TypeSearch](../compiler/sema/TypeSearch.kit) searches one resolved signature at a time.
+Both searches descend into arrays and function parameters and returns. Only the type
+parameter search follows generic arguments and inspects error parameters.
 [GenericTypeInference](../compiler/sema/GenericTypeInference.kit) matches syntax against resolved types.
 [OverloadReturnCheck](../compiler/sema/OverloadReturnCheck.kit) checks return shapes across declarations.
 See [overloading](language/overloading.md), [module cases](../tests/compiler/modules.cpp)
@@ -146,7 +149,9 @@ The model is in [the design](design/errors.md). Declarations are parsed by
 ([ParserType.kit](../compiler/syntax/ParserType.kit)) and `try` forms by `parseTry`
 ([ParserExpr.kit](../compiler/syntax/ParserExpr.kit)). The root type is
 [std/kit/core/Error.kit](../std/kit/core/Error.kit); an error set is a `ClassType` of it listing its members
-([Types.kit](../compiler/sema/Types.kit)).
+([Types.kit](../compiler/sema/Types.kit)). [TypeContext](../compiler/sema/TypeContext.kit)
+interns the sets and substitutes error parameters. [ErrorSets](../compiler/sema/ErrorSets.kit)
+tracks function errors and computes the set at a call.
 [ErrorChecker](../compiler/sema/SemaErrors.kit) owns `try` / `catch`, returns on the error
 channel, override compatibility and `!T`: checks against an inferred set are deferred
 until every body is checked. [ErrorLowering](../compiler/lowering/LowerErrors.kit) emits the
@@ -245,7 +250,7 @@ The verifier rules are `verifyImmortalClass` ([VerifyModule.kit](../compiler/ver
 initializer's stores or who calls it.
 
 `object`, `error object` and `enum class` are the source forms. Parsing is `ClassParser.parseObject`
-([ParserClass.kit](../compiler/syntax/ParserClass.kit)). In sema `ClassSym.immortalCount` ([Types.kit](../compiler/sema/Types.kit))
+([ParserClass.kit](../compiler/syntax/ParserClass.kit)). In sema `ClassSym.immortalCount` ([Symbols.kit](../compiler/sema/Symbols.kit))
 says what is immortal; an object's name is a `NameExpr.objectRef` and an entry or `entries` a `MemberExpr.enumRef`;
 `Declarations.addObjectMethods` synthesizes `toString` / `hashCode`, `checkEnumReady`
 ([SemaNameAccess.kit](../compiler/sema/SemaNameAccess.kit)) rejects entries that are not built yet, and `objectOf`
@@ -309,8 +314,14 @@ and signedness. Use `t.integerBits()` for logical precision, `t.storageBytes()` 
 primitive field layout and `t.kind.integerBits` for arithmetic and register operations.
 Literal checks, numeric enums and checked casts share `integerMin`, `integerMax` and
 `fitsInteger`. Keep source aliases in [SemaDecls.kit](../compiler/sema/SemaDecls.kit).
+[Member calls](../compiler/sema/SemaMemberCalls.kit) resolve integer conversions through
+the same aliases and primitive lookup. Lowering reads the destination from the checked
+call type. [LowerNames.box](../compiler/lowering/LowerTypes.kit) names boxes for both
+declarations and uses.
 
-[The IR rules](internals/ir.md#constrained-integers) are the contract. `WidthType`
+[The IR rules](internals/ir.md#constrained-integers) are the contract.
+[IrType.kit](../compiler/ir/IrType.kit) shares `constrainedWidthSuffix` between source and IR
+names and `isConstrainedWidth` with image loading and verification. `WidthType`
 ([Types.kit](../compiler/sema/Types.kit)) lowers to `IrWidthType`; `mentionsWidth` marks the
 places sema excludes. `FnEmitter.emitThroughCarrier` converts between a width register and its
 carrier, so lowering code can treat widths like other integers: a new op that computes numbers

@@ -198,7 +198,7 @@ private fun optLayoutSize(l: VerifyValueLayout): ULong {
 
 private fun packedIntegerWidth(t: IrType, unsignedOnly: Boolean): Int {
     if (t is IrWidthType) {
-        if (t.nullable || (unsignedOnly && !t.unsigned) || irWidthOf(t.render()) == 0) return 0
+        if (t.nullable || (unsignedOnly && !t.unsigned) || !isConstrainedWidth(t.width)) return 0
         return t.width
     }
     if (t !is IrNamed || t.nullable) return 0

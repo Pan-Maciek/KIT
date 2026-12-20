@@ -23,28 +23,13 @@ internal fun arithOp(op: BinaryOp, k: SemTypeKind): IrOpInfo {
     return irOp(opcode, arithMod(k))
 }
 
-// TypeKind modifier for arithmetic on kind `k` (matches `add.u32`, not storage).
-internal fun arithMod(k: SemTypeKind): TypeKind = when (k) {
-    SemTypeKind.Boolean -> TypeKind.Bool
-    SemTypeKind.UInt -> TypeKind.U32
-    SemTypeKind.Long -> TypeKind.I64
-    SemTypeKind.ULong -> TypeKind.U64
-    SemTypeKind.Double -> TypeKind.F64
-    else -> TypeKind.I32
-}
+// Narrow integers and Char widen to i32 for arithmetic and comparisons.
+internal fun arithMod(k: SemTypeKind): TypeKind =
+    if (k.isNarrowInt() || k == SemTypeKind.Char) TypeKind.I32 else primitiveTypeKind(k.irName) ?: TypeKind.I32
 
-// The IR type the arithmetic on kind `k` works in; narrow integers and Char
-// widen into i32.
-internal fun opType(k: SemTypeKind): IrType = when (k) {
-    SemTypeKind.UInt -> IrPrim.U32
-    SemTypeKind.Long -> IrPrim.I64
-    SemTypeKind.ULong -> IrPrim.U64
-    SemTypeKind.Double -> IrPrim.F64
-    else -> IrPrim.I32
-}
+internal fun opTypeName(k: SemTypeKind): String = arithMod(k).text
 
-// `opType(k)` spelled as the suffix of an arithmetic mnemonic (`add.i32`).
-internal fun opTypeName(k: SemTypeKind): String = opType(k).render()
+internal fun opType(k: SemTypeKind): IrType = IrNamed(opTypeName(k), false)
 
 internal fun literalImm(e: Expr): IrImm? = when (e) {
     is IntLitExpr -> {

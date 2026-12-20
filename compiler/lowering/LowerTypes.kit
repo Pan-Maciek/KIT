@@ -29,6 +29,13 @@ internal object LowerNames {
         return IrQualName(c.irBase(), irTypeArgsValue(c.runtimeTypeArgs()))
     }
 
+    // Preserve the type arguments on a generic struct's box, e.g. Pair.__box<i32, i64>.
+    fun box(t: SemType): IrQualName {
+        if (t !is StructType) return IrQualName.simple("${t.kind.sourceName}.__box")
+        val parts = ofClass(t.cls)
+        return IrQualName("${parts.base}.__box", parts.args)
+    }
+
     fun closure(name: String, tps: ArrayList<TypeParamSym>): IrQualName {
         val args = ArrayList<IrType>()
         for (tp in tps) if (!tp.isError) args.add(IrParamType(tp.irIndex, false))

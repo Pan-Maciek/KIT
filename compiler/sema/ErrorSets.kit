@@ -1,0 +1,60 @@
+import kit.collection.*
+import kit.core.*
+
+// The error side of a fallible function (docs/design/errors.md §2).
+class FunErrors(val declared: SemType?) {  // null: inferred (`!T`)
+    // `!T` only: the errors the body adds itself and the functions whose errors
+    // it propagates; `members` is their union, once the fixed point is reached.
+    val own = ArrayList<ClassSym>()
+    val from = ArrayList<FunSym>()
+    val members = ArrayList<ClassSym>()
+    // An override of a fallible slot is fallible even if its set is empty.
+    var forced = false
+    // In a lambda whose errors are inferred: the error parameters it propagates.
+    val ownParams = ArrayList<TypeParamSym>()
+}
+
+// Whether `t` is an error parameter `E` by itself (or `E?`).
+fun isLoneErrorParam(t: ClassType): Boolean {
+    val es = t.errors
+    return es != null && es.isEmpty() && t.errorParams.size() == 1
+}
+
+// Whether `t` is the error set `{}`.
+fun isEmptyErrorSet(t: SemType): Boolean {
+    if (t !is ClassType) return false
+    val es = t.errors
+    return es != null && es.isEmpty() && t.errorParams.isEmpty()
+}
+
+// The names of an error set's members: `{ NotFound, Denied }`.
+fun errorListText(members: ArrayList<ClassSym>): String {
+    val sb = StringBuilder()
+    sb.append("{ ")
+    for (i in 0..<members.size()) {
+        if (i > 0) sb.append(", ")
+        sb.append(members[i].prettyName())
+    }
+    sb.append(" }")
+    return sb.toString()
+}
+
+// The declared error set of `fn` (which has one) with its owner's and its own
+// type arguments.
+fun errorsAt(tc: TypeContext, fn: FunSym): SemType {
+    var set = fn.errorSig()!!.declared!!
+    val own = fn.owner
+    if (own != null) {
+        val def = own.genericDef
+        if (def != null && def !== own) set = tc.substErrors(set, def.typeParams, own.typeArgs)
+    }
+    if (fn.isInstance) set = tc.substErrors(set, fn.definition().ownTypeParams, fn.ownTypeArgs)
+    return set
+}
+
+// Whether a call of `fn` can return an error, once every `!T` set is known. A
+// fallible `fn` cannot if its set is made of error parameters that are `{}`.
+fun canReturnError(tc: TypeContext, fn: FunSym): Boolean {
+    val s = fn.errorSig() ?: return false
+    return if (s.declared != null) !isEmptyErrorSet(errorsAt(tc, fn)) else !s.members.isEmpty()
+}

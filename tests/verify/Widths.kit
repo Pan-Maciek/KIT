@@ -6,6 +6,10 @@ import kit.core.*
 
 fun runWidths(s: Suite) {
     widthsValid(s)
+    // Bypass the reader to check the verifier's own width validation.
+    val img = loadModule(IrModule())
+    img.globals.add(ImgGlobal("g", IrWidthType(0, true, false), "", IrMeta.source()))
+    s.rejectsImage("widths.zero", "is not a constrained integer width", img)
     widthsMoves(s)
     widthsArithmetic(s)
     widthsSwitch(s)

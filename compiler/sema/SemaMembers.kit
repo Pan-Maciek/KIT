@@ -84,8 +84,7 @@ class MemberLookup(val checker: Checker) {
 
     private fun appendSig(sb: StringBuilder, t: SemType, own: ArrayList<TypeParamSym>) {
         if (t is ParamType) {
-            var mine = false
-            for (tp in own) if (tp === t.tp) mine = true
+            val mine = t.tp in own
             sb.append("${if (mine) "T" else "C"}${t.tp.index}")
         } else if (t is ClassType) {
             appendClassSig(sb, t.cls)

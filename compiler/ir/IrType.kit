@@ -132,15 +132,23 @@ fun storageBits(width: Int): Int = if (width <= 8) 8 else if (width <= 16) 16 el
 // The width that `name` spells if it is a constrained integer type, such as
 // `i3` or `u33`; else 0. The standard widths are ordinary primitives.
 fun irWidthOf(name: String): Int {
-    if (name.length < 2 || name.length > 3) return 0
     if (!name.startsWith("i") && !name.startsWith("u")) return 0
+    return constrainedWidthSuffix(name, 1)
+}
+
+// The same precision rules apply to source names, IR names and decoded images.
+// Standard storage widths have ordinary primitive types.
+internal fun isConstrainedWidth(width: Int): Boolean = width in 1..<64 && storageBits(width) != width
+
+internal fun constrainedWidthSuffix(name: String, start: Int): Int {
+    if (name.length <= start || name.length > start + 2 || name.byteAt(start).toInt() == '0'.code) return 0
     var width = 0
-    for (i in 1..<name.length) {
+    for (i in start..<name.length) {
         val digit = name.byteAt(i).toInt() - '0'.code
-        if (digit !in 0..9 || (i == 1 && digit == 0)) return 0
+        if (digit !in 0..9) return 0
         width = width * 10 + digit
     }
-    return if (width >= 64 || width == 8 || width == 16 || width == 32) 0 else width
+    return if (isConstrainedWidth(width)) width else 0
 }
 
 // `i13` or `u3`: an integer of `width` bits (signed or unsigned), stored in

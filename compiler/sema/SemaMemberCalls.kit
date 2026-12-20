@@ -1,25 +1,17 @@
 import kit.collection.*
 import kit.core.*
 
-private fun conversionBuiltin(n: String): Builtin? = when (n) {
-    "toInt8" -> Builtin.ToInt8
-    "toByte", "toUByte", "toUInt8" -> Builtin.ToUInt8
-    "toShort", "toInt16" -> Builtin.ToShort
-    "toUShort", "toUInt16" -> Builtin.ToUShort
-    "toInt", "toInt32" -> Builtin.ToInt
-    "toUInt", "toUInt32" -> Builtin.ToUInt
-    "toLong", "toInt64" -> Builtin.ToLong
-    "toULong", "toUInt64" -> Builtin.ToULong
-    "toDouble" -> Builtin.ToDouble
-    else -> null
+// Conversion methods use the same primitive names and aliases as type annotations.
+private fun conversionTarget(tc: TypeContext, name: String): SemType? {
+    if (!name.startsWith("to")) return null
+    val target = tc.primitiveNamed(primitiveSpelling(name.substring(2))) ?: return null
+    return if (target.isInteger() || target === tc.doubleT) target else null
 }
 
 private fun isFlagOp(n: String): Boolean = n == "and" || n == "or" || n == "xor" || n == "inv"
 
-internal fun numericBuiltinName(n: String): Boolean {
-    val conversion = conversionBuiltin(n)
-    return isFlagOp(n) || (conversion != null && conversion != Builtin.ToDouble)
-}
+internal fun numericBuiltinName(tc: TypeContext, n: String): Boolean =
+    isFlagOp(n) || conversionTarget(tc, n)?.isInteger() == true
 
 // Calls on a receiver: methods, function-valued members, and the
 // built-in methods of arrays and primitives.
@@ -148,7 +140,7 @@ class MemberCallChecker(val body: BodyChecker) {
         // A method std declares on a primitive; its builtin methods are below.
         if (c == null && (!rt.nullable || m.safe)) c = checker.primitiveClassWith(base, m.name)
         val numeric = c?.numeric
-        if (numeric != null && !rt.isError() && numericBuiltinName(m.name))
+        if (numeric != null && !rt.isError() && numericBuiltinName(tc, m.name))
             return checkNumericEnumCall(m, rt, c!!, numeric)
         if (c != null && !rt.isError()) {
             val ms = checker.methodsNamed(c, m.name)
@@ -270,21 +262,18 @@ class MemberCallChecker(val body: BodyChecker) {
         if (rejectNullableReceiver(m, rt)) return tc.errorT
         val pt = tc.nonNull(rt)
         val isCh = pt.isKind(SemTypeKind.Char)
-        var conversion = conversionBuiltin(n)
+        val conversion = conversionTarget(tc, n)
         if (conversion != null) {
             // Every integer converts to every integer type and to Double;
             // Double only to the 32- and 64-bit ones.
-            val fromDouble = pt.isKind(SemTypeKind.Double) && (
-                conversion == Builtin.ToInt || conversion == Builtin.ToLong ||
-                conversion == Builtin.ToUInt || conversion == Builtin.ToULong || conversion == Builtin.ToDouble
-            )
+            val fromDouble = pt === tc.doubleT && !conversion.isNarrowInt()
             if (pt.isInteger() || isCh || fromDouble) {
                 if (m.args.size() != 0) {
                     checker.error(m.nameLoc, "'$n' expects 0 arguments")
                     return tc.errorT
                 }
-                m.builtin = conversion
-                return primitiveResult(m, conversionResult(conversion))
+                m.builtin = if (conversion === tc.doubleT) Builtin.ToDouble else Builtin.ToInteger
+                return primitiveResult(m, conversion)
             }
         }
         if (n == "toChar" && (pt.isKind(SemTypeKind.Int) || isCh)) {
@@ -357,24 +346,11 @@ class MemberCallChecker(val body: BodyChecker) {
                 else Builtin.Inv
             return primitiveResult(m, pt)
         }
-        var conversion = conversionBuiltin(n)!!
-        m.builtin = conversion
-        return primitiveResult(m, conversionResult(conversion))
+        m.builtin = Builtin.ToInteger
+        return primitiveResult(m, conversionTarget(tc, n)!!)
     }
 
     // `x?.toLong()` on an `Int?` gives `Long?`.
     private fun primitiveResult(m: MemberCallExpr, t: SemType): SemType =
         if (m.safe) body.names.safeResult(t, m.nameLoc) else t
-
-    private fun conversionResult(b: Builtin): SemType = when (b) {
-        Builtin.ToInt8 -> tc.int8T
-        Builtin.ToUInt8 -> tc.uint8T
-        Builtin.ToShort -> tc.shortT
-        Builtin.ToUShort -> tc.ushortT
-        Builtin.ToInt -> tc.intT
-        Builtin.ToUInt -> tc.uintT
-        Builtin.ToLong -> tc.longT
-        Builtin.ToULong -> tc.ulongT
-        else -> tc.doubleT
-    }
 }

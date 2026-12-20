@@ -1,0 +1,227 @@
+import kit.collection.*
+import kit.core.*
+
+// The one object for the simple types equal to the one of kind `k`; type ids count the types interned.
+private fun internSimple(interned: HashMap<SemType, SemType>, k: SemTypeKind, nullable: Boolean): SemType {
+    val t = SimpleType(interned.size() + 1, k, nullable)
+    val found = interned[t]
+    if (found != null) return found
+    interned[t] = t
+    return t
+}
+
+class TypeContext {
+    private var nextTypeId: Int
+    private val interned: HashMap<SemType, SemType>
+    private val primitives: HashMap<String, SemType>
+
+    fun primitiveNamed(name: String): SemType? = primitives[name]
+
+    val errorT: SemType
+    val nothingT: SemType
+    val unitT: SemType
+    val intT: SemType
+    val longT: SemType
+    val doubleT: SemType
+    val boolT: SemType
+    val charT: SemType
+    val uint8T: SemType
+    val uintT: SemType
+    val ulongT: SemType
+    val stringT: SemType
+    val anyT: SemType
+    val nullT: SemType
+
+    constructor fun new(): TypeContext {
+        val interned = HashMap<SemType, SemType>()
+        val errorT = internSimple(interned, SemTypeKind.Error, false)
+        val nothingT = internSimple(interned, SemTypeKind.Nothing, false)
+        val unitT = internSimple(interned, SemTypeKind.Unit, false)
+        val primitives = HashMap<String, SemType>()
+        for (k in SemTypeKind.entries) {
+            if (k.storageBytes() != 0) primitives[k.sourceName] = internSimple(interned, k, false)
+        }
+        val stringT = internSimple(interned, SemTypeKind.String, false)
+        val anyT = internSimple(interned, SemTypeKind.Any, false)
+        val nullT = internSimple(interned, SemTypeKind.Null, true)
+        return TypeContext {
+            nextTypeId = interned.size() + 1, interned, primitives, errorT, nothingT, unitT,
+            intT = primitives[SemTypeKind.Int.sourceName]!!,
+            longT = primitives[SemTypeKind.Long.sourceName]!!,
+            doubleT = primitives[SemTypeKind.Double.sourceName]!!,
+            boolT = primitives[SemTypeKind.Boolean.sourceName]!!,
+            charT = primitives[SemTypeKind.Char.sourceName]!!,
+            uint8T = primitives[SemTypeKind.UInt8.sourceName]!!,
+            uintT = primitives[SemTypeKind.UInt.sourceName]!!,
+            ulongT = primitives[SemTypeKind.ULong.sourceName]!!,
+            stringT, anyT, nullT
+        }
+    }
+
+    // Inferred numeric enum backing types use all precisions, including standard widths.
+    internal fun unsignedInteger(width: Int): SemType {
+        for (t in primitives.values()) if (t.isUnsigned() && t.integerBits() == width) return t
+        return widthType(width, true, false)
+    }
+
+    // The one object for the types equal to `t`, which was made with `nextTypeId`.
+    private fun intern(t: SemType): SemType {
+        val found = interned[t]
+        if (found != null) return found
+        nextTypeId++
+        interned[t] = t
+        return t
+    }
+
+    private fun simple(k: SemTypeKind, nullable: Boolean): SemType =
+        intern(SimpleType(nextTypeId, k, nullable))
+
+    internal fun widthType(width: Int, unsigned: Boolean, nullable: Boolean): SemType {
+        val carrier = if (width < 32) {
+            if (unsigned) SemTypeKind.UInt else SemTypeKind.Int
+        } else {
+            if (unsigned) SemTypeKind.ULong else SemTypeKind.Long
+        }
+        return intern(WidthType(nextTypeId, carrier, width, nullable))
+    }
+
+    private val noErrorParams = ArrayList<TypeParamSym>()
+
+    private fun internClass(
+        cls: ClassSym, nullable: Boolean, errors: ArrayList<ClassSym>?, params: ArrayList<TypeParamSym>
+    ): SemType = intern(ClassType(nextTypeId, cls, nullable, errors, params))
+
+    private fun internArray(elem: SemType, kind: ArrayKind, nullable: Boolean): SemType =
+        intern(ArrayType(nextTypeId, elem, kind, nullable))
+
+    private fun internParam(tp: TypeParamSym, nullable: Boolean): SemType =
+        intern(ParamType(nextTypeId, tp, nullable))
+
+    private fun internFunc(params: ArrayList<SemType>, ret: SemType, nullable: Boolean, errors: SemType?): SemType {
+        // A copy: the caller may go on changing `params`.
+        val copy = ArrayList<SemType>()
+        copy.addAll(params)
+        return intern(FuncType(nextTypeId, copy, ret, nullable, errors))
+    }
+
+    fun structType(cls: ClassSym): SemType = intern(StructType(nextTypeId, cls, false))
+
+    fun rangeOf(elem: SemType): SemType = intern(RangeType(nextTypeId, elem))
+
+    fun classType(cls: ClassSym): SemType = internClass(cls, false, null, noErrorParams)
+    fun arrayOf(elem: SemType): SemType = internArray(elem, ArrayKind.Mutable, false)
+    fun arrayOfKind(elem: SemType, kind: ArrayKind): SemType = internArray(elem, kind, false)
+    fun paramType(tp: TypeParamSym): SemType = internParam(tp, false)
+    fun funcType(params: ArrayList<SemType>, ret: SemType): SemType = internFunc(params, ret, false, null)
+    fun funcType(params: ArrayList<SemType>, ret: SemType, errors: SemType?): SemType =
+        internFunc(params, ret, false, errors)
+
+    // The type of the union of the errors in `members` (not empty), under the
+    // root `Error` class `root`: flattened members, no duplicates.
+    fun errorSet(root: ClassSym, members: ArrayList<ClassSym>): SemType {
+        for (m in members) if (m === root) return root.type
+        val sorted = sortedErrors(members)
+        if (sorted.size() == 1) return sorted[0].type
+        return internClass(root, false, sorted, noErrorParams)
+    }
+
+    private fun sortedErrors(members: ArrayList<ClassSym>): ArrayList<ClassSym> {
+        val sorted = ArrayList<ClassSym>()
+        sorted.addAll(members)
+        sorted.sortWith { a, b -> a.id.compareTo(b.id) }
+        val out = ArrayList<ClassSym>()
+        for (m in sorted) {
+            if (out.isEmpty() || out.last() !== m) out.add(m)
+        }
+        return out
+    }
+
+    // The same union as a set even when it is of one error or none: the form of
+    // whatever takes the place of an error parameter, which is stored as `Error`.
+    fun erasedUnion(root: ClassSym, members: ArrayList<ClassSym>, params: ArrayList<TypeParamSym>): SemType {
+        for (m in members) if (m === root) return root.type
+        val ps = ArrayList<TypeParamSym>()
+        for (p in params) {
+            var i = 0
+            while (i < ps.size() && ps[i].id < p.id) i++
+            if (i < ps.size() && ps[i] === p) continue
+            ps.addAt(i, p)
+        }
+        return internClass(root, false, sortedErrors(members), ps)
+    }
+
+    // A union that is one error's class if it can be.
+    fun errorUnion(root: ClassSym, members: ArrayList<ClassSym>, params: ArrayList<TypeParamSym>): SemType {
+        if (params.isEmpty() && !members.isEmpty()) return errorSet(root, members)
+        return erasedUnion(root, members, params)
+    }
+
+    fun emptyErrorSet(root: ClassSym): SemType =
+        internClass(root, false, ArrayList<ClassSym>(), noErrorParams)
+
+    // Error type `t` as the argument of an error parameter.
+    fun asErrorArg(root: ClassSym, t: SemType): SemType {
+        val c = t as ClassType
+        if (c.errors != null) return nonNull(c)
+        if (c.cls === root) return root.type
+        val one = ArrayList<ClassSym>()
+        one.add(c.cls)
+        return internClass(root, false, one, noErrorParams)
+    }
+
+    // Error type `t` with the error parameters `ps` replaced by `args`.
+    fun substErrors(t: SemType, ps: ArrayList<TypeParamSym>, args: ArrayList<SemType>): SemType {
+        if (t !is ClassType || t.errorParams.isEmpty()) return t
+        val members = ArrayList<ClassSym>()
+        members.addAll(t.errors!!)
+        val params = ArrayList<TypeParamSym>()
+        var changed = false
+        for (p in t.errorParams) {
+            var at = -1
+            for (i in 0..<ps.size()) if (ps[i] === p) at = i
+            val a: SemType? = if (at >= 0 && at < args.size()) args[at] else null
+            if (a == null || a !is ClassType) {
+                params.add(p)
+                continue
+            }
+            changed = true
+            val es = a.errors
+            if (es == null) {
+                members.add(a.cls)
+            } else {
+                members.addAll(es)
+                params.addAll(a.errorParams)
+            }
+        }
+        if (!changed) return t
+        val r = erasedUnion(t.cls, members, params)
+        return if (t.nullable) nullable(r) else r
+    }
+
+    private fun withNullability(t: SemType, nullable: Boolean): SemType {
+        if (t.nullable == nullable) return t
+        return when (t) {
+            is SimpleType -> simple(t.kind, nullable)
+            is WidthType -> widthType(t.width, t.isUnsigned(), nullable)
+            is ClassType -> {
+                val r = internClass(t.cls, nullable, t.errors, t.errorParams)
+                if (t.errors != null && !t.setName.isEmpty()) (r as ClassType).setName = t.setName
+                r
+            }
+            is ArrayType -> internArray(t.elem, t.arrayKind, nullable)
+            is ParamType -> internParam(t.tp, nullable)
+            is FuncType -> internFunc(t.params, t.ret, nullable, t.errors)
+            is RangeType -> t
+            is StructType -> intern(StructType(nextTypeId, t.cls, nullable))
+        }
+    }
+
+    fun nullable(t: SemType): SemType = when (t.kind) {
+        SemTypeKind.Error, SemTypeKind.Nothing, SemTypeKind.Unit,
+        SemTypeKind.Null, SemTypeKind.Range -> t
+        else -> withNullability(t, true)
+    }
+
+    fun nonNull(t: SemType): SemType =
+        if (t.isKind(SemTypeKind.Null)) t else withNullability(t, false)
+}

@@ -422,7 +422,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             if (tag == kTagWidth) {
                 val width = r.u8()
                 val signed = r.u8()
-                if (width !in 1..<64 || width == 8 || width == 16 || width == 32) {
+                if (!isConstrainedWidth(width)) {
                     corrupt("types: invalid integer width $width in type $i")
                 }
                 if (signed > 1) {

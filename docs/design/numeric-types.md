@@ -21,7 +21,7 @@ design rules and rationale. The packed-layout workload is in
   [WidthBoundariesTest](../../tests/language/WidthBoundariesTest.kit),
   [verifier cases](../../tests/verify/Widths.kit).
 - **Numeric enums and flags.** Nominal structs with one integer `raw` field. Only flags admit
-  unnamed values. Owning code: `compiler/sema/SemaNumericEnum.kit`, `compiler/sema/Types.kit`
+  unnamed values. Owning code: `compiler/sema/SemaNumericEnum.kit`, `compiler/sema/Symbols.kit`
   (`NumericEnum`). Tests: [NumericEnumsTest](../../tests/language/NumericEnumsTest.kit),
   [diagnostics](../../tests/diagnostics/NumericEnumsDiagnosticsTest.kit).
 - **Packed layouts.** One logical-to-physical field mapping for both bit orders, computed in

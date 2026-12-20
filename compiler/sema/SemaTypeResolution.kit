@@ -12,14 +12,7 @@ internal fun constrainedWidth(name: String): Int {
         name.startsWith("UInt") -> 4
         else -> return 0
     }
-    if (name.length <= start || name.length > start + 2 || name.byteAt(start).toInt() == '0'.code) return 0
-    var width = 0
-    for (i in start..<name.length) {
-        val digit = name.byteAt(i).toInt() - '0'.code
-        if (digit !in 0..9) return 0
-        width = width * 10 + digit
-    }
-    return if (width >= 64 || width == 8 || width == 16 || width == 32) 0 else width
+    return constrainedWidthSuffix(name, start)
 }
 
 private fun templateOf(c: ClassSym): ClassSym = c.genericDef ?: c

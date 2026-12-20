@@ -1,15 +1,7 @@
 // Struct layout helpers, ValueType methods, and struct box classes.
 
-// The class of the boxes of the struct of IR type `struct<S>`: `S.__box`, or for
-// `struct<Pair<i32, i64>>` the instantiation `Pair.__box<i32, i64>`.
-
 import kit.collection.*
 import kit.core.*
-
-internal fun boxClassName(st: IrStructType): String {
-    val parts = IrQualName.parse(st.name)
-    return IrQualName("${parts.base}.__box", parts.args).render()
-}
 
 // Whether struct `c` or one nested in it declares its own equality (`hash`:
 // its own `hashCode`), or holds references, which the runtime's field by field
@@ -206,8 +198,9 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
     val any = program.anyClass!!
     val parent = program.valueTypeClass!!
     val self = irTypeOf(c.type)
-    val box = boxClassName(self as IrStructType)  // `Pair.__box<#A, #B>` for a generic struct, whose box is generic too
-    val boxBase = IrQualName.parse(box).base
+    val name = LowerNames.box(c.type)
+    val box = name.render()
+    val boxBase = name.base
     val boxRef = IrRefType(IrNamed(box, false), false)
     val ic = IrClass(boxBase, false, false, null)
     val anyImpl = IrIfaceImpl(LowerNames.ofClass(any))
@@ -279,7 +272,7 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
 internal fun primitiveBox(program: Program, c: ClassSym, out: ArrayList<IrFunction>): IrClass {
     val top = program.anyClass!!
     val self = irTypeOf(c.type)
-    val box = "${c.name}.__box"
+    val box = LowerNames.box(c.type).base
     val boxRef = IrRefType(IrNamed(box, false), false)
     val ic = IrClass(box, false, false, null)
     val anyImpl = IrIfaceImpl(LowerNames.ofClass(top))

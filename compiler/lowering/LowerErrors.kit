@@ -89,7 +89,7 @@ internal class ErrorLowering(private val lowerer: FnLowerer, private val out: Fn
                 if (irTypeOf(ex.type) == out.regType(mine.errReg)) {
                     lowerer.bindVar(ex, mine.errReg)
                 } else {
-                    out.emitNarrowCast(lowerer.varReg(ex), mine.errReg, irTypeOf(ex.type))
+                    out.emitNarrowCast(lowerer.varReg(ex), mine.errReg, ex.type)
                 }
                 lowerer.flow.genWhen(e.handler!!, dst)
                 out.emitJmp(join)

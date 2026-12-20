@@ -46,11 +46,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             out.eUnary(irOp(Opcode.Not), d, a)
             return
         }
-        when (u.type.kind) {
-            SemTypeKind.Int -> out.eUnary(irOp(Opcode.Neg, TypeKind.I32), d, a)
-            SemTypeKind.Long -> out.eUnary(irOp(Opcode.Neg, TypeKind.I64), d, a)
-            else -> out.eUnary(irOp(Opcode.Neg, TypeKind.F64), d, a)
-        }
+        out.eUnary(irOp(Opcode.Neg, arithMod(u.type.kind)), d, a)
         out.wrapWidth(d, u.type)
     }
 
@@ -266,9 +262,9 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             v = out.asNonNull(v)
         }
         val ir = irTypeOf(prog.types.nonNull(t))
-        val box = irBoxClassOf(ir)
+        val boxParts = LowerNames.box(t)
+        val box = boxParts.render()
         val obj = out.temp(IrRefType(IrNamed(box, false), false))
-        val boxParts = IrQualName.parse(box)  // `Pair.__box<i32, i64>` for a generic struct's
         out.emit(IrNewOp(obj, boxParts).withSite(out.site()))
         out.emit(IrFieldStore(irStorageOp(Opcode.FieldStore, ir), obj, IrMemberRef(box, "value"), v))
         out.eMov(dst, obj)
@@ -286,7 +282,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         }
         // null is never an instance; tested separately
         val targetIr = if (!targetType.nullable && (targetType.isStruct() || targetType.isPrimitiveKind()))
-                IrRefType(IrNamed(irBoxClassOf(irTypeOf(targetType)), false), false)
+                IrRefType(IrNamed(LowerNames.box(targetType).render(), false), false)
             else irTypeOf(targetType).nonNull()
         if (targetType.nullable) {
             val isNull = out.temp(IrPrim.Bool)
@@ -319,20 +315,20 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             return
         }
         val v = lowerer.lower(e.operand)
-        val targetIr = irTypeOf(e.targetType!!)
-        val targetVal = irTypeOf(e.targetType!!)
-        val unboxes = e.targetType!!.isStruct() || (e.targetType!!.isPrimitiveKind() && !e.targetType!!.nullable)
+        val target = e.targetType!!
+        val targetIr = irTypeOf(target)
+        val unboxes = target.isStruct() || (target.isPrimitiveKind() && !target.nullable)
         if (unboxes && e.safe) {  // test the box, then lift the copy
             val okBb = out.newBlock("castok")
             val failBb = out.newBlock("castnull")
             val endBb = out.newBlock("endcast")
             val ok = out.temp(IrPrim.Bool)
-            emitIsType(ok, v, e.targetType!!, false)
+            emitIsType(ok, v, target, false)
             out.emitBr(ok, okBb, failBb)
             out.switchTo(okBb)
             if (!dst.isEmpty()) {
                 val s = out.temp(targetIr)
-                out.emitUnbox(s, v, targetIr)
+                out.emitUnbox(s, v, target)
                 out.eUnary(irOp(Opcode.OptLift), dst, s)
             }
             out.emitJmp(endBb)
@@ -344,7 +340,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         }
         if (unboxes) {
             val d = if (!dst.isEmpty()) dst else out.temp(targetIr)
-            out.emitUnbox(d, if (e.operand.type.nullable) out.asNonNull(v) else v, targetIr)
+            out.emitUnbox(d, v, target)
             return
         }
         if (e.safe) {
@@ -352,10 +348,10 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             val failBb = out.newBlock("castnull")
             val endBb = out.newBlock("endcast")
             val ok = out.temp(IrPrim.Bool)
-            out.emit(IrTypeOp(ok, irOp(Opcode.IsType), v, targetVal))
+            out.emit(IrTypeOp(ok, irOp(Opcode.IsType), v, targetIr))
             out.emitBr(ok, okBb, failBb)
             out.switchTo(okBb)
-            if (!dst.isEmpty()) out.emit(IrTypeOp(dst, irOp(Opcode.Cast), v, targetVal))
+            if (!dst.isEmpty()) out.emit(IrTypeOp(dst, irOp(Opcode.Cast), v, targetIr))
             out.emitJmp(endBb)
             out.switchTo(failBb)
             if (!dst.isEmpty()) out.eConst(dst, e.type, 0L)
@@ -363,8 +359,8 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             out.switchTo(endBb)
             return
         }
-        val src = if (!e.targetType!!.nullable && e.operand.type.nullable) out.asNonNull(v) else v
+        val src = if (!target.nullable && e.operand.type.nullable) out.asNonNull(v) else v
         val d = if (!dst.isEmpty()) dst else out.temp(targetIr)
-        out.emit(IrTypeOp(d, irOp(Opcode.Cast), src, targetVal))
+        out.emit(IrTypeOp(d, irOp(Opcode.Cast), src, targetIr))
     }
 }

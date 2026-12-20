@@ -699,6 +699,8 @@ function 'f': handler 0: handler block 7 out of range
 function 'f': handler 0: exception register out of range
 == widths.valid
 ok
+== widths.zero
+global 'g' has type u0, which is not a constrained integer width
 == widths.otherWidth
 function 'f', block 'entry', `%x = mov %y`: mov between different types (u3 <- u4)
 == widths.toCarrier

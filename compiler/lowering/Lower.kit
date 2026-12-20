@@ -100,14 +100,14 @@ class FnLowerer {
                 val tmp = out.temp(st)
                 places.emitCellLoad(tmp, cr, sym.type)
                 if (nt == st.nonNull()) out.eMov(dst, tmp)
-                else out.emitNarrowCast(dst, tmp, irTypeOf(t))
+                else out.emitNarrowCast(dst, tmp, t)
             }
         } else {
             val r = lookupVar(sym)
             val nt = irTypeOf(t)
             val st = irTypeOf(sym.type)
             if (nt == st || nt == st.nonNull()) out.eMov(dst, r)
-            else out.emitNarrowCast(dst, r, irTypeOf(t))
+            else out.emitNarrowCast(dst, r, t)
         }
     }
 
@@ -431,7 +431,7 @@ class FnLowerer {
                 if (nt == st) return r
                 if (nt == st.nonNull()) return out.asNonNull(r)  // smart cast T? -> T
                 val t = out.temp(nt)
-                out.emitNarrowCast(t, r, irTypeOf(e.type))
+                out.emitNarrowCast(t, r, e.type)
                 return t
             }
         }

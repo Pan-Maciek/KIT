@@ -33,7 +33,7 @@ internal class AdaptLowering(private val lowerer: FnLowerer, private val out: Fn
         val target = prog.types.nonNull(to)
         val made = if (end == null) dst else out.temp(target)
         if (target is FuncType) emitThunk(made, v, prog.types.nonNull(from) as FuncType, target)
-        else out.emitNarrowCast(made, v, irTypeOf(target))
+        else out.emitNarrowCast(made, v, target)
         if (end != null) {
             out.eMov(dst, made)
             out.emitJmp(end)
