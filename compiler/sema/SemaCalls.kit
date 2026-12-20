@@ -223,7 +223,7 @@ class CallChecker(val body: BodyChecker) {
         val calleeKey = if (fn == null) checker.packages.topKey(c.callee, c.loc) else c.callee
         if (fn == null) {
             val set = checker.topLevel.overloads[calleeKey]
-            if (set != null && set.size() > 1) {
+            if (set.size() > 1) {
                 val cands = ArrayList<Overload>()
                 for (f in set) cands.add(Overload(f, checker.members.paramTypes(f), null))
                 val r = body.genericCall.chooseOverload(body, c.callee, c.loc, c.typeArgs, c.args, cands,

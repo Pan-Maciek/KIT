@@ -1,0 +1,99 @@
+// Compiler-local collection: keys with lists of values in insertion order.
+
+import kit.collection.*
+import kit.core.*
+
+/// Maps each distinct key to a list of values in insertion order.
+///
+/// Keys are kept in first-insertion order and each key's values in the order
+/// they were added. Iteration and `keys()` follow that order.
+class MultiMap<K, V> {
+    private val groups = HashMap<K, ArrayList<V>>()
+    private val keys = ArrayList<K>()
+    private val noValues = ArrayList<V>()
+
+    /// Appends `value` under `key`, creating the key if it is absent.
+    fun add(key: K, value: V) {
+        getOrCreate(key).add(value)
+    }
+
+    /// Appends every value of `values` under `key`, in order.
+    fun addAll(key: K, values: List<V>) {
+        val group = getOrCreate(key)
+        for (i in 0..<values.size()) group.add(values[i])
+    }
+
+    /// The values stored for `key`, or an empty list when `key` is absent.
+    operator fun get(key: K): List<V> {
+        val group = groups[key]
+        if (group != null) return group
+        return noValues
+    }
+
+    /// The values stored for `key`, or null when `key` is absent.
+    fun getOrNull(key: K): List<V>? = groups[key]
+
+    /// The mutable value list for `key`, creating and inserting the key if absent.
+    fun getOrCreate(key: K): ArrayList<V> {
+        val existing = groups[key]
+        if (existing != null) return existing
+        val group = ArrayList<V>()
+        groups[key] = group
+        keys.add(key)
+        return group
+    }
+
+    /// Whether `key` is present, even when its value list is empty.
+    fun containsKey(key: K): Boolean = groups.containsKey(key)
+
+    /// Whether `key` is present. Same as `containsKey(key)`.
+    operator fun contains(key: K): Boolean = containsKey(key)
+
+    /// The number of key/value pairs.
+    fun size(): Int {
+        var count = 0
+        for (key in keys) count += groups[key]!!.size()
+        return count
+    }
+
+    /// The number of distinct keys.
+    fun keyCount(): Int = keys.size()
+
+    /// Whether no keys are present.
+    fun isEmpty(): Boolean = keys.isEmpty()
+
+    /// Whether at least one key is present.
+    fun isNotEmpty(): Boolean = !isEmpty()
+
+    /// The keys in first-insertion order.
+    fun keys(): ArrayList<K> {
+        val out = ArrayList<K>.withCapacity(keys.size())
+        out.addAll(keys)
+        return out
+    }
+
+    /// Every key/value pair: keys in insertion order, each key's values in order.
+    fun entries(): ArrayList<MapEntry<K, V>> {
+        val out = ArrayList<MapEntry<K, V>>()
+        for (key in keys) {
+            val group = groups[key]!!
+            for (i in 0..<group.size()) out.add(MapEntry(key, group[i]))
+        }
+        return out
+    }
+
+    /// Removes `key` and returns its values in order; empty when `key` is absent.
+    fun remove(key: K): ArrayList<V> {
+        val group = groups.remove(key)
+        if (group == null) return ArrayList<V>()
+        val at = keys.indexOf(key)
+        if (at >= 0) keys.removeAt(at)
+        return group
+    }
+
+    /// Removes every key and value.
+    fun clear() {
+        groups.clear()
+        keys.clear()
+    }
+}

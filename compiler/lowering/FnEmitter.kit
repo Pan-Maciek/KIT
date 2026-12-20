@@ -29,7 +29,7 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
     private val isVarReg = HashSet<String>()
     private val tempType = HashMap<String, IrType>()
     private val regTypes = HashMap<String, IrType>()
-    private val freePool = HashMap<IrType, ArrayList<String>>()
+    private val freePool = MultiMap<IrType, String>()
     private val live = ArrayList<String>()
     private val nullsByType = HashMap<IrType, String>()
     private val orderedBlocks = ArrayList<IrBlock>()
@@ -120,11 +120,7 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
     }
 
     internal fun temp(irT: IrType): String {
-        var pool = freePool[irT]
-        if (pool == null) {
-            pool = ArrayList<String>()
-            freePool[irT] = pool
-        }
+        val pool = freePool.getOrCreate(irT)
         val r = if (!pool.isEmpty()) {
             pool.pop()
         } else {
@@ -143,7 +139,7 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
         while (live.size() > mark) {
             val r = live.pop()
             val irT = tempType[r]!!
-            freePool[irT]!!.add(r)
+            freePool.getOrCreate(irT).add(r)
         }
     }
 

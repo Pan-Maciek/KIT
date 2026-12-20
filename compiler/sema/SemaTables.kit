@@ -45,7 +45,7 @@ class TopLevelNames {
     val genericClasses = HashMap<String, ClassDecl>()
     val genericFuns = HashMap<String, FunDecl>()
     // Every top-level function of a name (generic ones as their definitions).
-    val overloads = HashMap<String, ArrayList<FunSym>>()
+    val overloads = MultiMap<String, FunSym>()
 }
 
 // Packages, imports and visibility: every fully qualified top-level name,

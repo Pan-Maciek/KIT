@@ -11,7 +11,7 @@ class OverloadReturnCheck(val checker: Checker, val overloads: OverloadResolutio
 
     fun checkProgram(body: BodyChecker) {
         for (name in checker.topLevel.overloads.keys()) {
-            val set = checker.topLevel.overloads[name]!!
+            val set = checker.topLevel.overloads[name]
             if (set.size() < 2) continue
             val os = ArrayList<Overload>()
             for (f in set) os.add(Overload(f, checker.members.paramTypes(f), null))

@@ -318,6 +318,113 @@ fun tooling_diagnostics_structured() {
     )
 }
 
+private fun toolingIntsText(items: List<Int>): String {
+    val sb = StringBuilder()
+    for (i in 0..<items.size()) {
+        if (i > 0) sb.append(',')
+        sb.append(items[i])
+    }
+    return sb.toString()
+}
+
+@Test
+fun tooling_compiler_collections() {
+    val multi = MultiMap<String, Int>()
+    assertTrue(
+        multi.isEmpty() && !multi.isNotEmpty() && multi.size() == 0 && multi.keyCount() == 0,
+        "empty multimap"
+    )
+    assertTrue(
+        "a" !in multi && !multi.containsKey("a") && multi.getOrNull("a") == null, "missing key"
+    )
+    assertTrue(multi["a"].isEmpty(), "missing key reads empty")
+    multi.add("b", 2)
+    multi.add("a", 1)
+    multi.add("b", 3)
+    val extra = ArrayList<Int>()
+    extra.add(4)
+    extra.add(5)
+    multi.addAll("c", extra)
+    assertThat(joinToString(multi.keys(), ",")).isEqualTo("b,a,c")
+    assertThat(toolingIntsText(multi["b"])).isEqualTo("2,3")
+    assertThat(toolingIntsText(multi["a"])).isEqualTo("1")
+    assertThat(toolingIntsText(multi["c"])).isEqualTo("4,5")
+    assertTrue(multi.size() == 5 && multi.keyCount() == 3, "multimap counts")
+    assertTrue("b" in multi && multi.containsKey("b"), "multimap key")
+    val created = multi.getOrCreate("d")
+    created.add(6)
+    assertTrue("d" in multi && multi.size() == 6 && multi.keyCount() == 4, "getOrCreate")
+    val entries = multi.entries()
+    assertThat(entries.size()).isEqualTo(6)
+    assertThat(entries[0].key).isEqualTo("b")
+    assertThat(entries[0].value).isEqualTo(2)
+    assertThat(entries[5].key).isEqualTo("d")
+    assertThat(entries[5].value).isEqualTo(6)
+    val removed = multi.remove("b")
+    assertThat(toolingIntsText(removed)).isEqualTo("2,3")
+    assertTrue("b" !in multi && multi.size() == 4 && multi.keyCount() == 3, "remove key")
+    assertTrue(multi.remove("missing").isEmpty(), "remove missing")
+    multi.clear()
+    assertTrue(
+        multi.isEmpty() && multi.size() == 0 && multi.keys().isEmpty() && multi.entries().isEmpty(),
+        "clear multimap"
+    )
+
+    val map = IndexMap<String, Int>()
+    assertTrue(map.isEmpty() && !map.isNotEmpty() && map.size() == 0, "empty index map")
+    assertTrue("a" !in map && map.indexOf("a") == -1 && map.valueOf("a") == null, "missing map key")
+    assertThat(map.add("b", 2)).isEqualTo(0)
+    assertTrue(map.put("a", 1) == null, "new put")
+    assertThat(map.add("c", 3)).isEqualTo(2)
+    assertThat(map.indexOf("a")).isEqualTo(1)
+    assertTrue(map.valueOf("b") == 2, "valueOf")
+    assertThat(map.get(2)).isEqualTo(3)
+    assertThat(map.keyAt(1)).isEqualTo("a")
+    assertTrue(map.put("a", 10) == 1, "replace returns old value")
+    assertTrue(map.valueOf("a") == 10 && map.indexOf("a") == 1, "replace keeps index")
+    assertThat(joinToString(map.keys(), ",")).isEqualTo("b,a,c")
+    assertThat(toolingIntsText(map.toList())).isEqualTo("2,10,3")
+    val mapEntries = map.entries()
+    assertThat(mapEntries.size()).isEqualTo(3)
+    assertThat(mapEntries[1].key).isEqualTo("a")
+    assertThat(mapEntries[1].value).isEqualTo(10)
+    var createdCount = 0
+    assertThat(map.getOrAdd("a") {
+        createdCount++
+        99
+    }).isEqualTo(1)
+    assertThat(createdCount).isEqualTo(0)
+    assertThat(map.getOrAdd("d") {
+        createdCount++
+        4
+    }).isEqualTo(3)
+    assertThat(createdCount).isEqualTo(1)
+    assertThat(map.getOrPut("d") {
+        createdCount++
+        5
+    }).isEqualTo(4)
+    assertThat(createdCount).isEqualTo(1)
+    assertThat(map.getOrPut("e") {
+        createdCount++
+        5
+    }).isEqualTo(5)
+    assertThat(createdCount).isEqualTo(2)
+    assertThat(joinToString(map.keys(), ",")).isEqualTo("b,a,c,d,e")
+    assertTrue(map.remove("a") == 10, "remove map value")
+    assertTrue("a" !in map && map.indexOf("a") == -1 && map.valueOf("a") == null, "remove map key")
+    assertThat(map.indexOf("b")).isEqualTo(0)
+    assertThat(map.indexOf("c")).isEqualTo(1)
+    assertThat(map.keyAt(1)).isEqualTo("c")
+    assertThat(toolingIntsText(map.toList())).isEqualTo("2,3,4,5")
+    assertThat(joinToString(map.keys(), ",")).isEqualTo("b,c,d,e")
+    assertTrue(map.remove("missing") == null, "remove missing map key")
+    map.clear()
+    assertTrue(
+        map.isEmpty() && map.size() == 0 && map.keys().isEmpty() && map.entries().isEmpty(),
+        "clear map"
+    )
+}
+
 @Test
 fun tooling_parser_recovery() {
     // A member still being typed keeps its receiver, which the checker types.

@@ -10,7 +10,7 @@ private class LiveFunctions(val img: ImgImage) {
 
     val globals = HashMap<String, ImgGlobal>()
     val liveGlobals = HashSet<String>()
-    val targets = HashMap<String, ArrayList<Int>>()
+    val targets = MultiMap<String, Int>()
     val slots = HashSet<String>()
 
     // Keep overloads together. A call may omit the signature, and a generic
@@ -27,18 +27,11 @@ private class LiveFunctions(val img: ImgImage) {
         if (i < 0) return
         val kind = img.functions[i].meta.kind
         if (kind == GeneratedKind.TraitGetter || kind == GeneratedKind.TraitSetter) slots.add(slot)
-        val list = targets[slot]
-        if (list != null) list.add(i)
-        else {
-            val first = ArrayList<Int>()
-            first.add(i)
-            targets[slot] = first
-        }
+        targets.add(slot, i)
     }
 
     fun markSlot(slot: String) {
-        val impls = targets[slot] ?: return
-        for (i in impls) markIndex(i)
+        for (i in targets[slot]) markIndex(i)
     }
 
     fun mark(ref: String) {

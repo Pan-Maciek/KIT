@@ -264,11 +264,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
 
     private fun declareTopFun(fd: FunDecl, generic: Boolean, overloaded: Boolean) {
         val fn = if (generic) checker.instantiation.declareGenericDef(fd, null) else declareFun(fd, null, "", false)
-        var set = checker.topLevel.overloads[fd.name]
-        if (set == null) {
-            set = ArrayList<FunSym>()
-            checker.topLevel.overloads[fd.name] = set
-        }
+        val set = checker.topLevel.overloads.getOrCreate(fd.name)
         if (overloaded) {
             if (simpleNameOf(fd.name) == "main") checker.error(fd.loc, "conflicting overloads: 'main' cannot be overloaded")
             val key = checker.members.sigKey(checker.members.paramTypes(fn), fn.ownTypeParams)

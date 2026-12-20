@@ -1,12 +1,17 @@
-// Compiler-local collection: keys with dense Int indices and stored values.
+// Compiler-local collection: insertion-ordered map with dense Int indices.
 
 import kit.collection.*
 import kit.core.*
 
-/// Assigns each distinct key a dense Int index in first-insertion order and
-/// stores one value per key.
+/// An insertion-ordered map: each distinct key gets a dense Int index in
+/// first-insertion order and stores one value.
+///
+/// `get(index)` and `keyAt(index)` address entries by their dense index;
+/// `valueOf(key)` and `put(key, value)` address them by key. Updating a key
+/// keeps its position; removing one shifts later indices down.
 class IndexMap<K, V> {
     private val indices = HashMap<K, Int>()
+    private val keys = ArrayList<K>()
     private val values = ArrayList<V>()
 
     /// The index of `key`, or -1 when `key` is not in the map.
@@ -15,14 +20,41 @@ class IndexMap<K, V> {
     /// Whether `key` is in the map.
     operator fun contains(key: K): Boolean = indices.containsKey(key)
 
+    /// The value stored for `key`, or null when `key` is absent.
+    fun valueOf(key: K): V? {
+        val index = indices[key]
+        if (index == null) return null
+        return values[index]
+    }
+
+    /// The key at `index`. Fails with IndexOutOfBoundsException when out of range.
+    fun keyAt(index: Int): K {
+        if (index !in 0..<keys.size()) indexOutOfBounds(index, keys.size())
+        return keys[index]
+    }
+
     /// Adds a new key and its value, returning the key's index. Fails with
     /// IllegalArgumentException when `key` is already present.
     fun add(key: K, value: V): Int {
         require(key !in indices, "duplicate index map key")
         val index = values.size()
         indices[key] = index
+        keys.add(key)
         values.add(value)
         return index
+    }
+
+    /// Stores `value` under `key`. An existing key keeps its index and returns
+    /// its previous value; a new key is appended and returns null.
+    fun put(key: K, value: V): V? {
+        val existing = indices[key]
+        if (existing != null) {
+            val old = values[existing]
+            values[existing] = value
+            return old
+        }
+        add(key, value)
+        return null
     }
 
     /// Returns the index of `key`, calling `create` and storing its value only
@@ -33,14 +65,36 @@ class IndexMap<K, V> {
         val value = create()
         val index = values.size()
         indices[key] = index
+        keys.add(key)
         values.add(value)
         return index
+    }
+
+    /// Returns the value stored for `key`, calling `create` and storing its
+    /// value only when `key` is absent.
+    fun getOrPut(key: K, create: () -> V): V {
+        val existing = indices[key]
+        if (existing != null) return values[existing]
+        val value = create()
+        add(key, value)
+        return value
     }
 
     /// The value at `index`. Fails with IndexOutOfBoundsException when out of range.
     operator fun get(index: Int): V {
         if (index !in 0..<values.size()) indexOutOfBounds(index, values.size())
         return values[index]
+    }
+
+    /// Removes `key` and returns its value, or null when absent. Later keys
+    /// keep their relative order and get shifted indices.
+    fun remove(key: K): V? {
+        val index = indices[key] ?: return null
+        val old = values.removeAt(index)
+        keys.removeAt(index)
+        indices.remove(key)
+        for (i in index..<keys.size()) indices[keys[i]] = i
+        return old
     }
 
     /// The number of entries.
@@ -52,6 +106,13 @@ class IndexMap<K, V> {
     /// Whether the map has at least one entry.
     fun isNotEmpty(): Boolean = !isEmpty()
 
+    /// The keys in index order.
+    fun keys(): ArrayList<K> {
+        val out = ArrayList<K>.withCapacity(keys.size())
+        out.addAll(keys)
+        return out
+    }
+
     /// The values in index order.
     fun toList(): ArrayList<V> {
         val out = ArrayList<V>.withCapacity(values.size())
@@ -59,9 +120,17 @@ class IndexMap<K, V> {
         return out
     }
 
+    /// Every key/value pair in index order.
+    fun entries(): ArrayList<MapEntry<K, V>> {
+        val out = ArrayList<MapEntry<K, V>>()
+        for (i in 0..<keys.size()) out.add(MapEntry(keys[i], values[i]))
+        return out
+    }
+
     /// Removes every entry.
     fun clear() {
         indices.clear()
+        keys.clear()
         values.clear()
     }
 }

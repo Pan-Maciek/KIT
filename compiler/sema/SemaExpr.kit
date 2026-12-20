@@ -573,7 +573,8 @@ class ExprChecker(val body: BodyChecker) {
     private fun concatCall(parts: ArrayList<Expr>): Expr {
         var fn: FunSym? = null
         val name = "concatStrings" + stringOf(parts.size())
-        val set = checker.topLevel.overloads["kit.core." + name] ?: checker.topLevel.overloads[name]
+        val set = checker.topLevel.overloads.getOrNull("kit.core." + name)
+            ?: checker.topLevel.overloads.getOrNull(name)
         if (set != null) {
             for (f in set) if (prog.isStdlib(f.fileId) && f.params.size() == parts.size()) fn = f
         }
@@ -624,7 +625,8 @@ class ExprChecker(val body: BodyChecker) {
     // `stringOf(p)`: std overloads it for every primitive type.
     private fun conversionCall(p: Expr): Expr? {
         var fn: FunSym? = null
-        val set = checker.topLevel.overloads["kit.core.stringOf"] ?: checker.topLevel.overloads["stringOf"]
+        val set = checker.topLevel.overloads.getOrNull("kit.core.stringOf")
+            ?: checker.topLevel.overloads.getOrNull("stringOf")
         if (set != null) {
             for (f in set) if (prog.isStdlib(f.fileId) && f.params[0].type === p.type) fn = f
         }
