@@ -417,9 +417,10 @@ fields, and its length is fixed when the object is allocated. Stage 1A of
   `field.array.len`, `field.array.load.T` and `field.array.store.T` on the object: `field.load`, `field.store` and
   `ref.field` of the field itself are rejected, so the "array" is never a value of its own.
 
-`String` is declared as the single inline `ref<ImmutableArray<u8>>` field (`std/kit/core/String.kit` builds it with
-`internal constructor fun`s). A mutable `ref<Array<u8>>` inline field and the legacy two-field
-`(bytes, length)` layout are both rejected.
+`String` is declared as a cached `u64` hash field followed by the single inline `ref<ImmutableArray<u8>>` field
+(`std/kit/core/String.kit` builds it with `internal constructor fun`s). A single inline `ref<ImmutableArray<u8>>`
+is still accepted by the verifier for legacy synthetic IR fixtures; a mutable `ref<Array<u8>>` inline field and
+the legacy two-field `(bytes, length)` layout are both rejected.
 
 ## Structs and byrefs
 

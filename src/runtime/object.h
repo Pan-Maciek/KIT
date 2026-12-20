@@ -258,19 +258,23 @@ struct ClosureObject : Object {
 };
 static_assert(sizeof(ClosureObject) == kClosureDataOffset);
 
-// String is a class with a single `private inline val` u8 array (docs/design/inline-fields.md): one object, no
-// references, no trailing NUL.
+// String is a class with a cached 64-bit hash and a single `private inline val` u8 array
+// (docs/design/inline-fields.md): one object, no references, no trailing NUL.
 //   +0   header
-//   +8   u32 byte_length
-//   +12  u8 bytes[byte_length]   (padded to 8)
-inline constexpr uint32_t kStringLengthOffset = 8;  // a String's `inline_len_off`
-inline constexpr uint32_t kStringDataOffset = 12;    // a String's `base_size`
+//   +8   u64 cached_hash
+//   +16  u32 byte_length
+//   +20  u8 bytes[byte_length]   (padded to 8)
+inline constexpr uint32_t kStringLengthOffset = 16;  // a String's `inline_len_off`
+inline constexpr uint32_t kStringDataOffset = 20;    // a String's `base_size`
 struct StringObject : Object {
+  uint64_t cached_hash;
   uint32_t byte_length;
   const std::byte* data() const { return bytes() + kStringDataOffset; }
   std::string_view view() const { return {reinterpret_cast<const char*>(data()), byte_length}; }
 };
-static_assert(sizeof(Object) == kStringLengthOffset && kStringDataOffset == kStringLengthOffset + sizeof(uint32_t));
+static_assert(sizeof(Object) == 8 && kStringLengthOffset == sizeof(Object) + sizeof(uint64_t) &&
+              kStringDataOffset == kStringLengthOffset + sizeof(uint32_t) &&
+              sizeof(StringObject) == align8(kStringDataOffset));
 
 // Size in bytes of an element / field of storage type `t`. An optional value is
 // a presence byte and the payload, which starts at half the size.

@@ -104,8 +104,12 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
         val lit = decl.body as? ObjectLitExpr ?: return null
         if (lit.cls !== owner || lit.inlineKind != InlineInit.SizedInit) return null
         val field = lit.inlineField ?: return null
-        if (lit.fields.size() != 1 || !lit.traits.isEmpty() || !lit.defaultProps.isEmpty() ||
-            !lit.defaultInits.isEmpty() || lit.inlineArgs.size() != 2) return null
+        // Keep String.create's in-place fast path when only String's cachedHash defaults to literal 0.
+        val defaultsOk =
+            (lit.defaultProps.isEmpty() && lit.defaultInits.isEmpty()) ||
+            (owner === prog.stringClass && lit.defaultProps.size() == 1 && lit.defaultInits.size() == 1 &&
+                lit.defaultProps[0].name == "cachedHash" && isZeroIntLit(lit.defaultInits[0]))
+        if (lit.fields.size() != 1 || !lit.traits.isEmpty() || !defaultsOk || lit.inlineArgs.size() != 2) return null
         val lenArg = lit.inlineArgs[0] as? NameExpr ?: return null
         val initArg = lit.inlineArgs[1] as? NameExpr ?: return null
         if (lenArg.sym !== fn.params[0] || initArg.sym !== fn.params[1]) return null

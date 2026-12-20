@@ -15,6 +15,7 @@ private fun isAsciiSpace(b: Int): Boolean = b == 32 || (b in 9..13)
 /// An immutable UTF-8 string. `s.length` is its byte count (not its character
 /// count), and bytes are indexed with `byteAt(index)`.
 class String : Comparable<String> {
+    private var cachedHash: ULong = 0uL
     private inline val data: ImmutableArray<UByte>
 
     // A String of `len` bytes of `src` from `from`.
@@ -187,10 +188,13 @@ class String : Comparable<String> {
         return data.size.compareTo(other.data.size)
     }
 
-    /// The FNV-1a hash of the UTF-8 bytes.
+    /// The FNV-1a hash of the UTF-8 bytes, cached on first call.
     override fun hashCode(): ULong {
+        val cached = cachedHash
+        if (cached != 0uL) return cached
         var h = Fnv1a64.offset
         for (i in 0..<data.size) h = Fnv1a64.step(h, data[i])
+        cachedHash = h
         return h
     }
 

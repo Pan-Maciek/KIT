@@ -105,14 +105,12 @@ All operations compile against `this` at compile-time offsets:
 
 ## 5. Open questions
 
-1. **Should `String` carry a cached hash?** Three layouts were considered:
-   - No extra field (`len@8, data@12`): 16 B for 0-4 byte strings and 24 B for 5-12. The smallest footprint; best
-     when most strings are never hashed. This is the shipped layout.
-   - A 32-bit flags or hash word (`len@8, flags@12, data@16`): 16 B when empty, 24 B for 1-8 bytes, an 8-byte-aligned
-     payload (good for SWAR and SIMD), and room for an ASCII flag.
-   - A `private var cachedHash: ULong` (`hash@8, len@16, data@20`): 24 B for 0-4 bytes. It matches the 64-bit
-     `hashCode()` and speeds up `HashMap<String, V>`, at +8 B per string. A racy 64-bit cache write is safe on
-     x86-64, where aligned 64-bit stores are atomic.
+1. **Should `String` carry a cached hash?** Decided: **shipped** with a `private var cachedHash: ULong = 0uL`
+   (`hash@8, len@16, data@20`, 24 B for 0-4 B strings). It matches the 64-bit `hashCode()` and speeds up
+   `HashMap<String, V>` at +8 B per string (`0uL` means uncomputed; aligned 64-bit cache stores are atomic on
+   x86-64). Previously shipped without a hash field (`len@8, data@12`, 16 B for 0-4 B strings); a 32-bit
+   flags/hash word (`len@8, flags@12, data@16`) was rejected because it would not cache the full 64-bit FNV-1a
+   `hashCode()`.
 2. **Fixed-size owned components: `inline val x: FinalClass` or non-copyable `struct`?**
    - `inline val` on a class embeds existing classes (`ArrayList`, `StringBuilder`, `HashMap`) without duplicating
      types, at the cost of `byref` specializations and enforcing non-escaping `this`.
