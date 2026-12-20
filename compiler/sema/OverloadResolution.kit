@@ -3,15 +3,14 @@
 import kit.collection.*
 import kit.core.*
 
-class OverloadResolution(val checker: Checker) {
-    private val tc: TypeContext = checker.prog.types
+// One binding environment per candidate, shared across all its arguments.
+private class OverloadMatcher(val checker: Checker, val own: ArrayList<TypeParamSym>) : TypeMatcher {
+    private val tc = checker.prog.types
+    private val bind = HashMap<TypeParamSym, SemType>()
 
-    // Whether a parameter of type `pattern` accepts `actual`; `own` are the
-    // type parameters being inferred, with their bindings in `bind`.
-    private fun accepts(
-        pattern: SemType, actual: SemType, own: ArrayList<TypeParamSym>,
-        bind: HashMap<TypeParamSym, SemType>, top: Boolean
-    ): Boolean {
+    override fun match(pattern: SemType, actual: SemType): Boolean = accepts(pattern, actual, false)
+
+    fun accepts(pattern: SemType, actual: SemType, top: Boolean): Boolean {
         if (actual.isError() || actual.isNothing()) return true
         if (top && (checker.boxes(actual, pattern) || checker.adapts(actual, pattern))) return true
         if (pattern is ParamType) {
@@ -25,90 +24,69 @@ class OverloadResolution(val checker: Checker) {
                 if (prior != null) return a === prior || (top && checker.assignable(a, prior))
                 bind[pattern.tp] = a
                 val bound = pattern.tp.bound
-                return bound == null || accepts(bound, a, own, bind, true)
+                return bound == null || accepts(bound, a, true)
             }
         }
-        if (!mentions(pattern, own)) return if (top) checker.assignable(actual, pattern) else actual === pattern
+        if (!mentionsTypeParams(pattern, own)) return if (top) checker.assignable(actual, pattern) else actual === pattern
         if (actual.nullable && !pattern.nullable) return false
         val a = tc.nonNull(actual)
-        if (pattern is ArrayType) {
-            if (a !is ArrayType) return false
-            val view = top && pattern.arrayKind == ArrayKind.ReadOnly
-            return (view || a.arrayKind == pattern.arrayKind) && accepts(pattern.elem, a.elem, own, bind, false)
-        }
-        if (pattern is FuncType) {
-            if (a !is FuncType || a.params.size() != pattern.params.size()) return false
-            val pe = pattern.errors
-            val ae = a.errors
-            if (pe == null) {
-                if (ae != null && !(top && isEmptyErrorSet(ae))) return false
-            } else if (ae == null) {
-                if (!top) return false  // else: adapted
-            } else if (!mentionsErrors(pe, own) && !checker.assignable(ae, pe)) {
-                return false
-            }
-            for (i in 0..<a.params.size())
-                if (!accepts(pattern.params[i], a.params[i], own, bind, false)) return false
-            return accepts(pattern.ret, a.ret, own, bind, false)
-        }
-        if (pattern is StructType) {
-            // A generic struct matches an instance of itself, argument by argument.
-            val ac = (a as? StructType)?.cls ?: return false
-            val def = pattern.cls.genericDef
-            if (def == null || ac.genericDef !== def) return false
-            for (i in 0..<ac.typeArgs.size())
-                if (!accepts(pattern.cls.typeArgs[i], ac.typeArgs[i], own, bind, false)) return false
-            return true
-        }
         if (pattern is ClassType) {
             // An error set that mentions an error parameter takes any error set.
             if (mentionsErrors(pattern, own)) return isErrorType(a)
             val ac = checker.classOf(a) ?: return false
-            val supers = checker.superClasses(ac)
-            for (s in supers) {
-                val sd = s.genericDef
-                if (sd == null || sd !== pattern.cls.genericDef) continue
-                for (i in 0..<s.typeArgs.size())
-                    if (!accepts(pattern.cls.typeArgs[i], s.typeArgs[i], own, bind, false)) return false
-                return true
+            for (s in checker.superClasses(ac)) {
+                if (sameDefinition(pattern.cls, s)) return matchTypes(pattern.cls.typeArgs, s.typeArgs)
             }
+            return false
         }
-        return false
+        return matchShape(pattern, a, top)
     }
 
-    private fun mentionsErrors(t: SemType, own: ArrayList<TypeParamSym>): Boolean {
-        if (t !is ClassType) return false
-        for (p in t.errorParams) for (tp in own) if (tp === p) return true
-        return false
-    }
+    override fun sameDefinition(pattern: ClassSym, actual: ClassSym): Boolean =
+        pattern.genericDef != null && actual.genericDef === pattern.genericDef
 
-    fun mentions(t: SemType, own: ArrayList<TypeParamSym>): Boolean {
-        if (own.isEmpty()) return false
-        if (t is ParamType) {
-            for (tp in own) if (tp === t.tp) return true
-        } else if (t is ArrayType) {
-            return mentions(t.elem, own)
-        } else if (t is ClassType) {
-            if (mentionsErrors(t, own)) return true
-            for (a in t.cls.typeArgs) if (mentions(a, own)) return true
-        } else if (t is StructType) {
-            for (a in t.cls.typeArgs) if (mentions(a, own)) return true
-        } else if (t is FuncType) {
-            for (p in t.params) if (mentions(p, own)) return true
-            val e = t.errors
-            if (e != null && mentionsErrors(e, own)) return true
-            return mentions(t.ret, own)
-        }
-        return false
+    override fun matchErrors(pattern: SemType?, actual: SemType?, adapt: Boolean): Boolean {
+        if (pattern == null) return actual == null || (adapt && isEmptyErrorSet(actual))
+        if (actual == null) return adapt
+        return mentionsErrors(pattern, own) || checker.assignable(actual, pattern)
     }
+}
+
+private fun mentionsErrors(t: SemType, own: ArrayList<TypeParamSym>): Boolean {
+    if (t !is ClassType) return false
+    for (p in t.errorParams) for (tp in own) if (tp === p) return true
+    return false
+}
+
+internal fun mentionsTypeParams(t: SemType, own: ArrayList<TypeParamSym>): Boolean {
+    if (own.isEmpty()) return false
+    if (t is ParamType) {
+        for (tp in own) if (tp === t.tp) return true
+    } else if (t is ArrayType) {
+        return mentionsTypeParams(t.elem, own)
+    } else if (t is ClassType) {
+        if (mentionsErrors(t, own)) return true
+        for (a in t.cls.typeArgs) if (mentionsTypeParams(a, own)) return true
+    } else if (t is StructType) {
+        for (a in t.cls.typeArgs) if (mentionsTypeParams(a, own)) return true
+    } else if (t is FuncType) {
+        for (p in t.params) if (mentionsTypeParams(p, own)) return true
+        val e = t.errors
+        if (e != null && mentionsErrors(e, own)) return true
+        return mentionsTypeParams(t.ret, own)
+    }
+    return false
+}
+
+class OverloadResolution(val checker: Checker) {
+    private val tc = checker.prog.types
 
     fun applicable(o: Overload, args: ArrayList<Expr>, done: ArrayList<Boolean>): Boolean {
-        val own = o.fn.ownTypeParams
-        val bind = HashMap<TypeParamSym, SemType>()
+        val matcher = OverloadMatcher(checker, o.fn.ownTypeParams)
         for (i in 0..<args.size()) {
             val a = args[i]
             if (done[i]) {
-                if (!accepts(o.params[i], a.type, own, bind, true)) return false
+                if (!matcher.accepts(o.params[i], a.type, true)) return false
             } else {
                 // A lambda not checked yet.
                 val p = tc.nonNull(o.params[i])
@@ -125,9 +103,9 @@ class OverloadResolution(val checker: Checker) {
 
     // Whether `b` accepts everything `a`'s parameters are declared to take.
     fun fits(a: Overload, b: Overload): Boolean {
-        val bind = HashMap<TypeParamSym, SemType>()
+        val matcher = OverloadMatcher(checker, b.fn.ownTypeParams)
         for (i in 0..<a.params.size())
-            if (!accepts(b.params[i], a.params[i], b.fn.ownTypeParams, bind, true)) return false
+            if (!matcher.accepts(b.params[i], a.params[i], true)) return false
         return true
     }
 

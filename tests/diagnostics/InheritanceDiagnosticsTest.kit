@@ -149,3 +149,27 @@ fun inheritanceAndCastErrors() {
     assertRejects("class A\nfun f(x: Int) = x is A", "requires a reference operand")
     assertRejects("class A\nfun f(x: A) = x as Int", "A is never Int")
 }
+
+@Test
+fun typeTestStructArguments() {
+    val decls = "struct Wrapped<T>(val value: T)\n" +
+        "sealed trait Result<T>\n" +
+        "class Hit<T> : Result<Wrapped<T>>\n" +
+        "class Miss<T> : Result<T>\n"
+    // Hit<Int> is possible even if no code explicitly constructs it.
+    assertRejects(
+        decls + "fun f(x: Result<Wrapped<Int>>): Int = when (x) { is Miss -> 1 }",
+        "'when' expression must be exhaustive"
+    )
+    assertRejects(
+        decls + "struct Other<T>(val value: T)\n" +
+            "fun f(x: Result<Other<Int>>): Boolean = x is Hit",
+        "the type arguments of 'Hit' do not fit"
+    )
+    assertRejects(
+        decls + "struct Both<A, B>(val a: A, val b: B)\n" +
+            "class Repeated<T> : Result<Both<T, T>>\n" +
+            "fun f(x: Result<Both<Int, String>>): Boolean = x is Repeated",
+        "the type arguments of 'Repeated' do not fit"
+    )
+}

@@ -228,7 +228,7 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
             val a = args[i]
             var common: SemType? = cands[0].params[i]
             for (o in cands) if (o.params[i] !== cands[0].params[i] ||
-                overloads.mentions(o.params[i], o.fn.ownTypeParams))
+                mentionsTypeParams(o.params[i], o.fn.ownTypeParams))
                 common = null
             val check = !(a is LambdaExpr) || common != null
             if (check) body.checkExpr(a, common)

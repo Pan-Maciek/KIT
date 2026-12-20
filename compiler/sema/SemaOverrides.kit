@@ -22,6 +22,7 @@ class OverrideRules(val checker: Checker) {
                 "number of type parameters")
             return
         }
+        val matcher = SignatureMatcher(own, theirs)
         for (i in 0..<own.size()) {
             if (own[i].isError != theirs[i].isError) {
                 checker.error(subFn.decl!!.loc, "type parameter '${own[i].name}' of '${subFn.name}' and " +
@@ -30,7 +31,7 @@ class OverrideRules(val checker: Checker) {
             }
             val a = own[i].bound
             val b = theirs[i].bound
-            val same = if (a == null || b == null) a == null && b == null else sameTypeUnder(a, own, b, theirs)
+            val same = if (a == null || b == null) a == null && b == null else matcher.match(a, b)
             if (!same) {
                 checker.error(subFn.decl!!.loc,
                     "type parameter '${own[i].name}' of '${subFn.name}' needs the bound of " +
@@ -39,7 +40,7 @@ class OverrideRules(val checker: Checker) {
         }
         for (i in 0..<subFn.params.size()) {
             val want = baseFn.params[i].type
-            if (!sameTypeUnder(subFn.params[i].type, own, want, theirs)) {
+            if (!matcher.match(subFn.params[i].type, want)) {
                 checker.error(subFn.params[i].loc, if (isErasedSet(want)) "'${baseName}.${baseFn.name}' takes the " +
                     "error set of a type argument here, which a concrete error type cannot override yet"
                     else "parameter type mismatch in override '${shownName(subFn)}'")
@@ -50,7 +51,7 @@ class OverrideRules(val checker: Checker) {
         val br = baseFn.ret
         if (sr == null && br != null) {
             subFn.ret = checker.instantiation.subst(br, theirs, subFn.ownTypeArgs, subFn.decl!!.loc)
-        } else if (sr != null && br != null && !sameTypeUnder(sr, own, br, theirs)) {
+        } else if (sr != null && br != null && !matcher.match(sr, br)) {
             checker.error(subFn.decl!!.loc, if (isErasedSet(br)) "'${baseName}.${baseFn.name}' returns the error set " +
                 "of a type argument, which a concrete error type cannot override yet"
                 else "return type of '${subFn.name}' is ${sr.name()}, expected ${br.name()}")

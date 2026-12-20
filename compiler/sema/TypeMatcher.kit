@@ -1,0 +1,99 @@
+// Structural matching of resolved types. Each operation handles its own parameters,
+// nullability and error sets before descending into corresponding children.
+
+import kit.collection.*
+import kit.core.*
+
+internal trait TypeMatcher {
+    // Recursion always returns to the operation's rules for a nested type.
+    fun match(pattern: SemType, actual: SemType): Boolean
+
+    fun sameDefinition(pattern: ClassSym, actual: ClassSym): Boolean
+
+    fun matchErrors(pattern: SemType?, actual: SemType?, adapt: Boolean): Boolean
+
+    final fun matchTypes(pattern: ArrayList<SemType>, actual: ArrayList<SemType>): Boolean {
+        if (pattern.size() != actual.size()) return false
+        for (i in 0..<pattern.size()) if (!match(pattern[i], actual[i])) return false
+        return true
+    }
+
+    final fun matchInstance(pattern: ClassSym, actual: ClassSym): Boolean =
+        sameDefinition(pattern, actual) && matchTypes(pattern.typeArgs, actual.typeArgs)
+
+    // Only the outermost argument of an overload candidate permits an array
+    // view or a function adaptation. Nested matches start fresh through match().
+    final fun matchShape(pattern: SemType, actual: SemType, adapt: Boolean): Boolean = when (pattern) {
+        is ArrayType -> actual is ArrayType &&
+            (pattern.arrayKind == actual.arrayKind || (adapt && pattern.arrayKind == ArrayKind.ReadOnly)) &&
+            match(pattern.elem, actual.elem)
+        is FuncType -> actual is FuncType && pattern.params.size() == actual.params.size() &&
+            matchErrors(pattern.errors, actual.errors, adapt) &&
+            matchTypes(pattern.params, actual.params) && match(pattern.ret, actual.ret)
+        is ClassType -> actual is ClassType && matchInstance(pattern.cls, actual.cls)
+        is StructType -> actual is StructType && matchInstance(pattern.cls, actual.cls)
+        is ParamType, is SimpleType, is RangeType, is WidthType -> pattern === actual
+    }
+}
+
+// Generic method parameters correspond by position. Other symbols retain their identity.
+internal class SignatureMatcher(val own: ArrayList<TypeParamSym>, val theirs: ArrayList<TypeParamSym>) : TypeMatcher {
+    override fun match(pattern: SemType, actual: SemType): Boolean {
+        if (pattern === actual) return true
+        if (pattern.nullable != actual.nullable) return false
+        if (pattern is ParamType) {
+            if (actual !is ParamType) return false
+            for (i in 0..<own.size()) {
+                if (own[i] === pattern.tp) return i < theirs.size() && theirs[i] === actual.tp
+            }
+            return pattern.tp === actual.tp
+        }
+        if (pattern is ClassType && actual is ClassType && (pattern.errors != null || actual.errors != null)) {
+            // A set in an error parameter's place is not the class it holds.
+            if (pattern.errorParams.isEmpty() && actual.errorParams.isEmpty()) return false
+            return sameErrors(pattern, actual)
+        }
+        return matchShape(pattern, actual, false)
+    }
+
+    override fun sameDefinition(pattern: ClassSym, actual: ClassSym): Boolean =
+        (pattern === actual && pattern.typeArgs.isEmpty()) ||
+            (pattern.genericTemplate != null && pattern.genericTemplate === actual.genericTemplate)
+
+    override fun matchErrors(pattern: SemType?, actual: SemType?, adapt: Boolean): Boolean {
+        if (pattern == null || actual == null) return pattern == null && actual == null
+        return sameErrors(pattern as ClassType, actual as ClassType)
+    }
+
+    // Whether `a` and `b` are the same errors, however written: one class, or a set
+    // of just it.
+    private fun sameErrors(a: ClassType, b: ClassType): Boolean {
+        val ae = a.errors
+        val be = b.errors
+        val x = if (ae != null) ae.size() else 1
+        val y = if (be != null) be.size() else 1
+        if (x != y || a.errorParams.size() != b.errorParams.size()) return false
+        for (i in 0..<x) if ((if (ae != null) ae[i] else a.cls) !== (if (be != null) be[i] else b.cls)) return false
+        for (p in a.errorParams) {
+            var want = p
+            for (i in 0..<own.size()) if (own[i] === p && i < theirs.size()) want = theirs[i]
+            var found = false
+            for (q in b.errorParams) if (q === want) found = true
+            if (!found) return false
+        }
+        return true
+    }
+}
+
+fun sameTypeUnder(a: SemType, ags: ArrayList<TypeParamSym>, b: SemType, bs: ArrayList<TypeParamSym>): Boolean =
+    a === b || SignatureMatcher(ags, bs).match(a, b)
+
+// Whether `a` and `b` take the same parameters. Generic methods' own type parameters match by position.
+fun sameParams(a: FunSym, b: FunSym): Boolean {
+    val own = a.ownTypeParams
+    if (own.size() != b.ownTypeParams.size() || a.params.size() != b.params.size()) return false
+    for (i in 0..<a.params.size()) {
+        if (!sameTypeUnder(a.params[i].type, own, b.params[i].type, b.ownTypeParams)) return false
+    }
+    return true
+}

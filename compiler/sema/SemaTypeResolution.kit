@@ -22,6 +22,40 @@ internal fun constrainedWidth(name: String): Int {
     return if (width >= 64 || width == 8 || width == 16 || width == 32) 0 else width
 }
 
+private fun templateOf(c: ClassSym): ClassSym = c.genericDef ?: c
+
+// Infer the arguments of a type test from the subject's shared supertypes.
+// A repeated parameter must denote exactly the same interned type.
+private class TestTypeMatcher(val tc: TypeContext, val binds: HashMap<TypeParamSym, SemType>) : TypeMatcher {
+    private fun bind(tp: TypeParamSym, value: SemType): Boolean {
+        val prev = binds[tp]
+        if (prev != null) return prev === value
+        binds[tp] = value
+        return true
+    }
+
+    override fun match(pattern: SemType, actual: SemType): Boolean {
+        if (pattern is ParamType) {
+            if (pattern.nullable && !actual.nullable) return false
+            return bind(pattern.tp, if (pattern.nullable) tc.nonNull(actual) else actual)
+        }
+        if (pattern.nullable != actual.nullable) return false
+        if (pattern is ClassType && actual is ClassType) {
+            if (isLoneErrorParam(pattern)) return bind(pattern.errorParams[0], actual)
+            if (pattern.errors != null || actual.errors != null) return pattern === actual
+        }
+        return matchShape(pattern, actual, false)
+    }
+
+    override fun sameDefinition(pattern: ClassSym, actual: ClassSym): Boolean =
+        templateOf(pattern) === templateOf(actual)
+
+    override fun matchErrors(pattern: SemType?, actual: SemType?, adapt: Boolean): Boolean {
+        if (pattern == null || actual == null) return pattern == null && actual == null
+        return match(pattern, actual)
+    }
+}
+
 class TypeResolution(val checker: Checker) {
     private val prog: Program = checker.prog
     private val tc: TypeContext = checker.prog.types
@@ -91,9 +125,6 @@ class TypeResolution(val checker: Checker) {
         testSubject = savedSubject
         return t
     }
-
-    // The generic definition of an instance (or the class itself).
-    private fun templateOf(c: ClassSym): ClassSym = c.genericDef ?: c
 
     // The type arguments of generic class `gtpl` for a type test on a subject
     // of type `subject`, as Kotlin infers them: `x is Fail` with x: Outcome<T>
@@ -179,66 +210,20 @@ class TypeResolution(val checker: Checker) {
     // arguments are written in its own parameters) against those of class `act`,
     // binding the parameters in `binds`. False if a shared supertype does not fit.
     fun bindFromSupertypes(pat: ClassSym, act: ClassSym, binds: HashMap<TypeParamSym, SemType>): Boolean {
+        val matcher = TestTypeMatcher(tc, binds)
         var fits = true
         for (g in checker.superClasses(pat)) {
             if (g === prog.anyClass) continue
             for (sc in checker.superClasses(act)) {
                 if (templateOf(g) !== templateOf(sc)) continue
+                // Keep collecting bindings after a mismatch. Erased error arguments
+                // can still be determined by a different argument of this supertype.
                 for (i in 0..<g.typeArgs.size()) {
-                    if (!matchTypeArg(g.typeArgs[i], sc.typeArgs[i], binds)) fits = false
+                    if (!matcher.match(g.typeArgs[i], sc.typeArgs[i])) fits = false
                 }
             }
         }
         return fits
-    }
-
-    // Whether `act` (a type argument of the subject's class) is `pat` (written in
-    // a generic definition's parameters) with each parameter bound in `binds` to
-    // what `act` has in its place. A parameter bound twice must bind the same type.
-    private fun matchTypeArg(pat: SemType, act: SemType, binds: HashMap<TypeParamSym, SemType>): Boolean {
-        if (pat is ParamType) {
-            if (pat.nullable && !act.nullable) return false
-            val v = if (pat.nullable) tc.nonNull(act) else act
-            val prev = binds[pat.tp]
-            if (prev != null) return prev === v
-            binds[pat.tp] = v
-            return true
-        }
-        if (pat.nullable != act.nullable) return false
-        if (pat is ClassType && act is ClassType) {
-            // An error parameter alone takes whatever set stands in its place.
-            if (isLoneErrorParam(pat)) {
-                val p = pat.errorParams[0]
-                val prev = binds[p]
-                if (prev != null) return prev === act
-                binds[p] = act
-                return true
-            }
-            if (pat.errors != null || act.errors != null) return pat === act
-            if (templateOf(pat.cls) !== templateOf(act.cls)) return false
-            for (i in 0..<pat.cls.typeArgs.size()) {
-                if (!matchTypeArg(pat.cls.typeArgs[i], act.cls.typeArgs[i], binds)) return false
-            }
-            return true
-        }
-        if (pat is ArrayType && act is ArrayType) {
-            return pat.arrayKind == act.arrayKind && matchTypeArg(pat.elem, act.elem, binds)
-        }
-        if (pat is FuncType && act is FuncType) {
-            if (pat.params.size() != act.params.size()) return false
-            val pe = pat.errors
-            val ae = act.errors
-            if (pe == null || ae == null) {
-                if (pe != null || ae != null) return false
-            } else if (!matchTypeArg(pe, ae, binds)) {
-                return false
-            }
-            for (i in 0..<pat.params.size()) {
-                if (!matchTypeArg(pat.params[i], act.params[i], binds)) return false
-            }
-            return matchTypeArg(pat.ret, act.ret, binds)
-        }
-        return pat === act
     }
 
     // The type arguments `nodes` written for `tps`, filled up to all of them

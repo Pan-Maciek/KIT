@@ -64,7 +64,10 @@ layout metadata and padding-aware equality and hashing. Run
 [GenericCall.chooseOverload](../compiler/sema/GenericCall.kit) checks visibility,
 arguments and ambiguity; [OverloadResolution](../compiler/sema/OverloadResolution.kit)
 owns `applicable`, `fits` and signature formatting.
-[GenericTypeInference](../compiler/sema/GenericTypeInference.kit) matches type patterns;
+[TypeMatcher](../compiler/sema/TypeMatcher.kit) walks pairs of resolved `SemType` values
+for signature equality, overload selection and type-test inference. Add new type shapes there
+and check sealed `when` exhaustiveness as well as positive matches.
+[GenericTypeInference](../compiler/sema/GenericTypeInference.kit) matches syntax against resolved types.
 [OverloadReturnCheck](../compiler/sema/OverloadReturnCheck.kit) checks return shapes across declarations.
 See [overloading](language/overloading.md), [module cases](../tests/compiler/modules.cpp)
 and [generic runtime cases](../tests/integration/generics.cpp).

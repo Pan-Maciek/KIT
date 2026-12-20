@@ -38,3 +38,19 @@ TEST(front_type_test_generic_sealed_exhaustive) {
   )kit";
   CHECK_EQ(run_int(src), 2105);
 }
+
+TEST(front_type_test_infers_parameter_inside_struct) {
+  const char* src = R"kit(
+    struct Wrapped<T>(val value: T)
+    sealed trait Result<T>
+    class Hit<T>(val value: T) : Result<Wrapped<T>>
+    class Miss<T> : Result<T>
+
+    fun read(x: Result<Wrapped<Int>>): Int = when (x) {
+      is Hit -> x.value
+      is Miss -> -1
+    }
+    fun main(): Int = read(Hit(42))
+  )kit";
+  CHECK_EQ(run_int(src), 42);
+}
