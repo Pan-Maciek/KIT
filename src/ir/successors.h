@@ -31,6 +31,7 @@ void for_each_successor(const Function& fn, const Instr& t, F&& visit) {
 // block of a lower or equal index (blocks that inlining appends make plain straight lines look like that), it
 // answers for the graph.
 inline bool has_cycle(const Function& fn) {
+  if (fn.blocks.empty()) return false;
   enum : uint8_t { White, Grey, Black };
   std::vector<uint8_t> color(fn.blocks.size(), White);
   std::vector<std::pair<BlockId, std::vector<BlockId>>> stack;
@@ -59,15 +60,8 @@ inline bool has_cycle(const Function& fn) {
   return false;
 }
 
-inline bool has_back_edge(const Function& fn) {
-  for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
-    bool found = false;
-    for_each_successor(fn, fn.blocks[bi].instrs.back(), [&](BlockId target, Reg) {
-      if (target <= bi) found = true;
-    });
-    if (found) return true;
-  }
-  return false;
-}
+// Compatibility name for the graph answer: an edge to a lower block index is
+// not necessarily a loop when inlining or SSA appends blocks.
+inline bool has_back_edge(const Function& fn) { return has_cycle(fn); }
 
 }  // namespace kit

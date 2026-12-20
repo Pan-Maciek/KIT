@@ -7,7 +7,7 @@
 #include <format>
 #include <memory>
 
-#if defined(__SANITIZE_ADDRESS__)
+#if defined(KIT_JIT_ASAN)
 #include <sanitizer/asan_interface.h>
 #endif
 
@@ -25,6 +25,7 @@
 namespace kit {
 
 JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std::move(opts)) {
+  backend = jit_backend::make_backend();
   void* table = jit_os::reserve_table(kCodeTableCapacity * sizeof(void*));
   if (!table) jit_fatal("cannot reserve the code table");
   code_table = static_cast<void**>(table);
@@ -50,7 +51,7 @@ JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std
 
   analyze_interfaces();
 
-  const jit_backend::RuntimeStubs stubs = jit_backend::generate_stubs(rt);
+  const jit_backend::RuntimeStubs stubs = backend->runtime_stubs();
   entry_fn = stubs.entry;
   unwind_fn = stubs.unwind;
   slow_stub = stubs.slow;
@@ -211,52 +212,41 @@ void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* p
   const FnBody& code_body = view ? *view : b;
   const Function& fn = *code_body.fn;
   const uint64_t pinned_before = stats.pinned_loops;
-  asmjit::CodeHolder code;
-  code.init(rt.environment(), rt.cpu_features());
-  JitErrorHandler errors;
-  code.set_error_handler(&errors);
-  asmjit::StringLogger logger;
-  bool dump = !options.dump.empty() && (options.dump == "*" || options.dump == fn.name);
-  if (dump) code.set_logger(&logger);
-  std::vector<Reloc> relocs;
-  std::vector<asmjit::Label> block_labels, resume_labels;
+  const bool dump = !options.dump.empty() && (options.dump == "*" || options.dump == fn.name);
   if (tier == 1 && !b.profile) b.profile = std::make_unique<Profile>(fn.blocks.size(), fn.calls.size());
   // A generic body is compiled so that another instantiation may run the code.
   const bool share = shares(b);
-  std::vector<PoolSlot> slots;
-  jit_backend::generate_body(*this, code_body, code, relocs, block_labels, tier, plan, &resume_labels,
-                             share ? &slots : nullptr);
-  if (errors.failed) jit_fatal(std::format("cannot compile '{}'", fn.name));
+  jit_backend::BodyImage image = backend->compile_body(*this, code_body, tier, plan, share, dump);
+  if (image.failed) jit_fatal(std::format("cannot compile '{}'", fn.name));
+  const std::vector<uint8_t>& code = image.code;
   // Where this compilation's loop headers and resume points are: the same in an identical one.
   std::vector<uint32_t> osr(tier > 0 ? fn.blocks.size() : 0, kNoOffset);
   if (tier > 0) {
     const std::vector<uint8_t> header = loop_headers(fn);
     for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi)
       if (header[bi] && !(view && view->renumbered && !view->osr_map.contains(static_cast<uint32_t>(bi))))
-        osr[bi] = static_cast<uint32_t>(code.label_offset(block_labels[bi]));
+        osr[bi] = image.block_offsets[bi];
   }
   std::string key;
   void* fnptr = nullptr;
   bool same = false;
   const uint64_t* pool = nullptr;
   if (share) {
-    const asmjit::CodeBuffer& buffer = code.text_section()->buffer();
-    key = shared_key(b, tier, slots, {buffer.data(), buffer.size()});
+    key = shared_key(b, tier, image.slots, code);
     if (auto it = shared_code.find(key); it != shared_code.end()) {
       fnptr = it->second;
       same = true;
     }
-    pool = fill_pool(b, code_body, tier, slots);
+    pool = fill_pool(b, code_body, tier, image.slots);
   }
-  if (!same && rt.add(&fnptr, &code) != asmjit::Error::kOk) jit_fatal(std::format("cannot compile '{}'", fn.name));
+  if (!same && !(fnptr = backend->install(code))) jit_fatal(std::format("cannot compile '{}'", fn.name));
   if (share && !same) shared_code.emplace(std::move(key), fnptr);
   if (!fn.handlers.empty()) {
     std::vector<uint32_t> offsets;
-    for (const ExceptionHandler& h : fn.handlers)
-      offsets.push_back(static_cast<uint32_t>(code.label_offset(block_labels[h.handler_block])));
-    add_handler_code(fnptr, code.code_size(), std::move(offsets));
+    for (const ExceptionHandler& h : fn.handlers) offsets.push_back(image.block_offsets[h.handler_block]);
+    add_handler_code(fnptr, code.size(), std::move(offsets));
   }
-  if (dump) std::fprintf(stderr, "jit: %s (%zu bytes)\n%s\n", body_name(b).c_str(), code.code_size(), logger.data());
+  if (dump) std::fprintf(stderr, "jit: %s (%zu bytes)\n%s\n", body_name(b).c_str(), code.size(), image.listing.c_str());
   if (options.log) {
     std::string notes;
     if (stats.pinned_loops > pinned_before)
@@ -268,7 +258,7 @@ void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* p
     if (tier == 2 && plan) notes += ", resume target of failed bets";
     if (tier == 3) notes += std::format(", {} bet(s)", plan ? plan->size() : 0);
     if (same) notes += ", shared";
-    log::write("jit", "compile {} tier {} ({} bytes{})", body_name(b), tier, code.code_size(), notes);
+    log::write("jit", "compile {} tier {} ({} bytes{})", body_name(b), tier, code.size(), notes);
   }
   ++stats.compiled;
   if (tier > 0) ++stats.tiered;
@@ -276,7 +266,7 @@ void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* p
     ++stats.shared;
     if (tier >= 2) ++stats.shared_hot;
   } else {
-    stats.code_bytes += code.code_size();
+    stats.code_bytes += code.size();
   }
   b.tier_code[tier] = fnptr;
   b.tier_view[tier] = view;
@@ -288,7 +278,7 @@ void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* p
   if (tier == 2 && plan) {
     b.deopt_pools.resize(b.deopts.size(), nullptr);
     for (std::size_t i = 0; i < plan->size(); ++i) {
-      b.deopt_entries[(*plan)[i].id] = static_cast<char*>(fnptr) + code.label_offset(resume_labels[i]);
+      b.deopt_entries[(*plan)[i].id] = static_cast<char*>(fnptr) + image.resume_points[i];
       b.deopt_pools[(*plan)[i].id] = pool;
     }
   }
@@ -369,16 +359,18 @@ void JitImpl::promote(const FnBody& b) {
   InlineOptions io;
   io.max_callee_instrs = options.inline_max_instrs;
   io.max_total_instrs = options.inline_max_total;
-  auto resolve = [this](const FnBody& caller, std::size_t i) -> const FnBody* {
-    auto r = resolve_call(caller, i);
+  auto resolve = [](void* ctx, const FnBody& caller, std::size_t i) -> const FnBody* {
+    auto r = static_cast<JitImpl*>(ctx)->resolve_call(caller, i);
     return r ? *r : nullptr;
   };
-  auto resolve_exact = [this](const FnBody& caller, std::size_t i, uint32_t cls) -> const FnBody* {
-    auto r = dispatch_exact(caller, i, cls);
+  auto resolve_exact = [](void* ctx, const FnBody& caller, std::size_t i, uint32_t cls) -> const FnBody* {
+    auto r = static_cast<JitImpl*>(ctx)->dispatch_exact(caller, i, cls);
     return r ? *r : nullptr;
   };
+  InlineResolver resolver{this, resolve, resolve_exact};
   auto inline_round = [&](const FnBody& from, bool exact) {
-    auto inl = inline_calls(from, io, resolve, exact ? ResolveExact(resolve_exact) : ResolveExact());
+    InlineResolver round{resolver.context, resolver.call, exact ? resolver.exact : nullptr};
+    auto inl = inline_calls(from, io, round);
     if (!inl) return false;
     compose(std::move(inl->where));
     view = inl->view.get();
@@ -429,6 +421,21 @@ void JitImpl::promote(const FnBody& b) {
       if (p.kind == DeoptPoint::Kind::Receiver) {
         p.resume_block = block;
         p.resume_index = index;
+      } else {
+        // A branch bet resumes at the cold edge's entry in the view. SSA may
+        // have redirected it through an edge-copy block (phis), so read the
+        // target from the view's branch itself instead of the origin block id.
+        // A branch folded to a jump has no guard and no deopt; keep a valid
+        // resume location for the baseline entry anyway.
+        const auto& instrs = view->fn->blocks[block].instrs;
+        if (index < instrs.size() && view->block_start[block][index].op == Op::Br) {
+          const Instr& br = view->block_start[block][index];
+          p.resume_block = p.cold_then ? br.b : br.c;
+          p.resume_index = 0;
+        } else {
+          p.resume_block = block;
+          p.resume_index = index < instrs.size() ? index : 0;
+        }
       }
     }
   }
@@ -583,20 +590,14 @@ std::vector<uint8_t> JitImpl::precompile() {
     c.args.reserve(b.inst.size());
     for (Type t : b.inst) c.args.push_back(element_spelling(t));
     if (!scanned[id] || b.fn->is_extern() || b.fn->blocks.empty()) continue;
-    asmjit::CodeHolder code;
-    code.init(rt.environment(), rt.cpu_features());
-    JitErrorHandler errors;
-    code.set_error_handler(&errors);
-    std::vector<asmjit::Label> block_labels;
     CodeBlock block;
     const bool share = shares(b);
-    jit_backend::generate_body(*this, b, code, block.relocs, block_labels, 0, nullptr, nullptr,
-                               share ? &c.slots : nullptr);
-    if (errors.failed) jit_fatal(std::format("cannot compile '{}'", b.fn->name));
-    const asmjit::CodeBuffer& buffer = code.text_section()->buffer();
-    block.code.assign(buffer.data(), buffer.data() + buffer.size());
-    for (const ExceptionHandler& h : b.fn->handlers)
-      block.handlers.push_back(static_cast<uint32_t>(code.label_offset(block_labels[h.handler_block])));
+    jit_backend::BodyImage image = backend->compile_body(*this, b, 0, nullptr, share, false);
+    if (image.failed) jit_fatal(std::format("cannot compile '{}'", b.fn->name));
+    block.code = std::move(image.code);
+    block.relocs = std::move(image.relocs);
+    c.slots = std::move(image.slots);
+    for (const ExceptionHandler& h : b.fn->handlers) block.handlers.push_back(image.block_offsets[h.handler_block]);
     c.block = static_cast<uint32_t>(out.blocks.size());
     if (share) {
       auto [it, added] = shared_blocks.emplace(shared_key(b, 0, c.slots, block.code), c.block);
@@ -642,13 +643,8 @@ void JitImpl::load_precompiled(std::span<const uint8_t> bytes) {
     all.insert(all.end(), block.code.begin(), block.code.end());
   }
   if (all.empty()) return;
-  asmjit::CodeHolder code;
-  code.init(rt.environment(), rt.cpu_features());
-  JitErrorHandler errors;
-  code.set_error_handler(&errors);
-  jit_backend::embed_code(code, all);
-  void* base = nullptr;
-  if (errors.failed || rt.add(&base, &code) != asmjit::Error::kOk) jit_fatal("cannot load the precompiled code");
+  void* base = backend->install(all);
+  if (!base) jit_fatal("cannot load the precompiled code");
   std::vector<uint8_t> used(section->blocks.size(), 0);
   uint64_t loaded = 0;
   for (std::size_t id = 0; id < made; ++id) {
@@ -656,7 +652,10 @@ void JitImpl::load_precompiled(std::span<const uint8_t> bytes) {
     if (c.block == kNoCode) continue;
     const FnBody& b = *vm.bodies_[id];
     void* entry = static_cast<char*>(base) + starts[c.block];
-    if (shares(b) || !c.slots.empty()) fill_pool(b, b, 0, c.slots);
+    // Populate even an empty pool: sharing is a build-time property of the
+    // image, not the loader's JitOptions, and a shared prologue always loads
+    // entry_frame/entry_pool.
+    fill_pool(b, b, 0, c.slots);
     b.jit_code = entry;
     b.tier_code[0] = entry;
     code_table[id] = entry;
@@ -685,6 +684,22 @@ std::string JitImpl::message(uint32_t kind, const Instr* in) {
   const Task::Frame& top = task.top();
   const uint64_t* regs = top.regs;
   const FnBody& body = *static_cast<const FnBody*>(top.body);
+  if (!in) {
+    switch (kind) {
+      case kRaiseNull: return "null reference";
+      case kRaiseDivZero: return "division by zero";
+      case kRaiseBounds: return "array index out of bounds";
+      case kRaiseNegLen: return "negative array length";
+      case kRaiseCast: return "invalid cast";
+      case kRaiseUninitialized: return "uninitialized non-null value";
+      case kRaiseResolveCall: return "internal error: call target could not be resolved";
+      case kRaiseResolveClosure: return "internal error: closure target could not be resolved";
+      case kRaiseTrap: return "trap";
+      case kRaiseViewBounds: return "byte view out of bounds";
+      case kRaiseNotQuickened: return "internal error: instruction was not quickened";
+      default: break;
+    }
+  }
   switch (kind) {
     case kRaiseNull: return std::format("null reference in '{}'", op_name(*in));
     case kRaiseUninitialized: return std::format("uninitialized non-null value in '{}'", op_name(*in));
@@ -791,7 +806,7 @@ void JitImpl::append_trace(std::string& msg) const {
 }
 
 void JitImpl::unwind() {
-#if defined(__SANITIZE_ADDRESS__)
+#if defined(KIT_JIT_ASAN)
   __asan_handle_no_return();
 #endif
   unwind_fn(ctx.entry);

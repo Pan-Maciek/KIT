@@ -1,7 +1,8 @@
 # JIT: tiers and design
 
 Status: shipped. The baseline JIT is the only way code runs (no interpreter). Tiers 0-3, deoptimization,
-inlining, in-memory SSA and precompiled code are in place. Open work is at the end of this page.
+inlining, in-memory SSA and precompiled code are in place. The target-neutral boundary and porting
+contract are in [jit-porting.md](jit-porting.md). Open work is at the end of this page.
 
 Every body is compiled on its first call, or precompiled by `kit build`. The JIT consumes the VM's
 **quickened per-instantiation bodies** (`FnBody`), so it never sees `.t` ops. The code map is
@@ -77,8 +78,10 @@ the same property.
 
 ## Code generation
 
-- `asmjit::x86::Assembler` (not `Compiler`): pure templates with fixed registers. One
-  `asmjit::JitRuntime` per `Vm`. x86-64 SysV only.
+- `asmjit::x86::Assembler` (not `Compiler`): pure templates with fixed registers, owned by the
+  x86-64 `jit_backend::Backend`; one `asmjit::JitRuntime` per `Vm`. x86-64 SysV only. The portable
+  lifecycle receives only bytes, relocations, pool slots and block/resume offsets from the backend
+  ([jit-porting.md](jit-porting.md)).
 - **Fixed registers** (all callee-saved in SysV, so C++ helpers preserve them): `rbx` = `regs` of the
   current frame, `r12` = `JitContext*`, `r13` = the `Task*`, `r14` = the code table, `r15` = the
   current `Task::Frame*`. Intra-block cache: `r8-r11, rsi, rdi`; scratch: `rax, rcx, rdx, xmm0-xmm1`.

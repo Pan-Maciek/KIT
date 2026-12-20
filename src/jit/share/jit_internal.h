@@ -1,15 +1,14 @@
 #pragma once
 
-// JIT internal types: enums, entry records, JitContext, JitImpl. Portable: only
-// asmjit's core is used here, the instruction set is in jit/cpu/.
-
-#include <asmjit/core.h>
+// JIT internal types: enums, entry records, JitContext, JitImpl. This header is
+// portable: the assembler and executable memory live behind jit/share/backend.h.
 
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <expected>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -23,6 +22,10 @@
 #include "runtime/heap.h"
 #include "runtime/object.h"
 #include "vm/vm.h"
+
+namespace kit::jit_backend {
+class Backend;
+}
 
 namespace kit {
 
@@ -103,16 +106,6 @@ inline uint64_t fn_addr(F* f) {
   return reinterpret_cast<uint64_t>(f);
 }
 
-// Reports the first asmjit error of a CodeHolder and remembers that there was one.
-class JitErrorHandler : public asmjit::ErrorHandler {
- public:
-  void handle_error(asmjit::Error err, const char* message, asmjit::BaseEmitter*) override {
-    if (!failed) std::fprintf(stderr, "kit: jit: asmjit error %u: %s\n", static_cast<unsigned>(err), message);
-    failed = true;
-  }
-  bool failed = false;
-};
-
 // What compiled code reaches through r12. Plain data: generated code uses
 // offsetof on it (jit/share/layout_offsets.h).
 struct JitContext {
@@ -184,12 +177,22 @@ struct JitImpl {
     const Task::Frame* frame;
   };
   std::vector<Initializing> initializing;
+  struct InitializingGlobal {
+    uint32_t global;
+    uint32_t init;
+    const Task::Frame* frame;
+  };
+  std::vector<InitializingGlobal> initializing_globals;
   // Unwinding cut the frames from `top` on: the initializers among them did not finish, so their classes are not
-  // initialized (docs/design/objects.md §2.3).
+  // initialized (docs/design/objects.md §2.3) and lazy globals try again on the next access.
   void abandon_inits(const Task::Frame* top) {
     while (!initializing.empty() && initializing.back().frame >= top) {
       vm.immortal_ready_[initializing.back().class_index] = 0;
       initializing.pop_back();
+    }
+    while (!initializing_globals.empty() && initializing_globals.back().frame >= top) {
+      vm.init_started_[initializing_globals.back().init] = 0;
+      initializing_globals.pop_back();
     }
   }
   std::expected<std::optional<uint64_t>, std::string> enter(const FnBody& b, uint64_t* regs);
@@ -261,7 +264,7 @@ struct JitImpl {
   Task& task;
   JitOptions options;
   JitStats stats;
-  asmjit::JitRuntime rt;
+  std::unique_ptr<jit_backend::Backend> backend;
   JitContext ctx{};
   void** code_table = nullptr;
   const FnBody** body_table = nullptr;

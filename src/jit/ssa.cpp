@@ -1019,6 +1019,7 @@ class CheckEliminator {
   std::vector<Val> nn_log_;
   std::vector<Seen> seen_;
   std::unordered_map<Val, int> nonneg_state_;       // 1: being decided (assumed), 2: yes, 3: no
+  int deciding_ = 0;                                 // phis currently in state 1 (assumptions active)
   std::unordered_map<Val, Val> bounded_cache_;       // header phi -> array its value stays below the length of
   std::unordered_set<Val> positive_counters_;
   uint32_t elided_ = 0;
@@ -1115,6 +1116,7 @@ class CheckEliminator {
     auto it = nonneg_state_.find(p);
     if (it != nonneg_state_.end()) return it->second != 3;
     nonneg_state_[p] = 1;
+    ++deciding_;
     const SsaValue& sv = ssa_.values[p];
     const SsaBlock& blk = ssa_.blocks[sv.block];
     const SsaPhi& phi = blk.phis[sv.index];
@@ -1137,7 +1139,11 @@ class CheckEliminator {
       }
       ok = false;
     }
-    nonneg_state_[p] = ok ? 2 : 3;
+    --deciding_;
+    // A phi decided while another phi is still an unproved assumption must not
+    // keep that result: the outer phi may fail, leaving this cached "yes" stale.
+    if (deciding_ == 0) nonneg_state_[p] = ok ? 2 : 3;
+    else nonneg_state_.erase(p);
     return ok;
   }
 
@@ -1316,7 +1322,7 @@ std::unique_ptr<Function> split_try_edges(const Function& fn, std::span<const st
     Instr call = split->blocks[bi].instrs.back();
     if (!is_try_call(call.op)) continue;
     const auto index = static_cast<std::size_t>(call.imm);
-    if (seen[index]++ || split->blocks.size() + 2 >= kMaxRegs - 1 || split->regs.size() + 2 >= kMaxRegs - 1)
+    if (seen[index]++ || split->blocks.size() + 2 >= kMaxBlocks - 1 || split->regs.size() + 2 >= kMaxRegs - 1)
       return nullptr;
     CallInfo ci = split->calls[index];
     auto edge = [&](Reg& reg, BlockId& to, const char* suffix) {
@@ -1894,7 +1900,7 @@ std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) 
     v->reg_types.push_back(b.reg_types[o]);
   }
   for (const Block& blk : nf->blocks) v->block_start.push_back(blk.instrs.data());
-  v->has_loops = has_back_edge(*nf);
+  v->has_loops = has_cycle(*nf);
   // Entering a loop header by OSR: the frame of the origin has each live register in its own slot;
   // hoisted temporaries follow those slots. Copy live results to their assigned view registers.
   {
@@ -1903,17 +1909,29 @@ std::optional<Inlined> ssa_view(const FnBody& b, const uint8_t* immortal_ready) 
     for (uint32_t bi = 0; bi < nb; ++bi) {
       const SsaBlock& blk = ssa.blocks[bi];
       if (!blk.reachable || !blk.is_header) continue;
-      std::vector<std::pair<uint16_t, uint16_t>>& map = v->osr_map[bi];
+      // Copy propagation can map two origin registers holding the same value to
+      // one view register: copy once. Two different live values sharing a view
+      // register cannot both be live; if it ever happens, do not enter this header.
+      std::vector<std::pair<uint16_t, uint16_t>> deduped;
+      std::vector<Val> copied;
+      bool ok = true;
       for (auto [old_reg, val] : blk.osr_in) {
         // Only values that are still read from the header on: others may share a register with one that is.
         const bool live = entry_live.empty() || bit_test(entry_live[bi], val);
-        if (live && reg_of[val] != kNoReg) map.push_back({reg_of[val], old_reg});
+        if (!live || reg_of[val] == kNoReg) continue;
+        const auto to = static_cast<uint16_t>(reg_of[val]);
+        std::size_t k = 0;
+        while (k < deduped.size() && deduped[k].first != to) ++k;
+        if (k == deduped.size()) {
+          deduped.push_back({to, old_reg});
+          copied.push_back(val);
+        } else if (copied[k] != val) {
+          ok = false;
+          break;
+        }
       }
-      // Two values in one register cannot both be live here; if it ever happens, do not enter this header.
-      std::vector<uint16_t> targets;
-      for (auto [to, from_reg] : map) targets.push_back(to);
-      std::sort(targets.begin(), targets.end());
-      if (std::adjacent_find(targets.begin(), targets.end()) != targets.end()) v->osr_map.erase(bi);
+      if (ok) v->osr_map[bi] = std::move(deduped);
+      else v->osr_map.erase(bi);
     }
   }
   v->scopes = b.scopes;

@@ -68,3 +68,12 @@
 #else
 #define KIT_JIT_REQUIRE_OS_CPU_MACOS_X64 static_assert(false, "this file is only for the macos_x64 JIT target")
 #endif
+// AddressSanitizer detection for the stack-switching paths (GCC and Clang).
+#if defined(__SANITIZE_ADDRESS__)
+#define KIT_JIT_ASAN 1
+#endif
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define KIT_JIT_ASAN 1
+#endif
+#endif

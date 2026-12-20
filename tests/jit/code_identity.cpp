@@ -18,6 +18,7 @@ TEST(code_section_identity) {
   REQUIRE(!bad.has_value());
   CHECK(bad.error().find("corrupt code section") != std::string::npos);
   shared.blocks[0].relocs = {Reloc{0, RelocKind::Helper, 0, 0}};
+  shared.bodies[0].slots = {PoolSlot{RelocKind::CalleeId, 3, 0}};
   shared.bodies[1].slots = {PoolSlot{RelocKind::CalleeId, 3, 0}};
   auto ok = read_code(write_code(shared));
   REQUIRE(ok.has_value());

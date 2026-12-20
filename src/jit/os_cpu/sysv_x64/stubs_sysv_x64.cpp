@@ -5,6 +5,7 @@
 #include <asmjit/x86.h>
 
 #include "jit/cpu/x64/abi_x64.h"
+#include "jit/cpu/x64/asmjit_support.h"
 #include "jit/share/jit_internal.h"
 #include "jit/share/layout_offsets.h"
 #include "native/bindings.h"
@@ -49,7 +50,7 @@ void* generate_binding_stub(asmjit::JitRuntime& rt, const Function& fn) {
   using x64::kRegs;
   asmjit::CodeHolder code;
   code.init(rt.environment(), rt.cpu_features());
-  JitErrorHandler errors;
+  x64::JitErrorHandler errors;
   code.set_error_handler(&errors);
   x86::Assembler a(&code);
   if (fn.binding_kind == BindingKind::Intrinsic) {
@@ -156,7 +157,7 @@ RuntimeStubs generate_sysv_x64_stubs(asmjit::JitRuntime& rt) {
 
   asmjit::CodeHolder code;
   code.init(rt.environment(), rt.cpu_features());
-  JitErrorHandler errors;
+  x64::JitErrorHandler errors;
   code.set_error_handler(&errors);
   x86::Assembler a(&code);
   asmjit::Label entry = a.new_label(), exit = a.new_label(), unwind = a.new_label(), slow = a.new_label(),

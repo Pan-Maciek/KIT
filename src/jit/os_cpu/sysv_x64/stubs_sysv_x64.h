@@ -11,5 +11,6 @@ namespace kit::jit_backend {
 
 // The entry, unwind and slow-call stubs under the System V AMD64 ABI.
 RuntimeStubs generate_sysv_x64_stubs(asmjit::JitRuntime& rt);
+void* generate_binding_stub(asmjit::JitRuntime& rt, const Function& fn);
 
 }  // namespace kit::jit_backend

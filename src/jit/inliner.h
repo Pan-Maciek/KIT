@@ -4,8 +4,8 @@
 // stored IR is not changed. `inline_calls` merges small direct callees into a copy
 // of a body, which then goes through the same compiler as any other body.
 
+#include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -27,18 +27,20 @@ struct Inlined {
   std::vector<std::vector<std::pair<uint32_t, uint32_t>>> where;
 };
 
-// The body a call of `b` reaches, or null if that cannot be resolved.
-using ResolveCall = std::function<const FnBody*(const FnBody& caller, std::size_t call_index)>;
-
-// The body a `call.iface` of `caller` runs on an object of the exact class `class_index`, or null.
-using ResolveExact = std::function<const FnBody*(const FnBody& caller, std::size_t call_index, uint32_t class_index)>;
+// How the inliner resolves a call target without owning a type-erased closure:
+// `call` resolves a direct `call`; `exact` (when set) resolves a `call.iface`
+// whose receiver is known to be exactly `class_index`. Null means do not inline.
+struct InlineResolver {
+  void* context = nullptr;
+  const FnBody* (*call)(void* context, const FnBody& caller, std::size_t call_index) = nullptr;
+  const FnBody* (*exact)(void* context, const FnBody& caller, std::size_t call_index, uint32_t class_index) = nullptr;
+};
 
 // Inlines the `call`s of `b` that are worth it, once (the inlined code keeps its own
 // calls). Generic bodies use quickened code and closed register types. Returns
 // nothing if no call was inlined. `b` may be a view of an earlier round (the inlined code's calls are then
 // candidates): so are the `call.iface`s whose receiver `b.exact_receiver` says is a non-null object of one class,
-// if `resolve_exact` is given.
-std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& options, const ResolveCall& resolve,
-                                    const ResolveExact& resolve_exact = {});
+// if `resolver.exact` is given.
+std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& options, const InlineResolver& resolver);
 
 }  // namespace kit

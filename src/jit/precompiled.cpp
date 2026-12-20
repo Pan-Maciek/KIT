@@ -84,12 +84,13 @@ std::expected<CodeSection, std::string> read_code(std::span<const uint8_t> bytes
     uint32_t code_size = 0, nrelocs = 0;
     if (!get(bytes, code_size) || !get(bytes, nrelocs)) return corrupt;
     if (nrelocs > bytes.size() / 16) return corrupt;
+    if (code_size < 8) return corrupt;  // every relocation slot is 8 bytes; code is never shorter
     b.relocs.resize(nrelocs);
     for (Reloc& r : b.relocs) {
       uint32_t kind = 0;
       if (!get(bytes, r.offset) || !get(bytes, kind) || !get(bytes, r.a) || !get(bytes, r.b)) return corrupt;
       if (kind > kLastKind) return corrupt;
-      if (code_size < 8 || r.offset > code_size - 8) return corrupt;
+      if (r.offset > code_size - 8) return corrupt;
       r.kind = static_cast<RelocKind>(kind);
     }
     if (code_size == 0 || code_size > bytes.size()) return corrupt;
@@ -127,7 +128,20 @@ std::expected<CodeSection, std::string> read_code(std::span<const uint8_t> bytes
     if (nslots != 0) pooled[b.block] = 1;
   }
   if (!bytes.empty()) return corrupt;
-  // A block that several bodies run must not be patched for one of them.
+  // A block that several bodies run must not be patched for one of them, and
+  // they must agree on the pool slots it reads.
+  std::vector<int64_t> first_user(section.blocks.size(), -1);
+  for (std::size_t bi = 0; bi < section.bodies.size(); ++bi) {
+    const CompiledBody& b = section.bodies[bi];
+    if (b.block == kNoCode) continue;
+    if (first_user[b.block] < 0) first_user[b.block] = static_cast<int64_t>(bi);
+    else {
+      const auto& first = section.bodies[static_cast<std::size_t>(first_user[b.block])].slots;
+      if (first.size() != b.slots.size()) return corrupt;
+      for (std::size_t k = 0; k < first.size(); ++k)
+        if (first[k].kind != b.slots[k].kind || first[k].a != b.slots[k].a || first[k].b != b.slots[k].b) return corrupt;
+    }
+  }
   for (std::size_t i = 0; i < section.blocks.size(); ++i) {
     if (users[i] == 0) return corrupt;
     if (users[i] == 1 && !pooled[i]) continue;

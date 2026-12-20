@@ -1,14 +1,12 @@
 #pragma once
 
-// What the portable JIT needs of an instruction set (jit/cpu/) and of its
-// pairing with an operating system (jit/os_cpu/).
+// asmjit is confined to the CPU/OS backends. The portable JIT core talks to
+// this interface with plain bytes, relocations and offsets.
 
-#include <asmjit/core.h>
-
-#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
-#include <string_view>
+#include <string>
 #include <vector>
 
 #include "jit/precompiled.h"
@@ -28,20 +26,43 @@ struct RuntimeStubs {
   void (*resume)(JitContext*, Task::Frame* frame, uint64_t rsp, void* target) = nullptr;
 };
 
-void* generate_binding_stub(asmjit::JitRuntime& rt, const Function& fn);
-RuntimeStubs generate_stubs(asmjit::JitRuntime& rt);
+// The result of compiling one body: bytes, symbolic fixups, pool slots read by
+// shared code, and label offsets the portable lifecycle needs for OSR/deopt and
+// exception handlers.
+struct BodyImage {
+  bool failed = false;
+  std::vector<uint8_t> code;
+  std::vector<Reloc> relocs;
+  std::vector<PoolSlot> slots;
+  std::vector<uint32_t> block_offsets;   // per Function::blocks
+  std::vector<uint32_t> resume_points;   // per DeoptPoint in the plan
+  std::string listing;                   // KIT_JIT_DUMP text, when requested
+};
 
-// Generates the code of `b` into `code` and records where it points outside itself.
-void generate_body(JitImpl& j, const FnBody& b, asmjit::CodeHolder& code, std::vector<Reloc>& relocs,
-                   std::vector<asmjit::Label>& block_labels, int tier, const std::vector<DeoptPoint>* plan,
-                   std::vector<asmjit::Label>* resume_labels, std::vector<PoolSlot>* slots);
+// What the portable JIT core needs from a target backend (one per host target).
+// The x86-64/asmjit implementation lives under cpu/ and os_cpu/; a Kit backend
+// implements this same surface over its own assembler and executable memory.
+class Backend {
+ public:
+  virtual ~Backend() = default;
+  // The target runtime stubs (entry, unwind, slow call, resume).
+  virtual RuntimeStubs runtime_stubs() = 0;
+  // Entry code for a C or intrinsic binding (BindingKind::C / Intrinsic).
+  virtual void* binding_stub(const Function& fn) = 0;
+  // Compiles `b` at `tier`; with `share`, also records the pool slots the
+  // emitted code reads from the instantiation.
+  virtual BodyImage compile_body(JitImpl& j, const FnBody& b, int tier, const std::vector<DeoptPoint>* plan,
+                                 bool share, bool dump) = 0;
+  // Copies finished machine code into executable memory and returns its entry.
+  // Null on failure.
+  virtual void* install(std::span<const uint8_t> code) = 0;
+};
+
+std::unique_ptr<Backend> make_backend();
 
 // Writes `value` at the place `r` names in precompiled code.
 void patch_reloc(std::span<uint8_t> code, const Reloc& r, uint64_t value);
 // Fills `code` with trapping bytes up to a multiple of `alignment`.
 void pad_code(std::vector<uint8_t>& code, std::size_t alignment);
-// Puts finished machine code into `code` as it is.
-void embed_code(asmjit::CodeHolder& code, std::span<const uint8_t> bytes);
-std::string_view arch_name();
 
 }  // namespace kit::jit_backend

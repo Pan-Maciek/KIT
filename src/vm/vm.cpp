@@ -368,7 +368,7 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
   // Struct copies keep a body out of the optimizing tiers even without a struct register.
   if (b->copies_structs && b->wide_offset.empty()) b->wide_offset.assign(fn.regs.size(), 0);
   b->reg_types = std::move(reg_types);
-  b->has_loops = has_back_edge(fn);
+  b->has_loops = has_cycle(fn);
   return publish();
 }
 
@@ -878,6 +878,7 @@ std::expected<void, std::string> Vm::init_globals() {
 }
 
 std::expected<Value, std::string> Vm::call_extern(const Function& fn, std::span<const Value> args) {
+  native_fault_ = NativeFault::None;  // an early validation error must not inherit the last call's fault
   auto it = natives_.find(fn.binding());
   if (it == natives_.end() || !it->second.fn)
     return std::unexpected(std::format("unresolved extern function '{}'", fn.name));

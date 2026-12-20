@@ -8,7 +8,7 @@
 #include <format>
 #include <utility>
 
-#if defined(__SANITIZE_ADDRESS__)
+#if defined(KIT_JIT_ASAN)
 #include <sanitizer/asan_interface.h>
 #endif
 
@@ -20,7 +20,7 @@ namespace {
 
 // The return address a `call` of compiled code left at `at`. (Compiled frames are not
 // instrumented, so ASan may still have the memory marked for an older C++ frame.)
-#if defined(__SANITIZE_ADDRESS__)
+#if defined(KIT_JIT_ASAN)
 __attribute__((no_sanitize_address))
 #endif
 uintptr_t return_address(uint64_t at) {
@@ -104,7 +104,7 @@ std::optional<Landing> JitImpl::find_handler(const MethodTable* mt) const {
       auto code = handler_code.upper_bound(ret - 1);
       if (code == handler_code.begin()) jit_fatal("no handler table for the code of a frame");
       --code;
-      if (ret > code->second.end || i >= code->second.offsets.size())
+      if (ret >= code->second.end || i >= code->second.offsets.size())
         jit_fatal("no handler table for the code of a frame");
       return Landing{f, rsp, reinterpret_cast<void*>(code->first + code->second.offsets[i]), handlers[i].ex_reg};
     }
@@ -153,7 +153,7 @@ std::optional<Landing> JitImpl::prepare_throw(Object* ex, bool passed_on) {
 
 void JitImpl::resume(const std::optional<Landing>& at) {
   if (!at) unwind();
-#if defined(__SANITIZE_ADDRESS__)
+#if defined(KIT_JIT_ASAN)
   __asan_handle_no_return();
 #endif
   resume_fn(&ctx, at->frame, at->rsp, at->target);

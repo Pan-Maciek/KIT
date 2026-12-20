@@ -18,6 +18,25 @@ void jit_fatal(std::string_view what) {
   std::abort();
 }
 
+namespace {
+
+// `0`, `false`, `off` and `no` disable a flag; any other set value enables it.
+bool env_flag(const char* name, bool* out) {
+  const char* t = std::getenv(name);
+  if (!t || !*t) return false;
+  char* end = nullptr;
+  const unsigned long n = std::strtoul(t, &end, 10);
+  if (end != t && *end == '\0') {
+    *out = n != 0;
+    return true;
+  }
+  const std::string_view v(t);
+  *out = !(v == "false" || v == "off" || v == "no");
+  return true;
+}
+
+}  // namespace
+
 JitOptions JitOptions::from_env() {
   JitOptions o;
   o.log = log::from_env().jit;
@@ -27,11 +46,11 @@ JitOptions JitOptions::from_env() {
   if (const char* t = std::getenv("KIT_T1_CALLS"); t && *t) o.t1_calls = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
   if (const char* t = std::getenv("KIT_T1_LOOPS"); t && *t) o.t1_loops = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
   if (const char* t = std::getenv("KIT_BET_SAMPLES"); t && *t) o.bet_samples = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
-  if (const char* t = std::getenv("KIT_INLINE"); t && *t) o.inlining = std::strtoul(t, nullptr, 10) != 0;
-  if (const char* t = std::getenv("KIT_PIN"); t && *t) o.pin_loops = std::strtoul(t, nullptr, 10) != 0;
-  if (const char* t = std::getenv("KIT_SSA"); t && *t) o.ssa = std::strtoul(t, nullptr, 10) != 0;
-  if (const char* t = std::getenv("KIT_SHARE"); t && *t) o.sharing = std::string_view(t) != "0";
-  if (const char* t = std::getenv("KIT_UNIFORM"); t && *t) o.uniform_fields = std::string_view(t) != "0";
+  env_flag("KIT_INLINE", &o.inlining);
+  env_flag("KIT_PIN", &o.pin_loops);
+  env_flag("KIT_SSA", &o.ssa);
+  env_flag("KIT_SHARE", &o.sharing);
+  env_flag("KIT_UNIFORM", &o.uniform_fields);
   if (const char* t = std::getenv("KIT_INLINE_MAX"); t && *t) o.inline_max_instrs = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));
   return o;
 }
@@ -46,7 +65,7 @@ void Jit::add_body(const FnBody& b) {
   }
   // Precompiled and tiered callers use the same body slot. No process address goes in the image.
   if (b.fn->binding_kind == BindingKind::C || b.fn->binding_kind == BindingKind::Intrinsic)
-    b.jit_code = jit_backend::generate_binding_stub(impl_->rt, *b.fn);
+    b.jit_code = impl_->backend->binding_stub(*b.fn);
   impl_->code_table[b.id] = b.jit_code ? b.jit_code : impl_->slow_stub;
   impl_->body_table[b.id] = &b;
 }

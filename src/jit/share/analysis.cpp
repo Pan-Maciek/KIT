@@ -8,11 +8,38 @@
 namespace kit {
 
 std::vector<uint8_t> loop_headers(const Function& fn) {
-  std::vector<uint8_t> header(fn.blocks.size(), 0);
-  for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
-    for_each_successor(fn, fn.blocks[bi].instrs.back(), [&](BlockId target, Reg) {
-      if (target <= bi) header[target] = 1;
+  const std::size_t n = fn.blocks.size();
+  std::vector<uint8_t> header(n, 0);
+  if (n == 0) return header;
+  // A header is the target of a DFS back edge (an edge to a grey ancestor).
+  // Index-order back edges alone misclassify the acyclic jumps inlining and
+  // SSA append (callee blocks jump to earlier continuation blocks).
+  struct Visit {
+    BlockId block;
+    std::vector<BlockId> succ;
+    std::size_t next = 0;
+  };
+  std::vector<uint8_t> color(n, 0);  // 0 white, 1 grey, 2 black
+  std::vector<Visit> stack;
+  auto push = [&](BlockId b) {
+    color[b] = 1;
+    Visit v{b, {}, 0};
+    for_each_successor(fn, fn.blocks[b].instrs.back(), [&](BlockId target, Reg) {
+      if (target < n) v.succ.push_back(target);
     });
+    stack.push_back(std::move(v));
+  };
+  push(0);
+  while (!stack.empty()) {
+    Visit& top = stack.back();
+    if (top.next == top.succ.size()) {
+      color[top.block] = 2;
+      stack.pop_back();
+      continue;
+    }
+    const BlockId to = top.succ[top.next++];
+    if (color[to] == 1) header[to] = 1;
+    else if (color[to] == 0) push(to);
   }
   return header;
 }

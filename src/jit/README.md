@@ -1,16 +1,17 @@
 # x86-64 JIT
 
 The JIT compiles every quickened `FnBody` to x86-64; there is no interpreter.
-`jit.h` is the public boundary used by the VM. See [the JIT design](../../docs/internals/jit.md)
-and [optimization catalog](../../docs/internals/jit-optimizations.md).
+`jit.h` is the public boundary used by the VM. See [the JIT design](../../docs/internals/jit.md),
+[optimization catalog](../../docs/internals/jit-optimizations.md) and the
+[Kit porting boundary](../../docs/internals/jit-porting.md).
 
 ## Where behavior lives
 
 | Path | Responsibility |
 |---|---|
 | `jit.h`, `jit.cpp` | Public `Jit` facade and entry points used by the VM |
-| `share/` | Portable JIT logic: `lifecycle.cpp` (tiering, installation, OSR and deoptimization), `runtime_helpers.cpp` (calls between compiled code and the VM/runtime), `analysis.*` (shared analyses), and private headers `jit_internal.h`, `backend.h`, `layout_offsets.h`, `os.h`, `platform.h` |
-| `cpu/x64/` | x86-64 code generation: `body_compiler.*` (shared emitter state), `dispatch.cpp` (opcode dispatch), `registers.cpp`, `frames.cpp`, `calls.cpp`, `arithmetic.cpp`, `branches.cpp`, `heap.cpp`, `wide.cpp`, `backend_x64.cpp`, and `abi_x64.h` (register convention) |
+| `share/` | Portable JIT logic: `lifecycle.cpp` (tiering, installation, OSR and deoptimization), `runtime_helpers.cpp` (calls between compiled code and the VM/runtime), `exceptions.cpp`, `analysis.*` (shared analyses), and private headers `jit_internal.h`, `backend.h` (the target seam), `layout_offsets.h`, `os.h`, `platform.h` |
+| `cpu/x64/` | x86-64 code generation: `body_compiler.*` (shared emitter state), `dispatch.cpp` (opcode dispatch), `registers.cpp`, `frames.cpp`, `calls.cpp`, `arithmetic.cpp`, `branches.cpp`, `heap.cpp`, `wide.cpp`, `backend_x64.cpp` (the asmjit-backed `Backend`), `asmjit_support.h`, and `abi_x64.h` (register convention) |
 | `os/` | Operating-system services: `posix/`, `linux/`, `macos/` |
 | `os_cpu/` | Code that needs both the OS and the CPU: `sysv_x64/` (shared System V stubs), `linux_x64/`, `macos_x64/` |
 | `inliner.*` | Inlined views for higher tiers |
@@ -42,6 +43,10 @@ Each `.cpp` is compiled as its own translation unit.
   execution; failed speculation goes through deoptimization.
 - Validate a precompiled section's module and closed body identities before
   applying process-specific relocations.
+- Keep asmjit, executable memory and ABI stubs behind `share/backend.h`: portable
+  files (`jit.*`, `precompiled.*`, `ssa.*`, `inliner.*`, `share/*`) must not
+  include asmjit, `cpu/`, `os/`, `os_cpu/`, or compiler/tooling headers.
+  `tools/check_jit_boundary.py` (`jit_portable_boundary` CTest) enforces this.
 
 ## Focused checks
 

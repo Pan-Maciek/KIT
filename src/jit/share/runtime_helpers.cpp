@@ -57,7 +57,8 @@ uint64_t field_bits(TypeKind k, const uint8_t* p) {
     case TypeKind::U16: return load_field<uint16_t>(p);
     case TypeKind::I64:
     case TypeKind::U64:
-    case TypeKind::F64: return load_field<uint64_t>(p);
+    case TypeKind::F64:
+    case TypeKind::Ref: return load_field<uint64_t>(p);
     default: return load_field<uint32_t>(p);
   }
 }
@@ -164,12 +165,24 @@ ClosureObject* JitImpl::h_new_closure(JitContext* ctx, const MethodTable* mt, ui
 // to call, -1 to go ahead with the access, or -2 (message in pending).
 int64_t JitImpl::h_global(JitContext* ctx, uint32_t gi, uint32_t load) {
   JitImpl& j = *ctx->impl;
+  // Returning to the frame that started this global's initializer means it has returned.
+  if (!j.initializing_globals.empty()) {
+    const auto& top = j.initializing_globals.back();
+    if (top.global == gi && top.frame == j.task.frame_top) j.initializing_globals.pop_back();
+  }
+  const uint32_t init = j.vm.global_init_fn_[gi];
+  const bool started =
+      init != kUnresolved && init < j.vm.init_started_.size() && j.vm.init_started_[init] != 0;
   auto res = j.vm.prepare_global(gi, load != 0);
   if (!res) {
     j.pending = std::move(res.error());
     return -2;
   }
-  return *res ? static_cast<int64_t>((*res)->id) : -1;
+  if (*res) {
+    if (!started) j.initializing_globals.push_back({gi, init, j.task.frame_top});
+    return static_cast<int64_t>((*res)->id);
+  }
+  return -1;
 }
 
 // Vm::prepare_immortal for compiled code: the body id of the initializer to call, -1 to go ahead, or -2 (message in

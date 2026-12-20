@@ -93,17 +93,21 @@ Instr relocate(Instr in, const Offsets& o) {
   return in;
 }
 
-// The registers of `fn` that some path reads before writing them. A fresh activation
-// has them zero (docs/internals/ir.md, "Definite assignment"), so an inlined copy must clear them.
-std::vector<Reg> read_before_write(const Function& fn) {
+// The registers of the quickened callee `code_body` that some path reads before
+// writing them. A fresh activation has them zero (docs/internals/ir.md,
+// "Definite assignment"), so an inlined copy must clear them.
+std::vector<Reg> read_before_write(const Function& fn, const FnBody& code_body) {
   const std::size_t nblocks = fn.blocks.size(), nregs = fn.regs.size();
+  auto code = [&](std::size_t bi) {
+    return std::span<const Instr>(code_body.block_start[bi], fn.blocks[bi].instrs.size());
+  };
   using Bits = std::vector<bool>;
   std::vector<Bits> def_in(nblocks, Bits(nregs, true));  // true: not reached yet
   def_in[0].assign(nregs, false);
   for (std::size_t r = 0; r < fn.num_params; ++r) def_in[0][r] = true;
   auto out_of = [&](std::size_t bi) {
     Bits cur = def_in[bi];
-    for (const Instr& in : fn.blocks[bi].instrs)
+    for (const Instr& in : code(bi))
       if (in.dst != kNoReg && !is_try_call(in.op)) cur[in.dst] = true;
     return cur;
   };
@@ -111,7 +115,7 @@ std::vector<Reg> read_before_write(const Function& fn) {
     changed = false;
     for (std::size_t bi = 0; bi < nblocks; ++bi) {
       const Bits cur = out_of(bi);
-      const Instr& t = fn.blocks[bi].instrs.back();
+      const Instr& t = code(bi).back();
       // The entry block also follows the function's start, where only the parameters are written.
       // `def`: what a fallible call writes on the edge taken.
       auto flow = [&](std::size_t to, Reg def) {
@@ -129,7 +133,7 @@ std::vector<Reg> read_before_write(const Function& fn) {
   std::vector<bool> need(nregs, false);
   for (std::size_t bi = 0; bi < nblocks; ++bi) {
     Bits cur = def_in[bi];
-    for (const Instr& in : fn.blocks[bi].instrs) {
+    for (const Instr& in : code(bi)) {
       for_each_read(fn, in, [&](Reg r) {
         if (!cur[r]) need[r] = true;
       });
@@ -144,8 +148,7 @@ std::vector<Reg> read_before_write(const Function& fn) {
 
 }  // namespace
 
-std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& options, const ResolveCall& resolve,
-                                    const ResolveExact& resolve_exact) {
+std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& options, const InlineResolver& resolver) {
   const Function& fn = *b.fn;
   // Struct and byref registers have their own storage and may be address-taken:
   // bodies that have them stay as they are.
@@ -165,14 +168,14 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
     const CallInfo& ci = fn.calls[index];
     const FnBody* cb = nullptr;
     if (kind == Op::Call) {
-      if (!ci.method.empty()) return nullptr;
+      if (!ci.method.empty() || !resolver.call) return nullptr;
       cb = b.call_target[index];
-      if (!cb) cb = resolve(b, index);
-    } else if (resolve_exact && index < b.call_gvm.size() && b.call_gvm[index] == kNoGvm) {
+      if (!cb) cb = resolver.call(resolver.context, b, index);
+    } else if (resolver.exact && index < b.call_gvm.size() && b.call_gvm[index] == kNoGvm) {
       // Only a receiver the SSA view proved to be a fresh or immortal object: the call cannot trap on null.
       const auto exact = b.exact_receiver.find(static_cast<uint32_t>(index));
       if (exact == b.exact_receiver.end() || ci.args.empty()) return nullptr;
-      cb = resolve_exact(b, index, exact->second);
+      cb = resolver.exact(resolver.context, b, index, exact->second);
     }
     if (!cb || cb->fn == b.fn || cb->fn == &origin_fn || cb->origin) return nullptr;
     const Function& cf = *cb->fn;
@@ -181,7 +184,8 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
       return nullptr;
     if (cf.fallible != is_try_call(in.op)) return nullptr;
     const std::size_t n = instr_count(cf);
-    if (n > options.max_callee_instrs || n > budget || regs + cf.regs.size() > options.max_regs) return nullptr;
+    const std::size_t reg_limit = std::min<std::size_t>(options.max_regs, kMaxRegs);
+    if (n > options.max_callee_instrs || n > budget || regs + cf.regs.size() > reg_limit) return nullptr;
     budget -= n;
     regs += cf.regs.size();
     return cb;
@@ -218,6 +222,7 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
   view->call_iface_mt = b.call_iface_mt;
   view->call_gvm = b.call_gvm;
   view->call_target = b.call_target;
+  view->exact_receiver = b.exact_receiver;
   view->type_op_mt = b.type_op_mt;
 
   // Instructions keep their source positions: the callee's files follow the caller's.
@@ -254,6 +259,7 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
       o.constant = static_cast<uint32_t>(nf->consts.size());
       o.sw = static_cast<uint32_t>(nf->switches.size());
       o.block = static_cast<uint32_t>(nf->blocks.size());
+      if (static_cast<std::size_t>(o.block) + cf.blocks.size() + 1 > kMaxBlocks) return std::nullopt;
       const uint32_t tail = o.block + static_cast<uint32_t>(cf.blocks.size());
 
       for (std::size_t i = 0; i < cf.regs.size(); ++i)
@@ -274,9 +280,20 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
         }
         nf->calls.push_back(std::move(c));
       }
-      nf->members.insert(nf->members.end(), cf.members.begin(), cf.members.end());
+      for (MemberRef m : cf.members) {
+        for (Type& t : m.type_args) {
+          auto closed = t.subst(cb->inst);
+          if (!closed) return std::nullopt;
+          t = *closed;
+        }
+        nf->members.push_back(std::move(m));
+      }
       nf->globals.insert(nf->globals.end(), cf.globals.begin(), cf.globals.end());
-      nf->type_ops.insert(nf->type_ops.end(), cf.type_ops.begin(), cf.type_ops.end());
+      for (Type t : cf.type_ops) {
+        auto closed = t.subst(cb->inst);
+        if (!closed) return std::nullopt;
+        nf->type_ops.push_back(*closed);
+      }
       nf->strings.insert(nf->strings.end(), cf.strings.begin(), cf.strings.end());
       nf->consts.insert(nf->consts.end(), cf.consts.begin(), cf.consts.end());
       for (SwitchInfo sw : cf.switches) {
@@ -303,7 +320,7 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
         mv.a = ci.args[k];
         code.append(mv, at);
       }
-      for (Reg r : read_before_write(cf)) {
+      for (Reg r : read_before_write(cf, *cb)) {
         Instr zero;
         zero.op = Op::Default;
         zero.dst = static_cast<Reg>(o.reg + r);
@@ -372,7 +389,7 @@ std::optional<Inlined> inline_calls(const FnBody& b, const InlineOptions& option
   for (std::size_t i = 0; i < nf->regs.size(); ++i)
     if (nf->regs[i].type.is_ref()) view->ref_map.words[i / 64] |= uint64_t{1} << (i % 64);
   for (const Block& blk : nf->blocks) view->block_start.push_back(blk.instrs.data());
-  view->has_loops = has_back_edge(*nf);
+  view->has_loops = has_cycle(*nf);
   view->fn = nf.get();
   view->owned_fn = std::move(nf);
   view->strings = &view->owned_strings;

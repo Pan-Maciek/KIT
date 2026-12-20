@@ -226,9 +226,10 @@ target_include_directories(kit_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests"
 target_link_libraries(kit_tests PRIVATE kitcore kit_warnings)
 if(KIT_FAST_BUILD)
   target_precompile_headers(kit_tests REUSE_FROM kitcore)
-  # GCC rejects the shared header if a macro it was built with is missing.
-  target_compile_definitions(kit_tests PRIVATE ${KIT_JIT_COMPILE_DEFS})
 endif()
+# GCC rejects the shared header if a macro it was built with is missing, and
+# tests including platform-guarded headers need the target defines either way.
+target_compile_definitions(kit_tests PRIVATE ${KIT_JIT_COMPILE_DEFS})
 target_compile_definitions(kit_tests PRIVATE KIT_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples"
   KIT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
   KIT_BINARY_DIR="${CMAKE_CURRENT_BINARY_DIR}"
@@ -491,6 +492,8 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_op_table.py --check)
   add_test(NAME docs_and_manifest
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_docs.py)
+  add_test(NAME jit_portable_boundary
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_jit_boundary.py)
 endif()
 
 # Self-contained executables (`kit build`): build, run, move elsewhere, rerun.
