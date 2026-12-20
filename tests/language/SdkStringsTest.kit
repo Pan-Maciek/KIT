@@ -286,6 +286,15 @@ private class Ticker {
     }
 }
 
+private class ByteString {
+    val size: Int
+    val second: UByte
+    constructor fun create(size: Int, init: (Int) -> UByte): ByteString = ByteString {
+        size = size
+        second = init(1)
+    }
+}
+
 private fun appended(n: Long): String = StringBuilder().append("<").append(n).append(">").toString()
 
 // The allocation-light paths: number text (also appended straight into a builder), characters of every
@@ -351,6 +360,16 @@ fun sdkStringFastPaths() {
     val lower: (Int) -> UByte = { i -> (97 + i).toUByte() }
     assertThat(String.create(4, lower)).isEqualTo("abcd")
     assertThat(String.create(0) { i -> 65.toUByte() }).isEqualTo("")
+
+    // A same-shaped `create` on another class is an ordinary constructor call, not inlined.
+    var calls = 0
+    val byteString = ByteString.create(3) { i ->
+        calls++
+        (65 + i).toUByte()
+    }
+    assertThat(byteString.size).isEqualTo(3)
+    assertThat(byteString.second).isEqualTo(66u)
+    assertThat(calls).isEqualTo(1)
 
     assertThat("abc".replace("b", "XY")).isEqualTo("aXYc")
     assertThat("aaa".replace("aa", "b")).isEqualTo("ba")

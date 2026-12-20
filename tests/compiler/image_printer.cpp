@@ -26,7 +26,18 @@ namespace fs = std::filesystem;
 
 namespace {
 
-const char* kDriver = R"(import kit.core.*; import kit.io.*;
+const char* kDriver = R"(import kit.collection.*; import kit.core.*; import kit.io.*;
+fun imageHex(b: ImmutableArray<UByte>): String {
+    val digits = "0123456789abcdef"
+    val sb = StringBuilder()
+    for (i in 0..<b.size) {
+        val v = b[i].toInt()
+        sb.append(digits.substring(v shr 4, (v shr 4) + 1))
+        sb.append(digits.substring(v and 15, (v and 15) + 1))
+    }
+    return sb.toString()
+}
+
 fun decodeHexBytes(hex: String): ImmutableArray<UByte> {
     val n = hex.length / 2
     val out = Array<UByte>(n)
@@ -79,6 +90,66 @@ fun encodeAndDumpSource(stdDir: String, source: String) {
         }
     }
     print(printImage(img, ImagePrintOptions(true, true, false, "")))
+}
+
+private fun constTestModule(): IrModule {
+    val m = IrModule()
+    val f = IrFunction("consts", IrTypes.parse("void"), BindingKind.None)
+    m.functions.add(f)
+    val names = arrayOf("i", "l", "d", "b", "n", "z", "o", "s", "p")
+    val types = arrayOf(
+        "i32", "i64", "f64", "bool", "ref<String?>", "i32", "i32?", "ref<String>", "ref<String>"
+    )
+    for (k in 0..<names.size) f.locals.add(IrReg(names[k], IrTypes.parse(types[k])))
+    val body = IrBlock("entry")
+    f.blocks.add(body)
+    body.add(IrConst("i", irOpInfo("const.i32"), IrIntImm(-7)))
+    body.add(IrConst("l", irOpInfo("const.i64"), IrIntImm(8589934592L)))
+    body.add(IrConst("d", irOpInfo("const.f64"), IrF64Imm(2.5)))
+    body.add(IrConst("b", irOpInfo("const.bool"), IrBoolImm(true)))
+    body.add(IrNullary("n", irOpInfo("const.null")))
+    body.add(IrNullary("z", irOpInfo("default")))
+    body.add(IrNullary("o", irOpInfo("opt.none")))
+    body.add(IrConst("s", irOpInfo("const.str"), IrStrImm("hi\n")))
+    body.add(IrNullary("p", irOpInfo("default")))
+    body.add(IrRet(null))
+    m.entry = IrDeclTarget(IrQualName.simple("consts"), IrSignature(ArrayList<IrType>()))
+    return m
+}
+
+fun constImageHex() {
+    val encoded = encodeImage(constTestModule())
+    val img = try! readImage(encoded)
+    val again = encodeImage(img)
+    if (imageHex(encoded) != imageHex(again)) panic("const image round trip changed bytes")
+    print(imageHex(again))
+}
+
+private fun encodeConstFailure(op: String, nullary: Boolean): String {
+    val m = IrModule()
+    val f = IrFunction("f", IrTypes.parse("void"), BindingKind.None)
+    m.functions.add(f)
+    val body = IrBlock("entry")
+    f.blocks.add(body)
+    if (nullary) {
+        f.locals.add(IrReg("x", IrTypes.parse("i32")))
+        body.add(IrNullary("x", irOpInfo(op)))
+    } else {
+        f.locals.add(IrReg("x", IrTypes.parse("ref<String?>")))
+        body.add(IrConst("x", irOpInfo(op), IrIntImm(0)))
+    }
+    body.add(IrRet(null))
+    try { encodeImage(m) } catch (e: PanicException) { return e.message }
+    return "NO PANIC for $op"
+}
+
+fun badConstEncodingMessages() {
+    val out = ArrayList<String>()
+    out.add(encodeConstFailure("const.i32", true))
+    out.add(encodeConstFailure("const.null", false))
+    out.add(encodeConstFailure("default", false))
+    out.add(encodeConstFailure("opt.none", false))
+    print(joinToString(out, "|"))
 }
 )";
 
@@ -138,6 +209,21 @@ std::string run_kit_encode_and_dump(const std::string& source) {
   {
     image_test::OutputCaptureGuard capture(vm, &out);
     r = vm.call("encodeAndDumpSource", args);
+  }
+  if (!r) std::println(stderr, "  runtime error: {}", r.error());
+  REQUIRE(r.has_value());
+  vm.clear_exit_code();
+  return out;
+}
+
+std::string capture_driver_output(const char* fn) {
+  Vm& vm = driver_vm();
+  vm.clear_exit_code();
+  std::string out;
+  std::expected<Value, std::string> r;
+  {
+    image_test::OutputCaptureGuard capture(vm, &out);
+    r = vm.call(fn, {});
   }
   if (!r) std::println(stderr, "  runtime error: {}", r.error());
   REQUIRE(r.has_value());
@@ -302,6 +388,41 @@ TEST(image_printer_roundtrip_and_fmt_instruction_parity) {
     const std::string kit_dump = run_kit_encode_and_dump(src);
     CHECK_EQ(kit_dump, javap);
   }
+}
+
+// Every Shape.Const form, including the no-immediate ones and const.str,
+// round-trips through the Kit encoder/reader/writer and prints like C++;
+// mismatched IrNullary/IrConst shapes are rejected at encoding.
+TEST(image_printer_const_roundtrip_and_reject_mismatch) {
+  if (image_test::gc_stress_env()) return;
+  const std::vector<uint8_t> bytes = image_test::from_hex(capture_driver_output("constImageHex"));
+  auto loaded = image::load(bytes);
+  if (!loaded) std::println(stderr, "  {}", loaded.error());
+  REQUIRE(loaded.has_value());
+  const std::string javap = run_dump(bytes);
+  if (javap.starts_with("ERROR:")) std::println(stderr, "  {}", javap);
+  REQUIRE(!javap.starts_with("ERROR:"));
+  const std::vector<std::string> expected_instrs = module_instr_lines(*loaded);
+  const std::vector<std::string> got_instrs = javap_instr_lines(javap);
+  CHECK(got_instrs == expected_instrs);
+  auto has_line = [&](const std::string& line) {
+    return std::ranges::find(got_instrs, line) != got_instrs.end();
+  };
+  CHECK(has_line("%i = const.i32 -7"));
+  CHECK(has_line("%l = const.i64 8589934592"));
+  CHECK(has_line("%d = const.f64 2.5"));
+  CHECK(has_line("%b = const.bool true"));
+  CHECK(has_line("%n = const.null"));
+  CHECK(has_line("%z = default"));
+  CHECK(has_line("%o = opt.none"));
+  CHECK(has_line("%s = const.str \"hi\\n\""));
+  CHECK(has_line("%p = default"));
+
+  const std::string messages = capture_driver_output("badConstEncodingMessages");
+  CHECK(contains(messages, "image encoder: 'const.i32' requires an immediate"));
+  CHECK(contains(messages, "image encoder: 'const.null' takes no immediate"));
+  CHECK(contains(messages, "image encoder: 'default' takes no immediate"));
+  CHECK(contains(messages, "image encoder: 'opt.none' takes no immediate"));
 }
 
 // The disassembly marks where the source position changes, and the reader rejects a damaged position table.

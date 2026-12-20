@@ -154,7 +154,7 @@ fun renderImgInstr(img: ImgImage?, fn: ImgFunction, instr: ImgInstr): String {
     val shape = instr.info.shape
     when (shape) {
         Shape.Const -> {
-            if (instr.op != Opcode.ConstNull && instr.op != Opcode.Default && instr.op != Opcode.OptNone) {
+            if (constHasImmediate(instr.op)) {
                 sb.append(' ')
                 sb.append(constOrImmText(fn, instr, instr.info.result, false))
             }

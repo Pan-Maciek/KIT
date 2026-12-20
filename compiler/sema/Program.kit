@@ -58,6 +58,8 @@ class Program {
     var stringClass: ClassSym? = null
     var stringEqualsFn: FunSym? = null
     var stringPlusFn: FunSym? = null
+    // `String.create(len: Int, init: (Int) -> UByte): String`, the one constructor fun lowering inlines.
+    var stringCreateFn: FunSym? = null
     var nextSymId = 1
     // `--emit-module`: lower only this module's declarations (all of them:
     // its users are not known), or null to lower the whole program.

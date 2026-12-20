@@ -256,6 +256,11 @@ used by `FnLowerer.lowerCtor` for a primary constructor and by `FnLowerer.initFi
 
 ## Inline array fields
 
+For `String.create`, `Declarations.stdStringCreate` binds the standard constructor by signature.
+`CallLowering.genStaticCall` checks that symbol before expanding a literal lambda through
+`ObjectLowering.genInlineCreate`. Keep the expansion in sync with the constructor body and run
+`build/kit_tests construction_string_create` when changing either.
+
 `private inline val a = Array<T>(n)` (primitive `T`, also `ImmutableArray`) stores the elements in the object
 itself ([design](design/inline-fields.md), [IR](internals/ir.md#inline-array-fields)). The modifier is parsed in
 [ParserModifiers](../compiler/syntax/ParserModifiers.kit) (`DeclMods.isInline`, `PropertyDecl.isInline`);
@@ -332,6 +337,9 @@ targets. SSA deduplicates destinations separately. For edge-specific definitions
 Adding an opcode or spelling also changes the binary encoder's table: run
 `python3 tools/gen_op_table.py` to rewrite `compiler/image/OpTable.kit` (the
 `op_table_generated` test fails otherwise), and `build/kit_tests image_optable`.
+For `Shape.Const`, keep `constHasImmediate` in [InstrEncoder.kit](../compiler/image/InstrEncoder.kit)
+in sync with the native reader. The Kit encoders, reader and printer share that predicate.
+`usesConstPool` separately selects how an immediate is stored.
 
 Changing the binary `.kimg` format requires updating the Kit writer in
 [compiler/image](../compiler/image), the C++ reader in

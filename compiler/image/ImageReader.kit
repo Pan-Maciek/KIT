@@ -911,7 +911,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
         when (shape) {
             Shape.Const -> {
                 dst = readReg(r, fnName)
-                if (info.op != Opcode.ConstNull && info.op != Opcode.Default && info.op != Opcode.OptNone) {
+                if (constHasImmediate(info.op)) {
                     imm = if (usesConstPool(info, false)) readIndex(r, fnName) else r.svarint()
                 }
             }

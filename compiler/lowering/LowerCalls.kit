@@ -98,12 +98,12 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
             return
         }
         val fn = m.fn!!
-        if (m.name == "create" && m.args.size() == 2 && prog.isStdlib(fn.fileId) && fn.owner!!.name.endsWith("String")) {
+        if (m.args.size() == 2 && fn === prog.stringCreateFn) {
             // `String.create(len) { i -> ... }`: the lambda runs in place when it can.
-            // TODO: improve. This special-cases one std function by name (`create` / owner ending in "String").
+            // TODO: improve. This special-cases one resolved std function (`String.create`).
             // Make it a general rule: a `constructor fun` (or an `inline fun`) with a function-typed parameter,
             // called with a literal lambda, is expanded in place, so `Array.create`, `List.create` etc. need no
-            // compiler change and the name test goes away.
+            // compiler change and the special case goes away.
             val lam = lowerer.objects.inlinableLambda(m.args[1])
             if (lam != null) {
                 lowerer.objects.genInlineCreate(m, lam, dst)

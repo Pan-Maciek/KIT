@@ -250,7 +250,23 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         prog.anyEqualsFn = stdTopFun("anyEquals")
         prog.stringEqualsFn = stdTopFun("stringEquals")
         val sc = prog.stringClass
-        if (sc != null) prog.stringPlusFn = sc.methodsByName["plus"]
+        if (sc != null) {
+            prog.stringPlusFn = sc.methodsByName["plus"]
+            prog.stringCreateFn = stdStringCreate(sc)
+        }
+    }
+
+    // The exact `String.create(len: Int, init: (Int) -> UByte): String` constructor fun.
+    private fun stdStringCreate(sc: ClassSym): FunSym? {
+        val set = sc.ctorFunsByName["create"] ?: return null
+        val initParams = ArrayList<SemType>()
+        initParams.add(tc.intT)
+        val initType = tc.funcType(initParams, tc.uint8T)
+        for (fn in set) {
+            if (!fn.isFallible() && fn.params.size() == 2 && fn.ret === tc.stringT &&
+                fn.params[0].type === tc.intT && fn.params[1].type === initType) return fn
+        }
+        return null
     }
 
     // A std top-level function, in `kit.core` or the root package for older sources.

@@ -45,6 +45,11 @@ internal fun usesConstPool(info: IrOpInfo, immB: Boolean): Boolean {
     return info.b == TypeKind.I64 || info.b == TypeKind.U64 || info.b == TypeKind.F64
 }
 
+// Whether a `Shape.Const` opcode carries an immediate after its destination
+// (`const.null`, `default` and `opt.none` have none).
+internal fun constHasImmediate(op: Opcode): Boolean =
+    op != Opcode.ConstNull && op != Opcode.Default && op != Opcode.OptNone
+
 // A register as uvarint(r + 1); 0 is "no register".
 private fun writeReg(sink: ByteSink, index: Int) {
     sink.uvarint((index + 1).toUInt())
@@ -150,15 +155,19 @@ fun encodeInstr(sink: ByteSink, i: IrInstr, b: FunctionBuilder) {
 
     when (i) {
         is IrNullary -> {
-            // `const.null` / `default`: the shape is Const with no immediate.
+            // `const.null` / `default` / `opt.none`: the shape is Const with no immediate.
             if (info.shape != Shape.Const) panic("image encoder: '${info.name}' is not a constant")
+            if (constHasImmediate(info.op)) panic("image encoder: '${info.name}' requires an immediate")
             writeReg(sink, b.reg(i.dst))
         }
         is IrConst -> {
             writeReg(sink, b.reg(i.dst))
             when (info.shape) {
                 Shape.ConstStr -> sink.uvarint(b.internString(irStringImm(i.imm)).toUInt())
-                Shape.Const -> writeConst(sink, b, info, i.imm)
+                Shape.Const -> {
+                    if (!constHasImmediate(info.op)) panic("image encoder: '${info.name}' takes no immediate")
+                    writeConst(sink, b, info, i.imm)
+                }
                 else -> panic("image encoder: '${info.name}' is not a constant")
             }
         }

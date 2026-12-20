@@ -49,6 +49,17 @@ fun main() {
   CHECK(c < alloc);
 }
 
+TEST(construction_string_create_inlines_literal_only) {
+  const auto m = compile_ok(R"(
+import kit.core.*
+fun literal(n: Int): String = String.create(n) { i -> i.toUByte() }
+fun indirect(n: Int, init: (Int) -> UByte): String = String.create(n, init)
+fun main() { println(literal(3)); println(indirect(3) { i -> i.toUByte() }) }
+)");
+  CHECK(contains(ir_of(m, "literal"), "new.inline"));
+  CHECK(contains(ir_of(m, "indirect"), "String::create"));
+}
+
 TEST(construction_visibility) {
   CHECK_EQ(run_int(R"(
 class A {

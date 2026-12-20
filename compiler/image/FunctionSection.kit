@@ -128,7 +128,7 @@ private fun writeImgInstr(sink: ByteSink, i: ImgInstr) {
     when (shape) {
         Shape.Const -> {
             writeImgReg(sink, i.dst)
-            if (i.op != Opcode.ConstNull && i.op != Opcode.Default && i.op != Opcode.OptNone) {
+            if (constHasImmediate(i.op)) {
                 if (usesConstPool(i.info, false)) sink.uvarint(i.imm.toUInt())
                 else sink.svarint(i.imm)
             }
