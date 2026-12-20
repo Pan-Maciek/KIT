@@ -29,15 +29,13 @@ class AliasSym(val decl: TypeAliasDecl) {
 }
 
 // The instances made so far, by template and type arguments (interned types,
-// so equal lists are the same instantiation), and the depth of the
-// instantiation in progress.
+// so equal lists are the same instantiation).
 class InstanceTable {
     val classCache = HashMap<ClassInstKey, ClassSym>()
     val funCache = HashMap<FunInstKey, FunSym>()
     // Instances in creation order (their members are checked after the definitions).
     val classes = ArrayList<ClassSym>()
     val funs = ArrayList<FunSym>()
-    var depth = 0
     private val nestSites = HashSet<SourceLoc>()
 
     // Reported even inside instances (their expansion is what nests), once per site.

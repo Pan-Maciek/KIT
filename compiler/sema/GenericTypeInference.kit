@@ -48,11 +48,9 @@ class GenericTypeInference(val checker: Checker) {
             val v = inferred[k]
             if (v != null) env[k] = v
         }
-        val state = checker.enterEnv(env)
-        val savedSuppress = checker.enterSuppress()
+        val state = checker.context.enter(env, true)
         val t = checker.resolveType(tn)
-        checker.leaveSuppress(savedSuppress)
-        checker.leaveState(state)
+        checker.context.leave(state)
         return if (t.isError()) null else t
     }
 

@@ -8,9 +8,9 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
 
     internal fun resolveSupertypesFor(c: ClassSym) {
         if (c.supertypesResolved) return
-        val state = checker.enterState(checker.typeEnv, if (c.isInstance()) 1 else 0)
+        val state = checker.context.enter(c.typeEnv, c.isInstance())
         resolveSupertypesInner(c)
-        checker.leaveState(state)
+        checker.context.leave(state)
     }
 
     private fun resolveSupertypesInner(c: ClassSym) {
@@ -19,7 +19,6 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             val root = prog.errorClass
             if (root != null && root.isInterface) c.interfaces.add(root)
         }
-        val state = checker.enterEnv(c.typeEnv)
         val seenIfaces = HashSet<ClassSym>()
         for (st in c.decl.supertypes) {
             var sup: ClassSym? = null
@@ -106,7 +105,6 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                 continue
             }
         }
-        checker.leaveState(state)
     }
 
     // Whether trait `t`, or one it extends, declares a field that the classes that implement it store.
@@ -129,9 +127,9 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
 
     internal fun resolveHierarchyOne(c: ClassSym) {
         if (c.hierarchyResolved) return
-        val state = checker.enterState(checker.typeEnv, if (c.isInstance()) 1 else 0)
+        val state = checker.context.enterSuppression(c.isInstance())
         resolveHierarchyInner(c)
-        checker.leaveState(state)
+        checker.context.leave(state)
     }
 
     private fun resolveHierarchyInner(c: ClassSym) {
@@ -293,14 +291,14 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         val seen = HashSet<ClassSym>()
         for (c in prog.classes) findInstanceSupertypes(c, found, seen)
         for (s in found) {
-            val state = checker.enterState(s.typeEnv, 1)
+            val state = checker.context.enter(s.typeEnv, true)
             for (m in s.decl.members) {
                 if (m.kind != ClassMemberKind.Method) continue
                 val md = m.method!!
                 if (!md.typeParams.isEmpty() && (s.isInterface || md.isOverride))
                     s.virtualGenerics.add(checker.instantiation.declareGenericSig(md, s))
             }
-            checker.leaveState(state)
+            checker.context.leave(state)
         }
     }
 

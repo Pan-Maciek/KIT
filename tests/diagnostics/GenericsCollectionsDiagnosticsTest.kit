@@ -70,6 +70,31 @@ fun genericsErrors() {
 }
 
 @Test
+fun nestedGenericDiagnostics() {
+    // The bad bound belongs to Wrapper's definition. Checking its instances must
+    // neither repeat the error for Int and String nor hide the later Long error.
+    val errors = compileErr(
+        "trait Base\n" +
+            "class Requires<T : Base>\n" +
+            "class Wrapper<T>(val x: Requires<T>)\n" +
+            "fun use(a: Wrapper<Int>, b: Wrapper<String>) {}\n" +
+            "fun later(c: Requires<Long>) {}"
+    )
+    assertThat(errors).contains("type argument T does not satisfy upper bound Base")
+    assertThat(errors).contains("type argument Long does not satisfy upper bound Base")
+    assertThat(countOf(errors, "does not satisfy upper bound Base")).isEqualTo(2)
+}
+
+@Test
+fun inferredBodyRestoresCallerTypeParameter() {
+    // Inferring inner's return type enters a different body with its own T.
+    assertThat(compiles(
+        "fun <T> outer(x: T): T { val n = inner(1); val result: T = x; return result }\n" +
+            "fun <T> inner(x: T) = x"
+    )).isTrue()
+}
+
+@Test
 fun genericVirtualErrorsDiagnostics() {
     val mismatch = compileErr(
         "trait I { fun f(): Int }\n" +

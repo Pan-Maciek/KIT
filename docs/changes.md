@@ -59,6 +59,13 @@ layout metadata and padding-aware equality and hashing. Run
 
 ## Overloads and generics
 
+[SemaContext](../compiler/sema/SemaContext.kit) owns the active type environment,
+diagnostic suppression and instantiation depth. Pair each entry with `leave(saved)`.
+A nested body check enables diagnostics while it runs and restores the caller's
+state on return. Use `Checker.error` or pass `ErrorReporter` to a helper that only
+reports errors. Alias cycles and excessive instantiation depth deliberately go
+directly to `Diagnostics` so they remain visible during suppressed checks.
+
 [MemberLookup.methodsNamed](../compiler/sema/SemaMembers.kit) collects methods.
 [GenericCall.chooseOverload](../compiler/sema/GenericCall.kit) checks visibility,
 arguments and ambiguity; [OverloadResolution](../compiler/sema/OverloadResolution.kit)

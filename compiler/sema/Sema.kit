@@ -1,8 +1,8 @@
 // Semantic analysis, type checking, generic monomorphization, and smart casts.
 
 // Declarations, types and generics of a program. This class owns the declaration
-// tables, the type environment and error suppression. Each run creates a
-// BodyChecker for function bodies and initializers.
+// tables and coordinates the passes. Each run creates a BodyChecker for
+// function bodies and initializers.
 
 import kit.collection.*
 import kit.core.*
@@ -15,10 +15,8 @@ class Checker {
     val packageScope = PackageScope()
     internal val relations: TypeRelations
     private val instances: InstanceTable
-    var typeEnv = HashMap<String, SemType>()
-    // > 0 while declaring or resolving an instance of a generic class: its
-    // errors are those of the definition, reported there.
-    var suppress = 0
+    internal val context: SemaContext
+    internal val layout: StructLayout
     // The parts that go back to this one: set once it exists.
     internal lateinit var packages: PackageResolver
     internal lateinit var typeRes: TypeResolution
@@ -26,21 +24,22 @@ class Checker {
     internal lateinit var members: MemberLookup
     internal lateinit var decls: Declarations
     internal lateinit var numericEnums: NumericEnums
-    internal lateinit var layout: StructLayout
     internal lateinit var inheritance: Inheritance
     internal lateinit var overrides: OverrideRules
     internal lateinit var errorChecks: ErrorChecker
 
     constructor fun new(prog: Program, diags: Diagnostics): Checker {
         val instances = InstanceTable()
-        val c = Checker { prog, diags, relations = TypeRelations(prog), instances }
+        val context = SemaContext(diags)
+        val c = Checker {
+            prog, diags, relations = TypeRelations(prog), instances, context, layout = StructLayout(prog.types, context)
+        }
         c.packages = PackageResolver(c)
         c.typeRes = TypeResolution(c)
         c.instantiation = Instantiation(c, instances)
         c.members = MemberLookup(prog, c.instantiation)
         c.decls = Declarations(c, instances)
         c.numericEnums = NumericEnums(c)
-        c.layout = StructLayout(c)
         c.inheritance = Inheritance(c, instances)
         c.overrides = OverrideRules(c)
         c.errorChecks = ErrorChecker(c)
@@ -88,7 +87,7 @@ class Checker {
     }
 
     fun error(loc: SourceLoc, msg: String) {
-        if (suppress == 0) diags.error(loc, msg)
+        context.error(loc, msg)
     }
 
     // Instances' inferred member types come from their definitions, which
@@ -125,43 +124,6 @@ class Checker {
 
     fun newVar(name: String, type: SemType, isVal: Boolean, loc: SourceLoc): VarSym =
         VarSym(prog.allocId(), name, type, isVal, loc)
-
-    // Saves typeEnv, suppress and instantiation depth; pair with `leaveState`.
-    fun enterEnv(env: HashMap<String, SemType>): SemaState {
-        val saved = SemaState(typeEnv, suppress, instances.depth)
-        typeEnv = env
-        return saved
-    }
-
-    fun enterState(env: HashMap<String, SemType>, suppression: Int): SemaState {
-        val saved = SemaState(typeEnv, suppress, instances.depth)
-        typeEnv = env
-        suppress = suppression
-        return saved
-    }
-
-    fun enterInstantiation(env: HashMap<String, SemType>): SemaState {
-        val saved = SemaState(typeEnv, suppress, instances.depth)
-        typeEnv = env
-        instances.depth++
-        return saved
-    }
-
-    fun leaveState(saved: SemaState) {
-        typeEnv = saved.typeEnv
-        suppress = saved.suppress
-        instances.depth = saved.depth
-    }
-
-    fun enterSuppress(): Int {
-        val saved = suppress
-        suppress++
-        return saved
-    }
-
-    fun leaveSuppress(saved: Int) {
-        suppress = saved
-    }
 
     // --- Names and visibility ---
 

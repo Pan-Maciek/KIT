@@ -113,7 +113,7 @@ class ErrorChecker(val checker: Checker) {
     }
 
     private fun defer(d: Deferred) {
-        if (checker.suppress == 0) deferred.add(d)
+        if (!checker.context.isSuppressed()) deferred.add(d)
     }
 
     // The error side of `fn`, whose return type `rt` is `E!T` or `!T`.
@@ -132,14 +132,11 @@ class ErrorChecker(val checker: Checker) {
             fn.errors = FunErrors(if (t.isError()) rootType() else t)
             return
         }
-        for (k in checker.typeEnv.keys()) {
-            val v = checker.typeEnv[k]
-            if (v is ClassType && !v.errorParams.isEmpty()) {
-                error(decl.loc, "a function with error parameters in scope cannot infer its errors ('!T'); " +
-                    "declare the error set")
-                fn.errors = FunErrors(rootType())
-                return
-            }
+        if (checker.context.hasErrorParams()) {
+            error(decl.loc, "a function with error parameters in scope cannot infer its errors ('!T'); " +
+                "declare the error set")
+            fn.errors = FunErrors(rootType())
+            return
         }
         val own = fn.owner
         if (own != null && (own.isInterface || decl.isAbstract)) {

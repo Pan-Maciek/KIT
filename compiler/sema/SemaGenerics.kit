@@ -97,7 +97,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         val key: ClassInstKey = (tpl, args)
         val cached = instances.classCache[key]
         if (cached != null) return cached
-        if (instances.depth >= kMaxInstDepth) {
+        if (checker.context.instantiationDepth() >= kMaxInstDepth) {
             instances.nestsTooDeeply(checker.diags, useLoc, tpl.name)
             return null
         }
@@ -117,7 +117,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         instances.classes.add(c)
         instances.classCache[key] = c
 
-        val state = checker.enterInstantiation(c.typeEnv)
+        val state = checker.context.enterInstantiation(c.typeEnv)
         checkBounds(tpl.typeParams, args, useLoc)
 
         checker.decls.declareClass(c)
@@ -127,7 +127,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
             checker.inheritance.resolveHierarchyOne(c)
         }
 
-        checker.leaveState(state)
+        checker.context.leave(state)
         return c
     }
 
@@ -135,9 +135,9 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
     private fun checkBounds(params: ArrayList<TypeParam>, args: ArrayList<SemType>, useLoc: SourceLoc) {
         for (i in 0..<params.size()) {
             val bound = params[i].bound ?: continue
-            val saved = checker.enterSuppress()
+            val saved = checker.context.enterSuppression(true)
             val bt = checker.resolveType(bound)
-            checker.leaveSuppress(saved)
+            checker.context.leave(saved)
             if (!bt.isError() && !checker.relations.assignable(args[i], bt)) {
                 checker.error(useLoc, "type argument ${args[i].name()} does not satisfy upper bound ${bt.name()}")
             }
@@ -154,7 +154,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         if (cached != null) {
             return cached
         }
-        if (instances.depth >= kMaxInstDepth) {
+        if (checker.context.instantiationDepth() >= kMaxInstDepth) {
             instances.nestsTooDeeply(checker.diags, useLoc, tpl.name)
             return null
         }
@@ -164,18 +164,18 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         val env = copyTypeEnv(owner)
         for (i in 0..<tpl.typeParams.size()) env[tpl.typeParams[i].name] = args[i]
 
-        val state = checker.enterInstantiation(env)
+        val state = checker.context.enterInstantiation(env)
         checkBounds(tpl.typeParams, args, useLoc)
 
-        val saved = checker.enterSuppress()
+        val saved = checker.context.enterSuppression(true)
         val fn = checker.decls.declareFun(tpl, owner, def.irName, true)
-        checker.leaveSuppress(saved)
+        checker.context.leave(saved)
         fn.typeEnv = env
         fn.ownTypeArgs = args
         fn.defFun = def
         instances.funCache[key] = fn
 
-        checker.leaveState(state)
+        checker.context.leave(state)
         return fn
     }
 
@@ -229,14 +229,14 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         val tps = ArrayList<TypeParamSym>()
         val targs = ArrayList<SemType>()
         newTypeParams(fd.typeParams, tps, targs, env, owner)
-        val state = checker.enterEnv(env)
+        val state = checker.context.enterEnv(env)
         resolveBounds(tps)
         val fn = checker.decls.declareFun(fd, owner, "", false)
         fn.typeEnv = env
         fn.ownTypeParams.addAll(tps)
         fn.ownTypeArgs = targs
         instances.funCache[(fd, owner, targs)] = fn
-        checker.leaveState(state)
+        checker.context.leave(state)
         return fn
     }
 
@@ -247,13 +247,13 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         val tps = ArrayList<TypeParamSym>()
         val targs = ArrayList<SemType>()
         newTypeParams(fd.typeParams, tps, targs, env, owner)
-        val state = checker.enterEnv(env)
+        val state = checker.context.enterEnv(env)
         resolveBounds(tps)
         val fn = checker.decls.declareFun(fd, owner, "${owner.irBase()}::${fd.name}", true)
         fn.typeEnv = env
         fn.ownTypeParams.addAll(tps)
         fn.ownTypeArgs = targs
-        checker.leaveState(state)
+        checker.context.leave(state)
         return fn
     }
 
@@ -314,9 +314,9 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         val nargs = ArrayList<SemType>()
         for (a in c.typeArgs) nargs.add(subst(a, ps, args, loc))
         if (nargs == c.typeArgs) return t
-        val saved = checker.enterSuppress()
+        val saved = checker.context.enterSuppression(true)
         val inst = instantiateClass(c.genericTemplate!!, nargs, loc)
-        checker.leaveSuppress(saved)
+        checker.context.leave(saved)
         if (inst == null) return tc.errorT
         val r = inst.type
         return if (t.nullable) tc.nullable(r) else r

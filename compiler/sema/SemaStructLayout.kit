@@ -8,8 +8,7 @@ internal fun packedFieldWidth(t: SemType): Int {
     return if (t.kind == SemTypeKind.Boolean) 1 else t.integerBits()
 }
 
-class StructLayout(val checker: Checker) {
-    private val tc: TypeContext = checker.prog.types
+class StructLayout(private val tc: TypeContext, private val reporter: ErrorReporter) {
 
     // The size of a primitive struct field of type `t`, which is also its
     // alignment; 0 if not a primitive.
@@ -77,7 +76,7 @@ class StructLayout(val checker: Checker) {
                 val inner = t.cls
                 layoutStruct(inner)
                 if (inner.layout == CheckState.InProgress) {
-                    checker.error(param.typeNode.loc, "struct '${c.prettyName()}' cannot contain itself")
+                    reporter.error(param.typeNode.loc, "struct '${c.prettyName()}' cannot contain itself")
                 } else {
                     size = inner.structSize
                     fieldAlign = inner.structAlign
@@ -88,7 +87,7 @@ class StructLayout(val checker: Checker) {
                 val inner = t.cls
                 layoutStruct(inner)
                 if (inner.layout == CheckState.InProgress) {
-                    checker.error(param.typeNode.loc, "struct '${c.prettyName()}' cannot contain itself")
+                    reporter.error(param.typeNode.loc, "struct '${c.prettyName()}' cannot contain itself")
                 } else {
                     size = optStructSize(inner)
                     fieldAlign = inner.structAlign
@@ -100,7 +99,7 @@ class StructLayout(val checker: Checker) {
                 hasRefs = true
                 if (!t.nullable) zeroValid = false
                 if (decl.explicitLayout && param.offset % 8 != 0)
-                    checker.error(param.typeNode.loc, "reference field '${param.name}' must be at a multiple of 8")
+                    reporter.error(param.typeNode.loc, "reference field '${param.name}' must be at a multiple of 8")
             } else if (t.isParam()) {  // a generic struct's, laid out per instantiation: maybe a reference
                 size = 8
                 fieldAlign = 8
@@ -111,7 +110,7 @@ class StructLayout(val checker: Checker) {
                 size = 2 * payload
                 fieldAlign = payload
             } else if (size == 0 && !t.isError()) {
-                checker.error(param.typeNode.loc,
+                reporter.error(param.typeNode.loc,
                     "a struct field must have a primitive, reference or struct type, not ${t.name()}")
             }
             if (closedInside(t)) c.structHasClosedEnum = true
@@ -126,21 +125,21 @@ class StructLayout(val checker: Checker) {
             c.structOffsets[p.index] = at
             if (at + size > end) end = at + size
         }
-        if (decl.params.isEmpty()) checker.error(decl.loc, "a struct needs at least one field")
+        if (decl.params.isEmpty()) reporter.error(decl.loc, "a struct needs at least one field")
         if (decl.explicitLayout && (hasRefs || hasWidths || c.structHasClosedEnum)) checkOverlaps(c)
         c.structHasRefs = hasRefs
         c.structHasWidths = hasWidths
         c.structZeroValid = zeroValid
         c.structAlign = align
         c.structSize = (end + align - 1) / align * align
-        if (c.structSize > 4096) checker.error(decl.loc, "struct '${c.prettyName()}' is larger than 4096 bytes")
+        if (c.structSize > 4096) reporter.error(decl.loc, "struct '${c.prettyName()}' is larger than 4096 bytes")
         c.layout = CheckState.Done
     }
 
     private fun layoutPacked(c: ClassSym) {
         val params = c.decl.params
         if (params.isEmpty()) {
-            checker.error(c.decl.loc, "a packed struct needs at least one field")
+            reporter.error(c.decl.loc, "a packed struct needs at least one field")
             return
         }
         if (c.packedBackingBits < 0) return
@@ -150,7 +149,7 @@ class StructLayout(val checker: Checker) {
             val t = c.propsByName[param.name]!!.type!!
             val width = packedFieldWidth(t)
             if (width == 0) {
-                if (!t.isError()) checker.error(param.typeNode.loc,
+                if (!t.isError()) reporter.error(param.typeNode.loc,
                     "packed field '${param.name}' cannot have type ${t.name()}")
                 valid = false
             }
@@ -162,11 +161,11 @@ class StructLayout(val checker: Checker) {
             val p = params[i]
             if (j < 0) {
                 val limit = if (backing == null) "the 4096-byte size limit" else "the $backing-bit backing"
-                checker.error(p.loc, "packed field '${p.name}' extends past $limit")
+                reporter.error(p.loc, "packed field '${p.name}' extends past $limit")
             } else {
                 val writable = if (specs[i].writable) p else params[j]
                 val immutable = if (specs[i].writable) params[j] else p
-                checker.error(p.loc, "writable packed field '${writable.name}' overlaps immutable field '${immutable.name}'")
+                reporter.error(p.loc, "writable packed field '${writable.name}' overlaps immutable field '${immutable.name}'")
             }
         }) ?: return
         c.packedFieldSpecs = specs
@@ -181,13 +180,13 @@ class StructLayout(val checker: Checker) {
                 c.structHasClosedEnum = true
                 if (!domain.admits(0L)) c.structZeroValid = false
                 for (j in 0..<params.size()) if (i != j && layout.fields[i].overlaps(layout.fields[j])) {
-                    checker.error(params[i].loc, "closed enum field '${params[i].name}' overlaps '${params[j].name}'")
+                    reporter.error(params[i].loc, "closed enum field '${params[i].name}' overlaps '${params[j].name}'")
                 }
             }
             if (params[i].defaultValue == null) continue
             for (j in 0..<i) {
                 if (params[j].defaultValue != null && layout.fields[i].overlaps(layout.fields[j])) {
-                    checker.error(params[i].loc,
+                    reporter.error(params[i].loc,
                         "default for packed field '${params[i].name}' overlaps default for '${params[j].name}'")
                 }
             }
@@ -211,7 +210,7 @@ class StructLayout(val checker: Checker) {
                 if (!refs && !closed && !widthsInside(a.type!!) && !widthsInside(b.type!!)) continue
                 val bAt = c.structOffsets[b.index]
                 if (k > i && aAt < bAt + storedSize(b.type!!) && bAt < aEnd)
-                    checker.error(ps[k].typeNode.loc,
+                    reporter.error(ps[k].typeNode.loc,
                         "field '${ps[k].name}' overlaps field '${ps[i].name}', and one of them holds " +
                         (if (refs) "a reference" else if (closed) "a closed enum" else "a constrained integer"))
             }

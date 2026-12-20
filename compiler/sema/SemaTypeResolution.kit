@@ -246,9 +246,9 @@ class TypeResolution(val checker: Checker) {
         }
         a.state = CheckState.InProgress
         val isSet = a.decl.target.isErrorSet
-        val state = checker.enterState(HashMap<String, SemType>(), 0)
+        val state = checker.context.enter(HashMap<String, SemType>(), false)
         val t = resolveType(a.decl.target)
-        checker.leaveState(state)
+        checker.context.leave(state)
         a.state = CheckState.Done
         // A cycle found on the way has already set it.
         val cycle = a.type
@@ -290,7 +290,7 @@ class TypeResolution(val checker: Checker) {
             return tc.funcType(ps, rt, errors)
         }
         val n = tn.name
-        val envT = checker.typeEnv[n]
+        val envT = checker.context.lookup(n)
         if (envT != null) {
             if (rejectTypeArgs(tn, "type parameter")) return tc.errorT
             checker.analysis?.parameter(tn, envT)

@@ -43,7 +43,7 @@ class BodyChecker {
             checker,
             prog = checker.prog,
             tc = checker.prog.types,
-            scopes = BodyScopes(checker),
+            scopes = BodyScopes(checker.context),
             overloads,
             genericCall = GenericCall(checker, overloads, GenericTypeInference(checker)),
             binaryRules = BinaryOpTypeRules(checker),
@@ -106,10 +106,8 @@ class BodyChecker {
     // expression: diagnostics are no longer suppressed, int-to-double conversion is off, and `fresh` also gives it its
     // own `try` consumption and `inline` references. Pair with `leaveContext`, which restores everything saved here.
     private fun enterContext(env: HashMap<String, SemType>, st: FnState, fresh: Boolean): CheckContext {
-        val ctx = CheckContext(checker.suppress, checker.typeEnv, scopes.enter(st), consumed, inlineRefs,
+        val ctx = CheckContext(checker.context.enter(env, false), scopes.enter(st), consumed, inlineRefs,
             exprs.suspendIntToDouble(), enumArgsOf, enumArgsOrdinal)
-        checker.suppress = 0
-        checker.typeEnv = env
         if (fresh) {
             consumed = null
             inlineRefs = ArrayList<Expr>()
@@ -130,8 +128,7 @@ class BodyChecker {
         inlineRefs = ctx.inlineRefs
         consumed = ctx.consumed
         scopes.leave(ctx.fnState)
-        checker.typeEnv = ctx.typeEnv
-        checker.suppress = ctx.suppress
+        checker.context.leave(ctx.sema)
     }
 
     fun checkGlobal(g: GlobalSym) {
