@@ -164,3 +164,29 @@ fun constrainedWideCarriers() {
     assertThat(truncate<Int13>(large).toInt()).isEqualTo(-1)
     assertThat(truncate<Int8>(large).toInt()).isEqualTo(-1)
 }
+
+private fun signedKey(x: Int8): Int = when (x) {
+    -128 -> 1
+    -1 -> 2
+    127 -> 3
+    else -> 0
+}
+
+private fun unsignedKey(x: UShort): Int = when (x) {
+    0 -> 1
+    32768 -> 2
+    65535 -> 3
+    else -> 0
+}
+
+@Test
+fun integerLimitsAndSwitchKeys() {
+    assertThat(signedKey(-128)).isEqualTo(1)
+    assertThat(signedKey(-1)).isEqualTo(2)
+    assertThat(unsignedKey(32768)).isEqualTo(2)
+    assertThat(unsignedKey(65535)).isEqualTo(3)
+    val min: Long = -9223372036854775808
+    val max: ULong = 18446744073709551615
+    assertThat(min).isEqualTo(-9223372036854775808L)
+    assertThat(max).isEqualTo(18446744073709551615uL)
+}

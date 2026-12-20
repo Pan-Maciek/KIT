@@ -304,6 +304,12 @@ Changing the binary `.kimg` format requires updating the Kit writer in
 
 ## Constrained integer widths
 
+[SemTypeKind](../compiler/sema/Types.kit) defines the primitive names, carrier widths
+and signedness. Use `t.integerBits()` for logical precision, `t.storageBytes()` for
+primitive field layout and `t.kind.integerBits` for arithmetic and register operations.
+Literal checks, numeric enums and checked casts share `integerMin`, `integerMax` and
+`fitsInteger`. Keep source aliases in [SemaDecls.kit](../compiler/sema/SemaDecls.kit).
+
 [The IR rules](internals/ir.md#constrained-integers) are the contract. `WidthType`
 ([Types.kit](../compiler/sema/Types.kit)) lowers to `IrWidthType`; `mentionsWidth` marks the
 places sema excludes. `FnEmitter.emitThroughCarrier` converts between a width register and its

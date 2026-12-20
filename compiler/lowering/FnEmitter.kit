@@ -303,18 +303,11 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
     }
 
     internal fun eConst(dst: String, t: SemType, raw: Long) {
+        if (t.kind.integerBits != 0 || t.kind == SemTypeKind.Char) {
+            emitIntegerConst(dst, t.kind, raw)
+            return
+        }
         when (t.kind) {
-            SemTypeKind.Int ->
-                emit(IrConst(dst, irOp(Opcode.ConstI32), IrIntImm(raw.toInt().toLong())))
-            SemTypeKind.Char -> eSizedConst(dst, "i32", "char", raw.toInt().toLong())
-            SemTypeKind.Int8 -> eSizedConst(dst, "i32", "i8", raw.toInt().toLong())
-            SemTypeKind.Long ->
-                emit(IrConst(dst, irOp(Opcode.ConstI64), IrIntImm(raw)))
-            SemTypeKind.UInt8 -> eSizedConst(dst, "i32", "u8", raw.toInt().toLong())
-            SemTypeKind.Short -> eSizedConst(dst, "i32", "i16", raw.toInt().toLong())
-            SemTypeKind.UShort -> eSizedConst(dst, "i32", "u16", raw.toInt().toLong())
-            SemTypeKind.UInt -> eSizedConst(dst, "i32", "u32", raw.toInt().toLong())
-            SemTypeKind.ULong -> eSizedConst(dst, "i64", "u64", raw)
             SemTypeKind.Double ->
                 emit(IrConst(dst, irOp(Opcode.ConstF64), IrF64Imm(raw.toDouble())))
             SemTypeKind.Boolean ->
@@ -334,12 +327,14 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
         }
     }
 
-    // There are constants of i32 and i64 only: other widths convert one.
-    private fun eSizedConst(dst: String, from: String, to: String, raw: Long) {
-        val t = temp(IrNamed(from, false))
-        val constOp = if (from == "i64") irOp(Opcode.ConstI64) else irOp(Opcode.ConstI32)
-        emit(IrConst(t, constOp, IrIntImm(raw)))
-        eUnary(irConvertOp(from, to), dst, t)
+    // IR integer constants start as i32 or i64, with a conversion for other kinds.
+    private fun emitIntegerConst(dst: String, kind: SemTypeKind, raw: Long) {
+        val wide = kind.integerBits == 64
+        val from = if (wide) IrPrim.I64 else IrPrim.I32
+        val reg = if (kind.irName == from.text) dst else temp(from)
+        val op = if (wide) Opcode.ConstI64 else Opcode.ConstI32
+        emit(IrConst(reg, irOp(op), IrIntImm(if (wide) raw else raw.toInt().toLong())))
+        if (reg != dst) eUnary(irConvertOp(from.text, kind.irName), dst, reg)
     }
 
     internal fun eMov(dst: String, src: String) {

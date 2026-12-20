@@ -53,14 +53,13 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
     // char and the narrower integers (widened into those 32-bit forms), and an
     // enum, which switches on its ordinal, or a numeric enum, on its value.
     private fun isSwitchScalar(t: SemType): Boolean = when (t.kind) {
-        SemTypeKind.Int, SemTypeKind.Char, SemTypeKind.Int8, SemTypeKind.UInt8,
-        SemTypeKind.Short, SemTypeKind.UShort, SemTypeKind.UInt -> true
+        SemTypeKind.Char -> true
         SemTypeKind.Class -> !t.nullable && (t as ClassType).cls.isEnum
         SemTypeKind.Struct -> {  // a numeric enum of up to 32 bits switches on its `raw`
             val numeric = numericEnumOf(t)
             numeric != null && numeric.width <= 32
         }
-        else -> false
+        else -> t.kind.integerBits in 1..32
     }
 
     // The i32 key of a constant `when` condition on a subject of type
@@ -90,12 +89,11 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
 
     // `v` narrowed to the 32 bits the IR holds for a value of kind `k`: narrow
     // integers are sign- or zero-extended, as their registers are.
-    private fun switchKey(v: Long, k: SemTypeKind): Int = when (k) {
-        SemTypeKind.Int8 -> (v.toInt() shl 24) shr 24
-        SemTypeKind.UInt8 -> v.toInt() and 0xFF
-        SemTypeKind.Short -> (v.toInt() shl 16) shr 16
-        SemTypeKind.UShort -> v.toInt() and 0xFFFF
-        else -> v.toInt()
+    private fun switchKey(v: Long, k: SemTypeKind): Int {
+        if (!k.isNarrowInt()) return v.toInt()
+        val shift = 32 - k.integerBits
+        val shifted = v.toInt() shl shift
+        return if (k.unsigned) shifted ushr shift else shifted shr shift
     }
 
     // The switch keys of each branch (none for `else`) when `e` can lower to a

@@ -15,18 +15,17 @@ internal fun primitiveSpelling(n: String): String = when (n) {
     else -> n
 }
 
-internal fun isBuiltinTypeName(n: String): Boolean = when (primitiveSpelling(n)) {
-    "Int", "Long", "Double", "Boolean", "Int8", "Char", "Unit", "Nothing", "String",
-    "Array", "ImmutableArray", "ReadOnlyArray",
-    "Any", "Short", "Float", "UInt8", "UShort", "UInt", "ULong" -> true
-    else -> constrainedWidth(n) != 0
+internal fun isBuiltinTypeName(n: String): Boolean {
+    val name = primitiveSpelling(n)
+    for (k in SemTypeKind.entries) if (k.sourceName == name && k.storageBytes() != 0) return true
+    return when (name) {
+        "Unit", "Nothing", "String", "Array", "ImmutableArray", "ReadOnlyArray", "Any", "Float" -> true
+        else -> constrainedWidth(n) != 0
+    }
 }
 
-private fun isReservedIrTypeName(n: String): Boolean = when (n) {
-    "i32", "i64", "f64", "bool", "u8", "i8", "i16", "u16", "u32", "u64", "char",
-    "ref", "void", "String", "fn", "__kit_cell" -> true
-    else -> false
-}
+private fun isReservedIrTypeName(n: String): Boolean =
+    isIrPrimitiveName(n) || n == "ref" || n == "void" || n == "String" || n == "fn" || n == "__kit_cell"
 
 private fun compareLoc(a: SourceLoc, b: SourceLoc): Ordering {
     if (a.fileId != b.fileId) return a.fileId.compareTo(b.fileId)
@@ -41,21 +40,6 @@ private type DeclItem = (loc: SourceLoc, cls: ClassDecl?, fn: FunDecl?)
 class Declarations(val checker: Checker, private val instances: InstanceTable) {
     private val prog: Program = checker.prog
     private val tc: TypeContext = checker.prog.types
-
-    private fun primitiveNamed(name: String): SemType? = when (name) {
-        "Int8" -> tc.int8T
-        "UInt8" -> tc.uint8T
-        "Short" -> tc.shortT
-        "UShort" -> tc.ushortT
-        "Int" -> tc.intT
-        "UInt" -> tc.uintT
-        "Long" -> tc.longT
-        "ULong" -> tc.ulongT
-        "Char" -> tc.charT
-        "Boolean" -> tc.boolT
-        "Double" -> tc.doubleT
-        else -> null
-    }
 
     // std's `class Int { fun ... }`: the methods of the primitive, as functions
     // taking the value as `this`. The class is in no list of classes: it has no
@@ -116,7 +100,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             val simple = simpleNameOf(decl.name)
             val stdString = simple == "String" && prog.isStdlib(decl.loc.fileId)
             val stdAny = simple == "Any" && prog.isStdlib(decl.loc.fileId)
-            val primitive = if (prog.isStdlib(decl.loc.fileId)) primitiveNamed(simple) else null
+            val primitive = if (prog.isStdlib(decl.loc.fileId)) tc.primitiveNamed(simple) else null
             if (primitive != null) {
                 declarePrimitive(decl, primitive)
                 continue

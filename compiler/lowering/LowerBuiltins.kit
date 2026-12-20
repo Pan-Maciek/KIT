@@ -114,15 +114,15 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
         return r
     }
 
-    private fun emitNarrowTo(dst: String, r: String, k: SemTypeKind, to: SemTypeKind, ir: IrType) {
+    private fun emitNarrowTo(dst: String, r: String, k: SemTypeKind, to: SemTypeKind) {
         if (k == to) out.eMov(dst, r)
-        else out.eUnary(irConvertOp("i32", ir.render()), dst, asI32(r, k))
+        else out.eUnary(irConvertOp("i32", to.irName), dst, asI32(r, k))
     }
 
     private fun emitToUInt(dst: String, r: String, k: SemTypeKind) {
         if (k == SemTypeKind.Double) out.eUnary(irOp(Opcode.F64ToU32), dst, r)
         else if (k == SemTypeKind.ULong) out.eUnary(irOp(Opcode.U64ToU32), dst, r)
-        else if (k == SemTypeKind.UInt || k == SemTypeKind.UInt8 || k == SemTypeKind.UShort) out.eMov(dst, r)
+        else if (k.unsigned) out.eMov(dst, r)
         else out.eUnary(irOp(Opcode.I32ToU32), dst, asI32(r, k))
     }
 
@@ -138,7 +138,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
     private fun emitToULong(dst: String, r: String, k: SemTypeKind) {
         if (k == SemTypeKind.Double) out.eUnary(irOp(Opcode.F64ToU64), dst, r)
         else if (k == SemTypeKind.ULong) out.eMov(dst, r)
-        else if (k == SemTypeKind.UInt || k == SemTypeKind.UInt8 || k == SemTypeKind.UShort)
+        else if (k.unsigned)
             out.eUnary(irOp(Opcode.U32ToU64), dst, r)
         else {
             val wide = out.temp(IrPrim.I64)
@@ -148,11 +148,9 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
     }
 
     private fun emitIntegerConversion(dst: String, r: String, k: SemTypeKind, to: SemType) {
-        when (to.kind) {
-            SemTypeKind.Int8 -> emitNarrowTo(dst, r, k, SemTypeKind.Int8, IrPrim.I8)
-            SemTypeKind.UInt8 -> emitNarrowTo(dst, r, k, SemTypeKind.UInt8, IrPrim.U8)
-            SemTypeKind.Short -> emitNarrowTo(dst, r, k, SemTypeKind.Short, IrPrim.I16)
-            SemTypeKind.UShort -> emitNarrowTo(dst, r, k, SemTypeKind.UShort, IrPrim.U16)
+        if (to.kind.isNarrowInt()) {
+            emitNarrowTo(dst, r, k, to.kind)
+        } else when (to.kind) {
             SemTypeKind.Int -> {
                 if (k == SemTypeKind.Double) out.eUnary(irOp(Opcode.F64ToI32), dst, r)
                 else out.eMov(dst, asI32(r, k))
@@ -165,32 +163,15 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
         out.wrapWidth(dst, to)
     }
 
-    private fun integerBits(t: SemType): Int = if (t is WidthType) t.width else when (t.kind) {
-        SemTypeKind.Int8, SemTypeKind.UInt8 -> 8
-        SemTypeKind.Short, SemTypeKind.UShort -> 16
-        SemTypeKind.Int, SemTypeKind.UInt -> 32
-        else -> 64
-    }
-
-    // The bounds of a `bits`-wide integer, for widths 1 to 64.
-    private fun minValue(bits: Int, unsigned: Boolean): Long = if (unsigned) 0L else -1L shl (bits - 1)
-
-    private fun maxValue(bits: Int, unsigned: Boolean): ULong {
-        val max = (-1L ushr (64 - bits)).toULong()
-        return if (unsigned) max else max shr 1
-    }
-
     // A Bool register telling whether the integer `r` of type `from` is a value
     // of `to`, or "" if every value of `from` is. It compares in 64 bits of the
     // source's signedness, before any bits are dropped.
     private fun emitRangeTest(r: String, from: SemType, to: SemType): String {
         val srcUnsigned = from.isUnsigned()
-        val srcBits = integerBits(from)
-        val dstBits = integerBits(to)
-        val dstMin = minValue(dstBits, to.isUnsigned())
-        val dstMax = maxValue(dstBits, to.isUnsigned())
-        val low = minValue(srcBits, srcUnsigned) < dstMin
-        val high = maxValue(srcBits, srcUnsigned) > dstMax
+        val dstMin = to.integerMin()
+        val dstMax = to.integerMax()
+        val low = from.integerMin() < dstMin
+        val high = from.integerMax() > dstMax
         if (!low && !high) return ""
         val ok = out.temp(IrPrim.Bool)
         if (srcUnsigned) {
@@ -601,14 +582,14 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                 if (from.isEmpty()) out.eMov(dst, r)
                 else out.eUnary(irConvertOp(from, "f64"), dst, r)
             }
-            Builtin.ToChar -> emitNarrowTo(dst, r, k, SemTypeKind.Char, IrPrim.Char)
+            Builtin.ToChar -> emitNarrowTo(dst, r, k, SemTypeKind.Char)
             Builtin.Inv -> {
                 // Signed complement preserves sign extension. For unsigned
                 // widths flip only the value bits so the high bits stay zero.
                 val t = m.receiver.type
-                val ones = if (t is WidthType && t.isUnsigned()) IrIntImm(-1L ushr (64 - t.width))
-                    else if (k == SemTypeKind.UInt) IrIntImm(4294967295L)
-                    else if (k == SemTypeKind.ULong) IrIntImm.unsigned(-1L) else IrIntImm(-1L)
+                val ones = if (!t.isUnsigned()) IrIntImm(-1L)
+                    else if (t.integerBits() == 64) IrIntImm.unsigned(-1L)
+                    else IrIntImm(t.integerMax().toLong())
                 out.eBinaryImm(irOp(Opcode.Xor, arithMod(k)), dst, r, ones)
             }
             Builtin.Not -> out.eUnary(irOp(Opcode.Not), dst, r)

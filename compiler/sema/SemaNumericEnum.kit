@@ -54,7 +54,7 @@ class NumericEnums(val checker: Checker) {
         val node = syntax.backing
         if (node != null) {
             val t = checker.resolveType(node)
-            explicit = integerWidth(t, syntax.isFlags)
+            explicit = if (t.isInteger() && (!syntax.isFlags || t.isUnsigned())) t.integerBits() else 0
             if (explicit != 0) backing = t
             else if (!t.isError()) checker.error(node.loc,
                 "the backing type of an $what must be an ${if (syntax.isFlags) "unsigned " else ""}integer type, not ${t.name()}")
@@ -62,8 +62,6 @@ class NumericEnums(val checker: Checker) {
         if (syntax.entries.isEmpty()) checker.error(decl.loc, "$what '$name' needs at least one entry")
 
         val signed = !backing.isUnsigned()
-        val limit = if (signed) (1uL shl (explicit - 1)) - 1uL
-            else if (explicit == 0) (-1L).toULong() else (-1L ushr (64 - explicit)).toULong()
         val values = ArrayList<EntryValue>()
         val names = HashSet<String>()
         val tags = HashMap<ULong, String>()
@@ -91,8 +89,7 @@ class NumericEnums(val checker: Checker) {
             next = if (syntax.isFlags) (if (tag > 9223372036854775807uL) null else (tag.toLong() shl 1).toULong())
                 else if (tag == 9223372036854775807uL && signed || tag == (-1L).toULong() && !signed) null
                 else tag + 1uL
-            val overflow = if (negative) 0uL - tag > limit + 1uL else tag > limit
-            if (overflow) {
+            if (!backing.fitsInteger(if (negative) 0uL - tag else tag, negative)) {
                 val text = if (negative) "-${stringOf(0uL - tag)}" else stringOf(tag)
                 checker.error(e.loc, "value $text of '${e.name}' does not fit ${backing.name()}")
                 continue
@@ -149,18 +146,6 @@ class NumericEnums(val checker: Checker) {
         }
         addToString(decl, name, numeric)
         addHashCode(decl, width)
-    }
-
-    private fun integerWidth(t: SemType, flags: Boolean): Int {
-        if (t.nullable || (flags && !t.isUnsigned())) return 0
-        if (t is WidthType) return t.width
-        return when (t.kind) {
-            SemTypeKind.Int8, SemTypeKind.UInt8 -> 8
-            SemTypeKind.Short, SemTypeKind.UShort -> 16
-            SemTypeKind.Int, SemTypeKind.UInt -> 32
-            SemTypeKind.Long, SemTypeKind.ULong -> 64
-            else -> 0
-        }
     }
 
     // The value of a constant expression (integer literals, `+ - *`, `/ %`, `shl`, `shr`, `or`, `and`, `xor`), or

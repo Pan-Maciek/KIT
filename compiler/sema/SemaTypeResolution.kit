@@ -352,20 +352,9 @@ class TypeResolution(val checker: Checker) {
             return aliasType(alias, tn.loc)
         }
         if (rejectTypeArgs(tn, "type")) return tc.errorT
-        var primitive = primitiveSpelling(n)
+        val primitive = primitiveSpelling(n)
         checker.analysis?.classUse(tn, checker.topLevel.classes[nk] ?: prog.primitiveClasses[primitive])
-        return when (primitive) {
-            "Int" -> tc.intT
-            "Long" -> tc.longT
-            "Double" -> tc.doubleT
-            "Boolean" -> tc.boolT
-            "Int8" -> tc.int8T
-            "Char" -> tc.charT
-            "UInt8" -> tc.uint8T
-            "Short" -> tc.shortT
-            "UShort" -> tc.ushortT
-            "UInt" -> tc.uintT
-            "ULong" -> tc.ulongT
+        return tc.primitiveNamed(primitive) ?: when (primitive) {
             "Unit" -> tc.unitT
             "Nothing" -> tc.nothingT
             "String" -> tc.stringT

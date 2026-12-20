@@ -4,16 +4,8 @@ import kit.core.*
 
 internal fun packedFieldWidth(t: SemType): Int {
     if (t.nullable) return 0
-    if (t is WidthType) return t.width
     if (t is StructType) return t.cls.numeric?.width ?: 0
-    return when (t.kind) {
-        SemTypeKind.Boolean -> 1
-        SemTypeKind.Int8, SemTypeKind.UInt8 -> 8
-        SemTypeKind.Short, SemTypeKind.UShort -> 16
-        SemTypeKind.Int, SemTypeKind.UInt -> 32
-        SemTypeKind.Long, SemTypeKind.ULong -> 64
-        else -> 0
-    }
+    return if (t.kind == SemTypeKind.Boolean) 1 else t.integerBits()
 }
 
 class StructLayout(val checker: Checker) {
@@ -21,17 +13,7 @@ class StructLayout(val checker: Checker) {
 
     // The size of a primitive struct field of type `t`, which is also its
     // alignment; 0 if not a primitive.
-    private fun fieldSize(t: SemType): Int {
-        if (t.nullable) return 0
-        if (t is WidthType) return t.storageBytes()
-        return when (t.kind) {
-            SemTypeKind.Int8, SemTypeKind.UInt8, SemTypeKind.Boolean -> 1
-            SemTypeKind.Short, SemTypeKind.UShort -> 2
-            SemTypeKind.Int, SemTypeKind.UInt, SemTypeKind.Char -> 4
-            SemTypeKind.Long, SemTypeKind.ULong, SemTypeKind.Double -> 8
-            else -> 0
-        }
-    }
+    private fun fieldSize(t: SemType): Int = if (t.nullable) 0 else t.storageBytes()
 
     // The bytes a struct field of type `t` takes.
     private fun storedSize(t: SemType): Int = when {

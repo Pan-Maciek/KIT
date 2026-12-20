@@ -57,62 +57,27 @@ class ExprChecker(val body: BodyChecker) {
     }
 
     internal fun checkIntLit(lit: IntLitExpr, nullableExpected: SemType?): SemType {
-        val mag = lit.magnitude
+        val mag = lit.magnitude.toULong()
         val expected = if (nullableExpected != null) tc.nonNull(nullableExpected) else null
-        if (expected is WidthType && !lit.longSuffix && (!lit.unsignedSuffix || expected.isUnsigned())) {
-            if (!expected.fits(mag.toULong(), lit.negative)) {
-                checker.error(lit.loc, "integer literal ${intLitText(lit)} is out of range for ${expected.name()}")
-                return tc.errorT
-            }
-            return expected
-        }
-        val limit32 = if (lit.negative) 2147483648L else 2147483647L
-        val limit64 = if (lit.negative) -9223372036854775807L - 1L else 9223372036854775807L
+        if (expected is WidthType && !lit.longSuffix && (!lit.unsignedSuffix || expected.isUnsigned()))
+            return sizedIntLit(lit, expected)
         if (lit.unsignedSuffix) {
             if (lit.negative) {
                 checker.error(lit.loc, "unary operator cannot be applied to an unsigned literal")
                 return tc.errorT
             }
             if (lit.longSuffix) return tc.ulongT
-            if (expected != null && !expected.nullable && expected.isUnsigned()) return sizedIntLit(lit, expected)
-            return if (mag.toULong() > 4294967295uL) tc.ulongT else tc.uintT
+            if (expected != null && expected.isUnsigned()) return sizedIntLit(lit, expected)
+            return if (mag > tc.uintT.integerMax()) tc.ulongT else tc.uintT
         }
-        if (lit.longSuffix) {
-            if (mag.toULong() > limit64.toULong()) {
-                checker.error(lit.loc, "integer literal ${intLitText(lit)} is out of range for Long")
-                return tc.errorT
-            }
-            return tc.longT
-        }
+        if (lit.longSuffix) return sizedIntLit(lit, tc.longT)
         if (expected != null && expected.isKind(SemTypeKind.Double) && allowIntToDouble) return tc.doubleT
-        if (expected != null && !expected.nullable && (expected.isNarrowInt() || expected.isUnsigned()))
-            return sizedIntLit(lit, expected)
-        val wantLong = expected != null && expected.isKind(SemTypeKind.Long)
-        val wantInt = expected != null && expected.isKind(SemTypeKind.Int)
-        if (!wantLong && mag.toULong() <= limit32.toULong()) return tc.intT
-        if (wantInt) {
-            checker.error(lit.loc, "integer literal ${intLitText(lit)} is out of range for Int")
-            return tc.errorT
-        }
-        if (mag.toULong() > limit64.toULong()) {
-            checker.error(lit.loc, "integer literal ${intLitText(lit)} is out of range for Long")
-            return tc.errorT
-        }
-        return tc.longT
+        if (expected != null && expected.isInteger()) return sizedIntLit(lit, expected)
+        return if (tc.intT.fitsInteger(mag, lit.negative)) tc.intT else sizedIntLit(lit, tc.longT)
     }
 
-    // A literal where a narrow or unsigned integer type is expected.
     private fun sizedIntLit(lit: IntLitExpr, expected: SemType): SemType {
-        // The largest magnitude, as an unsigned value, of each sign.
-        val max = when (expected.kind) {
-            SemTypeKind.Int8 -> if (lit.negative) 128L else 127L
-            SemTypeKind.Short -> if (lit.negative) 32768L else 32767L
-            SemTypeKind.UInt8 -> if (lit.negative) 0L else 255L
-            SemTypeKind.UShort -> if (lit.negative) 0L else 65535L
-            SemTypeKind.UInt -> if (lit.negative) 0L else 4294967295L
-            else -> if (lit.negative) 0L else -1L
-        }
-        if (lit.magnitude.toULong() > max.toULong()) {
+        if (!expected.fitsInteger(lit.magnitude.toULong(), lit.negative)) {
             checker.error(lit.loc, "integer literal ${intLitText(lit)} is out of range for ${expected.name()}")
             return tc.errorT
         }

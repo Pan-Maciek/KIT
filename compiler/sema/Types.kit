@@ -19,18 +19,42 @@ fun stdIrClassName(declName: String): String {
     return if (simple == "String" || simple == "Any") simple else "[std]$simple"
 }
 
-// Each kind with its source name and IR spelling; both are empty where they
-// depend on the payload.
+// The kind describes the arithmetic carrier of a constrained integer.
+// A zero integerBits marks a non-integer, including Char and Boolean.
+enum class SemTypeKind(val sourceName: String, val irName: String, val integerBits: Int, val unsigned: Boolean) {
+    Error("<error>", "void", 0, false),
+    Nothing("Nothing", "void", 0, false),
+    Unit("Unit", "void", 0, false),
+    Int("Int", "i32", 32, false),
+    Long("Long", "i64", 64, false),
+    Double("Double", "f64", 0, false),
+    Boolean("Boolean", "bool", 0, false),
+    Int8("Int8", "i8", 8, false),
+    Char("Char", "char", 0, false),
+    UInt8("UInt8", "u8", 8, true),
+    Short("Short", "i16", 16, false),
+    UShort("UShort", "u16", 16, true),
+    UInt("UInt", "u32", 32, true),
+    ULong("ULong", "u64", 64, true),
+    Range("", "", 0, false),
+    Null("Nothing?", "", 0, false),
+    String("String", "String", 0, false),
+    Class("", "", 0, false),
+    Array("", "", 0, false),
+    Func("", "", 0, false),
+    Any("Any", "Any", 0, false),
+    Param("", "", 0, false),
+    Struct("", "", 0, false);
 
-enum class SemTypeKind(val sourceName: String, val irName: String) {
-    Error("<error>", "void"), Nothing("Nothing", "void"), Unit("Unit", "void"),
-    Int("Int", "i32"), Long("Long", "i64"), Double("Double", "f64"), Boolean("Boolean", "bool"),
-    Int8("Int8", "i8"), Char("Char", "char"), UInt8("UInt8", "u8"), Short("Short", "i16"),
-    UShort("UShort", "u16"), UInt("UInt", "u32"), ULong("ULong", "u64"),
-    Range("", ""), Null("Nothing?", ""), String("String", "String"), Class("", ""), Array("", ""), Func("", ""),
-    Any("Any", "Any"),  // the top of the reference types
-    Param("", ""),      // a type parameter of a generic class or function (`tp`)
-    Struct("", "")
+    fun isNarrowInt(): Boolean = integerBits in 1..16
+
+    // Zero for kinds without a fixed primitive representation.
+    fun storageBytes(): Int = when (this) {
+        SemTypeKind.Boolean -> 1
+        SemTypeKind.Char -> 4
+        SemTypeKind.Double -> 8
+        else -> integerBits / 8
+    }
 }
 
 // A type parameter. Generic declarations are checked once with their
@@ -86,30 +110,27 @@ sealed trait SemType {
         return c is ClassType && c.cls.irBase() == "[std]NativePtr"
     }
 
-    // Integers with arithmetic and bit operations.
-    final fun isIntegral(): Boolean = !nullable && when (kind) {
-        SemTypeKind.Int, SemTypeKind.Long, SemTypeKind.UInt, SemTypeKind.ULong -> true
-        else -> false
+    // Arithmetic uses the carrier. Even Int3 supports arithmetic, unlike Int8.
+    final fun isIntegral(): Boolean = !nullable && kind.integerBits >= 32
+    final fun isNarrowInt(): Boolean = !nullable && kind.isNarrowInt()
+    final fun isInteger(): Boolean = !nullable && kind.integerBits != 0
+    final fun isUnsigned(): Boolean = kind.unsigned
+    final fun isPrimitiveKind(): Boolean = kind.storageBytes() != 0
+
+    // Logical precision for range checks and packed fields, independent of the carrier.
+    fun integerBits(): Int = kind.integerBits
+    fun storageBytes(): Int = kind.storageBytes()
+
+    // Integer bounds cover widths 1 through 64. Use unsigned magnitudes for Long.MIN_VALUE.
+    final fun integerMin(): Long = if (isUnsigned()) 0L else -1L shl (integerBits() - 1)
+
+    final fun integerMax(): ULong {
+        val mask = (-1L ushr (64 - integerBits())).toULong()
+        return if (isUnsigned()) mask else mask shr 1
     }
 
-    final fun isNarrowInt(): Boolean = !nullable && when (kind) {
-        SemTypeKind.Int8, SemTypeKind.UInt8, SemTypeKind.Short, SemTypeKind.UShort -> true
-        else -> false
-    }
-
-    final fun isInteger(): Boolean = isIntegral() || isNarrowInt()
-
-    final fun isUnsigned(): Boolean = when (kind) {
-        SemTypeKind.UInt8, SemTypeKind.UShort, SemTypeKind.UInt, SemTypeKind.ULong -> true
-        else -> false
-    }
-
-    final fun isPrimitiveKind(): Boolean = when (kind) {
-        SemTypeKind.Int, SemTypeKind.Long, SemTypeKind.Double, SemTypeKind.Boolean, SemTypeKind.Int8,
-        SemTypeKind.Char, SemTypeKind.UInt8, SemTypeKind.Short, SemTypeKind.UShort, SemTypeKind.UInt,
-        SemTypeKind.ULong -> true
-        else -> false
-    }
+    final fun fitsInteger(magnitude: ULong, negative: Boolean): Boolean =
+        if (negative) magnitude <= 0uL - integerMin().toULong() else magnitude <= integerMax()
 
     fun isRef(): Boolean = false
 
@@ -155,14 +176,8 @@ class WidthType(val id: Int, val kind: SemTypeKind, val width: Int, val nullable
     override fun hashCode(): ULong = (kind.ordinal.toULong() * 64uL + width.toULong()) * 2uL + (if (nullable) 1uL else 0uL)
     override fun baseName(): String = if (isUnsigned()) "UInt$width" else "Int$width"
 
-    // The bytes of the smallest same-signed integer that stores this width.
-    fun storageBytes(): Int = storageBits(width) / 8
-
-    fun fits(magnitude: ULong, negative: Boolean): Boolean {
-        if (isUnsigned()) return (!negative || magnitude == 0uL) && magnitude < (1uL shl width)
-        val sign = 1uL shl (width - 1)
-        return if (negative) magnitude <= sign else magnitude < sign
-    }
+    override fun integerBits(): Int = width
+    override fun storageBytes(): Int = storageBits(width) / 8
 }
 
 // A type without a payload: a primitive, String, null, Unit, Nothing or Error.
@@ -341,6 +356,9 @@ private fun internSimple(interned: HashMap<SemType, SemType>, k: SemTypeKind, nu
 class TypeContext {
     private var nextTypeId: Int
     private val interned: HashMap<SemType, SemType>
+    private val primitives: HashMap<String, SemType>
+
+    fun primitiveNamed(name: String): SemType? = primitives[name]
 
     val errorT: SemType
     val nothingT: SemType
@@ -379,8 +397,10 @@ class TypeContext {
         val stringT = internSimple(interned, SemTypeKind.String, false)
         val anyT = internSimple(interned, SemTypeKind.Any, false)
         val nullT = internSimple(interned, SemTypeKind.Null, true)
+        val primitives = HashMap<String, SemType>()
+        for (t in interned.values()) if (t.isPrimitiveKind()) primitives[t.kind.sourceName] = t
         return TypeContext {
-            nextTypeId = interned.size() + 1, interned, errorT, nothingT, unitT, intT, longT, doubleT, boolT, int8T,
+            nextTypeId = interned.size() + 1, interned, primitives, errorT, nothingT, unitT, intT, longT, doubleT, boolT, int8T,
             charT, uint8T, shortT, ushortT, uintT, ulongT, stringT, anyT, nullT
         }
     }
