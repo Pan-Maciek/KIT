@@ -247,8 +247,10 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
         emitBr(cmp, bodyBlock, exit)
         switchTo(bodyBlock)
         body(i)
-        eBinaryImm(irOp(Opcode.Add, TypeKind.I32), i, i, IrIntImm(1L))
-        emitJmp(test)
+        if (isOpen()) {
+            eBinaryImm(irOp(Opcode.Add, TypeKind.I32), i, i, IrIntImm(1L))
+            emitJmp(test)
+        }
         switchTo(exit)
     }
 

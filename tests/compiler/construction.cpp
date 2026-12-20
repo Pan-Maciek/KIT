@@ -60,6 +60,32 @@ fun main() { println(literal(3)); println(indirect(3) { i -> i.toUByte() }) }
   CHECK(contains(ir_of(m, "indirect"), "String::create"));
 }
 
+TEST(construction_throwing_initializer_has_no_dead_store) {
+  const char* src = R"(
+import kit.core.*
+fun bytes(n: Int): String = String.create(n) { i -> throw IllegalStateException("byte") }
+class Fill {
+  private inline val data: Array<Int>
+  constructor fun bad(n: Int): Fill = Fill { data = Array<Int>(n) { i -> throw IllegalStateException("elem") } }
+  val size: Int get() = data.size
+}
+fun main() {
+  println(bytes(0).length)
+  try { bytes(1); println(-1) } catch (e: IllegalStateException) { println(e.message) }
+  println(Fill.bad(0).size)
+  try { Fill.bad(1); println(-1) } catch (e: IllegalStateException) { println(e.message) }
+}
+)";
+  CHECK_EQ(run_output(src), std::string("0\nbyte\n0\nelem\n"));
+  const auto m = compile_ok(src);
+  const std::string bytesIr = ir_of(m, "bytes");
+  CHECK(contains(bytesIr, "new.inline"));
+  CHECK(bytesIr.find("field.array.store") == std::string::npos);
+  const std::string fillIr = ir_of(m, "Fill::bad");
+  CHECK(contains(fillIr, "new.inline"));
+  CHECK(fillIr.find("field.array.store") == std::string::npos);
+}
+
 TEST(construction_visibility) {
   CHECK_EQ(run_int(R"(
 class A {

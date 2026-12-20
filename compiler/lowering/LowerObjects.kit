@@ -264,15 +264,38 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
         }
     }
 
-    // The value of the lambda body with its parameter bound to register `i`, evaluated where it is.
+    // The value of the lambda body with its parameter bound to register `i`, evaluated where it is. Empty if the
+    // body never completes (it throws or returns), which ends the block and leaves no value to store.
     private fun lowerInPlace(lam: LambdaExpr, i: String, elem: SemType): String {
+        val valR = out.temp(irTypeOf(elem))
         val mark = out.mark()
         lowerer.bindVar(lam.paramSyms[0], i)
         val v = lowerer.lower(lam.body, irTypeOf(elem))
-        val valR = out.temp(irTypeOf(elem))
+        if (!out.isOpen()) {
+            out.release(mark)
+            return ""
+        }
         out.eMov(valR, v)
         out.release(mark)
         return valR
+    }
+
+    // Fills `self`'s inline array of `elem`: each index lowers `inlined` in place, or calls `fnReg` when the
+    // lambda cannot be inlined. A body that ends the block yields no value, so no dead store is emitted.
+    private fun fillInlineLoop(self: String, elem: SemType, inlined: LambdaExpr?, fnReg: String) {
+        val lenR = out.temp(IrPrim.I32)
+        out.eUnary(irOp(Opcode.FieldArrayLen), lenR, self)
+        val i = out.temp(IrPrim.I32)
+        out.countedLoop("arrinit", "arrbody", "arrend", lenR, i) { idx ->
+            var valR = ""
+            if (inlined != null) {
+                valR = lowerInPlace(inlined, idx, elem)
+            } else {
+                valR = out.temp(irTypeOf(elem))
+                out.emit(IrCall(valR, irOp(Opcode.ClosureCall), IrRegTarget(fnReg), IrArgs.of(idx)).withSite(out.site()))
+            }
+            if (!valR.isEmpty() && out.isOpen()) out.emitFieldArrayStore(self, idx, null, valR, elem)
+        }
     }
 
     // `String.create(len) { i -> ... }` with the lambda written out: what the constructor function does (allocate
@@ -289,13 +312,7 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
         }
         val self = out.addLocalReg("obj", irTypeOf(m.type), true)
         out.emit(IrUnary(self, irOp(Opcode.NewInline), len).withSite(out.site()))
-        val lenR = out.temp(IrPrim.I32)
-        out.eUnary(irOp(Opcode.FieldArrayLen), lenR, self)
-        val i = out.temp(IrPrim.I32)
-        out.countedLoop("arrinit", "arrbody", "arrend", lenR, i) { idx ->
-            val valR = lowerInPlace(lam, idx, elem)
-            out.emitFieldArrayStore(self, idx, null, valR, elem)
-        }
+        fillInlineLoop(self, elem, lam, "")
         if (!dst.isEmpty()) out.eMov(dst, self)
         out.release(mark)
     }
@@ -313,18 +330,6 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
                 fnReg = ft
             }
         }
-        val lenR = out.temp(IrPrim.I32)
-        out.eUnary(irOp(Opcode.FieldArrayLen), lenR, self)
-        val i = out.temp(IrPrim.I32)
-        out.countedLoop("arrinit", "arrbody", "arrend", lenR, i) { idx ->
-            var valR = ""
-            if (inlined != null) {
-                valR = lowerInPlace(inlined, idx, elem)
-            } else {
-                valR = out.temp(irTypeOf(elem))
-                out.emit(IrCall(valR, irOp(Opcode.ClosureCall), IrRegTarget(fnReg), IrArgs.of(idx)).withSite(out.site()))
-            }
-            out.emitFieldArrayStore(self, idx, null, valR, elem)
-        }
+        fillInlineLoop(self, elem, inlined, fnReg)
     }
 }
