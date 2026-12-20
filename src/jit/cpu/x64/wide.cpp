@@ -97,9 +97,15 @@ Mem BodyCompiler::flag_mem(Reg r) {
 void BodyCompiler::opt_struct_guard(Reg a, Reg b, bool eq, const asmjit::Label& done) {
   const asmjit::Label both = a_.new_label();
   const asmjit::Label differ = a_.new_label();
+  // Presence is a boolean: any nonzero byte means present (as other readers treat it).
   a_.movzx(x86::eax, flag_mem(a));
+  a_.test(x86::al, x86::al);
+  a_.setne(x86::al);
   if (eq) {
-    a_.cmp(x86::al, flag_mem(b));
+    a_.movzx(x86::ecx, flag_mem(b));
+    a_.test(x86::cl, x86::cl);
+    a_.setne(x86::cl);
+    a_.cmp(x86::al, x86::cl);
     a_.jne(differ);
   }
   a_.test(x86::al, x86::al);
@@ -198,7 +204,13 @@ void BodyCompiler::emit_opt(const Instr& in) {
     return;
   }
   const uint32_t size = struct_size(reg_type(in.a)) / 2;
-  load_scalar(x86::rax, wide_mem(in.a).clone_adjusted(size), access_kind(reg_type(in.a).kind));
+  const TypeKind kind = access_kind(reg_type(in.a).kind);
+  load_scalar(x86::rax, wide_mem(in.a).clone_adjusted(size), kind);
+  if (kind == TypeKind::Bool) {  // raw bytes may be any nonzero value
+    a_.test(x86::eax, x86::eax);
+    a_.setne(x86::al);
+    a_.movzx(x86::eax, x86::al);
+  }
   set_scalar();
 }
 
@@ -322,8 +334,7 @@ bool BodyCompiler::emit_wide(const Instr& in) {
     }
     Gp val = get_reg(in.c);
     byref_address(x86::rax, in.a);
-    store_scalar(x86::rax, x86::ptr(x86::rax), val, kind);
-    if (kind == TypeKind::Ref) emit_store_barrier(x86::rax, x86::ptr(x86::rax), val);  // the byref may point into the heap
+    store_scalar(x86::rax, x86::ptr(x86::rax), val, kind);  // includes the ref barrier
     return true;
   }
   if (!is_t_op(in)) return false;

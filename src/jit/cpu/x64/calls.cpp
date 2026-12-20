@@ -111,6 +111,21 @@ void BodyCompiler::emit_call(const Instr& in) {
   const bool is_t = in.op == Op::EqVirt || in.op == Op::HashVirt;
   bool recv_nn = (kind != Op::Call && !ci.args.empty()) && (non_null_[ci.args[0]] != 0 || (in.flags & kNonNull));
   flush_all(cur_idx_ + 1);
+  // Resolve a direct target before emitting any labels a guard could jump to:
+  // a resolution failure becomes a raise at this instruction, not an unbound
+  // label at compile time.
+  const FnBody* call_target = nullptr;
+  if (kind == Op::Call) {
+    call_target = b_.call_target[call_index];
+    if (!call_target) {
+      auto res = j_.resolve_call(b_, call_index);
+      if (!res) {
+        a_.jmp(raise(kRaiseResolveCall, &in));
+        return;
+      }
+      call_target = *res;
+    }
+  }
   Label done = a_.new_label(), yes = a_.new_label(), no = a_.new_label();
   if (is_t) {
     a_.mov(x86::rax, callee_slot(0));
@@ -126,21 +141,12 @@ void BodyCompiler::emit_call(const Instr& in) {
   }
   // call.t on `struct<S>?` with the struct's own equals / hash: absent values answer without it.
   // Its struct parameter copies from the start of the optional, where the struct is.
-  if (in.op == Op::Call && !ci.method.empty() && is_opt_struct(ci.args[0]))
+  if (in.op == Op::Call && !ci.method.empty() && !ci.args.empty() && is_opt_struct(ci.args[0]))
     opt_struct_guard(ci.args[0], ci.args.back(), ci.method == "equals", done);
   set_return_pc(in);
   if (kind == Op::Call) {
-    const FnBody* cb = b_.call_target[call_index];
-    if (!cb) {
-      auto res = j_.resolve_call(b_, call_index);
-      if (!res) {
-        a_.jmp(raise(kRaiseResolveCall, &in));
-        return;
-      }
-      cb = *res;
-    }
     if (slots_) emit_runtime_ptr(x86::rax, RelocKind::CalleeId, static_cast<uint32_t>(call_index));
-    else a_.mov(x86::eax, cb->id);
+    else a_.mov(x86::eax, call_target->id);
   } else {
     a_.mov(x86::rsi, callee_slot(0));
     if (!recv_nn && !is_t) {

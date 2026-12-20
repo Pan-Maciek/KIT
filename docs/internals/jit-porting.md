@@ -60,10 +60,11 @@ These are the next boundaries to make explicit in Kit:
   `cpu/x64/body_compiler.h`. Native/C calls are currently non-safepoints; their arguments are not
   rooted across the C call, and callbacks are unsupported. Keep that contract explicit until the
   runtime roots them.
-- **Exceptions and stack walking.** Each compiled activation currently consumes exactly 16 bytes of
-  native stack (8 for `leaf_no_frame`) and the unwinder derives a frame's `rsp` from that stride
-  (`share/exceptions.cpp`). Replace this convention with an explicit activation descriptor or CFI
-  when the Kit backend owns stack layout.
+- **Exceptions and stack walking.** Each compiled activation with a frame currently consumes exactly
+  16 bytes of native stack: 8 for `leaf_no_frame`, or 24 for a shared generic leaf that also pushes its
+  body and pool. The unwinder derives a frame's `rsp` from that stride
+  (`share/exceptions.cpp`) and skips handlerless leaves. Replace this convention with an explicit
+  activation descriptor or CFI when the Kit backend owns stack layout.
 - **Native helper ABI.** `Helper` IDs, argument/return register classes and the no-return flags are
   duplicated between `share/jit_internal.h`, `share/runtime_helpers.cpp` and the x64 emitter. Make
   one descriptor table for the Kit port.
