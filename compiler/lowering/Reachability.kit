@@ -511,7 +511,11 @@ class Reachability(val prog: Program) {
                 }
             }
             is BlockExpr -> for (s in e.stmts) walk(s)
-            is ThrowExpr -> walk(e.value)
+            is ThrowExpr -> {
+                // A trait operand can require a cast even without any explicit Exception reference.
+                if (e.castToException) mark(prog.exceptionClass!!)
+                walk(e.value)
+            }
             is TryBlockExpr -> {
                 markFaultClasses()
                 walk(e.body)

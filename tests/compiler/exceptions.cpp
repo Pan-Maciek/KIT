@@ -5,6 +5,17 @@
 
 // Diagnostics live in tests/diagnostics/ExceptionsDiagnosticsTest.kit.
 
+TEST(exceptions_trait_throw_keeps_cast_target) {
+  // No concrete exception or catch clause otherwise keeps the cast target reachable.
+  auto image = compile_kimg(std::array{SourceFile{"t.kit", R"(
+trait Tagged { val tag: String }
+private fun raiseTagged(t: Tagged) { throw t }
+fun main() {}
+)"}});
+  if (!image) std::println(stderr, "  {}", image.error());
+  REQUIRE(image.has_value());
+}
+
 TEST(exceptions_catch_faults_in_compiled_hot_code) {
   // Low thresholds reach every tier in few iterations: the suite also runs collecting at every allocation.
   JitOptions jit;
