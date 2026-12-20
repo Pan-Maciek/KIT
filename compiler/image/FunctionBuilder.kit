@@ -12,8 +12,6 @@ import kit.core.*
 // One block's instruction stream: its instruction count and encoded bytes.
 class IrBlockCode(val label: String, val count: Int, val code: ImmutableArray<UByte>)
 
-class IndexAt(val at: Int)
-
 // The registers and blocks of a function, and what its instructions intern.
 class FunctionBuilder {
     val fn: IrFunction
@@ -32,26 +30,26 @@ class FunctionBuilder {
 
     // Register indices match the order written to the function section.
     val registers: ArrayList<IrReg>
-    private val regs: HashMap<String, IndexAt>
-    private val labels: HashMap<String, IndexAt>
-    private val memberIndexMap = HashMap<String, IndexAt>()
-    private val typeOpIndexMap = HashMap<String, IndexAt>()
+    private val regs: HashMap<String, Int>
+    private val labels: HashMap<String, Int>
+    private val memberIndexMap = HashMap<String, Int>()
+    private val typeOpIndexMap = HashMap<String, Int>()
 
     constructor fun new(fn: IrFunction, module: IrModule): FunctionBuilder {
         val registers = ArrayList<IrReg>.withCapacity(fn.params.size() + fn.locals.size())
-        val regs = HashMap<String, IndexAt>()
-        val labels = HashMap<String, IndexAt>()
+        val regs = HashMap<String, Int>()
+        val labels = HashMap<String, Int>()
         registers.addAll(fn.params)
         registers.addAll(fn.locals)
         if (registers.size() >= 65535) panic("image encoder: function '${fn.name}' has too many registers")
         for (i in 0..<registers.size()) {
             if (registers[i].name in regs) panic("image encoder: duplicate register %${registers[i].name}")
-            regs[registers[i].name] = IndexAt(i)
+            regs[registers[i].name] = i
         }
         if (fn.blocks.size() > 65535) panic("image encoder: function '${fn.name}' has too many blocks")
         for (i in 0..<fn.blocks.size()) {
             if (fn.blocks[i].label in labels) panic("image encoder: duplicate block '${fn.blocks[i].label}'")
-            labels[fn.blocks[i].label] = IndexAt(i)
+            labels[fn.blocks[i].label] = i
         }
         val b = FunctionBuilder { fn, module, registers, regs, labels }
         b.encodeBlocks()
@@ -95,17 +93,9 @@ class FunctionBuilder {
 
     private fun internSource(name: String): Int = sources.getOrAdd(name)
 
-    fun reg(name: String): Int {
-        val at = regs[name]
-        if (at == null) panic("image encoder: unknown register %$name in '${fn.name}'")
-        return at.at
-    }
+    fun reg(name: String): Int = regs[name] ?: panic("image encoder: unknown register %$name in '${fn.name}'")
 
-    fun block(label: String): Int {
-        val at = labels[label]
-        if (at == null) panic("image encoder: unknown block '$label' in '${fn.name}'")
-        return at.at
-    }
+    fun block(label: String): Int = labels[label] ?: panic("image encoder: unknown block '$label' in '${fn.name}'")
 
     // The index of `s` in the function's string literals, adding it at first use.
     fun internString(s: String): Int = strings.getOrAdd(s)
@@ -126,10 +116,10 @@ class FunctionBuilder {
     fun memberIndex(cls: String, field: String, args: ArrayList<IrType>): Int {
         val key = memberKey(cls, field, args)
         val at = memberIndexMap[key]
-        if (at != null) return at.at
+        if (at != null) return at
         val index = members.size()
         members.add(ImgMember(cls, field, args))
-        memberIndexMap[key] = IndexAt(index)
+        memberIndexMap[key] = index
         return index
     }
 
@@ -138,10 +128,10 @@ class FunctionBuilder {
     fun typeOpIndex(t: IrType): Int {
         val key = typeKey(t)
         val at = typeOpIndexMap[key]
-        if (at != null) return at.at
+        if (at != null) return at
         val index = typeOps.size()
         typeOps.add(t)
-        typeOpIndexMap[key] = IndexAt(index)
+        typeOpIndexMap[key] = index
         return index
     }
 

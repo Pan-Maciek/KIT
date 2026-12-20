@@ -42,7 +42,7 @@ class IndexTable<T> {
     /// The values in index order.
     fun toList(): List<T> {
         val out = ArrayList<T>.withCapacity(items.size())
-        for (i in 0..<items.size()) out.add(items[i])
+        out.addAll(items)
         return out
     }
 

@@ -29,10 +29,6 @@ internal val kTagNullable: Int = 0x80
 // A type is nullable at one place only: the `?` of a ref type or a type
 // parameter. In the typed model that is the node that names the referenced
 // type (`ref<Foo?>` carries it on `Foo`) or the type parameter itself (`T?`).
-// A pool index as a map value: maps cannot hold primitive values (there is no
-// nullable UInt), and a class is a reference.
-private class PoolIndex(val at: UInt)
-
 private fun nullBit(nullable: Boolean): Int = if (nullable) kTagNullable else 0
 
 // The identity types are interned by: the kind, the nullability and the target
@@ -123,11 +119,11 @@ private fun namedKey(t: IrNamed): String {
 
 class Tables(val part: Boolean) {
     private val strings = IndexTable<String>()
-    private val typeIndex = HashMap<String, PoolIndex>()
+    private val typeIndex = HashMap<String, UInt>()
     private val typeList = ArrayList<ImmutableArray<UByte>>()
-    private val refIndex = HashMap<String, PoolIndex>()
+    private val refIndex = HashMap<String, UInt>()
     private val refBytes = ByteSink()
-    private var refCount = 0
+    private var refCount: UInt = 0u
     // The index of `s` in the string pool, adding it at first use.
     fun str(s: String): UInt = strings.getOrAdd(s).toUInt()
 
@@ -145,11 +141,11 @@ class Tables(val part: Boolean) {
         }
         val key = typeKey(t)
         val at = typeIndex[key]
-        if (at != null) return at.at
+        if (at != null) return at
         val sink = ByteSink()
         encodeType(sink, t)
         val index = typeList.size().toUInt()
-        typeIndex[key] = PoolIndex(index)
+        typeIndex[key] = index
         typeList.add(sink.toImmutableArray())
         return index
     }
@@ -177,20 +173,20 @@ class Tables(val part: Boolean) {
     fun ref(callee: String, method: String, sig: String): UInt {
         val key = callee + "\u0000" + method + "\u0000" + sig
         val at = refIndex[key]
-        if (at != null) return at.at
-        val index = refCount.toUInt()
-        refIndex[key] = PoolIndex(index)
+        if (at != null) return at
+        val index = refCount
+        refIndex[key] = index
         refBytes.u32(str(callee))
         refBytes.u32(str(method))
         refBytes.u32(str(sig))
-        refCount = refCount + 1
+        refCount = refCount + 1u
         return index
     }
 
     // The Refs section: a count, then each (callee, method, signature) triple.
     fun refsSection(): ImmutableArray<UByte> {
         val sink = ByteSink()
-        sink.u32(refCount.toUInt())
+        sink.u32(refCount)
         sink.raw(refBytes.toImmutableArray())
         return sink.toImmutableArray()
     }
