@@ -69,7 +69,7 @@ fun splitFnRefPos(ref: String): Int {
 // the blocks, as the distance from the previous mark, shifted left once with bit 0 saying that the file differs from
 // the previous mark's (the first one's: from 0); the file's index in `sources` if so; the line, as the difference;
 // and the column.
-fun writeSourcePositions(sink: ByteSink, tables: Tables, sources: ArrayList<String>, marks: ArrayList<ImgMark>) {
+fun writeSourcePositions(sink: ByteSink, tables: Tables, sources: List<String>, marks: ArrayList<ImgMark>) {
     sink.u32(sources.size().toUInt())
     for (s in sources) sink.u32(tables.str(s))
     val table = ByteSink()

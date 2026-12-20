@@ -122,22 +122,14 @@ private fun namedKey(t: IrNamed): String {
 }
 
 class Tables(val part: Boolean) {
-    private val stringIndex = HashMap<String, PoolIndex>()
-    private val stringList = ArrayList<String>()
+    private val strings = IndexTable<String>()
     private val typeIndex = HashMap<String, PoolIndex>()
     private val typeList = ArrayList<ImmutableArray<UByte>>()
     private val refIndex = HashMap<String, PoolIndex>()
     private val refBytes = ByteSink()
     private var refCount = 0
     // The index of `s` in the string pool, adding it at first use.
-    fun str(s: String): UInt {
-        val at = stringIndex[s]
-        if (at != null) return at.at
-        val index = stringList.size().toUInt()
-        stringIndex[s] = PoolIndex(index)
-        stringList.add(s)
-        return index
-    }
+    fun str(s: String): UInt = strings.getOrAdd(s).toUInt()
 
     // The index of `t` in the type pool, adding it (after its element types,
     // whose indices only point backwards) at first use.
@@ -166,8 +158,8 @@ class Tables(val part: Boolean) {
     // raw bytes (the 8-byte alignment is per section).
     fun stringsSection(): ImmutableArray<UByte> {
         val sink = ByteSink()
-        sink.u32(stringList.size().toUInt())
-        for (x in stringList) sink.string32(x)
+        sink.u32(strings.size().toUInt())
+        for (i in 0..<strings.size()) sink.string32(strings[i])
         return sink.toImmutableArray()
     }
 

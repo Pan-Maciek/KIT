@@ -247,40 +247,6 @@ fun bitSetOperations() {
 }
 
 @Test
-fun internerIndexing() {
-    val interner = Interner<String>()
-    assertTrue(
-        interner.isEmpty() && !interner.isNotEmpty() && interner.size() == 0, "empty interner"
-    )
-    assertThat(interner.indexOf("a")).isEqualTo(-1)
-    assertFalse("a" in interner, "absent value")
-    assertThat(interner.intern("a")).isEqualTo(0)
-    assertThat(interner.intern("b")).isEqualTo(1)
-    assertThat(interner.intern("a")).isEqualTo(0)
-    assertThat(interner.size()).isEqualTo(2)
-    assertThat(interner[0]).isEqualTo("a")
-    assertThat(interner[1]).isEqualTo("b")
-    assertThat(interner.indexOf("b")).isEqualTo(1)
-    assertThat(interner.indexOf("missing")).isEqualTo(-1)
-    assertTrue("a" in interner && "b" in interner && "missing" !in interner, "membership")
-    assertThat(joinToString(interner.toList(), ",")).isEqualTo("a,b")
-    assertTrue(assertThrows { interner[-1] } is IndexOutOfBoundsException, "negative index")
-    assertTrue(assertThrows { interner[2] } is IndexOutOfBoundsException, "past end")
-
-    val nums = Interner<Int>()
-    assertThat(nums.intern(7)).isEqualTo(0)
-    assertThat(nums.intern(3)).isEqualTo(1)
-    assertThat(nums.intern(7)).isEqualTo(0)
-    assertThat(nums[1]).isEqualTo(3)
-    assertThat(nums.size()).isEqualTo(2)
-
-    interner.clear()
-    assertTrue(interner.isEmpty() && interner.size() == 0 && interner.toList().isEmpty(), "cleared")
-    assertThat(interner.intern("b")).isEqualTo(0)
-    assertThat(interner.indexOf("a")).isEqualTo(-1)
-}
-
-@Test
 fun stringLines() {
     assertTrue("".lines().isEmpty(), "empty string has no lines")
     assertThat("single".lines().size()).isEqualTo(1)

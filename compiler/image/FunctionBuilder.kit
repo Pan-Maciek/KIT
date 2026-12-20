@@ -18,27 +18,23 @@ class IndexAt(val at: Int)
 class FunctionBuilder {
     val fn: IrFunction
     val module: IrModule
-    val strings = ArrayList<String>()
-    val consts = ArrayList<Long>()
+    val strings = IndexTable<String>()
+    val consts = IndexTable<Long>()
     val calls = ArrayList<ImgCall>()
     val members = ArrayList<ImgMember>()
-    val globals = ArrayList<String>()
+    val globals = IndexTable<String>()
     val typeOps = ArrayList<IrType>()
     val switches = ArrayList<ImgSwitch>()
     val blocks = ArrayList<IrBlockCode>()
     // The source files the position marks name, in first-use order, and the marks.
-    val sources = ArrayList<String>()
+    val sources = IndexTable<String>()
     val marks = ArrayList<ImgMark>()
-    private val sourceIndex = HashMap<String, IndexAt>()
 
     // Register indices match the order written to the function section.
     val registers: ArrayList<IrReg>
     private val regs: HashMap<String, IndexAt>
     private val labels: HashMap<String, IndexAt>
-    private val stringIndex = HashMap<String, IndexAt>()
-    private val constIndexMap = HashMap<Long, IndexAt>()
     private val memberIndexMap = HashMap<String, IndexAt>()
-    private val globalIndexMap = HashMap<String, IndexAt>()
     private val typeOpIndexMap = HashMap<String, IndexAt>()
 
     constructor fun new(fn: IrFunction, module: IrModule): FunctionBuilder {
@@ -97,14 +93,7 @@ class FunctionBuilder {
         }
     }
 
-    private fun internSource(name: String): Int {
-        val at = sourceIndex[name]
-        if (at != null) return at.at
-        val index = sources.size()
-        sources.add(name)
-        sourceIndex[name] = IndexAt(index)
-        return index
-    }
+    private fun internSource(name: String): Int = sources.getOrAdd(name)
 
     fun reg(name: String): Int {
         val at = regs[name]
@@ -119,24 +108,10 @@ class FunctionBuilder {
     }
 
     // The index of `s` in the function's string literals, adding it at first use.
-    fun internString(s: String): Int {
-        val at = stringIndex[s]
-        if (at != null) return at.at
-        val index = strings.size()
-        strings.add(s)
-        stringIndex[s] = IndexAt(index)
-        return index
-    }
+    fun internString(s: String): Int = strings.getOrAdd(s)
 
     // The index of the constant `v` (its 64-bit pattern), adding it at first use.
-    fun constIndex(v: Long): Int {
-        val at = constIndexMap[v]
-        if (at != null) return at.at
-        val index = consts.size()
-        consts.add(v)
-        constIndexMap[v] = IndexAt(index)
-        return index
-    }
+    fun constIndex(v: Long): Int = consts.getOrAdd(v)
 
     fun addCall(callee: String, method: String, sig: String, args: ArrayList<Int>,
                 typeArgs: ArrayList<IrType>, edges: IrErrorEdges?): Int {
@@ -158,14 +133,7 @@ class FunctionBuilder {
         return index
     }
 
-    fun globalIndex(name: String): Int {
-        val at = globalIndexMap[name]
-        if (at != null) return at.at
-        val index = globals.size()
-        globals.add(name)
-        globalIndexMap[name] = IndexAt(index)
-        return index
-    }
+    fun globalIndex(name: String): Int = globals.getOrAdd(name)
 
     fun typeOpIndex(t: IrType): Int {
         val key = typeKey(t)

@@ -21,8 +21,9 @@ internal fun writeIrFunction(sink: ByteSink, tables: Tables, m: IrModule, fn: Ir
     }
     val record = ImageFunction<IrBlockCode>(
         fn.name, fn.ret, fn.params.size(), fn.bindingKind, fn.fallible, thisParams, fn.typeParams,
-        fn.captures, b.registers, b.strings, fn.bindingName, fn.meta, b.calls, b.members, b.globals,
-        b.typeOps, b.consts, b.switches, handlers, b.blocks, b.sources
+        fn.captures, b.registers, b.strings.toList(), fn.bindingName, fn.meta, b.calls, b.members,
+        b.globals.toList(), b.typeOps, b.consts.toList(), b.switches, handlers, b.blocks,
+        b.sources.toList()
     )
     writeFunction(sink, tables, record, b.marks, { block -> block })
 }

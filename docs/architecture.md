@@ -37,6 +37,7 @@ Per-construct entry points are in [change recipes](changes.md).
 | Path | Contents |
 |------|----------|
 | `compiler/Diag.kit` | source positions and error collection |
+| `compiler/collections/IndexTable.kit` | compiler-local insertion-ordered value-to-dense-index table |
 | `compiler/syntax/Lexer.kit` | tokens with source positions, UTF-8 string escapes, and a "newline before" flag |
 | `compiler/syntax/Ast.kit` | AST: `Expr`, `Stmt`, `FunDecl`, `ClassDecl`, `File` |
 | `compiler/syntax/Parser.kit` | parser entry point (`parse`) and shared parser state |

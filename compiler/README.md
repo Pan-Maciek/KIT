@@ -12,6 +12,7 @@
 | `entry/Main.kit` | Command-line compilation, diagnostics, emitted `.kimg` / `.kir`, and `kit ir inspect` dump |
 | `entry/ProjectBuild.kit` | Project module parts and link plans |
 | `project/` | `kit.toml` manifests, dependencies, source discovery and `.klib` bundles |
+| `collections/` | Compiler-local collections shared across phases (`IndexTable.kit`) |
 | `syntax/` | Lexer and AST; the parser entry point is `Parser.kit` (`parse`), with declarations, classes, statements, expressions and types in `Parser{Decl,Class,Stmt,Expr,Type}.kit` |
 | `sema/` | Symbols, types, flow facts, bodies and overload selection. `Sema.kit` (`Checker`) covers declarations, inheritance and generics; `SemaBody.kit` (`BodyChecker`) is the entry point for bodies, with the `Sema*.kit` helpers beneath it |
 | `lowering/` | Reachability, type conversion and checked-body lowering. `Lower.kit` (`FnLowerer`) dispatches to the `Lower*.kit` helpers, which emit through `FnEmitter.kit`; `ProgramLowering.kit` assembles the module |
