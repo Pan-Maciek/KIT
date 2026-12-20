@@ -1,0 +1,21 @@
+// The string pool of the binary module encoder (docs/internals/image.md).
+
+import kit.collection.*
+import kit.core.*
+
+/// Assigns each distinct string a dense index in first-use order.
+class StringPool {
+    private val strings = IndexTable<String>()
+
+    /// The index of `s` in the string pool, adding it at first use.
+    fun str(s: String): UInt = strings.getOrAdd(s).toUInt()
+
+    /// The Strings section: a count, then each string as a u32 length and its
+    /// raw bytes (the 8-byte alignment is per section).
+    fun section(): ImmutableArray<UByte> {
+        val sink = ByteSink()
+        sink.u32(strings.size().toUInt())
+        for (i in 0..<strings.size()) sink.string32(strings[i])
+        return sink.toImmutableArray()
+    }
+}
