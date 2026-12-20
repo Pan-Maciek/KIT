@@ -319,3 +319,32 @@ fun traitsOverloadsShareAName() {
     assertThat(w.put(1) + w.put("x") + ovAbs(1)).isEqualTo(30 + 2 + 1)
     assertThat(d).isEqualTo(7L)
 }
+
+private trait MultiEq<T> {
+    fun eq(other: T): Boolean
+    fun ne(other: T): Boolean = !eq(other)
+}
+
+private class MultiVer(val major: Int) : MultiEq<MultiVer>, MultiEq<String> {
+    override fun eq(other: MultiVer): Boolean = major == other.major
+    override fun eq(other: String): Boolean = major.toString() == other
+}
+
+private fun <T> callMultiEq(a: MultiEq<T>, b: T): Boolean = a.eq(b)
+
+@Test
+fun traitsMultipleGenericInstantiations() {
+    val v = MultiVer(3)
+    val ev: MultiEq<MultiVer> = v
+    val es: MultiEq<String> = v
+    assertThat(v.eq(MultiVer(3))).isTrue()
+    assertThat(v.eq(MultiVer(4))).isFalse()
+    assertThat(v.eq("3")).isTrue()
+    assertThat(v.eq("4")).isFalse()
+    assertThat(ev.eq(MultiVer(3))).isTrue()
+    assertThat(es.eq("3")).isTrue()
+    assertThat(ev.ne(MultiVer(4))).isTrue()
+    assertThat(es.ne("4")).isTrue()
+    assertThat(callMultiEq(v, MultiVer(3))).isTrue()
+    assertThat(callMultiEq<String>(v, "3")).isTrue()
+}

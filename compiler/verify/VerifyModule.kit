@@ -473,7 +473,8 @@ private fun verifyVMethodImpl(
     slot: ImageMethodView,
     implName: String,
     implIdx: Int,
-    fallible: Boolean
+    fallible: Boolean,
+    ifaceType: IrType?
 ) {
     val params = slot.params
     val ret = slot.ret
@@ -498,7 +499,9 @@ private fun verifyVMethodImpl(
     var view = ArrayList<IrType>()
     val self = verifyClassSelfType(owner)
     if (fn.numThisTparams > 0) {
-        val v = verifyAsSuper(vc, self, irClassName(fn.regs[0].type), 0)
+        val targetName = irClassName(fn.regs[0].type)
+        val fromIface = if (ifaceType != null) verifyAsSuper(vc, ifaceType, targetName, 0) else null
+        val v = fromIface ?: verifyAsSuper(vc, self, targetName, 0)
         if (v == null) {
             vc.error("$label implementation '${fn.name}' receiver type ${fn.regs[0].type.render()} is not compatible with ${self.render()}")
             return
@@ -699,12 +702,13 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         }
         if (!vm.impl.isEmpty()) {
             val view = ImageMethodView(vm.params, vm.ret, vm.typeParams)
-            verifyVMethodImpl(vc, ci, what, view, vm.impl, vc.resolveFn(vm.impl), vm.fallible)
+            verifyVMethodImpl(vc, ci, what, view, vm.impl, vc.resolveFn(vm.impl), vm.fallible, null)
         }
         vc.ctx = c.typeParams
     }
 
     val implementedIfaces = BitSet(vc.img.classes.size())
+    val implementedIfaceKeys = HashSet<String>()
     val implementedIfaceList = ArrayList<Int>()
     for (ii in info.ifaceImpls) {
         val ifaceIdx = ii.ifaceIndex
@@ -717,9 +721,11 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
             vc.error("class '${c.name}' iface entry '${ii.iface}' is not an interface")
             continue
         }
-        if (!implementedIfaces.set(ifaceIdx)) {
-            vc.error("class '${c.name}' lists interface '${ii.iface}' twice")
-        } else {
+        val ifaceKey = IrQualName(ii.iface, ii.ifaceArgs).render()
+        if (!implementedIfaceKeys.add(ifaceKey)) {
+            vc.error("class '${c.name}' lists interface '$ifaceKey' twice")
+        }
+        if (implementedIfaces.set(ifaceIdx)) {
             implementedIfaceList.add(ifaceIdx)
         }
         if (!checkTypeWf(vc, irRefClass(ii.iface, ii.ifaceArgs), "class '${c.name}': interface")) {
@@ -745,7 +751,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
                     view = ImageMethodView(params, none, slot.typeParams)
                 }
                 vc.ctx = vmethodScope(c.typeParams, view.typeParams)
-                verifyVMethodImpl(vc, ci, label, view, ii.impls[j], fnIdx, slot.fallible)
+                verifyVMethodImpl(vc, ci, label, view, ii.impls[j], fnIdx, slot.fallible, irRefClass(ii.iface, ii.ifaceArgs))
                 vc.ctx = c.typeParams
             }
         }
