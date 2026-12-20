@@ -27,17 +27,12 @@ class BodyChecker {
     internal lateinit var names: NameChecker
     internal lateinit var exprs: ExprChecker
     internal lateinit var operators: OperatorChecker
-    internal lateinit var tuples: TupleChecker
-    internal lateinit var templates: TemplateChecker
     internal lateinit var calls: CallChecker
-    internal lateinit var builtins: BuiltinCallChecker
     internal lateinit var memberCalls: MemberCallChecker
     internal lateinit var ctors: ConstructorChecker
-    internal lateinit var lambdas: LambdaChecker
     internal lateinit var assign: AssignChecker
     internal lateinit var branches: BranchChecker
     internal lateinit var stmts: StmtChecker
-    private lateinit var exceptions: ExceptionChecker
     private var inferDepth = 0
 
     constructor fun new(checker: Checker): BodyChecker {
@@ -55,17 +50,12 @@ class BodyChecker {
         b.names = NameChecker(b)
         b.exprs = ExprChecker(b)
         b.operators = OperatorChecker(b)
-        b.tuples = TupleChecker(b)
-        b.templates = TemplateChecker(b)
         b.calls = CallChecker(b)
-        b.builtins = BuiltinCallChecker(b)
         b.memberCalls = MemberCallChecker(b)
         b.ctors = ConstructorChecker(b)
-        b.lambdas = LambdaChecker(b)
         b.assign = AssignChecker(b)
         b.branches = BranchChecker(b)
         b.stmts = StmtChecker(b)
-        b.exceptions = ExceptionChecker(b)
         return b
     }
 
@@ -344,7 +334,7 @@ class BodyChecker {
 
     internal fun require(e: Expr, want: SemType): Boolean {
         val t = e.type
-        if (checker.relations.assignable(t, want) || tuples.retarget(e, want)) return true
+        if (checker.relations.assignable(t, want) || exprs.retarget(e, want)) return true
         if (checker.relations.adapts(t, want)) {  // converted where it is lowered
             e.adaptFrom = t
             e.type = want
@@ -450,7 +440,7 @@ class BodyChecker {
         is StringLitExpr -> tc.stringT
         is CharLitExpr -> tc.charT
         is NullLitExpr -> tc.nullT
-        is TemplateExpr -> templates.checkTemplate(e)
+        is TemplateExpr -> exprs.checkTemplate(e)
         is ThisExpr -> {
             val fn = scopes.fnState().fn
             val tv = if (fn != null) fn.thisVar else null
@@ -468,7 +458,7 @@ class BodyChecker {
                 tv.type
             }
         }
-        is LambdaExpr -> lambdas.checkLambda(e, expected)
+        is LambdaExpr -> stmts.checkLambda(e, expected)
         is InvokeExpr -> calls.checkInvoke(e)
         is NameExpr -> names.checkName(e)
         is UnaryExpr -> exprs.checkUnary(e, expected)
@@ -484,7 +474,7 @@ class BodyChecker {
             tc.errorT
         }
         is MemberExpr -> names.checkMember(e)
-        is TupleExpr -> tuples.checkTuple(e, expected)
+        is TupleExpr -> exprs.checkTuple(e, expected)
         is IndexExpr -> exprs.checkIndex(e, expected)
         is TempExpr -> e.type
         is NotNullExpr -> exprs.checkNotNull(e, expected)
@@ -501,8 +491,8 @@ class BodyChecker {
         is BlockExpr -> stmts.checkBlock(e, expected, used, true)
         is ReturnExpr -> stmts.checkReturn(e)
         is TryExpr -> checker.errorChecks.checkTry(this, e, expected, used)
-        is ThrowExpr -> exceptions.checkThrow(e)
-        is TryBlockExpr -> exceptions.checkTryBlock(e, expected, used)
+        is ThrowExpr -> branches.checkThrow(e)
+        is TryBlockExpr -> branches.checkTryBlock(e, expected, used)
         is BreakExpr -> {
             val st = scopes.fnState()
             if (st.loops.isEmpty()) {

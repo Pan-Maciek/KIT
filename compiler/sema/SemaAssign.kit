@@ -128,7 +128,7 @@ class AssignChecker(val body: BodyChecker) {
             return (null, null)
         }
         if (target is MemberExpr && !target.safe && body.names.isPackageRef(target.receiver)) {
-            val q = NameExpr(target.nameLoc, "${body.names.dottedPath(target.receiver)}.${target.name}")
+            val q = NameExpr(target.nameLoc, body.names.qualifiedMemberName(target.receiver, target.name))
             target.qualified = q
             val r = checkAssignTarget(q, what, needsRead, use)
             target.type = q.type
@@ -277,7 +277,7 @@ class AssignChecker(val body: BodyChecker) {
             checker.error(target.loc, "type ${tt.name()} does not support compound indexed assignment")
             return (null, null)
         }
-        val receiver = ops.temp(target.target)
+        val receiver = tempExpr(target.target)
         target.receiverTemp = receiver
         target.mutates = target.target.mutates
         val args = ArrayList<Expr>()
@@ -291,7 +291,7 @@ class AssignChecker(val body: BodyChecker) {
                 target.type = tc.nothingT
                 return (null, tc.nothingT)
             }
-            val temp = ops.temp(index)
+            val temp = tempExpr(index)
             target.indexTemps.add(temp)
             args.add(temp)
         }
@@ -310,11 +310,11 @@ class AssignChecker(val body: BodyChecker) {
             return
         }
         val args = ArrayList<Expr>()
-        for (t in target.indexTemps) args.add(body.operators.typedTemp(target.loc, t.type, t))
-        val valueTemp = body.operators.typedTemp(target.loc, value, null)
+        for (t in target.indexTemps) args.add(typedTemp(target.loc, t.type, t))
+        val valueTemp = typedTemp(target.loc, value, null)
         target.valueTemp = valueTemp
         args.add(valueTemp)
-        val storeReceiver = body.operators.typedTemp(target.loc, tt, receiver)
+        val storeReceiver = typedTemp(target.loc, tt, receiver)
         target.setCall = body.operators.call(target.loc, storeReceiver, "set", args, null, "indexed assignment")
     }
 
@@ -338,7 +338,7 @@ class AssignChecker(val body: BodyChecker) {
         if (inPlace) {
             var receiver = target
             if (indexed) {
-                val old = ops.typedTemp(target.loc, t, null)
+                val old = typedTemp(target.loc, t, null)
                 a.oldTemp = old
                 receiver = old
             }
@@ -354,7 +354,7 @@ class AssignChecker(val body: BodyChecker) {
             body.checkExpr(a.value)
             return false
         }
-        val old = ops.typedTemp(target.loc, t, null)
+        val old = typedTemp(target.loc, t, null)
         a.oldTemp = old
         val call = ops.call(a.loc, old, name, args, null, spelled)
         a.combine = call

@@ -86,7 +86,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
             if ((!t.nullable && (t.isNumeric() || t.isKind(SemTypeKind.Boolean) || t.isNarrowInt())) ||
                 t.isKind(SemTypeKind.String) || t.isKind(SemTypeKind.Null))
                 return tc.unitT
-            val text = body.templates.templateString(c.args[0], "printed") ?: return tc.errorT
+            val text = body.exprs.templateString(c.args[0], "printed") ?: return tc.errorT
             bt.printed = text
             if (text.mutates) c.mutates = true
             return tc.unitT
@@ -331,7 +331,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
                 val arg1 = c.args[1]
                 var fnT: SemType = tc.errorT
                 if (arg1 is LambdaExpr) {
-                    fnT = body.lambdas.checkLambdaRaw(arg1, ps, null, null, false)
+                    fnT = body.stmts.checkLambdaRaw(arg1, ps, null, null, false)
                     arg1.type = fnT
                 } else {
                     fnT = body.checkExpr(arg1)

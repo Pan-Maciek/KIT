@@ -6,22 +6,21 @@ import kit.core.*
 
 class BranchChecker(val body: BodyChecker) {
     private val checker: Checker = body.checker
+    private val prog: Program = body.checker.prog
     private val tc: TypeContext = body.checker.prog.types
     private val scopes: BodyScopes = body.scopes
 
-    // The operand of the innermost `!` being checked: it may be an object with `operator fun not`.
-    private var negated: Expr? = null
-
-    private fun checkCond(e: Expr) {
+    private fun checkCond(e: Expr, negated: Boolean) {
         val t = body.checkExpr(e, tc.boolT)
-        if (e === negated && body.operators.has(t, "not")) return
+        if (negated && body.operators.has(t, "not")) return
         body.require(e, tc.boolT)
     }
 
-    internal fun checkCondFlow(e: Expr): Flow {
+    internal fun checkCondFlow(e: Expr): Flow = checkCondFlow(e, false)
+
+    private fun checkCondFlow(e: Expr, negated: Boolean): Flow {
         if (e is UnaryExpr && e.op == UnaryOp.Not) {
-            negated = e.operand
-            val fl = checkCondFlow(e.operand)
+            val fl = checkCondFlow(e.operand, true)
             e.mutates = e.operand.mutates
             e.type = body.exprs.checkNotType(e)
             return (fl.f, fl.t)
@@ -39,20 +38,20 @@ class BranchChecker(val body: BodyChecker) {
                    else (checker.relations.intersectFacts(l.t, r.t), r.f)
         }
         if (e is ChainExpr) return body.exprs.checkChainFlow(e)
-        checkCond(e)
+        checkCond(e, negated)
         val ft = scopes.fnState().facts.copy()
         val ff = scopes.fnState().facts.copy()
         if (e is BinaryExpr && e.op.isEquality()) {
             var other: Expr? = null
             if (e.rhs is NullLitExpr) other = e.lhs
             else if (e.lhs is NullLitExpr) other = e.rhs
-            val v = if (other != null) body.exprs.localOf(other) else null
+            val v = if (other != null) localOf(other) else null
             if (v != null) {
                 val eq = e.op == BinaryOp.Eq || e.op == BinaryOp.Identical
                 checker.relations.narrowNonNull(if (eq) ff else ft, v)
             }
         } else if (e is IsExpr) {
-            val v = body.exprs.localOf(e.operand)
+            val v = localOf(e.operand)
             val tt = e.targetType
             if (v != null && tt != null && !tt.isError() && !tt.nullable) {
                 checker.relations.narrowFact(if (e.negated) ff else ft, v, tt)
@@ -153,22 +152,19 @@ class BranchChecker(val body: BodyChecker) {
     }
 
     internal fun checkWhen(e: WhenExpr, expected: SemType?, used: Boolean): SemType =
-        checkWhen(e, expected, used, null)
+        checkWhen(e, expected, used, null, false)
 
     // The `catch` block `e` of a call giving `ok`: a `when` on `ex` that must be
     // exhaustive, whose branches give an `ok` or diverge. Nothing if they all do.
-    private var catchAll = false
-
     // `knownErrors` is false if the errors to catch could not be told.
     internal fun checkCatch(e: WhenExpr, ok: SemType, used: Boolean, knownErrors: Boolean): SemType {
-        catchAll = !knownErrors
-        e.type = checkWhen(e, ok, used && ok.hasValue(), ok)  // not through `checkExpr`
+        e.type = checkWhen(e, ok, used && ok.hasValue(), ok, !knownErrors)  // not through `checkExpr`
         return e.type
     }
 
-    private fun checkWhen(e: WhenExpr, expected: SemType?, used: Boolean, catchOk: SemType?): SemType {
-        val lenient = catchOk != null && catchAll  // already reported
-        catchAll = false
+    private fun checkWhen(
+        e: WhenExpr, expected: SemType?, used: Boolean, catchOk: SemType?, lenient: Boolean
+    ): SemType {
         e.usedAsValue = used
         scopes.pushScope()
         var subject: SemType? = null
@@ -182,7 +178,7 @@ class BranchChecker(val body: BodyChecker) {
             e.mutates = sv.init.mutates
         } else if (se != null) {
             subject = body.checkExpr(se)
-            subjectLocal = body.exprs.localOf(se)
+            subjectLocal = localOf(se)
             e.mutates = se.mutates
         }
         // As for `is`: a local narrowed from a box to its value is tested through the box.
@@ -379,6 +375,103 @@ class BranchChecker(val body: BodyChecker) {
             return tc.errorT
         }
         return result ?: tc.unitT
+    }
+
+    // --- Exceptions: `throw` and `try`/`catch` blocks ---
+
+    internal fun checkThrow(e: ThrowExpr): SemType {
+        val t = body.checkExpr(e.value)
+        e.mutates = e.value.mutates
+        // What throws while it is evaluated needs no value to throw.
+        if (t.isError() || t.isNothing()) return tc.nothingT
+        if (isErrorType(t)) {
+            checker.error(startOf(e.value), "'throw' needs an Exception, not the error value ${t.name()}: return " +
+                "it, or wrap it in an 'UnhandledErrorException'")
+        } else if (t is ClassType && t.cls.isInterface && t.errors == null && !t.nullable && !isException(t)) {
+            // A trait that only some exceptions implement: the value is checked to be one where it is thrown.
+            e.castToException = true
+        } else if (!isException(t)) {
+            checker.error(startOf(e.value), "'throw' needs an Exception, not ${t.name()}")
+        } else if (t.nullable) {
+            checker.error(startOf(e.value), "'throw' needs a non-null Exception, not ${t.name()}")
+        }
+        return tc.nothingT
+    }
+
+    private fun isException(t: SemType): Boolean {
+        if (t !is ClassType) return false
+        val ex = prog.exceptionClass ?: return false
+        if (t.cls === ex) return true
+        return ex.isInterface && ex in t.cls.allInterfaces
+    }
+
+    internal fun checkTryBlock(e: TryBlockExpr, expected: SemType?, used: Boolean): SemType {
+        e.usedAsValue = used
+        val st = scopes.fnState()
+        val entry = st.facts.copy()
+        var result = checkBody(e.body, expected, used)
+        e.mutates = e.body.mutates
+        var joined: Facts? = if (result.isNothing()) null else st.facts
+        var allNothing = result.isNothing()
+        if (!allNothing && used) result = body.boxBranch(e.body, result, expected)
+
+        // A handler may be entered from anywhere in the body: what the body assigns is not known there.
+        val assigned = HashSet<String>()
+        collectAssigned(e.body, assigned)
+        val handlerFacts = entry.without(assigned)
+
+        val earlier = ArrayList<ClassSym>()
+        for (clause in e.catches) {
+            val caught = clauseType(clause, earlier)
+            st.facts = handlerFacts.copy()
+            scopes.pushScope()
+            val sym = checker.newVar(clause.name, caught, true, clause.nameLoc)
+            clause.sym = sym
+            if (clause.name != "_") scopes.declareLocal(sym)
+            val t = checkBody(clause.body, expected, used)
+            scopes.popScope()
+            e.mutates = e.mutates || clause.body.mutates
+            if (t.isNothing()) continue
+            val end = st.facts
+            joined = if (joined == null) end else checker.relations.intersectFacts(joined, end)
+            if (used) {
+                val boxed = body.boxBranch(clause.body, t, expected)
+                result = if (allNothing) boxed else body.unify(result, boxed, clause.loc, "'try'")
+            }
+            allNothing = false
+        }
+        st.facts = joined ?: entry
+        if (allNothing) return tc.nothingT
+        return if (used) result else tc.unitT
+    }
+
+    // The type a `catch` clause binds: a non-generic subclass of Exception that no earlier one takes.
+    private fun clauseType(clause: CatchClause, earlier: ArrayList<ClassSym>): SemType {
+        val t = checker.typeRes.resolveType(clause.typeNode)
+        if (t.isError()) return t
+        if (isErrorType(t)) {
+            checker.error(clause.typeNode.loc, "'catch (...)' takes exceptions, not the error type ${t.name()}: " +
+                "use 'try f() catch { ... }' for errors")
+            return tc.errorT
+        }
+        if (t !is ClassType || t.nullable || !(isException(t) || (t.cls.isInterface && t.errors == null))) {
+            checker.error(clause.typeNode.loc, "'catch' needs a subclass of Exception or a trait, not ${t.name()}")
+            return tc.errorT
+        }
+        val cls = t.cls
+        if (cls.genericDef != null) {
+            checker.error(clause.typeNode.loc, "a generic class cannot be caught: ${t.name()}")
+            return tc.errorT
+        }
+        for (before in earlier) {
+            // A trait that an earlier clause names takes every class (and trait) that implements it.
+            if (cls !== before && !(before.isInterface && before in cls.allInterfaces)) continue
+            checker.error(clause.loc, "this 'catch' is unreachable: the clause for '${before.name}' takes " +
+                "every ${cls.name}")
+            break
+        }
+        earlier.add(cls)
+        return t
     }
 }
 

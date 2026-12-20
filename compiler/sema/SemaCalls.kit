@@ -8,6 +8,7 @@ class CallChecker(val body: BodyChecker) {
     private val prog: Program = body.checker.prog
     private val tc: TypeContext = body.checker.prog.types
     private val scopes: BodyScopes = body.scopes
+    private val builtins: BuiltinCallChecker = BuiltinCallChecker(body)
 
     // `params` and `paramTypes`: one is given, depending on whether the callee is a declaration
     // or a function type. Missing arguments of a declaration name the parameter; of a function
@@ -151,6 +152,14 @@ class CallChecker(val body: BodyChecker) {
         return invokeValue(c, target, expected)
     }
 
+    private fun checkClosureValue(c: CallExpr, vt: SemType, target: CallTarget): SemType {
+        c.mutates = true
+        if (rejectTypeArgs(c.loc, c.callee, c.typeArgs, c.args)) return tc.errorT
+        if (rejectNullableCallable(c.loc, vt, c.args)) return tc.errorT
+        c.target = target
+        return checkResolvedFuncCall(c, c.loc, c.args, vt, c.callee, false)
+    }
+
     internal fun checkCall(c: CallExpr, expected: SemType?): SemType {
         val locV = scopes.peekLocal(c.callee)
         if (locV != null) {
@@ -160,11 +169,7 @@ class CallChecker(val body: BodyChecker) {
             }
             if (tc.nonNull(vt).isKind(SemTypeKind.Func)) {
                 scopes.lookupLocal(c.callee)
-                c.mutates = true
-                if (rejectTypeArgs(c.loc, c.callee, c.typeArgs, c.args)) return tc.errorT
-                if (rejectNullableCallable(c.loc, vt, c.args)) return tc.errorT
-                c.target = CallLocalClosure(vt, locV)
-                return checkResolvedFuncCall(c, c.loc, c.args, vt, c.callee, false)
+                return checkClosureValue(c, vt, CallLocalClosure(vt, locV))
             }
         }
         // A `constructor fun` and a field initializer have no `this`: the members of their class are not in scope.
@@ -208,11 +213,7 @@ class CallChecker(val body: BodyChecker) {
                     if (tc.nonNull(pt).isKind(SemTypeKind.Func)) {
                         body.names.checkPropAccess(prop, c.loc)
                         scopes.captureThis()
-                        c.mutates = true
-                        if (rejectTypeArgs(c.loc, c.callee, c.typeArgs, c.args)) return tc.errorT
-                        if (rejectNullableCallable(c.loc, pt, c.args)) return tc.errorT
-                        c.target = CallPropClosure(pt, prop)
-                        return checkResolvedFuncCall(c, c.loc, c.args, pt, c.callee, false)
+                        return checkClosureValue(c, pt, CallPropClosure(pt, prop))
                     }
                 }
             }
@@ -303,7 +304,7 @@ class CallChecker(val body: BodyChecker) {
             }
             return t
         }
-        val bt = body.builtins.checkBuiltinCall(c, expected)
+        val bt = builtins.checkBuiltinCall(c, expected)
         if (bt != null) return bt
         val g = checker.topLevel.globals[calleeKey]
         if (g != null) {
@@ -314,11 +315,7 @@ class CallChecker(val body: BodyChecker) {
             if (tc.nonNull(gt).isKind(SemTypeKind.Func)) {
                 checker.packages.checkTopAccess(g.loc.fileId, g.isPrivate, g.name, c.loc)
                 body.names.checkInitialized(g, c.loc)
-                c.mutates = true
-                if (rejectTypeArgs(c.loc, c.callee, c.typeArgs, c.args)) return tc.errorT
-                if (rejectNullableCallable(c.loc, gt, c.args)) return tc.errorT
-                c.target = CallGlobalClosure(gt, g)
-                return checkResolvedFuncCall(c, c.loc, c.args, gt, c.callee, false)
+                return checkClosureValue(c, gt, CallGlobalClosure(gt, g))
             }
         }
         for (a in c.args) body.checkExpr(a)

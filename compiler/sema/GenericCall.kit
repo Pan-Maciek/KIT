@@ -125,7 +125,7 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
                             if (et != null && isErrorType(et)) expErrors = et
                         }
                     }
-                    at = body.lambdas.checkLambdaRaw(a, expParams, expRet, expErrors, inferErrors)
+                    at = body.stmts.checkLambdaRaw(a, expParams, expRet, expErrors, inferErrors)
                     a.type = at
                 } else {
                     at = body.checkExpr(a)

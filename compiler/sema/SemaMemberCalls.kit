@@ -71,6 +71,14 @@ class MemberCallChecker(val body: BodyChecker) {
         return t
     }
 
+    private fun finishMemberFunction(
+        m: MemberCallExpr, rt: SemType, fn: FunSym, argsChecked: Boolean
+    ): SemType {
+        m.fn = fn
+        val t = body.calls.checkResolvedCall(m, m.nameLoc, m.args, fn, argsChecked, m.safe)
+        return finishMemberCall(m, rt, t)
+    }
+
     private fun rejectNullableReceiver(m: MemberCallExpr, rt: SemType): Boolean {
         if (m.safe || !rt.nullable) return false
         body.nullableReceiverError(m.nameLoc, rt)
@@ -118,7 +126,7 @@ class MemberCallChecker(val body: BodyChecker) {
 
     internal fun checkMemberCall(m: MemberCallExpr, expected: SemType?, handled: Boolean): SemType {
         if (!m.safe && !m.infix && !m.receiverChecked && body.names.isPackageRef(m.receiver)) {
-            val q = CallExpr(m.nameLoc, "${body.names.dottedPath(m.receiver)}.${m.name}", m.typeArgs, m.args)
+            val q = CallExpr(m.nameLoc, body.names.qualifiedMemberName(m.receiver, m.name), m.typeArgs, m.args)
             m.qualified = q
             // The qualified call is the same expression as m, unlike its arguments.
             val qt = if (handled) body.checkHandledCall(q, expected) else body.checkExpr(q, expected)
@@ -133,7 +141,7 @@ class MemberCallChecker(val body: BodyChecker) {
         // A method of a struct stored in place may write it through `this`
         // (directly or via a `ref var` alias), so earlier reads must be saved.
         if (base.kind == SemTypeKind.Struct && body.assign.isMutablePlace(m.receiver)) m.mutates = true
-        if (!base.isRef() && !rt.nullable) m.safe = false
+        m.safe = body.names.normalizedSafe(m.safe, base, rt)
         // A safe call's arguments run only when its receiver is not null. Facts
         // established there must not leak, while earlier facts stay valid only
         // where they still hold after any argument side effects.
@@ -163,8 +171,7 @@ class MemberCallChecker(val body: BodyChecker) {
                 body.names.checkFunAccess(ofn, m.nameLoc)
                 m.fn = ofn
                 m.dispatchOwner = if (ofn.ownTypeParams.isEmpty() && ofn.ownTypeArgs.isEmpty()) c else ofn.owner
-                val t = body.calls.checkResolvedCall(m, m.nameLoc, m.args, ofn, r.argsChecked, m.safe)
-                return finishMemberCall(m, rt, t)
+                return finishMemberFunction(m, rt, ofn, r.argsChecked)
             }
             val gmOwner = checker.members.findGenericMethodOwner(c, m.name)
             if (gmOwner != null) {
@@ -177,10 +184,8 @@ class MemberCallChecker(val body: BodyChecker) {
                     tpl.retType, null, m.typeArgs, m.args, expHint, gmOwner.typeEnv, null)
                 val targs = tr.args ?: return tc.errorT
                 val gfn = checker.instantiation.instantiateFun(tpl, gmOwner, targs, m.nameLoc) ?: return tc.errorT
-                m.fn = gfn
                 m.dispatchOwner = gmOwner
-                val t = body.calls.checkResolvedCall(m, m.nameLoc, m.args, gfn, tr.argsChecked, m.safe)
-                return finishMemberCall(m, rt, t)
+                return finishMemberFunction(m, rt, gfn, tr.argsChecked)
             }
             val fn = checker.members.findMethod(c, m.name)
             if (fn == null) {
@@ -217,10 +222,8 @@ class MemberCallChecker(val body: BodyChecker) {
             }
             if (body.calls.rejectTypeArgs(m.nameLoc, m.name, m.typeArgs, m.args)) return tc.errorT
             body.names.checkFunAccess(fn, m.nameLoc)
-            m.fn = fn
             m.dispatchOwner = c
-            val t = body.calls.checkResolvedCall(m, m.nameLoc, m.args, fn, false, m.safe)
-            return finishMemberCall(m, rt, t)
+            return finishMemberFunction(m, rt, fn, false)
         }
 
         if (base.isKind(SemTypeKind.Func) && !rt.isError() && m.name == "invoke") {

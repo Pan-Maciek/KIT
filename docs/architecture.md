@@ -53,7 +53,7 @@ Per-construct entry points are in [change recipes](changes.md).
 | `compiler/sema/SemaConstructors.kit`, `SemaStructLayout.kit`, `PackedLayout.kit` | constructor functions and object literals; struct and packed layout |
 | `compiler/sema/SemaContext.kit` | active type environment, diagnostic suppression, instantiation depth and saved body state |
 | `compiler/sema/SemaBody.kit` | type checking of bodies and initializers, calls and flow-sensitive smart casts (`BodyChecker`) |
-| `compiler/sema/SemaExpr.kit`, `SemaStmt.kit`, `SemaCalls.kit`, `SemaMemberCalls.kit`, `SemaLambda.kit` | expressions, statements, calls and lambdas, under `BodyChecker` |
+| `compiler/sema/SemaExpr.kit`, `SemaStmt.kit`, `SemaCalls.kit`, `SemaMemberCalls.kit` | expressions (including templates and tuples), statements (including lambdas and destructuring), calls and member calls, under `BodyChecker` |
 | `compiler/sema/SemaFlow.kit` | per-body state: scopes, loops and smart-cast facts |
 | `compiler/sema/SemaBinaryOps.kit` | binary operand compatibility and result types |
 | `compiler/sema/SemaMembers.kit` | member lookup (`MemberLookup`, `methodsNamed`) |

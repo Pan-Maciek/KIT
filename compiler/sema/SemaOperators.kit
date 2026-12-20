@@ -37,6 +37,19 @@ internal fun checkOperatorDecl(checker: Checker, decl: FunDecl, owner: ClassSym?
     checker.error(decl.loc, "'operator fun ${decl.name}' takes $want")
 }
 
+// A temp for the value of `source`.
+internal fun tempExpr(source: Expr): TempExpr {
+    val t = TempExpr(source.loc, null)
+    t.type = source.type
+    return t
+}
+
+internal fun typedTemp(loc: SourceLoc, type: SemType, source: TempExpr?): TempExpr {
+    val t = TempExpr(loc, source)
+    t.type = type
+    return t
+}
+
 class OperatorChecker(val body: BodyChecker) {
     private val checker: Checker = body.checker
     private val tc: TypeContext = body.checker.prog.types
@@ -90,19 +103,6 @@ class OperatorChecker(val body: BodyChecker) {
         return false
     }
 
-    // A temp for the value of `source`.
-    fun temp(source: Expr): TempExpr {
-        val t = TempExpr(source.loc, null)
-        t.type = source.type
-        return t
-    }
-
-    fun typedTemp(loc: SourceLoc, type: SemType, source: TempExpr?): TempExpr {
-        val t = TempExpr(loc, source)
-        t.type = type
-        return t
-    }
-
     fun unary(u: UnaryExpr, name: String): SemType {
         val m = call(u.loc, u.operand, name, ArrayList<Expr>(), null, "operator '${u.op.text}'")
         u.opCall = m
@@ -134,8 +134,8 @@ class OperatorChecker(val body: BodyChecker) {
         val a = e.operands[i]
         val b = e.operands[i + 1]
         val args = ArrayList<Expr>()
-        args.add(temp(b))
-        val m = call(e.opLocs[i], temp(a), "compareTo", args, null, "operator '${e.ops[i].text}'")
+        args.add(tempExpr(b))
+        val m = call(e.opLocs[i], tempExpr(a), "compareTo", args, null, "operator '${e.ops[i].text}'")
         e.calls.add(m)
         return !m.type.isError() && !comparisonResult(m, e.opLocs[i]).isError()
     }
@@ -157,7 +157,7 @@ class OperatorChecker(val body: BodyChecker) {
                 "'operator fun contains'")
             return tc.errorT
         }
-        val arg = temp(b.lhs)
+        val arg = tempExpr(b.lhs)
         val args = ArrayList<Expr>()
         args.add(arg)
         val m = call(b.loc, b.rhs, "contains", args, null, use)

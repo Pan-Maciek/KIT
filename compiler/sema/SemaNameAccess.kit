@@ -141,6 +141,12 @@ class NameChecker(val body: BodyChecker) {
         else -> ""
     }
 
+    internal fun qualifiedMemberName(recv: Expr, name: String): String = "${dottedPath(recv)}.$name"
+
+    // A safe call on a non-null value type needs no nullability; on a reference it stays nullable.
+    internal fun normalizedSafe(safe: Boolean, base: SemType, rt: SemType): Boolean =
+        if (!base.isRef() && !rt.nullable) false else safe
+
     private fun firstName(e: Expr): String = when (e) {
         is NameExpr -> e.name
         is MemberExpr -> firstName(e.receiver)
@@ -218,7 +224,7 @@ class NameChecker(val body: BodyChecker) {
             return tc.errorT
         }
         if (!m.safe && isPackageRef(m.receiver)) {
-            val q = NameExpr(m.nameLoc, "${dottedPath(m.receiver)}.${m.name}")
+            val q = NameExpr(m.nameLoc, qualifiedMemberName(m.receiver, m.name))
             m.qualified = q
             val qt = body.checkExpr(q, null)
             m.mutates = q.mutates
@@ -268,7 +274,7 @@ class NameChecker(val body: BodyChecker) {
             return tc.errorT
         }
         val base = tc.nonNull(rt)
-        if (!base.isRef() && !rt.nullable) m.safe = false
+        m.safe = normalizedSafe(m.safe, base, rt)
         var t: SemType? = null
         val c = checker.classOf(base)
         if (m.name == "length" && c != null && c === prog.stringClass) {

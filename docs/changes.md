@@ -52,7 +52,9 @@ selected: they check or reuse arguments, propagate mutation, infer the return ty
 `MemberCallChecker.checkMemberCall` checks a value receiver before a single safe-call facts
 boundary around resolution and argument evaluation: facts from a safe call's arguments are
 intersected with the facts before them on every exit, and no snapshot is taken for ordinary or
-argument-less calls.
+argument-less calls. Leaf syntax checks live in their owning expression or statement checker
+(templates and tuples in `ExprChecker`, lambdas and destructuring in `StmtChecker`, exceptions
+and `when` flow in `BranchChecker`), and `BranchChecker` keeps no per-check state.
 
 ## Operator functions
 
@@ -163,8 +165,8 @@ and `build/kit_tests front_exact_nullability`.
 
 ## Lambdas and captures
 
-Follow `parseLambda` ([ParserExpr.kit](../compiler/syntax/ParserExpr.kit)) → `checkLambda`
-([SemaLambda.kit](../compiler/sema/SemaLambda.kit)) → [ClosureLowering.genLambda](../compiler/lowering/LowerClosure.kit),
+Follow `parseLambda` ([ParserExpr.kit](../compiler/syntax/ParserExpr.kit)) → `StmtChecker.checkLambda`
+([SemaStmt.kit](../compiler/sema/SemaStmt.kit)) → [ClosureLowering.genLambda](../compiler/lowering/LowerClosure.kit),
 which `FnLowerer` in [Lower.kit](../compiler/lowering/Lower.kit) calls for each lambda expression.
 [ProgramLowering](../compiler/lowering/ProgramLowering.kit) names and emits the module's
 cell class for captured mutable locals.
@@ -208,8 +210,8 @@ Run `build/kit_tests errors_std`.
 ## Exceptions
 
 `throw` and `try { } catch (e: T) { }` ([reference](language/reference.md), [design](design/errors.md)):
-parsed in [ParserExpr.kit](../compiler/syntax/ParserExpr.kit), checked in
-[SemaExceptions.kit](../compiler/sema/SemaExceptions.kit) and lowered in
+parsed in [ParserExpr.kit](../compiler/syntax/ParserExpr.kit), checked by
+`BranchChecker.checkThrow` / `checkTryBlock` in [SemaBranches.kit](../compiler/sema/SemaBranches.kit) and lowered in
 [LowerExceptions.kit](../compiler/lowering/LowerExceptions.kit) to `throw` and handler tables
 ([IR](internals/ir.md#exceptions), [JIT](internals/jit.md#exceptions)). The classes are in
 [std/kit/core/Exception.kit](../std/kit/core/Exception.kit). The runtime makes those of faults by name and fills their
