@@ -34,22 +34,16 @@ private fun fmtCheck(source: SourceText, trivia: ArrayList<Trivia>, result: Stri
     if (diags.hasErrors()) return "the result does not parse (${diags.errors[0].message})"
     val before = fmtCommentCounts(source, trivia)
     val after = fmtCommentCounts(again.source!!, again.trivia!!)
-    for (text in before.keys) {
-        if ((after.counts.get(text) ?: 0) != (before.counts.get(text) ?: 0)) return "the comment '$text' is not kept"
+    for (text in before.keys()) {
+        if (after[text] != before[text]) return "the comment '$text' is not kept"
     }
-    if (after.total != before.total) return "comments are added"
+    if (after.total() != before.total()) return "comments are added"
     return null
 }
 
-private class FmtCommentCounts {
-    val keys = ArrayList<String>()
-    val counts = HashMap<String, Int>()
-    var total = 0
-}
-
 // The comments of a file by their text, whitespace at the ends of lines aside.
-private fun fmtCommentCounts(source: SourceText, trivia: ArrayList<Trivia>): FmtCommentCounts {
-    val result = FmtCommentCounts()
+private fun fmtCommentCounts(source: SourceText, trivia: ArrayList<Trivia>): Counter<String> {
+    val result = Counter<String>()
     for (t in trivia) {
         if (t.kind == TriviaKind.BlankLine) continue
         val sb = StringBuilder()
@@ -57,11 +51,7 @@ private fun fmtCommentCounts(source: SourceText, trivia: ArrayList<Trivia>): Fmt
             val b = source.bytes[i].toInt()
             if (b != ' '.code && b != '\t'.code && b != '\r'.code) sb.appendByte(source.bytes[i])
         }
-        val text = sb.toString()
-        val n = result.counts.get(text)
-        if (n == null) result.keys.add(text)
-        result.counts.put(text, (n ?: 0) + 1)
-        result.total++
+        result.add(sb.toString())
     }
     return result
 }

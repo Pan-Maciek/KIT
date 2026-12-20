@@ -1,0 +1,55 @@
+// Compiler-local collection: keys with dense Int indices and stored values.
+
+import kit.collection.*
+import kit.core.*
+
+/// Assigns each distinct key a dense Int index in first-insertion order and
+/// stores one value per key.
+class IndexMap<K, V> {
+    private val indices = HashMap<K, Int>()
+    private val values = ArrayList<V>()
+
+    /// The index of `key`, or -1 when `key` is not in the map.
+    fun indexOf(key: K): Int = indices[key] ?: -1
+
+    /// Whether `key` is in the map.
+    operator fun contains(key: K): Boolean = indices.containsKey(key)
+
+    /// Adds a new key and its value, returning the key's index. Fails with
+    /// IllegalArgumentException when `key` is already present.
+    fun add(key: K, value: V): Int {
+        require(key !in indices, "duplicate index map key")
+        val index = values.size()
+        indices[key] = index
+        values.add(value)
+        return index
+    }
+
+    /// The value at `index`. Fails with IndexOutOfBoundsException when out of range.
+    operator fun get(index: Int): V {
+        if (index !in 0..<values.size()) indexOutOfBounds(index, values.size())
+        return values[index]
+    }
+
+    /// The number of entries.
+    fun size(): Int = values.size()
+
+    /// Whether the map has no entries.
+    fun isEmpty(): Boolean = values.isEmpty()
+
+    /// Whether the map has at least one entry.
+    fun isNotEmpty(): Boolean = !isEmpty()
+
+    /// The values in index order.
+    fun toList(): ArrayList<V> {
+        val out = ArrayList<V>.withCapacity(values.size())
+        out.addAll(values)
+        return out
+    }
+
+    /// Removes every entry.
+    fun clear() {
+        indices.clear()
+        values.clear()
+    }
+}

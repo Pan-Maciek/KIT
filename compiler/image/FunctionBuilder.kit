@@ -19,9 +19,9 @@ class FunctionBuilder {
     val strings = IndexTable<String>()
     val consts = IndexTable<Long>()
     val calls = ArrayList<ImgCall>()
-    val members = ArrayList<ImgMember>()
+    val members = IndexMap<String, ImgMember>()
     val globals = IndexTable<String>()
-    val typeOps = ArrayList<IrType>()
+    val typeOps = IndexMap<String, IrType>()
     val switches = ArrayList<ImgSwitch>()
     val blocks = ArrayList<IrBlockCode>()
     // The source files the position marks name, in first-use order, and the marks.
@@ -32,8 +32,6 @@ class FunctionBuilder {
     val registers: ArrayList<IrReg>
     private val regs: HashMap<String, Int>
     private val labels: HashMap<String, Int>
-    private val memberIndexMap = HashMap<String, Int>()
-    private val typeOpIndexMap = HashMap<String, Int>()
 
     constructor fun new(fn: IrFunction, module: IrModule): FunctionBuilder {
         val registers = ArrayList<IrReg>.withCapacity(fn.params.size() + fn.locals.size())
@@ -115,24 +113,18 @@ class FunctionBuilder {
 
     fun memberIndex(cls: String, field: String, args: ArrayList<IrType>): Int {
         val key = memberKey(cls, field, args)
-        val at = memberIndexMap[key]
-        if (at != null) return at
-        val index = members.size()
-        members.add(ImgMember(cls, field, args))
-        memberIndexMap[key] = index
-        return index
+        val at = members.indexOf(key)
+        if (at >= 0) return at
+        return members.add(key, ImgMember(cls, field, args))
     }
 
     fun globalIndex(name: String): Int = globals.getOrAdd(name)
 
     fun typeOpIndex(t: IrType): Int {
         val key = typeKey(t)
-        val at = typeOpIndexMap[key]
-        if (at != null) return at
-        val index = typeOps.size()
-        typeOps.add(t)
-        typeOpIndexMap[key] = index
-        return index
+        val at = typeOps.indexOf(key)
+        if (at >= 0) return at
+        return typeOps.add(key, t)
     }
 
     fun addSwitch(sw: IrSwitch): Int {
