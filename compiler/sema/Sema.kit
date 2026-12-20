@@ -61,6 +61,7 @@ class Checker {
         }
         instantiation.startHierarchy()
         inheritance.resolveHierarchy()
+        members.enableCache()
         body.checkEnumEntries()
         for (c in prog.classes) if (c.decl.isPacked) {
             for (p in c.decl.params) body.checkPackedDefault(c, p)

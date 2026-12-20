@@ -10,8 +10,8 @@
 import kit.collection.*
 import kit.core.*
 
-internal fun writeIrFunction(sink: ByteSink, tables: Tables, m: IrModule, fn: IrFunction) {
-    val b = FunctionBuilder(fn, m)
+internal fun writeIrFunction(sink: ByteSink, tables: Tables, m: IrModule, fn: IrFunction, b: FunctionBuilder) {
+    b.encode(fn, m)
     var thisParams = 0
     for (tp in fn.typeParams) if (tp.isThis) thisParams++
     val handlers = ArrayList<ImgHandler>()

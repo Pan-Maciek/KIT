@@ -822,6 +822,9 @@ class AstFile {
     var source: SourceText? = null
     var displayName = ""  // how stack traces name the file
     var trivia: ArrayList<Trivia>? = null
+    // The tokens the file was lexed from, when the parser was asked for trivia: retained so the
+    // analysis builder does not lex the file a second time, then cleared once consumed.
+    var tokens: ArrayList<Token>? = null
     val imports = ArrayList<ImportDecl>()
     val globals = ArrayList<GlobalDecl>()
     val funs = ArrayList<FunDecl>()

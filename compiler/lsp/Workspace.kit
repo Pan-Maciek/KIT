@@ -273,7 +273,9 @@ class LspWorkspace {
         val result = WorkspaceSnapshot(
             b.program, b.diags, index, b.fileUris, b.uriToFileId, b.openUris, firstUser
         )
-        result.effects.warnWritingGetters()
+        // Skip eager getter-writes analysis on LSP rebuilds; it runs the full backend pipeline
+        // (~50% of rebuild time). Hover computes effects lazily, and `kit query diagnostics`
+        // still reports getter-writes.
         val key = if (project == null) uri else root ?: uri
         snapshots[key] = result
         return result

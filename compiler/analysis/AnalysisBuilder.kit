@@ -6,9 +6,13 @@ import kit.collection.*
 import kit.core.*
 import kit.text.*
 
-private class AnalysisSyntax(val source: SourceText, comments: ArrayList<Trivia>?) {
-    private val lexed = if (comments == null) lexSourceWithTrivia(source, Diagnostics())
-                        else LexResult(lexSource(source, Diagnostics()), comments, source)
+private class AnalysisSyntax(
+    val source: SourceText, tokens: ArrayList<Token>?, comments: ArrayList<Trivia>?
+) {
+    private val lexed =
+        if (tokens != null && comments != null) LexResult(tokens, comments, source)
+        else if (comments == null) lexSourceWithTrivia(source, Diagnostics())
+        else LexResult(lexSource(source, Diagnostics()), comments, source)
     val tokens = lexed.tokens
     val trivia = lexed.trivia
 
@@ -190,7 +194,8 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         }
         val source = file.source ?: checker.diags.sourceOf(i)
         if (source != null) index.sources[i] = source
-        syntax = if (source != null) AnalysisSyntax(source, file.trivia) else null
+        syntax = if (source != null) AnalysisSyntax(source, file.tokens, file.trivia) else null
+        file.tokens = null
         val sites = col.uses[i]
         if (sites != null) for (site in sites) resolved(site)
     }

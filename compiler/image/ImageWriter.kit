@@ -82,7 +82,8 @@ private fun encodeImage(
         ImgGlobal(g.name, g.type, g.init?.render() ?: "", g.meta)
     })
     val classes = section(m.classes, { sink, c -> writeClass(sink, tables, imageClass(c)) })
-    val functions = section(m.functions, { sink, fn -> writeIrFunction(sink, tables, m, fn) })
+    val builder = FunctionBuilder()
+    val functions = section(m.functions, { sink, fn -> writeIrFunction(sink, tables, m, fn, builder) })
     val structs = section(m.structs, { sink, s -> writeStruct(sink, tables, imageStruct(s)) })
     return assembleImage(tables, globals, classes, functions, structs, m.modules, code, resources, null)
 }

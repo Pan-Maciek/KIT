@@ -105,6 +105,8 @@ step() {
 
 # compile_with KIT_EXE OUT.kimg: KIT_EXE compiles std and the compiler project
 # -> OUT.kimg + OUT.kimg.std.kimg
+# `--link` already runs verifyAndSummarize on OUT.kimg, so skip a duplicate `--verify` here;
+# `cmd_promote` still verifies independently before updating bootstrap/kit.kimg.
 compile_with() {
   local dir="$2.parts" parts
   rm -rf "$dir" && mkdir -p "$dir" &&
@@ -112,8 +114,7 @@ compile_with() {
     "$1" compile "${STD[@]}" --project compiler --out-dir "$dir" &&
     mapfile -t parts < <(awk -F'\t' -v d="$dir" '$1 == "part-kimg" { print d "/" $2 }' "$dir/plan.txt") &&
     "$1" compile --link "$2.std.kimg" "${parts[@]}" -o "$2" &&
-    rm -rf "$dir" &&
-    "$1" compile --verify "$2"
+    rm -rf "$dir"
 }
 
 package_kit() {  # package_kit KIMG STD_KIMG OUT_EXE

@@ -11,6 +11,13 @@ class Overload(val fn: FunSym, val params: ArrayList<SemType>, val owner: ClassS
 // (docs/language/overloading.md)
 
 class MemberLookup(private val prog: Program, private val instantiation: Instantiation) {
+    private var cacheEnabled = false
+    private val methodsCache = HashMap<ClassSym, HashMap<String, ArrayList<Overload>>>()
+
+    // Safe after inheritance.resolveHierarchy(), when existing classes' methods and interfaces are final.
+    internal fun enableCache() {
+        cacheEnabled = true
+    }
     // The methods `c` declares that override checks and slots cover.
     internal fun declaredMethods(c: ClassSym): ArrayList<FunSym> {
         val out = ArrayList<FunSym>()
@@ -150,12 +157,27 @@ class MemberLookup(private val prog: Program, private val instantiation: Instant
 
     // The overloads of method `name` visible on `c`, overridden ones left out.
     fun methodsNamed(c: ClassSym, name: String): ArrayList<Overload> {
+        if (cacheEnabled) {
+            val byName = methodsCache[c]
+            if (byName != null) {
+                val cached = byName[name]
+                if (cached != null) return cached
+            }
+        }
         val out = ArrayList<Overload>()
         val seen = HashSet<String>()
         addMethods(c, name, out, seen)
         for (iface in c.allInterfaces) addMethods(iface, name, out, seen)
         val top = prog.anyClass
         if (c.isInterface && top != null) addMethods(top, name, out, seen)
+        if (cacheEnabled) {
+            var byName = methodsCache[c]
+            if (byName == null) {
+                byName = HashMap<String, ArrayList<Overload>>()
+                methodsCache[c] = byName
+            }
+            byName[name] = out
+        }
         return out
     }
 

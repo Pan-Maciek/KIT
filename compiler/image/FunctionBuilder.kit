@@ -13,9 +13,10 @@ import kit.core.*
 class IrBlockCode(val label: String, val count: Int, val code: ImmutableArray<UByte>)
 
 // The registers and blocks of a function, and what its instructions intern.
+// Reusable across functions in one encode pass via `encode(fn, module)`.
 class FunctionBuilder {
-    val fn: IrFunction
-    val module: IrModule
+    lateinit var fn: IrFunction
+    lateinit var module: IrModule
     val strings = IndexTable<String>()
     val consts = IndexTable<Long>()
     val calls = ArrayList<ImgCall>()
@@ -29,14 +30,26 @@ class FunctionBuilder {
     val marks = ArrayList<ImgMark>()
 
     // Register indices match the order written to the function section.
-    val registers: ArrayList<IrReg>
-    private val regs: HashMap<String, Int>
-    private val labels: HashMap<String, Int>
+    val registers = ArrayList<IrReg>()
+    private val regs = HashMap<String, Int>()
+    private val labels = HashMap<String, Int>()
 
-    constructor fun new(fn: IrFunction, module: IrModule): FunctionBuilder {
-        val registers = ArrayList<IrReg>.withCapacity(fn.params.size() + fn.locals.size())
-        val regs = HashMap<String, Int>()
-        val labels = HashMap<String, Int>()
+    fun encode(fn: IrFunction, module: IrModule) {
+        this.fn = fn
+        this.module = module
+        strings.clear()
+        consts.clear()
+        calls.clear()
+        members.clear()
+        globals.clear()
+        typeOps.clear()
+        switches.clear()
+        blocks.clear()
+        sources.clear()
+        marks.clear()
+        registers.clear()
+        regs.clear()
+        labels.clear()
         registers.addAll(fn.params)
         registers.addAll(fn.locals)
         if (registers.size() > 65535) panic("image encoder: function '${fn.name}' has too many registers")
@@ -49,9 +62,7 @@ class FunctionBuilder {
             if (fn.blocks[i].label in labels) panic("image encoder: duplicate block '${fn.blocks[i].label}'")
             labels[fn.blocks[i].label] = i
         }
-        val b = FunctionBuilder { fn, module, registers, regs, labels }
-        b.encodeBlocks()
-        return b
+        encodeBlocks()
     }
 
     // Encodes the instructions of each block, interning what they name.

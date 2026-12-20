@@ -45,5 +45,6 @@ fun parseSourceWithTrivia(source: SourceText, diags: Diagnostics): AstFile {
     val file = parse(lexed.tokens, source, diags)
     file.source = source
     file.trivia = lexed.trivia
+    file.tokens = lexed.tokens
     return file
 }
