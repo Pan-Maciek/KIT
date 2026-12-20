@@ -11,16 +11,10 @@ private fun rpcError(id: JsonValue, code: Int, message: String): String {
 }
 
 private fun lspInitialize(): JsonObject {
-    val types = JsonArray().add("namespace").add("type").add("class").add("struct").add("interface")
-    types.add("enum").add("enumMember").add("typeParameter").add("function").add("method")
-    types.add("property").add("variable").add("parameter")
-    val mods =
-        JsonArray()
-            .add("declaration")
-            .add("definition")
-            .add("readonly")
-            .add("defaultLibrary")
-            .add("modification")
+    val types = JsonArray()
+    for (kind in SemTokenType.entries) types.add(kind.lspKey)
+    val mods = JsonArray()
+    for (key in kSemTokenModifierKeys) mods.add(key)
     val legend = JsonObject().put("tokenTypes", types).put("tokenModifiers", mods)
     val sync =
         JsonObject()
@@ -136,8 +130,8 @@ private fun lspTokenData(
         data.add(start.line - line)
         data.add(delta)
         data.add(end.character - start.character)
-        data.add(token.tokenType)
-        data.add(token.modifiers)
+        data.add(token.tokenType.ordinal)
+        data.add(token.modifiers.code())
         line = start.line
         column = start.character
     }

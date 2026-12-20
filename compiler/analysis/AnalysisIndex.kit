@@ -39,7 +39,41 @@ class DocSymbol(
     val children: ArrayList<DocSymbol>
 )
 
-class SemToken(val span: Span, val tokenType: Int, val modifiers: Int)
+// LSP semantic token types in their advertised legend order. `ordinal` is the
+// protocol token type code.
+enum class SemTokenType(val lspKey: String) {
+    Namespace("namespace"),
+    Type("type"),
+    Class("class"),
+    Struct("struct"),
+    Interface("interface"),
+    Enum("enum"),
+    EnumMember("enumMember"),
+    TypeParameter("typeParameter"),
+    Function("function"),
+    Method("method"),
+    Property("property"),
+    Variable("variable"),
+    Parameter("parameter")
+}
+
+// LSP semantic token modifiers, one bit each in legend order.
+enum flags SemTokenModifier : Byte {
+    Declaration,
+    Definition,
+    Readonly,
+    DefaultLibrary,
+    Modification;
+
+    fun isEmpty(): Boolean = this.raw.toInt() == 0
+    fun has(bit: SemTokenModifier): Boolean = (this and bit) == bit
+    fun code(): Int = this.raw.toInt()
+}
+internal val noTokenModifiers = 0 as SemTokenModifier
+internal val kSemTokenModifierKeys =
+    arrayOf("declaration", "definition", "readonly", "defaultLibrary", "modification")
+
+class SemToken(val span: Span, val tokenType: SemTokenType, val modifiers: SemTokenModifier)
 
 // Source spans are stable across instantiations and across the two passes of the builder.
 internal class ImportSite(val span: Span, val path: String, val alias: String, val star: Boolean)

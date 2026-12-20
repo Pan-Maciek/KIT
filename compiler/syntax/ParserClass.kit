@@ -67,10 +67,9 @@ class ClassParser(private val parser: Parser) {
         var body = BodyBraces(Span.empty(), Span.empty())
         if (!c.failed() && c.at(Tk.LBrace)) body = parseClassBody(true, false, name.text, entries, members)
         val cd = ClassDecl(
-            declName(name), name.loc, tps, mods.visibility, mods.isSealed, false,
+            declName(name), name.loc, tps, mods.visibility, ClassKind.Trait, mods.isSealed,
             params, supers, entries, members
         )
-        cd.isTrait = true
         cd.hasParens = hasParens
         noteExtent(cd, mods, kwLoc, body)
         return cd
@@ -179,7 +178,8 @@ class ClassParser(private val parser: Parser) {
             addEnumHashCode(members, name.loc)
         }
         val cd = ClassDecl(
-            declName(name), name.loc, tps, mods.visibility, false, mods.isEnum,
+            declName(name), name.loc, tps, mods.visibility,
+            if (mods.isEnum) ClassKind.EnumClass else ClassKind.Class, false,
             params, supers, entries, members
         )
         cd.hasConstructorFuns = ctorFun != null
@@ -193,8 +193,10 @@ class ClassParser(private val parser: Parser) {
     internal fun parseNumericEnum(mods: DeclMods): ClassDecl {
         val kwLoc = c.cur().loc
         c.advance()  // 'enum'
-        val isFlags = c.cur().text == "flags" && c.peek(1).kind == Tk.Ident
-        if (isFlags) c.advance()
+        val enumKind = if (c.cur().text == "flags" && c.peek(1).kind == Tk.Ident) {
+            c.advance()
+            EnumKind.Flags
+        } else EnumKind.Closed
         val name = c.expect(Tk.Ident, "(enum name)")
         if (!c.failed() && c.at(Tk.Lt)) c.fail("numeric enums cannot have type parameters")
         var backing: TypeNode? = null
@@ -248,11 +250,10 @@ class ClassParser(private val parser: Parser) {
             c.popNl()
         }
         val cd = ClassDecl(
-            declName(name), name.loc, ArrayList<TypeParam>(), mods.visibility, false, false,
+            declName(name), name.loc, ArrayList<TypeParam>(), mods.visibility, ClassKind.NumericEnum, false,
             ArrayList<CtorParam>(), ArrayList<SuperTypeEntry>(), ArrayList<EnumEntryDecl>(), members
         )
-        cd.isStruct = true
-        cd.numeric = NumericEnumDecl(isFlags, backing, entries)
+        cd.numeric = NumericEnumDecl(enumKind, backing, entries)
         noteExtent(cd, mods, kwLoc, BodyBraces(lbrace, rbrace))
         return cd
     }
@@ -279,10 +280,9 @@ class ClassParser(private val parser: Parser) {
             if (pd != null && pd.offset >= 0 && !c.failed()) c.fail(pd.loc, "'@FieldOffset' is only allowed on a struct field")
         }
         val cd = ClassDecl(
-            declName(name), name.loc, ArrayList<TypeParam>(), mods.visibility, false, false,
+            declName(name), name.loc, ArrayList<TypeParam>(), mods.visibility, ClassKind.Object, false,
             ArrayList<CtorParam>(), supers, entries, members
         )
-        cd.isObject = true
         noteExtent(cd, mods, kwLoc, body)
         return cd
     }
@@ -332,12 +332,10 @@ class ClassParser(private val parser: Parser) {
         if (!c.failed() && c.at(Tk.Colon)) c.fail("errors cannot implement traits or inherit from classes")
         if (!c.failed() && c.at(Tk.LBrace) && !c.cur().nlBefore) c.fail("errors cannot have a body yet")
         val cd = ClassDecl(
-            declName(name), name.loc, ArrayList<TypeParam>(), mods.visibility, false, false,
+            declName(name), name.loc, ArrayList<TypeParam>(), mods.visibility,
+            if (isObject) ClassKind.ErrorObject else ClassKind.ErrorClass, false,
             params, ArrayList<SuperTypeEntry>(), ArrayList<EnumEntryDecl>(), ArrayList<ClassMember>()
         )
-        cd.isError = true
-        cd.isErrorObject = isObject
-        cd.isObject = isObject
         cd.hasParens = hasParens
         noteExtent(cd, mods, kwLoc, BodyBraces(Span.empty(), Span.empty()))
         return cd
@@ -444,14 +442,12 @@ class ClassParser(private val parser: Parser) {
             else liftStructFields(name, explicit, packed, hasParens, ctorFun != null, params, members)
         }
         val cd = ClassDecl(
-            declName(name), name.loc, tps, mods.visibility, false, false,
+            declName(name), name.loc, tps, mods.visibility, ClassKind.Struct, false,
             params, supers, entries, members
         )
-        cd.isStruct = true
         cd.isPacked = packed
         cd.packedEndian = mods.packedEndian
         cd.packedBacking = backing
-        cd.explicitLayout = explicit
         cd.hasConstructorFuns = ctorFun != null
         cd.hasParens = hasParens
         noteExtent(cd, mods, kwLoc, body)

@@ -60,37 +60,40 @@ internal fun analysisSymbols(index: AnalysisIndex, fileId: Int): ArrayList<DocSy
     return out
 }
 
-// Keep these indices in sync with the legend advertised by kit lsp.
-private fun tokenKind(k: AnalysisSymKind): Int = when (k) {
-    AnalysisSymKind.TypeAlias, AnalysisSymKind.ErrorSet -> 1
-    AnalysisSymKind.Class, AnalysisSymKind.Object, AnalysisSymKind.ErrorObject, AnalysisSymKind.ErrorClass -> 2
-    AnalysisSymKind.Struct -> 3
-    AnalysisSymKind.Trait -> 4
-    AnalysisSymKind.Enum -> 5
-    AnalysisSymKind.EnumMember -> 6
-    AnalysisSymKind.TypeParam -> 7
-    AnalysisSymKind.Function -> 8
-    AnalysisSymKind.Method, AnalysisSymKind.ConstructorFun -> 9
-    AnalysisSymKind.Property -> 10
-    AnalysisSymKind.Global, AnalysisSymKind.Local -> 11
-    AnalysisSymKind.Parameter -> 12
+// The semantic token type for a declaration or reference.
+private fun tokenKind(k: AnalysisSymKind): SemTokenType = when (k) {
+    AnalysisSymKind.TypeAlias, AnalysisSymKind.ErrorSet -> SemTokenType.Type
+    AnalysisSymKind.Class, AnalysisSymKind.Object, AnalysisSymKind.ErrorObject, AnalysisSymKind.ErrorClass ->
+        SemTokenType.Class
+    AnalysisSymKind.Struct -> SemTokenType.Struct
+    AnalysisSymKind.Trait -> SemTokenType.Interface
+    AnalysisSymKind.Enum -> SemTokenType.Enum
+    AnalysisSymKind.EnumMember -> SemTokenType.EnumMember
+    AnalysisSymKind.TypeParam -> SemTokenType.TypeParameter
+    AnalysisSymKind.Function -> SemTokenType.Function
+    AnalysisSymKind.Method, AnalysisSymKind.ConstructorFun -> SemTokenType.Method
+    AnalysisSymKind.Property -> SemTokenType.Property
+    AnalysisSymKind.Global, AnalysisSymKind.Local -> SemTokenType.Variable
+    AnalysisSymKind.Parameter -> SemTokenType.Parameter
 }
 
-private fun symbolToken(d: DefSite, s: Span, flags: Int): SemToken {
-    var mods = flags
-    if (!d.isMutable) mods = mods or 4
-    if (d.isStdlib) mods = mods or 8
+private fun symbolToken(d: DefSite, s: Span, modifiers: SemTokenModifier): SemToken {
+    var mods = modifiers
+    if (!d.isMutable) mods = mods or SemTokenModifier.Readonly
+    if (d.isStdlib) mods = mods or SemTokenModifier.DefaultLibrary
     return SemToken(s, tokenKind(d.kind), mods)
 }
 
 internal fun analysisTokens(index: AnalysisIndex, fileId: Int): ArrayList<SemToken> {
     val items = ArrayList<SemToken>()
     val source = index.sources[fileId] ?: return items
-    for (d in index.defs) if (d.fileId == fileId) items.add(symbolToken(d, d.nameSpan, 3))
+    val declaration = SemTokenModifier.Declaration or SemTokenModifier.Definition
+    for (d in index.defs) if (d.fileId == fileId) items.add(symbolToken(d, d.nameSpan, declaration))
     for (r in index.refs) {
         if (r.span.fileId != fileId) continue
         val d = index.defById(r.symId) ?: continue
-        items.add(symbolToken(d, r.span, if (r.isWrite) 16 else 0))
+        items.add(symbolToken(d, r.span,
+            if (r.isWrite) SemTokenModifier.Modification else noTokenModifiers))
     }
     for (t in index.extraTokens) if (t.span.fileId == fileId) items.add(t)
     sourceOrder(items, { t -> t.span })
@@ -106,7 +109,15 @@ internal fun analysisTokens(index: AnalysisIndex, fileId: Int): ArrayList<SemTok
     return out
 }
 
-class InlayHintItem(val offset: Int, val label: String, val kind: Int, val paddingLeft: Boolean, val paddingRight: Boolean)
+// LSP InlayHintKind.
+enum class InlayHintKind(val lspCode: Int) {
+    Type(1), Parameter(2)
+}
+
+class InlayHintItem(
+    val offset: Int, val label: String, val kind: InlayHintKind,
+    val paddingLeft: Boolean, val paddingRight: Boolean
+)
 class CodeLensItem(val span: Span, val title: String, val command: String, val targetName: String)
 
 internal fun analysisHints(index: AnalysisIndex, fileId: Int, start: Int, end: Int): ArrayList<InlayHintItem> {
@@ -122,7 +133,7 @@ internal fun analysisHints(index: AnalysisIndex, fileId: Int, start: Int, end: I
             val name = sig.params[i].label
             if (arg.offset !in start..end || arg.lambda || name.isEmpty() || arg.name == name)
                 continue
-            result.add(InlayHintItem(arg.offset, "$name:", 2, false, true))
+            result.add(InlayHintItem(arg.offset, "$name:", InlayHintKind.Parameter, false, true))
         }
     }
     sourceOrder(result, { h -> Span(fileId, h.offset, 0) })

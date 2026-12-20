@@ -565,7 +565,7 @@ class Formatter {
     // `enum [flags] Name [: Backing] { ... }`: on one line if it fits, else as many entries to a line as fit.
     private fun numericEnum(cd: ClassDecl, name: String, numeric: NumericEnumDecl): Doc {
         val out = DocList()
-        out.text(if (numeric.isFlags) "enum flags " else "enum ")
+        out.text(if (numeric.kind == EnumKind.Flags) "enum flags " else "enum ")
         out.text(name)
         val backing = numeric.backing
         if (backing != null) out.text(" : ${typeText(backing)}")

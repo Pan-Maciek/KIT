@@ -39,7 +39,7 @@ internal fun writePackedLayout(sink: ByteSink, tables: Tables, layout: IrPackedL
         sink.u8(0)
         return
     }
-    sink.u8(if (layout.bigEndian) 3 else 1)
+    sink.u8(encodePackedLayoutFlags(layout.bigEndian).code())
     sink.u16(layout.backingBits)
     sink.u32(layout.fields.size().toUInt())
     for (f in layout.fields) {

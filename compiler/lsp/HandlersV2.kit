@@ -36,7 +36,7 @@ private fun lspCallSnippet(name: String, params: ArrayList<String>): String {
 private fun lspCompletion(src: SourceText, candidates: ArrayList<CompletionCandidate>): JsonObject {
     val items = JsonArray()
     for (c in candidates) {
-        val item = JsonObject().put("label", c.label).put("kind", c.kind).put("detail", c.detail)
+        val item = JsonObject().put("label", c.label).put("kind", c.kind.lspCode).put("detail", c.detail)
         val params = c.callParams
         if (params == null) {
             item.put("insertText", c.insertText)
@@ -134,7 +134,7 @@ private fun lspInlayHints(src: SourceText, hints: ArrayList<InlayHintItem>): Jso
     val result = JsonArray()
     for (h in hints) {
         val item = JsonObject().put("position", lspPosition(src.toLspPos(h.offset)))
-        item.put("label", h.label).put("kind", h.kind)
+        item.put("label", h.label).put("kind", h.kind.lspCode)
         item.put("paddingLeft", h.paddingLeft).put("paddingRight", h.paddingRight)
         result.add(item)
     }
@@ -162,7 +162,7 @@ private fun lspWorkspaceSymbols(workspace: LspWorkspace, query: String): JsonArr
 private fun lspHighlights(src: SourceText, sites: ArrayList<HighlightSite>): JsonArray {
     val result = JsonArray()
     for (h in sites)
-        result.add(JsonObject().put("range", lspRange(src, h.span)).put("kind", h.kind))
+        result.add(JsonObject().put("range", lspRange(src, h.span)).put("kind", h.kind.lspCode))
     return result
 }
 

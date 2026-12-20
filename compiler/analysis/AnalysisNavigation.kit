@@ -5,8 +5,13 @@
 import kit.collection.*
 import kit.core.*
 
-/// An occurrence of the symbol under the cursor. `kind` follows LSP: 1 text, 2 read, 3 write.
-class HighlightSite(val span: Span, val kind: Int)
+// LSP DocumentHighlightKind.
+enum class HighlightKind(val lspCode: Int) {
+    Text(1), Read(2), Write(3)
+}
+
+/// An occurrence of the symbol under the cursor.
+class HighlightSite(val span: Span, val kind: HighlightKind)
 
 /// A foldable region. `imports` marks the import block.
 class FoldSite(val span: Span, val imports: Boolean)
@@ -58,11 +63,11 @@ internal fun analysisHighlights(
         val variable =
             d.kind == AnalysisSymKind.Local || d.kind == AnalysisSymKind.Global ||
                 d.kind == AnalysisSymKind.Property
-        out.add(HighlightSite(d.nameSpan, if (variable) 3 else 1))
+        out.add(HighlightSite(d.nameSpan, if (variable) HighlightKind.Write else HighlightKind.Text))
     }
     for (r in index.refs) {
         if (r.symId != d.id || r.span.fileId != fileId || !seen.add(r.span)) continue
-        out.add(HighlightSite(r.span, if (r.isWrite) 3 else 2))
+        out.add(HighlightSite(r.span, if (r.isWrite) HighlightKind.Write else HighlightKind.Read))
     }
     sourceOrder(out, { h -> h.span })
     return out

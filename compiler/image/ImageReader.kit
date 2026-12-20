@@ -590,10 +590,11 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
         val out = ArrayList<ImgClass>()
         for (i in 0..<n) {
             val name = str(r.u32())
-            val flags = r.u8()
-            if ((flags and 15.inv()) != 0) {
+            val rawFlags = r.u8()
+            if (hasUnknownClassFlags(rawFlags)) {
                 corrupt("class '$name': invalid class flags")
             }
+            val flags = classFlagsOf(rawFlags)
             val parent = str(r.u32())
             val siCount = r.count(4, "super-interface")
             val superIfaces = ArrayList<String>()
@@ -603,11 +604,12 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             for (k in 0..<fieldCount) {
                 val fn = str(r.u32())
                 val ft = type(r.u32())
-                val fieldFlags = r.u8()
-                if ((fieldFlags and 3.inv()) != 0) corrupt("class '$name': invalid field flags")
-                val ro = (fieldFlags and 1) != 0
+                val rawFieldFlags = r.u8()
+                if (hasUnknownFieldFlags(rawFieldFlags)) corrupt("class '$name': invalid field flags")
+                val fieldFlags = fieldFlagsOf(rawFieldFlags)
+                val ro = fieldFlags.has(FieldFlags.Readonly)
                 val fm = readMeta(r)
-                fields.add(ImgField(fn, ft, ro, fm, (fieldFlags and 2) != 0))
+                fields.add(ImgField(fn, ft, ro, fm, fieldFlags.has(FieldFlags.InlineArray)))
             }
             val vdCount = r.count(16, "virtual method")
             val vdecls = ArrayList<ImgVMethod>()
@@ -618,11 +620,12 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                 val params = readTypeList(r)
                 val own = readTypeParams(r, 0)
                 val vm = readMeta(r)
-                val vmFlags = r.u8()
-                if ((vmFlags and 1.inv()) != 0) {
+                val rawVmFlags = r.u8()
+                if (hasUnknownMethodFlags(rawVmFlags)) {
                     corrupt("class '$name': invalid virtual method flags")
                 }
-                vdecls.add(ImgVMethod(vn, impl, ret, params, vm, own, (vmFlags and 1) != 0))
+                val vmFlags = methodFlagsOf(rawVmFlags)
+                vdecls.add(ImgVMethod(vn, impl, ret, params, vm, own, vmFlags.has(MethodFlags.Fallible)))
             }
             val ovCount = r.count(16, "override")
             val overrides = ArrayList<ImgOverride>()
@@ -650,14 +653,14 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             }
             val meta = readMeta(r)
             val c = ImgClass(
-                name, (flags and 1) != 0, (flags and 2) != 0, parent, superIfaces,
+                name, flags.has(ClassFlags.Interface), flags.has(ClassFlags.Abstract), parent, superIfaces,
                 fields, vdecls, overrides, ifaceImpls, tps, parentArgs, superIfaceArgs, meta
             )
-            if ((flags and 4) != 0) {
+            if (flags.has(ClassFlags.Box)) {
                 c.boxOf = type(r.u32())
                 c.boxField = str(r.u32())
             }
-            if ((flags and 8) != 0) {
+            if (flags.has(ClassFlags.Immortal)) {
                 val count = r.u32()
                 c.immortalInit = str(r.u32())
                 if (count == 0u || count > kMaxImmortal.toUInt()) corrupt("class '$name': invalid immortal instance count")
@@ -699,9 +702,11 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
     }
 
     private fun readPackedLayout(r: ImgReader, name: String): IrPackedLayout? {
-        val flags = r.u8()
-        if (flags == 0) return null
-        if (flags != 1 && flags != 3) corrupt("struct '$name': invalid packed flags")
+        val rawFlags = r.u8()
+        if (rawFlags == 0) return null
+        if (hasUnknownPackedLayoutFlags(rawFlags)) corrupt("struct '$name': invalid packed flags")
+        val flags = packedLayoutFlagsOf(rawFlags)
+        if (!flags.has(PackedLayoutFlags.Present)) corrupt("struct '$name': invalid packed flags")
         val backing = r.u16()
         val count = r.count(15, "packed field")
         val fields = ArrayList<IrPackedField>()
@@ -714,7 +719,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             if (writable > 1) corrupt("struct '$name': invalid packed field writable flag")
             fields.add(IrPackedField(field, t, offset, width, writable == 1))
         }
-        return IrPackedLayout(flags == 3, backing, fields)
+        return IrPackedLayout(flags.has(PackedLayoutFlags.BigEndian), backing, fields)
     }
 
     fun readFunctions(sec: ImgSectionEntry): ArrayList<ImgFunction> {
@@ -725,17 +730,13 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             val name = str(r.u32())
             val ret = type(r.u32())
             val numParamsU = r.u32()
-            val fnFlags = r.u8()
-            if ((fnFlags and 7.inv()) != 0) {
+            val rawFnFlags = r.u8()
+            if (hasUnknownFunctionBindingFlags(rawFnFlags)) {
                 corrupt("function '$name': invalid function flags")
             }
-            val bindingKind = when (fnFlags and 5) {
-                0 -> BindingKind.None
-                1 -> BindingKind.Native
-                4 -> BindingKind.C
-                else -> BindingKind.Intrinsic
-            }
-            val fallible = (fnFlags and 2) != 0
+            val fnFlags = functionBindingFlagsOf(rawFnFlags)
+            val bindingKind = decodeBindingKind(fnFlags)
+            val fallible = fnFlags.has(FunctionBindingFlags.Fallible)
             val numThisTparams = r.u16()
             val tps = readTypeParams(r, numThisTparams)
             val captures = readTypeList(r)

@@ -103,9 +103,15 @@ private fun tokenOrder(src: SourceText, tokens: ArrayList<SemToken>) {
     }
 }
 
+private val kTokenDecl = SemTokenModifier.Declaration or SemTokenModifier.Definition
+private val kTokenDeclReadonly = kTokenDecl or SemTokenModifier.Readonly
+private val kTokenReadonly = SemTokenModifier.Readonly
+private val kTokenReadonlyDefault =
+    SemTokenModifier.Readonly or SemTokenModifier.DefaultLibrary
+
 private fun token(
-    src: SourceText, tokens: ArrayList<SemToken>, marker: String, name: String, kind: Int,
-    modifiers: Int
+    src: SourceText, tokens: ArrayList<SemToken>, marker: String, name: String, kind: SemTokenType,
+    modifiers: SemTokenModifier
 ) {
     val span = Span(src.fileId, offset(src, marker, name), name.length)
     for (t in tokens) {
@@ -239,23 +245,23 @@ fun toolingCheckAnalysis(stdDir: String, library: String, client: String) {
     val bTokens = index.semanticTokens(b.fileId)
     tokenOrder(a, aTokens)
     tokenOrder(b, bTokens)
-    token(a, aTokens, "class Box", "Box", 2, 7)
-    token(a, aTokens, "struct Point", "Point", 3, 7)
-    token(a, aTokens, "trait Source", "Source", 4, 7)
-    token(a, aTokens, "enum class Color", "Color", 5, 7)
-    token(b, bTokens, "Color.Red", "Red", 6, 4)
-    token(a, aTokens, "Box<T", "T", 7, 7)
-    token(b, bTokens, "count = choice", "choice", 8, 4)
-    token(b, bTokens, "box.get", "get", 9, 4)
-    token(b, bTokens, "factory.number", "number", 10, 4)
-    token(b, bTokens, "choice(label", "label", 12, 4)
-    token(b, bTokens, "val box", "box", 11, 7)
-    token(b, bTokens, "var count", "count", 11, 3)
-    token(b, bTokens, "    count", "count", 11, 16)
-    token(b, bTokens, "++count", "count", 11, 16)
-    token(b, bTokens, "label: String", "String", 2, 12)
-    token(b, bTokens, "    eprintln", "eprintln", 8, 12)
-    token(b, bTokens, "val list = ArrayList", "ArrayList", 2, 12)
+    token(a, aTokens, "class Box", "Box", SemTokenType.Class, kTokenDeclReadonly)
+    token(a, aTokens, "struct Point", "Point", SemTokenType.Struct, kTokenDeclReadonly)
+    token(a, aTokens, "trait Source", "Source", SemTokenType.Interface, kTokenDeclReadonly)
+    token(a, aTokens, "enum class Color", "Color", SemTokenType.Enum, kTokenDeclReadonly)
+    token(b, bTokens, "Color.Red", "Red", SemTokenType.EnumMember, kTokenReadonly)
+    token(a, aTokens, "Box<T", "T", SemTokenType.TypeParameter, kTokenDeclReadonly)
+    token(b, bTokens, "count = choice", "choice", SemTokenType.Function, kTokenReadonly)
+    token(b, bTokens, "box.get", "get", SemTokenType.Method, kTokenReadonly)
+    token(b, bTokens, "factory.number", "number", SemTokenType.Property, kTokenReadonly)
+    token(b, bTokens, "choice(label", "label", SemTokenType.Parameter, kTokenReadonly)
+    token(b, bTokens, "val box", "box", SemTokenType.Variable, kTokenDeclReadonly)
+    token(b, bTokens, "var count", "count", SemTokenType.Variable, kTokenDecl)
+    token(b, bTokens, "    count", "count", SemTokenType.Variable, SemTokenModifier.Modification)
+    token(b, bTokens, "++count", "count", SemTokenType.Variable, SemTokenModifier.Modification)
+    token(b, bTokens, "label: String", "String", SemTokenType.Class, kTokenReadonlyDefault)
+    token(b, bTokens, "    eprintln", "eprintln", SemTokenType.Function, kTokenReadonlyDefault)
+    token(b, bTokens, "val list = ArrayList", "ArrayList", SemTokenType.Class, kTokenReadonlyDefault)
 
     val box = index.definitionAt(a.fileId, offset(a, "class Box", "Box")) ?: return
     val uses = index.referencesOf(box.id, false)

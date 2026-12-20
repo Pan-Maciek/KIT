@@ -3,8 +3,14 @@ import kit.text.*
 
 import kit.core.*
 
+// LSP CompletionItemKind values used by the compiler.
+enum class CompletionKind(val lspCode: Int) {
+    Method(2), Function(3), Constructor(4), Field(5), Variable(6), Class(7), Interface(8), Module(9),
+    Enum(13), Keyword(14), EnumMember(20), Struct(22), TypeParameter(25)
+}
+
 class CompletionCandidate(
-    val label: String, val kind: Int, val detail: String, val docComment: String,
+    val label: String, val kind: CompletionKind, val detail: String, val docComment: String,
     val insertText: String, val sortKey: String
 ) {
     // The parameter names when accepting the item should also insert the call's parentheses.
@@ -19,19 +25,19 @@ class SignatureHelpResult(
     val signatures: ArrayList<SigInfo>, val activeSignature: Int, val activeParameter: Int
 )
 
-private fun completionKind(k: AnalysisSymKind): Int = when (k) {
-    AnalysisSymKind.Method -> 2
-    AnalysisSymKind.Function -> 3
-    AnalysisSymKind.ConstructorFun -> 4
-    AnalysisSymKind.Property -> 5
-    AnalysisSymKind.Local, AnalysisSymKind.Parameter, AnalysisSymKind.Global -> 6
-    AnalysisSymKind.Trait -> 8
-    AnalysisSymKind.Enum -> 13
-    AnalysisSymKind.EnumMember -> 20
-    AnalysisSymKind.Struct -> 22
-    AnalysisSymKind.Object -> 9
-    AnalysisSymKind.TypeParam -> 25
-    else -> 7
+private fun completionKind(k: AnalysisSymKind): CompletionKind = when (k) {
+    AnalysisSymKind.Method -> CompletionKind.Method
+    AnalysisSymKind.Function -> CompletionKind.Function
+    AnalysisSymKind.ConstructorFun -> CompletionKind.Constructor
+    AnalysisSymKind.Property -> CompletionKind.Field
+    AnalysisSymKind.Local, AnalysisSymKind.Parameter, AnalysisSymKind.Global -> CompletionKind.Variable
+    AnalysisSymKind.Trait -> CompletionKind.Interface
+    AnalysisSymKind.Enum -> CompletionKind.Enum
+    AnalysisSymKind.EnumMember -> CompletionKind.EnumMember
+    AnalysisSymKind.Struct -> CompletionKind.Struct
+    AnalysisSymKind.Object -> CompletionKind.Module
+    AnalysisSymKind.TypeParam -> CompletionKind.TypeParameter
+    else -> CompletionKind.Class
 }
 
 private val completionWords = arrayOf("fun", "val", "var", "if", "else", "when", "while", "for", "in",
@@ -88,7 +94,7 @@ private class CompletionQuery(
     private val parenFollows = parenAfterWord(source, offset)
 
     private fun offer(
-        label: String, kind: Int, detail: String, doc: String, rank: Int
+        label: String, kind: CompletionKind, detail: String, doc: String, rank: Int
     ): CompletionCandidate? {
         if (label.isEmpty() || !prefix.isEmpty() && !label.toLowerCase().contains(prefix))
             return null
@@ -146,7 +152,7 @@ private class CompletionQuery(
                 val rest = d.containerName.substring(base.length)
                 val dot = rest.indexOf('.')
                 val name = if (dot < 0) rest else rest.substring(0, dot)
-                offer(name, 9, "package $base$name", "", 1)
+                offer(name, CompletionKind.Module, "package $base$name", "", 1)
             }
         }
     }
@@ -179,7 +185,7 @@ private class CompletionQuery(
             if (!name.isEmpty()) symbol(d, name, if (std) 3 else if (id == d.fileId ||
                 d.containerName != file.pkg) 1 else 2)
         }
-        for (word in completionWords) offer(word, 14, "keyword", "", 4)
+        for (word in completionWords) offer(word, CompletionKind.Keyword, "keyword", "", 4)
         importable()
     }
 
@@ -219,11 +225,11 @@ private class CompletionQuery(
         val receiver = file.receivers[tokens[i].loc.start]
         if (receiver != null) {
             when (receiver.builtin) {
-                SemTypeKind.String -> offer("length", 5, "val length: Int", "", 0)
-                SemTypeKind.Char -> offer("code", 5, "val code: Int", "", 0)
+                SemTypeKind.String -> offer("length", CompletionKind.Field, "val length: Int", "", 0)
+                SemTypeKind.Char -> offer("code", CompletionKind.Field, "val code: Int", "", 0)
                 SemTypeKind.Array -> {
-                    offer("size", 5, "val size: Int", "", 0)
-                    offer("lastIndex", 5, "val lastIndex: Int", "", 0)
+                    offer("size", CompletionKind.Field, "val size: Int", "", 0)
+                    offer("lastIndex", CompletionKind.Field, "val lastIndex: Int", "", 0)
                 }
                 else -> {}
             }

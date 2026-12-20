@@ -19,7 +19,7 @@ internal fun numericPattern(e: Expr, c: ClassSym): Long? {
     if (e is CastExpr && e.numeric && e.operand is IntLitExpr) {
         val literal = e.operand as IntLitExpr
         val tag = literal.signedValue()
-        if (c.numeric!!.isFlags) {
+        if (c.numeric!!.kind == EnumKind.Flags) {
             if ((!literal.negative || tag == 0L) && (tag and mask) == tag) return tag
         } else if (c.numeric!!.admits(tag)) return tag
     }
@@ -28,7 +28,7 @@ internal fun numericPattern(e: Expr, c: ClassSym): Long? {
         val shift = 64 - c.numeric!!.width
         return if (c.numeric!!.backing.isUnsigned()) bits else (bits shl shift) shr shift
     }
-    if (e is MemberCallExpr && c.numeric!!.isFlags) {
+    if (e is MemberCallExpr && c.numeric!!.kind == EnumKind.Flags) {
         val left = numericPattern(e.receiver, c) ?: return null
         if (e.builtin == Builtin.Inv) return left xor mask
         if (e.builtin == Builtin.And || e.builtin == Builtin.Or || e.builtin == Builtin.Xor) {
@@ -47,17 +47,17 @@ class NumericEnums(val checker: Checker) {
     internal fun declare(c: ClassSym) {
         val decl = c.decl
         val syntax = decl.numeric!!
-        val what = if (syntax.isFlags) "enum flags" else "enum"
+        val what = if (syntax.kind == EnumKind.Flags) "enum flags" else "enum"
         val name = simpleNameOf(c.name)
         var explicit = 0
         var backing = tc.ulongT
         val node = syntax.backing
         if (node != null) {
             val t = checker.typeRes.resolveType(node)
-            explicit = if (t.isInteger() && (!syntax.isFlags || t.isUnsigned())) t.integerBits() else 0
+            explicit = if (t.isInteger() && (syntax.kind != EnumKind.Flags || t.isUnsigned())) t.integerBits() else 0
             if (explicit != 0) backing = t
             else if (!t.isError()) checker.error(node.loc,
-                "the backing type of an $what must be an ${if (syntax.isFlags) "unsigned " else ""}integer type, not ${t.name()}")
+                "the backing type of an $what must be an ${if (syntax.kind == EnumKind.Flags) "unsigned " else ""}integer type, not ${t.name()}")
         }
         if (syntax.entries.isEmpty()) checker.error(decl.loc, "$what '$name' needs at least one entry")
 
@@ -65,7 +65,7 @@ class NumericEnums(val checker: Checker) {
         val values = ArrayList<EntryValue>()
         val names = HashSet<String>()
         val tags = HashMap<ULong, String>()
-        var next: ULong? = if (syntax.isFlags) 1uL else 0uL  // null: past the last 64-bit value
+        var next: ULong? = if (syntax.kind == EnumKind.Flags) 1uL else 0uL  // null: past the last 64-bit value
         for (e in syntax.entries) {
             if (!names.add(e.name)) {
                 checker.error(e.loc, "enum entry '${e.name}' is already declared in $what '$name'")
@@ -80,13 +80,13 @@ class NumericEnums(val checker: Checker) {
                     continue
                 }
             } else if (next == null) {
-                checker.error(e.loc, if (syntax.isFlags) "no bit is left for '${e.name}': the one before it is bit 63"
+                checker.error(e.loc, if (syntax.kind == EnumKind.Flags) "no bit is left for '${e.name}': the one before it is bit 63"
                     else "the value of '${e.name}' overflows 64 bits")
                 continue
             }
             val tag = if (given == null) next!! else if (given.negative) 0uL - given.bits else given.bits
             val negative = if (given == null) signed && tag.toLong() < 0L else given.negative
-            next = if (syntax.isFlags) (if (tag > 9223372036854775807uL) null else (tag.toLong() shl 1).toULong())
+            next = if (syntax.kind == EnumKind.Flags) (if (tag > 9223372036854775807uL) null else (tag.toLong() shl 1).toULong())
                 else if (tag == 9223372036854775807uL && signed || tag == (-1L).toULong() && !signed) null
                 else tag + 1uL
             if (!backing.fitsInteger(if (negative) 0uL - tag else tag, negative)) {
@@ -94,13 +94,13 @@ class NumericEnums(val checker: Checker) {
                 checker.error(e.loc, "value $text of '${e.name}' does not fit ${backing.name()}")
                 continue
             }
-            if (syntax.isFlags && (tag == 0uL || (tag.toLong() and (tag - 1uL).toLong()) != 0L)) {
+            if (syntax.kind == EnumKind.Flags && (tag == 0uL || (tag.toLong() and (tag - 1uL).toLong()) != 0L)) {
                 checker.error(e.loc, "flag '${e.name}' must be a single nonzero bit, not ${stringOf(tag)}")
                 continue
             }
             val other = tags[tag]
             if (other != null) {
-                checker.error(e.loc, "'${e.name}' has the same ${if (syntax.isFlags) "bit" else "value"} as '$other'")
+                checker.error(e.loc, "'${e.name}' has the same ${if (syntax.kind == EnumKind.Flags) "bit" else "value"} as '$other'")
                 continue
             }
             tags[tag] = e.name
@@ -115,7 +115,7 @@ class NumericEnums(val checker: Checker) {
             while (width < 64 && (max.toLong() ushr width) != 0L) width++
             backing = tc.unsignedInteger(width)
         }
-        val numeric = NumericEnum(syntax.isFlags, width, backing)
+        val numeric = NumericEnum(syntax.kind, width, backing)
         for (v in values) {
             val ref = NumericEntryRef(c, v.decl.name, v.tag.toLong(), v.decl.loc)
             numeric.entries.add(ref)
@@ -124,7 +124,7 @@ class NumericEnums(val checker: Checker) {
         c.numeric = numeric
         // Include the closed domain: a stale consumer may have compiled an exhaustive switch.
         var suffix = if (signed) "i$width" else "u$width"
-        if (!syntax.isFlags) {
+        if (syntax.kind != EnumKind.Flags) {
             val tagsText = StringBuilder()
             for (v in values) tagsText.append("_").append(stringOf(v.tag))
             suffix = suffix + tagsText.toString()
@@ -236,7 +236,7 @@ class NumericEnums(val checker: Checker) {
         val args = ArrayList<Expr>()
         args.add(StringLitExpr(loc, name))
         args.add(rawAs(loc, "toULong"))
-        args.add(BoolLitExpr(loc, numeric.isFlags))
+        args.add(BoolLitExpr(loc, numeric.kind == EnumKind.Flags))
         branches.add(WhenBranch(loc, true, ArrayList<WhenCond>(),
             CallExpr(loc, "kit.core.unnamedEnumText", ArrayList<TypeNode>(), args)))
         addMethod(decl, "toString", "String", WhenExpr(loc, rawAs(loc, conversion), null, branches))

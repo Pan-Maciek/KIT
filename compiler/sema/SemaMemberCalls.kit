@@ -314,7 +314,7 @@ class MemberCallChecker(val body: BodyChecker) {
             if (a.mutates) m.mutates = true
         }
         if (rejectNullableReceiver(m, rt)) return tc.errorT
-        if (flagOp && !numeric.isFlags) {
+        if (flagOp && numeric.kind != EnumKind.Flags) {
             checker.error(m.nameLoc, "'$n' is only defined for 'enum flags', not for the enum '${c.name}'")
             return tc.errorT
         }

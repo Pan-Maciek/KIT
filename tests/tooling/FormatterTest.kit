@@ -339,7 +339,7 @@ private class FmtAstDump {
             exprs(e.args)
         }
         val numeric = c.numeric
-        atom(if (numeric == null) "absent" else if (numeric.isFlags) "flags" else "numeric enum")
+        atom(if (numeric == null) "absent" else numeric.kind.name)
         if (numeric != null) {
             type(numeric.backing)
             count(numeric.entries.size())

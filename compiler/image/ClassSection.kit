@@ -51,13 +51,13 @@ internal fun imageClass(c: IrClass): ImgClass {
 
 internal fun writeClass(sink: ByteSink, tables: Tables, c: ImgClass) {
     sink.u32(tables.str(c.name))
-    var flags = 0
-    if (c.isInterface) flags = flags or 1
-    else if (c.isAbstract) flags = flags or 2
+    var flags = noClassFlags
+    if (c.isInterface) flags = flags or ClassFlags.Interface
+    else if (c.isAbstract) flags = flags or ClassFlags.Abstract
     val boxOf = c.boxOf
-    if (boxOf != null) flags = flags or 4
-    if (c.immortalCount > 0) flags = flags or 8
-    sink.u8(flags)
+    if (boxOf != null) flags = flags or ClassFlags.Box
+    if (c.immortalCount > 0) flags = flags or ClassFlags.Immortal
+    sink.u8(flags.code())
 
     sink.u32(tables.str(c.parent))
     sink.u32(c.superInterfaces.size().toUInt())
@@ -67,7 +67,7 @@ internal fun writeClass(sink: ByteSink, tables: Tables, c: ImgClass) {
     for (f in c.fields) {
         sink.u32(tables.str(f.name))
         sink.u32(tables.type(f.type))
-        sink.u8((if (f.readonly) 1 else 0) or (if (f.inlineArray) 2 else 0))
+        sink.u8(encodeFieldFlags(f.readonly, f.inlineArray).code())
         writeMeta(sink, tables, f.meta)
     }
 
@@ -79,7 +79,7 @@ internal fun writeClass(sink: ByteSink, tables: Tables, c: ImgClass) {
         writeTypes(sink, tables, v.params)
         writeTypeParams(sink, tables, v.typeParams)
         writeMeta(sink, tables, v.meta)
-        sink.u8(if (v.fallible) 1 else 0)
+        sink.u8(encodeMethodFlags(v.fallible).code())
     }
 
     sink.u32(c.overrides.size().toUInt())

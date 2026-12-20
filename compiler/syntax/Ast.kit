@@ -589,8 +589,8 @@ class ParamDecl(val name: String, val loc: SourceLoc, val typeNode: TypeNode) {
     var inferred = false
 }
 
-enum class BindingKind(val annotation: String, val text: String, val flags: Int) {
-    None("", "", 0), Native("Native", "native", 1), C("C", "c", 4), Intrinsic("Intrinsic", "intrinsic", 5)
+enum class BindingKind(val annotation: String, val text: String) {
+    None("", ""), Native("Native", "native"), C("C", "c"), Intrinsic("Intrinsic", "intrinsic")
 }
 
 class FunDecl(
@@ -714,8 +714,11 @@ class EnumEntryDecl(
 // An entry of a numeric enum: `Name` or `Name = <constant>`.
 class NumericEntryDecl(val name: String, val loc: SourceLoc, val endLoc: SourceLoc, val value: Expr?)
 
+// Closed numeric enums accept only declared tags; flags accept every bit pattern.
+enum class EnumKind { Closed, Flags }
+
 // `enum E [: B] { ... }` and `enum flags F [: B] { ... }`: a nominal unsigned integer.
-class NumericEnumDecl(val isFlags: Boolean, val backing: TypeNode?, val entries: ArrayList<NumericEntryDecl>)
+class NumericEnumDecl(val kind: EnumKind, val backing: TypeNode?, val entries: ArrayList<NumericEntryDecl>)
 
 class SuperTypeEntry(
     val name: String,
@@ -729,36 +732,39 @@ class SuperTypeEntry(
     var delegateLoc: SourceLoc = loc
 }
 
+enum class ClassKind {
+    Class, Object, ErrorClass, ErrorObject, Trait, Struct, EnumClass, NumericEnum
+}
+
 class ClassDecl(
     var name: String,
     val loc: SourceLoc,
     val typeParams: ArrayList<TypeParam>,
     val visibility: DeclVisibility,
+    val kind: ClassKind,
     val isSealed: Boolean,
-    val isEnum: Boolean,
     val params: ArrayList<CtorParam>,
     val supertypes: ArrayList<SuperTypeEntry>,
     val enumEntries: ArrayList<EnumEntryDecl>,
     val members: ArrayList<ClassMember>
 ) {
-    // `error object` / `error class`.
-    var isError = false
-    var isErrorObject = false
+    val isEnum: Boolean get() = kind == ClassKind.EnumClass
+    val isError: Boolean get() = kind == ClassKind.ErrorClass || kind == ClassKind.ErrorObject
+    val isErrorObject: Boolean get() = kind == ClassKind.ErrorObject
     // `object` and `error object`: the class has one instance, which its name denotes.
-    var isObject = false
+    val isObject: Boolean get() = kind == ClassKind.Object || kind == ClassKind.ErrorObject
+    // A numeric enum is also a struct, whose one field `raw` the checker adds.
+    val isStruct: Boolean get() = kind == ClassKind.Struct || kind == ClassKind.NumericEnum
+    val isTrait: Boolean get() = kind == ClassKind.Trait
+    val explicitLayout: Boolean get() = layout == StructLayoutKind.Explicit
     // Part of the instantiation-cache keys; consistent with identity equality.
     override fun hashCode(): ULong = loc.hashCode()
     var sym: ClassSym? = null
     var tuple: TupleShape? = null  // the hidden class of a tuple shape
-    var isStruct = false
-    // A numeric enum: also a struct, whose one field `raw` the checker adds.
     var numeric: NumericEnumDecl? = null
     var isPacked = false
     var packedEndian = PackedEndian.None
     var packedBacking: TypeNode? = null
-    var explicitLayout = false  // `@StructLayout(LayoutKind.Explicit)`
-    // Declared with the `trait` or `sealed trait` keyword.
-    var isTrait = false
     // Declares at least one `constructor fun`: it has no primary constructor, and builds itself with object literals.
     var hasConstructorFuns = false
     // What was written, for tools: where the declaration starts, the braces of its body, whether it has a

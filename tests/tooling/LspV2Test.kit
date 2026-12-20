@@ -112,7 +112,8 @@ private fun v2TypeHierarchy(index: AnalysisIndex, src: SourceText) {
 }
 
 private fun v2ParamHint(hints: ArrayList<InlayHintItem>, at: Int, label: String): Boolean {
-    for (hint in hints) if (hint.offset == at && hint.label == label && hint.kind == 2) return true
+    for (hint in hints) if (hint.offset == at && hint.label == label &&
+        hint.kind == InlayHintKind.Parameter) return true
     return false
 }
 
@@ -157,7 +158,8 @@ private fun v2Signature(
 }
 
 private fun v2Hint(hints: ArrayList<InlayHintItem>, at: Int, label: String): Boolean {
-    for (hint in hints) if (hint.offset == at && hint.label == label && hint.kind == 1) return true
+    for (hint in hints) if (hint.offset == at && hint.label == label &&
+        hint.kind == InlayHintKind.Type) return true
     return false
 }
 
@@ -216,7 +218,8 @@ private fun v2Queries(index: AnalysisIndex, a: SourceText, b: SourceText) {
     )
     var onClosure = false
     for (hint in hints)
-        if (hint.kind == 2 && hint.offset == v2End(b, "val applied = fn(")) onClosure = true
+        if (hint.kind == InlayHintKind.Parameter && hint.offset == v2End(b, "val applied = fn("))
+            onClosure = true
     v2Check("no parameter hint for a function value call", !onClosure)
     val restricted = index.inlayHints(b.fileId, local - 1, local)
     v2Check(

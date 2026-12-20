@@ -465,8 +465,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                 "field of trait '${t.prettyName()}'")
             return
         }
-        val visibility = if (tp.visibility == DeclVisibility.Private) DeclVisibility.Private else DeclVisibility.Public
-        val p = PropSym(key, tp.type, tp.isVal, visibility, tp.loc, c, c.props.size(), tp.decl)
+        val p = PropSym(key, tp.type, tp.isVal, tp.visibility, tp.loc, c, c.props.size(), tp.decl)
         p.fromTrait = t
         c.props.add(p)
         c.propsByName[key] = p

@@ -332,7 +332,7 @@ class BranchChecker(val body: BodyChecker) {
             coveredNull)
         val domain = numericCls?.numeric
         val numericExh = domain != null && (!subject!!.nullable || coveredNull) &&
-            (if (domain.isFlags) domain.width < 64 && coveredTags.size().toULong() == (1uL shl domain.width)
+            (if (domain.kind == EnumKind.Flags) domain.width < 64 && coveredTags.size().toULong() == (1uL shl domain.width)
              else coveredTags.size() == domain.entries.size())
         val sealedExh = isClosedSub && isSealedCovered(subjectCls!!, coveredSealed) && (!subject!!.nullable ||
             coveredNull)

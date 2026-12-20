@@ -33,7 +33,7 @@ private class AnalysisSyntax(val source: SourceText, comments: ArrayList<Trivia>
             val end = from + token.text.length
             if (end > path.length || token.text != path.substring(from, end)) return Span.empty()
             if (end == path.length) return token.loc
-            index.extraTokens.add(SemToken(token.loc, 0, 0))
+            index.extraTokens.add(SemToken(token.loc, SemTokenType.Namespace, noTokenModifiers))
             if (i + 1 >= tokens.size() || tokens[i + 1].kind != Tk.Dot) return Span.empty()
             from = end + 1
             i += 2
@@ -225,7 +225,8 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         if (!loc.isValid()) return
         if (site.target.isValid()) ref(loc, site.target, false)
         else {
-            index.extraTokens.add(SemToken(loc, 1, 12))
+            index.extraTokens.add(SemToken(loc, SemTokenType.Type,
+                SemTokenModifier.Readonly or SemTokenModifier.DefaultLibrary))
             index.exprTypes.add(ExprTypeSite(loc, site.path, ""))
         }
     }
@@ -261,7 +262,8 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         val loc = file.pkgLoc
         if (loc.isValid() && !file.pkg.isEmpty()) {
             val tail = syntax?.pathTail(Span(loc.fileId, loc.end(), 0), file.pkg, index)
-            if (tail != null && tail.isValid()) index.extraTokens.add(SemToken(tail, 0, 0))
+            if (tail != null && tail.isValid())
+                index.extraTokens.add(SemToken(tail, SemTokenType.Namespace, noTokenModifiers))
         }
         for (a in file.aliases) {
             visibility(a.loc, a.visibility)
@@ -339,7 +341,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         if (!stdlib && rt != null && rt.inferredErrors && !fail.isEmpty() && fail != "{}") {
             val bang = previous(rt.loc)
             current.hints.add(InlayHintItem(if (bang != null && bang.kind == Tk.Bang) bang.loc.end()
-                else rt.loc.start, fail, 1, false, true))
+                else rt.loc.start, fail, InlayHintKind.Type, false, true))
         }
         expr(f.body, owner)
         scope = outer
@@ -420,7 +422,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
     private fun numericEnumDecl(c: ClassDecl, pkg: String, name: String, decl: NumericEnumDecl) {
         val range = syntax?.classRange(c) ?: c.startLoc.merge(c.rbrace)
         visibility(c.loc, c.visibility)
-        val kw = if (decl.isFlags) "enum flags" else "enum"
+        val kw = if (decl.kind == EnumKind.Flags) "enum flags" else "enum"
         val backing = typeText(decl.backing, c.sym?.numeric?.backing)
         val suffix = if (backing.isEmpty()) "" else " : $backing"
         define(AnalysisSymKind.Enum, name, pkg, c.loc, range, "$kw $name$suffix", name, "", false)
@@ -586,8 +588,9 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
     private fun namespace(e: Expr) {
         if (e is MemberExpr) {
             namespace(e.receiver)
-            index.extraTokens.add(SemToken(e.nameLoc, 0, 0))
-        } else if (e is NameExpr) index.extraTokens.add(SemToken(e.loc, 0, 0))
+            index.extraTokens.add(SemToken(e.nameLoc, SemTokenType.Namespace, noTokenModifiers))
+        } else if (e is NameExpr)
+            index.extraTokens.add(SemToken(e.loc, SemTokenType.Namespace, noTokenModifiers))
     }
 
     private fun typeReceiver(receiver: Expr, c: ClassSym?) {
@@ -798,7 +801,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         if (!stdlib && node == null && !obviousType(init) && t != null && !t.isError() && !t.isNothing() &&
             !t.isKind(SemTypeKind.Null))
             current.hints.add(
-                InlayHintItem(loc.end(), ": ${shortTypeText(t.name())}", 1, false, false))
+                InlayHintItem(loc.end(), ": ${shortTypeText(t.name())}", InlayHintKind.Type, false, false))
     }
 
     private fun implementation(base: Span, impl: Span) {

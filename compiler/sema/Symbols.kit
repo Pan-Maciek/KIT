@@ -109,14 +109,15 @@ class EnumRef(val owner: ClassSym, val ordinal: Int, val loc: SourceLoc) {
 }
 
 // Numeric enums contain exactly their declared tags. Flags admit arbitrary combinations.
-class NumericEnum(val isFlags: Boolean, val width: Int, val backing: SemType) {
+class NumericEnum(val kind: EnumKind, val width: Int, val backing: SemType) {
     val entries = ArrayList<NumericEntryRef>()
     val byName = HashMap<String, NumericEntryRef>()
 
-    fun allPatternsValid(): Boolean = isFlags || (width < 64 && entries.size().toULong() == (1uL shl width))
+    fun allPatternsValid(): Boolean =
+        kind == EnumKind.Flags || (width < 64 && entries.size().toULong() == (1uL shl width))
 
     fun admits(tag: Long): Boolean {
-        if (isFlags) return true
+        if (kind == EnumKind.Flags) return true
         for (entry in entries) if (entry.tag == tag) return true
         return false
     }
@@ -258,11 +259,12 @@ class ClassSym(
     val genericTemplate: ClassDecl?,
     val typeArgs: ArrayList<SemType>,
     val visibility: DeclVisibility,
-    val isInterface: Boolean,
+    val kind: ClassKind,
     val isSealed: Boolean,
-    val isEnum: Boolean,
     val fileId: Int
 ) {
+    val isInterface: Boolean get() = kind == ClassKind.Trait
+    val isEnum: Boolean get() = kind == ClassKind.EnumClass
     lateinit var type: SemType
     var typeEnv = HashMap<String, SemType>()
     // The built-in root `Error`.
@@ -270,8 +272,8 @@ class ClassSym(
     // An `object`, `error object` or `enum class`: its instances are immortal, made by the runtime.
     fun immortalCount(): Int = if (decl.isObject) 1 else if (isEnum) decl.enumEntries.size() else 0
     fun isImmortal(): Boolean = immortalCount() > 0
-    fun isObject(): Boolean = decl.isObject
-    fun isErrorType(): Boolean = isErrorRoot || decl.isError
+    fun isObject(): Boolean = kind == ClassKind.Object || kind == ClassKind.ErrorObject
+    fun isErrorType(): Boolean = isErrorRoot || kind == ClassKind.ErrorClass || kind == ClassKind.ErrorObject
     val interfaces = ArrayList<ClassSym>()
     val allInterfaces = ArrayList<ClassSym>()
     val sealedSubclasses = ArrayList<ClassSym>()
@@ -324,7 +326,7 @@ class ClassSym(
     var packedBackingBits = 0
     var packedFieldSpecs: Array<PackedFieldSpec>? = null
 
-    fun isStruct(): Boolean = decl.isStruct
+    fun isStruct(): Boolean = kind == ClassKind.Struct || kind == ClassKind.NumericEnum
     override fun hashCode(): ULong = id.toULong()
 
     // Generics: a generic class has one *definition* ClassSym (typeArgs =
