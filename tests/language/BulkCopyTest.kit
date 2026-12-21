@@ -1,0 +1,56 @@
+// Lists, deques and buffers copy their storage in bulk once it is large enough.
+
+package language.bulkcopy
+
+import kit.core.*
+import kit.collection.*
+import kit.io.*
+import kit.test.*
+
+private class Item(val name: String)
+
+private fun names(list: List<Item>): String {
+    val sb = StringBuilder()
+    for (i in list) sb.append(i.name).append(' ')
+    return sb.toString()
+}
+
+private fun expected(from: Int, to: Int): String {
+    val sb = StringBuilder()
+    for (i in from..<to) sb.append("n$i").append(' ')
+    return sb.toString()
+}
+
+@Test
+fun listGrowthAndAddAllKeepReferences() {
+    val list = ArrayList<Item>()
+    for (i in 0..<3000) list.add(Item("n$i"))
+    val copy = ArrayList<Item>()
+    copy.addAll(list)
+    copy.addAll(list)
+    assertThat(copy.size()).isEqualTo(6000)
+    assertThat(names(copy)).isEqualTo(expected(0, 3000) + expected(0, 3000))
+    val self = ArrayList<Item>()
+    for (i in 0..<40) self.add(Item("n$i"))
+    self.addAll(self)
+    assertThat(names(self)).isEqualTo(expected(0, 40) + expected(0, 40))
+}
+
+@Test
+fun wrappedDequeGrows() {
+    val q = ArrayDeque<Item>()
+    for (i in 100..<200) q.addLast(Item("n$i"))
+    for (i in 0..<100) q.addFirst(Item("n${99 - i}"))
+    val out = ArrayList<Item>()
+    while (!q.isEmpty()) out.add(q.removeFirst())
+    assertThat(names(out)).isEqualTo(expected(0, 200))
+}
+
+@Test
+fun byteBuffersGrow() {
+    val buf = ByteBuffer()
+    for (i in 0..<5000) buf.put(i.toUByte())
+    val bytes = buf.toImmutableArray()
+    assertThat(bytes.size).isEqualTo(5000)
+    for (i in 0..<5000) assertThat(bytes[i]).isEqualTo(i.toUByte())
+}

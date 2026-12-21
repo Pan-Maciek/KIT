@@ -26,6 +26,9 @@ class X64Backend final : public Backend {
   RuntimeStubs runtime_stubs() override { return stubs_; }
 
   void* binding_stub(const Function& fn) override { return generate_binding_stub(rt_, fn); }
+  void* leaf_stub(LeafFn leaf, Vm& vm, uint32_t body_id, void* slow) override {
+    return generate_leaf_stub(rt_, leaf, vm, body_id, slow);
+  }
 
   BodyImage compile_body(JitImpl& j, const FnBody& b, int tier, const std::vector<DeoptPoint>* plan, bool share,
                          bool dump) override {

@@ -1,0 +1,17 @@
+package kit.core
+
+@Native("kit.rt.arrayCopy")
+private external fun rtArrayCopy(src: Any, srcStart: Int, dst: Any, dstStart: Int, count: Int)
+
+// A native call costs more than copying a few elements one by one.
+private val kBulkCopyMin = 8
+
+// Copies `count` elements of `src` from `srcStart` to `dst` starting at `dstStart`. The caller has
+// checked both ranges, which must not overlap with `dstStart` above `srcStart`.
+internal fun <T> copyElements(src: ReadOnlyArray<T>, srcStart: Int, dst: Array<T>, dstStart: Int, count: Int) {
+    if (count < kBulkCopyMin) {
+        for (i in 0..<count) dst[dstStart + i] = src[srcStart + i]
+    } else {
+        rtArrayCopy(src, srcStart, dst, dstStart, count)
+    }
+}

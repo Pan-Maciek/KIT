@@ -40,10 +40,20 @@ struct NativeContext {
 // put the ref in a Handle inside a HandleScope and reread it from there.
 using NativeFn = std::expected<Value, std::string> (*)(NativeContext& ctx, std::span<const Value> args);
 
+// The direct form of a native, which compiled code calls without boxing its arguments. It must not
+// allocate, raise or enter Kit code. `args` are the raw argument slots. When `failed` is nonzero the
+// call is repeated through `NativeEntry::fn`, which reports the error.
+struct LeafResult {
+  uint64_t value;
+  uint64_t failed;
+};
+using LeafFn = LeafResult (*)(Vm& vm, const uint64_t* args);
+
 struct NativeEntry {
   std::vector<Type> params;
   Type ret;
   NativeFn fn = nullptr;
+  LeafFn leaf = nullptr;
 };
 
 // Registers all built-in `kit.rt.*` native functions into `out`.

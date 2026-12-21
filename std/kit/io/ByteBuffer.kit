@@ -23,7 +23,7 @@ class ByteBuffer {
         if (extra <= data.size - size) return
         val cap = grownCapacity(data.size, size, extra)
         val next = Array<UByte>(cap)
-        for (i in 0..<size) next[i] = data[i]
+        copyElements(data, 0, next, 0, size)
         data = next
     }
 
@@ -90,7 +90,7 @@ class ByteBuffer {
     /// A copy of the written bytes as an immutable array.
     fun toImmutableArray(): ImmutableArray<UByte> {
         val out = Array<UByte>(size)
-        for (i in 0..<size) out[i] = data[i]
+        copyElements(data, 0, out, 0, size)
         return out.unsafeFreeze()
     }
 }

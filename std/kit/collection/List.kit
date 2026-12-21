@@ -232,9 +232,7 @@ class ArrayList<T> : MutableList<T> {
     private fun grow(cur: Array<T>?): Array<T> {
         val nextCap = if (cur == null) 8 else grownCapacity(cur.size, count, 1)
         val next = allocArray<T>(nextCap)
-        if (cur != null) {
-            for (i in 0..<count) next[i] = cur[i]
-        }
+        if (cur != null) copyElements(cur, 0, next, 0, count)
         data = next
         return next
     }
@@ -261,6 +259,26 @@ class ArrayList<T> : MutableList<T> {
         d[count] = element
         count++
         return true
+    }
+
+    /// Appends every element of `elements`; true if there were any.
+    override fun addAll(elements: List<T>): Boolean {
+        if (elements is ArrayList<T>) {
+            val n = elements.count
+            if (n == 0) return false
+            val cur = data
+            var d = cur
+            if (d == null || n > d.size - count) {
+                d = allocArray<T>(grownCapacity(if (cur == null) 0 else cur.size, count, n))
+                if (cur != null) copyElements(cur, 0, d, 0, count)
+                data = d
+            }
+            copyElements(elements.data!!, 0, d, count, n)
+            count += n
+            return true
+        }
+        for (i in 0..<elements.size()) add(elements[i])
+        return elements.size() > 0
     }
 
     /// Inserts `element` at `index`, shifting later elements right.

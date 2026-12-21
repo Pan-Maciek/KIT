@@ -49,6 +49,8 @@ class Backend {
   virtual RuntimeStubs runtime_stubs() = 0;
   // Entry code for a C or intrinsic binding (BindingKind::C / Intrinsic).
   virtual void* binding_stub(const Function& fn) = 0;
+  // Entry code for a native with a direct form; `slow` takes over when it fails.
+  virtual void* leaf_stub(LeafFn leaf, Vm& vm, uint32_t body_id, void* slow) = 0;
   // Compiles `b` at `tier`; with `share`, also records the pool slots the
   // emitted code reads from the instantiation.
   virtual BodyImage compile_body(JitImpl& j, const FnBody& b, int tier, const std::vector<DeoptPoint>* plan,

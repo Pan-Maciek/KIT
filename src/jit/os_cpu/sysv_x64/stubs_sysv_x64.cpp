@@ -147,6 +147,33 @@ void* generate_binding_stub(asmjit::JitRuntime& rt, const Function& fn) {
   return entry;
 }
 
+void* generate_leaf_stub(asmjit::JitRuntime& rt, LeafFn leaf, Vm& vm, uint32_t body_id, void* slow) {
+  namespace x86 = asmjit::x86;
+  asmjit::CodeHolder code;
+  code.init(rt.environment(), rt.cpu_features());
+  x64::JitErrorHandler errors;
+  code.set_error_handler(&errors);
+  x86::Assembler a(&code);
+  asmjit::Label failed = a.new_label();
+  a.sub(x86::rsp, 8);
+  a.mov(x86::rdi, reinterpret_cast<uint64_t>(&vm));
+  a.mov(x86::rsi, x64::kRegs);
+  a.mov(x86::r11, fn_addr(leaf));
+  a.call(x86::r11);
+  a.add(x86::rsp, 8);
+  a.test(x86::rdx, x86::rdx);
+  a.jnz(failed);
+  a.ret();
+  // The arguments are still in their slots: run the call again through the slow path.
+  a.bind(failed);
+  a.mov(x86::eax, body_id);
+  a.mov(x86::r11, reinterpret_cast<uint64_t>(slow));
+  a.jmp(x86::r11);
+  void* entry = nullptr;
+  if (errors.failed || rt.add(&entry, &code) != asmjit::Error::kOk) jit_fatal("cannot generate native stub");
+  return entry;
+}
+
 RuntimeStubs generate_sysv_x64_stubs(asmjit::JitRuntime& rt) {
   namespace x86 = asmjit::x86;
   using x64::kCode;

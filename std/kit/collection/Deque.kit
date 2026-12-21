@@ -86,7 +86,9 @@ class ArrayDeque<T> : MutableDeque<T> {
     private fun grow() {
         val nextCap = grownCapacity(data.size, count, 1)
         val next = allocArray<T>(nextCap)
-        for (i in 0..<count) next[i] = data[slot(i)]
+        val tail = if (count < data.size - head) count else data.size - head  // before the wrap
+        copyElements(data, head, next, 0, tail)
+        copyElements(data, 0, next, tail, count - tail)
         data = next
         head = 0
     }

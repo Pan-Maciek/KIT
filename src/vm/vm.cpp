@@ -693,6 +693,16 @@ std::vector<uint8_t> Vm::load_reachable() {
 
 Vm::~Vm() = default;
 
+LeafFn Vm::leaf_native(const Function& fn) const {
+  auto it = natives_.find(fn.binding());
+  if (it == natives_.end() || !it->second.leaf) return nullptr;
+  const NativeEntry& entry = it->second;
+  if (entry.params.size() != fn.num_params || entry.ret != fn.ret) return nullptr;
+  for (std::size_t i = 0; i < entry.params.size(); ++i)
+    if (entry.params[i] != fn.regs[i].type) return nullptr;
+  return entry.leaf;
+}
+
 void Vm::register_native(std::string name, NativeEntry entry) {
   natives_[std::move(name)] = std::move(entry);
 }

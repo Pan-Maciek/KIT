@@ -200,6 +200,8 @@ class Vm {
 
   // Register or override a native handler for an `extern fun`.
   void register_native(std::string name, NativeEntry entry);
+  // The direct form of the native `fn` binds, or null if it has none or the signatures differ.
+  LeafFn leaf_native(const Function& fn) const;
   const Module& module() const { return module_; }
 
   Heap& heap() { return heap_; }

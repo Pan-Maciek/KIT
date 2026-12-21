@@ -873,6 +873,39 @@ std::expected<Value, std::string> rt_set_echo(NativeContext& ctx, std::span<cons
   return Value::of_bool(ok);
 }
 
+// kit.rt.arrayCopy(%src: ref<Any>, %srcStart: i32, %dst: ref<Any>, %dstStart: i32, %count: i32)
+// Copies elements between two arrays of one element type, as memmove: the ranges may overlap.
+// Returns what is wrong with the arguments, or null.
+const char* array_copy(Vm& vm, const uint64_t* args) {
+  const std::byte* base = vm.types().mt_base();
+  auto* src_obj = reinterpret_cast<Object*>(args[0]);
+  auto* dst_obj = reinterpret_cast<Object*>(args[2]);
+  const MethodTable* src = src_obj->mt(base);
+  const MethodTable* dst = dst_obj->mt(base);
+  if (src->kind != ObjectKind::Array || dst->kind != ObjectKind::Array || src->element_kind != dst->element_kind ||
+      src->component_size != dst->component_size || src->element_off != dst->element_off)
+    return "'kit.rt.arrayCopy' needs two arrays of one element type";
+  auto* from = static_cast<ArrayObject*>(src_obj);
+  auto* to = static_cast<ArrayObject*>(dst_obj);
+  const auto i32 = [&](int i) { return int64_t{static_cast<int32_t>(static_cast<uint32_t>(args[i]))}; };
+  const int64_t src_start = i32(1), dst_start = i32(3), count = i32(4);
+  if (count < 0 || src_start < 0 || dst_start < 0 || src_start + count > from->length || dst_start + count > to->length)
+    return "range out of bounds in 'kit.rt.arrayCopy'";
+  const std::size_t size = static_cast<std::size_t>(count) * dst->component_size;
+  std::byte* out = to->data() + static_cast<std::size_t>(dst_start) * dst->component_size;
+  std::memmove(out, from->data() + static_cast<std::size_t>(src_start) * src->component_size, size);
+  if (dst->has_refs()) vm.heap().mark_cards(out, size);
+  return nullptr;
+}
+
+std::expected<Value, std::string> rt_array_copy(NativeContext& ctx, std::span<const Value> args) {
+  const uint64_t raw[] = {args[0].bits, args[1].bits, args[2].bits, args[3].bits, args[4].bits};
+  if (const char* error = array_copy(ctx.vm, raw)) return std::unexpected(error);
+  return Value{Type::void_(), 0};
+}
+
+LeafResult leaf_array_copy(Vm& vm, const uint64_t* args) { return {0, array_copy(vm, args) != nullptr}; }
+
 // kit.rt.stdinReadLine(): ref<Array<u8>?>
 // The next line of stdin without its line terminator; null at end of input (or on failure).
 std::expected<Value, std::string> rt_stdin_read_line(NativeContext& ctx, std::span<const Value>) {
@@ -910,6 +943,9 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
   out.emplace("kit.rt.spawnProcess", NativeEntry{{u8view, Type::i32()}, Type::i32(), rt_spawn_process});
   out.emplace("kit.rt.hostIsApple", NativeEntry{{}, Type::bool_(), rt_host_is_apple});
   const Type buffer = Type::ref_class(kNativeBufferName);
+  out.emplace("kit.rt.arrayCopy", NativeEntry{{Type::ref_class("Any"), Type::i32(), Type::ref_class("Any"), Type::i32(),
+                                              Type::i32()},
+                                             Type::void_(), rt_array_copy, leaf_array_copy});
   out.emplace("kit.rt.nativeAllocate", NativeEntry{{Type::i64()}, buffer, rt_native_allocate});
   out.emplace("kit.rt.nativeMap", NativeEntry{{Type::i64()}, buffer, rt_native_map});
   out.emplace("kit.rt.nativeAddress", NativeEntry{{buffer}, Type::i64(), rt_native_address});

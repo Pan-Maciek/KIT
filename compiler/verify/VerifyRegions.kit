@@ -1346,7 +1346,7 @@ private fun emptyRegFlowState(): RegFlowState = sharedEmptyRegFlowState
 private fun independentRegFlowState(): RegFlowState = sharedIndependentRegFlowState
 
 private class FlowState(
-    val regs: ArrayList<RegFlowState>, val storage: RegionState, val writes: WriteMap
+    val regs: ArrayList<RegFlowState>, var storage: RegionState, var writes: WriteMap
 ) {
     fun copy(): FlowState {
         val rs = ArrayList<RegFlowState>()
@@ -1354,10 +1354,28 @@ private class FlowState(
         return FlowState(rs, storage, writes)
     }
 
-    fun join(other: FlowState): FlowState {
-        val rs = ArrayList<RegFlowState>()
-        for (i in 0..<regs.size()) rs.add(regs[i].join(other.regs[i]))
-        return FlowState(rs, storage.join(other.storage), writes.weakJoin(other.writes))
+    // Joins `other` into this state; true if that changed it.
+    fun joinFrom(other: FlowState): Boolean {
+        var changed = false
+        for (i in 0..<regs.size()) {
+            val old = regs[i]
+            val joined = old.join(other.regs[i])
+            if (joined != old) {
+                regs[i] = joined
+                changed = true
+            }
+        }
+        val nextStorage = storage.join(other.storage)
+        if (nextStorage != storage) {
+            storage = nextStorage
+            changed = true
+        }
+        val nextWrites = writes.weakJoin(other.writes)
+        if (nextWrites != writes) {
+            writes = nextWrites
+            changed = true
+        }
+        return changed
     }
 
     operator fun equals(other: FlowState): Boolean {
@@ -2136,7 +2154,6 @@ private class FnDataflowCtx(
 
     fun transferInstr(st: FlowState, ins: ImgInstr): FlowState {
         val op = ins.op
-        val shape = ins.info.shape
         when (op) {
             Opcode.Default -> {
                 if (ins.dst in 0..<fn.regs.size())
@@ -2636,20 +2653,10 @@ private fun joinIntoBlock(
     work: ArrayList<Int>
 ) {
     val existing = inStates[target]
-    if (existing == null) {
-        inStates[target] = outgoing.copy()
-        if (target !in queued) {
-            queued.set(target)
-            work.add(target)
-        }
-        return
-    }
-    val joined = existing.join(outgoing)
-    if (joined != existing) {
-        inStates[target] = joined
-        if (target !in queued) {
-            queued.set(target)
-            work.add(target)
-        }
+    if (existing == null) inStates[target] = outgoing.copy()
+    else if (!existing.joinFrom(outgoing)) return
+    if (target !in queued) {
+        queued.set(target)
+        work.add(target)
     }
 }

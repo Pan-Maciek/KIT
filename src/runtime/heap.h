@@ -158,6 +158,13 @@ class Heap {
     std::memcpy(slot, &value, sizeof value);
   }
 
+  // The barrier for a bulk store of refs into `[slots, slots + size)`, which lies inside one object.
+  void mark_cards(const void* slots, std::size_t size) {
+    const uintptr_t off = reinterpret_cast<uintptr_t>(slots) - barrier_.old_begin;
+    if (size == 0 || off >= barrier_.old_span) return;
+    std::memset(barrier_.cards + (off >> kCardShift), 1, ((off + size - 1) >> kCardShift) - (off >> kCardShift) + 1);
+  }
+
   // What the store barrier needs; constant for the life of the heap.
   struct BarrierState {
     uintptr_t old_begin = 0;

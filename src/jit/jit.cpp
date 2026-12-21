@@ -66,6 +66,9 @@ void Jit::add_body(const FnBody& b) {
   // Precompiled and tiered callers use the same body slot. No process address goes in the image.
   if (b.fn->binding_kind == BindingKind::C || b.fn->binding_kind == BindingKind::Intrinsic)
     b.jit_code = impl_->backend->binding_stub(*b.fn);
+  else if (b.fn->binding_kind == BindingKind::Native)
+    if (LeafFn leaf = impl_->vm.leaf_native(*b.fn))
+      b.jit_code = impl_->backend->leaf_stub(leaf, impl_->vm, b.id, impl_->slow_stub);
   impl_->code_table[b.id] = b.jit_code ? b.jit_code : impl_->slow_stub;
   impl_->body_table[b.id] = &b;
 }

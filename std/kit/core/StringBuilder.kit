@@ -27,7 +27,7 @@ class StringBuilder {
     private fun grow(extra: Int) {
         val cap = grownCapacity(buf.size, length, extra)
         val next = Array<UByte>(cap)
-        for (i in 0..<length) next[i] = buf[i]
+        copyElements(buf, 0, next, 0, length)
         buf = next
     }
 
