@@ -176,8 +176,6 @@ struct Type {
   constexpr bool is_nullable() const { return nullable; }
   // Types a register / parameter / return value may have.
   constexpr bool is_register_type() const { return kind != TypeKind::Void; }
-  // Types a field or array element may have (not void).
-  constexpr bool is_storage_type() const { return kind != TypeKind::Void; }
 
   // The same type with the given nullability (no-op for void and byrefs).
   constexpr Type with_nullable(bool n) const {

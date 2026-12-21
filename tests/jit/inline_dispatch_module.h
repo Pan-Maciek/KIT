@@ -21,7 +21,6 @@ inline kit::Module kInlineDispatch() {
                          .fields = {},
                          .is_interface = true,
                          .super_interfaces = {"I1"},
-                         .super_interface_indices = {4294967295},
                          .super_interface_args = {{}},
                          .vdecls = {{.name = "m4", .params = {}, .ret = Type::i32(), .impl = ""}}});
     m.classes.push_back({.name = "IGet",

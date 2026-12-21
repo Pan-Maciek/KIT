@@ -17,7 +17,6 @@ inline kit::Module kExceptions() {
                          .fields = {},
                          .is_interface = true,
                          .super_interfaces = {"Exception"},
-                         .super_interface_indices = {4294967295},
                          .super_interface_args = {{}}});
     m.classes.push_back({.name = "Boom",
                          .fields = {{"message", Type::ref_string()}, {"code", Type::i32()}},

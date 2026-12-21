@@ -55,11 +55,6 @@ uint32_t ClassInfo::vmethod_index(std::string_view name, std::string_view sig) c
 
 std::string VMethodInfo::sig() const { return signature_suffix(params); }
 
-bool Function::matches_ref(std::string_view ref) const {
-  auto [n, sg] = split_fn_ref(ref);
-  return n == name && (sg.empty() || sg == sig());
-}
-
 std::string Function::sig() const {
   std::vector<Type> ps;
   ps.reserve(num_params);
@@ -77,16 +72,6 @@ std::pair<std::string_view, std::string_view> split_fn_ref(std::string_view ref)
   if (b == std::string_view::npos) return {ref, {}};
   return {ref.substr(0, b), ref.substr(b)};
 }
-
-std::vector<Type> ClassInfo::param_types() const {
-  std::vector<Type> out;
-  out.reserve(type_params.size());
-  for (std::size_t i = 0; i < type_params.size(); ++i)
-    out.push_back(Type::param(static_cast<uint32_t>(i)));
-  return out;
-}
-
-Type ClassInfo::self_type() const { return Type::ref_class(name, param_types()); }
 
 std::string Module::resolve_entry(std::string_view name) const {
   if (find(name)) return std::string(name);

@@ -86,9 +86,8 @@ fun buildImageIndex(img: ImgImage): ImageIndex {
     // Build the trait tables (mirrors link_dispatch in src/ir/link.cpp).
     for (ci in 0..<img.classes.size()) {
         val c = img.classes[ci]
-        // Classes are concrete and final: no superclass, no overrides, and no methods of their own (a trait declares
-        // them, a class implements them with `iface` entries).
-        val kindName = if (c.isInterface) "interface" else "class"
+        // Classes declare no methods of their own (a trait declares them, a class implements them with `iface`
+        // entries).
         if (!c.isInterface && !c.vdecls.isEmpty()) ix.errors.add("class '${c.name}' cannot declare virtual methods; only a trait can")
         if (c.isInterface) addDeclaredSlots(ix, ci)
     }

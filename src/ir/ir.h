@@ -257,7 +257,6 @@ struct ExceptionHandler {
   BlockId start_block = 0;  // inclusive
   BlockId end_block = 0;    // exclusive
   std::string catch_class;
-  uint32_t catch_class_index = kUnresolved;  // Module::classes index (set by the linker)
   BlockId handler_block = 0;
   Reg ex_reg = kNoReg;  // ref<catch_class>: holds the exception on entry to handler_block
 
@@ -312,16 +311,9 @@ struct Function {
     return static_cast<int64_t>(in.imm);
   }
 
-  bool has_wide_regs() const {
-    for (const RegInfo& r : regs)
-      if (r.type.is_wide()) return true;
-    return false;
-  }
   std::span<const RegInfo> params() const { return {regs.data(), num_params}; }
   // The open signature that identifies this function among same-named ones: `[p0, p1]` over all parameters.
   std::string sig() const;
-  // True if the function reference `ref` (`name` or `name[sig]`, see Module::index_of) names this function.
-  bool matches_ref(std::string_view ref) const;
   bool is_generic() const { return !type_params.empty(); }
   bool operator==(const Function&) const = default;
 };
@@ -333,7 +325,6 @@ struct GlobalInfo {
   // global (`global x: i32 init F`), run by the runtime on the first access;
   // "" if the global needs none (it starts as zero / null).
   std::string init = {};
-  uint32_t init_index = kUnresolved;  // index into Module::functions
   DeclMeta meta = {};
   bool operator==(const GlobalInfo&) const = default;
 };
@@ -467,7 +458,6 @@ struct ClassInfo {
   std::vector<FieldInfo> fields;                 // own fields
   bool is_interface = false;
   std::vector<std::string> super_interfaces = {}; // interfaces extended by an interface
-  std::vector<uint32_t> super_interface_indices = {};
   std::vector<std::vector<Type>> super_interface_args = {};  // per super-interface (empty or one per its params)
   // Trait methods are declared, never numbered (docs/internals/ir.md "Trait dispatch"): `vdecls` are the slots an
   // interface introduces (a class declares none) and `iface_impls` the interface slots a class implements. The
@@ -495,10 +485,6 @@ struct ClassInfo {
   bool is_immortal() const { return immortal_count > 0; }
   bool is_singleton() const { return immortal_count == 1; }
   bool is_box() const { return !box_of.is_void(); }
-  // The class's type parameters as types (T#0, U#1, ...), and
-  // ref<Name<T, U>> (non-null) in its own context.
-  std::vector<Type> param_types() const;
-  Type self_type() const;
   // The slot named `name`; `sig` ("" = any) is the open signature (signature_suffix) of its declaration.
   // kUnresolved if missing or, without `sig`, if several slots share the name.
   uint32_t vmethod_index(std::string_view name, std::string_view sig = {}) const;

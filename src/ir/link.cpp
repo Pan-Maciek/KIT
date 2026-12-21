@@ -123,10 +123,7 @@ std::expected<void, std::string> link_module(Module& m) {
   auto cidx = [&](std::string_view n) { return lookup(cls, n); };
   auto gidx = [&](std::string_view n) { return lookup(gls, n); };
   for (GlobalInfo& g : m.globals) {
-    g.init_index = kUnresolved;
-    if (g.init.empty()) continue;
-    g.init_index = fidx(g.init);
-    if (g.init_index == kUnresolved)
+    if (!g.init.empty() && fidx(g.init) == kUnresolved)
       return std::unexpected(std::format("global '{}': unknown initializer function '{}'", g.name, g.init));
   }
   for (StructInfo& st : m.structs) {
@@ -145,13 +142,9 @@ std::expected<void, std::string> link_module(Module& m) {
       if (c.immortal_init_index == kUnresolved)
         return std::unexpected(std::format("class '{}': unknown initializer function '{}'", c.name, c.immortal_init));
     }
-    c.super_interface_indices.assign(c.super_interfaces.size(), kUnresolved);
-    for (std::size_t i = 0; i < c.super_interfaces.size(); ++i) {
-      c.super_interface_indices[i] = cidx(c.super_interfaces[i]);
-      if (c.super_interface_indices[i] == kUnresolved)
-        return std::unexpected(
-            std::format("interface '{}': unknown super-interface '{}'", c.name, c.super_interfaces[i]));
-    }
+    for (const std::string& si : c.super_interfaces)
+      if (cidx(si) == kUnresolved)
+        return std::unexpected(std::format("interface '{}': unknown super-interface '{}'", c.name, si));
     for (IfaceImplInfo& ii : c.iface_impls) {
       ii.iface_index = cidx(ii.iface);
       if (ii.iface_index == kUnresolved)
@@ -202,9 +195,8 @@ std::expected<void, std::string> link_module(Module& m) {
       if (gr.global_index == kUnresolved)
         return std::unexpected(std::format("function '{}': unknown global '{}'", fn.name, gr.name));
     }
-    for (ExceptionHandler& h : fn.handlers) {
-      h.catch_class_index = cidx(h.catch_class);
-      if (h.catch_class_index == kUnresolved)
+    for (const ExceptionHandler& h : fn.handlers) {
+      if (cidx(h.catch_class) == kUnresolved)
         return std::unexpected(std::format("function '{}': catch of unknown class '{}'", fn.name, h.catch_class));
     }
   }
