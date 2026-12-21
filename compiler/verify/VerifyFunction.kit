@@ -32,6 +32,7 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
             vc.error("capture $i has type ${ct.render()}")
         }
         checkTypeWf(vc, ct, "capture $i")
+        if (isScopedStructType(vc, ct)) vc.error("capture $i cannot hold a scoped struct")
     }
     if (!fn.captures.isEmpty() &&
         (fn.numParams == 0 || fn.regs.isEmpty() || !isIrUntypedRef(fn.regs[0].type))) {

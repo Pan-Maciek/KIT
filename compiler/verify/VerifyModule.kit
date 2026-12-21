@@ -53,6 +53,7 @@ internal fun verifyImageInto(vc: VerifyContext) {
             vc.error("$what has type ${g.type.render()}, which mentions a type parameter")
         } else {
             checkTypeWf(vc, g.type, what)
+            if (isScopedStructType(vc, g.type)) vc.error("$what cannot hold a scoped struct")
         }
         if (!g.init.isEmpty()) {
             val fIdx = vc.resolveFn(g.init)
@@ -346,6 +347,8 @@ private fun verifyStruct(vc: VerifyContext, st: ImgStruct) {
     val names = HashSet<String>()
     for (f in st.fields) {
         val what = "struct field ${st.name}.${f.name}"
+        if (st.kind != RegionStructKind.Scoped && isScopedStructType(vc, f.type))
+            vc.error("$what cannot hold a scoped struct")
         if (!names.add(f.name)) vc.error("duplicate $what")
         var fsize = 0uL
         val ft = f.type
@@ -433,6 +436,8 @@ private fun verifyGenericStruct(vc: VerifyContext, st: ImgStruct) {
     val names = HashSet<String>()
     for (f in st.fields) {
         val what = "struct field ${st.name}.${f.name}"
+        if (st.kind != RegionStructKind.Scoped && isScopedStructType(vc, f.type))
+            vc.error("$what cannot hold a scoped struct")
         if (!names.add(f.name)) vc.error("duplicate $what")
         if (f.offset != 0u)
             vc.error("$what has offset ${f.offset}, a generic struct's fields have offset 0")
@@ -776,6 +781,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         if (!fields.add(f.name)) vc.error("duplicate $what")
         if (!isIrValueType(f.type)) vc.error("$what has type ${f.type.render()}")
         checkTypeWf(vc, f.type, what)
+        if (isScopedStructType(vc, f.type)) vc.error("$what cannot hold a scoped struct")
         if (f.inlineArray) verifyInlineField(vc, c, f, what)
     }
     if (inlineFieldCount(c) > 1) vc.error("class '${c.name}' has more than one inline array")
@@ -787,12 +793,14 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         vc.ctx = scope
         if (!vm.typeParams.isEmpty()) checkTypeParams(vc, scope, what)
         checkTypeWf(vc, vm.ret, what)
+        if (isScopedStructType(vc, vm.ret)) vc.error("$what returns a scoped struct")
         if (vm.ret is IrByrefType) vc.error("$what returns a byref")
         for (pt in vm.params) {
             if (!isIrValueType(pt)) {
                 vc.error("$what has invalid parameter type ${pt.render()}")
             }
             checkTypeWf(vc, pt, what)
+            if (isScopedStructType(vc, pt)) vc.error("$what has a scoped struct parameter")
         }
         if (!vm.impl.isEmpty()) {
             val view = ImageMethodView(vm.params, vm.ret, vm.typeParams)

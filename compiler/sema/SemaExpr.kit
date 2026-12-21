@@ -598,6 +598,10 @@ class ExprChecker(val body: BodyChecker) {
         val t = p.type
         if (t.isError()) return null
         if (t.isNothing()) return p
+        if (t.isScoped()) {
+            checker.error(startOf(p), "the scoped '${t.name()}' has no string form; call toString()")
+            return null
+        }
         if (t.isKind(SemTypeKind.Null)) return orNullText(p)
         val base = tc.nonNull(t)
         if (base.isKind(SemTypeKind.String)) return if (t.nullable) orNullText(p) else p

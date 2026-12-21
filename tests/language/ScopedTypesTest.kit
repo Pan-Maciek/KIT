@@ -1,0 +1,53 @@
+// `scoped struct`: a value that stays in the frame that made it.
+
+import kit.test.*
+
+private scoped struct Cursor(var position: Int, val name: String) {
+    fun advance() {
+        position++
+    }
+
+    fun label(): String = "$name@$position"
+}
+
+private scoped struct Box<T>(var value: T)
+
+private fun bumped(c: Cursor): Int {
+    var copy = c
+    copy.advance()
+    return copy.position
+}
+
+private fun countDown(c: Cursor, n: Int): Int = if (n == 0) c.position else countDown(c, n - 1)
+
+@Test
+fun scopedStructIsAValue() {
+    var c = Cursor(1, "a")
+    var other = c
+    other.position = 10
+    c.advance()
+    assertThat(c.position).isEqualTo(2)
+    assertThat(other.position).isEqualTo(10)
+    assertThat(bumped(c)).isEqualTo(3)
+    assertThat(c.position).isEqualTo(2)
+    assertThat(c.label()).isEqualTo("a@2")
+}
+
+@Test
+fun scopedStructInLoopsAndRecursion() {
+    var total = 0
+    for (i in 0..<100) {
+        val c = Cursor(i, "x$i")
+        total += countDown(c, 3)
+        assertThat(c.label()).isEqualTo("x$i@$i")
+    }
+    assertThat(total).isEqualTo(4950)
+}
+
+@Test
+fun genericScopedStructKeepsReferences() {
+    var b = Box("first")
+    b.value = "second ${1 + 1}"
+    for (i in 0..<2000) assertThat("abc".toByteArray().size).isEqualTo(3)
+    assertThat(b.value).isEqualTo("second 2")
+}

@@ -69,6 +69,7 @@ internal fun lowerValueTypeMethods(program: Program, c: ClassSym, st: IrStruct, 
         wf.blocks.add(entry)
         out.add(wf)
     }
+    if (st.scoped) return
     if (hasCustomEquality(c, false)) {
         val fn = structEqualsFn(c)
         val eqParts = ArrayList<IrType>()

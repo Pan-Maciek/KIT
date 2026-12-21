@@ -1,6 +1,6 @@
 # Scoped step 1: scoped types in stack frames
 
-Status: proposed, for review · 21 December 2026
+Status: scoped struct implemented (work items 1 and 2), scoped class next · 21 December 2026
 
 First step toward arenas, after the syntax. Read with [lifetimes](lifetimes.md). It replaces the
 ordering of the [S1/S2 plan](scoped-types-s1-s2-plan.md), whose verifier and image work stays.
@@ -36,7 +36,7 @@ passing it as an argument or receiver, reading and writing its fields, and metho
 
 A scoped struct stays a value: copies are independent, and it may be a `var`.
 
-Rejected for both, with a `scoped-use` diagnostic:
+Rejected for both:
 
 - fields of classes or structs (including other scoped types), arrays, globals, tuples
 - returning one, including from a `constructor fun` or as `E!T`

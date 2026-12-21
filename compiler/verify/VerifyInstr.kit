@@ -750,6 +750,10 @@ private fun checkCallTypeArgs(vc: VerifyContext, typeArgs: ArrayList<IrType>): B
             return false
         }
         if (!checkTypeWf(vc, ta, "type argument")) return false
+        if (isScopedStructType(vc, ta)) {
+            vc.error("type argument ${ta.render()} is a scoped struct")
+            return false
+        }
     }
     return true
 }

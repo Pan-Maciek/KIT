@@ -13,6 +13,7 @@ internal fun imageStruct(s: IrStruct): ImgStruct {
         s.hash?.render() ?: "", fields, s.meta)
     out.typeParams = s.typeParams
     out.packed = s.packed
+    if (s.scoped) out.kind = RegionStructKind.Scoped
     return out
 }
 

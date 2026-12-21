@@ -113,12 +113,20 @@ fun verifyClassSelfType(c: ImgClass): IrType {
     return irRefClass(c.name, args)
 }
 
+// A `scoped struct` lives only in registers and behind byrefs.
+fun isScopedStructType(vc: VerifyContext, t: IrType): Boolean {
+    if (t !is IrStructType) return false
+    val si = vc.findStruct(t.name)
+    return si >= 0 && vc.img.structs[si].kind == RegionStructKind.Scoped
+}
+
 private fun wfTypeArgsError(vc: VerifyContext, args: ArrayList<IrType>): String? {
     for (a in args) {
         if (!isIrValueType(a)) {
             return "has type argument ${a.render()}, which is not a register type"
         }
         if (irMentionsWidth(a)) return "has constrained integer type argument ${a.render()}"
+        if (isScopedStructType(vc, a)) return "has scoped type argument ${a.render()}"
         val ae = wfError(vc, a)
         if (ae != null) return ae
     }
@@ -140,6 +148,7 @@ fun wfError(vc: VerifyContext, t: IrType): String? {
         val si = vc.findStruct(t.name)
         if (si < 0) return "names an unknown struct"
         val st = vc.img.structs[si]
+        if (t.nullable && st.kind == RegionStructKind.Scoped) return "is an optional scoped struct"
         val args = irStructTypeArgs(t)
         if (args.size() != st.typeParams.size()) {
             return "names struct '${st.name}' with ${args.size()} type argument(s), it takes ${st.typeParams.size()}"
@@ -160,12 +169,15 @@ fun wfError(vc: VerifyContext, t: IrType): String? {
         val elem = irArrayElem(t)
         if (elem is IrByrefType) return "is an array of byrefs"
         if (irMentionsWidth(elem)) return "is an array of constrained integers"
+        if (isScopedStructType(vc, elem)) return "is an array of scoped structs"
         return wfError(vc, elem)
     }
     if (t is IrRefType) {
         val ft = t.inner
         if (ft is IrFuncType) {
             if (ft.ret is IrByrefType) return "returns a byref"
+            if (isScopedStructType(vc, ft.ret)) return "returns a scoped struct"
+            for (p in ft.params) if (isScopedStructType(vc, p)) return "has a scoped struct parameter"
             for (p in ft.params) {
                 if (p is IrByrefType) return "has a byref parameter"
                 if (p.isVoid()) {

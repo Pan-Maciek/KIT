@@ -89,8 +89,10 @@ class BodyScopes(private val reporter: ErrorReporter) {
                 }
                 if (!seen) {
                     lam.captures.add(v)
+                    if (v.type.isScoped())
+                        reporter.error(v.loc, "a lambda cannot capture the scoped '${v.name}'")
                     // A byref cannot be stored in a closure.
-                    if (v.type.isStruct() && (v.isRef || v.name == "this")) reporter.error(v.loc,
+                    else if (v.type.isStruct() && (v.isRef || v.name == "this")) reporter.error(v.loc,
                         "a lambda cannot capture '${v.name}': it refers to a struct stored elsewhere (copy it to a local)")
                 }
             }

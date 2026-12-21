@@ -2567,7 +2567,34 @@ private fun regionsRemainingAuditCoverage(s: Suite) {
     )
 }
 
+// An image that marks `P` scoped cannot keep it anywhere but in registers and behind byrefs.
+private fun scopedStructModule(): IrModule {
+    val m = IrModule()
+    regStructP(m)
+    m.structs[0].scoped = true
+    return m
+}
+
+private fun regionsScopedPositions(s: Suite) {
+    val field = scopedStructModule()
+    addField(addClass(field, "Holder", ""), "p", "struct<P>")
+    s.rejects("regions.scoped.classField", "cannot hold a scoped struct", field)
+
+    val nested = scopedStructModule()
+    regStruct(nested, "Wrapper", 4, 4).fields.add(IrStructField("p", IrStructType("P", false), 0))
+    s.rejects("regions.scoped.structField", "cannot hold a scoped struct", nested)
+
+    val array = scopedStructModule()
+    addBlock(addFun(array, "keep", "void", "a:ref<Array<struct<P>>>", ""), "entry").add(retVoid())
+    s.rejects("regions.scoped.array", "is an array of scoped structs", array)
+
+    val optional = scopedStructModule()
+    addBlock(addFun(optional, "maybe", "void", "p:struct<P>?", ""), "entry").add(retVoid())
+    s.rejects("regions.scoped.optional", "is an optional scoped struct", optional)
+}
+
 fun runRegions(s: Suite) {
+    regionsScopedPositions(s)
     regionsDirectByrefReturn(s)
     regionsProjectedByrefReturn(s)
     regionsLocalEscape(s)

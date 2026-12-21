@@ -755,9 +755,27 @@ After editing the view, call `copyFrom` to write the changes back.
 
 ### Scoped types
 
-`scoped struct` and `scoped class` will declare values that cannot outlive a lexical region, for
-arena allocation. They parse and format, but are not supported yet. `scoped` is contextual, so it
-remains an ordinary name elsewhere.
+A `scoped struct` is a value that stays in the frame that made it.
+
+```kotlin
+scoped struct Cursor(var position: Int, val name: String) {
+    fun advance() { position++ }
+}
+
+fun main() {
+    var c = Cursor(0, "a")   // a local
+    c.advance()              // methods change it in place
+    var other = c            // a copy
+}
+```
+
+It can be a local, a parameter and a method receiver. It cannot be a field, global, result
+(including `constructor fun`), array element, type argument, `T?`, part of a tuple or function
+type, converted to `Any` or a trait, captured by a lambda, compared with `==`, printed directly
+(call `toString()`), or passed to native code. It has no `equals` or `hashCode`.
+
+`scoped class` parses but is not supported yet. `scoped` is contextual, so it remains an ordinary
+name elsewhere.
 
 ## 9. Objects & enums
 

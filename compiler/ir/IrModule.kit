@@ -35,6 +35,7 @@ class IrStruct(val name: String, val size: Int, val align: Int) {
     var typeParams = ArrayList<IrTypeParam>()
     val fields = ArrayList<IrStructField>()
     var packed: IrPackedLayout? = null
+    var scoped = false  // `scoped struct`: never stored outside a frame
     var equals: IrCallTarget? = null
     var hash: IrCallTarget? = null
 }

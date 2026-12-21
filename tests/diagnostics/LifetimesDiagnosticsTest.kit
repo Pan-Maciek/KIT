@@ -1,0 +1,53 @@
+// kit:ignore-diagnostics
+// Where a `scoped struct` cannot go.
+
+import kit.collection.*
+import kit.core.*
+import kit.test.*
+
+private val kScoped = "scoped struct S(val x: Int)\n"
+
+private fun rejects(text: String, message: String) {
+    assertRejects(kScoped + text, message)
+}
+
+@Test
+fun scopedStructIsNotAWrittenTypeElsewhere() {
+    val message = "'S' is scoped: it can only be the type of a parameter or a local"
+    rejects("class C(val s: S)\nfun main() {}", message)
+    rejects("struct T(val s: S)\nfun main() {}", message)
+    rejects("scoped struct T(val s: S)\nfun main() {}", message)
+    rejects("val g: S = S(1)\nfun main() {}", message)
+    rejects("fun f(): S = S(1)\nfun main() {}", message)
+    rejects("fun f(a: Array<S>) {}\nfun main() {}", message)
+    rejects("fun f(a: (S) -> Unit) {}\nfun main() {}", message)
+    rejects("fun main() { val s: S? = null }", "'S?' is scoped")
+    rejects("type A = S\nfun main() {}", message)
+}
+
+@Test
+fun scopedStructCannotLeaveThroughInferredTypes() {
+    rejects("fun f() = S(1)\nfun main() {}", "scoped")
+    rejects("val g = S(1)\nfun main() {}", "scoped")
+    rejects("class C { val s = S(1) }\nfun main() {}", "scoped")
+    rejects("fun main() { val a = arrayOf(S(1)) }", "scoped")
+    rejects("fun main() { val t = (S(1), 2) }", "cannot be a type argument")
+    rejects("fun <T> id(t: T): T = t\nfun main() { id(S(1)) }", "cannot be a type argument")
+    rejects("fun main() { val o = if (true) S(1) else null }", "scoped")
+}
+
+@Test
+fun scopedStructCannotBeConvertedCapturedOrCompared() {
+    rejects("fun main() { val a: Any = S(1) }", "cannot be converted to Any")
+    rejects("fun main() { println(S(1)) }", "has no string form")
+    rejects("fun main() { val s = S(1)\n println(\"\$s\") }", "has no string form")
+    rejects("fun main() { val s = S(1)\n val f = { s.x } }", "a lambda cannot capture the scoped 's'")
+    rejects("fun main() { val s = S(1)\n println(s == s) }", "cannot be applied to a scoped struct")
+    rejects("external fun f(s: S)\nfun main() {}", "native code cannot take the scoped 'S'")
+}
+
+@Test
+fun scopedStructAllowedUses() {
+    assertThat(compiles(kScoped + "fun f(s: S): Int = s.x\nfun main() { val a: S = S(1)\n var b = a\n b = S(2)\n " +
+        "println(f(a) + f(b) + S(3).x)\n println(a.toString()) }")).isTrue()
+}

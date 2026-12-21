@@ -114,7 +114,7 @@ class BodyChecker {
                 if (inf.isUnit()) error(gd.loc, "properties of type Unit are not supported")
                 inf = tc.errorT
             }
-            g.type = inf
+            g.type = unscoped(inf, gd.loc)
         }
         scopes.popScope()
         leaveContext(ctx)
@@ -156,7 +156,7 @@ class BodyChecker {
                 val b = decl.body!!
                 val t = checkExpr(b, fn.ret)
                 val r = fn.ret
-                if (r == null) fn.ret = inferDeclType(t, decl.loc, "the return type of", fn.name)
+                if (r == null) fn.ret = unscoped(inferDeclType(t, decl.loc, "the return type of", fn.name), decl.loc)
                 else if (!checker.errorChecks.checkErrorReturn(this, b, r)) require(b, r)
             } else {
                 val body = decl.body as BlockExpr
@@ -240,7 +240,7 @@ class BodyChecker {
                 if (inf.isUnit()) error(pd.loc, "properties of type Unit are not supported")
                 inf = tc.errorT
             }
-            ps.type = inf
+            ps.type = unscoped(inf, pd.loc)
         }
         scopes.popScope()
         scopes.leave(saved)
@@ -340,9 +340,20 @@ class BodyChecker {
 
     // --- Coercion ---
 
+    // An inferred global, property or result type, which cannot be scoped.
+    private fun unscoped(t: SemType, loc: SourceLoc): SemType {
+        if (!t.isScoped()) return t
+        error(loc, "'${t.name()}' is scoped: it can only be the type of a parameter or a local")
+        return tc.errorT
+    }
+
     internal fun require(e: Expr, want: SemType): Boolean {
         val t = e.type
         if (checker.relations.assignable(t, want) || exprs.retarget(e, want)) return true
+        if (t.isScoped()) {
+            error(startOf(e), "the scoped '${t.name()}' cannot be converted to ${want.name()}")
+            return false
+        }
         if (checker.relations.adapts(t, want)) {  // converted where it is lowered
             e.adaptFrom = t
             e.type = want
@@ -413,6 +424,7 @@ class BodyChecker {
                 e.type = t
             }
         }
+        if (t.embedsScoped()) error(startOf(e), "a scoped value cannot be stored in ${t.name()}")
         checker.analysis?.checked(e)
         if (mode != ExprMode.HandledCall &&
             (e is CallExpr || e is InvokeExpr || (e is MemberCallExpr && e.target !is MemberQualified)))

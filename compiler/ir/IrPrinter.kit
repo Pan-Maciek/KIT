@@ -170,6 +170,7 @@ object IrPrinter {
             if (!first) sb.append('\n')
             first = false
             if (!st.meta.isEmpty()) sb.appendLine(st.meta.render())
+            if (st.scoped) sb.append("scoped ")
             val generic = !st.typeParams.isEmpty()  // laid out per instantiation
             if (generic) sb.appendLine("struct ${st.name}${renderIrTypeParams(st.typeParams)}")
             else sb.appendLine("struct ${st.name} size ${st.size} align ${st.align}")

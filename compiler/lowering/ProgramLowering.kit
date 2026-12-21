@@ -105,6 +105,7 @@ fun lowerProgram(program: Program): IrModule {
             val generic = c.isGenericDef() && !c.runtimeTypeArgs().isEmpty()
             val st = IrStruct(c.irBase(), if (generic) 0 else c.structSize, if (generic) 0 else c.structAlign)
             st.meta = classMeta(program, c)
+            st.scoped = c.decl.scopedLoc != null
             st.typeParams = irTypeParams(c.typeParams, 0)
             if (c.decl.isPacked) lowerPackedLayout(c, st)
             else for (p in c.props) {
@@ -114,7 +115,7 @@ fun lowerProgram(program: Program): IrModule {
                 st.fields.add(sf)
             }
             lowerValueTypeMethods(program, c, st, generatedFns)
-            mod.classes.add(boxClass(program, c, generatedFns))
+            if (!st.scoped) mod.classes.add(boxClass(program, c, generatedFns))
             mod.structs.add(st)
             continue
         }

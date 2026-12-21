@@ -92,6 +92,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         for (a in args) {
             if (a.isError()) return null
             if (mentionsWidth(a) && !checkTypeArgValid(a, useLoc)) return null
+            if (!checkUnscopedArg(a, useLoc)) return null
         }
         val def = tpl.sym!!
         val key: ClassInstKey = (tpl, args)
@@ -128,6 +129,12 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         return c
     }
 
+    private fun checkUnscopedArg(a: SemType, useLoc: SourceLoc): Boolean {
+        if (!a.isScoped() && !a.embedsScoped()) return true
+        checker.error(useLoc, "the scoped '${a.name()}' cannot be a type argument")
+        return false
+    }
+
     // Resolve bounds in the instance's type environment, reporting failures at the use site.
     private fun checkBounds(params: ArrayList<TypeParam>, args: ArrayList<SemType>, useLoc: SourceLoc) {
         for (i in 0..<params.size()) {
@@ -145,7 +152,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
     // arguments `args` (on `owner`, which may be an instance): the
     // definition for its own parameters, else an instance (signature only).
     fun instantiateFun(tpl: FunDecl, owner: ClassSym?, args: ArrayList<SemType>, useLoc: SourceLoc): FunSym? {
-        for (a in args) if (a.isError()) return null
+        for (a in args) if (a.isError() || !checkUnscopedArg(a, useLoc)) return null
         val key: FunInstKey = (tpl, owner, args)
         val cached = instances.funCache[key]
         if (cached != null) {

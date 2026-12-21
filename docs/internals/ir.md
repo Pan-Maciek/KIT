@@ -469,6 +469,11 @@ the greatest field end rounded up to bytes. A mutable bit field may overlap
 other mutable fields. Immutable fields may only alias other immutable fields.
 See [packed bit order](../design/numeric-types.md#packed-storage-and-manual-layout).
 
+`scoped struct S ...` marks a struct that lives only in registers and behind byrefs. The verifier
+rejects it in fields of unscoped structs and classes, globals, captures, array elements,
+type arguments, function types, virtual slots and `struct<S>?`. It names no `equals` or `hash`. A
+function may return one by value: its constructor does.
+
 A struct with its own equality names the functions after its fields:
 
 ```

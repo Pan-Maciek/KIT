@@ -68,6 +68,25 @@ sealed trait SemType {
         return c is ClassType && c.cls.irBase() == "[std]NativeBuffer"
     }
 
+    // A `scoped struct` (or `scoped struct?`): it stays in the frame that made it.
+    final fun isScoped(): Boolean {
+        val c = this
+        return c is StructType && c.cls.decl.scopedLoc != null
+    }
+
+    // A type that would store a scoped value elsewhere: an optional, array or function type over one.
+    // (Type arguments are checked where generics are instantiated.)
+    final fun embedsScoped(): Boolean {
+        val c = this
+        if (c is StructType) return c.nullable && c.isScoped()
+        if (c is ArrayType) return c.elem.isScoped() || c.elem.embedsScoped()
+        if (c is FuncType) {
+            for (p in c.params) if (p.isScoped() || p.embedsScoped()) return true
+            return c.ret.isScoped() || c.ret.embedsScoped()
+        }
+        return false
+    }
+
     final fun isNativePointer(): Boolean {
         val c = this
         return c is ClassType && c.cls.irBase() == "[std]NativePtr"

@@ -788,6 +788,14 @@ packed struct 'Packed' field 'flag' is outside the packed storage
 packed struct 'Packed' field 'flag' has invalid bit width 2 for bool
 == packed writable alias
 packed struct 'Packed' field 'flag' overlaps bits with conflicting mutability
+== regions.scoped.classField
+field Holder.p cannot hold a scoped struct
+== regions.scoped.structField
+struct field Wrapper.p cannot hold a scoped struct
+== regions.scoped.array
+function 'keep': register %a has type ref<Array<struct<P>>>, which is an array of scoped structs
+== regions.scoped.optional
+function 'maybe': register %p has type struct<P>?, which is an optional scoped struct
 == regions.directByrefReturn.testOnly
 ok
 == regions.directByrefReturn.prodVerifyImage
