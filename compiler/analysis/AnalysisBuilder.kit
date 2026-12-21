@@ -7,21 +7,25 @@ import kit.core.*
 import kit.text.*
 
 private class AnalysisSyntax(
-    val source: SourceText, tokens: ArrayList<Token>?, comments: ArrayList<Trivia>?
+    val source: SourceText, stream: TokenStream?, comments: ArrayList<Trivia>?
 ) {
     private val lexed =
-        if (tokens != null && comments != null) LexResult(tokens, comments, source)
+        if (stream != null && comments != null) LexResult(stream, comments, source)
         else if (comments == null) lexSourceWithTrivia(source, Diagnostics())
         else LexResult(lexSource(source, Diagnostics()), comments, source)
+    val stream = lexed.stream
     val tokens = lexed.tokens
     val trivia = lexed.trivia
+
+    fun loc(t: Token): Span = stream.span(t)
+    fun text(t: Token): String = stream.text(t)
 
     fun at(offset: Int): Int {
         var lo = 0
         var hi = tokens.size()
         while (lo < hi) {
             val mid = (lo + hi) / 2
-            if (tokens[mid].loc.start < offset) lo = mid + 1 else hi = mid
+            if (tokens[mid].start < offset) lo = mid + 1 else hi = mid
         }
         return lo
     }
@@ -34,10 +38,12 @@ private class AnalysisSyntax(
         while (i < tokens.size()) {
             val token = tokens[i]
             if (token.kind != Tk.Ident) return Span.empty()
-            val end = from + token.text.length
-            if (end > path.length || token.text != path.substring(from, end)) return Span.empty()
-            if (end == path.length) return token.loc
-            index.extraTokens.add(SemToken(token.loc, SemTokenType.Namespace, noTokenModifiers))
+            val tText = text(token)
+            val tLoc = loc(token)
+            val end = from + tText.length
+            if (end > path.length || tText != path.substring(from, end)) return Span.empty()
+            if (end == path.length) return tLoc
+            index.extraTokens.add(SemToken(tLoc, SemTokenType.Namespace, noTokenModifiers))
             if (i + 1 >= tokens.size() || tokens[i + 1].kind != Tk.Dot) return Span.empty()
             from = end + 1
             i += 2
@@ -50,13 +56,13 @@ private class AnalysisSyntax(
         var i = at(limit.start) - 1
         while (i >= 0 && tokens[i].kind == Tk.Semi) i--
         val range = s.startLoc.merge(s.init.loc)
-        if (i < 0 || tokens[i].loc.start < s.loc.start) return range
-        return range.merge(tokens[i].loc)
+        if (i < 0 || tokens[i].start < s.loc.start) return range
+        return range.merge(loc(tokens[i]))
     }
 
     fun setterParam(loc: Span, name: String): Span {
         val i = at(loc.start) + 2
-        return if (i < tokens.size() && tokens[i].text == name) tokens[i].loc else Span.empty()
+        return if (i < tokens.size() && text(tokens[i]) == name) loc(tokens[i]) else Span.empty()
     }
 
     fun paramRange(loc: Span, property: Boolean): Span {
@@ -64,11 +70,11 @@ private class AnalysisSyntax(
         var first = i
         if (property && first > 0) {
             if (tokens[first - 1].kind == Tk.KwVar || tokens[first - 1].kind == Tk.KwVal) first--
-            if (first > 0 && (tokens[first - 1].text == "private" || tokens[first - 1].text == "internal")) first--
-            if (first >= 5 && (tokens[first - 4].text == "FieldOffset" || tokens[first - 4].text == "BitOffset")) first -= 5
+            if (first > 0 && (text(tokens[first - 1]) == "private" || text(tokens[first - 1]) == "internal")) first--
+            if (first >= 5 && (text(tokens[first - 4]) == "FieldOffset" || text(tokens[first - 4]) == "BitOffset")) first -= 5
         }
         if (i + 1 >= tokens.size() || tokens[i + 1].kind != Tk.Colon) return loc
-        return tokens[first].loc.merge(extent(i, false))
+        return loc(tokens[first]).merge(extent(i, false))
     }
 
     fun classRange(c: ClassDecl): Span {
@@ -100,7 +106,7 @@ private class AnalysisSyntax(
                 if (depth == 0) break
                 depth--
             }
-            result = token.loc
+            result = loc(token)
         }
         return result
     }
@@ -345,7 +351,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         val rt = f.retType
         if (!stdlib && rt != null && rt.inferredErrors && !fail.isEmpty() && fail != "{}") {
             val bang = previous(rt.loc)
-            current.hints.add(InlayHintItem(if (bang != null && bang.kind == Tk.Bang) bang.loc.end()
+            current.hints.add(InlayHintItem(if (bang != null && bang.kind == Tk.Bang) bang.end()
                 else rt.loc.start, fail, InlayHintKind.Type, false, true))
         }
         expr(f.body, owner)
@@ -923,7 +929,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             for (p in closure.params) params.add(SigParamInfo(p.name(), p.name()))
             info = SigInfo(closure.name(), "", params)
         }
-        current.calls[tokens[i].loc.start] = CallSite(start, name, target, info)
+        current.calls[tokens[i].start] = CallSite(start, name, target, info)
     }
 
     // Remember where the arguments of a call to `target` start, for parameter-name hints. Only
@@ -960,11 +966,12 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         if (syn.tokens[i].kind != Tk.Dot && syn.tokens[i].kind != Tk.QuestionDot) i--
         if (i < 0) return
         val dot = syn.tokens[i]
+        val dotLoc = syn.loc(dot)
         val t = checkedType(e) ?: return
-        if (!t.isError()) current.receivers[dot.loc.start] = ReceiverSite(typeLocation(t), t.kind)
+        if (!t.isError()) current.receivers[dot.start] = ReceiverSite(typeLocation(t), t.kind)
         // The checker clears 'safe' on some value types. Consult the written operator.
-        if (!stdlib && dot.kind == Tk.QuestionDot && nonNull(e) && dot.loc != name)
-            fix(dot.loc, "redundant-safe-call", "Replace redundant safe call with '.'", ".")
+        if (!stdlib && dot.kind == Tk.QuestionDot && nonNull(e) && dotLoc != name)
+            fix(dotLoc, "redundant-safe-call", "Replace redundant safe call with '.'", ".")
     }
 
     private fun fix(span: Span, code: String, title: String, replacement: String) {
@@ -975,7 +982,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         val syn = syntax ?: return
         val i = syn.at(loc.start)
         if (i + 1 >= syn.tokens.size() || syn.tokens[i].kind != Tk.Bang || syn.tokens[i + 1].kind != Tk.Bang) return
-        val end = syn.tokens[i + 1].loc
+        val end = syn.loc(syn.tokens[i + 1])
         if (loc.end() == end.start)
             fix(loc.merge(end), "redundant-not-null", "Remove redundant '!!'", "")
     }
@@ -994,14 +1001,15 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                 continue
             }
             val tok = syn.tokens[j]
-            if (tok.text.isEmpty() || expected.indexOf(tok.text, pos) != pos) return
-            pos += tok.text.length
+            val tText = syn.text(tok)
+            if (tText.isEmpty() || expected.indexOf(tText, pos) != pos) return
+            pos += tText.length
             j++
         }
         if (pos != expected.length) return
-        val end = syn.tokens[j - 1].loc.end()
+        val end = syn.tokens[j - 1].end()
         var start = e.loc.start
-        while (start > syn.tokens[i - 1].loc.end() && syn.source.bytes[start - 1].toInt() == 32) start--
+        while (start > syn.tokens[i - 1].end() && syn.source.bytes[start - 1].toInt() == 32) start--
         val text = syn.source.textOf(start, end)
         if (!text.contains("/*") && !text.contains("//"))
             fix(Span(e.loc.fileId, start, end - start), "redundant-cast", "Remove redundant cast", "")

@@ -58,7 +58,7 @@ internal fun analysisPrepareRename(index: AnalysisIndex, fileId: Int, offset: In
 private fun validRename(name: String): Boolean {
     if (name.isEmpty() || name == "_" || isSoftDeclWord(name) || name == "import" || name == "catch") return false
     val tokens = lexBytes(name.toByteArray(), Diagnostics(), 0)
-    return tokens.size() == 2 && tokens[0].kind == Tk.Ident && tokens[0].text == name
+    return tokens.size() == 2 && tokens[0].kind == Tk.Ident && tokens.text(tokens[0]) == name
 }
 
 private fun encloses(scope: Span, site: Span): Boolean =

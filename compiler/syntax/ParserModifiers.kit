@@ -51,60 +51,60 @@ private fun nextStartsDecl(c: ParserCursor, ahead: Int): Boolean {
     val k = t.kind
     // `constructor` is a modifier only in front of `fun`.
     if (startsPackedStruct(c, ahead)) return true
-    if (k == Tk.Ident && t.text == "constructor") return c.peek(ahead + 1).kind == Tk.KwFun
+    if (k == Tk.Ident && c.text(t) == "constructor") return c.peek(ahead + 1).kind == Tk.KwFun
     if (k == Tk.KwClass || k == Tk.KwInterface || k == Tk.KwFun ||
         k == Tk.KwVal || k == Tk.KwVar || k == Tk.KwObject) return true
-    if (k == Tk.Ident && (t.text == "type" || t.text == "struct" || t.text == "trait") &&
+    if (k == Tk.Ident && (c.text(t) == "type" || c.text(t) == "struct" || c.text(t) == "trait") &&
         c.peek(ahead + 1).kind == Tk.Ident)
         return true
     if (startsErrorDecl(c, ahead)) return true
-    return k == Tk.Ident && isSupportedMod(t.text)
+    return k == Tk.Ident && isSupportedMod(c.text(t))
 }
 
 // Whether the tokens from `ahead` on are `error object`, `error class` or `error set Name`.
 internal fun startsErrorDecl(c: ParserCursor, ahead: Int): Boolean {
     val t = c.peek(ahead)
-    if (t.kind != Tk.Ident || t.text != "error") return false
+    if (t.kind != Tk.Ident || c.text(t) != "error") return false
     val next = c.peek(ahead + 1)
     if (next.kind == Tk.KwObject || next.kind == Tk.KwClass) return true
-    return next.kind == Tk.Ident && next.text == "set" && c.peek(ahead + 2).kind == Tk.Ident
+    return next.kind == Tk.Ident && c.text(next) == "set" && c.peek(ahead + 2).kind == Tk.Ident
 }
 
 // Here `enum` introduces a declaration. In `enum class` it is a modifier.
 internal fun startsNumericEnum(c: ParserCursor, ahead: Int): Boolean {
     val t = c.peek(ahead)
     val name = c.peek(ahead + 1)
-    if (t.kind != Tk.Ident || t.text != "enum" || name.kind != Tk.Ident) return false
+    if (t.kind != Tk.Ident || c.text(t) != "enum" || name.kind != Tk.Ident) return false
     // Enum classes can put visibility and other modifiers between `enum` and `class`.
-    return !isSupportedMod(name.text) || !nextStartsDecl(c, ahead + 2)
+    return !isSupportedMod(c.text(name)) || !nextStartsDecl(c, ahead + 2)
 }
 
 internal fun startsPackedStruct(c: ParserCursor, ahead: Int): Boolean {
     val t = c.peek(ahead)
     val next = c.peek(ahead + 1)
-    return t.kind == Tk.Ident && t.text == "packed" && next.kind == Tk.Ident && next.text == "struct"
+    return t.kind == Tk.Ident && c.text(t) == "packed" && next.kind == Tk.Ident && c.text(next) == "struct"
 }
 
 internal fun parseOffsetValue(c: ParserCursor, name: String, max: Int): Int {
     c.expect(Tk.LParen, "after '@$name'")
     if (c.failed()) return -1
     val tok = c.cur()
-    if (tok.kind != Tk.IntLit || tok.intValue < 0L || tok.intValue > max.toLong() ||
+    if (tok.kind != Tk.IntLit || c.intValue(tok) < 0L || c.intValue(tok) > max.toLong() ||
         tok.longSuffix || tok.unsignedSuffix) {
         c.fail("'@$name' requires an integer literal from 0 to $max")
         return -1
     }
     c.advance()
     c.expect(Tk.RParen, "to close '@$name(...)'")
-    return tok.intValue.toInt()
+    return c.intValue(tok).toInt()
 }
 
 // `private` or `internal` directly before a field's `val`/`var`.
 internal fun parseFieldVisibility(c: ParserCursor, allowVar: Boolean): DeclVisibility {
     val next = c.peek(1).kind
     val nextIsField = next == Tk.KwVal || (allowVar && next == Tk.KwVar)
-    if (c.at(Tk.Ident) && (c.cur().text == "private" || c.cur().text == "internal") && nextIsField) {
-        val visibility = if (c.cur().text == "private") DeclVisibility.Private else DeclVisibility.Internal
+    if (c.at(Tk.Ident) && (c.curText() == "private" || c.curText() == "internal") && nextIsField) {
+        val visibility = if (c.curText() == "private") DeclVisibility.Private else DeclVisibility.Internal
         c.advance()
         return visibility
     }
@@ -114,30 +114,30 @@ internal fun parseFieldVisibility(c: ParserCursor, allowVar: Boolean): DeclVisib
 internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
     val mods = DeclMods()
     while (c.at(Tk.At) && !c.failed()) {
-        if (!mods.startLoc.isValid()) mods.startLoc = c.cur().loc
+        if (!mods.startLoc.isValid()) mods.startLoc = c.curLoc()
         c.advance()
         val name = c.expect(Tk.Ident, "annotation name after '@'")
         if (c.failed()) return mods
-        if (name.text == "Test") {
+        if (c.text(name) == "Test") {
             if (!allowExternal) c.fail("'@Test' is only allowed on top-level functions")
             else if (mods.isTest) c.fail("duplicate '@Test' annotation")
             mods.isTest = true
             continue
         }
-        if (name.text == "LittleEndian" || name.text == "BigEndian") {
-            if (!allowExternal) c.fail(name.loc, "'@${name.text}' is only allowed on a packed struct")
-            else if (mods.packedEndian != PackedEndian.None) c.fail(name.loc, "duplicate or conflicting packed endian annotations")
-            mods.packedEndian = if (name.text == "BigEndian") PackedEndian.Big else PackedEndian.Little
+        if (c.text(name) == "LittleEndian" || c.text(name) == "BigEndian") {
+            if (!allowExternal) c.fail(c.loc(name), "'@${c.text(name)}' is only allowed on a packed struct")
+            else if (mods.packedEndian != PackedEndian.None) c.fail(c.loc(name), "duplicate or conflicting packed endian annotations")
+            mods.packedEndian = if (c.text(name) == "BigEndian") PackedEndian.Big else PackedEndian.Little
             continue
         }
-        if (name.text == "BitOffset") {
-            if (allowExternal) c.fail(name.loc, "'@BitOffset' is only allowed on a packed struct field")
-            else if (mods.bitOffset >= 0) c.fail(name.loc, "duplicate '@BitOffset' annotation")
-            else mods.bitOffset = parseOffsetValue(c, name.text, 4096 * 8 - 1)
+        if (c.text(name) == "BitOffset") {
+            if (allowExternal) c.fail(c.loc(name), "'@BitOffset' is only allowed on a packed struct field")
+            else if (mods.bitOffset >= 0) c.fail(c.loc(name), "duplicate '@BitOffset' annotation")
+            else mods.bitOffset = parseOffsetValue(c, c.text(name), 4096 * 8 - 1)
             continue
         }
-        if (name.text == "FieldOffset") {
-            if (allowExternal) c.fail(name.loc, "'@FieldOffset' is only allowed on a struct field")
+        if (c.text(name) == "FieldOffset") {
+            if (allowExternal) c.fail(c.loc(name), "'@FieldOffset' is only allowed on a struct field")
             c.expect(Tk.LParen, "after '@FieldOffset'")
             if (c.failed()) return mods
             if (!c.at(Tk.IntLit)) {
@@ -145,23 +145,23 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
                 return mods
             }
             val tok = c.cur()
-            if (tok.intValue in 0L..4095L && !tok.longSuffix && !tok.unsignedSuffix)
-                mods.fieldOffset = tok.intValue.toInt()
+            if (c.intValue(tok) in 0L..4095L && !tok.longSuffix && !tok.unsignedSuffix)
+                mods.fieldOffset = c.intValue(tok).toInt()
             else c.fail("'@FieldOffset' must be an Int from 0 to 4095")
             c.advance()
             c.expect(Tk.RParen, "to close '@FieldOffset(...)'")
             continue
         }
-        if (name.text == "StructLayout") {
+        if (c.text(name) == "StructLayout") {
             c.expect(Tk.LParen, "after '@StructLayout'")
             if (c.failed()) return mods
             c.pushNl(true)
             val kind = c.expect(Tk.Ident, "('LayoutKind')")
             c.expect(Tk.Dot, "after 'LayoutKind'")
             val value = c.expect(Tk.Ident, "('Sequential' or 'Explicit')")
-            if (!c.failed() && (kind.text != "LayoutKind" || (value.text != "Sequential" && value.text != "Explicit")))
-                c.fail(kind.loc, "expected 'LayoutKind.Sequential' or 'LayoutKind.Explicit'")
-            if (!c.failed()) mods.layout = if (value.text == "Explicit") StructLayoutKind.Explicit else StructLayoutKind.Sequential
+            if (!c.failed() && (c.text(kind) != "LayoutKind" || (c.text(value) != "Sequential" && c.text(value) != "Explicit")))
+                c.fail(c.loc(kind), "expected 'LayoutKind.Sequential' or 'LayoutKind.Explicit'")
+            if (!c.failed()) mods.layout = if (c.text(value) == "Explicit") StructLayoutKind.Explicit else StructLayoutKind.Sequential
             c.expect(Tk.RParen, "to close '@StructLayout(...)'")
             c.popNl()
             continue
@@ -170,13 +170,13 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
             c.fail("duplicate or conflicting extern binding annotations")
             return mods
         }
-        if (name.text == "C") mods.bindingKind = BindingKind.C
-        else if (name.text == "Intrinsic") mods.bindingKind = BindingKind.Intrinsic
-        else if (name.text != "Native") {
-            c.fail("annotation '@${name.text}' is not supported yet")
+        if (c.text(name) == "C") mods.bindingKind = BindingKind.C
+        else if (c.text(name) == "Intrinsic") mods.bindingKind = BindingKind.Intrinsic
+        else if (c.text(name) != "Native") {
+            c.fail("annotation '@${c.text(name)}' is not supported yet")
             return mods
         }
-        c.expect(Tk.LParen, "after '@${name.text}'")
+        c.expect(Tk.LParen, "after '@${c.text(name)}'")
         if (c.failed()) return mods
         c.pushNl(true)
         if (!c.at(Tk.StringLit)) {
@@ -184,23 +184,23 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
             c.fail("""expected a string literal in '@${name.text}("...")'""")
             return mods
         }
-        mods.bindingName = c.cur().text
-        if (mods.bindingName.isEmpty()) c.fail("empty @${name.text} binding name")
+        mods.bindingName = c.curText()
+        if (mods.bindingName.isEmpty()) c.fail("empty @${c.text(name)} binding name")
         c.advance()
-        c.expect(Tk.RParen, "to close '@${name.text}(...)'")
+        c.expect(Tk.RParen, "to close '@${c.text(name)}(...)'")
         c.popNl()
     }
     while (!c.failed()) {
         if (allowExternal && startsPackedStruct(c, 0)) {
-            if (!mods.startLoc.isValid()) mods.startLoc = c.cur().loc
+            if (!mods.startLoc.isValid()) mods.startLoc = c.curLoc()
             mods.isPacked = true
             c.advance()
             break
         }
         if (allowExternal && startsNumericEnum(c, 0)) break
-        if (c.at(Tk.Ident) && isSupportedMod(c.cur().text) && nextStartsDecl(c, 1)) {
-            val m = c.cur().text
-            if (!mods.startLoc.isValid()) mods.startLoc = c.cur().loc
+        if (c.at(Tk.Ident) && isSupportedMod(c.curText()) && nextStartsDecl(c, 1)) {
+            val m = c.curText()
+            if (!mods.startLoc.isValid()) mods.startLoc = c.curLoc()
             if (m == "private") {
                 if (mods.visibility == DeclVisibility.Private) c.fail("duplicate 'private' modifier")
                 else if (mods.visibility == DeclVisibility.Internal) c.fail("'private' and 'internal' cannot be combined")
@@ -258,11 +258,11 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
             c.advance()
             continue
         }
-        if (c.at(Tk.Ident) && isUnsupportedMod(c.cur().text)) {
+        if (c.at(Tk.Ident) && isUnsupportedMod(c.curText())) {
             val nk = c.peek(1).kind
             if (nk == Tk.KwClass || nk == Tk.KwFun || nk == Tk.KwVal || nk == Tk.KwVar ||
                 nk == Tk.KwInterface || nk == Tk.KwObject || nk == Tk.Ident) {
-                c.fail("the '${c.cur().text}' modifier is not supported yet")
+                c.fail("the '${c.curText()}' modifier is not supported yet")
                 return mods
             }
         }

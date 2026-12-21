@@ -8,18 +8,18 @@ class StmtParser(private val parser: Parser) {
     private val c: ParserCursor = parser.cursor
 
     internal fun parseBlock(): BlockExpr {
-        if (!c.enter(1)) return BlockExpr(c.cur().loc, ArrayList<Stmt>(), c.cur().loc)
+        if (!c.enter(1)) return BlockExpr(c.curLoc(), ArrayList<Stmt>(), c.curLoc())
         val r = parseBlockInner()
         c.leave(1)
         return r
     }
 
     private fun parseBlockInner(): BlockExpr {
-        val startLoc = c.cur().loc
+        val startLoc = c.curLoc()
         c.expect(Tk.LBrace, "")
         c.pushNl(false)
         val stmts = parseStmtList()
-        val rb = c.cur().loc
+        val rb = c.curLoc()
         c.expect(Tk.RBrace, "to close the block")
         c.popNl()
         return BlockExpr(startLoc, stmts, rb)
@@ -52,7 +52,7 @@ class StmtParser(private val parser: Parser) {
     }
 
     private fun parseStmt(): Stmt {
-        if (!c.enter(1)) return ExprStmt(c.cur().loc, c.dummyExpr())
+        if (!c.enter(1)) return ExprStmt(c.curLoc(), c.dummyExpr())
         val r = parseStmtInner()
         c.leave(1)
         return r
@@ -64,10 +64,10 @@ class StmtParser(private val parser: Parser) {
             return if (c.peek(1).kind == Tk.LParen) parseDestructure() else parseVarDecl()
         }
         // `ref var p = place`: a reference to a struct where it is stored.
-        if (k == Tk.Ident && c.cur().text == "ref" && !c.peek(1).nlBefore &&
+        if (k == Tk.Ident && c.curText() == "ref" && !c.peek(1).nlBefore &&
             (c.peek(1).kind == Tk.KwVar || c.peek(1).kind == Tk.KwVal)) {
             if (c.peek(1).kind == Tk.KwVal) c.fail("only 'ref var' is supported")
-            val refLoc = c.cur().loc
+            val refLoc = c.curLoc()
             c.advance()
             val v = parseVarDecl()
             v.isRef = true
@@ -76,7 +76,7 @@ class StmtParser(private val parser: Parser) {
         }
         if (k == Tk.KwWhile) return parseWhile()
         if (k == Tk.KwFor) return parseFor()
-        val loc = c.cur().loc
+        val loc = c.curLoc()
         val e = parser.exprs.parseExpr()
         if (c.failed()) return ExprStmt(loc, e)
         var assign = true
@@ -91,7 +91,7 @@ class StmtParser(private val parser: Parser) {
             else -> assign = false
         }
         if (assign && !c.nl()) {
-            val aloc = c.cur().loc
+            val aloc = c.curLoc()
             c.advance()
             val v = parser.exprs.parseExpr()
             return AssignStmt(aloc, op, e, v)
@@ -100,7 +100,7 @@ class StmtParser(private val parser: Parser) {
     }
 
     private fun parseDestructure(): Stmt {
-        val loc = c.cur().loc
+        val loc = c.curLoc()
         val isVal = c.at(Tk.KwVal)
         c.advance()
         c.advance()  // '('
@@ -108,7 +108,7 @@ class StmtParser(private val parser: Parser) {
         val names = ArrayList<DestructureName>()
         while (!c.failed()) {
             val name = c.expect(Tk.Ident, "(variable name)")
-            names.add(DestructureName(name.text, name.loc))
+            names.add(DestructureName(c.text(name), c.loc(name)))
             if (!c.at(Tk.Comma)) break
             c.advance()
             if (c.at(Tk.RParen)) break
@@ -123,29 +123,29 @@ class StmtParser(private val parser: Parser) {
 
     private fun parseVarDecl(): VarDeclStmt {
         val isVal = c.at(Tk.KwVal)
-        val kwLoc = c.cur().loc
+        val kwLoc = c.curLoc()
         c.advance()
         val name = c.expect(Tk.Ident, "(variable name)")
-        val vname = if (name.kind == Tk.Ident) name.text else ""
+        val vname = if (name.kind == Tk.Ident) c.text(name) else ""
         var tn: TypeNode? = null
         if (c.at(Tk.Colon)) {
             c.advance()
             tn = parser.types.parseType()
         }
         if (!c.at(Tk.Assign) || c.nl()) {
-            c.fail("variable '${name.text}' must be initialized")
-            return VarDeclStmt(name.loc, isVal, vname, tn, c.dummyExpr())
+            c.fail("variable '${c.text(name)}' must be initialized")
+            return VarDeclStmt(c.loc(name), isVal, vname, tn, c.dummyExpr())
         }
         c.advance()
         val initExpr = parser.exprs.parseExpr()
-        val decl = VarDeclStmt(name.loc, isVal, vname, tn, initExpr)
+        val decl = VarDeclStmt(c.loc(name), isVal, vname, tn, initExpr)
         decl.startLoc = kwLoc
         return decl
     }
 
     internal fun parseControlBody(): Expr {
         if (c.at(Tk.LBrace)) return parseBlock()
-        val loc = c.cur().loc
+        val loc = c.curLoc()
         val s = parseStmt()
         if (s is ExprStmt) return s.expr
         val stmts = ArrayList<Stmt>()
@@ -163,12 +163,12 @@ class StmtParser(private val parser: Parser) {
     }
 
     private fun parseLoopBody(): Expr {
-        if (c.at(Tk.Semi)) return BlockExpr(c.cur().loc, ArrayList<Stmt>(), c.cur().loc)
+        if (c.at(Tk.Semi)) return BlockExpr(c.curLoc(), ArrayList<Stmt>(), c.curLoc())
         return parseControlBody()
     }
 
     private fun parseWhile(): Stmt {
-        val loc = c.cur().loc
+        val loc = c.curLoc()
         c.advance()
         val cond = parseParenCond("while")
         val body = parseLoopBody()
@@ -176,7 +176,7 @@ class StmtParser(private val parser: Parser) {
     }
 
     private fun parseFor(): Stmt {
-        val loc = c.cur().loc
+        val loc = c.curLoc()
         c.advance()
         c.expect(Tk.LParen, "after 'for'")
         c.pushNl(true)
@@ -191,6 +191,6 @@ class StmtParser(private val parser: Parser) {
         c.expect(Tk.RParen, "to close the for-loop header")
         c.popNl()
         val body = parseLoopBody()
-        return ForStmt(loc, if (vname.kind == Tk.Ident) vname.text else "", vname.loc, vtype, iter, body)
+        return ForStmt(loc, if (vname.kind == Tk.Ident) c.text(vname) else "", c.loc(vname), vtype, iter, body)
     }
 }

@@ -132,6 +132,13 @@ enum class Builtin {
 
 enum class WhenCondKind { Value, In, NotIn, Is, NotIs }
 
+struct ArgName {
+    val text: String
+    val loc: Span
+
+    constructor fun new(text: String, loc: Span): ArgName = ArgName { text = text, loc = loc }
+}
+
 sealed trait Expr {
     val loc: SourceLoc
     lateinit var type: SemType  // set by the checker
@@ -141,7 +148,7 @@ sealed trait Expr {
     // (TypeRelations.adapts).
     var adaptFrom: SemType? = null
     var mutates: Boolean = false
-    var argumentName: Token? = null
+    var argumentName: ArgName? = null
     // The value of a `return` (or of an expression body) that goes out on the error channel.
     var isErrorReturn: Boolean = false
     // The expression the checker lowered this syntax to, when it is lowered directly as that expression.
@@ -824,7 +831,7 @@ class AstFile {
     var trivia: ArrayList<Trivia>? = null
     // The tokens the file was lexed from, when the parser was asked for trivia: retained so the
     // analysis builder does not lex the file a second time, then cleared once consumed.
-    var tokens: ArrayList<Token>? = null
+    var tokens: TokenStream? = null
     val imports = ArrayList<ImportDecl>()
     val globals = ArrayList<GlobalDecl>()
     val funs = ArrayList<FunDecl>()

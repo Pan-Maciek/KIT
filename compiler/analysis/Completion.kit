@@ -191,12 +191,13 @@ private class CompletionQuery(
 
     fun run() {
         var i = 0
-        while (i < tokens.size() && tokens[i].loc.start < offset) i++
+        while (i < tokens.size() && tokens[i].start < offset) i++
         i--
-        if (i >= 0 && tokens[i].loc.end() >= offset) {
+        if (i >= 0 && tokens[i].end() >= offset) {
             val t = tokens[i]
-            if (!t.text.isEmpty() && (isAsciiLetter(t.text.byteAt(0).toInt()) || t.text.startsWith("_"))) {
-                prefix = source.textOf(t.loc.start, offset).toLowerCase()
+            val tText = tokens.text(t)
+            if (!tText.isEmpty() && (isAsciiLetter(tText.byteAt(0).toInt()) || tText.startsWith("_"))) {
+                prefix = source.textOf(t.start, offset).toLowerCase()
                 i--
             }
         }
@@ -213,7 +214,7 @@ private class CompletionQuery(
                 return
             }
         }
-        if (i >= 0 && tokens[i].text == "import") {
+        if (i >= 0 && tokens.text(tokens[i]) == "import") {
             inImport = true
             packages("")
             return
@@ -222,22 +223,22 @@ private class CompletionQuery(
             scope()
             return
         }
-        val receiver = file.receivers[tokens[i].loc.start]
+        val receiver = file.receivers[tokens[i].start]
         if (receiver != null) {
             for (p in kBuiltinProps) if (p.owner == receiver.builtin)
                 offer(p.name, CompletionKind.Field, "val ${p.name}: ${p.typeKind.sourceName}", "", 0)
             members(index.atLocation(receiver.target)?.qualifiedName ?: "", false)
             return
         }
-        val end = beforeTypeArgs(tokens, i)
+        val end = beforeTypeArgs(tokens.tokens, i)
         if (end < 0 || tokens[end].kind != Tk.Ident) return
-        var path = tokens[end].text
+        var path = tokens.text(tokens[end])
         var j = end
         while (j >= 2 && tokens[j - 1].kind == Tk.Dot && tokens[j - 2].kind == Tk.Ident) {
             j -= 2
-            path = tokens[j].text + "." + path
+            path = tokens.text(tokens[j]) + "." + path
         }
-        if (j == 0 || tokens[j - 1].text != "import") {
+        if (j == 0 || tokens.text(tokens[j - 1]) != "import") {
             for (d in index.defs) if (isAnalysisType(d.kind) && analysisAccessible(index, d, id, owner) &&
                 (d.qualifiedName == path || analysisVisibleName(file, d) == path)) {
                 // An object's name is a value: its own members.
@@ -245,7 +246,7 @@ private class CompletionQuery(
                 return
             }
         }
-        inImport = j > 0 && tokens[j - 1].text == "import"
+        inImport = j > 0 && tokens.text(tokens[j - 1]) == "import"
         packages(path)
     }
 }
@@ -282,10 +283,10 @@ internal fun analysisSignatures(index: AnalysisIndex, fileId: Int, offset: Int):
     val stack = ArrayList<ArgumentList>()
     for (i in 0..<tokens.size()) {
         val t = tokens[i]
-        if (t.loc.start >= offset) break
+        if (t.start >= offset) break
         when (t.kind) {
             Tk.LParen, Tk.LBrace, Tk.LBracket, Tk.TemplateExprStart -> stack.add(ArgumentList(i, t.kind))
-            Tk.Lt -> if (typeArgsThenCallAt(tokens, i) || (!stack.isEmpty() && stack.last().kind == Tk.Lt))
+            Tk.Lt -> if (typeArgsThenCallAt(tokens.tokens, i) || (!stack.isEmpty() && stack.last().kind == Tk.Lt))
                 stack.add(ArgumentList(i, t.kind))
             Tk.Gt -> if (!stack.isEmpty() && stack.last().kind == Tk.Lt) stack.pop()
             Tk.RParen, Tk.RBrace, Tk.RBracket, Tk.TemplateExprEnd -> if (!stack.isEmpty()) stack.pop()
@@ -296,7 +297,7 @@ internal fun analysisSignatures(index: AnalysisIndex, fileId: Int, offset: Int):
     while (!stack.isEmpty()) {
         val args = stack.pop()
         if (args.kind != Tk.LParen || args.token == 0) continue
-        val site = file.calls[tokens[args.token].loc.start]
+        val site = file.calls[tokens[args.token].start]
         val infos = ArrayList<SigInfo>()
         val closure = site?.closure
         if (closure != null) {
@@ -304,23 +305,24 @@ internal fun analysisSignatures(index: AnalysisIndex, fileId: Int, offset: Int):
             return SignatureHelpResult(infos, 0, args.commas)
         }
         val target = if (site == null) null else index.atLocation(site.target)
-        val callee = beforeTypeArgs(tokens, args.token)
+        val callee = beforeTypeArgs(tokens.tokens, args.token)
         if (callee < 0) continue
         val prev = tokens[callee]
         if (target == null && prev.kind != Tk.Ident) continue
         if (site == null && callee >= 1 && (tokens[callee - 1].kind == Tk.KwFun ||
             tokens[callee - 1].kind == Tk.KwClass)) continue
         val owner = analysisOwner(index, fileId, offset)
-        val receiver = if (callee >= 1) file.receivers[tokens[callee - 1].loc.start] else null
+        val receiver = if (callee >= 1) file.receivers[tokens[callee - 1].start] else null
         val type = if (receiver == null) owner else index.atLocation(receiver.target)?.qualifiedName ?: ""
+        val prevText = tokens.text(prev)
         var active = 0
         for (d in index.defs) {
             val info = index.signatures[d.nameSpan] ?: continue
             if (target != null) {
                 if (target.qualifiedName != d.qualifiedName || target.kind != d.kind) continue
             } else if (isAnalysisTop(d.kind)) {
-                if (receiver != null || analysisVisibleName(file, d) != prev.text) continue
-            } else if (d.name != prev.text || !analysisInherits(index, type, d.containerName)) continue
+                if (receiver != null || analysisVisibleName(file, d) != prevText) continue
+            } else if (d.name != prevText || !analysisInherits(index, type, d.containerName)) continue
             if (!analysisAccessible(index, d, fileId, owner)) continue
             if (target != null && target.id == d.id) active = infos.size()
             infos.add(info)

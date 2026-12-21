@@ -93,7 +93,7 @@ fun toolingTokens(text: String) {
     val diags = Diagnostics()
     val src = diags.addSource("t.kit", text.toByteArray())
     val tokens = lexSource(src, diags)
-    for (t in tokens) print("[${src.textOf(t.loc)}](${t.text})")
+    for (t in tokens.tokens) print("[${src.textOf(tokens.span(t))}](${tokens.text(t)})")
     println(" ${tokens.size() == lexSourceWithTrivia(src, diags).tokens.size()}")
     if (diags.hasErrors()) println(diags.formatAll())
 }
@@ -519,7 +519,7 @@ fun tooling_symbol_table() {
     val lexDiags = Diagnostics()
     val lexToks = lexSource(makeSourceText(0, "s.kit", "fun private __sym_t_foo()".toByteArray()), lexDiags)
     assertTrue(!lexToks[0].sym.isValid() && lexToks[0].sym == noSymbol, "keyword has noSymbol")
-    assertTrue(lexToks[1].sym.isValid() && lexToks[1].sym.text() === lexToks[1].text, "soft keyword sym")
-    assertTrue(lexToks[2].sym.isValid() && lexToks[2].sym.text() === lexToks[2].text, "ident sym")
+    assertTrue(lexToks[1].sym.isValid() && lexToks[1].sym.text() === lexToks.text(lexToks[1]), "soft keyword sym")
+    assertTrue(lexToks[2].sym.isValid() && lexToks[2].sym.text() === lexToks.text(lexToks[2]), "ident sym")
     assertTrue(SymbolTable.find("private") == lexToks[1].sym && SymbolTable.find("__sym_t_foo") == lexToks[2].sym, "tokens registered")
 }

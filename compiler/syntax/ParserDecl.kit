@@ -12,14 +12,14 @@ class DeclParser(private val parser: Parser) {
         val first = c.expect(Tk.Ident, ctx)
         if (c.failed()) return ""
         val sb = StringBuilder()
-        sb.append(first.text)
+        sb.append(c.text(first))
         while (c.at(Tk.Dot) && c.peek(1).kind == Tk.Ident) {
             // After a trailing '.', the next line's declaration or import is not a part of the name.
             val next = c.peek(1)
-            if (next.nlBefore && (next.text == "import" || isSoftDeclWord(next.text))) break
+            if (next.nlBefore && (c.text(next) == "import" || isSoftDeclWord(c.text(next)))) break
             c.advance()
             sb.append(".")
-            sb.append(c.cur().text)
+            sb.append(c.curText())
             c.advance()
         }
         return sb.toString()
@@ -29,7 +29,7 @@ class DeclParser(private val parser: Parser) {
     private fun parseHeader(file: AstFile) {
         while (c.at(Tk.Semi)) c.advance()
         if (c.at(Tk.KwPackage)) {
-            file.pkgLoc = c.cur().loc
+            file.pkgLoc = c.curLoc()
             c.advance()
             val start = c.mark()
             file.pkg = parseDottedName("after 'package'")
@@ -37,8 +37,8 @@ class DeclParser(private val parser: Parser) {
         }
         while (!c.isFatal()) {
             while (c.at(Tk.Semi)) c.advance()
-            if (!(c.at(Tk.Ident) && c.cur().text == "import")) break
-            val loc = c.cur().loc
+            if (!(c.at(Tk.Ident) && c.curText() == "import")) break
+            val loc = c.curLoc()
             val start = c.mark()
             c.advance()
             val path = parseDottedName("after 'import'")
@@ -64,7 +64,7 @@ class DeclParser(private val parser: Parser) {
                     syncImport(start)
                     continue
                 }
-                addImport(file, ImportDecl(loc, path, alias.text, false))
+                addImport(file, ImportDecl(loc, path, c.text(alias), false))
             } else {
                 if (!path.contains('.')) {
                     c.fail(loc, "import of '$path' needs a package (import a declaration as 'pkg.Name')")
@@ -79,7 +79,7 @@ class DeclParser(private val parser: Parser) {
 
     // Just after the last token of `imp`.
     private fun addImport(file: AstFile, imp: ImportDecl) {
-        imp.endLoc = c.peek(-1).loc
+        imp.endLoc = c.loc(c.peek(-1))
         file.imports.add(imp)
     }
 
@@ -91,12 +91,12 @@ class DeclParser(private val parser: Parser) {
 
     // Past a broken import: on to the next line's `import`, else to the next declaration.
     private fun syncImport(start: Int) {
-        if (c.at(Tk.Ident) && c.cur().text == "import" && c.cur().nlBefore) c.clearFailure()
+        if (c.at(Tk.Ident) && c.curText() == "import" && c.cur().nlBefore) c.clearFailure()
         else c.syncTop(start)
     }
 
     private fun parseTypeAlias(file: AstFile, mods: DeclMods) {
-        val kwLoc = c.cur().loc
+        val kwLoc = c.curLoc()
         c.advance()  // 'type'
         val name = c.expect(Tk.Ident, "(type name)")
         if (c.failed()) return
@@ -107,20 +107,20 @@ class DeclParser(private val parser: Parser) {
         c.expect(Tk.Assign, "in type alias")
         if (c.failed()) return
         val target = parser.types.parseType()
-        if (!c.failed()) addAlias(file, TypeAliasDecl(qualify(file, name.text), name.loc, target, mods.visibility),
+        if (!c.failed()) addAlias(file, TypeAliasDecl(qualify(file, c.text(name)), c.loc(name), target, mods.visibility),
             mods, kwLoc)
     }
 
     // Just after the last token of `alias`, which starts at `mods` or else at `kwLoc`.
     private fun addAlias(file: AstFile, alias: TypeAliasDecl, mods: DeclMods, kwLoc: SourceLoc) {
         alias.startLoc = if (mods.startLoc.isValid()) mods.startLoc else kwLoc
-        alias.endLoc = c.peek(-1).loc
+        alias.endLoc = c.loc(c.peek(-1))
         file.aliases.add(alias)
     }
 
     // `error object A`, `error class B(val x: T)` or `error set S = { A, B }`.
     private fun parseErrorDecl(file: AstFile, mods: DeclMods) {
-        val kwLoc = c.cur().loc
+        val kwLoc = c.curLoc()
         c.advance()  // 'error'
         if (c.at(Tk.Ident)) {  // 'set'
             c.advance()
@@ -128,9 +128,9 @@ class DeclParser(private val parser: Parser) {
             c.expect(Tk.Assign, "in an error set")
             if (c.failed()) return
             val target = parser.types.parseErrorSet()
-            if (!c.failed() && target.args.isEmpty()) c.fail(name.loc, "an error set needs at least one member")
+            if (!c.failed() && target.args.isEmpty()) c.fail(c.loc(name), "an error set needs at least one member")
             if (!c.failed())
-                addAlias(file, TypeAliasDecl(qualify(file, name.text), name.loc, target, mods.visibility),
+                addAlias(file, TypeAliasDecl(qualify(file, c.text(name)), c.loc(name), target, mods.visibility),
                     mods, kwLoc)
             return
         }
@@ -164,8 +164,8 @@ class DeclParser(private val parser: Parser) {
                 c.syncTop(start)
                 continue
             }
-            val isStruct = c.at(Tk.Ident) && c.cur().text == "struct" && c.peek(1).kind == Tk.Ident
-            val isTrait = c.at(Tk.Ident) && c.cur().text == "trait" && c.peek(1).kind == Tk.Ident
+            val isStruct = c.at(Tk.Ident) && c.curText() == "struct" && c.peek(1).kind == Tk.Ident
+            val isTrait = c.at(Tk.Ident) && c.curText() == "trait" && c.peek(1).kind == Tk.Ident
             if (mods.layout != StructLayoutKind.None && !isStruct) {
                 c.fail("'@StructLayout' is only allowed on structs")
             } else if (startsNumericEnum(c, 0)) {
@@ -222,16 +222,16 @@ class DeclParser(private val parser: Parser) {
                     mods.isOverride || mods.isFinal || !mods.bindingName.isEmpty()) {
                     c.fail("invalid modifier on top-level property")
                 } else {
-                    val kwLoc = c.cur().loc
+                    val kwLoc = c.curLoc()
                     val g = parseGlobal(mods.visibility)
                     g.startLoc = if (mods.startLoc.isValid()) mods.startLoc else kwLoc
-                    g.endLoc = c.peek(-1).loc
+                    g.endLoc = c.loc(c.peek(-1))
                     if (!g.name.isEmpty()) {
                         g.name = qualify(file, g.name)
                         file.globals.add(g)
                     }
                 }
-            } else if (c.at(Tk.Ident) && c.cur().text == "type" && c.peek(1).kind == Tk.Ident) {
+            } else if (c.at(Tk.Ident) && c.curText() == "type" && c.peek(1).kind == Tk.Ident) {
                 if (mods.isExternal || mods.isEnum || mods.isSealed ||
                     mods.isOverride || mods.isFinal || !mods.bindingName.isEmpty()) {
                     c.fail("invalid modifier on type alias")
@@ -249,7 +249,7 @@ class DeclParser(private val parser: Parser) {
                 }
             } else if (c.at(Tk.KwPackage)) {
                 c.fail("'package' must be the first declaration in a file")
-            } else if (c.at(Tk.Ident) && c.cur().text == "import") {
+            } else if (c.at(Tk.Ident) && c.curText() == "import") {
                 c.fail("imports must come before the declarations of a file")
             } else {
                 c.fail("expected a top-level declaration ('fun', 'class', 'object', 'trait', 'val' or 'var'), found " +
@@ -264,23 +264,23 @@ class DeclParser(private val parser: Parser) {
         val isVal = c.at(Tk.KwVal)
         c.advance()
         val name = c.expect(Tk.Ident, "(property name)")
-        val gname = if (name.kind == Tk.Ident) name.text else ""
+        val gname = if (name.kind == Tk.Ident) c.text(name) else ""
         var tn: TypeNode? = null
         if (c.at(Tk.Colon)) {
             c.advance()
             tn = parser.types.parseType()
         }
         if (!c.at(Tk.Assign) || c.nl()) {
-            c.fail("property '${name.text}' must be initialized")
-            return GlobalDecl(isVal, visibility, gname, name.loc, tn, c.dummyExpr())
+            c.fail("property '${c.text(name)}' must be initialized")
+            return GlobalDecl(isVal, visibility, gname, c.loc(name), tn, c.dummyExpr())
         }
         c.advance()
         val initExpr = parser.exprs.parseExpr()
-        return GlobalDecl(isVal, visibility, gname, name.loc, tn, initExpr)
+        return GlobalDecl(isVal, visibility, gname, c.loc(name), tn, initExpr)
     }
 
     internal fun parseFun(mods: DeclMods, inInterface: Boolean): FunDecl {
-        val kwLoc = c.expect(Tk.KwFun, "").loc
+        val kwLoc = c.loc(c.expect(Tk.KwFun, ""))
         if (!mods.bindingName.isEmpty() && !mods.isExternal) {
             c.fail("'@${mods.bindingKind.annotation}' is only allowed on 'external fun' declarations")
         }
@@ -298,7 +298,7 @@ class DeclParser(private val parser: Parser) {
                 val pname = c.expect(Tk.Ident, "(parameter name)")
                 c.expect(Tk.Colon, "after parameter name")
                 val pt = parser.types.parseType()
-                if (pname.kind == Tk.Ident) params.add(ParamDecl(pname.text, pname.loc, pt))
+                if (pname.kind == Tk.Ident) params.add(ParamDecl(c.text(pname), c.loc(pname), pt))
                 if (!c.at(Tk.Comma)) break
                 c.advance()
             }
@@ -331,17 +331,17 @@ class DeclParser(private val parser: Parser) {
         if (mods.isTest && !c.failed()) {
             val rt = retType
             if (rt != null && rt.isFallible())
-                c.fail(name.loc, "a '@Test' function cannot be fallible; use 'try!'")
+                c.fail(c.loc(name), "a '@Test' function cannot be fallible; use 'try!'")
             else if (!typeParams.isEmpty() || !params.isEmpty() || (rt != null && rt.name != "Unit"))
-                c.fail(name.loc, "a '@Test' function takes no parameters or type parameters and returns Unit")
+                c.fail(c.loc(name), "a '@Test' function takes no parameters or type parameters and returns Unit")
         }
         // A function cut short before its body gets an empty one: the checker expects a body.
-        if (body == null && !isAbs && !mods.isExternal) body = BlockExpr(name.loc, ArrayList<Stmt>(), name.loc)
+        if (body == null && !isAbs && !mods.isExternal) body = BlockExpr(c.loc(name), ArrayList<Stmt>(), c.loc(name))
         // `equals(Any)` is the compiler's, so the typed one gets its own name.
-        var fnName = if (name.kind == Tk.Ident) name.text else ""
+        var fnName = if (name.kind == Tk.Ident) c.text(name) else ""
         if (mods.isOperator && fnName == "equals") fnName = "__equals"
         val fd = FunDecl(
-            fnName, name.loc, typeParams, params, retType, body, exprBody,
+            fnName, c.loc(name), typeParams, params, retType, body, exprBody,
             mods.visibility, mods.isExternal, isAbs, mods.isOverride, mods.isFinal, mods.bindingName
         )
         fd.bindingKind = mods.bindingKind
@@ -349,7 +349,7 @@ class DeclParser(private val parser: Parser) {
         fd.isTest = mods.isTest
         fd.isConstructor = mods.isConstructor
         fd.startLoc = if (mods.startLoc.isValid()) mods.startLoc else kwLoc
-        fd.endLoc = c.peek(-1).loc
+        fd.endLoc = c.loc(c.peek(-1))
         return fd
     }
 }

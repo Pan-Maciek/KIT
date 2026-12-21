@@ -197,10 +197,10 @@ private fun unresolved(message: String): String {
 private fun callAt(file: AnalysisFile, src: SourceText, offset: Int): CallSite? {
     for (call in file.calls.values()) if (offset == call.start.start || offset == call.name.start) return call
     val stack = ArrayList<Int>()
-    for (t in lexSource(src, Diagnostics())) {
-        if (t.loc.start > offset) break
-        if (t.kind == Tk.LParen || t.kind == Tk.LBrace) stack.add(t.loc.start)
-        if ((t.kind == Tk.RParen || t.kind == Tk.RBrace) && t.loc.start < offset && !stack.isEmpty()) stack.pop()
+    for (t in lexSource(src, Diagnostics()).tokens) {
+        if (t.start > offset) break
+        if (t.kind == Tk.LParen || t.kind == Tk.LBrace) stack.add(t.start)
+        if ((t.kind == Tk.RParen || t.kind == Tk.RBrace) && t.start < offset && !stack.isEmpty()) stack.pop()
     }
     while (!stack.isEmpty()) {
         val call = file.calls[stack.pop()]

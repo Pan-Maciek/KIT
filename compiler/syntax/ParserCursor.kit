@@ -22,7 +22,8 @@ private fun initialNlStack(): ArrayList<Boolean> {
     return stack
 }
 
-class ParserCursor(private val toks: ArrayList<Token>, private val diags: Diagnostics) {
+class ParserCursor(private val stream: TokenStream, private val diags: Diagnostics) {
+    private val toks: ArrayList<Token> = stream.tokens
     // The text the tokens came from, to quote a literal in an error.
     internal var source: SourceText? = null
     private var pos = 0
@@ -38,6 +39,13 @@ class ParserCursor(private val toks: ArrayList<Token>, private val diags: Diagno
         val i = pos + ahead
         return if (i < toks.size()) toks[i] else toks.last()
     }
+
+    internal fun loc(t: Token): Span = stream.span(t)
+    internal fun curLoc(): Span = stream.span(cur())
+    internal fun text(t: Token): String = stream.text(t)
+    internal fun curText(): String = stream.text(cur())
+    internal fun intValue(t: Token): Long = stream.intValue(t)
+    internal fun doubleValue(t: Token): Double = stream.doubleValue(t)
 
     internal fun at(k: Tk): Boolean = cur().kind == k
 
@@ -56,7 +64,7 @@ class ParserCursor(private val toks: ArrayList<Token>, private val diags: Diagno
     internal fun nl(): Boolean = cur().nlBefore && !nlIgnored.last()
 
     internal fun describe(t: Token): String = when (t.kind) {
-        Tk.Ident -> "identifier '${t.text}'"
+        Tk.Ident -> "identifier '${stream.text(t)}'"
         Tk.IntLit, Tk.DoubleLit -> "number '${literalText(t)}'"
         Tk.Eof -> "end of file"
         else -> tkName(t.kind)
@@ -65,7 +73,8 @@ class ParserCursor(private val toks: ArrayList<Token>, private val diags: Diagno
     // Number tokens carry no text of their own.
     private fun literalText(t: Token): String {
         val src = source
-        return if (t.text.isEmpty() && src != null) src.textOf(t.loc) else t.text
+        val txt = stream.text(t)
+        return if (txt.isEmpty() && src != null) src.textOf(stream.span(t)) else txt
     }
 
     // Adds `add` to the nesting depth; on overflow reports an error, stops
@@ -74,7 +83,7 @@ class ParserCursor(private val toks: ArrayList<Token>, private val diags: Diagno
         depth += add
         if (depth <= kMaxDepth) return true
         depth -= add
-        if (!fatal) diags.error(cur().loc, "expression or block is nested too deeply")
+        if (!fatal) diags.error(curLoc(), "expression or block is nested too deeply")
         fatal = true
         failed = true
         pos = toks.size() - 1  // Eof
@@ -95,7 +104,7 @@ class ParserCursor(private val toks: ArrayList<Token>, private val diags: Diagno
 
     internal fun fail(msg: String) {
         if (!failed) {
-            if (!at(Tk.Error)) diags.error(cur().loc, msg)
+            if (!at(Tk.Error)) diags.error(curLoc(), msg)
             failed = true
         }
     }
@@ -121,8 +130,8 @@ class ParserCursor(private val toks: ArrayList<Token>, private val diags: Diagno
         return at(Tk.RParen) || at(Tk.RBrace) || at(Tk.Eof)
     }
 
-    internal fun dummyExpr(): Expr = NullLitExpr(cur().loc)
-    internal fun dummyType(): TypeNode = TypeNode("<error>", cur().loc, ArrayList<TypeNode>(), false)
+    internal fun dummyExpr(): Expr = NullLitExpr(curLoc())
+    internal fun dummyType(): TypeNode = TypeNode("<error>", curLoc(), ArrayList<TypeNode>(), false)
 
     internal fun leave(amount: Int) {
         depth -= amount
@@ -153,7 +162,7 @@ class ParserCursor(private val toks: ArrayList<Token>, private val diags: Diagno
         while (!at(Tk.Eof)) {
             val k = cur().kind
             if ((k == Tk.KwFun || k == Tk.KwClass || k == Tk.KwInterface || k == Tk.KwVal || k == Tk.KwVar ||
-                 k == Tk.KwObject || k == Tk.At || startsPackedStruct(this, 0) || (k == Tk.Ident && isSoftDeclWord(cur().text))) && (cur().nlBefore || pos == 0)) {
+                 k == Tk.KwObject || k == Tk.At || startsPackedStruct(this, 0) || (k == Tk.Ident && isSoftDeclWord(curText()))) && (cur().nlBefore || pos == 0)) {
                 return
             }
             advance()

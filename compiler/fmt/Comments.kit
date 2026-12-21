@@ -26,7 +26,7 @@ class CommentCursor(private val source: SourceText, trivia: ArrayList<Trivia>) {
     // The numbers (1-based) of the blank lines.
     private val blankLines = blankLinesOf(source, trivia)
     // For where brackets open and close.
-    private val tokens: ArrayList<Token> = lexSource(source, Diagnostics())
+    private val tokens: ArrayList<Token> = lexSource(source, Diagnostics()).tokens
     // The first comment not yet given out.
     private var next = 0
 
@@ -50,7 +50,7 @@ class CommentCursor(private val source: SourceText, trivia: ArrayList<Trivia>) {
         var high = tokens.size()
         while (low < high) {
             val mid = (low + high) / 2
-            if (tokens[mid].loc.start < offset) low = mid + 1
+            if (tokens[mid].start < offset) low = mid + 1
             else high = mid
         }
         return low
@@ -65,7 +65,7 @@ class CommentCursor(private val source: SourceText, trivia: ArrayList<Trivia>) {
         val around = first - i
         val floor = if (around > 0) 0 else -1
         var depth = 0
-        while (i < tokens.size() && tokens[i].loc.start < to) {
+        while (i < tokens.size() && tokens[i].start < to) {
             val kind = tokens[i].kind
             if (kind == Tk.LParen || kind == Tk.LBracket || kind == Tk.LBrace || kind == Tk.TemplateExprStart) {
                 depth++
@@ -248,7 +248,7 @@ class CommentCursor(private val source: SourceText, trivia: ArrayList<Trivia>) {
         while (i + 1 < tokens.size() && !(tokens[i].kind == Tk.LParen && tokens[i + 1].kind == Tk.RParen)) i++
         if (i + 1 >= tokens.size()) return false
         val at = comments[next].span.start
-        return at > tokens[i].loc.start && at < tokens[i + 1].loc.start
+        return at > tokens[i].start && at < tokens[i + 1].start
     }
 
     // `open`, the comments alone between it and `close` (see `insideEmptyParens`), and `close`.

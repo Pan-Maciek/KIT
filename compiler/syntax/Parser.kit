@@ -16,7 +16,7 @@ class Parser {
     // object literal, not a call with a trailing lambda.
     internal var ctorClass = ""
 
-    constructor fun new(toks: ArrayList<Token>, diags: Diagnostics): Parser {
+    constructor fun new(toks: TokenStream, diags: Diagnostics): Parser {
         val cursor = ParserCursor(toks, diags)
         val p = Parser { cursor, types = TypeParser(cursor) }
         p.exprs = ExprParser(p)
@@ -29,11 +29,11 @@ class Parser {
     fun parseFile(): AstFile = decls.parseFile()
 }
 
-fun parse(tokens: ArrayList<Token>, diags: Diagnostics): AstFile =
+fun parse(tokens: TokenStream, diags: Diagnostics): AstFile =
     parse(tokens, null, diags)
 
 // `source`: the text `tokens` were lexed from, if at hand.
-fun parse(tokens: ArrayList<Token>, source: SourceText?, diags: Diagnostics): AstFile {
+fun parse(tokens: TokenStream, source: SourceText?, diags: Diagnostics): AstFile {
     val parser = Parser(tokens, diags)
     parser.cursor.source = source
     return parser.parseFile()
@@ -42,9 +42,9 @@ fun parse(tokens: ArrayList<Token>, source: SourceText?, diags: Diagnostics): As
 // For tools: the file keeps its source, comments and blank lines.
 fun parseSourceWithTrivia(source: SourceText, diags: Diagnostics): AstFile {
     val lexed = lexSourceWithTrivia(source, diags)
-    val file = parse(lexed.tokens, source, diags)
+    val file = parse(lexed.stream, source, diags)
     file.source = source
     file.trivia = lexed.trivia
-    file.tokens = lexed.tokens
+    file.tokens = lexed.stream
     return file
 }

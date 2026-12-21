@@ -39,13 +39,13 @@ class TypeParser(private val c: ParserCursor) {
             return params
         }
         while (!c.failed()) {
-            if (c.at(Tk.KwIn) || (c.at(Tk.Ident) && (c.cur().text == "out" || c.cur().text == "reified") && c.peek(1).kind == Tk.Ident)) {
+            if (c.at(Tk.KwIn) || (c.at(Tk.Ident) && (c.curText() == "out" || c.curText() == "reified") && c.peek(1).kind == Tk.Ident)) {
                 c.popNl()
-                c.fail("type parameter modifier '${c.cur().text}' is not supported yet")
+                c.fail("type parameter modifier '${c.curText()}' is not supported yet")
                 return params
             }
             // `error` is a keyword only before a name.
-            val isError = c.at(Tk.Ident) && c.cur().text == "error" && c.peek(1).kind == Tk.Ident
+            val isError = c.at(Tk.Ident) && c.curText() == "error" && c.peek(1).kind == Tk.Ident
             if (isError) c.advance()
             val t = c.expect(Tk.Ident, "(type parameter name)")
             if (c.failed()) {
@@ -58,7 +58,7 @@ class TypeParser(private val c: ParserCursor) {
                 c.advance()
                 bound = parseType()
             }
-            val tp = TypeParam(t.text, t.loc, bound)
+            val tp = TypeParam(c.text(t), c.loc(t), bound)
             tp.isError = isError
             if (c.at(Tk.Assign) && !c.failed()) parseEmptyDefault(tp)
             params.add(tp)
@@ -93,7 +93,7 @@ class TypeParser(private val c: ParserCursor) {
         if (c.at(Tk.LParen)) return parseParenOrFuncType()
         val t = c.expect(Tk.Ident, "(type name)")
         if (c.failed()) return c.dummyType()
-        val tname = qualifiedRest(t.text)
+        val tname = qualifiedRest(c.text(t))
         val args = ArrayList<TypeNode>()
         if (c.at(Tk.Lt) && !c.nl()) {
             if (!c.enter(1)) return c.dummyType()
@@ -120,7 +120,7 @@ class TypeParser(private val c: ParserCursor) {
             nullable = true
             c.advance()
         }
-        return TypeNode(tname, t.loc, args, nullable)
+        return TypeNode(tname, c.loc(t), args, nullable)
     }
 
     // Type arguments after a '<' (consumed here), as in `Box<A, B>`.
@@ -183,7 +183,7 @@ class TypeParser(private val c: ParserCursor) {
 
     // `{ A, B, ... }`
     internal fun parseErrorSet(): TypeNode {
-        val loc = c.cur().loc
+        val loc = c.curLoc()
         val members = ArrayList<TypeNode>()
         val set = TypeNode("", loc, members, false)
         set.isErrorSet = true
@@ -208,7 +208,7 @@ class TypeParser(private val c: ParserCursor) {
     }
 
     private fun parseParenOrFuncTypeInner(): TypeNode {
-        val loc = c.cur().loc
+        val loc = c.curLoc()
         c.advance()  // '('
         c.pushNl(true)
         val params = ArrayList<TypeNode>()
@@ -220,7 +220,7 @@ class TypeParser(private val c: ParserCursor) {
         } else {
             while (!c.failed()) {
                 if (c.at(Tk.Ident) && c.peek(1).kind == Tk.Colon) {
-                    names.add(c.cur().text)
+                    names.add(c.curText())
                     c.advance()
                     c.advance()
                 }
@@ -271,7 +271,7 @@ class TypeParser(private val c: ParserCursor) {
         while (c.at(Tk.Dot) && !c.nl() && c.peek(1).kind == Tk.Ident) {
             c.advance()
             sb.append(".")
-            sb.append(c.cur().text)
+            sb.append(c.curText())
             c.advance()
         }
         return sb.toString()
