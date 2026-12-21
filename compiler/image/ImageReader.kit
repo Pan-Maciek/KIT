@@ -426,7 +426,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
                 if (!isIrNonNullStruct(e)) {
                     corrupt("types: invalid ptr target in type $i")
                 }
-                types.add(IrPtrType(e))
+                types.add(IrPtrType(e, nullable))
                 continue
             }
             if (tag == TypeTag.Param.code) {

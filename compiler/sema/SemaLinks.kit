@@ -1,0 +1,145 @@
+// The rules for links between `scoped class` objects. A link joins only two objects of one region, so what is
+// read through it is in that region too, and nothing can point at a shorter-lived object. An object's region is
+// that of the body that constructs it in an arena, or the unknown one of a parameter or a captured variable,
+// each its own. The IR verifier checks the same on the lowered code (compiler/verify/VerifyLinks.kit).
+
+import kit.collection.*
+import kit.core.*
+
+// Regions, besides the ids of parameters, captured variables and the like.
+private val kArenaRegion = -1
+private val kFrameRegion = -2
+private val kUnknownRegion = -3
+
+private class LinkStore(
+    val body: FnState, val owner: Expr?, val ownerVar: VarSym?, val value: Expr, val loc: SourceLoc
+)
+
+internal class LinkRules(private val checker: Checker, private val scopes: BodyScopes) {
+    private val stores = ArrayList<LinkStore>()
+    private val vars = ArrayList<VarSym>()
+
+    // A local of a scoped class type, which holds `value`.
+    fun declare(sym: VarSym, value: Expr) {
+        sym.linkBody = scopes.fnState()
+        val defs = ArrayList<Expr>()
+        defs.add(value)
+        sym.linkDefs = defs
+        if (!sym.isVal) vars.add(sym)
+    }
+
+    fun assign(sym: VarSym, value: Expr) {
+        val defs = sym.linkDefs
+        if (defs != null) defs.add(value)
+    }
+
+    // `owner.link = value`, or a constructor's argument for a link, where `owner` is the construction.
+    fun store(owner: Expr, value: Expr, loc: SourceLoc) {
+        add(LinkStore(scopes.fnState(), owner, null, value, loc))
+    }
+
+    // `link = value` in a method, which stores into `this`.
+    fun storeThis(self: VarSym, value: Expr, loc: SourceLoc) {
+        add(LinkStore(scopes.fnState(), null, self, value, loc))
+    }
+
+    // A body may be checked again: the later check replaces the earlier.
+    private fun add(store: LinkStore) {
+        for (i in 0..<stores.size()) {
+            if (stores[i].value === store.value) {
+                stores[i] = store
+                return
+            }
+        }
+        stores.add(store)
+    }
+
+    // Once every body is checked.
+    fun verify() {
+        for (s in stores) {
+            val value = regionsOf(s.value, s.body)
+            if (value.isEmpty()) continue
+            if (kFrameRegion in value) {
+                checker.error(s.loc, "only an object constructed in an arena, or reached from a parameter, can be linked to")
+                continue
+            }
+            val all = ArrayList<Int>()
+            val owner = s.owner
+            val self = s.ownerVar
+            if (owner != null) collect(owner, s.body, all, ArrayList<Int>())
+            else if (self != null) collectVar(self, s.body, all, ArrayList<Int>())
+            for (r in value) addRegion(all, r)
+            if (all.size() != 1 || kUnknownRegion in value) checker.error(s.loc, "cannot link these objects: they " +
+                "may be in different regions (a link joins only objects constructed in the same braces, or " +
+                "reached from the same parameter)")
+        }
+        for (v in vars) {
+            val body = v.linkBody
+            if (body == null) continue
+            val regions = ArrayList<Int>()
+            collectVar(v, body, regions, ArrayList<Int>())
+            if (kFrameRegion in regions) checker.error(v.loc, "a 'var' cannot hold a scoped class object made " +
+                "in this frame: construct it inside 'Arena.scope'")
+        }
+    }
+
+    // Adds `r` to the set `into`; true if it was new.
+    private fun addRegion(into: ArrayList<Int>, r: Int): Boolean {
+        if (r in into) return false
+        into.add(r)
+        return true
+    }
+
+    private fun regionsOf(e: Expr, body: FnState): ArrayList<Int> {
+        val out = ArrayList<Int>()
+        collect(e, body, out, ArrayList<Int>())
+        return out
+    }
+
+    // A variable of this body is in the regions of what it was given; any other is in one of its own.
+    private fun collectVar(v: VarSym, body: FnState, out: ArrayList<Int>, seen: ArrayList<Int>) {
+        val defs = v.linkDefs
+        if (defs == null || v.linkBody !== body) {
+            addRegion(out, v.id)
+            return
+        }
+        if (addRegion(seen, v.id)) for (d in defs) collect(d, body, out, seen)
+    }
+
+    // Adds the regions of the object `e` evaluates to; none for `null` or no value.
+    private fun collect(e: Expr, body: FnState, out: ArrayList<Int>, seen: ArrayList<Int>) {
+        if (e.type.isNothing()) return
+        when (e) {
+            is NullLitExpr -> {}
+            is NameExpr -> {
+                val v = e.sym
+                val self = body.fn?.thisVar
+                if (v != null) collectVar(v, body, out, seen)
+                else if (e.prop != null && self != null) collectVar(self, body, out, seen)
+                else addRegion(out, kUnknownRegion)
+            }
+            is ThisExpr -> {
+                val v = e.sym
+                if (v != null) collectVar(v, body, out, seen) else addRegion(out, kUnknownRegion)
+            }
+            is MemberExpr -> collect(e.receiver, body, out, seen)
+            is CallExpr -> addRegion(out, if (e.arena != null) kArenaRegion else kFrameRegion)
+            is NotNullExpr -> collect(e.operand, body, out, seen)
+            is ElvisExpr -> {
+                collect(e.lhs, body, out, seen)
+                collect(e.rhs, body, out, seen)
+            }
+            is IfExpr -> {
+                collect(e.thenBranch, body, out, seen)
+                val other = e.elseBranch
+                if (other != null) collect(other, body, out, seen)
+            }
+            is WhenExpr -> for (b in e.branches) collect(b.body, body, out, seen)
+            is BlockExpr -> {
+                val last = if (e.stmts.isEmpty()) null else e.stmts.last()
+                if (last is ExprStmt) collect(last.expr, body, out, seen) else addRegion(out, kUnknownRegion)
+            }
+            else -> addRegion(out, kUnknownRegion)
+        }
+    }
+}

@@ -69,13 +69,23 @@ class CallChecker(val body: BodyChecker) {
                   else checkArgsList(loc, args, fn.params, fn.name, tc.unitT)
         for (a in args) if (a.mutates) call.mutates = true
         val ret = if (fn.isCtor) fn.ret!! else body.ensureReturnType(fn, loc)
-        if (fn.isCtor && call is CallExpr && ret.isScopedClass()) useArena(call, fn.owner!!, loc)
+        if (fn.isCtor && call is CallExpr && ret.isScopedClass()) {
+            useArena(call, fn.owner!!, loc)
+            for (i in 0..<args.size()) {
+                if (i < fn.params.size() && fn.params[i].type.isScopedClass()) body.links.store(call, args[i], loc)
+            }
+        }
         return finishResolvedCall(res, ret, safe, loc)
     }
 
     // A construction written inside `Arena.scope { }` allocates in that arena, which holds no references.
     private fun useArena(call: CallExpr, cls: ClassSym, loc: SourceLoc) {
-        val arena = scopes.lookupLocalSym(SymbolTable.intern(kArenaVar)) ?: return
+        val arena = scopes.lookupLocalSym(SymbolTable.intern(kArenaVar))
+        if (arena == null) {
+            if (cls.structHasLinks) checker.error(loc, "'${cls.prettyName()}' has links: it can only be constructed " +
+                "inside 'Arena.scope'")
+            return
+        }
         if (cls.isInstance()) checker.error(loc,
             "generic scoped classes cannot be constructed in an arena yet")
         else if (cls.structHasRefs) checker.error(loc,

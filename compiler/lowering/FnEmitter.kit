@@ -554,7 +554,10 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
     internal fun emitNullTest(r: String, isNull: IrBlock, notNull: IrBlock) {
         val c = temp(IrPrim.Bool)
         if (isOptionalReg(r)) eUnary(irOp(Opcode.OptIsNone), c, r)
-        else eBinary(irOp(Opcode.Eq, TypeKind.Ref), c, r, nullReg(IrPrim.RefNull))
+        else {
+            val t = regTypes[r]  // a pointer is compared with a null pointer of its type
+            eBinary(irOp(Opcode.Eq, TypeKind.Ref), c, r, nullReg(if (t is IrPtrType) t.orNull() else IrPrim.RefNull))
+        }
         emitBr(c, isNull, notNull)
     }
 

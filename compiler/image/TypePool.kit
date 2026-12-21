@@ -76,6 +76,7 @@ fun typeKey(t: IrType): String = when (t) {
         sb.append("ptr(")
         sb.append(typeKey(t.elem))
         sb.append(')')
+        if (t.nullable) sb.append('?')
         sb.toString()
     }
 }
@@ -188,7 +189,7 @@ class TypePool(private val strings: StringPool) {
             }
             is IrPtrType -> {
                 val elem = type(t.elem)
-                sink.u8(TypeTag.Ptr.code)
+                sink.u8(TypeTag.Ptr.code or nullBit(t.nullable))
                 sink.u32(elem)
             }
         }

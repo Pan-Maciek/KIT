@@ -158,6 +158,8 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
         !p.isPackedField() && !p.isAccessor() && (!p.isVal || (p.owner.isStruct() && !forCall))
 
     internal fun refLocal(reg: String, t: SemType, copy: Boolean): String {
+        // A scoped class local already holds the address.
+        if (out.regType(reg) is IrPtrType) return out.asNonNull(reg)
         var r = reg
         if (copy) {
             r = out.temp(t)

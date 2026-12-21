@@ -53,13 +53,15 @@ fun scopedStructAllowedUses() {
 }
 
 @Test
-fun scopedClassIsHeldByValAndStaysInItsFrame() {
+fun scopedClassStaysInItsFrame() {
     val c = "scoped class C(var x: Int)\n"
-    assertRejects(c + "fun main() { var a = C(1) }", "a scoped class is held by a 'val'")
+    assertRejects(c + "fun main() { var a = C(1) }", "a 'var' cannot hold a scoped class object made in this frame")
+    assertRejects(c + "fun f(p: C) { var a = p\n a = C(1) }\nfun main() {}",
+        "a 'var' cannot hold a scoped class object made in this frame")
     assertRejects(c + "fun f(): C = C(1)\nfun main() {}", "'C' is scoped")
     assertRejects(c + "fun f() = C(1)\nfun main() {}", "'C' is scoped")
     assertRejects(c + "class H(val c: C)\nfun main() {}", "'C' is scoped")
-    assertRejects(c + "fun main() { val a = C(1)\n println(a === a) }", "cannot be applied to a scoped value")
+    assertRejects(c + "fun main() { val a = C(1)\n println(a < a) }", "cannot be applied to a scoped value")
     assertThat(compiles(c + "fun f(a: C) { a.x = 2 }\nfun main() { val a: C = C(1)\n f(a)\n a.x += a.x }")).isTrue()
 }
 
@@ -105,4 +107,49 @@ fun arenaConstructionRules() {
         "generic scoped classes cannot be constructed in an arena yet")
     assertRejects(kArena + "fun main() { val a = Arena(64L)\n a.scope { keep { val n = N(1) } } }",
         "a lambda that constructs in an arena must be passed to a 'scoped' parameter")
+}
+
+private val kLinks = "import kit.memory.Arena\nscoped class N(var v: Int, var next: N?)\nfun run(scoped f: () -> Unit) { f() }\n"
+
+private fun rejectsLink(body: String, message: String) {
+    assertRejects(kLinks + body, message)
+}
+
+private val kRegions = "cannot link these objects: they may be in different regions"
+
+@Test
+fun linksJoinOnlyObjectsOfOneRegion() {
+    rejectsLink("fun f(a: N, b: N) { a.next = b }\nfun main() {}", kRegions)
+    rejectsLink("fun f(a: N, b: N) { var x = a\n x = b\n x.next = x }\nfun main() {}", kRegions)
+    rejectsLink("fun f(a: N, b: N, c: Boolean) { a.next = if (c) a else b }\nfun main() {}", kRegions)
+    // The inner block's object dies first, whichever way the link points.
+    val nested = "fun main() { val ar = Arena(64L)\n ar.scope { val outer = N(1, null)\n ar.scope { val inner = N(2, null)\n "
+    rejectsLink(nested + "outer.next = inner } } }", kRegions)
+    rejectsLink(nested + "inner.next = outer } } }", kRegions)
+    rejectsLink("fun f(p: N, ar: Arena) { ar.scope { p.next = N(1, null) } }\nfun main() {}", kRegions)
+    rejectsLink("fun f(p: N, ar: Arena) { ar.scope { val n = N(1, p) } }\nfun main() {}", kRegions)
+    rejectsLink("fun main() { val ar = Arena(64L)\n ar.scope { val a = N(1, null)\n run { a.next = N(2, null) } } }",
+        kRegions)
+}
+
+@Test
+fun linkedClassesNeedAnArena() {
+    rejectsLink("fun main() { val n = N(1, null) }", "'N' has links: it can only be constructed inside 'Arena.scope'")
+    rejectsLink("scoped class C(var x: Int)\nscoped class H(var c: C)\n" +
+        "fun f(c: C, ar: Arena) { ar.scope { val h = H(c) } }\nfun main() {}", kRegions)
+    rejectsLink("scoped class G<T>(var t: T, var other: N?)\nfun main() {}",
+        "a generic scoped class cannot link to another yet")
+    rejectsLink("class H(val n: N?)\nfun main() {}", "'N?' is scoped")
+    rejectsLink("scoped struct S(val n: N)\nfun main() {}", "'N' is scoped")
+    rejectsLink("fun main() { val ar = Arena(64L)\n ar.scope { var h: N? = null\n run { h = N(1, null) } } }",
+        "a lambda cannot capture the 'var' 'h' of a scoped class")
+}
+
+@Test
+fun linksAllowedUses() {
+    assertThat(compiles(kLinks +
+        "fun walk(head: N): Int { var cur: N? = head.next\n var n = 0\n while (cur != null) { n += cur.v\n cur = cur.next }\n return n }\n" +
+        "fun drop(head: N) { val second = head.next\n if (second != null) head.next = second.next\n head.next = null\n head.next = head }\n" +
+        "fun main() { val ar = Arena(256L)\n ar.scope { var h: N? = null\n for (i in 0..<3) h = N(i, h)\n " +
+        "val first = h!!\n first.next!!.next = first\n drop(first)\n println(walk(first) + (first.next?.v ?: 0)) } }")).isTrue()
 }

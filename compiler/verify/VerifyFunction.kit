@@ -131,6 +131,7 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
 
     if (vc.errors.size() == errorsBefore) checkDefiniteAssignment(vc, fn)
     if (vc.errors.size() == errorsBefore) checkConfinement(vc, fn)
+    if (vc.errors.size() == errorsBefore) checkLinks(vc, fn)
     vc.fn = null
     vc.fnIndex = -1
     vc.block = null
@@ -430,6 +431,7 @@ private fun checkPtrFrom(vc: VerifyContext, fn: ImgFunction, b: ImgBlock, i: Int
     val si = vc.findStruct((t.elem as IrStructType).name)
     if (si < 0) return
     val st = vc.img.structs[si]
+    checkLinksStored(vc, fn, b, i, st)
     if (holdsReference(vc, t.elem, 0)) vc.error("'ptr.from' cannot point at '${st.name}', which holds references")
     if (i >= 2) {
         val call = b.instrs[i - 1]
@@ -442,6 +444,28 @@ private fun checkPtrFrom(vc: VerifyContext, fn: ImgFunction, b: ImgBlock, i: Int
         }
     }
     vc.error("'ptr.from' needs the address 'Arena::reserve' has just returned for at least ${st.size} bytes")
+}
+
+// The memory an arena hands out is not zeroed: the links of a new object are stored before anything else.
+private fun checkLinksStored(vc: VerifyContext, fn: ImgFunction, b: ImgBlock, i: Int, st: ImgStruct) {
+    val ins = b.instrs[i]
+    val stored = HashSet<String>()
+    var k = i + 1
+    for (f in st.fields) {
+        if (f.type !is IrPtrType) continue
+        if (k < b.instrs.size()) {
+            val store = b.instrs[k]
+            if (store.op == Opcode.FieldStore && store.a == ins.dst && store.imm in 0..<fn.members.size()) {
+                stored.add(fn.members[store.imm].field)
+            }
+        }
+        k++
+    }
+    for (f in st.fields) {
+        if (f.type is IrPtrType && f.name !in stored) {
+            vc.error("'ptr.from' must be followed by the stores of the links, '${f.name}' is missing")
+        }
+    }
 }
 
 private fun holdsReference(vc: VerifyContext, t: IrType, depth: Int): Boolean {

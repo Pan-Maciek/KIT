@@ -228,6 +228,7 @@ fun irKnownRef(ctx: ArrayList<IrTypeParam>?, t: IrType): Boolean {
 fun irStorageClass(ctx: ArrayList<IrTypeParam>?, t: IrType): TypeKind {
     if (isIrNonNullStruct(t) || isIrOptionalValue(t)) return TypeKind.Param
     if (t is IrParamType) return if (irKnownRef(ctx, t)) TypeKind.Ref else TypeKind.Param
+    if (t is IrPtrType) return TypeKind.Ref  // one word, moved as a reference is; the GC skips it
     return irAccessKind(irTypeKindOf(t))
 }
 

@@ -773,16 +773,19 @@ fun main() {
 ```
 
 A scoped struct is a value: `var other = s` copies it. A scoped class is a reference to one
-object, and is held by a `val`. Both are declared like structs: fields are `val`/`var`
-constructor parameters, with no body properties or `init`.
+object. Both are declared like structs: fields are `val`/`var` constructor parameters, with no body
+properties or `init`.
 
-They can be a local, a parameter and a method receiver. They cannot be a field, global, result
-(including `constructor fun`), array element, type argument, `T?`, part of a tuple or function
-type, converted to `Any` or a trait, captured by a lambda, compared with `==` or `===`, printed
-directly (call `toString()`), or passed to native code. They have no `equals` or `hashCode`.
+They can be a local, a parameter and a method receiver. They cannot be a global, result
+(including `constructor fun`), array element, type argument, part of a tuple or function type,
+converted to `Any` or a trait, printed directly (call `toString()`), or passed to native code. They
+have no `equals` or `hashCode`. Only a scoped class can be a field (of a scoped class, a
+[link](#arenas)), be `T?`, or be compared: `==` and `===` both test identity. A `var` of a scoped
+class holds parameters, arena objects and what their links lead to, not objects made in the frame.
 
-A function that holds or receives one is compiled by the baseline JIT only, without inlining or
-SSA optimization. `scoped` is contextual, so it remains an ordinary name elsewhere.
+A function that holds a scoped struct, or constructs a scoped object in its frame, is compiled by
+the baseline JIT only, without inlining or SSA optimization. `scoped` is contextual, so it remains
+an ordinary name elsewhere.
 
 ### Scoped parameters
 
@@ -828,12 +831,42 @@ arena.scope {
 }                                 // gone; the next scope reuses the memory
 ```
 
-- The class must hold no references (no `String`, array, class or function fields) and be non-generic.
+- The class must hold no references (no `String`, array, class or function fields) and be
+  non-generic. Links to scoped classes are not references in this sense.
 - `scope` returns nothing: a result leaves through a `var` declared outside. `try` works inside it.
 - A full arena panics with "arena exhausted".
 - Only constructions written in the braces use the arena, including those in lambdas passed on to
   `scoped` parameters. A function called from the block still allocates in its own frame.
-- As before, an object cannot be stored or returned, so nothing can point into the arena afterwards.
+- An object cannot be returned or stored outside the arena, so nothing can point into it afterwards.
+
+**Links.** A field of a scoped class may have the type of a scoped class, such as `Node?`. A class
+with such a field can only be constructed inside `arena.scope { }`.
+
+```kotlin
+scoped class Node(val value: Int, var next: Node?)
+
+fun sum(head: Node?): Int {
+    var cur = head
+    var total = 0
+    while (cur != null) {
+        total += cur.value
+        cur = cur.next
+    }
+    return total
+}
+
+arena.scope {
+    var head: Node? = null
+    for (i in 1..10) head = Node(i, head)
+    println(sum(head))           // 55
+}
+```
+
+A link joins only two objects of the same region, so nothing can point at a shorter-lived object.
+One region is what a single function body or lambda constructs; another is what is reached from
+one parameter. So `a.next = a.next?.next` compiles, but linking two parameters does not, and
+neither does linking an object made in the braces with one from outside them or from a lambda
+nested inside them. A lambda cannot capture a `var` of a scoped class.
 
 ## 9. Objects & enums
 

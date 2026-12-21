@@ -31,7 +31,7 @@ private fun addWidthCell(mod: IrModule, added: HashSet<String>, name: String, t:
 
 // The type of the address of a `t` in storage: a scoped class is reached by `ptr`.
 internal fun byrefIr(t: SemType): IrType =
-    if (t.isScopedClass()) IrPtrType(irInnerType(t)) else IrByrefType(irTypeOf(t))
+    if (t.isScopedClass()) IrPtrType(irInnerType(t), false) else IrByrefType(irTypeOf(t))
 
 // The op taking that address of a register.
 internal fun addrOp(t: SemType): IrOpInfo = irOp(if (t.isScopedClass()) Opcode.PtrLocal else Opcode.RefLocal)
@@ -216,7 +216,8 @@ fun lowerProgram(program: Program): IrModule {
         if (!reach.has(fn) || !(if (own != null) program.emits(own) else program.emits(fn.fileId))) continue
         if (fn.isAbstract) continue
         // An immortal class is never constructed: its initializer is lowered above.
-        if (fn.isCtor && (own!!.isEnum || own.isObject() || own.decl.isPacked)) continue
+        // Nor a linked one by a call: the arena path stores its fields inline.
+        if (fn.isCtor && (own!!.isEnum || own.isObject() || own.decl.isPacked || own.structHasLinks)) continue
         if (fn.isExternal) {
             val decl = fn.decl!!
             val ef = IrFunction(fn.irName, irTypeOf(fn.ret!!), decl.bindingKind)

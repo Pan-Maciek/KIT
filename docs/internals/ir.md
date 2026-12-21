@@ -479,7 +479,17 @@ function may return one by value: its constructor does.
 `field.store.T` accept it in place of an object reference, with no header offset and no write
 barrier. `%p = ptr.from %address` makes a pointer of an arena address: the verifier takes it only
 straight after `const.i64 %n, N` and `%address = call [std]Arena::reserve(%arena, %n)`, with `N` at
-least the size of a struct that holds no references. A struct, optional or nested struct field is reached through `ref.field`, which gives a byref.
+least the size of a struct that holds no references, followed at once by the stores of its links.
+A struct, optional or nested struct field is reached through `ref.field`, which gives a byref.
+
+`ptr<struct<S>>?` may be null: it takes `const.null`, `nonnull` removes the `?`, and `eq.ref` and
+`ne.ref` compare two pointers to one struct. A scoped struct may have `ptr` fields, called links,
+read and written by `field.load.ref` and `field.store.ref`. Such a struct is reached only by `ptr`:
+no register, byref or field holds its value, so its objects live in arenas. A link may only join
+objects of one region. The verifier follows the region of every `ptr` register (constructed here by
+`ptr.from`, or reached from one parameter or one capture) and rejects a `field.store` of a non-null
+pointer unless both sides are in the same single region, so what is loaded through a link is in its
+object's region.
 Like a byref, a pointer cannot be stored, returned or used as a type argument, and must be
 written before it is read. A closure may capture one if the closure cannot outlive the frame: a
 function and a virtual method list their `scoped` parameters, and the verifier only lets such a

@@ -41,6 +41,11 @@ fun runClosures(s: Suite) {
     pointerWholeStructLoad(s)
     pointerReturn(s)
     pointerClassField(s)
+    linkWithinARegion(s)
+    linkAcrossRegions(s)
+    linkToAFrameObject(s)
+    linkedStructInARegister(s)
+    linkByByref(s)
     pointerArray(s)
     pointerReadBeforeWrite(s)
     structsByrefReadBeforeWrite(s)
@@ -395,6 +400,77 @@ private fun pointerClassField(s: Suite) {
     val c = addClass(m, "C", "")
     addField(c, "p", "ptr<struct<P>>")
     s.rejects("closures.pointerClassField", "has type ptr<struct<P>>", m)
+}
+
+// `N` is a scoped class with a link to another.
+private fun clStructN(m: IrModule) {
+    val n = IrStruct("N", 16, 8)
+    n.scoped = true
+    n.fields.add(IrStructField("next", ty("ptr<struct<N>>?"), 0))
+    n.fields.add(IrStructField("v", IrPrim.I32, 8))
+    m.structs.add(n)
+}
+
+private fun storeNext(obj: String, value: String): IrInstr =
+    IrFieldStore(irOpInfo("field.store.ref"), obj, IrMemberRef("N", "next"), value)
+
+// What is read through a link is in its object's region, so links may be changed within one.
+private fun linkWithinARegion(s: Suite) {
+    val m = IrModule()
+    clStructN(m)
+    val e = addBlock(addFun(m, "f", "void", "a:ptr<struct<N>>", "b:ptr<struct<N>>?; z:ptr<struct<N>>?"), "entry")
+    e.add(fieldLoad("b", "field.load.ref", "a", "N", "next"))
+    e.add(storeNext("a", "b"))
+    e.add(storeNext("a", "a"))
+    e.add(IrNullary("z", irOpInfo("const.null")))
+    e.add(storeNext("a", "z"))
+    e.add(retVoid())
+    s.accepts("closures.linkWithinARegion", m)
+}
+
+private fun linkAcrossRegions(s: Suite) {
+    val m = IrModule()
+    clStructN(m)
+    val f = addFun(m, "f", "void", "a:ptr<struct<N>>; b:ptr<struct<N>>", "x:ptr<struct<N>>")
+    val e = addBlock(f, "entry")
+    e.add(mov("x", "b"))
+    e.add(IrJmp("store"))
+    val store = addBlock(f, "store")
+    store.add(storeNext("a", "x"))
+    store.add(retVoid())
+    s.rejects("closures.linkAcrossRegions", "different regions", m)
+}
+
+private fun linkToAFrameObject(s: Suite) {
+    val m = IrModule()
+    clStructN(m)
+    clStructP(m)
+    val outer = IrStruct("H", 8, 8)
+    outer.scoped = true
+    outer.fields.add(IrStructField("p", ty("ptr<struct<P>>"), 0))
+    m.structs.add(outer)
+    val e = addBlock(addFun(m, "f", "void", "h:ptr<struct<H>>; v:struct<P>", "p:ptr<struct<P>>"), "entry")
+    e.add(IrUnary("p", irOpInfo("ptr.local"), "v"))
+    e.add(IrFieldStore(irOpInfo("field.store.ref"), "h", IrMemberRef("H", "p"), "p"))
+    e.add(retVoid())
+    s.rejects("closures.linkToAFrameObject", "different regions", m)
+}
+
+private fun linkedStructInARegister(s: Suite) {
+    val m = IrModule()
+    clStructN(m)
+    val e = addBlock(addFun(m, "f", "void", "", "v:struct<N>"), "entry")
+    e.add(retVoid())
+    s.rejects("closures.linkedStructInARegister", "only a 'ptr' reaches", m)
+}
+
+private fun linkByByref(s: Suite) {
+    val m = IrModule()
+    clStructN(m)
+    val e = addBlock(addFun(m, "f", "void", "a:ptr<struct<N>>", "r:byref<i32>"), "entry")
+    e.add(IrFieldOp("r", irOpInfo("ref.field"), "a", IrMemberRef("N", "next")))
+    e.add(retVoid())
+    s.rejects("closures.linkByByref", "is a link", m)
 }
 
 private fun pointerArray(s: Suite) {

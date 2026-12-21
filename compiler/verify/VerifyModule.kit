@@ -379,6 +379,11 @@ private fun verifyStruct(vc: VerifyContext, st: ImgStruct) {
             fsize = 8uL
             if (f.offset % 8u != 0u)
                 vc.error("$what is a reference at offset ${f.offset}, which is not a multiple of 8")
+        } else if (ft is IrPtrType && st.kind == RegionStructKind.Scoped) {  // a link, in an arena only
+            checkTypeWf(vc, ft, what)
+            fsize = 8uL
+            if (f.offset % 8u != 0u)
+                vc.error("$what is a link at offset ${f.offset}, which is not a multiple of 8")
         } else {
             vc.error(
                 "$what has type ${ft.render()}, only primitives, references and structs are allowed"

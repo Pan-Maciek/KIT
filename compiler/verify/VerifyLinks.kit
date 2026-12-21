@@ -1,0 +1,133 @@
+// A struct with a `ptr` field (a link) lives only in an arena. A link may join only two objects of the
+// same region, so what is loaded through one is in that region too, and nothing can point at a
+// shorter-lived object. The dataflow follows which regions the object of each `ptr` register may be in.
+
+import kit.collection.*
+import kit.core.*
+
+// Whether struct type `name` has a link field.
+fun isLinkedStruct(vc: VerifyContext, t: IrType): Boolean {
+    if (t !is IrStructType) return false
+    val si = vc.findStruct(t.name)
+    if (si < 0) return false
+    for (f in vc.img.structs[si].fields) if (f.type is IrPtrType) return true
+    return false
+}
+
+// The regions a function can tell apart: one per `ptr` parameter and capture (the caller's, unrelated to
+// each other), then these.
+private class Regions(val params: Int, captures: Int) {
+    val arena = params + captures  // constructed here by `ptr.from`: all of one invocation last as long
+    val frame = arena + 1
+    val unknown = arena + 2
+    val count = arena + 3
+
+    fun capture(i: Int): Int = params + i
+}
+
+private fun isPtrReg(fn: ImgFunction, r: Int): Boolean = r in 0..<fn.regs.size() && fn.regs[r].type is IrPtrType
+
+private fun storesLinks(fn: ImgFunction): Boolean {
+    for (b in fn.blocks) for (ins in b.instrs) if (ins.op == Opcode.FieldStore && isPtrReg(fn, ins.c)) return true
+    return false
+}
+
+private fun copyState(from: ArrayList<BitSet>): ArrayList<BitSet> {
+    val out = ArrayList<BitSet>()
+    for (bits in from) out.add(bits.copy())
+    return out
+}
+
+// Adds `from` to `into`; true if that changed it.
+private fun joinState(into: ArrayList<BitSet>, from: ArrayList<BitSet>): Boolean {
+    var changed = false
+    for (r in 0..<from.size()) for (i in 0..<from[r].capacity) if (i in from[r] && into[r].set(i)) changed = true
+    return changed
+}
+
+private fun linkStep(fn: ImgFunction, regions: Regions, ins: ImgInstr, state: ArrayList<BitSet>) {
+    if (ins.dst == kImgNoReg || !isPtrReg(fn, ins.dst)) return
+    val dst = state[ins.dst]
+    // The value moves, or is what a link in the operand's region leads to.
+    if (ins.op == Opcode.Mov || ins.op == Opcode.NonNull || ins.op == Opcode.FieldLoad) {
+        if (isPtrReg(fn, ins.a)) {
+            if (ins.a != ins.dst) dst.copyFrom(state[ins.a])
+            return
+        }
+    }
+    dst.clearAll()
+    when (ins.op) {
+        Opcode.ConstNull, Opcode.Default -> {}
+        Opcode.PtrFrom -> dst.set(regions.arena)
+        Opcode.PtrLocal -> dst.set(regions.frame)
+        Opcode.ClosureCap -> dst.set(regions.capture(ins.imm))
+        else -> dst.set(regions.unknown)
+    }
+}
+
+// `obj.link = value`: unless `value` is null, both must be in the same single region. A frame object is
+// never linked: its storage is reused by the next construction.
+private fun checkLinkStore(vc: VerifyContext, regions: Regions, ins: ImgInstr, state: ArrayList<BitSet>) {
+    val value = state[ins.c]
+    var nonNull = false
+    var count = 0
+    for (i in 0..<regions.count) {
+        if (i in value) nonNull = true
+        if (i in value || i in state[ins.a]) count++
+    }
+    if (nonNull && (count != 1 || regions.frame in value || regions.unknown in value)) {
+        vc.error("'field.store' links objects that may be in different regions")
+    }
+}
+
+internal fun checkLinks(vc: VerifyContext, fn: ImgFunction) {
+    if (!storesLinks(fn)) return
+    val nregs = fn.regs.size()
+    val regions = Regions(fn.numParams, fn.captures.size())
+
+    val entry = ArrayList<BitSet>()
+    for (r in 0..<nregs) entry.add(BitSet(regions.count))
+    for (i in 0..<fn.numParams) if (isPtrReg(fn, i)) entry[i].set(i)
+
+    val nblocks = fn.blocks.size()
+    val inStates = ArrayList<ArrayList<BitSet>>()
+    inStates.add(entry)
+    for (b in 1..<nblocks) {
+        val s = ArrayList<BitSet>()
+        for (r in 0..<nregs) s.add(BitSet(regions.count))
+        inStates.add(s)
+    }
+    val succ = ArrayList<Int>()
+    var changed = true
+    while (changed) {
+        changed = false
+        for (bi in 0..<nblocks) {
+            val state = copyState(inStates[bi])
+            // A handler may be entered after any instruction of a block it covers.
+            val anywhere = copyState(state)
+            for (ins in fn.blocks[bi].instrs) {
+                linkStep(fn, regions, ins, state)
+                joinState(anywhere, state)
+            }
+            collectSuccessors(fn, fn.blocks[bi], succ)
+            for (s in succ) if (joinState(inStates[s], state)) changed = true
+            for (h in fn.handlers) {
+                if (bi >= h.startBlock && bi < h.endBlock && joinState(inStates[h.handlerBlock], anywhere)) changed = true
+            }
+        }
+    }
+
+    for (bi in 0..<nblocks) {
+        val state = copyState(inStates[bi])
+        vc.block = fn.blocks[bi]
+        for (ins in fn.blocks[bi].instrs) {
+            vc.instr = ins
+            if (ins.op == Opcode.FieldStore && isPtrReg(fn, ins.c) && isPtrReg(fn, ins.a)) {
+                checkLinkStore(vc, regions, ins, state)
+            }
+            linkStep(fn, regions, ins, state)
+        }
+    }
+    vc.block = null
+    vc.instr = null
+}

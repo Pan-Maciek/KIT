@@ -33,6 +33,7 @@ class BodyChecker {
     internal lateinit var assign: AssignChecker
     internal lateinit var branches: BranchChecker
     internal lateinit var stmts: StmtChecker
+    internal lateinit var links: LinkRules
     private var inferDepth = 0
 
     constructor fun new(checker: Checker): BodyChecker {
@@ -48,6 +49,7 @@ class BodyChecker {
             overloadReturns = OverloadReturnCheck(checker, overloads)
         }
         b.names = NameChecker(b)
+        b.links = LinkRules(checker, b.scopes)
         b.exprs = ExprChecker(b)
         b.operators = OperatorChecker(b)
         b.calls = CallChecker(b)

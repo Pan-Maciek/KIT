@@ -86,6 +86,7 @@ class Checker {
         finishInstances(body)
         errorChecks.finish()
         body.checkOverloadReturns()
+        body.links.verify()
         for (n in scopedUses) if (!n.scopedUseAllowed) error(n.loc,
             "'${n.name.text()}' is 'scoped': it can only be called or passed to a 'scoped' parameter")
         for (l in body.scopes.scopedLambdas) if (!l.nonEscaping) error(l.loc, if (l.scopedCapture == kArenaVar)

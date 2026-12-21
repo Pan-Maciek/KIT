@@ -19,7 +19,7 @@ private fun receiverOf(e: Expr): Expr = when (e) {
 }
 
 internal fun isPlainNullableRef(e: Expr): Boolean =
-    e.type.nullable && e.type.isRef() && !e.type.isKind(SemTypeKind.Null) && !isSafeAccess(e)
+    e.type.nullable && (e.type.isRef() || e.type.isScopedClass()) && !e.type.isKind(SemTypeKind.Null) && !isSafeAccess(e)
 
 // Reading through a receiver, and what to do when it is null.
 internal class AccessLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
@@ -160,6 +160,7 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
         out.switchTo(onNull)
         if (!dst.isEmpty()) {
             if (out.isOptionalReg(dst)) out.emit(IrNullary(dst, irOp(Opcode.OptNone)))
+            else if (out.regType(dst) is IrPtrType) out.emit(IrNullary(dst, irOp(Opcode.ConstNull)))
             else out.eConst(dst, e.type, 0L)
         }
         out.emitJmp(end)

@@ -537,10 +537,18 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             }
             val pnames = HashSet<String>()
             for (param in decl.params) {
-                var t = checker.typeRes.resolveType(param.typeNode)
+                // A scoped class's field may link to an object in the same arena.
+                var t = if (decl.isReference && param.kind != CtorParamKind.Plain)
+                            checker.typeRes.resolveLinkType(param.typeNode)
+                        else checker.typeRes.resolveType(param.typeNode)
                 if (t.isUnit() || t.isNothing()) {
                     checker.error(param.typeNode.loc, "parameters of type ${t.name()} are not supported")
                     t = tc.errorT
+                }
+                if (t.isScopedClass()) {
+                    if (!decl.typeParams.isEmpty())
+                        checker.error(param.typeNode.loc, "a generic scoped class cannot link to another yet")
+                    c.structHasLinks = true
                 }
                 if (param.name in pnames) checker.error(param.loc, "conflicting declarations: parameter " +
                     "'${param.name}' is already declared")

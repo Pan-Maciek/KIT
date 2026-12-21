@@ -284,7 +284,8 @@ inline uint32_t storage_size(Type t) {
     case TypeKind::I64:
     case TypeKind::U64:
     case TypeKind::F64:
-    case TypeKind::Ref: return 8;
+    case TypeKind::Ref:
+    case TypeKind::Ptr: return 8;  // an arena or frame address, never traced
     case TypeKind::I32:
     case TypeKind::U32:
     case TypeKind::Char: return 4;
@@ -297,7 +298,6 @@ inline uint32_t storage_size(Type t) {
     case TypeKind::Param: break;  // open types have no size (instantiate first)
     case TypeKind::Struct:        // sized by the module's StructInfo (TypeTable)
     case TypeKind::Byref: break;  // never stored in objects
-    case TypeKind::Ptr: break;
   }
   return 0;
 }

@@ -15,6 +15,11 @@ class BinaryOpTypeRules(val checker: Checker) {
         val p = poisonedPair(lt, rt)
         if (p != null) return p
 
+        // Two objects of a scoped class compare by identity.
+        if (b.op.isEquality() && (lt.isScopedClass() || rt.isScopedClass()) &&
+            (lt.isKind(SemTypeKind.Null) || rt.isKind(SemTypeKind.Null) || tc.nonNull(lt) === tc.nonNull(rt))) {
+            return tc.boolT
+        }
         if (lt.isScoped() || rt.isScoped()) {
             checker.error(b.loc, "operator '${b.op.text}' cannot be applied to a scoped value")
             return tc.errorT

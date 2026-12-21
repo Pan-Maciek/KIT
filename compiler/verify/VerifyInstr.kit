@@ -28,6 +28,8 @@ private fun checkTyped(vc: VerifyContext, r: Int, want: IrType, role: String): B
     return true
 }
 
+private fun isPtrRegister(vc: VerifyContext, r: Int): Boolean = r in 0..<vc.fn!!.regs.size() && regType(vc, r) is IrPtrType
+
 // A destination accepts a subtype of its own register type.
 private fun checkDest(vc: VerifyContext, r: Int, want: IrType, role: String): Boolean {
     if (!checkReg(vc, r, role)) return false
@@ -179,17 +181,19 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
                 if (checkReg(vc, ins.dst, "destination") && regType(vc, ins.dst) is IrByrefType) {
                     vc.error("a byref has no default value")
                 }
-                if (ins.dst in 0..<vc.fn!!.regs.size() && regType(vc, ins.dst) is IrPtrType) {
+                if (ins.dst in 0..<vc.fn!!.regs.size() && regType(vc, ins.dst) is IrPtrType &&
+                    !regType(vc, ins.dst).isNullable()) {
                     vc.error("a pointer has no default value")
                 }
                 checkNoImm(vc, ins)
                 if (ins.imm != 0) vc.error("'default' takes no operand")
                 return
             }
-            checkKind(vc, ins.dst, info.result, "destination", true)
+            val nullPtr = ins.op == Opcode.ConstNull && isPtrRegister(vc, ins.dst)
+            if (!nullPtr) checkKind(vc, ins.dst, info.result, "destination", true)
             if (ins.op == Opcode.ConstNull && ins.dst in 0..<fn.regs.size()) {
                 val dt = regType(vc, ins.dst)
-                if (irKnownRef(vc.ctx, dt) && !dt.isNullable()) {
+                if ((irKnownRef(vc.ctx, dt) || dt is IrPtrType) && !dt.isNullable()) {
                     vc.error("const.null into non-null register %${fn.regs[ins.dst].name} of type ${dt.render()}")
                 }
             }
@@ -208,6 +212,10 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
         }
         Shape.Unary -> {
             checkNoImm(vc, ins)
+            if (ins.op == Opcode.NonNull && isPtrRegister(vc, ins.a)) {
+                checkDest(vc, ins.dst, regType(vc, ins.a).nonNull(), "destination")
+                return
+            }
             var skipDstKind = false
             if (ins.op == Opcode.NonNull && ins.dst in 0..<fn.regs.size() &&
                 ins.a in 0..<fn.regs.size()) {
@@ -222,6 +230,16 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
             }
         }
         Shape.Binary, Shape.Store -> {
+            // Identity of two objects.
+            if (info.a == TypeKind.Ref && info.b == TypeKind.Ref && (ins.op == Opcode.Eq || ins.op == Opcode.Ne) &&
+                !ins.immB && (isPtrRegister(vc, ins.a) || isPtrRegister(vc, ins.b))) {
+                checkKind(vc, ins.dst, info.result, "destination", true)
+                if (!isPtrRegister(vc, ins.a) || !isPtrRegister(vc, ins.b) ||
+                    regType(vc, ins.a).nonNull() != regType(vc, ins.b).nonNull()) {
+                    vc.error("'${info.name}' compares pointers to the same struct")
+                }
+                return
+            }
             if (shape == Shape.Binary) {
                 if (ins.op != Opcode.ArrayLoad && ins.op != Opcode.FieldArrayLoad) {
                     checkKind(vc, ins.dst, info.result, "destination", true)
@@ -400,7 +418,7 @@ private fun verifyRefOp(vc: VerifyContext, ins: ImgInstr) {
                 vc.error("'ptr.local' needs a struct register, got ${at.render()}")
                 return
             }
-            checkDest(vc, ins.dst, IrPtrType(at), "destination")
+            checkDest(vc, ins.dst, IrPtrType(at, false), "destination")
         }
         Opcode.RefElem, Opcode.RefView -> {
             if (ins.a !in 0..<fn.regs.size() || regType(vc, ins.a) !is IrRefType) return
@@ -584,10 +602,10 @@ private fun verifyStructField(vc: VerifyContext, ins: ImgInstr, mr: ImgMember, s
     val args = ArrayList<IrType>()
     for (a in mr.typeArgs) args.add(irUnwrapRef(a))
     val self = IrStructType(IrQualName(st.name, args).render(), false)
-    if (!checkTypeWf(vc, self, "field reference")) return
+    if (!checkTypeWf(vc, IrPtrType(self, false), "field reference")) return
     val obj = if (ins.a in 0..<vc.fn!!.regs.size()) regType(vc, ins.a) else null
     if (obj is IrPtrType) {
-        if (obj.elem != self) {
+        if (obj.elem != self || obj.nullable) {
             vc.error("object operand has type ${obj.render()}, expected ptr<${self.render()}>")
             return
         }
@@ -606,7 +624,8 @@ private fun verifyStructField(vc: VerifyContext, ins: ImgInstr, mr: ImgMember, s
         return
     }
     if (ins.op == Opcode.RefField) {
-        checkByrefDst(vc, ins.dst, ft)
+        if (ft is IrPtrType) vc.error("field ${st.name}.${f.name} is a link: use 'field.load' and 'field.store'")
+        else checkByrefDst(vc, ins.dst, ft)
         return
     }
     val what = "field ${st.name}.${f.name}"

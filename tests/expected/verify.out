@@ -479,6 +479,16 @@ function 'f', block 'entry', `%p = field.load.t %o, Outer::p`: field Outer.p has
 function 'f': a function cannot return a pointer
 == closures.pointerClassField
 field C.p has type ptr<struct<P>>
+== closures.linkWithinARegion
+ok
+== closures.linkAcrossRegions
+function 'f', block 'store', `field.store.ref %a, N::next, %x`: 'field.store' links objects that may be in different regions
+== closures.linkToAFrameObject
+function 'f', block 'entry', `field.store.ref %h, H::p, %p`: 'field.store' links objects that may be in different regions
+== closures.linkedStructInARegister
+function 'f': register %v has type struct<N>, which is a struct with links, which only a 'ptr' reaches
+== closures.linkByByref
+function 'f', block 'entry', `%r = ref.field %a, N::next`: field N.next is a link: use 'field.load' and 'field.store'
 == closures.pointerArray
 function 'f': register %a has type ref<Array<ptr<struct<P>>>>, which is an array of pointers
 == closures.pointerReadBeforeWrite

@@ -50,6 +50,9 @@ class VarSym(
     var isRef = false
     // A `scoped` parameter: it can only be called or passed to another one.
     var isScopedParam = false
+    // A local of a scoped class type: the body that declares it (`FnState.id`) and every value it is given.
+    var linkBody: FnState? = null
+    var linkDefs: ArrayList<Expr>? = null
     override fun hashCode(): ULong = id.toULong()
 }
 
@@ -340,6 +343,8 @@ class ClassSym(
     var structAlign = 1
     // The struct holds references (in its own fields or nested structs), so the GC scans it.
     var structHasRefs = false
+    // A `scoped class` with a field that links to a scoped class object: only an arena can hold it.
+    var structHasLinks = false
     // The struct holds constrained integers (in its own fields or nested structs), so no bytes may be
     // reinterpreted as it.
     var structHasWidths = false

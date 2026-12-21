@@ -1,4 +1,5 @@
-// `Arena.scope { }`: objects of a `scoped class` written in the braces live in the arena.
+// `Arena.scope { }`: objects of a `scoped class` written in the braces live in the arena, where they can link
+// to each other.
 
 import kit.collection.*
 import kit.core.*
@@ -105,4 +106,97 @@ fun arenasAreCollected() {
         val arena = Arena(1L shl 20)
         arena.scope { assertThat(ArenaCell(i).value).isEqualTo(i) }
     }
+}
+
+private scoped class ArenaLink(var value: Int, var next: ArenaLink?, var spot: ArenaSpot)
+
+private scoped class ArenaPair(val left: ArenaLink, var right: ArenaLink?)
+
+private fun arenaSum(head: ArenaLink?): Int {
+    var cur = head
+    var total = 0
+    while (cur != null) {
+        total += cur.value
+        cur = cur.next
+    }
+    return total
+}
+
+private fun arenaCount(n: ArenaLink?): Int = if (n == null) 0 else 1 + arenaCount(n.next)
+
+// Both links and the values read through them are in the caller's region of `head`.
+private fun arenaReverse(head: ArenaLink): Int {
+    var prev: ArenaLink? = null
+    var cur: ArenaLink? = head
+    while (cur != null) {
+        val next = cur.next
+        cur.next = prev
+        prev = cur
+        cur = next
+    }
+    return prev!!.value
+}
+
+@Test
+fun arenaObjectsLink() {
+    val arena = Arena(1L shl 16)
+    for (round in 0..<200) {
+        arena.scope {
+            var head: ArenaLink? = null
+            for (i in 1..50) head = ArenaLink(i, head, ArenaSpot(5, 6))
+            assertThat(arenaSum(head)).isEqualTo(1275)
+            assertThat(arenaCount(head)).isEqualTo(50)
+            val first = head!!
+            assertThat(first.next?.value).isEqualTo(49)
+            assertThat(first.next?.next?.value ?: 0).isEqualTo(48)
+            assertThat(first.spot.x + first.spot.y).isEqualTo(11)
+            assertThat(first.next!!.next === first.next?.next).isTrue()
+            assertThat(first == first.next).isFalse()
+            assertThat(first != first.next).isTrue()
+            assertThat(first.next == null).isFalse()
+            first.next!!.next = null
+            assertThat(arenaSum(first)).isEqualTo(99)
+            assertThat(arenaReverse(first)).isEqualTo(49)
+            assertThat(first.next == null).isTrue()
+        }
+    }
+    assertThat(arena.used).isEqualTo(0L)
+}
+
+@Test
+fun arenaLinksFormAnyShape() {
+    val arena = Arena(1024L)
+    arena.scope {
+        val tail = ArenaLink(0, null, ArenaSpot(1, 1))
+        var last = tail
+        for (i in 1..5) {
+            val n = ArenaLink(i, null, ArenaSpot(0, 0))
+            last.next = n
+            last = n
+        }
+        assertThat(arenaSum(tail)).isEqualTo(15)
+        last.next = tail
+        assertThat(last.next == tail).isTrue()
+        assertThat(tail.spot.x).isEqualTo(1)
+        val pair = ArenaPair(tail, null)
+        pair.right = pair.left.next
+        assertThat(pair.right!!.value).isEqualTo(1)
+        val either = if (pair.right != null) pair.left else last
+        either.next = either
+        assertThat(tail.next === tail).isTrue()
+    }
+}
+
+private fun arenaKind(n: ArenaCell?, other: ArenaCell): Int = when (n) {
+    null -> 0
+    other -> 1
+    else -> 2
+}
+
+@Test
+fun whenTestsIdentity() {
+    val cell = ArenaCell(1)
+    assertThat(arenaKind(null, cell)).isEqualTo(0)
+    assertThat(arenaKind(cell, cell)).isEqualTo(1)
+    assertThat(arenaKind(ArenaCell(1), cell)).isEqualTo(2)
 }

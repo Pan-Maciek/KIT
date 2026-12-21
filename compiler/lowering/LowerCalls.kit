@@ -201,14 +201,31 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
     ) {
         val c = ctor.owner!!
         val values = lowerer.lowerArgs(args, ctor)
+        val params = c.decl.params
+        // A link is stored as soon as the object exists, so nothing comes between: convert the value first.
+        for (i in 0..<params.size()) {
+            val t = c.propNamed(params[i].name)!!.type!!
+            if (t.isScopedClass()) values[i] = out.coerce(values[i], irTypeOf(t))
+        }
         val reserve = (prog.types.nonNull(arenaType) as ClassType).cls.methodNamed("reserve")!!
         val size = out.temp(IrPrim.I64)
         val address = out.temp(IrPrim.I64)
-        val at = if (dst.isEmpty()) out.temp(irTypeOf(c.type)) else dst
+        // `dst` may be a `C?`, and the new object is stored into first.
+        val at = if (!dst.isEmpty() && out.regType(dst) == irTypeOf(c.type)) dst else out.temp(irTypeOf(c.type))
         out.emit(IrConst(size, irOp(Opcode.ConstI64), IrIntImm(c.structSize.toLong())))
         out.emit(IrCall(address, irOp(Opcode.Call), irCallTarget(reserve), IrArgs.of(arena, size)).withSite(out.site()))
         out.eUnary(irOp(Opcode.PtrFrom), at, address)
+        storeFields(at, c, values, true)
+        storeFields(at, c, values, false)
+        if (!dst.isEmpty() && at != dst) out.eMov(dst, at)
+    }
+
+    // Stores the constructor's values into the fields that are links, or into the others.
+    private fun storeFields(at: String, c: ClassSym, values: ArrayList<String>, links: Boolean) {
         val params = c.decl.params
-        for (i in 0..<params.size()) lowerer.places.emitFieldStore(at, c.propNamed(params[i].name)!!, values[i])
+        for (i in 0..<params.size()) {
+            val p = c.propNamed(params[i].name)!!
+            if (p.type!!.isScopedClass() == links) lowerer.places.emitFieldStore(at, p, values[i])
+        }
     }
 }

@@ -169,7 +169,9 @@ struct Type {
   // Values that do not fit one register slot (docs/internals/ir.md "Structs").
   constexpr bool is_wide() const { return is_struct() || is_byref() || is_opt_value(); }
   // A nullable primitive or struct.
-  constexpr bool is_opt_value() const { return nullable && kind != TypeKind::Ref && kind != TypeKind::Param; }
+  constexpr bool is_opt_value() const {
+    return nullable && kind != TypeKind::Ref && kind != TypeKind::Param && kind != TypeKind::Ptr;
+  }
   constexpr bool is_untyped_ref() const { return kind == TypeKind::Ref && ref_type == nullptr; }
   constexpr bool is_nullable() const { return nullable; }
   // Types a register / parameter / return value may have.
@@ -180,7 +182,7 @@ struct Type {
   // The same type with the given nullability (no-op for void and byrefs).
   constexpr Type with_nullable(bool n) const {
     Type t = *this;
-    if (t.kind != TypeKind::Void && t.kind != TypeKind::Byref && t.kind != TypeKind::Ptr) t.nullable = n;
+    if (t.kind != TypeKind::Void && t.kind != TypeKind::Byref) t.nullable = n;
     return t;
   }
   constexpr Type non_null() const { return with_nullable(false); }
@@ -312,7 +314,7 @@ bool is_reserved_type_name(std::string_view name);
 // nullability) are invariant.
 inline bool is_assignable(Type from, Type to) {
   if (from.kind != to.kind) return !from.is_opt_value() && !to.is_opt_value() && widens(from.kind, to.kind);
-  if (from == to || (to.is_nullable() && (to.is_ref() || to.is_param()) && from.or_null() == to)) return true;
+  if (from == to || (to.is_nullable() && (to.is_ref() || to.is_param() || to.is_ptr()) && from.or_null() == to)) return true;
   return to.is_array() && to.array_kind() == ArrayKind::ReadOnly && from.is_array() &&
          from.element() == to.element() && (to.is_nullable() || !from.is_nullable());
 }

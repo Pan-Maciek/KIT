@@ -145,18 +145,28 @@ fun wfError(vc: VerifyContext, t: IrType): String? {
         return null
     }
     if (t is IrStructType) {
-        val si = vc.findStruct(t.name)
-        if (si < 0) return "names an unknown struct"
-        val st = vc.img.structs[si]
-        if (t.nullable && st.kind == RegionStructKind.Scoped) return "is an optional scoped struct"
-        val args = irStructTypeArgs(t)
-        if (args.size() != st.typeParams.size()) {
-            return "names struct '${st.name}' with ${args.size()} type argument(s), it takes ${st.typeParams.size()}"
-        }
-        val ae = wfTypeArgsError(vc, args)
-        if (ae != null) return ae
-        return null
+        if (isLinkedStruct(vc, t)) return "is a struct with links, which only a 'ptr' reaches"
+        return structWfError(vc, t)
     }
+    return wfOtherError(vc, t)
+}
+
+// What is wrong with struct type `t`, but for where it may be used.
+private fun structWfError(vc: VerifyContext, t: IrStructType): String? {
+    val si = vc.findStruct(t.name)
+    if (si < 0) return "names an unknown struct"
+    val st = vc.img.structs[si]
+    if (t.nullable && st.kind == RegionStructKind.Scoped) return "is an optional scoped struct"
+    val args = irStructTypeArgs(t)
+    if (args.size() != st.typeParams.size()) {
+        return "names struct '${st.name}' with ${args.size()} type argument(s), it takes ${st.typeParams.size()}"
+    }
+    val ae = wfTypeArgsError(vc, args)
+    if (ae != null) return ae
+    return null
+}
+
+private fun wfOtherError(vc: VerifyContext, t: IrType): String? {
     if (t is IrByrefType) {
         val e = t.elem
         if (!(e is IrStructType) && !isIrOptionalValue(e) && !verifyIsStructFieldType(e) &&
@@ -166,8 +176,9 @@ fun wfError(vc: VerifyContext, t: IrType): String? {
         return wfError(vc, e)
     }
     if (t is IrPtrType) {
-        if (!isIrNonNullStruct(t.elem)) return "points at a type that is not a struct"
-        return wfError(vc, t.elem)
+        val elem = t.elem
+        if (elem !is IrStructType || elem.nullable) return "points at a type that is not a struct"
+        return structWfError(vc, elem)
     }
     if (isIrArray(t)) {
         val elem = irArrayElem(t)

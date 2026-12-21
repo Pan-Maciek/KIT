@@ -456,7 +456,7 @@ class FnLowerer {
 
     private fun lowerHere(e: Expr, wantIr: IrType): String {
         if (e.type.isKind(SemTypeKind.Null) &&
-            (wantIr is IrRefType || wantIr.isParam() || wantIr.isOptional())) {
+            (wantIr is IrRefType || wantIr is IrPtrType || wantIr.isParam() || wantIr.isOptional())) {
             if (e is NullLitExpr) return out.nullReg(wantIr)
             val t = out.temp(wantIr)
             gen(e, t)

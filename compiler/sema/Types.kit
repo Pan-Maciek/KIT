@@ -74,17 +74,17 @@ sealed trait SemType {
         return c is StructType && c.cls.decl.scopedLoc != null
     }
 
-    // A `scoped class`: a StructType whose values are references to the object in a frame.
+    // A `scoped class`, or `C?` of one: a StructType whose values are references to the object.
     final fun isScopedClass(): Boolean {
         val c = this
-        return c is StructType && !c.nullable && c.cls.decl.isReference
+        return c is StructType && c.cls.decl.isReference
     }
 
     // A type that would store a scoped value elsewhere: an optional, array or function type over one.
     // (Type arguments are checked where generics are instantiated.)
     final fun embedsScoped(): Boolean {
         val c = this
-        if (c is StructType) return c.nullable && c.isScoped()
+        if (c is StructType) return c.nullable && c.isScoped() && !c.isScopedClass()
         if (c is ArrayType) return c.elem.isScoped() || c.elem.embedsScoped()
         if (c is FuncType) {
             for (p in c.params) if (p.isScoped() || p.embedsScoped()) return true
@@ -130,7 +130,8 @@ sealed trait SemType {
     final fun isNullablePrimitive(): Boolean = nullable && isPrimitiveKind()
 
     // Absence is not a null reference: `Int?`, `P?` of a struct, and `T?` of an unbounded T.
-    final fun isValueOptional(): Boolean = nullable && (isPrimitiveKind() || kind == SemTypeKind.Struct || isOpaqueParam())
+    final fun isValueOptional(): Boolean =
+        nullable && (isPrimitiveKind() || (kind == SemTypeKind.Struct && !isScopedClass()) || isOpaqueParam())
 
     final fun hasValue(): Boolean =
         isPrimitiveKind() || isRef() || kind == SemTypeKind.Param || kind == SemTypeKind.Struct

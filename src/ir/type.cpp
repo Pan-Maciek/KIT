@@ -120,7 +120,7 @@ std::optional<Type> parse_element(std::string_view& s) {
       t = base == "ptr" ? Type::ptr(*elem) : Type::byref(*elem);
     }
     s.remove_prefix(1);
-    if (t.is_struct() && s.starts_with('?')) {
+    if ((t.is_struct() || t.is_ptr()) && s.starts_with('?')) {
       t.nullable = true;
       s.remove_prefix(1);
     }

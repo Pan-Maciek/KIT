@@ -79,8 +79,14 @@ class TypeResolution(val checker: Checker) {
     // The type of a parameter or a local, which a scoped struct may be.
     fun resolveValueType(tn: TypeNode): SemType {
         val t = resolveAnyType(tn)
-        if (t.isScoped() && !t.nullable) return t
+        if (t.isScoped() && (!t.nullable || t.isScopedClass())) return t
         return rejectScoped(t, tn.loc)
+    }
+
+    // The type of a `scoped class` field, which may also be a link to a scoped class object.
+    fun resolveLinkType(tn: TypeNode): SemType {
+        val t = resolveAnyType(tn)
+        return if (t.isScopedClass()) t else rejectScoped(t, tn.loc)
     }
 
     // Every other written type: a field, result, global, type argument, element and so on.
