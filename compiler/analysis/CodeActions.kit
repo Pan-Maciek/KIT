@@ -114,7 +114,7 @@ internal fun traitMemberStub(t: ClassSym, fn: FunSym): String {
     val decl = fn.decl ?: return ""
     if (decl.isAccessor) {
         val name = fn.name.substring(4)
-        val p = t.propsByName[name] ?: return ""
+        val p = t.propNamed(name) ?: return ""
         val type = p.type ?: return ""
         val kind = if (p.isVal) "val" else "var"
         return "$kind $name: ${type.name()} = panic(\"TODO\")"

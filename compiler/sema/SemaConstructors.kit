@@ -36,7 +36,7 @@ class ConstructorChecker(val body: BodyChecker) {
             checker.error(loc, "property '$name' must be initialized before it is used")
             return true
         }
-        if (p == null && checker.members.findMethod(built, name) == null && name !in built.genericMethods) return false
+        if (p == null && checker.members.findMethod(built, name) == null && built.genericMethodNamed(name) == null) return false
         checker.error(loc, "'$name' is a member of '${built.prettyName()}' and cannot be used while it is constructed: " +
             "it has no 'this'")
         return true
@@ -73,14 +73,15 @@ class ConstructorChecker(val body: BodyChecker) {
     }
 
     private fun classNamed(key: String, loc: SourceLoc): ClassRef? {
-        if (key in checker.topLevel.globals) return null
-        val c = checker.topLevel.classes[key]
+        val sym = SymbolTable.find(key)
+        if (!sym.isValid() || sym in checker.topLevel.globals) return null
+        val c = checker.topLevel.classes[sym]
         if (c != null) {
             if (c.isInterface || c.isEnum || c.isObject()) return null
             checker.packages.checkTopAccess(c.fileId, c.visibility, c.name, loc)
             return (c, null, false)
         }
-        val g = checker.topLevel.genericClasses[key]
+        val g = checker.topLevel.genericClasses[sym]
         if (g != null && !g.isTrait) {
             checker.packages.checkTopAccess(g.loc.fileId, g.visibility, g.name, loc)
             return (null, g, false)
@@ -226,7 +227,7 @@ class ConstructorChecker(val body: BodyChecker) {
                 val param = c.decl.params[i]
                 val init = param.defaultValue
                 if (init == null) {
-                    val domain = numericEnumOf(c.propsByName[param.name]!!.type!!)
+                    val domain = numericEnumOf(c.propNamed(param.name)!!.type!!)
                     if (domain != null && !domain.admits(0L) && i !in fields) {
                         checker.error(call.loc, "closed enum field '${param.name}' needs an initializer")
                         return tc.errorT
@@ -320,7 +321,7 @@ class ConstructorChecker(val body: BodyChecker) {
         val seen = HashSet<String>()
         var bad = !checkTraitEntries(e, c)
         for (fi in e.fields) {
-            val prop = c.propsByName[fi.name]
+            val prop = c.propNamed(fi.name)
             val owner = prop?.fromTrait
             if (prop != null && owner != null && !owner.decl.params.isEmpty()) {
                 if (fi.value != null) checkFieldValue(fi, null)
@@ -434,7 +435,7 @@ class ConstructorChecker(val body: BodyChecker) {
             val p = params[i]
             if (p.kind == CtorParamKind.Plain) continue
             val fi = FieldInit(p.name, p.loc, null)
-            fi.prop = c.propsByName[p.name]
+            fi.prop = c.propNamed(p.name)
             val ref = NameExpr(p.loc, p.name)
             ref.sym = fn.params[i]
             ref.type = fn.params[i].type

@@ -45,8 +45,9 @@ private fun equalsCall(c: ClassSym, fn: FunSym): IrInstr {
     args.add("o")
     if (c.isInterface) {
         var so = c
-        if ("__equals" !in c.vtableByName) {
-            for (si in c.allInterfaces) if (so === c && "__equals" in si.vtableByName) so = si
+        val eqSym = SymbolTable.find("__equals")
+        if (!eqSym.isValid() || eqSym !in c.vtableByName) {
+            for (si in c.allInterfaces) if (so === c && eqSym.isValid() && eqSym in si.vtableByName) so = si
         }
         return IrCall("r", irOp(Opcode.CallIface), irVirtualTarget(classIrRef(so), fn), args)
     }

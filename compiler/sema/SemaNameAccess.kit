@@ -78,7 +78,8 @@ class NameChecker(val body: BodyChecker) {
         }
         val built = scopes.constructing()
         val nKey = checker.packages.topKey(n.name, n.loc)
-        val g = checker.topLevel.globals[nKey]
+        val nSym = SymbolTable.find(nKey)
+        val g = if (nSym.isValid()) checker.topLevel.globals[nSym] else null
         if (g != null) {
             n.global = g
             checker.packages.checkTopAccess(g.loc.fileId, g.visibility, g.name, n.loc)
@@ -86,8 +87,8 @@ class NameChecker(val body: BodyChecker) {
             return body.ensureType(g, n.loc)
         }
         val cc2 = scopes.memberScope()
-        val ct = checker.topLevel.classes[nKey]
-        val gct = checker.topLevel.genericClasses[nKey]
+        val ct = if (nSym.isValid()) checker.topLevel.classes[nSym] else null
+        val gct = if (nSym.isValid()) checker.topLevel.genericClasses[nSym] else null
         if (ct != null && ct.isObject()) {
             if (ct === built) {
                 checker.error(n.loc, "'${ct.name}' cannot be used while it is constructed: it is not built until " +
@@ -98,8 +99,8 @@ class NameChecker(val body: BodyChecker) {
             n.objectRef = ct
             return ct.type
         }
-        if (nKey in checker.topLevel.funs || nKey in checker.topLevel.genericFuns ||
-            (cc2 != null && (checker.members.findMethod(cc2, n.name) != null || n.name in cc2.genericMethods))) {
+        if ((nSym.isValid() && (nSym in checker.topLevel.funs || nSym in checker.topLevel.genericFuns)) ||
+            (cc2 != null && (checker.members.findMethod(cc2, n.name) != null || cc2.genericMethodNamed(n.name) != null))) {
             checker.error(n.loc, "function '${n.name}' cannot be used as a value (call it with '()')")
         } else if (ct != null) {
             if (ct.isEnum)
@@ -161,25 +162,28 @@ class NameChecker(val body: BodyChecker) {
         val first = firstName(e)
         if (scopes.lookupLocal(first) != null) return false
         val cc = scopes.memberScope()
-        if (cc != null && (first in cc.propsByName || checker.members.findMethod(cc, first) != null)) return false
+        if (cc != null && (cc.propNamed(first) != null || checker.members.findMethod(cc, first) != null)) return false
         val k = checker.packages.topKey(first, e.loc)
-        return !(k in checker.topLevel.globals || k in checker.topLevel.classes ||
-            k in checker.topLevel.funs ||
-            k in checker.topLevel.genericClasses || k in checker.topLevel.genericFuns)
+        val kSym = SymbolTable.find(k)
+        if (!kSym.isValid()) return true
+        return !(kSym in checker.topLevel.globals || kSym in checker.topLevel.classes ||
+            kSym in checker.topLevel.funs ||
+            kSym in checker.topLevel.genericClasses || kSym in checker.topLevel.genericFuns)
     }
 
     internal fun resolveEnumReceiver(recv: Expr): ClassSym? {
         if (recv is MemberExpr && isPackageRef(recv.receiver)) {
-            val qc = checker.topLevel.classes["${dottedPath(recv.receiver)}.${recv.name}"]
+            val qc = checker.topLevel.classNamed("${dottedPath(recv.receiver)}.${recv.name}")
             return if (qc != null && namesEntries(qc)) qc else null
         }
         if (recv !is NameExpr) return null
         if (scopes.lookupLocal(recv.name) != null) return null
         val cc = scopes.memberScope()
-        if (cc != null && recv.name in cc.propsByName) return null
+        if (cc != null && cc.propNamed(recv.name) != null) return null
         val rk = checker.packages.topKey(recv.name, recv.loc)
-        if (rk in checker.topLevel.globals) return null
-        val c = checker.topLevel.classes[rk]
+        val rkSym = SymbolTable.find(rk)
+        if (!rkSym.isValid() || rkSym in checker.topLevel.globals) return null
+        val c = checker.topLevel.classes[rkSym]
         if (c != null && namesEntries(c)) return c
         return null
     }
@@ -256,7 +260,7 @@ class NameChecker(val body: BodyChecker) {
                 checkEnumReady(ec, m.enumRef!!, m)
                 return tc.arrayOfKind(ec.type, ArrayKind.Immutable)
             }
-            val eg = ec.enumEntriesByName[m.name]
+            val eg = ec.enumEntryNamed(m.name)
             if (eg != null) {
                 m.enumRef = eg
                 checkEnumReady(ec, eg, m)

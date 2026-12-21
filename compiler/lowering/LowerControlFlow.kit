@@ -136,7 +136,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
             subReg = lowerer.builtins.emitRaw(subType.cls, subReg)
         } else if (subType.isKind(SemTypeKind.Class)) {
             val ord = out.temp(IrPrim.I32)
-            lowerer.places.emitFieldLoad(ord, subReg, (subType as ClassType).cls.propsByName["ordinal"]!!)
+            lowerer.places.emitFieldLoad(ord, subReg, (subType as ClassType).cls.propNamed("ordinal")!!)
             subReg = ord
         }
         val end = out.newBlock("endwhen")

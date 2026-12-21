@@ -38,14 +38,49 @@ class InstanceTable {
 // The top-level declarations of the program, by qualified name (a simple name
 // is qualified by PackageResolver.topKey). Filled while declaring; read after.
 class TopLevelNames {
-    val aliases = HashMap<String, AliasSym>()
-    val funs = HashMap<String, FunSym>()
-    val classes = HashMap<String, ClassSym>()
-    val globals = HashMap<String, GlobalSym>()
-    val genericClasses = HashMap<String, ClassDecl>()
-    val genericFuns = HashMap<String, FunDecl>()
+    val aliases = HashMap<Symbol, AliasSym>()
+    val funs = HashMap<Symbol, FunSym>()
+    val classes = HashMap<Symbol, ClassSym>()
+    val globals = HashMap<Symbol, GlobalSym>()
+    val genericClasses = HashMap<Symbol, ClassDecl>()
+    val genericFuns = HashMap<Symbol, FunDecl>()
     // Every top-level function of a name (generic ones as their definitions).
-    val overloads = MultiMap<String, FunSym>()
+    val overloads = MultiMap<Symbol, FunSym>()
+
+    fun aliasNamed(name: String): AliasSym? {
+        val sym = SymbolTable.find(name)
+        return if (sym.isValid()) aliases[sym] else null
+    }
+
+    fun funNamed(name: String): FunSym? {
+        val sym = SymbolTable.find(name)
+        return if (sym.isValid()) funs[sym] else null
+    }
+
+    fun classNamed(name: String): ClassSym? {
+        val sym = SymbolTable.find(name)
+        return if (sym.isValid()) classes[sym] else null
+    }
+
+    fun globalNamed(name: String): GlobalSym? {
+        val sym = SymbolTable.find(name)
+        return if (sym.isValid()) globals[sym] else null
+    }
+
+    fun genericClassNamed(name: String): ClassDecl? {
+        val sym = SymbolTable.find(name)
+        return if (sym.isValid()) genericClasses[sym] else null
+    }
+
+    fun genericFunNamed(name: String): FunDecl? {
+        val sym = SymbolTable.find(name)
+        return if (sym.isValid()) genericFuns[sym] else null
+    }
+
+    fun overloadsNamed(name: String): List<FunSym>? {
+        val sym = SymbolTable.find(name)
+        return if (sym.isValid()) overloads.getOrNull(sym) else null
+    }
 }
 
 // Packages, imports and visibility: every fully qualified top-level name,

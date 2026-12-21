@@ -231,7 +231,7 @@ class FunSym(
         if (d != null) return d
         val own = owner
         val def = if (isCtor) own!!.genericDef!!.ctor!!
-                  else if (synthetic) own!!.genericDef!!.methodsByName[name]!!  // a generic struct's ValueType method
+                  else if (synthetic) own!!.genericDef!!.methodNamed(name)!!  // a generic struct's ValueType method
                   else decl!!.sym!!
         defFun = def
         return def
@@ -281,13 +281,13 @@ class ClassSym(
     // template; instances of those are made per use (see Sema.sealedSubsOf).
     val sealedGenericSubs = ArrayList<ClassSym>()
     val props = ArrayList<PropSym>()
-    val propsByName = HashMap<String, PropSym>()
+    val propsByName = HashMap<Symbol, PropSym>()
     val methods = ArrayList<FunSym>()
-    val methodsByName = HashMap<String, FunSym>()
-    val genericMethods = HashMap<String, FunDecl>()
+    val methodsByName = HashMap<Symbol, FunSym>()
+    val genericMethods = HashMap<Symbol, FunDecl>()
     // The slots of a trait; a class has none (every class is final and only traits dispatch).
     val vtable = ArrayList<VSlotSym>()
-    val vtableByName = HashMap<String, VSlotSym>()
+    val vtableByName = HashMap<Symbol, VSlotSym>()
     var ctor: FunSym? = null
     // The `constructor fun`s of a class or struct, which then has no `ctor`; `new` is what `C(...)` calls.
     val ctorFuns = ArrayList<FunSym>()
@@ -305,7 +305,32 @@ class ClassSym(
     val delegatedVia = HashMap<ClassSym, ArrayList<PropSym>>()
     var numeric: NumericEnum? = null
     val enumEntries = ArrayList<EnumRef>()
-    val enumEntriesByName = HashMap<String, EnumRef>()
+    val enumEntriesByName = HashMap<Symbol, EnumRef>()
+
+    fun propNamed(name: String): PropSym? {
+        val sym = SymbolTable.find(name)
+        return if (sym.isValid()) propsByName[sym] else null
+    }
+
+    fun methodNamed(name: String): FunSym? {
+        val sym = SymbolTable.find(name)
+        return if (sym.isValid()) methodsByName[sym] else null
+    }
+
+    fun genericMethodNamed(name: String): FunDecl? {
+        val sym = SymbolTable.find(name)
+        return if (sym.isValid()) genericMethods[sym] else null
+    }
+
+    fun vslotNamed(name: String): VSlotSym? {
+        val sym = SymbolTable.find(name)
+        return if (sym.isValid()) vtableByName[sym] else null
+    }
+
+    fun enumEntryNamed(name: String): EnumRef? {
+        val sym = SymbolTable.find(name)
+        return if (sym.isValid()) enumEntriesByName[sym] else null
+    }
     var supertypesResolved = false
     var hierarchyResolved = false
     // Structs: the layout, and each property's byte offset.

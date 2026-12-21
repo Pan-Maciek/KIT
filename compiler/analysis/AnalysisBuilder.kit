@@ -278,7 +278,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         }
         for (a in file.aliases) {
             visibility(a.loc, a.visibility)
-            typed(a.loc, checker.topLevel.aliases[a.name]?.type)
+            typed(a.loc, checker.topLevel.aliasNamed(a.name)?.type)
             val name = simpleAnalysisName(a.name)
             val text = fmt.typeText(a.target)
             val kind = if (a.target.isErrorSet) AnalysisSymKind.ErrorSet else AnalysisSymKind.TypeAlias
@@ -396,7 +396,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                 val ctor = cls.ctor
                 val i = params.size()
                 if (ctor != null && i < ctor.params.size()) typed(p.loc, ctor.params[i].type)
-                else typed(p.loc, cls.propsByName[p.name]?.type)
+                else typed(p.loc, cls.propNamed(p.name)?.type)
             }
             params.add("$prefix${p.name}: $text")
             variable(if (property) AnalysisSymKind.Property else AnalysisSymKind.Parameter, p.name, c.name,
@@ -453,7 +453,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
 
     private fun property(c: ClassDecl, p: PropertyDecl) {
         val sym = c.sym
-        val prop = if (sym == null) null else sym.propsByName[p.name]
+        val prop = if (sym == null) null else sym.propNamed(p.name)
         visibility(p.loc, p.visibility)
         typed(p.loc, prop?.type)
         val text = typeText(p.typeNode, prop?.type)
@@ -874,7 +874,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             implementation(classLocation(t), classLocation(c))
             val missing = ArrayList<String>()
             for (p in t.props) {
-                val own = c.propsByName[p.name] ?: continue
+                val own = c.propNamed(p.name) ?: continue
                 if (!own.isTraitField) implementation(propLocation(p), propLocation(own))
             }
             for (slot in t.vtable) {

@@ -231,8 +231,8 @@ class FnLowerer {
     }
 
     private fun storeEnumHeader(c: ClassSym, self: String, name: String, ordinal: String) {
-        places.emitFieldStore(self, c.propsByName["name"]!!, name)
-        places.emitFieldStore(self, c.propsByName["ordinal"]!!, ordinal)
+        places.emitFieldStore(self, c.propNamed("name")!!, name)
+        places.emitFieldStore(self, c.propNamed("ordinal")!!, ordinal)
     }
 
     // Initializes the immortal object `self`, which holds nothing yet: every value (the constructor's literal, with the
@@ -705,7 +705,7 @@ class FnLowerer {
             val r = out.temp(byrefIr(c.type))
             out.eUnary(irOp(Opcode.RefLocal), r, self)
             val params = c.decl.params
-            for (i in 0..<params.size()) places.emitFieldStore(r, c.propsByName[params[i].name]!!, lookupVar(fn.params[i]))
+            for (i in 0..<params.size()) places.emitFieldStore(r, c.propNamed(params[i].name)!!, lookupVar(fn.params[i]))
             out.emitRet(self)
             return
         }

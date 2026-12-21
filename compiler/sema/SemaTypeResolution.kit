@@ -333,7 +333,8 @@ class TypeResolution(val checker: Checker) {
             return tc.arrayOfKind(elem, arrayKind)
         }
         val nk = checker.packages.topKey(n, tn.loc)
-        val gtpl = checker.topLevel.genericClasses[nk]
+        val nkSym = SymbolTable.find(nk)
+        val gtpl = if (nkSym.isValid()) checker.topLevel.genericClasses[nkSym] else null
         if (gtpl != null) {
             checker.analysis?.typeUse(tn, gtpl.loc)
             checker.packages.checkTopAccess(gtpl.loc.fileId, gtpl.visibility, gtpl.name, tn.loc)
@@ -348,7 +349,7 @@ class TypeResolution(val checker: Checker) {
             val inst = checker.instantiation.instantiateClass(gtpl, args, tn.loc) ?: return tc.errorT
             return inst.type
         }
-        val alias = checker.topLevel.aliases[nk]
+        val alias = if (nkSym.isValid()) checker.topLevel.aliases[nkSym] else null
         if (alias != null) {
             checker.analysis?.typeUse(tn, alias.decl.loc)
             checker.packages.checkTopAccess(alias.decl.loc.fileId, alias.decl.visibility, alias.decl.name, tn.loc)
@@ -357,17 +358,17 @@ class TypeResolution(val checker: Checker) {
         }
         if (rejectTypeArgs(tn, "type")) return tc.errorT
         val primitive = primitiveSpelling(n)
-        checker.analysis?.classUse(tn, checker.topLevel.classes[nk] ?: prog.primitiveClasses[primitive])
+        val foundCls = if (nkSym.isValid()) checker.topLevel.classes[nkSym] else null
+        checker.analysis?.classUse(tn, foundCls ?: prog.primitiveClasses[primitive])
         return tc.primitiveNamed(primitive) ?: when (primitive) {
             "Unit" -> tc.unitT
             "Nothing" -> tc.nothingT
             "String" -> tc.stringT
             "Any" -> tc.anyT
             else -> {
-                val c = checker.topLevel.classes[nk]
-                if (c != null) {
-                    checker.packages.checkTopAccess(c.fileId, c.visibility, c.name, tn.loc)
-                    c.type
+                if (foundCls != null) {
+                    checker.packages.checkTopAccess(foundCls.fileId, foundCls.visibility, foundCls.name, tn.loc)
+                    foundCls.type
                 } else {
                     checker.error(tn.loc, "unresolved type '$n'")
                     tc.errorT

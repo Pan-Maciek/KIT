@@ -497,7 +497,7 @@ class ExprChecker(val body: BodyChecker) {
         val fields = ArrayList<String>()
         if (named) fields.addAll(e.names)
         else for (i in 0..<e.elems.size()) fields.add("_$i")
-        val tpl = checker.topLevel.genericClasses[tupleClassName(fields, named)]!!
+        val tpl = checker.topLevel.genericClassNamed(tupleClassName(fields, named))!!
         val c = checker.instantiation.instantiateClass(tpl, types, e.loc) ?: return tc.errorT
         buildTuple(e, c)
         return c.type
@@ -573,8 +573,8 @@ class ExprChecker(val body: BodyChecker) {
     private fun concatCall(parts: ArrayList<Expr>): Expr {
         var fn: FunSym? = null
         val name = "concatStrings" + stringOf(parts.size())
-        val set = checker.topLevel.overloads.getOrNull("kit.core." + name)
-            ?: checker.topLevel.overloads.getOrNull(name)
+        val set = checker.topLevel.overloadsNamed("kit.core." + name)
+            ?: checker.topLevel.overloadsNamed(name)
         if (set != null) {
             for (f in set) if (prog.isStdlib(f.fileId) && f.params.size() == parts.size()) fn = f
         }
@@ -625,8 +625,8 @@ class ExprChecker(val body: BodyChecker) {
     // `stringOf(p)`: std overloads it for every primitive type.
     private fun conversionCall(p: Expr): Expr? {
         var fn: FunSym? = null
-        val set = checker.topLevel.overloads.getOrNull("kit.core.stringOf")
-            ?: checker.topLevel.overloads.getOrNull("stringOf")
+        val set = checker.topLevel.overloadsNamed("kit.core.stringOf")
+            ?: checker.topLevel.overloadsNamed("stringOf")
         if (set != null) {
             for (f in set) if (prog.isStdlib(f.fileId) && f.params[0].type === p.type) fn = f
         }

@@ -138,11 +138,11 @@ class Reachability(val prog: Program) {
             markAny()
             mark(prog.valueTypeClass!!)  // its box's parent
             mark(prog.types.stringT)     // `toString`
-            val text = c.methodsByName["toString"]
+            val text = c.methodNamed("toString")
             if (text != null) mark(text)
-            val eq = c.methodsByName["__equals"]
+            val eq = c.methodNamed("__equals")
             if (eq != null) mark(eq)
-            val hash = c.methodsByName["hashCode"]
+            val hash = c.methodNamed("hashCode")
             if (hash != null) mark(hash)
         }
         if (c.isInstance()) {  // emitted as its definition

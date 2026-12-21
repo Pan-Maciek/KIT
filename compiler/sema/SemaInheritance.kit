@@ -23,14 +23,15 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         for (st in c.decl.supertypes) {
             var sup: ClassSym? = null
             val stKey = checker.packages.topKey(st.name, st.loc)
-            val gtpl = checker.topLevel.genericClasses[stKey]
+            val stSym = SymbolTable.find(stKey)
+            val gtpl = if (stSym.isValid()) checker.topLevel.genericClasses[stSym] else null
             if (gtpl != null) {
                 checker.packages.checkTopAccess(gtpl.loc.fileId, gtpl.visibility, gtpl.name, st.loc)
                 val targs = checker.typeRes.resolveExplicitTypeArgs(gtpl.typeParams, st.typeArgs,
                     if (gtpl.isTrait) "trait" else "class", gtpl.name, st.loc) ?: continue
                 sup = checker.instantiation.instantiateClass(gtpl, targs, st.loc)
             } else {
-                val found = checker.topLevel.classes[stKey]
+                val found = if (stSym.isValid()) checker.topLevel.classes[stSym] else null
                 if (found != null) {
                     if (!st.typeArgs.isEmpty()) {
                         checker.error(st.loc, "type '${st.name}' does not take type arguments")
@@ -201,13 +202,13 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                     checker.error(md.loc, "'${fn.name}' hides member of supertrait and needs 'override'")
                 }
                 val any = prog.anyClass
-                if (superIm == null && fn.isOverride && !md.isSynthetic && (any == null || fn.name !in any.methodsByName)) {
+                if (superIm == null && fn.isOverride && !md.isSynthetic && (any == null || any.methodNamed(fn.name) == null)) {
                     checker.error(md.loc, "'${fn.name}' overrides nothing")
                 }
                 if (superIm == null && !fn.isFinal) {  // a `final` method of a trait is called directly
                     val slot = VSlotSym(fn.slotName, fn, fn)
                     c.vtable.add(slot)
-                    c.vtableByName[fn.slotName] = slot
+                    c.vtableByName[SymbolTable.intern(fn.slotName)] = slot
                 }
                 continue
             }
@@ -436,7 +437,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             if (c.isDelegated(t)) continue
             for (m in t.decl.members) {
                 val pd = m.prop ?: continue
-                val tp = t.propsByName[pd.name] ?: continue
+                val tp = t.propNamed(pd.name) ?: continue
                 if (tp.isTraitField && tp.decl === pd) addTraitField(c, t, tp)
             }
         }
@@ -455,7 +456,8 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
     // public one, `Trait$x` of a private or protected one: two traits can both have a private `dirty`).
     private fun addTraitField(c: ClassSym, t: ClassSym, tp: PropSym) {
         val key = tp.decl!!.getter!!.name.substring(4)
-        val other = c.propsByName[key]
+        val keySym = SymbolTable.intern(key)
+        val other = c.propsByName[keySym]
         if (other != null) {
             val ft = other.fromTrait
             if (ft != null) checker.error(c.decl.loc, "class '${c.prettyName()}' inherits more than one property " +
@@ -468,7 +470,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         val p = PropSym(key, tp.type, tp.isVal, tp.visibility, tp.loc, c, c.props.size(), tp.decl)
         p.fromTrait = t
         c.props.add(p)
-        c.propsByName[key] = p
+        c.propsByName[keySym] = p
     }
 
     // `: T by field`: the field has to be a stored `val` of the class, of a non-null type that is a `T`. `T` and the traits
@@ -477,7 +479,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
     private fun resolveDelegations(c: ClassSym) {
         for (d in c.delegations) {
             val t = d.trait
-            val p = c.propsByName[d.field]
+            val p = c.propNamed(d.field)
             if (p == null) {
                 checker.error(d.loc, "'${d.field}' is not a property of '${c.prettyName()}': '${t.prettyName()}' is " +
                     "delegated to a 'val' of the class")
@@ -613,7 +615,8 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             prog.funs.add(fn)
         }
         c.methods.add(fn)
-        if (fn.name !in c.methodsByName) c.methodsByName[fn.name] = fn
+        val fnSym = SymbolTable.intern(fn.name)
+        if (fnSym !in c.methodsByName) c.methodsByName[fnSym] = fn
         return fn
     }
 
@@ -621,7 +624,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
     private fun synthesizeAccessor(c: ClassSym, t: ClassSym, d: FunSym) {
         val isGet = d.name.startsWith("get")
         val key = d.name.substring(4)
-        val p = c.propsByName[key]
+        val p = c.propNamed(key)
         if (p == null || p.isAccessor() || p.isInline() || (p.visibility == DeclVisibility.Private && p.fromTrait == null)) return
         val want = if (isGet) d.ret else d.params[0].type
         val have = p.type
@@ -650,12 +653,13 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         fn.state = CheckState.Done
         if (c.isInstance()) {
             fn.isInstance = true
-            fn.defFun = c.genericDef!!.methodsByName[d.name]
+            fn.defFun = c.genericDef!!.methodNamed(d.name)
         } else {
             prog.funs.add(fn)
         }
         c.methods.add(fn)
-        if (fn.name !in c.methodsByName) c.methodsByName[fn.name] = fn
+        val fnSym = SymbolTable.intern(fn.name)
+        if (fnSym !in c.methodsByName) c.methodsByName[fnSym] = fn
     }
 
     // The method of `c` (own, inherited or default) implementing `like`.

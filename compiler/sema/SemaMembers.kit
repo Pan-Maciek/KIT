@@ -35,39 +35,47 @@ class MemberLookup(private val prog: Program, private val instantiation: Instant
     }
 
     fun findProp(c: ClassSym, name: String): PropSym? {
-        val p = c.propsByName[name]
+        val sym = SymbolTable.find(name)
+        if (!sym.isValid()) return null
+        val p = c.propsByName[sym]
         if (p != null) return p
         // A trait's properties (most derived first): its abstract and computed ones, and the fields its
         // implementors store, which are read through accessors.
         for (iface in c.allInterfaces) {
-            val q = iface.propsByName[name]
+            val q = iface.propsByName[sym]
             if (q != null) return q
         }
         return null
     }
 
     fun findMethod(c: ClassSym, name: String): FunSym? {
-        val m = c.methodsByName[name]
+        val sym = SymbolTable.find(name)
+        if (!sym.isValid()) return null
+        val m = c.methodsByName[sym]
         if (m != null) return m
         for (iface in c.allInterfaces) {
-            val q = iface.methodsByName[name]
+            val q = iface.methodsByName[sym]
             if (q != null) return q
         }
         val top = prog.anyClass
-        return if (c.isInterface && top != null) top.methodsByName[name] else null
+        return if (c.isInterface && top != null) top.methodsByName[sym] else null
     }
 
     fun findGenericMethodOwner(c: ClassSym, name: String): ClassSym? {
-        if (name in c.genericMethods) return c
-        for (iface in c.allInterfaces) if (name in iface.genericMethods) return iface
+        val sym = SymbolTable.find(name)
+        if (!sym.isValid()) return null
+        if (sym in c.genericMethods) return c
+        for (iface in c.allInterfaces) if (sym in iface.genericMethods) return iface
         return null
     }
 
     // The class holding method `name` of the primitive `t`, if std declares it.
     fun primitiveClassWith(t: SemType, name: String): ClassSym? {
         if (!t.isPrimitiveKind()) return null
+        val sym = SymbolTable.find(name)
+        if (!sym.isValid()) return null
         val c = prog.primitiveClasses[t.baseName()]
-        return if (c != null && name in c.methodsByName) c else null
+        return if (c != null && sym in c.methodsByName) c else null
     }
 
     fun paramTypes(fn: FunSym): ArrayList<SemType> {
@@ -145,7 +153,7 @@ class MemberLookup(private val prog: Program, private val instantiation: Instant
 
     internal fun declaredByArity(c: ClassSym, name: String, arity: Int): FunSym? {
         for (m in c.methods) if (m.name == name && m.params.size() == arity) return m
-        return c.methodsByName[name]
+        return c.methodNamed(name)
     }
 
     // For conventions (`get`, `toString`, ...): the first method `name` with

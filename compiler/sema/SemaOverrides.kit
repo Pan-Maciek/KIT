@@ -91,11 +91,11 @@ class OverrideRules(val checker: Checker) {
             }
         }
         c.equality = base
-        val plain = c.methodsByName["equals"]
+        val plain = c.methodNamed("equals")
         if (plain != null && !plain.synthetic && c !== prog.anyClass) {
             checker.error(plain.decl!!.loc, "declare 'operator fun equals' instead; 'equals(Any)' is generated")
         }
-        val own = c.methodsByName["__equals"]
+        val own = c.methodNamed("__equals")
         var equalsCount = 0
         for (m in c.methods) if (m.name == "__equals") equalsCount++
         if (equalsCount > 1) checker.error(c.decl.loc,
@@ -144,7 +144,7 @@ class OverrideRules(val checker: Checker) {
         for (iface in ifaces) {
             var count = 0
             for (m in iface.methods) if (m.name == fn.name) count++
-            if (count == 1) out.add(iface.methodsByName[fn.name]!!)
+            if (count == 1) out.add(iface.methodNamed(fn.name)!!)
         }
         return out
     }
@@ -182,7 +182,7 @@ class OverrideRules(val checker: Checker) {
                 fn.slotName = mangled
                 // A new overload gets a new slot, even if the key, which numbers each class's own type parameters,
                 // equals that of an inherited one (`Mid<U>.put(U)` under `Box<T>.put(T)`).
-                if (mangled in c.vtableByName) fn.slotName = "${mangled}@${c.irBase()}"
+                if (c.vslotNamed(mangled) != null) fn.slotName = "${mangled}@${c.irBase()}"
             }
             // IR declarations share their source name; references select the
             // declaration by its open signature (structured linking L1).

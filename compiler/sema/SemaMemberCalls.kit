@@ -181,7 +181,7 @@ class MemberCallChecker(val body: BodyChecker) {
             }
             val gmOwner = checker.members.findGenericMethodOwner(c, m.name)
             if (gmOwner != null) {
-                val tpl = gmOwner.genericMethods[m.name]!!
+                val tpl = gmOwner.genericMethodNamed(m.name)!!
                 body.names.checkMemberAccess(gmOwner, tpl.visibility, tpl.name, m.nameLoc)
                 val pnodes = ArrayList<TypeNode>()
                 for (p in tpl.params) pnodes.add(p.typeNode)

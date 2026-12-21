@@ -207,7 +207,7 @@ class GenericTypeInference(val checker: Checker) {
                 }
                 return
             }
-            val supTpl = checker.topLevel.genericClasses[stKey]
+            val supTpl = checker.topLevel.genericClassNamed(stKey)
             if (supTpl != null && st.typeArgs.size() <= supTpl.typeParams.size()) {
                 val supTps = HashSet<Symbol>()
                 for (tp in supTpl.typeParams) supTps.add(SymbolTable.intern(tp.name))

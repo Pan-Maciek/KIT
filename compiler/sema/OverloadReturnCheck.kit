@@ -10,12 +10,12 @@ class OverloadReturnCheck(val checker: Checker, val overloads: OverloadResolutio
     private val prog: Program = checker.prog
 
     fun checkProgram(body: BodyChecker) {
-        for (name in checker.topLevel.overloads.keys()) {
-            val set = checker.topLevel.overloads[name]
+        for (nameSym in checker.topLevel.overloads.keys()) {
+            val set = checker.topLevel.overloads[nameSym]
             if (set.size() < 2) continue
             val os = ArrayList<Overload>()
             for (f in set) os.add(Overload(f, checker.members.paramTypes(f), null))
-            checkReturnsOf(body, name, os)
+            checkReturnsOf(body, nameSym.text(), os)
         }
         for (c in prog.classes) {
             val names = HashSet<String>()

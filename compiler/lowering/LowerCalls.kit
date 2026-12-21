@@ -37,10 +37,12 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
     // The interface listing `fn`'s slot; others may use the same slot name for
     // other parameter types.
     private fun findIfaceSlotOwner(iface: ClassSym, fn: FunSym): ClassSym {
-        val own = iface.vtableByName[fn.slotName]
+        val sym = SymbolTable.find(fn.slotName)
+        if (!sym.isValid()) return iface
+        val own = iface.vtableByName[sym]
         if (own != null && sameParams(own.decl, fn)) return iface
         for (si in iface.allInterfaces) {
-            val s = si.vtableByName[fn.slotName]
+            val s = si.vtableByName[sym]
             if (s != null && sameParams(s.decl, fn)) return si
         }
         return iface
@@ -54,8 +56,10 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
 
     // The interface that declares the slot of a generic method: an override in a sub-interface has none of its own.
     private fun findGenericSlotOwner(iface: ClassSym, slotName: String): ClassSym {
-        if (slotName in slotTable(iface).vtableByName) return iface
-        for (si in iface.allInterfaces) if (slotName in slotTable(si).vtableByName) return si
+        val sym = SymbolTable.find(slotName)
+        if (!sym.isValid()) return iface
+        if (sym in slotTable(iface).vtableByName) return iface
+        for (si in iface.allInterfaces) if (sym in slotTable(si).vtableByName) return si
         return iface
     }
 

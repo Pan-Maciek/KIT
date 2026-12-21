@@ -68,7 +68,7 @@ class StructLayout(private val tc: TypeContext, private val reporter: ErrorRepor
         c.structHasClosedEnum = domain != null && !domain.allPatternsValid()
         var zeroValid = domain == null || domain.admits(0L)
         for (param in decl.params) {
-            val p = c.propsByName[param.name] ?: continue
+            val p = c.propNamed(param.name) ?: continue
             val t = p.type!!
             var size = fieldSize(t)
             var fieldAlign = size
@@ -146,7 +146,7 @@ class StructLayout(private val tc: TypeContext, private val reporter: ErrorRepor
         var valid = true
         val specs = Array<PackedFieldSpec>(params.size()) { i ->
             val param = params[i]
-            val t = c.propsByName[param.name]!!.type!!
+            val t = c.propNamed(param.name)!!.type!!
             val width = packedFieldWidth(t)
             if (width == 0) {
                 if (!t.isError()) reporter.error(param.typeNode.loc,
@@ -175,7 +175,7 @@ class StructLayout(private val tc: TypeContext, private val reporter: ErrorRepor
         c.structHasRefs = false
         c.structZeroValid = true
         for (i in 0..<params.size()) {
-            val domain = numericEnumOf(c.propsByName[params[i].name]!!.type!!)
+            val domain = numericEnumOf(c.propNamed(params[i].name)!!.type!!)
             if (domain != null && !domain.allPatternsValid()) {
                 c.structHasClosedEnum = true
                 if (!domain.admits(0L)) c.structZeroValid = false
@@ -199,12 +199,12 @@ class StructLayout(private val tc: TypeContext, private val reporter: ErrorRepor
     private fun checkOverlaps(c: ClassSym) {
         val ps = c.decl.params
         for (i in 0..<ps.size()) {
-            val a = c.propsByName[ps[i].name] ?: continue
+            val a = c.propNamed(ps[i].name) ?: continue
             val aAt = c.structOffsets[a.index]
             val aEnd = aAt + storedSize(a.type!!)
             for (k in 0..<ps.size()) {
                 if (k == i) continue
-                val b = c.propsByName[ps[k].name] ?: continue
+                val b = c.propNamed(ps[k].name) ?: continue
                 val refs = refsInside(a.type!!) || refsInside(b.type!!)
                 val closed = closedInside(a.type!!) || closedInside(b.type!!)
                 if (!refs && !closed && !widthsInside(a.type!!) && !widthsInside(b.type!!)) continue

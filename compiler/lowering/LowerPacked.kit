@@ -18,7 +18,7 @@ internal class PackedLowering(private val lowerer: FnLowerer, private val out: F
         for (i in 0..<fields.size()) {
             val param = c.decl.params[fields[i]]
             val arg = if (i < call.args.size()) call.args[i] else param.defaultValue!!
-            val p = c.propsByName[param.name]!!
+            val p = c.propNamed(param.name)!!
             val mark = out.mark()
             val v = lowerer.lower(arg, irTypeOf(p.type!!))
             if (arg.type.isNothing()) return
