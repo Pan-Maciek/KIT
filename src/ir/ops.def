@@ -485,4 +485,6 @@ ONE(ConstEntries, "const.entries", None, Void, New, Ref, Void, Void, Void)    //
 // `field.load` and `field.store` take one, with no header offset and no barrier.
 ONE(PtrLocal, "ptr.local", None, Void, Unary, Void, Void, Void, Void)  // %d = ptr.local %s
 
+ONE(PtrFrom,  "ptr.from",    Convert,     Void,  Unary, Void, Void, Void, Void)  // %d = ptr.from %address
+
 #undef ONE

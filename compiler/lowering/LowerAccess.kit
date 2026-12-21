@@ -232,6 +232,8 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
         val r = if (t is MemberBuiltin && !lowerer.builtins.isArrayMethod(t.kind)) {
             if (m.args.isEmpty()) lowerer.lower(m.receiver) else lowerer.lowerLhs(m.receiver, m.args[0])
         } else lowerer.places.lowerReceiver(m.receiver, true)
+        val arena = m.arenaVar
+        if (arena != null) lowerer.bindVar(arena, r)
         emitAccess(m, r, dst)
     }
 

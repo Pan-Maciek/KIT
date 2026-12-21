@@ -69,7 +69,18 @@ class CallChecker(val body: BodyChecker) {
                   else checkArgsList(loc, args, fn.params, fn.name, tc.unitT)
         for (a in args) if (a.mutates) call.mutates = true
         val ret = if (fn.isCtor) fn.ret!! else body.ensureReturnType(fn, loc)
+        if (fn.isCtor && call is CallExpr && ret.isScopedClass()) useArena(call, fn.owner!!, loc)
         return finishResolvedCall(res, ret, safe, loc)
+    }
+
+    // A construction written inside `Arena.scope { }` allocates in that arena, which holds no references.
+    private fun useArena(call: CallExpr, cls: ClassSym, loc: SourceLoc) {
+        val arena = scopes.lookupLocalSym(SymbolTable.intern(kArenaVar)) ?: return
+        if (cls.isInstance()) checker.error(loc,
+            "generic scoped classes cannot be constructed in an arena yet")
+        else if (cls.structHasRefs) checker.error(loc,
+            "'${cls.prettyName()}' cannot be constructed in an arena: it has a field that holds a reference")
+        else call.arena = arena
     }
 
     // The same for a call of a function value, whose signature is already resolved.

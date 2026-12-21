@@ -467,6 +467,8 @@ function 'f', block 'entry', `call keep[ref<fn<() -> void>>](%c)`: %c holds a sc
 function 'f', block 'entry', `ret %c`: %c holds a scoped function value: it can only be called or passed as a 'scoped' argument
 == closures.scopedParameterStored
 function 'set', block 'entry', `field.store.ref %c, C::f, %g`: %g holds a scoped function value: it can only be called or passed as a 'scoped' argument
+== closures.pointerFromAddress
+function 'f', block 'entry', `%p = ptr.from %a`: 'ptr.from' needs the address 'Arena::reserve' has just returned for at least 8 bytes
 == closures.pointerFields
 ok
 == closures.pointerWholeStructLoad

@@ -809,6 +809,32 @@ trait Walker {
 
 An override may add `scoped` where the trait has none.
 
+### Arenas
+
+`kit.memory.Arena` is a fixed block of memory outside the collected heap. A `scoped class` object
+whose constructor call is written inside `arena.scope { }` is allocated there, and all of them are
+freed together when the braces are left, however they are left.
+
+```kotlin
+import kit.memory.Arena
+
+val arena = Arena(1L shl 20)      // capacity in bytes; it never grows
+var sum = 0
+arena.scope {
+    for (i in 0..<1000) {
+        val c = Counter(i)        // in the arena
+        sum += c.count
+    }
+}                                 // gone; the next scope reuses the memory
+```
+
+- The class must hold no references (no `String`, array, class or function fields) and be non-generic.
+- `scope` returns nothing: a result leaves through a `var` declared outside. `try` works inside it.
+- A full arena panics with "arena exhausted".
+- Only constructions written in the braces use the arena, including those in lambdas passed on to
+  `scoped` parameters. A function called from the block still allocates in its own frame.
+- As before, an object cannot be stored or returned, so nothing can point into the arena afterwards.
+
 ## 9. Objects & enums
 
 ```kotlin

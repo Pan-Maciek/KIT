@@ -117,7 +117,7 @@ class Heap {
   // --- allocation (may collect; returns nullptr when out of memory) --------
   // Memory is zeroed: fields and elements start as 0 / 0.0 / false / null.
   Object* alloc_instance(const MethodTable* mt);
-  NativeBufferObject* alloc_native_buffer(const MethodTable* mt, std::size_t size);
+  NativeBufferObject* alloc_native_buffer(const MethodTable* mt, std::size_t size, bool mapped = false);
   // Borrow until close or the next collection. A closed buffer has a null
   // data pointer; even an open zero-length buffer has a non-null one.
   std::span<uint8_t> native_bytes(const NativeBufferObject* buffer) const;
@@ -273,9 +273,14 @@ class Heap {
 
   // Not roots. After workers join, collectors update live owners and clear
   // dead ones. Null-owner entries are the deferred free queue for after_gc.
+  // `calloc`ed bytes, or `mapped` bytes of their own mapping.
+  struct NativeDeleter {
+    std::size_t mapped = 0;
+    void operator()(uint8_t* p) const;
+  };
   struct NativeAllocation {
     NativeBufferObject* owner;
-    std::unique_ptr<uint8_t, decltype(&std::free)> data;
+    std::unique_ptr<uint8_t, NativeDeleter> data;
     std::size_t size;
   };
   std::vector<NativeAllocation> native_;

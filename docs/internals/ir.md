@@ -477,7 +477,9 @@ function may return one by value: its constructor does.
 `ptr<struct<S>>` is the address of a struct that the GC does not trace, in one register slot.
 `%p = ptr.local %s` takes it from a struct register (`s: struct<S>`), and `field.load.T` and
 `field.store.T` accept it in place of an object reference, with no header offset and no write
-barrier. A struct, optional or nested struct field is reached through `ref.field`, which gives a byref.
+barrier. `%p = ptr.from %address` makes a pointer of an arena address: the verifier takes it only
+straight after `const.i64 %n, N` and `%address = call [std]Arena::reserve(%arena, %n)`, with `N` at
+least the size of a struct that holds no references. A struct, optional or nested struct field is reached through `ref.field`, which gives a byref.
 Like a byref, a pointer cannot be stored, returned or used as a type argument, and must be
 written before it is read. A closure may capture one if the closure cannot outlive the frame: a
 function and a virtual method list their `scoped` parameters, and the verifier only lets such a

@@ -92,3 +92,17 @@ fun scopedParameterPastTheMaskIsRejected() {
     assertRejects("fun f(${many.toString()}scoped g: () -> Int) {}\nfun main() {}",
         "only the first 31 parameters can be 'scoped'")
 }
+
+private val kArena = "import kit.memory.Arena\nscoped class N(var v: Int)\nfun keep(f: () -> Unit) {}\n"
+
+@Test
+fun arenaConstructionRules() {
+    assertRejects("import kit.memory.Arena\nscoped class S(var s: String)\n" +
+        "fun main() { val a = Arena(64L)\n a.scope { val s = S(\"x\") } }",
+        "'S' cannot be constructed in an arena: it has a field that holds a reference")
+    assertRejects("import kit.memory.Arena\nscoped class G<T>(var t: T)\n" +
+        "fun main() { val a = Arena(64L)\n a.scope { val g = G(1) } }",
+        "generic scoped classes cannot be constructed in an arena yet")
+    assertRejects(kArena + "fun main() { val a = Arena(64L)\n a.scope { keep { val n = N(1) } } }",
+        "a lambda that constructs in an arena must be passed to a 'scoped' parameter")
+}

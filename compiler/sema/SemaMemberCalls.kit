@@ -182,6 +182,16 @@ class MemberCallChecker(val body: BodyChecker) {
                 return finishMemberFunction(m, rt, ofn, dispatchOwner, r.argsChecked)
             }
             val gmOwner = checker.members.findGenericMethodOwnerSym(c, sym)
+            val scopes = body.scopes
+            val arenaBlock = gmOwner != null && n == "scope" && c.irBase() == kArenaClass && !m.safe &&
+                !rt.nullable && m.args.size() == 1 && m.args[0] is LambdaExpr
+            if (arenaBlock) {
+                // Declared around the braces, so a construction in them captures it like a local.
+                val arena = checker.newVar(kArenaVar, rt, true, m.nameLoc)
+                m.arenaVar = arena
+                scopes.pushScope()
+                scopes.declareLocal(arena)
+            }
             if (gmOwner != null) {
                 val tpl = gmOwner.genericMethods[sym]!!
                 body.names.checkMemberAccess(gmOwner, tpl.visibility, tpl.name, m.nameLoc)
@@ -190,6 +200,7 @@ class MemberCallChecker(val body: BodyChecker) {
                 val expHint = if (m.safe) null else expected
                 val tr = body.genericCall.resolveOrInferTypeArgs(body, tpl.name, m.nameLoc, tpl.typeParams, pnodes,
                     tpl.retType, null, m.typeArgs, m.args, expHint, gmOwner.typeEnv, null)
+                if (arenaBlock) scopes.popScope()
                 val targs = tr.args ?: return tc.errorT
                 val gfn = checker.instantiation.instantiateFun(tpl, gmOwner, targs, m.nameLoc) ?: return tc.errorT
                 return finishMemberFunction(m, rt, gfn, gmOwner, tr.argsChecked)

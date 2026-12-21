@@ -245,6 +245,8 @@ class CallExpr(
     val typeArgs: ArrayList<TypeNode>,
     val args: ArrayList<Expr>
 ) : Expr {
+    // The arena a `scoped class` construction written inside `Arena.scope { }` allocates in.
+    var arena: VarSym? = null
     // What the checker resolved `callee` to; null until then, and after an error.
     var target: CallTarget? = null
     // Explicit fields in argument order, then applicable defaults in declaration order.
@@ -342,6 +344,8 @@ class MemberCallExpr(
     val infix: Boolean,
     var safe: Boolean
 ) : Expr {
+    // `arena.scope { }`: the variable that holds the arena for the constructions in the braces.
+    var arenaVar: VarSym? = null
     // Unset before resolution, on failure, or when a Nothing operand prevents dispatch.
     var target: MemberCallTarget? = null
     // The receiver was checked before this call was made (an operator).

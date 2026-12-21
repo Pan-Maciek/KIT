@@ -445,6 +445,21 @@ std::expected<Value, std::string> rt_native_allocate(NativeContext& ctx, std::sp
   return Value{type, reinterpret_cast<uint64_t>(buffer)};
 }
 
+// A buffer with a mapping of its own: page-aligned, zeroed, and committed as it is written.
+std::expected<Value, std::string> rt_native_map(NativeContext& ctx, std::span<const Value> args) {
+  const auto size = args[0].as_i64();
+  if (size < 0) return std::unexpected("negative native buffer size");
+  auto type = Type::ref_class(kNativeBufferName);
+  auto* buffer = ctx.heap.alloc_native_buffer(ctx.types.mt_for(type), static_cast<std::size_t>(size), true);
+  if (!buffer) return std::unexpected(std::format("out of memory mapping {} native bytes", size));
+  return Value{type, reinterpret_cast<uint64_t>(buffer)};
+}
+
+std::expected<Value, std::string> rt_native_address(NativeContext& ctx, std::span<const Value> args) {
+  auto bytes = ctx.heap.native_bytes(reinterpret_cast<NativeBufferObject*>(args[0].bits));
+  return Value::of_i64(reinterpret_cast<int64_t>(bytes.data()));
+}
+
 std::expected<Value, std::string> rt_native_size(NativeContext& ctx, std::span<const Value> args) {
   auto bytes = ctx.heap.native_bytes(reinterpret_cast<NativeBufferObject*>(args[0].bits));
   return Value::of_i64(bytes.data() ? static_cast<int64_t>(bytes.size()) : -1);
@@ -896,6 +911,8 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
   out.emplace("kit.rt.hostIsApple", NativeEntry{{}, Type::bool_(), rt_host_is_apple});
   const Type buffer = Type::ref_class(kNativeBufferName);
   out.emplace("kit.rt.nativeAllocate", NativeEntry{{Type::i64()}, buffer, rt_native_allocate});
+  out.emplace("kit.rt.nativeMap", NativeEntry{{Type::i64()}, buffer, rt_native_map});
+  out.emplace("kit.rt.nativeAddress", NativeEntry{{buffer}, Type::i64(), rt_native_address});
   out.emplace("kit.rt.nativeSize", NativeEntry{{buffer}, Type::i64(), rt_native_size});
   out.emplace("kit.rt.nativeClose", NativeEntry{{buffer}, Type::void_(), rt_native_close});
   out.emplace("kit.rt.nativeGet", NativeEntry{{buffer, Type::i64()}, Type::u8(), rt_native_byte});

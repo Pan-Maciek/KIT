@@ -88,8 +88,9 @@ class Checker {
         body.checkOverloadReturns()
         for (n in scopedUses) if (!n.scopedUseAllowed) error(n.loc,
             "'${n.name.text()}' is 'scoped': it can only be called or passed to a 'scoped' parameter")
-        for (l in body.scopes.scopedLambdas) if (!l.nonEscaping) error(l.loc,
-            "a lambda can only capture the scoped '${l.scopedCapture}' when it is passed to a 'scoped' parameter")
+        for (l in body.scopes.scopedLambdas) if (!l.nonEscaping) error(l.loc, if (l.scopedCapture == kArenaVar)
+            "a lambda that constructs in an arena must be passed to a 'scoped' parameter"
+            else "a lambda can only capture the scoped '${l.scopedCapture}' when it is passed to a 'scoped' parameter")
         return diags.count() == errsBefore
     }
 
@@ -132,6 +133,10 @@ class Checker {
     fun newVar(name: String, type: SemType, isVal: Boolean, loc: SourceLoc): VarSym =
         VarSym(prog.allocId(), name, type, isVal, loc)
 }
+
+// std's arena class, and the unnameable local that holds the arena inside the braces of its `scope`.
+internal val kArenaClass = "[std]Arena"
+internal val kArenaVar = "\$arena"
 
 fun checkProgram(program: Program, diags: Diagnostics): Boolean =
     Checker(program, diags).run()

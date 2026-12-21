@@ -1,0 +1,80 @@
+package kit.memory
+
+import kit.core.*
+import kit.native.NativeBuffer
+
+@Native("kit.rt.nativeMap")
+private external fun rtNativeMap(size: Long): NativeBuffer
+
+@Native("kit.rt.nativeAddress")
+private external fun rtNativeAddress(buffer: NativeBuffer): Long
+
+/// A fixed block of memory outside the collected heap. An object of a `scoped class` written inside
+/// `scope { }` is allocated in it, and all of them are freed together when the block is left.
+///
+/// ```kotlin
+/// val arena = Arena(1L shl 20)
+/// arena.scope {
+///     val node = Node(1, 2)   // in the arena
+/// }                           // gone; the memory is reused by the next scope
+/// ```
+class Arena {
+    private val memory: NativeBuffer
+    private val base: Long
+    private val limit: Long
+    private var top: Long
+    private var depth: Int = 0
+
+    /// Maps `capacity` bytes, charged against the heap limit. It never grows.
+    constructor fun new(capacity: Long): Arena {
+        require(capacity >= 0L, "negative arena capacity")
+        val memory = rtNativeMap(capacity)
+        val base = rtNativeAddress(memory)
+        return Arena { memory = memory, base = base, limit = base + capacity, top = base }
+    }
+
+    /// Bytes in use by the scopes now entered.
+    val used: Long get() = top - base
+
+    /// Runs `body`, then frees what it allocated here, however it ends. A result leaves through a
+    /// `var` outside the braces.
+    fun <error E = {}> scope(scoped body: () -> E!Unit): E!Unit {
+        check(!memory.isClosed, "arena is closed")
+        val mark = top
+        depth++
+        try {
+            try body() catch {
+                else -> {
+                    leave(mark)
+                    return ex
+                }
+            }
+        } catch (e: Exception) {
+            leave(mark)
+            throw e
+        }
+        leave(mark)
+    }
+
+    /// Unmaps the memory. Not inside one of its scopes.
+    fun close() {
+        check(depth == 0, "cannot close an arena inside its scope")
+        memory.close()
+        top = base
+    }
+
+    /// The address of `size` new bytes. The compiler calls this to construct an object.
+    fun reserve(size: Long): Long {
+        check(depth > 0, "arena allocation outside of a scope")
+        val at = top
+        val next = at + ((size + 7L) and -8L)
+        if (next > limit) panic("arena exhausted")
+        top = next
+        return at
+    }
+
+    private fun leave(mark: Long) {
+        top = mark
+        depth--
+    }
+}

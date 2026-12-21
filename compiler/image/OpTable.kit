@@ -61,7 +61,7 @@ enum class Opcode {
     OptLift, OptIsNone, OptUnwrap, RetErr, CallTry, RetiredCallVirtTry,
     CallIfaceTry, ClosureCallTry, Throw, NewInline, FieldArrayLen, FieldArrayLoad,
     FieldArrayStore, EqVirt, HashVirt, EqF64Same, EqStruct, HashStruct,
-    ConstObj, ConstEntries, PtrLocal
+    ConstObj, ConstEntries, PtrLocal, PtrFrom
 }
 
 // One text spelling of an opcode (a row of src/ir/ops.def): the base opcode,
@@ -567,6 +567,9 @@ private fun buildIrOpTable(): HashMap<String, IrOpInfo> {
 
     // PtrLocal
     t["ptr.local"] = IrOpInfo("ptr.local", Opcode.PtrLocal, TypeKind.Void, Shape.Unary, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
+
+    // PtrFrom
+    t["ptr.from"] = IrOpInfo("ptr.from", Opcode.PtrFrom, TypeKind.Void, Shape.Unary, TypeKind.Void, TypeKind.Void, TypeKind.Void, TypeKind.Void)
     return t
 }
 

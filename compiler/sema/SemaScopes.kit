@@ -94,7 +94,7 @@ class BodyScopes(private val reporter: ErrorReporter) {
                     lam.captures.add(v)
                     if (v.isScopedParam)
                         reporter.error(v.loc, "a lambda cannot capture the 'scoped' parameter '${v.name}'")
-                    else if (v.type.isScopedClass()) {
+                    else if (v.type.isScopedClass() || v.name == kArenaVar) {
                         lam.scopedCapture = v.name
                         scopedLambdas.add(lam)
                     } else if (v.type.isScoped())

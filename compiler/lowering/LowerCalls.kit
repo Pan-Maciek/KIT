@@ -180,7 +180,10 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
             lowerer.packed.construct(fn.owner!!, c, dst)
             return
         }
-        if (t.implicitThis) {
+        val arena = c.arena
+        if (arena != null) {
+            constructInArena(fn, c.args, lowerer.lookupVar(arena), arena.type, dst)
+        } else if (t.implicitThis) {
             val regs = ArrayList<String>()
             regs.add(lowerer.thisReg())
             val aRegs = lowerer.lowerArgs(c.args, fn)
@@ -189,5 +192,23 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
         } else {
             genPlainCall(fn, c.loc.fileId, c.args, dst)
         }
+    }
+
+    // A `scoped class` object in an arena: the bytes are reserved there and every field is stored into them.
+    // The verifier wants exactly this `const`, `call`, `ptr.from` sequence.
+    private fun constructInArena(
+        ctor: FunSym, args: ArrayList<Expr>, arena: String, arenaType: SemType, dst: String
+    ) {
+        val c = ctor.owner!!
+        val values = lowerer.lowerArgs(args, ctor)
+        val reserve = (prog.types.nonNull(arenaType) as ClassType).cls.methodNamed("reserve")!!
+        val size = out.temp(IrPrim.I64)
+        val address = out.temp(IrPrim.I64)
+        val at = if (dst.isEmpty()) out.temp(irTypeOf(c.type)) else dst
+        out.emit(IrConst(size, irOp(Opcode.ConstI64), IrIntImm(c.structSize.toLong())))
+        out.emit(IrCall(address, irOp(Opcode.Call), irCallTarget(reserve), IrArgs.of(arena, size)).withSite(out.site()))
+        out.eUnary(irOp(Opcode.PtrFrom), at, address)
+        val params = c.decl.params
+        for (i in 0..<params.size()) lowerer.places.emitFieldStore(at, c.propNamed(params[i].name)!!, values[i])
     }
 }

@@ -44,7 +44,7 @@ since a field cannot hold a byref.
 | Step | Adds | Can then write |
 |---|---|---|
 | A1 Pointer references (done) | `ptr<C>` in IR, image, verifier and both JIT tiers. Replaces `byref` for scoped class. Gate: the benchmark above is no slower than the GC; frame allocation is 5% short of it, to be met by A2. | Today's programs, fast |
-| A2 Arena and scope | Fixed-capacity native buffer, `arena.scope { }` as a built-in block, construction inside it, rewind on every exit, exhaustion error | Temporary objects in loops |
+| A2 Arena and scope (done) | `mmap`ed `Arena`, `scope` as a std method with a `scoped` lambda, construction inside the braces, rewind on every exit, exhaustion panics. The benchmark takes 1.09 s against 1.30 s for the GC. | Temporary objects in loops |
 | A3 Links | `Node?` fields, `var` references, `==`/`===` identity, and the rule that nothing may point to a shorter-lived object | Lists, traversal |
 | A4 Caller regions | Functions that return new objects, region inference including recursion, lifetime relations between parameters | Builders and trees: the program above |
 | A5 Arena arrays | Fixed-size arrays of numbers and references in the arena, then a growable list in std | Graphs, operand lists, worklists |
@@ -60,7 +60,6 @@ custom allocators, scoped generics, growing an arena.
 ## Open decisions
 
 1. C++ JIT work for `ptr<C>` (recommended), or baseline-only speed until a JIT written in Kit.
-2. `arena.scope` as a built-in block, or a std method taking a `scoped` lambda. A lambda passed to a
-   `scoped` parameter can now capture `scoped class` objects, but the compiler still has to know that
-   constructions written in the block go to the arena.
+2. Decided: `arena.scope` is a std method taking a `scoped` lambda. Exhaustion is a panic until a
+   constructor can fail.
 3. The first real user: it decides how early A5 is needed.

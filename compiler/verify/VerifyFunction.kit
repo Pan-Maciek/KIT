@@ -121,6 +121,7 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
             if (!term && last)
                 vc.error("block does not end in a terminator (jmp/br/switch/ret/trap)")
             verifyInstr(vc, ins)
+            if (ins.op == Opcode.PtrFrom) checkPtrFrom(vc, fn, b, i)
         }
     }
 
@@ -414,4 +415,41 @@ private fun checkDefiniteAssignment(vc: VerifyContext, fn: ImgFunction) {
     }
     vc.block = null
     vc.instr = null
+}
+
+// `ptr.from` makes a pointer of an address, so it may only take one `Arena::reserve` just returned for
+// enough bytes: `const.i64 %n, N; %a = call Arena::reserve(%arena, %n); %p = ptr.from %a`.
+private fun checkPtrFrom(vc: VerifyContext, fn: ImgFunction, b: ImgBlock, i: Int) {
+    val ins = b.instrs[i]
+    if (ins.dst !in 0..<fn.regs.size()) return
+    val t = fn.regs[ins.dst].type
+    if (!(t is IrPtrType) || !(t.elem is IrStructType)) {
+        vc.error("'ptr.from' needs a pointer destination")
+        return
+    }
+    val si = vc.findStruct((t.elem as IrStructType).name)
+    if (si < 0) return
+    val st = vc.img.structs[si]
+    if (holdsReference(vc, t.elem, 0)) vc.error("'ptr.from' cannot point at '${st.name}', which holds references")
+    if (i >= 2) {
+        val call = b.instrs[i - 1]
+        val size = b.instrs[i - 2]
+        if (call.op == Opcode.Call && call.dst == ins.a && size.op == Opcode.ConstI64 &&
+            call.imm in 0..<fn.calls.size() && size.imm in 0..<fn.consts.size()) {
+            val ci = fn.calls[call.imm]
+            if (ci.callee == "[std]Arena::reserve" && ci.args.size() == 2 && ci.args[1] == size.dst &&
+                fn.consts[size.imm] >= st.size.toLong()) return
+        }
+    }
+    vc.error("'ptr.from' needs the address 'Arena::reserve' has just returned for at least ${st.size} bytes")
+}
+
+private fun holdsReference(vc: VerifyContext, t: IrType, depth: Int): Boolean {
+    if (depth > 64 || t is IrRefType || t is IrParamType) return true
+    if (t is IrStructType) {
+        val si = vc.findStruct(t.name)
+        if (si < 0) return true
+        for (f in vc.img.structs[si].fields) if (holdsReference(vc, f.type, depth + 1)) return true
+    }
+    return false
 }

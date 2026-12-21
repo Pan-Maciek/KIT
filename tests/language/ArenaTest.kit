@@ -1,0 +1,108 @@
+// `Arena.scope { }`: objects of a `scoped class` written in the braces live in the arena.
+
+import kit.collection.*
+import kit.core.*
+import kit.memory.Arena
+import kit.test.*
+
+private struct ArenaSpot(var x: Int, var y: Int)
+
+private scoped class ArenaNode(var a: Int, var b: Long, var at: ArenaSpot, var tag: Int?, var small: Byte)
+
+private fun arenaTag(a: Int): Int = a
+
+private fun arenaBump(n: ArenaNode) {
+    n.a++
+    n.at.x += n.a
+}
+
+private error object ArenaStop
+
+private fun arenaFailing(): ArenaStop!Int = ArenaStop
+
+@Test
+fun constructionsInAScopeUseTheArena() {
+    val arena = Arena(4096L)
+    for (i in 0..<2000) {
+        var seen = 0
+        arena.scope {
+            val n = ArenaNode(i, 1L shl 40, ArenaSpot(1, 2), arenaTag(3), 7.toByte())
+            val used = arena.used
+            val other = ArenaNode(i + 1, 2L, ArenaSpot(0, 0), 4, 1.toByte())
+            assertThat(used > 0L).isTrue()
+            assertThat(arena.used).isEqualTo(used * 2)
+            arenaBump(n)
+            assertThat(n.a).isEqualTo(i + 1)
+            assertThat(n.at.x).isEqualTo(i + 2)
+            assertThat(n.at.y).isEqualTo(2)
+            assertThat(n.b).isEqualTo(1L shl 40)
+            assertThat(n.tag).isEqualTo(3)
+            assertThat(n.small.toInt()).isEqualTo(7)
+            seen = other.a
+        }
+        assertThat(seen).isEqualTo(i + 1)
+        assertThat(arena.used).isEqualTo(0L)
+    }
+}
+
+private scoped class ArenaCell(var value: Int)
+
+@Test
+fun loopsAndNestedLambdasAccumulateInTheArena() {
+    val arena = Arena(1L shl 16)
+    val xs = ArrayList<Int>()
+    for (i in 1..3) xs.add(i)
+    var total = 0
+    arena.scope {
+        for (i in 0..<100) {
+            val c = ArenaCell(i)
+            total += c.value
+        }
+        assertThat(arena.used).isEqualTo(800L)
+        xs.forEach { total += ArenaCell(it).value }
+        assertThat(arena.used).isEqualTo(824L)
+        arena.scope {
+            val inner = ArenaCell(1)
+            total += inner.value
+            assertThat(arena.used).isEqualTo(832L)
+        }
+        assertThat(arena.used).isEqualTo(824L)
+    }
+    assertThat(total).isEqualTo(4950 + 6 + 1)
+    assertThat(arena.used).isEqualTo(0L)
+}
+
+@Test
+fun everyExitRewinds() {
+    val arena = Arena(64L)
+    var failed = 0
+    try arena.scope {
+        val c = ArenaCell(1)
+        val n = try arenaFailing()
+        failed = c.value + n
+    } catch {
+        else -> failed = -1
+    }
+    assertThat(failed).isEqualTo(-1)
+    assertThat(arena.used).isEqualTo(0L)
+    var message = ""
+    try {
+        arena.scope {
+            for (i in 0..<100) assertThat(ArenaCell(i).value).isEqualTo(i)
+        }
+    } catch (e: PanicException) {
+        message = e.message
+    }
+    assertThat(message).contains("arena exhausted")
+    assertThat(arena.used).isEqualTo(0L)
+    arena.close()
+    assertThat(assertThrows { arena.scope { } }.message).contains("closed")
+}
+
+@Test
+fun arenasAreCollected() {
+    for (i in 0..<200) {
+        val arena = Arena(1L shl 20)
+        arena.scope { assertThat(ArenaCell(i).value).isEqualTo(i) }
+    }
+}

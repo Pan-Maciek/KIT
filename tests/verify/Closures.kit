@@ -35,6 +35,7 @@ fun runClosures(s: Suite) {
     pointerCapture(s, "closures.pointerCaptureKept", "keep")
     pointerCaptureReturned(s)
     scopedParameterStored(s)
+    pointerFromAddress(s)
     pointerFields(s)
     pointerWholeStructLoad(s)
     pointerReturn(s)
@@ -458,6 +459,15 @@ private fun scopedParameterStored(s: Suite) {
     e.add(IrFieldStore(irOpInfo("field.store.ref"), "c", IrMemberRef("C", "f"), "g"))
     e.add(retVoid())
     s.rejects("closures.scopedParameterStored", "scoped function value", m)
+}
+
+private fun pointerFromAddress(s: Suite) {
+    val m = IrModule()
+    clStructP(m)
+    val e = addBlock(addFun(m, "f", "void", "a:i64", "p:ptr<struct<P>>"), "entry")
+    e.add(IrUnary("p", irOpInfo("ptr.from"), "a"))
+    e.add(retVoid())
+    s.rejects("closures.pointerFromAddress", "Arena::reserve", m)
 }
 
 private fun structsViewOverImmutable(s: Suite) {

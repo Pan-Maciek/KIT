@@ -133,6 +133,7 @@ void BodyCompiler::emit(const Instr& in) {
     case Op::U32ToI32:
     case Op::I64ToU64:
     case Op::U64ToI64:
+    case Op::PtrFrom:
     case Op::U32ToI64:
     case Op::U32ToU64:
     case Op::U64ToU32: {
@@ -150,6 +151,7 @@ void BodyCompiler::emit(const Instr& in) {
         case Op::I32ToU16: a_.movzx(gd.r32(), ga.r16()); break;
         case Op::I64ToU64:
         case Op::U64ToI64:
+        case Op::PtrFrom:
           if (gd != ga) a_.mov(gd, ga);
           break;
         default: a_.mov(gd.r32(), ga.r32()); break;

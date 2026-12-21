@@ -5,6 +5,8 @@
 
 #include <sys/mman.h>
 
+#include <sys/mman.h>
+
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -187,7 +189,12 @@ Object* Heap::alloc_instance(const MethodTable* mt) {
   return o;
 }
 
-NativeBufferObject* Heap::alloc_native_buffer(const MethodTable* mt, std::size_t size) {
+void Heap::NativeDeleter::operator()(uint8_t* p) const {
+  if (mapped) munmap(p, mapped);
+  else std::free(p);
+}
+
+NativeBufferObject* Heap::alloc_native_buffer(const MethodTable* mt, std::size_t size, bool mapped) {
   if (!mt || !mt->is_native_buffer || size > options_.max_size) return nullptr;
   // Allocate the wrapper before reserving native bytes. A retrying full GC
   // must see it, but it does not own anything until registration succeeds.
@@ -197,9 +204,11 @@ NativeBufferObject* Heap::alloc_native_buffer(const MethodTable* mt, std::size_t
   for (int attempt = 0; attempt < 2; ++attempt) {
     if (attempt) full_gc();
     if (over_limit(size)) continue;
-    auto* data = static_cast<uint8_t*>(std::calloc(size ? size : 1, 1));
-    if (!data) continue;
-    native_.push_back({owner.get(), {data, std::free}, size});
+    const std::size_t bytes = size ? size : 1;
+    void* memory = mapped ? mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0)
+                          : std::calloc(bytes, 1);
+    if (!memory || (mapped && memory == MAP_FAILED)) continue;
+    native_.push_back({owner.get(), {static_cast<uint8_t*>(memory), NativeDeleter{mapped ? bytes : 0}}, size});
     owner->slot = native_.size();
     stats_.native_bytes += size;
     return owner.get();
