@@ -35,6 +35,7 @@ fun runClosures(s: Suite) {
     pointerCapture(s, "closures.pointerCaptureKept", "keep")
     pointerCaptureReturned(s)
     scopedParameterStored(s)
+    scopedParameterStoredLater(s)
     pointerFromAddress(s)
     pointerFields(s)
     pointerWholeStructLoad(s)
@@ -459,6 +460,22 @@ private fun scopedParameterStored(s: Suite) {
     e.add(IrFieldStore(irOpInfo("field.store.ref"), "c", IrMemberRef("C", "f"), "g"))
     e.add(retVoid())
     s.rejects("closures.scopedParameterStored", "scoped function value", m)
+}
+
+// The copy is made in one block and stored in the next, in a register numbered above the count of confined ones.
+private fun scopedParameterStoredLater(s: Suite) {
+    val m = IrModule()
+    val c = addClass(m, "C", "")
+    addField(c, "f", "ref<fn<() -> void>>")
+    val set = addFun(m, "set", "void", "c:ref<C>; f:ref<fn<() -> void>>", "g:ref<fn<() -> void>>")
+    set.scopedParams = 2u
+    val e = addBlock(set, "entry")
+    e.add(mov("g", "f"))
+    e.add(IrJmp("store"))
+    val store = addBlock(set, "store")
+    store.add(IrFieldStore(irOpInfo("field.store.ref"), "c", IrMemberRef("C", "f"), "g"))
+    store.add(retVoid())
+    s.rejects("closures.scopedParameterStoredLater", "scoped function value", m)
 }
 
 private fun pointerFromAddress(s: Suite) {

@@ -72,7 +72,7 @@ internal fun checkConfinement(vc: VerifyContext, fn: ImgFunction) {
 // Adds `from` to `into`; true if that changed it.
 private fun join(into: BitSet, from: BitSet): Boolean {
     var changed = false
-    for (i in 0..<from.size()) if (i in from && into.set(i)) changed = true
+    for (i in 0..<from.capacity) if (i in from && into.set(i)) changed = true
     return changed
 }
 
