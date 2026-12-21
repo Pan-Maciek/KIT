@@ -60,6 +60,7 @@ custom allocators, scoped generics, growing an arena.
 ## Open decisions
 
 1. C++ JIT work for `ptr<C>` (recommended), or baseline-only speed until a JIT written in Kit.
-2. `arena.scope` as a built-in block (recommended), or general `inline` functions first. A lambda
-   cannot capture scoped values, and Kit has no inline functions.
+2. `arena.scope` as a built-in block, or a std method taking a `scoped` lambda. A lambda passed to a
+   `scoped` parameter can now capture `scoped class` objects, but the compiler still has to know that
+   constructions written in the block go to the arena.
 3. The first real user: it decides how early A5 is needed.
