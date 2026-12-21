@@ -299,7 +299,7 @@ private fun simpleEscape(e: Char): Int = when (e) {
 
 // The literal text of a raw string up to a `$` hole or the closing quotes.
 // `token` is its index in the token list, or -1 for a string without holes.
-private class RawChunk(var text: String, val at: Span, val atLineStart: Boolean, var token: Int)
+private class RawChunk(var text: String, val at: Span, val atLineStart: Boolean, var token: Int, val utfOk: Boolean)
 
 // Source text is bytes, not a String: a file need not be valid UTF-8 (the
 // lexer reports invalid bytes where they appear).
@@ -338,61 +338,13 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
     private fun pointSpan(atPos: Int): Span = Span(fileId, atPos, 0)
 
     private fun skipTrivia() {
-        if (!collectTrivia) {
-            skipTriviaPlain()
-            return
-        }
-        while (true) {
-            if (collectTrivia && (pos == 0 || bytes[pos - 1].toInt() == 10)) noteBlankLine()
-            val c = peek(0)
-            if (c == '\n') {
-                nlBefore = true
-                advance()
-            } else if (c == ' ' || c == '\t' || c == '\r' || c == '\u000C') {
-                advance()
-            } else if (c == '/' && peek(1) == '/') {
-                val start = pos
-                while (!atEnd() && peek(0) != '\n') advance()
-                if (collectTrivia) noteLineComment(start)
-            } else if (c == '/' && peek(1) == '*') {
-                val start = pos
-                advance()
-                advance()
-                var depth = 1
-                while (depth > 0 && !atEnd()) {
-                    if (peek(0) == '/' && peek(1) == '*') {
-                        advance()
-                        advance()
-                        depth++
-                    } else if (peek(0) == '*' && peek(1) == '/') {
-                        advance()
-                        advance()
-                        depth--
-                    } else {
-                        if (peek(0) == '\n') nlBefore = true
-                        advance()
-                    }
-                }
-                if (depth > 0) {
-                    diags.error(Span(fileId, start, 2), "unterminated block comment")
-                } else if (collectTrivia) {
-                    val kind = if (isBlockDocComment(bytes, start, pos)) TriviaKind.DocComment
-                               else TriviaKind.BlockComment
-                    trivia.add(Trivia(kind, spanFrom(start)))
-                }
-            } else {
-                return
-            }
-        }
-    }
-
-    // `skipTrivia` without recording comments or blank lines, scanning bytes directly.
-    private fun skipTriviaPlain() {
         val b = bytes
         val n = len
+        val keep = collectTrivia
         var p = pos
         var nl = nlBefore
         while (p < n) {
+            if (keep && (p == 0 || b[p - 1].toInt() == 10)) noteBlankLineAt(p)
             val c = b[p].toInt()
             if (c == 10) {
                 nl = true
@@ -403,8 +355,10 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
                 if (p + 1 >= n) break
                 val c1 = b[p + 1].toInt()
                 if (c1 == 47) {  // '//'
+                    val start = p
                     p += 2
                     while (p < n && b[p].toInt() != 10) p++
+                    if (keep) noteLineCommentRange(start, p)
                 } else if (c1 == 42) {  // '/*'
                     val start = p
                     p += 2
@@ -428,6 +382,11 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
                         unterminatedBlockComment(start)
                         return
                     }
+                    if (keep) {
+                        val kind = if (isBlockDocComment(b, start, p)) TriviaKind.DocComment
+                                   else TriviaKind.BlockComment
+                        trivia.add(Trivia(kind, Span(fileId, start, p - start)))
+                    }
                 } else {
                     break
                 }
@@ -440,17 +399,20 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
     }
 
     // At the start of a line: notes it if only whitespace comes before its line break.
-    private fun noteBlankLine() {
-        var ahead = 0
-        while (peek(ahead) == ' ' || peek(ahead) == '\t' || peek(ahead) == '\r' || peek(ahead) == '\u000C') ahead++
-        if (peek(ahead) != '\n') return
-        if (ahead > 0 && peek(ahead - 1) == '\r') ahead--
-        trivia.add(Trivia(TriviaKind.BlankLine, Span(fileId, pos, ahead)))
+    private fun noteBlankLineAt(at: Int) {
+        var p = at
+        while (p < len) {
+            val c = bytes[p].toInt()
+            if (c == 32 || c == 9 || c == 13 || c == 12) p++ else break
+        }
+        if (p >= len || bytes[p].toInt() != 10) return
+        if (p > at && bytes[p - 1].toInt() == 13) p--
+        trivia.add(Trivia(TriviaKind.BlankLine, Span(fileId, at, p - at)))
     }
 
-    // The `//` comment from `start` to here, without the '\r' of a CRLF.
-    private fun noteLineComment(start: Int) {
-        var end = pos
+    // The `//` comment from `start` to `endPos`, without the '\r' of a CRLF.
+    private fun noteLineCommentRange(start: Int, endPos: Int) {
+        var end = endPos
         if (end > start && bytes[end - 1].toInt() == 13) end--
         val kind = if (isLineDocComment(bytes, start, end)) TriviaKind.DocComment else TriviaKind.LineComment
         trivia.add(Trivia(kind, Span(fileId, start, end - start)))
@@ -497,6 +459,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
         if (peek(1) == '"' && peek(2) == '"') return lexRawString(0, start)
         // Plain string fast path: no escapes or templates, copy bytes straight from the source.
         var scan = start + 1
+        var nonAscii = false
         while (scan < len) {
             val b = bytes[scan].toInt()
             if (b == 34) break  // '"'
@@ -504,13 +467,14 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
                 scan = -1
                 break
             }
+            if (b >= 0x80) nonAscii = true
             scan++
         }
         if (scan >= 0 && scan < len && bytes[scan].toInt() == 34) {
             val from = start + 1
             val n = scan - from
             pos = scan + 1
-            if (!isValidUtf8(bytes, from, scan)) {
+            if (nonAscii && !isValidUtf8(bytes, from, scan)) {
                 diags.error(pointSpan(start), "string literal is not valid UTF-8")
                 return make(Tk.Error, start)
             }
@@ -528,6 +492,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
         var close = pos
         var rawStart = pos
         var chunkUtf = true
+        var rawNonAscii = false
         while (true) {
             if (atEnd() || peek(0) == '\n') {
                 diags.error(spanFrom(start), "unterminated string literal")
@@ -541,7 +506,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
                 break
             }
             if (c == '\\') {
-                if (chunkUtf && rawStart < here && !isValidUtf8(bytes, rawStart, here)) chunkUtf = false
+                if (chunkUtf && rawNonAscii && rawStart < here && !isValidUtf8(bytes, rawStart, here)) chunkUtf = false
                 if (value == null) {
                     val v0 = StringBuilder.withCapacity(here - chunkStart + 16)
                     var k = chunkStart
@@ -551,14 +516,14 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
                     }
                     value = v0
                 }
-                val v = value!!
                 advance()
                 val e = peek(0)
                 val simple = simpleEscape(e)
                 if (simple >= 0) {
-                    v.appendByte(simple.toUByte())
+                    value.appendByte(simple.toUByte())
                     advance()
                     rawStart = pos
+                    rawNonAscii = false
                     continue
                 }
                 if (e == 'u') {
@@ -568,6 +533,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
                         if (ok) diags.error(spanFrom(here), "invalid \\u escape: expected 4 hex digits")
                         ok = false
                         rawStart = pos
+                        rawNonAscii = false
                         continue
                     }
                     if (cp in 0xD800..0xDBFF && peek(0) == '\\' && peek(1) == 'u') {
@@ -585,20 +551,24 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
                         if (ok) diags.error(spanFrom(here), "invalid \\u escape: unpaired surrogate")
                         ok = false
                         rawStart = pos
+                        rawNonAscii = false
                         continue
                     }
-                    v.append(cp.toChar())
+                    value.append(cp.toChar())
                     rawStart = pos
+                    rawNonAscii = false
                     continue
                 }
                 if (e == '\n' || atEnd()) {
                     rawStart = pos
+                    rawNonAscii = false
                     continue  // reported as unterminated
                 }
                 if (ok) diags.error(spanFrom(here), "invalid escape '\\${byteToString(e.toUByte())}' in string literal")
                 ok = false
                 advance()
                 rawStart = pos
+                rawNonAscii = false
                 continue
             }
             if (c == '$' && (isAsciiIdentStart(peek(1)) || peek(1) == '{')) {
@@ -607,32 +577,34 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
                     template = true
                 }
                 if (value == null) {
-                    ok = pushSourceChunk(chunkStart, here) && ok
+                    ok = pushSourceChunk(chunkStart, here, rawNonAscii) && ok
                 } else {
-                    if (chunkUtf && rawStart < here && !isValidUtf8(bytes, rawStart, here)) chunkUtf = false
-                    ok = pushBuiltChunk(value!!, chunkStart, here, chunkUtf) && ok
+                    if (chunkUtf && rawNonAscii && rawStart < here && !isValidUtf8(bytes, rawStart, here)) chunkUtf = false
+                    ok = pushBuiltChunk(value, chunkStart, here, chunkUtf) && ok
                 }
                 value = null
                 if (!lexTemplateExpr(1)) return make(Tk.Error, start)
                 chunkStart = pos
                 rawStart = pos
                 chunkUtf = true
+                rawNonAscii = false
                 continue
             }
-            if (value != null) value!!.appendByte(c.toUByte())
+            if (c.code >= 0x80) rawNonAscii = true
+            if (value != null) value.appendByte(c.toUByte())
             advance()
         }
         if (template) {
             if (value == null) {
-                ok = pushSourceChunk(chunkStart, close) && ok
+                ok = pushSourceChunk(chunkStart, close, rawNonAscii) && ok
             } else {
-                if (chunkUtf && rawStart < close && !isValidUtf8(bytes, rawStart, close)) chunkUtf = false
-                ok = pushBuiltChunk(value!!, chunkStart, close, chunkUtf) && ok
+                if (chunkUtf && rawNonAscii && rawStart < close && !isValidUtf8(bytes, rawStart, close)) chunkUtf = false
+                ok = pushBuiltChunk(value, chunkStart, close, chunkUtf) && ok
             }
             return makeToken(if (ok) Tk.TemplateEnd else Tk.Error, "\"", Span(fileId, close, 1))
         }
         if (value == null) {
-            if (ok && !isValidUtf8(bytes, chunkStart, close)) {
+            if (ok && rawNonAscii && !isValidUtf8(bytes, chunkStart, close)) {
                 diags.error(pointSpan(start), "string literal is not valid UTF-8")
                 ok = false
             }
@@ -643,28 +615,22 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
             tok.strValue = str
             return tok
         }
-        if (chunkUtf && rawStart < close && !isValidUtf8(bytes, rawStart, close)) chunkUtf = false
+        if (chunkUtf && rawNonAscii && rawStart < close && !isValidUtf8(bytes, rawStart, close)) chunkUtf = false
         if (ok && !chunkUtf) {
             diags.error(pointSpan(start), "string literal is not valid UTF-8")
             ok = false
         }
         if (!ok) return make(Tk.Error, start)
-        val str = value!!.toString()
+        val str = value.toString()
         val tok = make(Tk.StringLit, start)
         tok.strValue = str
         return tok
     }
 
-    private fun validString(s: String, at: Int): Boolean {
-        if (isValidUtf8(s.toByteArray(), 0, s.length)) return true
-        diags.error(pointSpan(at), "string literal is not valid UTF-8")
-        return false
-    }
-
     // A template chunk that is a raw slice [from, to) of the source.
-    private fun pushSourceChunk(from: Int, to: Int): Boolean {
+    private fun pushSourceChunk(from: Int, to: Int, nonAscii: Boolean): Boolean {
         if (to <= from) return true
-        if (!isValidUtf8(bytes, from, to)) {
+        if (nonAscii && !isValidUtf8(bytes, from, to)) {
             diags.error(pointSpan(from), "string literal is not valid UTF-8")
             return false
         }
@@ -723,15 +689,17 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
             for (i in 0..blank) advance()
         }
 
-        val chunks = ArrayList<RawChunk>()
+        var chunks: ArrayList<RawChunk>? = null
         val value = StringBuilder()
         var chunkStart = pos
+        var chunkNonAscii = false
         // Where the last chunk ends, and where the closing quotes are.
         var tailEnd = pos
         var close = pos
         var chunkAtLineStart = multiline
         var lineStart = multiline
-        var indent = ""
+        var indentStart = 0
+        var indentLen = 0
         while (true) {
             if (lineStart) {
                 var width = 0
@@ -739,7 +707,8 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
                 val closing = runLength('"', width)
                 if (closing >= quotes) {
                     tailEnd = pos
-                    indent = source.textOf(pos, pos + width)
+                    indentStart = pos
+                    indentLen = width
                     for (i in 0..<width) advance()
                     close = pos
                     for (i in 0..<closing) advance()
@@ -780,13 +749,19 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
                     advance()
                 }
                 if (!hole) continue
-                if (chunks.isEmpty()) push(makeToken(Tk.TemplateStart, "\"", opening))
-                val chunkAt = spanFrom(chunkStart)
-                chunks.add(RawChunk(value.toString(), chunkAt, chunkAtLineStart, out.size()))
+                if (chunks == null) {
+                    chunks = ArrayList<RawChunk>()
+                    push(makeToken(Tk.TemplateStart, "\"", opening))
+                }
+                val chunkEnd = pos
+                val chunkAt = Span(fileId, chunkStart, chunkEnd - chunkStart)
+                val utfOk = !chunkNonAscii || isValidUtf8(bytes, chunkStart, chunkEnd)
+                chunks.add(RawChunk(value.toString(), chunkAt, chunkAtLineStart, out.size(), utfOk))
                 push(makeToken(Tk.StringLit, "", chunkAt))
                 value.clear()
                 if (!lexTemplateExpr(dollars)) return make(Tk.Error, start)
                 chunkStart = pos
+                chunkNonAscii = false
                 chunkAtLineStart = false
                 continue
             }
@@ -795,32 +770,44 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
                 continue
             }
             if (c == '\n') lineStart = true
+            else if (c.code >= 0x80) chunkNonAscii = true
             value.appendByte(c.toUByte())
             advance()
         }
 
-        val template = !chunks.isEmpty()
+        val tailUtfOk = !chunkNonAscii || isValidUtf8(bytes, chunkStart, tailEnd)
         var tail = value.toString()
         if (multiline) tail = tail.removeSuffix("\n")
         val tailAt = Span(fileId, chunkStart, tailEnd - chunkStart)
-        chunks.add(RawChunk(tail, tailAt, chunkAtLineStart, if (template) out.size() else -1))
-        if (template) push(makeToken(Tk.StringLit, "", tailAt))
-
-        var ok = true
-        for (i in 0..<chunks.size()) {
-            val chunk = chunks[i]
-            if (multiline && ok) ok = removeIndent(chunk, indent, i == chunks.size() - 1)
-            if (ok) ok = validString(chunk.text, chunk.at.start)
-        }
-        if (!template) {
+        val cs = chunks
+        if (cs == null) {
+            val tailChunk = RawChunk(tail, tailAt, chunkAtLineStart, -1, tailUtfOk)
+            var ok = true
+            if (multiline) ok = removeIndent(tailChunk, indentStart, indentLen, true)
+            if (ok && !tailUtfOk) {
+                diags.error(pointSpan(tailChunk.at.start), "string literal is not valid UTF-8")
+                ok = false
+            }
             if (!ok) return make(Tk.Error, start)
             val tok = make(Tk.StringLit, start)
-            tok.strValue = chunks[0].text
+            tok.strValue = tailChunk.text
             return tok
         }
+        cs.add(RawChunk(tail, tailAt, chunkAtLineStart, out.size(), tailUtfOk))
+        push(makeToken(Tk.StringLit, "", tailAt))
+
+        var ok = true
+        for (i in 0..<cs.size()) {
+            val chunk = cs[i]
+            if (multiline && ok) ok = removeIndent(chunk, indentStart, indentLen, i == cs.size() - 1)
+            if (ok && !chunk.utfOk) {
+                diags.error(pointSpan(chunk.at.start), "string literal is not valid UTF-8")
+                ok = false
+            }
+        }
         // Back to front, so that removing a token keeps the earlier indices.
-        for (i in chunks.size() - 1 downTo 0) {
-            val chunk = chunks[i]
+        for (i in cs.size() - 1 downTo 0) {
+            val chunk = cs[i]
             if (chunk.text.isEmpty()) out.removeAt(chunk.token) else out[chunk.token].strValue = chunk.text
         }
         return makeToken(if (ok) Tk.TemplateEnd else Tk.Error, "\"", Span(fileId, close, quotes))
@@ -831,33 +818,41 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
         return make(Tk.Error, start)
     }
 
-    // Removes `indent` from each line of `chunk`. A blank line may stop short
-    // of it. False (after reporting) at a line that does not start with it.
-    private fun removeIndent(chunk: RawChunk, indent: String, isLast: Boolean): Boolean {
+    // Removes `bytes[indentStart, indentStart + indentLen)` from each line of `chunk`.
+    // A blank line may stop short of it. False (after reporting) at a line that does not start with it.
+    private fun removeIndent(chunk: RawChunk, indentStart: Int, indentLen: Int, isLast: Boolean): Boolean {
+        if (indentLen == 0) return true
         val text = chunk.text
-        val result = StringBuilder()
+        val n = text.length
+        val result = StringBuilder.withCapacity(n)
         var from = 0
-        var line = source.lineCol(chunk.at.start).line
+        var lineOffset = 0
         var atStart = chunk.atLineStart
         while (true) {
             var end = from
-            while (end < text.length && text.byteAt(end).toInt() != 10) end++
-            val part = text.substring(from, end)
+            while (end < n && text.byteAt(end).toInt() != 10) end++
+            val partLen = end - from
             // Otherwise a hole follows, so the line is not blank.
-            val wholeLine = end < text.length || isLast
+            val wholeLine = end < n || isLast
             if (!atStart) {
-                result.append(part)
-            } else if (part.startsWith(indent)) {
-                result.append(part.substring(indent.length))
-            } else if (!wholeLine || !indent.startsWith(part)) {
-                diags.error(pointSpan(source.lineStartOffset(line)),
-                    "a line of a raw string must start with the same whitespace as its closing quotes")
-                return false
+                result.append(text, from, end)
+            } else {
+                var matched = 0
+                val limit = if (partLen < indentLen) partLen else indentLen
+                while (matched < limit && text.byteAt(from + matched) == bytes[indentStart + matched]) matched++
+                if (matched == indentLen) {
+                    result.append(text, from + indentLen, end)
+                } else if (!wholeLine || matched != partLen) {
+                    val line = source.lineCol(chunk.at.start).line + lineOffset
+                    diags.error(pointSpan(source.lineStartOffset(line)),
+                        "a line of a raw string must start with the same whitespace as its closing quotes")
+                    return false
+                }
             }
-            if (end == text.length) break
+            if (end == n) break
             result.append('\n')
             from = end + 1
-            line++
+            lineOffset++
             atStart = true
         }
         chunk.text = result.toString()
@@ -1017,6 +1012,50 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
         return ok
     }
 
+    // State filled by `scanIntDigits`.
+    private var lastIntVal = 0L
+    private var lastIntOverflow = false
+    private var lastIntDigits = 0
+
+    // Scans a run of digits (in `base`) and underscores directly from `bytes`, accumulating
+    // an unsigned 64-bit value without allocating a StringBuilder.
+    // Returns false if an underscore is misplaced.
+    private fun scanIntDigits(base: Int): Boolean {
+        val q = if (base == 16) 1152921504606846975L else if (base == 2) 9223372036854775807L else 1844674407370955161L
+        val r = if (base == 16) 15 else if (base == 2) 1 else 5
+        var p = pos
+        var v = 0L
+        var overflow = false
+        var ok = true
+        var count = 0
+        var last = 0
+        while (p < len) {
+            val c = bytes[p].toInt()
+            val d = if (base == 16) hexDigitValue(c)
+                    else if (base == 2) (if (c == 48 || c == 49) c - 48 else -1)
+                    else (if (c in 48..57) c - 48 else -1)
+            if (d >= 0) {
+                if (!overflow) {
+                    if (v !in 0L..q || (v == q && d > r)) overflow = true
+                    else v = v * base.toLong() + d.toLong()
+                }
+                count++
+            } else if (c == 95) {  // '_'
+                if (count == 0) ok = false
+            } else {
+                break
+            }
+            last = c
+            p++
+        }
+        if (last == 95) ok = false
+        pos = p
+        lastIntVal = v
+        lastIntOverflow = overflow
+        lastIntDigits = count
+        return ok
+    }
+
     // Fast path for a plain decimal integer (digits, optional u/U and L suffix); anything
     // unusual falls back to `lexNumber` so diagnostics stay the same.
     private fun plainInt(start: Int): Token? {
@@ -1059,35 +1098,58 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
     private fun lexNumber(start: Int): Token {
         val fast = plainInt(start)
         if (fast != null) return fast
-        val digits = StringBuilder()
         var ok = true
         var base = 10
         var isDouble = false
+        var intVal = 0L
+        var intOverflow = false
+        var doubleDigits: StringBuilder? = null
         if (peek(0) == '0' && (peek(1) == 'x' || peek(1) == 'X' || peek(1) == 'b' || peek(1) == 'B')) {
             base = if (peek(1) == 'x' || peek(1) == 'X') 16 else 2
             advance()
             advance()
-            ok = digitRun(digits, base) && digits.length > 0
+            ok = scanIntDigits(base) && lastIntDigits > 0
+            intVal = lastIntVal
+            intOverflow = lastIntOverflow
         } else {
-            if (peek(0) != '.') ok = digitRun(digits, 10)
-            if (peek(0) == '.' && isAsciiDigit(peek(1))) {
-                isDouble = true
-                digits.append('.')
-                advance()
-                ok = digitRun(digits, 10) && ok
+            val intPartStart = pos
+            if (peek(0) != '.') {
+                ok = scanIntDigits(10)
+                intVal = lastIntVal
+                intOverflow = lastIntOverflow
             }
+            val intPartEnd = pos
+            val hasFrac = peek(0) == '.' && isAsciiDigit(peek(1))
+            var hasExp = false
             if (peek(0) == 'e' || peek(0) == 'E') {
                 val s = peek(1)
-                if (isAsciiDigit(s) || ((s == '+' || s == '-') && isAsciiDigit(peek(2)))) {
-                    isDouble = true
-                    digits.append('e')
+                if (isAsciiDigit(s) || ((s == '+' || s == '-') && isAsciiDigit(peek(2)))) hasExp = true
+            }
+            if (hasFrac || hasExp) {
+                isDouble = true
+                val digits = StringBuilder()
+                for (i in intPartStart..<intPartEnd) {
+                    val b = bytes[i]
+                    if (b.toInt() != 95) digits.appendByte(b)
+                }
+                if (hasFrac) {
+                    digits.append('.')
                     advance()
-                    if (peek(0) == '+' || peek(0) == '-') {
-                        digits.appendByte(peek(0).toUByte())
-                        advance()
-                    }
                     ok = digitRun(digits, 10) && ok
                 }
+                if (peek(0) == 'e' || peek(0) == 'E') {
+                    val s = peek(1)
+                    if (isAsciiDigit(s) || ((s == '+' || s == '-') && isAsciiDigit(peek(2)))) {
+                        digits.append('e')
+                        advance()
+                        if (peek(0) == '+' || peek(0) == '-') {
+                            digits.appendByte(peek(0).toUByte())
+                            advance()
+                        }
+                        ok = digitRun(digits, 10) && ok
+                    }
+                }
+                doubleDigits = digits
             }
         }
 
@@ -1107,10 +1169,10 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
         }
         if (!ok) return errTok(start, start, "malformed number literal '${source.textOf(start, pos)}'")
 
-        val text = digits.toString()
         if (isDouble) {
             if (longSuffix) return errTok(start, start, "a floating-point literal cannot have an 'L' suffix")
             if (unsignedSuffix) return errTok(start, start, "a floating-point literal cannot have a 'u' suffix")
+            val text = doubleDigits!!.toString()
             // Underflow to zero is fine; overflow is not.
             val v = try parseDouble(text) catch {
                 is NumberOverflow -> return errTok(start, start, "floating-point literal is out of range")
@@ -1120,18 +1182,9 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
             tok.value = doubleToBits(v)
             return tok
         }
-        // Unsigned 64-bit magnitude: overflow when v * base + d > 2^64 - 1, i.e.
-        // v > q or (v == q and d > r), with q, r = divmod(2^64 - 1, base).
-        val q = if (base == 16) 1152921504606846975L else if (base == 2) 9223372036854775807L else 1844674407370955161L
-        val r = if (base == 16) 15 else if (base == 2) 1 else 5
-        var v = 0L
-        for (i in 0..<text.length) {
-            val d = hexDigitValue(text.byteAt(i).toInt())
-            if (v !in 0L..q || (v == q && d > r)) return errTok(start, start, "integer literal is too large")
-            v = v * base.toLong() + d.toLong()
-        }
+        if (intOverflow) return errTok(start, start, "integer literal is too large")
         val tok = make(Tk.IntLit, start)
-        tok.value = v
+        tok.value = intVal
         tok.longSuffix = longSuffix
         tok.unsignedSuffix = unsignedSuffix
         return tok
@@ -1160,8 +1213,6 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
         if (c == '$') return lexDollarString(start)
         if (c == '\'') return lexChar(start)
 
-        val c1 = peek(1)
-        val c2 = peek(2)
         return when (c) {
             '(' -> opTok(Tk.LParen, 1, start)
             ')' -> opTok(Tk.RParen, 1, start)
@@ -1172,34 +1223,43 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
             ',' -> opTok(Tk.Comma, 1, start)
             ';' -> opTok(Tk.Semi, 1, start)
             '@' -> opTok(Tk.At, 1, start)
-            ':' -> if (c1 == ':') opTok(Tk.ColonColon, 2, start) else opTok(Tk.Colon, 1, start)
-            '.' -> if (c1 == '.') {
-                if (c2 == '<') opTok(Tk.DotDotLt, 3, start) else opTok(Tk.DotDot, 2, start)
+            ':' -> if (peek(1) == ':') opTok(Tk.ColonColon, 2, start) else opTok(Tk.Colon, 1, start)
+            '.' -> if (peek(1) == '.') {
+                if (peek(2) == '<') opTok(Tk.DotDotLt, 3, start) else opTok(Tk.DotDot, 2, start)
             } else opTok(Tk.Dot, 1, start)
-            '?' -> if (c1 == '.') opTok(Tk.QuestionDot, 2, start)
-                  else if (c1 == ':') opTok(Tk.Elvis, 2, start)
-                  else opTok(Tk.Question, 1, start)
-            '+' -> if (c1 == '+') opTok(Tk.PlusPlus, 2, start)
-                  else if (c1 == '=') opTok(Tk.PlusAssign, 2, start)
-                  else opTok(Tk.Plus, 1, start)
-            '-' -> if (c1 == '-') opTok(Tk.MinusMinus, 2, start)
-                  else if (c1 == '=') opTok(Tk.MinusAssign, 2, start)
-                  else if (c1 == '>') opTok(Tk.Arrow, 2, start)
-                  else opTok(Tk.Minus, 1, start)
-            '*' -> if (c1 == '=') opTok(Tk.StarAssign, 2, start) else opTok(Tk.Star, 1, start)
-            '/' -> if (c1 == '=') opTok(Tk.SlashAssign, 2, start) else opTok(Tk.Slash, 1, start)
-            '%' -> if (c1 == '=') opTok(Tk.PercentAssign, 2, start) else opTok(Tk.Percent, 1, start)
-            '=' -> if (c1 == '=') {
-                if (c2 == '=') opTok(Tk.EqEqEq, 3, start) else opTok(Tk.EqEq, 2, start)
+            '?' -> {
+                val c1 = peek(1)
+                if (c1 == '.') opTok(Tk.QuestionDot, 2, start)
+                else if (c1 == ':') opTok(Tk.Elvis, 2, start)
+                else opTok(Tk.Question, 1, start)
+            }
+            '+' -> {
+                val c1 = peek(1)
+                if (c1 == '+') opTok(Tk.PlusPlus, 2, start)
+                else if (c1 == '=') opTok(Tk.PlusAssign, 2, start)
+                else opTok(Tk.Plus, 1, start)
+            }
+            '-' -> {
+                val c1 = peek(1)
+                if (c1 == '-') opTok(Tk.MinusMinus, 2, start)
+                else if (c1 == '=') opTok(Tk.MinusAssign, 2, start)
+                else if (c1 == '>') opTok(Tk.Arrow, 2, start)
+                else opTok(Tk.Minus, 1, start)
+            }
+            '*' -> if (peek(1) == '=') opTok(Tk.StarAssign, 2, start) else opTok(Tk.Star, 1, start)
+            '/' -> if (peek(1) == '=') opTok(Tk.SlashAssign, 2, start) else opTok(Tk.Slash, 1, start)
+            '%' -> if (peek(1) == '=') opTok(Tk.PercentAssign, 2, start) else opTok(Tk.Percent, 1, start)
+            '=' -> if (peek(1) == '=') {
+                if (peek(2) == '=') opTok(Tk.EqEqEq, 3, start) else opTok(Tk.EqEq, 2, start)
             } else opTok(Tk.Assign, 1, start)
-            '!' -> if (c1 == '=') {
-                if (c2 == '=') opTok(Tk.NotEqEq, 3, start) else opTok(Tk.NotEq, 2, start)
+            '!' -> if (peek(1) == '=') {
+                if (peek(2) == '=') opTok(Tk.NotEqEq, 3, start) else opTok(Tk.NotEq, 2, start)
             } else opTok(Tk.Bang, 1, start)
-            '<' -> if (c1 == '=') opTok(Tk.Le, 2, start) else opTok(Tk.Lt, 1, start)
-            '>' -> if (c1 == '=') opTok(Tk.Ge, 2, start) else opTok(Tk.Gt, 1, start)
-            '&' -> if (c1 == '&') opTok(Tk.AndAnd, 2, start)
+            '<' -> if (peek(1) == '=') opTok(Tk.Le, 2, start) else opTok(Tk.Lt, 1, start)
+            '>' -> if (peek(1) == '=') opTok(Tk.Ge, 2, start) else opTok(Tk.Gt, 1, start)
+            '&' -> if (peek(1) == '&') opTok(Tk.AndAnd, 2, start)
                   else errTok(start, start, "unexpected character '&' (did you mean '&&' or 'and'?)")
-            '|' -> if (c1 == '|') opTok(Tk.OrOr, 2, start)
+            '|' -> if (peek(1) == '|') opTok(Tk.OrOr, 2, start)
                    else errTok(start, start, "unexpected character '|' (did you mean '||' or 'or'?)")
             '`' -> errTok(start, start, "backtick identifiers are not supported")
             else -> unexpectedChar(c.code, start)
@@ -1217,19 +1277,8 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
     }
 
     fun run(): ArrayList<Token> {
-        if (!collectTrivia) return runPlain()
         while (true) {
             skipTrivia()
-            val t = nextTok()
-            push(t)
-            if (t.kind == Tk.Eof) break
-        }
-        return out
-    }
-
-    private fun runPlain(): ArrayList<Token> {
-        while (true) {
-            skipTriviaPlain()
             val t = nextTok()
             push(t)
             if (t.kind == Tk.Eof) break
