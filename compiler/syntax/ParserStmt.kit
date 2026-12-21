@@ -153,11 +153,11 @@ class StmtParser(private val parser: Parser) {
         return BlockExpr(loc, stmts, loc)
     }
 
-    internal fun parseParenCond(what: String): Expr {
-        c.expect(Tk.LParen, "after '$what'")
+    internal fun parseParenCond(afterWhat: String, closing: String): Expr {
+        c.expect(Tk.LParen, afterWhat)
         c.pushNl(true)
         val e = parser.exprs.parseExpr()
-        c.expect(Tk.RParen, "to close the '$what' condition")
+        c.expect(Tk.RParen, closing)
         c.popNl()
         return e
     }
@@ -170,7 +170,7 @@ class StmtParser(private val parser: Parser) {
     private fun parseWhile(): Stmt {
         val loc = c.curLoc()
         c.advance()
-        val cond = parseParenCond("while")
+        val cond = parseParenCond("after 'while'", "to close the 'while' condition")
         val body = parseLoopBody()
         return WhileStmt(loc, cond, body)
     }

@@ -36,6 +36,10 @@ private val rootRegionPath: RegionPath = RegionPath.of(ArrayList<Int>())
 private val emptyOriginSet: OriginSet = OriginSet.of(ArrayList<Origin>())
 private val emptyComponentOrigins: ComponentOrigins = ComponentOrigins.of(ArrayList<ComponentOriginEntry>())
 private val emptyPlaceSet: PlaceSet = PlaceSet.of(ArrayList<RegionPlace>())
+private val managedOrigin: Origin = Origin.build(OriginKind.Managed)
+private val opaqueOrigin: Origin = Origin.build(OriginKind.Opaque)
+private val managedOriginSet: OriginSet = OriginSet.singleton(managedOrigin)
+private val opaqueOriginSet: OriginSet = OriginSet.singleton(opaqueOrigin)
 
 // A declared field-index path from a value root (`$`, no segments) through
 // aggregate fields (`.0`, `.0.1`, ...). Lexicographic order is canonical:
@@ -271,15 +275,13 @@ class Origin {
         return Origin { kind = OriginKind.Local, index = slot, scope = scope, path = path }
     }
 
-    constructor fun managed(): Origin = Origin {
-        kind = OriginKind.Managed,
-        index = -1,
-        scope = -1,
-        path = RegionPath.root()
-    }
+    constructor fun managed(): Origin = managedOrigin
 
-    constructor fun opaque(): Origin = Origin {
-        kind = OriginKind.Opaque,
+    constructor fun opaque(): Origin = opaqueOrigin
+
+    // The two origins with no index or path.
+    constructor fun build(originKind: OriginKind): Origin = Origin {
+        kind = originKind,
         index = -1,
         scope = -1,
         path = RegionPath.root()
@@ -372,17 +374,18 @@ class OriginSet {
         return OriginSet { items = unique }
     }
 
-    constructor fun one(origin: Origin): OriginSet {
-        val list = ArrayList<Origin>()
+    constructor fun one(origin: Origin): OriginSet =
+        if (origin === managedOrigin) managedOriginSet
+        else if (origin === opaqueOrigin) opaqueOriginSet
+        else OriginSet.singleton(origin)
+
+    constructor fun singleton(origin: Origin): OriginSet {
+        val list = ArrayList<Origin>.withCapacity(1)
         list.add(origin)
         return OriginSet { items = list }
     }
 
-    fun list(): ArrayList<Origin> {
-        val out = ArrayList<Origin>()
-        out.addAll(items)
-        return out
-    }
+    fun list(): List<Origin> = items
 
     fun size(): Int = items.size()
 
@@ -394,6 +397,8 @@ class OriginSet {
     }
 
     fun union(other: OriginSet): OriginSet {
+        if (other.items.isEmpty() || this === other) return this
+        if (items.isEmpty()) return other
         val combined = ArrayList<Origin>()
         combined.addAll(items)
         combined.addAll(other.items)
@@ -478,9 +483,9 @@ class ComponentOrigins {
     }
 
     constructor fun single(path: RegionPath, origins: OriginSet): ComponentOrigins {
-        val entries = ArrayList<ComponentOriginEntry>()
+        val entries = ArrayList<ComponentOriginEntry>.withCapacity(1)
         entries.add(ComponentOriginEntry(path, origins))
-        return ComponentOrigins.of(entries)
+        return ComponentOrigins { items = entries }
     }
 
     constructor fun fields(fieldOrigins: List<OriginSet>): ComponentOrigins {
@@ -493,11 +498,7 @@ class ComponentOrigins {
         return ComponentOrigins.of(entries)
     }
 
-    fun entries(): ArrayList<ComponentOriginEntry> {
-        val out = ArrayList<ComponentOriginEntry>()
-        out.addAll(items)
-        return out
-    }
+    fun entries(): List<ComponentOriginEntry> = items
 
     fun isEmpty(): Boolean = items.isEmpty()
 
@@ -584,6 +585,7 @@ class ComponentOrigins {
     // present on either side. A parent default on one branch is refined into
     // an explicit child on the other without leaking into sibling children.
     fun join(other: ComponentOrigins): ComponentOrigins {
+        if (this === other || this == other) return this
         val paths = ArrayList<RegionPath>()
         for (item in items) paths.add(item.path)
         for (item in other.items) paths.add(item.path)
@@ -631,11 +633,7 @@ class PlaceSet {
         return PlaceSet { items = list }
     }
 
-    fun list(): ArrayList<RegionPlace> {
-        val out = ArrayList<RegionPlace>()
-        out.addAll(items)
-        return out
-    }
+    fun list(): List<RegionPlace> = items
 
     fun size(): Int = items.size()
 

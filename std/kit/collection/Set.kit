@@ -85,10 +85,11 @@ trait MutableSet<T> : Set<T> {
 class HashSet<T> : MutableSet<T> {
     // Open addressing with linear probing and per-slot hash tags, as in HashMap.
     // tags[i]: 0 = empty, 1 = tombstone, otherwise (hash or top bit) of the element in the slot (negative).
-    private var tags: Array<Int> = Array<Int>(16)
-    private var elems: Array<T> = allocArray<T>(16)
+    private var tags: Array<Int> = Array<Int>(0)
+    private var elems: Array<T> = allocArray<T>(0)
     private var count: Int = 0
     private var used: Int = 0
+    // The arrays stay empty until the first insert: many sets never get one.
 
     /// The number of elements.
     override fun size(): Int = count
@@ -99,6 +100,7 @@ class HashSet<T> : MutableSet<T> {
     private fun tagOf(element: T): Int = hashOf(element).toInt() or -2147483648
 
     private fun findSlot(element: T, tag: Int): Int {
+        if (count == 0) return -1
         val mask = tags.size - 1
         var idx = tag and mask
         while (true) {
@@ -141,7 +143,9 @@ class HashSet<T> : MutableSet<T> {
         val tag = tagOf(element)
         if (findSlot(element, tag) >= 0) return false
         if ((used + 1) * 10 >= tags.size * 7) {
-            rehash(if (count * 2 >= tags.size) tags.size * 2 else tags.size)
+            rehash(
+                if (tags.size == 0) 8 else if (count * 2 >= tags.size) tags.size * 2 else tags.size
+            )
         }
         insertNew(tag, element)
         return true

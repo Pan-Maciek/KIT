@@ -12,8 +12,6 @@ enum class RegionStructKind { Ordinary, Scoped, Span, MutableSpan, StringView }
 enum class RegionEdgeKind { Normal, Handler, Return, ErrorReturn, Fault }
 
 class RegionEdgeKey(val sourceBlock: Int, val kind: RegionEdgeKind, val ordinal: Int) {
-    fun keyString(): String = "$sourceBlock:${kind.ordinal}:$ordinal"
-
     operator fun equals(other: RegionEdgeKey): Boolean =
         sourceBlock == other.sourceBlock && kind == other.kind && ordinal == other.ordinal
 

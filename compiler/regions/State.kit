@@ -112,11 +112,7 @@ class ValidityMap {
         return ValidityMap { items = merged }
     }
 
-    fun entries(): ArrayList<ValidityEntry> {
-        val out = ArrayList<ValidityEntry>()
-        out.addAll(items)
-        return out
-    }
+    fun entries(): List<ValidityEntry> = items
 
     fun isEmpty(): Boolean = items.isEmpty()
 
@@ -223,6 +219,7 @@ class ValueState {
     // Poison every component whose origins depend on a local storage scope
     // equal to `scope` or a descendant of it.
     fun poisonDependentOn(scope: Int, scopes: ScopeTree): ValueState {
+        if (origins.isEmpty()) return this
         val paths = collectComponentPaths(origins, validity)
         var nextValidity = validity
         for (path in paths) {
@@ -230,7 +227,7 @@ class ValueState {
                 nextValidity = nextValidity.poison(path)
             }
         }
-        return ValueState.of(origins, nextValidity)
+        return if (nextValidity === validity) this else ValueState.of(origins, nextValidity)
     }
 
     operator fun equals(other: ValueState): Boolean =
@@ -305,11 +302,7 @@ class RegionState {
         return RegionState { items = merged }
     }
 
-    fun entries(): ArrayList<Binding> {
-        val out = ArrayList<Binding>()
-        out.addAll(items)
-        return out
-    }
+    fun entries(): List<Binding> = items
 
     fun isEmpty(): Boolean = items.isEmpty()
 

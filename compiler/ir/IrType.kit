@@ -572,7 +572,8 @@ object IrTypes {
         }
         for (kind in ArrayKind.entries) {
             val name = kind.typeName
-            if (text.startsWith(name + "<") && text.endsWith(">")) {
+            if (text.length > name.length && text.byteAt(name.length).toInt() == '<'.code &&
+                text.startsWith(name) && text.endsWith(">")) {
                 return IrArrayType(name, parse(text.substring(name.length + 1, text.length - 1)), nullable)
             }
         }

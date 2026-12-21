@@ -133,11 +133,12 @@ class HashMap<K, V> : MutableMap<K, V> {
     // key's hash with the top bit set (so negative = occupied). A probe compares the 32-bit tags first, so `==`
     // (a byte-wise compare for Strings) runs only on a probable hit, and a rehash moves entries by their tags
     // without hashing or comparing keys again.
-    private var tags: Array<Int> = Array<Int>(16)
-    private var keyArr: Array<K> = allocArray<K>(16)
-    private var valArr: Array<V> = allocArray<V>(16)
+    private var tags: Array<Int> = Array<Int>(0)
+    private var keyArr: Array<K> = allocArray<K>(0)
+    private var valArr: Array<V> = allocArray<V>(0)
     private var count: Int = 0
     private var used: Int = 0
+    // The arrays stay empty until the first insert: many maps never get one.
 
     /// The number of entries.
     override fun size(): Int = count
@@ -148,6 +149,7 @@ class HashMap<K, V> : MutableMap<K, V> {
     private fun tagOf(key: K): Int = hashOf(key).toInt() or -2147483648
 
     private fun findSlot(key: K, tag: Int): Int {
+        if (count == 0) return -1
         val mask = tags.size - 1
         var idx = tag and mask
         while (true) {
@@ -212,7 +214,9 @@ class HashMap<K, V> : MutableMap<K, V> {
             return old
         }
         if ((used + 1) * 10 >= tags.size * 7) {
-            rehash(if (count * 2 >= tags.size) tags.size * 2 else tags.size)
+            rehash(
+                if (tags.size == 0) 8 else if (count * 2 >= tags.size) tags.size * 2 else tags.size
+            )
         }
         insertNew(tag, key, value)
         return null

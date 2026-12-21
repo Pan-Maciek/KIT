@@ -758,7 +758,7 @@ class ExprParser(private val parser: Parser) {
     private fun parseIfInner(): Expr {
         val loc = c.curLoc()
         c.advance()
-        val cond = parser.stmts.parseParenCond("if")
+        val cond = parser.stmts.parseParenCond("after 'if'", "to close the 'if' condition")
         val thenBr = parser.stmts.parseControlBody()
         if (c.at(Tk.Semi) && c.peek(1).kind == Tk.KwElse) c.advance()
         var elseBr: Expr? = null

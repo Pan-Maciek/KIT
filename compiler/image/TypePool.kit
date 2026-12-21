@@ -105,6 +105,8 @@ private fun namedKey(t: IrNamed): String {
 /// Assigns each encoded type a dense index in first-use order.
 class TypePool(private val strings: StringPool) {
     private val entries = IndexMap<String, ImmutableArray<UByte>>()
+    // The types seen before, so that a repeated one does not build its key again.
+    private val known = HashMap<IrType, UInt>()
 
     /// The index of `t` in the type pool, encoding and adding it (after its
     /// element types, whose indices only point backwards) at first use.
@@ -118,12 +120,15 @@ class TypePool(private val strings: StringPool) {
                 return type(inner)
             }
         }
-        val key = typeKey(t)
-        return entries.getOrAdd(key) {
+        val cached = known[t]
+        if (cached != null) return cached
+        val index = entries.getOrAdd(typeKey(t)) {
             val sink = ByteSink()
             encodeType(sink, t)
             sink.toImmutableArray()
         }.toUInt()
+        known[t] = index
+        return index
     }
 
     /// The Types section: a count, then each type entry (a tag byte and its

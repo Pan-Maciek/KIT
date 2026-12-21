@@ -986,9 +986,9 @@ private fun verifyEdgeTransitions(
     entryBlockToScope: HashMap<Int, Int>
 ) {
     val scopes = fm.scopes
-    val provided = HashMap<String, RegionEdgeTransition>()
+    val provided = HashMap<RegionEdgeKey, RegionEdgeTransition>()
     for (tr in fm.transitions) {
-        val key = tr.key.keyString()
+        val key = tr.key
         if (provided[key] != null) {
             vc.error("duplicate region transition for ${tr.key.render()}")
         } else {
@@ -996,7 +996,7 @@ private fun verifyEdgeTransitions(
         }
     }
 
-    val required = HashSet<String>()
+    val required = HashSet<RegionEdgeKey>()
     val succ = ArrayList<Int>()
     val fInfo = vc.fnInfos[fnIdx]
     for (bi in 0..<fn.blocks.size()) {
@@ -1006,7 +1006,7 @@ private fun verifyEdgeTransitions(
         for (si in 0..<succ.size()) {
             val dst = succ[si]
             val key = RegionEdgeKey(bi, RegionEdgeKind.Normal, si)
-            required.add(key.keyString())
+            required.add(key)
             val dstScope = fm.blockScopes[dst]
 
             // Check illegal re-entry / backedge to an active lexical scope entry.
@@ -1035,7 +1035,7 @@ private fun verifyEdgeTransitions(
             if (bi >= h.startBlock && bi < h.endBlock &&
                 blockHasCatchableFault(vc, fn, fInfo, bi)) {
                 val key = RegionEdgeKey(bi, RegionEdgeKind.Handler, hi)
-                required.add(key.keyString())
+                required.add(key)
                 val dstScope = fm.blockScopes[h.handlerBlock]
                 if (!scopes.contains(dstScope, srcScope)) {
                     vc.error(
@@ -1052,23 +1052,23 @@ private fun verifyEdgeTransitions(
             val term = b.instrs[b.instrs.size() - 1]
             if (term.op == Opcode.Ret) {
                 val key = RegionEdgeKey(bi, RegionEdgeKind.Return, 0)
-                required.add(key.keyString())
+                required.add(key)
                 checkOneTransition(vc, key, computeExitFrameOps(scopes, srcScope), provided)
             } else if (term.op == Opcode.RetErr) {
                 val key = RegionEdgeKey(bi, RegionEdgeKind.ErrorReturn, 0)
-                required.add(key.keyString())
+                required.add(key)
                 checkOneTransition(vc, key, computeExitFrameOps(scopes, srcScope), provided)
             }
         }
         if (blockHasUncaughtFault(vc, fn, fInfo, bi)) {
             val key = RegionEdgeKey(bi, RegionEdgeKind.Fault, 0)
-            required.add(key.keyString())
+            required.add(key)
             checkOneTransition(vc, key, computeExitFrameOps(scopes, srcScope), provided)
         }
     }
 
     for (tr in fm.transitions) {
-        if (tr.key.keyString() !in required) {
+        if (tr.key !in required) {
             vc.error("unexpected extra region transition for ${tr.key.render()}")
         }
     }
@@ -1076,9 +1076,9 @@ private fun verifyEdgeTransitions(
 
 private fun checkOneTransition(
     vc: VerifyContext, key: RegionEdgeKey, expectedOps: ArrayList<RegionScopeOp>,
-    provided: HashMap<String, RegionEdgeTransition>
+    provided: HashMap<RegionEdgeKey, RegionEdgeTransition>
 ) {
-    val tr = provided[key.keyString()]
+    val tr = provided[key]
     if (tr == null) {
         vc.error("missing region transition for ${key.render()}")
         return
@@ -1322,6 +1322,9 @@ private val sharedIndependentRegFlowState = RegFlowState(
     ValueState.independent(), AliasSet.known(PlaceSet.empty()), false, OriginSet.empty()
 )
 
+private val managedRegFlowState =
+    rootState(OriginSet.one(Origin.managed()), OriginSet.one(Origin.managed()))
+
 private fun emptyRegFlowState(): RegFlowState = sharedEmptyRegFlowState
 
 private fun independentRegFlowState(): RegFlowState = sharedIndependentRegFlowState
@@ -1441,7 +1444,11 @@ private class FnDataflowCtx(
                     break
                 }
             }
-            nextRegs.add(RegFlowState(v, st.regs[r].aliases, st.regs[r].readOnly, owners))
+            val old = st.regs[r]
+            nextRegs.add(
+                if (v === old.value && owners === old.ownerOrigins) old
+                else RegFlowState(v, old.aliases, old.readOnly, owners)
+            )
         }
         return FlowState(nextRegs, nextStorage, st.writes)
     }
@@ -1561,8 +1568,7 @@ private class FnDataflowCtx(
         val targets = ptr.aliases.targets().list()
         var storage = st.storage
         var writes = st.writes
-        val regs = ArrayList<RegFlowState>()
-        regs.addAll(st.regs)
+        var regs = st.regs
 
         if (targets.size() == 1) {
             val target = targets[0]
@@ -1603,6 +1609,7 @@ private class FnDataflowCtx(
             if (root.isLocal()) {
                 val slotReg = root.slotIndex()
                 if (slotReg in 0..<regs.size()) {
+                    if (regs === st.regs) regs = st.copy().regs
                     regs[slotReg] = RegFlowState(
                         nextSlot, regs[slotReg].aliases, regs[slotReg].readOnly,
                         regs[slotReg].ownerOrigins
@@ -1634,6 +1641,7 @@ private class FnDataflowCtx(
                 if (root.isLocal()) {
                     val slotReg = root.slotIndex()
                     if (slotReg in 0..<regs.size()) {
+                        if (regs === st.regs) regs = st.copy().regs
                         regs[slotReg] = RegFlowState(
                             nextSlot, regs[slotReg].aliases, regs[slotReg].readOnly,
                             regs[slotReg].ownerOrigins
@@ -1664,7 +1672,7 @@ private class FnDataflowCtx(
 
     fun invalidateAllTrackedOwners(st: FlowState): FlowState {
         val opaque = OriginSet.one(Origin.opaque())
-        val regs = ArrayList<RegFlowState>()
+        var copied: ArrayList<RegFlowState>? = null
         for (r in 0..<st.regs.size()) {
             val rs = st.regs[r]
             if (!rs.ownerOrigins.isEmpty() && rs.ownerOrigins != opaque) {
@@ -1675,11 +1683,12 @@ private class FnDataflowCtx(
                         ComponentOrigins.single(RegionPath.root(), opaque), rs.value.validity
                     )
                 }
-                regs.add(RegFlowState(nextVal, rs.aliases, rs.readOnly, opaque))
-            } else {
-                regs.add(rs)
+                val regs = copied ?: st.copy().regs
+                regs[r] = RegFlowState(nextVal, rs.aliases, rs.readOnly, opaque)
+                copied = regs
             }
         }
+        val regs = copied ?: return st
         return FlowState(regs, st.storage, st.writes)
     }
 
@@ -1987,8 +1996,8 @@ private class FnDataflowCtx(
         // Weakly apply callee writes into storage, caller-visible writes, and synced local regs.
         var storage = st.storage
         var writes = st.writes.weakJoin(combinedWrites.callerVisible())
-        val regs = ArrayList<RegFlowState>()
-        regs.addAll(st.regs)
+        // Shared with `st` until a write reaches one of the registers.
+        var regs = st.regs
         for (entry in combinedWrites.entries()) {
             val dest = entry.destination
             val root = dest.rootPlace()
@@ -2000,6 +2009,7 @@ private class FnDataflowCtx(
             if (root.isLocal()) {
                 val slotReg = root.slotIndex()
                 if (slotReg in 0..<regs.size()) {
+                    if (regs === st.regs) regs = st.copy().regs
                     regs[slotReg] = RegFlowState(
                         nextSlot, regs[slotReg].aliases, regs[slotReg].readOnly,
                         regs[slotReg].ownerOrigins
@@ -2165,9 +2175,7 @@ private class FnDataflowCtx(
                     }
                 }
                 if (ins.dst in 0..<fn.regs.size()) {
-                    val managed = OriginSet.one(Origin.managed())
-                    val next = rootState(managed, managed)
-                    return setReg(st, ins.dst, next)
+                    return setReg(st, ins.dst, managedRegFlowState)
                 }
                 return st
             }
@@ -2180,9 +2188,7 @@ private class FnDataflowCtx(
             }
             Opcode.ArrayNew, Opcode.New, Opcode.NewInline -> {
                 if (ins.dst in 0..<fn.regs.size()) {
-                    val managed = OriginSet.one(Origin.managed())
-                    val next = rootState(managed, managed)
-                    return setReg(st, ins.dst, next)
+                    return setReg(st, ins.dst, managedRegFlowState)
                 }
                 return st
             }
@@ -2330,8 +2336,8 @@ private fun verifyFnRegionDataflow(
     val entryState = FlowState(initRegs, initStorage, WriteMap.empty())
 
     // Build transition lookup.
-    val transMap = HashMap<String, ArrayList<RegionScopeOp>>()
-    for (tr in fm.transitions) transMap[tr.key.keyString()] = tr.ops
+    val transMap = HashMap<RegionEdgeKey, ArrayList<RegionScopeOp>>()
+    for (tr in fm.transitions) transMap[tr.key] = tr.ops
 
     val inStates = arrayOfNulls<FlowState>(nblocks)
     inStates[0] = entryState
@@ -2349,6 +2355,7 @@ private fun verifyFnRegionDataflow(
         val b = fn.blocks[bi]
         vc.block = b
         var cur = inStates[bi]!!.copy()
+        val blockFaultExits = transMap.containsKey(RegionEdgeKey(bi, RegionEdgeKind.Fault, 0))
 
         for (ii in 0..<b.instrs.size()) {
             val ins = b.instrs[ii]
@@ -2368,8 +2375,7 @@ private fun verifyFnRegionDataflow(
             if (catchableFault) {
                 for (h in fn.handlers) if (bi >= h.startBlock && bi < h.endBlock) covered = true
             }
-            val faultExit =
-                anyFault && transMap.containsKey(RegionEdgeKey(bi, RegionEdgeKind.Fault, 0).keyString())
+            val faultExit = anyFault && blockFaultExits
             if (covered || faultExit) {
                 var faultBase = cur
                 if ((covered || ctx.calleeWrites(ins)) &&
@@ -2381,7 +2387,7 @@ private fun verifyFnRegionDataflow(
                         val h = fn.handlers[hi]
                         if (bi < h.startBlock || bi >= h.endBlock) continue
                         val ops =
-                            transMap[RegionEdgeKey(bi, RegionEdgeKind.Handler, hi).keyString()] ?:
+                            transMap[RegionEdgeKey(bi, RegionEdgeKind.Handler, hi)] ?:
                                 ArrayList<RegionScopeOp>()
                         var hState = ctx.applyOps(faultBase, ops).copy()
                         if (h.exReg in 0..<nregs) {
@@ -2404,7 +2410,7 @@ private fun verifyFnRegionDataflow(
                 val outcome = ctx.checkAndApplyCall(cur, ins, false)
                 // Error edge (ordinal 1): do NOT define `ins.dst`.
                 val errOps =
-                    transMap[RegionEdgeKey(bi, RegionEdgeKind.Normal, 1).keyString()] ?:
+                    transMap[RegionEdgeKey(bi, RegionEdgeKind.Normal, 1)] ?:
                         ArrayList<RegionScopeOp>()
                 var errState = outcome.state.copy()
                 val errReg = ci.errReg
@@ -2420,7 +2426,7 @@ private fun verifyFnRegionDataflow(
 
                 // Ok edge (ordinal 0): define `ins.dst` on success only.
                 val okOps =
-                    transMap[RegionEdgeKey(bi, RegionEdgeKind.Normal, 0).keyString()] ?:
+                    transMap[RegionEdgeKey(bi, RegionEdgeKind.Normal, 0)] ?:
                         ArrayList<RegionScopeOp>()
                 var okState = outcome.state
                 if (ins.dst != kImgNoReg && ins.dst in 0..<nregs) {
@@ -2472,7 +2478,7 @@ private fun verifyFnRegionDataflow(
                 collectSuccessors(fn, b, succ)
                 for (si in 0..<succ.size()) {
                     val ops =
-                        transMap[RegionEdgeKey(bi, RegionEdgeKind.Normal, si).keyString()] ?:
+                        transMap[RegionEdgeKey(bi, RegionEdgeKind.Normal, si)] ?:
                             ArrayList<RegionScopeOp>()
                     joinIntoBlock(succ[si], ctx.applyOps(cur, ops), inStates, queued, work)
                 }

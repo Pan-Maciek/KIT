@@ -117,11 +117,7 @@ class ResultBounds {
         return ResultBounds.of(entries)
     }
 
-    fun entries(): ArrayList<ResultBoundEntry> {
-        val out = ArrayList<ResultBoundEntry>()
-        out.addAll(items)
-        return out
-    }
+    fun entries(): List<ResultBoundEntry> = items
 
     fun isEmpty(): Boolean = items.isEmpty()
 
@@ -242,11 +238,7 @@ class WriteMap {
         return WriteMap { items = merged }
     }
 
-    fun entries(): ArrayList<WriteEntry> {
-        val out = ArrayList<WriteEntry>()
-        out.addAll(items)
-        return out
-    }
+    fun entries(): List<WriteEntry> = items
 
     fun isEmpty(): Boolean = items.isEmpty()
 
@@ -323,6 +315,8 @@ class WriteMap {
     // Weak join across outcomes/branches: destinations and possible origins
     // are unioned.
     fun weakJoin(other: WriteMap): WriteMap {
+        if (other.items.isEmpty()) return this
+        if (items.isEmpty()) return other
         val entries = ArrayList<WriteEntry>()
         entries.addAll(items)
         entries.addAll(other.items)

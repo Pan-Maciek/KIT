@@ -289,6 +289,8 @@ private fun checkModules(ix: ImageIndex): LinkError!Unit {
     }
 
     val emptyMeta = IrMeta.source()
+    // The module of each name checked so far: one name is used many times.
+    val owners = HashMap<String, String>()
     for (i in 0..<functions.size()) {
         val f = functions[i]
         val info = ix.fnInfos[i]
@@ -297,13 +299,13 @@ private fun checkModules(ix: ImageIndex): LinkError!Unit {
             if (ci.callee.isEmpty() && ci.method.isEmpty()) continue
             if (ci.method.isEmpty()) {
                 val to = functions[info.callCalleeIndices[j]]
-                try checkUse(f.name, f.meta, to.name, to.meta, "", defs, implicitMod)
+                try checkUse(f.name, f.meta, to.name, to.meta, "", defs, owners, implicitMod)
             } else {
                 val target = ix.classInfos[info.callCalleeIndices[j]]
                 val c = classes[info.callCalleeIndices[j]]
-                try checkUse(f.name, f.meta, c.name, c.meta, "", defs, implicitMod)
+                try checkUse(f.name, f.meta, c.name, c.meta, "", defs, owners, implicitMod)
                 if (c.meta.kind != GeneratedKind.Tuple) {
-                    try checkUse(f.name, f.meta, c.name, target.vtable[info.callSlotIndices[j]].method.meta, ci.method, defs, implicitMod)
+                    try checkUse(f.name, f.meta, c.name, target.vtable[info.callSlotIndices[j]].method.meta, ci.method, defs, owners, implicitMod)
                 }
             }
         }
@@ -312,25 +314,25 @@ private fun checkModules(ix: ImageIndex): LinkError!Unit {
             val field = info.memberFieldIndices[j]
             if (info.memberStructIndices[j] >= 0) {
                 val st = structs[info.memberStructIndices[j]]
-                try checkUse(f.name, f.meta, st.name, st.meta, "", defs, implicitMod)
+                try checkUse(f.name, f.meta, st.name, st.meta, "", defs, owners, implicitMod)
                 if (field >= 0) {
-                    try checkUse(f.name, f.meta, st.name, st.fields[field].meta, mr.field, defs, implicitMod)
+                    try checkUse(f.name, f.meta, st.name, st.fields[field].meta, mr.field, defs, owners, implicitMod)
                 }
             } else {
                 val c = ix.img.classes[info.memberClassIndices[j]]
-                try checkUse(f.name, f.meta, c.name, c.meta, "", defs, implicitMod)
+                try checkUse(f.name, f.meta, c.name, c.meta, "", defs, owners, implicitMod)
                 if (field >= 0 && c.meta.kind != GeneratedKind.Tuple) {
-                    try checkUse(f.name, f.meta, c.name, c.fields[field].meta, mr.field, defs, implicitMod)
+                    try checkUse(f.name, f.meta, c.name, c.fields[field].meta, mr.field, defs, owners, implicitMod)
                 }
             }
         }
         for (idx in info.globalIndices) {
             val g = globals[idx]
-            try checkUse(f.name, f.meta, g.name, g.meta, "", defs, implicitMod)
+            try checkUse(f.name, f.meta, g.name, g.meta, "", defs, owners, implicitMod)
         }
         for (h in f.handlers) {
             val c = ix.img.classes[ix.findClass(h.catchClass)]
-            try checkUse(f.name, f.meta, c.name, c.meta, "", defs, implicitMod)
+            try checkUse(f.name, f.meta, c.name, c.meta, "", defs, owners, implicitMod)
         }
     }
 
@@ -339,11 +341,11 @@ private fun checkModules(ix: ImageIndex): LinkError!Unit {
         val info = ix.classInfos[i]
         for (idx in info.superInterfaceIndices) {
             val si = ix.img.classes[idx]
-            try checkUse(c.name, emptyMeta, si.name, si.meta, "", defs, implicitMod)
+            try checkUse(c.name, emptyMeta, si.name, si.meta, "", defs, owners, implicitMod)
         }
         for (ii in info.ifaceImpls) {
             val iface = ix.img.classes[ii.ifaceIndex]
-            try checkUse(c.name, emptyMeta, iface.name, iface.meta, "", defs, implicitMod)
+            try checkUse(c.name, emptyMeta, iface.name, iface.meta, "", defs, owners, implicitMod)
         }
     }
 }
@@ -384,11 +386,12 @@ private fun checkUse(
     toMeta: IrMeta,
     member: String,
     defs: HashMap<String, IrModuleDecl>,
+    owners: HashMap<String, String>,
     implicitMod: String
 ): LinkError!Unit {
     if (toMeta.kind == GeneratedKind.Tuple || fromMeta.kind == GeneratedKind.Tuple) return
-    val a = moduleOfName(from, implicitMod)
-    val b = moduleOfName(to, implicitMod)
+    val a = owners.getOrPut(from) { moduleOfName(from, implicitMod) }
+    val b = owners.getOrPut(to) { moduleOfName(to, implicitMod) }
     if (a == b) return
     val modA = defs[a] ?: return
     if (b !in defs) return

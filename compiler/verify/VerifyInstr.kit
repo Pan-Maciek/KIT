@@ -28,6 +28,12 @@ private fun checkTyped(vc: VerifyContext, r: Int, want: IrType, role: String): B
     return true
 }
 
+// `checkTyped` of a call's argument, naming it only when something is wrong.
+private fun checkArg(vc: VerifyContext, r: Int, want: IrType, position: Int) {
+    if (r in 0..<vc.fn!!.regs.size() && verifyIsSubtype(vc, regType(vc, r), want)) return
+    checkTyped(vc, r, want, "argument $position")
+}
+
 private fun isPtrRegister(vc: VerifyContext, r: Int): Boolean = r in 0..<vc.fn!!.regs.size() && regType(vc, r) is IrPtrType
 
 // A destination accepts a subtype of its own register type.
@@ -927,7 +933,7 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
             var i = 0
             while (i < ci.args.size() && i < callee.regs.size()) {
                 val pt = instantiateType(vc, callee.regs[i].type, ci.typeArgs)
-                if (pt != null) checkTyped(vc, ci.args[i], pt, "argument ${i + 1}")
+                if (pt != null) checkArg(vc, ci.args[i], pt, i + 1)
                 i++
             }
         }
@@ -982,7 +988,7 @@ private fun verifyCall(vc: VerifyContext, ins: ImgInstr) {
         checkTyped(vc, ci.args[0], owner, "receiver")
         for (i in 0..<vm.params.size()) {
             val pt = instantiateType(vc, vm.params[i], ci.typeArgs)
-            if (pt != null) checkTyped(vc, ci.args[1 + i], pt, "argument ${i + 2}")
+            if (pt != null) checkArg(vc, ci.args[1 + i], pt, i + 2)
         }
     }
     if (ins.dst != kImgNoReg) {
@@ -1085,7 +1091,7 @@ private fun verifyClosureCall(vc: VerifyContext, ins: ImgInstr) {
         vc.error("closure call expects ${ft.params.size()} argument(s), got ${ci.args.size()}")
     } else {
         for (i in 0..<ci.args.size()) {
-            checkTyped(vc, ci.args[i], ft.params[i], "argument ${i + 1}")
+            checkArg(vc, ci.args[i], ft.params[i], i + 1)
         }
     }
     val ret = ft.ret
