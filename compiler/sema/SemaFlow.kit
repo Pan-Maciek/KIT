@@ -169,7 +169,7 @@ class FnState {
     constructor fun nested(fn: FunSym?, outer: FnState): FnState =
         FnState { fn, inlineRefs = outer.inlineRefs, enumEntry = outer.enumEntry }
 
-    val scopes = ArrayList<HashMap<String, VarSym>>()
+    val scopes = ArrayList<HashMap<Symbol, VarSym>>()
     val loops = ArrayList<LoopInfo>()
     var facts = Facts()
     var globalInitialized = 2147483647

@@ -7,18 +7,21 @@ import kit.core.*
 class GenericTypeInference(val checker: Checker) {
     private val tc: TypeContext = checker.prog.types
 
-    fun typeNodeUsesParams(tn: TypeNode, tpNames: HashSet<String>): Boolean {
+    fun typeNodeUsesParams(tn: TypeNode, tpNames: HashSet<Symbol>): Boolean {
         if (tn.isFunc) {
             for (a in tn.args) if (typeNodeUsesParams(a, tpNames)) return true
             return typeNodeUsesParams(tn.retType!!, tpNames)
         }
-        if (tn.args.isEmpty() && tn.name in tpNames) return true
+        if (tn.args.isEmpty()) {
+            val sym = SymbolTable.find(tn.name)
+            if (sym.isValid() && sym in tpNames) return true
+        }
         for (a in tn.args) if (typeNodeUsesParams(a, tpNames)) return true
         return false
     }
 
     fun typeNodeHasUnresolved(
-        tn: TypeNode, tpNames: HashSet<String>, inferred: HashMap<String, SemType>
+        tn: TypeNode, tpNames: HashSet<Symbol>, inferred: HashMap<Symbol, SemType>
     ): Boolean {
         if (tn.isFunc) {
             for (a in tn.args) if (typeNodeHasUnresolved(a, tpNames, inferred)) return true
@@ -27,15 +30,18 @@ class GenericTypeInference(val checker: Checker) {
             if (en != null && typeNodeHasUnresolved(en, tpNames, inferred)) return true
             return typeNodeHasUnresolved(rn, tpNames, inferred)
         }
-        if (tn.args.isEmpty() && tn.name in tpNames && tn.name !in inferred) return true
+        if (tn.args.isEmpty()) {
+            val sym = SymbolTable.find(tn.name)
+            if (sym.isValid() && sym in tpNames && sym !in inferred) return true
+        }
         for (a in tn.args) if (typeNodeHasUnresolved(a, tpNames, inferred)) return true
         return false
     }
 
     fun resolvePatternHint(
-        tn: TypeNode, ownerEnv: HashMap<String, SemType>?, inferred: HashMap<String, SemType>
+        tn: TypeNode, ownerEnv: HashMap<Symbol, SemType>?, inferred: HashMap<Symbol, SemType>
     ): SemType? {
-        val env = HashMap<String, SemType>()
+        val env = HashMap<Symbol, SemType>()
         if (ownerEnv != null) {
             val ks = ownerEnv.keys()
             for (k in ks) {
@@ -57,8 +63,8 @@ class GenericTypeInference(val checker: Checker) {
     // Matches the errors `actual` of a function value (null: it cannot fail)
     // against the error set `pat` of a function type in a signature.
     private fun unifyErrorPattern(
-        pat: TypeNode, actual: SemType?, tpNames: HashSet<String>, ownerEnv: HashMap<String, SemType>?,
-        inferred: HashMap<String, SemType>
+        pat: TypeNode, actual: SemType?, tpNames: HashSet<Symbol>, ownerEnv: HashMap<Symbol, SemType>?,
+        inferred: HashMap<Symbol, SemType>
     ) {
         val root = checker.prog.errorClass!!
         val set = actual ?: tc.emptyErrorSet(root)
@@ -68,12 +74,13 @@ class GenericTypeInference(val checker: Checker) {
             return
         }
         // `{ E, Timeout }`: the parameter takes what the rest of the set does not.
-        val mine = ArrayList<String>()
+        val mine = ArrayList<Symbol>()
         val covered = ArrayList<SemType>()
         for (m in pat.args) {
-            if (m.args.isEmpty() && m.name in tpNames) {
-                mine.add(m.name)
-                val bound = inferred[m.name]
+            val sym = if (m.args.isEmpty()) SymbolTable.find(m.name) else noSymbol
+            if (sym.isValid() && sym in tpNames) {
+                mine.add(sym)
+                val bound = inferred[sym]
                 if (bound != null && isErrorType(bound)) covered.add(bound)
             } else {
                 val t = resolvePatternHint(m, ownerEnv, inferred)
@@ -105,21 +112,24 @@ class GenericTypeInference(val checker: Checker) {
     }
 
     fun unifyTypePattern(
-        pat: TypeNode, actual: SemType?, tpNames: HashSet<String>, ownerEnv: HashMap<String, SemType>?,
-        inferred: HashMap<String, SemType>
+        pat: TypeNode, actual: SemType?, tpNames: HashSet<Symbol>, ownerEnv: HashMap<Symbol, SemType>?,
+        inferred: HashMap<Symbol, SemType>
     ) {
         if (actual == null || actual.isError() || actual.isNothing()) return
-        if (!pat.isFunc && pat.args.isEmpty() && pat.name in tpNames) {
-            if (actual.isKind(SemTypeKind.Null)) return
-            val cand = if (pat.nullable) tc.nonNull(actual) else actual
-            val prev = inferred[pat.name]
-            if (prev == null) {
-                inferred[pat.name] = cand
-            } else {
-                val j = checker.relations.join(prev, cand)
-                if (j != null) inferred[pat.name] = j
+        if (!pat.isFunc && pat.args.isEmpty()) {
+            val sym = SymbolTable.find(pat.name)
+            if (sym.isValid() && sym in tpNames) {
+                if (actual.isKind(SemTypeKind.Null)) return
+                val cand = if (pat.nullable) tc.nonNull(actual) else actual
+                val prev = inferred[sym]
+                if (prev == null) {
+                    inferred[sym] = cand
+                } else {
+                    val j = checker.relations.join(prev, cand)
+                    if (j != null) inferred[sym] = j
+                }
+                return
             }
-            return
         }
         val base = tc.nonNull(actual)
         if (pat.isFunc && base is FuncType) {
@@ -161,8 +171,8 @@ class GenericTypeInference(val checker: Checker) {
     }
 
     private fun tryMatchClassPat(
-        c: ClassSym, pat: TypeNode, tpNames: HashSet<String>, ownerEnv: HashMap<String, SemType>?,
-        inferred: HashMap<String, SemType>
+        c: ClassSym, pat: TypeNode, tpNames: HashSet<Symbol>, ownerEnv: HashMap<Symbol, SemType>?,
+        inferred: HashMap<Symbol, SemType>
     ): Boolean {
         val gt = c.genericTemplate
         if (gt != null && simpleNameOf(gt.name) == simpleNameOf(pat.name) && pat.args.size() <= c.typeArgs.size()) {
@@ -175,15 +185,16 @@ class GenericTypeInference(val checker: Checker) {
     }
 
     fun matchExpectedClassSupertypes(
-        tpl: ClassDecl, expCls: ClassSym, tpNames: HashSet<String>,
-        inferred: HashMap<String, SemType>, depth: Int
+        tpl: ClassDecl, expCls: ClassSym, tpNames: HashSet<Symbol>,
+        inferred: HashMap<Symbol, SemType>, depth: Int
     ) {
         val expTpl = expCls.genericTemplate ?: return
         if (depth > 16) return
         if (expTpl === tpl) {
             for (i in 0..<tpl.typeParams.size()) {
-                if (i < expCls.typeArgs.size() && tpl.typeParams[i].name !in inferred) {
-                    inferred[tpl.typeParams[i].name] = expCls.typeArgs[i]
+                val tpSym = SymbolTable.intern(tpl.typeParams[i].name)
+                if (i < expCls.typeArgs.size() && tpSym !in inferred) {
+                    inferred[tpSym] = expCls.typeArgs[i]
                 }
             }
             return
@@ -198,12 +209,12 @@ class GenericTypeInference(val checker: Checker) {
             }
             val supTpl = checker.topLevel.genericClasses[stKey]
             if (supTpl != null && st.typeArgs.size() <= supTpl.typeParams.size()) {
-                val supTps = HashSet<String>()
-                for (tp in supTpl.typeParams) supTps.add(tp.name)
-                val supInf = HashMap<String, SemType>()
+                val supTps = HashSet<Symbol>()
+                for (tp in supTpl.typeParams) supTps.add(SymbolTable.intern(tp.name))
+                val supInf = HashMap<Symbol, SemType>()
                 matchExpectedClassSupertypes(supTpl, expCls, supTps, supInf, depth + 1)
                 for (i in 0..<st.typeArgs.size()) {
-                    val v = supInf[supTpl.typeParams[i].name]
+                    val v = supInf[SymbolTable.intern(supTpl.typeParams[i].name)]
                     if (v != null) unifyTypePattern(st.typeArgs[i], v, tpNames, null, inferred)
                 }
             }

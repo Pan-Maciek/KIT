@@ -37,8 +37,7 @@ fun addProgramSource(
     val src = diags.addSource(path, bytes)
     val fileId = src.fileId
     val parsed =
-        if (trivia) parseSourceWithTrivia(src, diags, program.symbols)
-        else parse(lexSource(src, diags, program.symbols), src, diags)
+        if (trivia) parseSourceWithTrivia(src, diags) else parse(lexSource(src, diags), src, diags)
     parsed.source = src
     parsed.displayName = sourceDisplayName(path, module == 0, program.sourceRoots)
     while (program.files.size() < fileId) {

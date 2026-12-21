@@ -119,7 +119,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 // parameters as opaque types.
                 val tps = ArrayList<TypeParamSym>()
                 val targs = ArrayList<SemType>()
-                checker.instantiation.newTypeParams(decl.typeParams, tps, targs, HashMap<String, SemType>(), null)
+                checker.instantiation.newTypeParams(decl.typeParams, tps, targs, HashMap<Symbol, SemType>(), null)
                 val def = ClassSym(
                     prog.allocId(), decl.name, checker.instantiation.displayName(decl, targs), decl, decl, targs,
                     decl.loc.fileId
@@ -129,7 +129,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 if (prog.isStdlib(decl.loc.fileId)) def.irBaseName = stdIrClassName(decl.name)
                 for (i in 0..<tps.size()) {
                     def.typeParams.add(tps[i])
-                    def.typeEnv[tps[i].name] = targs[i]
+                    def.typeEnv[SymbolTable.intern(tps[i].name)] = targs[i]
                 }
                 def.type = if (decl.isStruct) tc.structType(def) else tc.classType(def)
                 decl.sym = def
@@ -718,10 +718,11 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             return
         }
         c.ctorFuns.add(fn)
-        var set = c.ctorFunsByName[fn.name]
+        val nameSym = SymbolTable.intern(fn.name)
+        var set = c.ctorFunsByName[nameSym]
         if (set == null) {
             set = ArrayList<FunSym>()
-            c.ctorFunsByName[fn.name] = set
+            c.ctorFunsByName[nameSym] = set
         }
         set.add(fn)
     }

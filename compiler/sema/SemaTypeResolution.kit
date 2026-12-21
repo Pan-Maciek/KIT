@@ -260,7 +260,7 @@ class TypeResolution(val checker: Checker) {
         }
         a.state = CheckState.InProgress
         val isSet = a.decl.target.isErrorSet
-        val state = checker.context.enter(HashMap<String, SemType>(), false)
+        val state = checker.context.enter(HashMap<Symbol, SemType>(), false)
         val t = resolveType(a.decl.target)
         checker.context.leave(state)
         a.state = CheckState.Done

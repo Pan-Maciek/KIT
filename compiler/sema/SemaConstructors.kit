@@ -116,7 +116,8 @@ class ConstructorChecker(val body: BodyChecker) {
     }
 
     private fun chooseIn(c: ClassSym, name: String, args: ArrayList<Expr>, loc: SourceLoc): ChosenOverload? {
-        val set = c.ctorFunsByName[name]
+        val nameSym = SymbolTable.find(name)
+        val set = if (nameSym.isValid()) c.ctorFunsByName[nameSym] else null
         if (set == null || set.isEmpty()) {
             for (a in args) body.checkExpr(a)
             noConstructorError(c, name, loc)
@@ -133,7 +134,8 @@ class ConstructorChecker(val body: BodyChecker) {
         expected: SemType?
     ): ChosenOverload? {
         val def = tpl.sym!!
-        val defs = def.ctorFunsByName[name]
+        val nameSym = SymbolTable.find(name)
+        val defs = if (nameSym.isValid()) def.ctorFunsByName[nameSym] else null
         if (defs == null || defs.isEmpty()) {
             for (a in args) body.checkExpr(a)
             noConstructorError(def, name, loc)
@@ -163,7 +165,7 @@ class ConstructorChecker(val body: BodyChecker) {
         val targs = tr.args ?: return null
         val inst = checker.instantiation.instantiateClass(tpl, targs, loc) ?: return null
         if (pick == null) return chooseIn(inst, name, args, loc)
-        val set = inst.ctorFunsByName[name]
+        val set = inst.ctorFunsByName[nameSym]
         if (set != null) for (f in set) if (f.decl === pick.decl) return (f, tr.argsChecked)
         for (a in args) if (!tr.argsChecked) body.checkExpr(a)
         checker.error(loc, "no overload of '$name' takes these arguments")

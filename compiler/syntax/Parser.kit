@@ -40,13 +40,8 @@ fun parse(tokens: ArrayList<Token>, source: SourceText?, diags: Diagnostics): As
 }
 
 // For tools: the file keeps its source, comments and blank lines.
-fun parseSourceWithTrivia(source: SourceText, diags: Diagnostics): AstFile =
-    parseSourceWithTrivia(source, diags, SymbolTable())
-
-fun parseSourceWithTrivia(
-    source: SourceText, diags: Diagnostics, symbols: SymbolTable
-): AstFile {
-    val lexed = lexSourceWithTrivia(source, diags, symbols)
+fun parseSourceWithTrivia(source: SourceText, diags: Diagnostics): AstFile {
+    val lexed = lexSourceWithTrivia(source, diags)
     val file = parse(lexed.tokens, source, diags)
     file.source = source
     file.trivia = lexed.trivia

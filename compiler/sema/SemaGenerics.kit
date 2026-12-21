@@ -28,8 +28,8 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         deferInstanceHierarchy = on
     }
 
-    private fun copyTypeEnv(owner: ClassSym?): HashMap<String, SemType> {
-        val env = HashMap<String, SemType>()
+    private fun copyTypeEnv(owner: ClassSym?): HashMap<Symbol, SemType> {
+        val env = HashMap<Symbol, SemType>()
         if (owner != null) {
             val ks = owner.typeEnv.keys()
             for (k in ks) {
@@ -109,7 +109,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         c.irBaseName = def.irBaseName
         c.type = if (tpl.isStruct) tc.structType(c) else tc.classType(c)
         for (i in 0..<tpl.typeParams.size()) {
-            c.typeEnv[tpl.typeParams[i].name] = args[i]
+            c.typeEnv[SymbolTable.intern(tpl.typeParams[i].name)] = args[i]
         }
         instances.classes.add(c)
         instances.classCache[key] = c
@@ -159,7 +159,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
         if (def == null) return null
 
         val env = copyTypeEnv(owner)
-        for (i in 0..<tpl.typeParams.size()) env[tpl.typeParams[i].name] = args[i]
+        for (i in 0..<tpl.typeParams.size()) env[SymbolTable.intern(tpl.typeParams[i].name)] = args[i]
 
         val state = checker.context.enterInstantiation(env)
         checkBounds(tpl.typeParams, args, useLoc)
@@ -180,7 +180,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
     // (in `targs`), and those names in `env`.
     internal fun newTypeParams(
         decls: ArrayList<TypeParam>, tps: ArrayList<TypeParamSym>, targs: ArrayList<SemType>,
-        env: HashMap<String, SemType>, owner: ClassSym?
+        env: HashMap<Symbol, SemType>, owner: ClassSym?
     ) {
         val offset = owner?.runtimeTypeArgs()?.size() ?: 0
         var types = 0  // the parameters before that are not error parameters
@@ -199,7 +199,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
                 pt = tc.paramType(sym)
             }
             targs.add(pt)
-            env[tp.name] = pt
+            env[SymbolTable.intern(tp.name)] = pt
         }
     }
 

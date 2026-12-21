@@ -20,13 +20,13 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
         calleeName: String, callLoc: SourceLoc, typeParams: ArrayList<TypeParam>,
         paramTypes: ArrayList<TypeNode>, retTypeNode: TypeNode?, ctorTpl: ClassDecl?,
         explicitTypeArgs: ArrayList<TypeNode>, callArgs: ArrayList<Expr>, expected: SemType?,
-        ownerEnv: HashMap<String, SemType>?, done: ArrayList<Boolean>?
+        ownerEnv: HashMap<Symbol, SemType>?, done: ArrayList<Boolean>?
     ): TypeArgsResult {
-        val tpNames = HashSet<String>()
-        for (tp in typeParams) tpNames.add(tp.name)
-        val inferred = HashMap<String, SemType>()
+        val tpNames = HashSet<Symbol>()
+        for (tp in typeParams) tpNames.add(SymbolTable.intern(tp.name))
+        val inferred = HashMap<Symbol, SemType>()
         // The arguments written out; error parameters with a default can be left off.
-        val written = HashMap<String, SemType>()
+        val written = HashMap<Symbol, SemType>()
 
         if (!explicitTypeArgs.isEmpty()) {
             if (explicitTypeArgs.size() > typeParams.size() ||
@@ -47,8 +47,9 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
                 }
                 val arg = checker.instantiation.typeArg(typeParams[i], t)
                 out.add(arg)
-                inferred[typeParams[i].name] = arg
-                written[typeParams[i].name] = arg
+                val tpSym = SymbolTable.intern(typeParams[i].name)
+                inferred[tpSym] = arg
+                written[tpSym] = arg
             }
             if (out.size() == typeParams.size()) return (out, false)
         }
@@ -76,7 +77,8 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
                     if (!patterns.typeNodeHasUnresolved(pn, tpNames, inferred)) {
                         hint = patterns.resolvePatternHint(pn, ownerEnv, inferred)
                     } else if (!pn.isFunc && pn.args.isEmpty()) {
-                        val bound = inferred[pn.name]
+                        val pnSym = SymbolTable.find(pn.name)
+                        val bound = if (pnSym.isValid()) inferred[pnSym] else null
                         if (bound != null) hint = if (pn.nullable) tc.nullable(bound) else bound
                     }
                 }
@@ -139,7 +141,8 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
 
         val out = ArrayList<SemType>()
         for (tp in typeParams) {
-            var t = inferred[tp.name]
+            val tpSym = SymbolTable.intern(tp.name)
+            var t = inferred[tpSym]
             if (t == null && tp.emptyDefault) t = checker.instantiation.emptyErrorArg()
             if (t == null || t.isError()) {
                 checker.error(callLoc, "cannot infer type argument for '${tp.name}' in '$calleeName'")
@@ -155,30 +158,31 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
     // After more inference: the written arguments stay as they are, and what was
     // found for an error parameter takes the form of its arguments.
     private fun keep(
-        typeParams: ArrayList<TypeParam>, written: HashMap<String, SemType>, inferred: HashMap<String, SemType>
+        typeParams: ArrayList<TypeParam>, written: HashMap<Symbol, SemType>, inferred: HashMap<Symbol, SemType>
     ) {
         for (tp in typeParams) {
-            val w = written[tp.name]
+            val tpSym = SymbolTable.intern(tp.name)
+            val w = written[tpSym]
             if (w != null) {
-                inferred[tp.name] = w
+                inferred[tpSym] = w
                 continue
             }
             if (!tp.isError) continue
-            val t = inferred[tp.name]
-            if (t != null && isErrorType(t)) inferred[tp.name] = checker.instantiation.typeArg(tp, t)
+            val t = inferred[tpSym]
+            if (t != null && isErrorType(t)) inferred[tpSym] = checker.instantiation.typeArg(tp, t)
         }
     }
 
     // Whether the error set `en` names an error parameter that was not written out.
     private fun mentionsErrorParam(
-        en: TypeNode, typeParams: ArrayList<TypeParam>, written: HashMap<String, SemType>
+        en: TypeNode, typeParams: ArrayList<TypeParam>, written: HashMap<Symbol, SemType>
     ): Boolean {
         if (en.isErrorSet) {
             for (m in en.args) if (mentionsErrorParam(m, typeParams, written)) return true
             return false
         }
         if (!en.args.isEmpty()) return false
-        for (tp in typeParams) if (tp.isError && tp.name == en.name) return tp.name !in written
+        for (tp in typeParams) if (tp.isError && tp.name == en.name) return SymbolTable.intern(tp.name) !in written
         return false
     }
 
@@ -269,7 +273,7 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
         val pnodes = ArrayList<TypeNode>()
         for (p in tpl.params) pnodes.add(p.typeNode)
         val owner = o.owner
-        val env: HashMap<String, SemType>? = if (owner != null) owner.typeEnv else null
+        val env: HashMap<Symbol, SemType>? = if (owner != null) owner.typeEnv else null
         val tr = resolveOrInferTypeArgs(body, tpl.name, loc, tpl.typeParams, pnodes, tpl.retType, null, typeArgs, args,
             expected, env, done)
         val targs = tr.args ?: return null

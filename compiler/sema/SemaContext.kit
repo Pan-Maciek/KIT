@@ -13,10 +13,10 @@ internal trait ErrorReporter {
 
 // A nested check borrows the environment of its declaration. Restore the previous
 // binding, diagnostic policy and instantiation depth together on return.
-class SemaState(val env: HashMap<String, SemType>, val suppressed: Boolean, val depth: Int)
+class SemaState(val env: HashMap<Symbol, SemType>, val suppressed: Boolean, val depth: Int)
 
 internal class SemaContext(private val diags: Diagnostics) : ErrorReporter {
-    private var current = SemaState(HashMap<String, SemType>(), false, 0)
+    private var current = SemaState(HashMap<Symbol, SemType>(), false, 0)
 
     override fun error(loc: SourceLoc, msg: String) {
         if (!isSuppressed()) diags.error(loc, msg)
@@ -24,7 +24,10 @@ internal class SemaContext(private val diags: Diagnostics) : ErrorReporter {
 
     fun isSuppressed(): Boolean = current.suppressed
     fun instantiationDepth(): Int = current.depth
-    fun lookup(name: String): SemType? = current.env[name]
+    fun lookup(name: String): SemType? {
+        val sym = SymbolTable.find(name)
+        return if (sym.isValid()) current.env[sym] else null
+    }
 
     fun hasErrorParams(): Boolean {
         for (t in current.env.values()) if (t is ClassType && !t.errorParams.isEmpty()) return true
@@ -33,14 +36,14 @@ internal class SemaContext(private val diags: Diagnostics) : ErrorReporter {
 
     // Generic definitions report their own errors. Instances and speculative
     // resolution suppress duplicates, even when nested checks change the policy.
-    fun enter(env: HashMap<String, SemType>, suppressed: Boolean): SemaState =
+    fun enter(env: HashMap<Symbol, SemType>, suppressed: Boolean): SemaState =
         switchTo(SemaState(env, suppressed, current.depth))
 
-    fun enterEnv(env: HashMap<String, SemType>): SemaState = enter(env, current.suppressed)
+    fun enterEnv(env: HashMap<Symbol, SemType>): SemaState = enter(env, current.suppressed)
 
     fun enterSuppression(suppressed: Boolean): SemaState = enter(current.env, suppressed)
 
-    fun enterInstantiation(env: HashMap<String, SemType>): SemaState =
+    fun enterInstantiation(env: HashMap<Symbol, SemType>): SemaState =
         switchTo(SemaState(env, current.suppressed, current.depth + 1))
 
     private fun switchTo(next: SemaState): SemaState {

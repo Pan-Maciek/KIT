@@ -58,7 +58,7 @@ class BodyScopes(private val reporter: ErrorReporter) {
     internal fun memberScope(): ClassSym? = if (constructing() != null) null else curClass()
 
     internal fun pushScope() {
-        fnState().scopes.add(HashMap<String, VarSym>())
+        fnState().scopes.add(HashMap<Symbol, VarSym>())
     }
 
     internal fun popScope() {
@@ -67,11 +67,12 @@ class BodyScopes(private val reporter: ErrorReporter) {
 
     internal fun declareLocal(v: VarSym) {
         if (v.name.isEmpty()) return  // no binding for a missing identifier
+        val sym = SymbolTable.intern(v.name)
         val sc = fnState().scopes[fnState().scopes.size() - 1]
-        if (v.name in sc) reporter.error(v.loc,
+        if (sym in sc) reporter.error(v.loc,
             "conflicting declarations: '${v.name}' is already declared in " +
             "this scope")
-        else sc[v.name] = v
+        else sc[sym] = v
     }
 
     private fun recordCapture(v: VarSym, ownerState: FnState) {
@@ -125,11 +126,13 @@ class BodyScopes(private val reporter: ErrorReporter) {
     }
 
     internal fun peekLocal(name: String): VarSym? {
+        val sym = SymbolTable.find(name)
+        if (!sym.isValid()) return null
         var st = cur
         while (st != null) {
             var i = st.scopes.size() - 1
             while (i >= 0) {
-                val found = st.scopes[i][name]
+                val found = st.scopes[i][sym]
                 if (found != null) return found
                 i--
             }
@@ -139,11 +142,13 @@ class BodyScopes(private val reporter: ErrorReporter) {
     }
 
     internal fun lookupLocal(name: String): VarSym? {
+        val sym = SymbolTable.find(name)
+        if (!sym.isValid()) return null
         var st = cur
         while (st != null) {
             var i = st.scopes.size() - 1
             while (i >= 0) {
-                val found = st.scopes[i][name]
+                val found = st.scopes[i][sym]
                 if (found != null) {
                     if (st !== cur) recordCapture(found, st)
                     return found

@@ -12,7 +12,7 @@ class Overload(val fn: FunSym, val params: ArrayList<SemType>, val owner: ClassS
 
 class MemberLookup(private val prog: Program, private val instantiation: Instantiation) {
     private var cacheEnabled = false
-    private val methodsCache = HashMap<ClassSym, HashMap<String, ArrayList<Overload>>>()
+    private val methodsCache = HashMap<ClassSym, HashMap<Symbol, ArrayList<Overload>>>()
 
     // Safe after inheritance.resolveHierarchy(), when existing classes' methods and interfaces are final.
     internal fun enableCache() {
@@ -157,11 +157,15 @@ class MemberLookup(private val prog: Program, private val instantiation: Instant
 
     // The overloads of method `name` visible on `c`, overridden ones left out.
     fun methodsNamed(c: ClassSym, name: String): ArrayList<Overload> {
+        var nameSym = noSymbol
         if (cacheEnabled) {
-            val byName = methodsCache[c]
-            if (byName != null) {
-                val cached = byName[name]
-                if (cached != null) return cached
+            nameSym = SymbolTable.find(name)
+            if (nameSym.isValid()) {
+                val byName = methodsCache[c]
+                if (byName != null) {
+                    val cached = byName[nameSym]
+                    if (cached != null) return cached
+                }
             }
         }
         val out = ArrayList<Overload>()
@@ -171,12 +175,13 @@ class MemberLookup(private val prog: Program, private val instantiation: Instant
         val top = prog.anyClass
         if (c.isInterface && top != null) addMethods(top, name, out, seen)
         if (cacheEnabled) {
+            if (!nameSym.isValid()) nameSym = SymbolTable.intern(name)
             var byName = methodsCache[c]
             if (byName == null) {
-                byName = HashMap<String, ArrayList<Overload>>()
+                byName = HashMap<Symbol, ArrayList<Overload>>()
                 methodsCache[c] = byName
             }
-            byName[name] = out
+            byName[nameSym] = out
         }
         return out
     }

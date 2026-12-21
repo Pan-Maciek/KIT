@@ -85,7 +85,7 @@ class BodyChecker {
     // --- Re-entry ---
 
     // A declaration reached through inference has its own body, even mid-expression.
-    private fun enterContext(env: HashMap<String, SemType>, st: FnState): CheckContext =
+    private fun enterContext(env: HashMap<Symbol, SemType>, st: FnState): CheckContext =
         CheckContext(checker.context.enter(env, false), scopes.enter(st))
 
     private fun leaveContext(ctx: CheckContext) {
@@ -101,7 +101,7 @@ class BodyChecker {
         g.state = CheckState.InProgress
         val st = FnState(null)
         st.globalInitialized = g.index
-        val ctx = enterContext(HashMap<String, SemType>(), st)
+        val ctx = enterContext(HashMap<Symbol, SemType>(), st)
         scopes.pushScope()
         val gd = g.decl!!
         val declared = if (gd.typeNode != null) g.type else null
@@ -138,7 +138,7 @@ class BodyChecker {
     fun checkFunction(fn: FunSym) {
         fn.state = CheckState.InProgress
         val own = fn.owner
-        val env = if (!fn.typeEnv.isEmpty()) fn.typeEnv else if (own != null) own.typeEnv else HashMap<String, SemType>()
+        val env = if (!fn.typeEnv.isEmpty()) fn.typeEnv else if (own != null) own.typeEnv else HashMap<Symbol, SemType>()
         val st = FnState(fn)
         if (!fn.isCtor) st.errs = fn.errorSig()
         val ctx = enterContext(env, st)
@@ -227,7 +227,7 @@ class BodyChecker {
         val saved = scopes.enter(st)
         scopes.pushScope()
         val sc = st.scopes.last()
-        for (v in locals) sc[v.name] = v
+        for (v in locals) sc[SymbolTable.intern(v.name)] = v
         val declared = if (pd.typeNode != null) ps.type else null
         val t = checkExpr(init, declared)
         if (ps.isInline()) {
@@ -318,7 +318,10 @@ class BodyChecker {
             val saved = scopes.enter(st)
             scopes.pushScope()
             val sc = st.scopes.last()
-            for (p in fn.params) if (p.name !in sc) sc[p.name] = p
+            for (p in fn.params) {
+                val psym = SymbolTable.intern(p.name)
+                if (psym !in sc) sc[psym] = p
+            }
             calls.checkArgsList(c.decl.loc, targs, t.traitParams, t.prettyName(), t.type)
             scopes.popScope()
             scopes.leave(saved)

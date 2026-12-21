@@ -471,17 +471,19 @@ fun tooling_parser_recovery() {
 
 @Test
 fun tooling_symbol_table() {
-    val symbols = SymbolTable()
-    val bytes = "alpha beta alpha gamma".toByteArray()
-    val a1 = symbols.internSlice(bytes, 0, 5)
-    val b = symbols.internSlice(bytes, 6, 4)
-    val a2 = symbols.internSlice(bytes, 11, 5)
-    val a3 = symbols.intern("alpha")
+    val before = SymbolTable.size()
+    val bytes = "__sym_t_alpha __sym_t_beta __sym_t_alpha __sym_t_gamma".toByteArray()
+    val a1 = SymbolTable.internSlice(bytes, 0, 13)
+    val b = SymbolTable.internSlice(bytes, 14, 12)
+    val a2 = SymbolTable.internSlice(bytes, 27, 13)
+    val a3 = SymbolTable.intern("__sym_t_alpha")
+    assertTrue(!noSymbol.isValid() && noSymbol.toString() == "<no symbol>", "noSymbol")
+    assertTrue(SymbolTable.find("__sym_t_missing") == noSymbol, "find miss")
+    assertTrue(SymbolTable.size() - before == 2 && SymbolTable.find("__sym_t_alpha") == a1, "find does not insert")
     assertTrue(a1.isValid() && a1 == a2 && a1 == a3 && a1 != b, "symbol equality")
     assertTrue(a1.hashCode() == a2.hashCode(), "symbol hashCode")
-    assertTrue(symbols.text(a1) === symbols.text(a2), "interned string identity")
-    assertTrue(symbols.text(a1) === symbols.text(a3), "intern matches internSlice")
-    assertTrue(symbols.size() == 2, "symbol table size")
+    assertTrue(a1.text() === a2.text() && a1.text() === SymbolTable.text(a3), "interned string identity")
+    assertTrue(a1.toString() === a1.text(), "symbol toString")
 
     val map = HashMap<Symbol, Int>()
     map[a1] = 10
@@ -489,28 +491,35 @@ fun tooling_symbol_table() {
     assertTrue(map[a2] == 10 && map[b] == 20, "Symbol as HashMap key")
 
     // Rehash well past the initial 256-bucket table.
+    val beforeRehash = SymbolTable.size()
     for (i in 0..<300) {
-        val s = "sym_$i"
-        val sym = symbols.intern(s)
+        val s = "__sym_t_rehash_$i"
+        val sym = SymbolTable.intern(s)
         val raw = s.toByteArray()
-        assertTrue(symbols.internSlice(raw, 0, raw.size) == sym, "slice matches after rehash $i")
+        assertTrue(SymbolTable.internSlice(raw, 0, raw.size) == sym, "slice matches after rehash $i")
     }
-    assertTrue(symbols.size() == 302, "size after rehash")
-    assertTrue(symbols.intern("alpha") == a1 && symbols.intern("beta") == b, "entries preserved")
+    assertTrue(SymbolTable.size() - beforeRehash == 300, "size delta after rehash")
+    assertTrue(SymbolTable.intern("__sym_t_alpha") == a1 && SymbolTable.intern("__sym_t_beta") == b, "entries preserved")
 
     // Non-ASCII and invalid UTF-8 fallback.
-    val utf8 = "héllo".toByteArray()
-    val u1 = symbols.internSlice(utf8, 0, utf8.size)
-    assertTrue(symbols.text(u1) == "héllo" && symbols.intern("héllo") == u1, "utf8 slice")
+    val utf8 = "__sym_t_héllo".toByteArray()
+    val u1 = SymbolTable.internSlice(utf8, 0, utf8.size)
+    assertTrue(u1.text() == "__sym_t_héllo" && SymbolTable.intern("__sym_t_héllo") == u1, "utf8 slice")
     val bad = arrayOf<UByte>(97u, 255u, 98u)
-    assertTrue(symbols.text(symbols.internSlice(bad, 0, bad.size)) == "a?b", "invalid utf8 slice")
+    assertTrue(SymbolTable.internSlice(bad, 0, bad.size).text() == "a?b", "invalid utf8 slice")
 
-    // Lexer shares Program.symbols across files.
+    // Lexer shares singleton SymbolTable across files and populates Token.sym (including soft keywords).
     val diags = Diagnostics()
     val prog = Program()
-    addProgramSource(prog, diags, "a.kit", "fun sharedName(x: Int) = x\n".toByteArray(), 0, false)
-    addProgramSource(prog, diags, "b.kit", "fun other() = sharedName(1)\n".toByteArray(), 0, true)
+    addProgramSource(prog, diags, "a.kit", "fun __sym_t_shared(x: Int) = x\n".toByteArray(), 0, false)
+    addProgramSource(prog, diags, "b.kit", "fun __sym_t_other() = __sym_t_shared(1)\n".toByteArray(), 0, true)
     val tokA = prog.files[0].funs[0].name
     val tokB = (prog.files[1].funs[0].body as CallExpr).callee
     assertTrue(tokA === tokB, "lexer interns identifiers across files")
+    val lexDiags = Diagnostics()
+    val lexToks = lexSource(makeSourceText(0, "s.kit", "fun private __sym_t_foo()".toByteArray()), lexDiags)
+    assertTrue(!lexToks[0].sym.isValid() && lexToks[0].sym == noSymbol, "keyword has noSymbol")
+    assertTrue(lexToks[1].sym.isValid() && lexToks[1].sym.text() === lexToks[1].text, "soft keyword sym")
+    assertTrue(lexToks[2].sym.isValid() && lexToks[2].sym.text() === lexToks[2].text, "ident sym")
+    assertTrue(SymbolTable.find("private") == lexToks[1].sym && SymbolTable.find("__sym_t_foo") == lexToks[2].sym, "tokens registered")
 }

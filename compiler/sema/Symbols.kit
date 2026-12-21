@@ -178,7 +178,7 @@ class FunSym(
     // (`isCtor` is the primary constructor `C::init` of a class without constructor functions.)
     var isConstructorFun = false
     var state: CheckState = CheckState.Pending
-    var typeEnv = HashMap<String, SemType>()
+    var typeEnv = HashMap<Symbol, SemType>()
     // Generics: a generic function or method has its own type parameters
     // (`ownTypeParams`, and `ownTypeArgs` = their Param types). A use with
     // other arguments is an *instance*: a FunSym with the substituted
@@ -266,7 +266,7 @@ class ClassSym(
     val isInterface: Boolean get() = kind == ClassKind.Trait
     val isEnum: Boolean get() = kind == ClassKind.EnumClass
     lateinit var type: SemType
-    var typeEnv = HashMap<String, SemType>()
+    var typeEnv = HashMap<Symbol, SemType>()
     // The built-in root `Error`.
     var isErrorRoot = false
     // An `object`, `error object` or `enum class`: its instances are immortal, made by the runtime.
@@ -291,7 +291,7 @@ class ClassSym(
     var ctor: FunSym? = null
     // The `constructor fun`s of a class or struct, which then has no `ctor`; `new` is what `C(...)` calls.
     val ctorFuns = ArrayList<FunSym>()
-    val ctorFunsByName = HashMap<String, ArrayList<FunSym>>()
+    val ctorFunsByName = HashMap<Symbol, ArrayList<FunSym>>()
     // The initializers of the fields of a class, trait, enum or object are checked together (in `checkDefaults`).
     var defaultsState: CheckState = CheckState.Pending
     // A trait: its parameters, which its field initializers see as plain values.
