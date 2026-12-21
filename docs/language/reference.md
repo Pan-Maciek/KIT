@@ -693,8 +693,10 @@ val boxed: Any = p                              // boxes into ValueType; `boxed 
   it as it is. `T?` with a struct argument (`HashMap<K, Point>.get`) is one too.
 - **Generic structs** (`struct Pair<A, B>`) get a sequential layout for each instantiation. Explicit
   layouts, bounds on type parameters, and generic methods of a struct are not supported.
-- Not supported yet: struct supertypes and trait implementation, `readonly struct`, `ref struct`, and
-  `ref` parameters.
+- Not supported yet: struct supertypes and trait implementation, `readonly struct` and `ref struct`.
+- **`ref` parameters** (not supported yet). `fun bump(ref x: Int)` passes a place by reference and the
+  call marks it, `bump(ref n)`, as in C#; the callee can read and write it. This is parsed and formatted,
+  and the checker rejects it. `ref` is contextual, so it remains usable as a name.
 
 Open decisions for structs (boxed mutation policy, reified generics, the managed ABI) are in
 [design/structs.md](../design/structs.md).

@@ -82,3 +82,23 @@ fun parseGarbageDoesNotCrash() {
     for (src in inputs) assertThat(compiles(src)).isFalse()
     assertThat(compiles("")).isTrue()  // an empty file is an empty module
 }
+
+@Test
+fun refParametersAndArgumentsAreNotSupportedYet() {
+    assertRejects("fun f(ref x: Int) {}\nfun main() {}", "'ref' parameters are not supported yet")
+    assertRejects(
+        "fun f(x: Int) {}\nfun main() { var n = 0\n f(ref n) }", "'ref' arguments are not supported yet"
+    )
+    assertRejects("fun f(x: ref Int) {}", "'ref' goes before the parameter name: 'ref x: T'")
+}
+
+// `ref` stays an ordinary name wherever no place follows it.
+@Test
+fun refIsContextual() {
+    assertTrue(
+        compiles(
+            "fun f(ref: Int, other: Int): Int = ref + other\n" +
+                "fun main() { val ref = 1\n val x = 2\n println(f(ref, x))\n println(f(ref or x, ref)) }"
+        )
+    )
+}

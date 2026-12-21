@@ -295,10 +295,24 @@ class DeclParser(private val parser: Parser) {
                     c.fail("function parameters cannot be declared with 'val' or 'var'")
                     break
                 }
+                // `ref x: T`; a parameter may itself be named `ref`.
+                var refLoc: SourceLoc? = null
+                if (c.at(Tk.Ident) && c.curText() == "ref" && c.peek(1).kind == Tk.Ident) {
+                    refLoc = c.curLoc()
+                    c.advance()
+                }
                 val pname = c.expect(Tk.Ident, "(parameter name)")
                 c.expect(Tk.Colon, "after parameter name")
+                if (c.at(Tk.Ident) && c.curText() == "ref" && c.peek(1).kind == Tk.Ident) {
+                    c.fail("'ref' goes before the parameter name: 'ref x: T'")
+                    break
+                }
                 val pt = parser.types.parseType()
-                if (pname.kind == Tk.Ident) params.add(ParamDecl(c.text(pname), c.loc(pname), pt))
+                if (pname.kind == Tk.Ident) {
+                    val param = ParamDecl(c.text(pname), c.loc(pname), pt)
+                    param.refLoc = refLoc
+                    params.add(param)
+                }
                 if (!c.at(Tk.Comma)) break
                 c.advance()
             }

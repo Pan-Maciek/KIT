@@ -395,6 +395,9 @@ class BodyChecker {
         val name = e.argumentName
         if (name != null && mode != ExprMode.PackedArgument)
             error(name.loc, "named arguments are only allowed in packed struct constructors")
+        // TODO: remove once by-reference arguments are checked and lowered.
+        val refMarker = e.refMarker
+        if (refMarker != null) error(refMarker, "'ref' arguments are not supported yet")
         e.unboxed = null
         e.adaptFrom = null
         e.isErrorReturn = false

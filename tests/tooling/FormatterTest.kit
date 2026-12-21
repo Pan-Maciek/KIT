@@ -64,6 +64,7 @@ private class FmtAstDump {
             return
         }
         atom(e.argumentName?.text ?: "")
+        atom(if (e.refMarker != null) "ref" else "")
         when (e) {
             is IntLitExpr ->
                 atom("int ${e.magnitude} ${e.negative} ${e.longSuffix} ${e.unsignedSuffix}")
@@ -284,6 +285,7 @@ private class FmtAstDump {
         for (p in f.params) {
             atom(p.name)
             atom(stringOf(p.inferred))
+            atom(if (p.refLoc != null) "ref" else "")
             type(p.typeNode)
         }
         type(f.retType)
@@ -711,6 +713,19 @@ fun traitFieldParameterRoundTrip() {
     assertFalse(diags.hasErrors(), diags.formatAll())
     assertThat(formatted).contains("trait T(val x: Int)")
     assertThat(formatText("trait.kit", formatted, Diagnostics())!!).isEqualTo(formatted)
+}
+
+@Test
+fun refSyntaxRoundTrip() {
+    val input = "fun swap(ref a: Int,ref   b: Int) {}\n" +
+        "fun main() {\n    swap(ref  x,ref a[0])\n    f(ref p.y, ref this.z, ref q!!.r, n = ref m)\n}\n"
+    val diags = Diagnostics()
+    val formatted = formatText("ref.kit", input, diags)!!
+    assertFalse(diags.hasErrors(), diags.formatAll())
+    assertThat(formatted).contains("fun swap(ref a: Int, ref b: Int) {}")
+    assertThat(formatted).contains("swap(ref x, ref a[0])")
+    assertThat(formatted).contains("f(ref p.y, ref this.z, ref q!!.r, n = ref m)")
+    assertThat(formatText("ref.kit", formatted, Diagnostics())!!).isEqualTo(formatted)
 }
 
 @Test

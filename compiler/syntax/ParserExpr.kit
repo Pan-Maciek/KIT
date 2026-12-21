@@ -204,6 +204,17 @@ class ExprParser(private val parser: Parser) {
         return parsePostfix()
     }
 
+    // `ref` is a contextual keyword: it marks an argument only when a place follows. `ref`, `ref.x`,
+    // `ref = 1` and the infix call `ref or x` keep using it as a name.
+    private fun atRefArgument(): Boolean {
+        if (!c.at(Tk.Ident) || c.curText() != "ref") return false
+        val first = c.peek(1).kind
+        if (first != Tk.Ident && first != Tk.KwThis) return false
+        val after = c.peek(2).kind
+        return after == Tk.Comma || after == Tk.RParen || after == Tk.Dot || after == Tk.QuestionDot ||
+            after == Tk.LBracket || after == Tk.Bang
+    }
+
     internal fun parseCallArgs(): ArrayList<Expr> {
         val args = ArrayList<Expr>()
         c.expect(Tk.LParen, "")
@@ -215,8 +226,14 @@ class ExprParser(private val parser: Parser) {
                 c.advance()
                 c.advance()
             }
+            var refMarker: SourceLoc? = null
+            if (atRefArgument()) {
+                refMarker = c.curLoc()
+                c.advance()
+            }
             val arg = parseExpr()
             arg.argumentName = name
+            arg.refMarker = refMarker
             args.add(arg)
             if (!c.at(Tk.Comma)) break
             c.advance()

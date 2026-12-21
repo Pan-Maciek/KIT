@@ -149,6 +149,8 @@ sealed trait Expr {
     var adaptFrom: SemType? = null
     var mutates: Boolean = false
     var argumentName: ArgName? = null
+    // The `ref` of an argument passed by reference (`f(ref x)`); null otherwise.
+    var refMarker: SourceLoc? = null
     // The value of a `return` (or of an expression body) that goes out on the error channel.
     var isErrorReturn: Boolean = false
     // The expression the checker lowered this syntax to, when it is lowered directly as that expression.
@@ -619,6 +621,8 @@ class ForStmt(
 // --- Declarations ---
 
 class ParamDecl(val name: String, val loc: SourceLoc, val typeNode: TypeNode) {
+    // The `ref` of a by-reference parameter (`ref x: Int`); null for a value parameter.
+    var refLoc: SourceLoc? = null
     // The `set(v)` parameter of a delegated property that has no declared type: it takes the property's inferred one.
     var inferred = false
 }

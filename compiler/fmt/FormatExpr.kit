@@ -259,11 +259,17 @@ class ExprFormatter(private val fmt: Formatter) {
 
     private fun firstArguments(args: ArrayList<Expr>, count: Int, from: Int): Doc {
         val starts = ArrayList<Int>()
-        for (i in 0..<count) starts.add(args[i].argumentName?.loc?.start ?: startOf(args[i]).start)
-        return bracketed("(", ')', starts, count == 1 && args[0].argumentName == null && hugs(args[0]), from, { i ->
+        for (i in 0..<count) {
+            val a = args[i]
+            starts.add(a.argumentName?.loc?.start ?: a.refMarker?.start ?: startOf(a).start)
+        }
+        val hug = count == 1 && args[0].argumentName == null && args[0].refMarker == null && hugs(args[0])
+        return bracketed("(", ')', starts, hug, from, { i ->
             val arg = args[i]
             val name = arg.argumentName
-            if (name == null) expr(arg, kPrecLowest, false) else dConcat2(dText("${name.text} = "), expr(arg, kPrecLowest, false))
+            var value = expr(arg, kPrecLowest, false)
+            if (arg.refMarker != null) value = dConcat2(dText("ref "), value)
+            if (name == null) value else dConcat2(dText("${name.text} = "), value)
         })
     }
 

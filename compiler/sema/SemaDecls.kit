@@ -329,6 +329,9 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             fn.typeEnv = owner.typeEnv
         }
         for (p in decl.params) {
+            // TODO: remove once by-reference parameters are checked and lowered.
+            val refLoc = p.refLoc
+            if (refLoc != null) checker.error(refLoc, "'ref' parameters are not supported yet")
             var t = if (p.inferred) tc.errorT else checker.typeRes.resolveType(p.typeNode)  // inferred: set when it is known
             if (t.isUnit() || t.isNothing()) {
                 checker.error(p.typeNode.loc, "parameters of type ${t.name()} are not supported")
