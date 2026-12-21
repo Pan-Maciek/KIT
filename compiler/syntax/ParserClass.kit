@@ -127,9 +127,9 @@ class ClassParser(private val parser: Parser) {
         ps.add(ParamDecl("value", c.loc(name), tn))
         prop.getter = accessor("get", key, c.loc(name), ArrayList<ParamDecl>(), tn, null, false, true)
         prop.setter = accessor("set", key, c.loc(name), ps, null, null, false, true)
-        members.add(ClassMember(ClassMemberKind.Property, prop, null))
-        members.add(ClassMember(ClassMemberKind.Method, null, prop.getter))
-        members.add(ClassMember(ClassMemberKind.Method, null, prop.setter))
+        members.add(PropertyMember(prop))
+        members.add(MethodMember(prop.getter!!))
+        members.add(MethodMember(prop.setter!!))
     }
 
     internal fun parseClass(mods: DeclMods): ClassDecl {
@@ -175,7 +175,7 @@ class ClassParser(private val parser: Parser) {
         val ctorFun = firstConstructorFun(members)
         if (ctorFun != null && !c.failed()) checkConstructorClass(name, hasParens)
         for (m in members) {
-            val pd = m.prop
+            val pd = (m as? PropertyMember)?.prop
             if (pd != null && pd.offset >= 0 && !c.failed()) c.fail(pd.loc, "'@FieldOffset' is only allowed on a struct field")
         }
         if (mods.isEnum && !c.failed()) {
@@ -239,7 +239,7 @@ class ClassParser(private val parser: Parser) {
                     }
                     val m = parseMember(false, c.text(name), members, false)
                     if (c.failed()) break
-                    if (m == null || m.method == null || m.method!!.isConstructor) {
+                    if (m !is MethodMember || m.method.isConstructor) {
                         c.fail("numeric enums can only declare methods")
                         break
                     }
@@ -281,7 +281,7 @@ class ClassParser(private val parser: Parser) {
         if (ctorFun != null && !c.failed())
             c.fail(ctorFun.loc, "an object cannot have 'constructor fun's: it is never constructed")
         for (m in members) {
-            val pd = m.prop
+            val pd = (m as? PropertyMember)?.prop
             if (pd != null && pd.offset >= 0 && !c.failed()) c.fail(pd.loc, "'@FieldOffset' is only allowed on a struct field")
         }
         val cd = ClassDecl(
@@ -304,8 +304,7 @@ class ClassParser(private val parser: Parser) {
 
     private fun firstConstructorFun(members: ArrayList<ClassMember>): FunDecl? {
         for (m in members) {
-            val f = m.method
-            if (f != null && f.isConstructor) return f
+            if (m is MethodMember && m.method.isConstructor) return m.method
         }
         return null
     }
@@ -480,7 +479,7 @@ class ClassParser(private val parser: Parser) {
         }
         val kept = ArrayList<ClassMember>()
         for (m in members) {
-            val pd = m.prop
+            val pd = (m as? PropertyMember)?.prop
             val stored = pd != null && pd.getter == null && pd.setter == null && !pd.isDelegateField
             val lift = pd != null && (pd.isLiteralField || (packed && stored && pd.init != null))
             if (!lift || pd == null) {
@@ -546,21 +545,19 @@ class ClassParser(private val parser: Parser) {
     // An enum class without its own `toString()` prints the entry's name.
     private fun addEnumToString(members: ArrayList<ClassMember>, loc: SourceLoc) {
         for (m in members) {
-            val f = m.method
-            if (f != null && f.name == "toString" && f.params.isEmpty()) return
+            if (m is MethodMember && m.method.name == "toString" && m.method.params.isEmpty()) return
         }
         val toString = FunDecl("toString", loc, ArrayList<TypeParam>(), ArrayList<ParamDecl>(),
             TypeNode("String", loc, ArrayList<TypeNode>(), false), MemberExpr(loc, ThisExpr(loc), SymbolTable.intern("name"), loc, false),
             true, DeclVisibility.Public, false, false, true, false, "")
         toString.isSynthetic = true
-        members.add(ClassMember(ClassMemberKind.Method, null, toString))
+        members.add(MethodMember(toString))
     }
 
     // An enum class without its own `hashCode()` hashes the entry's ordinal.
     private fun addEnumHashCode(members: ArrayList<ClassMember>, loc: SourceLoc) {
         for (m in members) {
-            val f = m.method
-            if (f != null && f.name == "hashCode" && f.params.isEmpty()) return
+            if (m is MethodMember && m.method.name == "hashCode" && m.method.params.isEmpty()) return
         }
         val args = ArrayList<Expr>()
         args.add(MemberExpr(loc, ThisExpr(loc), SymbolTable.intern("ordinal"), loc, false))
@@ -568,7 +565,7 @@ class ClassParser(private val parser: Parser) {
             TypeNode("ULong", loc, ArrayList<TypeNode>(), false), CallExpr(loc, SymbolTable.intern("hashOf"), ArrayList<TypeNode>(), args),
             true, DeclVisibility.Public, false, false, true, false, "")
         hashCode.isSynthetic = true
-        members.add(ClassMember(ClassMemberKind.Method, null, hashCode))
+        members.add(MethodMember(hashCode))
     }
 
     private fun parseClassBody(
@@ -738,11 +735,11 @@ class ClassParser(private val parser: Parser) {
             stmts.add(ExprStmt(loc, call))
             prop.setter = accessor("set", c.text(name), loc, ps, null, BlockExpr(loc, stmts, loc), false, false)
         }
-        members.add(ClassMember(ClassMemberKind.Property, field, null))
-        members.add(ClassMember(ClassMemberKind.Property, prop, null))
-        members.add(ClassMember(ClassMemberKind.Method, null, prop.getter))
+        members.add(PropertyMember(field))
+        members.add(PropertyMember(prop))
+        members.add(MethodMember(prop.getter!!))
         val st = prop.setter
-        if (st != null) members.add(ClassMember(ClassMemberKind.Method, null, st))
+        if (st != null) members.add(MethodMember(st))
         return null
     }
 
@@ -767,7 +764,7 @@ class ClassParser(private val parser: Parser) {
             if (mods.isConstructor) parser.ctorClass = className
             val fn = parser.decls.parseFun(mods, inInterface)
             parser.ctorClass = savedCtor
-            return if (fn.name.isEmpty()) null else ClassMember(ClassMemberKind.Method, null, fn)
+            return if (fn.name.isEmpty()) null else MethodMember(fn)
         }
         if (c.at(Tk.KwVal) || c.at(Tk.KwVar)) {
             val isVal = c.at(Tk.KwVal)
@@ -852,11 +849,11 @@ class ClassParser(private val parser: Parser) {
             if (c.failed()) return null
             prop.startLoc = startLoc
             prop.endLoc = c.loc(c.peek(-1))
-            members.add(ClassMember(ClassMemberKind.Property, prop, null))
+            members.add(PropertyMember(prop))
             val g = prop.getter
             val st = prop.setter
-            if (g != null) members.add(ClassMember(ClassMemberKind.Method, null, g))
-            if (st != null) members.add(ClassMember(ClassMemberKind.Method, null, st))
+            if (g != null) members.add(MethodMember(g))
+            if (st != null) members.add(MethodMember(st))
             return null
         }
         if (c.at(Tk.Ident) && c.curText() == "init" && c.peek(1).kind == Tk.LBrace) {

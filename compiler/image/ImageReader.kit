@@ -472,12 +472,12 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
                 if (e.isVoid() || irMentionsWidth(e)) {
                     corrupt("types: invalid array element type in type $i")
                 }
-                val arrName = when (tag) {
-                    TypeTag.Array.code -> "Array"
-                    TypeTag.ImmutableArray.code -> "ImmutableArray"
-                    else -> "ReadOnlyArray"
+                val kind = when (tag) {
+                    TypeTag.Array.code -> ArrayKind.Mutable
+                    TypeTag.ImmutableArray.code -> ArrayKind.Immutable
+                    else -> ArrayKind.ReadOnly
                 }
-                types.add(IrRefType(IrArrayType(arrName, irUnwrapRef(e), nullable), false))
+                types.add(IrRefType(IrArrayType(kind, irUnwrapRef(e), nullable), false))
                 continue
             }
             if (tag == TypeTag.Func.code || tag == TypeTag.FuncFallible.code) {

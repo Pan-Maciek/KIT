@@ -43,8 +43,8 @@ internal fun tupleClassDecl(shape: TupleShape): ClassDecl {
         TypeNode("ULong", loc, ArrayList<TypeNode>(), false), hash, true,
         DeclVisibility.Public, false, false, true, false, "")
     val members = ArrayList<ClassMember>()
-    members.add(ClassMember(ClassMemberKind.Method, null, equalsFn))
-    members.add(ClassMember(ClassMemberKind.Method, null, hashFn))
+    members.add(MethodMember(equalsFn))
+    members.add(MethodMember(hashFn))
     val supertypes = ArrayList<SuperTypeEntry>()
     supertypes.add(SuperTypeEntry("kit.core.Tuple", loc, ArrayList<TypeNode>(), false, ArrayList<Expr>()))
     val decl = ClassDecl(name, loc, typeParams, DeclVisibility.Public, ClassKind.Class, false,

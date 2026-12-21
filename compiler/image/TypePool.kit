@@ -24,7 +24,7 @@ fun typeKey(t: IrType): String = when (t) {
     is IrArrayType -> {
         val sb = StringBuilder()
         sb.append("array(")
-        sb.append(t.name)
+        sb.append(t.kind.typeName)
         sb.append(';')
         sb.append(typeKey(t.elem))
         sb.append(')')
@@ -150,11 +150,10 @@ class TypePool(private val strings: StringPool) {
             }
             is IrArrayType -> {
                 val elem = type(t.elem)
-                val tag = when (t.name) {
-                    "Array" -> TypeTag.Array.code
-                    "ImmutableArray" -> TypeTag.ImmutableArray.code
-                    "ReadOnlyArray" -> TypeTag.ReadOnlyArray.code
-                    else -> panic("image encoder: unknown array type '${t.name}'")
+                val tag = when (t.kind) {
+                    ArrayKind.Mutable -> TypeTag.Array.code
+                    ArrayKind.Immutable -> TypeTag.ImmutableArray.code
+                    ArrayKind.ReadOnly -> TypeTag.ReadOnlyArray.code
                 }
                 sink.u8(tag or nullBit(t.nullable))
                 sink.u32(elem)

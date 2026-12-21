@@ -444,8 +444,7 @@ class ConstructorChecker(val body: BodyChecker) {
             seen.add(p.name)
         }
         for (m in c.decl.members) {
-            if (m.kind != ClassMemberKind.Property) continue
-            val pd = m.prop!!
+            val pd = (m as? PropertyMember ?: continue).prop
             val init = pd.init as? CallExpr ?: continue
             var ps: PropSym? = null
             for (p in c.props) if (p.decl === pd && p.fromTrait == null) ps = p
@@ -490,8 +489,7 @@ class ConstructorChecker(val body: BodyChecker) {
             }
         }
         for (m in c.decl.members) {
-            if (m.kind != ClassMemberKind.Property) continue
-            val pd = m.prop!!
+            val pd = (m as? PropertyMember ?: continue).prop
             var prop: PropSym? = null
             for (p in c.props) if (p.decl === pd && p.fromTrait == null) prop = p
             val p = prop ?: continue

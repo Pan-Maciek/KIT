@@ -121,7 +121,7 @@ fun runCompileCommand(args: Array<String>) {
                 eprintln("kitc: '--deps' must follow '--module NAME'")
                 exitProcess(2)
             }
-            for (d in splitComma(args[i + 1])) program.moduleDeps[curModule].add(d)
+            for (d in splitComma(args[i + 1])) program.modules[curModule].deps.add(d)
             i += 2
         } else if (a == "--emit-module" && i + 1 < args.size) {
             emitName = args[i + 1]
@@ -535,12 +535,12 @@ private fun splitComma(s: String): ArrayList<String> {
 
 // Every `--deps` entry names a given module, and dependencies have no cycles.
 private fun checkModuleGraph(program: Program) {
-    val n = program.moduleNames.size()
+    val n = program.modules.size()
     for (m in 0..<n) {
-        for (d in program.moduleDeps[m]) {
+        for (d in program.modules[m].deps) {
             val k = program.moduleIndex(d)
             if (k == null) {
-                eprintln("kitc: module '${program.moduleNames[m]}' depends on unknown module '$d'")
+                eprintln("kitc: module '${program.modules[m].name}' depends on unknown module '$d'")
                 exitProcess(2)
             }
         }
@@ -557,12 +557,12 @@ private fun checkModuleGraph(program: Program) {
 
 private fun findCycle(program: Program, m: Int, state: Array<CheckState>): String {
     if (state[m] == CheckState.Done) return ""
-    if (state[m] == CheckState.InProgress) return program.moduleNames[m]
+    if (state[m] == CheckState.InProgress) return program.modules[m].name
     state[m] = CheckState.InProgress
-    for (d in program.moduleDeps[m]) {
+    for (d in program.modules[m].deps) {
         val k = program.moduleIndex(d)!!  // every dependency was checked by checkModuleGraph
         val c = findCycle(program, k, state)
-        if (!c.isEmpty()) return "${program.moduleNames[m]} -> $c"
+        if (!c.isEmpty()) return "${program.modules[m].name} -> $c"
     }
     state[m] = CheckState.Done
     return ""

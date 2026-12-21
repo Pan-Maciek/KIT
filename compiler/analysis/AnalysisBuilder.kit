@@ -223,8 +223,8 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             val id = ids[r.target] ?: continue
             if (r.span !in ids && seen.add((r.span, id))) index.refs.add(RefSite(r.span, id, r.write))
         }
-        for (from in 0..<program.moduleNames.size()) for (to in 0..<program.moduleNames.size()) {
-            if (to == 0 || !program.moduleRestricted[from] || program.moduleNames[to] in program.moduleDeps[from])
+        for (from in 0..<program.modules.size()) for (to in 0..<program.modules.size()) {
+            if (to == 0 || !program.modules[from].restricted || program.modules[to].name in program.modules[from].deps)
                 index.visibleModules.add((from, to))
         }
         analysisUnused(index, checker.diags, locals, program.numStdlibFiles)
@@ -421,10 +421,10 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             expressions(e.args, c.name)
         }
         for (m in c.members) {
-            val p = m.prop
-            val f = m.method
-            if (p != null && !p.isDelegateField && !p.isSynthetic) property(c, p)
-            if (f != null && !f.isAccessor) function(f, c.name, true)
+            when (m) {
+                is PropertyMember -> if (!m.prop.isDelegateField && !m.prop.isSynthetic) property(c, m.prop)
+                is MethodMember -> if (!m.method.isAccessor) function(m.method, c.name, true)
+            }
         }
         val cls = c.sym
         if (cls != null) hierarchy(cls, scope)
@@ -446,8 +446,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         val outer = scope
         scope = range
         for (m in c.members) {
-            val f = m.method
-            if (f != null && !f.isSynthetic) function(f, c.name, true)
+            if (m is MethodMember && !m.method.isSynthetic) function(m.method, c.name, true)
         }
         scope = outer
     }

@@ -57,7 +57,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
 
     private fun declarePrimitiveMethods(c: ClassSym) {
         for (m in c.decl.members) {
-            val fn = declareFun(m.method!!, c, "", false)
+            val fn = declareFun((m as MethodMember).method, c, "", false)
             c.methods.add(fn)
             c.methodsByName[SymbolTable.intern(fn.name)] = fn
         }
@@ -446,14 +446,14 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
 
     private fun checkStructMembers(c: ClassSym) {
         for (m in c.decl.members) {
-            if (m.kind == ClassMemberKind.Property && isComputed(m.prop!!)) continue  // `val size: Int get() = ...`
-            if (m.kind != ClassMemberKind.Method) {
-                val pd = m.prop!!
+            if (m is PropertyMember) {
+                val pd = m.prop
+                if (isComputed(pd)) continue  // `val size: Int get() = ...`
                 checker.error(pd.loc, if (pd.isDelegateField) "a struct cannot have a delegated property"
                            else "a ${if (c.decl.isReference) "scoped class" else "struct"}'s fields are declared in its constructor")
                 continue
             }
-            val md = m.method!!
+            val md = (m as MethodMember).method
             // As for classes, custom equality is `operator fun equals(S)` with `hashCode()`.
             val inherited = md.name == "hashCode" || md.name == "toString"
             if (inherited && !md.isOverride)
@@ -482,8 +482,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         }
         var fields = false
         for (m in decl.members) {
-            val pd = m.prop
-            if (pd != null && pd.init != null) fields = true
+            if (m is PropertyMember && m.prop.init != null) fields = true
         }
         if (generic && (fields || !decl.params.isEmpty())) {
             checker.error(decl.loc, "a generic trait cannot have parameters or field initializers yet")
@@ -562,10 +561,12 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         if (decl.isObject) addObjectMethods(c)
         val declaredSigs = HashSet<String>()  // name and parameter types of each method
         for (m in decl.members) {
-            if (decl.isStruct && (if (m.kind == ClassMemberKind.Property) !isComputed(m.prop!!) else
-                    m.kind != ClassMemberKind.Method || !m.method!!.typeParams.isEmpty())) continue
-            if (m.kind == ClassMemberKind.Property) {
-                val pd = m.prop!!
+            if (decl.isStruct && when (m) {
+                    is PropertyMember -> !isComputed(m.prop)
+                    is MethodMember -> !m.method.typeParams.isEmpty()
+                }) continue
+            if (m is PropertyMember) {
+                val pd = m.prop
                 var t: SemType? = null
                 val ptn = pd.typeNode
                 if (ptn != null) {
@@ -599,8 +600,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 if (pd.isLiteralField && !decl.hasConstructorFuns) {
                     checker.error(pd.loc, "property '${pd.name}' must be initialized")
                 }
-            } else if (m.kind == ClassMemberKind.Method) {
-                val md = m.method!!
+            } else if (m is MethodMember) {
+                val md = m.method
                 if (md.isConstructor) {
                     declareConstructorFun(c, md, inst, declaredSigs)
                     continue
@@ -637,8 +638,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         }
         // The accessors of the properties that are not stored by their own class.
         for (m in decl.members) {
-            if (m.kind != ClassMemberKind.Property) continue
-            val pd = m.prop!!
+            val pd = (m as? PropertyMember ?: continue).prop
             val ps = c.propNamed(pd.name)
             if (ps == null || ps.decl !== pd) continue
             val g = pd.getter
@@ -684,8 +684,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
 
     private fun declaresNullary(decl: ClassDecl, name: String): Boolean {
         for (m in decl.members) {
-            val f = m.method
-            if (f != null && f.name == name && f.params.isEmpty()) return true
+            if (m is MethodMember && m.method.name == name && m.method.params.isEmpty()) return true
         }
         return false
     }
@@ -695,7 +694,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             TypeNode(ret, decl.loc, ArrayList<TypeNode>(), false), body, true, DeclVisibility.Public,
             false, false, true, false, "")
         fd.isSynthetic = true
-        decl.members.add(ClassMember(ClassMemberKind.Method, null, fd))
+        decl.members.add(MethodMember(fd))
     }
 
     // The methods a struct inherits from ValueType and does not declare.

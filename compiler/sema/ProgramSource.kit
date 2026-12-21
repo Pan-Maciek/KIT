@@ -1,5 +1,5 @@
 // The one place a source file is registered into a `Program`, so that its file id, the parallel
-// per-file arrays (`files`, `fileModule`, `fileNames`) and `Diagnostics.addSource` stay in step.
+// per-file arrays (`files`) and `Diagnostics.addSource` stay in step.
 // Lives in `sema/` (not `entry/` / `project/`) so the verifier test can compile it with the rest of
 // `compiler/` excluding `entry/`, `cli/` and `lsp/`.
 
@@ -40,14 +40,10 @@ fun addProgramSource(
         if (trivia) parseSourceWithTrivia(src, diags) else parse(lexSource(src, diags), src, diags)
     parsed.source = src
     parsed.displayName = sourceDisplayName(path, module == 0, program.sourceRoots)
-    while (program.files.size() < fileId) {
-        program.files.add(AstFile())
-        program.fileModule.add(0)
-        program.fileNames.add("")
-    }
+    while (program.files.size() < fileId) program.files.add(AstFile())
+    parsed.module = module
+    parsed.fileName = fileName(path)
     program.files.add(parsed)
-    program.fileModule.add(module)
-    program.fileNames.add(fileName(path))
     program.file.globals.addAll(parsed.globals)
     program.file.classes.addAll(parsed.classes)
     program.file.funs.addAll(parsed.funs)

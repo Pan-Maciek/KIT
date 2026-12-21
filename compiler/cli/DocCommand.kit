@@ -456,7 +456,7 @@ private fun docLoadIndex(path: String?): ProjectError!AnalysisIndex {
         for (spec in project.specs) {
             if (spec.name == testModule) continue
             val id = program.addModule(spec.name, true)
-            program.moduleDeps[id].addAll(spec.deps)
+            program.modules[id].deps.addAll(spec.deps)
         }
         mainModule = program.moduleIndex(project.root.name)!!
         for (f in project.files) {

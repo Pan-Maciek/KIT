@@ -746,13 +746,10 @@ class PropertyDecl(
     var valueSym: VarSym? = null
 }
 
-enum class ClassMemberKind { Property, Method }
-
-class ClassMember(
-    val kind: ClassMemberKind,
-    val prop: PropertyDecl?,
-    val method: FunDecl?
-)
+// A declaration in a class body.
+sealed trait ClassMember
+class PropertyMember(val prop: PropertyDecl) : ClassMember
+class MethodMember(val method: FunDecl) : ClassMember
 
 class EnumEntryDecl(
     val name: String,
@@ -844,6 +841,9 @@ class AstFile {
     // The text the file was parsed from, and its comments and blank lines if the parser was asked for them.
     var source: SourceText? = null
     var displayName = ""  // how stack traces name the file
+    // Set when the file joins a program: its module and its path without directories.
+    var module = 0
+    var fileName = ""
     var trivia: ArrayList<Trivia>? = null
     // The tokens the file was lexed from, when the parser was asked for trivia: retained so the
     // analysis builder does not lex the file a second time, then cleared once consumed.

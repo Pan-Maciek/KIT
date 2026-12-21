@@ -109,7 +109,7 @@ fun irArrayElem(t: IrType): IrType {
 fun irArrayKind(t: IrType): ArrayKind {
     if (t is IrRefType) {
         val inner = t.inner
-        if (inner is IrArrayType) return arrayKindByName(inner.name) ?: ArrayKind.Mutable
+        if (inner is IrArrayType) return inner.kind
     }
     return ArrayKind.Mutable
 }

@@ -230,7 +230,7 @@ class LspWorkspace {
             for (spec in project.specs) {
                 if (spec.name == testModule) continue
                 val id = b.program.addModule(spec.name, true)
-                b.program.moduleDeps[id].addAll(spec.deps)
+                b.program.modules[id].deps.addAll(spec.deps)
             }
             mainModule = b.program.moduleIndex(project.root.name)!!
             for (f in project.files) {

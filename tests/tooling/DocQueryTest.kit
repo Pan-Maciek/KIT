@@ -27,9 +27,9 @@ private fun dqParse(
 ): SourceText {
     val source = diags.addSource(path, bytes)
     val parsed = parseSourceWithTrivia(source, diags)
+    parsed.module = module
+    parsed.fileName = fileName(path)
     program.files.add(parsed)
-    program.fileModule.add(module)
-    program.fileNames.add(fileName(path))
     program.file.globals.addAll(parsed.globals)
     program.file.classes.addAll(parsed.classes)
     program.file.funs.addAll(parsed.funs)

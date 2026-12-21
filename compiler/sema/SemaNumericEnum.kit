@@ -136,9 +136,9 @@ class NumericEnums(val checker: Checker) {
         val typeName = if (explicit != 0) node!! else TypeNode("UInt$width", decl.loc, ArrayList<TypeNode>(), false)
         decl.params.clear()
         decl.params.add(CtorParam(CtorParamKind.Val, DeclVisibility.Public, "raw", decl.loc, typeName))
-        while (!decl.members.isEmpty() && decl.members.last().method?.isSynthetic == true) decl.members.pop()
+        while (!decl.members.isEmpty() && (decl.members.last() as? MethodMember)?.method?.isSynthetic == true) decl.members.pop()
         for (m in decl.members) {
-            val method = m.method ?: continue
+            val method = (m as? MethodMember ?: continue).method
             if (method.name == "__equals")
                 checker.error(method.loc, "numeric enums compare by their raw value and cannot override equality")
             if (numericBuiltinName(tc, method.name))
@@ -256,6 +256,6 @@ class NumericEnums(val checker: Checker) {
             TypeNode(ret, decl.loc, ArrayList<TypeNode>(), false), body, true, DeclVisibility.Public,
             false, false, true, false, "")
         fd.isSynthetic = true
-        decl.members.add(ClassMember(ClassMemberKind.Method, null, fd))
+        decl.members.add(MethodMember(fd))
     }
 }

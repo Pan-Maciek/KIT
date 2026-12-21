@@ -137,8 +137,8 @@ class MemberLookup(private val prog: Program, private val instantiation: Instant
         if (c.decl.tuple == null) {
             val m = prog.moduleOf(c.fileId)
             val pkg = if (c.fileId in 0..<prog.files.size()) prog.files[c.fileId].pkg else ""
-            if (!c.irPrefix.isEmpty() && (m != 0 || !pkg.isEmpty()) && m in 0..<prog.moduleNames.size()) {
-                val modName = prog.moduleNames[m]
+            if (!c.irPrefix.isEmpty() && (m != 0 || !pkg.isEmpty()) && m in 0..<prog.modules.size()) {
+                val modName = prog.modules[m].name
                 for (i in 0..<modName.length) {
                     val ch = modName.byteAt(i).toInt()
                     if (ch == '_'.code) sb.append("__")

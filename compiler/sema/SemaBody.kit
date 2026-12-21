@@ -273,8 +273,7 @@ class BodyChecker {
         if (ctor != null) locals.addAll(ctor.params)
         locals.addAll(c.traitParams)
         for (m in c.decl.members) {
-            if (m.kind != ClassMemberKind.Property) continue
-            val pd = m.prop!!
+            val pd = (m as? PropertyMember ?: continue).prop
             var prop: PropSym? = null
             for (p in c.props) if (p.decl === pd && p.fromTrait == null) prop = p
             val ps = prop ?: continue

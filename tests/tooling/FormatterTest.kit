@@ -352,9 +352,9 @@ private class FmtAstDump {
         }
         count(c.members.size())
         for (m in c.members) {
-            atom(m.kind.name)
-            property(m.prop)
-            function(m.method)
+            atom(if (m is PropertyMember) "Property" else "Method")
+            property((m as? PropertyMember)?.prop)
+            function((m as? MethodMember)?.method)
         }
     }
 

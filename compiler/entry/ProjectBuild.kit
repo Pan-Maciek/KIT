@@ -162,12 +162,12 @@ private fun compilePartInMemory(
     for (s in project.specs) {
         if (s.name !in needed) continue
         val index = program.addModule(s.name, true)
-        for (d in s.deps) program.moduleDeps[index].add(d)
+        for (d in s.deps) program.modules[index].deps.add(d)
     }
     val emitIndex = program.moduleIndex(spec.name)!!
     program.emitModule = emitIndex
     for (m in project.modules) {
-        if (m.name == spec.name) program.moduleVersions[emitIndex] = m.version
+        if (m.name == spec.name) program.modules[emitIndex].version = m.version
     }
 
     val diags = Diagnostics()

@@ -135,7 +135,7 @@ private fun fmtAutoFix(path: String, original: String): String? {
     } else {
         for (spec in project.specs) {
             val id = program.addModule(spec.name, true)
-            program.moduleDeps[id].addAll(spec.deps)
+            program.modules[id].deps.addAll(spec.deps)
         }
         for (f in project.files) {
             val module = program.moduleIndex(f.module)!!

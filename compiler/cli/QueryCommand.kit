@@ -23,7 +23,7 @@ fun semanticSnapshotOf(program: Program, diags: Diagnostics): SemanticSnapshot =
 fun semanticIsUserFile(program: Program, fileId: Int): Boolean {
     if (fileId < program.numStdlibFiles || fileId >= program.files.size()) return false
     val module = program.moduleOf(fileId)
-    return module !in 0..<program.moduleNames.size() || program.moduleNames[module] != testModule
+    return module !in 0..<program.modules.size() || program.modules[module].name != testModule
 }
 
 fun semanticSourceText(src: SourceText): String = src.textOf(0, src.bytes.size)
@@ -68,10 +68,10 @@ private fun semRebuild(base: SemanticSnapshot, overrides: HashMap<Int, String>):
     val old = base.program
     val program = Program()
     val diags = Diagnostics()
-    for (m in 0..<old.moduleNames.size()) {
-        val id = program.addModule(old.moduleNames[m], old.moduleRestricted[m])
-        program.moduleDeps[id].addAll(old.moduleDeps[m])
-        program.moduleVersions[id] = old.moduleVersions[m]
+    for (m in old.modules) {
+        val added = program.modules[program.addModule(m.name, m.restricted)]
+        added.deps.addAll(m.deps)
+        added.version = m.version
     }
     program.externalModule = old.externalModule
     program.emitModule = old.emitModule
@@ -82,11 +82,11 @@ private fun semRebuild(base: SemanticSnapshot, overrides: HashMap<Int, String>):
         val module = old.moduleOf(id)
         val src = base.diags.sourceOf(id)
         if (src == null) {
-            val name = if (id < old.fileNames.size()) old.fileNames[id] else ""
-            diags.addFile(name)
-            program.files.add(AstFile())
-            program.fileModule.add(module)
-            program.fileNames.add(name)
+            val stub = AstFile()
+            stub.module = module
+            stub.fileName = if (id < old.files.size()) old.files[id].fileName else ""
+            diags.addFile(stub.fileName)
+            program.files.add(stub)
             continue
         }
         val text = overrides[id]
@@ -1001,7 +1001,7 @@ private fun semLoadProject(root: String, extra: String): SemanticLoadResult {
     if (!semStart(program, diags, std)) return semLoadError("this kit has no bundled standard library")
     for (spec in project.specs) {
         val id = program.addModule(spec.name, true)
-        program.moduleDeps[id].addAll(spec.deps)
+        program.modules[id].deps.addAll(spec.deps)
     }
     val cwd = try? currentDir() ?: ""
     val wanted = if (extra.isEmpty()) "" else try? canonicalPath(extra) ?: extra

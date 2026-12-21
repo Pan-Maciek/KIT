@@ -288,8 +288,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         for (s in found) {
             val state = checker.context.enter(s.typeEnv, true)
             for (m in s.decl.members) {
-                if (m.kind != ClassMemberKind.Method) continue
-                val md = m.method!!
+                val md = (m as? MethodMember ?: continue).method
                 if (!md.typeParams.isEmpty() && (s.isInterface || md.isOverride))
                     s.virtualGenerics.add(checker.instantiation.declareGenericSig(md, s))
             }
@@ -436,7 +435,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         for (t in c.allInterfaces) {
             if (c.isDelegated(t)) continue
             for (m in t.decl.members) {
-                val pd = m.prop ?: continue
+                val pd = (m as? PropertyMember ?: continue).prop
                 val tp = t.propNamed(pd.name) ?: continue
                 if (tp.isTraitField && tp.decl === pd) addTraitField(c, t, tp)
             }

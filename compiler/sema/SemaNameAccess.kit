@@ -13,7 +13,7 @@ class NameChecker(val body: BodyChecker) {
         if (visibility != DeclVisibility.Private) {
             val dm = prog.moduleOf(owner.fileId)
             if (dm != prog.moduleOf(loc.fileId) && (owner.decl.name, name) in checker.packageScope.internalMembers) {
-                checker.error(loc, "cannot access '$name': it is internal in module '${prog.moduleNames[dm]}'")
+                checker.error(loc, "cannot access '$name': it is internal in module '${prog.modules[dm].name}'")
             }
             return
         }

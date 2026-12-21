@@ -486,15 +486,15 @@ class Formatter {
     private fun bodyMembers(cd: ClassDecl): ArrayList<FmtMember> {
         val members = ArrayList<FmtMember>()
         for (m in cd.members) {
-            var start = 0
-            val prop = m.prop
-            val method = m.method
-            if (prop != null) {
-                if (prop.isDelegateField || prop.isSynthetic) continue
-                start = prop.startLoc.start
-            } else if (method != null) {
-                if (method.isAccessor || method.isSynthetic) continue
-                start = method.startLoc.start
+            val start = when (m) {
+                is PropertyMember -> {
+                    if (m.prop.isDelegateField || m.prop.isSynthetic) continue
+                    m.prop.startLoc.start
+                }
+                is MethodMember -> {
+                    if (m.method.isAccessor || m.method.isSynthetic) continue
+                    m.method.startLoc.start
+                }
             }
             members.add(FmtMember(start, m, null))
         }
@@ -520,9 +520,8 @@ class Formatter {
         val field = m.field
         if (field != null) return ctorParam(field)
         val cm = m.member!!
-        val prop = cm.prop
-        if (prop != null) return property(prop)
-        val method = cm.method!!
+        if (cm is PropertyMember) return property(cm.prop)
+        val method = (cm as MethodMember).method
         if (method.isConstructor) ctorClass = className
         val doc = function(method)
         ctorClass = ""

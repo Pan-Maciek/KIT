@@ -17,10 +17,10 @@ class PackageResolver(val checker: Checker) {
         val um = prog.moduleOf(loc.fileId)
         if (dm == um) return
         if (!canSee(um, dm)) {
-            checker.error(loc, "cannot access '$name': module '${prog.moduleNames[um]}' does not depend on module " +
-                "'${prog.moduleNames[dm]}'")
+            checker.error(loc, "cannot access '$name': module '${prog.modules[um].name}' does not depend on module " +
+                "'${prog.modules[dm].name}'")
         } else if (name in checker.packageScope.internalNames) {
-            checker.error(loc, "cannot access '$name': it is internal in module '${prog.moduleNames[dm]}'")
+            checker.error(loc, "cannot access '$name': it is internal in module '${prog.modules[dm].name}'")
         }
     }
 
@@ -33,8 +33,8 @@ class PackageResolver(val checker: Checker) {
         if (prev == null) {
             checker.packageScope.declModule[name] = m
         } else if (prev != m) {
-            checker.error(loc, "'$name' is declared in both module '${prog.moduleNames[prev]}' and module " +
-                "'${prog.moduleNames[m]}' (equal names in different modules are not supported yet)")
+            checker.error(loc, "'$name' is declared in both module '${prog.modules[prev].name}' and module " +
+                "'${prog.modules[m].name}' (equal names in different modules are not supported yet)")
         }
     }
 
@@ -49,10 +49,10 @@ class PackageResolver(val checker: Checker) {
             for (p in c.params) if (p.visibility == DeclVisibility.Internal)
                 checker.packageScope.internalMembers.add((c.name, p.name))
             for (mb in c.members) {
-                val pd = mb.prop
+                val pd = (mb as? PropertyMember)?.prop
                 if (pd != null && pd.visibility == DeclVisibility.Internal)
                     checker.packageScope.internalMembers.add((c.name, pd.name))
-                val md = mb.method
+                val md = (mb as? MethodMember)?.method
                 if (md != null && md.visibility == DeclVisibility.Internal)
                     checker.packageScope.internalMembers.add((c.name, md.name))
             }
@@ -97,9 +97,9 @@ class PackageResolver(val checker: Checker) {
     // Whether code in module `from` may use declarations of module `to`: its
     // own module, std, its dependencies (an unrestricted module sees all).
     private fun canSee(from: Int, to: Int): Boolean {
-        if (from == to || to == 0 || !prog.moduleRestricted[from]) return true
-        val toName = prog.moduleNames[to]
-        for (d in prog.moduleDeps[from]) if (d == toName) return true
+        if (from == to || to == 0 || !prog.modules[from].restricted) return true
+        val toName = prog.modules[to].name
+        for (d in prog.modules[from].deps) if (d == toName) return true
         return false
     }
 

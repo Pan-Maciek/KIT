@@ -73,7 +73,7 @@ fun irInnerType(t: SemType): IrType {
         is ClassType -> IrNamed(classIrRef(t.cls), flag)
         is ParamType -> IrParamType(t.tp.irIndex, flag)
         is StructType -> IrStructType(classIrRef(t.cls), flag)
-        is ArrayType -> IrArrayType(t.arrayKind.typeName, irInnerType(t.elem), flag)
+        is ArrayType -> IrArrayType(t.arrayKind, irInnerType(t.elem), flag)
         is FuncType -> {
             val params = ArrayList<IrType>()
             for (p in t.params) params.add(irRegTypeIn(p))

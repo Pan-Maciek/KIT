@@ -36,7 +36,7 @@ internal fun propVisibility(p: PropSym): Visibility {
 
 // The file of a file-private top-level declaration.
 private fun privateFile(program: Program, visibility: Visibility, fileId: Int): String =
-    if (visibility == Visibility.Private && fileId in 0..<program.fileNames.size()) program.fileNames[fileId] else ""
+    if (visibility == Visibility.Private && fileId in 0..<program.files.size()) program.files[fileId].fileName else ""
 
 internal fun classMeta(program: Program, c: ClassSym): IrMeta {
     val v = classVisibility(c)
@@ -60,12 +60,12 @@ internal fun globalMeta(program: Program, g: GlobalSym): IrMeta {
 
 // A `module` line for every module with declarations in the output.
 internal fun addModuleLines(program: Program, mod: IrModule) {
-    for (m in 0..<program.moduleNames.size()) {
+    for (m in 0..<program.modules.size()) {
         if (if (program.emitModule != null) m != program.emitModule else m == program.externalModule) continue
         val deps = ArrayList<String>()
-        for (d in program.moduleDeps[m]) deps.add(d)
+        for (d in program.modules[m].deps) deps.add(d)
         // The implicit `app`: unprefixed, and it sees every module.
-        val implicit = m != 0 && !program.moduleRestricted[m]
-        mod.modules.add(IrModuleDecl(program.moduleNames[m], program.moduleVersions[m], deps, implicit))
+        val implicit = m != 0 && !program.modules[m].restricted
+        mod.modules.add(IrModuleDecl(program.modules[m].name, program.modules[m].version, deps, implicit))
     }
 }
