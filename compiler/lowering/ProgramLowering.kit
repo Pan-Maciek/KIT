@@ -29,7 +29,11 @@ private fun addWidthCell(mod: IrModule, added: HashSet<String>, name: String, t:
     mod.classes.add(cell)
 }
 
-internal fun byrefIr(t: SemType): IrType = IrByrefType(irTypeOf(t))
+internal fun byrefIr(t: SemType): IrType = IrByrefType(storageIr(t))
+
+// What holds a value of type `t`: for a `scoped class` the object, not a reference to it. Also what its
+// constructor returns.
+internal fun storageIr(t: SemType): IrType = if (t.isScopedClass()) irInnerType(t) else irTypeOf(t)
 
 // A fallible main has a trapping entry wrapper. Source queries refer to its body.
 internal fun loweredBodyName(f: FunSym): String =
@@ -215,7 +219,7 @@ fun lowerProgram(program: Program): IrModule {
             continue
         }
         val lf = FnLowerer(
-            program, fn, fn.irName, irTypeOf(fn.ret!!), fn.irName, SuffixCounter(0), extraFns, funAllTypeParams(fn)
+            program, fn, fn.irName, storageIr(fn.ret!!), fn.irName, SuffixCounter(0), extraFns, funAllTypeParams(fn)
         ).run()
         lf.typeParams = funTypeParams(fn)
         lf.meta = funMeta(program, fn)

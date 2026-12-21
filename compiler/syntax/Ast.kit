@@ -804,6 +804,8 @@ class ClassDecl(
     var numeric: NumericEnumDecl? = null
     var isPacked = false
     var scopedLoc: SourceLoc? = null  // `scoped struct` or `scoped class`
+    // A `scoped class`: declared and stored like a struct, but a value of it is a reference to the object.
+    var isReference = false
     var packedEndian = PackedEndian.None
     var packedBacking: TypeNode? = null
     // Declares at least one `constructor fun`: it has no primary constructor, and builds itself with object literals.

@@ -1,5 +1,5 @@
 // kit:ignore-diagnostics
-// Where a `scoped struct` cannot go.
+// Where a `scoped struct` or `scoped class` cannot go.
 
 import kit.collection.*
 import kit.core.*
@@ -42,7 +42,7 @@ fun scopedStructCannotBeConvertedCapturedOrCompared() {
     rejects("fun main() { println(S(1)) }", "has no string form")
     rejects("fun main() { val s = S(1)\n println(\"\$s\") }", "has no string form")
     rejects("fun main() { val s = S(1)\n val f = { s.x } }", "a lambda cannot capture the scoped 's'")
-    rejects("fun main() { val s = S(1)\n println(s == s) }", "cannot be applied to a scoped struct")
+    rejects("fun main() { val s = S(1)\n println(s == s) }", "cannot be applied to a scoped value")
     rejects("external fun f(s: S)\nfun main() {}", "native code cannot take the scoped 'S'")
 }
 
@@ -50,4 +50,15 @@ fun scopedStructCannotBeConvertedCapturedOrCompared() {
 fun scopedStructAllowedUses() {
     assertThat(compiles(kScoped + "fun f(s: S): Int = s.x\nfun main() { val a: S = S(1)\n var b = a\n b = S(2)\n " +
         "println(f(a) + f(b) + S(3).x)\n println(a.toString()) }")).isTrue()
+}
+
+@Test
+fun scopedClassIsHeldByValAndStaysInItsFrame() {
+    val c = "scoped class C(var x: Int)\n"
+    assertRejects(c + "fun main() { var a = C(1) }", "a scoped class is held by a 'val'")
+    assertRejects(c + "fun f(): C = C(1)\nfun main() {}", "'C' is scoped")
+    assertRejects(c + "fun f() = C(1)\nfun main() {}", "'C' is scoped")
+    assertRejects(c + "class H(val c: C)\nfun main() {}", "'C' is scoped")
+    assertRejects(c + "fun main() { val a = C(1)\n println(a === a) }", "cannot be applied to a scoped value")
+    assertThat(compiles(c + "fun f(a: C) { a.x = 2 }\nfun main() { val a: C = C(1)\n f(a)\n a.x += a.x }")).isTrue()
 }

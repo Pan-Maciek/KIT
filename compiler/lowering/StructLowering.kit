@@ -39,7 +39,7 @@ internal fun lowerPackedLayout(c: ClassSym, st: IrStruct) {
 // declaration names if its equality is custom (docs/internals/ir.md "Equality and
 // hashing").
 internal fun lowerValueTypeMethods(program: Program, c: ClassSym, st: IrStruct, out: ArrayList<IrFunction>) {
-    val self = irTypeOf(c.type)
+    val self = storageIr(c.type)
     val byref = byrefIr(c.type)
     for (name in valueTypeMethodNames()) {
         val m = c.methodNamed(name) ?: continue

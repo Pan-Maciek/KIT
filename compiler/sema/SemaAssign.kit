@@ -29,6 +29,7 @@ class AssignChecker(val body: BodyChecker) {
     // including a local smart-cast from a box (`Any`, `ValueType`, `T`): its
     // slot holds a reference, and the struct read from it is a temporary.
     internal fun isMutablePlace(e: Expr): Boolean {
+        if (e.type.isScopedClass()) return true  // a reference: writes reach the object however it is held
         val d = e.desugared
         if (d != null) return isMutablePlace(d)
         if (e is NameExpr) {

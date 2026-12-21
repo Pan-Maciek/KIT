@@ -63,11 +63,6 @@ class Checker {
         inheritance.resolveHierarchy()
         members.enableCache()
         body.checkEnumEntries()
-        // TODO: remove once scoped types are checked and lowered.
-        for (c in prog.classes) {
-            val scopedLoc = c.decl.scopedLoc
-            if (scopedLoc != null && !c.decl.isStruct) error(scopedLoc, "'scoped class' is not supported yet")
-        }
         for (c in prog.classes) if (c.decl.isPacked) {
             for (p in c.decl.params) body.checkPackedDefault(c, p)
         }

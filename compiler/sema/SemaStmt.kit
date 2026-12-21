@@ -145,6 +145,8 @@ class StmtChecker(val body: BodyChecker) {
             body.inferDeclType(t, v.loc, "the type of", v.name)
         }
         val sym = checker.newVar(v.name, varType, v.isVal, v.loc)
+        if (varType.isScopedClass() && (v.isRef || !v.isVal))
+            checker.error(v.loc, "a scoped class is held by a 'val'")
         if (v.isRef && !varType.isError()) {
             val packed = packedFieldOf(v.init)
             if (packed != null) checker.error(startOf(v.init), "cannot take a ref to packed field '${packed.name}'")

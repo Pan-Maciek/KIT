@@ -755,27 +755,34 @@ After editing the view, call `copyFrom` to write the changes back.
 
 ### Scoped types
 
-A `scoped struct` is a value that stays in the frame that made it.
+A `scoped struct` or `scoped class` lives in the stack frame that made it, with no GC allocation.
 
 ```kotlin
-scoped struct Cursor(var position: Int, val name: String) {
-    fun advance() { position++ }
+scoped class Counter(var count: Int, val name: String) {
+    fun bump() { count++ }
 }
 
+fun add(c: Counter, n: Int) { c.count += n }   // the caller sees the change
+
 fun main() {
-    var c = Cursor(0, "a")   // a local
-    c.advance()              // methods change it in place
-    var other = c            // a copy
+    val c = Counter(0, "hits")
+    val same = c             // the same object
+    add(same, 2)
+    c.bump()                 // c.count is 3
 }
 ```
 
-It can be a local, a parameter and a method receiver. It cannot be a field, global, result
-(including `constructor fun`), array element, type argument, `T?`, part of a tuple or function
-type, converted to `Any` or a trait, captured by a lambda, compared with `==`, printed directly
-(call `toString()`), or passed to native code. It has no `equals` or `hashCode`.
+A scoped struct is a value: `var other = s` copies it. A scoped class is a reference to one
+object, and is held by a `val`. Both are declared like structs: fields are `val`/`var`
+constructor parameters, with no body properties or `init`.
 
-`scoped class` parses but is not supported yet. `scoped` is contextual, so it remains an ordinary
-name elsewhere.
+They can be a local, a parameter and a method receiver. They cannot be a field, global, result
+(including `constructor fun`), array element, type argument, `T?`, part of a tuple or function
+type, converted to `Any` or a trait, captured by a lambda, compared with `==` or `===`, printed
+directly (call `toString()`), or passed to native code. They have no `equals` or `hashCode`.
+
+A function that holds or receives one is compiled by the baseline JIT only, without inlining or
+SSA optimization. `scoped` is contextual, so it remains an ordinary name elsewhere.
 
 ## 9. Objects & enums
 

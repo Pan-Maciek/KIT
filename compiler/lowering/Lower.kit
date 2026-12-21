@@ -176,7 +176,7 @@ class FnLowerer {
         }
         entriesReg = out.addParam("entries", irTypeOf(prog.types.arrayOfKind(c.type, ArrayKind.Immutable)))
         out.beginEntry()
-        val self = out.addLocalReg("this", irTypeOf(c.type), true)
+        val self = out.addLocalReg("this", storageIr(c.type), true)
         for (p in fn.params) vars[p] = out.addLocalReg(p.name, irTypeOf(p.type), true)
         val name = out.addLocalReg("name", IrPrim.string(), true)
         val k = out.addLocalReg("k", IrPrim.I32, true)
@@ -435,7 +435,7 @@ class FnLowerer {
                 return t
             }
         }
-        if (e is ThisExpr && !e.type.isStruct() && e.unboxed == null && e.adaptFrom == null) return lookupVar(e.sym!!)
+        if (e is ThisExpr && (!e.type.isStruct() || e.type.isScopedClass()) && e.unboxed == null && e.adaptFrom == null) return lookupVar(e.sym!!)
         if (e is NullLitExpr) return out.nullReg(IrPrim.RefNull)
         if (e is NotNullExpr && e.adaptFrom == null && isPlainNullableRef(e.operand)) {
             val v = lower(e.operand)
@@ -560,7 +560,8 @@ class FnLowerer {
             is NullLitExpr -> if (!dst.isEmpty()) out.emit(IrNullary(dst, irOp(Opcode.ConstNull)))
             is TemplateExpr -> panic("template without desugared expression")
             is ThisExpr -> if (!dst.isEmpty()) {
-                if (e.type.isStruct()) out.emit(IrUnary(dst, irOp(Opcode.RefLoad, TypeKind.Param), lookupVar(e.sym!!)))
+                if (e.type.isStruct() && !e.type.isScopedClass())
+                    out.emit(IrUnary(dst, irOp(Opcode.RefLoad, TypeKind.Param), lookupVar(e.sym!!)))
                 else out.eMov(dst, lookupVar(e.sym!!))
             }
             is NameExpr -> if (!dst.isEmpty()) {
@@ -699,7 +700,7 @@ class FnLowerer {
     private fun lowerCtor() {
         val fn = fnSym!!
         val c = fn.owner!!
-        val self = out.addLocalReg("this", irTypeOf(c.type), true)
+        val self = out.addLocalReg("this", storageIr(c.type), true)
         if (c.isStruct()) {
             // Stores into a local struct; the fields are the parameters.
             val r = out.temp(byrefIr(c.type))

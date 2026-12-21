@@ -51,3 +51,66 @@ fun genericScopedStructKeepsReferences() {
     for (i in 0..<2000) assertThat("abc".toByteArray().size).isEqualTo(3)
     assertThat(b.value).isEqualTo("second 2")
 }
+
+private scoped class Counter(var count: Int, val name: String) {
+    fun bump() {
+        count++
+    }
+
+    fun itself(): Int = read(this)
+
+    fun twice() {
+        val me = this
+        me.bump()
+        bumpBy(this, 1)
+    }
+}
+
+private fun read(c: Counter): Int = c.count
+
+private fun bumpBy(c: Counter, n: Int) {
+    c.count += n
+}
+
+private fun bumpDown(c: Counter, n: Int) {
+    if (n == 0) return
+    c.bump()
+    bumpDown(c, n - 1)
+}
+
+@Test
+fun scopedClassIsAReference() {
+    val c = Counter(0, "hits")
+    val same = c
+    c.bump()
+    bumpBy(same, 10)
+    same.count++
+    assertThat(c.count).isEqualTo(12)
+    c.twice()
+    assertThat(same.itself()).isEqualTo(14)
+    assertThat(c.name).isEqualTo("hits")
+}
+
+@Test
+fun scopedClassObjectsAreDistinct() {
+    val a = Counter(1, "a")
+    val b = Counter(2, "b")
+    val picked = if (a.count > 0) b else a
+    picked.bump()
+    assertThat(a.count).isEqualTo(1)
+    assertThat(b.count).isEqualTo(3)
+    assertThat(read(Counter(7, "temp")) + read(Counter(8, "temp"))).isEqualTo(15)
+}
+
+@Test
+fun scopedClassInLoopsAndRecursionKeepsReferences() {
+    var total = 0
+    for (i in 0..<200) {
+        val c = Counter(i, "n$i")
+        bumpDown(c, 5)
+        for (j in 0..<10) assertThat("x$j".length).isEqualTo(2)
+        total += c.count
+        assertThat(c.name).isEqualTo("n$i")
+    }
+    assertThat(total).isEqualTo(200 * 199 / 2 + 1000)
+}

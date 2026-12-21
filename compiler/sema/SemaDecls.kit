@@ -440,7 +440,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             if (m.kind != ClassMemberKind.Method) {
                 val pd = m.prop!!
                 checker.error(pd.loc, if (pd.isDelegateField) "a struct cannot have a delegated property"
-                           else "a struct's fields are declared in its constructor")
+                           else "a ${if (c.decl.isReference) "scoped class" else "struct"}'s fields are declared in its constructor")
                 continue
             }
             val md = m.method!!

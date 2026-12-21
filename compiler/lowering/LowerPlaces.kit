@@ -35,6 +35,7 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
     // written through or `forCall` is false and it cannot change anyway, else
     // to a copy (a method must not write a `val`).
     internal fun structAddr(e: Expr, forCall: Boolean): String {
+        if (e.type.isScopedClass()) return lowerer.lower(e)  // the value is the address
         val d = e.desugared
         if (d != null && e.unboxed == null && e.adaptFrom == null) return structAddr(d, forCall)
         if (e is TempExpr) {

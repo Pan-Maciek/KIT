@@ -74,6 +74,12 @@ sealed trait SemType {
         return c is StructType && c.cls.decl.scopedLoc != null
     }
 
+    // A `scoped class`: a StructType whose values are references to the object in a frame.
+    final fun isScopedClass(): Boolean {
+        val c = this
+        return c is StructType && !c.nullable && c.cls.decl.isReference
+    }
+
     // A type that would store a scoped value elsewhere: an optional, array or function type over one.
     // (Type arguments are checked where generics are instantiated.)
     final fun embedsScoped(): Boolean {

@@ -44,7 +44,7 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
             out.release(mark)
             return
         }
-        val self = out.addLocalReg(if (c.isStruct()) "lit" else "obj", irTypeOf(c.type), true)
+        val self = out.addLocalReg(if (c.isStruct()) "lit" else "obj", storageIr(c.type), true)
         if (c.isStruct()) {
             val r = out.temp(byrefIr(c.type))
             out.eUnary(irOp(Opcode.RefLocal), r, self)

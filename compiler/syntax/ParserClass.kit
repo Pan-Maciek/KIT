@@ -373,7 +373,8 @@ class ClassParser(private val parser: Parser) {
     // constructor's parameters.
     internal fun parseStruct(mods: DeclMods): ClassDecl {
         val kwLoc = c.curLoc()
-        c.advance()  // 'struct'
+        val reference = c.at(Tk.KwClass)  // `scoped class`
+        c.advance()  // 'struct' or 'class'
         val name = c.expect(Tk.Ident, "(struct name)")
         val packed = mods.isPacked
         val explicit = mods.layout == StructLayoutKind.Explicit
@@ -452,6 +453,7 @@ class ClassParser(private val parser: Parser) {
             params, supers, entries, members
         )
         cd.isPacked = packed
+        cd.isReference = reference
         cd.packedEndian = mods.packedEndian
         cd.packedBacking = backing
         cd.hasConstructorFuns = ctorFun != null

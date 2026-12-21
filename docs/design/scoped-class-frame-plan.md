@@ -1,6 +1,10 @@
 # Scoped step 1: scoped types in stack frames
 
-Status: scoped struct implemented (work items 1 and 2), scoped class next · 21 December 2026
+Status: implemented · 21 December 2026
+
+A scoped class is declared like a struct (constructor fields only, no `init`), and its image
+record is a `Scoped` struct. Its constructor returns the object by value into storage the caller
+then refers to.
 
 First step toward arenas, after the syntax. Read with [lifetimes](lifetimes.md). It replaces the
 ordering of the [S1/S2 plan](scoped-types-s1-s2-plan.md), whose verifier and image work stays.

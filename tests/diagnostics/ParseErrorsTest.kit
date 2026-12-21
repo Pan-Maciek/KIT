@@ -93,8 +93,7 @@ fun refParametersAndArgumentsAreNotSupportedYet() {
 }
 
 @Test
-fun scopedTypesAreNotSupportedYet() {
-    assertRejects("scoped class N(var x: Int)\nfun main() {}", "'scoped class' is not supported yet")
+fun scopedModifierPositions() {
     assertRejects("scoped object O\nfun main() {}", "'scoped' is only allowed on a 'struct' or a 'class'")
     assertRejects("sealed scoped class N\nfun main() {}", "a scoped type cannot be 'enum', 'sealed', 'packed'")
 }
