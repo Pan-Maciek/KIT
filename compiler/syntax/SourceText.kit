@@ -91,27 +91,9 @@ class SourceText(
 
     // The bytes [start, end) as a String; invalid UTF-8 becomes '?'.
     fun textOf(start: Int, end: Int): String {
-        var i = clampOffset(start)
+        val i = clampOffset(start)
         val stop = clampOffset(end)
-        if (stop <= i) return ""
-        val sb = StringBuilder()
-        while (i < stop) {
-            val b = bytes[i].toInt()
-            if (b < 0x80) {
-                sb.appendByte(b.toUByte())
-                i++
-            } else {
-                var n = 1
-                while (i + n < stop && n < 4 && ((bytes[i + n].toInt() and 0xC0) == 0x80)) n++
-                if (isValidUtf8(bytes, i, i + n)) {
-                    for (k in 0..<n) sb.appendByte(bytes[i + k])
-                } else {
-                    sb.append('?')
-                }
-                i += n
-            }
-        }
-        return sb.toString()
+        return if (stop <= i) "" else decodeUtf8Lossy(bytes, i, stop)
     }
 
     fun textOf(span: Span): String = textOf(span.start, span.end())
@@ -206,4 +188,27 @@ struct TextSlice(val src: SourceText, val start: Int, val len: Int) {
     fun appendTo(sb: StringBuilder) {
         for (i in 0..<len) sb.appendByte(src.bytes[start + i])
     }
+}
+
+// The bytes [start, stop) as a String; invalid UTF-8 becomes '?'.
+fun decodeUtf8Lossy(bytes: ReadOnlyArray<UByte>, start: Int, stop: Int): String {
+    val sb = StringBuilder()
+    var i = start
+    while (i < stop) {
+        val b = bytes[i].toInt()
+        if (b < 0x80) {
+            sb.appendByte(b.toUByte())
+            i++
+        } else {
+            var n = 1
+            while (i + n < stop && n < 4 && ((bytes[i + n].toInt() and 0xC0) == 0x80)) n++
+            if (isValidUtf8(bytes, i, i + n)) {
+                for (k in 0..<n) sb.appendByte(bytes[i + k])
+            } else {
+                sb.append('?')
+            }
+            i += n
+        }
+    }
+    return sb.toString()
 }

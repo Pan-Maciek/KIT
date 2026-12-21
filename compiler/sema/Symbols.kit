@@ -332,10 +332,6 @@ class ClassSym(
         return if (sym.isValid()) vtableByName[sym] else null
     }
 
-    fun enumEntryNamed(name: String): EnumRef? {
-        val sym = SymbolTable.find(name)
-        return if (sym.isValid()) enumEntriesByName[sym] else null
-    }
     var supertypesResolved = false
     var hierarchyResolved = false
     // Structs: the layout, and each property's byte offset.

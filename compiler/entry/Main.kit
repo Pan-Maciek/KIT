@@ -471,14 +471,14 @@ fun checkSources(program: Program, diags: Diagnostics) {
     }
 }
 
-// The signed IR references of the `@Test` functions that are lowered.
-fun testNames(program: Program): ArrayList<String> {
-    val names = ArrayList<String>()
+// The `@Test` functions that are lowered.
+private fun loweredTests(program: Program): ArrayList<FunSym> {
+    val tests = ArrayList<FunSym>()
     for (fn in program.funs) {
         val decl = fn.decl
-        if (decl != null && decl.isTest && !fn.isInstance && program.emits(fn.fileId)) names.add(irFunctionRef(fn))
+        if (decl != null && decl.isTest && !fn.isInstance && program.emits(fn.fileId)) tests.add(fn)
     }
-    return names
+    return tests
 }
 
 // A `@Test` function that is lowered: `irRef` is what `toolRunTest` takes, `name` is what people read, and
@@ -497,24 +497,22 @@ fun testDisplayName(irRef: String): String {
     return name
 }
 
-// The `@Test` functions that `testNames` lists, with their names and declarations.
+// The lowered `@Test` functions with their names and declarations.
 fun collectTestInfos(program: Program, diags: Diagnostics): ArrayList<TestInfo> {
     val infos = ArrayList<TestInfo>()
-    for (fn in program.funs) {
-        val decl = fn.decl
-        if (decl != null && decl.isTest && !fn.isInstance && program.emits(fn.fileId)) {
-            val irRef = irFunctionRef(fn)
-            val file = if (decl.loc.fileId in 0..<diags.files.size()) diags.files[decl.loc.fileId] else ""
-            val lc = diags.lineColOf(decl.loc)
-            infos.add(TestInfo(irRef, testDisplayName(irRef), file, lc.line, lc.col))
-        }
+    for (fn in loweredTests(program)) {
+        val decl = fn.decl!!
+        val irRef = irFunctionRef(fn)
+        val file = if (decl.loc.fileId in 0..<diags.files.size()) diags.files[decl.loc.fileId] else ""
+        val lc = diags.lineColOf(decl.loc)
+        infos.add(TestInfo(irRef, testDisplayName(irRef), file, lc.line, lc.col))
     }
     return infos
 }
 
 private fun writeTestList(program: Program, path: String) {
     val sb = StringBuilder()
-    for (name in testNames(program)) sb.appendLine(name)
+    for (fn in loweredTests(program)) sb.appendLine(irFunctionRef(fn))
     writeOutput(path, sb.toString())
 }
 

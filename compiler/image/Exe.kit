@@ -3,6 +3,7 @@
 //   [ kit runtime | zero padding to 4 KiB | module image | footer (40 bytes) ]
 
 import kit.collection.*
+import kit.console.getEnv
 import kit.io.*
 
 import kit.core.*
@@ -106,7 +107,7 @@ fun readSelfRuntimePrefix(): ExeError!Array<UByte> {
 }
 
 fun readSelfResources(): ArrayList<ImgResource>? {
-    val envImg = toolGetEnv("KIT_IMAGE")
+    val envImg = getEnv("KIT_IMAGE")
     if (envImg != null && !envImg.isEmpty()) {
         val bytes = try? readFileBytes(envImg) ?: return null
         return readImageResources(bytes)

@@ -12,8 +12,6 @@ private fun regionHashStep(h: ULong, value: ULong): ULong = h * 31uL + value + 1
 
 private fun regionHashBool(value: Boolean): ULong = if (value) 3uL else 5uL
 
-private fun regionHashString(value: String): ULong = value.hashCode()
-
 // How a dependency was obtained. `Input` is the contents copied from a
 // parameter; `Place` is caller storage exposed by a byref/receiver parameter;
 // `Local` is frame storage inside the current body (never exported in a
@@ -307,9 +305,6 @@ class Origin {
 
     fun scopeIndex(): Int = if (isLocal()) scope else -1
 
-    // Local frame origins never belong to an exported summary.
-    fun isCallerVisible(): Boolean = !isLocal()
-
     fun appendPath(relative: RegionPath): Origin {
         if (relative.isEmpty()) return this
         val next = path.append(relative)
@@ -411,11 +406,6 @@ class OriginSet {
         return OriginSet.of(out)
     }
 
-    fun isSubsetOf(other: OriginSet): Boolean {
-        for (item in items) if (!other.contains(item)) return false
-        return true
-    }
-
     fun refinePaths(relative: RegionPath): OriginSet {
         if (relative.isEmpty() || items.isEmpty()) return this
         val out = ArrayList<Origin>()
@@ -433,28 +423,12 @@ class OriginSet {
         return if (items.size() < other.items.size()) Ordering.Less else Ordering.Greater
     }
 
-    operator fun equals(other: OriginSet): Boolean {
-        if (items.size() != other.items.size()) return false
-        for (i in 0..<items.size()) if (items[i] != other.items[i]) return false
-        return true
-    }
+    operator fun equals(other: OriginSet): Boolean = items == other.items
 
-    override fun hashCode(): ULong {
-        var h = 19uL
-        for (item in items) h = regionHashStep(h, item.hashCode())
-        return h
-    }
+    override fun hashCode(): ULong = items.hashCode()
 
-    fun render(): String {
-        val sb = StringBuilder()
-        sb.append("{")
-        for (i in 0..<items.size()) {
-            if (i > 0) sb.append(", ")
-            sb.append(items[i].render())
-        }
-        sb.append("}")
-        return sb.toString()
-    }
+    fun render(): String =
+        "{" + joinToString(items.map { item -> item.render() }, ", ") + "}"
 
     override fun toString(): String = render()
 }
@@ -624,28 +598,12 @@ class ComponentOrigins {
         return ComponentOrigins.of(entries)
     }
 
-    operator fun equals(other: ComponentOrigins): Boolean {
-        if (items.size() != other.items.size()) return false
-        for (i in 0..<items.size()) if (items[i] != other.items[i]) return false
-        return true
-    }
+    operator fun equals(other: ComponentOrigins): Boolean = items == other.items
 
-    override fun hashCode(): ULong {
-        var h = 23uL
-        for (item in items) h = regionHashStep(h, item.hashCode())
-        return h
-    }
+    override fun hashCode(): ULong = items.hashCode()
 
-    fun render(): String {
-        val sb = StringBuilder()
-        sb.append("{")
-        for (i in 0..<items.size()) {
-            if (i > 0) sb.append(", ")
-            sb.append(items[i].render())
-        }
-        sb.append("}")
-        return sb.toString()
-    }
+    fun render(): String =
+        "{" + joinToString(items.map { item -> item.render() }, ", ") + "}"
 
     override fun toString(): String = render()
 }
@@ -712,28 +670,12 @@ class PlaceSet {
         return PlaceSet.of(out)
     }
 
-    operator fun equals(other: PlaceSet): Boolean {
-        if (items.size() != other.items.size()) return false
-        for (i in 0..<items.size()) if (items[i] != other.items[i]) return false
-        return true
-    }
+    operator fun equals(other: PlaceSet): Boolean = items == other.items
 
-    override fun hashCode(): ULong {
-        var h = 29uL
-        for (item in items) h = regionHashStep(h, item.hashCode())
-        return h
-    }
+    override fun hashCode(): ULong = items.hashCode()
 
-    fun render(): String {
-        val sb = StringBuilder()
-        sb.append("{")
-        for (i in 0..<items.size()) {
-            if (i > 0) sb.append(", ")
-            sb.append(items[i].render())
-        }
-        sb.append("}")
-        return sb.toString()
-    }
+    fun render(): String =
+        "{" + joinToString(items.map { item -> item.render() }, ", ") + "}"
 
     override fun toString(): String = render()
 }
@@ -998,43 +940,17 @@ class ScopeTree {
     }
 }
 
-private class RelationNode(val kind: Int, val index: Int, val scope: Int, val path: RegionPath) {
-    operator fun equals(other: RelationNode): Boolean =
-        kind == other.kind && index == other.index && scope == other.scope && path == other.path
-
-    override fun hashCode(): ULong {
-        var h = kind.toULong() + 41uL
-        h = regionHashStep(h, index.toULong())
-        h = regionHashStep(h, scope.toULong())
-        return regionHashStep(h, path.hashCode())
-    }
-}
-
-private fun relationNodeOf(endpoint: RegionEndpoint): RelationNode {
+private fun originOf(endpoint: RegionEndpoint): Origin {
     val place = endpoint.place
-    if (endpoint.kind == EndpointKind.Place && place != null) {
-        if (place.isParameter()) return RelationNode(2, place.paramIndex(), -1, place.path)
-        return RelationNode(3, place.slotIndex(), place.scopeIndex(), place.path)
-    }
-    val origin = endpoint.origin ?: return RelationNode(5, -1, -1, RegionPath.root())
-    return relationNodeOfOrigin(origin)
+    if (endpoint.kind == EndpointKind.Place && place != null) return Origin.fromPlace(place)
+    return endpoint.origin ?: Origin.opaque()
 }
 
-private fun relationNodeOfOrigin(origin: Origin): RelationNode {
-    if (origin.isInput()) return RelationNode(0, origin.index, -1, origin.path)
-    if (origin.isPlace()) return RelationNode(2, origin.index, -1, origin.path)
-    if (origin.isLocal()) return RelationNode(3, origin.index, origin.scope, origin.path)
-    if (origin.isManaged()) return RelationNode(4, -1, -1, origin.path)
-    return RelationNode(5, -1, -1, origin.path)
-}
-
-private fun relationNodeOf(origin: Origin): RelationNode = relationNodeOfOrigin(origin)
-
-private fun sameRelationRoot(a: RelationNode, b: RelationNode): Boolean =
+private fun sameRoot(a: Origin, b: Origin): Boolean =
     a.kind == b.kind && a.index == b.index && a.scope == b.scope
 
-private fun relationNodeCovers(outer: RelationNode, inner: RelationNode): Boolean =
-    sameRelationRoot(outer, inner) && outer.path.isPrefixOf(inner.path)
+private fun covers(outer: Origin, inner: Origin): Boolean =
+    sameRoot(outer, inner) && outer.path.isPrefixOf(inner.path)
 
 // Lexical containment plus declared/reflexive/transitive caller-visible
 // relations. Unrelated caller places have no ordering; a caller place or
@@ -1064,10 +980,10 @@ class RegionRelations {
         return out
     }
 
-    private fun declaredPath(source: RelationNode, target: RelationNode): Boolean {
-        if (relationNodeCovers(source, target)) return true
-        val queue = ArrayList<RelationNode>()
-        val visited = ArrayList<RelationNode>()
+    private fun declaredPath(source: Origin, target: Origin): Boolean {
+        if (covers(source, target)) return true
+        val queue = ArrayList<Origin>()
+        val visited = ArrayList<Origin>()
         queue.add(source)
         visited.add(source)
         var head = 0
@@ -1075,11 +991,9 @@ class RegionRelations {
             val current = queue[head]
             head++
             for (req in declared) {
-                val from = relationNodeOf(req.source)
-                if (!sameRelationRoot(from, current) || !from.path.isPrefixOf(current.path))
-                    continue
-                val to = relationNodeOf(req.destination)
-                if (relationNodeCovers(to, target)) return true
+                if (!covers(originOf(req.source), current)) continue
+                val to = originOf(req.destination)
+                if (covers(to, target)) return true
                 if (!visited.contains(to)) {
                     visited.add(to)
                     queue.add(to)
@@ -1099,42 +1013,13 @@ class RegionRelations {
                 scopeTree.contains(origin.scopeIndex(), destination.scopeIndex())) {
                 return true
             }
-            return declaredPath(
-                relationNodeOf(origin), relationNodeOf(RegionEndpoint.place(destination))
-            )
+            return declaredPath(origin, Origin.fromPlace(destination))
         }
         // Caller inputs/places outlive the entire callee frame.
         if (destination.isLocal()) return true
         val param = origin.paramIndex()
         if (param >= 0 && param == destination.paramIndex()) return true
-        return declaredPath(
-            relationNodeOf(origin), relationNodeOf(RegionEndpoint.place(destination))
-        )
-    }
-
-    fun outlivesPlace(source: RegionPlace, destination: RegionPlace): Boolean =
-        outlivesOrigin(Origin.fromPlace(source), destination)
-
-    fun outlivesEndpoint(source: RegionEndpoint, destination: RegionEndpoint): Boolean {
-        val sourcePlace = source.place
-        val sourceOrigin =
-            if (sourcePlace != null) Origin.fromPlace(sourcePlace) else source.origin!!
-        val destPlace = destination.place
-        if (destPlace != null) return outlivesOrigin(sourceOrigin, destPlace)
-        val destOrigin = destination.origin!!
-        if (destOrigin.isPlace()) {
-            return outlivesOrigin(
-                sourceOrigin, RegionPlace.parameter(destOrigin.index, destOrigin.path)
-            )
-        }
-        if (destOrigin.isLocal()) {
-            return outlivesOrigin(
-                sourceOrigin, RegionPlace.local(destOrigin.scope, destOrigin.index, destOrigin.path)
-            )
-        }
-        if (sourceOrigin.isManaged()) return true
-        if (sourceOrigin.isOpaque() || destOrigin.isOpaque()) return sourceOrigin == destOrigin
-        return declaredPath(relationNodeOf(sourceOrigin), relationNodeOf(destination))
+        return declaredPath(origin, Origin.fromPlace(destination))
     }
 
     fun met(obligation: OutlivesObligation): Boolean =

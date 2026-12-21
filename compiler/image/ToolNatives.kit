@@ -31,9 +31,6 @@ private external fun rtWriteFileAtomic(
 @Native("kit.rt.makeDirectories")
 private external fun rtMakeDirectories(path: ReadOnlyArray<UByte>, pathLen: Int): Boolean
 
-@Native("kit.rt.getEnv")
-private external fun rtGetEnv(name: ReadOnlyArray<UByte>, nameLen: Int): Array<UByte>?
-
 @Native("kit.rt.precompile")
 private external fun rtPrecompile(kimg: ReadOnlyArray<UByte>, kimgLen: Int): Array<UByte>?
 
@@ -85,12 +82,6 @@ internal fun toolWriteFileAtomic(path: String, data: ReadOnlyArray<UByte>, mode:
 internal fun toolMakeDirectories(path: String): Boolean {
     val p = path.toByteArray()
     return rtMakeDirectories(p, p.size)
-}
-
-internal fun toolGetEnv(name: String): String? {
-    val n = name.toByteArray()
-    val v = rtGetEnv(n, n.size) ?: return null
-    return try? stringFromBytes(v, v.size)
 }
 
 internal fun toolPrecompile(kimg: ReadOnlyArray<UByte>): Array<UByte>? =

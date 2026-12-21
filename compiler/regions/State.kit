@@ -164,28 +164,12 @@ class ValidityMap {
         return ValidityMap.of(entries)
     }
 
-    operator fun equals(other: ValidityMap): Boolean {
-        if (items.size() != other.items.size()) return false
-        for (i in 0..<items.size()) if (items[i] != other.items[i]) return false
-        return true
-    }
+    operator fun equals(other: ValidityMap): Boolean = items == other.items
 
-    override fun hashCode(): ULong {
-        var h = 61uL
-        for (item in items) h = stateHashStep(h, item.hashCode())
-        return h
-    }
+    override fun hashCode(): ULong = items.hashCode()
 
-    fun render(): String {
-        val sb = StringBuilder()
-        sb.append("{")
-        for (i in 0..<items.size()) {
-            if (i > 0) sb.append(", ")
-            sb.append(items[i].render())
-        }
-        sb.append("}")
-        return sb.toString()
-    }
+    fun render(): String =
+        "{" + joinToString(items.map { item -> item.render() }, ", ") + "}"
 
     override fun toString(): String = render()
 }
@@ -378,28 +362,12 @@ class RegionState {
         return RegionState.of(out)
     }
 
-    operator fun equals(other: RegionState): Boolean {
-        if (items.size() != other.items.size()) return false
-        for (i in 0..<items.size()) if (items[i] != other.items[i]) return false
-        return true
-    }
+    operator fun equals(other: RegionState): Boolean = items == other.items
 
-    override fun hashCode(): ULong {
-        var h = 67uL
-        for (item in items) h = stateHashStep(h, item.hashCode())
-        return h
-    }
+    override fun hashCode(): ULong = items.hashCode()
 
-    fun render(): String {
-        val sb = StringBuilder()
-        sb.append("state{")
-        for (i in 0..<items.size()) {
-            if (i > 0) sb.append(", ")
-            sb.append(items[i].render())
-        }
-        sb.append("}")
-        return sb.toString()
-    }
+    fun render(): String =
+        "state{" + joinToString(items.map { item -> item.render() }, ", ") + "}"
 
     override fun toString(): String = render()
 }

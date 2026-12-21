@@ -243,12 +243,6 @@ private fun computeExitFrameOps(scopes: ScopeTree, srcScope: Int): ArrayList<Reg
     return ops
 }
 
-private fun opsEqual(a: List<RegionScopeOp>, b: List<RegionScopeOp>): Boolean {
-    if (a.size() != b.size()) return false
-    for (i in 0..<a.size()) if (a[i] != b[i]) return false
-    return true
-}
-
 private fun renderOps(ops: List<RegionScopeOp>): String {
     val sb = StringBuilder()
     sb.append("[")
@@ -409,9 +403,6 @@ private fun blockHasUncaughtFault(
 
 // ---- Type / path helpers --------------------------------------------------
 
-private fun isScopedStruct(meta: RegionProgramMeta, t: IrType): Boolean =
-    t is IrStructType && meta.structKind(t.name) != RegionStructKind.Ordinary
-
 // Note for M2: raw serialized path/scope indices MUST be bounds-checked before
 // constructing M0 `require`-based types (`RegionPath`, `ScopeTree`, `RegionPlace`, `Origin`).
 // Depth exhaustion fails closed (returns true) so deeply nested types cannot bypass checks.
@@ -487,9 +478,6 @@ private fun resolvePathType(vc: VerifyContext, rootType: IrType, path: RegionPat
     return cur
 }
 
-private fun isByrefParamMode(mode: ParamMode): Boolean =
-    mode == ParamMode.ReadOnlyRef || mode == ParamMode.MutableRef
-
 private fun isWritableRefMode(mode: ParamMode): Boolean =
     mode == ParamMode.MutableRef || mode == ParamMode.Receiver
 
@@ -539,13 +527,6 @@ private fun readSubComponents(origins: ComponentOrigins, path: RegionPath): Comp
 
 private fun originsDependOnLocal(origins: OriginSet): Boolean {
     for (o in origins.list()) if (o.isLocal()) return true
-    return false
-}
-
-private fun originsHaveNonManagedLexical(origins: OriginSet): Boolean {
-    for (o in origins.list()) {
-        if (o.isLocal() || o.isInput() || o.isPlace()) return true
-    }
     return false
 }
 
@@ -961,7 +942,7 @@ private fun verifyFnRegionStructure(
                     }
                 }
             }
-            collectRegionReads(fn, ins, reads)
+            collectReads(fn, ins, reads)
             for (r in reads) {
                 if (r in 0..<nregs) {
                     val rs = fm.regScopes[r]
@@ -1102,7 +1083,7 @@ private fun checkOneTransition(
         vc.error("missing region transition for ${key.render()}")
         return
     }
-    if (!opsEqual(tr.ops, expectedOps)) {
+    if (tr.ops != expectedOps) {
         vc.error(
             "region transition mismatch for ${key.render()}: expected ${renderOps(expectedOps)}, got ${renderOps(tr.ops)}"
         )
@@ -1345,6 +1326,21 @@ private fun emptyRegFlowState(): RegFlowState = sharedEmptyRegFlowState
 
 private fun independentRegFlowState(): RegFlowState = sharedIndependentRegFlowState
 
+// A whole value that depends on `origins`, owned by `owners`, with no ref aliases.
+private fun rootState(origins: OriginSet, owners: OriginSet): RegFlowState = RegFlowState(
+    ValueState.of(
+        ComponentOrigins.single(RegionPath.root(), origins),
+        ValidityMap.empty().initialize(RegionPath.root())
+    ), AliasSet.known(PlaceSet.empty()), false, owners
+)
+
+// The state of a value of type `t` read from somewhere the analysis does not track.
+private fun loadedState(meta: RegionProgramMeta, vc: VerifyContext, t: IrType): RegFlowState {
+    if (!hasDependencyComponents(meta, vc, t, 0)) return independentRegFlowState()
+    val opaque = OriginSet.one(Origin.opaque())
+    return rootState(opaque, if (regIsRef(t)) opaque else OriginSet.empty())
+}
+
 private class FlowState(
     val regs: ArrayList<RegFlowState>, var storage: RegionState, var writes: WriteMap
 ) {
@@ -1389,52 +1385,6 @@ private class FlowState(
         var h = storage.hashCode() * 31uL + writes.hashCode()
         for (r in regs) h = h * 31uL + r.hashCode()
         return h
-    }
-}
-
-private fun collectRegionReads(fn: ImgFunction, ins: ImgInstr, out: ArrayList<Int>) {
-    out.clear()
-    val s = ins.info.shape
-    when (s) {
-        Shape.Mov,
-            Shape.Unary,
-            Shape.Br,
-            Shape.Switch,
-            Shape.FieldLoad,
-            Shape.GlobalStore,
-            Shape.TypeOp,
-            Shape.Effect,
-            Shape.ClosureCap -> {
-            if (ins.a != kImgNoReg) out.add(ins.a)
-        }
-        Shape.Ret -> {
-            if (ins.a != kImgNoReg) out.add(ins.a)
-        }
-        Shape.Binary -> {
-            if (ins.a != kImgNoReg) out.add(ins.a)
-            if (!ins.immB && ins.b != kImgNoReg) out.add(ins.b)
-        }
-        Shape.Store -> {
-            if (ins.a != kImgNoReg) out.add(ins.a)
-            if (!ins.immB && ins.b != kImgNoReg) out.add(ins.b)
-            if (ins.c != kImgNoReg) out.add(ins.c)
-        }
-        Shape.FieldStore, Shape.RefStore -> {
-            if (ins.a != kImgNoReg) out.add(ins.a)
-            if (ins.c != kImgNoReg) out.add(ins.c)
-        }
-        Shape.Call, Shape.ClosureNew -> {
-            if (ins.imm in 0..<fn.calls.size()) {
-                for (r in fn.calls[ins.imm].args) out.add(r)
-            }
-        }
-        Shape.ClosureCall -> {
-            if (ins.a != kImgNoReg) out.add(ins.a)
-            if (ins.imm in 0..<fn.calls.size()) {
-                for (r in fn.calls[ins.imm].args) out.add(r)
-            }
-        }
-        Shape.Const, Shape.Jmp, Shape.Trap, Shape.ConstStr, Shape.New, Shape.GlobalLoad -> {}
     }
 }
 
@@ -1734,6 +1684,55 @@ private class FnDataflowCtx(
     }
 
     // Returns (instantiated results, updated state with callee writes weakly applied, ok).
+    // Every choice of one concrete target per ref argument; an unknown one stands for an opaque
+    // value. Null, and reported, when a ref argument has no target at all.
+    private fun actualCombinations(
+        st: FlowState, ci: ImgCall, callee: ImgFunction, cSum: RegionSummary, unknownParams: BitSet
+    ): ArrayList<ArrayList<ActualArgument>>? {
+        val combinations = ArrayList<ArrayList<ActualArgument>>()
+        combinations.add(ArrayList<ActualArgument>())
+        for (i in 0..<ci.args.size()) {
+            val argReg = ci.args[i]
+            val argSt = st.regs[argReg]
+            val mode = cSum.paramModes[i]
+            val isByrefParam = callee.regs[i].type is IrByrefType
+            if (mode == ParamMode.Value || mode == ParamMode.Receiver && !isByrefParam) {
+                for (combo in combinations) combo.add(ActualArgument.value(argSt.value.origins))
+            } else if (i in unknownParams) {
+                val opaque = OriginSet.one(Origin.opaque())
+                for (combo in combinations) {
+                    combo.add(
+                        ActualArgument.value(ComponentOrigins.single(RegionPath.root(), opaque))
+                    )
+                }
+            } else {
+                val targets = argSt.aliases.targets().list()
+                if (targets.isEmpty()) {
+                    reportOnce(
+                        "call to '${callee.name}': ref argument %${fn.regs[argReg].name} has no known target"
+                    )
+                    return null
+                }
+                val nextCombos = ArrayList<ArrayList<ActualArgument>>()
+                for (combo in combinations) {
+                    for (t in targets) {
+                        val copy = ArrayList<ActualArgument>()
+                        copy.addAll(combo)
+                        val slot = st.storage.lookup(t.rootPlace())
+                        val contents =
+                            if (slot != null) readSubComponents(slot.origins, t.path)
+                            else ComponentOrigins.empty()
+                        copy.add(ActualArgument.reference(t, contents))
+                        nextCombos.add(copy)
+                    }
+                }
+                combinations.clear()
+                combinations.addAll(nextCombos)
+            }
+        }
+        return combinations
+    }
+
     fun checkAndApplyCall(st: FlowState, ins: ImgInstr, forFaultOutcome: Boolean): CallOutcome {
         val ci = fn.calls[ins.imm]
         val op = plainCall(ins.op)
@@ -1755,18 +1754,7 @@ private class FnDataflowCtx(
             }
             val resultState = if (ins.dst != kImgNoReg && ins.dst in 0..<fn.regs.size()) {
                 val dt = fn.regs[ins.dst].type
-                if (hasDependencyComponents(meta, vc, dt, 0)) {
-                    RegFlowState(
-                        ValueState.of(
-                            ComponentOrigins.single(
-                                RegionPath.root(), OriginSet.one(Origin.opaque())
-                            ), ValidityMap.empty().initialize(RegionPath.root())
-                        ), AliasSet.known(PlaceSet.empty()), false,
-                        if (regIsRef(dt)) OriginSet.one(Origin.opaque()) else OriginSet.empty()
-                    )
-                } else {
-                    independentRegFlowState()
-                }
+                loadedState(meta, vc, dt)
             } else {
                 independentRegFlowState()
             }
@@ -1805,18 +1793,7 @@ private class FnDataflowCtx(
             }
             val res = if (ins.dst != kImgNoReg && ins.dst in 0..<fn.regs.size()) {
                 val dt = fn.regs[ins.dst].type
-                if (hasDependencyComponents(meta, vc, dt, 0)) {
-                    RegFlowState(
-                        ValueState.of(
-                            ComponentOrigins.single(
-                                RegionPath.root(), OriginSet.one(Origin.opaque())
-                            ), ValidityMap.empty().initialize(RegionPath.root())
-                        ), AliasSet.known(PlaceSet.empty()), false,
-                        if (regIsRef(dt)) OriginSet.one(Origin.opaque()) else OriginSet.empty()
-                    )
-                } else {
-                    independentRegFlowState()
-                }
+                loadedState(meta, vc, dt)
             } else {
                 independentRegFlowState()
             }
@@ -1882,7 +1859,6 @@ private class FnDataflowCtx(
         var combinedResults = ComponentOrigins.empty()
         var combinedWrites = WriteMap.empty()
         val unknownParams = BitSet(ci.args.size())
-        var anyUnbounded = false
         for (i in 0..<ci.args.size()) {
             val argReg = ci.args[i]
             val argSt = st.regs[argReg]
@@ -1891,7 +1867,6 @@ private class FnDataflowCtx(
             if (mode != ParamMode.Value && !(mode == ParamMode.Receiver && !isByrefParam) &&
                 argSt.aliases.isUnknown()) {
                 unknownParams.set(i)
-                anyUnbounded = true
             }
         }
         if (!hasUnknownRefActual) {
@@ -1904,42 +1879,10 @@ private class FnDataflowCtx(
             }
             combinedResults = inst.results
             combinedWrites = inst.writes
-        } else if (!anyUnbounded) {
+        } else if (unknownParams.isEmpty()) {
             // Check Cartesian product over all concrete targets.
-            val combinations = ArrayList<ArrayList<ActualArgument>>()
-            combinations.add(ArrayList<ActualArgument>())
-            for (i in 0..<ci.args.size()) {
-                val argReg = ci.args[i]
-                val argSt = st.regs[argReg]
-                val mode = cSum.paramModes[i]
-                val isByrefParam = callee.regs[i].type is IrByrefType
-                if (mode == ParamMode.Value || mode == ParamMode.Receiver && !isByrefParam) {
-                    for (combo in combinations) combo.add(ActualArgument.value(argSt.value.origins))
-                } else {
-                    val targets = argSt.aliases.targets().list()
-                    if (targets.isEmpty()) {
-                        reportOnce(
-                            "call to '${callee.name}': ref argument %${fn.regs[argReg].name} has no known target"
-                        )
-                        return CallOutcome(independentRegFlowState(), st)
-                    }
-                    val nextCombos = ArrayList<ArrayList<ActualArgument>>()
-                    for (combo in combinations) {
-                        for (t in targets) {
-                            val copy = ArrayList<ActualArgument>()
-                            copy.addAll(combo)
-                            val slot = st.storage.lookup(t.rootPlace())
-                            val contents =
-                                if (slot != null) readSubComponents(slot.origins, t.path)
-                                else ComponentOrigins.empty()
-                            copy.add(ActualArgument.reference(t, contents))
-                            nextCombos.add(copy)
-                        }
-                    }
-                    combinations.clear()
-                    combinations.addAll(nextCombos)
-                }
-            }
+            val combinations = actualCombinations(st, ci, callee, cSum, unknownParams)
+                ?: return CallOutcome(independentRegFlowState(), st)
             val effSummary = RegionSummary.inferredWithRequirements(
                 effModes, cSum.effectiveResults(), cSum.writes, cSum.requirements
             )
@@ -1955,60 +1898,21 @@ private class FnDataflowCtx(
             // One or more byref arguments have unknown (unbounded) aliases:
             // - reject lifetime-bearing writes targeting an unknown alias (scalar writes are allowed);
             // - still substitute and check requirements & writes for all known destinations!
-            val opaqueSet = OriginSet.one(Origin.opaque())
-            val combinations = ArrayList<ArrayList<ActualArgument>>()
-            combinations.add(ArrayList<ActualArgument>())
-            for (i in 0..<ci.args.size()) {
-                val argReg = ci.args[i]
-                val argSt = st.regs[argReg]
-                val mode = cSum.paramModes[i]
-                val isByrefParam = callee.regs[i].type is IrByrefType
-                if (mode == ParamMode.Value || mode == ParamMode.Receiver && !isByrefParam) {
-                    for (combo in combinations) combo.add(ActualArgument.value(argSt.value.origins))
-                } else if (i in unknownParams) {
-                    if (!forFaultOutcome) {
-                        for (w in cSum.writes.entries()) {
-                            if (w.destination.paramIndex() == i && !w.origins.isEmpty() &&
-                                writesLexicalValue(meta, vc, callee, w)) {
-                                reportOnce(
-                                    "call to '${callee.name}': unbounded write through alias %${fn.regs[argReg].name}"
-                                )
-                            }
-                        }
-                    }
-                    // Opaque contents; treat as value placeholder for non-unknown substitution below.
-                    for (combo in combinations) {
-                        combo.add(
-                            ActualArgument.value(
-                                ComponentOrigins.single(RegionPath.root(), opaqueSet)
+            if (!forFaultOutcome) {
+                for (i in 0..<ci.args.size()) {
+                    if (i !in unknownParams) continue
+                    for (w in cSum.writes.entries()) {
+                        if (w.destination.paramIndex() == i && !w.origins.isEmpty() &&
+                            writesLexicalValue(meta, vc, callee, w)) {
+                            reportOnce(
+                                "call to '${callee.name}': unbounded write through alias %${fn.regs[ci.args[i]].name}"
                             )
-                        )
-                    }
-                } else {
-                    val targets = argSt.aliases.targets().list()
-                    if (targets.isEmpty()) {
-                        reportOnce(
-                            "call to '${callee.name}': ref argument %${fn.regs[argReg].name} has no known target"
-                        )
-                        return CallOutcome(independentRegFlowState(), st)
-                    }
-                    val nextCombos = ArrayList<ArrayList<ActualArgument>>()
-                    for (combo in combinations) {
-                        for (t in targets) {
-                            val copy = ArrayList<ActualArgument>()
-                            copy.addAll(combo)
-                            val slot = st.storage.lookup(t.rootPlace())
-                            val contents =
-                                if (slot != null) readSubComponents(slot.origins, t.path)
-                                else ComponentOrigins.empty()
-                            copy.add(ActualArgument.reference(t, contents))
-                            nextCombos.add(copy)
                         }
                     }
-                    combinations.clear()
-                    combinations.addAll(nextCombos)
                 }
             }
+            val combinations = actualCombinations(st, ci, callee, cSum, unknownParams)
+                ?: return CallOutcome(independentRegFlowState(), st)
             // Filter writes and requirements involving unknown aliases separately so known
             // destinations remain fully checked and applied.
             val knownWritesEntries = ArrayList<WriteEntry>()
@@ -2262,12 +2166,7 @@ private class FnDataflowCtx(
                 }
                 if (ins.dst in 0..<fn.regs.size()) {
                     val managed = OriginSet.one(Origin.managed())
-                    val next = RegFlowState(
-                        ValueState.of(
-                            ComponentOrigins.single(RegionPath.root(), managed),
-                            ValidityMap.empty().initialize(RegionPath.root())
-                        ), AliasSet.known(PlaceSet.empty()), false, managed
-                    )
+                    val next = rootState(managed, managed)
                     return setReg(st, ins.dst, next)
                 }
                 return st
@@ -2275,30 +2174,14 @@ private class FnDataflowCtx(
             Opcode.ClosureCap -> {
                 if (ins.dst in 0..<fn.regs.size()) {
                     val dt = fn.regs[ins.dst].type
-                    if (hasDependencyComponents(meta, vc, dt, 0)) {
-                        val opaque = OriginSet.one(Origin.opaque())
-                        val next = RegFlowState(
-                            ValueState.of(
-                                ComponentOrigins.single(RegionPath.root(), opaque),
-                                ValidityMap.empty().initialize(RegionPath.root())
-                            ), AliasSet.known(PlaceSet.empty()), false,
-                            if (regIsRef(dt)) opaque else OriginSet.empty()
-                        )
-                        return setReg(st, ins.dst, next)
-                    }
-                    return setReg(st, ins.dst, independentRegFlowState())
+                    return setReg(st, ins.dst, loadedState(meta, vc, dt))
                 }
                 return st
             }
             Opcode.ArrayNew, Opcode.New, Opcode.NewInline -> {
                 if (ins.dst in 0..<fn.regs.size()) {
                     val managed = OriginSet.one(Origin.managed())
-                    val next = RegFlowState(
-                        ValueState.of(
-                            ComponentOrigins.single(RegionPath.root(), managed),
-                            ValidityMap.empty().initialize(RegionPath.root())
-                        ), AliasSet.known(PlaceSet.empty()), false, managed
-                    )
+                    val next = rootState(managed, managed)
                     return setReg(st, ins.dst, next)
                 }
                 return st
@@ -2312,18 +2195,7 @@ private class FnDataflowCtx(
             Opcode.FieldLoad, Opcode.ArrayLoad, Opcode.FieldArrayLoad, Opcode.GlobalLoad -> {
                 if (ins.dst in 0..<fn.regs.size()) {
                     val dt = fn.regs[ins.dst].type
-                    if (hasDependencyComponents(meta, vc, dt, 0)) {
-                        val opaque = OriginSet.one(Origin.opaque())
-                        val next = RegFlowState(
-                            ValueState.of(
-                                ComponentOrigins.single(RegionPath.root(), opaque),
-                                ValidityMap.empty().initialize(RegionPath.root())
-                            ), AliasSet.known(PlaceSet.empty()), false,
-                            if (regIsRef(dt)) opaque else OriginSet.empty()
-                        )
-                        return setReg(st, ins.dst, next)
-                    }
-                    return setReg(st, ins.dst, independentRegFlowState())
+                    return setReg(st, ins.dst, loadedState(meta, vc, dt))
                 }
                 return st
             }
@@ -2485,7 +2357,7 @@ private fun verifyFnRegionDataflow(
             // Check readability of every read operand before instruction execution.
             // `ref.local` takes storage address without reading contents.
             if (ins.op != Opcode.RefLocal && ins.op != Opcode.PtrLocal) {
-                collectRegionReads(fn, ins, reads)
+                collectReads(fn, ins, reads)
                 for (r in reads) ctx.checkReadable(cur, r, "operand")
             }
 
@@ -2516,14 +2388,7 @@ private fun verifyFnRegionDataflow(
                             val exState = if (ins.op == Opcode.Throw && ins.a in 0..<nregs) {
                                 cur.regs[ins.a]
                             } else {
-                                RegFlowState(
-                                    ValueState.of(
-                                        ComponentOrigins.single(
-                                            RegionPath.root(), OriginSet.one(Origin.opaque())
-                                        ), ValidityMap.empty().initialize(RegionPath.root())
-                                    ), AliasSet.known(PlaceSet.empty()), false,
-                                    OriginSet.one(Origin.opaque())
-                                )
+                                rootState(OriginSet.one(Origin.opaque()), OriginSet.one(Origin.opaque()))
                             }
                             hState = ctx.setReg(hState, h.exReg, exState)
                         }
@@ -2547,12 +2412,7 @@ private fun verifyFnRegionDataflow(
                     val opaque = OriginSet.one(Origin.opaque())
                     errState = ctx.setReg(
                         errState, errReg,
-                        RegFlowState(
-                            ValueState.of(
-                                ComponentOrigins.single(RegionPath.root(), opaque),
-                                ValidityMap.empty().initialize(RegionPath.root())
-                            ), AliasSet.known(PlaceSet.empty()), false, opaque
-                        )
+                        rootState(opaque, opaque)
                     )
                 }
                 errState = ctx.applyOps(errState, errOps)

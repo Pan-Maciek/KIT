@@ -211,10 +211,17 @@ private fun checkReceiverParams(vc: VerifyContext, fn: ImgFunction) {
     }
 }
 
+private fun addRead(r: Int, out: ArrayList<Int>) {
+    if (r != kImgNoReg) out.add(r)
+}
+
+private fun addCallReads(fn: ImgFunction, ins: ImgInstr, out: ArrayList<Int>) {
+    if (ins.imm in 0..<fn.calls.size()) out.addAll(fn.calls[ins.imm].args)
+}
+
 internal fun collectReads(fn: ImgFunction, ins: ImgInstr, out: ArrayList<Int>) {
     out.clear()
-    val s = ins.info.shape
-    when (s) {
+    when (ins.info.shape) {
         Shape.Mov,
             Shape.Unary,
             Shape.Br,
@@ -223,31 +230,25 @@ internal fun collectReads(fn: ImgFunction, ins: ImgInstr, out: ArrayList<Int>) {
             Shape.GlobalStore,
             Shape.TypeOp,
             Shape.Effect,
-            Shape.ClosureCap -> {
-            out.add(ins.a)
-        }
-        Shape.Ret -> {
-            if (ins.a != kImgNoReg) out.add(ins.a)
-        }
+            Shape.ClosureCap,
+            Shape.Ret -> addRead(ins.a, out)
         Shape.Binary -> {
-            out.add(ins.a)
-            if (!ins.immB) out.add(ins.b)
+            addRead(ins.a, out)
+            if (!ins.immB) addRead(ins.b, out)
         }
         Shape.Store -> {
-            out.add(ins.a)
-            if (!ins.immB) out.add(ins.b)
-            out.add(ins.c)
+            addRead(ins.a, out)
+            if (!ins.immB) addRead(ins.b, out)
+            addRead(ins.c, out)
         }
         Shape.FieldStore, Shape.RefStore -> {
-            out.add(ins.a)
-            out.add(ins.c)
+            addRead(ins.a, out)
+            addRead(ins.c, out)
         }
-        Shape.Call, Shape.ClosureNew -> {
-            for (r in fn.calls[ins.imm].args) out.add(r)
-        }
+        Shape.Call, Shape.ClosureNew -> addCallReads(fn, ins, out)
         Shape.ClosureCall -> {
-            out.add(ins.a)
-            for (r in fn.calls[ins.imm].args) out.add(r)
+            addRead(ins.a, out)
+            addCallReads(fn, ins, out)
         }
         Shape.Const, Shape.Jmp, Shape.Trap, Shape.ConstStr, Shape.New, Shape.GlobalLoad -> {}
     }

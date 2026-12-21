@@ -69,7 +69,7 @@ object SymbolTable {
 
     fun internSliceId(bytes: ReadOnlyArray<UByte>, start: Int, len: Int): Int {
         for (i in 0..<len) {
-            if (bytes[start + i].toInt() >= 0x80) return internId(decodeUtf8Slice(bytes, start, start + len))
+            if (bytes[start + i].toInt() >= 0x80) return internId(decodeUtf8Lossy(bytes, start, start + len))
         }
         val h = hashBytes(bytes, start, len)
         val mask = buckets.size - 1
@@ -118,26 +118,4 @@ private fun sliceEquals(s: String, bytes: ReadOnlyArray<UByte>, start: Int, len:
         if (s.byteAt(i) != bytes[start + i]) return false
     }
     return true
-}
-
-private fun decodeUtf8Slice(bytes: ReadOnlyArray<UByte>, start: Int, stop: Int): String {
-    val sb = StringBuilder()
-    var i = start
-    while (i < stop) {
-        val b = bytes[i].toInt()
-        if (b < 0x80) {
-            sb.appendByte(b.toUByte())
-            i++
-        } else {
-            var n = 1
-            while (i + n < stop && n < 4 && ((bytes[i + n].toInt() and 0xC0) == 0x80)) n++
-            if (isValidUtf8(bytes, i, i + n)) {
-                for (k in 0..<n) sb.appendByte(bytes[i + k])
-            } else {
-                sb.append('?')
-            }
-            i += n
-        }
-    }
-    return sb.toString()
 }

@@ -73,10 +73,6 @@ class MemberLookup(private val prog: Program, private val instantiation: Instant
         return null
     }
 
-    // The class holding method `name` of the primitive `t`, if std declares it.
-    fun primitiveClassWith(t: SemType, name: String): ClassSym? =
-        primitiveClassWithSym(t, SymbolTable.find(name))
-
     fun primitiveClassWithSym(t: SemType, sym: Symbol): ClassSym? {
         if (!t.isPrimitiveKind() || !sym.isValid()) return null
         val c = prog.primitiveClasses[t.baseName()]

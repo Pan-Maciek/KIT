@@ -3,6 +3,7 @@
 // and resumes the private `--resume-native` continuation.
 
 import kit.collection.*
+import kit.console.getEnv
 import kit.core.*
 import kit.io.*
 
@@ -47,7 +48,7 @@ private fun writeWorkspaceFile(path: String, bytes: ReadOnlyArray<UByte>): Boole
 // Preserve the compiler image and its resources. The child uses the ordinary
 // build/run/test paths, with the project's symbols available even to precompile.
 private fun attachCompiler(exe: String): String? {
-    val env = toolGetEnv("KIT_IMAGE")
+    val env = getEnv("KIT_IMAGE")
     if (env != null && !env.isEmpty()) return null
     val image = try readEmbeddedImage(toolSelfExePath()) catch { else -> return ex.message }
     if (image == null) return "no embedded compiler image"
@@ -81,8 +82,8 @@ private fun linkInWorkspace(
     if (mode != "llvm" && mode != "host") return linkError("missing or invalid native toolchain configuration: $toolchainPath")
     val llvm = joinPath(dir, "llvm")
     val sys = joinPath(llvm, "sysroot")
-    val ccText = toolGetEnv("CC")
-    val cxxText = toolGetEnv("CXX")
+    val ccText = getEnv("CC")
+    val cxxText = getEnv("CXX")
     val cc = if (ccText != null && !ccText.isEmpty()) ccText else ""
     val cxx = if (cxxText != null && !cxxText.isEmpty()) cxxText else ""
     val bundledCc = mode == "llvm" && cc.isEmpty()

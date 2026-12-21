@@ -72,11 +72,6 @@ class TopLevelNames {
         return if (sym.isValid()) genericClasses[sym] else null
     }
 
-    fun genericFunNamed(name: String): FunDecl? {
-        val sym = SymbolTable.find(name)
-        return if (sym.isValid()) genericFuns[sym] else null
-    }
-
     fun overloadsNamed(name: String): List<FunSym>? {
         val sym = SymbolTable.find(name)
         return if (sym.isValid()) overloads.getOrNull(sym) else null

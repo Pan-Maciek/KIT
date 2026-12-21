@@ -112,7 +112,7 @@ private class InlineTarget(val fn: ImgFunction) {
     fun member(m: ImgMember): Int {
         for (i in 0..<members.size()) {
             val o = members[i]
-            if (o.cls == m.cls && o.field == m.field && sameTypes(o.typeArgs, m.typeArgs)) return i
+            if (o.cls == m.cls && o.field == m.field && o.typeArgs == m.typeArgs) return i
         }
         members.add(m)
         return members.size() - 1
@@ -129,12 +129,6 @@ private class InlineTarget(val fn: ImgFunction) {
         strings.add(s)
         return strings.size() - 1
     }
-}
-
-private fun sameTypes(a: ArrayList<IrType>, b: ArrayList<IrType>): Boolean {
-    if (a.size() != b.size()) return false
-    for (i in 0..<a.size()) if (a[i] != b[i]) return false
-    return true
 }
 
 // Appends the body of `callee` in place of the call `ins`, or appends nothing and returns false.

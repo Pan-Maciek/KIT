@@ -135,9 +135,6 @@ class ResultBounds {
     fun borrow(resultPath: RegionPath, inputParam: Int, inputPath: RegionPath): ResultBounds =
         add(resultPath, ResultBound(OriginSet.one(Origin.input(inputParam, inputPath)), false))
 
-    fun borrowOrigin(resultPath: RegionPath, allowedOrigin: Origin): ResultBounds =
-        add(resultPath, ResultBound(OriginSet.one(allowedOrigin), false))
-
     fun freshOwner(resultPath: RegionPath): ResultBounds =
         add(resultPath, ResultBound(OriginSet.empty(), true))
 
@@ -191,28 +188,12 @@ class ResultBounds {
         return out
     }
 
-    operator fun equals(other: ResultBounds): Boolean {
-        if (items.size() != other.items.size()) return false
-        for (i in 0..<items.size()) if (items[i] != other.items[i]) return false
-        return true
-    }
+    operator fun equals(other: ResultBounds): Boolean = items == other.items
 
-    override fun hashCode(): ULong {
-        var h = 43uL
-        for (item in items) h = summaryHashStep(h, item.hashCode())
-        return h
-    }
+    override fun hashCode(): ULong = items.hashCode()
 
-    fun render(): String {
-        val sb = StringBuilder()
-        sb.append("bounds{")
-        for (i in 0..<items.size()) {
-            if (i > 0) sb.append(", ")
-            sb.append(items[i].render())
-        }
-        sb.append("}")
-        return sb.toString()
-    }
+    fun render(): String =
+        "bounds{" + joinToString(items.map { item -> item.render() }, ", ") + "}"
 
     override fun toString(): String = render()
 }
@@ -354,28 +335,12 @@ class WriteMap {
         return WriteMap.of(out)
     }
 
-    operator fun equals(other: WriteMap): Boolean {
-        if (items.size() != other.items.size()) return false
-        for (i in 0..<items.size()) if (items[i] != other.items[i]) return false
-        return true
-    }
+    operator fun equals(other: WriteMap): Boolean = items == other.items
 
-    override fun hashCode(): ULong {
-        var h = 47uL
-        for (item in items) h = summaryHashStep(h, item.hashCode())
-        return h
-    }
+    override fun hashCode(): ULong = items.hashCode()
 
-    fun render(): String {
-        val sb = StringBuilder()
-        sb.append("writes{")
-        for (i in 0..<items.size()) {
-            if (i > 0) sb.append(", ")
-            sb.append(items[i].render())
-        }
-        sb.append("}")
-        return sb.toString()
-    }
+    fun render(): String =
+        "writes{" + joinToString(items.map { item -> item.render() }, ", ") + "}"
 
     override fun toString(): String = render()
 }
@@ -494,12 +459,6 @@ class RegionSummary {
         RegionSummary.inferredWithRequirements(paramModes, results, writes, requirements)
     }
 
-    fun withRequirements(requirements: List<OutlivesRequirement>): RegionSummary = if (declared) {
-        RegionSummary.declaredSummary(paramModes, bounds!!, requirements, writes)
-    } else {
-        RegionSummary.inferredWithRequirements(paramModes, results, writes, requirements)
-    }
-
     // Symbolic origins exposed at call sites: inferred results, or the
     // declared upper bound (never the body's narrower subset).
     fun effectiveResults(): ComponentOrigins {
@@ -509,11 +468,11 @@ class RegionSummary {
     }
 
     operator fun equals(other: RegionSummary): Boolean {
-        if (!paramModesEqual(paramModes, other.paramModes)) return false
+        if (paramModes != other.paramModes) return false
         if (declared != other.declared) return false
         if (results != other.results) return false
         if (bounds != other.bounds) return false
-        if (!requirementsEqual(requirements, other.requirements)) return false
+        if (requirements != other.requirements) return false
         return writes == other.writes
     }
 
@@ -549,18 +508,6 @@ class RegionSummary {
     }
 
     override fun toString(): String = render()
-}
-
-private fun paramModesEqual(a: List<ParamMode>, b: List<ParamMode>): Boolean {
-    if (a.size() != b.size()) return false
-    for (i in 0..<a.size()) if (a[i] != b[i]) return false
-    return true
-}
-
-private fun requirementsEqual(a: List<OutlivesRequirement>, b: List<OutlivesRequirement>): Boolean {
-    if (a.size() != b.size()) return false
-    for (i in 0..<a.size()) if (a[i] != b[i]) return false
-    return true
 }
 
 // Substitute one origin from a callee summary into caller origins/places.
@@ -801,7 +748,7 @@ fun instantiateSummary(summary: RegionSummary, actuals: List<ActualArgument>): I
 // and writes must agree.
 fun summaryViolations(expected: RegionSummary, derived: RegionSummary): ArrayList<String> {
     val out = ArrayList<String>()
-    if (!paramModesEqual(expected.paramModes, derived.paramModes)) {
+    if (expected.paramModes != derived.paramModes) {
         out.add(
             "summary parameter modes differ: expected ${expected.paramModes.size()}, " +
                 "derived ${derived.paramModes.size()}"
@@ -810,7 +757,7 @@ fun summaryViolations(expected: RegionSummary, derived: RegionSummary): ArrayLis
     if (!expected.declared && derived.declared) {
         out.add("summary declared/inferred status differs")
     }
-    if (!requirementsEqual(expected.requirements, derived.requirements)) {
+    if (expected.requirements != derived.requirements) {
         out.add("summary requirements differ")
     }
     if (expected.writes != derived.writes) {
