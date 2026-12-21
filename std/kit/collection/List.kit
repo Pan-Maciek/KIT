@@ -211,16 +211,16 @@ trait MutableList<T> : List<T> {
 
 /// A resizable array-backed `MutableList`.
 class ArrayList<T> : MutableList<T> {
-    private var data: Array<T>
+    private var data: Array<T>? = null
     private var count: Int = 0
 
-    /// Creates an empty list with room for eight elements.
-    constructor fun new(): ArrayList<T> = ArrayList { data = allocArray<T>(8) }
+    /// Creates an empty list. Its backing array is allocated on first append.
+    constructor fun new(): ArrayList<T> = ArrayList { }
 
     /// Creates an empty list with room for `capacity` elements. The capacity must be nonnegative.
     constructor fun withCapacity(capacity: Int): ArrayList<T> {
         require(capacity >= 0, "negative list capacity")
-        return ArrayList { data = allocArray<T>(capacity) }
+        return if (capacity == 0) ArrayList { } else ArrayList { data = allocArray<T>(capacity) }
     }
 
     /// The number of elements.
@@ -229,31 +229,36 @@ class ArrayList<T> : MutableList<T> {
     /// Whether the list has no elements.
     override fun isEmpty(): Boolean = count == 0
 
-    private fun grow() {
-        val nextCap = grownCapacity(data.size, count, 1)
+    private fun grow(cur: Array<T>?): Array<T> {
+        val nextCap = if (cur == null) 8 else grownCapacity(cur.size, count, 1)
         val next = allocArray<T>(nextCap)
-        for (i in 0..<count) next[i] = data[i]
+        if (cur != null) {
+            for (i in 0..<count) next[i] = cur[i]
+        }
         data = next
+        return next
     }
 
     /// The element at `index`. Fails with IndexOutOfBoundsException when out of range.
     override fun get(index: Int): T {
         if (index !in 0..<count) indexOutOfBounds(index, count)
-        return data[index]
+        return data!![index]
     }
 
     /// Replaces the element at `index` and returns the old element.
     override fun set(index: Int, element: T): T {
         if (index !in 0..<count) indexOutOfBounds(index, count)
-        val old = data[index]
-        data[index] = element
+        val d = data!!
+        val old = d[index]
+        d[index] = element
         return old
     }
 
     /// Appends `element`; always returns true.
     override fun add(element: T): Boolean {
-        if (count == data.size) grow()
-        data[count] = element
+        var d = data
+        if (d == null || count == d.size) d = grow(d)
+        d[count] = element
         count++
         return true
     }
@@ -261,25 +266,27 @@ class ArrayList<T> : MutableList<T> {
     /// Inserts `element` at `index`, shifting later elements right.
     fun addAt(index: Int, element: T) {
         if (index !in 0..count) indexOutOfBounds(index, count)
-        if (count == data.size) grow()
+        var d = data
+        if (d == null || count == d.size) d = grow(d)
         var i = count
         while (i > index) {
-            data[i] = data[i - 1]
+            d[i] = d[i - 1]
             i--
         }
-        data[index] = element
+        d[index] = element
         count++
     }
 
     /// Removes and returns the element at `index`, shifting later elements left.
     override fun removeAt(index: Int): T {
         if (index !in 0..<count) indexOutOfBounds(index, count)
-        val old = data[index]
+        val d = data!!
+        val old = d[index]
         for (i in index..<count - 1) {
-            data[i] = data[i + 1]
+            d[i] = d[i + 1]
         }
         count--
-        data[count] = defaultValue<T>()
+        d[count] = defaultValue<T>()
         return old
     }
 
@@ -291,7 +298,10 @@ class ArrayList<T> : MutableList<T> {
 
     /// Removes all elements.
     override fun clear() {
-        for (i in 0..<count) data[i] = defaultValue<T>()
+        val d = data
+        if (d != null) {
+            for (i in 0..<count) d[i] = defaultValue<T>()
+        }
         count = 0
     }
 
@@ -300,7 +310,8 @@ class ArrayList<T> : MutableList<T> {
     /// temporary memory.
     override fun sortWith(compare: (T, T) -> Ordering) {
         if (count < 2) return
-        var src = data
+        val base = data!!
+        var src = base
         var dst = allocArray<T>(count)
         var width = 1
         while (width < count) {
@@ -338,15 +349,16 @@ class ArrayList<T> : MutableList<T> {
             dst = old
             width *= 2
         }
-        if (src !== data) {
-            for (i in 0..<count) data[i] = src[i]
+        if (src !== base) {
+            for (i in 0..<count) base[i] = src[i]
         }
     }
 
     /// The index of the first element equal to `element`, or -1.
     override fun indexOf(element: T): Int {
+        val d = data ?: return -1
         for (i in 0..<count) {
-            if (data[i] == element) return i
+            if (d[i] == element) return i
         }
         return -1
     }
@@ -356,35 +368,42 @@ class ArrayList<T> : MutableList<T> {
 
     /// The hash code matching `equals`.
     override fun hashCode(): ULong {
+        val d = data ?: return 1uL
         var h = 1uL
-        for (i in 0..<count) h = h * 31uL + hashOf(data[i])
+        for (i in 0..<count) h = h * 31uL + hashOf(d[i])
         return h
     }
 
     /// A new mutable array copy of the elements.
     override fun toArray(): Array<T> {
         val out = allocArray<T>(count)
-        for (i in 0..<count) out[i] = data[i]
+        val d = data
+        if (d != null) {
+            for (i in 0..<count) out[i] = d[i]
+        }
         return out
     }
 
     /// Calls `action` on each element in order.
     override fun <error E = {}> forEach(action: (T) -> E!Unit): E!Unit {
-        for (i in 0..<count) try action(data[i])
+        val d = data ?: return
+        for (i in 0..<count) try action(d[i])
     }
 
     /// Builds a new list from the results of `transform` on each element in order.
     override fun <R, error E = {}> map(transform: (T) -> E!R): E!List<R> {
         val out = ArrayList<R>.withCapacity(count)
-        for (i in 0..<count) out.add(try transform(data[i]))
+        val d = data ?: return out
+        for (i in 0..<count) out.add(try transform(d[i]))
         return out
     }
 
     /// Builds a new list of the elements for which `predicate` is true, in order.
     override fun <error E = {}> filter(predicate: (T) -> E!Boolean): E!List<T> {
         val out = ArrayList<T>()
+        val d = data ?: return out
         for (i in 0..<count) {
-            val item = data[i]
+            val item = d[i]
             if (try predicate(item)) out.add(item)
         }
         return out
@@ -392,16 +411,18 @@ class ArrayList<T> : MutableList<T> {
 
     /// Whether `predicate` is true for at least one element.
     override fun <error E = {}> any(predicate: (T) -> E!Boolean): E!Boolean {
+        val d = data ?: return false
         for (i in 0..<count) {
-            if (try predicate(data[i])) return true
+            if (try predicate(d[i])) return true
         }
         return false
     }
 
     /// Whether `predicate` is true for every element (true for an empty list).
     override fun <error E = {}> all(predicate: (T) -> E!Boolean): E!Boolean {
+        val d = data ?: return true
         for (i in 0..<count) {
-            if (!try predicate(data[i])) return false
+            if (!try predicate(d[i])) return false
         }
         return true
     }
@@ -409,14 +430,16 @@ class ArrayList<T> : MutableList<T> {
     /// Folds the elements from left to right, starting with `initial`.
     override fun <R, error E = {}> fold(initial: R, combine: (R, T) -> E!R): E!R {
         var acc = initial
-        for (i in 0..<count) acc = try combine(acc, data[i])
+        val d = data ?: return acc
+        for (i in 0..<count) acc = try combine(acc, d[i])
         return acc
     }
 
     /// The index of the first element for which `predicate` is true, or -1.
     override fun <error E = {}> indexOfFirst(predicate: (T) -> E!Boolean): E!Int {
+        val d = data ?: return -1
         for (i in 0..<count) {
-            if (try predicate(data[i])) return i
+            if (try predicate(d[i])) return i
         }
         return -1
     }

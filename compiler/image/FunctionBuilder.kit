@@ -33,6 +33,8 @@ class FunctionBuilder {
     val registers = ArrayList<IrReg>()
     private val regs = HashMap<String, Int>()
     private val labels = HashMap<String, Int>()
+    private val blockSink = ByteSink()
+    private val keyBuf = StringBuilder()
 
     fun encode(fn: IrFunction, module: IrModule) {
         this.fn = fn
@@ -70,11 +72,11 @@ class FunctionBuilder {
         var start = 0
         for (i in 0..<fn.blocks.size()) {
             val instrs = fn.instructions(i)
-            val sink = ByteSink()
-            for (k in 0..<instrs.size()) encodeInstr(sink, instrs[k], this)
+            blockSink.clear()
+            for (k in 0..<instrs.size()) encodeInstr(blockSink, instrs[k], this)
             addMarks(instrs, start)
             start += instrs.size()
-            blocks.add(IrBlockCode(fn.blocks[i].label, instrs.size(), sink.toImmutableArray()))
+            blocks.add(IrBlockCode(fn.blocks[i].label, instrs.size(), blockSink.toImmutableArray()))
         }
     }
 
@@ -144,14 +146,14 @@ class FunctionBuilder {
     // The instance members a type-argument list distinguishes; type parameters
     // are compared by the pool's identity, as in the image's type pool.
     private fun memberKey(cls: String, field: String, args: ArrayList<IrType>): String {
-        val sb = StringBuilder()
-        sb.append(cls)
-        sb.appendByte(0.toUByte())
-        sb.append(field)
+        keyBuf.clear()
+        keyBuf.append(cls)
+        keyBuf.appendByte(0.toUByte())
+        keyBuf.append(field)
         for (a in args) {
-            sb.appendByte(0.toUByte())
-            sb.append(typeKey(a))
+            keyBuf.appendByte(0.toUByte())
+            keyBuf.append(typeKey(a))
         }
-        return sb.toString()
+        return keyBuf.toString()
     }
 }

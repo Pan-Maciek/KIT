@@ -83,5 +83,9 @@ class ByteSink {
         for (i in 0..<8) buf[at + i] = ((v shr (8 * i)) and 255uL).toUByte()
     }
 
+    fun clear() {
+        buf.clear()
+    }
+
     fun toImmutableArray(): ImmutableArray<UByte> = buf.toImmutableArray()
 }
