@@ -657,7 +657,7 @@ std::vector<uint8_t> Vm::load_reachable() {
     // Any interface method of a type that can have instances may be called.
     for (; next_mt < types_.size(); ++next_mt) {
       const MethodTable* mt = types_.at(next_mt);
-      if (mt->is_interface || mt->is_abstract) continue;
+      if (mt->is_interface || mt->has_no_instances) continue;
       const std::byte* const base = types_.mt_base();
       const bool deep =
           std::ranges::any_of(mt->type_args.span(base), [](Type t) { return type_depth(t) >= kMaxDepth; });
@@ -680,7 +680,7 @@ std::vector<uint8_t> Vm::load_reachable() {
       };
       while (gvm_done[i] < gvm_keys_.size()) {
         const uint32_t id = gvm_done[i]++;
-        if (mt->is_interface || mt->is_abstract || deep(mt->type_args.span(types_.mt_base())) || deep(gvm_keys_[id].args))
+        if (mt->is_interface || mt->has_no_instances || deep(mt->type_args.span(types_.mt_base())) || deep(gvm_keys_[id].args))
           continue;
         const uint32_t impl = gvm_impl(id, mt, nullptr);
         if (impl < module_.functions.size() && !module_.functions[impl].blocks.empty())

@@ -85,8 +85,8 @@ std::expected<std::optional<std::vector<uint8_t>>, std::string> read_embedded_im
   auto reserved = static_cast<uint32_t>(get_le(footer + 28, 4));
   uint64_t checksum = get_le(footer + 32, 8);
   if (!is_readable_version(version))
-    return std::unexpected(std::format("'{}': embedded image has format version {} (this runtime reads versions {} and {})",
-                                       path, version, kFormatVersionLegacy, kFormatVersion));
+    return std::unexpected(std::format("'{}': embedded image has format version {} (this runtime reads version {})",
+                                       path, version, kFormatVersion));
   uint64_t body = size - kFooterSize;
   if (reserved != 0 || offset > body || image_size != body - offset)
     return std::unexpected(std::format("'{}': corrupt executable footer", path));

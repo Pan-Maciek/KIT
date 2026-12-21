@@ -41,8 +41,7 @@ uint32_t StructInfo::field_index(std::string_view field) const {
 
 uint32_t ClassInfo::vmethod_index(std::string_view name, std::string_view sig) const {
   uint32_t found = kUnresolved;
-  // From the end: with equal signatures from two declaring classes, the most derived declaration is meant.
-  for (std::size_t i = vtable.size(); i-- > 0;) {
+  for (std::size_t i = 0; i < vtable.size(); ++i) {
     if (vtable[i].name != name) continue;
     if (!sig.empty()) {
       if (vtable[i].open_sig() == sig) return static_cast<uint32_t>(i);

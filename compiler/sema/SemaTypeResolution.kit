@@ -226,9 +226,9 @@ class TypeResolution(val checker: Checker) {
     // Whether the generic definition `a` and class `b` have a supertype in common
     // (other than Any).
     private fun sharesSupertype(a: ClassSym, b: ClassSym): Boolean {
-        for (g in checker.members.superClasses(a)) {
+        for (g in checker.members.selfAndTraits(a)) {
             if (g === prog.anyClass) continue
-            for (sc in checker.members.superClasses(b)) {
+            for (sc in checker.members.selfAndTraits(b)) {
                 if (templateOf(g) === templateOf(sc)) return true
             }
         }
@@ -241,9 +241,9 @@ class TypeResolution(val checker: Checker) {
     fun bindFromSupertypes(pat: ClassSym, act: ClassSym, binds: HashMap<TypeParamSym, SemType>): Boolean {
         val matcher = TestTypeMatcher(tc, binds)
         var fits = true
-        for (g in checker.members.superClasses(pat)) {
+        for (g in checker.members.selfAndTraits(pat)) {
             if (g === prog.anyClass) continue
-            for (sc in checker.members.superClasses(act)) {
+            for (sc in checker.members.selfAndTraits(act)) {
                 if (templateOf(g) !== templateOf(sc)) continue
                 // Keep collecting bindings after a mismatch. Erased error arguments
                 // can still be determined by a different argument of this supertype.

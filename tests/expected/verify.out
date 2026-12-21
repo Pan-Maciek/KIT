@@ -59,22 +59,12 @@ struct 'S': size 6 is not a multiple of alignment 4
 struct field S.x ends at byte 8, past the size 4
 == basics.duplicateClass
 duplicate class 'C'
-== basics.linkClassSuperclass
-class 'A' cannot have a superclass ('B'); use traits
-== basics.classSuperclass
-class 'A' cannot have a superclass ('B'); use traits
-== basics.classOverride
-class 'C' cannot have overrides
 == basics.classVirtualMethod
 class 'C' cannot declare virtual methods; only a trait can
-== basics.interfaceSuperclass
-interface 'I' cannot have a superclass ('A'); use traits
 == basics.missingInterfaceMethod
-class 'C' iface 'I.foo' is unimplemented on concrete class
+class 'C' iface 'I.foo' is unimplemented
 == basics.badImplReturn
 class 'C' iface 'P.foo' implementation 'C.foo' returns i64, expected i32
-== basics.abstractInstantiation
-function 'f', block 'entry', `%a = new A`: cannot instantiate abstract class 'A'
 == basics.typeArgViolatesBound
 function 'f': register %b has type ref<Box<String>>, which has type argument String for 'T', which is not within its bound ref<Base>
 == basics.invalidJmpTarget
@@ -506,16 +496,14 @@ function 'f', block 'entry', `%v = ref.load.i64 %r`: byref target has type i32, 
 == boxes.accepted
 ok
 == boxes.wrongTraits
-box 'P.__box' must implement ValueType and Any and have no superclass
-box 'Int.__box' must implement Any and have no superclass
+box 'P.__box' must implement ValueType and Any
+box 'Int.__box' must implement Any
 == boxes.twoBoxes
 struct<P> has two boxes, 'P.__box' and 'Lookalike'
 == boxes.extraField
 box 'P.__box' must have exactly one field, 'value: struct<P>'
 == boxes.fieldType
 box 'P.__box' must have exactly one field, 'value: struct<P>'
-== boxes.extended
-class 'Sub' cannot have a superclass ('P.__box'); use traits
 == boxes.notValue
 box 'S.__box' holds ref<Any>, not a value type
 box 'O.__box' holds i32?, not a value type
@@ -784,7 +772,7 @@ load: corrupt image: types: invalid array element type in type 2
 load: corrupt image: types: invalid type argument in type 3
 == widths.box
 box 'UInt3.__box' holds u3, not a value type
-box 'UInt3.__box' must implement Any and have no superclass
+box 'UInt3.__box' must implement Any
 == widths.typeTest
 function 'f', block 'entry', `%b = is.type %x, ref<fn<(u3) -> void>>`: 'is.type' cannot name a constrained integer type, got ref<fn<(u3) -> void>>
 == widths.extern
@@ -1091,18 +1079,10 @@ function 'set': function 'set' requires region metadata
 function 'f': function 'f' requires region metadata
 == regions.image.lyingSummary
 function 'set': summary writes differ: expected writes{}, derived writes{param(0)$.0->{}}
-== regions.image.v35WithRegions
-corrupt image: regions section in a version 35 image
-== regions.image.v36MissingRegions
-corrupt image: missing section kind 12
 == regions.image.unknownVersion
-unsupported image format version 37 (this kit reads versions 35 and 36)
-== regions.image.v35Stays35
-ok
+unsupported image format version 36 (this kit reads version 37)
 == regions.image.linkedVerifies
 ok
-== regions.image.mixedVersions
-cannot link image format versions 36 and 35
 == regions.section.decodes
 ok
 == regions.section.truncated

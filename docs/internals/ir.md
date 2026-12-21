@@ -306,9 +306,8 @@ may be generic (see "Generics").
 ### Trait (interface) dispatch
 
 The IR records declarations and relationships, never slot numbers. Only an
-`interface` declares virtual methods; there are no class vtables, class
-`override`s or `call.virt` (removed in stage 2E-2 of the
-[traits design](../design/traits-and-composition.md)):
+`interface` declares virtual methods; there is no class inheritance, so there
+are no class vtables ([traits design](../design/traits-and-composition.md)):
 
 ```
 interface Shape
@@ -967,7 +966,7 @@ References have no identity hash: hash one with `call.t Any::hashCode`.
 | opcode | form | notes |
 |--------|------|-------|
 | `call` | `%d = call f(%x, %y)` or `call f(%x)`, `call id<i32>(%x)` | direct call; arity and argument types must match. The result may be dropped. A void callee must not have `%d`. A generic callee takes one type argument per type parameter (see "Generics"). |
-| `call.iface` | `%d = call.iface Getter<i32>::get(%g)` | trait (interface) call through the receiver's dispatch table (one indexed load by the slot's color); traps on a null receiver. There is no `call.virt`: its opcode slot is retired (`retired.call.virt`) and the image reader rejects it |
+| `call.iface` | `%d = call.iface Getter<i32>::get(%g)` | trait (interface) call through the receiver's dispatch table (one indexed load by the slot's color); traps on a null receiver. |
 | `jmp`  | `jmp label` | terminator |
 | `br`   | `br %c, then_label, else_label` | `%c: bool`; terminator |
 | `switch` | `switch %v, default_label, [k0 -> b0, ...]` | `%v: i32`, `u32`, `char`, or narrower integer (`i8`, `u8`, `i16`, `u16`); `i32` keys (unique); terminator |

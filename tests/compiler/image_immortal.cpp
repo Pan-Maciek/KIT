@@ -27,7 +27,7 @@ private fun block(f: IrFunction): IrBlock {
 }
 
 private fun immortalClass(m: IrModule, name: String, count: Int, init: String, param: String) {
-    val c = IrClass(name, false, false, null)
+    val c = IrClass(name, false)
     c.immortalCount = count
     if (!init.isEmpty()) {
         val params = ArrayList<IrType>()

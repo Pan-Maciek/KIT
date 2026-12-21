@@ -27,7 +27,7 @@ private fun regStructOuter(m: IrModule) {
 }
 
 private fun regStructRefBox(m: IrModule) {
-    val c = addClass(m, "Item", "")
+    val c = addClass(m, "Item")
     addField(c, "v", "i32")
     val b = regStruct(m, "RefBox", 8, 8)
     b.fields.add(IrStructField("item", ty("ref<Item>"), 0))
@@ -334,7 +334,7 @@ private fun regionsDeclaredBoundsAndOpaque(s: Suite) {
 
     // Fresh managed owner fails named input bound, passes freshOwner bound:
     val mf = IrModule()
-    val c = addClass(mf, "Item", "")
+    val c = addClass(mf, "Item")
     addField(c, "v", "i32")
     val ef = addBlock(addFun(mf, "fresh", "ref<Item>", "", "o:ref<Item>"), "entry")
     ef.add(newObject("o", "Item"))
@@ -351,7 +351,7 @@ private fun regionsDeclaredBoundsAndOpaque(s: Suite) {
     )
 
     val mf2 = IrModule()
-    val c2 = addClass(mf2, "Item", "")
+    val c2 = addClass(mf2, "Item")
     addField(c2, "v", "i32")
     val ef2 = addBlock(addFun(mf2, "freshArg", "ref<Item>", "x:ref<Item>", "o:ref<Item>"), "entry")
     ef2.add(newObject("o", "Item"))
@@ -369,7 +369,7 @@ private fun regionsDeclaredBoundsAndOpaque(s: Suite) {
 
     // Opaque owner loaded from a class field fails a scoped summary boundary:
     val mo = IrModule()
-    val co = addClass(mo, "Holder", "")
+    val co = addClass(mo, "Holder")
     addField(co, "arr", "ref<Array<i32>>")
     val eo = addBlock(
         addFun(mo, "loadOpaque", "ref<Array<i32>>", "h:ref<Holder>", "a:ref<Array<i32>>"), "entry"
@@ -726,7 +726,7 @@ private fun regionsEdgeTransitions(s: Suite) {
 
     // `.try` ok/err edges and `ret.err` exit:
     val mt = IrModule()
-    val errCls = addClass(mt, "MyErr", "")
+    val errCls = addClass(mt, "MyErr")
     addField(errCls, "code", "i32")
     val gfn = addFun(mt, "mayFail", "i32", "", "e:ref<MyErr>")
     gfn.fallible = true
@@ -789,7 +789,7 @@ private fun regionsEdgeTransitions(s: Suite) {
 
     // `.try` success payload is NOT defined on error edge:
     val mt2 = IrModule()
-    val ec2 = addClass(mt2, "MyErr", "")
+    val ec2 = addClass(mt2, "MyErr")
     addField(ec2, "code", "i32")
     val g2 = addFun(mt2, "mayFail", "i32", "", "e:ref<MyErr>")
     g2.fallible = true
@@ -822,7 +822,7 @@ private fun regionsEdgeTransitions(s: Suite) {
 
     // Uncaught throw requires a Fault exit; caught throw does not:
     val mu = IrModule()
-    addClass(mu, "Boom", "")
+    addClass(mu, "Boom")
     val ufn = addFun(mu, "uncaught", "void", "", "e:ref<Boom>")
     val ub = addBlock(ufn, "entry")
     ub.add(newObject("e", "Boom"))
@@ -843,7 +843,7 @@ private fun regionsEdgeTransitions(s: Suite) {
     // Caught throw (catch Any) transfers to handler before any frame exit:
     val mc = IrModule()
     addInterface(mc, "Any")
-    addClass(mc, "Boom", "")
+    addClass(mc, "Boom")
     val cfn = addFun(mc, "caught", "void", "", "e:ref<Boom>; ex:ref")
     val cb0 = addBlock(cfn, "entry")
     val cb1 = addBlock(cfn, "body")
@@ -955,7 +955,7 @@ private fun regionsIllegalEntries(s: Suite) {
     // Handler targeting a non-ancestor scope:
     val mh = IrModule()
     addInterface(mh, "Any")
-    addClass(mh, "Boom", "")
+    addClass(mh, "Boom")
     val hf = addFun(mh, "badHandlerScope", "void", "", "e:ref<Boom>; ex:ref")
     val hb0 = addBlock(hf, "entry")
     val hb1 = addBlock(hf, "tryb")
@@ -1090,7 +1090,7 @@ private fun regionsHandlerStateAfterStores(s: Suite) {
     // Handler returns ref.load(param(0)): must see input(1), rejecting lying summary claiming only input(0)!
     val m = IrModule()
     addInterface(m, "Any")
-    addClass(m, "Boom", "")
+    addClass(m, "Boom")
     regStructRefBox(m)
     val req = ArrayList<OutlivesRequirement>()
     req.add(
@@ -1145,7 +1145,7 @@ private fun regionsHandlerStateAfterStores(s: Suite) {
     // `outer` is initialized in `entry` so base definite assignment passes.
     val m2 = IrModule()
     addInterface(m2, "Any")
-    addClass(m2, "Boom", "")
+    addClass(m2, "Boom")
     regStructP(m2)
     val f2 = addFun(
         m2, "poisonOnUnwind", "void", "init:byref<struct<P>>",
@@ -1189,7 +1189,7 @@ private fun regionsHandlerStateAfterStores(s: Suite) {
     // Callee write on a faulting call inside a covered block propagates into handler!
     val m3 = IrModule()
     addInterface(m3, "Any")
-    addClass(m3, "Boom", "")
+    addClass(m3, "Boom")
     regStructRefBox(m3)
     val wf =
         addFun(m3, "writer", "void", "dst:byref<struct<RefBox>>; src:struct<RefBox>", "e:ref<Boom>")
@@ -1827,7 +1827,7 @@ private fun regionsAuditFaultsAndTrap(s: Suite) {
     // Trap WITH [std]PanicException: runtime throws [std]PanicException, so handler edge IS required!
     val mtp = IrModule()
     addInterface(mtp, "Any")
-    addClass(mtp, "[std]PanicException", "")
+    addClass(mtp, "[std]PanicException")
     val tfp = addFun(mtp, "trapWithPanic", "void", "", "ex:ref")
     val tpb0 = addBlock(tfp, "entry")
     val tpb1 = addBlock(tfp, "tryb")
@@ -1877,7 +1877,7 @@ private fun regionsAuditFaultsAndTrap(s: Suite) {
 private fun regionsAuditSubtreeAndMultiTarget(s: Suite) {
     // Audit #6: projected strong store with sparse RHS MUST clear stale sibling origins!
     val m = IrModule()
-    val c = addClass(m, "Item", "")
+    val c = addClass(m, "Item")
     addField(c, "v", "i32")
     val inner = regStruct(m, "Pair", 16, 8)
     inner.fields.add(IrStructField("a", ty("ref<Item>"), 0))
@@ -2067,7 +2067,7 @@ private fun regionsAuditSummaryAndOwner(s: Suite) {
 
     // Audit #9: owner provenance invalidated by aliasing write -> later scoped return rejected:
     val mo = IrModule()
-    val co = addClass(mo, "Holder", "")
+    val co = addClass(mo, "Holder")
     addField(co, "arr", "ref<Array<i32>>")
     val fo = addBlock(
         addFun(mo, "ownerInvalidated", "ref<Array<i32>>", "a:ref<Array<i32>>; h:ref<Holder>", ""),
@@ -2105,7 +2105,7 @@ private fun regionsAuditRecursionAndClosures(s: Suite) {
 
     // Managed-ref recursion needs none either:
     val mm = IrModule()
-    addClass(mm, "Item", "")
+    addClass(mm, "Item")
     val fm = addBlock(addFun(mm, "recRef", "ref<Item>", "x:ref<Item>", "r:ref<Item>"), "entry")
     fm.add(call("r", "recRef", "ref<Item>", "x"))
     fm.add(ret("r"))
@@ -2158,7 +2158,7 @@ private fun regionsAuditRecursionAndClosures(s: Suite) {
 
     // ClosureCap of a ref yields opaque provenance (fails named-input bound):
     val mcap = IrModule()
-    addClass(mcap, "Item", "")
+    addClass(mcap, "Item")
     val lcap = addFun(mcap, "lamCap", "ref<Item>", "env:ref", "it:ref<Item>")
     lcap.captures.add(ty("ref<Item>"))
     val lcb = addBlock(lcap, "entry")
@@ -2183,7 +2183,7 @@ private fun regionsHandWrittenTransitions(s: Suite) {
     // 3-level scope tree: Frame(0) -> s1(1) -> s2(2), plus sibling s3(3) under Frame(0).
     val m = IrModule()
     addInterface(m, "Any")
-    addClass(m, "Boom", "")
+    addClass(m, "Boom")
     val f = addFun(m, "deep", "void", "cond:bool", "e:ref<Boom>; ex:ref")
     val b0 = addBlock(f, "entry")  // scope 0
     val b1 = addBlock(f, "s1")  // scope 1 (entry of 1)
@@ -2273,7 +2273,7 @@ private fun regionsHandWrittenTransitions(s: Suite) {
 
     // Hand-written parallel switch edges, `.try` ok/err + fault, and `ret`/`ret.err` from nested scope:
     val msw = IrModule()
-    addClass(msw, "MyErr", "")
+    addClass(msw, "MyErr")
     val cal = addFun(msw, "fallibleFn", "i32", "", "e:ref<MyErr>")
     cal.fallible = true
     val calb = addBlock(cal, "entry")
@@ -2369,7 +2369,7 @@ private fun regionsRemainingAuditCoverage(s: Suite) {
 
     // Callee write propagates on `.try` error edge:
     val mte = IrModule()
-    addClass(mte, "MyErr", "")
+    addClass(mte, "MyErr")
     regStructRefBox(mte)
     val tf = addFun(
         mte, "writeThenErr", "i32", "dst:byref<struct<RefBox>>; src:struct<RefBox>", "e:ref<MyErr>"
@@ -2535,7 +2535,7 @@ private fun regionsRemainingAuditCoverage(s: Suite) {
     // - out-of-range blockScope and handler exReg in inactive storage scope
     val mbad = IrModule()
     addInterface(mbad, "Any")
-    addClass(mbad, "Boom", "")
+    addClass(mbad, "Boom")
     val bf = addFun(mbad, "badMeta", "void", "", "e:ref<Boom>; ex:ref")
     val bb0 = addBlock(bf, "entry")
     val bb1 = addBlock(bf, "tryb")
@@ -2577,7 +2577,7 @@ private fun scopedStructModule(): IrModule {
 
 private fun regionsScopedPositions(s: Suite) {
     val field = scopedStructModule()
-    addField(addClass(field, "Holder", ""), "p", "struct<P>")
+    addField(addClass(field, "Holder"), "p", "struct<P>")
     s.rejects("regions.scoped.classField", "cannot hold a scoped struct", field)
 
     val nested = scopedStructModule()

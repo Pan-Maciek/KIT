@@ -21,9 +21,9 @@ private fun exHandler(cls: String, first: String, last: String, target: String, 
 
 private fun exClasses(m: IrModule) {
     addInterface(m, "Exception")
-    val boom = addClass(m, "Boom", "")
+    val boom = addClass(m, "Boom")
     boom.ifaceImpls.add(IrIfaceImpl(IrQualName("Exception", noTypes())))
-    addClass(m, "C", "")
+    addClass(m, "C")
 }
 
 // `f(%x: ref<Exception>)` with blocks entry, try and catch: `try` throws %x.
@@ -91,7 +91,7 @@ private fun exceptionsUnknownClass(s: Suite) {
 
 private fun exceptionsInterface(s: Suite) {
     val m = IrModule()
-    m.classes.add(IrClass("I", true, false, null))
+    m.classes.add(IrClass("I", true))
     val f = exThrower(m, "e:ref")
     f.handlers.add(exHandler("I", "try", "try", "catch", "e"))
     s.accepts("exceptions.interface", m)  // a trait catches the exceptions that implement it
@@ -99,7 +99,7 @@ private fun exceptionsInterface(s: Suite) {
 
 private fun exceptionsGenericClass(s: Suite) {
     val m = IrModule()
-    val box = addClass(m, "Box", "")
+    val box = addClass(m, "Box")
     box.typeParams.add(IrTypeParam("T", null, false))
     val f = exThrower(m, "e:ref")
     f.handlers.add(exHandler("Box", "try", "try", "catch", "e"))

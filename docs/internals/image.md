@@ -1,10 +1,8 @@
 # kit module images and self-contained executables
 
-The current format version is **36** for every image and executable footer (readers also accept 35
-until the bootstrap seed writes 36). Both readers reject
+The current format version is **37** for every image and executable footer. Both readers reject
 any other version. Version 1 is reserved for the stable language. When the layout changes, rebuild
-images and regenerate the bootstrap seed. Version 35 drops the name from type parameter
-references. Rebuild version 34 images and any `.klib` bundles containing them.
+images and `.klib` bundles and regenerate the bootstrap seed.
 
 [The compiler](../../compiler/image) writes and reads images. The native runtime
 loads them through [image.cpp](../../src/image/image.cpp) and reads executable
@@ -44,7 +42,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, currently 36) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 37) |
 | 12 | `u32` | flags: bit 0 = module part (below); other bits must be 0 |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
@@ -134,9 +132,7 @@ scope. Only parameter declarations carry names for display.
 
 ```
 str  name
-u8   flags                           (bit 0: is_interface, bit 1: is_abstract, bit 2: a box,
-                                      bit 3: immortal)
-str  parent                          ("" for none)
+u8   flags                           (bit 0: is_interface, bit 1: a box, bit 2: immortal)
 n × str                              super-interfaces (interfaces only)
 n × { str name, type type, u8 flags, meta }           own fields (flags: bit 0 = readonly, bit 1 = inline array;
                                                       other bits must be 0)
@@ -146,14 +142,12 @@ n × { str name, str impl, type ret, n × type param,
                                              list is a generic method's own type parameters,
                                              which the types here number after the class's. flags: bit 0 = fallible, bit 1 = a `scoped`
                                              mask follows, other bits must be 0
-n × { str class, str name, str sig, str impl }          overrides
 n × { str iface, n × type arg, n × { str name, str sig, str impl } }   interfaces and their entries
 n × { str name, u32 bound }          type parameters (bound: a type index, or 0xFFFFFFFF for none)
-n × type                             parent's type arguments
 n × (n × type)                       type arguments per super-interface
 meta
-type boxed, str field                only for a box (flag bit 2): the value type it holds, and the field
-u32 count, str init                  only for an immortal class (flag bit 3): the number of instances
+type boxed, str field                only for a box (flag bit 1): the value type it holds, and the field
+u32 count, str init                  only for an immortal class (flag bit 2): the number of instances
                                      (1 to 65535) and their initializer ("" for none)
 ```
 
@@ -237,13 +231,13 @@ emission use the recomputed masks. An absent section conveys no guarantees.
 Linking and executable pruning discard the old table and recompute it before emission.
 The native loader skips this extension.
 
-**Regions (kind 12)** — version 36 only; a decoded version 35 image re-encodes as version 35.
+**Regions (kind 12)**
 Module parts carry no records. The final image link infers them
 ([`inferImageRegions`](../../compiler/verify/VerifyRegions.kit)): one frame scope per function that
 needs a record, and the summary its body implies.
 Design: [scoped types S1/S2 plan](../design/scoped-types-s1-s2-plan.md) §2–3. It carries the lexical-scope
 evidence and function summaries that the [region verifier](../../compiler/verify/VerifyRegions.kit) checks.
-Version 36 images and parts contain it **exactly once**, even when no function needs it (then
+Images and parts contain it **exactly once**, even when no function needs it (then
 `uv 0, uv 0, uv 0`). Unlike Effects it is kept in parts. The native loader skips the payload; the Kit
 reader checks structure and the verifier checks meaning, as for Effects.
 
@@ -312,7 +306,7 @@ counts against the Functions section and indices against the counts; whether sco
 blocks are designated, storage is active and transitions are the exact pop/push sequence is the
 verifier's job.
 
-Two existing records change in version 36. Functions gain flag bit 3, `HasRegions` (the binding
+Two other records carry region data. Functions gain flag bit 3, `HasRegions` (the binding
 mask stays 5: 0 body, 1 native, 4 C, 5 intrinsic; bit 1 fallible; bit 3 regions; other bits zero). Parameter modes live
 in the summary, so the function record has no second list. Structs gain a trailing `u8 kind` after
 the packed tail: 0 ordinary, 1 scoped, 2 read-only span, 3 mutable span, 4 string view; any other value is
@@ -353,8 +347,6 @@ are resolved to program indices, which are not stored.
 
 Interfaces store virtual declarations. Classes store interface entries.
 The linker assigns slots when it loads a program (see [trait dispatch](ir.md)).
-The parent name, parent arguments and overrides must be empty. The reader
-rejects the retired `call.virt` and `call.virt.try` opcodes.
 
 The precompiled `Code` section maps exact bodies to code blocks, which instantiations may share
 ([jit.md](jit.md#shared-generic-code)). Neither a slot number nor a body ID defines an overload.

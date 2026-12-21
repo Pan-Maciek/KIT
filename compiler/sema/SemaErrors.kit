@@ -397,7 +397,7 @@ class ErrorChecker(val checker: Checker) {
 
     // `sub` overrides or implements `base` of `baseName`: a fallible slot takes
     // fallible methods only, and only errors of its set. `inherited`: `sub` is a
-    // superclass's method, already in the slots it was declared for.
+    // default method the class takes from another trait.
     fun checkOverride(sub: FunSym, base: FunSym, baseName: String, loc: SourceLoc, inherited: Boolean) {
         val b = base.errorSig()
         var s = sub.errorSig()

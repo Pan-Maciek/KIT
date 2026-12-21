@@ -55,7 +55,7 @@ void color_selectors(Module& m) {
   std::vector<uint8_t> uncolored(n, 0);
   for (std::size_t ci = 0; ci < n; ++ci) {
     const ClassInfo& c = m.classes[ci];
-    if (c.is_interface || c.is_abstract) continue;
+    if (c.is_interface) continue;
     std::vector<uint32_t> seen;
     for (const IfaceImplInfo& ii : c.iface_impls) {
       if (ii.iface_index >= n || !m.classes[ii.iface_index].is_interface) continue;

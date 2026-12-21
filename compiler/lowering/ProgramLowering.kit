@@ -23,7 +23,7 @@ internal fun widthCellName(program: Program, module: Int?, t: WidthType): String
 
 private fun addWidthCell(mod: IrModule, added: HashSet<String>, name: String, t: WidthType) {
     if (!added.add(name)) return
-    val cell = IrClass(name, false, false, null)
+    val cell = IrClass(name, false)
     cell.fields.add(IrField("v", irTypeOf(t), false))
     cell.meta = IrMeta(Visibility.Public, GeneratedKind.Cell, "", "")
     mod.classes.add(cell)
@@ -64,7 +64,7 @@ fun lowerProgram(program: Program): IrModule {
         }
     }
     if (reach.usesCell) {
-        val cell = IrClass(cellClassName(program), false, false, null)
+        val cell = IrClass(cellClassName(program), false)
         cell.fields.add(IrField("v", IrParamType(0, false), false))
         // Public: unprefixed, it serves every module lowered together.
         cell.typeParams.add(IrTypeParam("T", null, false))
@@ -128,9 +128,8 @@ fun lowerProgram(program: Program): IrModule {
             mod.structs.add(st)
             continue
         }
-        // Every class is final: no parent, no class vtable slots or overrides. Traits (IR interfaces) still list
-        // their virtual slots and supertraits.
-        val ic = IrClass(c.irBase(), c.isInterface, false, null)
+        // Only traits (IR interfaces) list virtual slots and supertraits.
+        val ic = IrClass(c.irBase(), c.isInterface)
         ic.meta = classMeta(program, c)
         ic.typeParams = irTypeParams(c.typeParams, 0)
         if (c.isInterface) {

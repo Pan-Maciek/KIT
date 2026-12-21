@@ -536,7 +536,6 @@ private fun verifyMemberOp(vc: VerifyContext, ins: ImgInstr, info: IrOpInfo) {
         objType = objType.nonNull()
         if (!mr.field.isEmpty()) vc.error("'new' takes a class, not a field")
         if (c.isInterface) vc.error("cannot instantiate interface '${c.name}'")
-        if (c.isAbstract) vc.error("cannot instantiate abstract class '${c.name}'")
         if (c.immortalCount > 0) {
             vc.error("cannot instantiate immortal class '${c.name}': its instances are reached with 'const.obj'")
         }

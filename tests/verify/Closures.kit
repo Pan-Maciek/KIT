@@ -58,7 +58,6 @@ fun runClosures(s: Suite) {
     boxesTwoBoxes(s)
     boxesExtraField(s)
     boxesFieldType(s)
-    boxesExtended(s)
     boxesNotValue(s)
     boxesUnknownStruct(s)
     refFieldsAccepted(s)
@@ -126,7 +125,7 @@ private fun clCapturingLam(m: IrModule) {
 
 private fun closuresReservedClassName(s: Suite) {
     val m = IrModule()
-    addClass(m, "fn", "")
+    addClass(m, "fn")
     s.rejects("closures.reservedClassName", "reserved", m)
 }
 
@@ -168,7 +167,7 @@ private fun closuresMustTakeRef(s: Suite) {
 
 private fun closuresNoThisTypeParams(s: Suite) {
     val m = IrModule()
-    val box = addClass(m, "Box", "")
+    val box = addClass(m, "Box")
     box.typeParams.add(IrTypeParam("T", null, false))
     addField(box, "v", "#0")
     val mf = addFun(m, "m", "#0", "this:ref<Box<#0>>", "v:#0")
@@ -325,7 +324,7 @@ private fun structsAliasStore(s: Suite) {
 private fun structsByrefClassField(s: Suite) {
     val m = IrModule()
     clStructP(m)
-    val c = addClass(m, "C", "")
+    val c = addClass(m, "C")
     addField(c, "r", "byref<i32>")
     s.rejects("closures.structByrefClassField", "has type byref<i32>", m)
 }
@@ -350,7 +349,7 @@ private fun structsByrefReadBeforeWrite(s: Suite) {
 private fun structsReadonlyFieldByref(s: Suite) {
     val m = IrModule()
     clStructP(m)
-    val c = addClass(m, "C", "")
+    val c = addClass(m, "C")
     addReadonlyField(c, "p", "struct<P>")
     val e = addBlock(addFun(m, "f", "void", "c:ref<C>", "r:byref<struct<P>>"), "entry")
     e.add(IrFieldOp("r", irOpInfo("ref.field"), "c", memberRef("C", "p")))
@@ -397,7 +396,7 @@ private fun pointerReturn(s: Suite) {
 private fun pointerClassField(s: Suite) {
     val m = IrModule()
     clStructP(m)
-    val c = addClass(m, "C", "")
+    val c = addClass(m, "C")
     addField(c, "p", "ptr<struct<P>>")
     s.rejects("closures.pointerClassField", "has type ptr<struct<P>>", m)
 }
@@ -527,7 +526,7 @@ private fun pointerCaptureReturned(s: Suite) {
 
 private fun scopedParameterStored(s: Suite) {
     val m = IrModule()
-    val c = addClass(m, "C", "")
+    val c = addClass(m, "C")
     addField(c, "f", "ref<fn<() -> void>>")
     val set = addFun(m, "set", "void", "f:ref<fn<() -> void>>; c:ref<C>", "g:ref<fn<() -> void>>")
     set.scopedParams = 1u
@@ -541,7 +540,7 @@ private fun scopedParameterStored(s: Suite) {
 // The copy is made in one block and stored in the next, in a register numbered above the count of confined ones.
 private fun scopedParameterStoredLater(s: Suite) {
     val m = IrModule()
-    val c = addClass(m, "C", "")
+    val c = addClass(m, "C")
     addField(c, "f", "ref<fn<() -> void>>")
     val set = addFun(m, "set", "void", "c:ref<C>; f:ref<fn<() -> void>>", "g:ref<fn<() -> void>>")
     set.scopedParams = 2u
@@ -603,7 +602,7 @@ private fun boxBase(m: IrModule) {
 // `class NAME` with `box TYPE value` and `field value: TYPE`; `traits` is "ValueType" (a struct's box: it implements
 // ValueType and Any), "Any", or "" for none.
 private fun boxClassOf(m: IrModule, name: String, traits: String, type: String): IrClass {
-    val c = addClass(m, name, "")
+    val c = addClass(m, name)
     if (traits == "ValueType") c.ifaceImpls.add(IrIfaceImpl(IrQualName("ValueType", noTypes())))
     if (!traits.isEmpty()) c.ifaceImpls.add(IrIfaceImpl(IrQualName("Any", noTypes())))
     addField(c, "value", type)
@@ -625,8 +624,8 @@ private fun boxesWrongTraits(s: Suite) {
     boxBase(m)
     boxClassOf(m, "P.__box", "Any", "struct<P>")
     boxClassOf(m, "Int.__box", "", "i32")
-    s.rejects("boxes.wrongTraits", "box 'P.__box' must implement ValueType and Any and have no superclass", m)
-    s.also("box 'Int.__box' must implement Any and have no superclass")
+    s.rejects("boxes.wrongTraits", "box 'P.__box' must implement ValueType and Any", m)
+    s.also("box 'Int.__box' must implement Any")
 }
 
 private fun boxesTwoBoxes(s: Suite) {
@@ -652,14 +651,6 @@ private fun boxesFieldType(s: Suite) {
     addField(c, "value", "i64")
     c.boxField = "value"
     s.rejects("boxes.fieldType", "must have exactly one field, 'value: struct<P>'", m)
-}
-
-private fun boxesExtended(s: Suite) {
-    val m = IrModule()
-    boxBase(m)
-    boxClassOf(m, "P.__box", "ValueType", "struct<P>")
-    addClass(m, "Sub", "P.__box")
-    s.rejects("boxes.extended", "class 'Sub' cannot have a superclass ('P.__box'); use traits", m)
 }
 
 private fun boxesNotValue(s: Suite) {

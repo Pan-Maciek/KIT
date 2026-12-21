@@ -15,14 +15,14 @@ design. The document fixes the shapes the heap, the GC and the IR share.
 | `ImmutableArray<T>`, `ReadOnlyArray<T>` (§2) | implemented as array types, not structs | `src/ir/type.*`, `layout.cpp` |
 | structs and byrefs (§1–3) | implemented for structs (sequential and explicit layouts, reference fields, nested structs, generic structs, nullable structs `Point?`), inline in frames, fields and arrays, structs as type arguments and closure captures, in-place byte views, `ValueLayout` descriptors and verified box links ([ir.md](ir.md) "Structs and byrefs"); no struct interfaces, `readonly struct`, `ref struct` or `ref` parameters yet | `src/runtime/layout.cpp`, `src/jit/cpu/x64/wide.cpp` |
 | `StringView`, spans (§1–3, §6) | not implemented | |
-| MethodTable (§4) | implemented: plain data in a per-`TypeTable` arena; kind, element kind, sizes, element MT, `GcRun` list, `parent` (closures and arrays only), `itables` (`itables_fast`), `dispatch_ids`, generic `type_args`, name | `object.h`, `layout.h` |
+| MethodTable (§4) | implemented: plain data in a per-`TypeTable` arena; kind, element kind, sizes, element MT, `GcRun` list, `supertype_off` (closures and arrays only), `itables` (`itables_fast`), `dispatch_ids`, generic `type_args`, name | `object.h`, `layout.h` |
 | GC (§5) | generational, parallel, stop-the-world: copying young collection, card-marking store barrier, mark-compact full collection; stress mode, verifier, poisoning | `src/runtime/` |
 | statics | implemented: module globals (`Module::globals`), static GC root blocks, `__kit_init` | `src/runtime/heap.*`, `src/vm/vm.*` |
 
 Decisions made while implementing:
 
 - **Layout is computed at load time**, not at build time: the module image
-  ([image.md](image.md), format version 35) stores only the IR; pre-baked layouts are future work
+  ([image.md](image.md), format version 37) stores only the IR; pre-baked layouts are future work
   ([image.md](image.md#3-future-an-mmap-able-image)).
   `TypeTable` (`src/runtime/layout.h`) builds one MethodTable per class, for `String`, and
   for every array type the module mentions (register, return and field types). Instantiations
@@ -143,7 +143,7 @@ is the header alone).
 +8   fields
 ```
 
-Field layout is computed at load time (see the status table). Classes are final and have no parent.
+Field layout is computed at load time (see the status table). There is no class inheritance.
 
 1. **Reference fields first**, contiguous, so the GC descriptor is usually a single `(offset, count)`
    pair. Trait fields (the uniform-offset prefix) come first.
@@ -160,7 +160,7 @@ fixed fields are laid out as above (ending at `end`), then `+align4(end)` a `u32
 and, from `data_off = align(inline_len_off + 4, element size)`, the elements. The MethodTable has
 `base_size = data_off` and `component_size` = the element size, like an array's header part, and every kind
 of object is sized by one rule, `align8(base_size + component_size * count)` (`object_size`). A class with
-an inline array is final, and its parent has none, so no field offset of a subclass depends on the count.
+an inline array is final like every class, so no other layout depends on the count.
 
 ### Arrays: `Array<T>`
 
@@ -196,7 +196,7 @@ ReadOnlyArray<T>        read-only view: no object has this type
   and passing an array as a `ReadOnlyArray<T>` costs nothing.
 - `Array<T>` and `ImmutableArray<T>` objects have different MethodTables, so
   no cast makes an immutable array writable. The read-only view is the
-  `parent` of both, which is what `is ReadOnlyArray<T>` follows.
+  `supertype_off` of both, which is what `is ReadOnlyArray<T>` follows.
 - `unsafeFreeze()` (IR `array.freeze`) turns an `Array<T>` into an
   `ImmutableArray<T>` by rewriting the header's `mt_off` (the flags stay). Nothing
   checks that the old reference is no longer used to write. Both MethodTables
@@ -268,9 +268,9 @@ instantiations made at run time go after the ones made at load time. A MethodTab
 data, with nothing to destroy. Running out of arena space aborts the process.
 
 **Offsets.** Tables name arena data as objects name tables: by 32-bit byte offset from
-`mt_base` (`0` = null / empty), never by address. `parent_off`, `element_off`,
+`mt_base` (`0` = null / empty), never by address. `supertype_off`, `element_off`,
 `dispatch_ids_off` and the interface offsets are single offsets; arrays are `MetaSpan<T>`
-(`u32 off`, `u32 count`). C++ reads them through helpers that take `mt_base`: `parent()`,
+(`u32 off`, `u32 count`). C++ reads them through helpers that take `mt_base`: `supertype()`,
 `element()`, `name_view()`, `MetaSpan::span()`. The one raw pointer in a
 table is `gvm_ids`: the table of generic virtual methods grows after creation, so it lives
 beside the arena in the `TypeTable`.
@@ -278,7 +278,7 @@ beside the arena in the `TypeTable`.
 The fields JIT code reads come first, in the first 40 bytes:
 
 ```
-+0   u32 parent_off          closures: the fn<...> table; arrays: ReadOnlyArray; 0 = none (classes never have a parent)
++0   u32 supertype_off       closures: the fn<...> table; arrays: ReadOnlyArray; 0 = none
 +4   u32 (unused)
 +8   u32 itables_fast.off    { u32 iface_off, u32 body_ids_off }[count]
 +12  u32 itables_fast.count
@@ -288,7 +288,7 @@ The fields JIT code reads come first, in the first 40 bytes:
 +32  u32 dispatch_ids_off    u32[num_dispatch_colors]: cached body id per interface slot color (CallInfo::color), 0 = none
 ```
 
-- **There are no class vtables** (removed in stage 2E-2): classes are final, and every dynamic call is a
+- **There are no class vtables:** there is no class inheritance, and every dynamic call is a
   trait call. Method entry points are per-method stubs: they first point at "compile this method", and
   when the method moves up a tier the runtime patches the entry to the JIT-compiled code, like the CLR's
   precode fixups. Direct calls use the same per-method entry.

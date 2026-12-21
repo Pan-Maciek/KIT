@@ -68,7 +68,7 @@ fun runGenerics(s: Suite) {
 
 // The prelude of the old rejection cases: Getter<#T>, Box<#T>, Bounded<#T: ref<Getter<i32>>>, Plain.
 private fun genericsDecls(m: IrModule) {
-    val g = IrClass("Getter", true, false, null)
+    val g = IrClass("Getter", true)
     addTp(g.typeParams, "T", "")
     addVirtual(g, "get", "", "#0", "")
     m.classes.add(g)
@@ -79,7 +79,7 @@ private fun genericsDecls(m: IrModule) {
 
 // A class with at most one type parameter ("" for none); `bound` is "" for none.
 private fun declClass(m: IrModule, name: String, tp: String, bound: String): IrClass {
-    val c = IrClass(name, false, false, null)
+    val c = IrClass(name, false)
     if (!tp.isEmpty()) addTp(c.typeParams, tp, bound)
     m.classes.add(c)
     return c
@@ -143,10 +143,10 @@ private fun genericsTooManyTypeArgs(s: Suite) {
 
 private fun genericsMissingSuperInterfaceArgs(s: Suite) {
     val m = IrModule()
-    val base = IrClass("Base", true, false, null)
+    val base = IrClass("Base", true)
     addTp(base.typeParams, "T", "")
     m.classes.add(base)
-    val derived = IrClass("Derived", true, false, null)
+    val derived = IrClass("Derived", true)
     derived.superInterfaces.add(IrQualName("Base", tys("i32")))
     m.classes.add(derived)
     val img = loadModule(m)
@@ -439,7 +439,7 @@ private fun linkGenericParts(s: Suite) {
     addTp(g.typeParams, "T", "")
     addVirtual(g, "put", "#0", "void", "")
     val app = IrModule()
-    val d = addClass(app, "D", "")
+    val d = addClass(app, "D")
     val ii = IrIfaceImpl(IrQualName("G", tys("i32")))
     ii.entries.add(IrIfaceEntry("put", IrSignature(tys("#0")), declTarget("D.put", "ref<D>; i32")))
     d.ifaceImpls.add(ii)
@@ -473,7 +473,7 @@ private fun genericsGenericVirtual(s: Suite) {
     val m = IrModule()
     val i = addInterface(m, "I")
     addVirtual(i, "m", "", "void", "")
-    val c = addClass(m, "C", "")
+    val c = addClass(m, "C")
     val ii = IrIfaceImpl(IrQualName("I", noTypes()))
     ii.entries.add(IrIfaceEntry("m", IrSignature(noTypes()), declTarget("C.m", "ref<C>")))
     c.ifaceImpls.add(ii)
@@ -487,11 +487,11 @@ private fun genericsGenericVirtual(s: Suite) {
 // An implementation must match the slot's types with the interface's type arguments.
 private fun genericsImplReturnMismatch(s: Suite) {
     val m = IrModule()
-    val g = IrClass("G", true, false, null)
+    val g = IrClass("G", true)
     addTp(g.typeParams, "T", "")
     addVirtual(g, "get", "", "#0", "")
     m.classes.add(g)
-    val d = IrClass("D", false, false, null)
+    val d = IrClass("D", false)
     val ii = IrIfaceImpl(IrQualName("G", tys("i32")))
     ii.entries.add(IrIfaceEntry("get", IrSignature(noTypes()), declTarget("D.get", "ref<D>")))
     d.ifaceImpls.add(ii)

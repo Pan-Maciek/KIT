@@ -43,7 +43,6 @@ class EffectTargets(private val ix: ImageIndex) {
         // ImageIfaceImpl already resolves overloaded and default slots. Include
         // every instantiation: an open receiver may match more than one.
         for (i in 0..<ix.classInfos.size()) {
-            if (ix.img.classes[i].isAbstract) continue
             val c = ix.classInfos[i]
             for (impl in c.ifaceImpls) {
                 if (impl.ifaceIndex != iface) continue

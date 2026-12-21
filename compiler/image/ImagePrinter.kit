@@ -78,13 +78,6 @@ private fun findVMethodScope(img: ImgImage, cls: ImgClass, method: String, sig: 
             return vmethodScope(cls.typeParams, vd.typeParams)
         }
     }
-    if (!cls.parent.isEmpty()) {
-        val p = findImgClass(img, cls.parent)
-        if (p != null) {
-            val found = findVMethodScope(img, p, method, sig)
-            if (found != null) return found
-        }
-    }
     for (si in cls.superInterfaces) {
         val iface = findImgClass(img, si)
         if (iface != null) {
@@ -332,7 +325,7 @@ fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: ReadO
         val kindLabel = if ((img.flags and kFlagPart) != 0u) "part" else "program"
         val chkLabel = if (img.checksumOk) "ok" else "bad"
         sb.appendLine(
-            "header: version ${img.version}, flags ${img.flags} ($kindLabel), " +
+            "header: version $kFormatVersion, flags ${img.flags} ($kindLabel), " +
                 "checksum ${hexU64(img.checksum)} ($chkLabel)"
         )
         sb.appendLine("sections (${img.sections.size()}):")
@@ -425,7 +418,7 @@ fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: ReadO
         if (!matchesFilter(c.name, opts.filter)) continue
         val meta = c.meta.render()
         if (!meta.isEmpty()) sb.appendLine(meta)
-        val kind = if (c.isInterface) "interface" else if (c.isAbstract) "abstract class" else "class"
+        val kind = if (c.isInterface) "interface" else "class"
         val hdr = StringBuilder()
         hdr.append("$kind ${c.name}${renderIrTypeParams(c.typeParams)}")
         if (c.isInterface && !c.superInterfaces.isEmpty()) {
@@ -435,8 +428,6 @@ fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: ReadO
                 hdr.append(c.superInterfaces[i])
                 if (i < c.superInterfaceArgs.size()) hdr.append(nameSigParams(formatImgTypeArgs(c.superInterfaceArgs[i]), c.typeParams))
             }
-        } else if (!c.parent.isEmpty()) {
-            hdr.append(" extends ${c.parent}${nameSigParams(formatImgTypeArgs(c.parentArgs), c.typeParams)}")
         }
         if (c.immortalCount > 0) {
             hdr.append(" immortal ${c.immortalCount}")
@@ -477,10 +468,6 @@ fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: ReadO
                 own.append(">")
             }
             sb.appendLine("  virtual ${vd.name}${own.toString()}($ps)$ret$impl$vmText")
-        }
-        for (ov in c.overrides) {
-            val impl = if (ov.impl.isEmpty()) "" else " = ${ov.impl}"
-            sb.appendLine("  override ${ov.cls}::${ov.name}${ov.sig}$impl")
         }
         for (ii in c.ifaceImpls) {
             sb.appendLine("  iface ${ii.iface}${nameSigParams(formatImgTypeArgs(ii.ifaceArgs), c.typeParams)}")

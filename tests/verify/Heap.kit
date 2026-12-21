@@ -62,13 +62,13 @@ fun runHeap(s: Suite) {
 // classes A (fields x, u, l, next, s) and B (field x), as in the C++ kClasses.
 private fun heapModule(): IrModule {
     val m = IrModule()
-    val a = addClass(m, "A", "")
+    val a = addClass(m, "A")
     addField(a, "x", "i32")
     addField(a, "u", "u8")
     addField(a, "l", "i64")
     addField(a, "next", "ref<A?>")
     addField(a, "s", "ref<String>")
-    val b = addClass(m, "B", "")
+    val b = addClass(m, "B")
     addField(b, "x", "i32")
     return m
 }
@@ -79,14 +79,14 @@ private fun heapNullModule(): IrModule {
     val m = IrModule()
     val g = addInterface(m, "G")
     addVirtual(g, "get", "", "i32", "")
-    val p = addClass(m, "P", "")
+    val p = addClass(m, "P")
     addField(p, "x", "i32")
     addField(p, "next", "ref<P?>")
     addField(p, "must", "ref<P>")
     val ii = IrIfaceImpl(IrQualName("G", noTypes()))
     ii.entries.add(IrIfaceEntry("get", IrSignature(noTypes()), declTarget("P.get", "ref<P>")))
     p.ifaceImpls.add(ii)
-    addClass(m, "Q", "")
+    addClass(m, "Q")
     val get = addFun(m, "P.get", "i32", "self:ref<P>", "x:i32")
     val ge = addBlock(get, "entry")
     ge.add(fieldLoad("x", "field.load.i32", "self", "P", "x"))
@@ -320,8 +320,8 @@ private fun heapEqRefAcceptsAnyRefs(s: Suite) {
 // Metadata the parser would refuse, built directly.
 private fun heapBadMetadataModule(): IrModule {
     val m = IrModule()
-    addClass(m, "String", "")
-    val c = addClass(m, "C", "")
+    addClass(m, "String")
+    val c = addClass(m, "C")
     addField(c, "x", "i32")
     addField(c, "x", "i32")
     addField(c, "v", "void")
@@ -547,7 +547,7 @@ private fun heapNullConstNullIntoRefP(s: Suite) {
 // Written on every path (and through a loop): fine. Parameters count as written.
 private fun heapDefiniteAllPathsAccepts(s: Suite) {
     val m = IrModule()
-    val p = addClass(m, "P", "")
+    val p = addClass(m, "P")
     addField(p, "x", "i32")
     val f = addFun(m, "f", "ref<P>", "c:bool; q:ref<P>", "p:ref<P>; i:i32; b:bool")
     addBlock(f, "entry").add(IrBr("c", "make", "other"))
@@ -572,7 +572,7 @@ private fun heapDefiniteAllPathsAccepts(s: Suite) {
 // unreachable blocks are not checked.
 private fun heapDefiniteDeadBlockAccepts(s: Suite) {
     val m = IrModule()
-    val p = addClass(m, "P", "")
+    val p = addClass(m, "P")
     addField(p, "x", "i32")
     val f = addFun(m, "f", "i32", "", "i:i32; n:ref<P?>; p:ref<P>; b:bool")
     val entry = addBlock(f, "entry")
@@ -586,7 +586,7 @@ private fun heapDefiniteDeadBlockAccepts(s: Suite) {
 
 private fun heapDefaultAll(s: Suite) {
     val m = IrModule()
-    val p = addClass(m, "P", "")
+    val p = addClass(m, "P")
     addField(p, "x", "i32")
     val b = ArrayList<IrInstr>()
     b.add(IrNullary("i", irOpInfo("default")))

@@ -214,15 +214,9 @@ object IrPrinter {
                 }
             }
         } else {
-            if (c.isAbstract) sb.append("abstract class ")
-            else sb.append("class ")
+            sb.append("class ")
             sb.append(c.name)
             sb.append(renderIrTypeParams(c.typeParams))
-            val cp = c.parent
-            if (cp != null) {
-                sb.append(" extends ")
-                sb.append(nameSigParams(cp.render(), c.typeParams))
-            }
         }
         if (c.immortalCount > 0) {
             sb.append(" immortal ${c.immortalCount}")
@@ -263,19 +257,6 @@ object IrPrinter {
             if (vi != null) {
                 sb.append(" = ")
                 sb.append(names.target(vi, names.emptyScope))
-            }
-            sb.append('\n')
-        }
-        for (ov in c.overrides) {
-            sb.append("  override ")
-            sb.append(ov.cls)
-            sb.append("::")
-            sb.append(ov.name)
-            sb.append(names.signature(ov.cls + "::" + ov.name, ov.sig, true))
-            val oi = ov.impl
-            if (oi != null) {
-                sb.append(" = ")
-                sb.append(names.target(oi, names.emptyScope))
             }
             sb.append('\n')
         }

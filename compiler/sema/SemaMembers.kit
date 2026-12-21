@@ -236,7 +236,7 @@ class MemberLookup(private val prog: Program, private val instantiation: Instant
     }
 
     // `c` and the traits it implements.
-    fun superClasses(c: ClassSym): ArrayList<ClassSym> {
+    fun selfAndTraits(c: ClassSym): ArrayList<ClassSym> {
         val out = ArrayList<ClassSym>()
         out.add(c)
         out.addAll(c.allInterfaces)

@@ -57,7 +57,7 @@ Run check(const Module& m) {
 void check_colors(const Module& m) {
   CHECK(m.num_dispatch_colors > 0);
   for (const ClassInfo& c : m.classes) {
-    if (c.is_interface || c.is_abstract) continue;
+    if (c.is_interface) continue;
     std::vector<uint8_t> taken(m.num_dispatch_colors, 0);
     for (const IfaceImplInfo& ii : c.iface_impls) {
       const ClassInfo& iface = m.classes[ii.iface_index];

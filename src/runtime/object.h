@@ -90,7 +90,7 @@ inline constexpr uint32_t kNoClass = 0xFFFFFFFF;
 // word marks a forwarded object during GC.
 struct alignas(8) MethodTable {
   // What JIT code reads, at fixed offsets within the first 64 bytes.
-  uint32_t parent_off = 0;                   // closures: the fn<...> MT; arrays: the ReadOnlyArray MT; else 0 (classes have no superclass)
+  uint32_t supertype_off = 0;                // closures: the fn<...> MT; arrays: the ReadOnlyArray MT; else 0
   MetaSpan<InterfaceDispatch> itables_fast;  // one entry per `itables` entry, in the same order
   uint32_t gvm_count = 0;                    // generic virtual methods (TypeTable::set_gvm)
   uint32_t mt_off = 0;                       // this table, from TypeTable::mt_base()
@@ -105,7 +105,7 @@ struct alignas(8) MethodTable {
   ObjectKind kind = ObjectKind::Class;
   TypeKind element_kind = TypeKind::Void;  // arrays: element storage kind
   bool is_interface = false;
-  bool is_abstract = false;
+  bool has_no_instances = false;             // Any, interfaces aside, and the ReadOnlyArray views
   bool is_native_buffer = false;  // hidden slot, never a Kit field
   bool is_any = false;  // `Any`: the supertype of every object; it has no instances
   uint32_t base_size = 0;       // class: instance size incl. header; array: kArrayDataOffset
@@ -127,7 +127,7 @@ struct alignas(8) MethodTable {
   MetaSpan<Type> type_args;
   MetaSpan<uint32_t> field_offsets;  // class: byte offset per ClassInfo::fields entry (own fields)
 
-  const MethodTable* parent(const std::byte* mt_base) const { return meta_at<const MethodTable>(mt_base, parent_off); }
+  const MethodTable* supertype(const std::byte* mt_base) const { return meta_at<const MethodTable>(mt_base, supertype_off); }
   const MethodTable* element(const std::byte* mt_base) const { return meta_at<const MethodTable>(mt_base, element_off); }
   std::string_view name_view(const std::byte* mt_base) const { return {name.data(mt_base), name.count}; }
   // `count` is the number of colors the table holds: Module::num_dispatch_colors, but for an array or closure only
@@ -152,12 +152,12 @@ struct alignas(8) MethodTable {
     if (!target) return false;
     if (target->is_any) return true;
     if (kind == ObjectKind::Closure && target->kind == ObjectKind::Closure) {
-      return parent_off == target->mt_off;  // instance uses per-closure MT whose parent is the fn<...> MT
+      return supertype_off == target->mt_off;  // instance uses per-closure MT whose supertype is the fn<...> MT
     }
     if (kind == ObjectKind::Array && target->kind == ObjectKind::Array) {
-      return parent_off == target->mt_off;  // the read-only view of this array type
+      return supertype_off == target->mt_off;  // the read-only view of this array type
     }
-    // A concrete class has no superclass: it is a subtype of itself (above), of `Any`, and of its interfaces.
+    // A class is a subtype of itself (above), of `Any`, and of its interfaces.
     if (kind != ObjectKind::Class || target->kind != ObjectKind::Class || !target->is_interface) return false;
     for (const InterfaceDispatch& d : itables_fast.span(mt_base))
       if (d.iface_off == target->mt_off) return true;
@@ -167,7 +167,7 @@ struct alignas(8) MethodTable {
 
 static_assert(std::is_standard_layout_v<MethodTable>);
 static_assert(std::is_trivially_destructible_v<MethodTable> && std::is_trivially_destructible_v<InterfaceEntry>);
-// The JIT-read prefix (parent_off .. dispatch_ids_off) stays in the first cache line's worth of the table.
+// The JIT-read prefix (supertype_off .. dispatch_ids_off) stays in the first cache line's worth of the table.
 static_assert(offsetof(MethodTable, gvm_ids) + sizeof(MethodTable::gvm_ids) <= 64);
 static_assert(offsetof(MethodTable, dispatch_ids_off) + sizeof(MethodTable::dispatch_ids_off) <= 64);
 

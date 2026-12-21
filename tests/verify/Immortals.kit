@@ -13,7 +13,7 @@ fun runImmortals(s: Suite) {
 }
 
 private fun addImmortal(m: IrModule, name: String, count: Int, init: String, param: String): IrClass {
-    val c = addClass(m, name, "")
+    val c = addClass(m, name)
     c.immortalCount = count
     if (!init.isEmpty()) c.immortalInit = declTarget(init, param)
     return c
@@ -29,7 +29,7 @@ private fun immortalModule(): IrModule {
     addField(one, "y", "i32")
     val op = addImmortal(m, "Op", 3, "Op::__init", "ref<ImmutableArray<Op>>")
     addReadonlyField(op, "ordinal", "i32")
-    addClass(m, "Plain", "")
+    addClass(m, "Plain")
     return m
 }
 

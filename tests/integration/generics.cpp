@@ -98,7 +98,7 @@ TEST(generics_method_tables) {
   const MethodTable* asn = t.mt_for(Type::ref_array(Type::ref_string().or_null()));
   REQUIRE(as && asn && as != asn);
   CHECK(as->element_off == asn->element_off);
-  CHECK(as->parent(base) && asn->parent(base) && as->parent(base) != asn->parent(base));
+  CHECK(as->supertype(base) && asn->supertype(base) && as->supertype(base) != asn->supertype(base));
   const MethodTable* fns = t.mt_for(Type::ref_func(std::vector{Type::ref_string()}, Type::i32()));
   const MethodTable* fnsn = t.mt_for(Type::ref_func(std::vector{Type::ref_string().or_null()}, Type::i32()));
   REQUIRE(fns && fnsn && fns != fnsn);
@@ -111,7 +111,7 @@ TEST(generics_method_tables) {
   // A class has no superclass: IntBox lays out its own fields and is no subtype of any Box.
   const MethodTable* ib = t.mt_for(Type::ref_class("IntBox"));
   REQUIRE(ib);
-  CHECK(ib->parent(base) == nullptr);
+  CHECK(ib->supertype(base) == nullptr);
   CHECK_EQ(offsets(ib)[0], 8u);
   CHECK_EQ(offsets(ib)[1], 12u);
   CHECK(!ib->is_subtype_of(bi, base));

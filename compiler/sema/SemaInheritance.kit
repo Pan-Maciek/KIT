@@ -522,7 +522,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
     // in its slots (`final` methods have none: they run on this class, and call what it overrides), the class implements
     // it by calling the same on the field. That includes the accessors of the trait's private and protected fields and its
     // `protected` hooks, so that a `final` method of the trait finds its state in the delegate. What the class declares
-    // itself (or inherits from its superclass) wins.
+    // itself wins.
     private fun synthesizeDelegates(c: ClassSym) {
         if (c.delegatedVia.isEmpty()) return
         val def = c.genericDef

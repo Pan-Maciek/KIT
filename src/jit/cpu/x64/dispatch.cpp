@@ -342,9 +342,9 @@ void BodyCompiler::emit(const Instr& in) {
       }
       if (non_null_[in.a] && !target->is_interface) {
         emit_runtime_ptr(x86::rax, RelocKind::TypeOpMtOff, type_op);
-        if (target->kind == ObjectKind::Closure || (target->kind == ObjectKind::Array && target->is_abstract)) {
+        if (target->kind == ObjectKind::Closure || (target->kind == ObjectKind::Array && target->has_no_instances)) {
           load_mt(x86::rdx, obj);
-          a_.cmp(x86::dword_ptr(x86::rdx, kOffMtParentOff), x86::eax);
+          a_.cmp(x86::dword_ptr(x86::rdx, kOffMtSupertypeOff), x86::eax);
         } else {
           a_.cmp(x86::dword_ptr(obj), x86::eax);
         }

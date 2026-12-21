@@ -16,15 +16,10 @@
 
 namespace kit::image {
 
-// The version the compiler writes. Reserve version 1 for the stable format. Version 36 added a
-// kind byte to every Structs record, the `HasRegions` function flag and the Regions section
-// (kind 12, skipped here: only the Kit reader and verifier interpret it).
-inline constexpr uint32_t kFormatVersion = 36;
-inline constexpr uint32_t kFormatVersionRegions = 36;
-// TODO: remove version 35 once the promoted bootstrap seed writes version 36.
-inline constexpr uint32_t kFormatVersionLegacy = 35;
+// The version the compiler writes and the only one the runtime reads. Reserve version 1 for the stable format.
+inline constexpr uint32_t kFormatVersion = 37;
 inline constexpr bool is_readable_version(uint32_t version) {
-  return version == kFormatVersion || version == kFormatVersionLegacy;
+  return version == kFormatVersion;
 }
 inline constexpr char kMagic[8] = {'K', 'I', 'T', 'I', 'M', 'G', '\0', '\0'};
 inline constexpr std::size_t kHeaderSize = 32;
@@ -44,7 +39,7 @@ enum class SectionKind : uint32_t {
   Refs = 9,       // method references shared by call sites
   Resources = 10, // optional: sorted named binary blobs (skipped by image::load)
   Effects = 11,   // optional: per-function effect masks (skipped by image::load)
-  Regions = 12,   // version 36: scope maps and region summaries (skipped by image::load)
+  Regions = 12,   // scope maps and region summaries (skipped by image::load)
 };
 inline constexpr uint32_t kLastSection = static_cast<uint32_t>(SectionKind::Refs);
 

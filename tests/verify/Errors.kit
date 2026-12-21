@@ -42,7 +42,7 @@ private fun erTry(d: String, name: String, params: String, args: String): IrInst
 
 // `fun make(%e: ref): !ref<C>` returns its argument as the error, and `use` calls it.
 private fun erModule(m: IrModule) {
-    addClass(m, "C", "")
+    addClass(m, "C")
     val f = erFallible(m, "make", "ref<C>", "e:ref", "c:ref<C>")
     val b = addBlock(f, "entry")
     b.add(newObject("c", "C"))
@@ -76,7 +76,7 @@ private fun errorsValid(s: Suite) {
     addBlock(g, "ok").add(retVoid())
     addBlock(g, "bad").add(IrRetErr("e"))
     // The error register may also be typed as the root `Error`.
-    addClass(m, "Error", "")
+    addClass(m, "Error")
     val h = erFallible(m, "typed", "void", "x:ref", "e:ref<Error>")
     addBlock(h, "entry").add(erTry("", "fail", "ref", "x"))
     addBlock(h, "ok").add(retVoid())
@@ -212,7 +212,7 @@ private fun erVirtualModule(m: IrModule): IrClass {
     val op = addInterface(m, "Op")
     addVirtual(op, "op", "", "void", "")
     op.vdecls[0].fallible = true
-    val a = addClass(m, "A", "")
+    val a = addClass(m, "A")
     a.ifaceImpls.add(erImpl("Op", "op", "A.op", "ref<A>"))
     val impl = erFallible(m, "A.op", "void", "this:ref<A>", "")
     addBlock(impl, "entry").add(IrRetErr("this"))
@@ -237,7 +237,7 @@ private fun errorsVirtualImpl(s: Suite) {
 private fun errorsSecondImpl(s: Suite) {
     val m = IrModule()
     erVirtualModule(m)
-    val b = addClass(m, "B", "")
+    val b = addClass(m, "B")
     b.ifaceImpls.add(erImpl("Op", "op", "B.op", "ref<B>"))
     val impl = addFun(m, "B.op", "void", "this:ref<B>", "")
     addBlock(impl, "entry").add(retVoid())

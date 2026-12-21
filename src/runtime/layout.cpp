@@ -229,11 +229,11 @@ const MethodTable* TypeTable::mt_for(Type t) const {
   const MethodTable* element = mt_for(elem);  // after registering, so recursion terminates
   mt->element_off = element ? element->mt_off : 0;
   if (t.array_kind() == ArrayKind::ReadOnly) {
-    mt->is_abstract = true;  // no object has this type
+    mt->has_no_instances = true;
   } else {
-    // The read-only view is the supertype of both: `is.type` follows `parent`.
+    // The read-only view is the supertype of both: `is.type` follows `supertype_off`.
     const MethodTable* view = mt_for(Type::ref_array(elem, ArrayKind::ReadOnly));
-    mt->parent_off = view ? view->mt_off : 0;
+    mt->supertype_off = view ? view->mt_off : 0;
   }
   return mt;
 }
@@ -382,13 +382,13 @@ std::vector<uint32_t> TypeTable::trait_prefix_fields(const ClassInfo& c, uint32_
   return out;
 }
 
-// A class (or String) type, closed. Parents and interfaces are created first
+// A class (or String) type, closed. Interfaces are created first
 // (recursively), with the exact type arguments; field types only need their kinds.
 const MethodTable* TypeTable::make_class(Type t) const {
   if (t.class_name() == "Any" && t.type_args().empty() && module_.class_index("Any") == kUnresolved) {
     MethodTable* any = make("Any");
     any->kind = ObjectKind::Class;
-    any->is_abstract = true;
+    any->has_no_instances = true;
     any->is_any = true;
     by_type_[t.ref_type] = any;
     return any;
@@ -448,15 +448,14 @@ const MethodTable* TypeTable::make_class(Type t) const {
   ClassLayout l = compute_class_layout(field_types, this, leading);
   if (!l.error.empty()) return fail(l.error);
 
-  if (c.name == kNativePtrName && (!c.fields.empty() || c.is_interface || c.is_abstract ||
+  if (c.name == kNativePtrName && (!c.fields.empty() || c.is_interface ||
                                    c.type_params.size() != 1 || c.is_immortal()))
     return fail("invalid NativePtr layout");
-  if (c.name == kNativeBufferName && (!c.fields.empty() || c.is_interface || c.is_abstract || c.is_generic() || c.is_immortal()))
+  if (c.name == kNativeBufferName && (!c.fields.empty() || c.is_interface || c.is_generic() || c.is_immortal()))
     return fail("invalid NativeBuffer layout");
   MethodTable* mt = make(t.ref_type->name);
   mt->kind = ObjectKind::Class;
   mt->is_interface = c.is_interface;
-  mt->is_abstract = c.is_abstract;
   mt->is_any = c.name == "Any";
   mt->class_index = idx;
   mt->type_args = meta_copy<Type>(args);
@@ -480,7 +479,7 @@ const MethodTable* TypeTable::make_class(Type t) const {
   }
   mt->ref_runs = meta_copy<GcRun>(l.ref_runs);
   mt->field_offsets = meta_copy<uint32_t>(field_offsets);
-  if (!c.is_abstract && module_.num_dispatch_colors != 0) {
+  if (module_.num_dispatch_colors != 0) {
     mt->dispatch_count = module_.num_dispatch_colors;
     mt->dispatch_ids_off = meta_array<uint32_t>(mt->dispatch_count, kNoBodyId).off;
   }
@@ -502,7 +501,7 @@ const MethodTable* TypeTable::make_closure_mt(const MethodTable* fn_mt, std::spa
                                               std::string_view name) const {
   MethodTable* mt = make(name);
   mt->kind = ObjectKind::Closure;
-  mt->parent_off = fn_mt->mt_off;
+  mt->supertype_off = fn_mt->mt_off;
   // One 8-byte slot per capture, several for a struct.
   uint32_t slots = 0;
   std::vector<GcRun> ref_runs;

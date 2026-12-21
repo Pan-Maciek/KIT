@@ -24,12 +24,7 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImageIndex {
     val enumBackings = HashMap<String, String>()
     val outRegions = ArrayList<FnRegionMeta?>()
 
-    // All parts speak one format version, and the result does too (no mixed-version links).
-    val version = if (parts.isEmpty()) kFormatVersion else parts[0].version
     for (part in parts) {
-        if (part.version != version) {
-            return LinkError("cannot link image format versions ${version} and ${part.version}")
-        }
         val regions = part.regions
         // TODO: carry import expectations through partial links (plan §2.2, milestone M5); until
         // then a part that has some cannot be linked, instead of silently losing them.
@@ -109,7 +104,6 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImageIndex {
 
     if (!enumBackings.isEmpty()) try checkEnumBackings(parts, enumBackings)
     val img = ImgImage(
-        version,
         0u,
         0uL,
         true,
@@ -124,7 +118,7 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImageIndex {
         outStructs,
         outFunctions
     )
-    if (version >= kFormatVersionRegions) img.regions = ImgRegions(outRegions, ArrayList<ImgRegionImport>())
+    img.regions = ImgRegions(outRegions, ArrayList<ImgRegionImport>())
     val ix = buildImageIndex(img)
     if (!ix.errors.isEmpty()) return LinkError(ix.errors[0])
     try linkProgram(ix)
@@ -145,8 +139,8 @@ private fun copyClassForLink(c: ImgClass): ImgClass {
         entries.addAll(ii.entries)
         impls.add(ImgIfaceImpl(ii.iface, ii.ifaceArgs, entries))
     }
-    val out = ImgClass(c.name, c.isInterface, c.isAbstract, c.parent, c.superInterfaces, c.fields,
-        methods, c.overrides, impls, c.typeParams, c.parentArgs, c.superInterfaceArgs, c.meta)
+    val out = ImgClass(c.name, c.isInterface, c.superInterfaces, c.fields,
+        methods, impls, c.typeParams, c.superInterfaceArgs, c.meta)
     out.boxOf = c.boxOf
     out.boxField = c.boxField
     out.immortalCount = c.immortalCount

@@ -47,7 +47,7 @@ inline constexpr int32_t kOffAllocTop = offsetof(Heap::AllocState, top);
 inline constexpr int32_t kOffAllocLimit = offsetof(Heap::AllocState, limit);
 inline constexpr int32_t kOffAllocObjects = offsetof(Heap::AllocState, objects_allocated);
 // MethodTable fields named `..Off`, and InterfaceDispatch's, hold 32-bit arena offsets (from JitContext::mt_base).
-inline constexpr int32_t kOffMtParentOff = offsetof(MethodTable, parent_off);
+inline constexpr int32_t kOffMtSupertypeOff = offsetof(MethodTable, supertype_off);
 inline constexpr int32_t kOffMtItablesOff =
     offsetof(MethodTable, itables_fast) + offsetof(MetaSpan<InterfaceDispatch>, off);
 inline constexpr int32_t kOffMtItablesCount =

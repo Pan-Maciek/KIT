@@ -29,7 +29,6 @@ class ImgVMethod(
     var scopedParams = 0u  // see `IrFunction.scopedParams`
 }
 
-class ImgOverride(val cls: String, val name: String, val sig: String, val impl: String)
 
 class ImgIfaceEntry(val name: String, val sig: String, val impl: String)
 
@@ -38,15 +37,11 @@ class ImgIfaceImpl(val iface: String, val ifaceArgs: ArrayList<IrType>, val entr
 class ImgClass(
     val name: String,
     val isInterface: Boolean,
-    val isAbstract: Boolean,
-    val parent: String,
     val superInterfaces: ArrayList<String>,
     val fields: ArrayList<ImgField>,
     val vdecls: ArrayList<ImgVMethod>,
-    val overrides: ArrayList<ImgOverride>,
     val ifaceImpls: ArrayList<ImgIfaceImpl>,
     val typeParams: ArrayList<IrTypeParam>,
-    val parentArgs: ArrayList<IrType>,
     val superInterfaceArgs: ArrayList<ArrayList<IrType>>,
     val meta: IrMeta
 ) {
@@ -73,7 +68,7 @@ class ImgStruct(
     val meta: IrMeta
 ) {
     var packed: IrPackedLayout? = null
-    // The Structs kind byte of a version 36 image (reserved view kinds, scoped structs).
+    // The Structs kind byte of an image (reserved view kinds, scoped structs).
     var kind: RegionStructKind = RegionStructKind.Ordinary
     // A generic struct's parameters (unbounded); its size, alignment and offsets are 0.
     var typeParams = ArrayList<IrTypeParam>()
@@ -150,14 +145,13 @@ class ImageFunction<B>(
     val sources: ArrayList<String>
 ) {
     val isExtern: Boolean = bindingKind != BindingKind.None
-    // The `HasRegions` flag of a version 36 image: the function has a Regions slot.
+    // The `HasRegions` flag of an image: the function has a Regions slot.
     var hasRegions: Boolean = false
     var scopedParams = 0u  // see `IrFunction.scopedParams`
     fun binding(): String = if (bindingName.isEmpty()) name else bindingName
 }
 
 class ImgImage(
-    val version: UInt,
     val flags: UInt,
     val checksum: ULong,
     val checksumOk: Boolean,
@@ -175,7 +169,7 @@ class ImgImage(
     // Untrusted until verified against this exact function table. Linking
     // creates a new image and deliberately leaves these unset.
     var storedEffects: ReadOnlyArray<UByte>? = null
-    // Version 36: the decoded Regions section (null in version 35 images or when none was attached).
+    // The decoded Regions section (null when none was attached).
     var regions: ImgRegions? = null
     var storedCode: ReadOnlyArray<UByte>? = null
 }
@@ -336,7 +330,7 @@ private fun primitiveName(tag: Int): String? {
     return if (kind == TypeKind.Void || primitiveTypeKind(kind.text) != null) kind.text else null
 }
 
-private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
+private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
     val strings = ArrayList<String>()
     val types = ArrayList<IrType>()
     val refs = ArrayList<ImgMethodRef>()
@@ -609,7 +603,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
 
     fun readClasses(sec: ImgSectionEntry): ArrayList<ImgClass> {
         val r = sectionReader(sec, "classes")
-        val n = r.count(42, "class")
+        val n = r.count(30, "class")
         val out = ArrayList<ImgClass>()
         for (i in 0..<n) {
             val name = str(r.u32())
@@ -618,7 +612,6 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
                 corrupt("class '$name': invalid class flags")
             }
             val flags = classFlagsOf(rawFlags)
-            val parent = str(r.u32())
             val siCount = r.count(4, "super-interface")
             val superIfaces = ArrayList<String>()
             for (k in 0..<siCount) superIfaces.add(str(r.u32()))
@@ -652,11 +645,6 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
                 if (vmFlags.has(MethodFlags.ScopedParams)) method.scopedParams = r.u32()
                 vdecls.add(method)
             }
-            val ovCount = r.count(16, "override")
-            val overrides = ArrayList<ImgOverride>()
-            for (k in 0..<ovCount) {
-                overrides.add(ImgOverride(str(r.u32()), str(r.u32()), str(r.u32()), str(r.u32())))
-            }
             val iiCount = r.count(12, "iface impl")
             val ifaceImpls = ArrayList<ImgIfaceImpl>()
             for (k in 0..<iiCount) {
@@ -670,7 +658,6 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
                 ifaceImpls.add(ImgIfaceImpl(iface, ifaceArgs, entries))
             }
             val tps = readTypeParams(r, 0)
-            val parentArgs = readTypeList(r)
             val saCount = r.count(4, "super-interface argument list")
             val superIfaceArgs = ArrayList<ArrayList<IrType>>()
             for (k in 0..<saCount) {
@@ -678,8 +665,8 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
             }
             val meta = readMeta(r)
             val c = ImgClass(
-                name, flags.has(ClassFlags.Interface), flags.has(ClassFlags.Abstract), parent, superIfaces,
-                fields, vdecls, overrides, ifaceImpls, tps, parentArgs, superIfaceArgs, meta
+                name, flags.has(ClassFlags.Interface), superIfaces,
+                fields, vdecls, ifaceImpls, tps, superIfaceArgs, meta
             )
             if (flags.has(ClassFlags.Box)) {
                 c.boxOf = type(r.u32())
@@ -720,11 +707,9 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
             val st = ImgStruct(name, size, align, equalsFn, hashFn, fields, meta)
             st.typeParams = readTypeParams(r, 0)
             st.packed = readPackedLayout(r, name)
-            if (version >= kFormatVersionRegions) {
-                val kind = r.u8()
-                if (kind >= RegionStructKind.entries.size) corrupt("struct '$name': invalid struct kind $kind")
-                st.kind = RegionStructKind.entries[kind]
-            }
+            val kind = r.u8()
+            if (kind >= RegionStructKind.entries.size) corrupt("struct '$name': invalid struct kind $kind")
+            st.kind = RegionStructKind.entries[kind]
             out.add(st)
         }
         r.expectEnd()
@@ -766,9 +751,6 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
             }
             val fnFlags = functionBindingFlagsOf(rawFnFlags)
             val hasRegions = fnFlags.has(FunctionBindingFlags.HasRegions)
-            if (hasRegions && version < kFormatVersionRegions) {
-                corrupt("function '$name': invalid function flags")
-            }
             val bindingKind = decodeBindingKind(fnFlags)
             val fallible = fnFlags.has(FunctionBindingFlags.Fallible)
             val scopedParams = if (fnFlags.has(FunctionBindingFlags.ScopedParams)) r.u32() else 0u
@@ -1086,9 +1068,9 @@ private fun decodeImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): I
     val reserved = h.u32()
     val checksum = h.u64()
 
-    if (!isReadableFormatVersion(version)) {
+    if (version != kFormatVersion) {
         return ImageError(
-            "unsupported image format version $version (this kit reads versions $kFormatVersionLegacy and $kFormatVersion)"
+            "unsupported image format version $version (this kit reads version $kFormatVersion)"
         )
     }
     val checksumOk = checksum == Fnv1a64.hashZeroed(bytes, kChecksumAt, kChecksumAt + 8)
@@ -1132,14 +1114,11 @@ private fun decodeImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): I
         }
     }
     val regionsEntry = known[SectionKind.Regions.ordinal]
-    if (version >= kFormatVersionRegions && regionsEntry == null) {
+    if (regionsEntry == null) {
         return ImageError("corrupt image: missing section kind ${SectionKind.Regions.id()}")
     }
-    if (version < kFormatVersionRegions && regionsEntry != null) {
-        return ImageError("corrupt image: regions section in a version $version image")
-    }
 
-    val loader = ImgLoader(bytes, version)
+    val loader = ImgLoader(bytes)
     loader.readStrings(known[SectionKind.Strings.ordinal]!!)
     loader.readTypes(known[SectionKind.Types.ordinal]!!)
     loader.readRefs(known[SectionKind.Refs.ordinal]!!)
@@ -1150,7 +1129,7 @@ private fun decodeImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): I
     val functions = loader.readFunctions(known[SectionKind.Functions.ordinal]!!)
 
     val img = ImgImage(
-        version, flags, checksum, checksumOk, sections,
+        flags, checksum, checksumOk, sections,
         loader.strings, loader.types, loader.refs, modules,
         globals, loader.entry, classes, structs, functions
     )

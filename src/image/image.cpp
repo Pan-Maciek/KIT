@@ -268,7 +268,6 @@ bool valid_class_name(std::string_view s) { return !is_reserved_type_name(s) && 
 
 class Loader {
  public:
-  uint32_t version = kFormatVersion;
   std::vector<std::string> strings;
   std::vector<Type> types;
   std::vector<CallInfo> refs;  // MethodRef table: callee, method and signature only
@@ -451,16 +450,12 @@ class Loader {
 
   std::vector<ClassInfo> read_classes(std::span<const uint8_t> data) {
     Reader r(data, "classes");
-    std::vector<ClassInfo> classes(r.count(42, "class"));
+    std::vector<ClassInfo> classes(r.count(30, "class"));
     for (ClassInfo& c : classes) {
       c.name = str(r.u32());
       uint8_t flags = r.u8();
-      if (flags & ~15u) corrupt(std::format("class '{}': invalid class flags", c.name));
+      if (flags & ~7u) corrupt(std::format("class '{}': invalid class flags", c.name));
       c.is_interface = (flags & 1u) != 0;
-      c.is_abstract = (flags & 2u) != 0;
-      // Class inheritance was removed (stage 2E-2): images still carry the (empty) superclass name, the overrides and
-      // the superclass's type arguments, so that the format stays readable.
-      if (!str(r.u32()).empty()) corrupt(std::format("class '{}': a class cannot have a superclass", c.name));
       c.super_interfaces.resize(r.count(4, "super-interface"));
       for (std::string& si : c.super_interfaces) si = str(r.u32());
       c.fields.resize(r.count(9, "field"));
@@ -487,7 +482,6 @@ class Loader {
         vm.fallible = (vm_flags & 1u) != 0;
         if (vm_flags & 2u) r.u32();  // the `scoped` parameters matter to the Kit verifier only
       }
-      if (r.count(16, "override") != 0) corrupt(std::format("class '{}': a class cannot override methods", c.name));
       c.iface_impls.resize(r.count(12, "iface impl"));
       for (IfaceImplInfo& ii : c.iface_impls) {
         ii.iface = str(r.u32());
@@ -500,17 +494,16 @@ class Loader {
         }
       }
       c.type_params = read_type_params(r);
-      if (!read_types(r).empty()) corrupt(std::format("class '{}': a class cannot have a superclass", c.name));
       c.super_interface_args.resize(r.count(4, "super-interface argument list"));
       for (std::vector<Type>& sa : c.super_interface_args) sa = read_types(r);
       c.meta = read_meta(r);
-      if (flags & 4u) {  // a box: the value type it holds and the field holding it
+      if (flags & 2u) {  // a box: the value type it holds and the field holding it
         c.box_of = type(r.u32());
         c.box_field = str(r.u32());
         if (c.box_of.is_void() || c.box_of.width != 0 || c.box_of.nullable || c.box_of.is_ref() || c.box_of.is_param() || c.box_of.is_byref())
           corrupt(std::format("class '{}': a box must hold a struct or primitive", c.name));
       }
-      if (flags & 8u) {  // immortal: the number of instances and the initializer ("" for none)
+      if (flags & 4u) {  // immortal: the number of instances and the initializer ("" for none)
         c.immortal_count = r.u32();
         c.immortal_init = str(r.u32());
         if (c.immortal_count == 0 || c.immortal_count > kMaxImmortal)
@@ -561,10 +554,8 @@ class Loader {
       st.meta = read_meta(r);
       st.type_params = read_type_params(r);
       st.packed = read_packed_layout(r, st.name);
-      if (version >= kFormatVersionRegions) {
-        // Scoped and view structs matter to the Kit verifier only.
-        if (r.u8() > 4) corrupt(std::format("struct '{}': invalid struct kind", st.name));
-      }
+      // Scoped and view structs matter to the Kit verifier only.
+      if (r.u8() > 4) corrupt(std::format("struct '{}': invalid struct kind", st.name));
     }
     expect_end(r);
     return structs;
@@ -579,8 +570,7 @@ class Loader {
       uint32_t num_params = r.u32();
       uint8_t fn_flags = r.u8();
       // bit 3: HasRegions, bit 4: a mask of `scoped` parameters follows
-      const uint8_t known_flags = version >= kFormatVersionRegions ? 31u : 7u;
-      if (fn_flags & ~known_flags) corrupt(std::format("function '{}': invalid function flags", fn.name));
+      if (fn_flags & ~31u) corrupt(std::format("function '{}': invalid function flags", fn.name));
       fn.binding_kind = static_cast<BindingKind>(fn_flags & 5u);
       fn.fallible = (fn_flags & 2u) != 0;
       if (fn_flags & 16u) r.u32();  // only the Kit verifier reads the mask
@@ -830,8 +820,8 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
   uint32_t reserved = h.u32();
   uint64_t checksum = h.u64();
   if (!is_readable_version(version))
-    return std::unexpected(std::format("unsupported image format version {} (this kit reads versions {} and {})",
-                                       version, kFormatVersionLegacy, kFormatVersion));
+    return std::unexpected(std::format("unsupported image format version {} (this kit reads version {})",
+                                       version, kFormatVersion));
   if (options.verify_checksum && checksum != image_checksum(bytes))
     return std::unexpected("corrupt image: checksum mismatch");
   if ((flags & ~kFlagPart) != 0 || reserved != 0) return std::unexpected("corrupt image: unknown header flags");
@@ -860,7 +850,6 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
   Module m;
   try {
     Loader l;
-    l.version = version;
     l.read_strings(*known[static_cast<uint32_t>(SectionKind::Strings)]);
     l.read_types(*known[static_cast<uint32_t>(SectionKind::Types)]);
     l.read_refs(*known[static_cast<uint32_t>(SectionKind::Refs)]);

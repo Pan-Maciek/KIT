@@ -62,25 +62,25 @@ private fun block(f: IrFunction, label: String): IrBlock {
 private fun fallibleModule(): IrModule {
     val m = IrModule()
 
-    val operator = IrClass("Operator", true, false, null)
+    val operator = IrClass("Operator", true)
     val op = IrVMethod("op", sigOf("i32").parts, IrTypes.parse("i32"), null)
     op.fallible = true
     operator.vdecls.add(op)
     m.classes.add(operator)
 
-    val a = IrClass("A", false, false, null)
+    val a = IrClass("A", false)
     val opImplEntry = IrIfaceImpl(qual("Operator"))
     opImplEntry.entries.add(IrIfaceEntry("op", sigOf("i32"), IrDeclTarget(qual("A.op"), sigOf("ref<A>; i32"))))
     a.ifaceImpls.add(opImplEntry)
     m.classes.add(a)
 
-    val iface = IrClass("I", true, false, null)
+    val iface = IrClass("I", true)
     val get = IrVMethod("get", ArrayList<IrType>(), IrTypes.parse("i32"), null)
     get.fallible = true
     iface.vdecls.add(get)
     m.classes.add(iface)
 
-    val b = IrClass("B", false, false, null)
+    val b = IrClass("B", false)
     val impl = IrIfaceImpl(qual("I"))
     impl.entries.add(IrIfaceEntry("get", sigOf(""), IrDeclTarget(qual("B.get"), sigOf("ref<B>"))))
     b.ifaceImpls.add(impl)

@@ -40,7 +40,7 @@ private class OverloadMatcher(val checker: Checker, val own: ArrayList<TypeParam
             // An error set that mentions an error parameter takes any error set.
             if (mentionsErrors(pattern, own)) return isErrorType(a)
             val ac = checker.classOf(a) ?: return false
-            for (s in checker.members.superClasses(ac)) {
+            for (s in checker.members.selfAndTraits(ac)) {
                 if (sameDefinition(pattern.cls, s)) return matchTypes(pattern.cls.typeArgs, s.typeArgs)
             }
             return false

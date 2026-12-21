@@ -89,8 +89,6 @@ fun buildImageIndex(img: ImgImage): ImageIndex {
         // Classes are concrete and final: no superclass, no overrides, and no methods of their own (a trait declares
         // them, a class implements them with `iface` entries).
         val kindName = if (c.isInterface) "interface" else "class"
-        if (!c.parent.isEmpty() || !c.parentArgs.isEmpty()) ix.errors.add("$kindName '${c.name}' cannot have a superclass ('${c.parent}'); use traits")
-        if (!c.overrides.isEmpty()) ix.errors.add("$kindName '${c.name}' cannot have overrides")
         if (!c.isInterface && !c.vdecls.isEmpty()) ix.errors.add("class '${c.name}' cannot declare virtual methods; only a trait can")
         if (c.isInterface) addDeclaredSlots(ix, ci)
     }

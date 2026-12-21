@@ -38,7 +38,7 @@ fun verifyImageRegions(img: ImgImage, meta: RegionProgramMeta): ArrayList<String
 internal fun verifyImageRegionsForTest(img: ImgImage, meta: RegionProgramMeta): ArrayList<String> =
     verifyImageRegionsContext(buildImageIndex(img), meta, true).errors
 
-// The metadata a version 36 image carries: its decoded Regions section and struct kinds.
+// The metadata an image carries: its decoded Regions section and struct kinds.
 internal fun regionProgramMetaOf(img: ImgImage): RegionProgramMeta {
     val regions = img.regions
     val list = ArrayList<FnRegionMeta?>()
@@ -54,7 +54,7 @@ internal fun regionProgramMetaOf(img: ImgImage): RegionProgramMeta {
     return meta
 }
 
-// Region checks for an image of version 36, after `verifyImageInto`. Module parts carry no records
+// Region checks for an image, after `verifyImageInto`. Module parts carry no records
 // until they are linked, so a part without any is not checked here.
 internal fun verifyImageRegionsStored(vc: VerifyContext) {
     if ((vc.img.flags and kFlagPart) != 0u && !hasRegionRecords(vc.img)) return

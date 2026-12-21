@@ -27,7 +27,7 @@ private fun widthsValid(s: Suite) {
     st.fields.add(IrStructField("a", ty("u3"), 0))
     st.fields.add(IrStructField("b", ty("i13"), 2))
     m.structs.add(st)
-    addClass(m, "C", "")
+    addClass(m, "C")
     addField(m.classes[0], "f", "u33")
     addField(m.classes[0], "o", "i5?")
     m.globals.add(IrGlobal("g", ty("u9"), null))
@@ -112,7 +112,7 @@ private fun widthsSignatures(s: Suite) {
 
 private fun widthsStorage(s: Suite) {
     val m = IrModule()
-    val c = addClass(m, "C", "")
+    val c = addClass(m, "C")
     addField(c, "f", "u3")
     val e = addBlock(addFun(m, "f", "void", "c:ref<C>; y:u4; z:u32", ""), "entry")
     e.add(fieldStore("field.store.u8", "c", "C", "f", "y"))
@@ -137,7 +137,7 @@ private fun widthsStorage(s: Suite) {
 
 private fun widthsGenericAndArray(s: Suite) {
     val m = IrModule()
-    val box = addClass(m, "Box", "")
+    val box = addClass(m, "Box")
     box.typeParams.add(IrTypeParam("T", null, false))
     addBlock(addFun(m, "f", "void", "x:ref<Box<u3>>", ""), "entry").add(retVoid())
     s.rejects("widths.typeArgument", "load: corrupt image: types: invalid type argument", m)
@@ -147,7 +147,7 @@ private fun widthsGenericAndArray(s: Suite) {
     s.rejects("widths.arrayElement", "load: corrupt image: types: invalid array element type", a)
 
     val n = IrModule()
-    val b = addClass(n, "Box", "")
+    val b = addClass(n, "Box")
     b.typeParams.add(IrTypeParam("T", null, false))
     addBlock(addFun(n, "f", "void", "x:ref<Box<ref<fn<(u3) -> void>>>>", ""), "entry").add(retVoid())
     s.rejects("widths.nestedTypeArgument", "types: invalid type argument", n)
@@ -157,7 +157,7 @@ private fun widthsBoxAndTypeOps(s: Suite) {
     val m = IrModule()
     val any = addInterface(m, "Any")
     any.typeParams.clear()
-    val box = addClass(m, "UInt3.__box", "")
+    val box = addClass(m, "UInt3.__box")
     addField(box, "value", "u3")
     box.boxOf = ty("u3")
     box.boxField = "value"

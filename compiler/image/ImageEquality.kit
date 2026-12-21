@@ -21,7 +21,7 @@ private fun imgTypeParamsEquals(a: ArrayList<IrTypeParam>, b: ArrayList<IrTypePa
 }
 
 internal fun imgClassEquals(a: ImgClass, b: ImgClass): Boolean {
-    if (a.name != b.name || a.isInterface != b.isInterface || a.isAbstract != b.isAbstract || a.parent != b.parent) {
+    if (a.name != b.name || a.isInterface != b.isInterface) {
         return false
     }
     if (a.superInterfaces != b.superInterfaces) return false
@@ -48,12 +48,6 @@ internal fun imgClassEquals(a: ImgClass, b: ImgClass): Boolean {
             return false
         }
     }
-    if (a.overrides.size() != b.overrides.size()) return false
-    for (i in 0..<a.overrides.size()) {
-        val x = a.overrides[i]
-        val y = b.overrides[i]
-        if (x.cls != y.cls || x.name != y.name || x.sig != y.sig || x.impl != y.impl) return false
-    }
     if (a.ifaceImpls.size() != b.ifaceImpls.size()) return false
     for (i in 0..<a.ifaceImpls.size()) {
         val x = a.ifaceImpls[i]
@@ -68,7 +62,6 @@ internal fun imgClassEquals(a: ImgClass, b: ImgClass): Boolean {
         }
     }
     if (!imgTypeParamsEquals(a.typeParams, b.typeParams)) return false
-    if (a.parentArgs != b.parentArgs) return false
     if (a.superInterfaceArgs != b.superInterfaceArgs) return false
     return imgMetaEquals(a.meta, b.meta)
 }

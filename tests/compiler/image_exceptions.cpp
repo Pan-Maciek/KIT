@@ -36,8 +36,8 @@ private fun labelled(f: IrFunction, label: String): IrBlock {
 
 private fun throwingModule(): IrModule {
     val m = IrModule()
-    m.classes.add(IrClass("Exception", true, false, null))
-    val boom = IrClass("Boom", false, false, null)
+    m.classes.add(IrClass("Exception", true))
+    val boom = IrClass("Boom", false)
     boom.fields.add(IrField("code", IrTypes.parse("i32"), false))
     boom.ifaceImpls.add(IrIfaceImpl(IrQualName.simple("Exception")))
     m.classes.add(boom)

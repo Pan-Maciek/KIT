@@ -452,7 +452,7 @@ struct IfaceImplInfo {
   bool operator==(const IfaceImplInfo&) const = default;
 };
 
-// A class or interface (trait) declaration. A class is concrete and has no superclass. Field *layout* (offsets,
+// A class or interface (trait) declaration. There is no inheritance between classes. Field *layout* (offsets,
 // padding) is not part of the IR; the runtime computes it (src/runtime/layout.h).
 //
 // Generic classes (`class Box<T>`) list their type parameters; field, vtable
@@ -466,7 +466,6 @@ struct ClassInfo {
   std::string name;
   std::vector<FieldInfo> fields;                 // own fields
   bool is_interface = false;
-  bool is_abstract = false;
   std::vector<std::string> super_interfaces = {}; // interfaces extended by an interface
   std::vector<uint32_t> super_interface_indices = {};
   std::vector<std::vector<Type>> super_interface_args = {};  // per super-interface (empty or one per its params)
@@ -500,9 +499,8 @@ struct ClassInfo {
   // ref<Name<T, U>> (non-null) in its own context.
   std::vector<Type> param_types() const;
   Type self_type() const;
-  // The slot named `name`; `sig` ("" = any) is the open signature (signature_suffix) of its declaration, the most
-  // derived one if several declaring classes use it. kUnresolved if missing or, without `sig`, if several slots share
-  // the name.
+  // The slot named `name`; `sig` ("" = any) is the open signature (signature_suffix) of its declaration.
+  // kUnresolved if missing or, without `sig`, if several slots share the name.
   uint32_t vmethod_index(std::string_view name, std::string_view sig = {}) const;
   bool operator==(const ClassInfo&) const = default;
 };

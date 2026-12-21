@@ -139,7 +139,7 @@ void JitImpl::analyze_interfaces() {
   std::vector<bool> seen(m.classes.size());
   for (uint32_t cls = 0; cls < m.classes.size(); ++cls) {
     const ClassInfo& c = m.classes[cls];
-    if (c.is_interface || c.is_abstract) continue;
+    if (c.is_interface) continue;
     for (const IfaceImplInfo& ii : c.iface_impls) {
       if (ii.iface_index >= m.classes.size()) continue;
       const ClassInfo& iface = m.classes[ii.iface_index];
@@ -186,7 +186,7 @@ uint32_t JitImpl::exact_receiver_class(const FnBody& b, std::size_t call_index) 
     const uint32_t cls = vm.module_.class_index(t.class_name());
     if (cls != kUnresolved) {
       const auto& c = vm.module_.classes[cls];
-      if (!c.is_interface && !c.is_abstract && !c.is_generic()) return cls;
+      if (!c.is_interface && !c.is_generic()) return cls;
     }
   }
   return ci.callee_index < sole_implementor.size() ? sole_implementor[ci.callee_index] : kUnresolved;

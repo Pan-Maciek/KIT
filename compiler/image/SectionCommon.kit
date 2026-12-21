@@ -12,7 +12,6 @@ val kNoBound: UInt = 4294967295u
 // keep them stable when changing the format (docs/internals/image.md).
 enum flags ClassFlags : Byte {
     Interface,
-    Abstract,
     Box,
     Immortal;
 
@@ -22,7 +21,7 @@ enum flags ClassFlags : Byte {
 }
 internal val noClassFlags = 0 as ClassFlags
 internal val allClassFlags =
-    ClassFlags.Interface or ClassFlags.Abstract or ClassFlags.Box or ClassFlags.Immortal
+    ClassFlags.Interface or ClassFlags.Box or ClassFlags.Immortal
 internal fun classFlagsOf(raw: Int): ClassFlags = raw as ClassFlags
 internal fun hasUnknownClassFlags(raw: Int): Boolean = (raw and allClassFlags.code().inv()) != 0
 

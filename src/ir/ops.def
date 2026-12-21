@@ -226,10 +226,6 @@ ONE(F64ToU64,  "f64.to.u64", Convert,     F64,   Unary, U64,  F64, Void, Void)  
 
 // --- calls & control flow --------------------------------------------------
 ONE(Call,      "call", None,        Void,  Call, Void, Void, Void, Void)
-// Retired by stage 2E-2 of docs/design/traits-and-composition.md: `call.virt` and `call.virt.try` dispatched through a
-// class vtable. The slots stay so that the opcode numbers of existing images (bootstrap/kit.kimg) do not move; the
-// opcodes are internal (is_internal_op), so images, IR text and verified modules never contain them.
-ONE(RetiredCallVirt, "retired.call.virt", None, Void, Effect, Void, Void, Void, Void)
 ONE(CallIface, "call.iface", None,        Void,  Call, Void, Void, Void, Void)
 ONE(Jmp,       "jmp", None,        Void,  Jmp,  Void, Void, Void, Void)
 ONE(Br,        "br", None,        Void,  Br,   Void, Bool, Void, Void)
@@ -429,7 +425,6 @@ ONE(OptUnwrap, "opt.unwrap",  None, Void, Unary, Void, Void, Void, Void)  // %v 
 // defined) and the error block and register (the only path on which %err is defined).
 ONE(RetErr,         "ret.err",          None, Void, Ret,         Void, Void, Void, Void)
 ONE(CallTry,        "call.try",         None, Void, Call,        Void, Void, Void, Void)
-ONE(RetiredCallVirtTry, "retired.call.virt.try", None, Void, Effect, Void, Void, Void, Void)  // see RetiredCallVirt
 ONE(CallIfaceTry,   "call.iface.try",   None, Void, Call,        Void, Void, Void, Void)
 ONE(ClosureCallTry, "closure.call.try", None, Void, ClosureCall, Void, Ref,  Void, Void)
 // throw %ex unwinds to the innermost handler (Function::handlers, of this or a calling function) whose block range

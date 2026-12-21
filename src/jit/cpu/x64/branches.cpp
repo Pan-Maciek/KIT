@@ -39,10 +39,10 @@ void BodyCompiler::emit_subtype_check(const Gp& obj, uint32_t type_op, Label fai
     return;
   }
   // Closures and read-only array views are matched by their direct subtypes.
-  if (target->kind == ObjectKind::Closure || (target->kind == ObjectKind::Array && target->is_abstract)) {
+  if (target->kind == ObjectKind::Closure || (target->kind == ObjectKind::Array && target->has_no_instances)) {
     emit_runtime_ptr(x86::rax, RelocKind::TypeOpMtOff, type_op);
     load_mt(x86::rdx, obj);
-    a_.cmp(x86::dword_ptr(x86::rdx, kOffMtParentOff), x86::eax);
+    a_.cmp(x86::dword_ptr(x86::rdx, kOffMtSupertypeOff), x86::eax);
     a_.jne(fail_lbl);
     return;
   }

@@ -1,7 +1,6 @@
 // The Classes section (docs/internals/image.md). A class or interface is
-// written as `{name, flags, parent, super interfaces, fields, virtual
-// declarations, overrides, interface implementations, type parameters, parent
-// arguments, per-super-interface arguments, meta}`, then for a box (flag 4)
+// written as `{name, flags, super interfaces, fields, virtual
+// declarations, interface implementations, type parameters, per-super-interface arguments, meta}`, then for a box (flag 4)
 // `{type boxed, str field}`, then for an immortal class (flag 8) `{u32 count, str init}`.
 //
 // Parent and super-interface *names* are the base names without arguments; the
@@ -28,11 +27,6 @@ internal fun imageClass(c: IrClass): ImgClass {
         method.scopedParams = v.scopedParams
         methods.add(method)
     }
-    val overrides = ArrayList<ImgOverride>()
-    for (o in c.overrides) {
-        overrides.add(ImgOverride(o.cls, o.name, o.sig.render(),
-            o.impl?.render() ?: ""))
-    }
     val impls = ArrayList<ImgIfaceImpl>()
     for (ii in c.ifaceImpls) {
         val entries = ArrayList<ImgIfaceEntry>()
@@ -42,8 +36,8 @@ internal fun imageClass(c: IrClass): ImgClass {
         }
         impls.add(ImgIfaceImpl(ii.iface.base, ii.iface.args, entries))
     }
-    val out = ImgClass(c.name, c.isInterface, c.isAbstract, c.parent?.base ?: "", supers, fields,
-        methods, overrides, impls, c.typeParams, c.parent?.args ?: ArrayList<IrType>(), superArgs, c.meta)
+    val out = ImgClass(c.name, c.isInterface, supers, fields,
+        methods, impls, c.typeParams, superArgs, c.meta)
     out.boxOf = c.boxOf
     out.boxField = c.boxField
     out.immortalCount = c.immortalCount
@@ -55,13 +49,11 @@ internal fun writeClass(sink: ByteSink, tables: Tables, c: ImgClass) {
     sink.u32(tables.str(c.name))
     var flags = noClassFlags
     if (c.isInterface) flags = flags or ClassFlags.Interface
-    else if (c.isAbstract) flags = flags or ClassFlags.Abstract
     val boxOf = c.boxOf
     if (boxOf != null) flags = flags or ClassFlags.Box
     if (c.immortalCount > 0) flags = flags or ClassFlags.Immortal
     sink.u8(flags.code())
 
-    sink.u32(tables.str(c.parent))
     sink.u32(c.superInterfaces.size().toUInt())
     for (si in c.superInterfaces) sink.u32(tables.str(si))
 
@@ -87,13 +79,6 @@ internal fun writeClass(sink: ByteSink, tables: Tables, c: ImgClass) {
         if (v.scopedParams != 0u) sink.u32(v.scopedParams)
     }
 
-    sink.u32(c.overrides.size().toUInt())
-    for (ov in c.overrides) {
-        sink.u32(tables.str(ov.cls))
-        sink.u32(tables.str(ov.name))
-        sink.u32(tables.str(ov.sig))
-        sink.u32(tables.str(ov.impl))
-    }
 
     sink.u32(c.ifaceImpls.size().toUInt())
     for (ii in c.ifaceImpls) {
@@ -108,7 +93,6 @@ internal fun writeClass(sink: ByteSink, tables: Tables, c: ImgClass) {
     }
 
     writeTypeParams(sink, tables, c.typeParams)
-    writeTypes(sink, tables, c.parentArgs)
     sink.u32(c.superInterfaceArgs.size().toUInt())
     for (sa in c.superInterfaceArgs) writeTypes(sink, tables, sa)
     writeMeta(sink, tables, c.meta)

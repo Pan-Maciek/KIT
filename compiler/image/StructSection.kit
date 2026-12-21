@@ -17,8 +17,7 @@ internal fun imageStruct(s: IrStruct): ImgStruct {
     return out
 }
 
-// `withKind`: a version 36 record ends with its kind byte.
-internal fun writeStruct(sink: ByteSink, tables: Tables, s: ImgStruct, withKind: Boolean) {
+internal fun writeStruct(sink: ByteSink, tables: Tables, s: ImgStruct) {
     sink.u32(tables.str(s.name))
     sink.u32(s.size)
     sink.u32(s.align)
@@ -34,7 +33,7 @@ internal fun writeStruct(sink: ByteSink, tables: Tables, s: ImgStruct, withKind:
     writeMeta(sink, tables, s.meta)
     writeTypeParams(sink, tables, s.typeParams)
     writePackedLayout(sink, tables, s.packed)
-    if (withKind) sink.u8(s.kind.ordinal)
+    sink.u8(s.kind.ordinal)
 }
 
 internal fun writePackedLayout(sink: ByteSink, tables: Tables, layout: IrPackedLayout?) {

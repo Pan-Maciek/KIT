@@ -12,16 +12,16 @@ internal fun verifyImageContext(img: ImgImage): VerifyContext =
 internal fun verifyImageContext(index: ImageIndex): VerifyContext {
     val vc = VerifyContext(index.img, index)
     verifyImageInto(vc)
-    // Version 36 images carry region metadata; check it once the rest of the image is sound.
-    if (vc.errors.isEmpty() && index.img.version >= kFormatVersionRegions) verifyImageRegionsStored(vc)
+    // Check the region metadata once the rest of the image is sound.
+    if (vc.errors.isEmpty()) verifyImageRegionsStored(vc)
     return vc
 }
 
-// Like `verifyImageContext`, for a freshly linked program: a version 36 image without region
+// Like `verifyImageContext`, for a freshly linked program: an image without region
 // records gets them inferred, which changes the image.
 internal fun verifyLinkedImageContext(index: ImageIndex): VerifyContext {
     val img = index.img
-    if (img.version < kFormatVersionRegions || (img.flags and kFlagPart) != 0u || hasRegionRecords(img)) {
+    if ((img.flags and kFlagPart) != 0u || hasRegionRecords(img)) {
         return verifyImageContext(index)
     }
     val vc = VerifyContext(img, index)
@@ -645,7 +645,7 @@ private fun verifyBox(vc: VerifyContext, c: ImgClass, bo: IrType, structNames: H
                 )
         }
     }
-    if (c.isInterface || c.isAbstract || !generic && !c.typeParams.isEmpty()) {
+    if (c.isInterface || !generic && !c.typeParams.isEmpty()) {
         vc.error("$what must be a ${if (generic) "" else "non-generic "}concrete class")
     }
     // std's ValueType, module-qualified once linked; Any is never qualified.
@@ -657,9 +657,9 @@ private fun verifyBox(vc: VerifyContext, c: ImgClass, bo: IrType, structNames: H
         if (ii.iface == "Any") hasAny = true
     }
     val traitsOk = if (isStruct) hasValueType && hasAny else hasAny
-    if (!c.parent.isEmpty() || !c.parentArgs.isEmpty() || !traitsOk) {
+    if (!traitsOk) {
         vc.error(
-            "$what must implement ${if (isStruct) "ValueType and Any" else "Any"} and have no superclass"
+            "$what must implement ${if (isStruct) "ValueType and Any" else "Any"}"
         )
     }
     if (c.fields.size() != 1 || c.fields[0].name != c.boxField || c.fields[0].readonly ||
@@ -677,8 +677,8 @@ private fun inlineFieldCount(c: ImgClass): Int {
 // An inline array (docs/design/inline-fields.md) is a non-null `Array` or `ImmutableArray` of a primitive element,
 // the tail of an exact class that is not generic: nothing else could size or lay out the object.
 private fun verifyInlineField(vc: VerifyContext, c: ImgClass, f: ImgField, what: String) {
-    if (c.isInterface || c.isAbstract)
-        vc.error("$what: an interface or abstract class cannot have an inline array")
+    if (c.isInterface)
+        vc.error("$what: an interface cannot have an inline array")
     if (!c.typeParams.isEmpty()) vc.error("$what: a generic class cannot have an inline array")
     val t = f.type
     if (!isIrArray(t) || t.isNullable() || irArrayKind(t) == ArrayKind.ReadOnly) {
@@ -709,7 +709,7 @@ private fun verifyInlineField(vc: VerifyContext, c: ImgClass, f: ImgField, what:
 // initializer takes the instance (one) or the immutable array of the instances (several).
 private fun verifyImmortalClass(vc: VerifyContext, c: ImgClass) {
     val what = "immortal class '${c.name}'"
-    if (c.isInterface || c.isAbstract) vc.error("$what must be a concrete class")
+    if (c.isInterface) vc.error("$what must be a concrete class")
     if (!c.typeParams.isEmpty()) vc.error("$what cannot be generic")
     if (c.boxOf != null) vc.error("$what cannot be a box")
     if (inlineFieldCount(c) > 0) vc.error("$what cannot have an inline array")
@@ -853,7 +853,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
             val slot = ifaceInfo.vtable[j].method
             val label = "class '${c.name}' iface '${ii.iface}.${slot.name}'"
             if (ii.impls[j].isEmpty()) {
-                if (!c.isAbstract) vc.error("$label is unimplemented on concrete class")
+                vc.error("$label is unimplemented")
             } else {
                 val fnIdx = if (j < ii.implIndices.size()) ii.implIndices[j] else -1
                 var view = imageMethodView(
@@ -896,9 +896,9 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         for (vm in c.vdecls) if (vm.fallible) vc.error("method 'Any.${vm.name}' cannot be fallible")
     }
     if (c.name == "String") {
-        if (c.isInterface || c.isAbstract || !c.parent.isEmpty() || !c.typeParams.isEmpty()) {
+        if (c.isInterface || !c.typeParams.isEmpty()) {
             vc.error(
-                "class 'String' cannot be an interface, abstract, generic, or have a superclass"
+                "class 'String' cannot be an interface or generic"
             )
         }
         // The one layout the runtime knows (StringObject): the immutable bytes inline in the object, no other field.

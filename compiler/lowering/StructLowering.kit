@@ -203,7 +203,7 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
     val box = name.render()
     val boxBase = name.base
     val boxRef = IrRefType(IrNamed.of(name, false), false)
-    val ic = IrClass(boxBase, false, false, null)
+    val ic = IrClass(boxBase, false)
     val anyImpl = IrIfaceImpl(LowerNames.ofClass(any))
     ic.typeParams = irTypeParams(c.typeParams, 0)
     ic.meta = IrMeta(classVisibility(c), GeneratedKind.StructBox, c.irBase(), "")
@@ -275,7 +275,7 @@ internal fun primitiveBox(program: Program, c: ClassSym, out: ArrayList<IrFuncti
     val self = irTypeOf(c.type)
     val box = LowerNames.box(c.type).base
     val boxRef = IrRefType(IrNamed(box, false), false)
-    val ic = IrClass(box, false, false, null)
+    val ic = IrClass(box, false)
     val anyImpl = IrIfaceImpl(LowerNames.ofClass(top))
     ic.meta = IrMeta(Visibility.Internal, GeneratedKind.StructBox, c.name, "")
     ic.fields.add(IrField("value", self, false))

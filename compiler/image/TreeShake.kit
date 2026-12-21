@@ -57,7 +57,6 @@ private class LiveFunctions(val img: ImgImage) {
         for (c in img.classes) {
             mark(c.immortalInit)
             for (v in c.vdecls) addTarget(c.name, v.name, v.impl)
-            for (ov in c.overrides) mark(ov.impl)
             for (ii in c.ifaceImpls) {
                 for (e in ii.entries) addTarget(ii.iface, e.name, e.impl)
             }

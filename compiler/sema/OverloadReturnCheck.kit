@@ -94,7 +94,7 @@ class OverloadReturnCheck(val checker: Checker, val overloads: OverloadResolutio
         out.add(shapeText(ret, hole))
         val c = checker.classOf(tc.nonNull(ret))
         if (c != null) {
-            for (s in checker.members.superClasses(c)) {
+            for (s in checker.members.selfAndTraits(c)) {
                 if (s === c || s === prog.anyClass) continue
                 out.add(shapeText(if (ret.nullable) tc.nullable(s.type) else s.type, hole))
             }

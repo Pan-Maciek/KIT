@@ -124,10 +124,9 @@ Run `build/kit_tests front_overload` and `build/kit test tests/data/overloading/
 
 Design and rationale: [traits and composition](design/traits-and-composition.md). Traits are the only way to share
 behavior; classes have no inheritance. An IR `interface` is the lowering of a trait. Only it has `vdecls`, and
-`link_dispatch` colors its slots (`call.iface` is one indexed load). `MethodTable::parent_off` remains only for closures
-and arrays. The retired `call.virt`/`call.virt.try` opcode slots stay as `retired.*` so image opcode numbers do not move;
-the reader rejects them, and a class with a parent, overrides or virtual declarations is `corrupt` (the verifier checks
-this too: [VerifyModule.kit](../compiler/verify/VerifyModule.kit)). Hand-written KIR/JIT tests use `interface` +
+`link_dispatch` colors its slots (`call.iface` is one indexed load). `MethodTable::supertype_off` serves closures
+and arrays only. An image cannot express a superclass or an override, and the verifier rejects a class that declares
+virtual methods ([VerifyModule.kit](../compiler/verify/VerifyModule.kit)). Hand-written KIR/JIT tests use `interface` +
 `iface`/`implement` + `call.iface`.
 `trait` and `sealed trait` are parsed by `parseTrait` ([ParserClass.kit](../compiler/syntax/ParserClass.kit));
 `protected` is a modifier ([ParserModifiers.kit](../compiler/syntax/ParserModifiers.kit)). A `val`/`var` trait parameter

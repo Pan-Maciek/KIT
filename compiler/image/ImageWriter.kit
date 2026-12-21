@@ -16,17 +16,8 @@ import kit.collection.*
 
 import kit.core.*
 
-// The version new compilations write. Reserve version 1 for the stable format. Version 36 added
-// the Structs kind byte, the `HasRegions` function flag and the Regions section
-// (docs/internals/image.md).
-internal val kFormatVersion: UInt = 36u
-internal val kFormatVersionRegions: UInt = 36u
-// TODO: version 35 is read (and re-encoded as itself) only so that the bootstrap seed of that
-// version keeps working; remove it and the `version >= kFormatVersionRegions` branches once the
-// promoted seed writes version 36.
-internal val kFormatVersionLegacy: UInt = 35u
-internal fun isReadableFormatVersion(version: UInt): Boolean =
-    version == kFormatVersion || version == kFormatVersionLegacy
+// The version this compiler writes and the only one it reads. Reserve version 1 for the stable format.
+internal val kFormatVersion: UInt = 37u
 internal val kHeaderSize = 32
 internal val kSectionEntrySize = 24
 internal val kChecksumAt = 24
@@ -70,18 +61,14 @@ fun encodeImage(
     code: ReadOnlyArray<UByte>?,
     resources: ArrayList<ImgResource>?
 ): ImmutableArray<UByte> {
-    val version = img.version
-    if (!isReadableFormatVersion(version)) panic("cannot encode image format version $version")
-    val withRegions = version >= kFormatVersionRegions
-    if (!withRegions) checkNoRegionsBefore36(img)
     val tables = Tables(part)
     val globals = globalsSection(img.globals, img.entry, tables, { g -> g })
     val classes = section(img.classes, { sink, c -> writeClass(sink, tables, c) })
     val functions = section(img.functions, { sink, fn -> writeImgFunction(sink, tables, fn) })
-    val structs = section(img.structs, { sink, s -> writeStruct(sink, tables, s, withRegions) })
+    val structs = section(img.structs, { sink, s -> writeStruct(sink, tables, s) })
     val codeToWrite = if (code != null) code else if (part) null else img.storedCode
-    return assembleImage(version, tables, globals, classes, functions, structs, img.modules, codeToWrite, resources,
-        if (part) null else img.storedEffects, if (withRegions) encodeRegionsSection(img) else null)
+    return assembleImage(tables, globals, classes, functions, structs, img.modules, codeToWrite, resources,
+        if (part) null else img.storedEffects, encodeRegionsSection(img))
 }
 
 private fun encodeImage(
@@ -97,12 +84,12 @@ private fun encodeImage(
     val classes = section(m.classes, { sink, c -> writeClass(sink, tables, imageClass(c)) })
     val builder = FunctionBuilder()
     val functions = section(m.functions, { sink, fn -> writeIrFunction(sink, tables, m, fn, builder) })
-    val structs = section(m.structs, { sink, s -> writeStruct(sink, tables, imageStruct(s), true) })
+    val structs = section(m.structs, { sink, s -> writeStruct(sink, tables, imageStruct(s)) })
     // A module's functions have no region records yet: an empty summary table and no imports.
     val regions = ByteSink()
     regions.uvarint(0u)
     regions.uvarint(0u)
-    return assembleImage(kFormatVersion, tables, globals, classes, functions, structs, m.modules, code, resources,
+    return assembleImage(tables, globals, classes, functions, structs, m.modules, code, resources,
         null, regions.toImmutableArray())
 }
 
@@ -113,21 +100,7 @@ private fun <T> section(items: ArrayList<T>, write: (ByteSink, T) -> Unit): Immu
     return sink.toImmutableArray()
 }
 
-// A version 35 image cannot carry what only version 36 encodes.
-private fun checkNoRegionsBefore36(img: ImgImage) {
-    if (img.regions != null) panic("a version ${img.version} image cannot carry region metadata")
-    for (fn in img.functions) {
-        if (fn.hasRegions) panic("function '${fn.name}': HasRegions needs image format version $kFormatVersionRegions")
-    }
-    for (st in img.structs) {
-        if (st.kind != RegionStructKind.Ordinary) {
-            panic("struct '${st.name}': a scoped or view struct needs image format version $kFormatVersionRegions")
-        }
-    }
-}
-
 private fun assembleImage(
-    version: UInt,
     tables: Tables,
     globals: ImmutableArray<UByte>,
     classes: ImmutableArray<UByte>,
@@ -137,7 +110,7 @@ private fun assembleImage(
     code: ReadOnlyArray<UByte>?,
     resources: ArrayList<ImgResource>?,
     effects: ReadOnlyArray<UByte>?,
-    regions: ReadOnlyArray<UByte>?
+    regions: ReadOnlyArray<UByte>
 ): ImmutableArray<UByte> {
     val part = tables.part
     val modules = modulesSection(declarations, tables)
@@ -154,7 +127,7 @@ private fun assembleImage(
     sections.add(ImageSection(SectionKind.Modules, modules))
     sections.add(ImageSection(SectionKind.Refs, refs))
     if (effects != null) sections.add(ImageSection(SectionKind.Effects, effects))
-    if (regions != null) sections.add(ImageSection(SectionKind.Regions, regions))
+    sections.add(ImageSection(SectionKind.Regions, regions))
     if (code != null && code.size > 0) sections.add(ImageSection(SectionKind.Code, code))
     if (resources != null && !resources.isEmpty()) {
         sections.add(ImageSection(SectionKind.Resources, encodeResourcesSection(resources)))
@@ -163,7 +136,7 @@ private fun assembleImage(
     val sink = ByteSink()
     sink.raw("KITIMG")
     sink.u16(0)
-    sink.u32(version)
+    sink.u32(kFormatVersion)
     sink.u32(if (part) kFlagPart else 0u)
     sink.u32(sections.size().toUInt())
     sink.u32(0u)  // reserved
