@@ -294,6 +294,7 @@ class ClassParser(private val parser: Parser) {
 
     // Where `cd` starts (at `mods`, else at its keyword) and the braces of its body, if it has one.
     private fun noteExtent(cd: ClassDecl, mods: DeclMods, kwLoc: SourceLoc, body: BodyBraces) {
+        cd.scopedLoc = mods.scopedLoc
         cd.startLoc = if (mods.startLoc.isValid()) mods.startLoc else kwLoc
         cd.hasBody = body.lbrace.isValid()
         cd.lbrace = body.lbrace

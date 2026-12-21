@@ -736,3 +736,16 @@ fun bareCarriageReturnInLiteralIsPreserved() {
     assertFalse(diags.hasErrors(), diags.formatAll())
     assertThat(formatted).contains("\"a\rb\"")
 }
+
+@Test
+fun scopedSyntaxRoundTrip() {
+    val input = "scoped   struct View(val start: Int)\nprivate scoped\nclass Node(var next: Int) {}\n" +
+        "fun main() {\n    val scoped = 1\n    println(scoped)\n}\n"
+    val diags = Diagnostics()
+    val formatted = formatText("scoped.kit", input, diags)!!
+    assertFalse(diags.hasErrors(), diags.formatAll())
+    assertThat(formatted).contains("scoped struct View(val start: Int)")
+    assertThat(formatted).contains("private scoped class Node(var next: Int)")
+    assertThat(formatted).contains("val scoped = 1")
+    assertThat(formatText("scoped.kit", formatted, Diagnostics())!!).isEqualTo(formatted)
+}

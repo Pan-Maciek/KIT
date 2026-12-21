@@ -8,6 +8,12 @@ copyable scoped structs, explicit borrows, managed-backed views and two lifetime
 The milestones below are ordered so that **no new source capability ships before its
 lowered representation can be checked**.
 
+**Order changed (21 December 2026).** Work now heads for arena allocation: scoped classes and
+structs first. `ref` parameters and borrowed views (§4.2) are postponed; `ref` stays parsed and
+rejected. Lifetime requirements between parameters are inferred, so §4.3's `contract` blocks and
+`requires` predicates are not planned. The milestones below still describe the earlier order and
+need replanning around scoped classes, including whether arenas may hold managed references.
+
 ## 1. Scope and ownership
 
 - **S1** adds compiler metadata and a verifier pass. Exercise byref results only in isolated
@@ -327,7 +333,7 @@ drops notes. Keep related locations for LSP. Verifier failures use expected outc
 | **M0 — model** | Freeze §2 records and §3 transfers. Inventory existing byrefs, generated receivers and package/stdlib paths. | Pure tests for substitution, independent components, alias joins, poison and canonical ordering. Baseline ordinary receiver, compiler `Span` and `ref var` cases pass. |
 | **M1 — in-memory S1** | Add structural checks, dataflow and test-only direct results. Register `runRegions` in `tests/verify/Main.kit` and update `tests/expected/verify.out`. | Mutate linked fixtures independently as in `Packed.kit`. Reject lying results/writes, missing storage, dropped switch/try/backedge/unwind exits, stale reads, illegal entries and handler state lost after a store. Production rejects byref returns. |
 | **M2 — serialized S1** | Emit records for existing code, wire all verification paths, codecs, parts, pruning, printing and §5.1 transition. | Kit/native image, printer and executable tests cover v35/v36, masks, missing/duplicate sections, removed required markers, truncation, invalid paths, resource preservation and footer mismatch. Recompute checksums for semantic mutations. Pass full bootstrap transition before retiring v35. |
-| **M3 — syntax** | Parse `ref` parameters and arguments (done), then `scoped` modifiers and leading contracts, whose syntax is still to be agreed. Resolve types, modes and paths. Preserve formatter output. | Parser/formatter round trips, ordinary identifier compatibility, unsupported proof, class, ref and contract diagnostics. Keep unsupported execution gated. |
+| **M3 — syntax** | Parse `ref` parameters and arguments (done) and `scoped struct`/`scoped class` (done). No contracts. Resolve types, modes and paths. Preserve formatter output. | Parser/formatter round trips, ordinary identifier compatibility, unsupported proof, class, ref and contract diagnostics. Keep unsupported execution gated. |
 | **M4 — executable S2** | Land source and IR rules together per slice. Start with refs, then scoped copies/receivers, then views and bulk operations. | `tests/language/ScopedTypesTest.kit` and `tests/diagnostics/LifetimesDiagnosticsTest.kit` cover §4, two-input joins, unused pattern, truthful/lying contracts, hidden captures, writes before faults and success-only results. Verify every positive after lowering. |
 | **M5 — cross-module S2** | Exercise real project parts in `tests/compiler/separate_compilation.cpp` and library/app fixtures under `tests/data/projects/`. | Pass imported generic and receiver calls after reorder/prune. Reject a lying body, missing import, altered mode, write or bound and mismatched scoped kind. Include a partial-link round trip. |
 | **M6 — adoption** | Expose signatures in doc/query/LSP, update language, IR, image and change recipes. | Focused tooling tests, docs check and self-host fixed point. Promote again only for intentional syntax adoption. |

@@ -463,6 +463,7 @@ class Formatter {
         }
         if (cd.isSealed) out.text("sealed ")
         if (cd.isEnum) out.text("enum ")
+        if (cd.scopedLoc != null) out.text("scoped ")
         if (cd.isPacked) out.text("packed ")
         out.text(if (cd.isTrait) "trait " else if (cd.isStruct) "struct " else if (cd.isObject) "object " else "class ")
         out.text(name)

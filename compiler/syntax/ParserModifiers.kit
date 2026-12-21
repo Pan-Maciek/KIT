@@ -28,6 +28,8 @@ class DeclMods {
     var fieldOffset = -1
     var bitOffset = -1
     var isPacked = false
+    // Where `scoped` was written, on a `struct` or `class`.
+    var scopedLoc: SourceLoc? = null
     var packedEndian = PackedEndian.None
     // The first annotation or modifier.
     var startLoc: SourceLoc = Span.empty()
@@ -36,7 +38,7 @@ class DeclMods {
 private fun isSupportedMod(s: String): Boolean =
     s == "private" || s == "protected" || s == "internal" || s == "open" || s == "abstract" || s == "sealed" ||
     s == "enum" || s == "override" || s == "final" || s == "external" || s == "lateinit" || s == "operator" || s == "inline" ||
-    s == "constructor"
+    s == "constructor" || s == "scoped"
 
 private fun isUnsupportedMod(s: String): Boolean = when (s) {
     "data", "inner", "public",
@@ -254,6 +256,10 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
                 if (allowExternal) c.fail("'constructor fun' is only allowed in a class or struct")
                 if (mods.isConstructor) c.fail("duplicate 'constructor' modifier")
                 mods.isConstructor = true
+            } else if (m == "scoped") {
+                if (!allowExternal) c.fail("nested scoped types are not supported yet")
+                if (mods.scopedLoc != null) c.fail("duplicate 'scoped' modifier")
+                mods.scopedLoc = c.curLoc()
             }
             c.advance()
             continue
@@ -280,6 +286,13 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
         c.fail("'@Test' is only allowed on top-level functions with a body")
     if (mods.isOperator && !c.failed() && !c.at(Tk.KwFun))
         c.fail("'operator' is only allowed on member functions")
+    val scopedLoc = mods.scopedLoc
+    if (scopedLoc != null && !c.failed()) {
+        val onStruct = c.at(Tk.Ident) && c.curText() == "struct"
+        if (!onStruct && !c.at(Tk.KwClass)) c.fail(scopedLoc, "'scoped' is only allowed on a 'struct' or a 'class'")
+        else if (mods.isEnum || mods.isSealed || mods.isPacked || mods.layout != StructLayoutKind.None)
+            c.fail(scopedLoc, "a scoped type cannot be 'enum', 'sealed', 'packed' or have a '@StructLayout'")
+    }
     // `allowExternal` marks the top level.
     if (mods.isLateinit && (allowExternal || !c.at(Tk.KwVar)))
         c.fail("'lateinit' is only allowed on 'var' properties in a class body")

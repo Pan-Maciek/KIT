@@ -92,6 +92,14 @@ fun refParametersAndArgumentsAreNotSupportedYet() {
     assertRejects("fun f(x: ref Int) {}", "'ref' goes before the parameter name: 'ref x: T'")
 }
 
+@Test
+fun scopedTypesAreNotSupportedYet() {
+    assertRejects("scoped struct V(val x: Int)\nfun main() {}", "'scoped struct' is not supported yet")
+    assertRejects("scoped class N(var x: Int)\nfun main() {}", "'scoped class' is not supported yet")
+    assertRejects("scoped object O\nfun main() {}", "'scoped' is only allowed on a 'struct' or a 'class'")
+    assertRejects("sealed scoped class N\nfun main() {}", "a scoped type cannot be 'enum', 'sealed', 'packed'")
+}
+
 // `ref` stays an ordinary name wherever no place follows it.
 @Test
 fun refIsContextual() {

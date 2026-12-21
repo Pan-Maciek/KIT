@@ -803,6 +803,7 @@ class ClassDecl(
     var tuple: TupleShape? = null  // the hidden class of a tuple shape
     var numeric: NumericEnumDecl? = null
     var isPacked = false
+    var scopedLoc: SourceLoc? = null  // `scoped struct` or `scoped class`
     var packedEndian = PackedEndian.None
     var packedBacking: TypeNode? = null
     // Declares at least one `constructor fun`: it has no primary constructor, and builds itself with object literals.

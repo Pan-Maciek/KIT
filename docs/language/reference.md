@@ -753,6 +753,12 @@ buffer.copyInto(bytes, offset)                  // read back into the same view
 buffer operations copy exactly the array length at a `Long` byte offset.
 After editing the view, call `copyFrom` to write the changes back.
 
+### Scoped types
+
+`scoped struct` and `scoped class` will declare values that cannot outlive a lexical region, for
+arena allocation. They parse and format, but are not supported yet. `scoped` is contextual, so it
+remains an ordinary name elsewhere.
+
 ## 9. Objects & enums
 
 ```kotlin
