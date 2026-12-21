@@ -207,6 +207,7 @@ class NameExpr(val loc: SourceLoc, val name: Symbol) : Expr {
     var prop: PropSym? = null
     var global: GlobalSym? = null
     var objectRef: ClassSym? = null  // the name of an `object`: its instance
+    var scopedUseAllowed = false  // of a `scoped` parameter: passed on to another one
 }
 
 class UnaryExpr(val loc: SourceLoc, val op: UnaryOp, val operand: Expr) : Expr
@@ -623,6 +624,8 @@ class ForStmt(
 class ParamDecl(val name: String, val loc: SourceLoc, val typeNode: TypeNode) {
     // The `ref` of a by-reference parameter (`ref x: Int`); null for a value parameter.
     var refLoc: SourceLoc? = null
+    // The `scoped` of `scoped f: (T) -> R`: the function value does not outlive the call.
+    var scopedLoc: SourceLoc? = null
     // The `set(v)` parameter of a delegated property that has no declared type: it takes the property's inferred one.
     var inferred = false
 }

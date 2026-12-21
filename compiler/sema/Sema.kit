@@ -4,12 +4,15 @@
 // tables and coordinates the passes. Each run creates a BodyChecker for
 // function bodies and initializers.
 
+import kit.collection.*
 import kit.core.*
 
 class Checker {
     val prog: Program
     val diags: Diagnostics
     var analysis: AnalysisCollector? = null
+    // Every read of a `scoped` parameter; a call that may take it marks it.
+    internal val scopedUses = ArrayList<NameExpr>()
     val topLevel = TopLevelNames()
     val packageScope = PackageScope()
     internal val relations: TypeRelations
@@ -83,6 +86,8 @@ class Checker {
         finishInstances(body)
         errorChecks.finish()
         body.checkOverloadReturns()
+        for (n in scopedUses) if (!n.scopedUseAllowed) error(n.loc,
+            "'${n.name.text()}' is 'scoped': it can only be called or passed to a 'scoped' parameter")
         return diags.count() == errsBefore
     }
 

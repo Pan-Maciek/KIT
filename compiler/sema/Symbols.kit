@@ -48,6 +48,8 @@ class VarSym(
     var boxed = false
     // `ref var`: the variable is a reference to a struct stored elsewhere.
     var isRef = false
+    // A `scoped` parameter: it can only be called or passed to another one.
+    var isScopedParam = false
     override fun hashCode(): ULong = id.toULong()
 }
 

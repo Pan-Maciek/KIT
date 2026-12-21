@@ -345,7 +345,15 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 checker.error(p.typeNode.loc, "a trait method cannot take the scoped '${t.name()}'")
                 t = tc.errorT
             }
-            fn.params.add(checker.newVar(p.name, t, true, p.loc))
+            val param = checker.newVar(p.name, t, true, p.loc)
+            val scopedLoc = p.scopedLoc
+            if (scopedLoc != null && !t.isError()) {
+                if (decl.isExternal) checker.error(scopedLoc, "native code cannot promise a 'scoped' parameter")
+                else if (!t.isKind(SemTypeKind.Func) || t.nullable)
+                    checker.error(scopedLoc, "'scoped' is only allowed on a parameter of a function type")
+                else param.isScopedParam = true
+            }
+            fn.params.add(param)
         }
         val rt = decl.retType
         if (rt != null) {

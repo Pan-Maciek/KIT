@@ -363,10 +363,10 @@ class Formatter {
         if (!fn.typeParams.isEmpty()) out.text("${typeParamsText(fn.typeParams)} ")
         out.text(if (fn.isOperator && fn.name == "__equals") "equals" else unqualified(fn.name))
         val starts = ArrayList<Int>()
-        for (p in fn.params) starts.add(p.refLoc?.start ?: p.loc.start)
+        for (p in fn.params) starts.add(p.scopedLoc?.start ?: p.refLoc?.start ?: p.loc.start)
         out.add(exprs.delimited("(", ')', starts, fn.loc.start, { i ->
             val p = fn.params[i]
-            val marker = if (p.refLoc != null) "ref " else ""
+            val marker = if (p.scopedLoc != null) "scoped " else if (p.refLoc != null) "ref " else ""
             dText("$marker${p.name}: ${typeText(p.typeNode)}")
         }))
         val ret = fn.retType

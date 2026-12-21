@@ -235,6 +235,8 @@ class MemberCallChecker(val body: BodyChecker) {
             m.mutates = true
             if (body.calls.rejectTypeArgs(m.nameLoc, "invoke", m.typeArgs, m.args)) return tc.errorT
             m.target = MemberClosureInvoke(base)
+            val receiver = m.receiver
+            if (receiver is NameExpr) receiver.scopedUseAllowed = true  // calling a `scoped` parameter
             val t = body.calls.checkResolvedFuncCall(m, m.nameLoc, m.args, base, "invoke", m.safe)
             if (rt.isNothing()) return tc.nothingT
             return finishMemberCall(m, rt, t)

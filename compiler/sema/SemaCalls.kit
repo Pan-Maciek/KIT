@@ -24,6 +24,7 @@ class CallChecker(val body: BodyChecker) {
             val want = if (i < count) (if (params != null) params[i].type else paramTypes!![i]) else null
             if (checkExprs) body.checkExpr(a, want)
             if (want != null && !body.require(a, want)) bad = true
+            if (a is NameExpr && params != null && i < count && params[i].isScopedParam) a.scopedUseAllowed = true
             if (a.type.isUnit()) {
                 checker.error(startOf(a), "a Unit value cannot be passed as an argument")
                 bad = true

@@ -62,3 +62,25 @@ fun scopedClassIsHeldByValAndStaysInItsFrame() {
     assertRejects(c + "fun main() { val a = C(1)\n println(a === a) }", "cannot be applied to a scoped value")
     assertThat(compiles(c + "fun f(a: C) { a.x = 2 }\nfun main() { val a: C = C(1)\n f(a)\n a.x += a.x }")).isTrue()
 }
+
+private val kTake = "fun take(scoped f: () -> Int): Int = f()\nfun keep(f: () -> Int): Int = f()\n"
+
+@Test
+fun scopedParameterCannotEscape() {
+    val message = "'f' is 'scoped': it can only be called or passed to a 'scoped' parameter"
+    assertRejects(kTake + "fun g(scoped f: () -> Int): Int = keep(f)\nfun main() {}", message)
+    assertRejects(kTake + "fun g(scoped f: () -> Int) { val h = f }\nfun main() {}", message)
+    assertRejects(kTake + "fun g(scoped f: () -> Int): () -> Int = f\nfun main() {}", message)
+    assertRejects(kTake + "class C(var f: () -> Int)\nfun g(c: C, scoped f: () -> Int) { c.f = f }\nfun main() {}", message)
+    assertRejects(kTake + "fun g(scoped f: () -> Int): Int = keep { f() }\nfun main() {}",
+        "a lambda cannot capture the 'scoped' parameter 'f'")
+}
+
+@Test
+fun scopedParameterDeclarations() {
+    assertRejects("fun f(scoped x: Int) {}\nfun main() {}", "'scoped' is only allowed on a parameter of a function type")
+    assertRejects("fun f(scoped g: (() -> Int)?) {}\nfun main() {}",
+        "'scoped' is only allowed on a parameter of a function type")
+    assertRejects("trait T { fun f(scoped g: () -> Int) }\nclass C : T { override fun f(g: () -> Int) {} }\n" +
+        "fun main() {}", "parameter 'g' must be 'scoped', as in 'T.f'")
+}

@@ -296,6 +296,12 @@ class DeclParser(private val parser: Parser) {
                     c.fail("function parameters cannot be declared with 'val' or 'var'")
                     break
                 }
+                // `scoped f: (T) -> R`; a parameter may itself be named `scoped`.
+                var scopedLoc: SourceLoc? = null
+                if (c.at(Tk.Ident) && c.curText() == "scoped" && c.peek(1).kind == Tk.Ident) {
+                    scopedLoc = c.curLoc()
+                    c.advance()
+                }
                 // `ref x: T`; a parameter may itself be named `ref`.
                 var refLoc: SourceLoc? = null
                 if (c.at(Tk.Ident) && c.curText() == "ref" && c.peek(1).kind == Tk.Ident) {
@@ -312,6 +318,7 @@ class DeclParser(private val parser: Parser) {
                 if (pname.kind == Tk.Ident) {
                     val param = ParamDecl(c.text(pname), c.loc(pname), pt)
                     param.refLoc = refLoc
+                    param.scopedLoc = scopedLoc
                     params.add(param)
                 }
                 if (!c.at(Tk.Comma)) break

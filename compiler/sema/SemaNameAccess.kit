@@ -62,6 +62,7 @@ class NameChecker(val body: BodyChecker) {
         val v = scopes.lookupLocalSym(sym)
         if (v != null) {
             n.sym = v
+            if (v.isScopedParam) checker.scopedUses.add(n)
             val narrowed = scopes.fnState().facts.find(v)
             return if (narrowed != null) narrowed else v.type
         }

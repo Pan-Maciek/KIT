@@ -784,6 +784,22 @@ directly (call `toString()`), or passed to native code. They have no `equals` or
 A function that holds or receives one is compiled by the baseline JIT only, without inlining or
 SSA optimization. `scoped` is contextual, so it remains an ordinary name elsewhere.
 
+### Scoped parameters
+
+`scoped` on a parameter of a function type promises that the function value does not outlive the
+call. The body may only call it, or pass it to another `scoped` parameter: it cannot be stored,
+returned or captured by a lambda.
+
+```kotlin
+fun twice(scoped f: (Int) -> Int, x: Int): Int = f(f(x))
+
+trait Walker {
+    fun walk(scoped visit: (Int) -> Unit)   // every override must say `scoped` too
+}
+```
+
+An override may add `scoped` where the trait has none.
+
 ## 9. Objects & enums
 
 ```kotlin

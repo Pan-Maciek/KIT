@@ -45,6 +45,10 @@ class OverrideRules(val checker: Checker) {
                     "error set of a type argument here, which a concrete error type cannot override yet"
                     else "parameter type mismatch in override '${shownName(subFn)}'")
             }
+            if (baseFn.params[i].isScopedParam && !subFn.params[i].isScopedParam) {
+                checker.error(subFn.params[i].loc,
+                    "parameter '${subFn.params[i].name}' must be 'scoped', as in '$baseName.${baseFn.name}'")
+            }
         }
         checker.errorChecks.checkOverride(subFn, baseFn, baseName, subFn.decl!!.loc, false)
         val sr = subFn.ret
