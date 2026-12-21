@@ -99,6 +99,7 @@ fun refIsContextual() {
         compiles(
             "fun f(ref: Int, other: Int): Int = ref + other\n" +
                 "fun main() { val ref = 1\n val x = 2\n println(f(ref, x))\n println(f(ref or x, ref)) }"
-        )
+        ),
+        "'ref' as a name"
     )
 }
