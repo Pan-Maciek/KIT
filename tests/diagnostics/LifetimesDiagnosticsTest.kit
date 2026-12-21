@@ -84,3 +84,11 @@ fun scopedParameterDeclarations() {
     assertRejects("trait T { fun f(scoped g: () -> Int) }\nclass C : T { override fun f(g: () -> Int) {} }\n" +
         "fun main() {}", "parameter 'g' must be 'scoped', as in 'T.f'")
 }
+
+@Test
+fun scopedParameterPastTheMaskIsRejected() {
+    val many = StringBuilder()
+    for (i in 0..<31) many.append("p$i: Int, ")
+    assertRejects("fun f(${many.toString()}scoped g: () -> Int) {}\nfun main() {}",
+        "only the first 31 parameters can be 'scoped'")
+}

@@ -351,6 +351,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 if (decl.isExternal) checker.error(scopedLoc, "native code cannot promise a 'scoped' parameter")
                 else if (!t.isKind(SemTypeKind.Func) || t.nullable)
                     checker.error(scopedLoc, "'scoped' is only allowed on a parameter of a function type")
+                // The image records them in a 32-bit mask, whose first bit a method gives to `this`.
+                else if (fn.params.size() >= 31) checker.error(scopedLoc, "only the first 31 parameters can be 'scoped'")
                 else param.isScopedParam = true
             }
             fn.params.add(param)
