@@ -93,10 +93,12 @@ TEST(front_overload_signatures_packages_and_modules) {
   SourceFile fb{"b.kit", "package b\nclass Foo(val v: Int)\n", "mod_a"};
   SourceFile fc{"c.kit", "class Bar(val v: Int)\n", "mod-b"};
   SourceFile fapp{"m.kit",
-                  "import kit.collection.*; fun tag(x: a.Foo): Int = x.v\n"
-                  "fun tag(x: b.Foo): Int = x.v * 10\n"
-                  "fun tag(x: Bar): Int = x.v * 100\n"
-                  "fun tag(x: ArrayList<Int>): Int = x.size()\n"
+                  // The calls in `tag` keep the linker from inlining it into main, where the test looks for it.
+                  "import kit.collection.*; fun z(): Int = 0\n"
+                  "fun tag(x: a.Foo): Int = x.v + z()\n"
+                  "fun tag(x: b.Foo): Int = x.v * 10 + z()\n"
+                  "fun tag(x: Bar): Int = x.v * 100 + z()\n"
+                  "fun tag(x: ArrayList<Int>): Int = x.size() + z()\n"
                   "fun main(): Int {\n"
                   "  val l = ArrayList<Int>()\n"
                   "  l.add(7)\n"
@@ -131,8 +133,9 @@ TEST(front_overload_signatures_packages_and_modules) {
 TEST(front_open_signatures_use_the_declaration_scope) {
   const char* src = R"kit(
     class Box<T>(val value: T) {
-      fun <U> convert(x: U): String = "generic"
-      fun convert(x: Int, y: Int): String = "pair"
+      // Concatenations: a body with a call is not inlined into main, where the test looks for it.
+      fun <U> convert(x: U): String = "gene" + "ric"
+      fun convert(x: Int, y: Int): String = "pa" + "ir"
     }
     trait Base {
       fun put(x: Int): String = "int"

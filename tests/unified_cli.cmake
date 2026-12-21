@@ -819,6 +819,48 @@ run_expect("build --image-only primes.kimg" 0 ""
 run_expect("run primes.kimg 10000" 0 "1229\n"
   ${KIT_SELF} run ${WORK}/primes.kimg 10000)
 
+# 4b. inlining of tiny functions at link time (compiler/image/Inliner.kit)
+file(WRITE ${WORK}/inline.kit [=[
+import kit.collection.*
+
+class Box<T>(var value: T) {
+    fun get(): T = this.value
+    fun put(next: T) { this.value = next }
+    fun same(): Box<T> = this
+}
+
+class Tally(var n: Int) {
+    fun add(more: Int) { this.n = this.n + more }
+    fun doubled(): Int = this.n * 2
+    fun answer(): Int = 42
+    fun label(): String = "count"
+}
+
+fun main(): Unit {
+    val numbers = Box(1)
+    val words = Box("a")
+    numbers.put(numbers.get() + 4)
+    words.put("bc")
+    var self = numbers
+    self = self.same()
+    val counter = Tally(self.get())
+    counter.answer()
+    counter.add(0)
+    val list = ArrayList<Int>()
+    list.add(counter.doubled())
+    println("${numbers.get()} ${words.get()} ${counter.answer()} ${counter.label()} ${list.size()} ${list.isEmpty()}")
+}
+]=])
+run_expect("run inlined calls" 0 "5 bc 42 count 1 false\n"
+  ${KIT_SELF} run ${WORK}/inline.kit)
+run_expect("build inlined image" 0 ""
+  ${KIT_SELF} build --image-only ${WORK}/inline.kit -o ${WORK}/inline.kimg)
+execute_process(COMMAND ${KIT_SELF} ir inspect -c ${WORK}/inline.kimg main
+  OUTPUT_VARIABLE inlined RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0 OR inlined MATCHES "call[^\n]*Tally::(add|doubled|answer|label)|ArrayList::(size|isEmpty)")
+  message(FATAL_ERROR "tiny calls were not inlined into main (exit ${rc}):\n${inlined}")
+endif()
+
 # 5. ir inspect
 run_match("ir inspect primes.kimg" 0 "fun main"
   ${KIT_SELF} ir inspect -c ${WORK}/primes.kimg main)

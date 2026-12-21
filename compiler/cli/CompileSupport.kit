@@ -87,9 +87,11 @@ private fun formatVerifyErrors(prefix: String, errs: ArrayList<String>): String 
 
 private fun linkAndVerifyParts(
     parts: ArrayList<ImgImage>,
-    errPrefix: String
+    errPrefix: String,
+    optimize: Boolean
 ): CompileError!CompiledImage {
     val index = try linkImages(parts) catch { else -> return CompileError("$errPrefix${ex.message}", null) }
+    if (optimize) inlineLinkedImage(index)
     val errs = verifyAndSummarize(index)
     if (!errs.isEmpty()) return CompileError(formatVerifyErrors("${errPrefix}invalid program: ", errs), null)
     return CompiledImage(index.img, encodeImage(index.img), null)
@@ -103,14 +105,14 @@ fun loadSingleKimg(path: String): CompileError!CompiledImage {
     return CompiledImage(img, copyOfRange(bytes, 0, bytes.size), null)
 }
 
-fun linkKimgFiles(paths: ArrayList<String>): CompileError!CompiledImage {
+fun linkKimgFiles(paths: ArrayList<String>, optimize: Boolean): CompileError!CompiledImage {
     val parts = ArrayList<ImgImage>()
     for (p in paths) {
         if (!p.endsWith(".kimg")) return CompileError("kit: expected .kimg module part, got '$p'", null)
         val bytes = try readFileBytes(p) catch { else -> return CompileError("kit: cannot read '$p'", null) }
         parts.add(try readImage(bytes) catch { else -> return CompileError("$p: ${ex.message}", null) })
     }
-    return try linkAndVerifyParts(parts, "kit: link: ")
+    return try linkAndVerifyParts(parts, "kit: link: ", optimize)
 }
 
 // The JSON form of one diagnostic, as `kit check --json` prints it. Lines and columns are 1-based;
@@ -188,12 +190,13 @@ fun appendCompileErrorJson(ex: CompileError, out: JsonArray) {
 }
 
 // `testInfosOut` and `warningsOut`, when given, receive the `@Test` functions of the program and the
-// JSON of its warnings (only on success).
+// JSON of its warnings (only on success). `optimize`: the image is to be run or packaged, not only checked.
 fun compileKFiles(
     paths: ArrayList<String>,
     withTests: Boolean,
     testInfosOut: ArrayList<TestInfo>?,
-    warningsOut: JsonArray?
+    warningsOut: JsonArray?,
+    optimize: Boolean
 ): CompileError!CompiledImage {
     val stdFiles = bundledStdFiles()
     val stdImg = bundledStdImage() ?: return CompileError("kit: bundled std.kimg resource is missing", null)
@@ -233,15 +236,16 @@ fun compileKFiles(
     val parts = ArrayList<ImgImage>()
     parts.add(stdImg)
     parts.add(partImg)
-    return try linkAndVerifyParts(parts, "internal compiler error: error: link: ")
+    return try linkAndVerifyParts(parts, "internal compiler error: error: link: ", optimize)
 }
 
-// `testInfosOut` and `warningsOut`: as for `compileKFiles`. The `@Test` functions are those of the project's root module.
+// `testInfosOut`, `warningsOut` and `optimize`: as for `compileKFiles`. The `@Test` functions are those of the project's root module.
 fun loadProjectImage(
     path: String,
     withTests: Boolean,
     testInfosOut: ArrayList<TestInfo>?,
-    warningsOut: JsonArray?
+    warningsOut: JsonArray?,
+    optimize: Boolean
 ): CompileError!ProjectImage {
     val stdFiles = bundledStdFiles()
     val stdImg = bundledStdImage() ?: return CompileError("kit: bundled std.kimg resource is missing", null)
@@ -253,19 +257,21 @@ fun loadProjectImage(
     allParts.add(stdImg)
     for (p in build.parts) allParts.add(p)
 
-    val linked = try linkAndVerifyParts(allParts, "error: link: ")
+    val linked = try linkAndVerifyParts(allParts, "error: link: ", optimize)
     return ProjectImage(linked.image, linked.bytes, build.kind, build.rootPartBytes, build.project)
 }
 
-// `warningsOut`: as for `compileKFiles`.
-fun loadCliInputs(paths: ArrayList<String>, withTests: Boolean, warningsOut: JsonArray?): CompileError!CompiledImage {
+// `warningsOut` and `optimize`: as for `compileKFiles`.
+fun loadCliInputs(
+    paths: ArrayList<String>, withTests: Boolean, warningsOut: JsonArray?, optimize: Boolean
+): CompileError!CompiledImage {
     if (paths.size() == 1 && isProjectPath(paths[0])) {
-        val proj = try loadProjectImage(paths[0], withTests, null, warningsOut)
+        val proj = try loadProjectImage(paths[0], withTests, null, warningsOut, optimize)
         return CompiledImage(proj.image, proj.bytes, proj.project.root.staticLibs)
     }
     if (paths.size() == 1) {
         val p = paths[0]
-        if (isSourceFile(p)) return try compileKFiles(paths, withTests, null, warningsOut)
+        if (isSourceFile(p)) return try compileKFiles(paths, withTests, null, warningsOut, optimize)
         if (p.endsWith(".kimg")) return try loadSingleKimg(p)
         return CompileError("kit: expected .kit or .kimg file, got '$p'", null)
     }
@@ -273,9 +279,9 @@ fun loadCliInputs(paths: ArrayList<String>, withTests: Boolean, warningsOut: Jso
     for (p in paths) {
         if (isSourceFile(p)) kCount++
     }
-    if (kCount == 0) return try linkKimgFiles(paths)
+    if (kCount == 0) return try linkKimgFiles(paths, optimize)
     if (kCount != paths.size()) {
         return CompileError("kit: multiple inputs must be all .kit sources or all .kimg module parts", null)
     }
-    return try compileKFiles(paths, withTests, null, warningsOut)
+    return try compileKFiles(paths, withTests, null, warningsOut, optimize)
 }

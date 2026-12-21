@@ -104,60 +104,63 @@ fun buildImageIndex(img: ImgImage): ImageIndex {
 }
 
 private fun indexImageOperands(ix: ImageIndex) {
+    for (f in ix.img.functions) ix.fnInfos.add(operandInfo(ix, f))
+}
+
+// What the tables of `f` resolve to. A pass that rewrites a function replaces its `fnInfos` entry with this.
+internal fun operandInfo(ix: ImageIndex, f: ImgFunction): ImageFnInfo {
     val img = ix.img
-    for (f in img.functions) {
-        val callCallee = ArrayList<Int>()
-        val callSlot = ArrayList<Int>()
-        for (ci in f.calls) {
-            if (ci.callee.isEmpty() && ci.method.isEmpty()) {
-                callCallee.add(-1)
-                callSlot.add(-1)
-            } else if (ci.method.isEmpty()) {
-                callCallee.add(ix.resolveFn(ci.callee + ci.sig))
-                callSlot.add(-1)
-            } else {
-                val clsIdx = ix.findClass(ci.callee)
-                callCallee.add(clsIdx)
-                callSlot.add(if (clsIdx < 0) -1 else findVMethodSlot(ix.classInfos[clsIdx], ci.method, if (ci.sig.isEmpty()) null else ci.sig))
-            }
+    val callCallee = ArrayList<Int>()
+    val callSlot = ArrayList<Int>()
+    for (ci in f.calls) {
+        if (ci.callee.isEmpty() && ci.method.isEmpty()) {
+            callCallee.add(-1)
+            callSlot.add(-1)
+        } else if (ci.method.isEmpty()) {
+            callCallee.add(ix.resolveFn(ci.callee + ci.sig))
+            callSlot.add(-1)
+        } else {
+            val clsIdx = ix.findClass(ci.callee)
+            callCallee.add(clsIdx)
+            callSlot.add(if (clsIdx < 0) -1 else findVMethodSlot(ix.classInfos[clsIdx], ci.method, if (ci.sig.isEmpty()) null else ci.sig))
         }
-        val memCls = ArrayList<Int>()
-        val memSt = ArrayList<Int>()
-        val memFld = ArrayList<Int>()
-        for (mr in f.members) {
-            val cIdx = ix.findClass(mr.cls)
-            var sIdx = -1
-            var fIdx = -1
-            if (cIdx < 0) {
-                sIdx = ix.findStruct(mr.cls)
-            }
-            if (!mr.field.isEmpty()) {
-                if (sIdx >= 0) {
-                    val fields = img.structs[sIdx].fields
-                    for (k in 0..<fields.size()) {
-                        if (fields[k].name == mr.field) {
-                            fIdx = k
-                            break
-                        }
+    }
+    val memCls = ArrayList<Int>()
+    val memSt = ArrayList<Int>()
+    val memFld = ArrayList<Int>()
+    for (mr in f.members) {
+        val cIdx = ix.findClass(mr.cls)
+        var sIdx = -1
+        var fIdx = -1
+        if (cIdx < 0) {
+            sIdx = ix.findStruct(mr.cls)
+        }
+        if (!mr.field.isEmpty()) {
+            if (sIdx >= 0) {
+                val fields = img.structs[sIdx].fields
+                for (k in 0..<fields.size()) {
+                    if (fields[k].name == mr.field) {
+                        fIdx = k
+                        break
                     }
-                } else if (cIdx >= 0) {
-                    val fields = img.classes[cIdx].fields
-                    for (k in 0..<fields.size()) {
-                        if (fields[k].name == mr.field) {
-                            fIdx = k
-                            break
-                        }
+                }
+            } else if (cIdx >= 0) {
+                val fields = img.classes[cIdx].fields
+                for (k in 0..<fields.size()) {
+                    if (fields[k].name == mr.field) {
+                        fIdx = k
+                        break
                     }
                 }
             }
-            memCls.add(cIdx)
-            memSt.add(sIdx)
-            memFld.add(fIdx)
         }
-        val glbIndices = ArrayList<Int>()
-        for (gn in f.globals) glbIndices.add(ix.findGlobal(gn))
-        ix.fnInfos.add(ImageFnInfo(callCallee, callSlot, memCls, memSt, memFld, glbIndices))
+        memCls.add(cIdx)
+        memSt.add(sIdx)
+        memFld.add(fIdx)
     }
+    val glbIndices = ArrayList<Int>()
+    for (gn in f.globals) glbIndices.add(ix.findGlobal(gn))
+    return ImageFnInfo(callCallee, callSlot, memCls, memSt, memFld, glbIndices)
 }
 
 // A method's parameter types, result and type parameters in the context `classArgs` puts its class's parameters in.

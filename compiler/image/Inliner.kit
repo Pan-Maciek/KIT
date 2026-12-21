@@ -1,0 +1,307 @@
+// Build-time inlining on a linked image: a direct call of a tiny function that cannot fault is replaced by its
+// body. Such a body has no frame of its own to lose from a stack trace. The baseline JIT code of an executable
+// gains the most, since only the optimizing tiers inline at run time.
+//
+// Runs between linking and verification, so the verifier checks the result. The input is not verified yet:
+// anything out of range is left alone for the verifier to report.
+
+import kit.collection.*
+import kit.core.*
+
+// The largest body to inline, in instructions before the `ret`. A field getter is one.
+private val kMaxInlineInstrs = 6
+
+// The callees the pass can copy.
+private fun isInlinableOp(op: Opcode): Boolean = when (op) {
+    Opcode.ConstI32, Opcode.ConstI64, Opcode.ConstF64, Opcode.ConstBool, Opcode.ConstNull, Opcode.ConstStr,
+    Opcode.Mov, Opcode.Add, Opcode.Sub, Opcode.Mul, Opcode.And, Opcode.Or, Opcode.Xor, Opcode.Shl, Opcode.Shr,
+    Opcode.Ushr, Opcode.Neg, Opcode.Not, Opcode.Eq, Opcode.Ne, Opcode.Lt, Opcode.Le, Opcode.Gt, Opcode.Ge,
+    Opcode.I32ToI64, Opcode.I64ToI32, Opcode.I32ToF64, Opcode.I64ToF64, Opcode.F64ToI32, Opcode.F64ToI64,
+    Opcode.I32ToI8, Opcode.I32ToU8, Opcode.I32ToI16, Opcode.I32ToU16, Opcode.I32ToChar, Opcode.I32ToU32,
+    Opcode.U32ToI32, Opcode.I64ToU64, Opcode.U64ToI64, Opcode.U32ToI64, Opcode.U32ToU64, Opcode.U64ToU32,
+    Opcode.U32ToF64, Opcode.U64ToF64, Opcode.F64ToU32, Opcode.F64ToU64, Opcode.FieldLoad, Opcode.FieldStore,
+    Opcode.ArrayLen, Opcode.StringLen, Opcode.FieldArrayLen -> true
+    else -> false
+}
+
+// Which of an instruction's operands name registers.
+private fun dstIsReg(i: ImgInstr): Boolean = i.info.shape != Shape.FieldStore
+
+private fun aIsReg(i: ImgInstr): Boolean {
+    val s = i.info.shape
+    return s == Shape.Mov || s == Shape.Unary || s == Shape.Binary || s == Shape.FieldLoad || s == Shape.FieldStore
+}
+
+private fun bIsReg(i: ImgInstr): Boolean = i.info.shape == Shape.Binary && !i.immB
+
+private fun cIsReg(i: ImgInstr): Boolean = i.info.shape == Shape.FieldStore
+
+private fun usesMember(i: ImgInstr): Boolean =
+    i.info.shape == Shape.FieldLoad || i.info.shape == Shape.FieldStore
+
+private fun usesConst(i: ImgInstr): Boolean =
+    (i.info.shape == Shape.Const && constHasImmediate(i.op) && usesConstPool(i.info, false)) ||
+        (i.immB && usesConstPool(i.info, true))
+
+// Whether `f` can be copied into its callers.
+private fun isInlinable(f: ImgFunction): Boolean {
+    if (f.isExtern || f.fallible || f.hasRegions || !f.captures.isEmpty() || !f.handlers.isEmpty()) return false
+    if (f.blocks.size() != 1) return false
+    val code = f.blocks[0].instrs
+    val n = code.size() - 1
+    // An empty body would leave the caller's position marks nothing to point at.
+    if (n < 1 || n > kMaxInlineInstrs) return false
+    val ret = code[n]
+    if (ret.op != Opcode.Ret) return false
+    val regs = f.regs.size()
+    if (ret.a != kImgNoReg && ret.a >= regs) return false
+    for (k in 0..<n) {
+        val i = code[k]
+        // Ops on a type parameter change their spelling with the type argument.
+        // TODO: respell them for the argument (`field.load.t` to `field.load.i32`) so generic getters inline too.
+        if (!isInlinableOp(i.op) || i.mod == TypeKind.Param) return false
+        // A parameter stays the caller's register, so the body must not assign one.
+        if (dstIsReg(i) && i.dst !in f.numParams..<regs) return false
+        if (aIsReg(i) && i.a !in 0..<regs) return false
+        if (bIsReg(i) && i.b !in 0..<regs) return false
+        if (cIsReg(i) && i.c !in 0..<regs) return false
+        if (usesMember(i) && i.imm !in 0..<f.members.size()) return false
+        if (usesConst(i) && i.imm !in 0..<f.consts.size()) return false
+        if (i.info.shape == Shape.ConstStr && i.imm !in 0..<f.strings.size()) return false
+    }
+    return true
+}
+
+// The caller being rewritten: copies of the tables that inlined code adds to.
+private class InlineTarget(val fn: ImgFunction) {
+    val regs = ArrayList<IrReg>()
+    val members = ArrayList<ImgMember>()
+    val consts = ArrayList<Long>()
+    val strings = ArrayList<String>()
+    // Registers that carry a callee's temporaries. They are dead after each inlined body, so bodies share them.
+    val temps = ArrayList<Int>()
+
+    fun load() {
+        regs.addAll(fn.regs)
+        members.addAll(fn.members)
+        consts.addAll(fn.consts)
+        strings.addAll(fn.strings)
+    }
+
+    // A temporary of type `type` that `taken` does not use yet.
+    fun temp(type: IrType, taken: ArrayList<Int>): Int {
+        for (r in temps) {
+            if (regs[r].type == type && !taken.contains(r)) {
+                taken.add(r)
+                return r
+            }
+        }
+        val r = regs.size()
+        regs.add(IrReg("inl.$r", type))
+        temps.add(r)
+        taken.add(r)
+        return r
+    }
+
+    // The caller's register for the callee's register `r`, taking a temporary on its first use.
+    fun mapped(regMap: ArrayList<Int>, types: ArrayList<IrType>, taken: ArrayList<Int>, r: Int): Int {
+        if (regMap[r] == kImgNoReg) regMap[r] = temp(types[r], taken)
+        return regMap[r]
+    }
+
+    fun member(m: ImgMember): Int {
+        for (i in 0..<members.size()) {
+            val o = members[i]
+            if (o.cls == m.cls && o.field == m.field && sameTypes(o.typeArgs, m.typeArgs)) return i
+        }
+        members.add(m)
+        return members.size() - 1
+    }
+
+    fun constant(v: Long): Int {
+        for (i in 0..<consts.size()) if (consts[i] == v) return i
+        consts.add(v)
+        return consts.size() - 1
+    }
+
+    fun string(s: String): Int {
+        for (i in 0..<strings.size()) if (strings[i] == s) return i
+        strings.add(s)
+        return strings.size() - 1
+    }
+}
+
+private fun sameTypes(a: ArrayList<IrType>, b: ArrayList<IrType>): Boolean {
+    if (a.size() != b.size()) return false
+    for (i in 0..<a.size()) if (a[i] != b[i]) return false
+    return true
+}
+
+// Appends the body of `callee` in place of the call `ins`, or appends nothing and returns false.
+private fun inlineCall(
+    target: InlineTarget, callee: ImgFunction, call: ImgCall, ins: ImgInstr, out: ArrayList<ImgInstr>
+): Boolean {
+    val args = call.args
+    val typeArgs = call.typeArgs
+    if (args.size() != callee.numParams || typeArgs.size() != callee.typeParams.size()) return false
+    if (call.errReg != null) return false
+    if (ins.dst != kImgNoReg && ins.dst >= target.regs.size()) return false
+
+    // Every register and member as the caller spells it. Nothing is added until all of them check out.
+    val types = ArrayList<IrType>()
+    for (r in callee.regs) types.add(substituteIrType(r.type, typeArgs) ?: return false)
+    for (p in 0..<callee.numParams) {
+        if (args[p] !in 0..<target.regs.size() || target.regs[args[p]].type != types[p]) return false
+    }
+    val members = ArrayList<ImgMember>()
+    for (m in callee.members) {
+        val margs = ArrayList<IrType>()
+        for (t in m.typeArgs) margs.add(substituteIrType(t, typeArgs) ?: return false)
+        members.add(ImgMember(m.cls, m.field, margs))
+    }
+    val code = callee.blocks[0].instrs
+    val n = code.size() - 1
+    val result = code[n].a
+    if (ins.dst != kImgNoReg && (result == kImgNoReg || target.regs[ins.dst].type != types[result])) return false
+
+    // The result is written straight to the call's destination when the last instruction computes it; an
+    // earlier write could clobber an argument that is also the destination.
+    var direct = false
+    if (ins.dst != kImgNoReg && result >= callee.numParams) {
+        direct = dstIsReg(code[n - 1]) && code[n - 1].dst == result
+        for (k in 0..<(n - 1)) {
+            if (dstIsReg(code[k]) && code[k].dst == result) direct = false
+        }
+    }
+
+    val taken = ArrayList<Int>()
+    val regMap = ArrayList<Int>()
+    for (r in 0..<callee.regs.size()) {
+        regMap.add(
+            if (r < callee.numParams) args[r]
+            else if (direct && r == result) ins.dst
+            else kImgNoReg
+        )
+    }
+    for (k in 0..<n) {
+        val i = code[k]
+        var imm = i.imm
+        if (usesMember(i)) imm = target.member(members[i.imm])
+        else if (usesConst(i)) imm = target.constant(callee.consts[i.imm])
+        else if (i.info.shape == Shape.ConstStr) imm = target.string(callee.strings[i.imm])
+        val a = if (aIsReg(i)) target.mapped(regMap, types, taken, i.a) else i.a
+        val b = if (bIsReg(i)) target.mapped(regMap, types, taken, i.b) else i.b
+        val c = if (cIsReg(i)) target.mapped(regMap, types, taken, i.c) else i.c
+        val dst = if (dstIsReg(i)) target.mapped(regMap, types, taken, i.dst) else i.dst
+        out.add(ImgInstr(i.op, i.mod, i.info, dst, a, b, c, imm, i.immB))
+    }
+    if (ins.dst != kImgNoReg && !direct) {
+        val mov = irOpLookup(Opcode.Mov, TypeKind.Void)!!
+        out.add(ImgInstr(mov.op, mov.mod, mov, ins.dst, target.mapped(regMap, types, taken, result), kImgNoReg, kImgNoReg, 0, false))
+    }
+    return true
+}
+
+private fun usesCallTable(i: ImgInstr): Boolean {
+    val s = i.info.shape
+    return s == Shape.Call || s == Shape.ClosureNew || s == Shape.ClosureCall
+}
+
+// Drops the call table entries that no instruction names any more, so that the callees they named can be
+// tree-shaken. Keeps the table as it is if an instruction's index is out of range.
+private fun compactCalls(calls: ArrayList<ImgCall>, blocks: ArrayList<ImgBlock>): ArrayList<ImgCall> {
+    val index = ArrayList<Int>()
+    for (i in 0..<calls.size()) index.add(-1)
+    for (block in blocks) {
+        for (i in block.instrs) {
+            if (!usesCallTable(i)) continue
+            if (i.imm !in 0..<calls.size()) return calls
+            index[i.imm] = 0
+        }
+    }
+    val kept = ArrayList<ImgCall>()
+    for (i in 0..<calls.size()) {
+        if (index[i] < 0) continue
+        index[i] = kept.size()
+        kept.add(calls[i])
+    }
+    for (block in blocks) {
+        for (k in 0..<block.instrs.size()) {
+            val i = block.instrs[k]
+            if (usesCallTable(i))
+                block.instrs[k] = ImgInstr(i.op, i.mod, i.info, i.dst, i.a, i.b, i.c, index[i.imm], i.immB)
+        }
+    }
+    return kept
+}
+
+// `fn` with its tiny direct calls inlined, or null if it has none.
+private fun inlineInto(ix: ImageIndex, fi: Int, inlinable: BitSet): ImgFunction? {
+    val fn = ix.img.functions[fi]
+    val info = ix.fnInfos[fi]
+    var candidate = false
+    for (to in info.callCalleeIndices) if (to >= 0 && to in inlinable) candidate = true
+    // Method calls put a class index there, so this only skips functions that certainly have nothing.
+    if (!candidate) return null
+    var target: InlineTarget? = null
+    val blocks = ArrayList<ImgBlock>()
+    for (block in fn.blocks) {
+        val out = ArrayList<ImgInstr>()
+        // Where each old instruction starts now, for the position marks.
+        val starts = ArrayList<Int>()
+        var changed = false
+        for (ins in block.instrs) {
+            starts.add(out.size())
+            if (ins.op == Opcode.Call && ins.imm in 0..<fn.calls.size() && fn.calls[ins.imm].method.isEmpty()) {
+                val to = info.callCalleeIndices[ins.imm]
+                if (to >= 0 && to in inlinable) {
+                    var t = target
+                    if (t == null) {
+                        t = InlineTarget(fn)
+                        t.load()
+                        target = t
+                    }
+                    if (inlineCall(t, ix.img.functions[to], fn.calls[ins.imm], ins, out)) {
+                        changed = true
+                        continue
+                    }
+                }
+            }
+            out.add(ins)
+        }
+        val next = ImgBlock(block.label, out)
+        for (m in block.marks) {
+            val at = if (changed && m.instr < starts.size()) starts[m.instr] else m.instr
+            next.marks.add(ImgMark(at, m.file, m.line, m.column))
+        }
+        blocks.add(next)
+    }
+    val t = target ?: return null
+
+    val calls = compactCalls(fn.calls, blocks)
+    val result = ImageFunction<ImgBlock>(
+        fn.name, fn.ret, fn.numParams, fn.bindingKind, fn.fallible, fn.numThisTparams, fn.typeParams,
+        fn.captures, t.regs, t.strings, fn.bindingName, fn.meta, calls, t.members, fn.globals, fn.typeOps,
+        t.consts, fn.switches, fn.handlers, blocks, fn.sources
+    )
+    result.scopedParams = fn.scopedParams
+    return result
+}
+
+// Inlines the tiny direct calls of a linked program, keeping `ix` up to date.
+fun inlineLinkedImage(ix: ImageIndex) {
+    val functions = ix.img.functions
+    // A function with region records has one scope per register, so its registers must not change.
+    val regions = ix.img.regions
+    val inlinable = BitSet(functions.size())
+    for (i in 0..<functions.size()) {
+        if (isInlinable(functions[i]) && (regions == null || regions.fnMeta[i] == null)) inlinable.set(i)
+    }
+    for (i in 0..<functions.size()) {
+        if (regions != null && regions.fnMeta[i] != null) continue
+        // A callee is a single block with no calls, so it never changes under us.
+        val next = inlineInto(ix, i, inlinable) ?: continue
+        functions[i] = next
+        ix.fnInfos[i] = operandInfo(ix, next)
+    }
+}

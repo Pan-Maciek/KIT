@@ -323,6 +323,7 @@ private fun linkCommand(
         parts.add(try readImage(bytes) catch { else -> exitWithError("$p: ${ex.message}") })
     }
     val index = try linkImages(parts) catch { else -> exitWithError("kitc: ${ex.message}") }
+    if (!emitPart) inlineLinkedImage(index)
     var codeBytes: Array<UByte>? = null
     if (!codePath.isEmpty()) {
         codeBytes = readSource(codePath)

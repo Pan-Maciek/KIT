@@ -135,7 +135,7 @@ fun runCommand(
         exitProcess(2)
     }
 
-    val built = try loadCliInputs(files, withTests, null) catch {
+    val built = try loadCliInputs(files, withTests, null, true) catch {
         else -> exitWithError(ex.message)
     }
     val img = built.image
@@ -176,7 +176,7 @@ fun buildCommand(files: ArrayList<String>, outArg: String, imageOnly: Boolean) {
     }
 
     val built = if (isProject) {
-        val proj = try loadProjectImage(files[0], false, null, null) catch {
+        val proj = try loadProjectImage(files[0], false, null, null, true) catch {
             else -> exitWithError(ex.message)
         }
         if (out.isEmpty()) {
@@ -199,7 +199,7 @@ fun buildCommand(files: ArrayList<String>, outArg: String, imageOnly: Boolean) {
         }
         CompiledImage(proj.image, proj.bytes, proj.project.root.staticLibs)
     } else {
-        try loadCliInputs(files, false, null) catch {
+        try loadCliInputs(files, false, null, true) catch {
             else -> exitWithError(ex.message)
         }
     }
@@ -287,7 +287,7 @@ fun testCommand(
 
     val tests = ArrayList<TestInfo>()
     val built = if (paths.size() == 1 && isProjectPath(paths[0])) {
-        val proj = try loadProjectImage(paths[0], true, tests, null) catch {
+        val proj = try loadProjectImage(paths[0], true, tests, null, true) catch {
             else -> testFailure(asJson, listOnly, ex.message)
         }
         CompiledImage(proj.image, proj.bytes, proj.project.root.staticLibs)
@@ -296,7 +296,7 @@ fun testCommand(
             if (!isSourceFile(p))
                 testFailure(asJson, listOnly, "kit: test takes .kit files or one project, not '$p'")
         }
-        try compileKFiles(paths, true, tests, null) catch {
+        try compileKFiles(paths, true, tests, null, true) catch {
             else -> testFailure(asJson, listOnly, ex.message)
         }
     }
@@ -392,7 +392,7 @@ fun checkCommand(files: ArrayList<String>, asModule: Boolean, withTests: Boolean
     if (asJson) exitProcess(checkJson(files, asModule, withTests))
 
     if (asModule) {
-        try loadCliInputs(files, withTests, null) catch {
+        try loadCliInputs(files, withTests, null, false) catch {
             else -> exitWithError(ex.message)
         }
         println("${files[0]}: ok")
@@ -403,7 +403,7 @@ fun checkCommand(files: ArrayList<String>, asModule: Boolean, withTests: Boolean
     for (file in files) {
         val single = ArrayList<String>()
         single.add(file)
-        try loadCliInputs(single, withTests, null) catch {
+        try loadCliInputs(single, withTests, null, false) catch {
             else -> {
                 eprintln(ex.message)
                 rc = 1
@@ -435,7 +435,7 @@ private fun checkJson(files: ArrayList<String>, asModule: Boolean, withTests: Bo
 // Checks `paths` as one input, adding its diagnostics to `out`. True when it compiles without errors.
 private fun checkOneJson(paths: ArrayList<String>, withTests: Boolean, out: JsonArray): Boolean {
     val warnings = JsonArray()
-    try loadCliInputs(paths, withTests, warnings) catch {
+    try loadCliInputs(paths, withTests, warnings, false) catch {
         else -> {
             out.addAll(warnings.items)
             appendCompileErrorJson(ex, out)
