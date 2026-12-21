@@ -704,7 +704,7 @@ class FnLowerer {
         if (c.isStruct()) {
             // Stores into a local struct; the fields are the parameters.
             val r = out.temp(byrefIr(c.type))
-            out.eUnary(irOp(Opcode.RefLocal), r, self)
+            out.eUnary(addrOp(c.type), r, self)
             val params = c.decl.params
             for (i in 0..<params.size()) places.emitFieldStore(r, c.propNamed(params[i].name)!!, lookupVar(fn.params[i]))
             out.emitRet(self)

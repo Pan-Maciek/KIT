@@ -46,7 +46,7 @@ internal fun verifyImageInto(vc: VerifyContext) {
     for (g in img.globals) {
         if (!globalNames.add(g.name)) vc.error("duplicate global '${g.name}'")
         val what = "global '${g.name}'"
-        if (g.type.isVoid() || isIrWide(g.type)) {
+        if (g.type.isVoid() || isIrWide(g.type) || g.type is IrPtrType) {
             vc.error("$what has type ${g.type.render()}")
         }
         if (irTypeHasParams(g.type)) {
@@ -795,6 +795,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         checkTypeWf(vc, vm.ret, what)
         if (isScopedStructType(vc, vm.ret)) vc.error("$what returns a scoped struct")
         if (vm.ret is IrByrefType) vc.error("$what returns a byref")
+        if (vm.ret is IrPtrType) vc.error("$what returns a pointer")
         for (pt in vm.params) {
             if (!isIrValueType(pt)) {
                 vc.error("$what has invalid parameter type ${pt.render()}")

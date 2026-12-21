@@ -31,6 +31,12 @@ fun runClosures(s: Suite) {
     structsAliasStore(s)
     structsByrefClassField(s)
     structsByrefArray(s)
+    pointerFields(s)
+    pointerWholeStructLoad(s)
+    pointerReturn(s)
+    pointerClassField(s)
+    pointerArray(s)
+    pointerReadBeforeWrite(s)
     structsByrefReadBeforeWrite(s)
     structsReadonlyFieldByref(s)
     structsViewOverImmutable(s)
@@ -339,6 +345,67 @@ private fun structsReadonlyFieldByref(s: Suite) {
     e.add(IrFieldOp("r", irOpInfo("ref.field"), "c", IrMemberRef("C", "p")))
     e.add(retVoid())
     s.rejects("closures.structReadonlyFieldByref", "is readonly", m)
+}
+
+private fun pointerFields(s: Suite) {
+    val m = IrModule()
+    clStructP(m)
+    val outer = IrStruct("Outer", 12, 4)
+    outer.fields.add(IrStructField("p", IrStructType("P", false), 0))
+    outer.fields.add(IrStructField("n", IrPrim.I32, 8))
+    m.structs.add(outer)
+    val e = addBlock(addFun(m, "f", "void", "v:struct<Outer>", "o:ptr<struct<Outer>>; n:i32; r:byref<struct<P>>"), "entry")
+    e.add(IrUnary("o", irOpInfo("ptr.local"), "v"))
+    e.add(fieldLoad("n", "field.load.i32", "o", "Outer", "n"))
+    e.add(IrFieldStore(irOpInfo("field.store.i32"), "o", IrMemberRef("Outer", "n"), "n"))
+    e.add(IrFieldOp("r", irOpInfo("ref.field"), "o", IrMemberRef("Outer", "p")))
+    e.add(retVoid())
+    s.accepts("closures.pointerFields", m)
+}
+
+private fun pointerWholeStructLoad(s: Suite) {
+    val m = IrModule()
+    clStructP(m)
+    val outer = IrStruct("Outer", 8, 4)
+    outer.fields.add(IrStructField("p", IrStructType("P", false), 0))
+    m.structs.add(outer)
+    val e = addBlock(addFun(m, "f", "void", "o:ptr<struct<Outer>>", "p:struct<P>"), "entry")
+    e.add(fieldLoad("p", "field.load.t", "o", "Outer", "p"))
+    e.add(retVoid())
+    s.rejects("closures.pointerWholeStructLoad", "use 'ref.field'", m)
+}
+
+private fun pointerReturn(s: Suite) {
+    val m = IrModule()
+    clStructP(m)
+    val e = addBlock(addFun(m, "f", "ptr<struct<P>>", "p:ptr<struct<P>>", ""), "entry")
+    e.add(ret("p"))
+    s.rejects("closures.pointerReturn", "cannot return a pointer", m)
+}
+
+private fun pointerClassField(s: Suite) {
+    val m = IrModule()
+    clStructP(m)
+    val c = addClass(m, "C", "")
+    addField(c, "p", "ptr<struct<P>>")
+    s.rejects("closures.pointerClassField", "has type ptr<struct<P>>", m)
+}
+
+private fun pointerArray(s: Suite) {
+    val m = IrModule()
+    clStructP(m)
+    val e = addBlock(addFun(m, "f", "void", "", "a:ref<Array<ptr<struct<P>>>>"), "entry")
+    e.add(retVoid())
+    s.rejects("closures.pointerArray", "array of pointers", m)
+}
+
+private fun pointerReadBeforeWrite(s: Suite) {
+    val m = IrModule()
+    clStructP(m)
+    val e = addBlock(addFun(m, "f", "void", "", "p:ptr<struct<P>>; n:i32"), "entry")
+    e.add(fieldLoad("n", "field.load.i32", "p", "P", "x"))
+    e.add(retVoid())
+    s.rejects("closures.pointerReadBeforeWrite", "read before it is written", m)
 }
 
 private fun structsViewOverImmutable(s: Suite) {

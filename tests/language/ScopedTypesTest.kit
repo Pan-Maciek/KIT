@@ -114,3 +114,63 @@ fun scopedClassInLoopsAndRecursionKeepsReferences() {
     }
     assertThat(total).isEqualTo(200 * 199 / 2 + 1000)
 }
+
+private struct Point(var x: Int, var y: Int)
+
+private scoped class Fields<T>(
+    var at: Point, var tag: Int?, var small: Byte, var wide: Long, var item: T, var name: String
+)
+
+private fun noTag(): Int? = null
+
+private fun shift(f: Fields<String>, by: Int) {
+    f.at.x += by
+    f.at.y = f.at.x * 2
+    val tag = f.tag
+    f.tag = if (tag == null) by else tag + by
+    f.small = (f.small.toInt() + by).toByte()
+    f.wide += by.toLong()
+    f.item = f.item + "!"
+    f.name = "${f.name}$by"
+}
+
+@Test
+fun scopedClassFieldsOfEveryShape() {
+    var total = 0L
+    for (i in 0..<200) {
+        val f = Fields(Point(i, 0), noTag(), (-3).toByte(), 1L shl 40, "item$i", "n")
+        shift(f, 1)
+        shift(f, 2)
+        assertThat(f.at.x).isEqualTo(i + 3)
+        assertThat(f.at.y).isEqualTo((i + 3) * 2)
+        assertThat(f.tag).isEqualTo(3)
+        assertThat(f.small.toInt()).isEqualTo(0)
+        assertThat(f.item).isEqualTo("item$i!!")
+        assertThat(f.name).isEqualTo("n12")
+        total += f.wide
+    }
+    assertThat(total).isEqualTo(200L * ((1L shl 40) + 3L))
+}
+
+private scoped class Slot<T>(var held: T) {
+    fun swap(next: T): T {
+        val old = held
+        held = next
+        return old
+    }
+}
+
+@Test
+fun genericScopedClassMethodsHoldAnyKind() {
+    for (i in 0..<200) {
+        val number = Slot(i)
+        assertThat(number.swap(i + 1)).isEqualTo(i)
+        assertThat(number.held).isEqualTo(i + 1)
+        val point = Slot(Point(i, -i))
+        assertThat(point.swap(Point(1, 2)).y).isEqualTo(-i)
+        assertThat(point.held.x).isEqualTo(1)
+        val text = Slot("a$i")
+        assertThat(text.swap("b$i")).isEqualTo("a$i")
+        assertThat(text.held).isEqualTo("b$i")
+    }
+}

@@ -51,6 +51,7 @@ sealed trait IrType {
             is IrStructType -> IrStructType(t.name, true)
             is IrWidthType -> IrWidthType(t.width, t.unsigned, true)
             is IrByrefType -> t
+            is IrPtrType -> t
         }
     }
 
@@ -69,6 +70,7 @@ sealed trait IrType {
             is IrStructType -> t.nullable
             is IrWidthType -> t.nullable
             is IrByrefType -> false
+            is IrPtrType -> false
         }
     }
 
@@ -305,6 +307,17 @@ class IrByrefType(val elem: IrType) : IrType {
     override fun hashCode(): ULong = elem.hashCode() * 31uL + 6uL
 }
 
+// `ptr<struct<S>>`: a one-word untraced pointer to a struct in a frame of the
+// caller or this function.
+class IrPtrType(val elem: IrType) : IrType {
+    override fun render(): String = "ptr<${elem.render()}>"
+
+    override operator fun equals(other: IrType): Boolean =
+        other is IrPtrType && elem == other.elem
+
+    override fun hashCode(): ULong = elem.hashCode() * 31uL + 7uL
+}
+
 // `struct<Name>`: a struct value, stored inline. `struct<Name>?` is an optional one.
 class IrStructType(val name: String, val nullable: Boolean) : IrType {
     override fun nonNull(): IrType = if (nullable) IrStructType(name, false) else this
@@ -483,6 +496,10 @@ internal fun mapIrType(
         val e = mapIrType(t.elem, param, wrapValue, unwrapValue, unwrapFunc)
         if (e == null) null else if (e === t.elem) t else IrByrefType(e)
     }
+    is IrPtrType -> {
+        val e = mapIrType(t.elem, param, wrapValue, unwrapValue, unwrapFunc)
+        if (e == null) null else if (e === t.elem) t else IrPtrType(e)
+    }
     is IrStructType -> mapIrQualifiedType(
         t, t.name, t.nullable, true, param, wrapValue, unwrapValue, unwrapFunc
     )
@@ -533,6 +550,9 @@ object IrTypes {
         }
         if (text.startsWith("byref<") && text.endsWith(">")) {
             return IrByrefType(parse(text.substring(6, text.length - 1)))
+        }
+        if (text.startsWith("ptr<") && text.endsWith(">")) {
+            return IrPtrType(parse(text.substring(4, text.length - 1)))
         }
         if (text.startsWith("struct<") && text.endsWith(">")) {
             return IrStructType(text.substring(7, text.length - 1), nullable)

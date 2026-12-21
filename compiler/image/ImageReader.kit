@@ -414,6 +414,18 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
                 types.add(IrByrefType(e))
                 continue
             }
+            if (tag == TypeTag.Ptr.code) {
+                val elemIdx = r.u32()
+                if (elemIdx >= types.size().toUInt()) {
+                    corrupt("types: target of type $i is not an earlier type")
+                }
+                val e = types[elemIdx.toInt()]
+                if (!isIrNonNullStruct(e)) {
+                    corrupt("types: invalid ptr target in type $i")
+                }
+                types.add(IrPtrType(e))
+                continue
+            }
             if (tag == TypeTag.Param.code) {
                 val index = r.u32()
                 if (index > 65535u) {

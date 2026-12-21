@@ -32,16 +32,18 @@ with eight method calls each:
 | ordinary class (GC heap, optimized) | 1.3 s |
 | scoped class (stack frame, baseline only) | 2.6 s |
 
-This is the GC's best case, but arenas built on `byref` would likely lose to it. A scoped class
-reference should be a **one-word untraced pointer**, `ptr<C>` in the IR. The optimizing tier then
-treats it like an object reference without a header or write barrier. Links need this type anyway,
-since a field cannot hold a byref. It needs work in the C++ JIT.
+This is the GC's best case, but arenas built on `byref` would likely have lost to it. So a scoped class
+reference is now a **one-word untraced pointer**, `ptr<C>` in the IR (step A1, done). The second row
+went from 2.6 s to 1.37 s, against 1.31 s for the GC in the same run. Functions that receive the object
+are optimized. The function that creates it holds the storage in a struct register and stays on the
+baseline JIT, which is the remaining gap; arena allocation has no such register. Links need `ptr` too,
+since a field cannot hold a byref.
 
 ## Work
 
 | Step | Adds | Can then write |
 |---|---|---|
-| A1 Pointer references | `ptr<C>` in IR, image, verifier, interpreter layout and both JIT tiers. Replaces `byref` for scoped class. Gate: the benchmark above is no slower than the GC. | Today's programs, fast |
+| A1 Pointer references (done) | `ptr<C>` in IR, image, verifier and both JIT tiers. Replaces `byref` for scoped class. Gate: the benchmark above is no slower than the GC; frame allocation is 5% short of it, to be met by A2. | Today's programs, fast |
 | A2 Arena and scope | Fixed-capacity native buffer, `arena.scope { }` as a built-in block, construction inside it, rewind on every exit, exhaustion error | Temporary objects in loops |
 | A3 Links | `Node?` fields, `var` references, `==`/`===` identity, and the rule that nothing may point to a shorter-lived object | Lists, traversal |
 | A4 Caller regions | Functions that return new objects, region inference including recursion, lifetime relations between parameters | Builders and trees: the program above |

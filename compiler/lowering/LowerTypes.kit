@@ -18,7 +18,7 @@ private fun computeIrType(t: SemType): IrType =
         t.kind == SemTypeKind.Null -> IrRefType(null, true)
         t is ParamType -> IrParamType(t.tp.irIndex, t.nullable)
         t.isRef() -> IrRefType(irInnerType(t), false)
-        t is StructType -> if (t.isScopedClass()) IrByrefType(irInnerType(t)) else irInnerType(t)
+        t is StructType -> if (t.isScopedClass()) IrPtrType(irInnerType(t)) else irInnerType(t)
         else -> IrPrim.Void
     }
 

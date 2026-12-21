@@ -459,6 +459,18 @@ ok
 field C.r has type byref<i32>
 == closures.structByrefArray
 function 'f': register %a has type ref<Array<byref<i32>>>, which is an array of byrefs
+== closures.pointerFields
+ok
+== closures.pointerWholeStructLoad
+function 'f', block 'entry', `%p = field.load.t %o, Outer::p`: field Outer.p has type struct<P>: use 'ref.field' to reach it
+== closures.pointerReturn
+function 'f': a function cannot return a pointer
+== closures.pointerClassField
+field C.p has type ptr<struct<P>>
+== closures.pointerArray
+function 'f': register %a has type ref<Array<ptr<struct<P>>>>, which is an array of pointers
+== closures.pointerReadBeforeWrite
+function 'f', block 'entry', `%n = field.load.i32 %p, P::x`: register %p may be read before it is written
 == closures.structByrefReadBeforeWrite
 function 'f', block 'entry', `%v = ref.load.t %r`: register %r may be read before it is written
 == closures.structReadonlyFieldByref

@@ -51,7 +51,7 @@ internal class LocalEffects(private val ix: ImageIndex) {
             Opcode.U64ToI64, Opcode.U32ToI64, Opcode.U32ToU64, Opcode.U64ToU32, Opcode.U32ToF64,
             Opcode.U64ToF64, Opcode.F64ToU32, Opcode.F64ToU64, Opcode.Jmp, Opcode.Br,
             Opcode.Switch, Opcode.Ret, Opcode.RetErr, Opcode.OptNone, Opcode.OptLift,
-            Opcode.OptIsNone, Opcode.RefLocal -> noEffects
+            Opcode.OptIsNone, Opcode.RefLocal, Opcode.PtrLocal -> noEffects
             Opcode.IsType, Opcode.Cast -> {
                 // A freeze changes the result of an array kind test on the same identity.
                 val target = fn.typeOps[ins.imm]
@@ -79,9 +79,13 @@ internal class LocalEffects(private val ix: ImageIndex) {
             }
             Opcode.FieldLoad -> {
                 val info = ix.fnInfos[caller]
-                val cls = ix.img.classes[info.memberClassIndices[ins.imm]]
-                val field = cls.fields[info.memberFieldIndices[ins.imm]]
-                if (stable(cls) && field.readonly) Effect.Traps else Effect.Reads or Effect.Traps
+                // A struct's field, read through a `ptr`.
+                if (info.memberStructIndices[ins.imm] >= 0) Effect.Reads or Effect.Traps
+                else {
+                    val cls = ix.img.classes[info.memberClassIndices[ins.imm]]
+                    val field = cls.fields[info.memberFieldIndices[ins.imm]]
+                    if (stable(cls) && field.readonly) Effect.Traps else Effect.Reads or Effect.Traps
+                }
             }
             Opcode.RefLoad -> Effect.Reads or Effect.Traps
             Opcode.RefStore -> Effect.Writes or Effect.Traps or Effect.ExplicitStore

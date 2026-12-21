@@ -2185,7 +2185,8 @@ private class FnDataflowCtx(
             Opcode.RefField -> {
                 if (ins.dst in 0..<fn.regs.size() && ins.a in 0..<fn.regs.size() &&
                     ins.imm in 0..<fn.members.size()) {
-                    if (fInfo.memberStructIndices[ins.imm] >= 0) {
+                    // A field reached through a `ptr` has no tracked place: like a class field.
+                    if (fInfo.memberStructIndices[ins.imm] >= 0 && fn.regs[ins.a].type !is IrPtrType) {
                         val fldIdx = fInfo.memberFieldIndices[ins.imm]
                         val rel = RegionPath.root().field(fldIdx)
                         val src = st.regs[ins.a]
@@ -2198,6 +2199,7 @@ private class FnDataflowCtx(
                         return setReg(st, ins.dst, ptrState)
                     } else {
                         // Class field byref: heap storage, retains managed owner base.
+                        // Through a `ptr` there is no owner to retain.
                         val ptrState = RegFlowState(
                             ValueState.independent(), AliasSet.unknownAlias(), false,
                             st.regs[ins.a].ownerOrigins
@@ -2465,7 +2467,7 @@ private fun verifyFnRegionDataflow(
 
             // Check readability of every read operand before instruction execution.
             // `ref.local` takes storage address without reading contents.
-            if (ins.op != Opcode.RefLocal) {
+            if (ins.op != Opcode.RefLocal && ins.op != Opcode.PtrLocal) {
                 collectRegionReads(fn, ins, reads)
                 for (r in reads) ctx.checkReadable(cur, r, "operand")
             }

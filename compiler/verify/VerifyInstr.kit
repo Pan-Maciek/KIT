@@ -179,6 +179,9 @@ fun verifyInstr(vc: VerifyContext, ins: ImgInstr) {
                 if (checkReg(vc, ins.dst, "destination") && regType(vc, ins.dst) is IrByrefType) {
                     vc.error("a byref has no default value")
                 }
+                if (ins.dst in 0..<vc.fn!!.regs.size() && regType(vc, ins.dst) is IrPtrType) {
+                    vc.error("a pointer has no default value")
+                }
                 checkNoImm(vc, ins)
                 if (ins.imm != 0) vc.error("'default' takes no operand")
                 return
@@ -390,6 +393,15 @@ private fun verifyRefOp(vc: VerifyContext, ins: ImgInstr) {
             }
             checkByrefDst(vc, ins.dst, at)
         }
+        Opcode.PtrLocal -> {
+            if (!checkReg(vc, ins.a, "operand")) return
+            val at = regType(vc, ins.a)
+            if (!isIrNonNullStruct(at)) {
+                vc.error("'ptr.local' needs a struct register, got ${at.render()}")
+                return
+            }
+            checkDest(vc, ins.dst, IrPtrType(at), "destination")
+        }
         Opcode.RefElem, Opcode.RefView -> {
             if (ins.a !in 0..<fn.regs.size() || regType(vc, ins.a) !is IrRefType) return
             val arr = regType(vc, ins.a)
@@ -465,7 +477,10 @@ private fun verifyMemberOp(vc: VerifyContext, ins: ImgInstr, info: IrOpInfo) {
 
     if (sIdx in 0..<vc.img.structs.size() && vc.img.structs[sIdx].name == mr.cls) {
         val st = vc.img.structs[sIdx]
-        if (ins.op != Opcode.RefField) {
+        // Through a pointer, a field of one word is read and written directly.
+        val direct = (ins.op == Opcode.FieldLoad || ins.op == Opcode.FieldStore) &&
+            ins.a in 0..<fn.regs.size() && regType(vc, ins.a) is IrPtrType
+        if (ins.op != Opcode.RefField && !direct) {
             vc.error("'${mr.cls}' is a struct: use 'ref.field' to reach its fields")
             return
         }
@@ -473,7 +488,7 @@ private fun verifyMemberOp(vc: VerifyContext, ins: ImgInstr, info: IrOpInfo) {
             vc.error("unresolved field '${mr.cls}.${mr.field}'")
             return
         }
-        verifyStructRefField(vc, ins, mr, sIdx, fldIdx)
+        verifyStructField(vc, ins, mr, sIdx, fldIdx)
         return
     }
 
@@ -560,7 +575,7 @@ private fun verifyImmortalOp(vc: VerifyContext, ins: ImgInstr, c: ImgClass, mr: 
     checkDest(vc, ins.dst, result, "destination")
 }
 
-private fun verifyStructRefField(vc: VerifyContext, ins: ImgInstr, mr: ImgMember, sIdx: Int, fldIdx: Int) {
+private fun verifyStructField(vc: VerifyContext, ins: ImgInstr, mr: ImgMember, sIdx: Int, fldIdx: Int) {
     val st = vc.img.structs[sIdx]
     if (mr.typeArgs.size() != st.typeParams.size()) {
         vc.error("struct '${st.name}' takes ${st.typeParams.size()} type argument(s), got ${mr.typeArgs.size()}")
@@ -570,11 +585,19 @@ private fun verifyStructRefField(vc: VerifyContext, ins: ImgInstr, mr: ImgMember
     for (a in mr.typeArgs) args.add(irUnwrapRef(a))
     val self = IrStructType(IrQualName(st.name, args).render(), false)
     if (!checkTypeWf(vc, self, "field reference")) return
-    val br = byrefOperand(vc, ins.a, "object operand")
-    if (br == null) return
-    if (br.elem != self) {
-        vc.error("object operand has type ${br.render()}, expected byref<${self.render()}>")
-        return
+    val obj = if (ins.a in 0..<vc.fn!!.regs.size()) regType(vc, ins.a) else null
+    if (obj is IrPtrType) {
+        if (obj.elem != self) {
+            vc.error("object operand has type ${obj.render()}, expected ptr<${self.render()}>")
+            return
+        }
+    } else {
+        val br = byrefOperand(vc, ins.a, "object operand")
+        if (br == null) return
+        if (br.elem != self) {
+            vc.error("object operand has type ${br.render()}, expected byref<${self.render()}>")
+            return
+        }
     }
     val f = st.fields[fldIdx]
     val ft = if (args.isEmpty()) f.type else substituteIrType(f.type, mr.typeArgs)
@@ -582,7 +605,23 @@ private fun verifyStructRefField(vc: VerifyContext, ins: ImgInstr, mr: ImgMember
         vc.error("field ${st.name}.${f.name} has type ${f.type.render()}, which is not valid for these type arguments")
         return
     }
-    checkByrefDst(vc, ins.dst, ft)
+    if (ins.op == Opcode.RefField) {
+        checkByrefDst(vc, ins.dst, ft)
+        return
+    }
+    val what = "field ${st.name}.${f.name}"
+    if (ft is IrStructType || isIrOptionalValue(ft)) {
+        vc.error("$what has type ${ft.render()}: use 'ref.field' to reach it")
+        return
+    }
+    if (!checkStorage(vc, ft, what)) return
+    if (ins.op == Opcode.FieldLoad) {
+        if (ins.c != kImgNoReg) vc.error("field.load has no value operand")
+        checkDest(vc, ins.dst, ft, "destination")
+    } else {
+        if (ins.dst != kImgNoReg) vc.error("field.store has no destination")
+        checkTyped(vc, ins.c, irStoredType(ft), "value operand")
+    }
 }
 
 private fun verifyTypeOp(vc: VerifyContext, ins: ImgInstr) {

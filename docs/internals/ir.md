@@ -477,7 +477,9 @@ function may return one by value: its constructor does.
 `ptr<struct<S>>` is the address of a struct that the GC does not trace, in one register slot.
 `%p = ptr.local %s` takes it from a struct register (`s: struct<S>`), and `field.load.T` and
 `field.store.T` accept it in place of an object reference, with no header offset and no write
-barrier. Only the C++ runtime and JIT implement it so far; the Kit verifier and image writer do not.
+barrier. A struct, optional or nested struct field is reached through `ref.field`, which gives a byref.
+Like a byref, a pointer cannot be stored, captured, returned or used as a type argument, and must be
+written before it is read. A reference to a `scoped class` object is a pointer.
 A function with a `ptr` register but no struct, byref or optional register is inlined and optimized.
 
 A struct with its own equality names the functions after its fields:

@@ -23,6 +23,10 @@ fun main() {
 
 ## Representation
 
+**Superseded:** the reference is now a one-word `ptr<struct<C>>`
+([ir.md](../internals/ir.md#structs-and-byrefs)), step A1 of the [arena plan](arenas-plan.md). The
+rest of this section describes the first implementation.
+
 The object is struct storage in the creating function's frame. A reference to it is a
 `byref<struct<C>>`, which is how `this` of a struct method already works. Frame root maps already
 cover managed fields, and the verifier already rejects storing or returning a byref. **No new
@@ -67,7 +71,6 @@ The compiler cannot use the syntax until the bootstrap seed is promoted.
 
 The arena work is planned in [useful arenas](arenas-plan.md).
 
-- **Links (`a.next = b`).** A field cannot hold a byref, so this needs a one-word pointer type that
-  the GC does not trace, with inferred lifetime requirements. It changes the IR, image and runtime.
+- **Links (`a.next = b`).** Fields that hold a `ptr`, with inferred lifetime requirements.
 - **Arenas.** Arenas hold no managed references. Constructing a scoped class that has managed
   fields into an arena region is a compile error, not a silent move to the frame.

@@ -244,6 +244,12 @@ bool BodyCompiler::emit_wide(const Instr& in) {
         a_.mov(x86::rcx, wide_mem(in.a, 1));
         a_.add(x86::rcx, off);
         set_byref(in.dst, x86::rax, x86::rcx);
+      } else if (reg_type(in.a).is_ptr()) {
+        // A pointer is not a GC object: the byref has no base, the address is its offset.
+        Gp p = get_reg(in.a);
+        a_.lea(x86::rcx, x86::ptr(p.r64(), off));
+        a_.xor_(x86::eax, x86::eax);
+        set_byref(in.dst, x86::rax, x86::rcx);
       } else {
         Gp obj = get_reg(in.a);
         if (!non_null_[in.a] && !(in.flags & kNonNull)) {

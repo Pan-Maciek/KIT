@@ -36,6 +36,7 @@ fun irTypeKindOf(t: IrType): TypeKind = when (t) {
     is IrParamType -> TypeKind.Param
     is IrStructType -> if (t.nullable) TypeKind.Opt else TypeKind.Struct
     is IrByrefType -> TypeKind.Byref
+    is IrPtrType -> TypeKind.Ptr
     is IrArrayType -> TypeKind.Ref
     is IrFuncType -> TypeKind.Ref
     // The kind it is stored as; only `mov` and the ops that keep the type take it as that.
@@ -53,8 +54,8 @@ fun isIrNarrowKind(k: TypeKind): Boolean = when (k) {
     else -> false
 }
 
-// Byrefs can occupy registers, but cannot be passed as type arguments or stored as values.
-fun isIrValueType(t: IrType): Boolean = !t.isVoid() && t !is IrByrefType
+// Byrefs and pointers can occupy registers, but cannot be passed as type arguments or stored as values.
+fun isIrValueType(t: IrType): Boolean = !t.isVoid() && t !is IrByrefType && t !is IrPtrType
 
 fun isIrNonNullStruct(t: IrType): Boolean = t is IrStructType && !t.nullable
 
@@ -179,6 +180,7 @@ fun irTypeHasParams(t: IrType): Boolean = when (t) {
         false
     }
     is IrByrefType -> irTypeHasParams(t.elem)
+    is IrPtrType -> irTypeHasParams(t.elem)
     is IrWidthType -> false
     is IrStructType -> {
         if (t.name.indexOf('<') < 0) return false

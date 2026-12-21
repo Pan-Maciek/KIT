@@ -164,7 +164,7 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
             out.eMov(r, reg)
         }
         val d = out.temp(byrefIr(t))
-        out.eUnary(irOp(Opcode.RefLocal), d, r)
+        out.eUnary(addrOp(t), d, r)
         return d
     }
 
@@ -200,7 +200,7 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
             return
         }
         val t = p.type!!
-        if (p.owner.isStruct()) {
+        if (p.owner.isStruct() && !directField(obj, t)) {
             val f = refField(obj, p)
             out.emit(IrUnary(dst, irStorageOp(Opcode.RefLoad, t), f))
             return
@@ -213,6 +213,10 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
         }
         out.emit(IrFieldOp(dst, irStorageOp(Opcode.FieldLoad, t), obj, IrMemberRef(classIrRef(p.owner), p.name)))
     }
+
+    // Whether a struct's field of type `t` is read and written by `field.load`/`field.store`: one word through a `ptr`.
+    private fun directField(obj: String, t: SemType): Boolean =
+        out.regType(obj) is IrPtrType && !isIrWide(irTypeOf(t))
 
     internal fun emitFieldStore(obj: String, p: PropSym, v: String) {
         if (p.isPackedField()) {
@@ -229,7 +233,7 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
         }
         val t = p.type!!
         val st = irTypeOf(t)
-        if (p.owner.isStruct()) {
+        if (p.owner.isStruct() && !directField(obj, t)) {
             val f = refField(obj, p)
             out.emit(IrEffect(irStorageOp(Opcode.RefStore, t), IrArgs.of(f, v)))
             return

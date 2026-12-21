@@ -165,8 +165,13 @@ fun wfError(vc: VerifyContext, t: IrType): String? {
         }
         return wfError(vc, e)
     }
+    if (t is IrPtrType) {
+        if (!isIrNonNullStruct(t.elem)) return "points at a type that is not a struct"
+        return wfError(vc, t.elem)
+    }
     if (isIrArray(t)) {
         val elem = irArrayElem(t)
+        if (elem is IrPtrType) return "is an array of pointers"
         if (elem is IrByrefType) return "is an array of byrefs"
         if (irMentionsWidth(elem)) return "is an array of constrained integers"
         if (isScopedStructType(vc, elem)) return "is an array of scoped structs"
@@ -176,10 +181,12 @@ fun wfError(vc: VerifyContext, t: IrType): String? {
         val ft = t.inner
         if (ft is IrFuncType) {
             if (ft.ret is IrByrefType) return "returns a byref"
+            if (ft.ret is IrPtrType) return "returns a pointer"
             if (isScopedStructType(vc, ft.ret)) return "returns a scoped struct"
             for (p in ft.params) if (isScopedStructType(vc, p)) return "has a scoped struct parameter"
             for (p in ft.params) {
                 if (p is IrByrefType) return "has a byref parameter"
+                if (p is IrPtrType) return "has a pointer parameter"
                 if (p.isVoid()) {
                     return "has parameter type ${p.render()}, which is not a register type"
                 }

@@ -26,6 +26,8 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
         if (!allowed) vc.error("a function cannot return a byref")
     }
 
+    if (fn.ret is IrPtrType) vc.error("a function cannot return a pointer")
+
     for (i in 0..<fn.captures.size()) {
         val ct = fn.captures[i]
         if (!isIrValueType(ct)) {
@@ -68,7 +70,7 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
         var hasWide = isIrWide(fn.ret)
         if (!hasWide) {
             for (r in fn.regs) {
-                if (isIrWide(r.type)) {
+                if (isIrWide(r.type) || r.type is IrPtrType) {
                     hasWide = true
                     break
                 }
@@ -307,8 +309,8 @@ private fun edgeDef(fn: ImgFunction, b: ImgBlock, succ: Int): Int {
     return fn.calls[t.imm].errReg ?: kImgNoReg
 }
 
-// Only a byref must be written before it is read: the JIT would otherwise dereference an unset pointer.
-private fun needsDefiniteAssignment(t: IrType): Boolean = t is IrByrefType
+// Only a byref or pointer must be written before it is read: the JIT would otherwise dereference an unset pointer.
+private fun needsDefiniteAssignment(t: IrType): Boolean = t is IrByrefType || t is IrPtrType
 
 // Narrows the registers assigned on entry of block `s` to those in `from`, plus `def`, and queues it on change.
 private fun assignmentFlow(

@@ -14,7 +14,8 @@ import kit.core.*
 
 enum class TypeTag(val code: Int) {
     Class(16), String(17), Array(18), Param(19), Func(20), ImmutableArray(21), ReadOnlyArray(22),
-    Struct(23), Byref(24), FuncFallible(25), Width(26)  // Width: u8 width, u8 signed
+    Struct(23), Byref(24), FuncFallible(25), Width(26),  // Width: u8 width, u8 signed
+    Ptr(27)
 }
 internal val kTypeNullableBit: Int = 0x80
 internal val kTypeTagMask: Int = 0x7F

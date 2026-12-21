@@ -29,7 +29,12 @@ private fun addWidthCell(mod: IrModule, added: HashSet<String>, name: String, t:
     mod.classes.add(cell)
 }
 
-internal fun byrefIr(t: SemType): IrType = IrByrefType(storageIr(t))
+// The type of the address of a `t` in storage: a scoped class is reached by `ptr`.
+internal fun byrefIr(t: SemType): IrType =
+    if (t.isScopedClass()) IrPtrType(irInnerType(t)) else IrByrefType(irTypeOf(t))
+
+// The op taking that address of a register.
+internal fun addrOp(t: SemType): IrOpInfo = irOp(if (t.isScopedClass()) Opcode.PtrLocal else Opcode.RefLocal)
 
 // What holds a value of type `t`: for a `scoped class` the object, not a reference to it. Also what its
 // constructor returns.

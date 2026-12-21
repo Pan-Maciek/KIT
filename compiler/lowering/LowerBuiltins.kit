@@ -228,7 +228,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
     internal fun emitRaw(c: ClassSym, r: String): String {
         val self = c.type
         val t = out.regType(r)
-        val ref = if (t is IrByrefType) r else lowerer.places.refLocal(r, self, false)
+        val ref = if (t is IrByrefType || t is IrPtrType) r else lowerer.places.refLocal(r, self, false)
         val raw = out.temp(c.numeric!!.backing)
         lowerer.places.emitFieldLoad(raw, ref, c.propNamed("raw")!!)
         return raw

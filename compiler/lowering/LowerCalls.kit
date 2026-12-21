@@ -35,7 +35,7 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
         }
         coerceArgs(fn, regs, false)
         lowerer.errors.emitDispatch(d, irOp(Opcode.Call), irCallTarget(fn), regs, fn.isFallible(), canReturnError(prog.types, fn))
-        if (!storage.isEmpty()) out.eUnary(irOp(Opcode.RefLocal), dst, storage)
+        if (!storage.isEmpty()) out.eUnary(addrOp(fn.ret!!), dst, storage)
         if (fn.ret!!.isNothing()) {
             out.emitNoReturn()
         }

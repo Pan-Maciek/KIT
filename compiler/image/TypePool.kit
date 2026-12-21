@@ -71,6 +71,13 @@ fun typeKey(t: IrType): String = when (t) {
         sb.append(')')
         sb.toString()
     }
+    is IrPtrType -> {
+        val sb = StringBuilder()
+        sb.append("ptr(")
+        sb.append(typeKey(t.elem))
+        sb.append(')')
+        sb.toString()
+    }
 }
 
 private fun namedKey(t: IrNamed): String {
@@ -177,6 +184,11 @@ class TypePool(private val strings: StringPool) {
             is IrByrefType -> {
                 val elem = type(t.elem)
                 sink.u8(TypeTag.Byref.code)
+                sink.u32(elem)
+            }
+            is IrPtrType -> {
+                val elem = type(t.elem)
+                sink.u8(TypeTag.Ptr.code)
                 sink.u32(elem)
             }
         }
