@@ -69,10 +69,28 @@ bool BodyCompiler::emit_div_const(const Instr& in, const Gp& ga, bool wide, bool
     }
   };
   if (uns) {
-    if (ud < 2) return false;
+    if (ud == 0) return false;
+    if (ud == 1) {
+      non_null_[in.dst] = 0;
+      if (def_last_use_[cur_idx_] == -1) return true;
+      if (rem) a_.xor_(x86::eax, x86::eax);
+      else a_.mov(ax, x);
+      return true;
+    }
   } else {
     const int64_t min = wide ? INT64_MIN : INT32_MIN;
-    if (sd == 0 || sd == 1 || sd == -1 || sd == min) return false;
+    if (sd == 0 || sd == min) return false;
+    if (sd == 1 || sd == -1) {
+      non_null_[in.dst] = 0;
+      if (def_last_use_[cur_idx_] == -1) return true;
+      if (rem) {
+        a_.xor_(x86::eax, x86::eax);
+      } else {
+        a_.mov(ax, x);
+        if (sd == -1) a_.neg(ax);  // MIN / -1 wraps to MIN
+      }
+      return true;
+    }
   }
   non_null_[in.dst] = 0;
   if (def_last_use_[cur_idx_] == -1) return true;  // cannot trap: nothing to do
@@ -206,7 +224,7 @@ void BodyCompiler::emit_div(const Instr& in) {
 }
 
 template <typename F>
-void BodyCompiler::bin32(const Instr& in, F op, Lea lea) {
+void BodyCompiler::bin32(const Instr& in, F op, Lea lea, bool commutative) {
   non_null_[in.dst] = 0;
   Gp ga = get_reg(in.a);
   if (in.imm_b()) {
@@ -230,6 +248,11 @@ void BodyCompiler::bin32(const Instr& in, F op, Lea lea) {
     return;
   }
   if (in.dst == in.b && in.dst != in.a) {
+    if (commutative) {
+      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_], in.a);
+      op(gd.r32(), ga.r32());
+      return;
+    }
     a_.mov(x86::eax, ga.r32());
     op(x86::eax, gb.r32());
     Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
@@ -246,7 +269,7 @@ void BodyCompiler::bin32(const Instr& in, F op, Lea lea) {
 }
 
 template <typename F>
-void BodyCompiler::bin64(const Instr& in, F op, Lea lea) {
+void BodyCompiler::bin64(const Instr& in, F op, Lea lea, bool commutative) {
   non_null_[in.dst] = 0;
   Gp ga = get_reg(in.a);
   if (in.imm_b()) {
@@ -277,6 +300,11 @@ void BodyCompiler::bin64(const Instr& in, F op, Lea lea) {
     return;
   }
   if (in.dst == in.b && in.dst != in.a) {
+    if (commutative) {
+      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_], in.a);
+      op(gd, ga);
+      return;
+    }
     a_.mov(x86::rax, ga);
     op(x86::rax, gb);
     Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
@@ -519,19 +547,19 @@ void BodyCompiler::emit_arithmetic(const Instr& in) {
     });
     return;
   }
-  auto alu = [&](auto op, Lea lea = Lea::None) {
-    if (wide) bin64(in, op, lea);
-    else bin32(in, op, lea);
+  auto alu = [&](auto op, Lea lea = Lea::None, bool commutative = false) {
+    if (wide) bin64(in, op, lea, commutative);
+    else bin32(in, op, lea, commutative);
   };
   switch (f) {
-    case Family::Add: alu([&](auto d, auto s) { a_.add(d, s); }, Lea::Add); break;
-    case Family::Sub: alu([&](auto d, auto s) { a_.sub(d, s); }, Lea::Sub); break;
+    case Family::Add: alu([&](auto d, auto s) { a_.add(d, s); }, Lea::Add, true); break;
+    case Family::Sub: alu([&](auto d, auto s) { a_.sub(d, s); }, Lea::Sub, false); break;
     case Family::Mul:
-      if (!(in.imm_b() && mul_const(in, wide))) alu([&](auto d, auto s) { a_.imul(d, s); });
+      if (!(in.imm_b() && mul_const(in, wide))) alu([&](auto d, auto s) { a_.imul(d, s); }, Lea::None, true);
       break;
-    case Family::And: alu([&](auto d, auto s) { a_.and_(d, s); }); break;
-    case Family::Or: alu([&](auto d, auto s) { a_.or_(d, s); }); break;
-    case Family::Xor: alu([&](auto d, auto s) { a_.xor_(d, s); }); break;
+    case Family::And: alu([&](auto d, auto s) { a_.and_(d, s); }, Lea::None, true); break;
+    case Family::Or: alu([&](auto d, auto s) { a_.or_(d, s); }, Lea::None, true); break;
+    case Family::Xor: alu([&](auto d, auto s) { a_.xor_(d, s); }, Lea::None, true); break;
     case Family::Div:
     case Family::Rem: emit_div(in); break;
     case Family::Shl: shift(in, x86::Inst::kIdShl, wide); break;

@@ -353,11 +353,13 @@ bool is_pure(const Ssa& ssa, const Instr& in) {
     // Otherwise it may run the initializer.
     return ssa.immortal_ready && ssa.immortal_ready[ssa.fn->members[static_cast<std::size_t>(in.imm)].class_index] == 1;
   }
+  if (in.op == Op::Not) return true;
   const OpInfo& info = op_info(in);
   switch (info.shape) {
     case Shape::Const:
     case Shape::ConstStr:
     case Shape::Mov: return true;
+    case Shape::Unary: return info.family == Family::Neg || info.family == Family::Convert;
     case Shape::Binary: {
       const Family f = info.family;
       return (is_arithmetic(f) && f != Family::Div && f != Family::Rem) || is_compare(f);
@@ -672,7 +674,7 @@ enum class Effect { Pure, Length, Read, Barrier };
 
 Effect effect_of(const Ssa& ssa, const Instr& in) {
   if (is_t_op(in)) return Effect::Barrier;
-  if (in.op == Op::ArrayLen || in.op == Op::FieldArrayLen) return Effect::Length;
+  if (in.op == Op::ArrayLen || in.op == Op::FieldArrayLen || in.op == Op::StringLen) return Effect::Length;
   const OpInfo& info = op_info(in);
   if (info.family == Family::FieldLoad || info.family == Family::ArrayLoad) return Effect::Read;
   if (is_pure(ssa, in)) return Effect::Pure;
@@ -1240,7 +1242,8 @@ class CheckEliminator {
         mark_nonnull(si.dst);
       const bool array_op = fam == Family::ArrayLoad || fam == Family::ArrayStore;
       const bool field_op = fam == Family::FieldLoad || fam == Family::FieldStore;
-      if (is_t_op(si.in) || !(array_op || field_op || si.in.op == Op::ArrayLen || si.in.op == Op::FieldArrayLen)) continue;
+      if (is_t_op(si.in) || !(array_op || field_op || si.in.op == Op::ArrayLen || si.in.op == Op::FieldArrayLen ||
+                              si.in.op == Op::StringLen)) continue;
       if (nonnull_[si.a]) {
         si.in.flags |= kNonNull;
         ++elided_;
@@ -1407,8 +1410,9 @@ Invariants hoist_invariants(Ssa& ssa, std::size_t origin_regs) {
     for (const auto& si : prefix) {
       if (si.dead) continue;
       const Family f = op_info(si.in).family;
-      if (si.in.op == Op::ArrayLen || f == Family::FieldLoad || f == Family::FieldStore ||
-          f == Family::ArrayLoad || f == Family::ArrayStore) nonnull.insert(si.a);
+      if (si.in.op == Op::ArrayLen || si.in.op == Op::FieldArrayLen || si.in.op == Op::StringLen ||
+          f == Family::FieldLoad || f == Family::FieldStore || f == Family::ArrayLoad || f == Family::ArrayStore)
+        nonnull.insert(si.a);
     }
     // Only use values also available on entry from the unoptimized frame.
     std::unordered_map<Val, Reg> slot;
@@ -1431,7 +1435,7 @@ Invariants hoist_invariants(Ssa& ssa, std::size_t origin_regs) {
         const Instr& in = si.in;
         const OpInfo& info = op_info(in);
         const bool integer = info.type == TypeKind::I32 || info.type == TypeKind::I64;
-        if (in.op == Op::ArrayLen || (stable && in.op == Op::FieldLoad && integer)) {
+        if (in.op == Op::ArrayLen || in.op == Op::FieldArrayLen || (stable && in.op == Op::FieldLoad && integer)) {
           if (!nonnull.contains(si.a)) continue;
         } else if (!integer || info.shape != Shape::Binary || !is_arithmetic(info.family) ||
                    !is_pure(ssa, in) || (!in.imm_b() && !slot.contains(si.b))) {
@@ -1466,10 +1470,13 @@ bool restore_invariants(const FnBody& view, uint32_t header, std::vector<uint64_
   for (const Instr& op : it->second) {
     const uint64_t a = slots[op.a];
     const OpInfo& info = op_info(op);
-    if (op.op == Op::ArrayLen || op.op == Op::FieldLoad) {
+    if (op.op == Op::ArrayLen || op.op == Op::FieldArrayLen || op.op == Op::FieldLoad) {
       if (!a) return false;
       const auto* obj = reinterpret_cast<const Object*>(a);
-      const auto offset = op.op == Op::ArrayLen ? kOffArrayLengthField : view.member_offset[static_cast<std::size_t>(op.imm)];
+      uint32_t offset;
+      if (op.op == Op::ArrayLen) offset = kOffArrayLengthField;
+      else if (op.op == Op::FieldArrayLen) offset = view.origin->reg_mt.at(op.a)->inline_len_off;
+      else offset = view.member_offset[static_cast<std::size_t>(op.imm)];
       slots.push_back(info.type == TypeKind::I64 ? obj->load<uint64_t>(offset) : obj->load<uint32_t>(offset));
     } else {
       const int64_t b = op.imm_b() ? view.fn->const_value(op) : static_cast<int64_t>(slots[op.b]);

@@ -101,14 +101,30 @@ void BodyCompiler::emit_jcc_br(x86::CondCode cc, BlockId then_b, BlockId else_b)
     const DeoptPoint& p = *bt->second;
     a_.j(p.cold_then ? cc : negate_cc(cc), deopt_stub(p));
     const BlockId hot = p.cold_then ? else_b : then_b;
+    if (leaving_region(hot)) flush_pinned(active_region_);
     if (hot != next_block_) a_.jmp(target(hot));
-  } else if (else_b == next_block_) {
-    a_.j(cc, target(then_b));
-  } else if (then_b == next_block_) {
-    a_.j(negate_cc(cc), target(else_b));
   } else {
-    a_.j(cc, target(then_b));
-    a_.jmp(target(else_b));
+    const bool then_out = leaving_region(then_b);
+    const bool else_out = leaving_region(else_b);
+    if (then_out && else_out) flush_pinned(active_region_);
+    if (else_b == next_block_) {
+      a_.j(cc, then_out && !else_out ? region_exit_stub(then_b) : target(then_b));
+      if (!then_out && else_out) flush_pinned(active_region_);
+    } else if (then_b == next_block_) {
+      a_.j(negate_cc(cc), !then_out && else_out ? region_exit_stub(else_b) : target(else_b));
+      if (then_out && !else_out) flush_pinned(active_region_);
+    } else if (!then_out && else_out) {
+      a_.j(cc, target(then_b));
+      flush_pinned(active_region_);
+      a_.jmp(target(else_b));
+    } else if (then_out && !else_out) {
+      a_.j(negate_cc(cc), target(else_b));
+      flush_pinned(active_region_);
+      a_.jmp(target(then_b));
+    } else {
+      a_.j(cc, target(then_b));
+      a_.jmp(target(else_b));
+    }
   }
 }
 
@@ -130,12 +146,17 @@ void BodyCompiler::emit_switch(const Instr& in) {
 
   if (sw.cases.empty()) {
     flush_before_branch();
+    if (leaving_region(sw.default_block)) flush_pinned(active_region_);
     if (sw.default_block != next_block_) a_.jmp(target(sw.default_block));
     return;
   }
 
   load_gp32_no_alloc(x86::eax, in.a);
   flush_before_branch();
+  bool any_out = leaving_region(sw.default_block);
+  for (const SwitchCase& c : sw.cases)
+    if (leaving_region(c.target)) any_out = true;
+  if (any_out) flush_pinned(active_region_);
 
   const Label def_label = target(sw.default_block);
   int32_t min_val = sw.cases[0].value;

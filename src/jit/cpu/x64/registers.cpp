@@ -16,6 +16,27 @@ bool BodyCompiler::int_kind(TypeKind k) {
 // with every body compiled as tier 3), and which need no helper call.
 bool BodyCompiler::region_op_ok(const Instr& in) const {
   const OpInfo& info = op_info(in);
+  switch (in.op) {
+    case Op::ArrayLen:
+    case Op::FieldArrayLen:
+    case Op::StringLen:
+    case Op::Not:
+    case Op::I32ToI64:
+    case Op::I64ToI32:
+    case Op::I32ToI8:
+    case Op::I32ToU8:
+    case Op::I32ToI16:
+    case Op::I32ToU16:
+    case Op::I32ToChar:
+    case Op::I32ToU32:
+    case Op::U32ToI32:
+    case Op::I64ToU64:
+    case Op::U64ToI64:
+    case Op::U32ToI64:
+    case Op::U32ToU64:
+    case Op::U64ToU32: return true;
+    default: break;
+  }
   switch (info.family) {
     case Family::ArrayLoad:
     case Family::ArrayStore:
@@ -56,12 +77,32 @@ void BodyCompiler::find_regions() {
   region_of_.assign(nb, -1);
   for (std::size_t h = 0; h < nb; ++h) {
     if (!is_header_[h]) continue;
+    // Find blocks reachable from entry (0) without passing through h.
+    // A predecessor t of h is a real back edge iff h dominates t (not reachable without h).
+    // Index order (t >= h) misclassifies inlined preheader blocks appended at the end of the function.
+    std::vector<uint8_t> reachable_without(nb, 0);
+    std::vector<BlockId> walk;
+    if (h != 0) {
+      reachable_without[0] = 1;
+      walk.push_back(0);
+    }
+    while (!walk.empty()) {
+      const BlockId x = walk.back();
+      walk.pop_back();
+      successors(fn_.blocks[x], succ);
+      for (BlockId s : succ) {
+        if (s != h && !reachable_without[s]) {
+          reachable_without[s] = 1;
+          walk.push_back(s);
+        }
+      }
+    }
     std::vector<uint8_t> in(nb, 0);
     std::vector<BlockId> work;
     in[h] = 1;
     bool back_edge = false;
     for (BlockId t : preds[h])
-      if (t >= h) {
+      if (!reachable_without[t]) {
         back_edge = true;
         if (!in[t]) {
           in[t] = 1;
@@ -80,8 +121,8 @@ void BodyCompiler::find_regions() {
     }
     // One entry (the header), no loop inside, nothing that is not allowed, no overlap.
     bool ok = h == 0 || !in[0];
-    bool stores = false;
     std::vector<uint32_t> weight(fn_.regs.size(), 0);
+    std::vector<uint8_t> written(fn_.regs.size(), 0);
     for (std::size_t x = 0; ok && x < nb; ++x) {
       if (!in[x]) continue;
       // The unwinder resumes at a handler block without loading the loop's registers.
@@ -95,26 +136,32 @@ void BodyCompiler::find_regions() {
           ok = false;
           break;
         }
-        const Shape sh = op_info(code[i]).shape;
-        if (sh == Shape::Store || sh == Shape::FieldStore) stores = true;
-        if (code[i].dst != kNoReg) ++weight[code[i].dst];
+        if (code[i].dst != kNoReg) {
+          ++weight[code[i].dst];
+          written[code[i].dst] = 1;
+        }
         for_each_read(code[i], [&](Reg r) { ++weight[r]; });
       }
     }
     if (!ok) continue;
     Region rg;
     rg.header = static_cast<uint32_t>(h);
-    const std::size_t max_pins = stores ? 2 : 3;
-    while (rg.pins.size() < max_pins) {
+    // kCacheRegs has 6 registers; every op in region_op_ok needs at most 3 non-pinned cache regs.
+    constexpr std::size_t kMaxPins = 3;
+    while (rg.pins.size() < kMaxPins) {
       Reg best = kNoReg;
-      for (std::size_t r = 0; r < weight.size(); ++r)
+      for (std::size_t r = 0; r < weight.size(); ++r) {
         // Only values that come into the loop (carried around it, or read-only inputs): a
-        // temporary of one iteration is better off in the block cache.
-        if (weight[r] >= 2 && bit_test(live_in_[h], r) && int_kind(fn_.regs[r].type.kind) &&
+        // temporary of one iteration is better off in the block cache. Regions have no safepoints,
+        // so read-only Ref base pointers are safe to pin without reloads.
+        const TypeKind tk = fn_.regs[r].type.kind;
+        if (weight[r] >= 2 && bit_test(live_in_[h], r) && (int_kind(tk) || (tk == TypeKind::Ref && !written[r])) &&
             (best == kNoReg || weight[r] > weight[best]))
           best = static_cast<Reg>(r);
+      }
       if (best == kNoReg) break;
       rg.pins.push_back(best);
+      rg.written.push_back(written[best]);
       weight[best] = 0;
     }
     if (rg.pins.empty()) continue;
@@ -147,9 +194,31 @@ void BodyCompiler::enter_region(std::size_t bi) {
   }
 }
 
-// A pinned value is always available through the register cache inside its
-// region. Skip a write-through if a straight-line arithmetic sequence replaces
-// it before any possible fault, guard, helper or control transfer.
+bool BodyCompiler::leaving_region(BlockId to) const {
+  if (active_region_ < 0 || region_of_.empty()) return false;
+  return region_of_[to] != active_region_;
+}
+
+void BodyCompiler::flush_pinned(int r) {
+  if (r < 0 || !handler_live_.empty()) return;
+  const Region& rg = regions_[static_cast<std::size_t>(r)];
+  for (std::size_t j = 0; j < rg.pins.size(); ++j)
+    if (rg.written[j]) a_.mov(slot(rg.pins[j]), kCacheRegs[j]);
+}
+
+Label BodyCompiler::region_exit_stub(BlockId to) {
+  Label l = a_.new_label();
+  const int r = active_region_;
+  slow_.push_back([this, l, r, to_label = target(to)] {
+    a_.bind(l);
+    flush_pinned(r);
+    a_.jmp(to_label);
+  });
+  return l;
+}
+
+// A pinned value stays in its register for the whole region. Without exception handlers,
+// mutated pinned registers are flushed on region exits and deopt stubs instead of on every def.
 void BodyCompiler::after_instr(const Instr& in) {
   if (in.dst == kNoReg) return;
   const Region& rg = regions_[static_cast<std::size_t>(active_region_)];
@@ -158,21 +227,9 @@ void BodyCompiler::after_instr(const Instr& in) {
     CacheEntry& e = cache_[j];
     assert(e.pinned && e.ir_reg == in.dst);
     if (e.dirty) {
-      const auto i = static_cast<std::size_t>(cur_idx_);
-      const auto end = fn_.blocks[cur_block_].instrs.size();
-      if (handler_live_.empty() && def_last_use_[i] < static_cast<int32_t>(end)) {
-        const Instr* code = b_.block_start[cur_block_];
-        for (std::size_t k = i + 1; k < end; ++k) {
-          const auto& info = op_info(code[k]);
-          if (info.shape != Shape::Mov && info.shape != Shape::Const &&
-              !(is_arithmetic(info.family) && info.family != Family::Div && info.family != Family::Rem)) break;
-          if (code[k].dst == in.dst) {
-            // Keep the dirty bit until the replacement writes through. A
-            // self-move can reuse the cached value without calling def_reg.
-            ++j_.stats.skipped_pin_stores;
-            return;
-          }
-        }
+      if (handler_live_.empty()) {
+        ++j_.stats.skipped_pin_stores;
+        return;
       }
       a_.mov(slot(in.dst), kCacheRegs[j]);
       e.dirty = false;

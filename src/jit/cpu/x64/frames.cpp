@@ -82,8 +82,10 @@ void BodyCompiler::prologue() {
 // Tier 3: what failing the bet `p` does: tell the runtime, resume in baseline code.
 Label BodyCompiler::deopt_stub(const DeoptPoint& p) {
   Label l = a_.new_label();
-  slow_.push_back([this, l, id = p.id] {
+  const int r = active_region_;
+  slow_.push_back([this, l, r, id = p.id] {
     a_.bind(l);
+    flush_pinned(r);
     a_.mov(x86::rdi, kCtx);
     emit_runtime_ptr(x86::rsi, RelocKind::Body);
     a_.mov(x86::edx, id);

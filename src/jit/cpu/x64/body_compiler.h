@@ -131,7 +131,8 @@ class BodyCompiler {
 
   struct Region {
     uint32_t header = 0;
-    std::vector<Reg> pins;  // pins[j] lives in kCacheRegs[j]
+    std::vector<Reg> pins;         // pins[j] lives in kCacheRegs[j]
+    std::vector<uint8_t> written;  // whether pins[j] is defined anywhere inside the region
   };
 
   static bool int_kind(TypeKind k);
@@ -139,6 +140,9 @@ class BodyCompiler {
   void find_regions();
   void enter_region(std::size_t bi);
   void after_instr(const Instr& in);
+  bool leaving_region(BlockId to) const;
+  void flush_pinned(int r);
+  Label region_exit_stub(BlockId to);
 
   // --- intra-block GP register cache -----------------------------------------
 
@@ -197,10 +201,10 @@ class BodyCompiler {
   enum class Lea { None, Add, Sub };  // a three-operand form through `lea`, which leaves the flags alone
 
   template <typename F>
-  void bin32(const Instr& in, F op, Lea lea = Lea::None);
+  void bin32(const Instr& in, F op, Lea lea = Lea::None, bool commutative = false);
 
   template <typename F>
-  void bin64(const Instr& in, F op, Lea lea = Lea::None);
+  void bin64(const Instr& in, F op, Lea lea = Lea::None, bool commutative = false);
   void shift(const Instr& in, InstId id, bool wide);
   void cmp32_flags(const Instr& in);
   void cmp64_flags(const Instr& in);
@@ -224,6 +228,7 @@ class BodyCompiler {
   void emit_switch(const Instr& in);
   void emit_fused_br(const Instr& cmp, const Instr& br, std::size_t ninstrs);
   static uint32_t size_shift(TypeKind t);
+  static bool fits_imm_index(const Instr& in, TypeKind t, int32_t data_off);
   // Where an array's length and elements are: an array's 8 and 16, or an inline array class's own offsets
   // (field.array.*, from the MethodTable of the object register).
   struct ArrayShape {
@@ -232,6 +237,7 @@ class BodyCompiler {
   };
   ArrayShape array_shape(const Instr& in) const;
   static Mem elem_ptr(const Gp& arr, TypeKind t, int32_t data_off = kArrayDataOffset);
+  static Mem elem_ptr(const Gp& arr, const Instr& in, TypeKind t, int32_t data_off = kArrayDataOffset);
   void load_scalar(const Gp& gd, const Mem& at, TypeKind t);
   void store_scalar(const Gp& holder, const Mem& at, const Gp& val, TypeKind t);
   bool must_check_load(Reg dst) const { return reg_type(dst).is_ref() && !reg_type(dst).is_nullable(); }
@@ -239,7 +245,7 @@ class BodyCompiler {
   void check_loaded(const Mem& at, const Instr& in);
   void field_load(const Instr& in);
   void field_store(const Instr& in);
-  Gp array_elem(const Instr& in, int32_t len_off = kOffArrayLength);
+  Gp array_elem(const Instr& in, int32_t len_off = kOffArrayLength, bool use_imm_disp = false);
   void array_load(const Instr& in);
   void array_store(const Instr& in);
   void emit_new(const Instr& in);

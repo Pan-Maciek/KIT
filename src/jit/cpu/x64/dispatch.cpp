@@ -266,9 +266,11 @@ void BodyCompiler::emit(const Instr& in) {
       int32_t exit_live = static_cast<int32_t>(fn_.blocks[cur_block_].instrs.size());
       if (in.b == next_block_ && can_fallthrough_cache()) {
         flush_keep_clean(exit_live, next_block_);
+        if (leaving_region(in.b)) flush_pinned(active_region_);
         fell_through_ = true;
       } else {
         flush_all(exit_live);
+        if (leaving_region(in.b)) flush_pinned(active_region_);
         a_.jmp(target(in.b));
       }
       break;
@@ -316,14 +318,47 @@ void BodyCompiler::emit(const Instr& in) {
         kill_reg(in.dst);
         break;
       }
-      Label fail = a_.new_label(), done = a_.new_label();
+      const uint32_t type_op = static_cast<uint32_t>(in.imm);
+      const MethodTable* target = b_.type_op_mt[type_op];
       Gp obj = get_reg(in.a);
-      // (Null is no singleton's address.)
-      if (!non_null_[in.a] && singleton_target(static_cast<uint32_t>(in.imm)) == kUnresolved) {
+      if (target->is_any) {
+        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+        if (non_null_[in.a]) {
+          a_.mov(gd.r32(), 1);
+        } else {
+          a_.test(obj, obj);
+          a_.setne(x86::cl);
+          a_.movzx(gd.r32(), x86::cl);
+        }
+        break;
+      }
+      if (const uint32_t cls = singleton_target(type_op); cls != kUnresolved) {
+        emit_runtime_ptr(x86::rax, RelocKind::ImmortalInstance, cls);
+        a_.cmp(obj, x86::rax);
+        a_.sete(x86::cl);
+        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+        a_.movzx(gd.r32(), x86::cl);
+        break;
+      }
+      if (non_null_[in.a] && !target->is_interface) {
+        emit_runtime_ptr(x86::rax, RelocKind::TypeOpMtOff, type_op);
+        if (target->kind == ObjectKind::Closure || (target->kind == ObjectKind::Array && target->is_abstract)) {
+          load_mt(x86::rdx, obj);
+          a_.cmp(x86::dword_ptr(x86::rdx, kOffMtParentOff), x86::eax);
+        } else {
+          a_.cmp(x86::dword_ptr(obj), x86::eax);
+        }
+        a_.sete(x86::cl);
+        Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+        a_.movzx(gd.r32(), x86::cl);
+        break;
+      }
+      Label fail = a_.new_label(), done = a_.new_label();
+      if (!non_null_[in.a]) {
         a_.test(obj, obj);
         a_.jz(fail);
       }
-      emit_subtype_check(obj, static_cast<uint32_t>(in.imm), fail);
+      emit_subtype_check(obj, type_op, fail);
       a_.mov(x86::eax, 1);
       a_.jmp(done);
       a_.bind(fail);
@@ -412,10 +447,10 @@ void BodyCompiler::emit(const Instr& in) {
     case Op::StringLen: {
       non_null_[in.dst] = 0;
       Gp str = get_reg(in.a);
-      if (!non_null_[in.a]) {
+      if (!non_null_[in.a] && !(in.flags & kNonNull)) {
         null_check(str, in);
-        non_null_[in.a] = 1;
       }
+      non_null_[in.a] = 1;
       if (def_last_use_[cur_idx_] != -1) {
         Gp gd = def_reg_reuse(in.dst, def_last_use_[cur_idx_], in.a);
         a_.mov(gd.r32(), x86::dword_ptr(str, static_cast<int32_t>(j_.vm.types().string_mt()->inline_len_off)));

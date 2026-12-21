@@ -110,6 +110,7 @@ void BodyCompiler::emit_call(const Instr& in) {
   // call.t's virtual forms answer for the same reference and for null without a call.
   const bool is_t = in.op == Op::EqVirt || in.op == Op::HashVirt;
   bool recv_nn = (kind != Op::Call && !ci.args.empty()) && (non_null_[ci.args[0]] != 0 || (in.flags & kNonNull));
+  const int recv_k = (kind != Op::Call && !ci.args.empty()) ? find_cache(ci.args[0]) : -1;
   flush_all(cur_idx_ + 1);
   // Resolve a direct target before emitting any labels a guard could jump to:
   // a resolution failure becomes a raise at this instruction, not an unbound
@@ -148,7 +149,13 @@ void BodyCompiler::emit_call(const Instr& in) {
     if (slots_) emit_runtime_ptr(x86::rax, RelocKind::CalleeId, static_cast<uint32_t>(call_index));
     else a_.mov(x86::eax, call_target->id);
   } else {
-    a_.mov(x86::rsi, callee_slot(0));
+    if (!(direct && recv_nn)) {
+      if (recv_k >= 0) {
+        if (kCacheRegs[recv_k] != x86::rsi) a_.mov(x86::rsi, kCacheRegs[recv_k]);
+      } else {
+        a_.mov(x86::rsi, callee_slot(0));
+      }
+    }
     if (!recv_nn && !is_t) {
       null_check(x86::rsi, in);
       non_null_[ci.args[0]] = 1;
