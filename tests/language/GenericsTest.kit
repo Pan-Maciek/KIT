@@ -419,7 +419,7 @@ class GVThree : List<Int> {
     override fun contains(element: Int): Boolean = indexOf(element) >= 0
     override fun indexOf(element: Int): Int = indexOfFirst({ it == element })
     override fun hashCode(): ULong = 3UL
-    override fun <R, error E = {}> map(transform: (Int) -> E!R): E!List<R> {
+    override fun <R, error E = {}> map(scoped transform: (Int) -> E!R): E!List<R> {
         val out = ArrayList<R>()
         out.add(try transform(100))
         return out

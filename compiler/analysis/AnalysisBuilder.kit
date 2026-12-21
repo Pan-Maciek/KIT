@@ -328,7 +328,8 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             val fn = f.sym
             val i = params.size()
             if (fn != null && i < fn.params.size()) typed(p.loc, fn.params[i].type)
-            params.add(if (text.isEmpty()) p.name else "${p.name}: $text")
+            val marker = if (p.scopedLoc != null) "scoped " else ""
+            params.add(if (text.isEmpty()) p.name else "$marker${p.name}: $text")
             variable(AnalysisSymKind.Parameter, p.name, owner, p.loc, syntax?.paramRange(p.loc, false) ?: p.loc,
                 text, false)
         }

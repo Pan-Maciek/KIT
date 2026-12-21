@@ -39,7 +39,7 @@ class NativeHandle<T> {
     }
 
     /// Runs a block with the borrowed pointer and closes on return or exception.
-    fun <R> use(block: (NativePtr<T>) -> R): R {
+    fun <R> use(scoped block: (NativePtr<T>) -> R): R {
         val pointer = ptr
         val result = try {
             block(pointer)

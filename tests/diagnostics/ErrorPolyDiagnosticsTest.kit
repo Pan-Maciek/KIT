@@ -92,11 +92,11 @@ private fun stdLists(): String =
         "  override fun contains(element: Int): Boolean = items.contains(element)\n" +
         "  override fun indexOf(element: Int): Int = items.indexOf(element)\n" +
         "  override fun hashCode(): ULong = items.hashCode()\n" +
-        "  override fun <R, error E = {}> map(transform: (Int) -> E!R): E!List<R> {\n" +
+        "  override fun <R, error E = {}> map(scoped transform: (Int) -> E!R): E!List<R> {\n" +
         "    println(\"logged map\")\n" +
         "    return try items.map(transform)\n" +
         "  }\n" +
-        "  override fun <error E = {}> any(predicate: (Int) -> E!Boolean): E!Boolean {\n" +
+        "  override fun <error E = {}> any(scoped predicate: (Int) -> E!Boolean): E!Boolean {\n" +
         "    println(\"logged any\")\n" +
         "    return try items.any(predicate)\n" +
         "  }\n" +

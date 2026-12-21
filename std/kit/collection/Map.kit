@@ -53,7 +53,7 @@ trait Map<K, V> {
     // with (`error E`), stopping at the first error.
 
     /// Calls `action` on each key and value.
-    fun <error E = {}> forEach(action: (K, V) -> E!Unit): E!Unit {
+    fun <error E = {}> forEach(scoped action: (K, V) -> E!Unit): E!Unit {
         val es = entries()
         for (i in 0..<es.size()) {
             val e = es[i]
@@ -62,7 +62,7 @@ trait Map<K, V> {
     }
 
     /// Whether `predicate` is true for at least one entry.
-    fun <error E = {}> any(predicate: (K, V) -> E!Boolean): E!Boolean {
+    fun <error E = {}> any(scoped predicate: (K, V) -> E!Boolean): E!Boolean {
         val es = entries()
         for (i in 0..<es.size()) {
             val e = es[i]
@@ -72,7 +72,7 @@ trait Map<K, V> {
     }
 
     /// Whether `predicate` is true for every entry (true for an empty map).
-    fun <error E = {}> all(predicate: (K, V) -> E!Boolean): E!Boolean {
+    fun <error E = {}> all(scoped predicate: (K, V) -> E!Boolean): E!Boolean {
         val es = entries()
         for (i in 0..<es.size()) {
             val e = es[i]
@@ -82,7 +82,7 @@ trait Map<K, V> {
     }
 
     /// Whether `predicate` is false for every entry.
-    fun <error E = {}> none(predicate: (K, V) -> E!Boolean): E!Boolean = !try any(predicate)
+    fun <error E = {}> none(scoped predicate: (K, V) -> E!Boolean): E!Boolean = !try any(predicate)
 
     /// Maps are equal if they map the same keys to equal values. A map class
     /// overrides `hashCode()` to match.
@@ -110,7 +110,7 @@ trait MutableMap<K, V> : Map<K, V> {
 
     /// The value for `key`, or the result of `defaultValue()` stored under
     /// `key` when it is absent or its value is null.
-    fun <error E = {}> getOrPut(key: K, defaultValue: () -> E!V): E!V {
+    fun <error E = {}> getOrPut(key: K, scoped defaultValue: () -> E!V): E!V {
         val existing = get(key)
         if (existing != null) return existing
         val value = try defaultValue()

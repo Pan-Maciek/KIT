@@ -7,7 +7,7 @@ enum Ordering : Int8 {
     Greater = 1;
 
     /// Evaluate the next comparison only on a tie.
-    fun then(next: () -> Ordering): Ordering =
+    fun then(scoped next: () -> Ordering): Ordering =
         if (this == Ordering.Equal) next() else this
 
     /// Swap the operands' order, preserving ties.

@@ -128,11 +128,11 @@ class Logged(private val items: ArrayList<Int>) : List<Int> {
     override fun contains(element: Int): Boolean = items.contains(element)
     override fun indexOf(element: Int): Int = items.indexOf(element)
     override fun hashCode(): ULong = items.hashCode()
-    override fun <R, error E = {}> map(transform: (Int) -> E!R): E!List<R> {
+    override fun <R, error E = {}> map(scoped transform: (Int) -> E!R): E!List<R> {
         println("logged map")
         return try items.map(transform)
     }
-    override fun <error E = {}> any(predicate: (Int) -> E!Boolean): E!Boolean {
+    override fun <error E = {}> any(scoped predicate: (Int) -> E!Boolean): E!Boolean {
         println("logged any")
         return try items.any(predicate)
     }

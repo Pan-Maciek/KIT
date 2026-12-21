@@ -26,13 +26,13 @@ trait Set<T> {
     // with (`error E`), stopping at the first error.
 
     /// Calls `action` on each element.
-    fun <error E = {}> forEach(action: (T) -> E!Unit): E!Unit {
+    fun <error E = {}> forEach(scoped action: (T) -> E!Unit): E!Unit {
         val mine = toList()
         for (i in 0..<mine.size()) try action(mine[i])
     }
 
     /// Whether `predicate` is true for at least one element.
-    fun <error E = {}> any(predicate: (T) -> E!Boolean): E!Boolean {
+    fun <error E = {}> any(scoped predicate: (T) -> E!Boolean): E!Boolean {
         val mine = toList()
         for (i in 0..<mine.size()) {
             if (try predicate(mine[i])) return true
@@ -41,7 +41,7 @@ trait Set<T> {
     }
 
     /// Whether `predicate` is true for every element (true for an empty set).
-    fun <error E = {}> all(predicate: (T) -> E!Boolean): E!Boolean {
+    fun <error E = {}> all(scoped predicate: (T) -> E!Boolean): E!Boolean {
         val mine = toList()
         for (i in 0..<mine.size()) {
             if (!try predicate(mine[i])) return false
@@ -50,7 +50,7 @@ trait Set<T> {
     }
 
     /// Whether `predicate` is false for every element.
-    fun <error E = {}> none(predicate: (T) -> E!Boolean): E!Boolean = !try any(predicate)
+    fun <error E = {}> none(scoped predicate: (T) -> E!Boolean): E!Boolean = !try any(predicate)
 
     /// Sets are equal if they hold the same elements. A set class overrides
     /// `hashCode()` to match.

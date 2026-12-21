@@ -56,7 +56,7 @@ fun <T, error E> resultErr(error: E): Result<T, E> {
 }
 
 /// Runs `body` and keeps what it returns or fails with: `resultOf { try f() }`.
-fun <T, error E = {}> resultOf(body: () -> E!T): Result<T, E> {
+fun <T, error E = {}> resultOf(scoped body: () -> E!T): Result<T, E> {
     val value = try body() catch {
         else -> return resultErr<T, E>(ex)
     }
