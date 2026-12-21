@@ -65,6 +65,8 @@ The compiler cannot use the syntax until the bootstrap seed is promoted.
 
 ## Later steps
 
+The arena work is planned in [useful arenas](arenas-plan.md).
+
 - **Links (`a.next = b`).** A field cannot hold a byref, so this needs a one-word pointer type that
   the GC does not trace, with inferred lifetime requirements. It changes the IR, image and runtime.
 - **Arenas.** Arenas hold no managed references. Constructing a scoped class that has managed
