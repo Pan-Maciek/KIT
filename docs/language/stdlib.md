@@ -62,7 +62,8 @@ done yet.
   decimal digits only, with no sign. A value outside the type's range is `NumberOverflow`. A `Double` too
   small to represent is 0.
 - **Bits.** `popcount()`, `leadingZeros()` and `trailingZeros()` on `Int`, `UInt`, `Long` and `ULong`.
-- **Hashing.** `Fnv1a64.hash(bytes)` is the 64-bit FNV-1a hash of a byte array; `hashZeroed(bytes, from, to)`
+- **Hashing.** `hashBytes(bytes, start, len)` is the hash of a range of bytes, equal to `hashCode()` of the
+  `String` made of them (64-bit rapidhash, the same in every run; `String` does not cache it). `Fnv1a64.hash(bytes)` is the 64-bit FNV-1a hash of a byte array; `hashZeroed(bytes, from, to)`
   reads a range as zero, and `offset` / `step(h, byte)` let streaming callers continue a hash incrementally.
 - **Math.** `min(a, b)` and `max(a, b)` for the numeric types.
 - **`Lazy<T>`** / `lazy { ... }`: a property delegate that runs its initializer on the first read and

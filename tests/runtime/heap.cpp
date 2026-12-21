@@ -161,7 +161,7 @@ TEST(layout_type_table) {
 
   CHECK(t.mt_for(Type::ref_string()) == t.string_mt());
   CHECK(t.string_mt()->kind == ObjectKind::Class);
-  // A module without `class String` gets the inline layout: u64 cached hash at +8, u32 length at +16, the bytes from +20, no references.
+  // A module without `class String` gets the inline layout: u32 length at +8, the bytes from +12, no references.
   CHECK_EQ(t.string_mt()->base_size, kStringDataOffset);
   CHECK_EQ(t.string_mt()->inline_len_off, kStringLengthOffset);
   CHECK_EQ(t.string_mt()->component_size, 1u);
@@ -415,16 +415,16 @@ TEST(heap_strings_gc_and_image) {
   CHECK_EQ(s->view(), std::string_view("héllo"));
   CHECK_EQ(s->byte_length, 6u);
   CHECK_EQ(types.string_view(s.get()), std::string_view("héllo"));
-  // One object: header, u64 cached hash, u32 length, the bytes at +20 (no NUL), padded to 8.
-  CHECK_EQ(object_size(s.get(), types.mt_base()), std::size_t{32});
-  CHECK(s->data() == s->bytes() + 20);
+  // One object: header, u32 length, the bytes at +12 (no NUL), padded to 8.
+  CHECK_EQ(object_size(s.get(), types.mt_base()), std::size_t{24});
+  CHECK(s->data() == s->bytes() + 12);
   CHECK(image.get() == lit);  // image objects never move
   CHECK_EQ(lit->view(), std::string_view("literal"));
-  CHECK_EQ(object_size(lit, types.mt_base()), std::size_t{32});
+  CHECK_EQ(object_size(lit, types.mt_base()), std::size_t{24});
   Handle<StringObject> empty(heap, heap.alloc_string(types.string_mt(), ""));
   heap.collect();
   CHECK_EQ(empty->byte_length, 0u);
-  CHECK_EQ(object_size(empty.get(), types.mt_base()), std::size_t{24});
+  CHECK_EQ(object_size(empty.get(), types.mt_base()), std::size_t{16});
   CHECK_EQ(s->view(), std::string_view("héllo"));
 }
 

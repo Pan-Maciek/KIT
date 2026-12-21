@@ -65,8 +65,8 @@ TEST(front_object_default_and_declared_members) {
       println(Plain.hashCode())
     }
   )";
-  // FNV-1a of "geo.Plain".
-  CHECK_EQ(run_output(src), "Plain shown Plain custom 7 Oops\nfalse true\n10378311386401400240\n");
+  // The String hash of "geo.Plain".
+  CHECK_EQ(run_output(src), "Plain shown Plain custom 7 Oops\nfalse true\n10331434135420133400\n");
 }
 
 TEST(front_object_lazy_initialization) {

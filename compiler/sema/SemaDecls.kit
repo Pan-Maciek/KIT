@@ -668,7 +668,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
     }
 
     // An object's own `toString()` prints its name, and its `hashCode()` hashes the module-qualified name
-    // (FNV-1a, the same in every run), unless it declares them.
+    // (as `String.hashCode`, the same in every run), unless it declares them.
     private fun addObjectMethods(c: ClassSym) {
         val decl = c.decl
         val loc = decl.loc

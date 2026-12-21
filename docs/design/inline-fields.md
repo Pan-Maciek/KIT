@@ -105,12 +105,10 @@ All operations compile against `this` at compile-time offsets:
 
 ## 5. Open questions
 
-1. **Should `String` carry a cached hash?** Decided: **shipped** with a `private var cachedHash: ULong = 0uL`
-   (`hash@8, len@16, data@20`, 24 B for 0-4 B strings). It matches the 64-bit `hashCode()` and speeds up
-   `HashMap<String, V>` at +8 B per string (`0uL` means uncomputed; aligned 64-bit cache stores are atomic on
-   x86-64). Previously shipped without a hash field (`len@8, data@12`, 16 B for 0-4 B strings); a 32-bit
-   flags/hash word (`len@8, flags@12, data@16`) was rejected because it would not cache the full 64-bit FNV-1a
-   `hashCode()`.
+1. **Should `String` carry a cached hash?** Decided: no (`len@8, data@12`, 16 B for the empty string, 24 B
+   for 1-12 B strings). `hashCode()` is the rapidhash of the bytes, computed by the runtime on each call. A
+   `HashMap` keeps 31 bits of each hash in its slots, so resizing never hashes a key again. A cached 64-bit
+   field was tried and removed: every string paid 8 B for it.
 2. **Fixed-size owned components: `inline val x: FinalClass` or non-copyable `struct`?**
    - `inline val` on a class embeds existing classes (`ArrayList`, `StringBuilder`, `HashMap`) without duplicating
      types, at the cost of `byref` specializations and enforcing non-escaping `this`.

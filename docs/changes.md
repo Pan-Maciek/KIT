@@ -597,3 +597,11 @@ together. Keep version 1 reserved for the stable format. Regenerate the seed wit
 that can read the previous seed and emit the new layout before removing any
 temporary migration code. Run `build/kit_tests image_` and the
 `self_host_bootstrap` test.
+
+## Leaf natives
+
+A native that neither allocates, raises nor enters Kit code can also have a direct form
+(`NativeEntry::leaf`, `LeafFn` in [natives.h](../src/vm/natives.h)), which compiled code calls through
+`generate_leaf_stub` without boxing its arguments. Keep the ordinary `fn` beside it: the host path uses it,
+and a failing leaf call is repeated through it to report the error. `kit.rt.arrayCopy`, `stringHash` and
+`hashBytes` are leaves. String hashing is [rapidhash](../src/runtime/rapidhash.h) (vendored, MIT).

@@ -9,11 +9,20 @@ import kit.test.*
 fun fnv1a64HashesBytes() {
     val empty = Array<UByte>(0)
     assertThat(Fnv1a64.hash(empty)).isEqualTo(14695981039346656037uL)
-    assertThat("abc".hashCode()).isEqualTo(16654208175385433931uL)
-    assertThat("hello".hashCode()).isEqualTo(Fnv1a64.hash("hello".toByteArray()))
     assertThat(Fnv1a64.hashZeroed("abc".toByteArray(), 1, 2))
         .isEqualTo(Fnv1a64.hash(arrayOf<UByte>(97u, 0u, 99u)))
     var streamed = Fnv1a64.offset
     for (b in "abc".toByteArray()) streamed = Fnv1a64.step(streamed, b)
     assertThat(streamed).isEqualTo(Fnv1a64.hash("abc".toByteArray()))
+}
+
+@Test
+fun stringsHashAsTheirBytes() {
+    // Lengths around the hash's block boundaries.
+    for (n in arrayOf(0, 1, 3, 4, 7, 8, 16, 17, 48, 49, 112, 113, 500)) {
+        val text = "x".repeat(n)
+        val padded = "<<$text>>".toByteArray()
+        assertThat(hashBytes(padded, 2, n)).isEqualTo(text.hashCode())
+    }
+    assertThat("abc".hashCode()).isNotEqualTo("abd".hashCode())
 }

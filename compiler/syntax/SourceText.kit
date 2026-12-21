@@ -197,12 +197,8 @@ struct TextSlice(val src: SourceText, val start: Int, val len: Int) {
         return true
     }
 
-    // FNV-1a, as `String.hashCode`.
-    fun contentHash(): ULong {
-        var h = Fnv1a64.offset
-        for (i in 0..<len) h = Fnv1a64.step(h, src.bytes[start + i])
-        return h
-    }
+    // As `String.hashCode`.
+    fun contentHash(): ULong = hashBytes(src.bytes, start, len)
 
     override fun toString(): String = src.textOf(start, start + len)
 

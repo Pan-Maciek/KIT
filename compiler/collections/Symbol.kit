@@ -68,14 +68,10 @@ object SymbolTable {
         Symbol(internSliceId(bytes, start, len))
 
     fun internSliceId(bytes: ReadOnlyArray<UByte>, start: Int, len: Int): Int {
-        var h = Fnv1a64.offset
-        var ascii = true
         for (i in 0..<len) {
-            val b = bytes[start + i]
-            if (b.toInt() >= 0x80) ascii = false
-            h = Fnv1a64.step(h, b)
+            if (bytes[start + i].toInt() >= 0x80) return internId(decodeUtf8Slice(bytes, start, start + len))
         }
-        if (!ascii) return internId(decodeUtf8Slice(bytes, start, start + len))
+        val h = hashBytes(bytes, start, len)
         val mask = buckets.size - 1
         var slot = h.toInt() and mask
         while (true) {

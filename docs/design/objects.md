@@ -75,7 +75,7 @@ order, see only earlier properties as plain values, and cannot name `this`, a me
 - **Identity:** `Zero === Zero` is always `true`.
 - **Default `equals`** returns `true` (`Any::equals` compares `this === other`, and there is one instance).
   Overridable.
-- **Default `hashCode`** is a compile-time 64-bit FNV-1a hash of the module-qualified name (`[module]pkg.Name`).
+- **Default `hashCode`** is the compile-time `String` hash of the module-qualified name (`[module]pkg.Name`).
   It is deterministic across runs and needs no identity hash. Overridable.
 - **Default `toString()`** returns the unqualified name, as for enum entries and `error object`s.
 

@@ -902,15 +902,11 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
                 "class 'String' cannot be an interface, abstract, generic, or have a superclass"
             )
         }
-        // The layout the runtime knows (StringObject): the immutable bytes inline in the object,
-        // optionally preceded by the cached 64-bit hash field.
+        // The one layout the runtime knows (StringObject): the immutable bytes inline in the object, no other field.
         val expectedBytes = irRefArray(IrNamed("u8", false), ArrayKind.Immutable)
-        val legacyInlineBytes =
+        val inlineBytes =
             c.fields.size() == 1 && c.fields[0].inlineArray && c.fields[0].type == expectedBytes
-        val hashedInlineBytes =
-            c.fields.size() == 2 && !c.fields[0].inlineArray && c.fields[0].type == IrPrim.U64 &&
-            c.fields[1].inlineArray && c.fields[1].type == expectedBytes
-        if (!legacyInlineBytes && !hashedInlineBytes) {
+        if (!inlineBytes) {
             vc.error("class 'String' must have a single inline ref<ImmutableArray<u8>>")
         }
     }

@@ -893,7 +893,7 @@ fun f(e: Expr): Int = when (e) {
 - It is initialized on first use, trait fields first, then properties in source order. An object with
   nothing to initialize needs no check. `is` and `as` tests do not initialize it. An initializer has no
   `this` and cannot name the object (`'Config' cannot be used while it is constructed`).
-- `toString()` is the simple name unless declared. `hashCode()` is a 64-bit FNV-1a hash of the
+- `toString()` is the simple name unless declared. `hashCode()` is the `String` hash of the
   module-qualified name, the same in every run. `equals` is identity unless `operator fun equals` is
   declared.
 - `lateinit` cannot have the type of an object or of a one-entry enum. Arrays and fields of an object

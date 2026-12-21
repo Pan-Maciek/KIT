@@ -7,8 +7,6 @@ import kit.collection.*
 
 import kit.core.*
 
-internal fun isZeroIntLit(e: Expr): Boolean = e is IntLitExpr && e.magnitude == 0L
-
 internal class LitOp(val expr: Expr, val want: IrType, val srcOwner: Boolean, val bind: VarSym?)
 
 // What a literal evaluates, in order, and where each value goes: the field `storeProps[k]` is set from the operand
@@ -122,15 +120,9 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
         }
         for (j in 0..<e.defaultProps.size()) {
             val p = e.defaultProps[j]
-            val init = e.defaultInits[j]
-            // `new.inline` zero-initializes every byte after the header, so skipping `String.cachedHash = 0`
-            // avoids a redundant store and keeps cross-module `String.create` inlining from referencing a
-            // private field of `std`.
-            if (e.cls === lowerer.prog.stringClass && p.name == "cachedHash" &&
-                e.inlineKind != InlineInit.None && isZeroIntLit(init)) continue
             storeProps.add(p)
             storeAt.add(plan.size())
-            plan.add(LitOp(init, irTypeOf(p.type!!), false, valueOf(p)))
+            plan.add(LitOp(e.defaultInits[j], irTypeOf(p.type!!), false, valueOf(p)))
         }
         return LitPlan(plan, storeProps, storeAt, inlineAt, inlineLam)
     }

@@ -1,3 +1,4 @@
+#include "runtime/rapidhash.h"
 #include "vm/natives.h"
 
 #include <algorithm>
@@ -906,6 +907,34 @@ std::expected<Value, std::string> rt_array_copy(NativeContext& ctx, std::span<co
 
 LeafResult leaf_array_copy(Vm& vm, const uint64_t* args) { return {0, array_copy(vm, args) != nullptr}; }
 
+// kit.rt.stringHash(%s: ref<String>): u64
+LeafResult leaf_string_hash(Vm&, const uint64_t* args) {
+  const auto* s = reinterpret_cast<const StringObject*>(args[0]);
+  return {rapidhash(s->data(), s->byte_length), 0};
+}
+
+std::expected<Value, std::string> rt_string_hash(NativeContext& ctx, std::span<const Value> args) {
+  const uint64_t raw[] = {args[0].bits};
+  return Value{Type::u64(), leaf_string_hash(ctx.vm, raw).value};
+}
+
+// kit.rt.hashBytes(%bytes: ref<ReadOnlyArray<u8>>, %start: i32, %len: i32): u64
+// The hash of a String with these bytes. Fails when the range is outside the array.
+LeafResult leaf_hash_bytes(Vm&, const uint64_t* args) {
+  const auto* bytes = reinterpret_cast<const ArrayObject*>(args[0]);
+  const int64_t start = static_cast<int32_t>(static_cast<uint32_t>(args[1]));
+  const int64_t len = static_cast<int32_t>(static_cast<uint32_t>(args[2]));
+  if (start < 0 || len < 0 || start + len > bytes->length) return {0, 1};
+  return {rapidhash(bytes->data() + start, static_cast<std::size_t>(len)), 0};
+}
+
+std::expected<Value, std::string> rt_hash_bytes(NativeContext& ctx, std::span<const Value> args) {
+  const uint64_t raw[] = {args[0].bits, args[1].bits, args[2].bits};
+  const LeafResult r = leaf_hash_bytes(ctx.vm, raw);
+  if (r.failed) return std::unexpected("range out of bounds in 'kit.rt.hashBytes'");
+  return Value{Type::u64(), r.value};
+}
+
 // kit.rt.stdinReadLine(): ref<Array<u8>?>
 // The next line of stdin without its line terminator; null at end of input (or on failure).
 std::expected<Value, std::string> rt_stdin_read_line(NativeContext& ctx, std::span<const Value>) {
@@ -943,6 +972,9 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
   out.emplace("kit.rt.spawnProcess", NativeEntry{{u8view, Type::i32()}, Type::i32(), rt_spawn_process});
   out.emplace("kit.rt.hostIsApple", NativeEntry{{}, Type::bool_(), rt_host_is_apple});
   const Type buffer = Type::ref_class(kNativeBufferName);
+  out.emplace("kit.rt.stringHash", NativeEntry{{str}, Type::u64(), rt_string_hash, leaf_string_hash});
+  out.emplace("kit.rt.hashBytes",
+              NativeEntry{{u8view, Type::i32(), Type::i32()}, Type::u64(), rt_hash_bytes, leaf_hash_bytes});
   out.emplace("kit.rt.arrayCopy", NativeEntry{{Type::ref_class("Any"), Type::i32(), Type::ref_class("Any"), Type::i32(),
                                               Type::i32()},
                                              Type::void_(), rt_array_copy, leaf_array_copy});

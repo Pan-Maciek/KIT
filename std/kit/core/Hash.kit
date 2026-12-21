@@ -1,5 +1,12 @@
 package kit.core
 
+@Native("kit.rt.hashBytes")
+private external fun rtHashBytes(bytes: ReadOnlyArray<UByte>, start: Int, len: Int): ULong
+
+/// The hash code of a `String` made of the `len` bytes of `bytes` from `start`: the 64-bit
+/// rapidhash of those bytes. Fails when the range is outside the array.
+fun hashBytes(bytes: ReadOnlyArray<UByte>, start: Int, len: Int): ULong = rtHashBytes(bytes, start, len)
+
 /// 64-bit FNV-1a hashing (offset basis `14695981039346656037`, prime `1099511628211`).
 ///
 /// `offset` and `step` let streaming callers hash bytes they hold in pieces;
