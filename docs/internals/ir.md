@@ -474,6 +474,12 @@ rejects it in fields of unscoped structs and classes, globals, captures, array e
 type arguments, function types, virtual slots and `struct<S>?`. It names no `equals` or `hash`. A
 function may return one by value: its constructor does.
 
+`ptr<struct<S>>` is the address of a struct that the GC does not trace, in one register slot.
+`%p = ptr.local %s` takes it from a struct register (`s: struct<S>`), and `field.load.T` and
+`field.store.T` accept it in place of an object reference, with no header offset and no write
+barrier. Only the C++ runtime and JIT implement it so far; the Kit verifier and image writer do not.
+A function with a `ptr` register but no struct, byref or optional register is inlined and optimized.
+
 A struct with its own equality names the functions after its fields:
 
 ```

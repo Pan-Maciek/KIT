@@ -1,0 +1,14 @@
+== work(0)
+-- 4 calls: ok 7
+== work(0)
+-- 2 calls: ok 7
+== work(1)
+-- 4 calls: ok 7
+== work(1)
+-- 2 calls: ok 7
+== work(20000)
+-- 4 calls: ok 599970007
+== work(20000)
+-- 2 calls: ok 599970007
+== work(20000)
+-- 4 calls: ok 599970007

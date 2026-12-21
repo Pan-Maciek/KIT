@@ -222,6 +222,16 @@ bool BodyCompiler::emit_wide(const Instr& in) {
     case Op::OptLift:
     case Op::OptIsNone:
     case Op::OptUnwrap: emit_opt(in); return true;
+    case Op::PtrLocal: {
+      if (def_last_use_[cur_idx_] == -1) {
+        kill_reg(in.dst);
+        return true;
+      }
+      Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
+      a_.lea(gd, wide_mem(in.a));
+      non_null_[in.dst] = 1;
+      return true;
+    }
     case Op::RefLocal:
       a_.lea(x86::rax, wide_mem(in.a));
       a_.xor_(x86::ecx, x86::ecx);
@@ -349,7 +359,7 @@ bool BodyCompiler::emit_wide(const Instr& in) {
     a_.mov(x86::rdx, x86::rcx);
     a_.lea(x86::rcx, wide_mem(in.c));
     copy_bytes(x86::rcx, x86::rdx, struct_size(reg_type(in.c)));
-    struct_store_barrier(reg_type(in.c));
+    if (!reg_type(in.a).is_ptr()) struct_store_barrier(reg_type(in.c));
     return true;
   }
   if (fam == Family::ArrayLoad && is_wide_reg(in.dst)) {

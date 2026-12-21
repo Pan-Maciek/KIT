@@ -37,6 +37,7 @@ enum TypeTag : uint8_t {
   kTagByref = 24,     // u32 element type (index of an earlier type): byref<E>
   kTagFuncFallible = 25,  // as kTagFunc, for fn<(...) -> !R>
   kTagWidth = 26,         // u8 width, u8 signed: a constrained integer (`i3`, `u33`)
+  kTagPtr = 27,           // u32 element type (index of an earlier type, a struct): ptr<E>
   kTagNullable = 0x80,  // or-ed into a ref tag (6, 16, 17, 18, 20, 21, 22) or 19: the value may be null
 };
 
@@ -358,13 +359,20 @@ class Loader {
       uint8_t tag = r.u8();
       bool nullable = (tag & kTagNullable) != 0;
       tag &= static_cast<uint8_t>(~kTagNullable);
-      if (nullable && (tag == static_cast<uint8_t>(TypeKind::Void) || tag == kTagByref))
+      if (nullable && (tag == static_cast<uint8_t>(TypeKind::Void) || tag == kTagByref || tag == kTagPtr))
         corrupt(std::format("types: type {} cannot be nullable", i));
       if (tag == kTagStruct) {
         const std::string& name = str(r.u32());
         if (!valid_class_name(name)) corrupt(std::format("types: invalid struct name in type {}", i));
         const auto args = type_args(r, i);
         types.push_back(Type::struct_(name, args).with_nullable(nullable));
+        continue;
+      }
+      if (tag == kTagPtr) {
+        uint32_t elem = r.u32();
+        if (elem >= types.size() || !types[elem].is_struct() || types[elem].nullable)
+          corrupt(std::format("types: target of type {} is not an earlier struct type", i));
+        types.push_back(Type::ptr(types[elem]));
         continue;
       }
       if (tag == kTagByref) {

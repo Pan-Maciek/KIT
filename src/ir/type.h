@@ -29,6 +29,7 @@ enum class TypeKind : uint8_t {
   Char,  // a Unicode scalar value, 32 bits
   Struct,  // a struct value, stored inline (`struct<Point>`); see RefType
   Byref,   // a pointer to storage inside a frame or an object (`byref<i32>`, `byref<struct<Point>>`); see RefType
+  Ptr,     // the address of a struct in a frame or arena, one slot the GC ignores (`ptr<struct<Point>>`)
 };
 
 // True if a value of kind `from` may be used where `to` is expected without a
@@ -157,12 +158,14 @@ struct Type {
   static Type struct_(std::string_view name);  // struct<Name>
   static Type struct_(std::string_view name, std::span<const Type> args);  // struct<Name<args...>>
   static Type byref(Type elem);                // byref<elem>
+  static Type ptr(Type elem);                  // ptr<elem>, elem a struct
 
   constexpr bool is_void() const { return kind == TypeKind::Void; }
   constexpr bool is_ref() const { return kind == TypeKind::Ref; }
   constexpr bool is_param() const { return kind == TypeKind::Param; }
   constexpr bool is_struct() const { return kind == TypeKind::Struct; }
   constexpr bool is_byref() const { return kind == TypeKind::Byref; }
+  constexpr bool is_ptr() const { return kind == TypeKind::Ptr; }
   // Values that do not fit one register slot (docs/internals/ir.md "Structs").
   constexpr bool is_wide() const { return is_struct() || is_byref() || is_opt_value(); }
   // A nullable primitive or struct.
@@ -177,7 +180,7 @@ struct Type {
   // The same type with the given nullability (no-op for void and byrefs).
   constexpr Type with_nullable(bool n) const {
     Type t = *this;
-    if (t.kind != TypeKind::Void && t.kind != TypeKind::Byref) t.nullable = n;
+    if (t.kind != TypeKind::Void && t.kind != TypeKind::Byref && t.kind != TypeKind::Ptr) t.nullable = n;
     return t;
   }
   constexpr Type non_null() const { return with_nullable(false); }
@@ -205,6 +208,8 @@ struct Type {
   const std::string& struct_name() const;
   // Byref types: what it points at (void if not a byref).
   Type byref_elem() const;
+  // Ptr types: the struct it points at (void if not a ptr).
+  Type ptr_elem() const;
   // True if the type mentions a type parameter anywhere (open type).
   bool has_params() const;
   // Replaces every type parameter `T` (index i) by args[i] and `T?` by
@@ -244,7 +249,7 @@ struct Type {
 // spelled with its index (`T#0`), since `T` alone means different things in
 // different type-parameter lists.
 struct RefType {
-  enum class Kind : uint8_t { Class, String, Array, Param, Func, Struct, Byref };
+  enum class Kind : uint8_t { Class, String, Array, Param, Func, Struct, Byref, Ptr };
   Kind kind;
   std::string name;  // display spelling inside ref<...>, without the type's own `?`
   std::string key;   // interning key (unique)
@@ -267,6 +272,7 @@ struct RefType {
   static const RefType* struct_(std::string_view name);
   static const RefType* struct_(std::string_view name, std::span<const Type> args);
   static const RefType* byref(Type elem);
+  static const RefType* ptr(Type elem);
 };
 
 // Whether `width` is that of a constrained integer: 1..63 and not a primitive's own.

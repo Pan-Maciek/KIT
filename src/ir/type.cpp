@@ -46,7 +46,7 @@ std::string primitive_spelling(Type t) {
 std::string element_key(Type t) {
   std::string s;
   if (t.kind == TypeKind::Ref) s = t.ref_type ? t.ref_type->key : "ref";
-  else if (t.kind == TypeKind::Param || t.is_struct() || t.is_byref()) s = t.ref_type->key;
+  else if (t.kind == TypeKind::Param || t.is_struct() || t.is_byref() || t.is_ptr()) s = t.ref_type->key;
   else s = primitive_spelling(t);
   if (t.nullable) s += '?';
   return s;
@@ -103,7 +103,7 @@ std::optional<Type> parse_element(std::string_view& s) {
   s.remove_prefix(len);
   if (!is_ident(base)) return std::nullopt;
   Type t;
-  if (base == "struct" || base == "byref") {
+  if (base == "struct" || base == "byref" || base == "ptr") {
     if (!s.starts_with('<')) return std::nullopt;
     s.remove_prefix(1);
     if (base == "struct") {
@@ -116,7 +116,8 @@ std::optional<Type> parse_element(std::string_view& s) {
     } else {
       auto elem = parse_element(s);
       if (!elem || !s.starts_with('>')) return std::nullopt;
-      t = Type::byref(*elem);
+      if (base == "ptr" && !elem->is_struct()) return std::nullopt;
+      t = base == "ptr" ? Type::ptr(*elem) : Type::byref(*elem);
     }
     s.remove_prefix(1);
     if (t.is_struct() && s.starts_with('?')) {
@@ -153,7 +154,7 @@ std::string element_spelling(Type t) {
   if (t.kind == TypeKind::Ref) s = t.ref_type ? t.ref_type->name : "ref";
   else if (t.kind == TypeKind::Param) s = t.ref_type->name;
   else if (t.kind == TypeKind::Struct) s = "struct<" + t.ref_type->name + ">";
-  else if (t.kind == TypeKind::Byref) s = t.ref_type->name;
+  else if (t.kind == TypeKind::Byref || t.kind == TypeKind::Ptr) s = t.ref_type->name;
   else s = primitive_spelling(t);
   if (t.nullable) s += '?';
   return s;
@@ -237,6 +238,13 @@ const RefType* RefType::byref(Type elem) {
   return table().get(std::move(p));
 }
 
+const RefType* RefType::ptr(Type elem) {
+  RefType p = make(Kind::Ptr, "ptr<" + element_spelling(elem) + ">", "ptr<" + element_key(elem) + ">");
+  p.elem = elem;
+  p.has_params = elem.has_params();
+  return table().get(std::move(p));
+}
+
 const RefType* RefType::func(std::span<const Type> params, Type ret, bool fallible) {
   RefType p = make(Kind::Func, "fn<(", "fn<(");
   p.params.assign(params.begin(), params.end());
@@ -290,6 +298,13 @@ Type Type::byref(Type elem) {
   t.ref_type = RefType::byref(elem);
   return t;
 }
+Type Type::ptr(Type elem) {
+  Type t;
+  t.kind = TypeKind::Ptr;
+  t.ref_type = RefType::ptr(elem);
+  return t;
+}
+Type Type::ptr_elem() const { return is_ptr() && ref_type ? ref_type->elem : Type::void_(); }
 const std::string& Type::struct_name() const {
   static const std::string empty;
   return is_struct() && ref_type ? ref_type->cls : empty;
@@ -340,6 +355,11 @@ std::optional<Type> Type::subst(std::span<const Type> args) const {
     auto e = byref_elem().subst(args);
     if (!e) return std::nullopt;
     return Type::byref(*e);
+  }
+  if (is_ptr()) {
+    auto e = ptr_elem().subst(args);
+    if (!e || !e->is_struct()) return std::nullopt;
+    return Type::ptr(*e);
   }
   if (is_func()) {
     std::vector<Type> out_params;
@@ -393,6 +413,7 @@ std::string_view type_kind_name(TypeKind k) {
     case TypeKind::Param: return "type parameter";
     case TypeKind::Struct: return "struct";
     case TypeKind::Byref: return "byref";
+    case TypeKind::Ptr: return "ptr";
   }
   return "<bad type>";
 }
@@ -413,13 +434,13 @@ std::string signature_suffix(std::span<const Type> params) {
 }
 
 bool is_reserved_type_name(std::string_view name) {
-  return parse_primitive(name).has_value() || name == "fn" || name == "struct" || name == "byref" ||
+  return parse_primitive(name).has_value() || name == "fn" || name == "struct" || name == "byref" || name == "ptr" ||
          array_kind_named(name).has_value();
 }
 
 std::optional<Type> parse_type(std::string_view name) {
   if (name == "ref?") return Type::ref();
-  if (name.starts_with("struct<") || name.starts_with("byref<")) {
+  if (name.starts_with("struct<") || name.starts_with("byref<") || name.starts_with("ptr<")) {
     std::string_view s = name;
     auto t = parse_element(s);
     if (!t || !s.empty()) return std::nullopt;

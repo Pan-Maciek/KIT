@@ -110,7 +110,12 @@ void BodyCompiler::field_store(const Instr& in) {
     null_check(obj, in);
     non_null_[in.a] = 1;
   }
-  store_scalar(obj, x86::ptr(obj, off), val, storage_kind(in));
+  const Mem at = x86::ptr(obj, off);
+  if (reg_type(in.a).is_ptr() && storage_kind(in) == TypeKind::Ref) {  // not a heap object: no barrier
+    a_.mov(at.clone_resized(8), val);
+    return;
+  }
+  store_scalar(obj, at, val, storage_kind(in));
 }
 
 // Returns `arr` in a GP reg; `ecx` holds bounds-checked index (zero-extended in rcx).

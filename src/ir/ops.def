@@ -480,4 +480,9 @@ ONE(HashStruct, "$hash.struct", None,        Void,  Unary, U64, Void, Void, Void
 ONE(ConstObj,     "const.obj",     None, Void, New, Ref, Void, Void, Void)    // %d = const.obj Op, 1
 ONE(ConstEntries, "const.entries", None, Void, New, Ref, Void, Void, Void)    // %d = const.entries Op
 
+// --- pointers (docs/internals/ir.md "Structs") ----------------------------------------
+// Appended: images store these numbers. A ptr is the address of a struct that the GC does not trace;
+// `field.load` and `field.store` take one, with no header offset and no barrier.
+ONE(PtrLocal, "ptr.local", None, Void, Unary, Void, Void, Void, Void)  // %d = ptr.local %s
+
 #undef ONE

@@ -25,6 +25,7 @@ std::string Value::to_string() const {
     case TypeKind::Param:
     case TypeKind::Struct:
     case TypeKind::Byref: break;
+    case TypeKind::Ptr: break;
   }
   return "?";
 }
@@ -82,6 +83,7 @@ std::optional<Value> parse_value(Type t, std::string_view text) {
     case TypeKind::Param:
     case TypeKind::Struct:
     case TypeKind::Byref: break;
+    case TypeKind::Ptr: break;
   }
   return std::nullopt;
 }
