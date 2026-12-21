@@ -33,10 +33,12 @@ bytes and offsets. Returning a computed integer, or a borrow from an unaffected 
 |---|---|
 | Bounded local scoped object outside a region | Function frame, possibly optimized away |
 | Arena-compatible scoped class constructed in a region | Innermost active lexical allocation region |
+| Scoped class with managed fields constructed in a region | Compile error |
 | Local scoped struct | Ordinary value storage, subject to its embedded borrows |
 
-A scoped value with managed fields always lives in GC-visible frame storage, even inside a region
-([lifetimes](lifetimes.md#managed-fields-and-moving-gc)).
+A scoped class with managed fields lives in GC-visible frame storage outside a region. Constructing
+it inside one is a compile error ([lifetimes](lifetimes.md#managed-fields-and-moving-gc)). A scoped
+struct is a value and is unaffected.
 
 A constructor inherits the destination allocation context for its dependent allocations. Ordinary
 classes keep their existing behavior. An optimizer may eliminate storage only when identity,
