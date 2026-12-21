@@ -312,10 +312,10 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
     private fun emitIntegerConst(dst: String, kind: SemTypeKind, raw: Long) {
         val wide = kind.integerBits == 64
         val from = if (wide) IrPrim.I64 else IrPrim.I32
-        val reg = if (kind.irName == from.text) dst else temp(from)
+        val reg = if (kind.irName == from.base) dst else temp(from)
         val op = if (wide) Opcode.ConstI64 else Opcode.ConstI32
         emit(IrConst(reg, irOp(op), IrIntImm(if (wide) raw else raw.toInt().toLong())))
-        if (reg != dst) eUnary(irConvertOp(from.text, kind.irName), dst, reg)
+        if (reg != dst) eUnary(irConvertOp(from.base, kind.irName), dst, reg)
     }
 
     internal fun eMov(dst: String, src: String) {
@@ -594,10 +594,10 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
 
     // Read the struct or primitive in the box `r`.
     internal fun emitUnbox(dst: String, r: String, target: SemType) {
-        val box = LowerNames.box(target).render()
+        val box = LowerNames.box(target)
         val src = asNonNull(r)
-        val obj = temp(IrRefType(IrNamed(box, false), false))
-        emit(IrTypeOp(obj, irOp(Opcode.Cast), src, IrRefType(IrNamed(box, false), false)))
+        val obj = temp(IrRefType(IrNamed.of(box, false), false))
+        emit(IrTypeOp(obj, irOp(Opcode.Cast), src, IrRefType(IrNamed.of(box, false), false)))
         emit(IrFieldOp(dst, irStorageOp(Opcode.FieldLoad, target), obj, IrMemberRef(box, "value")))
     }
 

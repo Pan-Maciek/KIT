@@ -392,7 +392,7 @@ private fun byrefOperand(vc: VerifyContext, r: Int, role: String): IrByrefType? 
 }
 
 // What a byref to storage of type `t` points at: for `struct<S>?`, the struct inside it (at offset 0).
-private fun pointee(t: IrType): IrType = if (t is IrStructType) IrStructType(t.name, false) else t
+private fun pointee(t: IrType): IrType = if (t is IrStructType) IrStructType(t.base, t.args, false) else t
 
 // `wantElem` is the storage addressed; a byref to a `struct<S>?` may also be to the struct in it.
 private fun checkByrefDst(vc: VerifyContext, r: Int, wantElem: IrType) {
@@ -449,9 +449,9 @@ private fun verifyRefOp(vc: VerifyContext, ins: ImgInstr) {
                 val dt = regType(vc, ins.dst)
                 if (!(dt is IrByrefType) || !isIrNonNullStruct(dt.elem)) {
                     vc.error("'ref.view' destination must be a byref to a struct, got ${dt.render()}")
-                } else if (verifyStructHasRefs(vc, (dt.elem as IrStructType).name)) {
+                } else if (verifyStructHasRefs(vc, (dt.elem as IrStructType).qualified())) {
                     vc.error("'ref.view' cannot view bytes as ${dt.elem.render()}, which holds references")
-                } else if (verifyStructHasWidths(vc, (dt.elem as IrStructType).name)) {
+                } else if (verifyStructHasWidths(vc, (dt.elem as IrStructType).qualified())) {
                     vc.error("'ref.view' cannot view bytes as ${dt.elem.render()}, which holds constrained integers")
                 }
             }
@@ -607,7 +607,7 @@ private fun verifyStructField(vc: VerifyContext, ins: ImgInstr, mr: ImgMember, s
     }
     val args = ArrayList<IrType>()
     for (a in mr.typeArgs) args.add(irUnwrapRef(a))
-    val self = IrStructType(IrQualName(st.name, args).render(), false)
+    val self = IrStructType(st.name, args, false)
     if (!checkTypeWf(vc, IrPtrType(self, false), "field reference")) return
     val obj = if (ins.a in 0..<vc.fn!!.regs.size()) regType(vc, ins.a) else null
     if (obj is IrPtrType) {

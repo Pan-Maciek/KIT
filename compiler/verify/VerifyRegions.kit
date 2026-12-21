@@ -17,8 +17,7 @@ class RegionProgramMeta(val fnMeta: ArrayList<FnRegionMeta?>) {
     val structKinds = HashMap<String, RegionStructKind>()
 
     fun structKind(name: String): RegionStructKind {
-        val base = if (name.indexOf('<') < 0) name else IrQualName.parse(name).base
-        return structKinds[base] ?: RegionStructKind.Ordinary
+        return structKinds[name] ?: RegionStructKind.Ordinary
     }
 }
 
@@ -412,8 +411,8 @@ private fun hasScopedOrByref(
     if (depth > 64) return true
     if (t is IrByrefType) return true
     if (t is IrStructType) {
-        if (meta.structKind(t.name) != RegionStructKind.Ordinary) return true
-        val si = vc.findStruct(t.name)
+        if (meta.structKind(t.base) != RegionStructKind.Ordinary) return true
+        val si = vc.findStruct(t.base)
         if (si < 0) return false
         val st = vc.img.structs[si]
         val args = irStructTypeArgs(t)
@@ -434,8 +433,8 @@ private fun hasDependencyComponents(
     if (depth > 64) return true
     if (t is IrByrefType || t is IrRefType || t is IrParamType) return true
     if (t is IrStructType) {
-        if (meta.structKind(t.name) != RegionStructKind.Ordinary) return true
-        val si = vc.findStruct(t.name)
+        if (meta.structKind(t.base) != RegionStructKind.Ordinary) return true
+        val si = vc.findStruct(t.base)
         if (si < 0) return false
         val st = vc.img.structs[si]
         val args = irStructTypeArgs(t)
@@ -456,7 +455,7 @@ private fun resolvePathType(vc: VerifyContext, rootType: IrType, path: RegionPat
     for (i in 0..<path.size()) {
         val seg = path.fieldAt(i)
         if (cur is IrStructType) {
-            val si = vc.findStruct(cur.name)
+            val si = vc.findStruct(cur.base)
             if (si < 0) return null
             val st = vc.img.structs[si]
             if (seg !in 0..<st.fields.size()) return null

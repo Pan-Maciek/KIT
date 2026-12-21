@@ -47,7 +47,7 @@ private fun throwingModule(): IrModule {
     thrower.locals.addAll(regsOf(arrayOf("e"), arrayOf("ref<Boom>")))
     val t = labelled(thrower, "entry")
     t.add(IrNewOp("e", IrQualName.simple("Boom")))
-    t.add(IrFieldStore(irOpInfo("field.store.i32"), "e", IrMemberRef("Boom", "code"), "x"))
+    t.add(IrFieldStore(irOpInfo("field.store.i32"), "e", IrMemberRef(IrQualName.simple("Boom"), "code"), "x"))
     t.add(IrThrow("e"))
 
     val main = declared(m, "main", "i32")
@@ -63,7 +63,7 @@ private fun throwingModule(): IrModule {
     body.add(IrCall(null, irOpInfo("call"), IrDeclTarget(IrQualName.simple("thrower"), IrSignature(params)), args))
     body.add(IrRet("x"))
     val handler = labelled(main, "handler")
-    handler.add(IrFieldOp("c", irOpInfo("field.load.i32"), "ex", IrMemberRef("Boom", "code")))
+    handler.add(IrFieldOp("c", irOpInfo("field.load.i32"), "ex", IrMemberRef(IrQualName.simple("Boom"), "code")))
     handler.add(IrRet("c"))
     main.handlers.add(IrHandler("Boom", "try", "try", "handler", "ex"))
     m.entry = IrDeclTarget(IrQualName.simple("main"), IrSignature(ArrayList<IrType>()))

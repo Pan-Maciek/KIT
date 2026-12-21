@@ -170,11 +170,11 @@ private fun samePackedLayout(a: IrPackedLayout?, b: IrPackedLayout?): Boolean {
 private fun checkEnumBackings(parts: ArrayList<ImgImage>, backings: HashMap<String, String>): LinkError!Unit {
     for (part in parts) for (t in part.types) {
         if (t !is IrStructType) continue
-        val suffix = t.name.indexOf(numericEnumIrSuffix)
-        if (suffix < 0 || t.name.indexOf('<') >= 0) continue
-        val base = t.name.substring(0, suffix)
+        val suffix = t.base.indexOf(numericEnumIrSuffix)
+        if (suffix < 0 || !t.args.isEmpty()) continue
+        val base = t.base.substring(0, suffix)
         val actual = backings[base] ?: continue
-        val expected = t.name.substring(suffix + numericEnumIrSuffix.length)
+        val expected = t.base.substring(suffix + numericEnumIrSuffix.length)
         if (expected == actual) continue
         val oldWidth = expected.substringBefore('_')
         val newWidth = actual.substringBefore('_')

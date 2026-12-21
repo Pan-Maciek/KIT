@@ -93,7 +93,7 @@ private fun callParts(target: IrCallTarget): IrCallParts = when (target) {
         target.sig.render(), target.name.args
     )
     is IrMemberTarget -> {
-        val parts = IrQualName.parse(target.owner)
+        val parts = target.owner
         IrCallParts(
             parts.base, target.member,
             target.sig.render(), joinTypes(parts.args, target.typeArgs)
@@ -116,8 +116,7 @@ private fun regArgs(b: FunctionBuilder, names: ArrayList<String>): ArrayList<Int
     return out
 }
 
-private fun member(sink: ByteSink, b: FunctionBuilder, owner: String, field: String) {
-    val parts = IrQualName.parse(owner)
+private fun member(sink: ByteSink, b: FunctionBuilder, parts: IrQualName, field: String) {
     sink.uvarint(b.memberIndex(parts.base, field, parts.args).toUInt())
 }
 

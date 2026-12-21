@@ -81,7 +81,7 @@ fun verifyWidens(fromKind: TypeKind, toKind: TypeKind): Boolean {
 fun verifyIsErrorRef(t: IrType): Boolean {
     if (t !is IrRefType) return false
     val inner = t.inner ?: return true
-    return inner is IrNamed && (inner.text == "Error" || inner.text == "[std]Error")
+    return inner is IrNamed && inner.args.isEmpty() && (inner.base == "Error" || inner.base == "[std]Error")
 }
 
 fun verifyIsStructFieldType(t: IrType): Boolean = when (irTypeKindOf(t)) {
@@ -116,7 +116,7 @@ fun verifyClassSelfType(c: ImgClass): IrType {
 // A `scoped struct` lives only in registers and behind byrefs.
 fun isScopedStructType(vc: VerifyContext, t: IrType): Boolean {
     if (t !is IrStructType) return false
-    val si = vc.findStruct(t.name)
+    val si = vc.findStruct(t.base)
     return si >= 0 && vc.img.structs[si].kind == RegionStructKind.Scoped
 }
 
@@ -153,7 +153,7 @@ fun wfError(vc: VerifyContext, t: IrType): String? {
 
 // What is wrong with struct type `t`, but for where it may be used.
 private fun structWfError(vc: VerifyContext, t: IrStructType): String? {
-    val si = vc.findStruct(t.name)
+    val si = vc.findStruct(t.base)
     if (si < 0) return "names an unknown struct"
     val st = vc.img.structs[si]
     if (t.nullable && st.kind == RegionStructKind.Scoped) return "is an optional scoped struct"
@@ -209,11 +209,8 @@ private fun wfOtherError(vc: VerifyContext, t: IrType): String? {
     }
     if (!isIrClass(t)) return null
     val inner = (t as IrRefType).inner as IrNamed
-    val fast = inner.text.indexOf('<') < 0
-    val cname = if (fast) inner.text else IrQualName.parse(inner.text).base
-    if (!fast) {
-        return wfClassWithArgs(vc, cname, inner.text)
-    }
+    val cname = inner.base
+    if (!inner.args.isEmpty()) return wfClassWithArgs(vc, cname, inner.args)
     if (cname == "Any") return null
     val ci = vc.findClass(cname)
     if (ci < 0) return "names an unknown class"
@@ -224,10 +221,9 @@ private fun wfOtherError(vc: VerifyContext, t: IrType): String? {
     return null
 }
 
-private fun wfClassWithArgs(vc: VerifyContext, cname: String, text: String): String? {
-    val parts = IrQualName.parse(text)
+private fun wfClassWithArgs(vc: VerifyContext, cname: String, spelled: ArrayList<IrType>): String? {
     val args = ArrayList<IrType>()
-    for (a in parts.args) args.add(irWrapElem(a))
+    for (a in spelled) args.add(irWrapElem(a))
     if (cname == "Any") return null
     val ci = vc.findClass(cname)
     if (ci < 0) return "names an unknown class"

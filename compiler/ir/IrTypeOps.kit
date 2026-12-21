@@ -30,8 +30,8 @@ fun isIrOptionalValue(t: IrType): Boolean = t !is IrParamType && t.isOptional()
 fun irTypeKindOf(t: IrType): TypeKind = when (t) {
     is IrNamed ->
         if (isIrOptionalValue(t)) TypeKind.Opt
-        else if (t.text == "void") TypeKind.Void
-        else primitiveTypeKind(t.text) ?: TypeKind.Ref
+        else if (t.base == "void") TypeKind.Void
+        else primitiveTypeKind(t.base) ?: TypeKind.Ref
     is IrRefType -> TypeKind.Ref
     is IrParamType -> TypeKind.Param
     is IrStructType -> if (t.nullable) TypeKind.Opt else TypeKind.Struct
@@ -40,7 +40,7 @@ fun irTypeKindOf(t: IrType): TypeKind = when (t) {
     is IrArrayType -> TypeKind.Ref
     is IrFuncType -> TypeKind.Ref
     // The kind it is stored as; only `mov` and the ops that keep the type take it as that.
-    is IrWidthType -> if (t.nullable) TypeKind.Opt else primitiveTypeKind(t.storage().text)!!
+    is IrWidthType -> if (t.nullable) TypeKind.Opt else primitiveTypeKind(t.storage().base)!!
 }
 
 fun irAccessKind(k: TypeKind): TypeKind = when (k) {
@@ -66,13 +66,13 @@ fun isIrUntypedRef(t: IrType): Boolean = t is IrRefType && t.inner == null
 fun isIrClass(t: IrType): Boolean {
     if (!(t is IrRefType)) return false
     val inner = t.inner
-    return inner is IrNamed && inner.text != "String" && !isIrPrimitiveName(inner.text) && inner.text != "void"
+    return inner is IrNamed && inner.base != "String" && !isIrPrimitiveName(inner.base) && inner.base != "void"
 }
 
 fun isIrString(t: IrType): Boolean {
     if (!(t is IrRefType)) return false
     val inner = t.inner
-    return inner is IrNamed && inner.text == "String"
+    return inner is IrNamed && inner.base == "String"
 }
 
 fun isIrArray(t: IrType): Boolean {
@@ -92,7 +92,7 @@ fun irUnwrapRef(t: IrType): IrType {
 }
 
 fun irWrapElem(e: IrType): IrType = when (e) {
-    is IrNamed -> if (e.text == "void" || isIrPrimitiveName(e.text)) e else IrRefType(e, false)
+    is IrNamed -> if (e.base == "void" || isIrPrimitiveName(e.base)) e else IrRefType(e, false)
     is IrArrayType -> IrRefType(e, false)
     is IrFuncType -> IrRefType(e, false)
     else -> e
@@ -115,36 +115,27 @@ fun irArrayKind(t: IrType): ArrayKind {
 }
 
 fun irClassName(t: IrType): String {
-    if (t is IrRefType) {
-        val inner = t.inner
-        if (inner is IrNamed) {
-            val text = inner.text
-            if (text.indexOf('<') < 0) return text
-            return IrQualName.parse(text).base
-        }
-    }
-    return ""
+    val inner = if (t is IrRefType) t.inner else null
+    return if (inner is IrNamed) inner.base else ""
 }
 
 // Qualified names use element spelling. Consumers of the arguments need register types.
-private fun irTypeArguments(name: String): ArrayList<IrType> {
+private fun irWrapArgs(args: ArrayList<IrType>): ArrayList<IrType> {
     val out = ArrayList<IrType>()
-    if (name.indexOf('<') >= 0) {
-        for (a in IrQualName.parse(name).args) out.add(irWrapElem(a))
-    }
+    for (a in args) out.add(irWrapElem(a))
     return out
 }
 
-fun irStructTypeArgs(t: IrStructType): ArrayList<IrType> = irTypeArguments(t.name)
+fun irStructTypeArgs(t: IrStructType): ArrayList<IrType> = irWrapArgs(t.args)
 
 fun irClassTypeArgs(t: IrType): ArrayList<IrType> {
     val inner = if (t is IrRefType) t.inner else null
-    return if (inner is IrNamed) irTypeArguments(inner.text) else ArrayList<IrType>()
+    return if (inner is IrNamed) irWrapArgs(inner.args) else ArrayList<IrType>()
 }
 
 fun irRefClass(name: String, args: ArrayList<IrType>): IrType {
     if (args.isEmpty()) return IrRefType(IrNamed(name, false), false)
-    return IrRefType(IrNamed(IrQualName(name, irUnwrapArgs(args)).render(), false), false)
+    return IrRefType(IrNamed.of(IrQualName(name, irUnwrapArgs(args)), false), false)
 }
 
 private fun irUnwrapArgs(args: ArrayList<IrType>): ArrayList<IrType> {
@@ -174,17 +165,14 @@ fun irTypeHasParams(t: IrType): Boolean = when (t) {
         irTypeHasParams(t.ret)
     }
     is IrNamed -> {
-        if (t.text.indexOf('<') < 0) return false
-        val parts = IrQualName.parse(t.text)
-        for (a in parts.args) if (irTypeHasParams(a)) return true
+        for (a in t.args) if (irTypeHasParams(a)) return true
         false
     }
     is IrByrefType -> irTypeHasParams(t.elem)
     is IrPtrType -> irTypeHasParams(t.elem)
     is IrWidthType -> false
     is IrStructType -> {
-        if (t.name.indexOf('<') < 0) return false
-        for (a in IrQualName.parse(t.name).args) if (irTypeHasParams(a)) return true
+        for (a in t.args) if (irTypeHasParams(a)) return true
         false
     }
 }

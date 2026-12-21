@@ -202,7 +202,7 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
     val name = LowerNames.box(c.type)
     val box = name.render()
     val boxBase = name.base
-    val boxRef = IrRefType(IrNamed(box, false), false)
+    val boxRef = IrRefType(IrNamed.of(name, false), false)
     val ic = IrClass(boxBase, false, false, null)
     val anyImpl = IrIfaceImpl(LowerNames.ofClass(any))
     ic.typeParams = irTypeParams(c.typeParams, 0)
@@ -227,12 +227,12 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
             wf.blocks.add(entry)
             if (vs.name == "toString") {
                 wf.locals.add(IrReg("v", byrefIr(c.type)))
-                entry.add(IrFieldOp("v", irOp(Opcode.RefField), "this", IrMemberRef(box, "value")))
+                entry.add(IrFieldOp("v", irOp(Opcode.RefField), "this", IrMemberRef(name, "value")))
                 entry.add(IrCall("r", irOp(Opcode.Call), irCallTarget(c.methodNamed("toString")!!), IrArgs.of("v")))
                 entry.add(IrRet("r"))
             } else if (vs.name == "hashCode") {
                 wf.locals.add(IrReg("v", self))
-                entry.add(IrFieldOp("v", irOp(Opcode.FieldLoad, TypeKind.Param), "this", IrMemberRef(box, "value")))
+                entry.add(IrFieldOp("v", irOp(Opcode.FieldLoad, TypeKind.Param), "this", IrMemberRef(name, "value")))
                 entry.add(IrCall("r", irOp(Opcode.CallT), IrMemberTarget.anyHashCode(), IrArgs.of("v")))
                 entry.add(IrRet("r"))
             } else {
@@ -244,8 +244,8 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
                 entry.add(IrBr("r", "same", "differ"))
                 val same = IrBlock("same")
                 same.add(IrTypeOp("o", irOp(Opcode.Cast), "other", boxRef))
-                same.add(IrFieldOp("a", irOp(Opcode.FieldLoad, TypeKind.Param), "this", IrMemberRef(box, "value")))
-                same.add(IrFieldOp("b", irOp(Opcode.FieldLoad, TypeKind.Param), "o", IrMemberRef(box, "value")))
+                same.add(IrFieldOp("a", irOp(Opcode.FieldLoad, TypeKind.Param), "this", IrMemberRef(name, "value")))
+                same.add(IrFieldOp("b", irOp(Opcode.FieldLoad, TypeKind.Param), "o", IrMemberRef(name, "value")))
                 same.add(IrCall("r", irOp(Opcode.CallT), IrMemberTarget.anyEquals(), IrArgs.of("a", "b")))
                 same.add(IrRet("r"))
                 val differ = IrBlock("differ")
@@ -254,7 +254,7 @@ internal fun boxClass(program: Program, c: ClassSym, out: ArrayList<IrFunction>)
                 wf.blocks.add(differ)
             }
             val genSig = ArrayList<IrType>()
-            genSig.add(IrRefType(IrNamed(box, false), false))
+            genSig.add(IrRefType(IrNamed.of(name, false), false))
             if (vs.decl.name == "equals") genSig.add(IrRefType(IrNamed("Any", false), false))
             impRef = IrDeclTarget(IrQualName.simple(imp), IrSignature(genSig))
             out.add(wf)
@@ -282,7 +282,7 @@ internal fun primitiveBox(program: Program, c: ClassSym, out: ArrayList<IrFuncti
     ic.boxOf = self
     ic.boxField = "value"
     val load = irStorageOp(Opcode.FieldLoad, self)
-    val member = IrMemberRef(box, "value")
+    val member = IrMemberRef(IrQualName.simple(box), "value")
     for (vs in top.vtable) {
         val name = vs.decl.name
         if (name != "equals" && name != "hashCode" && name != "toString") continue

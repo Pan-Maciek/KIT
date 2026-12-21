@@ -44,9 +44,8 @@ class ImageIndex(val img: ImgImage) {
 
     fun findClass(name: String): Int = classMap[name] ?: -1
 
-    // `name` may carry type arguments (`Pair<i32, i64>`): the struct is found by its base name.
-    fun findStruct(name: String): Int =
-        structMap[if (name.indexOf('<') < 0) name else IrQualName.parse(name).base] ?: -1
+    // `name` is the base name: type arguments are not part of it.
+    fun findStruct(name: String): Int = structMap[name] ?: -1
 
     fun findGlobal(name: String): Int = globalMap[name] ?: -1
 

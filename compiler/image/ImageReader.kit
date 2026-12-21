@@ -400,9 +400,9 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
                     }
                     args.add(irUnwrapRef(a))
                 }
-                val qualified = IrQualName(name, args).render()
-                if (tag == TypeTag.Struct.code) types.add(IrStructType(qualified, nullable))
-                else types.add(IrRefType(IrNamed(qualified, nullable), false))
+                val qualified = IrQualName(name, args)
+                if (tag == TypeTag.Struct.code) types.add(IrStructType.of(qualified, nullable))
+                else types.add(IrRefType(IrNamed.of(qualified, nullable), false))
                 continue
             }
             if (tag == TypeTag.Byref.code) {

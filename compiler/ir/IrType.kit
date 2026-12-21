@@ -45,10 +45,10 @@ sealed trait IrType {
                 if (inner == null) IrPrim.RefNull else IrRefType(inner.orNull(), false)
             }
             is IrParamType -> IrParamType(t.index, true)
-            is IrNamed -> if (t.isVoid()) t else IrNamed(t.text, true)
+            is IrNamed -> panic("IrNamed overrides orNull")
             is IrArrayType -> IrArrayType(t.kind, t.elem, true)
             is IrFuncType -> IrFuncType(t.params, t.ret, true, t.fallible)
-            is IrStructType -> IrStructType(t.name, true)
+            is IrStructType -> IrStructType(t.base, t.args, true)
             is IrWidthType -> IrWidthType(t.width, t.unsigned, true)
             is IrByrefType -> t
             is IrPtrType -> IrPtrType(t.elem, true)
@@ -81,7 +81,7 @@ sealed trait IrType {
             is IrParamType -> t.nullable
             is IrStructType -> t.nullable
             is IrWidthType -> t.nullable
-            is IrNamed -> t.nullable && isIrPrimitiveName(t.text)
+            is IrNamed -> t.nullable && isIrPrimitiveName(t.base)
             else -> false
         }
     }
@@ -90,13 +90,13 @@ sealed trait IrType {
 
     fun isVoid(): Boolean {
         val t: IrType = this
-        return t is IrNamed && t.text == "void" && !t.nullable
+        return t is IrNamed && t.base == "void" && !t.nullable
     }
 
     fun isPrimitive(): Boolean {
         val t: IrType = this
         if (t is IrWidthType) return !t.nullable
-        return t is IrNamed && !t.nullable && isIrPrimitiveName(t.text)
+        return t is IrNamed && !t.nullable && isIrPrimitiveName(t.base)
     }
 
     fun isStruct(): Boolean = this is IrStructType
@@ -118,7 +118,7 @@ sealed trait IrType {
         val t: IrType = this
         if (t is IrWidthType && !t.nullable) return t.storage().storageMod()
         if (t is IrNamed && !t.nullable) {
-            val k = primitiveTypeKind(t.text)
+            val k = primitiveTypeKind(t.base)
             if (k != null) return irAccessKind(k)
         }
         // `.t` spellings use TypeKind.Param (width-neutral / struct / optional).
@@ -175,15 +175,59 @@ class IrWidthType(val width: Int, val unsigned: Boolean, val nullable: Boolean) 
         (width.toULong() * 4uL + (if (unsigned) 2uL else 0uL) + (if (nullable) 1uL else 0uL)) * 31uL + 8uL
 }
 
-// A primitive, `void`, `String`, `Any`, a class or a struct name; `?` when nullable.
-class IrNamed(val text: String, val nullable: Boolean) : IrType {
-    override fun nonNull(): IrType = if (nullable) IrNamed(text, false) else this
-    override fun render(): String = if (nullable) "$text?" else text
+// Shared by the names that have no type arguments; never added to.
+private val noTypeArgs = ArrayList<IrType>()
+
+// A primitive, `void`, `String`, `Any`, a class or a struct name with its type arguments (in element
+// spelling); `?` when nullable.
+class IrNamed : IrType {
+    val base: String
+    val args: ArrayList<IrType>
+    val nullable: Boolean
+
+    constructor fun new(base: String, nullable: Boolean): IrNamed {
+        require(base.indexOf('<') < 0, "type arguments belong in IrQualName")
+        return IrNamed { base, args = noTypeArgs, nullable }
+    }
+
+    constructor fun of(name: IrQualName, nullable: Boolean): IrNamed =
+        IrNamed { base = name.base, args = name.args, nullable }
+
+    constructor fun new(base: String, args: ArrayList<IrType>, nullable: Boolean): IrNamed =
+        IrNamed { base, args, nullable }
+
+    override fun nonNull(): IrType = if (nullable) IrNamed(base, args, false) else this
+    override fun orNull(): IrType =
+        if (nullable || isVoid()) this else IrNamed(base, args, true)
+
+    override fun render(): String {
+        val text = renderQualified(base, args)
+        return if (nullable) "$text?" else text
+    }
 
     override operator fun equals(other: IrType): Boolean =
-        other is IrNamed && text == other.text && nullable == other.nullable
+        other is IrNamed && base == other.base && nullable == other.nullable && args == other.args
 
-    override fun hashCode(): ULong = text.hashCode() * 31uL + (if (nullable) 1uL else 0uL)
+    override fun hashCode(): ULong = qualifiedHash(base, args) * 31uL + (if (nullable) 1uL else 0uL)
+}
+
+private fun qualifiedHash(base: String, args: ArrayList<IrType>): ULong {
+    var h = base.hashCode()
+    for (a in args) h = h * 31uL + a.hashCode()
+    return h
+}
+
+private fun renderQualified(base: String, args: ArrayList<IrType>): String {
+    if (args.isEmpty()) return base
+    val sb = StringBuilder()
+    sb.append(base)
+    sb.append("<")
+    for (i in 0..<args.size()) {
+        if (i > 0) sb.append(", ")
+        sb.append(args[i].render())
+    }
+    sb.append(">")
+    return sb.toString()
 }
 
 // `ref<inner>`; with no inner type, the bare `ref` or `ref?` (the null type).
@@ -322,14 +366,34 @@ class IrPtrType(val elem: IrType, val nullable: Boolean) : IrType {
 }
 
 // `struct<Name>`: a struct value, stored inline. `struct<Name>?` is an optional one.
-class IrStructType(val name: String, val nullable: Boolean) : IrType {
-    override fun nonNull(): IrType = if (nullable) IrStructType(name, false) else this
-    override fun render(): String = if (nullable) "struct<$name>?" else "struct<$name>"
+class IrStructType : IrType {
+    val base: String
+    val args: ArrayList<IrType>
+    val nullable: Boolean
+
+    constructor fun new(base: String, nullable: Boolean): IrStructType {
+        require(base.indexOf('<') < 0, "type arguments belong in IrQualName")
+        return IrStructType { base, args = noTypeArgs, nullable }
+    }
+
+    constructor fun of(name: IrQualName, nullable: Boolean): IrStructType =
+        IrStructType { base = name.base, args = name.args, nullable }
+
+    constructor fun new(base: String, args: ArrayList<IrType>, nullable: Boolean): IrStructType =
+        IrStructType { base, args, nullable }
+
+    fun qualified(): IrQualName = IrQualName(base, args)
+
+    // The struct's spelling with its type arguments: `Pair<i32, i64>`.
+    fun name(): String = renderQualified(base, args)
+
+    override fun nonNull(): IrType = if (nullable) IrStructType(base, args, false) else this
+    override fun render(): String = if (nullable) "struct<${name()}>?" else "struct<${name()}>"
 
     override operator fun equals(other: IrType): Boolean =
-        other is IrStructType && name == other.name && nullable == other.nullable
+        other is IrStructType && base == other.base && nullable == other.nullable && args == other.args
 
-    override fun hashCode(): ULong = name.hashCode() * 31uL + (if (nullable) 1uL else 0uL) + 7uL
+    override fun hashCode(): ULong = qualifiedHash(base, args) * 31uL + (if (nullable) 1uL else 0uL) + 7uL
 }
 
 // A numeric enum carries its backing and closed tag set in its IR name, even in signatures.
@@ -357,24 +421,17 @@ class IrQualName {
     constructor fun simple(base: String): IrQualName =
         IrQualName { base, args = ArrayList<IrType>() }
 
-    fun render(): String {
-        if (args.isEmpty()) return base
-        val sb = StringBuilder()
-        sb.append(base)
-        sb.append("<")
-        for (i in 0..<args.size()) {
-            if (i > 0) sb.append(", ")
-            sb.append(args[i].render())
-        }
-        sb.append(">")
-        return sb.toString()
-    }
+    fun render(): String = renderQualified(base, args)
+
+    operator fun equals(other: IrQualName): Boolean = base == other.base && args == other.args
+
+    override fun hashCode(): ULong = qualifiedHash(base, args)
 }
 
 // A member of a class or interface: `Owner::member`, where `member` is a field
 // name or a virtual declaration's name with its open signature.
-class IrMemberRef(val owner: String, val member: String) {
-    fun render(): String = "$owner::$member"
+class IrMemberRef(val owner: IrQualName, val member: String) {
+    fun render(): String = "${owner.render()}::$member"
 }
 
 // An open signature `[P, ...]`: the parameter types of a function, closure or
@@ -414,31 +471,31 @@ class IrDeclTarget(val name: IrQualName, val sig: IrSignature) : IrCallTarget {
 }
 
 class IrMemberTarget : IrCallTarget {
-    val owner: String
+    val owner: IrQualName
     val member: String
     val sig: IrSignature
     // A generic method's type arguments (the owner's are part of `owner`).
     var typeArgs = ArrayList<IrType>()
 
-    constructor fun new(owner: String, member: String, sig: IrSignature): IrMemberTarget =
+    constructor fun new(owner: IrQualName, member: String, sig: IrSignature): IrMemberTarget =
         IrMemberTarget { owner, member, sig }
 
     // `Any::equals[ref<Any>]`
     constructor fun anyEquals(): IrMemberTarget =
-        IrMemberTarget { owner = "Any", member = "equals", sig = IrSignature.one(IrRefType.any()) }
+        IrMemberTarget { owner = IrQualName.simple("Any"), member = "equals", sig = IrSignature.one(IrRefType.any()) }
 
     // `Any::hashCode[]`
     constructor fun anyHashCode(): IrMemberTarget =
-        IrMemberTarget { owner = "Any", member = "hashCode", sig = IrSignature(ArrayList<IrType>()) }
+        IrMemberTarget { owner = IrQualName.simple("Any"), member = "hashCode", sig = IrSignature(ArrayList<IrType>()) }
 
     override fun render(): String {
-        if (typeArgs.isEmpty()) return "$owner::$member" + sig.render()
+        if (typeArgs.isEmpty()) return "${owner.render()}::$member" + sig.render()
         val sb = StringBuilder()
         for (i in 0..<typeArgs.size()) {
             if (i > 0) sb.append(", ")
             sb.append(typeArgs[i].render())
         }
-        return "$owner::$member<${sb.toString()}>" + sig.render()
+        return "${owner.render()}::$member<${sb.toString()}>" + sig.render()
     }
 }
 
@@ -491,9 +548,10 @@ internal fun mapIrType(
             if (same) t else IrFuncType(ps, ur, t.nullable, t.fallible)
         }
     }
-    is IrNamed -> mapIrQualifiedType(
-        t, t.text, t.nullable, false, param, wrapValue, unwrapValue, unwrapFunc
-    )
+    is IrNamed -> {
+        val args = mapTypeArgs(t.args, param, wrapValue, unwrapValue, unwrapFunc)
+        if (args == null) null else if (args === t.args) t else IrNamed.of(IrQualName(t.base, args), t.nullable)
+    }
     is IrWidthType -> t
     is IrByrefType -> {
         val e = mapIrType(t.elem, param, wrapValue, unwrapValue, unwrapFunc)
@@ -503,37 +561,31 @@ internal fun mapIrType(
         val e = mapIrType(t.elem, param, wrapValue, unwrapValue, unwrapFunc)
         if (e == null) null else if (e === t.elem) t else IrPtrType(e, t.nullable)
     }
-    is IrStructType -> mapIrQualifiedType(
-        t, t.name, t.nullable, true, param, wrapValue, unwrapValue, unwrapFunc
-    )
+    is IrStructType -> {
+        val args = mapTypeArgs(t.args, param, wrapValue, unwrapValue, unwrapFunc)
+        if (args == null) null else if (args === t.args) t else IrStructType.of(IrQualName(t.base, args), t.nullable)
+    }
 }
 
-// Maps a named or struct type's generic arguments, rebuilding it only when one changes.
-private fun mapIrQualifiedType(
-    t: IrType,
-    name: String,
-    nullable: Boolean,
-    struct: Boolean,
+// Maps the type arguments of a name, returning `args` itself when none changes.
+private fun mapTypeArgs(
+    args: ArrayList<IrType>,
     param: (IrParamType) -> IrType?,
     wrapValue: (IrType) -> IrType,
     unwrapValue: (IrType) -> IrType,
     unwrapFunc: (IrType) -> IrType
-): IrType? {
-    if (name.indexOf('<') < 0) return t
-    val parts = IrQualName.parse(name)
-    if (parts.args.isEmpty()) return t
-    val outArgs = ArrayList<IrType>()
+): ArrayList<IrType>? {
+    if (args.isEmpty()) return args
+    val out = ArrayList<IrType>()
     var same = true
-    for (a in parts.args) {
+    for (a in args) {
         val s = mapIrType(wrapValue(a), param, wrapValue, unwrapValue, unwrapFunc)
         if (s == null) return null
         val u = unwrapValue(s)
         if (u !== a) same = false
-        outArgs.add(u)
+        out.add(u)
     }
-    if (same) return t
-    val text = IrQualName(parts.base, outArgs).render()
-    return if (struct) IrStructType(text, nullable) else IrNamed(text, nullable)
+    return if (same) args else out
 }
 
 // Read canonical KIR types from register and signature spellings.
@@ -558,7 +610,7 @@ object IrTypes {
             return IrPtrType(parse(text.substring(4, text.length - 1)), nullable)
         }
         if (text.startsWith("struct<") && text.endsWith(">")) {
-            return IrStructType(text.substring(7, text.length - 1), nullable)
+            return IrStructType.of(IrQualName.parse(text.substring(7, text.length - 1)), nullable)
         }
         if (text.startsWith("#")) return IrParamType(try! parseInt(text.substring(1)), nullable)
         if (text.startsWith("fn<(") && text.endsWith(">")) {
@@ -580,7 +632,7 @@ object IrTypes {
         }
         val width = irWidthOf(text)
         if (width != 0) return IrWidthType(width, text.startsWith("u"), nullable)
-        return IrNamed(text, nullable)
+        return IrNamed.of(IrQualName.parse(text), nullable)
     }
 }
 

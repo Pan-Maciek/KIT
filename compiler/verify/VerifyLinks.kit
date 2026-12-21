@@ -8,7 +8,7 @@ import kit.core.*
 // Whether struct type `name` has a link field.
 fun isLinkedStruct(vc: VerifyContext, t: IrType): Boolean {
     if (t !is IrStructType) return false
-    val si = vc.findStruct(t.name)
+    val si = vc.findStruct(t.base)
     if (si < 0) return false
     for (f in vc.img.structs[si].fields) if (f.type is IrPtrType) return true
     return false

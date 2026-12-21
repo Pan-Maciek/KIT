@@ -462,7 +462,7 @@ fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: ReadO
             }
             val vdRet = vd.ret
             val ret = if (vd.fallible) ": !${nameSigParams(vdRet.render(), scope)}"
-                else if (vdRet is IrNamed && vdRet.text == "void") "" else ": ${nameSigParams(vdRet.render(), scope)}"
+                else if (vdRet is IrNamed && vdRet.base == "void") "" else ": ${nameSigParams(vdRet.render(), scope)}"
             val impl = if (vd.impl.isEmpty()) "" else " = ${vd.impl}"
             val own = StringBuilder()
             if (!vd.typeParams.isEmpty()) {
@@ -508,7 +508,7 @@ fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: ReadO
         val fnRet = fn.ret
         if (fn.fallible) {
             sig.append(": !${nameSigParams(fnRet.render(), fn.typeParams)}")
-        } else if (!(fnRet is IrNamed && fnRet.text == "void")) {
+        } else if (!(fnRet is IrNamed && fnRet.base == "void")) {
             sig.append(": ${nameSigParams(fnRet.render(), fn.typeParams)}")
         }
         if (!fn.captures.isEmpty()) {

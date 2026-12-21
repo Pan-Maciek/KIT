@@ -299,7 +299,7 @@ private fun structsLocalEscape(s: Suite) {
     clStructP(m)
     val e = addBlock(addFun(m, "f", "byref<i32>", "v:struct<P>", "p:byref<struct<P>>; x:byref<i32>"), "entry")
     e.add(IrUnary("p", irOpInfo("ref.local"), "v"))
-    e.add(IrFieldOp("x", irOpInfo("ref.field"), "p", IrMemberRef("P", "x")))
+    e.add(IrFieldOp("x", irOpInfo("ref.field"), "p", memberRef("P", "x")))
     e.add(ret("x"))
     s.rejects("closures.localEscape", "cannot return a byref", m)
 }
@@ -310,7 +310,7 @@ private fun structsAliasStore(s: Suite) {
     val m = IrModule()
     clStructP(m)
     val helper = addBlock(addFun(m, "set", "void", "p:byref<struct<P>>", "x:byref<i32>; n:i32"), "entry")
-    helper.add(IrFieldOp("x", irOpInfo("ref.field"), "p", IrMemberRef("P", "x")))
+    helper.add(IrFieldOp("x", irOpInfo("ref.field"), "p", memberRef("P", "x")))
     helper.add(constInt("n", "const.i32", 1L))
     helper.add(IrEffect(irOpInfo("ref.store.i32"), IrArgs.of("x", "n")))
     helper.add(retVoid())
@@ -353,7 +353,7 @@ private fun structsReadonlyFieldByref(s: Suite) {
     val c = addClass(m, "C", "")
     addReadonlyField(c, "p", "struct<P>")
     val e = addBlock(addFun(m, "f", "void", "c:ref<C>", "r:byref<struct<P>>"), "entry")
-    e.add(IrFieldOp("r", irOpInfo("ref.field"), "c", IrMemberRef("C", "p")))
+    e.add(IrFieldOp("r", irOpInfo("ref.field"), "c", memberRef("C", "p")))
     e.add(retVoid())
     s.rejects("closures.structReadonlyFieldByref", "is readonly", m)
 }
@@ -368,8 +368,8 @@ private fun pointerFields(s: Suite) {
     val e = addBlock(addFun(m, "f", "void", "v:struct<Outer>", "o:ptr<struct<Outer>>; n:i32; r:byref<struct<P>>"), "entry")
     e.add(IrUnary("o", irOpInfo("ptr.local"), "v"))
     e.add(fieldLoad("n", "field.load.i32", "o", "Outer", "n"))
-    e.add(IrFieldStore(irOpInfo("field.store.i32"), "o", IrMemberRef("Outer", "n"), "n"))
-    e.add(IrFieldOp("r", irOpInfo("ref.field"), "o", IrMemberRef("Outer", "p")))
+    e.add(IrFieldStore(irOpInfo("field.store.i32"), "o", memberRef("Outer", "n"), "n"))
+    e.add(IrFieldOp("r", irOpInfo("ref.field"), "o", memberRef("Outer", "p")))
     e.add(retVoid())
     s.accepts("closures.pointerFields", m)
 }
@@ -412,7 +412,7 @@ private fun clStructN(m: IrModule) {
 }
 
 private fun storeNext(obj: String, value: String): IrInstr =
-    IrFieldStore(irOpInfo("field.store.ref"), obj, IrMemberRef("N", "next"), value)
+    IrFieldStore(irOpInfo("field.store.ref"), obj, memberRef("N", "next"), value)
 
 // What is read through a link is in its object's region, so links may be changed within one.
 private fun linkWithinARegion(s: Suite) {
@@ -451,7 +451,7 @@ private fun linkToAFrameObject(s: Suite) {
     m.structs.add(outer)
     val e = addBlock(addFun(m, "f", "void", "h:ptr<struct<H>>; v:struct<P>", "p:ptr<struct<P>>"), "entry")
     e.add(IrUnary("p", irOpInfo("ptr.local"), "v"))
-    e.add(IrFieldStore(irOpInfo("field.store.ref"), "h", IrMemberRef("H", "p"), "p"))
+    e.add(IrFieldStore(irOpInfo("field.store.ref"), "h", memberRef("H", "p"), "p"))
     e.add(retVoid())
     s.rejects("closures.linkToAFrameObject", "different regions", m)
 }
@@ -468,7 +468,7 @@ private fun linkByByref(s: Suite) {
     val m = IrModule()
     clStructN(m)
     val e = addBlock(addFun(m, "f", "void", "a:ptr<struct<N>>", "r:byref<i32>"), "entry")
-    e.add(IrFieldOp("r", irOpInfo("ref.field"), "a", IrMemberRef("N", "next")))
+    e.add(IrFieldOp("r", irOpInfo("ref.field"), "a", memberRef("N", "next")))
     e.add(retVoid())
     s.rejects("closures.linkByByref", "is a link", m)
 }
@@ -533,7 +533,7 @@ private fun scopedParameterStored(s: Suite) {
     set.scopedParams = 1u
     val e = addBlock(set, "entry")
     e.add(mov("g", "f"))
-    e.add(IrFieldStore(irOpInfo("field.store.ref"), "c", IrMemberRef("C", "f"), "g"))
+    e.add(IrFieldStore(irOpInfo("field.store.ref"), "c", memberRef("C", "f"), "g"))
     e.add(retVoid())
     s.rejects("closures.scopedParameterStored", "scoped function value", m)
 }
@@ -549,7 +549,7 @@ private fun scopedParameterStoredLater(s: Suite) {
     e.add(mov("g", "f"))
     e.add(IrJmp("store"))
     val store = addBlock(set, "store")
-    store.add(IrFieldStore(irOpInfo("field.store.ref"), "c", IrMemberRef("C", "f"), "g"))
+    store.add(IrFieldStore(irOpInfo("field.store.ref"), "c", memberRef("C", "f"), "g"))
     store.add(retVoid())
     s.rejects("closures.scopedParameterStoredLater", "scoped function value", m)
 }
@@ -708,7 +708,7 @@ private fun refFieldsAccepted(s: Suite) {
     val f = addFun(m, "f", "ref<String>", "v:struct<N>", "p:byref<struct<N>>; q:byref<ref<String>>; r:ref<String>")
     val e = addBlock(f, "entry")
     e.add(IrUnary("p", irOpInfo("ref.local"), "v"))
-    e.add(IrFieldOp("q", irOpInfo("ref.field"), "p", IrMemberRef("N", "s")))
+    e.add(IrFieldOp("q", irOpInfo("ref.field"), "p", memberRef("N", "s")))
     e.add(IrUnary("r", irOpInfo("ref.load.ref"), "q"))
     e.add(IrEffect(irOpInfo("ref.store.ref"), IrArgs.of("q", "r")))
     e.add(ret("r"))
@@ -779,7 +779,7 @@ private fun genericStructsAccepted(s: Suite) {
         "p:byref<struct<Pair<i32, String>>>; q:byref<ref<String>>; r:ref<String>")
     val e = addBlock(f, "entry")
     e.add(IrUnary("p", irOpInfo("ref.local"), "v"))
-    e.add(IrFieldOp("q", irOpInfo("ref.field"), "p", IrMemberRef("Pair<i32, String>", "second")))
+    e.add(IrFieldOp("q", irOpInfo("ref.field"), "p", memberRef("Pair<i32, String>", "second")))
     e.add(IrUnary("r", irOpInfo("ref.load.ref"), "q"))
     e.add(ret("r"))
     // An open one in generic code: `byref<#T>` and `ref.load.t`.
@@ -787,7 +787,7 @@ private fun genericStructsAccepted(s: Suite) {
     g.typeParams.add(IrTypeParam("T", null, false))
     val ge = addBlock(g, "entry")
     ge.add(IrUnary("p", irOpInfo("ref.local"), "v"))
-    ge.add(IrFieldOp("q", irOpInfo("ref.field"), "p", IrMemberRef("Pair<#0, i64>", "first")))
+    ge.add(IrFieldOp("q", irOpInfo("ref.field"), "p", memberRef("Pair<#0, i64>", "first")))
     ge.add(IrUnary("r", irOpInfo("ref.load.t"), "q"))
     ge.add(ret("r"))
     // Its box is generic in the same parameters.
@@ -851,7 +851,7 @@ private fun genericStructsMemberArgs(s: Suite) {
     val f = addFun(m, "f", "void", "v:struct<Pair<i64, i32>>", "p:byref<struct<Pair<i64, i32>>>; q:byref<i32>")
     val e = addBlock(f, "entry")
     e.add(IrUnary("p", irOpInfo("ref.local"), "v"))
-    e.add(IrFieldOp("q", irOpInfo("ref.field"), "p", IrMemberRef("Pair<i32, i64>", "first")))
+    e.add(IrFieldOp("q", irOpInfo("ref.field"), "p", memberRef("Pair<i32, i64>", "first")))
     e.add(IrRet(null))
     s.rejects("genericStructs.memberArgs", "expected byref<struct<Pair<i32, i64>>>", m)
 }

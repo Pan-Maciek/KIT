@@ -363,7 +363,7 @@ class ClassSym(
     // definition), with substituted member types and no bodies.
     var genericDef: ClassSym? = null
     val typeParams = ArrayList<TypeParamSym>()
-    var irRefCache = ""
+    var irRefCache: IrQualName? = null
     // Non-generic methods in declaration order (the definition's FunSyms
     // are also `decl.sym`; an instance's are not).
     val declaredFuns = ArrayList<FunSym>()

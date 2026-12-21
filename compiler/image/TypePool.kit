@@ -49,16 +49,7 @@ fun typeKey(t: IrType): String = when (t) {
     is IrStructType -> {
         val sb = StringBuilder()
         sb.append("struct(")
-        if (t.name.indexOf('<') < 0) {
-            sb.append(t.name)
-        } else {
-            val parts = IrQualName.parse(t.name)
-            sb.append(parts.base)
-            for (a in parts.args) {
-                sb.append(';')
-                sb.append(typeKey(a))
-            }
-        }
+        appendQualifiedKey(sb, t.base, t.args)
         sb.append(')')
         if (t.nullable) sb.append('?')
         sb.toString()
@@ -82,24 +73,27 @@ fun typeKey(t: IrType): String = when (t) {
 }
 
 private fun namedKey(t: IrNamed): String {
-    val text = t.text
+    val text = t.base
     if (text == "void" || primitiveTypeKind(text) != null) {
         if (t.nullable && text == "void") panic("image encoder: void cannot be nullable")
         return if (t.nullable) "prim($text)?" else "prim($text)"
     }
     if (text == "String") return if (t.nullable) "string?" else "string"
-    if (text.indexOf('<') < 0) return if (t.nullable) "class($text)?" else "class($text)"
-    val parts = IrQualName.parse(text)
+    if (t.args.isEmpty()) return if (t.nullable) "class($text)?" else "class($text)"
     val sb = StringBuilder()
     sb.append("class(")
-    sb.append(parts.base)
-    for (a in parts.args) {
-        sb.append(';')
-        sb.append(typeKey(a))
-    }
+    appendQualifiedKey(sb, text, t.args)
     sb.append(')')
     if (t.nullable) sb.append('?')
     return sb.toString()
+}
+
+private fun appendQualifiedKey(sb: StringBuilder, base: String, args: ArrayList<IrType>) {
+    sb.append(base)
+    for (a in args) {
+        sb.append(';')
+        sb.append(typeKey(a))
+    }
 }
 
 /// Assigns each encoded type a dense index in first-use order.
@@ -172,10 +166,9 @@ class TypePool(private val strings: StringPool) {
                 sink.u32(t.index.toUInt())
             }
             is IrStructType -> {  // like a class: the arguments are registered first
-                val parts = IrQualName.parse(t.name)
                 val args = ArrayList<UInt>()
-                for (a in parts.args) args.add(type(a))
-                val name = strings.str(parts.base)
+                for (a in t.args) args.add(type(a))
+                val name = strings.str(t.base)
                 sink.u8(TypeTag.Struct.code or nullBit(t.nullable))
                 sink.u32(name)
                 sink.u32(args.size().toUInt())
@@ -200,7 +193,7 @@ class TypePool(private val strings: StringPool) {
     }
 
     private fun encodeNamed(sink: ByteSink, t: IrNamed) {
-        val text = t.text
+        val text = t.base
         if (text == "void") {
             sink.u8(TypeKind.Void.ordinal)
             return
@@ -216,10 +209,9 @@ class TypePool(private val strings: StringPool) {
         }
         // A class: its type arguments are registered first (they may be used
         // again by the class entry and only point backwards).
-        val parts = IrQualName.parse(text)
         val args = ArrayList<UInt>()
-        for (a in parts.args) args.add(type(a))
-        val name = strings.str(parts.base)
+        for (a in t.args) args.add(type(a))
+        val name = strings.str(text)
         sink.u8(TypeTag.Class.code or nullBit(t.nullable))
         sink.u32(name)
         sink.u32(args.size().toUInt())

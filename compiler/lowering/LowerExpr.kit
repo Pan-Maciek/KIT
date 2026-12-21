@@ -269,9 +269,9 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         val ir = irTypeOf(prog.types.nonNull(t))
         val boxParts = LowerNames.box(t)
         val box = boxParts.render()
-        val obj = out.temp(IrRefType(IrNamed(box, false), false))
+        val obj = out.temp(IrRefType(IrNamed.of(boxParts, false), false))
         out.emit(IrNewOp(obj, boxParts).withSite(out.site()))
-        out.emit(IrFieldStore(irStorageOp(Opcode.FieldStore, ir), obj, IrMemberRef(box, "value"), v))
+        out.emit(IrFieldStore(irStorageOp(Opcode.FieldStore, ir), obj, IrMemberRef(boxParts, "value"), v))
         out.eMov(dst, obj)
         if (end != null) {
             out.emitJmp(end)
@@ -287,7 +287,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         }
         // null is never an instance; tested separately
         val targetIr = if (!targetType.nullable && (targetType.isStruct() || targetType.isPrimitiveKind()))
-                IrRefType(IrNamed(LowerNames.box(targetType).render(), false), false)
+                IrRefType(IrNamed.of(LowerNames.box(targetType), false), false)
             else irTypeOf(targetType).nonNull()
         if (targetType.nullable) {
             val isNull = out.temp(IrPrim.Bool)

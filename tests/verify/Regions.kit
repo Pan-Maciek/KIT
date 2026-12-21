@@ -224,7 +224,7 @@ private fun regionsProjectedByrefReturn(s: Suite) {
         addFun(m, "second", "byref<struct<P>>", "o:byref<struct<Outer>>", "b:byref<struct<P>>"),
         "entry"
     )
-    e.add(IrFieldOp("b", irOpInfo("ref.field"), "o", IrMemberRef("Outer", "b")))
+    e.add(IrFieldOp("b", irOpInfo("ref.field"), "o", memberRef("Outer", "b")))
     e.add(ret("b"))
     val img = linkOne(m)
     val fi = fnIndexOf(img, "second")
@@ -395,7 +395,7 @@ private fun regionsAliasStoreAndWrites(s: Suite) {
     val m = IrModule()
     regStructP(m)
     val h = addBlock(addFun(m, "set", "void", "p:byref<struct<P>>", "x:byref<i32>; n:i32"), "entry")
-    h.add(IrFieldOp("x", irOpInfo("ref.field"), "p", IrMemberRef("P", "x")))
+    h.add(IrFieldOp("x", irOpInfo("ref.field"), "p", memberRef("P", "x")))
     h.add(constInt("n", "const.i32", 1L))
     h.add(IrEffect(irOpInfo("ref.store.i32"), IrArgs.of("x", "n")))
     h.add(retVoid())
@@ -458,7 +458,7 @@ private fun regionsProjectedStoreOutlives(s: Suite) {
             "slot:byref<struct<RefBox>>; v:struct<RefBox>"
         ), "entry"
     )
-    hb.add(IrFieldOp("slot", irOpInfo("ref.field"), "dst", IrMemberRef("BoxPair", "second")))
+    hb.add(IrFieldOp("slot", irOpInfo("ref.field"), "dst", memberRef("BoxPair", "second")))
     hb.add(IrUnary("v", irOpInfo("ref.load.t"), "src"))
     hb.add(IrEffect(irOpInfo("ref.store.t"), IrArgs.of("slot", "v")))
     hb.add(retVoid())
@@ -532,14 +532,14 @@ private fun regionsReadOnlyEnforcement(s: Suite) {
     val wb = addBlock(
         addFun(m, "mutWrite", "void", "p:byref<struct<P>>", "x:byref<i32>; n:i32"), "entry"
     )
-    wb.add(IrFieldOp("x", irOpInfo("ref.field"), "p", IrMemberRef("P", "x")))
+    wb.add(IrFieldOp("x", irOpInfo("ref.field"), "p", memberRef("P", "x")))
     wb.add(constInt("n", "const.i32", 7L))
     wb.add(IrEffect(irOpInfo("ref.store.i32"), IrArgs.of("x", "n")))
     wb.add(retVoid())
 
     val rb =
         addBlock(addFun(m, "roStore", "void", "p:byref<struct<P>>", "x:byref<i32>; n:i32"), "entry")
-    rb.add(IrFieldOp("x", irOpInfo("ref.field"), "p", IrMemberRef("P", "x")))
+    rb.add(IrFieldOp("x", irOpInfo("ref.field"), "p", memberRef("P", "x")))
     rb.add(constInt("n", "const.i32", 9L))
     rb.add(IrEffect(irOpInfo("ref.store.i32"), IrArgs.of("x", "n")))
     rb.add(retVoid())
@@ -607,7 +607,7 @@ private fun regionsReadOnlyEnforcement(s: Suite) {
             "fp:byref<ref<Item>>; obj:ref<Item>; n:i32"
         ), "entry"
     )
-    es.add(IrFieldOp("fp", irOpInfo("ref.field"), "p", IrMemberRef("RefBox", "item")))
+    es.add(IrFieldOp("fp", irOpInfo("ref.field"), "p", memberRef("RefBox", "item")))
     es.add(IrUnary("obj", irOpInfo("ref.load.ref"), "fp"))
     es.add(constInt("n", "const.i32", 42L))
     es.add(fieldStore("field.store.i32", "obj", "Item", "v", "n"))
@@ -1499,7 +1499,7 @@ private fun regionsAuditReadOnlyReturnedResult(s: Suite) {
         addFun(m, "projRo", "byref<struct<P>>", "o:byref<struct<Outer>>", "b:byref<struct<P>>"),
         "entry"
     )
-    projRo.add(IrFieldOp("b", irOpInfo("ref.field"), "o", IrMemberRef("Outer", "b")))
+    projRo.add(IrFieldOp("b", irOpInfo("ref.field"), "o", memberRef("Outer", "b")))
     projRo.add(ret("b"))
     val writeDirect = addBlock(
         addFun(
@@ -1512,9 +1512,9 @@ private fun regionsAuditReadOnlyReturnedResult(s: Suite) {
         addBlock(addFun(m, "idMut", "byref<struct<Outer>>", "p:byref<struct<Outer>>", ""), "entry")
     c1.add(ret("p"))
     val writeDirectBody = m.functions[2].blocks[0]
-    writeDirectBody.add(IrFieldOp("r", irOpInfo("ref.field"), "r", IrMemberRef("Outer", "a")))
+    writeDirectBody.add(IrFieldOp("r", irOpInfo("ref.field"), "r", memberRef("Outer", "a")))
     writeDirectBody.instrs[1] =
-        IrFieldOp("f", irOpInfo("ref.field"), "r", IrMemberRef("Outer", "a"))
+        IrFieldOp("f", irOpInfo("ref.field"), "r", memberRef("Outer", "a"))
     // Use proper Outer->P->x projection on writeDirect:
     val m2 = IrModule()
     regStructOuter(m2)
@@ -1525,7 +1525,7 @@ private fun regionsAuditReadOnlyReturnedResult(s: Suite) {
         addFun(m2, "projRo", "byref<struct<P>>", "o:byref<struct<Outer>>", "b:byref<struct<P>>"),
         "entry"
     )
-    pr.add(IrFieldOp("b", irOpInfo("ref.field"), "o", IrMemberRef("Outer", "b")))
+    pr.add(IrFieldOp("b", irOpInfo("ref.field"), "o", memberRef("Outer", "b")))
     pr.add(ret("b"))
     addBlock(addFun(m2, "idMut", "byref<struct<P>>", "p:byref<struct<P>>", ""), "entry").add(
         ret("p")
@@ -1537,8 +1537,8 @@ private fun regionsAuditReadOnlyReturnedResult(s: Suite) {
         ), "entry"
     )
     wd.add(call("r", "idRo", "byref<struct<Outer>>", "o"))
-    wd.add(IrFieldOp("pb", irOpInfo("ref.field"), "r", IrMemberRef("Outer", "b")))
-    wd.add(IrFieldOp("fx", irOpInfo("ref.field"), "pb", IrMemberRef("P", "x")))
+    wd.add(IrFieldOp("pb", irOpInfo("ref.field"), "r", memberRef("Outer", "b")))
+    wd.add(IrFieldOp("fx", irOpInfo("ref.field"), "pb", memberRef("P", "x")))
     wd.add(constInt("n", "const.i32", 1L))
     wd.add(IrEffect(irOpInfo("ref.store.i32"), IrArgs.of("fx", "n")))
     wd.add(retVoid())
@@ -1550,7 +1550,7 @@ private fun regionsAuditReadOnlyReturnedResult(s: Suite) {
         ), "entry"
     )
     wp.add(call("pb", "projRo", "byref<struct<Outer>>", "o"))
-    wp.add(IrFieldOp("fx", irOpInfo("ref.field"), "pb", IrMemberRef("P", "x")))
+    wp.add(IrFieldOp("fx", irOpInfo("ref.field"), "pb", memberRef("P", "x")))
     wp.add(constInt("n", "const.i32", 2L))
     wp.add(IrEffect(irOpInfo("ref.store.i32"), IrArgs.of("fx", "n")))
     wp.add(retVoid())
@@ -1561,7 +1561,7 @@ private fun regionsAuditReadOnlyReturnedResult(s: Suite) {
         ), "entry"
     )
     wm.add(call("r", "idMut", "byref<struct<P>>", "p"))
-    wm.add(IrFieldOp("fx", irOpInfo("ref.field"), "r", IrMemberRef("P", "x")))
+    wm.add(IrFieldOp("fx", irOpInfo("ref.field"), "r", memberRef("P", "x")))
     wm.add(constInt("n", "const.i32", 3L))
     wm.add(IrEffect(irOpInfo("ref.store.i32"), IrArgs.of("fx", "n")))
     wm.add(retVoid())
@@ -1622,7 +1622,7 @@ private fun regionsAuditReadOnlyReturnedResult(s: Suite) {
         ), "entry"
     )
     wOk.add(call("r", "idMut", "byref<struct<P>>", "p"))
-    wOk.add(IrFieldOp("fx", irOpInfo("ref.field"), "r", IrMemberRef("P", "x")))
+    wOk.add(IrFieldOp("fx", irOpInfo("ref.field"), "r", memberRef("P", "x")))
     wOk.add(constInt("n", "const.i32", 3L))
     wOk.add(IrEffect(irOpInfo("ref.store.i32"), IrArgs.of("fx", "n")))
     wOk.add(retVoid())
@@ -1733,7 +1733,7 @@ private fun regionsAuditFaultsAndTrap(s: Suite) {
         "fp:byref<ref<Item>>; out:ref<Item>"
     )
     val fb = addBlock(f, "entry")
-    fb.add(IrFieldOp("fp", irOpInfo("ref.field"), "b", IrMemberRef("RefBox", "item")))
+    fb.add(IrFieldOp("fp", irOpInfo("ref.field"), "b", memberRef("RefBox", "item")))
     fb.add(IrUnary("out", irOpInfo("ref.load.ref"), "fp"))
     fb.add(ret("out"))
     val img = linkOne(m)
@@ -1770,7 +1770,7 @@ private fun regionsAuditFaultsAndTrap(s: Suite) {
     val hb1 = addBlock(fh, "tryb")
     val hb2 = addBlock(fh, "handle")
     hb0.add(IrJmp("tryb"))
-    hb1.add(IrFieldOp("fp", irOpInfo("ref.field"), "b", IrMemberRef("RefBox", "item")))
+    hb1.add(IrFieldOp("fp", irOpInfo("ref.field"), "b", memberRef("RefBox", "item")))
     hb1.add(IrUnary("out", irOpInfo("ref.load.ref"), "fp"))
     hb1.add(retVoid())
     hb2.add(retVoid())
@@ -1890,10 +1890,10 @@ private fun regionsAuditSubtreeAndMultiTarget(s: Suite) {
             "slot:byref<struct<Pair>>; fresh:struct<Pair>; bp:byref<ref<Item>>; out:ref<Item>"
         ), "entry"
     )
-    f.add(IrFieldOp("slot", irOpInfo("ref.field"), "dst", IrMemberRef("Wrap", "p")))
+    f.add(IrFieldOp("slot", irOpInfo("ref.field"), "dst", memberRef("Wrap", "p")))
     f.add(IrNullary("fresh", irOpInfo("default")))
     f.add(IrEffect(irOpInfo("ref.store.t"), IrArgs.of("slot", "fresh")))
-    f.add(IrFieldOp("bp", irOpInfo("ref.field"), "slot", IrMemberRef("Pair", "b")))
+    f.add(IrFieldOp("bp", irOpInfo("ref.field"), "slot", memberRef("Pair", "b")))
     f.add(IrUnary("out", irOpInfo("ref.load.ref"), "bp"))
     f.add(ret("out"))
     val img = linkOne(m)
@@ -1934,7 +1934,7 @@ private fun regionsAuditSubtreeAndMultiTarget(s: Suite) {
     b1.add(IrJmp("join"))
     b2.add(mov("p", "b"))
     b2.add(IrJmp("join"))
-    b3.add(IrFieldOp("slot", irOpInfo("ref.field"), "p", IrMemberRef("BoxPair", "second")))
+    b3.add(IrFieldOp("slot", irOpInfo("ref.field"), "p", memberRef("BoxPair", "second")))
     b3.add(IrEffect(irOpInfo("ref.store.t"), IrArgs.of("slot", "v")))
     b3.add(retVoid())
     val imgm = linkOne(mm)

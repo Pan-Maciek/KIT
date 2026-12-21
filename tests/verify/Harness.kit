@@ -248,15 +248,18 @@ fun callMember(
     d: String, op: String, owner: String, member: String, params: String, args: String
 ): IrInstr = IrCall(
     if (d.isEmpty()) null else d, irOpInfo(op),
-    IrMemberTarget(owner, member, IrSignature(tys(params))), items(args)
+    IrMemberTarget(IrQualName.parse(owner), member, IrSignature(tys(params))), items(args)
 )
 
 fun newObject(d: String, cls: String): IrInstr = IrNewOp(d, IrQualName(cls, noTypes()))
 
 // `%d = op %a, Owner::field`, e.g. op "field.load.i32"
 fun fieldLoad(d: String, op: String, a: String, owner: String, field: String): IrInstr =
-    IrFieldOp(d, irOpInfo(op), a, IrMemberRef(owner, field))
+    IrFieldOp(d, irOpInfo(op), a, memberRef(owner, field))
 
 // `op %a, Owner::field, %v`, e.g. op "field.store.i32"
 fun fieldStore(op: String, a: String, owner: String, field: String, v: String): IrInstr =
-    IrFieldStore(irOpInfo(op), a, IrMemberRef(owner, field), v)
+    IrFieldStore(irOpInfo(op), a, memberRef(owner, field), v)
+
+// A member reference from its owner's spelling, such as `Pair<i32, String>`.
+fun memberRef(owner: String, member: String): IrMemberRef = IrMemberRef(IrQualName.parse(owner), member)

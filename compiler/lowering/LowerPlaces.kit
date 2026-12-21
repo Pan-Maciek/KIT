@@ -26,10 +26,10 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
         out.emit(IrNewOp(r, cellName(t)).withSite(out.site()))
     }
 
-    internal fun cellIrType(t: SemType): IrType = IrRefType(IrNamed(cellName(t).render(), false), false)
+    internal fun cellIrType(t: SemType): IrType = IrRefType(IrNamed.of(cellName(t), false), false)
 
     // The `v` field of the cell holding a captured `var` of type `t`.
-    private fun cellMember(t: SemType): IrMemberRef = IrMemberRef(cellName(t).render(), "v")
+    private fun cellMember(t: SemType): IrMemberRef = IrMemberRef(cellName(t), "v")
 
     // A byref to the struct value `e`: to where it is stored, if that can be
     // written through or `forCall` is false and it cannot change anyway, else
@@ -267,7 +267,7 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
 
     private fun emitWidthCellStore(cell: String, g: GlobalSym, v: String) {
         val t = irTypeOf(g.type!!)
-        out.emit(IrFieldStore(irStorageOp(Opcode.FieldStore, g.type!!), cell, IrMemberRef(globalWidthCell(g), "v"),
+        out.emit(IrFieldStore(irStorageOp(Opcode.FieldStore, g.type!!), cell, IrMemberRef(IrQualName.simple(globalWidthCell(g)), "v"),
             out.coerce(v, t)))
     }
 
@@ -289,7 +289,7 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
         val gt = g.type!!
         if (gt is WidthType && gt.nullable) {
             val cell = loadWidthCell(g)
-            out.emit(IrFieldOp(dst, irStorageOp(Opcode.FieldLoad, gt), cell, IrMemberRef(globalWidthCell(g), "v")))
+            out.emit(IrFieldOp(dst, irStorageOp(Opcode.FieldLoad, gt), cell, IrMemberRef(IrQualName.simple(globalWidthCell(g)), "v")))
             return
         }
         if (inGlobalCell(g.type!!)) {

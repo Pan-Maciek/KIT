@@ -18,7 +18,7 @@ private fun computeIrType(t: SemType): IrType =
         t.kind == SemTypeKind.Null -> IrRefType(null, true)
         t is ParamType -> IrParamType(t.tp.irIndex, t.nullable)
         t.isRef() -> IrRefType(irInnerType(t), false)
-        t is StructType -> if (t.isScopedClass()) IrPtrType(IrStructType(classIrRef(t.cls), false), t.nullable)
+        t is StructType -> if (t.isScopedClass()) IrPtrType(IrStructType.of(classIrRef(t.cls), false), t.nullable)
             else irInnerType(t)
         else -> IrPrim.Void
     }
@@ -44,11 +44,13 @@ internal object LowerNames {
     }
 }
 
-// The IR spelling of class `c` in operands and types: `Box`, `Box<T>`, `Map<String, i32>`.
-fun classIrRef(c: ClassSym): String {
-    if (!c.irRefCache.isEmpty()) return c.irRefCache
-    c.irRefCache = LowerNames.ofClass(c).render()
-    return c.irRefCache
+// The IR name of class `c` in operands and types: `Box`, `Box<T>`, `Map<String, i32>`.
+fun classIrRef(c: ClassSym): IrQualName {
+    val cached = c.irRefCache
+    if (cached != null) return cached
+    val name = LowerNames.ofClass(c)
+    c.irRefCache = name
+    return name
 }
 
 
@@ -70,9 +72,9 @@ fun irInnerType(t: SemType): IrType {
     if (t.kind == SemTypeKind.Null) return IrRefType(null, true)
     val flag = t.nullable
     return when (t) {
-        is ClassType -> IrNamed(classIrRef(t.cls), flag)
+        is ClassType -> IrNamed.of(classIrRef(t.cls), flag)
         is ParamType -> IrParamType(t.tp.irIndex, flag)
-        is StructType -> IrStructType(classIrRef(t.cls), flag)
+        is StructType -> IrStructType.of(classIrRef(t.cls), flag)
         is ArrayType -> IrArrayType(t.arrayKind, irInnerType(t.elem), flag)
         is FuncType -> {
             val params = ArrayList<IrType>()

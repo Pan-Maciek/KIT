@@ -61,7 +61,7 @@ private class IrPrintNames {
         if (t is IrMemberTarget) {
             val raw = t.render()
             val prefix = raw.substring(0, raw.length - t.sig.render().length)
-            return nameSigParams(prefix, caller) + signature(IrQualName.parse(t.owner).base + "::" + t.member, t.sig, true)
+            return nameSigParams(prefix, caller) + signature(t.owner.base + "::" + t.member, t.sig, true)
         }
         return t.render()
     }

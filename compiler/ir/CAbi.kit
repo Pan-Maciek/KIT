@@ -14,10 +14,9 @@ fun cAbiType(t: IrType): CAbiType? {
     if (t is IrRefType) {
         val inner = t.inner
         if (inner !is IrNamed) return null
-        if (inner.text == "[std]NativeBuffer")
+        if (inner.base == "[std]NativeBuffer" && inner.args.isEmpty())
             return if (inner.nullable) CAbiType.OptionalBuffer else CAbiType.Buffer
-        if (!inner.text.startsWith("[std]NativePtr<") || !inner.text.endsWith(">")) return null
-        if (IrQualName.parse(inner.text).args.size() != 1) return null
+        if (inner.base != "[std]NativePtr" || inner.args.size() != 1) return null
         return if (inner.nullable) CAbiType.OptionalPointer else CAbiType.Pointer
     }
     return when (t.render()) {

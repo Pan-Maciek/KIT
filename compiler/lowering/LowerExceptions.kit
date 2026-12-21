@@ -31,7 +31,7 @@ internal class ExceptionLowering(private val lowerer: FnLowerer, private val out
             val sym = clause.sym!!
             val handler = out.newBlock("catch")
             val reg = lowerer.varReg(sym)
-            out.addHandler(classIrRef((sym.type as ClassType).cls), start, last, handler, reg)
+            out.addHandler(classIrRef((sym.type as ClassType).cls).render(), start, last, handler, reg)
             out.at(handler)
             lowerer.gen(clause.body, dst)
             out.emitJmp(join)

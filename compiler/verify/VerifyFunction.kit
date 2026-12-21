@@ -429,7 +429,7 @@ private fun checkPtrFrom(vc: VerifyContext, fn: ImgFunction, b: ImgBlock, i: Int
         vc.error("'ptr.from' needs a pointer destination")
         return
     }
-    val si = vc.findStruct((t.elem as IrStructType).name)
+    val si = vc.findStruct((t.elem as IrStructType).base)
     if (si < 0) return
     val st = vc.img.structs[si]
     checkLinksStored(vc, fn, b, i, st)
@@ -472,7 +472,7 @@ private fun checkLinksStored(vc: VerifyContext, fn: ImgFunction, b: ImgBlock, i:
 private fun holdsReference(vc: VerifyContext, t: IrType, depth: Int): Boolean {
     if (depth > 64 || t is IrRefType || t is IrParamType) return true
     if (t is IrStructType) {
-        val si = vc.findStruct(t.name)
+        val si = vc.findStruct(t.base)
         if (si < 0) return true
         for (f in vc.img.structs[si].fields) if (holdsReference(vc, f.type, depth + 1)) return true
     }
