@@ -44,32 +44,83 @@ class Trivia(val kind: TriviaKind, val span: Span)
 
 class LexResult(val tokens: ArrayList<Token>, val trivia: ArrayList<Trivia>, val source: SourceText)
 
-// `text` is set for identifiers, keywords and punctuation; literals are read through `loc` and the value fields.
+enum flags TokenFlags : Byte {
+    NlBefore,
+    LongSuffix,
+    UnsignedSuffix;
+
+    fun has(bit: TokenFlags): Boolean = (this and bit) == bit
+}
+
+private val noTokenFlags = 0 as TokenFlags
+
+// `text` holds the spelling for identifiers, keywords and punctuation, or the unescaped value for string literals.
 // `value` carries the literal payload (int, double bits, char code point) or the symbol handle.
-class Token(
-    val kind: Tk,
-    val text: String,
-    val locFile: Int,
-    val locStart: Int,
-    val locLen: Int,
-    var nlBefore: Boolean,
-    var longSuffix: Boolean,
-    var unsignedSuffix: Boolean,
-    var value: Long,
-    var strValue: String
-) {
+struct Token {
+    val kind: Tk
+    val text: String
+    val locFile: Int
+    val locStart: Int
+    val locLen: Int
+    val flags: TokenFlags
+    val value: Long
+
+    constructor fun of(kind: Tk, text: String, fileId: Int, start: Int, len: Int): Token =
+        Token { kind = kind, text = text, locFile = fileId, locStart = start, locLen = len, flags = noTokenFlags, value = 0L }
+
+    constructor fun at(kind: Tk, text: String, loc: Span): Token =
+        Token { kind = kind, text = text, locFile = loc.fileId, locStart = loc.start, locLen = loc.len, flags = noTokenFlags, value = 0L }
+
+    constructor fun ident(symId: Int, text: String, fileId: Int, start: Int, len: Int): Token =
+        Token { kind = Tk.Ident, text = text, locFile = fileId, locStart = start, locLen = len, flags = noTokenFlags, value = symId.toLong() }
+
+    constructor fun stringLit(text: String, fileId: Int, start: Int, len: Int): Token =
+        Token { kind = Tk.StringLit, text = text, locFile = fileId, locStart = start, locLen = len, flags = noTokenFlags, value = 0L }
+
+    constructor fun stringLitAt(text: String, loc: Span): Token =
+        Token { kind = Tk.StringLit, text = text, locFile = loc.fileId, locStart = loc.start, locLen = loc.len, flags = noTokenFlags, value = 0L }
+
+    constructor fun intLit(v: Long, longSuffix: Boolean, unsignedSuffix: Boolean, fileId: Int, start: Int, len: Int): Token {
+        var f = noTokenFlags
+        if (longSuffix) f = f or TokenFlags.LongSuffix
+        if (unsignedSuffix) f = f or TokenFlags.UnsignedSuffix
+        return Token { kind = Tk.IntLit, text = "", locFile = fileId, locStart = start, locLen = len, flags = f, value = v }
+    }
+
+    constructor fun doubleLit(v: Double, fileId: Int, start: Int, len: Int): Token =
+        Token { kind = Tk.DoubleLit, text = "", locFile = fileId, locStart = start, locLen = len, flags = noTokenFlags, value = doubleToBits(v) }
+
+    constructor fun charLit(cp: Int, fileId: Int, start: Int, len: Int): Token =
+        Token { kind = Tk.CharLit, text = "", locFile = fileId, locStart = start, locLen = len, flags = noTokenFlags, value = cp.toLong() }
+
     val loc: Span get() = Span(locFile, locStart, locLen)
+    val nlBefore: Boolean get() = flags.has(TokenFlags.NlBefore)
+    val longSuffix: Boolean get() = flags.has(TokenFlags.LongSuffix)
+    val unsignedSuffix: Boolean get() = flags.has(TokenFlags.UnsignedSuffix)
     val intValue: Long get() = value
     val doubleValue: Double get() = bitsToDouble(value)
     val charValue: Int get() = value.toInt()
     val sym: Symbol get() = if (kind == Tk.Ident) Symbol(value.toInt()) else noSymbol
+
+    private constructor fun raw(
+        kind: Tk,
+        text: String,
+        locFile: Int,
+        locStart: Int,
+        locLen: Int,
+        flags: TokenFlags,
+        value: Long
+    ): Token = Token {
+        kind = kind, text = text, locFile = locFile, locStart = locStart, locLen = locLen,
+        flags = flags, value = value
+    }
+
+    fun withNlBefore(): Token =
+        if (nlBefore) this else Token.raw(kind, text, locFile, locStart, locLen, flags or TokenFlags.NlBefore, value)
+
+    fun withText(newText: String): Token =
+        Token.raw(kind, newText, locFile, locStart, locLen, flags, value)
 }
-
-fun makeToken(kind: Tk, text: String, fileId: Int, start: Int, len: Int): Token =
-    Token(kind, text, fileId, start, len, false, false, false, 0L, "")
-
-fun makeToken(kind: Tk, text: String, loc: Span): Token =
-    makeToken(kind, text, loc.fileId, loc.start, loc.len)
 
 fun tkName(k: Tk): String = when (k) {
     Tk.Eof -> "end of file"
@@ -315,9 +366,9 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
     val trivia = ArrayList<Trivia>()
 
     private fun push(t: Token) {
-        t.nlBefore = nlBefore
+        val tok = if (nlBefore) t.withNlBefore() else t
         nlBefore = false
-        out.add(t)
+        out.add(tok)
     }
 
     // The byte at `pos + ahead` as a Char ('\u0000' past the end).
@@ -420,7 +471,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
 
     // A token from `start` to here.
     private fun make(kind: Tk, start: Int): Token =
-        makeToken(kind, kind.text, fileId, start, pos - start)
+        Token.of(kind, kind.text, fileId, start, pos - start)
 
     private fun unterminatedBlockComment(start: Int) {
         diags.error(Span(fileId, start, 2), "unterminated block comment")
@@ -479,9 +530,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
                 return make(Tk.Error, start)
             }
             val str = if (n == 0) "" else String.create(n) { i -> bytes[from + i] }
-            val tok = makeToken(Tk.StringLit, "", fileId, start, scan + 1 - start)
-            tok.strValue = str
-            return tok
+            return Token.stringLit(str, fileId, start, scan + 1 - start)
         }
         advance()
         // The builder is created lazily: chunks without escapes are copied straight from the source.
@@ -573,7 +622,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
             }
             if (c == '$' && (isAsciiIdentStart(peek(1)) || peek(1) == '{')) {
                 if (!template) {
-                    push(makeToken(Tk.TemplateStart, "\"", Span(fileId, start, 1)))
+                    push(Token.at(Tk.TemplateStart, "\"", Span(fileId, start, 1)))
                     template = true
                 }
                 if (value == null) {
@@ -601,7 +650,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
                 if (chunkUtf && rawNonAscii && rawStart < close && !isValidUtf8(bytes, rawStart, close)) chunkUtf = false
                 ok = pushBuiltChunk(value, chunkStart, close, chunkUtf) && ok
             }
-            return makeToken(if (ok) Tk.TemplateEnd else Tk.Error, "\"", Span(fileId, close, 1))
+            return Token.at(if (ok) Tk.TemplateEnd else Tk.Error, "\"", Span(fileId, close, 1))
         }
         if (value == null) {
             if (ok && rawNonAscii && !isValidUtf8(bytes, chunkStart, close)) {
@@ -611,9 +660,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
             if (!ok) return make(Tk.Error, start)
             val n = close - chunkStart
             val str = if (n == 0) "" else String.create(n) { i -> bytes[chunkStart + i] }
-            val tok = make(Tk.StringLit, start)
-            tok.strValue = str
-            return tok
+            return Token.stringLit(str, fileId, start, pos - start)
         }
         if (chunkUtf && rawNonAscii && rawStart < close && !isValidUtf8(bytes, rawStart, close)) chunkUtf = false
         if (ok && !chunkUtf) {
@@ -621,10 +668,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
             ok = false
         }
         if (!ok) return make(Tk.Error, start)
-        val str = value.toString()
-        val tok = make(Tk.StringLit, start)
-        tok.strValue = str
-        return tok
+        return Token.stringLit(value.toString(), fileId, start, pos - start)
     }
 
     // A template chunk that is a raw slice [from, to) of the source.
@@ -635,9 +679,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
             return false
         }
         val str = String.create(to - from) { i -> bytes[from + i] }
-        val tok = makeToken(Tk.StringLit, "", fileId, from, to - from)
-        tok.strValue = str
-        push(tok)
+        push(Token.stringLit(str, fileId, from, to - from))
         return true
     }
 
@@ -648,10 +690,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
             diags.error(pointSpan(from), "string literal is not valid UTF-8")
             return false
         }
-        val str = value.toString()
-        val tok = makeToken(Tk.StringLit, "", fileId, from, to - from)
-        tok.strValue = str
-        push(tok)
+        push(Token.stringLit(value.toString(), fileId, from, to - from))
         return true
     }
 
@@ -751,13 +790,13 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
                 if (!hole) continue
                 if (chunks == null) {
                     chunks = ArrayList<RawChunk>()
-                    push(makeToken(Tk.TemplateStart, "\"", opening))
+                    push(Token.at(Tk.TemplateStart, "\"", opening))
                 }
                 val chunkEnd = pos
                 val chunkAt = Span(fileId, chunkStart, chunkEnd - chunkStart)
                 val utfOk = !chunkNonAscii || isValidUtf8(bytes, chunkStart, chunkEnd)
                 chunks.add(RawChunk(value.toString(), chunkAt, chunkAtLineStart, out.size(), utfOk))
-                push(makeToken(Tk.StringLit, "", chunkAt))
+                push(Token.stringLitAt("", chunkAt))
                 value.clear()
                 if (!lexTemplateExpr(dollars)) return make(Tk.Error, start)
                 chunkStart = pos
@@ -789,12 +828,10 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
                 ok = false
             }
             if (!ok) return make(Tk.Error, start)
-            val tok = make(Tk.StringLit, start)
-            tok.strValue = tailChunk.text
-            return tok
+            return Token.stringLit(tailChunk.text, fileId, start, pos - start)
         }
         cs.add(RawChunk(tail, tailAt, chunkAtLineStart, out.size(), tailUtfOk))
-        push(makeToken(Tk.StringLit, "", tailAt))
+        push(Token.stringLitAt("", tailAt))
 
         var ok = true
         for (i in 0..<cs.size()) {
@@ -808,9 +845,9 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
         // Back to front, so that removing a token keeps the earlier indices.
         for (i in cs.size() - 1 downTo 0) {
             val chunk = cs[i]
-            if (chunk.text.isEmpty()) out.removeAt(chunk.token) else out[chunk.token].strValue = chunk.text
+            if (chunk.text.isEmpty()) out.removeAt(chunk.token) else out[chunk.token] = out[chunk.token].withText(chunk.text)
         }
-        return makeToken(if (ok) Tk.TemplateEnd else Tk.Error, "\"", Span(fileId, close, quotes))
+        return Token.at(if (ok) Tk.TemplateEnd else Tk.Error, "\"", Span(fileId, close, quotes))
     }
 
     private fun tooManyQuotes(start: Int, here: Int): Token {
@@ -867,10 +904,10 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
         for (i in 0..<dollars) advance()
         val braced = peek(0) == '{'
         val dollar = Span(fileId, start, if (braced) dollars + 1 else dollars)  // `$` or `${`
-        push(makeToken(Tk.TemplateExprStart, "$", dollar))
+        push(Token.at(Tk.TemplateExprStart, "$", dollar))
         if (!braced) {
             push(nextTok())  // an identifier or keyword
-            push(makeToken(Tk.TemplateExprEnd, "", pointSpan(pos)))
+            push(Token.at(Tk.TemplateExprEnd, "", pointSpan(pos)))
             return true
         }
         advance()
@@ -892,7 +929,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
             if (t.kind == Tk.LBrace) braces++
             if (t.kind == Tk.RBrace) {
                 if (braces == 0) {
-                    push(makeToken(Tk.TemplateExprEnd, "}", t.loc))
+                    push(Token.at(Tk.TemplateExprEnd, "}", t.loc))
                     break
                 }
                 braces--
@@ -983,9 +1020,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
             return errTok(start, start, if (nlHit) "unterminated character literal" else "too many characters in a character literal")
         }
         advance()
-        val tok = make(Tk.CharLit, start)
-        tok.value = cp.toLong()
-        return tok
+        return Token.charLit(cp, fileId, start, pos - start)
     }
 
     // Reads a run of digits (in `base`) and underscores into `digits`.
@@ -1088,11 +1123,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
             if (isAsciiIdentPart(b) || (b == 46 && p + 1 < len && isAsciiDigit(bytes[p + 1].toInt()))) return null
         }
         pos = p
-        val tok = makeToken(Tk.IntLit, "", fileId, start, p - start)
-        tok.value = v
-        tok.longSuffix = long
-        tok.unsignedSuffix = unsigned
-        return tok
+        return Token.intLit(v, long, unsigned, fileId, start, p - start)
     }
 
     private fun lexNumber(start: Int): Token {
@@ -1178,16 +1209,10 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
                 is NumberOverflow -> return errTok(start, start, "floating-point literal is out of range")
                 else -> return errTok(start, start, "malformed number literal '${source.textOf(start, pos)}'")
             }
-            val tok = make(Tk.DoubleLit, start)
-            tok.value = doubleToBits(v)
-            return tok
+            return Token.doubleLit(v, fileId, start, pos - start)
         }
         if (intOverflow) return errTok(start, start, "integer literal is too large")
-        val tok = make(Tk.IntLit, start)
-        tok.value = intVal
-        tok.longSuffix = longSuffix
-        tok.unsignedSuffix = unsignedSuffix
-        return tok
+        return Token.intLit(intVal, longSuffix, unsignedSuffix, fileId, start, pos - start)
     }
 
     private fun nextTok(): Token {
@@ -1204,9 +1229,7 @@ class Lexer(val source: SourceText, val diags: Diagnostics, val collectTrivia: B
             val soft = internSoftKeyword(bytes, start, p - start)
             val id = if (soft != null) SymbolTable.internId(soft)
                 else SymbolTable.internSliceId(bytes, start, p - start)
-            val tok = makeToken(kind, SymbolTable.textById(id), fileId, start, p - start)
-            tok.value = id.toLong()
-            return tok
+            return Token.ident(id, SymbolTable.textById(id), fileId, start, p - start)
         }
         if (isAsciiDigit(c) || (c == '.' && isAsciiDigit(peek(1)))) return lexNumber(start)
         if (c == '"') return lexString(start)

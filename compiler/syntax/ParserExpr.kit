@@ -381,7 +381,7 @@ class ExprParser(private val parser: Parser) {
             if (!c.enter(1)) return c.dummyExpr()
             chain++
             if (c.at(Tk.StringLit)) {
-                parts.add(StringLitExpr(c.cur().loc, c.cur().strValue))
+                parts.add(StringLitExpr(c.cur().loc, c.cur().text))
                 c.advance()
             } else {
                 c.expect(Tk.TemplateExprStart, "in the string")
@@ -446,7 +446,7 @@ class ExprParser(private val parser: Parser) {
             }
             Tk.StringLit -> {
                 c.advance()
-                StringLitExpr(loc, t.strValue)
+                StringLitExpr(loc, t.text)
             }
             Tk.TemplateStart -> parseTemplate()
             Tk.CharLit -> {

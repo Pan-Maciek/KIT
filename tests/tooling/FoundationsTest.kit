@@ -281,18 +281,18 @@ fun tooling_lexer_trivia_and_docs() {
         "t.kit:1:1: error: unterminated block comment\n"
     )
 
-    // Keywords, punctuation and names carry their text; literals are read through their spans.
+    // Keywords, punctuation, names and string literals carry their text; other literals are read through their spans.
     assertThat(
         captureOutput { toolingTokens("fun private foo(0x1F, 1.5, 'c', \"s\")<=..<") }
     ).isEqualTo(
-        "[fun](fun)[private](private)[foo](foo)[(](()[0x1F]()[,](,)[1.5]()[,](,)['c']()[,](,)[\"s\"]()[)]())" +
+        "[fun](fun)[private](private)[foo](foo)[(](()[0x1F]()[,](,)[1.5]()[,](,)['c']()[,](,)[\"s\"](s)[)]())" +
             "[<=](<=)[..<](..<)[]() true\n"
     )
     assertThat(captureOutput { toolingTokens("\"a\${b}c\$d\"") }).isEqualTo(
-        "[\"](\")[a]()[\${](\$)[b](b)[}](})[c]()[\$](\$)[d](d)[]()[\"](\")[]() true\n"
+        "[\"](\")[a](a)[\${](\$)[b](b)[}](})[c](c)[\$](\$)[d](d)[]()[\"](\")[]() true\n"
     )
     assertThat(captureOutput { toolingTokens("\$\$\"\"\"x\$\${y}z\"\"\"") }).isEqualTo(
-        "[\$\$\"\"\"](\")[x]()[\$\${](\$)[y](y)[}](})[z]()[\"\"\"](\")[]() true\n"
+        "[\$\$\"\"\"](\")[x](x)[\$\${](\$)[y](y)[}](})[z](z)[\"\"\"](\")[]() true\n"
     )
 
     assertThat(captureOutput { toolingParse("// c\n\nfun f() {}\n") }).isEqualTo("true 2 1\n")

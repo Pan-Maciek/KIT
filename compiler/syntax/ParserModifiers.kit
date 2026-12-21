@@ -184,7 +184,7 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
             c.fail("""expected a string literal in '@${name.text}("...")'""")
             return mods
         }
-        mods.bindingName = c.cur().strValue
+        mods.bindingName = c.cur().text
         if (mods.bindingName.isEmpty()) c.fail("empty @${name.text} binding name")
         c.advance()
         c.expect(Tk.RParen, "to close '@${name.text}(...)'")
