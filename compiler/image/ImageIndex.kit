@@ -162,7 +162,9 @@ private fun indexImageOperands(ix: ImageIndex) {
 
 // A method's parameter types, result and type parameters in the context `classArgs` puts its class's parameters in.
 // The method's parameters start at ownerCount in the destination scope.
-class ImageMethodView(val params: ArrayList<IrType>, val ret: IrType, val typeParams: ArrayList<IrTypeParam>)
+class ImageMethodView(val params: ArrayList<IrType>, val ret: IrType, val typeParams: ArrayList<IrTypeParam>) {
+    var scopedParams = 0u  // see `IrFunction.scopedParams`
+}
 
 fun imageMethodView(
     params: ArrayList<IrType>,

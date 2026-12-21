@@ -303,6 +303,7 @@ class FnLowerer {
             vars[tv] = out.addParam("this", if (tv.type.isStruct()) byrefIr(tv.type) else irTypeOf(tv.type))
         }
         for (p in fn.params) {
+            if (p.isScopedParam) out.markScopedParam()
             vars[p] = out.addParam(p.name, irTypeOf(p.type))
         }
         out.beginEntry()

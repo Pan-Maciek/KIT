@@ -318,6 +318,8 @@ class LambdaExpr(
 ) : Expr {
     val paramSyms = ArrayList<VarSym>()
     val captures = ArrayList<VarSym>()
+    var scopedCapture = ""  // a captured variable of a scoped class
+    var nonEscaping = false  // the argument of a `scoped` parameter
     // The body has a `return`, which leaves the lambda: such a lambda cannot be lowered in place.
     var hasReturn = false
 }

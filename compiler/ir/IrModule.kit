@@ -46,6 +46,8 @@ class IrVMethod(
     val ret: IrType,
     val impl: IrCallTarget?
 ) {
+    // Bit `i`: argument `i` is `scoped`, so it does not outlive the call.
+    var scopedParams = 0u
     var meta: IrMeta = IrMeta.source()
     // A generic method's own type parameters (`params` and `ret` name them).
     var typeParams = ArrayList<IrTypeParam>()
@@ -197,6 +199,8 @@ class IrFunction(
     val ret: IrType,
     val bindingKind: BindingKind
 ) {
+    // Bit `i`: argument `i` is `scoped`, so it does not outlive the call.
+    var scopedParams = 0u
     var typeParams = ArrayList<IrTypeParam>()
     var meta: IrMeta = IrMeta.source()
     val isExtern: Boolean = bindingKind != BindingKind.None

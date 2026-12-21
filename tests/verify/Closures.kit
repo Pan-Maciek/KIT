@@ -31,6 +31,10 @@ fun runClosures(s: Suite) {
     structsAliasStore(s)
     structsByrefClassField(s)
     structsByrefArray(s)
+    pointerCapture(s, "closures.pointerCapture", "take")
+    pointerCapture(s, "closures.pointerCaptureKept", "keep")
+    pointerCaptureReturned(s)
+    scopedParameterStored(s)
     pointerFields(s)
     pointerWholeStructLoad(s)
     pointerReturn(s)
@@ -406,6 +410,54 @@ private fun pointerReadBeforeWrite(s: Suite) {
     e.add(fieldLoad("n", "field.load.i32", "p", "P", "x"))
     e.add(retVoid())
     s.rejects("closures.pointerReadBeforeWrite", "read before it is written", m)
+}
+
+// `lam` captures a pointer; `take` promises not to keep its argument and `keep` does not.
+private fun clPointerLam(m: IrModule) {
+    clStructP(m)
+    val lam = addFun(m, "lam", "void", "%env:ref", "p:ptr<struct<P>>")
+    lam.captures.add(ty("ptr<struct<P>>"))
+    val body = addBlock(lam, "entry")
+    body.add(IrClosureCap("p", "%env", 0))
+    body.add(retVoid())
+    val take = addFun(m, "take", "void", "f:ref<fn<() -> void>>", "")
+    take.scopedParams = 1u
+    addBlock(take, "entry").add(retVoid())
+    addBlock(addFun(m, "keep", "void", "f:ref<fn<() -> void>>", ""), "entry").add(retVoid())
+}
+
+private fun pointerCapture(s: Suite, name: String, callee: String) {
+    val m = IrModule()
+    clPointerLam(m)
+    val e = addBlock(addFun(m, "f", "void", "v:struct<P>", "p:ptr<struct<P>>; c:ref<fn<() -> void>>"), "entry")
+    e.add(IrUnary("p", irOpInfo("ptr.local"), "v"))
+    e.add(closureNew("c", "lam", "ref", "p"))
+    e.add(call("", callee, "ref<fn<() -> void>>", "c"))
+    e.add(retVoid())
+    if (callee == "take") s.accepts(name, m) else s.rejects(name, "scoped function value", m)
+}
+
+private fun pointerCaptureReturned(s: Suite) {
+    val m = IrModule()
+    clPointerLam(m)
+    val e = addBlock(addFun(m, "f", "ref<fn<() -> void>>", "v:struct<P>", "p:ptr<struct<P>>; c:ref<fn<() -> void>>"), "entry")
+    e.add(IrUnary("p", irOpInfo("ptr.local"), "v"))
+    e.add(closureNew("c", "lam", "ref", "p"))
+    e.add(ret("c"))
+    s.rejects("closures.pointerCaptureReturned", "scoped function value", m)
+}
+
+private fun scopedParameterStored(s: Suite) {
+    val m = IrModule()
+    val c = addClass(m, "C", "")
+    addField(c, "f", "ref<fn<() -> void>>")
+    val set = addFun(m, "set", "void", "f:ref<fn<() -> void>>; c:ref<C>", "g:ref<fn<() -> void>>")
+    set.scopedParams = 1u
+    val e = addBlock(set, "entry")
+    e.add(mov("g", "f"))
+    e.add(IrFieldStore(irOpInfo("field.store.ref"), "c", IrMemberRef("C", "f"), "g"))
+    e.add(retVoid())
+    s.rejects("closures.scopedParameterStored", "scoped function value", m)
 }
 
 private fun structsViewOverImmutable(s: Suite) {

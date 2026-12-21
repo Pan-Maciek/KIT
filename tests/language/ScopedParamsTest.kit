@@ -1,5 +1,7 @@
 // `scoped f: (T) -> R`: the function value does not outlive the call.
 
+import kit.collection.*
+import kit.core.*
 import kit.test.*
 
 private fun twice(scoped f: (Int) -> Int, x: Int): Int = f(f(x))
@@ -37,3 +39,36 @@ fun scopedFunctionsAreCalledAndPassedOn() {
     w.walkTwice { sum += it }
     assertThat(sum).isEqualTo(12)
 }
+
+private scoped class Acc(var total: Int)
+
+private fun each(scoped f: (Int) -> Unit) {
+    for (i in 1..4) f(i)
+}
+
+private fun sumInto(a: Acc, xs: List<Int>) {
+    xs.forEach { a.total += it }
+}
+
+@Test
+fun lambdasPassedToScopedParametersCaptureScopedObjects() {
+    for (round in 0..<200) {
+        val acc = Acc(round)
+        each { acc.total += it }
+        assertThat(acc.total).isEqualTo(round + 10)
+        val xs = ArrayList<Int>()
+        for (i in 1..3) xs.add(i)
+        sumInto(acc, xs)
+        assertThat(acc.total).isEqualTo(round + 16)
+        assertThat(xs.map { "${it + acc.total}" }.size()).isEqualTo(3)
+        assertThat(xs.any { it == acc.total }).isFalse()
+        val w: Walker = Three()
+        w.walkTwice { i -> each { acc.total += it * i } }
+        assertThat(acc.total).isEqualTo(round + 16 + 120)
+        // Another function value of the same type, after the scoped one is gone.
+        val plain: (Int) -> Unit = { println(it) }
+        keep(plain)
+    }
+}
+
+private fun keep(f: (Int) -> Unit): (Int) -> Unit = f

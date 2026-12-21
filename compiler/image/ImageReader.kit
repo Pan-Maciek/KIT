@@ -25,7 +25,9 @@ class ImgVMethod(
     val meta: IrMeta,
     val typeParams: ArrayList<IrTypeParam>,
     val fallible: Boolean
-)
+) {
+    var scopedParams = 0u  // see `IrFunction.scopedParams`
+}
 
 class ImgOverride(val cls: String, val name: String, val sig: String, val impl: String)
 
@@ -150,6 +152,7 @@ class ImageFunction<B>(
     val isExtern: Boolean = bindingKind != BindingKind.None
     // The `HasRegions` flag of a version 36 image: the function has a Regions slot.
     var hasRegions: Boolean = false
+    var scopedParams = 0u  // see `IrFunction.scopedParams`
     fun binding(): String = if (bindingName.isEmpty()) name else bindingName
 }
 
@@ -645,7 +648,9 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
                     corrupt("class '$name': invalid virtual method flags")
                 }
                 val vmFlags = methodFlagsOf(rawVmFlags)
-                vdecls.add(ImgVMethod(vn, impl, ret, params, vm, own, vmFlags.has(MethodFlags.Fallible)))
+                val method = ImgVMethod(vn, impl, ret, params, vm, own, vmFlags.has(MethodFlags.Fallible))
+                if (vmFlags.has(MethodFlags.ScopedParams)) method.scopedParams = r.u32()
+                vdecls.add(method)
             }
             val ovCount = r.count(16, "override")
             val overrides = ArrayList<ImgOverride>()
@@ -766,6 +771,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
             }
             val bindingKind = decodeBindingKind(fnFlags)
             val fallible = fnFlags.has(FunctionBindingFlags.Fallible)
+            val scopedParams = if (fnFlags.has(FunctionBindingFlags.ScopedParams)) r.u32() else 0u
             val numThisTparams = r.u16()
             val tps = readTypeParams(r, numThisTparams)
             val captures = readTypeList(r)
@@ -873,6 +879,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
                 tps, captures, regs, fnStrings, bindingName, meta,
                 calls, members, fnGlobals, typeOps, consts, switches, handlers, blocks, sources
             )
+            fn.scopedParams = scopedParams
             fn.hasRegions = hasRegions
             out.add(fn)
         }

@@ -88,6 +88,8 @@ class Checker {
         body.checkOverloadReturns()
         for (n in scopedUses) if (!n.scopedUseAllowed) error(n.loc,
             "'${n.name.text()}' is 'scoped': it can only be called or passed to a 'scoped' parameter")
+        for (l in body.scopes.scopedLambdas) if (!l.nonEscaping) error(l.loc,
+            "a lambda can only capture the scoped '${l.scopedCapture}' when it is passed to a 'scoped' parameter")
         return diags.count() == errsBefore
     }
 

@@ -1,0 +1,122 @@
+// A closure that captures a `ptr` holds the address of an object in a frame, so it must not outlive
+// that frame. It, and a `scoped` parameter, may only be called, copied, or passed as a `scoped`
+// argument. The dataflow follows which registers may hold one; lowering reuses temporaries.
+
+import kit.collection.*
+import kit.core.*
+
+private fun capturesPointer(fn: ImgFunction): Boolean {
+    for (t in fn.captures) if (t is IrPtrType) return true
+    return false
+}
+
+private fun isScopedArg(mask: UInt, i: Int): Boolean = i < 32 && ((mask shr i) and 1u) != 0u
+
+internal fun checkConfinement(vc: VerifyContext, fn: ImgFunction) {
+    val nregs = fn.regs.size()
+    // The body of such a closure must not let its environment out either.
+    val env = capturesPointer(fn)
+    var needed = env || fn.scopedParams != 0u
+    for (b in fn.blocks) for (ins in b.instrs) {
+        if (ins.op == Opcode.ClosureNew) {
+            for (r in fn.calls[ins.imm].args) if (fn.regs[r].type is IrPtrType) needed = true
+        }
+    }
+    if (!needed) return
+
+    val entry = BitSet(nregs)
+    for (i in 0..<fn.numParams) if (isScopedArg(fn.scopedParams, i)) entry.set(i)
+    if (env) entry.set(0)
+
+    val nblocks = fn.blocks.size()
+    val inBits = ArrayList<BitSet>()
+    for (b in 0..<nblocks) inBits.add(BitSet(nregs))
+    inBits[0].copyFrom(entry)
+    val succ = ArrayList<Int>()
+    val state = BitSet(nregs)
+    var changed = true
+    while (changed) {
+        changed = false
+        for (bi in 0..<nblocks) {
+            val block = fn.blocks[bi]
+            state.copyFrom(inBits[bi])
+            // A handler may be entered after any instruction of a block it covers.
+            val anywhere = BitSet(nregs)
+            join(anywhere, state)
+            for (ins in block.instrs) {
+                confinedStep(fn, ins, state)
+                join(anywhere, state)
+            }
+            collectSuccessors(fn, block, succ)
+            for (s in succ) if (join(inBits[s], state)) changed = true
+            for (h in fn.handlers) {
+                if (bi >= h.startBlock && bi < h.endBlock && join(inBits[h.handlerBlock], anywhere)) changed = true
+            }
+        }
+    }
+
+    for (bi in 0..<nblocks) {
+        val block = fn.blocks[bi]
+        state.copyFrom(inBits[bi])
+        vc.block = block
+        for (ins in block.instrs) {
+            vc.instr = ins
+            checkConfinedUses(vc, fn, ins, state)
+            confinedStep(fn, ins, state)
+        }
+    }
+    vc.block = null
+    vc.instr = null
+}
+
+// Adds `from` to `into`; true if that changed it.
+private fun join(into: BitSet, from: BitSet): Boolean {
+    var changed = false
+    for (i in 0..<from.size()) if (i in from && into.set(i)) changed = true
+    return changed
+}
+
+private fun confinedStep(fn: ImgFunction, ins: ImgInstr, state: BitSet) {
+    if (ins.dst == kImgNoReg) return
+    var confined = false
+    if (ins.op == Opcode.Mov) {
+        confined = ins.a in state
+    } else if (ins.op == Opcode.ClosureNew) {
+        for (r in fn.calls[ins.imm].args) if (fn.regs[r].type is IrPtrType) confined = true
+    }
+    state.set(ins.dst, confined)
+}
+
+private fun checkConfinedUses(vc: VerifyContext, fn: ImgFunction, ins: ImgInstr, state: BitSet) {
+    val reads = ArrayList<Int>()
+    collectReads(fn, ins, reads)
+    var any = false
+    for (r in reads) if (r in state) any = true
+    if (!any) return
+
+    val shape = ins.info.shape
+    if (shape == Shape.Mov || shape == Shape.ClosureCap) return
+    // Which arguments the callee takes as `scoped`.
+    var mask = 0u
+    if (shape == Shape.Call) {
+        val info = vc.fnInfos[vc.fnIndex]
+        val callee = info.callCalleeIndices[ins.imm]
+        if (plainCall(ins.op) == Opcode.Call) mask = vc.img.functions[callee].scopedParams
+        else if (ins.op != Opcode.CallT) {
+            mask = vc.classInfos[callee].vtable[info.callSlotIndices[ins.imm]].method.scopedParams
+        }
+    }
+    if (shape == Shape.Call || shape == Shape.ClosureCall) {
+        val args = fn.calls[ins.imm].args
+        for (i in 0..<args.size()) {
+            val r = args[i]
+            if (r in state && !isScopedArg(mask, i)) escapes(vc, fn, r)
+        }
+        return
+    }
+    for (r in reads) if (r in state) escapes(vc, fn, r)
+}
+
+private fun escapes(vc: VerifyContext, fn: ImgFunction, r: Int) {
+    vc.error("%${fn.regs[r].name} holds a scoped function value: it can only be called or passed as a 'scoped' argument")
+}

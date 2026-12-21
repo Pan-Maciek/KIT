@@ -25,6 +25,7 @@ class CallChecker(val body: BodyChecker) {
             if (checkExprs) body.checkExpr(a, want)
             if (want != null && !body.require(a, want)) bad = true
             if (a is NameExpr && params != null && i < count && params[i].isScopedParam) a.scopedUseAllowed = true
+            if (a is LambdaExpr && params != null && i < count && params[i].isScopedParam) a.nonEscaping = true
             if (a.type.isUnit()) {
                 checker.error(startOf(a), "a Unit value cannot be passed as an argument")
                 bad = true

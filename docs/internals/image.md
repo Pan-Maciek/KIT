@@ -141,10 +141,11 @@ n × str                              super-interfaces (interfaces only)
 n × { str name, type type, u8 flags, meta }           own fields (flags: bit 0 = readonly, bit 1 = inline array;
                                                       other bits must be 0)
 n × { str name, str impl, type ret, n × type param,
-      n × { str name, u32 bound }, meta, u8 flags }
+      n × { str name, u32 bound }, meta, u8 flags, [u32 scoped] }
                                              declared virtual methods (impl "" = abstract); the second
                                              list is a generic method's own type parameters,
-                                             which the types here number after the class's. flags: bit 0 = fallible, other bits must be 0
+                                             which the types here number after the class's. flags: bit 0 = fallible, bit 1 = a `scoped`
+                                             mask follows, other bits must be 0
 n × { str class, str name, str sig, str impl }          overrides
 n × { str iface, n × type arg, n × { str name, str sig, str impl } }   interfaces and their entries
 n × { str name, u32 bound }          type parameters (bound: a type index, or 0xFFFFFFFF for none)
@@ -162,7 +163,8 @@ u32 count, str init                  only for an immortal class (flag bit 3): th
 str  name
 type return type
 u32  num_params                      (params are regs[0 .. num_params))
-u8   flags                           (mask 5: 0 body, 1 native, 4 C, 5 intrinsic; bit 1: fallible; other bits zero)
+u8   flags                           (mask 5: 0 body, 1 native, 4 C, 5 intrinsic; bit 1: fallible; bit 4: `scoped`)
+u32  scoped                          (only with flag bit 4: bit i = argument i is `scoped`; the VM skips it)
 u16  num_this_tparams                (leading type parameters bound by the receiver)
 n × { str name, u32 bound }          type parameters (bound: a type index, or 0xFFFFFFFF for none)
 n × type                             closure capture types (Function::captures)

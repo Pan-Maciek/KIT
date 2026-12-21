@@ -483,8 +483,9 @@ class Loader {
         vm.type_params = read_type_params(r);
         vm.meta = read_meta(r);
         const uint8_t vm_flags = r.u8();
-        if (vm_flags & ~1u) corrupt(std::format("class '{}': invalid virtual method flags", c.name));
+        if (vm_flags & ~3u) corrupt(std::format("class '{}': invalid virtual method flags", c.name));
         vm.fallible = (vm_flags & 1u) != 0;
+        if (vm_flags & 2u) r.u32();  // the `scoped` parameters matter to the Kit verifier only
       }
       if (r.count(16, "override") != 0) corrupt(std::format("class '{}': a class cannot override methods", c.name));
       c.iface_impls.resize(r.count(12, "iface impl"));
@@ -577,10 +578,12 @@ class Loader {
       fn.ret = type(r.u32());
       uint32_t num_params = r.u32();
       uint8_t fn_flags = r.u8();
-      const uint8_t known_flags = version >= kFormatVersionRegions ? 15u : 7u;  // bit 3: HasRegions
+      // bit 3: HasRegions, bit 4: a mask of `scoped` parameters follows
+      const uint8_t known_flags = version >= kFormatVersionRegions ? 31u : 7u;
       if (fn_flags & ~known_flags) corrupt(std::format("function '{}': invalid function flags", fn.name));
       fn.binding_kind = static_cast<BindingKind>(fn_flags & 5u);
       fn.fallible = (fn_flags & 2u) != 0;
+      if (fn_flags & 16u) r.u32();  // only the Kit verifier reads the mask
       fn.num_this_tparams = r.u16();
       fn.type_params = read_type_params(r);
       fn.captures = read_types(r);

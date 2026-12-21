@@ -119,6 +119,11 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
         return n
     }
 
+    // The parameter added next is `scoped`.
+    internal fun markScopedParam() {
+        irFn.scopedParams = irFn.scopedParams or (1u shl irFn.params.size())
+    }
+
     internal fun temp(irT: IrType): String {
         val pool = freePool.getOrCreate(irT)
         val r = if (!pool.isEmpty()) {

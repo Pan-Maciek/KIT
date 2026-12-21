@@ -30,7 +30,7 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
 
     for (i in 0..<fn.captures.size()) {
         val ct = fn.captures[i]
-        if (!isIrValueType(ct)) {
+        if (!isIrValueType(ct) && ct !is IrPtrType) {
             vc.error("capture $i has type ${ct.render()}")
         }
         checkTypeWf(vc, ct, "capture $i")
@@ -129,6 +129,7 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
     checkHandlers(vc, fn)
 
     if (vc.errors.size() == errorsBefore) checkDefiniteAssignment(vc, fn)
+    if (vc.errors.size() == errorsBefore) checkConfinement(vc, fn)
     vc.fn = null
     vc.fnIndex = -1
     vc.block = null
@@ -208,7 +209,7 @@ private fun checkReceiverParams(vc: VerifyContext, fn: ImgFunction) {
     }
 }
 
-private fun collectReads(fn: ImgFunction, ins: ImgInstr, out: ArrayList<Int>) {
+internal fun collectReads(fn: ImgFunction, ins: ImgInstr, out: ArrayList<Int>) {
     out.clear()
     val s = ins.info.shape
     when (s) {

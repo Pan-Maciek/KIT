@@ -478,8 +478,11 @@ function may return one by value: its constructor does.
 `%p = ptr.local %s` takes it from a struct register (`s: struct<S>`), and `field.load.T` and
 `field.store.T` accept it in place of an object reference, with no header offset and no write
 barrier. A struct, optional or nested struct field is reached through `ref.field`, which gives a byref.
-Like a byref, a pointer cannot be stored, captured, returned or used as a type argument, and must be
-written before it is read. A reference to a `scoped class` object is a pointer.
+Like a byref, a pointer cannot be stored, returned or used as a type argument, and must be
+written before it is read. A closure may capture one if the closure cannot outlive the frame: a
+function and a virtual method list their `scoped` parameters, and the verifier only lets such a
+closure, or a `scoped` parameter, be called, copied, or passed as a `scoped` argument. An
+implementation must take as `scoped` everything its trait's method does. A reference to a `scoped class` object is a pointer.
 A function with a `ptr` register but no struct, byref or optional register is inlined and optimized.
 
 A struct with its own equality names the functions after its fields:

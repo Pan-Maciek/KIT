@@ -788,7 +788,16 @@ SSA optimization. `scoped` is contextual, so it remains an ordinary name elsewhe
 
 `scoped` on a parameter of a function type promises that the function value does not outlive the
 call. The body may only call it, or pass it to another `scoped` parameter: it cannot be stored,
-returned or captured by a lambda.
+returned or captured by a lambda that is not itself passed to a `scoped` parameter.
+
+A lambda written directly as the argument of a `scoped` parameter may capture objects of a
+`scoped class`. It cannot capture a `scoped struct` or another `scoped` function value.
+
+```kotlin
+val total = Counter(0, "sum")
+list.forEach { total.count += it }   // `forEach` takes a `scoped` action
+val f = { total.count }              // error: this lambda may outlive `total`
+```
 
 ```kotlin
 fun twice(scoped f: (Int) -> Int, x: Int): Int = f(f(x))

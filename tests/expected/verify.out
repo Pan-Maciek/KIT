@@ -459,6 +459,14 @@ ok
 field C.r has type byref<i32>
 == closures.structByrefArray
 function 'f': register %a has type ref<Array<byref<i32>>>, which is an array of byrefs
+== closures.pointerCapture
+ok
+== closures.pointerCaptureKept
+function 'f', block 'entry', `call keep[ref<fn<() -> void>>](%c)`: %c holds a scoped function value: it can only be called or passed as a 'scoped' argument
+== closures.pointerCaptureReturned
+function 'f', block 'entry', `ret %c`: %c holds a scoped function value: it can only be called or passed as a 'scoped' argument
+== closures.scopedParameterStored
+function 'set', block 'entry', `field.store.ref %c, C::f, %g`: %g holds a scoped function value: it can only be called or passed as a 'scoped' argument
 == closures.pointerFields
 ok
 == closures.pointerWholeStructLoad
