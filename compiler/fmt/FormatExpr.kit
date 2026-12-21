@@ -641,8 +641,9 @@ class ExprFormatter(private val fmt: Formatter) {
     private fun isShortHead(e: Expr): Boolean {
         if (e is ThisExpr || e is TypeRefExpr) return true
         if (e is NameExpr) {
-            val first = e.name.byteAt(0).toInt()
-            return e.name.length <= kFmtIndentWidth || (first >= 'A'.code && first <= 'Z'.code)
+            val text = e.name.text()
+            val first = text.byteAt(0).toInt()
+            return text.length <= kFmtIndentWidth || (first >= 'A'.code && first <= 'Z'.code)
         }
         return false
     }
@@ -848,7 +849,7 @@ class ExprFormatter(private val fmt: Formatter) {
         is NullLitExpr -> dText("null")
         is TemplateExpr -> template(e)
         is ThisExpr -> dText("this")
-        is NameExpr -> dText(e.name)
+        is NameExpr -> dText(e.name.text())
         is UnaryExpr -> unary(e, followed)
         is BinaryExpr -> binary(e, followed)
         is ChainExpr -> comparisonChain(e, followed)

@@ -82,7 +82,7 @@ private class FmtAstDump {
             is ThisExpr -> atom("this")
             is NameExpr -> {
                 atom("name")
-                atom(e.name)
+                atom(e.name.text())
             }
             is UnaryExpr -> {
                 atom("unary ${e.op.name}")

@@ -58,7 +58,7 @@ class NameChecker(val body: BodyChecker) {
     }
 
     internal fun checkName(n: NameExpr): SemType {
-        val sym = n.symKey()
+        val sym = n.name
         val v = scopes.lookupLocalSym(sym)
         if (v != null) {
             n.sym = v
@@ -78,7 +78,7 @@ class NameChecker(val body: BodyChecker) {
             }
         }
         val built = scopes.constructing()
-        val nKey = checker.packages.topKey(n.name, n.loc)
+        val nKey = checker.packages.topKey(n.name.text(), n.loc)
         val nSym = SymbolTable.find(nKey)
         val g = if (nSym.isValid()) checker.topLevel.globals[nSym] else null
         if (g != null) {
@@ -119,7 +119,7 @@ class NameChecker(val body: BodyChecker) {
                 checker.error(n.loc, "trait '${n.name}' cannot be used as a value")
             else
                 checker.error(n.loc, "class '${n.name}' cannot be used as a value (call its constructor with '()')")
-        } else if (built == null || !body.ctors.rejectMember(built, n.name, n.loc)) {
+        } else if (built == null || !body.ctors.rejectMember(built, n.name.text(), n.loc)) {
             checker.error(n.loc, "unresolved reference '${n.name}'")
         }
         return tc.errorT
@@ -133,7 +133,7 @@ class NameChecker(val body: BodyChecker) {
 
     // `a.b` as a dotted chain of plain names, or "".
     internal fun dottedPath(e: Expr): String = when (e) {
-        is NameExpr -> e.name
+        is NameExpr -> e.name.text()
         is MemberExpr -> {
             if (e.safe) "" else {
                 val r = dottedPath(e.receiver)
@@ -150,7 +150,7 @@ class NameChecker(val body: BodyChecker) {
         if (!base.isRef() && !rt.nullable) false else safe
 
     private fun firstName(e: Expr): String = when (e) {
-        is NameExpr -> e.name
+        is NameExpr -> e.name.text()
         is MemberExpr -> firstName(e.receiver)
         else -> ""
     }
@@ -178,10 +178,10 @@ class NameChecker(val body: BodyChecker) {
             return if (qc != null && namesEntries(qc)) qc else null
         }
         if (recv !is NameExpr) return null
-        if (scopes.lookupLocal(recv.name) != null) return null
+        if (scopes.lookupLocalSym(recv.name) != null) return null
         val cc = scopes.memberScope()
-        if (cc != null && cc.propNamed(recv.name) != null) return null
-        val rk = checker.packages.topKey(recv.name, recv.loc)
+        if (cc != null && recv.name in cc.propsByName) return null
+        val rk = checker.packages.topKey(recv.name.text(), recv.loc)
         val rkSym = SymbolTable.find(rk)
         if (!rkSym.isValid() || rkSym in checker.topLevel.globals) return null
         val c = checker.topLevel.classes[rkSym]
@@ -229,7 +229,7 @@ class NameChecker(val body: BodyChecker) {
             return tc.errorT
         }
         if (!m.safe && isPackageRef(m.receiver)) {
-            val q = NameExpr(m.nameLoc, qualifiedMemberName(m.receiver, m.name))
+            val q = NameExpr(m.nameLoc, SymbolTable.intern(qualifiedMemberName(m.receiver, m.name)))
             m.desugared = q
             val qt = body.checkExpr(q, null)
             m.mutates = q.mutates

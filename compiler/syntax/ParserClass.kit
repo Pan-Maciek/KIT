@@ -118,7 +118,7 @@ class ClassParser(private val parser: Parser) {
         members: ArrayList<ClassMember>, traitName: String, name: Token, tn: TypeNode, isVal: Boolean,
         visibility: DeclVisibility, startLoc: SourceLoc
     ) {
-        val prop = PropertyDecl(isVal, visibility, c.text(name), c.loc(name), tn, NameExpr(c.loc(name), c.text(name)))
+        val prop = PropertyDecl(isVal, visibility, c.text(name), c.loc(name), tn, NameExpr(c.loc(name), c.sym(name)))
         prop.isSynthetic = true
         prop.startLoc = startLoc
         prop.endLoc = c.loc(c.peek(-1))
@@ -728,7 +728,7 @@ class ClassParser(private val parser: Parser) {
             val ps = ArrayList<ParamDecl>()
             ps.add(param)
             val args = ArrayList<Expr>()
-            args.add(NameExpr(loc, "value"))
+            args.add(NameExpr(loc, SymbolTable.intern("value")))
             val call = MemberCallExpr(loc, MemberExpr(loc, ThisExpr(loc), fieldName, loc, false), "setValue", loc,
                 ArrayList<TypeNode>(), args, false, false)
             val stmts = ArrayList<Stmt>()

@@ -22,7 +22,7 @@ internal fun tupleClassDecl(shape: TupleShape): ClassDecl {
     var hash: Expr? = null
     for (f in shape.fields) {
         // Through `this`: a field may have any name, `other` included.
-        val theirs = MemberExpr(loc, NameExpr(loc, "__other"), f, loc, false)
+        val theirs = MemberExpr(loc, NameExpr(loc, SymbolTable.intern("__other")), f, loc, false)
         val same = BinaryExpr(loc, BinaryOp.Eq, MemberExpr(loc, ThisExpr(loc), f, loc, false), theirs)
         val eq = equal
         equal = if (eq == null) same else BinaryExpr(loc, BinaryOp.AndAnd, eq, same)

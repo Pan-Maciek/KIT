@@ -74,7 +74,7 @@ class AssignChecker(val body: BodyChecker) {
 
     private fun checkAssignTarget(target: Expr, what: String, needsRead: Boolean, use: TargetUse): AssignTarget {
         if (target is NameExpr) {
-            val v = scopes.lookupLocal(target.name)
+            val v = scopes.lookupLocalSym(target.name)
             if (v != null) {
                 target.sym = v
                 target.type = v.type
@@ -91,7 +91,7 @@ class AssignChecker(val body: BodyChecker) {
             }
             val cc = scopes.memberScope()
             if (cc != null) {
-                val prop = checker.members.findProp(cc, target.name)
+                val prop = checker.members.findPropSym(cc, target.name)
                 if (prop != null) {
                     scopes.captureThis()
                     target.prop = prop
@@ -105,7 +105,7 @@ class AssignChecker(val body: BodyChecker) {
                     return (null, if (pt.isError()) null else pt)
                 }
             }
-            val g = checker.topLevel.globalNamed(checker.packages.topKey(target.name, target.loc))
+            val g = checker.topLevel.globalNamed(checker.packages.topKey(target.name.text(), target.loc))
             if (g != null) {
                 target.global = g
                 checker.packages.checkTopAccess(g.loc.fileId, g.visibility, g.name, target.loc)
@@ -128,7 +128,7 @@ class AssignChecker(val body: BodyChecker) {
             return (null, null)
         }
         if (target is MemberExpr && !target.safe && body.names.isPackageRef(target.receiver)) {
-            val q = NameExpr(target.nameLoc, body.names.qualifiedMemberName(target.receiver, target.name))
+            val q = NameExpr(target.nameLoc, SymbolTable.intern(body.names.qualifiedMemberName(target.receiver, target.name)))
             target.desugared = q
             val r = checkAssignTarget(q, what, needsRead, use)
             target.type = q.type

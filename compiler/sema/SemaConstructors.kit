@@ -61,10 +61,10 @@ class ConstructorChecker(val body: BodyChecker) {
             return (c, null, false)
         }
         if (recv is NameExpr) {
-            if (scopes.peekLocal(recv.name) != null) return null
+            if (scopes.peekLocalSym(recv.name) != null) return null
             val cc = scopes.memberScope()
-            if (cc != null && checker.members.findProp(cc, recv.name) != null) return null
-            return classNamed(checker.packages.topKey(recv.name, recv.loc), recv.loc)
+            if (cc != null && checker.members.findPropSym(cc, recv.name) != null) return null
+            return classNamed(checker.packages.topKey(recv.name.text(), recv.loc), recv.loc)
         }
         if (recv is MemberExpr && !recv.safe && body.names.isPackageRef(recv.receiver)) {
             return classNamed("${body.names.dottedPath(recv.receiver)}.${recv.name}", recv.loc)
@@ -436,7 +436,7 @@ class ConstructorChecker(val body: BodyChecker) {
             if (p.kind == CtorParamKind.Plain) continue
             val fi = FieldInit(p.name, p.loc, null)
             fi.prop = c.propNamed(p.name)
-            val ref = NameExpr(p.loc, p.name)
+            val ref = NameExpr(p.loc, SymbolTable.intern(p.name))
             ref.sym = fn.params[i]
             ref.type = fn.params[i].type
             fi.expr = ref
@@ -516,7 +516,7 @@ class ConstructorChecker(val body: BodyChecker) {
                     "'${fi.name}'")
                 return false
             }
-            v = NameExpr(fi.nameLoc, fi.name)
+            v = NameExpr(fi.nameLoc, SymbolTable.intern(fi.name))
         }
         fi.expr = v
         val t = body.checkExpr(v, pt)
@@ -570,7 +570,7 @@ class ConstructorChecker(val body: BodyChecker) {
     private fun checkCopyForm(e: ObjectLitExpr, v: MemberCallExpr, at: ArrayType): Boolean {
         val r = v.receiver
         var written: ArrayList<TypeNode>? = null
-        if (r is NameExpr && r.name == "ImmutableArray" && scopes.peekLocal(r.name) == null) written = v.typeArgs
+        if (r is NameExpr && r.name.text() == "ImmutableArray" && scopes.peekLocalSym(r.name) == null) written = v.typeArgs
         else if (r is TypeRefExpr && r.typeNode.name == "ImmutableArray" && !r.typeNode.nullable) written = r.typeNode.args
         if (written == null || (r is TypeRefExpr && !v.typeArgs.isEmpty())) {
             for (a in v.args) body.checkExpr(a)

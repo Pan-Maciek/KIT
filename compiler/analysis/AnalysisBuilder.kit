@@ -943,7 +943,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             val start = startOf(a)
             if (start.fileId != name.fileId || start.start <= last) break
             last = start.start
-            sites.add(ArgSite(start.start, if (a is NameExpr) a.name else "", a is LambdaExpr))
+            sites.add(ArgSite(start.start, if (a is NameExpr) a.name.text() else "", a is LambdaExpr))
         }
         if (!sites.isEmpty()) current.callArgs.add(CallArgs(target, sites))
     }

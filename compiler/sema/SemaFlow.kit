@@ -12,7 +12,7 @@ fun collectAssigned(s: Stmt, out: HashSet<String>) {
         is AssignStmt -> {
             val t = s.target
             // (A compound assignment cannot make a variable null.)
-            if (t is NameExpr) { if (s.op == null) out.add(t.name) }
+            if (t is NameExpr) { if (s.op == null) out.add(t.name.text()) }
             else collectAssigned(t, out)
             collectAssigned(s.value, out)
         }

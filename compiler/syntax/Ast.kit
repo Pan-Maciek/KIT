@@ -200,21 +200,11 @@ class ThisExpr(val loc: SourceLoc) : Expr {
     var sym: VarSym? = null
 }
 
-class NameExpr(val loc: SourceLoc, val name: String) : Expr {
-    var nameSym: Symbol = noSymbol
+class NameExpr(val loc: SourceLoc, val name: Symbol) : Expr {
     var sym: VarSym? = null
     var prop: PropSym? = null
     var global: GlobalSym? = null
     var objectRef: ClassSym? = null  // the name of an `object`: its instance
-
-    fun symKey(): Symbol {
-        var s = nameSym
-        if (!s.isValid() && !name.isEmpty()) {
-            s = SymbolTable.find(name)
-            nameSym = s
-        }
-        return s
-    }
 }
 
 class UnaryExpr(val loc: SourceLoc, val op: UnaryOp, val operand: Expr) : Expr

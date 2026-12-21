@@ -358,8 +358,8 @@ class ExprParser(private val parser: Parser) {
     // `e(args)`, with the `(` or `{` at `loc`.
     private fun makeCall(e: Expr, loc: SourceLoc, args: ArrayList<Expr>, trailing: Boolean): Expr {
         if (e is NameExpr) {
-            val call = CallExpr(e.loc, e.name, ArrayList<TypeNode>(), args)
-            call.nameSym = e.nameSym
+            val call = CallExpr(e.loc, e.name.text(), ArrayList<TypeNode>(), args)
+            call.nameSym = e.name
             call.trailingLambda = trailing
             return call
         }
@@ -504,9 +504,7 @@ class ExprParser(private val parser: Parser) {
                     if (c.text(t) == parser.ctorClass && c.at(Tk.LBrace) && !c.cur().nlBefore) {
                         parseObjectLit(loc, c.text(t), ArrayList<TypeNode>())
                     } else {
-                        val expr = NameExpr(loc, c.text(t))
-                        expr.nameSym = c.sym(t)
-                        expr
+                        NameExpr(loc, c.sym(t))
                     }
                 }
             }
@@ -733,7 +731,7 @@ class ExprParser(private val parser: Parser) {
         val rbrace = c.curLoc()
         c.expect(Tk.RBrace, "to close the 'catch' body")
         c.popNl()
-        val handler = WhenExpr(tryLoc, NameExpr(loc, "ex"), null, branches)
+        val handler = WhenExpr(tryLoc, NameExpr(loc, SymbolTable.intern("ex")), null, branches)
         handler.lbrace = lbrace
         handler.rbrace = rbrace
         return handler

@@ -147,8 +147,7 @@ class CallChecker(val body: BodyChecker) {
     }
 
     private fun invokeCallable(c: CallExpr, expected: SemType?): SemType {
-        val target = NameExpr(c.loc, c.callee)
-        target.nameSym = c.nameSym
+        val target = NameExpr(c.loc, if (c.nameSym.isValid()) c.nameSym else SymbolTable.intern(c.callee))
         body.checkExpr(target)
         return invokeValue(c, target, expected)
     }
