@@ -58,7 +58,8 @@ class NameChecker(val body: BodyChecker) {
     }
 
     internal fun checkName(n: NameExpr): SemType {
-        val v = scopes.lookupLocal(n.name)
+        val sym = n.symKey()
+        val v = scopes.lookupLocalSym(sym)
         if (v != null) {
             n.sym = v
             val narrowed = scopes.fnState().facts.find(v)
@@ -67,7 +68,7 @@ class NameChecker(val body: BodyChecker) {
         // A `constructor fun` and a field initializer have no `this`: the members are not in scope.
         val cc = scopes.memberScope()
         if (cc != null) {
-            val prop = checker.members.findProp(cc, n.name)
+            val prop = checker.members.findPropSym(cc, sym)
             if (prop != null) {
                 scopes.captureThis()
                 n.prop = prop
@@ -100,7 +101,7 @@ class NameChecker(val body: BodyChecker) {
             return ct.type
         }
         if ((nSym.isValid() && (nSym in checker.topLevel.funs || nSym in checker.topLevel.genericFuns)) ||
-            (cc2 != null && (checker.members.findMethod(cc2, n.name) != null || cc2.genericMethodNamed(n.name) != null))) {
+            (cc2 != null && (checker.members.findMethodSym(cc2, sym) != null || (sym.isValid() && sym in cc2.genericMethods)))) {
             checker.error(n.loc, "function '${n.name}' cannot be used as a value (call it with '()')")
         } else if (ct != null) {
             if (ct.isEnum)
@@ -260,7 +261,8 @@ class NameChecker(val body: BodyChecker) {
                 checkEnumReady(ec, m.enumRef!!, m)
                 return tc.arrayOfKind(ec.type, ArrayKind.Immutable)
             }
-            val eg = ec.enumEntryNamed(m.name)
+            val mSym = m.symKey()
+            val eg = if (mSym.isValid()) ec.enumEntriesByName[mSym] else null
             if (eg != null) {
                 m.enumRef = eg
                 checkEnumReady(ec, eg, m)
@@ -288,13 +290,14 @@ class NameChecker(val body: BodyChecker) {
             if (base.isKind(SemTypeKind.Array)) body.allowInlineRef(m.receiver)
             t = tc.intT
         } else if (c != null) {
-            val prop = checker.members.findProp(c, m.name)
+            val mSym = m.symKey()
+            val prop = checker.members.findPropSym(c, mSym)
             if (prop != null) {
                 m.prop = prop
                 body.noteInlineRef(m, prop)
                 checkPropAccess(prop, m.nameLoc)
                 t = body.ensureType(prop, m.nameLoc)
-            } else if (checker.members.findMethod(c, m.name) != null) {
+            } else if (checker.members.findMethodSym(c, mSym) != null) {
                 checker.error(m.nameLoc, "'${m.name}' is a method; call it with '()'")
                 return tc.errorT
             }

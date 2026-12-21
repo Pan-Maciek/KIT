@@ -148,6 +148,7 @@ class CallChecker(val body: BodyChecker) {
 
     private fun invokeCallable(c: CallExpr, expected: SemType?): SemType {
         val target = NameExpr(c.loc, c.callee)
+        target.nameSym = c.nameSym
         body.checkExpr(target)
         return invokeValue(c, target, expected)
     }
@@ -161,14 +162,15 @@ class CallChecker(val body: BodyChecker) {
     }
 
     internal fun checkCall(c: CallExpr, expected: SemType?): SemType {
-        val locV = scopes.peekLocal(c.callee)
+        val sym = c.symKey()
+        val locV = scopes.peekLocalSym(sym)
         if (locV != null) {
             val vt = scopes.fnState().facts.find(locV) ?: locV.type
             if (c.typeArgs.isEmpty() && body.operators.has(vt, "invoke")) {
                 return invokeCallable(c, expected)
             }
             if (tc.nonNull(vt).isKind(SemTypeKind.Func)) {
-                scopes.lookupLocal(c.callee)
+                scopes.lookupLocalSym(sym)
                 return checkClosureValue(c, vt, CallLocalClosure(vt, locV))
             }
         }
@@ -177,7 +179,7 @@ class CallChecker(val body: BodyChecker) {
         var fn: FunSym? = null
         var implicitThis = false
         if (cls != null) {
-            val ms = checker.members.methodsNamed(cls, c.callee)
+            val ms = checker.members.methodsNamedSym(cls, c.callee, sym)
             if (ms.size() > 1) {
                 val r = body.genericCall.chooseOverload(body, c.callee, c.loc, c.typeArgs, c.args, ms,
                     expected) ?: return tc.errorT
@@ -185,9 +187,9 @@ class CallChecker(val body: BodyChecker) {
                 scopes.captureThis()
                 return finishGenericCall(c, r.fn, true, r.argsChecked)
             }
-            val gmOwner = checker.members.findGenericMethodOwner(cls, c.callee)
+            val gmOwner = checker.members.findGenericMethodOwnerSym(cls, sym)
             if (gmOwner != null) {
-                val tpl = gmOwner.genericMethodNamed(c.callee)!!
+                val tpl = gmOwner.genericMethods[sym]!!
                 body.names.checkMemberAccess(gmOwner, tpl.visibility, tpl.name, c.loc)
                 val pnodes = ArrayList<TypeNode>()
                 for (p in tpl.params) pnodes.add(p.typeNode)
@@ -198,13 +200,13 @@ class CallChecker(val body: BodyChecker) {
                 val inst = checker.instantiation.instantiateFun(tpl, gmOwner, targs, c.loc)
                 return finishGenericCall(c, inst, true, tr.argsChecked)
             }
-            val m = checker.members.findMethod(cls, c.callee)
+            val m = checker.members.findMethodSym(cls, sym)
             if (m != null) {
                 fn = m
                 implicitThis = true
                 scopes.captureThis()
             } else {
-                val prop = checker.members.findProp(cls, c.callee)
+                val prop = checker.members.findPropSym(cls, sym)
                 if (prop != null) {
                     val pt = body.ensureType(prop, c.loc)
                     if (c.typeArgs.isEmpty() && body.operators.has(pt, "invoke")) {

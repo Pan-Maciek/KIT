@@ -125,8 +125,9 @@ class BodyScopes(private val reporter: ErrorReporter) {
         return false
     }
 
-    internal fun peekLocal(name: String): VarSym? {
-        val sym = SymbolTable.find(name)
+    internal fun peekLocal(name: String): VarSym? = peekLocalSym(SymbolTable.find(name))
+
+    internal fun peekLocalSym(sym: Symbol): VarSym? {
         if (!sym.isValid()) return null
         var st = cur
         while (st != null) {
@@ -141,8 +142,9 @@ class BodyScopes(private val reporter: ErrorReporter) {
         return null
     }
 
-    internal fun lookupLocal(name: String): VarSym? {
-        val sym = SymbolTable.find(name)
+    internal fun lookupLocal(name: String): VarSym? = lookupLocalSym(SymbolTable.find(name))
+
+    internal fun lookupLocalSym(sym: Symbol): VarSym? {
         if (!sym.isValid()) return null
         var st = cur
         while (st != null) {

@@ -201,10 +201,20 @@ class ThisExpr(val loc: SourceLoc) : Expr {
 }
 
 class NameExpr(val loc: SourceLoc, val name: String) : Expr {
+    var nameSym: Symbol = noSymbol
     var sym: VarSym? = null
     var prop: PropSym? = null
     var global: GlobalSym? = null
     var objectRef: ClassSym? = null  // the name of an `object`: its instance
+
+    fun symKey(): Symbol {
+        var s = nameSym
+        if (!s.isValid() && !name.isEmpty()) {
+            s = SymbolTable.find(name)
+            nameSym = s
+        }
+        return s
+    }
 }
 
 class UnaryExpr(val loc: SourceLoc, val op: UnaryOp, val operand: Expr) : Expr
@@ -242,11 +252,21 @@ class CallExpr(
     val typeArgs: ArrayList<TypeNode>,
     val args: ArrayList<Expr>
 ) : Expr {
+    var nameSym: Symbol = noSymbol
     // What the checker resolved `callee` to; null until then, and after an error.
     var target: CallTarget? = null
     // Explicit fields in argument order, then applicable defaults in declaration order.
     var packedArgFields: ArrayList<Int>? = null
     var trailingLambda = false  // the last argument is a `{ ... }` written after the `(...)`
+
+    fun symKey(): Symbol {
+        var s = nameSym
+        if (!s.isValid() && !callee.isEmpty()) {
+            s = SymbolTable.find(callee)
+            nameSym = s
+        }
+        return s
+    }
 
     // The built-in this call is, or `Builtin.None`.
     fun builtinKind(): Builtin {
@@ -337,11 +357,21 @@ class MemberCallExpr(
     val infix: Boolean,
     var safe: Boolean
 ) : Expr {
+    var nameSym: Symbol = noSymbol
     // Unset before resolution, on failure, or when a Nothing operand prevents dispatch.
     var target: MemberCallTarget? = null
     // The receiver was checked before this call was made (an operator).
     var receiverChecked = false
     var trailingLambda = false
+
+    fun symKey(): Symbol {
+        var s = nameSym
+        if (!s.isValid() && !name.isEmpty()) {
+            s = SymbolTable.find(name)
+            nameSym = s
+        }
+        return s
+    }
 
     // The built-in this call is, or `Builtin.None`.
     fun builtinKind(): Builtin {
@@ -363,12 +393,22 @@ class MemberExpr(
     val nameLoc: SourceLoc,
     var safe: Boolean
 ) : Expr {
+    var nameSym: Symbol = noSymbol
     var prop: PropSym? = null
     var enumRef: EnumRef? = null  // `E.entry` or `E.entries`
     var numericRef: NumericEntryRef? = null  // `E.entry` of a numeric enum
     var builtin: Builtin = Builtin.None
     // The receiver was checked before this access was made.
     var receiverChecked = false
+
+    fun symKey(): Symbol {
+        var s = nameSym
+        if (!s.isValid() && !name.isEmpty()) {
+            s = SymbolTable.find(name)
+            nameSym = s
+        }
+        return s
+    }
 }
 
 // `Box<Int>` in front of `.name(...)`: the type a `constructor fun` is called on. Only the receiver of a

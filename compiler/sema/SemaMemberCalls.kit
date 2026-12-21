@@ -162,14 +162,15 @@ class MemberCallChecker(val body: BodyChecker) {
     private fun checkReceiverCall(
         m: MemberCallExpr, rt: SemType, base: SemType, expected: SemType?
     ): SemType {
+        val sym = m.symKey()
         var c = checker.classOf(base)
         // A method std declares on a primitive; its builtin methods are below.
-        if (c == null && (!rt.nullable || m.safe)) c = checker.members.primitiveClassWith(base, m.name)
+        if (c == null && (!rt.nullable || m.safe)) c = checker.members.primitiveClassWithSym(base, sym)
         val numeric = c?.numeric
         if (numeric != null && !rt.isError() && numericBuiltinName(tc, m.name))
             return checkNumericEnumCall(m, rt, c!!, numeric)
         if (c != null && !rt.isError()) {
-            val ms = checker.members.methodsNamed(c, m.name)
+            val ms = checker.members.methodsNamedSym(c, m.name, sym)
             if (ms.size() > 1) {
                 val expHint = if (m.safe) null else expected
                 val r = body.genericCall.chooseOverload(body, m.name, m.nameLoc, m.typeArgs, m.args, ms, expHint)
@@ -179,9 +180,9 @@ class MemberCallChecker(val body: BodyChecker) {
                 val dispatchOwner = if (ofn.ownTypeParams.isEmpty() && ofn.ownTypeArgs.isEmpty()) c else ofn.owner!!
                 return finishMemberFunction(m, rt, ofn, dispatchOwner, r.argsChecked)
             }
-            val gmOwner = checker.members.findGenericMethodOwner(c, m.name)
+            val gmOwner = checker.members.findGenericMethodOwnerSym(c, sym)
             if (gmOwner != null) {
-                val tpl = gmOwner.genericMethodNamed(m.name)!!
+                val tpl = gmOwner.genericMethods[sym]!!
                 body.names.checkMemberAccess(gmOwner, tpl.visibility, tpl.name, m.nameLoc)
                 val pnodes = ArrayList<TypeNode>()
                 for (p in tpl.params) pnodes.add(p.typeNode)
@@ -192,9 +193,9 @@ class MemberCallChecker(val body: BodyChecker) {
                 val gfn = checker.instantiation.instantiateFun(tpl, gmOwner, targs, m.nameLoc) ?: return tc.errorT
                 return finishMemberFunction(m, rt, gfn, gmOwner, tr.argsChecked)
             }
-            val fn = checker.members.findMethod(c, m.name)
+            val fn = checker.members.findMethodSym(c, sym)
             if (fn == null) {
-                val prop = checker.members.findProp(c, m.name)
+                val prop = checker.members.findPropSym(c, sym)
                 if (prop != null) {
                     body.names.checkPropAccess(prop, m.nameLoc)
                     val pt = body.ensureType(prop, m.nameLoc)

@@ -298,6 +298,7 @@ class ExprParser(private val parser: Parser) {
                 val trailing = c.at(Tk.LBrace) && !c.cur().nlBefore
                 if (trailing) args.add(parseLambda())
                 val call = MemberCallExpr(e.loc, e, c.text(name), c.loc(name), targs, args, false, safe)
+                call.nameSym = c.sym(name)
                 call.trailingLambda = trailing
                 return call
             }
@@ -306,10 +307,13 @@ class ExprParser(private val parser: Parser) {
                 val trailing = c.at(Tk.LBrace) && !c.cur().nlBefore
                 if (trailing) args.add(parseLambda())
                 val call = MemberCallExpr(e.loc, e, c.text(name), c.loc(name), ArrayList<TypeNode>(), args, false, safe)
+                call.nameSym = c.sym(name)
                 call.trailingLambda = trailing
                 return call
             }
-            return MemberExpr(e.loc, e, c.text(name), c.loc(name), safe)
+            val member = MemberExpr(e.loc, e, c.text(name), c.loc(name), safe)
+            member.nameSym = c.sym(name)
+            return member
         }
         if (c.at(Tk.LBracket)) {
             val loc = c.curLoc()
@@ -355,6 +359,7 @@ class ExprParser(private val parser: Parser) {
     private fun makeCall(e: Expr, loc: SourceLoc, args: ArrayList<Expr>, trailing: Boolean): Expr {
         if (e is NameExpr) {
             val call = CallExpr(e.loc, e.name, ArrayList<TypeNode>(), args)
+            call.nameSym = e.nameSym
             call.trailingLambda = trailing
             return call
         }
@@ -483,6 +488,7 @@ class ExprParser(private val parser: Parser) {
                     if (trailing) args.add(parseLambda())
                     c.leave(1)
                     val call = CallExpr(loc, callee, targs, args)
+                    call.nameSym = c.sym(t)
                     call.trailingLambda = trailing
                     call
                 } else if (c.peek(1).kind == Tk.Lt && c.typeArgsThenDotCall(1)) {
@@ -498,7 +504,9 @@ class ExprParser(private val parser: Parser) {
                     if (c.text(t) == parser.ctorClass && c.at(Tk.LBrace) && !c.cur().nlBefore) {
                         parseObjectLit(loc, c.text(t), ArrayList<TypeNode>())
                     } else {
-                        NameExpr(loc, c.text(t))
+                        val expr = NameExpr(loc, c.text(t))
+                        expr.nameSym = c.sym(t)
+                        expr
                     }
                 }
             }

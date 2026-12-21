@@ -34,8 +34,9 @@ class MemberLookup(private val prog: Program, private val instantiation: Instant
         return out
     }
 
-    fun findProp(c: ClassSym, name: String): PropSym? {
-        val sym = SymbolTable.find(name)
+    fun findProp(c: ClassSym, name: String): PropSym? = findPropSym(c, SymbolTable.find(name))
+
+    fun findPropSym(c: ClassSym, sym: Symbol): PropSym? {
         if (!sym.isValid()) return null
         val p = c.propsByName[sym]
         if (p != null) return p
@@ -48,8 +49,9 @@ class MemberLookup(private val prog: Program, private val instantiation: Instant
         return null
     }
 
-    fun findMethod(c: ClassSym, name: String): FunSym? {
-        val sym = SymbolTable.find(name)
+    fun findMethod(c: ClassSym, name: String): FunSym? = findMethodSym(c, SymbolTable.find(name))
+
+    fun findMethodSym(c: ClassSym, sym: Symbol): FunSym? {
         if (!sym.isValid()) return null
         val m = c.methodsByName[sym]
         if (m != null) return m
@@ -61,8 +63,10 @@ class MemberLookup(private val prog: Program, private val instantiation: Instant
         return if (c.isInterface && top != null) top.methodsByName[sym] else null
     }
 
-    fun findGenericMethodOwner(c: ClassSym, name: String): ClassSym? {
-        val sym = SymbolTable.find(name)
+    fun findGenericMethodOwner(c: ClassSym, name: String): ClassSym? =
+        findGenericMethodOwnerSym(c, SymbolTable.find(name))
+
+    fun findGenericMethodOwnerSym(c: ClassSym, sym: Symbol): ClassSym? {
         if (!sym.isValid()) return null
         if (sym in c.genericMethods) return c
         for (iface in c.allInterfaces) if (sym in iface.genericMethods) return iface
@@ -70,10 +74,11 @@ class MemberLookup(private val prog: Program, private val instantiation: Instant
     }
 
     // The class holding method `name` of the primitive `t`, if std declares it.
-    fun primitiveClassWith(t: SemType, name: String): ClassSym? {
-        if (!t.isPrimitiveKind()) return null
-        val sym = SymbolTable.find(name)
-        if (!sym.isValid()) return null
+    fun primitiveClassWith(t: SemType, name: String): ClassSym? =
+        primitiveClassWithSym(t, SymbolTable.find(name))
+
+    fun primitiveClassWithSym(t: SemType, sym: Symbol): ClassSym? {
+        if (!t.isPrimitiveKind() || !sym.isValid()) return null
         val c = prog.primitiveClasses[t.baseName()]
         return if (c != null && sym in c.methodsByName) c else null
     }
@@ -164,16 +169,16 @@ class MemberLookup(private val prog: Program, private val instantiation: Instant
     }
 
     // The overloads of method `name` visible on `c`, overridden ones left out.
-    fun methodsNamed(c: ClassSym, name: String): ArrayList<Overload> {
-        var nameSym = noSymbol
-        if (cacheEnabled) {
-            nameSym = SymbolTable.find(name)
-            if (nameSym.isValid()) {
-                val byName = methodsCache[c]
-                if (byName != null) {
-                    val cached = byName[nameSym]
-                    if (cached != null) return cached
-                }
+    fun methodsNamed(c: ClassSym, name: String): ArrayList<Overload> =
+        methodsNamedSym(c, name, if (cacheEnabled) SymbolTable.find(name) else noSymbol)
+
+    fun methodsNamedSym(c: ClassSym, name: String, symIn: Symbol): ArrayList<Overload> {
+        var nameSym = symIn
+        if (cacheEnabled && nameSym.isValid()) {
+            val byName = methodsCache[c]
+            if (byName != null) {
+                val cached = byName[nameSym]
+                if (cached != null) return cached
             }
         }
         val out = ArrayList<Overload>()

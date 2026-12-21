@@ -44,6 +44,7 @@ class ParserCursor(private val stream: TokenStream, private val diags: Diagnosti
     internal fun curLoc(): Span = stream.span(cur())
     internal fun text(t: Token): String = stream.text(t)
     internal fun curText(): String = stream.text(cur())
+    internal fun sym(t: Token): Symbol = if (t.kind == Tk.Ident) Symbol(t.payload) else noSymbol
     internal fun intValue(t: Token): Long = stream.intValue(t)
     internal fun doubleValue(t: Token): Double = stream.doubleValue(t)
 
