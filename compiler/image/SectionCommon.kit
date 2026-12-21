@@ -77,7 +77,8 @@ internal fun encodePackedLayoutFlags(bigEndian: Boolean): PackedLayoutFlags =
 enum flags FunctionBindingFlags : Byte {
     Native,
     Fallible,
-    C;
+    C,
+    HasRegions;
 
     fun isEmpty(): Boolean = this.raw.toInt() == 0
     fun has(bit: FunctionBindingFlags): Boolean = (this and bit) == bit
@@ -85,13 +86,17 @@ enum flags FunctionBindingFlags : Byte {
 }
 internal val noFunctionBindingFlags = 0 as FunctionBindingFlags
 internal val allFunctionBindingFlags =
-    FunctionBindingFlags.Native or FunctionBindingFlags.Fallible or FunctionBindingFlags.C
+    FunctionBindingFlags.Native or FunctionBindingFlags.Fallible or FunctionBindingFlags.C or FunctionBindingFlags.HasRegions
 internal fun functionBindingFlagsOf(raw: Int): FunctionBindingFlags = raw as FunctionBindingFlags
 internal fun hasUnknownFunctionBindingFlags(raw: Int): Boolean =
     (raw and allFunctionBindingFlags.code().inv()) != 0
 
-internal fun encodeBindingFlags(kind: BindingKind, fallible: Boolean): FunctionBindingFlags {
+internal fun encodeBindingFlags(kind: BindingKind, fallible: Boolean): FunctionBindingFlags =
+    encodeBindingFlags(kind, fallible, false)
+
+internal fun encodeBindingFlags(kind: BindingKind, fallible: Boolean, hasRegions: Boolean): FunctionBindingFlags {
     var flags = noFunctionBindingFlags
+    if (hasRegions) flags = flags or FunctionBindingFlags.HasRegions
     if (kind == BindingKind.Native || kind == BindingKind.Intrinsic) flags = flags or FunctionBindingFlags.Native
     if (kind == BindingKind.C || kind == BindingKind.Intrinsic) flags = flags or FunctionBindingFlags.C
     if (fallible) flags = flags or FunctionBindingFlags.Fallible

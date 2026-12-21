@@ -802,6 +802,20 @@ class RegionEndpoint {
         place = place
     }
 
+    // Structural, never by rendered text: dependencies sort before places, then by
+    // origin or place order. The image codec relies on this order.
+    fun compareTo(other: RegionEndpoint): Ordering {
+        if (kind != other.kind)
+            return if (kind.ordinal < other.kind.ordinal) Ordering.Less else Ordering.Greater
+        val o = origin
+        val oo = other.origin
+        if (o != null && oo != null) return o.compareTo(oo)
+        val p = place
+        val op = other.place
+        if (p != null && op != null) return p.compareTo(op)
+        return Ordering.Equal
+    }
+
     operator fun equals(other: RegionEndpoint): Boolean =
         kind == other.kind && origin == other.origin && place == other.place
 
@@ -850,9 +864,9 @@ class OutlivesRequirement {
         OutlivesRequirement.between(RegionEndpoint.place(source), RegionEndpoint.place(destination))
 
     fun compareTo(other: OutlivesRequirement): Ordering {
-        val a = source.render().compareTo(other.source.render())
+        val a = source.compareTo(other.source)
         if (a != Ordering.Equal) return a
-        return destination.render().compareTo(other.destination.render())
+        return destination.compareTo(other.destination)
     }
 
     operator fun equals(other: OutlivesRequirement): Boolean =

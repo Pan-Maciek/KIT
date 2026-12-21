@@ -307,6 +307,25 @@ TEST(image_errors) {
   }
 }
 
+// Version 36 loads natively; a Structs-free image differs from version 35 only in its header.
+TEST(image_version36_loads) {
+  const std::array<SourceFile, 1> files{{{"plain.kit", "fun one(): Int = 1", "plain"}}};
+  const std::array<ModuleSpec, 1> mods{{{"plain", {}}}};
+  auto part = compile_module(files, mods, "plain");
+  if (!part) std::println(stderr, "  {}", part.error());
+  REQUIRE(part.has_value());
+  std::vector<uint8_t> b = *part;
+  auto orig = image::load(b, {.link = false});
+  REQUIRE(orig.has_value());
+  REQUIRE(orig->structs.empty());
+  put_u32(b, 8, image::kFormatVersionRegions);
+  fix_checksum(b);
+  auto r = image::load(b, {.link = false});
+  if (!r) std::println(stderr, "  {}", r.error());
+  REQUIRE(r.has_value());
+  CHECK(*r == *orig);
+}
+
 // Unknown section kinds are skipped (forward compatibility).
 TEST(image_unknown_section_kind_skipped) {
   std::vector<uint8_t> b = sink_image();
@@ -364,6 +383,12 @@ TEST(image_exe_footer) {
   auto old = image::read_embedded_image(out);
   REQUIRE(!old.has_value());
   CHECK(contains(old.error(), "embedded image has format version 30"));
+  // A readable version that disagrees with the payload header.
+  put_u32(exe, footer_off + 24, image::kFormatVersionRegions);
+  REQUIRE(image::write_file_atomic(out, exe, 0755).has_value());
+  auto mixed = image::read_embedded_image(out);
+  REQUIRE(!mixed.has_value());
+  CHECK(contains(mixed.error(), "does not match its footer"));
   put_u32(exe, footer_off + 24, image::kFormatVersion);
 
   // A damaged image is caught by the footer checksum.

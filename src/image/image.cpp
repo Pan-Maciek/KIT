@@ -267,6 +267,7 @@ bool valid_class_name(std::string_view s) { return !is_reserved_type_name(s) && 
 
 class Loader {
  public:
+  uint32_t version = kFormatVersion;
   std::vector<std::string> strings;
   std::vector<Type> types;
   std::vector<CallInfo> refs;  // MethodRef table: callee, method and signature only
@@ -551,6 +552,10 @@ class Loader {
       st.meta = read_meta(r);
       st.type_params = read_type_params(r);
       st.packed = read_packed_layout(r, st.name);
+      if (version >= kFormatVersionRegions) {
+        // Scoped and view structs matter to the Kit verifier only.
+        if (r.u8() > 4) corrupt(std::format("struct '{}': invalid struct kind", st.name));
+      }
     }
     expect_end(r);
     return structs;
@@ -564,7 +569,8 @@ class Loader {
       fn.ret = type(r.u32());
       uint32_t num_params = r.u32();
       uint8_t fn_flags = r.u8();
-      if (fn_flags & ~7u) corrupt(std::format("function '{}': invalid function flags", fn.name));
+      const uint8_t known_flags = version >= kFormatVersionRegions ? 15u : 7u;  // bit 3: HasRegions
+      if (fn_flags & ~known_flags) corrupt(std::format("function '{}': invalid function flags", fn.name));
       fn.binding_kind = static_cast<BindingKind>(fn_flags & 5u);
       fn.fallible = (fn_flags & 2u) != 0;
       fn.num_this_tparams = r.u16();
@@ -812,9 +818,9 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
   uint32_t section_count = h.u32();
   uint32_t reserved = h.u32();
   uint64_t checksum = h.u64();
-  if (version != kFormatVersion)
-    return std::unexpected(std::format("unsupported image format version {} (this kit reads version {})", version,
-                                       kFormatVersion));
+  if (!is_readable_version(version))
+    return std::unexpected(std::format("unsupported image format version {} (this kit reads versions {} and {})",
+                                       version, kFormatVersion, kFormatVersionRegions));
   if (options.verify_checksum && checksum != image_checksum(bytes))
     return std::unexpected("corrupt image: checksum mismatch");
   if ((flags & ~kFlagPart) != 0 || reserved != 0) return std::unexpected("corrupt image: unknown header flags");
@@ -843,6 +849,7 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
   Module m;
   try {
     Loader l;
+    l.version = version;
     l.read_strings(*known[static_cast<uint32_t>(SectionKind::Strings)]);
     l.read_types(*known[static_cast<uint32_t>(SectionKind::Types)]);
     l.read_refs(*known[static_cast<uint32_t>(SectionKind::Refs)]);

@@ -1020,3 +1020,48 @@ function 'capRetByref': a function cannot return a byref
 function 'badMeta': block[1] has out-of-range scope 9
 == regions.storage.handlerExRegInactive
 function 'badMeta': handler 0 exception register %ex belongs to inactive storage scope 1 in scope 0
+== regions.image.tupleMerge
+ok
+== regions.image.tupleMetaConflict
+duplicate function 'helper' with signature []
+== regions.image.inMemory
+ok
+== regions.image.roundTripFields
+ok
+== regions.image.decodedVerifies
+ok
+== regions.image.deterministic
+ok
+== regions.image.partKeepsRegions
+ok
+== regions.section.richRoundTrip
+ok
+== regions.image.missingMeta
+function 'set': function 'set' requires region metadata
+function 'f': function 'f' requires region metadata
+== regions.image.lyingSummary
+function 'set': summary writes differ: expected writes{}, derived writes{param(0)$.0->{}}
+== regions.image.v35WithRegions
+corrupt image: regions section in a version 35 image
+== regions.image.v36MissingRegions
+corrupt image: missing section kind 12
+== regions.image.unknownVersion
+unsupported image format version 37 (this kit reads versions 35 and 36)
+== regions.image.v35Stays35
+ok
+== regions.image.linkedVerifies
+ok
+== regions.image.mixedVersions
+cannot link image format versions 36 and 35
+== regions.section.decodes
+ok
+== regions.section.truncated
+regions: unexpected end of section
+== regions.section.trailing
+trailing bytes in a section
+== regions.section.nonMinimalVarint
+regions: non-minimal varint
+== regions.section.flagWithoutSlot
+regions: unexpected end of section
+== regions.section.externSlot
+regions: extern function 'ext' cannot have region metadata

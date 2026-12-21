@@ -84,9 +84,9 @@ std::expected<std::optional<std::vector<uint8_t>>, std::string> read_embedded_im
   auto version = static_cast<uint32_t>(get_le(footer + 24, 4));
   auto reserved = static_cast<uint32_t>(get_le(footer + 28, 4));
   uint64_t checksum = get_le(footer + 32, 8);
-  if (version != kFormatVersion)
-    return std::unexpected(std::format("'{}': embedded image has format version {} (this runtime reads version {})",
-                                       path, version, kFormatVersion));
+  if (!is_readable_version(version))
+    return std::unexpected(std::format("'{}': embedded image has format version {} (this runtime reads versions {} and {})",
+                                       path, version, kFormatVersion, kFormatVersionRegions));
   uint64_t body = size - kFooterSize;
   if (reserved != 0 || offset > body || image_size != body - offset)
     return std::unexpected(std::format("'{}': corrupt executable footer", path));
@@ -94,6 +94,9 @@ std::expected<std::optional<std::vector<uint8_t>>, std::string> read_embedded_im
   if (!pread_all(f.fd, image.data(), image.size(), offset))
     return std::unexpected(std::format("cannot read the embedded image of '{}'", path));
   if (fnv1a64(image) != checksum) return std::unexpected(std::format("'{}': corrupt embedded image (checksum mismatch)", path));
+  // The footer and the payload header must name the same version.
+  if (image.size() < 12 || get_le(image.data() + 8, 4) != version)
+    return std::unexpected(std::format("'{}': embedded image version does not match its footer", path));
   return image;
 }
 

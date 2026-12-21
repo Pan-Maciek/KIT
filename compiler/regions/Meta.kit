@@ -1,0 +1,69 @@
+// Per-function region metadata records shared by the image codecs and the
+// verifier (docs/design/scoped-types-s1-s2-plan.md §2.1, §3.1; wire layout in
+// docs/internals/image.md, "Regions"). Pure data: no source or IR imports.
+
+import kit.collection.*
+import kit.core.*
+
+enum class RegionStructKind { Ordinary, Scoped, Span, MutableSpan, StringView }
+
+// Distinct CFG edge/exit kinds for region transition tracking. Parallel edges
+// (e.g. duplicate switch targets or br then==else) are kept separate by ordinal.
+enum class RegionEdgeKind { Normal, Handler, Return, ErrorReturn, Fault }
+
+class RegionEdgeKey(val sourceBlock: Int, val kind: RegionEdgeKind, val ordinal: Int) {
+    fun keyString(): String = "$sourceBlock:${kind.ordinal}:$ordinal"
+
+    operator fun equals(other: RegionEdgeKey): Boolean =
+        sourceBlock == other.sourceBlock && kind == other.kind && ordinal == other.ordinal
+
+    override fun hashCode(): ULong =
+        (sourceBlock.toULong() * 31uL + kind.ordinal.toULong()) * 31uL + ordinal.toULong()
+
+    fun render(): String {
+        val label = when (kind) {
+            RegionEdgeKind.Normal -> "succ[$ordinal]"
+            RegionEdgeKind.Handler -> "handler[$ordinal]"
+            RegionEdgeKind.Return -> "ret"
+            RegionEdgeKind.ErrorReturn -> "ret.err"
+            RegionEdgeKind.Fault -> "fault"
+        }
+        return "block[$sourceBlock].$label"
+    }
+
+    override fun toString(): String = render()
+}
+
+enum class RegionScopeOpKind { Enter, Exit }
+
+class RegionScopeOp(val kind: RegionScopeOpKind, val scope: Int) {
+    operator fun equals(other: RegionScopeOp): Boolean = kind == other.kind && scope == other.scope
+
+    override fun hashCode(): ULong = kind.ordinal.toULong() * 31uL + scope.toULong()
+
+    fun render(): String = (if (kind == RegionScopeOpKind.Enter) "enter(" else "exit(") + "$scope)"
+
+    override fun toString(): String = render()
+}
+
+class RegionEdgeTransition(val key: RegionEdgeKey, val ops: ArrayList<RegionScopeOp>) {
+    fun render(): String {
+        val sb = StringBuilder()
+        sb.append(key.render()).append(" -> [")
+        for (i in 0..<ops.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(ops[i].render())
+        }
+        sb.append("]")
+        return sb.toString()
+    }
+
+    override fun toString(): String = render()
+}
+
+// Per-function in-memory region metadata matching plan §2.1 & §3.1.
+class FnRegionMeta(
+    val scopes: ScopeTree, val entryBlocks: ArrayList<Int>, val blockScopes: ArrayList<Int>,
+    val regScopes: ArrayList<Int>, val transitions: ArrayList<RegionEdgeTransition>,
+    val summary: RegionSummary
+)

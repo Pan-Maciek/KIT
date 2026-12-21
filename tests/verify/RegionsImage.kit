@@ -1,0 +1,422 @@
+// Image codec tests for the version 36 Regions section (docs/internals/image.md, "Regions";
+// docs/design/scoped-types-s1-s2-plan.md §2, milestone M2). The fixtures are the in-memory
+// region fixtures of Regions.kit, now stored in an image: encoded, decoded, linked and verified
+// through the production entry points instead of an attached `RegionProgramMeta`.
+
+import kit.collection.*
+import kit.core.*
+
+private fun riStructP(m: IrModule) {
+    val p = IrStruct("P", 4, 4)
+    m.structs.add(p)
+    p.fields.add(IrStructField("x", IrPrim.I32, 0))
+}
+
+private fun riLink(m: IrModule): ImgImage {
+    val parts = ArrayList<ImgImage>()
+    parts.add(try! readImage(encodeImagePart(m)))
+    return (try! linkImages(parts)).img
+}
+
+private fun riFn(img: ImgImage, name: String): Int {
+    for (i in 0..<img.functions.size()) if (img.functions[i].name == name) return i
+    return panic("missing function '$name'")
+}
+
+private fun riModes(m: ParamMode): ArrayList<ParamMode> {
+    val out = ArrayList<ParamMode>()
+    out.add(m)
+    return out
+}
+
+private fun riZeros(count: Int): ArrayList<Int> {
+    val out = ArrayList<Int>()
+    for (i in 0..<count) out.add(0)
+    return out
+}
+
+// A single-scope body, with the transitions the verifier expects.
+private fun riMeta(img: ImgImage, fi: Int, summary: RegionSummary): FnRegionMeta {
+    val fn = img.functions[fi]
+    val scopes = ScopeTree.root()
+    val entryBlocks = ArrayList<Int>()
+    entryBlocks.add(0)
+    val blockScopes = riZeros(fn.blocks.size())
+    val vc = VerifyContext(img, buildImageIndex(img))
+    val transitions = expectedRegionTransitions(vc, fn, fi, scopes, blockScopes)
+    return FnRegionMeta(scopes, entryBlocks, blockScopes, riZeros(fn.regs.size()), transitions, summary)
+}
+
+// The aliasStore fixture of Regions.kit: `set` writes a field through a byref, `f` passes a
+// copied struct's address to it.
+private fun riAliasStoreImage(): ImgImage {
+    val m = IrModule()
+    riStructP(m)
+    val h = addBlock(addFun(m, "set", "void", "p:byref<struct<P>>", "x:byref<i32>; n:i32"), "entry")
+    h.add(IrFieldOp("x", irOpInfo("ref.field"), "p", IrMemberRef("P", "x")))
+    h.add(constInt("n", "const.i32", 1L))
+    h.add(IrEffect(irOpInfo("ref.store.i32"), IrArgs.of("x", "n")))
+    h.add(retVoid())
+    val e = addBlock(
+        addFun(m, "f", "void", "v:struct<P>", "p:byref<struct<P>>; alias:byref<struct<P>>"), "entry"
+    )
+    e.add(IrUnary("p", irOpInfo("ref.local"), "v"))
+    e.add(mov("alias", "p"))
+    e.add(call("", "set", "byref<struct<P>>", "alias"))
+    e.add(retVoid())
+    return riLink(m)
+}
+
+private fun riAliasStoreMetas(img: ImgImage): ArrayList<FnRegionMeta?> {
+    val setIdx = riFn(img, "set")
+    val fIdx = riFn(img, "f")
+    val field0 = ArrayList<Int>()
+    field0.add(0)
+    val setWrites =
+        WriteMap.empty().recordStrong(RegionPlace.parameter(0, RegionPath.of(field0)), OriginSet.empty())
+    val setSum =
+        RegionSummary.inferred(riModes(ParamMode.MutableRef), ComponentOrigins.empty(), setWrites)
+    val fSum =
+        RegionSummary.inferred(riModes(ParamMode.Value), ComponentOrigins.empty(), WriteMap.empty())
+    val metas = ArrayList<FnRegionMeta?>()
+    for (i in 0..<img.functions.size()) metas.add(null)
+    metas[setIdx] = riMeta(img, setIdx, setSum)
+    metas[fIdx] = riMeta(img, fIdx, fSum)
+    return metas
+}
+
+// A version 36 image over the same declarations; `metas` fix the HasRegions flags.
+private fun riVersion36(img: ImgImage, metas: ArrayList<FnRegionMeta?>): ImgImage {
+    val out = ImgImage(
+        36u, img.flags, 0uL, true, ArrayList<ImgSectionEntry>(), ArrayList<String>(), ArrayList<IrType>(),
+        ArrayList<ImgMethodRef>(), img.modules, img.globals, img.entry, img.classes, img.structs, img.functions
+    )
+    for (i in 0..<img.functions.size()) img.functions[i].hasRegions = metas[i] != null
+    out.regions = ImgRegions(metas, ArrayList<ImgRegionImport>())
+    return out
+}
+
+private fun riSameBytes(a: ReadOnlyArray<UByte>, b: ReadOnlyArray<UByte>): Boolean {
+    if (a.size != b.size) return false
+    for (i in 0..<a.size) if (a[i] != b[i]) return false
+    return true
+}
+
+private fun riErrors(message: String): ArrayList<String> {
+    val out = ArrayList<String>()
+    out.add(message)
+    return out
+}
+
+// The error of decoding `payload` as the Regions section of `functions`, or "ok".
+private fun riDecode(payload: ReadOnlyArray<UByte>, functions: ArrayList<ImgFunction>, refCount: Int): ArrayList<String> {
+    val errs = ArrayList<String>()
+    try {
+        readRegionsSection(ImgReader(payload, 0, payload.size, "regions"), functions, refCount)
+    } catch (e: Exception) {
+        errs.add(e.message)
+    }
+    return errs
+}
+
+private fun riBytes(a: ReadOnlyArray<UByte>, extra: Int): ImmutableArray<UByte> {
+    val sink = ByteSink()
+    sink.raw(a)
+    sink.u8(extra)
+    return sink.toImmutableArray()
+}
+
+private fun riPrefix(a: ReadOnlyArray<UByte>, n: Int): ImmutableArray<UByte> {
+    val sink = ByteSink()
+    for (i in 0..<n) sink.u8(a[i].toInt())
+    return sink.toImmutableArray()
+}
+
+private fun regionsImageRoundTrip(s: Suite) {
+    val img = riAliasStoreImage()
+    val img36 = riVersion36(img, riAliasStoreMetas(img))
+    s.acceptsErrors("regions.image.inMemory", verifyImage(img36))
+
+    val bytes = encodeImage(img36)
+    val decoded = try! readImage(bytes)
+    val errs = ArrayList<String>()
+    if (decoded.version != 36u) errs.add("version ${decoded.version}")
+    val regions = decoded.regions
+    if (regions == null) {
+        errs.add("regions section was not decoded")
+    } else {
+        val original = img36.regions!!
+        for (i in 0..<decoded.functions.size()) {
+            val a = original.fnMeta[riFn(img36, decoded.functions[i].name)]
+            val b = regions.fnMeta[i]
+            if ((a == null) != (b == null)) {
+                errs.add("function ${decoded.functions[i].name}: slot presence differs")
+            } else if (a != null && b != null && a.summary != b.summary) {
+                errs.add("function ${decoded.functions[i].name}: summary differs after decoding")
+            }
+        }
+    }
+    s.acceptsErrors("regions.image.roundTripFields", errs)
+    s.acceptsErrors("regions.image.decodedVerifies", verifyImage(decoded))
+
+    // Canonical form: decoding then encoding reproduces the bytes (checksum included).
+    val again = encodeImage(decoded)
+    s.acceptsErrors(
+        "regions.image.deterministic",
+        if (riSameBytes(bytes, again)) ArrayList<String>() else riErrors("re-encoding changed the bytes")
+    )
+
+    // A part keeps its Regions section (unlike Effects).
+    val part = try! readImage(encodeImagePart(img36))
+    s.acceptsErrors(
+        "regions.image.partKeepsRegions",
+        if (part.regions != null && part.version == 36u) ArrayList<String>() else riErrors("part lost its regions")
+    )
+}
+
+private fun regionsImageVerification(s: Suite) {
+    val img = riAliasStoreImage()
+    // Functions that need metadata but have none in a version 36 image are rejected on the
+    // production path, not only through an attached RegionProgramMeta.
+    val none = ArrayList<FnRegionMeta?>()
+    for (i in 0..<img.functions.size()) none.add(null)
+    val bare = riVersion36(img, none)
+    s.rejectsErrors("regions.image.missingMeta", "requires region metadata", verifyImage(bare))
+
+    // Metadata that lies is caught after a round trip as well.
+    val img2 = riAliasStoreImage()
+    val metas = riAliasStoreMetas(img2)
+    val setIdx = riFn(img2, "set")
+    metas[setIdx] = riMeta(
+        img2, setIdx,
+        RegionSummary.inferred(riModes(ParamMode.MutableRef), ComponentOrigins.empty(), WriteMap.empty())
+    )
+    val lying = try! readImage(encodeImage(riVersion36(img2, metas)))
+    s.rejectsErrors("regions.image.lyingSummary", "summary writes differ", verifyImage(lying))
+}
+
+private fun riRichMeta(img: ImgImage, fi: Int): FnRegionMeta {
+    val fn = img.functions[fi]
+    val parents = ArrayList<Int>()
+    parents.add(-1)
+    parents.add(0)
+    parents.add(1)
+    val kinds = ArrayList<ScopeKind>()
+    kinds.add(ScopeKind.Frame)
+    kinds.add(ScopeKind.Lexical)
+    kinds.add(ScopeKind.Lexical)
+    val scopes = ScopeTree.of(parents, kinds)
+    val entries = ArrayList<Int>()
+    entries.add(0)
+    entries.add(0)
+    entries.add(0)
+    val regScopes = ArrayList<Int>()
+    for (i in 0..<fn.regs.size()) regScopes.add(i % 3)
+    val vc = VerifyContext(img, buildImageIndex(img))
+    val transitions = expectedRegionTransitions(vc, fn, fi, scopes, riZeros(fn.blocks.size()))
+    val ops = ArrayList<RegionScopeOp>()
+    ops.add(RegionScopeOp(RegionScopeOpKind.Exit, 2))
+    ops.add(RegionScopeOp(RegionScopeOpKind.Enter, 1))
+    transitions.add(RegionEdgeTransition(RegionEdgeKey(0, RegionEdgeKind.Fault, 0), ops))
+
+    val first = ArrayList<Int>()
+    first.add(1)
+    val pathA = RegionPath.of(first)
+    val second = ArrayList<Int>()
+    second.add(0)
+    second.add(2)
+    val pathB = RegionPath.of(second)
+    val modes = ArrayList<ParamMode>()
+    modes.add(ParamMode.Value)
+    modes.add(ParamMode.MutableRef)
+    modes.add(ParamMode.ReadOnlyRef)
+    val bounds = ResultBounds.empty()
+        .borrow(RegionPath.root(), 0, pathA)
+        .borrow(pathB, 2, RegionPath.root())
+        .freshOwner(pathA)
+    val reqs = ArrayList<OutlivesRequirement>()
+    reqs.add(OutlivesRequirement.placeToPlace(RegionPlace.parameter(2, pathB), RegionPlace.parameter(1, pathA)))
+    reqs.add(OutlivesRequirement.dependencyToPlace(Origin.input(0, pathA), RegionPlace.parameter(1, RegionPath.root())))
+    val origins = ArrayList<Origin>()
+    origins.add(Origin.managed())
+    origins.add(Origin.place(2, pathB))
+    origins.add(Origin.input(0, RegionPath.root()))
+    val writes = WriteMap.empty().recordStrong(RegionPlace.parameter(1, pathA), OriginSet.of(origins))
+    return FnRegionMeta(scopes, entries, riZeros(fn.blocks.size()), regScopes, transitions,
+        RegionSummary.declaredSummary(modes, bounds, reqs, writes))
+}
+
+private fun riRenderMeta(fm: FnRegionMeta): String {
+    val sb = StringBuilder()
+    for (i in 0..<fm.scopes.size()) sb.append("scope $i: ${fm.scopes.kind(i).ordinal} ${fm.scopes.parentId(i)} entry ${fm.entryBlocks[i]}\n")
+    sb.append("blocks ${fm.blockScopes} regs ${fm.regScopes}\n")
+    for (t in fm.transitions) sb.append(t.render()).append("\n")
+    return sb.toString()
+}
+
+private fun regionsImageRichRoundTrip(s: Suite) {
+    val img = riAliasStoreImage()
+    val setIdx = riFn(img, "set")
+    val metas = ArrayList<FnRegionMeta?>()
+    for (i in 0..<img.functions.size()) metas.add(null)
+    metas[setIdx] = riRichMeta(img, setIdx)
+    val img36 = riVersion36(img, metas)
+    val payload = encodeRegionsSection(img36)
+
+    val errs = ArrayList<String>()
+    var decoded: ImgRegions? = null
+    try {
+        decoded = readRegionsSection(ImgReader(payload, 0, payload.size, "regions"), img36.functions, 0)
+    } catch (e: Exception) {
+        errs.add(e.message)
+    }
+    val got = decoded
+    if (got != null) {
+        val want = metas[setIdx]!!
+        val have = got.fnMeta[setIdx]
+        if (have == null) {
+            errs.add("decoded slot is missing")
+        } else {
+            if (want.summary != have.summary) errs.add("summary: ${want.summary.render()} != ${have.summary.render()}")
+            if (riRenderMeta(want) != riRenderMeta(have)) errs.add("body differs:\n${riRenderMeta(want)}---\n${riRenderMeta(have)}")
+        }
+        val again = ImgRegions(got.fnMeta, got.imports)
+        val img36b = riVersion36(img, got.fnMeta)
+        img36b.regions = again
+        if (!riSameBytes(payload, encodeRegionsSection(img36b))) errs.add("re-encoding changed the section")
+    }
+    s.acceptsErrors("regions.section.richRoundTrip", errs)
+}
+
+private fun regionsImageVersions(s: Suite) {
+    val img = riAliasStoreImage()
+    val bytes36 = encodeImage(riVersion36(img, riAliasStoreMetas(img)))
+
+    // A version 35 image has no Regions section; a version 36 one must have it.
+    val as35 = riPatchVersion(bytes36, 35)
+    s.rejectsLoad("regions.image.v35WithRegions", "regions section in a version 35 image", as35)
+
+    val m = IrModule()
+    riStructP(m)
+    val g = addBlock(addFun(m, "g", "void", "", ""), "entry")
+    g.add(retVoid())
+    val bytes35 = encodeImage(m)
+    s.rejectsLoad("regions.image.v36MissingRegions", "missing section kind 12", riPatchVersion(bytes35, 36))
+    s.rejectsLoad("regions.image.unknownVersion", "unsupported image format version 37", riPatchVersion(bytes35, 37))
+
+    // A decoded version 35 image still encodes as version 35.
+    val decoded35 = try! readImage(bytes35)
+    s.acceptsErrors(
+        "regions.image.v35Stays35",
+        if (decoded35.version == 35u && riSameBytes(bytes35, encodeImage(decoded35))) ArrayList<String>()
+        else riErrors("version 35 image changed on re-encode")
+    )
+
+    // Linking keeps the metadata, and parts of different versions do not link.
+    val imgA = riAliasStoreImage()
+    val partA = try! readImage(encodeImagePart(riVersion36(imgA, riAliasStoreMetas(imgA))))
+    val linkedParts = ArrayList<ImgImage>()
+    linkedParts.add(partA)
+    val linked = (try! linkImages(linkedParts)).img
+    s.acceptsErrors("regions.image.linkedVerifies", verifyImage(linked))
+    val mixed = ArrayList<ImgImage>()
+    mixed.add(partA)
+    mixed.add(try! readImage(encodeImagePart(m)))
+    s.rejectsLink("regions.image.mixedVersions", "cannot link image format versions", mixed)
+}
+
+// The same image with another version number in its header (the checksum is not recomputed,
+// so it must be read without checking it).
+private fun riPatchVersion(bytes: ReadOnlyArray<UByte>, version: Int): ImmutableArray<UByte> {
+    val sink = ByteSink()
+    for (i in 0..<bytes.size) {
+        if (i == 8) sink.u8(version) else sink.u8(bytes[i].toInt())
+    }
+    return sink.toImmutableArray()
+}
+
+private fun regionsImageCorruption(s: Suite) {
+    val img = riAliasStoreImage()
+    val img36 = riVersion36(img, riAliasStoreMetas(img))
+    val payload = encodeRegionsSection(img36)
+    val refs = 0
+
+    s.acceptsErrors("regions.section.decodes", riDecode(payload, img36.functions, refs))
+    s.rejectsErrors(
+        "regions.section.truncated", "unexpected end", riDecode(riPrefix(payload, payload.size - 1), img36.functions, refs)
+    )
+    s.rejectsErrors(
+        "regions.section.trailing", "trailing bytes", riDecode(riBytes(payload, 0), img36.functions, refs)
+    )
+
+    // The first byte is the summary count (2): the same value as a two-byte varint is corrupt.
+    val sink = ByteSink()
+    sink.u8(payload[0].toInt() or 128)
+    sink.u8(0)
+    for (i in 1..<payload.size) sink.u8(payload[i].toInt())
+    s.rejectsErrors("regions.section.nonMinimalVarint", "non-minimal varint", riDecode(sink.toImmutableArray(), img36.functions, refs))
+
+    // Flags without slots: a function flagged HasRegions but absent from the section.
+    val extra = riAliasStoreImage()
+    val flagged = riVersion36(extra, riAliasStoreMetas(extra))
+    val none = ArrayList<FnRegionMeta?>()
+    for (i in 0..<img.functions.size()) none.add(null)
+    val emptyPayload = encodeRegionsSection(riVersion36(riAliasStoreImage(), none))
+    s.rejectsErrors("regions.section.flagWithoutSlot", "unexpected end", riDecode(emptyPayload, flagged.functions, refs))
+
+    // Extern functions never have region metadata.
+    val me = IrModule()
+    me.functions.add(IrFunction("ext", ty("void"), BindingKind.Native))
+    val imge = riLink(me)
+    imge.functions[0].hasRegions = true
+    s.rejectsErrors("regions.section.externSlot", "extern function", riDecode(emptyPayload, imge.functions, refs))
+}
+
+// Identical generated tuple helpers merge at link time only if their metadata agrees too.
+private fun riTuplePart(lexical: Boolean): ImgImage {
+    val m = IrModule()
+    val g = addBlock(addFun(m, "helper", "void", "", ""), "entry")
+    g.add(retVoid())
+    m.functions[0].meta = IrMeta.new(Visibility.Public, GeneratedKind.Tuple, "", "")
+    val img = riLink(m)
+    val fm = riMeta(img, 0, RegionSummary.inferred(ArrayList<ParamMode>(), ComponentOrigins.empty(), WriteMap.empty()))
+    val metas = ArrayList<FnRegionMeta?>()
+    if (lexical) {
+        val parents = ArrayList<Int>()
+        parents.add(-1)
+        parents.add(0)
+        val kinds = ArrayList<ScopeKind>()
+        kinds.add(ScopeKind.Frame)
+        kinds.add(ScopeKind.Lexical)
+        val entries = riZeros(2)
+        metas.add(FnRegionMeta(ScopeTree.of(parents, kinds), entries, fm.blockScopes, fm.regScopes, fm.transitions, fm.summary))
+    } else {
+        metas.add(fm)
+    }
+    return try! readImage(encodeImagePart(riVersion36(img, metas)))
+}
+
+private fun regionsImageTupleMerge(s: Suite) {
+    val same = ArrayList<ImgImage>()
+    same.add(riTuplePart(false))
+    same.add(riTuplePart(false))
+    val merged = (try! linkImages(same)).img
+    s.acceptsErrors(
+        "regions.image.tupleMerge",
+        if (merged.functions.size() == 1 && merged.regions!!.fnMeta.size() == 1) ArrayList<String>()
+        else riErrors("helpers were not merged")
+    )
+    val differing = ArrayList<ImgImage>()
+    differing.add(riTuplePart(false))
+    differing.add(riTuplePart(true))
+    s.rejectsLink("regions.image.tupleMetaConflict", "duplicate function 'helper'", differing)
+}
+
+fun runRegionsImage(s: Suite) {
+    regionsImageTupleMerge(s)
+    regionsImageRoundTrip(s)
+    regionsImageRichRoundTrip(s)
+    regionsImageVerification(s)
+    regionsImageVersions(s)
+    regionsImageCorruption(s)
+}

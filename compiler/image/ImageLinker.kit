@@ -22,8 +22,24 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImageIndex {
     val outClasses = ArrayList<ImgClass>()
     val outFunctions = ArrayList<ImgFunction>()
     val enumBackings = HashMap<String, String>()
+    val outRegions = ArrayList<FnRegionMeta?>()
+
+    // All parts speak one format version, and the result does too (no mixed-version links).
+    val version = if (parts.isEmpty()) kFormatVersion else parts[0].version
+    for (part in parts) {
+        if (part.version != version) {
+            return LinkError("cannot link image format versions ${version} and ${part.version}")
+        }
+        val regions = part.regions
+        // TODO: carry import expectations through partial links (plan §2.2, milestone M5); until
+        // then a part that has some cannot be linked, instead of silently losing them.
+        if (regions != null && !regions.imports.isEmpty()) {
+            return LinkError("linking region import expectations is not supported yet")
+        }
+    }
 
     for (part in parts) {
+        val partRegions = part.regions
         for (d in part.modules) {
             if (!modSet.add(d.name)) return LinkError("duplicate module '${d.name}'")
             outModules.add(d)
@@ -61,7 +77,8 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImageIndex {
             clsMap[c.name] = outClasses.size()
             outClasses.add(copyClassForLink(c))
         }
-        for (f in part.functions) {
+        for (pf in 0..<part.functions.size()) {
+            val f = part.functions[pf]
             if (f.bindingKind == BindingKind.C) {
                 val prior = cSymbols[f.bindingName]
                 if (prior != null && !sameExternSig(f, prior))
@@ -77,17 +94,22 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImageIndex {
                     f.binding() == other.binding() && sameExternSig(f, other)) {
                     continue
                 }
-                if (f.meta.kind == GeneratedKind.Tuple && imgFunctionEquals(other, f)) continue
+                val meta = if (partRegions == null) null else partRegions.fnMeta[pf]
+                if (f.meta.kind == GeneratedKind.Tuple && imgFunctionEquals(other, f) &&
+                    regionMetaEquals(outRegions[existing], meta)) {
+                    continue
+                }
                 return LinkError("duplicate function '${f.name}' with signature $sig")
             }
             fnMap[key] = outFunctions.size()
             outFunctions.add(f)
+            outRegions.add(if (partRegions == null) null else partRegions.fnMeta[pf])
         }
     }
 
     if (!enumBackings.isEmpty()) try checkEnumBackings(parts, enumBackings)
     val img = ImgImage(
-        kFormatVersion,
+        version,
         0u,
         0uL,
         true,
@@ -102,6 +124,7 @@ fun linkImages(parts: ArrayList<ImgImage>): LinkError!ImageIndex {
         outStructs,
         outFunctions
     )
+    if (version >= kFormatVersionRegions) img.regions = ImgRegions(outRegions, ArrayList<ImgRegionImport>())
     val ix = buildImageIndex(img)
     if (!ix.errors.isEmpty()) return LinkError(ix.errors[0])
     try linkProgram(ix)

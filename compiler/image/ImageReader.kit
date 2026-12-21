@@ -71,6 +71,8 @@ class ImgStruct(
     val meta: IrMeta
 ) {
     var packed: IrPackedLayout? = null
+    // The Structs kind byte of a version 36 image (reserved view kinds, scoped structs).
+    var kind: RegionStructKind = RegionStructKind.Ordinary
     // A generic struct's parameters (unbounded); its size, alignment and offsets are 0.
     var typeParams = ArrayList<IrTypeParam>()
 }
@@ -146,6 +148,8 @@ class ImageFunction<B>(
     val sources: ArrayList<String>
 ) {
     val isExtern: Boolean = bindingKind != BindingKind.None
+    // The `HasRegions` flag of a version 36 image: the function has a Regions slot.
+    var hasRegions: Boolean = false
     fun binding(): String = if (bindingName.isEmpty()) name else bindingName
 }
 
@@ -168,6 +172,8 @@ class ImgImage(
     // Untrusted until verified against this exact function table. Linking
     // creates a new image and deliberately leaves these unset.
     var storedEffects: ReadOnlyArray<UByte>? = null
+    // Version 36: the decoded Regions section (null in version 35 images or when none was attached).
+    var regions: ImgRegions? = null
     var storedCode: ReadOnlyArray<UByte>? = null
 }
 
@@ -178,10 +184,10 @@ error class ImageError(val message: String)
 // is the only place that catches it, and reports it as an `ImageError`.
 private class CorruptImageException(val message: String) : Exception
 
-private fun corrupt(message: String): Nothing = throw CorruptImageException(message)
+internal fun corrupt(message: String): Nothing = throw CorruptImageException(message)
 
 // Bounds-checked cursor over a byte slice (mirrors `Reader` in `image.cpp`).
-private class ImgReader(
+internal class ImgReader(
     val data: ReadOnlyArray<UByte>,
     var pos: Int,
     val end: Int,
@@ -327,7 +333,7 @@ private fun primitiveName(tag: Int): String? {
     return if (kind == TypeKind.Void || primitiveTypeKind(kind.text) != null) kind.text else null
 }
 
-private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
+private class ImgLoader(val bytes: ReadOnlyArray<UByte>, val version: UInt) {
     val strings = ArrayList<String>()
     val types = ArrayList<IrType>()
     val refs = ArrayList<ImgMethodRef>()
@@ -697,6 +703,11 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             val st = ImgStruct(name, size, align, equalsFn, hashFn, fields, meta)
             st.typeParams = readTypeParams(r, 0)
             st.packed = readPackedLayout(r, name)
+            if (version >= kFormatVersionRegions) {
+                val kind = r.u8()
+                if (kind >= RegionStructKind.entries.size) corrupt("struct '$name': invalid struct kind $kind")
+                st.kind = RegionStructKind.entries[kind]
+            }
             out.add(st)
         }
         r.expectEnd()
@@ -737,6 +748,10 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                 corrupt("function '$name': invalid function flags")
             }
             val fnFlags = functionBindingFlagsOf(rawFnFlags)
+            val hasRegions = fnFlags.has(FunctionBindingFlags.HasRegions)
+            if (hasRegions && version < kFormatVersionRegions) {
+                corrupt("function '$name': invalid function flags")
+            }
             val bindingKind = decodeBindingKind(fnFlags)
             val fallible = fnFlags.has(FunctionBindingFlags.Fallible)
             val numThisTparams = r.u16()
@@ -841,13 +856,13 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                 blocks.add(ImgBlock(label, instrs))
             }
             val sources = readSourcePositions(r, name, blocks)
-            out.add(
-                ImageFunction<ImgBlock>(
-                    name, ret, numParamsU.toInt(), bindingKind, fallible, numThisTparams,
-                    tps, captures, regs, fnStrings, bindingName, meta,
-                    calls, members, fnGlobals, typeOps, consts, switches, handlers, blocks, sources
-                )
+            val fn = ImageFunction<ImgBlock>(
+                name, ret, numParamsU.toInt(), bindingKind, fallible, numThisTparams,
+                tps, captures, regs, fnStrings, bindingName, meta,
+                calls, members, fnGlobals, typeOps, consts, switches, handlers, blocks, sources
             )
+            fn.hasRegions = hasRegions
+            out.add(fn)
         }
         r.expectEnd()
         return out
@@ -1052,8 +1067,10 @@ private fun decodeImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): I
     val reserved = h.u32()
     val checksum = h.u64()
 
-    if (version != kFormatVersion) {
-        return ImageError("unsupported image format version $version (this kit reads version $kFormatVersion)")
+    if (!isReadableFormatVersion(version)) {
+        return ImageError(
+            "unsupported image format version $version (this kit reads versions $kFormatVersion and $kFormatVersionRegions)"
+        )
     }
     val checksumOk = checksum == Fnv1a64.hashZeroed(bytes, kChecksumAt, kChecksumAt + 8)
     if (verifyChecksum && !checksumOk) return ImageError("corrupt image: checksum mismatch")
@@ -1091,12 +1108,19 @@ private fun decodeImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): I
     }
     for (section in SectionKind.entries) {
         if (section != SectionKind.Code && section != SectionKind.Resources &&
-            section != SectionKind.Effects && known[section.ordinal] == null) {
+            section != SectionKind.Effects && section != SectionKind.Regions && known[section.ordinal] == null) {
             return ImageError("corrupt image: missing section kind ${section.id()}")
         }
     }
+    val regionsEntry = known[SectionKind.Regions.ordinal]
+    if (version >= kFormatVersionRegions && regionsEntry == null) {
+        return ImageError("corrupt image: missing section kind ${SectionKind.Regions.id()}")
+    }
+    if (version < kFormatVersionRegions && regionsEntry != null) {
+        return ImageError("corrupt image: regions section in a version $version image")
+    }
 
-    val loader = ImgLoader(bytes)
+    val loader = ImgLoader(bytes, version)
     loader.readStrings(known[SectionKind.Strings.ordinal]!!)
     loader.readTypes(known[SectionKind.Types.ordinal]!!)
     loader.readRefs(known[SectionKind.Refs.ordinal]!!)
@@ -1111,6 +1135,11 @@ private fun decodeImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): I
         loader.strings, loader.types, loader.refs, modules,
         globals, loader.entry, classes, structs, functions
     )
+    if (regionsEntry != null) {
+        val start = regionsEntry.offset.toInt()
+        val sectionReader = ImgReader(bytes, start, start + regionsEntry.size.toInt(), "regions")
+        img.regions = readRegionsSection(sectionReader, functions, loader.refs.size())
+    }
     val effects = known[SectionKind.Effects.ordinal]
     if (effects != null) {
         if ((flags and kFlagPart) != 0u) return ImageError("corrupt image: effects on a module part")

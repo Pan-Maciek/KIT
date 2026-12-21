@@ -12,6 +12,8 @@ internal fun verifyImageContext(img: ImgImage): VerifyContext =
 internal fun verifyImageContext(index: ImageIndex): VerifyContext {
     val vc = VerifyContext(index.img, index)
     verifyImageInto(vc)
+    // Version 36 images carry region metadata; check it once the rest of the image is sound.
+    if (vc.errors.isEmpty() && index.img.version >= kFormatVersionRegions) verifyImageRegionsStored(vc)
     return vc
 }
 

@@ -115,11 +115,16 @@ fun pruneExecutableFunctions(img: ImgImage, entry: String) {
         if (img.globals[g].name !in reachable.liveGlobals) img.globals.removeAt(g)
     }
     val functions = img.functions
+    // Region slots follow their functions (a function and its metadata are kept or dropped together).
+    val regions = img.regions
+    val fnMeta = if (regions == null) null else regions.fnMeta
     var kept = 0
     for (i in 0..<functions.size()) {
         if (i !in reachable.live) continue
         functions[kept] = functions[i]
+        if (fnMeta != null) fnMeta[kept] = fnMeta[i]
         kept++
     }
     while (functions.size() > kept) functions.removeAt(functions.size() - 1)
+    if (fnMeta != null) while (fnMeta.size() > kept) fnMeta.removeAt(fnMeta.size() - 1)
 }

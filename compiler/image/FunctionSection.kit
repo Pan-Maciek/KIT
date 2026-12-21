@@ -46,7 +46,7 @@ private fun <B> writeFunction(
     sink.u32(tables.str(fn.name))
     sink.u32(tables.type(fn.ret))
     sink.u32(fn.numParams.toUInt())
-    sink.u8(encodeBindingFlags(fn.bindingKind, fn.fallible).code())
+    sink.u8(encodeBindingFlags(fn.bindingKind, fn.fallible, fn.hasRegions).code())
     sink.u16(fn.numThisTparams)
     writeTypeParams(sink, tables, fn.typeParams)
     writeTypes(sink, tables, fn.captures)

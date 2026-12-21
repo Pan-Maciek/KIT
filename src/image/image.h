@@ -18,6 +18,13 @@ namespace kit::image {
 
 // Positional type parameters in version 35. Reserve version 1 for the stable format.
 inline constexpr uint32_t kFormatVersion = 35;
+// Version 36 adds a kind byte to every Structs record, the `HasRegions` function flag and the
+// Regions section (kind 12, skipped here: only the Kit reader and verifier interpret it).
+// Both versions load; the compiler still writes kFormatVersion.
+inline constexpr uint32_t kFormatVersionRegions = 36;
+inline constexpr bool is_readable_version(uint32_t version) {
+  return version == kFormatVersion || version == kFormatVersionRegions;
+}
 inline constexpr char kMagic[8] = {'K', 'I', 'T', 'I', 'M', 'G', '\0', '\0'};
 inline constexpr std::size_t kHeaderSize = 32;
 inline constexpr std::size_t kSectionEntrySize = 24;
@@ -35,6 +42,8 @@ enum class SectionKind : uint32_t {
   Modules = 8,    // ModuleDef list
   Refs = 9,       // method references shared by call sites
   Resources = 10, // optional: sorted named binary blobs (skipped by image::load)
+  Effects = 11,   // optional: per-function effect masks (skipped by image::load)
+  Regions = 12,   // version 36: scope maps and region summaries (skipped by image::load)
 };
 inline constexpr uint32_t kLastSection = static_cast<uint32_t>(SectionKind::Refs);
 

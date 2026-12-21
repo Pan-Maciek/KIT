@@ -346,6 +346,19 @@ fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: ReadO
     if (opts.summaryOnly) return sb.toString()
 
     if (opts.verbose) {
+        val regions = img.regions
+        if (regions != null) {
+            sb.appendLine("Regions (${regions.imports.size()} imports):")
+            for (fi in 0..<regions.fnMeta.size()) {
+                val fm = regions.fnMeta[fi]
+                if (fm == null) continue
+                sb.appendLine(
+                    "  ${img.functions[fi].name}: scopes ${fm.scopes.size()}, edges ${fm.transitions.size()}, " +
+                        "summary ${fm.summary.render()}"
+                )
+            }
+            for (imp in regions.imports) sb.appendLine("  import ref ${imp.ref}: ${imp.summary.render()}")
+        }
         sb.appendLine("Strings (${img.strings.size()}):")
         for (i in 0..<img.strings.size()) {
             sb.appendLine("  #$i = ${encodeIrString(img.strings[i])}")

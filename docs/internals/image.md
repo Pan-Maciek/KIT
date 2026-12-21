@@ -233,7 +233,8 @@ emission use the recomputed masks. An absent section conveys no guarantees.
 Linking and executable pruning discard the old table and recompute it before emission.
 The native loader skips this extension.
 
-**Regions (kind 12)** — *planned for version 36; neither reader nor writer implements it yet.*
+**Regions (kind 12)** — version 36 only. Both readers accept versions 35 and 36, and a decoded image
+re-encodes in its own version, but *compilation still writes 35 and nothing emits region metadata yet*.
 Design: [scoped types S1/S2 plan](../design/scoped-types-s1-s2-plan.md) §2–3. It carries the lexical-scope
 evidence and function summaries that the [region verifier](../../compiler/verify/VerifyRegions.kit) checks.
 Version 36 images and parts contain it **exactly once**, even when no function needs it (then
