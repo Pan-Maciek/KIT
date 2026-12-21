@@ -43,6 +43,8 @@ and precompile paths. A dump that only decodes bytes makes no verification claim
 
 ### 2.1 Required evidence in v36
 
+The byte layout is specified in [image.md](../internals/image.md) (Regions, kind 12).
+
 Append `Regions` after `Effects`. Require exactly one section in **both full images and
 parts**, even when empty. Unlike stored effects, it survives `encodeImage(..., part=true)`.
 Give `ImgImage` an explicit version and preserve it on decode. Reject unknown flags, duplicate

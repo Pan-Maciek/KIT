@@ -233,6 +233,85 @@ emission use the recomputed masks. An absent section conveys no guarantees.
 Linking and executable pruning discard the old table and recompute it before emission.
 The native loader skips this extension.
 
+**Regions (kind 12)** — *planned for version 36; neither reader nor writer implements it yet.*
+Design: [scoped types S1/S2 plan](../design/scoped-types-s1-s2-plan.md) §2–3. It carries the lexical-scope
+evidence and function summaries that the [region verifier](../../compiler/verify/VerifyRegions.kit) checks.
+Version 36 images and parts contain it **exactly once**, even when no function needs it (then
+`uv 0, uv 0, uv 0`). Unlike Effects it is kept in parts. The native loader skips the payload; the Kit
+reader checks structure and the verifier checks meaning, as for Effects.
+
+Notation for this section only: `uv` is a minimal unsigned LEB128 (a non-minimal encoding or a value
+of 2³² or more is corrupt), `u8` a byte. Every `n ×` count is checked against the bytes remaining
+(each element takes at least one byte) before anything is allocated. Bytes after the last record are
+corrupt. All orderings below are structural, never by rendered text, so equal summaries encode
+identically.
+
+```
+uv  nSummaries;  nSummaries × Summary        summary table
+uv  nImports;    nImports   × { uv ref, uv summary }   expectations for calls to other parts
+nSlots × Slot                                one per function with HasRegions, in function-table order
+```
+
+`nSlots` is not stored; it is the number of Functions records with the `HasRegions` flag. A function
+without the flag has no slot and must not need one (plan §2.1). Summaries are sorted by their encoded
+bytes (lexicographic) and unique; `summary` indices point into that table. Imports are strictly
+increasing in `ref`, an index into References (kind 9); `summary` is the expected summary of that
+direct callee, which the final link checks against the resolved definition.
+
+```
+Summary  := u8 flags                       bit 0: declared; other bits zero
+            uv nParams, nParams × u8 mode  0 value, 1 receiver, 2 read-only ref, 3 mutable ref
+            declared ? Bounds : Results    declared: ensures(borrows(..)) bounds; else inferred results
+            uv nReqs,   nReqs  × Requirement
+            uv nWrites, nWrites × { Place, OriginSet }
+Results  := uv n, n × { Path, OriginSet }          strictly increasing path
+Bounds   := uv n, n × { Path, OriginSet allowed, u8 freshOwner (0|1) }   strictly increasing path
+Requirement := Endpoint source, Endpoint destination        strictly increasing (source, destination)
+Endpoint := u8 0 Origin | u8 1 Place                        a dependency or a place
+Path     := uv n, n × uv field                              declared field indices, root = empty
+OriginSet:= uv n, n × Origin                                strictly increasing
+Origin   := u8 kind  (0 Input, 1 Place, 2 Local, 3 Managed, 4 Opaque)
+            Input, Place: uv param, Path
+            Local:        uv scope, uv slot, Path
+            Managed, Opaque: nothing
+Place    := u8 kind  (0 parameter, 1 local)
+            parameter: uv param, Path
+            local:     uv scope, uv slot, Path
+```
+
+Declared summaries do not store results: they are the bounds' effective origins. A summary cannot
+export a `Local` or `Opaque` origin or a local place; the reader accepts the tags so the verifier can
+name the offence. Origins order by (kind, param/slot, scope, path), places by (kind, scope, index,
+path), paths lexicographically with a prefix first, writes by destination, requirements by their
+endpoints (dependencies before places). The verifier recomputes everything the summary claims and
+checks modes, paths and origins against the function's types.
+
+```
+Slot     := uv summary
+            Body                              only if the function has blocks (no native/C binding)
+Body     := uv nScopes (>= 1), nScopes × { u8 kind (0 Frame, 1 Lexical), uv parent+1 }   0 for the root
+            nScopes × uv entryBlock                    scope 0: block 0
+            uv nBlocks, nBlocks × uv blockScope        nBlocks = the function's block count
+            uv nRegs,   nRegs   × uv regScope          nRegs = the function's register count
+            uv nEdges,  nEdges  × { uv block, u8 edgeKind, uv ordinal, uv nOps, nOps × { u8 op, uv scope } }
+```
+
+`edgeKind` is 0 normal, 1 handler, 2 return, 3 error return, 4 fault; `op` is 0 enter, 1 exit. `parent+1`
+is at most the scope's own index and the root has none. Edge records are strictly increasing in
+(`block`, `edgeKind`, `ordinal`), where `ordinal` is the successor or handler index, and parallel edges
+keep distinct ordinals. Every edge of the control-flow graph needs exactly one record, an empty one
+included, and no other record is allowed; the verifier enumerates the edges itself. The reader checks
+counts against the Functions section and indices against the counts; whether scopes nest, entry
+blocks are designated, storage is active and transitions are the exact pop/push sequence is the
+verifier's job.
+
+Two existing records change in version 36. Functions gain flag bit 3, `HasRegions` (the binding
+mask stays 5: 0 body, 1 native, 4 C, 5 intrinsic; bit 1 fallible; bit 3 regions; other bits zero). Parameter modes live
+in the summary, so the function record has no second list. Structs gain a trailing `u8 kind` after
+the packed tail: 0 ordinary, 1 scoped, 2 read-only span, 3 mutable span, 4 string view; any other value is
+corrupt, and the reserved view kinds must match their predeclared identities and layouts. There is
+no class kind before S3. The native loader decodes both fields.
+
 An `instr` is a variable-length record of a compact stream (IR v2 D6), not a copy of `kit::Instr`:
 
 ```
