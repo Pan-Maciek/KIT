@@ -547,7 +547,7 @@ class ClassParser(private val parser: Parser) {
             if (f != null && f.name == "toString" && f.params.isEmpty()) return
         }
         val toString = FunDecl("toString", loc, ArrayList<TypeParam>(), ArrayList<ParamDecl>(),
-            TypeNode("String", loc, ArrayList<TypeNode>(), false), MemberExpr(loc, ThisExpr(loc), "name", loc, false),
+            TypeNode("String", loc, ArrayList<TypeNode>(), false), MemberExpr(loc, ThisExpr(loc), SymbolTable.intern("name"), loc, false),
             true, DeclVisibility.Public, false, false, true, false, "")
         toString.isSynthetic = true
         members.add(ClassMember(ClassMemberKind.Method, null, toString))
@@ -560,9 +560,9 @@ class ClassParser(private val parser: Parser) {
             if (f != null && f.name == "hashCode" && f.params.isEmpty()) return
         }
         val args = ArrayList<Expr>()
-        args.add(MemberExpr(loc, ThisExpr(loc), "ordinal", loc, false))
+        args.add(MemberExpr(loc, ThisExpr(loc), SymbolTable.intern("ordinal"), loc, false))
         val hashCode = FunDecl("hashCode", loc, ArrayList<TypeParam>(), ArrayList<ParamDecl>(),
-            TypeNode("ULong", loc, ArrayList<TypeNode>(), false), CallExpr(loc, "hashOf", ArrayList<TypeNode>(), args),
+            TypeNode("ULong", loc, ArrayList<TypeNode>(), false), CallExpr(loc, SymbolTable.intern("hashOf"), ArrayList<TypeNode>(), args),
             true, DeclVisibility.Public, false, false, true, false, "")
         hashCode.isSynthetic = true
         members.add(ClassMember(ClassMemberKind.Method, null, hashCode))
@@ -719,7 +719,7 @@ class ClassParser(private val parser: Parser) {
         prop.endLoc = c.loc(c.peek(-1))
         field.startLoc = startLoc
         field.endLoc = prop.endLoc
-        val getBody = MemberCallExpr(loc, MemberExpr(loc, ThisExpr(loc), fieldName, loc, false), "getValue", loc,
+        val getBody = MemberCallExpr(loc, MemberExpr(loc, ThisExpr(loc), SymbolTable.intern(fieldName), loc, false), SymbolTable.intern("getValue"), loc,
             ArrayList<TypeNode>(), ArrayList<Expr>(), false, false)
         prop.getter = accessor("get", c.text(name), loc, ArrayList<ParamDecl>(), tn, getBody, true, false)
         if (!isVal) {
@@ -729,7 +729,7 @@ class ClassParser(private val parser: Parser) {
             ps.add(param)
             val args = ArrayList<Expr>()
             args.add(NameExpr(loc, SymbolTable.intern("value")))
-            val call = MemberCallExpr(loc, MemberExpr(loc, ThisExpr(loc), fieldName, loc, false), "setValue", loc,
+            val call = MemberCallExpr(loc, MemberExpr(loc, ThisExpr(loc), SymbolTable.intern(fieldName), loc, false), SymbolTable.intern("setValue"), loc,
                 ArrayList<TypeNode>(), args, false, false)
             val stmts = ArrayList<Stmt>()
             stmts.add(ExprStmt(loc, call))

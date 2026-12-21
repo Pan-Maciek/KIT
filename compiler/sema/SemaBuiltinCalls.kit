@@ -37,7 +37,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
     // println, array constructors and array literals. Returns null if
     // `c.callee` is not a built-in.
     internal fun checkBuiltinCall(c: CallExpr, expected: SemType?): SemType? {
-        val n = c.callee
+        val n = c.callee.text()
         if (n == "truncate") {
             c.target = CallBuiltin(Builtin.TruncateWidth)
             checkAllArgs(c, null)

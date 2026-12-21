@@ -22,13 +22,13 @@ internal fun tupleClassDecl(shape: TupleShape): ClassDecl {
     var hash: Expr? = null
     for (f in shape.fields) {
         // Through `this`: a field may have any name, `other` included.
-        val theirs = MemberExpr(loc, NameExpr(loc, SymbolTable.intern("__other")), f, loc, false)
-        val same = BinaryExpr(loc, BinaryOp.Eq, MemberExpr(loc, ThisExpr(loc), f, loc, false), theirs)
+        val theirs = MemberExpr(loc, NameExpr(loc, SymbolTable.intern("__other")), SymbolTable.intern(f), loc, false)
+        val same = BinaryExpr(loc, BinaryOp.Eq, MemberExpr(loc, ThisExpr(loc), SymbolTable.intern(f), loc, false), theirs)
         val eq = equal
         equal = if (eq == null) same else BinaryExpr(loc, BinaryOp.AndAnd, eq, same)
         val args = ArrayList<Expr>()
-        args.add(MemberExpr(loc, ThisExpr(loc), f, loc, false))
-        val of = CallExpr(loc, "hashOf", ArrayList<TypeNode>(), args)
+        args.add(MemberExpr(loc, ThisExpr(loc), SymbolTable.intern(f), loc, false))
+        val of = CallExpr(loc, SymbolTable.intern("hashOf"), ArrayList<TypeNode>(), args)
         val h = hash
         hash = if (h == null) of else BinaryExpr(loc, BinaryOp.Add,
             BinaryExpr(loc, BinaryOp.Mul, h, IntLitExpr(loc, 31L, false, true, true)), of)

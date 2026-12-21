@@ -209,7 +209,7 @@ class StmtChecker(val body: BodyChecker) {
         val iter = f.iterable
         if (iter is RangeExpr) {
             elem = body.exprs.checkRange(iter, true)
-        } else if (iter is MemberExpr && iter.name == "indices" && !iter.safe &&
+        } else if (iter is MemberExpr && iter.name.text() == "indices" && !iter.safe &&
             !body.names.isPackageRef(iter.receiver)) {
             val rt = body.checkExpr(iter.receiver)
             iter.mutates = iter.receiver.mutates

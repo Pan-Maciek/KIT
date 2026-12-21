@@ -147,21 +147,22 @@ class CallChecker(val body: BodyChecker) {
     }
 
     private fun invokeCallable(c: CallExpr, expected: SemType?): SemType {
-        val target = NameExpr(c.loc, if (c.nameSym.isValid()) c.nameSym else SymbolTable.intern(c.callee))
+        val target = NameExpr(c.loc, c.callee)
         body.checkExpr(target)
         return invokeValue(c, target, expected)
     }
 
     private fun checkClosureValue(c: CallExpr, vt: SemType, target: CallTarget): SemType {
         c.mutates = true
-        if (rejectTypeArgs(c.loc, c.callee, c.typeArgs, c.args)) return tc.errorT
+        if (rejectTypeArgs(c.loc, c.callee.text(), c.typeArgs, c.args)) return tc.errorT
         if (rejectNullableCallable(c.loc, vt, c.args)) return tc.errorT
         c.target = target
-        return checkResolvedFuncCall(c, c.loc, c.args, vt, c.callee, false)
+        return checkResolvedFuncCall(c, c.loc, c.args, vt, c.callee.text(), false)
     }
 
     internal fun checkCall(c: CallExpr, expected: SemType?): SemType {
-        val sym = c.symKey()
+        val sym = c.callee
+        val name = sym.text()
         val locV = scopes.peekLocalSym(sym)
         if (locV != null) {
             val vt = scopes.fnState().facts.find(locV) ?: locV.type
@@ -178,9 +179,9 @@ class CallChecker(val body: BodyChecker) {
         var fn: FunSym? = null
         var implicitThis = false
         if (cls != null) {
-            val ms = checker.members.methodsNamedSym(cls, c.callee, sym)
+            val ms = checker.members.methodsNamedSym(cls, name, sym)
             if (ms.size() > 1) {
-                val r = body.genericCall.chooseOverload(body, c.callee, c.loc, c.typeArgs, c.args, ms,
+                val r = body.genericCall.chooseOverload(body, name, c.loc, c.typeArgs, c.args, ms,
                     expected) ?: return tc.errorT
                 body.names.checkFunAccess(r.fn, c.loc)
                 scopes.captureThis()
@@ -221,14 +222,14 @@ class CallChecker(val body: BodyChecker) {
         }
         // Resolving a top-level name builds a key per star import (and may report an ambiguity),
         // so it is done once, and only when no member was found.
-        val calleeKey = if (fn == null) checker.packages.topKey(c.callee, c.loc) else c.callee
+        val calleeKey = if (fn == null) checker.packages.topKey(name, c.loc) else name
         val calleeSym = if (fn == null) SymbolTable.find(calleeKey) else noSymbol
         if (fn == null && calleeSym.isValid()) {
             val set = checker.topLevel.overloads.getOrNull(calleeSym)
             if (set != null && set.size() > 1) {
                 val cands = ArrayList<Overload>()
                 for (f in set) cands.add(Overload(f, checker.members.paramTypes(f), null))
-                val r = body.genericCall.chooseOverload(body, c.callee, c.loc, c.typeArgs, c.args, cands,
+                val r = body.genericCall.chooseOverload(body, name, c.loc, c.typeArgs, c.args, cands,
                     expected) ?: return tc.errorT
                 checker.packages.checkTopAccess(r.fn.fileId, r.fn.visibility, r.fn.name, c.loc)
                 return finishGenericCall(c, r.fn, false, r.argsChecked)
@@ -322,10 +323,10 @@ class CallChecker(val body: BodyChecker) {
         }
         for (a in c.args) body.checkExpr(a)
         val built = scopes.constructing()
-        if (locV != null || (cls != null && checker.members.findProp(cls, c.callee) != null) || g != null)
-            checker.error(c.loc, "'${c.callee}' is not a function")
-        else if (built == null || !body.ctors.rejectMember(built, c.callee, c.loc))
-            checker.error(c.loc, "unresolved reference '${c.callee}'")
+        if (locV != null || (cls != null && checker.members.findPropSym(cls, sym) != null) || g != null)
+            checker.error(c.loc, "'$name' is not a function")
+        else if (built == null || !body.ctors.rejectMember(built, name, c.loc))
+            checker.error(c.loc, "unresolved reference '$name'")
         return tc.errorT
     }
 }

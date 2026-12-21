@@ -147,8 +147,8 @@ private fun toolingType(t: TypeNode): String {
 
 private fun toolingExpr(e: Expr): String = when (e) {
     is NameExpr -> "name(${e.name})"
-    is MemberExpr -> "member(${toolingExpr(e.receiver)},'${e.name}',${e.safe})"
-    is CallExpr -> "call(${e.callee},${e.args.size()})"
+    is MemberExpr -> "member(${toolingExpr(e.receiver)},'${if (e.name.isValid()) e.name.text() else ""}',${e.safe})"
+    is CallExpr -> "call(${e.callee.text()},${e.args.size()})"
     else -> "other"
 }
 
@@ -514,7 +514,7 @@ fun tooling_symbol_table() {
     addProgramSource(prog, diags, "a.kit", "fun __sym_t_shared(x: Int) = x\n".toByteArray(), 0, false)
     addProgramSource(prog, diags, "b.kit", "fun __sym_t_other() = __sym_t_shared(1)\n".toByteArray(), 0, true)
     val tokA = prog.files[0].funs[0].name
-    val tokB = (prog.files[1].funs[0].body as CallExpr).callee
+    val tokB = (prog.files[1].funs[0].body as CallExpr).callee.text()
     assertTrue(tokA === tokB, "lexer interns identifiers across files")
     val lexDiags = Diagnostics()
     val lexToks = lexSource(makeSourceText(0, "s.kit", "fun private __sym_t_foo()".toByteArray()), lexDiags)

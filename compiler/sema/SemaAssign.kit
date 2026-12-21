@@ -122,13 +122,13 @@ class AssignChecker(val body: BodyChecker) {
             if (target.objectRef != null) checker.error(target.loc, "'${target.name}' is an object and cannot be reassigned")
             return (null, null)
         }
-        if (target is MemberExpr && target.name.isEmpty()) {
+        if (target is MemberExpr && !target.name.isValid()) {
             // Share the incomplete member read's handling of enum, type and package receivers.
             target.type = body.names.checkMember(target)
             return (null, null)
         }
         if (target is MemberExpr && !target.safe && body.names.isPackageRef(target.receiver)) {
-            val q = NameExpr(target.nameLoc, SymbolTable.intern(body.names.qualifiedMemberName(target.receiver, target.name)))
+            val q = NameExpr(target.nameLoc, SymbolTable.intern(body.names.qualifiedMemberName(target.receiver, target.name.text())))
             target.desugared = q
             val r = checkAssignTarget(q, what, needsRead, use)
             target.type = q.type
@@ -140,8 +140,9 @@ class AssignChecker(val body: BodyChecker) {
                 checker.packages.checkTopAccess(ec.fileId, ec.visibility, ec.name, target.receiver.loc)
                 target.type = tc.errorT
                 val numeric = ec.numeric
-                if ((ec.isEnum && target.name == "entries") || ec.enumEntryNamed(target.name) != null ||
-                    (numeric != null && target.name in numeric.byName))
+                val tname = target.name.text()
+                if ((ec.isEnum && tname == "entries") || target.name in ec.enumEntriesByName ||
+                    (numeric != null && tname in numeric.byName))
                     checker.error(target.nameLoc, "'${target.name}' is a val and cannot be reassigned")
                 else
                     checker.error(target.nameLoc, "unresolved enum entry '${target.name}' on '${ec.name}'")
@@ -163,13 +164,13 @@ class AssignChecker(val body: BodyChecker) {
                 body.nullableReceiverError(target.nameLoc, rt)
                 return (null, null)
             }
-            if (findBuiltinProp(rt.kind, target.name) != null) {
+            if (findBuiltinProp(rt.kind, target.name.text()) != null) {
                 checker.error(target.nameLoc, "'${target.name}' is a val and cannot be reassigned")
                 return (null, null)
             }
             val c = checker.classOf(rt)
             if (c != null) {
-                val prop = checker.members.findProp(c, target.name)
+                val prop = checker.members.findPropSym(c, target.name)
                 if (prop == null) {
                     checker.error(target.nameLoc, "unresolved reference '${target.name}' on ${rt.name()}")
                     return (null, null)

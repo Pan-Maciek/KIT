@@ -67,7 +67,7 @@ class ConstructorChecker(val body: BodyChecker) {
             return classNamed(checker.packages.topKey(recv.name.text(), recv.loc), recv.loc)
         }
         if (recv is MemberExpr && !recv.safe && body.names.isPackageRef(recv.receiver)) {
-            return classNamed("${body.names.dottedPath(recv.receiver)}.${recv.name}", recv.loc)
+            return classNamed("${body.names.dottedPath(recv.receiver)}.${recv.name.text()}", recv.loc)
         }
         return null
     }
@@ -268,7 +268,7 @@ class ConstructorChecker(val body: BodyChecker) {
             checker.error(m.nameLoc, "a safe call '?.' cannot be made on a type")
             return tc.errorT
         }
-        val r = chooseCtorFun(ref, m.name, m.typeArgs, m.args, m.nameLoc, expected) ?: return tc.errorT
+        val r = chooseCtorFun(ref, m.name.text(), m.typeArgs, m.args, m.nameLoc, expected) ?: return tc.errorT
         val fn = r.fn
         body.names.checkFunAccess(fn, m.nameLoc)
         m.target = MemberStatic(fn)
@@ -549,12 +549,12 @@ class ConstructorChecker(val body: BodyChecker) {
             return false
         }
         e.inlineField = fi
-        if (v is MemberCallExpr && (v.name == "copyOf" || v.name == "copyConcat")) return checkCopyForm(e, v, at)
+        if (v is MemberCallExpr && (v.name.text() == "copyOf" || v.name.text() == "copyConcat")) return checkCopyForm(e, v, at)
         val t = body.checkExpr(v, pt)
         if (t.isError()) return false
         if (v !is CallExpr ||
             (v.builtinKind() != Builtin.NewArray && v.builtinKind() != Builtin.ArrayInit) ||
-            (v.callee != "Array" && v.callee != "ImmutableArray")) {
+            (v.callee.text() != "Array" && v.callee.text() != "ImmutableArray")) {
             checker.error(startOf(v), "the value of an 'inline' field must be 'Array<T>(n)', 'Array<T>(n) { i -> ... }'," +
                 " 'ImmutableArray<T>.copyOf(src, from, len)' or 'ImmutableArray<T>.copyConcat(a, b)'")
             return false
@@ -595,7 +595,7 @@ class ConstructorChecker(val body: BodyChecker) {
                 ok = false
             }
         }
-        val isCopy = v.name == "copyOf"
+        val isCopy = v.name.text() == "copyOf"
         val want = if (isCopy) 3 else 2
         if (v.args.size() != want) {
             for (a in v.args) body.checkExpr(a)

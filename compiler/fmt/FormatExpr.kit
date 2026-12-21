@@ -609,9 +609,9 @@ class ExprFormatter(private val fmt: Formatter) {
     // --- Postfix chains ---
 
     private fun segment(e: Expr): Doc {
-        if (e is MemberExpr) return dText((if (e.safe) "?." else ".") + e.name)
+        if (e is MemberExpr) return dText((if (e.safe) "?." else ".") + if (e.name.isValid()) e.name.text() else "")
         if (e is MemberCallExpr) {
-            val head = (if (e.safe) "?." else ".") + e.name + fmt.typeArgsText(e.typeArgs)
+            val head = (if (e.safe) "?." else ".") + e.name.text() + fmt.typeArgsText(e.typeArgs)
             return dConcat2(dText(head), callArguments(e.args, e.trailingLambda, false, e.nameLoc.start))
         }
         // `f(a)() { }` needs its `()`; `(a.b) { }` has its parentheses already.
@@ -669,8 +669,8 @@ class ExprFormatter(private val fmt: Formatter) {
         val prefix = DocList()
         if (head is CallExpr) {
             val call = head
-            prefix.text(call.callee + fmt.typeArgsText(call.typeArgs))
-            val keep = call.callee == fmt.ctorClass
+            prefix.text(call.callee.text() + fmt.typeArgsText(call.typeArgs))
+            val keep = call.callee.text() == fmt.ctorClass
             prefix.add(callArguments(call.args, call.trailingLambda, keep, call.loc.start))
         } else if (headParens) {
             prefix.add(parenthesized(head))
@@ -894,7 +894,7 @@ class ExprFormatter(private val fmt: Formatter) {
     private fun infix(e: MemberCallExpr, followed: Boolean): Doc {
         val out = DocList()
         out.add(expr(e.receiver, kPrecInfix, true))
-        out.text(" ${e.name} ")
+        out.text(" ${e.name.text()} ")
         comments.safeBefore(startOf(e.args[0]).start, out)
         out.add(expr(e.args[0], kPrecInfix + 1, followed))
         return out.toDoc()

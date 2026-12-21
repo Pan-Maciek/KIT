@@ -165,7 +165,7 @@ class NumericEnums(val checker: Checker) {
             return combine(e.loc, e.op.text, a, b)
         }
         if (e is MemberCallExpr && e.infix && e.args.size() == 1) {
-            val n = e.name
+            val n = e.name.text()
             if (n == "shl" || n == "shr" || n == "or" || n == "and" || n == "xor") {
                 val a = constant(e.receiver) ?: return null
                 val b = constant(e.args[0]) ?: return null
@@ -220,7 +220,7 @@ class NumericEnums(val checker: Checker) {
     }
 
     private fun rawAs(loc: SourceLoc, conversion: String): Expr = MemberCallExpr(loc,
-        MemberExpr(loc, ThisExpr(loc), "raw", loc, false), conversion, loc, ArrayList<TypeNode>(), ArrayList<Expr>(),
+        MemberExpr(loc, ThisExpr(loc), SymbolTable.intern("raw"), loc, false), SymbolTable.intern(conversion), loc, ArrayList<TypeNode>(), ArrayList<Expr>(),
         false, false)
 
     // `override fun toString()`: the name of the entry with the value, else `Name(value)`; flags show it in hex.
@@ -239,7 +239,7 @@ class NumericEnums(val checker: Checker) {
         args.add(rawAs(loc, "toULong"))
         args.add(BoolLitExpr(loc, numeric.kind == EnumKind.Flags))
         branches.add(WhenBranch(loc, true, ArrayList<WhenCond>(),
-            CallExpr(loc, "kit.core.unnamedEnumText", ArrayList<TypeNode>(), args)))
+            CallExpr(loc, SymbolTable.intern("kit.core.unnamedEnumText"), ArrayList<TypeNode>(), args)))
         addMethod(decl, "toString", "String", WhenExpr(loc, rawAs(loc, conversion), null, branches))
     }
 
@@ -247,7 +247,7 @@ class NumericEnums(val checker: Checker) {
     private fun addHashCode(decl: ClassDecl, width: Int) {
         val loc = decl.loc
         val raw = rawAs(loc, if (width <= 32) "toUInt" else "toULong")
-        addMethod(decl, "hashCode", "ULong", MemberCallExpr(loc, raw, "hashCode", loc,
+        addMethod(decl, "hashCode", "ULong", MemberCallExpr(loc, raw, SymbolTable.intern("hashCode"), loc,
             ArrayList<TypeNode>(), ArrayList<Expr>(), false, false))
     }
 

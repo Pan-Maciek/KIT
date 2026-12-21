@@ -457,7 +457,7 @@ class ExprChecker(val body: BodyChecker) {
     }
 
     private fun buildTuple(e: TupleExpr, c: ClassSym) {
-        val call = CallExpr(e.loc, c.decl.name, ArrayList<TypeNode>(), e.elems)
+        val call = CallExpr(e.loc, SymbolTable.intern(c.decl.name), ArrayList<TypeNode>(), e.elems)
         call.target = CallDirect(c.ctor!!, false)
         call.type = c.type
         call.mutates = e.mutates
@@ -585,7 +585,7 @@ class ExprChecker(val body: BodyChecker) {
             args.add(p)
             if (p.mutates) mutates = true
         }
-        val call = CallExpr(parts[0].loc, "concatStrings", ArrayList<TypeNode>(), args)
+        val call = CallExpr(parts[0].loc, SymbolTable.intern("concatStrings"), ArrayList<TypeNode>(), args)
         call.target = CallDirect(fn, false)
         call.type = tc.stringT
         call.mutates = mutates
@@ -636,7 +636,7 @@ class ExprChecker(val body: BodyChecker) {
         }
         val args = ArrayList<Expr>()
         args.add(p)
-        val call = CallExpr(p.loc, "stringOf", ArrayList<TypeNode>(), args)
+        val call = CallExpr(p.loc, SymbolTable.intern("stringOf"), ArrayList<TypeNode>(), args)
         call.target = CallDirect(fn, false)
         call.type = tc.stringT
         call.mutates = p.mutates
@@ -652,7 +652,7 @@ class ExprChecker(val body: BodyChecker) {
             return null
         }
         val nullable = p.type.nullable
-        val call = MemberCallExpr(p.loc, p, "toString", p.loc, ArrayList<TypeNode>(), ArrayList<Expr>(), false,
+        val call = MemberCallExpr(p.loc, p, SymbolTable.intern("toString"), p.loc, ArrayList<TypeNode>(), ArrayList<Expr>(), false,
             nullable)
         call.target = MemberMethod(fn, c)
         return safeString(call, nullable, true)

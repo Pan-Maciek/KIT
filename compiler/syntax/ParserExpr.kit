@@ -140,7 +140,7 @@ class ExprParser(private val parser: Parser) {
             }
             val args = ArrayList<Expr>()
             args.add(rhs)
-            return MemberCallExpr(loc, lhs, name, loc, ArrayList<TypeNode>(), args, true, false)
+            return MemberCallExpr(loc, lhs, SymbolTable.intern(name), loc, ArrayList<TypeNode>(), args, true, false)
         }
         c.advance()
         val rhs = parseOperators(prec)
@@ -291,14 +291,13 @@ class ExprParser(private val parser: Parser) {
             c.advance()
             val name = c.expect(Tk.Ident, if (safe) "after '?.'" else "after '.'")
             // Keep the receiver of a member that is still being typed (`s.`), for tools.
-            if (c.failed()) return MemberExpr(e.loc, e, "", dotLoc, safe)
+            if (c.failed()) return MemberExpr(e.loc, e, noSymbol, dotLoc, safe)
             if (c.at(Tk.Lt) && !c.nl() && c.typeArgsThenCall(0)) {
                 val targs = parser.types.parseTypeArgs(true)
                 val args = if (c.at(Tk.LParen) && !c.cur().nlBefore) parseCallArgs() else ArrayList<Expr>()
                 val trailing = c.at(Tk.LBrace) && !c.cur().nlBefore
                 if (trailing) args.add(parseLambda())
-                val call = MemberCallExpr(e.loc, e, c.text(name), c.loc(name), targs, args, false, safe)
-                call.nameSym = c.sym(name)
+                val call = MemberCallExpr(e.loc, e, c.sym(name), c.loc(name), targs, args, false, safe)
                 call.trailingLambda = trailing
                 return call
             }
@@ -306,14 +305,11 @@ class ExprParser(private val parser: Parser) {
                 val args = if (c.at(Tk.LParen)) parseCallArgs() else ArrayList<Expr>()
                 val trailing = c.at(Tk.LBrace) && !c.cur().nlBefore
                 if (trailing) args.add(parseLambda())
-                val call = MemberCallExpr(e.loc, e, c.text(name), c.loc(name), ArrayList<TypeNode>(), args, false, safe)
-                call.nameSym = c.sym(name)
+                val call = MemberCallExpr(e.loc, e, c.sym(name), c.loc(name), ArrayList<TypeNode>(), args, false, safe)
                 call.trailingLambda = trailing
                 return call
             }
-            val member = MemberExpr(e.loc, e, c.text(name), c.loc(name), safe)
-            member.nameSym = c.sym(name)
-            return member
+            return MemberExpr(e.loc, e, c.sym(name), c.loc(name), safe)
         }
         if (c.at(Tk.LBracket)) {
             val loc = c.curLoc()
@@ -358,8 +354,7 @@ class ExprParser(private val parser: Parser) {
     // `e(args)`, with the `(` or `{` at `loc`.
     private fun makeCall(e: Expr, loc: SourceLoc, args: ArrayList<Expr>, trailing: Boolean): Expr {
         if (e is NameExpr) {
-            val call = CallExpr(e.loc, e.name.text(), ArrayList<TypeNode>(), args)
-            call.nameSym = e.name
+            val call = CallExpr(e.loc, e.name, ArrayList<TypeNode>(), args)
             call.trailingLambda = trailing
             return call
         }
@@ -487,8 +482,7 @@ class ExprParser(private val parser: Parser) {
                     val trailing = c.at(Tk.LBrace) && !c.cur().nlBefore
                     if (trailing) args.add(parseLambda())
                     c.leave(1)
-                    val call = CallExpr(loc, callee, targs, args)
-                    call.nameSym = c.sym(t)
+                    val call = CallExpr(loc, c.sym(t), targs, args)
                     call.trailingLambda = trailing
                     call
                 } else if (c.peek(1).kind == Tk.Lt && c.typeArgsThenDotCall(1)) {

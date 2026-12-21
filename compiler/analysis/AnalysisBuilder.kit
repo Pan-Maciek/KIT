@@ -843,7 +843,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         if (e is IntLitExpr || e is DoubleLitExpr || e is BoolLitExpr || e is StringLitExpr ||
             e is CharLitExpr || e is ObjectLitExpr) return true
         if (e is CallExpr) {
-            val name = simpleAnalysisName(e.callee)
+            val name = simpleAnalysisName(e.callee.text())
             return name.length > 0 && name.byteAt(0).toInt() in 'A'.code..'Z'.code
         }
         return false

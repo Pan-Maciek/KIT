@@ -108,10 +108,10 @@ class MemberCallChecker(val body: BodyChecker) {
         }
         if (rejectNullableReceiver(m, rt)) return tc.errorT
         var kind = ArrayKind.Immutable
-        if (m.name == "toArray") {
+        if (m.name.text() == "toArray") {
             m.target = MemberBuiltin(Builtin.ArrayToArray)
             kind = ArrayKind.Mutable
-        } else if (m.name == "toImmutableArray") {
+        } else if (m.name.text() == "toImmutableArray") {
             m.target = MemberBuiltin(Builtin.ArrayToImmutable)
         } else {
             if (base.arrayKind != ArrayKind.Mutable) {
@@ -126,7 +126,7 @@ class MemberCallChecker(val body: BodyChecker) {
 
     internal fun checkMemberCall(m: MemberCallExpr, expected: SemType?, handled: Boolean): SemType {
         if (!m.safe && !m.infix && !m.receiverChecked && body.names.isPackageRef(m.receiver)) {
-            val q = CallExpr(m.nameLoc, body.names.qualifiedMemberName(m.receiver, m.name), m.typeArgs, m.args)
+            val q = CallExpr(m.nameLoc, SymbolTable.intern(body.names.qualifiedMemberName(m.receiver, m.name.text())), m.typeArgs, m.args)
             m.target = MemberQualified(q)
             // The qualified call is the same expression as m, unlike its arguments.
             val qt = if (handled) body.checkHandledCall(q, expected) else body.checkExpr(q, expected)
@@ -162,18 +162,19 @@ class MemberCallChecker(val body: BodyChecker) {
     private fun checkReceiverCall(
         m: MemberCallExpr, rt: SemType, base: SemType, expected: SemType?
     ): SemType {
-        val sym = m.symKey()
+        val sym = m.name
+        val n = sym.text()
         var c = checker.classOf(base)
         // A method std declares on a primitive; its builtin methods are below.
         if (c == null && (!rt.nullable || m.safe)) c = checker.members.primitiveClassWithSym(base, sym)
         val numeric = c?.numeric
-        if (numeric != null && !rt.isError() && numericBuiltinName(tc, m.name))
+        if (numeric != null && !rt.isError() && numericBuiltinName(tc, n))
             return checkNumericEnumCall(m, rt, c!!, numeric)
         if (c != null && !rt.isError()) {
-            val ms = checker.members.methodsNamedSym(c, m.name, sym)
+            val ms = checker.members.methodsNamedSym(c, n, sym)
             if (ms.size() > 1) {
                 val expHint = if (m.safe) null else expected
-                val r = body.genericCall.chooseOverload(body, m.name, m.nameLoc, m.typeArgs, m.args, ms, expHint)
+                val r = body.genericCall.chooseOverload(body, n, m.nameLoc, m.typeArgs, m.args, ms, expHint)
                 if (r == null) return tc.errorT
                 val ofn = r.fn
                 body.names.checkFunAccess(ofn, m.nameLoc)
@@ -200,7 +201,7 @@ class MemberCallChecker(val body: BodyChecker) {
                     body.names.checkPropAccess(prop, m.nameLoc)
                     val pt = body.ensureType(prop, m.nameLoc)
                     if (!m.safe && !rt.nullable && m.typeArgs.isEmpty() && body.operators.has(pt, "invoke")) {
-                        val target = MemberExpr(m.loc, m.receiver, m.name, m.nameLoc, false)
+                        val target = MemberExpr(m.loc, m.receiver, sym, m.nameLoc, false)
                         target.prop = prop
                         target.type = pt
                         target.mutates = m.receiver.mutates
@@ -211,26 +212,26 @@ class MemberCallChecker(val body: BodyChecker) {
                     }
                     if (tc.nonNull(pt).isKind(SemTypeKind.Func)) {
                         m.mutates = true
-                        if (body.calls.rejectTypeArgs(m.nameLoc, m.name, m.typeArgs, m.args)) return tc.errorT
-                        if (rejectNullableProperty(m.nameLoc, m.name, pt, m.args)) return tc.errorT
+                        if (body.calls.rejectTypeArgs(m.nameLoc, n, m.typeArgs, m.args)) return tc.errorT
+                        if (rejectNullableProperty(m.nameLoc, n, pt, m.args)) return tc.errorT
                         m.target = MemberPropClosure(prop, pt)
-                        val t = body.calls.checkResolvedFuncCall(m, m.nameLoc, m.args, pt, m.name, m.safe)
+                        val t = body.calls.checkResolvedFuncCall(m, m.nameLoc, m.args, pt, n, m.safe)
                         return finishMemberCall(m, rt, t)
                     }
                     for (a in m.args) body.checkExpr(a)
-                    checker.error(m.nameLoc, "'${m.name}' is a property of ${c.prettyName()}, not a method")
+                    checker.error(m.nameLoc, "'$n' is a property of ${c.prettyName()}, not a method")
                 } else {
                     for (a in m.args) body.checkExpr(a)
-                    checker.error(m.nameLoc, "unresolved reference '${m.name}' on ${rt.name()}")
+                    checker.error(m.nameLoc, "unresolved reference '$n' on ${rt.name()}")
                 }
                 return tc.errorT
             }
-            if (body.calls.rejectTypeArgs(m.nameLoc, m.name, m.typeArgs, m.args)) return tc.errorT
+            if (body.calls.rejectTypeArgs(m.nameLoc, n, m.typeArgs, m.args)) return tc.errorT
             body.names.checkFunAccess(fn, m.nameLoc)
             return finishMemberFunction(m, rt, fn, c, false)
         }
 
-        if (base.isKind(SemTypeKind.Func) && !rt.isError() && m.name == "invoke") {
+        if (base.isKind(SemTypeKind.Func) && !rt.isError() && n == "invoke") {
             m.mutates = true
             if (body.calls.rejectTypeArgs(m.nameLoc, "invoke", m.typeArgs, m.args)) return tc.errorT
             m.target = MemberClosureInvoke(base)
@@ -239,11 +240,10 @@ class MemberCallChecker(val body: BodyChecker) {
             return finishMemberCall(m, rt, t)
         }
 
-        if (base is ArrayType && !rt.isError() && isArrayMethod(m.name)) return checkArrayMethod(m, rt, base)
-        if (base is ArrayType && !rt.isError() && m.name == "asRef") return checkStructView(m, rt, base)
+        if (base is ArrayType && !rt.isError() && isArrayMethod(n)) return checkArrayMethod(m, rt, base)
+        if (base is ArrayType && !rt.isError() && n == "asRef") return checkStructView(m, rt, base)
 
         // Built-in primitive methods
-        val n = m.name
         val isShift = n == "shl" || n == "shr" || n == "ushr"
         for (a in m.args) {
             val hint = if (isShift) tc.intT else if (tc.nonNull(rt).isIntegral()) tc.nonNull(rt) else null
@@ -333,7 +333,7 @@ class MemberCallChecker(val body: BodyChecker) {
     // of flags.
     private fun checkNumericEnumCall(m: MemberCallExpr, rt: SemType, c: ClassSym, numeric: NumericEnum): SemType {
         val pt = tc.nonNull(rt)
-        val n = m.name
+        val n = m.name.text()
         val flagOp = isFlagOp(n)
         for (a in m.args) {
             body.checkExpr(a, if (flagOp) pt else null)

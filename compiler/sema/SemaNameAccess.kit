@@ -137,7 +137,7 @@ class NameChecker(val body: BodyChecker) {
         is MemberExpr -> {
             if (e.safe) "" else {
                 val r = dottedPath(e.receiver)
-                if (r.isEmpty()) "" else "$r.${e.name}"
+                if (r.isEmpty()) "" else "$r.${if (e.name.isValid()) e.name.text() else ""}"
             }
         }
         else -> ""
@@ -174,7 +174,7 @@ class NameChecker(val body: BodyChecker) {
 
     internal fun resolveEnumReceiver(recv: Expr): ClassSym? {
         if (recv is MemberExpr && isPackageRef(recv.receiver)) {
-            val qc = checker.topLevel.classNamed("${dottedPath(recv.receiver)}.${recv.name}")
+            val qc = checker.topLevel.classNamed("${dottedPath(recv.receiver)}.${recv.name.text()}")
             return if (qc != null && namesEntries(qc)) qc else null
         }
         if (recv !is NameExpr) return null
@@ -224,12 +224,14 @@ class NameChecker(val body: BodyChecker) {
     }
 
     internal fun checkMember(m: MemberExpr): SemType {
-        if (m.name.isEmpty()) {
+        if (!m.name.isValid()) {
             checkMemberReceiver(m.receiver)
             return tc.errorT
         }
+        val mSym = m.name
+        val mName = mSym.text()
         if (!m.safe && isPackageRef(m.receiver)) {
-            val q = NameExpr(m.nameLoc, SymbolTable.intern(qualifiedMemberName(m.receiver, m.name)))
+            val q = NameExpr(m.nameLoc, SymbolTable.intern(qualifiedMemberName(m.receiver, mName)))
             m.desugared = q
             val qt = body.checkExpr(q, null)
             m.mutates = q.mutates
@@ -246,29 +248,28 @@ class NameChecker(val body: BodyChecker) {
             }
             val numeric = ec.numeric
             if (numeric != null) {
-                val entry = numeric.byName[m.name]
+                val entry = numeric.byName[mName]
                 if (entry != null) {
                     m.numericRef = entry
                     return ec.type
                 }
                 // An entry in error is declared, and reported there.
-                for (e in ec.decl.numeric!!.entries) if (e.name == m.name) return tc.errorT
-                checker.error(m.nameLoc, "unresolved enum entry '${m.name}' on '${ec.name}'")
+                for (e in ec.decl.numeric!!.entries) if (e.name == mName) return tc.errorT
+                checker.error(m.nameLoc, "unresolved enum entry '$mName' on '${ec.name}'")
                 return tc.errorT
             }
-            if (m.name == "entries") {
+            if (mName == "entries") {
                 m.enumRef = EnumRef(ec, -1, ec.decl.loc)
                 checkEnumReady(ec, m.enumRef!!, m)
                 return tc.arrayOfKind(ec.type, ArrayKind.Immutable)
             }
-            val mSym = m.symKey()
-            val eg = if (mSym.isValid()) ec.enumEntriesByName[mSym] else null
+            val eg = ec.enumEntriesByName[mSym]
             if (eg != null) {
                 m.enumRef = eg
                 checkEnumReady(ec, eg, m)
                 return ec.type
             }
-            checker.error(m.nameLoc, "unresolved enum entry '${m.name}' on '${ec.name}'")
+            checker.error(m.nameLoc, "unresolved enum entry '$mName' on '${ec.name}'")
             return tc.errorT
         }
         val rt = if (m.receiverChecked) m.receiver.type else body.checkExpr(m.receiver)
@@ -282,7 +283,7 @@ class NameChecker(val body: BodyChecker) {
         val base = tc.nonNull(rt)
         m.safe = normalizedSafe(m.safe, base, rt)
         var t: SemType? = null
-        val bp = findBuiltinProp(base.kind, m.name)
+        val bp = findBuiltinProp(base.kind, mName)
         val c = checker.classOf(base)
         if (bp != null) {
             // Built-in properties live in the object layout (even String has no property for `length`).
@@ -290,7 +291,6 @@ class NameChecker(val body: BodyChecker) {
             if (base.isKind(SemTypeKind.Array)) body.allowInlineRef(m.receiver)
             t = tc.intT
         } else if (c != null) {
-            val mSym = m.symKey()
             val prop = checker.members.findPropSym(c, mSym)
             if (prop != null) {
                 m.prop = prop
@@ -298,15 +298,15 @@ class NameChecker(val body: BodyChecker) {
                 checkPropAccess(prop, m.nameLoc)
                 t = body.ensureType(prop, m.nameLoc)
             } else if (checker.members.findMethodSym(c, mSym) != null) {
-                checker.error(m.nameLoc, "'${m.name}' is a method; call it with '()'")
+                checker.error(m.nameLoc, "'$mName' is a method; call it with '()'")
                 return tc.errorT
             }
-        } else if (base.isKind(SemTypeKind.Array) && m.name == "indices") {
+        } else if (base.isKind(SemTypeKind.Array) && mName == "indices") {
             checker.error(m.nameLoc, "'indices' can only be used as a 'for' loop iterable (for now)")
             return tc.errorT
         }
         if (t == null) {
-            checker.error(m.nameLoc, "unresolved reference '${m.name}' on ${rt.name()}")
+            checker.error(m.nameLoc, "unresolved reference '$mName' on ${rt.name()}")
             return tc.errorT
         }
         return if (m.safe) safeResult(t, m.nameLoc) else t

@@ -253,7 +253,7 @@ class BodyChecker {
         if (pd.typeNode == null && !checker.decls.checkInlineType(it, startOf(init))) return
         if (init !is CallExpr ||
             (init.builtinKind() != Builtin.NewArray && init.builtinKind() != Builtin.ArrayInit) ||
-            (init.callee != "Array" && init.callee != "ImmutableArray")) {
+            (init.callee.text() != "Array" && init.callee.text() != "ImmutableArray")) {
             error(startOf(init), "the initializer of an 'inline' property must be 'Array<T>(n)' or " +
                 "'Array<T>(n) { i -> ... }' (or 'ImmutableArray')")
         }

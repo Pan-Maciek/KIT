@@ -72,7 +72,7 @@ class OperatorChecker(val body: BodyChecker) {
     // operator in errors. The result's `type` is that of the call.
     fun call(loc: SourceLoc, receiver: Expr, name: String, args: ArrayList<Expr>, expected: SemType?,
              use: String): MemberCallExpr {
-        val m = MemberCallExpr(loc, receiver, name, loc, ArrayList<TypeNode>(), args, false, false)
+        val m = MemberCallExpr(loc, receiver, SymbolTable.intern(name), loc, ArrayList<TypeNode>(), args, false, false)
         m.receiverChecked = true
         body.checkHandledCall(m, expected)  // requireInfallible reports operator failures below
         val fn = m.methodFn()

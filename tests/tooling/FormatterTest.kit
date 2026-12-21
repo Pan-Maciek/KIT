@@ -101,7 +101,7 @@ private class FmtAstDump {
             }
             is CallExpr -> {
                 atom("call ${e.trailingLambda}")
-                atom(e.callee)
+                atom(e.callee.text())
                 types(e.typeArgs)
                 exprs(e.args)
             }
@@ -121,14 +121,14 @@ private class FmtAstDump {
             }
             is MemberCallExpr -> {
                 atom("member-call ${e.infix} ${e.safe} ${e.trailingLambda}")
-                atom(e.name)
+                atom(e.name.text())
                 expr(e.receiver)
                 types(e.typeArgs)
                 exprs(e.args)
             }
             is MemberExpr -> {
                 atom("member ${e.safe}")
-                atom(e.name)
+                atom(if (e.name.isValid()) e.name.text() else "")
                 expr(e.receiver)
             }
             is TypeRefExpr -> {
