@@ -16,14 +16,17 @@ import kit.collection.*
 
 import kit.core.*
 
-// Positional type parameters in version 35. Reserve version 1 for the stable format.
-internal val kFormatVersion: UInt = 35u
-// Version 36 adds the Structs kind byte, the `HasRegions` function flag and the Regions section
-// (docs/internals/image.md). Both versions are read; a decoded image keeps its version, so
-// re-encoding it writes the same one. Fresh compilations still write `kFormatVersion`.
+// The version new compilations write. Reserve version 1 for the stable format. Version 36 added
+// the Structs kind byte, the `HasRegions` function flag and the Regions section
+// (docs/internals/image.md).
+internal val kFormatVersion: UInt = 36u
 internal val kFormatVersionRegions: UInt = 36u
+// TODO: version 35 is read (and re-encoded as itself) only so that the bootstrap seed of that
+// version keeps working; remove it and the `version >= kFormatVersionRegions` branches once the
+// promoted seed writes version 36.
+internal val kFormatVersionLegacy: UInt = 35u
 internal fun isReadableFormatVersion(version: UInt): Boolean =
-    version == kFormatVersion || version == kFormatVersionRegions
+    version == kFormatVersion || version == kFormatVersionLegacy
 internal val kHeaderSize = 32
 internal val kSectionEntrySize = 24
 internal val kChecksumAt = 24
@@ -94,8 +97,13 @@ private fun encodeImage(
     val classes = section(m.classes, { sink, c -> writeClass(sink, tables, imageClass(c)) })
     val builder = FunctionBuilder()
     val functions = section(m.functions, { sink, fn -> writeIrFunction(sink, tables, m, fn, builder) })
-    val structs = section(m.structs, { sink, s -> writeStruct(sink, tables, imageStruct(s), false) })
-    return assembleImage(kFormatVersion, tables, globals, classes, functions, structs, m.modules, code, resources, null, null)
+    val structs = section(m.structs, { sink, s -> writeStruct(sink, tables, imageStruct(s), true) })
+    // A module's functions have no region records yet: an empty summary table and no imports.
+    val regions = ByteSink()
+    regions.uvarint(0u)
+    regions.uvarint(0u)
+    return assembleImage(kFormatVersion, tables, globals, classes, functions, structs, m.modules, code, resources,
+        null, regions.toImmutableArray())
 }
 
 private fun <T> section(items: ArrayList<T>, write: (ByteSink, T) -> Unit): ImmutableArray<UByte> {

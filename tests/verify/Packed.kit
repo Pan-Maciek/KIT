@@ -33,11 +33,11 @@ fun runPacked(s: Suite) {
     val damaged = Array<UByte>(raw.size) { i -> raw[i] }
     val section = decodedStructs(loadModule(good))
     val end = (section.offset + section.size).toInt()
-    val flags = end - 37  // one flags byte, backing, count and two 15-byte fields
+    val flags = end - 38  // flags byte, backing, count, two 15-byte fields and the struct kind
     damaged[flags] = 5
     s.rejectsLoad("packed unknown flags", "invalid packed flags", damaged)
     damaged[flags] = 3
-    damaged[end - 1] = 2
+    damaged[end - 2] = 2
     s.rejectsLoad("packed invalid writable flag", "invalid packed field writable flag", damaged)
     s.rejects("packed alignment", "requires alignment 1", packedModule(1, 2, 8, 7, 1, true))
     s.rejects("packed size", "requires alignment 1", packedModule(0, 1, 0, 7, 1, true))

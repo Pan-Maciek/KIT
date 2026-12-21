@@ -50,7 +50,7 @@ internal fun workspaceEffects(program: Program): CompileError!WorkspaceEffects {
     }
     parts.add(part)
     val index = try linkImages(parts) catch { else -> return CompileError(ex.message, null) }
-    val vc = verifyImageContext(index)
+    val vc = verifyLinkedImageContext(index)
     if (!vc.errors.isEmpty()) return CompileError(vc.errors[0], null)
     return WorkspaceEffects(vc.index, analyzeEffects(vc.index))
 }

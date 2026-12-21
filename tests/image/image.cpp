@@ -307,8 +307,9 @@ TEST(image_errors) {
   }
 }
 
-// Version 36 loads natively; a Structs-free image differs from version 35 only in its header.
-TEST(image_version36_loads) {
+// Version 35 still loads natively; a Structs-free part differs from version 36 only in its
+// header (the native loader skips the Regions section).
+TEST(image_version35_loads) {
   const std::array<SourceFile, 1> files{{{"plain.kit", "fun one(): Int = 1", "plain"}}};
   const std::array<ModuleSpec, 1> mods{{{"plain", {}}}};
   auto part = compile_module(files, mods, "plain");
@@ -318,7 +319,7 @@ TEST(image_version36_loads) {
   auto orig = image::load(b, {.link = false});
   REQUIRE(orig.has_value());
   REQUIRE(orig->structs.empty());
-  put_u32(b, 8, image::kFormatVersionRegions);
+  put_u32(b, 8, image::kFormatVersionLegacy);
   fix_checksum(b);
   auto r = image::load(b, {.link = false});
   if (!r) std::println(stderr, "  {}", r.error());
@@ -384,7 +385,7 @@ TEST(image_exe_footer) {
   REQUIRE(!old.has_value());
   CHECK(contains(old.error(), "embedded image has format version 30"));
   // A readable version that disagrees with the payload header.
-  put_u32(exe, footer_off + 24, image::kFormatVersionRegions);
+  put_u32(exe, footer_off + 24, image::kFormatVersionLegacy);
   REQUIRE(image::write_file_atomic(out, exe, 0755).has_value());
   auto mixed = image::read_embedded_image(out);
   REQUIRE(!mixed.has_value());
@@ -736,7 +737,7 @@ TEST(image_width_types_rejected) {
   }
 }
 
-TEST(image_packed_struct_v35) {
+TEST(image_packed_struct) {
   if (gc_stress_env()) return;
   const auto bytes = compile_k_bytes(R"(
 import kit.core.*
@@ -760,7 +761,7 @@ fun main(): Int {
     return ins.raw.toInt()
 }
 )");
-  REQUIRE(get_u32(bytes, 8) == 35u);
+  REQUIRE(get_u32(bytes, 8) == image::kFormatVersion);
   auto loaded = image::load(bytes);
   if (!loaded) std::println(stderr, "  {}", loaded.error());
   REQUIRE(loaded.has_value());

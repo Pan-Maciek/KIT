@@ -63,7 +63,7 @@ fun readExeFooter(path: String): ExeError!ExeFooter? {
 
     if (!isReadableFormatVersion(version)) {
         return ExeError(
-            "'$path': embedded image has format version $version (this runtime reads versions $kFormatVersion and $kFormatVersionRegions)"
+            "'$path': embedded image has format version $version (this runtime reads versions $kFormatVersionLegacy and $kFormatVersion)"
         )
     }
     val bodyU = (size - kFooterSize.toLong()).toULong()

@@ -105,6 +105,20 @@ private fun mkScopedMeta(
     return FnRegionMeta(scopes, entryBlocks, blockScopes, regScopes, transitions, summary)
 }
 
+// Metadata in which `RefBox` is a scoped struct: only values that can carry a lexical borrow
+// have outlives obligations, and no source syntax declares one yet.
+private fun scopedProgramMeta(fnCount: Int): RegionProgramMeta {
+    val pm = emptyRegionProgramMeta(fnCount)
+    pm.structKinds["RefBox"] = RegionStructKind.Scoped
+    return pm
+}
+
+private fun scopedProgramMetaFor(img: ImgImage, fnIdx: Int, fm: FnRegionMeta): RegionProgramMeta {
+    val pm = scopedProgramMeta(img.functions.size())
+    pm.fnMeta[fnIdx] = fm
+    return pm
+}
+
 private fun programMetaFor(img: ImgImage, fnIdx: Int, fm: FnRegionMeta): RegionProgramMeta {
     val pm = emptyRegionProgramMeta(img.functions.size())
     pm.fnMeta[fnIdx] = fm
@@ -480,7 +494,7 @@ private fun regionsProjectedStoreOutlives(s: Suite) {
         twoModes(ParamMode.MutableRef, ParamMode.ReadOnlyRef), ComponentOrigins.empty(), writeDst,
         req
     )
-    val pmGood = emptyRegionProgramMeta(img.functions.size())
+    val pmGood = scopedProgramMeta(img.functions.size())
     pmGood.fnMeta[hIdx] = mkSimpleMeta(img, hIdx, hGood)
     pmGood.fnMeta[cIdx] = mkSimpleMeta(img, cIdx, cGood)
     s.acceptsErrors("regions.projectedStore.outlivesOk", verifyImageRegions(img, pmGood))
@@ -489,7 +503,7 @@ private fun regionsProjectedStoreOutlives(s: Suite) {
     val hNoReq = RegionSummary.inferred(
         twoModes(ParamMode.MutableRef, ParamMode.ReadOnlyRef), ComponentOrigins.empty(), writeDst
     )
-    val pmNoReq = emptyRegionProgramMeta(img.functions.size())
+    val pmNoReq = scopedProgramMeta(img.functions.size())
     pmNoReq.fnMeta[hIdx] = mkSimpleMeta(img, hIdx, hNoReq)
     pmNoReq.fnMeta[cIdx] = mkSimpleMeta(img, cIdx, cGood)
     s.rejectsErrors(
@@ -1237,7 +1251,7 @@ private fun regionsRecursiveGroups(s: Suite) {
     )
     s.rejectsErrors(
         "regions.recursive.requiresDeclaredBounds", "requires declared result bounds",
-        verifyImageRegions(img, programMetaFor(img, fi, mkSimpleMeta(img, fi, inferredSum)))
+        verifyImageRegions(img, scopedProgramMetaFor(img, fi, mkSimpleMeta(img, fi, inferredSum)))
     )
 
     // With explicit declared bound accepted:
@@ -1247,7 +1261,7 @@ private fun regionsRecursiveGroups(s: Suite) {
     )
     s.acceptsErrors(
         "regions.recursive.declaredBoundsOk",
-        verifyImageRegions(img, programMetaFor(img, fi, mkSimpleMeta(img, fi, declaredSum)))
+        verifyImageRegions(img, scopedProgramMetaFor(img, fi, mkSimpleMeta(img, fi, declaredSum)))
     )
 
     // Recursive lifetime-bearing write rejected:
@@ -1276,7 +1290,7 @@ private fun regionsRecursiveGroups(s: Suite) {
     )
     s.rejectsErrors(
         "regions.recursive.lifetimeWriteRejected", "cannot declare lifetime-bearing writes",
-        verifyImageRegions(imgw, programMetaFor(imgw, fiw, mkSimpleMeta(imgw, fiw, wSum)))
+        verifyImageRegions(imgw, scopedProgramMetaFor(imgw, fiw, mkSimpleMeta(imgw, fiw, wSum)))
     )
 }
 
@@ -1682,14 +1696,14 @@ private fun regionsAuditUnknownAliasCall(s: Suite) {
     val cGood =
         RegionSummary.inferredWithRequirements(cModes, ComponentOrigins.empty(), cWrites, cReqs)
 
-    val pmGood = emptyRegionProgramMeta(img.functions.size())
+    val pmGood = scopedProgramMeta(img.functions.size())
     pmGood.fnMeta[hIdx] = mkSimpleMeta(img, hIdx, hSum)
     pmGood.fnMeta[cIdx] = mkSimpleMeta(img, cIdx, cGood)
     s.acceptsErrors("regions.unknownAlias.knownWriteAndReqOk", verifyImageRegions(img, pmGood))
 
     // Caller missing requirement for known destination must STILL be rejected:
     val cNoReq = RegionSummary.inferred(cModes, ComponentOrigins.empty(), cWrites)
-    val pmNoReq = emptyRegionProgramMeta(img.functions.size())
+    val pmNoReq = scopedProgramMeta(img.functions.size())
     pmNoReq.fnMeta[hIdx] = mkSimpleMeta(img, hIdx, hSum)
     pmNoReq.fnMeta[cIdx] = mkSimpleMeta(img, cIdx, cNoReq)
     s.rejectsErrors(
@@ -2089,7 +2103,7 @@ private fun regionsAuditRecursionAndClosures(s: Suite) {
         verifyImageRegions(imgs, programMetaFor(imgs, fis, mkSimpleMeta(imgs, fis, scalarSum)))
     )
 
-    // Managed-ref recursion requires declared bounds:
+    // Managed-ref recursion needs none either:
     val mm = IrModule()
     addClass(mm, "Item", "")
     val fm = addBlock(addFun(mm, "recRef", "ref<Item>", "x:ref<Item>", "r:ref<Item>"), "entry")
@@ -2102,8 +2116,8 @@ private fun regionsAuditRecursionAndClosures(s: Suite) {
         ComponentOrigins.single(rootPath(), oneOrigin(Origin.input(0, rootPath()))),
         WriteMap.empty()
     )
-    s.rejectsErrors(
-        "regions.recursive.managedRefNeedsBounds", "requires declared result bounds",
+    s.acceptsErrors(
+        "regions.recursive.managedRefInferredOk",
         verifyImageRegions(imgm, programMetaFor(imgm, fim, mkSimpleMeta(imgm, fim, refInferred)))
     )
     val refDeclared = RegionSummary.declaredSummary(

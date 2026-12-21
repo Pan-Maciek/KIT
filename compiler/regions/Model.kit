@@ -33,13 +33,19 @@ enum class ScopeKind { Frame, Lexical }
 
 enum class EndpointKind { Dependency, Place }
 
+// Paths and sets are immutable, so their empty values are shared.
+private val rootRegionPath: RegionPath = RegionPath.of(ArrayList<Int>())
+private val emptyOriginSet: OriginSet = OriginSet.of(ArrayList<Origin>())
+private val emptyComponentOrigins: ComponentOrigins = ComponentOrigins.of(ArrayList<ComponentOriginEntry>())
+private val emptyPlaceSet: PlaceSet = PlaceSet.of(ArrayList<RegionPlace>())
+
 // A declared field-index path from a value root (`$`, no segments) through
 // aggregate fields (`.0`, `.0.1`, ...). Lexicographic order is canonical:
 // shorter prefixes sort before their children.
 class RegionPath {
     private val segments: ArrayList<Int>
 
-    constructor fun root(): RegionPath = RegionPath { segments = ArrayList<Int>() }
+    constructor fun root(): RegionPath = rootRegionPath
 
     constructor fun of(fields: List<Int>): RegionPath {
         val copy = ArrayList<Int>()
@@ -358,7 +364,7 @@ class Origin {
 class OriginSet {
     private val items: ArrayList<Origin>
 
-    constructor fun empty(): OriginSet = OriginSet { items = ArrayList<Origin>() }
+    constructor fun empty(): OriginSet = emptyOriginSet
 
     constructor fun of(origins: List<Origin>): OriginSet {
         val sorted = ArrayList<Origin>()
@@ -474,9 +480,7 @@ class ComponentOriginEntry(val path: RegionPath, val origins: OriginSet) {
 class ComponentOrigins {
     private val items: ArrayList<ComponentOriginEntry>
 
-    constructor fun empty(): ComponentOrigins = ComponentOrigins {
-        items = ArrayList<ComponentOriginEntry>()
-    }
+    constructor fun empty(): ComponentOrigins = emptyComponentOrigins
 
     constructor fun of(entries: List<ComponentOriginEntry>): ComponentOrigins {
         val sorted = ArrayList<ComponentOriginEntry>()
@@ -650,7 +654,7 @@ class ComponentOrigins {
 class PlaceSet {
     private val items: ArrayList<RegionPlace>
 
-    constructor fun empty(): PlaceSet = PlaceSet { items = ArrayList<RegionPlace>() }
+    constructor fun empty(): PlaceSet = emptyPlaceSet
 
     constructor fun of(places: List<RegionPlace>): PlaceSet {
         val sorted = ArrayList<RegionPlace>()

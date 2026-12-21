@@ -67,6 +67,12 @@ classes, cleanup actions and region arguments. Update Kit and native primary-rec
 and flag masks together. Native loaders may skip the section payload as they do for Effects.
 Kit readers enforce its presence and Kit verification enforces its meaning.
 
+**M2 status.** Parts carry no records; the final link infers them for the whole program, so the
+import expectations of §2.2 are deferred to M5. The producer is the verifier's own dataflow in an
+inference mode. Only values whose type can carry a lexical borrow (byref or scoped, not ordinary
+managed or generic values) have outlives obligations, need bounds in recursive groups, or are
+rejected for unbounded writes and opaque provenance.
+
 ### 2.2 Parts and identity
 
 Use the linker's function identity plus defining module and canonical open signature

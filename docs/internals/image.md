@@ -1,6 +1,7 @@
 # kit module images and self-contained executables
 
-The current format version is **35** for every image and executable footer. Both readers reject
+The current format version is **36** for every image and executable footer (readers also accept 35
+until the bootstrap seed writes 36). Both readers reject
 any other version. Version 1 is reserved for the stable language. When the layout changes, rebuild
 images and regenerate the bootstrap seed. Version 35 drops the name from type parameter
 references. Rebuild version 34 images and any `.klib` bundles containing them.
@@ -43,7 +44,7 @@ All integers are little-endian. The image starts with a 32-byte header:
 | offset | type | field |
 |---|---|---|
 | 0 | `u8[8]` | magic `"KITIMG\0\0"` |
-| 8 | `u32` | format version (`kFormatVersion`, currently 35) |
+| 8 | `u32` | format version (`kFormatVersion`, currently 36) |
 | 12 | `u32` | flags: bit 0 = module part (below); other bits must be 0 |
 | 16 | `u32` | section count |
 | 20 | `u32` | reserved (must be 0) |
@@ -233,8 +234,10 @@ emission use the recomputed masks. An absent section conveys no guarantees.
 Linking and executable pruning discard the old table and recompute it before emission.
 The native loader skips this extension.
 
-**Regions (kind 12)** — version 36 only. Both readers accept versions 35 and 36, and a decoded image
-re-encodes in its own version, but *compilation still writes 35 and nothing emits region metadata yet*.
+**Regions (kind 12)** — version 36 only; a decoded version 35 image re-encodes as version 35.
+Module parts carry no records. The final image link infers them
+([`inferImageRegions`](../../compiler/verify/VerifyRegions.kit)): one frame scope per function that
+needs a record, and the summary its body implies.
 Design: [scoped types S1/S2 plan](../design/scoped-types-s1-s2-plan.md) §2–3. It carries the lexical-scope
 evidence and function summaries that the [region verifier](../../compiler/verify/VerifyRegions.kit) checks.
 Version 36 images and parts contain it **exactly once**, even when no function needs it (then

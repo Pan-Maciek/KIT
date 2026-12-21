@@ -1069,7 +1069,7 @@ private fun decodeImage(bytes: ReadOnlyArray<UByte>, verifyChecksum: Boolean): I
 
     if (!isReadableFormatVersion(version)) {
         return ImageError(
-            "unsupported image format version $version (this kit reads versions $kFormatVersion and $kFormatVersionRegions)"
+            "unsupported image format version $version (this kit reads versions $kFormatVersionLegacy and $kFormatVersion)"
         )
     }
     val checksumOk = checksum == Fnv1a64.hashZeroed(bytes, kChecksumAt, kChecksumAt + 8)

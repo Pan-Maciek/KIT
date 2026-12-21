@@ -16,14 +16,15 @@
 
 namespace kit::image {
 
-// Positional type parameters in version 35. Reserve version 1 for the stable format.
-inline constexpr uint32_t kFormatVersion = 35;
-// Version 36 adds a kind byte to every Structs record, the `HasRegions` function flag and the
-// Regions section (kind 12, skipped here: only the Kit reader and verifier interpret it).
-// Both versions load; the compiler still writes kFormatVersion.
+// The version the compiler writes. Reserve version 1 for the stable format. Version 36 added a
+// kind byte to every Structs record, the `HasRegions` function flag and the Regions section
+// (kind 12, skipped here: only the Kit reader and verifier interpret it).
+inline constexpr uint32_t kFormatVersion = 36;
 inline constexpr uint32_t kFormatVersionRegions = 36;
+// TODO: remove version 35 once the promoted bootstrap seed writes version 36.
+inline constexpr uint32_t kFormatVersionLegacy = 35;
 inline constexpr bool is_readable_version(uint32_t version) {
-  return version == kFormatVersion || version == kFormatVersionRegions;
+  return version == kFormatVersion || version == kFormatVersionLegacy;
 }
 inline constexpr char kMagic[8] = {'K', 'I', 'T', 'I', 'M', 'G', '\0', '\0'};
 inline constexpr std::size_t kHeaderSize = 32;

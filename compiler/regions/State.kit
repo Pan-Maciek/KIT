@@ -79,12 +79,18 @@ class ValidityEntry(val path: RegionPath, val validity: DefiniteValidity) {
     override fun toString(): String = render()
 }
 
+// The collections here are immutable, so their commonest values are shared.
+private val emptyValidityMap: ValidityMap = ValidityMap.of(ArrayList<ValidityEntry>())
+private val emptyValueState: ValueState = ValueState.of(ComponentOrigins.empty(), ValidityMap.empty())
+private val independentValueState: ValueState =
+    ValueState.of(ComponentOrigins.empty(), ValidityMap.empty().initialize(RegionPath.root()))
+
 // Canonical component validity map. Missing paths are uninitialized; explicit
 // uninitialized entries are omitted so equality is canonical.
 class ValidityMap {
     private val items: ArrayList<ValidityEntry>
 
-    constructor fun empty(): ValidityMap = ValidityMap { items = ArrayList<ValidityEntry>() }
+    constructor fun empty(): ValidityMap = emptyValidityMap
 
     constructor fun of(entries: List<ValidityEntry>): ValidityMap {
         val sorted = ArrayList<ValidityEntry>()
@@ -144,6 +150,7 @@ class ValidityMap {
     // Join: intersection of definite validity and union of may-poison. A path
     // valid on one side and missing on the other is not definitely valid.
     fun join(other: ValidityMap): ValidityMap {
+        if (this == other) return this
         val paths = ArrayList<RegionPath>()
         for (item in items) paths.add(item.path)
         for (item in other.items) paths.add(item.path)
@@ -189,24 +196,21 @@ class ValueState {
     val origins: ComponentOrigins
     val validity: ValidityMap
 
-    constructor fun empty(): ValueState = ValueState {
-        origins = ComponentOrigins.empty(),
-        validity = ValidityMap.empty()
-    }
+    constructor fun empty(): ValueState = emptyValueState
 
     constructor fun of(
         originMap: ComponentOrigins, validityMap: ValidityMap
     ): ValueState = ValueState { origins = originMap, validity = validityMap }
 
     // Convenience for an independent initialized scalar root.
-    constructor fun independent(): ValueState =
-        ValueState.of(ComponentOrigins.empty(), ValidityMap.empty().initialize(RegionPath.root()))
+    constructor fun independent(): ValueState = independentValueState
 
     fun readable(path: RegionPath): Boolean = validity.readAllowed(path)
 
     // May-origins union and definite validity intersection.
     fun join(other: ValueState): ValueState =
-        ValueState.of(origins.join(other.origins), validity.join(other.validity))
+        if (this == other) this
+        else ValueState.of(origins.join(other.origins), validity.join(other.validity))
 
     // Overwrite the component at `path` strongly: replace its origins, drop
     // descendants in both maps, and mark it valid (clearing poison).
@@ -343,6 +347,7 @@ class RegionState {
     }
 
     fun join(other: RegionState): RegionState {
+        if (this == other) return this
         val places = ArrayList<RegionPlace>()
         for (item in items) places.add(item.place)
         for (item in other.items) places.add(item.place)

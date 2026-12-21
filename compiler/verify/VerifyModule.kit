@@ -17,6 +17,19 @@ internal fun verifyImageContext(index: ImageIndex): VerifyContext {
     return vc
 }
 
+// Like `verifyImageContext`, for a freshly linked program: a version 36 image without region
+// records gets them inferred, which changes the image.
+internal fun verifyLinkedImageContext(index: ImageIndex): VerifyContext {
+    val img = index.img
+    if (img.version < kFormatVersionRegions || (img.flags and kFlagPart) != 0u || hasRegionRecords(img)) {
+        return verifyImageContext(index)
+    }
+    val vc = VerifyContext(img, index)
+    verifyImageInto(vc)
+    if (vc.errors.isEmpty()) inferImageRegions(vc)
+    return vc
+}
+
 internal fun verifyImageInto(vc: VerifyContext) {
     val img = vc.img
     val index = vc.index

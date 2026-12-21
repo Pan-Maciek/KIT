@@ -820,7 +820,7 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
   uint64_t checksum = h.u64();
   if (!is_readable_version(version))
     return std::unexpected(std::format("unsupported image format version {} (this kit reads versions {} and {})",
-                                       version, kFormatVersion, kFormatVersionRegions));
+                                       version, kFormatVersionLegacy, kFormatVersion));
   if (options.verify_checksum && checksum != image_checksum(bytes))
     return std::unexpected("corrupt image: checksum mismatch");
   if ((flags & ~kFlagPart) != 0 || reserved != 0) return std::unexpected("corrupt image: unknown header flags");

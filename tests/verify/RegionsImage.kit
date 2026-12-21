@@ -293,14 +293,14 @@ private fun regionsImageVersions(s: Suite) {
     val bytes36 = encodeImage(riVersion36(img, riAliasStoreMetas(img)))
 
     // A version 35 image has no Regions section; a version 36 one must have it.
-    val as35 = riPatchVersion(bytes36, 35)
-    s.rejectsLoad("regions.image.v35WithRegions", "regions section in a version 35 image", as35)
+    s.rejectsLoad("regions.image.v35WithRegions", "regions section in a version 35 image", riPatchVersion(bytes36, 35))
 
     val m = IrModule()
     riStructP(m)
     val g = addBlock(addFun(m, "g", "void", "", ""), "entry")
     g.add(retVoid())
-    val bytes35 = encodeImage(m)
+    val current = try! readImage(encodeImage(m))
+    val bytes35 = encodeImage(riAsVersion35(current))
     s.rejectsLoad("regions.image.v36MissingRegions", "missing section kind 12", riPatchVersion(bytes35, 36))
     s.rejectsLoad("regions.image.unknownVersion", "unsupported image format version 37", riPatchVersion(bytes35, 37))
 
@@ -321,9 +321,15 @@ private fun regionsImageVersions(s: Suite) {
     s.acceptsErrors("regions.image.linkedVerifies", verifyImage(linked))
     val mixed = ArrayList<ImgImage>()
     mixed.add(partA)
-    mixed.add(try! readImage(encodeImagePart(m)))
+    mixed.add(riAsVersion35(try! readImage(encodeImagePart(m))))
     s.rejectsLink("regions.image.mixedVersions", "cannot link image format versions", mixed)
 }
+
+private fun riAsVersion35(img: ImgImage): ImgImage =
+    ImgImage(
+        35u, img.flags, 0uL, true, ArrayList<ImgSectionEntry>(), ArrayList<String>(), ArrayList<IrType>(),
+        ArrayList<ImgMethodRef>(), img.modules, img.globals, img.entry, img.classes, img.structs, img.functions
+    )
 
 // The same image with another version number in its header (the checksum is not recomputed,
 // so it must be read without checking it).
@@ -412,7 +418,31 @@ private fun regionsImageTupleMerge(s: Suite) {
     s.rejectsLink("regions.image.tupleMetaConflict", "duplicate function 'helper'", differing)
 }
 
+// A linked program without records gets them inferred; the stored result then verifies as it is.
+private fun regionsImageInference(s: Suite) {
+    val img = riAliasStoreImage()
+    s.acceptsErrors("regions.infer.linked", verifyLinkedImageContext(buildImageIndex(img)).errors)
+    val stored = try! readImage(encodeImage(img))
+    val errs = verifyImage(stored)
+    val setIdx = riFn(stored, "set")
+    val fm = stored.regions!!.fnMeta[setIdx]
+    if (fm == null) errs.add("no record was inferred for 'set'")
+    else if (fm.summary.writes.isEmpty()) errs.add("the write through the parameter is missing")
+    s.acceptsErrors("regions.infer.roundTrip", errs)
+
+    // A recursive method reaches a fixed point without declared bounds.
+    val m = IrModule()
+    riStructP(m)
+    val g = addBlock(addFun(m, "walk", "void", "p:byref<struct<P>>", ""), "entry")
+    g.add(call("", "walk", "byref<struct<P>>", "p"))
+    g.add(retVoid())
+    val rec = riLink(m)
+    s.acceptsErrors("regions.infer.recursive", verifyLinkedImageContext(buildImageIndex(rec)).errors)
+    s.acceptsErrors("regions.infer.recursiveStored", verifyImage(try! readImage(encodeImage(rec))))
+}
+
 fun runRegionsImage(s: Suite) {
+    regionsImageInference(s)
     regionsImageTupleMerge(s)
     regionsImageRoundTrip(s)
     regionsImageRichRoundTrip(s)

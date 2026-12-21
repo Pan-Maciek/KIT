@@ -59,7 +59,7 @@ fun verifyAndSummarize(img: ImgImage): ArrayList<String> = verifyAndSummarize(bu
 internal fun verifyAndSummarize(index: ImageIndex): ArrayList<String> = verifyEffects(index, true)
 
 private fun verifyEffects(index: ImageIndex, summarize: Boolean): ArrayList<String> {
-    val vc = verifyImageContext(index)
+    val vc = if (summarize) verifyLinkedImageContext(index) else verifyImageContext(index)
     summarizeEffects(index.img, index, vc.errors, summarize)
     return vc.errors
 }

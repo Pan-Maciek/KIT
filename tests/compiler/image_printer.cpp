@@ -521,16 +521,16 @@ TEST(image_printer_flags_and_golden) {
 
   // Full default output includes header, sections, classes, globals, and functions.
   const std::string full = run_dump(bytes);
-  CHECK(contains(full, "header: version 35, flags 0 (program)"));
-  CHECK(contains(full, "sections (9):"));
+  CHECK(contains(full, "header: version 36, flags 0 (program)"));
+  CHECK(contains(full, "sections (10):"));
   CHECK(contains(full, "class Box"));
   CHECK(contains(full, "fun addOne("));
   CHECK(contains(full, "fun main("));
 
   // `-s` prints summary only.
   const std::string summary = run_dump(bytes, false, false, true);
-  CHECK(contains(summary, "header: version 35, flags 0 (program)"));
-  CHECK(contains(summary, "sections (9):"));
+  CHECK(contains(summary, "header: version 36, flags 0 (program)"));
+  CHECK(contains(summary, "sections (10):"));
   CHECK(contains(summary, "Effects "));
   CHECK(summary.find("Strings (") == std::string::npos);
   CHECK(summary.find("fun main(") == std::string::npos);

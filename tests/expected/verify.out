@@ -985,8 +985,8 @@ function 'badModes': receiver mode is only valid on parameter 0, got parameter 1
 function 'ownerInvalidated': result $: opaque provenance opaque
 == regions.recursive.ordinaryScalarOk
 ok
-== regions.recursive.managedRefNeedsBounds
-function 'recRef': recursive function 'recRef' with scoped/byref result requires declared result bounds
+== regions.recursive.managedRefInferredOk
+ok
 == regions.recursive.managedRefDeclaredOk
 ok
 == regions.closures.scopedCaptureRejected
@@ -1020,6 +1020,14 @@ function 'capRetByref': a function cannot return a byref
 function 'badMeta': block[1] has out-of-range scope 9
 == regions.storage.handlerExRegInactive
 function 'badMeta': handler 0 exception register %ex belongs to inactive storage scope 1 in scope 0
+== regions.infer.linked
+ok
+== regions.infer.roundTrip
+ok
+== regions.infer.recursive
+ok
+== regions.infer.recursiveStored
+ok
 == regions.image.tupleMerge
 ok
 == regions.image.tupleMetaConflict

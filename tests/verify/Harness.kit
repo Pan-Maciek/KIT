@@ -107,7 +107,7 @@ fun verifyModule(m: IrModule): ArrayList<String> {
             return errs
         }
     }
-    return verifyImage(img)
+    return verifyLinkedImageContext(buildImageIndex(img)).errors
 }
 
 // The decoded image of a module, to be altered for rejectsImage.
