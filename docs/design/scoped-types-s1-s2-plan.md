@@ -12,7 +12,8 @@ lowered representation can be checked**.
 structs first. `ref` parameters and borrowed views (§4.2) are postponed; `ref` stays parsed and
 rejected. Lifetime requirements between parameters are inferred, so §4.3's `contract` blocks and
 `requires` predicates are not planned. The milestones below still describe the earlier order and
-need replanning around scoped classes, including whether arenas may hold managed references.
+need replanning around scoped classes. Decided: arenas hold no managed references, as in
+[allocators](allocators.md#native-storage-rules).
 
 ## 1. Scope and ownership
 
