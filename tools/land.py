@@ -160,14 +160,32 @@ def landing_lock(directory: Path):
         yield
 
 
-def move_main() -> None:
-    """Fast-forwards main to HEAD, in the worktree that has it checked out if there is one."""
-    old, new = git("rev-parse", MAIN), git("rev-parse", "HEAD")
-    checkout = None
+def main_checkout() -> Path | None:
+    """The worktree that has main checked out, if any."""
     for entry in git("worktree", "list", "--porcelain").split("\n\n"):
         lines = entry.splitlines()
         if f"branch refs/heads/{MAIN}" in lines:
-            checkout = Path(lines[0].removeprefix("worktree "))
+            return Path(lines[0].removeprefix("worktree "))
+    return None
+
+
+def require_free_checkout(paths: list[str]) -> None:
+    """Git refuses to move main over uncommitted edits to the files that change; they are someone's work."""
+    checkout = main_checkout()
+    if checkout is None:
+        return
+    edited = git("diff", "--name-only", "--no-renames", "-z", "HEAD", cwd=checkout).split("\0")
+    new = git("ls-files", "--others", "--exclude-standard", "-z", cwd=checkout).split("\0")
+    busy = sorted({*edited, *new} & set(paths))
+    if busy:
+        raise Stop(f"{checkout} has uncommitted changes to files of this landing: {', '.join(busy)}\n"
+                   f"They belong to whoever works there. Land after they are committed; --test-only works meanwhile.")
+
+
+def move_main() -> None:
+    """Fast-forwards main to HEAD, in the worktree that has it checked out if there is one."""
+    old, new = git("rev-parse", MAIN), git("rev-parse", "HEAD")
+    checkout = main_checkout()
     if checkout is None:
         git("update-ref", "-m", "land", f"refs/heads/{MAIN}", new, old)
     else:
@@ -222,7 +240,10 @@ def land(options: argparse.Namespace) -> None:
     say(f"suites: {', '.join(suites) or 'none'}")
     if options.dry_run:
         return
-    require_approval(table, [p for paths in areas.values() for p in paths], options.approved)
+    changes = [p for paths in areas.values() for p in paths]
+    require_approval(table, changes, options.approved)
+    if not options.test_only:
+        require_free_checkout(changes)
 
     def test() -> None:
         check_docs()

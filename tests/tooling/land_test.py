@@ -95,6 +95,15 @@ def check(sandbox: Sandbox) -> None:
     assert code == 0 and sandbox.landed() and (main / "a" / "inner" / "x").is_file(), out
     assert "^(a_.*|b_.*)$" in sandbox.runs.read_text()
 
+    # Someone's uncommitted work in the main checkout is reported before the tests, and only if it overlaps.
+    sandbox.commit(work, "a/one", "mine\n")
+    (main / "a" / "one").write_text("theirs\n")
+    code, out = sandbox.land()
+    assert code == 1 and "files of this landing: a/one" in out and sandbox.runs.read_text() == "", out
+    assert (main / "a" / "one").read_text() == "theirs\n"
+    sandbox.git(work, "reset", "--hard", "main")
+    sandbox.git(main, "checkout", "a/one")
+
     # A pass is reused after main changed other areas, but not after it changed the same one.
     sandbox.commit(work, "b/two")
     assert sandbox.land("--test-only")[0] == 0 and not sandbox.landed()
