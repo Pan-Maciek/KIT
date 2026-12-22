@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # The compiler daemon (compiler/daemon/): with KIT_DAEMON=1 every answer equals the direct one, no
-# answer is stale, and any daemon failure falls back. Usage: daemon.sh KIT SOURCE_DIR
+# answer is stale, and any daemon failure falls back.
+# Usage: daemon.sh KIT SOURCE_DIR answers|projects|changes|failures (independent parts, to run in parallel)
 set -u
 kit_bin=$1
 source_dir=$2
+part=$3
 unset KIT_DAEMON KIT_DAEMON_DEBUG KIT_GC_STRESS KIT_LOG KIT_JIT_DUMP
 # Short, since socket paths are.
 work=$(mktemp -d /tmp/kit-daemon-test.XXXXXX) || exit 1
@@ -31,19 +33,21 @@ pids() { pgrep -f "daemon serve $dir " 2>/dev/null; }
 running() { pids | wc -l; }
 loads() { "$kit" daemon status --json | grep -o '"loads":[0-9]*' | cut -d: -f2; }
 
-# Runs a command both ways and compares stdout, stderr and status.
+# Runs a command both ways and compares stdout, stderr and status. `answered` tells whether a daemon answered.
 same() {
   off "$@" >"$work/o1" 2>"$work/e1"; s1=$?
-  on "$@" >"$work/o2" 2>"$work/e2"; s2=$?
-  [ $s1 = $s2 ] || fail "status of '$*': direct $s1, daemon $s2: $(cat "$work/e2")"
+  KIT_DAEMON_DEBUG=1 on "$@" >"$work/o2" 2>"$work/e3"; s2=$?
+  answered=0
+  grep -q "^kit daemon: answered by the daemon$" "$work/e3" && answered=1
+  grep -v "^kit daemon: " "$work/e3" >"$work/e2"
+  [ $s1 = $s2 ] || fail "status of '$*': direct $s1, daemon $s2: $(cat "$work/e3")"
   cmp -s "$work/o1" "$work/o2" || fail "stdout of '$*': $(diff "$work/o1" "$work/o2")"
   cmp -s "$work/e1" "$work/e2" || fail "stderr of '$*': $(diff "$work/e1" "$work/e2")"
 }
 # The same, and the daemon really answered.
 served() {
   same "$@"
-  KIT_DAEMON_DEBUG=1 on "$@" >/dev/null 2>"$work/e3"
-  grep -q "answered by the daemon" "$work/e3" || fail "'$*' was not answered by the daemon: $(cat "$work/e3")"
+  [ $answered = 1 ] || fail "'$*' was not answered by the daemon: $(cat "$work/e3")"
 }
 
 make_project() {  # make_project DIR NAME
@@ -89,6 +93,7 @@ p="$work/app"
 make_project "$p" demo
 cd "$p" || exit 1
 
+test_answers() {
 # Without the variable nothing starts.
 off query symbols >/dev/null || fail "direct query"
 [ "$(running)" = 0 ] || fail "a daemon started without KIT_DAEMON=1"
@@ -106,6 +111,13 @@ for command in "query symbols" "query symbols --json" "query symbols Sq" "query 
 done
 # Usage errors never reach the daemon.
 same query def
+[ $answered = 0 ] || fail "a usage error reached the daemon"
+# Forced colors, for errors and results alike.
+export CLICOLOR_FORCE=1
+served query def Square
+served query def nothing
+served refactor rename Square Box --diff
+unset CLICOLOR_FORCE
 [ "$(running)" = 1 ] || fail "expected one daemon, got $(running)"
 
 # The snapshot is reused while nothing changes.
@@ -126,7 +138,49 @@ served query symbols --path Main.kit
 served todos
 served query symbols --path ../lib
 cd "$p" || exit 1
+}
 
+test_projects() {
+# --- refactorings write exactly what a direct run writes, once ---
+cp -r "$p" "$work/direct"
+(cd "$work/direct" && off refactor rename Square Box) >"$work/o1" 2>"$work/e1"; s1=$?
+on refactor rename Square Box >"$work/o2" 2>"$work/e2"; s2=$?
+[ $s1 = 0 ] && [ $s2 = 0 ] || fail "rename: $s1 $s2 $(cat "$work/e2")"
+cmp -s "$work/o1" "$work/o2" || fail "rename output: $(diff "$work/o1" "$work/o2")"
+diff -r "$p" "$work/direct" >/dev/null || fail "rename wrote other files"
+grep -q "class Box" src/Main.kit || fail "rename did not apply"
+served query def Box
+
+# --- two roots are never mixed ---
+q="$work/other"
+make_project "$q" second
+served query def Box
+cd "$q" || exit 1
+served query def secondTotal
+served query symbols
+[ "$(running)" -ge 2 ] || fail "expected a daemon per root"
+# A path into the other project goes to its daemon.
+served query symbols --path "$p"
+cd "$p" || exit 1
+served query def secondTotal
+
+# --- concurrent clients ---
+for i in 1 2 3 4; do on query symbols >"$work/c$i" 2>&1 & done
+wait
+off query symbols >"$work/o1"
+for i in 1 2 3 4; do cmp -s "$work/o1" "$work/c$i" || fail "concurrent client $i: $(head -5 "$work/c$i")"; done
+# Two clients that start the daemon at once end up with one.
+"$kit" daemon stop --all >/dev/null || fail "stop --all"
+[ "$(running)" = 0 ] || fail "stop --all left a daemon"
+on query symbols >"$work/c1" 2>&1 &
+on query symbols >"$work/c2" 2>&1 &
+wait
+cmp -s "$work/o1" "$work/c1" && cmp -s "$work/o1" "$work/c2" || fail "clients racing to start"
+sleep 0.5
+[ "$(running)" = 1 ] || fail "racing clients left $(running) daemons"
+}
+
+test_changes() {
 # --- changes are noticed ---
 on query def demoTotal >/dev/null || fail "query"
 sed -i 's/var sum = 0/var sum = 1/; s/fun demoTotal/fun demoSum/; s/println(demoTotal/println(demoSum/' src/Main.kit
@@ -172,46 +226,11 @@ served query def brandNewStdFunction
 printf '\nfun brandNewStdFunction(): Int = 7\n' >>"$repo/std/kit/core/Math.kit"
 served query def brandNewStdFunction
 cd "$p" || exit 1
+}
 
-# --- refactorings write exactly what a direct run writes, once ---
-cp -r "$p" "$work/direct"
-(cd "$work/direct" && off refactor rename Square Box) >"$work/o1" 2>"$work/e1"; s1=$?
-on refactor rename Square Box >"$work/o2" 2>"$work/e2"; s2=$?
-[ $s1 = 0 ] && [ $s2 = 0 ] || fail "rename: $s1 $s2 $(cat "$work/e2")"
-cmp -s "$work/o1" "$work/o2" || fail "rename output: $(diff "$work/o1" "$work/o2")"
-diff -r "$p" "$work/direct" >/dev/null || fail "rename wrote other files"
-grep -q "class Box" src/Main.kit || fail "rename did not apply"
-served query def Box
-
-# --- two roots are never mixed ---
-q="$work/other"
-make_project "$q" second
-served query def Box
-cd "$q" || exit 1
-served query def secondTotal
-served query symbols
-[ "$(running)" -ge 2 ] || fail "expected a daemon per root"
-# A path into the other project goes to its daemon.
-served query symbols --path "$p"
-cd "$p" || exit 1
-served query def secondTotal
-
-# --- concurrent clients ---
-for i in 1 2 3 4; do on query symbols >"$work/c$i" 2>&1 & done
-wait
-off query symbols >"$work/o1"
-for i in 1 2 3 4; do cmp -s "$work/o1" "$work/c$i" || fail "concurrent client $i: $(head -5 "$work/c$i")"; done
-# Two clients that start the daemon at once end up with one.
-"$kit" daemon stop --all >/dev/null || fail "stop --all"
-[ "$(running)" = 0 ] || fail "stop --all left a daemon"
-on query symbols >"$work/c1" 2>&1 &
-on query symbols >"$work/c2" 2>&1 &
-wait
-cmp -s "$work/o1" "$work/c1" && cmp -s "$work/o1" "$work/c2" || fail "clients racing to start"
-sleep 0.5
-[ "$(running)" = 1 ] || fail "racing clients left $(running) daemons"
-
+test_failures() {
 # --- failures fall back ---
+served query symbols
 daemon=$(pids)
 kill -STOP "$daemon"
 KIT_DAEMON_BUSY_MS=500 KIT_DAEMON_DEBUG=1 on query symbols >"$work/o2" 2>"$work/e2" || fail "hung daemon: status"
@@ -231,7 +250,7 @@ served query symbols
 # A hung daemon never leaves a refactoring applied twice.
 daemon=$(pids)
 kill -STOP "$daemon"
-KIT_DAEMON_BUSY_MS=500 on refactor rename Box Crate >/dev/null || fail "rename with a hung daemon"
+KIT_DAEMON_BUSY_MS=500 on refactor rename Square Crate >/dev/null || fail "rename with a hung daemon"
 kill -CONT "$daemon"
 sleep 1
 grep -q "class Crate" src/Main.kit || fail "fallback rename did not apply"
@@ -250,6 +269,8 @@ KIT_DAEMON_IDLE_MS=700 on query symbols >/dev/null || fail "query"
 for i in $(seq 100); do [ "$(running)" = 0 ] && break; sleep 0.1; done
 [ "$(running)" = 0 ] || fail "no exit when idle"
 # The project root disappears.
+q="$work/other"
+make_project "$q" second
 cp -r "$q" "$work/gone"
 (cd "$work/gone" && on query symbols >/dev/null) || fail "query"
 rm -rf "$work/gone"
@@ -289,4 +310,10 @@ grep -q "answered by the daemon" "$work/e2" || fail "no eviction: $(cat "$work/e
 [ "$(running)" = 1 ] || fail "over the cap after eviction: $(running)"
 "$kit" daemon stop --all >/dev/null
 [ "$(running)" = 0 ] || fail "a daemon remains"
+}
+
+case $part in
+  answers|projects|changes|failures) "test_$part" ;;
+  *) fail "unknown part '$part'" ;;
+esac
 echo "daemon: ok"

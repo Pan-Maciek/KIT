@@ -534,7 +534,7 @@ Design: [developer tooling](design/tooling.md).
   read) must be part of `SemInputs.fingerprint` or `daemonProjectFingerprint`, or a warm daemon answers from stale
   data; environment that changes output belongs in `daemonBypassed`. A command that writes files must write them in
   the client: the child only returns the plan (`rfEncode` in `QueryCommand.kit`), so falling back is always safe.
-  Raise `kDaemonProtocol` when messages change. Test: `ctest --test-dir build -R '^compiler_daemon$'`
+  Raise `kDaemonProtocol` when messages change. Test: `ctest --test-dir build -R '^compiler_daemon'`
   ([daemon.sh](../tests/tooling/daemon.sh)).
 - **TODOs.** `TODO()` / `TODO(reason)` are plain std functions in [Panic.kit](../std/kit/core/Panic.kit) returning
   `Nothing`. `kit todos` (`runTodos`, `todosOutcome` in [QueryCommand.kit](../compiler/cli/QueryCommand.kit)) lists the

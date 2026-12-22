@@ -273,7 +273,7 @@ set_tests_properties(example_linked_list_oom PROPERTIES PASS_REGULAR_EXPRESSION 
 # IR verifier rejection tests (tests/verify/): Kit programs run against the compiler's
 # own sources; their output, every case with its errors, must match the snapshot.
 file(GLOB_RECURSE KIT_VERIFY_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/compiler/*.kit)
-list(FILTER KIT_VERIFY_SOURCES EXCLUDE REGEX "/compiler/(entry|cli|lsp|project)/")
+list(FILTER KIT_VERIFY_SOURCES EXCLUDE REGEX "/compiler/(entry|cli|daemon|lsp|project)/")
 list(SORT KIT_VERIFY_SOURCES)
 file(GLOB KIT_VERIFY_TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/verify/*.kit)
 list(SORT KIT_VERIFY_TESTS)
@@ -570,8 +570,10 @@ add_test(NAME self_host_bootstrap
 # Slow, and the sanitizer tree skips it (tools/check.sh); the Debug tree covers it.
 set_tests_properties(self_host_bootstrap PROPERTIES LABELS bootstrap)
 
-add_test(NAME compiler_daemon
-  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/tooling/daemon.sh ${KIT_BIN} ${CMAKE_CURRENT_SOURCE_DIR})
+foreach(part answers projects changes failures)
+  add_test(NAME compiler_daemon_${part}
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/tooling/daemon.sh ${KIT_BIN} ${CMAKE_CURRENT_SOURCE_DIR} ${part})
+endforeach()
 add_test(NAME unified_cli
   COMMAND ${CMAKE_COMMAND} -DKITRT=$<TARGET_FILE:kitrt> -DKITC_IMAGE=${KIT_IMAGE}
     -DSTD_KIMG=${STD_IMAGE} -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}
