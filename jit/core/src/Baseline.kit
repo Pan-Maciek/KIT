@@ -43,9 +43,13 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     val params = input.int()
     val frameSlots = input.int()
     val framed = input.int() != 0
+    val shared = input.int() != 0
     val blockCount = input.int()
     val blocks = ScopedArray<Int>(blockCount) { asm.label().id }
-    using val body = BodyState(blocks, framed, frameSlots, 0, 0, ScopedArray<Int>(kRecord * 4), 0)
+    using val body = BodyState(
+        blocks, framed, frameSlots, 0, 0, ScopedArray<Int>(kRecord * 4), 0,
+        shared, layout.frameBody, layout.framePool, ScopedArray<Int>(12), 0, shared && !framed
+    )
 
     val overflow = asm.label()
     val hot = asm.label()
@@ -78,7 +82,11 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     raiseOverflow(layout)
     if (framed) callHot(layout, hot, resume)
     emitDeferred(layout)
-    return CompiledBody(id, asm.finish(), asm.relocations())
+    val pool = ArrayList<PoolSlot>()
+    for (at in 0..<body.poolSize step 3) {
+        pool.add(PoolSlot(body.pool[at].toByte() as RelocKind, body.pool[at + 1], body.pool[at + 2]))
+    }
+    return CompiledBody(id, asm.finish(), asm.relocations(), pool)
 }
 
 private fun isCall(op: Op): Boolean =

@@ -1,6 +1,6 @@
 # Frames and calls in the Kit JIT
 
-Status: agreed, being implemented in the stages below. Stages 1 to 3 are done. It extends the baseline compiler described in
+Status: agreed, being implemented in the stages below. Stages 1 to 4 are done. It extends the baseline compiler described in
 [jit-porting.md](../internals/jit-porting.md#the-kit-jit-so-far), which before stage 1 compiled only
 bodies that need no frame.
 
@@ -125,6 +125,11 @@ Generic code is shared between instantiations, so it holds no address of its own
 - one function that materializes a runtime address, emitting either a relocated immediate or a pool
   load. Every template that uses `movReloc` moves to it in stage 1, before there is a second case;
 - the pool slot list in the code sent back.
+
+The host says whether a body's code is shared, so `KIT_SHARE=0` holds for both compilers. Both share by
+the same rule (equal bytes and pool slots), so a Kit template may put a constant that differs between
+instantiations in the code, such as a field offset: that only keeps the code from being shared. An address
+of the body's own must come from the pool; the host rejects shared code that relocates one.
 
 ## Stages
 

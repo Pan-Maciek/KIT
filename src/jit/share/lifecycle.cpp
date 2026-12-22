@@ -580,7 +580,7 @@ uint64_t JitImpl::reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint3
   jit_fatal("unknown relocation");
 }
 
-std::vector<uint8_t> JitImpl::precompile(std::unordered_map<uint32_t, CodeBlock> overrides) {
+std::vector<uint8_t> JitImpl::precompile(std::unordered_map<uint32_t, Replacement> overrides) {
   const std::vector<uint8_t> scanned = vm.load_reachable();
   precompiling = true;
   CodeSection out;
@@ -591,21 +591,21 @@ std::vector<uint8_t> JitImpl::precompile(std::unordered_map<uint32_t, CodeBlock>
     c.args.reserve(b.inst.size());
     for (Type t : b.inst) c.args.push_back(element_spelling(t));
     if (!scanned[id] || b.fn->is_extern() || b.fn->blocks.empty()) continue;
-    if (auto it = overrides.find(static_cast<uint32_t>(id)); it != overrides.end()) {
-      if (shares(b) || !b.fn->handlers.empty()) jit_fatal(std::format("cannot replace the code of '{}'", b.fn->name));
-      c.block = static_cast<uint32_t>(out.blocks.size());
-      out.blocks.push_back(std::move(it->second));
-      overrides.erase(it);
-      continue;
-    }
     CodeBlock block;
     const bool share = shares(b);
-    jit_backend::BodyImage image = backend->compile_body(*this, b, 0, nullptr, share, false);
-    if (image.failed) jit_fatal(std::format("cannot compile '{}'", b.fn->name));
-    block.code = std::move(image.code);
-    block.relocs = std::move(image.relocs);
-    c.slots = std::move(image.slots);
-    for (const ExceptionHandler& h : b.fn->handlers) block.handlers.push_back(image.block_offsets[h.handler_block]);
+    if (auto it = overrides.find(static_cast<uint32_t>(id)); it != overrides.end()) {
+      if (!b.fn->handlers.empty()) jit_fatal(std::format("cannot replace the code of '{}'", b.fn->name));
+      block = std::move(it->second.block);
+      c.slots = std::move(it->second.slots);
+      overrides.erase(it);
+    } else {
+      jit_backend::BodyImage image = backend->compile_body(*this, b, 0, nullptr, share, false);
+      if (image.failed) jit_fatal(std::format("cannot compile '{}'", b.fn->name));
+      block.code = std::move(image.code);
+      block.relocs = std::move(image.relocs);
+      c.slots = std::move(image.slots);
+      for (const ExceptionHandler& h : b.fn->handlers) block.handlers.push_back(image.block_offsets[h.handler_block]);
+    }
     c.block = static_cast<uint32_t>(out.blocks.size());
     if (share) {
       auto [it, added] = shared_blocks.emplace(shared_key(b, 0, c.slots, block.code), c.block);

@@ -55,7 +55,10 @@ class Layout(
     /// What a dynamic call reads: a MethodTable's ids of generic methods and of interface slots by color,
     /// an interface dispatch entry's body ids and a closure's body id; and the helper that fills a miss.
     val mtGvmCount: Int, val mtGvmIds: Int, val mtDispatchIds: Int, val dispatchBodyIds: Int,
-    val dispatchHelper: Int, val raisePending: Int, val closureBodyId: Int
+    val dispatchHelper: Int, val raisePending: Int, val closureBodyId: Int,
+    /// What shared code needs: the JitContext's table of bodies, where a body keeps the frame and pool a
+    /// new activation takes, and where the frame keeps the pool.
+    val ctxBodies: Int, val framePool: Int, val entryFrame: Int, val entryPool: Int
 )
 
 /// How a call finds the body to run: the one named; the one in the closure; the receiver's, by (method,
@@ -100,7 +103,7 @@ class Input(private val bytes: ReadOnlyArray<UByte>) {
         int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(),
         int(), int(), int(), int(), int(), int(), int(), int(), int(),
         int(), int(), int(), int(), int(),
-        int(), int(), int(), int(), int(), int(), int(), int(), int()
+        int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int()
     )
 
     /// What follows a call instruction.

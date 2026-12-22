@@ -4,8 +4,11 @@ import jit.x64.*
 import kit.collection.*
 import kit.core.*
 
-/// The code of one body, ready for the runtime.
-class CompiledBody(val id: Int, val code: Array<UByte>, val relocs: Array<Reloc>)
+/// A word of a body's pool: what a relocation of the same kind and operands would have loaded.
+class PoolSlot(val kind: RelocKind, val a: Int, val b: Int)
+
+/// The code of one body, ready for the runtime, and the pool it reads if it is shared.
+class CompiledBody(val id: Int, val code: Array<UByte>, val relocs: Array<Reloc>, val pool: ArrayList<PoolSlot>)
 
 /// The byte string `read_replacements` takes (src/jit/share/host.cpp).
 fun encodeReplacements(bodies: ArrayList<CompiledBody>): Array<UByte> {
@@ -21,6 +24,12 @@ fun encodeReplacements(bodies: ArrayList<CompiledBody>): Array<UByte> {
             out.add(reloc.kind.raw.toByte())
             putInt(out, reloc.a)
             putInt(out, reloc.b)
+        }
+        putInt(out, body.pool.size())
+        for (slot in body.pool) {
+            out.add(slot.kind.raw.toByte())
+            putInt(out, slot.a)
+            putInt(out, slot.b)
         }
     }
     return Array<UByte>(out.size()) { out[it] }

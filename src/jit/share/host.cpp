@@ -1,6 +1,7 @@
 // The boundary with a JIT written in Kit (jit/core): the bodies it is given and the code it hands
 // back. Both are little-endian byte strings; jit/core/src/Input.kit and Output.kit are the other side.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
 
@@ -150,6 +151,10 @@ void write_layout(Writer& w) {
   w.u32(static_cast<uint32_t>(Helper::Dispatch));
   w.u32(kRaisePending);
   w.u32(kOffClosureBodyId);
+  w.u32(kOffCtxBodies);
+  w.u32(kOffFramePool);
+  w.u32(static_cast<uint32_t>(offsetof(FrameBody, entry_frame)));  // of tier 0, the first
+  w.u32(static_cast<uint32_t>(offsetof(FrameBody, entry_pool)));
 }
 
 // What follows a call instruction: the selector and its two operands, then the registers passed. False if a
@@ -199,10 +204,10 @@ bool describe_call(JitImpl& j, Writer& w, const FnBody& b, const Instr& in) {
 // Appends `b` to a description if the Kit JIT may be given it.
 bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
   const Function& fn = *b.fn;
-  // No wide value, handler, error result or type argument.
-  if (fn.is_extern() || fn.blocks.empty() || fn.fallible || !b.inst.empty() || shares(b)) return false;
-  if (b.has_wide() || !fn.handlers.empty()) return false;
-  const bool framed = !analyze_body(*this, b, false, false).leaf_no_frame;
+  // No wide value, handler or error result.
+  if (fn.is_extern() || fn.blocks.empty() || fn.fallible || b.has_wide() || !fn.handlers.empty()) return false;
+  const bool share = shares(b);
+  const bool framed = !analyze_body(*this, b, share, false).leaf_no_frame;
   Writer w;
   const uint32_t id = b.id;
   w.u32(static_cast<uint32_t>(id));
@@ -210,6 +215,7 @@ bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
   w.u32(fn.num_params);
   w.u32(b.frame_slots);
   w.u32(framed);
+  w.u32(share);
   w.u32(static_cast<uint32_t>(fn.blocks.size()));
   const std::vector<uint8_t> is_header = loop_headers(fn);
   for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
@@ -261,13 +267,14 @@ std::vector<uint8_t> JitImpl::describe_one(const FnBody& b) {
   return std::move(w.out);
 }
 
-std::expected<std::unordered_map<uint32_t, CodeBlock>, std::string> read_replacements(std::span<const uint8_t> bytes) {
+std::expected<std::unordered_map<uint32_t, Replacement>, std::string> read_replacements(std::span<const uint8_t> bytes) {
   Reader r{bytes};
-  std::unordered_map<uint32_t, CodeBlock> result;
+  std::unordered_map<uint32_t, Replacement> result;
   const uint32_t count = r.u32();
   for (uint32_t i = 0; i < count && !r.failed; ++i) {
     const uint32_t id = r.u32();
-    CodeBlock block;
+    Replacement made;
+    CodeBlock& block = made.block;
     const auto code = r.bytes(r.u32());
     block.code.assign(code.begin(), code.end());
     const uint32_t relocs = r.u32();
@@ -279,7 +286,19 @@ std::expected<std::unordered_map<uint32_t, CodeBlock>, std::string> read_replace
       reloc.b = r.u32();
       block.relocs.push_back(reloc);
     }
-    result.emplace(id, std::move(block));
+    const uint32_t slots = r.u32();
+    for (uint32_t k = 0; k < slots && !r.failed; ++k) {
+      PoolSlot slot{};
+      slot.kind = static_cast<RelocKind>(r.u8());
+      slot.a = r.u32();
+      slot.b = r.u32();
+      made.slots.push_back(slot);
+    }
+    // Shared blocks are compared before they are patched, and one is patched for all its bodies.
+    if (!made.slots.empty() &&
+        std::ranges::any_of(block.relocs, [](const Reloc& x) { return x.kind != RelocKind::Helper; }))
+      return std::unexpected("shared replacement code with an address of its body");
+    result.emplace(id, std::move(made));
   }
   if (r.failed || !r.in.empty() || result.size() != count) return std::unexpected("malformed replacement code");
   return result;

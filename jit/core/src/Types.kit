@@ -39,7 +39,7 @@ internal fun emitCast(instr: Instr, layout: Layout) {
 
 /// Jumps to `no` unless the object in rcx, which is not null, is of the instruction's type. It
 /// clobbers rax, rcx and rdx.
-context(asm: Assembler)
+context(asm: Assembler, body: BodyState)
 private fun checkType(instr: Instr, layout: Layout, no: Label) {
     val type = instr.imm.toInt()
     when (instr.typeTest) {
@@ -72,7 +72,7 @@ private fun loadMethodTable(layout: Layout) {
 }
 
 /// Jumps to `no` unless the object in rcx lists the interface among its dispatch entries.
-context(asm: Assembler)
+context(asm: Assembler, body: BodyState)
 private fun findInterface(type: Int, layout: Layout, no: Label) {
     loadMethodTable(layout)
     runtimeAddress(rax, RelocKind.TypeOpMtOff, type, 0)

@@ -67,6 +67,13 @@ struct CodeBlock {
   std::vector<uint32_t> handlers = {};  // the offset of each exception handler's block
 };
 
+// The code a JIT written outside gives one body in place of this one's (read_replacements in
+// jit/share/host.cpp). `slots` is its pool, when the body shares code.
+struct Replacement {
+  CodeBlock block;
+  std::vector<PoolSlot> slots;
+};
+
 inline constexpr uint32_t kNoCode = 0xFFFFFFFF;  // not precompiled (extern, or compiled on first call)
 
 struct CompiledBody {

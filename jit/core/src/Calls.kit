@@ -39,7 +39,12 @@ internal fun emitCall(instr: Instr, site: CallSite, layout: Layout) {
     runtimeAddress(rax, RelocKind.Pc, body.block, body.index)
     mov(ptr(r15, layout.framePc), rax)
     if (site.selector == Selector.Direct) {
-        mov(eax, site.target)
+        // Each instantiation of shared code has its own callee.
+        if (body.shared) {
+            runtimeAddress(rax, RelocKind.CalleeId, instr.imm.toInt(), 0)
+        } else {
+            mov(eax, site.target)
+        }
     } else {
         mov(rsi, ptr(rbx, window))
         if (!virtual && !instr.nonNull) {

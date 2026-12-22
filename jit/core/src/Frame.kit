@@ -7,10 +7,21 @@ import kit.core.*
 // = one Task::Frame"), so that either compiler's code calls and unwinds through the other's.
 
 /// Loads an address the runtime knows: a body, an instruction, a helper, a table. Every template goes
-/// through this one function, where code shared between instantiations will read its pool instead.
-context(asm: Assembler)
+/// through this one function. Code shared between instantiations holds only helpers' addresses: the body
+/// is in its frame, and the rest in the pool beside it.
+context(asm: Assembler, body: BodyState)
 internal fun runtimeAddress(dst: Gp64, kind: RelocKind, a: Int, b: Int) {
-    movReloc(dst, 0L, kind, a, b)
+    if (!body.shared || kind == RelocKind.Helper) {
+        movReloc(dst, 0L, kind, a, b)
+    } else if (kind == RelocKind.Body) {
+        val owner = if (body.stacked) ptr(rsp, 8) else ptr(r15, body.frameBody)
+        mov(dst, owner)
+    } else {
+        val word = body.poolIndex(kind, a, b)
+        val pool = if (body.stacked) ptr(rsp) else ptr(r15, body.framePool)
+        mov(dst, pool)
+        mov(dst, ptr(dst, word * 8))
+    }
 }
 
 /// Checks that the frame and slots fit, pushes the frame if the body has one, and zeroes the registers
@@ -19,9 +30,21 @@ context(asm: Assembler, body: BodyState)
 internal fun prologue(layout: Layout, registers: Int, params: Int, overflow: Label) {
     if (body.framed) {
         push(r15)  // also aligns rsp for calls
+        if (body.shared) {
+            loadEntry(rsi, layout)
+            mov(rdx, ptr(rsi, layout.entryFrame))
+            mov(rsi, ptr(rsi, layout.entryPool))
+        }
         lea(r15, ptr(r15, layout.frameSize))
         cmp(r15, ptr(r13, layout.taskFrameEnd))
     } else {
+        if (body.shared) {  // keep the body and the pool: there is no frame to hold them
+            loadEntry(rcx, layout)
+            mov(rdx, ptr(rcx, layout.entryFrame))
+            push(rdx)
+            mov(rdx, ptr(rcx, layout.entryPool))
+            push(rdx)
+        }
         lea(rax, ptr(r15, layout.frameSize))
         cmp(rax, ptr(r13, layout.taskFrameEnd))
     }
@@ -29,13 +52,36 @@ internal fun prologue(layout: Layout, registers: Int, params: Int, overflow: Lab
     lea(rcx, ptr(rbx, body.frameSlots * 8))
     cmp(rcx, ptr(r12, layout.ctxSlotsEnd))
     jcc(Cond.a, overflow)
-    if (body.framed) linkFrame(layout)
+    if (body.framed) {
+        if (body.shared) {
+            linkSharedFrame(layout, rdx, rsi)
+        } else {
+            linkFrame(layout)
+        }
+    }
     if (registers > params) xor(eax, eax)
     for (r in params..<registers) mov(slot(r), rax)
 }
 
-/// Makes the frame at r15 the top one.
+/// The body whose id is in eax, which every call of shared code arrives with.
 context(asm: Assembler)
+private fun loadEntry(dst: Gp64, layout: Layout) {
+    mov(dst, ptr(r12, layout.ctxBodies))
+    mov(dst, ptr(dst, rax, 8))
+}
+
+/// Makes the frame at r15 the top one, for shared code: `owner` and `pool` are what it keeps.
+context(asm: Assembler)
+private fun linkSharedFrame(layout: Layout, owner: Gp64, pool: Gp64) {
+    lea(rax, ptr(r15, layout.frameSize))
+    mov(ptr(r13, layout.taskFrameTop), rax)
+    mov(ptr(r15, layout.frameBody), owner)
+    mov(ptr(r15, layout.framePool), pool)
+    mov(ptr(r15, layout.frameRegs), rbx)
+}
+
+/// Makes the frame at r15 the top one.
+context(asm: Assembler, body: BodyState)
 private fun linkFrame(layout: Layout) {
     lea(rax, ptr(r15, layout.frameSize))
     mov(ptr(r13, layout.taskFrameTop), rax)
@@ -50,13 +96,15 @@ internal fun emitReturn(layout: Layout) {
     if (body.framed) {
         mov(ptr(r13, layout.taskFrameTop), r15)
         pop(r15)
+    } else if (body.shared) {
+        add(rsp, 16)  // the body and the pool the prologue pushed
     }
     ret()
 }
 
 /// Counts an activation, and has the runtime recompile the body when it is hot. It goes after the
 /// prologue, which ends at `resume`; the code for a hot body goes out of line, at `hot`.
-context(asm: Assembler)
+context(asm: Assembler, body: BodyState)
 internal fun countCall(layout: Layout, hot: Label, resume: Label) {
     runtimeAddress(rax, RelocKind.Counters, 0, 0)
     mov(ecx, ptr(rax, layout.countersCalls))
@@ -67,7 +115,7 @@ internal fun countCall(layout: Layout, hot: Label, resume: Label) {
     asm.bind(resume)
 }
 
-context(asm: Assembler)
+context(asm: Assembler, body: BodyState)
 internal fun callHot(layout: Layout, hot: Label, resume: Label) {
     asm.bind(hot)
     callRuntimeHot(layout, -1)  // no block: a call, not a loop
@@ -92,7 +140,7 @@ internal fun countLoop(layout: Layout) {
 
 /// The out of line code of a hot loop: asks for the header's address in the newest code, and jumps
 /// there if there is one.
-context(asm: Assembler)
+context(asm: Assembler, body: BodyState)
 internal fun emitHotLoop(layout: Layout, block: Int, hot: Label, resume: Label) {
     asm.bind(hot)
     callRuntimeHot(layout, block)
@@ -101,7 +149,7 @@ internal fun emitHotLoop(layout: Layout, block: Int, hot: Label, resume: Label) 
     jmp(rax)
 }
 
-context(asm: Assembler)
+context(asm: Assembler, body: BodyState)
 private fun callRuntimeHot(layout: Layout, block: Int) {
     mov(rdi, r12)
     runtimeAddress(rsi, RelocKind.Body, 0, 0)
@@ -113,7 +161,10 @@ private fun callRuntimeHot(layout: Layout, block: Int) {
 
 context(asm: Assembler, body: BodyState)
 internal fun raiseOverflow(layout: Layout) {
-    if (!body.framed) sub(rsp, 8)  // a helper call wants rsp aligned to 16
+    if (!body.framed) {
+        if (body.shared) add(rsp, 16)
+        sub(rsp, 8)  // a helper call wants rsp aligned to 16
+    }
     mov(esi, layout.raiseOverflow)
     xor(edx, edx)
     callRaise(layout)
@@ -124,17 +175,27 @@ internal fun raiseOverflow(layout: Layout) {
 context(asm: Assembler, body: BodyState)
 internal fun raiseFault(layout: Layout, kind: Int, block: Int, index: Int) {
     if (!body.framed) {
+        if (body.shared) {  // what the prologue pushed
+            pop(rsi)
+            pop(rcx)
+        }
         sub(rsp, 8)
         lea(r15, ptr(r15, layout.frameSize))
-        linkFrame(layout)
+        if (body.shared) {
+            linkSharedFrame(layout, rcx, rsi)
+            body.stacked = false  // they are in the frame now
+        } else {
+            linkFrame(layout)
+        }
     }
     mov(esi, kind)
     runtimeAddress(rdx, RelocKind.Pc, block, index)
     callRaise(layout)
+    body.stacked = body.shared && !body.framed
 }
 
 /// Calls the runtime's raise with the kind in esi and the instruction in rdx. It does not return.
-context(asm: Assembler)
+context(asm: Assembler, body: BodyState)
 private fun callRaise(layout: Layout) {
     mov(rdi, r12)
     runtimeAddress(r11, RelocKind.Helper, layout.raiseHelper, 0)
