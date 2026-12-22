@@ -87,9 +87,13 @@ fun read(l: Late): Int {
 
 // Allocates, and so is compiled by the C++ JIT.
 fun fresh(n: Int): String {
-    val garbage = Array<Long>(4000)
-    garbage[n % 4000] = 1L
-    return "item $n"
+    var kept = 0L
+    for (i in 0..<64) {
+        val garbage = Array<Long>(4000)
+        garbage[n] = 1L
+        kept += garbage[n]
+    }
+    return "item $n of $kept"
 }
 
 // Stores new strings through the trait into an object that collections have made old.
@@ -124,6 +128,8 @@ fun main() {
     val first = First()
     first.text = "filled"
     println(read(first))
-    println(refill(first, 300))
+    // Enough collections for `first` to be promoted before the stores.
+    for (i in 0..<20) fresh(i)
+    println(refill(first, 40))
     println(read(Second()))
 }
