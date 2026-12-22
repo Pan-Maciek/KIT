@@ -8,6 +8,9 @@ import kit.io.*
 fun compileForHost(description: Array<UByte>): Array<UByte> =
     encodeReplacements(compile(description).bodies)
 
+/// The code of a described stub of an external function.
+fun compileStubForHost(description: Array<UByte>): Array<UByte> = compileStub(description)
+
 fun main() {
     eprintln("jit-host is loaded by the runtime: KIT_JIT_KIT=jit-host.kimg")
     exitProcess(2)

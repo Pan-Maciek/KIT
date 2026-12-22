@@ -225,6 +225,39 @@ uint64_t JitImpl::h_hash_struct(JitContext* ctx, const uint8_t* a, const uint8_t
   return struct_hash(ctx->impl->vm.types().value_layout(index), a);
 }
 
+void JitImpl::h_exit(JitContext* ctx, int32_t status) {
+  auto& j = *ctx->impl;
+  j.vm.request_exit(status);
+  j.pending_exit = true;
+  j.prepare_raise(kRaisePending, nullptr);
+  j.unwind();
+}
+
+// Resolves a borrowed NativeBuffer to its payload. The payload is calloc'd and never moves, so the
+// pointer stays valid while the wrapper stays rooted by the call's argument slot; no C call is a
+// safepoint. A closed buffer records the fault, and the stub raises it before C is entered.
+uint64_t JitImpl::h_native_payload(JitContext* ctx, uint64_t wrapper) {
+  auto& j = *ctx->impl;
+  auto bytes = j.vm.heap().native_bytes(reinterpret_cast<NativeBufferObject*>(wrapper));
+  if (bytes.data()) return reinterpret_cast<uint64_t>(bytes.data());
+  j.pending = "native buffer is closed";
+  j.pending_fault = NativeFault::Closed;
+  return 0;
+}
+
+// Called after C returns, when allocation can safely collect. Only the wrapper
+// enters a Kit reference slot. Its type preserves the declared phantom argument.
+Object* JitImpl::h_wrap_pointer(JitContext* ctx, void* address, const Type* result) {
+  if (!address) return nullptr;
+  auto& vm = ctx->impl->vm;
+  const auto* mt = vm.types().mt_for(*result);
+  if (!mt) h_raise(ctx, kRaiseCast, nullptr);
+  auto* ptr = static_cast<NativePtrObject*>(vm.heap().alloc_instance(mt));
+  if (!ptr) h_raise(ctx, kRaiseOom, nullptr);
+  ptr->address = address;
+  return ptr;
+}
+
 void JitImpl::h_print(JitContext* ctx, uint32_t mod, uint64_t bits) {
   Vm& in = ctx->impl->vm;
   switch (static_cast<TypeKind>(mod)) {

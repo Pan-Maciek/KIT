@@ -128,6 +128,9 @@ struct JitContext {
 };
 
 // The code a JIT written in Kit made: count, then per body its id, code and relocations.
+// The entry code of an external function, described for the Kit JIT.
+std::vector<uint8_t> describe_binding_stub(const Function& fn);
+std::vector<uint8_t> describe_leaf_stub(LeafFn leaf, const Vm& vm, uint32_t body_id, const void* slow);
 std::expected<std::unordered_map<uint32_t, Replacement>, std::string> read_replacements(std::span<const uint8_t> bytes);
 
 struct JitImpl {
@@ -174,6 +177,9 @@ struct JitImpl {
   // Compiles `b` at tier 0 with the JIT written in Kit (jit/share/kit_jit.cpp). False if that one does
   // not compile it.
   bool compile_with_kit(const FnBody& b);
+  // The entry code of an external function: a C or intrinsic binding, or a native with a direct form.
+  void* binding_stub(const Function& fn);
+  void* leaf_stub(LeafFn leaf, uint32_t body_id);
   void load_precompiled(std::span<const uint8_t> bytes);
   // Whether code can rely on it being initialized from now on.
   bool global_ready(uint32_t gi) const {
@@ -252,6 +258,10 @@ struct JitImpl {
   // Vm's internals).
   [[noreturn]] static void h_raise(JitContext* ctx, uint32_t kind, const Instr* in);
   [[noreturn]] static void h_throw(JitContext* ctx, Object* ex, const Instr* in);
+  // What the stubs of C and intrinsic bindings call.
+  [[noreturn]] static void h_exit(JitContext* ctx, int32_t status);
+  static uint64_t h_native_payload(JitContext* ctx, uint64_t wrapper);
+  static Object* h_wrap_pointer(JitContext* ctx, void* address, const Type* result);
   static SlowResult h_slow_call(JitContext* ctx, uint32_t id, uint64_t* regs);
   static void* h_hot(JitContext* ctx, const FnBody* b, uint32_t block, uint32_t from);
   static void* h_deopt(JitContext* ctx, const FnBody* b, uint32_t id);

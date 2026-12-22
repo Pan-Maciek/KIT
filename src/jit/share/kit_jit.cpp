@@ -30,43 +30,68 @@ class KitCompiler {
     JitOptions options;
     options.kit_compiler.clear();
     vm_ = std::make_unique<Vm>(module_, heap, options);
-    for (const Function& fn : module_.functions)
-      if (fn.name.ends_with("compileForHost")) entry_ = fn.name;
+    for (const Function& fn : module_.functions) {
+      if (fn.name.ends_with("compileForHost")) body_entry_ = fn.name;
+      if (fn.name.ends_with("compileStubForHost")) stub_entry_ = fn.name;
+    }
     if (auto ready = vm_->init_globals(); !ready) jit_fatal(ready.error());
   }
 
-  std::vector<uint8_t> compile(std::span<const uint8_t> description) {
+  // The code of a described body, or of a described stub.
+  std::vector<uint8_t> body(std::span<const uint8_t> description) { return call(body_entry_, description); }
+  std::vector<uint8_t> stub(std::span<const uint8_t> description) { return call(stub_entry_, description); }
+
+ private:
+  std::vector<uint8_t> call(const std::string& entry, std::span<const uint8_t> description) {
     ArrayObject* in = vm_->heap().alloc_array(vm_->types().u8_array_mt(), static_cast<uint32_t>(description.size()));
     if (!in) jit_fatal("the Kit JIT ran out of memory");
     std::memcpy(in->data(), description.data(), description.size());
     const Value arg{Type::ref_array(Type::u8(), ArrayKind::Mutable), reinterpret_cast<uint64_t>(in)};
-    auto result = vm_->call(entry_, {&arg, 1});
+    auto result = vm_->call(entry, {&arg, 1});
     if (!result) jit_fatal(std::format("the Kit JIT failed: {}", result.error()));
     const auto* out = reinterpret_cast<const ArrayObject*>(result->bits);
     const auto* data = reinterpret_cast<const uint8_t*>(out->data());
     return {data, data + out->length};
   }
 
- private:
   Module module_;
   std::unique_ptr<Vm> vm_;
-  std::string entry_;
+  std::string body_entry_, stub_entry_;
 };
 
+// Runs `use` on the one compiler of the process: making it compiles the whole of the Kit JIT.
+template <typename Use>
+std::vector<uint8_t> with_compiler(const JitOptions& options, Use use) {
+  static std::mutex mutex;
+  static std::unique_ptr<KitCompiler> compiler;
+  const std::lock_guard lock(mutex);
+  if (!compiler) compiler = std::make_unique<KitCompiler>(options.kit_compiler);
+  return use(*compiler);
+}
+
 }  // namespace
+
+void* JitImpl::binding_stub(const Function& fn) {
+  if (options.kit_compiler.empty()) return backend->binding_stub(fn);
+  const std::vector<uint8_t> description = describe_binding_stub(fn);
+  void* entry = backend->install(with_compiler(options, [&](KitCompiler& c) { return c.stub(description); }));
+  if (!entry) jit_fatal("cannot generate extern stub");
+  if (options.log) log::write("jit", "made the stub of {} with the Kit JIT", fn.name);
+  return entry;
+}
+
+void* JitImpl::leaf_stub(LeafFn leaf, uint32_t body_id) {
+  if (options.kit_compiler.empty()) return backend->leaf_stub(leaf, vm, body_id, slow_stub);
+  const std::vector<uint8_t> description = describe_leaf_stub(leaf, vm, body_id, slow_stub);
+  void* entry = backend->install(with_compiler(options, [&](KitCompiler& c) { return c.stub(description); }));
+  if (!entry) jit_fatal("cannot generate native stub");
+  return entry;
+}
 
 bool JitImpl::compile_with_kit(const FnBody& b) {
   const std::vector<uint8_t> description = describe_one(b);
   if (description.empty()) return false;
-  // One compiler per process: making it compiles the whole of the Kit JIT.
-  static std::mutex mutex;
-  static std::unique_ptr<KitCompiler> compiler;
-  std::vector<uint8_t> output;
-  {
-    const std::lock_guard lock(mutex);
-    if (!compiler) compiler = std::make_unique<KitCompiler>(options.kit_compiler);
-    output = compiler->compile(description);
-  }
+  const std::vector<uint8_t> output = with_compiler(options, [&](KitCompiler& c) { return c.body(description); });
   auto replacements = read_replacements(output);
   if (!replacements) jit_fatal(replacements.error());
   auto it = replacements->find(b.id);

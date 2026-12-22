@@ -1,6 +1,7 @@
 # Plan: the whole JIT in Kit, working with AOT code
 
-Status: proposal for review (2026-12-22). Nothing here is decided except what it links to as agreed.
+Status: proposal (2026-12-22), with three points [decided](#decided). Stage J1 is done except for making it the
+default ([progress](#progress)); everything else is still to do.
 It turns the direction in [self-hosted-jit.md](self-hosted-jit.md) into ordered work, and answers how
 precompiled (AOT) code and the JIT share the job. Current state: [the Kit JIT so
 far](../internals/jit-porting.md#the-kit-jit-so-far), [frames and calls](kit-jit-frames.md).
@@ -76,7 +77,7 @@ the instructions). Types created by natives were approximated, so the exact coun
 - `binary_trees` gets 18% *slower* with SSA and inlining. Find out why before copying either.
 - C++ runtime code is 6% of the compiler's samples. The rest is compiled code and libc.
 
-**The Kit JIT.** It compiles 14,194 of the compiler's 20,147 bodies and 367 of its own 719. All but 4 and 3 of the
+**The Kit JIT**, before J1. It compiles 14,194 of the compiler's 20,147 bodies and 367 of its own 719. All but 4 and 3 of the
 rest are refused up front, for a struct, byref, handler or unresolved call. A cold `kit check hello.kit` that compiles 2,537 bodies with it takes
 0.91 s against 0.53 s in C++, which includes compiling the Kit JIT itself on the way.
 
@@ -252,6 +253,31 @@ Sizes are relative: S, M, L. J1 and J2 can overlap, and so can J3 and J5.
 | **J7 Delete the C++ JIT** (S) | Remove `src/jit/cpu`, `ssa`, `inliner`, tier policy and asmjit | Roughly 8,000 lines of C++ gone; all tests pass |
 | **J8 By evidence** | Profile-guided builds, bets and deoptimization, direct calls, compiling on another thread, programs without a JIT, a runtime that never reads IR | Each needs a benchmark that shows the gain first |
 
+### Progress
+
+**J0.** The quadratic loop is gone: a call site holds the index of its region records. `kit check compiler` went from
+7.9 s to 4.7 s. The rest of J0 is open.
+
+**J1.** The Kit JIT makes tier 0 code for every body of the compiler (20,891 of 20,891) and of its own image, and the
+stubs of C functions and natives. A body it lacks is an error. The unit and language tests pass with it as the only
+tier 0 compiler ([how it works](kit-jit-frames.md#wide-values)). What it costs, against C++ tier 0, in CPU time on a
+release build with startup included:
+
+| | Nothing tiers up | Normal run |
+|---|---|---|
+| `collections` | 1.17× | 1.08× |
+| `ssa`, `licm` | 1.40× | not measured |
+| `binary_trees` | 1.31× | 1.01× |
+| `collatz` | 3.36× | 1.03× |
+| `check compiler`, nothing precompiled | not measured | 1.12× |
+
+The C++ templates keep values in registers within a block, and divide by constants without a division, which is
+probably what `collatz` shows. The last row includes compiling the JIT itself.
+
+**Not the default yet.** `kitrt` would have to find the JIT's image, which is what J4 embeds, and `kit build` would
+make slower tier 0 code until it uses tier 2 (J6). The suggestion is to switch with J4. Until then `KIT_JIT_KIT`
+selects it.
+
 ### J6: a new optimizer, not a translation
 
 Translating `ssa.cpp` would carry over what limits it. It turns SSA back into IR and runs the templates, so values
@@ -302,11 +328,12 @@ A clean clone today has `bootstrap/kit.kimg`, which contains only IR. Without th
 | The JIT is slow until it optimizes itself | AOT T2 compiles the JIT first; track compile time per body from J1 |
 | A wrong fact silently breaks a program | J5's checking mode runs in the test suite |
 
-## Questions to settle
+## Decided
 
-1. **Delete the C++ JIT before porting bets and deoptimization?** Recommended, subject to the J0 benchmark. It avoids
-   porting the most intricate part first, for a gain we could not measure.
-2. **Is a native seed of about 1 MB per promotion acceptable in git?** The alternative is downloading it, which breaks
-   offline builds from a clone.
-3. **Should `kit build` compile everything at T2?** Recommended to start, since pruning halves the work. Keep an option
-   for tier 0 if build time or size becomes a problem.
+1. **The C++ JIT is deleted before bets and deoptimization are ported.** It avoids porting the most intricate part
+   first, for a gain we could not measure. The mixed-receiver benchmark of J0 still tells whether they come back.
+2. **A native seed in git is fine, through Git LFS.** `.gitattributes` already sends everything in `bootstrap/` there,
+   as `kit.kimg` is today, so the seed only has to live in that folder. A clone without LFS gets a small text file
+   instead: the build should recognize one and say so.
+3. **`kit build` compiles everything at T2 to start with.** An option for tier 0 comes if build time or size becomes a
+   problem.

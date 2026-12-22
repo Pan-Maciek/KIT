@@ -119,6 +119,15 @@ foreach(project ${IMAGES})
   endif()
 endforeach()
 
+# The entry code of C functions and of the runtime's own natives.
+if(IMAGES)
+  set(ENV{KIT_JIT_KIT} ${host})
+  run(actual log ${KIT} run --log jit tests/jit/c_interop.kit)
+  if(NOT actual MATCHES "^exit 0\npassed\n" OR NOT log MATCHES "made the stub of many with the Kit JIT")
+    message(FATAL_ERROR "c_interop: with stubs of the Kit JIT:\n${actual}")
+  endif()
+endif()
+
 if(NOT "stale" IN_LIST NAMES)
   return()
 endif()

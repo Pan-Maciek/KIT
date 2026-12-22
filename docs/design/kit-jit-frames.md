@@ -1,6 +1,6 @@
 # Frames and calls in the Kit JIT
 
-Status: agreed, being implemented in the stages below. Stages 1 to 5 are done, and the error results of stage 6. It extends the baseline compiler described in
+Status: implemented. All seven stages below are done. It extends the baseline compiler described in
 [jit-porting.md](../internals/jit-porting.md#the-kit-jit-so-far), which before stage 1 compiled only
 bodies that need no frame.
 
@@ -9,7 +9,7 @@ bodies that need no frame.
 Compile bodies that call, loop, allocate and catch, while C++ and Kit code call each other freely.
 The C++ JIT stays for tiering, profiling, deoptimization and optimized code.
 
-## What blocks bodies today
+## What blocked bodies at the start
 
 A temporary counter over the 1142 bodies reachable in the `jit/precompile` image (2026-12-22). The
 rows overlap: a body counts in every row it matches.
@@ -87,7 +87,7 @@ The code table hides what the callee is: C++ code, Kit code, a native or a body 
 | Uncolored selector | Search of the interface table | Slot index, `CallIfaceMtOff` relocation |
 | Closure | `body_id` in the closure object | Argument registers |
 
-- A call the host cannot resolve leaves the whole body to C++.
+- A call the host cannot resolve raises where it runs.
 - A trait accessor backed by a field is a field load or store in C++ code. Kit code must do the same,
   or a trap's stack trace names a different frame. The host sends the offset.
 - Instructions have a fixed size in the description, so calls have a variable tail after the record:
@@ -110,8 +110,7 @@ Kit code has no register cache, so it is slower than C++ tier 0 until it tiers u
 
 The handler ranges stay in the IR, so compiled code carries only the offset of each handler block.
 
-- The replacement code sent back to the host gains a list of handler offsets per body.
-- `Jit::precompile` currently refuses to replace a body with handlers. That check goes.
+- The host names the handler blocks of a body, and the code sent back has the offset of each.
 - A fault in a framed body needs no frame building: the stub passes kind and pc to `Raise`.
 - `ret` in a fallible body clears `rdx`, `ret.err` sets it, and a `.try` call branches on it.
 
@@ -131,6 +130,28 @@ the same rule (equal bytes and pool slots), so a Kit template may put a constant
 instantiations in the code, such as a field offset: that only keeps the code from being shared. An address
 of the body's own must come from the pool; the host rejects shared code that relocates one.
 
+## Wide values
+
+A struct, an optional struct or primitive, and a byref take more than one slot. Their registers live in storage past
+the register slots, as in C++ code, so both compilers' code can pass them to each other and the collector's
+reference map covers the references inside. The templates are in [Wide.kit](../../jit/core/src/Wide.kit).
+
+- **Description.** For each wide register the host sends its first slot, slots, size, the offset of the presence byte
+  and payload if it is optional, its kind and the offsets of its references. Kit code never sees a type.
+- **Prologue.** It zeroes all storage, since the collector reads byref bases and references in structs, then copies
+  the wide parameters: an argument is the address of the caller's storage.
+- **Results** are the address of the callee's storage, which the caller copies at once.
+- **Stores** of a struct into an object or through a byref mark a card for each reference in it.
+- **Byrefs** are an object (or null) and an offset, so the collector can move the object.
+- **Frames.** A body with a wide register always has one.
+
+## External functions
+
+[Stubs.kit](../../jit/core/src/Stubs.kit) makes the entry code of C functions, of `exit` and of the runtime's natives
+with a direct form. It holds addresses of the running process, so it is made when a body is added and never goes
+into an image. The entry, unwind, slow-call and resume stubs are still C++ and asmjit
+([stage J4](jit-in-kit-plan.md#work)).
+
 ## Stages
 
 Each stage is one or a few commits, with its test program and sabotage checks.
@@ -142,8 +163,8 @@ Each stage is one or a few commits, with its test program and sabotage checks.
 4. **Generic instantiations.** Pools and shared code.
 5. **Allocation and globals.** Inline bump allocation with a helper slow path, array and closure
    allocation, initialization checks, the remaining helper instructions, `switch` and `trap`.
-6. **Exceptions.** Fallible results (done), then `throw` and handlers.
-7. **Wide values.** Structs and byrefs. This is large enough to need its own design.
+6. **Exceptions.** Fallible results, then `throw` and handlers.
+7. **Wide values.** Structs, byrefs and optionals.
 
 Exceptions come late because they unlock few bodies here. Programs that use `try` or error results
 more would rank them higher.
@@ -152,8 +173,9 @@ more would rank them higher.
 
 - The comparison test (`tests/jit_kit.cmake`) grows one program per stage: same output as the C++
   JIT, including messages and stack traces, with `KIT_GC_VERIFY=1` and enough allocation to collect.
-- Mixed calls both ways are part of every stage: a Kit body calling a C++ body and the reverse, which
-  happens naturally while some bodies are unsupported.
+- It fails if the C++ JIT made any tier 0 code, and has every body of the compiler compiled.
+- To show a missing write barrier, a program needs objects that are old (some 15 collections), a collection that finds
+  no young reference in them, so that their cards are clean, and only then the store.
 - Low tier thresholds force tier-up and OSR out of Kit code.
 - The unit and language tests run with `KIT_JIT_KIT`, which compiles lazily and so also works
   under `KIT_GC_STRESS`. Precompiled Kit code does not run under stress; `KIT_GC_VERIFY` covers it.

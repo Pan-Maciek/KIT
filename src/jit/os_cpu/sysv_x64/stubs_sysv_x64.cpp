@@ -12,39 +12,6 @@
 
 namespace kit::jit_backend {
 
-[[noreturn]] static void intrinsic_exit(JitContext* ctx, int32_t status) {
-  auto& j = *ctx->impl;
-  j.vm.request_exit(status);
-  j.pending_exit = true;
-  j.prepare_raise(kRaisePending, nullptr);
-  j.unwind();
-}
-
-// Resolves a borrowed NativeBuffer to its payload. The payload is calloc'd and never moves, so the
-// pointer stays valid while the wrapper stays rooted by the call's argument slot; no C call is a
-// safepoint. A closed buffer records the fault, and the stub raises it before C is entered.
-static uint64_t native_payload(JitContext* ctx, uint64_t wrapper) {
-  auto& j = *ctx->impl;
-  auto bytes = j.vm.heap().native_bytes(reinterpret_cast<NativeBufferObject*>(wrapper));
-  if (bytes.data()) return reinterpret_cast<uint64_t>(bytes.data());
-  j.pending = "native buffer is closed";
-  j.pending_fault = NativeFault::Closed;
-  return 0;
-}
-
-// Called after C returns, when allocation can safely collect. Only the wrapper
-// enters a Kit reference slot. Its type preserves the declared phantom argument.
-static Object* wrap_pointer(JitContext* ctx, void* address, const Type* result) {
-  if (!address) return nullptr;
-  auto& vm = ctx->impl->vm;
-  const auto* mt = vm.types().mt_for(*result);
-  if (!mt) JitImpl::h_raise(ctx, kRaiseCast, nullptr);
-  auto* ptr = static_cast<NativePtrObject*>(vm.heap().alloc_instance(mt));
-  if (!ptr) JitImpl::h_raise(ctx, kRaiseOom, nullptr);
-  ptr->address = address;
-  return ptr;
-}
-
 void* generate_binding_stub(asmjit::JitRuntime& rt, const Function& fn) {
   namespace x86 = asmjit::x86;
   using x64::kRegs;
@@ -58,7 +25,7 @@ void* generate_binding_stub(asmjit::JitRuntime& rt, const Function& fn) {
     a.sub(x86::rsp, 8);
     a.mov(x86::rdi, x64::kCtx);
     a.mov(x86::esi, x86::dword_ptr(kRegs));
-    a.mov(x86::r11, fn_addr(&intrinsic_exit));
+    a.mov(x86::r11, fn_addr(&JitImpl::h_exit));
     a.call(x86::r11);
     a.ud2();
   } else {
@@ -91,7 +58,7 @@ void* generate_binding_stub(asmjit::JitRuntime& rt, const Function& fn) {
       if (fn.regs[i].type.class_name() == kNativePtrName) {
         a.mov(x86::rax, x86::qword_ptr(x86::rsi, sizeof(Object)));
       } else {
-        a.mov(x86::r11, fn_addr(&native_payload));
+        a.mov(x86::r11, fn_addr(&JitImpl::h_native_payload));
         a.call(x86::r11);
         a.test(x86::rax, x86::rax);
         a.jz(closed);
@@ -127,7 +94,7 @@ void* generate_binding_stub(asmjit::JitRuntime& rt, const Function& fn) {
       a.mov(x86::rdi, x64::kCtx);
       a.mov(x86::rsi, x86::rax);
       a.mov(x86::rdx, reinterpret_cast<uint64_t>(&fn.ret));
-      a.mov(x86::r11, fn_addr(&wrap_pointer));
+      a.mov(x86::r11, fn_addr(&JitImpl::h_wrap_pointer));
       a.jmp(x86::r11);
     } else if (fn.ret == Type::f64()) a.movq(x86::rax, x86::xmm0);
     else if (fn.ret.is_void()) a.xor_(x86::eax, x86::eax);

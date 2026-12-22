@@ -52,7 +52,8 @@ internal fun isWide(register: Int): Boolean = body.wide.has(register)
 
 /// The byte `offset` of the storage of a wide register.
 context(body: BodyState)
-internal fun wideSlot(register: Int, offset: Int): Mem = ptr(rbx, body.wide.firstSlot(register) * 8 + offset)
+internal fun wideSlot(register: Int, offset: Int): Mem =
+    ptr(rbx, body.wide.firstSlot(register) * 8 + offset)
 
 private fun offsetBy(at: Mem, bytes: Int): Mem = Mem(at.base, at.index, at.shift, at.disp + bytes)
 
