@@ -53,8 +53,8 @@ class VarSym(
     // A `using val` or context parameter: the value of context arguments of its type.
     var isProvider = false
     // A local of a scoped class type: the body that declares it (`FnState.id`) and every value it is given.
-    var linkBody: FnState? = null
-    var linkDefs: ArrayList<Expr>? = null
+    var linkBody: Frame? = null
+    var linkDefs: ArrayList<TExpr>? = null
     override fun hashCode(): ULong = id.toULong()
 }
 

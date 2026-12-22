@@ -76,12 +76,6 @@ class CallChecker(val body: BodyChecker) {
             else if (call is MemberCallExpr) call.contextArgs = context
         }
         val ret = if (fn.isCtor) fn.ret!! else body.ensureReturnType(fn, loc)
-        if (fn.isCtor && call is CallExpr && ret.isRegionRef()) {
-            body.regions.construct(call, fn.owner!!, loc)
-            for (i in 0..<args.size()) {
-                if (i < fn.params.size() && fn.params[i].type.isRegionRef()) body.regions.store(call, args[i], loc)
-            }
-        } else if (!fn.isCtor && fn.decl != null) recordRegionCall(call, loc, args, fn)
         return finishResolvedCall(res, ret, safe, loc)
     }
 
@@ -91,22 +85,6 @@ class CallChecker(val body: BodyChecker) {
         val out = ArrayList<VarSym>()
         for (i in fn.contextCount..<fn.params.size()) out.add(fn.params[i])
         return out
-    }
-
-    // The arguments of a call, in the order of the callee's `this` and parameters; see `RegionRules`.
-    private fun recordRegionCall(call: Expr, loc: SourceLoc, args: ArrayList<Expr>, fn: FunSym) {
-        val actuals = ArrayList<Expr?>()
-        var context: ArrayList<Expr>? = null
-        if (call is CallExpr) {
-            if (fn.thisVar != null) actuals.add(null)
-            context = call.contextArgs
-        } else if (call is MemberCallExpr) {
-            if (fn.thisVar != null) actuals.add(call.receiver)
-            context = call.contextArgs
-        }
-        if (context != null) for (a in context) actuals.add(a)
-        for (a in args) actuals.add(a)
-        body.regions.call(call, fn, actuals, loc)
     }
 
     // The same for a call of a function value, whose signature is already resolved.

@@ -228,7 +228,7 @@ private fun typedMemberCall(m: MemberCallExpr): TExpr {
             else TBuiltinMethod(m.loc, m.type, typedOf(m.receiver), t.kind, typedArgs(m.args), m.safe, m.arenaVar,
                 m.mutates)
         is MemberMethod -> TMethodCall(m.loc, m.type, typedOf(m.receiver), t.fn, t.dispatchOwner,
-            typedArgs(m.allArgs()), m.safe, m.arenaVar, m.site, m.mutates)
+            typedArgs(m.allArgs()), m.safe, m.arenaVar, m.site, m.nameLoc, m.mutates)
         is MemberPropClosure -> TClosureMember(m.loc, m.type, typedOf(m.receiver), t.prop, t.type, typedArgs(m.args),
             m.safe, m.arenaVar, m.mutates)
         is MemberClosureInvoke -> TClosureMember(m.loc, m.type, typedOf(m.receiver), null, t.type, typedArgs(m.args),
@@ -320,7 +320,7 @@ private fun typedLambda(e: LambdaExpr): TLambda {
         errorLast = last is ExprStmt && last.expr.isErrorReturn
     }
     val body: TExpr = if (errorLast || irTypeOf((e.type as FuncType).ret).isVoid()) typedBlock(e.body) else typedOf(e.body)
-    return TLambda(e.loc, e.type, e.paramSyms, e.captures, body, e.hasReturn, e.mutates)
+    return TLambda(e.loc, e.type, e.paramSyms, e.captures, body, e.hasReturn, e, e.mutates)
 }
 
 // `args` are the operands of the `inline` field: the literal's own, or those a forwarding constructor was called

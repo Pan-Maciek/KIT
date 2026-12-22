@@ -162,7 +162,6 @@ class BodyChecker {
                 val r = fn.ret
                 if (r == null) fn.ret = unscoped(inferDeclType(t, decl.loc, "the return type of", fn.name), decl.loc)
                 else if (!checker.errorChecks.checkErrorReturn(this, b, r)) require(b, r)
-                if (r != null && r.isRegionRef()) regions.result(b, decl.loc)
             } else {
                 val body = decl.body as BlockExpr
                 val t = stmts.checkBlock(body, null, false, true)

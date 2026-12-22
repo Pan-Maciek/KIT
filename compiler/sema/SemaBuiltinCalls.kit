@@ -312,7 +312,6 @@ class BuiltinCallChecker(val body: BodyChecker) {
                 if (zeroed != null && zeroFits) {
                     if (scoped) {
                         if (!checker.typeRes.scopedElement(zeroed, c.loc)) return tc.errorT
-                        body.regions.construct(c, null, c.loc)
                     }
                     c.target = CallBuiltin(Builtin.NewArray)
                     checkAllArgs(c, tc.intT)
@@ -405,12 +404,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
                     "the initializer of a 'ScopedArray' cannot 'return' or fail")
                 else if (!init.paramSyms.isEmpty() && init.paramSyms[0].boxed) checker.error(init.loc,
                     "the initializer of a 'ScopedArray' cannot capture its index in a lambda that changes it")
-                if (fin.isRegionRef()) {
-                    val last = if (init.body.stmts.isEmpty()) null else init.body.stmts.last()
-                    if (last is ExprStmt) body.regions.store(c, last.expr, init.loc)
-                }
             }
-            body.regions.construct(c, null, c.loc)
             return tc.scopedArrayOf(fin)
         }
         if (!c.typeArgs.isEmpty()) {

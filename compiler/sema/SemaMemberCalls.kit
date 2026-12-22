@@ -192,7 +192,6 @@ class MemberCallChecker(val body: BodyChecker) {
                 val arena = checker.newVar(kArenaVar, rt, true, m.nameLoc)
                 m.arenaVar = arena
                 scopes.pushScope()
-                arena.linkBody = scopes.fnState()
                 scopes.declareLocal(arena)
             }
             if (gmOwner != null) {

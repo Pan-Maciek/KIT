@@ -70,6 +70,7 @@ internal class TMethodCall(
     // The hidden arena local this call binds its receiver to.
     val arenaVar: VarSym?,
     val site: TCallSite,
+    val nameLoc: SourceLoc,
     private val assigns: Boolean
 ) : TMember {
     override fun mutates(): Boolean = assigns
@@ -376,6 +377,8 @@ internal class TLambda(
     val captures: ArrayList<VarSym>,
     val body: TExpr,
     val hasReturn: Boolean,
+    // For what region inference records about the lambda.
+    val syntax: LambdaExpr,
     private val assigns: Boolean
 ) : TExpr {
     override fun mutates(): Boolean = assigns

@@ -1,0 +1,178 @@
+// Visiting the children of typed nodes.
+
+import kit.core.*
+import kit.collection.*
+
+// Calls `f` with each expression directly inside `e`, those of its statements included, in the order written.
+internal fun forEachChild(e: TExpr, f: (TExpr) -> Unit) {
+    when (e) {
+        is TBox -> f(e.value)
+        is TAdapt -> f(e.value)
+        is TFieldRead -> f(e.receiver)
+        is TCall -> forEach(e.args, f)
+        is TMethodCall -> {
+            f(e.receiver)
+            forEach(e.args, f)
+        }
+        is TPackedNew -> for (v in e.fields) f(v.value)
+        is TBuiltinCall -> forEach(e.args, f)
+        is TBuiltinMember -> f(e.receiver)
+        is TBuiltinMethod -> {
+            f(e.receiver)
+            forEach(e.args, f)
+        }
+        is TClosureMember -> {
+            f(e.receiver)
+            forEach(e.args, f)
+        }
+        is TUncalledMember -> {
+            f(e.receiver)
+            forEach(e.args, f)
+        }
+        is TClosureCall -> forEach(e.args, f)
+        is TInvoke -> {
+            f(e.target)
+            forEach(e.args, f)
+        }
+        is TUncalledInvoke -> {
+            f(e.target)
+            forEach(e.args, f)
+        }
+        is TUntilNothing -> forEach(e.operands, f)
+        is TUnary -> f(e.operand)
+        is TBinary -> {
+            f(e.lhs)
+            f(e.rhs)
+            val call = e.opCall
+            if (call != null) f(call)
+        }
+        is TInRange -> {
+            f(e.value)
+            f(e.range.start)
+            f(e.range.end)
+        }
+        is TChain -> {
+            forEach(e.operands, f)
+            for (link in e.links) if (link != null) f(link.call)
+        }
+        is TIs -> f(e.operand)
+        is TCast -> f(e.operand)
+        is TNumericCast -> f(e.operand)
+        is TIf -> {
+            f(e.cond)
+            f(e.thenBranch)
+            val other = e.elseBranch
+            if (other != null) f(other)
+        }
+        is TBlock -> for (s in e.stmts) forEachChild(s, f)
+        is TReturn -> {
+            val value = e.value
+            if (value != null) f(value)
+        }
+        is TErrorReturn -> f(e.value)
+        is TIndex -> {
+            f(e.array)
+            f(e.index)
+        }
+        is TObjectIndex -> {
+            f(e.receiver)
+            forEach(e.args, f)
+            val get = e.getCall
+            if (get != null) f(get)
+            val set = e.setCall
+            if (set != null) f(set)
+        }
+        is TStructView -> {
+            f(e.bytes)
+            f(e.offset)
+        }
+        is TNotNull -> f(e.operand)
+        is TElvis -> {
+            f(e.lhs)
+            f(e.rhs)
+        }
+        is TIncDec -> f(e.target)
+        is TWhen -> {
+            val subject = e.subject
+            if (subject != null) f(subject)
+            val sv = e.subjectVar
+            if (sv != null) f(sv.init)
+            for (b in e.branches) {
+                for (c in b.conds) when (c) {
+                    is TContainsCond -> f(c.call)
+                    is TRangeCond -> {
+                        f(c.range.start)
+                        f(c.range.end)
+                    }
+                    is TValueCond -> f(c.value)
+                    is TIsCond -> {}
+                }
+                f(b.body)
+            }
+        }
+        is TThrow -> f(e.value)
+        is TTryBlock -> {
+            f(e.body)
+            for (c in e.catches) f(c.body)
+        }
+        is TTry -> {
+            f(e.operand)
+            val handler = e.handler
+            if (handler != null) f(handler)
+        }
+        is TLambda -> f(e.body)
+        is TObjectLit -> {
+            for (i in 0..<e.values.size()) {
+                if (i == e.inlineAt) for (a in e.inlineArgs) f(a.value)
+                f(e.values[i].value)
+            }
+            if (e.inlineAt >= e.values.size()) for (a in e.inlineArgs) f(a.value)
+        }
+        else -> {}
+    }
+}
+
+// The same for a statement.
+internal fun forEachChild(s: TStmt, f: (TExpr) -> Unit) {
+    when (s) {
+        is TExprStmt -> f(s.expr)
+        is TErrorStmt -> f(s.value)
+        is TVarDecl -> f(s.init)
+        is TWhile -> {
+            f(s.cond)
+            f(s.body)
+        }
+        is TAssign -> {
+            f(s.target)
+            f(s.value)
+            val aug = s.augCall
+            if (aug != null) f(aug)
+            val set = s.setCall
+            if (set != null) f(set)
+            val combine = s.combine
+            if (combine != null) f(combine)
+        }
+        is TDestructure -> f(s.init)
+        is TForRange -> {
+            f(s.range.start)
+            f(s.range.end)
+            val step = s.step
+            if (step != null) f(step)
+            f(s.body)
+        }
+        is TForList -> {
+            f(s.list)
+            f(s.body)
+        }
+        is TForArray -> {
+            f(s.array)
+            f(s.body)
+        }
+        is TForNever -> forEach(s.operands, f)
+        is TRefVar -> f(s.place)
+    }
+}
+
+private fun forEach(es: ArrayList<TExpr>, f: (TExpr) -> Unit) {
+    for (e in es) f(e)
+}

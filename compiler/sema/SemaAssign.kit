@@ -394,17 +394,6 @@ class AssignChecker(val body: BodyChecker) {
         return ty
     }
 
-    // An assignment of a scoped class reference: to a local, or through a link.
-    private fun noteLink(goal: Expr, local: VarSym?, a: AssignStmt) {
-        if (local != null) body.regions.assign(local, a.value)
-        else if (goal is IndexExpr) body.regions.store(goal.target, a.value, a.loc)
-        else if (goal is MemberExpr) body.regions.store(goal.receiver, a.value, a.loc)
-        else if (goal is NameExpr && goal.prop != null) {
-            val self = scopes.fnState().fn?.thisVar
-            if (self != null) body.regions.storeThis(self, a.value, a.loc)
-        }
-    }
-
     // The node of `a`: a compound assignment to an object calls `augCall` in place, or stores what `combine`
     // makes of the value `old` holds.
     private fun buildAssign(a: AssignStmt, augCall: MemberCallExpr?, combine: MemberCallExpr?, old: TempExpr?) {
@@ -445,7 +434,6 @@ class AssignChecker(val body: BodyChecker) {
         }
         val goal = a.target
         if (op != null && vt != null && !vt.isError() && !t.isError() && goal is IndexExpr) finishStore(goal, vt)
-        if (op == null && vt != null && vt.isRegionRef()) noteLink(goal, target.v, a)
         val tv = target.v
         if (tv != null) {
             scopes.fnState().facts.erase(tv)

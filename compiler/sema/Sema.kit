@@ -90,15 +90,17 @@ class Checker {
         finishInstances(body)
         errorChecks.finish()
         body.checkOverloadReturns()
-        body.regions.verify()
+        // Only a program without errors has all its typed nodes, which region inference reads and lowering lowers.
+        if (building) {
+            buildBodies(prog)
+            body.regions.verify()
+        }
         for (n in scopedUses) if (!n.scopedUseAllowed) error(n.loc,
             "'${n.name.text()}' is 'scoped': it can only be called or passed to a 'scoped' parameter")
         for (l in body.scopes.scopedLambdas) if (!l.nonEscaping) error(l.loc, if (l.scopedCapture == kArenaVar)
             "a lambda that constructs in an arena must be passed to a 'scoped' parameter"
             else "a lambda can only capture the scoped '${l.scopedCapture}' when it is passed to a 'scoped' parameter")
         val ok = diags.count() == errsBefore
-        // Only such a program is lowered.
-        if (analysis == null && building) buildBodies(prog)
         return ok
     }
 
