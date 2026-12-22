@@ -19,6 +19,18 @@ internal fun typedOf(e: Expr): TExpr {
         is CallExpr -> typedCall(e)
         is MemberExpr -> typedMember(e)
         is MemberCallExpr -> typedMemberCall(e)
+        is ThisExpr -> TThis(e.loc, e.type, e.sym!!)
+        is UnaryExpr -> TUnary(e.loc, e.type, e.op, typedOf(e.operand), e.mutates)
+        is BinaryExpr -> typedBinary(e)
+        is ChainExpr -> TChain(e.loc, e.type, typedArgs(e.operands), e.ops, e.calls, e.mutates)
+        is IsExpr -> TIs(e.loc, e.type, typedOf(e.operand), e.targetType!!, e.negated, e.mutates)
+        is CastExpr -> if (e.numeric) TLegacy(e)
+            else TCast(e.loc, e.type, typedOf(e.operand), e.targetType!!, e.safe, e.mutates)
+        is IfExpr -> typedIf(e)
+        is BlockExpr -> typedBlock(e)
+        is ReturnExpr -> typedReturn(e)
+        is BreakExpr -> TBreak(e.loc, e.type)
+        is ContinueExpr -> TContinue(e.loc, e.type)
         else -> TLegacy(e)
     }
 }
@@ -75,4 +87,43 @@ private fun typedMemberCall(m: MemberCallExpr): TExpr {
         m.receiver.type.isNothing()) return TLegacy(m)
     for (a in m.args) if (a.type.isNothing()) return TLegacy(m)
     return TMethodCall(m.loc, m.type, typedOf(m.receiver), t.fn, t.dispatchOwner, typedArgs(m.allArgs()), m.mutates)
+}
+
+private fun typedBinary(b: BinaryExpr): TExpr {
+    val r = b.rhs
+    if (r is RangeExpr && b.opCall == null)
+        return TInRange(b.loc, b.type, typedOf(b.lhs), typedRange(r), b.op == BinaryOp.NotIn, b.mutates)
+    return TBinary(b.loc, b.type, b.op, typedOf(b.lhs), typedOf(b.rhs), b.equality, b.opCall, b.opArg, b.mutates)
+}
+
+internal fun typedRange(r: RangeExpr): TRange =
+    TRange(r.type, r.rangeKind, typedOf(r.start), typedOf(r.end), r.mutates)
+
+private fun typedIf(e: IfExpr): TExpr {
+    val eb = e.elseBranch
+    val elseBranch: TExpr? = if (eb == null) null else typedOf(eb)
+    return TIf(e.loc, e.type, typedOf(e.cond), typedOf(e.thenBranch), elseBranch, e.usedAsValue, e.mutates)
+}
+
+private fun typedReturn(e: ReturnExpr): TExpr {
+    val v = e.value
+    if (v != null && v.isErrorReturn) return TLegacy(e)
+    val value: TExpr? = if (v == null) null else typedOf(v)
+    return TReturn(e.loc, e.type, value, e.mutates)
+}
+
+internal fun typedBlock(b: BlockExpr): TBlock {
+    val stmts = ArrayList<TStmt>()
+    for (s in b.stmts) stmts.add(typedStmt(s))
+    return TBlock(b.loc, b.type, stmts, b.mutates)
+}
+
+private fun typedStmt(s: Stmt): TStmt {
+    if (s is ExprStmt) {
+        if (s.expr.isErrorReturn) return TErrorStmt(s.expr)
+        return TExprStmt(typedOf(s.expr))
+    }
+    if (s is VarDeclStmt && !s.isRef) return TVarDecl(s.loc, s.sym!!, typedOf(s.init))
+    if (s is WhileStmt) return TWhile(s.loc, typedOf(s.cond), typedOf(s.body))
+    return TLegacyStmt(s)
 }

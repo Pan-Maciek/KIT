@@ -9,10 +9,10 @@ import kit.core.*
 internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
     private val prog: Program = lowerer.prog
 
-    private fun genOperator(b: BinaryExpr, call: MemberCallExpr, dst: String) {
+    private fun genOperator(b: TBinary, call: MemberCallExpr, dst: String) {
         val arg = b.opArg
         if (arg != null) {  // `x in c`: `x` first
-            arg.reg = lowerer.lowerLhs(b.lhs, b.rhs)
+            arg.reg = lowerer.typed.lowerLhs(b.lhs, b.rhs)
             val found = lowerer.lower(call)
             if (b.op == BinaryOp.NotIn) out.eUnary(irOp(Opcode.Not), out.need(dst, b.type), found)
             else out.eMov(out.need(dst, b.type), found)
@@ -22,16 +22,16 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         out.eBinary(arithOp(b.op, SemTypeKind.Int), out.need(dst, b.type), order, out.constI32(0))
     }
 
-    internal fun genUnary(u: UnaryExpr, dst: String) {
+    internal fun genUnary(u: TUnary, dst: String) {
         if (u.type.isNothing()) {
-            lowerer.gen(u.operand, "")
+            lowerer.typed.gen(u.operand, "")
             return
         }
         if (u.op == UnaryOp.Plus) {
-            lowerer.gen(u.operand, dst)
+            lowerer.typed.gen(u.operand, dst)
             return
         }
-        val a = lowerer.lower(u.operand)
+        val a = lowerer.typed.lower(u.operand)
         val d = out.need(dst, u.type)
         if (u.op == UnaryOp.Not) {
             out.eUnary(irOp(Opcode.Not), d, a)
@@ -41,21 +41,21 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         out.wrapWidth(d, u.type)
     }
 
-    internal fun emitBinop(op: IrOpInfo, dst: String, a: String, rhs: Expr) {
+    internal fun emitBinop(op: IrOpInfo, dst: String, a: String, rhs: TExpr) {
         if (rhs.type.isNothing()) {
-            lowerer.gen(rhs, "")
+            lowerer.typed.gen(rhs, "")
             return
         }
-        val imm = literalImm(rhs)
+        val imm = typedImm(rhs)
         if (imm != null) {
             out.eBinaryImm(op, dst, a, imm)
             return
         }
-        val b = lowerer.lower(rhs)
+        val b = lowerer.typed.lower(rhs)
         out.eBinary(op, dst, a, b)
     }
 
-    private fun genBoolViaBranches(e: Expr, dst: String) {
+    private fun genBoolViaBranches(e: TExpr, dst: String) {
         val t = out.newBlock("true")
         val f = out.newBlock("false")
         val join = out.newBlock("bool")
@@ -69,26 +69,32 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         out.switchTo(join)
     }
 
-    internal fun genChain(e: ChainExpr, dst: String) {
+    internal fun genInRange(e: TInRange, dst: String) {
         if (e.type.isNothing()) {
-            lowerer.genUntilNothing(e.operands)
+            val ops = ArrayList<TExpr>()
+            ops.add(e.value)
+            ops.add(e.range.start)
+            ops.add(e.range.end)
+            lowerer.typed.genUntilNothing(ops)
             return
         }
         genBoolViaBranches(e, dst)
     }
 
-    internal fun genBinary(b: BinaryExpr, dst: String) {
+    internal fun genChain(e: TChain, dst: String) {
+        if (e.type.isNothing()) {
+            lowerer.typed.genUntilNothing(e.operands)
+            return
+        }
+        genBoolViaBranches(e, dst)
+    }
+
+    internal fun genBinary(b: TBinary, dst: String) {
         if (b.type.isNothing()) {
-            val ops = ArrayList<Expr>()
+            val ops = ArrayList<TExpr>()
             ops.add(b.lhs)
-            val r = b.rhs
-            if (r is RangeExpr) {
-                ops.add(r.start)
-                ops.add(r.end)
-            } else {
-                ops.add(b.rhs)
-            }
-            lowerer.genUntilNothing(ops)
+            ops.add(b.rhs)
+            lowerer.typed.genUntilNothing(ops)
             return
         }
         val call = b.opCall
@@ -101,8 +107,8 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             return
         }
         if (b.op == BinaryOp.Add && b.lhs.type.isKind(SemTypeKind.String)) {
-            val a = lowerer.lowerLhs(b.lhs, b.rhs)
-            val r = lowerer.lower(b.rhs)
+            val a = lowerer.typed.lowerLhs(b.lhs, b.rhs)
+            val r = lowerer.typed.lower(b.rhs)
             val regs = ArrayList<String>()
             regs.add(a)
             regs.add(r)
@@ -110,7 +116,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             return
         }
         if (b.op.isEquality() && (b.lhs.type.isRegionRef() || b.rhs.type.isRegionRef())) {
-            val a = lowerer.lowerLhs(b.lhs, b.rhs)
+            val a = lowerer.typed.lowerLhs(b.lhs, b.rhs)
             val negate = b.op == BinaryOp.Ne || b.op == BinaryOp.NotIdentical
             genEqualTo(a, b.lhs.type, b.rhs, null, negate, out.need(dst, b.type))
             return
@@ -118,8 +124,8 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         if ((b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) && comparesOptional(b.lhs.type, b.rhs.type)) {
             val prim = if (b.lhs.type.isKind(SemTypeKind.Null)) b.rhs.type else b.lhs.type
             val opt = prog.types.nullable(prim)
-            var a = lowerer.lower(b.lhs, irTypeOf(opt))
-            if (b.rhs.mutates && out.isVar(a)) {
+            var a = lowerer.typed.lower(b.lhs, irTypeOf(opt))
+            if (b.rhs.mutates() && out.isVar(a)) {
                 val t = out.temp(irTypeOf(opt))
                 out.eMov(t, a)
                 a = t
@@ -128,18 +134,18 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             return
         }
         if ((b.op == BinaryOp.Eq || b.op == BinaryOp.Ne) && usesEqualTo(b.lhs.type, b.rhs.type)) {
-            val a = lowerer.lowerLhs(b.lhs, b.rhs)
+            val a = lowerer.typed.lowerLhs(b.lhs, b.rhs)
             genEqualTo(a, b.lhs.type, b.rhs, b.equality, b.op == BinaryOp.Ne, out.need(dst, b.type))
             return
         }
         if (b.lhs.type.isRef()) {  // `===` / `!==`
-            val a = lowerer.lowerLhs(b.lhs, b.rhs)
-            val r = lowerer.lower(b.rhs)
+            val a = lowerer.typed.lowerLhs(b.lhs, b.rhs)
+            val r = lowerer.typed.lower(b.rhs)
             val eq = b.op == BinaryOp.Eq || b.op == BinaryOp.Identical
             out.eBinary(if (eq) irOp(Opcode.Eq, TypeKind.Ref) else irOp(Opcode.Ne, TypeKind.Ref), out.need(dst, b.type), a, r)
             return
         }
-        val a = lowerer.lowerLhs(b.lhs, b.rhs)
+        val a = lowerer.typed.lowerLhs(b.lhs, b.rhs)
         val d = out.need(dst, b.type)
         emitBinop(arithOp(b.op, b.lhs.type.kind), d, a, b.rhs)
         out.wrapWidth(d, b.type)
@@ -151,14 +157,14 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
 
     // `d = a == rhs` (or `!=` when `negate`), with `a` already lowered at type `at`.
     // Shared by binary `==` and `when` value conditions so both pick the same equality.
-    internal fun genEqualTo(a: String, at: SemType, rhs: Expr, q: Equality?, negate: Boolean, d: String) {
+    internal fun genEqualTo(a: String, at: SemType, rhs: TExpr, q: Equality?, negate: Boolean, d: String) {
         if (rhs.type.isNothing()) {
-            lowerer.gen(rhs, "")
+            lowerer.typed.gen(rhs, "")
             return
         }
         if (at.isRegionRef() || rhs.type.isRegionRef()) {  // identity
             val pointee = irTypeOf(prog.types.nullable(if (at.isRegionRef()) at else rhs.type))
-            val r = lowerer.lower(rhs, pointee)
+            val r = lowerer.typed.lower(rhs, pointee)
             if (a.isEmpty()) return  // `a` has no value: nothing to compare
             out.eBinary(if (negate) irOp(Opcode.Ne, TypeKind.Ref) else irOp(Opcode.Eq, TypeKind.Ref), d,
                 out.coerce(a, pointee), r)
@@ -166,17 +172,17 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         }
         if (comparesOptional(at, rhs.type)) {
             val prim = if (at.isKind(SemTypeKind.Null)) rhs.type else at
-            val r = lowerer.lower(rhs, irTypeOf(prog.types.nullable(prim)))
+            val r = lowerer.typed.lower(rhs, irTypeOf(prog.types.nullable(prim)))
             emitCallTEquals(d, a, r, negate)
             return
         }
         if ((at.isParam() && rhs.type.isParam()) || at.isStruct()) {
             // As the type defines ==: by value, String content, else identity.
-            emitCallTEquals(d, a, lowerer.lower(rhs), negate)
+            emitCallTEquals(d, a, lowerer.typed.lower(rhs), negate)
             return
         }
         if (at.isRef()) {
-            val r = lowerer.lower(rhs)
+            val r = lowerer.typed.lower(rhs)
             if (q != null) {
                 genEquals(a, r, q, d)
                 if (negate) out.eUnary(irOp(Opcode.Not), d, d)
@@ -301,26 +307,22 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         if (negated) out.eUnary(irOp(Opcode.Not), dst, dst)
     }
 
-    internal fun genIs(e: IsExpr, dst: String) {
+    internal fun genIs(e: TIs, dst: String) {
         if (e.type.isNothing()) {
-            lowerer.gen(e.operand, "")
+            lowerer.typed.gen(e.operand, "")
             return
         }
-        val v = lowerer.lower(e.operand)
-        if (!dst.isEmpty()) emitIsType(dst, v, e.targetType!!, e.negated)
+        val v = lowerer.typed.lower(e.operand)
+        if (!dst.isEmpty()) emitIsType(dst, v, e.target, e.negated)
     }
 
-    internal fun genCast(e: CastExpr, dst: String) {
+    internal fun genCast(e: TCast, dst: String) {
         if (e.type.isNothing()) {
-            lowerer.gen(e.operand, "")
+            lowerer.typed.gen(e.operand, "")
             return
         }
-        if (e.numeric) {
-            lowerer.builtins.genCheckedCast(e, dst)
-            return
-        }
-        val v = lowerer.lower(e.operand)
-        val target = e.targetType!!
+        val v = lowerer.typed.lower(e.operand)
+        val target = e.target
         val targetIr = irTypeOf(target)
         val unboxes = target.isStruct() || (target.isPrimitiveKind() && !target.nullable)
         if (unboxes && e.safe) {  // test the box, then lift the copy

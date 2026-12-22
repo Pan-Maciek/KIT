@@ -648,7 +648,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                     else emitToLong(count, n, SemTypeKind.Int)
                     out.eBinary(op, dst, r, count)
                 } else {
-                    lowerer.exprs.emitBinop(op, dst, r, arg)
+                    lowerer.exprs.emitBinop(op, dst, r, typedOf(arg))
                 }
             }
             else -> {}

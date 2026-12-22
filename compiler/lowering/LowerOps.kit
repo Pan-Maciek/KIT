@@ -42,3 +42,15 @@ internal fun literalImm(e: Expr): IrImm? = when (e) {
     is CharLitExpr -> IrIntImm(e.value.toLong())
     else -> null
 }
+
+// `literalImm` of a typed node.
+internal fun typedImm(e: TExpr): IrImm? {
+    if (e is TIntLit) {
+        if (e.type.isKind(SemTypeKind.Double)) return IrF64Imm(e.value.toDouble())
+        return if (e.type.isKind(SemTypeKind.ULong)) IrIntImm.unsigned(e.value) else IrIntImm(e.value)
+    }
+    if (e is TDoubleLit) return IrF64Imm(e.value)
+    if (e is TBoolLit) return IrBoolImm(e.value)
+    if (e is TCharLit) return IrIntImm(e.value.toLong())
+    return if (e is TLegacy) literalImm(e.expr) else null
+}

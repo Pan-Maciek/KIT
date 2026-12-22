@@ -333,7 +333,7 @@ class FnLowerer {
                 }
                 out.release(mark)
             } else {
-                genBlock(decl.body as BlockExpr, "")
+                typed.genBlock(typedBlock(decl.body as BlockExpr), "")
                 if (out.isOpen()) out.emitNoReturn()
             }
         }
@@ -401,7 +401,7 @@ class FnLowerer {
             errorLast = last is ExprStmt && last.expr.isErrorReturn
         }
         if (out.retIrType.isVoid() || errorLast) {
-            genBlock(lam.body, "")
+            typed.genBlock(typedBlock(lam.body), "")
             if (out.isOpen()) out.emitRet("")
         } else {
             val r = lower(lam.body, out.retIrType)
@@ -553,15 +553,16 @@ class FnLowerer {
         }
         // A discarded `lateinit` read still checks.
         if (dst.isEmpty() && e.type.hasValue() && isLateinitRead(e)) dst = out.temp(e.type)
+        val node = typedOf(e)
+        if (node !is TLegacy) {
+            typed.gen(node, dst)
+            return
+        }
         when (e) {
             is IntLitExpr, is DoubleLitExpr, is BoolLitExpr, is CharLitExpr, is StringLitExpr, is NullLitExpr,
-                is NameExpr -> typed.gen(typedOf(e), dst)
+                is NameExpr, is ThisExpr, is UnaryExpr, is BinaryExpr, is ChainExpr, is IsExpr, is IfExpr,
+                is BlockExpr, is BreakExpr, is ContinueExpr -> panic("expression has a typed node")
             is TemplateExpr -> panic("template without desugared expression")
-            is ThisExpr -> if (!dst.isEmpty()) {
-                if (e.type.isStruct() && !e.type.isRegionRef())
-                    out.emit(IrUnary(dst, irOp(Opcode.RefLoad, TypeKind.Param), lookupVar(e.sym!!)))
-                else out.eMov(dst, lookupVar(e.sym!!))
-            }
             is LambdaExpr -> closures.genLambda(e, dst)
             is InvokeExpr -> closures.genInvoke(e, dst)
             is TempExpr -> if (!dst.isEmpty()) {
@@ -569,9 +570,6 @@ class FnLowerer {
                 if (source.byRef) out.emit(IrUnary(dst, irOp(Opcode.RefLoad, TypeKind.Param), source.reg))
                 else out.eMov(dst, source.reg)
             }
-            is UnaryExpr -> exprs.genUnary(e, dst)
-            is BinaryExpr -> exprs.genBinary(e, dst)
-            is ChainExpr -> exprs.genChain(e, dst)
             is IncDecExpr -> assign.genIncDec(e, dst)
             is CallExpr -> calls.genCall(e, dst)
             is MemberCallExpr -> {
@@ -588,78 +586,31 @@ class FnLowerer {
             is IndexExpr -> access.genIndex(e, dst)
             is NotNullExpr -> access.genNotNull(e, dst)
             is ElvisExpr -> access.genElvis(e, dst)
-            is IsExpr -> exprs.genIs(e, dst)
-            is CastExpr -> exprs.genCast(e, dst)
+            is CastExpr -> if (e.type.isNothing()) gen(e.operand, "") else builtins.genCheckedCast(e, dst)
             is RangeExpr -> {}
-            is IfExpr -> flow.genIf(e, dst)
             is WhenExpr -> flow.genWhen(e, dst)
-            is BlockExpr -> genBlock(e, dst)
             is TryExpr -> errors.genTry(e, dst)
             is ThrowExpr -> exceptions.genThrow(e)
             is TryBlockExpr -> exceptions.genTryBlock(e, dst)
-            is ReturnExpr -> {
-                val rv = e.value
-                if (rv != null && rv.isErrorReturn) {
-                    errors.emitErrorReturn(rv)
-                } else if (rv != null && !out.retIrType.isVoid()) {
-                    val v = lower(rv, out.retIrType)
-                    out.emitRet(v)
-                } else {
-                    if (rv != null) gen(rv, "")
-                    out.emitRet("")
-                }
-            }
-            is BreakExpr -> flow.genBreak()
-            is ContinueExpr -> flow.genContinue()
+            is ReturnExpr -> errors.emitErrorReturn(e.value!!)
         }
     }
 
     // --- Statements ---
 
-    private fun genBlock(b: BlockExpr, dst: String) {
-        val n = b.stmts.size()
-        for (i in 0..<n) {
-            val s = b.stmts[i]
-            if (s is ExprStmt && s.expr.isErrorReturn) {  // the last value of a lambda
-                errors.emitErrorReturn(s.expr)
-            } else if (i + 1 == n && !dst.isEmpty() && s is ExprStmt) {
-                val mark = out.mark()
-                gen(s.expr, dst)
-                out.release(mark)
-            } else {
-                lowerStmt(s)
-            }
-        }
-    }
-
-    private fun lowerStmt(s: Stmt) {
+    // The statements that have no typed node.
+    internal fun lowerStmt(s: Stmt) {
         val mark = out.mark()
         val previous = out.enterLoc(s.loc)
         when (s) {
-            is ExprStmt -> gen(s.expr, "")
-            is VarDeclStmt -> {
-                val sym = s.sym!!
-                if (sym.isRef) {
-                    val a = places.structAddr(s.init, false)
-                    out.eMov(varReg(sym), a)
-                } else if (sym.boxed) {
-                    if (s.init.type.isNothing()) {
-                        gen(s.init, "")
-                    } else {
-                        val v = lower(s.init, irTypeOf(sym.type))
-                        val r = varReg(sym)
-                        places.emitCellNew(r, sym.type)
-                        places.emitCellStore(r, sym.type, v)
-                    }
-                } else {
-                    val r = varReg(sym)
-                    gen(s.init, r)
-                }
+            is VarDeclStmt -> {  // `ref var p = place`
+                val a = places.structAddr(s.init, false)
+                out.eMov(varReg(s.sym!!), a)
             }
             is DestructureStmt -> lowerDestructure(s)
             is AssignStmt -> assign.lowerAssign(s)
-            is WhileStmt -> flow.lowerWhile(s)
             is ForStmt -> flow.lowerFor(s)
+            is ExprStmt, is WhileStmt -> panic("statement has a typed node")
         }
         out.loc = previous
         out.release(mark)

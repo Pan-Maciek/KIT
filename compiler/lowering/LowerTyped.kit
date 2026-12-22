@@ -52,6 +52,21 @@ internal class TypedLowering(private val lowerer: FnLowerer, private val out: Fn
             is TNumericEntry -> if (!dst.isEmpty()) lowerer.builtins.genNumericEntry(e.ref, dst)
             is TCall -> lowerer.calls.genTypedCall(e, dst)
             is TMethodCall -> lowerer.calls.genTypedMethodCall(e, dst)
+            is TThis -> if (!dst.isEmpty()) {
+                if (isStructThis(e)) out.emit(IrUnary(dst, irOp(Opcode.RefLoad, TypeKind.Param), lowerer.lookupVar(e.sym)))
+                else out.eMov(dst, lowerer.lookupVar(e.sym))
+            }
+            is TUnary -> lowerer.exprs.genUnary(e, dst)
+            is TBinary -> lowerer.exprs.genBinary(e, dst)
+            is TInRange -> lowerer.exprs.genInRange(e, dst)
+            is TChain -> lowerer.exprs.genChain(e, dst)
+            is TIs -> lowerer.exprs.genIs(e, dst)
+            is TCast -> lowerer.exprs.genCast(e, dst)
+            is TIf -> lowerer.flow.genIf(e, dst)
+            is TBlock -> genBlock(e, dst)
+            is TReturn -> genReturn(e)
+            is TBreak -> lowerer.flow.genBreak()
+            is TContinue -> lowerer.flow.genContinue()
             is TLegacy -> {}  // lowered by `gen`
         }
     }
@@ -87,6 +102,7 @@ internal class TypedLowering(private val lowerer: FnLowerer, private val out: Fn
             out.emitNarrowCast(t, r, e.type)
             return t
         }
+        if (e is TThis && !isStructThis(e)) return lowerer.lookupVar(e.sym)
         if (e is TNullLit) return out.nullReg(IrPrim.RefNull)
         val t = out.temp(e.type)
         gen(e, t)
@@ -112,23 +128,116 @@ internal class TypedLowering(private val lowerer: FnLowerer, private val out: Fn
         return out.coerce(lower(e), wantIr)
     }
 
-    // The arguments of a call of `fn`, in order. One that a later argument may assign is copied.
+    // Whether `this` is a struct reached through a byref, which reading it copies.
+    private fun isStructThis(e: TThis): Boolean = e.type.isStruct() && !e.type.isRegionRef()
+
+    private fun genReturn(e: TReturn) {
+        val value = e.value
+        if (value != null && !out.retIrType.isVoid()) {
+            out.emitRet(lower(value, out.retIrType))
+            return
+        }
+        if (value != null) gen(value, "")
+        out.emitRet("")
+    }
+
+    // The value of a block, if it has one, is that of its last statement.
+    fun genBlock(b: TBlock, dst: String) {
+        val n = b.stmts.size()
+        for (i in 0..<n) {
+            val s = b.stmts[i]
+            if (s is TErrorStmt) {
+                lowerer.errors.emitErrorReturn(s.value)
+            } else if (i + 1 == n && !dst.isEmpty() && s is TExprStmt) {
+                val mark = out.mark()
+                gen(s.expr, dst)
+                out.release(mark)
+            } else {
+                genStmt(s)
+            }
+        }
+    }
+
+    private fun genStmt(s: TStmt) {
+        if (s is TLegacyStmt) {
+            lowerer.lowerStmt(s.stmt)
+            return
+        }
+        val mark = out.mark()
+        val previous = out.loc
+        when (s) {
+            is TExprStmt -> {
+                out.enterLoc(s.expr.loc)
+                gen(s.expr, "")
+            }
+            is TVarDecl -> {
+                out.enterLoc(s.loc)
+                genVarDecl(s.sym, s.init)
+            }
+            is TWhile -> {
+                out.enterLoc(s.loc)
+                lowerer.flow.lowerWhile(s)
+            }
+            is TErrorStmt, is TLegacyStmt -> {}  // handled by the callers
+        }
+        out.loc = previous
+        out.release(mark)
+    }
+
+    private fun genVarDecl(sym: VarSym, init: TExpr) {
+        if (!sym.boxed) {
+            val r = lowerer.varReg(sym)
+            gen(init, r)
+        } else if (init.type.isNothing()) {
+            gen(init, "")
+        } else {
+            val v = lower(init, irTypeOf(sym.type))
+            val r = lowerer.varReg(sym)
+            lowerer.places.emitCellNew(r, sym.type)
+            lowerer.places.emitCellStore(r, sym.type, v)
+        }
+    }
+
+    fun genUntilNothing(es: ArrayList<TExpr>) {
+        for (e in es) {
+            gen(e, "")
+            if (e.type.isNothing()) return
+        }
+    }
+
+    // `lhs`, copied if it is a local that evaluating `rhs` may assign.
+    fun lowerLhs(lhs: TExpr, rhs: TExpr): String {
+        var a = lower(lhs)
+        if (rhs.mutates() && out.isVar(a)) {
+            val t = out.temp(lhs.type)
+            out.eMov(t, a)
+            a = t
+        }
+        return a
+    }
+
+    // The arguments of a call of `fn`, in order.
     fun lowerArgs(args: ArrayList<TExpr>, fn: FunSym): ArrayList<String> {
-        val n = args.size()
+        val want = ArrayList<IrType>()
+        for (k in 0..<args.size()) want.add(irTypeOf(fn.params[k].type))
+        return lowerOperands(args, want)
+    }
+
+    // Evaluates `es` in order. One that a later operand may assign is copied.
+    fun lowerOperands(es: ArrayList<TExpr>, want: ArrayList<IrType>?): ArrayList<String> {
+        val n = es.size()
         val laterMut = Array<Boolean>(n)
         var i = n - 1
         while (i > 0) {
-            laterMut[i - 1] = laterMut[i] || args[i].mutates()
+            laterMut[i - 1] = laterMut[i] || es[i].mutates()
             i--
         }
-        val want = ArrayList<IrType>()
-        for (k in 0..<n) want.add(irTypeOf(fn.params[k].type))
         val regs = ArrayList<String>()
         for (k in 0..<n) {
-            var r = lower(args[k], want[k])
+            var r = if (want == null) lower(es[k]) else lower(es[k], want[k])
             if (laterMut[k] && out.isVar(r)) {
                 val rt = out.regType(r)
-                val t = if (rt != null) out.temp(rt) else out.temp(args[k].type)
+                val t = if (rt != null) out.temp(rt) else out.temp(es[k].type)
                 out.eMov(t, r)
                 r = t
             }

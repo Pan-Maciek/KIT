@@ -1,6 +1,6 @@
 // The typed tree: what an expression means (docs/design/typed-tree.md). Nodes do not change once built.
 //
-// TODO: only literals, names, calls of functions and methods, and member reads have nodes so far, and lowering/TypedBridge.kit builds them from the
+// TODO: some expressions and statements have no node yet (`TLegacy`, `TLegacyStmt`), and lowering/TypedBridge.kit builds them from the
 // annotated AST. The checker should build the whole tree itself, after which `TLegacy` and the bridge go away.
 
 import kit.core.*
@@ -61,6 +61,126 @@ internal class TCall(
 ) : TExpr {
     override fun mutates(): Boolean = assigns
 }
+
+internal class TThis(val loc: SourceLoc, val type: SemType, val sym: VarSym) : TExpr
+internal class TBreak(val loc: SourceLoc, val type: SemType) : TExpr
+internal class TContinue(val loc: SourceLoc, val type: SemType) : TExpr
+
+internal class TUnary(
+    val loc: SourceLoc,
+    val type: SemType,
+    val op: UnaryOp,
+    val operand: TExpr,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+// A built-in binary operator. `opCall` is the `compareTo` or `contains` whose result it transforms, still an AST
+// node that reads its operands through `TempExpr`s.
+internal class TBinary(
+    val loc: SourceLoc,
+    val type: SemType,
+    val op: BinaryOp,
+    val lhs: TExpr,
+    val rhs: TExpr,
+    val equality: Equality?,
+    val opCall: MemberCallExpr?,
+    val opArg: TempExpr?,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+// `value in start..end` (or `!in`).
+internal class TInRange(
+    val loc: SourceLoc,
+    val type: SemType,
+    val value: TExpr,
+    val range: TRange,
+    val negated: Boolean,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+// `a < b <= c`; `calls[i]` is the `compareTo` of link `i`, if it has one.
+internal class TChain(
+    val loc: SourceLoc,
+    val type: SemType,
+    val operands: ArrayList<TExpr>,
+    val ops: ArrayList<BinaryOp>,
+    val calls: ArrayList<MemberCallExpr?>,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+internal class TIs(val loc: SourceLoc, val type: SemType, val operand: TExpr, val target: SemType, val negated: Boolean,
+    private val assigns: Boolean) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+// `as` / `as?` by a type test (a checked numeric conversion has no node yet).
+internal class TCast(
+    val loc: SourceLoc,
+    val type: SemType,
+    val operand: TExpr,
+    val target: SemType,
+    val safe: Boolean,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+internal class TIf(
+    val loc: SourceLoc,
+    val type: SemType,
+    val cond: TExpr,
+    val thenBranch: TExpr,
+    val elseBranch: TExpr?,
+    val usedAsValue: Boolean,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+internal class TBlock(
+    val loc: SourceLoc,
+    val type: SemType,
+    val stmts: ArrayList<TStmt>,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+// A `return` of a plain value (one on the error channel has no node yet).
+internal class TReturn(
+    val loc: SourceLoc,
+    val type: SemType,
+    val value: TExpr?,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+// The bounds of a range in an `in` test or a `for`. Not a value of its own.
+internal class TRange(
+    val type: SemType,
+    val kind: RangeKind,
+    val start: TExpr,
+    val end: TExpr,
+    val mutates: Boolean
+)
+
+internal sealed trait TStmt
+internal class TExprStmt(val expr: TExpr) : TStmt
+// The last value of a lambda that goes out on the error channel.
+internal class TErrorStmt(val value: Expr) : TStmt
+internal class TVarDecl(val loc: SourceLoc, val sym: VarSym, val init: TExpr) : TStmt
+internal class TWhile(val loc: SourceLoc, val cond: TExpr, val body: TExpr) : TStmt
+// A statement with no typed node yet: lowered from the annotated AST.
+internal class TLegacyStmt(val stmt: Stmt) : TStmt
 
 // An expression with no typed node yet: lowered from the annotated AST.
 internal class TLegacy(val expr: Expr) : TExpr {

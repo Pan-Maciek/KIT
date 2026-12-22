@@ -223,7 +223,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
             if (v.type.isValueOptional()) {  // smart-cast: unwrap, then lift back
                 val x = out.temp(tgt.type)
                 out.eMov(x, r)
-                lowerer.exprs.emitBinop(arithOp(op, v.type.kind), x, x, a.value)
+                lowerer.exprs.emitBinop(arithOp(op, v.type.kind), x, x, typedOf(a.value))
                 out.wrapWidth(x, v.type)
                 out.eMov(r, x)
                 return
@@ -233,7 +233,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
                 lhs = out.temp(v.type)
                 out.eMov(lhs, r)
             }
-            lowerer.exprs.emitBinop(arithOp(op, v.type.kind), r, lhs, a.value)
+            lowerer.exprs.emitBinop(arithOp(op, v.type.kind), r, lhs, typedOf(a.value))
             out.wrapWidth(r, v.type)
             return
         }
@@ -254,7 +254,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
             lowerer.gen(a.value, "")
             return
         }
-        lowerer.exprs.emitBinop(arithOp(op, lv.type.kind), t, t, a.value)
+        lowerer.exprs.emitBinop(arithOp(op, lv.type.kind), t, t, typedOf(a.value))
         out.wrapWidth(t, lv.type)
         storeLVal(lv, t)
     }
