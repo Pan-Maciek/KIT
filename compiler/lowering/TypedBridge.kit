@@ -36,6 +36,14 @@ internal fun typedOf(e: Expr): TExpr {
         is ElvisExpr -> TElvis(e.loc, e.type, typedOf(e.lhs), typedOf(e.rhs), e.mutates)
         is IncDecExpr -> TIncDec(e.loc, e.type, typedOf(e.target), e.increment, e.prefix, e.mutates)
         is TempExpr -> TTemp(e.loc, e.type, e)
+        is WhenExpr -> typedWhen(e)
+        is ThrowExpr -> TThrow(e.loc, e.type, typedOf(e.value), e.castToException, e.mutates)
+        is TryBlockExpr -> typedTryBlock(e)
+        is InvokeExpr -> {
+            var plain = !e.target.type.isNothing()
+            for (a in e.args) if (a.type.isNothing()) plain = false
+            if (plain) TInvoke(e.loc, e.type, typedOf(e.target), typedArgs(e.args), e.mutates) else TLegacy(e)
+        }
         else -> TLegacy(e)
     }
 }
@@ -51,7 +59,12 @@ private fun typedName(e: NameExpr): TExpr {
 }
 
 private fun typedCall(c: CallExpr): TExpr {
-    val t = c.target as? CallDirect ?: return TLegacy(c)
+    var t = c.target!!
+    if (t is CallLocalClosure || t is CallPropClosure || t is CallGlobalClosure) {
+        for (a in c.args) if (a.type.isNothing()) return TLegacy(c)
+        return TClosureCall(c.loc, c.type, t, typedArgs(c.args), c.mutates)
+    }
+    if (t !is CallDirect) return TLegacy(c)
     if (c.packedArgFields != null || c.arena != null || !isPlainCall(t.fn, c.args)) return TLegacy(c)
     return TCall(c.loc, c.type, t.fn, t.implicitThis, typedArgs(c.allArgs()), c.mutates)
 }
@@ -64,7 +77,7 @@ private fun isPlainCall(fn: FunSym, args: ArrayList<Expr>): Boolean {
     return true
 }
 
-private fun typedArgs(args: ArrayList<Expr>): ArrayList<TExpr> {
+internal fun typedArgs(args: ArrayList<Expr>): ArrayList<TExpr> {
     val out = ArrayList<TExpr>()
     for (a in args) out.add(typedOf(a))
     return out
@@ -146,5 +159,67 @@ private fun typedStmt(s: Stmt): TStmt {
     if (s is VarDeclStmt && !s.isRef) return TVarDecl(s.loc, s.sym!!, typedOf(s.init))
     if (s is WhileStmt) return TWhile(s.loc, typedOf(s.cond), typedOf(s.body))
     if (s is AssignStmt) return TAssign(s.loc, s.op, typedOf(s.target), typedOf(s.value), s)
+    if (s is DestructureStmt) return TDestructure(s.loc, typedOf(s.init), s.names)
+    if (s is ForStmt) return typedFor(s)
     return TLegacyStmt(s)
+}
+
+private fun typedFor(f: ForStmt): TStmt {
+    val sym = f.sym!!
+    val iter = f.iterable
+    val indices = iter is MemberExpr && iter.builtin == Builtin.ArrayIndices
+    val array = if (iter is MemberExpr && indices) iter.receiver else iter
+    if (!sym.type.hasValue()) {
+        val ops = ArrayList<Expr>()
+        if (iter is RangeExpr) {
+            ops.add(iter.start)
+            ops.add(iter.end)
+            val step = iter.step
+            if (step != null) ops.add(step)
+        } else {
+            ops.add(array)
+        }
+        return TForNever(f.loc, typedArgs(ops))
+    }
+    val body = typedOf(f.body)
+    if (iter is RangeExpr) {
+        val s = iter.step
+        val step: TExpr? = if (s == null) null else typedOf(s)
+        return TForRange(f.loc, sym, typedRange(iter), step, body)
+    }
+    val sizeFn = f.iterSizeFn
+    if (sizeFn != null) return TForList(f.loc, sym, typedOf(iter), sizeFn, f.iterGetFn!!, f.iterOwner, body)
+    return TForArray(f.loc, sym, typedOf(array), indices, body)
+}
+
+internal fun typedWhen(e: WhenExpr): TWhen {
+    val sv = e.subjectVar
+    val se = e.subject
+    val subjectVar: TVarDecl? = if (sv == null) null else TVarDecl(sv.loc, sv.sym!!, typedOf(sv.init))
+    val subject: TExpr? = if (sv != null || se == null) null else typedOf(se)
+    val branches = ArrayList<TWhenBranch>()
+    for (br in e.branches) {
+        val conds = ArrayList<TWhenCond>()
+        for (c in br.conds) conds.add(typedCond(c))
+        branches.add(TWhenBranch(br.isElse, conds, typedOf(br.body)))
+    }
+    return TWhen(e.loc, e.type, subject, subjectVar, e.testBox, branches, e.usedAsValue, e.mutates)
+}
+
+private fun typedCond(c: WhenCond): TWhenCond {
+    if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs)
+        return TIsCond(c.resolvedType!!, c.kind == WhenCondKind.NotIs)
+    if (c.kind == WhenCondKind.In || c.kind == WhenCondKind.NotIn) {
+        val negated = c.kind == WhenCondKind.NotIn
+        val contains = c.opCall
+        if (contains != null) return TContainsCond(contains, c.opArg!!, negated)
+        return TRangeCond(typedRange(c.expr as RangeExpr), negated)
+    }
+    return TValueCond(typedOf(c.expr!!), c.equality)
+}
+
+private fun typedTryBlock(e: TryBlockExpr): TExpr {
+    val catches = ArrayList<TCatch>()
+    for (c in e.catches) catches.add(TCatch(c.sym!!, typedBlock(c.body)))
+    return TTryBlock(e.loc, e.type, typedBlock(e.body), catches, e.usedAsValue, e.mutates)
 }

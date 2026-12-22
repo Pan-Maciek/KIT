@@ -61,6 +61,11 @@ internal class TypedLowering(private val lowerer: FnLowerer, private val out: Fn
             is TNotNull -> lowerer.access.genNotNull(e, dst)
             is TElvis -> lowerer.access.genElvis(e, dst)
             is TIncDec -> lowerer.assign.genIncDec(e, dst)
+            is TWhen -> lowerer.flow.genWhen(e, dst)
+            is TThrow -> lowerer.exceptions.genThrow(e)
+            is TTryBlock -> lowerer.exceptions.genTryBlock(e, dst)
+            is TInvoke -> lowerer.closures.genInvoke(e, dst)
+            is TClosureCall -> lowerer.closures.genClosureCall(e, dst)
             is TTemp -> if (!dst.isEmpty()) {
                 val source = e.temp.source ?: e.temp
                 if (source.byRef) out.emit(IrUnary(dst, irOp(Opcode.RefLoad, TypeKind.Param), source.reg))
@@ -201,6 +206,26 @@ internal class TypedLowering(private val lowerer: FnLowerer, private val out: Fn
                 out.enterLoc(s.loc)
                 lowerer.assign.lowerAssign(s)
             }
+            is TDestructure -> {
+                out.enterLoc(s.loc)
+                genDestructure(s)
+            }
+            is TForRange -> {
+                out.enterLoc(s.loc)
+                lowerer.flow.lowerForRange(s)
+            }
+            is TForList -> {
+                out.enterLoc(s.loc)
+                lowerer.flow.lowerForList(s)
+            }
+            is TForArray -> {
+                out.enterLoc(s.loc)
+                lowerer.flow.lowerForArray(s)
+            }
+            is TForNever -> {
+                out.enterLoc(s.loc)
+                genUntilNothing(s.operands)
+            }
             is TErrorStmt, is TLegacyStmt -> {}  // handled by the callers
         }
         out.loc = previous
@@ -218,6 +243,26 @@ internal class TypedLowering(private val lowerer: FnLowerer, private val out: Fn
             val r = lowerer.varReg(sym)
             lowerer.places.emitCellNew(r, sym.type)
             lowerer.places.emitCellStore(r, sym.type, v)
+        }
+    }
+
+    private fun genDestructure(s: TDestructure) {
+        if (s.init.type.isNothing()) {
+            gen(s.init, "")
+            return
+        }
+        val tuple = lower(s.init)
+        for (n in s.names) {
+            val sym = n.sym ?: continue
+            val r = lowerer.varReg(sym)
+            if (sym.boxed) {
+                val v = out.temp(sym.type)
+                lowerer.places.emitFieldLoad(v, tuple, n.prop!!)
+                lowerer.places.emitCellNew(r, sym.type)
+                lowerer.places.emitCellStore(r, sym.type, v)
+            } else {
+                lowerer.places.emitFieldLoad(r, tuple, n.prop!!)
+            }
         }
     }
 

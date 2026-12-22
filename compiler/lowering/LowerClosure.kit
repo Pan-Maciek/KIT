@@ -33,13 +33,13 @@ internal class ClosureLowering(private val lowerer: FnLowerer, private val out: 
     }
 
     internal fun emitClosureCall(
-        fnRegIn: String, fnType: SemType, args: ArrayList<Expr>, dst: String, isSafe: Boolean
+        fnRegIn: String, fnType: SemType, args: ArrayList<TExpr>, dst: String, isSafe: Boolean
     ) {
         val want = ArrayList<IrType>()
         val ft = fnType as FuncType
         val ps = ft.params
         for (i in 0..<ps.size()) want.add(irTypeOf(ps[i]))
-        val aRegs = lowerer.lowerOperands(args, want)
+        val aRegs = lowerer.typed.lowerOperands(args, want)
         val fnReg = out.asNonNull(fnRegIn)
         val retT = ft.ret
         val rIr = irTypeOf(retT)
@@ -52,56 +52,52 @@ internal class ClosureLowering(private val lowerer: FnLowerer, private val out: 
         }
     }
 
-    internal fun genInvoke(e: InvokeExpr, dst: String) {
+    internal fun genInvoke(e: TInvoke, dst: String) {
+        var fnReg = lowerer.typed.lower(e.target)
+        fnReg = unassigned(fnReg, e.target.type, e.args)
+        emitClosureCall(fnReg, e.target.type, e.args, dst, false)
+    }
+
+    // A call with a `Nothing` operand, which never dispatches.
+    internal fun genUncalled(e: InvokeExpr) {
         if (e.target.type.isNothing()) {
             lowerer.gen(e.target, "")
             return
         }
-        var fnReg = lowerer.lower(e.target)
-        if (lowerer.anyNothing(e.args)) {
-            lowerer.genUntilNothing(e.args)
-            return
-        }
+        lowerer.lower(e.target)
+        lowerer.genUntilNothing(e.args)
+    }
+
+    // The function in `r`, copied if an argument may assign the local it is.
+    private fun unassigned(r: String, t: SemType, args: ArrayList<TExpr>): String {
         var argsMut = false
-        for (a in e.args) if (a.mutates) argsMut = true
-        if (argsMut && out.isVar(fnReg)) {
-            val t = out.temp(e.target.type)
-            out.eMov(t, fnReg)
-            fnReg = t
-        }
-        emitClosureCall(fnReg, e.target.type, e.args, dst, false)
+        for (a in args) if (a.mutates()) argsMut = true
+        if (!argsMut || !out.isVar(r)) return r
+        val copy = out.temp(t)
+        out.eMov(copy, r)
+        return copy
     }
 
-    // A call of a local of function type.
-    internal fun genLocalClosureCall(c: CallExpr, target: CallLocalClosure, dst: String) {
-        val cv = target.local
-        val ct = target.type
-        var r = lowerer.lookupVar(cv)
-        if (cv.boxed || cv.isRef || irTypeOf(ct) != irTypeOf(cv.type)) {
-            r = out.temp(ct)
-            lowerer.genLocalRead(cv, ct, r)
+    internal fun genClosureCall(c: TClosureCall, dst: String) {
+        val t = c.callee
+        if (t is CallLocalClosure) {
+            val cv = t.local
+            val ct = t.type
+            var r = lowerer.lookupVar(cv)
+            if (cv.boxed || cv.isRef || irTypeOf(ct) != irTypeOf(cv.type)) {
+                r = out.temp(ct)
+                lowerer.genLocalRead(cv, ct, r)
+            }
+            emitClosureCall(unassigned(r, ct, c.args), ct, c.args, dst, false)
+        } else if (t is CallPropClosure) {
+            val r = out.temp(t.type)
+            lowerer.places.emitFieldLoad(r, lowerer.thisReg(), t.prop)
+            emitClosureCall(r, t.type, c.args, dst, false)
+        } else {
+            val g = t as CallGlobalClosure
+            val r = out.temp(g.type)
+            lowerer.places.emitGlobalLoad(r, g.global)
+            emitClosureCall(r, g.type, c.args, dst, false)
         }
-        var argsMut = false
-        for (a in c.args) if (a.mutates) argsMut = true
-        if (argsMut && out.isVar(r)) {
-            val t = out.temp(ct)
-            out.eMov(t, r)
-            r = t
-        }
-        emitClosureCall(r, ct, c.args, dst, false)
-    }
-
-    // A call of a property of function type, on `this`.
-    internal fun genPropClosureCall(c: CallExpr, t: CallPropClosure, dst: String) {
-        val r = out.temp(t.type)
-        lowerer.places.emitFieldLoad(r, lowerer.thisReg(), t.prop)
-        emitClosureCall(r, t.type, c.args, dst, false)
-    }
-
-    // A call of a global of function type.
-    internal fun genGlobalClosureCall(c: CallExpr, t: CallGlobalClosure, dst: String) {
-        val r = out.temp(t.type)
-        lowerer.places.emitGlobalLoad(r, t.global)
-        emitClosureCall(r, t.type, c.args, dst, false)
     }
 }

@@ -4,12 +4,12 @@
 import kit.core.*
 
 internal class ExceptionLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
-    internal fun genThrow(e: ThrowExpr) {
+    internal fun genThrow(e: TThrow) {
         if (e.value.type.isNothing()) {
-            lowerer.gen(e.value, "")
+            lowerer.typed.gen(e.value, "")
             return
         }
-        var r = out.asNonNull(lowerer.lower(e.value))
+        var r = out.asNonNull(lowerer.typed.lower(e.value))
         if (e.castToException) {
             val ex = lowerer.prog.exceptionClass!!
             val c = out.temp(irTypeOf(ex.type))
@@ -19,11 +19,11 @@ internal class ExceptionLowering(private val lowerer: FnLowerer, private val out
         out.emitTerm(IrThrow(r))
     }
 
-    internal fun genTryBlock(e: TryBlockExpr, dstIn: String) {
+    internal fun genTryBlock(e: TTryBlock, dstIn: String) {
         val dst = if (e.usedAsValue) dstIn else ""
         val start = out.newBlock("try")
         out.switchTo(start)
-        lowerer.gen(e.body, dst)
+        lowerer.typed.gen(e.body, dst)
         val last = out.lastBlock()
         val join = out.newBlock("caught")
         out.emitJmp(join)
@@ -33,7 +33,7 @@ internal class ExceptionLowering(private val lowerer: FnLowerer, private val out
             val reg = lowerer.varReg(sym)
             out.addHandler(classIrRef((sym.type as ClassType).cls).render(), start, last, handler, reg)
             out.at(handler)
-            lowerer.gen(clause.body, dst)
+            lowerer.typed.gen(clause.body, dst)
             out.emitJmp(join)
         }
         out.at(join)

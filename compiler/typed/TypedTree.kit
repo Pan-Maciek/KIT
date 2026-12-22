@@ -247,6 +247,75 @@ internal class TIncDec(
 // A register that already holds an evaluated operand (the checker's `TempExpr`).
 internal class TTemp(val loc: SourceLoc, val type: SemType, val temp: TempExpr) : TExpr
 
+internal class TWhen(
+    val loc: SourceLoc,
+    val type: SemType,
+    val subject: TExpr?,
+    val subjectVar: TVarDecl?,
+    val testBox: VarSym?,
+    val branches: ArrayList<TWhenBranch>,
+    val usedAsValue: Boolean,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+internal class TThrow(
+    val loc: SourceLoc,
+    val type: SemType,
+    val value: TExpr,
+    val castToException: Boolean,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+internal class TTryBlock(
+    val loc: SourceLoc,
+    val type: SemType,
+    val body: TBlock,
+    val catches: ArrayList<TCatch>,
+    val usedAsValue: Boolean,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+// A call of the function value `target`.
+internal class TInvoke(
+    val loc: SourceLoc,
+    val type: SemType,
+    val target: TExpr,
+    val args: ArrayList<TExpr>,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+// A call of a local, property or global of function type, as `callee` says.
+internal class TClosureCall(
+    val loc: SourceLoc,
+    val type: SemType,
+    val callee: CallTarget,
+    val args: ArrayList<TExpr>,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+internal class TCatch(val sym: VarSym, val body: TBlock)
+
+internal class TWhenBranch(val isElse: Boolean, val conds: ArrayList<TWhenCond>, val body: TExpr)
+
+internal sealed trait TWhenCond
+// `is T` / `!is T`.
+internal class TIsCond(val target: SemType, val negated: Boolean) : TWhenCond
+// `in x` / `!in x` through `x.contains(subject)`; `call` reads the subject through `subject`.
+internal class TContainsCond(val call: MemberCallExpr, val subject: TempExpr, val negated: Boolean) : TWhenCond
+internal class TRangeCond(val range: TRange, val negated: Boolean) : TWhenCond
+// A value: compared with the subject as `equality` says, or without a subject, a condition.
+internal class TValueCond(val value: TExpr, val equality: Equality?) : TWhenCond
+
 // The bounds of a range in an `in` test or a `for`. Not a value of its own.
 internal class TRange(
     val type: SemType,
@@ -270,6 +339,22 @@ internal class TAssign(
     val value: TExpr,
     val syntax: AssignStmt
 ) : TStmt
+internal class TDestructure(val loc: SourceLoc, val init: TExpr, val names: ArrayList<DestructureName>) : TStmt
+
+// `for (sym in ...)` over a range, over a list by `size` and `get`, or over an array (or its `indices`).
+internal class TForRange(val loc: SourceLoc, val sym: VarSym, val range: TRange, val step: TExpr?, val body: TExpr) : TStmt
+internal class TForList(
+    val loc: SourceLoc,
+    val sym: VarSym,
+    val list: TExpr,
+    val sizeFn: FunSym,
+    val getFn: FunSym,
+    val owner: ClassSym?,
+    val body: TExpr
+) : TStmt
+internal class TForArray(val loc: SourceLoc, val sym: VarSym, val array: TExpr, val indices: Boolean, val body: TExpr) : TStmt
+// A loop that never starts: evaluating what it iterates does not return.
+internal class TForNever(val loc: SourceLoc, val operands: ArrayList<TExpr>) : TStmt
 // A statement with no typed node yet: lowered from the annotated AST.
 internal class TLegacyStmt(val stmt: Stmt) : TStmt
 

@@ -48,12 +48,12 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
                     out.eMov(tmp, fnReg)
                     fnReg = tmp
                 }
-                lowerer.closures.emitClosureCall(fnReg, closureType, mc.args, dst, mc.safe)
+                lowerer.closures.emitClosureCall(fnReg, closureType, typedArgs(mc.args), dst, mc.safe)
             }
             is MemberPropClosure -> {
                 val fnReg = out.temp(t.type)
                 lowerer.places.emitFieldLoad(fnReg, rIn, t.prop)
-                lowerer.closures.emitClosureCall(fnReg, t.type, mc.args, dst, mc.safe)
+                lowerer.closures.emitClosureCall(fnReg, t.type, typedArgs(mc.args), dst, mc.safe)
             }
             is MemberBuiltin -> {
                 if (lowerer.builtins.isArrayMethod(t.kind)) {

@@ -46,7 +46,7 @@ class FnLowerer {
     internal lateinit var exprs: ExprLowering
     internal lateinit var flow: ControlFlowLowering
     internal lateinit var errors: ErrorLowering
-    private lateinit var exceptions: ExceptionLowering
+    internal lateinit var exceptions: ExceptionLowering
     internal lateinit var adapt: AdaptLowering
     internal lateinit var objects: ObjectLowering
     internal lateinit var typed: TypedLowering
@@ -566,11 +566,12 @@ class FnLowerer {
         when (e) {
             is IntLitExpr, is DoubleLitExpr, is BoolLitExpr, is CharLitExpr, is StringLitExpr, is NullLitExpr,
                 is NameExpr, is ThisExpr, is UnaryExpr, is BinaryExpr, is ChainExpr, is IsExpr, is IfExpr,
-                is BlockExpr, is BreakExpr, is ContinueExpr, is TempExpr, is IncDecExpr, is NotNullExpr, is ElvisExpr ->
+                is BlockExpr, is BreakExpr, is ContinueExpr, is TempExpr, is IncDecExpr, is NotNullExpr, is ElvisExpr, is WhenExpr, is ThrowExpr,
+                is TryBlockExpr ->
                 panic("expression has a typed node")
             is TemplateExpr -> panic("template without desugared expression")
             is LambdaExpr -> closures.genLambda(e, dst)
-            is InvokeExpr -> closures.genInvoke(e, dst)
+            is InvokeExpr -> closures.genUncalled(e)
             is CallExpr -> calls.genCall(e, dst)
             is MemberCallExpr -> {
                 val node = typedOf(e)
@@ -590,51 +591,22 @@ class FnLowerer {
             is TupleExpr -> panic("tuple without desugared expression")
             is CastExpr -> if (e.type.isNothing()) gen(e.operand, "") else builtins.genCheckedCast(e, dst)
             is RangeExpr -> {}
-            is WhenExpr -> flow.genWhen(e, dst)
             is TryExpr -> errors.genTry(e, dst)
-            is ThrowExpr -> exceptions.genThrow(e)
-            is TryBlockExpr -> exceptions.genTryBlock(e, dst)
             is ReturnExpr -> errors.emitErrorReturn(e.value!!)
         }
     }
 
     // --- Statements ---
 
-    // The statements that have no typed node.
+    // `ref var p = place`, the one statement with no typed node.
     internal fun lowerStmt(s: Stmt) {
         val mark = out.mark()
         val previous = out.enterLoc(s.loc)
-        when (s) {
-            is VarDeclStmt -> {  // `ref var p = place`
-                val a = places.structAddr(typedOf(s.init), false)
-                out.eMov(varReg(s.sym!!), a)
-            }
-            is DestructureStmt -> lowerDestructure(s)
-            is ForStmt -> flow.lowerFor(s)
-            is ExprStmt, is WhileStmt, is AssignStmt -> panic("statement has a typed node")
-        }
+        val v = s as VarDeclStmt
+        val a = places.structAddr(typedOf(v.init), false)
+        out.eMov(varReg(v.sym!!), a)
         out.loc = previous
         out.release(mark)
-    }
-
-    private fun lowerDestructure(s: DestructureStmt) {
-        if (s.init.type.isNothing()) {
-            gen(s.init, "")
-            return
-        }
-        val tuple = lower(s.init)
-        for (n in s.names) {
-            val sym = n.sym ?: continue
-            val r = varReg(sym)
-            if (sym.boxed) {
-                val v = out.temp(sym.type)
-                places.emitFieldLoad(v, tuple, n.prop!!)
-                places.emitCellNew(r, sym.type)
-                places.emitCellStore(r, sym.type, v)
-            } else {
-                places.emitFieldLoad(r, tuple, n.prop!!)
-            }
-        }
     }
 
     // --- Constructors ---

@@ -64,26 +64,19 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
 
     // The i32 key of a constant `when` condition on a subject of type
     // `subType`, or null if the condition is not one `switch` can take.
-    private fun switchKeyOf(e: Expr, subType: SemType): SwitchKey? {
+    private fun switchKeyOf(e: TExpr, subType: SemType): SwitchKey? {
         if (subType.isKind(SemTypeKind.Struct)) {
-            if (e is MemberExpr) {
-                val entry = e.numericRef
-                if (entry != null) return SwitchKey(entry.tag.toInt())
-            }
+            if (e is TNumericEntry) return SwitchKey(e.ref.tag.toInt())
             return null
         }
         if (subType.isKind(SemTypeKind.Class)) {
-            if (e is MemberExpr) {
-                val g = e.enumRef
-                if (g != null && !g.isEntries()) return SwitchKey(g.ordinal)
-            }
+            if (e is TEnumEntry && !e.ref.isEntries()) return SwitchKey(e.ref.ordinal)
             return null
         }
-        val raw = when (e) {
-            is IntLitExpr -> e.signedValue()
-            is CharLitExpr -> e.value.toLong()
-            else -> return null
-        }
+        var raw = 0L
+        if (e is TIntLit) raw = e.value
+        else if (e is TCharLit) raw = e.value.toLong()
+        else return null
         return SwitchKey(switchKey(raw, subType.kind))
     }
 
@@ -99,7 +92,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
     // The switch keys of each branch (none for `else`) when `e` can lower to a
     // single `switch`, or null to use the compare chain. Fewer than three keys
     // stays a chain: a `switch` would not be shorter.
-    private fun switchPlan(e: WhenExpr, subType: SemType?): ArrayList<ArrayList<Int>>? {
+    private fun switchPlan(e: TWhen, subType: SemType?): ArrayList<ArrayList<Int>>? {
         if (subType == null || subType.nullable || !isSwitchScalar(subType)) return null
         val plan = ArrayList<ArrayList<Int>>()
         val seen = HashSet<Int>()
@@ -108,8 +101,8 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
             val keys = ArrayList<Int>()
             if (!br.isElse) {
                 for (c in br.conds) {
-                    if (c.kind != WhenCondKind.Value) return null
-                    val k = switchKeyOf(c.expr!!, subType) ?: return null
+                    if (c !is TValueCond) return null
+                    val k = switchKeyOf(c.value, subType) ?: return null
                     // A repeated key keeps the chain's first-match order.
                     if (!seen.add(k.value)) return null
                     keys.add(k.value)
@@ -125,7 +118,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
     // `e` as one `switch` terminator. The unmatched path of an exhaustive
     // `when` without `else` cannot be taken (Sema proved it), so it traps.
     private fun genWhenSwitch(
-        e: WhenExpr,
+        e: TWhen,
         dst: String,
         subRegIn: String,
         subType: SemType,
@@ -155,7 +148,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         out.emitTerm(IrSwitch(subReg, defBb.label, cases))
         for (i in 0..<e.branches.size()) {
             out.at(bodies[i])
-            lowerer.gen(e.branches[i].body, dst)
+            lowerer.typed.gen(e.branches[i].body, dst)
             out.emitJmp(end)
         }
         if (elseIdx < 0) {
@@ -166,7 +159,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         out.at(end)
     }
 
-    internal fun genWhen(e: WhenExpr, dstIn: String) {
+    internal fun genWhen(e: TWhen, dstIn: String) {
         val dst = if (e.usedAsValue) dstIn else ""
         var subReg = ""
         var subType: SemType? = null
@@ -174,21 +167,21 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         val se = e.subject
         if (sv != null) {
             if (sv.init.type.isNothing()) {
-                lowerer.gen(sv.init, "")
+                lowerer.typed.gen(sv.init, "")
                 return
             }
-            subReg = lowerer.varReg(sv.sym!!)
-            lowerer.gen(sv.init, subReg)
-            subType = sv.sym!!.type
+            subReg = lowerer.varReg(sv.sym)
+            lowerer.typed.gen(sv.init, subReg)
+            subType = sv.sym.type
         } else if (se != null) {
             if (se.type.isNothing()) {
-                lowerer.gen(se, "")
+                lowerer.typed.gen(se, "")
                 return
             }
             subType = se.type
-            subReg = lowerer.lower(se)
+            subReg = lowerer.typed.lower(se)
             if (out.isVar(subReg)) {
-                val copy = out.temp(subType)
+                val copy = out.temp(se.type)
                 out.eMov(copy, subReg)
                 subReg = copy
             }
@@ -210,7 +203,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
             val br = e.branches[i]
             if (br.isElse) {
                 hasElse = true
-                lowerer.gen(br.body, dst)
+                lowerer.typed.gen(br.body, dst)
                 out.emitJmp(end)
                 break
             }
@@ -220,43 +213,37 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
                 val c = br.conds[ci]
                 val lastCond = ci + 1 == br.conds.size()
                 val failBb = if (lastCond) nextBb else out.newBlock("wcond")
-                if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) {
-                    val mark = out.mark()
-                    val cmp = out.temp(IrPrim.Bool)
-                    lowerer.exprs.emitIsType(cmp, testReg, c.resolvedType!!, c.kind == WhenCondKind.NotIs)
-                    out.release(mark)
-                    out.emitBr(cmp, bodyBb, failBb)
-                } else if (c.kind == WhenCondKind.In || c.kind == WhenCondKind.NotIn) {
-                    val contains = c.opCall
-                    var yes = bodyBb
-                    var no = failBb
-                    if (c.kind == WhenCondKind.NotIn) {
-                        yes = failBb
-                        no = bodyBb
-                    }
-                    if (contains != null) {
-                        c.opArg!!.reg = subReg
+                when (c) {
+                    is TIsCond -> {
                         val mark = out.mark()
-                        val found = lowerer.lower(contains)
+                        val cmp = out.temp(IrPrim.Bool)
+                        lowerer.exprs.emitIsType(cmp, testReg, c.target, c.negated)
                         out.release(mark)
-                        out.emitBr(found, yes, no)
-                    } else {
-                        genIn(subReg, typedRange(c.expr as RangeExpr), yes, no)
+                        out.emitBr(cmp, bodyBb, failBb)
                     }
-                } else if (subType != null) {
-                    val ce = typedOf(c.expr!!)
-                    val mark = out.mark()
-                    val cmp = out.temp(IrPrim.Bool)
-                    lowerer.exprs.genEqualTo(subReg, subType, ce, c.equality, false, cmp)
-                    out.release(mark)
-                    out.emitBr(cmp, bodyBb, failBb)
-                } else {
-                    lowerCond(typedOf(c.expr!!), bodyBb, failBb)
+                    is TContainsCond -> {
+                        c.subject.reg = subReg
+                        val mark = out.mark()
+                        val found = lowerer.lower(c.call)
+                        out.release(mark)
+                        out.emitBr(found, if (c.negated) failBb else bodyBb, if (c.negated) bodyBb else failBb)
+                    }
+                    is TRangeCond ->
+                        genIn(subReg, c.range, if (c.negated) failBb else bodyBb, if (c.negated) bodyBb else failBb)
+                    is TValueCond -> if (subType != null) {
+                        val mark = out.mark()
+                        val cmp = out.temp(IrPrim.Bool)
+                        lowerer.exprs.genEqualTo(subReg, subType, c.value, c.equality, false, cmp)
+                        out.release(mark)
+                        out.emitBr(cmp, bodyBb, failBb)
+                    } else {
+                        lowerCond(c.value, bodyBb, failBb)
+                    }
                 }
                 if (!lastCond) out.switchTo(failBb)
             }
             out.switchTo(bodyBb)
-            lowerer.gen(br.body, dst)
+            lowerer.typed.gen(br.body, dst)
             out.emitJmp(end)
             out.switchTo(nextBb)
         }
@@ -435,94 +422,62 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         return r
     }
 
-    internal fun lowerFor(f: ForStmt) {
-        if (!f.sym!!.type.hasValue()) {
-            val iter = f.iterable
-            if (iter is RangeExpr) {
-                val ops = ArrayList<Expr>()
-                ops.add(iter.start)
-                ops.add(iter.end)
-                val st = iter.step
-                if (st != null) ops.add(st)
-                lowerer.genUntilNothing(ops)
-                return
-            }
-            if (iter is MemberExpr && iter.builtin == Builtin.ArrayIndices) {
-                lowerer.gen(iter.receiver, "")
-                return
-            }
-            lowerer.gen(iter, "")
-            return
-        }
-        if (f.iterable is RangeExpr) {
-            lowerForRange(f)
-            return
-        }
-        if (f.iterSizeFn != null) {
-            lowerForList(f)
-            return
-        }
-        lowerForArray(f)
-    }
-
-    private fun lowerForList(f: ForStmt) {
-        val col = out.temp(f.iterable.type)
-        lowerer.gen(f.iterable, col)
+    internal fun lowerForList(f: TForList) {
+        val col = out.temp(f.list.type)
+        lowerer.typed.gen(f.list, col)
         val len = out.temp(IrPrim.I32)
         val szRegs = ArrayList<String>()
         szRegs.add(col)
-        lowerer.calls.emitMethodCall(f.iterOwner, f.iterSizeFn!!, len, szRegs)
+        lowerer.calls.emitMethodCall(f.owner, f.sizeFn, len, szRegs)
         val i = out.temp(IrPrim.I32)
-        val x = lowerer.varReg(f.sym!!)
+        val x = lowerer.varReg(f.sym)
         out.countedLoopWithContinue("for", "forbody", "forcont", "endfor", len, i) { idx, cont, exit ->
             val gRegs = ArrayList<String>()
             gRegs.add(col)
             gRegs.add(idx)
-            lowerer.calls.emitMethodCall(f.iterOwner, f.iterGetFn!!, x, gRegs)
+            lowerer.calls.emitMethodCall(f.owner, f.getFn, x, gRegs)
             loops.add((exit, cont))
-            lowerer.gen(f.body, "")
+            lowerer.typed.gen(f.body, "")
             loops.pop()
         }
     }
 
-    private fun lowerForArray(f: ForStmt) {
-        val iter = f.iterable
-        val indices = iter is MemberExpr && iter.builtin == Builtin.ArrayIndices
-        val arrExpr = if (iter is MemberExpr && indices) iter.receiver else iter
-        val owner = lowerer.inlineOwner(typedOf(arrExpr), true)
+    internal fun lowerForArray(f: TForArray) {
+        val indices = f.indices
+        val owner = lowerer.inlineOwner(f.array, true)
         val inl = owner != null
-        val arr = if (owner != null) owner else out.temp(arrExpr.type)
-        if (!inl) lowerer.gen(arrExpr, arr)
+        val arr = if (owner != null) owner else out.temp(f.array.type)
+        if (!inl) lowerer.typed.gen(f.array, arr)
         val len = out.temp(IrPrim.I32)
         out.eUnary(if (inl) irOp(Opcode.FieldArrayLen) else irOp(Opcode.ArrayLen), len, arr)
-        val i = if (indices) lowerer.varReg(f.sym!!) else out.temp(IrPrim.I32)
-        val x = if (indices) "" else lowerer.varReg(f.sym!!)
+        val i = if (indices) lowerer.varReg(f.sym) else out.temp(IrPrim.I32)
+        val x = if (indices) "" else lowerer.varReg(f.sym)
         out.countedLoopWithContinue("for", "forbody", "forcont", "endfor", len, i) { idx, cont, exit ->
             if (!indices) {
-                if (inl) out.emitFieldArrayLoad(x, arr, idx, null, f.sym!!.type)
-                else out.emitArrayLoad(x, arr, idx, null, f.sym!!.type)
+                if (inl) out.emitFieldArrayLoad(x, arr, idx, null, f.sym.type)
+                else out.emitArrayLoad(x, arr, idx, null, f.sym.type)
             }
             loops.add((exit, cont))
-            lowerer.gen(f.body, "")
+            lowerer.typed.gen(f.body, "")
             loops.pop()
         }
     }
 
-    private fun lowerForRange(f: ForStmt) {
-        val r = f.iterable as RangeExpr
+    internal fun lowerForRange(f: TForRange) {
+        val r = f.range
         val k = r.start.type.kind
         val irT = opType(k)
-        val down = r.rangeKind == RangeKind.DownTo
+        val down = r.kind == RangeKind.DownTo
 
-        val i = lowerer.varReg(f.sym!!)
-        lowerer.gen(r.start, i)
+        val i = lowerer.varReg(f.sym)
+        lowerer.typed.gen(r.start, i)
         val last = out.temp(irT)
-        lowerer.gen(r.end, last)
+        lowerer.typed.gen(r.end, last)
         var step = ""
-        val stepExpr = r.step
+        val stepExpr = f.step
         if (stepExpr != null) {
             step = out.temp(irT)
-            lowerer.gen(stepExpr, step)
+            lowerer.typed.gen(stepExpr, step)
             val ok = out.newBlock("stepok")
             val bad = out.newBlock("badstep")
             val c = out.temp(IrPrim.Bool)
@@ -537,14 +492,14 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         val body = out.newBlock("for")
         val cont = out.newBlock("forcont")
         val exit = out.newBlock("endfor")
-        val needsPre = r.rangeKind == RangeKind.Until || stepExpr != null
+        val needsPre = r.kind == RangeKind.Until || stepExpr != null
         val pre = if (needsPre) out.newBlock("forinit") else body
         val c = out.temp(IrPrim.Bool)
-        val testOp = if (down) BinaryOp.Ge else if (r.rangeKind == RangeKind.Until) BinaryOp.Lt else BinaryOp.Le
+        val testOp = if (down) BinaryOp.Ge else if (r.kind == RangeKind.Until) BinaryOp.Lt else BinaryOp.Le
         out.eBinary(arithOp(testOp, k), c, i, last)
         out.emitBr(c, pre, exit)
         if (needsPre) out.switchTo(pre)
-        if (r.rangeKind == RangeKind.Until) out.eBinaryImm(arithOp(BinaryOp.Sub, k), last, last, IrIntImm(1L))
+        if (r.kind == RangeKind.Until) out.eBinaryImm(arithOp(BinaryOp.Sub, k), last, last, IrIntImm(1L))
         if (stepExpr != null) {
             val a = emitMod(if (down) i else last, step, k)
             val b = emitMod(if (down) last else i, step, k)
@@ -569,7 +524,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         }
         out.switchTo(body)
         loops.add((exit, cont))
-        lowerer.gen(f.body, "")
+        lowerer.typed.gen(f.body, "")
         loops.pop()
         out.switchTo(cont)
         out.eBinary(arithOp(BinaryOp.Eq, k), c, i, last)

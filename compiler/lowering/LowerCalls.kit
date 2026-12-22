@@ -162,9 +162,11 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
         }
         when (t) {
             is CallOperator -> {}  // lowered above
-            is CallLocalClosure -> lowerer.closures.genLocalClosureCall(c, t, dst)
-            is CallPropClosure -> lowerer.closures.genPropClosureCall(c, t, dst)
-            is CallGlobalClosure -> lowerer.closures.genGlobalClosureCall(c, t, dst)
+            is CallLocalClosure, is CallPropClosure, is CallGlobalClosure -> {
+                val node = typedOf(c)
+                if (node is TClosureCall) lowerer.closures.genClosureCall(node, dst)
+                else panic("a closure call with a Nothing argument is handled above")
+            }
             is CallBuiltin -> lowerer.builtins.genBuiltinCall(c, t, dst)
             is CallDirect -> {
                 val node = typedOf(c)
