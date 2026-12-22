@@ -131,8 +131,18 @@ Branches, scripts, probes and the UI come after it. The aim is a faster everyday
 3. **Recheck only what changed.** An edit inside a body rechecks that body. A changed signature also rechecks
    its users.
 
-A command must give the same answer with and without the daemon. It starts one when needed, and never uses one
-built from a different `kit` version.
+A command must give the same answer with and without the daemon, and falls back to running without one.
+
+**One daemon process per worktree (agreed).** Kit has no threads, so a shared daemon would make agents in
+different worktrees wait for each other. A daemon serves one project root and only the exact `kit` binary that
+started it. It exits when idle, when its worktree disappears or when that binary is replaced. A cap on running
+daemons bounds memory. An on-disk cache keyed by file content could share work between worktrees later.
+
+**Working on the compiler itself.** The `kit` that answers questions and the `kit` being changed are different
+programs. An already built, stable `kit` can check and query the edited compiler sources without a restart,
+because `compiler/` must already compile with an older `kit` (the bootstrap seed). Only running the new compiler
+needs a build. So a daemon should use a stable binary, not the `build/kit` that every build replaces, and tests
+of a new compiler must never use a daemon.
 
 **Refactoring tools grow from use (agreed).** An agent that keeps repeating a mechanical edit should consider making
 it a `kit refactor` command. Such a command makes the mechanical edits and lists the places that need a
