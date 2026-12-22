@@ -1,0 +1,110 @@
+# Which tests a landing runs (tools/land.py). Each [area] lists path prefixes and suites; a changed file
+# belongs to the area with the longest matching prefix. A file without an area uses `default`.
+# Keep every area under about a minute: the background checker runs everything else.
+
+build = ["tools/build.sh", "debug"]
+test = ["ctest", "--test-dir", "build", "--output-on-failure", "--no-tests=error", "-E", "gc_stress"]
+default = ["unit", "language", "verify", "examples", "projects", "cli"]
+# Changes here need the user's approval: tools/land.py --approved "WHO AND WHY".
+needs_approval = ["bootstrap/"]
+# Changes here only print a reminder, since most of them are ordinary.
+reminders = { "docs/language/" = "language changes need the user's approval" }
+
+# Suite name = regular expression over CTest names.
+[suites]
+unit = "kit_tests_shard.*"
+image = "kit_tests_image_shard.*"
+language = "language|overloading|compile_without_arena"
+diagnostics = "diagnostics_shard.*"
+verify = "verifier|effects|regions"
+examples = "example_.*|fixture_.*"
+projects = "project_.*|test_runner_.*|compile_project_.*"
+compiler = "project_check_compiler"
+std = "kit_std_.*|native_buffer"
+tooling = "tooling"
+daemon = "compiler_daemon_.*"
+cli = "unified_cli|cli_.*|kitrt_image_mode"
+exe = "build_exe_.*|build_image_only|c_interop_.*"
+jit_kit = "asm_x64_tests|jit_core_tests|jit_kit_precompile"
+scripts = "op_table_generated|jit_portable_boundary|check_docs_files|land_command"
+
+[area.docs]
+paths = ["docs/", "README.md", "AGENTS.md", "CLAUDE.md", ".gitignore", ".githooks/", "editors/"]
+suites = []
+
+[area.scripts]
+paths = ["tools/", "Makefile", "tests/tooling/check_docs_test.py", "tests/tooling/land_test.py"]
+suites = ["scripts"]
+
+[area.sema]
+paths = ["compiler/sema/", "compiler/syntax/", "compiler/typed/", "compiler/Diag.kit"]
+suites = ["unit", "language", "diagnostics", "compiler", "examples"]
+
+[area.lowering]
+paths = ["compiler/lowering/", "compiler/ir/"]
+suites = ["unit", "language", "verify", "compiler", "examples"]
+
+[area.image]
+paths = ["compiler/image/", "src/image/", "tests/compiler/image_", "tests/image/"]
+suites = ["unit", "image", "verify", "compiler"]
+
+[area.verify]
+paths = ["compiler/verify/", "compiler/effects/", "compiler/regions/", "tests/verify/", "tests/effects/",
+  "tests/regions/", "tests/expected/verify.out", "tests/expected/effects.out"]
+suites = ["verify", "compiler"]
+
+[area.lsp]
+paths = ["compiler/lsp/", "compiler/analysis/", "compiler/fmt/", "tests/tooling/"]
+suites = ["tooling", "compiler"]
+
+[area.daemon]
+paths = ["compiler/daemon/", "src/vm/daemon_natives.cpp", "tests/tooling/daemon.sh"]
+suites = ["daemon", "compiler"]
+
+[area.cli]
+paths = ["compiler/cli/", "compiler/entry/", "src/cli/", "tests/unified_cli.cmake", "tests/data/testrunner/"]
+suites = ["cli", "projects", "tooling", "compiler"]
+
+[area.project]
+paths = ["compiler/project/", "tests/project/", "tests/data/projects/", "templates/"]
+suites = ["projects", "compiler"]
+
+[area.runtime]
+paths = ["src/", "tests/vm/", "tests/runtime/", "tests/ir/"]
+suites = ["unit", "language", "examples", "std", "exe"]
+
+[area.jit]
+paths = ["src/jit/", "tests/jit/"]
+suites = ["unit", "language", "examples", "exe"]
+
+[area.jit_kit]
+paths = ["jit/", "tests/jit_kit.cmake"]
+suites = ["jit_kit"]
+
+[area.std]
+paths = ["std/", "tests/kit/"]
+suites = ["unit", "language", "std", "examples", "compiler"]
+
+[area.unit_tests]
+paths = ["tests/compiler/", "tests/support/", "tests/integration/", "tests/expected/vm/", "tests/test.h", "tests/test_main.cpp"]
+suites = ["unit"]
+
+[area.language_tests]
+paths = ["tests/language/"]
+suites = ["language"]
+
+[area.diagnostics_tests]
+paths = ["tests/diagnostics/"]
+suites = ["diagnostics"]
+
+[area.examples]
+paths = ["examples/"]
+suites = ["examples"]
+
+[area.benchmarks]
+paths = ["tests/benchmarks/"]
+suites = []
+
+[area.bootstrap]
+paths = ["bootstrap/"]
+suites = ["unit", "language", "compiler", "cli"]
