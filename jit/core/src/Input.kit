@@ -51,11 +51,26 @@ class Layout(
     /// call counter, where that is, and the helper to call on reaching it.
     val framePc: Int, val ctxTierCalls: Int, val countersCalls: Int, val hotHelper: Int,
     /// The same two for the counter of loop iterations.
-    val ctxTierLoops: Int, val countersLoops: Int
+    val ctxTierLoops: Int, val countersLoops: Int,
+    /// What a dynamic call reads: a MethodTable's ids of generic methods and of interface slots by color,
+    /// an interface dispatch entry's body ids and a closure's body id; and the helper that fills a miss.
+    val mtGvmCount: Int, val mtGvmIds: Int, val mtDispatchIds: Int, val dispatchBodyIds: Int,
+    val dispatchHelper: Int, val raisePending: Int, val closureBodyId: Int
 )
 
-/// The target of a direct call, by its body id, and the registers it takes.
-class CallSite(val callee: Int, val args: Array<Int>)
+/// How a call finds the body to run: the one named; the one in the closure; the receiver's, by (method,
+/// type arguments), by the slot's color or by searching the interfaces it lists. An accessor is not a call
+/// but the load or store of the field behind it.
+enum Selector : Byte { Direct, Closure, Generic, Color, Search, Accessor }
+
+/// What follows a call instruction. `target` is the body id, the color, the slot's index or the field's
+/// offset, as the selector needs; `extra` holds an accessor's storage type and, above its low byte, its
+/// [Trap]. The arguments start with the receiver or the closure.
+class CallSite(val selector: Selector, val target: Int, val extra: Int, val args: Array<Int>)
+
+/// What a getter of a reference checks of the value it loaded: nothing, that it was initialized, or that a
+/// lateinit property was set.
+enum Trap : Byte { None, Uninitialized, Null }
 
 /// A cursor over the description of `Jit::describe_bodies` (src/jit/share/host.cpp): a [Layout],
 /// then bodies until the end.
@@ -85,15 +100,18 @@ class Input(private val bytes: ReadOnlyArray<UByte>) {
         int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(),
         int(), int(), int(), int(), int(), int(), int(), int(), int(),
         int(), int(), int(), int(), int(),
-        int(), int()
+        int(), int(), int(), int(), int(), int(), int(), int(), int()
     )
 
-    /// What follows a `call` instruction.
+    /// What follows a call instruction.
     fun call(): CallSite {
-        val callee = int()
+        val selector = byte() as Selector
+        at += 3
+        val target = int()
+        val extra = int()
         val args = Array<Int>(int())
         for (k in args.indices) args[k] = int()
-        return CallSite(callee, args)
+        return CallSite(selector, target, extra, args)
     }
 
     fun instr(): Instr {

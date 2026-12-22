@@ -111,24 +111,6 @@ private fun callRuntimeHot(layout: Layout, block: Int) {
     call(r11)
 }
 
-/// A direct call. The arguments go into the callee's window, past this frame's slots.
-context(asm: Assembler, body: BodyState)
-internal fun emitCall(instr: Instr, site: CallSite, layout: Layout) {
-    val window = body.frameSlots * 8
-    for (k in site.args.indices) {
-        mov(rax, slot(site.args[k]))
-        mov(ptr(rbx, window + k * 8), rax)
-    }
-    // Stack traces name the instruction the frame is at.
-    runtimeAddress(rax, RelocKind.Pc, body.block, body.index)
-    mov(ptr(r15, layout.framePc), rax)
-    mov(eax, site.callee)
-    lea(rbx, ptr(rbx, window))
-    call(ptr(r14, rax, 8))
-    lea(rbx, ptr(rbx, -window))
-    if (instr.dst != kNoReg) mov(slot(instr.dst), rax)
-}
-
 context(asm: Assembler, body: BodyState)
 internal fun raiseOverflow(layout: Layout) {
     if (!body.framed) sub(rsp, 8)  // a helper call wants rsp aligned to 16

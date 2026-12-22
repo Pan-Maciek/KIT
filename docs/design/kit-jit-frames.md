@@ -1,6 +1,6 @@
 # Frames and calls in the Kit JIT
 
-Status: agreed, being implemented in the stages below. Stages 1 and 2 are done. It extends the baseline compiler described in
+Status: agreed, being implemented in the stages below. Stages 1 to 3 are done. It extends the baseline compiler described in
 [jit-porting.md](../internals/jit-porting.md#the-kit-jit-so-far), which before stage 1 compiled only
 bodies that need no frame.
 
@@ -82,16 +82,17 @@ The code table hides what the callee is: C++ code, Kit code, a native or a body 
 | Call | Where the body id comes from | New in the description |
 |---|---|---|
 | Direct | A constant the host resolved | Callee id, argument registers |
-| Interface | Receiver's dispatch table by color, else `Dispatch` helper | Color, slot index, MethodTable offsets |
+| Interface | Receiver's dispatch table by color, `Dispatch` helper when it has no entry yet | Color, MethodTable offsets |
 | Generic method | Receiver's `gvm_ids` | `GvmId` relocation |
-| Uncolored selector | Search of the interface table | `CallIfaceMtOff` relocation |
+| Uncolored selector | Search of the interface table | Slot index, `CallIfaceMtOff` relocation |
 | Closure | `body_id` in the closure object | Argument registers |
 
 - A call the host cannot resolve leaves the whole body to C++.
 - A trait accessor backed by a field is a field load or store in C++ code. Kit code must do the same,
   or a trap's stack trace names a different frame. The host sends the offset.
-- Instructions have a fixed size in the description, so calls need a variable tail after the record:
-  callee, argument count, registers, and for `.try` calls the ok block, error block and error register.
+- Instructions have a fixed size in the description, so calls have a variable tail after the record:
+  which of the forms above it is (or an accessor), its operand, argument count and registers. `.try`
+  calls (stage 6) will add the ok block, error block and error register.
 
 ## Loops and tiering
 

@@ -74,17 +74,24 @@ private fun loadMethodTable(layout: Layout) {
 /// Jumps to `no` unless the object in rcx lists the interface among its dispatch entries.
 context(asm: Assembler)
 private fun findInterface(type: Int, layout: Layout, no: Label) {
+    loadMethodTable(layout)
+    runtimeAddress(rax, RelocKind.TypeOpMtOff, type, 0)
+    searchInterfaces(layout, eax, no)
+}
+
+/// Leaves in rdx the dispatch entry, among those of the MethodTable in rdx, of the interface that
+/// MethodTable offset `wanted` names, or jumps to `no`. It clobbers rcx.
+context(asm: Assembler)
+internal fun searchInterfaces(layout: Layout, wanted: Gp32, no: Label) {
     val next = asm.label()
     val found = asm.label()
-    loadMethodTable(layout)
     mov(ecx, ptr(rdx, layout.mtInterfaceCount))
     test(ecx, ecx)
     jcc(Cond.e, no)
     mov(edx, ptr(rdx, layout.mtInterfaces))
     add(rdx, ptr(r12, layout.ctxMtBase))
-    runtimeAddress(rax, RelocKind.TypeOpMtOff, type, 0)
     asm.bind(next)
-    cmp(ptr(rdx, layout.dispatchInterface), eax)
+    cmp(ptr(rdx, layout.dispatchInterface), wanted)
     jcc(Cond.e, found)
     add(rdx, layout.dispatchSize)
     dec(ecx)

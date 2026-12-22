@@ -26,7 +26,7 @@ endfunction()
 set(ENV{KIT_JIT_KIT} "")
 build(${host} ${SOURCE_DIR}/jit/host)
 
-foreach(name leaves calls loops)
+foreach(name leaves calls loops virtual faults)
   set(program tests/data/jit/${name}.kit)
   set(image ${WORK_DIR}/${name}.kimg)
   build(${image} ${program})
@@ -56,6 +56,14 @@ foreach(name leaves calls loops)
   # Kit code counts its calls, so that a hot body moves on to the C++ JIT's higher tiers.
   if(name STREQUAL calls AND NOT log MATCHES "compiled fib with the Kit JIT.*compile fib tier 1")
     message(FATAL_ERROR "fib did not tier up from Kit code:\n${log}")
+  endif()
+  # Every way to find a callee: by color, by type arguments, in the closure, and none at all for an accessor.
+  if(name STREQUAL virtual)
+    foreach(body total retag choose same hashed apply read refill)
+      if(NOT log MATCHES "compiled ${body} with the Kit JIT")
+        message(FATAL_ERROR "virtual: ${body} was not compiled by the Kit JIT:\n${log}")
+      endif()
+    endforeach()
   endif()
   # A hot loop leaves Kit code while it runs.
   if(name STREQUAL loops AND NOT log MATCHES "compiled sum with the Kit JIT.*osr sum block")

@@ -53,6 +53,11 @@ enum : uint8_t { kDescImmB = 1, kDescNonNull = 2, kDescInBounds = 4, kDescCheckL
 // How `is.type` tells whether an object is of its type (jit/core/src/Input.kit).
 enum : uint32_t { kTestAny, kTestSingleton, kTestHeader, kTestSupertype, kTestInterface };
 
+// Which body a call runs (Selector in jit/core/src/Input.kit): the one named, the one in the closure, the
+// receiver's by (method, type arguments), by the slot's color or by searching its interfaces; or no call at
+// all, but the load or store of the field behind a trait accessor.
+enum : uint32_t { kSelectDirect, kSelectClosure, kSelectGeneric, kSelectColor, kSelectSearch, kSelectAccessor };
+
 // Where a load, store or length instruction finds things: `offset` is the field's or the first element's,
 // `len_off` the count's. For `is.type` and `cast` they are the kind of test and, of a singleton, its class.
 struct Access {
@@ -138,6 +143,55 @@ void write_layout(Writer& w) {
   w.u32(static_cast<uint32_t>(Helper::Hot));
   w.u32(kOffCtxTierLoops);
   w.u32(static_cast<uint32_t>(offsetof(FnBody::Counters, loops)));
+  w.u32(kOffMtGvmCount);
+  w.u32(kOffMtGvmIds);
+  w.u32(kOffMtDispatchIdsOff);
+  w.u32(kOffIdBodyIdsOff);
+  w.u32(static_cast<uint32_t>(Helper::Dispatch));
+  w.u32(kRaisePending);
+  w.u32(kOffClosureBodyId);
+}
+
+// What follows a call instruction: the selector and its two operands, then the registers passed. False if a
+// direct call's target does not resolve, which leaves the body to the C++ JIT: it raises where the call runs.
+bool describe_call(JitImpl& j, Writer& w, const FnBody& b, const Instr& in) {
+  const auto call_index = static_cast<std::size_t>(in.imm);
+  const CallInfo& ci = b.fn->calls[call_index];
+  uint32_t selector = kSelectSearch, target = ci.slot_index, extra = 0;
+  if (in.op == Op::Call) {
+    const FnBody* callee = b.call_target[call_index];
+    if (!callee) {
+      auto resolved = j.resolve_call(b, call_index);
+      if (!resolved) return false;
+      callee = *resolved;
+    }
+    selector = kSelectDirect;
+    target = callee->id;
+  } else if (in.op == Op::ClosureCall) {
+    selector = kSelectClosure;
+  } else if (b.call_gvm[call_index] != kNoGvm) {
+    selector = kSelectGeneric;
+  } else {
+    const JitImpl::UniformAccessor* u =
+        in.op == Op::CallIface ? j.uniform_accessor(ci.callee_index, ci.slot_index) : nullptr;
+    if (u && ci.args.size() == (u->setter ? 2u : 1u)) {
+      if (!j.precompiling) ++j.stats.uniform_accessors;
+      selector = kSelectAccessor;
+      target = u->offset;
+      extra = static_cast<uint32_t>(u->kind) | static_cast<uint32_t>(u->trap) << 8;
+    } else if (ci.color != kNoColor) {
+      selector = kSelectColor;
+      target = ci.color;
+    }
+  }
+  const bool closure = in.op == Op::ClosureCall;
+  w.u32(selector);
+  w.u32(target);
+  w.u32(extra);
+  w.u32(static_cast<uint32_t>(ci.args.size() + closure));
+  if (closure) w.u32(in.a);  // a closure is its own first argument
+  for (Reg arg : ci.args) w.u32(arg);
+  return true;
 }
 
 }  // namespace
@@ -179,19 +233,10 @@ bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
       w.i64(fn.const_value(in));
       w.u32(access.offset);
       w.u32(access.len_off);
-      if (in.op != Op::Call) continue;
-      // A direct call is followed by its target and its arguments.
-      const auto call_index = static_cast<std::size_t>(in.imm);
-      const FnBody* callee = b.call_target[call_index];
-      if (!callee) {
-        auto resolved = resolve_call(b, call_index);
-        if (!resolved) return false;  // the C++ JIT raises where the call runs
-        callee = *resolved;
+      if (in.op == Op::Call || in.op == Op::CallIface || in.op == Op::ClosureCall || in.op == Op::EqVirt ||
+          in.op == Op::HashVirt) {
+        if (!describe_call(*this, w, b, in)) return false;
       }
-      const CallInfo& ci = fn.calls[call_index];
-      w.u32(callee->id);
-      w.u32(static_cast<uint32_t>(ci.args.size()));
-      for (Reg arg : ci.args) w.u32(arg);
     }
   }
   out.insert(out.end(), w.out.begin(), w.out.end());

@@ -45,9 +45,7 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     val framed = input.int() != 0
     val blockCount = input.int()
     val blocks = ScopedArray<Int>(blockCount) { asm.label().id }
-    using val body = BodyState(
-        blocks, framed, frameSlots, 0, 0, ScopedArray<Int>(16), 0, ScopedArray<Int>(12), 0
-    )
+    using val body = BodyState(blocks, framed, frameSlots, 0, 0, ScopedArray<Int>(kRecord * 4), 0)
 
     val overflow = asm.label()
     val hot = asm.label()
@@ -64,7 +62,7 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
         for (i in 0..<count) {
             val instr = input.instr()
             body.index = i
-            if (instr.op == Op.Call) {
+            if (isCall(instr.op)) {
                 val site = input.call()
                 if (failed == null) emitCall(instr, site, layout)
             } else if (failed == null && !emit(instr, layout)) {
@@ -78,15 +76,36 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     }
     asm.bind(overflow)
     raiseOverflow(layout)
-    for (at in 0..<body.stubSize step 4) {
-        asm.bind(Label(body.stubs[at]))
-        raiseFault(layout, body.stubs[at + 1], body.stubs[at + 2], body.stubs[at + 3])
-    }
     if (framed) callHot(layout, hot, resume)
-    for (at in 0..<body.loopSize step 3) {
-        emitHotLoop(layout, body.loops[at + 2], Label(body.loops[at]), Label(body.loops[at + 1]))
-    }
+    emitDeferred(layout)
     return CompiledBody(id, asm.finish(), asm.relocations())
+}
+
+private fun isCall(op: Op): Boolean =
+    op == Op.Call || op == Op.CallIface || op == Op.ClosureCall || op == Op.EqVirt || op == Op.HashVirt
+
+/// The out of line code the body's instructions asked for. Some of it asks for more.
+context(asm: Assembler, body: BodyState)
+private fun emitDeferred(layout: Layout) {
+    var at = 0
+    while (at < body.deferredSize) {
+        val what = body.deferred[at].toByte() as Deferred
+        val a = body.deferred[at + 1]
+        val b = body.deferred[at + 2]
+        val c = body.deferred[at + 3]
+        val d = body.deferred[at + 4]
+        body.block = body.deferred[at + 5]
+        body.index = body.deferred[at + 6]
+        when (what) {
+            Deferred.Fault -> {
+                asm.bind(Label(a))
+                raiseFault(layout, b, body.block, body.index)
+            }
+            Deferred.HotLoop -> emitHotLoop(layout, body.block, Label(a), Label(b))
+            Deferred.Dispatch -> emitDispatchMiss(layout, Label(a), Label(b), c, d.toByte() as Op)
+        }
+        at += kRecord
+    }
 }
 
 /// A label for the code that raises `kind` for the current instruction.

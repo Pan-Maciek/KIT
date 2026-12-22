@@ -1,6 +1,7 @@
 package jit.core
 
 import jit.x64.*
+import kit.core.*
 
 /// What the templates share while one body is compiled: the block labels, the instruction being
 /// emitted and the faults it may raise, whose code goes after the body.
@@ -10,37 +11,40 @@ scoped class BodyState(
     val frameSlots: Int,  // the callee window starts past these
     var block: Int,
     var index: Int,
-    var stubs: ScopedArray<Int>,  // fours: label id, raise kind, block, index
-    var stubSize: Int,
-    var loops: ScopedArray<Int>,  // threes: hot label id, resume label id, header block
-    var loopSize: Int
+    /// The code still to be emitted after the body, in records of [kRecord]: what it is, then its fields.
+    var deferred: ScopedArray<Int>,
+    var deferredSize: Int
 ) {
     fun label(block: Int): Label = Label(blocks[block])
 
     /// Records that the current block, a loop header, goes to `hot` once it is hot.
     fun hotLoop(hot: Label, resume: Label) {
-        if (loopSize == loops.size) {
-            val grown = ScopedArray<Int>(loopSize * 2)
-            for (i in 0..<loopSize) grown[i] = loops[i]
-            loops = grown
-        }
-        loops[loopSize] = hot.id
-        loops[loopSize + 1] = resume.id
-        loops[loopSize + 2] = block
-        loopSize += 3
+        defer(Deferred.HotLoop, hot.id, resume.id, 0, 0)
     }
 
     /// Records that the current instruction raises `kind` at `at`.
     fun raise(kind: Int, at: Label) {
-        if (stubSize == stubs.size) {
-            val grown = ScopedArray<Int>(stubSize * 2)
-            for (i in 0..<stubSize) grown[i] = stubs[i]
-            stubs = grown
+        defer(Deferred.Fault, at.id, kind, 0, 0)
+    }
+
+    /// Records that the current instruction, a `op` call of index `call`, asks the runtime for the body id
+    /// at `miss` and goes back to `resume` with it.
+    fun dispatchMiss(miss: Label, resume: Label, call: Int, op: Op) {
+        defer(Deferred.Dispatch, miss.id, resume.id, call, op.raw.toInt())
+    }
+
+    private fun defer(what: Deferred, a: Int, b: Int, c: Int, d: Int) {
+        if (deferredSize == deferred.size) {
+            val grown = ScopedArray<Int>(deferredSize * 2)
+            for (i in 0..<deferredSize) grown[i] = deferred[i]
+            deferred = grown
         }
-        stubs[stubSize] = at.id
-        stubs[stubSize + 1] = kind
-        stubs[stubSize + 2] = block
-        stubs[stubSize + 3] = index
-        stubSize += 4
+        val fields = arrayOf(what.raw.toInt(), a, b, c, d, block, index)
+        for (k in 0..<kRecord) deferred[deferredSize + k] = fields[k]
+        deferredSize += kRecord
     }
 }
+
+enum Deferred : Byte { Fault, HotLoop, Dispatch }
+
+internal val kRecord = 7
