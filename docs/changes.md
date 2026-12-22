@@ -527,6 +527,15 @@ Design: [developer tooling](design/tooling.md).
   purpose, benchmarks) makes `kit query diagnostics` skip that file and `kit fmt --fix` apply no semantic fixes to
   it (`semanticIgnoresDiagnostics` / `textIgnoresDiagnostics` in `QueryCommand.kit`); it does not affect `kit check`
   or the LSP.
+- **Compiler daemon.** With `KIT_DAEMON=1`, `kit check`, `query`, `refactor` and `todos` of a project are answered
+  by [compiler/daemon](../compiler/daemon/): `Client.kit` routes a command (`daemonRoute`), `Server.kit` keeps
+  snapshots, verifies inputs and forks a child per command, `Daemon.kit` holds the protocol, and the natives are
+  [daemon_natives.cpp](../src/vm/daemon_natives.cpp). A new input of these commands (a file, manifest or setting they
+  read) must be part of `SemInputs.fingerprint` or `daemonProjectFingerprint`, or a warm daemon answers from stale
+  data; environment that changes output belongs in `daemonBypassed`. A command that writes files must write them in
+  the client: the child only returns the plan (`rfEncode` in `QueryCommand.kit`), so falling back is always safe.
+  Raise `kDaemonProtocol` when messages change. Test: `ctest --test-dir build -R '^compiler_daemon$'`
+  ([daemon.sh](../tests/tooling/daemon.sh)).
 - **TODOs.** `TODO()` / `TODO(reason)` are plain std functions in [Panic.kit](../std/kit/core/Panic.kit) returning
   `Nothing`. `kit todos` (`runTodos`, `todosOutcome` in [QueryCommand.kit](../compiler/cli/QueryCommand.kit)) lists the
   references of those definitions from the `AnalysisIndex` (resolution, not text), plus `TODO: text` entries that
