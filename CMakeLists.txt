@@ -354,6 +354,10 @@ kit_k_test(test_runner_fail "FAIL wrongInt\n[^\n]*expected 3 but was 2.*FAIL wro
 kit_k_test(test_runner_filter "^PASS stillRuns\n1 passed, 0 failed\n$" test ${KIT_TESTRUNNER}/Failing.kit --filter still)
 kit_k_test(test_runner_project "^PASS metrics\\.countsIncrements\n1 passed, 0 failed\n$" test ${KIT_PROJECTS}/metrics-core)
 kit_k_test(test_runner_bad_signature "a '@Test' function takes no parameters" test ${KIT_TESTRUNNER}/BadSignature.kit)
+# `compile --project` without `--std` uses the bundled one.
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/compile-project)
+kit_k_test(compile_project_bundled_std "^$" compile --project ${KIT_PROJECTS}/metrics-core --out-dir ${CMAKE_CURRENT_BINARY_DIR}/compile-project)
+kit_k_test(compile_project_needs_out_dir "'--project' requires '--out-dir DIR'" compile --project ${KIT_PROJECTS}/metrics-core)
 kit_k_test(compile_without_arena "needs an arena, but the program has no 'kit.memory.Arena'"
   compile --std ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/noarena/EmptyStd.kit ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/noarena/NoArena.kit)
 kit_k_test(overloading "genericClass\n6 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/overloading/Overloads.kit)

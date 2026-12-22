@@ -74,8 +74,9 @@ fun buildProject(
         testLibrary = files
     }
     val project = openProject(path, testLibrary)
-    val std = ArrayList<SourceFile>()
+    var std = ArrayList<SourceFile>()
     for (p in stdPaths) std.add(SourceFile(p, readSource(p), "std", null))
+    if (stdPaths.isEmpty()) std = bundledStdFiles()
 
     val plan = StringBuilder()
     plan.appendLine("kind\t${project.root.kind.text}")

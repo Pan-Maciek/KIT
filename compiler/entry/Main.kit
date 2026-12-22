@@ -220,7 +220,13 @@ fun runCompileCommand(args: Array<String>) {
     }
     if (!projectPath.isEmpty()) {
         if (!bundleImage.isEmpty()) bundleProject(projectPath, bundleImage, outPath)
-        else buildProject(projectPath, outDir, stdPaths, testLibPaths, emitPartKimg, emitKir)
+        else {
+            if (outDir.isEmpty()) {
+                eprintln("kitc: '--project' requires '--out-dir DIR'")
+                exitProcess(2)
+            }
+            buildProject(projectPath, outDir, stdPaths, testLibPaths, emitPartKimg, emitKir)
+        }
         return
     }
     if (srcPaths.isEmpty() && emitName.isEmpty()) {
