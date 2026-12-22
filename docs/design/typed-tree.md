@@ -81,8 +81,9 @@ What building during checking has to respect:
 - A few checks change the type of an already checked name (`is` and `as` take back a struct smart cast, a type name
   used as a receiver). Each must drop the stored node.
 
-Stored trait fields on `Expr` disappear at step 5. `IrInstr`, `SemType` and `Exception` are independent of this
-work.
+`Expr`, `IrInstr` and `SemType` no longer store fields: each implementor holds one object (`ExprInfo`, `InstrInfo`,
+`TypeCache`) that the trait's properties forward to. `ExprInfo` shrinks as step 5 removes annotations. `Exception` in
+std still has stored fields.
 
 ## Open questions
 

@@ -139,25 +139,58 @@ struct ArgName {
     constructor fun new(text: String, loc: Span): ArgName = ArgName { text = text, loc = loc }
 }
 
-sealed trait Expr {
-    val loc: SourceLoc
-    lateinit var type: SemType  // set by the checker
-    // The struct this expression gives before it is boxed into `type`.
+// What the checker records on an expression.
+class ExprInfo {
+    lateinit var type: SemType
     var unboxed: SemType? = null
-    // The type this expression gives where `type` needs other code to make it
-    // (TypeRelations.adapts).
     var adaptFrom: SemType? = null
     var mutates: Boolean = false
     var argumentName: ArgName? = null
-    // The `ref` of an argument passed by reference (`f(ref x)`); null otherwise.
     var refMarker: SourceLoc? = null
-    // The value of a `return` (or of an expression body) that goes out on the error channel.
     var isErrorReturn: Boolean = false
-    // The expression the checker lowered this syntax to, when it is lowered directly as that expression.
     var desugared: Expr? = null
+    internal var node: TExpr? = null
+}
+
+sealed trait Expr {
+    val loc: SourceLoc
+    val exprInfo: ExprInfo
+    // set by the checker
+    var type: SemType
+        get() = exprInfo.type
+        set(v) { exprInfo.type = v }
+    // The struct this expression gives before it is boxed into `type`.
+    var unboxed: SemType?
+        get() = exprInfo.unboxed
+        set(v) { exprInfo.unboxed = v }
+    // The type this expression gives where `type` needs other code to make it
+    // (TypeRelations.adapts).
+    var adaptFrom: SemType?
+        get() = exprInfo.adaptFrom
+        set(v) { exprInfo.adaptFrom = v }
+    var mutates: Boolean
+        get() = exprInfo.mutates
+        set(v) { exprInfo.mutates = v }
+    var argumentName: ArgName?
+        get() = exprInfo.argumentName
+        set(v) { exprInfo.argumentName = v }
+    // The `ref` of an argument passed by reference (`f(ref x)`); null otherwise.
+    var refMarker: SourceLoc?
+        get() = exprInfo.refMarker
+        set(v) { exprInfo.refMarker = v }
+    // The value of a `return` (or of an expression body) that goes out on the error channel.
+    var isErrorReturn: Boolean
+        get() = exprInfo.isErrorReturn
+        set(v) { exprInfo.isErrorReturn = v }
+    // The expression the checker lowered this syntax to, when it is lowered directly as that expression.
+    var desugared: Expr?
+        get() = exprInfo.desugared
+        set(v) { exprInfo.desugared = v }
     // The typed node of this expression, without the conversion (`unboxed`, `adaptFrom`) its parent asks of it, once
     // the checker has built it (typed/TypedBuilder.kit).
-    internal var node: TExpr? = null
+    internal var node: TExpr?
+        get() = exprInfo.node
+        set(v) { exprInfo.node = v }
 }
 
 enum class TryKind {
@@ -169,7 +202,9 @@ enum class TryKind {
 
 // The consumption of a fallible call. `handler` is the `catch` block: a `when`
 // on the implicit `ex`.
-class TryExpr(val loc: SourceLoc, val kind: TryKind, val operand: Expr, val handler: WhenExpr?) : Expr
+class TryExpr(val loc: SourceLoc, val kind: TryKind, val operand: Expr, val handler: WhenExpr?) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
 
 // How a `==` on references compares them, when not by reference: through the
 // `operator fun equals` `fn` of the lhs's class `cls` (`test`: the rhs may not
@@ -183,27 +218,41 @@ class IntLitExpr(
     val longSuffix: Boolean,    // magnitude is an unsigned 64-bit value
     val unsignedSuffix: Boolean
 ) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
     fun signedValue(): Long = if (negative) -magnitude else magnitude
 }
 
-class DoubleLitExpr(val loc: SourceLoc, var value: Double) : Expr
-class BoolLitExpr(val loc: SourceLoc, val value: Boolean) : Expr
-class StringLitExpr(val loc: SourceLoc, val value: String) : Expr
-class CharLitExpr(val loc: SourceLoc, val value: Int) : Expr
-class NullLitExpr(val loc: SourceLoc) : Expr
+class DoubleLitExpr(val loc: SourceLoc, var value: Double) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
+class BoolLitExpr(val loc: SourceLoc, val value: Boolean) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
+class StringLitExpr(val loc: SourceLoc, val value: String) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
+class CharLitExpr(val loc: SourceLoc, val value: Int) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
+class NullLitExpr(val loc: SourceLoc) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
 
 // A string with templates. `parts` are the literal chunks and embedded
 // expressions in order; Sema stores the String expression that converts and
 // joins them in `desugared`.
 class TemplateExpr(val loc: SourceLoc, val parts: ArrayList<Expr>) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
     var endLoc: SourceLoc = loc  // the closing quotes
 }
 
 class ThisExpr(val loc: SourceLoc) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
     var sym: VarSym? = null
 }
 
 class NameExpr(val loc: SourceLoc, val name: Symbol) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
     var sym: VarSym? = null
     var prop: PropSym? = null
     var global: GlobalSym? = null
@@ -211,9 +260,13 @@ class NameExpr(val loc: SourceLoc, val name: Symbol) : Expr {
     var scopedUseAllowed = false  // of a `scoped` parameter: passed on to another one
 }
 
-class UnaryExpr(val loc: SourceLoc, val op: UnaryOp, val operand: Expr) : Expr
+class UnaryExpr(val loc: SourceLoc, val op: UnaryOp, val operand: Expr) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
 
-class BinaryExpr(val loc: SourceLoc, val op: BinaryOp, val lhs: Expr, val rhs: Expr) : Expr
+class BinaryExpr(val loc: SourceLoc, val op: BinaryOp, val lhs: Expr, val rhs: Expr) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
 
 // `a < b <= c`: every adjacent pair must hold, and each operand is evaluated at
 // most once. `ops[i]`, at `opLocs[i]`, joins `operands[i]` and `operands[i + 1]`.
@@ -223,6 +276,7 @@ class ChainExpr(
     val ops: ArrayList<BinaryOp>,
     val opLocs: ArrayList<SourceLoc>
 ) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
     // By link; a link without `compareTo` has none. The call's receiver and argument are temps.
     val calls = ArrayList<MemberCallExpr?>()
 }
@@ -232,7 +286,9 @@ class IncDecExpr(
     val increment: Boolean,
     val prefix: Boolean,
     val target: Expr
-) : Expr
+) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
 
 private fun withContext(context: ArrayList<Expr>?, args: ArrayList<Expr>): ArrayList<Expr> {
     if (context == null) return args
@@ -248,6 +304,7 @@ class CallExpr(
     val typeArgs: ArrayList<TypeNode>,
     val args: ArrayList<Expr>
 ) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
     internal val site = TCallSite()
     // What the checker resolved `callee` to; null until then, and after an error.
     var target: CallTarget? = null
@@ -318,6 +375,7 @@ class LambdaExpr(
     val hasArrow: Boolean,
     val body: BlockExpr
 ) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
     val paramSyms = ArrayList<VarSym>()
     val captures = ArrayList<VarSym>()
     var scopedCapture = ""  // a captured variable of a scoped class
@@ -332,6 +390,7 @@ class InvokeExpr(
     val target: Expr,
     val args: ArrayList<Expr>
 ) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
     var trailingLambda = false
 }
 
@@ -345,6 +404,7 @@ class MemberCallExpr(
     val infix: Boolean,
     var safe: Boolean
 ) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
     // `arena.scope { }`: the variable that holds the arena for the constructions in the braces.
     var arenaVar: VarSym? = null
     // Unset before resolution, on failure, or when a Nothing operand prevents dispatch.
@@ -376,6 +436,7 @@ class MemberExpr(
     val nameLoc: SourceLoc,
     var safe: Boolean
 ) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
     var prop: PropSym? = null
     var enumRef: EnumRef? = null  // `E.entry` or `E.entries`
     var numericRef: NumericEntryRef? = null  // `E.entry` of a numeric enum
@@ -385,7 +446,9 @@ class MemberExpr(
 
 // `Box<Int>` in front of `.name(...)`: the type a `constructor fun` is called on. Only the receiver of a
 // MemberCallExpr; the checker resolves it and it is never lowered.
-class TypeRefExpr(val loc: SourceLoc, val typeNode: TypeNode) : Expr
+class TypeRefExpr(val loc: SourceLoc, val typeNode: TypeNode) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
 
 // One `name = value` of an object literal; `value` is null for the shorthand `{ name }`, which reads the local
 // or parameter `name`. The checker gives `prop` (the field) and `expr` (the value: `value`, or the NameExpr it
@@ -423,6 +486,7 @@ class ObjectLitExpr(
     val typeArgs: ArrayList<TypeNode>,
     val fields: ArrayList<FieldInit>
 ) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
     // The class (or struct) it makes: an instance for a generic one.
     var cls: ClassSym? = null
     // The arguments of the traits that take parameters (`Person { Named(raw), age = 3 }`), in the order written.
@@ -446,11 +510,14 @@ class TupleExpr(
     val loc: SourceLoc,
     val names: ArrayList<String>,   // empty: unnamed
     val elems: ArrayList<Expr>
-) : Expr
+) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
 
 // The value of an operand that lowering has already put in the register `reg`: how operator calls made by the
 // checker evaluate an operand once. `source`: the temp that holds it, if not this one.
 class TempExpr(val loc: SourceLoc, val source: TempExpr?) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
     var reg = ""
     var byRef = false  // `reg` is a byref to the struct
 }
@@ -458,6 +525,7 @@ class TempExpr(val loc: SourceLoc, val source: TempExpr?) : Expr {
 // `a[i]`, `a[i, j]`. On a class, `getCall` is `a.get(i, j)` and `setCall` is `a.set(i, j, v)`. A compound
 // assignment reads and writes: both calls then use temps, which `receiverTemp` and `indexTemps` hold.
 class IndexExpr(val loc: SourceLoc, val target: Expr, val args: ArrayList<Expr>) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
     var getCall: MemberCallExpr? = null
     var setCall: MemberCallExpr? = null
     var receiverTemp: TempExpr? = null
@@ -465,8 +533,12 @@ class IndexExpr(val loc: SourceLoc, val target: Expr, val args: ArrayList<Expr>)
     var valueTemp: TempExpr? = null
 }
 
-class NotNullExpr(val loc: SourceLoc, val operand: Expr) : Expr
-class ElvisExpr(val loc: SourceLoc, val lhs: Expr, val rhs: Expr) : Expr
+class NotNullExpr(val loc: SourceLoc, val operand: Expr) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
+class ElvisExpr(val loc: SourceLoc, val lhs: Expr, val rhs: Expr) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
 
 class RangeExpr(
     val loc: SourceLoc,
@@ -474,7 +546,9 @@ class RangeExpr(
     val start: Expr,
     val end: Expr,
     var step: Expr?
-) : Expr
+) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
 
 class IsExpr(
     val loc: SourceLoc,
@@ -482,6 +556,7 @@ class IsExpr(
     val target: TypeNode,
     val negated: Boolean
 ) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
     var targetType: SemType? = null
 }
 
@@ -490,14 +565,18 @@ class CastExpr(
     val operand: Expr,
     val target: TypeNode,
     val safe: Boolean
-) : Expr
+) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
 
 class IfExpr(
     val loc: SourceLoc,
     val cond: Expr,
     val thenBranch: Expr,
     val elseBranch: Expr?
-) : Expr
+) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
 
 class WhenCond(
     val kind: WhenCondKind,
@@ -519,6 +598,7 @@ class WhenExpr(
     val subjectVar: VarDeclStmt?,
     val branches: ArrayList<WhenBranch>
 ) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
     var lbrace: SourceLoc = Span.empty()
     var rbrace: SourceLoc = Span.empty()
 }
@@ -527,10 +607,16 @@ class BlockExpr(
     val loc: SourceLoc,
     val stmts: ArrayList<Stmt>,
     var rbrace: SourceLoc
-) : Expr
+) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
 
-class ReturnExpr(val loc: SourceLoc, val value: Expr?) : Expr
-class ThrowExpr(val loc: SourceLoc, val value: Expr) : Expr
+class ReturnExpr(val loc: SourceLoc, val value: Expr?) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
+class ThrowExpr(val loc: SourceLoc, val value: Expr) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
 
 // One `catch (name: Type) { ... }` of a `try` block.
 class CatchClause(
@@ -542,9 +628,15 @@ class CatchClause(
 )
 
 // `try { ... } catch (e: T) { ... }`: exceptions. (`try f()` on an error value is a TryExpr.)
-class TryBlockExpr(val loc: SourceLoc, val body: BlockExpr, val catches: ArrayList<CatchClause>) : Expr
-class BreakExpr(val loc: SourceLoc) : Expr
-class ContinueExpr(val loc: SourceLoc) : Expr
+class TryBlockExpr(val loc: SourceLoc, val body: BlockExpr, val catches: ArrayList<CatchClause>) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
+class BreakExpr(val loc: SourceLoc) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
+class ContinueExpr(val loc: SourceLoc) : Expr {
+    val exprInfo: ExprInfo = ExprInfo()
+}
 
 // --- Statements ---
 

@@ -43,11 +43,19 @@ enum class SemTypeKind(val sourceName: String, val irName: String, val integerBi
 // and `===` compares them; `==` is what interning uses to find them.
 // `kind` says which type it is; the payload of a compound kind is in the
 // subclass for it.
+// What is computed once for a type.
+class TypeCache {
+    var ir: IrType? = null
+}
+
 sealed trait SemType {
     val id: Int
     val kind: SemTypeKind
     val nullable: Boolean
-    var irCache: IrType? = null  // irTypeOf(this), computed on first use (types are interned)
+    val cache: TypeCache
+    var irCache: IrType?  // irTypeOf(this), computed on first use (types are interned)
+        get() = cache.ir
+        set(v) { cache.ir = v }
 
     // Same type; compound kinds also compare their payload.
     operator fun equals(other: SemType): Boolean = kind == other.kind && nullable == other.nullable
@@ -151,6 +159,7 @@ sealed trait SemType {
 // An integer with narrower logical precision than its arithmetic carrier.
 // Keep width in interning so distinct widths never become implicitly assignable.
 class WidthType(val id: Int, val kind: SemTypeKind, val width: Int, val nullable: Boolean) : SemType {
+    val cache: TypeCache = TypeCache()
     override operator fun equals(other: SemType): Boolean =
         other is WidthType && kind == other.kind && width == other.width && nullable == other.nullable
     override fun hashCode(): ULong = (kind.ordinal.toULong() * 64uL + width.toULong()) * 2uL + (if (nullable) 1uL else 0uL)
@@ -162,6 +171,7 @@ class WidthType(val id: Int, val kind: SemTypeKind, val width: Int, val nullable
 
 // A type without a payload: a primitive, String, null, Unit, Nothing or Error.
 class SimpleType(val id: Int, val kind: SemTypeKind, val nullable: Boolean) : SemType {
+    val cache: TypeCache = TypeCache()
     override operator fun equals(other: SemType): Boolean =
         other is SimpleType && kind == other.kind && nullable == other.nullable
     override fun hashCode(): ULong = kind.ordinal.toULong() * 2uL + (if (nullable) 1uL else 0uL)
@@ -177,6 +187,7 @@ class SimpleType(val id: Int, val kind: SemTypeKind, val nullable: Boolean) : Se
 
 // The type of `a..b`; only for `for` loops and `in` checks.
 class RangeType(val id: Int, val elem: SemType) : SemType {
+    val cache: TypeCache = TypeCache()
     val kind: SemTypeKind = SemTypeKind.Range
     val nullable: Boolean = false
     override operator fun equals(other: SemType): Boolean = other is RangeType && elem === other.elem
@@ -200,6 +211,7 @@ class ClassType(
     val id: Int, val cls: ClassSym, val nullable: Boolean, val errors: ArrayList<ClassSym>?,
     val errorParams: ArrayList<TypeParamSym>
 ) : SemType {
+    val cache: TypeCache = TypeCache()
     val kind: SemTypeKind = SemTypeKind.Class
     // The name of the first `error set` declared with these members, for diagnostics.
     var setName = ""
@@ -251,6 +263,7 @@ class ClassType(
 // A struct: a value type; `P?` is an optional one. Its fields and methods are
 // those of `cls`.
 class StructType(val id: Int, val cls: ClassSym, val nullable: Boolean) : SemType {
+    val cache: TypeCache = TypeCache()
     val kind: SemTypeKind = SemTypeKind.Struct
     override operator fun equals(other: SemType): Boolean =
         other is StructType && cls === other.cls && nullable == other.nullable
@@ -263,6 +276,7 @@ class StructType(val id: Int, val cls: ClassSym, val nullable: Boolean) : SemTyp
 // `scoped`: `ScopedArray<T>`, mutable like `Array`, with its elements in an arena.
 class ArrayType(val id: Int, val elem: SemType, val arrayKind: ArrayKind, val nullable: Boolean, val scoped: Boolean)
     : SemType {
+    val cache: TypeCache = TypeCache()
     val kind: SemTypeKind = SemTypeKind.Array
     override operator fun equals(other: SemType): Boolean =
         other is ArrayType && elem === other.elem && arrayKind == other.arrayKind && nullable == other.nullable &&
@@ -279,6 +293,7 @@ class ArrayType(val id: Int, val elem: SemType, val arrayKind: ArrayKind, val nu
 // `errors`: the error type of `(P) -> E!R`, null if the function cannot fail.
 class FuncType(val id: Int, val params: ArrayList<SemType>, val ret: SemType, val nullable: Boolean, val errors: SemType?)
     : SemType {
+    val cache: TypeCache = TypeCache()
     val kind: SemTypeKind = SemTypeKind.Func
     override operator fun equals(other: SemType): Boolean =
         other is FuncType && ret === other.ret && nullable == other.nullable && params == other.params &&
@@ -317,6 +332,7 @@ class FuncType(val id: Int, val params: ArrayList<SemType>, val ret: SemType, va
 
 // A type parameter of a generic class or function.
 class ParamType(val id: Int, val tp: TypeParamSym, val nullable: Boolean) : SemType {
+    val cache: TypeCache = TypeCache()
     val kind: SemTypeKind = SemTypeKind.Param
     override operator fun equals(other: SemType): Boolean =
         other is ParamType && tp === other.tp && nullable == other.nullable
