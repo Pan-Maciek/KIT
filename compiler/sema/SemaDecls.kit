@@ -533,6 +533,14 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         }
     }
 
+    // Every exception stores its `cause` and `stackTrace`, though `Exception` declares them without a value: a trait
+    // has no state, so the compiler provides these two.
+    private fun exceptionFieldInit(pd: PropertyDecl): Expr? = when (pd.name) {
+        "cause" -> NullLitExpr(pd.loc)
+        "stackTrace" -> StringLitExpr(pd.loc, "")
+        else -> null
+    }
+
     // A property made of `get()` (and `set(v)`) only: it has no field.
     private fun isComputed(pd: PropertyDecl): Boolean = pd.getter != null && pd.init == null && !pd.isLateinit
 
@@ -641,7 +649,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 val ps = addProp(c, pd.name, t, pd.isVal, pd.visibility, pd.loc, pd)
                 ps.isProvider = pd.isUsing
                 if (pd.isUsing && pd.typeNode == null) checker.error(pd.loc, "a 'using' property needs a type")
-                val storedHere = pd.init != null || pd.isLateinit
+                if (c === prog.exceptionClass && pd.init == null) ps.providedInit = exceptionFieldInit(pd)
+                val storedHere = pd.init != null || ps.providedInit != null || pd.isLateinit
                 if (c.isInterface && storedHere) {
                     ps.isTraitField = true
                     if (!decl.typeParams.isEmpty() && !inst) checker.error(pd.loc, "a generic trait cannot declare stored " +

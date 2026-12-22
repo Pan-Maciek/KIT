@@ -503,7 +503,7 @@ class ConstructorChecker(val body: BodyChecker) {
             for (p in c.props) {
                 if (p.fromTrait !== t || p.name in seen) continue
                 val d = p.decl ?: continue
-                val init = d.init ?: continue
+                val init = d.init ?: p.providedInit ?: continue
                 e.defaultProps.add(p)
                 e.defaultInits.add(init)
             }

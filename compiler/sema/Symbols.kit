@@ -76,6 +76,8 @@ class PropSym(
     // A field a trait declares, stored by each class that implements it (that class's own PropSym, whose `decl` is
     // the trait's).
     var isTraitField = false
+    // The initial value of a field the compiler provides (`Exception.cause`, `stackTrace`), which declares none.
+    var providedInit: Expr? = null
     var isProvider = false  // `using val`
     // On a class's own copy of a trait's field: the trait.
     var fromTrait: ClassSym? = null

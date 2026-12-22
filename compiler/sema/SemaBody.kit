@@ -280,7 +280,7 @@ class BodyChecker {
             var prop: PropSym? = null
             for (p in c.props) if (p.decl === pd && p.fromTrait == null) prop = p
             val ps = prop ?: continue
-            val init = pd.init
+            val init = pd.init ?: ps.providedInit
             if (init != null) {
                 if (ps.isInline() && c.decl.hasConstructorFuns) {
                     error(pd.loc, "an 'inline' field of a class with constructor functions is not initialized here: " +

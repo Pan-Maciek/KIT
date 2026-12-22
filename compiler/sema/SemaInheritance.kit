@@ -469,6 +469,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         }
         val p = PropSym(key, tp.type, tp.isVal, tp.visibility, tp.loc, c, c.props.size(), tp.decl)
         p.fromTrait = t
+        p.providedInit = tp.providedInit
         c.props.add(p)
         c.propsByName[keySym] = p
     }
