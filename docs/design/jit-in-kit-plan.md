@@ -332,6 +332,8 @@ Release build, i7-8700K, CPU time unless said otherwise. "Before" is J3:
 | `collatz`, built; no tier-up | 1.14 s; 2.06 s | 1.09 s; 8.30 s |
 | `ssa`, built; no tier-up | 0.23 s; 0.60 s | 0.23 s; 1.15 s |
 | `binary_trees 16`, built; no tier-up | 0.38 s; 0.41 s | 0.39 s; 0.56 s |
+| `strings 100000 0`, built; no tier-up | 0.20 s; 0.28 s | 0.20 s; 0.61 s |
+| `kit check` of one example (`fib`, `sort`, `split_bill`) | 0.54 s | 0.56 s |
 | Loop of 100M calls of a C function (`popcount`) | 0.50 s | 0.56 s |
 | Starting the JIT, then the first body | – | 0.8 ms, then 1.7 ms |
 | Precompiling the compiler (packaging `kit`) | 2.6 s | 4.0 s |
