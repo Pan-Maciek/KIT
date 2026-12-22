@@ -28,7 +28,9 @@ Keeping a running program's state alive across edits (hot reload) is **not** a g
 - **A branch may be partly broken (agreed).** Anything that does not reach broken code still runs. A call into a
   broken definition fails with its compile error. Apply lists what is left to fix.
 - **Branches are saved on disk (agreed)**, so they survive a restart or a crash. Keep them out of git's view.
-  Reopening one after the files have moved on may need a merge with the current code first.
+- **A branch stays on the version it started from until told to update (agreed).** Editing files or switching the
+  git checkout never changes its results; the session only reports that the files have moved on. Updating merges
+  the current code into the branch. Work outside a branch always sees the latest files.
 - **Edits name their base.** An edit made against an older version is merged or rejected, never applied silently.
 - **Replies state what is missing:** "8 passed, 4 not run because they do not compile".
 
@@ -131,7 +133,7 @@ reusing checker results, since results stored on a mutable syntax tree are hard 
   inferred effects take part?
 - Where are saved branches kept, and when is an old one offered for cleanup?
 - How does a script reach `private` members of the class it explores?
-- Does a session watch the files, and what happens to open branches when git switches the checkout?
+- What does a stacked branch do when its parent is updated, applied or discarded?
 - Should ordinary session runs record cheap counts, given the cost and the rule that profiling is
   [free when off](observability.md#1-principles)?
 - Later: can state survive an edit? Swapping code between evaluations is feasible, but objects whose class
