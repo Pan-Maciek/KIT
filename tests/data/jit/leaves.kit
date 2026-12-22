@@ -1,0 +1,38 @@
+// Frameless leaf functions for the Kit JIT: no calls, loops or allocation.
+import kit.core.*
+import kit.io.*
+
+fun arithmetic(a: Int, b: Int): Int {
+    var x = a * 31 + b
+    x = x - (a and 0xFF)
+    x = x or (b shl 3)
+    x = x xor (a shr 2)
+    x = x + (a ushr 7)
+    return -x + 100000
+}
+
+fun wide(a: Long, b: Long): Long {
+    val x = a * 6364136223846793005L + b
+    return x shl 13 xor (x shr 7) xor (x ushr 17) - 5000000000L
+}
+
+fun unsigned(a: UInt, b: UInt): Boolean = a < b || a >= b + b
+
+fun classify(x: Int): Int {
+    if (x < -10) return 1
+    if (x <= 0) return 2
+    if (x == 7) return 3
+    if (x != 8 && x > 100) return 4
+    return if (x >= 50) 5 else 6
+}
+
+fun main() {
+    val inputs = arrayOf(-2147483647, -100000, -11, -10, -1, 0, 1, 7, 8, 50, 101, 2147483647)
+    for (x in inputs) {
+        for (y in inputs)
+            println(
+                "${arithmetic(x, y)} ${wide(x.toLong(), y.toLong())} ${unsigned(x.toUInt(), y.toUInt())}"
+            )
+        println(classify(x))
+    }
+}

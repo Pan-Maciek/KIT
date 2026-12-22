@@ -127,6 +127,9 @@ struct JitContext {
   const uint8_t* immortal_ready;  // per class (Vm::immortal_ready_): 1 once an immortal class is initialized
 };
 
+// The code a JIT written in Kit made: count, then per body its id, code and relocations.
+std::expected<std::unordered_map<uint32_t, CodeBlock>, std::string> read_replacements(std::span<const uint8_t> bytes);
+
 struct JitImpl {
   JitImpl(Vm& in, JitOptions opts);
   ~JitImpl();
@@ -162,7 +165,9 @@ struct JitImpl {
   const uint64_t* fill_pool(const FnBody& b, const FnBody& as, int tier, std::span<const PoolSlot> slots);
   uint64_t helper_address(Helper h) const;
   uint64_t reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint32_t bb);
-  std::vector<uint8_t> precompile();
+  // Code to use instead of this JIT's for some bodies, by body id (jit/share/host.cpp).
+  std::vector<uint8_t> precompile(std::unordered_map<uint32_t, CodeBlock> overrides = {});
+  std::vector<uint8_t> describe_bodies();
   void load_precompiled(std::span<const uint8_t> bytes);
   bool global_ready(uint32_t gi) const { return vm.global_ready_[gi] != 0; }
   bool immortal_ready(uint32_t class_index) const { return vm.immortal_ready_[class_index] == 1; }

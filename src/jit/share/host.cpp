@@ -1,0 +1,117 @@
+// The boundary with a JIT written in Kit (jit/core): the bodies it is given and the code it hands
+// back. Both are little-endian byte strings; jit/core/src/Input.kit and Output.kit are the other side.
+
+#include <cstring>
+
+#include "jit/share/analysis.h"
+#include "jit/share/jit_internal.h"
+#include "jit/share/layout_offsets.h"
+
+namespace kit {
+
+namespace {
+
+struct Writer {
+  std::vector<uint8_t> out;
+  void u8(uint8_t v) { out.push_back(v); }
+  void u32(uint32_t v) {
+    for (int i = 0; i < 4; ++i) out.push_back(static_cast<uint8_t>(v >> (i * 8)));
+  }
+  void i64(int64_t v) {
+    u32(static_cast<uint32_t>(v));
+    u32(static_cast<uint32_t>(static_cast<uint64_t>(v) >> 32));
+  }
+};
+
+struct Reader {
+  std::span<const uint8_t> in;
+  bool failed = false;
+  std::span<const uint8_t> bytes(std::size_t n) {
+    if (n > in.size()) {
+      failed = true;
+      return {};
+    }
+    auto result = in.first(n);
+    in = in.subspan(n);
+    return result;
+  }
+  uint8_t u8() {
+    auto b = bytes(1);
+    return b.empty() ? 0 : b[0];
+  }
+  uint32_t u32() {
+    uint32_t v = 0;
+    for (int i = 0; i < 4; ++i) v |= uint32_t{u8()} << (i * 8);
+    return v;
+  }
+};
+
+}  // namespace
+
+std::vector<uint8_t> JitImpl::describe_bodies() {
+  const std::vector<uint8_t> scanned = vm.load_reachable();
+  precompiling = true;
+  Writer w;
+  w.u32(kFrameSize);
+  w.u32(kOffTaskFrameEnd);
+  w.u32(kOffCtxSlotsEnd);
+  w.u32(static_cast<uint32_t>(Helper::Raise));
+  w.u32(kRaiseOverflow);
+  for (std::size_t id = 0; id < scanned.size(); ++id) {
+    const FnBody& b = *vm.bodies_[id];
+    const Function& fn = *b.fn;
+    // Only bodies that need no frame: no safepoint, helper, loop, wide value or handler.
+    if (!scanned[id] || fn.is_extern() || fn.blocks.empty() || fn.fallible || !b.inst.empty() || shares(b)) continue;
+    if (!analyze_body(*this, b, false, false).leaf_no_frame) continue;
+    w.u32(static_cast<uint32_t>(id));
+    w.u32(static_cast<uint32_t>(fn.regs.size()));
+    w.u32(fn.num_params);
+    w.u32(b.frame_slots);
+    w.u32(static_cast<uint32_t>(fn.blocks.size()));
+    for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
+      const std::size_t n = fn.blocks[bi].instrs.size();
+      w.u32(static_cast<uint32_t>(n));
+      for (std::size_t i = 0; i < n; ++i) {
+        const Instr& in = b.block_start[bi][i];
+        const OpInfo& info = op_info(in);
+        w.u8(static_cast<uint8_t>(in.op));
+        w.u8(static_cast<uint8_t>(info.family));
+        w.u8(static_cast<uint8_t>(info.type));
+        w.u8(in.imm_b() ? 1 : 0);
+        w.u32(in.dst);
+        w.u32(in.a);
+        w.u32(in.b);
+        w.u32(in.c);
+        w.i64(fn.const_value(in));
+      }
+    }
+  }
+  precompiling = false;
+  return std::move(w.out);
+}
+
+std::expected<std::unordered_map<uint32_t, CodeBlock>, std::string> read_replacements(std::span<const uint8_t> bytes) {
+  Reader r{bytes};
+  std::unordered_map<uint32_t, CodeBlock> result;
+  const uint32_t count = r.u32();
+  for (uint32_t i = 0; i < count && !r.failed; ++i) {
+    const uint32_t id = r.u32();
+    CodeBlock block;
+    const auto code = r.bytes(r.u32());
+    block.code.assign(code.begin(), code.end());
+    const uint32_t relocs = r.u32();
+    for (uint32_t k = 0; k < relocs && !r.failed; ++k) {
+      Reloc reloc{};
+      reloc.offset = r.u32();
+      reloc.kind = static_cast<RelocKind>(r.u8());
+      reloc.a = r.u32();
+      reloc.b = r.u32();
+      block.relocs.push_back(reloc);
+    }
+    result.emplace(id, std::move(block));
+  }
+  if (r.failed || !r.in.empty() || result.size() != count) return std::unexpected("malformed replacement code");
+  return result;
+}
+
+}  // namespace kit

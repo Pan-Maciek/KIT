@@ -1,0 +1,9 @@
+# Runs a module image with the Kit JIT's code wherever it can compile a body, and the C++ JIT's
+# for the rest.
+[module]
+name = "jit-precompile"
+version = "0.1.0"
+kind = "app"
+
+[dependencies]
+jit-core = { path = "../core" }

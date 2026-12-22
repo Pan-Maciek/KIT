@@ -1,0 +1,31 @@
+package jit.core
+
+import jit.x64.*
+import kit.collection.*
+import kit.core.*
+
+/// The code of one body, ready for the runtime.
+class CompiledBody(val id: Int, val code: Array<UByte>, val relocs: Array<Reloc>)
+
+/// The byte string `read_replacements` takes (src/jit/share/host.cpp).
+fun encodeReplacements(bodies: ArrayList<CompiledBody>): Array<UByte> {
+    val out = ArrayList<UByte>()
+    putInt(out, bodies.size())
+    for (body in bodies) {
+        putInt(out, body.id)
+        putInt(out, body.code.size)
+        for (byte in body.code) out.add(byte)
+        putInt(out, body.relocs.size)
+        for (reloc in body.relocs) {
+            putInt(out, reloc.offset)
+            out.add(reloc.kind.raw.toByte())
+            putInt(out, reloc.a)
+            putInt(out, reloc.b)
+        }
+    }
+    return Array<UByte>(out.size()) { out[it] }
+}
+
+private fun putInt(out: ArrayList<UByte>, value: Int) {
+    for (i in 0..<4) out.add((value shr i * 8 and 0xFF).toByte())
+}

@@ -585,6 +585,59 @@ std::expected<Value, std::string> rt_precompile(NativeContext& ctx, std::span<co
   return alloc_u8_array(ctx, std::string_view(reinterpret_cast<const char*>(code.data()), code.size()));
 }
 
+// kit.rt.jitBodies(%kimg: ref<ReadOnlyArray<u8>>, %kimgLen: i32): ref<Array<u8>?>
+// The host side of the JIT written in Kit (jit/core, src/jit/share/host.cpp).
+std::expected<Value, std::string> rt_jit_bodies(NativeContext& ctx, std::span<const Value> args) {
+  auto kimg = byte_slice(args[0], args[1], "kit.rt.jitBodies");
+  if (!kimg) return std::unexpected(kimg.error());
+  const std::vector<uint8_t> image(kimg->begin(), kimg->end());
+  auto m = image::load(image);
+  if (!m) return std::unexpected(m.error());
+  std::vector<uint8_t> bodies;
+  {
+    Vm vm(*m);
+    bodies = vm.jit().describe_bodies();
+  }
+  return alloc_u8_array(ctx, std::string_view(reinterpret_cast<const char*>(bodies.data()), bodies.size()));
+}
+
+// kit.rt.jitPrecompile(%kimg, %kimgLen: i32, %replacements, %replacementsLen: i32): ref<Array<u8>?>
+// kit.rt.precompile with the caller's code for some bodies.
+std::expected<Value, std::string> rt_jit_precompile(NativeContext& ctx, std::span<const Value> args) {
+  auto kimg = byte_slice(args[0], args[1], "kit.rt.jitPrecompile");
+  if (!kimg) return std::unexpected(kimg.error());
+  auto replacements = byte_slice(args[2], args[3], "kit.rt.jitPrecompile");
+  if (!replacements) return std::unexpected(replacements.error());
+  const std::vector<uint8_t> image(kimg->begin(), kimg->end());
+  const std::vector<uint8_t> theirs(replacements->begin(), replacements->end());
+  auto m = image::load(image);
+  if (!m) return std::unexpected(m.error());
+  std::vector<uint8_t> code;
+  {
+    Vm vm(*m);
+    auto result = vm.jit().precompile_with(theirs);
+    if (!result) return std::unexpected(result.error());
+    code = std::move(*result);
+  }
+  return alloc_u8_array(ctx, std::string_view(reinterpret_cast<const char*>(code.data()), code.size()));
+}
+
+// kit.rt.jitRun(%kimg, %kimgLen: i32, %code, %codeLen: i32): i32
+// Runs the image's entry with `code` as its precompiled section.
+std::expected<Value, std::string> rt_jit_run(NativeContext&, std::span<const Value> args) {
+  auto kimg = byte_slice(args[0], args[1], "kit.rt.jitRun");
+  if (!kimg) return std::unexpected(kimg.error());
+  auto code = byte_slice(args[2], args[3], "kit.rt.jitRun");
+  if (!code) return std::unexpected(code.error());
+  const std::vector<uint8_t> image(kimg->begin(), kimg->end());
+  const std::vector<uint8_t> precompiled(code->begin(), code->end());
+  auto m = image::load(image);
+  if (!m) return std::unexpected(m.error());
+  JitOptions options = JitOptions::from_env();
+  options.precompiled = precompiled;
+  return Value::of_i32(run_module(*m, m->resolve_entry(m->entry_name()), {}, HeapOptions{}, false, "jit", options));
+}
+
 // kit.rt.runImage(%kimg: ref<ReadOnlyArray<u8>>, %kimgLen: i32, %entry: ref<ReadOnlyArray<u8>>, %entryLen: i32,
 //                 %argsBuf: ref<ReadOnlyArray<u8>>, %argsLen: i32, %heapInit: i64, %heapMax: i64,
 //                 %flags: i32, %prog: ref<ReadOnlyArray<u8>>, %progLen: i32): i32
@@ -997,6 +1050,10 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
   out.emplace("kit.rt.nativeGet", NativeEntry{{buffer, Type::i64()}, Type::u8(), rt_native_byte});
   out.emplace("kit.rt.nativeSet", NativeEntry{{buffer, Type::i64(), Type::u8()}, Type::void_(), rt_native_byte});
   out.emplace("kit.rt.precompile", NativeEntry{{u8view, Type::i32()}, u8arr_null, rt_precompile});
+  out.emplace("kit.rt.jitBodies", NativeEntry{{u8view, Type::i32()}, u8arr_null, rt_jit_bodies});
+  out.emplace("kit.rt.jitPrecompile",
+              NativeEntry{{u8view, Type::i32(), u8view, Type::i32()}, u8arr_null, rt_jit_precompile});
+  out.emplace("kit.rt.jitRun", NativeEntry{{u8view, Type::i32(), u8view, Type::i32()}, Type::i32(), rt_jit_run});
   out.emplace("kit.rt.runImage",
               NativeEntry{{u8view, Type::i32(), u8view, Type::i32(), u8view, Type::i32(), Type::i64(), Type::i64(),
                            Type::i32(), u8view, Type::i32()},

@@ -400,6 +400,10 @@ kit_k_test(regions "[0-9]+ passed, 0 failed\n$" test ${KIT_VERIFY_SOURCES} ${KIT
 
 # The JIT written in Kit (jit/), each module tested as its own project.
 kit_k_test(asm_x64_tests "[0-9]+ passed, 0 failed" test ${CMAKE_CURRENT_SOURCE_DIR}/jit/asm-x64)
+kit_k_test(jit_core_tests "[0-9]+ passed, 0 failed" test ${CMAKE_CURRENT_SOURCE_DIR}/jit/core)
+add_test(NAME jit_kit_precompile
+  COMMAND ${CMAKE_COMMAND} -DKIT=${KIT_BIN} -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+          -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/jit_kit -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/jit_kit.cmake)
 
 # Kit-language behavioural tests: one `kit test` invocation compiles every file
 # once and runs each `@Test` in a fresh in-process VM; GC stress is the same suite.

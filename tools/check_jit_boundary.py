@@ -10,6 +10,7 @@ src/jit/os_cpu/ may talk to the target assembler or operating system.
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -61,6 +62,8 @@ def check_reloc_kinds() -> list[str]:
 
 def main() -> int:
     errors = check_reloc_kinds()
+    if subprocess.run([sys.executable, ROOT / "tools" / "gen_jit_ops.py", "--check"]).returncode:
+        errors.append("jit/core/src/Ops.kit: regenerate it")
     for path in PORTABLE_ROOTS:
         if not path.exists():
             errors.append(f"missing portable JIT file: {path.relative_to(ROOT)}")

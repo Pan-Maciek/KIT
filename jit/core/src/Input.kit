@@ -1,0 +1,53 @@
+package jit.core
+
+import kit.core.*
+
+/// Operand `dst`, `a`, `b` or `c` when there is none.
+val kNoReg = 0xFFFF
+
+/// One instruction. `imm` is the resolved constant; it stands in for `b` when `immB` is set.
+struct Instr(
+    val op: Op, val family: Family, val type: TypeKind, val immB: Boolean, val dst: Int, val a: Int,
+    val b: Int, val c: Int, val imm: Long
+)
+
+/// What the runtime's structures look like to compiled code.
+class Layout(
+    val frameSize: Int, val taskFrameEnd: Int, val ctxSlotsEnd: Int, val raiseHelper: Int,
+    val raiseOverflow: Int
+)
+
+/// A cursor over the description of `Jit::describe_bodies` (src/jit/share/host.cpp): a [Layout],
+/// then bodies until the end.
+class Input(private val bytes: ReadOnlyArray<UByte>) {
+    private var at = 0
+
+    val hasMore: Boolean get() = at < bytes.size
+
+    fun byte(): Int {
+        val value = bytes[at].toInt()
+        at++
+        return value
+    }
+
+    fun int(): Int {
+        var value = 0
+        for (i in 0..<4) value = value or (byte() shl i * 8)
+        return value
+    }
+
+    fun long(): Long {
+        val low = int().toLong() and 0xFFFFFFFFL
+        return low or (int().toLong() shl 32)
+    }
+
+    fun layout(): Layout = Layout(int(), int(), int(), int(), int())
+
+    fun instr(): Instr {
+        val op = byte() as Op
+        val family = byte() as Family
+        val type = byte() as TypeKind
+        val immB = byte() != 0
+        return Instr(op, family, type, immB, int(), int(), int(), int(), long())
+    }
+}

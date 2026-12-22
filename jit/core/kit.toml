@@ -1,0 +1,9 @@
+# The Kit JIT (docs/design/self-hosted-jit.md). Takes the bodies the runtime describes and returns
+# machine code; it depends on neither the compiler nor the runtime.
+[module]
+name = "jit-core"
+version = "0.1.0"
+kind = "library"
+
+[dependencies]
+asm-x64 = { path = "../asm-x64" }

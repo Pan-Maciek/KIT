@@ -82,6 +82,12 @@ std::expected<std::optional<uint64_t>, std::string> Jit::enter(const FnBody& b, 
 }
 
 std::vector<uint8_t> Jit::precompile() { return impl_->precompile(); }
+std::expected<std::vector<uint8_t>, std::string> Jit::precompile_with(std::span<const uint8_t> replacements) {
+  auto blocks = read_replacements(replacements);
+  if (!blocks) return std::unexpected(blocks.error());
+  return impl_->precompile(std::move(*blocks));
+}
+std::vector<uint8_t> Jit::describe_bodies() { return impl_->describe_bodies(); }
 void Jit::load_precompiled(std::span<const uint8_t> code) { impl_->load_precompiled(code); }
 
 const JitStats& Jit::stats() const { return impl_->stats; }

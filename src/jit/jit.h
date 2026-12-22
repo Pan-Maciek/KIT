@@ -12,6 +12,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace kit {
@@ -19,6 +20,7 @@ namespace kit {
 class Vm;
 struct FnBody;
 struct JitImpl;
+struct CodeBlock;
 
 struct JitOptions {
   // Print the code of bodies of this function ("*": all) to stderr.
@@ -112,6 +114,11 @@ class Jit {
   // Compiles every body reachable from the module's entry and returns the code
   // in loadable form (jit/precompiled.h). Call before anything has run.
   std::vector<uint8_t> precompile();
+  // The same, with `replacements` for the code of some bodies, in the form of write_replacements
+  // (jit/share/host.cpp). Fails on malformed input.
+  std::expected<std::vector<uint8_t>, std::string> precompile_with(std::span<const uint8_t> replacements);
+  // The bodies a JIT written in Kit can compile, and the layout it compiles against (jit/core/src/Input.kit).
+  std::vector<uint8_t> describe_bodies();
   // Installs what precompile() returned. Call before anything has run.
   void load_precompiled(std::span<const uint8_t> code);
 

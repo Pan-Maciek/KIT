@@ -1,6 +1,6 @@
 # A JIT written in Kit
 
-Status: design draft, not implemented. Examples illustrate proposals, not accepted syntax. The
+Status: started ([what exists](../internals/jit-porting.md#the-kit-jit-so-far)); the rest is a design draft. Examples illustrate proposals, not accepted syntax. The
 [roadmap](../roadmap.md) owns priority.
 
 **Agreed direction.** Split the compiler into projects independently of the JIT.

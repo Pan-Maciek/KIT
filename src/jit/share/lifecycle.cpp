@@ -579,7 +579,7 @@ uint64_t JitImpl::reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint3
   jit_fatal("unknown relocation");
 }
 
-std::vector<uint8_t> JitImpl::precompile() {
+std::vector<uint8_t> JitImpl::precompile(std::unordered_map<uint32_t, CodeBlock> overrides) {
   const std::vector<uint8_t> scanned = vm.load_reachable();
   precompiling = true;
   CodeSection out;
@@ -590,6 +590,13 @@ std::vector<uint8_t> JitImpl::precompile() {
     c.args.reserve(b.inst.size());
     for (Type t : b.inst) c.args.push_back(element_spelling(t));
     if (!scanned[id] || b.fn->is_extern() || b.fn->blocks.empty()) continue;
+    if (auto it = overrides.find(static_cast<uint32_t>(id)); it != overrides.end()) {
+      if (shares(b) || !b.fn->handlers.empty()) jit_fatal(std::format("cannot replace the code of '{}'", b.fn->name));
+      c.block = static_cast<uint32_t>(out.blocks.size());
+      out.blocks.push_back(std::move(it->second));
+      overrides.erase(it);
+      continue;
+    }
     CodeBlock block;
     const bool share = shares(b);
     jit_backend::BodyImage image = backend->compile_body(*this, b, 0, nullptr, share, false);
@@ -609,6 +616,7 @@ std::vector<uint8_t> JitImpl::precompile() {
     out.blocks.push_back(std::move(block));
   }
   precompiling = false;
+  if (!overrides.empty()) jit_fatal("replacement code for a body that has none");
   // Code refers to bodies by id, so it may only mention bodies the walk made.
   if (vm.bodies_.size() != scanned.size()) jit_fatal("precompiling reached a body the walk missed");
   return write_code(out);

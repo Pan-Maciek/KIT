@@ -1,0 +1,36 @@
+package jit.core
+
+import kit.core.*
+import kit.test.*
+
+/// A description with a layout of zeros and one body `ret %0` of one parameter, or `op` in its place.
+private fun describe(op: Op): Array<UByte> {
+    val words = arrayOf(0, 0, 0, 0, 0, 7, 1, 1, 1, 1, 1)
+    val instr = 4 + 4 * 4 + 8
+    val bytes = Array<UByte>(words.size * 4 + instr)
+    for (i in words.indices) {
+        for (b in 0..<4) bytes[i * 4 + b] = (words[i] shr b * 8 and 0xFF).toByte()
+    }
+    var at = words.size * 4
+    bytes[at] = op.raw
+    at += 4 + 4
+    // a = %0
+    for (b in 0..<4) bytes[at + b] = 0.toByte()
+    return bytes
+}
+
+@Test
+fun compilesAReturn() {
+    val result = compile(describe(Op.Ret))
+    assertThat(result.total).isEqualTo(1)
+    assertThat(result.bodies.size()).isEqualTo(1)
+    assertThat(result.bodies[0].id).isEqualTo(7)
+    assertThat(result.bodies[0].relocs.size).isEqualTo(1)  // the overflow stub's helper
+}
+
+@Test
+fun leavesAnUnsupportedBodyToTheHost() {
+    val result = compile(describe(Op.Call))
+    assertThat(result.total).isEqualTo(1)
+    assertThat(result.bodies.size()).isEqualTo(0)
+}
