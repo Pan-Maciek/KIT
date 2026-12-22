@@ -105,6 +105,7 @@ class GlobalSym(
     val decl: GlobalDecl?
 ) {
     var state: CheckState = CheckState.Pending
+    internal var typedInit: TExpr? = null
     // The IR name (`[module]pkg.x`); empty: `name`.
     var irName = ""
     fun ir(): String = if (irName.isEmpty()) name else irName
@@ -205,6 +206,9 @@ class FunSym(
     // A primary constructor (`isCtor`, not of a struct) is the object literal the checker makes of its parameters and
     // initializers: `constructor fun new(params): C = C { field = <initializer>, ... }`. Null before it is checked.
     var ctorLit: ObjectLitExpr? = null
+    // The body as lowering reads it, built once the whole program has checked: of an expression body its value
+    // (a `TErrorReturn` if it goes out on the error channel), of a primary constructor its object literal.
+    internal var typedBody: TExpr? = null
     // A forwarder the compiler generates (no declaration) for a class that delegates a trait (`: T by inner`): `this`'s
     // field `delegateProp` receives `delegateTarget`, the trait's method (or property accessor), with the same arguments.
     var delegateProp: PropSym? = null
@@ -416,4 +420,7 @@ class ClassSym(
         return false
     }
     fun prettyName(): String = if (displayName.isEmpty()) name else displayName
+    // The defaults of a packed struct's fields, and the arguments of each enum entry.
+    internal val typedDefaults = ArrayList<TExpr>()
+    internal val typedEntryArgs = ArrayList<ArrayList<TExpr>>()
 }

@@ -130,7 +130,7 @@ class FnLowerer {
         for (g in globals) {
             val mark = out.mark()
             out.enterLoc(g.loc)
-            val initE = typedOf(g.decl!!.init)
+            val initE = g.typedInit!!
             if (initE.type.isNothing()) {
                 typed.gen(initE, "")
             } else {
@@ -213,7 +213,7 @@ class FnLowerer {
         val fn = fnSym!!
         val entry = c.decl.enumEntries[i]
         out.emit(IrConst(name, irOp(Opcode.ConstStr), IrStrImm(entry.name)))
-        val args = typedArgs(entry.args)
+        val args = c.typedEntryArgs[i]
         if (typed.anyNothing(args)) {
             typed.genUntilNothing(args)
             return
@@ -231,9 +231,8 @@ class FnLowerer {
     // parameters and, for an entry of an enum, its arguments in them) is computed first, then the enum's name and
     // ordinal and the fields are stored.
     private fun initFields(c: ClassSym, self: String, name: String, ordinal: String) {
-        val lit = fnSym!!.ctorLit ?: return
+        val node = fnSym!!.typedBody as? TObjectLit ?: return
         val mark = out.mark()
-        val node = typedLit(lit, lit.inlineArgs)
         val v = objects.evaluateLit(node)
         if (v != null) {
             if (c.isEnum) storeEnumHeader(c, self, name, ordinal)
@@ -310,12 +309,11 @@ class FnLowerer {
         } else if (fn.delegateProp != null) {
             lowerDelegateForward(fn)
         } else {
-            val decl = fn.decl!!
-            if (decl.exprBody) {
+            val body = fn.typedBody!!
+            if (fn.decl!!.exprBody) {
                 val mark = out.mark()
-                val body = typedOf(decl.body!!)
-                if (decl.body!!.isErrorReturn) {
-                    errors.emitErrorReturn(body)
+                if (body is TErrorReturn) {
+                    typed.gen(body, "")
                 } else if (!out.retIrType.isVoid()) {
                     val r = typed.lower(body, out.retIrType)
                     out.emitRet(r)
@@ -325,7 +323,7 @@ class FnLowerer {
                 }
                 out.release(mark)
             } else {
-                typed.genBlock(typedBlock(decl.body as BlockExpr), "")
+                typed.genBlock(body as TBlock, "")
                 if (out.isOpen()) out.emitNoReturn()
             }
         }
@@ -388,7 +386,7 @@ class FnLowerer {
             out.emit(IrClosureCap(capRegs[i], envReg, i))
         }
         val body = lam.body
-        // (`typedLambda` makes a block of a body whose value is not the result.)
+        // (The builder makes a block of a body whose value is not the result.)
         var errorLast = false
         if (body is TBlock && !body.stmts.isEmpty()) errorLast = body.stmts.last() is TErrorStmt
         if (body is TBlock && (out.retIrType.isVoid() || errorLast)) {
@@ -406,7 +404,7 @@ class FnLowerer {
 
     // --- Constructors ---
 
-    // A primary constructor is the object literal the checker made of it (`ctorLit`); a struct's stores its parameters.
+    // A primary constructor is the object literal the checker made of it (`typedBody`); a struct's stores its parameters.
     private fun lowerCtor() {
         val fn = fnSym!!
         val c = fn.owner!!
@@ -420,8 +418,7 @@ class FnLowerer {
             out.emitRet(self)
             return
         }
-        val lit = fn.ctorLit!!
-        objects.genObjectLit(typedLit(lit, lit.inlineArgs), self)
+        objects.genObjectLit(fn.typedBody as TObjectLit, self)
         if (out.isOpen()) out.emitRet(self)
     }
 }

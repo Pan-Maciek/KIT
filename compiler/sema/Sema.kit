@@ -92,7 +92,10 @@ class Checker {
         for (l in body.scopes.scopedLambdas) if (!l.nonEscaping) error(l.loc, if (l.scopedCapture == kArenaVar)
             "a lambda that constructs in an arena must be passed to a 'scoped' parameter"
             else "a lambda can only capture the scoped '${l.scopedCapture}' when it is passed to a 'scoped' parameter")
-        return diags.count() == errsBefore
+        val ok = diags.count() == errsBefore
+        // Only such a program is lowered.
+        if (analysis == null && !diags.hasErrors()) buildBodies(prog)
+        return ok
     }
 
     fun error(loc: SourceLoc, msg: String) {

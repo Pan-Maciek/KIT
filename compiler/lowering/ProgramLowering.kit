@@ -45,6 +45,7 @@ internal fun loweredBodyName(f: FunSym): String =
     if (f.owner == null && f.name == "main" && f.isFallible()) "${f.irName}.__body" else f.irName
 
 fun lowerProgram(program: Program): IrModule {
+    buildBodies(program)  // (not yet built for a program checked for analysis)
     val reach = Reachability(program)
     reach.run()
 

@@ -72,8 +72,8 @@ class Reachability(val prog: Program) {
             while (!globalQueue.isEmpty()) {
                 val g = globalQueue.pop()
                 mark(g.type)
-                val gd = g.decl
-                if (gd != null) walk(gd.init)
+                val init = g.typedInit
+                if (init != null) walk(init)
             }
             while (!funQueue.isEmpty()) {
                 val fn = funQueue.pop()
@@ -88,18 +88,12 @@ class Reachability(val prog: Program) {
                 if (own != null) mark(own)
                 if (fn.isCtor) {
                     val o = own!!
-                    if (o.decl.isPacked) for (p in o.decl.params) {
-                        val init = p.defaultValue
-                        if (init != null) walk(init)
-                    }
-                    for (e in o.decl.enumEntries) for (a in e.args) walk(a)
-                    val lit = fn.ctorLit  // the field initializers and the arguments to the traits
-                    if (lit != null) walk(lit)
-                } else if (!fn.isExternal && !fn.isAbstract) {
-                    val decl = fn.decl
-                    val body = if (decl != null) decl.body else null
-                    if (body != null) walk(body)
+                    for (d in o.typedDefaults) walk(d)
+                    for (args in o.typedEntryArgs) for (a in args) walk(a)
                 }
+                // Of a constructor, the literal with the field initializers and the arguments to the traits.
+                val body = fn.typedBody
+                if (body != null) walk(body)
             }
         }
     }
@@ -228,51 +222,77 @@ class Reachability(val prog: Program) {
         }
     }
 
-    private fun walk(s: Stmt) {
+    private fun markLocal(sym: VarSym) {
+        mark(sym.type)
+        if (sym.boxed) noteCell(sym.type)
+    }
+
+    private fun markIfReal(fn: FunSym?) {
+        if (fn != null && !fn.isAbstract) mark(fn)
+    }
+
+    private fun walk(s: TStmt) {
         when (s) {
-            is ExprStmt -> walk(s.expr)
-            is VarDeclStmt -> {
-                val sym = s.sym
-                if (sym != null) {
-                    mark(sym.type)
-                    if (sym.boxed) noteCell(sym.type)
-                }
+            is TExprStmt -> walk(s.expr)
+            is TErrorStmt -> walk(s.value)
+            is TVarDecl -> {
+                markLocal(s.sym)
                 walk(s.init)
             }
-            is DestructureStmt -> {
+            is TRefVar -> {
+                markLocal(s.sym)
+                walk(s.place)
+            }
+            is TDestructure -> {
                 for (n in s.names) {
                     val sym = n.sym ?: continue
-                    mark(sym.type)
-                    if (sym.boxed) noteCell(sym.type)
+                    markLocal(sym)
                     mark(n.prop!!.owner)
                 }
                 walk(s.init)
             }
-            is AssignStmt -> {
+            is TAssign -> {
                 walk(s.target)
                 walk(s.value)
-                val augCall = s.augCall
-                if (augCall != null) walk(augCall)
-                val combine = s.combine
-                if (combine != null) walk(combine)
+                walkOpt(s.augCall)
+                walkOpt(s.setCall)
+                walkOpt(s.combine)
             }
-            is WhileStmt -> {
+            is TWhile -> {
                 walk(s.cond)
                 walk(s.body)
             }
-            is ForStmt -> {
-                val sym = s.sym
-                if (sym != null) mark(sym.type)
-                val sz = s.iterSizeFn
-                if (sz != null && !sz.isAbstract) mark(sz)
-                val gt = s.iterGetFn
-                if (gt != null && !gt.isAbstract) mark(gt)
-                val io = s.iterOwner
-                if (io != null) mark(io)
-                walk(s.iterable)
+            is TForRange -> {
+                mark(s.sym.type)
+                walk(s.range.start)
+                walk(s.range.end)
+                walkOpt(s.step)
                 walk(s.body)
             }
+            is TForList -> {
+                mark(s.sym.type)
+                markIfReal(s.sizeFn)
+                markIfReal(s.getFn)
+                val owner = s.owner
+                if (owner != null) mark(owner)
+                walk(s.list)
+                walk(s.body)
+            }
+            is TForArray -> {
+                mark(s.sym.type)
+                walk(s.array)
+                walk(s.body)
+            }
+            is TForNever -> walkAll(s.operands)
         }
+    }
+
+    private fun walkOpt(e: TExpr?) {
+        if (e != null) walk(e)
+    }
+
+    private fun walkAll(es: ArrayList<TExpr>) {
+        for (e in es) walk(e)
     }
 
     private fun markBox(t: SemType?) {
@@ -289,248 +309,219 @@ class Reachability(val prog: Program) {
     // Whether primitive class `c` needs its box.
     fun boxes(c: ClassSym): Boolean = c in boxed
 
-    private fun markCallTarget(t: CallTarget, e: CallExpr) {
-        when (t) {
-            is CallOperator -> {}  // `walk` takes its `opCall` instead
-            is CallDirect -> if (!t.fn.isAbstract) mark(t.fn)
-            is CallBuiltin -> {
-                val hf = t.hashFn
-                if (hf != null && !hf.isAbstract) mark(hf)
-                val ho = t.hashOwner
-                if (ho != null) mark(ho)
-                if (t.kind == Builtin.HashOf && e.args.size() == 1) {
-                    val at = e.args[0].type
-                    if (at.isParam() || (hf == null && at.isRef() && !at.isKind(SemTypeKind.Null))) markAny()
-                }
-                val printed = t.printed
-                if (printed != null) walk(printed)
-            }
-            is CallLocalClosure -> {}
-            is CallPropClosure -> mark(t.prop.owner)
-            is CallGlobalClosure -> mark(t.global)
-        }
-    }
-
-    private fun walkMemberCall(e: MemberCallExpr) {
-        // Rewritten calls already include the arguments. A type receiver has no value to walk.
-        val hasReceiver = when (val t = e.target) {
-            null -> true  // a Nothing operand stopped resolution
-            is MemberOperator -> return walk(t.opCall)
-            is MemberQualified -> return walk(t.call)
-            is MemberStatic -> {
-                mark(t.fn)
-                false
-            }
-            is MemberTypeOnly -> false
-            is MemberMethod -> {
-                if (!t.fn.isAbstract) mark(t.fn)
-                mark(t.dispatchOwner)
-                true
-            }
-            is MemberPropClosure -> {
-                mark(t.prop.owner)
-                true
-            }
-            is MemberClosureInvoke, is MemberBuiltin -> true
-        }
-        if (hasReceiver) walk(e.receiver)
-        for (a in e.allArgs()) walk(a)
-    }
-
-    private fun walk(e: Expr) {
+    private fun walk(e: TExpr) {
         mark(e.type)
-        markBox(e.unboxed)
-        mark(e.adaptFrom)
-        val d = e.desugared
-        if (d != null) {
-            walk(d)
-            return
-        }
         when (e) {
-            is NameExpr -> {
-                val g = e.global
-                if (g != null) mark(g)
-                val obj = e.objectRef
-                if (obj != null) mark(obj)
-                val p = e.prop
-                if (p != null) markProp(p)
+            is TBox -> {
+                markBox(e.value.type)
+                walk(e.value)
             }
-            is TemplateExpr, is TupleExpr -> {}
-            is TempExpr -> {}  // a register already holding an evaluated operand
-            is UnaryExpr -> walk(e.operand)
-            is ChainExpr -> {
-                for (x in e.operands) walk(x)
-                for (c in e.calls) if (c != null) walk(c)
+            is TAdapt -> walk(e.value)
+            is TGlobal -> mark(e.global)
+            is TObject -> mark(e.cls)
+            is TThisProp -> markProp(e.prop)
+            is TFieldRead -> {
+                walk(e.receiver)
+                markProp(e.prop)
             }
-            is BinaryExpr -> {
-                val op = e.opCall
-                if (op != null) {
-                    if (e.opArg != null) walk(e.lhs)
-                    walk(op)
-                    return
+            is TEnumEntry -> mark(e.ref.owner)
+            is TCall -> {
+                markIfReal(e.fn)
+                walkAll(e.args)
+            }
+            is TMethodCall -> {
+                markIfReal(e.fn)
+                mark(e.dispatchOwner)
+                walk(e.receiver)
+                walkAll(e.args)
+            }
+            is TPackedNew -> {
+                val ctor = e.cls.ctor
+                if (ctor != null) mark(ctor)
+                for (f in e.fields) walk(f.value)
+            }
+            is TBuiltinCall -> {
+                markIfReal(e.hashFn)
+                val owner = e.hashOwner
+                if (owner != null) mark(owner)
+                if (e.kind == Builtin.HashOf && e.args.size() == 1) {
+                    val at = e.args[0].type
+                    if (at.isParam() || (e.hashFn == null && at.isRef() && !at.isKind(SemTypeKind.Null))) markAny()
                 }
+                walkAll(e.args)
+            }
+            is TBuiltinMember -> walk(e.receiver)
+            is TBuiltinMethod -> {
+                walk(e.receiver)
+                walkAll(e.args)
+            }
+            is TClosureMember -> {
+                val prop = e.prop
+                if (prop != null) mark(prop.owner)
+                walk(e.receiver)
+                walkAll(e.args)
+            }
+            is TUncalledMember -> {
+                walk(e.receiver)
+                walkAll(e.args)
+            }
+            is TClosureCall -> {
+                val callee = e.callee
+                if (callee is CallPropClosure) mark(callee.prop.owner)
+                else if (callee is CallGlobalClosure) mark(callee.global)
+                walkAll(e.args)
+            }
+            is TInvoke -> {
+                walk(e.target)
+                walkAll(e.args)
+            }
+            is TUncalledInvoke -> {
+                walk(e.target)
+                walkAll(e.args)
+            }
+            is TUntilNothing -> walkAll(e.operands)
+            is TUnary -> walk(e.operand)
+            is TBinary -> {
                 walk(e.lhs)
                 walk(e.rhs)
-                if (e.op == BinaryOp.Add && e.lhs.type.isKind(SemTypeKind.String)) {
-                    val sp = prog.stringPlusFn
-                    if (sp != null) mark(sp)
-                }
-                if ((e.op == BinaryOp.Eq || e.op == BinaryOp.Ne) && e.lhs.type.isParam() && e.rhs.type.isParam())
-                    markAny()
-                markEquality(e.equality)
-            }
-            is IncDecExpr -> walk(e.target)
-            is CallExpr -> {
-                val t = e.target
-                if (t is CallOperator) {
-                    walk(t.opCall)
-                    return
-                }
-                if (t != null) markCallTarget(t, e)
-                for (a in e.allArgs()) walk(a)
-            }
-            is LambdaExpr -> {
-                for (p in e.paramSyms) mark(p.type)
-                for (c in e.captures) {
-                    mark(c.type)
-                    if (c.boxed) noteCell(c.type)
-                }
-                walk(e.body)
-            }
-            is InvokeExpr -> {
-                walk(e.target)
-                for (a in e.args) walk(a)
-            }
-            is MemberCallExpr -> walkMemberCall(e)
-            is ObjectLitExpr -> {
-                val c = e.cls
-                if (c != null) {
-                    mark(c)
-                    for (ti in e.traits) for (a in ti.args) walk(a)
-                    for (fi in e.fields) {
-                        val x = fi.expr
-                        val p = fi.prop
-                        if (p != null) mark(p.owner)
-                        if (x != null && fi !== e.inlineField) walk(x)
-                    }
-                    for (a in e.inlineArgs) walk(a)
-                    for (d in e.defaultInits) walk(d)
-                    for (p in e.defaultProps) mark(p.type)
-                }
-            }
-            is MemberExpr -> {
-                val eg = e.enumRef
-                if (e.numericRef != null) {
-                    // the receiver names the type; `walk` marked it
-                } else if (eg != null) {
-                    mark(eg.owner)
+                val call = e.opCall
+                if (call != null) {
+                    walk(call)
                 } else {
-                    walk(e.receiver)
-                    val p = e.prop
-                    if (p != null) markProp(p)
+                    if (e.op == BinaryOp.Add && e.lhs.type.isKind(SemTypeKind.String)) markIfReal(prog.stringPlusFn)
+                    if ((e.op == BinaryOp.Eq || e.op == BinaryOp.Ne) && e.lhs.type.isParam() && e.rhs.type.isParam())
+                        markAny()
+                    markEquality(e.equality)
                 }
             }
-            is IndexExpr -> {
-                walk(e.target)
-                for (x in e.args) walk(x)
-                val get = e.getCall
-                if (get != null) walk(get)
-                val set = e.setCall
-                if (set != null) walk(set)
+            is TInRange -> {
+                walk(e.value)
+                walk(e.range.start)
+                walk(e.range.end)
             }
-            is NotNullExpr -> walk(e.operand)
-            is ElvisExpr -> {
-                walk(e.lhs)
-                walk(e.rhs)
+            is TChain -> {
+                walkAll(e.operands)
+                for (link in e.links) if (link != null) walk(link.call)
             }
-            is IsExpr -> {
+            is TIs -> {
                 walk(e.operand)
-                mark(e.targetType)
-                markBox(e.targetType)
+                mark(e.target)
+                markBox(e.target)
             }
-            is CastExpr -> {
+            is TCast -> {
                 walk(e.operand)
-                if (e.numeric) {
-                    if (!e.safe) markThrown(prog.arithmeticClass)
-                } else {
-                    mark(e.targetType)
-                    markBox(e.targetType)
-                }
+                mark(e.target)
+                markBox(e.target)
             }
-            is RangeExpr -> {
-                walk(e.start)
-                walk(e.end)
-                val st = e.step
-                if (st != null) walk(st)
+            is TNumericCast -> {
+                walk(e.operand)
+                if (!e.safe) markThrown(prog.arithmeticClass)
             }
-            is IfExpr -> {
+            is TIf -> {
                 walk(e.cond)
                 walk(e.thenBranch)
-                val eb = e.elseBranch
-                if (eb != null) walk(eb)
+                walkOpt(e.elseBranch)
             }
-            is WhenExpr -> {
-                var st: SemType? = null
-                val sub = e.subject
-                if (sub != null) {
-                    walk(sub)
-                    st = sub.type
-                }
-                val sv = e.subjectVar
-                if (sv != null) {
-                    walk(sv)
-                    val vs = sv.sym
-                    if (vs != null) st = vs.type
-                }
-                if (st != null && st.isParam()) markAny()  // value conditions use `call.t Any::equals`
-                for (br in e.branches) {
-                    for (c in br.conds) {
-                        if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) {
-                            mark(c.resolvedType)
-                        } else {
-                            val ce = c.expr
-                            val contains = c.opCall
-                            if (contains != null) walk(contains)
-                            else if (ce != null) walk(ce)
-                        }
-                        markEquality(c.equality)
-                    }
-                    walk(br.body)
-                }
+            is TBlock -> for (s in e.stmts) walk(s)
+            is TReturn -> walkOpt(e.value)
+            is TErrorReturn -> walk(e.value)
+            is TIndex -> {
+                walk(e.array)
+                walk(e.index)
             }
-            is BlockExpr -> for (s in e.stmts) walk(s)
-            is ThrowExpr -> {
+            is TObjectIndex -> {
+                walk(e.receiver)
+                walkAll(e.args)
+                walkOpt(e.getCall)
+                walkOpt(e.setCall)
+            }
+            is TStructView -> {
+                walk(e.bytes)
+                walk(e.offset)
+            }
+            is TNotNull -> walk(e.operand)
+            is TElvis -> {
+                walk(e.lhs)
+                walk(e.rhs)
+            }
+            is TIncDec -> walk(e.target)
+            is TWhen -> walkWhen(e)
+            is TThrow -> {
                 // A trait operand can require a cast even without any explicit Exception reference.
                 if (e.castToException) mark(prog.exceptionClass!!)
                 walk(e.value)
             }
-            is TryBlockExpr -> {
+            is TTryBlock -> {
                 markFaultClasses()
                 walk(e.body)
                 for (clause in e.catches) {
-                    mark(clause.sym!!.type)
+                    mark(clause.sym.type)
                     walk(clause.body)
                 }
             }
-            is TryExpr -> {
+            is TTry -> {
                 mark(prog.errorClass!!)
                 if (e.kind == TryKind.OrTrap) markThrown(prog.unhandledErrorClass)
                 walk(e.operand)
                 val ex = e.exSym
                 if (ex != null) mark(ex.type)
-                val h = e.handler
-                if (h != null) walk(h)
+                val handler = e.handler
+                if (handler != null) walk(handler)
             }
-            is ReturnExpr -> {
-                val rv = e.value
-                if (rv != null) walk(rv)
+            is TLambda -> {
+                for (p in e.params) mark(p.type)
+                for (c in e.captures) markLocal(c)
+                walk(e.body)
             }
-            // Leaves: the type marked above is all they use. (No catch-all: a new Expr kind must be listed.)
-            is IntLitExpr, is DoubleLitExpr, is BoolLitExpr, is StringLitExpr, is CharLitExpr, is NullLitExpr -> {}
-            is ThisExpr -> {}
-            is BreakExpr, is ContinueExpr -> {}
-            // Never lowered: only the receiver of a `constructor fun` call, which the checker resolves.
-            is TypeRefExpr -> {}
+            is TObjectLit -> {
+                mark(e.cls)
+                for (v in e.values) {
+                    val p = v.prop
+                    if (p != null) {
+                        mark(p.owner)
+                        mark(p.type)
+                    }
+                    walk(v.value)
+                }
+                val inline = e.inlineProp
+                if (inline != null) mark(inline.owner)
+                for (a in e.inlineArgs) walk(a.value)
+            }
+            // The type marked above is all these use.
+            is TIntLit, is TDoubleLit, is TBoolLit, is TCharLit, is TStringLit, is TNullLit -> {}
+            is TLocal, is TThis, is TTemp, is TNoValue, is TNumericEntry, is TBreak, is TContinue -> {}
+        }
+    }
+
+    private fun walkWhen(e: TWhen) {
+        var st: SemType? = null
+        val sub = e.subject
+        if (sub != null) {
+            walk(sub)
+            st = sub.type
+        }
+        val sv = e.subjectVar
+        if (sv != null) {
+            walk(sv)
+            st = sv.sym.type
+        }
+        if (st != null && st.isParam()) markAny()  // value conditions use `call.t Any::equals`
+        for (br in e.branches) {
+            for (c in br.conds) {
+                when (c) {
+                    is TIsCond -> mark(c.target)
+                    is TContainsCond -> walk(c.call)
+                    is TRangeCond -> {
+                        walk(c.range.start)
+                        walk(c.range.end)
+                    }
+                    is TValueCond -> {
+                        walk(c.value)
+                        markEquality(c.equality)
+                    }
+                }
+            }
+            walk(br.body)
         }
     }
 }

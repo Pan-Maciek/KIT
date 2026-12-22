@@ -118,8 +118,23 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
         val initType = fn.params[1].type as? FuncType ?: return null
         if (initType.nullable || initType.errors != null || initType.params.size() != 1 ||
             initType.params[0] !== tc.intT || initType.ret !== elem || lam.type !== initType) return null
-        for (a in args) lit.inlineArgs.add(TLitArg(a, false))
-        return lit
+        val inlineArgs = ArrayList<TLitArg>()
+        for (a in args) inlineArgs.add(TLitArg(a, false))
+        return TObjectLit(lit.loc, lit.type, lit.cls, lit.values, lit.inlineKind, lit.inlineProp, lit.inlineAt,
+            inlineArgs, lit.initializes, lit.mutates())
+    }
+
+    // The object literal that is the whole body of the constructor function `fn`, filling a `SizedInit` inline array
+    // with `fn`'s own two parameters, in order, and nothing else.
+    private fun forwardingLiteral(fn: FunSym): TObjectLit? {
+        val lit = fn.typedBody as? TObjectLit ?: return null
+        if (lit.cls !== fn.owner || lit.inlineKind != InlineInit.SizedInit || lit.inlineProp == null) return null
+        if (!lit.values.isEmpty() || lit.inlineArgs.size() != 2) return null
+        // (An argument that is converted is not the parameter itself.)
+        val len = lit.inlineArgs[0].value as? TLocal ?: return null
+        val init = lit.inlineArgs[1].value as? TLocal ?: return null
+        if (len.sym !== fn.params[0] || init.sym !== fn.params[1]) return null
+        return if (fn.params[0].isRef || fn.params[1].isRef) null else lit
     }
 
     private fun genPlainCall(fn: FunSym, fileId: Int, args: ArrayList<TExpr>, dst: String) {

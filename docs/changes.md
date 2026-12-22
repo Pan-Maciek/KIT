@@ -86,12 +86,12 @@ navigate a known method even when an argument is invalid. A type receiver has no
 `MemberTypeOnly` covers inline array copies and failed static resolution. An unchecked call or a
 call that stops at a `Nothing` operand can have no target. For a new target, check error propagation,
 [TypedBuilder](../compiler/typed/TypedBuilder.kit), [LowerAccess](../compiler/lowering/LowerAccess.kit),
-[Reachability](../compiler/lowering/Reachability.kit) and [AnalysisBuilder](../compiler/analysis/AnalysisBuilder.kit). Reachability follows rewritten calls
-once. Analysis indexes the original receiver and arguments once.
+[Reachability](../compiler/lowering/Reachability.kit) and [AnalysisBuilder](../compiler/analysis/AnalysisBuilder.kit).
+Reachability walks the typed tree. Analysis indexes the original receiver and arguments once.
 
 Compound assignment is in [SemaAssign](../compiler/sema/SemaAssign.kit) and
-[LowerAssign](../compiler/lowering/LowerAssign.kit). A new field holding a call needs a walk in
-[Reachability.kit](../compiler/lowering/Reachability.kit). List new expression kinds there and in
+[LowerAssign](../compiler/lowering/LowerAssign.kit). A new field of a typed node holding a call needs a walk in
+[Reachability.kit](../compiler/lowering/Reachability.kit). List new node kinds there, and new expression kinds in
 `collectAssigned` in [SemaFlow.kit](../compiler/sema/SemaFlow.kit), including leaves.
 Kit checks exhaustiveness for `when` expressions that produce a value. A statement can omit cases.
 Run `build/kit_tests front_operator` and the language and tooling suites.

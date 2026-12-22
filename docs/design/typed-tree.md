@@ -1,7 +1,8 @@
 # Two trees: syntax and typed
 
-**Status:** lowering reads only typed nodes. The checker builds each expression's node as it finishes checking it,
-from the annotations it puts on the AST. The node shapes below are illustrative.
+**Status:** the checker builds the typed tree: each expression's node as it finishes checking it, and the bodies
+and initializers once the program has checked. Lowering and reachability read only that. The builder still makes the
+nodes from annotations the checker puts on the AST. The node shapes below are illustrative.
 
 ## Problem
 
@@ -50,14 +51,15 @@ Each step keeps the fixed point and the tests passing.
    deleted.
 2. **First slice (done):** literals, names and direct calls, in `compiler/lowering/LowerTyped.kit`. The output is
    byte-identical to the previous lowering's, and compile time did not change measurably.
-3. **The rest of lowering (done),** with byte-identical output. Lowering enters the builder only at whole bodies and
-   initializers, and for the literal of an inlined constructor function. The nodes still name the checker's
-   `TempExpr` temps (compound assignment, `compareTo`, `contains`), and `TClosureCall` its `CallTarget`.
-4. **Build the tree in the checker.** Done: nodes are built during checking. Left: construct them where each construct
-   is resolved, store statements and bodies, and remove the annotations and the builder. Point the remaining readers of
-   annotations (analysis, queries, reachability) at the typed tree or at an explicit syntax-to-typed map.
+3. **The rest of lowering (done),** with byte-identical output. The nodes still name the checker's `TempExpr` temps
+   (compound assignment, `compareTo`, `contains`), and `TClosureCall` its `CallTarget`.
+4. **The checker builds the tree (done),** with byte-identical output: `FunSym.typedBody`, `GlobalSym.typedInit` and
+   `ClassSym`'s defaults and entry arguments hold what lowering and reachability walk (`buildBodies`).
+5. **Remove the annotations (next).** Construct each node where the checker resolves the construct, and delete the
+   fields only the builder reads, and then the builder. Analysis, queries, rename and completion read annotations too:
+   they move to the typed tree or to an explicit syntax-to-typed map first.
 
-What step 4 has to respect:
+What building during checking has to respect:
 
 - A node may only be built once everything it takes is checked. A constructor literal takes the initializers of the
   trait fields it leaves out, which are therefore checked before it.
@@ -68,7 +70,7 @@ What step 4 has to respect:
 - A few checks change the type of an already checked name (`is` and `as` take back a struct smart cast, a type name
   used as a receiver). Each must drop the stored node.
 
-Stored trait fields on `Expr` disappear at step 4. `IrInstr`, `SemType` and `Exception` are independent of this
+Stored trait fields on `Expr` disappear at step 5. `IrInstr`, `SemType` and `Exception` are independent of this
 work.
 
 ## Open questions
@@ -76,5 +78,5 @@ work.
 - Do declarations need typed nodes, or are the `*Sym` classes already enough?
 - What do editor queries use to get from a syntax node to its typed node: a side table or a back reference?
 - How are nodes with errors represented: one `TError` node, or partial typed nodes?
-- What does the second tree cost once the checker keeps it? The bridge's short-lived nodes cost about 1.5% more
-  peak memory when compiling `compiler/`.
+- The second tree costs about 4% more peak memory and 1% more time when compiling `compiler/`. Is it worth building
+  bodies only as they are reached?

@@ -11,8 +11,8 @@ internal class ImmortalInit(val fn: IrFunction, val target: IrDeclTarget)
 internal fun needsImmortalInit(c: ClassSym): Boolean {
     if (!c.isImmortal()) return false
     if (c.isEnum) return true
-    val lit = c.ctor!!.ctorLit ?: return false
-    return !lit.fields.isEmpty() || !lit.defaultProps.isEmpty() || !lit.traits.isEmpty()
+    val lit = c.ctor!!.typedBody as? TObjectLit ?: return false
+    return lit.initializes
 }
 
 internal fun lowerImmortalInit(program: Program, c: ClassSym, extraFns: ArrayList<IrFunction>): ImmortalInit {

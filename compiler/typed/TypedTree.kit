@@ -392,6 +392,8 @@ internal class TObjectLit(
     val inlineProp: PropSym?,
     val inlineAt: Int,
     val inlineArgs: ArrayList<TLitArg>,
+    // Whether it writes anything, or names a trait to be initialized.
+    val initializes: Boolean,
     private val assigns: Boolean
 ) : TExpr {
     override fun mutates(): Boolean = assigns
