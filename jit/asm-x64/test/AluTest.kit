@@ -277,6 +277,13 @@ fun imulDivAndExtension() {
         imul(r8d, r9d, -129)
         expect(a, "45 69 c1 7f ff ff ff")
 
+        imul(rbx)
+        expect(a, "48 f7 eb")
+        imul(r9)
+        expect(a, "49 f7 e9")
+        imul(ecx)
+        expect(a, "f7 e9")
+
         idiv(rax)
         expect(a, "48 f7 f8")
         idiv(r8)

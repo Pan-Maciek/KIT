@@ -308,6 +308,18 @@ fun imul(dst: Gp32, src: Gp32, imm: Int) {
     imulImm(false, dst.id, src.id, imm)
 }
 
+/// Signed multiply of rax by `src` into rdx:rax.
+context(asm: Assembler)
+fun imul(src: Gp64) {
+    instr(true, 0xF7, 5, src.id)
+}
+
+/// Signed multiply of eax by `src` into edx:eax.
+context(asm: Assembler)
+fun imul(src: Gp32) {
+    instr(false, 0xF7, 5, src.id)
+}
+
 context(asm: Assembler)
 fun idiv(dst: Gp64) {
     instr(true, 0xF7, 7, dst.id)
