@@ -126,9 +126,12 @@ Branches, scripts, probes and the UI come after it. The aim is a faster everyday
    in memory. While no file has changed, the answer needs no parsing or checking. `LspWorkspace`
    ([Workspace.kit](../../compiler/lsp/Workspace.kit)) already caches one snapshot per project; the daemon could
    share it. `std` has no socket API yet, so the connection needs a native.
-2. **Reuse unchanged files.** Today an edit drops the project's snapshot and rebuilds all of it, `std`
+2. **Related tests (agreed to come before finer incremental checking).** Record which functions each test
+   reaches and run only the tests a change can affect. Test runs take minutes, while the compiler compiles
+   itself in seconds, so this saves the most. A change to a central function will still select many tests.
+3. **Reuse unchanged files.** Today an edit drops the project's snapshot and rebuilds all of it, `std`
    included. Keep the parsed files, and the checked `std` and dependency modules.
-3. **Recheck only what changed.** An edit inside a body rechecks that body. A changed signature also rechecks
+4. **Recheck only what changed.** An edit inside a body rechecks that body. A changed signature also rechecks
    its users.
 
 A command must give the same answer with and without the daemon, and falls back to running without one.
@@ -149,8 +152,8 @@ it a `kit refactor` command. Such a command makes the mechanical edits and lists
 decision. For example, adding a field updates every construction with a given value; removing one drops its
 arguments, but reports remaining reads and arguments with side effects.
 
-Later, in a suggested order: branches over the CLI; scripts with live values and a first simple UI; related tests and
-automatic reruns, after native effect categories; probes, then pauses; counts, branch comparison and benchmarks;
+Later, in a suggested order: branches over the CLI; scripts with live values and a first simple UI; automatic
+reruns, after native effect categories; probes, then pauses; counts, branch comparison and benchmarks;
 training mode and `kit build --pgo`.
 
 ## Open questions
