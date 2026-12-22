@@ -2,12 +2,11 @@
 
 namespace kit::x64 {
 
-// Call sequences and return-address bookkeeping.
+// Call sequences.
 
-// The frame's pc while `in` calls out: the instruction itself, whose source position a stack trace reports.
-void BodyCompiler::set_return_pc(const Instr& in) {
-  emit_pc(x86::rax, &in);
-  a_.mov(x86::qword_ptr(kFrame, kOffFramePc), x86::rax);
+// Notes in the frame that `in` is calling out: a stack trace reports its source position.
+void BodyCompiler::record_site(const Instr& in) {
+  a_.mov(x86::dword_ptr(kFrame, kOffFrameSite), b_.site_of(&in));
 }
 
 // Calls the body whose id is in rax (arguments already in the callee window).
@@ -144,7 +143,7 @@ void BodyCompiler::emit_call(const Instr& in) {
   // Its struct parameter copies from the start of the optional, where the struct is.
   if (in.op == Op::Call && !ci.method.empty() && !ci.args.empty() && is_opt_struct(ci.args[0]))
     opt_struct_guard(ci.args[0], ci.args.back(), ci.method == "equals", done);
-  set_return_pc(in);
+  record_site(in);
   if (kind == Op::Call) {
     if (slots_) emit_runtime_ptr(x86::rax, RelocKind::CalleeId, static_cast<uint32_t>(call_index));
     else a_.mov(x86::eax, call_target->id);
@@ -303,7 +302,7 @@ void BodyCompiler::emit_closure_call(const Instr& in) {
   for (std::size_t i = 0; i < ci.args.size(); ++i) pass_arg(ci.args[i], 1 + i);
   bool clo_nn = non_null_[in.a] != 0;
   flush_all(cur_idx_ + 1);
-  set_return_pc(in);
+  record_site(in);
   a_.mov(x86::rsi, callee_slot(0));
   if (!clo_nn) {
     null_check(x86::rsi, in);

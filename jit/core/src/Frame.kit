@@ -6,12 +6,12 @@ import kit.core.*
 // Frames and calls, laid out as the C++ backend does (docs/internals/jit.md, "Shape: one activation
 // = one Task::Frame"), so that either compiler's code calls and unwinds through the other's.
 
-/// Loads an address the runtime knows: a body, an instruction, a helper, a table. Every template goes
-/// through this one function. Code shared between instantiations holds only helpers' addresses: the body
-/// is in its frame, and the rest in the pool beside it.
+/// Loads a value the runtime knows: the address of a body or a table, or the number of a type. Every template
+/// goes through this one function. Code shared between instantiations holds none: the body is in its frame,
+/// and the rest in the pool beside it.
 context(asm: Assembler, body: BodyState)
 internal fun runtimeAddress(dst: Gp64, kind: RelocKind, a: Int, b: Int) {
-    if (!body.shared || kind == RelocKind.Helper) {
+    if (!body.shared) {
         movReloc(dst, 0L, kind, a, b)
     } else if (kind == RelocKind.Body) {
         val owner = if (body.stacked) ptr(rsp, 8) else ptr(r15, body.frameBody)
@@ -172,8 +172,7 @@ private fun callRuntimeHot(layout: Layout, block: Int) {
     runtimeAddress(rsi, RelocKind.Body, 0, 0)
     mov(edx, block)
     xor(ecx, ecx)  // from tier 0
-    runtimeAddress(r11, RelocKind.Helper, layout.hotHelper, 0)
-    call(r11)
+    callHelper(layout.hotHelper)
 }
 
 context(asm: Assembler, body: BodyState)
@@ -183,14 +182,14 @@ internal fun raiseOverflow(layout: Layout) {
         sub(rsp, 8)  // a helper call wants rsp aligned to 16
     }
     mov(esi, layout.raiseOverflow)
-    xor(edx, edx)
+    xor(edx, edx)  // no site: the caller's
     callRaise(layout)
 }
 
 /// The out of line code of a fault. A frameless body makes its frame first, so the trace and the
 /// handlers above it see this activation.
 context(asm: Assembler, body: BodyState)
-internal fun raiseFault(layout: Layout, kind: Int, block: Int, index: Int) {
+internal fun raiseFault(layout: Layout, kind: Int, site: Int) {
     if (!body.framed) {
         if (body.shared) {  // what the prologue pushed
             pop(rsi)
@@ -206,17 +205,16 @@ internal fun raiseFault(layout: Layout, kind: Int, block: Int, index: Int) {
         }
     }
     mov(esi, kind)
-    runtimeAddress(rdx, RelocKind.Pc, block, index)
+    mov(edx, site)
     callRaise(layout)
     body.stacked = body.shared && !body.framed
 }
 
-/// Calls the runtime's raise with the kind in esi and the instruction in rdx. It does not return.
+/// Calls the runtime's raise with the kind in esi and the site in edx, or 0 for the one the frame has recorded. It does not return.
 context(asm: Assembler, body: BodyState)
 private fun callRaise(layout: Layout) {
     mov(rdi, r12)
-    runtimeAddress(r11, RelocKind.Helper, layout.raiseHelper, 0)
-    call(r11)
+    callHelper(layout.raiseHelper)
     int3()
 }
 
@@ -225,7 +223,7 @@ context(asm: Assembler, body: BodyState)
 internal fun emitThrow(instr: Instr, layout: Layout) {
     mov(rdi, r12)
     mov(rsi, slot(instr.a))
-    runtimeAddress(rdx, RelocKind.Pc, body.block, body.index)
+    mov(edx, body.site)
     callHelper(layout.helpers.throwHelper)
     int3()
 }

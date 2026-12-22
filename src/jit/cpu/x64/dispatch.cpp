@@ -254,7 +254,7 @@ void BodyCompiler::emit(const Instr& in) {
       flush_all(cur_idx_ + 1);  // what a handler of this function reads
       a_.mov(x86::rsi, x86::rax);
       a_.mov(x86::rdi, kCtx);
-      emit_pc(x86::rdx, &in);
+      emit_site(x86::edx, &in);
       call_helper(Helper::Throw);
       a_.int3();
       break;

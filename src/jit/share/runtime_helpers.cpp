@@ -122,7 +122,7 @@ uint64_t struct_hash(const ValueLayout& v, const uint8_t* a) {
 
 }  // namespace
 
-void JitImpl::h_raise(JitContext* ctx, uint32_t kind, const Instr* in) {
+void JitImpl::h_raise(JitContext* ctx, uint32_t kind, uint32_t site) {
   JitImpl& j = *ctx->impl;
   // An exception that left a nested entry, passed on by a native, goes on unwinding in this one.
   if (j.has_thrown()) {
@@ -132,10 +132,10 @@ void JitImpl::h_raise(JitContext* ctx, uint32_t kind, const Instr* in) {
   // A fault nothing catches stays a plain error: no object is made for it.
   const NativeFault fault = std::exchange(j.pending_fault, NativeFault::None);
   if (const MethodTable* mt = j.fault_class(kind, fault)) {
-    if (in) j.task.top().pc = in;
-    if (j.fault_caught(mt)) j.raise_fault(kind, in, mt);
+    if (site) j.task.top().site = site;
+    if (j.fault_caught(mt)) j.raise_fault(kind, site, mt);
   }
-  j.prepare_raise(kind, in);  // leaves no live C++ objects behind
+  j.prepare_raise(kind, site);  // leaves no live C++ objects behind
   j.unwind();
 }
 
@@ -229,7 +229,7 @@ void JitImpl::h_exit(JitContext* ctx, int32_t status) {
   auto& j = *ctx->impl;
   j.vm.request_exit(status);
   j.pending_exit = true;
-  j.prepare_raise(kRaisePending, nullptr);
+  j.prepare_raise(kRaisePending, 0);
   j.unwind();
 }
 
@@ -251,9 +251,9 @@ Object* JitImpl::h_wrap_pointer(JitContext* ctx, void* address, const Type* resu
   if (!address) return nullptr;
   auto& vm = ctx->impl->vm;
   const auto* mt = vm.types().mt_for(*result);
-  if (!mt) h_raise(ctx, kRaiseCast, nullptr);
+  if (!mt) h_raise(ctx, kRaiseCast, 0);
   auto* ptr = static_cast<NativePtrObject*>(vm.heap().alloc_instance(mt));
-  if (!ptr) h_raise(ctx, kRaiseOom, nullptr);
+  if (!ptr) h_raise(ctx, kRaiseOom, 0);
   ptr->address = address;
   return ptr;
 }
@@ -298,6 +298,7 @@ uint64_t JitImpl::helper_address(Helper h) const {
     case Helper::HashStruct: return fn_addr(&JitImpl::h_hash_struct);
     case Helper::Throw: return fn_addr(&JitImpl::h_throw);
     case Helper::ImmortalInit: return fn_addr(&JitImpl::h_immortal_init);
+    case Helper::kCount: break;
   }
   jit_fatal("unknown helper");
 }

@@ -75,10 +75,10 @@ internal fun loadDoubles(instr: Instr) {
     }
 }
 
-context(asm: Assembler, body: BodyState)
+/// Calls a function of the runtime. `helper` is where the JitContext has its address.
+context(asm: Assembler)
 internal fun callHelper(helper: Int) {
-    runtimeAddress(r11, RelocKind.Helper, helper, 0)
-    call(r11)
+    call(ptr(r12, helper))
 }
 
 /// `switch` on the `Int` in `a`, as a binary search of the cases.

@@ -145,7 +145,7 @@ void write_layout(Writer& w, bool stressed) {
   w.u32(kFrameSize);
   w.u32(kOffTaskFrameEnd);
   w.u32(kOffCtxSlotsEnd);
-  w.u32(static_cast<uint32_t>(Helper::Raise));
+  w.u32(off_ctx_helper(Helper::Raise));
   w.u32(kRaiseOverflow);
   w.u32(kRaiseNull);
   w.u32(kRaiseDivZero);
@@ -165,17 +165,17 @@ void write_layout(Writer& w, bool stressed) {
   w.u32(kOffIdIfaceOff);
   w.u32(kOffIdSize);
   w.u32(kRaiseCast);
-  w.u32(kOffFramePc);
+  w.u32(kOffFrameSite);
   w.u32(kOffCtxTierCalls);
   w.u32(static_cast<uint32_t>(offsetof(FnBody::Counters, calls)));
-  w.u32(static_cast<uint32_t>(Helper::Hot));
+  w.u32(off_ctx_helper(Helper::Hot));
   w.u32(kOffCtxTierLoops);
   w.u32(static_cast<uint32_t>(offsetof(FnBody::Counters, loops)));
   w.u32(kOffMtGvmCount);
   w.u32(kOffMtGvmIds);
   w.u32(kOffMtDispatchIdsOff);
   w.u32(kOffIdBodyIdsOff);
-  w.u32(static_cast<uint32_t>(Helper::Dispatch));
+  w.u32(off_ctx_helper(Helper::Dispatch));
   w.u32(kRaisePending);
   w.u32(kOffClosureBodyId);
   w.u32(kOffCtxBodies);
@@ -193,30 +193,30 @@ void write_layout(Writer& w, bool stressed) {
   w.u32(kOffClosureBodyId);
   w.u32(kOffClosureNumCaps);
   w.u32(kClosureDataOffset);
-  w.u32(static_cast<uint32_t>(Helper::New));
-  w.u32(static_cast<uint32_t>(Helper::NewArray));
-  w.u32(static_cast<uint32_t>(Helper::NewInline));
-  w.u32(static_cast<uint32_t>(Helper::NewClosure));
+  w.u32(off_ctx_helper(Helper::New));
+  w.u32(off_ctx_helper(Helper::NewArray));
+  w.u32(off_ctx_helper(Helper::NewInline));
+  w.u32(off_ctx_helper(Helper::NewClosure));
   w.u32(kRaiseNegLen);
   w.u32(kRaiseOom);
   w.u32(kOffCtxGlobals);
   w.u32(kOffCtxGlobalReady);
   w.u32(kOffCtxImmortalReady);
-  w.u32(static_cast<uint32_t>(Helper::Global));
-  w.u32(static_cast<uint32_t>(Helper::ImmortalInit));
+  w.u32(off_ctx_helper(Helper::Global));
+  w.u32(off_ctx_helper(Helper::ImmortalInit));
   // The other calls to the runtime (HelperLayout).
   w.u32(kRaiseTrap);
-  w.u32(static_cast<uint32_t>(Helper::Print));
-  w.u32(static_cast<uint32_t>(Helper::Fmod));
-  w.u32(static_cast<uint32_t>(Helper::F64ToI32));
-  w.u32(static_cast<uint32_t>(Helper::F64ToI64));
-  w.u32(static_cast<uint32_t>(Helper::F64ToU32));
-  w.u32(static_cast<uint32_t>(Helper::F64ToU64));
-  w.u32(static_cast<uint32_t>(Helper::EqF64Same));
-  w.u32(static_cast<uint32_t>(Helper::HashF64));
-  w.u32(static_cast<uint32_t>(Helper::EqStruct));
-  w.u32(static_cast<uint32_t>(Helper::HashStruct));
-  w.u32(static_cast<uint32_t>(Helper::Throw));
+  w.u32(off_ctx_helper(Helper::Print));
+  w.u32(off_ctx_helper(Helper::Fmod));
+  w.u32(off_ctx_helper(Helper::F64ToI32));
+  w.u32(off_ctx_helper(Helper::F64ToI64));
+  w.u32(off_ctx_helper(Helper::F64ToU32));
+  w.u32(off_ctx_helper(Helper::F64ToU64));
+  w.u32(off_ctx_helper(Helper::EqF64Same));
+  w.u32(off_ctx_helper(Helper::HashF64));
+  w.u32(off_ctx_helper(Helper::EqStruct));
+  w.u32(off_ctx_helper(Helper::HashStruct));
+  w.u32(off_ctx_helper(Helper::Throw));
   w.u32(kRaiseNotQuickened);
   w.u32(kRaiseViewBounds);
   w.u32(kRaiseResolveCall);
@@ -496,8 +496,7 @@ std::expected<std::unordered_map<uint32_t, Replacement>, std::string> read_repla
     const uint32_t handlers = r.u32();
     for (uint32_t k = 0; k < handlers && !r.failed; ++k) block.handlers.push_back(r.u32());
     // Shared blocks are compared before they are patched, and one is patched for all its bodies.
-    if (!made.slots.empty() &&
-        std::ranges::any_of(block.relocs, [](const Reloc& x) { return x.kind != RelocKind::Helper; }))
+    if (!made.slots.empty() && !block.relocs.empty())
       return std::unexpected("shared replacement code with an address of its body");
     result.emplace(id, std::move(made));
   }

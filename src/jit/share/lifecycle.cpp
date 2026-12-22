@@ -48,6 +48,8 @@ JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std
   ctx.tier_loops = options.tier_loops;
   ctx.t1_calls = options.t1_calls;
   ctx.t1_loops = options.t1_loops;
+  for (uint32_t h = 0; h < static_cast<uint32_t>(Helper::kCount); ++h)
+    ctx.helpers[h] = helper_address(static_cast<Helper>(h));
 
   analyze_interfaces();
 
@@ -544,7 +546,6 @@ uint64_t JitImpl::reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint3
     case RelocKind::Counters: return address(&b.counters[a]);
     case RelocKind::Branch: return address(&b.profile->branches.at(a));
     case RelocKind::Receiver: return address(&b.profile->receivers.at(a));
-    case RelocKind::Pc: return address(b.block_start.at(a) + bb);
     case RelocKind::MemberMt: return address(b.member_mt.at(a));
     case RelocKind::MemberMtOff: return offset(b.member_mt.at(a));
     case RelocKind::CallIfaceMtOff: return offset(b.call_iface_mt.at(a));
@@ -575,7 +576,6 @@ uint64_t JitImpl::reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint3
       if (!r) jit_fatal(r.error());
       return (*r)->id;
     }
-    case RelocKind::Helper: return helper_address(static_cast<Helper>(a));
   }
   jit_fatal("unknown relocation");
 }
@@ -621,6 +621,13 @@ std::vector<uint8_t> JitImpl::precompile(std::unordered_map<uint32_t, Replacemen
   if (!overrides.empty()) jit_fatal("replacement code for a body that has none");
   // Code refers to bodies by id, so it may only mention bodies the walk made.
   if (vm.bodies_.size() != scanned.size()) jit_fatal("precompiling reached a body the walk missed");
+  if (options.log) {
+    std::size_t bytes = 0, relocs = 0, slots = 0;
+    for (const CodeBlock& b : out.blocks) bytes += b.code.size(), relocs += b.relocs.size();
+    for (const CompiledBody& b : out.bodies) slots += b.slots.size();
+    log::write("jit", "precompiled {} blocks: {} bytes, {} relocations, {} pool words", out.blocks.size(), bytes,
+               relocs, slots);
+  }
   return write_code(out);
 }
 
@@ -690,10 +697,11 @@ std::expected<std::optional<uint64_t>, std::string> JitImpl::enter(const FnBody&
   return std::unexpected(std::move(error));
 }
 
-std::string JitImpl::message(uint32_t kind, const Instr* in) {
+std::string JitImpl::message(uint32_t kind, uint32_t site) {
   const Task::Frame& top = task.top();
   const uint64_t* regs = top.regs;
   const FnBody& body = *static_cast<const FnBody*>(top.body);
+  const Instr* in = site ? body.instr_at(site) : nullptr;
   if (!in) {
     switch (kind) {
       case kRaiseNull: return "null reference";
@@ -763,7 +771,7 @@ std::string JitImpl::message(uint32_t kind, const Instr* in) {
   }
 }
 
-void JitImpl::prepare_raise(uint32_t kind, const Instr* in) {
+void JitImpl::prepare_raise(uint32_t kind, uint32_t site) {
   EntryRecord* rec = ctx.entry;
   if (kind == kRaisePending && pending_exit) {
     pending_exit = false;
@@ -774,9 +782,9 @@ void JitImpl::prepare_raise(uint32_t kind, const Instr* in) {
   }
   // The top frame is the one that faulted (or, for a stack overflow in a
   // prologue and for errors coming back through the slow-call stub, the
-  // caller, whose pc is the call's return pc: the same block).
-  if (in) task.top().pc = in;
-  std::string msg = message(kind, in);
+  // caller, whose site is the call).
+  if (site) task.top().site = site;
+  std::string msg = message(kind, site);
   append_trace(msg);
   error = std::move(msg);
   rec->status = kStatusError;
@@ -789,7 +797,7 @@ void JitImpl::append_trace(std::string& msg) const {
   const EntryRecord* rec = ctx.entry;
   for (const Task::Frame* f = task.frame_top; f-- > rec->frame_base;) {
     auto* fb = static_cast<const FnBody*>(f->body);
-    const std::size_t bi = fb->block_index(f->pc);
+    const auto [bi, index] = fb->locate(f->site);
     const bool known = bi < fb->block_start.size();
     auto frame = [&](std::string_view name, const SourceMark& mark, std::string_view label) {
       if (auto at = fb->fn->source_pos(mark))
@@ -798,7 +806,7 @@ void JitImpl::append_trace(std::string& msg) const {
         msg += std::format("\n  at {} (block '{}')", name, label);
     };
     const SourceMark mark =
-        known ? fb->fn->blocks[bi].position(static_cast<std::size_t>(f->pc - fb->block_start[bi])) : SourceMark{};
+        known ? fb->fn->blocks[bi].position(index) : SourceMark{};
     const std::string_view label = known ? std::string_view(fb->fn->blocks[bi].label) : "?";
     if (bi < fb->block_scope.size() && fb->block_scope[bi] >= 0) {
       // Inlined code: the callee and its caller are frames of their own in a trace.

@@ -69,9 +69,9 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
         val isLoopHeader = input.int() != 0
         if (isLoopHeader) countLoop(layout)
         val count = input.int()
-        for (i in 0..<count) {
+        for (_ in 0..<count) {
             val instr = input.instr()
-            body.index = i
+            body.site++
             if (isCall(instr.op)) {
                 val site = input.call(isTryCall(instr.op))
                 if (failed == null) emitCall(instr, site, layout)
@@ -117,11 +117,11 @@ private fun emitDeferred(layout: Layout) {
         val c = body.deferred[at + 3]
         val d = body.deferred[at + 4]
         body.block = body.deferred[at + 5]
-        body.index = body.deferred[at + 6]
+        body.site = body.deferred[at + 6]
         when (what) {
             Deferred.Fault -> {
                 asm.bind(Label(a))
-                raiseFault(layout, b, body.block, body.index)
+                raiseFault(layout, b, body.site)
             }
             Deferred.HotLoop -> emitHotLoop(layout, body.block, Label(a), Label(b))
             Deferred.Dispatch -> emitDispatchMiss(layout, Label(a), Label(b), c, d.toByte() as Op)

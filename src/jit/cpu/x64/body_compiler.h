@@ -79,7 +79,7 @@ class BodyCompiler {
   // read from the activation's pool, so instantiations can run the same bytes.
   // Clobbers `dst` only, and leaves the flags alone.
   void emit_runtime_ptr(const Gp& dst, RelocKind kind, uint32_t a = 0, uint32_t b = 0);
-  void emit_pc(const Gp& dst, const Instr* pc);
+  void emit_site(const Gp& dst, const Instr* in);
   void call_helper(Helper h);
   // Precompiled code allocates inline: a GC stress run does not load it.
   bool always_call_allocator() const { return !j_.precompiling && j_.vm.heap().stress(); }
@@ -181,7 +181,7 @@ class BodyCompiler {
   void call_hot(uint32_t block);
   void load_b_f64(const x86::Vec& dst, const Instr& in);
   void null_check(const Gp& r, const Instr& in);
-  void set_return_pc(const Instr& in);
+  void record_site(const Instr& in);
   void call_body_in_rax();
   void emit_call(const Instr& in);
   void emit_uniform_accessor(const Instr& in, const CallInfo& ci, const JitImpl::UniformAccessor& u);

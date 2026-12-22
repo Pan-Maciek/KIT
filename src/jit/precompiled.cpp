@@ -76,7 +76,7 @@ std::expected<CodeSection, std::string> read_code(std::span<const uint8_t> bytes
   if (magic != kCodeMagic) return incompatible;
   if (!get(bytes, version)) return corrupt;
   if (version != kCodeVersion) return incompatible;
-  constexpr auto kLastKind = static_cast<uint32_t>(RelocKind::Helper);
+  constexpr auto kLastKind = static_cast<uint32_t>(RelocKind::ExactCalleeId);
   CodeSection section;
   if (!get(bytes, count) || count > bytes.size() / 8) return corrupt;
   section.blocks.resize(count);
@@ -116,7 +116,7 @@ std::expected<CodeSection, std::string> read_code(std::span<const uint8_t> bytes
     b.slots.resize(nslots);
     for (PoolSlot& s : b.slots) {
       uint32_t kind = 0;
-      if (!get(bytes, kind) || !get(bytes, s.a) || !get(bytes, s.b) || kind >= kLastKind) return corrupt;
+      if (!get(bytes, kind) || !get(bytes, s.a) || !get(bytes, s.b) || kind > kLastKind) return corrupt;
       s.kind = static_cast<RelocKind>(kind);
     }
     if (b.block == kNoCode) {
@@ -145,8 +145,7 @@ std::expected<CodeSection, std::string> read_code(std::span<const uint8_t> bytes
   for (std::size_t i = 0; i < section.blocks.size(); ++i) {
     if (users[i] == 0) return corrupt;
     if (users[i] == 1 && !pooled[i]) continue;
-    for (const Reloc& r : section.blocks[i].relocs)
-      if (r.kind != RelocKind::Helper) return corrupt;
+    if (!section.blocks[i].relocs.empty()) return corrupt;
   }
   return section;
 }

@@ -126,8 +126,15 @@ struct FnBody : FrameBody {
   mutable std::vector<std::unique_ptr<uint64_t[]>> pools;
   mutable std::vector<const uint64_t*> deopt_pools;
 
-  // The IR block containing `pc` (an address in this body's code), or the number of blocks.
-  std::size_t block_index(const Instr* pc) const;
+  // An instruction of this body as a number, which compiled code records in its frame: 1 + its index among all
+  // the instructions, in block order. 0 names none.
+  uint32_t site_of(const Instr* in) const;
+  // Where a site is; for 0, `block` is the number of blocks.
+  struct SitePosition {
+    std::size_t block, index;
+  };
+  SitePosition locate(uint32_t site) const;
+  const Instr* instr_at(uint32_t site) const;  // null for 0
 
   // Inlining (jit/inliner.h). A *view* is a body made from `origin` at tier 3: its own
   // Function holds the origin's code with calls merged in. Tier 3 code of the origin

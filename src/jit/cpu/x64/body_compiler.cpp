@@ -113,7 +113,7 @@ void BodyCompiler::run() {
     }
     a_.mov(x86::rdi, kCtx);
     a_.mov(x86::esi, s.kind);
-    if (s.in) emit_pc(x86::rdx, s.in);
+    if (s.in) emit_site(x86::edx, s.in);
     else a_.xor_(x86::edx, x86::edx);
     call_helper(Helper::Raise);
     a_.int3();
@@ -133,7 +133,7 @@ void BodyCompiler::emit_return() {
 }
 
 void BodyCompiler::emit_runtime_ptr(const Gp& dst, RelocKind kind, uint32_t a, uint32_t b) {
-  if (slots_ && kind != RelocKind::Helper) {
+  if (slots_) {
     // In the frame; a leaf without one has them on the machine stack.
     const bool stacked = leaf_no_frame_ && !in_leaf_stub_;
     if (kind == RelocKind::Body) {
@@ -150,20 +150,12 @@ void BodyCompiler::emit_runtime_ptr(const Gp& dst, RelocKind kind, uint32_t a, u
   a_.movabs(dst, j_.reloc_value(b_, kind, a, b));
   relocs_.push_back({static_cast<uint32_t>(a_.offset() - 8), kind, a, b});
 }
-void BodyCompiler::emit_pc(const Gp& dst, const Instr* pc) {
-  for (std::size_t bi = 0; bi < fn_.blocks.size(); ++bi) {
-    const Instr* start = b_.block_start[bi];
-    if (std::less_equal<>{}(start, pc) && std::less<>{}(pc, start + fn_.blocks[bi].instrs.size())) {
-      emit_runtime_ptr(dst, RelocKind::Pc, static_cast<uint32_t>(bi), static_cast<uint32_t>(pc - start));
-      return;
-    }
-  }
-  assert(false && "pc outside the body");
+void BodyCompiler::emit_site(const Gp& dst, const Instr* in) {
+  const uint32_t site = b_.site_of(in);
+  assert(site != 0 && "an instruction of another body");
+  a_.mov(dst, site);
 }
-void BodyCompiler::call_helper(Helper h) {
-  emit_runtime_ptr(x86::r11, RelocKind::Helper, static_cast<uint32_t>(h));
-  a_.call(x86::r11);
-}
+void BodyCompiler::call_helper(Helper h) { a_.call(x86::qword_ptr(kCtx, off_ctx_helper(h))); }
 
 void BodyCompiler::emit_store_barrier(const Gp& holder, const Mem& slot, const Gp& value) {
   (void)holder;

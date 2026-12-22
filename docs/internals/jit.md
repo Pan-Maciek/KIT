@@ -20,7 +20,7 @@ Every body is compiled on its first call, or precompiled by `kit build`. The JIT
   **on-stack replacement (OSR)** at the loop header.
 - **Mixed mode.** The code table entry of an uncompiled function points at a stub that compiles it.
   All tiers are called through the same table. They share one frame and slot layout, so switching
-  tiers at a block boundary (OSR in, deopt out) needs only a `pc` and a jump.
+  tiers at a block boundary (OSR in, deopt out) needs only a jump.
 - **Speculation.** Compiled code may rely on assumptions (a dominant receiver class, an untaken
   branch, a non-null value, a type argument), each behind a guard. On a failed guard the code
   **deoptimizes**: it resumes the baseline code at that instruction, in the same frame. At a guard
@@ -50,14 +50,15 @@ A compiled activation has a `Task::Frame` record and a window of the Task's slot
 
 - IR register `%i` lives at `regs[i]` (`regs = slots + frame.base`), 8 bytes, in the canonical slot
   encoding of `vm/value.h` (i32 zero-extended, bool 0/1, f64 bits, ref bits).
-- A compiled body pushes a 32-byte `Task::Frame {body, pc, regs}` (`FrameBody` is the `{fn, ref_map}`
+- A compiled body pushes a 32-byte `Task::Frame {body, site, regs, pool}` (`FrameBody` is the `{fn, ref_map}`
   prefix of `FnBody`) in its prologue and pops it in its epilogue (the result is in `rax`). Acyclic
   leaf functions with no safepoints and no C++ helper calls (`leaf_no_frame`) skip the frame on the
   hot path and build it lazily in out-of-line fault stubs. The GC, stack traces and deoptimization
   therefore see one frame format.
-- `Frame::pc` is exact at every call and every error site. Elsewhere it is stale, which is fine,
-  because nothing reads it there. Deopt metadata for baseline code is this pc alone: all values are
-  flushed to slots before every safepoint or block exit.
+- `Frame::site` numbers the instruction an activation is at: 1 + its index among all the instructions of its
+  body, in block order (`FnBody::site_of`, `locate`). 0 is none. It is exact at every call and every error
+  site. Elsewhere it is stale, which is fine, because nothing reads it there. Being a number, it is a plain
+  immediate in the code. All values are flushed to slots before every safepoint or block exit.
 - **Intra-block GP register cache.** Within safepoint-free stretches of a block, up to six caller-saved
   registers (`r8, r9, r10, rsi, rdi, r11`) cache live IR values and track `non_null` facts. Every
   safepoint and C++ helper call flushes dirty registers to their slots first, so the GC needs no stack
@@ -94,10 +95,11 @@ the same property.
   costs 16 bytes of native stack (8 for `leaf_no_frame`).
 - **Calls** (`call`, `call.iface`, `$eq.virt`/`$hash.virt`, after their identity and null checks)
   copy the arguments into the callee window (`regs + nregs(caller)`), flush live cached registers,
-  store the return pc in the caller's `Frame::pc`, shift `rbx` up, `call [r14 + body_id*8]`, shift
+  store the call's site in the caller's `Frame::site`, shift `rbx` up, `call [r14 + body_id*8]`, shift
   `rbx` back and return `rax`. There is no check after a call (see [Errors and unwinding](#errors-and-unwinding)).
   Direct targets are resolved when the caller is compiled. A resolution error becomes a raise at that
   instruction, so it still fails only when executed.
+- **Runtime helpers** are called through a table in the context, `call [r12 + n]` (`JitContext::helpers`).
 - **Interface dispatch.** `call.iface` null-checks the receiver (eliding it when `non_null` holds),
   reads the MethodTable's hot prefix ([memory.md §4](memory.md#4-method-tables-type-metadata)) and
   indexes the `u32` array at `dispatch_ids_off` by the slot's **color** (`CallInfo::color`, set by the

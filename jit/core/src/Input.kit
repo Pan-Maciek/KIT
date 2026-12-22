@@ -38,7 +38,8 @@ struct Instr(
     val isPointer: Boolean get() = flags and 16 != 0
 }
 
-/// What the runtime's structures look like to compiled code, and its numbers for the faults.
+/// What the runtime's structures look like to compiled code, and its numbers for the faults. A `Helper` is where
+/// the JitContext keeps the address of a function of the runtime.
 class Layout(
     val frameSize: Int, val taskFrameEnd: Int, val ctxSlotsEnd: Int, val raiseHelper: Int,
     val raiseOverflow: Int, val raiseNull: Int, val raiseDivZero: Int, val raiseBounds: Int,
@@ -52,7 +53,7 @@ class Layout(
     val dispatchInterface: Int, val dispatchSize: Int, val raiseCast: Int,
     /// What a frame with calls needs: where it records the calling instruction, the threshold of the
     /// call counter, where that is, and the helper to call on reaching it.
-    val framePc: Int, val ctxTierCalls: Int, val countersCalls: Int, val hotHelper: Int,
+    val frameSite: Int, val ctxTierCalls: Int, val countersCalls: Int, val hotHelper: Int,
     /// The same two for the counter of loop iterations.
     val ctxTierLoops: Int, val countersLoops: Int,
     /// What a dynamic call reads: a MethodTable's ids of generic methods and of interface slots by color,

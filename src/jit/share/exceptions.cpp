@@ -92,7 +92,7 @@ std::optional<Landing> JitImpl::find_handler(const MethodTable* mt) const {
     const auto* fb = static_cast<const FnBody*>(f->body);
     const std::vector<ExceptionHandler>& handlers = fb->fn->handlers;
     if (handlers.empty()) continue;
-    const std::size_t bi = fb->block_index(f->pc);
+    const std::size_t bi = fb->locate(f->site).block;
     for (std::size_t i = 0; i < handlers.size(); ++i) {
       if (!handlers[i].covers(bi) || !mt->is_subtype_of(fb->handler_mt[i], base)) continue;
       // Each activation takes 16 bytes of the native stack below the trampoline: the return
@@ -165,10 +165,10 @@ void JitImpl::raise_exception(Object* ex, bool passed_on) {
   resume(prepare_throw(ex, passed_on));
 }
 
-void JitImpl::h_throw(JitContext* ctx, Object* ex, const Instr* in) {
+void JitImpl::h_throw(JitContext* ctx, Object* ex, uint32_t site) {
   JitImpl& j = *ctx->impl;
-  if (!ex) h_raise(ctx, kRaiseNull, in);
-  j.task.top().pc = in;
+  if (!ex) h_raise(ctx, kRaiseNull, site);
+  j.task.top().site = site;
   // The one allocation below: nothing else moves `ex` before it is in a root (the
   // handler's register, or `thrown`).
   ex = j.record_trace(ex);
@@ -203,10 +203,10 @@ bool JitImpl::fault_caught(const MethodTable* mt) const { return ctx.entry->prev
 
 // Makes the exception object of a fault (std/kit/core/Exception.kit: a `message` and a `stackTrace`, its
 // other fields null) and finds where it goes, as prepare_throw does.
-std::optional<Landing> JitImpl::prepare_fault(uint32_t kind, const Instr* in, const MethodTable* mt) {
+std::optional<Landing> JitImpl::prepare_fault(uint32_t kind, uint32_t site, const MethodTable* mt) {
   EntryRecord* rec = ctx.entry;
   std::optional<Landing> at = find_handler(mt);
-  std::string msg = message(kind, in);  // reads the top frame
+  std::string msg = message(kind, site);  // reads the top frame
   std::string trace;
   append_trace(trace);
   // The frames above the handler's are left for good. They go before the allocations: the
@@ -255,8 +255,8 @@ std::optional<Landing> JitImpl::prepare_fault(uint32_t kind, const Instr* in, co
   return std::nullopt;
 }
 
-void JitImpl::raise_fault(uint32_t kind, const Instr* in, const MethodTable* mt) {
-  resume(prepare_fault(kind, in, mt));
+void JitImpl::raise_fault(uint32_t kind, uint32_t site, const MethodTable* mt) {
+  resume(prepare_fault(kind, site, mt));
 }
 
 void JitImpl::visit_roots(RootVisitor& roots) const {

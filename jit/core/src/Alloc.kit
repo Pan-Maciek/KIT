@@ -224,8 +224,7 @@ internal fun allocateClosure(call: Int, slots: Int, layout: Layout) {
 
 context(asm: Assembler, body: BodyState)
 private fun finishAllocation(helper: Int, layout: Layout) {
-    runtimeAddress(r11, RelocKind.Helper, helper, 0)
-    call(r11)
+    callHelper(helper)
     test(rax, rax)
     jcc(Cond.e, fault(layout.heap.raiseOutOfMemory))
 }

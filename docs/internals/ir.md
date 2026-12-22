@@ -787,7 +787,7 @@ instantiation passes: `IntBox` is a `Getter<i32>` through its `iface`, not a `Bo
   callee body (per call for `call`, per MethodTable slot for
   `call.iface`), so after the first call generic code runs like
   monomorphic code. The copy keeps the IR's block and instruction indices,
-  so a pc maps back to the IR instruction. Non-generic functions have one
+  so a frame's site maps back to the IR instruction. Non-generic functions have one
   body that runs the IR's own instructions.
 - Each `Task::Frame` points at its body and its RefMap, so the GC scans the
   frame with the instantiation's ref map.
@@ -1367,7 +1367,7 @@ the runtime, and that a struct's `equals` / `hash` functions exist and have the 
 
 - one fixed-capacity, never-moving region of 64-bit slots (reserved with `mmap`), where each
   activation owns a window `[base, base + regs.size())`
-- a fixed-capacity array of `Frame {body, pc, regs}`
+- a fixed-capacity array of `Frame {body, site, regs, pool}`
 
 Each frame points at the `FnBody` it runs (one per function and instantiation, see "Generics")
 and so at its `RefMap` (one bit per register, set for ref-typed registers under that

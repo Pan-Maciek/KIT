@@ -3,9 +3,9 @@ package jit.x64
 /// What an address in compiled code points at. The order is `RelocKind` in
 /// src/jit/precompiled.h, which tools/check_jit_boundary.py checks.
 enum RelocKind : Byte {
-    Body, Pc, MemberMt, MemberMtOff, CallIfaceMtOff, GvmId, TypeOpMtOff, RegMt, RegMtOff, ClosureMt,
+    Body, MemberMt, MemberMtOff, CallIfaceMtOff, GvmId, TypeOpMtOff, RegMt, RegMtOff, ClosureMt,
     ClosureMtOff, ClosureSingleton, String, Counters, Branch, Receiver, SpecMtOff, CalleeId,
-    ClosureBodyId, SpecCalleeId, ImmortalInstance, ImmortalEntries, ExactCalleeId, Helper
+    ClosureBodyId, SpecCalleeId, ImmortalInstance, ImmortalEntries, ExactCalleeId
 }
 
 /// Eight bytes at `offset` that the runtime fills in from `kind`, `a` and `b`.

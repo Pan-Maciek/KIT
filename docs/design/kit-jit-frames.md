@@ -60,7 +60,7 @@ What the runtime relies on, and the Kit JIT must therefore keep:
   each reference slot valid at every safepoint.
 - **Unwinding.** A framed activation takes exactly 16 bytes of native stack: the return address and
   the pushed `r15`. The body may not push anything else around a call.
-- **Stack traces and handlers.** `frame.pc` holds the instruction before every call and helper that
+- **Stack traces and handlers.** `frame.site` holds the number of the instruction before every call and helper that
   can fail or collect.
 - **Registers.** `rbx`, `r12`–`r15` keep their C++ meanings. A result is in `rax`, an error in `rdx`.
 
@@ -71,7 +71,7 @@ description. Frameless code stays as it is.
 
 ```text
 copy arguments to the callee window   [rbx + frame_slots*8 + i*8]
-frame.pc = <Pc block, index>
+frame.site = 1 + index of the call in the body
 eax = callee body id
 rbx += frame_slots*8; call [r14 + rax*8]; rbx -= frame_slots*8
 dst = rax
@@ -111,7 +111,7 @@ Kit code has no register cache, so it is slower than C++ tier 0 until it tiers u
 The handler ranges stay in the IR, so compiled code carries only the offset of each handler block.
 
 - The host names the handler blocks of a body, and the code sent back has the offset of each.
-- A fault in a framed body needs no frame building: the stub passes kind and pc to `Raise`.
+- A fault in a framed body needs no frame building: the stub passes kind and site to `Raise`.
 - `ret` in a fallible body clears `rdx`, `ret.err` sets it, and a `.try` call branches on it.
 
 ## Generic instantiations

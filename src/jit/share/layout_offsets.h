@@ -22,7 +22,7 @@ static_assert(std::is_standard_layout_v<EntryRecord>);
 static_assert(std::is_standard_layout_v<JitContext>);
 inline constexpr int32_t kFrameSize = sizeof(Task::Frame);
 inline constexpr int32_t kOffFrameBody = offsetof(Task::Frame, body);
-inline constexpr int32_t kOffFramePc = offsetof(Task::Frame, pc);
+inline constexpr int32_t kOffFrameSite = offsetof(Task::Frame, site);
 inline constexpr int32_t kOffFrameRegs = offsetof(Task::Frame, regs);
 inline constexpr int32_t kOffFramePool = offsetof(Task::Frame, pool);
 inline constexpr int32_t kOffTaskFrameTop = offsetof(Task, frame_top);
@@ -42,6 +42,9 @@ inline constexpr int32_t kOffCtxTierCalls = offsetof(JitContext, tier_calls);
 inline constexpr int32_t kOffCtxTierLoops = offsetof(JitContext, tier_loops);
 inline constexpr int32_t kOffCtxT1Calls = offsetof(JitContext, t1_calls);
 inline constexpr int32_t kOffCtxT1Loops = offsetof(JitContext, t1_loops);
+constexpr int32_t off_ctx_helper(Helper h) {
+  return static_cast<int32_t>(offsetof(JitContext, helpers) + static_cast<std::size_t>(h) * sizeof(uint64_t));
+}
 inline constexpr int32_t kOffCtxCards = offsetof(JitContext, barrier) + offsetof(Heap::BarrierState, cards);
 inline constexpr int32_t kOffAllocTop = offsetof(Heap::AllocState, top);
 inline constexpr int32_t kOffAllocLimit = offsetof(Heap::AllocState, limit);

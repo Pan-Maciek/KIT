@@ -152,10 +152,27 @@ Vm::Vm(const Module& m, HeapOptions heap_options, JitOptions jit_options)
   if (!precompiled.empty()) jit_->load_precompiled(precompiled);
 }
 
-std::size_t FnBody::block_index(const Instr* pc) const {
-  for (std::size_t i = 0; i < block_start.size(); ++i)
-    if (pc >= block_start[i] && pc < block_start[i] + fn->blocks[i].instrs.size()) return i;
-  return block_start.size();
+uint32_t FnBody::site_of(const Instr* in) const {
+  std::size_t before = 1;
+  for (std::size_t i = 0; i < block_start.size(); ++i) {
+    const std::size_t n = fn->blocks[i].instrs.size();
+    if (std::greater_equal<>{}(in, block_start[i]) && std::less<>{}(in, block_start[i] + n))
+      return static_cast<uint32_t>(before + static_cast<std::size_t>(in - block_start[i]));
+    before += n;
+  }
+  return 0;
+}
+
+FnBody::SitePosition FnBody::locate(uint32_t site) const {
+  if (site == 0) return {block_start.size(), 0};
+  std::size_t index = site - 1, block = 0;
+  while (block < block_start.size() && index >= fn->blocks[block].instrs.size()) index -= fn->blocks[block++].instrs.size();
+  return {block, index};
+}
+
+const Instr* FnBody::instr_at(uint32_t site) const {
+  const SitePosition at = locate(site);
+  return at.block < block_start.size() ? block_start[at.block] + at.index : nullptr;
 }
 
 std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::span<const Type> inst_in) {

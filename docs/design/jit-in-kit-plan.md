@@ -244,10 +244,10 @@ Sizes are relative: S, M, L. J1 and J2 can overlap, and so can J3 and J5.
 | Stage | Work | Done when |
 |---|---|---|
 | **J0 Measure** (S) | Fix the quadratic `RegionRules.call`. A benchmark set with long enough runs, including a program with truly mixed receivers. Keep the counters used above: coverage, relocations, startup phases, call targets | One command prints them; the `binary_trees` slowdown is explained |
-| **J1 Finish tier 0** (L) | Structs, byrefs and optionals, `throw` and handlers, C binding stubs. Then the Kit JIT is the default for tier 0 | It compiles 20,147 of 20,147 bodies and all of its own; every test passes with no C++ tier 0 |
+| **J1 Finish tier 0** (L) | Structs, byrefs and optionals, `throw` and handlers, C binding stubs. | It compiles 20,147 of 20,147 bodies and all of its own; every test passes with no C++ tier 0 |
 | **J2 Code without relocations** (M) | Helper table, site numbers, relative data. The C++ tiers adopt the new `pc` and nothing else | No relocations left in AOT code; it is at least 10% smaller |
 | **J3 Prelinked image** (M) | Save the VM state at build time, map it at start, create `FnBody` and decode IR on demand, check the ABI hash | `kit --help` starts faster with AOT code than without. Target: under 30 ms |
-| **J4 The JIT stands alone** (M) | Embed the prelinked JIT in `kitrt`; make self-compilation fatal; small assembly file for the entry, unwind, slow-call and resume stubs; own executable memory; seeds in pairs | Tier 0 runs with no asmjit call; a clean clone builds; two generations are identical |
+| **J4 The JIT stands alone** (M) | Embed the prelinked JIT in `kitrt`; make self-compilation fatal; small assembly file for the entry, unwind, slow-call and resume stubs; own executable memory; seeds in pairs | The Kit JIT is the default for tier 0, which runs with no asmjit call; a clean clone builds; two generations are identical |
 | **J5 World facts** (M) | Whole-program analysis in Kit at link time, stored in the image, used for pruning and direct calls | At least 85% of executed trait calls in the compiler are direct; a debug mode checks every fact at run time |
 | **J6 The optimizer** (L) | See below. First for AOT, where there is no OSR, then in the JIT | Matches or beats C++ tiers 2 and 3 on every J0 benchmark |
 | **J7 Delete the C++ JIT** (S) | Remove `src/jit/cpu`, `ssa`, `inliner`, tier policy and asmjit | Roughly 8,000 lines of C++ gone; all tests pass |
@@ -274,9 +274,8 @@ release build with startup included:
 The C++ templates keep values in registers within a block, and divide by constants without a division, which is
 probably what `collatz` shows. The last row includes compiling the JIT itself.
 
-**Not the default yet.** `kitrt` would have to find the JIT's image, which is what J4 embeds, and `kit build` would
-make slower tier 0 code until it uses tier 2 (J6). The suggestion is to switch with J4. Until then `KIT_JIT_KIT`
-selects it.
+**It becomes the default in J4** (decided). `kitrt` would have to find the JIT's image, which is what J4 embeds, and
+`kit build` would make slower tier 0 code until it uses tier 2 (J6). Until then `KIT_JIT_KIT` selects it.
 
 ### J6: a new optimizer, not a translation
 

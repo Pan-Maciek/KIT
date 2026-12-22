@@ -588,7 +588,7 @@ void BodyCompiler::init_check(const Instr& in) {
     a_.bind(slow);
     for (std::size_t k = 0; k < cached.size(); ++k)
       if (cached[k] != kNoReg) a_.mov(this->slot(cached[k]), kCacheRegs[k]);
-    set_return_pc(in);
+    record_site(in);
     Label ask = a_.new_label(), go = a_.new_label();
     a_.bind(ask);
     a_.mov(x86::rdi, kCtx);
@@ -623,7 +623,7 @@ void BodyCompiler::immortal_check(const Instr& in, uint32_t class_index) {
     a_.bind(slow);
     for (std::size_t k = 0; k < cached.size(); ++k)
       if (cached[k] != kNoReg) a_.mov(this->slot(cached[k]), kCacheRegs[k]);
-    set_return_pc(in);
+    record_site(in);
     Label go = a_.new_label();
     a_.mov(x86::rdi, kCtx);
     a_.mov(x86::esi, class_index);

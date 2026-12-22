@@ -47,12 +47,13 @@ enum RaiseKind : uint32_t {
   kRaiseUninitialized,   // a load found null where the destination is non-null
 };
 
-// C++ functions compiled code calls, by the index relocations use
+// C++ functions compiled code calls, by their index in JitContext::helpers
 // (JitImpl::helper_address).
 enum class Helper : uint32_t {
   Raise, New, NewArray, NewClosure, Dispatch, Print, Global,
   Fmod, F64ToI32, F64ToI64, F64ToU32, F64ToU64, EqF64Same, HashF64, Hot, Deopt, EqStruct, HashStruct, Throw,
   NewInline, ImmortalInit,
+  kCount
 };
 
 inline constexpr uint32_t kNoBlock = 0xFFFFFFFF;
@@ -125,6 +126,7 @@ struct JitContext {
   uint32_t t1_calls;
   uint32_t t1_loops;
   const uint8_t* immortal_ready;  // per class (Vm::immortal_ready_): 1 once an immortal class is initialized
+  uint64_t helpers[static_cast<std::size_t>(Helper::kCount)];  // the address of each Helper
 };
 
 // The code a JIT written in Kit made: count, then per body its id, code and relocations.
@@ -220,9 +222,9 @@ struct JitImpl {
   }
   std::expected<std::optional<uint64_t>, std::string> enter(const FnBody& b, uint64_t* regs);
 
-  // Error path.
-  void prepare_raise(uint32_t kind, const Instr* in);
-  std::string message(uint32_t kind, const Instr* in);
+  // Error path. A site (FnBody::site_of) is of the top frame's body; 0: the one the frame has recorded.
+  void prepare_raise(uint32_t kind, uint32_t site);
+  std::string message(uint32_t kind, uint32_t site);
   void append_trace(std::string& msg) const;  // a line per frame of the innermost entry
   [[noreturn]] void unwind();
 
@@ -247,17 +249,17 @@ struct JitImpl {
   // Whether something would take a fault of class `mt`: a handler of this entry, or the entry
   // that made the native this one runs in.
   bool fault_caught(const MethodTable* mt) const;
-  // Throws the exception of class `mt` for the fault `kind` at `in`.
-  [[noreturn]] void raise_fault(uint32_t kind, const Instr* in, const MethodTable* mt);
-  std::optional<Landing> prepare_fault(uint32_t kind, const Instr* in, const MethodTable* mt);
+  // Throws the exception of class `mt` for the fault `kind` at `site`.
+  [[noreturn]] void raise_fault(uint32_t kind, uint32_t site, const MethodTable* mt);
+  std::optional<Landing> prepare_fault(uint32_t kind, uint32_t site, const MethodTable* mt);
   void visit_roots(RootVisitor& roots) const;  // `thrown`
 
   SlowResult slow_call(uint32_t id, uint64_t* regs);
 
   // Runtime helpers called from compiled code (members: they reach the
   // Vm's internals).
-  [[noreturn]] static void h_raise(JitContext* ctx, uint32_t kind, const Instr* in);
-  [[noreturn]] static void h_throw(JitContext* ctx, Object* ex, const Instr* in);
+  [[noreturn]] static void h_raise(JitContext* ctx, uint32_t kind, uint32_t site);
+  [[noreturn]] static void h_throw(JitContext* ctx, Object* ex, uint32_t site);
   // What the stubs of C and intrinsic bindings call.
   [[noreturn]] static void h_exit(JitContext* ctx, int32_t status);
   static uint64_t h_native_payload(JitContext* ctx, uint64_t wrapper);

@@ -82,7 +82,7 @@ context(asm: Assembler, body: BodyState)
 internal fun emitGlobalMiss(layout: Layout, miss: Label, done: Label, global: Int, load: Boolean) {
     val ask = asm.label()
     asm.bind(miss)
-    recordPc(layout)
+    recordSite(layout)
     asm.bind(ask)
     mov(rdi, r12)
     mov(esi, global)
@@ -99,7 +99,7 @@ internal fun emitImmortalMiss(
     layout: Layout, miss: Label, done: Label, type: Int, many: Boolean
 ) {
     asm.bind(miss)
-    recordPc(layout)
+    recordSite(layout)
     mov(rdi, r12)
     mov(esi, type)
     xor(edx, edx)
@@ -111,8 +111,7 @@ internal fun emitImmortalMiss(
     mov(rdi, r12)
     mov(esi, type)
     mov(edx, 1)
-    runtimeAddress(r11, RelocKind.Helper, layout.heap.immortalHelper, 0)
-    call(r11)
+    callHelper(layout.heap.immortalHelper)
     jmp(done)
 }
 
@@ -120,8 +119,7 @@ internal fun emitImmortalMiss(
 /// at `done`; or -2 after leaving a message to raise.
 context(asm: Assembler, body: BodyState)
 private fun askInitializer(helper: Int, layout: Layout, done: Label) {
-    runtimeAddress(r11, RelocKind.Helper, helper, 0)
-    call(r11)
+    callHelper(helper)
     cmp(rax, -1)
     jcc(Cond.e, done)
     jcc(Cond.l, fault(layout.raisePending))

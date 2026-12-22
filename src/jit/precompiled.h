@@ -18,7 +18,6 @@ namespace kit {
 // addresses but MethodTable::mt_off, what object headers hold.
 enum class RelocKind : uint8_t {
   Body,              // the FnBody
-  Pc,                // an instruction: block a, index b
   MemberMt,          // member_mt[a]
   MemberMtOff,       // its mt_off
   CallIfaceMtOff,    // mt_off of call_iface_mt[a]
@@ -40,7 +39,6 @@ enum class RelocKind : uint8_t {
   ImmortalInstance,  // instance b of the immortal class a (Module::classes index)
   ImmortalEntries,   // the `entries` array of the immortal class a
   ExactCalleeId,     // the body id `call` a runs on the immortal class b (shared code only)
-  Helper,            // runtime helper a (jit/share/runtime_helpers.cpp)
 };
 
 struct Reloc {
@@ -52,7 +50,7 @@ struct Reloc {
 // 'KCOD'. A section that does not start with this is an older code section
 // (no identity) and is rejected before any relocation.
 inline constexpr uint32_t kCodeMagic = 0x4B434F44;
-inline constexpr uint32_t kCodeVersion = 12;
+inline constexpr uint32_t kCodeVersion = 13;
 
 // One thing code shared between instantiations reads from the running body's
 // pool: `reloc_value(body, kind, a, b)`.
@@ -63,7 +61,7 @@ struct PoolSlot {
 
 struct CodeBlock {
   std::vector<uint8_t> code;
-  std::vector<Reloc> relocs;  // of a block with more than one body: Helper only
+  std::vector<Reloc> relocs;  // none in a block with more than one body
   std::vector<uint32_t> handlers = {};  // the offset of each exception handler's block
 };
 

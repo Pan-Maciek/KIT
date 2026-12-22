@@ -10,7 +10,9 @@ scoped class BodyState(
     val framed: Boolean,
     val frameSlots: Int,  // the callee window starts past these
     var block: Int,
-    var index: Int,
+    /// The number the frame records for the instruction being emitted: 1 + its index in the body
+    /// (`FnBody::site_of`).
+    var site: Int,
     /// The code still to be emitted after the body, in records of [kRecord]: what it is, then its fields.
     var deferred: ScopedArray<Int>,
     var deferredSize: Int,
@@ -89,7 +91,7 @@ scoped class BodyState(
             for (i in 0..<deferredSize) grown[i] = deferred[i]
             deferred = grown
         }
-        val fields = arrayOf(what.raw.toInt(), a, b, c, d, block, index)
+        val fields = arrayOf(what.raw.toInt(), a, b, c, d, block, site)
         for (k in 0..<kRecord) deferred[deferredSize + k] = fields[k]
         deferredSize += kRecord
     }

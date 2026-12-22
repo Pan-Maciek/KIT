@@ -28,7 +28,7 @@ fun compilesAReturn() {
     assertThat(result.total).isEqualTo(1)
     assertThat(result.bodies.size()).isEqualTo(1)
     assertThat(result.bodies[0].id).isEqualTo(7)
-    assertThat(result.bodies[0].relocs.size).isEqualTo(1)  // the overflow stub's helper
+    assertThat(result.bodies[0].relocs.size).isEqualTo(0)
     assertThat(result.bodies[0].handlers.size).isEqualTo(0)
 }
 
