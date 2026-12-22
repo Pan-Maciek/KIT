@@ -1,6 +1,6 @@
 # Frames and calls in the Kit JIT
 
-Status: proposal. Nothing here is implemented. It extends the baseline compiler described in
+Status: agreed, being implemented in the stages below. It extends the baseline compiler described in
 [jit-porting.md](../internals/jit-porting.md#the-kit-jit-so-far), which compiles only bodies that
 need no frame.
 
@@ -150,14 +150,12 @@ more would rank them higher.
 - Mixed calls both ways are part of every stage: a Kit body calling a C++ body and the reverse, which
   happens naturally while some bodies are unsupported.
 - Low tier thresholds force tier-up and OSR out of Kit code.
-- **Gap:** precompiled code is not loaded under `KIT_GC_STRESS`, because it allocates inline, so Kit
-  code never runs under stress.
+- The unit and language tests run with `KIT_JIT_KIT`, which compiles lazily and so also works
+  under `KIT_GC_STRESS`. Precompiled Kit code does not run under stress; `KIT_GC_VERIFY` covers it.
 
-## Open questions
+## Decided
 
-1. **Stage order.** Generics before allocation follows the counts above. The other order gives
-   smaller, simpler steps first.
-2. **A wider conformance run.** Running the existing VM outcome tests with Kit code would check far
-   more than hand-written programs. It needs a switch that makes an ordinary run use the Kit JIT.
-3. **GC stress.** Either accept the gap, or let Kit code always allocate through the helper in a
-   test mode so that it can be loaded under stress.
+- Generic instantiations come before allocation and exceptions.
+- `KIT_JIT_KIT` makes the Kit JIT the tier 0 compiler of any run, so the existing tests check it
+  ([jit-porting.md](../internals/jit-porting.md#the-kit-jit-so-far)).
+- Kit code may be slower than C++ tier 0 at first.

@@ -204,6 +204,7 @@ std::string JitImpl::body_name(const FnBody& b) const {
 }
 
 void JitImpl::compile(const FnBody& b, int tier) {
+  if (tier == 0 && !options.kit_compiler.empty() && compile_with_kit(b)) return;
   build(b, tier, nullptr);
   install(b, tier);
 }

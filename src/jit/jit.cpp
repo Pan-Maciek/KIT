@@ -37,6 +37,11 @@ bool env_flag(const char* name, bool* out) {
 
 }  // namespace
 
+std::string JitOptions::default_kit_compiler() {
+  const char* path = std::getenv("KIT_JIT_KIT");
+  return path ? path : "";
+}
+
 JitOptions JitOptions::from_env() {
   JitOptions o;
   o.log = log::from_env().jit;
