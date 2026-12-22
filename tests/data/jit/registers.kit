@@ -22,6 +22,18 @@ fun many(a: Int, b: Int): Int {
     return a + b + c + d + e + f + g + h + i + j + k
 }
 
+// A register redefined when its old value is dead, with an operand that is in no register.
+fun redefined(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int): Int {
+    var t = a * 2
+    var sum = t
+    t = a + 1
+    sum += c + d + e + f + g
+    t = a + 2
+    sum += c + d + e + f + g
+    t = a + b
+    return sum + t
+}
+
 fun identity(x: Int): Int = x
 
 fun acrossCalls(a: Int): Int {
@@ -174,6 +186,7 @@ fun main() {
     var total = 0
     for (i in 0..<200) total = total * 31 + many(i, 100 - i) + acrossCalls(i) + compared(i, 50)
     println(total)
+    println(redefined(1, 100, 2, 3, 4, 5, 6))
     println(chain(3000))
     println("wrong divisions: ${divisions(2000)}")
     println(doubles(100))

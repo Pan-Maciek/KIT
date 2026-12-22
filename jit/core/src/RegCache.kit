@@ -192,6 +192,7 @@ internal fun destination(register: Int, other: Int): Gp64? {
     if (cache.storesAtOnce || cache.lastUse < 0) return null
     if (register == other) return null
     val k = take(register)
+    cache.until[k] = -1  // what it held is gone: it is not a dead value to take over for an operand
     return cacheRegister(k)
 }
 
