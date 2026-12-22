@@ -17,7 +17,11 @@ scoped class Assembler(
     var fixups: ScopedArray<Int>,  // fours: site, label id, offset it is relative to, byte count
     var fixupSize: Int,
     var refs: ScopedArray<Int>,  // fours: offset, kind, a, b
-    var refSize: Int
+    var refSize: Int,
+    /// Pad before a jump that would cross or end on a multiple of 32 bytes. Intel's processors since Skylake
+    /// do not keep such a jump in the decoded instruction cache (the "JCC erratum"), which can make a loop
+    /// half as fast again. Whoever places the code aligns it to 32 bytes.
+    var padsJumps: Boolean
 ) {
     internal fun byte(value: Int) {
         if (size == code.size) {
@@ -151,7 +155,7 @@ scoped class Assembler(
 /// An empty assembler in the caller's arena. Its storage grows as needed.
 fun newAssembler(): Assembler = Assembler(
     ScopedArray<UByte>(256), 0, ScopedArray<Int>(16), 0, ScopedArray<Int>(32), 0,
-    ScopedArray<Int>(32), 0
+    ScopedArray<Int>(32), 0, false
 )
 
 private fun grown(from: ScopedArray<Int>): ScopedArray<Int> {

@@ -28,6 +28,7 @@ fun compile(description: ReadOnlyArray<UByte>): Compilation {
         total++
         arena.scope {
             using val asm = newAssembler()
+            asm.padsJumps = true
             val body = compileBody(input, layout, unsupported)
             if (body != null) bodies.add(body)
         }

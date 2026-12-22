@@ -7,6 +7,7 @@
 
 #include "image/image.h"
 #include "jit/share/backend.h"
+#include "jit/share/code_memory.h"
 #include "jit/share/jit_internal.h"
 #include "jit/share/os.h"
 #include "runtime/log.h"
@@ -28,7 +29,7 @@ void JitImpl::link(Program& p) {
   const auto room = static_cast<int64_t>(table_bytes(p.table.size()));
   std::size_t next = 0;
   for (const CodeBlock& block : p.blocks) {
-    jit_backend::pad_code(p.code, 16);
+    jit_backend::pad_code(p.code, kCodeAlign);
     const std::size_t start = p.code.size();
     p.code.insert(p.code.end(), block.code.begin(), block.code.end());
     for (const TableRef& r : block.refs)

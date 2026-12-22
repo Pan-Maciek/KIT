@@ -3,8 +3,47 @@ package jit.x64
 /// x86 condition codes in their opcode order.
 enum Cond : UInt4 { o, no, b, ae, e, ne, be, a, s, ns, p, np, l, ge, le, g }
 
+/// The no-ops of one to six bytes, as one instruction each.
+context(asm: Assembler)
+fun nops(length: Int) {
+    var left = length
+    while (left > 0) {
+        val size = if (left > 6) 6 else left
+        if (size == 2 || size == 6) asm.byte(0x66)
+        when (size) {
+            1, 2 -> asm.byte(0x90)
+            else -> {
+                asm.byte(0x0F)
+                asm.byte(0x1F)
+                when (size) {
+                    3 -> asm.byte(0x00)
+                    4 -> {
+                        asm.byte(0x40)
+                        asm.byte(0x00)
+                    }
+                    else -> {
+                        asm.byte(0x44)
+                        asm.byte(0x00)
+                        asm.byte(0x00)
+                    }
+                }
+            }
+        }
+        left -= size
+    }
+}
+
+/// Keeps a jump of `length` bytes within 32, if the assembler pads jumps.
+context(asm: Assembler)
+private fun padJump(length: Int) {
+    if (!asm.padsJumps) return
+    val used = asm.size % 32
+    if (used + length >= 32) nops(32 - used)
+}
+
 context(asm: Assembler)
 fun jmp(target: Label) {
+    padJump(if (shortReaches(target)) 2 else 5)
     if (shortReaches(target)) {
         jmpShort(target)
     } else {
@@ -32,6 +71,7 @@ fun ret() {
 
 context(asm: Assembler)
 fun jcc(cond: Cond, target: Label) {
+    padJump(if (shortReaches(target)) 2 else 6)
     if (shortReaches(target)) {
         jccShort(cond, target)
     } else {

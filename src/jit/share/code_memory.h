@@ -12,6 +12,10 @@
 
 namespace kit {
 
+// Where every block of code starts: a multiple of this, as the Kit JIT keeps its jumps within such lines
+// (`Assembler.padsJumps`).
+inline constexpr std::size_t kCodeAlign = 32;
+
 class CodeMemory {
  public:
   CodeMemory() = default;
@@ -19,7 +23,7 @@ class CodeMemory {
   CodeMemory& operator=(const CodeMemory&) = delete;
   ~CodeMemory();
 
-  // Copies `code` to an address that runs it, 16-byte aligned. Null on failure.
+  // Copies `code` to an address that runs it, aligned to kCodeAlign. Null on failure.
   void* install(std::span<const uint8_t> code);
 
  private:

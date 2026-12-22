@@ -18,7 +18,7 @@ CodeMemory::~CodeMemory() {
 
 void* CodeMemory::install(std::span<const uint8_t> code) {
   const std::size_t page = jit_os::page_size();
-  const std::size_t room = round_up(std::max<std::size_t>(code.size(), 1), 16);
+  const std::size_t room = round_up(std::max<std::size_t>(code.size(), 1), kCodeAlign);
   if (room > static_cast<std::size_t>(end_ - next_)) {
     const std::size_t size = std::max(kChunk, round_up(room, page));
     void* base = jit_os::reserve_table(size);

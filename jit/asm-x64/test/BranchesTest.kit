@@ -167,3 +167,37 @@ fun stackAndMiscellaneous() {
         expect(a, "c3")
     }
 }
+
+@Test
+fun paddedJumpsStayWithinALine() {
+    Arena(1L shl 16).scope {
+        using val a = newAssembler()
+        a.padsJumps = true
+        // A jump that would end on the boundary moves past it, behind one no-op.
+        for (i in 0..<26) nop()
+        val next = a.label()
+        jcc(Cond.ne, next)
+        a.bind(next)
+        expect(a, "90 ".repeat(26) + "66 0f 1f 44 00 00 0f 85 00 00 00 00")
+
+        // One that fits stays, and a short one is measured as short.
+        for (i in 0..<25) nop()
+        val after = a.label()
+        jcc(Cond.ne, after)
+        a.bind(after)
+        expect(a, "90 ".repeat(25) + "0f 85 00 00 00 00")
+
+        val top = a.label()
+        a.bind(top)
+        for (i in 0..<29) nop()
+        jmp(top)
+        expect(a, "90 ".repeat(29) + "eb e1")
+
+        a.bind(a.label())
+        for (i in 0..<30) nop()
+        val far = a.label()
+        jmp(far)
+        a.bind(far)
+        expect(a, "90 ".repeat(30) + "66 90 e9 00 00 00 00")
+    }
+}
