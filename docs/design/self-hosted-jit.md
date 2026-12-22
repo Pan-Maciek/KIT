@@ -1,7 +1,8 @@
 # A JIT written in Kit
 
 Status: started ([what exists](../internals/jit-porting.md#the-kit-jit-so-far)); the rest is a design draft. Examples illustrate proposals, not accepted syntax. The
-[roadmap](../roadmap.md) owns priority.
+[roadmap](../roadmap.md) owns priority. A proposed order of work, with measurements and how AOT code and the JIT
+share the job, is in [the plan](jit-in-kit-plan.md).
 
 **Agreed direction.** Split the compiler into projects independently of the JIT.
 Write the assembler and JIT in Kit for the host architecture only. Keep the compiler

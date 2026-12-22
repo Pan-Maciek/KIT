@@ -166,7 +166,8 @@ Cross-cutting questions without a single owning doc. Per-design questions stay i
 
 ## Self-hosted JIT milestones
 
-After Designs #2 and #6, follow the [delivery plan](design/self-hosted-jit.md):
+After Designs #2 and #6, follow the [delivery plan](design/self-hosted-jit.md). A reordering based on
+measurements is [proposed](design/jit-in-kit-plan.md):
 
 1. Build the [Kit assembler](design/assembler.md) and baseline it against C++ using T0
    precompilation, covering the whole JIT including cold paths.
