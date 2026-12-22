@@ -919,10 +919,34 @@ one parameter. So `a.next = a.next?.next` compiles, but linking two parameters d
 neither does linking an object made in the braces with one from outside them or from a lambda
 nested inside them. A lambda cannot capture a `var` of a scoped class.
 
+#### Arrays in an arena
+
+`ScopedArray<T>` is an `Array<T>` that lives in an arena: the same indexing, `size`, `indices`, `for`
+loop and bounds checks. Its length is fixed when it is made.
+
+```kotlin
+scoped class Vertex(val id: Int, var edges: ScopedArray<Vertex?>)
+
+arena.scope {
+    val squares = ScopedArray<Int>(10) { i -> i * i }
+    val ring = ScopedArray<Vertex>(4) { i -> Vertex(i, ScopedArray<Vertex?>(1)) }
+    for (i in ring.indices) ring[i].edges[0] = ring[(i + 1) % ring.size]
+    val grid = ScopedArray<ScopedArray<Double>>(3) { i -> ScopedArray<Double>(3) }
+}
+```
+
+- `T` is a non-null number, `Boolean` or `Char`, a scoped class or another `ScopedArray`, the last two
+  nullable or not. It cannot hold references into the GC heap.
+- `ScopedArray<T>(n)` starts with zeros, `false` or `null`, so a non-null scoped element needs the
+  initializer form, `ScopedArray<T>(n) { i -> ... }`. The initializer must be written as a lambda there.
+- It is a scoped value like a scoped class object: it cannot leave its arena, a function can return one
+  it makes (see below), a class can have a field of it, and its elements follow the rule for links.
+- It is not an `Array<T>`: std functions on arrays do not take it, and it has no read-only views.
+
 #### Functions that allocate
 
-A function takes its caller's arena when an object it constructs leaves it: it is returned, or linked to a
-parameter's object. Constructing a class with links, or calling a function that takes the arena, does so too.
+A function takes its caller's arena when an object or `ScopedArray` it constructs leaves it: it is returned,
+or linked to a parameter's object. Constructing a class with links, or calling a function that takes the arena, does so too.
 Nothing is written for this.
 
 ```kotlin

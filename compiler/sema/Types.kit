@@ -71,12 +71,15 @@ sealed trait SemType {
     // A `scoped struct` (or `scoped struct?`): it stays in the frame that made it.
     final fun isScoped(): Boolean {
         val c = this
+        if (c is ArrayType) return c.scoped
         return c is StructType && c.cls.decl.scopedLoc != null
     }
 
-    // A `scoped class`, or `C?` of one: a StructType whose values are references to the object.
-    final fun isScopedClass(): Boolean {
+    // A reference to an object in an arena or frame, never traced: a `scoped class` or a `ScopedArray`, or `?` of
+    // one.
+    final fun isRegionRef(): Boolean {
         val c = this
+        if (c is ArrayType) return c.scoped
         return c is StructType && c.cls.decl.isReference
     }
 
@@ -84,8 +87,8 @@ sealed trait SemType {
     // (Type arguments are checked where generics are instantiated.)
     final fun embedsScoped(): Boolean {
         val c = this
-        if (c is StructType) return c.nullable && c.isScoped() && !c.isScopedClass()
-        if (c is ArrayType) return c.elem.isScoped() || c.elem.embedsScoped()
+        if (c is StructType) return c.nullable && c.isScoped() && !c.isRegionRef()
+        if (c is ArrayType) return !c.scoped && (c.elem.isScoped() || c.elem.embedsScoped())
         if (c is FuncType) {
             for (p in c.params) if (p.isScoped() || p.embedsScoped()) return true
             return c.ret.isScoped() || c.ret.embedsScoped()
@@ -131,10 +134,10 @@ sealed trait SemType {
 
     // Absence is not a null reference: `Int?`, `P?` of a struct, and `T?` of an unbounded T.
     final fun isValueOptional(): Boolean =
-        nullable && (isPrimitiveKind() || (kind == SemTypeKind.Struct && !isScopedClass()) || isOpaqueParam())
+        nullable && (isPrimitiveKind() || (kind == SemTypeKind.Struct && !isRegionRef()) || isOpaqueParam())
 
     final fun hasValue(): Boolean =
-        isPrimitiveKind() || isRef() || kind == SemTypeKind.Param || kind == SemTypeKind.Struct
+        isPrimitiveKind() || isRef() || kind == SemTypeKind.Param || kind == SemTypeKind.Struct || isRegionRef()
 
     // A struct value; `P?` is an optional one, not a struct.
     final fun isStruct(): Boolean = kind == SemTypeKind.Struct && !nullable
@@ -257,16 +260,20 @@ class StructType(val id: Int, val cls: ClassSym, val nullable: Boolean) : SemTyp
 
 // `Array<T>`, `ImmutableArray<T>` or `ReadOnlyArray<T>`: one object layout.
 // ReadOnly is the supertype of the other two; no object has it as its type.
-class ArrayType(val id: Int, val elem: SemType, val arrayKind: ArrayKind, val nullable: Boolean)
+// `scoped`: `ScopedArray<T>`, mutable like `Array`, with its elements in an arena.
+class ArrayType(val id: Int, val elem: SemType, val arrayKind: ArrayKind, val nullable: Boolean, val scoped: Boolean)
     : SemType {
     val kind: SemTypeKind = SemTypeKind.Array
     override operator fun equals(other: SemType): Boolean =
-        other is ArrayType && elem === other.elem && arrayKind == other.arrayKind && nullable == other.nullable
-    override fun hashCode(): ULong = (elem.hashCode() * 31uL + arrayKind.ordinal.toULong()) * 31uL + (if (nullable) 3uL else 2uL)
+        other is ArrayType && elem === other.elem && arrayKind == other.arrayKind && nullable == other.nullable &&
+            scoped == other.scoped
+    override fun hashCode(): ULong = (elem.hashCode() * 31uL + arrayKind.ordinal.toULong()) * 31uL + (if (nullable) 3uL else 2uL) + (if (scoped) 7uL else 0uL)
 
-    override fun isRef(): Boolean = true
+    override fun isRef(): Boolean = !scoped
 
-    override fun baseName(): String = "${arrayKind.typeName}<${elem.name()}>"
+    override fun baseName(): String = "${typeName()}<${elem.name()}>"
+
+    fun typeName(): String = if (scoped) "ScopedArray" else arrayKind.typeName
 }
 
 // `errors`: the error type of `(P) -> E!R`, null if the function cannot fail.

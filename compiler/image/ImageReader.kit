@@ -419,10 +419,11 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                     corrupt("types: target of type $i is not an earlier type")
                 }
                 val e = types[elemIdx.toInt()]
-                if (!isIrNonNullStruct(e)) {
+                // A target array is encoded like any array type, which decodes as a ref.
+                if (!isIrNonNullStruct(e) && !(isIrArray(e) && !e.isNullable())) {
                     corrupt("types: invalid ptr target in type $i")
                 }
-                types.add(IrPtrType(e, nullable))
+                types.add(IrPtrType(irUnwrapRef(e), nullable))
                 continue
             }
             if (tag == TypeTag.Param.code) {

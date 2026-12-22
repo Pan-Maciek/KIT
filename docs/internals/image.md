@@ -102,7 +102,7 @@ stored as is (string literals are checked for UTF-8 by the verifier).
 | 24 | `byref<E>` | `type` element, an *earlier* entry |
 | 25 | `ref<fn<(P...) -> !R>>`, a fallible function type | as 20 |
 | 26 | `iN` / `uN`, a constrained integer ([IR](ir.md#constrained-integers)) | `u8 width` (1..63, not 8, 16 or 32), `u8 signed` (0 or 1) |
-| 27 | `ptr<struct<S>>` | `type` element, an *earlier* struct entry |
+| 27 | `ptr<struct<S>>`, `ptr<Array<E>>` | `type` element, an *earlier* non-null struct or array entry |
 
 Bit 7 (`0x80`) of a ref tag (6, 16, 17, 18, 20, 25), of tag 27 or of tag 19 marks the type nullable (`ref?`,
 `ref<Node?>`, `ref<String?>`, `ref<Array<E>?>`, `ref<fn<...>?>`, `T?`); without it the type is non-null.

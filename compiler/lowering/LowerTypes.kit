@@ -18,7 +18,8 @@ private fun computeIrType(t: SemType): IrType =
         t.kind == SemTypeKind.Null -> IrRefType(null, true)
         t is ParamType -> IrParamType(t.tp.irIndex, t.nullable)
         t.isRef() -> IrRefType(irInnerType(t), false)
-        t is StructType -> if (t.isScopedClass()) IrPtrType(IrStructType.of(classIrRef(t.cls), false), t.nullable)
+        t is ArrayType -> IrPtrType(IrArrayType(t.arrayKind, irElemType(t), false), t.nullable)  // a `ScopedArray`
+        t is StructType -> if (t.isRegionRef()) IrPtrType(IrStructType.of(classIrRef(t.cls), false), t.nullable)
             else irInnerType(t)
         else -> IrPrim.Void
     }
@@ -67,6 +68,9 @@ fun irTypeArgsValue(args: ArrayList<SemType>): ArrayList<IrType> {
     return out
 }
 
+// A `ScopedArray` holds its references to the arena as pointers.
+private fun irElemType(t: ArrayType): IrType = if (t.elem.isRegionRef()) irTypeOf(t.elem) else irInnerType(t.elem)
+
 // Nullability shows as `?` on the name.
 fun irInnerType(t: SemType): IrType {
     if (t.kind == SemTypeKind.Null) return IrRefType(null, true)
@@ -75,7 +79,7 @@ fun irInnerType(t: SemType): IrType {
         is ClassType -> IrNamed.of(classIrRef(t.cls), flag)
         is ParamType -> IrParamType(t.tp.irIndex, flag)
         is StructType -> IrStructType.of(classIrRef(t.cls), flag)
-        is ArrayType -> IrArrayType(t.arrayKind, irInnerType(t.elem), flag)
+        is ArrayType -> IrArrayType(t.arrayKind, irElemType(t), flag)
         is FuncType -> {
             val params = ArrayList<IrType>()
             for (p in t.params) params.add(irRegTypeIn(p))

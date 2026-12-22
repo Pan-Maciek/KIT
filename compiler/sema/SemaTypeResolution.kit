@@ -76,17 +76,31 @@ class TypeResolution(val checker: Checker) {
         return out
     }
 
+    // A written element type of a `ScopedArray`.
+    fun resolveElementType(tn: TypeNode): SemType {
+        val t = resolveAnyType(tn)
+        return if (t.isError() || scopedElement(t, tn.loc)) t else tc.errorT
+    }
+
+    // What a `ScopedArray` may hold: the collector does not scan an arena.
+    fun scopedElement(elem: SemType, loc: SourceLoc): Boolean {
+        if (elem.isRegionRef() || (elem.isPrimitiveKind() && !elem.nullable)) return true
+        checker.error(loc, "a 'ScopedArray' cannot hold ${elem.name()}: only numbers, 'Boolean', 'Char', " +
+            "scoped classes and other 'ScopedArray's")
+        return false
+    }
+
     // The type of a parameter or a local, which a scoped struct may be.
     fun resolveValueType(tn: TypeNode): SemType {
         val t = resolveAnyType(tn)
-        if (t.isScoped() && (!t.nullable || t.isScopedClass())) return t
+        if (t.isScoped() && (!t.nullable || t.isRegionRef())) return t
         return rejectScoped(t, tn.loc)
     }
 
     // The type of a `scoped class` field, which may also be a link to a scoped class object.
     fun resolveLinkType(tn: TypeNode): SemType {
         val t = resolveAnyType(tn)
-        return if (t.isScopedClass()) t else rejectScoped(t, tn.loc)
+        return if (t.isRegionRef()) t else rejectScoped(t, tn.loc)
     }
 
     // Every other written type: a field, result, global, type argument, element and so on.
@@ -338,7 +352,8 @@ class TypeResolution(val checker: Checker) {
             checker.analysis?.typeUse(tn, Span.empty())
             return tc.widthType(width, n.startsWith("U"), false)
         }
-        val arrayKind = arrayKindByName(n)
+        val scopedArray = n == "ScopedArray"
+        val arrayKind = if (scopedArray) ArrayKind.Mutable else arrayKindByName(n)
         if (arrayKind != null) {
             checker.analysis?.typeUse(tn, Span.empty())
             if (tn.args.size() != 1) {
@@ -346,13 +361,14 @@ class TypeResolution(val checker: Checker) {
                 return tc.errorT
             }
             val a0 = tn.args[0]
-            val elem = resolveType(a0)
+            val elem = if (scopedArray) resolveAnyType(a0) else resolveType(a0)
             if (elem.isError()) return elem
+            if (scopedArray && !scopedElement(elem, a0.loc)) return tc.errorT
             if (elem.isUnit() || elem.isNothing() || mentionsWidth(elem)) {
                 checker.error(a0.loc, "arrays of ${elem.name()} are not supported")
                 return tc.errorT
             }
-            return tc.arrayOfKind(elem, arrayKind)
+            return if (scopedArray) tc.scopedArrayOf(elem) else tc.arrayOfKind(elem, arrayKind)
         }
         val nk = checker.packages.topKey(n, tn.loc)
         val nkSym = SymbolTable.find(nk)

@@ -94,9 +94,11 @@ class BodyScopes(private val reporter: ErrorReporter) {
                     lam.captures.add(v)
                     if (v.isScopedParam)
                         reporter.error(v.loc, "a lambda cannot capture the 'scoped' parameter '${v.name}'")
-                    else if (v.type.isScopedClass() && !v.isVal)
-                        reporter.error(v.loc, "a lambda cannot capture the 'var' '${v.name}' of a scoped class")
-                    else if (v.type.isScopedClass() || v.name == kArenaVar) {
+                    else if (v.type.isRegionRef() && !v.isVal) {
+                        val what = if (v.type is ArrayType) "holding a 'ScopedArray'" else "of a scoped class"
+                        reporter.error(v.loc, "a lambda cannot capture the 'var' '${v.name}' $what")
+                    }
+                    else if (v.type.isRegionRef() || v.name == kArenaVar) {
                         lam.scopedCapture = v.name
                         scopedLambdas.add(lam)
                     } else if (v.type.isScoped())

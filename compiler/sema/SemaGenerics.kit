@@ -287,7 +287,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
             is ArrayType -> {
                 val e = subst(t.elem, ps, args, loc)
                 if (e === t.elem) return t
-                val r = tc.arrayOfKind(e, t.arrayKind)
+                val r = if (t.scoped) tc.scopedArrayOf(e) else tc.arrayOfKind(e, t.arrayKind)
                 return if (t.nullable) tc.nullable(r) else r
             }
             is ClassType -> {

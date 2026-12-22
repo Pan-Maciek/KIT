@@ -96,7 +96,7 @@ class StmtChecker(val body: BodyChecker) {
             body.checkExpr(rv, ret)
             r.mutates = rv.mutates
             if (!checker.errorChecks.checkErrorReturn(body, rv, ret)) body.require(rv, ret)
-            if (ret.isScopedClass()) body.regions.result(rv, r.loc)
+            if (ret.isRegionRef()) body.regions.result(rv, r.loc)
         } else if (!ret.isUnit() && !ret.isError()) {
             checker.error(r.loc, "this function must return a value of type ${ret.name()}")
         }
@@ -146,7 +146,7 @@ class StmtChecker(val body: BodyChecker) {
             body.inferDeclType(t, v.loc, "the type of", v.name)
         }
         val sym = checker.newVar(v.name, varType, v.isVal, v.loc)
-        if (varType.isScopedClass()) body.regions.declare(sym, v.init)
+        if (varType.isRegionRef()) body.regions.declare(sym, v.init)
         if (v.isRef && !varType.isError()) {
             val packed = packedFieldOf(v.init)
             if (packed != null) checker.error(startOf(v.init), "cannot take a ref to packed field '${packed.name}'")
@@ -164,7 +164,7 @@ class StmtChecker(val body: BodyChecker) {
                 checker.error(v.loc, "this scope already provides ${varType.name()}")
         }
         scopes.declareLocal(sym)
-        if (!sym.boxed && varType.nullable && !t.nullable && (t.isRef() || t.isPrimitiveKind() || t.isParam() ||
+        if (!sym.boxed && varType.nullable && !t.nullable && (t.isRef() || t.isRegionRef() || t.isPrimitiveKind() || t.isParam() ||
             t.isStruct())) scopes.fnState().facts[sym] = tc.nonNull(varType)
     }
 
@@ -234,7 +234,7 @@ class StmtChecker(val body: BodyChecker) {
         }
         val vt = f.varType
         if (vt != null) {
-            val declared = checker.typeRes.resolveType(vt)
+            val declared = checker.typeRes.resolveValueType(vt)
             if (body.binaryRules.poisonedPair(declared, elem) == null && declared !== elem) {
                 checker.error(vt.loc, "loop variable type ${declared.name()} does not match ${elem.name()}")
             }
@@ -245,6 +245,8 @@ class StmtChecker(val body: BodyChecker) {
         val sym = checker.newVar(f.varName, elem, true, f.varLoc)
         f.sym = sym
         scopes.declareLocal(sym)
+        // An element is in the region of its array.
+        if (elem.isRegionRef()) body.regions.declare(sym, iter)
         scopes.fnState().loops.add(LoopInfo())
         body.branches.checkBody(f.body, null, false)
         scopes.fnState().loops.pop()

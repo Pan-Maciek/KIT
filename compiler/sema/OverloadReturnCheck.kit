@@ -74,7 +74,7 @@ class OverloadReturnCheck(val checker: Checker, val overloads: OverloadResolutio
         if (t === hole) return "_"
         val mark = if (t.nullable) "?" else ""
         if (t is ParamType) return "${t.tp.name}$mark"
-        if (t is ArrayType) return "${t.arrayKind.typeName}<${shapeText(t.elem, hole)}>$mark"
+        if (t is ArrayType) return "${t.typeName()}<${shapeText(t.elem, hole)}>$mark"
         if (t is ClassType && !t.cls.typeArgs.isEmpty()) {
             val sb = StringBuilder()
             sb.append(t.cls.decl.name)

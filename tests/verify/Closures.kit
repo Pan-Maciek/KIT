@@ -44,6 +44,9 @@ fun runClosures(s: Suite) {
     linkWithinARegion(s)
     linkAcrossRegions(s)
     linkToAFrameObject(s)
+    arenaArrayFromAddress(s)
+    arenaArrayElementsInOneRegion(s)
+    arenaArrayOfReferences(s)
     linkedStructInARegister(s)
     linkByByref(s)
     pointerArray(s)
@@ -574,6 +577,40 @@ private fun pointerFromAddress(s: Suite) {
     e.add(IrUnary("p", irOpInfo("ptr.from"), "a"))
     e.add(retVoid())
     s.rejects("closures.pointerFromAddress", "Arena::reserve", m)
+}
+
+private fun arenaArrayFromAddress(s: Suite) {
+    val m = IrModule()
+    val e = addBlock(addFun(m, "f", "void", "a:i64", "p:ptr<Array<i32>>"), "entry")
+    e.add(IrUnary("p", irOpInfo("ptr.from"), "a"))
+    e.add(retVoid())
+    s.rejects("closures.arenaArrayFromAddress", "Arena::reserveArray", m)
+}
+
+// An element of an arena array is a link: it is in one region with its array, or the caller sees to it.
+private fun arenaArrayElementsInOneRegion(s: Suite) {
+    val m = IrModule()
+    clStructN(m)
+    val f = addFun(m, "f", "void", "a:ptr<Array<ptr<struct<N>>?>>; b:ptr<struct<N>>", "x:ptr<struct<N>>?")
+    val e = addBlock(f, "entry")
+    e.add(IrStore(irOpInfo("array.store.ref"), "a", IrOperand.imm(IrIntImm(0L)), "b"))
+    e.add(IrBinary("x", irOpInfo("array.load.ref"), "a", IrOperand.imm(IrIntImm(0L))))
+    e.add(retVoid())
+    s.accepts("closures.arenaArrayElementAsksItsCaller", m)
+
+    val g = clCapFun(m, "g", "void", "env:ref; a:ptr<Array<ptr<struct<N>>?>>", "c:ptr<struct<N>>", "ptr<struct<N>>")
+    val entry = addBlock(g, "entry")
+    entry.add(IrClosureCap("c", "env", 0))
+    entry.add(IrStore(irOpInfo("array.store.ref"), "a", IrOperand.imm(IrIntImm(0L)), "c"))
+    entry.add(retVoid())
+    s.rejects("closures.arenaArrayElementAcrossRegions", "different regions", m)
+}
+
+private fun arenaArrayOfReferences(s: Suite) {
+    val m = IrModule()
+    val e = addBlock(addFun(m, "f", "void", "a:ptr<Array<String>>", ""), "entry")
+    e.add(retVoid())
+    s.rejects("closures.arenaArrayOfReferences", "not of numbers or pointers", m)
 }
 
 private fun structsViewOverImmutable(s: Suite) {

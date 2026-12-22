@@ -29,7 +29,7 @@ class AssignChecker(val body: BodyChecker) {
     // including a local smart-cast from a box (`Any`, `ValueType`, `T`): its
     // slot holds a reference, and the struct read from it is a temporary.
     internal fun isMutablePlace(e: Expr): Boolean {
-        if (e.type.isScopedClass()) return true  // a reference: writes reach the object however it is held
+        if (e.type.isRegionRef()) return true  // a reference: writes reach the object however it is held
         val d = e.desugared
         if (d != null) return isMutablePlace(d)
         if (e is NameExpr) {
@@ -382,6 +382,7 @@ class AssignChecker(val body: BodyChecker) {
     // An assignment of a scoped class reference: to a local, or through a link.
     private fun noteLink(goal: Expr, local: VarSym?, a: AssignStmt) {
         if (local != null) body.regions.assign(local, a.value)
+        else if (goal is IndexExpr) body.regions.store(goal.target, a.value, a.loc)
         else if (goal is MemberExpr) body.regions.store(goal.receiver, a.value, a.loc)
         else if (goal is NameExpr && goal.prop != null) {
             val self = scopes.fnState().fn?.thisVar
@@ -411,11 +412,11 @@ class AssignChecker(val body: BodyChecker) {
         }
         val goal = a.target
         if (op != null && vt != null && !vt.isError() && !t.isError() && goal is IndexExpr) finishStore(goal, vt)
-        if (op == null && vt != null && vt.isScopedClass()) noteLink(goal, target.v, a)
+        if (op == null && vt != null && vt.isRegionRef()) noteLink(goal, target.v, a)
         val tv = target.v
         if (tv != null) {
             scopes.fnState().facts.erase(tv)
-            if (!tv.boxed && tv.type.nullable && !t.nullable && (t.isRef() || t.isPrimitiveKind() || t.isParam() ||
+            if (!tv.boxed && tv.type.nullable && !t.nullable && (t.isRef() || t.isRegionRef() || t.isPrimitiveKind() || t.isParam() ||
                 t.isStruct())) scopes.fnState().facts[tv] = tc.nonNull(tv.type)
         }
         return (vt != null && vt.isNothing()) || t.isNothing()

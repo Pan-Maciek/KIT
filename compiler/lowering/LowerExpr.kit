@@ -109,7 +109,7 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             lowerer.calls.emitCall(prog.stringPlusFn!!, dst, regs)
             return
         }
-        if (b.op.isEquality() && (b.lhs.type.isScopedClass() || b.rhs.type.isScopedClass())) {
+        if (b.op.isEquality() && (b.lhs.type.isRegionRef() || b.rhs.type.isRegionRef())) {
             val a = lowerer.lowerLhs(b.lhs, b.rhs)
             val negate = b.op == BinaryOp.Ne || b.op == BinaryOp.NotIdentical
             genEqualTo(a, b.lhs.type, b.rhs, null, negate, out.need(dst, b.type))
@@ -156,8 +156,8 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
             lowerer.gen(rhs, "")
             return
         }
-        if (at.isScopedClass() || rhs.type.isScopedClass()) {  // identity
-            val pointee = irTypeOf(prog.types.nullable(if (at.isScopedClass()) at else rhs.type))
+        if (at.isRegionRef() || rhs.type.isRegionRef()) {  // identity
+            val pointee = irTypeOf(prog.types.nullable(if (at.isRegionRef()) at else rhs.type))
             val r = lowerer.lower(rhs, pointee)
             if (a.isEmpty()) return  // `a` has no value: nothing to compare
             out.eBinary(if (negate) irOp(Opcode.Ne, TypeKind.Ref) else irOp(Opcode.Eq, TypeKind.Ref), d,

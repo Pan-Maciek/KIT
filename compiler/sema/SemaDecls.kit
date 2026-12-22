@@ -588,7 +588,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                     checker.error(param.typeNode.loc, "parameters of type ${t.name()} are not supported")
                     t = tc.errorT
                 }
-                if (t.isScopedClass()) {
+                if (t.isRegionRef()) {
                     if (!decl.typeParams.isEmpty())
                         checker.error(param.typeNode.loc, "a generic scoped class cannot link to another yet")
                     c.structHasLinks = true

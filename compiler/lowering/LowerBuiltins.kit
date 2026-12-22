@@ -34,6 +34,43 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
         if (!direct) out.eMov(d, frozen)
     }
 
+    // `ScopedArray<T>(n)`: the bytes are reserved in the arena, zeroed. The verifier wants exactly this `const`,
+    // `call`, `ptr.from` sequence.
+    private fun emitArenaArray(c: CallExpr, t: ArrayType, len: String): String {
+        val arena = c.arena!!
+        val arenaReg = lowerer.lookupVar(arena)
+        val reserve = (prog.types.nonNull(arena.type) as ClassType).cls.methodNamed("reserveArray")!!
+        val elemSize = if (t.elem.isRegionRef()) 8 else t.elem.storageBytes()
+        val size = out.temp(IrPrim.I32)
+        val address = out.temp(IrPrim.I64)
+        val arr = out.temp(irTypeOf(prog.types.nonNull(t)))
+        val args = IrArgs.of(arenaReg, len)
+        args.add(size)
+        out.emit(IrConst(size, irOp(Opcode.ConstI32), IrIntImm(elemSize.toLong())))
+        out.emit(IrCall(address, irOp(Opcode.Call), irCallTarget(reserve), args)
+            .withSite(out.site()))
+        out.eUnary(irOp(Opcode.PtrFrom), arr, address)
+        return arr
+    }
+
+    // `ScopedArray<T>(n) { i -> ... }`: the lambda body runs in place for each index.
+    private fun emitScopedArrayInit(c: CallExpr, t: ArrayType, dst: String) {
+        val elem = t.elem
+        val init = c.args[1] as LambdaExpr
+        val arr = emitArenaArray(c, t, lowerer.lower(c.args[0]))
+        val len = out.temp(IrPrim.I32)
+        out.eUnary(irOp(Opcode.ArrayLen), len, arr)
+        val i = out.temp(IrPrim.I32)
+        out.countedLoop("arrinit", "arrbody", "arrend", len, i) { idx ->
+            val v = lowerer.objects.lowerInPlace(init, idx, elem)
+            if (!v.isEmpty() && out.isOpen()) {
+                out.emit(IrStore(irStorageOp(Opcode.ArrayStore, elem), arr, IrOperand.reg(idx),
+                    out.coerce(v, irTypeOf(elem))))
+            }
+        }
+        if (!dst.isEmpty()) out.eMov(dst, arr)
+    }
+
     // A fresh mutable array with the elements of `src`.
     private fun emitArrayCopy(src: String, elem: SemType): String {
         val len = out.temp(IrPrim.I32)
@@ -397,6 +434,10 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                 val n = lowerer.lower(c.args[0])
                 val t = c.type as ArrayType
                 val d = out.need(dst, c.type)
+                if (t.scoped) {
+                    out.eMov(d, emitArenaArray(c, t, n))
+                    return
+                }
                 // array.new needs a mutable array register: `dst` may be an
                 // `Any` or read-only one, and ImmutableArray<T>(n) freezes.
                 val mutableIr = IrRefType.array(irInnerType(t.elem), ArrayKind.Mutable)
@@ -408,6 +449,11 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                 else if (!direct) out.eMov(d, arr)
             }
             Builtin.ArrayInit -> {
+                val array = c.type as ArrayType
+                if (array.scoped) {
+                    emitScopedArrayInit(c, array, dst)
+                    return
+                }
                 val n = lowerer.lowerLhs(c.args[0], c.args[1])
                 var fnReg = out.asNonNull(lowerer.lower(c.args[1]))
                 if (out.isVar(fnReg)) {

@@ -16,7 +16,7 @@ class StructLayout(private val tc: TypeContext, private val reporter: ErrorRepor
 
     // The bytes a struct field of type `t` takes.
     private fun storedSize(t: SemType): Int = when {
-        t.isScopedClass() -> 8
+        t.isRegionRef() -> 8
         t is StructType -> if (t.nullable) optStructSize(t.cls) else t.cls.structSize
         t.isValueOptional() -> 2 * fieldSize(tc.nonNull(t))
         isRefField(t) -> 8
@@ -73,7 +73,7 @@ class StructLayout(private val tc: TypeContext, private val reporter: ErrorRepor
             val t = p.type!!
             var size = fieldSize(t)
             var fieldAlign = size
-            if (t.isScopedClass()) {  // a link: one untraced word
+            if (t.isRegionRef()) {  // a link: one untraced word
                 size = 8
                 fieldAlign = 8
                 if (!t.nullable) zeroValid = false

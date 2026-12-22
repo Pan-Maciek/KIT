@@ -254,8 +254,8 @@ class MemberCallChecker(val body: BodyChecker) {
             return finishMemberCall(m, rt, t)
         }
 
-        if (base is ArrayType && !rt.isError() && isArrayMethod(n)) return checkArrayMethod(m, rt, base)
-        if (base is ArrayType && !rt.isError() && n == "asRef") return checkStructView(m, rt, base)
+        if (base is ArrayType && !base.scoped && !rt.isError() && isArrayMethod(n)) return checkArrayMethod(m, rt, base)
+        if (base is ArrayType && !base.scoped && !rt.isError() && n == "asRef") return checkStructView(m, rt, base)
 
         // Built-in primitive methods
         val isShift = n == "shl" || n == "shr" || n == "ushr"

@@ -275,7 +275,7 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
 
     // The value of the lambda body with its parameter bound to register `i`, evaluated where it is. Empty if the
     // body never completes (it throws or returns), which ends the block and leaves no value to store.
-    private fun lowerInPlace(lam: LambdaExpr, i: String, elem: SemType): String {
+    internal fun lowerInPlace(lam: LambdaExpr, i: String, elem: SemType): String {
         val valR = out.temp(irTypeOf(elem))
         val mark = out.mark()
         lowerer.bindVar(lam.paramSyms[0], i)

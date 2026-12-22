@@ -16,7 +16,7 @@ class BinaryOpTypeRules(val checker: Checker) {
         if (p != null) return p
 
         // Two objects of a scoped class compare by identity.
-        if (b.op.isEquality() && (lt.isScopedClass() || rt.isScopedClass()) &&
+        if (b.op.isEquality() && (lt.isRegionRef() || rt.isRegionRef()) &&
             (lt.isKind(SemTypeKind.Null) || rt.isKind(SemTypeKind.Null) || tc.nonNull(lt) === tc.nonNull(rt))) {
             return tc.boolT
         }

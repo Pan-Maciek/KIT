@@ -24,7 +24,7 @@ internal trait TypeMatcher {
     // Only the outermost argument of an overload candidate permits an array
     // view or a function adaptation. Nested matches start fresh through match().
     final fun matchShape(pattern: SemType, actual: SemType, adapt: Boolean): Boolean = when (pattern) {
-        is ArrayType -> actual is ArrayType &&
+        is ArrayType -> actual is ArrayType && pattern.scoped == actual.scoped &&
             (pattern.arrayKind == actual.arrayKind || (adapt && pattern.arrayKind == ArrayKind.ReadOnly)) &&
             match(pattern.elem, actual.elem)
         is FuncType -> actual is FuncType && pattern.params.size() == actual.params.size() &&

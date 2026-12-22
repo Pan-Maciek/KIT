@@ -76,10 +76,10 @@ class CallChecker(val body: BodyChecker) {
             else if (call is MemberCallExpr) call.contextArgs = context
         }
         val ret = if (fn.isCtor) fn.ret!! else body.ensureReturnType(fn, loc)
-        if (fn.isCtor && call is CallExpr && ret.isScopedClass()) {
+        if (fn.isCtor && call is CallExpr && ret.isRegionRef()) {
             body.regions.construct(call, fn.owner!!, loc)
             for (i in 0..<args.size()) {
-                if (i < fn.params.size() && fn.params[i].type.isScopedClass()) body.regions.store(call, args[i], loc)
+                if (i < fn.params.size() && fn.params[i].type.isRegionRef()) body.regions.store(call, args[i], loc)
             }
         } else if (!fn.isCtor && fn.decl != null) recordRegionCall(call, loc, args, fn)
         return finishResolvedCall(res, ret, safe, loc)

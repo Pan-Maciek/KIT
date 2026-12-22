@@ -207,7 +207,12 @@ void BodyCompiler::array_store(const Instr& in) {
   const ArrayShape shape = array_shape(in);
   Gp arr = array_elem(in, shape.len_off, true);
   Gp val = get_reg(in.c, in.a);
-  store_scalar(arr, elem_ptr(arr, in, storage_kind(in), shape.data_off), val, storage_kind(in));
+  const Mem at = elem_ptr(arr, in, storage_kind(in), shape.data_off);
+  if (reg_type(in.a).is_ptr() && storage_kind(in) == TypeKind::Ref) {  // not a heap object: no barrier
+    a_.mov(at.clone_resized(8), val);
+    return;
+  }
+  store_scalar(arr, at, val, storage_kind(in));
 }
 
 void BodyCompiler::emit_new(const Instr& in) {

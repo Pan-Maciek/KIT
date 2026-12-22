@@ -621,3 +621,9 @@ and a failing leaf call is repeated through it to report the error. `kit.rt.arra
 Inference and diagnostics are `compiler/sema/SemaRegions.kit`, which also adds the hidden `$arena` parameter
 and passes it at calls. The same rules on IR are `compiler/verify/VerifyLinks.kit`. Construction lowering is
 `constructInArena` in `compiler/lowering/LowerCalls.kit`.
+
+`ScopedArray<T>` is an `ArrayType` with `scoped` set (`compiler/sema/Types.kit`); `isRegionRef()` covers it
+and scoped classes. Construction is checked in `SemaBuiltinCalls.kit` and lowered by `emitArenaArray` in
+`compiler/lowering/LowerBuiltins.kit` through `Arena.reserveArray` (`std/kit/memory/Arena.kit`). Array
+instructions accept `ptr<Array<E>>` in the verifier (`irArenaArray` in `compiler/ir/IrTypeOps.kit`) and the
+JIT (`Type::element` in `src/ir/type.cpp`).

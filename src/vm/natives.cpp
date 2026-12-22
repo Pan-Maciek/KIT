@@ -461,6 +461,15 @@ std::expected<Value, std::string> rt_native_address(NativeContext& ctx, std::spa
   return Value::of_i64(reinterpret_cast<int64_t>(bytes.data()));
 }
 
+// `Arena.reserveArray`: zeroes an array in an arena and stores its length, at the offsets of a heap array.
+std::expected<Value, std::string> rt_native_init_array(NativeContext&, std::span<const Value> args) {
+  auto* at = reinterpret_cast<std::byte*>(args[0].as_i64());
+  std::memset(at, 0, static_cast<std::size_t>(args[2].as_i64()));
+  const int32_t length = args[1].as_i32();
+  std::memcpy(at + kObjectHeaderSize, &length, sizeof(length));
+  return Value{Type::void_(), 0};
+}
+
 std::expected<Value, std::string> rt_native_size(NativeContext& ctx, std::span<const Value> args) {
   auto bytes = ctx.heap.native_bytes(reinterpret_cast<NativeBufferObject*>(args[0].bits));
   return Value::of_i64(bytes.data() ? static_cast<int64_t>(bytes.size()) : -1);
@@ -981,6 +990,8 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
   out.emplace("kit.rt.nativeAllocate", NativeEntry{{Type::i64()}, buffer, rt_native_allocate});
   out.emplace("kit.rt.nativeMap", NativeEntry{{Type::i64()}, buffer, rt_native_map});
   out.emplace("kit.rt.nativeAddress", NativeEntry{{buffer}, Type::i64(), rt_native_address});
+  out.emplace("kit.rt.nativeInitArray",
+              NativeEntry{{Type::i64(), Type::i32(), Type::i64()}, Type::void_(), rt_native_init_array});
   out.emplace("kit.rt.nativeSize", NativeEntry{{buffer}, Type::i64(), rt_native_size});
   out.emplace("kit.rt.nativeClose", NativeEntry{{buffer}, Type::void_(), rt_native_close});
   out.emplace("kit.rt.nativeGet", NativeEntry{{buffer, Type::i64()}, Type::u8(), rt_native_byte});

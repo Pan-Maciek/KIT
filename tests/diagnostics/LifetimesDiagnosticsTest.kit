@@ -165,6 +165,24 @@ fun arenaAllocationForTheCaller() {
 }
 
 @Test
+fun scopedArraysStayInTheirRegion() {
+    rejectsLink("fun main() { val a = ScopedArray<Int>(1) }", "can only be constructed inside 'Arena.scope'")
+    rejectsLink("fun main() { val ar = Arena(64L)\n ar.scope { val a = ScopedArray<String>(1) { i -> \"\" } } }",
+        "a 'ScopedArray' cannot hold String")
+    rejectsLink("fun main() { val ar = Arena(64L)\n ar.scope { val a = ScopedArray<N>(1) } }",
+        "needs an initializer lambda")
+    rejectsLink("fun main() { val ar = Arena(64L)\n ar.scope { val a = ScopedArray<N?>(1)\n " +
+        "ar.scope { a[0] = N(1, null) } } }", kRegions)
+    rejectsLink("fun main() { val ar = Arena(64L)\n ar.scope { var a = ScopedArray<Int>(1)\n " +
+        "run { a = ScopedArray<Int>(2) } } }", "a lambda cannot capture the 'var' 'a' holding a 'ScopedArray'")
+    rejectsLink("fun main() { val ar = Arena(64L)\n ar.scope { val a = ScopedArray<Int>(1)\n val x: Any = a } }",
+        "cannot be converted to Any")
+    assertThat(compiles(kLinks + "fun make(n: Int): ScopedArray<N?> = ScopedArray<N?>(n)\n" +
+        "fun main() { val ar = Arena(256L)\n ar.scope { val a = make(2)\n a[0] = N(1, a[1])\n " +
+        "println(a[0]?.v) } }")).isTrue()
+}
+
+@Test
 fun linkedClassesNeedAnArena() {
     rejectsLink("fun main() { val n = N(1, null) }", "'N' has links: it can only be constructed inside 'Arena.scope'")
     rejectsLink("scoped class C(var x: Int)\nscoped class H(var c: C)\n" +

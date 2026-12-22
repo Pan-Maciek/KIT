@@ -177,7 +177,16 @@ private fun wfOtherError(vc: VerifyContext, t: IrType): String? {
     }
     if (t is IrPtrType) {
         val elem = t.elem
-        if (elem !is IrStructType || elem.nullable) return "points at a type that is not a struct"
+        if (elem is IrArrayType) {
+            // Arena memory is not traced, so no references.
+            val e = elem.elem
+            if (e is IrPtrType) return wfError(vc, e)
+            if (elem.kind != ArrayKind.Mutable || e !is IrNamed || e.nullable || !isIrPrimitiveName(e.base)) {
+                return "points at an array that is not of numbers or pointers"
+            }
+            return null
+        }
+        if (elem !is IrStructType || elem.nullable) return "points at a type that is not a struct or an array"
         return structWfError(vc, elem)
     }
     if (isIrArray(t)) {

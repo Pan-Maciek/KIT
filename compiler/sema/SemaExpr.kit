@@ -268,7 +268,7 @@ class ExprChecker(val body: BodyChecker) {
         }
         val afterLhs = scopes.fnState().facts.copy()
         val hint = if (expected != null) expected
-            else if (lt.isRef() || lt.isPrimitiveKind() || lt.kind == SemTypeKind.Struct) tc.nonNull(lt) else null
+            else if (lt.isRef() || lt.isRegionRef() || lt.isPrimitiveKind() || lt.kind == SemTypeKind.Struct) tc.nonNull(lt) else null
         val rt = body.checkExpr(e.rhs, hint)
         e.mutates = e.lhs.mutates || e.rhs.mutates
         if (rt.isNothing()) {
@@ -607,7 +607,7 @@ class ExprChecker(val body: BodyChecker) {
         if (base.isKind(SemTypeKind.String)) return if (t.nullable) orNullText(p) else p
         if (t.isPrimitiveKind()) return conversionCall(p)  // std has `stringOf(Int?)` too
         // Arrays and function values have `Any`'s.
-        val c = checker.classOf(base) ?: if (base is ArrayType || base is FuncType) prog.anyClass else null
+        val c = checker.classOf(base) ?: if ((base is ArrayType && !base.scoped) || base is FuncType) prog.anyClass else null
         if (c != null) {
             val fn = checker.members.findByArity(c, "toString", 0)
             if (fn != null) return toStringCall(p, c, fn)

@@ -130,7 +130,7 @@ class MemberLookup(private val prog: Program, private val instantiation: Instant
         } else if (t is StructType) {
             appendClassSig(sb, t.cls)
         } else if (t is ArrayType) {
-            sb.append("${t.arrayKind.typeName}\$of\$")
+            sb.append("${t.typeName()}\$of\$")
             appendSig(sb, t.elem, own)
             sb.append("\$end")
         } else if (t is FuncType) {

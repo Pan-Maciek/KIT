@@ -315,7 +315,12 @@ bool Type::is_class() const { return kind == TypeKind::Ref && ref_type && ref_ty
 bool Type::is_string() const { return kind == TypeKind::Ref && ref_type && ref_type->kind == RefType::Kind::String; }
 bool Type::is_array() const { return kind == TypeKind::Ref && ref_type && ref_type->kind == RefType::Kind::Array; }
 bool Type::is_func() const { return kind == TypeKind::Ref && ref_type && ref_type->kind == RefType::Kind::Func; }
-Type Type::element() const { return is_array() ? ref_type->elem : Type::void_(); }
+Type Type::element() const {
+  if (is_array()) return ref_type->elem;
+  // A `ScopedArray`, `ptr<Array<E>>`: the array ops take it as they take a heap array.
+  if (is_ptr() && ptr_elem().is_array()) return ptr_elem().element();
+  return Type::void_();
+}
 ArrayKind Type::array_kind() const { return is_array() ? ref_type->array_kind : ArrayKind::Mutable; }
 
 const std::string& Type::class_name() const {

@@ -31,14 +31,14 @@ private fun addWidthCell(mod: IrModule, added: HashSet<String>, name: String, t:
 
 // The type of the address of a `t` in storage: a scoped class is reached by `ptr`.
 internal fun byrefIr(t: SemType): IrType =
-    if (t.isScopedClass()) IrPtrType(irInnerType(t), false) else IrByrefType(irTypeOf(t))
+    if (t.isRegionRef()) IrPtrType(irInnerType(t), false) else IrByrefType(irTypeOf(t))
 
 // The op taking that address of a register.
-internal fun addrOp(t: SemType): IrOpInfo = irOp(if (t.isScopedClass()) Opcode.PtrLocal else Opcode.RefLocal)
+internal fun addrOp(t: SemType): IrOpInfo = irOp(if (t.isRegionRef()) Opcode.PtrLocal else Opcode.RefLocal)
 
 // What holds a value of type `t`: for a `scoped class` the object, not a reference to it. Also what its
 // constructor returns.
-internal fun storageIr(t: SemType): IrType = if (t.isScopedClass()) irInnerType(t) else irTypeOf(t)
+internal fun storageIr(t: SemType): IrType = if (t.isRegionRef()) irInnerType(t) else irTypeOf(t)
 
 // A fallible main has a trapping entry wrapper. Source queries refer to its body.
 internal fun loweredBodyName(f: FunSym): String =

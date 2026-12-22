@@ -479,6 +479,14 @@ ok
 function 'g', block 'entry', `call f[ptr<struct<N>>, ptr<struct<N>>](%a, %c)`: 'f' links its arguments, which may be in different regions
 == closures.linkToAFrameObject
 function 'f', block 'entry', `field.store.ref %h, H::p, %p`: 'field.store' links objects that may be in different regions
+== closures.arenaArrayFromAddress
+function 'f', block 'entry', `%p = ptr.from %a`: 'ptr.from' needs the address 'Arena::reserveArray' has just returned for elements of 4 bytes
+== closures.arenaArrayElementAsksItsCaller
+ok
+== closures.arenaArrayElementAcrossRegions
+function 'g', block 'entry', `array.store.ref %a, 0, %c`: 'array.store' links objects that may be in different regions
+== closures.arenaArrayOfReferences
+function 'f': register %a has type ptr<Array<String>>, which points at an array that is not of numbers or pointers
 == closures.linkedStructInARegister
 function 'f': register %v has type struct<N>, which is a struct with links, which only a 'ptr' reaches
 == closures.linkByByref

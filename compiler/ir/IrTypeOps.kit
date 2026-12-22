@@ -98,7 +98,18 @@ fun irWrapElem(e: IrType): IrType = when (e) {
     else -> e
 }
 
+// The array of an arena array, `ptr<Array<E>>`; null for anything else.
+fun irArenaArray(t: IrType): IrArrayType? {
+    if (t is IrPtrType) {
+        val elem = t.elem
+        if (elem is IrArrayType) return elem
+    }
+    return null
+}
+
 fun irArrayElem(t: IrType): IrType {
+    val arena = irArenaArray(t)
+    if (arena != null) return irWrapElem(arena.elem)
     if (t is IrRefType) {
         val inner = t.inner
         if (inner is IrArrayType) return irWrapElem(inner.elem)
@@ -107,6 +118,8 @@ fun irArrayElem(t: IrType): IrType {
 }
 
 fun irArrayKind(t: IrType): ArrayKind {
+    val arena = irArenaArray(t)
+    if (arena != null) return arena.kind
     if (t is IrRefType) {
         val inner = t.inner
         if (inner is IrArrayType) return inner.kind

@@ -22,9 +22,26 @@ private class LinkStore(
     val body: FnState, val owner: Expr?, val ownerVar: VarSym?, val value: Expr, val loc: SourceLoc
 )
 
-// A construction of a scoped class; `braces` is the arena of the `Arena.scope { }` it is written in.
-private class Construction(val call: CallExpr, val cls: ClassSym, val body: FnState, val braces: VarSym?,
-    val loc: SourceLoc)
+// A construction of a scoped class, or of a `ScopedArray` (`cls` is null); `braces` is the arena of the
+// `Arena.scope { }` it is written in.
+private class Construction(val call: CallExpr, val cls: ClassSym?, val body: FnState, val braces: VarSym?,
+    val loc: SourceLoc) {
+    // Whether the arena can hold it, and whether only the arena can.
+    fun fitsArena(): Boolean {
+        val c = cls ?: return true
+        return !c.structHasRefs && !c.isInstance()
+    }
+
+    fun needsArena(): Boolean {
+        val c = cls ?: return true
+        return c.structHasLinks
+    }
+
+    fun what(): String {
+        val c = cls ?: return "'ScopedArray' can only be"
+        return "'${c.prettyName()}' has links: it can only be"
+    }
+}
 
 // A call of a declared function. `actuals` follow the callee's `this` (if any) and parameters; null for an
 // implicit `this`.
@@ -82,9 +99,16 @@ internal class RegionRules(private val checker: Checker, private val scopes: Bod
     private val byId = HashMap<Int, RegionFn>()
     private var changed = false
 
-    // A local of a scoped class type, which holds `value`.
+    // The body whose code is being checked: that of a lambda lowered in place belongs to the one around it.
+    private fun bodyState(): FnState {
+        var s = scopes.fnState()
+        while (s.lambda?.inPlace == true) s = s.parent!!
+        return s
+    }
+
+    // A local of a scoped class or `ScopedArray` type, which holds `value`.
     fun declare(sym: VarSym, value: Expr) {
-        sym.linkBody = scopes.fnState()
+        sym.linkBody = bodyState()
         val defs = ArrayList<Expr>()
         defs.add(value)
         sym.linkDefs = defs
@@ -97,8 +121,8 @@ internal class RegionRules(private val checker: Checker, private val scopes: Bod
     }
 
     // A body may be checked again: the later check replaces the earlier.
-    fun construct(call: CallExpr, cls: ClassSym, loc: SourceLoc) {
-        val c = Construction(call, cls, scopes.fnState(), scopes.peekLocal(kArenaVar), loc)
+    fun construct(call: CallExpr, cls: ClassSym?, loc: SourceLoc) {
+        val c = Construction(call, cls, bodyState(), scopes.peekLocal(kArenaVar), loc)
         for (i in 0..<all.constructions.size()) if (all.constructions[i].call === call) {
             all.constructions[i] = c
             return
@@ -107,7 +131,7 @@ internal class RegionRules(private val checker: Checker, private val scopes: Bod
     }
 
     fun call(call: Expr, fn: FunSym, actuals: ArrayList<Expr?>, loc: SourceLoc) {
-        val c = RegionCall(call, fn.definition(), actuals, scopes.fnState(), scopes.peekLocal(kArenaVar), loc)
+        val c = RegionCall(call, fn.definition(), actuals, bodyState(), scopes.peekLocal(kArenaVar), loc)
         for (i in 0..<all.calls.size()) if (all.calls[i].call === call) {
             all.calls[i] = c
             return
@@ -117,7 +141,7 @@ internal class RegionRules(private val checker: Checker, private val scopes: Bod
 
     // `return value` from a function whose result is a scoped class.
     fun result(value: Expr, loc: SourceLoc) {
-        val r = Returned(scopes.fnState(), value, loc)
+        val r = Returned(bodyState(), value, loc)
         for (i in 0..<all.returns.size()) if (all.returns[i].value === value) {
             all.returns[i] = r
             return
@@ -127,12 +151,12 @@ internal class RegionRules(private val checker: Checker, private val scopes: Bod
 
     // `owner.link = value`, or a constructor's argument for a link, where `owner` is the construction.
     fun store(owner: Expr, value: Expr, loc: SourceLoc) {
-        addStore(LinkStore(scopes.fnState(), owner, null, value, loc))
+        addStore(LinkStore(bodyState(), owner, null, value, loc))
     }
 
     // `link = value` in a method, which stores into `this`.
     fun storeThis(self: VarSym, value: Expr, loc: SourceLoc) {
-        addStore(LinkStore(scopes.fnState(), null, self, value, loc))
+        addStore(LinkStore(bodyState(), null, self, value, loc))
     }
 
     private fun addStore(store: LinkStore) {
@@ -203,8 +227,6 @@ internal class RegionRules(private val checker: Checker, private val scopes: Bod
         return braces == null && fn != null && canTakeArena(fn)
     }
 
-    private fun arenaCompatible(cls: ClassSym): Boolean = !cls.structHasRefs && !cls.isInstance()
-
     // ---- Where an object may be ----
 
     // Whether the body being asked about allocates in an arena of its function, decided or assumed.
@@ -236,7 +258,7 @@ internal class RegionRules(private val checker: Checker, private val scopes: Bod
         for (x in all.constructions) {
             if (x.call !== c) continue
             val inArena = x.braces != null || (fnArena && usesFnArena(x.body, null))
-            return if (inArena && arenaCompatible(x.cls)) kArenaRegion else kFrameRegion
+            return if (inArena && x.fitsArena()) kArenaRegion else kFrameRegion
         }
         return kFrameRegion
     }
@@ -288,6 +310,10 @@ internal class RegionRules(private val checker: Checker, private val scopes: Bod
                 if (v != null) collectVar(v, body, out, seen) else addRegion(out, kUnknownRegion)
             }
             is MemberExpr -> collect(e.receiver, body, out, seen)
+            is IndexExpr -> {
+                val call = e.getCall
+                if (call != null) collect(call, body, out, seen) else collect(e.target, body, out, seen)
+            }
             is CallExpr -> collectCall(e, body, out, seen)
             is MemberCallExpr -> collectCall(e, body, out, seen)
             is NotNullExpr -> collect(e.operand, body, out, seen)
@@ -392,7 +418,7 @@ internal class RegionRules(private val checker: Checker, private val scopes: Bod
             val value = regionsOf(s.value, s.body)
             if (!value.isEmpty() && kArenaRegion in storeRegions(s, value)) return true
         }
-        for (c in f.records.constructions) if (usesFnArena(c.body, c.braces) && c.cls.structHasLinks) return true
+        for (c in f.records.constructions) if (usesFnArena(c.body, c.braces) && c.needsArena()) return true
         for (x in f.records.calls) {
             if (!usesFnArena(x.body, x.braces)) continue
             val callee = byId[x.fn.id] ?: continue
@@ -435,9 +461,8 @@ internal class RegionRules(private val checker: Checker, private val scopes: Bod
         val inArena = c.braces != null || (f.summary.needsArena && usesFnArena(c.body, null))
         val cls = c.cls
         if (!inArena) {
-            if (cls.structHasLinks) checker.error(c.loc, "'${cls.prettyName()}' has links: it can only be " +
-                "constructed inside 'Arena.scope'")
-        } else if (c.braces != null || cls.structHasLinks) {
+            if (c.needsArena()) checker.error(c.loc, "${c.what()} constructed inside 'Arena.scope'")
+        } else if (cls != null && (c.braces != null || cls.structHasLinks)) {
             if (cls.isInstance()) checker.error(c.loc, "generic scoped classes cannot be constructed in an arena yet")
             else if (cls.structHasRefs) checker.error(c.loc,
                 "'${cls.prettyName()}' cannot be constructed in an arena: it has a field that holds a reference")
@@ -462,8 +487,8 @@ internal class RegionRules(private val checker: Checker, private val scopes: Bod
 
     // Constructions and calls outside every function, in the initializers of globals and fields.
     private fun reportOutside() {
-        for (c in all.constructions) if (c.body.fn == null && c.braces == null && c.cls.structHasLinks) {
-            checker.error(c.loc, "'${c.cls.prettyName()}' has links: it can only be constructed inside 'Arena.scope'")
+        for (c in all.constructions) if (c.body.fn == null && c.braces == null && c.needsArena()) {
+            checker.error(c.loc, "${c.what()} constructed inside 'Arena.scope'")
         }
         for (x in all.calls) {
             if (x.body.fn != null || x.braces != null) continue
@@ -504,8 +529,8 @@ internal class RegionRules(private val checker: Checker, private val scopes: Bod
             f.fn.contextCount++
         }
         for (c in f.records.constructions) {
-            val arena = c.braces ?: (if (needs && usesFnArena(c.body, null) && arenaCompatible(c.cls)) param else null)
-            if (arena == null || !arenaCompatible(c.cls)) continue
+            val arena = c.braces ?: (if (needs && usesFnArena(c.body, null)) param else null)
+            if (arena == null || !c.fitsArena()) continue
             capture(c.body, arena)
             c.call.arena = arena
         }

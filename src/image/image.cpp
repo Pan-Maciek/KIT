@@ -369,8 +369,8 @@ class Loader {
       }
       if (tag == kTagPtr) {
         uint32_t elem = r.u32();
-        if (elem >= types.size() || !types[elem].is_struct() || types[elem].nullable)
-          corrupt(std::format("types: target of type {} is not an earlier struct type", i));
+        if (elem >= types.size() || !(types[elem].is_struct() || types[elem].is_array()) || types[elem].nullable)
+          corrupt(std::format("types: target of type {} is not an earlier struct or array type", i));
         types.push_back(Type::ptr(types[elem]).with_nullable(nullable));
         continue;
       }

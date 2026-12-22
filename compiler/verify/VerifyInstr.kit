@@ -56,6 +56,10 @@ private fun checkKind(vc: VerifyContext, r: Int, want: TypeKind, role: String, i
             "${got.carrier().render()} first")
         return false
     }
+    // These take an arena array as they take a heap array.
+    val op = vc.instr!!.op
+    if (!isDst && r == vc.instr!!.a && irArenaArray(got) != null &&
+        (op == Opcode.ArrayLen || op == Opcode.ArrayLoad || op == Opcode.ArrayStore)) return true
     val gotKind = irTypeKindOf(got)
     val fits = if (isDst) verifyWidens(want, gotKind) else verifyWidens(gotKind, want)
     if (!fits && !(want == TypeKind.Ref && irKnownRef(vc.ctx, got))) {
@@ -699,6 +703,7 @@ private fun checkArrayReg(vc: VerifyContext, r: Int, role: String): IrType? {
     val fn = vc.fn!!
     if (r !in 0..<fn.regs.size()) return null
     val t = regType(vc, r)
+    if (irArenaArray(t) != null) return t
     if (t !is IrRefType) return null
     if (!isIrArray(t)) {
         vc.error("$role %${fn.regs[r].name} has type ${t.render()}, expected an array type")
@@ -739,6 +744,7 @@ private fun verifyHeapTypes(vc: VerifyContext, ins: ImgInstr) {
         Opcode.ArrayNew -> {
             val arr = checkArrayReg(vc, ins.dst, "destination")
             if (arr != null) {
+                if (irArenaArray(arr) != null) vc.error("'array.new' cannot make an arena array")
                 checkMutableArray(vc, ins.dst, arr, "destination")
                 checkStorage(vc, irArrayElem(arr), "array element")
             }
@@ -746,6 +752,10 @@ private fun verifyHeapTypes(vc: VerifyContext, ins: ImgInstr) {
         Opcode.ArrayFreeze -> {
             val from = checkArrayReg(vc, ins.a, "operand")
             if (from == null || !checkMutableArray(vc, ins.a, from, "operand")) return
+            if (irArenaArray(from) != null) {
+                vc.error("an arena array cannot be frozen")
+                return
+            }
             val result = irRefArray(irArrayElem(from), ArrayKind.Immutable)
             if (checkReg(vc, ins.dst, "destination") && regType(vc, ins.dst).nonNull() != result) {
                 vc.error("destination %${fn.regs[ins.dst].name} has type ${regType(vc, ins.dst).render()}, expected ${result.render()}")

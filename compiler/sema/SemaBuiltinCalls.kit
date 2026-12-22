@@ -16,6 +16,10 @@ class BuiltinCallChecker(val body: BodyChecker) {
         }
     }
 
+    // The element type written for an array; a scoped one may be a scoped class.
+    private fun elementType(node: TypeNode, scoped: Boolean): SemType =
+        if (scoped) checker.typeRes.resolveElementType(node) else checker.typeRes.resolveType(node)
+
     private fun builtinArity(c: CallExpr, want: Int): Boolean {
         if (c.args.size() == want) return true
         checker.error(c.loc, "'${c.callee}' expects $want argument${if (want == 1) "" else "s"}, got ${c.args.size()}")
@@ -252,7 +256,8 @@ class BuiltinCallChecker(val body: BodyChecker) {
             }
             return tc.ulongT
         }
-        val ctorKind = arrayKindByName(n)
+        val scoped = n == "ScopedArray"
+        val ctorKind = if (scoped) ArrayKind.Mutable else arrayKindByName(n)
         if (ctorKind == ArrayKind.ReadOnly) {
             checkAllArgs(c, null)
             checker.error(c.loc,
@@ -267,7 +272,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
             }
             if (c.args.size() == 1) {  // Array<Int>(n): primitive elements start at zero
                 var zeroed: SemType? = null
-                if (c.typeArgs.size() == 1) zeroed = checker.typeRes.resolveType(c.typeArgs[0])
+                if (c.typeArgs.size() == 1) zeroed = elementType(c.typeArgs[0], scoped)
                 else if (expected != null && expected is ArrayType) zeroed = expected.elem
                 if (zeroed != null && zeroed.isError()) {
                     checkAllArgs(c, tc.intT)
@@ -285,13 +290,20 @@ class BuiltinCallChecker(val body: BodyChecker) {
                         zeroed.name() + (if (zeroed.cls.structHasClosedEnum) ", which holds a closed enum" else ", which holds a non-null reference"))
                     return tc.errorT
                 }
-                if (zeroed != null && (zeroed.isPrimitiveKind() || zeroed.kind == SemTypeKind.Struct)) {
+                // Zeroed: a number, or a null. A non-null reference needs an initializer.
+                val zeroFits = zeroed != null && if (scoped) !zeroed.isRegionRef() || zeroed.nullable
+                    else zeroed.isPrimitiveKind() || zeroed.kind == SemTypeKind.Struct
+                if (zeroed != null && zeroFits) {
+                    if (scoped) {
+                        if (!checker.typeRes.scopedElement(zeroed, c.loc)) return tc.errorT
+                        body.regions.construct(c, null, c.loc)
+                    }
                     c.target = CallBuiltin(Builtin.NewArray)
                     checkAllArgs(c, tc.intT)
                     if (!body.require(c.args[0], tc.intT)) return tc.errorT
                     val p = poisonedArgs(c)
                     if (p != null) return p
-                    return tc.arrayOfKind(zeroed, ctorKind)
+                    return if (scoped) tc.scopedArrayOf(zeroed) else tc.arrayOfKind(zeroed, ctorKind)
                 }
             }
             if (c.args.size() != 2) {
@@ -311,7 +323,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
             var elem: SemType? = null
             if (c.typeArgs.size() == 1) {
                 val a0 = c.typeArgs[0]
-                val e = checker.typeRes.resolveType(a0)
+                val e = elementType(a0, scoped)
                 if (e.isError()) {
                     body.checkExpr(c.args[1])
                     return tc.errorT
@@ -324,6 +336,15 @@ class BuiltinCallChecker(val body: BodyChecker) {
                 elem = e
             } else if (expected != null && expected is ArrayType) {
                 elem = expected.elem
+            }
+            // A scoped array's initializer runs where it is written, so that what it constructs is in the arena.
+            val init = c.args[1]
+            if (scoped) {
+                if (init is LambdaExpr) {
+                    init.nonEscaping = true
+                    init.inPlace = true
+                }
+                else checker.error(startOf(init), "the initializer of a 'ScopedArray' must be a lambda written here")
             }
             val ps = ArrayList<SemType>()
             ps.add(tc.intT)
@@ -361,7 +382,20 @@ class BuiltinCallChecker(val body: BodyChecker) {
                     "cannot infer the element type of 'Array'; add a type argument, as in 'Array<String?>(n) { null }'")
                 return tc.errorT
             }
-            return tc.arrayOfKind(fin, ctorKind)
+            if (!scoped) return tc.arrayOfKind(fin, ctorKind)
+            if (!checker.typeRes.scopedElement(fin, c.loc)) return tc.errorT
+            if (init is LambdaExpr) {
+                if (init.hasReturn || (init.type as FuncType).errors != null) checker.error(init.loc,
+                    "the initializer of a 'ScopedArray' cannot 'return' or fail")
+                else if (!init.paramSyms.isEmpty() && init.paramSyms[0].boxed) checker.error(init.loc,
+                    "the initializer of a 'ScopedArray' cannot capture its index in a lambda that changes it")
+                if (fin.isRegionRef()) {
+                    val last = if (init.body.stmts.isEmpty()) null else init.body.stmts.last()
+                    if (last is ExprStmt) body.regions.store(c, last.expr, init.loc)
+                }
+            }
+            body.regions.construct(c, null, c.loc)
+            return tc.scopedArrayOf(fin)
         }
         if (!c.typeArgs.isEmpty()) {
             checkAllArgs(c, null)

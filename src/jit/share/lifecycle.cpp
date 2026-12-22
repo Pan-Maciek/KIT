@@ -708,7 +708,10 @@ std::string JitImpl::message(uint32_t kind, const Instr* in) {
       auto* arr = reinterpret_cast<const Object*>(regs[in->a]);
       int32_t idx = in->imm_b() ? static_cast<int32_t>(in->imm) : as_i32(regs[in->b]);
       // An array, or the class of an inline array (field.array.load / field.array.store).
-      const uint32_t length = arr->load<uint32_t>(arr->mt(vm.types().mt_base())->inline_len_off);
+      // A `ScopedArray` has no table: its length is where a heap array has it.
+      const uint32_t length = body.reg_types[in->a].is_ptr()
+                                  ? arr->load<uint32_t>(kObjectHeaderSize)
+                                  : arr->load<uint32_t>(arr->mt(vm.types().mt_base())->inline_len_off);
       return std::format("array index {} out of bounds for length {}", idx, length);
     }
     case kRaiseNegLen: return std::format("negative array length {}", as_i32(regs[in->a]));

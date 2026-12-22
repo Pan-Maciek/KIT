@@ -57,7 +57,7 @@ class TypeRelations(private val prog: Program) {
             return fe != null && te != null && fb.ret === tb.ret && fb.params == tb.params && errorsWithin(fe, te)
         }
         if (fb is ArrayType && tb is ArrayType) {
-            return tb.arrayKind == ArrayKind.ReadOnly && fb.elem === tb.elem
+            return tb.arrayKind == ArrayKind.ReadOnly && !fb.scoped && fb.elem === tb.elem
         }
         if (fb is ParamType && !tb.isParam()) {
             val bound = fb.tp.bound
@@ -106,7 +106,7 @@ class TypeRelations(private val prog: Program) {
             if (a.isParam()) {
                 return tc.nullable(a)
             }
-            return if (a.isRef() || a.isPrimitiveKind() || a.kind == SemTypeKind.Struct) tc.nullable(a) else null
+            return if (a.isRef() || a.isRegionRef() || a.isPrimitiveKind() || a.kind == SemTypeKind.Struct) tc.nullable(a) else null
         }
         if (a.isParam() && tc.nonNull(a) === tc.nonNull(b)) {
             return if (a.nullable) a else b
@@ -122,7 +122,7 @@ class TypeRelations(private val prog: Program) {
             if ((ab.isKind(SemTypeKind.Any) && b.isRef()) || (bb.isKind(SemTypeKind.Any) && a.isRef())) {
                 return if (nul) tc.nullable(tc.anyT) else tc.anyT
             }
-            if (ab is ArrayType && bb is ArrayType && ab.elem === bb.elem) {
+            if (ab is ArrayType && bb is ArrayType && !ab.scoped && !bb.scoped && ab.elem === bb.elem) {
                 val view = tc.arrayOfKind(ab.elem, ArrayKind.ReadOnly)
                 return if (nul) tc.nullable(view) else view
             }

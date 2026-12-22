@@ -91,8 +91,8 @@ class TypeContext {
         cls: ClassSym, nullable: Boolean, errors: ArrayList<ClassSym>?, params: ArrayList<TypeParamSym>
     ): SemType = intern(ClassType(nextTypeId, cls, nullable, errors, params))
 
-    private fun internArray(elem: SemType, kind: ArrayKind, nullable: Boolean): SemType =
-        intern(ArrayType(nextTypeId, elem, kind, nullable))
+    private fun internArray(elem: SemType, kind: ArrayKind, nullable: Boolean, scoped: Boolean): SemType =
+        intern(ArrayType(nextTypeId, elem, kind, nullable, scoped))
 
     private fun internParam(tp: TypeParamSym, nullable: Boolean): SemType =
         intern(ParamType(nextTypeId, tp, nullable))
@@ -109,8 +109,9 @@ class TypeContext {
     fun rangeOf(elem: SemType): SemType = intern(RangeType(nextTypeId, elem))
 
     fun classType(cls: ClassSym): SemType = internClass(cls, false, null, noErrorParams)
-    fun arrayOf(elem: SemType): SemType = internArray(elem, ArrayKind.Mutable, false)
-    fun arrayOfKind(elem: SemType, kind: ArrayKind): SemType = internArray(elem, kind, false)
+    fun arrayOf(elem: SemType): SemType = internArray(elem, ArrayKind.Mutable, false, false)
+    fun arrayOfKind(elem: SemType, kind: ArrayKind): SemType = internArray(elem, kind, false, false)
+    fun scopedArrayOf(elem: SemType): SemType = internArray(elem, ArrayKind.Mutable, false, true)
     fun paramType(tp: TypeParamSym): SemType = internParam(tp, false)
     fun funcType(params: ArrayList<SemType>, ret: SemType): SemType = internFunc(params, ret, false, null)
     fun funcType(params: ArrayList<SemType>, ret: SemType, errors: SemType?): SemType =
@@ -208,7 +209,7 @@ class TypeContext {
                 if (t.errors != null && !t.setName.isEmpty()) (r as ClassType).setName = t.setName
                 r
             }
-            is ArrayType -> internArray(t.elem, t.arrayKind, nullable)
+            is ArrayType -> internArray(t.elem, t.arrayKind, nullable, t.scoped)
             is ParamType -> internParam(t.tp, nullable)
             is FuncType -> internFunc(t.params, t.ret, nullable, t.errors)
             is RangeType -> t

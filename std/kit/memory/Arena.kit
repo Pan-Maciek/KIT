@@ -9,8 +9,11 @@ private external fun rtNativeMap(size: Long): NativeBuffer
 @Native("kit.rt.nativeAddress")
 private external fun rtNativeAddress(buffer: NativeBuffer): Long
 
-/// A fixed block of memory outside the collected heap. An object of a `scoped class` written inside
-/// `scope { }` is allocated in it, and all of them are freed together when the block is left.
+@Native("kit.rt.nativeInitArray")
+private external fun rtNativeInitArray(address: Long, length: Int, bytes: Long)
+
+/// A fixed block of memory outside the collected heap. An object of a `scoped class`, or a `ScopedArray`,
+/// written inside `scope { }` is allocated in it, and all of them are freed together when the block is left.
 ///
 /// ```kotlin
 /// val arena = Arena(1L shl 20)
@@ -70,6 +73,16 @@ class Arena {
         val next = at + ((size + 7L) and -8L)
         if (next > limit) panic("arena exhausted")
         top = next
+        return at
+    }
+
+    /// The address of a new zeroed array. The compiler calls this to construct a `ScopedArray`.
+    fun reserveArray(length: Int, elementSize: Int): Long {
+        if (length < 0) panic("negative array length $length")
+        // The layout of a heap array: a header word, the length, then the elements.
+        val bytes = 16L + length.toLong() * elementSize.toLong()
+        val at = reserve(bytes)
+        rtNativeInitArray(at, length, bytes)
         return at
     }
 

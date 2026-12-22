@@ -47,7 +47,7 @@ since a field cannot hold a byref.
 | A2 Arena and scope (done) | `mmap`ed `Arena`, `scope` as a std method with a `scoped` lambda, construction inside the braces, rewind on every exit, exhaustion panics. The benchmark takes 1.09 s against 1.30 s for the GC. | Temporary objects in loops |
 | A3 Links (done) | `Node?` fields, `var` references, `==`/`===` identity, and the rule that nothing may point to a shorter-lived object. For now a link joins only objects of one region. | Lists, traversal |
 | A4 Caller regions (done) | Functions that return new objects, region inference including recursion, lifetime relations between parameters | Builders and trees: the program above |
-| A5 Arena arrays | Fixed-size arrays of numbers and references in the arena, then a growable list in std | Graphs, operand lists, worklists |
+| A5 Arena arrays (fixed size done) | `ScopedArray<T>` of numbers, scoped classes and `ScopedArray`s, then a growable list in std | Graphs, operand lists, worklists |
 | A6 Adoption | Seed promotion, tooling shows inferred regions, one real user in the compiler or JIT | Production use |
 
 A3's rule is stricter than the [lifetimes](lifetimes.md#mutating-through-aliases) table, which lets an
@@ -59,6 +59,10 @@ A4 is inferred in `compiler/sema/SemaRegions.kit`: a function that needs the are
 context parameter, and the IR verifier finds what each function returns and asks of its callers again.
 Not covered yet: trait, generic and fallible functions, and telling apart the regions of one function's
 temporaries from those of its result.
+
+A5's arrays have `Array` semantics. Their type in the IR is `ptr<Array<E>>`, so the array instructions
+work on them; the name leaves room for arrays in a stack frame. The growable list is open: it wants a
+generic scoped class, which cannot be constructed in an arena yet.
 
 A4 is where arenas become useful. A5 is needed for compiler and JIT data.
 

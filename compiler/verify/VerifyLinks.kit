@@ -143,7 +143,8 @@ private class LinkChecker(private val vc: VerifyContext) {
         if (plainCall(ins.op) == Opcode.Call) vc.fnInfos[fi].callCalleeIndices[ins.imm] else -1
 
     private fun isReserve(fn: ImgFunction, ins: ImgInstr): Boolean =
-        plainCall(ins.op) == Opcode.Call && fn.calls[ins.imm].callee == "[std]Arena::reserve"
+        plainCall(ins.op) == Opcode.Call && (fn.calls[ins.imm].callee == "[std]Arena::reserve" ||
+            fn.calls[ins.imm].callee == "[std]Arena::reserveArray")
 
     // In a function with `$arena`, everything is allocated there: its own objects and those of its callees.
     private fun checkArenaOperands(fi: Int) {
@@ -173,8 +174,9 @@ private class LinkChecker(private val vc: VerifyContext) {
         val fn = vc.img.functions[fi]
         if (ins.dst == kImgNoReg || !isPtrReg(fn, ins.dst)) return
         val dst = state[ins.dst]
-        // The value moves, or is what a link in the operand's region leads to.
-        if (ins.op == Opcode.Mov || ins.op == Opcode.NonNull || ins.op == Opcode.FieldLoad) {
+        // The value moves, or is what a link or an element in the operand's region leads to.
+        if (ins.op == Opcode.Mov || ins.op == Opcode.NonNull || ins.op == Opcode.FieldLoad ||
+            ins.op == Opcode.ArrayLoad) {
             if (isPtrReg(fn, ins.a)) {
                 if (ins.a != ins.dst) dst.copyFrom(state[ins.a])
                 return
@@ -223,7 +225,7 @@ private class LinkChecker(private val vc: VerifyContext) {
         return true
     }
 
-    // `obj.link = value`: unless `value` is null, both must be in the same single region. A frame object is
+    // `obj.link = value` or `array[i] = value`: unless `value` is null, both must be in the same single region. A frame object is
     // never linked: its storage is reused by the next construction.
     private fun checkLinkStore(fi: Int, regions: Regions, ins: ImgInstr, state: ArrayList<BitSet>) {
         val value = state[ins.c]
@@ -233,7 +235,8 @@ private class LinkChecker(private val vc: VerifyContext) {
         val both = value.copy()
         joinBits(both, state[ins.a])
         if (!oneRegion(fi, regions, both) && reporting) {
-            vc.error("'field.store' links objects that may be in different regions")
+            val op = if (ins.op == Opcode.ArrayStore) "array.store" else "field.store"
+            vc.error("'$op' links objects that may be in different regions")
         }
     }
 
@@ -274,7 +277,8 @@ private class LinkChecker(private val vc: VerifyContext) {
 
     private fun visit(fi: Int, regions: Regions, ins: ImgInstr, state: ArrayList<BitSet>) {
         val fn = vc.img.functions[fi]
-        if (ins.op == Opcode.FieldStore && isPtrReg(fn, ins.c) && isPtrReg(fn, ins.a)) {
+        val store = ins.op == Opcode.FieldStore || ins.op == Opcode.ArrayStore
+        if (store && isPtrReg(fn, ins.c) && isPtrReg(fn, ins.a)) {
             checkLinkStore(fi, regions, ins, state)
         } else if (ins.info.shape == Shape.Call) {
             checkCall(fi, regions, ins, state)

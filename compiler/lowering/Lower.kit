@@ -438,7 +438,7 @@ class FnLowerer {
                 return t
             }
         }
-        if (e is ThisExpr && (!e.type.isStruct() || e.type.isScopedClass()) && e.unboxed == null && e.adaptFrom == null) return lookupVar(e.sym!!)
+        if (e is ThisExpr && (!e.type.isStruct() || e.type.isRegionRef()) && e.unboxed == null && e.adaptFrom == null) return lookupVar(e.sym!!)
         if (e is NullLitExpr) return out.nullReg(IrPrim.RefNull)
         if (e is NotNullExpr && e.adaptFrom == null && isPlainNullableRef(e.operand)) {
             val v = lower(e.operand)
@@ -563,7 +563,7 @@ class FnLowerer {
             is NullLitExpr -> if (!dst.isEmpty()) out.emit(IrNullary(dst, irOp(Opcode.ConstNull)))
             is TemplateExpr -> panic("template without desugared expression")
             is ThisExpr -> if (!dst.isEmpty()) {
-                if (e.type.isStruct() && !e.type.isScopedClass())
+                if (e.type.isStruct() && !e.type.isRegionRef())
                     out.emit(IrUnary(dst, irOp(Opcode.RefLoad, TypeKind.Param), lookupVar(e.sym!!)))
                 else out.eMov(dst, lookupVar(e.sym!!))
             }

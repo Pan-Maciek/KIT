@@ -278,3 +278,56 @@ fun aBorrowNeedsNoArena() {
     val c = ArenaCell(4)
     assertThat(arenaSame(c).value).isEqualTo(4)
 }
+
+private scoped class ArenaVertex(val id: Int, var edges: ScopedArray<ArenaVertex?>)
+
+private fun arenaSquares(n: Int): ScopedArray<Int> = ScopedArray<Int>(n) { i -> i * i }
+
+private fun arenaRing(n: Int): ScopedArray<ArenaVertex> {
+    val ring = ScopedArray<ArenaVertex>(n) { i -> ArenaVertex(i, ScopedArray<ArenaVertex?>(1)) }
+    for (i in 0..<n) ring[i].edges[0] = ring[(i + 1) % n]
+    return ring
+}
+
+private fun arenaTotal(a: ScopedArray<Int>): Int {
+    var total = 0
+    for (x in a) total += x
+    return total
+}
+
+@Test
+fun scopedArraysLiveInTheArena() {
+    val arena = Arena(1L shl 16)
+    for (round in 0..<300) arena.scope {
+        val squares = arenaSquares(10)
+        squares[0] += 5
+        assertThat(squares.size).isEqualTo(10)
+        assertThat(arenaTotal(squares)).isEqualTo(290)
+
+        val ring = arenaRing(4)
+        var at = ring[0]
+        for (i in 0..<6) at = at.edges[0]!!
+        assertThat(at.id).isEqualTo(2)
+
+        val flags = ScopedArray<Boolean>(3)
+        flags[2] = true
+        assertThat(flags[1]).isFalse()
+        assertThat(flags[2]).isTrue()
+        val bytes = ScopedArray<Byte>(3) { i -> (i + 1).toByte() }
+        assertThat(bytes[2].toInt()).isEqualTo(3)
+        val grid = ScopedArray<ScopedArray<Long>>(3) { i -> ScopedArray<Long>(3) { j -> (i * j).toLong() } }
+        assertThat(grid[2][2]).isEqualTo(4L)
+        grid[2][2]++
+        assertThat(grid[2][2]).isEqualTo(5L)
+        assertThat(ScopedArray<Double>(0).size).isEqualTo(0)
+    }
+    assertThat(arena.used).isEqualTo(0L)
+}
+
+@Test
+fun aScopedArrayIsBoundsChecked() {
+    val arena = Arena(256L)
+    assertThat(assertThrows { arena.scope { println(ScopedArray<Int>(2)[2]) } }.message)
+        .contains("index 2 out of bounds")
+    assertThat(arena.used).isEqualTo(0L)
+}

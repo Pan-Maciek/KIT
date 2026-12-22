@@ -29,7 +29,7 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
         var d = if (!rIr.isVoid()) dst else ""
         // A new scoped class object gets storage of its own, which `dst` then refers to.
         var storage = ""
-        if (fn.isCtor && fn.ret!!.isScopedClass() && !d.isEmpty()) {
+        if (fn.isCtor && fn.ret!!.isRegionRef() && !d.isEmpty()) {
             storage = out.addLocalReg("obj", rIr, true)
             d = storage
         }
@@ -201,7 +201,7 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
         // A link is stored as soon as the object exists, so nothing comes between: convert the value first.
         for (i in 0..<params.size()) {
             val t = c.propNamed(params[i].name)!!.type!!
-            if (t.isScopedClass()) values[i] = out.coerce(values[i], irTypeOf(t))
+            if (t.isRegionRef()) values[i] = out.coerce(values[i], irTypeOf(t))
         }
         val reserve = (prog.types.nonNull(arenaType) as ClassType).cls.methodNamed("reserve")!!
         val size = out.temp(IrPrim.I64)
@@ -221,7 +221,7 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
         val params = c.decl.params
         for (i in 0..<params.size()) {
             val p = c.propNamed(params[i].name)!!
-            if (p.type!!.isScopedClass() == links) lowerer.places.emitFieldStore(at, p, values[i])
+            if (p.type!!.isRegionRef() == links) lowerer.places.emitFieldStore(at, p, values[i])
         }
     }
 }

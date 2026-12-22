@@ -261,7 +261,7 @@ class BranchChecker(val body: BodyChecker) {
                     val t = body.exprs.checkLiteralOperand(ce, subject)
                     val compat = t === subject ||
                         (subject.isValueOptional() && (t.isKind(SemTypeKind.Null) || t === tc.nonNull(subject))) ||
-                        (subject.isScopedClass() &&  // by identity
+                        (subject.isRegionRef() &&  // by identity
                          (tc.nonNull(t) === tc.nonNull(subject) || (subject.nullable && t.isKind(SemTypeKind.Null)))) ||
                         (subject.isKind(SemTypeKind.String) &&
                          (t.isKind(SemTypeKind.String) || (subject.nullable && t.isKind(SemTypeKind.Null)))) ||

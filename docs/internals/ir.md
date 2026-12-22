@@ -480,6 +480,14 @@ straight after `const.i64 %n, N` and `%address = call [std]Arena::reserve(%arena
 least the size of a struct that holds no references, followed at once by the stores of its links.
 A struct, optional or nested struct field is reached through `ref.field`, which gives a byref.
 
+`ptr<Array<E>>` is an arena array (`ScopedArray`), laid out as a heap array in arena memory. `E` is a
+non-null number, `bool` or `char`, or a `ptr`. `array.len`, `array.load.T` and `array.store.T` take it
+in place of a `ref<Array<E>>`, without a write barrier. It cannot be frozen or converted to a `ref`.
+`ptr.from` makes one straight after `const.i32 %s, S` and
+`%address = call [std]Arena::reserveArray(%arena, %length, %s)`, with `S` the size of `E`; the memory
+comes zeroed, with the length stored. An element of pointer type is a link: `array.store.ref` follows
+the region rule of `field.store`, and what `array.load.ref` reads is in the array's region.
+
 `ptr<struct<S>>?` may be null: it takes `const.null`, `nonnull` removes the `?`, and `eq.ref` and
 `ne.ref` compare two pointers to one struct. A scoped struct may have `ptr` fields, called links,
 read and written by `field.load.ref` and `field.store.ref`. Such a struct is reached only by `ptr`:

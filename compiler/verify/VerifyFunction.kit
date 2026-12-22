@@ -419,12 +419,19 @@ private fun checkDefiniteAssignment(vc: VerifyContext, fn: ImgFunction) {
     vc.instr = null
 }
 
-// `ptr.from` makes a pointer of an address, so it may only take one `Arena::reserve` just returned for
-// enough bytes: `const.i64 %n, N; %a = call Arena::reserve(%arena, %n); %p = ptr.from %a`.
+// `ptr.from` makes a pointer of an address, so it may only take one the arena just returned for enough
+// bytes: `const.i64 %n, N; %a = call Arena::reserve(%arena, %n); %p = ptr.from %a` for a struct, and
+// `const.i32 %s, S; %a = call Arena::reserveArray(%arena, %len, %s); %p = ptr.from %a` for an array of
+// elements of size S.
 private fun checkPtrFrom(vc: VerifyContext, fn: ImgFunction, b: ImgBlock, i: Int) {
     val ins = b.instrs[i]
     if (ins.dst !in 0..<fn.regs.size()) return
     val t = fn.regs[ins.dst].type
+    val array = irArenaArray(t)
+    if (array != null) {
+        checkArrayFrom(vc, fn, b, i, array)
+        return
+    }
     if (!(t is IrPtrType) || !(t.elem is IrStructType)) {
         vc.error("'ptr.from' needs a pointer destination")
         return
@@ -447,7 +454,22 @@ private fun checkPtrFrom(vc: VerifyContext, fn: ImgFunction, b: ImgBlock, i: Int
     vc.error("'ptr.from' needs the address 'Arena::reserve' has just returned for at least ${st.size} bytes")
 }
 
-// The memory an arena hands out is not zeroed: the links of a new object are stored before anything else.
+private fun checkArrayFrom(vc: VerifyContext, fn: ImgFunction, b: ImgBlock, i: Int, array: IrArrayType) {
+    val ins = b.instrs[i]
+    val elemSize = if (array.elem is IrPtrType) 8 else irTypeSize(array.elem)
+    if (i >= 2) {
+        val call = b.instrs[i - 1]
+        val size = b.instrs[i - 2]
+        if (call.op == Opcode.Call && call.dst == ins.a && size.op == Opcode.ConstI32 &&
+            call.imm in 0..<fn.calls.size() && size.imm == elemSize) {
+            val ci = fn.calls[call.imm]
+            if (ci.callee == "[std]Arena::reserveArray" && ci.args.size() == 3 && ci.args[2] == size.dst) return
+        }
+    }
+    vc.error("'ptr.from' needs the address 'Arena::reserveArray' has just returned for elements of $elemSize bytes")
+}
+
+// The memory `Arena::reserve` hands out is not zeroed: the links of a new object are stored before anything else.
 private fun checkLinksStored(vc: VerifyContext, fn: ImgFunction, b: ImgBlock, i: Int, st: ImgStruct) {
     val ins = b.instrs[i]
     val stored = HashSet<String>()

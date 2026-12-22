@@ -162,7 +162,7 @@ class BodyChecker {
                 val r = fn.ret
                 if (r == null) fn.ret = unscoped(inferDeclType(t, decl.loc, "the return type of", fn.name), decl.loc)
                 else if (!checker.errorChecks.checkErrorReturn(this, b, r)) require(b, r)
-                if (r != null && r.isScopedClass()) regions.result(b, decl.loc)
+                if (r != null && r.isRegionRef()) regions.result(b, decl.loc)
             } else {
                 val body = decl.body as BlockExpr
                 val t = stmts.checkBlock(body, null, false, true)
@@ -428,7 +428,9 @@ class BodyChecker {
                 e.type = t
             }
         }
-        if (t.embedsScoped()) error(startOf(e), "a scoped value cannot be stored in ${t.name()}")
+        // A lambda lowered in place is no value, so its result may be a scoped one.
+        if (t.embedsScoped() && !(e is LambdaExpr && e.inPlace))
+            error(startOf(e), "a scoped value cannot be stored in ${t.name()}")
         checker.analysis?.checked(e)
         if (mode != ExprMode.HandledCall &&
             (e is CallExpr || e is InvokeExpr || (e is MemberCallExpr && e.target !is MemberQualified)))
