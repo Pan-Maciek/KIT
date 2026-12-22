@@ -132,6 +132,12 @@ class TypeTable {
   // nullptr for untyped `ref`, non-ref and open types, unknown classes, and
   // invalid instantiations (then error() says why).
   const MethodTable* mt_for(Type t) const;
+  // The one mt_for(t) has made, else nullptr; makes none.
+  const MethodTable* find_mt(Type t) const {
+    if (!t.is_ref() || !t.ref_type) return nullptr;
+    auto it = by_type_.find(t.ref_type);
+    return it == by_type_.end() ? nullptr : it->second;
+  }
   // The layout of closed struct type `t` (its nullability ignored), made on first use; nullptr if the module
   // declares no such struct, or for an invalid instantiation (then error() says why).
   const ValueLayout* value_layout(Type t) const;

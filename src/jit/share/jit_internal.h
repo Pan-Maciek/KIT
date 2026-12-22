@@ -303,6 +303,21 @@ struct JitImpl {
   std::expected<const FnBody*, std::string> resolve_call(const FnBody& b, std::size_t i) {
     return vm.resolve_call(b, i);
   }
+  // Per interface slot (interface class index << 32 | slot) that one method answers, a class that has it: the
+  // trait's only implementor, or one of several non-generic ones that share the method. Made on first use.
+  std::optional<std::unordered_map<uint64_t, uint32_t>> exact_targets;
+  void find_exact_targets();
+  // The receiver's type, if call.iface `i` of `b` can only run one method: that class, with the trait's type
+  // arguments at this site. nullptr also if no such type was made.
+  const MethodTable* exact_target_mt(const FnBody& b, std::size_t i);
+  void check_exact_targets();
+  // That method's body, else nullptr.
+  const FnBody* exact_target(const FnBody& b, std::size_t i) {
+    const MethodTable* mt = exact_target_mt(b, i);
+    if (!mt) return nullptr;
+    auto r = vm.dispatch(b, i, Op::CallIface, mt);
+    return r ? *r : nullptr;
+  }
   // What call.iface `i` of `b` runs on an object of the exact class `class_index`.
   std::expected<const FnBody*, std::string> dispatch_exact(const FnBody& b, std::size_t i, uint32_t class_index) {
     return vm.dispatch(b, i, Op::CallIface, vm.types_.class_mt(class_index));

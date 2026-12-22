@@ -104,7 +104,7 @@ class ClosureSite(val kind: ClosureKind, val size: Int, val slots: Int, val capt
 /// How a call finds the body to run: the one named; the one in the closure; the receiver's, by (method,
 /// type arguments), by the slot's color or by searching the interfaces it lists. An accessor is not a call
 /// but the load or store of the field behind it, and an unresolved one raises.
-enum Selector : Byte { Direct, Closure, Generic, Color, Search, Accessor, Unresolved }
+enum Selector : Byte { Direct, Closure, Generic, Color, Search, Accessor, Unresolved, Exact }
 
 /// What follows a call instruction. `target` is the body id, the color, the slot's index or the field's
 /// offset, as the selector needs; `extra` holds an accessor's storage type and, above its low byte, its

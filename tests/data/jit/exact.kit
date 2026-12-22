@@ -1,0 +1,61 @@
+// Trait calls that only one method can answer, which tier 0 code makes directly, for tests/jit_kit.cmake: the
+// output is compared with the C++ JIT's. Each function has a branch so that it keeps a body of its own.
+
+// One generic class behind a generic trait, for elements of several kinds.
+trait Holder<T> {
+    fun get(): T
+    fun put(value: T)
+}
+
+class Cell<T>(private var value: T) : Holder<T> {
+    override fun get(): T = value
+    override fun put(value: T) {
+        this.value = value
+    }
+}
+
+// Two classes that share a default, and differ in another method.
+trait Named {
+    fun label(): String
+    fun greet(): String = "hello ${label()}"
+}
+
+class Cat : Named {
+    override fun label(): String = "cat"
+}
+
+class Dog : Named {
+    override fun label(): String = "dog"
+}
+
+// Shared generic code: each element type has its own method to call.
+fun <T> swap(h: Holder<T>, next: T): T {
+    val old = h.get()
+    h.put(next)
+    return old
+}
+
+fun greetAll(all: Array<Named>): String {
+    var out = ""
+    for (n in all) out = out + n.greet() + ";"
+    return out
+}
+
+fun length(h: Holder<String>?): Int {
+    val s = h!!.get()
+    return if (s == "") 0 else s.length
+}
+
+fun main() {
+    val ints: Holder<Int> = Cell<Int>(1)
+    val words: Holder<String> = Cell<String>("one")
+    val longs: Holder<Long> = Cell<Long>(10L)
+    println("${swap(ints, 2)} ${ints.get()}")
+    println("${swap(words, "two")} ${words.get()}")
+    println("${swap(longs, 20L)} ${longs.get()}")
+    val all = Array<Named>(2) { Cat() }
+    all[1] = Dog()
+    println(greetAll(all))
+    println("${length(words)}")
+    println("${length(null)}")
+}

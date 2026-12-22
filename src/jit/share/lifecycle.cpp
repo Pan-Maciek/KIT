@@ -194,7 +194,82 @@ void JitImpl::find_uniform_accessors() {
     if (cand.uniform && cand.seen) uniform_accessors.emplace(key, cand.a);
 }
 
+// The closed world: a module's classes are all there are, so the classes that implement a trait are known before any
+// code runs, and generic arguments are invariant, so a receiver typed `I<A>` of a sole `class C<T> : I<T>` is a `C<A>`.
+void JitImpl::find_exact_targets() {
+  const Module& m = vm.module_;
+  struct Found {
+    uint32_t cls, impl;
+    bool many = false, generic = false, differ = false;
+  };
+  std::unordered_map<uint64_t, Found> found;
+  for (uint32_t cls = 0; cls < m.classes.size(); ++cls) {
+    const ClassInfo& c = m.classes[cls];
+    if (c.is_interface) continue;
+    for (const IfaceImplInfo& ii : c.iface_impls) {
+      if (ii.iface_index >= m.classes.size() || m.classes[ii.iface_index].name == "Any") continue;
+      // A generic class serves only if its parameters are the trait's arguments, in order.
+      bool generic = c.is_generic();
+      bool mapped = ii.iface_args.size() == c.type_params.size();
+      for (uint32_t i = 0; mapped && i < ii.iface_args.size(); ++i) mapped = ii.iface_args[i] == Type::param(i);
+      const auto entries = std::ranges::count(c.iface_impls, ii.iface_index, &IfaceImplInfo::iface_index);
+      for (std::size_t slot = 0; slot < ii.impl_indices.size(); ++slot) {
+        const uint32_t impl = ii.impl_indices[slot];
+        const bool usable = entries == 1 && impl != kUnresolved && (!generic || mapped);
+        auto [it, added] = found.try_emplace(uint64_t{ii.iface_index} << 32 | slot, Found{cls, impl});
+        Found& f = it->second;
+        if (!added && f.cls != cls) f.many = true;
+        f.generic |= generic;
+        f.differ |= !usable || f.impl != impl;
+      }
+    }
+  }
+  exact_targets.emplace();
+  for (const auto& [key, f] : found) {
+    // Several classes share a body only if its instantiation cannot depend on which of them the receiver is.
+    if (f.differ || (f.many && (f.generic || m.function(f.impl).is_generic()))) continue;
+    exact_targets->emplace(key, f.cls);
+  }
+}
+
+const MethodTable* JitImpl::exact_target_mt(const FnBody& b, std::size_t i) {
+  if (!options.exact_calls || b.call_gvm[i] != kNoGvm) return nullptr;
+  const CallInfo& ci = b.fn->calls[i];
+  const MethodTable* trait = b.call_iface_mt[i];
+  if (!trait || ci.args.empty()) return nullptr;
+  if (!exact_targets) find_exact_targets();
+  auto it = exact_targets->find(uint64_t{ci.callee_index} << 32 | ci.slot_index);
+  if (it == exact_targets->end()) return nullptr;
+  const ClassInfo& c = vm.module_.classes[it->second];
+  if (!c.is_generic()) return vm.types_.class_mt(it->second);
+  return vm.types_.find_mt(Type::ref_class(c.name, trait->type_args.span(vm.types_.mt_base())));
+}
+
+// Every object's class has a MethodTable, so these are all the receivers there were.
+void JitImpl::check_exact_targets() {
+  if (!exact_targets) find_exact_targets();
+  const std::byte* const base = vm.types_.mt_base();
+  for (std::size_t n = 0; n < vm.types_.size(); ++n) {
+    const MethodTable* mt = vm.types_.at(n);
+    if (mt->is_interface || mt->has_no_instances || mt->class_index >= vm.module_.classes.size()) continue;
+    for (const InterfaceEntry& ie : mt->itables.span(base)) {
+      const uint32_t iface = ie.iface(base)->class_index;
+      const auto methods = ie.methods.span(base);
+      for (std::size_t slot = 0; slot < methods.size(); ++slot) {
+        auto it = exact_targets->find(uint64_t{iface} << 32 | slot);
+        if (it == exact_targets->end() || it->second == mt->class_index) continue;
+        const ClassInfo& known = vm.module_.classes[it->second];
+        const auto same = std::ranges::find(known.iface_impls, iface, &IfaceImplInfo::iface_index);
+        if (known.is_generic() || same == known.iface_impls.end() || same->impl_indices.at(slot) != methods[slot])
+          jit_fatal(std::format("KIT_CHECK_FACTS: '{}' implements a trait of which '{}' was taken for the only target",
+                                mt->name_view(base), known.name));
+      }
+    }
+  }
+}
+
 JitImpl::~JitImpl() {
+  if (options.check_facts) check_exact_targets();
   jit_os::release_table(code_table, kCodeTableCapacity * sizeof(void*));
   jit_os::release_table(body_table, kCodeTableCapacity * sizeof(void*));
 }
@@ -596,7 +671,10 @@ uint64_t JitImpl::runtime_value(const FnBody& b, ValueKind kind, uint32_t a, uin
       return address(vm.immortal_base_.at(a) + std::size_t{bb} * vm.immortal_stride_.at(a));
     case ValueKind::ImmortalEntries: return address(vm.immortal_entries(a));
     case ValueKind::ExactCalleeId: {
-      auto r = dispatch_exact(b, a, bb);
+      // b: the immortal class a higher tier knows, or kUnresolved for the site's sole target.
+      const MethodTable* mt = bb == kUnresolved ? exact_target_mt(b, a) : vm.types_.class_mt(bb);
+      if (!mt) jit_fatal("no sole target for a direct trait call");
+      auto r = vm.dispatch(b, a, Op::CallIface, mt);
       if (!r) jit_fatal(r.error());
       return (*r)->id;
     }

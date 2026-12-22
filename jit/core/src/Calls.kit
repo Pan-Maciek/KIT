@@ -62,7 +62,14 @@ internal fun emitCall(instr: Instr, site: CallSite, layout: Layout) {
             test(rsi, rsi)
             jcc(Cond.e, fault(layout.raiseNull))
         }
-        if (site.selector == Selector.Closure) {
+        if (site.selector == Selector.Exact) {
+            // The one method the receiver can have. -1: not an immortal class's, which a higher tier names.
+            if (body.shared) {
+                runtimeValue(rax, ValueKind.ExactCalleeId, instr.imm.toInt(), -1)
+            } else {
+                mov(eax, site.target)
+            }
+        } else if (site.selector == Selector.Closure) {
             mov(eax, ptr(rsi, layout.closureBodyId))
         } else {
             findMethod(instr, site, layout)

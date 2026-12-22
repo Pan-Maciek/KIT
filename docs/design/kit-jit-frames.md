@@ -83,12 +83,18 @@ The code table hides what the callee is: C++ code, Kit code, a native or a body 
 | Call | Where the body id comes from | New in the description |
 |---|---|---|
 | Direct | A constant the host resolved | Callee id, argument registers |
+| Interface with one possible method | A constant; a table word in shared code | Callee id |
 | Interface | Receiver's dispatch table by color, `Dispatch` helper when it has no entry yet | Color, MethodTable offsets |
 | Generic method | Receiver's `gvm_ids` | `GvmId` table word |
 | Uncolored selector | Search of the interface table | Slot index, `CallIfaceMtOff` table word |
 | Closure | `body_id` in the closure object | Argument registers |
 
 - A call the host cannot resolve raises where it runs.
+- A trait call is direct, after a null check, when the class declarations allow one method: the trait has one
+  implementing class, or several non-generic ones share the method (`find_exact_targets`). A module's classes are all
+  there are. A generic class counts if its type parameters are the trait's arguments in order; generic arguments are
+  invariant, so the receiver's static type names the instantiation. Arrays and closures implement only `Any`, which
+  is left out. `KIT_CHECK_FACTS=1` compares every type made with these assumptions at exit.
 - A trait accessor backed by a field is a field load or store in C++ code. Kit code must do the same,
   or a trap's stack trace names a different frame. The host sends the offset.
 - Instructions have a fixed size in the description, so calls have a variable tail after the record:

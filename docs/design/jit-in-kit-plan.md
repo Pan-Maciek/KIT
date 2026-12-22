@@ -345,7 +345,8 @@ cache, constant division and jump alignment ([registers](kit-jit-frames.md#regis
 no-tier-up times of the built benchmarks above to those of the C++ templates or within 20% of them.
 The executables grew by the JIT segment, of which 0.87 MB is code.
 
-**J5.** Measured, not built. Trait calls executed while checking the compiler (27.3 million at tier 0, C++ JIT, nothing
+**J5.** Tier 0 code of the Kit JIT makes trait calls with one possible method directly
+([how](kit-jit-frames.md#calls)). Measured first: trait calls executed while checking the compiler (27.3 million at tier 0, C++ JIT, nothing
 tiering up; accessors compiled as field loads are not counted), by the targets that class declarations alone allow,
 with no analysis of which types are created:
 
@@ -358,10 +359,12 @@ with no analysis of which types are created:
 | `Any` | 0.7% |
 
 So the 85% target needs no reachability walk, and no declarations from natives. It does need the first row: the target
-there is generic, and its body follows from the receiver's static type, as type arguments are invariant. Today's
-proof (`sole_implementor`) rejects exactly these. The runtime already reads every class at build time and saves what
-it proves, so these two facts can be computed there; a Kit analysis and an image section can wait for a fact that
-needs more, in J6.
+there is generic, and its body follows from the receiver's static type, as type arguments are invariant. The runtime
+derives this from the classes it loads; a Kit analysis and an image section can wait for a fact that needs more, in J6.
+
+In the compiler 4833 call sites became direct and 2 with a known target did not. Where nothing tiers up, parsing and
+formatting the compiler took about 1.5% less CPU time (1201 to 1183 ms, one program); with tiering there is no
+difference, as hot code is the C++ JIT's, which does not use these facts. The gain is expected from inlining them in J6.
 
 #### Left for before J7: a checked-in pair
 

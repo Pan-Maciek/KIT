@@ -58,7 +58,8 @@ enum : uint32_t { kTestAny, kTestSingleton, kTestHeader, kTestSupertype, kTestIn
 // receiver's by (method, type arguments), by the slot's color or by searching its interfaces; or no call at
 // all, but the load or store of the field behind a trait accessor; or none that resolves, which raises.
 enum : uint32_t {
-  kSelectDirect, kSelectClosure, kSelectGeneric, kSelectColor, kSelectSearch, kSelectAccessor, kSelectUnresolved
+  kSelectDirect, kSelectClosure, kSelectGeneric, kSelectColor, kSelectSearch, kSelectAccessor, kSelectUnresolved,
+  kSelectExact
 };
 
 // What a `closure.new` does (ClosureKind in jit/core/src/Input.kit).
@@ -291,9 +292,15 @@ void describe_call(JitImpl& j, Writer& w, const FnBody& b, const Instr& in) {
       selector = kSelectAccessor;
       target = u->offset;
       extra = static_cast<uint32_t>(u->kind) | static_cast<uint32_t>(u->trap) << 8;
-    } else if (ci.color != kNoColor) {
-      selector = kSelectColor;
-      target = ci.color;
+    } else {
+      if (const FnBody* callee = in.op == Op::CallIface ? j.exact_target(b, call_index) : nullptr) {
+        if (!j.precompiling) ++j.stats.exact_calls;
+        selector = kSelectExact;
+        target = callee->id;
+      } else if (ci.color != kNoColor) {
+        selector = kSelectColor;
+        target = ci.color;
+      }
     }
   }
   const bool closure = op == Op::ClosureCall;

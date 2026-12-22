@@ -69,6 +69,10 @@ struct JitOptions {
   // A trait accessor (`call.iface` of a getter or setter that every implementor backs with a stored field at one
   // offset) is compiled as a load or store at it, with no dispatch (docs/design/traits-and-composition.md §5A).
   bool uniform_fields = true;
+  // A trait call that only one method can answer, by the class declarations, is a direct call in tier 0 code.
+  bool exact_calls = true;
+  // At exit, check every type made against what exact_calls assumed.
+  bool check_facts = false;
   // Every body this Vm runs has precompiled code, and reaching one that does not ends the program. The Kit JIT's
   // own Vm is so, as it has nothing to compile itself with.
   bool sealed = false;
@@ -79,7 +83,8 @@ struct JitOptions {
 
   // KIT_LOG=jit, KIT_JIT_DUMP=<fn name|*>, KIT_TIER_CALLS, KIT_TIER_LOOPS, KIT_T1_CALLS, KIT_T1_LOOPS, KIT_BET_SAMPLES,
   // KIT_INLINE (0: no inlining), KIT_INLINE_MAX (instructions of a callee), KIT_SSA (0: not through SSA), KIT_PIN (0: no loop registers),
-  // KIT_SHARE (0: no shared generic code), KIT_UNIFORM (0: no uniform-offset trait accessors).
+  // KIT_SHARE (0: no shared generic code), KIT_UNIFORM (0: no uniform-offset trait accessors), KIT_EXACT (0: no direct
+  // trait calls at tier 0), KIT_CHECK_FACTS.
   static JitOptions from_env();
 };
 
@@ -112,6 +117,7 @@ struct JitStats {
   uint64_t checks_elided = 0; // null and bounds checks proven redundant in SSA views
   uint64_t devirtualized = 0;  // call.iface on an immortal class compiled as a direct call
   uint64_t uniform_accessors = 0;  // trait accessor calls compiled as one load or store (not counting precompiled code)
+  uint64_t exact_calls = 0;        // trait calls tier 0 code makes directly (not counting precompiled code)
 };
 
 class Jit {

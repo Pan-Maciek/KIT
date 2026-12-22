@@ -489,6 +489,8 @@ classes, since those are pool values. `KIT_SHARE=0` turns sharing off. Tests: `t
   | `KIT_PIN=0` | `pin_loops` | on | no loop registers |
   | `KIT_SHARE=0` | `sharing` | on | no shared generic code |
   | `KIT_UNIFORM=0` | `uniform_fields` | on | no uniform-field trait accessors |
+  | `KIT_EXACT=0` | `exact_calls` | on | no direct trait calls in tier 0 code made by the Kit JIT |
+  | `KIT_CHECK_FACTS=1` | `check_facts` | off | a check: at exit, every type agrees with what direct calls assumed |
 
   `max_deopts` (3) has no variable either.
 - `JitStats` (`jit.h`) counts compiled, shared, tiered, OSR, deopt, inlined and elided-check events.
