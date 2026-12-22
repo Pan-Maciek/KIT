@@ -148,6 +148,7 @@ Build options and the development workflow are in [AGENTS.md](AGENTS.md).
 |------|------|
 | [`compiler/`](compiler/README.md) | Self-hosted compiler, project loader, linker, verifier, packaging, CLI |
 | [`src/`](src/runtime/README.md) | Native runtime (`kitrt`), image loader, VM, GC, [JIT](src/jit/README.md) |
+| `jit/` | The JIT being ported to Kit, as modules independent of the compiler: [`asm-x64`](jit/asm-x64) |
 | `std/kit/`, `std/test/` | Standard library and test support (`std-test` module) |
 | [`tests/`](tests/README.md) | Suites and fixtures |
 | `examples/` | Runnable programs |

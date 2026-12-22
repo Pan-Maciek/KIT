@@ -1,0 +1,5 @@
+# x86-64 encoder for the Kit JIT (docs/design/assembler.md). Depends on std only.
+[module]
+name = "asm-x64"
+version = "0.1.0"
+kind = "library"

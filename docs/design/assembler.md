@@ -1,7 +1,8 @@
 # Host x86-64 assembler in Kit
 
-Status: design draft, not implemented. The [implementation plan](#implementation-plan) is not
-started. The project boundary is in the [self-hosted JIT](self-hosted-jit.md) design. Examples
+Status: started. [`jit/asm-x64`](../../jit/asm-x64) has the buffer, labels and operand encoding, with
+instructions as `context(asm: Assembler)` functions; see the
+[implementation plan](#implementation-plan). The project boundary is in the [self-hosted JIT](self-hosted-jit.md) design. Examples
 sketch the desired API. Failure propagation syntax is still open.
 
 ## One encoder for both tiers
@@ -68,7 +69,8 @@ library bit operations. Defer generating templates until repetition warrants it.
 
 ## Implementation plan
 
-Not started. The first two experiments can use ordinary integers and arrays while the language work
+A1-A3 are in progress, without the AsmJit comparison harness: expected bytes come from GNU `as`.
+The first two experiments can use ordinary integers and arrays while the language work
 proceeds ([scoped types](lifetimes.md) and [numeric types](numeric-types.md)).
 
 ### A1. Establish an encoding oracle

@@ -398,6 +398,9 @@ file(GLOB KIT_REGION_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/
 list(SORT KIT_REGION_TESTS)
 kit_k_test(regions "[0-9]+ passed, 0 failed\n$" test ${KIT_VERIFY_SOURCES} ${KIT_REGION_TESTS})
 
+# The JIT written in Kit (jit/), each module tested as its own project.
+kit_k_test(asm_x64_tests "[0-9]+ passed, 0 failed" test ${CMAKE_CURRENT_SOURCE_DIR}/jit/asm-x64)
+
 # Kit-language behavioural tests: one `kit test` invocation compiles every file
 # once and runs each `@Test` in a fresh in-process VM; GC stress is the same suite.
 file(GLOB KIT_LANGUAGE_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/*.kit")

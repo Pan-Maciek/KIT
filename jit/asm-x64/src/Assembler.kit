@@ -1,0 +1,97 @@
+package jit.x64
+
+import kit.core.*
+
+/// A position in the code, known once it is bound. Belongs to the assembler that made it.
+struct Label(val id: Int)
+
+/// The code buffer of one function, with its labels and the jumps waiting for them.
+/// It knows no instructions: those are functions with an `Assembler` context.
+///
+/// It lives in an arena; make one with [newAssembler] inside `arena.scope { }`.
+scoped class Assembler(
+    var code: ScopedArray<UByte>,
+    var size: Int,
+    var labels: ScopedArray<Int>,  // label id -> offset, -1 while unbound
+    var labelCount: Int,
+    var fixups: ScopedArray<Int>,  // pairs: offset of a rel32, label id
+    var fixupSize: Int
+) {
+    internal fun byte(value: Int) {
+        if (size == code.size) {
+            val next = ScopedArray<UByte>(size * 2)
+            for (i in 0..<size) next[i] = code[i]
+            code = next
+        }
+        code[size] = (value and 0xFF).toByte()
+        size++
+    }
+
+    internal fun int32(value: Int) {
+        for (i in 0..<4) byte(value shr i * 8)
+    }
+
+    internal fun int64(value: Long) {
+        int32(value.toInt())
+        int32((value shr 32).toInt())
+    }
+
+    fun label(): Label {
+        if (labelCount == labels.size) labels = grown(labels)
+        labels[labelCount] = -1
+        labelCount++
+        return Label(labelCount - 1)
+    }
+
+    /// Puts `label` at the current position.
+    fun bind(label: Label) {
+        check(labels[checked(label)] < 0, "label bound twice")
+        labels[label.id] = size
+    }
+
+    /// The displacement to `label` from the end of these four bytes, so it must end the instruction.
+    internal fun rel32(label: Label) {
+        val id = checked(label)
+        if (fixupSize == fixups.size) fixups = grown(fixups)
+        fixups[fixupSize] = size
+        fixups[fixupSize + 1] = id
+        fixupSize += 2
+        int32(0)
+    }
+
+    /// Patches every jump and copies the code out of the arena. Fails on an unbound label.
+    fun finish(): Array<UByte> {
+        for (i in 0..<fixupSize step 2) {
+            val site = fixups[i]
+            val target = labels[fixups[i + 1]]
+            check(target >= 0, "jump to an unbound label")
+            val delta = target - (site + 4)
+            for (b in 0..<4) code[site + b] = (delta shr b * 8 and 0xFF).toByte()
+        }
+        val result = Array<UByte>(size)
+        for (i in 0..<size) result[i] = code[i]
+        return result
+    }
+
+    /// Forgets the code and labels, keeping the storage for the next function.
+    fun reset() {
+        size = 0
+        labelCount = 0
+        fixupSize = 0
+    }
+
+    private fun checked(label: Label): Int {
+        check(label.id >= 0 && label.id < labelCount, "label of another assembler")
+        return label.id
+    }
+}
+
+/// An empty assembler in the caller's arena. Its storage grows as needed.
+fun newAssembler(): Assembler =
+    Assembler(ScopedArray<UByte>(256), 0, ScopedArray<Int>(16), 0, ScopedArray<Int>(32), 0)
+
+private fun grown(from: ScopedArray<Int>): ScopedArray<Int> {
+    val next = ScopedArray<Int>(from.size * 2)
+    for (i in from.indices) next[i] = from[i]
+    return next
+}

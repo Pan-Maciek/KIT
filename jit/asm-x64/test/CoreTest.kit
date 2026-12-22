@@ -1,0 +1,72 @@
+package jit.x64
+
+import kit.core.*
+import kit.memory.Arena
+import kit.test.*
+
+// Expected bytes come from GNU `as`, not from this encoder.
+
+@Test
+fun registerMoves() {
+    Arena(1L shl 16).scope {
+        using val a = newAssembler()
+        mov(rbx, rax)
+        expect(a, "48 89 c3")
+        mov(r15, r8)
+        expect(a, "4d 89 c7")
+    }
+}
+
+@Test
+fun memoryOperandForms() {
+    Arena(1L shl 16).scope {
+        using val a = newAssembler()
+        mov(rax, ptr(rbx))
+        expect(a, "48 8b 03")
+        mov(rax, ptr(rsp))
+        expect(a, "48 8b 04 24")
+        mov(rax, ptr(r12, 8))
+        expect(a, "49 8b 44 24 08")
+        mov(rax, ptr(rbp))
+        expect(a, "48 8b 45 00")
+        mov(rax, ptr(r13))
+        expect(a, "49 8b 45 00")
+        mov(rax, ptr(rbx, -128))
+        expect(a, "48 8b 43 80")
+        mov(rax, ptr(rbx, 128))
+        expect(a, "48 8b 83 80 00 00 00")
+        mov(r9, ptr(rbx, rcx, 8, 16))
+        expect(a, "4c 8b 4c cb 10")
+        mov(rax, ptr(r13, r12, 1))
+        expect(a, "4b 8b 44 25 00")
+    }
+}
+
+@Test
+fun jumpsPatchForwardAndBackward() {
+    Arena(1L shl 16).scope {
+        using val a = newAssembler()
+        val top = a.label()
+        val end = a.label()
+        a.bind(top)
+        jmp(end)
+        jmp(top)
+        a.bind(end)
+        ret()
+        expect(a, "e9 05 00 00 00 e9 f6 ff ff ff c3")
+    }
+}
+
+@Test
+fun storageGrows() {
+    Arena(1L shl 16).scope {
+        using val a = newAssembler()
+        for (i in 0..<100) a.label()
+        val end = a.label()
+        for (i in 0..<100) jmp(end)
+        a.bind(end)
+        val code = a.finish()
+        assertThat(code.size).isEqualTo(500)
+        assertThat(code[1].toInt()).isEqualTo(0xEF)
+    }
+}

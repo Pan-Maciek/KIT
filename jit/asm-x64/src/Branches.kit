@@ -1,0 +1,12 @@
+package jit.x64
+
+context(asm: Assembler)
+fun jmp(target: Label) {
+    asm.byte(0xE9)
+    asm.rel32(target)
+}
+
+context(asm: Assembler)
+fun ret() {
+    asm.byte(0xC3)
+}

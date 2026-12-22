@@ -1,0 +1,18 @@
+package jit.x64
+
+import kit.core.*
+import kit.test.*
+
+/// Compares the finished code of `asm` with `expected`, e.g. "48 89 c3", and resets it.
+fun expect(asm: Assembler, expected: String) {
+    val digits = "0123456789abcdef"
+    val actual = StringBuilder()
+    for (byte in asm.finish()) {
+        if (actual.length > 0) actual.append(" ")
+        val value = byte.toInt()
+        actual.append(digits.substring(value shr 4, (value shr 4) + 1))
+        actual.append(digits.substring(value and 15, (value and 15) + 1))
+    }
+    assertThat(actual.toString()).isEqualTo(expected)
+    asm.reset()
+}

@@ -90,7 +90,9 @@ runtime services, even when they allocate nothing.
 ## 5. Projects and runtime boundary
 
 Split the current compiler project independently of AOT. Proposed project roots
-under `compiler/` each own a manifest and private implementation. Today `compiler/`
+each own a manifest and private implementation. The JIT modules live outside `compiler/`, in
+`jit/asm-x64/` (the `asm/x64/` row below) and `jit/core/`, so that applications can depend on them
+without the compiler; the other roots are under `compiler/`. Today `compiler/`
 is one project (`compiler/kit.toml`). Its directories already include `ir/`, `image/`
 and `cli/`, plus the frontend pieces `syntax/`, `sema/` and `lowering/`, the tooling
 pieces `lsp/`, `fmt/` and `analysis/`, and `verify/`, `effects/` and `entry/`. The

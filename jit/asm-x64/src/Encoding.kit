@@ -1,0 +1,49 @@
+package jit.x64
+
+/// Emits a REX prefix when an operand needs one. `wide` selects 64-bit operand size;
+/// `reg`, `index` and `rm` are register numbers, 0 where unused. `force` emits it anyway,
+/// which byte access to spl, bpl, sil and dil requires.
+context(asm: Assembler)
+internal fun rex(wide: Boolean, reg: Int, index: Int, rm: Int) {
+    rex(wide, reg, index, rm, false)
+}
+
+context(asm: Assembler)
+internal fun rex(wide: Boolean, reg: Int, index: Int, rm: Int, force: Boolean) {
+    var bits = reg shr 3 shl 2 or (index shr 3 shl 1) or (rm shr 3)
+    if (wide) bits = bits or 8
+    if (bits != 0 || force) asm.byte(0x40 or bits)
+}
+
+context(asm: Assembler)
+internal fun rex(wide: Boolean, reg: Int, mem: Mem) {
+    rex(wide, reg, mem, false)
+}
+
+context(asm: Assembler)
+internal fun rex(wide: Boolean, reg: Int, mem: Mem, force: Boolean) {
+    rex(wide, reg, if (mem.index < 0) 0 else mem.index, mem.base, force)
+}
+
+/// ModRM for a register operand. `reg` is a register number or an opcode extension.
+context(asm: Assembler)
+internal fun modRM(reg: Int, rm: Int) {
+    asm.byte(0xC0 or (reg and 7 shl 3) or (rm and 7))
+}
+
+/// ModRM, SIB and displacement for a memory operand.
+context(asm: Assembler)
+internal fun modRM(reg: Int, mem: Mem) {
+    val base = mem.base and 7
+    // rbp and r13 as a base have no form without a displacement.
+    val mode = if (mem.disp == 0 && base != 5) 0 else if (-128 <= mem.disp <= 127) 1 else 2
+    // rsp and r12 as a base can only be named through a SIB byte.
+    val sib = mem.index >= 0 || base == 4
+    asm.byte(mode shl 6 or (reg and 7 shl 3) or if (sib) 4 else base)
+    if (sib) {
+        val index = if (mem.index < 0) 4 else mem.index and 7
+        asm.byte(mem.shift shl 6 or (index shl 3) or base)
+    }
+    if (mode == 1) asm.byte(mem.disp)
+    if (mode == 2) asm.int32(mem.disp)
+}

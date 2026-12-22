@@ -1,0 +1,84 @@
+package jit.x64
+
+import kit.core.*
+
+/// A 64-bit general register, `id` 0..15 in hardware order.
+struct Gp64(val id: Int)
+
+/// The low 32 bits of a general register. Writing one clears the high half.
+struct Gp32(val id: Int)
+
+/// The low 8 bits of a general register: al, cl, dl, bl, spl, bpl, sil, dil, r8b..r15b.
+struct Gp8(val id: Int)
+
+val rax = Gp64(0)
+val rcx = Gp64(1)
+val rdx = Gp64(2)
+val rbx = Gp64(3)
+val rsp = Gp64(4)
+val rbp = Gp64(5)
+val rsi = Gp64(6)
+val rdi = Gp64(7)
+val r8 = Gp64(8)
+val r9 = Gp64(9)
+val r10 = Gp64(10)
+val r11 = Gp64(11)
+val r12 = Gp64(12)
+val r13 = Gp64(13)
+val r14 = Gp64(14)
+val r15 = Gp64(15)
+
+val eax = Gp32(0)
+val ecx = Gp32(1)
+val edx = Gp32(2)
+val ebx = Gp32(3)
+val esp = Gp32(4)
+val ebp = Gp32(5)
+val esi = Gp32(6)
+val edi = Gp32(7)
+val r8d = Gp32(8)
+val r9d = Gp32(9)
+val r10d = Gp32(10)
+val r11d = Gp32(11)
+val r12d = Gp32(12)
+val r13d = Gp32(13)
+val r14d = Gp32(14)
+val r15d = Gp32(15)
+
+val al = Gp8(0)
+val cl = Gp8(1)
+val dl = Gp8(2)
+val bl = Gp8(3)
+val spl = Gp8(4)
+val bpl = Gp8(5)
+val sil = Gp8(6)
+val dil = Gp8(7)
+val r8b = Gp8(8)
+val r9b = Gp8(9)
+val r10b = Gp8(10)
+val r11b = Gp8(11)
+val r12b = Gp8(12)
+val r13b = Gp8(13)
+val r14b = Gp8(14)
+val r15b = Gp8(15)
+
+/// The address `base + index * (1 << shift) + disp`. `index` is -1 when there is none.
+struct Mem(val base: Int, val index: Int, val shift: Int, val disp: Int)
+
+fun ptr(base: Gp64): Mem = Mem(base.id, -1, 0, 0)
+
+fun ptr(base: Gp64, disp: Int): Mem = Mem(base.id, -1, 0, disp)
+
+fun ptr(base: Gp64, index: Gp64, scale: Int): Mem = ptr(base, index, scale, 0)
+
+fun ptr(base: Gp64, index: Gp64, scale: Int, disp: Int): Mem {
+    require(index.id != rsp.id, "rsp cannot be an index")
+    val shift = when (scale) {
+        1 -> 0
+        2 -> 1
+        4 -> 2
+        8 -> 3
+        else -> panic("scale must be 1, 2, 4 or 8")
+    }
+    return Mem(base.id, index.id, shift, disp)
+}

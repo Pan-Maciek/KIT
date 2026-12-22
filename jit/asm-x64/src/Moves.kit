@@ -1,0 +1,15 @@
+package jit.x64
+
+context(asm: Assembler)
+fun mov(dst: Gp64, src: Gp64) {
+    rex(true, src.id, 0, dst.id)
+    asm.byte(0x89)
+    modRM(src.id, dst.id)
+}
+
+context(asm: Assembler)
+fun mov(dst: Gp64, src: Mem) {
+    rex(true, dst.id, src)
+    asm.byte(0x8B)
+    modRM(dst.id, src)
+}
