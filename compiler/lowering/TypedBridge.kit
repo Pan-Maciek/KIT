@@ -31,6 +31,11 @@ internal fun typedOf(e: Expr): TExpr {
         is ReturnExpr -> typedReturn(e)
         is BreakExpr -> TBreak(e.loc, e.type)
         is ContinueExpr -> TContinue(e.loc, e.type)
+        is IndexExpr -> typedIndex(e)
+        is NotNullExpr -> TNotNull(e.loc, e.type, typedOf(e.operand), e.mutates)
+        is ElvisExpr -> TElvis(e.loc, e.type, typedOf(e.lhs), typedOf(e.rhs), e.mutates)
+        is IncDecExpr -> TIncDec(e.loc, e.type, typedOf(e.target), e.increment, e.prefix, e.mutates)
+        is TempExpr -> TTemp(e.loc, e.type, e)
         else -> TLegacy(e)
     }
 }
@@ -71,10 +76,10 @@ private fun typedMember(m: MemberExpr): TExpr {
     val entry = m.enumRef
     if (entry != null) return TEnumEntry(m.loc, m.type, entry)
     val prop = m.prop
-    // Safe access, built-in members and reads through a struct's address are still lowered from the AST.
-    if (prop == null || m.builtin != Builtin.None || m.safe || m.type.isNothing() || m.receiver.type.isStruct())
-        return TLegacy(m)
-    return TFieldRead(m.loc, m.type, typedOf(m.receiver), prop)
+    if (!m.safe && m.type.isNothing()) return TLegacy(m)
+    if (prop == null || m.builtin != Builtin.None || m.type.isNothing())
+        return TOtherMember(m.loc, m.type, typedOf(m.receiver), m.safe, m, m.mutates)
+    return TFieldRead(m.loc, m.type, typedOf(m.receiver), prop, m.safe, m.mutates)
 }
 
 private fun typedMemberCall(m: MemberCallExpr): TExpr {
@@ -83,10 +88,25 @@ private fun typedMemberCall(m: MemberCallExpr): TExpr {
         if (!isPlainCall(t.fn, m.args)) return TLegacy(m)
         return TCall(m.loc, m.type, t.fn, false, typedArgs(m.allArgs()), m.mutates)
     }
-    if (t !is MemberMethod || m.safe || m.arenaVar != null || m.receiver.type.isStruct() ||
-        m.receiver.type.isNothing()) return TLegacy(m)
-    for (a in m.args) if (a.type.isNothing()) return TLegacy(m)
-    return TMethodCall(m.loc, m.type, typedOf(m.receiver), t.fn, t.dispatchOwner, typedArgs(m.allArgs()), m.mutates)
+    if (t is MemberOperator || t is MemberQualified || t is MemberTypeOnly || (t == null && !m.safe))
+        return TLegacy(m)
+    if (t is MemberBuiltin && t.kind == Builtin.StructView) {
+        for (a in m.args) if (a.type.isNothing()) return TLegacy(m)
+        return TStructView(m.loc, m.type, typedOf(m.receiver), typedOf(m.args[0]), m.mutates)
+    }
+    var plain = t is MemberMethod && m.arenaVar == null && !m.receiver.type.isNothing()
+    for (a in m.args) if (a.type.isNothing()) plain = false
+    if (t is MemberMethod && plain)
+        return TMethodCall(m.loc, m.type, typedOf(m.receiver), t.fn, t.dispatchOwner, typedArgs(m.allArgs()), m.safe,
+            m.mutates)
+    // A safe access has to be a member node, which `?.` chains are made of.
+    if (!m.safe) return TLegacy(m)
+    return TOtherMember(m.loc, m.type, typedOf(m.receiver), true, m, m.mutates)
+}
+
+private fun typedIndex(x: IndexExpr): TExpr {
+    if (x.getCall != null || x.setCall != null || x.target.type !is ArrayType) return TLegacy(x)
+    return TIndex(x.loc, x.type, typedOf(x.target), typedOf(x.args[0]), x.mutates)
 }
 
 private fun typedBinary(b: BinaryExpr): TExpr {
@@ -125,5 +145,6 @@ private fun typedStmt(s: Stmt): TStmt {
     }
     if (s is VarDeclStmt && !s.isRef) return TVarDecl(s.loc, s.sym!!, typedOf(s.init))
     if (s is WhileStmt) return TWhile(s.loc, typedOf(s.cond), typedOf(s.body))
+    if (s is AssignStmt) return TAssign(s.loc, s.op, typedOf(s.target), typedOf(s.value), s)
     return TLegacyStmt(s)
 }

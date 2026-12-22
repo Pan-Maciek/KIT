@@ -29,14 +29,29 @@ internal class TGlobal(val loc: SourceLoc, val type: SemType, val global: Global
 // The instance of an `object`.
 internal class TObject(val loc: SourceLoc, val type: SemType, val cls: ClassSym) : TExpr
 
-// `receiver.prop`; the receiver is not a struct.
-internal class TFieldRead(val loc: SourceLoc, val type: SemType, val receiver: TExpr, val prop: PropSym) : TExpr
+// A member of a value: `receiver.name` or `receiver.name(...)`. With `safe` (`?.`) it is skipped when the receiver
+// is null.
+internal sealed trait TMember : TExpr {
+    val receiver: TExpr
+    val safe: Boolean
+}
+
+// `receiver.prop`.
+internal class TFieldRead(
+    val loc: SourceLoc,
+    val type: SemType,
+    val receiver: TExpr,
+    val prop: PropSym,
+    val safe: Boolean,
+    private val assigns: Boolean
+) : TMember {
+    override fun mutates(): Boolean = assigns
+}
 // `E.entry` or `E.entries`, and `E.entry` of a numeric enum.
 internal class TEnumEntry(val loc: SourceLoc, val type: SemType, val ref: EnumRef) : TExpr
 internal class TNumericEntry(val loc: SourceLoc, val type: SemType, val ref: NumericEntryRef) : TExpr
 
-// `receiver.fn(args)` for a declared method; the receiver is not a struct. `dispatchOwner` is the class the call
-// dispatches through.
+// `receiver.fn(args)` for a declared method. `dispatchOwner` is the class the call dispatches through.
 internal class TMethodCall(
     val loc: SourceLoc,
     val type: SemType,
@@ -44,8 +59,21 @@ internal class TMethodCall(
     val fn: FunSym,
     val dispatchOwner: ClassSym,
     val args: ArrayList<TExpr>,
+    val safe: Boolean,
     private val assigns: Boolean
-) : TExpr {
+) : TMember {
+    override fun mutates(): Boolean = assigns
+}
+
+// A built-in member or a call of a function value. Only the receiver is typed: the rest is read from the AST.
+internal class TOtherMember(
+    val loc: SourceLoc,
+    val type: SemType,
+    val receiver: TExpr,
+    val safe: Boolean,
+    val syntax: Expr,
+    private val assigns: Boolean
+) : TMember {
     override fun mutates(): Boolean = assigns
 }
 
@@ -164,6 +192,61 @@ internal class TReturn(
     override fun mutates(): Boolean = assigns
 }
 
+// An element of an array (`a[i]` on an object is a call, which has no node yet).
+internal class TIndex(
+    val loc: SourceLoc,
+    val type: SemType,
+    val array: TExpr,
+    val index: TExpr,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+// The struct at `offset` of a byte array.
+internal class TStructView(
+    val loc: SourceLoc,
+    val type: SemType,
+    val bytes: TExpr,
+    val offset: TExpr,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+internal class TNotNull(
+    val loc: SourceLoc,
+    val type: SemType,
+    val operand: TExpr,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+internal class TElvis(
+    val loc: SourceLoc,
+    val type: SemType,
+    val lhs: TExpr,
+    val rhs: TExpr,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+internal class TIncDec(
+    val loc: SourceLoc,
+    val type: SemType,
+    val target: TExpr,
+    val increment: Boolean,
+    val prefix: Boolean,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+// A register that already holds an evaluated operand (the checker's `TempExpr`).
+internal class TTemp(val loc: SourceLoc, val type: SemType, val temp: TempExpr) : TExpr
+
 // The bounds of a range in an `in` test or a `for`. Not a value of its own.
 internal class TRange(
     val type: SemType,
@@ -179,6 +262,14 @@ internal class TExprStmt(val expr: TExpr) : TStmt
 internal class TErrorStmt(val value: Expr) : TStmt
 internal class TVarDecl(val loc: SourceLoc, val sym: VarSym, val init: TExpr) : TStmt
 internal class TWhile(val loc: SourceLoc, val cond: TExpr, val body: TExpr) : TStmt
+// `target = value`, or `target op= value`. An operator on an object is the calls `syntax` holds.
+internal class TAssign(
+    val loc: SourceLoc,
+    val op: BinaryOp?,
+    val target: TExpr,
+    val value: TExpr,
+    val syntax: AssignStmt
+) : TStmt
 // A statement with no typed node yet: lowered from the annotated AST.
 internal class TLegacyStmt(val stmt: Stmt) : TStmt
 

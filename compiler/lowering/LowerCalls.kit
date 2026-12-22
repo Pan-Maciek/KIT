@@ -186,11 +186,20 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
     }
 
     internal fun genTypedMethodCall(c: TMethodCall, dst: String) {
-        var r = lowerer.typed.lower(c.receiver)
+        if (c.safe) {
+            lowerer.access.genSafe(c, dst)
+            return
+        }
+        emitTypedMethod(c, lowerer.places.lowerReceiver(c.receiver, true), dst)
+    }
+
+    // The call of `c` on the receiver in `rIn`.
+    internal fun emitTypedMethod(c: TMethodCall, rIn: String, dst: String) {
+        var r = rIn
         // An argument that assigns the receiver's local must not change which object is called.
         var argsMut = false
         for (a in c.args) if (a.mutates()) argsMut = true
-        if (argsMut && out.isVar(r)) {
+        if (argsMut && out.isVar(r) && !c.receiver.type.isStruct()) {
             val tmp = out.temp(c.receiver.type)
             out.eMov(tmp, r)
             r = tmp

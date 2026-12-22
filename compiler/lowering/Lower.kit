@@ -117,14 +117,10 @@ class FnLowerer {
 
     // If `e` names an `inline` property: the register of the object that holds it (what the
     // `field.array.*` instructions take), else null. `laterMutates`: a later operand may assign what it names.
-    internal fun inlineOwner(e: Expr, laterMutates: Boolean): String? {
-        if (e is NameExpr) {
-            val p = e.prop
-            return if (p != null && p.isInline()) thisReg() else null
-        }
-        if (e is MemberExpr) {
-            val p = e.prop
-            if (p == null || !p.isInline()) return null
+    internal fun inlineOwner(e: TExpr, laterMutates: Boolean): String? {
+        if (e is TThisProp) return if (e.prop.isInline()) thisReg() else null
+        if (e is TFieldRead) {
+            if (!e.prop.isInline()) return null
             val r = places.lowerReceiver(e.receiver, false)
             if (!laterMutates || !out.isVar(r)) return r
             val c = out.temp(e.receiver.type)
@@ -442,7 +438,7 @@ class FnLowerer {
         }
         if (e is ThisExpr && (!e.type.isStruct() || e.type.isRegionRef()) && e.unboxed == null && e.adaptFrom == null) return lookupVar(e.sym!!)
         if (e is NullLitExpr) return out.nullReg(IrPrim.RefNull)
-        if (e is NotNullExpr && e.adaptFrom == null && isPlainNullableRef(e.operand)) {
+        if (e is NotNullExpr && e.adaptFrom == null && isPlainNullableRef(typedOf(e.operand))) {
             val v = lower(e.operand)
             return out.asNonNull(v)
         }
@@ -521,6 +517,13 @@ class FnLowerer {
         return a
     }
 
+    private fun indexOperands(x: IndexExpr): ArrayList<Expr> {
+        val ops = ArrayList<Expr>()
+        ops.add(x.target)
+        ops.addAll(x.args)
+        return ops
+    }
+
     internal fun gen(e: Expr, dstIn: String) {
         val previous = out.enterLoc(e.loc)
         genHere(e, dstIn)
@@ -563,31 +566,28 @@ class FnLowerer {
         when (e) {
             is IntLitExpr, is DoubleLitExpr, is BoolLitExpr, is CharLitExpr, is StringLitExpr, is NullLitExpr,
                 is NameExpr, is ThisExpr, is UnaryExpr, is BinaryExpr, is ChainExpr, is IsExpr, is IfExpr,
-                is BlockExpr, is BreakExpr, is ContinueExpr -> panic("expression has a typed node")
+                is BlockExpr, is BreakExpr, is ContinueExpr, is TempExpr, is IncDecExpr, is NotNullExpr, is ElvisExpr ->
+                panic("expression has a typed node")
             is TemplateExpr -> panic("template without desugared expression")
             is LambdaExpr -> closures.genLambda(e, dst)
             is InvokeExpr -> closures.genInvoke(e, dst)
-            is TempExpr -> if (!dst.isEmpty()) {
-                val source = e.source ?: e
-                if (source.byRef) out.emit(IrUnary(dst, irOp(Opcode.RefLoad, TypeKind.Param), source.reg))
-                else out.eMov(dst, source.reg)
-            }
-            is IncDecExpr -> assign.genIncDec(e, dst)
             is CallExpr -> calls.genCall(e, dst)
             is MemberCallExpr -> {
                 val node = typedOf(e)
                 if (node is TLegacy) access.genMemberCall(e, dst) else typed.gen(node, dst)
             }
             is ObjectLitExpr -> objects.genObjectLit(e, dst)
+            is IndexExpr -> {  // `a[i, ...]` on an object
+                val get = e.getCall
+                if (get != null) gen(get, dst)
+                else genUntilNothing(indexOperands(e))
+            }
             is TypeRefExpr -> {}
             is MemberExpr -> {
                 val node = typedOf(e)
                 if (node is TLegacy) access.genMember(e, dst) else typed.gen(node, dst)
             }
             is TupleExpr -> panic("tuple without desugared expression")
-            is IndexExpr -> access.genIndex(e, dst)
-            is NotNullExpr -> access.genNotNull(e, dst)
-            is ElvisExpr -> access.genElvis(e, dst)
             is CastExpr -> if (e.type.isNothing()) gen(e.operand, "") else builtins.genCheckedCast(e, dst)
             is RangeExpr -> {}
             is WhenExpr -> flow.genWhen(e, dst)
@@ -606,13 +606,12 @@ class FnLowerer {
         val previous = out.enterLoc(s.loc)
         when (s) {
             is VarDeclStmt -> {  // `ref var p = place`
-                val a = places.structAddr(s.init, false)
+                val a = places.structAddr(typedOf(s.init), false)
                 out.eMov(varReg(s.sym!!), a)
             }
             is DestructureStmt -> lowerDestructure(s)
-            is AssignStmt -> assign.lowerAssign(s)
             is ForStmt -> flow.lowerFor(s)
-            is ExprStmt, is WhileStmt -> panic("statement has a typed node")
+            is ExprStmt, is WhileStmt, is AssignStmt -> panic("statement has a typed node")
         }
         out.loc = previous
         out.release(mark)

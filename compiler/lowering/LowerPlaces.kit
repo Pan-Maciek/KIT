@@ -34,19 +34,19 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
     // A byref to the struct value `e`: to where it is stored, if that can be
     // written through or `forCall` is false and it cannot change anyway, else
     // to a copy (a method must not write a `val`).
-    internal fun structAddr(e: Expr, forCall: Boolean): String {
-        if (e.type.isRegionRef()) return lowerer.lower(e)  // the value is the address
-        val d = e.desugared
-        if (d != null && e.unboxed == null && e.adaptFrom == null) return structAddr(d, forCall)
-        if (e is TempExpr) {
-            val source = e.source ?: e
+    internal fun structAddr(e: TExpr, forCall: Boolean): String {
+        if (e.type.isRegionRef()) return lowerer.typed.lower(e)  // the value is the address
+        val d = desugaredOf(e)
+        if (d != null) return structAddr(d, forCall)
+        if (e is TTemp) {
+            val source = e.temp.source ?: e.temp
             if (source.byRef) return source.reg
         }
-        if (e is NameExpr) {
+        if (e is TLocal) {
             val sym = e.sym
             // (A smart cast from `Any` gives a copy.)
             // (Also a smart cast from `P?`: the struct is inside the optional.)
-            if (sym != null && sym.type.kind == SemTypeKind.Struct) {
+            if (sym.type.kind == SemTypeKind.Struct) {
                 val r = lowerer.lookupVar(sym)
                 if (sym.isRef) return r
                 if (sym.boxed) {  // the struct lives in the cell
@@ -56,13 +56,11 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
                 }
                 return refLocal(r, e.type, forCall && sym.isVal)
             }
-            val prop = e.prop
-            if (prop != null && stableField(prop, forCall)) return refField(lowerer.thisReg(), prop)
-            val g = e.global
-            if (g != null && !(forCall && g.isVal)) return globalRef(g)
         }
-        if (e is ThisExpr) return lowerer.lookupVar(e.sym!!)
-        if (e is NotNullExpr) {
+        if (e is TThisProp && stableField(e.prop, forCall)) return refField(lowerer.thisReg(), e.prop)
+        if (e is TGlobal && !(forCall && e.global.isVal)) return globalRef(e.global)
+        if (e is TThis) return lowerer.lookupVar(e.sym)
+        if (e is TNotNull) {
             val place = optionalPlace(e.operand, forCall)
             if (place != null) {
                 out.eUnary(irOp(Opcode.OptUnwrap), out.temp(e.type), place.value)  // traps if absent
@@ -70,70 +68,74 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
             }
             if (e.operand.type.isStruct()) return structAddr(e.operand, forCall)
         }
-        if (e is MemberExpr) {
-            val prop = e.prop
-            if (prop != null && !e.safe && stableField(prop, forCall))
-                return refField(lowerReceiver(e.receiver, forCall), prop)
-        }
-        if (e is IndexExpr && e.getCall == null) {
-            val t = e.target.type
+        if (e is TFieldRead && !e.safe && stableField(e.prop, forCall))
+            return refField(lowerReceiver(e.receiver, forCall), e.prop)
+        if (e is TIndex) {
+            val t = e.array.type
             if (t is ArrayType && t.arrayKind == ArrayKind.Mutable) {
-                val arr = lowerer.lowerLhs(e.target, e.args[0])
-                val idx = lowerer.lower(e.args[0])
+                val arr = lowerer.typed.lowerLhs(e.array, e.index)
+                val idx = lowerer.typed.lower(e.index)
                 val d = out.temp(byrefIr(e.type))
                 out.eBinary(irOp(Opcode.RefElem), d, arr, idx)
                 return d
             }
         }
-        if (e is MemberCallExpr && e.builtinKind() == Builtin.StructView) {
-            val arr = lowerer.lowerLhs(e.receiver, e.args[0])
-            val off = lowerer.lower(e.args[0])
+        if (e is TStructView) {
+            val arr = lowerer.typed.lowerLhs(e.bytes, e.offset)
+            val off = lowerer.typed.lower(e.offset)
             val d = out.temp(byrefIr(e.type))
             out.eBinary(irOp(Opcode.RefView), d, arr, off)
             return d
         }
-        val v = lowerer.lower(e)
+        val v = lowerer.typed.lower(e)
         return refLocal(v, e.type, out.isVar(v))
+    }
+
+    // What the checker rewrote `e` to, when `e` is still lowered from the AST: a place is found through it.
+    internal fun desugaredOf(e: TExpr): TExpr? {
+        if (e !is TLegacy) return null
+        val x = e.expr
+        val d = x.desugared
+        return if (d != null && x.unboxed == null && x.adaptFrom == null) typedOf(d) else null
     }
 
     // The `P?` stored at `e`, if it can be written through (and `forCall` need
     // not keep it): its value, and a byref to the struct inside it.
-    internal fun optionalPlace(e: Expr, forCall: Boolean): OptionalPlace? {
-        val d = e.desugared
-        if (d != null && e.unboxed == null && e.adaptFrom == null) return optionalPlace(d, forCall)
-        if (e is NameExpr) {
+    internal fun optionalPlace(e: TExpr, forCall: Boolean): OptionalPlace? {
+        val d = desugaredOf(e)
+        if (d != null) return optionalPlace(d, forCall)
+        if (e is TLocal) {
             val sym = e.sym
-            if (sym != null) {
-                if (!sym.type.isValueOptional() || sym.isVal) return null
-                val r = lowerer.lookupVar(sym)
-                val d = out.temp(byrefIr(prog.types.nonNull(sym.type)))
-                if (!sym.boxed) {
-                    out.eUnary(irOp(Opcode.RefLocal), d, r)
-                    return OptionalPlace(r, d)
-                }
-                val value = out.temp(sym.type)
-                emitCellLoad(value, r, sym.type)
-                out.emit(IrFieldOp(d, irOp(Opcode.RefField), r, cellMember(sym.type)))
-                return OptionalPlace(value, d)
+            if (!sym.type.isValueOptional() || sym.isVal) return null
+            val r = lowerer.lookupVar(sym)
+            val d = out.temp(byrefIr(prog.types.nonNull(sym.type)))
+            if (!sym.boxed) {
+                out.eUnary(irOp(Opcode.RefLocal), d, r)
+                return OptionalPlace(r, d)
             }
-            val prop = e.prop
-            if (prop != null) return optionalField(lowerer.thisReg(), prop)
+            val value = out.temp(sym.type)
+            emitCellLoad(value, r, sym.type)
+            out.emit(IrFieldOp(d, irOp(Opcode.RefField), r, cellMember(sym.type)))
+            return OptionalPlace(value, d)
+        }
+        if (e is TThisProp) return optionalField(lowerer.thisReg(), e.prop)
+        if (e is TGlobal) {
             val g = e.global
-            if (g == null || g.isVal || !g.type!!.isValueOptional()) return null
+            if (g.isVal || !g.type!!.isValueOptional()) return null
             val value = out.temp(g.type!!)
             emitGlobalLoad(value, g)
             return OptionalPlace(value, globalRef(g))
         }
-        if (e is MemberExpr) {
-            val prop = e.prop ?: return null
+        if (e is TFieldRead) {
+            val prop = e.prop
             if (e.safe || prop.isVal || !prop.type!!.isValueOptional()) return null
             return optionalField(lowerReceiver(e.receiver, forCall), prop)
         }
-        if (e is IndexExpr && e.getCall == null) {
-            val t = e.target.type
+        if (e is TIndex) {
+            val t = e.array.type
             if (t is ArrayType && t.arrayKind == ArrayKind.Mutable && t.elem.isValueOptional()) {
-                val arr = lowerer.lowerLhs(e.target, e.args[0])
-                val idx = lowerer.lower(e.args[0])
+                val arr = lowerer.typed.lowerLhs(e.array, e.index)
+                val idx = lowerer.typed.lower(e.index)
                 val value = out.temp(t.elem)
                 out.eBinary(irOp(Opcode.ArrayLoad, TypeKind.Param), value, arr, idx)
                 val d = out.temp(byrefIr(prog.types.nonNull(t.elem)))
@@ -182,8 +184,8 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
     }
 
     // The receiver of a member of `e`: a byref for a struct.
-    internal fun lowerReceiver(e: Expr, forCall: Boolean): String =
-        if (e.type.isStruct()) structAddr(e, forCall) else lowerer.lower(e)
+    internal fun lowerReceiver(e: TExpr, forCall: Boolean): String =
+        if (e.type.isStruct()) structAddr(e, forCall) else lowerer.typed.lower(e)
 
     // A trait's property is read and written through its accessor slots; so is a computed one of a class, which is
     // not stored (and not overridable: a direct call).

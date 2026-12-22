@@ -489,7 +489,7 @@ internal class ControlFlowLowering(private val lowerer: FnLowerer, private val o
         val iter = f.iterable
         val indices = iter is MemberExpr && iter.builtin == Builtin.ArrayIndices
         val arrExpr = if (iter is MemberExpr && indices) iter.receiver else iter
-        val owner = lowerer.inlineOwner(arrExpr, true)
+        val owner = lowerer.inlineOwner(typedOf(arrExpr), true)
         val inl = owner != null
         val arr = if (owner != null) owner else out.temp(arrExpr.type)
         if (!inl) lowerer.gen(arrExpr, arr)

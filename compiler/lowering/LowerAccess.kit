@@ -6,19 +6,14 @@ import kit.collection.*
 
 import kit.core.*
 
-internal fun isSafeAccess(e: Expr): Boolean = if (e.unboxed != null || e.adaptFrom != null) false else when (e) {
-    is MemberExpr -> e.safe
-    is MemberCallExpr -> e.safe
-    else -> false
+internal fun isSafeAccess(e: TExpr): Boolean {
+    if (e is TFieldRead) return e.safe
+    if (e is TMethodCall) return e.safe
+    if (e is TOtherMember) return e.safe
+    return false
 }
 
-private fun receiverOf(e: Expr): Expr = when (e) {
-    is MemberExpr -> e.receiver
-    is MemberCallExpr -> e.receiver
-    else -> e
-}
-
-internal fun isPlainNullableRef(e: Expr): Boolean =
+internal fun isPlainNullableRef(e: TExpr): Boolean =
     e.type.nullable && (e.type.isRef() || e.type.isRegionRef()) && !e.type.isKind(SemTypeKind.Null) && !isSafeAccess(e)
 
 // Reading through a receiver, and what to do when it is null.
@@ -88,7 +83,13 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
     }
 
     // Whether the member a safe access reads or calls is itself optional.
-    private fun givesOptional(e: Expr): Boolean {
+    private fun givesOptional(e: TMember): Boolean {
+        if (e is TFieldRead) return e.prop.type!!.isValueOptional()
+        if (e is TMethodCall) return e.fn.ret!!.isValueOptional()
+        return syntaxGivesOptional((e as TOtherMember).syntax)
+    }
+
+    private fun syntaxGivesOptional(e: Expr): Boolean {
         if (e is MemberExpr) {
             val p = e.prop
             return p != null && p.type!!.isValueOptional()
@@ -106,12 +107,12 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
     // The receiver `recv` of a safe access, after jumping to `onNull` if it is
     // absent: a non-null reference or value, or for a struct a byref to it
     // (into the `P?` where it is stored, if that can be written through).
-    private fun genSafeReceiver(recv: Expr, onNull: IrBlock): String {
+    private fun genSafeReceiver(recv: TExpr, onNull: IrBlock): String {
         val isStruct = recv.type.kind == SemTypeKind.Struct
         if (isStruct) {
             var place: OptionalPlace? = null
-            if (recv is MemberExpr && recv.safe && recv.prop != null) {
-                val p = recv.prop!!
+            if (recv is TFieldRead && recv.safe) {
+                val p = recv.prop
                 if (!p.isVal && p.type!!.isValueOptional()) place = lowerer.places.optionalField(genSafeReceiver(recv.receiver, onNull), p)
             } else {
                 place = lowerer.places.optionalPlace(recv, true)
@@ -126,9 +127,9 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
         var r = ""
         if (isSafeAccess(recv)) {
             r = out.temp(recv.type)
-            genSafeChain(recv, r, onNull)
+            genSafeChain(recv as TMember, r, onNull)
         } else {
-            r = lowerer.lower(recv)
+            r = lowerer.typed.lower(recv)
         }
         val ok = out.newBlock("nonnull")
         out.emitNullTest(r, onNull, ok)
@@ -139,20 +140,36 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
         return r
     }
 
-    private fun genSafeChain(e: Expr, dst: String, onNull: IrBlock) {
-        val r = genSafeReceiver(receiverOf(e), onNull)
+    private fun genSafeChain(e: TMember, dst: String, onNull: IrBlock) {
+        val r = genSafeReceiver(e.receiver, onNull)
         // Arguments run only on the present branch, even when one never returns.
-        if (e is MemberCallExpr && lowerer.anyNothing(e.args)) {
-            lowerer.genUntilNothing(e.args)
-            return
+        if (e is TOtherMember) {
+            val call = e.syntax as? MemberCallExpr
+            if (call != null && lowerer.anyNothing(call.args)) {
+                lowerer.genUntilNothing(call.args)
+                return
+            }
         }
         val lift = out.isOptionalReg(dst) && !givesOptional(e)
         val to = if (lift) out.temp(out.regType(dst)!!.nonNull()) else dst
-        emitAccess(e, r, to)
+        if (e is TFieldRead) {
+            if (!to.isEmpty()) lowerer.places.emitFieldLoad(to, r, e.prop)
+        } else if (e is TMethodCall) {
+            lowerer.calls.emitTypedMethod(e, r, to)
+        } else {
+            emitAccess((e as TOtherMember).syntax, r, to)
+        }
         if (lift) out.eUnary(irOp(Opcode.OptLift), dst, to)
     }
 
-    private fun genSafe(e: Expr, dst: String) {
+    // A built-in member or a call of a function value.
+    internal fun genOther(e: TOtherMember, dst: String) {
+        val syntax = e.syntax
+        if (syntax is MemberExpr) genMember(syntax, dst)
+        else genMemberCall(syntax as MemberCallExpr, dst)
+    }
+
+    internal fun genSafe(e: TMember, dst: String) {
         val onNull = out.newBlock("isnull")
         val end = out.newBlock("endsafe")
         genSafeChain(e, dst, onNull)
@@ -183,7 +200,7 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
             return
         }
         if (m.builtin == Builtin.ArraySize || m.builtin == Builtin.ArrayLastIndex) {
-            val owner = lowerer.inlineOwner(m.receiver, false)
+            val owner = lowerer.inlineOwner(typedOf(m.receiver), false)
             if (owner != null) {
                 if (dst.isEmpty()) return
                 if (m.builtin == Builtin.ArraySize) {
@@ -197,20 +214,11 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
             }
         }
         if (m.safe) {
-            genSafe(m, dst)
+            genSafe(typedOf(m) as TMember, dst)
             return
         }
-        val r = lowerer.places.lowerReceiver(m.receiver, false)
+        val r = lowerer.places.lowerReceiver(typedOf(m.receiver), false)
         emitAccess(m, r, dst)
-    }
-
-    private fun genStructView(m: MemberCallExpr, dst: String) {
-        if (lowerer.anyNothing(m.args)) {
-            lowerer.genUntilNothing(m.args)
-            return
-        }
-        val a = lowerer.places.structAddr(m, false)
-        if (!dst.isEmpty()) out.emit(IrUnary(dst, irOp(Opcode.RefLoad, TypeKind.Param), a))
     }
 
     private fun genAccessCall(m: MemberCallExpr, dst: String) {
@@ -226,13 +234,13 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
             return
         }
         if (m.safe) {
-            genSafe(m, dst)
+            genSafe(typedOf(m) as TMember, dst)
             return
         }
         val t = m.target
         val r = if (t is MemberBuiltin && !lowerer.builtins.isArrayMethod(t.kind)) {
             if (m.args.isEmpty()) lowerer.lower(m.receiver) else lowerer.lowerLhs(m.receiver, m.args[0])
-        } else lowerer.places.lowerReceiver(m.receiver, true)
+        } else lowerer.places.lowerReceiver(typedOf(m.receiver), true)
         val arena = m.arenaVar
         if (arena != null) lowerer.bindVar(arena, r)
         emitAccess(m, r, dst)
@@ -244,54 +252,46 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
             is MemberQualified -> lowerer.gen(t.call, dst)
             is MemberStatic -> lowerer.calls.genStaticCall(m, t.fn, dst)
             is MemberTypeOnly -> panic("inline copy must be lowered by the object literal")
-            is MemberBuiltin -> {
-                if (t.kind == Builtin.StructView) genStructView(m, dst)
-                else genAccessCall(m, dst)
-            }
-            is MemberMethod, is MemberPropClosure, is MemberClosureInvoke, null -> genAccessCall(m, dst)
+            // (A struct view with an argument that never returns is left to `genAccessCall`.)
+            is MemberBuiltin, is MemberMethod, is MemberPropClosure, is MemberClosureInvoke, null -> genAccessCall(m, dst)
         }
     }
 
-    internal fun genIndex(x: IndexExpr, dst: String) {
-        val get = x.getCall
-        if (get != null) {
-            lowerer.gen(get, dst)
-            return
-        }
+    internal fun genIndex(x: TIndex, dst: String) {
         if (x.type.isNothing()) {
-            val ops = ArrayList<Expr>()
-            ops.add(x.target)
-            ops.addAll(x.args)
-            lowerer.genUntilNothing(ops)
+            val ops = ArrayList<TExpr>()
+            ops.add(x.array)
+            ops.add(x.index)
+            lowerer.typed.genUntilNothing(ops)
             return
         }
-        val index = x.args[0]
-        val owner = lowerer.inlineOwner(x.target, index.mutates)
+        val index = x.index
+        val owner = lowerer.inlineOwner(x.array, index.mutates())
         if (owner != null) {
-            val iimm = literalImm(index)
-            val iidx = if (iimm == null) lowerer.lower(index) else ""
+            val iimm = typedImm(index)
+            val iidx = if (iimm == null) lowerer.typed.lower(index) else ""
             out.emitFieldArrayLoad(out.need(dst, x.type), owner, iidx, iimm, x.type)
             return
         }
-        val arr = lowerer.lowerLhs(x.target, index)
-        val imm = literalImm(index)
-        val idx = if (imm == null) lowerer.lower(index) else ""
+        val arr = lowerer.typed.lowerLhs(x.array, index)
+        val imm = typedImm(index)
+        val idx = if (imm == null) lowerer.typed.lower(index) else ""
         out.emitArrayLoad(out.need(dst, x.type), arr, idx, imm, x.type)
     }
 
-    internal fun genNotNull(e: NotNullExpr, dst: String) {
+    internal fun genNotNull(e: TNotNull, dst: String) {
         val op = e.operand
         if (e.type.isNothing()) {
-            lowerer.gen(op, "")
+            lowerer.typed.gen(op, "")
             if (op.type.isKind(SemTypeKind.Null)) out.emitNpe()
             return
         }
         if (!op.type.nullable) {
-            lowerer.gen(op, dst)
+            lowerer.typed.gen(op, dst)
             return
         }
         if (isPlainNullableRef(op) || (op.type.isValueOptional() && !isSafeAccess(op))) {
-            val v = lowerer.lower(op)
+            val v = lowerer.typed.lower(op)
             if (dst.isEmpty()) out.asNonNull(v)
             else out.eUnary(if (out.isOptionalReg(v)) irOp(Opcode.OptUnwrap) else irOp(Opcode.NonNull), dst, v)
             return
@@ -299,7 +299,7 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
         val npe = out.newBlock("npe")
         val ok = out.newBlock("notnull")
         val v = out.temp(irTypeOf(op.type))
-        genSafeChain(op, v, npe)
+        genSafeChain(op as TMember, v, npe)
         if (op.type.isValueOptional()) out.emitJmp(ok)  // the chain went to `npe` if anything was null
         else out.emitNullTest(v, npe, ok)
         out.at(npe)
@@ -308,30 +308,30 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
         out.eMov(dst, v)
     }
 
-    internal fun genElvis(e: ElvisExpr, dst: String) {
+    internal fun genElvis(e: TElvis, dst: String) {
         val lhs = e.lhs
         if (lhs.type.isNothing()) {
-            lowerer.gen(lhs, "")
+            lowerer.typed.gen(lhs, "")
             return
         }
         if (lhs.type.isKind(SemTypeKind.Null)) {
-            lowerer.gen(lhs, "")
-            lowerer.gen(e.rhs, dst)
+            lowerer.typed.gen(lhs, "")
+            lowerer.typed.gen(e.rhs, dst)
             return
         }
         if (lhs.type.isUnit() && isSafeAccess(lhs)) {
             val onNull = out.newBlock("elvis")
             val end = out.newBlock("endelvis")
-            genSafeChain(lhs, "", onNull)
+            genSafeChain(lhs as TMember, "", onNull)
             out.emitJmp(end)
             out.switchTo(onNull)
-            lowerer.gen(e.rhs, dst)
+            lowerer.typed.gen(e.rhs, dst)
             out.emitJmp(end)
             out.switchTo(end)
             return
         }
         if (!lhs.type.nullable) {
-            lowerer.gen(lhs, dst)
+            lowerer.typed.gen(lhs, dst)
             return
         }
         val onNull = out.newBlock("elvis")
@@ -339,7 +339,7 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
         var v = ""
         if (lhs.type.isValueOptional() && isSafeAccess(lhs)) {
             v = out.temp(lhs.type)
-            genSafeChain(lhs, v, onNull)
+            genSafeChain(lhs as TMember, v, onNull)
             // The value may itself be absent: a member of type Int?.
             val present = out.newBlock("present")
             out.emitNullTest(v, onNull, present)
@@ -347,9 +347,9 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
         } else {
             if (isSafeAccess(lhs)) {
                 v = out.temp(lhs.type)
-                genSafeChain(lhs, v, onNull)
+                genSafeChain(lhs as TMember, v, onNull)
             } else {
-                v = lowerer.lower(lhs)
+                v = lowerer.typed.lower(lhs)
             }
             val nn = out.newBlock("nonnull")
             out.emitNullTest(v, onNull, nn)
@@ -358,7 +358,7 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
         out.eMov(dst, v)
         out.emitJmp(end)
         out.switchTo(onNull)
-        lowerer.gen(e.rhs, dst)
+        lowerer.typed.gen(e.rhs, dst)
         out.emitJmp(end)
         out.switchTo(end)
     }

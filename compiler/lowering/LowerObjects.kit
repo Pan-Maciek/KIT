@@ -186,7 +186,7 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
             var r = ""
             if (op.srcOwner) {
                 // The object whose inline array is read: its register, copied when later operands could change it.
-                r = lowerer.places.lowerReceiver(op.expr, false)
+                r = lowerer.places.lowerReceiver(typedOf(op.expr), false)
                 if (laterMut[k] && out.isVar(r)) {
                     val t = out.temp(op.expr.type)
                     out.eMov(t, r)

@@ -45,8 +45,26 @@ internal class TypedLowering(private val lowerer: FnLowerer, private val out: Fn
             is TGlobal -> if (!dst.isEmpty()) lowerer.places.emitGlobalLoad(dst, e.global)
             is TObject -> if (!dst.isEmpty()) lowerer.genObject(e.cls, dst)
             is TFieldRead -> {
-                val r = lower(e.receiver)
-                if (!dst.isEmpty()) lowerer.places.emitFieldLoad(dst, r, e.prop)
+                if (e.safe) {
+                    lowerer.access.genSafe(e, dst)
+                } else {
+                    val r = lowerer.places.lowerReceiver(e.receiver, false)
+                    if (!dst.isEmpty()) lowerer.places.emitFieldLoad(dst, r, e.prop)
+                }
+            }
+            is TOtherMember -> lowerer.access.genOther(e, dst)
+            is TIndex -> lowerer.access.genIndex(e, dst)
+            is TStructView -> {
+                val a = lowerer.places.structAddr(e, false)
+                if (!dst.isEmpty()) out.emit(IrUnary(dst, irOp(Opcode.RefLoad, TypeKind.Param), a))
+            }
+            is TNotNull -> lowerer.access.genNotNull(e, dst)
+            is TElvis -> lowerer.access.genElvis(e, dst)
+            is TIncDec -> lowerer.assign.genIncDec(e, dst)
+            is TTemp -> if (!dst.isEmpty()) {
+                val source = e.temp.source ?: e.temp
+                if (source.byRef) out.emit(IrUnary(dst, irOp(Opcode.RefLoad, TypeKind.Param), source.reg))
+                else out.eMov(dst, source.reg)
             }
             is TEnumEntry -> if (!dst.isEmpty()) lowerer.genEnumRef(e.ref, dst)
             is TNumericEntry -> if (!dst.isEmpty()) lowerer.builtins.genNumericEntry(e.ref, dst)
@@ -104,6 +122,7 @@ internal class TypedLowering(private val lowerer: FnLowerer, private val out: Fn
         }
         if (e is TThis && !isStructThis(e)) return lowerer.lookupVar(e.sym)
         if (e is TNullLit) return out.nullReg(IrPrim.RefNull)
+        if (e is TNotNull && isPlainNullableRef(e.operand)) return out.asNonNull(lower(e.operand))
         val t = out.temp(e.type)
         gen(e, t)
         return t
@@ -177,6 +196,10 @@ internal class TypedLowering(private val lowerer: FnLowerer, private val out: Fn
             is TWhile -> {
                 out.enterLoc(s.loc)
                 lowerer.flow.lowerWhile(s)
+            }
+            is TAssign -> {
+                out.enterLoc(s.loc)
+                lowerer.assign.lowerAssign(s)
             }
             is TErrorStmt, is TLegacyStmt -> {}  // handled by the callers
         }
