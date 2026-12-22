@@ -18,7 +18,7 @@ fun conditionalJumps() {
         )
         for (i in 0..<expected.size) {
             val target = a.label()
-            jcc(Cond.entries[i], target)
+            jcc(i as Cond, target)
             a.bind(target)
             expect(a, expected[i])
         }
@@ -47,7 +47,7 @@ fun setConditions() {
             "0f 9e c0", "0f 9f c0"
         )
         for (i in 0..<expected.size) {
-            setcc(Cond.entries[i], al)
+            setcc(i as Cond, al)
             expect(a, expected[i])
         }
 
