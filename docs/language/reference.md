@@ -1226,7 +1226,8 @@ fun later(): Int = TODO("write me")                     // Nothing: panics "not 
 - `throw` takes a non-null `Exception` and has type `Nothing`. `try { } catch (e: T) { }` is an
   expression: the first clause whose class the exception is an instance of runs. A clause cannot name a
   generic class, or a class an earlier clause already covers. There is no `finally`.
-- `Exception(message)` has `cause` (set with `causedBy`) and `stackTrace`.
+- `Exception(message)` has `cause` (set with `causedBy`) and `stackTrace`. The compiler stores them: a class that
+  implements `Exception` declares only `message`.
 - Runtime faults are exceptions: `NullPointerException` (`!!`), `IndexOutOfBoundsException` (indexing,
   negative array length), `ClassCastException` (`as`), `ArithmeticException` (division by zero, a
   non-positive `step`, a checked integer cast out of range), and `PanicException` (`panic`).

@@ -11,11 +11,12 @@ trait Exception {
     /// A human-readable description of the failure.
     val message: String
 
-    /// The exception this one was raised because of, if any.
-    var cause: Exception? = null
+    /// The exception this one was raised because of, if any. A trait has no state:
+    /// the compiler stores this and `stackTrace` in every exception.
+    var cause: Exception?
 
-    /// Where the exception was first thrown, a line per frame.
-    var stackTrace: String = ""
+    /// Where the exception was first thrown, a line per frame; empty until then.
+    var stackTrace: String
 
     /// Sets `cause`, so that a wrapping exception can be thrown in one expression.
     final fun causedBy(cause: Exception): Exception {

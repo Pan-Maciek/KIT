@@ -82,8 +82,8 @@ What building during checking has to respect:
   used as a receiver). Each must drop the stored node.
 
 `Expr`, `IrInstr` and `SemType` no longer store fields: each implementor holds one object (`ExprInfo`, `InstrInfo`,
-`TypeCache`) that the trait's properties forward to. `ExprInfo` shrinks as step 5 removes annotations. `Exception` in
-std still has stored fields.
+`TypeCache`) that the trait's properties forward to. `ExprInfo` shrinks as step 5 removes annotations. The compiler stores
+`Exception`'s `cause` and `stackTrace`, so no trait outside the tests declares a stored field.
 
 ## Open questions
 
