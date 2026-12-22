@@ -75,6 +75,7 @@ class MemberCallChecker(val body: BodyChecker) {
         m: MemberCallExpr, rt: SemType, fn: FunSym, dispatchOwner: ClassSym, argsChecked: Boolean
     ): SemType {
         m.target = MemberMethod(fn, dispatchOwner)
+        checker.analysis?.memberCall(m, MemberMethod(fn, dispatchOwner))
         val t = body.calls.checkResolvedCall(m, m.nameLoc, m.args, fn, argsChecked, m.safe)
         return finishMemberCall(m, rt, t)
     }
@@ -128,6 +129,7 @@ class MemberCallChecker(val body: BodyChecker) {
         if (!m.safe && !m.infix && !m.receiverChecked && body.names.isPackageRef(m.receiver)) {
             val q = CallExpr(m.nameLoc, SymbolTable.intern(body.names.qualifiedMemberName(m.receiver, m.name.text())), m.typeArgs, m.args)
             m.target = MemberQualified(q)
+            checker.analysis?.memberCall(m, MemberQualified(q))
             // The qualified call is the same expression as m, unlike its arguments.
             val qt = if (handled) body.checkHandledCall(q, expected) else body.checkExpr(q, expected)
             m.mutates = q.mutates
@@ -215,10 +217,12 @@ class MemberCallChecker(val body: BodyChecker) {
                     if (!m.safe && !rt.nullable && m.typeArgs.isEmpty() && body.operators.has(pt, "invoke")) {
                         val target = MemberExpr(m.loc, m.receiver, sym, m.nameLoc, false)
                         target.prop = prop
+                        checker.analysis?.member(target, PropertyUse(prop))
                         target.type = pt
                         target.mutates = m.receiver.mutates
                         val call = body.operators.call(m.nameLoc, target, "invoke", m.args, expected, "a call")
                         m.target = MemberOperator(call)
+                        checker.analysis?.memberCall(m, MemberOperator(call))
                         m.mutates = call.mutates
                         return call.type
                     }
@@ -227,6 +231,7 @@ class MemberCallChecker(val body: BodyChecker) {
                         if (body.calls.rejectTypeArgs(m.nameLoc, n, m.typeArgs, m.args)) return tc.errorT
                         if (rejectNullableProperty(m.nameLoc, n, pt, m.args)) return tc.errorT
                         m.target = MemberPropClosure(prop, pt)
+                        checker.analysis?.memberCall(m, MemberPropClosure(prop, pt))
                         val t = body.calls.checkResolvedFuncCall(m, m.nameLoc, m.args, pt, n, m.safe)
                         return finishMemberCall(m, rt, t)
                     }
@@ -247,6 +252,7 @@ class MemberCallChecker(val body: BodyChecker) {
             m.mutates = true
             if (body.calls.rejectTypeArgs(m.nameLoc, "invoke", m.typeArgs, m.args)) return tc.errorT
             m.target = MemberClosureInvoke(base)
+            checker.analysis?.memberCall(m, MemberClosureInvoke(base))
             val receiver = m.receiver
             if (receiver is NameExpr) receiver.scopedUseAllowed = true  // calling a `scoped` parameter
             val t = body.calls.checkResolvedFuncCall(m, m.nameLoc, m.args, base, "invoke", m.safe)

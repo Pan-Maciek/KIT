@@ -78,6 +78,7 @@ class AssignChecker(val body: BodyChecker) {
             val v = scopes.lookupLocalSym(target.name)
             if (v != null) {
                 target.sym = v
+                checker.analysis?.local(target, v)
                 target.type = v.type
                 target.node = null
                 if (v.type.isError()) return (null, null)
@@ -97,6 +98,7 @@ class AssignChecker(val body: BodyChecker) {
                 if (prop != null) {
                     scopes.captureThis()
                     target.prop = prop
+                    checker.analysis?.property(target, prop)
                     body.names.checkPropAccess(prop, target.loc)
                     val pt = body.ensureType(prop, target.loc)
                     target.type = pt
@@ -110,6 +112,7 @@ class AssignChecker(val body: BodyChecker) {
             val g = checker.topLevel.globalNamed(checker.packages.topKey(target.name.text(), target.loc))
             if (g != null) {
                 target.global = g
+                checker.analysis?.global(target, g)
                 checker.packages.checkTopAccess(g.loc.fileId, g.visibility, g.name, target.loc)
                 body.names.checkInitialized(g, target.loc)
                 val gt = body.ensureType(g, target.loc)
@@ -132,6 +135,7 @@ class AssignChecker(val body: BodyChecker) {
         if (target is MemberExpr && !target.safe && body.names.isPackageRef(target.receiver)) {
             val q = NameExpr(target.nameLoc, SymbolTable.intern(body.names.qualifiedMemberName(target.receiver, target.name.text())))
             target.desugared = q
+            checker.analysis?.member(target, QualifiedUse(q))
             val r = checkAssignTarget(q, what, needsRead, use)
             target.type = q.type
             target.node = null
@@ -179,6 +183,7 @@ class AssignChecker(val body: BodyChecker) {
                     return (null, null)
                 }
                 target.prop = prop
+                checker.analysis?.member(target, PropertyUse(prop))
                 body.names.checkPropAccess(prop, target.nameLoc)
                 val pt = body.ensureType(prop, target.nameLoc)
                 target.type = pt
@@ -371,7 +376,7 @@ class AssignChecker(val body: BodyChecker) {
         e.mutates = true
         val t = checkAssignTarget(e.target, if (e.increment) "'++'" else "'--'", true, TargetUse("", null))
         val ty = t.type ?: return tc.errorT
-        checker.analysis?.checked(e.target)
+        checker.analysis?.checked(e.target, null)
         if (ty.isNothing()) return tc.nothingT
         if (!ty.isNumeric()) {
             checker.error(e.loc, "operator '${if (e.increment) "++" else "--"}' cannot be applied to ${ty.name()}")
@@ -399,7 +404,7 @@ class AssignChecker(val body: BodyChecker) {
         val target = checkAssignTarget(a.target, "assignment", op != null, use)
         if (use.stored) return a.value.type.isNothing()
         val vt = target.type
-        if (vt != null) checker.analysis?.checked(a.target)
+        if (vt != null) checker.analysis?.checked(a.target, null)
         if (op != null && vt != null && (body.operators.has(vt, use.augName) || body.operators.overloads(op, vt)))
             return checkCompoundOperator(a, op, vt, use)
         val hint = if (vt != null && !vt.isNothing()) vt else null

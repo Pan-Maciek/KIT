@@ -253,12 +253,14 @@ class ConstructorChecker(val body: BodyChecker) {
         val r = chooseCtorFun(ref, "new", c.typeArgs, c.args, c.loc, expected) ?: return tc.errorT
         body.names.checkFunAccess(r.fn, c.loc)
         c.target = CallDirect(r.fn, false)
+        checker.analysis?.call(c, CallDirect(r.fn, false))
         return body.calls.checkResolvedCall(c, c.loc, c.args, r.fn, r.argsChecked, false)
     }
 
     // `Foo.of(...)`, `Box<Int>.of(...)`, `pkg.Foo.of(...)`: a call of a constructor function on its type.
     internal fun checkStaticCall(m: MemberCallExpr, ref: ClassRef, expected: SemType?): SemType {
         m.target = MemberTypeOnly()
+        checker.analysis?.memberCall(m, MemberTypeOnly())
         if (ref.bad) {
             for (a in m.args) body.checkExpr(a)
             return tc.errorT
@@ -272,6 +274,7 @@ class ConstructorChecker(val body: BodyChecker) {
         val fn = r.fn
         body.names.checkFunAccess(fn, m.nameLoc)
         m.target = MemberStatic(fn)
+        checker.analysis?.memberCall(m, MemberStatic(fn))
         m.receiver.type = fn.owner!!.type
         return body.calls.checkResolvedCall(m, m.nameLoc, m.args, fn, r.argsChecked, false)
     }
@@ -316,6 +319,7 @@ class ConstructorChecker(val body: BodyChecker) {
             if (ec != null && ec.genericTemplate === tpl) c = ec
         }
         e.cls = c
+        checker.analysis?.literal(e, c)
         val def = c.genericDef ?: c
         body.checkDefaults(def)
         // The literal's node takes the initializers of the traits' fields too, so they are checked before it is built.
@@ -347,6 +351,7 @@ class ConstructorChecker(val body: BodyChecker) {
                 continue
             }
             fi.prop = prop
+            checker.analysis?.field(fi, prop)
             val pt = body.ensureType(prop, fi.nameLoc)
             if (prop.isInline()) {
                 if (!checkInlineValue(e, fi, prop, pt)) bad = true
@@ -388,6 +393,7 @@ class ConstructorChecker(val body: BodyChecker) {
                 continue
             }
             ti.trait = tr
+            checker.analysis?.traitArgs(ti, tr)
             if (tr.decl.params.isEmpty()) {
                 for (a in ti.args) body.checkExpr(a)
                 checker.error(ti.loc, "trait '${tr.prettyName()}' does not take parameters")
@@ -578,6 +584,7 @@ class ConstructorChecker(val body: BodyChecker) {
             return false
         }
         v.target = MemberTypeOnly()
+        checker.analysis?.memberCall(v, MemberTypeOnly())
         v.type = at
         r.type = at
         var ok = true

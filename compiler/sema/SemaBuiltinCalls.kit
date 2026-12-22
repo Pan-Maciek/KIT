@@ -78,6 +78,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
             checkAllArgs(c, null)
             val bt = CallBuiltin(Builtin.Println)
             c.target = bt
+            checker.analysis?.call(c, bt)
             if (!builtinNoTypeArgs(c) || c.args.size() > 1) {
                 if (c.args.size() > 1) builtinArity(c, 1)
                 return tc.errorT
@@ -207,6 +208,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
         if (n == "sizeOf" || n == "alignOf") {
             val bt = CallBuiltin(if (n == "sizeOf") Builtin.SizeOf else Builtin.AlignOf)
             c.target = bt
+            checker.analysis?.call(c, bt)
             checkAllArgs(c, null)
             if (c.typeArgs.size() != 1) {
                 checker.error(c.loc, "'$n' needs one struct type argument")
@@ -230,6 +232,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
         if (n == "hashOf") {
             val bt = CallBuiltin(Builtin.HashOf)
             c.target = bt
+            checker.analysis?.call(c, bt)
             checkAllArgs(c, null)
             if (!builtinNoTypeArgs(c) || !builtinArity(c, 1)) return tc.errorT
             val p = poisonedArgs(c)

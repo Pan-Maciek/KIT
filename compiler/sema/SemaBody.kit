@@ -432,7 +432,7 @@ class BodyChecker {
         // A lambda lowered in place is no value, so its result may be a scoped one.
         if (t.embedsScoped() && !(e is LambdaExpr && e.inPlace))
             error(startOf(e), "a scoped value cannot be stored in ${t.name()}")
-        checker.analysis?.checked(e)
+        checker.analysis?.checked(e, checker.errorChecks.calleeOf(e))
         if (mode != ExprMode.HandledCall &&
             (e is CallExpr || e is InvokeExpr || (e is MemberCallExpr && e.target !is MemberQualified)))
             checker.errorChecks.checkHandled(e)

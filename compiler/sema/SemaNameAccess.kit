@@ -62,6 +62,7 @@ class NameChecker(val body: BodyChecker) {
         val v = scopes.lookupLocalSym(sym)
         if (v != null) {
             n.sym = v
+            checker.analysis?.local(n, v)
             if (v.isScopedParam) checker.scopedUses.add(n)
             val narrowed = scopes.fnState().facts.find(v)
             return if (narrowed != null) narrowed else v.type
@@ -73,6 +74,7 @@ class NameChecker(val body: BodyChecker) {
             if (prop != null) {
                 scopes.captureThis()
                 n.prop = prop
+                checker.analysis?.property(n, prop)
                 body.noteInlineRef(n, prop)
                 checkPropAccess(prop, n.loc)
                 return body.ensureType(prop, n.loc)
@@ -84,6 +86,7 @@ class NameChecker(val body: BodyChecker) {
         val g = if (nSym.isValid()) checker.topLevel.globals[nSym] else null
         if (g != null) {
             n.global = g
+            checker.analysis?.global(n, g)
             checker.packages.checkTopAccess(g.loc.fileId, g.visibility, g.name, n.loc)
             checkInitialized(g, n.loc)
             return body.ensureType(g, n.loc)
@@ -99,6 +102,7 @@ class NameChecker(val body: BodyChecker) {
             }
             checker.packages.checkTopAccess(ct.fileId, ct.visibility, ct.name, n.loc)
             n.objectRef = ct
+            checker.analysis?.objectName(n, ct)
             return ct.type
         }
         if ((nSym.isValid() && (nSym in checker.topLevel.funs || nSym in checker.topLevel.genericFuns)) ||
@@ -238,6 +242,7 @@ class NameChecker(val body: BodyChecker) {
         if (!m.safe && isPackageRef(m.receiver)) {
             val q = NameExpr(m.nameLoc, SymbolTable.intern(qualifiedMemberName(m.receiver, mName)))
             m.desugared = q
+            checker.analysis?.member(m, QualifiedUse(q))
             val qt = body.checkExpr(q, null)
             m.mutates = q.mutates
             return qt
@@ -257,6 +262,7 @@ class NameChecker(val body: BodyChecker) {
                 val entry = numeric.byName[mName]
                 if (entry != null) {
                     m.numericRef = entry
+                    checker.analysis?.member(m, EntryUse(entry.owner, entry.loc))
                     return ec.type
                 }
                 // An entry in error is declared, and reported there.
@@ -266,12 +272,14 @@ class NameChecker(val body: BodyChecker) {
             }
             if (mName == "entries") {
                 m.enumRef = EnumRef(ec, -1, ec.decl.loc)
+                checker.analysis?.member(m, EntryUse(ec, Span.empty()))
                 checkEnumReady(ec, m.enumRef!!, m)
                 return tc.arrayOfKind(ec.type, ArrayKind.Immutable)
             }
             val eg = ec.enumEntriesByName[mSym]
             if (eg != null) {
                 m.enumRef = eg
+                checker.analysis?.member(m, EntryUse(eg.owner, eg.loc))
                 checkEnumReady(ec, eg, m)
                 return ec.type
             }
@@ -300,6 +308,7 @@ class NameChecker(val body: BodyChecker) {
             val prop = checker.members.findPropSym(c, mSym)
             if (prop != null) {
                 m.prop = prop
+                checker.analysis?.member(m, PropertyUse(prop))
                 body.noteInlineRef(m, prop)
                 checkPropAccess(prop, m.nameLoc)
                 t = body.ensureType(prop, m.nameLoc)

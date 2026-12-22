@@ -161,6 +161,7 @@ class CallChecker(val body: BodyChecker) {
         if (!base.isKind(SemTypeKind.Func) && body.operators.has(base, "invoke")) {
             val call = body.operators.call(inv.loc, inv.target, "invoke", inv.args, null, "a call")
             inv.desugared = call
+            checker.analysis?.invoke(inv, call)
             return call.type
         }
         if (!base.isKind(SemTypeKind.Func)) {
@@ -175,12 +176,14 @@ class CallChecker(val body: BodyChecker) {
     private fun finishGenericCall(c: CallExpr, fn: FunSym?, implicitThis: Boolean, argsChecked: Boolean): SemType {
         if (fn == null) return tc.errorT
         c.target = CallDirect(fn, implicitThis)
+        checker.analysis?.call(c, CallDirect(fn, implicitThis))
         return checkResolvedCall(c, c.loc, c.args, fn, argsChecked, false)
     }
 
     private fun invokeValue(c: CallExpr, target: Expr, expected: SemType?): SemType {
         val call = body.operators.call(c.loc, target, "invoke", c.args, expected, "a call")
         c.target = CallOperator(call)
+        checker.analysis?.call(c, CallOperator(call))
         c.mutates = true
         return call.type
     }
@@ -196,6 +199,7 @@ class CallChecker(val body: BodyChecker) {
         if (rejectTypeArgs(c.loc, c.callee.text(), c.typeArgs, c.args)) return tc.errorT
         if (rejectNullableCallable(c.loc, vt, c.args)) return tc.errorT
         c.target = target
+        checker.analysis?.call(c, target)
         return checkResolvedFuncCall(c, c.loc, c.args, vt, c.callee.text(), false)
     }
 
@@ -325,6 +329,7 @@ class CallChecker(val body: BodyChecker) {
         }
         if (fn != null) {
             c.target = CallDirect(fn, implicitThis)
+            checker.analysis?.call(c, CallDirect(fn, implicitThis))
             if (fn.isCtor && fn.owner!!.decl.numeric != null) {
                 for (a in c.args) body.checkExpr(a)
                 val name = fn.owner!!.name

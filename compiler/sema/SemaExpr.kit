@@ -356,6 +356,7 @@ class ExprChecker(val body: BodyChecker) {
         if (v0 != null && !st.nullable && checker.relations.boxes(st, v0.type)) ot = v0.type
         val tt = checker.typeRes.resolveTestType(e.target, ot)
         e.targetType = tt
+        checker.analysis?.castTarget(e, tt)
         // A statically known integer, also by a smart cast, has no box to test: convert its value.
         if (st.isInteger() && tt.isInteger()) return integerCast(e, tt)
         // So do the conversions between integers and numeric enums.
@@ -380,6 +381,7 @@ class ExprChecker(val body: BodyChecker) {
         e.mutates = e.operand.mutates
         val tt = checker.typeRes.resolveType(e.target)
         e.targetType = tt
+        checker.analysis?.castTarget(e, tt)
         val p = body.binaryRules.poisonedPair(ot, tt)
         if (p != null) return p
         val kw = if (e.safe) "as?" else "as"

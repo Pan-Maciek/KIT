@@ -158,6 +158,7 @@ class StmtChecker(val body: BodyChecker) {
             else sym.isRef = true
         }
         v.sym = sym
+        checker.analysis?.bound(v.loc, sym)
         if (v.isUsing && !varType.isError()) {
             sym.isProvider = true
             if (scopes.scopeProvides(varType))
@@ -244,6 +245,7 @@ class StmtChecker(val body: BodyChecker) {
         scopes.pushScope()
         val sym = checker.newVar(f.varName, elem, true, f.varLoc)
         f.sym = sym
+        checker.analysis?.bound(f.varLoc, sym)
         scopes.declareLocal(sym)
         // An element is in the region of its array.
         if (elem.isRegionRef()) body.regions.declare(sym, iter)
@@ -282,6 +284,7 @@ class StmtChecker(val body: BodyChecker) {
             }
             val sym = checker.newVar(n.name, type, s.isVal, n.loc)
             n.sym = sym
+            checker.analysis?.bound(n.loc, sym)
             scopes.declareLocal(sym)
         }
     }
@@ -362,6 +365,7 @@ class StmtChecker(val body: BodyChecker) {
                     checker.error(lp.loc, "cannot infer type for lambda parameter '${lp.name}'; add a type annotation")
                 }
                 val sym = checker.newVar(lp.name, pt, true, lp.loc)
+                checker.analysis?.bound(lp.loc, sym)
                 lam.paramSyms.add(sym)
                 paramTypes.add(pt)
                 if (lp.name != "_") scopes.declareLocal(sym)

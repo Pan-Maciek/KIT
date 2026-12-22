@@ -2,7 +2,8 @@
 
 **Status:** the checker builds the typed tree: each expression's node as it finishes checking it, and the bodies
 and initializers once the program has checked. Lowering and reachability read only that. The builder still makes the
-nodes from annotations the checker puts on the AST. The node shapes below are illustrative.
+nodes from annotations the checker puts on the AST. Editor queries no longer read those: the checker records what
+they need in `AnalysisCollector`. The node shapes below are illustrative.
 
 ## Problem
 
@@ -55,9 +56,15 @@ Each step keeps the fixed point and the tests passing.
    (compound assignment, `compareTo`, `contains`), and `TClosureCall` its `CallTarget`.
 4. **The checker builds the tree (done),** with byte-identical output: `FunSym.typedBody`, `GlobalSym.typedInit` and
    `ClassSym`'s defaults and entry arguments hold what lowering and reachability walk (`buildBodies`).
-5. **Remove the annotations (next).** Construct each node where the checker resolves the construct, and delete the
-   fields only the builder reads, and then the builder. Analysis, queries, rename and completion read annotations too:
-   they move to the typed tree or to an explicit syntax-to-typed map first.
+5. **Remove the annotations (in progress).**
+   - **Editor features (done),** with identical language server answers. Queries, rename and completion read the
+     `AnalysisIndex`, which `AnalysisBuilder` builds from the written syntax and the checker's record of what each
+     name, member, call, literal and local resolved to
+     ([AnalysisCollector](../../compiler/analysis/AnalysisCollector.kit)). It does not use the typed tree: analysis
+     runs on programs with errors, and the tree drops written forms such as type and package receivers. The builder
+     still reads `Expr.type`, and the symbols on declarations.
+   - **Next:** construct each node where the checker resolves the construct, delete the fields only the builder
+     reads, and then the builder.
 
 What building during checking has to respect:
 
@@ -76,7 +83,6 @@ work.
 ## Open questions
 
 - Do declarations need typed nodes, or are the `*Sym` classes already enough?
-- What do editor queries use to get from a syntax node to its typed node: a side table or a back reference?
 - How are nodes with errors represented: one `TError` node, or partial typed nodes?
 - The second tree costs about 4% more peak memory and 1% more time when compiling `compiler/`. Is it worth building
   bodies only as they are reached?

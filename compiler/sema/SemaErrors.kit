@@ -356,6 +356,7 @@ class ErrorChecker(val checker: Checker) {
         val ex = checker.newVar("ex", set ?: rootType(), true, handler.subject!!.loc)
         scopes.declareLocal(ex)
         e.exSym = ex
+        checker.analysis?.caught(e, ex)
         val before = scopes.fnState().facts.copy()
         val t = body.branches.checkCatch(handler, ok, used, set != null)
         scopes.popScope()

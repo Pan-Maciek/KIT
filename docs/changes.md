@@ -88,6 +88,10 @@ call that stops at a `Nothing` operand can have no target. For a new target, che
 [TypedBuilder](../compiler/typed/TypedBuilder.kit), [LowerAccess](../compiler/lowering/LowerAccess.kit),
 [Reachability](../compiler/lowering/Reachability.kit) and [AnalysisBuilder](../compiler/analysis/AnalysisBuilder.kit).
 Reachability walks the typed tree. Analysis indexes the original receiver and arguments once.
+Analysis reads nothing the checker annotates on an expression: wherever the checker sets a name's
+symbol, a call's target or a literal's class, it also reports it to `checker.analysis`
+([AnalysisCollector](../compiler/analysis/AnalysisCollector.kit)). Without that, hover, navigation
+and rename do not see the use.
 
 Compound assignment is in [SemaAssign](../compiler/sema/SemaAssign.kit) and
 [LowerAssign](../compiler/lowering/LowerAssign.kit). A new field of a typed node holding a call needs a walk in
@@ -502,8 +506,8 @@ Design: [developer tooling](design/tooling.md).
 - **Formatter.** `kit fmt` and `--fix`: the printer is in [compiler/fmt](../compiler/fmt/), the command in
   [FmtCommand.kit](../compiler/cli/FmtCommand.kit).
 - **Semantic snapshot, fixes and refactoring.** [compiler/analysis](../compiler/analysis/): `AnalysisIndex`,
-  `AnalysisBuilder`, `AnalysisQueries`, `AnalysisNavigation` (highlights, folds, call hierarchy; its caller helpers also
-  back `kit query callers`), `Completion`, `Rename`, `CodeActions` and `DocComment`. The checker records
+  `AnalysisCollector`, `AnalysisBuilder`, `AnalysisQueries`, `AnalysisNavigation` (highlights,
+  folds, call hierarchy; its caller helpers also back `kit query callers`), `Completion`, `Rename`, `CodeActions` and `DocComment`. The checker records
   into it only when `Checker.analysis` ([Sema.kit](../compiler/sema/Sema.kit)) is set, so compiling does not pay for it.
   Editor features and CLI commands should answer from this index rather than walk the AST again.
 - **Language server.** `kit lsp`: `Server`, `HandlersV2`, `Workspace`, `Transport` and `Uri` in

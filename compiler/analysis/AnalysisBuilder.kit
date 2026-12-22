@@ -159,20 +159,12 @@ private fun functionErrors(tc: TypeContext, fn: FunSym?): String {
     return if (sig.members.isEmpty()) "{}" else errorListText(sig.members)
 }
 
-private fun classLocation(c: ClassSym?): Span =
-    if (c == null) Span.empty() else (c.genericDef ?: c).decl.loc
-
 private fun functionLocation(fn: FunSym?): Span {
     if (fn == null) return Span.empty()
     if (fn.isCtor) return classLocation(fn.owner)
     val f = fn.delegateTarget ?: fn
     if (f.decl == null) return Span.empty()
     return f.definition().decl?.loc ?: Span.empty()
-}
-
-private fun propLocation(p: PropSym?): Span {
-    if (p == null) return Span.empty()
-    return p.decl?.loc ?: p.loc
 }
 
 private class PendingRef(val span: Span, val target: Span, val write: Boolean)
@@ -505,18 +497,20 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         when (s) {
             is ExprStmt -> expr(s.expr, owner)
             is VarDeclStmt -> {
-                inferred(s.loc, s.typeNode, s.sym?.type, s.init)
+                val sym = col.bindingAt(s.loc)
+                inferred(s.loc, s.typeNode, sym?.type, s.init)
                 // A `using val` is used by the calls it provides context for.
-                if (!stdlib && s.sym != null && !s.isUsing && !s.name.startsWith("_")) locals.add(s.loc)
+                if (!stdlib && sym != null && !s.isUsing && !s.name.startsWith("_")) locals.add(s.loc)
                 val range = syntax?.localRange(s, end) ?: s.startLoc.merge(s.init.loc)
                 variable(AnalysisSymKind.Local, s.name, owner, s.loc, range,
-                    typeText(s.typeNode, s.sym?.type), !s.isVal)
+                    typeText(s.typeNode, sym?.type), !s.isVal)
                 expr(s.init, owner)
             }
             is DestructureStmt -> {
                 for (n in s.names) if (n.name != "_") {
-                    typed(n.loc, n.sym?.type)
-                    variable(AnalysisSymKind.Local, n.name, owner, n.loc, n.loc, semText(n.sym?.type), !s.isVal)
+                    val t = col.bindingAt(n.loc)?.type
+                    typed(n.loc, t)
+                    variable(AnalysisSymKind.Local, n.name, owner, n.loc, n.loc, semText(t), !s.isVal)
                 }
                 expr(s.init, owner)
             }
@@ -529,9 +523,10 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                 expr(s.body, owner)
             }
             is ForStmt -> {
+                val t = col.bindingAt(s.varLoc)?.type
                 variable(AnalysisSymKind.Local, s.varName, owner, s.varLoc,
-                    syntax?.paramRange(s.varLoc, false) ?: s.varLoc, typeText(s.varType, s.sym?.type), false)
-                typed(s.varLoc, s.sym?.type)
+                    syntax?.paramRange(s.varLoc, false) ?: s.varLoc, typeText(s.varType, t), false)
+                typed(s.varLoc, t)
                 index.scopes[s.varLoc] = bodyScope(s.body, end)
                 expr(s.iterable, owner)
                 expr(s.body, owner)
@@ -556,34 +551,34 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         }
         if (!loc.isValid() || loc.len <= 0) return
         typed(loc, e.type)
-        val call = checker.errorChecks.calleeOf(e)
+        val call = col.calleeOf(e)
         val errors = if (call == null) "" else if (call.fn != null) functionErrors(program.types, call.fn)
                      else semText(call.errors)
         index.exprTypes.add(ExprTypeSite(loc, e.type.name(), errors))
     }
 
-    private fun nameTarget(e: NameExpr): Span {
-        if (e.objectRef != null) return classLocation(e.objectRef)
-        return e.sym?.loc ?: e.global?.loc ?: propLocation(e.prop)
-    }
-
     // The function a call of `c` names: a direct call's, or `hashOf`'s `hashCode`.
     private fun calledFn(c: CallExpr?): FunSym? {
-        val t = if (c != null) c.target else null
+        val t = if (c != null) col.callOf(c) else null
         if (t is CallDirect) return t.fn
         if (t is CallBuiltin) return t.hashFn
         return null
     }
 
+    // The declared method `m` is, or null.
+    private fun methodFn(m: MemberCallExpr): FunSym? = (col.memberCallOf(m) as? MemberMethod)?.fn
+
+    private fun propertyOf(e: MemberExpr): PropSym? = (col.memberOf(e) as? PropertyUse)?.prop
+
     // The `invoke` an operator call of `c` makes.
     private fun invokeFn(c: CallExpr): FunSym? {
-        val t = c.target
-        return if (t is CallOperator) t.opCall.methodFn() else null
+        val t = col.callOf(c)
+        return if (t is CallOperator) methodFn(t.opCall) else null
     }
 
     // The type of the function value `c` calls, if it calls one.
     private fun closureTypeOf(c: CallExpr?): SemType? {
-        val t = if (c != null) c.target else null
+        val t = if (c != null) col.callOf(c) else null
         if (t is CallLocalClosure) return t.type
         if (t is CallPropClosure) return t.type
         if (t is CallGlobalClosure) return t.type
@@ -591,10 +586,10 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
     }
 
     private fun callTarget(c: CallExpr): Span {
-        val t = c.target
+        val t = col.callOf(c)
         if (t is CallOperator) {
             val callee = t.opCall.receiver
-            if (callee is NameExpr) return nameTarget(callee)
+            if (callee is NameExpr) return col.nameOf(callee)
         }
         // C(...) spells the class even when it dispatches to 'constructor fun new'.
         val fn = calledFn(c)
@@ -621,33 +616,29 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
 
     private fun member(e: MemberExpr, owner: String, write: Boolean) {
         receiver(e.receiver, e.nameLoc)
-        val q = e.desugared as? NameExpr
-        val entry = e.enumRef
-        val numeric = e.numericRef
-        if (q != null) {
+        val use = col.memberOf(e)
+        if (use is QualifiedUse) {
             namespace(e.receiver)
-            ref(e.nameLoc, nameTarget(q), write)
-        } else if (entry != null) {
-            typeReceiver(e.receiver, entry.owner)
-            if (!entry.isEntries()) ref(e.nameLoc, entry.loc, write)
-        } else if (numeric != null) {
-            typeReceiver(e.receiver, numeric.owner)
-            ref(e.nameLoc, numeric.loc, write)
+            ref(e.nameLoc, col.nameOf(use.name), write)
+        } else if (use is EntryUse) {
+            typeReceiver(e.receiver, use.owner)
+            ref(e.nameLoc, use.target, write)
         } else {
             expr(e.receiver, owner)
+            val prop = (use as? PropertyUse)?.prop
             // `raw` is implicit and has no property declaration to navigate to.
-            if (e.prop?.owner?.numeric == null) ref(e.nameLoc, propLocation(e.prop), write)
+            if (prop?.owner?.numeric == null) ref(e.nameLoc, propLocation(prop), write)
         }
     }
 
     private fun memberCall(e: MemberCallExpr, owner: String) {
-        val t = e.target
+        val t = col.memberCallOf(e)
         if (!e.infix) receiver(e.receiver, e.nameLoc)
         // The invoked method supplies hints, but the written name may refer to a property.
         val fn = if (t == null) null else when (t) {
             is MemberMethod -> t.fn
             is MemberStatic -> t.fn
-            is MemberOperator -> t.opCall.methodFn()
+            is MemberOperator -> methodFn(t.opCall)
             is MemberQualified -> calledFn(t.call)
             is MemberPropClosure, is MemberClosureInvoke, is MemberBuiltin, is MemberTypeOnly -> null
         }
@@ -669,18 +660,26 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         val written = when (t) {
             is MemberQualified -> callTarget(t.call)
             is MemberPropClosure -> propLocation(t.prop)
-            is MemberOperator -> propLocation((t.opCall.receiver as? MemberExpr)?.prop)
+            is MemberOperator -> {
+                val r = t.opCall.receiver as? MemberExpr
+                if (r != null) propLocation(propertyOf(r)) else Span.empty()
+            }
             else -> target
         }
         ref(e.nameLoc, written, false)
         expressions(e.args, owner)
     }
 
+    private fun invoked(e: InvokeExpr): FunSym? {
+        val call = col.invokeOf(e) ?: return null
+        return methodFn(call)
+    }
+
     // Visit written syntax, never lowered operator calls, template concatenations or copied defaults.
     private fun walk(e: Expr, owner: String, write: Boolean) {
         typeSite(e)
         when (e) {
-            is NameExpr -> ref(e.loc, nameTarget(e), write)
+            is NameExpr -> ref(e.loc, col.nameOf(e), write)
             is MemberExpr -> member(e, owner, write)
             is MemberCallExpr -> memberCall(e, owner)
             is CallExpr -> {
@@ -692,19 +691,20 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                 expressions(e.args, owner)
             }
             is ObjectLitExpr -> {
-                ref(e.loc, classLocation(e.cls), false)
+                ref(e.loc, classLocation(col.literalOf(e)), false)
                 for (f in e.fields) {
-                    if (f.value == null) index.shorthand[f.nameLoc] = propLocation(f.prop)
-                    ref(f.nameLoc, propLocation(f.prop), false)
+                    val target = propLocation(col.fieldOf(f))
+                    if (f.value == null) index.shorthand[f.nameLoc] = target
+                    ref(f.nameLoc, target, false)
                     expr(f.expr ?: f.value, owner)
                 }
                 for (t in e.traits) {
-                    ref(t.loc, classLocation(t.trait), false)
+                    ref(t.loc, classLocation(col.traitOf(t)), false)
                     expressions(t.args, owner)
                 }
             }
             is InvokeExpr -> {
-                call(startOf(e), e.loc, functionLocation((e.desugared as? MemberCallExpr)?.methodFn()), checkedType(e.target))
+                call(startOf(e), e.loc, functionLocation(invoked(e)), checkedType(e.target))
                 expr(e.target, owner)
                 expressions(e.args, owner)
             }
@@ -723,7 +723,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                 for (i in 0..<e.params.size()) {
                     val p = e.params[i]
                     if (p.name == "_") continue
-                    val t = if (i < e.paramSyms.size()) e.paramSyms[i].type else null
+                    val t = col.bindingAt(p.loc)?.type
                     inferred(p.loc, p.typeNode, t, null)
                     variable(AnalysisSymKind.Parameter, p.name, owner, p.loc, p.loc, typeText(p.typeNode, t), false)
                     index.scopes[p.loc] = e.loc.merge(e.body.rbrace)
@@ -751,7 +751,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             is IsExpr -> expr(e.operand, owner)
             is CastExpr -> {
                 val t = checkedType(e.operand)
-                if (!stdlib && !e.safe && t != null && !t.isError() && t === e.targetType) redundantCast(e)
+                if (!stdlib && !e.safe && t != null && !t.isError() && t === col.castOf(e)) redundantCast(e)
                 expr(e.operand, owner)
             }
             is IfExpr -> {
@@ -780,9 +780,10 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             is TryBlockExpr -> {
                 expr(e.body, owner)
                 for (c in e.catches) {
+                    val caught = col.bindingAt(c.nameLoc)?.type
                     variable(AnalysisSymKind.Local, c.name, owner, c.nameLoc,
-                        syntax?.paramRange(c.nameLoc, false) ?: c.nameLoc, typeText(c.typeNode, c.sym?.type), false)
-                    typed(c.nameLoc, c.sym?.type)
+                        syntax?.paramRange(c.nameLoc, false) ?: c.nameLoc, typeText(c.typeNode, caught), false)
+                    typed(c.nameLoc, caught)
                     index.scopes[c.nameLoc] = c.body.loc.merge(c.body.rbrace)
                     expr(c.body, owner)
                 }
@@ -800,7 +801,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
     // `ex` is implicitly bound by `catch { ... }`. Key it at the `catch` token so uses resolve,
     // but give the symbol a zero-width name: there is no written declaration to edit or tokenize.
     private fun implicitEx(e: TryExpr, h: WhenExpr, owner: String) {
-        val ex = e.exSym ?: return
+        val ex = col.caughtBy(e) ?: return
         val key = ex.loc
         if (!key.isValid() || key.len == 0 || key in ids) return
         val nameSpan = Span(key.fileId, key.start, 0)
@@ -903,7 +904,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
     private fun handler(e: TryExpr) {
         val h = e.handler ?: return
         if (!col.wasChecked(e.operand)) return
-        val call = checker.errorChecks.calleeOf(e.operand) ?: return
+        val call = col.calleeOf(e.operand) ?: return
         val fn = call.fn
         val sig = fn?.errorSig()
         val members = ArrayList<Span>()

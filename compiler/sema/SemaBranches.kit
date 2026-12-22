@@ -429,6 +429,7 @@ class BranchChecker(val body: BodyChecker) {
             scopes.pushScope()
             val sym = checker.newVar(clause.name, caught, true, clause.nameLoc)
             clause.sym = sym
+            checker.analysis?.bound(clause.nameLoc, sym)
             if (clause.name != "_") scopes.declareLocal(sym)
             val t = checkBody(clause.body, expected, used)
             scopes.popScope()
