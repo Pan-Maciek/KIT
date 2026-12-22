@@ -1,7 +1,8 @@
 # Host x86-64 assembler in Kit
 
 Status: started. [`jit/asm-x64`](../../jit/asm-x64) has the buffer, labels and operand encoding, with
-instructions as `context(asm: Assembler)` functions; see the
+the integer and SSE2 instructions
+the C++ backend uses, jump tables and runtime relocations, as `context(asm: Assembler)` functions; see the
 [implementation plan](#implementation-plan). The project boundary is in the [self-hosted JIT](self-hosted-jit.md) design. Examples
 sketch the desired API. Failure propagation syntax is still open.
 

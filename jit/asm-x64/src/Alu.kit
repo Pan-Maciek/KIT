@@ -406,3 +406,153 @@ context(asm: Assembler)
 fun sar(dst: Gp32, count: Gp8) {
     shiftCl(7, false, dst.id, count)
 }
+
+// Memory and an immediate: the number names the operand width in bits.
+
+context(asm: Assembler)
+private fun memImm(ext: Int, wide: Boolean, dst: Mem, imm: Int) {
+    if (-128 <= imm <= 127) {
+        instr(wide, 0x83, ext, dst)
+        asm.byte(imm)
+    } else {
+        instr(wide, 0x81, ext, dst)
+        asm.int32(imm)
+    }
+}
+
+context(asm: Assembler)
+fun add32(dst: Mem, imm: Int) {
+    memImm(0, false, dst, imm)
+}
+
+context(asm: Assembler)
+fun add64(dst: Mem, imm: Int) {
+    memImm(0, true, dst, imm)
+}
+
+context(asm: Assembler)
+fun or32(dst: Mem, imm: Int) {
+    memImm(1, false, dst, imm)
+}
+
+context(asm: Assembler)
+fun or64(dst: Mem, imm: Int) {
+    memImm(1, true, dst, imm)
+}
+
+context(asm: Assembler)
+fun and32(dst: Mem, imm: Int) {
+    memImm(4, false, dst, imm)
+}
+
+context(asm: Assembler)
+fun and64(dst: Mem, imm: Int) {
+    memImm(4, true, dst, imm)
+}
+
+context(asm: Assembler)
+fun sub32(dst: Mem, imm: Int) {
+    memImm(5, false, dst, imm)
+}
+
+context(asm: Assembler)
+fun sub64(dst: Mem, imm: Int) {
+    memImm(5, true, dst, imm)
+}
+
+context(asm: Assembler)
+fun xor32(dst: Mem, imm: Int) {
+    memImm(6, false, dst, imm)
+}
+
+context(asm: Assembler)
+fun xor64(dst: Mem, imm: Int) {
+    memImm(6, true, dst, imm)
+}
+
+context(asm: Assembler)
+fun cmp32(dst: Mem, imm: Int) {
+    memImm(7, false, dst, imm)
+}
+
+context(asm: Assembler)
+fun cmp64(dst: Mem, imm: Int) {
+    memImm(7, true, dst, imm)
+}
+
+context(asm: Assembler)
+fun cmp8(dst: Mem, imm: Int) {
+    instr(false, 0x80, 7, dst)
+    asm.byte(imm)
+}
+
+context(asm: Assembler)
+fun inc32(dst: Mem) {
+    instr(false, 0xFF, 0, dst)
+}
+
+context(asm: Assembler)
+fun inc64(dst: Mem) {
+    instr(true, 0xFF, 0, dst)
+}
+
+context(asm: Assembler)
+fun dec32(dst: Mem) {
+    instr(false, 0xFF, 1, dst)
+}
+
+context(asm: Assembler)
+fun dec64(dst: Mem) {
+    instr(true, 0xFF, 1, dst)
+}
+
+/// Unsigned multiply of rax by `src` into rdx:rax.
+context(asm: Assembler)
+fun mul(src: Gp64) {
+    instr(true, 0xF7, 4, src.id)
+}
+
+/// Flips bit `bit` of `dst`.
+context(asm: Assembler)
+fun btc(dst: Gp64, bit: Int) {
+    instr(true, 0x0FBA, 7, dst.id)
+    asm.byte(bit)
+}
+
+/// Unsigned multiply of rax by `src` into rdx:rax.
+context(asm: Assembler)
+fun mul(src: Gp32) {
+    instr(false, 0xF7, 4, src.id)
+}
+
+/// Flips bit `bit` of `dst`.
+context(asm: Assembler)
+fun btc(dst: Gp32, bit: Int) {
+    instr(false, 0x0FBA, 7, dst.id)
+    asm.byte(bit)
+}
+
+context(asm: Assembler)
+fun or(dst: Gp8, src: Gp8) {
+    byteInstr(0x08, src, dst)
+}
+
+context(asm: Assembler)
+fun and(dst: Gp8, src: Gp8) {
+    byteInstr(0x20, src, dst)
+}
+
+context(asm: Assembler)
+fun xor(dst: Gp8, src: Gp8) {
+    byteInstr(0x30, src, dst)
+}
+
+context(asm: Assembler)
+fun cmp(dst: Gp8, src: Gp8) {
+    byteInstr(0x38, src, dst)
+}
+
+context(asm: Assembler)
+fun test(dst: Gp8, src: Gp8) {
+    byteInstr(0x84, src, dst)
+}

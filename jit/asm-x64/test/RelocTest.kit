@@ -1,0 +1,84 @@
+package jit.x64
+
+import kit.core.*
+import kit.memory.Arena
+import kit.test.*
+
+// Expected bytes come from GNU `as`, not from this encoder.
+
+@Test
+fun shortJumpsAtTheLimit() {
+    Arena(1L shl 16).scope {
+        using val a = newAssembler()
+        val top = a.label()
+        a.bind(top)
+        for (i in 0..<126) nop()
+        jmp(top)  // 128 back: still short
+        jcc(Cond.e, top)  // 130 back: near
+        val code = a.finish()
+        assertThat(code.size).isEqualTo(134)
+        assertThat(code[126].toInt()).isEqualTo(0xEB)
+        assertThat(code[127].toInt()).isEqualTo(0x80)
+        assertThat(code[128].toInt()).isEqualTo(0x0F)
+        a.reset()
+
+        val end = a.label()
+        jmpShort(end)
+        jccShort(Cond.ne, end)
+        nop()
+        a.bind(end)
+        expect(a, "eb 03 75 01 90")
+    }
+}
+
+@Test
+fun shortJumpOutOfRangeFails() {
+    val ex = assertThrows {
+        Arena(1L shl 16).scope {
+            using val a = newAssembler()
+            val end = a.label()
+            jmpShort(end)
+            for (i in 0..<128) nop()
+            a.bind(end)
+            a.finish()
+        }
+    }
+    assertThat(ex.message ?: "").contains("short jump out of range")
+}
+
+@Test
+fun jumpTable() {
+    Arena(1L shl 16).scope {
+        using val a = newAssembler()
+        val table = a.label()
+        val first = a.label()
+        lea(rcx, table)
+        jmp(rcx)
+        a.bind(first)
+        ret()
+        a.align(4, 0xCC)
+        a.bind(table)
+        a.delta32(first, table)
+        assertThat(a.offsetOf(first)).isEqualTo(9)
+        assertThat(a.offsetOf(table)).isEqualTo(12)
+        expect(a, "48 8d 0d 05 00 00 00 ff e1 c3 cc cc fd ff ff ff")
+    }
+}
+
+@Test
+fun relocationsFollowTheCode() {
+    Arena(1L shl 16).scope {
+        using val a = newAssembler()
+        ret()
+        movReloc(rax, 1L, RelocKind.Body, 0, 0)
+        movReloc(r11, 2L, RelocKind.Helper, 7, 0)
+        val relocs = a.relocations()
+        assertThat(relocs.size).isEqualTo(2)
+        assertThat(relocs[0].offset).isEqualTo(3)
+        assertThat(relocs[1].offset).isEqualTo(13)
+        assertThat(relocs[1].kind == RelocKind.Helper).isTrue()
+        assertThat(relocs[1].a).isEqualTo(7)
+        expect(a, "c3 48 b8 01 00 00 00 00 00 00 00 49 bb 02 00 00 00 00 00 00 00")
+        assertThat(a.relocations().size).isEqualTo(0)
+    }
+}

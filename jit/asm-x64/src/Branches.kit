@@ -5,9 +5,25 @@ enum Cond : UInt4 { o, no, b, ae, e, ne, be, a, s, ns, p, np, l, ge, le, g }
 
 context(asm: Assembler)
 fun jmp(target: Label) {
-    asm.byte(0xE9)
-    asm.rel32(target)
+    if (shortReaches(target)) {
+        jmpShort(target)
+    } else {
+        asm.byte(0xE9)
+        asm.rel32(target)
+    }
 }
+
+/// A two-byte jump, for a forward target known to be close.
+context(asm: Assembler)
+fun jmpShort(target: Label) {
+    asm.byte(0xEB)
+    asm.rel8(target)
+}
+
+/// Whether `target` is behind, near enough for a one-byte displacement.
+context(asm: Assembler)
+private fun shortReaches(target: Label): Boolean =
+    asm.isBound(target) && asm.size + 2 - asm.offsetOf(target) <= 128
 
 context(asm: Assembler)
 fun ret() {
@@ -16,9 +32,19 @@ fun ret() {
 
 context(asm: Assembler)
 fun jcc(cond: Cond, target: Label) {
-    asm.byte(0x0F)
-    asm.byte(0x80 + cond.raw.toInt())
-    asm.rel32(target)
+    if (shortReaches(target)) {
+        jccShort(cond, target)
+    } else {
+        asm.byte(0x0F)
+        asm.byte(0x80 + cond.raw.toInt())
+        asm.rel32(target)
+    }
+}
+
+context(asm: Assembler)
+fun jccShort(cond: Cond, target: Label) {
+    asm.byte(0x70 + cond.raw.toInt())
+    asm.rel8(target)
 }
 
 context(asm: Assembler)

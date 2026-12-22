@@ -1,0 +1,21 @@
+package jit.x64
+
+/// What an address in compiled code points at. The order is `RelocKind` in
+/// src/jit/precompiled.h, which tools/check_jit_boundary.py checks.
+enum RelocKind : Byte {
+    Body, Pc, MemberMt, MemberMtOff, CallIfaceMtOff, GvmId, TypeOpMtOff, RegMt, RegMtOff, ClosureMt,
+    ClosureMtOff, ClosureSingleton, String, Counters, Branch, Receiver, SpecMtOff, CalleeId,
+    ClosureBodyId, SpecCalleeId, ImmortalInstance, ImmortalEntries, ExactCalleeId, Helper
+}
+
+/// Eight bytes at `offset` that the runtime fills in from `kind`, `a` and `b`.
+struct Reloc(val offset: Int, val kind: RelocKind, val a: Int, val b: Int)
+
+/// `movabs dst, value`, always in its ten-byte form so the runtime can write any address into it.
+context(asm: Assembler)
+fun movReloc(dst: Gp64, value: Long, kind: RelocKind, a: Int, b: Int) {
+    rex(true, 0, 0, dst.id)
+    asm.byte(0xB8 + (dst.id and 7))
+    asm.int64(value)
+    asm.reloc(kind, a, b)
+}

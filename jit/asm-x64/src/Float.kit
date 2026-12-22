@@ -1,0 +1,144 @@
+package jit.x64
+
+/// An SSE register, `id` 0..15.
+struct Xmm(val id: Int)
+
+val xmm0 = Xmm(0)
+val xmm1 = Xmm(1)
+val xmm2 = Xmm(2)
+val xmm3 = Xmm(3)
+val xmm4 = Xmm(4)
+val xmm5 = Xmm(5)
+val xmm6 = Xmm(6)
+val xmm7 = Xmm(7)
+val xmm8 = Xmm(8)
+val xmm9 = Xmm(9)
+val xmm10 = Xmm(10)
+val xmm11 = Xmm(11)
+val xmm12 = Xmm(12)
+val xmm13 = Xmm(13)
+val xmm14 = Xmm(14)
+val xmm15 = Xmm(15)
+
+/// An SSE instruction: the mandatory prefix comes before REX.
+context(asm: Assembler)
+private fun sse(prefix: Int, wide: Boolean, opcode: Int, reg: Int, rm: Int) {
+    asm.byte(prefix)
+    instr(wide, opcode, reg, rm)
+}
+
+context(asm: Assembler)
+private fun sse(prefix: Int, wide: Boolean, opcode: Int, reg: Int, rm: Mem) {
+    asm.byte(prefix)
+    instr(wide, opcode, reg, rm)
+}
+
+context(asm: Assembler)
+fun movsd(dst: Xmm, src: Xmm) {
+    sse(0xF2, false, 0x0F10, dst.id, src.id)
+}
+
+context(asm: Assembler)
+fun movsd(dst: Xmm, src: Mem) {
+    sse(0xF2, false, 0x0F10, dst.id, src)
+}
+
+context(asm: Assembler)
+fun movsd(dst: Mem, src: Xmm) {
+    sse(0xF2, false, 0x0F11, src.id, dst)
+}
+
+context(asm: Assembler)
+fun movq(dst: Xmm, src: Gp64) {
+    sse(0x66, true, 0x0F6E, dst.id, src.id)
+}
+
+context(asm: Assembler)
+fun movq(dst: Gp64, src: Xmm) {
+    sse(0x66, true, 0x0F7E, src.id, dst.id)
+}
+
+context(asm: Assembler)
+fun movups(dst: Xmm, src: Mem) {
+    instr(false, 0x0F10, dst.id, src)
+}
+
+context(asm: Assembler)
+fun movups(dst: Mem, src: Xmm) {
+    instr(false, 0x0F11, src.id, dst)
+}
+
+context(asm: Assembler)
+fun xorps(dst: Xmm, src: Xmm) {
+    instr(false, 0x0F57, dst.id, src.id)
+}
+
+context(asm: Assembler)
+fun ucomisd(dst: Xmm, src: Xmm) {
+    sse(0x66, false, 0x0F2E, dst.id, src.id)
+}
+
+context(asm: Assembler)
+fun ucomisd(dst: Xmm, src: Mem) {
+    sse(0x66, false, 0x0F2E, dst.id, src)
+}
+
+context(asm: Assembler)
+fun addsd(dst: Xmm, src: Xmm) {
+    sse(0xF2, false, 0x0F58, dst.id, src.id)
+}
+
+context(asm: Assembler)
+fun addsd(dst: Xmm, src: Mem) {
+    sse(0xF2, false, 0x0F58, dst.id, src)
+}
+
+context(asm: Assembler)
+fun mulsd(dst: Xmm, src: Xmm) {
+    sse(0xF2, false, 0x0F59, dst.id, src.id)
+}
+
+context(asm: Assembler)
+fun mulsd(dst: Xmm, src: Mem) {
+    sse(0xF2, false, 0x0F59, dst.id, src)
+}
+
+context(asm: Assembler)
+fun subsd(dst: Xmm, src: Xmm) {
+    sse(0xF2, false, 0x0F5C, dst.id, src.id)
+}
+
+context(asm: Assembler)
+fun subsd(dst: Xmm, src: Mem) {
+    sse(0xF2, false, 0x0F5C, dst.id, src)
+}
+
+context(asm: Assembler)
+fun divsd(dst: Xmm, src: Xmm) {
+    sse(0xF2, false, 0x0F5E, dst.id, src.id)
+}
+
+context(asm: Assembler)
+fun divsd(dst: Xmm, src: Mem) {
+    sse(0xF2, false, 0x0F5E, dst.id, src)
+}
+
+context(asm: Assembler)
+fun cvtsi2sd(dst: Xmm, src: Gp64) {
+    sse(0xF2, true, 0x0F2A, dst.id, src.id)
+}
+
+context(asm: Assembler)
+fun cvttsd2si(dst: Gp64, src: Xmm) {
+    sse(0xF2, true, 0x0F2C, dst.id, src.id)
+}
+
+context(asm: Assembler)
+fun cvtsi2sd(dst: Xmm, src: Gp32) {
+    sse(0xF2, false, 0x0F2A, dst.id, src.id)
+}
+
+context(asm: Assembler)
+fun cvttsd2si(dst: Gp32, src: Xmm) {
+    sse(0xF2, false, 0x0F2C, dst.id, src.id)
+}

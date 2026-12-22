@@ -14,8 +14,10 @@ scoped class Assembler(
     var size: Int,
     var labels: ScopedArray<Int>,  // label id -> offset, -1 while unbound
     var labelCount: Int,
-    var fixups: ScopedArray<Int>,  // pairs: offset of a rel32, label id
-    var fixupSize: Int
+    var fixups: ScopedArray<Int>,  // fours: site, label id, offset it is relative to, byte count
+    var fixupSize: Int,
+    var relocs: ScopedArray<Int>,  // fours: offset, kind, a, b
+    var relocSize: Int
 ) {
     internal fun byte(value: Int) {
         if (size == code.size) {
@@ -49,24 +51,82 @@ scoped class Assembler(
         labels[label.id] = size
     }
 
+    /// Where a bound label is, as a byte offset into the code.
+    fun offsetOf(label: Label): Int {
+        val at = labels[checked(label)]
+        check(at >= 0, "label is not bound")
+        return at
+    }
+
+    internal fun isBound(label: Label): Boolean = labels[checked(label)] >= 0
+
     /// The displacement to `label` from the end of these four bytes, so it must end the instruction.
     internal fun rel32(label: Label) {
+        fixup(label, size + 4, 4)
+    }
+
+    /// The same in one byte. `finish` fails if the label turns out to be too far.
+    internal fun rel8(label: Label) {
+        fixup(label, size + 1, 1)
+    }
+
+    /// Four bytes holding the distance from `base` to `label`: an entry of a jump table at `base`.
+    fun delta32(label: Label, base: Label) {
+        fixup(label, offsetOf(base), 4)
+    }
+
+    private fun fixup(label: Label, relativeTo: Int, bytes: Int) {
         val id = checked(label)
         if (fixupSize == fixups.size) fixups = grown(fixups)
         fixups[fixupSize] = size
         fixups[fixupSize + 1] = id
-        fixupSize += 2
-        int32(0)
+        fixups[fixupSize + 2] = relativeTo
+        fixups[fixupSize + 3] = bytes
+        fixupSize += 4
+        for (i in 0..<bytes) byte(0)
+    }
+
+    /// Copies bytes into the code as they are.
+    fun embed(bytes: ReadOnlyArray<UByte>) {
+        for (value in bytes) byte(value.toInt())
+    }
+
+    /// Pads with `filler` up to a multiple of `alignment`.
+    fun align(alignment: Int, filler: Int) {
+        while (size % alignment != 0) byte(filler)
+    }
+
+    /// Records that the last eight bytes are an address the runtime fills in.
+    internal fun reloc(kind: RelocKind, a: Int, b: Int) {
+        if (relocSize == relocs.size) relocs = grown(relocs)
+        relocs[relocSize] = size - 8
+        relocs[relocSize + 1] = kind.raw.toInt()
+        relocs[relocSize + 2] = a
+        relocs[relocSize + 3] = b
+        relocSize += 4
+    }
+
+    /// Copies the relocations out of the arena, in code order.
+    fun relocations(): Array<Reloc> {
+        val result = Array<Reloc>(relocSize / 4) { Reloc(0, RelocKind.Body, 0, 0) }
+        for (i in result.indices) {
+            val at = i * 4
+            result[i] =
+                Reloc(relocs[at], relocs[at + 1] as RelocKind, relocs[at + 2], relocs[at + 3])
+        }
+        return result
     }
 
     /// Patches every jump and copies the code out of the arena. Fails on an unbound label.
     fun finish(): Array<UByte> {
-        for (i in 0..<fixupSize step 2) {
+        for (i in 0..<fixupSize step 4) {
             val site = fixups[i]
             val target = labels[fixups[i + 1]]
             check(target >= 0, "jump to an unbound label")
-            val delta = target - (site + 4)
-            for (b in 0..<4) code[site + b] = (delta shr b * 8 and 0xFF).toByte()
+            val delta = target - fixups[i + 2]
+            val bytes = fixups[i + 3]
+            check(bytes == 4 || -128 <= delta <= 127, "short jump out of range")
+            for (b in 0..<bytes) code[site + b] = (delta shr b * 8 and 0xFF).toByte()
         }
         val result = Array<UByte>(size)
         for (i in 0..<size) result[i] = code[i]
@@ -78,6 +138,7 @@ scoped class Assembler(
         size = 0
         labelCount = 0
         fixupSize = 0
+        relocSize = 0
     }
 
     private fun checked(label: Label): Int {
@@ -87,8 +148,10 @@ scoped class Assembler(
 }
 
 /// An empty assembler in the caller's arena. Its storage grows as needed.
-fun newAssembler(): Assembler =
-    Assembler(ScopedArray<UByte>(256), 0, ScopedArray<Int>(16), 0, ScopedArray<Int>(32), 0)
+fun newAssembler(): Assembler = Assembler(
+    ScopedArray<UByte>(256), 0, ScopedArray<Int>(16), 0, ScopedArray<Int>(32), 0,
+    ScopedArray<Int>(32), 0
+)
 
 private fun grown(from: ScopedArray<Int>): ScopedArray<Int> {
     val next = ScopedArray<Int>(from.size * 2)

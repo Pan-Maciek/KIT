@@ -28,6 +28,14 @@ internal fun rex(wide: Boolean, reg: Int, mem: Mem, force: Boolean) {
 /// Whether a byte register is spl, bpl, sil or dil, which need a REX prefix even with no bits set.
 internal fun byteRegNeedsRex(reg: Gp8): Boolean = reg.id >= 4 && reg.id <= 7
 
+/// A byte-register instruction: `reg` in the register field, `rm` the other operand.
+context(asm: Assembler)
+internal fun byteInstr(opcode: Int, reg: Gp8, rm: Gp8) {
+    rex(false, reg.id, 0, rm.id, byteRegNeedsRex(reg) || byteRegNeedsRex(rm))
+    asm.byte(opcode)
+    modRM(reg.id, rm.id)
+}
+
 /// ModRM for a register operand. `reg` is a register number or an opcode extension.
 context(asm: Assembler)
 internal fun modRM(reg: Int, rm: Int) {

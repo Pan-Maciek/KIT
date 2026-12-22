@@ -45,8 +45,22 @@ def check(path: Path) -> list[str]:
     return errors
 
 
+def enum_entries(path: Path, start: str) -> list[str]:
+    """The entry names of the enum that begins with `start`."""
+    body = path.read_text(encoding="utf-8").split(start, 1)[1].split("{", 1)[1].split("}", 1)[0]
+    body = re.sub(r"//.*", "", body)
+    return [name.strip() for name in body.split(",") if name.strip()]
+
+
+def check_reloc_kinds() -> list[str]:
+    """The Kit assembler writes RelocKind numbers that the C++ runtime reads."""
+    cpp = enum_entries(JIT / "precompiled.h", "enum class RelocKind")
+    kit = enum_entries(ROOT / "jit" / "asm-x64" / "src" / "Relocs.kit", "enum RelocKind")
+    return [] if cpp == kit else ["jit/asm-x64/src/Relocs.kit: RelocKind differs from src/jit/precompiled.h"]
+
+
 def main() -> int:
-    errors: list[str] = []
+    errors = check_reloc_kinds()
     for path in PORTABLE_ROOTS:
         if not path.exists():
             errors.append(f"missing portable JIT file: {path.relative_to(ROOT)}")

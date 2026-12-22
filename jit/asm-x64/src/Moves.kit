@@ -132,3 +132,61 @@ context(asm: Assembler)
 fun movsxd(dst: Gp64, src: Mem) {
     instr(true, 0x63, dst.id, src)
 }
+
+/// The address of a label, RIP-relative: how a jump table is found.
+context(asm: Assembler)
+fun lea(dst: Gp64, target: Label) {
+    rex(true, dst.id, 0, 0)
+    asm.byte(0x8D)
+    asm.byte(dst.id and 7 shl 3 or 5)
+    asm.rel32(target)
+}
+
+context(asm: Assembler)
+fun mov(dst: Gp8, src: Gp8) {
+    byteInstr(0x88, src, dst)
+}
+
+context(asm: Assembler)
+fun mov(dst: Gp8, src: Mem) {
+    rex(false, dst.id, src, byteRegNeedsRex(dst))
+    asm.byte(0x8A)
+    modRM(dst.id, src)
+}
+
+context(asm: Assembler)
+fun movsx8(dst: Gp32, src: Mem) {
+    instr(false, 0x0FBE, dst.id, src)
+}
+
+context(asm: Assembler)
+fun movsx8(dst: Gp32, src: Gp8) {
+    rex(false, dst.id, 0, src.id, byteRegNeedsRex(src))
+    asm.byte(0x0F)
+    asm.byte(0xBE)
+    modRM(dst.id, src.id)
+}
+
+context(asm: Assembler)
+fun movsx16(dst: Gp32, src: Mem) {
+    instr(false, 0x0FBF, dst.id, src)
+}
+
+context(asm: Assembler)
+fun movsx16(dst: Gp32, src: Gp32) {
+    instr(false, 0x0FBF, dst.id, src.id)
+}
+
+/// Stores rax into rcx quadwords from rdi on.
+context(asm: Assembler)
+fun repStosq() {
+    asm.byte(0xF3)
+    asm.byte(0x48)
+    asm.byte(0xAB)
+}
+
+/// 32-bit arithmetic on an address, clearing the high half of `dst`.
+context(asm: Assembler)
+fun lea(dst: Gp32, src: Mem) {
+    instr(false, 0x8D, dst.id, src)
+}

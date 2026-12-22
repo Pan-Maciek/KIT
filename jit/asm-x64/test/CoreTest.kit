@@ -53,7 +53,7 @@ fun jumpsPatchForwardAndBackward() {
         jmp(top)
         a.bind(end)
         ret()
-        expect(a, "e9 05 00 00 00 e9 f6 ff ff ff c3")
+        expect(a, "e9 02 00 00 00 eb f9 c3")
     }
 }
 

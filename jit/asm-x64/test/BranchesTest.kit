@@ -33,7 +33,7 @@ fun conditionalJumps() {
         a.bind(top)
         nop()
         jcc(Cond.l, top)
-        expect(a, "90 0f 8c f9 ff ff ff")
+        expect(a, "90 7c fd")
     }
 }
 
