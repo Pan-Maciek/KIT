@@ -436,8 +436,8 @@ class BodyChecker {
         if (mode != ExprMode.HandledCall &&
             (e is CallExpr || e is InvokeExpr || (e is MemberCallExpr && e.target !is MemberQualified)))
             checker.errorChecks.checkHandled(e)
-        // Only a program without errors is lowered.
-        if (checker.analysis == null && !checker.diags.hasErrors()) buildEarly(e)
+        // (Most constructs build their node as they are checked.)
+        if (checker.building && e.node == null) buildEarly(e)
         return t
     }
 

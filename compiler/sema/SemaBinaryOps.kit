@@ -64,7 +64,9 @@ class BinaryOpTypeRules(val checker: Checker) {
                 return tc.errorT
             }
             if (!withNull && equals) {
-                b.equality = checker.overrides.equalityOf(lb, rb)
+                val equality = checker.overrides.equalityOf(lb, rb)
+                if (equality != null && checker.building) b.node = TBinary(b.loc, tc.boolT, b.op, typedOf(b.lhs),
+                    typedOf(b.rhs), equality, null, null, b.mutates)
             }
             return tc.boolT
         }

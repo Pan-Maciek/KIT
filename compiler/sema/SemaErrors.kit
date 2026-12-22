@@ -240,15 +240,20 @@ class ErrorChecker(val checker: Checker) {
             if (handler != null) checkHandler(body, e, handler, null, tc.errorT, used)
             return tc.errorT
         }
+        var ex: VarSym? = null
         when (e.kind) {
             TryKind.Propagate -> propagate(body, callee, e.loc)
-            TryKind.Catch -> checkHandler(body, e, handler!!, catchSet(body, callee, e.loc), t, used)
+            TryKind.Catch -> ex = checkHandler(body, e, handler!!, catchSet(body, callee, e.loc), t, used)
             else -> {}
         }
         if (t.isError()) return t
-        if (e.kind != TryKind.OrNull) return t
-        if (t.isUnit()) return t
-        return if (t.isNothing()) tc.nullT else tc.nullable(t)
+        val type = if (e.kind != TryKind.OrNull || t.isUnit()) t
+                   else if (t.isNothing()) tc.nullT else tc.nullable(t)
+        if (checker.building) {
+            val catches: TWhen? = if (handler == null) null else typedOf(handler) as TWhen
+            e.node = TTry(e.loc, type, e.kind, typedOf(op), ex, catches, e.mutates)
+        }
+        return type
     }
 
     private fun whereText(st: FnState): String {
@@ -350,12 +355,11 @@ class ErrorChecker(val checker: Checker) {
     // The `catch` block of `e`, a `when` on `ex`, whose branches give an `ok`.
     private fun checkHandler(
         body: BodyChecker, e: TryExpr, handler: WhenExpr, set: SemType?, ok: SemType, used: Boolean
-    ) {
+    ): VarSym {
         val scopes = body.scopes
         scopes.pushScope()
         val ex = checker.newVar("ex", set ?: rootType(), true, handler.subject!!.loc)
         scopes.declareLocal(ex)
-        e.exSym = ex
         checker.analysis?.caught(e, ex)
         val before = scopes.fnState().facts.copy()
         val t = body.branches.checkCatch(handler, ok, used, set != null)
@@ -364,6 +368,7 @@ class ErrorChecker(val checker: Checker) {
         scopes.fnState().facts = if (t.isNothing()) before
                                  else checker.relations.intersectFacts(before, scopes.fnState().facts)
         e.mutates = e.mutates || handler.mutates
+        return ex
     }
 
     // --- Returns ---

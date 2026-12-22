@@ -48,6 +48,10 @@ class Checker {
         return c
     }
 
+    // Whether to build typed nodes: only a program without errors is lowered, and a node may only be made of
+    // checked parts.
+    internal val building: Boolean get() = !diags.hasErrors()
+
     fun run(): Boolean {
         val body = BodyChecker(this)
         val errsBefore = diags.count()
@@ -94,7 +98,7 @@ class Checker {
             else "a lambda can only capture the scoped '${l.scopedCapture}' when it is passed to a 'scoped' parameter")
         val ok = diags.count() == errsBefore
         // Only such a program is lowered.
-        if (analysis == null && !diags.hasErrors()) buildBodies(prog)
+        if (analysis == null && building) buildBodies(prog)
         return ok
     }
 

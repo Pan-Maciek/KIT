@@ -99,10 +99,6 @@ internal fun typedOf(e: Expr): TExpr {
         is BinaryExpr -> typedBinary(e)
         is ChainExpr -> TChain(e.loc, e.type, typedArgs(e.operands), e.ops, typedLinks(e.calls), e.mutates)
         is IsExpr -> TIs(e.loc, e.type, typedOf(e.operand), e.targetType!!, e.negated, e.mutates)
-        is CastExpr -> if (e.type.isNothing()) untilNothing(e, single(e.operand))
-            else if (e.numeric) TNumericCast(e.loc, e.type, typedOf(e.operand), e.targetType!!, e.safe, e.mutates)
-            else TCast(e.loc, e.type, typedOf(e.operand), e.targetType!!, e.safe, e.mutates)
-        is IfExpr -> typedIf(e)
         is BlockExpr -> typedBlock(e)
         is ReturnExpr -> typedReturn(e)
         is BreakExpr -> TBreak(e.loc, e.type)
@@ -112,14 +108,8 @@ internal fun typedOf(e: Expr): TExpr {
         is IncDecExpr -> TIncDec(e.loc, e.type, typedOf(e.target), e.increment, e.prefix, e.mutates)
         is LambdaExpr -> typedLambda(e)
         is ObjectLitExpr -> typedLit(e, e.inlineArgs)
-        is TryExpr -> {
-            val handler = e.handler
-            val catches: TWhen? = if (handler == null) null else typedWhen(handler)
-            TTry(e.loc, e.type, e.kind, typedOf(e.operand), e.exSym, catches, e.mutates)
-        }
-        is WhenExpr -> typedWhen(e)
-        is ThrowExpr -> TThrow(e.loc, e.type, typedOf(e.value), e.castToException, e.mutates)
-        is TryBlockExpr -> typedTryBlock(e)
+        is CastExpr, is IfExpr, is WhenExpr, is ThrowExpr, is TryExpr, is TryBlockExpr ->
+            panic("the checker builds this node")
         is InvokeExpr -> {
             var plain = !e.target.type.isNothing()
             for (a in e.args) if (a.type.isNothing()) plain = false
@@ -296,10 +286,10 @@ private fun typedLinks(calls: ArrayList<MemberCallExpr?>): ArrayList<TLink?> {
 
 private fun typedBinary(b: BinaryExpr): TExpr {
     val r = b.rhs
-    if (r is RangeExpr && b.opCall == null)
+    if (r is RangeExpr && (b.op == BinaryOp.In || b.op == BinaryOp.NotIn))
         return TInRange(b.loc, b.type, typedOf(b.lhs), typedRange(r), b.op == BinaryOp.NotIn, b.mutates)
-    return TBinary(b.loc, b.type, b.op, typedOf(b.lhs), typedOf(b.rhs), b.equality, typedOpt(b.opCall), b.opArg,
-        b.mutates)
+    // (One with an operator function or a custom `equals` was built by the checker.)
+    return TBinary(b.loc, b.type, b.op, typedOf(b.lhs), typedOf(b.rhs), null, null, null, b.mutates)
 }
 
 private fun typedOpt(e: Expr?): TExpr? {
@@ -307,14 +297,8 @@ private fun typedOpt(e: Expr?): TExpr? {
     return typedOf(e)
 }
 
-private fun typedRange(r: RangeExpr): TRange =
+internal fun typedRange(r: RangeExpr): TRange =
     TRange(r.type, r.rangeKind, typedOf(r.start), typedOf(r.end), r.mutates)
-
-private fun typedIf(e: IfExpr): TExpr {
-    val eb = e.elseBranch
-    val elseBranch: TExpr? = if (eb == null) null else typedOf(eb)
-    return TIf(e.loc, e.type, typedOf(e.cond), typedOf(e.thenBranch), elseBranch, e.usedAsValue, e.mutates)
-}
 
 private fun typedReturn(e: ReturnExpr): TExpr {
     val v = e.value
@@ -323,7 +307,7 @@ private fun typedReturn(e: ReturnExpr): TExpr {
     return TReturn(e.loc, e.type, value, e.mutates)
 }
 
-private fun typedBlock(b: BlockExpr): TBlock {
+internal fun typedBlock(b: BlockExpr): TBlock {
     val stmts = ArrayList<TStmt>()
     for (s in b.stmts) stmts.add(typedStmt(s))
     return TBlock(b.loc, b.type, stmts, b.mutates)
@@ -376,38 +360,6 @@ private fun typedFor(f: ForStmt): TStmt {
     val sizeFn = f.iterSizeFn
     if (sizeFn != null) return TForList(f.loc, sym, typedOf(iter), sizeFn, f.iterGetFn!!, f.iterOwner, body)
     return TForArray(f.loc, sym, typedOf(array), indices, body)
-}
-
-private fun typedWhen(e: WhenExpr): TWhen {
-    val sv = e.subjectVar
-    val se = e.subject
-    val subjectVar: TVarDecl? = if (sv == null) null else TVarDecl(sv.loc, sv.sym!!, typedOf(sv.init))
-    val subject: TExpr? = if (sv != null || se == null) null else typedOf(se)
-    val branches = ArrayList<TWhenBranch>()
-    for (br in e.branches) {
-        val conds = ArrayList<TWhenCond>()
-        for (c in br.conds) conds.add(typedCond(c))
-        branches.add(TWhenBranch(br.isElse, conds, typedOf(br.body)))
-    }
-    return TWhen(e.loc, e.type, subject, subjectVar, e.testBox, branches, e.usedAsValue, e.mutates)
-}
-
-private fun typedCond(c: WhenCond): TWhenCond {
-    if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs)
-        return TIsCond(c.resolvedType!!, c.kind == WhenCondKind.NotIs)
-    if (c.kind == WhenCondKind.In || c.kind == WhenCondKind.NotIn) {
-        val negated = c.kind == WhenCondKind.NotIn
-        val contains = c.opCall
-        if (contains != null) return TContainsCond(typedOf(contains), c.opArg!!, negated)
-        return TRangeCond(typedRange(c.expr as RangeExpr), negated)
-    }
-    return TValueCond(typedOf(c.expr!!), c.equality)
-}
-
-private fun typedTryBlock(e: TryBlockExpr): TExpr {
-    val catches = ArrayList<TCatch>()
-    for (c in e.catches) catches.add(TCatch(c.sym!!, typedBlock(c.body)))
-    return TTryBlock(e.loc, e.type, typedBlock(e.body), catches, e.usedAsValue, e.mutates)
 }
 
 private fun typedLambda(e: LambdaExpr): TLambda {

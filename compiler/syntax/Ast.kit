@@ -169,9 +169,7 @@ enum class TryKind {
 
 // The consumption of a fallible call. `handler` is the `catch` block: a `when`
 // on the implicit `ex`.
-class TryExpr(val loc: SourceLoc, val kind: TryKind, val operand: Expr, val handler: WhenExpr?) : Expr {
-    var exSym: VarSym? = null
-}
+class TryExpr(val loc: SourceLoc, val kind: TryKind, val operand: Expr, val handler: WhenExpr?) : Expr
 
 // How a `==` on references compares them, when not by reference: through the
 // `operator fun equals` `fn` of the lhs's class `cls` (`test`: the rhs may not
@@ -215,13 +213,7 @@ class NameExpr(val loc: SourceLoc, val name: Symbol) : Expr {
 
 class UnaryExpr(val loc: SourceLoc, val op: UnaryOp, val operand: Expr) : Expr
 
-class BinaryExpr(val loc: SourceLoc, val op: BinaryOp, val lhs: Expr, val rhs: Expr) : Expr {
-    var equality: Equality? = null  // `==` / `!=`
-    // For `compareTo` and `contains` (`in`/`!in`), whose call result is transformed; arithmetic operators use `desugared`.
-    // For `contains`, the left operand is `opArg`.
-    var opCall: MemberCallExpr? = null
-    var opArg: TempExpr? = null
-}
+class BinaryExpr(val loc: SourceLoc, val op: BinaryOp, val lhs: Expr, val rhs: Expr) : Expr
 
 // `a < b <= c`: every adjacent pair must hold, and each operand is evaluated at
 // most once. `ops[i]`, at `opLocs[i]`, joins `operands[i]` and `operands[i + 1]`.
@@ -504,30 +496,20 @@ class CastExpr(
     val operand: Expr,
     val target: TypeNode,
     val safe: Boolean
-) : Expr {
-    var targetType: SemType? = null
-    // A checked conversion between integers, not a type test.
-    var numeric = false
-}
+) : Expr
 
 class IfExpr(
     val loc: SourceLoc,
     val cond: Expr,
     val thenBranch: Expr,
     val elseBranch: Expr?
-) : Expr {
-    var usedAsValue = false
-}
+) : Expr
 
 class WhenCond(
     val kind: WhenCondKind,
     val expr: Expr?,
     val typeTarget: TypeNode?
 ) {
-    var resolvedType: SemType? = null
-    var opCall: MemberCallExpr? = null  // `in x`: `x.contains(subject)`
-    var opArg: TempExpr? = null
-    var equality: Equality? = null  // a value condition comparing with the subject
 }
 
 class WhenBranch(
@@ -543,12 +525,8 @@ class WhenExpr(
     val subjectVar: VarDeclStmt?,
     val branches: ArrayList<WhenBranch>
 ) : Expr {
-    var usedAsValue = false
     var lbrace: SourceLoc = Span.empty()
     var rbrace: SourceLoc = Span.empty()
-    // The local whose box `is` conditions test, when the subject is that local
-    // narrowed from a box to its value.
-    var testBox: VarSym? = null
 }
 
 class BlockExpr(
@@ -558,10 +536,7 @@ class BlockExpr(
 ) : Expr
 
 class ReturnExpr(val loc: SourceLoc, val value: Expr?) : Expr
-class ThrowExpr(val loc: SourceLoc, val value: Expr) : Expr {
-    // The value is of a trait: it is cast to `Exception` when thrown.
-    var castToException = false
-}
+class ThrowExpr(val loc: SourceLoc, val value: Expr) : Expr
 
 // One `catch (name: Type) { ... }` of a `try` block.
 class CatchClause(
@@ -570,14 +545,10 @@ class CatchClause(
     val nameLoc: SourceLoc,
     val typeNode: TypeNode,
     val body: BlockExpr
-) {
-    var sym: VarSym? = null
-}
+)
 
 // `try { ... } catch (e: T) { ... }`: exceptions. (`try f()` on an error value is a TryExpr.)
-class TryBlockExpr(val loc: SourceLoc, val body: BlockExpr, val catches: ArrayList<CatchClause>) : Expr {
-    var usedAsValue = false
-}
+class TryBlockExpr(val loc: SourceLoc, val body: BlockExpr, val catches: ArrayList<CatchClause>) : Expr
 class BreakExpr(val loc: SourceLoc) : Expr
 class ContinueExpr(val loc: SourceLoc) : Expr
 

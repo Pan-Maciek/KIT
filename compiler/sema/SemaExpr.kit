@@ -355,7 +355,6 @@ class ExprChecker(val body: BodyChecker) {
         val v0 = localOf(e.operand)
         if (v0 != null && !st.nullable && checker.relations.boxes(st, v0.type)) ot = v0.type
         val tt = checker.typeRes.resolveTestType(e.target, ot)
-        e.targetType = tt
         checker.analysis?.castTarget(e, tt)
         // A statically known integer, also by a smart cast, has no box to test: convert its value.
         if (st.isInteger() && tt.isInteger()) return integerCast(e, tt)
@@ -364,7 +363,7 @@ class ExprChecker(val body: BodyChecker) {
         if (numericEnumOf(st) != null && tt.isInteger()) return integerCast(e, tt)
         ot = boxOperand(e.operand, st)
         val p = checkTypeTest("as", e.loc, e.target.loc, ot, tt)
-        if (p != null) return p
+        if (p != null) return uncast(e, p)
         if (tt is ClassType && tt.errors != null) {
             checker.error(e.target.loc, "cannot cast to an error set; test it with 'is'")
             return tc.errorT
@@ -373,17 +372,28 @@ class ExprChecker(val body: BodyChecker) {
             val v = localOf(e.operand)
             if (v != null) checker.relations.narrowFact(scopes.fnState().facts, v, tt)
         }
-        return if (e.safe) tc.nullable(tt) else tt
+        val result = if (e.safe) tc.nullable(tt) else tt
+        if (checker.building) e.node = TCast(e.loc, result, typedOf(e.operand), tt, e.safe, e.mutates)
+        return result
+    }
+
+    // A cast of a value that never exists: `t` is Nothing, or the error type.
+    private fun uncast(e: CastExpr, t: SemType): SemType {
+        if (t.isNothing() && checker.building) {
+            val operands = ArrayList<TExpr>()
+            operands.add(typedOf(e.operand))
+            e.node = TUntilNothing(e.loc, t, operands, e.mutates)
+        }
+        return t
     }
 
     private fun checkWidthCast(e: CastExpr): SemType {
         val ot = body.checkExpr(e.operand)
         e.mutates = e.operand.mutates
         val tt = checker.typeRes.resolveType(e.target)
-        e.targetType = tt
         checker.analysis?.castTarget(e, tt)
         val p = body.binaryRules.poisonedPair(ot, tt)
-        if (p != null) return p
+        if (p != null) return uncast(e, p)
         val kw = if (e.safe) "as?" else "as"
         if (tt.nullable) {
             checker.error(e.target.loc, "'$kw' needs a non-nullable integer target, found ${tt.name()}" +
@@ -399,8 +409,9 @@ class ExprChecker(val body: BodyChecker) {
 
     // `n as T` and `n as? T` between integer types check the value. They prove nothing about `n` itself.
     private fun integerCast(e: CastExpr, tt: SemType): SemType {
-        e.numeric = true
-        return if (e.safe) tc.nullable(tt) else tt
+        val result = if (e.safe) tc.nullable(tt) else tt
+        if (checker.building) e.node = TNumericCast(e.loc, result, typedOf(e.operand), tt, e.safe, e.mutates)
+        return result
     }
 
     private fun isRangeElem(t: SemType): Boolean = (t !is WidthType && t.isIntegral()) || t.isKind(SemTypeKind.Char)

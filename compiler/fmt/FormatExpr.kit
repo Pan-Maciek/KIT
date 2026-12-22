@@ -150,7 +150,7 @@ class ExprFormatter(private val fmt: Formatter) {
         is StringLitExpr -> literalText(e.loc).contains('\n')
         is TemplateExpr -> source.textOf(e.loc.start, e.endLoc.end()).contains('\n')
         is TryExpr -> e.handler != null || hugs(e.operand)
-        is IfExpr -> isBracedBody(e.thenBranch) && !e.usedAsValue
+        is IfExpr -> isBracedBody(e.thenBranch)
         is CallExpr -> hasBlockLambda(e.args, e.trailingLambda)
         is MemberCallExpr -> !e.infix && hasBlockLambda(e.args, e.trailingLambda)
         is InvokeExpr -> hasBlockLambda(e.args, e.trailingLambda)

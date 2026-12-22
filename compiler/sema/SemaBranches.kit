@@ -92,7 +92,6 @@ class BranchChecker(val body: BodyChecker) {
     }
 
     internal fun checkIf(e: IfExpr, expected: SemType?, used: Boolean): SemType {
-        e.usedAsValue = used
         val fl = checkCondFlow(e.cond)
         scopes.fnState().facts = fl.t
         val tt = checkBody(e.thenBranch, expected, used)
@@ -105,13 +104,25 @@ class BranchChecker(val body: BodyChecker) {
         else if (et != null && et.isNothing()) scopes.fnState().facts = thenEnd
         else scopes.fnState().facts = checker.relations.intersectFacts(thenEnd, elseEnd)
         e.mutates = e.cond.mutates || e.thenBranch.mutates || (eb != null && eb.mutates)
-        if (e.cond.type.isNothing()) return tc.nothingT
-        if (!used) return if (et != null && tt.isNothing() && et.isNothing()) tc.nothingT else tc.unitT
+        if (e.cond.type.isNothing()) return buildIf(e, tc.nothingT, used)
+        if (!used)
+            return buildIf(e, if (et != null && tt.isNothing() && et.isNothing()) tc.nothingT else tc.unitT, used)
         if (et == null) {
             checker.error(e.loc, "'if' must have both main and 'else' branches if used as an expression")
             return tc.errorT
         }
-        return body.unify(body.boxBranch(e.thenBranch, tt, expected), body.boxBranch(eb!!, et, expected), e.loc, "'if'")
+        val joined = body.unify(body.boxBranch(e.thenBranch, tt, expected), body.boxBranch(eb!!, et, expected), e.loc,
+            "'if'")
+        return buildIf(e, joined, used)
+    }
+
+    private fun buildIf(e: IfExpr, type: SemType, used: Boolean): SemType {
+        if (checker.building) {
+            val eb = e.elseBranch
+            val elseBranch: TExpr? = if (eb == null) null else typedOf(eb)
+            e.node = TIf(e.loc, type, typedOf(e.cond), typedOf(e.thenBranch), elseBranch, used, e.mutates)
+        }
+        return type
     }
 
     // The direct subclasses of sealed class `s` for the exhaustiveness check. A
@@ -166,7 +177,6 @@ class BranchChecker(val body: BodyChecker) {
     private fun checkWhen(
         e: WhenExpr, expected: SemType?, used: Boolean, catchOk: SemType?, lenient: Boolean
     ): SemType {
-        e.usedAsValue = used
         scopes.pushScope()
         var subject: SemType? = null
         var subjectLocal: VarSym? = null
@@ -186,8 +196,9 @@ class BranchChecker(val body: BodyChecker) {
         var testSubject = subject
         if (subject != null && subjectLocal != null && !subject.nullable && checker.relations.boxes(subject, subjectLocal.type)) {
             testSubject = subjectLocal.type
-            e.testBox = subjectLocal
         }
+        val testBox = if (testSubject !== subject) subjectLocal else null
+        val typedBranches = ArrayList<TWhenBranch>()
         var hasElse = false
         var hasTrue = false
         var hasFalse = false
@@ -221,10 +232,11 @@ class BranchChecker(val body: BodyChecker) {
                 hasElse = true
             }
             var bodyFacts: Facts? = null
+            val conds = ArrayList<TWhenCond>()
             for (c in br.conds) {
                 if (c.kind == WhenCondKind.Is || c.kind == WhenCondKind.NotIs) {
                     val tt = checker.typeRes.resolveTestType(c.typeTarget!!, testSubject)
-                    c.resolvedType = tt
+                    if (checker.building) conds.add(TIsCond(tt, c.kind == WhenCondKind.NotIs))
                     if (testSubject != null && (catchOk == null || isErrorType(tt))) {  // else: `checkCaught`
                         body.exprs.checkTypeTest("is", c.typeTarget!!.loc, c.typeTarget!!.loc, testSubject, tt)
                     }
@@ -246,12 +258,15 @@ class BranchChecker(val body: BodyChecker) {
                         body.checkExpr(ce)
                         checker.error(br.loc, "'in' conditions require a 'when' subject")
                     } else if (ce !is RangeExpr) {
-                        body.operators.whenContains(c, subject)
+                        val contains = body.operators.whenContains(c, subject)
+                        if (contains != null && checker.building) conds.add(TContainsCond(typedOf(contains.call),
+                            contains.arg, c.kind == WhenCondKind.NotIn))
                     } else {
                         val elem = body.exprs.checkRange(ce, false)
                         if (body.binaryRules.poisonedPair(elem, subject) == null && elem !== subject)
                             checker.error(startOf(ce), "incompatible types: ${subject.name()} subject and " +
                                 "${ce.type.name()} condition")
+                        if (checker.building) conds.add(TRangeCond(typedRange(ce), c.kind == WhenCondKind.NotIn))
                     }
                     bodyFacts = if (bodyFacts != null) checker.relations.intersectFacts(bodyFacts,
                         scopes.fnState().facts.copy()) else scopes.fnState().facts.copy()
@@ -271,8 +286,9 @@ class BranchChecker(val body: BodyChecker) {
                     val anyRefs = subject.isRef() && t.isRef()  // unrelated: unequal
                     // `Obj ->` is an identity test, like `is Obj`, whatever `equals` says.
                     val obj = if (anyRefs) objectOf(ce) else null
+                    var equality: Equality? = null
                     if (anyRefs && obj == null && !t.isKind(SemTypeKind.Null)) {
-                        c.equality = checker.overrides.equalityOf(tc.nonNull(subject), tc.nonNull(t))
+                        equality = checker.overrides.equalityOf(tc.nonNull(subject), tc.nonNull(t))
                     }
                     if (body.binaryRules.poisonedPair(t, subject) == null && !compat && !anyRefs)
                         checker.error(startOf(ce), "incompatible types: ${subject.name()} subject and ${t.name()} " +
@@ -301,6 +317,7 @@ class BranchChecker(val body: BodyChecker) {
                             coveredEnums.set(eg.ordinal)
                         }
                     }
+                    if (checker.building) conds.add(TValueCond(typedOf(ce), equality))
                     bodyFacts = if (bodyFacts != null) checker.relations.intersectFacts(bodyFacts, condTrue) else condTrue
                     e.mutates = e.mutates || ce.mutates
                 } else {
@@ -309,6 +326,7 @@ class BranchChecker(val body: BodyChecker) {
                     bodyFacts = if (bodyFacts != null) checker.relations.intersectFacts(bodyFacts, fl.t) else fl.t
                     scopes.fnState().facts = fl.f
                     e.mutates = e.mutates || ce.mutates
+                    if (checker.building) conds.add(TValueCond(typedOf(ce), null))
                 }
             }
             next = scopes.fnState().facts.copy()
@@ -316,6 +334,7 @@ class BranchChecker(val body: BodyChecker) {
             var bt = checkBody(br.body, expected, used)
             if (used) bt = body.boxBranch(br.body, bt, expected)
             if (used && catchOk != null && !bt.isNothing()) body.require(br.body, catchOk)
+            if (checker.building) typedBranches.add(TWhenBranch(br.isElse, conds, typedOf(br.body)))
             if (!bt.isNothing()) {
                 val jf = joined
                 joined = if (jf != null) checker.relations.intersectFacts(jf,
@@ -367,16 +386,24 @@ class BranchChecker(val body: BodyChecker) {
             joined = if (jf != null) checker.relations.intersectFacts(jf, next) else next
         }
         scopes.fnState().facts = joined ?: next
+        var type = tc.unitT
         if (catchOk != null) {
             if (!exhaustive) checker.error(e.loc, "'catch' does not handle $uncaught; add 'is' branches or 'else'")
-            return if (allNothing && !e.branches.isEmpty()) tc.nothingT else catchOk
-        }
-        if (!used) return if (exhaustive && allNothing && !e.branches.isEmpty()) tc.nothingT else tc.unitT
-        if (!exhaustive) {
+            type = if (allNothing && !e.branches.isEmpty()) tc.nothingT else catchOk
+        } else if (!used) {
+            type = if (exhaustive && allNothing && !e.branches.isEmpty()) tc.nothingT else tc.unitT
+        } else if (!exhaustive) {
             checker.error(e.loc, "'when' expression must be exhaustive; add an 'else' branch")
             return tc.errorT
+        } else {
+            type = result ?: tc.unitT
         }
-        return result ?: tc.unitT
+        if (checker.building) {
+            val subjectVar: TVarDecl? = if (sv == null) null else TVarDecl(sv.loc, sv.sym!!, typedOf(sv.init))
+            val value: TExpr? = if (sv != null || se == null) null else typedOf(se)
+            e.node = TWhen(e.loc, type, value, subjectVar, testBox, typedBranches, used, e.mutates)
+        }
+        return type
     }
 
     // --- Exceptions: `throw` and `try`/`catch` blocks ---
@@ -385,18 +412,24 @@ class BranchChecker(val body: BodyChecker) {
         val t = body.checkExpr(e.value)
         e.mutates = e.value.mutates
         // What throws while it is evaluated needs no value to throw.
-        if (t.isError() || t.isNothing()) return tc.nothingT
+        if (t.isError() || t.isNothing()) return buildThrow(e, false)
+        var castToException = false
         if (isErrorType(t)) {
             checker.error(startOf(e.value), "'throw' needs an Exception, not the error value ${t.name()}: return " +
                 "it, or wrap it in an 'UnhandledErrorException'")
         } else if (t is ClassType && t.cls.isInterface && t.errors == null && !t.nullable && !isException(t)) {
             // A trait that only some exceptions implement: the value is checked to be one where it is thrown.
-            e.castToException = true
+            castToException = true
         } else if (!isException(t)) {
             checker.error(startOf(e.value), "'throw' needs an Exception, not ${t.name()}")
         } else if (t.nullable) {
             checker.error(startOf(e.value), "'throw' needs a non-null Exception, not ${t.name()}")
         }
+        return buildThrow(e, castToException)
+    }
+
+    private fun buildThrow(e: ThrowExpr, castToException: Boolean): SemType {
+        if (checker.building) e.node = TThrow(e.loc, tc.nothingT, typedOf(e.value), castToException, e.mutates)
         return tc.nothingT
     }
 
@@ -408,7 +441,6 @@ class BranchChecker(val body: BodyChecker) {
     }
 
     internal fun checkTryBlock(e: TryBlockExpr, expected: SemType?, used: Boolean): SemType {
-        e.usedAsValue = used
         val st = scopes.fnState()
         val entry = st.facts.copy()
         var result = checkBody(e.body, expected, used)
@@ -423,29 +455,34 @@ class BranchChecker(val body: BodyChecker) {
         val handlerFacts = entry.without(assigned)
 
         val earlier = ArrayList<ClassSym>()
+        val catches = ArrayList<TCatch>()
         for (clause in e.catches) {
             val caught = clauseType(clause, earlier)
             st.facts = handlerFacts.copy()
             scopes.pushScope()
             val sym = checker.newVar(clause.name, caught, true, clause.nameLoc)
-            clause.sym = sym
             checker.analysis?.bound(clause.nameLoc, sym)
             if (clause.name != "_") scopes.declareLocal(sym)
             val t = checkBody(clause.body, expected, used)
             scopes.popScope()
             e.mutates = e.mutates || clause.body.mutates
+            val caughtIndex = catches.size()
+            if (checker.building) catches.add(TCatch(sym, typedBlock(clause.body)))
             if (t.isNothing()) continue
             val end = st.facts
             joined = if (joined == null) end else checker.relations.intersectFacts(joined, end)
             if (used) {
                 val boxed = body.boxBranch(clause.body, t, expected)
+                // (Boxing changes what the handler yields.)
+                if (checker.building) catches[caughtIndex] = TCatch(sym, typedBlock(clause.body))
                 result = if (allNothing) boxed else body.unify(result, boxed, clause.loc, "'try'")
             }
             allNothing = false
         }
         st.facts = joined ?: entry
-        if (allNothing) return tc.nothingT
-        return if (used) result else tc.unitT
+        val type = if (allNothing) tc.nothingT else if (used) result else tc.unitT
+        if (checker.building) e.node = TTryBlock(e.loc, type, typedBlock(e.body), catches, used, e.mutates)
+        return type
     }
 
     // The type a `catch` clause binds: a non-generic subclass of Exception that no earlier one takes.

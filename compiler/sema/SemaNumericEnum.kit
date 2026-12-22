@@ -16,7 +16,7 @@ internal fun numericPattern(e: Expr, c: ClassSym): Long? {
     if (type !is StructType || type.cls !== c) return null
     val mask = c.numeric!!.mask()
     if (e is MemberExpr) return e.numericRef?.tag
-    if (e is CastExpr && e.numeric && e.operand is IntLitExpr) {
+    if (e is CastExpr && e.operand is IntLitExpr) {  // an integer to this enum: its value is converted
         val literal = e.operand as IntLitExpr
         val tag = literal.signedValue()
         if (c.numeric!!.kind == EnumKind.Flags) {

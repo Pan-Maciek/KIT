@@ -121,9 +121,9 @@ class OperatorChecker(val body: BodyChecker) {
             b.desugared = m
             return m.type
         }
-        b.opCall = m
-        if (m.type.isError() || m.type.isNothing()) return m.type
-        return comparisonResult(m, b.loc)
+        val result = if (m.type.isError() || m.type.isNothing()) m.type else comparisonResult(m, b.loc)
+        buildCalled(b, result, m, null)
+        return result
     }
 
     private fun comparisonResult(m: MemberCallExpr, loc: SourceLoc): SemType {
@@ -164,9 +164,15 @@ class OperatorChecker(val body: BodyChecker) {
         val args = ArrayList<Expr>()
         args.add(arg)
         val m = call(b.loc, b.rhs, "contains", args, null, use)
-        b.opCall = m
-        b.opArg = arg
-        return containsResult(m, b.loc)
+        val result = containsResult(m, b.loc)
+        buildCalled(b, result, m, arg)
+        return result
+    }
+
+    // `b` as what is made of the result of `call`: `compareTo`, or `contains` of the value `arg` holds.
+    private fun buildCalled(b: BinaryExpr, type: SemType, call: MemberCallExpr, arg: TempExpr?) {
+        if (checker.building) b.node = TBinary(b.loc, type, b.op, typedOf(b.lhs), typedOf(b.rhs), null,
+            typedOf(call), arg, b.mutates)
     }
 
     private fun containsResult(m: MemberCallExpr, loc: SourceLoc): SemType {
@@ -176,22 +182,22 @@ class OperatorChecker(val body: BodyChecker) {
         return tc.errorT
     }
 
-    // The `in c` condition of a `when` on `subject`.
-    fun whenContains(c: WhenCond, subject: SemType) {
+    // The `in c` condition of a `when` on `subject`: the `contains` call and what holds the subject for it, or
+    // null if there is no such call.
+    fun whenContains(c: WhenCond, subject: SemType): (call: MemberCallExpr, arg: TempExpr)? {
         val ce = c.expr!!
         val t = body.checkExpr(ce)
-        if (t.isError() || t.isNothing() || subject.isError()) return
+        if (t.isError() || t.isNothing() || subject.isError()) return null
         if (!has(t, "contains")) {
             checker.error(startOf(ce), "expected a range or a value with 'operator fun contains' after 'in'")
-            return
+            return null
         }
         val arg = typedTemp(ce.loc, subject, null)
         val args = ArrayList<Expr>()
         args.add(arg)
         val m = call(ce.loc, ce, "contains", args, null, "operator 'in'")
-        c.opCall = m
-        c.opArg = arg
         containsResult(m, ce.loc)
+        return (call = m, arg = arg)
     }
 
     // The type every `name` of `t` with `arity` parameters gives parameter `k`, if they agree.
