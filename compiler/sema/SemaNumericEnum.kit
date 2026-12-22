@@ -15,7 +15,7 @@ internal fun numericPattern(notes: Notes, e: Expr, c: ClassSym): Long? {
     val type = notes.of(e).type
     if (type !is StructType || type.cls !== c) return null
     val mask = c.numeric!!.mask()
-    if (e is MemberExpr) return e.numericRef?.tag
+    if (e is MemberExpr) return notes.member(e).numericRef?.tag
     if (e is CastExpr && e.operand is IntLitExpr) {  // an integer to this enum: its value is converted
         val literal = e.operand as IntLitExpr
         val tag = literal.signedValue()
@@ -23,14 +23,14 @@ internal fun numericPattern(notes: Notes, e: Expr, c: ClassSym): Long? {
             if ((!literal.negative || tag == 0L) && (tag and mask) == tag) return tag
         } else if (c.numeric!!.admits(tag)) return tag
     }
-    if (e is CallExpr && e.builtinKind() == Builtin.TruncateWidth && e.args[0] is IntLitExpr) {
+    if (e is CallExpr && notes.call(e).builtinKind() == Builtin.TruncateWidth && e.args[0] is IntLitExpr) {
         val bits = (e.args[0] as IntLitExpr).signedValue() and mask
         val shift = 64 - c.numeric!!.width
         return if (c.numeric!!.backing.isUnsigned()) bits else (bits shl shift) shr shift
     }
     if (e is MemberCallExpr && c.numeric!!.kind == EnumKind.Flags) {
         val left = numericPattern(notes, e.receiver, c) ?: return null
-        val kind = e.builtinKind()
+        val kind = notes.memberCall(e).builtinKind()
         if (kind == Builtin.Inv) return left xor mask
         if (kind == Builtin.And || kind == Builtin.Or || kind == Builtin.Xor) {
             val right = numericPattern(notes, e.args[0], c) ?: return null
@@ -42,6 +42,8 @@ internal fun numericPattern(notes: Notes, e: Expr, c: ClassSym): Long? {
 }
 
 class NumericEnums(val checker: Checker) {
+    private val notes: Notes get() = checker.prog.notes
+
     private val tc: TypeContext = checker.prog.types
 
     // Evaluates `c`'s declaration, makes `raw` the parameter of its struct and adds `toString` and `hashCode`.
@@ -134,10 +136,10 @@ class NumericEnums(val checker: Checker) {
 
         // The one field of the struct. The same declaration may be checked again, so both are replaced.
         val typeName = if (explicit != 0) node!! else TypeNode("UInt$width", decl.loc, ArrayList<TypeNode>(), false)
-        decl.params.clear()
-        decl.params.add(CtorParam(CtorParamKind.Val, DeclVisibility.Public, "raw", decl.loc, typeName))
-        while (!decl.members.isEmpty() && (decl.members.last() as? MethodMember)?.method?.isSynthetic == true) decl.members.pop()
-        for (m in decl.members) {
+        val params = ArrayList<CtorParam>()
+        params.add(CtorParam(CtorParamKind.Val, DeclVisibility.Public, "raw", decl.loc, typeName))
+        notes.klass(decl).ownParams = params
+        for (m in notes.klass(decl).members()) {
             val method = (m as? MethodMember ?: continue).method
             if (method.name == "__equals")
                 checker.error(method.loc, "numeric enums compare by their raw value and cannot override equality")
@@ -256,6 +258,6 @@ class NumericEnums(val checker: Checker) {
             TypeNode(ret, decl.loc, ArrayList<TypeNode>(), false), body, true, DeclVisibility.Public,
             false, false, true, false, "")
         fd.isSynthetic = true
-        decl.members.add(MethodMember(fd))
+        notes.klass(decl).addMember(MethodMember(fd))
     }
 }

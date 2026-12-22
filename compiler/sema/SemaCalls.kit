@@ -25,8 +25,8 @@ class CallChecker(val body: BodyChecker) {
             val want = if (i < count) (if (params != null) params[i].type else paramTypes!![i]) else null
             if (checkExprs) body.checkExpr(a, want)
             if (want != null && !body.require(a, want)) bad = true
-            if (a is NameExpr && params != null && i < count && params[i].isScopedParam) a.scopedUseAllowed = true
-            if (a is LambdaExpr && params != null && i < count && params[i].isScopedParam) a.nonEscaping = true
+            if (a is NameExpr && params != null && i < count && params[i].isScopedParam) notes.name(a).scopedUseAllowed = true
+            if (a is LambdaExpr && params != null && i < count && params[i].isScopedParam) notes.lambda(a).nonEscaping = true
             if (notes.of(a).type.isUnit()) {
                 checker.error(startOf(a), "a Unit value cannot be passed as an argument")
                 bad = true
@@ -73,8 +73,8 @@ class CallChecker(val body: BodyChecker) {
         if (fn.contextCount > 0) {
             val context = body.providers.resolve(fn, loc)
             if (context == null) res = tc.errorT
-            if (call is CallExpr) call.contextArgs = context
-            else if (call is MemberCallExpr) call.contextArgs = context
+            if (call is CallExpr) notes.call(call).contextArgs = context
+            else if (call is MemberCallExpr) notes.memberCall(call).contextArgs = context
         }
         val ret = if (fn.isCtor) fn.ret!! else body.ensureReturnType(fn, loc)
         return finishResolvedCall(res, ret, safe, loc)
@@ -154,14 +154,14 @@ class CallChecker(val body: BodyChecker) {
 
     private fun finishGenericCall(c: CallExpr, fn: FunSym?, implicitThis: Boolean, argsChecked: Boolean): SemType {
         if (fn == null) return tc.errorT
-        c.target = CallDirect(fn, implicitThis)
+        notes.call(c).target = CallDirect(fn, implicitThis)
         checker.analysis?.call(c, CallDirect(fn, implicitThis))
         return checkResolvedCall(c, c.loc, c.args, fn, argsChecked, false)
     }
 
     private fun invokeValue(c: CallExpr, target: Expr, expected: SemType?): SemType {
         val call = body.operators.call(c.loc, target, "invoke", c.args, expected, "a call")
-        c.target = CallOperator(call)
+        notes.call(c).target = CallOperator(call)
         checker.analysis?.call(c, CallOperator(call))
         notes.of(c).mutates = true
         return notes.of(call).type
@@ -177,7 +177,7 @@ class CallChecker(val body: BodyChecker) {
         notes.of(c).mutates = true
         if (rejectTypeArgs(c.loc, c.callee.text(), c.typeArgs, c.args)) return tc.errorT
         if (rejectNullableCallable(c.loc, vt, c.args)) return tc.errorT
-        c.target = target
+        notes.call(c).target = target
         checker.analysis?.call(c, target)
         return checkResolvedFuncCall(c, c.loc, c.args, vt, c.callee.text(), false)
     }
@@ -277,7 +277,7 @@ class CallChecker(val body: BodyChecker) {
                 }
                 if (gcls.hasConstructorFuns) return body.ctors.checkNewCall(c, (null, gcls, false), expected)
                 val pnodes = ArrayList<TypeNode>()
-                for (p in gcls.params) pnodes.add(p.typeNode)
+                for (p in notes.klass(gcls).params()) pnodes.add(p.typeNode)
                 val tr = body.genericCall.resolveOrInferTypeArgs(body, gcls.name, c.loc, gcls.typeParams, pnodes, null,
                     gcls, c.typeArgs, c.args, expected, null, null)
                 val targs = tr.args ?: return tc.errorT
@@ -307,7 +307,7 @@ class CallChecker(val body: BodyChecker) {
             }
         }
         if (fn != null) {
-            c.target = CallDirect(fn, implicitThis)
+            notes.call(c).target = CallDirect(fn, implicitThis)
             checker.analysis?.call(c, CallDirect(fn, implicitThis))
             if (fn.isCtor && fn.owner!!.decl.numeric != null) {
                 for (a in c.args) body.checkExpr(a)
@@ -356,7 +356,7 @@ class CallChecker(val body: BodyChecker) {
     // ---- Typed nodes ----
 
     internal fun typedCall(c: CallExpr): TExpr {
-        val t = c.target!!
+        val t = notes.call(c).target!!
         if (t is CallOperator) return body.standingFor(c, t.opCall)
         if (body.anyNever(c.args)) return body.untilNothing(c, c.args)
         return when (t) {
@@ -369,7 +369,7 @@ class CallChecker(val body: BodyChecker) {
     }
 
     internal fun typedDirectCall(c: CallExpr, t: CallDirect): TExpr =
-        TCall(c.loc, notes.of(c).type, t.fn, t.implicitThis, body.typedArgs(c.allArgs()), c.site, notes.of(c).mutates)
+        TCall(c.loc, notes.of(c).type, t.fn, t.implicitThis, body.typedArgs(notes.call(c).allArgs()), notes.call(c).site, notes.of(c).mutates)
 
     internal fun typedBuiltinCall(c: CallExpr, t: CallBuiltin): TExpr {
         // (These need what only the checker has, so it builds them.)
@@ -383,6 +383,6 @@ class CallChecker(val body: BodyChecker) {
         } else {
             for (a in c.args) args.add(body.typedOf(a))
         }
-        return TBuiltinCall(c.loc, notes.of(c).type, t.kind, args, null, null, null, c.site, notes.of(c).mutates)
+        return TBuiltinCall(c.loc, notes.of(c).type, t.kind, args, null, null, null, notes.call(c).site, notes.of(c).mutates)
     }
 }

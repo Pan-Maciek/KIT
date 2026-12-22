@@ -23,12 +23,12 @@ private fun declaredMethod(c: ClassSym, name: String): FunSym? {
     return if (m.synthetic) null else m
 }
 
-internal fun lowerPackedLayout(c: ClassSym, st: IrStruct) {
+internal fun lowerPackedLayout(notes: Notes, c: ClassSym, st: IrStruct) {
     val layout = c.packedLayout!!
     for (i in 0..<layout.byteSize) st.fields.add(IrStructField("__b$i", IrPrim.U8, i))
     val fields = ArrayList<IrPackedField>()
-    for (i in 0..<c.decl.params.size()) {
-        val p = c.propNamed(c.decl.params[i].name)!!
+    for (i in 0..<notes.klass(c.decl).params().size()) {
+        val p = c.propNamed(notes.klass(c.decl).params()[i].name)!!
         val f = layout.fields[i]
         fields.add(IrPackedField(p.name, irTypeOf(p.type!!), f.start, f.end - f.start, f.writable))
     }

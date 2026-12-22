@@ -36,25 +36,25 @@ class AssignChecker(val body: BodyChecker) {
         val d = notes.of(e).desugared
         if (d != null) return isMutablePlace(d)
         if (e is NameExpr) {
-            val sym = e.sym
+            val sym = notes.name(e).sym
             if (sym != null) return !sym.isVal && tc.nonNull(sym.type).isStruct()
-            val prop = e.prop
+            val prop = notes.name(e).prop
             if (prop != null) return !prop.isVal && !prop.isAccessor()
-            val g = e.global
+            val g = notes.name(e).global
             return g != null && !g.isVal
         }
         if (e is ThisExpr) return true
         if (e is NotNullExpr) return notes.of(e).type.isStruct() && isMutablePlace(e.operand)
         if (e is MemberExpr) {
-            val prop = e.prop
+            val prop = notes.member(e).prop
             // A field of a struct is stored wherever its struct is.
-            return prop != null && !prop.isVal && !prop.isAccessor() && !e.safe && (!prop.owner.isStruct() || isMutablePlace(e.receiver))
+            return prop != null && !prop.isVal && !prop.isAccessor() && !notes.member(e).safe && (!prop.owner.isStruct() || isMutablePlace(e.receiver))
         }
         if (e is IndexExpr) {
             val t = notes.of(e.target).type
             return t is ArrayType && t.arrayKind == ArrayKind.Mutable
         }
-        return e is MemberCallExpr && e.builtinKind() == Builtin.StructView
+        return e is MemberCallExpr && notes.memberCall(e).builtinKind() == Builtin.StructView
     }
 
     // The property `e` reads through a getter, if it does: its value is a copy.
@@ -62,7 +62,7 @@ class AssignChecker(val body: BodyChecker) {
         val d = notes.of(e).desugared
         if (d != null) return accessorRead(d)
         if (e is NotNullExpr) return accessorRead(e.operand)
-        val prop = if (e is NameExpr) e.prop else if (e is MemberExpr) e.prop else null
+        val prop = if (e is NameExpr) notes.name(e).prop else if (e is MemberExpr) notes.member(e).prop else null
         return if (prop != null && prop.isAccessor()) prop else null
     }
 
@@ -70,9 +70,9 @@ class AssignChecker(val body: BodyChecker) {
     // overwrite the presence byte, which may be in the struct's padding.
     internal fun isOptionalPayload(e: Expr): Boolean {
         if (e is NameExpr) {
-            val sym = e.sym
+            val sym = notes.name(e).sym
             if (sym != null) return sym.type.isValueOptional()
-            val g = e.global
+            val g = notes.name(e).global
             return g != null && g.type!!.isValueOptional()
         }
         return e is NotNullExpr && (notes.of(e.operand).type.isValueOptional() || isOptionalPayload(e.operand))
@@ -89,7 +89,7 @@ class AssignChecker(val body: BodyChecker) {
         if (target is NameExpr) {
             val v = scopes.lookupLocalSym(target.name)
             if (v != null) {
-                target.sym = v
+                notes.name(target).sym = v
                 checker.analysis?.local(target, v)
                 notes.of(target).type = v.type
                 notes.of(target).node = null
@@ -109,7 +109,7 @@ class AssignChecker(val body: BodyChecker) {
                 val prop = checker.members.findPropSym(cc, target.name)
                 if (prop != null) {
                     scopes.captureThis()
-                    target.prop = prop
+                    notes.name(target).prop = prop
                     checker.analysis?.property(target, prop)
                     body.names.checkPropAccess(prop, target.loc)
                     val pt = body.ensureType(prop, target.loc)
@@ -123,7 +123,7 @@ class AssignChecker(val body: BodyChecker) {
             }
             val g = checker.topLevel.globalNamed(checker.packages.topKey(target.name.text(), target.loc))
             if (g != null) {
-                target.global = g
+                notes.name(target).global = g
                 checker.analysis?.global(target, g)
                 checker.packages.checkTopAccess(g.loc.fileId, g.visibility, g.name, target.loc)
                 body.names.checkInitialized(g, target.loc)
@@ -136,7 +136,7 @@ class AssignChecker(val body: BodyChecker) {
                 return (null, if (gt.isError()) null else gt)
             }
             body.checkExpr(target)
-            if (target.objectRef != null) checker.error(target.loc, "'${target.name}' is an object and cannot be reassigned")
+            if (notes.name(target).objectRef != null) checker.error(target.loc, "'${target.name}' is an object and cannot be reassigned")
             return (null, null)
         }
         if (target is MemberExpr && !target.name.isValid()) {
@@ -144,7 +144,7 @@ class AssignChecker(val body: BodyChecker) {
             notes.of(target).type = body.names.checkMember(target)
             return (null, null)
         }
-        if (target is MemberExpr && !target.safe && body.names.isPackageRef(target.receiver)) {
+        if (target is MemberExpr && !notes.member(target).safe && body.names.isPackageRef(target.receiver)) {
             val q = NameExpr(target.nameLoc, SymbolTable.intern(body.names.qualifiedMemberName(target.receiver, target.name.text())))
             notes.of(target).desugared = q
             checker.analysis?.member(target, QualifiedUse(q))
@@ -175,7 +175,7 @@ class AssignChecker(val body: BodyChecker) {
             }
             notes.of(target).type = tc.errorT
             if (rt.isError()) return (null, null)
-            if (target.safe) {
+            if (notes.member(target).safe) {
                 checker.error(target.nameLoc, "$what through '?.' is not supported yet")
                 return (null, null)
             }
@@ -194,7 +194,7 @@ class AssignChecker(val body: BodyChecker) {
                     checker.error(target.nameLoc, "unresolved reference '${target.name}' on ${rt.name()}")
                     return (null, null)
                 }
-                target.prop = prop
+                notes.member(target).prop = prop
                 checker.analysis?.member(target, PropertyUse(prop))
                 body.names.checkPropAccess(prop, target.nameLoc)
                 val pt = body.ensureType(prop, target.nameLoc)
@@ -288,7 +288,7 @@ class AssignChecker(val body: BodyChecker) {
             args.addAll(target.args)
             args.add(value)
             val call = ops.call(target.loc, target.target, "set", args, null, "indexed assignment")
-            target.setCall = call
+            notes.index(target).setCall = call
             notes.of(target).mutates = notes.of(call).mutates
             use.stored = true
             if (!notes.of(call).type.isError()) notes.of(target).type = if (notes.of(value).type.isNothing()) tc.nothingT else notes.of(value).type
@@ -300,7 +300,7 @@ class AssignChecker(val body: BodyChecker) {
             return (null, null)
         }
         val receiver = tempExpr(notes, target.target)
-        target.receiverTemp = receiver
+        notes.index(target).receiverTemp = receiver
         notes.of(target).mutates = notes.of(target.target).mutates
         val args = ArrayList<Expr>()
         val n = target.args.size()
@@ -314,11 +314,11 @@ class AssignChecker(val body: BodyChecker) {
                 return (null, tc.nothingT)
             }
             val temp = tempExpr(notes, index)
-            target.indexTemps.add(temp)
+            notes.index(target).indexTemps.add(temp)
             args.add(temp)
         }
         val call = ops.call(target.loc, receiver, "get", args, null, "indexed assignment")
-        target.getCall = call
+        notes.index(target).getCall = call
         notes.of(target).type = notes.of(call).type
         notes.of(target).node = null
         return (null, if (notes.of(call).type.isError()) null else notes.of(call).type)
@@ -326,19 +326,19 @@ class AssignChecker(val body: BodyChecker) {
 
     // The `set` call that stores the `value` of a compound assignment to `a[i, ...]`.
     private fun finishStore(target: IndexExpr, value: SemType) {
-        val receiver = target.receiverTemp ?: return
+        val receiver = notes.index(target).receiverTemp ?: return
         val tt = notes.of(receiver).type
         if (!body.operators.has(tt, "set")) {
             checker.error(target.loc, "type ${tt.name()} does not support compound indexed assignment")
             return
         }
         val args = ArrayList<Expr>()
-        for (t in target.indexTemps) args.add(typedTemp(notes, target.loc, notes.of(t).type, t))
+        for (t in notes.index(target).indexTemps) args.add(typedTemp(notes, target.loc, notes.of(t).type, t))
         val valueTemp = typedTemp(notes, target.loc, value, null)
-        target.valueTemp = valueTemp
+        notes.index(target).valueTemp = valueTemp
         args.add(valueTemp)
         val storeReceiver = typedTemp(notes, target.loc, tt, receiver)
-        target.setCall = body.operators.call(target.loc, storeReceiver, "set", args, null, "indexed assignment")
+        notes.index(target).setCall = body.operators.call(target.loc, storeReceiver, "set", args, null, "indexed assignment")
     }
 
     // `target += value` on an object: `plusAssign`, or else `target = target.plus(value)`.
@@ -347,7 +347,7 @@ class AssignChecker(val body: BodyChecker) {
         val name = op.operatorName()!!
         val spelled = "operator '${op.text}='"
         val target = a.target
-        val indexed = target is IndexExpr && target.receiverTemp != null
+        val indexed = target is IndexExpr && notes.index(target).receiverTemp != null
         // `plusAssign` would change only the copy of a struct that a getter or `get` returns.
         val inPlace = ops.has(t, use.augName) && !(t.isStruct() && (indexed || accessorRead(target) != null))
         val copying = ops.overloads(op, t)
@@ -402,12 +402,12 @@ class AssignChecker(val body: BodyChecker) {
         val target = a.target
         var setCall: TExpr? = null
         if (a.op == null && augCall == null && target is IndexExpr) {
-            val set = target.setCall
+            val set = notes.index(target).setCall
             if (set != null) setCall = body.typedOf(set)
         }
         val aug: TExpr? = if (augCall == null) null else body.typedOf(augCall)
         val combined: TExpr? = if (combine == null) null else body.typedOf(combine)
-        a.node = TAssign(a.loc, a.op, body.typedOf(target), body.typedOf(a.value), aug, setCall, combined, old,
+        notes.assignment(a).node = TAssign(a.loc, a.op, body.typedOf(target), body.typedOf(a.value), aug, setCall, combined, old,
             if (old == null) null else notes.of(old).type)
     }
 

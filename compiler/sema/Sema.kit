@@ -8,6 +8,8 @@ import kit.collection.*
 import kit.core.*
 
 class Checker {
+    private val notes: Notes get() = prog.notes
+
     val prog: Program
     val diags: Diagnostics
     var analysis: AnalysisCollector? = null
@@ -34,7 +36,7 @@ class Checker {
         val instances = InstanceTable()
         val context = SemaContext(diags)
         val c = Checker {
-            prog, diags, relations = TypeRelations(prog), instances, context, layout = StructLayout(prog.types, context)
+            prog, diags, relations = TypeRelations(prog), instances, context, layout = StructLayout(prog.types, context, prog.notes)
         }
         c.packages = PackageResolver(c)
         c.typeRes = TypeResolution(c)
@@ -71,7 +73,7 @@ class Checker {
         members.enableCache()
         body.checkEnumEntries()
         for (c in prog.classes) if (c.decl.isPacked) {
-            for (p in c.decl.params) body.checkPackedDefault(c, p)
+            for (p in notes.klass(c.decl).params()) body.checkPackedDefault(c, p)
         }
         var gi = 0
         while (gi < prog.globals.size()) {
@@ -95,11 +97,11 @@ class Checker {
             body.buildBodies(prog)
             body.regions.verify()
         }
-        for (n in scopedUses) if (!n.scopedUseAllowed) error(n.loc,
+        for (n in scopedUses) if (!notes.name(n).scopedUseAllowed) error(n.loc,
             "'${n.name.text()}' is 'scoped': it can only be called or passed to a 'scoped' parameter")
-        for (l in body.scopes.scopedLambdas) if (!l.nonEscaping) error(l.loc, if (l.scopedCapture == kArenaVar)
+        for (l in body.scopes.scopedLambdas) if (!notes.lambda(l).nonEscaping) error(l.loc, if (notes.lambda(l).scopedCapture == kArenaVar)
             "a lambda that constructs in an arena must be passed to a 'scoped' parameter"
-            else "a lambda can only capture the scoped '${l.scopedCapture}' when it is passed to a 'scoped' parameter")
+            else "a lambda can only capture the scoped '${notes.lambda(l).scopedCapture}' when it is passed to a 'scoped' parameter")
         val ok = diags.count() == errsBefore
         return ok
     }

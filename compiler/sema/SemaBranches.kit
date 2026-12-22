@@ -47,14 +47,14 @@ class BranchChecker(val body: BodyChecker) {
             var other: Expr? = null
             if (e.rhs is NullLitExpr) other = e.lhs
             else if (e.lhs is NullLitExpr) other = e.rhs
-            val v = if (other != null) localOf(other) else null
+            val v = if (other != null) localOf(notes, other) else null
             if (v != null) {
                 val eq = e.op == BinaryOp.Eq || e.op == BinaryOp.Identical
                 checker.relations.narrowNonNull(if (eq) ff else ft, v)
             }
         } else if (e is IsExpr) {
-            val v = localOf(e.operand)
-            val tt = e.targetType
+            val v = localOf(notes, e.operand)
+            val tt = notes.isTest(e).targetType
             if (v != null && tt != null && !tt.isError() && !tt.nullable) {
                 checker.relations.narrowFact(if (e.negated) ff else ft, v, tt)
             }
@@ -185,12 +185,12 @@ class BranchChecker(val body: BodyChecker) {
         val se = e.subject
         if (sv != null) {
             body.stmts.checkVarDecl(sv)
-            subject = if (sv.sym != null) sv.sym!!.type else tc.errorT
-            subjectLocal = sv.sym
+            subject = if (notes.varDecl(sv).sym != null) notes.varDecl(sv).sym!!.type else tc.errorT
+            subjectLocal = notes.varDecl(sv).sym
             notes.of(e).mutates = notes.of(sv.init).mutates
         } else if (se != null) {
             subject = body.checkExpr(se)
-            subjectLocal = localOf(se)
+            subjectLocal = localOf(notes, se)
             notes.of(e).mutates = notes.of(se).mutates
         }
         // As for `is`: a local narrowed from a box to its value is tested through the box.
@@ -313,7 +313,7 @@ class BranchChecker(val body: BodyChecker) {
                         val tag = numericPattern(notes, ce, numericCls)
                         if (tag != null) coveredTags.add(tag.toULong())
                     } else if (isEnumSub && ce is MemberExpr) {
-                        val eg = ce.enumRef
+                        val eg = notes.member(ce).enumRef
                         if (eg != null && eg.owner === subjectCls && !eg.isEntries()) {
                             coveredEnums.set(eg.ordinal)
                         }
@@ -400,7 +400,7 @@ class BranchChecker(val body: BodyChecker) {
             type = result ?: tc.unitT
         }
         if (checker.building) {
-            val subjectVar: TVarDecl? = if (sv == null) null else TVarDecl(sv.loc, sv.sym!!, body.typedOf(sv.init))
+            val subjectVar: TVarDecl? = if (sv == null) null else TVarDecl(sv.loc, notes.varDecl(sv).sym!!, body.typedOf(sv.init))
             val value: TExpr? = if (sv != null || se == null) null else body.typedOf(se)
             notes.of(e).node = TWhen(e.loc, type, value, subjectVar, testBox, typedBranches, used, notes.of(e).mutates)
         }
@@ -519,5 +519,5 @@ class BranchChecker(val body: BodyChecker) {
 // The object `e` names (`Obj`, `pkg.Obj`), or null.
 private fun objectOf(notes: Notes, e: Expr): ClassSym? {
     val r = notes.of(e).desugared ?: e
-    return if (r is NameExpr) r.objectRef else null
+    return if (r is NameExpr) notes.name(r).objectRef else null
 }

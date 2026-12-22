@@ -4,6 +4,8 @@ import kit.collection.*
 import kit.core.*
 
 class Reachability(val prog: Program) {
+    private val notes: Notes get() = prog.notes
+
     private val classes = HashSet<ClassSym>()
     private val funs = HashSet<FunSym>()
     private val boxed = HashSet<ClassSym>()  // primitive classes
@@ -245,9 +247,9 @@ class Reachability(val prog: Program) {
             }
             is TDestructure -> {
                 for (n in s.names) {
-                    val sym = n.sym ?: continue
+                    val sym = notes.destructured(n).sym ?: continue
                     markLocal(sym)
-                    mark(n.prop!!.owner)
+                    mark(notes.destructured(n).prop!!.owner)
                 }
                 walk(s.init)
             }

@@ -6,6 +6,8 @@ internal fun shownName(fn: FunSym): String = if (fn.name == "__equals") "equals"
 // Override signatures, `operator fun equals`, and method slot and IR names.
 
 class OverrideRules(val checker: Checker) {
+    private val notes: Notes get() = checker.prog.notes
+
     private val prog: Program = checker.prog
     private val tc: TypeContext = checker.prog.types
 
@@ -164,7 +166,7 @@ class OverrideRules(val checker: Checker) {
         if (def != null && c !== def) {
             checker.inheritance.resolveHierarchyOne(def)
             for (fn in checker.members.declaredMethods(c)) {
-                val d = fn.decl!!.sym!!
+                val d = notes.function(fn.decl!!).sym!!
                 fn.slotName = d.slotName
                 fn.irName = d.irName
             }

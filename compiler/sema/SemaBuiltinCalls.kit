@@ -49,9 +49,9 @@ class BuiltinCallChecker(val body: BodyChecker) {
     // `hashOf` the `hashCode` in `hash`, dispatched on `owner`.
     private fun built(c: CallExpr, type: SemType, args: ArrayList<TExpr>, layout: ClassSym?, hash: CallBuiltin?,
                       owner: ClassSym?): SemType {
-        val t = c.target
+        val t = notes.call(c).target
         if (checker.building && t is CallBuiltin)
-            notes.of(c).node = TBuiltinCall(c.loc, type, t.kind, args, layout, hash?.hashFn, owner, c.site, notes.of(c).mutates)
+            notes.of(c).node = TBuiltinCall(c.loc, type, t.kind, args, layout, hash?.hashFn, owner, notes.call(c).site, notes.of(c).mutates)
         return type
     }
 
@@ -60,7 +60,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
     internal fun checkBuiltinCall(c: CallExpr, expected: SemType?): SemType? {
         val n = c.callee.text()
         if (n == "truncate") {
-            c.target = CallBuiltin(Builtin.TruncateWidth)
+            notes.call(c).target = CallBuiltin(Builtin.TruncateWidth)
             checkAllArgs(c, null)
             if (c.typeArgs.size() != 1) {
                 checker.error(c.loc, "'truncate' needs one integer or numeric enum type argument")
@@ -94,7 +94,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
         if (n == "println") {
             checkAllArgs(c, null)
             val bt = CallBuiltin(Builtin.Println)
-            c.target = bt
+            notes.call(c).target = bt
             checker.analysis?.call(c, bt)
             if (!builtinNoTypeArgs(c) || c.args.size() > 1) {
                 if (c.args.size() > 1) builtinArity(c, 1)
@@ -114,7 +114,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
         }
 
         if (n == "arrayOfNulls") {
-            c.target = CallBuiltin(Builtin.NewArray)
+            notes.call(c).target = CallBuiltin(Builtin.NewArray)
             checkAllArgs(c, tc.intT)
             if (c.typeArgs.size() != 1) {
                 checker.error(c.loc, "'arrayOfNulls' needs a type argument, as in 'arrayOfNulls<String>(n)'")
@@ -133,7 +133,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
             return tc.arrayOf(tc.nullable(elem))
         }
         if (n == "arrayOf") {
-            c.target = CallBuiltin(Builtin.ArrayOf)
+            notes.call(c).target = CallBuiltin(Builtin.ArrayOf)
             var elem: SemType? = null
             if (c.typeArgs.size() > 1) {
                 checker.error(c.loc, "'arrayOf' takes one type argument")
@@ -189,7 +189,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
             return tc.arrayOf(fin)
         }
         if (n == "allocArray" && prog.isStdlib(c.loc.fileId)) {
-            c.target = CallBuiltin(Builtin.AllocArray)
+            notes.call(c).target = CallBuiltin(Builtin.AllocArray)
             checkAllArgs(c, tc.intT)
             if (c.typeArgs.size() != 1) {
                 checker.error(c.loc, "'allocArray' needs one type argument")
@@ -207,7 +207,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
             return tc.arrayOf(elem)
         }
         if (n == "defaultValue" && prog.isStdlib(c.loc.fileId)) {
-            c.target = CallBuiltin(Builtin.DefaultValue)
+            notes.call(c).target = CallBuiltin(Builtin.DefaultValue)
             checkAllArgs(c, null)
             if (c.typeArgs.size() != 1) {
                 checker.error(c.loc, "'defaultValue' needs one type argument")
@@ -223,7 +223,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
         }
         if (n == "sizeOf" || n == "alignOf") {
             val bt = CallBuiltin(if (n == "sizeOf") Builtin.SizeOf else Builtin.AlignOf)
-            c.target = bt
+            notes.call(c).target = bt
             checker.analysis?.call(c, bt)
             checkAllArgs(c, null)
             if (c.typeArgs.size() != 1) {
@@ -246,7 +246,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
         }
         if (n == "hashOf") {
             val bt = CallBuiltin(Builtin.HashOf)
-            c.target = bt
+            notes.call(c).target = bt
             checker.analysis?.call(c, bt)
             checkAllArgs(c, null)
             if (!builtinNoTypeArgs(c) || !builtinArity(c, 1)) return tc.errorT
@@ -314,7 +314,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
                     if (scoped) {
                         if (!checker.typeRes.scopedElement(zeroed, c.loc)) return tc.errorT
                     }
-                    c.target = CallBuiltin(Builtin.NewArray)
+                    notes.call(c).target = CallBuiltin(Builtin.NewArray)
                     checkAllArgs(c, tc.intT)
                     if (!body.require(c.args[0], tc.intT)) return tc.errorT
                     val p = poisonedArgs(c)
@@ -332,7 +332,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
                     checker.error(c.loc, "'$n' expects 2 arguments, got ${c.args.size()}")
                 return tc.errorT
             }
-            c.target = CallBuiltin(Builtin.ArrayInit)
+            notes.call(c).target = CallBuiltin(Builtin.ArrayInit)
             notes.of(c).mutates = true
             body.checkExpr(c.args[0], tc.intT)
             var ok = body.require(c.args[0], tc.intT)
@@ -357,8 +357,8 @@ class BuiltinCallChecker(val body: BodyChecker) {
             val init = c.args[1]
             if (scoped) {
                 if (init is LambdaExpr) {
-                    init.nonEscaping = true
-                    init.inPlace = true
+                    notes.lambda(init).nonEscaping = true
+                    notes.lambda(init).inPlace = true
                 }
                 else checker.error(startOf(init), "the initializer of a 'ScopedArray' must be a lambda written here")
             }
@@ -401,9 +401,9 @@ class BuiltinCallChecker(val body: BodyChecker) {
             if (!scoped) return tc.arrayOfKind(fin, ctorKind)
             if (!checker.typeRes.scopedElement(fin, c.loc)) return tc.errorT
             if (init is LambdaExpr) {
-                if (init.hasReturn || (notes.of(init).type as FuncType).errors != null) checker.error(init.loc,
+                if (notes.lambda(init).hasReturn || (notes.of(init).type as FuncType).errors != null) checker.error(init.loc,
                     "the initializer of a 'ScopedArray' cannot 'return' or fail")
-                else if (!init.paramSyms.isEmpty() && init.paramSyms[0].boxed) checker.error(init.loc,
+                else if (!notes.lambda(init).paramSyms.isEmpty() && notes.lambda(init).paramSyms[0].boxed) checker.error(init.loc,
                     "the initializer of a 'ScopedArray' cannot capture its index in a lambda that changes it")
             }
             return tc.scopedArrayOf(fin)

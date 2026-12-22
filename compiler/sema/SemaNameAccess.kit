@@ -62,7 +62,7 @@ class NameChecker(val body: BodyChecker) {
         val sym = n.name
         val v = scopes.lookupLocalSym(sym)
         if (v != null) {
-            n.sym = v
+            notes.name(n).sym = v
             checker.analysis?.local(n, v)
             if (v.isScopedParam) checker.scopedUses.add(n)
             val narrowed = scopes.fnState().facts.find(v)
@@ -74,7 +74,7 @@ class NameChecker(val body: BodyChecker) {
             val prop = checker.members.findPropSym(cc, sym)
             if (prop != null) {
                 scopes.captureThis()
-                n.prop = prop
+                notes.name(n).prop = prop
                 checker.analysis?.property(n, prop)
                 body.noteInlineRef(n, prop)
                 checkPropAccess(prop, n.loc)
@@ -86,7 +86,7 @@ class NameChecker(val body: BodyChecker) {
         val nSym = SymbolTable.find(nKey)
         val g = if (nSym.isValid()) checker.topLevel.globals[nSym] else null
         if (g != null) {
-            n.global = g
+            notes.name(n).global = g
             checker.analysis?.global(n, g)
             checker.packages.checkTopAccess(g.loc.fileId, g.visibility, g.name, n.loc)
             checkInitialized(g, n.loc)
@@ -102,7 +102,7 @@ class NameChecker(val body: BodyChecker) {
                 return tc.errorT
             }
             checker.packages.checkTopAccess(ct.fileId, ct.visibility, ct.name, n.loc)
-            n.objectRef = ct
+            notes.name(n).objectRef = ct
             checker.analysis?.objectName(n, ct)
             return ct.type
         }
@@ -141,7 +141,7 @@ class NameChecker(val body: BodyChecker) {
     internal fun dottedPath(e: Expr): String = when (e) {
         is NameExpr -> e.name.text()
         is MemberExpr -> {
-            if (e.safe) "" else {
+            if (notes.member(e).safe) "" else {
                 val r = dottedPath(e.receiver)
                 if (r.isEmpty()) "" else "$r.${if (e.name.isValid()) e.name.text() else ""}"
             }
@@ -240,7 +240,7 @@ class NameChecker(val body: BodyChecker) {
         }
         val mSym = m.name
         val mName = mSym.text()
-        if (!m.safe && isPackageRef(m.receiver)) {
+        if (!notes.member(m).safe && isPackageRef(m.receiver)) {
             val q = NameExpr(m.nameLoc, SymbolTable.intern(qualifiedMemberName(m.receiver, mName)))
             notes.of(m).desugared = q
             checker.analysis?.member(m, QualifiedUse(q))
@@ -253,7 +253,7 @@ class NameChecker(val body: BodyChecker) {
             checker.packages.checkTopAccess(ec.fileId, ec.visibility, ec.name, m.receiver.loc)
             notes.of(m.receiver).type = ec.type
             notes.of(m.receiver).node = null
-            if (m.safe) {
+            if (notes.member(m).safe) {
                 val what = if (ec.isEnum) "enum class" else "enum"
                 checker.error(m.nameLoc, "safe access '?.' cannot be used on $what '${ec.name}'")
                 return tc.errorT
@@ -262,7 +262,7 @@ class NameChecker(val body: BodyChecker) {
             if (numeric != null) {
                 val entry = numeric.byName[mName]
                 if (entry != null) {
-                    m.numericRef = entry
+                    notes.member(m).numericRef = entry
                     checker.analysis?.member(m, EntryUse(entry.owner, entry.loc))
                     return ec.type
                 }
@@ -272,14 +272,14 @@ class NameChecker(val body: BodyChecker) {
                 return tc.errorT
             }
             if (mName == "entries") {
-                m.enumRef = EnumRef(ec, -1, ec.decl.loc)
+                notes.member(m).enumRef = EnumRef(ec, -1, ec.decl.loc)
                 checker.analysis?.member(m, EntryUse(ec, Span.empty()))
-                checkEnumReady(ec, m.enumRef!!, m)
+                checkEnumReady(ec, notes.member(m).enumRef!!, m)
                 return tc.arrayOfKind(ec.type, ArrayKind.Immutable)
             }
             val eg = ec.enumEntriesByName[mSym]
             if (eg != null) {
-                m.enumRef = eg
+                notes.member(m).enumRef = eg
                 checker.analysis?.member(m, EntryUse(eg.owner, eg.loc))
                 checkEnumReady(ec, eg, m)
                 return ec.type
@@ -287,16 +287,16 @@ class NameChecker(val body: BodyChecker) {
             checker.error(m.nameLoc, "unresolved enum entry '$mName' on '${ec.name}'")
             return tc.errorT
         }
-        val rt = if (m.receiverChecked) notes.of(m.receiver).type else body.checkExpr(m.receiver)
+        val rt = if (notes.member(m).receiverChecked) notes.of(m.receiver).type else body.checkExpr(m.receiver)
         notes.of(m).mutates = notes.of(m.receiver).mutates
         if (rt.isError()) return tc.errorT
         if (rt.isNothing()) return tc.nothingT
-        if (!m.safe && rt.nullable) {
+        if (!notes.member(m).safe && rt.nullable) {
             body.nullableReceiverError(m.nameLoc, rt)
             return tc.errorT
         }
         val base = tc.nonNull(rt)
-        m.safe = normalizedSafe(m.safe, base, rt)
+        notes.member(m).safe = normalizedSafe(notes.member(m).safe, base, rt)
         var t: SemType? = null
         val bp = findBuiltinProp(base.kind, mName)
         val c = checker.classOf(base)
@@ -307,7 +307,7 @@ class NameChecker(val body: BodyChecker) {
         } else if (c != null) {
             val prop = checker.members.findPropSym(c, mSym)
             if (prop != null) {
-                m.prop = prop
+                notes.member(m).prop = prop
                 checker.analysis?.member(m, PropertyUse(prop))
                 body.noteInlineRef(m, prop)
                 checkPropAccess(prop, m.nameLoc)
@@ -324,30 +324,30 @@ class NameChecker(val body: BodyChecker) {
             checker.error(m.nameLoc, "unresolved reference '$mName' on ${rt.name()}")
             return tc.errorT
         }
-        val result = if (m.safe) safeResult(t, m.nameLoc) else t
+        val result = if (notes.member(m).safe) safeResult(t, m.nameLoc) else t
         if (bp != null && checker.building)
-            notes.of(m).node = TBuiltinMember(m.loc, result, body.typedOf(m.receiver), bp.builtin, m.safe, notes.of(m).mutates)
+            notes.of(m).node = TBuiltinMember(m.loc, result, body.typedOf(m.receiver), bp.builtin, notes.member(m).safe, notes.of(m).mutates)
         return result
     }
 
     // ---- Typed nodes ----
 
     internal fun typedName(e: NameExpr): TExpr {
-        val sym = e.sym
+        val sym = notes.name(e).sym
         if (sym != null) return TLocal(e.loc, notes.of(e).type, sym)
-        val prop = e.prop
+        val prop = notes.name(e).prop
         if (prop != null) return TThisProp(e.loc, notes.of(e).type, prop)
-        val cls = e.objectRef
+        val cls = notes.name(e).objectRef
         if (cls != null) return TObject(e.loc, notes.of(e).type, cls)
-        return TGlobal(e.loc, notes.of(e).type, e.global!!)
+        return TGlobal(e.loc, notes.of(e).type, notes.name(e).global!!)
     }
 
     internal fun typedMember(m: MemberExpr): TExpr {
-        val numeric = m.numericRef
+        val numeric = notes.member(m).numericRef
         if (numeric != null) return TNumericEntry(m.loc, notes.of(m).type, numeric)
-        val entry = m.enumRef
+        val entry = notes.member(m).enumRef
         if (entry != null) return TEnumEntry(m.loc, notes.of(m).type, entry)
         if (notes.of(m).type.isNothing()) return body.untilNothing(m, body.single(m.receiver))
-        return TFieldRead(m.loc, notes.of(m).type, body.typedOf(m.receiver), m.prop!!, m.safe, notes.of(m).mutates)
+        return TFieldRead(m.loc, notes.of(m).type, body.typedOf(m.receiver), notes.member(m).prop!!, notes.member(m).safe, notes.of(m).mutates)
     }
 }

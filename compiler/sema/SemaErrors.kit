@@ -156,7 +156,7 @@ class ErrorChecker(val checker: Checker) {
     fun calleeOf(e: Expr): Callee? = when (e) {
         is CallExpr -> calleeOfCall(e)
         is MemberCallExpr -> {
-            val t = e.target
+            val t = notes.memberCall(e).target
             if (t == null) null else when (t) {
                 is MemberMethod -> calleeFrom(t.fn, null)
                 is MemberStatic -> calleeFrom(t.fn, null)
@@ -173,7 +173,7 @@ class ErrorChecker(val checker: Checker) {
     }
 
     private fun calleeOfCall(c: CallExpr): Callee? {
-        val t = c.target ?: return null
+        val t = notes.call(c).target ?: return null
         return when (t) {
             is CallDirect -> calleeFrom(t.fn, null)
             is CallBuiltin -> calleeFrom(t.hashFn, null)

@@ -6,6 +6,8 @@ import kit.collection.*
 import kit.core.*
 
 internal class CallLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
+    private val notes: Notes get() = lowerer.prog.notes
+
     private val prog: Program = lowerer.prog
     private val fnSym: FunSym? = lowerer.fnSym
 
@@ -208,7 +210,7 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
         val arenaType = arenaVar.type
         val c = ctor.owner!!
         val values = lowerer.typed.lowerArgs(passing(e.args, e.site, e.loc), ctor)
-        val params = c.decl.params
+        val params = notes.klass(c.decl).params()
         // A link is stored as soon as the object exists, so nothing comes between: convert the value first.
         for (i in 0..<params.size()) {
             val t = c.propNamed(params[i].name)!!.type!!
@@ -229,7 +231,7 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
 
     // Stores the constructor's values into the fields that are links, or into the others.
     private fun storeFields(at: String, c: ClassSym, values: ArrayList<String>, links: Boolean) {
-        val params = c.decl.params
+        val params = notes.klass(c.decl).params()
         for (i in 0..<params.size()) {
             val p = c.propNamed(params[i].name)!!
             if (p.type!!.isRegionRef() == links) lowerer.places.emitFieldStore(at, p, values[i])

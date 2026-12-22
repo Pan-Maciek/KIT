@@ -15,6 +15,8 @@ internal fun inGlobalCell(t: SemType): Boolean = t.kind == SemTypeKind.Struct ||
 // in order and dispatches each expression and statement to the class for its
 // kind; the IR function itself belongs to `out`.
 class FnLowerer {
+    private val notes: Notes get() = prog.notes
+
     val prog: Program
     val fnSym: FunSym?
     val lamBase: String
@@ -413,7 +415,7 @@ class FnLowerer {
             // Stores into a local struct; the fields are the parameters.
             val r = out.temp(byrefIr(c.type))
             out.eUnary(addrOp(c.type), r, self)
-            val params = c.decl.params
+            val params = notes.klass(c.decl).params()
             for (i in 0..<params.size()) places.emitFieldStore(r, c.propNamed(params[i].name)!!, lookupVar(fn.params[i]))
             out.emitRet(self)
             return

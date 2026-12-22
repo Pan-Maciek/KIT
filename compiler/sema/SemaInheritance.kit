@@ -4,6 +4,8 @@ import kit.collection.*
 import kit.core.*
 
 class Inheritance(val checker: Checker, private val instances: InstanceTable) {
+    private val notes: Notes get() = checker.prog.notes
+
     private val prog: Program = checker.prog
 
     internal fun resolveSupertypesFor(c: ClassSym) {
@@ -265,7 +267,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         for (c in prog.classes) findInstanceSupertypes(c, found, seen)
         for (s in found) {
             val state = checker.context.enter(s.typeEnv, true)
-            for (m in s.decl.members) {
+            for (m in notes.klass(s.decl).members()) {
                 val md = (m as? MethodMember ?: continue).method
                 if (!md.typeParams.isEmpty() && (s.isInterface || md.isOverride))
                     s.virtualGenerics.add(checker.instantiation.declareGenericSig(md, s))
@@ -402,7 +404,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         if (def != null && c !== def) resolveHierarchyOne(def)
         for (t in c.allInterfaces) {
             if (c.isDelegated(t)) continue
-            for (m in t.decl.members) {
+            for (m in notes.klass(t.decl).members()) {
                 val pd = (m as? PropertyMember ?: continue).prop
                 val tp = t.propNamed(pd.name) ?: continue
                 if (tp.providedInit != null && tp.decl === pd) addTraitField(c, t, tp)

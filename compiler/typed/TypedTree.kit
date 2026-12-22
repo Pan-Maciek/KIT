@@ -1,7 +1,5 @@
-// The typed tree: what an expression means (docs/design/typed-tree.md). Nodes do not change once built.
-//
-// TODO: typed/TypedBuilder.kit builds the nodes from the checker's annotations on the AST. The checker should build
-// them where it resolves each construct, without the annotations.
+// The typed tree: what an expression means (docs/design/typed-tree.md). The checker builds the nodes. They do not
+// change once built, except `TCallSite`.
 
 import kit.core.*
 import kit.collection.*
@@ -377,8 +375,8 @@ internal class TLambda(
     val captures: ArrayList<VarSym>,
     val body: TExpr,
     val hasReturn: Boolean,
-    // For what region inference records about the lambda.
-    val syntax: LambdaExpr,
+    // What else is known of the lambda, which region inference reads and adds to.
+    val note: LambdaNote,
     private val assigns: Boolean
 ) : TExpr {
     override fun mutates(): Boolean = assigns

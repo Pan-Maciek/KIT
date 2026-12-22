@@ -196,6 +196,7 @@ class FunSym(
     var ownTypeArgs = ArrayList<SemType>()
     var isInstance = false
     var defFun: FunSym? = null
+    var declared: FunNote? = null  // of an instance: what is noted about `decl`, which names the definition
     // It overrides a method that cannot fail.
     var matchedInfallible = false
     // A getter or setter the compiler generates (no declaration) for a stored property that implements the
@@ -243,7 +244,7 @@ class FunSym(
         val own = owner
         val def = if (isCtor) own!!.genericDef!!.ctor!!
                   else if (synthetic) own!!.genericDef!!.methodNamed(name)!!  // a generic struct's ValueType method
-                  else decl!!.sym!!
+                  else declared!!.sym!!
         defFun = def
         return def
     }

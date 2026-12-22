@@ -50,6 +50,8 @@ private class TestTypeMatcher(val tc: TypeContext, val binds: HashMap<TypeParamS
 }
 
 class TypeResolution(val checker: Checker) {
+    private val notes: Notes get() = checker.prog.notes
+
     private val prog: Program = checker.prog
     private val tc: TypeContext = checker.prog.types
     // The target of the type test being resolved, and its subject (see resolveTestType).
@@ -191,7 +193,7 @@ class TypeResolution(val checker: Checker) {
             checker.error(tn.loc, "cannot infer the type arguments of '$name' from '${subject.name()}'; $hint")
             return null
         }
-        val def = gtpl.sym!!
+        val def = notes.klass(gtpl).sym!!
         val binds = HashMap<TypeParamSym, SemType>()
         if (!sharesSupertype(def, s.cls)) {
             checker.error(tn.loc, "'$name' is not related to '${subject.name()}', so its type arguments cannot be " +

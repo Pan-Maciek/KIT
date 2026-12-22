@@ -116,7 +116,7 @@ fun lowerProgram(program: Program): IrModule {
             st.meta = classMeta(program, c)
             st.scoped = c.decl.scopedLoc != null
             st.typeParams = irTypeParams(c.typeParams, 0)
-            if (c.decl.isPacked) lowerPackedLayout(c, st)
+            if (c.decl.isPacked) lowerPackedLayout(program.notes, c, st)
             else for (p in c.props) {
                 if (p.isAccessor()) continue  // computed: not stored
                 val sf = IrStructField(p.name, irTypeOf(p.type!!), if (generic) 0 else c.structOffsets[p.index])

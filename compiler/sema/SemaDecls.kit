@@ -38,6 +38,8 @@ private type DeclItem = (loc: SourceLoc, cls: ClassDecl?, fn: FunDecl?)
 // and the members of each class.
 
 class Declarations(val checker: Checker, private val instances: InstanceTable) {
+    private val notes: Notes get() = checker.prog.notes
+
     private val prog: Program = checker.prog
     private val tc: TypeContext = checker.prog.types
 
@@ -50,13 +52,13 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             prog.allocId(), simple, "", decl, null, ArrayList<SemType>(), decl.loc.fileId
         )
         c.type = type
-        decl.sym = c
+        notes.klass(decl).sym = c
         prog.primitiveClasses[simple] = c
         prog.primitiveClassList.add(c)
     }
 
     private fun declarePrimitiveMethods(c: ClassSym) {
-        for (m in c.decl.members) {
+        for (m in notes.klass(c.decl).members()) {
             val fn = declareFun((m as MethodMember).method, c, "", false)
             c.methods.add(fn)
             c.methodsByName[SymbolTable.intern(fn.name)] = fn
@@ -133,7 +135,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                     def.typeEnv[SymbolTable.intern(tps[i].name)] = targs[i]
                 }
                 def.type = if (decl.isStruct) tc.structType(def) else tc.classType(def)
-                decl.sym = def
+                notes.klass(decl).sym = def
                 prog.classes.add(def)
                 instances.classCache[(decl, targs)] = def
                 continue
@@ -144,7 +146,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             )
             if (!stdString && !stdAny) c.irPrefix = prog.irPrefixOfFile(decl.loc.fileId)
             if (prog.isStdlib(decl.loc.fileId)) c.irBaseName = stdIrClassName(decl.name)
-            decl.sym = c
+            notes.klass(decl).sym = c
             if (c !== root) {
                 c.type = if (stdString) tc.stringT else if (stdAny) tc.anyT else if (decl.isStruct) tc.structType(c)
                          else tc.classType(c)
@@ -210,7 +212,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             )
             val gSimple = if (prog.isStdlib(gd.loc.fileId)) simpleNameOf(gd.name) else gd.name
             g.irName = prog.irPrefixOfFile(gd.loc.fileId) + gSimple
-            gd.sym = g
+            notes.global(gd).sym = g
             prog.globals.add(g)
             val gSym = SymbolTable.intern(g.name)
             if (gSym in checker.topLevel.globals) checker.error(gd.loc,
@@ -232,7 +234,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         for (item in items) {
             val cd = item.cls
             if (cd != null) {
-                val cs = cd.sym
+                val cs = notes.klass(cd).sym
                 if (cs != null) declareClass(cs)
             } else {
                 val fd = item.fn!!
@@ -321,9 +323,10 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             checker.error(decl.loc, "invalid @${decl.bindingKind.annotation} symbol name '${decl.bindingName}'")
         if (inst) {
             fn.isInstance = true
+            fn.declared = notes.function(decl)
             instances.funs.add(fn)
         } else {
-            decl.sym = fn
+            notes.function(decl).sym = fn
         }
         if (owner != null) {
             fn.thisVar = checker.newVar("this", owner.type, true, decl.loc)
@@ -489,7 +492,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
     }
 
     private fun checkStructMembers(c: ClassSym) {
-        for (m in c.decl.members) {
+        for (m in notes.klass(c.decl).members()) {
             if (m is PropertyMember) {
                 val pd = m.prop
                 if (isComputed(pd)) continue  // `val size: Int get() = ...`
@@ -561,7 +564,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 addProp(c, "ordinal", tc.intT, true, DeclVisibility.Public, decl.loc, null)
             }
             val pnames = HashSet<String>()
-            for (param in decl.params) {
+            for (param in notes.klass(decl).params()) {
                 // A scoped class's field may link to an object in the same arena.
                 var t = if (decl.isReference && param.kind != CtorParamKind.Plain)
                             checker.typeRes.resolveLinkType(param.typeNode)
@@ -591,7 +594,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         }
         if (decl.isObject) addObjectMethods(c)
         val declaredSigs = HashSet<String>()  // name and parameter types of each method
-        for (m in decl.members) {
+        for (m in notes.klass(decl).members()) {
             if (decl.isStruct && when (m) {
                     is PropertyMember -> !isComputed(m.prop)
                     is MethodMember -> !m.method.typeParams.isEmpty()
@@ -668,7 +671,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         }
         // The accessors of the properties that are not stored by their own class.
         checkProviderProps(c)
-        for (m in decl.members) {
+        for (m in notes.klass(decl).members()) {
             val pd = (m as? PropertyMember ?: continue).prop
             val ps = c.propNamed(pd.name)
             if (ps == null || ps.decl !== pd) continue
@@ -714,7 +717,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
     }
 
     private fun declaresNullary(decl: ClassDecl, name: String): Boolean {
-        for (m in decl.members) {
+        for (m in notes.klass(decl).members()) {
             if (m is MethodMember && m.method.name == name && m.method.params.isEmpty()) return true
         }
         return false
@@ -725,7 +728,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             TypeNode(ret, decl.loc, ArrayList<TypeNode>(), false), body, true, DeclVisibility.Public,
             false, false, true, false, "")
         fd.isSynthetic = true
-        decl.members.add(MethodMember(fd))
+        notes.klass(decl).addMember(MethodMember(fd))
     }
 
     // The methods a struct inherits from ValueType and does not declare.

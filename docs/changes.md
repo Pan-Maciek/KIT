@@ -71,13 +71,15 @@ and `when` flow in `BranchChecker`), and `BranchChecker` keeps no per-check stat
 ## Operator functions
 
 [SemaOperators](../compiler/sema/SemaOperators.kit) has the allowed names (`checkOperatorDecl`)
-and turns each use into a `MemberCallExpr` on an already checked receiver, which the syntax node's resolution keeps
-(`opCall`, `getCall`, `setCall`); `TempExpr` stands for an operand that lowering evaluates once.
+and turns each use into a `MemberCallExpr` on an already checked receiver, which the checker keeps
+in its note of the syntax node; `TempExpr` stands for an operand that lowering evaluates once.
 A bare `CallExpr` resolves to a `CallTarget` (`CallDirect`, `CallBuiltin`,
-closures, `CallOperator`) in [Ast.kit](../compiler/syntax/Ast.kit). Lowering does not read the syntax tree:
+closures, `CallOperator`) in [Notes.kit](../compiler/sema/Notes.kit). Lowering does not read the syntax tree:
 [LowerTyped.kit](../compiler/lowering/LowerTyped.kit) dispatches the typed nodes
-([design](design/typed-tree.md)). What the checker finds about an expression is in `prog.notes`
-([Notes.kit](../compiler/sema/Notes.kit)), by node id, not on the node. Each checker class builds the nodes of the
+([design](design/typed-tree.md)). The syntax tree is not written to after parsing: what the checker finds about a
+node is in `prog.notes` ([Notes.kit](../compiler/sema/Notes.kit)), by node id (`notes.of(e)` for any expression,
+`notes.name(e)`, `notes.call(e)`, ... for one kind). Read a class's members and constructor parameters through
+`notes.klass(decl)`, which includes those the compiler adds. Each checker class builds the nodes of the
 constructs it resolves (`typedName`, `typedCall`, ...; `BodyChecker.typedOf` dispatches and applies conversions).
 Build only when `checker.building`, at the end of the check, when every operand has been checked and converted. A
 later change to a checked expression (a different type, say) has to drop its node.

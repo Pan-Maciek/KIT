@@ -4,6 +4,8 @@ import kit.core.*
 import kit.collection.*
 
 internal class TypedLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
+    private val notes: Notes get() = lowerer.prog.notes
+
     // Evaluates `e` into `dstIn`, or for its effects only when `dstIn` is empty.
     fun gen(e: TExpr, dstIn: String) {
         val previous = out.enterLoc(e.loc)
@@ -273,15 +275,15 @@ internal class TypedLowering(private val lowerer: FnLowerer, private val out: Fn
         }
         val tuple = lower(s.init)
         for (n in s.names) {
-            val sym = n.sym ?: continue
+            val sym = notes.destructured(n).sym ?: continue
             val r = lowerer.varReg(sym)
             if (sym.boxed) {
                 val v = out.temp(sym.type)
-                lowerer.places.emitFieldLoad(v, tuple, n.prop!!)
+                lowerer.places.emitFieldLoad(v, tuple, notes.destructured(n).prop!!)
                 lowerer.places.emitCellNew(r, sym.type)
                 lowerer.places.emitCellStore(r, sym.type, v)
             } else {
-                lowerer.places.emitFieldLoad(r, tuple, n.prop!!)
+                lowerer.places.emitFieldLoad(r, tuple, notes.destructured(n).prop!!)
             }
         }
     }

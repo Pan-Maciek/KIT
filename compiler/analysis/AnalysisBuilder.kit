@@ -280,9 +280,9 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         }
         for (g in file.globals) {
             visibility(g.loc, g.visibility)
-            inferred(g.loc, g.typeNode, g.sym?.type, g.init)
+            inferred(g.loc, g.typeNode, notes.global(g).sym?.type, g.init)
             variable(AnalysisSymKind.Global, simpleAnalysisName(g.name), file.pkg, g.loc, g.startLoc.merge(g.endLoc),
-                typeText(g.typeNode, g.sym?.type), !g.isVal)
+                typeText(g.typeNode, notes.global(g).sym?.type), !g.isVal)
             expr(g.init, g.name)
         }
         for (f in file.funs) function(f, file.pkg, false)
@@ -312,7 +312,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         val outer = scope
         scope = f.startLoc.merge(f.endLoc)
         visibility(f.loc, f.visibility)
-        typed(f.loc, f.sym?.ret)
+        typed(f.loc, notes.function(f).sym?.ret)
         val info = ArrayList<SigParamInfo>()
         val tp = typeParams(f.typeParams, owner)
         // Context parameters take no written argument, so they are not among the signature's.
@@ -320,7 +320,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         for (i in 0..<f.params.size()) {
             val p = f.params[i]
             val text = typeText(p.typeNode, null)
-            val fn = f.sym
+            val fn = notes.function(f).sym
             if (fn != null && i < fn.params.size()) typed(p.loc, fn.params[i].type)
             val marker = if (p.scopedLoc != null) "scoped " else ""
             val written = if (text.isEmpty()) p.name else "$marker${p.name}: $text"
@@ -335,9 +335,9 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         val kind = if (f.isConstructor) AnalysisSymKind.ConstructorFun else if (method) AnalysisSymKind.Method
                    else AnalysisSymKind.Function
         val prefix = if (f.isConstructor) "constructor " else if (f.isOperator) "operator " else ""
-        val type = typeText(f.retType, f.sym?.ret)
+        val type = typeText(f.retType, notes.function(f).sym?.ret)
         val errors = typeText(f.retType?.errors, null)
-        val fail = if (errors.isEmpty()) functionErrors(program.types, f.sym) else errors
+        val fail = if (errors.isEmpty()) functionErrors(program.types, notes.function(f).sym) else errors
         val ret = if (fail.isEmpty()) type else "$fail!$type"
         val generic = if (tp.isEmpty()) "" else "$tp "
         val head = if (context.isEmpty()) "" else "context(${joinToString(context, ", ")}) "
@@ -385,14 +385,14 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         val info = ArrayList<SigParamInfo>()
         val tp = typeParams(c.typeParams, c.name)
         val params = ArrayList<String>()
-        for (p in c.params) {
+        for (p in notes.klass(c).params()) {
             val property = p.kind != CtorParamKind.Plain
             val mutable = p.kind == CtorParamKind.Var
             val prefix = if (!property) "" else if (mutable) "var " else "val "
             val text = fmt.typeText(p.typeNode)
             info.add(SigParamInfo(p.name, text))
             visibility(p.loc, p.visibility)
-            val cls = c.sym
+            val cls = notes.klass(c).sym
             if (cls != null) {
                 val ctor = cls.ctor
                 val i = params.size()
@@ -409,7 +409,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         if (backing != null) sig = "$sig : ${fmt.typeText(backing)}"
         define(kind, name, pkg, c.loc, scope, sig, name, "", false)
         if (!c.hasConstructorFuns && !c.isTrait && !c.isObject) signature(c.loc, info)
-        for (p in c.params) expr(p.defaultValue, c.name)
+        for (p in notes.klass(c).params()) expr(p.defaultValue, c.name)
         for (e in c.enumEntries) {
             define(AnalysisSymKind.EnumMember, e.name, c.name, e.loc, syntax?.entryRange(e) ?: e.loc,
                 "$name.${e.name}", name, "", false)
@@ -419,13 +419,13 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             call(e.loc, e.loc, e.loc, null)
             expressions(e.args, c.name)
         }
-        for (m in c.members) {
+        for (m in notes.klass(c).members()) {
             when (m) {
                 is PropertyMember -> if (!m.prop.isDelegateField) property(c, m.prop)
                 is MethodMember -> if (!m.method.isAccessor) function(m.method, c.name, true)
             }
         }
-        val cls = c.sym
+        val cls = notes.klass(c).sym
         if (cls != null) hierarchy(cls, scope)
         scope = outer
     }
@@ -434,7 +434,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         val range = syntax?.classRange(c) ?: c.startLoc.merge(c.rbrace)
         visibility(c.loc, c.visibility)
         val kw = if (decl.kind == EnumKind.Flags) "enum flags" else "enum"
-        val backing = typeText(decl.backing, c.sym?.numeric?.backing)
+        val backing = typeText(decl.backing, notes.klass(c).sym?.numeric?.backing)
         val suffix = if (backing.isEmpty()) "" else " : $backing"
         define(AnalysisSymKind.Enum, name, pkg, c.loc, range, "$kw $name$suffix", name, "", false)
         for (e in decl.entries) {
@@ -444,14 +444,14 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         }
         val outer = scope
         scope = range
-        for (m in c.members) {
+        for (m in notes.klass(c).members()) {
             if (m is MethodMember && !m.method.isSynthetic) function(m.method, c.name, true)
         }
         scope = outer
     }
 
     private fun property(c: ClassDecl, p: PropertyDecl) {
-        val sym = c.sym
+        val sym = notes.klass(c).sym
         val prop = if (sym == null) null else sym.propNamed(p.name)
         visibility(p.loc, p.visibility)
         typed(p.loc, prop?.type)
@@ -696,7 +696,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                     val target = propLocation(col.fieldOf(f))
                     if (f.value == null) index.shorthand[f.nameLoc] = target
                     ref(f.nameLoc, target, false)
-                    expr(f.expr ?: f.value, owner)
+                    expr(notes.fieldInit(f).expr ?: f.value, owner)
                 }
             }
             is InvokeExpr -> {

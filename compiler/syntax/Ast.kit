@@ -139,17 +139,17 @@ struct ArgName {
     constructor fun new(text: String, loc: Span): ArgName = ArgName { text = text, loc = loc }
 }
 
-private var gExprCount = 0
+private var gNodeCount = 0
 
-private fun newExprId(): Int {
-    gExprCount += 1
-    return gExprCount
+private fun newNodeId(): Int {
+    gNodeCount += 1
+    return gNodeCount
 }
 
 // What an expression node carries beyond its own parts: its identity, by which the checker records what it finds
 // (sema/Notes.kit), and what its place in an argument list adds, written by the parser.
 class ExprInfo {
-    val id: Int = newExprId()
+    val id: Int = newNodeId()
     var argumentName: ArgName? = null
     var refMarker: SourceLoc? = null
 }
@@ -212,8 +212,8 @@ class NullLitExpr(val loc: SourceLoc) : Expr {
 }
 
 // A string with templates. `parts` are the literal chunks and embedded
-// expressions in order; Sema stores the String expression that converts and
-// joins them in `desugared`.
+// expressions in order; the checker makes the String expression that converts and
+// joins them.
 class TemplateExpr(val loc: SourceLoc, val parts: ArrayList<Expr>) : Expr {
     val exprInfo: ExprInfo = ExprInfo()
     var endLoc: SourceLoc = loc  // the closing quotes
@@ -221,16 +221,10 @@ class TemplateExpr(val loc: SourceLoc, val parts: ArrayList<Expr>) : Expr {
 
 class ThisExpr(val loc: SourceLoc) : Expr {
     val exprInfo: ExprInfo = ExprInfo()
-    var sym: VarSym? = null
 }
 
 class NameExpr(val loc: SourceLoc, val name: Symbol) : Expr {
     val exprInfo: ExprInfo = ExprInfo()
-    var sym: VarSym? = null
-    var prop: PropSym? = null
-    var global: GlobalSym? = null
-    var objectRef: ClassSym? = null  // the name of an `object`: its instance
-    var scopedUseAllowed = false  // of a `scoped` parameter: passed on to another one
 }
 
 class UnaryExpr(val loc: SourceLoc, val op: UnaryOp, val operand: Expr) : Expr {
@@ -250,8 +244,6 @@ class ChainExpr(
     val opLocs: ArrayList<SourceLoc>
 ) : Expr {
     val exprInfo: ExprInfo = ExprInfo()
-    // By link; a link without `compareTo` has none. The call's receiver and argument are temps.
-    val calls = ArrayList<MemberCallExpr?>()
 }
 
 class IncDecExpr(
@@ -263,14 +255,6 @@ class IncDecExpr(
     val exprInfo: ExprInfo = ExprInfo()
 }
 
-private fun withContext(context: ArrayList<Expr>?, args: ArrayList<Expr>): ArrayList<Expr> {
-    if (context == null) return args
-    val out = ArrayList<Expr>()
-    out.addAll(context)
-    out.addAll(args)
-    return out
-}
-
 class CallExpr(
     val loc: SourceLoc,
     val callee: Symbol,
@@ -278,67 +262,8 @@ class CallExpr(
     val args: ArrayList<Expr>
 ) : Expr {
     val exprInfo: ExprInfo = ExprInfo()
-    internal val site = TCallSite()
-    // What the checker resolved `callee` to; null until then, and after an error.
-    var target: CallTarget? = null
     var trailingLambda = false  // the last argument is a `{ ... }` written after the `(...)`
-    // The providers the checker chose for the callee's context parameters, which come before `args`.
-    var contextArgs: ArrayList<Expr>? = null
-    fun allArgs(): ArrayList<Expr> = withContext(contextArgs, args)
-
-    // The built-in this call is, or `Builtin.None`.
-    fun builtinKind(): Builtin {
-        val t = target
-        return if (t is CallBuiltin) t.kind else Builtin.None
-    }
 }
-
-// What a `CallExpr` calls. Exactly one case holds, so lowering takes it by `when`.
-sealed trait CallTarget
-
-// A declared function or method; `implicitThis`: a method of the enclosing class, called on `this`.
-class CallDirect(val fn: FunSym, val implicitThis: Boolean) : CallTarget
-
-// `println`, the array constructors, `hashOf`, ...; the checker fills in what its kind needs.
-class CallBuiltin(val kind: Builtin) : CallTarget {
-    var hashFn: FunSym? = null  // `hashOf`: the `hashCode` of the argument's class, if it has one
-}
-
-// A call of a value of function type `type`: a local, a property of the enclosing class, or a global.
-class CallLocalClosure(val type: SemType, val local: VarSym) : CallTarget
-class CallPropClosure(val type: SemType, val prop: PropSym) : CallTarget
-class CallGlobalClosure(val type: SemType, val global: GlobalSym) : CallTarget
-
-// `x(args)` where `x` has `operator fun invoke`: lowered as this call.
-class CallOperator(val opCall: MemberCallExpr) : CallTarget
-
-// What a `MemberCallExpr` calls. Exactly one case holds, so lowering takes it by `when`.
-sealed trait MemberCallTarget
-
-// A declared method; `dispatchOwner` is the class the call dispatches through.
-class MemberMethod(val fn: FunSym, val dispatchOwner: ClassSym) : MemberCallTarget
-
-// A `constructor fun` called on a type name.
-class MemberStatic(val fn: FunSym) : MemberCallTarget
-
-// A property of function type called directly.
-class MemberPropClosure(val prop: PropSym, val type: SemType) : MemberCallTarget
-
-// `f.invoke(args)` where `f` has a function type.
-class MemberClosureInvoke(val type: SemType) : MemberCallTarget
-
-// A built-in method.
-class MemberBuiltin(val kind: Builtin) : MemberCallTarget
-
-// `a.f(args)` where `f` is a property with `operator fun invoke`.
-class MemberOperator(val opCall: MemberCallExpr) : MemberCallTarget
-
-// `pkg.fn(...)` / `pkg.Class(...)`: the receiver is a package; checked and lowered as this call.
-class MemberQualified(val call: CallExpr) : MemberCallTarget
-
-// `ImmutableArray.copyOf(...)` / `copyConcat(...)` and an unresolved static receiver: the receiver is a type
-// and is never checked or lowered as a value.
-class MemberTypeOnly() : MemberCallTarget
 
 class LambdaParam(val loc: SourceLoc, val name: String, val typeNode: TypeNode?)
 
@@ -349,13 +274,6 @@ class LambdaExpr(
     val body: BlockExpr
 ) : Expr {
     val exprInfo: ExprInfo = ExprInfo()
-    val paramSyms = ArrayList<VarSym>()
-    val captures = ArrayList<VarSym>()
-    var scopedCapture = ""  // a captured variable of a scoped class
-    var nonEscaping = false  // the argument of a `scoped` parameter
-    var inPlace = false  // its body is part of the function around it, not a closure
-    // The body has a `return`, which leaves the lambda: such a lambda cannot be lowered in place.
-    var hasReturn = false
 }
 
 class InvokeExpr(
@@ -375,31 +293,10 @@ class MemberCallExpr(
     val typeArgs: ArrayList<TypeNode>,
     val args: ArrayList<Expr>,
     val infix: Boolean,
-    var safe: Boolean
+    val safe: Boolean
 ) : Expr {
     val exprInfo: ExprInfo = ExprInfo()
-    // `arena.scope { }`: the variable that holds the arena for the constructions in the braces.
-    var arenaVar: VarSym? = null
-    // Unset before resolution, on failure, or when a Nothing operand prevents dispatch.
-    var target: MemberCallTarget? = null
-    // The receiver was checked before this call was made (an operator).
-    var receiverChecked = false
     var trailingLambda = false
-    var contextArgs: ArrayList<Expr>? = null  // see `CallExpr.contextArgs`
-    internal val site = TCallSite()
-    fun allArgs(): ArrayList<Expr> = withContext(contextArgs, args)
-
-    // The built-in this call is, or `Builtin.None`.
-    fun builtinKind(): Builtin {
-        val t = target
-        return if (t is MemberBuiltin) t.kind else Builtin.None
-    }
-
-    // The declared method this call is, or null.
-    fun methodFn(): FunSym? {
-        val t = target
-        return if (t is MemberMethod) t.fn else null
-    }
 }
 
 class MemberExpr(
@@ -407,14 +304,9 @@ class MemberExpr(
     val receiver: Expr,
     val name: Symbol,
     val nameLoc: SourceLoc,
-    var safe: Boolean
+    val safe: Boolean
 ) : Expr {
     val exprInfo: ExprInfo = ExprInfo()
-    var prop: PropSym? = null
-    var enumRef: EnumRef? = null  // `E.entry` or `E.entries`
-    var numericRef: NumericEntryRef? = null  // `E.entry` of a numeric enum
-    // The receiver was checked before this access was made.
-    var receiverChecked = false
 }
 
 // `Box<Int>` in front of `.name(...)`: the type a `constructor fun` is called on. Only the receiver of a
@@ -424,11 +316,9 @@ class TypeRefExpr(val loc: SourceLoc, val typeNode: TypeNode) : Expr {
 }
 
 // One `name = value` of an object literal; `value` is null for the shorthand `{ name }`, which reads the local
-// or parameter `name`. The checker gives `prop` (the field) and `expr` (the value: `value`, or the NameExpr it
-// made for the shorthand).
+// or parameter `name`.
 class FieldInit(val name: String, val nameLoc: SourceLoc, val value: Expr?) {
-    var prop: PropSym? = null
-    var expr: Expr? = null
+    val id: Int = newNodeId()
 }
 
 // How an object literal makes its `private inline val` field with `new.inline`.
@@ -450,23 +340,11 @@ class ObjectLitExpr(
     val fields: ArrayList<FieldInit>
 ) : Expr {
     val exprInfo: ExprInfo = ExprInfo()
-    // The class (or struct) it makes: an instance for a generic one.
-    var cls: ClassSym? = null
     var lbrace: SourceLoc = Span.empty()
     var rbrace: SourceLoc = Span.empty()
-    // The fields not written that run an initializer (their own, then those of the traits), in the order the
-    // initializers run; `defaultProps[i]` is the class's field and `defaultInits[i]` the initializer's expression.
-    val defaultProps = ArrayList<PropSym>()
-    val defaultInits = ArrayList<Expr>()
-    // The `private inline val` field, which is made with `new.inline`, and how.
-    var inlineField: FieldInit? = null
-    var inlineKind: InlineInit = InlineInit.None
-    // The operands of the inline field's initializer, in the order they are evaluated: `n`; `n`; `src, from, len`;
-    // `a, b`. A source that is another object's inline array is the MemberExpr of that field.
-    val inlineArgs = ArrayList<Expr>()
 }
 
-// `(a, b)` or `(x = a, y = b)`. The checker stores the constructor call in `desugared`.
+// `(a, b)` or `(x = a, y = b)`. The checker makes the constructor call it stands for.
 class TupleExpr(
     val loc: SourceLoc,
     val names: ArrayList<String>,   // empty: unnamed
@@ -487,11 +365,6 @@ class TempExpr(val loc: SourceLoc, val source: TempExpr?) : Expr {
 // assignment reads and writes: both calls then use temps, which `receiverTemp` and `indexTemps` hold.
 class IndexExpr(val loc: SourceLoc, val target: Expr, val args: ArrayList<Expr>) : Expr {
     val exprInfo: ExprInfo = ExprInfo()
-    var getCall: MemberCallExpr? = null
-    var setCall: MemberCallExpr? = null
-    var receiverTemp: TempExpr? = null
-    val indexTemps = ArrayList<TempExpr>()
-    var valueTemp: TempExpr? = null
 }
 
 class NotNullExpr(val loc: SourceLoc, val operand: Expr) : Expr {
@@ -518,7 +391,6 @@ class IsExpr(
     val negated: Boolean
 ) : Expr {
     val exprInfo: ExprInfo = ExprInfo()
-    var targetType: SemType? = null
 }
 
 class CastExpr(
@@ -614,15 +486,14 @@ class VarDeclStmt(
     val typeNode: TypeNode?,
     val init: Expr
 ) : Stmt {
-    var sym: VarSym? = null
+    val id: Int = newNodeId()
     var isRef = false  // `ref var p = place`
     var isUsing = false  // `using val`: provides context arguments
     var startLoc: SourceLoc = loc  // the `ref`, `val` or `var`; `loc` is the name
 }
 
 class DestructureName(val name: String, val loc: SourceLoc) {
-    var sym: VarSym? = null   // null: `_`
-    var prop: PropSym? = null
+    val id: Int = newNodeId()
 }
 
 // `val (a, b) = init`.
@@ -639,7 +510,7 @@ class AssignStmt(
     val target: Expr,
     val value: Expr
 ) : Stmt {
-    internal var node: TStmt? = null
+    val id: Int = newNodeId()
 }
 
 class WhileStmt(val loc: SourceLoc, val cond: Expr, val body: Expr) : Stmt
@@ -652,7 +523,7 @@ class ForStmt(
     val iterable: Expr,
     val body: Expr
 ) : Stmt {
-    internal var node: TStmt? = null
+    val id: Int = newNodeId()
 }
 
 // --- Declarations ---
@@ -685,10 +556,10 @@ class FunDecl(
     val isFinal: Boolean,
     val bindingName: String
 ) {
+    val id: Int = newNodeId()
     var bindingKind: BindingKind = BindingKind.Native
     // Part of the instantiation-cache keys; consistent with identity equality.
     override fun hashCode(): ULong = loc.hashCode()
-    var sym: FunSym? = null
     var isOperator = false
     var isTest = false
     // How many of the leading `params` were written in `context(...)`.
@@ -713,7 +584,7 @@ class GlobalDecl(
     val typeNode: TypeNode?,
     val init: Expr
 ) {
-    var sym: GlobalSym? = null
+    val id: Int = newNodeId()
     var startLoc: SourceLoc = loc
     var endLoc: SourceLoc = loc
 }
@@ -752,6 +623,7 @@ class PropertyDecl(
     val typeNode: TypeNode?,
     val init: Expr?   // null: `lateinit`, computed or (in a trait) abstract
 ) {
+    val id: Int = newNodeId()
     var isLateinit = false
     var isUsing = false
     // `get() = ...` and `set(v) { ... }`: the accessor methods `get$name` and `set$name`, which the parser also
@@ -773,9 +645,6 @@ class PropertyDecl(
     var startLoc: SourceLoc = loc
     var endLoc: SourceLoc = loc
     var delegateInit: Expr? = null  // the `e` of `by e`
-    // The checker's local that stands for this field's initial value in the initializers of the fields declared
-    // after it (a field is only read as a plain value while its object is constructed).
-    var valueSym: VarSym? = null
 }
 
 // A declaration in a class body.
@@ -824,6 +693,7 @@ class ClassDecl(
     val enumEntries: ArrayList<EnumEntryDecl>,
     val members: ArrayList<ClassMember>
 ) {
+    val id: Int = newNodeId()
     val isEnum: Boolean get() = kind == ClassKind.EnumClass
     val isError: Boolean get() = kind == ClassKind.ErrorClass || kind == ClassKind.ErrorObject
     val isErrorObject: Boolean get() = kind == ClassKind.ErrorObject
@@ -835,7 +705,6 @@ class ClassDecl(
     val explicitLayout: Boolean get() = layout == StructLayoutKind.Explicit
     // Part of the instantiation-cache keys; consistent with identity equality.
     override fun hashCode(): ULong = loc.hashCode()
-    var sym: ClassSym? = null
     var tuple: TupleShape? = null  // the hidden class of a tuple shape
     var numeric: NumericEnumDecl? = null
     var isPacked = false

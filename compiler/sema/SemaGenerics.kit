@@ -7,6 +7,8 @@ private val kMaxInstDepth = 64
 // of type arguments.
 
 class Instantiation(val checker: Checker, private val instances: InstanceTable) {
+    private val notes: Notes get() = checker.prog.notes
+
     private val prog: Program = checker.prog
     private val tc: TypeContext = checker.prog.types
     // What an instance made now still needs: set as Checker's passes go.
@@ -94,7 +96,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
             if (mentionsWidth(a) && !checkTypeArgValid(a, useLoc)) return null
             if (!checkUnscopedArg(a, useLoc)) return null
         }
-        val def = tpl.sym!!
+        val def = notes.klass(tpl).sym!!
         val key: ClassInstKey = (tpl, args)
         val cached = instances.classCache[key]
         if (cached != null) return cached
@@ -162,7 +164,7 @@ class Instantiation(val checker: Checker, private val instances: InstanceTable) 
             instances.nestsTooDeeply(checker.diags, useLoc, tpl.name)
             return null
         }
-        val def = tpl.sym
+        val def = notes.function(tpl).sym
         if (def == null) return null
 
         val env = copyTypeEnv(owner)

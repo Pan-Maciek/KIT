@@ -3,7 +3,7 @@ import kit.core.*
 
 internal fun isPlainIntLit(e: Expr): Boolean = e is IntLitExpr && !e.longSuffix
 
-internal fun localOf(e: Expr): VarSym? = if (e is NameExpr) e.sym else null
+internal fun localOf(notes: Notes, e: Expr): VarSym? = if (e is NameExpr) notes.name(e).sym else null
 
 // Expressions: literals, operators, indexing, null handling, type tests and
 // ranges.
@@ -192,7 +192,7 @@ class ExprChecker(val body: BodyChecker) {
             }
             val link = BinaryExpr(e.opLocs[i], op, a, b)
             if (body.binaryRules.resultType(link, notes.of(a).type, notes.of(b).type).isError()) failed = true
-            e.calls.add(null)
+            notes.chain(e).calls.add(null)
         }
         if (failed) notes.of(e).type = tc.errorT
         else if (notes.of(e.operands[0]).type.isNothing() || notes.of(e.operands[1]).type.isNothing()) notes.of(e).type = tc.nothingT
@@ -231,7 +231,7 @@ class ExprChecker(val body: BodyChecker) {
         }
         if (body.operators.has(tt, "get")) {
             val call = body.operators.call(x.loc, x.target, "get", x.args, expected, "indexing")
-            x.getCall = call
+            notes.index(x).getCall = call
             notes.of(x).mutates = notes.of(call).mutates
             return notes.of(call).type
         }
@@ -254,7 +254,7 @@ class ExprChecker(val body: BodyChecker) {
         if (t.isError()) return tc.errorT
         if (t.isNothing()) return tc.nothingT
         if (t.isKind(SemTypeKind.Null)) return tc.nothingT
-        val v = localOf(e.operand)
+        val v = localOf(notes, e.operand)
         if (v != null) checker.relations.narrowNonNull(scopes.fnState().facts, v)
         return tc.nonNull(t)
     }
@@ -274,7 +274,7 @@ class ExprChecker(val body: BodyChecker) {
         notes.of(e).mutates = notes.of(e.lhs).mutates || notes.of(e.rhs).mutates
         if (rt.isNothing()) {
             scopes.fnState().facts = afterLhs
-            val v = localOf(e.lhs)
+            val v = localOf(notes, e.lhs)
             if (v != null) checker.relations.narrowNonNull(scopes.fnState().facts, v)
         } else {
             scopes.fnState().facts = checker.relations.intersectFacts(afterLhs, scopes.fnState().facts)
@@ -289,7 +289,7 @@ class ExprChecker(val body: BodyChecker) {
     private fun checkBoxOperand(operand: Expr): SemType = boxOperand(operand, body.checkExpr(operand))
 
     private fun boxOperand(operand: Expr, t: SemType): SemType {
-        val v = localOf(operand)
+        val v = localOf(notes, operand)
         if (t.nullable || v == null || !checker.relations.boxes(t, v.type)) return t
         notes.of(operand).type = v.type
         notes.of(operand).node = null  // built from the narrowed type
@@ -341,7 +341,7 @@ class ExprChecker(val body: BodyChecker) {
         val ot = checkBoxOperand(e.operand)
         notes.of(e).mutates = notes.of(e.operand).mutates
         val tt = checker.typeRes.resolveTestType(e.target, ot)
-        e.targetType = tt
+        notes.isTest(e).targetType = tt
         val p = checkTypeTest("is", e.loc, e.target.loc, ot, tt)
         if (p != null) return p
         return tc.boolT
@@ -353,7 +353,7 @@ class ExprChecker(val body: BodyChecker) {
         val st = body.checkExpr(e.operand)
         notes.of(e).mutates = notes.of(e.operand).mutates
         var ot = st
-        val v0 = localOf(e.operand)
+        val v0 = localOf(notes, e.operand)
         if (v0 != null && !st.nullable && checker.relations.boxes(st, v0.type)) ot = v0.type
         val tt = checker.typeRes.resolveTestType(e.target, ot)
         checker.analysis?.castTarget(e, tt)
@@ -370,7 +370,7 @@ class ExprChecker(val body: BodyChecker) {
             return tc.errorT
         }
         if (!e.safe && !tt.nullable) {
-            val v = localOf(e.operand)
+            val v = localOf(notes, e.operand)
             if (v != null) checker.relations.narrowFact(scopes.fnState().facts, v, tt)
         }
         val result = if (e.safe) tc.nullable(tt) else tt
@@ -473,7 +473,7 @@ class ExprChecker(val body: BodyChecker) {
 
     private fun buildTuple(e: TupleExpr, c: ClassSym) {
         val call = CallExpr(e.loc, SymbolTable.intern(c.decl.name), ArrayList<TypeNode>(), e.elems)
-        call.target = CallDirect(c.ctor!!, false)
+        notes.call(call).target = CallDirect(c.ctor!!, false)
         notes.of(call).type = c.type
         notes.of(call).mutates = notes.of(e).mutates
         notes.of(e).desugared = call
@@ -601,7 +601,7 @@ class ExprChecker(val body: BodyChecker) {
             if (notes.of(p).mutates) mutates = true
         }
         val call = CallExpr(parts[0].loc, SymbolTable.intern("concatStrings"), ArrayList<TypeNode>(), args)
-        call.target = CallDirect(fn, false)
+        notes.call(call).target = CallDirect(fn, false)
         notes.of(call).type = tc.stringT
         notes.of(call).mutates = mutates
         return call
@@ -656,7 +656,7 @@ class ExprChecker(val body: BodyChecker) {
         val args = ArrayList<Expr>()
         args.add(p)
         val call = CallExpr(p.loc, SymbolTable.intern("stringOf"), ArrayList<TypeNode>(), args)
-        call.target = CallDirect(fn, false)
+        notes.call(call).target = CallDirect(fn, false)
         notes.of(call).type = tc.stringT
         notes.of(call).mutates = notes.of(p).mutates
         return call
@@ -673,7 +673,7 @@ class ExprChecker(val body: BodyChecker) {
         val nullable = notes.of(p).type.nullable
         val call = MemberCallExpr(p.loc, p, SymbolTable.intern("toString"), p.loc, ArrayList<TypeNode>(), ArrayList<Expr>(), false,
             nullable)
-        call.target = MemberMethod(fn, c)
+        notes.memberCall(call).target = MemberMethod(fn, c)
         return safeString(call, nullable, true)
     }
 
@@ -692,14 +692,14 @@ class ExprChecker(val body: BodyChecker) {
 
     // `obj[i, ...]`: an array element, or the `get` of an object. A compound assignment to one also stores.
     internal fun typedIndex(x: IndexExpr): TExpr {
-        val get = x.getCall
-        val set = x.setCall
-        val receiverTemp = x.receiverTemp
+        val get = notes.index(x).getCall
+        val set = notes.index(x).setCall
+        val receiverTemp = notes.index(x).receiverTemp
         if (receiverTemp != null) {
             val getCall: TExpr? = if (get == null) null else body.typedOf(get)
             val setCall: TExpr? = if (set == null) null else body.typedOf(set)
-            return TObjectIndex(x.loc, notes.of(x).type, body.typedOf(x.target), receiverTemp, body.typedArgs(x.args), x.indexTemps,
-                x.valueTemp, getCall, setCall, notes.of(x).mutates)
+            return TObjectIndex(x.loc, notes.of(x).type, body.typedOf(x.target), receiverTemp, body.typedArgs(x.args), notes.index(x).indexTemps,
+                notes.index(x).valueTemp, getCall, setCall, notes.of(x).mutates)
         }
         if (get != null) return body.typedOf(get)
         // (A plain `a[i] = v` through `set` is not read as a value.)

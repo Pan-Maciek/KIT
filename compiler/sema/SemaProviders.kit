@@ -59,10 +59,10 @@ class ProviderResolver(val body: BodyChecker) {
             val name = if (local != null) local.name else prop!!.name
             val n = NameExpr(loc, SymbolTable.intern(name))
             notes.of(n).type = type
-            if (local != null) n.sym = local
+            if (local != null) notes.name(n).sym = local
             else {
                 scopes.captureThis()
-                n.prop = prop
+                notes.name(n).prop = prop
                 body.noteInlineRef(n, prop!!)
             }
             out.add(n)

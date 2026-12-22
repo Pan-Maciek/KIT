@@ -6,6 +6,8 @@ import kit.collection.*
 import kit.core.*
 
 class PackageResolver(val checker: Checker) {
+    private val notes: Notes get() = checker.prog.notes
+
     private val prog: Program = checker.prog
 
     fun checkTopAccess(declFile: Int, visibility: DeclVisibility, name: String, loc: SourceLoc) {
@@ -46,9 +48,9 @@ class PackageResolver(val checker: Checker) {
         for (a in prog.file.aliases) noteDecl(a.name, a.loc, a.visibility)
         for (c in prog.file.classes) {
             noteDecl(c.name, c.loc, c.visibility)
-            for (p in c.params) if (p.visibility == DeclVisibility.Internal)
+            for (p in notes.klass(c).params()) if (p.visibility == DeclVisibility.Internal)
                 checker.packageScope.internalMembers.add((c.name, p.name))
-            for (mb in c.members) {
+            for (mb in notes.klass(c).members()) {
                 val pd = (mb as? PropertyMember)?.prop
                 if (pd != null && pd.visibility == DeclVisibility.Internal)
                     checker.packageScope.internalMembers.add((c.name, pd.name))

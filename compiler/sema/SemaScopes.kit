@@ -5,7 +5,7 @@ import kit.collection.*
 
 import kit.core.*
 
-class BodyScopes(private val reporter: ErrorReporter) {
+class BodyScopes(private val reporter: ErrorReporter, private val notes: Notes) {
     private var cur: FnState? = null  // null outside function bodies and initializers
 
     // Makes `st` the state being checked; returns the one to `leave` to.
@@ -84,14 +84,14 @@ class BodyScopes(private val reporter: ErrorReporter) {
             val lam = s.lambda
             if (lam != null) {
                 var seen = false
-                for (c in lam.captures) {
+                for (c in notes.lambda(lam).captures) {
                     if (c === v) {
                         seen = true
                         break
                     }
                 }
                 if (!seen) {
-                    lam.captures.add(v)
+                    notes.lambda(lam).captures.add(v)
                     if (v.isScopedParam)
                         reporter.error(v.loc, "a lambda cannot capture the 'scoped' parameter '${v.name}'")
                     else if (v.type.isRegionRef() && !v.isVal) {
@@ -99,7 +99,7 @@ class BodyScopes(private val reporter: ErrorReporter) {
                         reporter.error(v.loc, "a lambda cannot capture the 'var' '${v.name}' $what")
                     }
                     else if (v.type.isRegionRef() || v.name == kArenaVar) {
-                        lam.scopedCapture = v.name
+                        notes.lambda(lam).scopedCapture = v.name
                         scopedLambdas.add(lam)
                     } else if (v.type.isScoped())
                         reporter.error(v.loc, "a lambda cannot capture the scoped '${v.name}'")

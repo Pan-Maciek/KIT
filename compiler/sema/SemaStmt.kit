@@ -49,7 +49,7 @@ class StmtChecker(val body: BodyChecker) {
         val retLam = st.lambda
         if (retLam != null) {
             st.hadExplicitReturn = true
-            retLam.hasReturn = true
+            notes.lambda(retLam).hasReturn = true
             val rv = r.value
             val exp = st.expectedRet
             if (exp != null) {
@@ -152,7 +152,7 @@ class StmtChecker(val body: BodyChecker) {
         }
         val sym = checker.newVar(v.name, varType, v.isVal, v.loc)
         if (v.isRef && !varType.isError()) {
-            val packed = packedFieldOf(v.init)
+            val packed = packedFieldOf(notes, v.init)
             if (packed != null) checker.error(startOf(v.init), "cannot take a ref to packed field '${packed.name}'")
             else if (!varType.isStruct()) checker.error(v.loc, "'ref var' needs a struct, not ${varType.name()}")
             else if (!body.assign.isMutablePlace(v.init) ||
@@ -161,7 +161,7 @@ class StmtChecker(val body: BodyChecker) {
                 "a 'var', a 'var' property, an Array element or a byte view")
             else sym.isRef = true
         }
-        v.sym = sym
+        notes.varDecl(v).sym = sym
         checker.analysis?.bound(v.loc, sym)
         if (v.isUsing && !varType.isError()) {
             sym.isProvider = true
@@ -219,7 +219,7 @@ class StmtChecker(val body: BodyChecker) {
         val iter = f.iterable
         if (iter is RangeExpr) {
             iteration = over(body.exprs.checkRange(iter, true))
-        } else if (iter is MemberExpr && iter.name.text() == "indices" && !iter.safe &&
+        } else if (iter is MemberExpr && iter.name.text() == "indices" && !notes.member(iter).safe &&
             !body.names.isPackageRef(iter.receiver)) {
             val rt = body.checkExpr(iter.receiver)
             notes.of(iter).mutates = notes.of(iter.receiver).mutates
@@ -229,7 +229,7 @@ class StmtChecker(val body: BodyChecker) {
                 iteration = over(tc.intT)
                 notes.of(iter).type = tc.rangeOf(tc.intT)
             } else {
-                iter.receiverChecked = true
+                notes.member(iter).receiverChecked = true
                 iteration = checkIterableExpr(iter, body.checkExpr(iter))
             }
         } else {
@@ -254,7 +254,7 @@ class StmtChecker(val body: BodyChecker) {
         scopes.fnState().loops.pop()
         scopes.popScope()
         scopes.fnState().facts = entry
-        if (checker.building) f.node = typedFor(f, sym, iteration, indices)
+        if (checker.building) notes.forLoop(f).node = typedFor(f, sym, iteration, indices)
         return elem.isNothing()
     }
 
@@ -306,11 +306,11 @@ class StmtChecker(val body: BodyChecker) {
             var type = tc.errorT
             if (c != null) {
                 val prop = checker.members.findProp(c, c.decl.tuple!!.fields[i])!!
-                n.prop = prop
+                notes.destructured(n).prop = prop
                 type = body.ensureType(prop, n.loc)
             }
             val sym = checker.newVar(n.name, type, s.isVal, n.loc)
-            n.sym = sym
+            notes.destructured(n).sym = sym
             checker.analysis?.bound(n.loc, sym)
             scopes.declareLocal(sym)
         }
@@ -359,7 +359,7 @@ class StmtChecker(val body: BodyChecker) {
                 }
                 if (expParams.size() == 1) {
                     val sym = checker.newVar("it", expParams[0], true, lam.loc)
-                    lam.paramSyms.add(sym)
+                    notes.lambda(lam).paramSyms.add(sym)
                     paramTypes.add(expParams[0])
                     scopes.declareLocal(sym)
                 }
@@ -393,7 +393,7 @@ class StmtChecker(val body: BodyChecker) {
                 }
                 val sym = checker.newVar(lp.name, pt, true, lp.loc)
                 checker.analysis?.bound(lp.loc, sym)
-                lam.paramSyms.add(sym)
+                notes.lambda(lam).paramSyms.add(sym)
                 paramTypes.add(pt)
                 if (lp.name != "_") scopes.declareLocal(sym)
             }
@@ -478,11 +478,11 @@ class StmtChecker(val body: BodyChecker) {
             return TExprStmt(body.typedOf(s.expr))
         }
         if (s is VarDeclStmt)
-            return if (s.isRef) TRefVar(s.loc, s.sym!!, body.typedOf(s.init)) else TVarDecl(s.loc, s.sym!!, body.typedOf(s.init))
+            return if (s.isRef) TRefVar(s.loc, notes.varDecl(s).sym!!, body.typedOf(s.init)) else TVarDecl(s.loc, notes.varDecl(s).sym!!, body.typedOf(s.init))
         if (s is WhileStmt) return TWhile(s.loc, body.typedOf(s.cond), body.typedOf(s.body))
-        if (s is AssignStmt) return s.node!!
+        if (s is AssignStmt) return notes.assignment(s).node!!
         if (s is DestructureStmt) return TDestructure(s.loc, body.typedOf(s.init), s.names)
-        return (s as ForStmt).node!!
+        return notes.forLoop((s as ForStmt)).node!!
     }
 
     internal fun typedLambda(e: LambdaExpr): TLambda {
@@ -493,6 +493,6 @@ class StmtChecker(val body: BodyChecker) {
             errorLast = last is ExprStmt && notes.of(last.expr).isErrorReturn
         }
         val body: TExpr = if (errorLast || irTypeOf((notes.of(e).type as FuncType).ret).isVoid()) typedBlock(e.body) else body.typedOf(e.body)
-        return TLambda(e.loc, notes.of(e).type, e.paramSyms, e.captures, body, e.hasReturn, e, notes.of(e).mutates)
+        return TLambda(e.loc, notes.of(e).type, notes.lambda(e).paramSyms, notes.lambda(e).captures, body, notes.lambda(e).hasReturn, notes.lambda(e), notes.of(e).mutates)
     }
 }

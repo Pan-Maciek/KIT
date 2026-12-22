@@ -1,15 +1,15 @@
 # Two trees: syntax and typed
 
-**Status:** the checker builds the typed tree: each expression's node as it finishes checking it, and the bodies
-and initializers once the program has checked. Lowering and reachability read only that. The builder still makes the
-nodes from annotations the checker puts on the AST. Editor queries no longer read those: the checker records what
-they need in `AnalysisCollector`. The node shapes below are illustrative.
+**Status:** done. The checker builds the typed tree: each expression's node as it finishes checking it, and the bodies
+and initializers once the program has checked. Region inference, lowering and reachability read it. The syntax tree
+is not written to after parsing: what the checker finds out about a node is in `Notes`
+([Notes.kit](../../compiler/sema/Notes.kit)), by node id. The node shapes below are illustrative.
 
 ## Problem
 
-The checker annotates the parser's AST and lowering reads the annotated nodes. So `Expr` carries eight mutable
-fields, and many subclasses add nullable `sym`, `target`, `opCall` or `*Temp` fields that are valid only after
-checking. The checker has to reset some of them when it checks a node, and lowering writes some too. Traits hold no state
+Before this change, the checker annotated the parser's AST and lowering read the annotated nodes. So `Expr` carried eight mutable
+fields, and many subclasses added nullable `sym`, `target`, `opCall` or `*Temp` fields that were valid only after
+checking. The checker had to reset some of them when it checked a node, and lowering wrote some too. Traits hold no state
 ([traits-and-composition.md](traits-and-composition.md)), so this shared state needs a home.
 
 ## Design
@@ -31,7 +31,7 @@ class TCall(val loc: SourceLoc, val type: SemType, val target: FunSym, val args:
 class TBox(val loc: SourceLoc, val type: SemType, val value: TExpr) : TExpr
 ```
 
-| `Expr` field today | In the new design |
+| `Expr` field before | In the typed tree |
 |---|---|
 | `type` | constructor parameter of every typed node |
 | `desugared` | gone: operators become calls, templates become concatenations |
@@ -56,19 +56,17 @@ Each step keeps the fixed point and the tests passing.
    (compound assignment, `compareTo`, `contains`), and `TClosureCall` its `CallTarget`.
 4. **The checker builds the tree (done),** with byte-identical output: `FunSym.typedBody`, `GlobalSym.typedInit` and
    `ClassSym`'s defaults and entry arguments hold what lowering and reachability walk (`buildBodies`).
-5. **Remove the annotations (in progress).**
-   - **Editor features (done),** with identical language server answers. Queries, rename and completion read the
-     `AnalysisIndex`, which `AnalysisBuilder` builds from the written syntax and the checker's record of what each
-     name, member, call, literal and local resolved to
+5. **Remove the annotations (done),** with byte-identical output.
+   - **Editor features:** queries, rename and completion read the `AnalysisIndex`, which `AnalysisBuilder` builds from
+     the written syntax and the checker's record of what each name, member, call, literal and local resolved to
      ([AnalysisCollector](../../compiler/analysis/AnalysisCollector.kit)). It does not use the typed tree: analysis
-     runs on programs with errors, and the tree drops written forms such as type and package receivers. The builder
-     still reads `Expr.type`, and the symbols on declarations.
-   - **First constructs built where they are checked (done):** casts, `throw`, `try`, `if`, `when`, comparisons with
-     an operator function or custom `equals`, `for`, assignments, `.size`, packed constructions, and `println`,
-     `sizeOf`, `alignOf` and `hashOf`. The fields that only carried their resolution to the builder are gone.
-   - **Next:** the other calls, members and object literals, then what is left of the builder. Names, call targets
-     and a few others stay on the syntax tree for as long as the checker reads them back: region inference walks the
-     syntax tree, also in programs with errors, where there are no typed nodes.
+     runs on programs with errors, and the tree drops written forms such as type and package receivers.
+   - **The checker builds the nodes** where it resolves each construct.
+   - **Region inference walks the typed tree.** A program with errors has no typed nodes, so region errors are
+     reported only once it has no other errors.
+   - **The syntax tree is not written to.** Types, symbols, call targets and the rest of the checker's working state
+     are in `Notes`, one record per node, as are the members it gives a class (an object's `toString` and `hashCode`,
+     a numeric enum's field and methods).
 
 What building during checking has to respect:
 
@@ -77,12 +75,12 @@ What building during checking has to respect:
 - A node is stored without the conversion (`unboxed`, `adaptFrom`) that the expression's parent asks for later; the
   wrapper goes on when the parent takes the node. A conversion never changes an expression's children.
 - Region inference runs after every body is checked, and decides which constructions allocate in an arena and which
-  calls pass one. It records that in the call's `TCallSite`, the one part of a node filled in after it is built.
+  calls pass one. It records that in the call's `TCallSite`, the one part of a node filled in after it is built. It also marks the lambdas that capture an arena.
 - A few checks change the type of an already checked name (`is` and `as` take back a struct smart cast, a type name
   used as a receiver). Each must drop the stored node.
 
 `Expr`, `IrInstr` and `SemType` store no fields: each implementor holds one object (`ExprInfo`, `InstrInfo`,
-`TypeCache`) that the trait's properties forward to. `ExprInfo` shrinks as step 5 removes annotations. The compiler stores
+`TypeCache`) that the trait's properties forward to. The compiler stores
 `Exception`'s `cause` and `stackTrace`, and no other trait brings a field.
 
 ## Open questions

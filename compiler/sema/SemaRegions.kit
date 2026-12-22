@@ -28,7 +28,7 @@ internal class Frame(val fn: FunSym?, val lambda: TLambda?, val parent: Frame?, 
     // The frame whose code this is: that of a lambda lowered in place belongs to the one around it.
     fun body(): Frame {
         var s = this
-        while (s.lambda?.syntax?.inPlace == true) s = s.parent!!
+        while (s.lambda?.note?.inPlace == true) s = s.parent!!
         return s
     }
 }
@@ -102,6 +102,8 @@ private class RegionFn(val fn: FunSym, val records: BodyRecords) {
 }
 
 internal class RegionRules(private val checker: Checker, private val scopes: BodyScopes) {
+    private val notes: Notes get() = checker.prog.notes
+
     private val all = BodyRecords()
     private val vars = ArrayList<VarSym>()
     private val fns = ArrayList<RegionFn>()
@@ -648,11 +650,11 @@ internal class RegionRules(private val checker: Checker, private val scopes: Bod
         var s: Frame? = at
         while (s != null && s !== arena.linkBody) {
             val lambda = s.lambda ?: break
-            val lam = lambda.syntax
+            val lam = lambda.note
             if (arena !in lam.captures) {
                 lam.captures.add(arena)
                 lam.scopedCapture = kArenaVar
-                scopes.scopedLambdas.add(lam)
+                scopes.scopedLambdas.add(lam.node)
             }
             s = s.parent
         }

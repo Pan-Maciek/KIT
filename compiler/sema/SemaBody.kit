@@ -44,7 +44,7 @@ class BodyChecker {
             checker,
             prog = checker.prog,
             tc = checker.prog.types,
-            scopes = BodyScopes(checker.context),
+            scopes = BodyScopes(checker.context, checker.prog.notes),
             overloads,
             genericCall = GenericCall(checker, overloads, GenericTypeInference(checker)),
             binaryRules = BinaryOpTypeRules(checker),
@@ -258,7 +258,7 @@ class BodyChecker {
         if (it == null || it.isError()) return
         if (pd.typeNode == null && !checker.decls.checkInlineType(it, startOf(init))) return
         if (init !is CallExpr ||
-            (init.builtinKind() != Builtin.NewArray && init.builtinKind() != Builtin.ArrayInit) ||
+            (notes.call(init).builtinKind() != Builtin.NewArray && notes.call(init).builtinKind() != Builtin.ArrayInit) ||
             (init.callee.text() != "Array" && init.callee.text() != "ImmutableArray")) {
             error(startOf(init), "the initializer of an 'inline' property must be 'Array<T>(n)' or " +
                 "'Array<T>(n) { i -> ... }' (or 'ImmutableArray')")
@@ -275,7 +275,7 @@ class BodyChecker {
         val locals = ArrayList<VarSym>()
         val ctor = c.ctor
         if (ctor != null) locals.addAll(ctor.params)
-        for (m in c.decl.members) {
+        for (m in notes.klass(c.decl).members()) {
             val pd = (m as? PropertyMember ?: continue).prop
             var prop: PropSym? = null
             for (p in c.props) if (p.decl === pd && p.fromTrait == null) prop = p
@@ -301,7 +301,7 @@ class BodyChecker {
                 for (v in locals) if (v.name == pd.name) taken = true
                 if (!taken) {
                     val v = checker.newVar(pd.name, ps.type ?: tc.errorT, true, pd.loc)
-                    pd.valueSym = v
+                    notes.property(pd).valueSym = v
                     locals.add(v)
                 }
             }
@@ -414,11 +414,11 @@ class BodyChecker {
             }
         }
         // A lambda lowered in place is no value, so its result may be a scoped one.
-        if (t.embedsScoped() && !(e is LambdaExpr && e.inPlace))
+        if (t.embedsScoped() && !(e is LambdaExpr && notes.lambda(e).inPlace))
             error(startOf(e), "a scoped value cannot be stored in ${t.name()}")
         checker.analysis?.checked(e, checker.errorChecks.calleeOf(e))
         if (mode != ExprMode.HandledCall &&
-            (e is CallExpr || e is InvokeExpr || (e is MemberCallExpr && e.target !is MemberQualified)))
+            (e is CallExpr || e is InvokeExpr || (e is MemberCallExpr && notes.memberCall(e).target !is MemberQualified)))
             checker.errorChecks.checkHandled(e)
         // (Most constructs build their node as they are checked.)
         if (checker.building && notes.of(e).node == null) buildEarly(e)
@@ -470,7 +470,7 @@ class BodyChecker {
                 tc.errorT
             } else {
                 scopes.captureThis()
-                e.sym = tv
+                notes.self(e).sym = tv
                 tv.type
             }
         }
@@ -596,7 +596,7 @@ class BodyChecker {
     // `e` as it is without that. Everything the node is made of must have been checked by now.
     internal fun buildEarly(e: Expr) {
         // (An inline copy is part of its object literal, and syntax that is rewritten has its node in what it became.)
-        if (notes.of(e).desugared != null || (e is MemberCallExpr && e.target is MemberTypeOnly)) return
+        if (notes.of(e).desugared != null || (e is MemberCallExpr && notes.memberCall(e).target is MemberTypeOnly)) return
         val from = notes.of(e).adaptFrom
         if (from == null) {
             notes.of(e).node = typedOf(e)
@@ -620,7 +620,7 @@ class BodyChecker {
         }
         for (c in prog.classes) {
             if (c.isInstance()) continue
-            if (c.decl.isPacked) for (p in c.decl.params) {
+            if (c.decl.isPacked) for (p in notes.klass(c.decl).params()) {
                 val init = p.defaultValue
                 if (init != null) c.typedDefaults.add(typedOf(init))
             }
@@ -632,7 +632,7 @@ class BodyChecker {
     internal fun typedFunBody(fn: FunSym): TExpr? {
         if (fn.isCtor) {
             val lit = fn.ctorLit
-            return if (lit != null) ctors.typedLit(lit, lit.inlineArgs) else null
+            return if (lit != null) ctors.typedLit(lit, notes.lit(lit).inlineArgs) else null
         }
         if (fn.isExternal || fn.isAbstract) return null
         val decl = fn.decl ?: return null
@@ -680,11 +680,11 @@ class BodyChecker {
             is CallExpr -> calls.typedCall(e)
             is MemberExpr -> names.typedMember(e)
             is MemberCallExpr -> memberCalls.typedMemberCall(e)
-            is ThisExpr -> TThis(e.loc, notes.of(e).type, e.sym!!)
+            is ThisExpr -> TThis(e.loc, notes.of(e).type, notes.self(e).sym!!)
             is UnaryExpr -> TUnary(e.loc, notes.of(e).type, e.op, typedOf(e.operand), notes.of(e).mutates)
             is BinaryExpr -> exprs.typedBinary(e)
-            is ChainExpr -> TChain(e.loc, notes.of(e).type, typedArgs(e.operands), e.ops, exprs.typedLinks(e.calls), notes.of(e).mutates)
-            is IsExpr -> TIs(e.loc, notes.of(e).type, typedOf(e.operand), e.targetType!!, e.negated, notes.of(e).mutates)
+            is ChainExpr -> TChain(e.loc, notes.of(e).type, typedArgs(e.operands), e.ops, exprs.typedLinks(notes.chain(e).calls), notes.of(e).mutates)
+            is IsExpr -> TIs(e.loc, notes.of(e).type, typedOf(e.operand), notes.isTest(e).targetType!!, e.negated, notes.of(e).mutates)
             is BlockExpr -> stmts.typedBlock(e)
             is ReturnExpr -> stmts.typedReturn(e)
             is BreakExpr -> TBreak(e.loc, notes.of(e).type)
@@ -693,7 +693,7 @@ class BodyChecker {
             is ElvisExpr -> TElvis(e.loc, notes.of(e).type, typedOf(e.lhs), typedOf(e.rhs), notes.of(e).mutates)
             is IncDecExpr -> TIncDec(e.loc, notes.of(e).type, typedOf(e.target), e.increment, e.prefix, notes.of(e).mutates)
             is LambdaExpr -> stmts.typedLambda(e)
-            is ObjectLitExpr -> ctors.typedLit(e, e.inlineArgs)
+            is ObjectLitExpr -> ctors.typedLit(e, notes.lit(e).inlineArgs)
             is CastExpr, is IfExpr, is WhenExpr, is ThrowExpr, is TryExpr, is TryBlockExpr ->
                 panic("the checker builds this node")
             is InvokeExpr -> {
