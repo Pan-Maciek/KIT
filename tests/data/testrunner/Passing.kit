@@ -1,3 +1,4 @@
+import kit.collection.*
 import kit.core.*
 import kit.test.*
 class Point(val x: Int) {
@@ -38,3 +39,34 @@ private fun globalsStartFreshAgain() {
     counter++
     assertThat(counter).isEqualTo(1)
 }
+
+class Holder(var hits: Int)
+
+object Registry {
+    val names = ArrayList<String>()
+    var uses = 0
+}
+
+private var lazyHolder: Holder = Holder(7)
+
+// Hot enough to reach the optimizing tiers, whose code the next test then starts with.
+private fun touchState(): Int {
+    lazyHolder.hits++
+    Registry.uses++
+    return lazyHolder.hits + Registry.uses
+}
+
+private fun checkFreshState() {
+    assertThat(Registry.names.size()).isEqualTo(0)
+    Registry.names.add("used")
+    var last = 0
+    for (i in 0..<50000) last = touchState()
+    assertThat(last).isEqualTo(100007)
+    assertThat(Registry.uses).isEqualTo(50000)
+}
+
+@Test
+fun lazyStateStartsFresh() = checkFreshState()
+
+@Test
+fun lazyStateStartsFreshAgain() = checkFreshState()

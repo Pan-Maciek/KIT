@@ -175,8 +175,14 @@ struct JitImpl {
   // not compile it.
   bool compile_with_kit(const FnBody& b);
   void load_precompiled(std::span<const uint8_t> bytes);
-  bool global_ready(uint32_t gi) const { return vm.global_ready_[gi] != 0; }
-  bool immortal_ready(uint32_t class_index) const { return vm.immortal_ready_[class_index] == 1; }
+  // Whether code can rely on it being initialized from now on.
+  bool global_ready(uint32_t gi) const {
+    return vm.global_ready_[gi] != 0 && !(options.restartable && vm.global_init_fn_[gi] != kUnresolved);
+  }
+  bool immortal_ready(uint32_t class_index) const {
+    return vm.immortal_ready_[class_index] == 1 &&
+           !(options.restartable && !vm.module_.classes[class_index].immortal_init.empty());
+  }
   // One non-generic concrete class across the entire module, or kUnresolved.
   std::vector<uint32_t> sole_implementor;
   // Exact from SSA, a final static type, or the interface's sole implementor.

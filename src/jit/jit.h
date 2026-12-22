@@ -62,6 +62,8 @@ struct JitOptions {
   // A trait accessor (`call.iface` of a getter or setter that every implementor backs with a stored field at one
   // offset) is compiled as a load or store at it, with no dispatch (docs/design/traits-and-composition.md §5A).
   bool uniform_fields = true;
+  // Vm::restart() will be called: code keeps checking that lazy globals and immortal instances are initialized.
+  bool restartable = false;
   uint32_t inline_max_instrs = 40;
   uint32_t inline_max_total = 200;
 

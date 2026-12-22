@@ -687,6 +687,12 @@ std::expected<Value, std::string> rt_run_image(NativeContext&, std::span<const V
   return Value::of_i32(rc);
 }
 
+struct TestSession {
+  std::vector<uint8_t> kimg;
+  std::optional<Module> module;
+  std::unique_ptr<Vm> vm;  // refers to `module`: destroyed first
+};
+
 // kit.rt.runTest(%kimg: ref<ReadOnlyArray<u8>>, %kimgLen: i32, %testName: ref<ReadOnlyArray<u8>>, %testNameLen: i32, %gcStress: bool): ref<Array<u8>?>
 std::expected<Value, std::string> rt_run_test(NativeContext& ctx, std::span<const Value> args) {
   auto kimg_sv = byte_slice(args[0], args[1], "kit.rt.runTest");
@@ -695,24 +701,36 @@ std::expected<Value, std::string> rt_run_test(NativeContext& ctx, std::span<cons
   if (!test_sv) return std::unexpected(test_sv.error());
   bool gc_stress = args[4].as_bool();
 
-  // Copy all inputs out of the outer GC heap before constructing/running the inner Vm.
-  std::vector<uint8_t> kimg(reinterpret_cast<const uint8_t*>(kimg_sv->data()),
-                            reinterpret_cast<const uint8_t*>(kimg_sv->data()) + kimg_sv->size());
-  std::string test_name(*test_sv);
-
-  auto m = image::load(kimg);
-  if (!m) return std::unexpected(m.error());
-
-  std::string error;
-  {
+  // Consecutive tests of one image share a Vm, so its linked module and compiled code are reused. Each test
+  // starts with fresh globals (Vm::restart). A test that fails or exits may leave the Vm mid-call: the next one gets
+  // a new Vm. Collecting at every allocation gets slower with a bigger heap, so stress runs share nothing.
+  static std::unique_ptr<TestSession> session;
+  if (gc_stress || (session && !std::ranges::equal(session->kimg, *kimg_sv, {}, {}, [](char c) { return static_cast<uint8_t>(c); })))
+    session.reset();
+  if (!session) {
+    // Copied out of the outer GC heap, which may move it.
+    auto fresh = std::make_unique<TestSession>();
+    fresh->kimg.assign(kimg_sv->begin(), kimg_sv->end());
+    auto m = image::load(fresh->kimg);
+    if (!m) return std::unexpected(m.error());
+    fresh->module = std::move(*m);
     HeapOptions heap_options;
     heap_options.stress = gc_stress;
-    Vm vm(*m, heap_options);
-    auto result = vm.call(test_name, {});
-    if (!result) error = result.error();
-    else if (vm.exit_code()) error = std::format("called exitProcess({})", *vm.exit_code());
-    std::fflush(stdout);
+    JitOptions jit_options = JitOptions::from_env();
+    jit_options.restartable = true;
+    fresh->vm = std::make_unique<Vm>(*fresh->module, heap_options, std::move(jit_options));
+    session = std::move(fresh);
+  } else {
+    session->vm->restart();
   }
+  const std::string test_name(*test_sv);
+  Vm& vm = *session->vm;
+  std::string error;
+  auto result = vm.call(test_name, {});
+  if (!result) error = result.error();
+  else if (vm.exit_code()) error = std::format("called exitProcess({})", *vm.exit_code());
+  std::fflush(stdout);
+  if (!error.empty() || gc_stress) session.reset();
   if (error.empty()) return Value{Type::ref_array(Type::u8()).or_null(), 0};
   return alloc_u8_array(ctx, error);
 }

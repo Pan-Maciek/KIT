@@ -24,7 +24,8 @@ Tests are grouped by the subsystem that owns the behavior. Start with the
 | `expected/` | Golden example output and VM outcome records |
 
 `language/*.kit` files are compiled together in one `kit test` invocation; each
-`@Test` runs in a fresh in-process VM. Use `captureOutput { ... }` from
+`@Test` starts with fresh globals and `object` state. Consecutive tests share a VM and its
+compiled code until one fails, which gives the next a new VM. Use `captureOutput { ... }` from
 `kit.test` to assert printed output instead of creating a separate program.
 
 `diagnostics/*.kit` run as the CTest test `diagnostics` (compiler sources + `StdPaths.kit`, from the

@@ -347,7 +347,7 @@ kit_k_test(project_run_toml "^# hits 2\n# misses 1\n0\n$" run ${KIT_PROJECTS}/ap
 kit_k_test(project_module_tests "^2\n$" run --with-tests ${KIT_PROJECTS}/metrics-core --entry metrics.registryTest)
 # `kit test`: loose files and a project; passing, failing and filtered runs.
 set(KIT_TESTRUNNER ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/testrunner)
-kit_k_test(test_runner_pass "^PASS typedAssertions\nPASS valueAssertions\nPASS globalsStartFresh\nPASS globalsStartFreshAgain\n4 passed, 0 failed\n$"
+kit_k_test(test_runner_pass "^PASS typedAssertions\nPASS valueAssertions\nPASS globalsStartFresh\nPASS globalsStartFreshAgain\nPASS lazyStateStartsFresh\nPASS lazyStateStartsFreshAgain\n6 passed, 0 failed\n$"
   test ${KIT_TESTRUNNER}/Passing.kit)
 kit_k_test(test_runner_fail "FAIL wrongInt\n[^\n]*expected 3 but was 2.*FAIL wrongString\n[^\n]*expected \"b\" but was \"a\".*FAIL wrongValue\n[^\n]*expected equal values.*FAIL exits\n     called exitProcess\\(0\\)\nPASS stillRuns\n1 passed, 4 failed\n$"
   test ${KIT_TESTRUNNER}/Failing.kit)
@@ -412,7 +412,7 @@ add_test(NAME jit_kit_precompile
           -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/jit_kit -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/jit_kit.cmake)
 
 # Kit-language behavioural tests: one `kit test` invocation compiles every file
-# once and runs each `@Test` in a fresh in-process VM; GC stress is the same suite.
+# once and runs each `@Test` with fresh globals; GC stress is the same suite.
 file(GLOB KIT_LANGUAGE_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/*.kit")
 list(SORT KIT_LANGUAGE_TESTS)
 kit_k_test(language "0 failed" test ${KIT_LANGUAGE_TESTS})

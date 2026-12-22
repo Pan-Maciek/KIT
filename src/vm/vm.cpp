@@ -3,6 +3,7 @@
 #include "native/bindings.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -131,12 +132,10 @@ Vm::Vm(const Module& m, HeapOptions heap_options, JitOptions jit_options)
   global_ready_.assign(m.globals.size(), 1);
   global_init_fn_.assign(m.globals.size(), kUnresolved);
   init_started_.assign(m.functions.size(), 0);
-  for (std::size_t i = 0; i < m.globals.size(); ++i) {
-    if (m.globals[i].init.empty()) continue;
-    global_init_fn_[i] = m.index_of(m.globals[i].init);
-    if (global_init_fn_[i] != kUnresolved) global_ready_[i] = 0;
-  }
+  for (std::size_t i = 0; i < m.globals.size(); ++i)
+    if (!m.globals[i].init.empty()) global_init_fn_[i] = m.index_of(m.globals[i].init);
   load_immortals();
+  mark_uninitialized();
   register_builtin_natives(natives_);
   strings_.resize(m.functions.size());
   plain_.resize(m.functions.size());
@@ -148,6 +147,7 @@ Vm::Vm(const Module& m, HeapOptions heap_options, JitOptions jit_options)
   }
   const std::span<const uint8_t> precompiled =
       heap_.stress() || !jit_options.dump.empty() ? std::span<const uint8_t>{} : jit_options.precompiled;
+  restartable_ = jit_options.restartable;
   jit_ = std::make_unique<Jit>(*this, std::move(jit_options));
   if (!precompiled.empty()) jit_->load_precompiled(precompiled);
 }
@@ -838,7 +838,6 @@ void Vm::load_immortals() {
     std::byte* base = heap_.alloc_immortal_instances(mt, c.immortal_count);
     immortal_base_[ci] = base;
     immortal_stride_[ci] = stride;
-    immortal_ready_[ci] = c.immortal_init.empty() ? 1 : 0;
     if (!mt->has_refs()) continue;
     RefMap& map = immortal_ref_maps_.emplace_back();
     map.words.assign((std::size_t{stride} / 8 * c.immortal_count + 63) / 64, 0);
@@ -850,6 +849,27 @@ void Vm::load_immortals() {
         }
     immortal_roots_.push_back(heap_.roots().add_block(reinterpret_cast<uint64_t*>(base), map));
   }
+}
+
+void Vm::mark_uninitialized() {
+  // In place: compiled code holds the addresses.
+  for (std::size_t i = 0; i < global_ready_.size(); ++i) global_ready_[i] = global_init_fn_[i] == kUnresolved;
+  std::ranges::fill(init_started_, uint8_t{0});
+  for (std::size_t ci = 0; ci < immortal_ready_.size(); ++ci)
+    immortal_ready_[ci] = immortal_base_[ci] != nullptr && module_.classes[ci].immortal_init.empty();
+}
+
+void Vm::restart() {
+  assert(restartable_);
+  std::ranges::fill(globals_, uint64_t{0});
+  for (std::size_t ci = 0; ci < immortal_base_.size(); ++ci)
+    for (uint32_t k = 0; immortal_base_[ci] && k < module_.classes[ci].immortal_count; ++k)
+      std::memset(immortal_base_[ci] + std::size_t{k} * immortal_stride_[ci] + sizeof(Object), 0,
+                  immortal_stride_[ci] - sizeof(Object));
+  mark_uninitialized();
+  globals_initialized_ = false;
+  stdin_pending.clear();
+  stdin_pending_pos = 0;
 }
 
 ArrayObject* Vm::immortal_entries(uint32_t class_index) {
