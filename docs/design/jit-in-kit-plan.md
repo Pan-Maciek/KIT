@@ -1,7 +1,8 @@
 # Plan: the whole JIT in Kit, working with AOT code
 
-Status: proposal (2026-12-22), with three points [decided](#decided). Stages J1 (except for making it the
-default), J2 and J3 are done ([progress](#progress)); everything else is still to do.
+Status: proposal (2026-12-22), with three points [decided](#decided). Stages J1 to J4 are done
+([progress](#progress)), except J4's checked-in seed ([left for before J7](#left-for-before-j7-a-checked-in-pair));
+everything else is still to do.
 It turns the direction in [self-hosted-jit.md](self-hosted-jit.md) into ordered work, and answers how
 precompiled (AOT) code and the JIT share the job. Current state: [the Kit JIT so
 far](../internals/jit-porting.md#the-kit-jit-so-far), [frames and calls](kit-jit-frames.md).
@@ -274,8 +275,8 @@ release build with startup included:
 The C++ templates keep values in registers within a block, and divide by constants without a division, which is
 probably what `collatz` shows. The last row includes compiling the JIT itself.
 
-**It becomes the default in J4** (decided). `kitrt` would have to find the JIT's image, which is what J4 embeds, and
-`kit build` would make slower tier 0 code until it uses tier 2 (J6). Until then `KIT_JIT_KIT` selects it.
+**It became the default in J4** (decided), although `kit build` makes slower tier 0 code with it until it uses tier 2
+(J6).
 
 **J2.** Done. A frame records a site number, helpers are called through the context, and every other value is
 loaded from one table in front of the code, which the build links. The code bytes are the same in every process.
@@ -313,6 +314,49 @@ the plan above:
 
 What is left of the 13 ms is mostly decoding and linking classes (3.4 ms), making the types (2.6 ms) and the first
 calls. Stack traces decode the function they name, so no separate table of sites is needed.
+
+**J4.** Done, except for the seed. The Kit JIT is the tier 0 compiler of every program, `kit build` included, and
+the runtime carries it precompiled ([jit.md](../internals/jit.md#who-makes-tier-0-code)). The entry, unwind,
+slow-call, resume and external-function stubs are assembly and code goes into memory of our own, so tier 0 makes no
+asmjit call (`KIT_NO_ASMJIT=1` checks it in the tests). The JIT's Vm compiles nothing at tier 0. The build makes the
+JIT with the C++ JIT and then with itself; `jit_kit_generations` requires the next generation to be identical. A
+clean clone builds as before, from `bootstrap/kit.kimg`.
+
+Release build, i7-8700K, CPU time unless said otherwise. "Before" is J3:
+
+| | Before | After |
+|---|---|---|
+| `kit --help` | 11.7 ms | 11.3 ms |
+| `kit check` of the compiler | 4.33 s | 4.42 s |
+| `kit test tests/language/*.kit`, which compiles as it runs | 2.27 s | 2.59 s (2.37 s with `KIT_JIT_KIT=0`) |
+| `collatz`, built; no tier-up | 1.14 s; 2.06 s | 1.09 s; 8.30 s |
+| `ssa`, built; no tier-up | 0.23 s; 0.60 s | 0.23 s; 1.15 s |
+| `binary_trees 16`, built; no tier-up | 0.38 s; 0.41 s | 0.39 s; 0.56 s |
+| Loop of 100M calls of a C function (`popcount`) | 0.50 s | 0.56 s |
+| Starting the JIT, then the first body | – | 0.8 ms, then 1.7 ms |
+| Precompiling the compiler (packaging `kit`) | 2.6 s | 4.0 s |
+| A small built program | 3.69 MB | 5.01 MB |
+| The `kit` executable | 20.2 MB | 23.1 MB |
+
+Tier 0 code made by the Kit JIT is the slower of the two (up to 4× where nothing tiers up); improving it is next.
+The executables grew by the JIT segment, of which 0.87 MB is code.
+
+#### Left for before J7: a checked-in pair
+
+Without the C++ JIT, `kitrt` and a native seed of the JIT have to run `bootstrap/kit.kimg`. None is checked in: the
+seed would go stale at once, as `runtime_abi()` hashes every C++ source and the build options. A pair needs:
+
+- **An ABI identity of what compiled code depends on**, in place of that hash: the layout that `write_layout` gives the
+  JIT and the other offsets compiled code holds (object headers, `MethodTable`, `Task::Frame`, `JitContext`), the
+  helper order, `ValueKind` and `SavedBase`, the saved format and image versions, the frame, register and stub rules,
+  and the CPU baseline. Debug and release runtimes must have the same one, which needs checking.
+- **The seed** in `bootstrap/`: the JIT segment as it is (about 1.3 MB, through Git LFS). Linux and macOS have the same
+  calling convention, so one x86-64 seed may serve both; that also needs checking.
+- **The build**: append the seed to `kitrt` instead of precompiling with the C++ JIT, then build the next generation
+  with it, as now.
+- **Changing the ABI**: the old `kitrt` with the old seed compiles the new seed. The layout is already an input of the
+  JIT; what it assumes and is not told (helper numbers, frame rules) has to change in two steps.
+- **A way to promote and check it**, like `kitc-gen.sh`, and a clear message for a clone without LFS.
 
 ### J6: a new optimizer, not a translation
 

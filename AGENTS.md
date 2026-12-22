@@ -27,6 +27,8 @@ Everything generated lives under `build/` (git-ignored): the Debug CMake tree is
 `build/stage/` holds the self-hosted compiler generations (`build/stage/current/kit`), and
 `build/logs/` has the full log of every build/check step. `make debug|asan|release` (or
 `tools/build.sh TREE`) configures once and builds incrementally.
+The build also compiles the Kit JIT (`jit/host`) into `build/kitrt-jit`, the runtime that `kit` and every built
+executable carry; `KIT_JIT_KIT=0` uses the C++ tier 0 instead ([jit.md](docs/internals/jit.md#who-makes-tier-0-code)).
 The CMake target for the compiler is `kit_exe`; `kit_tests` depends on it, and `build/kit` is its
 output, not a target. Use `make debug` or `tools/build.sh debug --target kit_tests`, not
 `cmake --build build --target kit`, which can silently do nothing. Check the build's exit status
@@ -160,7 +162,7 @@ agents and editors; query/refactor commands accept `--path P` (project, `.kit` f
   implies `--full --no-cache` and is much slower), and `--fast -R REGEX` for a focused Debug CTest
   run.
 - **Self-hosted `.kit` compiler and unified `kit` (`compiler/kit.toml`).** `kit` is a unified
-  self-hosted executable (`kitrt` + precompiled `kit.kimg` with bundled `Resources`): it is built
+  self-hosted executable (`kitrt-jit` + precompiled `kit.kimg` with bundled `Resources`): it is built
   from the `compiler/kit.toml` project using `bootstrap/kit.kimg` (via
   `kitrt --image bootstrap/kit.kimg`), and cross-checked with `self_host_bootstrap` (fixed-point
   `.kimg` check). There is no interpreter: all code runs compiled, and the VM tests compare

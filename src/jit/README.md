@@ -1,6 +1,7 @@
 # x86-64 JIT
 
-The JIT compiles every quickened `FnBody` to x86-64; there is no interpreter.
+The JIT compiles every quickened `FnBody` to x86-64; there is no interpreter. Tier 0 code is made by the
+[Kit JIT](../../jit/) ([how](../../docs/internals/jit.md#who-makes-tier-0-code)), the rest by the C++ here.
 `jit.h` is the public boundary used by the VM. See [the JIT design](../../docs/internals/jit.md),
 [optimization catalog](../../docs/internals/jit-optimizations.md) and the
 [Kit porting boundary](../../docs/internals/jit-porting.md).
@@ -10,10 +11,10 @@ The JIT compiles every quickened `FnBody` to x86-64; there is no interpreter.
 | Path | Responsibility |
 |---|---|
 | `jit.h`, `jit.cpp` | Public `Jit` facade and entry points used by the VM |
-| `share/` | Portable JIT logic: `lifecycle.cpp` (tiering, installation, OSR and deoptimization), `runtime_helpers.cpp` (calls between compiled code and the VM/runtime), `saved_code.cpp` (precompiled programs), `exceptions.cpp`, `analysis.*` (shared analyses), and private headers `jit_internal.h`, `backend.h` (the target seam), `layout_offsets.h`, `os.h`, `platform.h` |
-| `cpu/x64/` | x86-64 code generation: `body_compiler.*` (shared emitter state), `dispatch.cpp` (opcode dispatch), `registers.cpp`, `frames.cpp`, `calls.cpp`, `arithmetic.cpp`, `branches.cpp`, `heap.cpp`, `wide.cpp`, `backend_x64.cpp` (the asmjit-backed `Backend`), `asmjit_support.h`, and `abi_x64.h` (register convention) |
+| `share/` | Portable JIT logic: `lifecycle.cpp` (tiering, installation, OSR and deoptimization), `runtime_helpers.cpp` (calls between compiled code and the VM/runtime), `saved_code.cpp` (precompiled programs), `kit_jit.cpp` (the Kit JIT as tier 0 compiler), `host.cpp` (what it is given), `code_memory.*` (executable memory), `exceptions.cpp`, `analysis.*` (shared analyses), and private headers `jit_internal.h`, `backend.h` (the target seam), `layout_offsets.h`, `os.h`, `platform.h` |
+| `cpu/x64/` | x86-64 code generation: `body_compiler.*` (shared emitter state), `dispatch.cpp` (opcode dispatch), `registers.cpp`, `frames.cpp`, `calls.cpp`, `arithmetic.cpp`, `branches.cpp`, `heap.cpp`, `wide.cpp`, `backend_x64.cpp` (the `Backend`; its `compile_body` is the only use of asmjit), `asmjit_support.h`, and `abi_x64.h` (register convention) |
 | `os/` | Operating-system services: `posix/`, `linux/`, `macos/` |
-| `os_cpu/` | Code that needs both the OS and the CPU: `sysv_x64/` (shared System V stubs), `linux_x64/`, `macos_x64/` |
+| `os_cpu/` | Code that needs both the OS and the CPU: `sysv_x64/`, the System V stubs in assembly for Linux and macOS |
 | `inliner.*` | Inlined views for higher tiers |
 | `ssa.*` | Transient SSA construction, folding and check elision |
 | `precompiled.h` | Compiled code before it is linked, and the values it reads |

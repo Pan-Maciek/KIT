@@ -79,10 +79,17 @@ the same property.
 
 ## Code generation
 
-- `asmjit::x86::Assembler` (not `Compiler`): pure templates with fixed registers, owned by the
-  x86-64 `jit_backend::Backend`; one `asmjit::JitRuntime` per `Vm`. x86-64 SysV only. The portable
-  lifecycle receives only bytes, relocations, pool slots and block/resume offsets from the backend
-  ([jit-porting.md](jit-porting.md)).
+- **Tier 0 is made by the Kit JIT** (`jit/core`, [below](#who-makes-tier-0-code)). `kit build` precompiles with it
+  too. The C++ templates make tiers 1 to 3, and tier 0 with `KIT_JIT_KIT=0` or for a body named by
+  `KIT_JIT_DUMP`. They use `asmjit::x86::Assembler` (not `Compiler`): pure templates with fixed registers, owned by
+  the x86-64 `jit_backend::Backend`. x86-64 SysV only. The portable lifecycle receives only bytes, relocations, pool
+  slots and block/resume offsets from the backend ([jit-porting.md](jit-porting.md)).
+- **Stubs and executable memory** need neither code generator. The entry, unwind, slow-call and resume stubs, and
+  the code that calls C functions, `exit` and natives with a direct form, are assembly
+  ([stubs_sysv_x64.S](../../src/jit/os_cpu/sysv_x64/stubs_sysv_x64.S)); a code table entry of an external function is
+  a few bytes that enter one of them with what to call. Code is copied into memory of the Vm's own
+  ([code_memory.h](../../src/jit/share/code_memory.h)), whose pages are never writable and executable at once.
+  `KIT_NO_ASMJIT=1` makes any call of the C++ code generator fatal.
 - **Fixed registers** (all callee-saved in SysV, so C++ helpers preserve them): `rbx` = `regs` of the
   current frame, `r12` = `JitContext*`, `r13` = the `Task*`, `r14` = the code table, `r15` = the
   current `Task::Frame*`. Intra-block cache: `r8-r11, rsi, rdi`; scratch: `rax, rcx, rdx, xmm0-xmm1`.
@@ -292,6 +299,28 @@ load it from a table next to the code, `mov reg, [rip + n]`, so the code is the 
   from the pool (`ExactCalleeId`). SSA treats `const.obj` / `const.entries` of a ready class as pure and
   folds `eq.ref` / `ne.ref` on them.
 
+## Who makes tier 0 code
+
+The Kit JIT is `jit/host` over `jit/core` and `jit/asm-x64`
+([how it compiles](../design/kit-jit-frames.md), [the boundary](jit-porting.md#the-kit-jit-so-far)). It is code of
+the Kit runtime, so it comes precompiled:
+
+- **The runtime carries it.** A *JIT segment* is its prelinked image, appended to `kitrt` before any program image
+  ([image.md](image.md#2-self-contained-executables)). `build/kitrt-jit` is `kitrt` with one; `kit` is made from it, and every
+  executable `kit build` makes copies it from `kit`. So it adds its size (about 1.3 MB) to each executable.
+- **It starts only when something has to be compiled.** A program that is precompiled whole maps and reads none of
+  it. Starting it takes about 1 ms (`KIT_LOG=startup`, "start the Kit JIT").
+- **It runs in a Vm of its own,** which compiles nothing at tier 0 (`JitOptions::sealed`): reaching a body of the
+  JIT without precompiled code ends the program, so the JIT never needs itself. Its hot code tiers up in the C++
+  JIT as the program's does, with the same thresholds.
+- **A process without a segment**, such as the bare `kitrt` that runs `bootstrap/kit.kimg`, uses the C++ JIT.
+  `kit_tests` has none of its own and names `build/kitrt-jit` (`set_default_jit_file`).
+- **Bootstrap** ([build_kit.cmake](../../cmake/build_kit.cmake)). The build compiles `jit/host`, precompiles it with
+  the C++ JIT, then again with the Kit JIT made so, and carries the second. `jit_kit_generations` builds one more
+  generation with that one and requires identical bytes.
+- **`KIT_JIT_KIT`** selects another: `0` for the C++ JIT, or a file with a JIT segment or a module image of
+  `jit/host` (`kit build --image-only jit/host`), which the C++ JIT compiles as it runs.
+
 ## Precompiled code
 
 `kit build` loads the program into a Vm, compiles every reachable body and saves that Vm's state in the image's
@@ -446,7 +475,9 @@ classes, since those are pool values. `KIT_SHARE=0` turns sharing off. Tests: `t
 
   | Variable | Option | Default | Effect |
   |---|---|---|---|
-  | `KIT_JIT_DUMP=<fn\|*>` | `dump` | off | print the asmjit listing of matching bodies to stderr |
+  | `KIT_JIT_KIT=0\|FILE` | `kit_compiler` | the runtime's | who makes tier 0 code ([above](#who-makes-tier-0-code)) |
+  | `KIT_NO_ASMJIT=1` | | off | a check: the C++ code generator must not be reached |
+  | `KIT_JIT_DUMP=<fn\|*>` | `dump` | off | print the asmjit listing of matching bodies to stderr; the C++ JIT compiles those |
   | `KIT_LOG=startup` | | off | log how long each step before the program runs took |
   | `KIT_LOG=jit` (or `kit run --log jit`) | `log` | off | log compiles, tier-ups, inlines, deopts, OSR entries and a stats summary; does not change which code runs |
   | `KIT_TIER_CALLS` / `KIT_TIER_LOOPS` | `tier_calls` / `tier_loops` | 1000 / 10000 | thresholds for T0 to T1 (0: at the first) |

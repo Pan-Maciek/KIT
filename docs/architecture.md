@@ -115,18 +115,20 @@ The [IR spec](internals/ir.md) defines what lowering may emit. Here is how the c
 - `src/vm/` manages calls, dispatch, tasks, globals, natives (including `kit.rt.precompile` and
   `kit.rt.runImage`), and `src/runtime/` owns object layout and garbage collection. See
   [memory](internals/memory.md).
-- `src/jit/` compiles code for x86-64. The register-based IR is not SSA; the
+- `jit/` (Kit) makes the tier 0 code of every program, and `src/jit/` (C++) hosts it and makes the higher tiers,
+  for x86-64. The register-based IR is not SSA; the
   optimizer builds its own [SSA view](../src/jit/ssa.cpp). See the
   [JIT](internals/jit.md) and [optimization catalog](internals/jit-optimizations.md).
 - `src/image/` provides the read-only [binary image](internals/image.md) loader and executable
-  footer reader (`map_embedded_image`). Standalone executables combine the bare runtime
-  ([kitrt](../src/cli/kitrt.cpp)) with a precompiled `.kimg` and `KITEXE` footer.
+  footer reader (`map_embedded_image`). Standalone executables combine the runtime
+  ([kitrt](../src/cli/kitrt.cpp) with the precompiled [Kit JIT](internals/jit.md#who-makes-tier-0-code)) with a
+  precompiled `.kimg` and `KITEXE` footer.
 
 ## Building the compiler itself
 
 `kitrt --image bootstrap/kit.kimg` runs the checked-in seed. [The build script](../cmake/build_kit.cmake)
 compiles the [compiler project](../compiler/kit.toml) (including `compiler/project/`) to produce `std.kimg`,
-`kit.kimg`, and the unified `kit` executable. The [bootstrap test](../tests/bootstrap.cmake)
+`kit.kimg`, the runtime with the Kit JIT (`kitrt-jit`, from `jit/host`) and the unified `kit` executable. The [bootstrap test](../tests/bootstrap.cmake)
 checks successive compiler generations for a fixed point (`kit1.kimg == kit2.kimg`). A seed
 promotion is a separate operation; see [repository rules](../AGENTS.md).
 Local iteration timing, SHA-keyed artifact caches, and verified-compiler receipts are

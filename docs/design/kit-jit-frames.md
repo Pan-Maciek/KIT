@@ -177,12 +177,12 @@ more would rank them higher.
 - To show a missing write barrier, a program needs objects that are old (some 15 collections), a collection that finds
   no young reference in them, so that their cards are clean, and only then the store.
 - Low tier thresholds force tier-up and OSR out of Kit code.
-- The unit and language tests run with `KIT_JIT_KIT`, which compiles lazily and so also works
+- The unit and language tests run with the Kit JIT as tier 0, which compiles lazily and so also works
   under `KIT_GC_STRESS`. Precompiled Kit code does not run under stress; `KIT_GC_VERIFY` covers it.
 
 ## Decided
 
 - Generic instantiations come before allocation and exceptions.
-- `KIT_JIT_KIT` makes the Kit JIT the tier 0 compiler of any run, so the existing tests check it
-  ([jit-porting.md](../internals/jit-porting.md#the-kit-jit-so-far)).
+- The Kit JIT is the tier 0 compiler of every run, so the existing tests check it
+  ([jit.md](../internals/jit.md#who-makes-tier-0-code)).
 - Kit code may be slower than C++ tier 0 at first.

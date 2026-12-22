@@ -358,8 +358,19 @@ reachable functions ([jit.md](jit.md), "Precompiled code"), serializes both (the
 optional `Code` section, kind 6, which `load` skips), and writes
 
 ```
-[ kitrt (the runtime, embedded in kit) | zero padding to 4 KiB | module image | 40-byte footer ]
+[ kitrt | zeros | JIT segment | module image | 40-byte footer ]
+  \______ the runtime, as kit carries it ______/
 ```
+
+The runtime is copied from `kit` itself: the bare `kitrt`, then the [Kit JIT](jit.md#who-makes-tier-0-code) as a *JIT
+segment*, which takes whole 4 KiB pages:
+
+```
+[ module image of jit/host | zeros | 40-byte footer: "KITJIT\0\0", segment size, image size, version, 0, checksum ]
+```
+
+The footer is as below but counts back from its own end, so the segment can be appended to any page-aligned runtime.
+It is found before the program image, or at the end of a runtime that has no program (`build/kitrt-jit`).
 
 to a temporary file in the output directory (`.out.tmp.XXXXXX`), `chmod 0755`, `fsync`,
 then renames it over `out`, so a failed build never leaves a half-written executable.
@@ -368,7 +379,7 @@ The ELF loader ignores bytes past the program headers, so the result runs like `
 
 `kitrt` (`src/cli/kitrt.cpp`) is the VM, JIT, GC and image loader, without the compiler or the
 verifier: it starts in the precompiled code and compiles anything
-else on first call. CMake builds it first and embeds it into `kit`, so `kit` is
+else on first call. CMake builds it first, appends the JIT and embeds the result into `kit`, so `kit` is
 still a single file and the runtime always matches the compiler that wrote the image.
 
 Footer (the last 40 bytes of the file):
