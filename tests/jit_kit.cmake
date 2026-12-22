@@ -26,12 +26,20 @@ endfunction()
 set(ENV{KIT_JIT_KIT} "")
 build(${host} ${SOURCE_DIR}/jit/host)
 
-foreach(name leaves calls loops virtual faults generics)
+foreach(name leaves calls loops virtual faults generics alloc)
   set(program tests/data/jit/${name}.kit)
   set(image ${WORK_DIR}/${name}.kimg)
   build(${image} ${program})
   set(ENV{KIT_JIT_KIT} "")
   set(ENV{KIT_GC_VERIFY} "")
+  # This program's loops would leave for the C++ JIT before the templates they test had run.
+  if(name STREQUAL alloc)
+    set(ENV{KIT_TIER_CALLS} 1000000000)
+    set(ENV{KIT_TIER_LOOPS} 1000000000)
+  else()
+    set(ENV{KIT_TIER_CALLS} "")
+    set(ENV{KIT_TIER_LOOPS} "")
+  endif()
   run(expected ignored ${KIT} run ${program})
 
   # Verification fails a collection that finds an old object holding a young one with no card marked.
@@ -92,6 +100,9 @@ foreach(name leaves calls loops virtual faults generics)
     endif()
   endif()
 endforeach()
+
+set(ENV{KIT_TIER_CALLS} "")
+set(ENV{KIT_TIER_LOOPS} "")
 
 # A frame reuses slots that an earlier one left references in. GC stress moves every object at each
 # allocation, so that a slot the prologue did not zero is caught. Precompiled code is not loaded under

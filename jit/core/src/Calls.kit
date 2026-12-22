@@ -35,9 +35,7 @@ internal fun emitCall(instr: Instr, site: CallSite, layout: Layout) {
         test(rax, rax)
         jcc(Cond.e, no)
     }
-    // Stack traces name the instruction the frame is at.
-    runtimeAddress(rax, RelocKind.Pc, body.block, body.index)
-    mov(ptr(r15, layout.framePc), rax)
+    recordPc(layout)
     if (site.selector == Selector.Direct) {
         // Each instantiation of shared code has its own callee.
         if (body.shared) {
@@ -70,6 +68,13 @@ internal fun emitCall(instr: Instr, site: CallSite, layout: Layout) {
     }
     asm.bind(done)
     if (instr.dst != kNoReg) mov(slot(instr.dst), rax)
+}
+
+/// Notes in the frame the instruction it is at, which stack traces name.
+context(asm: Assembler, body: BodyState)
+internal fun recordPc(layout: Layout) {
+    runtimeAddress(rax, RelocKind.Pc, body.block, body.index)
+    mov(ptr(r15, layout.framePc), rax)
 }
 
 /// Leaves in eax the body id of the method the receiver in rsi, which is not null, has for the call.

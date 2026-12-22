@@ -13,6 +13,10 @@ internal fun emitOp(instr: Instr, layout: Layout): Boolean {
             runtimeAddress(rax, RelocKind.String, instr.imm.toInt(), 0)
             mov(slot(instr.dst), rax)
         }
+        Op.New -> emitNew(instr, layout)
+        Op.NewInline -> emitNewInline(instr, layout)
+        Op.ArrayFreeze -> emitArrayFreeze(instr, layout)
+        Op.ConstObj, Op.ConstEntries -> emitConstImmortal(instr, layout)
         Op.IsType -> emitIsType(instr, layout)
         Op.Cast -> emitCast(instr, layout)
         Op.ClosureCap -> {

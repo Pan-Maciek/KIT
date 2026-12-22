@@ -58,8 +58,27 @@ class Layout(
     val dispatchHelper: Int, val raisePending: Int, val closureBodyId: Int,
     /// What shared code needs: the JitContext's table of bodies, where a body keeps the frame and pool a
     /// new activation takes, and where the frame keeps the pool.
-    val ctxBodies: Int, val framePool: Int, val entryFrame: Int, val entryPool: Int
+    val ctxBodies: Int, val framePool: Int, val entryFrame: Int, val entryPool: Int,
+    val heap: HeapLayout
 )
+
+/// What allocation and globals read. `stressed` is not zero under GC stress, where every allocation goes
+/// through the runtime.
+class HeapLayout(
+    val stressed: Int, val ctxAlloc: Int, val allocTop: Int, val allocLimit: Int, val allocObjects: Int,
+    val arrayLength: Int, val arrayData: Int, val closureBodyId: Int, val closureSlots: Int,
+    val closureData: Int, val newHelper: Int, val newArrayHelper: Int, val newInlineHelper: Int,
+    val newClosureHelper: Int, val raiseNegativeLength: Int, val raiseOutOfMemory: Int,
+    val ctxGlobals: Int, val ctxGlobalReady: Int, val ctxImmortalReady: Int, val globalHelper: Int,
+    val immortalHelper: Int
+)
+
+/// A register a closure captures and where it goes.
+class Capture(val register: Int, val offset: Int, val isReference: Boolean)
+
+/// What follows `closure.new`: a singleton, which captures nothing, or a closure of `size` bytes and
+/// `slots` capture slots to make.
+class ClosureSite(val singleton: Boolean, val size: Int, val slots: Int, val captures: Array<Capture>)
 
 /// How a call finds the body to run: the one named; the one in the closure; the receiver's, by (method,
 /// type arguments), by the slot's color or by searching the interfaces it lists. An accessor is not a call
@@ -103,8 +122,24 @@ class Input(private val bytes: ReadOnlyArray<UByte>) {
         int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(),
         int(), int(), int(), int(), int(), int(), int(), int(), int(),
         int(), int(), int(), int(), int(),
-        int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int()
+        int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(),
+        heapLayout()
     )
+
+    private fun heapLayout(): HeapLayout = HeapLayout(
+        int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(),
+        int(), int(), int(), int(), int(), int(), int(), int()
+    )
+
+    /// What follows a `closure.new` instruction.
+    fun closure(): ClosureSite {
+        val singleton = int() != 0
+        val size = int()
+        val slots = int()
+        val count = int()
+        val captures = Array<Capture>(count) { Capture(int(), int(), int() != 0) }
+        return ClosureSite(singleton, size, slots, captures)
+    }
 
     /// What follows a call instruction.
     fun call(): CallSite {

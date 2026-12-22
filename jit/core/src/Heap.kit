@@ -96,7 +96,7 @@ private fun storeBarrier(layout: Layout, to: Mem) {
 private fun storageOf(instr: Instr): TypeKind? =
     if (instr.type == TypeKind.Param) null else instr.type
 
-private fun sizeOf(storage: TypeKind): Int = when (storage) {
+internal fun sizeOf(storage: TypeKind): Int = when (storage) {
     TypeKind.Bool, TypeKind.I8, TypeKind.U8 -> 1
     TypeKind.I16, TypeKind.U16 -> 2
     TypeKind.I32, TypeKind.U32, TypeKind.Char -> 4

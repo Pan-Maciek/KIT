@@ -61,6 +61,24 @@ scoped class BodyState(
         defer(Deferred.Dispatch, miss.id, resume.id, call, op.raw.toInt())
     }
 
+    /// The out of line paths of an allocation, a closure's, and the initializers of a global and of an
+    /// immortal class: each starts at `miss` and goes back to `done`.
+    fun allocationMiss(miss: Label, done: Label, what: Alloc, index: Int) {
+        defer(Deferred.Allocation, miss.id, done.id, index, what.raw.toInt())
+    }
+
+    fun closureMiss(miss: Label, done: Label, call: Int, slots: Int) {
+        defer(Deferred.Closure, miss.id, done.id, call, slots)
+    }
+
+    fun globalMiss(miss: Label, done: Label, global: Int, load: Boolean) {
+        defer(Deferred.Global, miss.id, done.id, global, if (load) 1 else 0)
+    }
+
+    fun immortalMiss(miss: Label, done: Label, type: Int, many: Boolean) {
+        defer(Deferred.Immortal, miss.id, done.id, type, if (many) 1 else 0)
+    }
+
     private fun defer(what: Deferred, a: Int, b: Int, c: Int, d: Int) {
         if (deferredSize == deferred.size) {
             val grown = ScopedArray<Int>(deferredSize * 2)
@@ -73,6 +91,6 @@ scoped class BodyState(
     }
 }
 
-enum Deferred : Byte { Fault, HotLoop, Dispatch }
+enum Deferred : Byte { Fault, HotLoop, Dispatch, Allocation, Closure, Global, Immortal }
 
 internal val kRecord = 7

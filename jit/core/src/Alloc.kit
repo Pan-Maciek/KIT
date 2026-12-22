@@ -1,0 +1,221 @@
+package jit.core
+
+import jit.x64.*
+import kit.core.*
+
+// Allocation, as the C++ backend does it: a small object is bumped off the thread's buffer and zeroed
+// here; a large one, a full buffer and every allocation under GC stress go to the runtime.
+
+/// Which of the runtime's allocations an out of line path asks for.
+enum Alloc : Byte { Object, Array, Inline }
+
+/// The most bytes allocated inline: of an object or a closure, and of an array.
+private val kMaxInlineObject = 128
+private val kMaxInlineArray = 2048
+
+/// `new`: an instance of the class of `imm`, of `offset` bytes.
+context(asm: Assembler, body: BodyState)
+internal fun emitNew(instr: Instr, layout: Layout) {
+    val index = instr.imm.toInt()
+    if (layout.heap.stressed != 0 || instr.offset > kMaxInlineObject) {
+        allocate(Alloc.Object, index, layout)
+    } else {
+        val miss = asm.label()
+        val done = asm.label()
+        bumpFixed(instr.offset, layout, miss)
+        runtimeAddress(rcx, RelocKind.MemberMtOff, index, 0)
+        mov(ptr(rax), rcx)  // the whole header: no flags
+        xor(ecx, ecx)
+        for (at in 8..<instr.offset step 8) mov(ptr(rax, at), rcx)
+        asm.bind(done)
+        body.allocationMiss(miss, done, Alloc.Object, index)
+    }
+    mov(slot(instr.dst), rax)
+}
+
+/// `array.new` of the length in `a`.
+context(asm: Assembler, body: BodyState)
+internal fun emitArrayNew(instr: Instr, layout: Layout): Boolean {
+    checkLength(instr, layout)
+    // Elements of no storage type are structs, which only the runtime lays out.
+    if (layout.heap.stressed != 0 || instr.type == TypeKind.Param || instr.type == TypeKind.Struct) {
+        allocate(Alloc.Array, instr.dst, layout)
+    } else {
+        val miss = asm.label()
+        val done = asm.label()
+        mov(ecx, edx)
+        val shift = when (sizeOf(instr.type)) {
+            1 -> 0
+            2 -> 1
+            4 -> 2
+            else -> 3
+        }
+        if (shift != 0) shl(rcx, shift)
+        add(rcx, layout.heap.arrayData + 7)
+        and(rcx, -8)
+        bumpSized(layout, miss)
+        runtimeAddress(rdi, RelocKind.RegMtOff, instr.dst, 0)
+        mov(ptr(rax), rdi)
+        mov(ptr(rax, layout.heap.arrayLength), rdx)  // the length, and no padding
+        sub(rcx, layout.heap.arrayData)
+        zeroWords(layout.heap.arrayData, done)
+        asm.bind(done)
+        body.allocationMiss(miss, done, Alloc.Array, instr.dst)
+    }
+    mov(slot(instr.dst), rax)
+    return true
+}
+
+/// `new.inline`: an object with `a` elements after its fields. `offset` is what precedes the elements,
+/// `lengthOffset` where the count goes and `imm` the shift of an element's size.
+context(asm: Assembler, body: BodyState)
+internal fun emitNewInline(instr: Instr, layout: Layout) {
+    checkLength(instr, layout)
+    if (layout.heap.stressed != 0) {
+        allocate(Alloc.Inline, instr.dst, layout)
+    } else {
+        val miss = asm.label()
+        val done = asm.label()
+        mov(ecx, edx)
+        val shift = instr.imm.toInt()
+        if (shift != 0) shl(rcx, shift)
+        add(rcx, instr.offset + 7)
+        and(rcx, -8)
+        bumpSized(layout, miss)
+        sub(rcx, 8)  // everything after the header: at least the word of the count
+        zeroWords(8, done)
+        asm.bind(done)
+        val ready = asm.label()
+        runtimeAddress(rdi, RelocKind.RegMtOff, instr.dst, 0)
+        mov(ptr(rax), rdi)
+        mov(ptr(rax, instr.lengthOffset), edx)
+        asm.bind(ready)
+        body.allocationMiss(miss, ready, Alloc.Inline, instr.dst)
+    }
+    mov(slot(instr.dst), rax)
+}
+
+/// `array.freeze`: the array in `a` becomes one of the type of the destination.
+context(asm: Assembler, body: BodyState)
+internal fun emitArrayFreeze(instr: Instr, layout: Layout) {
+    mov(rax, slot(instr.a))
+    checkNotNull(instr, layout)
+    runtimeAddress(rcx, RelocKind.RegMtOff, instr.dst, 0)
+    mov(ptr(rax), ecx)  // the header's flags stay
+    mov(slot(instr.dst), rax)
+}
+
+context(asm: Assembler, body: BodyState)
+internal fun emitClosureNew(instr: Instr, site: ClosureSite, layout: Layout) {
+    val call = instr.imm.toInt()
+    if (site.singleton) {
+        runtimeAddress(rax, RelocKind.ClosureSingleton, call, 0)
+        mov(slot(instr.dst), rax)
+        return
+    }
+    if (layout.heap.stressed != 0 || site.size > kMaxInlineObject) {
+        allocateClosure(call, site.slots, layout)
+    } else {
+        val miss = asm.label()
+        val done = asm.label()
+        bumpFixed(site.size, layout, miss)
+        runtimeAddress(rcx, RelocKind.ClosureMtOff, call, 0)
+        mov(ptr(rax), rcx)
+        runtimeAddress(rcx, RelocKind.ClosureBodyId, call, 0)
+        mov(ptr(rax, layout.heap.closureBodyId), ecx)
+        mov(ecx, site.slots)
+        mov(ptr(rax, layout.heap.closureSlots), ecx)
+        asm.bind(done)
+        body.closureMiss(miss, done, call, site.slots)
+    }
+    // The runtime may have made an old closure, so references are stored with the barrier.
+    for (capture in site.captures) {
+        val storage = if (capture.isReference) TypeKind.Ref else TypeKind.I64
+        store(storage, layout, slot(capture.register), ptr(rax, capture.offset))
+    }
+    mov(slot(instr.dst), rax)
+}
+
+/// Leaves the length of `a` in edx, faulting if it is negative.
+context(asm: Assembler, body: BodyState)
+private fun checkLength(instr: Instr, layout: Layout) {
+    mov(edx, ptr(rbx, instr.a * 8))
+    test(edx, edx)
+    jcc(Cond.s, fault(layout.heap.raiseNegativeLength))
+}
+
+/// Takes `size` bytes off the allocation buffer, leaving them at rax. It clobbers rcx and rdx.
+context(asm: Assembler)
+private fun bumpFixed(size: Int, layout: Layout, miss: Label) {
+    mov(rdx, ptr(r12, layout.heap.ctxAlloc))
+    mov(rax, ptr(rdx, layout.heap.allocTop))
+    lea(rcx, ptr(rax, size))
+    cmp(rcx, ptr(rdx, layout.heap.allocLimit))
+    jcc(Cond.a, miss)
+    mov(ptr(rdx, layout.heap.allocTop), rcx)
+    mov(ecx, 1)
+    add(ptr(rdx, layout.heap.allocObjects), rcx)
+}
+
+/// The same for the size in rcx, which it keeps, as it does the length in rdx. It clobbers rsi and rdi.
+context(asm: Assembler)
+private fun bumpSized(layout: Layout, miss: Label) {
+    cmp(rcx, kMaxInlineArray)
+    jcc(Cond.a, miss)
+    mov(rsi, ptr(r12, layout.heap.ctxAlloc))
+    mov(rax, ptr(rsi, layout.heap.allocTop))
+    lea(rdi, ptr(rax, rcx, 1))
+    cmp(rdi, ptr(rsi, layout.heap.allocLimit))
+    jcc(Cond.a, miss)
+    mov(ptr(rsi, layout.heap.allocTop), rdi)
+    mov(edi, 1)
+    add(ptr(rsi, layout.heap.allocObjects), rdi)
+}
+
+/// Zeroes the rcx bytes, in words, at `from` in the object at rax, then goes on at `done`, which the
+/// caller binds. It clobbers rcx, rsi and rdi.
+context(asm: Assembler)
+private fun zeroWords(from: Int, done: Label) {
+    val next = asm.label()
+    test(rcx, rcx)
+    jcc(Cond.e, done)
+    lea(rdi, ptr(rax, from))
+    xor(esi, esi)
+    asm.bind(next)
+    mov(ptr(rdi), rsi)
+    add(rdi, 8)
+    sub(rcx, 8)
+    jcc(Cond.ne, next)
+}
+
+/// Asks the runtime for an allocation: of the class of `index` for an object, else of the type of register
+/// `index` with the length in edx. The object is left in rax.
+context(asm: Assembler, body: BodyState)
+internal fun allocate(what: Alloc, index: Int, layout: Layout) {
+    mov(rdi, r12)
+    val kind = if (what == Alloc.Object) RelocKind.MemberMt else RelocKind.RegMt
+    runtimeAddress(rsi, kind, index, 0)
+    val helper = when (what) {
+        Alloc.Object -> layout.heap.newHelper
+        Alloc.Array -> layout.heap.newArrayHelper
+        Alloc.Inline -> layout.heap.newInlineHelper
+    }
+    finishAllocation(helper, layout)
+}
+
+context(asm: Assembler, body: BodyState)
+internal fun allocateClosure(call: Int, slots: Int, layout: Layout) {
+    mov(rdi, r12)
+    runtimeAddress(rsi, RelocKind.ClosureMt, call, 0)
+    runtimeAddress(rdx, RelocKind.ClosureBodyId, call, 0)
+    mov(ecx, slots)
+    finishAllocation(layout.heap.newClosureHelper, layout)
+}
+
+context(asm: Assembler, body: BodyState)
+private fun finishAllocation(helper: Int, layout: Layout) {
+    runtimeAddress(r11, RelocKind.Helper, helper, 0)
+    call(r11)
+    test(rax, rax)
+    jcc(Cond.e, fault(layout.heap.raiseOutOfMemory))
+}

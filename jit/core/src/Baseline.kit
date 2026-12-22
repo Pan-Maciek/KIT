@@ -19,7 +19,8 @@ class Compilation(
 fun compile(description: ReadOnlyArray<UByte>): Compilation {
     val input = Input(description)
     val layout = input.layout()
-    val arena = Arena(1L shl 20)
+    // Room for the code and records of the largest bodies; only the pages a body uses are touched.
+    val arena = Arena(1L shl 26)
     val bodies = ArrayList<CompiledBody>()
     val unsupported = ArrayList<Op>()
     var total = 0
@@ -69,6 +70,9 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
             if (isCall(instr.op)) {
                 val site = input.call()
                 if (failed == null) emitCall(instr, site, layout)
+            } else if (instr.op == Op.ClosureNew) {
+                val site = input.closure()
+                if (failed == null) emitClosureNew(instr, site, layout)
             } else if (failed == null && !emit(instr, layout)) {
                 failed = instr.op
             }
@@ -111,6 +115,18 @@ private fun emitDeferred(layout: Layout) {
             }
             Deferred.HotLoop -> emitHotLoop(layout, body.block, Label(a), Label(b))
             Deferred.Dispatch -> emitDispatchMiss(layout, Label(a), Label(b), c, d.toByte() as Op)
+            Deferred.Allocation -> {
+                asm.bind(Label(a))
+                allocate(d.toByte() as Alloc, c, layout)
+                jmp(Label(b))
+            }
+            Deferred.Closure -> {
+                asm.bind(Label(a))
+                allocateClosure(c, d, layout)
+                jmp(Label(b))
+            }
+            Deferred.Global -> emitGlobalMiss(layout, Label(a), Label(b), c, d != 0)
+            Deferred.Immortal -> emitImmortalMiss(layout, Label(a), Label(b), c, d != 0)
         }
         at += kRecord
     }
@@ -137,6 +153,9 @@ private fun emit(instr: Instr, layout: Layout): Boolean {
         Family.FieldStore -> emitFieldStore(instr, layout)
         Family.ArrayStore -> emitArrayStore(instr, layout)
         Family.Hash -> emitHash(instr)
+        Family.ArrayNew -> emitArrayNew(instr, layout)
+        Family.GlobalLoad -> emitGlobalLoad(instr, layout)
+        Family.GlobalStore -> emitGlobalStore(instr, layout)
         else -> if (instr.type == TypeKind.F64) emitDouble(instr) else emitInteger(instr, layout)
     }
 }

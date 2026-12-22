@@ -1,0 +1,136 @@
+package jit.core
+
+import jit.x64.*
+import kit.core.*
+
+// Globals and immortal classes. An initializer runs on the first access: the access checks a byte the
+// runtime sets, unless the value was ready when its user was compiled, which it stays.
+
+/// `global.load` of the global of index `offset`.
+context(asm: Assembler, body: BodyState)
+internal fun emitGlobalLoad(instr: Instr, layout: Layout): Boolean {
+    checkGlobal(instr, layout, true)
+    mov(rax, ptr(r12, layout.heap.ctxGlobals))
+    val from = ptr(rax, instr.offset * 8)
+    if (instr.type == TypeKind.U8) {
+        movzx8(edx, from)
+    } else {
+        mov(rdx, from)
+    }
+    if (instr.checkLoad) checkLoaded(layout.raiseUninitialized)
+    mov(slot(instr.dst), rdx)
+    return true
+}
+
+/// `global.store`. A global is a whole slot, so a narrow value is extended first.
+context(asm: Assembler, body: BodyState)
+internal fun emitGlobalStore(instr: Instr, layout: Layout): Boolean {
+    checkGlobal(instr, layout, false)
+    val value = slot(instr.a)
+    when (instr.type) {
+        TypeKind.I32 -> mov(edx, value)
+        TypeKind.Bool, TypeKind.U8 -> movzx8(edx, value)
+        TypeKind.I8 -> movsx8(edx, value)
+        TypeKind.I16 -> movsx16(edx, value)
+        TypeKind.U16 -> movzx16(edx, value)
+        else -> mov(rdx, value)
+    }
+    mov(rax, ptr(r12, layout.heap.ctxGlobals))
+    mov(ptr(rax, instr.offset * 8), rdx)
+    return true
+}
+
+/// `const.obj` (instance `a`) and `const.entries` of the class of index `offset`.
+context(asm: Assembler, body: BodyState)
+internal fun emitConstImmortal(instr: Instr, layout: Layout) {
+    val type = instr.offset
+    val many = instr.lengthOffset != 0
+    if (instr.imm != 0L) {
+        val miss = asm.label()
+        val done = asm.label()
+        mov(rax, ptr(r12, layout.heap.ctxImmortalReady))
+        movzx8(ecx, ptr(rax, type))
+        cmp(ecx, 1)
+        jcc(Cond.ne, miss)
+        asm.bind(done)
+        body.immortalMiss(miss, done, type, many)
+    }
+    if (instr.op == Op.ConstEntries) {
+        runtimeAddress(rax, RelocKind.ImmortalEntries, type, 0)
+    } else {
+        runtimeAddress(rax, RelocKind.ImmortalInstance, type, instr.a)
+    }
+    mov(slot(instr.dst), rax)
+}
+
+context(asm: Assembler, body: BodyState)
+private fun checkGlobal(instr: Instr, layout: Layout, load: Boolean) {
+    if (instr.imm == 0L) return
+    val miss = asm.label()
+    val done = asm.label()
+    mov(rax, ptr(r12, layout.heap.ctxGlobalReady))
+    movzx8(ecx, ptr(rax, instr.offset))
+    test(ecx, ecx)
+    jcc(Cond.e, miss)
+    asm.bind(done)
+    body.globalMiss(miss, done, instr.offset, load)
+}
+
+/// Runs the initializer of global `global`, which may take several: the runtime names the body to call
+/// until the access can go ahead.
+context(asm: Assembler, body: BodyState)
+internal fun emitGlobalMiss(layout: Layout, miss: Label, done: Label, global: Int, load: Boolean) {
+    val ask = asm.label()
+    asm.bind(miss)
+    recordPc(layout)
+    asm.bind(ask)
+    mov(rdi, r12)
+    mov(esi, global)
+    mov(edx, if (load) 1 else 0)
+    askInitializer(layout.heap.globalHelper, layout, done)
+    callInitializer()
+    jmp(ask)
+}
+
+/// As [emitGlobalMiss] for an immortal class, whose initializer takes the instance, or the entries of a
+/// class with several, and is reported done.
+context(asm: Assembler, body: BodyState)
+internal fun emitImmortalMiss(
+    layout: Layout, miss: Label, done: Label, type: Int, many: Boolean
+) {
+    asm.bind(miss)
+    recordPc(layout)
+    mov(rdi, r12)
+    mov(esi, type)
+    xor(edx, edx)
+    askInitializer(layout.heap.immortalHelper, layout, done)
+    val kind = if (many) RelocKind.ImmortalEntries else RelocKind.ImmortalInstance
+    runtimeAddress(rcx, kind, type, 0)
+    mov(ptr(rbx, body.frameSlots * 8), rcx)
+    callInitializer()
+    mov(rdi, r12)
+    mov(esi, type)
+    mov(edx, 1)
+    runtimeAddress(r11, RelocKind.Helper, layout.heap.immortalHelper, 0)
+    call(r11)
+    jmp(done)
+}
+
+/// Calls the helper, which answers with the body id of an initializer to call, left in rax; -1 to go on
+/// at `done`; or -2 after leaving a message to raise.
+context(asm: Assembler, body: BodyState)
+private fun askInitializer(helper: Int, layout: Layout, done: Label) {
+    runtimeAddress(r11, RelocKind.Helper, helper, 0)
+    call(r11)
+    cmp(rax, -1)
+    jcc(Cond.e, done)
+    jcc(Cond.l, fault(layout.raisePending))
+}
+
+context(asm: Assembler, body: BodyState)
+private fun callInitializer() {
+    val window = body.frameSlots * 8
+    lea(rbx, ptr(rbx, window))
+    call(ptr(r14, rax, 8))
+    lea(rbx, ptr(rbx, -window))
+}

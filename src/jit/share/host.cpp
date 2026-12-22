@@ -61,6 +61,9 @@ enum : uint32_t { kSelectDirect, kSelectClosure, kSelectGeneric, kSelectColor, k
 
 // Where a load, store or length instruction finds things: `offset` is the field's or the first element's,
 // `len_off` the count's. For `is.type` and `cast` they are the kind of test and, of a singleton, its class.
+// For an allocation `offset` is the object's size (`new`) or what precedes the elements (`new.inline`, whose
+// `len_off` is the count's); for a global it is the global's index, and for `const.obj` / `const.entries` the
+// class's.
 struct Access {
   uint32_t offset = 0;
   uint32_t len_off = 0;
@@ -106,6 +109,22 @@ Access access_of(const Vm& vm, const FnBody& b, const Instr& in) {
       a.offset = target->is_interface ? kTestInterface : kTestHeader;
     }
   }
+  if (in.op == Op::New) {
+    a.offset = static_cast<uint32_t>(align8(b.member_mt.at(static_cast<std::size_t>(in.imm))->base_size));
+  } else if (in.op == Op::NewInline) {
+    const MethodTable* mt = b.reg_mt.at(in.dst);
+    a.offset = static_cast<uint32_t>(mt->base_size);
+    a.len_off = mt->inline_len_off;
+  } else if (family == Family::GlobalLoad || family == Family::GlobalStore) {
+    a.offset = b.global_index.at(static_cast<std::size_t>(in.imm));
+    if (family == Family::GlobalLoad && storage_kind(in) == TypeKind::Ref) {
+      const Type type = b.reg_types.empty() ? b.fn->regs[in.dst].type : b.reg_types[in.dst];
+      a.check_load = type.is_ref() && !type.is_nullable();
+    }
+  } else if (in.op == Op::ConstObj || in.op == Op::ConstEntries) {
+    a.offset = b.fn->members.at(static_cast<std::size_t>(in.imm)).class_index;
+    a.len_off = vm.module().classes[a.offset].immortal_count > 1;
+  }
   return a;
 }
 
@@ -114,7 +133,7 @@ Access access_of(const Vm& vm, const FnBody& b, const Instr& in) {
 namespace {
 
 // The description starts with the layout (Layout in jit/core/src/Input.kit).
-void write_layout(Writer& w) {
+void write_layout(Writer& w, bool stressed) {
   w.u32(kFrameSize);
   w.u32(kOffTaskFrameEnd);
   w.u32(kOffCtxSlotsEnd);
@@ -155,6 +174,28 @@ void write_layout(Writer& w) {
   w.u32(kOffFramePool);
   w.u32(static_cast<uint32_t>(offsetof(FrameBody, entry_frame)));  // of tier 0, the first
   w.u32(static_cast<uint32_t>(offsetof(FrameBody, entry_pool)));
+  // Allocation and globals (HeapLayout). Under stress every allocation goes through the runtime.
+  w.u32(stressed);
+  w.u32(kOffCtxAlloc);
+  w.u32(kOffAllocTop);
+  w.u32(kOffAllocLimit);
+  w.u32(kOffAllocObjects);
+  w.u32(kOffArrayLength);
+  w.u32(kArrayDataOffset);
+  w.u32(kOffClosureBodyId);
+  w.u32(kOffClosureNumCaps);
+  w.u32(kClosureDataOffset);
+  w.u32(static_cast<uint32_t>(Helper::New));
+  w.u32(static_cast<uint32_t>(Helper::NewArray));
+  w.u32(static_cast<uint32_t>(Helper::NewInline));
+  w.u32(static_cast<uint32_t>(Helper::NewClosure));
+  w.u32(kRaiseNegLen);
+  w.u32(kRaiseOom);
+  w.u32(kOffCtxGlobals);
+  w.u32(kOffCtxGlobalReady);
+  w.u32(kOffCtxImmortalReady);
+  w.u32(static_cast<uint32_t>(Helper::Global));
+  w.u32(static_cast<uint32_t>(Helper::ImmortalInit));
 }
 
 // What follows a call instruction: the selector and its two operands, then the registers passed. False if a
@@ -199,6 +240,28 @@ bool describe_call(JitImpl& j, Writer& w, const FnBody& b, const Instr& in) {
   return true;
 }
 
+// What follows `closure.new`: whether the site is a singleton, the closure's size and capture slots, then
+// each captured register with where it goes and whether it is a reference. False if it does not resolve.
+bool describe_closure(JitImpl& j, Writer& w, const FnBody& b, const Instr& in) {
+  auto resolved = j.resolve_closure(b, static_cast<std::size_t>(in.imm));
+  if (!resolved) return false;
+  const FnBody::ClosureSite* site = *resolved;
+  const bool singleton = site->singleton != nullptr;
+  const CallInfo& ci = b.fn->calls[static_cast<std::size_t>(in.imm)];
+  const uint32_t slots = singleton ? 0 : site->body->capture_slots;
+  w.u32(singleton);
+  w.u32(static_cast<uint32_t>(align8(closure_size(slots))));
+  w.u32(slots);
+  const std::size_t n = singleton ? 0 : ci.args.size();
+  w.u32(static_cast<uint32_t>(n));
+  for (std::size_t i = 0; i < n; ++i) {
+    w.u32(ci.args[i]);
+    w.u32(static_cast<uint32_t>(kClosureDataOffset) + site->body->capture_slot[i] * 8);
+    w.u32(site->body->capture_is_ref[i]);
+  }
+  return true;
+}
+
 }  // namespace
 
 // Appends `b` to a description if the Kit JIT may be given it.
@@ -236,12 +299,23 @@ bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
       w.u32(in.a);
       w.u32(in.b);
       w.u32(in.c);
-      w.i64(fn.const_value(in));
+      // What `imm` has no other use for: the element shift of `new.inline`, and whether a global or an
+      // immortal class still needs its initializer run.
+      const Family family = op_family(in.op);
+      if (in.op == Op::NewInline)
+        w.i64(std::countr_zero(b.reg_mt.at(in.dst)->component_size));
+      else if (family == Family::GlobalLoad || family == Family::GlobalStore || in.op == Op::ConstObj ||
+               in.op == Op::ConstEntries)
+        w.i64(needs_init_check(*this, b, in));
+      else
+        w.i64(fn.const_value(in));
       w.u32(access.offset);
       w.u32(access.len_off);
       if (in.op == Op::Call || in.op == Op::CallIface || in.op == Op::ClosureCall || in.op == Op::EqVirt ||
           in.op == Op::HashVirt) {
         if (!describe_call(*this, w, b, in)) return false;
+      } else if (in.op == Op::ClosureNew) {
+        if (!describe_closure(*this, w, b, in)) return false;
       }
     }
   }
@@ -253,7 +327,7 @@ std::vector<uint8_t> JitImpl::describe_bodies() {
   const std::vector<uint8_t> scanned = vm.load_reachable();
   precompiling = true;
   Writer w;
-  write_layout(w);
+  write_layout(w, false);  // precompiled code is not loaded under stress
   for (std::size_t id = 0; id < scanned.size(); ++id)
     if (scanned[id]) describe_body(w.out, *vm.bodies_[id]);
   precompiling = false;
@@ -262,7 +336,7 @@ std::vector<uint8_t> JitImpl::describe_bodies() {
 
 std::vector<uint8_t> JitImpl::describe_one(const FnBody& b) {
   Writer w;
-  write_layout(w);
+  write_layout(w, vm.heap().stress());
   if (!describe_body(w.out, b)) return {};
   return std::move(w.out);
 }
