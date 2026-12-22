@@ -53,7 +53,7 @@ enum : uint8_t { kDescImmB = 1, kDescNonNull = 2, kDescInBounds = 4, kDescCheckL
 enum : uint32_t { kTestAny, kTestSingleton, kTestHeader, kTestSupertype, kTestInterface };
 
 // Where a load, store or length instruction finds things: `offset` is the field's or the first element's,
-// `len_off` the count's. For `is.type` they are the kind of test and, of a singleton, its class.
+// `len_off` the count's. For `is.type` and `cast` they are the kind of test and, of a singleton, its class.
 struct Access {
   uint32_t offset = 0;
   uint32_t len_off = 0;
@@ -80,7 +80,11 @@ Access access_of(const Vm& vm, const FnBody& b, const Instr& in) {
     const Type type = b.reg_types.empty() ? b.fn->regs[in.dst].type : b.reg_types[in.dst];
     a.check_load = type.is_ref() && !type.is_nullable();
   }
-  if (in.op == Op::IsType) {
+  if (in.op == Op::ClosureCap) {
+    a.offset = static_cast<uint32_t>(kClosureDataOffset) +
+               static_cast<uint32_t>(b.capture_slot.at(static_cast<std::size_t>(in.imm))) * 8;
+  }
+  if (in.op == Op::IsType || in.op == Op::Cast) {
     const MethodTable* target = b.type_op_mt.at(static_cast<std::size_t>(in.imm));
     const bool cls = target->kind == ObjectKind::Class && !target->is_interface && target->class_index != kNoClass;
     if (target->is_any) {
@@ -126,6 +130,7 @@ std::vector<uint8_t> JitImpl::describe_bodies() {
   w.u32(kOffMtItablesCount);
   w.u32(kOffIdIfaceOff);
   w.u32(kOffIdSize);
+  w.u32(kRaiseCast);
   for (std::size_t id = 0; id < scanned.size(); ++id) {
     const FnBody& b = *vm.bodies_[id];
     const Function& fn = *b.fn;

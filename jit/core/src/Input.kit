@@ -5,13 +5,13 @@ import kit.core.*
 /// Operand `dst`, `a`, `b` or `c` when there is none.
 val kNoReg = 0xFFFF
 
-/// How `is.type` tells whether an object is of its type: every object is; it is the one instance of a
+/// How `is.type` and `cast` tell whether an object is of its type: every object is; it is the one instance of a
 /// class; its MethodTable is the type's; its MethodTable's supertype is; or the type is one of the
 /// interfaces it lists.
 enum TypeTest : Byte { Any, Singleton, Header, Supertype, Interface }
 
 /// One instruction. `imm` is the resolved constant; it stands in for `b` when `immB` is set. A load or
-/// a length reads the field or first element at `offset` and the count at `lengthOffset`; a store
+/// a length reads the field, first element or capture at `offset` and the count at `lengthOffset`; a store
 /// writes `c` there.
 struct Instr(
     val op: Op, val family: Family, val type: TypeKind, val flags: Int, val dst: Int, val a: Int,
@@ -19,7 +19,7 @@ struct Instr(
 ) {
     val immB: Boolean get() = flags and 1 != 0
 
-    /// For `is.type`, whose `imm` names the type.
+    /// For `is.type` and `cast`, whose `imm` names the type.
     val typeTest: TypeTest get() = offset as TypeTest
 
     /// The class of a [TypeTest.Singleton], by its index in the module.
@@ -46,7 +46,7 @@ class Layout(
     /// The base MethodTables are offsets from, in the JitContext, and the fields of a MethodTable and
     /// of an interface dispatch entry that a type test reads.
     val ctxMtBase: Int, val mtSupertype: Int, val mtInterfaces: Int, val mtInterfaceCount: Int,
-    val dispatchInterface: Int, val dispatchSize: Int
+    val dispatchInterface: Int, val dispatchSize: Int, val raiseCast: Int
 )
 
 /// A cursor over the description of `Jit::describe_bodies` (src/jit/share/host.cpp): a [Layout],
@@ -75,7 +75,8 @@ class Input(private val bytes: ReadOnlyArray<UByte>) {
 
     fun layout(): Layout = Layout(
         int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(),
-        int(), int(), int(), int(), int(), int(), int(), int(), int()
+        int(), int(), int(), int(), int(), int(), int(), int(), int(),
+        int()
     )
 
     fun instr(): Instr {

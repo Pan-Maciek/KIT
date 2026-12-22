@@ -298,6 +298,47 @@ fun typesOf(x: Any?, y: Int): Int {
     return r
 }
 
+// One function for each kind of type test, so that each cast runs its own.
+fun asLeaf(x: Any, y: Int): Leaf? = if (y == 7) null else x as Leaf
+
+fun asNamed(x: Any?, y: Int): Named? = if (y == 7) null else x as Named?
+
+fun asOnly(x: Any, y: Int): Only? = if (y == 7) null else x as Only
+
+fun asInts(x: Any, y: Int): Int = if (y == 7) 0 else (x as Array<Int>)[0]
+
+fun asView(x: Any, y: Int): Int = if (y == 7) 0 else (x as ReadOnlyArray<Int>).size
+
+fun asCall(x: Any, y: Int): Int = if (y == 7) 0 else (x as (Int) -> Int)(y)
+
+private fun casts() {
+    val leaf = Leaf()
+    println("${asLeaf(leaf, 0) === leaf} ${asNamed(leaf, 0) === leaf} ${asNamed(null, 0) == null}")
+    println("${asNamed(Both(), 0) != null} ${asOnly(Only, 0) === Only}")
+    println("${asInts(arrayOf(41), 0)} ${asView(arrayOf(1, 2), 0)} ${asCall({ n: Int -> n + 40 }, 2)}")
+    faulting { asLeaf(Plain(), 0) }
+    faulting { asNamed(Plain(), 0) }
+    faulting { asOnly(leaf, 0) }
+    faulting { asInts(arrayOf("x"), 0) }
+    faulting { asView(leaf, 0) }
+    faulting { asCall(leaf, 0) }
+}
+
+// Each closure's body reads what it captured.
+private fun captures() {
+    val small = 3
+    val flag = small > 2
+    val big = 1L shl 40
+    val half = 0.5
+    val name = "captured"
+    val all = { n: Int ->
+        if (n == 7) "" else "${n + small} $flag ${big + n.toLong()} $half $name"
+    }
+    val pick = { n: Int -> if (n == 7) "" else name }
+    val add = { n: Long -> if (n == 7L) 0L else n + big + small.toLong() }
+    for (n in arrayOf(1, 2)) println("${all(n)} ${pick(n)} ${add(n.toLong())}")
+}
+
 private fun tests() {
     for (x in arrayOf(-2147483647 - 1, -1, 0, 1, 7, 65536, 2147483647)) {
         println("${hashInt(x)} ${hashLong(x.toLong() * 100003L)} ${hashBool(x > 0, x)} [${word(x)}]")
@@ -377,6 +418,8 @@ fun main() {
     stores()
     barriers()
     tests()
+    casts()
+    captures()
     val inputs = arrayOf(-2147483647, -100000, -11, -10, -1, 0, 1, 7, 8, 50, 101, 2147483647)
     for (x in inputs) {
         for (y in inputs)

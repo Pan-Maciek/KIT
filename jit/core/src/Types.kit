@@ -13,6 +13,34 @@ internal fun emitIsType(instr: Instr, layout: Layout) {
         test(rcx, rcx)
         jcc(Cond.e, no)
     }
+    checkType(instr, layout, no)
+    mov(eax, 1)
+    jmp(done)
+    asm.bind(no)
+    xor(eax, eax)
+    asm.bind(done)
+    mov(slot(instr.dst), rax)
+}
+
+/// Copies `a` to the destination, faulting if it is an object of another type. Null passes.
+context(asm: Assembler, body: BodyState)
+internal fun emitCast(instr: Instr, layout: Layout) {
+    val ok = asm.label()
+    mov(rcx, slot(instr.a))
+    if (!instr.nonNull) {
+        test(rcx, rcx)
+        jcc(Cond.e, ok)
+    }
+    checkType(instr, layout, fault(layout.raiseCast))
+    asm.bind(ok)
+    mov(rax, slot(instr.a))
+    mov(slot(instr.dst), rax)
+}
+
+/// Jumps to `no` unless the object in rcx, which is not null, is of the instruction's type. It
+/// clobbers rax, rcx and rdx.
+context(asm: Assembler)
+private fun checkType(instr: Instr, layout: Layout, no: Label) {
     val type = instr.imm.toInt()
     when (instr.typeTest) {
         TypeTest.Any -> {}
@@ -34,12 +62,6 @@ internal fun emitIsType(instr: Instr, layout: Layout) {
         }
         TypeTest.Interface -> findInterface(type, layout, no)
     }
-    mov(eax, 1)
-    jmp(done)
-    asm.bind(no)
-    xor(eax, eax)
-    asm.bind(done)
-    mov(slot(instr.dst), rax)
 }
 
 /// The MethodTable of the object in rcx, in rdx.

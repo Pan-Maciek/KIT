@@ -14,6 +14,13 @@ internal fun emitOp(instr: Instr, layout: Layout): Boolean {
             mov(slot(instr.dst), rax)
         }
         Op.IsType -> emitIsType(instr, layout)
+        Op.Cast -> emitCast(instr, layout)
+        Op.ClosureCap -> {
+            mov(rax, slot(instr.a))
+            checkNotNull(instr, layout)
+            mov(rax, ptr(rax, instr.offset))
+            mov(slot(instr.dst), rax)
+        }
         Op.Mov -> {
             mov(rax, slot(instr.a))
             mov(slot(instr.dst), rax)
