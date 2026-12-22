@@ -15,6 +15,10 @@
 #   build/release/                          the Release CMake tree providing kitrt and kit_tests
 #   build/logs/kitc-gen-*.log               setup output (configure and build of the Release tree)
 #
+# When the current generation's image format version differs from bootstrap/kit.kimg (for
+# example after a format bump), `next` reseeds the current generation from the checked-in seed
+# before building. Run `seed` explicitly to force a reseed at any other time.
+#
 # `next` never touches the current generation. The candidate is promoted only if:
 #   1. the current `kit` compiles std + the compiler/kit.toml project to an image that verifies (stage a),
 #   2. a compiles them again (stage b), and b compiles them once more (stage c),
@@ -122,6 +126,18 @@ package_kit() {  # package_kit KIMG STD_KIMG OUT_EXE
     "${RES[@]}" --resource "std.kimg=$2" --precompile -o "$3"
 }
 
+# image_format_version FILE: print the header version of a .kimg, or fail if it is unreadable.
+image_format_version() {
+  python3 -c '
+import struct, sys
+with open(sys.argv[1], "rb") as f:
+    head = f.read(12)
+if len(head) != 12 or head[:4] != b"KITI":
+    sys.exit(1)
+print(struct.unpack("<I", head[8:12])[0])
+' "$1"
+}
+
 run_expect() {  # run_expect EXE EXPECTED_FILE ARGS...
   local exe=$1 expected=$2; shift 2
   diff <("$exe" run "$@") "$expected"
@@ -171,6 +187,19 @@ cmd_next() {
   local cur; cur=$(current_gen)
   local old="$STAGE/gen-$cur/kit"
   [ -x "$old" ] || die "current generation gen-$cur has no kit executable"
+
+  # A seed promoted after an image format bump cannot package images produced by an older
+  # staged generation. Refresh the staged generation from the seed instead of failing in
+  # packaging with a format-version mismatch.
+  local boot_ver cur_ver
+  boot_ver=$(image_format_version "$ROOT/bootstrap/kit.kimg" || true)
+  cur_ver=$(image_format_version "$STAGE/gen-$cur/kit.kimg" || true)
+  if [ -n "$boot_ver" ] && [ "$cur_ver" != "$boot_ver" ]; then
+    ui_note "gen-$cur image version ${cur_ver:-unknown} differs from bootstrap image version $boot_ver; reseeding"
+    cmd_seed
+    cur=$(current_gen)
+    old="$STAGE/gen-$cur/kit"
+  fi
 
   # Cache: the current generation was built from these exact sources and verified as far as asked.
   local hash; hash=$(sources_hash)

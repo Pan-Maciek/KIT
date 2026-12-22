@@ -120,7 +120,8 @@ An ordinary `make debug`/`make release` rebuilds the compiler and tests from the
 seed; it does not advance the seed. `make kitc-next` builds and verifies the next self-hosted
 generation under `build/stage/`, `make kitc-promote` updates `bootstrap/kit.kimg` when a seed
 change is intended, and `make kitc-seed` recreates the current generation from the checked-in seed
-(use it when `build/stage/current` is missing or stale). Failed candidates keep their logs under
+(`make kitc-next` does this automatically when the generation is missing or its image format
+version differs from the seed). Failed candidates keep their logs under
 `build/stage/failed-N/logs/`. See [bootstrap recovery](AGENTS.md#bootstrap-recovery) for details,
 including why `tools/check.sh --bootstrap` is much slower than a normal check.
 

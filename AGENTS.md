@@ -52,9 +52,12 @@ The self-hosted seed generations live under `build/stage/`:
 - `make kitc-promote` copies the current generation's `kit.kimg` to `bootstrap/kit.kimg`; run it
   only when intentionally advancing the checked-in seed (for example, before using new syntax in
   `compiler/`).
-- `make kitc-seed` recreates `build/stage/current` from the checked-in `bootstrap/kit.kimg` when
-  the local generation is missing or stale. `make kitc-rollback` switches back to the previous
-  verified generation, and `make kitc-list` lists generations and failed candidates.
+- `make kitc-next` recreates `build/stage/current` from `bootstrap/kit.kimg` automatically when
+  it is missing or its image format version differs from the checked-in seed (for example after
+  a format bump). `make kitc-seed` forces that reseed from the seed at any other time (for
+  example when the seed advanced with syntax the staged compiler cannot parse).
+  `make kitc-rollback` switches back to the previous verified generation, and `make kitc-list`
+  lists generations and failed candidates.
 
 If `make kitc-next` fails verification, the previous generation stays current and the candidate
 plus per-step logs are kept in `build/stage/failed-N/logs/`; inspect the failed step there, fix the
