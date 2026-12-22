@@ -27,6 +27,8 @@ Keeping a running program's state alive across edits (hot reload) is **not** a g
   file being explored unless another is named. Scratch scripts are never written unless promoted to a test.
 - **A branch may be partly broken (agreed).** Anything that does not reach broken code still runs. A call into a
   broken definition fails with its compile error. Apply lists what is left to fix.
+- **Branches are saved on disk (agreed)**, so they survive a restart or a crash. Keep them out of git's view.
+  Reopening one after the files have moved on may need a merge with the current code first.
 - **Edits name their base.** An edit made against an older version is merged or rejected, never applied silently.
 - **Replies state what is missing:** "8 passed, 4 not run because they do not compile".
 
@@ -127,7 +129,7 @@ reusing checker results, since results stored on a mutable syntax tree are hard 
 
 - What is the unit of incremental checking: a file, a declaration or a body? How do generic instantiations and
   inferred effects take part?
-- Do branches survive a restart of the session, and where are they kept?
+- Where are saved branches kept, and when is an old one offered for cleanup?
 - How does a script reach `private` members of the class it explores?
 - Does a session watch the files, and what happens to open branches when git switches the checkout?
 - Should ordinary session runs record cheap counts, given the cost and the rule that profiling is
