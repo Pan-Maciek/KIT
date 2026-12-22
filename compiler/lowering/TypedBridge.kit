@@ -17,6 +17,8 @@ internal fun typedOf(e: Expr): TExpr {
         is NullLitExpr -> TNullLit(e.loc, e.type)
         is NameExpr -> typedName(e)
         is CallExpr -> typedCall(e)
+        is MemberExpr -> typedMember(e)
+        is MemberCallExpr -> typedMemberCall(e)
         else -> TLegacy(e)
     }
 }
@@ -33,12 +35,44 @@ private fun typedName(e: NameExpr): TExpr {
 
 private fun typedCall(c: CallExpr): TExpr {
     val t = c.target as? CallDirect ?: return TLegacy(c)
-    val fn = t.fn
-    if (c.packedArgFields != null || c.arena != null) return TLegacy(c)
-    // A two-parameter constructor may be inlined from its AST arguments (CallLowering.forwardedLiteral).
-    if (fn.isConstructorFun && fn.params.size() == 2) return TLegacy(c)
-    for (a in c.args) if (a.type.isNothing()) return TLegacy(c)
-    val args = ArrayList<TExpr>()
-    for (a in c.allArgs()) args.add(typedOf(a))
-    return TCall(c.loc, c.type, fn, t.implicitThis, args, c.mutates)
+    if (c.packedArgFields != null || c.arena != null || !isPlainCall(t.fn, c.args)) return TLegacy(c)
+    return TCall(c.loc, c.type, t.fn, t.implicitThis, typedArgs(c.allArgs()), c.mutates)
+}
+
+// Whether a call of `fn` needs nothing from the AST of its arguments: none of them never returns, and it is not a
+// two-parameter constructor, which may be inlined from them (CallLowering.forwardedLiteral).
+private fun isPlainCall(fn: FunSym, args: ArrayList<Expr>): Boolean {
+    if (fn.isConstructorFun && fn.params.size() == 2) return false
+    for (a in args) if (a.type.isNothing()) return false
+    return true
+}
+
+private fun typedArgs(args: ArrayList<Expr>): ArrayList<TExpr> {
+    val out = ArrayList<TExpr>()
+    for (a in args) out.add(typedOf(a))
+    return out
+}
+
+private fun typedMember(m: MemberExpr): TExpr {
+    val numeric = m.numericRef
+    if (numeric != null) return TNumericEntry(m.loc, m.type, numeric)
+    val entry = m.enumRef
+    if (entry != null) return TEnumEntry(m.loc, m.type, entry)
+    val prop = m.prop
+    // Safe access, built-in members and reads through a struct's address are still lowered from the AST.
+    if (prop == null || m.builtin != Builtin.None || m.safe || m.type.isNothing() || m.receiver.type.isStruct())
+        return TLegacy(m)
+    return TFieldRead(m.loc, m.type, typedOf(m.receiver), prop)
+}
+
+private fun typedMemberCall(m: MemberCallExpr): TExpr {
+    val t = m.target
+    if (t is MemberStatic) {
+        if (!isPlainCall(t.fn, m.args)) return TLegacy(m)
+        return TCall(m.loc, m.type, t.fn, false, typedArgs(m.allArgs()), m.mutates)
+    }
+    if (t !is MemberMethod || m.safe || m.arenaVar != null || m.receiver.type.isStruct() ||
+        m.receiver.type.isNothing()) return TLegacy(m)
+    for (a in m.args) if (a.type.isNothing()) return TLegacy(m)
+    return TMethodCall(m.loc, m.type, typedOf(m.receiver), t.fn, t.dispatchOwner, typedArgs(m.allArgs()), m.mutates)
 }

@@ -185,6 +185,22 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
         }
     }
 
+    internal fun genTypedMethodCall(c: TMethodCall, dst: String) {
+        var r = lowerer.typed.lower(c.receiver)
+        // An argument that assigns the receiver's local must not change which object is called.
+        var argsMut = false
+        for (a in c.args) if (a.mutates()) argsMut = true
+        if (argsMut && out.isVar(r)) {
+            val tmp = out.temp(c.receiver.type)
+            out.eMov(tmp, r)
+            r = tmp
+        }
+        val regs = ArrayList<String>()
+        regs.add(r)
+        regs.addAll(lowerer.typed.lowerArgs(c.args, c.fn))
+        emitMethodCall(c.dispatchOwner, c.fn, dst, regs)
+    }
+
     // A direct call with no typed node: a packed or arena construction, or a constructor that may be inlined.
     private fun genDirectCall(c: CallExpr, t: CallDirect, dst: String) {
         val fn = t.fn

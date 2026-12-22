@@ -1,6 +1,6 @@
 // The typed tree: what an expression means (docs/design/typed-tree.md). Nodes do not change once built.
 //
-// TODO: only literals, names and direct calls have nodes so far, and lowering/TypedBridge.kit builds them from the
+// TODO: only literals, names, calls of functions and methods, and member reads have nodes so far, and lowering/TypedBridge.kit builds them from the
 // annotated AST. The checker should build the whole tree itself, after which `TLegacy` and the bridge go away.
 
 import kit.core.*
@@ -28,6 +28,26 @@ internal class TThisProp(val loc: SourceLoc, val type: SemType, val prop: PropSy
 internal class TGlobal(val loc: SourceLoc, val type: SemType, val global: GlobalSym) : TExpr
 // The instance of an `object`.
 internal class TObject(val loc: SourceLoc, val type: SemType, val cls: ClassSym) : TExpr
+
+// `receiver.prop`; the receiver is not a struct.
+internal class TFieldRead(val loc: SourceLoc, val type: SemType, val receiver: TExpr, val prop: PropSym) : TExpr
+// `E.entry` or `E.entries`, and `E.entry` of a numeric enum.
+internal class TEnumEntry(val loc: SourceLoc, val type: SemType, val ref: EnumRef) : TExpr
+internal class TNumericEntry(val loc: SourceLoc, val type: SemType, val ref: NumericEntryRef) : TExpr
+
+// `receiver.fn(args)` for a declared method; the receiver is not a struct. `dispatchOwner` is the class the call
+// dispatches through.
+internal class TMethodCall(
+    val loc: SourceLoc,
+    val type: SemType,
+    val receiver: TExpr,
+    val fn: FunSym,
+    val dispatchOwner: ClassSym,
+    val args: ArrayList<TExpr>,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
 
 // A call of a declared function, or of a method of the enclosing class on `this`. `args` has the context
 // arguments first.

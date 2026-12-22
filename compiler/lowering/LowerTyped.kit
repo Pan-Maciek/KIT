@@ -29,8 +29,7 @@ internal class TypedLowering(private val lowerer: FnLowerer, private val out: Fn
             return
         }
         // A discarded `lateinit` read still checks.
-        if (dst.isEmpty() && e.type.hasValue() && e is TThisProp && (e.prop.isLateinit() || e.prop.isAccessor()))
-            dst = out.temp(e.type)
+        if (dst.isEmpty() && e.type.hasValue() && readsLateinit(e)) dst = out.temp(e.type)
         when (e) {
             is TIntLit -> if (!dst.isEmpty()) {
                 if (e.type.isKind(SemTypeKind.Double)) out.emit(IrConst(dst, irOp(Opcode.ConstF64), IrF64Imm(e.value.toDouble())))
@@ -45,9 +44,23 @@ internal class TypedLowering(private val lowerer: FnLowerer, private val out: Fn
             is TThisProp -> if (!dst.isEmpty()) lowerer.places.emitFieldLoad(dst, lowerer.thisReg(), e.prop)
             is TGlobal -> if (!dst.isEmpty()) lowerer.places.emitGlobalLoad(dst, e.global)
             is TObject -> if (!dst.isEmpty()) lowerer.genObject(e.cls, dst)
+            is TFieldRead -> {
+                val r = lower(e.receiver)
+                if (!dst.isEmpty()) lowerer.places.emitFieldLoad(dst, r, e.prop)
+            }
+            is TEnumEntry -> if (!dst.isEmpty()) lowerer.genEnumRef(e.ref, dst)
+            is TNumericEntry -> if (!dst.isEmpty()) lowerer.builtins.genNumericEntry(e.ref, dst)
             is TCall -> lowerer.calls.genTypedCall(e, dst)
+            is TMethodCall -> lowerer.calls.genTypedMethodCall(e, dst)
             is TLegacy -> {}  // lowered by `gen`
         }
+    }
+
+    private fun readsLateinit(e: TExpr): Boolean {
+        var p: PropSym? = null
+        if (e is TThisProp) p = e.prop
+        else if (e is TFieldRead) p = e.prop
+        return p != null && (p.isLateinit() || p.isAccessor())
     }
 
     // The register that holds the value of `e`: the local itself where it can be used as is.
