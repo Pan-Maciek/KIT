@@ -3,8 +3,8 @@ package jit.core
 import jit.x64.*
 import kit.core.*
 
-/// Arithmetic and comparisons on integers, booleans and references: the first operand goes to rax and the
-/// second is a register of the cache or an immediate.
+/// Arithmetic and comparisons on integers, booleans and references. The second operand is a register of the
+/// cache or an immediate; `add` and its like compute in the register of the result if they can, else in rax.
 context(asm: Assembler, body: BodyState)
 internal fun emitInteger(instr: Instr, layout: Layout): Boolean {
     val compares = isComparison(instr.family)
@@ -19,8 +19,16 @@ internal fun emitInteger(instr: Instr, layout: Layout): Boolean {
     val signed = instr.type == TypeKind.I32 || instr.type == TypeKind.I64
     when (instr.family) {
         Family.Add, Family.Sub, Family.Mul, Family.And, Family.Or, Family.Xor -> {
-            fetch(rax, instr.a)
-            combine(instr, wide)
+            val a = cached(instr.a)
+            val into = destination(instr.dst, if (instr.immB) kNoReg else instr.b)
+            if (into != null) {
+                if (into.id != a.id) mov(into, a)
+                combine(into, instr, wide)
+                defined(instr.dst)
+                return true
+            }
+            mov(rax, a)
+            combine(rax, instr, wide)
         }
         Family.Eq, Family.Ne, Family.Lt, Family.Le, Family.Gt, Family.Ge -> {
             val cond = when (instr.family) {
@@ -31,8 +39,7 @@ internal fun emitInteger(instr: Instr, layout: Layout): Boolean {
                 Family.Gt -> if (signed) Cond.g else Cond.a
                 else -> if (signed) Cond.ge else Cond.ae
             }
-            fetch(rax, instr.a)
-            combine(instr, wide)
+            combine(cached(instr.a), instr, wide)  // `cmp` writes neither operand
             body.flagsSite = body.site
             body.flagsRegister = instr.dst
             body.flagsCond = cond
@@ -69,19 +76,20 @@ internal fun emitInteger(instr: Instr, layout: Layout): Boolean {
     return true
 }
 
-/// The two-operand instruction of `instr` on rax and its second operand; a comparison is `cmp`.
+/// The two-operand instruction of `instr` on `dst` and its second operand; a comparison is `cmp`.
 context(asm: Assembler, body: BodyState)
-private fun combine(instr: Instr, wide: Boolean) {
+private fun combine(dst: Gp64, instr: Instr, wide: Boolean) {
+    val d = Gp32(dst.id)
     if (instr.immB && (!wide || fitsInt(instr.imm))) {
         val imm = instr.imm.toInt()
         when (instr.family) {
-            Family.Add -> if (wide) add(rax, imm) else add(eax, imm)
-            Family.Sub -> if (wide) sub(rax, imm) else sub(eax, imm)
-            Family.Mul -> if (wide) imul(rax, rax, imm) else imul(eax, eax, imm)
-            Family.And -> if (wide) and(rax, imm) else and(eax, imm)
-            Family.Or -> if (wide) or(rax, imm) else or(eax, imm)
-            Family.Xor -> if (wide) xor(rax, imm) else xor(eax, imm)
-            else -> if (wide) cmp(rax, imm) else cmp(eax, imm)
+            Family.Add -> if (wide) add(dst, imm) else add(d, imm)
+            Family.Sub -> if (wide) sub(dst, imm) else sub(d, imm)
+            Family.Mul -> if (wide) imul(dst, dst, imm) else imul(d, d, imm)
+            Family.And -> if (wide) and(dst, imm) else and(d, imm)
+            Family.Or -> if (wide) or(dst, imm) else or(d, imm)
+            Family.Xor -> if (wide) xor(dst, imm) else xor(d, imm)
+            else -> if (wide) cmp(dst, imm) else cmp(d, imm)
         }
         return
     }
@@ -93,13 +101,13 @@ private fun combine(instr: Instr, wide: Boolean) {
     }
     val low = Gp32(other.id)
     when (instr.family) {
-        Family.Add -> if (wide) add(rax, other) else add(eax, low)
-        Family.Sub -> if (wide) sub(rax, other) else sub(eax, low)
-        Family.Mul -> if (wide) imul(rax, other) else imul(eax, low)
-        Family.And -> if (wide) and(rax, other) else and(eax, low)
-        Family.Or -> if (wide) or(rax, other) else or(eax, low)
-        Family.Xor -> if (wide) xor(rax, other) else xor(eax, low)
-        else -> if (wide) cmp(rax, other) else cmp(eax, low)
+        Family.Add -> if (wide) add(dst, other) else add(d, low)
+        Family.Sub -> if (wide) sub(dst, other) else sub(d, low)
+        Family.Mul -> if (wide) imul(dst, other) else imul(d, low)
+        Family.And -> if (wide) and(dst, other) else and(d, low)
+        Family.Or -> if (wide) or(dst, other) else or(d, low)
+        Family.Xor -> if (wide) xor(dst, other) else xor(d, low)
+        else -> if (wide) cmp(dst, other) else cmp(d, low)
     }
 }
 

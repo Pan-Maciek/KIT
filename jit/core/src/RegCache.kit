@@ -184,6 +184,26 @@ internal fun fetchObject(instr: Instr, layout: Layout) {
     }
 }
 
+/// The cache register the current instruction may compute `register`, which it defines, in: one that
+/// does not hold `other`. Null if the value has to be stored at once or is dead. [defined] ends it.
+context(asm: Assembler, body: BodyState)
+internal fun destination(register: Int, other: Int): Gp64? {
+    val cache = body.cache
+    if (cache.storesAtOnce || cache.lastUse < 0) return null
+    if (register == other) return null
+    val k = take(register)
+    return cacheRegister(k)
+}
+
+context(body: BodyState)
+internal fun defined(register: Int) {
+    val cache = body.cache
+    cache.defined = register
+    val k = cache.find(register)
+    cache.notNull[k] = false
+    cache.until[k] = cache.lastUse
+}
+
 /// Gives `register`, which the current instruction defines, the value of `src`.
 context(asm: Assembler, body: BodyState)
 internal fun define(register: Int, src: Gp64) {
