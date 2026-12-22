@@ -22,6 +22,19 @@ for every landing would cost over six hours a day.
 4. **Finish.** Remove the worktree and the claim. Work that has not landed after a few days is listed for the user to
    keep or drop.
 
+## Kit tools first
+
+**Agreed:** agents work through the `kit` tools and extend them when they fall short.
+
+- **Use them.** `kit query` finds definitions, uses, callers and implementations, `kit refactor` makes checked edits
+  across files, and `kit fmt --fix` applies safe fixes. Prefer them to text search and hand edits. The full list is in
+  [AGENTS.md](../../AGENTS.md#tooling).
+- **Extend them.** An agent that makes the same mechanical edit or search by hand for the third time should consider a
+  new command, such as adding or removing a field, changing a function's parameters or moving a declaration.
+- **Keep it separate.** A new command lands on its own, with tests, so that other agents get it early. If it is too
+  big for the task at hand, the agent describes the idea in its final report: what was repeated, how often, and
+  what the command would do.
+
 ## Related tests
 
 At first a table maps folders to suites (`compiler/lsp/` to `tooling`, `src/jit/` to the JIT cases). A path without an
