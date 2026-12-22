@@ -114,12 +114,6 @@ class ResultBounds {
         return ResultBounds { items = merged }
     }
 
-    constructor fun single(path: RegionPath, bound: ResultBound): ResultBounds {
-        val entries = ArrayList<ResultBoundEntry>()
-        entries.add(ResultBoundEntry(path, bound))
-        return ResultBounds.of(entries)
-    }
-
     fun entries(): List<ResultBoundEntry> = items
 
     fun isEmpty(): Boolean = items.isEmpty()
