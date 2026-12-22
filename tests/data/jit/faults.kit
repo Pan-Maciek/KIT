@@ -1,0 +1,31 @@
+// A fault under a closure call under a trait call, for tests/jit_kit.cmake: the trace names every frame.
+
+trait Step {
+    fun run(x: Int): Int
+}
+
+class Halve : Step {
+    override fun run(x: Int): Int {
+        if (x < 0) return 0
+        return through({ y -> 100 / y }, x / 2)
+    }
+}
+
+class Keep : Step {
+    override fun run(x: Int): Int = x
+}
+
+fun through(f: (Int) -> Int, x: Int): Int {
+    if (x > 1000) return 0
+    return f(x) + 1
+}
+
+fun walk(s: Step, n: Int): Int {
+    if (n < 0) return 0
+    return s.run(n) + walk(s, n - 1)
+}
+
+fun main() {
+    val steps: Array<Step> = arrayOf(Keep(), Halve())
+    for (s in steps) println(walk(s, 6))
+}

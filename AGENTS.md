@@ -109,6 +109,9 @@ agents and editors; query/refactor commands accept `--path P` (project, `.kit` f
   implementation. Reuse or extend it where practical.
 - **Grow the standard library.** When writing new Kit code, ask where else it would be useful.
   If it solves a general problem and fits `std`, add it there with tests and documentation.
+- **Turn repeated work into tools.** If you keep making the same mechanical edit or search, check
+  `kit query` and `kit refactor` first. If nothing fits, consider adding a command there that does it, with
+  tests. Keep it in a separate commit, and mention the idea in your final response if it is too big for the task.
 - **Ask about missing language features.** Explain what's missing and how it affects the task.
   Ask the user for input before adding the feature or committing to a workaround.
 - **Keep cleanup local.** Leave code better than you found it by removing duplication and making

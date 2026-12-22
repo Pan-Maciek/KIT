@@ -19,7 +19,8 @@ class Compilation(
 fun compile(description: ReadOnlyArray<UByte>): Compilation {
     val input = Input(description)
     val layout = input.layout()
-    val arena = Arena(1L shl 20)
+    // Room for the code and records of the largest bodies; only the pages a body uses are touched.
+    val arena = Arena(1L shl 26)
     val bodies = ArrayList<CompiledBody>()
     val unsupported = ArrayList<Op>()
     var total = 0
@@ -43,10 +44,12 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     val params = input.int()
     val frameSlots = input.int()
     val framed = input.int() != 0
+    val shared = input.int() != 0
     val blockCount = input.int()
     val blocks = ScopedArray<Int>(blockCount) { asm.label().id }
     using val body = BodyState(
-        blocks, framed, frameSlots, 0, 0, ScopedArray<Int>(16), 0, ScopedArray<Int>(12), 0
+        blocks, framed, frameSlots, 0, 0, ScopedArray<Int>(kRecord * 4), 0,
+        shared, layout.frameBody, layout.framePool, ScopedArray<Int>(12), 0, shared && !framed
     )
 
     val overflow = asm.label()
@@ -64,9 +67,15 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
         for (i in 0..<count) {
             val instr = input.instr()
             body.index = i
-            if (instr.op == Op.Call) {
+            if (isCall(instr.op)) {
                 val site = input.call()
                 if (failed == null) emitCall(instr, site, layout)
+            } else if (instr.op == Op.Switch) {
+                val table = input.switch()
+                if (failed == null) emitSwitch(instr, table)
+            } else if (instr.op == Op.ClosureNew) {
+                val site = input.closure()
+                if (failed == null) emitClosureNew(instr, site, layout)
             } else if (failed == null && !emit(instr, layout)) {
                 failed = instr.op
             }
@@ -78,15 +87,52 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     }
     asm.bind(overflow)
     raiseOverflow(layout)
-    for (at in 0..<body.stubSize step 4) {
-        asm.bind(Label(body.stubs[at]))
-        raiseFault(layout, body.stubs[at + 1], body.stubs[at + 2], body.stubs[at + 3])
-    }
     if (framed) callHot(layout, hot, resume)
-    for (at in 0..<body.loopSize step 3) {
-        emitHotLoop(layout, body.loops[at + 2], Label(body.loops[at]), Label(body.loops[at + 1]))
+    emitDeferred(layout)
+    val pool = ArrayList<PoolSlot>()
+    for (at in 0..<body.poolSize step 3) {
+        pool.add(PoolSlot(body.pool[at].toByte() as RelocKind, body.pool[at + 1], body.pool[at + 2]))
     }
-    return CompiledBody(id, asm.finish(), asm.relocations())
+    return CompiledBody(id, asm.finish(), asm.relocations(), pool)
+}
+
+private fun isCall(op: Op): Boolean =
+    op == Op.Call || op == Op.CallIface || op == Op.ClosureCall || op == Op.EqVirt || op == Op.HashVirt
+
+/// The out of line code the body's instructions asked for. Some of it asks for more.
+context(asm: Assembler, body: BodyState)
+private fun emitDeferred(layout: Layout) {
+    var at = 0
+    while (at < body.deferredSize) {
+        val what = body.deferred[at].toByte() as Deferred
+        val a = body.deferred[at + 1]
+        val b = body.deferred[at + 2]
+        val c = body.deferred[at + 3]
+        val d = body.deferred[at + 4]
+        body.block = body.deferred[at + 5]
+        body.index = body.deferred[at + 6]
+        when (what) {
+            Deferred.Fault -> {
+                asm.bind(Label(a))
+                raiseFault(layout, b, body.block, body.index)
+            }
+            Deferred.HotLoop -> emitHotLoop(layout, body.block, Label(a), Label(b))
+            Deferred.Dispatch -> emitDispatchMiss(layout, Label(a), Label(b), c, d.toByte() as Op)
+            Deferred.Allocation -> {
+                asm.bind(Label(a))
+                allocate(d.toByte() as Alloc, c, layout)
+                jmp(Label(b))
+            }
+            Deferred.Closure -> {
+                asm.bind(Label(a))
+                allocateClosure(c, d, layout)
+                jmp(Label(b))
+            }
+            Deferred.Global -> emitGlobalMiss(layout, Label(a), Label(b), c, d != 0)
+            Deferred.Immortal -> emitImmortalMiss(layout, Label(a), Label(b), c, d != 0)
+        }
+        at += kRecord
+    }
 }
 
 /// A label for the code that raises `kind` for the current instruction.
@@ -104,12 +150,19 @@ context(asm: Assembler, body: BodyState)
 private fun emit(instr: Instr, layout: Layout): Boolean {
     return when (instr.family) {
         Family.None -> emitOp(instr, layout)
-        Family.Convert -> emitConvert(instr)
+        Family.Convert -> emitConvert(instr, layout)
         Family.FieldLoad -> emitFieldLoad(instr, layout)
         Family.ArrayLoad -> emitArrayLoad(instr, layout)
         Family.FieldStore -> emitFieldStore(instr, layout)
         Family.ArrayStore -> emitArrayStore(instr, layout)
-        Family.Hash -> emitHash(instr)
-        else -> if (instr.type == TypeKind.F64) emitDouble(instr) else emitInteger(instr, layout)
+        Family.Hash -> emitHash(instr, layout)
+        Family.Print -> {
+            emitPrint(instr, layout)
+            true
+        }
+        Family.ArrayNew -> emitArrayNew(instr, layout)
+        Family.GlobalLoad -> emitGlobalLoad(instr, layout)
+        Family.GlobalStore -> emitGlobalStore(instr, layout)
+        else -> if (instr.type == TypeKind.F64) emitDouble(instr, layout) else emitInteger(instr, layout)
     }
 }

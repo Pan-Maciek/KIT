@@ -1,0 +1,234 @@
+// Allocation, globals and immortal classes, for tests/jit_kit.cmake. Enough is allocated that young and
+// old collections run, so a header, a size or a missing zero or barrier shows. Each function has a branch
+// so that it keeps a body of its own.
+
+class Node(val value: Int, var next: Node?, var tag: String?)
+
+class Wide(var a: Long, var b: Long, var c: Long, var d: Long, var e: Long, var f: Long, var g: Long,
+    var h: Long, var i: Long, var j: Long, var k: Long, var l: Long, var m: Long, var n: Long, var o: Long,
+    var p: Long, var q: String?)
+
+class Blob {
+    private inline val data: ImmutableArray<UByte>
+
+    constructor fun of(n: Int): Blob {
+        if (n > 100000) return Blob { data = ImmutableArray<UByte>(1) { 0 } }
+        return Blob { data = ImmutableArray<UByte>(n) { i -> (i % 251).toByte() } }
+    }
+
+    fun sum(): Int {
+        var total = 0
+        for (x in data) total += x.toInt()
+        return total
+    }
+}
+
+object Registry {
+    var hits: Int = 0
+
+    fun hit(): Int {
+        if (hits < 0) return 0
+        hits++
+        return hits
+    }
+}
+
+enum class Color(val code: Int) { Red(1), Green(2), Blue(4) }
+
+private var count = 0
+private var flag = false
+private var small: Byte = 0
+private var signedByte: Int8 = 0
+private var signedShort: Short = 0
+private var unsignedShort: UShort = 0u
+private var last: Node? = null
+private val greeting: String = makeGreeting()
+private var history: Array<String?> = arrayOfNulls<String>(8)
+
+fun makeGreeting(): String {
+    count += 100
+    if (count < 0) return ""
+    return "hello"
+}
+
+fun greet(n: Int): String {
+    if (n < 0) return ""
+    return "$greeting $count"
+}
+
+fun remember(n: Int): Int {
+    for (i in 0..<n) {
+        count++
+        flag = !flag
+        small = i.toByte()
+        last = Node(i, if (i % 100 == 0) null else last, "node $i")
+        history[i % history.size] = last?.tag
+    }
+    if (flag) return -1
+    return small.toInt()
+}
+
+fun chain(n: Node?): Long {
+    var total = 0L
+    var at = n
+    while (at != null) {
+        total += at.value.toLong()
+        at = at.next
+    }
+    return total
+}
+
+fun widen(n: Int): Long {
+    var total = 0L
+    var kept: Wide? = null
+    for (i in 0..<n) {
+        val w = Wide(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, kept?.q ?: "w")
+        total += w.a + w.p + (w.q?.length ?: 0).toLong()
+        if (i % 7 == 0) kept = w
+    }
+    return total
+}
+
+fun arrays(n: Int): Long {
+    var total = 0L
+    for (i in 0..<n) {
+        val len = i % 40
+        val bytes = Array<Byte>(len)
+        val shorts = Array<Short>(len)
+        val ints = Array<Int>(len)
+        val longs = Array<Long>(len)
+        val refs = arrayOfNulls<String>(len)
+        for (k in 0..<len) {
+            total += bytes[k].toLong() + shorts[k].toLong() + ints[k].toLong() + longs[k]
+            if (refs[k] != null) total += 1000000
+            bytes[k] = 1
+            shorts[k] = 2
+            ints[k] = 3
+            longs[k] = 4
+            refs[k] = "r"
+        }
+        total += (bytes.size + shorts.size + ints.size + longs.size + refs.size).toLong()
+    }
+    val big = Array<Long>(5000)
+    total += big[4999] + big.size.toLong()
+    return total
+}
+
+fun freeze(n: Int): Int {
+    var total = 0
+    for (i in 0..<n) {
+        val frozen = ImmutableArray<Int>(i % 9) { it }
+        for (x in frozen) total += x
+    }
+    return total
+}
+
+fun blobs(n: Int): Int {
+    var total = 0
+    for (i in 0..<n) total += Blob.of(i % 300).sum()
+    return total + Blob.of(3000).sum()
+}
+
+// Fields and elements that nothing writes must be zero: a collection reads them.
+class Later {
+    lateinit var name: String
+}
+
+fun unwritten(n: Int): Int {
+    val kept = arrayOfNulls<Later>(64)
+    var total = 0
+    for (i in 0..<n) {
+        // Garbage of the same shapes, so that the memory used again is not zero already.
+        val dirty = Array<Long>(3) { -1L }
+        kept[i % 64] = Later()
+        val holes = arrayOfNulls<String>(i % 5)
+        if (i % 97 == 0) kept[(i + 1) % 64] = null
+        for (h in holes) if (h != null) total += 1000000
+        total += dirty.size + holes.size
+    }
+    return total
+}
+
+// Nothing but `new`, so that only its own check of the buffer's end starts a collection.
+class Pair2(var left: Long, var right: Long)
+
+fun churn(n: Int): Long {
+    var total = 0L
+    var kept = Pair2(0, 0)
+    for (i in 0..<n) {
+        val next = Pair2(i.toLong(), 1)
+        total += next.right + kept.right
+        if (i % 1000 == 0) kept = next
+    }
+    return total + kept.left
+}
+
+// A narrow global is stored as a whole slot, extended as its type says.
+fun narrow(n: Int): Int {
+    signedByte = (n - 200).toInt8()
+    signedShort = (n - 40000).toShort()
+    unsignedShort = (n + 65000).toUShort()
+    if (n < 0) return 0
+    return signedByte.toInt() + signedShort.toInt() + unsignedShort.toInt()
+}
+
+fun <T> box(x: T, n: Int): Array<T> {
+    if (n == 0) return arrayOf(x)
+    val inner = box(x, n - 1)
+    return Array<T>(2) { inner[0] }
+}
+
+fun counter(start: Int, label: String): () -> String {
+    var at = start
+    if (start < 0) return { "none" }
+    return {
+        at++
+        "$label$at"
+    }
+}
+
+fun closures(n: Int): String {
+    var out = ""
+    for (i in 0..<n) {
+        val f = counter(i, "c")
+        val g = counter(-1, "")
+        val h = { i * 2 }
+        if (i % 500 == 0) out = out + f() + f() + g() + "${h()} "
+    }
+    return out
+}
+
+fun colors(n: Int): Int {
+    var total = 0
+    for (i in 0..<n) {
+        for (c in Color.entries) total += c.code
+        total += if (i % 2 == 0) Color.Green.code else Color.Blue.code
+        total += Registry.hit() % 3
+    }
+    return total
+}
+
+fun checked(n: Int): Int {
+    if (n > 1000) return 0
+    return Array<Int>(n).size
+}
+
+fun main() {
+    println(greet(1))
+    println(remember(5000))
+    println("$count ${history[3]} ${chain(last)}")
+    println(widen(20000))
+    println(arrays(3000))
+    println(freeze(3000))
+    println(blobs(2000))
+    println(unwritten(40000))
+    println(churn(3000000))
+    println(narrow(100))
+    println(narrow(70000))
+    println(box("s", 3)[1])
+    println(box(7, 3)[1])
+    println(closures(3000))
+    println(colors(3000))
+    println(checked(4))
+    println(checked(-4))
+}

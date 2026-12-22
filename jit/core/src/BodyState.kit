@@ -1,6 +1,7 @@
 package jit.core
 
 import jit.x64.*
+import kit.core.*
 
 /// What the templates share while one body is compiled: the block labels, the instruction being
 /// emitted and the faults it may raise, whose code goes after the body.
@@ -10,37 +11,86 @@ scoped class BodyState(
     val frameSlots: Int,  // the callee window starts past these
     var block: Int,
     var index: Int,
-    var stubs: ScopedArray<Int>,  // fours: label id, raise kind, block, index
-    var stubSize: Int,
-    var loops: ScopedArray<Int>,  // threes: hot label id, resume label id, header block
-    var loopSize: Int
+    /// The code still to be emitted after the body, in records of [kRecord]: what it is, then its fields.
+    var deferred: ScopedArray<Int>,
+    var deferredSize: Int,
+    /// The code is shared between instantiations: what it reads of its own body comes from a pool.
+    val shared: Boolean,
+    /// Where a frame keeps the body and the pool.
+    val frameBody: Int,
+    val framePool: Int,
+    /// The pool's words, in threes: relocation kind and its two operands.
+    var pool: ScopedArray<Int>,
+    var poolSize: Int,
+    /// A frameless body of shared code has its body and pool on the machine stack, not in a frame.
+    var stacked: Boolean
 ) {
+    /// The pool's word for what `kind`, `a` and `b` name, adding it if it is new.
+    fun poolIndex(kind: RelocKind, a: Int, b: Int): Int {
+        val raw = kind.raw.toInt()
+        for (at in 0..<poolSize step 3) {
+            if (pool[at] == raw && pool[at + 1] == a && pool[at + 2] == b) return at / 3
+        }
+        if (poolSize == pool.size) {
+            val grown = ScopedArray<Int>(poolSize * 2)
+            for (i in 0..<poolSize) grown[i] = pool[i]
+            pool = grown
+        }
+        pool[poolSize] = raw
+        pool[poolSize + 1] = a
+        pool[poolSize + 2] = b
+        poolSize += 3
+        return poolSize / 3 - 1
+    }
+
     fun label(block: Int): Label = Label(blocks[block])
 
     /// Records that the current block, a loop header, goes to `hot` once it is hot.
     fun hotLoop(hot: Label, resume: Label) {
-        if (loopSize == loops.size) {
-            val grown = ScopedArray<Int>(loopSize * 2)
-            for (i in 0..<loopSize) grown[i] = loops[i]
-            loops = grown
-        }
-        loops[loopSize] = hot.id
-        loops[loopSize + 1] = resume.id
-        loops[loopSize + 2] = block
-        loopSize += 3
+        defer(Deferred.HotLoop, hot.id, resume.id, 0, 0)
     }
 
     /// Records that the current instruction raises `kind` at `at`.
     fun raise(kind: Int, at: Label) {
-        if (stubSize == stubs.size) {
-            val grown = ScopedArray<Int>(stubSize * 2)
-            for (i in 0..<stubSize) grown[i] = stubs[i]
-            stubs = grown
+        defer(Deferred.Fault, at.id, kind, 0, 0)
+    }
+
+    /// Records that the current instruction, a `op` call of index `call`, asks the runtime for the body id
+    /// at `miss` and goes back to `resume` with it.
+    fun dispatchMiss(miss: Label, resume: Label, call: Int, op: Op) {
+        defer(Deferred.Dispatch, miss.id, resume.id, call, op.raw.toInt())
+    }
+
+    /// The out of line paths of an allocation, a closure's, and the initializers of a global and of an
+    /// immortal class: each starts at `miss` and goes back to `done`.
+    fun allocationMiss(miss: Label, done: Label, what: Alloc, index: Int) {
+        defer(Deferred.Allocation, miss.id, done.id, index, what.raw.toInt())
+    }
+
+    fun closureMiss(miss: Label, done: Label, call: Int, slots: Int) {
+        defer(Deferred.Closure, miss.id, done.id, call, slots)
+    }
+
+    fun globalMiss(miss: Label, done: Label, global: Int, load: Boolean) {
+        defer(Deferred.Global, miss.id, done.id, global, if (load) 1 else 0)
+    }
+
+    fun immortalMiss(miss: Label, done: Label, type: Int, many: Boolean) {
+        defer(Deferred.Immortal, miss.id, done.id, type, if (many) 1 else 0)
+    }
+
+    private fun defer(what: Deferred, a: Int, b: Int, c: Int, d: Int) {
+        if (deferredSize == deferred.size) {
+            val grown = ScopedArray<Int>(deferredSize * 2)
+            for (i in 0..<deferredSize) grown[i] = deferred[i]
+            deferred = grown
         }
-        stubs[stubSize] = at.id
-        stubs[stubSize + 1] = kind
-        stubs[stubSize + 2] = block
-        stubs[stubSize + 3] = index
-        stubSize += 4
+        val fields = arrayOf(what.raw.toInt(), a, b, c, d, block, index)
+        for (k in 0..<kRecord) deferred[deferredSize + k] = fields[k]
+        deferredSize += kRecord
     }
 }
+
+enum Deferred : Byte { Fault, HotLoop, Dispatch, Allocation, Closure, Global, Immortal }
+
+internal val kRecord = 7

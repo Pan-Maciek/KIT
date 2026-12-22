@@ -51,11 +51,57 @@ class Layout(
     /// call counter, where that is, and the helper to call on reaching it.
     val framePc: Int, val ctxTierCalls: Int, val countersCalls: Int, val hotHelper: Int,
     /// The same two for the counter of loop iterations.
-    val ctxTierLoops: Int, val countersLoops: Int
+    val ctxTierLoops: Int, val countersLoops: Int,
+    /// What a dynamic call reads: a MethodTable's ids of generic methods and of interface slots by color,
+    /// an interface dispatch entry's body ids and a closure's body id; and the helper that fills a miss.
+    val mtGvmCount: Int, val mtGvmIds: Int, val mtDispatchIds: Int, val dispatchBodyIds: Int,
+    val dispatchHelper: Int, val raisePending: Int, val closureBodyId: Int,
+    /// What shared code needs: the JitContext's table of bodies, where a body keeps the frame and pool a
+    /// new activation takes, and where the frame keeps the pool.
+    val ctxBodies: Int, val framePool: Int, val entryFrame: Int, val entryPool: Int,
+    val heap: HeapLayout, val helpers: HelperLayout
 )
 
-/// The target of a direct call, by its body id, and the registers it takes.
-class CallSite(val callee: Int, val args: Array<Int>)
+/// The runtime's helpers for what the processor does not do by itself.
+class HelperLayout(
+    val raiseTrap: Int, val print: Int, val fmod: Int, val f64ToI32: Int, val f64ToI64: Int,
+    val f64ToU32: Int, val f64ToU64: Int, val eqF64Same: Int, val hashF64: Int
+)
+
+/// What follows a `switch`: the block for no case, and each case's value and block, by value.
+class SwitchTable(val fallback: Int, val values: Array<Int>, val targets: Array<Int>)
+
+/// What allocation and globals read. `stressed` is not zero under GC stress, where every allocation goes
+/// through the runtime.
+class HeapLayout(
+    val stressed: Int, val ctxAlloc: Int, val allocTop: Int, val allocLimit: Int, val allocObjects: Int,
+    val arrayLength: Int, val arrayData: Int, val closureBodyId: Int, val closureSlots: Int,
+    val closureData: Int, val newHelper: Int, val newArrayHelper: Int, val newInlineHelper: Int,
+    val newClosureHelper: Int, val raiseNegativeLength: Int, val raiseOutOfMemory: Int,
+    val ctxGlobals: Int, val ctxGlobalReady: Int, val ctxImmortalReady: Int, val globalHelper: Int,
+    val immortalHelper: Int
+)
+
+/// A register a closure captures and where it goes.
+class Capture(val register: Int, val offset: Int, val isReference: Boolean)
+
+/// What follows `closure.new`: a singleton, which captures nothing, or a closure of `size` bytes and
+/// `slots` capture slots to make.
+class ClosureSite(val singleton: Boolean, val size: Int, val slots: Int, val captures: Array<Capture>)
+
+/// How a call finds the body to run: the one named; the one in the closure; the receiver's, by (method,
+/// type arguments), by the slot's color or by searching the interfaces it lists. An accessor is not a call
+/// but the load or store of the field behind it.
+enum Selector : Byte { Direct, Closure, Generic, Color, Search, Accessor }
+
+/// What follows a call instruction. `target` is the body id, the color, the slot's index or the field's
+/// offset, as the selector needs; `extra` holds an accessor's storage type and, above its low byte, its
+/// [Trap]. The arguments start with the receiver or the closure.
+class CallSite(val selector: Selector, val target: Int, val extra: Int, val args: Array<Int>)
+
+/// What a getter of a reference checks of the value it loaded: nothing, that it was initialized, or that a
+/// lateinit property was set.
+enum Trap : Byte { None, Uninitialized, Null }
 
 /// A cursor over the description of `Jit::describe_bodies` (src/jit/share/host.cpp): a [Layout],
 /// then bodies until the end.
@@ -85,15 +131,46 @@ class Input(private val bytes: ReadOnlyArray<UByte>) {
         int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(),
         int(), int(), int(), int(), int(), int(), int(), int(), int(),
         int(), int(), int(), int(), int(),
-        int(), int()
+        int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(),
+        heapLayout(), HelperLayout(int(), int(), int(), int(), int(), int(), int(), int(), int())
     )
 
-    /// What follows a `call` instruction.
+    /// What follows a `switch` instruction.
+    fun switch(): SwitchTable {
+        val fallback = int()
+        val values = Array<Int>(int())
+        val targets = Array<Int>(values.size)
+        for (i in values.indices) {
+            values[i] = int()
+            targets[i] = int()
+        }
+        return SwitchTable(fallback, values, targets)
+    }
+
+    private fun heapLayout(): HeapLayout = HeapLayout(
+        int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(),
+        int(), int(), int(), int(), int(), int(), int(), int()
+    )
+
+    /// What follows a `closure.new` instruction.
+    fun closure(): ClosureSite {
+        val singleton = int() != 0
+        val size = int()
+        val slots = int()
+        val count = int()
+        val captures = Array<Capture>(count) { Capture(int(), int(), int() != 0) }
+        return ClosureSite(singleton, size, slots, captures)
+    }
+
+    /// What follows a call instruction.
     fun call(): CallSite {
-        val callee = int()
+        val selector = byte() as Selector
+        at += 3
+        val target = int()
+        val extra = int()
         val args = Array<Int>(int())
         for (k in args.indices) args[k] = int()
-        return CallSite(callee, args)
+        return CallSite(selector, target, extra, args)
     }
 
     fun instr(): Instr {

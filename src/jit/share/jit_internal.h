@@ -128,7 +128,7 @@ struct JitContext {
 };
 
 // The code a JIT written in Kit made: count, then per body its id, code and relocations.
-std::expected<std::unordered_map<uint32_t, CodeBlock>, std::string> read_replacements(std::span<const uint8_t> bytes);
+std::expected<std::unordered_map<uint32_t, Replacement>, std::string> read_replacements(std::span<const uint8_t> bytes);
 
 struct JitImpl {
   JitImpl(Vm& in, JitOptions opts);
@@ -166,7 +166,7 @@ struct JitImpl {
   uint64_t helper_address(Helper h) const;
   uint64_t reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint32_t bb);
   // Code to use instead of this JIT's for some bodies, by body id (jit/share/host.cpp).
-  std::vector<uint8_t> precompile(std::unordered_map<uint32_t, CodeBlock> overrides = {});
+  std::vector<uint8_t> precompile(std::unordered_map<uint32_t, Replacement> overrides = {});
   std::vector<uint8_t> describe_bodies();
   bool describe_body(std::vector<uint8_t>& out, const FnBody& b);
   // The description of `b` alone, or nothing if the Kit JIT is not given such bodies.

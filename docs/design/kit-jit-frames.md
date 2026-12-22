@@ -1,6 +1,6 @@
 # Frames and calls in the Kit JIT
 
-Status: agreed, being implemented in the stages below. Stages 1 and 2 are done. It extends the baseline compiler described in
+Status: agreed, being implemented in the stages below. Stages 1 to 5 are done. It extends the baseline compiler described in
 [jit-porting.md](../internals/jit-porting.md#the-kit-jit-so-far), which before stage 1 compiled only
 bodies that need no frame.
 
@@ -82,16 +82,17 @@ The code table hides what the callee is: C++ code, Kit code, a native or a body 
 | Call | Where the body id comes from | New in the description |
 |---|---|---|
 | Direct | A constant the host resolved | Callee id, argument registers |
-| Interface | Receiver's dispatch table by color, else `Dispatch` helper | Color, slot index, MethodTable offsets |
+| Interface | Receiver's dispatch table by color, `Dispatch` helper when it has no entry yet | Color, MethodTable offsets |
 | Generic method | Receiver's `gvm_ids` | `GvmId` relocation |
-| Uncolored selector | Search of the interface table | `CallIfaceMtOff` relocation |
+| Uncolored selector | Search of the interface table | Slot index, `CallIfaceMtOff` relocation |
 | Closure | `body_id` in the closure object | Argument registers |
 
 - A call the host cannot resolve leaves the whole body to C++.
 - A trait accessor backed by a field is a field load or store in C++ code. Kit code must do the same,
   or a trap's stack trace names a different frame. The host sends the offset.
-- Instructions have a fixed size in the description, so calls need a variable tail after the record:
-  callee, argument count, registers, and for `.try` calls the ok block, error block and error register.
+- Instructions have a fixed size in the description, so calls have a variable tail after the record:
+  which of the forms above it is (or an accessor), its operand, argument count and registers. `.try`
+  calls (stage 6) will add the ok block, error block and error register.
 
 ## Loops and tiering
 
@@ -125,6 +126,11 @@ Generic code is shared between instantiations, so it holds no address of its own
   load. Every template that uses `movReloc` moves to it in stage 1, before there is a second case;
 - the pool slot list in the code sent back.
 
+The host says whether a body's code is shared, so `KIT_SHARE=0` holds for both compilers. Both share by
+the same rule (equal bytes and pool slots), so a Kit template may put a constant that differs between
+instantiations in the code, such as a field offset: that only keeps the code from being shared. An address
+of the body's own must come from the pool; the host rejects shared code that relocates one.
+
 ## Stages
 
 Each stage is one or a few commits, with its test program and sabotage checks.
@@ -135,7 +141,7 @@ Each stage is one or a few commits, with its test program and sabotage checks.
 3. **Virtual and closure calls.**
 4. **Generic instantiations.** Pools and shared code.
 5. **Allocation and globals.** Inline bump allocation with a helper slow path, array and closure
-   allocation, initialization checks, the remaining helper instructions.
+   allocation, initialization checks, the remaining helper instructions, `switch` and `trap`.
 6. **Exceptions.** `throw`, handlers, fallible results.
 7. **Wide values.** Structs and byrefs. This is large enough to need its own design.
 

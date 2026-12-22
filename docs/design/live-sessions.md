@@ -117,15 +117,44 @@ feels live only if a small edit is rechecked in roughly 100 ms. **Before buildin
 time goes and what incremental checking needs.** The [typed tree](typed-tree.md) is a prerequisite for
 reusing checker results, since results stored on a mutable syntax tree are hard to share between branches.
 
-## Suggested order
+## Order of work
 
-1. Measure the front end and design incremental checking.
-2. Session and branches over the CLI: edit, check, query, diff, apply.
-3. Scripts with live results and expandable values, and a first simple UI.
-4. Related tests and automatic reruns, after native effect categories.
-5. Probes, then pauses.
-6. Counts and branch comparison, then benchmarks.
-7. Training mode and `kit build --pgo`.
+**Start small (agreed):** a daemon with simple incremental compilation that ordinary `kit` commands talk to.
+Branches, scripts, probes and the UI come after it. The aim is a faster everyday loop. Suggested slices:
+
+1. **Daemon.** `kit query`, `kit refactor` and `kit check` ask a running process, which keeps the checked program
+   in memory. While no file has changed, the answer needs no parsing or checking. `LspWorkspace`
+   ([Workspace.kit](../../compiler/lsp/Workspace.kit)) already caches one snapshot per project; the daemon could
+   share it. `std` has no socket API yet, so the connection needs a native.
+2. **Related tests (agreed to come before finer incremental checking).** Record which functions each test
+   reaches and run only the tests a change can affect. Test runs take minutes, while the compiler compiles
+   itself in seconds, so this saves the most. A change to a central function will still select many tests.
+3. **Reuse unchanged files.** Today an edit drops the project's snapshot and rebuilds all of it, `std`
+   included. Keep the parsed files, and the checked `std` and dependency modules.
+4. **Recheck only what changed.** An edit inside a body rechecks that body. A changed signature also rechecks
+   its users.
+
+A command must give the same answer with and without the daemon, and falls back to running without one.
+
+**One daemon process per worktree (agreed).** Kit has no threads, so a shared daemon would make agents in
+different worktrees wait for each other. A daemon serves one project root and only the exact `kit` binary that
+started it. It exits when idle, when its worktree disappears or when that binary is replaced. A cap on running
+daemons bounds memory. An on-disk cache keyed by file content could share work between worktrees later.
+
+**Working on the compiler itself.** The `kit` that answers questions and the `kit` being changed are different
+programs. An already built, stable `kit` can check and query the edited compiler sources without a restart,
+because `compiler/` must already compile with an older `kit` (the bootstrap seed). Only running the new compiler
+needs a build. So a daemon should use a stable binary, not the `build/kit` that every build replaces, and tests
+of a new compiler must never use a daemon.
+
+**Refactoring tools grow from use (agreed).** An agent that keeps repeating a mechanical edit should consider making
+it a `kit refactor` command. Such a command makes the mechanical edits and lists the places that need a
+decision. For example, adding a field updates every construction with a given value; removing one drops its
+arguments, but reports remaining reads and arguments with side effects.
+
+Later, in a suggested order: branches over the CLI; scripts with live values and a first simple UI; automatic
+reruns, after native effect categories; probes, then pauses; counts, branch comparison and benchmarks;
+training mode and `kit build --pgo`.
 
 ## Open questions
 

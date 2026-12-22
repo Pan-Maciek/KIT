@@ -71,15 +71,29 @@ bool JitImpl::compile_with_kit(const FnBody& b) {
   if (!replacements) jit_fatal(replacements.error());
   auto it = replacements->find(b.id);
   if (it == replacements->end()) return false;  // an instruction it lacks
-  CodeBlock& block = it->second;
+  CodeBlock& block = it->second.block;
   for (const Reloc& r : block.relocs) jit_backend::patch_reloc(block.code, r, reloc_value(b, r.kind, r.a, r.b));
-  void* entry = backend->install(block.code);
-  if (!entry) jit_fatal(std::format("cannot compile '{}'", b.fn->name));
+  // Shared code, as in build(): one copy for the instantiations that compile to the same bytes and pool slots.
+  const bool share = shares(b);
+  std::string key;
+  void* entry = nullptr;
+  if (share) {
+    const std::vector<PoolSlot>& slots = it->second.slots;
+    key = shared_key(b, 0, slots, block.code);
+    if (auto found = shared_code.find(key); found != shared_code.end()) entry = found->second;
+    fill_pool(b, b, 0, slots);
+  }
+  const bool same = entry != nullptr;
+  if (!same && !(entry = backend->install(block.code))) jit_fatal(std::format("cannot compile '{}'", b.fn->name));
+  if (share && !same) shared_code.emplace(std::move(key), entry);
   b.tier_code[0] = entry;
   install(b, 0);
   ++stats.compiled;
-  stats.code_bytes += block.code.size();
-  if (options.log) log::write("jit", "compiled {} with the Kit JIT ({} bytes)", body_name(b), block.code.size());
+  if (same) ++stats.shared;
+  else stats.code_bytes += block.code.size();
+  if (options.log)
+    log::write("jit", "compiled {} with the Kit JIT ({} bytes{})", body_name(b), block.code.size(),
+               same ? ", shared" : "");
   return true;
 }
 

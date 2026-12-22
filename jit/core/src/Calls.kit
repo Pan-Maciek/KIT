@@ -1,0 +1,153 @@
+package jit.core
+
+import jit.x64.*
+import kit.core.*
+
+// Calls. The arguments go into the callee's window, past this frame's slots, and the body id of the
+// callee in eax. A direct call knows the id; a closure holds it; a trait call finds it in the tables
+// of the receiver's MethodTable, asking the runtime when they have no entry yet.
+
+context(asm: Assembler, body: BodyState)
+internal fun emitCall(instr: Instr, site: CallSite, layout: Layout) {
+    if (site.selector == Selector.Accessor) {
+        emitAccessor(instr, site, layout)
+        return
+    }
+    val window = body.frameSlots * 8
+    for (k in site.args.indices) {
+        mov(rax, slot(site.args[k]))
+        mov(ptr(rbx, window + k * 8), rax)
+    }
+    val done = asm.label()
+    val yes = asm.label()
+    val no = asm.label()
+    // `eq` and `hash` of a value of any type answer for the same reference and for null without a call.
+    val virtual = instr.op == Op.EqVirt || instr.op == Op.HashVirt
+    if (virtual) {
+        mov(rax, ptr(rbx, window))
+        if (instr.op == Op.EqVirt) {
+            mov(rcx, ptr(rbx, window + 8))
+            cmp(rax, rcx)
+            jcc(Cond.e, yes)
+            test(rcx, rcx)
+            jcc(Cond.e, no)
+        }
+        test(rax, rax)
+        jcc(Cond.e, no)
+    }
+    recordPc(layout)
+    if (site.selector == Selector.Direct) {
+        // Each instantiation of shared code has its own callee.
+        if (body.shared) {
+            runtimeAddress(rax, RelocKind.CalleeId, instr.imm.toInt(), 0)
+        } else {
+            mov(eax, site.target)
+        }
+    } else {
+        mov(rsi, ptr(rbx, window))
+        if (!virtual && !instr.nonNull) {
+            test(rsi, rsi)
+            jcc(Cond.e, fault(layout.raiseNull))
+        }
+        if (site.selector == Selector.Closure) {
+            mov(eax, ptr(rsi, layout.closureBodyId))
+        } else {
+            findMethod(instr, site, layout)
+        }
+    }
+    lea(rbx, ptr(rbx, window))
+    call(ptr(r14, rax, 8))
+    lea(rbx, ptr(rbx, -window))
+    if (virtual) {
+        jmp(done)
+        asm.bind(yes)
+        mov(eax, 1)
+        jmp(done)
+        asm.bind(no)
+        xor(eax, eax)
+    }
+    asm.bind(done)
+    if (instr.dst != kNoReg) mov(slot(instr.dst), rax)
+}
+
+/// Notes in the frame the instruction it is at, which stack traces name.
+context(asm: Assembler, body: BodyState)
+internal fun recordPc(layout: Layout) {
+    runtimeAddress(rax, RelocKind.Pc, body.block, body.index)
+    mov(ptr(r15, layout.framePc), rax)
+}
+
+/// Leaves in eax the body id of the method the receiver in rsi, which is not null, has for the call.
+/// What the receiver's tables lack is filled in out of line, by [emitDispatchMiss].
+context(asm: Assembler, body: BodyState)
+private fun findMethod(instr: Instr, site: CallSite, layout: Layout) {
+    val miss = asm.label()
+    val found = asm.label()
+    val call = instr.imm.toInt()
+    mov(edx, ptr(rsi))
+    add(rdx, ptr(r12, layout.ctxMtBase))
+    when (site.selector) {
+        Selector.Generic -> {
+            // By the number of (method, type arguments).
+            runtimeAddress(rax, RelocKind.GvmId, call, 0)
+            cmp(eax, ptr(rdx, layout.mtGvmCount))
+            jcc(Cond.ae, miss)
+            mov(rcx, ptr(rdx, layout.mtGvmIds))
+            mov(eax, ptr(rcx, rax, 4))
+        }
+        Selector.Color -> {
+            mov(ecx, ptr(rdx, layout.mtDispatchIds))
+            add(rcx, ptr(r12, layout.ctxMtBase))
+            mov(eax, ptr(rcx, site.target * 4))
+        }
+        else -> {
+            runtimeAddress(rax, RelocKind.CallIfaceMtOff, call, 0)
+            mov(r8d, eax)
+            searchInterfaces(layout, r8d, miss)
+            mov(ecx, ptr(rdx, layout.dispatchBodyIds))
+            add(rcx, ptr(r12, layout.ctxMtBase))
+            mov(eax, ptr(rcx, site.target * 4))
+        }
+    }
+    cmp(eax, -1)
+    jcc(Cond.e, miss)
+    asm.bind(found)
+    body.dispatchMiss(miss, found, call, instr.op)
+}
+
+/// Asks the runtime for the body id the receiver in rsi has for the call of index `call`.
+context(asm: Assembler, body: BodyState)
+internal fun emitDispatchMiss(layout: Layout, miss: Label, resume: Label, call: Int, op: Op) {
+    asm.bind(miss)
+    mov(rdi, r12)
+    runtimeAddress(rdx, RelocKind.Body, 0, 0)
+    mov(ecx, call)
+    mov(r8d, op.raw.toInt())
+    runtimeAddress(r11, RelocKind.Helper, layout.dispatchHelper, 0)
+    call(r11)
+    test(rax, rax)
+    jcc(Cond.s, fault(layout.raisePending))
+    jmp(resume)
+}
+
+/// A trait accessor that every implementor backs with a field at one offset: the field's load or
+/// store, checking what the accessor's body does.
+context(asm: Assembler, body: BodyState)
+private fun emitAccessor(instr: Instr, site: CallSite, layout: Layout) {
+    val storage = (site.extra and 0xFF).toByte() as TypeKind
+    val trap = (site.extra shr 8).toByte() as Trap
+    mov(rax, slot(site.args[0]))
+    checkNotNull(instr, layout)
+    val field = ptr(rax, site.target)
+    if (site.args.size == 2) {
+        store(storage, layout, slot(site.args[1]), field)
+        return
+    }
+    check(load(storage, field), "an accessor of an unknown type")
+    when (trap) {
+        Trap.None -> {}
+        Trap.Uninitialized -> checkLoaded(layout.raiseUninitialized)
+        Trap.Null -> checkLoaded(layout.raiseNull)
+    }
+    if (instr.dst != kNoReg) mov(slot(instr.dst), rdx)
+}

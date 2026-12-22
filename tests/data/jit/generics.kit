@@ -1,0 +1,85 @@
+// Generic code, shared between instantiations, for tests/jit_kit.cmake: everything an instantiation
+// has of its own comes from its pool. Each function has a branch so that it keeps a body of its own.
+
+trait Named {
+    fun name(): String
+}
+
+class Cat : Named {
+    override fun name(): String = "cat"
+}
+
+class Dog : Named {
+    override fun name(): String = "dog"
+}
+
+class Cell<T>(var value: T) {
+    fun swap(next: T): T {
+        if (next == value) return next
+        val old = value
+        value = next
+        return old
+    }
+}
+
+// A leaf without a frame that reads its pool: its body and pool are on the machine stack.
+fun <T> describe(x: T, n: Int): String {
+    if (n > 0) return "many"
+    return "few"
+}
+
+fun <T> at(items: Array<T>, i: Int): T {
+    if (i < 0) return items[0]
+    // Two loads that can fail in one block: each names its own line.
+    val first = items[0]
+    val found = items[i]
+    if (i == 0) return first
+    return found
+}
+
+// A direct call to itself, one to another instantiation and a loop.
+fun <T> pick(items: Array<T>, n: Int): T {
+    if (n <= 0) {
+        var found = items[0]
+        for (i in 0..<3000) found = at(items, i % items.size)
+        return found
+    }
+    return pick(items, n - 1)
+}
+
+fun <T : Named> roll(items: Array<T>): String {
+    var out = ""
+    for (item in items) out = out + item.name() + " "
+    return out
+}
+
+fun <T> rotate(cell: Cell<T>, a: T, b: T, n: Int): T {
+    if (n == 0) return cell.swap(a)
+    cell.swap(if (n % 2 == 0) a else b)
+    return rotate(cell, a, b, n - 1)
+}
+
+fun <T> hashes(items: Array<T>): String {
+    var out = ""
+    for (x in items) out = out + "${x == items[0]} "
+    return out
+}
+
+fun main() {
+    val cats = arrayOf(Cat(), Cat())
+    val dogs = arrayOf(Dog())
+    println(roll(cats))
+    println(roll(dogs))
+    println(pick(cats, 5).name())
+    println(pick(dogs, 5).name())
+    println(pick(arrayOf("a", "b"), 4))
+    println(pick(arrayOf(1, 2, 3), 4))
+    println(pick(arrayOf(1.5, 2.5), 4))
+    println("${describe("s", 1)} ${describe(1, 0)} ${describe(2.0, 1)} ${describe(cats[0], 0)}")
+    println(rotate(Cell("x"), "y", "z", 7))
+    println(rotate(Cell(0), 10, 20, 8))
+    println(hashes(arrayOf("k", "k", "m")))
+    println(hashes(arrayOf(4, 5, 4)))
+    println(at(arrayOf("last"), 0))
+    println(at(arrayOf(1, 2), 5))
+}
