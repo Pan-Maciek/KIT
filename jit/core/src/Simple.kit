@@ -43,7 +43,6 @@ internal fun emitOp(instr: Instr, layout: Layout): Boolean {
             mov(eax, ptr(rax, instr.lengthOffset))
             mov(slot(instr.dst), rax)
         }
-        Op.FieldArrayLoad -> return emitArrayLoad(instr, layout)
         else -> return emitConvert(instr)
     }
     return true

@@ -23,6 +23,27 @@ context(asm: Assembler, body: BodyState)
 internal fun emitArrayLoad(instr: Instr, layout: Layout): Boolean {
     // `field.array.load.t` and its like are rewritten before compiling; any other `.t` form is not.
     val storage = storageOf(instr) ?: return false
+    checkElement(instr, layout)
+    return loadInto(instr, layout, ptr(rax, rcx, sizeOf(storage), instr.offset))
+}
+
+context(asm: Assembler, body: BodyState)
+internal fun emitFieldStore(instr: Instr, layout: Layout): Boolean {
+    mov(rax, slot(instr.a))
+    checkNotNull(instr, layout)
+    return storeFrom(instr, layout, ptr(rax, instr.offset))
+}
+
+context(asm: Assembler, body: BodyState)
+internal fun emitArrayStore(instr: Instr, layout: Layout): Boolean {
+    val storage = storageOf(instr) ?: return false
+    checkElement(instr, layout)
+    return storeFrom(instr, layout, ptr(rax, rcx, sizeOf(storage), instr.offset))
+}
+
+/// Leaves the object in rax and the index in ecx, having checked both.
+context(asm: Assembler, body: BodyState)
+private fun checkElement(instr: Instr, layout: Layout) {
     if (instr.immB) {
         mov(ecx, instr.imm.toInt())
     } else {
@@ -34,10 +55,38 @@ internal fun emitArrayLoad(instr: Instr, layout: Layout): Boolean {
         cmp(ecx, ptr(rax, instr.lengthOffset))
         jcc(Cond.ae, fault(layout.raiseBounds))
     }
-    return loadInto(instr, layout, ptr(rax, rcx, sizeOf(storage), instr.offset))
 }
 
-/// The type a load reads from memory, or null if it is not known.
+/// Stores the value of `c` at `to`, narrowing it to the storage type.
+context(asm: Assembler)
+private fun storeFrom(instr: Instr, layout: Layout, to: Mem): Boolean {
+    val storage = storageOf(instr) ?: return false
+    mov(rdx, slot(instr.c))
+    if (storage == TypeKind.Ref) storeBarrier(layout, to)
+    when (sizeOf(storage)) {
+        1 -> mov(to, dl)
+        2 -> mov16(to, edx)
+        4 -> mov(to, edx)
+        else -> mov(to, rdx)
+    }
+    return true
+}
+
+/// The GC's write barrier: marks the card of a reference slot that is in the old generation.
+context(asm: Assembler)
+private fun storeBarrier(layout: Layout, to: Mem) {
+    val young = asm.label()
+    lea(rsi, to)
+    sub(rsi, ptr(r12, layout.ctxOldBegin))
+    cmp(rsi, ptr(r12, layout.ctxOldSpan))
+    jcc(Cond.ae, young)
+    shr(rsi, layout.cardShift)
+    add(rsi, ptr(r12, layout.ctxCards))
+    mov8(ptr(rsi), 1)
+    asm.bind(young)
+}
+
+/// The type a load or store accesses in memory, or null if it is not known.
 private fun storageOf(instr: Instr): TypeKind? =
     if (instr.type == TypeKind.Param) null else instr.type
 

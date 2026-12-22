@@ -6,7 +6,8 @@ import kit.core.*
 val kNoReg = 0xFFFF
 
 /// One instruction. `imm` is the resolved constant; it stands in for `b` when `immB` is set. A load or
-/// a length reads the field or first element at `offset` and the count at `lengthOffset`.
+/// a length reads the field or first element at `offset` and the count at `lengthOffset`; a store
+/// writes `c` there.
 struct Instr(
     val op: Op, val family: Family, val type: TypeKind, val flags: Int, val dst: Int, val a: Int,
     val b: Int, val c: Int, val imm: Long, val offset: Int, val lengthOffset: Int
@@ -27,7 +28,10 @@ struct Instr(
 class Layout(
     val frameSize: Int, val taskFrameEnd: Int, val ctxSlotsEnd: Int, val raiseHelper: Int,
     val raiseOverflow: Int, val raiseNull: Int, val raiseDivZero: Int, val raiseBounds: Int,
-    val raiseUninitialized: Int, val taskFrameTop: Int, val frameBody: Int, val frameRegs: Int
+    val raiseUninitialized: Int, val taskFrameTop: Int, val frameBody: Int, val frameRegs: Int,
+    /// Where the JitContext keeps the old generation's start and size and its card table, and the
+    /// log2 of the bytes a card covers.
+    val ctxOldBegin: Int, val ctxOldSpan: Int, val ctxCards: Int, val cardShift: Int
 )
 
 /// A cursor over the description of `Jit::describe_bodies` (src/jit/share/host.cpp): a [Layout],
@@ -54,8 +58,10 @@ class Input(private val bytes: ReadOnlyArray<UByte>) {
         return low or (int().toLong() shl 32)
     }
 
-    fun layout(): Layout =
-        Layout(int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int())
+    fun layout(): Layout = Layout(
+        int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(),
+        int(), int(), int()
+    )
 
     fun instr(): Instr {
         val op = byte() as Op

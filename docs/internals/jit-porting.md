@@ -7,7 +7,8 @@ and the invariants that must survive the port.
 
 `jit/asm-x64` is the assembler and `jit/core` a first baseline compiler. It compiles bodies that need
 no frame (no calls, allocation, loops, wide values or handlers): constants and moves, integer and
-`Double` arithmetic and comparisons, number conversions, field and array loads, lengths, branches, and
+`Double` arithmetic and comparisons, number conversions, field and array loads and stores (with the
+GC's write barrier), lengths, branches, and
 the faults of a null receiver, a bad index and a zero divisor. The seam is in
 [host.cpp](../../src/jit/share/host.cpp):
 

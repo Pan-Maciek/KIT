@@ -127,6 +127,131 @@ class Blob {
     fun size(): Int = data.size
 }
 
+// Stores, one function for each width. The branches keep them from being inlined.
+fun storeSmall(f: Fields, x: Int) {
+    if (x == 7) return
+    f.flag = x > 0
+    f.byte = x.toByte()
+    f.ubyte = x.toUByte()
+    f.short = x.toShort()
+    f.ushort = x.toUShort()
+    f.char = x.toChar()
+    f.int = x
+}
+
+fun storeWide(f: Fields, x: Long, d: Double) {
+    if (x == 7L) return
+    f.long = x
+    f.double = d
+}
+
+fun link(f: Fields, next: Fields?, name: String) {
+    if (f.int == 7) return
+    f.next = next
+    f.name = name
+}
+
+fun putInt(a: Array<Int>, i: Int, x: Int) {
+    a[i] = x
+    a[0] = a[0] + 1
+}
+
+fun putByte(a: Array<Byte>, i: Int, x: Byte) {
+    if (i == 7) return
+    a[i] = x
+}
+
+fun putShort(a: Array<UShort>, i: Int, x: UShort) {
+    if (i == 7) return
+    a[i] = x
+}
+
+fun putDouble(a: Array<Double>, i: Int, x: Double) {
+    if (i == 7) return
+    a[i] = x
+}
+
+fun putRef(a: Array<String>, i: Int, x: String) {
+    if (i == 7) return
+    a[i] = x
+}
+
+class Ring {
+    private inline val data: Array<Short>
+
+    constructor fun of(n: Int): Ring = Ring {
+        data = Array<Short>(n) { i -> 0.toShort() }
+    }
+
+    fun at(i: Int): Int = data[i].toInt()
+
+    fun put(i: Int, x: Short) {
+        if (i == 7) return
+        data[i] = x
+    }
+}
+
+// Young objects stored into old ones: only the store barrier keeps a collection from missing them.
+private fun barriers() {
+    val old = Fields(false, 0.toByte(), 0.toUByte(), 0.toShort(), 0.toUShort(), 'a', 0, 0L, 0.0, "", null)
+    val names = arrayOf("", "", "", "")
+    var sum = 0L
+    for (round in 0..<8) {
+        sum += churn()  // promotes what survives
+        val young = Fields(
+            false, 0.toByte(), 0.toUByte(), 0.toShort(), 0.toUShort(), 'a', round, 0L, 0.0, "", null
+        )
+        link(old, young, "field $round")
+        putRef(names, round % 4, "element $round")
+        sum += churn()
+        println("${old.next!!.int} ${old.name} ${names[round % 4]}")
+    }
+    println(sum)
+}
+
+private fun churn(): Long {
+    var sum = 0L
+    for (i in 0..<2000) {
+        val garbage = Array<Long>(1000)
+        garbage[i % 1000] = i.toLong()
+        sum += garbage[i % 1000]
+    }
+    return sum
+}
+
+private fun stores() {
+    val f = Fields(false, 0.toByte(), 0.toUByte(), 0.toShort(), 0.toUShort(), 'a', 0, 0L, 0.0, "", null)
+    for (x in arrayOf(-100000, -129, -1, 0, 1, 200, 65537)) {
+        storeSmall(f, x)
+        storeWide(f, x.toLong() * 4000000007L, x.toDouble() * 0.5)
+        println("${f.flag} ${smallFields(f)} ${f.int} ${f.long} ${f.double}")
+    }
+    link(f, f, "self")
+    println("${f.next!!.name} ${f.name}")
+
+    val ints = arrayOf(1, 2, 3)
+    putInt(ints, 2, -5)
+    println("${ints[0]} ${ints[1]} ${ints[2]}")
+    val bytes = arrayOf(1.toByte(), 2.toByte(), 3.toByte())
+    putByte(bytes, 1, (-1).toByte())
+    println("${bytes[0]} ${bytes[1]} ${bytes[2]}")
+    val shorts = arrayOf(1.toUShort(), 2.toUShort(), 3.toUShort())
+    putShort(shorts, 1, 60000.toUShort())
+    println("${shorts[0]} ${shorts[1]} ${shorts[2]}")
+    val doubles = arrayOf(1.0, 2.0, 3.0)
+    putDouble(doubles, 1, -0.5)
+    println("${doubles[0]} ${doubles[1]} ${doubles[2]}")
+    val ring = Ring.of(4)
+    ring.put(1, (-7).toShort())
+    println("${ring.at(0)} ${ring.at(1)} ${ring.at(2)}")
+
+    val missing: Fields? = null
+    faulting { storeSmall(missing!!, 1) }
+    faulting { putInt(ints, 3, 0) }
+    faulting { putRef(arrayOf("x"), -1, "y") }
+    faulting { ring.put(4, 0.toShort()) }
+}
+
 private fun faulting(body: () -> Unit) {
     try {
         body()
@@ -191,6 +316,8 @@ private fun memory() {
 fun main() {
     numbers()
     memory()
+    stores()
+    barriers()
     val inputs = arrayOf(-2147483647, -100000, -11, -10, -1, 0, 1, 7, 8, 50, 101, 2147483647)
     for (x in inputs) {
         for (y in inputs)

@@ -17,6 +17,8 @@ endfunction()
 
 run(ignored ignored ${KIT} build --image-only ${program} -o ${image})
 run(expected ignored ${KIT} run ${program})
+# Verification fails a collection that finds an old object holding a young one with no card marked.
+set(ENV{KIT_GC_VERIFY} 1)
 run(actual log ${KIT} run ${SOURCE_DIR}/jit/precompile ${image})
 if(NOT actual STREQUAL expected)
   message(FATAL_ERROR "output differs from the C++ JIT's:\n${actual}")

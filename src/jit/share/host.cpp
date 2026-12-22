@@ -49,7 +49,7 @@ struct Reader {
 // The flags of a described instruction (jit/core/src/Input.kit).
 enum : uint8_t { kDescImmB = 1, kDescNonNull = 2, kDescInBounds = 4, kDescCheckLoad = 8 };
 
-// Where a load or length instruction finds things: `offset` is the field's or the first element's,
+// Where a load, store or length instruction finds things: `offset` is the field's or the first element's,
 // `len_off` the count's.
 struct Access {
   uint32_t offset = 0;
@@ -60,13 +60,13 @@ struct Access {
 Access access_of(const Vm& vm, const FnBody& b, const Instr& in) {
   Access a;
   const Family family = op_family(in.op);
-  if (family == Family::FieldLoad && !is_t_op(in)) {
+  if ((family == Family::FieldLoad || family == Family::FieldStore) && !is_t_op(in)) {
     a.offset = b.member_offset.at(static_cast<std::size_t>(in.imm));
-  } else if (in.op == Op::FieldArrayLoad || in.op == Op::FieldArrayLen) {
+  } else if (in.op == Op::FieldArrayLoad || in.op == Op::FieldArrayStore || in.op == Op::FieldArrayLen) {
     const MethodTable* mt = b.reg_mt.at(in.a);
     a.offset = static_cast<uint32_t>(mt->base_size);
     a.len_off = mt->inline_len_off;
-  } else if (family == Family::ArrayLoad || in.op == Op::ArrayLen) {
+  } else if (family == Family::ArrayLoad || family == Family::ArrayStore || in.op == Op::ArrayLen) {
     a.offset = kArrayDataOffset;
     a.len_off = kOffArrayLength;
   } else if (in.op == Op::StringLen) {
@@ -98,6 +98,10 @@ std::vector<uint8_t> JitImpl::describe_bodies() {
   w.u32(kOffTaskFrameTop);
   w.u32(kOffFrameBody);
   w.u32(kOffFrameRegs);
+  w.u32(kOffCtxOldBegin);
+  w.u32(kOffCtxOldSpan);
+  w.u32(kOffCtxCards);
+  w.u32(kCardShift);
   for (std::size_t id = 0; id < scanned.size(); ++id) {
     const FnBody& b = *vm.bodies_[id];
     const Function& fn = *b.fn;
