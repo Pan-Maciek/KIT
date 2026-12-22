@@ -1,0 +1,109 @@
+package jit.core
+
+import jit.x64.*
+import kit.core.*
+
+// What leaves to the runtime for its value: printing, the parts of `Double` arithmetic the processor
+// lacks, and `trap`. None of these helpers collects or fails, and each body with one has a frame.
+
+context(asm: Assembler, body: BodyState)
+internal fun emitPrint(instr: Instr, layout: Layout) {
+    mov(rdi, r12)
+    mov(esi, instr.type.raw.toInt())
+    mov(rdx, slot(instr.a))
+    callHelper(layout.helpers.print)
+}
+
+context(asm: Assembler, body: BodyState)
+internal fun doubleRemainder(instr: Instr, layout: Layout) {
+    loadDoubles(instr)
+    callHelper(layout.helpers.fmod)
+    movsd(slot(instr.dst), xmm0)
+}
+
+context(asm: Assembler, body: BodyState)
+internal fun doublesAreSame(instr: Instr, layout: Layout) {
+    loadDoubles(instr)
+    callHelper(layout.helpers.eqF64Same)
+    mov(slot(instr.dst), rax)
+}
+
+context(asm: Assembler, body: BodyState)
+internal fun hashDouble(instr: Instr, layout: Layout) {
+    movsd(xmm0, slot(instr.a))
+    callHelper(layout.helpers.hashF64)
+    mov(slot(instr.dst), rax)
+}
+
+/// `Double` to a signed integer. The instruction answers the smallest one for a NaN and for what is
+/// out of range, and the runtime is asked what the language makes of those.
+context(asm: Assembler, body: BodyState)
+internal fun doubleToSigned(instr: Instr, layout: Layout) {
+    val done = asm.label()
+    val wide = instr.op == Op.F64ToI64
+    movsd(xmm0, slot(instr.a))
+    if (wide) {
+        cvttsd2si(rax, xmm0)
+        mov(rcx, 1L shl 63)  // the smallest Long
+        cmp(rax, rcx)
+    } else {
+        cvttsd2si(eax, xmm0)
+        cmp(eax, 1 shl 31)  // the smallest Int
+    }
+    jcc(Cond.ne, done)
+    callHelper(if (wide) layout.helpers.f64ToI64 else layout.helpers.f64ToI32)
+    asm.bind(done)
+    mov(slot(instr.dst), rax)
+}
+
+context(asm: Assembler, body: BodyState)
+internal fun doubleToUnsigned(instr: Instr, layout: Layout) {
+    movsd(xmm0, slot(instr.a))
+    callHelper(if (instr.op == Op.F64ToU32) layout.helpers.f64ToU32 else layout.helpers.f64ToU64)
+    mov(slot(instr.dst), rax)
+}
+
+/// The operands of a `Double` instruction in xmm0 and xmm1.
+context(asm: Assembler)
+internal fun loadDoubles(instr: Instr) {
+    movsd(xmm0, slot(instr.a))
+    if (instr.immB) {
+        mov(rax, instr.imm)
+        movq(xmm1, rax)
+    } else {
+        movsd(xmm1, slot(instr.b))
+    }
+}
+
+context(asm: Assembler, body: BodyState)
+private fun callHelper(helper: Int) {
+    runtimeAddress(r11, RelocKind.Helper, helper, 0)
+    call(r11)
+}
+
+/// `switch` on the `Int` in `a`, as a binary search of the cases.
+context(asm: Assembler, body: BodyState)
+internal fun emitSwitch(instr: Instr, table: SwitchTable) {
+    mov(eax, ptr(rbx, instr.a * 8))
+    searchCases(table, 0, table.values.size)
+}
+
+context(asm: Assembler, body: BodyState)
+private fun searchCases(table: SwitchTable, from: Int, to: Int) {
+    if (to - from <= 3) {
+        for (i in from..<to) {
+            cmp(eax, table.values[i])
+            jcc(Cond.e, body.label(table.targets[i]))
+        }
+        jmp(body.label(table.fallback))
+        return
+    }
+    val middle = from + (to - from) / 2
+    val below = asm.label()
+    cmp(eax, table.values[middle])
+    jcc(Cond.e, body.label(table.targets[middle]))
+    jcc(Cond.l, below)
+    searchCases(table, middle + 1, to)
+    asm.bind(below)
+    searchCases(table, from, middle)
+}

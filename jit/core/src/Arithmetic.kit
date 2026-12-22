@@ -101,8 +101,8 @@ private fun compare(wide: Boolean, cond: Cond) {
 }
 
 /// The hash of an integer or a Boolean; of a Double or a reference it takes a call.
-context(asm: Assembler)
-internal fun emitHash(instr: Instr): Boolean {
+context(asm: Assembler, body: BodyState)
+internal fun emitHash(instr: Instr, layout: Layout): Boolean {
     when (instr.type) {
         TypeKind.I32 -> {
             mov(eax, ptr(rbx, instr.a * 8))
@@ -121,6 +121,10 @@ internal fun emitHash(instr: Instr): Boolean {
             mov(eax, 1237)
             mov(ecx, 1231)
             cmovcc(Cond.ne, rax, rcx)
+        }
+        TypeKind.F64 -> {
+            hashDouble(instr, layout)
+            return true
         }
         else -> return false
     }

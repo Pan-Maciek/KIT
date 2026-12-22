@@ -70,6 +70,9 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
             if (isCall(instr.op)) {
                 val site = input.call()
                 if (failed == null) emitCall(instr, site, layout)
+            } else if (instr.op == Op.Switch) {
+                val table = input.switch()
+                if (failed == null) emitSwitch(instr, table)
             } else if (instr.op == Op.ClosureNew) {
                 val site = input.closure()
                 if (failed == null) emitClosureNew(instr, site, layout)
@@ -147,15 +150,19 @@ context(asm: Assembler, body: BodyState)
 private fun emit(instr: Instr, layout: Layout): Boolean {
     return when (instr.family) {
         Family.None -> emitOp(instr, layout)
-        Family.Convert -> emitConvert(instr)
+        Family.Convert -> emitConvert(instr, layout)
         Family.FieldLoad -> emitFieldLoad(instr, layout)
         Family.ArrayLoad -> emitArrayLoad(instr, layout)
         Family.FieldStore -> emitFieldStore(instr, layout)
         Family.ArrayStore -> emitArrayStore(instr, layout)
-        Family.Hash -> emitHash(instr)
+        Family.Hash -> emitHash(instr, layout)
+        Family.Print -> {
+            emitPrint(instr, layout)
+            true
+        }
         Family.ArrayNew -> emitArrayNew(instr, layout)
         Family.GlobalLoad -> emitGlobalLoad(instr, layout)
         Family.GlobalStore -> emitGlobalStore(instr, layout)
-        else -> if (instr.type == TypeKind.F64) emitDouble(instr) else emitInteger(instr, layout)
+        else -> if (instr.type == TypeKind.F64) emitDouble(instr, layout) else emitInteger(instr, layout)
     }
 }

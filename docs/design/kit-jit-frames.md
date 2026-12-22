@@ -1,6 +1,6 @@
 # Frames and calls in the Kit JIT
 
-Status: agreed, being implemented in the stages below. Stages 1 to 4 are done. It extends the baseline compiler described in
+Status: agreed, being implemented in the stages below. Stages 1 to 5 are done. It extends the baseline compiler described in
 [jit-porting.md](../internals/jit-porting.md#the-kit-jit-so-far), which before stage 1 compiled only
 bodies that need no frame.
 
@@ -141,7 +141,7 @@ Each stage is one or a few commits, with its test program and sabotage checks.
 3. **Virtual and closure calls.**
 4. **Generic instantiations.** Pools and shared code.
 5. **Allocation and globals.** Inline bump allocation with a helper slow path, array and closure
-   allocation, initialization checks, the remaining helper instructions.
+   allocation, initialization checks, the remaining helper instructions, `switch` and `trap`.
 6. **Exceptions.** `throw`, handlers, fallible results.
 7. **Wide values.** Structs and byrefs. This is large enough to need its own design.
 

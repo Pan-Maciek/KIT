@@ -26,7 +26,7 @@ endfunction()
 set(ENV{KIT_JIT_KIT} "")
 build(${host} ${SOURCE_DIR}/jit/host)
 
-foreach(name leaves calls loops virtual faults generics alloc)
+foreach(name leaves calls loops virtual faults generics alloc helpers)
   set(program tests/data/jit/${name}.kit)
   set(image ${WORK_DIR}/${name}.kimg)
   build(${image} ${program})

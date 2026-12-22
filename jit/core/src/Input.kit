@@ -59,8 +59,17 @@ class Layout(
     /// What shared code needs: the JitContext's table of bodies, where a body keeps the frame and pool a
     /// new activation takes, and where the frame keeps the pool.
     val ctxBodies: Int, val framePool: Int, val entryFrame: Int, val entryPool: Int,
-    val heap: HeapLayout
+    val heap: HeapLayout, val helpers: HelperLayout
 )
+
+/// The runtime's helpers for what the processor does not do by itself.
+class HelperLayout(
+    val raiseTrap: Int, val print: Int, val fmod: Int, val f64ToI32: Int, val f64ToI64: Int,
+    val f64ToU32: Int, val f64ToU64: Int, val eqF64Same: Int, val hashF64: Int
+)
+
+/// What follows a `switch`: the block for no case, and each case's value and block, by value.
+class SwitchTable(val fallback: Int, val values: Array<Int>, val targets: Array<Int>)
 
 /// What allocation and globals read. `stressed` is not zero under GC stress, where every allocation goes
 /// through the runtime.
@@ -123,8 +132,20 @@ class Input(private val bytes: ReadOnlyArray<UByte>) {
         int(), int(), int(), int(), int(), int(), int(), int(), int(),
         int(), int(), int(), int(), int(),
         int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(),
-        heapLayout()
+        heapLayout(), HelperLayout(int(), int(), int(), int(), int(), int(), int(), int(), int())
     )
+
+    /// What follows a `switch` instruction.
+    fun switch(): SwitchTable {
+        val fallback = int()
+        val values = Array<Int>(int())
+        val targets = Array<Int>(values.size)
+        for (i in values.indices) {
+            values[i] = int()
+            targets[i] = int()
+        }
+        return SwitchTable(fallback, values, targets)
+    }
 
     private fun heapLayout(): HeapLayout = HeapLayout(
         int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(),

@@ -196,6 +196,16 @@ void write_layout(Writer& w, bool stressed) {
   w.u32(kOffCtxImmortalReady);
   w.u32(static_cast<uint32_t>(Helper::Global));
   w.u32(static_cast<uint32_t>(Helper::ImmortalInit));
+  // The other calls to the runtime (HelperLayout).
+  w.u32(kRaiseTrap);
+  w.u32(static_cast<uint32_t>(Helper::Print));
+  w.u32(static_cast<uint32_t>(Helper::Fmod));
+  w.u32(static_cast<uint32_t>(Helper::F64ToI32));
+  w.u32(static_cast<uint32_t>(Helper::F64ToI64));
+  w.u32(static_cast<uint32_t>(Helper::F64ToU32));
+  w.u32(static_cast<uint32_t>(Helper::F64ToU64));
+  w.u32(static_cast<uint32_t>(Helper::EqF64Same));
+  w.u32(static_cast<uint32_t>(Helper::HashF64));
 }
 
 // What follows a call instruction: the selector and its two operands, then the registers passed. False if a
@@ -238,6 +248,18 @@ bool describe_call(JitImpl& j, Writer& w, const FnBody& b, const Instr& in) {
   if (closure) w.u32(in.a);  // a closure is its own first argument
   for (Reg arg : ci.args) w.u32(arg);
   return true;
+}
+
+// What follows `switch`: the default block, then each case's value and block, by value.
+void describe_switch(Writer& w, const SwitchInfo& sw) {
+  std::vector<SwitchCase> sorted = sw.cases;
+  std::ranges::sort(sorted, {}, &SwitchCase::value);
+  w.u32(sw.default_block);
+  w.u32(static_cast<uint32_t>(sorted.size()));
+  for (const SwitchCase& c : sorted) {
+    w.u32(static_cast<uint32_t>(c.value));
+    w.u32(c.target);
+  }
 }
 
 // What follows `closure.new`: whether the site is a singleton, the closure's size and capture slots, then
@@ -314,6 +336,8 @@ bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
       if (in.op == Op::Call || in.op == Op::CallIface || in.op == Op::ClosureCall || in.op == Op::EqVirt ||
           in.op == Op::HashVirt) {
         if (!describe_call(*this, w, b, in)) return false;
+      } else if (in.op == Op::Switch) {
+        describe_switch(w, fn.switches[static_cast<std::size_t>(in.imm)]);
       } else if (in.op == Op::ClosureNew) {
         if (!describe_closure(*this, w, b, in)) return false;
       }

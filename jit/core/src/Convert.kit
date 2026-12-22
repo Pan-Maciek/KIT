@@ -4,9 +4,17 @@ import jit.x64.*
 import kit.core.*
 
 /// Conversions between number types. Those from `Double` to an integer call the runtime.
-context(asm: Assembler)
-internal fun emitConvert(instr: Instr): Boolean {
+context(asm: Assembler, body: BodyState)
+internal fun emitConvert(instr: Instr, layout: Layout): Boolean {
     when (instr.op) {
+        Op.F64ToI32, Op.F64ToI64 -> {
+            doubleToSigned(instr, layout)
+            return true
+        }
+        Op.F64ToU32, Op.F64ToU64 -> {
+            doubleToUnsigned(instr, layout)
+            return true
+        }
         Op.I32ToI64,
             Op.I32ToI8,
             Op.I32ToU8,

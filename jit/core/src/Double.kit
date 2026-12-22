@@ -4,21 +4,19 @@ import jit.x64.*
 import kit.core.*
 
 /// `Double` arithmetic and comparisons. `rem` is a runtime call, so no frameless body has one.
-context(asm: Assembler)
-internal fun emitDouble(instr: Instr): Boolean {
+context(asm: Assembler, body: BodyState)
+internal fun emitDouble(instr: Instr, layout: Layout): Boolean {
     if (instr.family == Family.Neg) {
         mov(rax, slot(instr.a))
         btc(rax, 63)
         mov(slot(instr.dst), rax)
         return true
     }
-    movsd(xmm0, slot(instr.a))
-    if (instr.immB) {
-        mov(rax, instr.imm)
-        movq(xmm1, rax)
-    } else {
-        movsd(xmm1, slot(instr.b))
+    if (instr.family == Family.Rem) {
+        doubleRemainder(instr, layout)
+        return true
     }
+    loadDoubles(instr)
     when (instr.family) {
         Family.Add -> addsd(xmm0, xmm1)
         Family.Sub -> subsd(xmm0, xmm1)
