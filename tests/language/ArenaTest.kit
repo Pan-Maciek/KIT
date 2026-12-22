@@ -331,3 +331,38 @@ fun aScopedArrayIsBoundsChecked() {
         .contains("index 2 out of bounds")
     assertThat(arena.used).isEqualTo(0L)
 }
+
+private scoped class ArenaGrowingStack(var data: ScopedArray<Int>, var size: Int) {
+    fun push(v: Int) {
+        if (size == data.size) {
+            val grown = ScopedArray<Int>(size * 2)
+            for (i in 0..<size) grown[i] = data[i]
+            data = grown
+        }
+        data[size] = v
+        size++
+    }
+
+    fun next(): Int = size + 1
+}
+
+context(s: ArenaGrowingStack)
+private fun arenaPush(v: Int) {
+    s.push(v)
+}
+
+// The call in the argument makes the earlier operands, the hidden arena among them, safe to evaluate first.
+context(s: ArenaGrowingStack)
+private fun arenaPushNext() {
+    arenaPush(s.next())
+}
+
+@Test
+fun theArenaIsPassedOnBesideAnArgumentThatCalls() {
+    Arena(1L shl 16).scope {
+        using val s = ArenaGrowingStack(ScopedArray<Int>(1), 0)
+        for (i in 0..<3) arenaPushNext()
+        assertThat(s.size).isEqualTo(3)
+        assertThat(s.data[2]).isEqualTo(3)
+    }
+}
