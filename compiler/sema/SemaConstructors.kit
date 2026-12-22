@@ -318,6 +318,8 @@ class ConstructorChecker(val body: BodyChecker) {
         e.cls = c
         val def = c.genericDef ?: c
         body.checkDefaults(def)
+        // The literal's node takes the initializers of the traits' fields too, so they are checked before it is built.
+        for (t in c.allInterfaces) body.checkDefaults(t.genericDef ?: t)
         val seen = HashSet<String>()
         var bad = !checkTraitEntries(e, c)
         for (fi in e.fields) {

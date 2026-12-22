@@ -374,3 +374,19 @@ fun storedPropertyOverridesTraitDefault() {
     field.count += 1
     check(field.flag && field.count == 4)
 }
+
+private trait PassedDefault {
+    var count: Int = 1 + 2
+}
+
+private class PassedLiteral : PassedDefault {
+    constructor fun make(): PassedLiteral = passThrough(PassedLiteral { })
+}
+
+private fun passThrough(value: PassedLiteral): PassedLiteral = value
+
+// The literal is checked, and its node built, before the trait's initializer would otherwise be.
+@Test
+fun literalArgumentWithTraitDefault() {
+    check(PassedLiteral.make().count == 3)
+}
