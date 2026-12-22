@@ -45,17 +45,17 @@ private fun checkType(instr: Instr, layout: Layout, no: Label) {
     when (instr.typeTest) {
         TypeTest.Any -> {}
         TypeTest.Singleton -> {
-            movReloc(rax, 0L, RelocKind.ImmortalInstance, instr.singletonClass, 0)
+            runtimeAddress(rax, RelocKind.ImmortalInstance, instr.singletonClass, 0)
             cmp(rcx, rax)
             jcc(Cond.ne, no)
         }
         TypeTest.Header -> {
-            movReloc(rax, 0L, RelocKind.TypeOpMtOff, type, 0)
+            runtimeAddress(rax, RelocKind.TypeOpMtOff, type, 0)
             cmp(ptr(rcx), eax)
             jcc(Cond.ne, no)
         }
         TypeTest.Supertype -> {
-            movReloc(rax, 0L, RelocKind.TypeOpMtOff, type, 0)
+            runtimeAddress(rax, RelocKind.TypeOpMtOff, type, 0)
             loadMethodTable(layout)
             cmp(ptr(rdx, layout.mtSupertype), eax)
             jcc(Cond.ne, no)
@@ -82,7 +82,7 @@ private fun findInterface(type: Int, layout: Layout, no: Label) {
     jcc(Cond.e, no)
     mov(edx, ptr(rdx, layout.mtInterfaces))
     add(rdx, ptr(r12, layout.ctxMtBase))
-    movReloc(rax, 0L, RelocKind.TypeOpMtOff, type, 0)
+    runtimeAddress(rax, RelocKind.TypeOpMtOff, type, 0)
     asm.bind(next)
     cmp(ptr(rdx, layout.dispatchInterface), eax)
     jcc(Cond.e, found)

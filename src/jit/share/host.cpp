@@ -1,6 +1,7 @@
 // The boundary with a JIT written in Kit (jit/core): the bodies it is given and the code it hands
 // back. Both are little-endian byte strings; jit/core/src/Input.kit and Output.kit are the other side.
 
+#include <cstddef>
 #include <cstring>
 
 #include "jit/share/analysis.h"
@@ -104,10 +105,10 @@ Access access_of(const Vm& vm, const FnBody& b, const Instr& in) {
 
 }  // namespace
 
-std::vector<uint8_t> JitImpl::describe_bodies() {
-  const std::vector<uint8_t> scanned = vm.load_reachable();
-  precompiling = true;
-  Writer w;
+namespace {
+
+// The description starts with the layout (Layout in jit/core/src/Input.kit).
+void write_layout(Writer& w) {
   w.u32(kFrameSize);
   w.u32(kOffTaskFrameEnd);
   w.u32(kOffCtxSlotsEnd);
@@ -131,41 +132,87 @@ std::vector<uint8_t> JitImpl::describe_bodies() {
   w.u32(kOffIdIfaceOff);
   w.u32(kOffIdSize);
   w.u32(kRaiseCast);
-  for (std::size_t id = 0; id < scanned.size(); ++id) {
-    const FnBody& b = *vm.bodies_[id];
-    const Function& fn = *b.fn;
-    // Only bodies that need no frame: no safepoint, helper, loop, wide value or handler.
-    if (!scanned[id] || fn.is_extern() || fn.blocks.empty() || fn.fallible || !b.inst.empty() || shares(b)) continue;
-    if (!analyze_body(*this, b, false, false).leaf_no_frame) continue;
-    w.u32(static_cast<uint32_t>(id));
-    w.u32(static_cast<uint32_t>(fn.regs.size()));
-    w.u32(fn.num_params);
-    w.u32(b.frame_slots);
-    w.u32(static_cast<uint32_t>(fn.blocks.size()));
-    for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
-      const std::size_t n = fn.blocks[bi].instrs.size();
-      w.u32(static_cast<uint32_t>(n));
-      for (std::size_t i = 0; i < n; ++i) {
-        const Instr& in = b.block_start[bi][i];
-        const OpInfo& info = op_info(in);
-        w.u8(static_cast<uint8_t>(in.op));
-        w.u8(static_cast<uint8_t>(info.family));
-        w.u8(static_cast<uint8_t>(info.type));
-        const Access access = access_of(vm, b, in);
-        w.u8(static_cast<uint8_t>((in.imm_b() ? kDescImmB : 0) | ((in.flags & kNonNull) ? kDescNonNull : 0) |
-                                  ((in.flags & kInBounds) ? kDescInBounds : 0) |
-                                  (access.check_load ? kDescCheckLoad : 0)));
-        w.u32(in.dst);
-        w.u32(in.a);
-        w.u32(in.b);
-        w.u32(in.c);
-        w.i64(fn.const_value(in));
-        w.u32(access.offset);
-        w.u32(access.len_off);
+  w.u32(kOffFramePc);
+  w.u32(kOffCtxTierCalls);
+  w.u32(static_cast<uint32_t>(offsetof(FnBody::Counters, calls)));
+  w.u32(static_cast<uint32_t>(Helper::Hot));
+  w.u32(kOffCtxTierLoops);
+  w.u32(static_cast<uint32_t>(offsetof(FnBody::Counters, loops)));
+}
+
+}  // namespace
+
+// Appends `b` to a description if the Kit JIT may be given it.
+bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
+  const Function& fn = *b.fn;
+  // No wide value, handler, error result or type argument.
+  if (fn.is_extern() || fn.blocks.empty() || fn.fallible || !b.inst.empty() || shares(b)) return false;
+  if (b.has_wide() || !fn.handlers.empty()) return false;
+  const bool framed = !analyze_body(*this, b, false, false).leaf_no_frame;
+  Writer w;
+  const uint32_t id = b.id;
+  w.u32(static_cast<uint32_t>(id));
+  w.u32(static_cast<uint32_t>(fn.regs.size()));
+  w.u32(fn.num_params);
+  w.u32(b.frame_slots);
+  w.u32(framed);
+  w.u32(static_cast<uint32_t>(fn.blocks.size()));
+  const std::vector<uint8_t> is_header = loop_headers(fn);
+  for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
+    w.u32(is_header[bi]);
+    const std::size_t n = fn.blocks[bi].instrs.size();
+    w.u32(static_cast<uint32_t>(n));
+    for (std::size_t i = 0; i < n; ++i) {
+      const Instr& in = b.block_start[bi][i];
+      const OpInfo& info = op_info(in);
+      w.u8(static_cast<uint8_t>(in.op));
+      w.u8(static_cast<uint8_t>(info.family));
+      w.u8(static_cast<uint8_t>(info.type));
+      const Access access = access_of(vm, b, in);
+      w.u8(static_cast<uint8_t>((in.imm_b() ? kDescImmB : 0) | ((in.flags & kNonNull) ? kDescNonNull : 0) |
+                                ((in.flags & kInBounds) ? kDescInBounds : 0) |
+                                (access.check_load ? kDescCheckLoad : 0)));
+      w.u32(in.dst);
+      w.u32(in.a);
+      w.u32(in.b);
+      w.u32(in.c);
+      w.i64(fn.const_value(in));
+      w.u32(access.offset);
+      w.u32(access.len_off);
+      if (in.op != Op::Call) continue;
+      // A direct call is followed by its target and its arguments.
+      const auto call_index = static_cast<std::size_t>(in.imm);
+      const FnBody* callee = b.call_target[call_index];
+      if (!callee) {
+        auto resolved = resolve_call(b, call_index);
+        if (!resolved) return false;  // the C++ JIT raises where the call runs
+        callee = *resolved;
       }
+      const CallInfo& ci = fn.calls[call_index];
+      w.u32(callee->id);
+      w.u32(static_cast<uint32_t>(ci.args.size()));
+      for (Reg arg : ci.args) w.u32(arg);
     }
   }
+  out.insert(out.end(), w.out.begin(), w.out.end());
+  return true;
+}
+
+std::vector<uint8_t> JitImpl::describe_bodies() {
+  const std::vector<uint8_t> scanned = vm.load_reachable();
+  precompiling = true;
+  Writer w;
+  write_layout(w);
+  for (std::size_t id = 0; id < scanned.size(); ++id)
+    if (scanned[id]) describe_body(w.out, *vm.bodies_[id]);
   precompiling = false;
+  return std::move(w.out);
+}
+
+std::vector<uint8_t> JitImpl::describe_one(const FnBody& b) {
+  Writer w;
+  write_layout(w);
+  if (!describe_body(w.out, b)) return {};
   return std::move(w.out);
 }
 

@@ -1,0 +1,161 @@
+package jit.core
+
+import jit.x64.*
+import kit.core.*
+
+// Frames and calls, laid out as the C++ backend does (docs/internals/jit.md, "Shape: one activation
+// = one Task::Frame"), so that either compiler's code calls and unwinds through the other's.
+
+/// Loads an address the runtime knows: a body, an instruction, a helper, a table. Every template goes
+/// through this one function, where code shared between instantiations will read its pool instead.
+context(asm: Assembler)
+internal fun runtimeAddress(dst: Gp64, kind: RelocKind, a: Int, b: Int) {
+    movReloc(dst, 0L, kind, a, b)
+}
+
+/// Checks that the frame and slots fit, pushes the frame if the body has one, and zeroes the registers
+/// that are not parameters: one may be read before it is written, and the GC reads the references.
+context(asm: Assembler, body: BodyState)
+internal fun prologue(layout: Layout, registers: Int, params: Int, overflow: Label) {
+    if (body.framed) {
+        push(r15)  // also aligns rsp for calls
+        lea(r15, ptr(r15, layout.frameSize))
+        cmp(r15, ptr(r13, layout.taskFrameEnd))
+    } else {
+        lea(rax, ptr(r15, layout.frameSize))
+        cmp(rax, ptr(r13, layout.taskFrameEnd))
+    }
+    jcc(Cond.ae, overflow)
+    lea(rcx, ptr(rbx, body.frameSlots * 8))
+    cmp(rcx, ptr(r12, layout.ctxSlotsEnd))
+    jcc(Cond.a, overflow)
+    if (body.framed) linkFrame(layout)
+    if (registers > params) xor(eax, eax)
+    for (r in params..<registers) mov(slot(r), rax)
+}
+
+/// Makes the frame at r15 the top one.
+context(asm: Assembler)
+private fun linkFrame(layout: Layout) {
+    lea(rax, ptr(r15, layout.frameSize))
+    mov(ptr(r13, layout.taskFrameTop), rax)
+    runtimeAddress(rax, RelocKind.Body, 0, 0)
+    mov(ptr(r15, layout.frameBody), rax)
+    mov(ptr(r15, layout.frameRegs), rbx)
+}
+
+/// Returns rax to the caller.
+context(asm: Assembler, body: BodyState)
+internal fun emitReturn(layout: Layout) {
+    if (body.framed) {
+        mov(ptr(r13, layout.taskFrameTop), r15)
+        pop(r15)
+    }
+    ret()
+}
+
+/// Counts an activation, and has the runtime recompile the body when it is hot. It goes after the
+/// prologue, which ends at `resume`; the code for a hot body goes out of line, at `hot`.
+context(asm: Assembler)
+internal fun countCall(layout: Layout, hot: Label, resume: Label) {
+    runtimeAddress(rax, RelocKind.Counters, 0, 0)
+    mov(ecx, ptr(rax, layout.countersCalls))
+    inc(ecx)
+    mov(ptr(rax, layout.countersCalls), ecx)
+    cmp(ecx, ptr(r12, layout.ctxTierCalls))
+    jcc(Cond.ae, hot)
+    asm.bind(resume)
+}
+
+context(asm: Assembler)
+internal fun callHot(layout: Layout, hot: Label, resume: Label) {
+    asm.bind(hot)
+    callRuntimeHot(layout, -1)  // no block: a call, not a loop
+    jmp(resume)
+}
+
+/// At a loop header: counts an iteration and, once the loop is hot, goes on in the recompiled code
+/// (on-stack replacement). Both have the same frame and every value in its slot.
+context(asm: Assembler, body: BodyState)
+internal fun countLoop(layout: Layout) {
+    val hot = asm.label()
+    val resume = asm.label()
+    runtimeAddress(rax, RelocKind.Counters, 0, 0)
+    mov(ecx, ptr(rax, layout.countersLoops))
+    inc(ecx)
+    mov(ptr(rax, layout.countersLoops), ecx)
+    cmp(ecx, ptr(r12, layout.ctxTierLoops))
+    jcc(Cond.ae, hot)
+    asm.bind(resume)
+    body.hotLoop(hot, resume)
+}
+
+/// The out of line code of a hot loop: asks for the header's address in the newest code, and jumps
+/// there if there is one.
+context(asm: Assembler)
+internal fun emitHotLoop(layout: Layout, block: Int, hot: Label, resume: Label) {
+    asm.bind(hot)
+    callRuntimeHot(layout, block)
+    test(rax, rax)
+    jcc(Cond.e, resume)
+    jmp(rax)
+}
+
+context(asm: Assembler)
+private fun callRuntimeHot(layout: Layout, block: Int) {
+    mov(rdi, r12)
+    runtimeAddress(rsi, RelocKind.Body, 0, 0)
+    mov(edx, block)
+    xor(ecx, ecx)  // from tier 0
+    runtimeAddress(r11, RelocKind.Helper, layout.hotHelper, 0)
+    call(r11)
+}
+
+/// A direct call. The arguments go into the callee's window, past this frame's slots.
+context(asm: Assembler, body: BodyState)
+internal fun emitCall(instr: Instr, site: CallSite, layout: Layout) {
+    val window = body.frameSlots * 8
+    for (k in site.args.indices) {
+        mov(rax, slot(site.args[k]))
+        mov(ptr(rbx, window + k * 8), rax)
+    }
+    // Stack traces name the instruction the frame is at.
+    runtimeAddress(rax, RelocKind.Pc, body.block, body.index)
+    mov(ptr(r15, layout.framePc), rax)
+    mov(eax, site.callee)
+    lea(rbx, ptr(rbx, window))
+    call(ptr(r14, rax, 8))
+    lea(rbx, ptr(rbx, -window))
+    if (instr.dst != kNoReg) mov(slot(instr.dst), rax)
+}
+
+context(asm: Assembler, body: BodyState)
+internal fun raiseOverflow(layout: Layout) {
+    if (!body.framed) sub(rsp, 8)  // a helper call wants rsp aligned to 16
+    mov(esi, layout.raiseOverflow)
+    xor(edx, edx)
+    callRaise(layout)
+}
+
+/// The out of line code of a fault. A frameless body makes its frame first, so the trace and the
+/// handlers above it see this activation.
+context(asm: Assembler, body: BodyState)
+internal fun raiseFault(layout: Layout, kind: Int, block: Int, index: Int) {
+    if (!body.framed) {
+        sub(rsp, 8)
+        lea(r15, ptr(r15, layout.frameSize))
+        linkFrame(layout)
+    }
+    mov(esi, kind)
+    runtimeAddress(rdx, RelocKind.Pc, block, index)
+    callRaise(layout)
+}
+
+/// Calls the runtime's raise with the kind in esi and the instruction in rdx. It does not return.
+context(asm: Assembler)
+private fun callRaise(layout: Layout) {
+    mov(rdi, r12)
+    runtimeAddress(r11, RelocKind.Helper, layout.raiseHelper, 0)
+    call(r11)
+    int3()
+}

@@ -32,6 +32,11 @@ struct JitOptions {
   // under GC stress or with `dump`, which need their own code). Read by the
   // Vm's constructor only.
   std::span<const uint8_t> precompiled;
+  // The image of the app jit/host: bodies compiled at tier 0 that the JIT written in Kit supports get
+  // their code from it. KIT_JIT_KIT; also set in options made without from_env(), so that
+  // a whole test run can be switched over.
+  std::string kit_compiler = default_kit_compiler();
+  static std::string default_kit_compiler();
 
   // Tier-up thresholds: a body is recompiled as tier 1 (with profiling) when its
   // calls or its loop-header entries reach these counts (0: at the first).

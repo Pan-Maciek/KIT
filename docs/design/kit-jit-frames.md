@@ -1,0 +1,160 @@
+# Frames and calls in the Kit JIT
+
+Status: agreed, being implemented in the stages below. Stages 1 and 2 are done. It extends the baseline compiler described in
+[jit-porting.md](../internals/jit-porting.md#the-kit-jit-so-far), which before stage 1 compiled only
+bodies that need no frame.
+
+## Goal
+
+Compile bodies that call, loop, allocate and catch, while C++ and Kit code call each other freely.
+The C++ JIT stays for tiering, profiling, deoptimization and optimized code.
+
+## What blocks bodies today
+
+A temporary counter over the 1142 bodies reachable in the `jit/precompile` image (2026-12-22). The
+rows overlap: a body counts in every row it matches.
+
+| Has | Bodies |
+|---|---|
+| A call | 843 |
+| Generic instantiation | 599 |
+| A struct or byref register ("wide") | 387 |
+| A loop | 306 |
+| An allocation | 124 |
+| Fallible result | 107 |
+| A global | 53 |
+| A handler or `throw` | 7 |
+
+Bodies the Kit JIT could take after each step, cumulatively. The counter does not check every
+instruction (printing, helper arithmetic), so these are upper bounds.
+
+| After | Bodies | Share |
+|---|---|---|
+| Today (frameless) | 118 | 10% |
+| Calls and loops | 259 | 23% |
+| Generic instantiations | 559 | 49% |
+| Allocation and globals | 668 | 58% |
+| Exceptions | 755 | 66% |
+| Wide values | 1142 | 100% |
+
+These are static counts. They say nothing about which bodies are hot.
+
+## The frame: keep the C++ one
+
+The layout in [jit.md](../internals/jit.md#shape-one-activation--one-taskframe) stays as it is, so
+either compiler's code can call, unwind through and take over from the other's.
+
+```text
+prologue   push r15                      ; also aligns rsp for calls
+           r15 += 32; check frame end and slot end (else stack overflow)
+           task.frame_top = r15 + 32
+           frame.body = <Body>; frame.regs = rbx
+           zero every register that is not a parameter
+epilogue   task.frame_top = r15; pop r15; ret
+```
+
+What the runtime relies on, and the Kit JIT must therefore keep:
+
+- **GC.** There are no per-call stack maps. The collector derives each frame's reference map from the
+  register types. Every value is already in its slot in the Kit baseline, and zeroing on entry makes
+  each reference slot valid at every safepoint.
+- **Unwinding.** A framed activation takes exactly 16 bytes of native stack: the return address and
+  the pushed `r15`. The body may not push anything else around a call.
+- **Stack traces and handlers.** `frame.pc` holds the instruction before every call and helper that
+  can fail or collect.
+- **Registers.** `rbx`, `r12`–`r15` keep their C++ meanings. A result is in `rax`, an error in `rdx`.
+
+The host keeps deciding whether a body is a frameless leaf (`analyze_body`) and says so in the
+description. Frameless code stays as it is.
+
+## Calls
+
+```text
+copy arguments to the callee window   [rbx + frame_slots*8 + i*8]
+frame.pc = <Pc block, index>
+eax = callee body id
+rbx += frame_slots*8; call [r14 + rax*8]; rbx -= frame_slots*8
+dst = rax
+```
+
+The code table hides what the callee is: C++ code, Kit code, a native or a body not yet compiled.
+
+| Call | Where the body id comes from | New in the description |
+|---|---|---|
+| Direct | A constant the host resolved | Callee id, argument registers |
+| Interface | Receiver's dispatch table by color, else `Dispatch` helper | Color, slot index, MethodTable offsets |
+| Generic method | Receiver's `gvm_ids` | `GvmId` relocation |
+| Uncolored selector | Search of the interface table | `CallIfaceMtOff` relocation |
+| Closure | `body_id` in the closure object | Argument registers |
+
+- A call the host cannot resolve leaves the whole body to C++.
+- A trait accessor backed by a field is a field load or store in C++ code. Kit code must do the same,
+  or a trap's stack trace names a different frame. The host sends the offset.
+- Instructions have a fixed size in the description, so calls need a variable tail after the record:
+  callee, argument count, registers, and for `.try` calls the ok block, error block and error register.
+
+## Loops and tiering
+
+Precompiled tier 0 code counts calls and loop-header entries, and this is how a hot function moves to
+tier 1 and beyond. Kit framed code must count the same way, or a hot body stays in Kit baseline code
+for the whole run.
+
+- Prologue: increment `counters[0].calls`; at the threshold call the `Hot` helper.
+- Loop header: increment `counters[0].loops`; at the threshold call `Hot` and jump to the address it
+  returns (OSR). This works without conversion because both compilers use the same frame and slots.
+
+Kit code has no register cache, so it is slower than C++ tier 0 until it tiers up.
+
+## Exceptions
+
+The handler ranges stay in the IR, so compiled code carries only the offset of each handler block.
+
+- The replacement code sent back to the host gains a list of handler offsets per body.
+- `Jit::precompile` currently refuses to replace a body with handlers. That check goes.
+- A fault in a framed body needs no frame building: the stub passes kind and pc to `Raise`.
+- `ret` in a fallible body clears `rdx`, `ret.err` sets it, and a `.try` call branches on it.
+
+## Generic instantiations
+
+Generic code is shared between instantiations, so it holds no address of its own body. It reads a
+**pool** through the frame, one word per value, mirroring a relocation
+([jit.md](../internals/jit.md#shared-generic-code)). The Kit JIT needs:
+
+- a prologue that looks up the body and pool from the id in `eax`;
+- one function that materializes a runtime address, emitting either a relocated immediate or a pool
+  load. Every template that uses `movReloc` moves to it in stage 1, before there is a second case;
+- the pool slot list in the code sent back.
+
+## Stages
+
+Each stage is one or a few commits, with its test program and sabotage checks.
+
+1. **Frames and direct calls.** Framed prologue and epilogue, argument passing, call counter, faults
+   in framed code, the runtime-address function.
+2. **Loops.** Loop counter and OSR. Measure speed against C++ tier 0.
+3. **Virtual and closure calls.**
+4. **Generic instantiations.** Pools and shared code.
+5. **Allocation and globals.** Inline bump allocation with a helper slow path, array and closure
+   allocation, initialization checks, the remaining helper instructions.
+6. **Exceptions.** `throw`, handlers, fallible results.
+7. **Wide values.** Structs and byrefs. This is large enough to need its own design.
+
+Exceptions come late because they unlock few bodies here. Programs that use `try` or error results
+more would rank them higher.
+
+## Testing
+
+- The comparison test (`tests/jit_kit.cmake`) grows one program per stage: same output as the C++
+  JIT, including messages and stack traces, with `KIT_GC_VERIFY=1` and enough allocation to collect.
+- Mixed calls both ways are part of every stage: a Kit body calling a C++ body and the reverse, which
+  happens naturally while some bodies are unsupported.
+- Low tier thresholds force tier-up and OSR out of Kit code.
+- The unit and language tests run with `KIT_JIT_KIT`, which compiles lazily and so also works
+  under `KIT_GC_STRESS`. Precompiled Kit code does not run under stress; `KIT_GC_VERIFY` covers it.
+
+## Decided
+
+- Generic instantiations come before allocation and exceptions.
+- `KIT_JIT_KIT` makes the Kit JIT the tier 0 compiler of any run, so the existing tests check it
+  ([jit-porting.md](../internals/jit-porting.md#the-kit-jit-so-far)).
+- Kit code may be slower than C++ tier 0 at first.

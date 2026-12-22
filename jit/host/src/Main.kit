@@ -1,0 +1,14 @@
+package jit.host
+
+import jit.core.*
+import kit.core.*
+import kit.io.*
+
+/// The code of the bodies of `description` that the Kit JIT supports.
+fun compileForHost(description: Array<UByte>): Array<UByte> =
+    encodeReplacements(compile(description).bodies)
+
+fun main() {
+    eprintln("jit-host is loaded by the runtime: KIT_JIT_KIT=jit-host.kimg")
+    exitProcess(2)
+}

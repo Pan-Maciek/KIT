@@ -635,7 +635,7 @@ std::expected<Value, std::string> rt_jit_run(NativeContext&, std::span<const Val
   if (!m) return std::unexpected(m.error());
   JitOptions options = JitOptions::from_env();
   options.precompiled = precompiled;
-  return Value::of_i32(run_module(*m, m->resolve_entry(m->entry_name()), {}, HeapOptions{}, false, "jit", options));
+  return Value::of_i32(run_module(*m, m->resolve_entry(m->entry_name()), {}, HeapOptions{}, false, "kit", options));
 }
 
 // kit.rt.runImage(%kimg: ref<ReadOnlyArray<u8>>, %kimgLen: i32, %entry: ref<ReadOnlyArray<u8>>, %entryLen: i32,

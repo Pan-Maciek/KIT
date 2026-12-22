@@ -1,0 +1,140 @@
+# Live sessions: branches, experiments and training runs
+
+**Status:** proposal from a brainstorm (2026-12-22). Nothing is implemented. Directions the user chose are
+marked **agreed**; everything else is a suggestion. Command names are illustrative.
+
+## Goal
+
+The compiler becomes a long-lived process that holds a program and lets a person or an agent explore it:
+ask questions, try a change, run it, look inside, then keep or discard the result. The main use cases:
+
+- **Review:** what does this change do? Show old and new behavior on the same input.
+- **Understand:** build a realistic object and see what happens to it.
+- **Bug hunt:** this output is wrong; find where the value went bad.
+- **Compare:** try several versions, then compare tests, cost and diff.
+
+Keeping a running program's state alive across edits (hot reload) is **not** a goal of the first version.
+
+## Model
+
+- **Experiment = branch (agreed).** A branch is a set of edits and scratch scripts on top of a parent branch.
+  It sees the whole program, and branches can stack. It holds code, not live objects: a script reruns when
+  code it uses changes.
+- **Files are the storage, definitions are the working unit (agreed).** A branch holds changed copies of files,
+  which keeps comments and formatting. Commands address definitions ("replace `User.rename`"). Text patches
+  should work too. Git stays in charge of history.
+- **Apply** writes changed definitions back to the files they came from. A new top-level declaration goes to the
+  file being explored unless another is named. Scratch scripts are never written unless promoted to a test.
+- **A branch may be partly broken (agreed).** Anything that does not reach broken code still runs. A call into a
+  broken definition fails with its compile error. Apply lists what is left to fix.
+- **Branches are saved on disk (agreed)**, so they survive a restart or a crash. Keep them out of git's view.
+- **A branch stays on the version it started from until told to update (agreed).** Editing files or switching the
+  git checkout never changes its results; the session only reports that the files have moved on. Updating merges
+  the current code into the branch. Work outside a branch always sees the latest files.
+- **Edits name their base.** An edit made against an older version is merged or rejected, never applied silently.
+- **Replies state what is missing:** "8 passed, 4 not run because they do not compile".
+
+## Running code
+
+- **A closed world per version.** Each evaluation links an image and runs it in a fresh VM, so the
+  [closed-world assumptions](design.md#1-what-the-jit-is-for) (dispatch colors, sole implementors, inlining, tree
+  shaking) hold and the JIT does not change. `kit build` output is unaffected.
+- **A separate process** runs user code, with time and memory limits and real cancellation. A crash or an
+  infinite loop must not stop the session from answering.
+- **Automatic when safe, ask otherwise (agreed).** Code without outside effects reruns on every edit, and its
+  result is reused while its dependencies are unchanged. Printing is captured. Files, network and other native
+  effects wait for the user, or for an explicit flag from an agent. The same rule applies to related tests.
+- **Gap:** [effects](../internals/effects.md) has one `external` bit for I/O and every native call, so it cannot
+  tell printing from deleting a file, or either from a harmless native. Natives need a declared category first.
+
+- **Related tests come from recordings (agreed).** Each test run records which definitions it reached, and a
+  change selects the tests that reached it. New tests, and tests without a recording, count as related until
+  they have run once. The static call graph is only a fallback, since trait calls make it broad.
+
+## Looking inside
+
+- **Values (agreed):** each script line shows its result as an expandable tree; agents get JSON with bounded
+  depth and size.
+- **Probes and pauses (agreed):** a probe records an expression every time it runs (`total: 0, 15, 42`). A pause
+  shows the locals and waits, optionally on a condition. Both could be code the compiler inserts into the
+  branch, so neither needs a full debugger. Limits: locals are visible only in methods compiled with
+  pause points, and an edit while paused restarts the script. A probe must copy what it records, with a limit.
+- The general debugger is [`kit debug`](observability.md#6-agent-capable-debugger-kit-debug). Decide whether
+  pauses share its engine or stay a separate, simpler mechanism.
+
+## Comparing branches
+
+Run one scenario on two branches and compare what it did, not only how long it took:
+
+- **Counts:** allocations by type and function, calls per function, trait-call receiver types. These should be
+  nearly identical between runs of one input, so a test could assert on them ("does not allocate").
+- **JIT events:** inlining, deoptimization, tiers. These vary more, but help explain a time difference.
+- **Time:** alternate the versions, each in its own process without probes. Report cold and warmed-up results
+  with their uncertainty, or "no measurable difference". Run only on request.
+
+Both micro benchmarks and whole scenarios matter. Counts and profiles should use the
+[`.kprof`](observability.md#2-unified-profile-artifact-kprof--query-cli-kit-prof) format, not a second one.
+
+## Training mode
+
+**Agreed:** while training mode is on, every run records its profile automatically and the profiles are merged.
+`kit build --pgo` uses the result to ship hot functions already optimized. The JIT stays: a wrong assumption
+deoptimizes and relearns as it does today.
+
+- Only runs marked as training shape a build. Tests and benchmarks exercise unrepresentative paths.
+- Merging must stop one long run from drowning out the short ones.
+- When a function changes, drop its stale data and keep the rest.
+- Startup savings [measured small](../internals/jit-optimizations.md), so judge this by steady-state speed.
+
+## Clients
+
+One session, several clients, so a person can open an agent's branch and the reverse:
+
+- a dedicated UI for people (**agreed**), with small edits only and "open in editor" for the rest;
+- a CLI with `--json` for agents and other languages (**agreed**);
+- scripts written in Kit against the program model (**agreed**).
+
+## Evidence from Unison
+
+On 2026-12-22 a Sonnet 5.6 agent worked through six use cases in Unison 2.0.2, which keeps code in a database.
+This was one agent and one small program (about 35 definitions, 12 tests), so these are hints.
+
+| Observed | Consequence here |
+|---|---|
+| After one function changed, 3 tests reran and 9 were cached | Track dependencies per definition |
+| Three branches took 0.07 s; a merge conflict named one definition | Cheap branches, merge by definition |
+| Checking one definition took about 0.2 s in a running session; a fresh process loading the whole file took 1.5 s | A long-lived session |
+| An infinite loop froze the session and cancelling was ignored | Separate process with limits |
+| "8 tests passing" did not mention 4 that could not run | Replies state what is missing |
+| Loading an old file offered to undo a rename, without a warning | Edits name their base |
+| Comments were lost on update | Files are the storage |
+| Crashes had no useful location; branch diffs showed only names | Source positions; diffs with bodies |
+
+## Main risk: speed
+
+On a release build, `kit run` of hello world takes about 0.7 s and `kit check compiler` about 7.5 s. A session
+feels live only if a small edit is rechecked in roughly 100 ms. **Before building anything, measure where that
+time goes and what incremental checking needs.** The [typed tree](typed-tree.md) is a prerequisite for
+reusing checker results, since results stored on a mutable syntax tree are hard to share between branches.
+
+## Suggested order
+
+1. Measure the front end and design incremental checking.
+2. Session and branches over the CLI: edit, check, query, diff, apply.
+3. Scripts with live results and expandable values, and a first simple UI.
+4. Related tests and automatic reruns, after native effect categories.
+5. Probes, then pauses.
+6. Counts and branch comparison, then benchmarks.
+7. Training mode and `kit build --pgo`.
+
+## Open questions
+
+- What is the unit of incremental checking: a file, a declaration or a body? How do generic instantiations and
+  inferred effects take part?
+- Where are saved branches kept, and when is an old one offered for cleanup?
+- How does a script reach `private` members of the class it explores?
+- What does a stacked branch do when its parent is updated, applied or discarded?
+- Should ordinary session runs record cheap counts, given the cost and the rule that profiling is
+  [free when off](observability.md#1-principles)?
+- Later: can state survive an edit? Swapping code between evaluations is feasible, but objects whose class
+  changed need migration.

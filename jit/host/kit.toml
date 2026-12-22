@@ -1,0 +1,8 @@
+# The Kit JIT as the runtime calls it (KIT_JIT_KIT, src/jit/share/kit_jit.cpp).
+[module]
+name = "jit-host"
+version = "0.1.0"
+kind = "app"
+
+[dependencies]
+jit-core = { path = "../core" }

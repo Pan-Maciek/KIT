@@ -168,6 +168,12 @@ struct JitImpl {
   // Code to use instead of this JIT's for some bodies, by body id (jit/share/host.cpp).
   std::vector<uint8_t> precompile(std::unordered_map<uint32_t, CodeBlock> overrides = {});
   std::vector<uint8_t> describe_bodies();
+  bool describe_body(std::vector<uint8_t>& out, const FnBody& b);
+  // The description of `b` alone, or nothing if the Kit JIT is not given such bodies.
+  std::vector<uint8_t> describe_one(const FnBody& b);
+  // Compiles `b` at tier 0 with the JIT written in Kit (jit/share/kit_jit.cpp). False if that one does
+  // not compile it.
+  bool compile_with_kit(const FnBody& b);
   void load_precompiled(std::span<const uint8_t> bytes);
   bool global_ready(uint32_t gi) const { return vm.global_ready_[gi] != 0; }
   bool immortal_ready(uint32_t class_index) const { return vm.immortal_ready_[class_index] == 1; }
