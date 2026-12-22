@@ -147,10 +147,10 @@ reference map covers the references inside. The templates are in [Wide.kit](../.
 
 ## External functions
 
-[Stubs.kit](../../jit/core/src/Stubs.kit) makes the entry code of C functions, of `exit` and of the runtime's natives
-with a direct form. It holds addresses of the running process, so it is made when a body is added and never goes
-into an image. The entry, unwind, slow-call and resume stubs are still C++ and asmjit
-([stage J4](jit-in-kit-plan.md#work)).
+A C function, `exit` and a native of the runtime with a direct form are not compiled. Their code table entry is one
+of three assembly routines ([stubs_sysv_x64.S](../../src/jit/os_cpu/sysv_x64/stubs_sysv_x64.S)), reached through a
+few bytes that pass what to call in `r11`. No JIT is needed for them, so a precompiled program that binds C
+functions starts none. The same file has the entry, unwind, slow-call and resume stubs.
 
 ## Stages
 

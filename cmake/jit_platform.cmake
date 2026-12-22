@@ -45,6 +45,7 @@ set(KIT_JIT_SOURCES
   src/jit/inliner.cpp
   src/jit/ssa.cpp
   src/jit/share/analysis.cpp
+  src/jit/share/code_memory.cpp
   src/jit/share/exceptions.cpp
   src/jit/share/kit_jit.cpp
   src/jit/share/host.cpp
@@ -81,12 +82,9 @@ if(KIT_TARGET_ARCH STREQUAL "x64")
   list(APPEND KIT_JIT_COMPILE_DEFS KIT_TARGET_ARCH_X64=1)
 endif()
 
-if(KIT_JIT_TARGET STREQUAL "linux_x64")
+# Linux and macOS share the System V stubs; the assembly file spells what differs.
+if(KIT_JIT_TARGET MATCHES "^(linux_x64|macos_x64)$")
   list(APPEND KIT_JIT_SOURCES
-    src/jit/os_cpu/sysv_x64/stubs_sysv_x64.cpp
-    src/jit/os_cpu/linux_x64/stubs_linux_x64.cpp)
-elseif(KIT_JIT_TARGET STREQUAL "macos_x64")
-  list(APPEND KIT_JIT_SOURCES
-    src/jit/os_cpu/sysv_x64/stubs_sysv_x64.cpp
-    src/jit/os_cpu/macos_x64/stubs_macos_x64.cpp)
+    src/jit/os_cpu/sysv_x64/stubs_sysv_x64.S
+    src/jit/os_cpu/sysv_x64/stubs_sysv_x64.cpp)
 endif()

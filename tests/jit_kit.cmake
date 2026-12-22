@@ -119,12 +119,12 @@ foreach(project ${IMAGES})
   endif()
 endforeach()
 
-# The entry code of C functions and of the runtime's own natives.
+# C functions and the runtime's own natives, with the Kit JIT's code calling their stubs.
 if(IMAGES)
   set(ENV{KIT_JIT_KIT} ${host})
   run(actual log ${KIT} run --log jit tests/jit/c_interop.kit)
-  if(NOT actual MATCHES "^exit 0\npassed\n" OR NOT log MATCHES "made the stub of many with the Kit JIT")
-    message(FATAL_ERROR "c_interop: with stubs of the Kit JIT:\n${actual}")
+  if(NOT actual MATCHES "^exit 0\npassed\n" OR NOT log MATCHES "compiled main with the Kit JIT")
+    message(FATAL_ERROR "c_interop: with the Kit JIT:\n${actual}")
   endif()
 endif()
 

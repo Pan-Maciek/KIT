@@ -127,9 +127,6 @@ struct JitContext {
 };
 
 // The code a JIT written in Kit made: count, then per body its id, code and table references.
-// The entry code of an external function, described for the Kit JIT.
-std::vector<uint8_t> describe_binding_stub(const Function& fn);
-std::vector<uint8_t> describe_leaf_stub(LeafFn leaf, const Vm& vm, uint32_t body_id, const void* slow);
 std::expected<std::unordered_map<uint32_t, Replacement>, std::string> read_replacements(std::span<const uint8_t> bytes);
 
 struct JitImpl {
@@ -197,9 +194,6 @@ struct JitImpl {
   // Compiles `b` at tier 0 with the JIT written in Kit (jit/share/kit_jit.cpp). False if that one does
   // not compile it.
   bool compile_with_kit(const FnBody& b);
-  // The entry code of an external function: a C or intrinsic binding, or a native with a direct form.
-  void* binding_stub(const Function& fn);
-  void* leaf_stub(LeafFn leaf, uint32_t body_id);
   // Starts with the code of the Vm's saved program: every body has its slot in the tables, and gets its code when it
   // is made (install_saved).
   void load_saved();

@@ -2,6 +2,7 @@
 KIT_JIT_REQUIRE_OS_POSIX;
 
 #include <sys/mman.h>
+#include <unistd.h>
 
 #include "jit/share/os.h"
 
@@ -13,6 +14,13 @@ void* reserve_table(std::size_t bytes) {
 }
 
 bool make_executable(void* ptr, std::size_t bytes) { return ::mprotect(ptr, bytes, PROT_READ | PROT_EXEC) == 0; }
+
+bool make_writable(void* ptr, std::size_t bytes) { return ::mprotect(ptr, bytes, PROT_READ | PROT_WRITE) == 0; }
+
+std::size_t page_size() {
+  static const auto size = static_cast<std::size_t>(::sysconf(_SC_PAGESIZE));
+  return size;
+}
 
 void release_table(void* ptr, std::size_t bytes) { ::munmap(ptr, bytes); }
 

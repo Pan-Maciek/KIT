@@ -8,7 +8,6 @@
 #include "jit/share/analysis.h"
 #include "jit/share/jit_internal.h"
 #include "jit/share/layout_offsets.h"
-#include "native/bindings.h"
 
 namespace kit {
 
@@ -426,43 +425,6 @@ std::vector<uint8_t> JitImpl::describe_one(const FnBody& b) {
   Writer w;
   write_layout(w, vm.heap().stress());
   if (!describe_body(w.out, b)) return {};
-  return std::move(w.out);
-}
-
-// Stubs hold addresses of this process, so they are described with them and never go in an image
-// (jit/core/src/Stubs.kit).
-enum : uint32_t { kStubExit, kStubC, kStubLeaf };
-
-std::vector<uint8_t> describe_binding_stub(const Function& fn) {
-  auto address = [](auto* f) { return static_cast<int64_t>(reinterpret_cast<uintptr_t>(f)); };
-  Writer w;
-  if (fn.binding_kind == BindingKind::Intrinsic) {
-    // The loader has checked the sole registered intrinsic, exit(Int): Nothing.
-    w.u32(kStubExit);
-    w.i64(address(&JitImpl::h_exit));
-    return std::move(w.out);
-  }
-  w.u32(kStubC);
-  w.i64(address(c_symbol(fn.binding_name)->address));
-  w.i64(address(&JitImpl::h_native_payload));
-  w.i64(address(&JitImpl::h_wrap_pointer));
-  w.i64(address(&JitImpl::h_raise));
-  w.i64(address(&fn.ret));
-  w.u32(kRaisePending);
-  w.u32(sizeof(Object));  // where a NativePtr keeps its address
-  w.u32(static_cast<uint8_t>(abi_code(fn.ret)));
-  w.u32(fn.num_params);
-  for (const RegInfo& reg : fn.params()) w.u32(static_cast<uint8_t>(abi_code(reg.type)));
-  return std::move(w.out);
-}
-
-std::vector<uint8_t> describe_leaf_stub(LeafFn leaf, const Vm& vm, uint32_t body_id, const void* slow) {
-  Writer w;
-  w.u32(kStubLeaf);
-  w.i64(static_cast<int64_t>(reinterpret_cast<uintptr_t>(leaf)));
-  w.i64(static_cast<int64_t>(reinterpret_cast<uintptr_t>(&vm)));
-  w.i64(static_cast<int64_t>(reinterpret_cast<uintptr_t>(slow)));
-  w.u32(body_id);
   return std::move(w.out);
 }
 
