@@ -77,8 +77,9 @@ A bare `CallExpr` keeps its resolution in `target: CallTarget?` (`CallDirect`, `
 closures, `CallOperator`) in [Ast.kit](../compiler/syntax/Ast.kit). Lowering does not read the AST:
 [TypedBuilder.kit](../compiler/typed/TypedBuilder.kit) turns these annotations into typed nodes
 ([design](design/typed-tree.md)), which [LowerTyped.kit](../compiler/lowering/LowerTyped.kit) dispatches.
-Literals, names and calls are built as soon as they are checked, so a later change to a checked one of these
-(a different `type`, say) has to drop its `Expr.node`.
+An expression's node is built as soon as it is checked. So what the node takes (a trait field's initializer in a
+constructor literal, say) has to be checked first, and a later change to a checked expression (a different `type`,
+say) has to drop its `Expr.node`.
 A `MemberCallExpr` holds one `MemberCallTarget`. Resolve it in
 [SemaMemberCalls](../compiler/sema/SemaMemberCalls.kit) before checking arguments so tools can
 navigate a known method even when an argument is invalid. A type receiver has no runtime value.

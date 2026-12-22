@@ -1,17 +1,17 @@
-// Builds typed nodes (typed/TypedTree.kit) from the annotated AST. The checker builds the literals, names and calls as
-// it finishes each one (`buildEarly`); the rest are built when lowering asks.
+// Builds typed nodes (typed/TypedTree.kit) from the annotated AST. The checker builds that of each expression as it
+// finishes it (`buildEarly`); lowering asks for bodies, and for what the checker did not check as an expression: the
+// statements and blocks of bodies, and the literal it makes of a primary constructor.
 //
 // TODO: temporary, until the checker builds every node where it resolves it (docs/design/typed-tree.md).
 
 import kit.core.*
 import kit.collection.*
 
-// Builds and keeps the node of `e`, which has just been checked, if it is of a kind built this early. Its parent may
-// still convert it, so the node is of `e` as it is without that.
+// Builds and keeps the node of `e`, which has just been checked. Its parent may still convert it, so the node is of
+// `e` as it is without that. Everything the node is made of must have been checked by now.
 internal fun buildEarly(e: Expr) {
-    val early = e is IntLitExpr || e is DoubleLitExpr || e is BoolLitExpr || e is CharLitExpr || e is StringLitExpr ||
-        e is NullLitExpr || e is NameExpr || e is CallExpr || (e is MemberCallExpr && e.target !is MemberTypeOnly)
-    if (!early || e.desugared != null) return
+    // (An inline copy is part of its object literal, and syntax that is rewritten has its node in what it became.)
+    if (e.desugared != null || (e is MemberCallExpr && e.target is MemberTypeOnly)) return
     val from = e.adaptFrom
     if (from == null) {
         e.node = typedOf(e)

@@ -1,7 +1,7 @@
 // The typed tree: what an expression means (docs/design/typed-tree.md). Nodes do not change once built.
 //
-// TODO: the nodes are built by typed/TypedBuilder.kit from the checker's annotations on the AST, some as each
-// expression is checked and the rest when lowering asks. The checker should build all of them itself.
+// TODO: typed/TypedBuilder.kit builds the nodes from the checker's annotations on the AST. The checker should build
+// them where it resolves each construct, without the annotations.
 
 import kit.core.*
 import kit.collection.*

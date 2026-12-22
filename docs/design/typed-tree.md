@@ -1,7 +1,7 @@
 # Two trees: syntax and typed
 
-**Status:** lowering reads only typed nodes. The checker builds those of literals, names and calls as it checks them;
-the rest are built from its annotated AST when lowering asks. The node shapes below are illustrative.
+**Status:** lowering reads only typed nodes. The checker builds each expression's node as it finishes checking it,
+from the annotations it puts on the AST. The node shapes below are illustrative.
 
 ## Problem
 
@@ -53,12 +53,14 @@ Each step keeps the fixed point and the tests passing.
 3. **The rest of lowering (done),** with byte-identical output. Lowering enters the builder only at whole bodies and
    initializers, and for the literal of an inlined constructor function. The nodes still name the checker's
    `TempExpr` temps (compound assignment, `compareTo`, `contains`), and `TClosureCall` its `CallTarget`.
-4. **Build the tree in the checker**, a family of expressions at a time (literals, names and calls done), then remove
-   the builder's late path and the annotations. Point the remaining readers of annotations (analysis, queries,
-   reachability) at the typed tree or at an explicit syntax-to-typed map.
+4. **Build the tree in the checker.** Done: nodes are built during checking. Left: construct them where each construct
+   is resolved, store statements and bodies, and remove the annotations and the builder. Point the remaining readers of
+   annotations (analysis, queries, reachability) at the typed tree or at an explicit syntax-to-typed map.
 
 What step 4 has to respect:
 
+- A node may only be built once everything it takes is checked. A constructor literal takes the initializers of the
+  trait fields it leaves out, which are therefore checked before it.
 - A node is stored without the conversion (`unboxed`, `adaptFrom`) that the expression's parent asks for later; the
   wrapper goes on when the parent takes the node. A conversion never changes an expression's children.
 - Region inference runs after every body is checked, and decides which constructions allocate in an arena and which
