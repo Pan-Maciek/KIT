@@ -48,6 +48,12 @@ internal fun emitOp(instr: Instr, layout: Layout): Boolean {
             } else {
                 mov(rax, slot(instr.a))
             }
+            if (body.fallible) xor(edx, edx)  // a fallible function returns its error in rdx: none here
+            emitReturn(layout)
+        }
+        Op.RetErr -> {
+            mov(rdx, slot(instr.a))
+            xor(eax, eax)
             emitReturn(layout)
         }
         Op.NonNull -> {

@@ -45,11 +45,12 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     val frameSlots = input.int()
     val framed = input.int() != 0
     val shared = input.int() != 0
+    val fallible = input.int() != 0
     val blockCount = input.int()
     val blocks = ScopedArray<Int>(blockCount) { asm.label().id }
     using val body = BodyState(
         blocks, framed, frameSlots, 0, 0, ScopedArray<Int>(kRecord * 4), 0,
-        shared, layout.frameBody, layout.framePool, ScopedArray<Int>(12), 0, shared && !framed
+        shared, fallible, layout.frameBody, layout.framePool, ScopedArray<Int>(12), 0, shared && !framed
     )
 
     val overflow = asm.label()
@@ -68,7 +69,7 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
             val instr = input.instr()
             body.index = i
             if (isCall(instr.op)) {
-                val site = input.call()
+                val site = input.call(isTryCall(instr.op))
                 if (failed == null) emitCall(instr, site, layout)
             } else if (instr.op == Op.Switch) {
                 val table = input.switch()
@@ -97,7 +98,8 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
 }
 
 private fun isCall(op: Op): Boolean =
-    op == Op.Call || op == Op.CallIface || op == Op.ClosureCall || op == Op.EqVirt || op == Op.HashVirt
+    op == Op.Call || op == Op.CallIface || op == Op.ClosureCall || op == Op.EqVirt || op == Op.HashVirt ||
+        isTryCall(op)
 
 /// The out of line code the body's instructions asked for. Some of it asks for more.
 context(asm: Assembler, body: BodyState)

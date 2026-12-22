@@ -67,7 +67,35 @@ internal fun emitCall(instr: Instr, site: CallSite, layout: Layout) {
         xor(eax, eax)
     }
     asm.bind(done)
+    if (isTryCall(instr.op)) {
+        finishTryCall(instr, site)
+    } else if (instr.dst != kNoReg) {
+        mov(slot(instr.dst), rax)
+    }
+}
+
+internal fun isTryCall(op: Op): Boolean = op == Op.CallTry || op == Op.CallIfaceTry || op == Op.ClosureCallTry
+
+/// What a `.try` call calls, as the plain opcode, which the runtime's dispatch takes.
+private fun plainCall(op: Op): Op = when (op) {
+    Op.CallTry -> Op.Call
+    Op.CallIfaceTry -> Op.CallIface
+    Op.ClosureCallTry -> Op.ClosureCall
+    else -> op
+}
+
+/// A fallible callee returns a null rdx, or the error in it. This ends the block: the result goes on
+/// to the ok block, the error to the error block.
+context(asm: Assembler, body: BodyState)
+private fun finishTryCall(instr: Instr, site: CallSite) {
+    val succeeded = asm.label()
+    test(rdx, rdx)
+    jcc(Cond.e, succeeded)
+    mov(slot(site.errReg), rdx)
+    jmp(body.label(site.errBlock))
+    asm.bind(succeeded)
     if (instr.dst != kNoReg) mov(slot(instr.dst), rax)
+    if (site.okBlock != body.block + 1) jmp(body.label(site.okBlock))
 }
 
 /// Notes in the frame the instruction it is at, which stack traces name.
@@ -112,7 +140,7 @@ private fun findMethod(instr: Instr, site: CallSite, layout: Layout) {
     cmp(eax, -1)
     jcc(Cond.e, miss)
     asm.bind(found)
-    body.dispatchMiss(miss, found, call, instr.op)
+    body.dispatchMiss(miss, found, call, plainCall(instr.op))
 }
 
 /// Asks the runtime for the body id the receiver in rsi has for the call of index `call`.

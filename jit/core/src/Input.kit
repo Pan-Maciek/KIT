@@ -96,8 +96,12 @@ enum Selector : Byte { Direct, Closure, Generic, Color, Search, Accessor }
 
 /// What follows a call instruction. `target` is the body id, the color, the slot's index or the field's
 /// offset, as the selector needs; `extra` holds an accessor's storage type and, above its low byte, its
-/// [Trap]. The arguments start with the receiver or the closure.
-class CallSite(val selector: Selector, val target: Int, val extra: Int, val args: Array<Int>)
+/// [Trap]. The arguments start with the receiver or the closure. A `.try` call also names the block it
+/// goes on to, the block an error takes it to and the register the error goes in.
+class CallSite(
+    val selector: Selector, val target: Int, val extra: Int, val args: Array<Int>,
+    val okBlock: Int, val errBlock: Int, val errReg: Int
+)
 
 /// What a getter of a reference checks of the value it loaded: nothing, that it was initialized, or that a
 /// lateinit property was set.
@@ -163,14 +167,17 @@ class Input(private val bytes: ReadOnlyArray<UByte>) {
     }
 
     /// What follows a call instruction.
-    fun call(): CallSite {
+    fun call(isTry: Boolean): CallSite {
         val selector = byte() as Selector
         at += 3
         val target = int()
         val extra = int()
         val args = Array<Int>(int())
         for (k in args.indices) args[k] = int()
-        return CallSite(selector, target, extra, args)
+        if (!isTry) return CallSite(selector, target, extra, args, 0, 0, 0)
+        val okBlock = int()
+        val errBlock = int()
+        return CallSite(selector, target, extra, args, okBlock, errBlock, int())
     }
 
     fun instr(): Instr {
