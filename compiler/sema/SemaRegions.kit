@@ -538,6 +538,7 @@ internal class RegionRules(private val checker: Checker, private val scopes: Bod
 
     // Passes the arena to the calls of the functions that take one, once every one has its parameter.
     private fun passArenas() {
+        if (arenaType() == null) return  // no function got its parameter, and apply() has reported why
         for (f in fns) {
             for (x in f.records.calls) {
                 val callee = byId[x.fn.id] ?: continue

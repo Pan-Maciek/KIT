@@ -1,0 +1,6 @@
+// Compiled against EmptyStd.kit: `use` calls a function that would take an arena.
+scoped class Node(val v: Int)
+
+fun make(): Node = Node(1)
+
+fun use(): Node = make()

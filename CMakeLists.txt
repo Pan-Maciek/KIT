@@ -354,6 +354,8 @@ kit_k_test(test_runner_fail "FAIL wrongInt\n[^\n]*expected 3 but was 2.*FAIL wro
 kit_k_test(test_runner_filter "^PASS stillRuns\n1 passed, 0 failed\n$" test ${KIT_TESTRUNNER}/Failing.kit --filter still)
 kit_k_test(test_runner_project "^PASS metrics\\.countsIncrements\n1 passed, 0 failed\n$" test ${KIT_PROJECTS}/metrics-core)
 kit_k_test(test_runner_bad_signature "a '@Test' function takes no parameters" test ${KIT_TESTRUNNER}/BadSignature.kit)
+kit_k_test(compile_without_arena "needs an arena, but the program has no 'kit.memory.Arena'"
+  compile --std ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/noarena/EmptyStd.kit ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/noarena/NoArena.kit)
 kit_k_test(overloading "genericClass\n6 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/overloading/Overloads.kit)
 kit_k_test(kit_std_test "5 passed, 0 failed\n$" test ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdTestAssertTest.kit)
 kit_k_test(kit_std_test_gc_stress "5 passed, 0 failed\n$" test --gc-stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/kit/StdTestAssertTest.kit)
