@@ -131,15 +131,28 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
         emitCall(fn, dst, lowerer.typed.lowerArgs(args, fn))
     }
 
+    // The arguments of a call, with the arena it passes, if any.
+    private fun passing(args: ArrayList<TExpr>, site: TCallSite, loc: SourceLoc): ArrayList<TExpr> {
+        val arena = site.passed ?: return args
+        val all = ArrayList<TExpr>()
+        all.add(TLocal(loc, arena.type, arena))
+        all.addAll(args)
+        return all
+    }
+
     internal fun genTypedCall(c: TCall, dst: String) {
         val fn = c.fn
+        if (c.site.arena != null) {
+            constructInArena(c, dst)
+            return
+        }
         if (c.implicitThis) {
             val regs = ArrayList<String>()
             regs.add(lowerer.thisReg())
-            regs.addAll(lowerer.typed.lowerArgs(c.args, fn))
+            regs.addAll(lowerer.typed.lowerArgs(passing(c.args, c.site, c.loc), fn))
             emitMethodCall(lowerer.fnSym!!.owner, fn, dst, regs)
         } else {
-            genPlainCall(fn, c.loc.fileId, c.args, dst)
+            genPlainCall(fn, c.loc.fileId, passing(c.args, c.site, c.loc), dst)
         }
     }
 
@@ -167,18 +180,19 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
         }
         val regs = ArrayList<String>()
         regs.add(r)
-        regs.addAll(lowerer.typed.lowerArgs(c.args, c.fn))
+        regs.addAll(lowerer.typed.lowerArgs(passing(c.args, c.site, c.loc), c.fn))
         emitMethodCall(c.dispatchOwner, c.fn, dst, regs)
     }
 
     // A `scoped class` object in an arena: the bytes are reserved there and every field is stored into them.
     // The verifier wants exactly this `const`, `call`, `ptr.from` sequence.
-    internal fun constructInArena(e: TArenaNew, dst: String) {
-        val ctor = e.ctor
-        val arena = lowerer.lookupVar(e.arena)
-        val arenaType = e.arena.type
+    private fun constructInArena(e: TCall, dst: String) {
+        val ctor = e.fn
+        val arenaVar = e.site.arena!!
+        val arena = lowerer.lookupVar(arenaVar)
+        val arenaType = arenaVar.type
         val c = ctor.owner!!
-        val values = lowerer.typed.lowerArgs(e.args, ctor)
+        val values = lowerer.typed.lowerArgs(passing(e.args, e.site, e.loc), ctor)
         val params = c.decl.params
         // A link is stored as soon as the object exists, so nothing comes between: convert the value first.
         for (i in 0..<params.size()) {

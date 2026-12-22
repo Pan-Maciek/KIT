@@ -213,6 +213,7 @@ class NameChecker(val body: BodyChecker) {
         if (ec != null) {
             checker.packages.checkTopAccess(ec.fileId, ec.visibility, ec.name, recv.loc)
             recv.type = ec.type
+            recv.node = null
             return
         }
         val cref = body.ctors.resolveClassRef(recv)
@@ -221,7 +222,10 @@ class NameChecker(val body: BodyChecker) {
             return
         }
         val cls = cref.cls
-        if (cls != null) recv.type = cls.type
+        if (cls != null) {
+            recv.type = cls.type
+            recv.node = null
+        }
     }
 
     internal fun checkMember(m: MemberExpr): SemType {
@@ -242,6 +246,7 @@ class NameChecker(val body: BodyChecker) {
         if (ec != null) {
             checker.packages.checkTopAccess(ec.fileId, ec.visibility, ec.name, m.receiver.loc)
             m.receiver.type = ec.type
+            m.receiver.node = null
             if (m.safe) {
                 val what = if (ec.isEnum) "enum class" else "enum"
                 checker.error(m.nameLoc, "safe access '?.' cannot be used on $what '${ec.name}'")

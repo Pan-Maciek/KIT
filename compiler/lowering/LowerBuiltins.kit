@@ -37,7 +37,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
     // `ScopedArray<T>(n)`: the bytes are reserved in the arena, zeroed. The verifier wants exactly this `const`,
     // `call`, `ptr.from` sequence.
     private fun emitArenaArray(c: TBuiltinCall, t: ArrayType, len: String): String {
-        val arena = c.arena!!
+        val arena = c.site.arena!!
         val arenaReg = lowerer.lookupVar(arena)
         val reserve = (prog.types.nonNull(arena.type) as ClassType).cls.methodNamed("reserveArray")!!
         val elemSize = if (t.elem.isRegionRef()) 8 else t.elem.storageBytes()

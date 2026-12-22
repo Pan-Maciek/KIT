@@ -291,6 +291,7 @@ class ExprChecker(val body: BodyChecker) {
         val v = localOf(operand)
         if (t.nullable || v == null || !checker.relations.boxes(t, v.type)) return t
         operand.type = v.type
+        operand.node = null  // built from the narrowed type
         return v.type
     }
 

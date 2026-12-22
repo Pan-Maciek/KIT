@@ -416,6 +416,7 @@ class BodyChecker {
         e.unboxed = null
         e.adaptFrom = null
         e.isErrorReturn = false
+        e.node = null
         var t = checkInner(e, expected, used, mode)
         e.type = t
         // A set of one error that stood in for an error parameter is stored as
@@ -435,6 +436,8 @@ class BodyChecker {
         if (mode != ExprMode.HandledCall &&
             (e is CallExpr || e is InvokeExpr || (e is MemberCallExpr && e.target !is MemberQualified)))
             checker.errorChecks.checkHandled(e)
+        // Only a program without errors is lowered.
+        if (checker.analysis == null && !checker.diags.hasErrors()) buildEarly(e)
         return t
     }
 

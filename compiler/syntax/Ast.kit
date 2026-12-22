@@ -155,6 +155,9 @@ sealed trait Expr {
     var isErrorReturn: Boolean = false
     // The expression the checker lowered this syntax to, when it is lowered directly as that expression.
     var desugared: Expr? = null
+    // The typed node of this expression, without the conversion (`unboxed`, `adaptFrom`) its parent asks of it, once
+    // the checker has built it (typed/TypedBuilder.kit).
+    internal var node: TExpr? = null
 }
 
 enum class TryKind {
@@ -253,8 +256,7 @@ class CallExpr(
     val typeArgs: ArrayList<TypeNode>,
     val args: ArrayList<Expr>
 ) : Expr {
-    // The arena a `scoped class` construction written inside `Arena.scope { }` allocates in.
-    var arena: VarSym? = null
+    internal val site = TCallSite()
     // What the checker resolved `callee` to; null until then, and after an error.
     var target: CallTarget? = null
     // Explicit fields in argument order, then applicable defaults in declaration order.
@@ -364,6 +366,7 @@ class MemberCallExpr(
     var receiverChecked = false
     var trailingLambda = false
     var contextArgs: ArrayList<Expr>? = null  // see `CallExpr.contextArgs`
+    internal val site = TCallSite()
     fun allArgs(): ArrayList<Expr> = withContext(contextArgs, args)
 
     // The built-in this call is, or `Builtin.None`.

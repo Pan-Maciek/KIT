@@ -1,9 +1,29 @@
-// Builds typed nodes (typed/TypedTree.kit) from the annotated AST.
+// Builds typed nodes (typed/TypedTree.kit) from the annotated AST. The checker builds the literals, names and calls as
+// it finishes each one (`buildEarly`); the rest are built when lowering asks.
 //
-// TODO: temporary, until the checker builds the typed tree (docs/design/typed-tree.md).
+// TODO: temporary, until the checker builds every node where it resolves it (docs/design/typed-tree.md).
 
 import kit.core.*
 import kit.collection.*
+
+// Builds and keeps the node of `e`, which has just been checked, if it is of a kind built this early. Its parent may
+// still convert it, so the node is of `e` as it is without that.
+internal fun buildEarly(e: Expr) {
+    val early = e is IntLitExpr || e is DoubleLitExpr || e is BoolLitExpr || e is CharLitExpr || e is StringLitExpr ||
+        e is NullLitExpr || e is NameExpr || e is CallExpr || (e is MemberCallExpr && e.target !is MemberTypeOnly)
+    if (!early || e.desugared != null) return
+    val from = e.adaptFrom
+    if (from == null) {
+        e.node = typedOf(e)
+        return
+    }
+    val to = e.type
+    e.type = from
+    e.adaptFrom = null
+    e.node = typedOf(e)
+    e.type = to
+    e.adaptFrom = from
+}
 
 internal fun typedOf(e: Expr): TExpr {
     // The checker leaves conversions on the expression they apply to: boxing outermost. The expression is typed as
@@ -29,10 +49,9 @@ internal fun typedOf(e: Expr): TExpr {
         return TAdapt(e.loc, to, value)
     }
     val d = e.desugared
-    if (d != null) {
-        d.mutates = e.mutates  // operands are what `e` says they are
-        return typedOf(d)
-    }
+    if (d != null) return standingFor(e, d)
+    val built = e.node
+    if (built != null) return built
     return when (e) {
         is IntLitExpr -> TIntLit(e.loc, e.type, e.signedValue())
         is DoubleLitExpr -> TDoubleLit(e.loc, e.type, e.value)
@@ -84,6 +103,15 @@ internal fun typedOf(e: Expr): TExpr {
     }
 }
 
+// The node of `inner`, which the checker made of `e`; whether it assigns a local is what `e` says.
+private fun standingFor(e: Expr, inner: Expr): TExpr {
+    if (inner.mutates != e.mutates) {
+        inner.mutates = e.mutates
+        inner.node = null
+    }
+    return typedOf(inner)
+}
+
 private fun single(e: Expr): ArrayList<Expr> {
     val out = ArrayList<Expr>()
     out.add(e)
@@ -110,7 +138,7 @@ private fun typedName(e: NameExpr): TExpr {
 
 private fun typedCall(c: CallExpr): TExpr {
     val t = c.target!!
-    if (t is CallOperator) return typedOf(t.opCall)
+    if (t is CallOperator) return standingFor(c, t.opCall)
     if (anyNever(c.args)) return untilNothing(c, c.args)
     return when (t) {
         is CallOperator -> panic("lowered above")
@@ -134,9 +162,7 @@ private fun typedDirectCall(c: CallExpr, t: CallDirect): TExpr {
         }
         return TPackedNew(c.loc, c.type, cls, fields, c.mutates)
     }
-    val arena = c.arena
-    if (arena != null) return TArenaNew(c.loc, c.type, fn, typedArgs(c.allArgs()), arena, c.mutates)
-    return TCall(c.loc, c.type, fn, t.implicitThis, typedArgs(c.allArgs()), c.mutates)
+    return TCall(c.loc, c.type, fn, t.implicitThis, typedArgs(c.allArgs()), c.site, c.mutates)
 }
 
 private fun typedBuiltinCall(c: CallExpr, t: CallBuiltin): TExpr {
@@ -150,7 +176,7 @@ private fun typedBuiltinCall(c: CallExpr, t: CallBuiltin): TExpr {
     } else {
         for (a in c.args) args.add(typedOf(a))
     }
-    return TBuiltinCall(c.loc, c.type, t.kind, args, t.layoutStruct, t.hashFn, t.hashOwner, c.arena, c.mutates)
+    return TBuiltinCall(c.loc, c.type, t.kind, args, t.layoutStruct, t.hashFn, t.hashOwner, c.site, c.mutates)
 }
 
 internal fun typedArgs(args: ArrayList<Expr>): ArrayList<TExpr> {
@@ -172,12 +198,12 @@ private fun typedMember(m: MemberExpr): TExpr {
 
 private fun typedMemberCall(m: MemberCallExpr): TExpr {
     val t = m.target
-    if (t is MemberOperator) return typedOf(t.opCall)
-    if (t is MemberQualified) return typedOf(t.call)
+    if (t is MemberOperator) return standingFor(m, t.opCall)
+    if (t is MemberQualified) return standingFor(m, t.call)
     if (t is MemberStatic) {
         // `Foo.of(args)`: a `constructor fun` is a plain function; the type in front of the dot is not a value.
         if (anyNever(m.args)) return untilNothing(m, m.args)
-        return TCall(m.loc, m.type, t.fn, false, typedArgs(m.allArgs()), m.mutates)
+        return TCall(m.loc, m.type, t.fn, false, typedArgs(m.allArgs()), m.site, m.mutates)
     }
     if (t is MemberTypeOnly) panic("inline copy must be lowered by the object literal")
     if (!m.safe) {
@@ -195,7 +221,7 @@ private fun typedMemberCall(m: MemberCallExpr): TExpr {
             else TBuiltinMethod(m.loc, m.type, typedOf(m.receiver), t.kind, typedArgs(m.args), m.safe, m.arenaVar,
                 m.mutates)
         is MemberMethod -> TMethodCall(m.loc, m.type, typedOf(m.receiver), t.fn, t.dispatchOwner,
-            typedArgs(m.allArgs()), m.safe, m.arenaVar, m.mutates)
+            typedArgs(m.allArgs()), m.safe, m.arenaVar, m.site, m.mutates)
         is MemberPropClosure -> TClosureMember(m.loc, m.type, typedOf(m.receiver), t.prop, t.type, typedArgs(m.args),
             m.safe, m.arenaVar, m.mutates)
         is MemberClosureInvoke -> TClosureMember(m.loc, m.type, typedOf(m.receiver), null, t.type, typedArgs(m.args),

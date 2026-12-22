@@ -1,7 +1,7 @@
 # Two trees: syntax and typed
 
-**Status:** lowering reads only typed nodes. They are still built from the checker's annotated AST by a temporary
-bridge. The node shapes below are illustrative.
+**Status:** lowering reads only typed nodes. The checker builds those of literals, names and calls as it checks them;
+the rest are built from its annotated AST when lowering asks. The node shapes below are illustrative.
 
 ## Problem
 
@@ -45,16 +45,26 @@ local, field, global and object reads) or a constructor parameter of one.
 
 Each step keeps the fixed point and the tests passing.
 
-1. **Bridge (done).** `typedOf(e)` in `compiler/lowering/TypedBridge.kit` builds typed nodes from the annotated
+1. **Bridge (done).** `typedOf(e)` in `compiler/typed/TypedBuilder.kit` builds typed nodes from the annotated
    AST when lowering asks. Lowering moves to the typed tree first; the checker builds it later, and the bridge is
    deleted.
 2. **First slice (done):** literals, names and direct calls, in `compiler/lowering/LowerTyped.kit`. The output is
    byte-identical to the previous lowering's, and compile time did not change measurably.
-3. **The rest of lowering (done),** with byte-identical output. Lowering enters the bridge only at whole bodies and
+3. **The rest of lowering (done),** with byte-identical output. Lowering enters the builder only at whole bodies and
    initializers, and for the literal of an inlined constructor function. The nodes still name the checker's
    `TempExpr` temps (compound assignment, `compareTo`, `contains`), and `TClosureCall` its `CallTarget`.
-4. **Build the tree in the checker**, then remove the bridge and the annotations. Point the remaining readers of annotations (analysis, queries,
+4. **Build the tree in the checker**, a family of expressions at a time (literals, names and calls done), then remove
+   the builder's late path and the annotations. Point the remaining readers of annotations (analysis, queries,
    reachability) at the typed tree or at an explicit syntax-to-typed map.
+
+What step 4 has to respect:
+
+- A node is stored without the conversion (`unboxed`, `adaptFrom`) that the expression's parent asks for later; the
+  wrapper goes on when the parent takes the node. A conversion never changes an expression's children.
+- Region inference runs after every body is checked, and decides which constructions allocate in an arena and which
+  calls pass one. It records that in the call's `TCallSite`, the one part of a node filled in after it is built.
+- A few checks change the type of an already checked name (`is` and `as` take back a struct smart cast, a type name
+  used as a receiver). Each must drop the stored node.
 
 Stored trait fields on `Expr` disappear at step 4. `IrInstr`, `SemType` and `Exception` are independent of this
 work.

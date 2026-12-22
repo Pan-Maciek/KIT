@@ -1,10 +1,17 @@
 // The typed tree: what an expression means (docs/design/typed-tree.md). Nodes do not change once built.
 //
-// TODO: lowering/TypedBridge.kit builds the tree from the annotated AST, and the nodes still name temps (`TempExpr`)
-// of it. The checker should build the tree itself, after which the bridge goes away.
+// TODO: the nodes are built by typed/TypedBuilder.kit from the checker's annotations on the AST, some as each
+// expression is checked and the rest when lowering asks. The checker should build all of them itself.
 
 import kit.core.*
 import kit.collection.*
+
+// What region inference decides about a call, which it can do only once every body is checked: the one part of a
+// node that is filled in after it is built.
+internal class TCallSite {
+    var arena: VarSym? = null  // a `scoped class` construction or scoped array allocates in it
+    var passed: VarSym? = null  // passed to the callee ahead of the arguments
+}
 
 internal sealed trait TExpr {
     val loc: SourceLoc
@@ -62,6 +69,7 @@ internal class TMethodCall(
     val safe: Boolean,
     // The hidden arena local this call binds its receiver to.
     val arenaVar: VarSym?,
+    val site: TCallSite,
     private val assigns: Boolean
 ) : TMember {
     override fun mutates(): Boolean = assigns
@@ -128,6 +136,7 @@ internal class TCall(
     val fn: FunSym,
     val implicitThis: Boolean,
     val args: ArrayList<TExpr>,
+    val site: TCallSite,
     private val assigns: Boolean
 ) : TExpr {
     override fun mutates(): Boolean = assigns
@@ -535,8 +544,8 @@ internal class TBuiltinCall(
     // `hashOf`: the argument's `hashCode` and the class it dispatches on
     val hashFn: FunSym?,
     val hashOwner: ClassSym?,
-    // A scoped array's arena.
-    val arena: VarSym?,
+    // A scoped array allocates in `site.arena`.
+    val site: TCallSite,
     private val assigns: Boolean
 ) : TExpr {
     override fun mutates(): Boolean = assigns
@@ -548,18 +557,6 @@ internal class TPackedNew(
     val type: SemType,
     val cls: ClassSym,
     val fields: ArrayList<TPackedArg>,
-    private val assigns: Boolean
-) : TExpr {
-    override fun mutates(): Boolean = assigns
-}
-
-// Construction of a `scoped class` object in an arena.
-internal class TArenaNew(
-    val loc: SourceLoc,
-    val type: SemType,
-    val ctor: FunSym,
-    val args: ArrayList<TExpr>,
-    val arena: VarSym,
     private val assigns: Boolean
 ) : TExpr {
     override fun mutates(): Boolean = assigns

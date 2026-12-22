@@ -108,7 +108,6 @@ internal class TypedLowering(private val lowerer: FnLowerer, private val out: Fn
             is TNumericCast -> lowerer.builtins.genCheckedCast(e, dst)
             is TBuiltinCall -> lowerer.builtins.genBuiltinCall(e, dst)
             is TPackedNew -> lowerer.packed.construct(e, dst)
-            is TArenaNew -> lowerer.calls.constructInArena(e, dst)
             is TObjectIndex -> {
                 val get = e.getCall
                 if (get != null) gen(get, dst)

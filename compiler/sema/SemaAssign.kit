@@ -79,6 +79,7 @@ class AssignChecker(val body: BodyChecker) {
             if (v != null) {
                 target.sym = v
                 target.type = v.type
+                target.node = null
                 if (v.type.isError()) return (null, null)
                 if (v.isVal && !changedInPlace(use, v.type)) {
                     checker.error(target.loc, "'${target.name}' is a val and cannot be reassigned")
@@ -133,6 +134,7 @@ class AssignChecker(val body: BodyChecker) {
             target.desugared = q
             val r = checkAssignTarget(q, what, needsRead, use)
             target.type = q.type
+            target.node = null
             return r
         }
         if (target is MemberExpr) {
@@ -299,6 +301,7 @@ class AssignChecker(val body: BodyChecker) {
         val call = ops.call(target.loc, receiver, "get", args, null, "indexed assignment")
         target.getCall = call
         target.type = call.type
+        target.node = null
         return (null, if (call.type.isError()) null else call.type)
     }
 

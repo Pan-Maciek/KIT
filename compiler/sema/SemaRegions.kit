@@ -511,7 +511,7 @@ internal class RegionRules(private val checker: Checker, private val scopes: Bod
         }
     }
 
-    // ---- Rewriting the AST ----
+    // ---- Recording the arenas ----
 
     // Gives the functions that need it their `$arena` parameter, and every construction and call its arena.
     private fun apply(f: RegionFn) {
@@ -532,7 +532,7 @@ internal class RegionRules(private val checker: Checker, private val scopes: Bod
             val arena = c.braces ?: (if (needs && usesFnArena(c.body, null)) param else null)
             if (arena == null || !c.fitsArena()) continue
             capture(c.body, arena)
-            c.call.arena = arena
+            c.call.site.arena = arena
         }
     }
 
@@ -552,19 +552,9 @@ internal class RegionRules(private val checker: Checker, private val scopes: Bod
 
     private fun passArena(x: RegionCall, arena: VarSym) {
         capture(x.body, arena)
-        val name = NameExpr(x.loc, SymbolTable.intern(kArenaVar))
-        name.sym = arena
-        name.type = arena.type
         val call = x.call
-        if (call is CallExpr) {
-            val args = call.contextArgs ?: ArrayList<Expr>()
-            args.addAt(0, name)
-            call.contextArgs = args
-        } else if (call is MemberCallExpr) {
-            val args = call.contextArgs ?: ArrayList<Expr>()
-            args.addAt(0, name)
-            call.contextArgs = args
-        }
+        if (call is CallExpr) call.site.passed = arena
+        else if (call is MemberCallExpr) call.site.passed = arena
     }
 
     // Records that the lambdas between `body` and the arena's declaration capture it; they must not escape.

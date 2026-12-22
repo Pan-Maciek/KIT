@@ -75,14 +75,16 @@ and turns each use into a `MemberCallExpr` on an already checked receiver, which
 (`opCall`, `getCall`, `setCall`); `TempExpr` stands for an operand that lowering evaluates once.
 A bare `CallExpr` keeps its resolution in `target: CallTarget?` (`CallDirect`, `CallBuiltin`,
 closures, `CallOperator`) in [Ast.kit](../compiler/syntax/Ast.kit). Lowering does not read the AST:
-[TypedBridge.kit](../compiler/lowering/TypedBridge.kit) turns these annotations into typed nodes
+[TypedBuilder.kit](../compiler/typed/TypedBuilder.kit) turns these annotations into typed nodes
 ([design](design/typed-tree.md)), which [LowerTyped.kit](../compiler/lowering/LowerTyped.kit) dispatches.
+Literals, names and calls are built as soon as they are checked, so a later change to a checked one of these
+(a different `type`, say) has to drop its `Expr.node`.
 A `MemberCallExpr` holds one `MemberCallTarget`. Resolve it in
 [SemaMemberCalls](../compiler/sema/SemaMemberCalls.kit) before checking arguments so tools can
 navigate a known method even when an argument is invalid. A type receiver has no runtime value.
 `MemberTypeOnly` covers inline array copies and failed static resolution. An unchecked call or a
 call that stops at a `Nothing` operand can have no target. For a new target, check error propagation,
-[TypedBridge](../compiler/lowering/TypedBridge.kit), [LowerAccess](../compiler/lowering/LowerAccess.kit),
+[TypedBuilder](../compiler/typed/TypedBuilder.kit), [LowerAccess](../compiler/lowering/LowerAccess.kit),
 [Reachability](../compiler/lowering/Reachability.kit) and [AnalysisBuilder](../compiler/analysis/AnalysisBuilder.kit). Reachability follows rewritten calls
 once. Analysis indexes the original receiver and arguments once.
 
@@ -273,7 +275,7 @@ members fall to `ConstructorChecker.rejectMember` (the "cannot be used while it 
 `constructor fun` body. Lowering: [ObjectLowering](../compiler/lowering/LowerObjects.kit) (`planOf`: trait arguments,
 fields, then the defaults, all evaluated as locals; then `new`/`new.inline`, `field.store`s and the inline fill),
 used by `FnLowerer.lowerCtor` for a primary constructor and by `FnLowerer.initFields` for an immortal class
-([LowerImmortal](../compiler/lowering/LowerImmortal.kit)), `typedMemberCall` in [TypedBridge](../compiler/lowering/TypedBridge.kit), `Reachability` in
+([LowerImmortal](../compiler/lowering/LowerImmortal.kit)), `typedMemberCall` in [TypedBuilder](../compiler/typed/TypedBuilder.kit), `Reachability` in
 [Reachability.kit](../compiler/lowering/Reachability.kit). Tests: `build/kit_tests construction`.
 
 ## Inline array fields
