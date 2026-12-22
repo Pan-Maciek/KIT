@@ -251,8 +251,6 @@ class CallExpr(
     internal val site = TCallSite()
     // What the checker resolved `callee` to; null until then, and after an error.
     var target: CallTarget? = null
-    // Explicit fields in argument order, then applicable defaults in declaration order.
-    var packedArgFields: ArrayList<Int>? = null
     var trailingLambda = false  // the last argument is a `{ ... }` written after the `(...)`
     // The providers the checker chose for the callee's context parameters, which come before `args`.
     var contextArgs: ArrayList<Expr>? = null
@@ -273,10 +271,7 @@ class CallDirect(val fn: FunSym, val implicitThis: Boolean) : CallTarget
 
 // `println`, the array constructors, `hashOf`, ...; the checker fills in what its kind needs.
 class CallBuiltin(val kind: Builtin) : CallTarget {
-    var printed: Expr? = null  // `println`'s argument as a String, if converted
-    var layoutStruct: ClassSym? = null  // `sizeOf`/`alignOf`: the struct whose layout gives the value
     var hashFn: FunSym? = null  // `hashOf`: the `hashCode` of the argument's class, if it has one
-    var hashOwner: ClassSym? = null  // `hashOf`: that class, which the call dispatches on
 }
 
 // A call of a value of function type `type`: a local, a property of the enclosing class, or a global.

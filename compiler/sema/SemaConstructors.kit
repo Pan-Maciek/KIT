@@ -219,7 +219,6 @@ class ConstructorChecker(val body: BodyChecker) {
             bad = true
         }
         if (bad) return tc.errorT
-        call.packedArgFields = fields
         // Explicit arguments run first. A default is suppressed by any
         // explicit view of its bits, even when only part of it overlaps.
         if (layout != null) {
@@ -245,7 +244,20 @@ class ConstructorChecker(val body: BodyChecker) {
                 if (init.type.isNothing()) exits = true
             }
         }
-        return if (exits) tc.nothingT else c.type
+        val type = if (exits) tc.nothingT else c.type
+        if (checker.building) {
+            val values = ArrayList<TPackedArg>()
+            for (i in 0..<fields.size()) {
+                val param = c.decl.params[fields[i]]
+                val arg = if (i < call.args.size()) call.args[i] else param.defaultValue!!
+                values.add(TPackedArg(c.propNamed(param.name)!!, typedOf(arg)))
+            }
+            // (A packed construction with an argument that is Nothing is not one: see `typedCall`.)
+            var reached = true
+            for (a in call.args) if (a.type.isNothing()) reached = false
+            if (reached) call.node = TPackedNew(call.loc, type, c, values, call.mutates)
+        }
+        return type
     }
 
     // `Foo(...)` of a class that has `constructor fun`s and no primary constructor: it calls `new`.

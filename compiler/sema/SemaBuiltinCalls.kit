@@ -38,6 +38,22 @@ class BuiltinCallChecker(val body: BodyChecker) {
         return null
     }
 
+    private fun argumentNodes(arg: Expr): ArrayList<TExpr> {
+        val out = ArrayList<TExpr>()
+        if (checker.building) out.add(typedOf(arg))
+        return out
+    }
+
+    // The node of a built-in that needs more than its arguments: `layout` for `sizeOf` and `alignOf`, and for
+    // `hashOf` the `hashCode` in `hash`, dispatched on `owner`.
+    private fun built(c: CallExpr, type: SemType, args: ArrayList<TExpr>, layout: ClassSym?, hash: CallBuiltin?,
+                      owner: ClassSym?): SemType {
+        val t = c.target
+        if (checker.building && t is CallBuiltin)
+            c.node = TBuiltinCall(c.loc, type, t.kind, args, layout, hash?.hashFn, owner, c.site, c.mutates)
+        return type
+    }
+
     // println, array constructors and array literals. Returns null if
     // `c.callee` is not a built-in.
     internal fun checkBuiltinCall(c: CallExpr, expected: SemType?): SemType? {
@@ -85,16 +101,15 @@ class BuiltinCallChecker(val body: BodyChecker) {
             }
             val p = poisonedArgs(c)
             if (p != null) return p
-            if (c.args.isEmpty()) return tc.unitT
+            if (c.args.isEmpty()) return built(c, tc.unitT, ArrayList<TExpr>(), null, null, null)
             val t = c.args[0].type
             // The runtime prints these itself; the rest as a string template would.
             if ((!t.nullable && (t.isNumeric() || t.isKind(SemTypeKind.Boolean) || t.isNarrowInt())) ||
                 t.isKind(SemTypeKind.String) || t.isKind(SemTypeKind.Null))
-                return tc.unitT
+                return built(c, tc.unitT, argumentNodes(c.args[0]), null, null, null)
             val text = body.exprs.templateString(c.args[0], "printed") ?: return tc.errorT
-            bt.printed = text
             if (text.mutates) c.mutates = true
-            return tc.unitT
+            return built(c, tc.unitT, argumentNodes(text), null, null, null)
         }
 
         if (n == "arrayOfNulls") {
@@ -226,8 +241,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
                 checker.error(c.typeArgs[0].loc, "'$n' needs a non-generic struct, not ${t.name()}")
                 return tc.errorT
             }
-            bt.layoutStruct = cls
-            return tc.longT
+            return built(c, tc.longT, ArrayList<TExpr>(), cls, null, null)
         }
         if (n == "hashOf") {
             val bt = CallBuiltin(Builtin.HashOf)
@@ -243,21 +257,20 @@ class BuiltinCallChecker(val body: BodyChecker) {
                 return tc.errorT
             }
             val base = tc.nonNull(at)
-            if (base.isParam()) {
-                return tc.ulongT
-            }
+            if (base.isParam()) return built(c, tc.ulongT, argumentNodes(c.args[0]), null, bt, null)
             val hc = checker.classOf(base)
+            var owner: ClassSym? = null
             if (hc != null) {
                 val hm = checker.members.findByArity(hc, "hashCode", 0)
                 if (hm != null && hm.params.isEmpty()) {
                     val hr = body.ensureReturnType(hm, c.loc)
                     if (hr.isKind(SemTypeKind.ULong) && (hm.visibility != DeclVisibility.Private || scopes.curClass() === hm.owner)) {
                         bt.hashFn = hm
-                        bt.hashOwner = hc
+                        owner = hc
                     }
                 }
             }
-            return tc.ulongT
+            return built(c, tc.ulongT, argumentNodes(c.args[0]), null, bt, owner)
         }
         val scoped = n == "ScopedArray"
         val ctorKind = if (scoped) ArrayKind.Mutable else arrayKindByName(n)

@@ -170,34 +170,22 @@ private fun typedCall(c: CallExpr): TExpr {
     }
 }
 
-private fun typedDirectCall(c: CallExpr, t: CallDirect): TExpr {
-    val fn = t.fn
-    val packed = c.packedArgFields
-    if (packed != null) {
-        val cls = fn.owner!!
-        val fields = ArrayList<TPackedArg>()
-        for (i in 0..<packed.size()) {
-            val param = cls.decl.params[packed[i]]
-            val arg = if (i < c.args.size()) c.args[i] else param.defaultValue!!
-            fields.add(TPackedArg(cls.propNamed(param.name)!!, typedOf(arg)))
-        }
-        return TPackedNew(c.loc, c.type, cls, fields, c.mutates)
-    }
-    return TCall(c.loc, c.type, fn, t.implicitThis, typedArgs(c.allArgs()), c.site, c.mutates)
-}
+private fun typedDirectCall(c: CallExpr, t: CallDirect): TExpr =
+    TCall(c.loc, c.type, t.fn, t.implicitThis, typedArgs(c.allArgs()), c.site, c.mutates)
 
 private fun typedBuiltinCall(c: CallExpr, t: CallBuiltin): TExpr {
+    // (These need what only the checker has, so it builds them.)
+    if (t.kind == Builtin.Println || t.kind == Builtin.SizeOf || t.kind == Builtin.AlignOf || t.kind == Builtin.HashOf)
+        panic("the checker builds this node")
     val args = ArrayList<TExpr>()
     val arrayType = c.type as? ArrayType
-    if (t.kind == Builtin.Println) {
-        if (!c.args.isEmpty()) args.add(typedOf(t.printed ?: c.args[0]))
-    } else if (t.kind == Builtin.ArrayInit && arrayType != null && arrayType.scoped) {
+    if (t.kind == Builtin.ArrayInit && arrayType != null && arrayType.scoped) {
         args.add(typedOf(c.args[0]))
         args.add(typedLambda(c.args[1] as LambdaExpr))  // its body runs in place
     } else {
         for (a in c.args) args.add(typedOf(a))
     }
-    return TBuiltinCall(c.loc, c.type, t.kind, args, t.layoutStruct, t.hashFn, t.hashOwner, c.site, c.mutates)
+    return TBuiltinCall(c.loc, c.type, t.kind, args, null, null, null, c.site, c.mutates)
 }
 
 private fun typedArgs(args: ArrayList<Expr>): ArrayList<TExpr> {

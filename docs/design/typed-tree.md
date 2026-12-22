@@ -63,8 +63,12 @@ Each step keeps the fixed point and the tests passing.
      ([AnalysisCollector](../../compiler/analysis/AnalysisCollector.kit)). It does not use the typed tree: analysis
      runs on programs with errors, and the tree drops written forms such as type and package receivers. The builder
      still reads `Expr.type`, and the symbols on declarations.
-   - **Next:** construct each node where the checker resolves the construct, delete the fields only the builder
-     reads, and then the builder.
+   - **First constructs built where they are checked (done):** casts, `throw`, `try`, `if`, `when`, comparisons with
+     an operator function or custom `equals`, `for`, assignments, `.size`, packed constructions, and `println`,
+     `sizeOf`, `alignOf` and `hashOf`. The fields that only carried their resolution to the builder are gone.
+   - **Next:** the other calls, members and object literals, then what is left of the builder. Names, call targets
+     and a few others stay on the syntax tree for as long as the checker reads them back: region inference walks the
+     syntax tree, also in programs with errors, where there are no typed nodes.
 
 What building during checking has to respect:
 

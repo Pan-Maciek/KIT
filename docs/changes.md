@@ -75,11 +75,12 @@ and turns each use into a `MemberCallExpr` on an already checked receiver, which
 (`opCall`, `getCall`, `setCall`); `TempExpr` stands for an operand that lowering evaluates once.
 A bare `CallExpr` keeps its resolution in `target: CallTarget?` (`CallDirect`, `CallBuiltin`,
 closures, `CallOperator`) in [Ast.kit](../compiler/syntax/Ast.kit). Lowering does not read the AST:
-[TypedBuilder.kit](../compiler/typed/TypedBuilder.kit) turns these annotations into typed nodes
-([design](design/typed-tree.md)), which [LowerTyped.kit](../compiler/lowering/LowerTyped.kit) dispatches.
-An expression's node is built as soon as it is checked. So what the node takes (a trait field's initializer in a
-constructor literal, say) has to be checked first, and a later change to a checked expression (a different `type`,
-say) has to drop its `Expr.node`.
+[LowerTyped.kit](../compiler/lowering/LowerTyped.kit) dispatches the typed nodes
+([design](design/typed-tree.md)). Many check functions build their node themselves (`Expr.node`, or `node` on
+`ForStmt` and `AssignStmt`), from what they resolved; [TypedBuilder.kit](../compiler/typed/TypedBuilder.kit)
+still makes the rest from annotations. Build only when `checker.building`, at the end of the check, when every
+operand has been checked and converted. A later change to a checked expression (a different `type`, say) has to
+drop its `Expr.node`.
 A `MemberCallExpr` holds one `MemberCallTarget`. Resolve it in
 [SemaMemberCalls](../compiler/sema/SemaMemberCalls.kit) before checking arguments so tools can
 navigate a known method even when an argument is invalid. A type receiver has no runtime value.
