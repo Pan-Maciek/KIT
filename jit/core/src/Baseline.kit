@@ -96,10 +96,10 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     emitDeferred(layout)
     val pool = ArrayList<PoolSlot>()
     for (at in 0..<body.poolSize step 3) {
-        pool.add(PoolSlot(body.pool[at].toByte() as RelocKind, body.pool[at + 1], body.pool[at + 2]))
+        pool.add(PoolSlot(body.pool[at].toByte() as ValueKind, body.pool[at + 1], body.pool[at + 2]))
     }
     for (i in handlers.indices) handlers[i] = asm.offsetOf(body.label(handlers[i]))
-    return CompiledBody(id, asm.finish(), asm.relocations(), pool, handlers)
+    return CompiledBody(id, asm.finish(), asm.tableRefs(), pool, handlers)
 }
 
 private fun isCall(op: Op): Boolean =

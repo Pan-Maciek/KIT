@@ -221,7 +221,7 @@ void BodyCompiler::emit_new(const Instr& in) {
   flush_all(cur_idx_ + 1);
   if (always_call_allocator() || size > 128) {
     a_.mov(x86::rdi, kCtx);
-    emit_runtime_ptr(x86::rsi, RelocKind::MemberMt, static_cast<uint32_t>(in.imm));
+    emit_runtime_ptr(x86::rsi, ValueKind::MemberMt, static_cast<uint32_t>(in.imm));
     call_helper(Helper::New);
     a_.test(x86::rax, x86::rax);
     a_.jz(raise(kRaiseOom, &in));
@@ -234,7 +234,7 @@ void BodyCompiler::emit_new(const Instr& in) {
     a_.ja(slow_new);
     a_.mov(x86::qword_ptr(x86::rdx, kOffAllocTop), x86::rcx);
     a_.inc(x86::qword_ptr(x86::rdx, kOffAllocObjects));
-    emit_runtime_ptr(x86::rcx, RelocKind::MemberMtOff, static_cast<uint32_t>(in.imm));
+    emit_runtime_ptr(x86::rcx, ValueKind::MemberMtOff, static_cast<uint32_t>(in.imm));
     a_.mov(x86::qword_ptr(x86::rax), x86::rcx);  // the whole header: flags = 0
     uint32_t off = kObjectHeaderSize;
     if (size - off >= 16) {
@@ -246,7 +246,7 @@ void BodyCompiler::emit_new(const Instr& in) {
     slow_.push_back([this, slow_new, done_new, &in] {
       a_.bind(slow_new);
       a_.mov(x86::rdi, kCtx);
-      emit_runtime_ptr(x86::rsi, RelocKind::MemberMt, static_cast<uint32_t>(in.imm));
+      emit_runtime_ptr(x86::rsi, ValueKind::MemberMt, static_cast<uint32_t>(in.imm));
       call_helper(Helper::New);
       a_.test(x86::rax, x86::rax);
       a_.jz(raise(kRaiseOom, &in));
@@ -274,7 +274,7 @@ void BodyCompiler::emit_closure_new(const Instr& in) {
       kill_reg(in.dst);
     } else {
       Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-      emit_runtime_ptr(gd, RelocKind::ClosureSingleton, static_cast<uint32_t>(call_index));
+      emit_runtime_ptr(gd, ValueKind::ClosureSingleton, static_cast<uint32_t>(call_index));
     }
     return;
   }
@@ -283,14 +283,14 @@ void BodyCompiler::emit_closure_new(const Instr& in) {
   const auto size = static_cast<uint32_t>(align8(closure_size(ncaps)));
   const uint32_t body_id = site->body->id;
   auto emit_body_id = [this, body_id, call_index](const Gp& dst) {
-    if (slots_) emit_runtime_ptr(dst, RelocKind::ClosureBodyId, static_cast<uint32_t>(call_index));
+    if (slots_) emit_runtime_ptr(dst, ValueKind::ClosureBodyId, static_cast<uint32_t>(call_index));
     else a_.mov(dst.r32(), body_id);
   };
   // Flush dirty captures with last_use == cur_idx_ so GC updates them in place.
   flush_all(cur_idx_);
   if (always_call_allocator() || size > 128) {
     a_.mov(x86::rdi, kCtx);
-    emit_runtime_ptr(x86::rsi, RelocKind::ClosureMt, static_cast<uint32_t>(call_index));
+    emit_runtime_ptr(x86::rsi, ValueKind::ClosureMt, static_cast<uint32_t>(call_index));
     emit_body_id(x86::rdx);
     a_.mov(x86::ecx, ncaps);
     call_helper(Helper::NewClosure);
@@ -305,7 +305,7 @@ void BodyCompiler::emit_closure_new(const Instr& in) {
     a_.ja(slow_clo);
     a_.mov(x86::qword_ptr(x86::rdx, kOffAllocTop), x86::rcx);
     a_.inc(x86::qword_ptr(x86::rdx, kOffAllocObjects));
-    emit_runtime_ptr(x86::rcx, RelocKind::ClosureMtOff, static_cast<uint32_t>(call_index));
+    emit_runtime_ptr(x86::rcx, ValueKind::ClosureMtOff, static_cast<uint32_t>(call_index));
     a_.mov(x86::qword_ptr(x86::rax), x86::rcx);  // the whole header: flags = 0
     if (slots_) {
       emit_body_id(x86::rcx);
@@ -318,7 +318,7 @@ void BodyCompiler::emit_closure_new(const Instr& in) {
     slow_.push_back([this, slow_clo, done_clo, call_index, emit_body_id, ncaps, &in] {
       a_.bind(slow_clo);
       a_.mov(x86::rdi, kCtx);
-      emit_runtime_ptr(x86::rsi, RelocKind::ClosureMt, static_cast<uint32_t>(call_index));
+      emit_runtime_ptr(x86::rsi, ValueKind::ClosureMt, static_cast<uint32_t>(call_index));
       emit_body_id(x86::rdx);
       a_.mov(x86::ecx, ncaps);
       call_helper(Helper::NewClosure);
@@ -405,7 +405,7 @@ void BodyCompiler::emit_array_new(const Instr& in) {
   });
   if (always_call_allocator() || storage_kind(in) == TypeKind::Param) {  // struct elements
     a_.mov(x86::rdi, kCtx);
-    emit_runtime_ptr(x86::rsi, RelocKind::RegMt, in.dst);
+    emit_runtime_ptr(x86::rsi, ValueKind::RegMt, in.dst);
     call_helper(Helper::NewArray);
     a_.test(x86::rax, x86::rax);
     a_.jz(raise(kRaiseOom, &in));
@@ -432,7 +432,7 @@ void BodyCompiler::emit_array_new(const Instr& in) {
     a_.ja(slow_arr);
     a_.mov(x86::qword_ptr(x86::rsi, kOffAllocTop), x86::rdi);
     a_.inc(x86::qword_ptr(x86::rsi, kOffAllocObjects));
-    emit_runtime_ptr(x86::rdi, RelocKind::RegMtOff, in.dst);
+    emit_runtime_ptr(x86::rdi, ValueKind::RegMtOff, in.dst);
     a_.mov(x86::qword_ptr(x86::rax), x86::rdi);  // the whole header: flags = 0
     a_.mov(x86::qword_ptr(x86::rax, kOffArrayLength), x86::rdx);  // the length, and padding = 0
     a_.sub(x86::rcx, static_cast<int32_t>(kArrayDataOffset));
@@ -456,7 +456,7 @@ void BodyCompiler::emit_array_new(const Instr& in) {
     slow_.push_back([this, slow_arr, done_arr, &in] {
       a_.bind(slow_arr);
       a_.mov(x86::rdi, kCtx);
-      emit_runtime_ptr(x86::rsi, RelocKind::RegMt, in.dst);
+      emit_runtime_ptr(x86::rsi, ValueKind::RegMt, in.dst);
       // edx still holds length.
       call_helper(Helper::NewArray);
       a_.test(x86::rax, x86::rax);
@@ -490,7 +490,7 @@ void BodyCompiler::emit_new_inline(const Instr& in) {
   });
   if (always_call_allocator()) {
     a_.mov(x86::rdi, kCtx);
-    emit_runtime_ptr(x86::rsi, RelocKind::RegMt, in.dst);
+    emit_runtime_ptr(x86::rsi, ValueKind::RegMt, in.dst);
     call_helper(Helper::NewInline);
     a_.test(x86::rax, x86::rax);
     a_.jz(raise(kRaiseOom, &in));
@@ -529,14 +529,14 @@ void BodyCompiler::emit_new_inline(const Instr& in) {
     a_.xor_(x86::esi, x86::esi);
     a_.mov(x86::qword_ptr(x86::rdi), x86::rsi);
     a_.bind(zero_done);
-    emit_runtime_ptr(x86::rdi, RelocKind::RegMtOff, in.dst);
+    emit_runtime_ptr(x86::rdi, ValueKind::RegMtOff, in.dst);
     a_.mov(x86::qword_ptr(x86::rax), x86::rdi);  // the whole header: flags = 0
     a_.mov(x86::dword_ptr(x86::rax, len_off), x86::edx);
     a_.bind(done_inl);
     slow_.push_back([this, slow_inl, done_inl, &in] {
       a_.bind(slow_inl);
       a_.mov(x86::rdi, kCtx);
-      emit_runtime_ptr(x86::rsi, RelocKind::RegMt, in.dst);
+      emit_runtime_ptr(x86::rsi, ValueKind::RegMt, in.dst);
       // edx still holds length.
       call_helper(Helper::NewInline);
       a_.test(x86::rax, x86::rax);
@@ -632,7 +632,7 @@ void BodyCompiler::immortal_check(const Instr& in, uint32_t class_index) {
     a_.cmp(x86::rax, -1);
     a_.je(go);
     a_.jl(raise(kRaisePending, &in));
-    emit_runtime_ptr(x86::rcx, many ? RelocKind::ImmortalEntries : RelocKind::ImmortalInstance, class_index);
+    emit_runtime_ptr(x86::rcx, many ? ValueKind::ImmortalEntries : ValueKind::ImmortalInstance, class_index);
     a_.mov(callee_slot(0), x86::rcx);
     call_body_in_rax();  // the initializer
     a_.mov(x86::rdi, kCtx);
@@ -655,8 +655,8 @@ void BodyCompiler::const_immortal(const Instr& in) {
     return;
   }
   Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-  if (in.op == Op::ConstEntries) emit_runtime_ptr(gd, RelocKind::ImmortalEntries, class_index);
-  else emit_runtime_ptr(gd, RelocKind::ImmortalInstance, class_index, in.a);
+  if (in.op == Op::ConstEntries) emit_runtime_ptr(gd, ValueKind::ImmortalEntries, class_index);
+  else emit_runtime_ptr(gd, ValueKind::ImmortalInstance, class_index, in.a);
 }
 
 Mem BodyCompiler::global(const Instr& in) {

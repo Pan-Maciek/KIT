@@ -11,7 +11,7 @@ seam is in
 [host.cpp](../../src/jit/share/host.cpp):
 
 1. `kit.rt.jitBodies` describes the bodies of an image and the layout offsets code needs.
-2. `jit/core` returns their code and relocations.
+2. `jit/core` returns their code and its table references.
 3. `kit.rt.jitPrecompile` precompiles the image with those in place of the C++ JIT's.
 
 `kit run jit/precompile IMAGE.kimg` does all three and runs the result (the `jit_kit_*`
@@ -58,15 +58,15 @@ data-oriented:
 - `runtime_stubs()` returns the entry, unwind, slow-call and resume entry points.
 - `binding_stub(fn)` returns the callable code for a C or intrinsic binding.
 - `compile_body(j, b, tier, plan, share, dump)` returns a `BodyImage`: raw code bytes, symbolic
-  `Reloc`s, the `PoolSlot` list when compiling shared generic code, one code offset per IR block,
+  `TableRef`s when precompiling, the `PoolSlot` list when compiling shared generic code, one code offset per IR block,
   one offset per deopt plan point, and optional dump text.
 - `install(bytes)` copies a finished code image (a body or a precompiled block set) into executable
   memory and returns its entry.
 
 A Kit backend can implement the same shape without asmjit or a C++ runtime. The portable lifecycle
-never sees a code buffer, label, assembler or executable allocator. Relocations are still symbolic;
-the runtime resolves them (or the image writer serializes them). `patch_reloc` and `pad_code` stay
-tiny and live with the backend.
+never sees a code buffer, label, assembler or executable allocator. Table references are symbolic until the code gets
+a place next to its table, when `link` writes their distances. `link` and `pad_code` stay tiny and live with the
+backend.
 
 ## Runtime and ABI services still implicit in C++
 
@@ -149,8 +149,8 @@ sources of allocation/formatting in otherwise portable logic are still being rem
   assumes resolved member references for trait/interface fields name the same physical field; make
   this identity conservative or canonical for trait storage when porting.
 - The precompiled format is same-build only: it checks magic/version, closed argument spellings and
-  structural relocation bounds, but has no architecture/ABI/layout/helper-table signature and
-  relocation indices are validated only while resolving them. Add a versioned ABI/build key for
+  structural bounds, but has no architecture/ABI/layout/helper-table signature and the indices of table
+  words are validated only while filling the table. Add a versioned ABI/build key for
   bootstrap pairs.
 - `h_immortal_init(done)` and `h_global` state assume generated-code pairing; add checked pairing
   diagnostics when the helper table moves into Kit.

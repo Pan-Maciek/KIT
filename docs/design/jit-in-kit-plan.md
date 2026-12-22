@@ -35,7 +35,7 @@ percentages as evidence, not as constants.
 | Decode, check, patch, copy, fill pools | 42 |
 | The rest (VM setup, running, exit), by subtraction | about 60 |
 
-**Relocations in that code.** 8.8 MB of code has 234,971 relocations; their 64-bit immediates are 21% of it.
+**Relocations in that code** (before J2). 8.8 MB of code has 234,971 relocations; their 64-bit immediates are 21% of it.
 
 | Kind | Share | |
 |---|---|---|
@@ -245,7 +245,7 @@ Sizes are relative: S, M, L. J1 and J2 can overlap, and so can J3 and J5.
 |---|---|---|
 | **J0 Measure** (S) | Fix the quadratic `RegionRules.call`. A benchmark set with long enough runs, including a program with truly mixed receivers. Keep the counters used above: coverage, relocations, startup phases, call targets | One command prints them; the `binary_trees` slowdown is explained |
 | **J1 Finish tier 0** (L) | Structs, byrefs and optionals, `throw` and handlers, C binding stubs. | It compiles 20,147 of 20,147 bodies and all of its own; every test passes with no C++ tier 0 |
-| **J2 Code without relocations** (M) | Helper table, site numbers, relative data. The C++ tiers adopt the new `pc` and nothing else | No relocations left in AOT code; it is at least 10% smaller |
+| **J2 Code without relocations** (M) | Helper table, site numbers, relative data. The C++ tiers adopt the new `pc`; C++ tier 0 also the rest when precompiling, so there is one format | No relocations left in AOT code; it is at least 10% smaller |
 | **J3 Prelinked image** (M) | Save the VM state at build time, map it at start, create `FnBody` and decode IR on demand, check the ABI hash | `kit --help` starts faster with AOT code than without. Target: under 30 ms |
 | **J4 The JIT stands alone** (M) | Embed the prelinked JIT in `kitrt`; make self-compilation fatal; small assembly file for the entry, unwind, slow-call and resume stubs; own executable memory; seeds in pairs | The Kit JIT is the default for tier 0, which runs with no asmjit call; a clean clone builds; two generations are identical |
 | **J5 World facts** (M) | Whole-program analysis in Kit at link time, stored in the image, used for pruning and direct calls | At least 85% of executed trait calls in the compiler are direct; a debug mode checks every fact at run time |
@@ -276,6 +276,27 @@ probably what `collatz` shows. The last row includes compiling the JIT itself.
 
 **It becomes the default in J4** (decided). `kitrt` would have to find the JIT's image, which is what J4 embeds, and
 `kit build` would make slower tier 0 code until it uses tier 2 (J6). Until then `KIT_JIT_KIT` selects it.
+
+**J2.** Done. A frame records a site number, helpers are called through the context, and every other value is
+loaded from one table in front of the code, which the build links. The code bytes are the same in every process.
+For the compiler image:
+
+| | Before | After |
+|---|---|---|
+| Code, C++ tier 0 | 8.77 MB | 7.67 MB (−12.5%) |
+| Code, Kit tier 0 | 10.85 MB | 9.45 MB (−12.9%) |
+| Places the loader writes in the code | 240,374 | 0 |
+| Table words it fills | – | 15,566 |
+| The `kit` executable | 24.5 MB | 18.6 MB |
+| `kit --help`, CPU time | 316 ms | 285 ms |
+
+Tier 0 code is not slower for the extra loads: 0.91× to 1.00× of the CPU time before, on the compiler, `collatz`
+and `binary_trees`. Left for J3:
+
+- The loader still computes the table and the pools. Saving the types and literals at build time turns most words
+  into fixed distances, and type offsets into constants.
+- A site is the number of an instruction, so a stack trace still needs the IR. The table of sites that replaces it
+  comes with decoding IR on demand.
 
 ### J6: a new optimizer, not a translation
 

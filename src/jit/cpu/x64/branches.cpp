@@ -33,14 +33,14 @@ void BodyCompiler::emit_subtype_check(const Gp& obj, uint32_t type_op, Label fai
   if (target->is_any) return;  // every object is an Any
   // A singleton has one instance, at a known address: no load from the object.
   if (const uint32_t cls = singleton_target(type_op); cls != kUnresolved) {
-    emit_runtime_ptr(x86::rax, RelocKind::ImmortalInstance, cls);
+    emit_runtime_ptr(x86::rax, ValueKind::ImmortalInstance, cls);
     a_.cmp(obj, x86::rax);
     a_.jne(fail_lbl);
     return;
   }
   // Closures and read-only array views are matched by their direct subtypes.
   if (target->kind == ObjectKind::Closure || (target->kind == ObjectKind::Array && target->has_no_instances)) {
-    emit_runtime_ptr(x86::rax, RelocKind::TypeOpMtOff, type_op);
+    emit_runtime_ptr(x86::rax, ValueKind::TypeOpMtOff, type_op);
     load_mt(x86::rdx, obj);
     a_.cmp(x86::dword_ptr(x86::rdx, kOffMtSupertypeOff), x86::eax);
     a_.jne(fail_lbl);
@@ -48,7 +48,7 @@ void BodyCompiler::emit_subtype_check(const Gp& obj, uint32_t type_op, Label fai
   }
   // A concrete class (or an array type) has no subtypes: one compare of the header's table.
   if (!target->is_interface) {
-    emit_runtime_ptr(x86::rax, RelocKind::TypeOpMtOff, type_op);
+    emit_runtime_ptr(x86::rax, ValueKind::TypeOpMtOff, type_op);
     a_.cmp(x86::dword_ptr(obj), x86::eax);
     a_.jne(fail_lbl);
     return;
@@ -60,7 +60,7 @@ void BodyCompiler::emit_subtype_check(const Gp& obj, uint32_t type_op, Label fai
   a_.jz(fail_lbl);
   a_.mov(x86::edx, x86::dword_ptr(x86::rdx, kOffMtItablesOff));
   add_mt_base(x86::rdx);
-  emit_runtime_ptr(x86::rax, RelocKind::TypeOpMtOff, type_op);
+  emit_runtime_ptr(x86::rax, ValueKind::TypeOpMtOff, type_op);
   a_.bind(loop);
   a_.cmp(x86::dword_ptr(x86::rdx, kOffIdIfaceOff), x86::eax);
   a_.je(ok);

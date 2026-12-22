@@ -52,7 +52,7 @@ class Layout(
     val ctxMtBase: Int, val mtSupertype: Int, val mtInterfaces: Int, val mtInterfaceCount: Int,
     val dispatchInterface: Int, val dispatchSize: Int, val raiseCast: Int,
     /// What a frame with calls needs: where it records the calling instruction, the threshold of the
-    /// call counter, where that is, and the helper to call on reaching it.
+    /// call counter, where that is in the body, and the helper to call on reaching it.
     val frameSite: Int, val ctxTierCalls: Int, val countersCalls: Int, val hotHelper: Int,
     /// The same two for the counter of loop iterations.
     val ctxTierLoops: Int, val countersLoops: Int,

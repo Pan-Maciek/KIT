@@ -51,7 +51,7 @@ internal fun emitCall(instr: Instr, site: CallSite, layout: Layout) {
     if (site.selector == Selector.Direct) {
         // Each instantiation of shared code has its own callee.
         if (body.shared) {
-            runtimeAddress(rax, RelocKind.CalleeId, instr.imm.toInt(), 0)
+            runtimeValue(rax, ValueKind.CalleeId, instr.imm.toInt(), 0)
         } else {
             mov(eax, site.target)
         }
@@ -140,7 +140,7 @@ private fun findMethod(instr: Instr, site: CallSite, layout: Layout) {
     when (site.selector) {
         Selector.Generic -> {
             // By the number of (method, type arguments).
-            runtimeAddress(rax, RelocKind.GvmId, call, 0)
+            runtimeValue(rax, ValueKind.GvmId, call, 0)
             cmp(eax, ptr(rdx, layout.mtGvmCount))
             jcc(Cond.ae, miss)
             mov(rcx, ptr(rdx, layout.mtGvmIds))
@@ -152,7 +152,7 @@ private fun findMethod(instr: Instr, site: CallSite, layout: Layout) {
             mov(eax, ptr(rcx, site.target * 4))
         }
         else -> {
-            runtimeAddress(rax, RelocKind.CallIfaceMtOff, call, 0)
+            runtimeValue(rax, ValueKind.CallIfaceMtOff, call, 0)
             mov(r8d, eax)
             searchInterfaces(layout, r8d, miss)
             mov(ecx, ptr(rdx, layout.dispatchBodyIds))
@@ -171,7 +171,7 @@ context(asm: Assembler, body: BodyState)
 internal fun emitDispatchMiss(layout: Layout, miss: Label, resume: Label, call: Int, op: Op) {
     asm.bind(miss)
     mov(rdi, r12)
-    runtimeAddress(rdx, RelocKind.Body, 0, 0)
+    loadBody(rdx)
     mov(ecx, call)
     mov(r8d, op.raw.toInt())
     callHelper(layout.dispatchHelper)

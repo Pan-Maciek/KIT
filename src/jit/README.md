@@ -16,7 +16,7 @@ The JIT compiles every quickened `FnBody` to x86-64; there is no interpreter.
 | `os_cpu/` | Code that needs both the OS and the CPU: `sysv_x64/` (shared System V stubs), `linux_x64/`, `macos_x64/` |
 | `inliner.*` | Inlined views for higher tiers |
 | `ssa.*` | Transient SSA construction, folding and check elision |
-| `precompiled.*` | Code-section encoding, identity checks and relocations |
+| `precompiled.*` | Code-section encoding, identity checks and table references |
 
 The layout follows the HotSpot-style split between portable code (`share/`),
 CPU (`cpu/`), operating system (`os/`) and their intersection (`os_cpu/`).
@@ -42,7 +42,7 @@ Each `.cpp` is compiled as its own translation unit.
   `../runtime/object.h`. Checks may be removed only on a proof valid for every
   execution; failed speculation goes through deoptimization.
 - Validate a precompiled section's module and closed body identities before
-  applying process-specific relocations.
+  filling its table.
 - Keep asmjit, executable memory and ABI stubs behind `share/backend.h`: portable
   files (`jit.*`, `precompiled.*`, `ssa.*`, `inliner.*`, `share/*`) must not
   include asmjit, `cpu/`, `os/`, `os_cpu/`, or compiler/tooling headers.

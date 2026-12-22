@@ -145,7 +145,7 @@ void BodyCompiler::emit_call(const Instr& in) {
     opt_struct_guard(ci.args[0], ci.args.back(), ci.method == "equals", done);
   record_site(in);
   if (kind == Op::Call) {
-    if (slots_) emit_runtime_ptr(x86::rax, RelocKind::CalleeId, static_cast<uint32_t>(call_index));
+    if (slots_) emit_runtime_ptr(x86::rax, ValueKind::CalleeId, static_cast<uint32_t>(call_index));
     else a_.mov(x86::eax, call_target->id);
   } else {
     if (!(direct && recv_nn)) {
@@ -163,18 +163,18 @@ void BodyCompiler::emit_call(const Instr& in) {
     if (!bet && !direct) load_mt(x86::rdx, x86::rsi);
     if (profiled_ && !is_t) profile_receiver(call_index);
     if (direct) {
-      if (slots_) emit_runtime_ptr(x86::rax, RelocKind::ExactCalleeId, static_cast<uint32_t>(call_index), exact);
+      if (slots_) emit_runtime_ptr(x86::rax, ValueKind::ExactCalleeId, static_cast<uint32_t>(call_index), exact);
       else a_.mov(x86::eax, direct->id);
     } else if (bet) {
       // An exact class test: the header's offset alone, without the table.
-      emit_runtime_ptr(x86::rcx, RelocKind::SpecMtOff, bet->id);
+      emit_runtime_ptr(x86::rcx, ValueKind::SpecMtOff, bet->id);
       a_.cmp(x86::dword_ptr(x86::rsi), x86::ecx);
       a_.jne(deopt_stub(*bet));
-      if (slots_) emit_runtime_ptr(x86::rax, RelocKind::SpecCalleeId, bet->id);
+      if (slots_) emit_runtime_ptr(x86::rax, ValueKind::SpecCalleeId, bet->id);
       else a_.mov(x86::eax, bet->target->id);
     } else if (b_.call_gvm[call_index] != kNoGvm) {
       // A generic method: the receiver's table, by the number of (method, type arguments).
-      emit_runtime_ptr(x86::rax, RelocKind::GvmId, static_cast<uint32_t>(call_index));
+      emit_runtime_ptr(x86::rax, ValueKind::GvmId, static_cast<uint32_t>(call_index));
       a_.cmp(x86::eax, x86::dword_ptr(x86::rdx, kOffMtGvmCount));
       a_.jae(slow_disp);
       a_.mov(x86::rcx, x86::qword_ptr(x86::rdx, kOffMtGvmIds));
@@ -196,7 +196,7 @@ void BodyCompiler::emit_call(const Instr& in) {
       a_.jz(slow_disp);
       a_.mov(x86::edx, x86::dword_ptr(x86::rdx, kOffMtItablesOff));
       add_mt_base(x86::rdx);
-      emit_runtime_ptr(x86::r8, RelocKind::CallIfaceMtOff, static_cast<uint32_t>(call_index));
+      emit_runtime_ptr(x86::r8, ValueKind::CallIfaceMtOff, static_cast<uint32_t>(call_index));
       a_.bind(loop_it);
       a_.cmp(x86::dword_ptr(x86::rdx, kOffIdIfaceOff), x86::r8d);
       a_.je(found_it);
@@ -217,7 +217,7 @@ void BodyCompiler::emit_call(const Instr& in) {
         a_.bind(slow_disp);
         a_.mov(x86::rdi, kCtx);
         // rsi holds recv.
-        emit_runtime_ptr(x86::rdx, RelocKind::Body);
+        emit_runtime_ptr(x86::rdx, ValueKind::Body);
         a_.mov(x86::ecx, static_cast<uint32_t>(call_index));
         a_.mov(x86::r8d, static_cast<uint32_t>(kind));
         call_helper(Helper::Dispatch);

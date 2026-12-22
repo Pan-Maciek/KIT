@@ -171,49 +171,6 @@ TEST(jit_ssa_osr_map_dedupes_copies) {
   CHECK(std::adjacent_find(targets.begin(), targets.end()) == targets.end());
 }
 
-// Precompiled code sections reject truncated blocks and bodies disagreeing on
-// the pool slots of a block they share.
-TEST(jit_precompiled_validation) {
-  CodeSection good;
-  CodeBlock block;
-  block.code.assign(8, 0x90);
-  good.blocks.push_back(std::move(block));
-  CompiledBody body;
-  body.fn_index = 0;
-  body.block = 0;
-  good.bodies.push_back(std::move(body));
-  const std::vector<uint8_t> bytes = write_code(good);
-  auto parsed = read_code(bytes);
-  REQUIRE(parsed.has_value());
-  CHECK_EQ(parsed->blocks.size(), 1u);
-
-  CodeSection short_code;
-  CodeBlock tiny;
-  tiny.code.assign(1, 0xCC);
-  short_code.blocks.push_back(std::move(tiny));
-  CompiledBody tiny_body;
-  tiny_body.fn_index = 0;
-  tiny_body.block = 0;
-  short_code.bodies.push_back(std::move(tiny_body));
-  CHECK(!read_code(write_code(short_code)).has_value());
-
-  CodeSection disagree;
-  CodeBlock shared;
-  shared.code.assign(8, 0x90);
-  disagree.blocks.push_back(std::move(shared));
-  CompiledBody b0;
-  b0.fn_index = 0;
-  b0.block = 0;
-  CompiledBody b1;
-  b1.fn_index = 1;
-  b1.block = 0;
-  b1.slots.push_back({RelocKind::String, 0, 0});
-  disagree.bodies.push_back(std::move(b0));
-  disagree.bodies.push_back(std::move(b1));
-  CHECK(!read_code(write_code(disagree)).has_value());
-}
-
-
 // A lazy global whose initializer fails unwinds its started flag, so a later
 // access runs the initializer again instead of reporting a fake cycle.
 TEST(jit_lazy_global_init_retry) {

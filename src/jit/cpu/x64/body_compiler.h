@@ -43,7 +43,7 @@ using asmjit::Label;
 
 class BodyCompiler {
  public:
-  BodyCompiler(JitImpl& j, const FnBody& b, asmjit::x86::Assembler& a, std::vector<Reloc>& relocs,
+  BodyCompiler(JitImpl& j, const FnBody& b, asmjit::x86::Assembler& a, std::vector<TableRef>& refs,
                std::vector<Label>& block_labels, int tier, const std::vector<DeoptPoint>* plan,
                std::vector<Label>* resume_labels, std::vector<PoolSlot>* slots);
 
@@ -69,16 +69,13 @@ class BodyCompiler {
   static Mem slot32(uint32_t r) { return x86::dword_ptr(kRegs, static_cast<int32_t>(r) * 8); }
   Mem callee_slot(std::size_t i) const { return x86::qword_ptr(kRegs, (frame_slots_ + static_cast<int32_t>(i)) * 8); }
 
-  // The one place absolute addresses of runtime objects (Instrs, Functions,
-  // RefMaps, bodies, MethodTables, string literals) enter the code; a
-  // precompiled image would record a fixup here (docs/internals/jit.md).
-  // The only way an address outside the code gets into it, so that precompiled
-  // code can be relocated.
+  // The one place values of the running process (addresses of bodies, MethodTables and literals, type
+  // offsets) enter the code. Precompiled code reads them from the table it is linked to (docs/internals/jit.md,
+  // "Precompiled code"); other code holds them as immediates.
   //
-  // Shared code (`slots_` set) holds only helper addresses: everything else is
-  // read from the activation's pool, so instantiations can run the same bytes.
+  // Shared code (`slots_` set) reads them from the activation's pool, so instantiations can run the same bytes.
   // Clobbers `dst` only, and leaves the flags alone.
-  void emit_runtime_ptr(const Gp& dst, RelocKind kind, uint32_t a = 0, uint32_t b = 0);
+  void emit_runtime_ptr(const Gp& dst, ValueKind kind, uint32_t a = 0, uint32_t b = 0);
   void emit_site(const Gp& dst, const Instr* in);
   void call_helper(Helper h);
   // Precompiled code allocates inline: a GC stress run does not load it.
@@ -299,7 +296,7 @@ class BodyCompiler {
   bool is_opt_struct(Reg r) const { return reg_type(r).is_struct() && reg_type(r).is_opt_value(); }
   void emit(const Instr& in);
 
-  std::vector<Reloc>& relocs_;
+  std::vector<TableRef>& refs_;
   std::vector<PoolSlot>* const slots_;  // set: compile shared code, listing what it reads from the body
   bool in_leaf_stub_ = false;
   std::vector<Label>& blocks_;

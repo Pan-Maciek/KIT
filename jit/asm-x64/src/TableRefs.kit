@@ -1,0 +1,22 @@
+package jit.x64
+
+/// A value only the running process knows, by what it is of the body being compiled. The order is `ValueKind`
+/// in src/jit/precompiled.h, which tools/check_jit_boundary.py checks.
+enum ValueKind : Byte {
+    Body, MemberMt, MemberMtOff, CallIfaceMtOff, GvmId, TypeOpMtOff, RegMt, RegMtOff, ClosureMt,
+    ClosureMtOff, ClosureSingleton, String, Branch, Receiver, SpecMtOff, CalleeId, ClosureBodyId,
+    SpecCalleeId, ImmortalInstance, ImmortalEntries, ExactCalleeId
+}
+
+/// Four bytes at `offset` that take the distance to the table word with the value `kind`, `a` and `b` name,
+/// once the code has a place next to a table.
+struct TableRef(val offset: Int, val kind: ValueKind, val a: Int, val b: Int)
+
+/// `mov dst, [rip + distance]` of the table word that has the value.
+context(asm: Assembler)
+fun movFromTable(dst: Gp64, kind: ValueKind, a: Int, b: Int) {
+    rex(true, dst.id, 0, 0)
+    asm.byte(0x8B)
+    asm.byte(dst.id and 7 shl 3 or 5)
+    asm.tableRef(kind, a, b)
+}

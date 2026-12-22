@@ -104,11 +104,6 @@ struct FnBody : FrameBody {
   // compiled so far. Running activations move to newer code at their next loop
   // header through `osr_entries[tier]` (per block: the address, or null if not a
   // loop header).
-  struct Counters {
-    uint32_t calls = 0;
-    uint32_t loops = 0;
-  };
-  mutable Counters counters[2];
   mutable uint8_t tier = 0;
   mutable void* tier_code[4] = {};
   mutable std::vector<void*> osr_entries[4];

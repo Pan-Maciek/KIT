@@ -16,8 +16,8 @@ scoped class Assembler(
     var labelCount: Int,
     var fixups: ScopedArray<Int>,  // fours: site, label id, offset it is relative to, byte count
     var fixupSize: Int,
-    var relocs: ScopedArray<Int>,  // fours: offset, kind, a, b
-    var relocSize: Int
+    var refs: ScopedArray<Int>,  // fours: offset, kind, a, b
+    var refSize: Int
 ) {
     internal fun byte(value: Int) {
         if (size == code.size) {
@@ -96,23 +96,24 @@ scoped class Assembler(
         while (size % alignment != 0) byte(filler)
     }
 
-    /// Records that the last eight bytes are an address the runtime fills in.
-    internal fun reloc(kind: RelocKind, a: Int, b: Int) {
-        if (relocSize == relocs.size) relocs = grown(relocs)
-        relocs[relocSize] = size - 8
-        relocs[relocSize + 1] = kind.raw.toInt()
-        relocs[relocSize + 2] = a
-        relocs[relocSize + 3] = b
-        relocSize += 4
+    /// Four bytes that whoever places the code fills in, ending an instruction (see [TableRef]).
+    internal fun tableRef(kind: ValueKind, a: Int, b: Int) {
+        if (refSize == refs.size) refs = grown(refs)
+        refs[refSize] = size
+        refs[refSize + 1] = kind.raw.toInt()
+        refs[refSize + 2] = a
+        refs[refSize + 3] = b
+        refSize += 4
+        int32(0)
     }
 
-    /// Copies the relocations out of the arena, in code order.
-    fun relocations(): Array<Reloc> {
-        val result = Array<Reloc>(relocSize / 4) { Reloc(0, RelocKind.Body, 0, 0) }
+    /// Copies the table references out of the arena, in code order.
+    fun tableRefs(): Array<TableRef> {
+        val result = Array<TableRef>(refSize / 4) { TableRef(0, ValueKind.Body, 0, 0) }
         for (i in result.indices) {
             val at = i * 4
             result[i] =
-                Reloc(relocs[at], relocs[at + 1] as RelocKind, relocs[at + 2], relocs[at + 3])
+                TableRef(refs[at], refs[at + 1] as ValueKind, refs[at + 2], refs[at + 3])
         }
         return result
     }
@@ -138,7 +139,7 @@ scoped class Assembler(
         size = 0
         labelCount = 0
         fixupSize = 0
-        relocSize = 0
+        refSize = 0
     }
 
     private fun checked(label: Label): Int {

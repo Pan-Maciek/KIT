@@ -530,34 +530,33 @@ std::string JitImpl::shared_key(const FnBody& b, int tier, std::span<const PoolS
 
 const uint64_t* JitImpl::fill_pool(const FnBody& b, const FnBody& as, int tier, std::span<const PoolSlot> slots) {
   auto pool = std::make_unique<uint64_t[]>(std::max<std::size_t>(slots.size(), 1));
-  for (std::size_t i = 0; i < slots.size(); ++i) pool[i] = reloc_value(as, slots[i].kind, slots[i].a, slots[i].b);
+  for (std::size_t i = 0; i < slots.size(); ++i) pool[i] = runtime_value(as, slots[i].kind, slots[i].a, slots[i].b);
   b.entry_frame[tier] = &as;
   b.entry_pool[tier] = pool.get();
   b.pools.push_back(std::move(pool));
   return b.entry_pool[tier];
 }
 
-uint64_t JitImpl::reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint32_t bb) {
+uint64_t JitImpl::runtime_value(const FnBody& b, ValueKind kind, uint32_t a, uint32_t bb) {
   auto address = [](const void* p) { return reinterpret_cast<uint64_t>(p); };
   auto offset = [](const MethodTable* mt) { return uint64_t{mt ? mt->mt_off : 0}; };
   switch (kind) {
-    case RelocKind::Body: return address(&b);
-    case RelocKind::SpecMtOff: return offset((b.origin ? *b.origin : b).deopts.at(a).mt);
-    case RelocKind::Counters: return address(&b.counters[a]);
-    case RelocKind::Branch: return address(&b.profile->branches.at(a));
-    case RelocKind::Receiver: return address(&b.profile->receivers.at(a));
-    case RelocKind::MemberMt: return address(b.member_mt.at(a));
-    case RelocKind::MemberMtOff: return offset(b.member_mt.at(a));
-    case RelocKind::CallIfaceMtOff: return offset(b.call_iface_mt.at(a));
-    case RelocKind::GvmId: return b.call_gvm.at(a);
-    case RelocKind::TypeOpMtOff: return offset(b.type_op_mt.at(a));
-    case RelocKind::RegMt: return address(b.reg_mt.at(a));
-    case RelocKind::RegMtOff: return offset(b.reg_mt.at(a));
-    case RelocKind::ClosureMt: return address(b.closure_sites.at(a).mt);
-    case RelocKind::ClosureMtOff: return offset(b.closure_sites.at(a).mt);
-    case RelocKind::ClosureSingleton: return address(b.closure_sites.at(a).singleton);
-    case RelocKind::String: return address(b.strings->at(a));
-    case RelocKind::CalleeId: {
+    case ValueKind::Body: return address(&b);
+    case ValueKind::SpecMtOff: return offset((b.origin ? *b.origin : b).deopts.at(a).mt);
+    case ValueKind::Branch: return address(&b.profile->branches.at(a));
+    case ValueKind::Receiver: return address(&b.profile->receivers.at(a));
+    case ValueKind::MemberMt: return address(b.member_mt.at(a));
+    case ValueKind::MemberMtOff: return offset(b.member_mt.at(a));
+    case ValueKind::CallIfaceMtOff: return offset(b.call_iface_mt.at(a));
+    case ValueKind::GvmId: return b.call_gvm.at(a);
+    case ValueKind::TypeOpMtOff: return offset(b.type_op_mt.at(a));
+    case ValueKind::RegMt: return address(b.reg_mt.at(a));
+    case ValueKind::RegMtOff: return offset(b.reg_mt.at(a));
+    case ValueKind::ClosureMt: return address(b.closure_sites.at(a).mt);
+    case ValueKind::ClosureMtOff: return offset(b.closure_sites.at(a).mt);
+    case ValueKind::ClosureSingleton: return address(b.closure_sites.at(a).singleton);
+    case ValueKind::String: return address(b.strings->at(a));
+    case ValueKind::CalleeId: {
       const FnBody* callee = b.call_target.at(a);
       if (!callee) {
         auto r = vm.resolve_call(b, a);
@@ -566,24 +565,52 @@ uint64_t JitImpl::reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint3
       }
       return callee->id;
     }
-    case RelocKind::ClosureBodyId: return b.closure_sites.at(a).body->id;
-    case RelocKind::SpecCalleeId: return (b.origin ? *b.origin : b).deopts.at(a).target->id;
-    case RelocKind::ImmortalInstance:
+    case ValueKind::ClosureBodyId: return b.closure_sites.at(a).body->id;
+    case ValueKind::SpecCalleeId: return (b.origin ? *b.origin : b).deopts.at(a).target->id;
+    case ValueKind::ImmortalInstance:
       return address(vm.immortal_base_.at(a) + std::size_t{bb} * vm.immortal_stride_.at(a));
-    case RelocKind::ImmortalEntries: return address(vm.immortal_entries(a));
-    case RelocKind::ExactCalleeId: {
+    case ValueKind::ImmortalEntries: return address(vm.immortal_entries(a));
+    case ValueKind::ExactCalleeId: {
       auto r = dispatch_exact(b, a, bb);
       if (!r) jit_fatal(r.error());
       return (*r)->id;
     }
   }
-  jit_fatal("unknown relocation");
+  jit_fatal("unknown runtime value");
+}
+
+// Places the blocks after one table that has each value they read once.
+void JitImpl::link(CodeSection& out, const std::vector<CodeBlock>& blocks, const std::vector<uint32_t>& owners) {
+  // The same value here is the same value where the code is loaded: both make the same bodies and types.
+  std::map<std::pair<ValueKind, uint64_t>, uint32_t> words;
+  std::vector<uint32_t> word_of;  // per reference, in order
+  for (std::size_t i = 0; i < blocks.size(); ++i) {
+    for (const TableRef& r : blocks[i].refs) {
+      const uint64_t value = runtime_value(*vm.bodies_[owners[i]], r.kind, r.a, r.b);
+      auto [it, added] = words.try_emplace({r.kind, value}, static_cast<uint32_t>(out.table.size()));
+      if (added) out.table.push_back({owners[i], r.kind, r.a, r.b});
+      word_of.push_back(it->second);
+    }
+  }
+  const auto room = static_cast<int64_t>(table_bytes(out.table.size()));
+  std::size_t next = 0;
+  for (const CodeBlock& block : blocks) {
+    jit_backend::pad_code(out.code, 16);
+    const std::size_t start = out.code.size();
+    out.code.insert(out.code.end(), block.code.begin(), block.code.end());
+    for (const TableRef& r : block.refs)
+      jit_backend::link(std::span(out.code).subspan(start), r.offset,
+                        int64_t{word_of[next++]} * 8 - room - static_cast<int64_t>(start));
+    out.blocks.push_back({static_cast<uint32_t>(start), static_cast<uint32_t>(block.code.size()), block.handlers});
+  }
 }
 
 std::vector<uint8_t> JitImpl::precompile(std::unordered_map<uint32_t, Replacement> overrides) {
   const std::vector<uint8_t> scanned = vm.load_reachable();
   precompiling = true;
   CodeSection out;
+  std::vector<CodeBlock> blocks;      // parallel to out.blocks
+  std::vector<uint32_t> block_owner;  // the body each was compiled for
   std::unordered_map<std::string, uint32_t> shared_blocks;
   for (std::size_t id = 0; id < scanned.size(); ++id) {
     const FnBody& b = *vm.bodies_[id];
@@ -603,11 +630,11 @@ std::vector<uint8_t> JitImpl::precompile(std::unordered_map<uint32_t, Replacemen
       jit_backend::BodyImage image = backend->compile_body(*this, b, 0, nullptr, share, false);
       if (image.failed) jit_fatal(std::format("cannot compile '{}'", b.fn->name));
       block.code = std::move(image.code);
-      block.relocs = std::move(image.relocs);
+      block.refs = std::move(image.refs);
       c.slots = std::move(image.slots);
       for (const ExceptionHandler& h : b.fn->handlers) block.handlers.push_back(image.block_offsets[h.handler_block]);
     }
-    c.block = static_cast<uint32_t>(out.blocks.size());
+    c.block = static_cast<uint32_t>(blocks.size());
     if (share) {
       auto [it, added] = shared_blocks.emplace(shared_key(b, 0, c.slots, block.code), c.block);
       if (!added) {
@@ -615,18 +642,19 @@ std::vector<uint8_t> JitImpl::precompile(std::unordered_map<uint32_t, Replacemen
         continue;
       }
     }
-    out.blocks.push_back(std::move(block));
+    blocks.push_back(std::move(block));
+    block_owner.push_back(static_cast<uint32_t>(id));
   }
   precompiling = false;
   if (!overrides.empty()) jit_fatal("replacement code for a body that has none");
   // Code refers to bodies by id, so it may only mention bodies the walk made.
   if (vm.bodies_.size() != scanned.size()) jit_fatal("precompiling reached a body the walk missed");
+  link(out, blocks, block_owner);
   if (options.log) {
-    std::size_t bytes = 0, relocs = 0, slots = 0;
-    for (const CodeBlock& b : out.blocks) bytes += b.code.size(), relocs += b.relocs.size();
+    std::size_t slots = 0;
     for (const CompiledBody& b : out.bodies) slots += b.slots.size();
-    log::write("jit", "precompiled {} blocks: {} bytes, {} relocations, {} pool words", out.blocks.size(), bytes,
-               relocs, slots);
+    log::write("jit", "precompiled {} blocks: {} bytes, {} table words, {} pool words", out.blocks.size(),
+               out.code.size(), out.table.size(), slots);
   }
   return write_code(out);
 }
@@ -644,22 +672,15 @@ void JitImpl::load_precompiled(std::span<const uint8_t> bytes) {
   }
   if (!same) jit_fatal("the precompiled code does not match the module");
 
-  // Every block, patched, in one piece. A block with several users only has
-  // helper addresses to patch, so which of them patches it does not matter.
-  std::vector<uint8_t> all;
-  std::vector<std::size_t> starts(section->blocks.size(), SIZE_MAX);
-  for (std::size_t id = 0; id < made; ++id) {
-    const CompiledBody& c = section->bodies[id];
-    if (c.block == kNoCode || starts[c.block] != SIZE_MAX) continue;
-    CodeBlock& block = section->blocks[c.block];
-    for (const Reloc& r : block.relocs) {
-      jit_backend::patch_reloc(block.code, r, reloc_value(*vm.bodies_[id], r.kind, r.a, r.b));
-    }
-    jit_backend::pad_code(all, 16);
-    starts[c.block] = all.size();
-    all.insert(all.end(), block.code.begin(), block.code.end());
+  if (section->code.empty()) return;
+  const std::size_t room = table_bytes(section->table.size());
+  std::vector<uint8_t> all(room + section->code.size());
+  for (std::size_t i = 0; i < section->table.size(); ++i) {
+    const TableWord& w = section->table[i];
+    const uint64_t value = runtime_value(*vm.bodies_[w.body], w.kind, w.a, w.b);
+    std::memcpy(all.data() + i * sizeof value, &value, sizeof value);
   }
-  if (all.empty()) return;
+  std::memcpy(all.data() + room, section->code.data(), section->code.size());
   void* base = backend->install(all);
   if (!base) jit_fatal("cannot load the precompiled code");
   std::vector<uint8_t> used(section->blocks.size(), 0);
@@ -668,7 +689,7 @@ void JitImpl::load_precompiled(std::span<const uint8_t> bytes) {
     const CompiledBody& c = section->bodies[id];
     if (c.block == kNoCode) continue;
     const FnBody& b = *vm.bodies_[id];
-    void* entry = static_cast<char*>(base) + starts[c.block];
+    void* entry = static_cast<char*>(base) + room + section->blocks[c.block].start;
     // Populate even an empty pool: sharing is a build-time property of the
     // image, not the loader's JitOptions, and a shared prologue always loads
     // entry_frame/entry_pool.
@@ -676,9 +697,9 @@ void JitImpl::load_precompiled(std::span<const uint8_t> bytes) {
     b.jit_code = entry;
     b.tier_code[0] = entry;
     code_table[id] = entry;
-    const CodeBlock& block = section->blocks[c.block];
+    const PlacedBlock& block = section->blocks[c.block];
     if (block.handlers.size() != b.fn->handlers.size()) jit_fatal("the precompiled code does not match the module");
-    if (!block.handlers.empty()) add_handler_code(entry, block.code.size(), block.handlers);
+    if (!block.handlers.empty()) add_handler_code(entry, block.size, block.handlers);
     if (used[c.block]) ++stats.shared;
     used[c.block] = 1;
     ++loaded;

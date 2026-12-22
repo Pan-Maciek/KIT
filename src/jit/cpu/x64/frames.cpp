@@ -58,7 +58,7 @@ void BodyCompiler::prologue() {
       a_.mov(x86::qword_ptr(kFrame, kOffFrameBody), x86::rdx);
       a_.mov(x86::qword_ptr(kFrame, kOffFramePool), x86::rsi);
     } else {
-      emit_runtime_ptr(x86::rax, RelocKind::Body);
+      emit_runtime_ptr(x86::rax, ValueKind::Body);
       a_.mov(x86::qword_ptr(kFrame, kOffFrameBody), x86::rax);
     }
     a_.mov(x86::qword_ptr(kFrame, kOffFrameRegs), kRegs);
@@ -87,7 +87,7 @@ Label BodyCompiler::deopt_stub(const DeoptPoint& p) {
     a_.bind(l);
     flush_pinned(r);
     a_.mov(x86::rdi, kCtx);
-    emit_runtime_ptr(x86::rsi, RelocKind::Body);
+    emit_runtime_ptr(x86::rsi, ValueKind::Body);
     a_.mov(x86::edx, id);
     // Inlining can remove the last ordinary call. A frameless leaf
     // skipped the prologue push, so align just for this runtime call.
@@ -104,10 +104,10 @@ Label BodyCompiler::deopt_stub(const DeoptPoint& p) {
 // register cache (can_fallthrough_cache).
 void BodyCompiler::count_call() {
   Label hot = a_.new_label(), resume = a_.new_label();
-  emit_runtime_ptr(x86::rax, RelocKind::Counters, static_cast<uint32_t>(tier_));
-  a_.mov(x86::ecx, x86::dword_ptr(x86::rax, static_cast<int32_t>(offsetof(FnBody::Counters, calls))));
+  a_.mov(x86::rax, x86::qword_ptr(kFrame, kOffFrameBody));
+  a_.mov(x86::ecx, x86::dword_ptr(x86::rax, off_calls_counter(tier_)));
   a_.inc(x86::ecx);
-  a_.mov(x86::dword_ptr(x86::rax, static_cast<int32_t>(offsetof(FnBody::Counters, calls))), x86::ecx);
+  a_.mov(x86::dword_ptr(x86::rax, off_calls_counter(tier_)), x86::ecx);
   a_.cmp(x86::ecx, x86::dword_ptr(kCtx, tier_ == 0 ? kOffCtxTierCalls : kOffCtxT1Calls));
   a_.jae(hot);
   a_.bind(resume);
@@ -120,10 +120,10 @@ void BodyCompiler::count_call() {
 
 void BodyCompiler::count_loop(uint32_t block) {
   Label hot = a_.new_label(), resume = a_.new_label();
-  emit_runtime_ptr(x86::rax, RelocKind::Counters, static_cast<uint32_t>(tier_));
-  a_.mov(x86::ecx, x86::dword_ptr(x86::rax, static_cast<int32_t>(offsetof(FnBody::Counters, loops))));
+  a_.mov(x86::rax, x86::qword_ptr(kFrame, kOffFrameBody));
+  a_.mov(x86::ecx, x86::dword_ptr(x86::rax, off_loops_counter(tier_)));
   a_.inc(x86::ecx);
-  a_.mov(x86::dword_ptr(x86::rax, static_cast<int32_t>(offsetof(FnBody::Counters, loops))), x86::ecx);
+  a_.mov(x86::dword_ptr(x86::rax, off_loops_counter(tier_)), x86::ecx);
   a_.cmp(x86::ecx, x86::dword_ptr(kCtx, tier_ == 0 ? kOffCtxTierLoops : kOffCtxT1Loops));
   a_.jae(hot);
   a_.bind(resume);
@@ -138,7 +138,7 @@ void BodyCompiler::count_loop(uint32_t block) {
 
 // taken += cond; total += 1. Clobbers rax, rcx and the flags: before the test of `br`.
 void BodyCompiler::profile_branch(const Instr& in) {
-  emit_runtime_ptr(x86::rax, RelocKind::Branch, static_cast<uint32_t>(cur_block_));
+  emit_runtime_ptr(x86::rax, ValueKind::Branch, static_cast<uint32_t>(cur_block_));
   if (int k = find_cache(in.a); k >= 0) a_.mov(x86::ecx, kCacheRegs[k].r32());
   else a_.mov(x86::ecx, slot32(in.a));
   a_.add(x86::qword_ptr(x86::rax, static_cast<int32_t>(offsetof(BranchProfile, taken))), x86::rcx);
@@ -148,7 +148,7 @@ void BodyCompiler::profile_branch(const Instr& in) {
 // Counts the class of the receiver, whose MethodTable is in rdx. Clobbers rax, rdi and the flags.
 void BodyCompiler::profile_receiver(std::size_t call_index) {
   Label done = a_.new_label();
-  emit_runtime_ptr(x86::rdi, RelocKind::Receiver, static_cast<uint32_t>(call_index));
+  emit_runtime_ptr(x86::rdi, ValueKind::Receiver, static_cast<uint32_t>(call_index));
   for (int i = 0; i < ReceiverProfile::kEntries; ++i) {
     const int32_t at = static_cast<int32_t>(offsetof(ReceiverProfile, entries) + i * sizeof(ReceiverProfile::Entry));
     Label hit = a_.new_label(), next = a_.new_label();
@@ -169,7 +169,7 @@ void BodyCompiler::profile_receiver(std::size_t call_index) {
 
 void BodyCompiler::call_hot(uint32_t block) {
   a_.mov(x86::rdi, kCtx);
-  emit_runtime_ptr(x86::rsi, RelocKind::Body);
+  emit_runtime_ptr(x86::rsi, ValueKind::Body);
   a_.mov(x86::edx, block);
   a_.mov(x86::ecx, static_cast<uint32_t>(tier_));
   call_helper(Helper::Hot);

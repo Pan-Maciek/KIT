@@ -129,7 +129,7 @@ struct JitContext {
   uint64_t helpers[static_cast<std::size_t>(Helper::kCount)];  // the address of each Helper
 };
 
-// The code a JIT written in Kit made: count, then per body its id, code and relocations.
+// The code a JIT written in Kit made: count, then per body its id, code and table references.
 // The entry code of an external function, described for the Kit JIT.
 std::vector<uint8_t> describe_binding_stub(const Function& fn);
 std::vector<uint8_t> describe_leaf_stub(LeafFn leaf, const Vm& vm, uint32_t body_id, const void* slow);
@@ -169,9 +169,10 @@ struct JitImpl {
   // Makes the pool of a compilation of `b` at `tier` whose activations run as `as` (b or a view).
   const uint64_t* fill_pool(const FnBody& b, const FnBody& as, int tier, std::span<const PoolSlot> slots);
   uint64_t helper_address(Helper h) const;
-  uint64_t reloc_value(const FnBody& b, RelocKind kind, uint32_t a, uint32_t bb);
+  uint64_t runtime_value(const FnBody& b, ValueKind kind, uint32_t a, uint32_t bb);
   // Code to use instead of this JIT's for some bodies, by body id (jit/share/host.cpp).
   std::vector<uint8_t> precompile(std::unordered_map<uint32_t, Replacement> overrides = {});
+  void link(CodeSection& out, const std::vector<CodeBlock>& blocks, const std::vector<uint32_t>& owners);
   std::vector<uint8_t> describe_bodies();
   bool describe_body(std::vector<uint8_t>& out, const FnBody& b);
   // The description of `b` alone, or nothing if the Kit JIT is not given such bodies.

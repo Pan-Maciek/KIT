@@ -53,15 +53,15 @@ def enum_entries(path: Path, start: str) -> list[str]:
     return [name.strip() for name in body.split(",") if name.strip()]
 
 
-def check_reloc_kinds() -> list[str]:
-    """The Kit assembler writes RelocKind numbers that the C++ runtime reads."""
-    cpp = enum_entries(JIT / "precompiled.h", "enum class RelocKind")
-    kit = enum_entries(ROOT / "jit" / "asm-x64" / "src" / "Relocs.kit", "enum RelocKind")
-    return [] if cpp == kit else ["jit/asm-x64/src/Relocs.kit: RelocKind differs from src/jit/precompiled.h"]
+def check_value_kinds() -> list[str]:
+    """The Kit assembler writes ValueKind numbers that the C++ runtime reads."""
+    cpp = enum_entries(JIT / "precompiled.h", "enum class ValueKind")
+    kit = enum_entries(ROOT / "jit" / "asm-x64" / "src" / "TableRefs.kit", "enum ValueKind")
+    return [] if cpp == kit else ["jit/asm-x64/src/TableRefs.kit: ValueKind differs from src/jit/precompiled.h"]
 
 
 def main() -> int:
-    errors = check_reloc_kinds()
+    errors = check_value_kinds()
     if subprocess.run([sys.executable, ROOT / "tools" / "gen_jit_ops.py", "--check"]).returncode:
         errors.append("jit/core/src/Ops.kit: regenerate it")
     for path in PORTABLE_ROOTS:

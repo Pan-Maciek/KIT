@@ -42,7 +42,7 @@ class X64Backend final : public Backend {
     std::vector<asmjit::Label> block_labels, resume_labels;
     {
       asmjit::x86::Assembler a(&code);
-      x64::BodyCompiler compiler(j, b, a, out.relocs, block_labels, tier, plan, &resume_labels,
+      x64::BodyCompiler compiler(j, b, a, out.refs, block_labels, tier, plan, &resume_labels,
                                  share ? &out.slots : nullptr);
       compiler.run();
     }
@@ -85,9 +85,13 @@ class X64Backend final : public Backend {
 
 std::unique_ptr<Backend> make_backend() { return std::make_unique<X64Backend>(); }
 
-void patch_reloc(std::span<uint8_t> code, const Reloc& r, uint64_t value) {
-  if (r.offset > code.size() || code.size() - r.offset < sizeof value) jit_fatal("relocation outside its code block");
-  std::memcpy(code.data() + r.offset, &value, sizeof value);
+void link(std::span<uint8_t> code, uint32_t at, int64_t distance) {
+  // A displacement is relative to the end of the instruction, which it ends.
+  const int64_t value = distance - (int64_t{at} + 4);
+  const auto displacement = static_cast<int32_t>(value);
+  if (at > code.size() || code.size() - at < sizeof displacement) jit_fatal("a table reference outside its code");
+  if (displacement != value) jit_fatal("the table is too far from the code");
+  std::memcpy(code.data() + at, &displacement, sizeof displacement);
 }
 
 void pad_code(std::vector<uint8_t>& code, std::size_t alignment) {

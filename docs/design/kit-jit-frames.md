@@ -83,8 +83,8 @@ The code table hides what the callee is: C++ code, Kit code, a native or a body 
 |---|---|---|
 | Direct | A constant the host resolved | Callee id, argument registers |
 | Interface | Receiver's dispatch table by color, `Dispatch` helper when it has no entry yet | Color, MethodTable offsets |
-| Generic method | Receiver's `gvm_ids` | `GvmId` relocation |
-| Uncolored selector | Search of the interface table | Slot index, `CallIfaceMtOff` relocation |
+| Generic method | Receiver's `gvm_ids` | `GvmId` table word |
+| Uncolored selector | Search of the interface table | Slot index, `CallIfaceMtOff` table word |
 | Closure | `body_id` in the closure object | Argument registers |
 
 - A call the host cannot resolve raises where it runs.
@@ -117,18 +117,18 @@ The handler ranges stay in the IR, so compiled code carries only the offset of e
 ## Generic instantiations
 
 Generic code is shared between instantiations, so it holds no address of its own body. It reads a
-**pool** through the frame, one word per value, mirroring a relocation
+**pool** through the frame, one word per value, mirroring a table word
 ([jit.md](../internals/jit.md#shared-generic-code)). The Kit JIT needs:
 
 - a prologue that looks up the body and pool from the id in `eax`;
-- one function that materializes a runtime address, emitting either a relocated immediate or a pool
-  load. Every template that uses `movReloc` moves to it in stage 1, before there is a second case;
+- one function that loads a value of the running process (`runtimeValue`), from the table next to the code or
+  from the pool. Every template goes through it;
 - the pool slot list in the code sent back.
 
 The host says whether a body's code is shared, so `KIT_SHARE=0` holds for both compilers. Both share by
 the same rule (equal bytes and pool slots), so a Kit template may put a constant that differs between
 instantiations in the code, such as a field offset: that only keeps the code from being shared. An address
-of the body's own must come from the pool; the host rejects shared code that relocates one.
+of the body's own must come from the pool; the host rejects shared code with a table reference.
 
 ## Wide values
 

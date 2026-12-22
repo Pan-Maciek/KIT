@@ -213,7 +213,7 @@ TEST(jit_trap) {
     CHECK(vm.jit().stats().ssa_views > 0);
   }
 
-  // 5: Precompiled code in a fresh VM (relocated Pc / Body / Helper).
+  // 5: Precompiled code in a fresh VM (its table filled in anew).
   {
     std::vector<uint8_t> code;
     {

@@ -1,7 +1,7 @@
 #pragma once
 
 // asmjit is confined to the CPU/OS backends. The portable JIT core talks to
-// this interface with plain bytes, relocations and offsets.
+// this interface with plain bytes, table references and offsets.
 
 #include <cstdint>
 #include <memory>
@@ -26,13 +26,13 @@ struct RuntimeStubs {
   void (*resume)(JitContext*, Task::Frame* frame, uint64_t rsp, void* target) = nullptr;
 };
 
-// The result of compiling one body: bytes, symbolic fixups, pool slots read by
+// The result of compiling one body: bytes, table references, pool slots read by
 // shared code, and label offsets the portable lifecycle needs for OSR/deopt and
 // exception handlers.
 struct BodyImage {
   bool failed = false;
   std::vector<uint8_t> code;
-  std::vector<Reloc> relocs;
+  std::vector<TableRef> refs;
   std::vector<PoolSlot> slots;
   std::vector<uint32_t> block_offsets;   // per Function::blocks
   std::vector<uint32_t> resume_points;   // per DeoptPoint in the plan
@@ -62,8 +62,8 @@ class Backend {
 
 std::unique_ptr<Backend> make_backend();
 
-// Writes `value` at the place `r` names in precompiled code.
-void patch_reloc(std::span<uint8_t> code, const Reloc& r, uint64_t value);
+// Makes the place `at` of `code` (TableRef::offset) refer to the table word `distance` bytes from the start of `code`.
+void link(std::span<uint8_t> code, uint32_t at, int64_t distance);
 // Fills `code` with trapping bytes up to a multiple of `alignment`.
 void pad_code(std::vector<uint8_t>& code, std::size_t alignment);
 

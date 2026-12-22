@@ -23,7 +23,7 @@ scoped class BodyState(
     /// Where a frame keeps the body and the pool.
     val frameBody: Int,
     val framePool: Int,
-    /// The pool's words, in threes: relocation kind and its two operands.
+    /// The pool's words, in threes: value kind and its two operands.
     var pool: ScopedArray<Int>,
     var poolSize: Int,
     /// A frameless body of shared code has its body and pool on the machine stack, not in a frame.
@@ -32,7 +32,7 @@ scoped class BodyState(
     val wide: WideValues
 ) {
     /// The pool's word for what `kind`, `a` and `b` name, adding it if it is new.
-    fun poolIndex(kind: RelocKind, a: Int, b: Int): Int {
+    fun poolIndex(kind: ValueKind, a: Int, b: Int): Int {
         val raw = kind.raw.toInt()
         for (at in 0..<poolSize step 3) {
             if (pool[at] == raw && pool[at + 1] == a && pool[at + 2] == b) return at / 3

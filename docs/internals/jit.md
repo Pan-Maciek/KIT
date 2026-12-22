@@ -263,17 +263,18 @@ are cache entries marked `pinned`, which eviction and flushes leave alone.
   The load barrier emits nothing; the store barrier marks the card of an old-generation slot
   ([memory.md §5](memory.md#5-gc-v2-generational-parallel-stop-the-world)).
 
-### Relocatability
+### Position independence
 
-Accesses to the code table, globals and the Task go through fixed registers or `JitContext`, so they are
-position-independent. Other addresses compiled code uses are 64-bit immediates emitted by
-`emit_runtime_ptr()` and recorded as relocations (see [Precompiled code](#precompiled-code)). Body ids are
-32-bit immediates and are not relocated.
+The code table, globals, runtime helpers and the Task are reached through fixed registers or `JitContext`, a
+frame's site is a number, and body ids are 32-bit immediates. What is left of the running process (addresses of
+MethodTables, literals and immortal instances, type offsets) comes from `emit_runtime_ptr()`, named by a
+`ValueKind`. Code made at run time by the C++ JIT holds it as an immediate. Precompiled code and the Kit JIT's
+load it from a table next to the code, `mov reg, [rip + n]`, so the code is the same at any address.
 
 ## Immortal instances
 
-`const.obj` / `const.entries` ([ir.md](ir.md#immortal-classes)) are a 64-bit immediate
-(`RelocKind::ImmortalInstance` / `ImmortalEntries`). The storage exists before any code is made or loaded
+`const.obj` / `const.entries` ([ir.md](ir.md#immortal-classes)) are an address
+(`ValueKind::ImmortalInstance` / `ImmortalEntries`). The storage exists before any code is made or loaded
 ([memory.md](memory.md)).
 
 - **Lazy initialization.** Unless the class is ready when the code is compiled, the access first tests
@@ -303,18 +304,21 @@ loads it before running anything (`src/jit/precompiled.*`, `Jit::precompile` / `
   that an id still denotes that instantiation. The walk stops at type arguments nested 8 deep; deeper
   instances are compiled on first call.
 - **Format.** The section starts with the magic `KCOD` and a version (`kCodeVersion`). A section without
-  that magic, or with another version, is rejected before any relocation. Each code block is stored
-  once, with per body its function, closed arguments, block and pool slots.
-- **Relocations** are symbolic and relative to their body: its MethodTables or their `mt_off`s, string
-  literals, closure singletons, immortal instances or entries, or a runtime helper. Shared generic blocks
-  have only helper relocations and a pool instead.
-- **Loading** checks the magic, version, body count, function index and closed arguments, then copies
-  the code into one piece, patches it, fills the pools and the code table. A mismatch is fatal. Writer
-  and reader are the same build of kit.
+  that magic, or with another version, is rejected before anything else is read. Then come the table, the
+  linked code in one piece and where each block is in it, and per body its function, closed arguments, block
+  and pool slots. Bodies that share code name the same block.
+- **No relocations.** The table comes right before the code, padded to whole pages, and the build links the code
+  to it (`JitImpl::link`). A word is described by a body and what it is of that body (`TableWord`): the body
+  itself, a MethodTable or its `mt_off`, a string literal, a closure singleton, an immortal instance. Each value
+  is there once. The code bytes are therefore the same in every process and every build. Shared generic blocks
+  read their pool instead.
+- **Loading** checks the magic, version, body count, function index and closed arguments, then fills the
+  table, the pools and the code table. It does not change the code. A mismatch is fatal. Writer and reader are
+  the same build of kit.
 - **Not loaded** under GC stress (precompiled code allocates inline) or with `KIT_JIT_DUMP`.
 - The benefit is startup only, since JIT compilation is already cheap.
 - **Not done:** precompiling only worthwhile bodies (every reachable body is compiled at startup today);
-  prelinking and `mmap`ing the code instead of copying and patching; tree shaking of the walk.
+  saving the table's values at build time and `mmap`ing it and the code; tree shaking of the walk.
 
 ## Error values
 
@@ -403,10 +407,9 @@ RefMap, counters and profile. **Machine code** of each tier can be shared, so `A
 `ArrayList<User>.get` are two bodies that run one copy.
 
 **How a body is compiled.** A generic body's code holds no address or id of its own body. Everything it
-needs from the instantiation (MethodTables, pcs, string literals, closure singletons, counters, profile
-cells, callee and closure body ids, and the receiver class and target a tier 3 bet checks) is in a
-**pool**, one word per `PoolSlot`, which mirrors a relocation (`reloc_value(body, kind, a, b)`). The
-frame's fourth word points at the activation's pool. Only runtime helper addresses stay immediates.
+needs from the instantiation (MethodTables, string literals, closure singletons, profile cells, callee and closure body ids, and the receiver class and target a tier 3 bet checks) is in a
+**pool**, one word per `PoolSlot`, which mirrors a table word (`runtime_value(body, kind, a, b)`). The
+frame's fourth word points at the activation's pool. The tier-up counters are in the body the frame names.
 
 Each compilation of a body has its own pool, kept as long as the body, because after a deopt a tier can
 be compiled again while old activations run the old code. `FrameBody::entry_pool[tier]` and

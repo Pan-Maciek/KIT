@@ -23,7 +23,7 @@ internal fun emitNew(instr: Instr, layout: Layout) {
         val miss = asm.label()
         val done = asm.label()
         bumpFixed(instr.offset, layout, miss)
-        runtimeAddress(rcx, RelocKind.MemberMtOff, index, 0)
+        runtimeValue(rcx, ValueKind.MemberMtOff, index, 0)
         mov(ptr(rax), rcx)  // the whole header: no flags
         xor(ecx, ecx)
         for (at in 8..<instr.offset step 8) mov(ptr(rax, at), rcx)
@@ -54,7 +54,7 @@ internal fun emitArrayNew(instr: Instr, layout: Layout): Boolean {
         add(rcx, layout.heap.arrayData + 7)
         and(rcx, -8)
         bumpSized(layout, miss)
-        runtimeAddress(rdi, RelocKind.RegMtOff, instr.dst, 0)
+        runtimeValue(rdi, ValueKind.RegMtOff, instr.dst, 0)
         mov(ptr(rax), rdi)
         mov(ptr(rax, layout.heap.arrayLength), rdx)  // the length, and no padding
         sub(rcx, layout.heap.arrayData)
@@ -86,7 +86,7 @@ internal fun emitNewInline(instr: Instr, layout: Layout) {
         zeroWords(8, done)
         asm.bind(done)
         val ready = asm.label()
-        runtimeAddress(rdi, RelocKind.RegMtOff, instr.dst, 0)
+        runtimeValue(rdi, ValueKind.RegMtOff, instr.dst, 0)
         mov(ptr(rax), rdi)
         mov(ptr(rax, instr.lengthOffset), edx)
         asm.bind(ready)
@@ -100,7 +100,7 @@ context(asm: Assembler, body: BodyState)
 internal fun emitArrayFreeze(instr: Instr, layout: Layout) {
     mov(rax, slot(instr.a))
     checkNotNull(instr, layout)
-    runtimeAddress(rcx, RelocKind.RegMtOff, instr.dst, 0)
+    runtimeValue(rcx, ValueKind.RegMtOff, instr.dst, 0)
     mov(ptr(rax), ecx)  // the header's flags stay
     mov(slot(instr.dst), rax)
 }
@@ -113,7 +113,7 @@ internal fun emitClosureNew(instr: Instr, site: ClosureSite, layout: Layout) {
         return
     }
     if (site.kind == ClosureKind.Singleton) {
-        runtimeAddress(rax, RelocKind.ClosureSingleton, call, 0)
+        runtimeValue(rax, ValueKind.ClosureSingleton, call, 0)
         mov(slot(instr.dst), rax)
         return
     }
@@ -123,9 +123,9 @@ internal fun emitClosureNew(instr: Instr, site: ClosureSite, layout: Layout) {
         val miss = asm.label()
         val done = asm.label()
         bumpFixed(site.size, layout, miss)
-        runtimeAddress(rcx, RelocKind.ClosureMtOff, call, 0)
+        runtimeValue(rcx, ValueKind.ClosureMtOff, call, 0)
         mov(ptr(rax), rcx)
-        runtimeAddress(rcx, RelocKind.ClosureBodyId, call, 0)
+        runtimeValue(rcx, ValueKind.ClosureBodyId, call, 0)
         mov(ptr(rax, layout.heap.closureBodyId), ecx)
         mov(ecx, site.slots)
         mov(ptr(rax, layout.heap.closureSlots), ecx)
@@ -203,8 +203,8 @@ private fun zeroWords(from: Int, done: Label) {
 context(asm: Assembler, body: BodyState)
 internal fun allocate(what: Alloc, index: Int, layout: Layout) {
     mov(rdi, r12)
-    val kind = if (what == Alloc.Object) RelocKind.MemberMt else RelocKind.RegMt
-    runtimeAddress(rsi, kind, index, 0)
+    val kind = if (what == Alloc.Object) ValueKind.MemberMt else ValueKind.RegMt
+    runtimeValue(rsi, kind, index, 0)
     val helper = when (what) {
         Alloc.Object -> layout.heap.newHelper
         Alloc.Array -> layout.heap.newArrayHelper
@@ -216,8 +216,8 @@ internal fun allocate(what: Alloc, index: Int, layout: Layout) {
 context(asm: Assembler, body: BodyState)
 internal fun allocateClosure(call: Int, slots: Int, layout: Layout) {
     mov(rdi, r12)
-    runtimeAddress(rsi, RelocKind.ClosureMt, call, 0)
-    runtimeAddress(rdx, RelocKind.ClosureBodyId, call, 0)
+    runtimeValue(rsi, ValueKind.ClosureMt, call, 0)
+    runtimeValue(rdx, ValueKind.ClosureBodyId, call, 0)
     mov(ecx, slots)
     finishAllocation(layout.heap.newClosureHelper, layout)
 }

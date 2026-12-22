@@ -167,10 +167,10 @@ void write_layout(Writer& w, bool stressed) {
   w.u32(kRaiseCast);
   w.u32(kOffFrameSite);
   w.u32(kOffCtxTierCalls);
-  w.u32(static_cast<uint32_t>(offsetof(FnBody::Counters, calls)));
+  w.u32(off_calls_counter(0));
   w.u32(off_ctx_helper(Helper::Hot));
   w.u32(kOffCtxTierLoops);
-  w.u32(static_cast<uint32_t>(offsetof(FnBody::Counters, loops)));
+  w.u32(off_loops_counter(0));
   w.u32(kOffMtGvmCount);
   w.u32(kOffMtGvmIds);
   w.u32(kOffMtDispatchIdsOff);
@@ -476,27 +476,27 @@ std::expected<std::unordered_map<uint32_t, Replacement>, std::string> read_repla
     CodeBlock& block = made.block;
     const auto code = r.bytes(r.u32());
     block.code.assign(code.begin(), code.end());
-    const uint32_t relocs = r.u32();
-    for (uint32_t k = 0; k < relocs && !r.failed; ++k) {
-      Reloc reloc{};
-      reloc.offset = r.u32();
-      reloc.kind = static_cast<RelocKind>(r.u8());
-      reloc.a = r.u32();
-      reloc.b = r.u32();
-      block.relocs.push_back(reloc);
+    const uint32_t refs = r.u32();
+    for (uint32_t k = 0; k < refs && !r.failed; ++k) {
+      TableRef ref{};
+      ref.offset = r.u32();
+      ref.kind = static_cast<ValueKind>(r.u8());
+      ref.a = r.u32();
+      ref.b = r.u32();
+      block.refs.push_back(ref);
     }
     const uint32_t slots = r.u32();
     for (uint32_t k = 0; k < slots && !r.failed; ++k) {
       PoolSlot slot{};
-      slot.kind = static_cast<RelocKind>(r.u8());
+      slot.kind = static_cast<ValueKind>(r.u8());
       slot.a = r.u32();
       slot.b = r.u32();
       made.slots.push_back(slot);
     }
     const uint32_t handlers = r.u32();
     for (uint32_t k = 0; k < handlers && !r.failed; ++k) block.handlers.push_back(r.u32());
-    // Shared blocks are compared before they are patched, and one is patched for all its bodies.
-    if (!made.slots.empty() && !block.relocs.empty())
+    // Shared code runs for several bodies: it reads what is of one of them from its pool.
+    if (!made.slots.empty() && !block.refs.empty())
       return std::unexpected("shared replacement code with an address of its body");
     result.emplace(id, std::move(made));
   }

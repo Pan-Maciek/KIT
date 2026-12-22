@@ -4,13 +4,13 @@ import jit.x64.*
 import kit.collection.*
 import kit.core.*
 
-/// A word of a body's pool: what a relocation of the same kind and operands would have loaded.
-class PoolSlot(val kind: RelocKind, val a: Int, val b: Int)
+/// A word of a body's pool: the value that `kind`, `a` and `b` name.
+class PoolSlot(val kind: ValueKind, val a: Int, val b: Int)
 
 /// The code of one body, ready for the runtime, the pool it reads if it is shared, and where the block of each
 /// of its exception handlers starts.
 class CompiledBody(
-    val id: Int, val code: Array<UByte>, val relocs: Array<Reloc>, val pool: ArrayList<PoolSlot>,
+    val id: Int, val code: Array<UByte>, val refs: Array<TableRef>, val pool: ArrayList<PoolSlot>,
     val handlers: Array<Int>
 )
 
@@ -22,12 +22,12 @@ fun encodeReplacements(bodies: ArrayList<CompiledBody>): Array<UByte> {
         putInt(out, body.id)
         putInt(out, body.code.size)
         for (byte in body.code) out.add(byte)
-        putInt(out, body.relocs.size)
-        for (reloc in body.relocs) {
-            putInt(out, reloc.offset)
-            out.add(reloc.kind.raw.toByte())
-            putInt(out, reloc.a)
-            putInt(out, reloc.b)
+        putInt(out, body.refs.size)
+        for (ref in body.refs) {
+            putInt(out, ref.offset)
+            out.add(ref.kind.raw.toByte())
+            putInt(out, ref.a)
+            putInt(out, ref.b)
         }
         putInt(out, body.pool.size())
         for (slot in body.pool) {

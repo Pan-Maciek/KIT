@@ -1,5 +1,6 @@
 #include "jit/precompiled.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace kit {
@@ -38,17 +39,19 @@ std::vector<uint8_t> write_code(const CodeSection& section) {
   std::vector<uint8_t> out;
   put(out, kCodeMagic);
   put(out, kCodeVersion);
+  put(out, static_cast<uint32_t>(section.table.size()));
+  for (const TableWord& w : section.table) {
+    put(out, w.body);
+    put(out, static_cast<uint32_t>(w.kind));
+    put(out, w.a);
+    put(out, w.b);
+  }
+  put(out, static_cast<uint32_t>(section.code.size()));
+  out.insert(out.end(), section.code.begin(), section.code.end());
   put(out, static_cast<uint32_t>(section.blocks.size()));
-  for (const CodeBlock& b : section.blocks) {
-    put(out, static_cast<uint32_t>(b.code.size()));
-    put(out, static_cast<uint32_t>(b.relocs.size()));
-    for (const Reloc& r : b.relocs) {
-      put(out, r.offset);
-      put(out, static_cast<uint32_t>(r.kind));
-      put(out, r.a);
-      put(out, r.b);
-    }
-    out.insert(out.end(), b.code.begin(), b.code.end());
+  for (const PlacedBlock& b : section.blocks) {
+    put(out, b.start);
+    put(out, b.size);
     put(out, static_cast<uint32_t>(b.handlers.size()));
     for (uint32_t offset : b.handlers) put(out, offset);
   }
@@ -76,36 +79,33 @@ std::expected<CodeSection, std::string> read_code(std::span<const uint8_t> bytes
   if (magic != kCodeMagic) return incompatible;
   if (!get(bytes, version)) return corrupt;
   if (version != kCodeVersion) return incompatible;
-  constexpr auto kLastKind = static_cast<uint32_t>(RelocKind::ExactCalleeId);
+  constexpr auto kLastKind = static_cast<uint32_t>(ValueKind::ExactCalleeId);
   CodeSection section;
-  if (!get(bytes, count) || count > bytes.size() / 8) return corrupt;
+  if (!get(bytes, count) || count > bytes.size() / 16) return corrupt;
+  section.table.resize(count);
+  for (TableWord& w : section.table) {
+    uint32_t kind = 0;
+    if (!get(bytes, w.body) || !get(bytes, kind) || !get(bytes, w.a) || !get(bytes, w.b)) return corrupt;
+    if (kind > kLastKind) return corrupt;
+    w.kind = static_cast<ValueKind>(kind);
+  }
+  if (!get(bytes, count) || count > bytes.size()) return corrupt;
+  section.code.assign(bytes.begin(), bytes.begin() + count);
+  bytes = bytes.subspan(count);
+  if (!get(bytes, count) || count > bytes.size() / 12) return corrupt;
   section.blocks.resize(count);
-  for (CodeBlock& b : section.blocks) {
-    uint32_t code_size = 0, nrelocs = 0;
-    if (!get(bytes, code_size) || !get(bytes, nrelocs)) return corrupt;
-    if (nrelocs > bytes.size() / 16) return corrupt;
-    if (code_size < 8) return corrupt;  // every relocation slot is 8 bytes; code is never shorter
-    b.relocs.resize(nrelocs);
-    for (Reloc& r : b.relocs) {
-      uint32_t kind = 0;
-      if (!get(bytes, r.offset) || !get(bytes, kind) || !get(bytes, r.a) || !get(bytes, r.b)) return corrupt;
-      if (kind > kLastKind) return corrupt;
-      if (r.offset > code_size - 8) return corrupt;
-      r.kind = static_cast<RelocKind>(kind);
-    }
-    if (code_size == 0 || code_size > bytes.size()) return corrupt;
-    b.code.assign(bytes.begin(), bytes.begin() + code_size);
-    bytes = bytes.subspan(code_size);
+  for (PlacedBlock& b : section.blocks) {
     uint32_t nhandlers = 0;
-    if (!get(bytes, nhandlers) || nhandlers > bytes.size() / 4) return corrupt;
+    if (!get(bytes, b.start) || !get(bytes, b.size) || !get(bytes, nhandlers)) return corrupt;
+    if (b.size == 0 || b.start > section.code.size() || b.size > section.code.size() - b.start) return corrupt;
+    if (nhandlers > bytes.size() / 4) return corrupt;
     b.handlers.resize(nhandlers);
     for (uint32_t& offset : b.handlers)
-      if (!get(bytes, offset) || offset >= code_size) return corrupt;
+      if (!get(bytes, offset) || offset >= b.size) return corrupt;
   }
   if (!get(bytes, count) || count > bytes.size() / 16) return corrupt;
   section.bodies.resize(count);
   std::vector<uint32_t> users(section.blocks.size(), 0);
-  std::vector<uint8_t> pooled(section.blocks.size(), 0);
   for (CompiledBody& b : section.bodies) {
     uint32_t nargs = 0, nslots = 0;
     if (!get(bytes, b.fn_index) || !get(bytes, nargs) || nargs > bytes.size() / 4) return corrupt;
@@ -117,7 +117,7 @@ std::expected<CodeSection, std::string> read_code(std::span<const uint8_t> bytes
     for (PoolSlot& s : b.slots) {
       uint32_t kind = 0;
       if (!get(bytes, kind) || !get(bytes, s.a) || !get(bytes, s.b) || kind > kLastKind) return corrupt;
-      s.kind = static_cast<RelocKind>(kind);
+      s.kind = static_cast<ValueKind>(kind);
     }
     if (b.block == kNoCode) {
       if (nslots != 0) return corrupt;
@@ -125,11 +125,11 @@ std::expected<CodeSection, std::string> read_code(std::span<const uint8_t> bytes
     }
     if (b.block >= section.blocks.size()) return corrupt;
     ++users[b.block];
-    if (nslots != 0) pooled[b.block] = 1;
   }
   if (!bytes.empty()) return corrupt;
-  // A block that several bodies run must not be patched for one of them, and
-  // they must agree on the pool slots it reads.
+  for (const TableWord& w : section.table)
+    if (w.body >= section.bodies.size()) return corrupt;
+  // The bodies that run one block must agree on the pool slots it reads.
   std::vector<int64_t> first_user(section.blocks.size(), -1);
   for (std::size_t bi = 0; bi < section.bodies.size(); ++bi) {
     const CompiledBody& b = section.bodies[bi];
@@ -142,11 +142,7 @@ std::expected<CodeSection, std::string> read_code(std::span<const uint8_t> bytes
         if (first[k].kind != b.slots[k].kind || first[k].a != b.slots[k].a || first[k].b != b.slots[k].b) return corrupt;
     }
   }
-  for (std::size_t i = 0; i < section.blocks.size(); ++i) {
-    if (users[i] == 0) return corrupt;
-    if (users[i] == 1 && !pooled[i]) continue;
-    if (!section.blocks[i].relocs.empty()) return corrupt;
-  }
+  if (std::ranges::contains(users, 0u)) return corrupt;
   return section;
 }
 

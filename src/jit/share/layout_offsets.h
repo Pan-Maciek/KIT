@@ -25,6 +25,14 @@ inline constexpr int32_t kOffFrameBody = offsetof(Task::Frame, body);
 inline constexpr int32_t kOffFrameSite = offsetof(Task::Frame, site);
 inline constexpr int32_t kOffFrameRegs = offsetof(Task::Frame, regs);
 inline constexpr int32_t kOffFramePool = offsetof(Task::Frame, pool);
+// In the body a frame names.
+constexpr int32_t off_calls_counter(int tier) {
+  return static_cast<int32_t>(offsetof(FrameBody, counters) + static_cast<std::size_t>(tier) * sizeof(FrameBody::Counters) +
+                              offsetof(FrameBody::Counters, calls));
+}
+constexpr int32_t off_loops_counter(int tier) {
+  return off_calls_counter(tier) + static_cast<int32_t>(offsetof(FrameBody::Counters, loops));
+}
 inline constexpr int32_t kOffTaskFrameTop = offsetof(Task, frame_top);
 inline constexpr int32_t kOffTaskFrameEnd = offsetof(Task, frame_end);
 inline constexpr int32_t kOffCtxTask = offsetof(JitContext, task);

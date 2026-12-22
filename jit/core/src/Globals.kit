@@ -56,9 +56,9 @@ internal fun emitConstImmortal(instr: Instr, layout: Layout) {
         body.immortalMiss(miss, done, type, many)
     }
     if (instr.op == Op.ConstEntries) {
-        runtimeAddress(rax, RelocKind.ImmortalEntries, type, 0)
+        runtimeValue(rax, ValueKind.ImmortalEntries, type, 0)
     } else {
-        runtimeAddress(rax, RelocKind.ImmortalInstance, type, instr.a)
+        runtimeValue(rax, ValueKind.ImmortalInstance, type, instr.a)
     }
     mov(slot(instr.dst), rax)
 }
@@ -104,8 +104,8 @@ internal fun emitImmortalMiss(
     mov(esi, type)
     xor(edx, edx)
     askInitializer(layout.heap.immortalHelper, layout, done)
-    val kind = if (many) RelocKind.ImmortalEntries else RelocKind.ImmortalInstance
-    runtimeAddress(rcx, kind, type, 0)
+    val kind = if (many) ValueKind.ImmortalEntries else ValueKind.ImmortalInstance
+    runtimeValue(rcx, kind, type, 0)
     mov(ptr(rbx, body.frameSlots * 8), rcx)
     callInitializer()
     mov(rdi, r12)

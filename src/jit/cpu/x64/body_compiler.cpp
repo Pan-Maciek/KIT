@@ -4,10 +4,10 @@
 
 namespace kit::x64 {
 
-BodyCompiler::BodyCompiler(JitImpl& j, const FnBody& b, asmjit::x86::Assembler& a, std::vector<Reloc>& relocs,
+BodyCompiler::BodyCompiler(JitImpl& j, const FnBody& b, asmjit::x86::Assembler& a, std::vector<TableRef>& refs,
                            std::vector<Label>& block_labels, int tier, const std::vector<DeoptPoint>* plan,
                            std::vector<Label>* resume_labels, std::vector<PoolSlot>* slots)
-    : relocs_(relocs),
+    : refs_(refs),
       slots_(slots),
       blocks_(block_labels),
       plan_(plan),
@@ -104,7 +104,7 @@ void BodyCompiler::run() {
           a_.mov(x86::qword_ptr(kFrame, kOffFrameBody), x86::rcx);
           a_.mov(x86::qword_ptr(kFrame, kOffFramePool), x86::rsi);
         } else {
-          emit_runtime_ptr(x86::rax, RelocKind::Body);
+          emit_runtime_ptr(x86::rax, ValueKind::Body);
           a_.mov(x86::qword_ptr(kFrame, kOffFrameBody), x86::rax);
         }
         a_.mov(x86::qword_ptr(kFrame, kOffFrameRegs), kRegs);
@@ -132,11 +132,11 @@ void BodyCompiler::emit_return() {
   a_.ret();
 }
 
-void BodyCompiler::emit_runtime_ptr(const Gp& dst, RelocKind kind, uint32_t a, uint32_t b) {
+void BodyCompiler::emit_runtime_ptr(const Gp& dst, ValueKind kind, uint32_t a, uint32_t b) {
   if (slots_) {
     // In the frame; a leaf without one has them on the machine stack.
     const bool stacked = leaf_no_frame_ && !in_leaf_stub_;
-    if (kind == RelocKind::Body) {
+    if (kind == ValueKind::Body) {
       a_.mov(dst, stacked ? x86::qword_ptr(x86::rsp, 8) : x86::qword_ptr(kFrame, kOffFrameBody));
       return;
     }
@@ -147,8 +147,12 @@ void BodyCompiler::emit_runtime_ptr(const Gp& dst, RelocKind kind, uint32_t a, u
     a_.mov(dst, x86::qword_ptr(dst, static_cast<int32_t>(i) * 8));
     return;
   }
-  a_.movabs(dst, j_.reloc_value(b_, kind, a, b));
-  relocs_.push_back({static_cast<uint32_t>(a_.offset() - 8), kind, a, b});
+  if (j_.precompiling) {
+    a_.mov(dst, x86::qword_ptr(x86::rip, 0));
+    refs_.push_back({static_cast<uint32_t>(a_.offset() - 4), kind, a, b});
+  } else {
+    a_.mov(dst, j_.runtime_value(b_, kind, a, b));
+  }
 }
 void BodyCompiler::emit_site(const Gp& dst, const Instr* in) {
   const uint32_t site = b_.site_of(in);

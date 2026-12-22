@@ -11,7 +11,7 @@ internal fun emitOp(instr: Instr, layout: Layout): Boolean {
         Op.ConstI64, Op.ConstF64, Op.ConstNull -> store(instr.dst, instr.imm)
         Op.Default -> if (isWide(instr.dst)) zeroWide(instr.dst) else store(instr.dst, instr.imm)
         Op.ConstStr -> {
-            runtimeAddress(rax, RelocKind.String, instr.imm.toInt(), 0)
+            runtimeValue(rax, ValueKind.String, instr.imm.toInt(), 0)
             mov(slot(instr.dst), rax)
         }
         Op.CallT -> jmp(fault(layout.helpers.raiseNotQuickened))

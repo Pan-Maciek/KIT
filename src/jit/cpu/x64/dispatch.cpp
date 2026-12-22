@@ -304,7 +304,7 @@ void BodyCompiler::emit(const Instr& in) {
         kill_reg(in.dst);
       } else {
         Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
-        emit_runtime_ptr(gd, RelocKind::String, static_cast<uint32_t>(in.imm));
+        emit_runtime_ptr(gd, ValueKind::String, static_cast<uint32_t>(in.imm));
       }
       break;
     case Op::New: emit_new(in); break;
@@ -333,7 +333,7 @@ void BodyCompiler::emit(const Instr& in) {
         break;
       }
       if (const uint32_t cls = singleton_target(type_op); cls != kUnresolved) {
-        emit_runtime_ptr(x86::rax, RelocKind::ImmortalInstance, cls);
+        emit_runtime_ptr(x86::rax, ValueKind::ImmortalInstance, cls);
         a_.cmp(obj, x86::rax);
         a_.sete(x86::cl);
         Gp gd = def_reg(in.dst, def_last_use_[cur_idx_]);
@@ -341,7 +341,7 @@ void BodyCompiler::emit(const Instr& in) {
         break;
       }
       if (non_null_[in.a] && !target->is_interface) {
-        emit_runtime_ptr(x86::rax, RelocKind::TypeOpMtOff, type_op);
+        emit_runtime_ptr(x86::rax, ValueKind::TypeOpMtOff, type_op);
         if (target->kind == ObjectKind::Closure || (target->kind == ObjectKind::Array && target->has_no_instances)) {
           load_mt(x86::rdx, obj);
           a_.cmp(x86::dword_ptr(x86::rdx, kOffMtSupertypeOff), x86::eax);
@@ -416,7 +416,7 @@ void BodyCompiler::emit(const Instr& in) {
         null_check(arr, in);
         non_null_[in.a] = 1;
       }
-      emit_runtime_ptr(x86::rax, RelocKind::RegMtOff, in.dst);
+      emit_runtime_ptr(x86::rax, ValueKind::RegMtOff, in.dst);
       a_.mov(x86::dword_ptr(arr), x86::eax);  // the header write (flags stay): do it even if %d is dead
       non_null_[in.dst] = 1;
       if (def_last_use_[cur_idx_] == -1) {

@@ -33,6 +33,13 @@ struct FrameBody {
   mutable const FrameBody* entry_frame[4] = {};
   mutable const uint64_t* entry_pool[4] = {};
 
+  // Tier-up counters of tiers 0 and 1 (FnBody). Here because code reaches them through its frame.
+  struct Counters {
+    uint32_t calls = 0;
+    uint32_t loops = 0;
+  };
+  mutable Counters counters[2];
+
   bool has_wide() const { return !wide_offset.empty(); }
 };
 

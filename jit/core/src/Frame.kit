@@ -6,22 +6,25 @@ import kit.core.*
 // Frames and calls, laid out as the C++ backend does (docs/internals/jit.md, "Shape: one activation
 // = one Task::Frame"), so that either compiler's code calls and unwinds through the other's.
 
-/// Loads a value the runtime knows: the address of a body or a table, or the number of a type. Every template
-/// goes through this one function. Code shared between instantiations holds none: the body is in its frame,
-/// and the rest in the pool beside it.
+/// Loads a value the runtime knows: the address of a table or an object, or the number of a type. Every template
+/// goes through this one function. The value is in a table next to the code or, if the code is shared between
+/// instantiations, in the pool beside the body in its frame.
 context(asm: Assembler, body: BodyState)
-internal fun runtimeAddress(dst: Gp64, kind: RelocKind, a: Int, b: Int) {
+internal fun runtimeValue(dst: Gp64, kind: ValueKind, a: Int, b: Int) {
     if (!body.shared) {
-        movReloc(dst, 0L, kind, a, b)
-    } else if (kind == RelocKind.Body) {
-        val owner = if (body.stacked) ptr(rsp, 8) else ptr(r15, body.frameBody)
-        mov(dst, owner)
-    } else {
-        val word = body.poolIndex(kind, a, b)
-        val pool = if (body.stacked) ptr(rsp) else ptr(r15, body.framePool)
-        mov(dst, pool)
-        mov(dst, ptr(dst, word * 8))
+        movFromTable(dst, kind, a, b)
+        return
     }
+    val word = body.poolIndex(kind, a, b)
+    val pool = if (body.stacked) ptr(rsp) else ptr(r15, body.framePool)
+    mov(dst, pool)
+    mov(dst, ptr(dst, word * 8))
+}
+
+/// Loads the address of the running body, which has a frame.
+context(asm: Assembler, body: BodyState)
+internal fun loadBody(dst: Gp64) {
+    mov(dst, ptr(r15, body.frameBody))
 }
 
 /// Checks that the frame and slots fit, pushes the frame if the body has one, and zeroes the slots that are
@@ -102,7 +105,7 @@ context(asm: Assembler, body: BodyState)
 private fun linkFrame(layout: Layout) {
     lea(rax, ptr(r15, layout.frameSize))
     mov(ptr(r13, layout.taskFrameTop), rax)
-    runtimeAddress(rax, RelocKind.Body, 0, 0)
+    movFromTable(rax, ValueKind.Body, 0, 0)
     mov(ptr(r15, layout.frameBody), rax)
     mov(ptr(r15, layout.frameRegs), rbx)
 }
@@ -123,7 +126,7 @@ internal fun emitReturn(layout: Layout) {
 /// prologue, which ends at `resume`; the code for a hot body goes out of line, at `hot`.
 context(asm: Assembler, body: BodyState)
 internal fun countCall(layout: Layout, hot: Label, resume: Label) {
-    runtimeAddress(rax, RelocKind.Counters, 0, 0)
+    loadBody(rax)
     mov(ecx, ptr(rax, layout.countersCalls))
     inc(ecx)
     mov(ptr(rax, layout.countersCalls), ecx)
@@ -145,7 +148,7 @@ context(asm: Assembler, body: BodyState)
 internal fun countLoop(layout: Layout) {
     val hot = asm.label()
     val resume = asm.label()
-    runtimeAddress(rax, RelocKind.Counters, 0, 0)
+    loadBody(rax)
     mov(ecx, ptr(rax, layout.countersLoops))
     inc(ecx)
     mov(ptr(rax, layout.countersLoops), ecx)
@@ -169,7 +172,7 @@ internal fun emitHotLoop(layout: Layout, block: Int, hot: Label, resume: Label) 
 context(asm: Assembler, body: BodyState)
 private fun callRuntimeHot(layout: Layout, block: Int) {
     mov(rdi, r12)
-    runtimeAddress(rsi, RelocKind.Body, 0, 0)
+    loadBody(rsi)
     mov(edx, block)
     xor(ecx, ecx)  // from tier 0
     callHelper(layout.hotHelper)

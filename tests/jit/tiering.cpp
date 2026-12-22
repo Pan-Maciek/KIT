@@ -8,6 +8,19 @@
 #include "ints_module.h"
 #include "lazy_init_module.h"
 
+// Precompiled code holds nothing of the process that made it: two VMs, whose bodies, types and literals
+// have different addresses, make the same section.
+TEST(jit_precompiled_is_position_independent) {
+  for (std::string_view entry : {"dispatch", "reified", "nested"}) {
+    Module m = test::kGenerics();
+    m.entry = std::string(entry);
+    Vm one(m), other(m);
+    const std::vector<uint8_t> code = one.jit().precompile();
+    CHECK(!read_code(code).value().table.empty());
+    CHECK(code == other.jit().precompile());
+  }
+}
+
 // Code precompiled by one VM runs in another (whose bodies, MethodTables and
 // literals live at other addresses) and nothing is compiled again.
 TEST(jit_precompiled) {
