@@ -343,6 +343,24 @@ Release build, i7-8700K, CPU time unless said otherwise. "Before" is J3:
 Tier 0 code made by the Kit JIT is the slower of the two (up to 4× where nothing tiers up); improving it is next.
 The executables grew by the JIT segment, of which 0.87 MB is code.
 
+**J5.** Measured, not built. Trait calls executed while checking the compiler (27.3 million at tier 0, C++ JIT, nothing
+tiering up; accessors compiled as field loads are not counted), by the targets that class declarations alone allow,
+with no analysis of which types are created:
+
+| | Executed |
+|---|---|
+| One implementing class (all of them a generic class behind a generic trait, mostly `ArrayList` behind `List`) | 79.9% |
+| Several classes, one target function | 10.1% |
+| 2 to 4 targets | 0.7% |
+| 5 or more | 8.5% |
+| `Any` | 0.7% |
+
+So the 85% target needs no reachability walk, and no declarations from natives. It does need the first row: the target
+there is generic, and its body follows from the receiver's static type, as type arguments are invariant. Today's
+proof (`sole_implementor`) rejects exactly these. The runtime already reads every class at build time and saves what
+it proves, so these two facts can be computed there; a Kit analysis and an image section can wait for a fact that
+needs more, in J6.
+
 #### Left for before J7: a checked-in pair
 
 Without the C++ JIT, `kitrt` and a native seed of the JIT have to run `bootstrap/kit.kimg`. None is checked in: the
