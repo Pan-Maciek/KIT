@@ -29,14 +29,13 @@
 #include "runtime/heap.h"
 #include "runtime/layout.h"
 #include "runtime/object.h"
+#include "vm/native_util.h"
 #include "vm/run.h"
 #include "vm/vm.h"
 
 extern char** environ;
 
 namespace kit {
-
-namespace {
 
 std::expected<std::string_view, std::string> byte_slice(Value arr_val, Value len_val, std::string_view what) {
   auto* arr = static_cast<ArrayObject*>(reinterpret_cast<Object*>(arr_val.bits));
@@ -50,7 +49,7 @@ std::expected<std::string_view, std::string> byte_slice(Value arr_val, Value len
 // A fresh Array<u8>, or ImmutableArray<u8>, holding `bytes`, which must not point
 // into the GC heap: they are read after the allocation.
 std::expected<Value, std::string> alloc_u8_array(NativeContext& ctx, std::string_view bytes,
-                                                 ArrayKind kind = ArrayKind::Mutable) {
+                                                 ArrayKind kind) {
   if (bytes.size() > static_cast<std::size_t>(std::numeric_limits<int32_t>::max()))
     return std::unexpected("byte array exceeds maximum length");
   const MethodTable* mt = kind == ArrayKind::Immutable ? ctx.types.u8_immutable_array_mt() : ctx.types.u8_array_mt();
@@ -61,6 +60,8 @@ std::expected<Value, std::string> alloc_u8_array(NativeContext& ctx, std::string
   if (!bytes.empty()) std::memcpy(arr->data(), bytes.data(), bytes.size());
   return Value{Type::ref_array(Type::u8(), kind), reinterpret_cast<uint64_t>(arr)};
 }
+
+namespace {
 
 // kit.rt.stdoutWrite(%bytes: ref<ReadOnlyArray<u8>>, %len: i32)
 std::expected<Value, std::string> rt_stdout_write(NativeContext& ctx, std::span<const Value> args) {
@@ -1104,6 +1105,7 @@ void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out)
   out.emplace("kit.rt.terminalWidth", NativeEntry{{Type::i32()}, Type::i32(), rt_terminal_width});
   out.emplace("kit.rt.setEcho", NativeEntry{{Type::bool_()}, Type::bool_(), rt_set_echo});
   out.emplace("kit.rt.stdinReadLine", NativeEntry{{}, u8arr_null, rt_stdin_read_line});
+  register_daemon_natives(out);
 }
 
 }  // namespace kit

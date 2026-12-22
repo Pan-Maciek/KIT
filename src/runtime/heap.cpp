@@ -385,6 +385,8 @@ unsigned Heap::threads_for(std::size_t bytes) {
   return std::min(max_threads_, workers().count());
 }
 
+void Heap::stop_workers() { workers_.reset(); }
+
 GcWorkers& Heap::workers() {
   if (!workers_) workers_ = std::make_unique<GcWorkers>(max_threads_);
   return *workers_;

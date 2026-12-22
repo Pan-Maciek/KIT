@@ -105,6 +105,7 @@ add_library(kitcore STATIC
   src/vm/task.cpp
   src/vm/value.cpp
   src/vm/natives.cpp
+  src/vm/daemon_natives.cpp
   src/vm/vm.cpp
   src/vm/run.cpp
   ${KIT_JIT_SOURCES}

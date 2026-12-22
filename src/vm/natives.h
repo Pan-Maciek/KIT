@@ -59,4 +59,7 @@ struct NativeEntry {
 // Registers all built-in `kit.rt.*` native functions into `out`.
 void register_builtin_natives(std::unordered_map<std::string, NativeEntry>& out);
 
+// The natives of the compiler daemon (vm/daemon_natives.cpp).
+void register_daemon_natives(std::unordered_map<std::string, NativeEntry>& out);
+
 }  // namespace kit
