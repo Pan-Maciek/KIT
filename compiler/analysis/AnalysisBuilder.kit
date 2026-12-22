@@ -322,14 +322,20 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         typed(f.loc, f.sym?.ret)
         val info = ArrayList<SigParamInfo>()
         val tp = typeParams(f.typeParams, owner)
-        for (p in f.params) {
+        // Context parameters take no written argument, so they are not among the signature's.
+        val context = ArrayList<String>()
+        for (i in 0..<f.params.size()) {
+            val p = f.params[i]
             val text = typeText(p.typeNode, null)
-            info.add(SigParamInfo(p.name, text))
             val fn = f.sym
-            val i = params.size()
             if (fn != null && i < fn.params.size()) typed(p.loc, fn.params[i].type)
             val marker = if (p.scopedLoc != null) "scoped " else ""
-            params.add(if (text.isEmpty()) p.name else "$marker${p.name}: $text")
+            val written = if (text.isEmpty()) p.name else "$marker${p.name}: $text"
+            if (i < f.contextCount) context.add(written)
+            else {
+                info.add(SigParamInfo(p.name, text))
+                params.add(written)
+            }
             variable(AnalysisSymKind.Parameter, p.name, owner, p.loc, syntax?.paramRange(p.loc, false) ?: p.loc,
                 text, false)
         }
@@ -341,7 +347,8 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         val fail = if (errors.isEmpty()) functionErrors(program.types, f.sym) else errors
         val ret = if (fail.isEmpty()) type else "$fail!$type"
         val generic = if (tp.isEmpty()) "" else "$tp "
-        var sig = "${prefix}fun $generic$name(${joinToString(params, ", ")})"
+        val head = if (context.isEmpty()) "" else "context(${joinToString(context, ", ")}) "
+        var sig = "$head${prefix}fun $generic$name(${joinToString(params, ", ")})"
         if (!ret.isEmpty()) sig = sig + ": $ret"
         define(kind, name, container, f.loc, f.startLoc.merge(f.endLoc), sig, type, fail, false)
         signature(f.loc, info)
@@ -499,7 +506,8 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             is ExprStmt -> expr(s.expr, owner)
             is VarDeclStmt -> {
                 inferred(s.loc, s.typeNode, s.sym?.type, s.init)
-                if (!stdlib && s.sym != null && !s.name.startsWith("_")) locals.add(s.loc)
+                // A `using val` is used by the calls it provides context for.
+                if (!stdlib && s.sym != null && !s.isUsing && !s.name.startsWith("_")) locals.add(s.loc)
                 val range = syntax?.localRange(s, end) ?: s.startLoc.merge(s.init.loc)
                 variable(AnalysisSymKind.Local, s.name, owner, s.loc, range,
                     typeText(s.typeNode, s.sym?.type), !s.isVal)

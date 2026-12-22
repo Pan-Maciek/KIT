@@ -34,6 +34,17 @@ runs the source-language cases. Put new rejected-source (diagnostic) cases in
 [tests/diagnostics](../tests/diagnostics/) as `assertRejects(source, message)`; run them with
 `ctest --test-dir build -R '^diagnostics$'`.
 
+## Context parameters
+
+The parser puts `context(...)` entries first in `FunDecl.params` and counts them (`contextCount`,
+also on `FunSym`), so bodies and lowering treat them as ordinary parameters.
+[ProviderResolver](../compiler/sema/SemaProviders.kit) finds `using` locals and properties and fills
+`contextArgs` on the call, which lowering reads through `allArgs()`. `Overload` separates context
+types for ranking. Identity: `SemaMembers.sigKey` in source, `IrSignature.context` and the
+`contextParams` masks in KIR and images, mirrored by `signature_suffix` in
+[type.cpp](../src/ir/type.cpp). Tests: `tests/language/ContextParamsTest.kit` and
+`tests/diagnostics/ContextParamsDiagnosticsTest.kit`.
+
 ## Checking bodies and expressions
 
 [BodyChecker](../compiler/sema/SemaBody.kit) enters a fresh [FnState](../compiler/sema/SemaFlow.kit)

@@ -239,6 +239,14 @@ class IncDecExpr(
     val target: Expr
 ) : Expr
 
+private fun withContext(context: ArrayList<Expr>?, args: ArrayList<Expr>): ArrayList<Expr> {
+    if (context == null) return args
+    val out = ArrayList<Expr>()
+    out.addAll(context)
+    out.addAll(args)
+    return out
+}
+
 class CallExpr(
     val loc: SourceLoc,
     val callee: Symbol,
@@ -252,6 +260,9 @@ class CallExpr(
     // Explicit fields in argument order, then applicable defaults in declaration order.
     var packedArgFields: ArrayList<Int>? = null
     var trailingLambda = false  // the last argument is a `{ ... }` written after the `(...)`
+    // The providers the checker chose for the callee's context parameters, which come before `args`.
+    var contextArgs: ArrayList<Expr>? = null
+    fun allArgs(): ArrayList<Expr> = withContext(contextArgs, args)
 
     // The built-in this call is, or `Builtin.None`.
     fun builtinKind(): Builtin {
@@ -351,6 +362,8 @@ class MemberCallExpr(
     // The receiver was checked before this call was made (an operator).
     var receiverChecked = false
     var trailingLambda = false
+    var contextArgs: ArrayList<Expr>? = null  // see `CallExpr.contextArgs`
+    fun allArgs(): ArrayList<Expr> = withContext(contextArgs, args)
 
     // The built-in this call is, or `Builtin.None`.
     fun builtinKind(): Builtin {
@@ -581,6 +594,7 @@ class VarDeclStmt(
 ) : Stmt {
     var sym: VarSym? = null
     var isRef = false  // `ref var p = place`
+    var isUsing = false  // `using val`: provides context arguments
     var startLoc: SourceLoc = loc  // the `ref`, `val` or `var`; `loc` is the name
 }
 
@@ -661,6 +675,8 @@ class FunDecl(
     var sym: FunSym? = null
     var isOperator = false
     var isTest = false
+    // How many of the leading `params` were written in `context(...)`.
+    var contextCount = 0
     // The accessor of a property (`get$x`, `set$x`), made by the parser: implicit `override`.
     var isAccessor = false
     // `constructor fun name(...)`: a function of the class or struct without `this`, which builds it with an object
@@ -708,6 +724,7 @@ class CtorParam(
     var offset = -1  // `@FieldOffset(n)` on a struct field
     var bitOffset = -1
     var defaultValue: Expr? = null
+    var isUsing = false
     var startLoc: SourceLoc = loc
 }
 
@@ -720,6 +737,7 @@ class PropertyDecl(
     val init: Expr?   // null: `lateinit`, computed or (in a trait) abstract
 ) {
     var isLateinit = false
+    var isUsing = false
     // `get() = ...` and `set(v) { ... }`: the accessor methods `get$name` and `set$name`, which the parser also
     // lists as methods of the class. A property of a trait without an initializer, `lateinit` or `get()` is abstract;
     // its accessors have no body.

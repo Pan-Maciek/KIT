@@ -273,6 +273,7 @@ struct Function {
   BindingKind binding_kind = BindingKind::None;
   bool is_extern() const { return binding_kind != BindingKind::None; }
   bool fallible = false;       // may return an error value instead of `ret` (ret.err); called only with a `.try` call
+  uint32_t context_params = 0;  // bit i: parameter i is a context parameter (marked in signatures)
   // Generics (docs/internals/ir.md "Generics"): every type parameter visible in the
   // function. The first num_this_tparams are the type parameters of the
   // receiver's class (`fun Box.get<this T>(%this: ref<Box<T>>)`): their
@@ -412,6 +413,7 @@ struct VMethodInfo {
   // (in a table entry: the table's) class's own, and they keep the names of the declaration.
   std::vector<TypeParam> type_params = {};
   bool fallible = false;  // the slot and every implementation of it are fallible (Function::fallible)
+  uint32_t context_params = 0;  // bit i: `params[i]` is a context parameter
   // Interface slots only (set by the linker): the selector's color, the same on every class that implements the
   // interface and different from that of any other interface slot such a class implements (a class's dispatch
   // table, MethodTable::dispatch_ids, is indexed by it). kNoColor: uncolored (see link_dispatch).

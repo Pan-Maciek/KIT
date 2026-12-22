@@ -439,6 +439,9 @@ class IrMemberRef(val owner: IrQualName, val member: String) {
 class IrSignature {
     val parts: ArrayList<IrType>
 
+    // Bit `i`: part `i` is a context parameter.
+    var context = 0u
+
     constructor fun new(parts: ArrayList<IrType>): IrSignature =
         IrSignature { parts }
 
@@ -453,6 +456,7 @@ class IrSignature {
         sb.append("[")
         for (i in 0..<parts.size()) {
             if (i > 0) sb.append(", ")
+            if (i < 32 && (context and (1u shl i)) != 0u) sb.append("context ")
             sb.append(parts[i].render())
         }
         sb.append("]")

@@ -4,7 +4,17 @@
 import kit.collection.*
 import kit.core.*
 
-class Overload(val fn: FunSym, val params: ArrayList<SemType>, val owner: ClassSym?)
+// `all`: every parameter type; `context` ones come first and take no written argument.
+class Overload(val fn: FunSym, all: ArrayList<SemType>, val owner: ClassSym?) {
+    val params: ArrayList<SemType> = typeRange(all, fn.contextCount, all.size())
+    val context: ArrayList<SemType> = typeRange(all, 0, fn.contextCount)
+}
+
+private fun typeRange(types: ArrayList<SemType>, from: Int, end: Int): ArrayList<SemType> {
+    val out = ArrayList<SemType>()
+    for (i in from..<end) out.add(types[i])
+    return out
+}
 
 // Member lookup over a class and its supertypes, overload sets, and the
 // signature keys that decide whether two parameter lists are the same.
@@ -87,9 +97,22 @@ class MemberLookup(private val prog: Program, private val instantiation: Instant
 
     // A parameter list as it appears in symbol names; equal keys conflict.
     // `own`: the function's type parameters (others are its class's).
-    internal fun sigKey(types: ArrayList<SemType>, own: ArrayList<TypeParamSym>): String {
+    // The first `context` types are context parameters, whose order a caller cannot see.
+    internal fun sigKey(types: ArrayList<SemType>, own: ArrayList<TypeParamSym>, context: Int): String {
         val sb = StringBuilder()
-        for (i in 0..<types.size()) {
+        val contextKeys = ArrayList<String>()
+        for (i in 0..<context) {
+            val one = StringBuilder()
+            appendSig(one, types[i], own)
+            contextKeys.add(one.toString())
+        }
+        contextKeys.sortWith { a, b -> a.compareTo(b) }
+        // `$$` cannot come from a type, so context parameters never look like ordinary ones.
+        for (k in contextKeys) {
+            sb.append("\$\$")
+            sb.append(k)
+        }
+        for (i in context..<types.size()) {
             if (i > 0) sb.append("\$")
             appendSig(sb, types[i], own)
         }
@@ -218,7 +241,7 @@ class MemberLookup(private val prog: Program, private val instantiation: Instant
         for (m in c.methods) {
             if (m.name != name) continue
             val types = paramTypes(m)
-            val key = sigKey(types, m.ownTypeParams)
+            val key = sigKey(types, m.ownTypeParams, m.contextCount)
             if (key !in seen) out.add(Overload(m, types, c))
             keys.add(key)
         }
@@ -228,7 +251,7 @@ class MemberLookup(private val prog: Program, private val instantiation: Instant
             if (g.name != name) continue
             val types = ArrayList<SemType>()
             for (p in g.params) types.add(if (def != null && c !== def) instantiation.substFor(c, p.type, p.loc) else p.type)
-            val key = sigKey(types, g.ownTypeParams)
+            val key = sigKey(types, g.ownTypeParams, g.contextCount)
             if (key !in seen) out.add(Overload(g, types, c))
             keys.add(key)
         }

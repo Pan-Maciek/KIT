@@ -70,7 +70,7 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
             is MemberMethod -> {
                 var r = rIn
                 var argsMut = false
-                for (a in mc.args) if (a.mutates) argsMut = true
+                for (a in mc.allArgs()) if (a.mutates) argsMut = true
                 if (argsMut && out.isVar(r) && !mc.receiver.type.isStruct()) {
                     val tmp = out.temp(mc.receiver.type)
                     out.eMov(tmp, r)
@@ -78,7 +78,7 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
                 }
                 val regs = ArrayList<String>()
                 regs.add(r)
-                val aRegs = lowerer.lowerArgs(mc.args, t.fn)
+                val aRegs = lowerer.lowerArgs(mc.allArgs(), t.fn)
                 regs.addAll(aRegs)
                 lowerer.calls.emitMethodCall(t.dispatchOwner, t.fn, dst, regs)
             }

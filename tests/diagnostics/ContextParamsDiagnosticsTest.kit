@@ -1,0 +1,51 @@
+// kit:ignore-diagnostics
+// `context(...)` parameters and `using val`.
+
+import kit.core.*
+import kit.test.*
+
+private fun program(rest: String): String = "class A\nclass B\n$rest\nfun main(): Int = 0\n"
+
+private fun ctxRejects(rest: String, part: String) {
+    assertRejects(program(rest), part)
+}
+
+@Test
+fun contextCallErrors() {
+    ctxRejects("context(a: A) fun f() {}\nfun g() { f() }", "no context value of type A for 'a' of 'f'")
+    ctxRejects("context(a: A) fun f() {}\nfun g() { using val a = A()\n f(a) }", "too many arguments for 'f'")
+    ctxRejects(
+        "context(a: A) fun f(x: Int) {}\ncontext(b: B) fun f(x: Int) {}\n" +
+            "fun g() { using val a = A()\n using val b = B()\n f(1) }",
+        "call of 'f' is ambiguous between: f(Int) with context A, f(Int) with context B"
+    )
+    ctxRejects("context(a: A) fun f() {}\nfun g() { val a = A()\n f() }", "no context value of type A")
+    ctxRejects(
+        "class H(using val a: A)\ncontext(a: A) fun f() {}\nfun g(h: H) { f() }",
+        "no context value of type A"
+    )
+}
+
+@Test
+fun providerErrors() {
+    ctxRejects("fun g() { using val a = A()\n using val b = A() }", "this scope already provides A")
+    ctxRejects("class H(using val a: A, using val b: A)", "'a' already provides A in 'H'")
+    ctxRejects("class H { using val a = A() }", "a 'using' property needs a type")
+    ctxRejects("using val top = A()", "'using' is not supported on top-level properties")
+    ctxRejects("fun g() { using var a = A() }", "'using var' is not supported")
+}
+
+@Test
+fun contextDeclarationErrors() {
+    ctxRejects("context(a: A, b: A) fun f() {}", "two context parameters of type A")
+    ctxRejects("context(t: T) fun <T> f() {}", "cannot use a type parameter of its function")
+    ctxRejects("context() fun f() {}", "needs at least one parameter")
+    ctxRejects("context(a: A) class C", "'context' is only allowed on a function")
+    ctxRejects("class K { context(a: A) operator fun get(i: Int): Int = i }", "cannot have context parameters")
+    ctxRejects("context(a: A) external fun f(x: Int)", "cannot have context parameters")
+    ctxRejects("context(a: A, b: B) fun f() {}\ncontext(b: B, a: A) fun f() {}", "conflicting overloads")
+    ctxRejects(
+        "trait T { context(a: A) fun f() }\nclass C : T { override fun f() {} }",
+        "must take the same context parameters as 'T.f'"
+    )
+}

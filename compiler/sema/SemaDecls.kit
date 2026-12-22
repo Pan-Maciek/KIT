@@ -272,11 +272,12 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         val set = checker.topLevel.overloads.getOrCreate(fdSym)
         if (overloaded) {
             if (simpleNameOf(fd.name) == "main") checker.error(fd.loc, "conflicting overloads: 'main' cannot be overloaded")
-            val key = checker.members.sigKey(checker.members.paramTypes(fn), fn.ownTypeParams)
+            val key = checker.members.sigKey(checker.members.paramTypes(fn), fn.ownTypeParams, fn.contextCount)
             for (other in set) {
                 // Overloads are in one module; `collectNames` reports the others.
                 if (prog.moduleOf(other.fileId) != prog.moduleOf(fn.fileId)) return
-                if (checker.members.sigKey(checker.members.paramTypes(other), other.ownTypeParams) == key) {
+                if (checker.members.sigKey(checker.members.paramTypes(other), other.ownTypeParams,
+                    other.contextCount) == key) {
                     checker.error(fd.loc,
                         "conflicting overloads: function '${fd.name}' is already declared with these " +
                         "parameter types")
@@ -328,6 +329,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             fn.thisVar = checker.newVar("this", owner.type, true, decl.loc)
             fn.typeEnv = owner.typeEnv
         }
+        fn.contextCount = decl.contextCount
         for (p in decl.params) {
             // TODO: remove once by-reference parameters are checked and lowered.
             val refLoc = p.refLoc
@@ -357,6 +359,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             }
             fn.params.add(param)
         }
+        if (decl.contextCount > 0) checkContextParams(decl, fn)
         val rt = decl.retType
         if (rt != null) {
             fn.ret = checker.typeRes.resolveType(rt)
@@ -387,6 +390,44 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         if (decl.isExternal || decl.isAbstract || inst) fn.state = CheckState.Done
         if (!inst) prog.funs.add(fn)
         return fn
+    }
+
+    private fun checkContextParams(decl: FunDecl, fn: FunSym) {
+        val what = if (decl.isOperator) "an 'operator fun'" else if (decl.isExternal) "an 'external' function"
+                   else if (decl.isConstructor) "a 'constructor fun'"
+                   else if (fn.owner == null && simpleNameOf(decl.name) == "main") "'main'" else null
+        if (what != null) checker.error(decl.loc, "$what cannot have context parameters")
+        // The image records them in a 32-bit mask, whose first bit a method gives to `this`.
+        if (decl.contextCount > 31) checker.error(decl.loc, "a function can have at most 31 context parameters")
+        val own = HashSet<Symbol>()
+        for (tp in decl.typeParams) own.add(SymbolTable.intern(tp.name))
+        val inference = GenericTypeInference(checker)
+        for (i in 0..<decl.contextCount) {
+            val p = decl.params[i]
+            val param = fn.params[i]
+            param.isProvider = true
+            if (inference.typeNodeUsesParams(p.typeNode, own)) {
+                checker.error(p.typeNode.loc, "a context parameter cannot use a type parameter of its function")
+                continue
+            }
+            for (j in 0..<i) if (!param.type.isError() && fn.params[j].type === param.type) {
+                checker.error(p.loc, "two context parameters of type ${param.type.name()}")
+                break
+            }
+        }
+    }
+
+    // Two `using` properties of one class that provide the same type.
+    private fun checkProviderProps(c: ClassSym) {
+        for (i in 0..<c.props.size()) {
+            val p = c.props[i]
+            val t = p.type ?: continue
+            if (!p.isProvider) continue
+            for (j in 0..<i) if (c.props[j].isProvider && c.props[j].type === t) {
+                checker.error(p.loc, "'${c.props[j].name}' already provides ${t.name()} in '${c.prettyName()}'")
+                break
+            }
+        }
     }
 
     private fun addProp(
@@ -552,9 +593,14 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 if (param.name in pnames) checker.error(param.loc, "conflicting declarations: parameter " +
                     "'${param.name}' is already declared")
                 else pnames.add(param.name)
-                if (ctor != null) ctor.params.add(checker.newVar(param.name, t, true, param.loc))
+                if (ctor != null) {
+                    val v = checker.newVar(param.name, t, true, param.loc)
+                    v.isProvider = param.isUsing
+                    ctor.params.add(v)
+                }
                 if (param.kind != CtorParamKind.Plain) {
-                    addProp(c, param.name, t, param.kind == CtorParamKind.Val, param.visibility, param.loc, null)
+                    val prop = addProp(c, param.name, t, param.kind == CtorParamKind.Val, param.visibility, param.loc, null)
+                    prop.isProvider = param.isUsing
                 }
             }
         }
@@ -590,6 +636,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                     }
                 }
                 val ps = addProp(c, pd.name, t, pd.isVal, pd.visibility, pd.loc, pd)
+                ps.isProvider = pd.isUsing
+                if (pd.isUsing && pd.typeNode == null) checker.error(pd.loc, "a 'using' property needs a type")
                 val storedHere = pd.init != null || pd.isLateinit
                 if (c.isInterface && storedHere) {
                     ps.isTraitField = true
@@ -615,7 +663,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                     if (mdSym !in c.genericMethods) c.genericMethods[mdSym] = md
                     if (!inst) {
                         val def = checker.instantiation.declareGenericDef(md, c)
-                        if (declaredSigs.add("${md.name}(${checker.members.sigKey(checker.members.paramTypes(def), def.ownTypeParams)}")) {
+                        if (declaredSigs.add("${md.name}(${checker.members.sigKey(checker.members.paramTypes(def), def.ownTypeParams,
+                            def.contextCount)}")) {
                             c.genericDefs.add(def)
                             if (virtual) c.virtualGenerics.add(def)
                         } else duplicateMethod(md, c)
@@ -627,7 +676,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 if (fn.name == "init") checker.error(md.loc,
                     "a method cannot be named 'init' in kit (the name is used by the constructor)")
                 // Substitution may make an instance's overloads equal; calls report that.
-                if (!declaredSigs.add("${fn.name}(${checker.members.sigKey(checker.members.paramTypes(fn), fn.ownTypeParams)}") && !inst) {
+                if (!declaredSigs.add("${fn.name}(${checker.members.sigKey(checker.members.paramTypes(fn), fn.ownTypeParams,
+                    fn.contextCount)}") && !inst) {
                     duplicateMethod(md, c)
                 } else {
                     c.methods.add(fn)
@@ -637,6 +687,7 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             }
         }
         // The accessors of the properties that are not stored by their own class.
+        checkProviderProps(c)
         for (m in decl.members) {
             val pd = (m as? PropertyMember ?: continue).prop
             val ps = c.propNamed(pd.name)
@@ -753,7 +804,8 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             checker.error(rtn.loc, "a constructor function of '${c.prettyName()}' returns '${c.prettyName()}', " +
                 "'${c.prettyName()}?' or 'E!${c.prettyName()}', not ${rt.name()}")
         }
-        if (!declaredSigs.add("constructor ${fn.name}(${checker.members.sigKey(checker.members.paramTypes(fn), fn.ownTypeParams)}") && !inst) {
+        if (!declaredSigs.add("constructor ${fn.name}(${checker.members.sigKey(checker.members.paramTypes(fn), fn.ownTypeParams,
+                    fn.contextCount)}") && !inst) {
             checker.error(md.loc, "conflicting overloads: constructor function '${md.name}' is already declared in " +
                 "'${c.prettyName()}' with these parameter types")
             return

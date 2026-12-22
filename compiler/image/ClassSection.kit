@@ -25,6 +25,7 @@ internal fun imageClass(c: IrClass): ImgClass {
         val method = ImgVMethod(v.name, v.impl?.render() ?: "", v.ret, v.params,
             v.meta, v.typeParams, v.fallible)
         method.scopedParams = v.scopedParams
+        method.contextParams = v.contextParams
         methods.add(method)
     }
     val impls = ArrayList<ImgIfaceImpl>()
@@ -75,8 +76,10 @@ internal fun writeClass(sink: ByteSink, tables: Tables, c: ImgClass) {
         writeMeta(sink, tables, v.meta)
         var flags = encodeMethodFlags(v.fallible)
         if (v.scopedParams != 0u) flags = flags or MethodFlags.ScopedParams
+        if (v.contextParams != 0u) flags = flags or MethodFlags.ContextParams
         sink.u8(flags.code())
         if (v.scopedParams != 0u) sink.u32(v.scopedParams)
+        if (v.contextParams != 0u) sink.u32(v.contextParams)
     }
 
 

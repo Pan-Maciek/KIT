@@ -334,7 +334,7 @@ class Reachability(val prog: Program) {
             is MemberClosureInvoke, is MemberBuiltin -> true
         }
         if (hasReceiver) walk(e.receiver)
-        for (a in e.args) walk(a)
+        for (a in e.allArgs()) walk(a)
     }
 
     private fun walk(e: Expr) {
@@ -387,7 +387,7 @@ class Reachability(val prog: Program) {
                     return
                 }
                 if (t != null) markCallTarget(t, e)
-                for (a in e.args) walk(a)
+                for (a in e.allArgs()) walk(a)
             }
             is LambdaExpr -> {
                 for (p in e.paramSyms) mark(p.type)

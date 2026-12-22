@@ -157,6 +157,11 @@ class StmtChecker(val body: BodyChecker) {
             else sym.isRef = true
         }
         v.sym = sym
+        if (v.isUsing && !varType.isError()) {
+            sym.isProvider = true
+            if (scopes.scopeProvides(varType))
+                checker.error(v.loc, "this scope already provides ${varType.name()}")
+        }
         scopes.declareLocal(sym)
         if (!sym.boxed && varType.nullable && !t.nullable && (t.isRef() || t.isPrimitiveKind() || t.isParam() ||
             t.isStruct())) scopes.fnState().facts[sym] = tc.nonNull(varType)

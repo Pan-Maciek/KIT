@@ -196,7 +196,7 @@ class MemberCallChecker(val body: BodyChecker) {
                 val tpl = gmOwner.genericMethods[sym]!!
                 body.names.checkMemberAccess(gmOwner, tpl.visibility, tpl.name, m.nameLoc)
                 val pnodes = ArrayList<TypeNode>()
-                for (p in tpl.params) pnodes.add(p.typeNode)
+                ordinaryParamTypes(tpl, pnodes)
                 val expHint = if (m.safe) null else expected
                 val tr = body.genericCall.resolveOrInferTypeArgs(body, tpl.name, m.nameLoc, tpl.typeParams, pnodes,
                     tpl.retType, null, m.typeArgs, m.args, expHint, gmOwner.typeEnv, null)

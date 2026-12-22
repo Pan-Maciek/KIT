@@ -12,6 +12,9 @@ internal fun funAllTypeParams(fn: FunSym?): ArrayList<TypeParamSym> {
     return out
 }
 
+// A mask of the `count` (at most 31) lowest bits.
+internal fun lowBits(count: Int): UInt = (1u shl count) - 1u
+
 // A direct function signature includes the receiver; a virtual declaration
 // signature excludes it.
 private fun openIrFunctionSignature(fn: FunSym, direct: Boolean): IrSignature {
@@ -23,8 +26,11 @@ private fun openIrFunctionSignature(fn: FunSym, direct: Boolean): IrSignature {
             parts.add(if (tv.type.isStruct()) byrefIr(tv.type) else irTypeOf(tv.type))
         }
     }
+    val receiver = parts.size()
     for (p in d.params) parts.add(irTypeOf(p.type))
-    return IrSignature(parts)
+    val sig = IrSignature(parts)
+    if (d.contextCount > 0) sig.context = lowBits(d.contextCount) shl receiver
+    return sig
 }
 
 // The stable KIR reference to the open definition selected for `fn`.

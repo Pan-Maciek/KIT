@@ -11,7 +11,7 @@ private val kMaxDepth = 256
 
 // Soft keywords that can start a top-level declaration.
 internal fun isSoftDeclWord(s: String): Boolean = when (s) {
-    "struct", "trait", "type", "error", "private", "internal", "sealed", "enum", "operator", "external", "scoped" -> true
+    "struct", "trait", "type", "error", "private", "internal", "sealed", "enum", "operator", "external", "scoped", "context" -> true
     else -> false
 }
 

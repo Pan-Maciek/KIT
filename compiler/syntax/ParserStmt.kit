@@ -63,6 +63,20 @@ class StmtParser(private val parser: Parser) {
         if (k == Tk.KwVal || k == Tk.KwVar) {
             return if (c.peek(1).kind == Tk.LParen) parseDestructure() else parseVarDecl()
         }
+        if (k == Tk.Ident && c.curText() == "using" && c.peek(1).kind == Tk.KwVar && !c.peek(1).nlBefore) {
+            c.fail("'using var' is not supported: use 'using val'")
+            c.advance()
+        }
+        // `using val x = e`: `x` also provides context arguments.
+        if (startsUsingVal(c, 0) && !c.peek(1).nlBefore) {
+            val usingLoc = c.curLoc()
+            c.advance()
+            if (c.peek(1).kind == Tk.LParen) c.fail("'using' cannot destructure")
+            val v = parseVarDecl()
+            v.isUsing = true
+            v.startLoc = usingLoc
+            return v
+        }
         // `ref var p = place`: a reference to a struct where it is stored.
         if (k == Tk.Ident && c.curText() == "ref" && !c.peek(1).nlBefore &&
             (c.peek(1).kind == Tk.KwVar || c.peek(1).kind == Tk.KwVal)) {

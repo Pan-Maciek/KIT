@@ -388,7 +388,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                 if (declaredSame(c, ivs.decl) != null) continue
                 val defaults = inheritedDefaults(c, ivs.decl)
                 if (defaults.size() < 2 || !seen.add(checker.members.sigKey(checker.members.paramTypes(ivs.decl),
-                    ivs.decl.ownTypeParams) + ivs.decl.name)) {
+                    ivs.decl.ownTypeParams, ivs.decl.contextCount) + ivs.decl.name)) {
                     continue
                 }
                 val from = StringBuilder()
@@ -601,7 +601,12 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         fn.slotName = d.slotName
         fn.thisVar = checker.newVar("this", c.type, true, c.decl.loc)
         fn.typeEnv = c.typeEnv
-        for (a in d.params) fn.params.add(checker.newVar(a.name, a.type, true, a.loc))
+        fn.contextCount = d.contextCount
+        for (a in d.params) {
+            val param = checker.newVar(a.name, a.type, true, a.loc)
+            param.isProvider = a.isProvider
+            fn.params.add(param)
+        }
         fn.ret = d.ret
         fn.state = CheckState.Done
         if (c.isInstance()) {  // a call of the definition's

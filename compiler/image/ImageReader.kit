@@ -27,6 +27,7 @@ class ImgVMethod(
     val fallible: Boolean
 ) {
     var scopedParams = 0u  // see `IrFunction.scopedParams`
+    var contextParams = 0u
 }
 
 
@@ -148,6 +149,7 @@ class ImageFunction<B>(
     // The `HasRegions` flag of an image: the function has a Regions slot.
     var hasRegions: Boolean = false
     var scopedParams = 0u  // see `IrFunction.scopedParams`
+    var contextParams = 0u
     fun binding(): String = if (bindingName.isEmpty()) name else bindingName
 }
 
@@ -643,6 +645,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                 val vmFlags = methodFlagsOf(rawVmFlags)
                 val method = ImgVMethod(vn, impl, ret, params, vm, own, vmFlags.has(MethodFlags.Fallible))
                 if (vmFlags.has(MethodFlags.ScopedParams)) method.scopedParams = r.u32()
+                if (vmFlags.has(MethodFlags.ContextParams)) method.contextParams = r.u32()
                 vdecls.add(method)
             }
             val iiCount = r.count(12, "iface impl")
@@ -754,6 +757,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
             val bindingKind = decodeBindingKind(fnFlags)
             val fallible = fnFlags.has(FunctionBindingFlags.Fallible)
             val scopedParams = if (fnFlags.has(FunctionBindingFlags.ScopedParams)) r.u32() else 0u
+            val contextParams = if (fnFlags.has(FunctionBindingFlags.ContextParams)) r.u32() else 0u
             val numThisTparams = r.u16()
             val tps = readTypeParams(r, numThisTparams)
             val captures = readTypeList(r)
@@ -862,6 +866,7 @@ private class ImgLoader(val bytes: ReadOnlyArray<UByte>) {
                 calls, members, fnGlobals, typeOps, consts, switches, handlers, blocks, sources
             )
             fn.scopedParams = scopedParams
+            fn.contextParams = contextParams
             fn.hasRegions = hasRegions
             out.add(fn)
         }

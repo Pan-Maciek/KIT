@@ -211,6 +211,15 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
                 typeArgs.size() < requiredOwnTypeArgs(o.fn.ownTypeParams))) continue
             cands.add(o)
         }
+        // Those whose context is provided; if none is, a candidate's own error says what is missing.
+        if (cands.size() > 1) {
+            val provided = ArrayList<Overload>()
+            for (o in cands) if (body.providers.provides(o.context)) provided.add(o)
+            if (!provided.isEmpty() && provided.size() < cands.size()) {
+                cands.clear()
+                cands.addAll(provided)
+            }
+        }
         if (cands.isEmpty()) {
             for (a in args) body.checkExpr(a)
             val po = protectedOwner
@@ -245,7 +254,9 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
         val best = ArrayList<Overload>()
         for (a in ok) {
             var beats = true
-            for (b in ok) if (a !== b && (!overloads.fits(a, b) || overloads.fits(b, a))) beats = false
+            // Among equally specific ones, the one with more context wins.
+            for (b in ok) if (a !== b && (!overloads.fits(a, b) ||
+                (overloads.fits(b, a) && a.context.size() <= b.context.size()))) beats = false
             if (beats) best.add(a)
         }
         if (best.size() != 1) {
@@ -271,7 +282,7 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
     ): ChosenOverload? {
         val tpl = o.fn.decl!!
         val pnodes = ArrayList<TypeNode>()
-        for (p in tpl.params) pnodes.add(p.typeNode)
+        ordinaryParamTypes(tpl, pnodes)
         val owner = o.owner
         val env: HashMap<Symbol, SemType>? = if (owner != null) owner.typeEnv else null
         val tr = resolveOrInferTypeArgs(body, tpl.name, loc, tpl.typeParams, pnodes, tpl.retType, null, typeArgs, args,
@@ -280,8 +291,13 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
         val fn = checker.instantiation.instantiateFun(tpl, owner, targs, loc) ?: return null
         if (done == null) return (fn, tr.argsChecked)
         if (!tr.argsChecked) {
-            for (i in 0..<args.size()) if (!done[i]) body.checkExpr(args[i], fn.params[i].type)
+            for (i in 0..<args.size()) if (!done[i]) body.checkExpr(args[i], fn.params[i + fn.contextCount].type)
         }
         return (fn, true)
     }
+}
+
+// The declared types of `decl`'s parameters that take written arguments.
+internal fun ordinaryParamTypes(decl: FunDecl, out: ArrayList<TypeNode>) {
+    for (i in decl.contextCount..<decl.params.size()) out.add(decl.params[i].typeNode)
 }

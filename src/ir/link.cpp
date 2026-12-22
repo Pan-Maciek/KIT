@@ -263,7 +263,7 @@ std::expected<void, std::string> link_dispatch(Module& m, uint32_t* at_class) {
       vm.decl_sig = vm.sig();
       // Equal open signatures of different interfaces are not one: `#0` names each interface's own parameter.
       for (const VMethodInfo& have : c.vtable)
-        if (have.name == vm.name && signature_suffix(have.params) == vm.decl_sig)
+        if (have.name == vm.name && have.sig() == vm.decl_sig)
           return fail(owner, std::format("interface '{}' declares method '{}{}' twice", c.name, vm.name, vm.decl_sig));
       c.vtable.push_back(std::move(vm));
     }

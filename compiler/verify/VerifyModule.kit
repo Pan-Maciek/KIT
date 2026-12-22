@@ -540,6 +540,9 @@ private fun verifyVMethodImpl(
     if ((slot.scopedParams and fn.scopedParams.inv()) != 0u) {
         vc.error("$label implementation '${fn.name}' must take as 'scoped' what the slot does")
     }
+    if (slot.contextParams != fn.contextParams) {
+        vc.error("$label implementation '${fn.name}' differs from the slot in its context parameters")
+    }
     if (fn.fallible != fallible) {
         vc.error(
             "$label implementation '${fn.name}' is ${if (fn.fallible) "" else "not "}fallible, unlike the slot"
@@ -813,6 +816,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
         if (!vm.impl.isEmpty()) {
             val view = ImageMethodView(vm.params, vm.ret, vm.typeParams)
             view.scopedParams = vm.scopedParams
+            view.contextParams = vm.contextParams
             verifyVMethodImpl(vc, ci, what, view, vm.impl, vc.resolveFn(vm.impl), vm.fallible, null)
         }
         vc.ctx = c.typeParams
@@ -866,6 +870,7 @@ private fun verifyClass(vc: VerifyContext, ci: Int) {
                     view = ImageMethodView(params, none, slot.typeParams)
                 }
                 view.scopedParams = slot.scopedParams
+                view.contextParams = slot.contextParams
                 vc.ctx = vmethodScope(c.typeParams, view.typeParams)
                 verifyVMethodImpl(
                     vc, ci, label, view, ii.impls[j], fnIdx, slot.fallible,

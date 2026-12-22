@@ -74,7 +74,7 @@ private fun findImgClass(img: ImgImage, name: String): ImgClass? {
 
 private fun findVMethodScope(img: ImgImage, cls: ImgClass, method: String, sig: String): ArrayList<IrTypeParam>? {
     for (vd in cls.vdecls) {
-        if (vd.name == method && irSignatureSuffix(vd.params) == sig) {
+        if (vd.name == method && irSignatureSuffix(vd.params, vd.contextParams shr 1) == sig) {
             return vmethodScope(cls.typeParams, vd.typeParams)
         }
     }
@@ -489,6 +489,7 @@ fun printImageWithEffects(img: ImgImage, opts: ImagePrintOptions, effects: ReadO
         sig.append("$prefix${fn.name}${renderIrTypeParams(fn.typeParams)}(")
         for (i in 0..<fn.numParams) {
             if (i > 0) sig.append(", ")
+            if (i < 32 && (fn.contextParams and (1u shl i)) != 0u) sig.append("context ")
             sig.append("%${fn.regs[i].name}: ${nameSigParams(fn.regs[i].type.render(), fn.typeParams)}")
         }
         sig.append(')')

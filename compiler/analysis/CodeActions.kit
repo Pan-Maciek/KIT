@@ -120,7 +120,12 @@ internal fun traitMemberStub(t: ClassSym, fn: FunSym): String {
         return "$kind $name: ${type.name()} = panic(\"TODO\")"
     }
     val params = ArrayList<String>()
-    for (v in fn.params) params.add("${v.name}: ${v.type.name()}")
+    val context = ArrayList<String>()
+    for (i in 0..<fn.params.size()) {
+        val v = fn.params[i]
+        val written = "${v.name}: ${v.type.name()}"
+        if (i < fn.contextCount) context.add(written) else params.add(written)
+    }
     val parts = ArrayList<String>()
     for (p in fn.ownTypeParams) {
         val bound = p.bound
@@ -133,7 +138,8 @@ internal fun traitMemberStub(t: ClassSym, fn: FunSym): String {
     val errors = if (sig == null) "" else (sig.declared?.name() ?: "") + "!"
     val op = if (decl.isOperator) "operator " else ""
     val name = if (fn.name == "__equals") "equals" else fn.name
-    return "override ${op}fun $generic$name(${joinToString(params, ", ")}): $errors$type { panic(\"TODO\") }"
+    val head = if (context.isEmpty()) "" else "context(${joinToString(context, ", ")})\n    "
+    return "${head}override ${op}fun $generic$name(${joinToString(params, ", ")}): $errors$type { panic(\"TODO\") }"
 }
 
 private fun stubEdit(src: SourceText, stub: TraitStub): SpanEdit {

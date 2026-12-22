@@ -302,8 +302,10 @@ class FnLowerer {
         if (tv != null && !fn.isCtor) {
             vars[tv] = out.addParam("this", if (tv.type.isStruct()) byrefIr(tv.type) else irTypeOf(tv.type))
         }
-        for (p in fn.params) {
+        for (i in 0..<fn.params.size()) {
+            val p = fn.params[i]
             if (p.isScopedParam) out.markScopedParam()
+            if (i < fn.contextCount) out.markContextParam()
             vars[p] = out.addParam(p.name, irTypeOf(p.type))
         }
         out.beginEntry()

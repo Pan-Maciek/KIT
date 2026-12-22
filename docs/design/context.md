@@ -1,6 +1,7 @@
 # Context parameters and region inference
 
-Status: design draft, not implemented. Examples are illustrative.
+Status: lexical providers are implemented; region inference is a design draft. Examples are
+illustrative.
 
 Prefer inferred allocation requirements. The rules below propose how to make that inference
 predictable. See [lifetimes](lifetimes.md), [allocators](allocators.md) and the
@@ -52,47 +53,16 @@ ambiguous.
 
 ## Lexical providers
 
-Declare ordinary context requirements explicitly. Only allocation requirements get the special
-inference above. A context parameter has a name inside the callee and supplies calls in its body. It
-adds no implicit receiver or imports.
+Implemented: `context(name: Type)` parameters and `using val` providers. See the
+[language reference](../language/reference.md#context-parameters) for the rules and the
+[assembler](assembler.md) for a consumer. Region inference above builds on them and is not started.
 
-```kotlin
-context(asm: Assembler)
-inline fun ifZero(reg: Gp64, body: () -> Unit) {
-    val done = label()
-    test(reg, reg)
-    jne(done)
-    body()
-    bind(done)
-}
+Not supported yet: context in function types, constructors with context, context types that use the
+function's type parameters, `using var`, and writing a context argument at a call.
 
-scoped class Emitter(private using val asm: Assembler) {
-    fun emit() {
-        ifZero(rax) { mov(rbx, rcx) }
-    }
-}
-```
-
-A local `using val asm = Assembler(output)` supplies the enclosing block from its declaration onward.
-A `private using val` field on a class or struct supplies instance methods through the receiver.
-Ordinary field lifetime rules still apply. Provisionally allow `using var` with the same checks on
-every assignment. Read its current value at each call. Reassignment cannot redirect an argument that
-was already passed. The region capability stays controlled by `scope`.
-
-Resolve by exact static type initially. Reject duplicate providers of one type in a single scope. The
-closest lexical provider wins, so a local shadows a field. Check lifetime safety on the chosen binding,
-without silently falling back to an outer one.
-
-1. Check ordinary arguments and discard candidates missing any context.
-2. Keep the best candidates under ordinary overload specificity.
-3. Among equally specific candidates prefer the most context parameters. Count distinct required
-   types and reject duplicate requirements.
-4. Diagnose a remaining tie with both signatures and provider locations. For example, overloads that
-   require only an assembler or only a logger tie if both are available. An equally specific overload
-   that requires both wins over either, and a context-free overload works when neither is available.
-
-Include context types in overload identity and module signatures. Show the chosen arguments in
-queries and optional editor hints. See the [assembler](assembler.md) for a consumer.
+A `private using val` field of one scoped class that holds another is subject to the
+[arena link rules](../language/reference.md#arenas), so an `Emitter(using val asm: Assembler)` has to
+be constructed in the same arena block as its assembler.
 
 ## Deferred
 

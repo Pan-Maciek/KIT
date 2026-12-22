@@ -478,9 +478,10 @@ class Loader {
         vm.type_params = read_type_params(r);
         vm.meta = read_meta(r);
         const uint8_t vm_flags = r.u8();
-        if (vm_flags & ~3u) corrupt(std::format("class '{}': invalid virtual method flags", c.name));
+        if (vm_flags & ~7u) corrupt(std::format("class '{}': invalid virtual method flags", c.name));
         vm.fallible = (vm_flags & 1u) != 0;
         if (vm_flags & 2u) r.u32();  // the `scoped` parameters matter to the Kit verifier only
+        if (vm_flags & 4u) vm.context_params = r.u32() >> 1;  // bit 0 is the receiver, which `params` leaves out
       }
       c.iface_impls.resize(r.count(12, "iface impl"));
       for (IfaceImplInfo& ii : c.iface_impls) {
@@ -570,10 +571,11 @@ class Loader {
       uint32_t num_params = r.u32();
       uint8_t fn_flags = r.u8();
       // bit 3: HasRegions, bit 4: a mask of `scoped` parameters follows
-      if (fn_flags & ~31u) corrupt(std::format("function '{}': invalid function flags", fn.name));
+      if (fn_flags & ~63u) corrupt(std::format("function '{}': invalid function flags", fn.name));
       fn.binding_kind = static_cast<BindingKind>(fn_flags & 5u);
       fn.fallible = (fn_flags & 2u) != 0;
       if (fn_flags & 16u) r.u32();  // only the Kit verifier reads the mask
+      if (fn_flags & 32u) fn.context_params = r.u32();
       fn.num_this_tparams = r.u16();
       fn.type_params = read_type_params(r);
       fn.captures = read_types(r);

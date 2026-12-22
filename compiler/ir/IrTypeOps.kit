@@ -224,8 +224,10 @@ fun irElementSpelling(t: IrType): String = irUnwrapRef(t).render()
 
 // Function types in the image hold register types. Their signature spelling
 // uses the element form (String inside fn<...>, ref<String> at top level).
-fun irSignatureSuffix(params: ArrayList<IrType>): String {
+fun irSignatureSuffix(params: ArrayList<IrType>, context: UInt): String {
     val parts = ArrayList<IrType>()
     for (p in params) parts.add(mapIrType(p, { t -> t }, { t -> t }, { t -> t }, { t -> irUnwrapRef(t) })!!)
-    return IrSignature(parts).render()
+    val sig = IrSignature(parts)
+    sig.context = context
+    return sig.render()
 }

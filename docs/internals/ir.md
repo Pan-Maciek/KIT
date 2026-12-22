@@ -1211,6 +1211,10 @@ end
   target declaration. Actual type arguments use the caller's scope. For example, in
   `identity<#U>[#T]`, the caller's `U` and the callee's `T` may both occupy position zero.
   Renaming either leaves the stored signature `[#0]` unchanged.
+- A context parameter is marked `context`, in declarations and in signatures, and is part of the
+  declaration's identity: `f[context ref<Log>]` and `f[ref<Log>]` are two functions. Calls pass it as
+  an ordinary argument. In an image, functions and virtual methods record them as a mask of argument
+  positions (bit 0 is the receiver of a method), after the `scoped` mask.
 
 ## In-memory encoding
 

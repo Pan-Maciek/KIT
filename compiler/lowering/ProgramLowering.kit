@@ -156,6 +156,8 @@ fun lowerProgram(program: Program): IrModule {
                 for (p in vs.decl.params) ps.add(irTypeOf(p.type))
                 val vm = IrVMethod(vs.decl.name, ps, irTypeOf(vs.decl.ret!!), ifaceImplRef(vs.impl))
                 vm.fallible = vs.decl.isFallible()
+                // Bit 0 is `this`.
+                if (vs.decl.contextCount > 0) vm.contextParams = lowBits(vs.decl.contextCount) shl 1
                 for (i in 0..<vs.decl.params.size()) {
                     if (vs.decl.params[i].isScopedParam) vm.scopedParams = vm.scopedParams or (1u shl (i + 1))
                 }

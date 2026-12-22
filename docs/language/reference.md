@@ -539,6 +539,55 @@ class Blob {
 The source of an inline field is an array, or another object's own inline array. The field is given in
 the object literal. Its lambda runs in place, with no closure.
 
+### Context parameters
+
+A function or method may take arguments the caller does not write. They are declared in
+`context(name: Type, ...)` in front of it and are ordinary parameters in the body.
+
+```kotlin
+class Log(val prefix: String)
+
+context(log: Log)
+fun note(text: String) { println("${log.prefix} $text") }
+
+context(log: Log)
+fun both(a: String, b: String) {
+    note(a)                       // `log` is passed on
+    note(b)
+}
+
+fun main() {
+    using val log = Log(">")      // provides Log from here to the end of the block
+    both("x", "y")
+}
+```
+
+**Providers.** The value of a context argument is, from the closest: a `using val` local or a
+context parameter of an enclosing scope (lambda bodies see the surrounding ones), otherwise a
+`using val` property of `this`, from the class before its traits.
+
+```kotlin
+class Emitter(private using val log: Log) {   // also in a class body, a struct or a trait
+    fun emit() { note("field") }
+}
+```
+
+- A provider matches by **exact** static type: to provide a trait, declare the local with the trait's
+  type (`using val log: Logger = ConsoleLogger()`).
+- One scope, and one class, can provide a type once. A `using` property needs a declared type.
+  There is no `using var`, and top-level properties cannot be `using`.
+- A call cannot write a context argument. To pass another value, provide it in an inner block.
+- Operators, constructor functions, `external` functions and `main` take no context. A context type
+  cannot use the function's type parameters. Function types have no context, so a lambda cannot
+  take one.
+- An override repeats the trait method's context parameters, in the same order.
+
+**Overloads.** Declarations may differ only in their context. Those whose context is not provided are
+left out, then the ordinary parameters decide as usual, and between equally specific ones the one
+with more context parameters wins. So `context(log: Log) fun show()` is preferred to `fun show()`
+where a `Log` is provided, and two that need different single providers are ambiguous where both
+are. The order of context parameters does not tell declarations apart.
+
 ## 7. Traits & delegation
 
 `trait` and `sealed trait` are the **only** mechanism for polymorphism and for sharing state or behavior.
@@ -1236,8 +1285,9 @@ topDecl     := funDecl | classDecl | structDecl | traitDecl | objectDecl | enumD
 aliasDecl   := 'type' IDENT '=' type
 errorDecl   := 'error' ('object' IDENT | 'class' IDENT '(' [ctorParam (',' ctorParam)*] ')'
              | 'set' IDENT '=' '{' IDENT (',' IDENT)* [','] '}')
+context     := 'context' '(' IDENT ':' type (',' IDENT ':' type)* [','] ')'
 globalProp  := ('val' | 'var') IDENT [':' type] '=' expr
-funDecl     := ['external'] 'fun' ['<' typeParam (',' typeParam)* '>'] IDENT
+funDecl     := [context] ['external'] 'fun' ['<' typeParam (',' typeParam)* '>'] IDENT
                '(' [param (',' param)* [',']] ')' [':' type]
                (block | '=' expr | (no body, if 'external'))
 classDecl   := ['sealed'] 'class' IDENT ['(' [ctorParam (',' ctorParam)* [',']] ')']

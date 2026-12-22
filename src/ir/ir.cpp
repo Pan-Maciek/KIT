@@ -53,13 +53,13 @@ uint32_t ClassInfo::vmethod_index(std::string_view name, std::string_view sig) c
   return found;
 }
 
-std::string VMethodInfo::sig() const { return signature_suffix(params); }
+std::string VMethodInfo::sig() const { return signature_suffix(params, context_params); }
 
 std::string Function::sig() const {
   std::vector<Type> ps;
   ps.reserve(num_params);
   for (uint16_t i = 0; i < num_params; ++i) ps.push_back(regs[i].type);
-  return signature_suffix(ps);
+  return signature_suffix(ps, context_params);
 }
 
 std::pair<std::string_view, std::string_view> split_fn_ref(std::string_view ref) {

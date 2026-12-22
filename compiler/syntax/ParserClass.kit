@@ -87,6 +87,8 @@ class ClassParser(private val parser: Parser) {
             val visibility = parseFieldVisibility(c, true)
             var isField = false
             var isVal = true
+            val isUsing = startsUsingVal(c, 0)
+            if (isUsing) c.advance()
             if (c.at(Tk.KwVal)) {
                 isField = true
                 c.advance()
@@ -103,8 +105,10 @@ class ClassParser(private val parser: Parser) {
                            else if (isVal) CtorParamKind.Val else CtorParamKind.Var
                 val cp = CtorParam(kind, visibility, c.text(pname), c.loc(pname), pt)
                 cp.startLoc = startLoc
+                cp.isUsing = isUsing
                 params.add(cp)
-                if (isField && !c.failed()) addTraitParamField(members, traitName, pname, pt, isVal, visibility, startLoc)
+                if (isField && !c.failed()) addTraitParamField(members, traitName, pname, pt, isVal, visibility, startLoc,
+                    isUsing)
             }
             if (!c.at(Tk.Comma)) break
             c.advance()
@@ -116,10 +120,11 @@ class ClassParser(private val parser: Parser) {
     // The member `val name: T = name` of a trait for its parameter `val name: T`, with the slots of a stored field.
     private fun addTraitParamField(
         members: ArrayList<ClassMember>, traitName: String, name: Token, tn: TypeNode, isVal: Boolean,
-        visibility: DeclVisibility, startLoc: SourceLoc
+        visibility: DeclVisibility, startLoc: SourceLoc, isUsing: Boolean
     ) {
         val prop = PropertyDecl(isVal, visibility, c.text(name), c.loc(name), tn, NameExpr(c.loc(name), c.sym(name)))
         prop.isSynthetic = true
+        prop.isUsing = isUsing
         prop.startLoc = startLoc
         prop.endLoc = c.loc(c.peek(-1))
         val key = if (visibility == DeclVisibility.Private) "$traitName\$${c.text(name)}" else c.text(name)
@@ -148,6 +153,8 @@ class ClassParser(private val parser: Parser) {
             while (!c.at(Tk.RParen) && !c.failed()) {
                 val visibility = parseFieldVisibility(c, true)
                 var kind = CtorParamKind.Plain
+                val isUsing = startsUsingVal(c, 0)
+                if (isUsing) c.advance()
                 if (c.at(Tk.KwVal)) {
                     kind = CtorParamKind.Val
                     c.advance()
@@ -159,6 +166,7 @@ class ClassParser(private val parser: Parser) {
                 c.expect(Tk.Colon, "after parameter name")
                 val pt = parser.types.parseType()
                 val cp = CtorParam(kind, visibility, c.text(pname), c.loc(pname), pt)
+                cp.isUsing = isUsing
                 if (pname.kind == Tk.Ident) params.add(cp)
                 if (!c.at(Tk.Comma)) break
                 c.advance()
@@ -406,6 +414,8 @@ class ClassParser(private val parser: Parser) {
                     } else offset = parseFieldOffset()
                 }
                 val visibility = parseFieldVisibility(c, true)
+                val isUsing = startsUsingVal(c, 0)
+                if (isUsing) c.advance()
                 var kind = CtorParamKind.Val
                 if (c.at(Tk.KwVar)) kind = CtorParamKind.Var
                 else if (!c.at(Tk.KwVal)) c.fail("a struct field is declared with 'val' or 'var'")
@@ -420,6 +430,7 @@ class ClassParser(private val parser: Parser) {
                 val cp = CtorParam(kind, visibility, c.text(pname), c.loc(pname), pt)
                 cp.offset = offset
                 cp.bitOffset = bitOffset
+                cp.isUsing = isUsing
                 cp.startLoc = startLoc
                 if (packed && c.at(Tk.Assign) && !c.failed()) {
                     c.advance()
@@ -511,6 +522,7 @@ class ClassParser(private val parser: Parser) {
             val cp = CtorParam(if (pd.isVal) CtorParamKind.Val else CtorParamKind.Var, pd.visibility, pd.name, pd.loc, pd.typeNode!!)
             cp.offset = pd.offset
             cp.bitOffset = pd.bitOffset
+            cp.isUsing = pd.isUsing
             cp.defaultValue = pd.init
             cp.startLoc = pd.startLoc
             params.add(cp)
@@ -747,7 +759,7 @@ class ClassParser(private val parser: Parser) {
     private fun parseMember(
         inInterface: Boolean, className: String, members: ArrayList<ClassMember>, packed: Boolean
     ): ClassMember? {
-        val mods = parseDeclMods(c, false)
+        val mods = parseDeclMods(parser, c, false)
         if (mods.bitOffset >= 0 && !packed) c.fail("'@BitOffset' is only allowed on a packed struct field")
         if (mods.fieldOffset >= 0 && packed) c.fail("'@FieldOffset' cannot be used on a packed struct field")
         if (c.failed()) return null
@@ -823,6 +835,7 @@ class ClassParser(private val parser: Parser) {
             val prop = PropertyDecl(isVal, mods.visibility, c.text(name), c.loc(name), tn, initExpr)
             prop.isInline = mods.isInline
             prop.isLateinit = mods.isLateinit
+            prop.isUsing = mods.usingLoc != null
             prop.isLiteralField = literalField
             prop.offset = mods.fieldOffset
             prop.bitOffset = mods.bitOffset

@@ -288,7 +288,7 @@ std::string to_string(Type t);
 
 // Structured linking (docs/design/modules.md "Structured linking"): an open signature identifies a declaration
 // by its parameter types. Type parameters are identified by their ordinal in the declaring scope's list (class parameters first).
-std::string signature_suffix(std::span<const Type> params);
+std::string signature_suffix(std::span<const Type> params, uint32_t context_params);
 // Spelling of `t` as an element / type argument inside ref<...> (with its `?`):
 // "i32", "Node?", "Box<T>", "Array<i32>", "T?".
 std::string element_spelling(Type t);

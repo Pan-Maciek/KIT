@@ -50,6 +50,7 @@ class IrVMethod(
 ) {
     // Bit `i`: argument `i` is `scoped`, so it does not outlive the call.
     var scopedParams = 0u
+    var contextParams = 0u  // see `IrFunction.contextParams`
     var meta: IrMeta = IrMeta.source()
     // A generic method's own type parameters (`params` and `ret` name them).
     var typeParams = ArrayList<IrTypeParam>()
@@ -190,6 +191,8 @@ class IrFunction(
 ) {
     // Bit `i`: argument `i` is `scoped`, so it does not outlive the call.
     var scopedParams = 0u
+    // Bit `i`: argument `i` is a context parameter. Marked in signatures, so it tells declarations apart.
+    var contextParams = 0u
     var typeParams = ArrayList<IrTypeParam>()
     var meta: IrMeta = IrMeta.source()
     val isExtern: Boolean = bindingKind != BindingKind.None

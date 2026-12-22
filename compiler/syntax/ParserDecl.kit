@@ -159,7 +159,7 @@ class DeclParser(private val parser: Parser) {
             if (c.isFatal()) break
             val start = c.mark()
             c.clearFailure()
-            val mods = parseDeclMods(c, true)
+            val mods = parseDeclMods(parser, c, true)
             if (c.failed()) {
                 c.syncTop(start)
                 continue
@@ -288,6 +288,7 @@ class DeclParser(private val parser: Parser) {
         val typeParams = if (c.at(Tk.Lt)) parser.types.parseTypeParams() else ArrayList<TypeParam>()
         val name = c.expect(Tk.Ident, "(function name)")
         val params = ArrayList<ParamDecl>()
+        params.addAll(mods.context)
         c.expect(Tk.LParen, "")
         if (!c.failed()) {
             c.pushNl(true)
@@ -369,6 +370,7 @@ class DeclParser(private val parser: Parser) {
         fd.bindingKind = mods.bindingKind
         fd.isOperator = mods.isOperator
         fd.isTest = mods.isTest
+        fd.contextCount = mods.context.size()
         fd.isConstructor = mods.isConstructor
         fd.startLoc = if (mods.startLoc.isValid()) mods.startLoc else kwLoc
         fd.endLoc = c.loc(c.peek(-1))

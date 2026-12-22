@@ -1,5 +1,6 @@
 // Annotations and modifiers in front of a declaration.
 
+import kit.collection.*
 import kit.core.*
 
 class DeclMods {
@@ -31,6 +32,10 @@ class DeclMods {
     // Where `scoped` was written, on a `struct` or `class`.
     var scopedLoc: SourceLoc? = null
     var packedEndian = PackedEndian.None
+    // The parameters of `context(...)`, and where it was written.
+    val context = ArrayList<ParamDecl>()
+    var contextLoc: SourceLoc? = null
+    var usingLoc: SourceLoc? = null
     // The first annotation or modifier.
     var startLoc: SourceLoc = Span.empty()
 }
@@ -38,7 +43,7 @@ class DeclMods {
 private fun isSupportedMod(s: String): Boolean =
     s == "private" || s == "protected" || s == "internal" || s == "open" || s == "abstract" || s == "sealed" ||
     s == "enum" || s == "override" || s == "final" || s == "external" || s == "lateinit" || s == "operator" || s == "inline" ||
-    s == "constructor" || s == "scoped"
+    s == "constructor" || s == "scoped" || s == "using"
 
 private fun isUnsupportedMod(s: String): Boolean = when (s) {
     "data", "inner", "public",
@@ -101,10 +106,31 @@ internal fun parseOffsetValue(c: ParserCursor, name: String, max: Int): Int {
     return c.intValue(tok).toInt()
 }
 
+// `context(name: Type, ...)` before a function.
+private fun parseContextClause(c: ParserCursor, parser: Parser, mods: DeclMods) {
+    val loc = c.curLoc()
+    if (!mods.startLoc.isValid()) mods.startLoc = loc
+    mods.contextLoc = loc
+    c.advance()
+    c.advance()  // '('
+    c.pushNl(true)
+    while (!c.at(Tk.RParen) && !c.failed()) {
+        val name = c.expect(Tk.Ident, "(context parameter name)")
+        c.expect(Tk.Colon, "after the context parameter name")
+        val type = parser.types.parseType()
+        if (name.kind == Tk.Ident) mods.context.add(ParamDecl(c.text(name), c.loc(name), type))
+        if (!c.at(Tk.Comma)) break
+        c.advance()
+    }
+    c.expect(Tk.RParen, "to close 'context(...)'")
+    c.popNl()
+    if (mods.context.isEmpty() && !c.failed()) c.fail(loc, "'context(...)' needs at least one parameter")
+}
+
 // `private` or `internal` directly before a field's `val`/`var`.
 internal fun parseFieldVisibility(c: ParserCursor, allowVar: Boolean): DeclVisibility {
     val next = c.peek(1).kind
-    val nextIsField = next == Tk.KwVal || (allowVar && next == Tk.KwVar)
+    val nextIsField = next == Tk.KwVal || (allowVar && next == Tk.KwVar) || startsUsingVal(c, 1)
     if (c.at(Tk.Ident) && (c.curText() == "private" || c.curText() == "internal") && nextIsField) {
         val visibility = if (c.curText() == "private") DeclVisibility.Private else DeclVisibility.Internal
         c.advance()
@@ -113,7 +139,12 @@ internal fun parseFieldVisibility(c: ParserCursor, allowVar: Boolean): DeclVisib
     return DeclVisibility.Public
 }
 
-internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
+internal fun startsUsingVal(c: ParserCursor, ahead: Int): Boolean {
+    val t = c.peek(ahead)
+    return t.kind == Tk.Ident && c.text(t) == "using" && c.peek(ahead + 1).kind == Tk.KwVal
+}
+
+internal fun parseDeclMods(parser: Parser, c: ParserCursor, allowExternal: Boolean): DeclMods {
     val mods = DeclMods()
     while (c.at(Tk.At) && !c.failed()) {
         if (!mods.startLoc.isValid()) mods.startLoc = c.curLoc()
@@ -192,6 +223,7 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
         c.expect(Tk.RParen, "to close '@${c.text(name)}(...)'")
         c.popNl()
     }
+    if (c.at(Tk.Ident) && c.curText() == "context" && c.peek(1).kind == Tk.LParen) parseContextClause(c, parser, mods)
     while (!c.failed()) {
         if (allowExternal && startsPackedStruct(c, 0)) {
             if (!mods.startLoc.isValid()) mods.startLoc = c.curLoc()
@@ -256,6 +288,9 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
                 if (allowExternal) c.fail("'constructor fun' is only allowed in a class or struct")
                 if (mods.isConstructor) c.fail("duplicate 'constructor' modifier")
                 mods.isConstructor = true
+            } else if (m == "using") {
+                if (mods.usingLoc != null) c.fail("duplicate 'using' modifier")
+                mods.usingLoc = c.curLoc()
             } else if (m == "scoped") {
                 if (!allowExternal) c.fail("nested scoped types are not supported yet")
                 if (mods.scopedLoc != null) c.fail("duplicate 'scoped' modifier")
@@ -292,6 +327,14 @@ internal fun parseDeclMods(c: ParserCursor, allowExternal: Boolean): DeclMods {
         if (!onStruct && !c.at(Tk.KwClass)) c.fail(scopedLoc, "'scoped' is only allowed on a 'struct' or a 'class'")
         else if (mods.isEnum || mods.isSealed || mods.isPacked || mods.layout != StructLayoutKind.None)
             c.fail(scopedLoc, "a scoped type cannot be 'enum', 'sealed', 'packed' or have a '@StructLayout'")
+    }
+    val contextLoc = mods.contextLoc
+    if (contextLoc != null && !c.failed() && !c.at(Tk.KwFun)) c.fail(contextLoc, "'context' is only allowed on a function")
+    val usingLoc = mods.usingLoc
+    if (usingLoc != null && !c.failed()) {
+        if (allowExternal) c.fail(usingLoc, "'using' is not supported on top-level properties")
+        else if (c.at(Tk.KwVar)) c.fail(usingLoc, "'using var' is not supported: use 'using val'")
+        else if (!c.at(Tk.KwVal)) c.fail(usingLoc, "'using' is only allowed on a 'val'")
     }
     // `allowExternal` marks the top level.
     if (mods.isLateinit && (allowExternal || !c.at(Tk.KwVar)))

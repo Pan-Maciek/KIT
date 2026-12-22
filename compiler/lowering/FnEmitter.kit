@@ -119,6 +119,11 @@ internal class FnEmitter(fnName: String, retIr: IrType) {
         return n
     }
 
+    // The parameter added next is a context parameter.
+    internal fun markContextParam() {
+        irFn.contextParams = irFn.contextParams or (1u shl irFn.params.size())
+    }
+
     // The parameter added next is `scoped`.
     internal fun markScopedParam() {
         irFn.scopedParams = irFn.scopedParams or (1u shl irFn.params.size())

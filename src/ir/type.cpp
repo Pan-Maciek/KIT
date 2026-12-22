@@ -423,10 +423,11 @@ std::string to_string(Type t) {
   return element_spelling(t);
 }
 
-std::string signature_suffix(std::span<const Type> params) {
+std::string signature_suffix(std::span<const Type> params, uint32_t context_params) {
   std::string s = "[";
   for (std::size_t i = 0; i < params.size(); ++i) {
     if (i) s += ", ";
+    if (i < 32 && (context_params >> i & 1u)) s += "context ";
     s += to_string(params[i]);
   }
   s += ']';

@@ -138,7 +138,7 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
             lowerer.genUntilNothing(m.args)
             return
         }
-        genPlainCall(fn, m.loc.fileId, m.args, dst)
+        genPlainCall(fn, m.loc.fileId, m.allArgs(), dst)
     }
 
     private fun genPlainCall(fn: FunSym, fileId: Int, args: ArrayList<Expr>, dst: String) {
@@ -178,15 +178,15 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
         }
         val arena = c.arena
         if (arena != null) {
-            constructInArena(fn, c.args, lowerer.lookupVar(arena), arena.type, dst)
+            constructInArena(fn, c.allArgs(), lowerer.lookupVar(arena), arena.type, dst)
         } else if (t.implicitThis) {
             val regs = ArrayList<String>()
             regs.add(lowerer.thisReg())
-            val aRegs = lowerer.lowerArgs(c.args, fn)
+            val aRegs = lowerer.lowerArgs(c.allArgs(), fn)
             regs.addAll(aRegs)
             emitMethodCall(fnSym!!.owner, fn, dst, regs)
         } else {
-            genPlainCall(fn, c.loc.fileId, c.args, dst)
+            genPlainCall(fn, c.loc.fileId, c.allArgs(), dst)
         }
     }
 

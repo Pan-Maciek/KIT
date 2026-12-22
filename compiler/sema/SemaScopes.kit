@@ -154,6 +154,31 @@ class BodyScopes(private val reporter: ErrorReporter) {
         return null
     }
 
+    // The closest `using val` or context parameter of exactly `type`; `use` records what a lambda captures.
+    internal fun findProvider(type: SemType, use: Boolean): VarSym? {
+        var st = cur
+        while (st != null) {
+            var i = st.scopes.size() - 1
+            while (i >= 0) {
+                for (v in st.scopes[i].values()) {
+                    if (v.isProvider && v.type === type) {
+                        if (use && st !== cur) recordCapture(v, st)
+                        return v
+                    }
+                }
+                i--
+            }
+            st = st.parent
+        }
+        return null
+    }
+
+    // Whether the innermost scope already provides `type`.
+    internal fun scopeProvides(type: SemType): Boolean {
+        for (v in fnState().scopes.last().values()) if (v.isProvider && v.type === type) return true
+        return false
+    }
+
     internal fun lookupLocal(name: String): VarSym? = lookupLocalSym(SymbolTable.find(name))
 
     internal fun lookupLocalSym(sym: Symbol): VarSym? {

@@ -37,6 +37,15 @@ If type arguments make two of a class's methods equal (`f(T)` and `f(Int)` on `B
 are ambiguous. The expected type of the call never takes part. A local variable of function type, then a method of the
 enclosing class, hides top-level functions of the same name, as without overloading.
 
+## Context parameters
+
+Declarations may differ only in their `context(...)`
+([reference.md](reference.md#context-parameters)): `context(log: Log) fun f()` and `fun f()` are two
+overloads, as are `context(log: Log) fun f()` and `fun f(log: Log)`. After step 1 above, candidates
+with a context type that nothing provides are left out, unless that leaves none. In step 4, between
+candidates that are equally specific in their ordinary parameters, the one with more context
+parameters wins.
+
 ## Return types
 
 The overloads of a name must return the same type, or the same **shape** of one parameter:

@@ -46,14 +46,15 @@ internal fun encodeFieldFlags(readonly: Boolean, inlineArray: Boolean): FieldFla
 
 enum flags MethodFlags : Byte {
     Fallible,
-    ScopedParams;
+    ScopedParams,
+    ContextParams;
 
     fun isEmpty(): Boolean = this.raw.toInt() == 0
     fun has(bit: MethodFlags): Boolean = (this and bit) == bit
     fun code(): Int = this.raw.toInt()
 }
 internal val noMethodFlags = 0 as MethodFlags
-internal val allMethodFlags = MethodFlags.Fallible or MethodFlags.ScopedParams
+internal val allMethodFlags = MethodFlags.Fallible or MethodFlags.ScopedParams or MethodFlags.ContextParams
 internal fun methodFlagsOf(raw: Int): MethodFlags = raw as MethodFlags
 internal fun hasUnknownMethodFlags(raw: Int): Boolean = (raw and allMethodFlags.code().inv()) != 0
 internal fun encodeMethodFlags(fallible: Boolean): MethodFlags =
@@ -79,7 +80,8 @@ enum flags FunctionBindingFlags : Byte {
     Fallible,
     C,
     HasRegions,
-    ScopedParams;
+    ScopedParams,
+    ContextParams;
 
     fun isEmpty(): Boolean = this.raw.toInt() == 0
     fun has(bit: FunctionBindingFlags): Boolean = (this and bit) == bit
@@ -88,7 +90,7 @@ enum flags FunctionBindingFlags : Byte {
 internal val noFunctionBindingFlags = 0 as FunctionBindingFlags
 internal val allFunctionBindingFlags: FunctionBindingFlags = (FunctionBindingFlags.Native or
     FunctionBindingFlags.Fallible) or (FunctionBindingFlags.C or FunctionBindingFlags.HasRegions or
-        FunctionBindingFlags.ScopedParams)
+        FunctionBindingFlags.ScopedParams or FunctionBindingFlags.ContextParams)
 internal fun functionBindingFlagsOf(raw: Int): FunctionBindingFlags = raw as FunctionBindingFlags
 internal fun hasUnknownFunctionBindingFlags(raw: Int): Boolean =
     (raw and allFunctionBindingFlags.code().inv()) != 0

@@ -26,6 +26,7 @@ internal fun writeIrFunction(sink: ByteSink, tables: Tables, m: IrModule, fn: Ir
         b.blocks, b.sources.toList()
     )
     record.scopedParams = fn.scopedParams
+    record.contextParams = fn.contextParams
     writeFunction(sink, tables, record, b.marks, { block -> block })
 }
 
@@ -49,8 +50,10 @@ private fun <B> writeFunction(
     sink.u32(fn.numParams.toUInt())
     var flags = encodeBindingFlags(fn.bindingKind, fn.fallible, fn.hasRegions)
     if (fn.scopedParams != 0u) flags = flags or FunctionBindingFlags.ScopedParams
+    if (fn.contextParams != 0u) flags = flags or FunctionBindingFlags.ContextParams
     sink.u8(flags.code())
     if (fn.scopedParams != 0u) sink.u32(fn.scopedParams)
+    if (fn.contextParams != 0u) sink.u32(fn.contextParams)
     sink.u16(fn.numThisTparams)
     writeTypeParams(sink, tables, fn.typeParams)
     writeTypes(sink, tables, fn.captures)

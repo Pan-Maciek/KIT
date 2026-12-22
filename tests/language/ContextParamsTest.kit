@@ -1,0 +1,173 @@
+// `context(name: Type)` parameters and the `using val`s that provide them (reference.md "Context parameters").
+
+import kit.collection.*
+import kit.core.*
+import kit.test.*
+
+private class CtxLog {
+    val lines = ArrayList<String>()
+}
+
+context(log: CtxLog)
+private fun note(text: String) { log.lines.add(text) }
+
+context(log: CtxLog)
+private fun twiceCtx(scoped body: () -> Unit) {
+    body()
+    body()
+}
+
+private fun which(): String = "plain"
+
+context(log: CtxLog)
+private fun which(): String = "context"
+
+context(log: CtxLog)
+private fun specific(x: Int?): String = "context, optional"
+
+private fun specific(x: Int): String = "plain, exact"
+
+context(log: CtxLog)
+private fun extra(x: Int): Int = 1
+
+context(log: CtxLog, n: Int)
+private fun extra(x: Int): Int = 2
+
+context(log: CtxLog)
+private fun sameName(): String = "implicit"
+
+private fun sameName(log: CtxLog): String = "explicit"
+
+context(log: CtxLog, n: Int)
+private fun <T> tagged(x: T): T {
+    note("$n")
+    return x
+}
+
+private trait CtxStep {
+    context(log: CtxLog)
+    fun run(name: String)
+
+    context(log: CtxLog)
+    fun runTwice(name: String) {
+        run(name)
+        run(name)
+    }
+}
+
+private class CtxPlainStep : CtxStep {
+    context(log: CtxLog)
+    override fun run(name: String) { note(name) }
+}
+
+private class CtxForward(private val inner: CtxStep) : CtxStep by inner
+
+private class CtxBox<T>(val value: T) {
+    context(log: CtxLog)
+    fun show() { note("box") }
+
+    context(log: CtxLog)
+    fun <U> pass(u: U): U {
+        note("pass")
+        return u
+    }
+}
+
+private class CtxHolder(private using val log: CtxLog) {
+    fun go() {
+        note("field")
+        val later = { note("lambda over field") }
+        later()
+    }
+
+    fun shadowed() {
+        using val other = CtxLog()
+        note("local")
+        log.lines.add("${other.lines.size()}")
+    }
+}
+
+private struct CtxView(using val log: CtxLog, val id: Int) {
+    fun go() { note("struct $id") }
+}
+
+private trait CtxHasLog {
+    protected using val log: CtxLog = CtxLog()
+
+    fun go() { note("trait property") }
+}
+
+private class CtxWithLog : CtxHasLog {
+    fun count(): Int = log.lines.size()
+}
+
+private fun text(log: CtxLog): String {
+    val sb = StringBuilder()
+    for (i in 0..<log.lines.size()) {
+        if (i > 0) sb.append(";")
+        sb.append(log.lines[i])
+    }
+    return sb.toString()
+}
+
+@Test
+fun contextArgumentsComeFromTheClosestProvider() {
+    using val outer = CtxLog()
+    note("direct")
+    val captured = { note("captured") }
+    if (true) {
+        using val inner = CtxLog()
+        note("inner")
+        captured()
+        assertThat(text(inner)).isEqualTo("inner")
+    }
+    var n = 0
+    twiceCtx {
+        n++
+        note("body $n")
+    }
+    assertThat(text(outer)).isEqualTo("direct;captured;body 1;body 2")
+}
+
+@Test
+fun overloadsPickByContext() {
+    assertThat(which()).isEqualTo("plain")
+    using val log = CtxLog()
+    assertThat(which()).isEqualTo("context")
+    assertThat(specific(1)).isEqualTo("plain, exact")
+    assertThat(extra(0)).isEqualTo(1)
+    assertThat(sameName()).isEqualTo("implicit")
+    assertThat(sameName(log)).isEqualTo("explicit")
+    if (true) {
+        using val n: Int = 7
+        assertThat(extra(0)).isEqualTo(2)
+        assertThat(tagged("x")).isEqualTo("x")
+    }
+    assertThat(text(log)).isEqualTo("7")
+}
+
+@Test
+fun methodsTakeContext() {
+    using val log = CtxLog()
+    val plain = CtxPlainStep()
+    plain.runTwice("a")
+    val step: CtxStep = CtxForward(plain)
+    step.run("b")
+    val box = CtxBox(5)
+    box.show()
+    assertThat(box.pass("u")).isEqualTo("u")
+    assertThat(text(log)).isEqualTo("a;a;b;box;pass")
+}
+
+@Test
+fun usingPropertiesProvideInMethods() {
+    val log = CtxLog()
+    val holder = CtxHolder(log)
+    holder.go()
+    holder.shadowed()
+    CtxView(log, 3).go()
+    assertThat(text(log)).isEqualTo("field;lambda over field;1;struct 3")
+    val withLog = CtxWithLog()
+    withLog.go()
+    assertThat(withLog.count()).isEqualTo(1)
+}

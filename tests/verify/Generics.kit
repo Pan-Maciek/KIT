@@ -19,7 +19,7 @@ private fun positionalTypeOperations() {
     val fn = irRefFunc(tys("#0"), ty("#1"), false)
     val types = tys("ref<String>")
     types.add(substituteIrType(fn, args)!!)
-    require(irSignatureSuffix(types) == "[ref<String>, ref<fn<(String) -> i32>>]")
+    require(irSignatureSuffix(types, 0u) == "[ref<String>, ref<fn<(String) -> i32>>]")
 }
 
 fun runGenerics(s: Suite) {

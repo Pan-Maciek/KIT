@@ -10,6 +10,11 @@ class OverrideRules(val checker: Checker) {
     private val tc: TypeContext = checker.prog.types
 
     internal fun checkSigMatch(subFn: FunSym, baseFn: FunSym, baseName: String) {
+        if (subFn.contextCount != baseFn.contextCount) {
+            checker.error(subFn.decl!!.loc, "'${subFn.name}' must take the same context parameters as " +
+                "'$baseName.${baseFn.name}'")
+            return
+        }
         if (subFn.params.size() != baseFn.params.size()) {
             checker.error(subFn.decl!!.loc, "'${subFn.name}' overrides '$baseName.${baseFn.name}' with a different " +
                 "parameter count")
@@ -179,7 +184,7 @@ class OverrideRules(val checker: Checker) {
             }
             var own = 0
             for (other in all) if (other.name == fn.name) own++
-            val mangled = "${fn.name}\$${checker.members.sigKey(checker.members.paramTypes(fn), fn.ownTypeParams)}"
+            val mangled = "${fn.name}\$${checker.members.sigKey(checker.members.paramTypes(fn), fn.ownTypeParams, fn.contextCount)}"
             if (base != null && (fn.ownTypeParams.isEmpty() || fn.isGenericVirtual())) {
                 fn.slotName = base.slotName
             } else if (own > 1 || inherited) {

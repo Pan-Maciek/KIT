@@ -98,6 +98,10 @@ class OverloadResolution(val checker: Checker) {
             sb.append(o.params[i].name())
         }
         sb.append(")")
+        for (i in 0..<o.context.size()) {
+            sb.append(if (i == 0) " with context " else ", ")
+            sb.append(o.context[i].name())
+        }
         return sb.toString()
     }
 

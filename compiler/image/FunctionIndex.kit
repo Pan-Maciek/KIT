@@ -10,7 +10,7 @@ fun imageFunctionSignature(f: ImgFunction): String {
         params.add(f.regs[i].type)
         i++
     }
-    return irSignatureSuffix(params)
+    return irSignatureSuffix(params, f.contextParams)
 }
 
 // The index of the '[' that starts the signature of a function reference `[module]name[sig]`,

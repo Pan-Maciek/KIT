@@ -91,7 +91,8 @@ fun sameTypeUnder(a: SemType, ags: ArrayList<TypeParamSym>, b: SemType, bs: Arra
 // Whether `a` and `b` take the same parameters. Generic methods' own type parameters match by position.
 fun sameParams(a: FunSym, b: FunSym): Boolean {
     val own = a.ownTypeParams
-    if (own.size() != b.ownTypeParams.size() || a.params.size() != b.params.size()) return false
+    if (own.size() != b.ownTypeParams.size() || a.params.size() != b.params.size() || a.contextCount != b.contextCount)
+        return false
     for (i in 0..<a.params.size()) {
         if (!sameTypeUnder(a.params[i].type, own, b.params[i].type, b.ownTypeParams)) return false
     }

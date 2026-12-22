@@ -65,9 +65,16 @@ class CallChecker(val body: BodyChecker) {
     internal fun checkResolvedCall(
         call: Expr, loc: SourceLoc, args: ArrayList<Expr>, fn: FunSym, argsChecked: Boolean, safe: Boolean
     ): SemType {
-        val res = if (argsChecked) checkCheckedArgs(loc, args, fn.params, fn.name, tc.unitT)
-                  else checkArgsList(loc, args, fn.params, fn.name, tc.unitT)
+        val params = ordinaryParams(fn)
+        var res = if (argsChecked) checkCheckedArgs(loc, args, params, fn.name, tc.unitT)
+                  else checkArgsList(loc, args, params, fn.name, tc.unitT)
         for (a in args) if (a.mutates) call.mutates = true
+        if (fn.contextCount > 0) {
+            val context = body.providers.resolve(fn, loc)
+            if (context == null) res = tc.errorT
+            if (call is CallExpr) call.contextArgs = context
+            else if (call is MemberCallExpr) call.contextArgs = context
+        }
         val ret = if (fn.isCtor) fn.ret!! else body.ensureReturnType(fn, loc)
         if (fn.isCtor && call is CallExpr && ret.isScopedClass()) {
             useArena(call, fn.owner!!, loc)
@@ -76,6 +83,14 @@ class CallChecker(val body: BodyChecker) {
             }
         }
         return finishResolvedCall(res, ret, safe, loc)
+    }
+
+    // The parameters that take written arguments.
+    private fun ordinaryParams(fn: FunSym): ArrayList<VarSym> {
+        if (fn.contextCount == 0) return fn.params
+        val out = ArrayList<VarSym>()
+        for (i in fn.contextCount..<fn.params.size()) out.add(fn.params[i])
+        return out
     }
 
     // A construction written inside `Arena.scope { }` allocates in that arena, which holds no references.
@@ -215,7 +230,7 @@ class CallChecker(val body: BodyChecker) {
                 val tpl = gmOwner.genericMethods[sym]!!
                 body.names.checkMemberAccess(gmOwner, tpl.visibility, tpl.name, c.loc)
                 val pnodes = ArrayList<TypeNode>()
-                for (p in tpl.params) pnodes.add(p.typeNode)
+                ordinaryParamTypes(tpl, pnodes)
                 val tr = body.genericCall.resolveOrInferTypeArgs(body, tpl.name, c.loc, tpl.typeParams, pnodes,
                     tpl.retType, null, c.typeArgs, c.args, expected, gmOwner.typeEnv, null)
                 val targs = tr.args ?: return tc.errorT
@@ -261,7 +276,7 @@ class CallChecker(val body: BodyChecker) {
             if (gfn != null) {
                 checker.packages.checkTopAccess(gfn.loc.fileId, gfn.visibility, gfn.name, c.loc)
                 val pnodes = ArrayList<TypeNode>()
-                for (p in gfn.params) pnodes.add(p.typeNode)
+                ordinaryParamTypes(gfn, pnodes)
                 val tr = body.genericCall.resolveOrInferTypeArgs(body, gfn.name, c.loc, gfn.typeParams, pnodes,
                     gfn.retType, null, c.typeArgs, c.args, expected, null, null)
                 val targs = tr.args ?: return tc.errorT

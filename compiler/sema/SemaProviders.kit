@@ -1,0 +1,71 @@
+// Context parameters: finding the value that provides one at a call.
+
+import kit.collection.*
+import kit.core.*
+
+// A `using val` local or context parameter, or a `using` property of `this`.
+class Provider(val local: VarSym?, val prop: PropSym?)
+
+class ProviderResolver(val body: BodyChecker) {
+    private val checker: Checker = body.checker
+    private val scopes: BodyScopes = body.scopes
+
+    // Every provider of exactly `type` at the closest level that has one: a local scope, else the properties of
+    // `this`. Empty if there is none. `use` marks what a lambda captures.
+    private fun find(type: SemType, use: Boolean): ArrayList<Provider> {
+        val out = ArrayList<Provider>()
+        val local = scopes.findProvider(type, use)
+        if (local != null) {
+            out.add(Provider(local, null))
+            return out
+        }
+        val cls = scopes.memberScope() ?: return out
+        for (p in cls.props) if (p.isProvider && p.type === type) out.add(Provider(null, p))
+        if (out.isEmpty()) for (iface in cls.allInterfaces) for (p in iface.props)
+            if (p.isProvider && p.type === type && p.visibility != DeclVisibility.Private) out.add(Provider(null, p))
+        return out
+    }
+
+    internal fun provides(types: ArrayList<SemType>): Boolean {
+        for (t in types) if (find(t, false).isEmpty()) return false
+        return true
+    }
+
+    // The arguments for `fn`'s context parameters, or null after reporting what is missing.
+    internal fun resolve(fn: FunSym, loc: SourceLoc): ArrayList<Expr>? {
+        val out = ArrayList<Expr>()
+        for (i in 0..<fn.contextCount) {
+            val param = fn.params[i]
+            val type = param.type
+            if (type.isError()) return null
+            val found = find(type, true)
+            if (found.isEmpty()) {
+                checker.error(loc, "no context value of type ${type.name()} for '${param.name}' of '${fn.name}': " +
+                    "provide one with 'using val' or a context parameter")
+                return null
+            }
+            if (found.size() > 1) {
+                val names = StringBuilder()
+                for (p in found) {
+                    if (names.length > 0) names.append(", ")
+                    names.append("'${p.prop!!.name}'")
+                }
+                checker.error(loc, "more than one 'using' property provides ${type.name()} for '${fn.name}': $names")
+                return null
+            }
+            val local = found[0].local
+            val prop = found[0].prop
+            val name = if (local != null) local.name else prop!!.name
+            val n = NameExpr(loc, SymbolTable.intern(name))
+            n.type = type
+            if (local != null) n.sym = local
+            else {
+                scopes.captureThis()
+                n.prop = prop
+                body.noteInlineRef(n, prop!!)
+            }
+            out.add(n)
+        }
+        return out
+    }
+}

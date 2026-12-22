@@ -41,11 +41,15 @@ private class IrPrintNames {
             if (f.typeParams.isEmpty()) continue
             val ps = ArrayList<IrType>()
             for (p in f.params) ps.add(p.type)
-            functions[f.name + IrSignature(ps).render()] = f.typeParams
+            val sig = IrSignature(ps)
+            sig.context = f.contextParams
+            functions[f.name + sig.render()] = f.typeParams
         }
         for (c in m.classes) for (v in c.vdecls) {
             val scope = vmethodScope(c.typeParams, v.typeParams)
-            if (!scope.isEmpty()) methods["${c.name}::${v.name}" + IrSignature(v.params).render()] = scope
+            val sig = IrSignature(v.params)
+            sig.context = v.contextParams shr 1
+            if (!scope.isEmpty()) methods["${c.name}::${v.name}" + sig.render()] = scope
         }
     }
 
@@ -245,6 +249,7 @@ object IrPrinter {
             sb.append("(")
             for (i in 0..<vm.params.size()) {
                 if (i > 0) sb.append(", ")
+                if (i < 31 && (vm.contextParams and (2u shl i)) != 0u) sb.append("context ")
                 sb.append(nameSigParams(vm.params[i].render(), scope))
             }
             sb.append(")")
@@ -290,6 +295,7 @@ object IrPrinter {
         sb.append("(")
         for (i in 0..<fn.params.size()) {
             if (i > 0) sb.append(", ")
+            if (i < 32 && (fn.contextParams and (1u shl i)) != 0u) sb.append("context ")
             sb.append("%")
             sb.append(fn.params[i].name)
             sb.append(": ")
