@@ -71,6 +71,9 @@ source, and rerun `make kitc-next`. `tools/check.sh --bootstrap` also runs `kitc
 agents and editors; query/refactor commands accept `--path P` (project, `.kit` file, or directory; default `.`) and
 `--json` (use `--json` for structured output).
 
+- **Daemon (opt-in):** with `KIT_DAEMON=1`, `check`, `query`, `refactor` and `todos` of a project are answered by
+  a background process that keeps the checked program in memory, with the same output; `kit daemon status|stop`
+  manages it. Do not set it when testing changes to the compiler itself with the `build/kit` you are replacing.
 - **Navigation:** `kit query symbols [FILTER]` (or `--path FILE.kit` for an outline), `def`, `refs`, `callers`,
   `impls`, `type`, with a `FILE:LINE:COL` or symbol name target. Prefer these to grep for definitions, references,
   and types.

@@ -389,6 +389,15 @@ fun checkCommand(files: ArrayList<String>, asModule: Boolean, withTests: Boolean
         exitProcess(2)
     }
 
+    if (files.size() == 1 && isProjectPath(files[0])) {
+        val path = files[0]
+        val dir = if (fileName(path) == "kit.toml") parentPath(path) else path
+        val job = DaemonJob(if (dir.isEmpty()) "." else dir)
+        job.check = path
+        job.withTests = withTests
+        daemonRoute(job)
+    }
+
     if (asJson) exitProcess(checkJson(files, asModule, withTests))
 
     if (asModule) {

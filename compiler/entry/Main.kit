@@ -44,17 +44,23 @@ fun buildKitApp(): Command {
         .subcommands(
             arrayOf(
                 versionCmd, runCmd, buildCmd, testCmd, checkCmd, irCmd, queryCmd, todosCmd,
-                refactorCmd, docCmd, fmtCmd, newCmd, lspCmd, compile
+                refactorCmd, docCmd, fmtCmd, newCmd, lspCmd, daemonCmd, compile
             )
         )
         .completions()
 }
 
 fun main(args: Array<String>) {
+    gCliArgs = args
     if (args.size > 0) {
         val cmd = args[0]
         if (cmd == "--resume-native" && args.size == 3) {
             resumeNative(args[1], args[2])
+            return
+        }
+        // Started by a daemon client (compiler/daemon/); the child of a fork builds the command tree.
+        if (cmd == "daemon" && args.size > 1 && args[1] == "serve") {
+            daemonServe(sliceArgs(args, 2))
             return
         }
         if (cmd == "compile") {

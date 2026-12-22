@@ -198,6 +198,10 @@ class Vm {
   // the first call(), or explicitly before allocating ref arguments.
   std::expected<void, std::string> init_globals();
 
+  // Puts globals and immortal instances back to their state before the first call(), so that they are initialized
+  // again; compiled code stays. Only between calls that succeeded, in a Vm made with JitOptions::restartable.
+  void restart();
+
   // Register or override a native handler for an `extern fun`.
   void register_native(std::string name, NativeEntry entry);
   // The direct form of the native `fn` binds, or null if it has none or the signatures differ.
@@ -309,6 +313,7 @@ class Vm {
   std::vector<uint64_t> globals_;  // never resized: registered as roots, and compiled code holds its address
   RefMap globals_ref_map_;
   bool globals_initialized_ = false;
+  bool restartable_ = false;  // JitOptions::restartable
   // Lazy global initialization (GlobalInfo::init): per global, whether it
   // holds its initial value (globals without an initializer start ready), its
   // initializer's function index, and per function whether it has started.
@@ -330,6 +335,7 @@ class Vm {
   std::deque<RefMap> immortal_ref_maps_;
   std::vector<RootRegistration> immortal_roots_;  // the ref slots of ref-bearing instances
   void load_immortals();
+  void mark_uninitialized();
   ArrayObject* immortal_entries(uint32_t class_index);
   // What `const.obj` / `const.entries` of class `class_index` does first while it is not ready. A body: its
   // initializer, which the caller runs before JitImpl marks the class ready. nullptr: ready. An error: a cyclic

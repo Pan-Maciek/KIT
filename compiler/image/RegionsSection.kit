@@ -239,109 +239,109 @@ private fun varintLength(v: UInt): Int {
 }
 
 // A minimal LEB128 value in 0..2^31-1.
-private fun rIndex(r: ImgReader): Int {
+private fun rIndex(r: ImgReader): ImageError!Int {
     val start = r.pos
-    val v = r.uvarint()
-    if (r.pos - start != varintLength(v)) corrupt("${r.what}: non-minimal varint")
-    if (v > 2147483647u) corrupt("${r.what}: value $v exceeds range")
+    val v = try r.uvarint()
+    if (r.pos - start != varintLength(v)) return corrupt("${r.what}: non-minimal varint")
+    if (v > 2147483647u) return corrupt("${r.what}: value $v exceeds range")
     return v.toInt()
 }
 
 // A count of records that each take at least one byte.
-private fun rCount(r: ImgReader, of: String): Int {
-    val n = rIndex(r)
-    if (n > r.remaining()) corrupt("${r.what}: $of count $n exceeds the section size")
+private fun rCount(r: ImgReader, of: String): ImageError!Int {
+    val n = try rIndex(r)
+    if (n > r.remaining()) return corrupt("${r.what}: $of count $n exceeds the section size")
     return n
 }
 
-private fun rEnum(r: ImgReader, limit: Int, of: String): Int {
-    val v = r.u8()
-    if (v >= limit) corrupt("${r.what}: invalid $of $v")
+private fun rEnum(r: ImgReader, limit: Int, of: String): ImageError!Int {
+    val v = try r.u8()
+    if (v >= limit) return corrupt("${r.what}: invalid $of $v")
     return v
 }
 
-private fun readRegionPath(r: ImgReader): RegionPath {
-    val n = rCount(r, "path segment")
+private fun readRegionPath(r: ImgReader): ImageError!RegionPath {
+    val n = try rCount(r, "path segment")
     val fields = ArrayList<Int>()
-    for (i in 0..<n) fields.add(rIndex(r))
+    for (i in 0..<n) fields.add(try rIndex(r))
     return RegionPath.of(fields)
 }
 
-private fun readRegionOrigin(r: ImgReader): Origin {
-    val kind = OriginKind.entries[rEnum(r, OriginKind.entries.size, "origin kind")]
+private fun readRegionOrigin(r: ImgReader): ImageError!Origin {
+    val kind = OriginKind.entries[try rEnum(r, OriginKind.entries.size, "origin kind")]
     return when (kind) {
         OriginKind.Input -> {
-            val param = rIndex(r)
-            Origin.input(param, readRegionPath(r))
+            val param = try rIndex(r)
+            Origin.input(param, try readRegionPath(r))
         }
         OriginKind.Place -> {
-            val param = rIndex(r)
-            Origin.place(param, readRegionPath(r))
+            val param = try rIndex(r)
+            Origin.place(param, try readRegionPath(r))
         }
         OriginKind.Local -> {
-            val scope = rIndex(r)
-            val slot = rIndex(r)
-            Origin.local(scope, slot, readRegionPath(r))
+            val scope = try rIndex(r)
+            val slot = try rIndex(r)
+            Origin.local(scope, slot, try readRegionPath(r))
         }
         OriginKind.Managed -> Origin.managed()
         OriginKind.Opaque -> Origin.opaque()
     }
 }
 
-private fun readRegionOriginSet(r: ImgReader): OriginSet {
-    val n = rCount(r, "origin")
+private fun readRegionOriginSet(r: ImgReader): ImageError!OriginSet {
+    val n = try rCount(r, "origin")
     val items = ArrayList<Origin>()
     for (i in 0..<n) {
-        val o = readRegionOrigin(r)
+        val o = try readRegionOrigin(r)
         if (!items.isEmpty() && items.last().compareTo(o) != Ordering.Less) {
-            corrupt("${r.what}: origins are not strictly increasing")
+            return corrupt("${r.what}: origins are not strictly increasing")
         }
         items.add(o)
     }
     return OriginSet.of(items)
 }
 
-private fun readRegionPlace(r: ImgReader): RegionPlace {
-    val kind = PlaceRootKind.entries[rEnum(r, PlaceRootKind.entries.size, "place kind")]
+private fun readRegionPlace(r: ImgReader): ImageError!RegionPlace {
+    val kind = PlaceRootKind.entries[try rEnum(r, PlaceRootKind.entries.size, "place kind")]
     if (kind == PlaceRootKind.Parameter) {
-        val param = rIndex(r)
-        return RegionPlace.parameter(param, readRegionPath(r))
+        val param = try rIndex(r)
+        return RegionPlace.parameter(param, try readRegionPath(r))
     }
-    val scope = rIndex(r)
-    val slot = rIndex(r)
-    return RegionPlace.local(scope, slot, readRegionPath(r))
+    val scope = try rIndex(r)
+    val slot = try rIndex(r)
+    return RegionPlace.local(scope, slot, try readRegionPath(r))
 }
 
-private fun readRegionEndpoint(r: ImgReader): RegionEndpoint {
-    val kind = EndpointKind.entries[rEnum(r, EndpointKind.entries.size, "endpoint kind")]
-    if (kind == EndpointKind.Dependency) return RegionEndpoint.dependency(readRegionOrigin(r))
-    return RegionEndpoint.place(readRegionPlace(r))
+private fun readRegionEndpoint(r: ImgReader): ImageError!RegionEndpoint {
+    val kind = EndpointKind.entries[try rEnum(r, EndpointKind.entries.size, "endpoint kind")]
+    if (kind == EndpointKind.Dependency) return RegionEndpoint.dependency(try readRegionOrigin(r))
+    return RegionEndpoint.place(try readRegionPlace(r))
 }
 
-private fun readRegionSummary(r: ImgReader): RegionSummary {
-    val flags = r.u8()
-    if ((flags and 254) != 0) corrupt("${r.what}: unknown summary flags")
+private fun readRegionSummary(r: ImgReader): ImageError!RegionSummary {
+    val flags = try r.u8()
+    if ((flags and 254) != 0) return corrupt("${r.what}: unknown summary flags")
     val declared = flags == 1
-    val modeCount = rCount(r, "parameter mode")
+    val modeCount = try rCount(r, "parameter mode")
     val modes = ArrayList<ParamMode>()
-    for (i in 0..<modeCount) modes.add(ParamMode.entries[rEnum(r, ParamMode.entries.size, "parameter mode")])
+    for (i in 0..<modeCount) modes.add(ParamMode.entries[try rEnum(r, ParamMode.entries.size, "parameter mode")])
 
     var boundEntries: ArrayList<ResultBoundEntry>? = null
     var resultEntries: ArrayList<ComponentOriginEntry>? = null
-    val n = rCount(r, "result entry")
+    val n = try rCount(r, "result entry")
     var prevPath: RegionPath? = null
     val bounds = ArrayList<ResultBoundEntry>()
     val results = ArrayList<ComponentOriginEntry>()
     for (i in 0..<n) {
-        val path = readRegionPath(r)
+        val path = try readRegionPath(r)
         val before = prevPath
         if (before != null && before.compareTo(path) != Ordering.Less) {
-            corrupt("${r.what}: result paths are not strictly increasing")
+            return corrupt("${r.what}: result paths are not strictly increasing")
         }
         prevPath = path
-        val origins = readRegionOriginSet(r)
+        val origins = try readRegionOriginSet(r)
         if (declared) {
-            val fresh = rEnum(r, 2, "fresh-owner flag")
+            val fresh = try rEnum(r, 2, "fresh-owner flag")
             bounds.add(ResultBoundEntry(path, ResultBound(origins, fresh == 1)))
         } else {
             results.add(ComponentOriginEntry(path, origins))
@@ -349,25 +349,25 @@ private fun readRegionSummary(r: ImgReader): RegionSummary {
     }
     if (declared) boundEntries = bounds else resultEntries = results
 
-    val reqCount = rCount(r, "requirement")
+    val reqCount = try rCount(r, "requirement")
     val reqs = ArrayList<OutlivesRequirement>()
     for (i in 0..<reqCount) {
-        val src = readRegionEndpoint(r)
-        val dst = readRegionEndpoint(r)
+        val src = try readRegionEndpoint(r)
+        val dst = try readRegionEndpoint(r)
         val req = OutlivesRequirement.between(src, dst)
         if (!reqs.isEmpty() && reqs.last().compareTo(req) != Ordering.Less) {
-            corrupt("${r.what}: requirements are not strictly increasing")
+            return corrupt("${r.what}: requirements are not strictly increasing")
         }
         reqs.add(req)
     }
 
-    val writeCount = rCount(r, "write")
+    val writeCount = try rCount(r, "write")
     val writes = ArrayList<WriteEntry>()
     for (i in 0..<writeCount) {
-        val dest = readRegionPlace(r)
-        val origins = readRegionOriginSet(r)
+        val dest = try readRegionPlace(r)
+        val origins = try readRegionOriginSet(r)
         if (!writes.isEmpty() && writes.last().destination.compareTo(dest) != Ordering.Less) {
-            corrupt("${r.what}: write destinations are not strictly increasing")
+            return corrupt("${r.what}: write destinations are not strictly increasing")
         }
         writes.add(WriteEntry(dest, origins))
     }
@@ -376,53 +376,53 @@ private fun readRegionSummary(r: ImgReader): RegionSummary {
     return RegionSummary.inferredWithRequirements(modes, ComponentOrigins.of(resultEntries!!), writeMap, reqs)
 }
 
-private fun readRegionBody(r: ImgReader, fn: ImgFunction, summary: RegionSummary): FnRegionMeta {
-    val scopeCount = rCount(r, "scope")
-    if (scopeCount < 1) corrupt("${r.what}: a body needs a root scope")
+private fun readRegionBody(r: ImgReader, fn: ImgFunction, summary: RegionSummary): ImageError!FnRegionMeta {
+    val scopeCount = try rCount(r, "scope")
+    if (scopeCount < 1) return corrupt("${r.what}: a body needs a root scope")
     val parents = ArrayList<Int>()
     val kinds = ArrayList<ScopeKind>()
     for (s in 0..<scopeCount) {
-        kinds.add(ScopeKind.entries[rEnum(r, ScopeKind.entries.size, "scope kind")])
-        val parentPlusOne = rIndex(r)
+        kinds.add(ScopeKind.entries[try rEnum(r, ScopeKind.entries.size, "scope kind")])
+        val parentPlusOne = try rIndex(r)
         if (s == 0) {
-            if (parentPlusOne != 0 || kinds[0] != ScopeKind.Frame) corrupt("${r.what}: scope 0 must be the parentless Frame")
+            if (parentPlusOne != 0 || kinds[0] != ScopeKind.Frame) return corrupt("${r.what}: scope 0 must be the parentless Frame")
         } else if (parentPlusOne !in 1..s) {
-            corrupt("${r.what}: scope $s has invalid parent ${parentPlusOne - 1}")
+            return corrupt("${r.what}: scope $s has invalid parent ${parentPlusOne - 1}")
         }
         parents.add(parentPlusOne - 1)
     }
     val entryBlocks = ArrayList<Int>()
-    for (s in 0..<scopeCount) entryBlocks.add(rIndex(r))
+    for (s in 0..<scopeCount) entryBlocks.add(try rIndex(r))
 
-    val blockCount = rCount(r, "block scope")
+    val blockCount = try rCount(r, "block scope")
     if (blockCount != fn.blocks.size()) {
-        corrupt("${r.what}: function '${fn.name}' has ${fn.blocks.size()} blocks, not $blockCount")
+        return corrupt("${r.what}: function '${fn.name}' has ${fn.blocks.size()} blocks, not $blockCount")
     }
     val blockScopes = ArrayList<Int>()
-    for (b in 0..<blockCount) blockScopes.add(rIndex(r))
+    for (b in 0..<blockCount) blockScopes.add(try rIndex(r))
 
-    val regCount = rCount(r, "register scope")
+    val regCount = try rCount(r, "register scope")
     if (regCount != fn.regs.size()) {
-        corrupt("${r.what}: function '${fn.name}' has ${fn.regs.size()} registers, not $regCount")
+        return corrupt("${r.what}: function '${fn.name}' has ${fn.regs.size()} registers, not $regCount")
     }
     val regScopes = ArrayList<Int>()
-    for (i in 0..<regCount) regScopes.add(rIndex(r))
+    for (i in 0..<regCount) regScopes.add(try rIndex(r))
 
-    val edgeCount = rCount(r, "edge")
+    val edgeCount = try rCount(r, "edge")
     val transitions = ArrayList<RegionEdgeTransition>()
     for (i in 0..<edgeCount) {
-        val block = rIndex(r)
-        val kind = RegionEdgeKind.entries[rEnum(r, RegionEdgeKind.entries.size, "edge kind")]
-        val ordinal = rIndex(r)
+        val block = try rIndex(r)
+        val kind = RegionEdgeKind.entries[try rEnum(r, RegionEdgeKind.entries.size, "edge kind")]
+        val ordinal = try rIndex(r)
         val key = RegionEdgeKey(block, kind, ordinal)
         if (!transitions.isEmpty() && !regionEdgeBefore(transitions.last().key, key)) {
-            corrupt("${r.what}: edge records are not strictly increasing")
+            return corrupt("${r.what}: edge records are not strictly increasing")
         }
-        val opCount = rCount(r, "scope operation")
+        val opCount = try rCount(r, "scope operation")
         val ops = ArrayList<RegionScopeOp>()
         for (k in 0..<opCount) {
-            val op = RegionScopeOpKind.entries[rEnum(r, RegionScopeOpKind.entries.size, "scope operation")]
-            ops.add(RegionScopeOp(op, rIndex(r)))
+            val op = RegionScopeOpKind.entries[try rEnum(r, RegionScopeOpKind.entries.size, "scope operation")]
+            ops.add(RegionScopeOp(op, try rIndex(r)))
         }
         transitions.add(RegionEdgeTransition(key, ops))
     }
@@ -431,29 +431,29 @@ private fun readRegionBody(r: ImgReader, fn: ImgFunction, summary: RegionSummary
 
 // Decodes the section for `functions` (already read; their `hasRegions` flags say which slots
 // exist) against a References table of `refCount` entries.
-internal fun readRegionsSection(r: ImgReader, functions: ArrayList<ImgFunction>, refCount: Int): ImgRegions {
-    val summaryCount = rCount(r, "summary")
+internal fun readRegionsSection(r: ImgReader, functions: ArrayList<ImgFunction>, refCount: Int): ImageError!ImgRegions {
+    val summaryCount = try rCount(r, "summary")
     val summaries = ArrayList<RegionSummary>()
     var prevStart = 0
     var prevEnd = 0
     for (i in 0..<summaryCount) {
         val start = r.pos
-        summaries.add(readRegionSummary(r))
+        summaries.add(try readRegionSummary(r))
         if (i > 0 && compareRegionBytes(r.data, prevStart, prevEnd, start, r.pos) >= 0) {
-            corrupt("${r.what}: summaries are not strictly increasing")
+            return corrupt("${r.what}: summaries are not strictly increasing")
         }
         prevStart = start
         prevEnd = r.pos
     }
 
-    val importCount = rCount(r, "import")
+    val importCount = try rCount(r, "import")
     val imports = ArrayList<ImgRegionImport>()
     for (i in 0..<importCount) {
-        val ref = rIndex(r)
-        if (ref >= refCount) corrupt("${r.what}: import reference $ref out of range")
-        if (!imports.isEmpty() && imports.last().ref >= ref) corrupt("${r.what}: imports are not strictly increasing")
-        val summary = rIndex(r)
-        if (summary >= summaryCount) corrupt("${r.what}: import summary $summary out of range")
+        val ref = try rIndex(r)
+        if (ref >= refCount) return corrupt("${r.what}: import reference $ref out of range")
+        if (!imports.isEmpty() && imports.last().ref >= ref) return corrupt("${r.what}: imports are not strictly increasing")
+        val summary = try rIndex(r)
+        if (summary >= summaryCount) return corrupt("${r.what}: import summary $summary out of range")
         imports.add(ImgRegionImport(ref, summaries[summary]))
     }
 
@@ -463,12 +463,12 @@ internal fun readRegionsSection(r: ImgReader, functions: ArrayList<ImgFunction>,
             fnMeta.add(null)
             continue
         }
-        if (fn.isExtern) corrupt("${r.what}: extern function '${fn.name}' cannot have region metadata")
-        val summary = rIndex(r)
-        if (summary >= summaryCount) corrupt("${r.what}: summary index $summary out of range")
-        fnMeta.add(readRegionBody(r, fn, summaries[summary]))
+        if (fn.isExtern) return corrupt("${r.what}: extern function '${fn.name}' cannot have region metadata")
+        val summary = try rIndex(r)
+        if (summary >= summaryCount) return corrupt("${r.what}: summary index $summary out of range")
+        fnMeta.add(try readRegionBody(r, fn, summaries[summary]))
     }
-    r.expectEnd()
+    try r.expectEnd()
     return ImgRegions(fnMeta, imports)
 }
 

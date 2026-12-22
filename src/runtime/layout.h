@@ -32,12 +32,12 @@ struct ClassLayout {
 // (8, 4, 1). `field_types` are the class's (closed) field types.
 // `types` sizes struct fields; without it, or for a struct it does not know,
 // the layout has an `error` instead of a guessed size.
-// `leading` (per own field, empty: none) marks the fields that go first, as a group of their own in the same order
-// (refs, then by decreasing alignment): the stored fields of a class's first field-bearing trait, which every
-// implementor of the trait then keeps at the same offsets (docs/design/traits-and-composition.md §5A). The refs of the
-// two groups are then two runs.
+// `leading` names the fields that go first, as a group of their own in the same order (refs, then by decreasing
+// alignment, ties as `leading` lists them): the fields that implement a class's trait properties, which the
+// implementors of the trait then keep at the same offsets (docs/design/traits-and-composition.md §5A). The refs of
+// the two groups are then two runs.
 ClassLayout compute_class_layout(std::span<const Type> field_types, const TypeTable* types = nullptr,
-                                 std::span<const uint8_t> leading = {});
+                                 std::span<const std::size_t> leading = {});
 ClassLayout compute_class_layout(const ClassInfo& cls);
 
 // A `struct<S>?`: the struct at offset 0 and a presence byte at `flag`, a byte no field covers (padding),
@@ -150,9 +150,8 @@ class TypeTable {
   MetaSpan<T> meta_copy(std::span<const T> from) const;
   const MethodTable* make_class(Type t) const;
   void adopt_any(MethodTable* mt) const;
-  // The own fields of class `c` (index `class_index`) that its first field-bearing trait stores: the ones its
-  // generated trait getters and setters (GeneratedKind::TraitGetter / TraitSetter) read and write.
-  std::vector<uint32_t> trait_prefix_fields(const ClassInfo& c, uint32_t class_index) const;
+  // The own fields of class `c` (index `class_index`) that implement the properties of its one trait, in slot order.
+  std::vector<uint32_t> trait_fields(const ClassInfo& c, uint32_t class_index) const;
   const ValueLayout* make_value(Type t) const;
 
   const Module& module_;

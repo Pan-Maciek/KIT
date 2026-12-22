@@ -1,0 +1,164 @@
+// The client side: hand a command to the project's daemon when KIT_DAEMON=1. Any problem means the
+// command runs here instead; a daemon never writes a file, so that is always safe.
+
+import kit.collection.*
+import kit.console.*
+import kit.core.*
+import kit.io.*
+import kit.json.*
+
+/// What a command needs of the daemon. `load`: the workspace path whose checked program the command
+/// uses; `check`: the project `kit check` compiles.
+class DaemonJob(val root: String) {
+    var load: String? = null
+    var check: String? = null
+    var withTests = false
+}
+
+// Environment that changes what this process prints or how it runs; a daemon cannot adopt it.
+private fun daemonBypassed(): Boolean {
+    val names = arrayOf(
+        "KIT_GC_STRESS", "KIT_GC_STATS", "KIT_GC_VERIFY", "KIT_GC_THREADS", "KIT_LOG",
+        "KIT_JIT_DUMP", "KIT_HEAP_SIZE", "KIT_MAX_HEAP"
+    )
+    for (name in names) if (getEnv(name) != null) return true
+    return false
+}
+
+private fun daemonOpen(dir: String, key: String, root: String): Int {
+    val socket = daemonSocket(dir, key)
+    var fd = daemonConnect(socket)
+    if (fd >= 0) return fd
+    val argv = ArrayList<String>()
+    argv.add(daemonExecutable())
+    for (a in arrayOf("daemon", "serve", dir, key, root)) argv.add(a)
+    if (!daemonSpawn(argv, 5000)) {
+        daemonDebug("no daemon started")
+        return -1
+    }
+    fd = daemonConnect(socket)
+    if (fd < 0) daemonDebug("cannot connect to $socket")
+    return fd
+}
+
+private fun daemonExchange(fd: Int, job: DaemonJob): JsonObject? {
+    val args = JsonArray()
+    for (a in gCliArgs) args.add(a)
+    val cwd = try? currentDir() ?: return null
+    val timeout = daemonSetting("KIT_DAEMON_TIMEOUT_MS", 120000)
+    val request = daemonRequest("run").put("cwd", cwd).put("args", args).put("timeoutMs", timeout)
+    val load = job.load
+    if (load != null) request.put("load", load)
+    val check = job.check
+    if (check != null) request.put("check", check).put("withTests", job.withTests)
+    if (!daemonSend(fd, request.toJson(), 5000)) return null
+    val ack = daemonMessage(daemonReceive(fd, daemonSetting("KIT_DAEMON_BUSY_MS", 10000)))
+    if (ack?.getBool("ok") != true) {
+        daemonDebug("busy, unresponsive or of another protocol")
+        return null
+    }
+    val reply = daemonMessage(daemonReceive(fd, timeout))
+    if (reply?.getBool("ok") != true) {
+        daemonDebug("no usable reply")
+        return null
+    }
+    return reply
+}
+
+/// Runs this command in the daemon of its project. Returns null when the caller has to run it
+/// itself. A refactoring returns the edits it planned, for the caller to report and write; any
+/// other answer is printed here and ends the process.
+fun daemonRoute(job: DaemonJob): String? {
+    if (gDaemonChild || getEnv("KIT_DAEMON") != "1" || daemonBypassed()) return null
+    val dir = daemonRuntimeDir() ?: return null
+    val id = daemonSelfId() ?: return null
+    val root = try? canonicalPath(job.root) ?: return null
+    val fd = daemonOpen(dir, daemonKey(id, root), root)
+    if (fd < 0) return null
+    val reply = daemonExchange(fd, job)
+    daemonClose(fd)
+    if (reply == null) return null
+    daemonDebug("answered by the daemon")
+    val plan = reply.getString("plan")
+    if (plan != null) return plan
+    print(reply.getString("out") ?: "")
+    flushStdout()
+    eprint(reply.getString("err") ?: "")
+    exitProcess(reply.getInt("code") ?: 1)
+}
+
+private class DaemonInfo(val key: String, val pid: Int, val root: String, val reply: JsonObject?)
+
+// Every running daemon of this user. The start lock keeps the lock tests from disturbing a start.
+private fun daemonList(dir: String): ArrayList<DaemonInfo> {
+    val start = daemonLock(daemonStartLock(dir), true)
+    val keys = daemonRunningKeys(dir)
+    daemonClose(start)
+    val out = ArrayList<DaemonInfo>()
+    for (key in keys) {
+        val lines = (try? readFileText(daemonLockFile(dir, key)) ?: "").split('\n')
+        if (lines.size() < 2) continue
+        val pid = try? parseUnsignedInt(lines[0]) ?: continue
+        out.add(DaemonInfo(key, pid, lines[1], daemonAsk(daemonSocket(dir, key), "status", 1000)))
+    }
+    return out
+}
+
+/// `kit daemon status`.
+fun daemonStatusCommand(asJson: Boolean) {
+    val dir = daemonRuntimeDir() ?: exitWithError("kit daemon: no private runtime directory")
+    val rows = JsonArray()
+    val daemons = daemonList(dir)
+    for (d in daemons) {
+        val reply = d.reply
+        val row =
+            JsonObject().put("pid", d.pid).put("root", d.root).put("responding", reply != null)
+        if (reply != null)
+            row.put("requests", reply.getInt("requests") ?: 0)
+                .put("loads", reply.getInt("loads") ?: 0)
+                .put("idleMs", reply.getLong("idleMs") ?: 0L)
+        rows.add(row)
+        if (!asJson) {
+            val state =
+                if (reply == null) "not responding"
+                else
+                    "${reply.getInt("requests") ?: 0} requests, ${reply.getInt("loads") ?: 0} loads"
+            println("${d.pid}  ${d.root}  $state")
+        }
+    }
+    if (asJson) println(JsonObject().put("daemons", rows).toJson())
+    else if (daemons.isEmpty()) println("no daemon is running")
+}
+
+/// `kit daemon stop`: the daemons of the current project, or all of this user's.
+fun daemonStopCommand(all: Boolean) {
+    val dir = daemonRuntimeDir() ?: exitWithError("kit daemon: no private runtime directory")
+    var root = ""
+    if (!all) {
+        val cwd = try? currentDir() ?: "."
+        val found =
+            findProjectRoot(joinPath(cwd, "kit.toml")) ?:
+                exitWithError("kit daemon stop: not in a project (use --all for every daemon)")
+        root = try? canonicalPath(found) ?: found
+    }
+    var failed = false
+    var stopped = 0
+    for (d in daemonList(dir)) {
+        if (!all && d.root != root) continue
+        daemonAsk(daemonSocket(dir, d.key), "stop", 1000)
+        if (!daemonAwaitExit(dir, d.key, 2000)) {
+            // It holds its lock, so it lives; kill it only if the process is that daemon.
+            if (daemonCommandLine(d.pid).contains(
+                "daemon\u0000serve\u0000$dir\u0000${d.key}\u0000"
+            )) daemonKill(d.pid)
+            if (!daemonAwaitExit(dir, d.key, 2000)) {
+                eprintln("kit daemon stop: cannot stop process ${d.pid} (${d.root})")
+                failed = true
+                continue
+            }
+        }
+        stopped++
+    }
+    println("stopped $stopped daemon${if (stopped == 1) "" else "s"}")
+    if (failed) exitProcess(1)
+}

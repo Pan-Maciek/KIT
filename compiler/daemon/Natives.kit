@@ -1,0 +1,131 @@
+// The compiler daemon's internal natives (`src/vm/daemon_natives.cpp`): local sockets with
+// length-prefixed frames, locks, detached start, and fork with captured output.
+
+import kit.collection.*
+import kit.core.*
+import kit.io.*
+
+@Native("kit.rt.daemonRuntimeDir")
+private external fun rtRuntimeDir(): Array<UByte>?
+
+@Native("kit.rt.daemonSelfId")
+private external fun rtSelfId(): Array<UByte>?
+
+@Native("kit.rt.daemonFileStamp")
+private external fun rtFileStamp(path: ReadOnlyArray<UByte>, pathLen: Int): Array<UByte>
+
+@Native("kit.rt.daemonListen")
+private external fun rtListen(path: ReadOnlyArray<UByte>, pathLen: Int): Int
+
+@Native("kit.rt.daemonConnect")
+private external fun rtConnect(path: ReadOnlyArray<UByte>, pathLen: Int): Int
+
+@Native("kit.rt.daemonAccept")
+internal external fun daemonAccept(listener: Int): Int
+
+/// Whether `fd` has something to read (or to accept) within `timeoutMs`.
+@Native("kit.rt.daemonPoll")
+internal external fun daemonPoll(fd: Int, timeoutMs: Int): Boolean
+
+@Native("kit.rt.daemonSend")
+private external fun rtSend(fd: Int, data: ReadOnlyArray<UByte>, len: Int, timeoutMs: Int): Boolean
+
+@Native("kit.rt.daemonReceive")
+private external fun rtReceive(fd: Int, timeoutMs: Int): Array<UByte>?
+
+@Native("kit.rt.daemonClose")
+internal external fun daemonClose(fd: Int)
+
+@Native("kit.rt.daemonLock")
+private external fun rtLock(path: ReadOnlyArray<UByte>, pathLen: Int, wait: Boolean): Int
+
+@Native("kit.rt.daemonSpawn")
+private external fun rtSpawn(argv: ReadOnlyArray<UByte>, len: Int, timeoutMs: Int): Boolean
+
+/// Tells the process that started this daemon that it listens.
+@Native("kit.rt.daemonReady")
+internal external fun daemonReady()
+
+@Native("kit.rt.daemonCapture")
+internal external fun daemonCapture(): Int
+
+@Native("kit.rt.daemonCaptured")
+private external fun rtCaptured(fd: Int): Array<UByte>?
+
+/// 0 in the child, whose stdout and stderr are the two files; the child's pid in the parent.
+@Native("kit.rt.daemonFork")
+internal external fun daemonFork(out: Int, err: Int): Int
+
+/// -1 while the child runs, else its exit status (256 and up: a signal).
+@Native("kit.rt.daemonWait")
+internal external fun daemonWait(pid: Int): Int
+
+@Native("kit.rt.daemonKill")
+internal external fun daemonKill(pid: Int)
+
+@Native("kit.rt.daemonPid")
+internal external fun daemonPid(): Int
+
+@Native("kit.rt.daemonCommandLine")
+private external fun rtCommandLine(pid: Int): Array<UByte>?
+
+/// Milliseconds of a monotonic clock.
+@Native("kit.rt.daemonNow")
+internal external fun daemonNow(): Long
+
+@Native("kit.rt.daemonChdir")
+private external fun rtChdir(path: ReadOnlyArray<UByte>, pathLen: Int): Boolean
+
+private fun textOf(bytes: Array<UByte>?): String? {
+    if (bytes == null) return null
+    return try? stringFromBytes(bytes, bytes.size)
+}
+
+internal fun daemonRuntimeDir(): String? = textOf(rtRuntimeDir())
+internal fun daemonSelfId(): String? = textOf(rtSelfId())
+internal fun daemonCaptured(fd: Int): String? = textOf(rtCaptured(fd))
+
+internal fun daemonFileStamp(path: String): String {
+    val p = path.toByteArray()
+    return textOf(rtFileStamp(p, p.size)) ?: ""
+}
+
+internal fun daemonListen(path: String): Int {
+    val p = path.toByteArray()
+    return rtListen(p, p.size)
+}
+
+internal fun daemonConnect(path: String): Int {
+    val p = path.toByteArray()
+    return rtConnect(p, p.size)
+}
+
+internal fun daemonSend(fd: Int, message: String, timeoutMs: Int): Boolean {
+    val data = message.toByteArray()
+    return rtSend(fd, data, data.size, timeoutMs)
+}
+
+internal fun daemonReceive(fd: Int, timeoutMs: Int): String? = textOf(rtReceive(fd, timeoutMs))
+
+internal fun daemonLock(path: String, wait: Boolean): Int {
+    val p = path.toByteArray()
+    return rtLock(p, p.size, wait)
+}
+
+internal fun daemonSpawn(argv: List<String>, timeoutMs: Int): Boolean {
+    val buf = ByteBuffer()
+    for (a in argv) {
+        buf.putAll(a)
+        buf.put(0.toUByte())
+    }
+    val packed = buf.toImmutableArray()
+    return rtSpawn(packed, packed.size, timeoutMs)
+}
+
+/// The arguments of the process `pid`, each followed by a NUL byte; "" if unknown.
+internal fun daemonCommandLine(pid: Int): String = textOf(rtCommandLine(pid)) ?: ""
+
+internal fun daemonChdir(path: String): Boolean {
+    val p = path.toByteArray()
+    return rtChdir(p, p.size)
+}

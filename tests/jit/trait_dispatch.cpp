@@ -425,25 +425,37 @@ TEST(trait_dispatch_any_as_trait) {
 }
 
 // Trait properties stored in the class: the getters and setters of every implementor read one offset, so the JIT
-// compiles them as loads and stores. Three classes lay out their own fields differently, which only the trait fields
-// first rule makes the same for `Expr`.
+// compiles them as loads and stores. Three classes declare their fields in different orders, which the trait's fields
+// going first, in its slot order, undoes.
 TEST(trait_dispatch_uniform_trait_fields) {
   Module m = compile_ok(R"kit(
     sealed trait Expr {
         val loc: Int
-        lateinit var type: String
-        var mutates: Boolean = false
-        var weight: Long = 0L
-        var tiny: Int8 = 0
+        var type: String
+        var mutates: Boolean
+        var weight: Long
+        var tiny: Int8
         fun render(): String
     }
     class IntLit(val loc: Int, val value: Long) : Expr {
+        override lateinit var type: String
+        override var mutates: Boolean = false
+        override var weight: Long = 0L
+        override var tiny: Int8 = 0
         override fun render(): String = value.toString()
     }
-    class Add(val loc: Int, val l: Expr, val r: Expr) : Expr {
+    class Add(val l: Expr, val r: Expr, val loc: Int) : Expr {
+        override var tiny: Int8 = 0
+        override var weight: Long = 0L
+        override var mutates: Boolean = false
+        override lateinit var type: String
         override fun render(): String = l.render() + "+" + r.render()
     }
     class Neg(val flag: Boolean, val big: Long, val e: Expr, val loc: Int) : Expr {
+        override var mutates: Boolean = false
+        override lateinit var type: String
+        override var tiny: Int8 = 0
+        override var weight: Long = 0L
         override fun render(): String = "-" + e.render()
     }
     fun touch(e: Expr, n: Int): Int {
@@ -455,7 +467,7 @@ TEST(trait_dispatch_uniform_trait_fields) {
     }
     fun main(): Int {
         val a: Expr = IntLit(1, 5L)
-        val b: Expr = Add(2, a, IntLit(3, 6L))
+        val b: Expr = Add(a, IntLit(3, 6L), 2)
         val c: Expr = Neg(true, 99L, b, 4)
         var total = 0
         for (i in 0..<400) {
@@ -492,15 +504,55 @@ TEST(trait_dispatch_uniform_trait_fields) {
   CHECK_EQ(r.outcome.as_i32(), total);
 }
 
+// A trait and its supertrait count as one: the fields of both go first, however each class declares them.
+TEST(trait_dispatch_uniform_supertrait_fields) {
+  Module m = compile_ok(R"kit(
+    trait Node { var id: Int }
+    trait Leaf : Node { var text: String }
+    class A(val pad: Long) : Leaf {
+        override var id: Int = 1
+        override var text: String = "a"
+    }
+    class B : Leaf {
+        var own: String = "own"
+        override var text: String = "bb"
+        override var id: Int = 2
+    }
+    fun read(x: Leaf): Int = x.id + x.text.length
+    fun main(): Int {
+        val a: Leaf = A(5L)
+        val b: Leaf = B()
+        var r = 0
+        for (i in 0..<300) r += read(a) + read(b)
+        return r
+    }
+  )kit");
+  {
+    Vm vm(m);
+    for (const char* field : {"id", "text"}) {
+      const uint32_t a = m.class_index("A"), b = m.class_index("B");
+      CHECK_EQ(vm.types().field_offset(a, m.classes[a].field_index(field)),
+               vm.types().field_offset(b, m.classes[b].field_index(field)));
+    }
+  }
+  const Run r = check(m);
+  CHECK(r.stats.uniform_accessors > 0);
+  CHECK_EQ(r.outcome.as_i32(), 300 * (2 + 4));
+}
+
 // A lateinit property that is still null traps when read through a trait, as through the class, with or without the
 // read being a field access.
 TEST(trait_dispatch_uniform_lateinit_traps) {
   Module m = compile_ok(R"kit(import kit.core.*;
     trait Named {
-        lateinit var label: String
+        var label: String
     }
-    class Plain(val n: Int) : Named
-    class Other(val s: String) : Named
+    class Plain(val n: Int) : Named {
+        override lateinit var label: String
+    }
+    class Other(val s: String) : Named {
+        override lateinit var label: String
+    }
     fun read(x: Named): Int = x.label.length
     fun main(): Int {
         val p: Named = Plain(1)
@@ -529,11 +581,17 @@ TEST(trait_dispatch_uniform_lateinit_traps) {
 TEST(trait_dispatch_uniform_ref_setter_barrier) {
   Module m = compile_ok(R"kit(
     trait Holder {
-        lateinit var item: String
-        var spare: Array<Int>? = null
+        var item: String
+        var spare: Array<Int>?
     }
-    class H1(val id: Int) : Holder
-    class H2(val extra: Long, val id: Int) : Holder
+    class H1(val id: Int) : Holder {
+        override lateinit var item: String
+        override var spare: Array<Int>? = null
+    }
+    class H2(val extra: Long, val id: Int) : Holder {
+        override var spare: Array<Int>? = null
+        override lateinit var item: String
+    }
     fun churn(n: Int): Int {
         var s = 0
         for (i in 0..<n) {
@@ -566,8 +624,8 @@ TEST(trait_dispatch_uniform_ref_setter_barrier) {
   CHECK_EQ(r.outcome.as_i32(), 120);
 }
 
-// An implementor that computes a property, forwards it by `by`, or keeps it where another trait's fields went first
-// takes the property out of the fast path, and the call goes through the colored dispatch: the same answers.
+// An implementor that computes a property, forwards it by `by`, or has another trait, whose fields are then not moved
+// to the front, takes the property out of the fast path, and the call goes through the colored dispatch: the same answers.
 TEST(trait_dispatch_uniform_falls_back) {
   {  // a computed get() / set()
     Module m = compile_ok(R"kit(
@@ -613,13 +671,17 @@ TEST(trait_dispatch_uniform_falls_back) {
     CHECK_EQ(r.stats.uniform_accessors, 0u);
     CHECK_EQ(r.outcome.as_i32(), 300 * 15);
   }
-  {  // two field-bearing traits: whichever comes second in a class does not sit where it is first
+  {  // two traits in one class: its fields stay in declaration order, so neither sits where its sole trait puts it
     Module m = compile_ok(R"kit(
-      trait P { var p: Int = 1 }
-      trait Q { var q: Int = 2 }
-      class OnlyP : P
-      class OnlyQ : Q
-      class PQ : P, Q
+      trait P { var p: Int }
+      trait Q { var q: Int }
+      class OnlyP : P { override var p: Int = 1 }
+      class OnlyQ : Q { override var q: Int = 2 }
+      class PQ : P, Q {
+          var own: Int = 0
+          override var p: Int = 1
+          override var q: Int = 2
+      }
       fun addP(x: P): Int { x.p = x.p + 1
           return x.p }
       fun addQ(x: Q): Int { x.q = x.q + 1

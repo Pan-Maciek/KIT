@@ -179,8 +179,8 @@ Run `build/kit_tests front_delegation` ([tests/compiler/delegation.cpp](../tests
 
 Dispatch and layout: `color_selectors` ([link.cpp](../src/ir/link.cpp)) colors the interface slots,
 `TypeTable::make_class` allocates `MethodTable::dispatch_ids` and `Vm::dispatch` fills it; `BodyCompiler::emit_call`
-([calls.cpp](../src/jit/cpu/x64/calls.cpp)) reads it by `CallInfo::color`. `TypeTable::trait_prefix_fields` and
-`compute_class_layout(..., leading)` put the stored fields of a class's first field-bearing trait first, and
+([calls.cpp](../src/jit/cpu/x64/calls.cpp)) reads it by `CallInfo::color`. `TypeTable::trait_fields` and
+`compute_class_layout(..., leading)` put the fields behind the properties of a class's one trait first, in slot order, and
 `JitImpl::find_uniform_accessors` ([lifecycle.cpp](../src/jit/share/lifecycle.cpp)) lets `emit_uniform_accessor` compile
 the accessors that all implementors store at one offset as field loads and stores. Bump `kCodeVersion` when generated code
 or the offsets it reads change. Run `build/kit_tests trait_dispatch` ([tests/jit/trait_dispatch.cpp](../tests/jit/trait_dispatch.cpp)).
@@ -529,6 +529,15 @@ Design: [developer tooling](design/tooling.md).
   purpose, benchmarks) makes `kit query diagnostics` skip that file and `kit fmt --fix` apply no semantic fixes to
   it (`semanticIgnoresDiagnostics` / `textIgnoresDiagnostics` in `QueryCommand.kit`); it does not affect `kit check`
   or the LSP.
+- **Compiler daemon.** With `KIT_DAEMON=1`, `kit check`, `query`, `refactor` and `todos` of a project are answered
+  by [compiler/daemon](../compiler/daemon/): `Client.kit` routes a command (`daemonRoute`), `Server.kit` keeps
+  snapshots, verifies inputs and forks a child per command, `Daemon.kit` holds the protocol, and the natives are
+  [daemon_natives.cpp](../src/vm/daemon_natives.cpp). A new input of these commands (a file, manifest or setting they
+  read) must be part of `SemInputs.fingerprint` or `daemonProjectFingerprint`, or a warm daemon answers from stale
+  data; environment that changes output belongs in `daemonBypassed`. A command that writes files must write them in
+  the client: the child only returns the plan (`rfEncode` in `QueryCommand.kit`), so falling back is always safe.
+  Raise `kDaemonProtocol` when messages change. Test: `ctest --test-dir build -R '^compiler_daemon'`
+  ([daemon.sh](../tests/tooling/daemon.sh)).
 - **TODOs.** `TODO()` / `TODO(reason)` are plain std functions in [Panic.kit](../std/kit/core/Panic.kit) returning
   `Nothing`. `kit todos` (`runTodos`, `todosOutcome` in [QueryCommand.kit](../compiler/cli/QueryCommand.kit)) lists the
   references of those definitions from the `AnalysisIndex` (resolution, not text), plus `TODO: text` entries that

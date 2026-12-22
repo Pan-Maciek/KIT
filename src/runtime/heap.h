@@ -146,6 +146,8 @@ class Heap {
   void collect();
   // Forces a young collection.
   void collect_young();
+  // Ends the GC worker threads; the next collection starts them again. For fork.
+  void stop_workers();
 
   // --- barriers ------------------------------------------------------------
   // Every store of a ref into a heap object goes through here (JIT code emits

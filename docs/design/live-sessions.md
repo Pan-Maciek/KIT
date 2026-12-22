@@ -1,6 +1,6 @@
 # Live sessions: branches, experiments and training runs
 
-**Status:** proposal from a brainstorm (2026-12-22). Nothing is implemented. Directions the user chose are
+**Status:** proposal from a brainstorm (2026-12-22). Only [slice 1](#slice-1-as-built) of the daemon is implemented. Directions the user chose are
 marked **agreed**; everything else is a suggestion. Command names are illustrative.
 
 ## Goal
@@ -155,6 +155,35 @@ arguments, but reports remaining reads and arguments with side effects.
 Later, in a suggested order: branches over the CLI; scripts with live values and a first simple UI; automatic
 reruns, after native effect categories; probes, then pauses; counts, branch comparison and benchmarks;
 training mode and `kit build --pgo`.
+
+### Slice 1, as built
+
+Opt-in with `KIT_DAEMON=1` ([compiler/daemon](../../compiler/daemon/)). How it differs from the plan above:
+
+- **A child per command.** The daemon `fork`s after verifying the inputs; the child runs the ordinary command
+  code on the snapshot it inherits, with stdout and stderr captured. Commands run in parallel and cannot change
+  the cache, and a crash is retried by the client without the daemon.
+- **The daemon writes nothing.** A refactoring returns its planned edits and the client writes them.
+- **`LspWorkspace` is not shared.** Its cache is invalidated by editor events, not by content, and is keyed by
+  URI; command output shows paths relative to the caller's directory.
+- **`kit check` keeps outcomes, not programs.** It compiles differently from the query snapshot (bundled std,
+  lowering, linking), so only its last answers are reused; the first one costs a full check.
+- **Every request reads every input** (manifests, sources, std) and compares 64-bit hashes; `mtime` is not used.
+- **Out of the daemon:** loose `.kit` files without a project, `kit doc`, `fmt`, `build`, `run` and `test`.
+
+Measured on a release build for `compiler/` (12 cores, wall time, 3 runs):
+
+| Command | Direct | Cold daemon | Warm daemon |
+|---|---|---|---|
+| `kit query def` | 6.4–6.5 s | 6.7–7.5 s | 0.48–0.52 s |
+| `kit check` | 7.7–8.0 s | 7.9–8.3 s | 0.33–0.35 s |
+
+`kit version` alone takes 0.32–0.36 s, so starting the client process now dominates a warm command; verifying
+the inputs takes 4–7 ms, and the forked query 0.12–0.14 s. The daemon held about 420 MB after loading the
+compiler for queries, about 150 MB for `check` alone and 460 MB for both. The same measurements on a swapping
+machine were two to three times slower.
+
+For slices 3 and 4: the snapshot is rebuilt whole, `std` included, on any change.
 
 ## Open questions
 

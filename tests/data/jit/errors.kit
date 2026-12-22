@@ -1,0 +1,104 @@
+// Fallible functions, for tests/jit_kit.cmake: the output is compared with the C++ JIT's. Each
+// function has a branch so that it keeps a body of its own.
+import kit.core.*
+
+error class Odd(val value: Int)
+error class TooBig(val value: Int)
+error set Bad = { Odd, TooBig }
+
+fun half(n: Int): Bad!Int {
+    if (n % 2 != 0) return Odd(n)
+    if (n > 1000) return TooBig(n)
+    return n / 2
+}
+
+fun quarter(n: Int): Bad!Int {
+    val h = try half(n)  // goes on to the caller with whatever half found
+    return try half(h)
+}
+
+fun describe(n: Int): String {
+    val q = try quarter(n) catch {
+        is Odd -> return "odd ${ex.value}"
+        is TooBig -> return "big ${ex.value}"
+    }
+    return "quarter $q"
+}
+
+// No result: only the error comes back.
+fun even(n: Int): Bad!Unit {
+    if (n % 2 != 0) return Odd(n)
+}
+
+fun evens(n: Int): String {
+    try even(n) catch { else -> return "no" }
+    return "yes"
+}
+
+trait Source {
+    fun read(at: Int): Bad!String
+    fun <T> choose(at: Int, value: T): Bad!T
+}
+
+class Letters(private val name: String) : Source {
+    override fun read(at: Int): Bad!String {
+        if (at % 3 == 0) return Odd(at)
+        return "$name$at"
+    }
+    override fun <T> choose(at: Int, value: T): Bad!T {
+        if (at % 5 == 0) return TooBig(at)
+        return value
+    }
+}
+
+class Fixed(private val word: String) : Source {
+    override fun read(at: Int): Bad!String {
+        if (at % 4 == 0) return TooBig(at)
+        return word
+    }
+    override fun <T> choose(at: Int, value: T): Bad!T {
+        if (at % 7 == 0) return Odd(at)
+        return value
+    }
+}
+
+fun readFrom(source: Source, at: Int): String {
+    val text = try source.read(at) catch {
+        is Odd -> return "-"
+        is TooBig -> return "+"
+    }
+    val chosen = try source.choose(at, text) catch { else -> return "$text!" }
+    return chosen
+}
+
+// Code shared between the instantiations of `T`, on both sides of the call.
+fun <T> guarded(value: T, ok: Boolean): Bad!T {
+    if (!ok) return Odd(0)
+    return value
+}
+
+fun <T> twice(value: T, ok: Boolean): Bad!T {
+    val first = try guarded(value, ok)
+    return try guarded(first, true)
+}
+
+fun apply(n: Int, f: (Int) -> Bad!Int): String {
+    val r = try f(n) catch { else -> return "failed" }
+    return "got $r"
+}
+
+fun main() {
+    val sources = arrayOf<Source>(Letters("a"), Fixed("fixed"))
+    var total = 0
+    for (round in 0..<300) {
+        val n = round * 7 % 1201
+        val line = describe(n) + " " + evens(n) + " " + readFrom(sources[round % 2], round)
+        val word = try twice("w$round", round % 6 != 0) catch { else -> "none" }
+        val number = try twice(round, round % 9 != 0) catch { else -> -1 }
+        total += line.length + word.length + number
+        if (round < 30) println("$line $word $number ${apply(n) { try half(it) }}")
+    }
+    println(total)
+    println(try! half(8))
+    println(try! half(7))  // an error nobody takes ends the program
+}

@@ -385,7 +385,7 @@ void JitImpl::promote(const FnBody& b) {
     return true;
   };
   auto ssa_round = [&] {
-    auto ssa = ssa_view(view ? *view : b, vm.immortal_ready_.data());
+    auto ssa = ssa_view(view ? *view : b, options.restartable ? nullptr : vm.immortal_ready_.data());
     if (!ssa) {
       if (options.log) log::write("jit", "ssa {}: no view of {} instructions", body_name(b),
                                   [&] { std::size_t n = 0; for (const auto& bl : (view ? view : &b)->fn->blocks) n += bl.instrs.size(); return n; }());
@@ -406,7 +406,7 @@ void JitImpl::promote(const FnBody& b) {
   if (options.inlining) inline_round(b, false);
   if (options.ssa && ssa_round() && options.inlining) {
     // SSA shows which receivers are exact (fresh objects), and the code merged in has calls of its own: merge those
-    // too, and let SSA see through them (constructors, trait fields and getters of a new object). Only for bodies
+    // too, and let SSA see through them (constructors and trait property getters of a new object). Only for bodies
     // without loops, which no OSR entry maps into these views.
     constexpr int kMaxRounds = 4;
     for (int round = 1; round < kMaxRounds && !has_cycle(*view->fn); ++round) {

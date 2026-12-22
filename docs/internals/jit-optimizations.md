@@ -39,7 +39,7 @@ made from a view of the body (`src/jit/inliner.cpp`, `src/jit/ssa.cpp`).
 | Guarded devirtualization | `call.iface` seen with one receiver class: compare MethodTable, direct call | `KIT_BET_SAMPLES` | `jit_deopt` |
 | Branch pruning | a `br` that always went one way: the other edge is a deopt | `KIT_BET_SAMPLES` | `jit_deopt` |
 | Inlining | small direct callees, including generic instantiations (<= 40 instructions, <= 200 per body), merged into a view | `KIT_INLINE=0`, `KIT_INLINE_MAX` | `jit_inline`, `jit_generic_inlining`, `jit_inline_cold_generic_call` |
-| Nested and exact-receiver inlining | in a body without loops, up to three more rounds of inline + SSA: the calls the merged code brings, and `call.iface`s whose receiver SSA proved to be a fresh or immortal object (`FnBody::exact_receiver`). A trait's constructor and its field accessors on a `new C` become `field.store` / `field.load` that SSA sees. Stack traces keep a frame per inlined call (`InlineScope::parent`) | `KIT_INLINE=0` | `trait_dispatch_exact_receivers`, `jit_tier_up` |
+| Nested and exact-receiver inlining | in a body without loops, up to three more rounds of inline + SSA: the calls the merged code brings, and `call.iface`s whose receiver SSA proved to be a fresh or immortal object (`FnBody::exact_receiver`). Trait property accessors on a `new C` become `field.store` / `field.load` that SSA sees. Stack traces keep a frame per inlined call (`InlineScope::parent`) | `KIT_INLINE=0` | `trait_dispatch_exact_receivers`, `jit_tier_up` |
 
 ### SSA (T2/T3 views; on by default)
 

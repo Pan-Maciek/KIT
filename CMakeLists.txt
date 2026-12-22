@@ -105,6 +105,7 @@ add_library(kitcore STATIC
   src/vm/task.cpp
   src/vm/value.cpp
   src/vm/natives.cpp
+  src/vm/daemon_natives.cpp
   src/vm/vm.cpp
   src/vm/run.cpp
   ${KIT_JIT_SOURCES}
@@ -272,7 +273,7 @@ set_tests_properties(example_linked_list_oom PROPERTIES PASS_REGULAR_EXPRESSION 
 # IR verifier rejection tests (tests/verify/): Kit programs run against the compiler's
 # own sources; their output, every case with its errors, must match the snapshot.
 file(GLOB_RECURSE KIT_VERIFY_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/compiler/*.kit)
-list(FILTER KIT_VERIFY_SOURCES EXCLUDE REGEX "/compiler/(entry|cli|lsp|project)/")
+list(FILTER KIT_VERIFY_SOURCES EXCLUDE REGEX "/compiler/(entry|cli|daemon|lsp|project)/")
 list(SORT KIT_VERIFY_SOURCES)
 file(GLOB KIT_VERIFY_TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/verify/*.kit)
 list(SORT KIT_VERIFY_TESTS)
@@ -347,7 +348,7 @@ kit_k_test(project_run_toml "^# hits 2\n# misses 1\n0\n$" run ${KIT_PROJECTS}/ap
 kit_k_test(project_module_tests "^2\n$" run --with-tests ${KIT_PROJECTS}/metrics-core --entry metrics.registryTest)
 # `kit test`: loose files and a project; passing, failing and filtered runs.
 set(KIT_TESTRUNNER ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/testrunner)
-kit_k_test(test_runner_pass "^PASS typedAssertions\nPASS valueAssertions\nPASS globalsStartFresh\nPASS globalsStartFreshAgain\n4 passed, 0 failed\n$"
+kit_k_test(test_runner_pass "^PASS typedAssertions\nPASS valueAssertions\nPASS globalsStartFresh\nPASS globalsStartFreshAgain\nPASS lazyStateStartsFresh\nPASS lazyStateStartsFreshAgain\n6 passed, 0 failed\n$"
   test ${KIT_TESTRUNNER}/Passing.kit)
 kit_k_test(test_runner_fail "FAIL wrongInt\n[^\n]*expected 3 but was 2.*FAIL wrongString\n[^\n]*expected \"b\" but was \"a\".*FAIL wrongValue\n[^\n]*expected equal values.*FAIL exits\n     called exitProcess\\(0\\)\nPASS stillRuns\n1 passed, 4 failed\n$"
   test ${KIT_TESTRUNNER}/Failing.kit)
@@ -412,7 +413,7 @@ add_test(NAME jit_kit_precompile
           -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/jit_kit -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/jit_kit.cmake)
 
 # Kit-language behavioural tests: one `kit test` invocation compiles every file
-# once and runs each `@Test` in a fresh in-process VM; GC stress is the same suite.
+# once and runs each `@Test` with fresh globals; GC stress is the same suite.
 file(GLOB KIT_LANGUAGE_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/language/*.kit")
 list(SORT KIT_LANGUAGE_TESTS)
 kit_k_test(language "0 failed" test ${KIT_LANGUAGE_TESTS})
@@ -569,6 +570,10 @@ add_test(NAME self_host_bootstrap
 # Slow, and the sanitizer tree skips it (tools/check.sh); the Debug tree covers it.
 set_tests_properties(self_host_bootstrap PROPERTIES LABELS bootstrap)
 
+foreach(part answers projects changes failures)
+  add_test(NAME compiler_daemon_${part}
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/tooling/daemon.sh ${KIT_BIN} ${CMAKE_CURRENT_SOURCE_DIR} ${part})
+endforeach()
 add_test(NAME unified_cli
   COMMAND ${CMAKE_COMMAND} -DKITRT=$<TARGET_FILE:kitrt> -DKITC_IMAGE=${KIT_IMAGE}
     -DSTD_KIMG=${STD_IMAGE} -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}

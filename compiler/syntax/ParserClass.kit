@@ -817,7 +817,7 @@ class ClassParser(private val parser: Parser) {
             c.advance()
             parser.stmts.parseBlock()
             c.report(at, "'init' blocks are not supported: no code may run on an object that is not fully built. " +
-                "Compute the value in a field initializer (or a trait parameter), or in a 'constructor fun' that " +
+                "Compute the value in a field initializer, or in a 'constructor fun' that " +
                 "builds the object with an object literal")
             return null
         }

@@ -214,7 +214,8 @@ bool describe_call(JitImpl& j, Writer& w, const FnBody& b, const Instr& in) {
   const auto call_index = static_cast<std::size_t>(in.imm);
   const CallInfo& ci = b.fn->calls[call_index];
   uint32_t selector = kSelectSearch, target = ci.slot_index, extra = 0;
-  if (in.op == Op::Call) {
+  const Op op = plain_call(in.op);  // a `.try` call selects its callee the same way
+  if (op == Op::Call) {
     const FnBody* callee = b.call_target[call_index];
     if (!callee) {
       auto resolved = j.resolve_call(b, call_index);
@@ -223,7 +224,7 @@ bool describe_call(JitImpl& j, Writer& w, const FnBody& b, const Instr& in) {
     }
     selector = kSelectDirect;
     target = callee->id;
-  } else if (in.op == Op::ClosureCall) {
+  } else if (op == Op::ClosureCall) {
     selector = kSelectClosure;
   } else if (b.call_gvm[call_index] != kNoGvm) {
     selector = kSelectGeneric;
@@ -240,13 +241,18 @@ bool describe_call(JitImpl& j, Writer& w, const FnBody& b, const Instr& in) {
       target = ci.color;
     }
   }
-  const bool closure = in.op == Op::ClosureCall;
+  const bool closure = op == Op::ClosureCall;
   w.u32(selector);
   w.u32(target);
   w.u32(extra);
   w.u32(static_cast<uint32_t>(ci.args.size() + closure));
   if (closure) w.u32(in.a);  // a closure is its own first argument
   for (Reg arg : ci.args) w.u32(arg);
+  if (is_try_call(in.op)) {  // where it goes on, and where the error goes
+    w.u32(ci.ok_block);
+    w.u32(ci.err_block);
+    w.u32(ci.err_reg);
+  }
   return true;
 }
 
@@ -289,8 +295,8 @@ bool describe_closure(JitImpl& j, Writer& w, const FnBody& b, const Instr& in) {
 // Appends `b` to a description if the Kit JIT may be given it.
 bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
   const Function& fn = *b.fn;
-  // No wide value, handler or error result.
-  if (fn.is_extern() || fn.blocks.empty() || fn.fallible || b.has_wide() || !fn.handlers.empty()) return false;
+  // No wide value or handler.
+  if (fn.is_extern() || fn.blocks.empty() || b.has_wide() || !fn.handlers.empty()) return false;
   const bool share = shares(b);
   const bool framed = !analyze_body(*this, b, share, false).leaf_no_frame;
   Writer w;
@@ -301,6 +307,7 @@ bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
   w.u32(b.frame_slots);
   w.u32(framed);
   w.u32(share);
+  w.u32(fn.fallible);
   w.u32(static_cast<uint32_t>(fn.blocks.size()));
   const std::vector<uint8_t> is_header = loop_headers(fn);
   for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
@@ -333,8 +340,9 @@ bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
         w.i64(fn.const_value(in));
       w.u32(access.offset);
       w.u32(access.len_off);
-      if (in.op == Op::Call || in.op == Op::CallIface || in.op == Op::ClosureCall || in.op == Op::EqVirt ||
-          in.op == Op::HashVirt) {
+      const Op plain = plain_call(in.op);
+      if (plain == Op::Call || plain == Op::CallIface || plain == Op::ClosureCall || plain == Op::EqVirt ||
+          plain == Op::HashVirt) {
         if (!describe_call(*this, w, b, in)) return false;
       } else if (in.op == Op::Switch) {
         describe_switch(w, fn.switches[static_cast<std::size_t>(in.imm)]);

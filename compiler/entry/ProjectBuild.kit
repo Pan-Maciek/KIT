@@ -17,6 +17,9 @@ class InMemoryProjectBuild(
     val testInfos: ArrayList<TestInfo>
 )
 
+// A daemon sets this to the project whose inputs it verified, so that exactly those are compiled.
+var gPreloadedProject: Project? = null
+
 // `warningsOut`, when given, receives the JSON of the warnings of every module compiled here.
 fun compileProjectInMemory(
     path: String,
@@ -24,7 +27,9 @@ fun compileProjectInMemory(
     testLibFiles: ArrayList<SourceFile>?,
     warningsOut: JsonArray?
 ): CompileError!InMemoryProjectBuild {
-    val project = try loadProject(path, testLibFiles) catch { else -> return CompileError(ex.message, null) }
+    val project =
+        gPreloadedProject ?:
+            try loadProject(path, testLibFiles) catch { else -> return CompileError(ex.message, null) }
     val parts = ArrayList<ImgImage>()
     val testInfos = ArrayList<TestInfo>()
     var rootPartBytes: ImmutableArray<UByte>? = null

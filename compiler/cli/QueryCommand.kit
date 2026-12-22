@@ -973,17 +973,6 @@ class SemanticLoadResult(val snapshot: SemanticSnapshot?, val error: String)
 
 private fun semLoadError(message: String): SemanticLoadResult = SemanticLoadResult(null, message)
 
-// std (module 0), then the files of the user.
-private fun semStart(program: Program, diags: Diagnostics, std: StdSources): Boolean {
-    if (std.files.isEmpty()) return false
-    val stdModule = program.addModule("std", false)
-    program.externalModule = stdModule
-    for (f in std.files) semAddSource(program, diags, f.filename, f.source, stdModule)
-    program.numStdlibFiles = std.files.size()
-    program.stdDiverged = std.diverged
-    return true
-}
-
 // `path` relative to the working directory when it is inside it, without a leading "./".
 private fun semRelativePath(cwd: String, path: String): String {
     val p = normalizePath(path)
@@ -991,83 +980,158 @@ private fun semRelativePath(cwd: String, path: String): String {
     return p
 }
 
-private fun semLoadProject(root: String, extra: String): SemanticLoadResult {
+private class SemInputFile(val path: String, val bytes: ReadOnlyArray<UByte>, val module: String)
+
+// Everything a snapshot is built from: std first, then the files of the user in order. `error` is
+// not empty if they could not be gathered.
+class SemInputs {
+    var error = ""
+    var stdCount = 0
+    var stdDiverged = false
+    val specs = ArrayList<ModuleSpec>()
+    val files = ArrayList<SemInputFile>()
+
+    // Equal exactly when a snapshot built from these inputs would be the same (by 64-bit hashes).
+    fun fingerprint(): String {
+        val sb = StringBuilder()
+        sb.appendLine("$stdCount $stdDiverged")
+        for (s in specs) sb.appendLine("deps ${s.name} ${joinToString(s.deps, ",")}")
+        for (f in files)
+            sb.appendLine("${f.module} ${f.bytes.size} ${hashBytes(f.bytes, 0, f.bytes.size)} ${f.path}")
+        return sb.toString()
+    }
+}
+
+private fun semInputError(message: String): SemInputs {
+    val inputs = SemInputs()
+    inputs.error = message
+    return inputs
+}
+
+private fun semInputStd(inputs: SemInputs, std: StdSources) {
+    for (f in std.files) inputs.files.add(SemInputFile(f.filename, f.source, "std"))
+    inputs.stdCount = std.files.size()
+    inputs.stdDiverged = std.diverged
+}
+
+private fun semGatherProject(root: String, extra: String): SemInputs {
     val std = resolveStdSources(root)
     val project = try loadProject(root, std.tests) catch {
-        else -> return semLoadError(ex.message)
+        else -> return semInputError(ex.message)
     }
-    val program = Program()
-    val diags = Diagnostics()
-    if (!semStart(program, diags, std)) return semLoadError("this kit has no bundled standard library")
-    for (spec in project.specs) {
-        val id = program.addModule(spec.name, true)
-        program.modules[id].deps.addAll(spec.deps)
-    }
+    if (std.files.isEmpty()) return semInputError("this kit has no bundled standard library")
+    val inputs = SemInputs()
+    semInputStd(inputs, std)
+    inputs.specs.addAll(project.specs)
+    val modules = HashSet<String>()
+    for (spec in project.specs) modules.add(spec.name)
     val cwd = try? currentDir() ?: ""
     val wanted = if (extra.isEmpty()) "" else try? canonicalPath(extra) ?: extra
     var found = wanted.isEmpty()
     for (f in project.files) {
-        val module =
-            program.moduleIndex(f.module) ?: return semLoadError("unknown module '${f.module}'")
+        if (f.module !in modules) return semInputError("unknown module '${f.module}'")
         val path = if (f.module == testModule) f.filename else semRelativePath(cwd, f.filename)
-        semAddSource(program, diags, path, f.source, module)
+        inputs.files.add(SemInputFile(path, f.source, f.module))
         if (!found && f.module != testModule &&
             try? canonicalPath(f.filename) ?: f.filename == wanted) found = true
     }
     if (!found) {
         // A file under the project that is not one of its sources: analyze it with the root module.
-        val bytes = try? readFileBytes(extra) ?: return semLoadError("cannot read '$extra'")
-        val main =
-            program.moduleIndex(project.root.name) ?:
-                return semLoadError("unknown module '${project.root.name}'")
-        semAddSource(program, diags, semRelativePath(cwd, extra), bytes, main)
+        val bytes = try? readFileBytes(extra) ?: return semInputError("cannot read '$extra'")
+        if (project.root.name !in modules) return semInputError("unknown module '${project.root.name}'")
+        inputs.files.add(SemInputFile(semRelativePath(cwd, extra), bytes, project.root.name))
     }
-    return SemanticLoadResult(semanticSnapshotOf(program, diags), "")
+    return inputs
 }
 
-private fun semLoadFiles(files: ArrayList<String>): SemanticLoadResult {
+private fun semGatherFiles(files: ArrayList<String>): SemInputs {
     val std = resolveStdSources(if (files.isEmpty()) null else files[0])
-    val program = Program()
-    val diags = Diagnostics()
-    if (!semStart(program, diags, std)) return semLoadError("this kit has no bundled standard library")
-    val tests = program.addModule(testModule, true)
-    for (f in std.tests) semAddSource(program, diags, f.filename, f.source, tests)
-    val app = program.addModule("app", false)
+    if (std.files.isEmpty()) return semInputError("this kit has no bundled standard library")
+    val inputs = SemInputs()
+    semInputStd(inputs, std)
+    inputs.specs.add(ModuleSpec(testModule, ArrayList<String>()))
+    for (f in std.tests) inputs.files.add(SemInputFile(f.filename, f.source, testModule))
+    inputs.specs.add(ModuleSpec("app", ArrayList<String>()))
     val cwd = try? currentDir() ?: ""
     for (path in files) {
-        val bytes = try? readFileBytes(path) ?: return semLoadError("cannot read '$path'")
-        semAddSource(program, diags, semRelativePath(cwd, path), bytes, app)
+        val bytes = try? readFileBytes(path) ?: return semInputError("cannot read '$path'")
+        inputs.files.add(SemInputFile(semRelativePath(cwd, path), bytes, "app"))
     }
+    return inputs
+}
+
+// Parses, checks and indexes gathered inputs.
+fun semBuild(inputs: SemInputs): SemanticLoadResult {
+    if (!inputs.error.isEmpty()) return semLoadError(inputs.error)
+    val program = Program()
+    val diags = Diagnostics()
+    val stdModule = program.addModule("std", false)
+    program.externalModule = stdModule
+    for (spec in inputs.specs) {
+        // Loose files (module "app") see every module.
+        val id = program.addModule(spec.name, spec.name != "app")
+        program.modules[id].deps.addAll(spec.deps)
+    }
+    for (i in 0..<inputs.files.size()) {
+        val f = inputs.files[i]
+        val module = if (i < inputs.stdCount) stdModule else program.moduleIndex(f.module)!!
+        semAddSource(program, diags, f.path, f.bytes, module)
+    }
+    program.numStdlibFiles = inputs.stdCount
+    program.stdDiverged = inputs.stdDiverged
     return SemanticLoadResult(semanticSnapshotOf(program, diags), "")
 }
 
-// Loads what `path` names: a project (a directory with a kit.toml, or the kit.toml), a .kit file
-// (with the project it is in, if any) or a directory of .kit files (or the project it is in).
-// std and the assertion library are always loaded.
-fun semanticLoadWorkspace(path: String): SemanticLoadResult {
+// The project a workspace path belongs to, as it is loaded: the root, and a file it may not list.
+class SemProjectTarget(val root: String, val extra: String)
+
+fun semProjectTarget(path: String): SemProjectTarget? {
     val p = if (path.isEmpty()) "." else path
-    if (fileName(p) == "kit.toml" && isFile(p)) return semLoadProject(p, "")
+    if (fileName(p) == "kit.toml" && isFile(p)) return SemProjectTarget(p, "")
     if (isDirectory(p)) {
-        if (isProjectPath(p)) return semLoadProject(p, "")
+        if (isProjectPath(p)) return SemProjectTarget(p, "")
         val canonical = try? canonicalPath(p) ?: p
-        val root = findProjectRoot(joinPath(canonical, "kit.toml"))
-        if (root != null) return semLoadProject(root, "")
+        val root = findProjectRoot(joinPath(canonical, "kit.toml")) ?: return null
+        return SemProjectTarget(root, "")
+    }
+    if (!isFile(p) || !isSourceFile(p)) return null
+    val root = findProjectRoot(p) ?: return null
+    return SemProjectTarget(root, p)
+}
+
+// The inputs of what `path` names: a project (a directory with a kit.toml, or the kit.toml), a
+// .kit file (with the project it is in, if any) or a directory of .kit files (or the project it is
+// in). std and the assertion library are always loaded. Null when `path` names none of these.
+fun semGatherWorkspace(path: String): SemInputs? {
+    val p = if (path.isEmpty()) "." else path
+    val target = semProjectTarget(p)
+    if (target != null) return semGatherProject(target.root, target.extra)
+    if (isDirectory(p)) {
         val files = ArrayList<String>()
         try collectKitFiles(p, true, files) catch {
-            else -> return semLoadError("'$p': cannot list directory")
+            else -> return semInputError("'$p': cannot list directory")
         }
         files.sortWith { a, b -> a.compareTo(b) }
-        return semLoadFiles(files)
+        return semGatherFiles(files)
     }
-    if (isFile(p)) {
-        if (!isSourceFile(p))
-            return semLoadError("'$p' is not a .kit file, a directory or a kit.toml")
-        val root = findProjectRoot(p)
-        if (root != null) return semLoadProject(root, p)
-        val files = ArrayList<String>()
-        files.add(p)
-        return semLoadFiles(files)
-    }
+    if (!isFile(p)) return null
+    if (!isSourceFile(p)) return null
+    val files = ArrayList<String>()
+    files.add(p)
+    return semGatherFiles(files)
+}
+
+// In a daemon's child: the snapshot of the workspace this command loads.
+var gSemPreloaded: SemanticLoadResult? = null
+
+// Loads and checks what `path` names (see semGatherWorkspace).
+fun semanticLoadWorkspace(path: String): SemanticLoadResult {
+    val preloaded = gSemPreloaded
+    if (preloaded != null) return preloaded
+    val p = if (path.isEmpty()) "." else path
+    val inputs = semGatherWorkspace(p)
+    if (inputs != null) return semBuild(inputs)
+    if (isFile(p)) return semLoadError("'$p' is not a .kit file, a directory or a kit.toml")
     return semLoadError("'$p': no such file or directory")
 }
 
@@ -1100,6 +1164,17 @@ private fun qryWorkspacePath(o: QryOptions, target: String, fallback: String): S
     return if (!file.isEmpty()) file else fallback
 }
 
+// Hands the command to the daemon of `where`'s project, if it is on. Returns null to run it here,
+// else the edits a refactoring planned there.
+private fun qryRoute(where: String): String? {
+    val target = semProjectTarget(where) ?: return null
+    var root = target.root
+    if (fileName(root) == "kit.toml") root = parentPath(root)
+    val job = DaemonJob(if (root.isEmpty()) "." else root)
+    job.load = where
+    return daemonRoute(job)
+}
+
 private fun qryLoad(command: String, o: QryOptions, sub: String, where: String): SemanticSnapshot {
     val loaded = semanticLoadWorkspace(where)
     return loaded.snapshot ?: qryExit(command, o.asJson, sub, loaded.error)
@@ -1109,6 +1184,7 @@ private fun qryLoad(command: String, o: QryOptions, sub: String, where: String):
 fun runQuery(sub: String, target: String, o: QryOptions) {
     val where =
         qryWorkspacePath(o, if (sub == "symbols" || sub == "diagnostics") "" else target, ".")
+    qryRoute(where)
     val snap = qryLoad("query", o, sub, where)
     val req = QueryRequest(sub, target)
     req.showAll = o.showAll
@@ -1229,7 +1305,9 @@ fun todosOutcome(snap: SemanticSnapshot, asJson: Boolean): QueryOutcome {
 // `kit todos [--path P] [--json]`.
 fun runTodos(o: QryOptions) {
     val p = o.path
-    val loaded = semanticLoadWorkspace(if (p != null) p else ".")
+    val where = if (p != null) p else "."
+    qryRoute(where)
+    val loaded = semanticLoadWorkspace(where)
     val snap = loaded.snapshot ?: qryExit("todos", o.asJson, "todos", loaded.error)
     print(todosOutcome(snap, o.asJson).output)
     flushStdout()
@@ -1281,8 +1359,49 @@ private fun rfSelectFiles(
     return ids
 }
 
+// A refactoring's outcome as a daemon's child hands it to the client, which does the writing.
+private fun rfEncode(outcome: RefactorOutcome): String {
+    val files = JsonArray()
+    for (f in outcome.files)
+        files.add(
+            JsonObject().put("path", f.path).put("original", f.original).put("updated", f.updated)
+                .put("edits", f.editCount)
+        )
+    return JsonObject().put("ok", outcome.ok).put("error", outcome.error).put("files", files).toJson()
+}
+
+private fun rfDecode(text: String): RefactorOutcome? {
+    val value = try? parseJson(text) ?: return null
+    val obj = value.asObject() ?: return null
+    val rows = obj.getArray("files") ?: return null
+    val files = ArrayList<RefactorFileEdit>()
+    for (row in rows.items) {
+        val f = row.asObject() ?: return null
+        files.add(
+            RefactorFileEdit(
+                -1, f.getString("path") ?: return null, f.getString("original") ?: return null,
+                f.getString("updated") ?: return null, f.getInt("edits") ?: return null
+            )
+        )
+    }
+    return RefactorOutcome(obj.getBool("ok") ?: return null, obj.getString("error") ?: return null, files)
+}
+
+// Reports the outcome the daemon planned for `where`; false to run the refactoring here.
+private fun rfRouted(sub: String, where: String, o: QryOptions): Boolean {
+    val plan = qryRoute(where) ?: return false
+    val outcome = rfDecode(plan) ?: return false
+    rfReport(sub, outcome, o)
+    return true
+}
+
 // Prints (or writes) a refactoring's outcome and exits on failure.
 private fun rfReport(sub: String, outcome: RefactorOutcome, a: QryOptions) {
+    if (gDaemonChild) {
+        print(rfEncode(outcome))
+        flushStdout()
+        exitProcess(kDaemonPlanStatus)
+    }
     if (!outcome.ok) qryExit("refactor", a.asJson, sub, outcome.error)
     val write = !a.check && !a.diff
     if (write)
@@ -1331,13 +1450,17 @@ private fun rfReport(sub: String, outcome: RefactorOutcome, a: QryOptions) {
 
 // `kit refactor rename TARGET NEW_NAME`.
 fun runRefactorRename(target: String, newName: String, o: QryOptions) {
-    val snap = qryLoad("refactor", o, "rename", qryWorkspacePath(o, target, "."))
+    val where = qryWorkspacePath(o, target, ".")
+    if (rfRouted("rename", where, o)) return
+    val snap = qryLoad("refactor", o, "rename", where)
     rfReport("rename", refactorRename(snap, target, newName), o)
 }
 
 // `kit refactor stub-trait TARGET`.
 fun runRefactorStubTrait(target: String, o: QryOptions) {
-    val snap = qryLoad("refactor", o, "stub-trait", qryWorkspacePath(o, target, "."))
+    val where = qryWorkspacePath(o, target, ".")
+    if (rfRouted("stub-trait", where, o)) return
+    val snap = qryLoad("refactor", o, "stub-trait", where)
     rfReport("stub-trait", refactorStubTrait(snap, target), o)
 }
 
@@ -1345,6 +1468,7 @@ fun runRefactorStubTrait(target: String, o: QryOptions) {
 fun runRefactorOrganizeImports(paths: List<String>, o: QryOptions) {
     val p = o.path
     val where = if (p != null) p else if (paths.isEmpty()) "." else paths[0]
+    if (rfRouted("organize-imports", where, o)) return
     val snap = qryLoad("refactor", o, "organize-imports", where)
     rfReport("organize-imports", refactorOrganizeImports(snap, rfSelectFiles(snap, paths, o)), o)
 }

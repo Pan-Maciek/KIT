@@ -16,6 +16,8 @@ scoped class BodyState(
     var deferredSize: Int,
     /// The code is shared between instantiations: what it reads of its own body comes from a pool.
     val shared: Boolean,
+    /// The body returns an error, or none, in rdx beside its result.
+    val fallible: Boolean,
     /// Where a frame keeps the body and the pool.
     val frameBody: Int,
     val framePool: Int,

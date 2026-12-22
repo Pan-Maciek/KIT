@@ -51,14 +51,17 @@ void add_value_refs(const ValueLayout& v, uint32_t base, std::vector<GcRun>& run
 }
 
 ClassLayout compute_class_layout(std::span<const Type> field_types, const TypeTable* types,
-                                 std::span<const uint8_t> leading) {
+                                 std::span<const std::size_t> leading) {
   ClassLayout l;
   l.field_offsets.assign(field_types.size(), 0);
 
   // Refs first, then by decreasing size (= alignment for primitives);
-  // stable sort keeps declaration order within each group.
-  std::vector<std::size_t> order(field_types.size());
-  std::iota(order.begin(), order.end(), 0);
+  // stable sort keeps the order of `leading`, then declaration order, within each group.
+  std::vector<std::size_t> order(leading.begin(), leading.end());
+  std::vector<uint8_t> leads(field_types.size(), 0);
+  for (std::size_t i : leading) leads[i] = 1;
+  for (std::size_t i = 0; i < field_types.size(); ++i)
+    if (!leads[i]) order.push_back(i);
   // Size and alignment of a field (a primitive's alignment is its size).
   auto size_align = [&](std::size_t i) -> std::pair<uint32_t, uint32_t> {
     Type t = field_types[i];
@@ -74,7 +77,7 @@ ClassLayout compute_class_layout(std::span<const Type> field_types, const TypeTa
     return {size, t.is_opt_value() ? size / 2 : size};
   };
   auto rank = [&](std::size_t i) {
-    const uint32_t group = i < leading.size() && leading[i] ? 0u : 32u;
+    const uint32_t group = leads[i] ? 0u : 32u;
     return group + (field_types[i].is_ref() ? 0u : 16u - size_align(i).second);
   };
   std::ranges::stable_sort(order, {}, rank);
@@ -355,29 +358,46 @@ void TypeTable::adopt_any(MethodTable* mt) const {
   }
 }
 
-// The stored fields behind the trait accessors of `c`: for each interface it implements, in order, those of its slots
-// that a generated trait getter or setter implements, read from the field the accessor loads or stores. The fields of
-// the first interface with any are the class's trait prefix (they are the ones the JIT can read at a fixed offset when
-// every implementor of the trait lays them out alike: jit/share/lifecycle.cpp). Only the class's own fields count: an
-// accessor reads another class's field, which stays where that class has it.
-std::vector<uint32_t> TypeTable::trait_prefix_fields(const ClassInfo& c, uint32_t class_index) const {
-  std::vector<uint32_t> out;
+// The fields of `c` that implement the properties of its trait, in the trait's slot order, so that every
+// implementor which stores them all lays them out alike, however it declares them: the JIT then reads them at one
+// offset (jit/share/lifecycle.cpp). This is for a class with one trait (and that trait's supertraits, and `Any`);
+// unrelated traits would each want the front of the object. They are the fields the generated trait getters and setters
+// (GeneratedKind::TraitGetter / TraitSetter) read and write; only the class's own count, as an accessor of another
+// class's field reads it where that class has it.
+std::vector<uint32_t> TypeTable::trait_fields(const ClassInfo& c, uint32_t class_index) const {
+  // Whether the trait `sub` has `super` among its supertraits, direct or not.
+  auto extends = [&](uint32_t sub, const std::string& super) {
+    std::vector<uint32_t> traits{sub};
+    for (std::size_t at = 0; at < traits.size() && traits[at] < module_.classes.size(); ++at)
+      for (const std::string& name : module_.classes[traits[at]].super_interfaces) {
+        if (name == super) return true;
+        const uint32_t next = module_.class_index(name);
+        if (std::ranges::find(traits, next) == traits.end()) traits.push_back(next);
+      }
+    return false;
+  };
+  const IfaceImplInfo* trait = nullptr;  // the one that extends every other
   for (const IfaceImplInfo& ii : c.iface_impls) {
-    for (uint32_t impl : ii.impl_indices) {
-      if (impl >= module_.functions.size()) continue;
-      const Function& fn = module_.functions[impl];
-      if (fn.meta.generated != GeneratedKind::TraitGetter && fn.meta.generated != GeneratedKind::TraitSetter) continue;
-      for (const Block& blk : fn.blocks)
-        for (const Instr& in : blk.instrs) {
-          const Shape shape = op_info(in).shape;
-          if (shape != Shape::FieldLoad && shape != Shape::FieldStore) continue;
-          const MemberRef& mr = fn.members[static_cast<std::size_t>(in.imm)];
-          if (mr.class_index != class_index || mr.field_index >= c.fields.size() || c.fields[mr.field_index].inline_array)
-            continue;
-          if (std::ranges::find(out, mr.field_index) == out.end()) out.push_back(mr.field_index);
-        }
-    }
-    if (!out.empty()) break;
+    if (ii.iface == "Any") continue;
+    if (!trait || extends(ii.iface_index, trait->iface)) trait = &ii;
+  }
+  std::vector<uint32_t> out;
+  if (!trait) return out;
+  for (const IfaceImplInfo& ii : c.iface_impls)
+    if (&ii != trait && ii.iface != "Any" && !extends(trait->iface_index, ii.iface)) return out;
+  for (uint32_t impl : trait->impl_indices) {
+    if (impl >= module_.functions.size()) continue;
+    const Function& fn = module_.functions[impl];
+    if (fn.meta.generated != GeneratedKind::TraitGetter && fn.meta.generated != GeneratedKind::TraitSetter) continue;
+    for (const Block& blk : fn.blocks)
+      for (const Instr& in : blk.instrs) {
+        const Shape shape = op_info(in).shape;
+        if (shape != Shape::FieldLoad && shape != Shape::FieldStore) continue;
+        const MemberRef& mr = fn.members[static_cast<std::size_t>(in.imm)];
+        if (mr.class_index != class_index || mr.field_index >= c.fields.size() || c.fields[mr.field_index].inline_array)
+          continue;
+        if (std::ranges::find(out, mr.field_index) == out.end()) out.push_back(mr.field_index);
+      }
   }
   return out;
 }
@@ -438,13 +458,12 @@ const MethodTable* TypeTable::make_class(Type t) const {
     slot_fields.push_back(i);
   }
   if (auto it = by_type_.find(t.ref_type); it != by_type_.end()) return it->second;  // made while recursing
-  // The stored fields of its first field-bearing trait go first, so that the implementors of one trait keep them at
-  // the same offsets (docs/design/traits-and-composition.md §5A).
-  std::vector<uint8_t> leading(field_types.size(), 0);
+  // The fields that implement its trait's properties go first (docs/design/traits-and-composition.md §5A).
+  std::vector<std::size_t> leading;
   if (!c.is_interface)
-    for (uint32_t fi : trait_prefix_fields(c, idx))
+    for (uint32_t fi : trait_fields(c, idx))
       for (std::size_t k = 0; k < slot_fields.size(); ++k)
-        if (slot_fields[k] == fi) leading[k] = 1;
+        if (slot_fields[k] == fi) leading.push_back(k);
   ClassLayout l = compute_class_layout(field_types, this, leading);
   if (!l.error.empty()) return fail(l.error);
 

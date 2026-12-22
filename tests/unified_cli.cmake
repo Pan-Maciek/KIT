@@ -91,7 +91,7 @@ run_match("test --list metrics-core" 0 "^metrics\\.countsIncrements\t[^\n]*Regis
 run_match("test --list --json metrics-core" 0 "^\\{\"tests\":\\[\\{\"name\":\"metrics\\.countsIncrements\""
   ${KIT_SELF} test --list --json ${SRC_DIR}/tests/data/projects/metrics-core)
 
-run_match("test --json Passing.kit" 0 "^\\{\"passed\":4,\"failed\":0,"
+run_match("test --json Passing.kit" 0 "^\\{\"passed\":6,\"failed\":0,"
   ${KIT_SELF} test --json ${SRC_DIR}/tests/data/testrunner/Passing.kit)
 run_match("test --json Failing.kit" 1 "\"passed\":1,\"failed\":4.*\"status\":\"fail\""
   ${KIT_SELF} test --json ${SRC_DIR}/tests/data/testrunner/Failing.kit)
