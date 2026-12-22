@@ -43,6 +43,10 @@ Keeping a running program's state alive across edits (hot reload) is **not** a g
 - **Gap:** [effects](../internals/effects.md) has one `external` bit for I/O and every native call, so it cannot
   tell printing from deleting a file, or either from a harmless native. Natives need a declared category first.
 
+- **Related tests come from recordings (agreed).** Each test run records which definitions it reached, and a
+  change selects the tests that reached it. New tests, and tests without a recording, count as related until
+  they have run once. The static call graph is only a fallback, since trait calls make it broad.
+
 ## Looking inside
 
 - **Values (agreed):** each script line shows its result as an expandable tree; agents get JSON with bounded
@@ -123,7 +127,6 @@ reusing checker results, since results stored on a mutable syntax tree are hard 
 
 - What is the unit of incremental checking: a file, a declaration or a body? How do generic instantiations and
   inferred effects take part?
-- What makes a test "related": the static call graph (trait calls make it broad), recorded coverage, or both?
 - Do branches survive a restart of the session, and where are they kept?
 - How does a script reach `private` members of the class it explores?
 - Does a session watch the files, and what happens to open branches when git switches the checkout?
