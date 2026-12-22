@@ -62,7 +62,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
         out.eUnary(irOp(Opcode.ArrayLen), len, arr)
         val i = out.temp(IrPrim.I32)
         out.countedLoop("arrinit", "arrbody", "arrend", len, i) { idx ->
-            val v = lowerer.objects.lowerInPlace(init, idx, elem)
+            val v = lowerer.objects.lowerInPlace(typedLambda(init), idx, elem)
             if (!v.isEmpty() && out.isOpen()) {
                 out.emit(IrStore(irStorageOp(Opcode.ArrayStore, elem), arr, IrOperand.reg(idx),
                     out.coerce(v, irTypeOf(elem))))

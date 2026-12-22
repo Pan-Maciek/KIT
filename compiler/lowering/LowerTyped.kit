@@ -66,6 +66,9 @@ internal class TypedLowering(private val lowerer: FnLowerer, private val out: Fn
             is TTryBlock -> lowerer.exceptions.genTryBlock(e, dst)
             is TInvoke -> lowerer.closures.genInvoke(e, dst)
             is TClosureCall -> lowerer.closures.genClosureCall(e, dst)
+            is TLambda -> lowerer.closures.genLambda(e, dst)
+            is TObjectLit -> lowerer.objects.genObjectLit(e, dst)
+            is TTry -> lowerer.errors.genTry(e, dst)
             is TTemp -> if (!dst.isEmpty()) {
                 val source = e.temp.source ?: e.temp
                 if (source.byRef) out.emit(IrUnary(dst, irOp(Opcode.RefLoad, TypeKind.Param), source.reg))

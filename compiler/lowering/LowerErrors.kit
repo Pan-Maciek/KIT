@@ -57,15 +57,15 @@ internal class ErrorLowering(private val lowerer: FnLowerer, private val out: Fn
             .withSite(out.site()), ok)
     }
 
-    internal fun genTry(e: TryExpr, dst: String) {
+    internal fun genTry(e: TTry, dst: String) {
         val saved = sink
         val mine = ErrorSink()
         sink = mine
         if (e.kind == TryKind.OrNull && !dst.isEmpty()) {
-            val v = lowerer.lower(e.operand)
+            val v = lowerer.typed.lower(e.operand)
             out.eMov(dst, v)
         } else {
-            lowerer.gen(e.operand, dst)
+            lowerer.typed.gen(e.operand, dst)
         }
         sink = saved
         val failed = mine.target
@@ -91,7 +91,7 @@ internal class ErrorLowering(private val lowerer: FnLowerer, private val out: Fn
                 } else {
                     out.emitNarrowCast(lowerer.varReg(ex), mine.errReg, ex.type)
                 }
-                lowerer.flow.genWhen(typedWhen(e.handler!!), dst)
+                lowerer.flow.genWhen(e.handler!!, dst)
                 out.emitJmp(join)
             }
         }

@@ -14,7 +14,7 @@ internal class ClosureLowering(private val lowerer: FnLowerer, private val out: 
     private val extraFns: ArrayList<IrFunction> = lowerer.extraFns
     private val enclosingTps: ArrayList<TypeParamSym> = lowerer.enclosingTps
 
-    internal fun genLambda(e: LambdaExpr, dst: String) {
+    internal fun genLambda(e: TLambda, dst: String) {
         val id = lamCounter.next
         lamCounter.next++
         val lname = "$lamBase.__lam$id"
@@ -28,7 +28,7 @@ internal class ClosureLowering(private val lowerer: FnLowerer, private val out: 
         for (cap in e.captures) capRegs.add(lowerer.lookupVar(cap))
         val sigParts = ArrayList<IrType>()
         sigParts.add(IrRefType(null, false))  // the closure environment parameter
-        for (p in e.paramSyms) sigParts.add(irTypeOf(p.type))
+        for (p in e.params) sigParts.add(irTypeOf(p.type))
         out.emit(IrCall(dst, irOp(Opcode.ClosureNew), IrDeclTarget(LowerNames.closure(lname, enclosingTps), IrSignature(sigParts)), IrArgs.regs(capRegs)).withSite(out.site()))
     }
 

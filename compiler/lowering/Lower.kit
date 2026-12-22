@@ -239,10 +239,11 @@ class FnLowerer {
     private fun initFields(c: ClassSym, self: String, name: String, ordinal: String) {
         val lit = fnSym!!.ctorLit ?: return
         val mark = out.mark()
-        val v = objects.evaluateLit(lit)
+        val node = typedLit(lit, lit.inlineArgs)
+        val v = objects.evaluateLit(node)
         if (v != null) {
             if (c.isEnum) storeEnumHeader(c, self, name, ordinal)
-            objects.storeLit(lit, v, self)
+            objects.storeLit(node, v, self)
         }
         out.release(mark)
     }
@@ -369,12 +370,12 @@ class FnLowerer {
         }
     }
 
-    fun runLambda(lam: LambdaExpr): IrFunction {
+    fun runLambda(lam: TLambda): IrFunction {
         out.enterLoc(lam.loc)
         out.setTypeParams(irTypeParams(enclosingTps, 0))
         if ((lam.type as FuncType).errors != null) out.setFallible()
         val envReg = out.addParam("env", IrPrim.Ref)
-        for (p in lam.paramSyms) {
+        for (p in lam.params) {
             val pname = if (p.name == "_") "p" else p.name
             vars[p] = out.addParam(pname, irTypeOf(p.type))
         }
@@ -391,16 +392,15 @@ class FnLowerer {
         for (i in 0..<capRegs.size()) {
             out.emit(IrClosureCap(capRegs[i], envReg, i))
         }
+        val body = lam.body
+        // (`typedLambda` makes a block of a body whose value is not the result.)
         var errorLast = false
-        if (!lam.body.stmts.isEmpty()) {
-            val last = lam.body.stmts.last()
-            errorLast = last is ExprStmt && last.expr.isErrorReturn
-        }
-        if (out.retIrType.isVoid() || errorLast) {
-            typed.genBlock(typedBlock(lam.body), "")
+        if (body is TBlock && !body.stmts.isEmpty()) errorLast = body.stmts.last() is TErrorStmt
+        if (body is TBlock && (out.retIrType.isVoid() || errorLast)) {
+            typed.genBlock(body, "")
             if (out.isOpen()) out.emitRet("")
         } else {
-            val r = lower(lam.body, out.retIrType)
+            val r = typed.lower(body, out.retIrType)
             if (out.isOpen()) {
                 if (r.isEmpty()) out.emitTrap(kNoResultTrap)
                 else out.emitRet(r)
@@ -567,17 +567,16 @@ class FnLowerer {
             is IntLitExpr, is DoubleLitExpr, is BoolLitExpr, is CharLitExpr, is StringLitExpr, is NullLitExpr,
                 is NameExpr, is ThisExpr, is UnaryExpr, is BinaryExpr, is ChainExpr, is IsExpr, is IfExpr,
                 is BlockExpr, is BreakExpr, is ContinueExpr, is TempExpr, is IncDecExpr, is NotNullExpr, is ElvisExpr, is WhenExpr, is ThrowExpr,
-                is TryBlockExpr ->
+                is TryBlockExpr,
+                is LambdaExpr, is ObjectLitExpr, is TryExpr ->
                 panic("expression has a typed node")
             is TemplateExpr -> panic("template without desugared expression")
-            is LambdaExpr -> closures.genLambda(e, dst)
             is InvokeExpr -> closures.genUncalled(e)
             is CallExpr -> calls.genCall(e, dst)
             is MemberCallExpr -> {
                 val node = typedOf(e)
                 if (node is TLegacy) access.genMemberCall(e, dst) else typed.gen(node, dst)
             }
-            is ObjectLitExpr -> objects.genObjectLit(e, dst)
             is IndexExpr -> {  // `a[i, ...]` on an object
                 val get = e.getCall
                 if (get != null) gen(get, dst)
@@ -591,7 +590,6 @@ class FnLowerer {
             is TupleExpr -> panic("tuple without desugared expression")
             is CastExpr -> if (e.type.isNothing()) gen(e.operand, "") else builtins.genCheckedCast(e, dst)
             is RangeExpr -> {}
-            is TryExpr -> errors.genTry(e, dst)
             is ReturnExpr -> errors.emitErrorReturn(e.value!!)
         }
     }
@@ -625,7 +623,8 @@ class FnLowerer {
             out.emitRet(self)
             return
         }
-        objects.genObjectLit(fn.ctorLit!!, self)
+        val lit = fn.ctorLit!!
+        objects.genObjectLit(typedLit(lit, lit.inlineArgs), self)
         if (out.isOpen()) out.emitRet(self)
     }
 }

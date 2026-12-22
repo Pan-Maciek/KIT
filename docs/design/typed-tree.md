@@ -1,8 +1,8 @@
 # Two trees: syntax and typed
 
-**Status:** lowering takes most expressions and statements from typed nodes. Object literals, lambdas, `try`
-expressions, conversions and a few call forms are still lowered from the AST. The node shapes below are
-illustrative.
+**Status:** lowering takes most expressions and statements from typed nodes. Conversions, templates and other
+desugarings, built-in calls and members and a few call forms are still lowered from the AST. The node shapes below
+are illustrative.
 
 ## Problem
 
@@ -52,8 +52,8 @@ Each step keeps the fixed point and the tests passing.
 2. **First slice (done):** literals, names and direct calls, in `compiler/lowering/LowerTyped.kit`. The output is
    byte-identical to the previous lowering's, and compile time did not change measurably. Lowering is not simpler
    yet: `TypedLowering` repeats the `gen`/`lower` rules of `FnLowerer` while both exist.
-3. **The other expressions**, then statements and bodies. Still lowered from the AST: object literals, lambdas,
-   `try` expressions, templates and other desugarings, built-in calls and members, conversions, and `ref var`.
+3. **The other expressions**, then statements and bodies. Still lowered from the AST: templates and other
+   desugarings, built-in calls and members, operator and compound-assignment calls, conversions, and `ref var`.
    Conversion nodes wait until every kind they can wrap has a typed node.
 4. **Build the tree in the checker**, then remove the bridge and the annotations. Point the remaining readers of annotations (analysis, queries,
    reachability) at the typed tree or at an explicit syntax-to-typed map.

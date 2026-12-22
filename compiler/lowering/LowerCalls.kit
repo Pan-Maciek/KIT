@@ -144,7 +144,7 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
     private fun genPlainCall(fn: FunSym, fileId: Int, args: ArrayList<Expr>, dst: String) {
         val lit = forwardedLiteral(fn, fileId, args)
         if (lit != null) {
-            lowerer.objects.genObjectLit(lit, args, dst)
+            lowerer.objects.genObjectLit(typedLit(lit, args), dst)
             return
         }
         emitCall(fn, dst, lowerer.lowerArgs(args, fn))

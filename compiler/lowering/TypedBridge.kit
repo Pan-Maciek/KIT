@@ -36,6 +36,13 @@ internal fun typedOf(e: Expr): TExpr {
         is ElvisExpr -> TElvis(e.loc, e.type, typedOf(e.lhs), typedOf(e.rhs), e.mutates)
         is IncDecExpr -> TIncDec(e.loc, e.type, typedOf(e.target), e.increment, e.prefix, e.mutates)
         is TempExpr -> TTemp(e.loc, e.type, e)
+        is LambdaExpr -> typedLambda(e)
+        is ObjectLitExpr -> typedLit(e, e.inlineArgs)
+        is TryExpr -> {
+            val handler = e.handler
+            val catches: TWhen? = if (handler == null) null else typedWhen(handler)
+            TTry(e.loc, e.type, e.kind, typedOf(e.operand), e.exSym, catches, e.mutates)
+        }
         is WhenExpr -> typedWhen(e)
         is ThrowExpr -> TThrow(e.loc, e.type, typedOf(e.value), e.castToException, e.mutates)
         is TryBlockExpr -> typedTryBlock(e)
@@ -222,4 +229,52 @@ private fun typedTryBlock(e: TryBlockExpr): TExpr {
     val catches = ArrayList<TCatch>()
     for (c in e.catches) catches.add(TCatch(c.sym!!, typedBlock(c.body)))
     return TTryBlock(e.loc, e.type, typedBlock(e.body), catches, e.usedAsValue, e.mutates)
+}
+
+internal fun typedLambda(e: LambdaExpr): TLambda {
+    val stmts = e.body.stmts
+    var errorLast = false
+    if (!stmts.isEmpty()) {
+        val last = stmts.last()
+        errorLast = last is ExprStmt && last.expr.isErrorReturn
+    }
+    val body: TExpr = if (errorLast || irTypeOf((e.type as FuncType).ret).isVoid()) typedBlock(e.body) else typedOf(e.body)
+    return TLambda(e.loc, e.type, e.paramSyms, e.captures, body, e.hasReturn, e.mutates)
+}
+
+// `args` are the operands of the `inline` field: the literal's own, or those a forwarding constructor was called
+// with.
+internal fun typedLit(e: ObjectLitExpr, args: ArrayList<Expr>): TObjectLit {
+    val values = ArrayList<TLitValue>()
+    for (ti in e.traits) {
+        val t = ti.trait!!
+        for (k in 0..<ti.args.size()) values.add(TLitValue(typedOf(ti.args[k]), null, t.traitParams[k]))
+    }
+    var inlineAt = 0
+    val inlineArgs = ArrayList<TLitArg>()
+    val fill = e.inlineField
+    for (fi in e.fields) {
+        val p = fi.prop!!
+        if (fi === fill) {
+            inlineAt = values.size()
+            for (k in 0..<args.size()) inlineArgs.add(typedLitArg(e.inlineKind, k, args[k]))
+            continue
+        }
+        values.add(TLitValue(typedOf(fi.expr!!), p, p.decl?.valueSym))
+    }
+    for (j in 0..<e.defaultProps.size()) {
+        val p = e.defaultProps[j]
+        values.add(TLitValue(typedOf(e.defaultInits[j]), p, p.decl?.valueSym))
+    }
+    val inlineProp: PropSym? = if (fill == null) null else fill.prop
+    return TObjectLit(e.loc, e.type, e.cls!!, values, e.inlineKind, inlineProp, inlineAt, inlineArgs, e.mutates)
+}
+
+private fun typedLitArg(kind: InlineInit, k: Int, a: Expr): TLitArg {
+    val isSource = (kind == InlineInit.CopyOf && k == 0) || kind == InlineInit.CopyConcat
+    if (isSource && a is MemberExpr) {
+        val p = a.prop
+        if (p != null && p.isInline()) return TLitArg(typedOf(a.receiver), true)
+    }
+    return TLitArg(typedOf(a), false)
 }

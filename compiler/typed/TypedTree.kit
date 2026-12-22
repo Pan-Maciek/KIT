@@ -316,6 +316,55 @@ internal class TRangeCond(val range: TRange, val negated: Boolean) : TWhenCond
 // A value: compared with the subject as `equality` says, or without a subject, a condition.
 internal class TValueCond(val value: TExpr, val equality: Equality?) : TWhenCond
 
+// `body` is a `TBlock` when its value is not the result: a `Unit` lambda, or one ending on the error channel.
+internal class TLambda(
+    val loc: SourceLoc,
+    val type: SemType,
+    val params: ArrayList<VarSym>,
+    val captures: ArrayList<VarSym>,
+    val body: TExpr,
+    val hasReturn: Boolean,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+// An object literal. `values` are in the order they are evaluated: the arguments of the traits, the fields written,
+// then the initializers of the others. With an `inline` array, `inlineArgs` are evaluated before `values[inlineAt]`.
+internal class TObjectLit(
+    val loc: SourceLoc,
+    val type: SemType,
+    val cls: ClassSym,
+    val values: ArrayList<TLitValue>,
+    val inlineKind: InlineInit,
+    val inlineProp: PropSym?,
+    val inlineAt: Int,
+    val inlineArgs: ArrayList<TLitArg>,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+// `try`, `try?`, `try!` and `try ... catch` on a fallible call.
+internal class TTry(
+    val loc: SourceLoc,
+    val type: SemType,
+    val kind: TryKind,
+    val operand: TExpr,
+    val exSym: VarSym?,
+    val handler: TWhen?,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+// A value of an object literal. It is stored in `prop` (none for a trait's argument); `bind` is the local that holds
+// it for the initializers after it.
+internal class TLitValue(val value: TExpr, val prop: PropSym?, val bind: VarSym?)
+
+// An operand of the `inline` field's value. With `inlineSource`, `value` is the object whose inline array is read.
+internal class TLitArg(val value: TExpr, val inlineSource: Boolean)
+
 // The bounds of a range in an `in` test or a `for`. Not a value of its own.
 internal class TRange(
     val type: SemType,
