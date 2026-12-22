@@ -2,14 +2,133 @@ package jit.x64
 
 context(asm: Assembler)
 fun mov(dst: Gp64, src: Gp64) {
-    rex(true, src.id, 0, dst.id)
-    asm.byte(0x89)
-    modRM(src.id, dst.id)
+    instr(true, 0x89, src.id, dst.id)
 }
 
 context(asm: Assembler)
 fun mov(dst: Gp64, src: Mem) {
-    rex(true, dst.id, src)
-    asm.byte(0x8B)
-    modRM(dst.id, src)
+    instr(true, 0x8B, dst.id, src)
+}
+
+context(asm: Assembler)
+fun mov(dst: Gp32, src: Gp32) {
+    instr(false, 0x89, src.id, dst.id)
+}
+
+context(asm: Assembler)
+fun mov(dst: Gp32, src: Mem) {
+    instr(false, 0x8B, dst.id, src)
+}
+
+context(asm: Assembler)
+fun mov(dst: Mem, src: Gp64) {
+    instr(true, 0x89, src.id, dst)
+}
+
+context(asm: Assembler)
+fun mov(dst: Mem, src: Gp32) {
+    instr(false, 0x89, src.id, dst)
+}
+
+context(asm: Assembler)
+fun mov(dst: Mem, src: Gp8) {
+    rex(false, src.id, dst, byteRegNeedsRex(src))
+    asm.byte(0x88)
+    modRM(src.id, dst)
+}
+
+context(asm: Assembler)
+fun mov(dst: Gp64, src: Long) {
+    if (src >= 0L && src <= 0xFFFFFFFFL) {
+        // r32 form writes the zero-extended value in five bytes (six with REX.B).
+        rex(false, 0, 0, dst.id)
+        asm.byte(0xB8 + (dst.id and 7))
+        asm.int32(src.toInt())
+    } else if (src >= -2147483648L && src <= 2147483647L) {
+        instr(true, 0xC7, 0, dst.id)
+        asm.int32(src.toInt())
+    } else {
+        rex(true, 0, 0, dst.id)
+        asm.byte(0xB8 + (dst.id and 7))
+        asm.int64(src)
+    }
+}
+
+context(asm: Assembler)
+fun mov(dst: Gp32, src: Int) {
+    rex(false, 0, 0, dst.id)
+    asm.byte(0xB8 + (dst.id and 7))
+    asm.int32(src)
+}
+
+context(asm: Assembler)
+fun mov8(dst: Mem, src: Int) {
+    instr(false, 0xC6, 0, dst)
+    asm.byte(src)
+}
+
+context(asm: Assembler)
+fun mov16(dst: Mem, src: Gp32) {
+    asm.byte(0x66)
+    instr(false, 0x89, src.id, dst)
+}
+
+context(asm: Assembler)
+fun mov32(dst: Mem, src: Int) {
+    instr(false, 0xC7, 0, dst)
+    asm.int32(src)
+}
+
+context(asm: Assembler)
+fun mov64(dst: Mem, src: Int) {
+    instr(true, 0xC7, 0, dst)
+    asm.int32(src)
+}
+
+context(asm: Assembler)
+fun lea(dst: Gp64, src: Mem) {
+    instr(true, 0x8D, dst.id, src)
+}
+
+context(asm: Assembler)
+fun movzx8(dst: Gp32, src: Mem) {
+    instr(false, 0x0FB6, dst.id, src)
+}
+
+context(asm: Assembler)
+fun movzx8(dst: Gp32, src: Gp8) {
+    rex(false, dst.id, 0, src.id, byteRegNeedsRex(src))
+    asm.byte(0x0F)
+    asm.byte(0xB6)
+    modRM(dst.id, src.id)
+}
+
+context(asm: Assembler)
+fun movzx16(dst: Gp32, src: Mem) {
+    instr(false, 0x0FB7, dst.id, src)
+}
+
+context(asm: Assembler)
+fun movzx16(dst: Gp32, src: Gp32) {
+    instr(false, 0x0FB7, dst.id, src.id)
+}
+
+context(asm: Assembler)
+fun movsx8(dst: Gp64, src: Mem) {
+    instr(true, 0x0FBE, dst.id, src)
+}
+
+context(asm: Assembler)
+fun movsx16(dst: Gp64, src: Mem) {
+    instr(true, 0x0FBF, dst.id, src)
+}
+
+context(asm: Assembler)
+fun movsxd(dst: Gp64, src: Gp32) {
+    instr(true, 0x63, dst.id, src.id)
+}
+
+context(asm: Assembler)
+fun movsxd(dst: Gp64, src: Mem) {
+    instr(true, 0x63, dst.id, src)
 }

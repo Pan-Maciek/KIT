@@ -1,5 +1,8 @@
 package jit.x64
 
+/// x86 condition codes in their opcode order.
+enum class Cond { o, no, b, ae, e, ne, be, a, s, ns, p, np, l, ge, le, g }
+
 context(asm: Assembler)
 fun jmp(target: Label) {
     asm.byte(0xE9)
@@ -9,4 +12,91 @@ fun jmp(target: Label) {
 context(asm: Assembler)
 fun ret() {
     asm.byte(0xC3)
+}
+
+context(asm: Assembler)
+fun jcc(cond: Cond, target: Label) {
+    asm.byte(0x0F)
+    asm.byte(0x80 + cond.ordinal)
+    asm.rel32(target)
+}
+
+context(asm: Assembler)
+fun setcc(cond: Cond, dst: Gp8) {
+    rex(false, 0, 0, dst.id, byteRegNeedsRex(dst))
+    asm.byte(0x0F)
+    asm.byte(0x90 + cond.ordinal)
+    modRM(0, dst.id)
+}
+
+context(asm: Assembler)
+fun cmovcc(cond: Cond, dst: Gp64, src: Gp64) {
+    instr(true, 0x0F40 + cond.ordinal, dst.id, src.id)
+}
+
+context(asm: Assembler)
+fun cmovcc(cond: Cond, dst: Gp64, src: Mem) {
+    instr(true, 0x0F40 + cond.ordinal, dst.id, src)
+}
+
+context(asm: Assembler)
+fun jmp(target: Gp64) {
+    rex(false, 0, 0, target.id)
+    asm.byte(0xFF)
+    modRM(4, target.id)
+}
+
+context(asm: Assembler)
+fun jmp(target: Mem) {
+    rex(false, 0, target)
+    asm.byte(0xFF)
+    modRM(4, target)
+}
+
+context(asm: Assembler)
+fun call(target: Label) {
+    asm.byte(0xE8)
+    asm.rel32(target)
+}
+
+context(asm: Assembler)
+fun call(target: Gp64) {
+    rex(false, 0, 0, target.id)
+    asm.byte(0xFF)
+    modRM(2, target.id)
+}
+
+context(asm: Assembler)
+fun call(target: Mem) {
+    rex(false, 0, target)
+    asm.byte(0xFF)
+    modRM(2, target)
+}
+
+context(asm: Assembler)
+fun push(reg: Gp64) {
+    rex(false, 0, 0, reg.id)
+    asm.byte(0x50 + (reg.id and 7))
+}
+
+context(asm: Assembler)
+fun pop(reg: Gp64) {
+    rex(false, 0, 0, reg.id)
+    asm.byte(0x58 + (reg.id and 7))
+}
+
+context(asm: Assembler)
+fun int3() {
+    asm.byte(0xCC)
+}
+
+context(asm: Assembler)
+fun ud2() {
+    asm.byte(0x0F)
+    asm.byte(0x0B)
+}
+
+context(asm: Assembler)
+fun nop() {
+    asm.byte(0x90)
 }

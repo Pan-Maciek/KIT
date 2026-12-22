@@ -1,0 +1,408 @@
+package jit.x64
+
+import kit.core.*
+
+context(asm: Assembler)
+private fun aluImm(ext: Int, wide: Boolean, dst: Int, imm: Int) {
+    rex(wide, 0, 0, dst)
+    if (imm >= -128 && imm <= 127) {
+        asm.byte(0x83)
+        modRM(ext, dst)
+        asm.byte(imm)
+    } else {
+        asm.byte(0x81)
+        modRM(ext, dst)
+        asm.int32(imm)
+    }
+}
+
+context(asm: Assembler)
+fun add(dst: Gp64, src: Gp64) {
+    instr(true, 0x01, src.id, dst.id)
+}
+context(asm: Assembler)
+fun add(dst: Gp64, src: Mem) {
+    instr(true, 0x03, dst.id, src)
+}
+context(asm: Assembler)
+fun add(dst: Mem, src: Gp64) {
+    instr(true, 0x01, src.id, dst)
+}
+context(asm: Assembler)
+fun add(dst: Gp64, imm: Int) {
+    aluImm(0, true, dst.id, imm)
+}
+context(asm: Assembler)
+fun add(dst: Gp32, src: Gp32) {
+    instr(false, 0x01, src.id, dst.id)
+}
+context(asm: Assembler)
+fun add(dst: Gp32, src: Mem) {
+    instr(false, 0x03, dst.id, src)
+}
+context(asm: Assembler)
+fun add(dst: Mem, src: Gp32) {
+    instr(false, 0x01, src.id, dst)
+}
+context(asm: Assembler)
+fun add(dst: Gp32, imm: Int) {
+    aluImm(0, false, dst.id, imm)
+}
+
+context(asm: Assembler)
+fun or(dst: Gp64, src: Gp64) {
+    instr(true, 0x09, src.id, dst.id)
+}
+context(asm: Assembler)
+fun or(dst: Gp64, src: Mem) {
+    instr(true, 0x0B, dst.id, src)
+}
+context(asm: Assembler)
+fun or(dst: Mem, src: Gp64) {
+    instr(true, 0x09, src.id, dst)
+}
+context(asm: Assembler)
+fun or(dst: Gp64, imm: Int) {
+    aluImm(1, true, dst.id, imm)
+}
+context(asm: Assembler)
+fun or(dst: Gp32, src: Gp32) {
+    instr(false, 0x09, src.id, dst.id)
+}
+context(asm: Assembler)
+fun or(dst: Gp32, src: Mem) {
+    instr(false, 0x0B, dst.id, src)
+}
+context(asm: Assembler)
+fun or(dst: Mem, src: Gp32) {
+    instr(false, 0x09, src.id, dst)
+}
+context(asm: Assembler)
+fun or(dst: Gp32, imm: Int) {
+    aluImm(1, false, dst.id, imm)
+}
+
+context(asm: Assembler)
+fun and(dst: Gp64, src: Gp64) {
+    instr(true, 0x21, src.id, dst.id)
+}
+context(asm: Assembler)
+fun and(dst: Gp64, src: Mem) {
+    instr(true, 0x23, dst.id, src)
+}
+context(asm: Assembler)
+fun and(dst: Mem, src: Gp64) {
+    instr(true, 0x21, src.id, dst)
+}
+context(asm: Assembler)
+fun and(dst: Gp64, imm: Int) {
+    aluImm(4, true, dst.id, imm)
+}
+context(asm: Assembler)
+fun and(dst: Gp32, src: Gp32) {
+    instr(false, 0x21, src.id, dst.id)
+}
+context(asm: Assembler)
+fun and(dst: Gp32, src: Mem) {
+    instr(false, 0x23, dst.id, src)
+}
+context(asm: Assembler)
+fun and(dst: Mem, src: Gp32) {
+    instr(false, 0x21, src.id, dst)
+}
+context(asm: Assembler)
+fun and(dst: Gp32, imm: Int) {
+    aluImm(4, false, dst.id, imm)
+}
+
+context(asm: Assembler)
+fun sub(dst: Gp64, src: Gp64) {
+    instr(true, 0x29, src.id, dst.id)
+}
+context(asm: Assembler)
+fun sub(dst: Gp64, src: Mem) {
+    instr(true, 0x2B, dst.id, src)
+}
+context(asm: Assembler)
+fun sub(dst: Mem, src: Gp64) {
+    instr(true, 0x29, src.id, dst)
+}
+context(asm: Assembler)
+fun sub(dst: Gp64, imm: Int) {
+    aluImm(5, true, dst.id, imm)
+}
+context(asm: Assembler)
+fun sub(dst: Gp32, src: Gp32) {
+    instr(false, 0x29, src.id, dst.id)
+}
+context(asm: Assembler)
+fun sub(dst: Gp32, src: Mem) {
+    instr(false, 0x2B, dst.id, src)
+}
+context(asm: Assembler)
+fun sub(dst: Mem, src: Gp32) {
+    instr(false, 0x29, src.id, dst)
+}
+context(asm: Assembler)
+fun sub(dst: Gp32, imm: Int) {
+    aluImm(5, false, dst.id, imm)
+}
+
+context(asm: Assembler)
+fun xor(dst: Gp64, src: Gp64) {
+    instr(true, 0x31, src.id, dst.id)
+}
+context(asm: Assembler)
+fun xor(dst: Gp64, src: Mem) {
+    instr(true, 0x33, dst.id, src)
+}
+context(asm: Assembler)
+fun xor(dst: Mem, src: Gp64) {
+    instr(true, 0x31, src.id, dst)
+}
+context(asm: Assembler)
+fun xor(dst: Gp64, imm: Int) {
+    aluImm(6, true, dst.id, imm)
+}
+context(asm: Assembler)
+fun xor(dst: Gp32, src: Gp32) {
+    instr(false, 0x31, src.id, dst.id)
+}
+context(asm: Assembler)
+fun xor(dst: Gp32, src: Mem) {
+    instr(false, 0x33, dst.id, src)
+}
+context(asm: Assembler)
+fun xor(dst: Mem, src: Gp32) {
+    instr(false, 0x31, src.id, dst)
+}
+context(asm: Assembler)
+fun xor(dst: Gp32, imm: Int) {
+    aluImm(6, false, dst.id, imm)
+}
+
+context(asm: Assembler)
+fun cmp(dst: Gp64, src: Gp64) {
+    instr(true, 0x39, src.id, dst.id)
+}
+context(asm: Assembler)
+fun cmp(dst: Gp64, src: Mem) {
+    instr(true, 0x3B, dst.id, src)
+}
+context(asm: Assembler)
+fun cmp(dst: Mem, src: Gp64) {
+    instr(true, 0x39, src.id, dst)
+}
+context(asm: Assembler)
+fun cmp(dst: Gp64, imm: Int) {
+    aluImm(7, true, dst.id, imm)
+}
+context(asm: Assembler)
+fun cmp(dst: Gp32, src: Gp32) {
+    instr(false, 0x39, src.id, dst.id)
+}
+context(asm: Assembler)
+fun cmp(dst: Gp32, src: Mem) {
+    instr(false, 0x3B, dst.id, src)
+}
+context(asm: Assembler)
+fun cmp(dst: Mem, src: Gp32) {
+    instr(false, 0x39, src.id, dst)
+}
+context(asm: Assembler)
+fun cmp(dst: Gp32, imm: Int) {
+    aluImm(7, false, dst.id, imm)
+}
+
+context(asm: Assembler)
+fun test(dst: Gp64, src: Gp64) {
+    instr(true, 0x85, src.id, dst.id)
+}
+
+context(asm: Assembler)
+fun test(dst: Gp64, imm: Int) {
+    instr(true, 0xF7, 0, dst.id)
+    asm.int32(imm)
+}
+
+context(asm: Assembler)
+fun test(dst: Gp32, src: Gp32) {
+    instr(false, 0x85, src.id, dst.id)
+}
+
+context(asm: Assembler)
+fun test(dst: Gp32, imm: Int) {
+    instr(false, 0xF7, 0, dst.id)
+    asm.int32(imm)
+}
+
+context(asm: Assembler)
+fun neg(dst: Gp64) {
+    instr(true, 0xF7, 3, dst.id)
+}
+context(asm: Assembler)
+fun neg(dst: Gp32) {
+    instr(false, 0xF7, 3, dst.id)
+}
+context(asm: Assembler)
+fun not(dst: Gp64) {
+    instr(true, 0xF7, 2, dst.id)
+}
+context(asm: Assembler)
+fun not(dst: Gp32) {
+    instr(false, 0xF7, 2, dst.id)
+}
+context(asm: Assembler)
+fun inc(dst: Gp64) {
+    instr(true, 0xFF, 0, dst.id)
+}
+context(asm: Assembler)
+fun inc(dst: Gp32) {
+    instr(false, 0xFF, 0, dst.id)
+}
+context(asm: Assembler)
+fun dec(dst: Gp64) {
+    instr(true, 0xFF, 1, dst.id)
+}
+context(asm: Assembler)
+fun dec(dst: Gp32) {
+    instr(false, 0xFF, 1, dst.id)
+}
+
+context(asm: Assembler)
+private fun imulImm(wide: Boolean, dst: Int, src: Int, imm: Int) {
+    rex(wide, dst, 0, src)
+    if (imm >= -128 && imm <= 127) {
+        asm.byte(0x6B)
+        modRM(dst, src)
+        asm.byte(imm)
+    } else {
+        asm.byte(0x69)
+        modRM(dst, src)
+        asm.int32(imm)
+    }
+}
+
+context(asm: Assembler)
+fun imul(dst: Gp64, src: Gp64) {
+    instr(true, 0x0FAF, dst.id, src.id)
+}
+context(asm: Assembler)
+fun imul(dst: Gp64, src: Mem) {
+    instr(true, 0x0FAF, dst.id, src)
+}
+context(asm: Assembler)
+fun imul(dst: Gp64, src: Gp64, imm: Int) {
+    imulImm(true, dst.id, src.id, imm)
+}
+context(asm: Assembler)
+fun imul(dst: Gp32, src: Gp32) {
+    instr(false, 0x0FAF, dst.id, src.id)
+}
+context(asm: Assembler)
+fun imul(dst: Gp32, src: Mem) {
+    instr(false, 0x0FAF, dst.id, src)
+}
+context(asm: Assembler)
+fun imul(dst: Gp32, src: Gp32, imm: Int) {
+    imulImm(false, dst.id, src.id, imm)
+}
+
+context(asm: Assembler)
+fun idiv(dst: Gp64) {
+    instr(true, 0xF7, 7, dst.id)
+}
+context(asm: Assembler)
+fun idiv(dst: Gp32) {
+    instr(false, 0xF7, 7, dst.id)
+}
+context(asm: Assembler)
+fun div(dst: Gp64) {
+    instr(true, 0xF7, 6, dst.id)
+}
+context(asm: Assembler)
+fun div(dst: Gp32) {
+    instr(false, 0xF7, 6, dst.id)
+}
+
+context(asm: Assembler)
+fun cqo() {
+    rex(true, 0, 0, 0)
+    asm.byte(0x99)
+}
+
+context(asm: Assembler)
+fun cdq() {
+    asm.byte(0x99)
+}
+
+context(asm: Assembler)
+private fun shiftImm(ext: Int, wide: Boolean, dst: Int, count: Int) {
+    require(count >= 0 && count <= 255, "shift count must fit in a byte")
+    rex(wide, 0, 0, dst)
+    if (count == 1) {
+        asm.byte(0xD1)
+        modRM(ext, dst)
+    } else {
+        asm.byte(0xC1)
+        modRM(ext, dst)
+        asm.byte(count)
+    }
+}
+
+context(asm: Assembler)
+private fun shiftCl(ext: Int, wide: Boolean, dst: Int, count: Gp8) {
+    require(count.id == cl.id, "shift count register must be cl")
+    rex(wide, 0, 0, dst)
+    asm.byte(0xD3)
+    modRM(ext, dst)
+}
+
+context(asm: Assembler)
+fun shl(dst: Gp64, count: Int) {
+    shiftImm(4, true, dst.id, count)
+}
+context(asm: Assembler)
+fun shl(dst: Gp64, count: Gp8) {
+    shiftCl(4, true, dst.id, count)
+}
+context(asm: Assembler)
+fun shl(dst: Gp32, count: Int) {
+    shiftImm(4, false, dst.id, count)
+}
+context(asm: Assembler)
+fun shl(dst: Gp32, count: Gp8) {
+    shiftCl(4, false, dst.id, count)
+}
+context(asm: Assembler)
+fun shr(dst: Gp64, count: Int) {
+    shiftImm(5, true, dst.id, count)
+}
+context(asm: Assembler)
+fun shr(dst: Gp64, count: Gp8) {
+    shiftCl(5, true, dst.id, count)
+}
+context(asm: Assembler)
+fun shr(dst: Gp32, count: Int) {
+    shiftImm(5, false, dst.id, count)
+}
+context(asm: Assembler)
+fun shr(dst: Gp32, count: Gp8) {
+    shiftCl(5, false, dst.id, count)
+}
+context(asm: Assembler)
+fun sar(dst: Gp64, count: Int) {
+    shiftImm(7, true, dst.id, count)
+}
+context(asm: Assembler)
+fun sar(dst: Gp64, count: Gp8) {
+    shiftCl(7, true, dst.id, count)
+}
+context(asm: Assembler)
+fun sar(dst: Gp32, count: Int) {
+    shiftImm(7, false, dst.id, count)
+}
+context(asm: Assembler)
+fun sar(dst: Gp32, count: Gp8) {
+    shiftCl(7, false, dst.id, count)
+}

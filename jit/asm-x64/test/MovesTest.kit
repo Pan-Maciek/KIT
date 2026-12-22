@@ -1,0 +1,187 @@
+package jit.x64
+
+import kit.core.*
+import kit.memory.Arena
+import kit.test.*
+
+// Expected bytes come from GNU `as`, not from this encoder.
+
+@Test
+fun registerMoves64And32() {
+    Arena(1L shl 16).scope {
+        using val a = newAssembler()
+        mov(rbx, rax)
+        expect(a, "48 89 c3")
+        mov(r15, r8)
+        expect(a, "4d 89 c7")
+        mov(r14, rbx)
+        expect(a, "49 89 de")
+        mov(ebx, eax)
+        expect(a, "89 c3")
+        mov(r15d, r8d)
+        expect(a, "45 89 c7")
+    }
+}
+
+@Test
+fun memoryMoves() {
+    Arena(1L shl 16).scope {
+        using val a = newAssembler()
+        mov(eax, ptr(rbx))
+        expect(a, "8b 03")
+        mov(r9d, ptr(r12, 8))
+        expect(a, "45 8b 4c 24 08")
+        mov(ptr(rbx), rax)
+        expect(a, "48 89 03")
+        mov(ptr(r12), r9)
+        expect(a, "4d 89 0c 24")
+        mov(ptr(rbx), eax)
+        expect(a, "89 03")
+        mov(ptr(r13), r10d)
+        expect(a, "45 89 55 00")
+        mov(rax, ptr(rbp))
+        expect(a, "48 8b 45 00")
+        mov(rax, ptr(r13))
+        expect(a, "49 8b 45 00")
+        mov(ptr(rsp), rax)
+        expect(a, "48 89 04 24")
+    }
+}
+
+@Test
+fun immediateMoves() {
+    Arena(1L shl 16).scope {
+        using val a = newAssembler()
+        mov(eax, 0x12345678)
+        expect(a, "b8 78 56 34 12")
+        mov(r10d, -1)
+        expect(a, "41 ba ff ff ff ff")
+
+        // as encodes `mov rax, 0` as 48 c7 c0 00 00 00 00; the specified r32 form is shorter.
+        mov(rax, 0L)
+        expect(a, "b8 00 00 00 00")
+        // as encodes `mov rax, 0x7fffffff` longer; the specified r32 form is b8 + rd + imm32.
+        mov(rax, 0x7FFFFFFFL)
+        expect(a, "b8 ff ff ff 7f")
+        // as uses the 10-byte movabs form for 0x80000000 and 0xffffffff; the r32 form is shorter.
+        mov(rax, 0x80000000L)
+        expect(a, "b8 00 00 00 80")
+        mov(rax, 0xFFFFFFFFL)
+        expect(a, "b8 ff ff ff ff")
+        mov(r12, 0xFFFFFFFFL)
+        expect(a, "41 bc ff ff ff ff")
+        mov(r13, 0x80000000L)
+        expect(a, "41 bd 00 00 00 80")
+
+        mov(rax, -1L)
+        expect(a, "48 c7 c0 ff ff ff ff")
+        mov(r13, -2147483648L)
+        expect(a, "49 c7 c5 00 00 00 80")
+
+        mov(rax, 0x100000000L)
+        expect(a, "48 b8 00 00 00 00 01 00 00 00")
+        mov(r10, -2147483649L)
+        expect(a, "49 ba ff ff ff 7f ff ff ff ff")
+        mov(r11, 0x123456789ABCDEF0L)
+        expect(a, "49 bb f0 de bc 9a 78 56 34 12")
+    }
+}
+
+@Test
+fun byteAndImmediateStores() {
+    Arena(1L shl 16).scope {
+        using val a = newAssembler()
+        mov(ptr(rbx), al)
+        expect(a, "88 03")
+        mov(ptr(rbx), spl)
+        expect(a, "40 88 23")
+        mov(ptr(rbx), bpl)
+        expect(a, "40 88 2b")
+        mov(ptr(r12), sil)
+        expect(a, "41 88 34 24")
+        mov(ptr(rbx), dil)
+        expect(a, "40 88 3b")
+        mov(ptr(rbx), r15b)
+        expect(a, "44 88 3b")
+        mov(ptr(rbx), r14b)
+        expect(a, "44 88 33")
+        mov(ptr(r12), r8b)
+        expect(a, "45 88 04 24")
+        mov(ptr(r12, 4), al)
+        expect(a, "41 88 44 24 04")
+        mov8(ptr(rbx), 0x7F)
+        expect(a, "c6 03 7f")
+        mov8(ptr(r12, 4), -1)
+        expect(a, "41 c6 44 24 04 ff")
+        mov16(ptr(rbx), eax)
+        expect(a, "66 89 03")
+        mov16(ptr(rbx), r9d)
+        expect(a, "66 44 89 0b")
+        mov16(ptr(r12), eax)
+        expect(a, "66 41 89 04 24")
+        mov32(ptr(rbp), 0x12345678)
+        expect(a, "c7 45 00 78 56 34 12")
+        mov32(ptr(r12, 8), -1)
+        expect(a, "41 c7 44 24 08 ff ff ff ff")
+        mov64(ptr(rbx), -1)
+        expect(a, "48 c7 03 ff ff ff ff")
+        mov64(ptr(r13), 127)
+        expect(a, "49 c7 45 00 7f 00 00 00")
+        mov64(ptr(r12, 8), -2147483648)
+        expect(a, "49 c7 44 24 08 00 00 00 80")
+    }
+}
+
+@Test
+fun leaAndExtensions() {
+    Arena(1L shl 16).scope {
+        using val a = newAssembler()
+        lea(r9, ptr(rbx, rcx, 8, 16))
+        expect(a, "4c 8d 4c cb 10")
+        lea(rax, ptr(r12))
+        expect(a, "49 8d 04 24")
+        lea(r10, ptr(r13, 4))
+        expect(a, "4d 8d 55 04")
+
+        movzx8(eax, bl)
+        expect(a, "0f b6 c3")
+        movzx8(eax, sil)
+        expect(a, "40 0f b6 c6")
+        movzx8(eax, ptr(rbx))
+        expect(a, "0f b6 03")
+        movzx8(r8d, r9b)
+        expect(a, "45 0f b6 c1")
+        movzx8(r10d, bpl)
+        expect(a, "44 0f b6 d5")
+        movzx8(eax, r12b)
+        expect(a, "41 0f b6 c4")
+
+        // A Gp32 source names its low 16-bit register.
+        movzx16(eax, ebx)
+        expect(a, "0f b7 c3")
+        movzx16(r8d, r9d)
+        expect(a, "45 0f b7 c1")
+        movzx16(eax, ptr(rbx))
+        expect(a, "0f b7 03")
+        movzx16(r9d, ptr(r12, 8))
+        expect(a, "45 0f b7 4c 24 08")
+
+        movsx8(rax, ptr(rbx))
+        expect(a, "48 0f be 03")
+        movsx8(r10, ptr(r12, 4))
+        expect(a, "4d 0f be 54 24 04")
+        movsx16(rax, ptr(rbx))
+        expect(a, "48 0f bf 03")
+        movsx16(r11, ptr(r13))
+        expect(a, "4d 0f bf 5d 00")
+
+        movsxd(rax, ebx)
+        expect(a, "48 63 c3")
+        movsxd(r15, r8d)
+        expect(a, "4d 63 f8")
+        movsxd(rax, ptr(rbx))
+        expect(a, "48 63 03")
+        movsxd(r9, ptr(r12, 8))
+        expect(a, "4d 63 4c 24 08")
+    }
+}

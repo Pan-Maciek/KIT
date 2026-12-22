@@ -1,0 +1,169 @@
+package jit.x64
+
+import kit.core.*
+import kit.memory.Arena
+import kit.test.*
+
+// Expected bytes come from GNU `as`, not from this encoder.
+
+@Test
+fun conditionalJumps() {
+    Arena(1L shl 16).scope {
+        using val a = newAssembler()
+        val expected = arrayOf(
+            "0f 80 00 00 00 00", "0f 81 00 00 00 00", "0f 82 00 00 00 00", "0f 83 00 00 00 00",
+            "0f 84 00 00 00 00", "0f 85 00 00 00 00", "0f 86 00 00 00 00", "0f 87 00 00 00 00",
+            "0f 88 00 00 00 00", "0f 89 00 00 00 00", "0f 8a 00 00 00 00", "0f 8b 00 00 00 00",
+            "0f 8c 00 00 00 00", "0f 8d 00 00 00 00", "0f 8e 00 00 00 00", "0f 8f 00 00 00 00"
+        )
+        for (i in 0..<expected.size) {
+            val target = a.label()
+            jcc(Cond.entries[i], target)
+            a.bind(target)
+            expect(a, expected[i])
+        }
+
+        val forward = a.label()
+        jcc(Cond.ne, forward)
+        nop()
+        a.bind(forward)
+        expect(a, "0f 85 01 00 00 00 90")
+
+        val top = a.label()
+        a.bind(top)
+        nop()
+        jcc(Cond.l, top)
+        expect(a, "90 0f 8c f9 ff ff ff")
+    }
+}
+
+@Test
+fun setConditions() {
+    Arena(1L shl 16).scope {
+        using val a = newAssembler()
+        val expected = arrayOf(
+            "0f 90 c0", "0f 91 c0", "0f 92 c0", "0f 93 c0", "0f 94 c0", "0f 95 c0", "0f 96 c0",
+            "0f 97 c0", "0f 98 c0", "0f 99 c0", "0f 9a c0", "0f 9b c0", "0f 9c c0", "0f 9d c0",
+            "0f 9e c0", "0f 9f c0"
+        )
+        for (i in 0..<expected.size) {
+            setcc(Cond.entries[i], al)
+            expect(a, expected[i])
+        }
+
+        setcc(Cond.e, sil)
+        expect(a, "40 0f 94 c6")
+        setcc(Cond.e, r8b)
+        expect(a, "41 0f 94 c0")
+        setcc(Cond.b, dil)
+        expect(a, "40 0f 92 c7")
+        setcc(Cond.ae, r12b)
+        expect(a, "41 0f 93 c4")
+        setcc(Cond.ne, r9b)
+        expect(a, "41 0f 95 c1")
+    }
+}
+
+@Test
+fun conditionalMoves() {
+    Arena(1L shl 16).scope {
+        using val a = newAssembler()
+        cmovcc(Cond.l, rax, rbx)
+        expect(a, "48 0f 4c c3")
+        cmovcc(Cond.ge, r9, r10)
+        expect(a, "4d 0f 4d ca")
+        cmovcc(Cond.e, rax, ptr(rbx))
+        expect(a, "48 0f 44 03")
+        cmovcc(Cond.ne, r10, ptr(r12, 8))
+        expect(a, "4d 0f 45 54 24 08")
+        cmovcc(Cond.b, r11, r12)
+        expect(a, "4d 0f 42 dc")
+        cmovcc(Cond.g, rax, rbx)
+        expect(a, "48 0f 4f c3")
+        cmovcc(Cond.o, rax, rbx)
+        expect(a, "48 0f 40 c3")
+    }
+}
+
+@Test
+fun indirectJumpsAndCalls() {
+    Arena(1L shl 16).scope {
+        using val a = newAssembler()
+        jmp(rax)
+        expect(a, "ff e0")
+        jmp(r8)
+        expect(a, "41 ff e0")
+        jmp(r12)
+        expect(a, "41 ff e4")
+        jmp(ptr(rbx))
+        expect(a, "ff 23")
+        jmp(ptr(r12))
+        expect(a, "41 ff 24 24")
+        jmp(ptr(r13))
+        expect(a, "41 ff 65 00")
+        jmp(ptr(r12, 8))
+        expect(a, "41 ff 64 24 08")
+
+        call(rax)
+        expect(a, "ff d0")
+        call(r9)
+        expect(a, "41 ff d1")
+        call(r12)
+        expect(a, "41 ff d4")
+        call(ptr(rbx))
+        expect(a, "ff 13")
+        call(ptr(r12, 8))
+        expect(a, "41 ff 54 24 08")
+        call(ptr(r13))
+        expect(a, "41 ff 55 00")
+
+        val next = a.label()
+        call(next)
+        a.bind(next)
+        expect(a, "e8 00 00 00 00")
+
+        val forward = a.label()
+        call(forward)
+        nop()
+        a.bind(forward)
+        expect(a, "e8 01 00 00 00 90")
+
+        val top = a.label()
+        a.bind(top)
+        nop()
+        call(top)
+        expect(a, "90 e8 fa ff ff ff")
+    }
+}
+
+@Test
+fun stackAndMiscellaneous() {
+    Arena(1L shl 16).scope {
+        using val a = newAssembler()
+        push(rax)
+        expect(a, "50")
+        push(r8)
+        expect(a, "41 50")
+        push(r15)
+        expect(a, "41 57")
+        push(rsp)
+        expect(a, "54")
+        pop(rax)
+        expect(a, "58")
+        pop(r8)
+        expect(a, "41 58")
+        pop(r15)
+        expect(a, "41 5f")
+        pop(r13)
+        expect(a, "41 5d")
+
+        int3()
+        expect(a, "cc")
+        ud2()
+        expect(a, "0f 0b")
+        nop()
+        expect(a, "90")
+        ret()
+        expect(a, "c3")
+    }
+}

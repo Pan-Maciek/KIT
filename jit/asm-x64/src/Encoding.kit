@@ -25,6 +25,9 @@ internal fun rex(wide: Boolean, reg: Int, mem: Mem, force: Boolean) {
     rex(wide, reg, if (mem.index < 0) 0 else mem.index, mem.base, force)
 }
 
+/// Whether a byte register is spl, bpl, sil or dil, which need a REX prefix even with no bits set.
+internal fun byteRegNeedsRex(reg: Gp8): Boolean = reg.id >= 4 && reg.id <= 7
+
 /// ModRM for a register operand. `reg` is a register number or an opcode extension.
 context(asm: Assembler)
 internal fun modRM(reg: Int, rm: Int) {
@@ -46,4 +49,26 @@ internal fun modRM(reg: Int, mem: Mem) {
     }
     if (mode == 1) asm.byte(mem.disp)
     if (mode == 2) asm.int32(mem.disp)
+}
+
+/// An instruction with a ModRM byte. `reg` goes in its register field (or is the opcode
+/// extension) and `rm` is the other operand. An opcode above 0xFF is two bytes, 0x0F first.
+context(asm: Assembler)
+internal fun instr(wide: Boolean, opcode: Int, reg: Int, rm: Int) {
+    rex(wide, reg, 0, rm)
+    opcodeBytes(opcode)
+    modRM(reg, rm)
+}
+
+context(asm: Assembler)
+internal fun instr(wide: Boolean, opcode: Int, reg: Int, rm: Mem) {
+    rex(wide, reg, rm)
+    opcodeBytes(opcode)
+    modRM(reg, rm)
+}
+
+context(asm: Assembler)
+private fun opcodeBytes(opcode: Int) {
+    if (opcode > 0xFF) asm.byte(opcode shr 8)
+    asm.byte(opcode)
 }
