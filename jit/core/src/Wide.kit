@@ -255,7 +255,8 @@ internal fun emitRefStore(instr: Instr, layout: Layout): Boolean {
     if (instr.type == TypeKind.Param) {
         storeStruct(layout, instr.c, ptr(rcx))
     } else {
-        store(instr.type, layout, slot(instr.c), ptr(rcx))
+        mov(rdx, slot(instr.c))
+        store(instr.type, layout, ptr(rcx))
     }
     return true
 }
@@ -348,7 +349,7 @@ private fun loadPresence(register: Int) {
     if (isWide(register)) {
         movzx8(eax, wideSlot(register, body.wide.presence(register)))
     } else {
-        mov(rax, slot(register))
+        fetch(rax, register)
     }
 }
 

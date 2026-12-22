@@ -29,8 +29,19 @@ scoped class BodyState(
     /// A frameless body of shared code has its body and pool on the machine stack, not in a frame.
     var stacked: Boolean,
     /// The registers that take more than one slot.
-    val wide: WideValues
+    val wide: WideValues,
+    /// What the cache registers hold.
+    val cache: RegCache,
+    /// The last comparison: its site, the register that got its result, and the condition the flags are
+    /// still to be read with.
+    var flagsSite: Int,
+    var flagsRegister: Int,
+    var flagsCond: Cond,
+    /// The result of the comparison being emitted is read by the branch after it and nowhere else, so it
+    /// only has to set the flags.
+    var flagsOnly: Boolean
 ) {
+
     /// The pool's word for what `kind`, `a` and `b` name, adding it if it is new.
     fun poolIndex(kind: ValueKind, a: Int, b: Int): Int {
         val raw = kind.raw.toInt()
@@ -59,6 +70,13 @@ scoped class BodyState(
     /// Records that the current instruction raises `kind` at `at`.
     fun raise(kind: Int, at: Label) {
         defer(Deferred.Fault, at.id, kind, 0, 0)
+    }
+
+    /// Records that the current instruction, an element access, is out of bounds at `at`. The message names
+    /// the index and the length, which the runtime reads from the slots of `array` and `index`, so what the
+    /// code holds of them in rax and rcx goes there first. `index` is -1 for a constant.
+    fun outOfBounds(at: Label, array: Int, index: Int) {
+        defer(Deferred.Bounds, at.id, 0, array, index)
     }
 
     /// Records that the current instruction, a `op` call of index `call`, asks the runtime for the body id
@@ -97,6 +115,6 @@ scoped class BodyState(
     }
 }
 
-enum Deferred : Byte { Fault, HotLoop, Dispatch, Allocation, Closure, Global, Immortal }
+enum Deferred : Byte { Fault, Bounds, HotLoop, Dispatch, Allocation, Closure, Global, Immortal }
 
 internal val kRecord = 7

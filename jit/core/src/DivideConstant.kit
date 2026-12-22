@@ -1,0 +1,192 @@
+package jit.core
+
+import jit.x64.*
+import kit.core.*
+
+// Division and remainder by a constant without a division instruction, as the C++ backend does them
+// (emit_div_const in src/jit/cpu/x64/arithmetic.cpp): shifts for a power of two, else a multiplication by
+// a fixed-point reciprocal of which the high half is taken.
+
+/// Divides `register` by the constant `divisor`, of 32 bits or 64, leaving the quotient or the remainder in
+/// rax. False, with nothing emitted, for the divisors left to the instruction: 0, which raises, 1, -1 and
+/// the smallest one of a signed type.
+context(asm: Assembler, body: BodyState)
+internal fun divideByConstant(
+    register: Int, divisor: Long, wide: Boolean, signed: Boolean, remainder: Boolean
+): Boolean {
+    val bits = if (wide) 64 else 32
+    val value = if (wide) divisor else divisor.toInt().toLong()
+    if (value == 0L || value == 1L) return false
+    if (signed) {
+        if (value == -1L || value == (if (wide) 1L shl 63 else -(1L shl 31))) return false
+        fetch(rcx, register)
+        divideSigned(value, bits, remainder)
+    } else {
+        val unsigned = if (wide) value.toULong() else value.toULong() and 0xFFFFFFFFuL
+        fetch(rcx, register)
+        divideUnsigned(unsigned, bits, remainder)
+    }
+    return true
+}
+
+private fun isPowerOfTwo(value: ULong): Boolean = value and (value - 1uL) == 0uL
+
+/// The dividend is in rcx.
+context(asm: Assembler)
+private fun divideSigned(divisor: Long, bits: Int, remainder: Boolean) {
+    val wide = bits == 64
+    val magnitude = (if (divisor < 0L) 0L - divisor else divisor).toULong()
+    if (isPowerOfTwo(magnitude)) {
+        val k = trailingZeros(magnitude.toLong())
+        // rax = x + (x < 0 ? 2^k - 1 : 0)
+        move(wide, rax, rcx)
+        if (wide) sar(rax, 63) else sar(eax, 31)
+        if (wide) shr(rax, 64 - k) else shr(eax, 32 - k)
+        if (wide) add(rax, rcx) else add(eax, ecx)
+        if (remainder) {
+            andConstant(wide, (0uL - magnitude).toLong())
+            if (wide) neg(rax) else neg(eax)
+            if (wide) add(rax, rcx) else add(eax, ecx)
+        } else {
+            if (wide) sar(rax, k) else sar(eax, k)
+            if (divisor < 0L) {
+                if (wide) neg(rax) else neg(eax)
+            }
+        }
+        return
+    }
+    val magic = signedMagic(divisor, bits)
+    if (wide) mov(rax, magic.multiplier) else mov(eax, magic.multiplier.toInt())
+    if (wide) imul(rcx) else imul(ecx)  // rdx = the high half of multiplier * x
+    if (divisor > 0L && magic.multiplier < 0L) {
+        if (wide) add(rdx, rcx) else add(edx, ecx)
+    }
+    if (divisor < 0L && magic.multiplier > 0L) {
+        if (wide) sub(rdx, rcx) else sub(edx, ecx)
+    }
+    if (magic.shift > 0) {
+        if (wide) sar(rdx, magic.shift) else sar(edx, magic.shift)
+    }
+    move(wide, rax, rdx)
+    if (wide) shr(rax, 63) else shr(eax, 31)
+    if (wide) add(rax, rdx) else add(eax, edx)
+    if (remainder) remainderOf(divisor, wide)
+}
+
+/// The dividend is in rcx.
+context(asm: Assembler)
+private fun divideUnsigned(divisor: ULong, bits: Int, remainder: Boolean) {
+    val wide = bits == 64
+    if (isPowerOfTwo(divisor)) {
+        move(wide, rax, rcx)
+        if (remainder) {
+            andConstant(wide, (divisor - 1uL).toLong())
+        } else {
+            val k = trailingZeros(divisor.toLong())
+            if (wide) shr(rax, k) else shr(eax, k)
+        }
+        return
+    }
+    var log = 0  // ceil(log2 divisor)
+    while (log < 64 && (divisor - 1uL) shr log != 0uL) log++
+    val rest = (if (log == 64) 0uL else 1uL shl log) - divisor  // 2^log - divisor, below the divisor
+    val multiplier = if (wide) {
+        // floor(rest * 2^64 / divisor) by long division
+        var r = rest
+        var quotient = 0uL
+        for (i in 0..<64) {
+            val carry = r shr 63 != 0uL
+            r = r shl 1
+            quotient = quotient shl 1
+            if (carry || r >= divisor) {
+                r -= divisor
+                quotient = quotient or 1uL
+            }
+        }
+        quotient + 1uL
+    } else {
+        (rest shl 32) / divisor + 1uL
+    }
+    if (wide) mov(rax, multiplier.toLong()) else mov(eax, multiplier.toLong().toInt())
+    if (wide) mul(rcx) else mul(ecx)  // rdx = the high half of multiplier * x
+    move(wide, rax, rcx)
+    if (wide) sub(rax, rdx) else sub(eax, edx)
+    if (wide) shr(rax, 1) else shr(eax, 1)
+    if (wide) add(rax, rdx) else add(eax, edx)
+    if (log > 1) {
+        if (wide) shr(rax, log - 1) else shr(eax, log - 1)
+    }
+    if (remainder) remainderOf(divisor.toLong(), wide)
+}
+
+/// Turns the quotient in rax of the dividend in rcx into the remainder.
+context(asm: Assembler)
+private fun remainderOf(divisor: Long, wide: Boolean) {
+    if (!wide) {
+        imul(eax, eax, divisor.toInt())
+    } else if (fitsInt(divisor)) {
+        imul(rax, rax, divisor.toInt())
+    } else {
+        mov(rdx, divisor)
+        imul(rax, rdx)
+    }
+    move(wide, rdx, rcx)
+    if (wide) sub(rdx, rax) else sub(edx, eax)
+    move(wide, rax, rdx)
+}
+
+context(asm: Assembler)
+private fun andConstant(wide: Boolean, mask: Long) {
+    if (!wide) {
+        and(eax, mask.toInt())
+    } else if (fitsInt(mask)) {
+        and(rax, mask.toInt())
+    } else {
+        mov(rdx, mask)
+        and(rax, rdx)
+    }
+}
+
+context(asm: Assembler)
+private fun move(wide: Boolean, dst: Gp64, src: Gp64) {
+    if (wide) mov(dst, src) else mov(Gp32(dst.id), Gp32(src.id))
+}
+
+internal fun fitsInt(value: Long): Boolean = value.toInt().toLong() == value
+
+/// The multiplier and shift of signed division by a constant of `bits` bits that is not 0, 1 or -1.
+private struct Magic(val multiplier: Long, val shift: Int)
+
+private fun signedMagic(divisor: Long, bits: Int): Magic {
+    val mask = if (bits == 64) 0uL - 1uL else 0xFFFFFFFFuL
+    val two = 1uL shl (bits - 1)
+    val d = divisor.toULong() and mask
+    val magnitude = (if (divisor < 0L) 0uL - d else d) and mask
+    val t = (two + (d shr (bits - 1))) and mask
+    val bound = t - 1uL - t % magnitude
+    var p = bits - 1
+    var q1 = two / bound
+    var r1 = two - q1 * bound
+    var q2 = two / magnitude
+    var r2 = two - q2 * magnitude
+    while (true) {
+        p++
+        q1 = (q1 * 2uL) and mask
+        r1 = (r1 * 2uL) and mask
+        if (r1 >= bound) {
+            q1 = (q1 + 1uL) and mask
+            r1 -= bound
+        }
+        q2 = (q2 * 2uL) and mask
+        r2 = (r2 * 2uL) and mask
+        if (r2 >= magnitude) {
+            q2 = (q2 + 1uL) and mask
+            r2 -= magnitude
+        }
+        val delta = magnitude - r2
+        if (!(q1 < delta || (q1 == delta && r1 == 0uL))) break
+    }
+    var m = (q2 + 1uL) and mask
+    if (divisor < 0L) m = (0uL - m) and mask
+    return Magic(if (bits == 64) m.toLong() else m.toLong().toInt().toLong(), p - bits)
+}

@@ -48,30 +48,51 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     val fallible = input.int() != 0
     val handlers = Array<Int>(input.int())
     for (i in handlers.indices) handlers[i] = input.int()
+    val zeroed = Array<Int>(input.int())
+    for (i in zeroed.indices) zeroed[i] = input.int()
     val wide = readWideValues(input, registers)
     val blockCount = input.int()
     val blocks = ScopedArray<Int>(blockCount) { asm.label().id }
     using val body = BodyState(
         blocks, framed, frameSlots, 0, 0, ScopedArray<Int>(kRecord * 4), 0,
         shared, fallible, layout.frameBody, layout.framePool, ScopedArray<Int>(12), 0, shared && !framed,
-        wide
+        wide, newRegCache(blockCount, handlers.size != 0), -1, 0, Cond.ne, false
     )
 
     val overflow = asm.label()
     val hot = asm.label()
     val resume = asm.label()
-    prologue(layout, params, overflow)
+    prologue(layout, zeroed, registers, params, overflow)
     if (framed) countCall(layout, hot, resume)
     var failed: Op? = null
     for (block in 0..<blockCount) {
         asm.bind(body.label(block))
         body.block = block
         val isLoopHeader = input.int() != 0
+        body.cache.enter(block, input.int())
         if (isLoopHeader) countLoop(layout)
         val count = input.int()
-        for (_ in 0..<count) {
+        for (at in 0..<count) {
             val instr = input.instr()
             body.site++
+            body.cache.at = at
+            body.cache.lastUse = instr.lastUse
+            body.cache.defined = -1
+            val keeps = keepsCache(instr)
+            // (A handler may read what a comparison leaves, however soon it is dead otherwise.)
+            body.flagsOnly = instr.lastUse == at + 1 && at + 1 == count - 1 && handlers.size == 0 &&
+                input.branchesOn(instr.dst)
+            // A template that does not read its operands through the cache reads them from their slots.
+            // A call's loads its arguments through it, and so needs only what is read after the call.
+            if (failed == null) {
+                if (isCall(instr.op)) {
+                    storeDirty(at + 1)
+                } else if (!keeps) {
+                    storeDirty(at)
+                } else if (instr.op == Op.Jmp || instr.op == Op.Br || instr.op == Op.Switch) {
+                    storeDirty(count)  // what the next blocks read
+                }
+            }
             if (isCall(instr.op)) {
                 val site = input.call(isTryCall(instr.op))
                 if (failed == null) emitCall(instr, site, layout)
@@ -84,7 +105,15 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
             } else if (failed == null && !emit(instr, layout)) {
                 failed = instr.op
             }
+            if (!isCall(instr.op)) {  // [emitCall] leaves the cache as it should be
+                if (!keeps) {
+                    body.cache.clear()
+                } else if (instr.dst != kNoReg && body.cache.defined != instr.dst) {
+                    body.cache.forget(instr.dst)  // the template wrote only the slot
+                }
+            }
         }
+        body.cache.leave(block)
     }
     if (failed != null) {
         unsupported.add(failed)
@@ -122,6 +151,12 @@ private fun emitDeferred(layout: Layout) {
             Deferred.Fault -> {
                 asm.bind(Label(a))
                 raiseFault(layout, b, body.site)
+            }
+            Deferred.Bounds -> {
+                asm.bind(Label(a))
+                mov(slot(c), rax)
+                if (d >= 0) mov(slot(d), rcx)
+                raiseFault(layout, layout.raiseBounds, body.site)
             }
             Deferred.HotLoop -> emitHotLoop(layout, body.block, Label(a), Label(b))
             Deferred.Dispatch -> emitDispatchMiss(layout, Label(a), Label(b), c, d.toByte() as Op)

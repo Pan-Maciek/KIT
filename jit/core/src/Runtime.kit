@@ -64,14 +64,14 @@ internal fun doubleToUnsigned(instr: Instr, layout: Layout) {
 }
 
 /// The operands of a `Double` instruction in xmm0 and xmm1.
-context(asm: Assembler)
+context(asm: Assembler, body: BodyState)
 internal fun loadDoubles(instr: Instr) {
-    movsd(xmm0, slot(instr.a))
+    movq(xmm0, cached(instr.a))
     if (instr.immB) {
         mov(rax, instr.imm)
         movq(xmm1, rax)
     } else {
-        movsd(xmm1, slot(instr.b))
+        movq(xmm1, cached(instr.b))
     }
 }
 
@@ -84,7 +84,7 @@ internal fun callHelper(helper: Int) {
 /// `switch` on the `Int` in `a`, as a binary search of the cases.
 context(asm: Assembler, body: BodyState)
 internal fun emitSwitch(instr: Instr, table: SwitchTable) {
-    mov(eax, ptr(rbx, instr.a * 8))
+    fetch(eax, instr.a)
     searchCases(table, 0, table.values.size)
 }
 

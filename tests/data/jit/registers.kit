@@ -1,0 +1,186 @@
+// What the Kit JIT keeps in registers within a block: more values than it has registers for, values read
+// after calls and across blocks, faults that name a value, handlers, references across collections, and
+// division by constants against the division instruction.
+import kit.core.*
+import kit.io.*
+
+class Cell(var value: Int, var next: Cell?)
+
+// More live values than cache registers, some of them redefined, and read again in later blocks.
+fun many(a: Int, b: Int): Int {
+    val c = a + b
+    val d = a - b
+    val e = a * b
+    val f = c xor d
+    val g = d + e
+    val h = e - f
+    val i = f * g
+    var j = g or h
+    if (a > b) j = j + c + d + e
+    val k = h and i
+    j = j + j
+    return a + b + c + d + e + f + g + h + i + j + k
+}
+
+fun identity(x: Int): Int = x
+
+fun acrossCalls(a: Int): Int {
+    val b = a * 3
+    val c = identity(b + 1)
+    val d = b + c
+    val e = identity(d) + identity(c) + b
+    return a + b + c + d + e
+}
+
+// A comparison read by the branch after it, and one read again later.
+fun compared(a: Int, b: Int): Int {
+    var n = 0
+    if (a < b) n += 1
+    val less = a < b
+    if (less) n += 2
+    if (!less) n += 4
+    return if (less) n else n + 8
+}
+
+fun outOfRange(data: Array<Int>, at: Int): Int {
+    var total = 0
+    val step = at * 2
+    val index = step + 1
+    total += data[index]
+    return total
+}
+
+fun handled(data: Array<Int>, at: Int): String {
+    var seen = 0
+    var last = -1
+    return try {
+        val doubled = at * 2
+        seen = doubled + 1
+        last = seen + 3
+        last = data[doubled]
+        "got $last"
+    } catch (e: IndexOutOfBoundsException) {
+        "seen $seen last $last: ${e.message}"
+    }
+}
+
+// Each link is in a register when the next allocation collects.
+fun chain(n: Int): Int {
+    var head = Cell(0, null)
+    for (i in 1..<n) {
+        val made = Cell(i, head)
+        val garbage = Array<Long>(64)
+        garbage[i % 64] = i.toLong()
+        made.value = made.value + head.value - head.value + garbage[i % 64].toInt() - i
+        head = made
+    }
+    var total = 0
+    var at: Cell? = head
+    while (at != null) {
+        total += at.value
+        at = at.next
+    }
+    return total
+}
+
+fun divInt(x: Int, d: Int): Int = x / d
+fun remInt(x: Int, d: Int): Int = x % d
+fun divLong(x: Long, d: Long): Long = x / d
+fun remLong(x: Long, d: Long): Long = x % d
+fun divUInt(x: UInt, d: UInt): UInt = x / d
+fun remUInt(x: UInt, d: UInt): UInt = x % d
+fun divULong(x: ULong, d: ULong): ULong = x / d
+fun remULong(x: ULong, d: ULong): ULong = x % d
+
+// The number of quotients and remainders that differ from those of the instruction.
+fun wrongInts(x: Int): Int {
+    var wrong = 0
+    if (x / 1 != x || x % 1 != 0) wrong++
+    if (x / -1 != divInt(x, -1) || x % -1 != 0) wrong++
+    if (x / 2 != divInt(x, 2) || x % 2 != remInt(x, 2)) wrong++
+    if (x / -2 != divInt(x, -2) || x % -2 != remInt(x, -2)) wrong++
+    if (x / 3 != divInt(x, 3) || x % 3 != remInt(x, 3)) wrong++
+    if (x / 7 != divInt(x, 7) || x % 7 != remInt(x, 7)) wrong++
+    if (x / -7 != divInt(x, -7) || x % -7 != remInt(x, -7)) wrong++
+    if (x / 10 != divInt(x, 10) || x % 10 != remInt(x, 10)) wrong++
+    if (x / 1024 != divInt(x, 1024) || x % 1024 != remInt(x, 1024)) wrong++
+    if (x / 100003 != divInt(x, 100003) || x % 100003 != remInt(x, 100003)) wrong++
+    if (x / 2147483647 != divInt(x, 2147483647) || x % 2147483647 != remInt(x, 2147483647)) wrong++
+    return wrong
+}
+
+fun wrongLongs(x: Long): Int {
+    var wrong = 0
+    if (x / -1L != divLong(x, -1L) || x % -1L != 0L) wrong++
+    if (x / 2L != divLong(x, 2L) || x % 2L != remLong(x, 2L)) wrong++
+    if (x / 3L != divLong(x, 3L) || x % 3L != remLong(x, 3L)) wrong++
+    if (x / -5L != divLong(x, -5L) || x % -5L != remLong(x, -5L)) wrong++
+    if (x / 7L != divLong(x, 7L) || x % 7L != remLong(x, 7L)) wrong++
+    if (x / 4294967296L != divLong(x, 4294967296L) || x % 4294967296L != remLong(x, 4294967296L)) wrong++
+    if (x / 10000000019L != divLong(x, 10000000019L) || x % 10000000019L != remLong(x, 10000000019L)) wrong++
+    return wrong
+}
+
+fun wrongUInts(x: UInt): Int {
+    var wrong = 0
+    if (x / 2u != divUInt(x, 2u) || x % 2u != remUInt(x, 2u)) wrong++
+    if (x / 3u != divUInt(x, 3u) || x % 3u != remUInt(x, 3u)) wrong++
+    if (x / 7u != divUInt(x, 7u) || x % 7u != remUInt(x, 7u)) wrong++
+    if (x / 641u != divUInt(x, 641u) || x % 641u != remUInt(x, 641u)) wrong++
+    if (x / 2147483648u != divUInt(x, 2147483648u) || x % 2147483648u != remUInt(x, 2147483648u)) wrong++
+    if (x / 4294967295u != divUInt(x, 4294967295u) || x % 4294967295u != remUInt(x, 4294967295u)) wrong++
+    return wrong
+}
+
+fun wrongULongs(x: ULong): Int {
+    var wrong = 0
+    if (x / 3uL != divULong(x, 3uL) || x % 3uL != remULong(x, 3uL)) wrong++
+    if (x / 7uL != divULong(x, 7uL) || x % 7uL != remULong(x, 7uL)) wrong++
+    if (x / 4294967296uL != divULong(x, 4294967296uL) || x % 4294967296uL != remULong(x, 4294967296uL)) wrong++
+    if (x / 10000000019uL != divULong(x, 10000000019uL) || x % 10000000019uL != remULong(x, 10000000019uL)) wrong++
+    return wrong
+}
+
+fun divisions(n: Int): Int {
+    var wrong = 0
+    var x = 1L
+    for (i in 0..<n) {
+        x = x * 6364136223846793005L + 1442695040888963407L
+        val small = i - n / 2
+        wrong += wrongInts(x.toInt()) + wrongInts(small) + wrongLongs(x) + wrongLongs(small.toLong())
+        wrong += wrongUInts(x.toUInt()) + wrongUInts(small.toUInt()) + wrongULongs(x.toULong())
+        wrong += wrongULongs(small.toLong().toULong())
+    }
+    val smallest = -2147483647 - 1
+    val smallestLong = -9223372036854775807L - 1L
+    return wrong + wrongInts(smallest) + wrongInts(2147483647) + wrongLongs(smallestLong) +
+        wrongLongs(9223372036854775807L)
+}
+
+fun doubles(n: Int): Double {
+    var a = 1.5
+    var b = 0.25
+    for (i in 0..<n) {
+        val c = a * b
+        val d = a - c
+        a = d + b / 2.0
+        b = -c
+        if (a > b) b = b + 1.0
+    }
+    return a + b
+}
+
+fun main() {
+    var total = 0
+    for (i in 0..<200) total = total * 31 + many(i, 100 - i) + acrossCalls(i) + compared(i, 50)
+    println(total)
+    println(chain(3000))
+    println("wrong divisions: ${divisions(2000)}")
+    println(doubles(100))
+    val data = Array<Int>(8)
+    for (i in data.indices) data[i] = i * 11
+    println(outOfRange(data, 3))
+    println(handled(data, 2))
+    println(handled(data, 9))
+    println(outOfRange(data, 9))
+}

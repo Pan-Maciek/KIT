@@ -27,11 +27,11 @@ internal fun loadBody(dst: Gp64) {
     mov(dst, ptr(r15, body.frameBody))
 }
 
-/// Checks that the frame and slots fit, pushes the frame if the body has one, and zeroes the slots that are
-/// not parameters: one may be read before it is written, and the GC reads the references. Then it copies the
-/// wide parameters.
+/// Checks that the frame and slots fit, pushes the frame if the body has one, and zeroes the registers
+/// `zeroed` names, which may be read before they are written or are references the GC reads, and the storage
+/// of the wide values past the `registers`. Then it copies the wide parameters.
 context(asm: Assembler, body: BodyState)
-internal fun prologue(layout: Layout, params: Int, overflow: Label) {
+internal fun prologue(layout: Layout, zeroed: Array<Int>, registers: Int, params: Int, overflow: Label) {
     if (body.framed) {
         push(r15)  // also aligns rsp for calls
         if (body.shared) {
@@ -63,23 +63,37 @@ internal fun prologue(layout: Layout, params: Int, overflow: Label) {
             linkFrame(layout)
         }
     }
-    zeroSlots(params, body.frameSlots)
+    zeroSlots(zeroed, registers, body.frameSlots)
     copyWideParameters(params)
 }
 
-/// Above this many slots, one instruction zeroes them all.
+/// Above this many slots in a row, one instruction zeroes them.
 private val kMaxZeroStores = 16
 
+/// Zeroes the slots of `registers` and those from `from` to before `to`.
 context(asm: Assembler)
-private fun zeroSlots(from: Int, to: Int) {
-    if (from >= to) return
+private fun zeroSlots(registers: Array<Int>, from: Int, to: Int) {
+    if (registers.size == 0 && from >= to) return
     xor(eax, eax)
-    if (to - from > kMaxZeroStores) {
-        lea(rdi, slot(from))
-        mov(ecx, to - from)
+    var at = 0
+    while (at < registers.size) {
+        var end = at + 1
+        while (end < registers.size && registers[end] == registers[end - 1] + 1) end++
+        zeroRun(registers[at], end - at)
+        at = end
+    }
+    zeroRun(from, to - from)
+}
+
+/// Zeroes `count` slots from the one of `first`, with rax zero.
+context(asm: Assembler)
+private fun zeroRun(first: Int, count: Int) {
+    if (count > kMaxZeroStores) {
+        lea(rdi, slot(first))
+        mov(ecx, count)
         repStosq()
     } else {
-        for (r in from..<to) mov(slot(r), rax)
+        for (r in first..<first + count) mov(slot(r), rax)
     }
 }
 

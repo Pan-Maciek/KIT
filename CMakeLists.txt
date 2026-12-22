@@ -464,7 +464,7 @@ function(jit_kit_test part names images)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/jit_kit.cmake)
 endfunction()
 jit_kit_test(calls "leaves;calls;loops;virtual" "")
-jit_kit_test(values "faults;generics;alloc;stale" "")
+jit_kit_test(values "faults;generics;alloc;stale;registers" "")
 jit_kit_test(errors "helpers;errors;throws;wide" "")
 jit_kit_test(images "" "jit/host;compiler")
 add_test(NAME jit_kit_generations

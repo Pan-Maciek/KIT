@@ -7,9 +7,9 @@ import kit.core.*
 context(asm: Assembler, body: BodyState)
 internal fun emitDouble(instr: Instr, layout: Layout): Boolean {
     if (instr.family == Family.Neg) {
-        mov(rax, slot(instr.a))
+        fetch(rax, instr.a)
         btc(rax, 63)
-        mov(slot(instr.dst), rax)
+        define(instr.dst, rax)
         return true
     }
     if (instr.family == Family.Rem) {
@@ -24,13 +24,14 @@ internal fun emitDouble(instr: Instr, layout: Layout): Boolean {
         Family.Div -> divsd(xmm0, xmm1)
         else -> return compareDouble(instr)
     }
-    movsd(slot(instr.dst), xmm0)
+    movq(rax, xmm0)
+    define(instr.dst, rax)
     return true
 }
 
 /// Compares xmm0 with xmm1. A NaN makes every comparison false except `!=`: the parity flag says
 /// the operands were unordered, and "above" is false then, so `<` is `>` with them swapped.
-context(asm: Assembler)
+context(asm: Assembler, body: BodyState)
 private fun compareDouble(instr: Instr): Boolean {
     when (instr.family) {
         Family.Eq -> {
@@ -64,6 +65,6 @@ private fun compareDouble(instr: Instr): Boolean {
         else -> return false
     }
     movzx8(eax, cl)
-    mov(slot(instr.dst), rax)
+    define(instr.dst, rax)
     return true
 }

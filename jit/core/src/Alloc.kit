@@ -141,7 +141,8 @@ internal fun emitClosureNew(instr: Instr, site: ClosureSite, layout: Layout) {
             continue
         }
         val storage = if (capture.isReference) TypeKind.Ref else TypeKind.I64
-        store(storage, layout, slot(capture.register), ptr(rax, capture.offset))
+        mov(rdx, slot(capture.register))  // not from the cache: the two paths here differ in it
+        store(storage, layout, ptr(rax, capture.offset))
     }
     mov(slot(instr.dst), rax)
 }

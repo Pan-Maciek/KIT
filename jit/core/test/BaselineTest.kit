@@ -7,9 +7,9 @@ import kit.test.*
 private fun describe(op: Op): Array<UByte> {
     val words = arrayOf(
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        7, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1
+        7, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 0, -1, 1
     )
-    val instr = 4 + 4 * 4 + 8 + 4 * 2
+    val instr = 4 + 4 * 4 + 8 + 4 * 3
     val bytes = Array<UByte>(words.size * 4 + instr)
     for (i in words.indices) {
         for (b in 0..<4) bytes[i * 4 + b] = (words[i] shr b * 8 and 0xFF).toByte()

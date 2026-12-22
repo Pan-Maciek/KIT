@@ -3,7 +3,8 @@ package jit.core
 import jit.x64.*
 import kit.core.*
 
-/// Arithmetic and comparisons on integers, booleans and references: the operands go to rax and rcx.
+/// Arithmetic and comparisons on integers, booleans and references: the first operand goes to rax and the
+/// second is a register of the cache or an immediate.
 context(asm: Assembler, body: BodyState)
 internal fun emitInteger(instr: Instr, layout: Layout): Boolean {
     val compares = isComparison(instr.family)
@@ -16,37 +17,90 @@ internal fun emitInteger(instr: Instr, layout: Layout): Boolean {
         else -> return false
     }
     val signed = instr.type == TypeKind.I32 || instr.type == TypeKind.I64
-    mov(rax, slot(instr.a))
-    if (instr.family != Family.Neg) {
-        if (instr.immB) {
-            mov(rcx, instr.imm)
-        } else {
-            mov(rcx, slot(instr.b))
-        }
-    }
     when (instr.family) {
-        Family.Add -> if (wide) add(rax, rcx) else add(eax, ecx)
-        Family.Sub -> if (wide) sub(rax, rcx) else sub(eax, ecx)
-        Family.Mul -> if (wide) imul(rax, rcx) else imul(eax, ecx)
-        Family.Div -> divide(layout, wide, signed, false)
-        Family.Rem -> divide(layout, wide, signed, true)
-        Family.And -> if (wide) and(rax, rcx) else and(eax, ecx)
-        Family.Or -> if (wide) or(rax, rcx) else or(eax, ecx)
-        Family.Xor -> if (wide) xor(rax, rcx) else xor(eax, ecx)
-        Family.Shl -> if (wide) shl(rax, cl) else shl(eax, cl)
-        Family.Shr -> shiftRight(wide, signed)
-        Family.Ushr -> shiftRight(wide, false)
-        Family.Neg -> if (wide) neg(rax) else neg(eax)
-        Family.Eq -> compare(wide, Cond.e)
-        Family.Ne -> compare(wide, Cond.ne)
-        Family.Lt -> compare(wide, if (signed) Cond.l else Cond.b)
-        Family.Le -> compare(wide, if (signed) Cond.le else Cond.be)
-        Family.Gt -> compare(wide, if (signed) Cond.g else Cond.a)
-        Family.Ge -> compare(wide, if (signed) Cond.ge else Cond.ae)
+        Family.Add, Family.Sub, Family.Mul, Family.And, Family.Or, Family.Xor -> {
+            fetch(rax, instr.a)
+            combine(instr, wide)
+        }
+        Family.Eq, Family.Ne, Family.Lt, Family.Le, Family.Gt, Family.Ge -> {
+            val cond = when (instr.family) {
+                Family.Eq -> Cond.e
+                Family.Ne -> Cond.ne
+                Family.Lt -> if (signed) Cond.l else Cond.b
+                Family.Le -> if (signed) Cond.le else Cond.be
+                Family.Gt -> if (signed) Cond.g else Cond.a
+                else -> if (signed) Cond.ge else Cond.ae
+            }
+            fetch(rax, instr.a)
+            combine(instr, wide)
+            body.flagsSite = body.site
+            body.flagsRegister = instr.dst
+            body.flagsCond = cond
+            if (body.flagsOnly) return true
+            // Neither of these changes the flags, nor does storing the result, so a `br` on it may use them.
+            setcc(cond, al)
+            movzx8(eax, al)
+        }
+        Family.Div, Family.Rem -> {
+            val remainder = instr.family == Family.Rem
+            if (!(instr.immB && divideByConstant(instr.a, instr.imm, wide, signed, remainder))) {
+                if (instr.immB) mov(rcx, instr.imm) else fetch(rcx, instr.b)
+                fetch(rax, instr.a)
+                divide(layout, wide, signed, remainder)
+            }
+        }
+        Family.Shl, Family.Shr, Family.Ushr -> {
+            if (instr.immB) {
+                fetch(rax, instr.a)
+                shiftBy(instr.family, wide, signed, instr.imm.toInt() and (if (wide) 63 else 31))
+            } else {
+                fetch(rcx, instr.b)
+                fetch(rax, instr.a)
+                shift(instr.family, wide, signed)
+            }
+        }
+        Family.Neg -> {
+            fetch(rax, instr.a)
+            if (wide) neg(rax) else neg(eax)
+        }
         else -> return false
     }
-    mov(slot(instr.dst), rax)
+    define(instr.dst, rax)
     return true
+}
+
+/// The two-operand instruction of `instr` on rax and its second operand; a comparison is `cmp`.
+context(asm: Assembler, body: BodyState)
+private fun combine(instr: Instr, wide: Boolean) {
+    if (instr.immB && (!wide || fitsInt(instr.imm))) {
+        val imm = instr.imm.toInt()
+        when (instr.family) {
+            Family.Add -> if (wide) add(rax, imm) else add(eax, imm)
+            Family.Sub -> if (wide) sub(rax, imm) else sub(eax, imm)
+            Family.Mul -> if (wide) imul(rax, rax, imm) else imul(eax, eax, imm)
+            Family.And -> if (wide) and(rax, imm) else and(eax, imm)
+            Family.Or -> if (wide) or(rax, imm) else or(eax, imm)
+            Family.Xor -> if (wide) xor(rax, imm) else xor(eax, imm)
+            else -> if (wide) cmp(rax, imm) else cmp(eax, imm)
+        }
+        return
+    }
+    val other = if (instr.immB) {
+        mov(rcx, instr.imm)
+        rcx
+    } else {
+        cached(instr.b)
+    }
+    val low = Gp32(other.id)
+    when (instr.family) {
+        Family.Add -> if (wide) add(rax, other) else add(eax, low)
+        Family.Sub -> if (wide) sub(rax, other) else sub(eax, low)
+        Family.Mul -> if (wide) imul(rax, other) else imul(eax, low)
+        Family.And -> if (wide) and(rax, other) else and(eax, low)
+        Family.Or -> if (wide) or(rax, other) else or(eax, low)
+        Family.Xor -> if (wide) xor(rax, other) else xor(eax, low)
+        else -> if (wide) cmp(rax, other) else cmp(eax, low)
+    }
 }
 
 private fun isComparison(family: Family): Boolean = when (family) {
@@ -87,21 +141,27 @@ private fun divide(layout: Layout, wide: Boolean, signed: Boolean, remainder: Bo
     asm.bind(done)
 }
 
+/// Shifts rax by cl.
 context(asm: Assembler)
-private fun shiftRight(wide: Boolean, signed: Boolean) {
-    if (signed) {
+private fun shift(family: Family, wide: Boolean, signed: Boolean) {
+    if (family == Family.Shl) {
+        if (wide) shl(rax, cl) else shl(eax, cl)
+    } else if (family == Family.Shr && signed) {
         if (wide) sar(rax, cl) else sar(eax, cl)
     } else {
         if (wide) shr(rax, cl) else shr(eax, cl)
     }
 }
 
-/// Leaves 1 in rax if rax and rcx compare as `cond`, else 0.
 context(asm: Assembler)
-private fun compare(wide: Boolean, cond: Cond) {
-    if (wide) cmp(rax, rcx) else cmp(eax, ecx)
-    setcc(cond, al)
-    movzx8(eax, al)
+private fun shiftBy(family: Family, wide: Boolean, signed: Boolean, count: Int) {
+    if (family == Family.Shl) {
+        if (wide) shl(rax, count) else shl(eax, count)
+    } else if (family == Family.Shr && signed) {
+        if (wide) sar(rax, count) else sar(eax, count)
+    } else {
+        if (wide) shr(rax, count) else shr(eax, count)
+    }
 }
 
 /// The hash of an integer or a Boolean; of a Double or a reference it takes a call.

@@ -19,12 +19,13 @@ internal fun emitCall(instr: Instr, site: CallSite, layout: Layout) {
         if (isWide(arg)) {
             lea(rax, wideSlot(arg, 0))
         } else {
-            mov(rax, slot(arg))
+            fetch(rax, arg)
         }
         mov(ptr(rbx, window + k * 8), rax)
     }
     if (site.selector == Selector.Unresolved) {
         jmp(fault(layout.helpers.raiseResolveCall))
+        body.cache.clear()
         return
     }
     val done = asm.label()
@@ -79,8 +80,11 @@ internal fun emitCall(instr: Instr, site: CallSite, layout: Layout) {
         xor(eax, eax)
     }
     asm.bind(done)
+    body.cache.clear()  // the callee used the registers, and may have collected
     if (isTryCall(instr.op)) {
         finishTryCall(instr, site)
+    } else if (instr.dst != kNoReg && !isWide(instr.dst)) {
+        define(instr.dst, rax)
     } else {
         takeResult(instr.dst)
     }
@@ -186,11 +190,12 @@ context(asm: Assembler, body: BodyState)
 private fun emitAccessor(instr: Instr, site: CallSite, layout: Layout) {
     val storage = (site.extra and 0xFF).toByte() as TypeKind
     val trap = (site.extra shr 8).toByte() as Trap
-    mov(rax, slot(site.args[0]))
+    fetch(rax, site.args[0])
     checkNotNull(instr, layout)
     val field = ptr(rax, site.target)
     if (site.args.size == 2) {
-        store(storage, layout, slot(site.args[1]), field)
+        fetch(rdx, site.args[1])
+        store(storage, layout, field)
         return
     }
     check(load(storage, field), "an accessor of an unknown type")
@@ -199,5 +204,5 @@ private fun emitAccessor(instr: Instr, site: CallSite, layout: Layout) {
         Trap.Uninitialized -> checkLoaded(layout.raiseUninitialized)
         Trap.Null -> checkLoaded(layout.raiseNull)
     }
-    if (instr.dst != kNoReg) mov(slot(instr.dst), rdx)
+    if (instr.dst != kNoReg) define(instr.dst, rdx)
 }

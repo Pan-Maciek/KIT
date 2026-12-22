@@ -1,0 +1,225 @@
+package jit.core
+
+import jit.x64.*
+import kit.core.*
+
+// Values kept in registers within a block. A register that holds a slot's newest value is dirty; the value
+// is stored only if it is still to be read when the register is taken over, when something may call, or
+// when the block ends. What is never read again is never stored ([Instr.lastUse]).
+//
+// The GC reads every reference slot of a frame, live or not, so a slot that is behind holds an older
+// reference that is still good. A fault needs no values: nothing reads the frame's slots after it, except a
+// handler, and a body with handlers stores each value as it defines it.
+//
+// Nothing stays in a register across an instruction that may call: the callee uses these registers, and a
+// collection moves objects. [keepsCache] lists the instructions whose templates neither call nor use them,
+// and which read their operands through the cache; before any other one the values still to be read are
+// stored, and after it the cache is empty. A block starts with what its only predecessor ended with, if
+// that one was emitted before it, and with nothing otherwise; a loop header and a handler block have no
+// such predecessor. So at every block boundary, where code is entered or left for another tier, the values
+// live there are in their slots.
+
+/// The cache registers: r8 to r11, rdi and rsi.
+private val kCacheSize = 6
+
+private fun cacheRegister(at: Int): Gp64 = when (at) {
+    0 -> r8
+    1 -> r9
+    2 -> r10
+    3 -> r11
+    4 -> rdi
+    else -> rsi
+}
+
+/// Which IR register each cache register holds, or -1.
+scoped class RegCache(
+    val held: ScopedArray<Int>,
+    /// When each was last used: the least recently used one is taken over.
+    val used: ScopedArray<Int>,
+    /// Of a dirty register, the index in the block of the last instruction that reads it; -1 of a clean one.
+    val until: ScopedArray<Int>,
+    /// Whether the reference a register holds has been found not to be null, in this block.
+    val notNull: ScopedArray<Boolean>,
+    var clock: Int,
+    /// What the cache held at the end of each block.
+    val ends: ScopedArray<Int>,
+    /// The index in its block of the instruction being emitted, and of the last read of what it defines.
+    var at: Int,
+    var lastUse: Int,
+    /// The register [define] was last asked for.
+    var defined: Int,
+    /// The body has handlers, which read slots: store every value at once.
+    val storesAtOnce: Boolean
+) {
+    fun clear() {
+        for (k in 0..<kCacheSize) {
+            held[k] = -1
+            until[k] = -1
+            notNull[k] = false
+        }
+    }
+
+    fun find(register: Int): Int {
+        for (k in 0..<kCacheSize) {
+            if (held[k] == register) return k
+        }
+        return -1
+    }
+
+    fun forget(register: Int) {
+        val k = find(register)
+        if (k >= 0) {
+            held[k] = -1
+            until[k] = -1
+        }
+    }
+
+    /// The cache register to give to a register none of them holds: a free one, one with a value nothing
+    /// reads any more, or the least recently used.
+    fun victim(): Int {
+        var k = 0
+        for (i in 0..<kCacheSize) {
+            if (held[i] < 0 || (until[i] >= 0 && until[i] < at)) return i
+            if (used[i] < used[k]) k = i
+        }
+        return k
+    }
+
+    /// Notes that the reference in `register`, if a cache register holds it, is not null.
+    fun markNotNull(register: Int) {
+        val k = find(register)
+        if (k >= 0) notNull[k] = true
+    }
+
+    fun touch(k: Int) {
+        clock++
+        used[k] = clock
+    }
+
+    /// Starts a block whose only predecessor is `pred`, or -1 if it has none that says what it left.
+    fun enter(block: Int, pred: Int) {
+        clear()
+        if (pred < 0 || pred >= block) return
+        for (k in 0..<kCacheSize) held[k] = ends[pred * kCacheSize + k]
+    }
+
+    /// Ends a block. A register still dirty holds a value nothing reads.
+    fun leave(block: Int) {
+        for (k in 0..<kCacheSize) ends[block * kCacheSize + k] = if (until[k] < 0) held[k] else -1
+    }
+}
+
+internal fun newRegCache(blocks: Int, handlers: Boolean): RegCache {
+    val cache = RegCache(
+        ScopedArray<Int>(kCacheSize), ScopedArray<Int>(kCacheSize), ScopedArray<Int>(kCacheSize),
+        ScopedArray<Boolean>(kCacheSize), 0,
+        ScopedArray<Int>(blocks * kCacheSize), 0, -1, -1, handlers
+    )
+    cache.clear()
+    return cache
+}
+
+/// Stores the dirty values that are still read at instruction `from` of the block or later. It emits only
+/// moves, which leave the flags alone.
+context(asm: Assembler, body: BodyState)
+internal fun storeDirty(from: Int) {
+    val cache = body.cache
+    for (k in 0..<kCacheSize) {
+        if (cache.until[k] >= from) {
+            mov(slot(cache.held[k]), cacheRegister(k))
+            cache.until[k] = -1
+        }
+    }
+}
+
+/// The cache register for `register`, taking one over if none holds it.
+context(asm: Assembler, body: BodyState)
+private fun take(register: Int): Int {
+    val cache = body.cache
+    var k = cache.find(register)
+    if (k < 0) {
+        k = cache.victim()
+        if (cache.until[k] >= cache.at) mov(slot(cache.held[k]), cacheRegister(k))
+        cache.held[k] = register
+        cache.until[k] = -1
+        cache.notNull[k] = false
+    }
+    cache.touch(k)
+    return k
+}
+
+/// A cache register with the value of `register`, loading it if none has it. The next use of the cache may
+/// take it over, so copy the value or use it at once. Only for code that always runs.
+context(asm: Assembler, body: BodyState)
+internal fun cached(register: Int): Gp64 {
+    val had = body.cache.find(register) >= 0
+    val reg = cacheRegister(take(register))
+    if (!had) mov(reg, slot(register))
+    return reg
+}
+
+context(asm: Assembler, body: BodyState)
+internal fun cached32(register: Int): Gp32 = Gp32(cached(register).id)
+
+/// Puts the value of `register` in `dst`.
+context(asm: Assembler, body: BodyState)
+internal fun fetch(dst: Gp64, register: Int) {
+    mov(dst, cached(register))
+}
+
+context(asm: Assembler, body: BodyState)
+internal fun fetch(dst: Gp32, register: Int) {
+    mov(dst, cached32(register))
+}
+
+/// Puts the object `instr` works on, the one in `a`, in rax, and faults if it is null and was not already
+/// found not to be.
+context(asm: Assembler, body: BodyState)
+internal fun fetchObject(instr: Instr, layout: Layout) {
+    fetch(rax, instr.a)
+    val k = body.cache.find(instr.a)
+    if (!body.cache.notNull[k]) {
+        checkNotNull(instr, layout)
+        body.cache.notNull[k] = true
+    }
+}
+
+/// Gives `register`, which the current instruction defines, the value of `src`.
+context(asm: Assembler, body: BodyState)
+internal fun define(register: Int, src: Gp64) {
+    val cache = body.cache
+    cache.defined = register
+    if (cache.storesAtOnce) {
+        mov(slot(register), src)
+    } else if (cache.lastUse < 0) {
+        cache.forget(register)  // never read
+        return
+    }
+    val k = take(register)
+    mov(cacheRegister(k), src)
+    cache.notNull[k] = false
+    cache.until[k] = if (cache.storesAtOnce) -1 else cache.lastUse
+}
+
+/// Whether the code of `instr` calls nothing and leaves the cache registers alone. A wide value is never
+/// in a register.
+context(body: BodyState)
+internal fun keepsCache(instr: Instr): Boolean = when (instr.family) {
+    Family.None -> when (instr.op) {
+        Op.ConstI32, Op.ConstBool, Op.ConstI64, Op.ConstF64, Op.ConstNull, Op.Not, Op.NonNull, Op.ArrayLen,
+            Op.FieldArrayLen, Op.StringLen, Op.Jmp, Op.Br, Op.Switch, Op.OptIsNone, Op.Ret, Op.RetErr -> true
+        Op.Default, Op.Mov -> !isWide(instr.dst)
+        Op.ClosureCap -> !isWide(instr.dst)
+        else -> false
+    }
+    Family.Convert -> isInlineConversion(instr.op)
+    Family.FieldLoad, Family.ArrayLoad -> instr.type != TypeKind.Param && !isWide(instr.dst)
+    Family.FieldStore, Family.ArrayStore -> instr.type != TypeKind.Param && !isWide(instr.c)
+    Family.Add, Family.Sub, Family.Mul, Family.Div, Family.And, Family.Or, Family.Xor, Family.Shl, Family.Shr,
+        Family.Ushr, Family.Neg, Family.Eq, Family.Ne, Family.Lt, Family.Le, Family.Gt, Family.Ge -> true
+    Family.Rem -> instr.type != TypeKind.F64
+    else -> false
+}
+
+private fun isInlineConversion(op: Op): Boolean =
+    op != Op.F64ToI32 && op != Op.F64ToI64 && op != Op.F64ToU32 && op != Op.F64ToU64

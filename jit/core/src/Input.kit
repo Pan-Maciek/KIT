@@ -15,7 +15,10 @@ enum TypeTest : Byte { Any, Singleton, Header, Supertype, Interface }
 /// writes `c` there.
 struct Instr(
     val op: Op, val family: Family, val type: TypeKind, val flags: Int, val dst: Int, val a: Int,
-    val b: Int, val c: Int, val imm: Long, val offset: Int, val lengthOffset: Int
+    val b: Int, val c: Int, val imm: Long, val offset: Int, val lengthOffset: Int,
+    /// The index in the block of the last instruction that reads what this one puts in `dst`: -1 if none
+    /// does, and the number of instructions if a later block does.
+    val lastUse: Int
 ) {
     val immB: Boolean get() = flags and 1 != 0
 
@@ -195,11 +198,21 @@ class Input(private val bytes: ReadOnlyArray<UByte>) {
         return CallSite(selector, target, extra, args, okBlock, errBlock, int())
     }
 
+    /// Whether the next instruction, after one with nothing following it, is a `br` on `register`.
+    fun branchesOn(register: Int): Boolean {
+        if (bytes[at] as Op != Op.Br) return false
+        val start = at
+        at += 8  // the four bytes and `dst`
+        val a = int()
+        at = start
+        return a == register
+    }
+
     fun instr(): Instr {
         val op = byte() as Op
         val family = byte() as Family
         val type = byte() as TypeKind
         val flags = byte()
-        return Instr(op, family, type, flags, int(), int(), int(), int(), long(), int(), int())
+        return Instr(op, family, type, flags, int(), int(), int(), int(), long(), int(), int(), int())
     }
 }

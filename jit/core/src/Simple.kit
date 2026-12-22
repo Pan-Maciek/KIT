@@ -38,66 +38,77 @@ internal fun emitOp(instr: Instr, layout: Layout): Boolean {
         Op.IsType -> emitIsType(instr, layout)
         Op.Cast -> emitCast(instr, layout)
         Op.ClosureCap -> {
-            mov(rax, slot(instr.a))
-            checkNotNull(instr, layout)
+            fetchObject(instr, layout)
             if (isWide(instr.dst)) {
                 copyBytes(ptr(rax, instr.offset), wideSlot(instr.dst, 0), body.wide.slots(instr.dst) * 8)
             } else {
                 mov(rax, ptr(rax, instr.offset))
-                mov(slot(instr.dst), rax)
+                define(instr.dst, rax)
             }
         }
         Op.Mov -> if (isWide(instr.dst)) {
             copyWide(instr.a, instr.dst)
         } else {
-            mov(rax, slot(instr.a))
-            mov(slot(instr.dst), rax)
+            fetch(rax, instr.a)
+            define(instr.dst, rax)
         }
         Op.Not -> {
-            mov(eax, ptr(rbx, instr.a * 8))
+            fetch(eax, instr.a)
             xor(eax, 1)
-            mov(slot(instr.dst), rax)
+            define(instr.dst, rax)
         }
         Op.Jmp -> if (instr.b != body.block + 1) jmp(body.label(instr.b))
-        Op.Br -> {
-            cmp64(slot(instr.a), 0)
-            jcc(Cond.ne, body.label(instr.b))
-            if (instr.c != body.block + 1) jmp(body.label(instr.c))
-        }
+        Op.Br -> emitBranch(instr)
         Op.Ret -> {
             if (instr.a == kNoReg) {
                 xor(eax, eax)
             } else if (isWide(instr.a)) {
                 lea(rax, wideSlot(instr.a, 0))  // which the caller copies before anything else runs
             } else {
-                mov(rax, slot(instr.a))
+                fetch(rax, instr.a)
             }
             if (body.fallible) xor(edx, edx)  // a fallible function returns its error in rdx: none here
             emitReturn(layout)
         }
         Op.RetErr -> {
-            mov(rdx, slot(instr.a))
+            fetch(rdx, instr.a)
             xor(eax, eax)
             emitReturn(layout)
         }
         Op.NonNull -> {
-            mov(rax, slot(instr.a))
-            checkNotNull(instr, layout)
-            mov(slot(instr.dst), rax)
+            fetchObject(instr, layout)
+            define(instr.dst, rax)
         }
         Op.ArrayLen, Op.FieldArrayLen, Op.StringLen -> {
-            mov(rax, slot(instr.a))
-            checkNotNull(instr, layout)
+            fetchObject(instr, layout)
             mov(eax, ptr(rax, instr.lengthOffset))
-            mov(slot(instr.dst), rax)
+            define(instr.dst, rax)
         }
         else -> return emitConvert(instr, layout)
     }
     return true
 }
 
-context(asm: Assembler)
+context(asm: Assembler, body: BodyState)
 private fun store(dst: Int, value: Long) {
     mov(rax, value)
-    mov(slot(dst), rax)
+    define(dst, rax)
+}
+
+/// `br` on `a` to `b`, else to `c`. After a comparison into `a` the flags still say what it found.
+context(asm: Assembler, body: BodyState)
+private fun emitBranch(instr: Instr) {
+    var cond = Cond.ne
+    if (body.flagsSite == body.site - 1 && body.flagsRegister == instr.a) {
+        cond = body.flagsCond
+    } else {
+        val value = cached(instr.a)
+        test(value, value)
+    }
+    if (instr.b == body.block + 1) {
+        jcc((cond.raw.toInt() xor 1).toByte() as Cond, body.label(instr.c))
+    } else {
+        jcc(cond, body.label(instr.b))
+        if (instr.c != body.block + 1) jmp(body.label(instr.c))
+    }
 }

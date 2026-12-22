@@ -14,8 +14,7 @@ internal fun checkNotNull(instr: Instr, layout: Layout) {
 context(asm: Assembler, body: BodyState)
 internal fun emitFieldLoad(instr: Instr, layout: Layout): Boolean {
     if (instr.type == TypeKind.Param) return loadStructField(instr, layout)
-    mov(rax, slot(instr.a))
-    checkNotNull(instr, layout)
+    fetchObject(instr, layout)
     return loadInto(instr, layout, ptr(rax, instr.offset))
 }
 
@@ -30,8 +29,7 @@ internal fun emitArrayLoad(instr: Instr, layout: Layout): Boolean {
 context(asm: Assembler, body: BodyState)
 internal fun emitFieldStore(instr: Instr, layout: Layout): Boolean {
     if (instr.type == TypeKind.Param) return storeStructField(instr, layout)
-    mov(rax, slot(instr.a))
-    checkNotNull(instr, layout)
+    fetchObject(instr, layout)
     storeFrom(instr, layout, ptr(rax, instr.offset))
     return true
 }
@@ -50,46 +48,48 @@ internal fun checkElement(instr: Instr, layout: Layout) {
     if (instr.immB) {
         mov(ecx, instr.imm.toInt())
     } else {
-        mov(ecx, ptr(rbx, instr.b * 8))
+        fetch(ecx, instr.b)
     }
-    mov(rax, slot(instr.a))
-    checkNotNull(instr, layout)
+    fetchObject(instr, layout)
     if (!instr.inBounds) {
         cmp(ecx, ptr(rax, instr.lengthOffset))
-        jcc(Cond.ae, fault(layout.raiseBounds))
+        val outside = asm.label()
+        jcc(Cond.ae, outside)
+        body.outOfBounds(outside, instr.a, if (instr.immB) -1 else instr.b)
     }
 }
 
 /// Stores the value of `c` at `to`, narrowing it to the storage type.
-context(asm: Assembler)
+context(asm: Assembler, body: BodyState)
 private fun storeFrom(instr: Instr, layout: Layout, to: Mem) {
-    store(instr.type, layout, slot(instr.c), to)
+    fetch(rdx, instr.c)
+    store(instr.type, layout, to)
 }
 
-/// Stores the value of the slot `value` at `to`. It clobbers rdx and, of a reference, rsi.
+/// Stores the value in rdx at `to`. Of a reference it clobbers rdx.
 context(asm: Assembler)
-internal fun store(storage: TypeKind, layout: Layout, value: Mem, to: Mem) {
-    mov(rdx, value)
-    if (storage == TypeKind.Ref) storeBarrier(layout, to)
+internal fun store(storage: TypeKind, layout: Layout, to: Mem) {
     when (sizeOf(storage)) {
         1 -> mov(to, dl)
         2 -> mov16(to, edx)
         4 -> mov(to, edx)
         else -> mov(to, rdx)
     }
+    if (storage == TypeKind.Ref) storeBarrier(layout, to)
 }
 
-/// The GC's write barrier: marks the card of a reference slot that is in the old generation.
+/// The GC's write barrier: marks the card of a reference slot that is in the old generation. It clobbers
+/// rdx, which `to` must not use.
 context(asm: Assembler)
 internal fun storeBarrier(layout: Layout, to: Mem) {
     val young = asm.label()
-    lea(rsi, to)
-    sub(rsi, ptr(r12, layout.ctxOldBegin))
-    cmp(rsi, ptr(r12, layout.ctxOldSpan))
+    lea(rdx, to)
+    sub(rdx, ptr(r12, layout.ctxOldBegin))
+    cmp(rdx, ptr(r12, layout.ctxOldSpan))
     jcc(Cond.ae, young)
-    shr(rsi, layout.cardShift)
-    add(rsi, ptr(r12, layout.ctxCards))
-    mov8(ptr(rsi), 1)
+    shr(rdx, layout.cardShift)
+    add(rdx, ptr(r12, layout.ctxCards))
+    mov8(ptr(rdx), 1)
     asm.bind(young)
 }
 
@@ -105,7 +105,8 @@ context(asm: Assembler, body: BodyState)
 private fun loadInto(instr: Instr, layout: Layout, from: Mem): Boolean {
     if (!load(instr.type, from)) return false
     if (instr.checkLoad) checkLoaded(layout.raiseUninitialized)
-    mov(slot(instr.dst), rdx)
+    define(instr.dst, rdx)
+    if (instr.checkLoad) body.cache.markNotNull(instr.dst)
     return true
 }
 

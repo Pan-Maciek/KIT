@@ -342,6 +342,22 @@ void describe_closure(JitImpl& j, Writer& w, const FnBody& b, const Instr& in) {
   }
 }
 
+// Per block: the only block that goes to it, if there is one and only, else -1. The entry, loop headers and
+// handler blocks have none: code enters them from elsewhere.
+std::vector<int32_t> sole_predecessors(const Function& fn, const std::vector<uint8_t>& is_header) {
+  constexpr int32_t kNone = -1, kSeveral = -2;
+  std::vector<int32_t> pred(fn.blocks.size(), kNone);
+  std::vector<BlockId> succ;
+  for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
+    block_successors(fn, fn.blocks[bi], succ);
+    for (BlockId s : succ) pred[s] = pred[s] == kNone || pred[s] == static_cast<int32_t>(bi) ? static_cast<int32_t>(bi) : kSeveral;
+  }
+  for (const ExceptionHandler& h : fn.handlers) pred[h.handler_block] = kSeveral;
+  for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi)
+    if (bi == 0 || is_header[bi] || pred[bi] == kSeveral) pred[bi] = kNone;
+  return pred;
+}
+
 }  // namespace
 
 // Appends `b` to a description if it has code.
@@ -349,7 +365,8 @@ bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
   const Function& fn = *b.fn;
   if (fn.is_extern() || fn.blocks.empty()) return false;
   const bool share = shares(b);
-  const bool framed = !analyze_body(*this, b, share, false).leaf_no_frame;
+  const BodyAnalysis analysis = analyze_body(*this, b, share, false);
+  const bool framed = !analysis.leaf_no_frame;
   Writer w;
   const uint32_t id = b.id;
   w.u32(static_cast<uint32_t>(id));
@@ -361,13 +378,20 @@ bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
   w.u32(fn.fallible);
   w.u32(static_cast<uint32_t>(fn.handlers.size()));
   for (const ExceptionHandler& h : fn.handlers) w.u32(h.handler_block);
+  // The registers the prologue zeroes: those read before they are written, and the references.
+  w.u32(static_cast<uint32_t>(analysis.zero_regs.size()));
+  for (const Reg r : analysis.zero_regs) w.u32(r);
   describe_wide(vm, w, b);
   w.u32(static_cast<uint32_t>(fn.blocks.size()));
   const std::vector<uint8_t> is_header = loop_headers(fn);
+  const std::vector<int32_t> pred = sole_predecessors(fn, is_header);
+  std::vector<int32_t> last_use;
   for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
     w.u32(is_header[bi]);
+    w.u32(static_cast<uint32_t>(pred[bi]));
     const std::size_t n = fn.blocks[bi].instrs.size();
     w.u32(static_cast<uint32_t>(n));
+    compute_block_uses(fn, analysis.live_out[bi], nullptr, b.block_start[bi], n, last_use);
     for (std::size_t i = 0; i < n; ++i) {
       const Instr& in = b.block_start[bi][i];
       const OpInfo& info = op_info(in);
@@ -395,6 +419,7 @@ bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
         w.i64(fn.const_value(in));
       w.u32(access.offset);
       w.u32(access.len_off);
+      w.u32(static_cast<uint32_t>(last_use[i]));
       const Op plain = plain_call(in.op);
       if (plain == Op::Call || plain == Op::CallIface || plain == Op::ClosureCall || plain == Op::EqVirt ||
           plain == Op::HashVirt) {

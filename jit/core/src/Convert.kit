@@ -36,7 +36,7 @@ internal fun emitConvert(instr: Instr, layout: Layout): Boolean {
             Op.U64ToF64 -> {}
         else -> return false
     }
-    mov(rax, slot(instr.a))
+    fetch(rax, instr.a)
     when (instr.op) {
         Op.I32ToI64 -> movsxd(rax, eax)
         Op.I32ToI8 -> movsx8(eax, al)
@@ -62,7 +62,7 @@ internal fun emitConvert(instr: Instr, layout: Layout): Boolean {
     }
     when (instr.op) {
         Op.I32ToF64, Op.I64ToF64, Op.U32ToF64, Op.U64ToF64 -> movsd(slot(instr.dst), xmm0)
-        else -> mov(slot(instr.dst), rax)
+        else -> define(instr.dst, rax)
     }
     return true
 }
