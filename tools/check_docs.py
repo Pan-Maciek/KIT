@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Check local documentation links and compiler manifest sources.
 
-Scans every Markdown file in the repository (skipping generated/vendored trees) for
+Scans every Markdown file git tracks or has staged (skipping generated/vendored trees; all of
+them outside a git checkout, but never someone's untracked notes in one) for
 relative links and images, verifies that targets exist, and checks heading anchors.
 Also verifies that every `.kit` source under `compiler/` is covered by the `sources`
 roots in `compiler/kit.toml` and that its path dependencies have manifests.
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -49,7 +51,19 @@ def is_skipped(path: Path) -> bool:
     return any(first == p or first.startswith(p) for p in SKIP_PREFIXES)
 
 
+def tracked_files() -> set[Path] | None:
+    """The files in git's index, or None outside a git checkout of this repository."""
+    if not (ROOT / ".git").exists():
+        return None
+    try:
+        listed = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return {ROOT / os.fsdecode(name) for name in listed.stdout.split(b"\0") if name}
+
+
 def markdown_files() -> list[Path]:
+    tracked = tracked_files()
     files: list[Path] = []
     for dirpath, dirs, names in os.walk(ROOT):
         current = Path(dirpath)
@@ -57,7 +71,7 @@ def markdown_files() -> list[Path]:
             d for d in dirs if not is_skipped(current / d) and not d.startswith("build")
         )
         for name in sorted(names):
-            if name.endswith(".md"):
+            if name.endswith(".md") and (tracked is None or current / name in tracked):
                 files.append(current / name)
     return files
 
