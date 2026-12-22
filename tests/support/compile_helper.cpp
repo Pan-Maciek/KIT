@@ -21,6 +21,7 @@
 #include "runtime/heap.h"
 #include "runtime/object.h"
 #include "vm/vm.h"
+#include "test.h"
 
 namespace fs = std::filesystem;
 

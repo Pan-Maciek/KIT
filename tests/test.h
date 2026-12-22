@@ -14,10 +14,17 @@
 #include <string_view>
 #include <vector>
 
+// Absolute directories of this checkout (support/paths.cpp).
+extern const char* const KIT_SOURCE_DIR;
+extern const char* const KIT_BINARY_DIR;
+extern const char* const KIT_EXAMPLES_DIR;
+extern const char* const KIT_OUTCOMES_DIR;
+
 namespace kit::test {
 
 struct TestCase {
   std::string_view name;
+  std::string_view file;  // __FILE__ of the TEST
   std::function<void()> fn;
 };
 
@@ -26,7 +33,9 @@ std::string_view current_test();  // the name of the running TEST
 void report_failure(const char* file, int line, const std::string& msg);
 
 struct Registrar {
-  Registrar(std::string_view name, std::function<void()> fn) { registry().push_back({name, std::move(fn)}); }
+  Registrar(std::string_view name, std::string_view file, std::function<void()> fn) {
+    registry().push_back({name, file, std::move(fn)});
+  }
 };
 
 struct RequireFailed {};
@@ -44,7 +53,7 @@ std::string show(const T& v) {
 
 #define TEST(name)                                                                  \
   static void KIT_CONCAT(test_fn_, name)();                                         \
-  static ::kit::test::Registrar KIT_CONCAT(test_reg_, name)(#name, KIT_CONCAT(test_fn_, name)); \
+  static ::kit::test::Registrar KIT_CONCAT(test_reg_, name)(#name, __FILE__, KIT_CONCAT(test_fn_, name)); \
   static void KIT_CONCAT(test_fn_, name)()
 
 #define CHECK(cond)                                                              \

@@ -340,7 +340,7 @@ drops notes. Keep related locations for LSP. Verifier failures use expected outc
 | **M6 — adoption** | Expose signatures in doc/query/LSP, update language, IR, image and change recipes. | Focused tooling tests, docs check and self-host fixed point. Promote again only for intentional syntax adoption. |
 
 Build with `tools/build.sh debug --target kit_tests` and check its exit status. Use focused
-`build/kit_tests image_` cases and `ctest --test-dir build -R '^(verifier|diagnostics|language)$'`
+`build/kit_tests image_` cases and `ctest --test-dir build -R '^(verifier|diagnostics_shard.*|language)$'`
 as appropriate. Run `tools/check.sh` once per batch before committing. Use `--full` for
 collector, root or barrier changes. Stop and revisit the representation if normal struct
 root maps or existing typed stores cannot support views.

@@ -32,7 +32,7 @@ Check [language semantics](language/reference.md) and add successful and rejecte
 examples under [tests/compiler](../tests/compiler/). `build/kit_tests front_`
 runs the source-language cases. Put new rejected-source (diagnostic) cases in
 [tests/diagnostics](../tests/diagnostics/) as `assertRejects(source, message)`; run them with
-`ctest --test-dir build -R '^diagnostics$'`.
+`ctest --test-dir build -R '^diagnostics'`.
 
 ## Context parameters
 

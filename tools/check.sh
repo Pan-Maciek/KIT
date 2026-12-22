@@ -399,7 +399,7 @@ else
       ;;
     clean|full)
       ui_head "check: tier=full (debug + asan unit shards and smoke; --full for all of asan)"
-      asan_ctest_args="-R ^(kit_tests_shard[0-9]+|${asan_smoke#^(}"
+      asan_ctest_args="-R ^(kit_tests(_image)?_shard[0-9]+|${asan_smoke#^(}"
       ;;
   esac
 fi

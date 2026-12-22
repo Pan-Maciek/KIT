@@ -25,13 +25,20 @@ option(KIT_FAST_BUILD "Use ccache, mold and precompiled headers when available" 
 if(KIT_FAST_BUILD)
   find_program(KIT_CCACHE ccache)
   if(KIT_CCACHE)
-    set(CMAKE_CXX_COMPILER_LAUNCHER ${CMAKE_COMMAND} -E env CCACHE_SLOPPINESS=pch_defines,time_macros ${KIT_CCACHE})
+    # Worktrees share results: paths below the source directory count as relative, and the build directory
+    # does not count. (The debug info of a shared object names the worktree that first compiled it.)
+    set(KIT_CCACHE_ENV CCACHE_SLOPPINESS=pch_defines,time_macros CCACHE_BASEDIR=${CMAKE_CURRENT_SOURCE_DIR}
+      CCACHE_NOHASHDIR=1)
+    set(CMAKE_CXX_COMPILER_LAUNCHER ${CMAKE_COMMAND} -E env ${KIT_CCACHE_ENV} ${KIT_CCACHE})
   endif()
   find_program(KIT_MOLD mold)
   if(KIT_MOLD)
     add_link_options(-fuse-ld=mold)
   endif()
 endif()
+
+# No C++ modules here: scanning every file for them costs a preprocessor run that ccache cannot cache.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 if(KIT_DEBUG_OPTIMIZE AND NOT KIT_SANITIZE)
   add_compile_options($<$<CONFIG:Debug>:-Og>)
@@ -114,7 +121,9 @@ target_compile_definitions(kitcore PRIVATE ${KIT_JIT_COMPILE_DEFS})
 target_include_directories(kitcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(kitcore PRIVATE kit_warnings)
 if(KIT_FAST_BUILD)
-  target_precompile_headers(kitcore PRIVATE src/pch.h)
+  # Found through the include path: the generated header would name src/pch.h by its absolute path, and no
+  # worktree could use what another one compiled.
+  target_precompile_headers(kitcore PRIVATE <pch.h>)
 endif()
 # The full collection counts bits for every object it moves.
 if(KIT_TARGET_ARCH STREQUAL "x64")
@@ -211,6 +220,7 @@ file(GLOB KIT_FEATURE_TESTS CONFIGURE_DEPENDS tests/compiler/*.cpp tests/jit/*.c
 add_executable(kit_tests
   tests/test_main.cpp
   tests/support/compile_helper.cpp
+  tests/support/paths.cpp
   tests/ir/model.cpp
   tests/vm/vm.cpp
   tests/runtime/heap.cpp
@@ -231,22 +241,28 @@ endif()
 # GCC rejects the shared header if a macro it was built with is missing, and
 # tests including platform-guarded headers need the target defines either way.
 target_compile_definitions(kit_tests PRIVATE ${KIT_JIT_COMPILE_DEFS})
-target_compile_definitions(kit_tests PRIVATE KIT_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples"
-  KIT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
-  KIT_BINARY_DIR="${CMAKE_CURRENT_BINARY_DIR}"
-  KIT_OUTCOMES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/expected/vm")
+# Only for this file: in every compile command, the paths would keep worktrees from sharing ccache results.
+set_source_files_properties(tests/support/paths.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_DEFINITIONS
+  "PATHS_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\";PATHS_BINARY_DIR=\"${CMAKE_CURRENT_BINARY_DIR}\"")
 
 enable_testing()
 
-# The unit suite runs as KIT_TEST_SHARDS parallel ctest tests (plain, and with a collection at
-# every allocation); `kit_tests [FILTER]` still runs everything in one process.
+# The unit suite runs as parallel ctest tests (plain, and with a collection at every allocation);
+# `kit_tests [FILTER]` still runs everything in one process. The image tests, which compile the whole
+# compiler and take most of the time, have their own shards.
 set(KIT_TEST_SHARDS 6)
-math(EXPR KIT_LAST_SHARD "${KIT_TEST_SHARDS} - 1")
-foreach(shard RANGE ${KIT_LAST_SHARD})
-  add_test(NAME kit_tests_shard${shard} COMMAND kit_tests --shard ${shard}/${KIT_TEST_SHARDS})
-  add_test(NAME kit_tests_gc_stress_shard${shard} COMMAND kit_tests --shard ${shard}/${KIT_TEST_SHARDS})
-  set_tests_properties(kit_tests_gc_stress_shard${shard} PROPERTIES ENVIRONMENT "KIT_GC_STRESS=1")
-endforeach()
+set(KIT_IMAGE_TEST_SHARDS 6)
+function(kit_unit_shards name count)
+  math(EXPR last "${count} - 1")
+  foreach(shard RANGE ${last})
+    add_test(NAME ${name}_shard${shard} COMMAND kit_tests --shard ${shard}/${count} ${ARGN})
+    string(REPLACE kit_tests kit_tests_gc_stress stress_name ${name})
+    add_test(NAME ${stress_name}_shard${shard} COMMAND kit_tests --shard ${shard}/${count} ${ARGN})
+    set_tests_properties(${stress_name}_shard${shard} PROPERTIES ENVIRONMENT "KIT_GC_STRESS=1")
+  endforeach()
+endfunction()
+kit_unit_shards(kit_tests ${KIT_TEST_SHARDS} --skip-file tests/compiler/image_)
+kit_unit_shards(kit_tests_image ${KIT_IMAGE_TEST_SHARDS} --file tests/compiler/image_)
 file(GLOB KIT_K_EXAMPLES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/examples/*.kit)
 list(SORT KIT_K_EXAMPLES)
 add_test(NAME example_check COMMAND ${KIT_BIN} check ${KIT_K_EXAMPLES})
@@ -395,9 +411,24 @@ set_tests_properties(tooling PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURC
 # Compile-diagnostic tests (ported from tests/compiler/*.cpp): each case compiles a snippet
 # against std read from disk and checks the compiler's diagnostics.
 file(GLOB KIT_DIAGNOSTIC_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/diagnostics/*.kit")
-kit_k_test(diagnostics "passed, 0 failed\n$" test ${KIT_COMPILER_SOURCES}
-  "${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/fixtures/StdPaths.kit" ${KIT_DIAGNOSTIC_TESTS})
-set_tests_properties(diagnostics PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+list(SORT KIT_DIAGNOSTIC_TESTS)
+set(KIT_DIAGNOSTIC_HARNESS "${CMAKE_CURRENT_SOURCE_DIR}/tests/diagnostics/DiagHarness.kit")
+list(REMOVE_ITEM KIT_DIAGNOSTIC_TESTS ${KIT_DIAGNOSTIC_HARNESS})
+# Split by file into tests that run in parallel.
+set(KIT_DIAGNOSTIC_SHARDS 6)
+set(index 0)
+foreach(file IN LISTS KIT_DIAGNOSTIC_TESTS)
+  math(EXPR shard "${index} % ${KIT_DIAGNOSTIC_SHARDS}")
+  list(APPEND KIT_DIAGNOSTIC_SHARD${shard} ${file})
+  math(EXPR index "${index} + 1")
+endforeach()
+math(EXPR last_shard "${KIT_DIAGNOSTIC_SHARDS} - 1")
+foreach(shard RANGE ${last_shard})
+  kit_k_test(diagnostics_shard${shard} "passed, 0 failed\n$" test ${KIT_COMPILER_SOURCES}
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/fixtures/StdPaths.kit" ${KIT_DIAGNOSTIC_HARNESS}
+    ${KIT_DIAGNOSTIC_SHARD${shard}})
+  set_tests_properties(diagnostics_shard${shard} PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+endforeach()
 
 # Pure region-model tests (compiler/regions/): canonical records and transfers only;
 # no image codec or verifier pass yet.
