@@ -8,6 +8,9 @@
 import kit.collection.*
 import kit.core.*
 
+private val emptyWriteMap = WriteMap.of(ArrayList<WriteEntry>())
+private val emptyResultBounds = ResultBounds.of(ArrayList<ResultBoundEntry>())
+
 private fun summaryHashStep(h: ULong, value: ULong): ULong = h * 31uL + value + 19uL
 
 private fun summaryHashBool(value: Boolean): ULong = if (value) 7uL else 11uL
@@ -89,7 +92,7 @@ class ResultBoundEntry(val path: RegionPath, val bound: ResultBound) {
 class ResultBounds {
     private val items: ArrayList<ResultBoundEntry>
 
-    constructor fun empty(): ResultBounds = ResultBounds { items = ArrayList<ResultBoundEntry>() }
+    constructor fun empty(): ResultBounds = emptyResultBounds
 
     constructor fun of(entries: List<ResultBoundEntry>): ResultBounds {
         val sorted = ArrayList<ResultBoundEntry>()
@@ -216,7 +219,7 @@ class WriteEntry(val destination: RegionPlace, val origins: OriginSet) {
 class WriteMap {
     private val items: ArrayList<WriteEntry>
 
-    constructor fun empty(): WriteMap = WriteMap { items = ArrayList<WriteEntry>() }
+    constructor fun empty(): WriteMap = emptyWriteMap
 
     constructor fun of(entries: List<WriteEntry>): WriteMap {
         val sorted = ArrayList<WriteEntry>()

@@ -37,7 +37,7 @@ private fun bundleOf(entries: List<ZipEntry>, path: String): ProjectError!Manife
     val text = try stringFromBytes(meta.data, meta.data.size) catch {
         else -> return ProjectError("$path: error: $metaEntry is not valid UTF-8")
     }
-    val m = try parseManifest(text, "$path!/$metaEntry", path, true)
+    val m = try Manifest.parse(text, "$path!/$metaEntry", path, true)
     val image =
         findEntry(entries, imageEntry) ?: return ProjectError("$path: error: missing $imageEntry")
     m.prebuilt = copyOfRange(image.data, 0, image.data.size)

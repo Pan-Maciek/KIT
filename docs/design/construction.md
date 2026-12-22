@@ -55,7 +55,7 @@ class Person {
    - Named constructor functions (`of`, `fromBytes`, ...) are called on the type name: `Value.of("")`,
      `Box<Int>.of(1)`.
    - `constructor fun`s have no `this` receiver.
-   - Allowed return types for a `constructor fun` of `C<T...>`: `C`, `C?`, or `E!C` / `!C`.
+   - Allowed return types for a `constructor fun` of `C<T...>`: `C`, `C?`, `E!C`, `!C`, `E!C?`, or `!C?`.
 3. **Object literals (`C { ... }`).**
    - Syntax: `Person { name = n, age = a }`, shorthand `Person { name, age }`, generic `Box<Int> { value = 1 }`
      or inferred `Box { value = 1 }`. Fields are separated by commas or newlines. `{}` is allowed when all

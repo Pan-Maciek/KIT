@@ -477,7 +477,8 @@ goes in a `constructor fun` (`val c = C { ... }; register(c); return c`).
 ### Constructor functions and object literals
 
 A class or struct can declare `constructor fun`s instead of a primary constructor. The fields are then
-declared in the body, and each `constructor fun` builds the object with an object literal:
+declared in the body. A `constructor fun` can build an object with a literal, call another
+constructor, or return an existing instance:
 
 ```kotlin
 class Person {
@@ -495,8 +496,8 @@ val p2 = Person.parse("Bob", 30)                // named constructor on the type
 val b  = Box<Int>.of(1)                         // generic named constructor (args also inferred)
 ```
 
-- The return type is `C`, `C?`, `E!C` or `!C`, so a constructor can fail before it allocates.
-  It must be declared.
+- Declare the return type as `C` or `C?`, optionally with an explicit (`E!`) or inferred (`!`) error
+  set. For example, `E!C?` can return an instance, return null for absence, or report an error.
 - `Person { ... }` is an object literal only inside a `constructor fun` of `Person`. Elsewhere it is a
   call with a trailing lambda. Entries are separated by commas or newlines; a trailing comma is allowed;
   `{}` is an empty literal.

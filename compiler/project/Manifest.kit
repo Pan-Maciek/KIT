@@ -17,7 +17,9 @@ type Dependency = (name: String, value: String)
 // `kind` in kit.toml.
 enum class ModuleKind(val text: String) { App("app"), Library("library") }
 
-class Manifest(val dir: String, val fromBundle: Boolean) {
+class Manifest {
+    val dir: String
+    val fromBundle: Boolean
     var name = ""
     var version = "0.0.0"
     var kind = ModuleKind.App
@@ -30,6 +32,22 @@ class Manifest(val dir: String, val fromBundle: Boolean) {
     // precompiled and its sources are only type-checked against.
     var prebuilt: ImmutableArray<UByte>? = null  // the part's image
     val bundleSources = ArrayList<SourceFile>()
+
+    constructor fun new(dir: String, fromBundle: Boolean): Manifest = Manifest { dir, fromBundle }
+
+    // kit.toml (`bundle == false`) or a bundle's META/module.toml (`bundle == true`).
+    constructor fun parse(
+        src: String, filename: String, dir: String, bundle: Boolean
+    ): ProjectError!Manifest {
+        val doc = try parseToml(src, filename) catch {
+            else -> return ProjectError(ex.message)
+        }
+        val m = Manifest(dir, bundle)
+        try fillManifest(m, doc) catch {
+            else -> return ProjectError("$filename: error: ${ex.message}")
+        }
+        return m
+    }
 }
 
 fun validModuleName(s: String): Boolean {
@@ -70,20 +88,6 @@ private fun onlyField(value: TomlValue?, field: String): String? {
     if (value !is TomlInlineTable) return null
     if (value.fields.size() != 1) return null
     return value.fields[field]
-}
-
-// kit.toml (`bundle == false`) or a bundle's META/module.toml (`bundle == true`).
-fun parseManifest(
-    src: String, filename: String, dir: String, bundle: Boolean
-): ProjectError!Manifest {
-    val doc = try parseToml(src, filename) catch {
-        else -> return ProjectError(ex.message)
-    }
-    val m = Manifest(dir, bundle)
-    try fillManifest(m, doc) catch {
-        else -> return ProjectError("$filename: error: ${ex.message}")
-    }
-    return m
 }
 
 // Fills `m` from the document; the error says what is wrong with it.

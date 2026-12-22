@@ -3,6 +3,8 @@
 import kit.collection.*
 import kit.core.*
 
+private val sourceMeta = IrMeta(Visibility.Public, GeneratedKind.Source, "", "")
+
 // `init`: the function that initializes the global lazily ("" for none).
 // `meta`: the `meta` line before a declaration (docs/internals/ir.md "Modules and
 // metadata"), "" for a public source declaration.
@@ -116,8 +118,7 @@ class IrMeta {
         IrMeta { visibility, kind, owner, file }
 
     // The metadata of a public source declaration.
-    constructor fun source(): IrMeta =
-        IrMeta { visibility = Visibility.Public, kind = GeneratedKind.Source, owner = "", file = "" }
+    constructor fun source(): IrMeta = sourceMeta
 
     // True for a public source declaration, which has no `meta` line.
     fun isEmpty(): Boolean =

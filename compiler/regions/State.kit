@@ -17,6 +17,11 @@ private fun stateHashStep(h: ULong, value: ULong): ULong = h * 31uL + value + 23
 
 private fun stateHashBool(value: Boolean): ULong = if (value) 13uL else 17uL
 
+private val validComponent = DefiniteValidity.build(true, false)
+private val uninitializedComponent = DefiniteValidity.build(false, false)
+private val poisonedComponent = DefiniteValidity.build(false, true)
+private val validPoisonedComponent = DefiniteValidity.build(true, true)
+
 // Definite validity of one component. `valid` means initialized on every
 // incoming path; `poisoned` means some path invalidated it (scope pop or an
 // invalidating event) and a definite overwrite is required before a read.
@@ -24,24 +29,21 @@ class DefiniteValidity {
     val valid: Boolean
     val poisoned: Boolean
 
-    constructor fun validValue(): DefiniteValidity = DefiniteValidity {
-        valid = true,
-        poisoned = false
-    }
+    internal constructor fun build(valid: Boolean, poisoned: Boolean): DefiniteValidity =
+        DefiniteValidity { valid, poisoned }
 
-    constructor fun uninitialized(): DefiniteValidity = DefiniteValidity {
-        valid = false,
-        poisoned = false
-    }
+    constructor fun validValue(): DefiniteValidity = validComponent
 
-    constructor fun poisonedValue(): DefiniteValidity = DefiniteValidity {
-        valid = false,
-        poisoned = true
-    }
+    constructor fun uninitialized(): DefiniteValidity = uninitializedComponent
 
-    constructor fun of(
-        validValue: Boolean, poisonedValue: Boolean
-    ): DefiniteValidity = DefiniteValidity { valid = validValue, poisoned = poisonedValue }
+    constructor fun poisonedValue(): DefiniteValidity = poisonedComponent
+
+    constructor fun of(validValue: Boolean, poisonedValue: Boolean): DefiniteValidity =
+        if (validValue) {
+            if (poisonedValue) validPoisonedComponent else validComponent
+        } else {
+            if (poisonedValue) poisonedComponent else uninitializedComponent
+        }
 
     fun isReadable(): Boolean = valid && !poisoned
 

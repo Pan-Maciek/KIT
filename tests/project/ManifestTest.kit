@@ -4,14 +4,14 @@ import kit.core.*
 import kit.project.*
 import kit.test.*
 
-private fun manifestOf(src: String, bundle: Boolean): Manifest = try parseManifest(
+private fun manifestOf(src: String, bundle: Boolean): Manifest = try Manifest.parse(
     src, "kit.toml", "proj", bundle
 ) catch {
     else -> panic(ex.message)
 }
 
 private fun manifestError(src: String, bundle: Boolean): String {
-    try parseManifest(src, "kit.toml", "proj", bundle) catch {
+    try Manifest.parse(src, "kit.toml", "proj", bundle) catch {
         else -> return ex.message
     }
     panic("the manifest was accepted")

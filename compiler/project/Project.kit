@@ -36,7 +36,7 @@ fun readManifest(dir: String): ProjectError!Manifest {
     val src = try readFileText(file) catch {
         else -> return ProjectError("error: cannot read '$file'")
     }
-    return try parseManifest(src, file, dir, false)
+    return try Manifest.parse(src, file, dir, false)
 }
 
 // --- projects -----------------------------------------------------------------------

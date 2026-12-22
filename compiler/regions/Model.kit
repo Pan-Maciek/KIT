@@ -36,6 +36,7 @@ private val rootRegionPath: RegionPath = RegionPath.of(ArrayList<Int>())
 private val emptyOriginSet: OriginSet = OriginSet.of(ArrayList<Origin>())
 private val emptyComponentOrigins: ComponentOrigins = ComponentOrigins.of(ArrayList<ComponentOriginEntry>())
 private val emptyPlaceSet: PlaceSet = PlaceSet.of(ArrayList<RegionPlace>())
+private val unknownAliasSet = AliasSet.buildUnknown()
 private val managedOrigin: Origin = Origin.build(OriginKind.Managed)
 private val opaqueOrigin: Origin = Origin.build(OriginKind.Opaque)
 private val managedOriginSet: OriginSet = OriginSet.singleton(managedOrigin)
@@ -685,20 +686,15 @@ class AliasSet {
     private val possible: PlaceSet
     private val unbounded: Boolean
 
-    constructor fun known(targets: PlaceSet): AliasSet = AliasSet {
-        possible = targets,
-        unbounded = false
-    }
+    internal constructor fun buildUnknown(): AliasSet =
+        AliasSet { possible = PlaceSet.empty(), unbounded = true }
 
-    constructor fun single(place: RegionPlace): AliasSet = AliasSet {
-        possible = PlaceSet.single(place),
-        unbounded = false
-    }
+    constructor fun known(targets: PlaceSet): AliasSet =
+        AliasSet { possible = targets, unbounded = false }
 
-    constructor fun unknownAlias(): AliasSet = AliasSet {
-        possible = PlaceSet.empty(),
-        unbounded = true
-    }
+    constructor fun single(place: RegionPlace): AliasSet = AliasSet.known(PlaceSet.single(place))
+
+    constructor fun unknownAlias(): AliasSet = unknownAliasSet
 
     fun targets(): PlaceSet = possible
 

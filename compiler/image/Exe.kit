@@ -12,12 +12,42 @@ internal val kExeMagic = "KITEXE"
 internal val kFooterSize = 40
 internal val kImageAlign = 4096
 
-class ExeFooter(
-    val imageOffset: Long,
-    val imageSize: Long,
-    val version: UInt,
+class ExeFooter {
+    val imageOffset: Long
+    val imageSize: Long
+    val version: UInt
     val checksum: ULong
-)
+
+    // The footer of the executable at `path`; null if `path` is not one (no footer).
+    constructor fun read(path: String): ExeError!ExeFooter? {
+        val size = toolFileSize(path)
+        if (size < 0L) return null
+        if (size < kFooterSize.toLong()) return null
+        val footerBytes = toolReadFileRange(path, size - kFooterSize.toLong(), kFooterSize)
+            ?: return ExeError("cannot read '$path'")
+        if (!hasExeMagic(footerBytes, 0)) return null
+
+        val offsetU = readULong(footerBytes, 8)
+        val imageSizeU = readULong(footerBytes, 16)
+        val version = readUInt(footerBytes, 24)
+        val reserved = readUInt(footerBytes, 28)
+        val checksum = readULong(footerBytes, 32)
+
+        if (version != kFormatVersion) {
+            return ExeError(
+                "'$path': embedded image has format version $version (this runtime reads version $kFormatVersion)"
+            )
+        }
+        val bodyU = (size - kFooterSize.toLong()).toULong()
+        if (reserved != 0u || offsetU > bodyU || imageSizeU != bodyU - offsetU) {
+            return ExeError("'$path': corrupt executable footer")
+        }
+        if (offsetU > 9223372036854775807uL || imageSizeU > 9223372036854775807uL) {
+            return ExeError("'$path': corrupt executable footer")
+        }
+        return ExeFooter { imageOffset = offsetU.toLong(), imageSize = imageSizeU.toLong(), version, checksum }
+    }
+}
 
 // Why an executable could not be read or written, as a message for the user.
 error class ExeError(val message: String)
@@ -47,39 +77,9 @@ fun makeExeFooter(imageOffset: Long, image: ReadOnlyArray<UByte>): ImmutableArra
     return sink.toImmutableArray()
 }
 
-// The footer of the executable at `path`; null if `path` is not one (no footer).
-fun readExeFooter(path: String): ExeError!ExeFooter? {
-    val size = toolFileSize(path)
-    if (size < 0L) return null
-    if (size < kFooterSize.toLong()) return null
-    val footerBytes = toolReadFileRange(path, size - kFooterSize.toLong(), kFooterSize)
-        ?: return ExeError("cannot read '$path'")
-    if (!hasExeMagic(footerBytes, 0)) return null
-
-    val offsetU = readULong(footerBytes, 8)
-    val imageSizeU = readULong(footerBytes, 16)
-    val version = readUInt(footerBytes, 24)
-    val reserved = readUInt(footerBytes, 28)
-    val checksum = readULong(footerBytes, 32)
-
-    if (version != kFormatVersion) {
-        return ExeError(
-            "'$path': embedded image has format version $version (this runtime reads version $kFormatVersion)"
-        )
-    }
-    val bodyU = (size - kFooterSize.toLong()).toULong()
-    if (reserved != 0u || offsetU > bodyU || imageSizeU != bodyU - offsetU) {
-        return ExeError("'$path': corrupt executable footer")
-    }
-    if (offsetU > 9223372036854775807uL || imageSizeU > 9223372036854775807uL) {
-        return ExeError("'$path': corrupt executable footer")
-    }
-    return ExeFooter(offsetU.toLong(), imageSizeU.toLong(), version, checksum)
-}
-
 // The image embedded in the executable at `path`; null if `path` is not one.
 fun readEmbeddedImage(path: String): ExeError!Array<UByte>? {
-    val f = (try readExeFooter(path)) ?: return null
+    val f = (try ExeFooter.read(path)) ?: return null
     if (f.imageSize > 2147483647L) return ExeError("'$path': embedded image too large")
     val image = toolReadFileRange(path, f.imageOffset, f.imageSize.toInt())
         ?: return ExeError("cannot read the embedded image of '$path'")
@@ -94,7 +94,7 @@ fun readEmbeddedImage(path: String): ExeError!Array<UByte>? {
 fun readSelfRuntimePrefix(): ExeError!Array<UByte> {
     val selfPath = toolSelfExePath()
     if (selfPath.isEmpty()) return ExeError("cannot determine self executable path")
-    val f = try readExeFooter(selfPath)
+    val f = try ExeFooter.read(selfPath)
     if (f == null) {
         val size = toolFileSize(selfPath)
         if (size !in 1L..2147483647L) return ExeError("'$selfPath': invalid runtime size")

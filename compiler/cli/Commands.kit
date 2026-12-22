@@ -70,7 +70,7 @@ fun resumeNative(path: String, requestPath: String) {
     val req = value.asObject() ?: invalidRequest()
     val op = req.getString("op")
     if (op == "build") {
-        val built = try loadSingleKimg(path) catch {
+        val built = try CompiledImage.load(path) catch {
             else -> exitWithError(ex.message)
         }
         packageExecutable(built.image, built.bytes, req.getString("out") ?: invalidRequest())

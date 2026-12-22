@@ -106,10 +106,24 @@ class FailableItem {
         if (label == "") return null
         return FailableItem { label }
     }
+    constructor fun lookup(existing: FailableItem, label: String): Bad!FailableItem? {
+        if (label == "") return Bad
+        if (label == existing.label) return existing
+        return null
+    }
     constructor fun trapping(n: Int): !FailableItem {
         if (n < 0) return Zero
         return FailableItem { label = "t" + n.toString() }
     }
+}
+
+@Test
+fun constructionFallibleNullable() {
+    val item = FailableItem("ok")
+    assertTrue((try! FailableItem.lookup(item, "ok")) === item, "return the same instance")
+    assertTrue((try! FailableItem.lookup(item, "other")) == null, "absent without error")
+    try FailableItem.lookup(item, "") catch { is Bad -> return }
+    panic("expected Bad")
 }
 
 @Test

@@ -14,11 +14,33 @@ import kit.project.*
 error class CompileError(val message: String, val diags: Diagnostics?)
 
 // A linked and verified program, as a model and as the bytes of its image.
-class CompiledImage(
-    val image: ImgImage,
-    val bytes: ReadOnlyArray<UByte>,
+class CompiledImage {
+    val image: ImgImage
+    val bytes: ReadOnlyArray<UByte>
     val staticLibs: ArrayList<String>?
-)
+
+    constructor fun new(
+        image: ImgImage, bytes: ReadOnlyArray<UByte>, staticLibs: ArrayList<String>?
+    ): CompiledImage = CompiledImage { image, bytes, staticLibs }
+
+    constructor fun load(path: String): CompileError!CompiledImage {
+        val bytes = try readFileBytes(path) catch { else -> return CompileError("kit: cannot read '$path'", null) }
+        val img = try readImage(bytes) catch { else -> return CompileError("$path: ${ex.message}", null) }
+        val errs = verifyImageEffects(img)
+        if (!errs.isEmpty()) return CompileError(formatVerifyErrors("", errs), null)
+        return CompiledImage(img, copyOfRange(bytes, 0, bytes.size), null)
+    }
+
+    constructor fun link(paths: ArrayList<String>, optimize: Boolean): CompileError!CompiledImage {
+        val parts = ArrayList<ImgImage>()
+        for (p in paths) {
+            if (!p.endsWith(".kimg")) return CompileError("kit: expected .kimg module part, got '$p'", null)
+            val bytes = try readFileBytes(p) catch { else -> return CompileError("kit: cannot read '$p'", null) }
+            parts.add(try readImage(bytes) catch { else -> return CompileError("$p: ${ex.message}", null) })
+        }
+        return try linkAndVerifyParts(parts, "kit: link: ", optimize)
+    }
+}
 
 // A project, built and linked with std.
 class ProjectImage(
@@ -95,24 +117,6 @@ private fun linkAndVerifyParts(
     val errs = verifyAndSummarize(index)
     if (!errs.isEmpty()) return CompileError(formatVerifyErrors("${errPrefix}invalid program: ", errs), null)
     return CompiledImage(index.img, encodeImage(index.img), null)
-}
-
-fun loadSingleKimg(path: String): CompileError!CompiledImage {
-    val bytes = try readFileBytes(path) catch { else -> return CompileError("kit: cannot read '$path'", null) }
-    val img = try readImage(bytes) catch { else -> return CompileError("$path: ${ex.message}", null) }
-    val errs = verifyImageEffects(img)
-    if (!errs.isEmpty()) return CompileError(formatVerifyErrors("", errs), null)
-    return CompiledImage(img, copyOfRange(bytes, 0, bytes.size), null)
-}
-
-fun linkKimgFiles(paths: ArrayList<String>, optimize: Boolean): CompileError!CompiledImage {
-    val parts = ArrayList<ImgImage>()
-    for (p in paths) {
-        if (!p.endsWith(".kimg")) return CompileError("kit: expected .kimg module part, got '$p'", null)
-        val bytes = try readFileBytes(p) catch { else -> return CompileError("kit: cannot read '$p'", null) }
-        parts.add(try readImage(bytes) catch { else -> return CompileError("$p: ${ex.message}", null) })
-    }
-    return try linkAndVerifyParts(parts, "kit: link: ", optimize)
 }
 
 // The JSON form of one diagnostic, as `kit check --json` prints it. Lines and columns are 1-based;
@@ -272,14 +276,14 @@ fun loadCliInputs(
     if (paths.size() == 1) {
         val p = paths[0]
         if (isSourceFile(p)) return try compileKFiles(paths, withTests, null, warningsOut, optimize)
-        if (p.endsWith(".kimg")) return try loadSingleKimg(p)
+        if (p.endsWith(".kimg")) return try CompiledImage.load(p)
         return CompileError("kit: expected .kit or .kimg file, got '$p'", null)
     }
     var kCount = 0
     for (p in paths) {
         if (isSourceFile(p)) kCount++
     }
-    if (kCount == 0) return try linkKimgFiles(paths, optimize)
+    if (kCount == 0) return try CompiledImage.link(paths, optimize)
     if (kCount != paths.size()) {
         return CompileError("kit: multiple inputs must be all .kit sources or all .kimg module parts", null)
     }

@@ -43,6 +43,18 @@ private fun obligationList(obligations: List<OutlivesObligation>): ArrayList<Out
 }
 
 @Test
+fun regionsSharedValues() {
+    assertTrue(AliasSet.unknownAlias() === AliasSet.unknownAlias(), "shared unknown aliases")
+    assertTrue(ResultBounds.empty() === ResultBounds.empty(), "shared empty bounds")
+    assertTrue(WriteMap.empty() === WriteMap.empty(), "shared empty writes")
+    assertTrue(DefiniteValidity.of(true, false) === DefiniteValidity.validValue(), "shared valid")
+    assertTrue(DefiniteValidity.of(false, false) === DefiniteValidity.uninitialized(), "shared uninitialized")
+    assertTrue(DefiniteValidity.of(false, true) === DefiniteValidity.poisonedValue(), "shared poisoned")
+    val both = DefiniteValidity.of(true, true)
+    assertTrue(both.valid && both.poisoned && both.join(both) === both, "preserve both flags")
+}
+
+@Test
 fun regionsCanonicalPathsAndOrdering() {
     val root = RegionPath.root()
     val p0 = root.field(0)

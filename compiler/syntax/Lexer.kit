@@ -89,32 +89,33 @@ struct Token {
     val flags: TokenFlags
 
     private constructor fun raw(start: Int, len: Int, payload: Int, kindTag: UByte, flags: TokenFlags): Token =
-        Token { start = start, len = len, payload = payload, kindTag = kindTag, flags = flags }
+        Token { start, len, payload, kindTag, flags }
 
+    // Keep of and ident direct. An extra raw call on these two paths slows lexing.
     constructor fun of(kind: Tk, start: Int, len: Int): Token =
-        Token { start = start, len = len, payload = 0, kindTag = kind.ordinal.toUByte(), flags = noTokenFlags }
+        Token { start, len, payload = 0, kindTag = kind.ordinal.toUByte(), flags = noTokenFlags }
 
     constructor fun at(kind: Tk, loc: Span): Token =
-        Token { start = loc.start, len = loc.len, payload = 0, kindTag = kind.ordinal.toUByte(), flags = noTokenFlags }
+        Token.of(kind, loc.start, loc.len)
 
     constructor fun ident(symId: Int, start: Int, len: Int): Token =
-        Token { start = start, len = len, payload = symId, kindTag = Tk.Ident.ordinal.toUByte(), flags = noTokenFlags }
+        Token { start, len, payload = symId, kindTag = Tk.Ident.ordinal.toUByte(), flags = noTokenFlags }
 
     constructor fun stringLit(strIdx: Int, start: Int, len: Int): Token =
-        Token { start = start, len = len, payload = strIdx, kindTag = Tk.StringLit.ordinal.toUByte(), flags = noTokenFlags }
+        Token.raw(start, len, strIdx, Tk.StringLit.ordinal.toUByte(), noTokenFlags)
 
     constructor fun intLit(numIdx: Int, longSuffix: Boolean, unsignedSuffix: Boolean, start: Int, len: Int): Token {
         var f = noTokenFlags
         if (longSuffix) f = f or TokenFlags.LongSuffix
         if (unsignedSuffix) f = f or TokenFlags.UnsignedSuffix
-        return Token { start = start, len = len, payload = numIdx, kindTag = Tk.IntLit.ordinal.toUByte(), flags = f }
+        return Token.raw(start, len, numIdx, Tk.IntLit.ordinal.toUByte(), f)
     }
 
     constructor fun doubleLit(numIdx: Int, start: Int, len: Int): Token =
-        Token { start = start, len = len, payload = numIdx, kindTag = Tk.DoubleLit.ordinal.toUByte(), flags = noTokenFlags }
+        Token.raw(start, len, numIdx, Tk.DoubleLit.ordinal.toUByte(), noTokenFlags)
 
     constructor fun charLit(cp: Int, start: Int, len: Int): Token =
-        Token { start = start, len = len, payload = cp, kindTag = Tk.CharLit.ordinal.toUByte(), flags = noTokenFlags }
+        Token.raw(start, len, cp, Tk.CharLit.ordinal.toUByte(), noTokenFlags)
 
     val kind: Tk get() = Tk.entries[kindTag.toInt()]
     val nlBefore: Boolean get() = flags.has(TokenFlags.NlBefore)

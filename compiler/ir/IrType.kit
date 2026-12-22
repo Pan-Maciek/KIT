@@ -177,6 +177,7 @@ class IrWidthType(val width: Int, val unsigned: Boolean, val nullable: Boolean) 
 
 // Shared by the names that have no type arguments; never added to.
 private val noTypeArgs = ArrayList<IrType>()
+private val anyRefType = IrRefType(IrNamed("Any", false), false)
 
 // A primitive, `void`, `String`, `Any`, a class or a struct name with its type arguments (in element
 // spelling); `?` when nullable.
@@ -187,11 +188,11 @@ class IrNamed : IrType {
 
     constructor fun new(base: String, nullable: Boolean): IrNamed {
         require(base.indexOf('<') < 0, "type arguments belong in IrQualName")
-        return IrNamed { base, args = noTypeArgs, nullable }
+        return IrNamed(base, noTypeArgs, nullable)
     }
 
     constructor fun of(name: IrQualName, nullable: Boolean): IrNamed =
-        IrNamed { base = name.base, args = name.args, nullable }
+        IrNamed(name.base, name.args, nullable)
 
     constructor fun new(base: String, args: ArrayList<IrType>, nullable: Boolean): IrNamed =
         IrNamed { base, args, nullable }
@@ -239,12 +240,11 @@ class IrRefType : IrType {
         IrRefType { inner, nullable }
 
     // `ref<Any>`, the parameter type of `Any`'s own equality and hashing methods.
-    constructor fun any(): IrRefType =
-        IrRefType { inner = IrNamed("Any", false), nullable = false }
+    constructor fun any(): IrRefType = anyRefType
 
     // An array type value, non-null: `ref<Array<E>>`.
     constructor fun array(elem: IrType, kind: ArrayKind): IrRefType =
-        IrRefType { inner = IrArrayType(kind, elem, false), nullable = false }
+        IrRefType(IrArrayType(kind, elem, false), false)
 
     override fun nonNull(): IrType {
         val i = inner
@@ -373,11 +373,11 @@ class IrStructType : IrType {
 
     constructor fun new(base: String, nullable: Boolean): IrStructType {
         require(base.indexOf('<') < 0, "type arguments belong in IrQualName")
-        return IrStructType { base, args = noTypeArgs, nullable }
+        return IrStructType(base, noTypeArgs, nullable)
     }
 
     constructor fun of(name: IrQualName, nullable: Boolean): IrStructType =
-        IrStructType { base = name.base, args = name.args, nullable }
+        IrStructType(name.base, name.args, nullable)
 
     constructor fun new(base: String, args: ArrayList<IrType>, nullable: Boolean): IrStructType =
         IrStructType { base, args, nullable }

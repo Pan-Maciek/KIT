@@ -225,7 +225,7 @@ TEST(image_exe_package_precompile_resources_and_run) {
   std::vector<SourceFile> files = image_test::compiler_sources();
   files.push_back({"driver.kit", "import kit.io.*; fun verifyExe() {\n"
                                "    val path = \"" + pkg_exe.string() + "\"\n"
-                               "    val footer = try? readExeFooter(path)\n"
+                               "    val footer = try? ExeFooter.read(path)\n"
                                "    if (footer == null) { print(\"footer failed\"); return }\n"
                                "    val image = try? readEmbeddedImage(path)\n"
                                "    if (image == null) { print(\"img failed\"); return }\n"
