@@ -111,10 +111,8 @@ private fun riErrors(message: String): ArrayList<String> {
 // The error of decoding `payload` as the Regions section of `functions`, or "ok".
 private fun riDecode(payload: ReadOnlyArray<UByte>, functions: ArrayList<ImgFunction>, refCount: Int): ArrayList<String> {
     val errs = ArrayList<String>()
-    try {
-        readRegionsSection(ImgReader(payload, 0, payload.size, "regions"), functions, refCount)
-    } catch (e: Exception) {
-        errs.add(e.message)
+    try readRegionsSection(ImgReader(payload, 0, payload.size, "regions"), functions, refCount) catch {
+        else -> errs.add(ex.message)
     }
     return errs
 }
@@ -263,27 +261,24 @@ private fun regionsImageRichRoundTrip(s: Suite) {
     val payload = encodeRegionsSection(withRegions)
 
     val errs = ArrayList<String>()
-    var decoded: ImgRegions? = null
-    try {
-        decoded = readRegionsSection(ImgReader(payload, 0, payload.size, "regions"), withRegions.functions, 0)
-    } catch (e: Exception) {
-        errs.add(e.message)
-    }
-    val got = decoded
-    if (got != null) {
-        val want = metas[setIdx]!!
-        val have = got.fnMeta[setIdx]
-        if (have == null) {
-            errs.add("decoded slot is missing")
-        } else {
-            if (want.summary != have.summary) errs.add("summary: ${want.summary.render()} != ${have.summary.render()}")
-            if (riRenderMeta(want) != riRenderMeta(have)) errs.add("body differs:\n${riRenderMeta(want)}---\n${riRenderMeta(have)}")
+    val decoded = try readRegionsSection(ImgReader(payload, 0, payload.size, "regions"), withRegions.functions, 0) catch {
+        else -> {
+            errs.add(ex.message)
+            s.acceptsErrors("regions.section.richRoundTrip", errs)
+            return
         }
-        val again = ImgRegions(got.fnMeta, got.imports)
-        val withRegionsAgain = riWithRegions(img, got.fnMeta)
-        withRegionsAgain.regions = again
-        if (!riSameBytes(payload, encodeRegionsSection(withRegionsAgain))) errs.add("re-encoding changed the section")
     }
+    val want = metas[setIdx]!!
+    val have = decoded.fnMeta[setIdx]
+    if (have == null) {
+        errs.add("decoded slot is missing")
+    } else {
+        if (want.summary != have.summary) errs.add("summary: ${want.summary.render()} != ${have.summary.render()}")
+        if (riRenderMeta(want) != riRenderMeta(have)) errs.add("body differs:\n${riRenderMeta(want)}---\n${riRenderMeta(have)}")
+    }
+    val withRegionsAgain = riWithRegions(img, decoded.fnMeta)
+    withRegionsAgain.regions = ImgRegions(decoded.fnMeta, decoded.imports)
+    if (!riSameBytes(payload, encodeRegionsSection(withRegionsAgain))) errs.add("re-encoding changed the section")
     s.acceptsErrors("regions.section.richRoundTrip", errs)
 }
 

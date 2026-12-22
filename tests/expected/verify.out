@@ -1098,12 +1098,12 @@ ok
 == regions.section.decodes
 ok
 == regions.section.truncated
-regions: unexpected end of section
+corrupt image: regions: unexpected end of section
 == regions.section.trailing
-trailing bytes in a section
+corrupt image: trailing bytes in a section
 == regions.section.nonMinimalVarint
-regions: non-minimal varint
+corrupt image: regions: non-minimal varint
 == regions.section.flagWithoutSlot
-regions: unexpected end of section
+corrupt image: regions: unexpected end of section
 == regions.section.externSlot
-regions: extern function 'ext' cannot have region metadata
+corrupt image: regions: extern function 'ext' cannot have region metadata
