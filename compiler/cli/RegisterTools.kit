@@ -1,4 +1,4 @@
-// The `kit` tool subcommands (doc, fmt, new, lsp) as standalone command values that `buildKitApp()` in
+// The `kit` tool subcommands (doc, fmt, new, lsp, daemon) as standalone command values that `buildKitApp()` in
 // Main.kit attaches to the root. Argument handles are private top-level values of this file.
 
 import kit.console.*
@@ -72,3 +72,30 @@ val lspCmd: Command =
     Command("lsp", "Run the language server over standard input and output")
         .args(arrayOf(lspStdio))
         .action { m -> cmdLsp() }
+
+private val daemonJson = flag("json", "Print {\"daemons\": [...]} instead of text")
+private val daemonAll =
+    flag("all", "Stop the daemons of every project, not only of the current one")
+
+private val daemonStatusCmd: Command =
+    Command("status", "List the running compiler daemons")
+        .args(arrayOf(daemonJson))
+        .example("kit daemon status")
+        .action { m -> daemonStatusCommand(m.get(daemonJson)) }
+
+private val daemonStopCmd: Command =
+    Command("stop", "Stop the compiler daemon of the current project")
+        .args(arrayOf(daemonAll))
+        .example("kit daemon stop")
+        .example("kit daemon stop --all")
+        .action { m -> daemonStopCommand(m.get(daemonAll)) }
+
+val daemonCmd: Command =
+    Command("daemon", "Manage the compiler daemons (used with KIT_DAEMON=1)")
+        .longAbout(
+            "With KIT_DAEMON=1, `kit check`, `kit query`, `kit refactor` and `kit todos` of a project are " +
+                "answered by a background process per project that keeps the checked program in memory " +
+                "while no input changes. It exits after KIT_DAEMON_IDLE_MS (default 15 minutes). " +
+                "KIT_DAEMON_DEBUG=1 says on stderr who answered; KIT_DAEMON_LOG=FILE keeps the daemon's log."
+        )
+        .subcommands(arrayOf(daemonStatusCmd, daemonStopCmd))

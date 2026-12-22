@@ -570,6 +570,8 @@ add_test(NAME self_host_bootstrap
 # Slow, and the sanitizer tree skips it (tools/check.sh); the Debug tree covers it.
 set_tests_properties(self_host_bootstrap PROPERTIES LABELS bootstrap)
 
+add_test(NAME compiler_daemon
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/tooling/daemon.sh ${KIT_BIN} ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME unified_cli
   COMMAND ${CMAKE_COMMAND} -DKITRT=$<TARGET_FILE:kitrt> -DKITC_IMAGE=${KIT_IMAGE}
     -DSTD_KIMG=${STD_IMAGE} -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}

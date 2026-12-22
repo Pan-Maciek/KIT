@@ -1,0 +1,113 @@
+// What the daemon and its clients share: settings from the environment, the files in the runtime
+// directory and the messages. A daemon serves one project root and one exact `kit` binary; both are
+// in the name of its socket, `<hash>.sock`, next to `<hash>.lock`, which it holds locked while it runs.
+//
+// Every message is one JSON object in a frame. A request has `"v"` (the protocol) and `"op"`:
+// `run`, `status`, `stop` or `evict`. `run` is answered twice, first by an acknowledgement (the
+// daemon is free) and then by the outcome.
+
+import kit.collection.*
+import kit.console.*
+import kit.core.*
+import kit.io.*
+import kit.json.*
+
+internal val kDaemonProtocol = 1
+// The exit status with which a forked refactoring reports planned edits instead of output.
+internal val kDaemonPlanStatus = 100
+
+/// The arguments of this `kit` process, which a daemon runs again.
+var gCliArgs: Array<String> = Array<String>(0) { i -> "" }
+/// True in the process a daemon forked to run one command: it runs it directly.
+var gDaemonChild = false
+
+internal fun daemonSetting(name: String, fallback: Int): Int {
+    val text = getEnv(name) ?: return fallback
+    return try? parseUnsignedInt(text) ?: fallback
+}
+
+/// A line of the debug log: on stderr with KIT_DAEMON_DEBUG=1 (a daemon's own stderr is
+/// KIT_DAEMON_LOG, else nowhere).
+internal fun daemonDebug(message: String) {
+    if (getEnv("KIT_DAEMON_DEBUG") == "1") eprintln("kit daemon: $message")
+}
+
+private fun daemonHex(value: ULong): String {
+    val digits = "0123456789abcdef"
+    val sb = StringBuilder()
+    var v = value
+    for (i in 0..<16) {
+        val d = (v and 15uL).toInt()
+        sb.append(digits.substring(d, d + 1))
+        v = v shr 4
+    }
+    return sb.toString()
+}
+
+/// The path of this binary, resolved, so that a replacement at it shows.
+internal fun daemonExecutable(): String {
+    val self = toolSelfExePath()
+    return try? canonicalPath(self) ?: self
+}
+
+internal fun daemonHash(text: String): String {
+    val bytes = text.toByteArray()
+    return daemonHex(hashBytes(bytes, 0, bytes.size))
+}
+
+/// The name of the daemon of the project at the canonical `root`, for this binary.
+internal fun daemonKey(selfId: String, root: String): String = daemonHash("$selfId\n$root")
+
+internal fun daemonSocket(dir: String, key: String): String = "$dir/$key.sock"
+internal fun daemonLockFile(dir: String, key: String): String = "$dir/$key.lock"
+// Held while a daemon starts, and while daemons are counted.
+internal fun daemonStartLock(dir: String): String = "$dir/start"
+
+internal fun daemonMessage(text: String?): JsonObject? {
+    if (text == null) return null
+    val value = try? parseJson(text) ?: return null
+    return value.asObject()
+}
+
+internal fun daemonRequest(op: String): JsonObject =
+    JsonObject().put("v", kDaemonProtocol).put("op", op)
+
+/// One request and its single reply; null if the daemon does not answer in time.
+internal fun daemonAsk(socket: String, op: String, timeoutMs: Int): JsonObject? {
+    val fd = daemonConnect(socket)
+    if (fd < 0) return null
+    var reply: JsonObject? = null
+    if (daemonSend(fd, daemonRequest(op).toJson(), timeoutMs))
+        reply = daemonMessage(daemonReceive(fd, timeoutMs))
+    daemonClose(fd)
+    return reply
+}
+
+/// The keys of the daemons that run now (their lock is held). Call with the start lock held.
+internal fun daemonRunningKeys(dir: String): ArrayList<String> {
+    val keys = ArrayList<String>()
+    val entries = try? listDirectory(dir) ?: return keys
+    for (e in entries) {
+        if (!e.name.endsWith(".lock")) continue
+        val fd = daemonLock("$dir/${e.name}", false)
+        if (fd < 0) keys.add(e.name.substring(0, e.name.length - 5)) else daemonClose(fd)
+    }
+    return keys
+}
+
+internal fun daemonLockHeld(path: String): Boolean {
+    val fd = daemonLock(path, false)
+    if (fd < 0) return true
+    daemonClose(fd)
+    return false
+}
+
+/// Waits until the lock of a stopping daemon is free.
+internal fun daemonAwaitExit(dir: String, key: String, timeoutMs: Int): Boolean {
+    val deadline = daemonNow() + timeoutMs.toLong()
+    while (daemonLockHeld(daemonLockFile(dir, key))) {
+        if (daemonNow() >= deadline) return false
+        daemonPoll(-1, 10)
+    }
+    return true
+}

@@ -1,0 +1,294 @@
+// `kit daemon serve DIR KEY ROOT`: keeps the checked program of one project in memory and answers
+// commands. For each one it verifies the inputs, then forks: the child runs the ordinary command
+// against the snapshot it inherits, with its output captured, and writes nothing else.
+
+import kit.collection.*
+import kit.core.*
+import kit.io.*
+import kit.json.*
+import kit.project.*
+
+// Snapshots and `kit check` outcomes kept at once; a project loaded from two directories takes two
+// snapshots, since diagnostics show paths relative to the caller's.
+private val kMaxSnapshots = 2
+private val kMaxChecks = 16
+
+private class Snapshot(val slot: String, val inputs: String, val loaded: SemanticLoadResult)
+
+private class CheckOutcome(val inputs: String, val reply: JsonObject)
+
+// A forked command that has not ended.
+private class Running(
+    val pid: Int, val connection: Int, val out: Int, val err: Int, val deadline: Long,
+    val checkKey: String, val checkInputs: String, val started: Long
+)
+
+private fun daemonReplyFailed(): JsonObject = JsonObject().put("ok", false)
+
+private class DaemonServer(val dir: String, val key: String, val root: String) {
+    val socket = daemonSocket(dir, key)
+    var listener = -1
+    val running = ArrayList<Running>()
+    val snapshots = ArrayList<Snapshot>()
+    val checks = HashMap<String, CheckOutcome>()
+    var requests = 0
+    var loads = 0
+    var lastActive = daemonNow()
+    var stopping = false
+
+    fun serve(exe: String) {
+        val exeStamp = daemonFileStamp(exe)
+        val socketStamp = daemonFileStamp(socket)
+        val idle = daemonSetting("KIT_DAEMON_IDLE_MS", 900000).toLong()
+        while (true) {
+            val connection =
+                if (!stopping && daemonPoll(listener, if (running.isEmpty()) 250 else 2))
+                    daemonAccept(listener)
+                else -1
+            if (connection >= 0) handle(connection)
+            reap()
+            if (!running.isEmpty()) {
+                if (stopping) daemonPoll(-1, 2)
+                continue
+            }
+            if (stopping || daemonNow() - lastActive >= idle) break
+            if (!isProjectPath(root) || daemonFileStamp(exe) != exeStamp ||
+                daemonFileStamp(socket) != socketStamp) break
+        }
+    }
+
+    fun handle(connection: Int) {
+        val request = daemonMessage(daemonReceive(connection, 2000))
+        if (request == null || request.getInt("v") != kDaemonProtocol) {
+            daemonSend(connection, daemonReplyFailed().toJson(), 1000)
+            daemonClose(connection)
+            return
+        }
+        val op = request.getString("op") ?: ""
+        if (op == "run") {
+            run(connection, request)
+            return
+        }
+        val reply = JsonObject().put("ok", true)
+        if (op == "status")
+            reply
+                .put("requests", requests)
+                .put("loads", loads)
+                .put("idleMs", daemonNow() - lastActive)
+        else if (op == "stop") stopping = true
+        else if (op == "evict" && running.isEmpty() &&
+            daemonNow() - lastActive >= daemonSetting("KIT_DAEMON_EVICT_MS", 60000).toLong())
+            stopping = true
+        else reply.put("ok", false)
+        daemonSend(connection, reply.toJson(), 1000)
+        daemonClose(connection)
+    }
+
+    fun run(connection: Int, request: JsonObject) {
+        // The acknowledgement fails for a client that gave up while this daemon was busy.
+        if (!daemonSend(connection, JsonObject().put("ok", true).toJson(), 1000)) {
+            daemonClose(connection)
+            return
+        }
+        requests++
+        lastActive = daemonNow()
+        val args = ArrayList<String>()
+        val values = request.getArray("args")
+        if (values != null) for (v in values.items) args.add(v.asString() ?: "")
+        val cwd = request.getString("cwd") ?: ""
+        if (!daemonChdir(cwd)) {
+            finish(connection, daemonReplyFailed())
+            return
+        }
+        val received = daemonNow()
+        var checkKey = ""
+        var checkInputs = ""
+        var preload: SemanticLoadResult? = null
+        var project: Project? = null
+        val load = request.getString("load")
+        if (load != null) preload = snapshot(cwd, load)
+        val check = request.getString("check")
+        if (check != null) {
+            val testLib = if (request.getBool("withTests") == true) bundledStdTestFiles() else null
+            // A project that does not load is checked anyway, to report why.
+            val found = try? loadProject(check, testLib)
+            if (found != null) {
+                project = found
+                checkKey = cwd + "\u0000" + joinToString(args, "\u0000")
+                checkInputs = daemonProjectFingerprint(found)
+                val known = checks[checkKey]
+                if (known != null && known.inputs == checkInputs) {
+                    eprintln("check: unchanged, verified in ${daemonNow() - received} ms")
+                    daemonChdir("/")
+                    finish(connection, known.reply)
+                    return
+                }
+            }
+        }
+        if (preload != null) eprintln("inputs verified in ${daemonNow() - received} ms")
+        val out = daemonCapture()
+        val err = daemonCapture()
+        var pid = -1
+        if (out >= 0 && err >= 0) {
+            gSemPreloaded = preload
+            gPreloadedProject = project
+            pid = daemonFork(out, err)
+            if (pid == 0) runChild(args)
+            gSemPreloaded = null
+            gPreloadedProject = null
+        }
+        daemonChdir("/")
+        if (pid < 0) {
+            if (out >= 0) daemonClose(out)
+            if (err >= 0) daemonClose(err)
+            finish(connection, daemonReplyFailed())
+            return
+        }
+        val deadline = daemonNow() + (request.getInt("timeoutMs") ?: 120000).toLong()
+        running.add(
+            Running(pid, connection, out, err, deadline, checkKey, checkInputs, daemonNow())
+        )
+    }
+
+    private fun runChild(args: ArrayList<String>): Nothing {
+        gDaemonChild = true
+        val argv = Array<String>(args.size()) { i -> args[i] }
+        exitProcess(buildKitApp().run(argv))
+    }
+
+    // The checked program for `load`, reused while every input is the same.
+    private fun snapshot(cwd: String, load: String): SemanticLoadResult? {
+        val inputs = semGatherWorkspace(load) ?: return null
+        if (!inputs.error.isEmpty()) return null
+        val slot = "$cwd\u0000$load"
+        val fingerprint = inputs.fingerprint()
+        for (i in 0..<snapshots.size()) {
+            if (snapshots[i].inputs != fingerprint) continue
+            val hit = snapshots.removeAt(i)
+            snapshots.add(hit)
+            return hit.loaded
+        }
+        // Drop what is replaced before building, so that both are not live at once.
+        for (i in 0..<snapshots.size()) {
+            if (snapshots[i].slot != slot) continue
+            snapshots.removeAt(i)
+            break
+        }
+        while (snapshots.size() >= kMaxSnapshots) snapshots.removeAt(0)
+        val started = daemonNow()
+        val loaded = semBuild(inputs)
+        loads++
+        eprintln("loaded $load in ${daemonNow() - started} ms")
+        snapshots.add(Snapshot(slot, fingerprint, loaded))
+        return loaded
+    }
+
+    private fun finish(connection: Int, reply: JsonObject) {
+        daemonSend(connection, reply.toJson(), 5000)
+        daemonClose(connection)
+        lastActive = daemonNow()
+    }
+
+    private fun reap() {
+        var i = 0
+        while (i < running.size()) {
+            val r = running[i]
+            val status = daemonWait(r.pid)
+            if (status < 0) {
+                if (daemonNow() > r.deadline) daemonKill(r.pid)
+                i++
+                continue
+            }
+            running.removeAt(i)
+            eprintln("command ran in ${daemonNow() - r.started} ms")
+            val reply = outcome(r, status)
+            if (!r.checkKey.isEmpty() && reply.getBool("ok") == true) {
+                if (checks.size() >= kMaxChecks) checks.clear()
+                checks[r.checkKey] = CheckOutcome(r.checkInputs, reply)
+            }
+            daemonClose(r.out)
+            daemonClose(r.err)
+            finish(r.connection, reply)
+        }
+    }
+
+    // A crash is not an answer: the client then runs the command itself and reports it.
+    private fun outcome(r: Running, status: Int): JsonObject {
+        if (status >= 256) return daemonReplyFailed()
+        val out = daemonCaptured(r.out) ?: return daemonReplyFailed()
+        val err = daemonCaptured(r.err) ?: return daemonReplyFailed()
+        if (status != 0 && err.contains("runtime error: ")) {
+            eprintln(err)
+            return daemonReplyFailed()
+        }
+        if (status == kDaemonPlanStatus) return JsonObject().put("ok", true).put("plan", out)
+        return JsonObject().put("ok", true).put("code", status).put("out", out).put("err", err)
+    }
+}
+
+// What `kit check` reads of a project: the manifests' fields and every file.
+private fun daemonProjectFingerprint(project: Project): String {
+    val sb = StringBuilder()
+    for (m in project.modules) {
+        sb.appendLine("module ${m.name} ${m.version} ${m.kind.text} ${m.dir}")
+        for (lib in m.staticLibs) sb.appendLine("lib $lib")
+        val prebuilt = m.prebuilt
+        if (prebuilt != null)
+            sb.appendLine("image ${prebuilt.size} ${hashBytes(prebuilt, 0, prebuilt.size)}")
+    }
+    for (s in project.specs) sb.appendLine("deps ${s.name} ${joinToString(s.deps, ",")}")
+    for (f in project.files)
+        sb.appendLine(
+            "${f.module} ${f.source.size} ${hashBytes(f.source, 0, f.source.size)} ${f.filename}"
+        )
+    return sb.toString()
+}
+
+// Takes this daemon's lock within the cap, listens, and tells the starter. Exits if there is
+// nothing to do (another daemon has the socket, which the starter then uses) or no room.
+private fun daemonStart(server: DaemonServer) {
+    val dir = server.dir
+    val start = daemonLock(daemonStartLock(dir), true)
+    if (start < 0) exitProcess(1)
+    val lockPath = daemonLockFile(dir, server.key)
+    if (daemonLockHeld(lockPath)) {
+        daemonReady()
+        exitProcess(0)
+    }
+    val others = daemonRunningKeys(dir)
+    var count = others.size()
+    val max = daemonSetting("KIT_DAEMON_MAX", 8)
+    for (other in others) {
+        if (count < max) break
+        val reply = daemonAsk(daemonSocket(dir, other), "evict", 200)
+        if (reply?.getBool("ok") == true && daemonAwaitExit(dir, other, 1000)) count--
+    }
+    if (count >= max) {
+        eprintln("not starting: $count daemons are running")
+        exitProcess(1)
+    }
+    // The lock stays until the process ends.
+    if (daemonLock(lockPath, false) < 0) exitProcess(1)
+    try writeFile(lockPath, "${daemonPid()}\n${server.root}\n") catch {
+        else -> exitProcess(1)
+    }
+    server.listener = daemonListen(server.socket)
+    if (server.listener < 0) exitProcess(1)
+    daemonReady()
+    daemonClose(start)
+}
+
+/// The daemon's main loop. `args` are DIR, KEY and ROOT.
+fun daemonServe(args: Array<String>) {
+    if (args.size != 3) exitWithError("usage: kit daemon serve DIR KEY ROOT")
+    val server = DaemonServer(args[0], args[1], args[2])
+    val id = daemonSelfId() ?: exitProcess(1)
+    // The binary was replaced between the client's start of it and now.
+    if (daemonKey(id, server.root) != server.key) exitProcess(1)
+    val exe = daemonExecutable()
+    daemonStart(server)
+    daemonChdir("/")
+    server.serve(exe)
+    // The socket goes while the lock is held, so it cannot be a successor's.
+    toolRemoveTree(server.socket)
+}
