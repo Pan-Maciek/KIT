@@ -9,6 +9,9 @@ import kit.collection.*
 internal class TCallSite {
     var arena: VarSym? = null  // a `scoped class` construction or scoped array allocates in it
     var passed: VarSym? = null  // passed to the callee ahead of the arguments
+    // Where region inference keeps its records of this call and of this construction (SemaRegions.kit).
+    var callRecord = -1
+    var constructionRecord = -1
 }
 
 internal sealed trait TExpr {

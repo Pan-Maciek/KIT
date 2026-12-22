@@ -164,13 +164,30 @@ internal class RegionRules(private val checker: Checker, private val scopes: Bod
         if (!sym.isVal) vars.add(sym)
     }
 
+    // The record of the construction at `site`. A site may hold the index of an earlier check's record.
+    private fun constructionAt(site: TCallSite): Construction? {
+        val i = site.constructionRecord
+        if (i !in 0..<all.constructions.size()) return null
+        val c = all.constructions[i]
+        return if (c.site === site) c else null
+    }
+
+    private fun callAt(site: TCallSite): RegionCall? {
+        val i = site.callRecord
+        if (i !in 0..<all.calls.size()) return null
+        val c = all.calls[i]
+        return if (c.site === site) c else null
+    }
+
     private fun construct(site: TCallSite, cls: ClassSym?, loc: SourceLoc, at: Frame) {
-        for (c in all.constructions) if (c.site === site) return
+        if (constructionAt(site) != null) return
+        site.constructionRecord = all.constructions.size()
         all.constructions.add(Construction(site, cls, at.body(), loc))
     }
 
     private fun call(site: TCallSite, fn: FunSym, receiver: TExpr?, args: ArrayList<TExpr>, loc: SourceLoc, at: Frame) {
-        for (c in all.calls) if (c.site === site) return
+        if (callAt(site) != null) return
+        site.callRecord = all.calls.size()
         val actuals = ArrayList<TExpr?>()
         if (fn.thisVar != null) actuals.add(receiver)
         for (a in args) actuals.add(a)
@@ -343,31 +360,25 @@ internal class RegionRules(private val checker: Checker, private val scopes: Bod
     }
 
     private fun constructionRegion(site: TCallSite): Int {
-        for (x in all.constructions) {
-            if (x.site !== site) continue
-            val inArena = x.at.braces != null || (fnArena && usesFnArena(x.at, null))
-            return if (inArena && x.fitsArena()) kArenaRegion else kFrameRegion
-        }
-        return kFrameRegion
+        val x = constructionAt(site) ?: return kFrameRegion
+        val inArena = x.at.braces != null || (fnArena && usesFnArena(x.at, null))
+        return if (inArena && x.fitsArena()) kArenaRegion else kFrameRegion
     }
 
     // False if the call at `site` is not one of a declared function.
     private fun collectCall(site: TCallSite, at: Frame, out: ArrayList<Int>, seen: ArrayList<Int>): Boolean {
-        for (x in all.calls) {
-            if (x.site !== site) continue
-            val callee = byId[x.fn.id]
-            // Only a parameter or the arena can be returned: a callee with no records returns nothing new.
-            if (callee == null) {
-                if (x.fn.decl == null) addRegion(out, kUnknownRegion)
-                return true
-            }
-            for (p in callee.summary.result) {
-                if (p == kArenaRegion) addRegion(out, kArenaRegion)
-                else collectActual(x, p, at, out, seen)
-            }
+        val x = callAt(site) ?: return false
+        val callee = byId[x.fn.id]
+        // Only a parameter or the arena can be returned: a callee with no records returns nothing new.
+        if (callee == null) {
+            if (x.fn.decl == null) addRegion(out, kUnknownRegion)
             return true
         }
-        return false
+        for (p in callee.summary.result) {
+            if (p == kArenaRegion) addRegion(out, kArenaRegion)
+            else collectActual(x, p, at, out, seen)
+        }
+        return true
     }
 
     private fun collectActual(x: RegionCall, i: Int, at: Frame, out: ArrayList<Int>, seen: ArrayList<Int>) {
