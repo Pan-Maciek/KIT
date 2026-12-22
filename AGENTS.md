@@ -136,12 +136,19 @@ agents and editors; query/refactor commands accept `--path P` (project, `.kit` f
 ## Rules
 
 - **Commit every turn.** At the end of every turn that changed files in this repo, commit all changes
-  to the current branch (no new branches, no pushing) with a short message describing what changed and why.
+  to the current branch (no pushing) with a short message describing what changed and why.
   Do not commit build outputs (`build*/` is ignored). Skip the commit only if nothing changed.
+- **Land with one command.** Several agents work here at once, so work on your own branch in your own worktree
+  (`git worktree add -b NAME PATH main`) and land small, finished commits with [tools/land.py](tools/land.py). It rebases onto
+  `main`, runs the suites that [tools/land_suites.toml](tools/land_suites.toml) lists for the changed paths and
+  fast-forwards `main`; `--dry-run` shows the suites. You may land once those tests pass. Ask the user first about
+  language changes, a new bootstrap seed (`--approved WHY`) and breaking APIs. When you add a folder or a test
+  suite, update the table. If a related test was already broken on `main`, fix it or report it.
+  See [the workflow](docs/design/agent-workflow.md).
 - **Use focused Debug tests per iteration.** Rebuild the relevant target and run
   `build/kit_tests NAME_FRAGMENT` or a targeted Debug integration test. Skip ASan during iteration.
-  Run `tools/check.sh` **once per batch of changes**, at the end before committing. Group related
-  changes into one batch. **Skip dedicated GC-stress runs by default.** Use `--full` for changes
+  `tools/land.py` runs the related suites when you land, so the full `tools/check.sh` is only for changes that
+  reach everywhere or when the user asks. **Skip dedicated GC-stress runs by default.** Use `--full` for changes
   to the collector, GC roots or barriers, or when the user requests stress coverage. To run
   a single stress case, use `--fast -R 'NAME'` with its exact CTest name.
   Wait for long checks to finish without repeatedly polling their logs.

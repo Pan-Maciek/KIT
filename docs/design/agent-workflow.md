@@ -1,7 +1,8 @@
 # Many agents, one repository
 
-**Status:** proposal (2026-12-22). None of the tools below exist yet, so [AGENTS.md](../../AGENTS.md) still holds the
-rules in force. Directions the user chose are marked **agreed**.
+**Status:** partly built (2026-12-22). The landing command and its table exist; the background checker and recorded
+related tests do not. [AGENTS.md](../../AGENTS.md) holds the rules in force. Directions the user chose are marked
+**agreed**.
 
 ## Why
 
@@ -39,10 +40,21 @@ for every landing would cost over six hours a day.
   too big for the task at hand, the agent describes the idea in its final report: what was repeated, how often, and
   what the command would do.
 
+### The landing command
+
+[tools/land.py](../../tools/land.py) does step 3. Tests run without a lock, so landings do not wait for each other;
+only the final rebase and fast-forward are exclusive. A pass is recorded per change (its patch id) with the `main` it
+ran on, and stays valid until `main` changes a file in one of the same areas. After losing the race three times, a
+landing keeps the lock while it tests. `$(git rev-parse --git-common-dir)/kit-land/log.jsonl` records each landing
+and how long it took.
+
+**Agreed:** an agent may land by itself once its related tests pass, except for language changes, a new bootstrap
+seed and breaking APIs, which need the user's approval. The command enforces this for `bootstrap/` only.
+
 ## Related tests
 
-At first a table maps folders to suites (`compiler/lsp/` to `tooling`, `src/jit/` to the JIT cases). A path without an
-entry selects every suite that compiles it. Docs-only changes run only `tools/check_docs.py`. Recorded
+For now [tools/land_suites.toml](../../tools/land_suites.toml) maps folders to suites (`compiler/lsp/` to `tooling`, `src/jit/` to the JIT cases). A path without an
+entry selects a broad default. Docs-only changes run only `tools/check_docs.py`. Recorded
 [related tests](live-sessions.md#running-code) replace the table later.
 
 ## The background checker
@@ -61,8 +73,10 @@ On a failure it reruns only the failing tests on the commits in between to find 
 
 ## Faster builds
 
-A rebuild after a rebase takes longer than most related tests. Find out what is rebuilt and why, and what worktrees
-can share.
+A rebuild after a rebase takes longer than most related tests. Worktrees now share ccache results, including those
+built with the precompiled header, as long as the header is built in a fresh build directory. (GCC includes an old
+`.gch` when it rebuilds one, so after a change to `src/pch.h` each worktree misses once.) Next: the image tests
+compile the whole compiler for each use, which is most of the CPU time of the unit suite.
 
 ## Fewer conflicts
 
@@ -71,14 +85,12 @@ test lists out of the second.
 
 ## Order of work
 
-1. The folder table and the landing command.
+1. The folder table and the landing command. **Done.**
 2. The background checker.
 3. Faster rebuilds.
 4. Recorded related tests.
 
 ## Open questions
 
-- May any agent land once its related tests pass? Suggested: yes, except for language changes, a new bootstrap seed
-  and breaking APIs, which need the user's approval.
 - Who starts the checker, and how much of the machine may it use while agents work?
 - When do ASan and GC stress run, if not for a landing?
