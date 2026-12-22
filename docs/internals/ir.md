@@ -377,8 +377,7 @@ kitc emits `object` and `error object` as `immortal 1` and an `enum class` with 
 (an enum without entries is an ordinary class). `F` is `C::__init`, omitted when there is nothing to run. An
 enum's `F` with `N > 1` loops over the entries: it loads entry `k` from `%entries`, switches on `k` to evaluate that
 entry's arguments, and stores the name, the ordinal and the body's fields. `F` first evaluates every value of the
-entry (field initializers have no `this`), then stores them all, so it never reads `%this`; a `val` field is `readonly`
-(a trait's fields are writable, as in a class).
+entry (field initializers have no `this`), then stores them all, so it never reads `%this`; a `val` field is `readonly`.
 
 **Initialization** is lazy and per VM: the first `const.obj` or `const.entries` of `C` that runs calls `F`, then
 gives the address. One that runs while `F` is running (in `F` itself or in what it calls) is the error
@@ -874,10 +873,9 @@ extern fun [std]rtStdoutWrite(%bytes: ref<ReadOnlyArray<u8>>, %len: i32)
   names it) and class-private for a member.
 - `kind` says why the compiler generated a declaration: `tuple`, `cell`,
   `lambda`, `structBox`, `structMethod`, `structEquals`, `structHash`,
-  `equalityDispatch`, `globalInit`, `traitGetter`, `traitSetter` or `traitInit`. `owner` names the type it
+  `equalityDispatch`, `globalInit`, `traitGetter` or `traitSetter`. `owner` names the type it
   was generated for. (A class's `traitGetter` and `traitSetter` read and write the stored property that
-  implements the `get$x` and `set$x` slot of a trait property; `traitInit` is reserved: kitc no longer emits trait
-  initializer functions, a trait's field initializers run inline in the constructor of the class that implements it.)
+  implements the `get$x` and `set$x` slot of a trait property.)
   Nothing is recognized by its name.
 - `native <binding>`, `c <symbol>` or `intrinsic <name>` can precede an `extern fun`.
 

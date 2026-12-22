@@ -20,7 +20,7 @@ private class LiveFunctions(val img: ImgImage) {
     fun addTarget(iface: String, name: String, impl: String) {
         val slot = key(iface, name)
         // Arrays and closures use Any's defaults. Generated accessors also
-        // determine the prefix field order in TypeTable::trait_prefix_fields.
+        // determine the prefix field order in TypeTable::trait_fields.
         if (iface == "Any") slots.add(slot)
         if (impl.isEmpty()) return
         val i = index.resolveFn(impl)

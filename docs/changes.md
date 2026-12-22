@@ -177,8 +177,8 @@ Run `build/kit_tests front_delegation` ([tests/compiler/delegation.cpp](../tests
 
 Dispatch and layout: `color_selectors` ([link.cpp](../src/ir/link.cpp)) colors the interface slots,
 `TypeTable::make_class` allocates `MethodTable::dispatch_ids` and `Vm::dispatch` fills it; `BodyCompiler::emit_call`
-([calls.cpp](../src/jit/cpu/x64/calls.cpp)) reads it by `CallInfo::color`. `TypeTable::trait_prefix_fields` and
-`compute_class_layout(..., leading)` put the stored fields of a class's first field-bearing trait first, and
+([calls.cpp](../src/jit/cpu/x64/calls.cpp)) reads it by `CallInfo::color`. `TypeTable::trait_fields` and
+`compute_class_layout(..., leading)` put the fields behind the properties of a class's one trait first, in slot order, and
 `JitImpl::find_uniform_accessors` ([lifecycle.cpp](../src/jit/share/lifecycle.cpp)) lets `emit_uniform_accessor` compile
 the accessors that all implementors store at one offset as field loads and stores. Bump `kCodeVersion` when generated code
 or the offsets it reads change. Run `build/kit_tests trait_dispatch` ([tests/jit/trait_dispatch.cpp](../tests/jit/trait_dispatch.cpp)).

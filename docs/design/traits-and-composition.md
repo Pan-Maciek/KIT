@@ -213,7 +213,10 @@ Two closed-world techniques keep trait calls cheap.
 ### A. Uniform-offset accessors
 
 A trait slot is uniform when every loaded implementor backs it with a getter or setter over one field of a primitive
-or non-generic reference type, at one offset. The JIT then compiles the call as a plain `field.load` or
+or non-generic reference type, at one offset. So that it happens, the loader puts the fields behind a class's trait
+properties first, in the trait's slot order, whatever order the class declares them in. It does so for a class with
+one trait (and that trait's supertraits); a class with unrelated traits keeps its declaration order. The JIT then
+compiles the call as a plain `field.load` or
 `field.store`, with no receiver guess. `KIT_UNIFORM=0` turns this off. A computed property, a `by` forwarder, a
 default accessor, or fields at different offsets leave the slot to the colored dispatch below.
 
