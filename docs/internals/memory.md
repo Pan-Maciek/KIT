@@ -146,7 +146,7 @@ is the header alone).
 Field layout is computed at load time (see the status table). There is no class inheritance.
 
 1. **Reference fields first**, contiguous, so the GC descriptor is usually a single `(offset, count)`
-   pair. Trait fields (the uniform-offset prefix) come first.
+   pair. Fields a trait brings (`Exception`'s) come first.
 2. Then struct fields that contain refs, then the other fields, ordered by alignment
    (8, 4, 2, 1) to minimize padding.
 

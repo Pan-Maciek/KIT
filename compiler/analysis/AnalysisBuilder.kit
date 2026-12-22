@@ -409,7 +409,6 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         define(kind, name, pkg, c.loc, scope, sig, name, "", false)
         if (!c.hasConstructorFuns && !c.isTrait && !c.isObject) signature(c.loc, info)
         for (p in c.params) expr(p.defaultValue, c.name)
-        for (s in c.supertypes) expressions(s.ctorArgs, c.name)
         for (e in c.enumEntries) {
             define(AnalysisSymKind.EnumMember, e.name, c.name, e.loc, syntax?.entryRange(e) ?: e.loc,
                 "$name.${e.name}", name, "", false)
@@ -421,7 +420,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         }
         for (m in c.members) {
             when (m) {
-                is PropertyMember -> if (!m.prop.isDelegateField && !m.prop.isSynthetic) property(c, m.prop)
+                is PropertyMember -> if (!m.prop.isDelegateField) property(c, m.prop)
                 is MethodMember -> if (!m.method.isAccessor) function(m.method, c.name, true)
             }
         }
@@ -698,10 +697,6 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                     ref(f.nameLoc, target, false)
                     expr(f.expr ?: f.value, owner)
                 }
-                for (t in e.traits) {
-                    ref(t.loc, classLocation(col.traitOf(t)), false)
-                    expressions(t.args, owner)
-                }
             }
             is InvokeExpr -> {
                 call(startOf(e), e.loc, functionLocation(invoked(e)), checkedType(e.target))
@@ -884,7 +879,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
             val missing = ArrayList<String>()
             for (p in t.props) {
                 val own = c.propNamed(p.name) ?: continue
-                if (!own.isTraitField) implementation(propLocation(p), propLocation(own))
+                implementation(propLocation(p), propLocation(own))
             }
             for (slot in t.vtable) {
                 val base = slot.decl

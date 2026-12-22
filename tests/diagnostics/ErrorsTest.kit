@@ -75,7 +75,7 @@ fun errorsCatchAndWhenAreExhaustive() {
 
 @Test
 fun errorsDeclarationsAreChecked() {
-    errorsRejects("class X : Error()\nfun main() {}", "cannot inherit from error type 'kit.core.Error'")
+    errorsRejects("class X : Error\nfun main() {}", "cannot inherit from error type 'kit.core.Error'")
     errorsRejects("class X : Missing\nfun main() {}", "cannot inherit from error type 'Missing'")
     errorsRejects("error class X(val a: Int) : Error\nfun main() {}", "errors cannot implement traits")
     errorsRejects("error object X : Error\nfun main() {}", "errors cannot implement traits")

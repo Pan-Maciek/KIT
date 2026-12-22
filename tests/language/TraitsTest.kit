@@ -18,14 +18,16 @@ class PropRect(val w: Int, val h: Int) : PropSized {
 }
 
 trait PropCounter {
-    var count: Int = 0
+    var count: Int
     fun bump(): Int {
         count = count + 1
         return count
     }
 }
 
-class PropC1 : PropCounter
+class PropC1 : PropCounter {
+    var count: Int = 0
+}
 
 @Test
 fun traitsPropertiesAbstractComputedStored() {
@@ -63,16 +65,20 @@ fun traitsComputedVarThroughTraitReceiver() {
 
 sealed trait LateinitExpr {
     val loc: Int
-    lateinit var type: String
-    var mutates: Boolean = false
+    var type: String
+    var mutates: Boolean
     fun render(): String
 }
 
 class LateinitIntLit(val loc: Int, val value: Long) : LateinitExpr {
+    lateinit var type: String
+    var mutates: Boolean = false
     override fun render(): String = value.toString()
 }
 
 class LateinitAdd(val loc: Int, val l: LateinitExpr, val r: LateinitExpr) : LateinitExpr {
+    lateinit var type: String
+    var mutates: Boolean = false
     override fun render(): String = l.render() + "+" + r.render()
 }
 
@@ -96,7 +102,7 @@ fun traitsLateinitAndSealedWhen() {
 private var finalCloseLog = ""
 
 trait FinalCloseable {
-    private var closed: Boolean = false
+    var closed: Boolean
     fun isClosed(): Boolean = closed
     fun close() {
         if (closed) return
@@ -113,26 +119,13 @@ trait FinalCloseable {
 }
 
 class FinalSocket(val fd: Int) : FinalCloseable {
+    var closed: Boolean = false
     override protected fun onClose() { finalCloseLog = finalCloseLog + "closed" + fd.toString() }
     override fun name(): String = "sock"
 }
 
-trait FinalA {
-    private var dirty: Boolean = false
-    fun markA() { dirty = true }
-    fun dirtyA(): Boolean = dirty
-}
-
-trait FinalB {
-    private var dirty: Boolean = false
-    fun markB() { dirty = true }
-    fun dirtyB(): Boolean = dirty
-}
-
-class FinalAB : FinalA, FinalB
-
 @Test
-fun traitsFinalProtectedAndPrivateFields() {
+fun traitsFinalAndProtected() {
     finalCloseLog = ""
     val s = FinalSocket(7)
     val c: FinalCloseable = s
@@ -141,105 +134,7 @@ fun traitsFinalProtectedAndPrivateFields() {
     if (c.twice() == 4) r += 2
     if (c.isClosed()) r += 4
     if (finalCloseLog == "closed7") r += 8
-    val ab = FinalAB()
-    ab.markA()
-    if (ab.dirtyA() && !ab.dirtyB()) r += 16
-    assertThat(r).isEqualTo(31)
-}
-
-private var traitParamLog = ""
-
-private fun noteParam(path: String): String {
-    traitParamLog = traitParamLog + "init:" + path + ";"
-    return path
-}
-
-trait ParamResource(path: String) {
-    private val fd: Int = path.length
-    var tag: String = path + "!"
-    // A field initializer may validate and run code: it is a function of the parameters.
-    val noted: String = noteParam(path)
-    fun fdv(): Int = fd
-}
-
-trait ParamManaged : ParamResource {
-    fun managed(): Boolean = true
-}
-
-class ParamCfg(val path: String) : ParamManaged, ParamResource(path)
-
-@Test
-fun traitsParamsInitAndOrder() {
-    traitParamLog = ""
-    val cfg = ParamCfg("hello")
-    var r = 0
-    if (cfg.fdv() == 5 && cfg.tag == "hello!") r += 1
-    if (traitParamLog == "init:hello;" && cfg.noted == "hello") r += 2
-    if (cfg.managed()) r += 4
-    assertThat(r).isEqualTo(7)
-}
-
-private fun checkedLabel(raw: String): String {
-    require(raw.length > 0, "empty label")
-    return raw + "#"
-}
-
-// A field initializer validates the parameter with a top-level function; nothing exists yet when it fails.
-trait ParamChecked(raw: String) {
-    val label: String = checkedLabel(raw)
-}
-
-class ParamCheckedImpl(val raw: String) : ParamChecked(raw)
-
-@Test
-fun traitsFieldInitializerValidatesParameter() {
-    assertThat(ParamCheckedImpl("a").label).isEqualTo("a#")
-    assertThrows { ParamCheckedImpl("") }
-}
-
-// `val` / `var` trait parameters are the parameter plus a stored field of the same name.
-trait ParamFields(val x: Int, private val y: Int, var z: Int) {
-    fun sum(): Int = x * 2 + y + z
-}
-
-class ParamFieldsImpl : ParamFields(10, 1, 5)
-
-private fun paramFieldsX(f: ParamFields): Int = f.x
-
-@Test
-fun traitsValVarParameters() {
-    val b = ParamFieldsImpl()
-    b.z = 7
-    var r = 0
-    if (b.x == 10 && paramFieldsX(b) == 10) r += 1
-    if (b.sum() == 28) r += 2
-    assertThat(r).isEqualTo(3)
-}
-
-// A hot function that builds an object of a class with trait parameters and reads the fields back, directly and
-// through the trait: the optimizing tiers inline the constructor, setters and getters of the new object.
-private fun paramFieldsHot(n: Int): Int {
-    val b = ParamFieldsImpl()
-    b.z = n
-    return b.x + paramFieldsX(b) + b.sum()
-}
-
-@Test
-fun traitsValVarParametersHotPath() {
-    var total = 0
-    var i = 0
-    while (i < 5000) {
-        total += paramFieldsHot(i % 3)
-        i += 1
-    }
-    // x = 10, y = 1: 10 + 10 + (20 + 1 + z) with z cycling 0, 1, 2
-    var expected = 0
-    i = 0
-    while (i < 5000) {
-        expected += 41 + i % 3
-        i += 1
-    }
-    assertThat(total).isEqualTo(expected)
+    assertThat(r).isEqualTo(15)
 }
 
 trait CatchTagged { val tag: String }
@@ -268,11 +163,11 @@ fun traitsCatchAndThrow() {
     assertThat(r).isEqualTo(3)
 }
 
-trait DiamondBase { var x: Int = 4 }
+trait DiamondBase { var x: Int }
 trait DiamondA : DiamondBase
 trait DiamondB : DiamondBase
-class DiamondC : DiamondA, DiamondB
-class DiamondQ : DiamondBase
+class DiamondC : DiamondA, DiamondB { var x: Int = 4 }
+class DiamondQ : DiamondBase { var x: Int = 4 }
 
 @Test
 fun traitsDiamondAndInheritedClass() {
@@ -280,24 +175,6 @@ fun traitsDiamondAndInheritedClass() {
     c.x += 1
     val result = c.x * 10 + DiamondQ().x
     assertThat(result).isEqualTo(54)
-}
-
-var log = ""
-trait T { var a: Int = mark(1) }
-fun mark(n: Int): Int { log = log + "f" + n.toString() + ";"
-    return n }
-class C : T {
-    val b: Int = mark(2)
-    val c: Int = b + mark(3)
-}
-
-@Test
-fun traitsFieldInitOrder() {
-    assertThat(captureOutput {
-        log = ""
-        val o = C()
-        println(log + o.a.toString() + o.b.toString() + o.c.toString())
-    }).isEqualTo("f1;f2;f3;125\n")
 }
 
 // Ported from tests/integration/linking.cpp: overloads share a name and bind by signature.
@@ -373,20 +250,4 @@ fun storedPropertyOverridesTraitDefault() {
     val field: Defaulted = DefaultField()
     field.count += 1
     check(field.flag && field.count == 4)
-}
-
-private trait PassedDefault {
-    var count: Int = 1 + 2
-}
-
-private class PassedLiteral : PassedDefault {
-    constructor fun make(): PassedLiteral = passThrough(PassedLiteral { })
-}
-
-private fun passThrough(value: PassedLiteral): PassedLiteral = value
-
-// The literal is checked, and its node built, before the trait's initializer would otherwise be.
-@Test
-fun literalArgumentWithTraitDefault() {
-    check(PassedLiteral.make().count == 3)
 }

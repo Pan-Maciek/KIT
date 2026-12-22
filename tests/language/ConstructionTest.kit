@@ -141,16 +141,18 @@ fun constructionFailable() {
 
 trait Named {
     val label: String
-    var hits: Int = 0
+    var hits: Int
     fun describe(): String = "$label/$hits"
 }
 
 trait Counter {
-    var n: Int = 10 + 1
+    var n: Int
 }
 
 class TraitItem : Named, Counter {
     override val label: String
+    var hits: Int = 0
+    var n: Int = 10 + 1
     val extra: Int = 5
     constructor fun new(label: String): TraitItem = TraitItem { label }
     constructor fun hit(label: String, hits: Int): TraitItem = TraitItem { label, hits }
@@ -176,52 +178,3 @@ fun constructionTraits() {
     }).isEqualTo("x/0\n11\n5\ny/4\n11\ny/4\n")
 }
 
-var traitLog = ""
-
-fun traitMark(s: String): String {
-    traitLog = traitLog + s + ";"
-    return s
-}
-
-fun checkedLabel(raw: String): String {
-    require(raw.length > 0)
-    return traitMark(raw) + "!"
-}
-
-trait Labeled(raw: String) {
-    val label: String = checkedLabel(raw)
-    val size: Int = label.length
-}
-
-trait Aged(years: Int) {
-    var age: Int = years + 1
-}
-
-class LabeledPerson : Labeled, Aged {
-    val nick: String
-    constructor fun new(raw: String, nick: String, years: Int): LabeledPerson =
-        LabeledPerson { Labeled(raw), nick = traitMark(nick), Aged(years) }
-    constructor fun plain(raw: String): LabeledPerson = LabeledPerson { Aged(0), nick = "-", Labeled(raw) }
-}
-
-class PrimaryLabeled(val extra: Int, raw: String) : Labeled(raw)
-
-@Test
-fun constructionTraitArguments() {
-    assertThat(captureOutput {
-        traitLog = ""
-        val p = LabeledPerson("ann", "a", 30)
-        println(traitLog)
-        println("${p.label} ${p.size} ${p.nick} ${p.age}")
-        traitLog = ""
-        val q = LabeledPerson.plain("bo")
-        println("${traitLog}${q.label} ${q.age}")
-        val r = PrimaryLabeled(5, "cy")
-        println("${r.extra} ${r.label} ${r.size}")
-    }).isEqualTo("a;ann;\nann! 4 a 31\nbo;bo! 1\n5 cy! 3\n")
-}
-
-@Test
-fun constructionTraitArgumentsValidate() {
-    assertThrows { LabeledPerson("", "x", 1) }
-}

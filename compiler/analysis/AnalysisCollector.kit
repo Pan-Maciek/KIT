@@ -48,7 +48,6 @@ class AnalysisCollector {
     private val catches = HashMap<CheckedExpr, VarSym>()
     private val literals = HashMap<CheckedExpr, ClassSym>()
     private val fields = HashMap<Span, PropSym>()
-    private val traits = HashMap<Span, ClassSym>()
     private val bindings = HashMap<Span, VarSym>()
     private val declarations = HashMap<String, Span>()
     private val packages = HashMap<String, Span>()
@@ -75,7 +74,6 @@ class AnalysisCollector {
     internal fun caught(e: TryExpr, ex: VarSym) { catches[CheckedExpr(e)] = ex }
     internal fun literal(e: ObjectLitExpr, c: ClassSym) { literals[CheckedExpr(e)] = c }
     internal fun field(f: FieldInit, p: PropSym) { fields[f.nameLoc] = p }
-    internal fun traitArgs(t: TraitArgsInit, c: ClassSym) { traits[t.loc] = c }
     internal fun bound(loc: Span, v: VarSym) { bindings[loc] = v }
 
     internal fun nameOf(e: NameExpr): Span = names[CheckedExpr(e)] ?: Span.empty()
@@ -87,7 +85,6 @@ class AnalysisCollector {
     internal fun caughtBy(e: TryExpr): VarSym? = catches[CheckedExpr(e)]
     internal fun literalOf(e: ObjectLitExpr): ClassSym? = literals[CheckedExpr(e)]
     internal fun fieldOf(f: FieldInit): PropSym? = fields[f.nameLoc]
-    internal fun traitOf(t: TraitArgsInit): ClassSym? = traits[t.loc]
     internal fun bindingAt(loc: Span): VarSym? = bindings[loc]
 
     private fun use(loc: Span, path: String, target: Span) {

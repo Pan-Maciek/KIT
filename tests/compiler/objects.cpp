@@ -93,19 +93,20 @@ TEST(front_object_lazy_initialization) {
 }
 
 TEST(front_object_initializer_values) {
-  // Traits with fields, earlier fields read as values and closures over them: an initializer has no `this`.
+  // Traits with properties, earlier fields read as values and closures over them: an initializer has no `this`.
   const char* src = R"(
     import kit.core.*
     import kit.io.*
     fun announce(s: String): String { println("greeter $s"); return s }
-    trait Named { var label: String = "none" }
-    trait Greeter(name: String) {
+    trait Named { val label: String get() = "none" }
+    trait Greeter {
       val greeting: String
         get() = "hi $label2"
-      var label2: String = name
-      val note: String = announce(name)
+      var label2: String
     }
-    object Config : Named, Greeter("cfg") {
+    object Config : Named, Greeter {
+      var label2: String = "cfg"
+      val note: String = announce(label2)
       val host: String = "localhost"
       val size: Int = host.length
       lateinit var late: String

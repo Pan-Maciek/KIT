@@ -428,7 +428,6 @@ class Formatter {
         val out = DocList()
         out.text(s.name)
         out.text(typeArgsText(s.typeArgs))
-        if (s.hasCtorCall) out.add(exprs.arguments(s.ctorArgs, s.loc.start))
         val delegate = s.delegate
         if (delegate != null) out.text(" by $delegate")
         return out.toDoc()
@@ -501,7 +500,7 @@ class Formatter {
         for (m in cd.members) {
             val start = when (m) {
                 is PropertyMember -> {
-                    if (m.prop.isDelegateField || m.prop.isSynthetic) continue
+                    if (m.prop.isDelegateField) continue
                     m.prop.startLoc.start
                 }
                 is MethodMember -> {

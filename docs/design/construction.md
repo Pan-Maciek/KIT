@@ -36,8 +36,7 @@ class Person {
 
 0. **Nothing observes a partly built object.** Every declaration initializes from values computed
    before allocation, with no `this`. There are no `init` blocks (`init { }` is a compile error). A
-   field initializer is checked in the scope of a `constructor fun` body: it sees the constructor or
-   trait parameters and the *earlier* fields of the declaration (as plain values bound to the registers
+   field initializer is checked in the scope of a `constructor fun` body: it sees the constructor parameters and the *earlier* fields of the declaration (as plain values bound to the registers
    that computed them), and top-level declarations. It cannot name `this`, a member (method, computed
    property, even an abstract one) or a lambda capturing one. A **primary constructor is pure sugar**
    for `constructor fun new(params): C = C { field = <initializer>, ... }`, lowered through the
@@ -66,32 +65,19 @@ class Person {
    - **Trailing lambdas:** inside a `constructor fun` of `C`, `C { ... }` and `C<...> { ... }` always parse
      as an object literal (`C({ ... })` invokes a constructor taking a trailing lambda). Elsewhere,
      `Name { ... }` remains a trailing-lambda call.
-   - **Field completeness:** every stored field without a default initializer (including non-defaulted
-     trait fields and `private inline val` array fields) is supplied exactly once. Fields with default
+   - **Field completeness:** every stored field without a default initializer (including
+      `private inline val` array fields) is supplied exactly once. Fields with default
      initializers or `lateinit var` may be omitted; defaulted fields may be overridden. Computed
      (`get()`/`set()`) properties cannot be listed.
-   - **Evaluation order:** trait arguments first (in written order), then the supplied field expressions
-     (in written order), then the omitted default initializers: the traits' fields first (a trait's own
-     supertypes first), then the class's own in declaration order. Only after every value is computed,
+   - **Evaluation order:** the supplied field expressions (in written order), then the omitted default
+     initializers in declaration order. Only after every value is computed,
      and no validation or argument expression can fail, does allocation occur (`new` / `new.inline`),
      followed by the field stores, each field once. A primary constructor follows the same order (its
      parameters are the first locals). An immortal class (`object`, `enum class`) stores into its
      preallocated instance in the same order.
-4. **Traits.**
-   - A trait is initialized **only through its parameter list**. Its parameters and field initializers
-     are a pure function from the arguments to its fields, evaluated before allocation. A field
-     initializer may validate by calling a top-level function that uses `require`. A trait has no
-     `init` block and no `constructor fun`.
-   - **Trait arguments in a literal.** A class with `constructor fun`s passes the arguments of its
-     parameterized traits as an entry beside the fields: `Person { Named(raw), age = 3 }` (generic traits
-     as in the supertype list, `Box<T>(x)`). Each parameterized, non-delegated trait is given exactly once,
-     checked against the trait's parameters. Listing the arguments in the supertype list of such a class
-     is an error (`a class with constructor functions passes the parameters of trait 'T' in its object
-     literals`). `class P(raw: String) : Named(raw)` desugars to exactly that literal.
-   - The fields of a parameterized trait cannot be set directly in a literal (error: the field belongs to
-     trait 'T', which takes parameters). A trait without parameters works as before: its stored fields with
-     initializers are defaults, and those without are set in the literal.
-   - Delegated traits (`: T by field`) work normally when `field` is initialized in the literal.
+4. **Traits.** A trait has no state, parameters, `init` block or `constructor fun`, so it takes no part
+   in construction. Delegated traits (`: T by field`) work normally when `field` is initialized in the
+   literal.
 5. **Inline arrays in object literals.**
    - A `private inline val data: Array<T>` or `ImmutableArray<T>` field may omit its initializer on the
      declaration and be supplied in the literal by one of:

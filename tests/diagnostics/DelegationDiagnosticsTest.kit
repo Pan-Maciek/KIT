@@ -55,10 +55,6 @@ fun delegationTraitErrors() {
         withTrait("class B\nclass C(val b: B) : B by b"),
         "cannot inherit from class 'B'; classes are final, use a 'trait'"
     )
-    assertRejects(
-        withTrait("class C(val inner: R) : T(1) by inner"),
-        "cannot both take arguments and be delegated"
-    )
     assertRejects(withTrait("trait U : T by x"), "trait 'U' cannot delegate 'T'")
     assertRejects(withTrait("struct S(val inner: R) : T by inner"), "a struct cannot implement a trait")
     // Without a delegate for `f`, an unrelated trait with the same member needs an override.

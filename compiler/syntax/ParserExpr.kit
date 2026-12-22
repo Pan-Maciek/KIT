@@ -576,7 +576,6 @@ class ExprParser(private val parser: Parser) {
     // separated by ',' or a newline; `{}` has none; `name` alone reads the local or parameter of that name.
     private fun parseObjectLit(loc: SourceLoc, typeName: String, typeArgs: ArrayList<TypeNode>): Expr {
         val fields = ArrayList<FieldInit>()
-        val traits = ArrayList<TraitArgsInit>()
         if (!c.enter(1)) return c.dummyExpr()
         val lbrace = c.curLoc()
         c.advance()  // '{'
@@ -584,25 +583,6 @@ class ExprParser(private val parser: Parser) {
         while (!c.at(Tk.RBrace) && !c.at(Tk.Eof) && !c.failed()) {
             val name = c.expect(Tk.Ident, "(a field name of the object literal)")
             if (c.failed()) break
-            if ((c.at(Tk.LParen) || c.at(Tk.Lt)) && !c.nl()) {
-                // `Named(raw)` or `Box<T>(x)`: the arguments of a trait that takes parameters.
-                val targs = ArrayList<TypeNode>()
-                if (c.at(Tk.Lt)) {
-                    targs.addAll(parser.types.parseTypeArgs(false))
-                    if (c.failed()) break
-                }
-                if (!c.at(Tk.LParen) || c.nl()) {
-                    c.fail("expected '(' with the arguments of the trait '${c.text(name)}'")
-                    break
-                }
-                traits.add(TraitArgsInit(c.text(name), c.loc(name), targs, parser.exprs.parseCallArgs()))
-                if (c.at(Tk.Comma)) {
-                    c.advance()
-                } else if (!c.at(Tk.RBrace) && !c.cur().nlBefore) {
-                    c.fail("expected ',' or a newline after '${c.text(name)}(...)', found ${c.describe(c.cur())}")
-                }
-                continue
-            }
             var value: Expr? = null
             if (c.at(Tk.Assign) && !c.nl()) {
                 c.advance()
@@ -621,7 +601,6 @@ class ExprParser(private val parser: Parser) {
         c.popNl()
         c.leave(1)
         val literal = ObjectLitExpr(loc, typeName, typeArgs, fields)
-        literal.traits.addAll(traits)
         literal.lbrace = lbrace
         literal.rbrace = rbrace
         return literal

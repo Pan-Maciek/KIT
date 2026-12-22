@@ -38,10 +38,10 @@ TEST(front_delegation_ir_has_no_new_state) {
   // The wrapper stores its field and nothing of the trait's.
   Module m = compile_ok(R"kit(
     trait Closeable {
-        private var closed: Boolean = false
+        var closed: Boolean
         fun close() { closed = true }
     }
-    class Impl : Closeable
+    class Impl : Closeable { var closed: Boolean = false }
     class Wrap(val inner: Closeable) : Closeable by inner
     fun main() {}
   )kit");

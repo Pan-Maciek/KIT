@@ -80,7 +80,7 @@ fun delegationTraitPrimaryConstructor() {
 }
 
 trait Closeable {
-    private var closed: Boolean = false
+    var closed: Boolean
     fun isClosed(): Boolean = closed
     fun close() {
         if (closed) return
@@ -91,22 +91,23 @@ trait Closeable {
     final fun describe(): String = if (closed) "closed" else "open"
 }
 
-trait Resource(path: String) : Closeable {
-    private val fd: Int = path.length
-    fun fdv(): Int = fd
+trait Resource : Closeable {
+    val path: String
+    fun fdv(): Int = path.length
 }
 
-class Handle(val path: String) : Resource(path) {
+class Handle(val path: String) : Resource {
+    var closed: Boolean = false
     var log: String = ""
     override protected fun onClose() { log = log + "handle-closed;" }
 }
 
-// Neither passes `Resource(path)` nor stores `closed` or `fd`: they live in `inner`.
+// Neither stores `closed` or `path`: they are forwarded to `inner`.
 class Wrapper(val inner: Resource) : Resource by inner
 class NamedCloseable(val inner: Closeable) : Closeable by inner
 
 @Test
-fun delegationTraitStatefulParameterized() {
+fun delegationForwardsTraitProperties() {
     assertThat(captureOutput {
         val h = Handle("abcd")
         val w = Wrapper(h)
@@ -128,9 +129,8 @@ fun delegationTraitStatefulParameterized() {
 }
 
 trait MultiCloseable {
-    private var closed: Boolean = false
-    fun isClosed(): Boolean = closed
-    fun close() { closed = true }
+    fun isClosed(): Boolean
+    fun close()
 }
 
 trait Reader : MultiCloseable { fun read(): Int }
@@ -138,6 +138,9 @@ trait Writer : MultiCloseable { fun write(n: Int) }
 
 class Sock : Reader, Writer {
     var total: Int = 0
+    var closed: Boolean = false
+    override fun isClosed(): Boolean = closed
+    override fun close() { closed = true }
     override fun read(): Int = 7
     override fun write(n: Int) { total = total + n }
 }

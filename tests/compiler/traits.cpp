@@ -1,6 +1,6 @@
 // Traits (docs/design/traits-and-composition.md, stage 2A): `trait` / `sealed trait`, `final` and
-// `protected` methods, properties (abstract, computed, stored), scoped private/protected fields,
-// trait parameters, trait `init`, and catching traits.
+// `protected` methods, properties (abstract and computed), scoped private/protected members,
+// and catching traits.
 #include "compiler/support.h"
 
 TEST(front_traits_sealed_same_module) {

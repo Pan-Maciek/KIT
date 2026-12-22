@@ -26,19 +26,12 @@ class ClassParser(private val parser: Parser) {
                 targs = parser.types.parseTypeArgs(false)
                 c.leave(1)
             }
-            var hasCtor = false
-            var ctorArgs = ArrayList<Expr>()
             if (c.at(Tk.LParen) && !c.nl()) {
-                hasCtor = true
-                ctorArgs = parser.exprs.parseCallArgs()
+                c.report(c.curLoc(), "a supertype takes no arguments: a trait has no parameters")
+                parser.exprs.parseCallArgs()
             }
-            val entry = SuperTypeEntry(stName, c.loc(sname), targs, hasCtor, ctorArgs)
+            val entry = SuperTypeEntry(stName, c.loc(sname), targs)
             if (c.at(Tk.Ident) && c.curText() == "by" && !c.cur().nlBefore) {
-                if (hasCtor) {
-                    c.fail("'$stName' cannot both take arguments and be delegated: write '$stName(...)' or " +
-                        "'$stName by field'")
-                    return
-                }
                 c.advance()
                 val field = c.expect(Tk.Ident, "(the field that '$stName' is delegated to)")
                 if (c.failed()) return
@@ -51,7 +44,7 @@ class ClassParser(private val parser: Parser) {
         }
     }
 
-    // `trait T(params) : Supers { ... }`.
+    // `trait T : Supers { ... }`.
     internal fun parseTrait(mods: DeclMods): ClassDecl {
         val kwLoc = c.curLoc()
         c.advance()  // 'trait'
@@ -59,8 +52,7 @@ class ClassParser(private val parser: Parser) {
         val tps = if (c.at(Tk.Lt) && !c.nl()) parser.types.parseTypeParams() else ArrayList<TypeParam>()
         val params = ArrayList<CtorParam>()
         val members = ArrayList<ClassMember>()
-        val hasParens = c.at(Tk.LParen)
-        if (!c.failed() && c.at(Tk.LParen)) parseTraitParams(params, members, c.text(name))
+        if (!c.failed() && c.at(Tk.LParen)) rejectTraitParams()
         val supers = ArrayList<SuperTypeEntry>()
         if (!c.failed()) parseSupertypes(supers)
         val entries = ArrayList<EnumEntryDecl>()
@@ -70,71 +62,19 @@ class ClassParser(private val parser: Parser) {
             declName(name), c.loc(name), tps, mods.visibility, ClassKind.Trait, mods.isSealed,
             params, supers, entries, members
         )
-        cd.hasParens = hasParens
         noteExtent(cd, mods, kwLoc, body)
         return cd
     }
 
-    // `(path: String, size: Int)`: the parameters of a trait, which only its field initializers
-    // see; the class that implements it passes them. `val x: T` / `var x: T` (optionally `private` or `internal`)
-    // is the parameter `x` plus the stored field `val x: T = x` (the parameter shadows the field in its own
-    // initializer), added to `members` ahead of the body's.
-    private fun parseTraitParams(params: ArrayList<CtorParam>, members: ArrayList<ClassMember>, traitName: String) {
-        c.advance()  // '('
-        c.pushNl(true)
-        while (!c.at(Tk.RParen) && !c.failed()) {
-            val startLoc = c.curLoc()
-            val visibility = parseFieldVisibility(c, true)
-            var isField = false
-            var isVal = true
-            val isUsing = startsUsingVal(c, 0)
-            if (isUsing) c.advance()
-            if (c.at(Tk.KwVal)) {
-                isField = true
-                c.advance()
-            } else if (c.at(Tk.KwVar)) {
-                isField = true
-                isVal = false
-                c.advance()
-            }
-            val pname = c.expect(Tk.Ident, "(parameter name)")
-            c.expect(Tk.Colon, "after parameter name")
-            val pt = parser.types.parseType()
-            if (pname.kind == Tk.Ident) {
-                val kind = if (!isField) CtorParamKind.Plain
-                           else if (isVal) CtorParamKind.Val else CtorParamKind.Var
-                val cp = CtorParam(kind, visibility, c.text(pname), c.loc(pname), pt)
-                cp.startLoc = startLoc
-                cp.isUsing = isUsing
-                params.add(cp)
-                if (isField && !c.failed()) addTraitParamField(members, traitName, pname, pt, isVal, visibility, startLoc,
-                    isUsing)
-            }
-            if (!c.at(Tk.Comma)) break
+    private fun rejectTraitParams() {
+        c.report(c.curLoc(), "a trait cannot take parameters: it has no state")
+        var depth = 0
+        while (!c.at(Tk.Eof) && !c.failed()) {
+            if (c.at(Tk.LParen)) depth++
+            else if (c.at(Tk.RParen)) depth--
             c.advance()
+            if (depth == 0) return
         }
-        c.expect(Tk.RParen, "to close the trait parameters")
-        c.popNl()
-    }
-
-    // The member `val name: T = name` of a trait for its parameter `val name: T`, with the slots of a stored field.
-    private fun addTraitParamField(
-        members: ArrayList<ClassMember>, traitName: String, name: Token, tn: TypeNode, isVal: Boolean,
-        visibility: DeclVisibility, startLoc: SourceLoc, isUsing: Boolean
-    ) {
-        val prop = PropertyDecl(isVal, visibility, c.text(name), c.loc(name), tn, NameExpr(c.loc(name), c.sym(name)))
-        prop.isSynthetic = true
-        prop.isUsing = isUsing
-        prop.startLoc = startLoc
-        prop.endLoc = c.loc(c.peek(-1))
-        val key = if (visibility == DeclVisibility.Private) "$traitName\$${c.text(name)}" else c.text(name)
-        val ps = ArrayList<ParamDecl>()
-        ps.add(ParamDecl("value", c.loc(name), tn))
-        prop.getter = accessor("get", key, c.loc(name), ArrayList<ParamDecl>(), tn, null, false, true)
-        prop.setter = accessor("set", key, c.loc(name), ps, null, null, false, true)
-        members.add(PropertyMember(prop))
-        members.add(MethodMember(prop.getter!!))
-        members.add(MethodMember(prop.setter!!))
     }
 
     internal fun parseClass(mods: DeclMods): ClassDecl {
@@ -815,10 +755,6 @@ class ClassParser(private val parser: Parser) {
             } else {
                 literalField = true  // an object literal of a `constructor fun` stores it; the checker rejects it otherwise
             }
-            if (inInterface && stored && tn == null) {
-                c.fail(c.loc(name), "the field '${c.text(name)}' of a trait needs a type")
-                return null
-            }
             if (!stored && tn == null) {
                 c.fail(c.loc(name), "property '${c.text(name)}' needs a type: it is " +
                     (if (startsAccessor()) "computed" else "abstract"))
@@ -826,6 +762,11 @@ class ClassParser(private val parser: Parser) {
             }
             if (inInterface && mods.isInline) {
                 c.fail(c.loc(name), "a trait cannot have an 'inline' property")
+                return null
+            }
+            if (inInterface && stored) {
+                c.fail(c.loc(name), "a trait cannot store '${c.text(name)}': declare it without a value and store it " +
+                    "in each class that implements '$className', or give it a 'get()'")
                 return null
             }
             if (mods.isProtected && !inInterface) {

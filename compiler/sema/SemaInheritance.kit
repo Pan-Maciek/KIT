@@ -57,23 +57,10 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             }
             if (c.isStruct()) {
                 resolveSupertypesFor(sup)
-                checker.error(st.loc, if (sup.isInterface && traitHasFields(sup, HashSet<ClassSym>()))
-                    "struct '${c.prettyName()}' cannot implement trait '${sup.prettyName()}': it declares stored " +
-                    "fields, and the fields of a struct are the parameters of its constructor"
-                    else "a struct cannot implement a trait yet")
+                checker.error(st.loc, "a struct cannot implement a trait yet")
                 continue
             }
             if (sup.isInterface) {
-                if (st.hasCtorCall) {
-                    if (sup.decl.params.isEmpty()) checker.error(st.loc,
-                        "trait '${sup.prettyName()}' does not take parameters")
-                    else if (c.isInterface) checker.error(st.loc, "trait '${c.prettyName()}' cannot pass arguments to " +
-                        "trait '${sup.prettyName()}': the class that implements them does")
-                    else if (c.decl.hasConstructorFuns) checker.error(st.loc, "a class with constructor functions passes " +
-                        "the parameters of trait '${sup.prettyName()}' in its object literals: write '" +
-                        "${c.name} { ${sup.name}(...), ... }'")
-                    else c.traitArgs[sup] = st.ctorArgs
-                }
                 if (sup in seenIfaces) {
                     checker.error(st.loc,
                         "type '${c.prettyName()}' lists trait '${sup.prettyName()}' more than once")
@@ -100,14 +87,6 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
                 continue
             }
         }
-    }
-
-    // Whether trait `t`, or one it extends, declares a field that the classes that implement it store.
-    private fun traitHasFields(t: ClassSym, seen: HashSet<ClassSym>): Boolean {
-        if (!seen.add(t)) return false
-        for (p in t.props) if (p.isTraitField) return true
-        for (s in t.interfaces) if (traitHasFields(s, seen)) return true
-        return false
     }
 
     private fun hasIfaceCycle(cur: ClassSym, target: ClassSym, seen: HashSet<ClassSym>): Boolean {
@@ -175,7 +154,6 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         orderInterfaces(c.allInterfaces)
         if (!c.isInterface) {
             resolveDelegations(c)
-            checkTraitParams(c)
         }
 
         checker.overrides.nameMethods(c)
@@ -416,19 +394,9 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         return "'${iface.prettyName()}.${fn.name}'"
     }
 
-    // The traits a class implements that take parameters must get their arguments.
-    private fun checkTraitParams(c: ClassSym) {
-        if (c.decl.hasConstructorFuns) return  // its object literals pass them
-        for (t in c.allInterfaces) {
-            if (t.decl.params.isEmpty() || t in c.traitArgs || c.isDelegated(t)) continue
-            checker.error(c.decl.loc, "class '${c.prettyName()}' must pass the parameters of trait '${t.prettyName()}': " +
-                "list '${t.prettyName()}(...)' among its supertypes")
-        }
-    }
-
-    // What a class that implements traits stores and provides for them: the fields they declare (each class that
-    // implements the trait has its own), and the `get$x` and `set$x` of a trait's abstract or default property that a
-    // stored property of the class of the same name and type implements.
+    // What a class that implements traits stores and provides for them: the fields the compiler provides
+    // (`Exception.cause` and `stackTrace`), and the `get$x` and `set$x` of a trait's abstract or default property that
+    // a stored property of the class of the same name and type implements.
     private fun synthesizeTraitMembers(c: ClassSym) {
         val def = c.genericDef
         if (def != null && c !== def) resolveHierarchyOne(def)
@@ -437,7 +405,7 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
             for (m in t.decl.members) {
                 val pd = (m as? PropertyMember ?: continue).prop
                 val tp = t.propNamed(pd.name) ?: continue
-                if (tp.isTraitField && tp.decl === pd) addTraitField(c, t, tp)
+                if (tp.providedInit != null && tp.decl === pd) addTraitField(c, t, tp)
             }
         }
         for (t in c.allInterfaces) {
@@ -452,19 +420,14 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         }
     }
 
-    // The class's own field for the field `tp` of trait `t`: named as the trait's accessors are (the plain name of a
-    // public one, `Trait$x` of a private or protected one: two traits can both have a private `dirty`).
+    // The class's own field for the field `tp` the compiler provides to implementors of trait `t`.
     private fun addTraitField(c: ClassSym, t: ClassSym, tp: PropSym) {
         val key = tp.decl!!.getter!!.name.substring(4)
         val keySym = SymbolTable.intern(key)
         val other = c.propsByName[keySym]
         if (other != null) {
-            val ft = other.fromTrait
-            if (ft != null) checker.error(c.decl.loc, "class '${c.prettyName()}' inherits more than one property " +
-                "'${tp.name}' (from '${ft.prettyName()}' and '${t.prettyName()}'); a public field of a trait needs " +
-                "a name no other trait uses")
-            else checker.error(other.loc, "property '${tp.name}' of class '${c.prettyName()}' conflicts with the " +
-                "field of trait '${t.prettyName()}'")
+            checker.error(other.loc, "property '${tp.name}' of class '${c.prettyName()}' conflicts with the " +
+                "one of '${t.prettyName()}'")
             return
         }
         val p = PropSym(key, tp.type, tp.isVal, tp.visibility, tp.loc, c, c.props.size(), tp.decl)

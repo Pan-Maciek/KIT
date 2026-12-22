@@ -92,12 +92,13 @@ private struct CtxView(using val log: CtxLog, val id: Int) {
 }
 
 private trait CtxHasLog {
-    protected using val log: CtxLog = CtxLog()
+    using val log: CtxLog
 
     fun go() { note("trait property") }
 }
 
 private class CtxWithLog : CtxHasLog {
+    val log: CtxLog = CtxLog()
     fun count(): Int = log.lines.size()
 }
 

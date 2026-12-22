@@ -332,8 +332,6 @@ private class FmtAstDump {
             atom(s.name)
             types(s.typeArgs)
             atom(s.delegate ?: "")
-            atom(stringOf(s.hasCtorCall))
-            exprs(s.ctorArgs)
         }
         count(c.enumEntries.size())
         for (e in c.enumEntries) {
@@ -567,7 +565,7 @@ fun tooling_fmt_syntax_and_rewrites() {
                 out,
                 arrayOf(
                     "error object A", "object Bare\n",
-                    "private object Config : Named(\"x\") {\n    val a = 1\n",
+                    "private object Config : Named {\n    val a = 1\n",
                     "error class B(val n: Int)", "error set S = { A, B }",
                     "type Pair = (x: Int, y: String)?", "type Callback = ((Int) -> Int)?",
                     "fun fail(): S!Int", "fun infer(): !Int", "fun union(): { A, B }!Int",
@@ -703,16 +701,6 @@ fun packedFormatterRoundTrip() {
     assertThat(formatted).contains("@LittleEndian\npacked struct Word(@BitOffset(1) var bit: Boolean) : Byte")
     assertThat(formatted).contains("Header(raw = 2)")
     assertThat(formatText("packed.kit", formatted, Diagnostics())!!).isEqualTo(formatted)
-}
-
-@Test
-fun traitFieldParameterRoundTrip() {
-    val input = "trait T(val x: Int)\nclass C : T(7) {\n    fun get(): Int = x\n}\n"
-    val diags = Diagnostics()
-    val formatted = formatText("trait.kit", input, diags)!!
-    assertFalse(diags.hasErrors(), diags.formatAll())
-    assertThat(formatted).contains("trait T(val x: Int)")
-    assertThat(formatText("trait.kit", formatted, Diagnostics())!!).isEqualTo(formatted)
 }
 
 @Test

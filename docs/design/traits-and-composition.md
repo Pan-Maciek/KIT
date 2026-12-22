@@ -11,68 +11,43 @@ Related: [inline-fields.md](inline-fields.md) (`private inline val`, which owns 
 Classic class inheritance (`open class`, `abstract class`, `sealed class`, `super` chains, class vtables) is gone,
 and `interface` is renamed to **`trait`** (and `sealed trait`). Every `class` is concrete and `final`.
 
-`trait` (as in Rust and Scala) fits the model better than an interface does. A Kit trait has properties, encapsulated
-state, trait parameters, `protected` hooks, `final` helpers and `sealed` closed hierarchies. The language keeps one
+`trait` (as in Rust and Scala) fits the model better than an interface does. A Kit trait has abstract and computed
+properties, `protected` hooks, `final` helpers and `sealed` closed hierarchies, and no state. The language keeps one
 abstraction keyword.
 
-Polymorphism, shared state and flat composition come from four orthogonal tools:
+Polymorphism, shared behavior and flat composition come from four orthogonal tools:
 
 | Mechanism | Role | Semantics |
 |---|---|---|
-| **`trait` / `sealed trait`** | Subtyping, polymorphism, properties (computed or stored), `private`/`protected` state, trait parameters, `protected` hooks, default and `final` methods | Trait-style inheritance with uniform-offset fields and O(1) selector-colored dispatch |
+| **`trait` / `sealed trait`** | Subtyping, polymorphism, abstract and computed properties, `protected` hooks, default and `final` methods | Stateless traits with O(1) selector-colored dispatch |
 | **`by` delegation** (traits and properties) | Explicit forwarding (`: HttpClient by inner`) and property delegates (`val x by Lazy { ... }`) | Compiler desugaring; `final fun` helpers dispatch on the wrapper; `struct` property delegates are flat inline |
 | **`private inline val`** ([inline-fields.md](inline-fields.md)) | Flat owned array storage (`String`, `Matrix`, fixed buffers) | Strictly private to the class; no heap indirection; no method promotion |
 | **Constructor functions and object literals** ([construction.md](construction.md)) | Construction style; `class P(val x: Int)` is sugar when simple | No `super(...)` or base-part chains |
 
 ---
 
-## 2. Stateful traits
+## 2. Traits
 
 - Classes can implement any number of traits. Traits can extend traits (`trait IoException : Exception`).
 - `sealed trait` restricts direct implementors to the defining module, which keeps `when (e) { is ... }` exhaustive.
-- **Structs cannot implement a trait yet** (sema rejects it). A trait with stored fields could not be implemented by a
-  struct in any case, because a struct's fields are its constructor parameters.
+- **Structs cannot implement a trait yet** (sema rejects it).
 
-### Trait properties
+### A trait has no state
 
-| Declaration on `trait T` | Meaning | Satisfied by | Backing field? |
-|---|---|---|---|
-| `val x: U` / `var x: U` *(no default)* | Abstract property (getter, or getter and setter) | Stored field **or** computed `get()` / `set(v)` | **No** |
-| `val x: U get() = expr` | Default computed property | Inherited, or overridden by `get()` or a stored field | **No** |
-| `var x: U = expr` / `val x: U = expr` | Default-initialized stored field | Synthesized on implementors; may be overridden in a literal | **Yes** |
-| `lateinit var x: U` | Stored field set after construction (e.g. `Expr.type`) | Synthesized on implementors | **Yes** |
-| `private` / `protected` `val`/`var x: U = expr` | Encapsulated state (e.g. `closed`, `fd`) | Synthesized, scoped to `T` (no collisions across traits) | **Yes** |
+A trait declares what its implementors provide; each class stores its own fields. Parameters (`trait T(p: Int)`,
+`: T(1)`), field initializers, `lateinit` and `by` are compile errors in a trait.
 
-### Trait parameters
+| Declaration on `trait T` | Meaning | Satisfied by |
+|---|---|---|
+| `val x: U` / `var x: U` | Abstract property (getter, or getter and setter) | Stored field **or** computed `get()` / `set(v)` |
+| `val x: U get() = expr` | Default computed property | Inherited, or overridden by `get()` or a stored field |
 
-A stateful trait may take parameters to initialize its private fields:
+Stored trait fields and trait parameters were removed: they made construction of a class depend on every trait it
+implements (initialization order, arguments in object literals, field collisions), and each node or object that
+shared them could not choose its own layout.
 
-```kotlin
-trait Resource(path: String) {
-    private val fd: Int = openFile(path)     // pure init from parameters only (no `this`)
-    fun read(): UByte = rtRead(fd)
-    fun close() { rtClose(fd) }
-}
-
-// Compact class syntax
-class ConfigFile(val path: String) : Resource(path)
-
-// Constructor-function syntax
-class ConfigFile : Resource {
-    val name: String
-    constructor fun new(name: String, path: String): ConfigFile =
-        ConfigFile { Resource(path), name }
-}
-```
-
-Rules:
-- **No half-built `this`:** field initializers see the trait's parameters and its earlier fields, never `this` or a
-  member.
-- **Parameterized traits are initialized only through their parameters:** their fields cannot be set in an object
-  literal, and each parameterized trait of a class is given exactly once.
-- **No diamond ambiguity:** a sub-trait (`trait ManagedResource : Resource`) does not pass arguments to `Resource`.
-  Only the concrete class supplies `Resource(path)`, so initialization runs exactly once.
-- **Delegators skip it:** a class delegating `: Resource by inner` does not supply `Resource(path)` or allocate `fd`.
+The one exception is `Exception`: it declares `var cause: Exception?` and `var stackTrace: String`, and the compiler
+stores them in every class that implements it (`null` and `""` at construction).
 
 ### Trait methods
 
@@ -82,55 +57,49 @@ Rules:
   `by` wrappers). Their overridable calls dispatch dynamically.
 - **`protected` hooks** (`protected fun load(key: K): V`) are implemented by classes and callable inside the trait's
   own methods, but not by external callers. This gives the Template Method pattern without an open class.
-- **Validation is in the initializers.** A field initializer may validate its parameters by calling a top-level
-  function that uses `require`.
+- **Validation belongs to the class.** It runs in the class's field initializers or `constructor fun`.
 
 ### Examples
 
 ```kotlin
-// 1. Pure value semantics: no stored field required
+// 1. Abstract and computed properties
 trait Sized {
     val size: Int
     val isEmpty: Boolean get() = size == 0
 }
 
-// 2. Stateful trait with private field and protected hook (Template Method)
+// 2. A protected hook (Template Method); the class stores the flag
 trait Closeable {
-    private var closed: Boolean = false    // scoped to Closeable; invisible outside
+    var closed: Boolean
 
-    fun isClosed(): Boolean = closed
     fun close() {
         if (closed) return
         closed = true
         onClose()
     }
     protected fun onClose()
-    protected fun checkOpen() {
-        if (closed) throw IllegalStateException("already closed")
-    }
 }
 
 class Socket(val fd: Int) : Closeable {
-    fun read(): UByte { checkOpen(); ... }
-    protected fun onClose() { rtClose(fd) }
+    var closed: Boolean = false
+    override protected fun onClose() { rtClose(fd) }
 }
 
-// 3. Closed hierarchy with shared fields and lateinit (like compiler/syntax/Ast.kit)
+// 3. Closed hierarchy with shared properties (like compiler/syntax/Ast.kit)
 sealed trait Expr {
     val loc: SourceLoc
-    lateinit var type: SemType
-    var mutates: Boolean = false
     fun render(): String
 }
 
 class IntLit(val loc: SourceLoc, val value: Long) : Expr {
-    fun render(): String = stringOf(value)
+    override fun render(): String = stringOf(value)
 }
 
 // 4. Exception hierarchy (std/kit/core/Exception.kit)
 trait Exception {
     val message: String
-    var stackTrace: String = ""
+    var cause: Exception?         // stored by the compiler
+    var stackTrace: String        // stored by the compiler
 
     fun toString(): String =
         if (message.isEmpty()) typeName(this) else "${typeName(this)}: $message"
@@ -187,8 +156,7 @@ Rules:
 - **Explicit and scoped:** only the public members of the named traits are forwarded.
 - **`final fun` helpers** of the trait run with `this` = the wrapper, so their internal calls reach the wrapper's
   overrides. Overridable methods forward to `this.<field>.<method>(...)`.
-- **Stateful traits:** `C : T by inner` does not synthesize `T`'s private or defaulted fields and does not pass `T(...)`
-  parameters. All public calls forward to `inner`, which owns `T`'s state.
+- **Properties:** `C : T by inner` forwards `T`'s abstract properties to `inner`, which stores them.
 - **Collisions:** a member reached through two different delegates (or through a delegate and another trait) must be
   overridden explicitly.
 - **Pure compiler desugaring:** the delegate can be a heap reference or a `struct` field.
@@ -242,15 +210,12 @@ Owned array storage is `private inline val`, documented in [inline-fields.md](in
 
 Two closed-world techniques keep trait calls cheap.
 
-### A. Uniform-offset trait fields
+### A. Uniform-offset accessors
 
-- **Layout:** when a class implements field-bearing traits, `TypeTable` places the stored fields of its first
-  field-bearing trait first, refs first, so the trait's fields sit at the same offsets in every implementor.
-- **Uniform slot:** a trait slot is uniform when every loaded implementor backs it with a getter or setter over
-  one field of a primitive or non-generic reference type, at one offset. The JIT then compiles the call as a plain
-  `field.load` or `field.store`, with no receiver guess. `KIT_UNIFORM=0` turns this off.
-- **Fallback:** a computed property, a `by` forwarder, a default accessor, or a trait field not placed first leaves the
-  slot to the colored dispatch below.
+A trait slot is uniform when every loaded implementor backs it with a getter or setter over one field of a primitive
+or non-generic reference type, at one offset. The JIT then compiles the call as a plain `field.load` or
+`field.store`, with no receiver guess. `KIT_UNIFORM=0` turns this off. A computed property, a `by` forwarder, a
+default accessor, or fields at different offsets leave the slot to the colored dispatch below.
 
 ### B. O(1) trait dispatch (selector coloring)
 
@@ -279,9 +244,6 @@ Two closed-world techniques keep trait calls cheap.
 1. **`override` on trait implementations.** Sema already requires `override` when a function hides a trait member.
    Open: may a compact primary-constructor parameter that implements a trait property omit it
    (`class IntLit(val loc: SourceLoc, val value: Long) : Expr`)?
-2. **Stateful traits on structs.** Structs cannot implement traits yet. Should a struct implement a pure trait
-   (abstract and computed properties, default methods)? Should a trait with defaulted or `private` stored fields be
-   implementable by a struct, with those fields synthesized as constructor parameters?
-3. **Diamond conflicts.** When `class C : T1, T2` and both define a default `foo()` (or conflicting property types or
-   defaults for a public property `x`), `C` must resolve the conflict explicitly, as in Kotlin, Java and C#. `private`
-   fields of `T1` and `T2` are scoped to their traits and never collide.
+2. **Traits on structs.** Structs cannot implement traits yet.
+3. **Diamond conflicts.** When `class C : T1, T2` and both define a default `foo()` (or conflicting property types),
+   `C` must resolve the conflict explicitly, as in Kotlin, Java and C#.

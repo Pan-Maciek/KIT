@@ -907,13 +907,13 @@ run_match("check gcd_c.kimg" 0 ": ok\n$"
 # 7. stack traces name a project's files from their module's directory, wherever the project lies
 file(WRITE ${WORK}/trace/lib/kit.toml "[module]\nname = \"lib\"\nkind = \"library\"\n")
 file(WRITE ${WORK}/trace/lib/src/Shape.kit
-  "package shapes\nfun boom(): Int = 1 / 0\ntrait Shape {\n  val area: Int = boom() + 0\n}\n")
+  "package shapes\nfun boom(): Int = 1 / 0\ntrait Shape {\n  val area: Int get() = boom() + 0\n}\n")
 file(WRITE ${WORK}/trace/app/kit.toml
   "[module]\nname = \"trace-app\"\nkind = \"app\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n")
 file(WRITE ${WORK}/trace/app/src/Main.kit
   "import shapes.*\nclass Square : Shape\nfun main() {\n  println(Square().area)\n}\n")
 set(TRACE "  at [lib]shapes.boom (src/Shape.kit:2:21)
-  at [trace-app]Square::init (src/Shape.kit:4:19)
+  at [lib]shapes.Shape::get$area (src/Shape.kit:4:25)
   at [trace-app]main (src/Main.kit:4:11)
 ")
 execute_process(COMMAND ${KIT_SELF} run ${WORK}/trace/app

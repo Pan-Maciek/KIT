@@ -23,51 +23,25 @@ fun traitsErrors() {
         "cannot access 'hook': it is protected in 'T'"
     )
     assertRejects(
-        "trait T { private var x: Int = 1 }\nclass C : T\n" +
+        "trait T { private val x: Int get() = 1 }\nclass C : T\n" +
             "fun main(): Int { val t: T = C()\n return t.x }\n",
         "cannot access 'x': it is private in 'T'"
     )
     assertRejects(
-        "trait T { protected var x: Int = 1 }\nclass C : T\n" +
+        "trait T { protected val x: Int get() = 1 }\nclass C : T\n" +
             "fun main(): Int { val c = C()\n return c.x }\n",
         "cannot access 'x': it is protected in 'T'"
     )
+    // A trait has no state.
+    assertRejects("trait T(p: Int)\nfun main(): Int = 0\n", "a trait cannot take parameters")
+    assertRejects("trait T\nclass C : T(1)\nfun main(): Int = 0\n", "a supertype takes no arguments")
+    assertRejects("trait T { var x: Int = 1 }\nfun main(): Int = 0\n", "a trait cannot store 'x'")
+    assertRejects("trait T { private var x = 1 }\nfun main(): Int = 0\n", "a trait cannot store 'x'")
+    assertRejects("trait T { lateinit var x: String }\nfun main(): Int = 0\n", "a trait cannot store 'x'")
+    assertRejects("trait G<T> { var x: T? = null }\nfun main(): Int = 0\n", "a trait cannot store 'x'")
     assertRejects(
-        "trait R(p: Int) { val q: Int = p }\ntrait M : R(1)\nfun main(): Int = 0\n",
-        "trait 'M' cannot pass arguments to trait 'R'"
-    )
-    assertRejects(
-        "trait R(p: Int) { val q: Int = p }\nclass C : R\nfun main(): Int = 0\n",
-        "class 'C' must pass the parameters of trait 'R'"
-    )
-    assertRejects(
-        "trait R(p: Int) { val q: Int = p }\ntrait M : R\nclass C : M\nfun main(): Int = 0\n",
-        "class 'C' must pass the parameters of trait 'R'"
-    )
-    assertRejects(
-        "trait R(p: Int) { val q: Int = p + this.z()\n fun z(): Int = 1 }\nclass C : R(1)\nfun main(): Int = 0\n",
-        "'this' cannot be used while 'R' is constructed"
-    )
-    assertRejects(
-        "trait Person(name: String) { val name: String = greet(name)\n fun greet(name: String): String }\n" +
-            "fun main(): Int = 0\n",
-        "'greet' is a member of 'Person' and cannot be used while it is constructed"
-    )
-    assertRejects(
-        "trait R(p: Int) { val q: Int = p }\nclass C : R(1, 2)\nfun main(): Int = 0\n",
-        "too many arguments for 'R'"
-    )
-    assertRejects(
-        "trait A { var x: Int = 1 }\ntrait B { var x: Int = 2 }\nclass C : A, B\nfun main(): Int = 0\n",
-        "inherits more than one property 'x'"
-    )
-    assertRejects(
-        "trait T { var x: Int = 1 }\nstruct P(val a: Int) : T\nfun main(): Int = 0\n",
-        "struct 'P' cannot implement trait 'T'"
-    )
-    assertRejects(
-        "trait G<T> { var x: Int = 1 }\nfun main(): Int = 0\n",
-        "a generic trait cannot declare stored fields"
+        "trait T { fun f(): Int = 1 }\nstruct P(val a: Int) : T\nfun main(): Int = 0\n",
+        "a struct cannot implement a trait yet"
     )
     assertRejects(
         "trait T { var x: Int }\nclass C(val x: Int) : T\nfun main(): Int = 0\n",

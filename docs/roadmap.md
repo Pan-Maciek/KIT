@@ -16,7 +16,7 @@ multi-month / architectural.
   bootstrap; `kit.toml` projects, `.klib` bundles, `std` as a module, modules M1–M5 and structured
   linking L1–L4, link-time DCE of functions/globals/trait methods, `@Test` runner
   ([modules.md](design/modules.md)).
-- **Objects & traits:** final classes, stateful `trait`/`sealed trait` with uniform-offset fields
+- **Objects & traits:** final classes, stateless `trait`/`sealed trait`
   and selector-colored O(1) dispatch, `by` delegation, `constructor fun` + object literals with the
   no-`this` construction rule, `object` declarations and immortal enums (O1 + O2), inline fields
   Phase 1 including inline `String`, compact 8-byte header with weak identity

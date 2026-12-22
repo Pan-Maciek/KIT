@@ -9,8 +9,8 @@ they need in `AnalysisCollector`. The node shapes below are illustrative.
 
 The checker annotates the parser's AST and lowering reads the annotated nodes. So `Expr` carries eight mutable
 fields, and many subclasses add nullable `sym`, `target`, `opCall` or `*Temp` fields that are valid only after
-checking. The checker has to reset some of them when it checks a node, and lowering writes some too. Removing
-stored trait fields ([traits-and-composition.md](traits-and-composition.md)) would force this shared state to move.
+checking. The checker has to reset some of them when it checks a node, and lowering writes some too. Traits hold no state
+([traits-and-composition.md](traits-and-composition.md)), so this shared state needs a home.
 
 ## Design
 
@@ -73,7 +73,7 @@ Each step keeps the fixed point and the tests passing.
 What building during checking has to respect:
 
 - A node may only be built once everything it takes is checked. A constructor literal takes the initializers of the
-  trait fields it leaves out, which are therefore checked before it.
+  fields it leaves out, which are therefore checked before it.
 - A node is stored without the conversion (`unboxed`, `adaptFrom`) that the expression's parent asks for later; the
   wrapper goes on when the parent takes the node. A conversion never changes an expression's children.
 - Region inference runs after every body is checked, and decides which constructions allocate in an arena and which
@@ -81,9 +81,9 @@ What building during checking has to respect:
 - A few checks change the type of an already checked name (`is` and `as` take back a struct smart cast, a type name
   used as a receiver). Each must drop the stored node.
 
-`Expr`, `IrInstr` and `SemType` no longer store fields: each implementor holds one object (`ExprInfo`, `InstrInfo`,
+`Expr`, `IrInstr` and `SemType` store no fields: each implementor holds one object (`ExprInfo`, `InstrInfo`,
 `TypeCache`) that the trait's properties forward to. `ExprInfo` shrinks as step 5 removes annotations. The compiler stores
-`Exception`'s `cause` and `stackTrace`, so no trait outside the tests declares a stored field.
+`Exception`'s `cause` and `stackTrace`, and no other trait brings a field.
 
 ## Open questions
 

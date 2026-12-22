@@ -69,17 +69,13 @@ class PropSym(
     val decl: PropertyDecl?
 ) {
     // A property of a trait, or a computed one of a class: it is not stored. Reads and writes call these accessors
-    // (the slots `get$x` and `set$x` of a trait; a trait's stored field has them too, and each class that
-    // implements the trait stores it and implements the slots).
+    // (the slots `get$x` and `set$x` of a trait).
     var getter: FunSym? = null
     var setter: FunSym? = null
-    // A field a trait declares, stored by each class that implements it (that class's own PropSym, whose `decl` is
-    // the trait's).
-    var isTraitField = false
     // The initial value of a field the compiler provides (`Exception.cause`, `stackTrace`), which declares none.
     var providedInit: Expr? = null
     var isProvider = false  // `using val`
-    // On a class's own copy of a trait's field: the trait.
+    // On a class's own copy of a field the compiler provides (`Exception.cause`): the trait.
     var fromTrait: ClassSym? = null
     fun isAccessor(): Boolean = getter != null
     var packedDefaultState = CheckState.Pending
@@ -309,10 +305,6 @@ class ClassSym(
     val ctorFunsByName = HashMap<Symbol, ArrayList<FunSym>>()
     // The initializers of the fields of a class, trait, enum or object are checked together (in `checkDefaults`).
     var defaultsState: CheckState = CheckState.Pending
-    // A trait: its parameters, which its field initializers see as plain values.
-    val traitParams = ArrayList<VarSym>()
-    // A class: the arguments it passes to the traits that take parameters (`: Resource(path)`).
-    val traitArgs = HashMap<ClassSym, ArrayList<Expr>>()
     // A class: the traits it delegates (`: Reader by r`), as written; `delegatedVia` has, for each trait it forwards (those
     // and the traits they extend), the distinct fields it is reached through. The class stores none of these traits' fields
     // and passes none of their arguments: the delegate owns that state.

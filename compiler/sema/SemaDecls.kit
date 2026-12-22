@@ -508,31 +508,6 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         }
     }
 
-    // A trait's parameters. With its field initializers they are a function of the arguments the class passes: the
-    // fields' initial values, which the class computes before its object exists.
-    private fun declareTraitParts(c: ClassSym) {
-        val decl = c.decl
-        val generic = !decl.typeParams.isEmpty()
-        val pnames = HashSet<String>()
-        for (param in decl.params) {
-            var t = checker.typeRes.resolveType(param.typeNode)
-            if (t.isUnit() || t.isNothing()) {
-                checker.error(param.typeNode.loc, "parameters of type ${t.name()} are not supported")
-                t = tc.errorT
-            }
-            if (!pnames.add(param.name)) checker.error(param.loc, "conflicting declarations: parameter " +
-                "'${param.name}' is already declared")
-            c.traitParams.add(checker.newVar(param.name, t, true, param.loc))
-        }
-        var fields = false
-        for (m in decl.members) {
-            if (m is PropertyMember && m.prop.init != null) fields = true
-        }
-        if (generic && (fields || !decl.params.isEmpty())) {
-            checker.error(decl.loc, "a generic trait cannot have parameters or field initializers yet")
-        }
-    }
-
     // Every exception stores its `cause` and `stackTrace`, though `Exception` declares them without a value: a trait
     // has no state, so the compiler provides these two.
     private fun exceptionFieldInit(pd: PropertyDecl): Expr? = when (pd.name) {
@@ -561,7 +536,6 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
             if (width == 0 && !t.isError()) checker.error(backing.loc,
                 "a packed struct backing must be an unsigned integer of 8, 16, 32 or 64 bits")
         }
-        if (c.isInterface && !inst) declareTraitParts(c)
         if (!c.isInterface) {
             // A class or struct with `constructor fun`s has no primary constructor (an enum's are an error).
             var ctor: FunSym? = null
@@ -650,12 +624,6 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
                 ps.isProvider = pd.isUsing
                 if (pd.isUsing && pd.typeNode == null) checker.error(pd.loc, "a 'using' property needs a type")
                 if (c === prog.exceptionClass && pd.init == null) ps.providedInit = exceptionFieldInit(pd)
-                val storedHere = pd.init != null || ps.providedInit != null || pd.isLateinit
-                if (c.isInterface && storedHere) {
-                    ps.isTraitField = true
-                    if (!decl.typeParams.isEmpty() && !inst) checker.error(pd.loc, "a generic trait cannot declare stored " +
-                        "fields yet ('${pd.name}'): put the field in the classes that implement it")
-                }
                 if (pd.isInline) checkInlineClass(c, pd)
                 if (pd.isLiteralField && !decl.hasConstructorFuns) {
                     checker.error(pd.loc, "property '${pd.name}' must be initialized")

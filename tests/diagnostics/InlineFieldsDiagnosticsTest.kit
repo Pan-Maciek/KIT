@@ -71,7 +71,7 @@ fun inlineArrayDiagnostics() {
     )
     // A class with an inline array is final: nothing can extend any class.
     assertRejects(
-        inlineClass("class A(n: Int) { private inline val a = Array<Int>(n) }\nclass B(n: Int) : A(n)"),
+        inlineClass("class A(n: Int) { private inline val a = Array<Int>(n) }\nclass B(n: Int) : A"),
         "cannot inherit from class 'A'; classes are final"
     )
 }

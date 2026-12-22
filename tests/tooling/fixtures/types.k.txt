@@ -1,6 +1,6 @@
 error object A
 object Bare
-private object Config:Named("x"){val a=1
+private object Config:Named{val a=1
 val b=use(a)
 fun f()=a}
 error class B(val n:Int)

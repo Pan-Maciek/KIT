@@ -70,7 +70,7 @@ tradeoffs from all of them.
    interior GC pointers, and an inline `String` are stronger than the stable value model in most
    targets. C#, Swift, Rust, Mojo, and Zig validate pieces of this direction; none has the same
    combination with a moving GC and reified generics.
-5. **Final classes, stateful traits, delegation, and no partly-built object.** The language
+5. **Final classes, stateless traits, delegation, and no partly-built object.** The language
    removes class inheritance, `init` blocks, and `this` in initializers without giving up
    polymorphism, shared state, or ergonomic construction. Kotlin/Scala/Swift/C# all show the
    complexity cost of inheritance-plus-interface hierarchies; Kit's model is smaller and more
@@ -176,8 +176,8 @@ This section records the baseline used for comparison.
   is exact recursively and unboxed for primitives, structs, and unbounded `T?`. `String` is
   immutable UTF-8 with byte length.
 - **Classes, traits, objects, enums, structs.** Classes are final; no class inheritance,
-  `init` blocks, or `this` during initialization. Polymorphism and shared state come from
-  stateful `trait`/`sealed trait` (including parameters, private fields, protected hooks,
+  `init` blocks, or `this` during initialization. Polymorphism and shared behavior come from
+  stateless `trait`/`sealed trait` (abstract and computed properties, protected hooks,
   defaults, `final` methods) and `by` delegation. Objects and enum entries are immortal
   singletons with lazy initialization. Structs are copy-semantics values with sequential or
   explicit layouts; packed structs store bitfields; `ref var` binds stored struct places;
@@ -241,7 +241,7 @@ This section records the baseline used for comparison.
 - **Generics and traits.** Each closed instantiation gets exact metadata/MethodTables and a
   quickened `FnBody`; generic code sharing compares compiled bytes and keeps per-body data in
   pools; generic virtual methods use per-MethodTable tables. Trait dispatch is selector-colored
-  where possible with an `itables` fallback and uniform-offset trait field access.
+  where possible with an `itables` fallback and uniform-offset trait accessors.
 - **Objects, values, and GC.** Eight-byte header (`mt_off`, flags/age), weak identity, no
   identity hash or monitors/finalizers. GC v2 is precise, moving, generational, parallel
   **stop-the-world**: parallel copying young generation + card table + mark-compact full
@@ -271,7 +271,7 @@ This section records the baseline used for comparison.
 
 | Language | Execution and memory | Concurrency | Type/data-model signature | Main Kit relevance |
 |---|---|---|---|---|
-| **Kit** | Closed-world `.kimg`; tiered x86-64 JIT, no interpreter, precompiled T0; GC v2 generational parallel STW | None shipped; N:1 green threads then M:N planned | Reified invariant generics, exact runtime nullability, `E!T` + exceptions, final classes/stateful traits, structs/packed widths/byrefs | Baseline |
+| **Kit** | Closed-world `.kimg`; tiered x86-64 JIT, no interpreter, precompiled T0; GC v2 generational parallel STW | None shipped; N:1 green threads then M:N planned | Reified invariant generics, exact runtime nullability, `E!T` + exceptions, final classes/stateless traits, structs/packed widths/byrefs | Baseline |
 | **Kotlin 2.5** | JVM bytecode + HotSpot JIT/GC; Android ART; Kotlin/Native LLVM + tracing GC; JS/Wasm | `suspend` coroutines as state machines; platform dispatchers | JVM erasure + inline reified, declaration/use-site variance, compile-time null safety, sealed types, value classes (some experimental) | Surface ergonomics, platform fragmentation warning, structured concurrency |
 | **Rust 1.100** | LLVM AOT, no GC; ownership/borrowing; optional Cranelift backend; Cargo | 1:1 OS threads; library executors for lazy futures | Traits + monomorphization + `dyn`, enums/match, `Result`/panic, `unsafe`, const eval, macros | Safe-systems ceiling; ownership/async/macro complexity caution |
 | **C# 15 / .NET 11 (STS)** | CoreCLR tiered JIT, dynamic PGO, OSR, GC generations/regions; NativeAOT; Mono/WASM | 1:1 threads + pool/Task/ValueTask; runtime async promoted in .NET 11 | Reified generics (value specialization), variance, warning-only NRT, structs/ref structs/spans, C# 15 unions, LINQ/reflection | Closest runtime/object-model analogue; spans/GC/union/AOT lessons |
@@ -504,7 +504,7 @@ other languages only partially cover:
 | Exact runtime nullability + smart casts + inline optionals | Kotlin/C# compile-time flow; Swift `Optional` enum; F# option/NRT | Kit checks nullability at every depth in the runtime type, not only in warnings/annotations, and unboxes `Int?`/struct/`T?`. |
 | Reified generics with checking once and runtime sharing/specialization | CLR reified value specialization; Swift witness tables; Kotlin inline reified; Go shapes; Rust monomorphization | Exact runtime type identity and generic trait dispatch without cloning bodies per instantiation, while preserving JIT specialization when measurements justify it. |
 | Layout-first values, packed widths, byrefs, inline `String` | C# structs/ref structs/spans; Swift value types; Rust layout/unsafe; Mojo structs/SIMD; Zig packed layouts | First-class bit-width integers, explicit/bitfield layout, checked byte views, GC-safe byrefs, and an inline UTF-8 string object; tied to one reified value model. |
-| Final classes + stateful traits + `by` delegation + no `this` in construction | Rust/Scala traits; Swift protocols; Kotlin delegation; C# interfaces | Removes class inheritance and half-built objects while keeping state, defaults, encapsulation, and composition. |
+| Final classes + stateless traits + `by` delegation + no `this` in construction | Rust/Scala traits; Swift protocols; Kotlin delegation; C# interfaces | Removes class inheritance and half-built objects while keeping defaults, encapsulation, and composition. |
 | Closed-world tiered JIT, no interpreter, precompiled T0, standalone executable | Java HotSpot; .NET CoreCLR/ART; Swift/Rust AOT; Go/Zig AOT | Keeps whole-program knowledge, exact metadata, lazy loading inside a fixed graph, and profile-driven optimization without a VM/classloader/interpreter stack. |
 | Compact object model + immortal objects/enums | Java compact headers; Go/C++/Swift value layouts; C# headers | 8-byte header, weak identity, no identity hash/monitors/finalizers, inline arrays/strings, and load-time immortal singletons. |
 | Unified compiler/tools self-hosted in Kit (runtime/JIT still C++) | Go, Rust, Zig self-hosted compilers; JVM/.NET ecosystems | Compiler, formatter, LSP, docs, query/refactor, and tests ship in one `kit` binary with a fixed-point bootstrap; native runtime/JIT remain C++23/asmjit, with a Kit JIT a long-term design track. |
@@ -666,7 +666,7 @@ These are the choices that make Kit worth comparing in the first place:
 - Reified generics checked once, with runtime sharing and measured JIT specialization.
 - Separate typed error values and unchecked zero-happy-path exceptions (with `rdx` design).
 - Layout-first structs, packed widths, explicit layout, byrefs, inline fields/String.
-- Final classes + stateful traits + delegation + no partly-built `this`.
+- Final classes + stateless traits + delegation + no partly-built `this`.
 - Closed-world images, no interpreter, tiered JIT, standalone executables.
 - Explicit imports, no prelude, one unified compiler/tools binary (runtime/JIT still C++).
 - Invariant generics, no user macros/annotations beyond built-ins, no open-world reflection.

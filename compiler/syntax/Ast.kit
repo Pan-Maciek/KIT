@@ -467,16 +467,6 @@ enum class InlineInit {
     CopyConcat   // `ImmutableArray<T>.copyConcat(a, b)`
 }
 
-// `Named(raw)` in an object literal: the arguments of a trait that takes parameters. The checker gives `trait`.
-class TraitArgsInit(
-    val name: String,
-    val loc: SourceLoc,
-    val typeArgs: ArrayList<TypeNode>,
-    val args: ArrayList<Expr>
-) {
-    var trait: ClassSym? = null
-}
-
 // `Person { name = n, age }`: allocates `Person` and stores every field at once. Only written in a
 // `constructor fun` of the same class or struct (docs/design/construction.md). A primary constructor is the
 // same literal, made by the checker.
@@ -489,8 +479,6 @@ class ObjectLitExpr(
     val exprInfo: ExprInfo = ExprInfo()
     // The class (or struct) it makes: an instance for a generic one.
     var cls: ClassSym? = null
-    // The arguments of the traits that take parameters (`Person { Named(raw), age = 3 }`), in the order written.
-    val traits = ArrayList<TraitArgsInit>()
     var lbrace: SourceLoc = Span.empty()
     var rbrace: SourceLoc = Span.empty()
     // The fields not written that run an initializer (their own, then those of the traits), in the order the
@@ -804,8 +792,6 @@ class PropertyDecl(
     // and `setValue(v)`, and added the field `$x$delegate` (the one with `isDelegateField`) holding the delegate.
     var isDelegated = false
     var isDelegateField = false
-    // Made by the parser, not written (the field a trait's `val`/`var` parameter desugars to).
-    var isSynthetic = false
     // A stored field with no initializer (and not `lateinit`): an object literal has to supply it.
     var isLiteralField = false
     // `@FieldOffset(n)` on a struct's body field (the checker sees it as a constructor parameter, `CtorParam.offset`).
@@ -842,9 +828,7 @@ class NumericEnumDecl(val kind: EnumKind, val backing: TypeNode?, val entries: A
 class SuperTypeEntry(
     val name: String,
     val loc: SourceLoc,
-    val typeArgs: ArrayList<TypeNode>,
-    val hasCtorCall: Boolean,
-    val ctorArgs: ArrayList<Expr>
+    val typeArgs: ArrayList<TypeNode>
 ) {
     // `: Trait by field`: the class forwards the trait's members to its `val` field of that name.
     var delegate: String? = null

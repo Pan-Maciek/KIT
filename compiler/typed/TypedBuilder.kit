@@ -327,10 +327,6 @@ private fun typedLambda(e: LambdaExpr): TLambda {
 // with.
 private fun typedLit(e: ObjectLitExpr, args: ArrayList<Expr>): TObjectLit {
     val values = ArrayList<TLitValue>()
-    for (ti in e.traits) {
-        val t = ti.trait!!
-        for (k in 0..<ti.args.size()) values.add(TLitValue(typedOf(ti.args[k]), null, t.traitParams[k]))
-    }
     var inlineAt = 0
     val inlineArgs = ArrayList<TLitArg>()
     val fill = e.inlineField
@@ -348,7 +344,7 @@ private fun typedLit(e: ObjectLitExpr, args: ArrayList<Expr>): TObjectLit {
         values.add(TLitValue(typedOf(e.defaultInits[j]), p, p.decl?.valueSym))
     }
     val inlineProp: PropSym? = if (fill == null) null else fill.prop
-    val initializes = !e.fields.isEmpty() || !e.defaultProps.isEmpty() || !e.traits.isEmpty()
+    val initializes = !e.fields.isEmpty() || !e.defaultProps.isEmpty()
     return TObjectLit(e.loc, e.type, e.cls!!, values, e.inlineKind, inlineProp, inlineAt, inlineArgs, initializes,
         e.mutates)
 }

@@ -149,21 +149,19 @@ and arrays only. An image cannot express a superclass or an override, and the ve
 virtual methods ([VerifyModule.kit](../compiler/verify/VerifyModule.kit)). Hand-written KIR/JIT tests use `interface` +
 `iface`/`implement` + `call.iface`.
 `trait` and `sealed trait` are parsed by `parseTrait` ([ParserClass.kit](../compiler/syntax/ParserClass.kit));
-`protected` is a modifier ([ParserModifiers.kit](../compiler/syntax/ParserModifiers.kit)). A `val`/`var` trait parameter
-(`trait T(val x: Int)`) is desugared by `parseTraitParams` into the plain parameter plus the stored field `val x: T = x`
-(`addTraitParamField`). A property is desugared by
+`protected` is a modifier ([ParserModifiers.kit](../compiler/syntax/ParserModifiers.kit)). A trait has no state:
+`parseTrait` rejects parameters, `parseSupertypes` arguments, and `parseMember` a field initializer or `lateinit`.
+A property is desugared by
 the parser into a `PropertyDecl` plus accessor methods `get$x` and `set$x` (`FunDecl.isAccessor`; those of a private
-or protected trait field are `get$Trait$x`), so abstract and computed properties, default `get()`s, overrides and
+or protected trait property are `get$Trait$x`), so abstract and computed properties, default `get()`s, overrides and
 dispatch are the machinery of methods. The `PropSym` of such a property has a `getter` and `setter`:
 `PlaceLowering.emitFieldLoad` / `emitFieldStore` call them (`call.iface` for a trait's) instead of touching a field.
-A trait has no code of its own to construct it: `Declarations.declareTraitParts` only declares its parameters
-(`ClassSym.traitParams`), and the class that implements it runs the trait's field initializers inline, in its own
-constructor literal (`ConstructorChecker.collectDefaults`; the arguments are `ClassSym.traitArgs` for a primary
-constructor, or `TraitArgsInit` entries of the object literal of a `constructor fun`, checked by
-`checkTraitEntries`; `LowerObjects.planOf` binds each parameter, `LitOp.bind`, to the register of its argument). In [SemaInheritance.kit](../compiler/sema/SemaInheritance.kit) `synthesizeTraitMembers` gives a
-class its own `PropSym` for each stored field of its traits (`fromTrait`) and the generated accessors
-(`FunSym.accessorProp`, lowered by `lowerGeneratedAccessor`, kinds `traitGetter` and `traitSetter`) for a stored
-property that implements a trait's abstract one. `final fun` of a trait has no slot (`emitMethodCall` calls it
+In [SemaInheritance.kit](../compiler/sema/SemaInheritance.kit)
+`synthesizeTraitMembers` gives a class the generated accessors (`FunSym.accessorProp`, lowered by
+`lowerGeneratedAccessor`, kinds `traitGetter` and `traitSetter`) for a stored property that implements a trait's
+abstract one, and its own `PropSym` (`fromTrait`) for `Exception`'s `cause` and `stackTrace`, the only fields a
+trait brings (`PropSym.providedInit`).
+`final fun` of a trait has no slot (`emitMethodCall` calls it
 directly); `protected` is checked by `NameChecker.checkFunAccess` / `checkPropAccess` and `chooseOverload`.
 Run `build/kit_tests front_traits` ([tests/compiler/traits.cpp](../tests/compiler/traits.cpp)).
 
@@ -266,19 +264,18 @@ keyword in [ParserModifiers](../compiler/syntax/ParserModifiers.kit) (`DeclMods.
 as a `PropertyDecl.isLiteralField`, lifts a struct's body fields to `decl.params`, and reports an `init { }` member
 (`ParserCursor.report`; the member is dropped); `Parser.ctorClass` makes
 `C { ... }` an `ObjectLitExpr` inside a constructor function of `C` ([ParserExpr](../compiler/syntax/ParserExpr.kit),
-`parseObjectLit`, whose `Named(raw)` entries are `ObjectLitExpr.traits`), and `Box<Int>.of(..)` a `TypeRefExpr` (`typeArgsThenDotCall` in
+`parseObjectLit`), and `Box<Int>.of(..)` a `TypeRefExpr` (`typeArgsThenDotCall` in
 [ParserLookahead](../compiler/syntax/ParserLookahead.kit)). Declaration:
 [Declarations.declareConstructorFun](../compiler/sema/SemaDecls.kit) fills `ClassSym.ctorFuns` / `ctorFunsByName`
 (such a class has no `ctor`: audit uses of `c.ctor`). Checking:
 [ConstructorChecker](../compiler/sema/SemaConstructors.kit) resolves `Foo(..)`, `Foo.of(..)`, `Box<Int>.of(..)`
 (`resolveClassRef`, `chooseCtorFun`, hooked from `CallChecker.checkCall` and `MemberCallChecker.checkMemberCall`)
-and checks literals, trait arguments, trait defaults and the `inline` field forms (`checkObjectLit`,
-`checkTraitEntries`). A primary constructor is the same literal: `checkCtorBody` calls `buildCtorLiteral`, which
+and checks literals, field defaults and the `inline` field forms (`checkObjectLit`). A primary constructor is the same literal: `checkCtorBody` calls `buildCtorLiteral`, which
 stores it in `FunSym.ctorLit`. Nothing sees `this` while an object is built: `BodyChecker.checkDefaults` types every
-field initializer of a class, trait, enum or object in a `FnState` with `constructing = c` (`checkFieldInit`), whose
+field initializer of a class, enum or object in a `FnState` with `constructing = c` (`checkFieldInit`), whose
 locals are the parameters and the earlier fields (`PropertyDecl.valueSym`); `BodyScopes.memberScope()` is null there, so
 members fall to `ConstructorChecker.rejectMember` (the "cannot be used while it is constructed" errors), as in a
-`constructor fun` body. Lowering: [ObjectLowering](../compiler/lowering/LowerObjects.kit) (`planOf`: trait arguments,
+`constructor fun` body. Lowering: [ObjectLowering](../compiler/lowering/LowerObjects.kit) (`planOf`:
 fields, then the defaults, all evaluated as locals; then `new`/`new.inline`, `field.store`s and the inline fill),
 used by `FnLowerer.lowerCtor` for a primary constructor and by `FnLowerer.initFields` for an immortal class
 ([LowerImmortal](../compiler/lowering/LowerImmortal.kit)), `typedMemberCall` in [TypedBuilder](../compiler/typed/TypedBuilder.kit), `Reachability` in

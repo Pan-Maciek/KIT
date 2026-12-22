@@ -274,7 +274,6 @@ class BodyChecker {
         val locals = ArrayList<VarSym>()
         val ctor = c.ctor
         if (ctor != null) locals.addAll(ctor.params)
-        locals.addAll(c.traitParams)
         for (m in c.decl.members) {
             val pd = (m as? PropertyMember ?: continue).prop
             var prop: PropSym? = null
@@ -311,25 +310,9 @@ class BodyChecker {
         c.defaultsState = CheckState.Done
     }
 
-    // A primary constructor: the arguments to the traits that take parameters, which see its parameters, and then the
-    // field initializers; the constructor is the object literal made of them (`ctorLit`).
+    // A primary constructor runs the field initializers; it is the object literal made of them (`ctorLit`).
     private fun checkCtorBody(fn: FunSym) {
         val c = fn.owner!!
-        for (t in c.allInterfaces) {
-            val targs = c.traitArgs[t] ?: continue
-            val st = FnState.nested(null, scopes.fnState())
-            st.constructing = c
-            val saved = scopes.enter(st)
-            scopes.pushScope()
-            val sc = st.scopes.last()
-            for (p in fn.params) {
-                val psym = SymbolTable.intern(p.name)
-                if (psym !in sc) sc[psym] = p
-            }
-            calls.checkArgsList(c.decl.loc, targs, t.traitParams, t.prettyName(), t.type)
-            scopes.popScope()
-            scopes.leave(saved)
-        }
         checkDefaults(c)
         // (A delegated property without a declared type has the type of its getter: see ensureType.)
         for (p in c.props) if (p.type == null && !hasInferredGetter(p)) p.type = tc.errorT

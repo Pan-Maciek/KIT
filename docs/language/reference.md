@@ -464,13 +464,13 @@ class Counter(val name: String, seed: Int) {    // `val`/`var` = property; plain
 ### Nothing sees a partly built object
 
 There are no `init` blocks (`init { }` is a compile error). A field initializer, like a `constructor fun`
-body, has no `this`: it sees the constructor and trait parameters, the fields declared *before* it (as
+body, has no `this`: it sees the constructor parameters, the fields declared *before* it (as
 plain values) and top-level declarations. It cannot use `this`, the class's methods or computed
 properties (even abstract ones), or a lambda capturing them; reading a later field is an error. The
 diagnostic reads "'greet' is a member of 'Person' and cannot be used while it is constructed".
 
 A primary constructor is sugar for `constructor fun new(params): C = C { field = <initializer>, ... }`:
-parameters, trait arguments and initializers are evaluated in source order (the traits' fields first),
+parameters and initializers are evaluated in source order,
 then the object is allocated and each field stored once. Code that needs `this` after construction
 goes in a `constructor fun` (`val c = C { ... }; register(c); return c`).
 
@@ -501,13 +501,10 @@ val b  = Box<Int>.of(1)                         // generic named constructor (ar
 - `Person { ... }` is an object literal only inside a `constructor fun` of `Person`. Elsewhere it is a
   call with a trailing lambda. Entries are separated by commas or newlines; a trailing comma is allowed;
   `{}` is an empty literal.
-- Entries are `field = value`, the shorthand `field`, and a trait argument `Named(raw)`. The values are
-  evaluated first, in the order written; then the initializers of the fields left out (the traits'
-  first). Only then is the object allocated and every field stored once.
+- Entries are `field = value` and the shorthand `field`. The values are evaluated first, in the order
+  written; then the initializers of the fields left out. Only then is the object allocated and every field stored once.
 - A field with no initializer must be set by every literal. A `lateinit var` or a field with an
   initializer may be left out.
-- Each parameterized trait is given exactly once, as an entry of the literal (not in the supertype
-  list), and its fields are set only through its parameters. Traits without parameters need nothing.
 - A class with `constructor fun`s has no primary constructor, and an enum class cannot have any.
 - A `constructor fun` has no `this`, and the members of its class are not in scope.
 - Generic classes work as `Box(1)`, `Box<Int>(1)`, `Box.of(1)`, `Box<Int>.of(1)` and `Box.of<Int>(1)`.
@@ -590,15 +587,14 @@ are. The order of context parameters does not tell declarations apart.
 
 ## 7. Traits & delegation
 
-`trait` and `sealed trait` are the **only** mechanism for polymorphism and for sharing state or behavior.
+`trait` and `sealed trait` are the **only** mechanism for polymorphism and for sharing behavior.
 Classes, objects and enum classes implement any number of traits. A struct cannot implement a trait yet.
 A trait can extend other traits (`trait B : A`).
 
 ```kotlin
 sealed trait Expr {
     val tag: String                             // abstract property (impl with val/var or get(), no `override`)
-    var cached: Int = 0                         // stored trait field (each implementing class gets its own)
-    private var dirty: Boolean = false          // scoped to this trait (no name clash across traits)
+    var cached: Int                             // abstract `var`: each implementing class stores or computes it
 
     fun eval(): Int                             // abstract method
     fun show(): String = "$tag=${eval()}"       // default method
@@ -609,25 +605,13 @@ sealed trait Expr {
     protected fun onEval() {}                   // callable in trait & implementors (`override fun onEval()`)
 }
 
-trait Named(rawName: String) {                  // trait parameter: visible in the trait's field initializers only
-    val label: String = checkedLabel(rawName)   // a pure function of the arguments (top-level `checkedLabel` may `require`)
-}
-
-trait Sized(val size: Int, private var cap: Int)  // `val`/`var` parameter = parameter + stored field of that name
-
-class Lit(val value: Int) : Expr, Named("lit") {
+class Lit(val value: Int) : Expr {
     val tag: String = "lit"
+    var cached: Int = 0
     override fun eval(): Int = value
 }
 
-// A class with `constructor fun`s passes trait arguments in its literal (a primary-constructor class: `: Named("lit")`);
-// every parameterized trait exactly once, and its fields are set only through its parameters:
-class Tagged : Named {
-    val id: Int
-    constructor fun new(raw: String, id: Int): Tagged = Tagged { Named(raw), id }
-}
-
-// Trait delegation (`: T by field`) — wrapper owns none of T's fields; overrides win:
+// Trait delegation (`: T by field`) — T's members forward to the field; overrides win:
 class LoggingExpr(val inner: Expr) : Expr by inner {
     override fun eval(): Int {
         println("eval")
@@ -646,24 +630,17 @@ class Holder {
 - Every trait member needs a type. Abstract methods have no body. A `final fun` has a body and is called
   directly; it still dispatches the overridable calls inside it. A `protected` member can be used in the
   trait and by its implementors, which write `override fun`.
-- Properties are abstract (`val size: Int`), computed (`val isEmpty: Boolean get() = size == 0`), or
-  stored (`var x: Int = 0`, `lateinit var t: String`). An abstract property is implemented by a stored
-  `val`/`var` of the same name and type (a constructor parameter will do), or by `get()` and `set(v)`.
-  No `override` is written.
-- Each class that implements a trait with stored fields has its own copy of them. Two traits cannot both
-  have a public stored field of one name, unless they share the trait that declares it. A `private` or
-  `protected` field is scoped to its trait, so two traits can each have a `private var dirty`.
-- **Parameters** (`trait Resource(path: String)`) are seen only by the trait's field initializers. A trait
-  is initialized only through its parameter list, so initializers are pure functions of the arguments
-  and may validate them (`checkedLabel` may call `require`). A trait has no `init` block and no
-  `constructor fun`. A sub-trait does not pass arguments; the class must, in its supertype list or in
-  its literal. The field initializers of a trait run before the class's own, the traits it extends first.
+- Properties are abstract (`val size: Int`) or computed (`val isEmpty: Boolean get() = size == 0`). An
+  abstract property is implemented by a stored `val`/`var` of the same name and type (a constructor
+  parameter will do), or by `get()` and `set(v)`. No `override` is written.
+- **No state.** A trait has no parameters, field initializers, `lateinit` properties, `init` block or
+  `constructor fun`; each class stores its own fields. (`Exception` is the exception: the compiler stores
+  its `cause` and `stackTrace` in every class that implements it.)
 - **Defaults.** A method the class declares wins over any trait default. A sub-trait's declaration
   replaces the defaults of the traits it extends. Defaults from unrelated traits conflict, and the
   class or trait must override the method ("inherits more than one implementation of 'describe'").
 - **Delegation.** `class C(val inner: T) : T by inner` forwards `T` and the traits it extends to a
-  non-null field of type `T`: a primary-constructor `val`, or a body field with a declared type. `C`
-  stores none of `T`'s fields and passes none of its parameters. What `C` declares (`override fun`) wins.
+  non-null field of type `T`: a primary-constructor `val`, or a body field with a declared type. What `C` declares (`override fun`) wins.
   `final` methods of `T` run with `this` the wrapper, so what they call reaches the wrapper's overrides.
   Several traits may be delegated (`: Reader by r, Writer by w`). A member two delegates provide must be
   overridden. Only a trait can be delegated, and not together with arguments (`T(x) by f`).
@@ -988,8 +965,8 @@ fun f(e: Expr): Int = when (e) {
 
 - An object is a class with one instance. Its name is both its type and its value. It has no constructor,
   type parameters, `inline` property or `constructor fun`, and `Zero()` is an error. It may have traits
-  (`: Trait`, `: Trait(args)`, `: Trait by field`) and methods.
-- It is initialized on first use, trait fields first, then properties in source order. An object with
+  (`: Trait`, `: Trait by field`) and methods.
+- It is initialized on first use, properties in source order. An object with
   nothing to initialize needs no check. `is` and `as` tests do not initialize it. An initializer has no
   `this` and cannot name the object (`'Config' cannot be used while it is constructed`).
 - `toString()` is the simple name unless declared. `hashCode()` is the `String` hash of the
@@ -1345,22 +1322,21 @@ classDecl   := ['sealed'] 'class' IDENT ['(' [ctorParam (',' ctorParam)* [',']] 
 structDecl  := ['packed'] 'struct' IDENT ['<' typeParam (',' typeParam)* '>']
                ['(' [ctorParam (',' ctorParam)* [',']] ')'] ['{' (member (NL | ';'))* '}']
 traitDecl   := ['sealed'] 'trait' IDENT ['<' typeParam (',' typeParam)* '>']
-               ['(' [traitParam (',' traitParam)* [',']] ')'] [':' type (',' type)*]
+               [':' type (',' type)*]
                ['{' (member (NL | ';'))* '}']
 objectDecl  := ['error'] 'object' IDENT [':' superEntry (',' superEntry)*] ['{' (member (NL | ';'))* '}']
 enumDecl    := 'enum' ['class' | 'flags'] IDENT ['(' ctorParam (',' ctorParam)* ')'] [':' type]
                '{' entry (',' entry)* [';' (member (NL | ';'))*] '}'
 entry       := IDENT ['(' args ')'] | IDENT '=' expr
-superEntry  := type ['(' args ')'] ['by' IDENT]          // `T(x)` passes trait arguments; `by` delegates
+superEntry  := type ['by' IDENT]                         // `by` delegates
 ctorParam   := ['val' | 'var'] IDENT ':' type
-traitParam  := ['val' | 'var'] IDENT ':' type
 member      := funDecl | constructorFun | prop
              | ['private' | 'internal' | 'protected'] ['lateinit'] ('val' | 'var') IDENT [':' type]
                ( '=' expr | 'by' expr | ['get' '(' ')' ('=' expr | block)] ['set' '(' IDENT ')' block] )
 constructorFun := ['private' | 'internal'] 'constructor' 'fun' IDENT '(' params ')' ':' type
                (block | '=' expr)
 objectLit   := IDENT ['<' type (',' type)* '>'] '{' [litEntry (',' litEntry)* [',']] '}'   // inside its constructor fun
-litEntry    := IDENT ['=' expr] | IDENT '(' args ')'   // a field, its shorthand, or a trait argument
+litEntry    := IDENT ['=' expr]                        // a field or its shorthand
 param       := IDENT ':' type
 type        := (IDENT ['<' type (',' type)* '>']
              | '(' [[IDENT ':'] type (',' [IDENT ':'] type)*] ')' ['->' type]) ['?']
