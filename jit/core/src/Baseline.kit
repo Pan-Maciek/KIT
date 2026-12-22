@@ -42,12 +42,16 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     val registers = input.int()
     val params = input.int()
     val frameSlots = input.int()
+    val framed = input.int() != 0
     val blockCount = input.int()
     val blocks = ScopedArray<Int>(blockCount) { asm.label().id }
-    using val body = BodyState(blocks, 0, 0, ScopedArray<Int>(16), 0)
+    using val body = BodyState(blocks, framed, frameSlots, 0, 0, ScopedArray<Int>(16), 0)
 
     val overflow = asm.label()
-    prologue(layout, registers, params, frameSlots, overflow)
+    val hot = asm.label()
+    val resume = asm.label()
+    prologue(layout, registers, params, overflow)
+    if (framed) countCall(layout, hot, resume)
     var failed: Op? = null
     for (block in 0..<blockCount) {
         asm.bind(body.label(block))
@@ -56,7 +60,12 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
         for (i in 0..<count) {
             val instr = input.instr()
             body.index = i
-            if (failed == null && !emit(instr, layout)) failed = instr.op
+            if (instr.op == Op.Call) {
+                val site = input.call()
+                if (failed == null) emitCall(instr, site, layout)
+            } else if (failed == null && !emit(instr, layout)) {
+                failed = instr.op
+            }
         }
     }
     if (failed != null) {
@@ -69,56 +78,8 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
         asm.bind(Label(body.stubs[at]))
         raiseFault(layout, body.stubs[at + 1], body.stubs[at + 2], body.stubs[at + 3])
     }
+    if (framed) callHot(layout, hot, resume)
     return CompiledBody(id, asm.finish(), asm.relocations())
-}
-
-/// A frameless leaf: it only checks that its frame and slots would fit.
-context(asm: Assembler)
-private fun prologue(
-    layout: Layout, registers: Int, params: Int, frameSlots: Int, overflow: Label
-) {
-    lea(rax, ptr(r15, layout.frameSize))
-    cmp(rax, ptr(r13, layout.taskFrameEnd))
-    jcc(Cond.ae, overflow)
-    lea(rcx, ptr(rbx, frameSlots * 8))
-    cmp(rcx, ptr(r12, layout.ctxSlotsEnd))
-    jcc(Cond.a, overflow)
-    // A register may be read before it is written, and then holds zero.
-    if (registers > params) xor(eax, eax)
-    for (r in params..<registers) mov(slot(r), rax)
-}
-
-context(asm: Assembler)
-private fun raiseOverflow(layout: Layout) {
-    sub(rsp, 8)  // a helper call wants rsp aligned to 16
-    mov(esi, layout.raiseOverflow)
-    xor(edx, edx)
-    callRaise(layout)
-}
-
-/// A fault in a frameless body: it makes its frame first, so the trace and the handlers above it see
-/// this activation.
-context(asm: Assembler)
-private fun raiseFault(layout: Layout, kind: Int, block: Int, index: Int) {
-    sub(rsp, 8)
-    lea(r15, ptr(r15, layout.frameSize))
-    lea(rax, ptr(r15, layout.frameSize))
-    mov(ptr(r13, layout.taskFrameTop), rax)
-    movReloc(rax, 0L, RelocKind.Body, 0, 0)
-    mov(ptr(r15, layout.frameBody), rax)
-    mov(ptr(r15, layout.frameRegs), rbx)
-    mov(esi, kind)
-    movReloc(rdx, 0L, RelocKind.Pc, block, index)
-    callRaise(layout)
-}
-
-/// Calls the runtime's raise with the kind in esi and the instruction in rdx. It does not return.
-context(asm: Assembler)
-private fun callRaise(layout: Layout) {
-    mov(rdi, r12)
-    movReloc(r11, 0L, RelocKind.Helper, layout.raiseHelper, 0)
-    call(r11)
-    int3()
 }
 
 /// A label for the code that raises `kind` for the current instruction.

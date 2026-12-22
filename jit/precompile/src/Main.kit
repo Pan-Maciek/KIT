@@ -27,7 +27,7 @@ fun main(args: Array<String>) {
     val description = jitBodies(kimg, kimg.size) ?: fail("jit-precompile: cannot load the image")
     val compilation = compile(description)
     eprintln(
-        "kit-jit: compiled ${compilation.bodies.size()} of ${compilation.total} frameless bodies"
+        "kit-jit: compiled ${compilation.bodies.size()} of ${compilation.total} bodies"
     )
     printUnsupported(compilation.unsupported)
     val replacements = encodeReplacements(compilation.bodies)

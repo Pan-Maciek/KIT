@@ -1,0 +1,117 @@
+// Bodies with frames for the Kit JIT: direct calls, and no loops (those are recursion here). Small
+// functions have a branch so that the build does not inline them.
+import kit.core.*
+import kit.io.*
+
+fun fib(n: Int): Int {
+    if (n < 2) return n
+    return fib(n - 1) + fib(n - 2)
+}
+
+fun weigh(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int): Int {
+    if (a == 1000) return 0
+    return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h
+}
+
+fun shuffle(x: Int): Int = weigh(x, x + 1, x + 2, x + 3, x + 4, x + 5, x + 6, x + 7) - weigh(1, 0, x, 0, 0, 0, 0, 2)
+
+class Node(val value: Int, var next: Node?)
+
+// Allocates, and so is compiled by the C++ JIT: its callers hold references across collections.
+fun makeNode(value: Int, next: Node?): Node {
+    val garbage = Array<Long>(4000)
+    garbage[value % 4000] = value.toLong()
+    return Node(value + garbage[value % 4000].toInt() - value, next)
+}
+
+fun total(n: Node?): Int {
+    if (n == null) return 0
+    return n.value + total(n.next)
+}
+
+// `head` and `kept` are live only in this frame's slots while the callees allocate.
+fun chain(n: Int, head: Node?): Int {
+    if (n == 0) return total(head)
+    val kept = makeNode(n, head)
+    val other = makeNode(n * 2, null)
+    return chain(n - 1, kept) + other.value - 2 * n
+}
+
+private var seen = 0
+
+fun note(x: Int) {
+    seen += x
+}
+
+fun noteTwice(x: Int) {
+    if (x == 0) return
+    note(x)
+    note(x)
+}
+
+fun report(x: Int): Int {
+    if (x < 0) return 0
+    println("report $x")
+    return x
+}
+
+fun failDeep(x: Int): Int {
+    if (x == 0) throw IllegalStateException("at the bottom")
+    return failDeep(x - 1) + 1
+}
+
+fun passThrough(x: Int): Int {
+    if (x < 0) return 0
+    return failDeep(x) + 1
+}
+
+fun second(a: Array<Int>): Int {
+    if (a.size == 0) return 0
+    return a[1]
+}
+
+// A fault of its own, after a call, in a body that has a frame.
+fun faultAfterCall(x: Int, d: Int): Int {
+    val f = fib(x)
+    return f / d
+}
+
+fun forever(x: Int): Int {
+    if (x < 0) return 0
+    return forever(x + 1) + 1
+}
+
+// Called too rarely to tier up, so that Kit code is what returns to the caller below.
+fun once(x: Int): Int {
+    if (x < 0) return 0
+    return weigh(x, x, x, x, x, x, x, x)
+}
+
+fun faultAfterReturn(d: Int): Int {
+    val f = once(1) + once(2)
+    return f / d
+}
+
+private fun faulting(body: () -> Unit) {
+    try {
+        body()
+    } catch (e: Exception) {
+        println("${e.message}\n${e.stackTrace}")
+    }
+}
+
+fun main() {
+    println(fib(25))
+    println("${shuffle(0)} ${shuffle(-7)} ${shuffle(100000)}")
+    println(chain(3000, null))
+    noteTwice(21)
+    println(seen)
+    println(report(5) + report(-5))
+    faulting { passThrough(3) }
+    faulting { faultAfterCall(10, 0) }
+    faulting { second(arrayOf(1)) }
+    faulting { faultAfterReturn(0) }
+    println(fib(10))
+    // Not an exception: it ends the program with its trace.
+    println(forever(0))
+}

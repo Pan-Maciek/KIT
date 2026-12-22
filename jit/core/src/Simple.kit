@@ -10,7 +10,7 @@ internal fun emitOp(instr: Instr, layout: Layout): Boolean {
         Op.ConstI32, Op.ConstBool -> store(instr.dst, instr.imm and 0xFFFFFFFFL)
         Op.ConstI64, Op.ConstF64, Op.ConstNull, Op.Default -> store(instr.dst, instr.imm)
         Op.ConstStr -> {
-            movReloc(rax, 0L, RelocKind.String, instr.imm.toInt(), 0)
+            runtimeAddress(rax, RelocKind.String, instr.imm.toInt(), 0)
             mov(slot(instr.dst), rax)
         }
         Op.IsType -> emitIsType(instr, layout)
@@ -42,7 +42,7 @@ internal fun emitOp(instr: Instr, layout: Layout): Boolean {
             } else {
                 mov(rax, slot(instr.a))
             }
-            ret()
+            emitReturn(layout)
         }
         Op.NonNull -> {
             mov(rax, slot(instr.a))

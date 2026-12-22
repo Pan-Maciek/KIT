@@ -1,0 +1,44 @@
+// A small program for a run under GC stress (tests/jit_kit.cmake): a frame of Kit code reuses slots
+// that another left references in, and collects before it has written its own.
+import kit.core.*
+import kit.io.*
+
+class Node(val value: Int, var next: Node?)
+
+// Allocates, and so is compiled by the C++ JIT.
+fun makeNode(value: Int, next: Node?): Node = Node(value, next)
+
+fun total(n: Node?): Int {
+    if (n == null) return 0
+    return n.value + total(n.next)
+}
+
+fun dirty(n: Int): Int {
+    if (n < 0) return 0
+    val a = makeNode(n, null)
+    val b = makeNode(n + 1, a)
+    val c = makeNode(n + 2, b)
+    val d = makeNode(n + 3, c)
+    return total(d)
+}
+
+// Its later references are not yet written when its first call collects.
+fun reuse(n: Int): Int {
+    if (n < 0) return 0
+    val first = makeNode(n, null)
+    val a = makeNode(n + 1, first)
+    val b = makeNode(n + 2, a)
+    val c = makeNode(n + 3, b)
+    return total(c)
+}
+
+fun stale(n: Int): Int {
+    if (n == 0) return 0
+    val x = dirty(n)
+    val y = makeNode(n, null).value
+    return x + y + reuse(n) + stale(n - 1)
+}
+
+fun main() {
+    println(stale(5))
+}

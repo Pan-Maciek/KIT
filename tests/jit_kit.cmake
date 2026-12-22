@@ -1,42 +1,77 @@
-# The JIT written in Kit (jit/) against the C++ JIT: the same program must print the same, with the
-# Kit JIT supplying the code of the bodies it can compile.
+# The JIT written in Kit (jit/) against the C++ JIT: the same program must print the same and end the
+# same way, with the Kit JIT supplying the code of the bodies it can compile. It does so two ways: as
+# the precompiler of an image, and as the tier 0 compiler of an ordinary run (KIT_JIT_KIT).
 # cmake -DKIT=<kit> -DSOURCE_DIR=<repo> -DWORK_DIR=<dir> -P jit_kit.cmake
 
 file(MAKE_DIRECTORY ${WORK_DIR})
-set(image ${WORK_DIR}/leaves.kimg)
-set(program ${SOURCE_DIR}/tests/data/jit/leaves.kit)
+set(host ${WORK_DIR}/jit-host.kimg)
 
-function(run out err)
+# What a command did: its exit code and both streams, without the Kit JIT's own report lines.
+function(run out log)
   execute_process(COMMAND ${ARGN} WORKING_DIRECTORY ${SOURCE_DIR} RESULT_VARIABLE rc OUTPUT_VARIABLE o ERROR_VARIABLE e)
-  if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "${ARGN}: exit ${rc}\n${o}\n${e}")
-  endif()
-  set(${out} "${o}" PARENT_SCOPE)
-  set(${err} "${e}" PARENT_SCOPE)
+  set(${log} "${e}" PARENT_SCOPE)
+  string(REGEX REPLACE "kit-jit: [^\n]*\n" "" e "${e}")
+  string(REGEX REPLACE "jit: info: [^\n]*\n|\\[[^\n]*\\]\\[jit\\][^\n]*\n" "" e "${e}")
+  set(${out} "exit ${rc}\n${o}\nstderr:\n${e}" PARENT_SCOPE)
 endfunction()
 
-run(ignored ignored ${KIT} build --image-only ${program} -o ${image})
-run(expected ignored ${KIT} run ${program})
-# Verification fails a collection that finds an old object holding a young one with no card marked.
-set(ENV{KIT_GC_VERIFY} 1)
-run(actual log ${KIT} run ${SOURCE_DIR}/jit/precompile ${image})
-if(NOT actual STREQUAL expected)
-  message(FATAL_ERROR "output differs from the C++ JIT's:\n${actual}")
-endif()
-# The program's four functions, at least: a Kit JIT that compiles nothing would pass the comparison.
-if(NOT log MATCHES "kit-jit: compiled ([0-9]+) of" OR CMAKE_MATCH_1 LESS 4)
-  message(FATAL_ERROR "too few bodies were compiled by the Kit JIT:\n${log}")
-endif()
+function(build image)
+  execute_process(COMMAND ${KIT} build --image-only ${ARGN} -o ${image} WORKING_DIRECTORY ${SOURCE_DIR}
+                  RESULT_VARIABLE rc OUTPUT_VARIABLE o ERROR_VARIABLE e)
+  if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "cannot build ${ARGN}:\n${o}\n${e}")
+  endif()
+endfunction()
 
-# The same through the switch that makes the Kit JIT the tier 0 compiler of an ordinary run.
-set(host ${WORK_DIR}/jit-host.kimg)
 set(ENV{KIT_JIT_KIT} "")
-run(ignored ignored ${KIT} build --image-only ${SOURCE_DIR}/jit/host -o ${host})
+build(${host} ${SOURCE_DIR}/jit/host)
+
+foreach(name leaves calls)
+  set(program tests/data/jit/${name}.kit)
+  set(image ${WORK_DIR}/${name}.kimg)
+  build(${image} ${program})
+  set(ENV{KIT_JIT_KIT} "")
+  set(ENV{KIT_GC_VERIFY} "")
+  run(expected ignored ${KIT} run ${program})
+
+  # Verification fails a collection that finds an old object holding a young one with no card marked.
+  set(ENV{KIT_GC_VERIFY} 1)
+  run(actual log ${KIT} run jit/precompile ${image})
+  if(NOT actual STREQUAL expected)
+    message(FATAL_ERROR "${name}: precompiled by the Kit JIT, it differs from the C++ JIT:\n${actual}")
+  endif()
+  # A Kit JIT that compiles nothing would pass the comparison.
+  if(NOT log MATCHES "kit-jit: compiled ([0-9]+) of" OR CMAKE_MATCH_1 LESS 4)
+    message(FATAL_ERROR "${name}: too few bodies were compiled by the Kit JIT:\n${log}")
+  endif()
+
+  set(ENV{KIT_JIT_KIT} ${host})
+  run(actual log ${KIT} run --log jit ${program})
+  if(NOT actual STREQUAL expected)
+    message(FATAL_ERROR "${name}: with KIT_JIT_KIT it differs from the C++ JIT:\n${actual}")
+  endif()
+  if(NOT log MATCHES "with the Kit JIT")
+    message(FATAL_ERROR "${name}: KIT_JIT_KIT compiled nothing:\n${log}")
+  endif()
+  # Kit code counts its calls, so that a hot body moves on to the C++ JIT's higher tiers.
+  if(name STREQUAL calls AND NOT log MATCHES "compiled fib with the Kit JIT.*compile fib tier 1")
+    message(FATAL_ERROR "fib did not tier up from Kit code:\n${log}")
+  endif()
+endforeach()
+
+# A frame reuses slots that an earlier one left references in. GC stress moves every object at each
+# allocation, so that a slot the prologue did not zero is caught. Precompiled code is not loaded under
+# stress; the switch compiles as the program runs.
+# It runs from an image, so that the compiler is not stressed too.
+set(program ${WORK_DIR}/stale.kimg)
+set(ENV{KIT_JIT_KIT} "")
+build(${program} tests/data/jit/stale.kit)
+run(expected ignored ${KIT} run ${program})
 set(ENV{KIT_JIT_KIT} ${host})
-run(actual log ${KIT} run --log jit ${program})
+run(actual log ${KIT} run --gc-stress --log jit ${program})
 if(NOT actual STREQUAL expected)
-  message(FATAL_ERROR "output differs with KIT_JIT_KIT:\n${actual}")
+  message(FATAL_ERROR "stale: under GC stress it differs:\n${actual}")
 endif()
-if(NOT log MATCHES "with the Kit JIT")
-  message(FATAL_ERROR "KIT_JIT_KIT compiled nothing:\n${log}")
+if(NOT log MATCHES "compiled reuse with the Kit JIT")
+  message(FATAL_ERROR "stale: reuse was not compiled by the Kit JIT:\n${log}")
 endif()

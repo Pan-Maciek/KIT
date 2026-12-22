@@ -6,6 +6,8 @@ import jit.x64.*
 /// emitted and the faults it may raise, whose code goes after the body.
 scoped class BodyState(
     val blocks: ScopedArray<Int>,  // label id of each block
+    val framed: Boolean,
+    val frameSlots: Int,  // the callee window starts past these
     var block: Int,
     var index: Int,
     var stubs: ScopedArray<Int>,  // fours: label id, raise kind, block, index

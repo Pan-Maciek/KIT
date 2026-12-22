@@ -1,6 +1,7 @@
 // The boundary with a JIT written in Kit (jit/core): the bodies it is given and the code it hands
 // back. Both are little-endian byte strings; jit/core/src/Input.kit and Output.kit are the other side.
 
+#include <cstddef>
 #include <cstring>
 
 #include "jit/share/analysis.h"
@@ -131,6 +132,10 @@ void write_layout(Writer& w) {
   w.u32(kOffIdIfaceOff);
   w.u32(kOffIdSize);
   w.u32(kRaiseCast);
+  w.u32(kOffFramePc);
+  w.u32(kOffCtxTierCalls);
+  w.u32(static_cast<uint32_t>(offsetof(FnBody::Counters, calls)));
+  w.u32(static_cast<uint32_t>(Helper::Hot));
 }
 
 }  // namespace
@@ -138,15 +143,17 @@ void write_layout(Writer& w) {
 // Appends `b` to a description if the Kit JIT may be given it.
 bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
   const Function& fn = *b.fn;
-  // Only bodies that need no frame: no safepoint, helper, loop, wide value or handler.
+  // No loop (nothing counts its iterations yet), wide value, handler, error result or type argument.
   if (fn.is_extern() || fn.blocks.empty() || fn.fallible || !b.inst.empty() || shares(b)) return false;
-  if (!analyze_body(*this, b, false, false).leaf_no_frame) return false;
-  Writer w{std::move(out)};
+  if (b.has_loops || b.has_wide() || !fn.handlers.empty()) return false;
+  const bool framed = !analyze_body(*this, b, false, false).leaf_no_frame;
+  Writer w;
   const uint32_t id = b.id;
   w.u32(static_cast<uint32_t>(id));
   w.u32(static_cast<uint32_t>(fn.regs.size()));
   w.u32(fn.num_params);
   w.u32(b.frame_slots);
+  w.u32(framed);
   w.u32(static_cast<uint32_t>(fn.blocks.size()));
   for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
     const std::size_t n = fn.blocks[bi].instrs.size();
@@ -168,9 +175,22 @@ bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
       w.i64(fn.const_value(in));
       w.u32(access.offset);
       w.u32(access.len_off);
+      if (in.op != Op::Call) continue;
+      // A direct call is followed by its target and its arguments.
+      const auto call_index = static_cast<std::size_t>(in.imm);
+      const FnBody* callee = b.call_target[call_index];
+      if (!callee) {
+        auto resolved = resolve_call(b, call_index);
+        if (!resolved) return false;  // the C++ JIT raises where the call runs
+        callee = *resolved;
+      }
+      const CallInfo& ci = fn.calls[call_index];
+      w.u32(callee->id);
+      w.u32(static_cast<uint32_t>(ci.args.size()));
+      for (Reg arg : ci.args) w.u32(arg);
     }
   }
-  out = std::move(w.out);
+  out.insert(out.end(), w.out.begin(), w.out.end());
   return true;
 }
 

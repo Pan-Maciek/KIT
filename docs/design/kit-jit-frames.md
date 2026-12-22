@@ -1,8 +1,8 @@
 # Frames and calls in the Kit JIT
 
-Status: agreed, being implemented in the stages below. It extends the baseline compiler described in
-[jit-porting.md](../internals/jit-porting.md#the-kit-jit-so-far), which compiles only bodies that
-need no frame.
+Status: agreed, being implemented in the stages below. Stage 1 is done. It extends the baseline compiler described in
+[jit-porting.md](../internals/jit-porting.md#the-kit-jit-so-far), which before stage 1 compiled only
+bodies that need no frame.
 
 ## Goal
 

@@ -46,8 +46,14 @@ class Layout(
     /// The base MethodTables are offsets from, in the JitContext, and the fields of a MethodTable and
     /// of an interface dispatch entry that a type test reads.
     val ctxMtBase: Int, val mtSupertype: Int, val mtInterfaces: Int, val mtInterfaceCount: Int,
-    val dispatchInterface: Int, val dispatchSize: Int, val raiseCast: Int
+    val dispatchInterface: Int, val dispatchSize: Int, val raiseCast: Int,
+    /// What a frame with calls needs: where it records the calling instruction, the threshold of the
+    /// call counter, where that is, and the helper to call on reaching it.
+    val framePc: Int, val ctxTierCalls: Int, val countersCalls: Int, val hotHelper: Int
 )
+
+/// The target of a direct call, by its body id, and the registers it takes.
+class CallSite(val callee: Int, val args: Array<Int>)
 
 /// A cursor over the description of `Jit::describe_bodies` (src/jit/share/host.cpp): a [Layout],
 /// then bodies until the end.
@@ -76,8 +82,16 @@ class Input(private val bytes: ReadOnlyArray<UByte>) {
     fun layout(): Layout = Layout(
         int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(),
         int(), int(), int(), int(), int(), int(), int(), int(), int(),
-        int()
+        int(), int(), int(), int(), int()
     )
+
+    /// What follows a `call` instruction.
+    fun call(): CallSite {
+        val callee = int()
+        val args = Array<Int>(int())
+        for (k in args.indices) args[k] = int()
+        return CallSite(callee, args)
+    }
 
     fun instr(): Instr {
         val op = byte() as Op
