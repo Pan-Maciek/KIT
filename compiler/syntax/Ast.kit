@@ -384,7 +384,6 @@ class MemberExpr(
     var prop: PropSym? = null
     var enumRef: EnumRef? = null  // `E.entry` or `E.entries`
     var numericRef: NumericEntryRef? = null  // `E.entry` of a numeric enum
-    var builtin: Builtin = Builtin.None
     // The receiver was checked before this access was made.
     var receiverChecked = false
 }
@@ -592,10 +591,7 @@ class AssignStmt(
     val target: Expr,
     val value: Expr
 ) : Stmt {
-    // `+=` on an object: either `target.plusAssign(value)`, or `combine` (`old.plus(value)`) is stored.
-    var augCall: MemberCallExpr? = null
-    var combine: MemberCallExpr? = null
-    var oldTemp: TempExpr? = null
+    internal var node: TStmt? = null
 }
 
 class WhileStmt(val loc: SourceLoc, val cond: Expr, val body: Expr) : Stmt
@@ -608,10 +604,7 @@ class ForStmt(
     val iterable: Expr,
     val body: Expr
 ) : Stmt {
-    var sym: VarSym? = null
-    var iterSizeFn: FunSym? = null
-    var iterGetFn: FunSym? = null
-    var iterOwner: ClassSym? = null
+    internal var node: TStmt? = null
 }
 
 // --- Declarations ---

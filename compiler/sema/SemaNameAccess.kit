@@ -301,7 +301,6 @@ class NameChecker(val body: BodyChecker) {
         val c = checker.classOf(base)
         if (bp != null) {
             // Built-in properties live in the object layout (even String has no property for `length`).
-            m.builtin = bp.builtin
             if (base.isKind(SemTypeKind.Array)) body.allowInlineRef(m.receiver)
             t = tc.intT
         } else if (c != null) {
@@ -324,6 +323,9 @@ class NameChecker(val body: BodyChecker) {
             checker.error(m.nameLoc, "unresolved reference '$mName' on ${rt.name()}")
             return tc.errorT
         }
-        return if (m.safe) safeResult(t, m.nameLoc) else t
+        val result = if (m.safe) safeResult(t, m.nameLoc) else t
+        if (bp != null && checker.building)
+            m.node = TBuiltinMember(m.loc, result, typedOf(m.receiver), bp.builtin, m.safe, m.mutates)
+        return result
     }
 }

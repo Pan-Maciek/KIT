@@ -212,8 +212,6 @@ private fun typedMember(m: MemberExpr): TExpr {
     val entry = m.enumRef
     if (entry != null) return TEnumEntry(m.loc, m.type, entry)
     if (m.type.isNothing()) return untilNothing(m, single(m.receiver))
-    if (m.builtin != Builtin.None)
-        return TBuiltinMember(m.loc, m.type, typedOf(m.receiver), m.builtin, m.safe, m.mutates)
     return TFieldRead(m.loc, m.type, typedOf(m.receiver), m.prop!!, m.safe, m.mutates)
 }
 
@@ -321,45 +319,9 @@ private fun typedStmt(s: Stmt): TStmt {
     if (s is VarDeclStmt)
         return if (s.isRef) TRefVar(s.loc, s.sym!!, typedOf(s.init)) else TVarDecl(s.loc, s.sym!!, typedOf(s.init))
     if (s is WhileStmt) return TWhile(s.loc, typedOf(s.cond), typedOf(s.body))
-    if (s is AssignStmt) return typedAssign(s)
+    if (s is AssignStmt) return s.node!!
     if (s is DestructureStmt) return TDestructure(s.loc, typedOf(s.init), s.names)
-    return typedFor(s as ForStmt)
-}
-
-private fun typedAssign(s: AssignStmt): TStmt {
-    var setCall: MemberCallExpr? = null
-    val target = s.target
-    if (s.op == null && s.augCall == null && target is IndexExpr) setCall = target.setCall
-    return TAssign(s.loc, s.op, typedOf(target), typedOf(s.value), typedOpt(s.augCall), typedOpt(setCall),
-        typedOpt(s.combine), s.oldTemp)
-}
-
-private fun typedFor(f: ForStmt): TStmt {
-    val sym = f.sym!!
-    val iter = f.iterable
-    val indices = iter is MemberExpr && iter.builtin == Builtin.ArrayIndices
-    val array = if (iter is MemberExpr && indices) iter.receiver else iter
-    if (!sym.type.hasValue()) {
-        val ops = ArrayList<Expr>()
-        if (iter is RangeExpr) {
-            ops.add(iter.start)
-            ops.add(iter.end)
-            val step = iter.step
-            if (step != null) ops.add(step)
-        } else {
-            ops.add(array)
-        }
-        return TForNever(f.loc, typedArgs(ops))
-    }
-    val body = typedOf(f.body)
-    if (iter is RangeExpr) {
-        val s = iter.step
-        val step: TExpr? = if (s == null) null else typedOf(s)
-        return TForRange(f.loc, sym, typedRange(iter), step, body)
-    }
-    val sizeFn = f.iterSizeFn
-    if (sizeFn != null) return TForList(f.loc, sym, typedOf(iter), sizeFn, f.iterGetFn!!, f.iterOwner, body)
-    return TForArray(f.loc, sym, typedOf(array), indices, body)
+    return (s as ForStmt).node!!
 }
 
 private fun typedLambda(e: LambdaExpr): TLambda {

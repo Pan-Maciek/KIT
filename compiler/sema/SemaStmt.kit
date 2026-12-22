@@ -3,6 +3,11 @@
 import kit.collection.*
 import kit.core.*
 
+// What a `for` loop goes over: the element type, and for a list the functions that read it.
+private class Iteration(val elem: SemType, val size: FunSym?, val get: FunSym?, val owner: ClassSym?)
+
+private fun over(elem: SemType): Iteration = Iteration(elem, null, null, null)
+
 class StmtChecker(val body: BodyChecker) {
     private val checker: Checker = body.checker
     private val tc: TypeContext = body.checker.prog.types
@@ -169,20 +174,20 @@ class StmtChecker(val body: BodyChecker) {
             t.isStruct())) scopes.fnState().facts[sym] = tc.nonNull(varType)
     }
 
-    private fun checkIterableExpr(f: ForStmt, iter: Expr, t: SemType): SemType {
-        if (t.isError()) return tc.errorT
-        if (t.isNothing()) return tc.nothingT
+    private fun checkIterableExpr(iter: Expr, t: SemType): Iteration {
+        if (t.isError()) return over(tc.errorT)
+        if (t.isNothing()) return over(tc.nothingT)
         if (t is ArrayType && !t.nullable) {
             body.allowInlineRef(iter)
-            return t.elem
+            return over(t.elem)
         }
         if (t.isKind(SemTypeKind.Array)) {
             body.nullableReceiverError(startOf(iter), t)
-            return tc.errorT
+            return over(tc.errorT)
         }
         if (t.isKind(SemTypeKind.String)) {
             checker.error(startOf(iter), "iterating over a String is not supported yet")
-            return tc.errorT
+            return over(tc.errorT)
         }
         if (t.isKind(SemTypeKind.Class) && !t.nullable) {
             val c = checker.classOf(t)!!
@@ -197,42 +202,41 @@ class StmtChecker(val body: BodyChecker) {
                 checker.errorChecks.requireInfallible(gt, startOf(iter), "iteration")
                 val ge = body.ensureReturnType(gt, startOf(iter))
                 if (ge.hasValue()) {
-                    f.iterSizeFn = sz
-                    f.iterGetFn = gt
-                    f.iterOwner = c
-                    return ge
+                    return Iteration(ge, sz, gt, c)
                 }
                 checker.error(startOf(iter), "for loops can only iterate over ranges, arrays, and lists")
-                return tc.errorT
+                return over(tc.errorT)
             }
             checker.error(startOf(iter), "for loops can only iterate over ranges and arrays (for now)")
-            return tc.errorT
+            return over(tc.errorT)
         }
         checker.error(startOf(iter), "for loops can only iterate over ranges and arrays (for now)")
-        return tc.errorT
+        return over(tc.errorT)
     }
 
     private fun checkFor(f: ForStmt): Boolean {
-        var elem = tc.errorT
+        var iteration = over(tc.errorT)
+        var indices = false  // `for (i in array.indices)`
         val iter = f.iterable
         if (iter is RangeExpr) {
-            elem = body.exprs.checkRange(iter, true)
+            iteration = over(body.exprs.checkRange(iter, true))
         } else if (iter is MemberExpr && iter.name.text() == "indices" && !iter.safe &&
             !body.names.isPackageRef(iter.receiver)) {
             val rt = body.checkExpr(iter.receiver)
             iter.mutates = iter.receiver.mutates
             if (!rt.isError() && !rt.isNothing() && !rt.nullable && rt.isKind(SemTypeKind.Array)) {
-                iter.builtin = Builtin.ArrayIndices
+                indices = true
                 body.allowInlineRef(iter.receiver)
-                elem = tc.intT
-                iter.type = tc.rangeOf(elem)
+                iteration = over(tc.intT)
+                iter.type = tc.rangeOf(tc.intT)
             } else {
                 iter.receiverChecked = true
-                elem = checkIterableExpr(f, iter, body.checkExpr(iter))
+                iteration = checkIterableExpr(iter, body.checkExpr(iter))
             }
         } else {
-            elem = checkIterableExpr(f, iter, body.checkExpr(iter))
+            iteration = checkIterableExpr(iter, body.checkExpr(iter))
         }
+        val elem = iteration.elem
         val vt = f.varType
         if (vt != null) {
             val declared = checker.typeRes.resolveValueType(vt)
@@ -244,7 +248,6 @@ class StmtChecker(val body: BodyChecker) {
         scopes.fnState().facts = entry.copy()
         scopes.pushScope()
         val sym = checker.newVar(f.varName, elem, true, f.varLoc)
-        f.sym = sym
         checker.analysis?.bound(f.varLoc, sym)
         scopes.declareLocal(sym)
         // An element is in the region of its array.
@@ -254,7 +257,34 @@ class StmtChecker(val body: BodyChecker) {
         scopes.fnState().loops.pop()
         scopes.popScope()
         scopes.fnState().facts = entry
+        if (checker.building) f.node = typedFor(f, sym, iteration, indices)
         return elem.isNothing()
+    }
+
+    private fun typedFor(f: ForStmt, sym: VarSym, iteration: Iteration, indices: Boolean): TStmt {
+        val iter = f.iterable
+        val array = if (iter is MemberExpr && indices) iter.receiver else iter
+        if (!sym.type.hasValue()) {
+            val operands = ArrayList<TExpr>()
+            if (iter is RangeExpr) {
+                operands.add(typedOf(iter.start))
+                operands.add(typedOf(iter.end))
+                val step = iter.step
+                if (step != null) operands.add(typedOf(step))
+            } else {
+                operands.add(typedOf(array))
+            }
+            return TForNever(f.loc, operands)
+        }
+        val loopBody = typedOf(f.body)
+        if (iter is RangeExpr) {
+            val s = iter.step
+            val step: TExpr? = if (s == null) null else typedOf(s)
+            return TForRange(f.loc, sym, typedRange(iter), step, loopBody)
+        }
+        val size = iteration.size
+        if (size != null) return TForList(f.loc, sym, typedOf(iter), size, iteration.get!!, iteration.owner, loopBody)
+        return TForArray(f.loc, sym, typedOf(array), indices, loopBody)
     }
 
     // --- Destructuring ---

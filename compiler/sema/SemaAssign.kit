@@ -345,17 +345,12 @@ class AssignChecker(val body: BodyChecker) {
             return false
         }
         if (inPlace) {
-            var receiver = target
-            if (indexed) {
-                val old = typedTemp(target.loc, t, null)
-                a.oldTemp = old
-                receiver = old
-            }
-            val call = ops.call(a.loc, receiver, use.augName, args, null, spelled)
-            a.augCall = call
+            val old: TempExpr? = if (indexed) typedTemp(target.loc, t, null) else null
+            val call = ops.call(a.loc, old ?: target, use.augName, args, null, spelled)
             val rt = call.type
             if (!rt.isError() && !rt.isNothing() && !rt.isKind(SemTypeKind.Unit))
                 checker.error(a.loc, "'${use.augName}' must return Unit to be used for $spelled, not ${rt.name()}")
+            buildAssign(a, call, null, old)
             return a.value.type.isNothing()
         }
         if (!copying || use.readOnly) {
@@ -364,12 +359,11 @@ class AssignChecker(val body: BodyChecker) {
             return false
         }
         val old = typedTemp(target.loc, t, null)
-        a.oldTemp = old
         val call = ops.call(a.loc, old, name, args, null, spelled)
-        a.combine = call
-        if (a.value.type.isNothing()) return true
-        if (!call.type.isError() && body.require(call, t) && target is IndexExpr) finishStore(target, call.type)
-        return false
+        if (!a.value.type.isNothing() && !call.type.isError() && body.require(call, t) && target is IndexExpr)
+            finishStore(target, call.type)
+        buildAssign(a, null, call, old)
+        return a.value.type.isNothing()
     }
 
     internal fun checkIncDec(e: IncDecExpr): SemType {
@@ -398,11 +392,29 @@ class AssignChecker(val body: BodyChecker) {
         }
     }
 
+    // The node of `a`: a compound assignment to an object calls `augCall` in place, or stores what `combine`
+    // makes of the value `old` holds.
+    private fun buildAssign(a: AssignStmt, augCall: MemberCallExpr?, combine: MemberCallExpr?, old: TempExpr?) {
+        if (!checker.building) return
+        val target = a.target
+        var setCall: TExpr? = null
+        if (a.op == null && augCall == null && target is IndexExpr) {
+            val set = target.setCall
+            if (set != null) setCall = typedOf(set)
+        }
+        val aug: TExpr? = if (augCall == null) null else typedOf(augCall)
+        val combined: TExpr? = if (combine == null) null else typedOf(combine)
+        a.node = TAssign(a.loc, a.op, typedOf(target), typedOf(a.value), aug, setCall, combined, old)
+    }
+
     internal fun checkAssign(a: AssignStmt): Boolean {
         val op = a.op
         val use = if (op != null) TargetUse(augmentedName(op), null) else TargetUse("", a.value)
         val target = checkAssignTarget(a.target, "assignment", op != null, use)
-        if (use.stored) return a.value.type.isNothing()
+        if (use.stored) {
+            buildAssign(a, null, null, null)
+            return a.value.type.isNothing()
+        }
         val vt = target.type
         if (vt != null) checker.analysis?.checked(a.target, null)
         if (op != null && vt != null && (body.operators.has(vt, use.augName) || body.operators.overloads(op, vt)))
@@ -427,6 +439,7 @@ class AssignChecker(val body: BodyChecker) {
             if (!tv.boxed && tv.type.nullable && !t.nullable && (t.isRef() || t.isRegionRef() || t.isPrimitiveKind() || t.isParam() ||
                 t.isStruct())) scopes.fnState().facts[tv] = tc.nonNull(tv.type)
         }
+        buildAssign(a, null, null, null)
         return (vt != null && vt.isNothing()) || t.isNothing()
     }
 }
