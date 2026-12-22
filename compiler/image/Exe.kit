@@ -106,6 +106,57 @@ fun readSelfRuntimePrefix(): ExeError!Array<UByte> {
         ?: return ExeError("cannot read runtime prefix from '$selfPath'")
 }
 
+// A JIT segment is what a runtime carries for the Kit JIT, between itself and the program image
+// (src/image/exe.h): the JIT's prelinked image, padded to whole pages, ending in a footer of its own.
+
+internal val kJitMagic = "KITJIT"
+
+private fun hasJitMagic(bytes: ReadOnlyArray<UByte>, at: Int): Boolean =
+    bytes[at].toInt() == 'K'.code && bytes[at + 1].toInt() == 'I'.code && bytes[at + 2].toInt() == 'T'.code &&
+        bytes[at + 3].toInt() == 'J'.code && bytes[at + 4].toInt() == 'I'.code && bytes[at + 5].toInt() == 'T'.code &&
+        bytes[at + 6].toInt() == 0 && bytes[at + 7].toInt() == 0
+
+/// `runtime` followed by a JIT segment with `image`.
+fun appendJitSegment(runtime: ReadOnlyArray<UByte>, image: ReadOnlyArray<UByte>): ImmutableArray<UByte> {
+    val sink = ByteSink()
+    sink.raw(runtime)
+    sink.align(kImageAlign)
+    val start = sink.size()
+    sink.raw(image)
+    // The footer ends the segment, which ends a page.
+    val length = (image.size + kFooterSize + kImageAlign - 1) / kImageAlign * kImageAlign
+    while (sink.size() < start + length - kFooterSize) sink.u8(0)
+    sink.raw(kJitMagic)
+    sink.u16(0)
+    sink.u64(length.toULong())
+    sink.u64(image.size.toULong())
+    sink.u32(readUInt(image, 8))
+    sink.u32(0u)
+    sink.u64(Fnv1a64.hash(image))
+    return sink.toImmutableArray()
+}
+
+/// `runtime` followed by a JIT segment as `jitSegmentOf` returns it.
+fun withSegment(runtime: ReadOnlyArray<UByte>, segment: ReadOnlyArray<UByte>): ImmutableArray<UByte> {
+    val sink = ByteSink()
+    sink.raw(runtime)
+    sink.align(kImageAlign)
+    sink.raw(segment)
+    return sink.toImmutableArray()
+}
+
+/// The JIT segment that `runtime` ends with, or null.
+fun jitSegmentOf(runtime: ReadOnlyArray<UByte>): ImmutableArray<UByte>? {
+    if (runtime.size < kFooterSize) return null
+    val footer = runtime.size - kFooterSize
+    if (!hasJitMagic(runtime, footer)) return null
+    val length = readULong(runtime, footer + 8)
+    if (length > runtime.size.toULong()) return null
+    val sink = ByteSink()
+    for (i in runtime.size - length.toInt()..<runtime.size) sink.u8(runtime[i].toInt())
+    return sink.toImmutableArray()
+}
+
 fun readSelfResources(): ArrayList<ImgResource>? {
     val envImg = getEnv("KIT_IMAGE")
     if (envImg != null && !envImg.isEmpty()) {

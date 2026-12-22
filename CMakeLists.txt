@@ -208,8 +208,13 @@ set(KIT_BOOT_KIMG ${CMAKE_CURRENT_SOURCE_DIR}/bootstrap/kit.kimg)
 set(KIT_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/kit.kimg)
 set(STD_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/std.kimg)  # std as a module part, linked into every .kit program
 set(KIT_BIN ${CMAKE_CURRENT_BINARY_DIR}/kit)
+# kitrt with the Kit JIT: the runtime of kit and of what it builds (cmake/build_kit.cmake). The bare kitrt, which
+# compiles with the C++ JIT, only bootstraps them.
+set(KIT_JIT_RUNTIME ${CMAKE_CURRENT_BINARY_DIR}/kitrt-jit)
+set(KIT_JIT_HOST_IMAGE ${KIT_JIT_RUNTIME}.kimg)
+file(GLOB_RECURSE KIT_JIT_KIT_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/jit/*.kit" "${CMAKE_CURRENT_SOURCE_DIR}/jit/*.toml")
 add_custom_command(
-  OUTPUT ${KIT_IMAGE} ${STD_IMAGE} ${KIT_BIN}
+  OUTPUT ${KIT_IMAGE} ${STD_IMAGE} ${KIT_BIN} ${KIT_JIT_RUNTIME} ${KIT_JIT_HOST_IMAGE}
   COMMAND ${CMAKE_COMMAND}
     -DKITRT=$<TARGET_FILE:kitrt>
     -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}
@@ -217,14 +222,15 @@ add_custom_command(
     -DOUT_KIMG=${KIT_IMAGE}
     -DOUT_STD_KIMG=${STD_IMAGE}
     -DOUT_KIT=${KIT_BIN}
+    -DOUT_KITRT_JIT=${KIT_JIT_RUNTIME}
     "-DPREBUILT_KIMG_DIR=${KIT_PREBUILT_KIMG_DIR}"
     -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kit.cmake
-  DEPENDS kitrt ${KIT_BOOT_KIMG} ${KITC_SRCS} ${KIT_STD_FILES} ${KIT_TESTLIB_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kit.cmake
+  DEPENDS kitrt ${KIT_BOOT_KIMG} ${KITC_SRCS} ${KIT_JIT_KIT_SOURCES} ${KIT_STD_FILES} ${KIT_TESTLIB_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_kit.cmake
           ${CMAKE_CURRENT_SOURCE_DIR}/cmake/stdlib.cmake
     ${CMAKE_CURRENT_SOURCE_DIR}/cmake/project_parts.cmake
   COMMENT "Building unified self-hosted kit executable"
 )
-add_custom_target(kit_exe ALL DEPENDS ${KIT_BIN} ${KIT_IMAGE} ${STD_IMAGE})
+add_custom_target(kit_exe ALL DEPENDS ${KIT_BIN} ${KIT_IMAGE} ${STD_IMAGE} ${KIT_JIT_RUNTIME})
 
 file(GLOB KIT_FEATURE_TESTS CONFIGURE_DEPENDS tests/compiler/*.cpp tests/jit/*.cpp)
 add_executable(kit_tests
@@ -250,7 +256,8 @@ if(KIT_FAST_BUILD)
 endif()
 # GCC rejects the shared header if a macro it was built with is missing, and
 # tests including platform-guarded headers need the target defines either way.
-target_compile_definitions(kit_tests PRIVATE ${KIT_JIT_COMPILE_DEFS})
+target_compile_definitions(kit_tests PRIVATE ${KIT_JIT_COMPILE_DEFS}
+  KIT_JIT_RUNTIME_FILE="${KIT_JIT_RUNTIME}")  # tests/test_main.cpp: kit_tests carries no Kit JIT of its own
 # Only for this file: in every compile command, the paths would keep worktrees from sharing ccache results.
 set_source_files_properties(tests/support/paths.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_DEFINITIONS
   "PATHS_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\";PATHS_BINARY_DIR=\"${CMAKE_CURRENT_BINARY_DIR}\"")
@@ -460,6 +467,10 @@ jit_kit_test(calls "leaves;calls;loops;virtual" "")
 jit_kit_test(values "faults;generics;alloc;stale" "")
 jit_kit_test(errors "helpers;errors;throws;wide" "")
 jit_kit_test(images "" "jit/host;compiler")
+add_test(NAME jit_kit_generations
+  COMMAND ${CMAKE_COMMAND} -DKITRT=$<TARGET_FILE:kitrt> -DKITRT_JIT=${KIT_JIT_RUNTIME} -DKIT_IMAGE=${KIT_IMAGE}
+    -DJIT_IMAGE=${KIT_JIT_HOST_IMAGE} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/jit_kit/generations
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/jit_generations.cmake)
 
 # Kit-language behavioural tests: one `kit test` invocation compiles every file
 # once and runs each `@Test` with fresh globals; GC stress is the same suite.
@@ -617,7 +628,7 @@ set_tests_properties(kitrt_image_mode PROPERTIES PASS_REGULAR_EXPRESSION "Usage:
 
 # 2-stage self-hosted compiler bootstrap fixed-point test (kit -> kit1 -> kit2).
 add_test(NAME self_host_bootstrap
-  COMMAND ${CMAKE_COMMAND} -DKIT=${KIT_BIN} -DKITRT=$<TARGET_FILE:kitrt>
+  COMMAND ${CMAKE_COMMAND} -DKIT=${KIT_BIN} -DKITRT=${KIT_JIT_RUNTIME}
     -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/bootstrap
     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bootstrap.cmake)
 # Slow, and the sanitizer tree skips it (tools/check.sh); the Debug tree covers it.
@@ -629,7 +640,7 @@ foreach(part answers projects changes failures)
 endforeach()
 foreach(part package run fmt lsp query effects types refactor build)
   add_test(NAME unified_cli_${part}
-    COMMAND ${CMAKE_COMMAND} -DKITRT=$<TARGET_FILE:kitrt> -DKITC_IMAGE=${KIT_IMAGE}
+    COMMAND ${CMAKE_COMMAND} -DKITRT=${KIT_JIT_RUNTIME} -DKITC_IMAGE=${KIT_IMAGE}
       -DSTD_KIMG=${STD_IMAGE} -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}
       -DKIT_SELF=${CMAKE_CURRENT_BINARY_DIR}/unified_cli_work/package/kit-self
       -DWORK=${CMAKE_CURRENT_BINARY_DIR}/unified_cli_work/${part} -DPART=${part}

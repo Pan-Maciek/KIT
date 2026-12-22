@@ -226,7 +226,12 @@ std::string JitImpl::body_name(const FnBody& b) const {
 }
 
 void JitImpl::compile(const FnBody& b, int tier) {
-  if (tier == 0 && !options.kit_compiler.empty() && compile_with_kit(b)) return;
+  if (tier == 0) {
+    if (options.sealed) jit_fatal(std::format("no precompiled code for '{}', and this Vm compiles none", body_name(b)));
+    // A dump shows the C++ JIT's listing, so dumped bodies are its own.
+    const bool dumped = !options.dump.empty() && (options.dump == "*" || options.dump == b.fn->name);
+    if (!dumped && uses_kit() && compile_with_kit(b)) return;
+  }
   build(b, tier, nullptr);
   install(b, tier);
 }

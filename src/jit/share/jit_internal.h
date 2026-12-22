@@ -194,6 +194,10 @@ struct JitImpl {
   // Compiles `b` at tier 0 with the JIT written in Kit (jit/share/kit_jit.cpp). False if that one does
   // not compile it.
   bool compile_with_kit(const FnBody& b);
+  // Whether tier 0 code is the Kit JIT's (JitOptions::kit_compiler).
+  bool uses_kit() const;
+  // The Kit JIT's code for a description of bodies (describe_bodies).
+  std::unordered_map<uint32_t, Replacement> compile_all_with_kit(std::span<const uint8_t> description);
   // Starts with the code of the Vm's saved program: every body has its slot in the tables, and gets its code when it
   // is made (install_saved).
   void load_saved();

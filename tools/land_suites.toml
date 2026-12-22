@@ -77,9 +77,10 @@ suites = ["unit", "language", "examples", "std", "exe"]
 paths = ["src/jit/", "tests/jit/"]
 suites = ["unit", "language", "examples", "exe"]
 
+# The Kit JIT is the tier 0 compiler of every program.
 [area.jit_kit]
-paths = ["jit/", "tests/jit_kit.cmake"]
-suites = ["jit_kit"]
+paths = ["jit/", "tests/jit_kit.cmake", "tests/jit_generations.cmake"]
+suites = ["jit_kit", "unit", "language", "examples", "exe"]
 
 [area.std]
 paths = ["std/", "tests/kit/"]

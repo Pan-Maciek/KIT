@@ -251,3 +251,5 @@ grep -F mixed "$work/results"
 rm "$work/lib dir/first.a" "$work/second.a"
 result=$("$work/demo")
 test "$result" = 'native passed'
+# The linked runtime was given the Kit JIT that kit carries, and built programs keep it.
+grep -q 'KITJIT' "$work/demo"

@@ -1,3 +1,4 @@
+#include "jit/jit.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -44,6 +45,7 @@ void report_failure(const char* file, int line, const std::string& msg) {
 // listed test that passes does ("XPASS": remove it from the list).
 int main(int argc, char** argv) {
   using namespace kit::test;
+  kit::set_default_jit_file(KIT_JIT_RUNTIME_FILE);
   std::string_view filter;
   std::set<std::string, std::less<>> xfail;
   std::vector<std::string_view> files, skipped_files;

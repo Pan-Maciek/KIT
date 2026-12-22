@@ -40,6 +40,9 @@ void JitImpl::link(Program& p) {
 
 std::vector<uint8_t> JitImpl::precompile(std::span<const uint32_t> function_offsets,
                                          std::unordered_map<uint32_t, Replacement> overrides) {
+  // The Kit JIT compiles all at once, unless the caller brought code of its own.
+  const bool kit = overrides.empty() && uses_kit();
+  if (kit) overrides = compile_all_with_kit(describe_bodies());
   const std::vector<uint8_t> scanned = vm.load_reachable();
   precompiling = true;
   Program p;
@@ -57,6 +60,7 @@ std::vector<uint8_t> JitImpl::precompile(std::span<const uint32_t> function_offs
       c.slots = std::move(it->second.slots);
       overrides.erase(it);
     } else {
+      if (kit) jit_fatal(std::format("the Kit JIT made no code of '{}'", b.fn->name));
       jit_backend::BodyImage image = backend->compile_body(*this, b, 0, nullptr, share, false);
       if (image.failed) jit_fatal(std::format("cannot compile '{}'", b.fn->name));
       block.code = std::move(image.code);

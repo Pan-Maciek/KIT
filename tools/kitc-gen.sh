@@ -12,7 +12,7 @@
 #   build/stage/gen-N/{kit,kit.kimg,logs/}  one generation: executable, image, per-step logs
 #   build/stage/current -> gen-N            the generation `next` compiles with
 #   build/stage/failed-N/                   a candidate that failed verification (kept for inspection, with logs/)
-#   build/release/                          the Release CMake tree providing kitrt and kit_tests
+#   build/release/                          the Release CMake tree providing kitrt-jit and kit_tests
 #   build/logs/kitc-gen-*.log               setup output (configure and build of the Release tree)
 #
 # When the current generation's image format version differs from bootstrap/kit.kimg (for
@@ -39,7 +39,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 KIT_BUILD=${KIT_BUILD:-build/release}
 KIT="$ROOT/$KIT_BUILD/kit"
-KITRT="$ROOT/$KIT_BUILD/kitrt"
+KITRT="$ROOT/$KIT_BUILD/kitrt-jit"  # the runtime with the Kit JIT, which kit carries
 KIT_TESTS="$ROOT/$KIT_BUILD/kit_tests"
 STAGE="$ROOT/build/stage"
 LOGS="$ROOT/build/logs"

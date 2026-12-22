@@ -123,6 +123,43 @@ std::expected<std::optional<std::vector<uint8_t>>, std::string> read_embedded_im
   return image;
 }
 
+namespace {
+
+// Maps `size` bytes of `fd` from `offset`, private and writable, for the life of the process.
+std::expected<std::span<uint8_t>, std::string> map_range(int fd, const std::string& path, uint64_t offset,
+                                                         uint64_t size) {
+  // From the start of the page the range starts in (its own, as it is written).
+  const auto page = static_cast<uint64_t>(::sysconf(_SC_PAGESIZE));
+  const uint64_t skipped = offset % page;
+  void* p = ::mmap(nullptr, skipped + size, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd,
+                   static_cast<off_t>(offset - skipped));
+  if (p == MAP_FAILED) return std::unexpected(std::format("cannot map '{}': {}", path, errno_text()));
+  return std::span<uint8_t>(static_cast<uint8_t*>(p) + skipped, size);
+}
+
+}  // namespace
+
+std::expected<std::span<uint8_t>, std::string> map_jit_segment(const std::string& path) {
+  Fd f(::open(path.c_str(), O_RDONLY | O_CLOEXEC));
+  if (f.fd < 0 && errno == ENOENT) return std::span<uint8_t>();
+  if (f.fd < 0) return std::unexpected(std::format("cannot open '{}': {}", path, errno_text()));
+  auto program = read_footer(f.fd, path);
+  if (!program) return std::unexpected(program.error());
+  struct stat st {};
+  if (::fstat(f.fd, &st) != 0) return std::unexpected(std::format("cannot stat '{}': {}", path, errno_text()));
+  const uint64_t end = *program ? (*program)->offset : static_cast<uint64_t>(st.st_size);
+  if (end < kFooterSize) return std::span<uint8_t>();
+  uint8_t footer[kFooterSize];
+  if (!pread_all(f.fd, footer, kFooterSize, end - kFooterSize))
+    return std::unexpected(std::format("cannot read '{}'", path));
+  if (std::memcmp(footer, kJitMagic, sizeof kJitMagic) != 0) return std::span<uint8_t>();
+  const Footer segment{get_le(footer + 8, 8), get_le(footer + 16, 8), static_cast<uint32_t>(get_le(footer + 24, 4)),
+                       get_le(footer + 32, 8)};
+  if (!is_readable_version(segment.version) || segment.offset > end || segment.size > segment.offset - kFooterSize)
+    return std::unexpected(std::format("'{}': corrupt JIT segment", path));
+  return map_range(f.fd, path, end - segment.offset, segment.size);
+}
+
 std::expected<std::span<uint8_t>, std::string> map_embedded_image(const std::string& path) {
   Fd f(::open(path.c_str(), O_RDONLY | O_CLOEXEC));
   if (f.fd < 0 && errno == ENOENT) return std::span<uint8_t>();
@@ -130,14 +167,9 @@ std::expected<std::span<uint8_t>, std::string> map_embedded_image(const std::str
   auto footer = read_footer(f.fd, path);
   if (!footer) return std::unexpected(footer.error());
   if (!*footer || (*footer)->size == 0) return std::span<uint8_t>();
-  // From the start of the page the image starts in (its own, as `kit build` writes it).
-  const auto page = static_cast<uint64_t>(::sysconf(_SC_PAGESIZE));
-  const uint64_t skipped = (*footer)->offset % page;
-  void* p = ::mmap(nullptr, skipped + (*footer)->size, PROT_READ | PROT_WRITE, MAP_PRIVATE, f.fd,
-                   static_cast<off_t>((*footer)->offset - skipped));
-  if (p == MAP_FAILED) return std::unexpected(std::format("cannot map '{}': {}", path, errno_text()));
-  const std::span<uint8_t> image(static_cast<uint8_t*>(p) + skipped, (*footer)->size);
-  if (auto ok = check_version(image, **footer, path); !ok) return std::unexpected(ok.error());
+  auto image = map_range(f.fd, path, (*footer)->offset, (*footer)->size);
+  if (!image) return image;
+  if (auto ok = check_version(*image, **footer, path); !ok) return std::unexpected(ok.error());
   return image;
 }
 

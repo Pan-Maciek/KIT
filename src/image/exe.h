@@ -35,6 +35,21 @@ std::expected<std::optional<std::vector<uint8_t>>, std::string> read_embedded_im
 // touched, so its checksum is not compared. Empty if there is none.
 std::expected<std::span<uint8_t>, std::string> map_embedded_image(const std::string& path);
 
+// A JIT segment is a prelinked image of the Kit JIT that a runtime carries in front of its program image, so that
+// every built executable has it. It takes whole pages and ends in its own footer, so it can be appended to any
+// page-aligned runtime:
+//
+//   [ module image | zeros | footer (40 bytes) ]
+//
+// Footer (little-endian): magic "KITJIT\0\0", u64 bytes from the segment's start to its end, u64 image size,
+// u32 image format version, u32 reserved (0), u64 FNV-1a 64 of the image bytes.
+// compiler/image/Exe.kit writes it.
+inline constexpr char kJitMagic[8] = {'K', 'I', 'T', 'J', 'I', 'T', '\0', '\0'};
+
+// Maps the image of the JIT segment of `path` as map_embedded_image does: of the file's end, or of what precedes
+// its program image. Empty if there is none.
+std::expected<std::span<uint8_t>, std::string> map_jit_segment(const std::string& path);
+
 // The path of the running executable (/proc/self/exe on Linux, _NSGetExecutablePath on macOS).
 std::string self_exe_path();
 

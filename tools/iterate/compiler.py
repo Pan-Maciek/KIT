@@ -20,6 +20,9 @@ from .history import record_run
 from .store import _blob_path, _copy_blob_to, blob_path, store_blob
 
 
+# Build outputs beyond the receipt's columns.
+JIT_OUTPUTS = ("kitrt-jit", "kitrt-jit.kimg")
+
 def archive_compiler(
     *,
     build_dir: str | os.PathLike[str] | None = None,
@@ -65,6 +68,12 @@ def archive_compiler(
         mode = p.stat().st_mode & 0o777
         sha = store_blob(p, kind=f"compiler:{n}", mode=mode, root=root)
         shas[n] = sha
+    # The runtime that carries the Kit JIT, kept beside the receipt's four columns (cmake/build_kit.cmake).
+    extra: dict[str, str] = {}
+    for n in JIT_OUTPUTS:
+        p = pick(None, n)
+        if p is not None and p.is_file():
+            extra[n] = store_blob(p, kind=f"compiler:{n}", mode=p.stat().st_mode & 0o777, root=root)
     key = compiler_build_key(bd if bd is not None else root / "build", root)
     commit_hash = commit
     if commit_hash is None:
@@ -77,6 +86,7 @@ def archive_compiler(
     conn = connect(root)
     prev = conn.execute("SELECT * FROM compiler_receipts WHERE cache_key=?", (key,)).fetchone()
     meta_full = dict(meta or {})
+    meta_full["extra_shas"] = extra
     try:
         meta_full.setdefault("dirty", int(subprocess.call(
             ["git", "diff", "--quiet", "HEAD"], cwd=root,
@@ -138,6 +148,7 @@ def verified_receipt(
     if row[5] != "verified":
         return None
     shas = {"kit": row[6], "kit.kimg": row[7], "std.kimg": row[8], "kitrt": row[9]}
+    shas.update(json.loads(row[11] or "{}").get("extra_shas", {}))
     for name, sha in shas.items():
         if sha and blob_path(sha, root) is None:
             return None
@@ -178,6 +189,7 @@ def restore_compiler(
         "std.kimg": bd / "std.kimg",
         "kitrt": bd / "kitrt",
     }
+    targets.update({n: bd / n for n in JIT_OUTPUTS})
     restored: list[str] = []
     for name, dest in targets.items():
         sha = receipt["shas"].get(name)
@@ -195,14 +207,14 @@ def restore_compiler(
         # Make restored files newer than every compiler input so CMake skips
         # rebuilding them after a checkout.
         newest = 0.0
-        for rel in _git_files(root, ("compiler/", "std/", "templates/", "bootstrap/", "src/", "cmake/")):
+        for rel in _git_files(root, ("compiler/", "std/", "jit/", "templates/", "bootstrap/", "src/", "cmake/")):
             try:
                 newest = max(newest, (root / rel).stat().st_mtime)
             except OSError:
                 pass
         # Keep the dependency order (kitrt -> kit.kimg/std.kimg -> kit) by giving
         # each restored output a slightly newer timestamp than its inputs.
-        order = ["kitrt", "kit.kimg", "std.kimg", "kit"]
+        order = ["kitrt", "kit.kimg", "std.kimg", *JIT_OUTPUTS, "kit"]
         for idx, name in enumerate(order):
             dest = targets.get(name)
             if dest is not None and dest.is_file():
@@ -275,9 +287,9 @@ def prune_blobs(*, keep_days: float = 30.0, root=None) -> dict:
     d = state_dir(root)
     protected: set[str] = set()
     for row in conn.execute(
-        "SELECT kit_sha, kimg_sha, std_sha, rt_sha FROM compiler_receipts"
+        "SELECT kit_sha, kimg_sha, std_sha, rt_sha, meta FROM compiler_receipts"
     ).fetchall():
-        for s in row:
+        for s in (*row[:4], *json.loads(row[4] or "{}").get("extra_shas", {}).values()):
             if s:
                 protected.add(s)
     cutoff = time.time() - keep_days * 86400.0

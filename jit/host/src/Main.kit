@@ -8,7 +8,10 @@ import kit.io.*
 fun compileForHost(description: Array<UByte>): Array<UByte> =
     encodeReplacements(compile(description).bodies)
 
-fun main() {
-    eprintln("jit-host is loaded by the runtime: KIT_JIT_KIT=jit-host.kimg")
+// The runtime calls compileForHost in the image it carries. The entry never runs there; naming the function in it
+// keeps it, and all it needs, in that image.
+fun main(args: Array<String>) {
+    if (args.size == 1 && args[0] == "compile") compileForHost(Array<UByte>(0))
+    eprintln("jit-host is the JIT that the runtime carries (KIT_JIT_KIT=jit-host.kimg to load another)")
     exitProcess(2)
 }

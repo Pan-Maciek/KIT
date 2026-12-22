@@ -98,6 +98,7 @@ fun runCompileCommand(args: Array<String>) {
     var linkMode = false
     var packageMode = false
     var precompileFlag = false
+    var jitRuntime = false
     var runtimePath = ""
     var kimgPath = ""
     val resourceSpecs = ArrayList<String>()
@@ -177,6 +178,10 @@ fun runCompileCommand(args: Array<String>) {
         } else if (a == "--package") {
             packageMode = true
             i++
+        } else if (a == "--jit-runtime") {
+            packageMode = true
+            jitRuntime = true
+            i++
         } else if (a == "--precompile") {
             precompileFlag = true
             i++
@@ -218,6 +223,10 @@ fun runCompileCommand(args: Array<String>) {
     }
     if (linkMode) {
         linkCommand(srcPaths, outPath, emitPart, codePath)
+        return
+    }
+    if (jitRuntime) {
+        jitRuntimeCommand(runtimePath, kimgPath, outPath)
         return
     }
     if (packageMode) {
@@ -369,6 +378,24 @@ private fun addZipEntries(dir: String, prefix: String, out: ArrayList<ZipEntry>)
             out.add(ZipEntry("$prefix${e.name}", data))
         }
     }
+}
+
+// `--jit-runtime`: RUNTIME followed by the Kit JIT of IN.kimg (the app jit/host), pruned and precompiled by
+// whatever tier 0 compiler this process has.
+private fun jitRuntimeCommand(runtimePath: String, kimgPath: String, outPath: String) {
+    if (runtimePath.isEmpty() || kimgPath.isEmpty() || outPath.isEmpty()) {
+        eprintln("usage: kitc --jit-runtime --runtime RUNTIME --kimg JIT.kimg -o OUT")
+        exitProcess(2)
+    }
+    val runtime = try readFileBytes(runtimePath) catch { else -> exitWithError("kitc: cannot read runtime '$runtimePath'") }
+    val kimg = try readFileBytes(kimgPath) catch { else -> exitWithError("kitc: cannot read image '$kimgPath'") }
+    val img = try readImage(kimg) catch { else -> exitWithError("$kimgPath: ${ex.message}") }
+    pruneExecutableFunctions(img, resolveImageEntry(img, imageEntryName(img)))
+    summarizeLinkedImage(img)
+    val code = toolPrecompile(encodeImage(img)) ?: exitWithError("kitc: failed to precompile '$kimgPath'")
+    val bytes = appendJitSegment(runtime, encodeImage(img, false, code))
+    val failure = toolWriteFileAtomic(outPath, bytes, 493)
+    if (failure != null) exitWithError("kitc: $failure")
 }
 
 private fun packageCommand(

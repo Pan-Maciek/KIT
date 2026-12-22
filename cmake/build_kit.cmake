@@ -3,12 +3,14 @@
 #   1. Compile std/**/*.kit and the compiler/kit.toml project as parts.
 #   2. Link and verify -> TMP_KIMG (deterministic, un-precompiled).
 #   3. Use TMP_KIMG to compile std/**/*.kit -> TMP_STD_KIMG (`std.kimg`).
-#   4. Use TMP_KIMG to package `kit` (`kitrt` + `kit.kimg` + Resources + `--precompile`).
-#   5. Atomically rename outputs into place.
+#   4. Compile jit/host, the Kit JIT, and give it to the runtime as its JIT segment -> `kitrt-jit`: first
+#      precompiled by the C++ JIT, then again by that Kit JIT.
+#   5. Use `kitrt-jit` to package `kit` (`kitrt-jit` + `kit.kimg` + Resources + `--precompile`).
+#   6. Atomically rename outputs into place.
 #
 #   cmake -DKITRT=<kitrt> -DSRC_DIR=<repo> -DBOOT_KIMG=<bootstrap/kit.kimg>
 #         -DOUT_KIMG=<kit.kimg> -DOUT_STD_KIMG=<std.kimg> -DOUT_KIT=<kit>
-#         -P cmake/build_kit.cmake
+#         -DOUT_KITRT_JIT=<kitrt-jit> -P cmake/build_kit.cmake
 
 include("${SRC_DIR}/cmake/stdlib.cmake")
 foreach(kind app lib console)
@@ -22,7 +24,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/project_parts.cmake")
 # from and, when it matches the stamp from the last successful run and the outputs exist, just
 # refresh the outputs' timestamps instead of re-bootstrapping the compiler (~10 s).
 file(GLOB_RECURSE _KIT_INPUTS
-  "${SRC_DIR}/compiler/*.kit" "${SRC_DIR}/templates/*")
+  "${SRC_DIR}/compiler/*.kit" "${SRC_DIR}/templates/*" "${SRC_DIR}/jit/*.kit" "${SRC_DIR}/jit/*.toml")
 list(APPEND _KIT_INPUTS "${KITRT}" "${BOOT_KIMG}" ${STD_FILES} ${STD_TEST_FILES}
   "${SRC_DIR}/compiler/kit.toml"
   "${CMAKE_CURRENT_LIST_FILE}" "${CMAKE_CURRENT_LIST_DIR}/stdlib.cmake"
@@ -41,12 +43,12 @@ foreach(f IN LISTS _KIT_INPUTS)
 endforeach()
 string(SHA256 _KIT_KEY "${_KIT_KEY}")
 set(_KIT_STAMP "${OUT_KIT}.inputs")
-if(EXISTS "${_KIT_STAMP}" AND EXISTS "${OUT_KIMG}" AND EXISTS "${OUT_STD_KIMG}" AND EXISTS "${OUT_KIT}")
+if(EXISTS "${_KIT_STAMP}" AND EXISTS "${OUT_KITRT_JIT}" AND EXISTS "${OUT_KIMG}" AND EXISTS "${OUT_STD_KIMG}" AND EXISTS "${OUT_KIT}")
   file(READ "${_KIT_STAMP}" _old_key)
   string(STRIP "${_old_key}" _old_key)
   if(_old_key STREQUAL _KIT_KEY)
     message(STATUS "kit inputs unchanged (${_KIT_KEY}); keeping existing kit, kit.kimg, std.kimg")
-    file(TOUCH_NOCREATE "${OUT_KIMG}" "${OUT_STD_KIMG}" "${OUT_KIT}")
+    file(TOUCH_NOCREATE "${OUT_KIMG}" "${OUT_STD_KIMG}" "${OUT_KIT}" "${OUT_KITRT_JIT}")
     return()
   endif()
 endif()
@@ -72,6 +74,7 @@ set(TMP_KIT_STD_KIMG "${OUT_KIMG}.std.tmp.kimg")
 set(TMP_PARTS "${OUT_KIMG}.parts.tmp")
 set(TMP_STD_KIMG "${OUT_STD_KIMG}.tmp")
 set(TMP_KIT "${OUT_KIT}.tmp")
+set(TMP_JIT "${OUT_KITRT_JIT}.tmp")
 
 set(RUNNER "${KITRT}")
 if(HOST_KITRT AND EXISTS "${HOST_KITRT}")
@@ -124,12 +127,32 @@ else()
     "${KITRT}" --image "${TMP_KIMG}" -- compile ${STD_ARGS} --emit-module std --emit-kimg "${TMP_STD_KIMG}" --part)
 endif()
 
-# 4. Package unified self-contained `kit` executable (kitrt + kit.kimg + Resources + precompiled Code).
+# 4. The Kit JIT: its image (std and the jit/host project, linked), then the runtime that carries it. The C++ JIT
+# precompiles it first, being all the bare runtime has; the Kit JIT made so then precompiles itself.
+file(REMOVE_RECURSE "${TMP_PARTS}")
+file(MAKE_DIRECTORY "${TMP_PARTS}")
+run_step("compile std part for the JIT"
+  "${RUNNER}" --image "${TMP_KIMG}" -- compile ${STD_ARGS} --emit-module std --emit-kimg "${TMP_PARTS}/std.kimg" --part)
+run_step("compile jit/host"
+  "${RUNNER}" --image "${TMP_KIMG}" -- compile ${STD_ARGS} --project "${SRC_DIR}/jit/host" --out-dir "${TMP_PARTS}")
+read_project_parts("${TMP_PARTS}" JIT_PARTS)
+run_step("link jit-host.kimg"
+  "${RUNNER}" --image "${TMP_KIMG}" -- compile --link "${TMP_PARTS}/std.kimg" ${JIT_PARTS} -o "${TMP_PARTS}/jit-host.kimg")
+run_step("precompile the JIT with the C++ JIT"
+  "${RUNNER}" --image "${TMP_KIMG}" -- compile --jit-runtime --runtime "${KITRT}" --kimg "${TMP_PARTS}/jit-host.kimg" -o "${TMP_JIT}.1")
+run_step("precompile the JIT with itself"
+  "${TMP_JIT}.1" --image "${TMP_KIMG}" -- compile --jit-runtime --runtime "${KITRT}" --kimg "${TMP_PARTS}/jit-host.kimg" -o "${TMP_JIT}")
+file(COPY_FILE "${TMP_PARTS}/jit-host.kimg" "${OUT_KITRT_JIT}.kimg")
+file(REMOVE "${TMP_JIT}.1")
+file(REMOVE_RECURSE "${TMP_PARTS}")
+
+# 5. Package unified self-contained `kit` executable (kitrt-jit + kit.kimg + Resources + precompiled Code).
 list(APPEND RES_ARGS --resource "std.kimg=${TMP_STD_KIMG}")
 run_step("package kit executable"
-  "${RUNNER}" --image "${TMP_KIMG}" -- compile --package --runtime "${KITRT}" --kimg "${TMP_KIMG}" ${RES_ARGS} --precompile -o "${TMP_KIT}")
+  "${TMP_JIT}" --image "${TMP_KIMG}" -- compile --package --runtime "${TMP_JIT}" --kimg "${TMP_KIMG}" ${RES_ARGS} --precompile -o "${TMP_KIT}")
 
-# 5. Atomically rename outputs into place.
+# 6. Atomically rename outputs into place.
+file(RENAME "${TMP_JIT}" "${OUT_KITRT_JIT}")
 file(RENAME "${TMP_KIMG}" "${OUT_KIMG}")
 file(RENAME "${TMP_STD_KIMG}" "${OUT_STD_KIMG}")
 file(RENAME "${TMP_KIT}" "${OUT_KIT}")

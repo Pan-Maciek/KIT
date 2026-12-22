@@ -1,6 +1,6 @@
-# The JIT written in Kit (jit/) against the C++ JIT: the same program must print the same and end the
-# same way, with the Kit JIT supplying the code of the bodies it can compile. It does so two ways: as
-# the precompiler of an image, and as the tier 0 compiler of an ordinary run (KIT_JIT_KIT).
+# The JIT written in Kit (jit/) against the C++ JIT (KIT_JIT_KIT=0): the same program must print the same and
+# end the same way, with the Kit JIT supplying the code. It does so three ways: as the precompiler of an image,
+# as another JIT named by KIT_JIT_KIT, and as the one the runtime carries, alone (KIT_NO_ASMJIT).
 # cmake -DKIT=<kit> -DSOURCE_DIR=<repo> -DWORK_DIR=<dir> -DNAMES=<programs of tests/data/jit> [-DIMAGES=<projects>]
 #       -P jit_kit.cmake
 
@@ -33,7 +33,7 @@ foreach(name ${compared})
   set(program tests/data/jit/${name}.kit)
   set(image ${WORK_DIR}/${name}.kimg)
   build(${image} ${program})
-  set(ENV{KIT_JIT_KIT} "")
+  set(ENV{KIT_JIT_KIT} 0)
   set(ENV{KIT_GC_VERIFY} "")
   # These programs' loops would leave for the C++ JIT before the templates they test had run.
   if(name STREQUAL alloc OR name STREQUAL wide)
@@ -44,6 +44,47 @@ foreach(name ${compared})
     set(ENV{KIT_TIER_LOOPS} "")
   endif()
   run(expected ignored ${KIT} run ${program})
+
+  # With no other code generator at hand and nothing tiering up: the carried Kit JIT, in `kit run` and in a
+  # built executable.
+  set(tier_calls "$ENV{KIT_TIER_CALLS}")
+  set(tier_loops "$ENV{KIT_TIER_LOOPS}")
+  set(ENV{KIT_JIT_KIT} "")
+  set(ENV{KIT_TIER_CALLS} 1000000000)
+  set(ENV{KIT_TIER_LOOPS} 1000000000)
+  set(ENV{KIT_NO_ASMJIT} 1)
+  run(actual log ${KIT} run --log jit ${program})
+  if(NOT actual STREQUAL expected)
+    message(FATAL_ERROR "${name}: with only the carried Kit JIT it differs:\n${actual}")
+  endif()
+  if(NOT log MATCHES "with the Kit JIT")
+    message(FATAL_ERROR "${name}: the carried Kit JIT compiled nothing:\n${log}")
+  endif()
+  set(exe ${WORK_DIR}/${name}-exe)
+  execute_process(COMMAND ${KIT} build ${program} -o ${exe} WORKING_DIRECTORY ${SOURCE_DIR} RESULT_VARIABLE rc
+                  OUTPUT_VARIABLE o ERROR_VARIABLE e)
+  if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "${name}: cannot build an executable:\n${o}\n${e}")
+  endif()
+  run(actual log ${exe})
+  string(REPLACE "${name}-exe: " "kit: " actual "${actual}")  # the program's own name in its messages
+  if(NOT actual STREQUAL expected)
+    message(FATAL_ERROR "${name}: built with the carried Kit JIT it differs:\n${actual}")
+  endif()
+  # A program that is precompiled whole starts no JIT, so that one that cannot be read does not matter.
+  if(name STREQUAL leaves)
+    set(ENV{KIT_JIT_KIT} /nonexistent)
+    set(ENV{KIT_LOG} startup)
+    run(actual log ${exe})
+    set(ENV{KIT_LOG} "")
+    if(NOT log MATCHES "install the code" OR log MATCHES "start the Kit JIT")
+      message(FATAL_ERROR "${name}: a precompiled program started the Kit JIT:\n${actual}\n${log}")
+    endif()
+  endif()
+  set(ENV{KIT_NO_ASMJIT} "")
+  set(ENV{KIT_JIT_KIT} 0)
+  set(ENV{KIT_TIER_CALLS} "${tier_calls}")
+  set(ENV{KIT_TIER_LOOPS} "${tier_loops}")
 
   # Verification fails a collection that finds an old object holding a young one with no card marked.
   set(ENV{KIT_GC_VERIFY} 1)
@@ -112,7 +153,7 @@ foreach(project ${IMAGES})
   get_filename_component(name ${project} NAME)
   set(image ${WORK_DIR}/${name}-whole.kimg)
   build(${image} ${project})
-  set(ENV{KIT_JIT_KIT} "")
+  set(ENV{KIT_JIT_KIT} 0)
   run(actual log ${KIT} run jit/precompile ${image})
   if(NOT log MATCHES "kit-jit: compiled ([0-9]+) of ([0-9]+)" OR NOT CMAKE_MATCH_1 EQUAL CMAKE_MATCH_2)
     message(FATAL_ERROR "${project}: the Kit JIT did not compile every body:\n${log}")
@@ -137,7 +178,7 @@ endif()
 # stress; the switch compiles as the program runs.
 # It runs from an image, so that the compiler is not stressed too.
 set(program ${WORK_DIR}/stale.kimg)
-set(ENV{KIT_JIT_KIT} "")
+set(ENV{KIT_JIT_KIT} 0)
 build(${program} tests/data/jit/stale.kit)
 run(expected ignored ${KIT} run ${program})
 set(ENV{KIT_JIT_KIT} ${host})

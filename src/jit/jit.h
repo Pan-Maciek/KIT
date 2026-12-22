@@ -38,9 +38,10 @@ struct JitOptions {
   std::span<const uint8_t> precompiled;
   // `precompiled` is a private, writable mapping of its own, which outlives the Vm: used without a copy.
   bool precompiled_in_place = false;
-  // The image of the app jit/host: bodies compiled at tier 0 that the JIT written in Kit supports get
-  // their code from it. KIT_JIT_KIT; also set in options made without from_env(), so that
-  // a whole test run can be switched over.
+  // Who makes tier 0 code. "": the Kit JIT the process carries (a JIT segment, image/exe.h), or the C++ JIT if
+  // it carries none, as the bare runtime that bootstraps does. "0": the C++ JIT. Otherwise the file of another Kit
+  // JIT: a module image of the app jit/host, or a runtime with a segment. KIT_JIT_KIT; also set in options made
+  // without from_env(), so that a whole test run can be switched over.
   std::string kit_compiler = default_kit_compiler();
   static std::string default_kit_compiler();
 
@@ -68,6 +69,9 @@ struct JitOptions {
   // A trait accessor (`call.iface` of a getter or setter that every implementor backs with a stored field at one
   // offset) is compiled as a load or store at it, with no dispatch (docs/design/traits-and-composition.md §5A).
   bool uniform_fields = true;
+  // Every body this Vm runs has precompiled code, and reaching one that does not ends the program. The Kit JIT's
+  // own Vm is so, as it has nothing to compile itself with.
+  bool sealed = false;
   // Vm::restart() will be called: code keeps checking that lazy globals and immortal instances are initialized.
   bool restartable = false;
   uint32_t inline_max_instrs = 40;
@@ -78,6 +82,10 @@ struct JitOptions {
   // KIT_SHARE (0: no shared generic code), KIT_UNIFORM (0: no uniform-offset trait accessors).
   static JitOptions from_env();
 };
+
+// The file whose JIT segment is the default Kit JIT, in place of the running executable's. For processes that
+// carry none, like kit_tests; call before anything is compiled. It must have one.
+void set_default_jit_file(std::string path);
 
 struct JitStats {
   uint64_t compiled = 0;    // bodies compiled

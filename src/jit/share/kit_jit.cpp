@@ -6,39 +6,92 @@
 #include <memory>
 #include <mutex>
 
+#include "image/exe.h"
 #include "image/image.h"
 #include "jit/share/backend.h"
 #include "jit/share/jit_internal.h"
 #include "runtime/log.h"
 #include "runtime/object.h"
+#include "runtime/saved.h"
 
 namespace kit {
 
 namespace {
 
+std::string& default_jit_file() {
+  static std::string path;
+  return path;
+}
+
+// The image of the default JIT, mapped once: empty if the process carries none.
+std::span<uint8_t> default_jit() {
+  static const std::span<uint8_t> image = [] {
+    const std::string& set = default_jit_file();
+    auto found = image::map_jit_segment(set.empty() ? image::self_exe_path() : set);
+    if (!found) jit_fatal(found.error());
+    if (!set.empty() && found->empty()) jit_fatal(std::format("'{}' has no JIT segment", set));
+    return *found;
+  }();
+  return image;
+}
+
 class KitCompiler {
  public:
-  explicit KitCompiler(const std::string& path) {
-    std::ifstream file(path, std::ios::binary);
-    const std::vector<uint8_t> bytes(std::istreambuf_iterator<char>(file), {});
-    if (!file) jit_fatal(std::format("KIT_JIT_KIT: cannot read '{}'", path));
-    auto loaded = image::load(bytes);
-    if (!loaded) jit_fatal(std::format("KIT_JIT_KIT: {}", loaded.error()));
+  // `options` are of the Vm that needs it first: the JIT's own tiers up as that one does.
+  explicit KitCompiler(const JitOptions& options) {
+    std::span<const uint8_t> bytes;
+    bool mapped = true;
+    if (const std::string& path = options.kit_compiler; path.empty()) {
+      bytes = default_jit();
+    } else {
+      auto segment = image::map_jit_segment(path);
+      if (!segment) jit_fatal(std::format("KIT_JIT_KIT: {}", segment.error()));
+      bytes = *segment;
+      if (bytes.empty()) {
+        auto file = image::read_file_bytes(path);
+        if (!file) jit_fatal(std::format("KIT_JIT_KIT: {}", file.error()));
+        file_ = std::move(*file);
+        bytes = file_;
+        mapped = false;
+      }
+    }
+    const std::span<const uint8_t> code = image::code_section(bytes);
+    // With the code comes an index of the functions, which are then decoded as they are needed.
+    image::LoadOptions load_options{.verify_checksum = !mapped};
+    std::unique_ptr<Saved> saved;
+    if (mapped && !code.empty()) {
+      auto opened = Saved::open(code, true);
+      if (!opened) jit_fatal(std::format("the Kit JIT's code cannot be used: {}", opened.error()));
+      saved = std::move(*opened);
+      load_options.functions = {saved->part<uint32_t>(SavedPart::FunctionOffsets),
+                                saved->part<uint64_t>(SavedPart::FunctionNames)};
+    }
+    auto loaded = image::load(bytes, load_options);
+    if (!loaded) jit_fatal(std::format("the Kit JIT: {}", loaded.error()));
     module_ = std::move(*loaded);
     HeapOptions heap;
     heap.stress_from_env = false;  // the program under test is stressed, not its compiler
-    JitOptions options;
-    options.kit_compiler.clear();
-    vm_ = std::make_unique<Vm>(module_, heap, options);
-    for (uint32_t i = 0; i < module_.function_count(); ++i) {
-      const Function& fn = module_.function(i);
-      if (fn.name.ends_with("compileForHost")) body_entry_ = fn.name;
-    }
+    JitOptions own;
+    own.kit_compiler = "0";  // only the C++ JIT may compile what compiles
+    own.tier_calls = options.tier_calls;
+    own.tier_loops = options.tier_loops;
+    own.t1_calls = options.t1_calls;
+    own.t1_loops = options.t1_loops;
+    own.precompiled = code;
+    own.precompiled_in_place = mapped;
+    own.sealed = !code.empty();
+    vm_ = std::make_unique<Vm>(module_, heap, own);
+    if (own.sealed && !vm_->starts_precompiled()) jit_fatal("the Kit JIT's code cannot be used by this runtime");
+    // compileForHost is beside the entry, which only keeps it in the image.
+    const std::string_view entry = module_.entry_name();  // "[jit-host]main[...]"
+    body_entry_ = std::string(entry.substr(0, entry.find(']') + 1)) + "jit.host.compileForHost";
+    if (!module_.find(body_entry_)) jit_fatal(std::format("the Kit JIT has no function '{}'", body_entry_));
     if (auto ready = vm_->init_globals(); !ready) jit_fatal(ready.error());
+    log::startup("start the Kit JIT");
   }
 
-  // The code of a described body.
-  std::vector<uint8_t> body(std::span<const uint8_t> description) {
+  // The code of the described bodies.
+  std::vector<uint8_t> compile(std::span<const uint8_t> description) {
     ArrayObject* in = vm_->heap().alloc_array(vm_->types().u8_array_mt(), static_cast<uint32_t>(description.size()));
     if (!in) jit_fatal("the Kit JIT ran out of memory");
     std::memcpy(in->data(), description.data(), description.size());
@@ -50,31 +103,43 @@ class KitCompiler {
     return {data, data + out->length};
   }
 
+ private:
+  std::vector<uint8_t> file_;  // of a JIT read rather than mapped
   Module module_;
   std::unique_ptr<Vm> vm_;
   std::string body_entry_;
 };
 
-// Runs `use` on the one compiler of the process: making it compiles the whole of the Kit JIT.
-template <typename Use>
-std::vector<uint8_t> with_compiler(const JitOptions& options, Use use) {
+// The one compiler of the process, started when something first has to be compiled, compiles `description`.
+std::vector<uint8_t> compile_in_kit(const JitOptions& options, std::span<const uint8_t> description) {
   static std::mutex mutex;
   static std::unique_ptr<KitCompiler> compiler;
   const std::lock_guard lock(mutex);
-  if (!compiler) compiler = std::make_unique<KitCompiler>(options.kit_compiler);
-  return use(*compiler);
+  if (!compiler) compiler = std::make_unique<KitCompiler>(options);
+  return compiler->compile(description);
 }
 
 }  // namespace
 
+void set_default_jit_file(std::string path) { default_jit_file() = std::move(path); }
+
+bool JitImpl::uses_kit() const {
+  if (options.kit_compiler == "0") return false;
+  return !options.kit_compiler.empty() || !default_jit().empty();
+}
+
+std::unordered_map<uint32_t, Replacement> JitImpl::compile_all_with_kit(std::span<const uint8_t> description) {
+  auto replacements = read_replacements(compile_in_kit(options, description));
+  if (!replacements) jit_fatal(replacements.error());
+  return std::move(*replacements);
+}
+
 bool JitImpl::compile_with_kit(const FnBody& b) {
   const std::vector<uint8_t> description = describe_one(b);
   if (description.empty()) return false;
-  const std::vector<uint8_t> output = with_compiler(options, [&](KitCompiler& c) { return c.body(description); });
-  auto replacements = read_replacements(output);
-  if (!replacements) jit_fatal(replacements.error());
-  auto it = replacements->find(b.id);
-  if (it == replacements->end()) jit_fatal(std::format("the Kit JIT cannot compile '{}'", b.fn->name));
+  auto replacements = compile_all_with_kit(description);
+  auto it = replacements.find(b.id);
+  if (it == replacements.end()) jit_fatal(std::format("the Kit JIT cannot compile '{}'", b.fn->name));
   CodeBlock& block = it->second.block;
   const std::size_t code_size = block.code.size();
   // Its table goes after it.

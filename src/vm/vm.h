@@ -311,6 +311,11 @@ class Vm {
   std::expected<const FnBody*, std::string> dispatch_generic(uint32_t id, const MethodTable* mt);
 
   const Module& module_;
+  // Whether this Vm started from the precompiled code it was given.
+ public:
+  bool starts_precompiled() const { return saved_ != nullptr; }
+
+ private:
   // What a precompiled program starts from (runtime/saved.h), or null. Its bodies are made when they are first asked
   // for (body), with the ids and at the addresses compiled code knows them by.
   std::unique_ptr<Saved> saved_;

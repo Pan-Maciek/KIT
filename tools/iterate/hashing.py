@@ -206,6 +206,7 @@ def compiler_sources_hash(root: str | os.PathLike[str] | None = None) -> str:
     prefixes = (
         "compiler/",
         "std/",
+        "jit/",
         "templates/",
         "bootstrap/",
         "src/",

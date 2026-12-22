@@ -52,7 +52,12 @@ private fun attachCompiler(exe: String): String? {
     if (env != null && !env.isEmpty()) return null
     val image = try readEmbeddedImage(toolSelfExePath()) catch { else -> return ex.message }
     if (image == null) return "no embedded compiler image"
-    val runtime = try? readFileBytes(exe) ?: return "cannot append compiler image to temporary executable"
+    var runtime: ReadOnlyArray<UByte> =
+        try? readFileBytes(exe) ?: return "cannot append compiler image to temporary executable"
+    // The linked runtime gets the Kit JIT that this one carries, for itself and what it builds.
+    val own = try readSelfRuntimePrefix() catch { else -> return ex.message }
+    val jit = jitSegmentOf(own)
+    if (jit != null) runtime = withSegment(runtime, jit)
     try writeExecutable(runtime, image, exe) catch {
         else -> return "cannot append compiler image to temporary executable"
     }
