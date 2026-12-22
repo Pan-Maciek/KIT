@@ -617,8 +617,13 @@ foreach(part answers projects changes failures)
   add_test(NAME compiler_daemon_${part}
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/tooling/daemon.sh ${KIT_BIN} ${CMAKE_CURRENT_SOURCE_DIR} ${part})
 endforeach()
-add_test(NAME unified_cli
-  COMMAND ${CMAKE_COMMAND} -DKITRT=$<TARGET_FILE:kitrt> -DKITC_IMAGE=${KIT_IMAGE}
-    -DSTD_KIMG=${STD_IMAGE} -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}
-    -DWORK=${CMAKE_CURRENT_BINARY_DIR}/unified_cli_work
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unified_cli.cmake)
+foreach(part package run fmt lsp query effects types refactor build)
+  add_test(NAME unified_cli_${part}
+    COMMAND ${CMAKE_COMMAND} -DKITRT=$<TARGET_FILE:kitrt> -DKITC_IMAGE=${KIT_IMAGE}
+      -DSTD_KIMG=${STD_IMAGE} -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+      -DKIT_SELF=${CMAKE_CURRENT_BINARY_DIR}/unified_cli_work/package/kit-self
+      -DWORK=${CMAKE_CURRENT_BINARY_DIR}/unified_cli_work/${part} -DPART=${part}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unified_cli.cmake)
+  set_tests_properties(unified_cli_${part} PROPERTIES FIXTURES_REQUIRED unified_cli_exe)
+endforeach()
+set_tests_properties(unified_cli_package PROPERTIES FIXTURES_REQUIRED "" FIXTURES_SETUP unified_cli_exe)

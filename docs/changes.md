@@ -413,7 +413,7 @@ them. A pass that rewrites blocks appends with `Block::append`
 ([inliner.cpp](../src/jit/inliner.cpp), [ssa.cpp](../src/jit/ssa.cpp)). Traces are printed by
 `append_trace` in [lifecycle.cpp](../src/jit/share/lifecycle.cpp), from `Frame::pc`, which compiled
 code leaves at the instruction calling out or faulting.
-Run `build/kit_tests source_positions` and the `language` and `unified_cli` CTests.
+Run `build/kit_tests source_positions` and the `language` and `unified_cli_*` CTests.
 
 ## JIT optimization and garbage collection
 
@@ -548,7 +548,7 @@ Design: [developer tooling](design/tooling.md).
   and `kit.runTest` with arguments `[uri, name]` (`lspCodeLenses`), and on `file:line:col: error: message` lines
   (`$kit`); change them together.
 
-Run `ctest --test-dir build -R '^(tooling|unified_cli)$'` for [Kit tooling tests](../tests/tooling) and CLI integration.
+Run `ctest --test-dir build -R '^(tooling|unified_cli_.*)$'` for [Kit tooling tests](../tests/tooling) and CLI integration.
 The LSP protocol tests use [fixture projects](../tests/data/lsp) for workspace discovery and apply editor changes in memory.
 The `verifier` test compiles
 `compiler/` without `entry/`, `cli/` and `lsp/` (`KIT_VERIFY_SOURCES` in [CMakeLists.txt](../CMakeLists.txt)), so

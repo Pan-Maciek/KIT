@@ -1,7 +1,10 @@
 # End-to-end integration test for the unified self-hosted `kit` CLI.
 #
 #   cmake -DKITRT=<kitrt> -DKITC_IMAGE=<kitc.kimg> -DSTD_KIMG=<std.kimg>
-#         -DSRC_DIR=<repo> -DWORK=<dir> -P unified_cli.cmake
+#         -DSRC_DIR=<repo> -DKIT_SELF=<exe> -DWORK=<dir> -DPART=<part> -P unified_cli.cmake
+#
+# PART is `package`, which builds KIT_SELF, or one of the independent parts that test it, each in its own
+# WORK: run, fmt, lsp, query, effects, types, refactor, build.
 
 file(REMOVE_RECURSE ${WORK})
 file(MAKE_DIRECTORY ${WORK})
@@ -31,11 +34,14 @@ function(run_match label expected_rc regex)
   endif()
 endfunction()
 
-set(KIT_SELF ${WORK}/kit-self)
-run_expect("package kit-self" 0 ""
-  ${KITRT} --image ${KITC_IMAGE} --
-  --package --runtime ${KITRT} --kimg ${KITC_IMAGE} ${RES_ARGS} --precompile -o ${KIT_SELF})
+if(PART STREQUAL "package")
+  run_expect("package kit-self" 0 ""
+    ${KITRT} --image ${KITC_IMAGE} --
+    --package --runtime ${KITRT} --kimg ${KITC_IMAGE} ${RES_ARGS} --precompile -o ${KIT_SELF})
+  return()
+endif()
 
+if(PART STREQUAL "run")
 # 1. run
 run_expect("run fib 20" 0 "6765\n"
   ${KIT_SELF} run ${SRC_DIR}/examples/fib.kit 20)
@@ -98,6 +104,9 @@ run_match("test --json Failing.kit" 1 "\"passed\":1,\"failed\":4.*\"status\":\"f
 run_match("test --json Failing.kit --filter still" 0 "^\\{\"passed\":1,\"failed\":0,"
   ${KIT_SELF} test --json ${SRC_DIR}/tests/data/testrunner/Failing.kit --filter still)
 
+endif()  # run
+
+if(PART STREQUAL "fmt")
 # 3c. fmt (--stdout, --check, --diff, --stdin, in-place; a file with syntax errors is never rewritten)
 set(FMT ${WORK}/fmt_work)
 file(MAKE_DIRECTORY ${FMT})
@@ -278,6 +287,9 @@ if(NOT md5_now STREQUAL broken_md5)
   message(FATAL_ERROR "fmt --fix rewrote broken.kit")
 endif()
 
+endif()  # fmt
+
+if(PART STREQUAL "lsp")
 # 3d. lsp (framed JSON-RPC over real stdin and stdout)
 set(LSP ${WORK}/lsp_work)
 file(MAKE_DIRECTORY "${LSP}")
@@ -456,7 +468,9 @@ endif()
 run_expect("lsp --bogus" 2 ""
   ${KIT_SELF} lsp --bogus)
 
-# 3e. doc, query, and refactor
+endif()  # lsp
+
+# 3e. doc, query, and refactor (the last two share the project below)
 function(m4_capture label expected_rc out_var)
   execute_process(COMMAND ${ARGN}
                   OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
@@ -480,12 +494,15 @@ function(m4_expect_unchanged label file md5)
   endif()
 endfunction()
 
+if(PART STREQUAL "query")
 run_match("doc kit.collection" 0 "trait List<T>" ${KIT_SELF} doc kit.collection)
 run_match("doc kit.collection.List" 0 "fun size\\(\\): Int" ${KIT_SELF} doc kit.collection.List)
 m4_capture("doc kit.collection.List.size --json" 0 out ${KIT_SELF} doc kit.collection.List.size --json)
 m4_expect_json("doc kit.collection.List.size" "${out}" ON ok)
 m4_expect_json("doc kit.collection.List.size" "${out}" "fun size(): Int" items 0 signature)
 m4_expect_json("doc kit.collection.List.size" "${out}" "trait List<T>" items 0 containerSignature)
+
+endif()
 
 set(M4 ${WORK}/m4_proj)
 set(M4_LIB "${M4}/src/lib/Greeter.kit")
@@ -538,6 +555,7 @@ fun main() {
     println("$safe")
 }
 ]==])
+if(PART STREQUAL "query")
 run_match("check m4_proj" 0 "ok\n" ${KIT_SELF} check ${M4})
 
 # kit doc
@@ -600,6 +618,9 @@ m4_expect_json("query callers" "${out}" welcome callers 0 callerName)
 m4_expect_json("query callers" "${out}" 17 callers 0 line)
 m4_expect_json("query callers" "${out}" 41 callers 0 col)
 
+endif()  # query
+
+if(PART STREQUAL "effects")
 # Effects use the checked overload at the call site and the full linked project.
 run_match("query effects overload" 0 "lib.pick: none" ${KIT_SELF} query effects ${M4_MAIN}:22:33)
 m4_capture("query effects dispatch" 0 out ${KIT_SELF} query effects welcome --path ${M4} --explain --json)
@@ -652,6 +673,9 @@ m4_expect_json("getter warning" "${out}" getter-writes diagnostics 0 code)
 m4_expect_json("transitive store" "${out}" 4 diagnostics 0 line)
 m4_expect_json("direct store" "${out}" 9 diagnostics 1 line)
 
+endif()  # effects
+
+if(PART STREQUAL "types")
 run_match("query impls name" 0 "class +Friendly " ${KIT_SELF} query impls lib.Greeter --path ${M4})
 run_match("query impls position" 0 "method +Friendly\\.greet " ${KIT_SELF} query impls ${M4_LIB}:6:9)
 m4_capture("query impls --json" 0 out ${KIT_SELF} query impls lib.Greeter --path ${M4} --json)
@@ -696,6 +720,9 @@ m4_capture("query def missing --json" 1 out ${KIT_SELF} query def NoSuchThing --
 m4_expect_json("query def missing" "${out}" OFF ok)
 run_expect("query bogus" 2 "" ${KIT_SELF} query bogus Friendly --path ${M4})
 
+endif()  # types
+
+if(PART STREQUAL "refactor")
 # kit refactor: the previews and refusals leave every file alone
 file(MD5 "${M4_LIB}" lib_md5)
 file(MD5 "${M4_MAIN}" main_md5)
@@ -761,6 +788,9 @@ run_match("check after stub-trait" 0 "ok\n" ${KIT_SELF} check ${M4_STUB})
 
 run_match("doc UByte" 0 "kit\\.core\\.UInt8" ${KIT_SELF} doc UByte)
 
+endif()  # refactor
+
+if(PART STREQUAL "build")
 # 4. build (executables, .klib, --image-only)
 run_expect("build fib_self" 0 ""
   ${KIT_SELF} build ${SRC_DIR}/examples/fib.kit -o ${WORK}/fib_self)
@@ -922,3 +952,4 @@ string(FIND "${err}" "division by zero\n${TRACE}" at)
 if(NOT rc EQUAL 1 OR at EQUAL -1)
   message(FATAL_ERROR "project stack trace (rc=${rc}):\n${out}\n${err}")
 endif()
+endif()  # build

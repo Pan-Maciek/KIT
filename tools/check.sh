@@ -53,7 +53,7 @@ while [ $# -gt 0 ]; do
 done
 
 # Two runs in one checkout would overwrite each other's build trees, logs and the fixed work
-# directories of some tests (unified_cli). Lock with an atomic mkdir (portable, no flock or fd
+# directories of some tests (unified_cli_*). Lock with an atomic mkdir (portable, no flock or fd
 # inheritance needed); a lock whose pid is gone is stale and gets taken over.
 LOCK_DIR=build/.check.lock
 mkdir -p build
