@@ -5,6 +5,7 @@ import kit.collection.*
 import kit.core.*
 
 class BranchChecker(val body: BodyChecker) {
+    private val notes: Notes get() = body.checker.prog.notes
     private val checker: Checker = body.checker
     private val prog: Program = body.checker.prog
     private val tc: TypeContext = body.checker.prog.types
@@ -21,8 +22,8 @@ class BranchChecker(val body: BodyChecker) {
     private fun checkCondFlow(e: Expr, negated: Boolean): Flow {
         if (e is UnaryExpr && e.op == UnaryOp.Not) {
             val fl = checkCondFlow(e.operand, true)
-            e.mutates = e.operand.mutates
-            e.type = body.exprs.checkNotType(e)
+            notes.of(e).mutates = notes.of(e.operand).mutates
+            notes.of(e).type = body.exprs.checkNotType(e)
             body.require(e, tc.boolT)
             return (fl.f, fl.t)
         }
@@ -33,8 +34,8 @@ class BranchChecker(val body: BodyChecker) {
             scopes.fnState().facts = if (isAnd) l.t.copy() else l.f.copy()
             val r = checkCondFlow(e.rhs)
             body.require(e.rhs, tc.boolT)
-            e.mutates = e.lhs.mutates || e.rhs.mutates
-            e.type = logicType(e)
+            notes.of(e).mutates = notes.of(e.lhs).mutates || notes.of(e.rhs).mutates
+            notes.of(e).type = logicType(e)
             return if (isAnd) (r.t, checker.relations.intersectFacts(l.f, r.f))
                    else (checker.relations.intersectFacts(l.t, r.t), r.f)
         }
@@ -62,8 +63,8 @@ class BranchChecker(val body: BodyChecker) {
     }
 
     private fun logicType(b: BinaryExpr): SemType {
-        val lt = b.lhs.type
-        val rt = b.rhs.type
+        val lt = notes.of(b.lhs).type
+        val rt = notes.of(b.rhs).type
         if (lt.isError()) return tc.errorT
         if (lt.isNothing()) return tc.nothingT
         if (rt.isError()) return tc.errorT
@@ -103,8 +104,8 @@ class BranchChecker(val body: BodyChecker) {
         if (tt.isNothing()) scopes.fnState().facts = elseEnd
         else if (et != null && et.isNothing()) scopes.fnState().facts = thenEnd
         else scopes.fnState().facts = checker.relations.intersectFacts(thenEnd, elseEnd)
-        e.mutates = e.cond.mutates || e.thenBranch.mutates || (eb != null && eb.mutates)
-        if (e.cond.type.isNothing()) return buildIf(e, tc.nothingT, used)
+        notes.of(e).mutates = notes.of(e.cond).mutates || notes.of(e.thenBranch).mutates || (eb != null && notes.of(eb).mutates)
+        if (notes.of(e.cond).type.isNothing()) return buildIf(e, tc.nothingT, used)
         if (!used)
             return buildIf(e, if (et != null && tt.isNothing() && et.isNothing()) tc.nothingT else tc.unitT, used)
         if (et == null) {
@@ -119,8 +120,8 @@ class BranchChecker(val body: BodyChecker) {
     private fun buildIf(e: IfExpr, type: SemType, used: Boolean): SemType {
         if (checker.building) {
             val eb = e.elseBranch
-            val elseBranch: TExpr? = if (eb == null) null else typedOf(eb)
-            e.node = TIf(e.loc, type, typedOf(e.cond), typedOf(e.thenBranch), elseBranch, used, e.mutates)
+            val elseBranch: TExpr? = if (eb == null) null else body.typedOf(eb)
+            notes.of(e).node = TIf(e.loc, type, body.typedOf(e.cond), body.typedOf(e.thenBranch), elseBranch, used, notes.of(e).mutates)
         }
         return type
     }
@@ -170,8 +171,8 @@ class BranchChecker(val body: BodyChecker) {
     // exhaustive, whose branches give an `ok` or diverge. Nothing if they all do.
     // `knownErrors` is false if the errors to catch could not be told.
     internal fun checkCatch(e: WhenExpr, ok: SemType, used: Boolean, knownErrors: Boolean): SemType {
-        e.type = checkWhen(e, ok, used && ok.hasValue(), ok, !knownErrors)  // not through `checkExpr`
-        return e.type
+        notes.of(e).type = checkWhen(e, ok, used && ok.hasValue(), ok, !knownErrors)  // not through `checkExpr`
+        return notes.of(e).type
     }
 
     private fun checkWhen(
@@ -186,11 +187,11 @@ class BranchChecker(val body: BodyChecker) {
             body.stmts.checkVarDecl(sv)
             subject = if (sv.sym != null) sv.sym!!.type else tc.errorT
             subjectLocal = sv.sym
-            e.mutates = sv.init.mutates
+            notes.of(e).mutates = notes.of(sv.init).mutates
         } else if (se != null) {
             subject = body.checkExpr(se)
             subjectLocal = localOf(se)
-            e.mutates = se.mutates
+            notes.of(e).mutates = notes.of(se).mutates
         }
         // As for `is`: a local narrowed from a box to its value is tested through the box.
         var testSubject = subject
@@ -259,18 +260,18 @@ class BranchChecker(val body: BodyChecker) {
                         checker.error(br.loc, "'in' conditions require a 'when' subject")
                     } else if (ce !is RangeExpr) {
                         val contains = body.operators.whenContains(c, subject)
-                        if (contains != null && checker.building) conds.add(TContainsCond(typedOf(contains.call),
+                        if (contains != null && checker.building) conds.add(TContainsCond(body.typedOf(contains.call),
                             contains.arg, c.kind == WhenCondKind.NotIn))
                     } else {
                         val elem = body.exprs.checkRange(ce, false)
                         if (body.binaryRules.poisonedPair(elem, subject) == null && elem !== subject)
                             checker.error(startOf(ce), "incompatible types: ${subject.name()} subject and " +
-                                "${ce.type.name()} condition")
-                        if (checker.building) conds.add(TRangeCond(typedRange(ce), c.kind == WhenCondKind.NotIn))
+                                "${notes.of(ce).type.name()} condition")
+                        if (checker.building) conds.add(TRangeCond(body.exprs.typedRange(ce), c.kind == WhenCondKind.NotIn))
                     }
                     bodyFacts = if (bodyFacts != null) checker.relations.intersectFacts(bodyFacts,
                         scopes.fnState().facts.copy()) else scopes.fnState().facts.copy()
-                    e.mutates = e.mutates || ce.mutates
+                    notes.of(e).mutates = notes.of(e).mutates || notes.of(ce).mutates
                 } else if (subject != null) {
                     val ce = c.expr!!
                     val t = body.exprs.checkLiteralOperand(ce, subject)
@@ -285,7 +286,7 @@ class BranchChecker(val body: BodyChecker) {
                         (subject.isKind(SemTypeKind.Any) && subject.nullable && t.isKind(SemTypeKind.Null))
                     val anyRefs = subject.isRef() && t.isRef()  // unrelated: unequal
                     // `Obj ->` is an identity test, like `is Obj`, whatever `equals` says.
-                    val obj = if (anyRefs) objectOf(ce) else null
+                    val obj = if (anyRefs) objectOf(notes, ce) else null
                     var equality: Equality? = null
                     if (anyRefs && obj == null && !t.isKind(SemTypeKind.Null)) {
                         equality = checker.overrides.equalityOf(tc.nonNull(subject), tc.nonNull(t))
@@ -309,7 +310,7 @@ class BranchChecker(val body: BodyChecker) {
                         if (subjectLocal != null)
                             checker.relations.narrowNonNull(scopes.fnState().facts, subjectLocal)
                     } else if (numericCls != null) {
-                        val tag = numericPattern(ce, numericCls)
+                        val tag = numericPattern(notes, ce, numericCls)
                         if (tag != null) coveredTags.add(tag.toULong())
                     } else if (isEnumSub && ce is MemberExpr) {
                         val eg = ce.enumRef
@@ -317,16 +318,16 @@ class BranchChecker(val body: BodyChecker) {
                             coveredEnums.set(eg.ordinal)
                         }
                     }
-                    if (checker.building) conds.add(TValueCond(typedOf(ce), equality))
+                    if (checker.building) conds.add(TValueCond(body.typedOf(ce), equality))
                     bodyFacts = if (bodyFacts != null) checker.relations.intersectFacts(bodyFacts, condTrue) else condTrue
-                    e.mutates = e.mutates || ce.mutates
+                    notes.of(e).mutates = notes.of(e).mutates || notes.of(ce).mutates
                 } else {
                     val ce = c.expr!!
                     val fl = checkCondFlow(ce)
                     bodyFacts = if (bodyFacts != null) checker.relations.intersectFacts(bodyFacts, fl.t) else fl.t
                     scopes.fnState().facts = fl.f
-                    e.mutates = e.mutates || ce.mutates
-                    if (checker.building) conds.add(TValueCond(typedOf(ce), null))
+                    notes.of(e).mutates = notes.of(e).mutates || notes.of(ce).mutates
+                    if (checker.building) conds.add(TValueCond(body.typedOf(ce), null))
                 }
             }
             next = scopes.fnState().facts.copy()
@@ -334,14 +335,14 @@ class BranchChecker(val body: BodyChecker) {
             var bt = checkBody(br.body, expected, used)
             if (used) bt = body.boxBranch(br.body, bt, expected)
             if (used && catchOk != null && !bt.isNothing()) body.require(br.body, catchOk)
-            if (checker.building) typedBranches.add(TWhenBranch(br.isElse, conds, typedOf(br.body)))
+            if (checker.building) typedBranches.add(TWhenBranch(br.isElse, conds, body.typedOf(br.body)))
             if (!bt.isNothing()) {
                 val jf = joined
                 joined = if (jf != null) checker.relations.intersectFacts(jf,
                     scopes.fnState().facts) else scopes.fnState().facts.copy()
                 allNothing = false
             }
-            e.mutates = e.mutates || br.body.mutates
+            notes.of(e).mutates = notes.of(e).mutates || notes.of(br.body).mutates
             if (used && catchOk == null) {
                 val r = result
                 result = if (r != null) body.unify(r, bt, br.loc, "'when'") else bt
@@ -399,9 +400,9 @@ class BranchChecker(val body: BodyChecker) {
             type = result ?: tc.unitT
         }
         if (checker.building) {
-            val subjectVar: TVarDecl? = if (sv == null) null else TVarDecl(sv.loc, sv.sym!!, typedOf(sv.init))
-            val value: TExpr? = if (sv != null || se == null) null else typedOf(se)
-            e.node = TWhen(e.loc, type, value, subjectVar, testBox, typedBranches, used, e.mutates)
+            val subjectVar: TVarDecl? = if (sv == null) null else TVarDecl(sv.loc, sv.sym!!, body.typedOf(sv.init))
+            val value: TExpr? = if (sv != null || se == null) null else body.typedOf(se)
+            notes.of(e).node = TWhen(e.loc, type, value, subjectVar, testBox, typedBranches, used, notes.of(e).mutates)
         }
         return type
     }
@@ -410,7 +411,7 @@ class BranchChecker(val body: BodyChecker) {
 
     internal fun checkThrow(e: ThrowExpr): SemType {
         val t = body.checkExpr(e.value)
-        e.mutates = e.value.mutates
+        notes.of(e).mutates = notes.of(e.value).mutates
         // What throws while it is evaluated needs no value to throw.
         if (t.isError() || t.isNothing()) return buildThrow(e, false)
         var castToException = false
@@ -429,7 +430,7 @@ class BranchChecker(val body: BodyChecker) {
     }
 
     private fun buildThrow(e: ThrowExpr, castToException: Boolean): SemType {
-        if (checker.building) e.node = TThrow(e.loc, tc.nothingT, typedOf(e.value), castToException, e.mutates)
+        if (checker.building) notes.of(e).node = TThrow(e.loc, tc.nothingT, body.typedOf(e.value), castToException, notes.of(e).mutates)
         return tc.nothingT
     }
 
@@ -444,7 +445,7 @@ class BranchChecker(val body: BodyChecker) {
         val st = scopes.fnState()
         val entry = st.facts.copy()
         var result = checkBody(e.body, expected, used)
-        e.mutates = e.body.mutates
+        notes.of(e).mutates = notes.of(e.body).mutates
         var joined: Facts? = if (result.isNothing()) null else st.facts
         var allNothing = result.isNothing()
         if (!allNothing && used) result = body.boxBranch(e.body, result, expected)
@@ -465,23 +466,23 @@ class BranchChecker(val body: BodyChecker) {
             if (clause.name != "_") scopes.declareLocal(sym)
             val t = checkBody(clause.body, expected, used)
             scopes.popScope()
-            e.mutates = e.mutates || clause.body.mutates
+            notes.of(e).mutates = notes.of(e).mutates || notes.of(clause.body).mutates
             val caughtIndex = catches.size()
-            if (checker.building) catches.add(TCatch(sym, typedBlock(clause.body)))
+            if (checker.building) catches.add(TCatch(sym, body.stmts.typedBlock(clause.body)))
             if (t.isNothing()) continue
             val end = st.facts
             joined = if (joined == null) end else checker.relations.intersectFacts(joined, end)
             if (used) {
                 val boxed = body.boxBranch(clause.body, t, expected)
                 // (Boxing changes what the handler yields.)
-                if (checker.building) catches[caughtIndex] = TCatch(sym, typedBlock(clause.body))
+                if (checker.building) catches[caughtIndex] = TCatch(sym, body.stmts.typedBlock(clause.body))
                 result = if (allNothing) boxed else body.unify(result, boxed, clause.loc, "'try'")
             }
             allNothing = false
         }
         st.facts = joined ?: entry
         val type = if (allNothing) tc.nothingT else if (used) result else tc.unitT
-        if (checker.building) e.node = TTryBlock(e.loc, type, typedBlock(e.body), catches, used, e.mutates)
+        if (checker.building) notes.of(e).node = TTryBlock(e.loc, type, body.stmts.typedBlock(e.body), catches, used, notes.of(e).mutates)
         return type
     }
 
@@ -516,7 +517,7 @@ class BranchChecker(val body: BodyChecker) {
 }
 
 // The object `e` names (`Obj`, `pkg.Obj`), or null.
-internal fun objectOf(e: Expr): ClassSym? {
-    val r = e.desugared ?: e
+private fun objectOf(notes: Notes, e: Expr): ClassSym? {
+    val r = notes.of(e).desugared ?: e
     return if (r is NameExpr) r.objectRef else null
 }

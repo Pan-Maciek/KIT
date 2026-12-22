@@ -170,6 +170,7 @@ private fun functionLocation(fn: FunSym?): Span {
 private class PendingRef(val span: Span, val target: Span, val write: Boolean)
 
 internal class AnalysisBuilder(private val checker: Checker, private val col: AnalysisCollector) {
+    private val notes: Notes get() = checker.prog.notes
     private val program: Program = checker.prog
     private val index = AnalysisIndex()
     private val ids = index.byLocation
@@ -542,18 +543,18 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
     }
 
     private fun typeSite(e: Expr) {
-        if (e is BlockExpr || !col.wasChecked(e) || e.type.isError()) return
+        if (e is BlockExpr || !col.wasChecked(e) || notes.of(e).type.isError()) return
         val loc = when (e) {
             is MemberExpr -> e.nameLoc
             is MemberCallExpr -> e.nameLoc
             else -> e.loc
         }
         if (!loc.isValid() || loc.len <= 0) return
-        typed(loc, e.type)
+        typed(loc, notes.of(e).type)
         val call = col.calleeOf(e)
         val errors = if (call == null) "" else if (call.fn != null) functionErrors(program.types, call.fn)
                      else semText(call.errors)
-        index.exprTypes.add(ExprTypeSite(loc, e.type.name(), errors))
+        index.exprTypes.add(ExprTypeSite(loc, notes.of(e).type.name(), errors))
     }
 
     // The function a call of `c` names: a direct call's, or `hashOf`'s `hashCode`.
@@ -828,7 +829,7 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
         index.signatures[loc] = SigInfo(d.signature, d.docComment, params)
     }
 
-    private fun checkedType(e: Expr): SemType? = if (col.wasChecked(e)) e.type else null
+    private fun checkedType(e: Expr): SemType? = if (col.wasChecked(e)) notes.of(e).type else null
 
     private fun typeLocation(t: SemType): Span {
         val base = program.types.nonNull(t)

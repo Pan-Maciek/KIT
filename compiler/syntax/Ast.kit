@@ -139,38 +139,24 @@ struct ArgName {
     constructor fun new(text: String, loc: Span): ArgName = ArgName { text = text, loc = loc }
 }
 
-// What the checker records on an expression.
+private var gExprCount = 0
+
+private fun newExprId(): Int {
+    gExprCount += 1
+    return gExprCount
+}
+
+// What an expression node carries beyond its own parts: its identity, by which the checker records what it finds
+// (sema/Notes.kit), and what its place in an argument list adds, written by the parser.
 class ExprInfo {
-    lateinit var type: SemType
-    var unboxed: SemType? = null
-    var adaptFrom: SemType? = null
-    var mutates: Boolean = false
+    val id: Int = newExprId()
     var argumentName: ArgName? = null
     var refMarker: SourceLoc? = null
-    var isErrorReturn: Boolean = false
-    var desugared: Expr? = null
-    internal var node: TExpr? = null
 }
 
 sealed trait Expr {
     val loc: SourceLoc
     val exprInfo: ExprInfo
-    // set by the checker
-    var type: SemType
-        get() = exprInfo.type
-        set(v) { exprInfo.type = v }
-    // The struct this expression gives before it is boxed into `type`.
-    var unboxed: SemType?
-        get() = exprInfo.unboxed
-        set(v) { exprInfo.unboxed = v }
-    // The type this expression gives where `type` needs other code to make it
-    // (TypeRelations.adapts).
-    var adaptFrom: SemType?
-        get() = exprInfo.adaptFrom
-        set(v) { exprInfo.adaptFrom = v }
-    var mutates: Boolean
-        get() = exprInfo.mutates
-        set(v) { exprInfo.mutates = v }
     var argumentName: ArgName?
         get() = exprInfo.argumentName
         set(v) { exprInfo.argumentName = v }
@@ -178,19 +164,6 @@ sealed trait Expr {
     var refMarker: SourceLoc?
         get() = exprInfo.refMarker
         set(v) { exprInfo.refMarker = v }
-    // The value of a `return` (or of an expression body) that goes out on the error channel.
-    var isErrorReturn: Boolean
-        get() = exprInfo.isErrorReturn
-        set(v) { exprInfo.isErrorReturn = v }
-    // The expression the checker lowered this syntax to, when it is lowered directly as that expression.
-    var desugared: Expr?
-        get() = exprInfo.desugared
-        set(v) { exprInfo.desugared = v }
-    // The typed node of this expression, without the conversion (`unboxed`, `adaptFrom`) its parent asks of it, once
-    // the checker has built it (typed/TypedBuilder.kit).
-    internal var node: TExpr?
-        get() = exprInfo.node
-        set(v) { exprInfo.node = v }
 }
 
 enum class TryKind {

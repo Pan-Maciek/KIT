@@ -9,16 +9,17 @@ internal fun localOf(e: Expr): VarSym? = if (e is NameExpr) e.sym else null
 // ranges.
 
 class ExprChecker(val body: BodyChecker) {
+    private val notes: Notes get() = body.checker.prog.notes
     private val checker: Checker = body.checker
     private val prog: Program = body.checker.prog
     private val tc: TypeContext = body.checker.prog.types
     private val scopes: BodyScopes = body.scopes
 
     internal fun checkNotType(u: UnaryExpr): SemType {
-        val operand = u.operand.type
+        val operand = notes.of(u.operand).type
         if (!operand.isError() && !operand.isNothing() && body.operators.has(operand, "not"))
             return body.operators.unary(u, "not")
-        val t = u.operand.type
+        val t = notes.of(u.operand).type
         if (t.isError()) return tc.errorT
         if (t.isNothing()) return tc.nothingT
         if (!t.isKind(SemTypeKind.Boolean)) {
@@ -84,11 +85,11 @@ class ExprChecker(val body: BodyChecker) {
     internal fun checkUnary(u: UnaryExpr, expected: SemType?): SemType {
         if (u.op == UnaryOp.Not) {
             body.checkExpr(u.operand, tc.boolT)
-            u.mutates = u.operand.mutates
+            notes.of(u).mutates = notes.of(u.operand).mutates
             return checkNotType(u)
         }
         val t = body.checkExpr(u.operand, expected)
-        u.mutates = u.operand.mutates
+        notes.of(u).mutates = notes.of(u.operand).mutates
         if (t.isError()) return tc.errorT
         if (t.isNothing()) return tc.nothingT
         val name = if (u.op == UnaryOp.Neg) "unaryMinus" else "unaryPlus"
@@ -106,25 +107,25 @@ class ExprChecker(val body: BodyChecker) {
         if (expected is WidthType && b.op.isArithmetic()) {
             val lt = body.checkExpr(b.lhs, expected)
             val rt = body.checkExpr(b.rhs, expected)
-            b.mutates = b.lhs.mutates || b.rhs.mutates
+            notes.of(b).mutates = notes.of(b.lhs).mutates || notes.of(b.rhs).mutates
             return body.binaryRules.resultType(b, lt, rt)
         }
         if (b.op == BinaryOp.AndAnd || b.op == BinaryOp.OrOr) {
             val fl = body.branches.checkCondFlow(b)
             scopes.fnState().facts = checker.relations.intersectFacts(fl.t, fl.f)
-            return b.type
+            return notes.of(b).type
         }
         if (b.op == BinaryOp.In || b.op == BinaryOp.NotIn) {
             val r = b.rhs
             if (r !is RangeExpr) return body.operators.contains(b)
             val lt = body.checkExpr(b.lhs)
             val elem = checkRange(r, false)
-            b.mutates = b.lhs.mutates || b.rhs.mutates
+            notes.of(b).mutates = notes.of(b.lhs).mutates || notes.of(b.rhs).mutates
             val p = body.binaryRules.poisonedPair(lt, elem)
             if (p != null) return p
             if (lt !== elem) {
                 checker.error(b.loc, "operator '${b.op.text}' cannot be applied to ${lt.name()} and " +
-                    "${r.type.name()}")
+                    "${notes.of(r).type.name()}")
                 return tc.errorT
             }
             return tc.boolT
@@ -135,18 +136,18 @@ class ExprChecker(val body: BodyChecker) {
             val lt = body.checkExpr(b.lhs)
             if (body.operators.overloads(b.op, lt)) return body.operators.binary(b, name)
             val rt = checkLiteralOperand(b.rhs, lt)
-            b.mutates = b.lhs.mutates || b.rhs.mutates
+            notes.of(b).mutates = notes.of(b.lhs).mutates || notes.of(b.rhs).mutates
             return body.binaryRules.resultType(b, lt, rt)
         }
         val (lt, rt) = checkOperands(b.lhs, b.rhs)
-        b.mutates = b.lhs.mutates || b.rhs.mutates
+        notes.of(b).mutates = notes.of(b.lhs).mutates || notes.of(b.rhs).mutates
         return body.binaryRules.resultType(b, lt, rt)
     }
 
     internal fun checkChain(e: ChainExpr): SemType {
         val fl = body.branches.checkCondFlow(e)
         scopes.fnState().facts = checker.relations.intersectFacts(fl.t, fl.f)
-        return e.type
+        return notes.of(e).type
     }
 
     // As `a < b && b < c`, with `b` checked once. Only the first two operands are
@@ -170,8 +171,8 @@ class ExprChecker(val body: BodyChecker) {
         }
 
         var mutates = false
-        for (x in e.operands) mutates = mutates || x.mutates
-        e.mutates = mutates
+        for (x in e.operands) mutates = mutates || notes.of(x).mutates
+        notes.of(e).mutates = mutates
 
         val upward = isUpward(e.ops[0])
         var failed = false
@@ -185,17 +186,17 @@ class ExprChecker(val body: BodyChecker) {
                 failed = true
                 break
             }
-            if (body.operators.overloads(op, a.type)) {
+            if (body.operators.overloads(op, notes.of(a).type)) {
                 if (!body.operators.chainLink(e, i)) failed = true
                 continue
             }
             val link = BinaryExpr(e.opLocs[i], op, a, b)
-            if (body.binaryRules.resultType(link, a.type, b.type).isError()) failed = true
+            if (body.binaryRules.resultType(link, notes.of(a).type, notes.of(b).type).isError()) failed = true
             e.calls.add(null)
         }
-        if (failed) e.type = tc.errorT
-        else if (e.operands[0].type.isNothing() || e.operands[1].type.isNothing()) e.type = tc.nothingT
-        else e.type = tc.boolT
+        if (failed) notes.of(e).type = tc.errorT
+        else if (notes.of(e.operands[0]).type.isNothing() || notes.of(e.operands[1]).type.isNothing()) notes.of(e).type = tc.nothingT
+        else notes.of(e).type = tc.boolT
 
         val all = scopes.fnState().facts.copy()
         return (all, checker.relations.intersectFacts(sure, all))
@@ -222,7 +223,7 @@ class ExprChecker(val body: BodyChecker) {
             if (!body.operators.oneIndex(x, tt)) return tc.errorT
             val index = x.args[0]
             val it = body.checkExpr(index, tc.intT)
-            x.mutates = x.target.mutates || index.mutates
+            notes.of(x).mutates = notes.of(x.target).mutates || notes.of(index).mutates
             val p = body.binaryRules.poisonedPair(tt, it)
             if (p != null) return p
             if (!body.require(index, tc.intT)) return tc.errorT
@@ -231,8 +232,8 @@ class ExprChecker(val body: BodyChecker) {
         if (body.operators.has(tt, "get")) {
             val call = body.operators.call(x.loc, x.target, "get", x.args, expected, "indexing")
             x.getCall = call
-            x.mutates = call.mutates
-            return call.type
+            notes.of(x).mutates = notes.of(call).mutates
+            return notes.of(call).type
         }
         skipIndices(x)
         checker.error(x.loc, "a value of type ${tt.name()} cannot be indexed")
@@ -240,16 +241,16 @@ class ExprChecker(val body: BodyChecker) {
     }
 
     private fun skipIndices(x: IndexExpr) {
-        x.mutates = x.target.mutates
+        notes.of(x).mutates = notes.of(x.target).mutates
         for (i in x.args) {
             body.checkExpr(i)
-            x.mutates = x.mutates || i.mutates
+            notes.of(x).mutates = notes.of(x).mutates || notes.of(i).mutates
         }
     }
 
     internal fun checkNotNull(e: NotNullExpr, expected: SemType?): SemType {
         val t = body.checkExpr(e.operand, if (expected != null) tc.nullable(expected) else null)
-        e.mutates = e.operand.mutates
+        notes.of(e).mutates = notes.of(e.operand).mutates
         if (t.isError()) return tc.errorT
         if (t.isNothing()) return tc.nothingT
         if (t.isKind(SemTypeKind.Null)) return tc.nothingT
@@ -264,13 +265,13 @@ class ExprChecker(val body: BodyChecker) {
         // (Also when a smart cast has made it non-null.)
         if (expected != null && !lt.isKind(SemTypeKind.Null) && checker.relations.boxes(tc.nonNull(lt), expected)) {
             body.require(e.lhs, if (lt.nullable) tc.nullable(expected) else expected)
-            lt = e.lhs.type
+            lt = notes.of(e.lhs).type
         }
         val afterLhs = scopes.fnState().facts.copy()
         val hint = if (expected != null) expected
             else if (lt.isRef() || lt.isRegionRef() || lt.isPrimitiveKind() || lt.kind == SemTypeKind.Struct) tc.nonNull(lt) else null
         val rt = body.checkExpr(e.rhs, hint)
-        e.mutates = e.lhs.mutates || e.rhs.mutates
+        notes.of(e).mutates = notes.of(e.lhs).mutates || notes.of(e.rhs).mutates
         if (rt.isNothing()) {
             scopes.fnState().facts = afterLhs
             val v = localOf(e.lhs)
@@ -290,8 +291,8 @@ class ExprChecker(val body: BodyChecker) {
     private fun boxOperand(operand: Expr, t: SemType): SemType {
         val v = localOf(operand)
         if (t.nullable || v == null || !checker.relations.boxes(t, v.type)) return t
-        operand.type = v.type
-        operand.node = null  // built from the narrowed type
+        notes.of(operand).type = v.type
+        notes.of(operand).node = null  // built from the narrowed type
         return v.type
     }
 
@@ -338,7 +339,7 @@ class ExprChecker(val body: BodyChecker) {
 
     internal fun checkIs(e: IsExpr): SemType {
         val ot = checkBoxOperand(e.operand)
-        e.mutates = e.operand.mutates
+        notes.of(e).mutates = notes.of(e.operand).mutates
         val tt = checker.typeRes.resolveTestType(e.target, ot)
         e.targetType = tt
         val p = checkTypeTest("is", e.loc, e.target.loc, ot, tt)
@@ -350,7 +351,7 @@ class ExprChecker(val body: BodyChecker) {
         // No box holds a constrained width, so such a cast only converts integers.
         if (constrainedWidth(e.target.name) != 0) return checkWidthCast(e)
         val st = body.checkExpr(e.operand)
-        e.mutates = e.operand.mutates
+        notes.of(e).mutates = notes.of(e.operand).mutates
         var ot = st
         val v0 = localOf(e.operand)
         if (v0 != null && !st.nullable && checker.relations.boxes(st, v0.type)) ot = v0.type
@@ -373,7 +374,7 @@ class ExprChecker(val body: BodyChecker) {
             if (v != null) checker.relations.narrowFact(scopes.fnState().facts, v, tt)
         }
         val result = if (e.safe) tc.nullable(tt) else tt
-        if (checker.building) e.node = TCast(e.loc, result, typedOf(e.operand), tt, e.safe, e.mutates)
+        if (checker.building) notes.of(e).node = TCast(e.loc, result, body.typedOf(e.operand), tt, e.safe, notes.of(e).mutates)
         return result
     }
 
@@ -381,15 +382,15 @@ class ExprChecker(val body: BodyChecker) {
     private fun uncast(e: CastExpr, t: SemType): SemType {
         if (t.isNothing() && checker.building) {
             val operands = ArrayList<TExpr>()
-            operands.add(typedOf(e.operand))
-            e.node = TUntilNothing(e.loc, t, operands, e.mutates)
+            operands.add(body.typedOf(e.operand))
+            notes.of(e).node = TUntilNothing(e.loc, t, operands, notes.of(e).mutates)
         }
         return t
     }
 
     private fun checkWidthCast(e: CastExpr): SemType {
         val ot = body.checkExpr(e.operand)
-        e.mutates = e.operand.mutates
+        notes.of(e).mutates = notes.of(e.operand).mutates
         val tt = checker.typeRes.resolveType(e.target)
         checker.analysis?.castTarget(e, tt)
         val p = body.binaryRules.poisonedPair(ot, tt)
@@ -410,7 +411,7 @@ class ExprChecker(val body: BodyChecker) {
     // `n as T` and `n as? T` between integer types check the value. They prove nothing about `n` itself.
     private fun integerCast(e: CastExpr, tt: SemType): SemType {
         val result = if (e.safe) tc.nullable(tt) else tt
-        if (checker.building) e.node = TNumericCast(e.loc, result, typedOf(e.operand), tt, e.safe, e.mutates)
+        if (checker.building) notes.of(e).node = TNumericCast(e.loc, result, body.typedOf(e.operand), tt, e.safe, notes.of(e).mutates)
         return result
     }
 
@@ -418,7 +419,7 @@ class ExprChecker(val body: BodyChecker) {
 
     internal fun checkRange(r: RangeExpr, allowStep: Boolean): SemType {
         val (st, et) = checkOperands(r.start, r.end)
-        r.mutates = r.start.mutates || r.end.mutates
+        notes.of(r).mutates = notes.of(r.start).mutates || notes.of(r.end).mutates
         var elem = tc.errorT
         val p = body.binaryRules.poisonedPair(st, et)
         if (p != null) {
@@ -433,7 +434,7 @@ class ExprChecker(val body: BodyChecker) {
         if (stepExpr != null) {
             val stepWant = if (elem.isKind(SemTypeKind.Char)) tc.intT else if (elem.isIntegral()) elem else null
             val stt = body.checkExpr(stepExpr, stepWant)
-            r.mutates = r.mutates || stepExpr.mutates
+            notes.of(r).mutates = notes.of(r).mutates || notes.of(stepExpr).mutates
             if (!allowStep) {
                 checker.error(startOf(stepExpr), "'in' checks on stepped progressions are not supported")
                 elem = tc.errorT
@@ -446,7 +447,7 @@ class ExprChecker(val body: BodyChecker) {
                 elem = tc.nothingT
             }
         }
-        r.type = if (isRangeElem(elem)) tc.rangeOf(elem) else elem
+        notes.of(r).type = if (isRangeElem(elem)) tc.rangeOf(elem) else elem
         return elem
     }
 
@@ -455,7 +456,7 @@ class ExprChecker(val body: BodyChecker) {
     // Gives an unnamed tuple literal that was checked without an expected type
     // (as a generic argument) the named type `want`, if its elements fit.
     internal fun retarget(e: Expr, want: SemType): Boolean {
-        if (e !is TupleExpr || !e.names.isEmpty() || tupleClass(e.type) == null) return false
+        if (e !is TupleExpr || !e.names.isEmpty() || tupleClass(notes.of(e).type) == null) return false
         val wc = tupleClass(want) ?: return false
         return buildTupleIfFits(e, wc)
     }
@@ -464,7 +465,7 @@ class ExprChecker(val body: BodyChecker) {
         for (i in 0..<e.elems.size()) {
             if (c.typeArgs.size() != e.elems.size()) return false
             val x = e.elems[i]
-            if (!checker.relations.assignable(x.type, c.typeArgs[i]) && !retarget(x, c.typeArgs[i])) return false
+            if (!checker.relations.assignable(notes.of(x).type, c.typeArgs[i]) && !retarget(x, c.typeArgs[i])) return false
         }
         buildTuple(e, c)
         return true
@@ -473,10 +474,10 @@ class ExprChecker(val body: BodyChecker) {
     private fun buildTuple(e: TupleExpr, c: ClassSym) {
         val call = CallExpr(e.loc, SymbolTable.intern(c.decl.name), ArrayList<TypeNode>(), e.elems)
         call.target = CallDirect(c.ctor!!, false)
-        call.type = c.type
-        call.mutates = e.mutates
-        e.desugared = call
-        e.type = c.type
+        notes.of(call).type = c.type
+        notes.of(call).mutates = notes.of(e).mutates
+        notes.of(e).desugared = call
+        notes.of(e).type = c.type
     }
 
     // A tuple takes its type from `expected` if that is a tuple of its size
@@ -492,7 +493,7 @@ class ExprChecker(val body: BodyChecker) {
         for (i in 0..<e.elems.size()) {
             val x = e.elems[i]
             types.add(body.checkExpr(x, if (want != null) want.typeArgs[i] else null))
-            if (x.mutates) e.mutates = true
+            if (notes.of(x).mutates) notes.of(e).mutates = true
         }
         for (t in types) if (t.isError()) return tc.errorT
         for (t in types) if (t.isNothing()) return tc.nothingT
@@ -525,19 +526,19 @@ class ExprChecker(val body: BodyChecker) {
         var nothing = false
         for (p in e.parts) {
             body.checkExpr(p)
-            if (p.mutates) e.mutates = true
+            if (notes.of(p).mutates) notes.of(e).mutates = true
             val s = templateString(p, "used in a string template")
             if (s == null) {
                 bad = true
                 continue
             }
-            if (s.type.isNothing()) nothing = true
+            if (notes.of(s).type.isNothing()) nothing = true
             strings.add(s)
         }
         if (bad || strings.isEmpty()) return tc.errorT
         val concat = if (nothing) addChain(strings) else joinStrings(strings)
-        e.desugared = concat
-        return concat.type
+        notes.of(e).desugared = concat
+        return notes.of(concat).type
     }
 
     // `a + b + c ...`, left to right.
@@ -546,8 +547,8 @@ class ExprChecker(val body: BodyChecker) {
         for (i in 1..<parts.size()) {
             val s = parts[i]
             val add = BinaryExpr(s.loc, BinaryOp.Add, concat, s)
-            add.type = if (concat.type.isNothing() || s.type.isNothing()) tc.nothingT else tc.stringT
-            add.mutates = concat.mutates || s.mutates
+            notes.of(add).type = if (notes.of(concat).type.isNothing() || notes.of(s).type.isNothing()) tc.nothingT else tc.stringT
+            notes.of(add).mutates = notes.of(concat).mutates || notes.of(s).mutates
             concat = add
         }
         return concat
@@ -561,7 +562,7 @@ class ExprChecker(val body: BodyChecker) {
             val last = if (merged.isEmpty()) null else merged[merged.size() - 1]
             if (p is StringLitExpr && last is StringLitExpr) {
                 val lit = StringLitExpr(last.loc, last.value + p.value)
-                lit.type = tc.stringT
+                notes.of(lit).type = tc.stringT
                 merged[merged.size() - 1] = lit
             } else {
                 merged.add(p)
@@ -597,19 +598,19 @@ class ExprChecker(val body: BodyChecker) {
         var mutates = false
         for (p in parts) {
             args.add(p)
-            if (p.mutates) mutates = true
+            if (notes.of(p).mutates) mutates = true
         }
         val call = CallExpr(parts[0].loc, SymbolTable.intern("concatStrings"), ArrayList<TypeNode>(), args)
         call.target = CallDirect(fn, false)
-        call.type = tc.stringT
-        call.mutates = mutates
+        notes.of(call).type = tc.stringT
+        notes.of(call).mutates = mutates
         return call
     }
 
     // The checked template part `p` as a String expression ("null" if null),
     // or null (after reporting) if its type has no string form.
     internal fun templateString(p: Expr, use: String): Expr? {
-        val t = p.type
+        val t = notes.of(p).type
         if (t.isError()) return null
         if (t.isNothing()) return p
         if (t.isScoped()) {
@@ -633,10 +634,10 @@ class ExprChecker(val body: BodyChecker) {
 
     private fun orNullText(p: Expr): Expr {
         val text = StringLitExpr(p.loc, "null")
-        text.type = tc.stringT
+        notes.of(text).type = tc.stringT
         val or = ElvisExpr(p.loc, p, text)
-        or.type = tc.stringT
-        or.mutates = p.mutates
+        notes.of(or).type = tc.stringT
+        notes.of(or).mutates = notes.of(p).mutates
         return or
     }
 
@@ -646,18 +647,18 @@ class ExprChecker(val body: BodyChecker) {
         val set = checker.topLevel.overloadsNamed("kit.core.stringOf")
             ?: checker.topLevel.overloadsNamed("stringOf")
         if (set != null) {
-            for (f in set) if (prog.isStdlib(f.fileId) && f.params[0].type === p.type) fn = f
+            for (f in set) if (prog.isStdlib(f.fileId) && f.params[0].type === notes.of(p).type) fn = f
         }
         if (fn == null) {
-            checker.error(startOf(p), "string templates need 'stringOf(${p.type.name()})' from std")
+            checker.error(startOf(p), "string templates need 'stringOf(${notes.of(p).type.name()})' from std")
             return null
         }
         val args = ArrayList<Expr>()
         args.add(p)
         val call = CallExpr(p.loc, SymbolTable.intern("stringOf"), ArrayList<TypeNode>(), args)
         call.target = CallDirect(fn, false)
-        call.type = tc.stringT
-        call.mutates = p.mutates
+        notes.of(call).type = tc.stringT
+        notes.of(call).mutates = notes.of(p).mutates
         return call
     }
 
@@ -669,7 +670,7 @@ class ExprChecker(val body: BodyChecker) {
             checker.error(startOf(p), "'toString' of ${c.prettyName()} must take no parameters and return String")
             return null
         }
-        val nullable = p.type.nullable
+        val nullable = notes.of(p).type.nullable
         val call = MemberCallExpr(p.loc, p, SymbolTable.intern("toString"), p.loc, ArrayList<TypeNode>(), ArrayList<Expr>(), false,
             nullable)
         call.target = MemberMethod(fn, c)
@@ -678,14 +679,59 @@ class ExprChecker(val body: BodyChecker) {
 
     // A synthesized String member access, with "null" for a null receiver.
     private fun safeString(access: Expr, safe: Boolean, mutates: Boolean): Expr {
-        access.mutates = mutates
+        notes.of(access).mutates = mutates
         if (!safe) {
-            access.type = tc.stringT
+            notes.of(access).type = tc.stringT
             return access
         }
-        access.type = tc.nullable(tc.stringT)
+        notes.of(access).type = tc.nullable(tc.stringT)
         return orNullText(access)
     }
+
+    // ---- Typed nodes ----
+
+    // `obj[i, ...]`: an array element, or the `get` of an object. A compound assignment to one also stores.
+    internal fun typedIndex(x: IndexExpr): TExpr {
+        val get = x.getCall
+        val set = x.setCall
+        val receiverTemp = x.receiverTemp
+        if (receiverTemp != null) {
+            val getCall: TExpr? = if (get == null) null else body.typedOf(get)
+            val setCall: TExpr? = if (set == null) null else body.typedOf(set)
+            return TObjectIndex(x.loc, notes.of(x).type, body.typedOf(x.target), receiverTemp, body.typedArgs(x.args), x.indexTemps,
+                x.valueTemp, getCall, setCall, notes.of(x).mutates)
+        }
+        if (get != null) return body.typedOf(get)
+        // (A plain `a[i] = v` through `set` is not read as a value.)
+        if (set != null) return TNoValue(x.loc, notes.of(x).type)
+        if (notes.of(x.target).type !is ArrayType) {
+            val operands = body.single(x.target)
+            operands.addAll(x.args)
+            return body.untilNothing(x, operands)
+        }
+        return TIndex(x.loc, notes.of(x).type, body.typedOf(x.target), body.typedOf(x.args[0]), notes.of(x).mutates)
+    }
+
+    internal fun typedLinks(calls: ArrayList<MemberCallExpr?>): ArrayList<TLink?> {
+        val out = ArrayList<TLink?>()
+        for (c in calls) {
+            val link: TLink? = if (c == null) null
+                else TLink(body.typedOf(c), c.receiver as TempExpr, c.args[0] as TempExpr)
+            out.add(link)
+        }
+        return out
+    }
+
+    internal fun typedBinary(b: BinaryExpr): TExpr {
+        val r = b.rhs
+        if (r is RangeExpr && (b.op == BinaryOp.In || b.op == BinaryOp.NotIn))
+            return TInRange(b.loc, notes.of(b).type, body.typedOf(b.lhs), typedRange(r), b.op == BinaryOp.NotIn, notes.of(b).mutates)
+        // (One with an operator function or a custom `equals` was built by the checker.)
+        return TBinary(b.loc, notes.of(b).type, b.op, body.typedOf(b.lhs), body.typedOf(b.rhs), null, null, null, notes.of(b).mutates)
+    }
+
+    internal fun typedRange(r: RangeExpr): TRange =
+        TRange(notes.of(r).type, r.rangeKind, body.typedOf(r.start), body.typedOf(r.end), notes.of(r).mutates)
 }
 
 private fun intLitText(lit: IntLitExpr): String =

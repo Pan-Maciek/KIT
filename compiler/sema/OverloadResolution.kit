@@ -59,6 +59,7 @@ private class OverloadMatcher(val checker: Checker, val own: ArrayList<TypeParam
 }
 
 class OverloadResolution(val checker: Checker) {
+    private val notes: Notes get() = checker.prog.notes
     private val tc = checker.prog.types
 
     fun applicable(o: Overload, args: ArrayList<Expr>, done: ArrayList<Boolean>): Boolean {
@@ -66,7 +67,7 @@ class OverloadResolution(val checker: Checker) {
         for (i in 0..<args.size()) {
             val a = args[i]
             if (done[i]) {
-                if (!matcher.accepts(o.params[i], a.type, true)) return false
+                if (!matcher.accepts(o.params[i], notes.of(a).type, true)) return false
             } else {
                 // A lambda not checked yet.
                 val p = tc.nonNull(o.params[i])

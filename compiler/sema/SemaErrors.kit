@@ -100,6 +100,7 @@ private class MustFitIn(val loc: SourceLoc, val fn: FunSym, val set: SemType?, v
 private class MustFitOverride(val loc: SourceLoc, val fn: FunSym, val base: FunSym, val what: String) : Deferred
 
 class ErrorChecker(val checker: Checker) {
+    private val notes: Notes get() = checker.prog.notes
     private val prog: Program = checker.prog
     private val tc: TypeContext = checker.prog.types
     // The `!T` functions.
@@ -167,7 +168,7 @@ class ErrorChecker(val checker: Checker) {
                 is MemberTypeOnly -> null
             }
         }
-        is InvokeExpr -> calleeFrom(null, e.target.type)
+        is InvokeExpr -> calleeFrom(null, notes.of(e.target).type)
         else -> null
     }
 
@@ -231,7 +232,7 @@ class ErrorChecker(val checker: Checker) {
         val isCall = op is CallExpr || op is MemberCallExpr || op is InvokeExpr
         val hint = if (expected != null && e.kind == TryKind.OrNull) tc.nonNull(expected) else expected
         val t = if (isCall) body.checkHandledCall(op, hint) else body.checkExpr(op, hint)
-        e.mutates = op.mutates
+        notes.of(e).mutates = notes.of(op).mutates
         val callee = if (isCall) calleeOf(op) else null
         val handler = e.handler
         if (callee == null) {
@@ -250,8 +251,8 @@ class ErrorChecker(val checker: Checker) {
         val type = if (e.kind != TryKind.OrNull || t.isUnit()) t
                    else if (t.isNothing()) tc.nullT else tc.nullable(t)
         if (checker.building) {
-            val catches: TWhen? = if (handler == null) null else typedOf(handler) as TWhen
-            e.node = TTry(e.loc, type, e.kind, typedOf(op), ex, catches, e.mutates)
+            val catches: TWhen? = if (handler == null) null else body.typedOf(handler) as TWhen
+            notes.of(e).node = TTry(e.loc, type, e.kind, body.typedOf(op), ex, catches, notes.of(e).mutates)
         }
         return type
     }
@@ -367,7 +368,7 @@ class ErrorChecker(val checker: Checker) {
         // What holds afterwards holds on success and after every branch that goes on.
         scopes.fnState().facts = if (t.isNothing()) before
                                  else checker.relations.intersectFacts(before, scopes.fnState().facts)
-        e.mutates = e.mutates || handler.mutates
+        notes.of(e).mutates = notes.of(e).mutates || notes.of(handler).mutates
         return ex
     }
 
@@ -386,14 +387,14 @@ class ErrorChecker(val checker: Checker) {
     fun checkErrorReturn(body: BodyChecker, v: Expr, ok: SemType?): Boolean {
         val st = body.scopes.fnState()
         val into = st.errs ?: return false
-        if (!isErrorValue(v.type, ok)) return false
-        v.isErrorReturn = true
+        if (!isErrorValue(notes.of(v).type, ok)) return false
+        notes.of(v).isErrorReturn = true
         val d = into.declared
         if (d == null) {
-            for (m in errorMembers(v.type)) addMember(into.own, m)
-            for (p in errorParamsOf(v.type)) addParam(into.ownParams, p)
-        } else if (!errorsWithin(v.type, d)) {
-            error(startOf(v), "cannot return ${missingText(v.type, d)}: the error set of " +
+            for (m in errorMembers(notes.of(v).type)) addMember(into.own, m)
+            for (p in errorParamsOf(notes.of(v).type)) addParam(into.ownParams, p)
+        } else if (!errorsWithin(notes.of(v).type, d)) {
+            error(startOf(v), "cannot return ${missingText(notes.of(v).type, d)}: the error set of " +
                 "${whereText(st)} (${d.name()}) does not include it")
         }
         return true

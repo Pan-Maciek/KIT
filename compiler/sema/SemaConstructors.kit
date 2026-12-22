@@ -20,6 +20,7 @@ internal fun packedFieldOf(e: Expr): PropSym? {
 }
 
 class ConstructorChecker(val body: BodyChecker) {
+    private val notes: Notes get() = body.checker.prog.notes
     private val checker: Checker = body.checker
     private val prog: Program = body.checker.prog
     private val tc: TypeContext = body.checker.prog.types
@@ -197,7 +198,7 @@ class ConstructorChecker(val body: BodyChecker) {
             }
             val param = if (field in 0..<ctor.params.size()) ctor.params[field] else null
             val t = body.checkPackedArgument(arg, param?.type)
-            if (arg.mutates) call.mutates = true
+            if (notes.of(arg).mutates) notes.of(call).mutates = true
             if (param == null || t.isError()) bad = true
             if (t.isNothing()) exits = true
             if (param == null) continue
@@ -240,8 +241,8 @@ class ConstructorChecker(val body: BodyChecker) {
                 if (covered) continue
                 if (!body.checkPackedDefault(c, c.decl.params[i])) return tc.errorT
                 fields.add(i)
-                if (init.mutates) call.mutates = true
-                if (init.type.isNothing()) exits = true
+                if (notes.of(init).mutates) notes.of(call).mutates = true
+                if (notes.of(init).type.isNothing()) exits = true
             }
         }
         val type = if (exits) tc.nothingT else c.type
@@ -250,12 +251,12 @@ class ConstructorChecker(val body: BodyChecker) {
             for (i in 0..<fields.size()) {
                 val param = c.decl.params[fields[i]]
                 val arg = if (i < call.args.size()) call.args[i] else param.defaultValue!!
-                values.add(TPackedArg(c.propNamed(param.name)!!, typedOf(arg)))
+                values.add(TPackedArg(c.propNamed(param.name)!!, body.typedOf(arg)))
             }
             // (A packed construction with an argument that is Nothing is not one: see `typedCall`.)
             var reached = true
-            for (a in call.args) if (a.type.isNothing()) reached = false
-            if (reached) call.node = TPackedNew(call.loc, type, c, values, call.mutates)
+            for (a in call.args) if (notes.of(a).type.isNothing()) reached = false
+            if (reached) notes.of(call).node = TPackedNew(call.loc, type, c, values, notes.of(call).mutates)
         }
         return type
     }
@@ -287,7 +288,7 @@ class ConstructorChecker(val body: BodyChecker) {
         body.names.checkFunAccess(fn, m.nameLoc)
         m.target = MemberStatic(fn)
         checker.analysis?.memberCall(m, MemberStatic(fn))
-        m.receiver.type = fn.owner!!.type
+        notes.of(m.receiver).type = fn.owner!!.type
         return body.calls.checkResolvedCall(m, m.nameLoc, m.args, fn, r.argsChecked, false)
     }
 
@@ -363,7 +364,7 @@ class ConstructorChecker(val body: BodyChecker) {
             }
             if (!checkFieldValue(fi, pt)) bad = true
             val v = fi.expr
-            if (v != null && v.mutates) e.mutates = true
+            if (v != null && notes.of(v).mutates) notes.of(e).mutates = true
         }
         for (p in c.props) {
             if (p.fromTrait != null || p.isAccessor() || p.isLateinit() || p.name in seen) continue
@@ -374,7 +375,7 @@ class ConstructorChecker(val body: BodyChecker) {
             }
         }
         collectDefaults(e, c, seen)
-        e.type = c.type
+        notes.of(e).type = c.type
         return if (bad) tc.errorT else c.type
     }
 
@@ -385,7 +386,7 @@ class ConstructorChecker(val body: BodyChecker) {
         val c = fn.owner!!
         val lit = ObjectLitExpr(c.decl.loc, c.name, ArrayList<TypeNode>(), ArrayList<FieldInit>())
         lit.cls = c
-        lit.type = c.type
+        notes.of(lit).type = c.type
         val seen = HashSet<String>()
         val params = c.decl.params
         for (i in 0..<params.size()) {
@@ -395,7 +396,7 @@ class ConstructorChecker(val body: BodyChecker) {
             fi.prop = c.propNamed(p.name)
             val ref = NameExpr(p.loc, SymbolTable.intern(p.name))
             ref.sym = fn.params[i]
-            ref.type = fn.params[i].type
+            notes.of(ref).type = fn.params[i].type
             fi.expr = ref
             lit.fields.add(fi)
             seen.add(p.name)
@@ -504,7 +505,7 @@ class ConstructorChecker(val body: BodyChecker) {
         e.inlineKind = if (v.builtinKind() == Builtin.ArrayInit) InlineInit.SizedInit else InlineInit.Sized
         e.inlineArgs.add(v.args[0])
         if (e.inlineKind == InlineInit.SizedInit) e.inlineArgs.add(v.args[1])
-        if (v.mutates) e.mutates = true
+        if (notes.of(v).mutates) notes.of(e).mutates = true
         return true
     }
 
@@ -520,8 +521,8 @@ class ConstructorChecker(val body: BodyChecker) {
         }
         v.target = MemberTypeOnly()
         checker.analysis?.memberCall(v, MemberTypeOnly())
-        v.type = at
-        r.type = at
+        notes.of(v).type = at
+        notes.of(r).type = at
         var ok = true
         if (at.arrayKind != ArrayKind.Immutable) {
             checker.error(v.nameLoc, "'${v.name}' makes an ImmutableArray, but the field has type ${at.name()}")
@@ -553,7 +554,7 @@ class ConstructorChecker(val body: BodyChecker) {
                 val t = body.checkExpr(a, tc.intT)
                 if (t.isError() || !body.require(a, tc.intT)) ok = false
             }
-            if (a.mutates) e.mutates = true
+            if (notes.of(a).mutates) notes.of(e).mutates = true
             e.inlineArgs.add(a)
         }
         e.inlineKind = if (isCopy) InlineInit.CopyOf else InlineInit.CopyConcat
@@ -574,5 +575,42 @@ class ConstructorChecker(val body: BodyChecker) {
             return false
         }
         return true
+    }
+
+    // ---- Typed nodes ----
+
+    // `args` are the operands of the `inline` field: the literal's own, or those a forwarding constructor was called
+    // with.
+    internal fun typedLit(e: ObjectLitExpr, args: ArrayList<Expr>): TObjectLit {
+        val values = ArrayList<TLitValue>()
+        var inlineAt = 0
+        val inlineArgs = ArrayList<TLitArg>()
+        val fill = e.inlineField
+        for (fi in e.fields) {
+            val p = fi.prop!!
+            if (fi === fill) {
+                inlineAt = values.size()
+                for (k in 0..<args.size()) inlineArgs.add(typedLitArg(e.inlineKind, k, args[k]))
+                continue
+            }
+            values.add(TLitValue(body.typedOf(fi.expr!!), p, p.decl?.valueSym))
+        }
+        for (j in 0..<e.defaultProps.size()) {
+            val p = e.defaultProps[j]
+            values.add(TLitValue(body.typedOf(e.defaultInits[j]), p, p.decl?.valueSym))
+        }
+        val inlineProp: PropSym? = if (fill == null) null else fill.prop
+        val initializes = !e.fields.isEmpty() || !e.defaultProps.isEmpty()
+        return TObjectLit(e.loc, notes.of(e).type, e.cls!!, values, e.inlineKind, inlineProp, inlineAt, inlineArgs, initializes,
+            notes.of(e).mutates)
+    }
+
+    internal fun typedLitArg(kind: InlineInit, k: Int, a: Expr): TLitArg {
+        val isSource = (kind == InlineInit.CopyOf && k == 0) || kind == InlineInit.CopyConcat
+        if (isSource && a is MemberExpr) {
+            val p = a.prop
+            if (p != null && p.isInline()) return TLitArg(body.typedOf(a.receiver), true)
+        }
+        return TLitArg(body.typedOf(a), false)
     }
 }

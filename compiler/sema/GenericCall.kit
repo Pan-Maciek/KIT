@@ -13,6 +13,7 @@ type TypeArgsResult = (args: ArrayList<SemType>?, argsChecked: Boolean)
 type ChosenOverload = (fn: FunSym, argsChecked: Boolean)
 
 class GenericCall(val checker: Checker, val overloads: OverloadResolution, val patterns: GenericTypeInference) {
+    private val notes: Notes get() = checker.prog.notes
     private val tc: TypeContext = checker.prog.types
 
     fun resolveOrInferTypeArgs(
@@ -82,7 +83,7 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
                         if (bound != null) hint = if (pn.nullable) tc.nullable(bound) else bound
                     }
                 }
-                val at = if (done != null && done[i]) a.type else body.checkExpr(a, hint)
+                val at = if (done != null && done[i]) notes.of(a).type else body.checkExpr(a, hint)
                 if (i < paramTypes.size()) {
                     patterns.unifyTypePattern(paramTypes[i], at, tpNames, ownerEnv, inferred)
                     keep(typeParams, written, inferred)
@@ -93,7 +94,7 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
                 if (a !is LambdaExpr) continue
                 var at: SemType = tc.errorT
                 if (done != null && done[i]) {
-                    at = a.type
+                    at = notes.of(a).type
                 } else if (i < paramTypes.size() && paramTypes[i].isFunc) {
                     val pn = paramTypes[i]
                     var expParams: ArrayList<SemType>? = ArrayList<SemType>()
@@ -128,7 +129,7 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
                         }
                     }
                     at = body.stmts.checkLambdaRaw(a, expParams, expRet, expErrors, inferErrors)
-                    a.type = at
+                    notes.of(a).type = at
                 } else {
                     at = body.checkExpr(a)
                 }
@@ -247,7 +248,7 @@ class GenericCall(val checker: Checker, val overloads: OverloadResolution, val p
             if (check) body.checkExpr(a, common)
             done.add(check)
         }
-        for (i in 0..<args.size()) if (done[i] && args[i].type.isError()) return null
+        for (i in 0..<args.size()) if (done[i] && notes.of(args[i]).type.isError()) return null
 
         val ok = ArrayList<Overload>()
         for (o in cands) if (overloads.applicable(o, args, done)) ok.add(o)

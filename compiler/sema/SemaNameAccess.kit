@@ -4,6 +4,7 @@
 import kit.core.*
 
 class NameChecker(val body: BodyChecker) {
+    private val notes: Notes get() = body.checker.prog.notes
     private val checker: Checker = body.checker
     private val prog: Program = body.checker.prog
     private val tc: TypeContext = body.checker.prog.types
@@ -216,8 +217,8 @@ class NameChecker(val body: BodyChecker) {
         val ec = resolveEnumReceiver(recv)
         if (ec != null) {
             checker.packages.checkTopAccess(ec.fileId, ec.visibility, ec.name, recv.loc)
-            recv.type = ec.type
-            recv.node = null
+            notes.of(recv).type = ec.type
+            notes.of(recv).node = null
             return
         }
         val cref = body.ctors.resolveClassRef(recv)
@@ -227,8 +228,8 @@ class NameChecker(val body: BodyChecker) {
         }
         val cls = cref.cls
         if (cls != null) {
-            recv.type = cls.type
-            recv.node = null
+            notes.of(recv).type = cls.type
+            notes.of(recv).node = null
         }
     }
 
@@ -241,17 +242,17 @@ class NameChecker(val body: BodyChecker) {
         val mName = mSym.text()
         if (!m.safe && isPackageRef(m.receiver)) {
             val q = NameExpr(m.nameLoc, SymbolTable.intern(qualifiedMemberName(m.receiver, mName)))
-            m.desugared = q
+            notes.of(m).desugared = q
             checker.analysis?.member(m, QualifiedUse(q))
             val qt = body.checkExpr(q, null)
-            m.mutates = q.mutates
+            notes.of(m).mutates = notes.of(q).mutates
             return qt
         }
         val ec = resolveEnumReceiver(m.receiver)
         if (ec != null) {
             checker.packages.checkTopAccess(ec.fileId, ec.visibility, ec.name, m.receiver.loc)
-            m.receiver.type = ec.type
-            m.receiver.node = null
+            notes.of(m.receiver).type = ec.type
+            notes.of(m.receiver).node = null
             if (m.safe) {
                 val what = if (ec.isEnum) "enum class" else "enum"
                 checker.error(m.nameLoc, "safe access '?.' cannot be used on $what '${ec.name}'")
@@ -286,8 +287,8 @@ class NameChecker(val body: BodyChecker) {
             checker.error(m.nameLoc, "unresolved enum entry '$mName' on '${ec.name}'")
             return tc.errorT
         }
-        val rt = if (m.receiverChecked) m.receiver.type else body.checkExpr(m.receiver)
-        m.mutates = m.receiver.mutates
+        val rt = if (m.receiverChecked) notes.of(m.receiver).type else body.checkExpr(m.receiver)
+        notes.of(m).mutates = notes.of(m.receiver).mutates
         if (rt.isError()) return tc.errorT
         if (rt.isNothing()) return tc.nothingT
         if (!m.safe && rt.nullable) {
@@ -325,7 +326,28 @@ class NameChecker(val body: BodyChecker) {
         }
         val result = if (m.safe) safeResult(t, m.nameLoc) else t
         if (bp != null && checker.building)
-            m.node = TBuiltinMember(m.loc, result, typedOf(m.receiver), bp.builtin, m.safe, m.mutates)
+            notes.of(m).node = TBuiltinMember(m.loc, result, body.typedOf(m.receiver), bp.builtin, m.safe, notes.of(m).mutates)
         return result
+    }
+
+    // ---- Typed nodes ----
+
+    internal fun typedName(e: NameExpr): TExpr {
+        val sym = e.sym
+        if (sym != null) return TLocal(e.loc, notes.of(e).type, sym)
+        val prop = e.prop
+        if (prop != null) return TThisProp(e.loc, notes.of(e).type, prop)
+        val cls = e.objectRef
+        if (cls != null) return TObject(e.loc, notes.of(e).type, cls)
+        return TGlobal(e.loc, notes.of(e).type, e.global!!)
+    }
+
+    internal fun typedMember(m: MemberExpr): TExpr {
+        val numeric = m.numericRef
+        if (numeric != null) return TNumericEntry(m.loc, notes.of(m).type, numeric)
+        val entry = m.enumRef
+        if (entry != null) return TEnumEntry(m.loc, notes.of(m).type, entry)
+        if (notes.of(m).type.isNothing()) return body.untilNothing(m, body.single(m.receiver))
+        return TFieldRead(m.loc, notes.of(m).type, body.typedOf(m.receiver), m.prop!!, m.safe, notes.of(m).mutates)
     }
 }

@@ -47,8 +47,8 @@ local, field, global and object reads) or a constructor parameter of one.
 
 Each step keeps the fixed point and the tests passing.
 
-1. **Bridge (done).** `typedOf(e)` in `compiler/typed/TypedBuilder.kit` builds typed nodes from the annotated
-   AST when lowering asks. Lowering moves to the typed tree first; the checker builds it later, and the bridge is
+1. **Bridge (done, since removed).** `typedOf(e)` built typed nodes from the annotated
+   AST when lowering asked. Lowering moves to the typed tree first; the checker builds it later, and the bridge is
    deleted.
 2. **First slice (done):** literals, names and direct calls, in `compiler/lowering/LowerTyped.kit`. The output is
    byte-identical to the previous lowering's, and compile time did not change measurably.

@@ -38,19 +38,20 @@ internal fun checkOperatorDecl(checker: Checker, decl: FunDecl, owner: ClassSym?
 }
 
 // A temp for the value of `source`.
-internal fun tempExpr(source: Expr): TempExpr {
+internal fun tempExpr(notes: Notes, source: Expr): TempExpr {
     val t = TempExpr(source.loc, null)
-    t.type = source.type
+    notes.of(t).type = notes.of(source).type
     return t
 }
 
-internal fun typedTemp(loc: SourceLoc, type: SemType, source: TempExpr?): TempExpr {
+internal fun typedTemp(notes: Notes, loc: SourceLoc, type: SemType, source: TempExpr?): TempExpr {
     val t = TempExpr(loc, source)
-    t.type = type
+    notes.of(t).type = type
     return t
 }
 
 class OperatorChecker(val body: BodyChecker) {
+    private val notes: Notes get() = body.checker.prog.notes
     private val checker: Checker = body.checker
     private val tc: TypeContext = body.checker.prog.types
 
@@ -79,9 +80,9 @@ class OperatorChecker(val body: BodyChecker) {
         if (fn != null) {
             requireOperator(fn, loc, use)
             checker.errorChecks.requireInfallible(fn, loc, use)
-        } else if (!m.type.isError()) {
+        } else if (!notes.of(m).type.isError()) {
             checker.error(loc, "'$name' is not a function, so it cannot be used for $use")
-            m.type = tc.errorT
+            notes.of(m).type = tc.errorT
         }
         return m
     }
@@ -105,9 +106,9 @@ class OperatorChecker(val body: BodyChecker) {
 
     fun unary(u: UnaryExpr, name: String): SemType {
         val m = call(u.loc, u.operand, name, ArrayList<Expr>(), null, "operator '${u.op.text}'")
-        u.desugared = m
-        u.mutates = m.mutates
-        return m.type
+        notes.of(u).desugared = m
+        notes.of(u).mutates = notes.of(m).mutates
+        return notes.of(m).type
     }
 
     // `b.lhs` is checked and `overloads(b.op, ...)`.
@@ -116,19 +117,19 @@ class OperatorChecker(val body: BodyChecker) {
         args.add(b.rhs)
         val use = "operator '${b.op.text}'"
         val m = call(b.loc, b.lhs, name, args, null, use)
-        b.mutates = m.mutates
+        notes.of(b).mutates = notes.of(m).mutates
         if (!isComparison(name)) {
-            b.desugared = m
-            return m.type
+            notes.of(b).desugared = m
+            return notes.of(m).type
         }
-        val result = if (m.type.isError() || m.type.isNothing()) m.type else comparisonResult(m, b.loc)
+        val result = if (notes.of(m).type.isError() || notes.of(m).type.isNothing()) notes.of(m).type else comparisonResult(m, b.loc)
         buildCalled(b, result, m, null)
         return result
     }
 
     private fun comparisonResult(m: MemberCallExpr, loc: SourceLoc): SemType {
-        if (m.type === checker.prog.orderingClass?.type) return tc.boolT
-        checker.error(loc, "'compareTo' must return Ordering to be used for comparisons, not ${m.type.name()}")
+        if (notes.of(m).type === checker.prog.orderingClass?.type) return tc.boolT
+        checker.error(loc, "'compareTo' must return Ordering to be used for comparisons, not ${notes.of(m).type.name()}")
         return tc.errorT
     }
 
@@ -137,10 +138,10 @@ class OperatorChecker(val body: BodyChecker) {
         val a = e.operands[i]
         val b = e.operands[i + 1]
         val args = ArrayList<Expr>()
-        args.add(tempExpr(b))
-        val m = call(e.opLocs[i], tempExpr(a), "compareTo", args, null, "operator '${e.ops[i].text}'")
+        args.add(tempExpr(notes, b))
+        val m = call(e.opLocs[i], tempExpr(notes, a), "compareTo", args, null, "operator '${e.ops[i].text}'")
         e.calls.add(m)
-        return !m.type.isError() && !comparisonResult(m, e.opLocs[i]).isError()
+        return !notes.of(m).type.isError() && !comparisonResult(m, e.opLocs[i]).isError()
     }
 
     // `x in c` / `x !in c`: `c.contains(x)`, with `x` evaluated first.
@@ -152,7 +153,7 @@ class OperatorChecker(val body: BodyChecker) {
         if (!literal) lt = body.checkExpr(b.lhs)
         val rt = body.checkExpr(b.rhs)
         if (literal) lt = body.checkExpr(b.lhs, agreedParam(rt, "contains", 1, 0))
-        b.mutates = b.lhs.mutates || b.rhs.mutates
+        notes.of(b).mutates = notes.of(b.lhs).mutates || notes.of(b.rhs).mutates
         val p = body.binaryRules.poisonedPair(lt, rt)
         if (p != null) return p
         if (!has(rt, "contains")) {
@@ -160,7 +161,7 @@ class OperatorChecker(val body: BodyChecker) {
                 "'operator fun contains'")
             return tc.errorT
         }
-        val arg = tempExpr(b.lhs)
+        val arg = tempExpr(notes, b.lhs)
         val args = ArrayList<Expr>()
         args.add(arg)
         val m = call(b.loc, b.rhs, "contains", args, null, use)
@@ -171,14 +172,14 @@ class OperatorChecker(val body: BodyChecker) {
 
     // `b` as what is made of the result of `call`: `compareTo`, or `contains` of the value `arg` holds.
     private fun buildCalled(b: BinaryExpr, type: SemType, call: MemberCallExpr, arg: TempExpr?) {
-        if (checker.building) b.node = TBinary(b.loc, type, b.op, typedOf(b.lhs), typedOf(b.rhs), null,
-            typedOf(call), arg, b.mutates)
+        if (checker.building) notes.of(b).node = TBinary(b.loc, type, b.op, body.typedOf(b.lhs), body.typedOf(b.rhs), null,
+            body.typedOf(call), arg, notes.of(b).mutates)
     }
 
     private fun containsResult(m: MemberCallExpr, loc: SourceLoc): SemType {
-        if (m.type.isError() || m.type.isNothing()) return m.type
-        if (m.type.isKind(SemTypeKind.Boolean) && !m.type.nullable) return tc.boolT
-        checker.error(loc, "'contains' must return Boolean to be used for 'in', not ${m.type.name()}")
+        if (notes.of(m).type.isError() || notes.of(m).type.isNothing()) return notes.of(m).type
+        if (notes.of(m).type.isKind(SemTypeKind.Boolean) && !notes.of(m).type.nullable) return tc.boolT
+        checker.error(loc, "'contains' must return Boolean to be used for 'in', not ${notes.of(m).type.name()}")
         return tc.errorT
     }
 
@@ -192,7 +193,7 @@ class OperatorChecker(val body: BodyChecker) {
             checker.error(startOf(ce), "expected a range or a value with 'operator fun contains' after 'in'")
             return null
         }
-        val arg = typedTemp(ce.loc, subject, null)
+        val arg = typedTemp(notes, ce.loc, subject, null)
         val args = ArrayList<Expr>()
         args.add(arg)
         val m = call(ce.loc, ce, "contains", args, null, "operator 'in'")

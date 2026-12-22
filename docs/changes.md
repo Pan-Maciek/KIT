@@ -71,22 +71,22 @@ and `when` flow in `BranchChecker`), and `BranchChecker` keeps no per-check stat
 ## Operator functions
 
 [SemaOperators](../compiler/sema/SemaOperators.kit) has the allowed names (`checkOperatorDecl`)
-and turns each use into a `MemberCallExpr` on an already checked receiver, which the AST node keeps
+and turns each use into a `MemberCallExpr` on an already checked receiver, which the syntax node's resolution keeps
 (`opCall`, `getCall`, `setCall`); `TempExpr` stands for an operand that lowering evaluates once.
-A bare `CallExpr` keeps its resolution in `target: CallTarget?` (`CallDirect`, `CallBuiltin`,
-closures, `CallOperator`) in [Ast.kit](../compiler/syntax/Ast.kit). Lowering does not read the AST:
+A bare `CallExpr` resolves to a `CallTarget` (`CallDirect`, `CallBuiltin`,
+closures, `CallOperator`) in [Ast.kit](../compiler/syntax/Ast.kit). Lowering does not read the syntax tree:
 [LowerTyped.kit](../compiler/lowering/LowerTyped.kit) dispatches the typed nodes
-([design](design/typed-tree.md)). Many check functions build their node themselves (`Expr.node`, or `node` on
-`ForStmt` and `AssignStmt`), from what they resolved; [TypedBuilder.kit](../compiler/typed/TypedBuilder.kit)
-still makes the rest from annotations. Build only when `checker.building`, at the end of the check, when every
-operand has been checked and converted. A later change to a checked expression (a different `type`, say) has to
-drop its `Expr.node`.
+([design](design/typed-tree.md)). What the checker finds about an expression is in `prog.notes`
+([Notes.kit](../compiler/sema/Notes.kit)), by node id, not on the node. Each checker class builds the nodes of the
+constructs it resolves (`typedName`, `typedCall`, ...; `BodyChecker.typedOf` dispatches and applies conversions).
+Build only when `checker.building`, at the end of the check, when every operand has been checked and converted. A
+later change to a checked expression (a different type, say) has to drop its node.
 A `MemberCallExpr` holds one `MemberCallTarget`. Resolve it in
 [SemaMemberCalls](../compiler/sema/SemaMemberCalls.kit) before checking arguments so tools can
 navigate a known method even when an argument is invalid. A type receiver has no runtime value.
 `MemberTypeOnly` covers inline array copies and failed static resolution. An unchecked call or a
 call that stops at a `Nothing` operand can have no target. For a new target, check error propagation,
-[TypedBuilder](../compiler/typed/TypedBuilder.kit), [LowerAccess](../compiler/lowering/LowerAccess.kit),
+`typedMemberCall` in [SemaMemberCalls](../compiler/sema/SemaMemberCalls.kit), [LowerAccess](../compiler/lowering/LowerAccess.kit),
 [Reachability](../compiler/lowering/Reachability.kit) and [AnalysisBuilder](../compiler/analysis/AnalysisBuilder.kit).
 Reachability walks the typed tree. Analysis indexes the original receiver and arguments once.
 Analysis reads nothing the checker annotates on an expression: wherever the checker sets a name's
@@ -278,7 +278,7 @@ members fall to `ConstructorChecker.rejectMember` (the "cannot be used while it 
 `constructor fun` body. Lowering: [ObjectLowering](../compiler/lowering/LowerObjects.kit) (`planOf`:
 fields, then the defaults, all evaluated as locals; then `new`/`new.inline`, `field.store`s and the inline fill),
 used by `FnLowerer.lowerCtor` for a primary constructor and by `FnLowerer.initFields` for an immortal class
-([LowerImmortal](../compiler/lowering/LowerImmortal.kit)), `typedMemberCall` in [TypedBuilder](../compiler/typed/TypedBuilder.kit), `Reachability` in
+([LowerImmortal](../compiler/lowering/LowerImmortal.kit)), `typedMemberCall` in [SemaMemberCalls](../compiler/sema/SemaMemberCalls.kit), `Reachability` in
 [Reachability.kit](../compiler/lowering/Reachability.kit). Tests: `build/kit_tests construction`.
 
 ## Inline array fields

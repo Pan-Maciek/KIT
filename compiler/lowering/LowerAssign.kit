@@ -171,7 +171,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
         var old = out.temp(lv.type)
         loadLVal(lv, old)
         val temp = a.oldTemp!!
-        if (!temp.type.nullable) old = out.asNonNull(old)  // smart-cast
+        if (!a.oldType!!.nullable) old = out.asNonNull(old)  // smart-cast
         temp.reg = old
         if (a.value.type.isNothing()) {
             lowerer.typed.gen(a.value, "")

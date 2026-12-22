@@ -152,9 +152,10 @@ private fun toolingExpr(e: Expr): String = when (e) {
     else -> "other"
 }
 
-private fun toolingCheckReceiver(e: Expr, stringType: SemType) {
+private fun toolingCheckReceiver(e: Expr, program: Program) {
     if (e is MemberExpr)
-        println("receiver ${e.receiver.type.name()} ${e.receiver.type === stringType}")
+        println("receiver ${program.notes.of(e.receiver).type.name()} " +
+            "${program.notes.of(e.receiver).type === program.types.stringT}")
 }
 
 // What the parser keeps of a broken file, then what the checker makes of it.
@@ -184,8 +185,8 @@ fun toolingRecover(text: String) {
         val body = f.body
         if (body is BlockExpr) {
             for (s in body.stmts)
-                if (s is ExprStmt) toolingCheckReceiver(s.expr, program.types.stringT)
-        } else if (body != null) toolingCheckReceiver(body, program.types.stringT)
+                if (s is ExprStmt) toolingCheckReceiver(s.expr, program)
+        } else if (body != null) toolingCheckReceiver(body, program)
     }
     println(diags.formatAll())
 }

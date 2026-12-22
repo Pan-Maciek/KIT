@@ -7,6 +7,7 @@ import kit.core.*
 class Provider(val local: VarSym?, val prop: PropSym?)
 
 class ProviderResolver(val body: BodyChecker) {
+    private val notes: Notes get() = body.checker.prog.notes
     private val checker: Checker = body.checker
     private val scopes: BodyScopes = body.scopes
 
@@ -57,7 +58,7 @@ class ProviderResolver(val body: BodyChecker) {
             val prop = found[0].prop
             val name = if (local != null) local.name else prop!!.name
             val n = NameExpr(loc, SymbolTable.intern(name))
-            n.type = type
+            notes.of(n).type = type
             if (local != null) n.sym = local
             else {
                 scopes.captureThis()

@@ -15,6 +15,7 @@ private enum class ExprMode { Ordinary, PackedArgument, HandledCall, DoubleOpera
 // and expression dispatch. Scope and capture state is BodyScopes'; the rest of
 // the checking is split by construct between the collaborators below.
 class BodyChecker {
+    private val notes: Notes get() = checker.prog.notes
     val checker: Checker
     private val prog: Program
     private val tc: TypeContext
@@ -49,6 +50,7 @@ class BodyChecker {
             binaryRules = BinaryOpTypeRules(checker),
             overloadReturns = OverloadReturnCheck(checker, overloads)
         }
+        b.binaryRules.body = b
         b.names = NameChecker(b)
         b.regions = RegionRules(checker, b.scopes)
         b.exprs = ExprChecker(b)
@@ -334,20 +336,20 @@ class BodyChecker {
     }
 
     internal fun require(e: Expr, want: SemType): Boolean {
-        val t = e.type
+        val t = notes.of(e).type
         if (checker.relations.assignable(t, want) || exprs.retarget(e, want)) return true
         if (t.isScoped()) {
             error(startOf(e), "the scoped '${t.name()}' cannot be converted to ${want.name()}")
             return false
         }
         if (checker.relations.adapts(t, want)) {  // converted where it is lowered
-            e.adaptFrom = t
-            e.type = want
+            notes.of(e).adaptFrom = t
+            notes.of(e).type = want
             return true
         }
         if (checker.relations.boxes(t, want)) {  // boxed where it is lowered
-            e.unboxed = t
-            e.type = if (t.nullable) want else tc.nonNull(want)
+            notes.of(e).unboxed = t
+            notes.of(e).type = if (t.nullable) want else tc.nonNull(want)
             return true
         }
         if (t.isKind(SemTypeKind.Null)) error(startOf(e), "null cannot be a value of the non-null type " +
@@ -395,20 +397,20 @@ class BodyChecker {
         // TODO: remove once by-reference arguments are checked and lowered.
         val refMarker = e.refMarker
         if (refMarker != null) error(refMarker, "'ref' arguments are not supported yet")
-        e.unboxed = null
-        e.adaptFrom = null
-        e.isErrorReturn = false
-        e.node = null
+        notes.of(e).unboxed = null
+        notes.of(e).adaptFrom = null
+        notes.of(e).isErrorReturn = false
+        notes.of(e).node = null
         var t = checkInner(e, expected, used, mode)
-        e.type = t
+        notes.of(e).type = t
         // A set of one error that stood in for an error parameter is stored as
         // `Error`; a value read from one is that error, cast where it is lowered.
         if (t is ClassType && t.errorParams.isEmpty()) {
             val es = t.errors
             if (es != null && es.size() == 1) {
-                e.adaptFrom = t
+                notes.of(e).adaptFrom = t
                 t = if (t.nullable) tc.nullable(es[0].type) else es[0].type
-                e.type = t
+                notes.of(e).type = t
             }
         }
         // A lambda lowered in place is no value, so its result may be a scoped one.
@@ -419,7 +421,7 @@ class BodyChecker {
             (e is CallExpr || e is InvokeExpr || (e is MemberCallExpr && e.target !is MemberQualified)))
             checker.errorChecks.checkHandled(e)
         // (Most constructs build their node as they are checked.)
-        if (checker.building && e.node == null) buildEarly(e)
+        if (checker.building && notes.of(e).node == null) buildEarly(e)
         return t
     }
 
@@ -490,7 +492,7 @@ class BodyChecker {
         is MemberExpr -> names.checkMember(e)
         is TupleExpr -> exprs.checkTuple(e, expected)
         is IndexExpr -> exprs.checkIndex(e, expected)
-        is TempExpr -> e.type
+        is TempExpr -> notes.of(e).type
         is NotNullExpr -> exprs.checkNotNull(e, expected)
         is ElvisExpr -> exprs.checkElvis(e, expected)
         is IsExpr -> exprs.checkIs(e)
@@ -585,6 +587,160 @@ class BodyChecker {
     internal fun boxBranch(body: Expr, t: SemType, expected: SemType?): SemType {
         if (expected == null || !(checker.relations.boxes(t, expected) || checker.relations.adapts(t, expected))) return t
         require(body, expected)
-        return body.type
+        return notes.of(body).type
+    }
+
+    // ---- Typed nodes ----
+
+    // Builds and keeps the node of `e`, which has just been checked. Its parent may still convert it, so the node is of
+    // `e` as it is without that. Everything the node is made of must have been checked by now.
+    internal fun buildEarly(e: Expr) {
+        // (An inline copy is part of its object literal, and syntax that is rewritten has its node in what it became.)
+        if (notes.of(e).desugared != null || (e is MemberCallExpr && e.target is MemberTypeOnly)) return
+        val from = notes.of(e).adaptFrom
+        if (from == null) {
+            notes.of(e).node = typedOf(e)
+            return
+        }
+        val to = notes.of(e).type
+        notes.of(e).type = from
+        notes.of(e).adaptFrom = null
+        notes.of(e).node = typedOf(e)
+        notes.of(e).type = to
+        notes.of(e).adaptFrom = from
+    }
+
+    // Builds what lowering reads of a program without errors, its bodies and initializers, once.
+    internal fun buildBodies(prog: Program) {
+        if (prog.bodiesBuilt) return
+        prog.bodiesBuilt = true
+        for (g in prog.globals) {
+            val decl = g.decl
+            if (decl != null) g.typedInit = typedOf(decl.init)
+        }
+        for (c in prog.classes) {
+            if (c.isInstance()) continue
+            if (c.decl.isPacked) for (p in c.decl.params) {
+                val init = p.defaultValue
+                if (init != null) c.typedDefaults.add(typedOf(init))
+            }
+            for (entry in c.decl.enumEntries) c.typedEntryArgs.add(typedArgs(entry.args))
+        }
+        for (fn in prog.funs) if (!fn.isInstance) fn.typedBody = typedFunBody(fn)
+    }
+
+    internal fun typedFunBody(fn: FunSym): TExpr? {
+        if (fn.isCtor) {
+            val lit = fn.ctorLit
+            return if (lit != null) ctors.typedLit(lit, lit.inlineArgs) else null
+        }
+        if (fn.isExternal || fn.isAbstract) return null
+        val decl = fn.decl ?: return null
+        val body = decl.body ?: return null
+        if (!decl.exprBody) return stmts.typedBlock(body as BlockExpr)
+        val value = typedOf(body)
+        return if (notes.of(body).isErrorReturn) TErrorReturn(value.loc, value.type, value, value.mutates()) else value
+    }
+
+    internal fun typedOf(e: Expr): TExpr {
+        // The checker leaves conversions on the expression they apply to: boxing outermost. The expression is typed as
+        // what it was before the conversion.
+        val unboxed = notes.of(e).unboxed
+        if (unboxed != null) {
+            val boxed = notes.of(e).type
+            notes.of(e).type = unboxed
+            notes.of(e).unboxed = null
+            val value = typedOf(e)
+            notes.of(e).type = boxed
+            notes.of(e).unboxed = unboxed
+            return TBox(e.loc, boxed, value)
+        }
+        val from = notes.of(e).adaptFrom
+        if (from != null) {
+            val to = notes.of(e).type
+            notes.of(e).type = from
+            notes.of(e).adaptFrom = null
+            val value = typedOf(e)
+            notes.of(e).type = to
+            notes.of(e).adaptFrom = from
+            return TAdapt(e.loc, to, value)
+        }
+        val d = notes.of(e).desugared
+        if (d != null) return standingFor(e, d)
+        val built = notes.of(e).node
+        if (built != null) return built
+        return when (e) {
+            is IntLitExpr -> TIntLit(e.loc, notes.of(e).type, e.signedValue())
+            is DoubleLitExpr -> TDoubleLit(e.loc, notes.of(e).type, e.value)
+            is BoolLitExpr -> TBoolLit(e.loc, notes.of(e).type, e.value)
+            is CharLitExpr -> TCharLit(e.loc, notes.of(e).type, e.value)
+            is StringLitExpr -> TStringLit(e.loc, notes.of(e).type, e.value)
+            is NullLitExpr -> TNullLit(e.loc, notes.of(e).type)
+            is NameExpr -> names.typedName(e)
+            is CallExpr -> calls.typedCall(e)
+            is MemberExpr -> names.typedMember(e)
+            is MemberCallExpr -> memberCalls.typedMemberCall(e)
+            is ThisExpr -> TThis(e.loc, notes.of(e).type, e.sym!!)
+            is UnaryExpr -> TUnary(e.loc, notes.of(e).type, e.op, typedOf(e.operand), notes.of(e).mutates)
+            is BinaryExpr -> exprs.typedBinary(e)
+            is ChainExpr -> TChain(e.loc, notes.of(e).type, typedArgs(e.operands), e.ops, exprs.typedLinks(e.calls), notes.of(e).mutates)
+            is IsExpr -> TIs(e.loc, notes.of(e).type, typedOf(e.operand), e.targetType!!, e.negated, notes.of(e).mutates)
+            is BlockExpr -> stmts.typedBlock(e)
+            is ReturnExpr -> stmts.typedReturn(e)
+            is BreakExpr -> TBreak(e.loc, notes.of(e).type)
+            is ContinueExpr -> TContinue(e.loc, notes.of(e).type)
+            is NotNullExpr -> TNotNull(e.loc, notes.of(e).type, typedOf(e.operand), notes.of(e).mutates)
+            is ElvisExpr -> TElvis(e.loc, notes.of(e).type, typedOf(e.lhs), typedOf(e.rhs), notes.of(e).mutates)
+            is IncDecExpr -> TIncDec(e.loc, notes.of(e).type, typedOf(e.target), e.increment, e.prefix, notes.of(e).mutates)
+            is LambdaExpr -> stmts.typedLambda(e)
+            is ObjectLitExpr -> ctors.typedLit(e, e.inlineArgs)
+            is CastExpr, is IfExpr, is WhenExpr, is ThrowExpr, is TryExpr, is TryBlockExpr ->
+                panic("the checker builds this node")
+            is InvokeExpr -> {
+                var plain = !notes.of(e.target).type.isNothing()
+                for (a in e.args) if (notes.of(a).type.isNothing()) plain = false
+                if (plain) TInvoke(e.loc, notes.of(e).type, typedOf(e.target), typedArgs(e.args), notes.of(e).mutates)
+                else TUncalledInvoke(e.loc, notes.of(e).type, typedOf(e.target), typedArgs(e.args), notes.of(e).mutates)
+            }
+            is IndexExpr -> exprs.typedIndex(e)
+            is TempExpr -> TTemp(e.loc, notes.of(e).type, e)
+            is RangeExpr, is TypeRefExpr -> TNoValue(e.loc, notes.of(e).type)
+            is TemplateExpr -> panic("template without desugared expression")
+            is TupleExpr -> panic("tuple without desugared expression")
+        }
+    }
+
+    // The node of `inner`, which the checker made of `e`; whether it assigns a local is what `e` says.
+    internal fun standingFor(e: Expr, inner: Expr): TExpr {
+        if (notes.of(inner).mutates != notes.of(e).mutates) {
+            notes.of(inner).mutates = notes.of(e).mutates
+            notes.of(inner).node = null
+        }
+        return typedOf(inner)
+    }
+
+    internal fun single(e: Expr): ArrayList<Expr> {
+        val out = ArrayList<Expr>()
+        out.add(e)
+        return out
+    }
+
+    internal fun untilNothing(e: Expr, operands: ArrayList<Expr>): TExpr =
+        TUntilNothing(e.loc, notes.of(e).type, typedArgs(operands), notes.of(e).mutates)
+
+    internal fun anyNever(es: ArrayList<Expr>): Boolean {
+        for (e in es) if (notes.of(e).type.isNothing()) return true
+        return false
+    }
+
+    internal fun typedArgs(args: ArrayList<Expr>): ArrayList<TExpr> {
+        val out = ArrayList<TExpr>()
+        for (a in args) out.add(typedOf(a))
+        return out
+    }
+
+    internal fun typedOpt(e: Expr?): TExpr? {
+        if (e == null) return null
+        return typedOf(e)
     }
 }

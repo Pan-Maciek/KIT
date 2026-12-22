@@ -4,6 +4,7 @@ import kit.collection.*
 import kit.core.*
 
 class BuiltinCallChecker(val body: BodyChecker) {
+    private val notes: Notes get() = body.checker.prog.notes
     private val checker: Checker = body.checker
     private val prog: Program = body.checker.prog
     private val tc: TypeContext = body.checker.prog.types
@@ -12,7 +13,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
     private fun checkAllArgs(c: CallExpr, hint: SemType?) {
         for (a in c.args) {
             body.checkExpr(a, hint)
-            if (a.mutates) c.mutates = true
+            if (notes.of(a).mutates) notes.of(c).mutates = true
         }
     }
 
@@ -33,14 +34,14 @@ class BuiltinCallChecker(val body: BodyChecker) {
     }
 
     private fun poisonedArgs(c: CallExpr): SemType? {
-        for (a in c.args) if (a.type.isError()) return tc.errorT
-        for (a in c.args) if (a.type.isNothing()) return tc.nothingT
+        for (a in c.args) if (notes.of(a).type.isError()) return tc.errorT
+        for (a in c.args) if (notes.of(a).type.isNothing()) return tc.nothingT
         return null
     }
 
     private fun argumentNodes(arg: Expr): ArrayList<TExpr> {
         val out = ArrayList<TExpr>()
-        if (checker.building) out.add(typedOf(arg))
+        if (checker.building) out.add(body.typedOf(arg))
         return out
     }
 
@@ -50,7 +51,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
                       owner: ClassSym?): SemType {
         val t = c.target
         if (checker.building && t is CallBuiltin)
-            c.node = TBuiltinCall(c.loc, type, t.kind, args, layout, hash?.hashFn, owner, c.site, c.mutates)
+            notes.of(c).node = TBuiltinCall(c.loc, type, t.kind, args, layout, hash?.hashFn, owner, c.site, notes.of(c).mutates)
         return type
     }
 
@@ -74,7 +75,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
             }
             val poison = poisonedArgs(c)
             if (poison != null) return poison
-            val src = c.args[0].type
+            val src = notes.of(c.args[0]).type
             if (!src.isInteger() && numericEnumOf(src) == null) {
                 checker.error(startOf(c.args[0]), "'truncate' requires an integer operand or a numeric enum")
                 return tc.errorT
@@ -102,13 +103,13 @@ class BuiltinCallChecker(val body: BodyChecker) {
             val p = poisonedArgs(c)
             if (p != null) return p
             if (c.args.isEmpty()) return built(c, tc.unitT, ArrayList<TExpr>(), null, null, null)
-            val t = c.args[0].type
+            val t = notes.of(c.args[0]).type
             // The runtime prints these itself; the rest as a string template would.
             if ((!t.nullable && (t.isNumeric() || t.isKind(SemTypeKind.Boolean) || t.isNarrowInt())) ||
                 t.isKind(SemTypeKind.String) || t.isKind(SemTypeKind.Null))
                 return built(c, tc.unitT, argumentNodes(c.args[0]), null, null, null)
             val text = body.exprs.templateString(c.args[0], "printed") ?: return tc.errorT
-            if (text.mutates) c.mutates = true
+            if (notes.of(text).mutates) notes.of(c).mutates = true
             return built(c, tc.unitT, argumentNodes(text), null, null, null)
         }
 
@@ -155,8 +156,8 @@ class BuiltinCallChecker(val body: BodyChecker) {
                 // `arrayOf<Double>(1, 2)`.
                 if (elem != null && elem.isPrimitiveKind() && !elem.nullable) body.exprs.checkLiteralOperand(a, elem)
                 else body.checkExpr(a, elem)
-                val t = a.type
-                if (a.mutates) c.mutates = true
+                val t = notes.of(a).type
+                if (notes.of(a).mutates) notes.of(c).mutates = true
                 if (elem != null) {
                     if (!body.require(a, elem)) ok = false
                 } else if (joined == null) {
@@ -251,7 +252,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
             if (!builtinNoTypeArgs(c) || !builtinArity(c, 1)) return tc.errorT
             val p = poisonedArgs(c)
             if (p != null) return p
-            val at = c.args[0].type
+            val at = notes.of(c.args[0]).type
             if (!at.hasValue() && !at.isKind(SemTypeKind.Null)) {
                 checker.error(startOf(c.args[0]), "'hashOf' cannot be applied to ${at.name()}")
                 return tc.errorT
@@ -332,7 +333,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
                 return tc.errorT
             }
             c.target = CallBuiltin(Builtin.ArrayInit)
-            c.mutates = true
+            notes.of(c).mutates = true
             body.checkExpr(c.args[0], tc.intT)
             var ok = body.require(c.args[0], tc.intT)
             var elem: SemType? = null
@@ -372,7 +373,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
                 var fnT: SemType = tc.errorT
                 if (arg1 is LambdaExpr) {
                     fnT = body.stmts.checkLambdaRaw(arg1, ps, null, null, false)
-                    arg1.type = fnT
+                    notes.of(arg1).type = fnT
                 } else {
                     fnT = body.checkExpr(arg1)
                 }
@@ -400,7 +401,7 @@ class BuiltinCallChecker(val body: BodyChecker) {
             if (!scoped) return tc.arrayOfKind(fin, ctorKind)
             if (!checker.typeRes.scopedElement(fin, c.loc)) return tc.errorT
             if (init is LambdaExpr) {
-                if (init.hasReturn || (init.type as FuncType).errors != null) checker.error(init.loc,
+                if (init.hasReturn || (notes.of(init).type as FuncType).errors != null) checker.error(init.loc,
                     "the initializer of a 'ScopedArray' cannot 'return' or fail")
                 else if (!init.paramSyms.isEmpty() && init.paramSyms[0].boxed) checker.error(init.loc,
                     "the initializer of a 'ScopedArray' cannot capture its index in a lambda that changes it")

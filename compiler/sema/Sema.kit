@@ -92,7 +92,7 @@ class Checker {
         body.checkOverloadReturns()
         // Only a program without errors has all its typed nodes, which region inference reads and lowering lowers.
         if (building) {
-            buildBodies(prog)
+            body.buildBodies(prog)
             body.regions.verify()
         }
         for (n in scopedUses) if (!n.scopedUseAllowed) error(n.loc,

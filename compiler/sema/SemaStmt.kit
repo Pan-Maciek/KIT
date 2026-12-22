@@ -9,6 +9,7 @@ private class Iteration(val elem: SemType, val size: FunSym?, val get: FunSym?, 
 private fun over(elem: SemType): Iteration = Iteration(elem, null, null, null)
 
 class StmtChecker(val body: BodyChecker) {
+    private val notes: Notes get() = body.checker.prog.notes
     private val checker: Checker = body.checker
     private val tc: TypeContext = body.checker.prog.types
     private val scopes: BodyScopes = body.scopes
@@ -22,24 +23,24 @@ class StmtChecker(val body: BodyChecker) {
             val last = i + 1 == b.stmts.size()
             if (last && used && s is ExprStmt) {
                 value = body.checkExpr(s.expr, expected)
-                b.mutates = b.mutates || s.expr.mutates
+                notes.of(b).mutates = notes.of(b).mutates || notes.of(s.expr).mutates
                 if (value.isNothing()) terminates = true
                 if (value.isKind(SemTypeKind.Range)) value = tc.errorT
                 continue
             }
             if (checkStmt(s)) terminates = true
-            b.mutates = b.mutates || stmtMutates(s)
+            notes.of(b).mutates = notes.of(b).mutates || stmtMutates(s)
         }
         if (newScope) scopes.popScope()
         val t = if (terminates) tc.nothingT else value
-        b.type = t
+        notes.of(b).type = t
         return t
     }
 
     private fun stmtMutates(s: Stmt): Boolean = when (s) {
-        is ExprStmt -> s.expr.mutates
-        is VarDeclStmt -> s.init.mutates
-        is DestructureStmt -> s.init.mutates
+        is ExprStmt -> notes.of(s.expr).mutates
+        is VarDeclStmt -> notes.of(s.init).mutates
+        is DestructureStmt -> notes.of(s.init).mutates
         else -> true
     }
 
@@ -54,14 +55,14 @@ class StmtChecker(val body: BodyChecker) {
             if (exp != null) {
                 if (rv != null) {
                     body.checkExpr(rv, exp)
-                    r.mutates = rv.mutates
+                    notes.of(r).mutates = notes.of(rv).mutates
                     if (!checker.errorChecks.checkErrorReturn(body, rv, exp)) body.require(rv, exp)
                 } else if (!exp.isUnit() && !exp.isError()) {
                     checker.error(r.loc, "this lambda must return a value of type ${exp.name()}")
                 }
             } else if (rv != null) {
                 val t = body.checkExpr(rv, st.inferredRet)
-                r.mutates = rv.mutates
+                notes.of(r).mutates = notes.of(rv).mutates
                 if (!t.isNothing() && !t.isError() && !checker.errorChecks.checkErrorReturn(body, rv, null)) {
                     val ir = st.inferredRet
                     st.inferredRet = if (ir != null) body.unify(ir, t, r.loc, "'return'") else t
@@ -99,7 +100,7 @@ class StmtChecker(val body: BodyChecker) {
         val rv = r.value
         if (rv != null) {
             body.checkExpr(rv, ret)
-            r.mutates = rv.mutates
+            notes.of(r).mutates = notes.of(rv).mutates
             if (!checker.errorChecks.checkErrorReturn(body, rv, ret)) body.require(rv, ret)
         } else if (!ret.isUnit() && !ret.isError()) {
             checker.error(r.loc, "this function must return a value of type ${ret.name()}")
@@ -117,11 +118,11 @@ class StmtChecker(val body: BodyChecker) {
         is ExprStmt -> body.checkExpr(s.expr, null, false).isNothing()
         is VarDeclStmt -> {
             checkVarDecl(s)
-            s.init.type.isNothing()
+            notes.of(s.init).type.isNothing()
         }
         is DestructureStmt -> {
             checkDestructure(s)
-            s.init.type.isNothing()
+            notes.of(s.init).type.isNothing()
         }
         is AssignStmt -> body.assign.checkAssign(s)
         is WhileStmt -> {
@@ -134,7 +135,7 @@ class StmtChecker(val body: BodyChecker) {
             val loop = scopes.fnState().loops.pop()
             scopes.fnState().facts = if (loop.hasBreak) entry else fl.f
             val cond = s.cond
-            cond.type.isNothing() || (cond is BoolLitExpr && cond.value && !loop.hasBreak)
+            notes.of(cond).type.isNothing() || (cond is BoolLitExpr && cond.value && !loop.hasBreak)
         }
         is ForStmt -> checkFor(s)
     }
@@ -221,12 +222,12 @@ class StmtChecker(val body: BodyChecker) {
         } else if (iter is MemberExpr && iter.name.text() == "indices" && !iter.safe &&
             !body.names.isPackageRef(iter.receiver)) {
             val rt = body.checkExpr(iter.receiver)
-            iter.mutates = iter.receiver.mutates
+            notes.of(iter).mutates = notes.of(iter.receiver).mutates
             if (!rt.isError() && !rt.isNothing() && !rt.nullable && rt.isKind(SemTypeKind.Array)) {
                 indices = true
                 body.allowInlineRef(iter.receiver)
                 iteration = over(tc.intT)
-                iter.type = tc.rangeOf(tc.intT)
+                notes.of(iter).type = tc.rangeOf(tc.intT)
             } else {
                 iter.receiverChecked = true
                 iteration = checkIterableExpr(iter, body.checkExpr(iter))
@@ -263,24 +264,24 @@ class StmtChecker(val body: BodyChecker) {
         if (!sym.type.hasValue()) {
             val operands = ArrayList<TExpr>()
             if (iter is RangeExpr) {
-                operands.add(typedOf(iter.start))
-                operands.add(typedOf(iter.end))
+                operands.add(body.typedOf(iter.start))
+                operands.add(body.typedOf(iter.end))
                 val step = iter.step
-                if (step != null) operands.add(typedOf(step))
+                if (step != null) operands.add(body.typedOf(step))
             } else {
-                operands.add(typedOf(array))
+                operands.add(body.typedOf(array))
             }
             return TForNever(f.loc, operands)
         }
-        val loopBody = typedOf(f.body)
+        val loopBody = body.typedOf(f.body)
         if (iter is RangeExpr) {
             val s = iter.step
-            val step: TExpr? = if (s == null) null else typedOf(s)
-            return TForRange(f.loc, sym, typedRange(iter), step, loopBody)
+            val step: TExpr? = if (s == null) null else body.typedOf(s)
+            return TForRange(f.loc, sym, body.exprs.typedRange(iter), step, loopBody)
         }
         val size = iteration.size
-        if (size != null) return TForList(f.loc, sym, typedOf(iter), size, iteration.get!!, iteration.owner, loopBody)
-        return TForArray(f.loc, sym, typedOf(array), indices, loopBody)
+        if (size != null) return TForList(f.loc, sym, body.typedOf(iter), size, iteration.get!!, iteration.owner, loopBody)
+        return TForArray(f.loc, sym, body.typedOf(array), indices, loopBody)
     }
 
     // --- Destructuring ---
@@ -403,8 +404,8 @@ class StmtChecker(val body: BodyChecker) {
         } else {
             checkBlock(lam.body, expRet, true, false)
         }
-        lam.body.type = bodyRet
-        lam.mutates = true
+        notes.of(lam.body).type = bodyRet
+        notes.of(lam).mutates = true
 
         var finalRet = tc.errorT
         if (expRet != null) {
@@ -415,7 +416,7 @@ class StmtChecker(val body: BodyChecker) {
                     // goes out on the error channel
                 } else if ((checker.relations.boxes(bodyRet, expRet) || checker.relations.adapts(bodyRet, expRet)) && last != null) {
                     body.require(last, expRet)
-                    lam.body.type = last.type  // computed from the value before the conversion
+                    notes.of(lam.body).type = notes.of(last).type  // computed from the value before the conversion
                 } else if (!checker.relations.assignable(bodyRet, expRet)) {
                     val errLoc = if (!lam.body.stmts.isEmpty() && lam.body.stmts.last() is ExprStmt)
                                      startOf((lam.body.stmts.last() as ExprStmt).expr)
@@ -454,5 +455,44 @@ class StmtChecker(val body: BodyChecker) {
             errors = tc.erasedUnion(checker.prog.errorClass!!, inferred.own, inferred.ownParams)
         }
         return tc.funcType(paramTypes, finalRet, errors)
+    }
+
+    // ---- Typed nodes ----
+
+    internal fun typedReturn(e: ReturnExpr): TExpr {
+        val v = e.value
+        if (v != null && notes.of(v).isErrorReturn) return TErrorReturn(e.loc, notes.of(e).type, body.typedOf(v), notes.of(e).mutates)
+        val value: TExpr? = if (v == null) null else body.typedOf(v)
+        return TReturn(e.loc, notes.of(e).type, value, notes.of(e).mutates)
+    }
+
+    internal fun typedBlock(b: BlockExpr): TBlock {
+        val stmts = ArrayList<TStmt>()
+        for (s in b.stmts) stmts.add(typedStmt(s))
+        return TBlock(b.loc, notes.of(b).type, stmts, notes.of(b).mutates)
+    }
+
+    internal fun typedStmt(s: Stmt): TStmt {
+        if (s is ExprStmt) {
+            if (notes.of(s.expr).isErrorReturn) return TErrorStmt(body.typedOf(s.expr))
+            return TExprStmt(body.typedOf(s.expr))
+        }
+        if (s is VarDeclStmt)
+            return if (s.isRef) TRefVar(s.loc, s.sym!!, body.typedOf(s.init)) else TVarDecl(s.loc, s.sym!!, body.typedOf(s.init))
+        if (s is WhileStmt) return TWhile(s.loc, body.typedOf(s.cond), body.typedOf(s.body))
+        if (s is AssignStmt) return s.node!!
+        if (s is DestructureStmt) return TDestructure(s.loc, body.typedOf(s.init), s.names)
+        return (s as ForStmt).node!!
+    }
+
+    internal fun typedLambda(e: LambdaExpr): TLambda {
+        val stmts = e.body.stmts
+        var errorLast = false
+        if (!stmts.isEmpty()) {
+            val last = stmts.last()
+            errorLast = last is ExprStmt && notes.of(last.expr).isErrorReturn
+        }
+        val body: TExpr = if (errorLast || irTypeOf((notes.of(e).type as FuncType).ret).isVoid()) typedBlock(e.body) else body.typedOf(e.body)
+        return TLambda(e.loc, notes.of(e).type, e.paramSyms, e.captures, body, e.hasReturn, e, notes.of(e).mutates)
     }
 }

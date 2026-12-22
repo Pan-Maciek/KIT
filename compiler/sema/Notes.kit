@@ -1,0 +1,60 @@
+// What the checker finds out about syntax nodes. The tree itself is not written to after parsing.
+
+import kit.collection.*
+import kit.core.*
+
+// About an expression.
+internal class ExprNote {
+    lateinit var type: SemType
+    // The struct the expression gives before it is boxed into `type`.
+    var unboxed: SemType? = null
+    // The type it gives where `type` needs other code to make it (TypeRelations.adapts).
+    var adaptFrom: SemType? = null
+    // Evaluating it may assign a local.
+    var mutates = false
+    // The value of a `return` (or of an expression body) that goes out on the error channel.
+    var isErrorReturn = false
+    // The expression the checker made of this syntax, when it is lowered as that expression.
+    var desugared: Expr? = null
+    // The typed node, without the conversion (`unboxed`, `adaptFrom`) the parent asks of it, once built.
+    var node: TExpr? = null
+}
+
+private val kPageBits = 10
+private val kPageSize = 1.shl(kPageBits)
+
+// Notes by node id: ids are dense within a program, so pages of them are made as they are reached.
+internal class NotePages<T> {
+    private val pages = ArrayList<Array<T?>?>()
+
+    fun get(id: Int): T? {
+        val page = id.shr(kPageBits)
+        if (page >= pages.size()) return null
+        val p = pages[page] ?: return null
+        return p[id.and(kPageSize - 1)]
+    }
+
+    fun set(id: Int, value: T) {
+        val page = id.shr(kPageBits)
+        while (page >= pages.size()) pages.add(null)
+        var p = pages[page]
+        if (p == null) {
+            p = arrayOfNulls<T>(kPageSize)
+            pages[page] = p
+        }
+        p[id.and(kPageSize - 1)] = value
+    }
+}
+
+internal class Notes {
+    private val exprs = NotePages<ExprNote>()
+
+    fun of(e: Expr): ExprNote {
+        val id = e.exprInfo.id
+        val found = exprs.get(id)
+        if (found != null) return found
+        val note = ExprNote()
+        exprs.set(id, note)
+        return note
+    }
+}

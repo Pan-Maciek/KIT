@@ -1,6 +1,8 @@
 // Binary-operator operand type rules.
 
 class BinaryOpTypeRules(val checker: Checker) {
+    private val notes: Notes get() = checker.prog.notes
+    internal lateinit var body: BodyChecker
     private val tc: TypeContext = checker.prog.types
     private val prog: Program = checker.prog
 
@@ -65,8 +67,8 @@ class BinaryOpTypeRules(val checker: Checker) {
             }
             if (!withNull && equals) {
                 val equality = checker.overrides.equalityOf(lb, rb)
-                if (equality != null && checker.building) b.node = TBinary(b.loc, tc.boolT, b.op, typedOf(b.lhs),
-                    typedOf(b.rhs), equality, null, null, b.mutates)
+                if (equality != null && checker.building) notes.of(b).node = TBinary(b.loc, tc.boolT, b.op, body.typedOf(b.lhs),
+                    body.typedOf(b.rhs), equality, null, null, notes.of(b).mutates)
             }
             return tc.boolT
         }

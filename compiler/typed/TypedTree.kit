@@ -450,7 +450,9 @@ internal class TAssign(
     // `target = target.plus(value)`.
     val combine: TExpr?,
     // The temp through which `augCall` or `combine` reads the old value of the target.
-    val oldTemp: TempExpr?
+    val oldTemp: TempExpr?,
+    // The type `augCall` or `combine` reads it as.
+    val oldType: SemType?
 ) : TStmt
 internal class TDestructure(val loc: SourceLoc, val init: TExpr, val names: ArrayList<DestructureName>) : TStmt
 

@@ -67,7 +67,7 @@ Per-construct entry points are in [change recipes](changes.md).
 | `compiler/ir/IrModule.kit` | IR declarations and function bodies |
 | `compiler/lowering/Lower.kit` | `FnLowerer`: lowers function bodies, constructors and initializers through the helpers below |
 | `compiler/typed/TypedTree.kit` | the typed tree that lowering reads ([design](design/typed-tree.md)) |
-| `compiler/typed/TypedBuilder.kit`, `compiler/lowering/LowerTyped.kit` | builds typed nodes from the checked AST (temporary), and lowers them |
+| `compiler/typed/TypedTree.kit`, `compiler/lowering/LowerTyped.kit` | the typed nodes the checker builds, and their lowering |
 | `compiler/lowering/FnEmitter.kit` | per-function instruction emission shared by the helpers |
 | `compiler/lowering/LowerExpr.kit`, `LowerOps.kit` | unary and binary expressions, operator spellings, literal immediates, and equality (`genEqualTo`) |
 | `compiler/lowering/LowerAccess.kit`, `LowerPlaces.kit`, `LowerAssign.kit` | member and index reads, assignable places (including `__kit_cell<T>` boxes for captured mutable locals), assignment |

@@ -9,6 +9,7 @@ class ModuleInfo(val name: String, val restricted: Boolean) {
 
 class Program {
     val types = TypeContext()
+    internal val notes = Notes()
     var bodiesBuilt = false  // see buildBodies
     val file = AstFile()
     // Per source file (indexed by file id): its package and imports.

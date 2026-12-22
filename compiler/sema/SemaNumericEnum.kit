@@ -11,8 +11,8 @@ private class EntryValue(val decl: NumericEntryDecl, val tag: ULong)
 
 // Patterns whose raw value is known at compile time. Other expressions can match at run time, but
 // cannot prove coverage. Checked casts of in-range literals and flag compositions are constant too.
-internal fun numericPattern(e: Expr, c: ClassSym): Long? {
-    val type = e.type
+internal fun numericPattern(notes: Notes, e: Expr, c: ClassSym): Long? {
+    val type = notes.of(e).type
     if (type !is StructType || type.cls !== c) return null
     val mask = c.numeric!!.mask()
     if (e is MemberExpr) return e.numericRef?.tag
@@ -29,11 +29,11 @@ internal fun numericPattern(e: Expr, c: ClassSym): Long? {
         return if (c.numeric!!.backing.isUnsigned()) bits else (bits shl shift) shr shift
     }
     if (e is MemberCallExpr && c.numeric!!.kind == EnumKind.Flags) {
-        val left = numericPattern(e.receiver, c) ?: return null
+        val left = numericPattern(notes, e.receiver, c) ?: return null
         val kind = e.builtinKind()
         if (kind == Builtin.Inv) return left xor mask
         if (kind == Builtin.And || kind == Builtin.Or || kind == Builtin.Xor) {
-            val right = numericPattern(e.args[0], c) ?: return null
+            val right = numericPattern(notes, e.args[0], c) ?: return null
             return if (kind == Builtin.And) left and right else if (kind == Builtin.Or) left or right
                 else left xor right
         }

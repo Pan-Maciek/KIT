@@ -17,6 +17,7 @@ internal fun numericBuiltinName(tc: TypeContext, n: String): Boolean =
 // built-in methods of arrays and primitives.
 
 class MemberCallChecker(val body: BodyChecker) {
+    private val notes: Notes get() = body.checker.prog.notes
     private val checker: Checker = body.checker
     private val prog: Program = body.checker.prog
     private val tc: TypeContext = body.checker.prog.types
@@ -26,7 +27,7 @@ class MemberCallChecker(val body: BodyChecker) {
     private fun checkStructView(m: MemberCallExpr, rt: SemType, base: ArrayType): SemType {
         for (a in m.args) {
             body.checkExpr(a, tc.intT)
-            if (a.mutates) m.mutates = true
+            if (notes.of(a).mutates) notes.of(m).mutates = true
         }
         if (rt.nullable) {
             body.nullableReceiverError(m.nameLoc, rt)
@@ -132,17 +133,17 @@ class MemberCallChecker(val body: BodyChecker) {
             checker.analysis?.memberCall(m, MemberQualified(q))
             // The qualified call is the same expression as m, unlike its arguments.
             val qt = if (handled) body.checkHandledCall(q, expected) else body.checkExpr(q, expected)
-            m.mutates = q.mutates
+            notes.of(m).mutates = notes.of(q).mutates
             return qt
         }
         val classRef = if (m.receiverChecked) null else body.ctors.resolveClassRef(m.receiver)
         if (classRef != null) return body.ctors.checkStaticCall(m, classRef, expected)
-        val rt = if (m.receiverChecked) m.receiver.type else body.checkExpr(m.receiver)
-        m.mutates = m.receiver.mutates
+        val rt = if (m.receiverChecked) notes.of(m.receiver).type else body.checkExpr(m.receiver)
+        notes.of(m).mutates = notes.of(m.receiver).mutates
         val base = tc.nonNull(rt)
         // A method of a struct stored in place may write it through `this`
         // (directly or via a `ref var` alias), so earlier reads must be saved.
-        if (base.kind == SemTypeKind.Struct && body.assign.isMutablePlace(m.receiver)) m.mutates = true
+        if (base.kind == SemTypeKind.Struct && body.assign.isMutablePlace(m.receiver)) notes.of(m).mutates = true
         m.safe = body.names.normalizedSafe(m.safe, base, rt)
         // A safe call's arguments run only when its receiver is not null. Facts
         // established there must not leak, while earlier facts stay valid only
@@ -217,16 +218,16 @@ class MemberCallChecker(val body: BodyChecker) {
                         val target = MemberExpr(m.loc, m.receiver, sym, m.nameLoc, false)
                         target.prop = prop
                         checker.analysis?.member(target, PropertyUse(prop))
-                        target.type = pt
-                        target.mutates = m.receiver.mutates
+                        notes.of(target).type = pt
+                        notes.of(target).mutates = notes.of(m.receiver).mutates
                         val call = body.operators.call(m.nameLoc, target, "invoke", m.args, expected, "a call")
                         m.target = MemberOperator(call)
                         checker.analysis?.memberCall(m, MemberOperator(call))
-                        m.mutates = call.mutates
-                        return call.type
+                        notes.of(m).mutates = notes.of(call).mutates
+                        return notes.of(call).type
                     }
                     if (tc.nonNull(pt).isKind(SemTypeKind.Func)) {
-                        m.mutates = true
+                        notes.of(m).mutates = true
                         if (body.calls.rejectTypeArgs(m.nameLoc, n, m.typeArgs, m.args)) return tc.errorT
                         if (rejectNullableProperty(m.nameLoc, n, pt, m.args)) return tc.errorT
                         m.target = MemberPropClosure(prop, pt)
@@ -248,7 +249,7 @@ class MemberCallChecker(val body: BodyChecker) {
         }
 
         if (base.isKind(SemTypeKind.Func) && !rt.isError() && n == "invoke") {
-            m.mutates = true
+            notes.of(m).mutates = true
             if (body.calls.rejectTypeArgs(m.nameLoc, "invoke", m.typeArgs, m.args)) return tc.errorT
             m.target = MemberClosureInvoke(base)
             checker.analysis?.memberCall(m, MemberClosureInvoke(base))
@@ -267,12 +268,12 @@ class MemberCallChecker(val body: BodyChecker) {
         for (a in m.args) {
             val hint = if (isShift) tc.intT else if (tc.nonNull(rt).isIntegral()) tc.nonNull(rt) else null
             body.checkExpr(a, hint)
-            if (a.mutates) m.mutates = true
+            if (notes.of(a).mutates) notes.of(m).mutates = true
         }
         if (rt.isError()) return tc.errorT
-        for (a in m.args) if (a.type.isError()) return tc.errorT
+        for (a in m.args) if (notes.of(a).type.isError()) return tc.errorT
         if (rt.isNothing()) return tc.nothingT
-        for (a in m.args) if (a.type.isNothing()) return tc.nothingT
+        for (a in m.args) if (notes.of(a).type.isNothing()) return tc.nothingT
         if (rejectNullableReceiver(m, rt)) return tc.errorT
         val pt = tc.nonNull(rt)
         val isCh = pt.isKind(SemTypeKind.Char)
@@ -356,7 +357,7 @@ class MemberCallChecker(val body: BodyChecker) {
         val flagOp = isFlagOp(n)
         for (a in m.args) {
             body.checkExpr(a, if (flagOp) pt else null)
-            if (a.mutates) m.mutates = true
+            if (notes.of(a).mutates) notes.of(m).mutates = true
         }
         if (rejectNullableReceiver(m, rt)) return tc.errorT
         if (flagOp && numeric.kind != EnumKind.Flags) {
@@ -373,8 +374,8 @@ class MemberCallChecker(val body: BodyChecker) {
             return tc.errorT
         }
         if (arity == 1) {
-            if (m.args[0].type.isError() || !body.require(m.args[0], pt)) return tc.errorT
-            if (m.args[0].type.isNothing() && !m.safe) return tc.nothingT
+            if (notes.of(m.args[0]).type.isError() || !body.require(m.args[0], pt)) return tc.errorT
+            if (notes.of(m.args[0]).type.isNothing() && !m.safe) return tc.nothingT
         }
         if (flagOp) {
             m.target = MemberBuiltin(if (n == "and") Builtin.And else if (n == "or") Builtin.Or
@@ -388,4 +389,41 @@ class MemberCallChecker(val body: BodyChecker) {
     // `x?.toLong()` on an `Int?` gives `Long?`.
     private fun primitiveResult(m: MemberCallExpr, t: SemType): SemType =
         body.calls.safeCallResult(m.safe, t, m.nameLoc)
+
+    // ---- Typed nodes ----
+
+    internal fun typedMemberCall(m: MemberCallExpr): TExpr {
+        val t = m.target
+        if (t is MemberOperator) return body.standingFor(m, t.opCall)
+        if (t is MemberQualified) return body.standingFor(m, t.call)
+        if (t is MemberStatic) {
+            // `Foo.of(args)`: a `constructor fun` is a plain function; the type in front of the dot is not a value.
+            if (body.anyNever(m.args)) return body.untilNothing(m, m.args)
+            return TCall(m.loc, notes.of(m).type, t.fn, false, body.typedArgs(m.allArgs()), m.site, notes.of(m).mutates)
+        }
+        if (t is MemberTypeOnly) panic("inline copy must be lowered by the object literal")
+        if (!m.safe) {
+            val operands = body.single(m.receiver)
+            operands.addAll(m.args)
+            if (body.anyNever(operands)) return body.untilNothing(m, operands)
+        } else if (notes.of(m.receiver).type.isNothing()) {
+            return body.untilNothing(m, body.single(m.receiver))
+        } else if (body.anyNever(m.args)) {
+            return TUncalledMember(m.loc, notes.of(m).type, body.typedOf(m.receiver), body.typedArgs(m.args), true, notes.of(m).mutates)
+        }
+        return when (t) {
+            is MemberBuiltin -> if (t.kind == Builtin.StructView)
+                    TStructView(m.loc, notes.of(m).type, body.typedOf(m.receiver), body.typedOf(m.args[0]), notes.of(m).mutates)
+                else TBuiltinMethod(m.loc, notes.of(m).type, body.typedOf(m.receiver), t.kind, body.typedArgs(m.args), m.safe, m.arenaVar,
+                    notes.of(m).mutates)
+            is MemberMethod -> TMethodCall(m.loc, notes.of(m).type, body.typedOf(m.receiver), t.fn, t.dispatchOwner,
+                body.typedArgs(m.allArgs()), m.safe, m.arenaVar, m.site, m.nameLoc, notes.of(m).mutates)
+            is MemberPropClosure -> TClosureMember(m.loc, notes.of(m).type, body.typedOf(m.receiver), t.prop, t.type, body.typedArgs(m.args),
+                m.safe, m.arenaVar, notes.of(m).mutates)
+            is MemberClosureInvoke -> TClosureMember(m.loc, notes.of(m).type, body.typedOf(m.receiver), null, t.type, body.typedArgs(m.args),
+                m.safe, m.arenaVar, notes.of(m).mutates)
+            is MemberStatic, is MemberOperator, is MemberQualified, is MemberTypeOnly, null ->
+                panic("expected a resolved receiver call")
+        }
+    }
 }
