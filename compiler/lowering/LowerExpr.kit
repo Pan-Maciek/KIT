@@ -9,11 +9,11 @@ import kit.core.*
 internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
     private val prog: Program = lowerer.prog
 
-    private fun genOperator(b: TBinary, call: MemberCallExpr, dst: String) {
+    private fun genOperator(b: TBinary, call: TExpr, dst: String) {
         val arg = b.opArg
         if (arg != null) {  // `x in c`: `x` first
             arg.reg = lowerer.typed.lowerLhs(b.lhs, b.rhs)
-            val found = lowerer.lower(call)
+            val found = lowerer.typed.lower(call)
             if (b.op == BinaryOp.NotIn) out.eUnary(irOp(Opcode.Not), out.need(dst, b.type), found)
             else out.eMov(out.need(dst, b.type), found)
             return
@@ -250,15 +250,11 @@ internal class ExprLowering(private val lowerer: FnLowerer, private val out: FnE
         out.switchTo(end)
     }
 
-    // `dst` = the struct or primitive value of `e`, boxed (null if it is absent).
-    internal fun genBox(e: Expr, dst: String) {
+    // `dst` = the struct or primitive value of `e.value`, boxed (null if it is absent).
+    internal fun genBox(e: TBox, dst: String) {
         val boxed = e.type
-        val t = e.unboxed!!
-        e.type = t
-        e.unboxed = null
-        var v = lowerer.lower(e)
-        e.type = boxed
-        e.unboxed = t
+        val t = e.value.type
+        var v = lowerer.typed.lower(e.value)
         if (dst.isEmpty()) return
         var end: IrBlock? = null
         if (t.nullable) {

@@ -65,8 +65,8 @@ Per-construct entry points are in [change recipes](changes.md).
 | `compiler/sema/OverloadReturnCheck.kit` | return shapes shared by overloads |
 | `compiler/lowering/DeclarationMetadata.kit` | module and declaration visibility metadata |
 | `compiler/ir/IrModule.kit` | IR declarations and function bodies |
-| `compiler/lowering/Lower.kit` | `FnLowerer`: dispatches checked AST to the lowering helpers below |
-| `compiler/typed/TypedTree.kit` | the typed tree, for the expression and statement kinds migrated so far ([design](design/typed-tree.md)) |
+| `compiler/lowering/Lower.kit` | `FnLowerer`: lowers function bodies, constructors and initializers through the helpers below |
+| `compiler/typed/TypedTree.kit` | the typed tree that lowering reads ([design](design/typed-tree.md)) |
 | `compiler/lowering/TypedBridge.kit`, `LowerTyped.kit` | builds typed nodes from the checked AST (temporary) and lowers them |
 | `compiler/lowering/FnEmitter.kit` | per-function instruction emission shared by the helpers |
 | `compiler/lowering/LowerExpr.kit`, `LowerOps.kit` | unary and binary expressions, operator spellings, literal immediates, and equality (`genEqualTo`) |

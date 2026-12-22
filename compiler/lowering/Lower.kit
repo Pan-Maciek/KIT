@@ -4,13 +4,6 @@ import kit.collection.*
 
 import kit.core.*
 
-private fun isLateinitRead(e: Expr): Boolean {
-    var p: PropSym? = null
-    if (e is NameExpr) p = e.prop
-    else if (e is MemberExpr) p = e.prop
-    return p != null && (p.isLateinit() || p.isAccessor())
-}
-
 class SuffixCounter(var next: Int)
 
 val kNoResultTrap = "unreachable: no result"
@@ -137,11 +130,11 @@ class FnLowerer {
         for (g in globals) {
             val mark = out.mark()
             out.enterLoc(g.loc)
-            val initE = g.decl!!.init
+            val initE = typedOf(g.decl!!.init)
             if (initE.type.isNothing()) {
-                gen(initE, "")
+                typed.gen(initE, "")
             } else {
-                val v = lower(initE, irTypeOf(g.type!!))
+                val v = typed.lower(initE, irTypeOf(g.type!!))
                 places.emitGlobalInit(g, v)
             }
             out.release(mark)
@@ -220,11 +213,12 @@ class FnLowerer {
         val fn = fnSym!!
         val entry = c.decl.enumEntries[i]
         out.emit(IrConst(name, irOp(Opcode.ConstStr), IrStrImm(entry.name)))
-        if (anyNothing(entry.args)) {
-            genUntilNothing(entry.args)
+        val args = typedArgs(entry.args)
+        if (typed.anyNothing(args)) {
+            typed.genUntilNothing(args)
             return
         }
-        val regs = lowerArgs(entry.args, fn.owner!!.ctor!!)
+        val regs = typed.lowerArgs(args, fn.owner!!.ctor!!)
         for (j in 0..<regs.size()) out.eMov(lookupVar(fn.params[j]), regs[j])
     }
 
@@ -319,13 +313,14 @@ class FnLowerer {
             val decl = fn.decl!!
             if (decl.exprBody) {
                 val mark = out.mark()
+                val body = typedOf(decl.body!!)
                 if (decl.body!!.isErrorReturn) {
-                    errors.emitErrorReturn(decl.body!!)
+                    errors.emitErrorReturn(body)
                 } else if (!out.retIrType.isVoid()) {
-                    val r = lower(decl.body!!, out.retIrType)
+                    val r = typed.lower(body, out.retIrType)
                     out.emitRet(r)
                 } else {
-                    gen(decl.body!!, "")
+                    typed.gen(body, "")
                     out.emitRet("")
                 }
                 out.release(mark)
@@ -407,204 +402,6 @@ class FnLowerer {
             }
         }
         return out.finalize()
-    }
-
-    // --- Expressions ---
-
-    internal fun lower(e: Expr): String {
-        val previous = out.enterLoc(e.loc)
-        val r = lowerHere(e)
-        out.loc = previous
-        return r
-    }
-
-    private fun lowerHere(e: Expr): String {
-        if (!e.type.hasValue()) {
-            gen(e, "")
-            return ""
-        }
-        if (e is NameExpr && e.unboxed == null && e.adaptFrom == null) {
-            val sym = e.sym
-            if (sym != null && !sym.boxed && !sym.isRef) {
-                val r = lookupVar(sym)
-                val nt = irTypeOf(e.type)
-                val st = irTypeOf(sym.type)
-                if (nt == st) return r
-                if (nt == st.nonNull()) return out.asNonNull(r)  // smart cast T? -> T
-                val t = out.temp(nt)
-                out.emitNarrowCast(t, r, e.type)
-                return t
-            }
-        }
-        if (e is ThisExpr && (!e.type.isStruct() || e.type.isRegionRef()) && e.unboxed == null && e.adaptFrom == null) return lookupVar(e.sym!!)
-        if (e is NullLitExpr) return out.nullReg(IrPrim.RefNull)
-        if (e is NotNullExpr && e.adaptFrom == null && isPlainNullableRef(typedOf(e.operand))) {
-            val v = lower(e.operand)
-            return out.asNonNull(v)
-        }
-        val t = out.temp(e.type)
-        gen(e, t)
-        return t
-    }
-
-    internal fun lower(e: Expr, wantIr: IrType): String {
-        val previous = out.enterLoc(e.loc)
-        val r = lowerHere(e, wantIr)
-        out.loc = previous
-        return r
-    }
-
-    private fun lowerHere(e: Expr, wantIr: IrType): String {
-        if (e.type.isKind(SemTypeKind.Null) &&
-            (wantIr is IrRefType || wantIr is IrPtrType || wantIr.isParam() || wantIr.isOptional())) {
-            if (e is NullLitExpr) return out.nullReg(wantIr)
-            val t = out.temp(wantIr)
-            gen(e, t)
-            return t
-        }
-        return out.coerce(lower(e), wantIr)
-    }
-
-    internal fun lowerOperands(es: ArrayList<Expr>, want: ArrayList<IrType>?): ArrayList<String> {
-        val n = es.size()
-        val laterMut = Array<Boolean>(n)
-        var i = n - 1
-        while (i > 0) {
-            laterMut[i - 1] = laterMut[i] || es[i].mutates
-            i--
-        }
-        val regs = ArrayList<String>()
-        for (k in 0..<n) {
-            var r = if (want == null) lower(es[k]) else lower(es[k], want[k])
-            // The hidden arena is never reassigned, and allocations must name the parameter itself.
-            val e = es[k]
-            if (laterMut[k] && out.isVar(r) && !(e is NameExpr && e.sym?.name == kArenaVar)) {
-                val rt = out.regType(r)
-                val t = if (rt != null) out.temp(rt) else out.temp(es[k].type)
-                out.eMov(t, r)
-                r = t
-            }
-            regs.add(r)
-        }
-        return regs
-    }
-
-    internal fun lowerArgs(args: ArrayList<Expr>, fn: FunSym): ArrayList<String> {
-        val want = ArrayList<IrType>()
-        for (i in 0..<args.size()) want.add(irTypeOf(fn.params[i].type))
-        return lowerOperands(args, want)
-    }
-
-    internal fun anyNothing(es: ArrayList<Expr>): Boolean {
-        for (e in es) if (e.type.isNothing()) return true
-        return false
-    }
-
-    internal fun genUntilNothing(es: ArrayList<Expr>) {
-        for (e in es) {
-            gen(e, "")
-            if (e.type.isNothing()) return
-        }
-    }
-
-    internal fun lowerLhs(lhs: Expr, rhs: Expr): String {
-        var a = lower(lhs)
-        if (rhs.mutates && out.isVar(a)) {
-            val t = out.temp(lhs.type)
-            out.eMov(t, a)
-            a = t
-        }
-        return a
-    }
-
-    private fun indexOperands(x: IndexExpr): ArrayList<Expr> {
-        val ops = ArrayList<Expr>()
-        ops.add(x.target)
-        ops.addAll(x.args)
-        return ops
-    }
-
-    internal fun gen(e: Expr, dstIn: String) {
-        val previous = out.enterLoc(e.loc)
-        genHere(e, dstIn)
-        out.loc = previous
-    }
-
-    private fun genHere(e: Expr, dstIn: String) {
-        if (e.unboxed != null) {
-            exprs.genBox(e, dstIn)
-            return
-        }
-        if (e.adaptFrom != null) {
-            adapt.genAdapt(e, dstIn)
-            return
-        }
-        var dst = if (e.type.hasValue()) dstIn else ""
-        if (!dst.isEmpty() && out.isOptionalReg(dst) && !e.type.nullable) {
-            val v = out.temp(e.type)
-            gen(e, v)
-            out.eUnary(irOp(Opcode.OptLift), dst, v)
-            return
-        }
-        if (!dst.isEmpty() && out.isOptionalReg(dst) && e.type.isKind(SemTypeKind.Null)) {
-            if (e !is NullLitExpr) gen(e, out.temp(IrPrim.RefNull))
-            out.emit(IrNullary(dst, irOp(Opcode.OptNone)))
-            return
-        }
-        val d = e.desugared
-        if (d != null) {
-            gen(d, dst)
-            return
-        }
-        // A discarded `lateinit` read still checks.
-        if (dst.isEmpty() && e.type.hasValue() && isLateinitRead(e)) dst = out.temp(e.type)
-        val node = typedOf(e)
-        if (node !is TLegacy) {
-            typed.gen(node, dst)
-            return
-        }
-        when (e) {
-            is IntLitExpr, is DoubleLitExpr, is BoolLitExpr, is CharLitExpr, is StringLitExpr, is NullLitExpr,
-                is NameExpr, is ThisExpr, is UnaryExpr, is BinaryExpr, is ChainExpr, is IsExpr, is IfExpr,
-                is BlockExpr, is BreakExpr, is ContinueExpr, is TempExpr, is IncDecExpr, is NotNullExpr, is ElvisExpr, is WhenExpr, is ThrowExpr,
-                is TryBlockExpr,
-                is LambdaExpr, is ObjectLitExpr, is TryExpr ->
-                panic("expression has a typed node")
-            is TemplateExpr -> panic("template without desugared expression")
-            is InvokeExpr -> closures.genUncalled(e)
-            is CallExpr -> calls.genCall(e, dst)
-            is MemberCallExpr -> {
-                val node = typedOf(e)
-                if (node is TLegacy) access.genMemberCall(e, dst) else typed.gen(node, dst)
-            }
-            is IndexExpr -> {  // `a[i, ...]` on an object
-                val get = e.getCall
-                if (get != null) gen(get, dst)
-                else genUntilNothing(indexOperands(e))
-            }
-            is TypeRefExpr -> {}
-            is MemberExpr -> {
-                val node = typedOf(e)
-                if (node is TLegacy) access.genMember(e, dst) else typed.gen(node, dst)
-            }
-            is TupleExpr -> panic("tuple without desugared expression")
-            is CastExpr -> if (e.type.isNothing()) gen(e.operand, "") else builtins.genCheckedCast(e, dst)
-            is RangeExpr -> {}
-            is ReturnExpr -> errors.emitErrorReturn(e.value!!)
-        }
-    }
-
-    // --- Statements ---
-
-    // `ref var p = place`, the one statement with no typed node.
-    internal fun lowerStmt(s: Stmt) {
-        val mark = out.mark()
-        val previous = out.enterLoc(s.loc)
-        val v = s as VarDeclStmt
-        val a = places.structAddr(typedOf(v.init), false)
-        out.eMov(varReg(v.sym!!), a)
-        out.loc = previous
-        out.release(mark)
     }
 
     // --- Constructors ---

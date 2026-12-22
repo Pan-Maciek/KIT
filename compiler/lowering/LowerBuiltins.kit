@@ -36,7 +36,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
 
     // `ScopedArray<T>(n)`: the bytes are reserved in the arena, zeroed. The verifier wants exactly this `const`,
     // `call`, `ptr.from` sequence.
-    private fun emitArenaArray(c: CallExpr, t: ArrayType, len: String): String {
+    private fun emitArenaArray(c: TBuiltinCall, t: ArrayType, len: String): String {
         val arena = c.arena!!
         val arenaReg = lowerer.lookupVar(arena)
         val reserve = (prog.types.nonNull(arena.type) as ClassType).cls.methodNamed("reserveArray")!!
@@ -54,15 +54,15 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
     }
 
     // `ScopedArray<T>(n) { i -> ... }`: the lambda body runs in place for each index.
-    private fun emitScopedArrayInit(c: CallExpr, t: ArrayType, dst: String) {
+    private fun emitScopedArrayInit(c: TBuiltinCall, t: ArrayType, dst: String) {
         val elem = t.elem
-        val init = c.args[1] as LambdaExpr
-        val arr = emitArenaArray(c, t, lowerer.lower(c.args[0]))
+        val init = c.args[1] as TLambda
+        val arr = emitArenaArray(c, t, lowerer.typed.lower(c.args[0]))
         val len = out.temp(IrPrim.I32)
         out.eUnary(irOp(Opcode.ArrayLen), len, arr)
         val i = out.temp(IrPrim.I32)
         out.countedLoop("arrinit", "arrbody", "arrend", len, i) { idx ->
-            val v = lowerer.objects.lowerInPlace(typedLambda(init), idx, elem)
+            val v = lowerer.objects.lowerInPlace(init, idx, elem)
             if (!v.isEmpty() && out.isOpen()) {
                 out.emit(IrStore(irStorageOp(Opcode.ArrayStore, elem), arr, IrOperand.reg(idx),
                     out.coerce(v, irTypeOf(elem))))
@@ -87,7 +87,8 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
     }
 
     // unsafeFreeze(), toImmutableArray() and toArray() on the array in `r`.
-    internal fun emitArrayMethod(mc: MemberCallExpr, kind: Builtin, r: String, dst: String) {
+    internal fun emitArrayMethod(mc: TBuiltinMethod, r: String, dst: String) {
+        val kind = mc.kind
         // The receiver may be nullable here (`a?.toArray()`); `src` is not.
         val from = mc.receiver.type as ArrayType
         val elem = from.elem
@@ -253,8 +254,8 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
     }
 
     // A relational operator tests the sign of the signed byte returned by compareTo.
-    internal fun comparisonValue(call: MemberCallExpr): String {
-        val result = lowerer.lower(call)
+    internal fun comparisonValue(call: TExpr): String {
+        val result = lowerer.typed.lower(call)
         return emitRaw((call.type as StructType).cls, result)
     }
 
@@ -301,7 +302,8 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
     }
 
     // `and`, `or`, `xor` and `inv()` of flags, computed in 32 or 64 bits and cut to the backing width.
-    private fun emitFlagOp(m: MemberCallExpr, kind: Builtin, c: ClassSym, r: String, dst: String) {
+    private fun emitFlagOp(m: TBuiltinMethod, c: ClassSym, r: String, dst: String) {
+        val kind = m.kind
         val numeric = c.numeric!!
         val wide = if (numeric.width <= 32) prog.types.uintT else prog.types.ulongT
         val a = out.temp(wide)
@@ -312,7 +314,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
             out.eBinaryImm(irOp(Opcode.Xor, arithMod(wide.kind)), result, a, mask)
         } else {
             val other = out.temp(wide)
-            emitIntegerConversion(other, emitRaw(c, lowerer.lower(m.args[0])), numeric.backing.kind, wide)
+            emitIntegerConversion(other, emitRaw(c, lowerer.typed.lower(m.args[0])), numeric.backing.kind, wide)
             out.eBinary(bitwiseOp(kind, wide.kind), result, a, other)
         }
         emitValue(dst, result, wide.kind, c.type)
@@ -359,10 +361,10 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
 
     // `n as T` throws `ArithmeticException` if `n` is not a value of `T`;
     // `n as? T` is null then.
-    internal fun genCheckedCast(e: CastExpr, dst: String) {
+    internal fun genCheckedCast(e: TNumericCast, dst: String) {
         var from = e.operand.type
-        val to = e.targetType!!
-        var r = lowerer.lower(e.operand)
+        val to = e.target
+        var r = lowerer.typed.lower(e.operand)
         if (from is StructType) {  // a numeric enum converts as its `raw`
             r = emitRaw(from.cls, r)
             from = from.cls.numeric!!.backing
@@ -398,11 +400,11 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
         out.switchTo(end)
     }
 
-    internal fun genBuiltinCall(c: CallExpr, bt: CallBuiltin, dst: String) {
-        when (bt.kind) {
+    internal fun genBuiltinCall(c: TBuiltinCall, dst: String) {
+        when (c.kind) {
             Builtin.TruncateWidth -> {
                 val arg = c.args[0]
-                var r = lowerer.lower(arg)
+                var r = lowerer.typed.lower(arg)
                 if (dst.isEmpty()) return
                 var from = arg.type
                 if (from is StructType) {
@@ -418,20 +420,20 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                     out.emit(IrEffect(irOp(Opcode.Print, TypeKind.Ref), IrArgs.of(s)))
                     return
                 }
-                val a = bt.printed ?: c.args[0]
+                val a = c.args[0]
                 val t = a.type
                 if (t.isKind(SemTypeKind.Null)) {
-                    lowerer.gen(a, "")
+                    lowerer.typed.gen(a, "")
                     out.emit(IrEffect(irOp(Opcode.Print, TypeKind.Ref), IrArgs.of(out.nullReg(IrPrim.string(true)))))
                     return
                 }
-                val v = lowerer.lower(a)
+                val v = lowerer.typed.lower(a)
                 val mod = if (t.isPrimitiveKind() && t.kind != SemTypeKind.Char)
                     arithMod(t.kind) else TypeKind.Ref
                 out.emit(IrEffect(irOp(Opcode.Print, mod), IrArgs.of(v)))
             }
             Builtin.NewArray, Builtin.AllocArray -> {
-                val n = lowerer.lower(c.args[0])
+                val n = lowerer.typed.lower(c.args[0])
                 val t = c.type as ArrayType
                 val d = out.need(dst, c.type)
                 if (t.scoped) {
@@ -454,8 +456,8 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                     emitScopedArrayInit(c, array, dst)
                     return
                 }
-                val n = lowerer.lowerLhs(c.args[0], c.args[1])
-                var fnReg = out.asNonNull(lowerer.lower(c.args[1]))
+                val n = lowerer.typed.lowerLhs(c.args[0], c.args[1])
+                var fnReg = out.asNonNull(lowerer.typed.lower(c.args[1]))
                 if (out.isVar(fnReg)) {
                     val ft = out.temp(c.args[1].type)
                     out.eMov(ft, fnReg)
@@ -479,8 +481,8 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                 else out.eMov(dst, arr)
             }
             Builtin.SizeOf, Builtin.AlignOf -> {
-                val cls = bt.layoutStruct!!
-                val v = if (bt.kind == Builtin.SizeOf) cls.structSize else cls.structAlign
+                val cls = c.layoutStruct!!
+                val v = if (c.kind == Builtin.SizeOf) cls.structSize else cls.structAlign
                 if (!dst.isEmpty()) out.eConst(dst, c.type, v.toLong())
             }
             Builtin.DefaultValue -> {
@@ -490,7 +492,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                 val elem = (c.type as ArrayType).elem
                 val want = ArrayList<IrType>()
                 for (i in 0..<c.args.size()) want.add(irTypeOf(elem))
-                val vals = lowerer.lowerOperands(c.args, want)
+                val vals = lowerer.typed.lowerOperands(c.args, want)
                 val lenR = out.temp(IrPrim.I32)
                 out.emit(IrConst(lenR, irOp(Opcode.ConstI32), IrIntImm(c.args.size().toLong())))
                 val arr = out.temp(c.type)
@@ -504,11 +506,11 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                 val a = c.args[0]
                 val t = a.type
                 if (t.isKind(SemTypeKind.Null)) {
-                    lowerer.gen(a, "")
+                    lowerer.typed.gen(a, "")
                     if (!dst.isEmpty()) out.eConst(dst, c.type, 0L)
                     return
                 }
-                val v = lowerer.lower(a)
+                val v = lowerer.typed.lower(a)
                 val d = out.need(dst, c.type)
                 if (t.isParam() || t.kind == SemTypeKind.Struct || t.isNullablePrimitive()) {
                     out.emit(IrCall(d, irOp(Opcode.CallT), IrMemberTarget.anyHashCode(), IrArgs.of(v)).withSite(out.site()))  // as the type defines it
@@ -524,7 +526,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                 } else if (t.isKind(SemTypeKind.Double)) {
                     out.eUnary(irOp(Opcode.Hash, TypeKind.F64), d, v)
                 } else {
-                    val hfn = bt.hashFn
+                    val hfn = c.hashFn
                     if (hfn != null) {
                         val regs = ArrayList<String>()
                         regs.add(v)
@@ -537,11 +539,11 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                             out.eConst(d, c.type, 0L)
                             out.emitJmp(join)
                             out.switchTo(nonNull)
-                            lowerer.calls.emitMethodCall(bt.hashOwner, hfn, d, regs)
+                            lowerer.calls.emitMethodCall(c.hashOwner, hfn, d, regs)
                             out.emitJmp(join)
                             out.switchTo(join)
                         } else {
-                            lowerer.calls.emitMethodCall(bt.hashOwner, hfn, d, regs)
+                            lowerer.calls.emitMethodCall(c.hashOwner, hfn, d, regs)
                         }
                     } else {  // arrays and function values: `Any`'s own
                         out.emit(IrCall(d, irOp(Opcode.CallT), IrMemberTarget.anyHashCode(), IrArgs.of(v)).withSite(out.site()))
@@ -554,8 +556,8 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
 
     // Reduce an Int count modulo the logical width, before converting to
     // the carrier. Correct a negative remainder without negating Int.MIN_VALUE.
-    private fun widthShiftCount(arg: Expr, width: Int): String {
-        val n = lowerer.lower(arg)
+    private fun widthShiftCount(arg: TExpr, width: Int): String {
+        val n = lowerer.typed.lower(arg)
         val count = out.temp(IrPrim.I32)
         if ((width and (width - 1)) == 0) {
             out.eBinaryImm(irOp(Opcode.And, TypeKind.I32), count, n, IrIntImm((width - 1).toLong()))
@@ -570,7 +572,8 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
         return count
     }
 
-    private fun emitWidthShift(m: MemberCallExpr, kind: Builtin, r: String, dst: String, t: WidthType) {
+    private fun emitWidthShift(m: TBuiltinMethod, r: String, dst: String, t: WidthType) {
+        val kind = m.kind
         val op = bitwiseOp(kind, t.kind)
         val arg = m.args[0]
         var src = r
@@ -579,9 +582,9 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
             src = out.temp(opType(t.kind))
             out.eBinaryImm(irOp(Opcode.And, arithMod(t.kind)), src, r, IrIntImm(-1L ushr (64 - t.width)))
         }
-        if (arg is IntLitExpr) {
+        if (arg is TIntLit) {
             val w = t.width.toLong()
-            val n = (arg.signedValue() % w + w) % w
+            val n = (arg.value % w + w) % w
             out.eBinaryImm(op, dst, src, IrIntImm(n))
         } else {
             val n = widthShiftCount(arg, t.width)
@@ -595,10 +598,11 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
         if (kind != Builtin.Shr) out.wrapWidth(dst, t)
     }
 
-    internal fun emitPrimitiveCall(m: MemberCallExpr, kind: Builtin, receiver: String, dst: String) {
+    internal fun emitPrimitiveCall(m: TBuiltinMethod, receiver: String, dst: String) {
+        val kind = m.kind
         var k = m.receiver.type.kind
         if (dst.isEmpty()) {
-            for (a in m.args) lowerer.gen(a, "")
+            for (a in m.args) lowerer.typed.gen(a, "")
             return
         }
         var r = receiver
@@ -606,7 +610,7 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
         if (recv is StructType) {  // a numeric enum: its conversions read `raw`
             if (kind == Builtin.And || kind == Builtin.Or || kind == Builtin.Xor ||
                 kind == Builtin.Inv) {
-                emitFlagOp(m, kind, recv.cls, r, dst)
+                emitFlagOp(m, recv.cls, r, dst)
                 return
             }
             r = emitRaw(recv.cls, r)
@@ -636,19 +640,19 @@ internal class BuiltinLowering(private val lowerer: FnLowerer, private val out: 
                 val shift = kind == Builtin.Shl || kind == Builtin.Shr || kind == Builtin.Ushr
                 val t = m.receiver.type
                 if (shift && t is WidthType) {
-                    emitWidthShift(m, kind, r, dst, t)
+                    emitWidthShift(m, r, dst, t)
                     return
                 }
                 // The shift count is an Int; the op wants its own type.
-                if (shift && k != SemTypeKind.Int && literalImm(arg) == null) {
+                if (shift && k != SemTypeKind.Int && typedImm(arg) == null) {
                     val count = out.temp(opType(k))
-                    val n = lowerer.lower(arg)
+                    val n = lowerer.typed.lower(arg)
                     if (k == SemTypeKind.UInt) emitToUInt(count, n, SemTypeKind.Int)
                     else if (k == SemTypeKind.ULong) emitToULong(count, n, SemTypeKind.Int)
                     else emitToLong(count, n, SemTypeKind.Int)
                     out.eBinary(op, dst, r, count)
                 } else {
-                    lowerer.exprs.emitBinop(op, dst, r, typedOf(arg))
+                    lowerer.exprs.emitBinop(op, dst, r, arg)
                 }
             }
             else -> {}

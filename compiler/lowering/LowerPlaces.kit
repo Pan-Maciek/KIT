@@ -36,8 +36,6 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
     // to a copy (a method must not write a `val`).
     internal fun structAddr(e: TExpr, forCall: Boolean): String {
         if (e.type.isRegionRef()) return lowerer.typed.lower(e)  // the value is the address
-        val d = desugaredOf(e)
-        if (d != null) return structAddr(d, forCall)
         if (e is TTemp) {
             val source = e.temp.source ?: e.temp
             if (source.byRef) return source.reg
@@ -91,19 +89,9 @@ internal class PlaceLowering(private val lowerer: FnLowerer, private val out: Fn
         return refLocal(v, e.type, out.isVar(v))
     }
 
-    // What the checker rewrote `e` to, when `e` is still lowered from the AST: a place is found through it.
-    internal fun desugaredOf(e: TExpr): TExpr? {
-        if (e !is TLegacy) return null
-        val x = e.expr
-        val d = x.desugared
-        return if (d != null && x.unboxed == null && x.adaptFrom == null) typedOf(d) else null
-    }
-
     // The `P?` stored at `e`, if it can be written through (and `forCall` need
     // not keep it): its value, and a byref to the struct inside it.
     internal fun optionalPlace(e: TExpr, forCall: Boolean): OptionalPlace? {
-        val d = desugaredOf(e)
-        if (d != null) return optionalPlace(d, forCall)
         if (e is TLocal) {
             val sym = e.sym
             if (!sym.type.isValueOptional() || sym.isVal) return null

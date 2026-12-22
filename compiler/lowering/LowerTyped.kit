@@ -1,4 +1,4 @@
-// Lowering of the typed tree. `gen` and `lower` mirror those of `FnLowerer` for AST nodes.
+// Lowering of typed expressions and statements: `gen` and `lower`, and the dispatch on the node kind.
 
 import kit.core.*
 import kit.collection.*
@@ -6,16 +6,21 @@ import kit.collection.*
 internal class TypedLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
     // Evaluates `e` into `dstIn`, or for its effects only when `dstIn` is empty.
     fun gen(e: TExpr, dstIn: String) {
-        if (e is TLegacy) {
-            lowerer.gen(e.expr, dstIn)
-            return
-        }
         val previous = out.enterLoc(e.loc)
         genHere(e, dstIn)
         out.loc = previous
     }
 
     private fun genHere(e: TExpr, dstIn: String) {
+        // A conversion takes `dstIn` as it is.
+        if (e is TBox) {
+            lowerer.exprs.genBox(e, dstIn)
+            return
+        }
+        if (e is TAdapt) {
+            lowerer.adapt.genAdapt(e, dstIn)
+            return
+        }
         var dst = if (e.type.hasValue()) dstIn else ""
         if (!dst.isEmpty() && out.isOptionalReg(dst) && !e.type.nullable) {
             val v = out.temp(e.type)
@@ -52,7 +57,9 @@ internal class TypedLowering(private val lowerer: FnLowerer, private val out: Fn
                     if (!dst.isEmpty()) lowerer.places.emitFieldLoad(dst, r, e.prop)
                 }
             }
-            is TOtherMember -> lowerer.access.genOther(e, dst)
+            is TBuiltinMember -> lowerer.access.genMember(e, dst)
+            is TBuiltinMethod, is TClosureMember -> lowerer.access.genAccessCall(e as TMember, dst)
+            is TUncalledMember -> lowerer.access.genSafe(e, dst)
             is TIndex -> lowerer.access.genIndex(e, dst)
             is TStructView -> {
                 val a = lowerer.places.structAddr(e, false)
@@ -93,7 +100,19 @@ internal class TypedLowering(private val lowerer: FnLowerer, private val out: Fn
             is TReturn -> genReturn(e)
             is TBreak -> lowerer.flow.genBreak()
             is TContinue -> lowerer.flow.genContinue()
-            is TLegacy -> {}  // lowered by `gen`
+            is TBox, is TAdapt -> {}  // handled above
+            is TUntilNothing -> genUntilNothing(e.operands)
+            is TUncalledInvoke -> lowerer.closures.genUncalled(e)
+            is TNoValue -> {}
+            is TErrorReturn -> lowerer.errors.emitErrorReturn(e.value)
+            is TNumericCast -> lowerer.builtins.genCheckedCast(e, dst)
+            is TBuiltinCall -> lowerer.builtins.genBuiltinCall(e, dst)
+            is TPackedNew -> lowerer.packed.construct(e, dst)
+            is TArenaNew -> lowerer.calls.constructInArena(e, dst)
+            is TObjectIndex -> {
+                val get = e.getCall
+                if (get != null) gen(get, dst)
+            }
         }
     }
 
@@ -106,7 +125,6 @@ internal class TypedLowering(private val lowerer: FnLowerer, private val out: Fn
 
     // The register that holds the value of `e`: the local itself where it can be used as is.
     fun lower(e: TExpr): String {
-        if (e is TLegacy) return lowerer.lower(e.expr)
         val previous = out.enterLoc(e.loc)
         val r = lowerHere(e)
         out.loc = previous
@@ -137,7 +155,6 @@ internal class TypedLowering(private val lowerer: FnLowerer, private val out: Fn
     }
 
     fun lower(e: TExpr, wantIr: IrType): String {
-        if (e is TLegacy) return lowerer.lower(e.expr, wantIr)
         val previous = out.enterLoc(e.loc)
         val r = lowerHere(e, wantIr)
         out.loc = previous
@@ -186,10 +203,6 @@ internal class TypedLowering(private val lowerer: FnLowerer, private val out: Fn
     }
 
     private fun genStmt(s: TStmt) {
-        if (s is TLegacyStmt) {
-            lowerer.lowerStmt(s.stmt)
-            return
-        }
         val mark = out.mark()
         val previous = out.loc
         when (s) {
@@ -229,7 +242,12 @@ internal class TypedLowering(private val lowerer: FnLowerer, private val out: Fn
                 out.enterLoc(s.loc)
                 genUntilNothing(s.operands)
             }
-            is TErrorStmt, is TLegacyStmt -> {}  // handled by the callers
+            is TRefVar -> {
+                out.enterLoc(s.loc)
+                val a = lowerer.places.structAddr(s.place, false)
+                out.eMov(lowerer.varReg(s.sym), a)
+            }
+            is TErrorStmt -> {}  // handled by the caller
         }
         out.loc = previous
         out.release(mark)
@@ -267,6 +285,11 @@ internal class TypedLowering(private val lowerer: FnLowerer, private val out: Fn
                 lowerer.places.emitFieldLoad(r, tuple, n.prop!!)
             }
         }
+    }
+
+    fun anyNothing(es: ArrayList<TExpr>): Boolean {
+        for (e in es) if (e.type.isNothing()) return true
+        return false
     }
 
     fun genUntilNothing(es: ArrayList<TExpr>) {

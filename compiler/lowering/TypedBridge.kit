@@ -6,8 +6,33 @@ import kit.core.*
 import kit.collection.*
 
 internal fun typedOf(e: Expr): TExpr {
-    // Conversions and desugarings are still applied by the AST path.
-    if (e.unboxed != null || e.adaptFrom != null || e.desugared != null) return TLegacy(e)
+    // The checker leaves conversions on the expression they apply to: boxing outermost. The expression is typed as
+    // what it was before the conversion.
+    val unboxed = e.unboxed
+    if (unboxed != null) {
+        val boxed = e.type
+        e.type = unboxed
+        e.unboxed = null
+        val value = typedOf(e)
+        e.type = boxed
+        e.unboxed = unboxed
+        return TBox(e.loc, boxed, value)
+    }
+    val from = e.adaptFrom
+    if (from != null) {
+        val to = e.type
+        e.type = from
+        e.adaptFrom = null
+        val value = typedOf(e)
+        e.type = to
+        e.adaptFrom = from
+        return TAdapt(e.loc, to, value)
+    }
+    val d = e.desugared
+    if (d != null) {
+        d.mutates = e.mutates  // operands are what `e` says they are
+        return typedOf(d)
+    }
     return when (e) {
         is IntLitExpr -> TIntLit(e.loc, e.type, e.signedValue())
         is DoubleLitExpr -> TDoubleLit(e.loc, e.type, e.value)
@@ -22,20 +47,19 @@ internal fun typedOf(e: Expr): TExpr {
         is ThisExpr -> TThis(e.loc, e.type, e.sym!!)
         is UnaryExpr -> TUnary(e.loc, e.type, e.op, typedOf(e.operand), e.mutates)
         is BinaryExpr -> typedBinary(e)
-        is ChainExpr -> TChain(e.loc, e.type, typedArgs(e.operands), e.ops, e.calls, e.mutates)
+        is ChainExpr -> TChain(e.loc, e.type, typedArgs(e.operands), e.ops, typedLinks(e.calls), e.mutates)
         is IsExpr -> TIs(e.loc, e.type, typedOf(e.operand), e.targetType!!, e.negated, e.mutates)
-        is CastExpr -> if (e.numeric) TLegacy(e)
+        is CastExpr -> if (e.type.isNothing()) untilNothing(e, single(e.operand))
+            else if (e.numeric) TNumericCast(e.loc, e.type, typedOf(e.operand), e.targetType!!, e.safe, e.mutates)
             else TCast(e.loc, e.type, typedOf(e.operand), e.targetType!!, e.safe, e.mutates)
         is IfExpr -> typedIf(e)
         is BlockExpr -> typedBlock(e)
         is ReturnExpr -> typedReturn(e)
         is BreakExpr -> TBreak(e.loc, e.type)
         is ContinueExpr -> TContinue(e.loc, e.type)
-        is IndexExpr -> typedIndex(e)
         is NotNullExpr -> TNotNull(e.loc, e.type, typedOf(e.operand), e.mutates)
         is ElvisExpr -> TElvis(e.loc, e.type, typedOf(e.lhs), typedOf(e.rhs), e.mutates)
         is IncDecExpr -> TIncDec(e.loc, e.type, typedOf(e.target), e.increment, e.prefix, e.mutates)
-        is TempExpr -> TTemp(e.loc, e.type, e)
         is LambdaExpr -> typedLambda(e)
         is ObjectLitExpr -> typedLit(e, e.inlineArgs)
         is TryExpr -> {
@@ -49,10 +73,29 @@ internal fun typedOf(e: Expr): TExpr {
         is InvokeExpr -> {
             var plain = !e.target.type.isNothing()
             for (a in e.args) if (a.type.isNothing()) plain = false
-            if (plain) TInvoke(e.loc, e.type, typedOf(e.target), typedArgs(e.args), e.mutates) else TLegacy(e)
+            if (plain) TInvoke(e.loc, e.type, typedOf(e.target), typedArgs(e.args), e.mutates)
+            else TUncalledInvoke(e.loc, e.type, typedOf(e.target), typedArgs(e.args), e.mutates)
         }
-        else -> TLegacy(e)
+        is IndexExpr -> typedIndex(e)
+        is TempExpr -> TTemp(e.loc, e.type, e)
+        is RangeExpr, is TypeRefExpr -> TNoValue(e.loc, e.type)
+        is TemplateExpr -> panic("template without desugared expression")
+        is TupleExpr -> panic("tuple without desugared expression")
     }
+}
+
+private fun single(e: Expr): ArrayList<Expr> {
+    val out = ArrayList<Expr>()
+    out.add(e)
+    return out
+}
+
+private fun untilNothing(e: Expr, operands: ArrayList<Expr>): TExpr =
+    TUntilNothing(e.loc, e.type, typedArgs(operands), e.mutates)
+
+private fun anyNever(es: ArrayList<Expr>): Boolean {
+    for (e in es) if (e.type.isNothing()) return true
+    return false
 }
 
 private fun typedName(e: NameExpr): TExpr {
@@ -66,22 +109,48 @@ private fun typedName(e: NameExpr): TExpr {
 }
 
 private fun typedCall(c: CallExpr): TExpr {
-    var t = c.target!!
-    if (t is CallLocalClosure || t is CallPropClosure || t is CallGlobalClosure) {
-        for (a in c.args) if (a.type.isNothing()) return TLegacy(c)
-        return TClosureCall(c.loc, c.type, t, typedArgs(c.args), c.mutates)
+    val t = c.target!!
+    if (t is CallOperator) return typedOf(t.opCall)
+    if (anyNever(c.args)) return untilNothing(c, c.args)
+    return when (t) {
+        is CallOperator -> panic("lowered above")
+        is CallLocalClosure, is CallPropClosure, is CallGlobalClosure ->
+            TClosureCall(c.loc, c.type, t, typedArgs(c.args), c.mutates)
+        is CallBuiltin -> typedBuiltinCall(c, t)
+        is CallDirect -> typedDirectCall(c, t)
     }
-    if (t !is CallDirect) return TLegacy(c)
-    if (c.packedArgFields != null || c.arena != null || !isPlainCall(t.fn, c.args)) return TLegacy(c)
-    return TCall(c.loc, c.type, t.fn, t.implicitThis, typedArgs(c.allArgs()), c.mutates)
 }
 
-// Whether a call of `fn` needs nothing from the AST of its arguments: none of them never returns, and it is not a
-// two-parameter constructor, which may be inlined from them (CallLowering.forwardedLiteral).
-private fun isPlainCall(fn: FunSym, args: ArrayList<Expr>): Boolean {
-    if (fn.isConstructorFun && fn.params.size() == 2) return false
-    for (a in args) if (a.type.isNothing()) return false
-    return true
+private fun typedDirectCall(c: CallExpr, t: CallDirect): TExpr {
+    val fn = t.fn
+    val packed = c.packedArgFields
+    if (packed != null) {
+        val cls = fn.owner!!
+        val fields = ArrayList<TPackedArg>()
+        for (i in 0..<packed.size()) {
+            val param = cls.decl.params[packed[i]]
+            val arg = if (i < c.args.size()) c.args[i] else param.defaultValue!!
+            fields.add(TPackedArg(cls.propNamed(param.name)!!, typedOf(arg)))
+        }
+        return TPackedNew(c.loc, c.type, cls, fields, c.mutates)
+    }
+    val arena = c.arena
+    if (arena != null) return TArenaNew(c.loc, c.type, fn, typedArgs(c.allArgs()), arena, c.mutates)
+    return TCall(c.loc, c.type, fn, t.implicitThis, typedArgs(c.allArgs()), c.mutates)
+}
+
+private fun typedBuiltinCall(c: CallExpr, t: CallBuiltin): TExpr {
+    val args = ArrayList<TExpr>()
+    val arrayType = c.type as? ArrayType
+    if (t.kind == Builtin.Println) {
+        if (!c.args.isEmpty()) args.add(typedOf(t.printed ?: c.args[0]))
+    } else if (t.kind == Builtin.ArrayInit && arrayType != null && arrayType.scoped) {
+        args.add(typedOf(c.args[0]))
+        args.add(typedLambda(c.args[1] as LambdaExpr))  // its body runs in place
+    } else {
+        for (a in c.args) args.add(typedOf(a))
+    }
+    return TBuiltinCall(c.loc, c.type, t.kind, args, t.layoutStruct, t.hashFn, t.hashOwner, c.arena, c.mutates)
 }
 
 internal fun typedArgs(args: ArrayList<Expr>): ArrayList<TExpr> {
@@ -95,45 +164,90 @@ private fun typedMember(m: MemberExpr): TExpr {
     if (numeric != null) return TNumericEntry(m.loc, m.type, numeric)
     val entry = m.enumRef
     if (entry != null) return TEnumEntry(m.loc, m.type, entry)
-    val prop = m.prop
-    if (!m.safe && m.type.isNothing()) return TLegacy(m)
-    if (prop == null || m.builtin != Builtin.None || m.type.isNothing())
-        return TOtherMember(m.loc, m.type, typedOf(m.receiver), m.safe, m, m.mutates)
-    return TFieldRead(m.loc, m.type, typedOf(m.receiver), prop, m.safe, m.mutates)
+    if (m.type.isNothing()) return untilNothing(m, single(m.receiver))
+    if (m.builtin != Builtin.None)
+        return TBuiltinMember(m.loc, m.type, typedOf(m.receiver), m.builtin, m.safe, m.mutates)
+    return TFieldRead(m.loc, m.type, typedOf(m.receiver), m.prop!!, m.safe, m.mutates)
 }
 
 private fun typedMemberCall(m: MemberCallExpr): TExpr {
     val t = m.target
+    if (t is MemberOperator) return typedOf(t.opCall)
+    if (t is MemberQualified) return typedOf(t.call)
     if (t is MemberStatic) {
-        if (!isPlainCall(t.fn, m.args)) return TLegacy(m)
+        // `Foo.of(args)`: a `constructor fun` is a plain function; the type in front of the dot is not a value.
+        if (anyNever(m.args)) return untilNothing(m, m.args)
         return TCall(m.loc, m.type, t.fn, false, typedArgs(m.allArgs()), m.mutates)
     }
-    if (t is MemberOperator || t is MemberQualified || t is MemberTypeOnly || (t == null && !m.safe))
-        return TLegacy(m)
-    if (t is MemberBuiltin && t.kind == Builtin.StructView) {
-        for (a in m.args) if (a.type.isNothing()) return TLegacy(m)
-        return TStructView(m.loc, m.type, typedOf(m.receiver), typedOf(m.args[0]), m.mutates)
+    if (t is MemberTypeOnly) panic("inline copy must be lowered by the object literal")
+    if (!m.safe) {
+        val operands = single(m.receiver)
+        operands.addAll(m.args)
+        if (anyNever(operands)) return untilNothing(m, operands)
+    } else if (m.receiver.type.isNothing()) {
+        return untilNothing(m, single(m.receiver))
+    } else if (anyNever(m.args)) {
+        return TUncalledMember(m.loc, m.type, typedOf(m.receiver), typedArgs(m.args), true, m.mutates)
     }
-    var plain = t is MemberMethod && m.arenaVar == null && !m.receiver.type.isNothing()
-    for (a in m.args) if (a.type.isNothing()) plain = false
-    if (t is MemberMethod && plain)
-        return TMethodCall(m.loc, m.type, typedOf(m.receiver), t.fn, t.dispatchOwner, typedArgs(m.allArgs()), m.safe,
-            m.mutates)
-    // A safe access has to be a member node, which `?.` chains are made of.
-    if (!m.safe) return TLegacy(m)
-    return TOtherMember(m.loc, m.type, typedOf(m.receiver), true, m, m.mutates)
+    return when (t) {
+        is MemberBuiltin -> if (t.kind == Builtin.StructView)
+                TStructView(m.loc, m.type, typedOf(m.receiver), typedOf(m.args[0]), m.mutates)
+            else TBuiltinMethod(m.loc, m.type, typedOf(m.receiver), t.kind, typedArgs(m.args), m.safe, m.arenaVar,
+                m.mutates)
+        is MemberMethod -> TMethodCall(m.loc, m.type, typedOf(m.receiver), t.fn, t.dispatchOwner,
+            typedArgs(m.allArgs()), m.safe, m.arenaVar, m.mutates)
+        is MemberPropClosure -> TClosureMember(m.loc, m.type, typedOf(m.receiver), t.prop, t.type, typedArgs(m.args),
+            m.safe, m.arenaVar, m.mutates)
+        is MemberClosureInvoke -> TClosureMember(m.loc, m.type, typedOf(m.receiver), null, t.type, typedArgs(m.args),
+            m.safe, m.arenaVar, m.mutates)
+        is MemberStatic, is MemberOperator, is MemberQualified, is MemberTypeOnly, null ->
+            panic("expected a resolved receiver call")
+    }
 }
 
+// `obj[i, ...]`: an array element, or the `get` of an object. A compound assignment to one also stores.
 private fun typedIndex(x: IndexExpr): TExpr {
-    if (x.getCall != null || x.setCall != null || x.target.type !is ArrayType) return TLegacy(x)
+    val get = x.getCall
+    val set = x.setCall
+    val receiverTemp = x.receiverTemp
+    if (receiverTemp != null) {
+        val getCall: TExpr? = if (get == null) null else typedOf(get)
+        val setCall: TExpr? = if (set == null) null else typedOf(set)
+        return TObjectIndex(x.loc, x.type, typedOf(x.target), receiverTemp, typedArgs(x.args), x.indexTemps,
+            x.valueTemp, getCall, setCall, x.mutates)
+    }
+    if (get != null) return typedOf(get)
+    // (A plain `a[i] = v` through `set` is not read as a value.)
+    if (set != null) return TNoValue(x.loc, x.type)
+    if (x.target.type !is ArrayType) {
+        val operands = single(x.target)
+        operands.addAll(x.args)
+        return untilNothing(x, operands)
+    }
     return TIndex(x.loc, x.type, typedOf(x.target), typedOf(x.args[0]), x.mutates)
+}
+
+private fun typedLinks(calls: ArrayList<MemberCallExpr?>): ArrayList<TLink?> {
+    val out = ArrayList<TLink?>()
+    for (c in calls) {
+        val link: TLink? = if (c == null) null
+            else TLink(typedOf(c), c.receiver as TempExpr, c.args[0] as TempExpr)
+        out.add(link)
+    }
+    return out
 }
 
 private fun typedBinary(b: BinaryExpr): TExpr {
     val r = b.rhs
     if (r is RangeExpr && b.opCall == null)
         return TInRange(b.loc, b.type, typedOf(b.lhs), typedRange(r), b.op == BinaryOp.NotIn, b.mutates)
-    return TBinary(b.loc, b.type, b.op, typedOf(b.lhs), typedOf(b.rhs), b.equality, b.opCall, b.opArg, b.mutates)
+    return TBinary(b.loc, b.type, b.op, typedOf(b.lhs), typedOf(b.rhs), b.equality, typedOpt(b.opCall), b.opArg,
+        b.mutates)
+}
+
+private fun typedOpt(e: Expr?): TExpr? {
+    if (e == null) return null
+    return typedOf(e)
 }
 
 internal fun typedRange(r: RangeExpr): TRange =
@@ -147,7 +261,7 @@ private fun typedIf(e: IfExpr): TExpr {
 
 private fun typedReturn(e: ReturnExpr): TExpr {
     val v = e.value
-    if (v != null && v.isErrorReturn) return TLegacy(e)
+    if (v != null && v.isErrorReturn) return TErrorReturn(e.loc, e.type, typedOf(v), e.mutates)
     val value: TExpr? = if (v == null) null else typedOf(v)
     return TReturn(e.loc, e.type, value, e.mutates)
 }
@@ -160,15 +274,23 @@ internal fun typedBlock(b: BlockExpr): TBlock {
 
 private fun typedStmt(s: Stmt): TStmt {
     if (s is ExprStmt) {
-        if (s.expr.isErrorReturn) return TErrorStmt(s.expr)
+        if (s.expr.isErrorReturn) return TErrorStmt(typedOf(s.expr))
         return TExprStmt(typedOf(s.expr))
     }
-    if (s is VarDeclStmt && !s.isRef) return TVarDecl(s.loc, s.sym!!, typedOf(s.init))
+    if (s is VarDeclStmt)
+        return if (s.isRef) TRefVar(s.loc, s.sym!!, typedOf(s.init)) else TVarDecl(s.loc, s.sym!!, typedOf(s.init))
     if (s is WhileStmt) return TWhile(s.loc, typedOf(s.cond), typedOf(s.body))
-    if (s is AssignStmt) return TAssign(s.loc, s.op, typedOf(s.target), typedOf(s.value), s)
+    if (s is AssignStmt) return typedAssign(s)
     if (s is DestructureStmt) return TDestructure(s.loc, typedOf(s.init), s.names)
-    if (s is ForStmt) return typedFor(s)
-    return TLegacyStmt(s)
+    return typedFor(s as ForStmt)
+}
+
+private fun typedAssign(s: AssignStmt): TStmt {
+    var setCall: MemberCallExpr? = null
+    val target = s.target
+    if (s.op == null && s.augCall == null && target is IndexExpr) setCall = target.setCall
+    return TAssign(s.loc, s.op, typedOf(target), typedOf(s.value), typedOpt(s.augCall), typedOpt(setCall),
+        typedOpt(s.combine), s.oldTemp)
 }
 
 private fun typedFor(f: ForStmt): TStmt {
@@ -219,7 +341,7 @@ private fun typedCond(c: WhenCond): TWhenCond {
     if (c.kind == WhenCondKind.In || c.kind == WhenCondKind.NotIn) {
         val negated = c.kind == WhenCondKind.NotIn
         val contains = c.opCall
-        if (contains != null) return TContainsCond(contains, c.opArg!!, negated)
+        if (contains != null) return TContainsCond(typedOf(contains), c.opArg!!, negated)
         return TRangeCond(typedRange(c.expr as RangeExpr), negated)
     }
     return TValueCond(typedOf(c.expr!!), c.equality)
@@ -240,6 +362,23 @@ internal fun typedLambda(e: LambdaExpr): TLambda {
     }
     val body: TExpr = if (errorLast || irTypeOf((e.type as FuncType).ret).isVoid()) typedBlock(e.body) else typedOf(e.body)
     return TLambda(e.loc, e.type, e.paramSyms, e.captures, body, e.hasReturn, e.mutates)
+}
+
+// The object literal that is the whole body of the constructor function `fn`, filling a `SizedInit` inline array
+// with `fn`'s own two parameters, in order, and nothing else; its operands of that array are left to the caller.
+internal fun forwardingLiteral(fn: FunSym): TObjectLit? {
+    val decl = fn.decl ?: return null
+    if (!decl.exprBody) return null
+    val lit = decl.body as? ObjectLitExpr ?: return null
+    if (lit.cls !== fn.owner || lit.inlineKind != InlineInit.SizedInit || lit.inlineField == null) return null
+    if (lit.fields.size() != 1 || !lit.traits.isEmpty() || !lit.defaultProps.isEmpty() ||
+        !lit.defaultInits.isEmpty() || lit.inlineArgs.size() != 2) return null
+    val lenArg = lit.inlineArgs[0] as? NameExpr ?: return null
+    val initArg = lit.inlineArgs[1] as? NameExpr ?: return null
+    if (lenArg.sym !== fn.params[0] || initArg.sym !== fn.params[1]) return null
+    if (lenArg.adaptFrom != null || initArg.adaptFrom != null || lenArg.unboxed != null ||
+        initArg.unboxed != null || fn.params[0].isRef || fn.params[1].isRef) return null
+    return typedLit(lit, ArrayList<Expr>())
 }
 
 // `args` are the operands of the `inline` field: the literal's own, or those a forwarding constructor was called

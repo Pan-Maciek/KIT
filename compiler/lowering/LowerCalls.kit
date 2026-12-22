@@ -102,77 +102,33 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
         emitCall(fn, dst, regs)
     }
 
-    // The checked object literal of a constructor function that forwards its two parameters, in order,
-    // to its `SizedInit` inline array. Same-module callers can allocate and fill it in place.
-    private fun forwardedLiteral(fn: FunSym, callFileId: Int, args: ArrayList<Expr>): ObjectLitExpr? {
+    // The object literal of a constructor function that forwards its two parameters to its `SizedInit` inline
+    // array, when this call of it can allocate and fill the object in place: a same-module caller passing a lambda.
+    private fun inlinedConstruction(fn: FunSym, callFileId: Int, args: ArrayList<TExpr>): TObjectLit? {
         if (!fn.isConstructorFun || fn.isFallible() || fn.params.size() != 2 || args.size() != 2) return null
         val owner = fn.owner ?: return null
         if (fn.ret !== owner.type) return null
         if (owner !== prog.stringClass && prog.moduleOf(callFileId) != prog.moduleOf(fn.fileId)) return null
         val lam = lowerer.objects.inlinableLambda(args[1]) ?: return null
-        val decl = fn.decl ?: return null
-        if (!decl.exprBody) return null
-        val lit = decl.body as? ObjectLitExpr ?: return null
-        if (lit.cls !== owner || lit.inlineKind != InlineInit.SizedInit) return null
-        val field = lit.inlineField ?: return null
-        if (lit.fields.size() != 1 || !lit.traits.isEmpty() || !lit.defaultProps.isEmpty() ||
-            !lit.defaultInits.isEmpty() || lit.inlineArgs.size() != 2) return null
-        val lenArg = lit.inlineArgs[0] as? NameExpr ?: return null
-        val initArg = lit.inlineArgs[1] as? NameExpr ?: return null
-        if (lenArg.sym !== fn.params[0] || initArg.sym !== fn.params[1]) return null
-        if (lenArg.adaptFrom != null || initArg.adaptFrom != null || lenArg.unboxed != null ||
-            initArg.unboxed != null || fn.params[0].isRef || fn.params[1].isRef) return null
-        val fieldType = field.prop?.type as? ArrayType ?: return null
+        val lit = forwardingLiteral(fn) ?: return null
+        val fieldType = lit.inlineProp?.type as? ArrayType ?: return null
         val elem = fieldType.elem
         val tc = prog.types
         if (fn.params[0].type !== tc.intT) return null
         val initType = fn.params[1].type as? FuncType ?: return null
         if (initType.nullable || initType.errors != null || initType.params.size() != 1 ||
             initType.params[0] !== tc.intT || initType.ret !== elem || lam.type !== initType) return null
+        for (a in args) lit.inlineArgs.add(TLitArg(a, false))
         return lit
     }
 
-    // `Foo.of(args)`: a `constructor fun` is a plain function; the type in front of the dot is not a value.
-    internal fun genStaticCall(m: MemberCallExpr, fn: FunSym, dst: String) {
-        if (lowerer.anyNothing(m.args)) {
-            lowerer.genUntilNothing(m.args)
-            return
-        }
-        genPlainCall(fn, m.loc.fileId, m.allArgs(), dst)
-    }
-
-    private fun genPlainCall(fn: FunSym, fileId: Int, args: ArrayList<Expr>, dst: String) {
-        val lit = forwardedLiteral(fn, fileId, args)
+    private fun genPlainCall(fn: FunSym, fileId: Int, args: ArrayList<TExpr>, dst: String) {
+        val lit = inlinedConstruction(fn, fileId, args)
         if (lit != null) {
-            lowerer.objects.genObjectLit(typedLit(lit, args), dst)
+            lowerer.objects.genObjectLit(lit, dst)
             return
         }
-        emitCall(fn, dst, lowerer.lowerArgs(args, fn))
-    }
-
-    internal fun genCall(c: CallExpr, dst: String) {
-        val t = c.target!!
-        if (t is CallOperator) {
-            lowerer.gen(t.opCall, dst)
-            return
-        }
-        if (lowerer.anyNothing(c.args)) {
-            lowerer.genUntilNothing(c.args)
-            return
-        }
-        when (t) {
-            is CallOperator -> {}  // lowered above
-            is CallLocalClosure, is CallPropClosure, is CallGlobalClosure -> {
-                val node = typedOf(c)
-                if (node is TClosureCall) lowerer.closures.genClosureCall(node, dst)
-                else panic("a closure call with a Nothing argument is handled above")
-            }
-            is CallBuiltin -> lowerer.builtins.genBuiltinCall(c, t, dst)
-            is CallDirect -> {
-                val node = typedOf(c)
-                if (node is TCall) genTypedCall(node, dst) else genDirectCall(c, t, dst)
-            }
-        }
+        emitCall(fn, dst, lowerer.typed.lowerArgs(args, fn))
     }
 
     internal fun genTypedCall(c: TCall, dst: String) {
@@ -183,7 +139,7 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
             regs.addAll(lowerer.typed.lowerArgs(c.args, fn))
             emitMethodCall(lowerer.fnSym!!.owner, fn, dst, regs)
         } else {
-            emitCall(fn, dst, lowerer.typed.lowerArgs(c.args, fn))
+            genPlainCall(fn, c.loc.fileId, c.args, dst)
         }
     }
 
@@ -192,7 +148,10 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
             lowerer.access.genSafe(c, dst)
             return
         }
-        emitTypedMethod(c, lowerer.places.lowerReceiver(c.receiver, true), dst)
+        val r = lowerer.places.lowerReceiver(c.receiver, true)
+        val arena = c.arenaVar
+        if (arena != null) lowerer.bindVar(arena, r)
+        emitTypedMethod(c, r, dst)
     }
 
     // The call of `c` on the receiver in `rIn`.
@@ -212,34 +171,14 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
         emitMethodCall(c.dispatchOwner, c.fn, dst, regs)
     }
 
-    // A direct call with no typed node: a packed or arena construction, or a constructor that may be inlined.
-    private fun genDirectCall(c: CallExpr, t: CallDirect, dst: String) {
-        val fn = t.fn
-        if (c.packedArgFields != null) {
-            lowerer.packed.construct(fn.owner!!, c, dst)
-            return
-        }
-        val arena = c.arena
-        if (arena != null) {
-            constructInArena(fn, c.allArgs(), lowerer.lookupVar(arena), arena.type, dst)
-        } else if (t.implicitThis) {
-            val regs = ArrayList<String>()
-            regs.add(lowerer.thisReg())
-            val aRegs = lowerer.lowerArgs(c.allArgs(), fn)
-            regs.addAll(aRegs)
-            emitMethodCall(fnSym!!.owner, fn, dst, regs)
-        } else {
-            genPlainCall(fn, c.loc.fileId, c.allArgs(), dst)
-        }
-    }
-
     // A `scoped class` object in an arena: the bytes are reserved there and every field is stored into them.
     // The verifier wants exactly this `const`, `call`, `ptr.from` sequence.
-    private fun constructInArena(
-        ctor: FunSym, args: ArrayList<Expr>, arena: String, arenaType: SemType, dst: String
-    ) {
+    internal fun constructInArena(e: TArenaNew, dst: String) {
+        val ctor = e.ctor
+        val arena = lowerer.lookupVar(e.arena)
+        val arenaType = e.arena.type
         val c = ctor.owner!!
-        val values = lowerer.lowerArgs(args, ctor)
+        val values = lowerer.typed.lowerArgs(e.args, ctor)
         val params = c.decl.params
         // A link is stored as soon as the object exists, so nothing comes between: convert the value first.
         for (i in 0..<params.size()) {

@@ -8,19 +8,18 @@ internal fun packedByte(c: ClassSym, index: Int): IrMemberRef =
 internal class PackedLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
     private val tc = lowerer.prog.types
 
-    internal fun construct(c: ClassSym, call: CallExpr, dst: String) {
+    internal fun construct(e: TPackedNew, dst: String) {
         // Keep the result separate until all arguments have run: they may
         // themselves read or mutate the destination.
+        val c = e.cls
         val self = out.temp(c.type)
         out.emit(IrNullary(self, irOp(Opcode.Default)))
         val ref = lowerer.places.refLocal(self, c.type, false)
-        val fields = call.packedArgFields!!
-        for (i in 0..<fields.size()) {
-            val param = c.decl.params[fields[i]]
-            val arg = if (i < call.args.size()) call.args[i] else param.defaultValue!!
-            val p = c.propNamed(param.name)!!
+        for (field in e.fields) {
+            val arg = field.value
+            val p = field.prop
             val mark = out.mark()
-            val v = lowerer.lower(arg, irTypeOf(p.type!!))
+            val v = lowerer.typed.lower(arg, irTypeOf(p.type!!))
             if (arg.type.isNothing()) return
             store(ref, p, v)
             out.release(mark)

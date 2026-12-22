@@ -31,19 +31,7 @@ internal fun opTypeName(k: SemTypeKind): String = arithMod(k).text
 
 internal fun opType(k: SemTypeKind): IrType = IrNamed(opTypeName(k), false)
 
-internal fun literalImm(e: Expr): IrImm? = when (e) {
-    is IntLitExpr -> {
-        if (e.type.isKind(SemTypeKind.Double)) IrF64Imm(e.signedValue().toDouble())
-        else if (e.type.isKind(SemTypeKind.ULong)) IrIntImm.unsigned(e.magnitude)
-        else IrIntImm(e.signedValue())
-    }
-    is DoubleLitExpr -> IrF64Imm(e.value)
-    is BoolLitExpr -> IrBoolImm(e.value)
-    is CharLitExpr -> IrIntImm(e.value.toLong())
-    else -> null
-}
-
-// `literalImm` of a typed node.
+// The immediate operand a literal can be.
 internal fun typedImm(e: TExpr): IrImm? {
     if (e is TIntLit) {
         if (e.type.isKind(SemTypeKind.Double)) return IrF64Imm(e.value.toDouble())
@@ -52,5 +40,5 @@ internal fun typedImm(e: TExpr): IrImm? {
     if (e is TDoubleLit) return IrF64Imm(e.value)
     if (e is TBoolLit) return IrBoolImm(e.value)
     if (e is TCharLit) return IrIntImm(e.value.toLong())
-    return if (e is TLegacy) literalImm(e.expr) else null
+    return null
 }

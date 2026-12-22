@@ -25,7 +25,7 @@ private class GlobalLVal(val type: SemType, val global: GlobalSym) : LVal
 private class ElemLVal(val type: SemType, val arr: String, val idx: String, val imm: IrImm?, val inl: Boolean) : LVal
 
 // `obj[i, ...]` through `get`/`set` calls, whose operands are already in their temps.
-private class IndexedLVal(val type: SemType, val index: IndexExpr) : LVal
+private class IndexedLVal(val type: SemType, val index: TObjectIndex) : LVal
 
 // Writes to assignable places.
 internal class AssignLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
@@ -37,8 +37,6 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
     }
 
     private fun evalLVal(target: TExpr, later: TExpr?): LVal {
-        val d = lowerer.places.desugaredOf(target)
-        if (d != null) return evalLVal(d, later)
         val laterMut = later != null && later.mutates()
         if (target is TLocal) {
             val sym = target.sym
@@ -62,15 +60,15 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
             return ElemLVal(target.type, arr, idx, imm, owner != null)
         }
         // `obj[i, ...] op= v`
-        val x = (target as TLegacy).expr as IndexExpr
-        val receiver = x.receiverTemp!!
-        val indexMut = laterMut || x.mutates
-        receiver.byRef = x.target.type.isStruct()
-        receiver.reg = if (receiver.byRef) lowerer.places.structAddr(typedOf(x.target), false)
-                       else stable(lowerer.lower(x.target), x.target.type, indexMut)
+        val x = target as TObjectIndex
+        val receiver = x.receiverTemp
+        val indexMut = laterMut || x.mutates()
+        receiver.byRef = x.receiver.type.isStruct()
+        receiver.reg = if (receiver.byRef) lowerer.places.structAddr(x.receiver, false)
+                       else stable(lowerer.typed.lower(x.receiver), x.receiver.type, indexMut)
         for (k in 0..<x.args.size()) {
             val index = x.args[k]
-            x.indexTemps[k].reg = stable(lowerer.lower(index), index.type, indexMut)
+            x.indexTemps[k].reg = stable(lowerer.typed.lower(index), index.type, indexMut)
         }
         return IndexedLVal(x.type, x)
     }
@@ -86,7 +84,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
                 if (lv.inl) out.emitFieldArrayLoad(dst, lv.arr, lv.idx, lv.imm, lv.type)
                 else out.emitArrayLoad(dst, lv.arr, lv.idx, lv.imm, lv.type)
             }
-            is IndexedLVal -> lowerer.gen(lv.index.getCall!!, dst)
+            is IndexedLVal -> lowerer.typed.gen(lv.index.getCall!!, dst)
         }
     }
 
@@ -109,7 +107,7 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
             }
             is IndexedLVal -> {
                 lv.index.valueTemp!!.reg = v
-                lowerer.gen(lv.index.setCall!!, "")
+                lowerer.typed.gen(lv.index.setCall!!, "")
             }
         }
     }
@@ -157,46 +155,43 @@ internal class AssignLowering(private val lowerer: FnLowerer, private val out: F
     }
 
     // `target.plusAssign(value)`.
-    private fun lowerInPlace(a: TAssign, call: MemberCallExpr) {
-        val old = a.syntax.oldTemp
+    private fun lowerInPlace(a: TAssign, call: TExpr) {
+        val old = a.oldTemp
         if (old != null) {  // the receiver is what `get` returns
             val lv = evalLVal(a.target, a.value)
             val r = out.temp(lv.type)
             loadLVal(lv, r)
             old.reg = r
         }
-        lowerer.gen(call, "")
+        lowerer.typed.gen(call, "")
     }
 
-    private fun lowerCombine(a: TAssign, call: MemberCallExpr) {
+    private fun lowerCombine(a: TAssign, call: TExpr) {
         val lv = evalLVal(a.target, a.value)
         var old = out.temp(lv.type)
         loadLVal(lv, old)
-        val temp = a.syntax.oldTemp!!
+        val temp = a.oldTemp!!
         if (!temp.type.nullable) old = out.asNonNull(old)  // smart-cast
         temp.reg = old
         if (a.value.type.isNothing()) {
             lowerer.typed.gen(a.value, "")
             return
         }
-        storeLVal(lv, lowerer.lower(call, irTypeOf(lv.type)))
+        storeLVal(lv, lowerer.typed.lower(call, irTypeOf(lv.type)))
     }
 
     internal fun lowerAssign(a: TAssign) {
-        val augCall = a.syntax.augCall
+        val augCall = a.augCall
         if (augCall != null) {
             lowerInPlace(a, augCall)
             return
         }
-        val store = a.syntax.target
-        if (a.op == null && store is IndexExpr) {
-            val set = store.setCall
-            if (set != null) {
-                lowerer.gen(set, "")
-                return
-            }
+        val set = a.setCall
+        if (set != null) {
+            lowerer.typed.gen(set, "")
+            return
         }
-        val combine = a.syntax.combine
+        val combine = a.combine
         if (combine != null) {
             lowerCombine(a, combine)
             return

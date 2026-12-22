@@ -135,8 +135,8 @@ internal class ObjectLowering(private val lowerer: FnLowerer, private val out: F
     }
 
     // `a` if it is a lambda written out that can be lowered where it is.
-    internal fun inlinableLambda(a: Expr): LambdaExpr? {
-        if (a !is LambdaExpr || !inlinable(a.hasReturn, a.paramSyms, a.type)) return null
+    internal fun inlinableLambda(a: TExpr): TLambda? {
+        if (a !is TLambda || !inlinable(a.hasReturn, a.params, a.type)) return null
         return a
     }
 

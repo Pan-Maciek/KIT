@@ -1,7 +1,7 @@
 // The typed tree: what an expression means (docs/design/typed-tree.md). Nodes do not change once built.
 //
-// TODO: some expressions and statements have no node yet (`TLegacy`, `TLegacyStmt`), and lowering/TypedBridge.kit builds them from the
-// annotated AST. The checker should build the whole tree itself, after which `TLegacy` and the bridge go away.
+// TODO: lowering/TypedBridge.kit builds the tree from the annotated AST, and the nodes still name temps (`TempExpr`)
+// of it. The checker should build the tree itself, after which the bridge goes away.
 
 import kit.core.*
 import kit.collection.*
@@ -60,18 +60,61 @@ internal class TMethodCall(
     val dispatchOwner: ClassSym,
     val args: ArrayList<TExpr>,
     val safe: Boolean,
+    // The hidden arena local this call binds its receiver to.
+    val arenaVar: VarSym?,
     private val assigns: Boolean
 ) : TMember {
     override fun mutates(): Boolean = assigns
 }
 
-// A built-in member or a call of a function value. Only the receiver is typed: the rest is read from the AST.
-internal class TOtherMember(
+// `receiver.size` and the like: a member the language provides.
+internal class TBuiltinMember(
     val loc: SourceLoc,
     val type: SemType,
     val receiver: TExpr,
+    val builtin: Builtin,
     val safe: Boolean,
-    val syntax: Expr,
+    private val assigns: Boolean
+) : TMember {
+    override fun mutates(): Boolean = assigns
+}
+
+// `receiver.kind(args)`: a method the language provides.
+internal class TBuiltinMethod(
+    val loc: SourceLoc,
+    val type: SemType,
+    val receiver: TExpr,
+    val kind: Builtin,
+    val args: ArrayList<TExpr>,
+    val safe: Boolean,
+    val arenaVar: VarSym?,
+    private val assigns: Boolean
+) : TMember {
+    override fun mutates(): Boolean = assigns
+}
+
+// A call of a function value: of `receiver` itself, or of its property `prop`.
+internal class TClosureMember(
+    val loc: SourceLoc,
+    val type: SemType,
+    val receiver: TExpr,
+    val prop: PropSym?,
+    val closureType: SemType,
+    val args: ArrayList<TExpr>,
+    val safe: Boolean,
+    val arenaVar: VarSym?,
+    private val assigns: Boolean
+) : TMember {
+    override fun mutates(): Boolean = assigns
+}
+
+// `receiver?.m(args)` where an argument never returns: nothing is called.
+internal class TUncalledMember(
+    val loc: SourceLoc,
+    val type: SemType,
+    val receiver: TExpr,
+    val args: ArrayList<TExpr>,
+    val safe: Boolean,
     private val assigns: Boolean
 ) : TMember {
     override fun mutates(): Boolean = assigns
@@ -104,8 +147,8 @@ internal class TUnary(
     override fun mutates(): Boolean = assigns
 }
 
-// A built-in binary operator. `opCall` is the `compareTo` or `contains` whose result it transforms, still an AST
-// node that reads its operands through `TempExpr`s.
+// A built-in binary operator. `opCall` is the `compareTo` or `contains` whose result it transforms; `opArg` is the
+// temp through which `contains` reads the left operand.
 internal class TBinary(
     val loc: SourceLoc,
     val type: SemType,
@@ -113,7 +156,7 @@ internal class TBinary(
     val lhs: TExpr,
     val rhs: TExpr,
     val equality: Equality?,
-    val opCall: MemberCallExpr?,
+    val opCall: TExpr?,
     val opArg: TempExpr?,
     private val assigns: Boolean
 ) : TExpr {
@@ -132,13 +175,13 @@ internal class TInRange(
     override fun mutates(): Boolean = assigns
 }
 
-// `a < b <= c`; `calls[i]` is the `compareTo` of link `i`, if it has one.
+// `a < b <= c`; `links[i]` is the `compareTo` of link `i`, if it has one.
 internal class TChain(
     val loc: SourceLoc,
     val type: SemType,
     val operands: ArrayList<TExpr>,
     val ops: ArrayList<BinaryOp>,
-    val calls: ArrayList<MemberCallExpr?>,
+    val links: ArrayList<TLink?>,
     private val assigns: Boolean
 ) : TExpr {
     override fun mutates(): Boolean = assigns
@@ -149,7 +192,7 @@ internal class TIs(val loc: SourceLoc, val type: SemType, val operand: TExpr, va
     override fun mutates(): Boolean = assigns
 }
 
-// `as` / `as?` by a type test (a checked numeric conversion has no node yet).
+// `as` / `as?` by a type test.
 internal class TCast(
     val loc: SourceLoc,
     val type: SemType,
@@ -311,7 +354,7 @@ internal sealed trait TWhenCond
 // `is T` / `!is T`.
 internal class TIsCond(val target: SemType, val negated: Boolean) : TWhenCond
 // `in x` / `!in x` through `x.contains(subject)`; `call` reads the subject through `subject`.
-internal class TContainsCond(val call: MemberCallExpr, val subject: TempExpr, val negated: Boolean) : TWhenCond
+internal class TContainsCond(val call: TExpr, val subject: TempExpr, val negated: Boolean) : TWhenCond
 internal class TRangeCond(val range: TRange, val negated: Boolean) : TWhenCond
 // A value: compared with the subject as `equality` says, or without a subject, a condition.
 internal class TValueCond(val value: TExpr, val equality: Equality?) : TWhenCond
@@ -377,7 +420,7 @@ internal class TRange(
 internal sealed trait TStmt
 internal class TExprStmt(val expr: TExpr) : TStmt
 // The last value of a lambda that goes out on the error channel.
-internal class TErrorStmt(val value: Expr) : TStmt
+internal class TErrorStmt(val value: TExpr) : TStmt
 internal class TVarDecl(val loc: SourceLoc, val sym: VarSym, val init: TExpr) : TStmt
 internal class TWhile(val loc: SourceLoc, val cond: TExpr, val body: TExpr) : TStmt
 // `target = value`, or `target op= value`. An operator on an object is the calls `syntax` holds.
@@ -386,7 +429,14 @@ internal class TAssign(
     val op: BinaryOp?,
     val target: TExpr,
     val value: TExpr,
-    val syntax: AssignStmt
+    // `target.plusAssign(value)`.
+    val augCall: TExpr?,
+    // `target[i] = value` through `set`.
+    val setCall: TExpr?,
+    // `target = target.plus(value)`.
+    val combine: TExpr?,
+    // The temp through which `augCall` or `combine` reads the old value of the target.
+    val oldTemp: TempExpr?
 ) : TStmt
 internal class TDestructure(val loc: SourceLoc, val init: TExpr, val names: ArrayList<DestructureName>) : TStmt
 
@@ -404,12 +454,134 @@ internal class TForList(
 internal class TForArray(val loc: SourceLoc, val sym: VarSym, val array: TExpr, val indices: Boolean, val body: TExpr) : TStmt
 // A loop that never starts: evaluating what it iterates does not return.
 internal class TForNever(val loc: SourceLoc, val operands: ArrayList<TExpr>) : TStmt
-// A statement with no typed node yet: lowered from the annotated AST.
-internal class TLegacyStmt(val stmt: Stmt) : TStmt
+// `ref var sym = place`.
+internal class TRefVar(val loc: SourceLoc, val sym: VarSym, val place: TExpr) : TStmt
 
-// An expression with no typed node yet: lowered from the annotated AST.
-internal class TLegacy(val expr: Expr) : TExpr {
-    val loc: SourceLoc = expr.loc
-    val type: SemType = expr.type
-    override fun mutates(): Boolean = expr.mutates
+// `value`, a struct or primitive, boxed; null stays null.
+internal class TBox(
+    val loc: SourceLoc,
+    val type: SemType,
+    val value: TExpr
+) : TExpr {
+    override fun mutates(): Boolean = value.mutates()
 }
+
+// `value` converted to `type`, which needs code (TypeRelations.adapts).
+internal class TAdapt(
+    val loc: SourceLoc,
+    val type: SemType,
+    val value: TExpr
+) : TExpr {
+    override fun mutates(): Boolean = value.mutates()
+}
+
+// Operands of something that is never reached: one of them does not return.
+internal class TUntilNothing(
+    val loc: SourceLoc,
+    val type: SemType,
+    val operands: ArrayList<TExpr>,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+// A call of a function value with an operand that never returns.
+internal class TUncalledInvoke(
+    val loc: SourceLoc,
+    val type: SemType,
+    val target: TExpr,
+    val args: ArrayList<TExpr>,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+// Syntax with nothing to evaluate.
+internal class TNoValue(
+    val loc: SourceLoc,
+    val type: SemType
+) : TExpr
+
+// `return value` on the error channel.
+internal class TErrorReturn(
+    val loc: SourceLoc,
+    val type: SemType,
+    val value: TExpr,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+// A checked conversion between integers or numeric enums.
+internal class TNumericCast(
+    val loc: SourceLoc,
+    val type: SemType,
+    val operand: TExpr,
+    val target: SemType,
+    val safe: Boolean,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+// A function the language provides. `println`'s argument is already a String where that takes a conversion.
+internal class TBuiltinCall(
+    val loc: SourceLoc,
+    val type: SemType,
+    val kind: Builtin,
+    val args: ArrayList<TExpr>,
+    // `sizeOf`/`alignOf`
+    val layoutStruct: ClassSym?,
+    // `hashOf`: the argument's `hashCode` and the class it dispatches on
+    val hashFn: FunSym?,
+    val hashOwner: ClassSym?,
+    // A scoped array's arena.
+    val arena: VarSym?,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+// Construction of a packed struct: the fields in the order they are evaluated.
+internal class TPackedNew(
+    val loc: SourceLoc,
+    val type: SemType,
+    val cls: ClassSym,
+    val fields: ArrayList<TPackedArg>,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+// Construction of a `scoped class` object in an arena.
+internal class TArenaNew(
+    val loc: SourceLoc,
+    val type: SemType,
+    val ctor: FunSym,
+    val args: ArrayList<TExpr>,
+    val arena: VarSym,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+// `receiver[args]` through `get`/`set`, as the target of a compound assignment: the calls read the operands from temps.
+internal class TObjectIndex(
+    val loc: SourceLoc,
+    val type: SemType,
+    val receiver: TExpr,
+    val receiverTemp: TempExpr,
+    val args: ArrayList<TExpr>,
+    val indexTemps: ArrayList<TempExpr>,
+    val valueTemp: TempExpr?,
+    val getCall: TExpr?,
+    val setCall: TExpr?,
+    private val assigns: Boolean
+) : TExpr {
+    override fun mutates(): Boolean = assigns
+}
+
+internal class TPackedArg(val prop: PropSym, val value: TExpr)
+
+// A `compareTo` of a comparison chain, whose operands it reads from temps.
+internal class TLink(val call: TExpr, val receiver: TempExpr, val arg: TempExpr)

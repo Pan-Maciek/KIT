@@ -1,4 +1,4 @@
-// The conversions Sema leaves on an expression (`Expr.adaptFrom`): a function
+// The conversions Sema leaves on an expression (`TAdapt`): a function
 // value to one that returns on the error channel or does not, and the set an
 // error parameter's argument is stored as to its one error.
 
@@ -9,14 +9,10 @@ import kit.core.*
 internal class AdaptLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
     private val prog: Program = lowerer.prog
 
-    internal fun genAdapt(e: Expr, dst: String) {
+    internal fun genAdapt(e: TAdapt, dst: String) {
         val to = e.type
-        val from = e.adaptFrom!!
-        e.type = from
-        e.adaptFrom = null
-        var v = lowerer.lower(e)
-        e.type = to
-        e.adaptFrom = from
+        val from = e.value.type
+        var v = lowerer.typed.lower(e.value)
         if (dst.isEmpty()) return
         var end: IrBlock? = null
         if (from.nullable) {

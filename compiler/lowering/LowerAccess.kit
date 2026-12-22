@@ -6,12 +6,7 @@ import kit.collection.*
 
 import kit.core.*
 
-internal fun isSafeAccess(e: TExpr): Boolean {
-    if (e is TFieldRead) return e.safe
-    if (e is TMethodCall) return e.safe
-    if (e is TOtherMember) return e.safe
-    return false
-}
+internal fun isSafeAccess(e: TExpr): Boolean = e is TMember && e.safe
 
 internal fun isPlainNullableRef(e: TExpr): Boolean =
     e.type.nullable && (e.type.isRef() || e.type.isRegionRef()) && !e.type.isKind(SemTypeKind.Null) && !isSafeAccess(e)
@@ -20,8 +15,9 @@ internal fun isPlainNullableRef(e: TExpr): Boolean =
 internal class AccessLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
     private val prog: Program = lowerer.prog
 
-    private fun emitAccess(e: Expr, rIn: String, dst: String) {
-        if (e is MemberExpr) {
+    // The built-in member or function value of `e`, read from the receiver in `rIn`.
+    private fun emitAccess(e: TMember, rIn: String, dst: String) {
+        if (e is TBuiltinMember) {
             if (dst.isEmpty()) return
             when (e.builtin) {
                 Builtin.CharCode -> out.eMov(dst, rIn)
@@ -32,76 +28,39 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
                     out.eUnary(irOp(Opcode.ArrayLen), n, rIn)
                     out.eBinaryImm(irOpInfo("sub.i32"), dst, n, IrIntImm(1L))
                 }
-                else -> lowerer.places.emitFieldLoad(dst, rIn, e.prop!!)
+                else -> panic("expected a built-in member")
             }
             return
         }
-        val mc = e as MemberCallExpr
-        return when (val t = mc.target) {
-            is MemberClosureInvoke -> {
-                val closureType = t.type
-                var fnReg = rIn
-                var argsMut = false
-                for (a in mc.args) if (a.mutates) argsMut = true
-                if (argsMut && out.isVar(fnReg)) {
-                    val tmp = out.temp(closureType)
-                    out.eMov(tmp, fnReg)
-                    fnReg = tmp
-                }
-                lowerer.closures.emitClosureCall(fnReg, closureType, typedArgs(mc.args), dst, mc.safe)
-            }
-            is MemberPropClosure -> {
-                val fnReg = out.temp(t.type)
-                lowerer.places.emitFieldLoad(fnReg, rIn, t.prop)
-                lowerer.closures.emitClosureCall(fnReg, t.type, typedArgs(mc.args), dst, mc.safe)
-            }
-            is MemberBuiltin -> {
-                if (lowerer.builtins.isArrayMethod(t.kind)) {
-                    lowerer.builtins.emitArrayMethod(mc, t.kind, rIn, dst)
-                } else {
-                    lowerer.builtins.emitPrimitiveCall(mc, t.kind, rIn, dst)
-                }
-            }
-            is MemberMethod -> {
-                var r = rIn
-                var argsMut = false
-                for (a in mc.allArgs()) if (a.mutates) argsMut = true
-                if (argsMut && out.isVar(r) && !mc.receiver.type.isStruct()) {
-                    val tmp = out.temp(mc.receiver.type)
-                    out.eMov(tmp, r)
-                    r = tmp
-                }
-                val regs = ArrayList<String>()
-                regs.add(r)
-                val aRegs = lowerer.lowerArgs(mc.allArgs(), t.fn)
-                regs.addAll(aRegs)
-                lowerer.calls.emitMethodCall(t.dispatchOwner, t.fn, dst, regs)
-            }
-            is MemberStatic, is MemberOperator, is MemberQualified, is MemberTypeOnly, null ->
-                panic("expected a resolved receiver call")
+        if (e is TBuiltinMethod) {
+            if (lowerer.builtins.isArrayMethod(e.kind)) lowerer.builtins.emitArrayMethod(e, rIn, dst)
+            else lowerer.builtins.emitPrimitiveCall(e, rIn, dst)
+            return
         }
+        val c = e as TClosureMember
+        val prop = c.prop
+        var fnReg = rIn
+        if (prop != null) {
+            fnReg = out.temp(c.closureType)
+            lowerer.places.emitFieldLoad(fnReg, rIn, prop)
+        } else {
+            var argsMut = false
+            for (a in c.args) if (a.mutates()) argsMut = true
+            if (argsMut && out.isVar(fnReg)) {
+                val tmp = out.temp(c.closureType)
+                out.eMov(tmp, fnReg)
+                fnReg = tmp
+            }
+        }
+        lowerer.closures.emitClosureCall(fnReg, c.closureType, c.args, dst, c.safe)
     }
 
     // Whether the member a safe access reads or calls is itself optional.
     private fun givesOptional(e: TMember): Boolean {
         if (e is TFieldRead) return e.prop.type!!.isValueOptional()
         if (e is TMethodCall) return e.fn.ret!!.isValueOptional()
-        return syntaxGivesOptional((e as TOtherMember).syntax)
-    }
-
-    private fun syntaxGivesOptional(e: Expr): Boolean {
-        if (e is MemberExpr) {
-            val p = e.prop
-            return p != null && p.type!!.isValueOptional()
-        }
-        val mc = e as MemberCallExpr
-        return when (val t = mc.target) {
-            is MemberClosureInvoke -> (t.type as FuncType).ret.isValueOptional()
-            is MemberPropClosure -> (t.type as FuncType).ret.isValueOptional()
-            is MemberMethod -> t.fn.ret!!.isValueOptional()
-            is MemberStatic -> t.fn.ret!!.isValueOptional()
-            is MemberBuiltin, is MemberOperator, is MemberQualified, is MemberTypeOnly, null -> false
-        }
+        if (e is TClosureMember) return (e.closureType as FuncType).ret.isValueOptional()
+        return false
     }
 
     // The receiver `recv` of a safe access, after jumping to `onNull` if it is
@@ -143,12 +102,9 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
     private fun genSafeChain(e: TMember, dst: String, onNull: IrBlock) {
         val r = genSafeReceiver(e.receiver, onNull)
         // Arguments run only on the present branch, even when one never returns.
-        if (e is TOtherMember) {
-            val call = e.syntax as? MemberCallExpr
-            if (call != null && lowerer.anyNothing(call.args)) {
-                lowerer.genUntilNothing(call.args)
-                return
-            }
+        if (e is TUncalledMember) {
+            lowerer.typed.genUntilNothing(e.args)
+            return
         }
         val lift = out.isOptionalReg(dst) && !givesOptional(e)
         val to = if (lift) out.temp(out.regType(dst)!!.nonNull()) else dst
@@ -157,16 +113,9 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
         } else if (e is TMethodCall) {
             lowerer.calls.emitTypedMethod(e, r, to)
         } else {
-            emitAccess((e as TOtherMember).syntax, r, to)
+            emitAccess(e, r, to)
         }
         if (lift) out.eUnary(irOp(Opcode.OptLift), dst, to)
-    }
-
-    // A built-in member or a call of a function value.
-    internal fun genOther(e: TOtherMember, dst: String) {
-        val syntax = e.syntax
-        if (syntax is MemberExpr) genMember(syntax, dst)
-        else genMemberCall(syntax as MemberCallExpr, dst)
     }
 
     internal fun genSafe(e: TMember, dst: String) {
@@ -184,23 +133,9 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
         out.switchTo(end)
     }
 
-    internal fun genMember(m: MemberExpr, dst: String) {
-        val entry = m.numericRef
-        if (entry != null) {
-            if (!dst.isEmpty()) lowerer.builtins.genNumericEntry(entry, dst)
-            return
-        }
-        val eg = m.enumRef
-        if (eg != null) {
-            if (!dst.isEmpty()) lowerer.genEnumRef(eg, dst)
-            return
-        }
-        if (m.type.isNothing()) {
-            lowerer.gen(m.receiver, "")
-            return
-        }
+    internal fun genMember(m: TBuiltinMember, dst: String) {
         if (m.builtin == Builtin.ArraySize || m.builtin == Builtin.ArrayLastIndex) {
-            val owner = lowerer.inlineOwner(typedOf(m.receiver), false)
+            val owner = lowerer.inlineOwner(m.receiver, false)
             if (owner != null) {
                 if (dst.isEmpty()) return
                 if (m.builtin == Builtin.ArraySize) {
@@ -214,47 +149,32 @@ internal class AccessLowering(private val lowerer: FnLowerer, private val out: F
             }
         }
         if (m.safe) {
-            genSafe(typedOf(m) as TMember, dst)
+            genSafe(m, dst)
             return
         }
-        val r = lowerer.places.lowerReceiver(typedOf(m.receiver), false)
+        val r = lowerer.places.lowerReceiver(m.receiver, false)
         emitAccess(m, r, dst)
     }
 
-    private fun genAccessCall(m: MemberCallExpr, dst: String) {
-        val ops = ArrayList<Expr>()
-        ops.add(m.receiver)
-        ops.addAll(m.args)
-        if (!m.safe && lowerer.anyNothing(ops)) {
-            lowerer.genUntilNothing(ops)
-            return
-        }
-        if (m.safe && m.receiver.type.isNothing()) {
-            lowerer.gen(m.receiver, "")
-            return
-        }
+    // A call of a built-in method or of a function value.
+    internal fun genAccessCall(m: TMember, dst: String) {
         if (m.safe) {
-            genSafe(typedOf(m) as TMember, dst)
+            genSafe(m, dst)
             return
         }
-        val t = m.target
-        val r = if (t is MemberBuiltin && !lowerer.builtins.isArrayMethod(t.kind)) {
-            if (m.args.isEmpty()) lowerer.lower(m.receiver) else lowerer.lowerLhs(m.receiver, m.args[0])
-        } else lowerer.places.lowerReceiver(typedOf(m.receiver), true)
-        val arena = m.arenaVar
+        var r = ""
+        var arena: VarSym? = null
+        if (m is TBuiltinMethod) {
+            arena = m.arenaVar
+            r = if (lowerer.builtins.isArrayMethod(m.kind)) lowerer.places.lowerReceiver(m.receiver, true)
+                else if (m.args.isEmpty()) lowerer.typed.lower(m.receiver)
+                else lowerer.typed.lowerLhs(m.receiver, m.args[0])
+        } else {
+            arena = (m as TClosureMember).arenaVar
+            r = lowerer.places.lowerReceiver(m.receiver, true)
+        }
         if (arena != null) lowerer.bindVar(arena, r)
         emitAccess(m, r, dst)
-    }
-
-    internal fun genMemberCall(m: MemberCallExpr, dst: String) {
-        return when (val t = m.target) {
-            is MemberOperator -> lowerer.gen(t.opCall, dst)
-            is MemberQualified -> lowerer.gen(t.call, dst)
-            is MemberStatic -> lowerer.calls.genStaticCall(m, t.fn, dst)
-            is MemberTypeOnly -> panic("inline copy must be lowered by the object literal")
-            // (A struct view with an argument that never returns is left to `genAccessCall`.)
-            is MemberBuiltin, is MemberMethod, is MemberPropClosure, is MemberClosureInvoke, null -> genAccessCall(m, dst)
-        }
     }
 
     internal fun genIndex(x: TIndex, dst: String) {

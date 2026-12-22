@@ -1,8 +1,7 @@
 # Two trees: syntax and typed
 
-**Status:** lowering takes most expressions and statements from typed nodes. Conversions, templates and other
-desugarings, built-in calls and members and a few call forms are still lowered from the AST. The node shapes below
-are illustrative.
+**Status:** lowering reads only typed nodes. They are still built from the checker's annotated AST by a temporary
+bridge. The node shapes below are illustrative.
 
 ## Problem
 
@@ -47,14 +46,13 @@ local, field, global and object reads) or a constructor parameter of one.
 Each step keeps the fixed point and the tests passing.
 
 1. **Bridge (done).** `typedOf(e)` in `compiler/lowering/TypedBridge.kit` builds typed nodes from the annotated
-   AST when lowering asks, and `TLegacy(expr)` stands for anything with no node yet. Lowering moves to the typed
-   tree first; the checker builds it later, and the bridge is deleted.
+   AST when lowering asks. Lowering moves to the typed tree first; the checker builds it later, and the bridge is
+   deleted.
 2. **First slice (done):** literals, names and direct calls, in `compiler/lowering/LowerTyped.kit`. The output is
-   byte-identical to the previous lowering's, and compile time did not change measurably. Lowering is not simpler
-   yet: `TypedLowering` repeats the `gen`/`lower` rules of `FnLowerer` while both exist.
-3. **The other expressions**, then statements and bodies. Still lowered from the AST: templates and other
-   desugarings, built-in calls and members, operator and compound-assignment calls, conversions, and `ref var`.
-   Conversion nodes wait until every kind they can wrap has a typed node.
+   byte-identical to the previous lowering's, and compile time did not change measurably.
+3. **The rest of lowering (done),** with byte-identical output. Lowering enters the bridge only at whole bodies and
+   initializers, and for the literal of an inlined constructor function. The nodes still name the checker's
+   `TempExpr` temps (compound assignment, `compareTo`, `contains`), and `TClosureCall` its `CallTarget`.
 4. **Build the tree in the checker**, then remove the bridge and the annotations. Point the remaining readers of annotations (analysis, queries,
    reachability) at the typed tree or at an explicit syntax-to-typed map.
 

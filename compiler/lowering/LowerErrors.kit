@@ -113,8 +113,8 @@ internal class ErrorLowering(private val lowerer: FnLowerer, private val out: Fn
     }
 
     // `v` leaves the function as its error.
-    internal fun emitErrorReturn(v: Expr) {
-        val r = lowerer.lower(v)
+    internal fun emitErrorReturn(v: TExpr) {
+        val r = lowerer.typed.lower(v)
         out.emitTerm(IrRetErr(out.asNonNull(r)))
     }
 

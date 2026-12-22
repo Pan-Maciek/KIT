@@ -59,13 +59,13 @@ internal class ClosureLowering(private val lowerer: FnLowerer, private val out: 
     }
 
     // A call with a `Nothing` operand, which never dispatches.
-    internal fun genUncalled(e: InvokeExpr) {
+    internal fun genUncalled(e: TUncalledInvoke) {
         if (e.target.type.isNothing()) {
-            lowerer.gen(e.target, "")
+            lowerer.typed.gen(e.target, "")
             return
         }
-        lowerer.lower(e.target)
-        lowerer.genUntilNothing(e.args)
+        lowerer.typed.lower(e.target)
+        lowerer.typed.genUntilNothing(e.args)
     }
 
     // The function in `r`, copied if an argument may assign the local it is.
