@@ -1,7 +1,7 @@
 package jit.x64
 
 /// x86 condition codes in their opcode order.
-enum class Cond { o, no, b, ae, e, ne, be, a, s, ns, p, np, l, ge, le, g }
+enum Cond : UInt4 { o, no, b, ae, e, ne, be, a, s, ns, p, np, l, ge, le, g }
 
 context(asm: Assembler)
 fun jmp(target: Label) {
@@ -17,7 +17,7 @@ fun ret() {
 context(asm: Assembler)
 fun jcc(cond: Cond, target: Label) {
     asm.byte(0x0F)
-    asm.byte(0x80 + cond.ordinal)
+    asm.byte(0x80 + cond.raw.toInt())
     asm.rel32(target)
 }
 
@@ -25,18 +25,18 @@ context(asm: Assembler)
 fun setcc(cond: Cond, dst: Gp8) {
     rex(false, 0, 0, dst.id, byteRegNeedsRex(dst))
     asm.byte(0x0F)
-    asm.byte(0x90 + cond.ordinal)
+    asm.byte(0x90 + cond.raw.toInt())
     modRM(0, dst.id)
 }
 
 context(asm: Assembler)
 fun cmovcc(cond: Cond, dst: Gp64, src: Gp64) {
-    instr(true, 0x0F40 + cond.ordinal, dst.id, src.id)
+    instr(true, 0x0F40 + cond.raw.toInt(), dst.id, src.id)
 }
 
 context(asm: Assembler)
 fun cmovcc(cond: Cond, dst: Gp64, src: Mem) {
-    instr(true, 0x0F40 + cond.ordinal, dst.id, src)
+    instr(true, 0x0F40 + cond.raw.toInt(), dst.id, src)
 }
 
 context(asm: Assembler)
