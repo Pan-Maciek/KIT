@@ -340,7 +340,9 @@ Release build, i7-8700K, CPU time unless said otherwise. "Before" is J3:
 | A small built program | 3.69 MB | 5.01 MB |
 | The `kit` executable | 20.2 MB | 23.1 MB |
 
-Tier 0 code made by the Kit JIT is the slower of the two (up to 4× where nothing tiers up); improving it is next.
+Tier 0 code made by the Kit JIT was the slower of the two (up to 4× where nothing tiers up). It now has a register
+cache, constant division and jump alignment ([registers](kit-jit-frames.md#registers)), which brought the
+no-tier-up times of the built benchmarks above to those of the C++ templates or within 20% of them.
 The executables grew by the JIT segment, of which 0.87 MB is code.
 
 **J5.** Measured, not built. Trait calls executed while checking the compiler (27.3 million at tier 0, C++ JIT, nothing

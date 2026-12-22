@@ -302,7 +302,7 @@ load it from a table next to the code, `mov reg, [rip + n]`, so the code is the 
 ## Who makes tier 0 code
 
 The Kit JIT is `jit/host` over `jit/core` and `jit/asm-x64`
-([how it compiles](../design/kit-jit-frames.md), [the boundary](jit-porting.md#the-kit-jit-so-far)). It is code of
+([how it compiles](../design/kit-jit-frames.md), with its [register cache](../design/kit-jit-frames.md#registers), [the boundary](jit-porting.md#the-kit-jit-so-far)). It is code of
 the Kit runtime, so it comes precompiled:
 
 - **The runtime carries it.** A *JIT segment* is its prelinked image, appended to `kitrt` before any program image
@@ -332,7 +332,7 @@ the Kit runtime, so it comes precompiled:
   type arguments nested 8 deep; deeper instances are compiled on first call.
 - **No relocations.** The table of values comes right before the code, padded to whole pages, and the build links the
   code to it (`JitImpl::link`). Each value is there once. The code bytes are therefore the same in every process.
-  Shared generic blocks read their pool instead.
+  Shared generic blocks read their pool instead. Each block starts at a multiple of 32 bytes (`kCodeAlign`).
 - **Saved values.** Table and pool words are saved as what they count from and how far (`SavedBase`): a MethodTable is
   an offset in the type arena, a literal an offset in the literals, a body its id. Loading a word is an addition.
 - **Bodies are made when first called.** `Vm::body_address(id)` is known without the `FnBody` being there, so code

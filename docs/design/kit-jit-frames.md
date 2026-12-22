@@ -56,8 +56,9 @@ epilogue   task.frame_top = r15; pop r15; ret
 What the runtime relies on, and the Kit JIT must therefore keep:
 
 - **GC.** There are no per-call stack maps. The collector derives each frame's reference map from the
-  register types. Every value is already in its slot in the Kit baseline, and zeroing on entry makes
-  each reference slot valid at every safepoint.
+  register types, and scans every reference slot of a frame. Zeroing on entry makes each of them a
+  good reference; one that is behind the value in a register ([below](#registers)) still is, since each
+  collection updated it.
 - **Unwinding.** A framed activation takes exactly 16 bytes of native stack: the return address and
   the pushed `r15`. The body may not push anything else around a call.
 - **Stack traces and handlers.** `frame.site` holds the number of the instruction before every call and helper that
@@ -104,7 +105,38 @@ for the whole run.
 - Loop header: increment `counters[0].loops`; at the threshold call `Hot` and jump to the address it
   returns (OSR). This works without conversion because both compilers use the same frame and slots.
 
-Kit code has no register cache, so it is slower than C++ tier 0 until it tiers up.
+Both versions have every value that is live at a loop header in its slot there.
+
+## Registers
+
+`r8`–`r11`, `rdi` and `rsi` hold values within a block ([RegCache.kit](../../jit/core/src/RegCache.kit)).
+It is a cache with write-back, as in the C++ templates:
+
+- A defined value stays dirty in its register. It is stored only if something still reads it when the register
+  is taken over, before an instruction that may call, or at the end of the block. The host sends each
+  instruction's last read for this. A dead value is never stored.
+- **May call** is the default: after such an instruction the cache is empty. `keepsCache` lists the
+  instructions whose templates neither call nor touch these registers, and those must read their operands
+  through the cache, not from the slots.
+- A block starts with what its only predecessor left in the registers, if that one was emitted before it. The
+  host sends that predecessor; a loop header and a handler block have none.
+- **What reads slots.** The GC reads references only (above). A fault's message reads operands of the
+  faulting instruction: of the templates that keep the cache only the bounds check has one, and it stores the
+  array and the index before raising. A handler reads anything, so a body with handlers stores every value as
+  it defines it.
+- A reference found not to be null is not tested again while it stays in its register.
+
+## Instructions
+
+- A comparison whose only reader is the `br` after it just sets the flags.
+- Constant operands are immediates. Division and remainder by a constant multiply by a reciprocal or shift
+  ([DivideConstant.kit](../../jit/core/src/DivideConstant.kit)), except by 0, 1, -1 and the smallest value.
+- The prologue zeroes the registers the host names (those read before they are written, and references when
+  the body has a safepoint) and the storage of wide values.
+- Jumps are padded so that none crosses or ends on a 32-byte boundary, and code is aligned to 32 bytes
+  (`Assembler.padsJumps`, the JCC erratum).
+
+Tier 0 of neither compiler carries a value around a loop in a register: the C++ templates do that from tier 2.
 
 ## Exceptions
 
