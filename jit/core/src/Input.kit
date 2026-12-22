@@ -49,7 +49,9 @@ class Layout(
     val dispatchInterface: Int, val dispatchSize: Int, val raiseCast: Int,
     /// What a frame with calls needs: where it records the calling instruction, the threshold of the
     /// call counter, where that is, and the helper to call on reaching it.
-    val framePc: Int, val ctxTierCalls: Int, val countersCalls: Int, val hotHelper: Int
+    val framePc: Int, val ctxTierCalls: Int, val countersCalls: Int, val hotHelper: Int,
+    /// The same two for the counter of loop iterations.
+    val ctxTierLoops: Int, val countersLoops: Int
 )
 
 /// The target of a direct call, by its body id, and the registers it takes.
@@ -82,7 +84,8 @@ class Input(private val bytes: ReadOnlyArray<UByte>) {
     fun layout(): Layout = Layout(
         int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(),
         int(), int(), int(), int(), int(), int(), int(), int(), int(),
-        int(), int(), int(), int(), int()
+        int(), int(), int(), int(), int(),
+        int(), int()
     )
 
     /// What follows a `call` instruction.

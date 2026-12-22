@@ -26,7 +26,7 @@ endfunction()
 set(ENV{KIT_JIT_KIT} "")
 build(${host} ${SOURCE_DIR}/jit/host)
 
-foreach(name leaves calls)
+foreach(name leaves calls loops)
   set(program tests/data/jit/${name}.kit)
   set(image ${WORK_DIR}/${name}.kimg)
   build(${image} ${program})
@@ -56,6 +56,18 @@ foreach(name leaves calls)
   # Kit code counts its calls, so that a hot body moves on to the C++ JIT's higher tiers.
   if(name STREQUAL calls AND NOT log MATCHES "compiled fib with the Kit JIT.*compile fib tier 1")
     message(FATAL_ERROR "fib did not tier up from Kit code:\n${log}")
+  endif()
+  # A hot loop leaves Kit code while it runs.
+  if(name STREQUAL loops AND NOT log MATCHES "compiled sum with the Kit JIT.*osr sum block")
+    message(FATAL_ERROR "sum did not leave Kit code from its loop:\n${log}")
+  endif()
+  # Once per tier at most: code that stays in the old loop asks again at every iteration.
+  if(name STREQUAL loops)
+    string(REGEX MATCHALL "osr sum block" entries "${log}")
+    list(LENGTH entries count)
+    if(count GREATER 3)
+      message(FATAL_ERROR "sum asked for new code ${count} times")
+    endif()
   endif()
 endforeach()
 

@@ -45,7 +45,9 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     val framed = input.int() != 0
     val blockCount = input.int()
     val blocks = ScopedArray<Int>(blockCount) { asm.label().id }
-    using val body = BodyState(blocks, framed, frameSlots, 0, 0, ScopedArray<Int>(16), 0)
+    using val body = BodyState(
+        blocks, framed, frameSlots, 0, 0, ScopedArray<Int>(16), 0, ScopedArray<Int>(12), 0
+    )
 
     val overflow = asm.label()
     val hot = asm.label()
@@ -56,6 +58,8 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     for (block in 0..<blockCount) {
         asm.bind(body.label(block))
         body.block = block
+        val isLoopHeader = input.int() != 0
+        if (isLoopHeader) countLoop(layout)
         val count = input.int()
         for (i in 0..<count) {
             val instr = input.instr()
@@ -79,6 +83,9 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
         raiseFault(layout, body.stubs[at + 1], body.stubs[at + 2], body.stubs[at + 3])
     }
     if (framed) callHot(layout, hot, resume)
+    for (at in 0..<body.loopSize step 3) {
+        emitHotLoop(layout, body.loops[at + 2], Label(body.loops[at]), Label(body.loops[at + 1]))
+    }
     return CompiledBody(id, asm.finish(), asm.relocations())
 }
 

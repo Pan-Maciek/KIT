@@ -1,6 +1,6 @@
 # Frames and calls in the Kit JIT
 
-Status: agreed, being implemented in the stages below. Stage 1 is done. It extends the baseline compiler described in
+Status: agreed, being implemented in the stages below. Stages 1 and 2 are done. It extends the baseline compiler described in
 [jit-porting.md](../internals/jit-porting.md#the-kit-jit-so-far), which before stage 1 compiled only
 bodies that need no frame.
 
@@ -103,8 +103,7 @@ for the whole run.
 - Loop header: increment `counters[0].loops`; at the threshold call `Hot` and jump to the address it
   returns (OSR). This works without conversion because both compilers use the same frame and slots.
 
-Kit code has no register cache, so it will be slower than C++ tier 0 until it tiers up. Stage 2
-should measure that on startup-heavy programs such as the compiler.
+Kit code has no register cache, so it is slower than C++ tier 0 until it tiers up.
 
 ## Exceptions
 

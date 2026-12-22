@@ -70,13 +70,45 @@ internal fun countCall(layout: Layout, hot: Label, resume: Label) {
 context(asm: Assembler)
 internal fun callHot(layout: Layout, hot: Label, resume: Label) {
     asm.bind(hot)
+    callRuntimeHot(layout, -1)  // no block: a call, not a loop
+    jmp(resume)
+}
+
+/// At a loop header: counts an iteration and, once the loop is hot, goes on in the recompiled code
+/// (on-stack replacement). Both have the same frame and every value in its slot.
+context(asm: Assembler, body: BodyState)
+internal fun countLoop(layout: Layout) {
+    val hot = asm.label()
+    val resume = asm.label()
+    runtimeAddress(rax, RelocKind.Counters, 0, 0)
+    mov(ecx, ptr(rax, layout.countersLoops))
+    inc(ecx)
+    mov(ptr(rax, layout.countersLoops), ecx)
+    cmp(ecx, ptr(r12, layout.ctxTierLoops))
+    jcc(Cond.ae, hot)
+    asm.bind(resume)
+    body.hotLoop(hot, resume)
+}
+
+/// The out of line code of a hot loop: asks for the header's address in the newest code, and jumps
+/// there if there is one.
+context(asm: Assembler)
+internal fun emitHotLoop(layout: Layout, block: Int, hot: Label, resume: Label) {
+    asm.bind(hot)
+    callRuntimeHot(layout, block)
+    test(rax, rax)
+    jcc(Cond.e, resume)
+    jmp(rax)
+}
+
+context(asm: Assembler)
+private fun callRuntimeHot(layout: Layout, block: Int) {
     mov(rdi, r12)
     runtimeAddress(rsi, RelocKind.Body, 0, 0)
-    mov(edx, -1)  // no block: a call, not a loop
+    mov(edx, block)
     xor(ecx, ecx)  // from tier 0
     runtimeAddress(r11, RelocKind.Helper, layout.hotHelper, 0)
     call(r11)
-    jmp(resume)
 }
 
 /// A direct call. The arguments go into the callee's window, past this frame's slots.

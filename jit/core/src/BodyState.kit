@@ -11,9 +11,24 @@ scoped class BodyState(
     var block: Int,
     var index: Int,
     var stubs: ScopedArray<Int>,  // fours: label id, raise kind, block, index
-    var stubSize: Int
+    var stubSize: Int,
+    var loops: ScopedArray<Int>,  // threes: hot label id, resume label id, header block
+    var loopSize: Int
 ) {
     fun label(block: Int): Label = Label(blocks[block])
+
+    /// Records that the current block, a loop header, goes to `hot` once it is hot.
+    fun hotLoop(hot: Label, resume: Label) {
+        if (loopSize == loops.size) {
+            val grown = ScopedArray<Int>(loopSize * 2)
+            for (i in 0..<loopSize) grown[i] = loops[i]
+            loops = grown
+        }
+        loops[loopSize] = hot.id
+        loops[loopSize + 1] = resume.id
+        loops[loopSize + 2] = block
+        loopSize += 3
+    }
 
     /// Records that the current instruction raises `kind` at `at`.
     fun raise(kind: Int, at: Label) {

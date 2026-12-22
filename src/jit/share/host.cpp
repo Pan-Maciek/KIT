@@ -136,6 +136,8 @@ void write_layout(Writer& w) {
   w.u32(kOffCtxTierCalls);
   w.u32(static_cast<uint32_t>(offsetof(FnBody::Counters, calls)));
   w.u32(static_cast<uint32_t>(Helper::Hot));
+  w.u32(kOffCtxTierLoops);
+  w.u32(static_cast<uint32_t>(offsetof(FnBody::Counters, loops)));
 }
 
 }  // namespace
@@ -143,9 +145,9 @@ void write_layout(Writer& w) {
 // Appends `b` to a description if the Kit JIT may be given it.
 bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
   const Function& fn = *b.fn;
-  // No loop (nothing counts its iterations yet), wide value, handler, error result or type argument.
+  // No wide value, handler, error result or type argument.
   if (fn.is_extern() || fn.blocks.empty() || fn.fallible || !b.inst.empty() || shares(b)) return false;
-  if (b.has_loops || b.has_wide() || !fn.handlers.empty()) return false;
+  if (b.has_wide() || !fn.handlers.empty()) return false;
   const bool framed = !analyze_body(*this, b, false, false).leaf_no_frame;
   Writer w;
   const uint32_t id = b.id;
@@ -155,7 +157,9 @@ bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
   w.u32(b.frame_slots);
   w.u32(framed);
   w.u32(static_cast<uint32_t>(fn.blocks.size()));
+  const std::vector<uint8_t> is_header = loop_headers(fn);
   for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
+    w.u32(is_header[bi]);
     const std::size_t n = fn.blocks[bi].instrs.size();
     w.u32(static_cast<uint32_t>(n));
     for (std::size_t i = 0; i < n; ++i) {

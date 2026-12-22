@@ -1,0 +1,122 @@
+// Loops in Kit code: counted, and left for the C++ JIT's code while they run once they are hot. Each
+// function is called too rarely to tier up by calls.
+import kit.core.*
+import kit.io.*
+
+fun sum(n: Int): Long {
+    var s = 0L
+    var i = 0
+    while (i < n) {
+        s += (i % 7).toLong() * i.toLong()
+        i++
+    }
+    return s
+}
+
+fun nested(n: Int): Int {
+    var count = 0
+    for (i in 0..<n) {
+        for (j in 0..<i) {
+            if (j % 3 == 0) continue
+            if (j > 100) break
+            count += i xor j
+        }
+    }
+    return count
+}
+
+fun step(x: Int): Int {
+    if (x < 0) return 0
+    return x * 3 + 1
+}
+
+fun calls(n: Int): Int {
+    var x = 1
+    for (i in 0..<n) x = (step(x) + i) % 100003
+    return x
+}
+
+fun series(n: Int): Double {
+    var s = 0.0
+    var d = 1.0
+    var sign = 1.0
+    for (i in 0..<n) {
+        s += sign / d
+        d += 2.0
+        sign = -sign
+    }
+    return s * 4.0
+}
+
+class Node(val value: Int, var next: Node?)
+
+fun makeNode(value: Int, next: Node?): Node {
+    val garbage = Array<Long>(500)
+    garbage[value % 500] = value.toLong()
+    return Node(value + garbage[value % 500].toInt() - value, next)
+}
+
+// Holds references across the collections its loop causes, before and after it leaves for C++ code.
+fun build(n: Int): Long {
+    var head: Node? = null
+    var i = 0
+    while (i < n) {
+        head = makeNode(i, head)
+        i++
+    }
+    var s = 0L
+    var at = head
+    while (at != null) {
+        s += at.value.toLong()
+        at = at.next
+    }
+    return s
+}
+
+fun walk(a: Array<Int>, rounds: Int): Int {
+    var s = 0
+    for (r in 0..<rounds) {
+        for (i in 0..<a.size) {
+            a[i] = a[i] + r
+            s = s xor a[i]
+        }
+    }
+    return s
+}
+
+// The fault comes after the loop has moved to other code.
+fun faultLate(a: Array<Int>, n: Int): Int {
+    var s = 0
+    var i = 0
+    while (i < n) {
+        s += a[i % (a.size + 1)] * 0
+        i += if (i < 20000) 1 else 4
+    }
+    return s
+}
+
+fun divideLate(n: Int): Int {
+    var s = 0
+    for (i in 0..<n) s += 1000000 / (n - 1 - i)
+    return s
+}
+
+private fun faulting(body: () -> Unit) {
+    try {
+        body()
+    } catch (e: Exception) {
+        println("${e.message}\n${e.stackTrace}")
+    }
+}
+
+fun main() {
+    println("${sum(10)} ${sum(3000000)}")
+    println("${nested(30)} ${nested(2000)}")
+    println(calls(100000))
+    println(series(200000))
+    println("${build(100)} ${build(60000)}")
+    println(walk(Array<Int>(100) { i -> i }, 500))
+    faulting { faultLate(arrayOf(1, 2, 3), 100) }
+    faulting { divideLate(50000) }
+    faulting { divideLate(3) }
+}
