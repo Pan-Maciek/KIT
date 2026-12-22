@@ -348,3 +348,29 @@ fun traitsMultipleGenericInstantiations() {
     assertThat(callMultiEq(v, MultiVer(3))).isTrue()
     assertThat(callMultiEq<String>(v, "3")).isTrue()
 }
+
+private trait Defaulted {
+    val flag: Boolean get() = false
+    var count: Int
+        get() = -1
+        set(v) {}
+}
+
+private class DefaultKept : Defaulted
+private class DefaultParam(val flag: Boolean, var count: Int) : Defaulted
+private class DefaultField : Defaulted {
+    val flag: Boolean = true
+    var count: Int = 3
+}
+
+@Test
+fun storedPropertyOverridesTraitDefault() {
+    val kept: Defaulted = DefaultKept()
+    check(!kept.flag && kept.count == -1)
+    val param: Defaulted = DefaultParam(true, 1)
+    param.count = 2
+    check(param.flag && param.count == 2)
+    val field: Defaulted = DefaultField()
+    field.count += 1
+    check(field.flag && field.count == 4)
+}

@@ -427,8 +427,8 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
     }
 
     // What a class that implements traits stores and provides for them: the fields they declare (each class that
-    // implements the trait has its own), and the `get$x` and `set$x` of a trait's abstract property that a stored
-    // property of the class (or its parent) of the same name and type implements.
+    // implements the trait has its own), and the `get$x` and `set$x` of a trait's abstract or default property that a
+    // stored property of the class of the same name and type implements.
     private fun synthesizeTraitMembers(c: ClassSym) {
         val def = c.genericDef
         if (def != null && c !== def) resolveHierarchyOne(def)
@@ -443,9 +443,10 @@ class Inheritance(val checker: Checker, private val instances: InstanceTable) {
         for (t in c.allInterfaces) {
             for (ivs in t.vtable) {
                 val d = ivs.decl.decl
-                if (d == null || !d.isAccessor || !ivs.decl.isAbstract) continue
+                if (d == null || !d.isAccessor) continue
                 if (c.isInstance() && !ivs.decl.ownTypeParams.isEmpty()) continue
-                val imp = findImplementation(c, ivs.decl)
+                // A stored property of the class wins over a default `get()` or `set(v)`.
+                val imp = if (ivs.decl.isAbstract) findImplementation(c, ivs.decl) else declaredSame(c, ivs.decl)
                 if (imp == null || imp.isAbstract) synthesizeAccessor(c, t, ivs.decl)
             }
         }
