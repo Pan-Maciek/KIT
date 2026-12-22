@@ -49,6 +49,7 @@ class FnLowerer {
     private lateinit var exceptions: ExceptionLowering
     internal lateinit var adapt: AdaptLowering
     internal lateinit var objects: ObjectLowering
+    internal lateinit var typed: TypedLowering
 
     constructor fun new(
         prog: Program, fnSym: FunSym?, fnName: String, retIr: IrType, lamBase: String, lamCounter: SuffixCounter,
@@ -69,6 +70,7 @@ class FnLowerer {
         l.exceptions = ExceptionLowering(l, out)
         l.adapt = AdaptLowering(l, out)
         l.objects = ObjectLowering(l, out)
+        l.typed = TypedLowering(l, out)
         return l
     }
 
@@ -552,33 +554,13 @@ class FnLowerer {
         // A discarded `lateinit` read still checks.
         if (dst.isEmpty() && e.type.hasValue() && isLateinitRead(e)) dst = out.temp(e.type)
         when (e) {
-            is IntLitExpr -> if (!dst.isEmpty()) {
-                if (e.type.isKind(SemTypeKind.Double)) out.emit(IrConst(dst, irOp(Opcode.ConstF64), IrF64Imm(e.signedValue().toDouble())))
-                else out.eConst(dst, e.type, e.signedValue())
-            }
-            is DoubleLitExpr -> if (!dst.isEmpty()) out.emit(IrConst(dst, irOp(Opcode.ConstF64), IrF64Imm(e.value)))
-            is BoolLitExpr -> if (!dst.isEmpty()) out.eConst(dst, e.type, if (e.value) 1L else 0L)
-            is CharLitExpr -> if (!dst.isEmpty()) out.eConst(dst, e.type, e.value.toLong())
-            is StringLitExpr -> if (!dst.isEmpty()) out.emit(IrConst(dst, irOp(Opcode.ConstStr), IrStrImm(e.value)))
-            is NullLitExpr -> if (!dst.isEmpty()) out.emit(IrNullary(dst, irOp(Opcode.ConstNull)))
+            is IntLitExpr, is DoubleLitExpr, is BoolLitExpr, is CharLitExpr, is StringLitExpr, is NullLitExpr,
+                is NameExpr -> typed.gen(typedOf(e), dst)
             is TemplateExpr -> panic("template without desugared expression")
             is ThisExpr -> if (!dst.isEmpty()) {
                 if (e.type.isStruct() && !e.type.isRegionRef())
                     out.emit(IrUnary(dst, irOp(Opcode.RefLoad, TypeKind.Param), lookupVar(e.sym!!)))
                 else out.eMov(dst, lookupVar(e.sym!!))
-            }
-            is NameExpr -> if (!dst.isEmpty()) {
-                val sym = e.sym
-                val prop = e.prop
-                if (sym != null) {
-                    genLocalRead(sym, e.type, dst)
-                } else if (prop != null) {
-                    places.emitFieldLoad(dst, thisReg(), prop)
-                } else if (e.objectRef != null) {
-                    genObject(e.objectRef!!, dst)
-                } else {
-                    places.emitGlobalLoad(dst, e.global!!)
-                }
             }
             is LambdaExpr -> closures.genLambda(e, dst)
             is InvokeExpr -> closures.genInvoke(e, dst)

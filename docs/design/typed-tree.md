@@ -1,6 +1,6 @@
 # Two trees: syntax and typed
 
-**Status:** direction agreed, not started. The node shapes below are illustrative.
+**Status:** the first slice (literals, names, direct calls) is implemented. The node shapes below are illustrative.
 
 ## Problem
 
@@ -44,12 +44,14 @@ local, field, global and object reads) or a constructor parameter of one.
 
 Each step keeps the fixed point and the tests passing.
 
-1. **Bridge.** Add one temporary annotation, `Expr.typed: TExpr?`, and a `TLegacy(expr)` node. Lowering uses
-   `typed` when it is set; a typed node whose child is not migrated wraps the child in `TLegacy`.
-2. **First slice:** literals, local/global/object names and direct calls. Stop here and judge whether
-   lowering got simpler.
+1. **Bridge (done).** `typedOf(e)` in `compiler/lowering/TypedBridge.kit` builds typed nodes from the annotated
+   AST when lowering asks, and `TLegacy(expr)` stands for anything with no node yet. Lowering moves to the typed
+   tree first; the checker builds it later, and the bridge is deleted.
+2. **First slice (done):** literals, names and direct calls, in `compiler/lowering/LowerTyped.kit`. The output is
+   byte-identical to the previous lowering's, and compile time did not change measurably. Lowering is not simpler
+   yet: `TypedLowering` repeats the `gen`/`lower` rules of `FnLowerer` while both exist.
 3. **The other expressions**, then statements and bodies.
-4. **Remove the bridge** and the annotations. Point the remaining readers of annotations (analysis, queries,
+4. **Build the tree in the checker**, then remove the bridge and the annotations. Point the remaining readers of annotations (analysis, queries,
    reachability) at the typed tree or at an explicit syntax-to-typed map.
 
 Stored trait fields on `Expr` disappear at step 4. `IrInstr`, `SemType` and `Exception` are independent of this
@@ -60,4 +62,5 @@ work.
 - Do declarations need typed nodes, or are the `*Sym` classes already enough?
 - What do editor queries use to get from a syntax node to its typed node: a side table or a back reference?
 - How are nodes with errors represented: one `TError` node, or partial typed nodes?
-- What does the second tree cost in compile time and memory? Measure at step 2.
+- What does the second tree cost once the checker keeps it? The bridge's short-lived nodes cost about 1.5% more
+  peak memory when compiling `compiler/`.

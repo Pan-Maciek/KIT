@@ -1,0 +1,44 @@
+// Builds typed nodes (typed/TypedTree.kit) from the annotated AST.
+//
+// TODO: temporary, until the checker builds the typed tree (docs/design/typed-tree.md).
+
+import kit.core.*
+import kit.collection.*
+
+internal fun typedOf(e: Expr): TExpr {
+    // Conversions and desugarings are still applied by the AST path.
+    if (e.unboxed != null || e.adaptFrom != null || e.desugared != null) return TLegacy(e)
+    return when (e) {
+        is IntLitExpr -> TIntLit(e.loc, e.type, e.signedValue())
+        is DoubleLitExpr -> TDoubleLit(e.loc, e.type, e.value)
+        is BoolLitExpr -> TBoolLit(e.loc, e.type, e.value)
+        is CharLitExpr -> TCharLit(e.loc, e.type, e.value)
+        is StringLitExpr -> TStringLit(e.loc, e.type, e.value)
+        is NullLitExpr -> TNullLit(e.loc, e.type)
+        is NameExpr -> typedName(e)
+        is CallExpr -> typedCall(e)
+        else -> TLegacy(e)
+    }
+}
+
+private fun typedName(e: NameExpr): TExpr {
+    val sym = e.sym
+    if (sym != null) return TLocal(e.loc, e.type, sym)
+    val prop = e.prop
+    if (prop != null) return TThisProp(e.loc, e.type, prop)
+    val cls = e.objectRef
+    if (cls != null) return TObject(e.loc, e.type, cls)
+    return TGlobal(e.loc, e.type, e.global!!)
+}
+
+private fun typedCall(c: CallExpr): TExpr {
+    val t = c.target as? CallDirect ?: return TLegacy(c)
+    val fn = t.fn
+    if (c.packedArgFields != null || c.arena != null) return TLegacy(c)
+    // A two-parameter constructor may be inlined from its AST arguments (CallLowering.forwardedLiteral).
+    if (fn.isConstructorFun && fn.params.size() == 2) return TLegacy(c)
+    for (a in c.args) if (a.type.isNothing()) return TLegacy(c)
+    val args = ArrayList<TExpr>()
+    for (a in c.allArgs()) args.add(typedOf(a))
+    return TCall(c.loc, c.type, fn, t.implicitThis, args, c.mutates)
+}

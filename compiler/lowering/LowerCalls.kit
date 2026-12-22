@@ -166,10 +166,26 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
             is CallPropClosure -> lowerer.closures.genPropClosureCall(c, t, dst)
             is CallGlobalClosure -> lowerer.closures.genGlobalClosureCall(c, t, dst)
             is CallBuiltin -> lowerer.builtins.genBuiltinCall(c, t, dst)
-            is CallDirect -> genDirectCall(c, t, dst)
+            is CallDirect -> {
+                val node = typedOf(c)
+                if (node is TCall) genTypedCall(node, dst) else genDirectCall(c, t, dst)
+            }
         }
     }
 
+    internal fun genTypedCall(c: TCall, dst: String) {
+        val fn = c.fn
+        if (c.implicitThis) {
+            val regs = ArrayList<String>()
+            regs.add(lowerer.thisReg())
+            regs.addAll(lowerer.typed.lowerArgs(c.args, fn))
+            emitMethodCall(lowerer.fnSym!!.owner, fn, dst, regs)
+        } else {
+            emitCall(fn, dst, lowerer.typed.lowerArgs(c.args, fn))
+        }
+    }
+
+    // A direct call with no typed node: a packed or arena construction, or a constructor that may be inlined.
     private fun genDirectCall(c: CallExpr, t: CallDirect, dst: String) {
         val fn = t.fn
         if (c.packedArgFields != null) {
