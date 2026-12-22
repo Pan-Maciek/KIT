@@ -25,11 +25,11 @@ internal class CallLowering(private val lowerer: FnLowerer, private val out: FnE
     }
 
     internal fun emitCall(fn: FunSym, dst: String, regs: ArrayList<String>) {
-        val rIr = storageIr(fn.ret!!)
+        val rIr = if (fn.isCtor) storageIr(fn.ret!!) else irTypeOf(fn.ret!!)
         var d = if (!rIr.isVoid()) dst else ""
         // A new scoped class object gets storage of its own, which `dst` then refers to.
         var storage = ""
-        if (fn.ret!!.isScopedClass() && !d.isEmpty()) {
+        if (fn.isCtor && fn.ret!!.isScopedClass() && !d.isEmpty()) {
             storage = out.addLocalReg("obj", rIr, true)
             d = storage
         }

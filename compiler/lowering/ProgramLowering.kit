@@ -229,7 +229,7 @@ fun lowerProgram(program: Program): IrModule {
             continue
         }
         val lf = FnLowerer(
-            program, fn, fn.irName, storageIr(fn.ret!!), fn.irName, SuffixCounter(0), extraFns, funAllTypeParams(fn)
+            program, fn, fn.irName, if (fn.isCtor) storageIr(fn.ret!!) else irTypeOf(fn.ret!!), fn.irName, SuffixCounter(0), extraFns, funAllTypeParams(fn)
         ).run()
         lf.typeParams = funTypeParams(fn)
         lf.meta = funMeta(program, fn)

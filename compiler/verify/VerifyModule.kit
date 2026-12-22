@@ -99,6 +99,7 @@ internal fun verifyImageInto(vc: VerifyContext) {
         }
     }
 
+    val errorsBeforeFunctions = vc.errors.size()
     val cSymbols = HashMap<String, ImgFunction>()
     val fnSigKeys = HashSet<String>()
     for (fi in 0..<img.functions.size()) {
@@ -115,6 +116,7 @@ internal fun verifyImageInto(vc: VerifyContext) {
         }
         verifyFunction(vc, fi)
     }
+    if (vc.errors.size() == errorsBeforeFunctions) checkLinks(vc)
 }
 
 // Whether a value of struct type `name` (with its arguments, if any) contains struct `outer` by value: in a field,

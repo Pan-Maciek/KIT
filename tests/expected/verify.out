@@ -466,13 +466,17 @@ ok
 == closures.pointerWholeStructLoad
 function 'f', block 'entry', `%p = field.load.t %o, Outer::p`: field Outer.p has type struct<P>: use 'ref.field' to reach it
 == closures.pointerReturn
-function 'f': a function cannot return a pointer
+function 'f', block 'entry', `ret %p`: 'ret' returns a pointer to an object that may not outlive the call
+== closures.pointerReturnsAParameter
+ok
 == closures.pointerClassField
 field C.p has type ptr<struct<P>>
 == closures.linkWithinARegion
 ok
+== closures.linkAsksItsCaller
+ok
 == closures.linkAcrossRegions
-function 'f', block 'store', `field.store.ref %a, N::next, %x`: 'field.store' links objects that may be in different regions
+function 'g', block 'entry', `call f[ptr<struct<N>>, ptr<struct<N>>](%a, %c)`: 'f' links its arguments, which may be in different regions
 == closures.linkToAFrameObject
 function 'f', block 'entry', `field.store.ref %h, H::p, %p`: 'field.store' links objects that may be in different regions
 == closures.linkedStructInARegister

@@ -53,9 +53,10 @@ ambiguous.
 
 ## Lexical providers
 
-Implemented: `context(name: Type)` parameters and `using val` providers. See the
+Implemented: region inference for scoped classes (see the
+[arena plan](arenas-plan.md)), and `context(name: Type)` parameters and `using val` providers. See the
 [language reference](../language/reference.md#context-parameters) for the rules and the
-[assembler](assembler.md) for a consumer. Region inference above builds on them and is not started.
+[assembler](assembler.md) for a consumer. Region inference passes the arena as such a parameter.
 
 Not supported yet: context in function types, constructors with context, context types that use the
 function's type parameters, `using var`, and writing a context argument at a call.

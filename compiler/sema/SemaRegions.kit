@@ -1,0 +1,562 @@
+// Regions of `scoped class` objects. A link joins only two objects of one region, so what is read through it is in
+// that region too, and nothing can point at a shorter-lived object.
+//
+// A function that lets an object it constructs leave its frame (returns it, or links it) takes its caller's arena:
+// a hidden context parameter `$arena`. So does one that constructs a linked class or calls such a function. What a
+// caller has to know is in the function's summary, found here as a fixed point over all bodies:
+//   - whether it needs the arena,
+//   - where its result may be: the arena, or the region of one of its parameters,
+//   - which parameters (and the arena) must be in the same region, because it links them.
+// Inside the braces of `Arena.scope` the arena is that one; its region is a new one, so nothing older may be linked
+// to its objects. The IR verifier checks the same on the lowered code (compiler/verify/VerifyLinks.kit).
+
+import kit.collection.*
+import kit.core.*
+
+// Regions, besides the ids of parameters, captured variables and the like.
+private val kArenaRegion = -1
+private val kFrameRegion = -2
+private val kUnknownRegion = -3
+
+private class LinkStore(
+    val body: FnState, val owner: Expr?, val ownerVar: VarSym?, val value: Expr, val loc: SourceLoc
+)
+
+// A construction of a scoped class; `braces` is the arena of the `Arena.scope { }` it is written in.
+private class Construction(val call: CallExpr, val cls: ClassSym, val body: FnState, val braces: VarSym?,
+    val loc: SourceLoc)
+
+// A call of a declared function. `actuals` follow the callee's `this` (if any) and parameters; null for an
+// implicit `this`.
+private class RegionCall(val call: Expr, val fn: FunSym, val actuals: ArrayList<Expr?>, val body: FnState,
+    val braces: VarSym?, val loc: SourceLoc)
+
+private class Returned(val body: FnState, val value: Expr, val loc: SourceLoc)
+
+private class BodyRecords {
+    val constructions = ArrayList<Construction>()
+    val calls = ArrayList<RegionCall>()
+    val stores = ArrayList<LinkStore>()
+    val returns = ArrayList<Returned>()
+}
+
+// Positions are those of `this` (if any) and then the parameters; `kArenaRegion` stands for the caller's arena.
+private class Summary {
+    var needsArena = false
+    val result = ArrayList<Int>()
+    val groups = ArrayList<ArrayList<Int>>()
+
+    // Records that everything in `members` is in one region; true if that was not known.
+    fun join(members: ArrayList<Int>): Boolean {
+        if (members.size() < 2) return false
+        for (g in groups) {
+            var all = true
+            for (m in members) if (m !in g) all = false
+            if (all) return false
+        }
+        val merged = ArrayList<Int>()
+        for (m in members) if (m !in merged) merged.add(m)
+        var i = 0
+        while (i < groups.size()) {
+            var overlaps = false
+            for (m in groups[i]) if (m in merged) overlaps = true
+            if (overlaps) {
+                for (m in groups[i]) if (m !in merged) merged.add(m)
+                groups.removeAt(i)
+            } else i++
+        }
+        groups.add(merged)
+        return true
+    }
+}
+
+// What the functions of one named function (its own body and its lambdas) do with regions.
+private class RegionFn(val fn: FunSym, val records: BodyRecords) {
+    val summary = Summary()
+}
+
+internal class RegionRules(private val checker: Checker, private val scopes: BodyScopes) {
+    private val all = BodyRecords()
+    private val vars = ArrayList<VarSym>()
+    private val fns = ArrayList<RegionFn>()
+    private val byId = HashMap<Int, RegionFn>()
+    private var changed = false
+
+    // A local of a scoped class type, which holds `value`.
+    fun declare(sym: VarSym, value: Expr) {
+        sym.linkBody = scopes.fnState()
+        val defs = ArrayList<Expr>()
+        defs.add(value)
+        sym.linkDefs = defs
+        if (!sym.isVal) vars.add(sym)
+    }
+
+    fun assign(sym: VarSym, value: Expr) {
+        val defs = sym.linkDefs
+        if (defs != null) defs.add(value)
+    }
+
+    // A body may be checked again: the later check replaces the earlier.
+    fun construct(call: CallExpr, cls: ClassSym, loc: SourceLoc) {
+        val c = Construction(call, cls, scopes.fnState(), scopes.peekLocal(kArenaVar), loc)
+        for (i in 0..<all.constructions.size()) if (all.constructions[i].call === call) {
+            all.constructions[i] = c
+            return
+        }
+        all.constructions.add(c)
+    }
+
+    fun call(call: Expr, fn: FunSym, actuals: ArrayList<Expr?>, loc: SourceLoc) {
+        val c = RegionCall(call, fn.definition(), actuals, scopes.fnState(), scopes.peekLocal(kArenaVar), loc)
+        for (i in 0..<all.calls.size()) if (all.calls[i].call === call) {
+            all.calls[i] = c
+            return
+        }
+        all.calls.add(c)
+    }
+
+    // `return value` from a function whose result is a scoped class.
+    fun result(value: Expr, loc: SourceLoc) {
+        val r = Returned(scopes.fnState(), value, loc)
+        for (i in 0..<all.returns.size()) if (all.returns[i].value === value) {
+            all.returns[i] = r
+            return
+        }
+        all.returns.add(r)
+    }
+
+    // `owner.link = value`, or a constructor's argument for a link, where `owner` is the construction.
+    fun store(owner: Expr, value: Expr, loc: SourceLoc) {
+        addStore(LinkStore(scopes.fnState(), owner, null, value, loc))
+    }
+
+    // `link = value` in a method, which stores into `this`.
+    fun storeThis(self: VarSym, value: Expr, loc: SourceLoc) {
+        addStore(LinkStore(scopes.fnState(), null, self, value, loc))
+    }
+
+    private fun addStore(store: LinkStore) {
+        for (i in 0..<all.stores.size()) if (all.stores[i].value === store.value) {
+            all.stores[i] = store
+            return
+        }
+        all.stores.add(store)
+    }
+
+    // Once every body is checked.
+    fun verify() {
+        group()
+        changed = true
+        while (changed) {
+            changed = false
+            for (f in fns) summarize(f)
+        }
+        for (f in fns) report(f)
+        reportOutside()
+        reportVars()
+        for (f in fns) apply(f)
+        passArenas()
+    }
+
+    private fun records(body: FnState): BodyRecords? {
+        val fn = body.fn ?: return null
+        val found = byId[fn.id]
+        if (found != null) return found.records
+        val f = RegionFn(fn, BodyRecords())
+        byId[fn.id] = f
+        fns.add(f)
+        return f.records
+    }
+
+    private fun group() {
+        for (c in all.constructions) {
+            val r = records(c.body)
+            if (r != null) r.constructions.add(c)
+        }
+        for (c in all.calls) {
+            val r = records(c.body)
+            if (r != null) r.calls.add(c)
+        }
+        for (s in all.stores) {
+            val r = records(s.body)
+            if (r != null) r.stores.add(s)
+        }
+        for (x in all.returns) {
+            val r = records(x.body)
+            if (r != null) r.returns.add(x)
+        }
+    }
+
+    // Whether `fn` can take its caller's arena: every call of it is a direct one that can pass it.
+    private fun canTakeArena(fn: FunSym): Boolean {
+        val decl = fn.decl
+        if (decl == null || fn.isCtor || fn.isConstructorFun || fn.isExternal || fn.isOverride) return false
+        if (decl.isTest || (fn.owner == null && fn.name == "main")) return false
+        if (!fn.ownTypeParams.isEmpty() || fn.errorSig() != null) return false
+        val owner = fn.owner
+        return owner == null || (!owner.isInterface && owner.typeParams.isEmpty())
+    }
+
+    // Whether the body may allocate in its function's arena rather than in braces of its own.
+    private fun usesFnArena(body: FnState, braces: VarSym?): Boolean {
+        val fn = body.fn
+        return braces == null && fn != null && canTakeArena(fn)
+    }
+
+    private fun arenaCompatible(cls: ClassSym): Boolean = !cls.structHasRefs && !cls.isInstance()
+
+    // ---- Where an object may be ----
+
+    // Whether the body being asked about allocates in an arena of its function, decided or assumed.
+    private var fnArena = false
+
+    private fun addRegion(into: ArrayList<Int>, r: Int): Boolean {
+        if (r in into) return false
+        into.add(r)
+        return true
+    }
+
+    private fun regionsOf(e: Expr, body: FnState): ArrayList<Int> {
+        val out = ArrayList<Int>()
+        collect(e, body, out, ArrayList<Int>())
+        return out
+    }
+
+    // A variable of this body is in the regions of what it was given; any other is in one of its own.
+    private fun collectVar(v: VarSym, body: FnState, out: ArrayList<Int>, seen: ArrayList<Int>) {
+        val defs = v.linkDefs
+        if (defs == null || v.linkBody !== body) {
+            addRegion(out, v.id)
+            return
+        }
+        if (addRegion(seen, v.id)) for (d in defs) collect(d, body, out, seen)
+    }
+
+    private fun constructionRegion(c: CallExpr): Int {
+        for (x in all.constructions) {
+            if (x.call !== c) continue
+            val inArena = x.braces != null || (fnArena && usesFnArena(x.body, null))
+            return if (inArena && arenaCompatible(x.cls)) kArenaRegion else kFrameRegion
+        }
+        return kFrameRegion
+    }
+
+    private fun collectCall(e: Expr, body: FnState, out: ArrayList<Int>, seen: ArrayList<Int>) {
+        for (x in all.calls) {
+            if (x.call !== e) continue
+            val callee = byId[x.fn.id]
+            // Only a parameter or the arena can be returned: a callee with no records returns nothing new.
+            if (callee == null) {
+                if (x.fn.decl == null) addRegion(out, kUnknownRegion)
+                return
+            }
+            for (p in callee.summary.result) {
+                if (p == kArenaRegion) addRegion(out, kArenaRegion)
+                else collectActual(x, p, body, out, seen)
+            }
+            return
+        }
+        if (e is CallExpr && e.target != null) addRegion(out, constructionRegion(e))
+        else addRegion(out, kUnknownRegion)
+    }
+
+    private fun collectActual(x: RegionCall, i: Int, body: FnState, out: ArrayList<Int>, seen: ArrayList<Int>) {
+        if (i >= x.actuals.size()) return
+        val a = x.actuals[i]
+        if (a != null) {
+            collect(a, body, out, seen)
+            return
+        }
+        val self = body.fn?.thisVar
+        if (self != null) collectVar(self, body, out, seen) else addRegion(out, kUnknownRegion)
+    }
+
+    // Adds the regions of the object `e` evaluates to; none for `null` or no value.
+    private fun collect(e: Expr, body: FnState, out: ArrayList<Int>, seen: ArrayList<Int>) {
+        if (e.type.isNothing()) return
+        when (e) {
+            is NullLitExpr -> {}
+            is NameExpr -> {
+                val v = e.sym
+                val self = body.fn?.thisVar
+                if (v != null) collectVar(v, body, out, seen)
+                else if (e.prop != null && self != null) collectVar(self, body, out, seen)
+                else addRegion(out, kUnknownRegion)
+            }
+            is ThisExpr -> {
+                val v = e.sym
+                if (v != null) collectVar(v, body, out, seen) else addRegion(out, kUnknownRegion)
+            }
+            is MemberExpr -> collect(e.receiver, body, out, seen)
+            is CallExpr -> collectCall(e, body, out, seen)
+            is MemberCallExpr -> collectCall(e, body, out, seen)
+            is NotNullExpr -> collect(e.operand, body, out, seen)
+            is ElvisExpr -> {
+                collect(e.lhs, body, out, seen)
+                collect(e.rhs, body, out, seen)
+            }
+            is IfExpr -> {
+                collect(e.thenBranch, body, out, seen)
+                val other = e.elseBranch
+                if (other != null) collect(other, body, out, seen)
+            }
+            is WhenExpr -> for (b in e.branches) collect(b.body, body, out, seen)
+            is BlockExpr -> {
+                val last = if (e.stmts.isEmpty()) null else e.stmts.last()
+                if (last is ExprStmt) collect(last.expr, body, out, seen) else addRegion(out, kUnknownRegion)
+            }
+            else -> addRegion(out, kUnknownRegion)
+        }
+    }
+
+    private fun storeRegions(s: LinkStore, value: ArrayList<Int>): ArrayList<Int> {
+        val joined = ArrayList<Int>()
+        val owner = s.owner
+        val self = s.ownerVar
+        if (owner != null) collect(owner, s.body, joined, ArrayList<Int>())
+        else if (self != null) collectVar(self, s.body, joined, ArrayList<Int>())
+        for (r in value) addRegion(joined, r)
+        return joined
+    }
+
+    // The regions that a call requires to be one, per group of the callee.
+    private fun groupRegions(x: RegionCall, group: ArrayList<Int>): ArrayList<Int> {
+        val out = ArrayList<Int>()
+        for (p in group) {
+            if (p == kArenaRegion) addRegion(out, kArenaRegion)
+            else collectActual(x, p, x.body, out, ArrayList<Int>())
+        }
+        return out
+    }
+
+    private fun positionOf(fn: FunSym, region: Int): Int? {
+        var at = 0
+        val self = fn.thisVar
+        if (self != null) {
+            if (self.id == region) return 0
+            at = 1
+        }
+        for (i in 0..<fn.params.size()) if (fn.params[i].id == region) return at + i
+        return null
+    }
+
+    // The group `regions` makes of the function's parameters and arena, or null if the caller cannot be asked to
+    // meet it: it is about something else, or the code is in a lambda.
+    private fun asGroup(f: RegionFn, body: FnState, braces: VarSym?, regions: ArrayList<Int>): ArrayList<Int>? {
+        if (body.lambda != null || !canTakeArena(f.fn)) return null
+        val out = ArrayList<Int>()
+        for (r in regions) {
+            if (r == kArenaRegion) out.add(kArenaRegion)
+            else out.add(positionOf(f.fn, r) ?: return null)
+        }
+        return out
+    }
+
+    // ---- The fixed point ----
+
+    private fun summarize(f: RegionFn) {
+        val s = f.summary
+        fnArena = true  // assume it, then see whether anything escapes
+        if (!s.needsArena && canTakeArena(f.fn) && escapes(f)) {
+            s.needsArena = true
+            changed = true
+        }
+        fnArena = s.needsArena
+        for (x in f.records.returns) {
+            for (r in regionsOf(x.value, x.body)) {
+                val p = if (r == kArenaRegion) kArenaRegion else positionOf(f.fn, r)
+                if (p != null && addRegion(s.result, p)) changed = true
+            }
+        }
+        for (st in f.records.stores) {
+            val value = regionsOf(st.value, st.body)
+            if (value.isEmpty() || kFrameRegion in value) continue
+            val joined = storeRegions(st, value)
+            val g = asGroup(f, st.body, null, joined)
+            if (g != null && s.join(g)) changed = true
+        }
+        for (x in f.records.calls) {
+            val callee = byId[x.fn.id] ?: continue
+            for (group in callee.summary.groups) {
+                val g = asGroup(f, x.body, x.braces, groupRegions(x, group))
+                if (g != null && s.join(g)) changed = true
+            }
+        }
+    }
+
+    // Whether something the function constructs, or gets from a callee, has to be in the caller's arena.
+    private fun escapes(f: RegionFn): Boolean {
+        for (x in f.records.returns) if (kArenaRegion in regionsOf(x.value, x.body)) return true
+        for (s in f.records.stores) {
+            if (!usesFnArena(s.body, null)) continue
+            val value = regionsOf(s.value, s.body)
+            if (!value.isEmpty() && kArenaRegion in storeRegions(s, value)) return true
+        }
+        for (c in f.records.constructions) if (usesFnArena(c.body, c.braces) && c.cls.structHasLinks) return true
+        for (x in f.records.calls) {
+            if (!usesFnArena(x.body, x.braces)) continue
+            val callee = byId[x.fn.id] ?: continue
+            if (callee.summary.needsArena) return true
+            for (group in callee.summary.groups) if (kArenaRegion in groupRegions(x, group)) return true
+        }
+        return false
+    }
+
+    // ---- Errors ----
+
+    private fun report(f: RegionFn) {
+        fnArena = f.summary.needsArena
+        for (c in f.records.constructions) reportConstruction(f, c)
+        for (s in f.records.stores) {
+            val value = regionsOf(s.value, s.body)
+            if (value.isEmpty()) continue
+            if (kFrameRegion in value) {
+                checker.error(s.loc, "only an object constructed in an arena, or reached from a parameter, can be linked to")
+                continue
+            }
+            val joined = storeRegions(s, value)
+            if (kUnknownRegion !in value && (joined.size() == 1 || asGroup(f, s.body, null, joined) != null)) continue
+            checker.error(s.loc, "cannot link these objects: they may be in different regions (a link joins only " +
+                "objects of one arena block, or of one region of the parameters)")
+        }
+        for (x in f.records.returns) {
+            val regions = regionsOf(x.value, x.body)
+            if (kFrameRegion in regions) checker.error(x.loc, "cannot return a scoped class object made in this " +
+                "frame: '${f.fn.name}' cannot allocate in its caller's arena")
+            else for (r in regions) if (r != kArenaRegion && positionOf(f.fn, r) == null) {
+                checker.error(x.loc, "cannot tell which region the returned object is in")
+                break
+            }
+        }
+        for (x in f.records.calls) reportCall(f, x)
+    }
+
+    private fun reportConstruction(f: RegionFn, c: Construction) {
+        val inArena = c.braces != null || (f.summary.needsArena && usesFnArena(c.body, null))
+        val cls = c.cls
+        if (!inArena) {
+            if (cls.structHasLinks) checker.error(c.loc, "'${cls.prettyName()}' has links: it can only be " +
+                "constructed inside 'Arena.scope'")
+        } else if (c.braces != null || cls.structHasLinks) {
+            if (cls.isInstance()) checker.error(c.loc, "generic scoped classes cannot be constructed in an arena yet")
+            else if (cls.structHasRefs) checker.error(c.loc,
+                "'${cls.prettyName()}' cannot be constructed in an arena: it has a field that holds a reference")
+        }
+    }
+
+    private fun reportCall(f: RegionFn, x: RegionCall) {
+        val callee = byId[x.fn.id] ?: return
+        if (callee.summary.needsArena && x.braces == null && !(usesFnArena(x.body, null) && f.summary.needsArena)) {
+            checker.error(x.loc, "'${x.fn.name}' allocates in its caller's arena: call it inside 'Arena.scope'")
+            return
+        }
+        for (group in callee.summary.groups) {
+            val joined = groupRegions(x, group)
+            if (joined.isEmpty()) continue
+            if (kFrameRegion !in joined && kUnknownRegion !in joined &&
+                (joined.size() == 1 || asGroup(f, x.body, x.braces, joined) != null)) continue
+            checker.error(x.loc, "'${x.fn.name}' links its arguments, which may be in different regions")
+            return
+        }
+    }
+
+    // Constructions and calls outside every function, in the initializers of globals and fields.
+    private fun reportOutside() {
+        for (c in all.constructions) if (c.body.fn == null && c.braces == null && c.cls.structHasLinks) {
+            checker.error(c.loc, "'${c.cls.prettyName()}' has links: it can only be constructed inside 'Arena.scope'")
+        }
+        for (x in all.calls) {
+            if (x.body.fn != null || x.braces != null) continue
+            val callee = byId[x.fn.id]
+            if (callee != null && callee.summary.needsArena) {
+                checker.error(x.loc, "'${x.fn.name}' allocates in its caller's arena: call it inside 'Arena.scope'")
+            }
+        }
+    }
+
+    private fun reportVars() {
+        for (v in vars) {
+            val body = v.linkBody ?: continue
+            val fn = body.fn
+            fnArena = fn != null && byId[fn.id]?.summary?.needsArena == true
+            val regions = ArrayList<Int>()
+            collectVar(v, body, regions, ArrayList<Int>())
+            if (kFrameRegion in regions) checker.error(v.loc, "a 'var' cannot hold a scoped class object made " +
+                "in this frame: construct it inside 'Arena.scope'")
+        }
+    }
+
+    // ---- Rewriting the AST ----
+
+    // Gives the functions that need it their `$arena` parameter, and every construction and call its arena.
+    private fun apply(f: RegionFn) {
+        val needs = f.summary.needsArena
+        var param: VarSym? = null
+        var type: SemType? = null
+        if (needs) {
+            type = arenaType()
+            if (type == null) {
+                checker.error(f.fn.decl!!.loc, "'${f.fn.name}' needs an arena, but the program has no 'kit.memory.Arena'")
+                return
+            }
+            param = checker.newVar(kArenaVar, type!!, true, f.fn.decl!!.loc)
+            f.fn.params.addAt(0, param!!)
+            f.fn.contextCount++
+        }
+        for (c in f.records.constructions) {
+            val arena = c.braces ?: (if (needs && usesFnArena(c.body, null) && arenaCompatible(c.cls)) param else null)
+            if (arena == null || !arenaCompatible(c.cls)) continue
+            capture(c.body, arena)
+            c.call.arena = arena
+        }
+    }
+
+    // Passes the arena to the calls of the functions that take one, once every one has its parameter.
+    private fun passArenas() {
+        for (f in fns) {
+            for (x in f.records.calls) {
+                val callee = byId[x.fn.id] ?: continue
+                if (!callee.summary.needsArena) continue
+                var arena = x.braces
+                if (arena == null && f.summary.needsArena) arena = f.fn.params[0]
+                if (arena != null) passArena(x, arena)
+            }
+        }
+    }
+
+    private fun passArena(x: RegionCall, arena: VarSym) {
+        capture(x.body, arena)
+        val name = NameExpr(x.loc, SymbolTable.intern(kArenaVar))
+        name.sym = arena
+        name.type = arena.type
+        val call = x.call
+        if (call is CallExpr) {
+            val args = call.contextArgs ?: ArrayList<Expr>()
+            args.addAt(0, name)
+            call.contextArgs = args
+        } else if (call is MemberCallExpr) {
+            val args = call.contextArgs ?: ArrayList<Expr>()
+            args.addAt(0, name)
+            call.contextArgs = args
+        }
+    }
+
+    // Records that the lambdas between `body` and the arena's declaration capture it; they must not escape.
+    private fun capture(body: FnState, arena: VarSym) {
+        var s: FnState? = body
+        while (s != null && s !== arena.linkBody) {
+            val lam = s.lambda ?: break
+            if (arena !in lam.captures) {
+                lam.captures.add(arena)
+                lam.scopedCapture = kArenaVar
+                scopes.scopedLambdas.add(lam)
+            }
+            s = s.parent
+        }
+    }
+
+    private fun arenaType(): SemType? {
+        for (c in checker.prog.classes) if (c.irBase() == kArenaClass) return c.type
+        return null
+    }
+}

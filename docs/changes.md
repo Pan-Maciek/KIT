@@ -615,3 +615,9 @@ A native that neither allocates, raises nor enters Kit code can also have a dire
 `generate_leaf_stub` without boxing its arguments. Keep the ordinary `fn` beside it: the host path uses it,
 and a failing leaf call is repeated through it to report the error. `kit.rt.arrayCopy`, `stringHash` and
 `hashBytes` are leaves. String hashing is [rapidhash](../src/runtime/rapidhash.h) (vendored, MIT).
+
+## Arena regions
+
+Inference and diagnostics are `compiler/sema/SemaRegions.kit`, which also adds the hidden `$arena` parameter
+and passes it at calls. The same rules on IR are `compiler/verify/VerifyLinks.kit`. Construction lowering is
+`constructInArena` in `compiler/lowering/LowerCalls.kit`.

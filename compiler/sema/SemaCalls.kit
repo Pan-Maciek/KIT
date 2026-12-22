@@ -77,11 +77,11 @@ class CallChecker(val body: BodyChecker) {
         }
         val ret = if (fn.isCtor) fn.ret!! else body.ensureReturnType(fn, loc)
         if (fn.isCtor && call is CallExpr && ret.isScopedClass()) {
-            useArena(call, fn.owner!!, loc)
+            body.regions.construct(call, fn.owner!!, loc)
             for (i in 0..<args.size()) {
-                if (i < fn.params.size() && fn.params[i].type.isScopedClass()) body.links.store(call, args[i], loc)
+                if (i < fn.params.size() && fn.params[i].type.isScopedClass()) body.regions.store(call, args[i], loc)
             }
-        }
+        } else if (!fn.isCtor && fn.decl != null) recordRegionCall(call, loc, args, fn)
         return finishResolvedCall(res, ret, safe, loc)
     }
 
@@ -93,19 +93,20 @@ class CallChecker(val body: BodyChecker) {
         return out
     }
 
-    // A construction written inside `Arena.scope { }` allocates in that arena, which holds no references.
-    private fun useArena(call: CallExpr, cls: ClassSym, loc: SourceLoc) {
-        val arena = scopes.lookupLocalSym(SymbolTable.intern(kArenaVar))
-        if (arena == null) {
-            if (cls.structHasLinks) checker.error(loc, "'${cls.prettyName()}' has links: it can only be constructed " +
-                "inside 'Arena.scope'")
-            return
+    // The arguments of a call, in the order of the callee's `this` and parameters; see `RegionRules`.
+    private fun recordRegionCall(call: Expr, loc: SourceLoc, args: ArrayList<Expr>, fn: FunSym) {
+        val actuals = ArrayList<Expr?>()
+        var context: ArrayList<Expr>? = null
+        if (call is CallExpr) {
+            if (fn.thisVar != null) actuals.add(null)
+            context = call.contextArgs
+        } else if (call is MemberCallExpr) {
+            if (fn.thisVar != null) actuals.add(call.receiver)
+            context = call.contextArgs
         }
-        if (cls.isInstance()) checker.error(loc,
-            "generic scoped classes cannot be constructed in an arena yet")
-        else if (cls.structHasRefs) checker.error(loc,
-            "'${cls.prettyName()}' cannot be constructed in an arena: it has a field that holds a reference")
-        else call.arena = arena
+        if (context != null) for (a in context) actuals.add(a)
+        for (a in args) actuals.add(a)
+        body.regions.call(call, fn, actuals, loc)
     }
 
     // The same for a call of a function value, whose signature is already resolved.

@@ -33,7 +33,7 @@ class BodyChecker {
     internal lateinit var assign: AssignChecker
     internal lateinit var branches: BranchChecker
     internal lateinit var stmts: StmtChecker
-    internal lateinit var links: LinkRules
+    internal lateinit var regions: RegionRules
     internal lateinit var providers: ProviderResolver
     private var inferDepth = 0
 
@@ -50,7 +50,7 @@ class BodyChecker {
             overloadReturns = OverloadReturnCheck(checker, overloads)
         }
         b.names = NameChecker(b)
-        b.links = LinkRules(checker, b.scopes)
+        b.regions = RegionRules(checker, b.scopes)
         b.exprs = ExprChecker(b)
         b.operators = OperatorChecker(b)
         b.calls = CallChecker(b)
@@ -162,6 +162,7 @@ class BodyChecker {
                 val r = fn.ret
                 if (r == null) fn.ret = unscoped(inferDeclType(t, decl.loc, "the return type of", fn.name), decl.loc)
                 else if (!checker.errorChecks.checkErrorReturn(this, b, r)) require(b, r)
+                if (r != null && r.isScopedClass()) regions.result(b, decl.loc)
             } else {
                 val body = decl.body as BlockExpr
                 val t = stmts.checkBlock(body, null, false, true)

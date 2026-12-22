@@ -488,7 +488,15 @@ objects of one region. The verifier follows the region of every `ptr` register (
 `ptr.from`, or reached from one parameter or one capture) and rejects a `field.store` of a non-null
 pointer unless both sides are in the same single region, so what is loaded through a link is in its
 object's region.
-Like a byref, a pointer cannot be stored, returned or used as a type argument, and must be
+
+A function with a `context` parameter named `%$arena` allocates there for its caller: its `Arena::reserve`
+calls and its calls of other such functions must pass it, and only a direct call may reach it. A function
+that is not a closure or native may return a `ptr` to a parameter's object, or, with `%$arena`, to one of
+that arena. A link between objects of two parameters (or a parameter and the arena) is accepted in a
+function called only directly, and every caller must pass objects of one region. The verifier finds what
+each function returns and requires as a fixed point over the linked program; a module part defers the
+check for a function that calls outside the part.
+Like a byref, a pointer cannot be stored or used as a type argument, and must be
 written before it is read. A closure may capture one if the closure cannot outlive the frame: a
 function and a virtual method list their `scoped` parameters, and the verifier only lets such a
 closure, or a `scoped` parameter, be called, copied, or passed as a `scoped` argument. An

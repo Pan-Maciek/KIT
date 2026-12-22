@@ -885,8 +885,9 @@ arena.scope {
   non-generic. Links to scoped classes are not references in this sense.
 - `scope` returns nothing: a result leaves through a `var` declared outside. `try` works inside it.
 - A full arena panics with "arena exhausted".
-- Only constructions written in the braces use the arena, including those in lambdas passed on to
-  `scoped` parameters. A function called from the block still allocates in its own frame.
+- Constructions written in the braces use the arena, including those in lambdas passed on to `scoped`
+  parameters. A function called from the block uses it too when what it makes has to outlive the call:
+  see [functions that allocate](#functions-that-allocate).
 - An object cannot be returned or stored outside the arena, so nothing can point into it afterwards.
 
 **Links.** A field of a scoped class may have the type of a scoped class, such as `Node?`. A class
@@ -917,6 +918,30 @@ One region is what a single function body or lambda constructs; another is what 
 one parameter. So `a.next = a.next?.next` compiles, but linking two parameters does not, and
 neither does linking an object made in the braces with one from outside them or from a lambda
 nested inside them. A lambda cannot capture a `var` of a scoped class.
+
+#### Functions that allocate
+
+A function takes its caller's arena when an object it constructs leaves it: it is returned, or linked to a
+parameter's object. Constructing a class with links, or calling a function that takes the arena, does so too.
+Nothing is written for this.
+
+```kotlin
+scoped class Node(var left: Node?, var right: Node?)
+
+fun build(depth: Int): Node =
+    if (depth == 0) Node(null, null) else Node(build(depth - 1), build(depth - 1))
+
+arena.scope { val tree = build(10) }    // all 2047 nodes are in the arena
+```
+
+- Call it inside `arena.scope { }`, or from a function that can itself take the arena.
+- In such a function every construction outside its own `scope` braces uses the arena, temporaries included.
+- `main`, tests, trait methods, generic, fallible and `constructor fun` functions cannot take an arena,
+  nor can a function of a generic class. They allocate only inside braces of their own.
+- A scoped class result must be a new object or come from a parameter. The compiler infers which, and a
+  result counts as living in that region at each call.
+- A function that links two parameters, as in `a.next = b`, requires them to be in one region. This is
+  checked at each call.
 
 ## 9. Objects & enums
 

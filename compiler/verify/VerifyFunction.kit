@@ -26,7 +26,8 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
         if (!allowed) vc.error("a function cannot return a byref")
     }
 
-    if (fn.ret is IrPtrType) vc.error("a function cannot return a pointer")
+    if (fn.ret is IrPtrType && (fn.isExtern || !fn.captures.isEmpty()))
+        vc.error("a closure or native function cannot return a pointer")
 
     for (i in 0..<fn.captures.size()) {
         val ct = fn.captures[i]
@@ -131,7 +132,6 @@ fun verifyFunction(vc: VerifyContext, fnIdx: Int) {
 
     if (vc.errors.size() == errorsBefore) checkDefiniteAssignment(vc, fn)
     if (vc.errors.size() == errorsBefore) checkConfinement(vc, fn)
-    if (vc.errors.size() == errorsBefore) checkLinks(vc, fn)
     vc.fn = null
     vc.fnIndex = -1
     vc.block = null

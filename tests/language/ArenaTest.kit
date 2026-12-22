@@ -200,3 +200,81 @@ fun whenTestsIdentity() {
     assertThat(arenaKind(cell, cell)).isEqualTo(1)
     assertThat(arenaKind(ArenaCell(1), cell)).isEqualTo(2)
 }
+
+// ---- Objects made for the caller's arena ----
+
+private scoped class ArenaTree(var left: ArenaTree?, var right: ArenaTree?)
+
+private fun arenaBuild(depth: Int): ArenaTree =
+    if (depth == 0) ArenaTree(null, null) else ArenaTree(arenaBuild(depth - 1), arenaBuild(depth - 1))
+
+private fun arenaNodes(n: ArenaTree?): Int = if (n == null) 0 else 1 + arenaNodes(n.left) + arenaNodes(n.right)
+
+private fun arenaJoin(a: ArenaTree, b: ArenaTree) { a.left = b }
+
+private fun arenaAttach(a: ArenaTree) { a.right = ArenaTree(null, null) }
+
+private scoped class ArenaStack(var top: ArenaLink?, var size: Int) {
+    fun push(value: Int) {
+        top = ArenaLink(value, top, ArenaSpot(0, 0))
+        size++
+    }
+}
+
+private fun arenaStack(n: Int): ArenaStack {
+    val stack = ArenaStack(null, 0)
+    for (i in 1..n) stack.push(i)
+    return stack
+}
+
+private fun arenaEven(n: Int): ArenaLink? = if (n == 0) null else ArenaLink(n, arenaOdd(n - 1), ArenaSpot(0, 0))
+
+private fun arenaOdd(n: Int): ArenaLink? = if (n == 0) null else arenaEven(n - 1)
+
+private fun arenaSame(n: ArenaCell): ArenaCell = n
+
+private fun arenaFresh(v: Int): ArenaCell {
+    var cell = ArenaCell(0)
+    cell = ArenaCell(v)
+    val last = cell
+    run2 { last.value }
+    return cell
+}
+
+private fun run2(scoped f: () -> Int): Int = f()
+
+private fun arenaFromLambda(): ArenaLink {
+    var total = 0
+    run2 {
+        val t = ArenaLink(1, null, ArenaSpot(0, 0))
+        total += t.value
+        total
+    }
+    return ArenaLink(total, null, ArenaSpot(0, 0))
+}
+
+@Test
+fun functionsAllocateInTheCallersArena() {
+    val arena = Arena(1L shl 20)
+    for (i in 0..<100) arena.scope {
+        assertThat(arenaNodes(arenaBuild(8))).isEqualTo(511)
+        val a = ArenaTree(null, null)
+        arenaJoin(a, ArenaTree(null, null))
+        arenaAttach(a)
+        assertThat(arenaNodes(a)).isEqualTo(3)
+        val stack = arenaStack(10)
+        stack.push(11)
+        assertThat(arenaSum(stack.top)).isEqualTo(66)
+        assertThat(stack.size).isEqualTo(11)
+        assertThat(arenaSum(arenaEven(5))).isEqualTo(9)
+        assertThat(arenaSame(arenaFresh(7)).value).isEqualTo(7)
+        assertThat(arenaFromLambda().value).isEqualTo(1)
+    }
+    assertThat(arena.used).isEqualTo(0L)
+}
+
+@Test
+fun aBorrowNeedsNoArena() {
+    val c = ArenaCell(4)
+    assertThat(arenaSame(c).value).isEqualTo(4)
+}

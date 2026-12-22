@@ -96,6 +96,7 @@ class StmtChecker(val body: BodyChecker) {
             body.checkExpr(rv, ret)
             r.mutates = rv.mutates
             if (!checker.errorChecks.checkErrorReturn(body, rv, ret)) body.require(rv, ret)
+            if (ret.isScopedClass()) body.regions.result(rv, r.loc)
         } else if (!ret.isUnit() && !ret.isError()) {
             checker.error(r.loc, "this function must return a value of type ${ret.name()}")
         }
@@ -145,7 +146,7 @@ class StmtChecker(val body: BodyChecker) {
             body.inferDeclType(t, v.loc, "the type of", v.name)
         }
         val sym = checker.newVar(v.name, varType, v.isVal, v.loc)
-        if (varType.isScopedClass()) body.links.declare(sym, v.init)
+        if (varType.isScopedClass()) body.regions.declare(sym, v.init)
         if (v.isRef && !varType.isError()) {
             val packed = packedFieldOf(v.init)
             if (packed != null) checker.error(startOf(v.init), "cannot take a ref to packed field '${packed.name}'")

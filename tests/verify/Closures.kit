@@ -388,9 +388,15 @@ private fun pointerWholeStructLoad(s: Suite) {
 private fun pointerReturn(s: Suite) {
     val m = IrModule()
     clStructP(m)
-    val e = addBlock(addFun(m, "f", "ptr<struct<P>>", "p:ptr<struct<P>>", ""), "entry")
+    val e = addBlock(addFun(m, "f", "ptr<struct<P>>", "v:struct<P>", "p:ptr<struct<P>>"), "entry")
+    e.add(IrUnary("p", irOpInfo("ptr.local"), "v"))
     e.add(ret("p"))
-    s.rejects("closures.pointerReturn", "cannot return a pointer", m)
+    s.rejects("closures.pointerReturn", "may not outlive the call", m)
+
+    val back = IrModule()
+    clStructP(back)
+    addBlock(addFun(back, "f", "ptr<struct<P>>", "p:ptr<struct<P>>", ""), "entry").add(ret("p"))
+    s.accepts("closures.pointerReturnsAParameter", back)
 }
 
 private fun pointerClassField(s: Suite) {
@@ -437,7 +443,15 @@ private fun linkAcrossRegions(s: Suite) {
     val store = addBlock(f, "store")
     store.add(storeNext("a", "x"))
     store.add(retVoid())
-    s.rejects("closures.linkAcrossRegions", "different regions", m)
+    s.accepts("closures.linkAsksItsCaller", m)
+
+    // A closure cannot pass the requirement on, so it may not link objects of different regions itself.
+    val g = clCapFun(m, "g", "void", "env:ref; a:ptr<struct<N>>", "c:ptr<struct<N>>", "ptr<struct<N>>")
+    val call2 = addBlock(g, "entry")
+    call2.add(IrClosureCap("c", "env", 0))
+    call2.add(call("", "f", "ptr<struct<N>>; ptr<struct<N>>", "a; c"))
+    call2.add(retVoid())
+    s.rejects("closures.linkAcrossRegions", "links its arguments", m)
 }
 
 private fun linkToAFrameObject(s: Suite) {

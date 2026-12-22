@@ -362,7 +362,10 @@ class Declarations(val checker: Checker, private val instances: InstanceTable) {
         if (decl.contextCount > 0) checkContextParams(decl, fn)
         val rt = decl.retType
         if (rt != null) {
-            fn.ret = checker.typeRes.resolveType(rt)
+            // A function that can take its caller's arena may return an object from it.
+            fn.ret = if (decl.isExternal || decl.isAbstract || decl.isOverride || rt.isFallible() ||
+                !decl.typeParams.isEmpty() || (owner != null && (owner.isInterface || !owner.typeParams.isEmpty())))
+                checker.typeRes.resolveType(rt) else checker.typeRes.resolveLinkType(rt)
             if (rt.isFallible() && !inst) checker.errorChecks.declare(fn, decl, rt)
         }
         else if (!decl.exprBody || decl.isExternal || decl.isAbstract) fn.ret = tc.unitT

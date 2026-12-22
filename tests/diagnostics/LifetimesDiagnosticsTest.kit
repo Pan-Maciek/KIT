@@ -58,7 +58,10 @@ fun scopedClassStaysInItsFrame() {
     assertRejects(c + "fun main() { var a = C(1) }", "a 'var' cannot hold a scoped class object made in this frame")
     assertRejects(c + "fun f(p: C) { var a = p\n a = C(1) }\nfun main() {}",
         "a 'var' cannot hold a scoped class object made in this frame")
-    assertRejects(c + "fun f(): C = C(1)\nfun main() {}", "'C' is scoped")
+    assertRejects(c + "fun f(): C = C(1)\nfun main() { f() }", "'f' allocates in its caller's arena")
+    assertRejects(c + "trait T { fun f(): Int }\nclass H : T { override fun f(): Int = id(C(1)).x }\n" +
+        "fun id(c: C): C = c\nfun main() { var d = id(C(1)) }",
+        "a 'var' cannot hold a scoped class object made in this frame")
     assertRejects(c + "fun f() = C(1)\nfun main() {}", "'C' is scoped")
     assertRejects(c + "class H(val c: C)\nfun main() {}", "'C' is scoped")
     assertRejects(c + "fun main() { val a = C(1)\n println(a < a) }", "cannot be applied to a scoped value")
@@ -119,9 +122,20 @@ private val kRegions = "cannot link these objects: they may be in different regi
 
 @Test
 fun linksJoinOnlyObjectsOfOneRegion() {
-    rejectsLink("fun f(a: N, b: N) { a.next = b }\nfun main() {}", kRegions)
-    rejectsLink("fun f(a: N, b: N) { var x = a\n x = b\n x.next = x }\nfun main() {}", kRegions)
-    rejectsLink("fun f(a: N, b: N, c: Boolean) { a.next = if (c) a else b }\nfun main() {}", kRegions)
+    // A trait method cannot ask its caller to pass two objects of one region.
+    rejectsLink("trait T { fun f() }\nscoped class H(var h: N?) { fun g(b: N) { h = b } }\n" +
+        "class Q : T { override fun f() { val ar = Arena(64L)\n ar.scope { val h = H(null)\n " +
+        "ar.scope { h.g(N(1, null)) } } } }\nfun main() {}", "'g' links its arguments")
+    // A function asks it of its callers, however it links them.
+    val apart = "\nfun main() { val ar = Arena(64L)\n ar.scope { val a = N(1, null)\n ar.scope { val b = N(2, null)\n "
+    val differ = "'f' links its arguments, which may be in different regions"
+    rejectsLink("fun f(a: N, b: N) { a.next = b }" + apart + "f(a, b) } } }", differ)
+    rejectsLink("fun f(a: N, b: N) { var x = a\n x = b\n x.next = x }" + apart + "f(a, b) } } }", differ)
+    rejectsLink("fun f(a: N, b: N) { a.next = if (a.v > 0) a else b }" + apart + "f(b, a) } } }", differ)
+    rejectsLink("fun f(a: N, b: N) { a.next = b }\nfun g(a: N, b: N) { f(a, b) }" + apart + "g(a, b) } } }",
+        "'g' links its arguments")
+    // The result of 'pick' may be either argument.
+    rejectsLink("fun pick(a: N, b: N): N = if (a.v > 0) a else b" + apart + "a.next = pick(a, b) } } }", kRegions)
     // The inner block's object dies first, whichever way the link points.
     val nested = "fun main() { val ar = Arena(64L)\n ar.scope { val outer = N(1, null)\n ar.scope { val inner = N(2, null)\n "
     rejectsLink(nested + "outer.next = inner } } }", kRegions)
@@ -130,6 +144,24 @@ fun linksJoinOnlyObjectsOfOneRegion() {
     rejectsLink("fun f(p: N, ar: Arena) { ar.scope { val n = N(1, p) } }\nfun main() {}", kRegions)
     rejectsLink("fun main() { val ar = Arena(64L)\n ar.scope { val a = N(1, null)\n run { a.next = N(2, null) } } }",
         kRegions)
+}
+
+@Test
+fun arenaAllocationForTheCaller() {
+    val make = "fun make(): N = N(1, null)\n"
+    val needs = "'make' allocates in its caller's arena: call it inside 'Arena.scope'"
+    rejectsLink(make + "fun main() { val n = make() }", needs)
+    rejectsLink(make + "val g = make().v\nfun main() {}", needs)
+    rejectsLink(make + "fun main() { run { make() } }", needs)
+    rejectsLink(make + "fun f() = make().v\nfun main() { println(f()) }", "'f' allocates in its caller's arena")
+    // A trait method cannot take an arena.
+    rejectsLink("trait T { fun f() }\nclass Q : T { override fun f() { val n = N(1, null) } }\nfun main() {}",
+        "'N' has links")
+    rejectsLink("fun keep(f: () -> Unit) {}\nfun g(): N { val r = N(1, null)\n keep { N(2, null) }\n return r }\n" +
+        "fun main() {}", "a lambda that constructs in an arena must be passed to a 'scoped' parameter")
+    rejectsLink("scoped class S(val s: String)\nfun f(): S = S(\"x\")\nfun main() {}",
+        "cannot return a scoped class object made in this frame")
+    assertThat(compiles(kLinks + make + "fun main() { val ar = Arena(64L)\n ar.scope { println(make().v) } }")).isTrue()
 }
 
 @Test

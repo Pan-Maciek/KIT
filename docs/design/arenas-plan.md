@@ -46,7 +46,7 @@ since a field cannot hold a byref.
 | A1 Pointer references (done) | `ptr<C>` in IR, image, verifier and both JIT tiers. Replaces `byref` for scoped class. Gate: the benchmark above is no slower than the GC; frame allocation is 5% short of it, to be met by A2. | Today's programs, fast |
 | A2 Arena and scope (done) | `mmap`ed `Arena`, `scope` as a std method with a `scoped` lambda, construction inside the braces, rewind on every exit, exhaustion panics. The benchmark takes 1.09 s against 1.30 s for the GC. | Temporary objects in loops |
 | A3 Links (done) | `Node?` fields, `var` references, `==`/`===` identity, and the rule that nothing may point to a shorter-lived object. For now a link joins only objects of one region. | Lists, traversal |
-| A4 Caller regions | Functions that return new objects, region inference including recursion, lifetime relations between parameters | Builders and trees: the program above |
+| A4 Caller regions (done) | Functions that return new objects, region inference including recursion, lifetime relations between parameters | Builders and trees: the program above |
 | A5 Arena arrays | Fixed-size arrays of numbers and references in the arena, then a growable list in std | Graphs, operand lists, worklists |
 | A6 Adoption | Seed promotion, tooling shows inferred regions, one real user in the compiler or JIT | Production use |
 
@@ -54,6 +54,11 @@ A3's rule is stricter than the [lifetimes](lifetimes.md#mutating-through-aliases
 inner object point at an outer one. With links kept within a region, what is read through one is
 exactly in that region, so it can be stored to again (appending at a list's tail). Allowing inward to
 outward links later needs the checker to tell a known region from a lower bound.
+
+A4 is inferred in `compiler/sema/SemaRegions.kit`: a function that needs the arena gets a hidden `$arena`
+context parameter, and the IR verifier finds what each function returns and asks of its callers again.
+Not covered yet: trait, generic and fallible functions, and telling apart the regions of one function's
+temporaries from those of its result.
 
 A4 is where arenas become useful. A5 is needed for compiler and JIT data.
 
