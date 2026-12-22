@@ -1,6 +1,7 @@
 #include "image/exe.h"
 
 #include <fcntl.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #if defined(__APPLE__)
@@ -65,38 +66,78 @@ std::string self_exe_path() {
 #endif
 }
 
+namespace {
+
+struct Footer {
+  uint64_t offset, size;  // of the image in the file
+  uint32_t version;
+  uint64_t checksum;
+};
+
+// The footer of the open file `path`; nullopt if it has none.
+std::expected<std::optional<Footer>, std::string> read_footer(int fd, const std::string& path) {
+  struct stat st {};
+  if (::fstat(fd, &st) != 0) return std::unexpected(std::format("cannot stat '{}': {}", path, errno_text()));
+  auto size = static_cast<uint64_t>(st.st_size);
+  if (size < kFooterSize) return std::nullopt;
+  uint8_t footer[kFooterSize];
+  if (!pread_all(fd, footer, kFooterSize, size - kFooterSize))
+    return std::unexpected(std::format("cannot read '{}'", path));
+  if (std::memcmp(footer, kExeMagic, sizeof kExeMagic) != 0) return std::nullopt;
+
+  const Footer f{get_le(footer + 8, 8), get_le(footer + 16, 8), static_cast<uint32_t>(get_le(footer + 24, 4)),
+                 get_le(footer + 32, 8)};
+  auto reserved = static_cast<uint32_t>(get_le(footer + 28, 4));
+  if (!is_readable_version(f.version))
+    return std::unexpected(std::format("'{}': embedded image has format version {} (this runtime reads version {})",
+                                       path, f.version, kFormatVersion));
+  uint64_t body = size - kFooterSize;
+  if (reserved != 0 || f.offset > body || f.size != body - f.offset)
+    return std::unexpected(std::format("'{}': corrupt executable footer", path));
+  return f;
+}
+
+// The footer and the payload header must name the same version.
+std::expected<void, std::string> check_version(std::span<const uint8_t> image, const Footer& f, const std::string& path) {
+  if (image.size() < 12 || get_le(image.data() + 8, 4) != f.version)
+    return std::unexpected(std::format("'{}': embedded image version does not match its footer", path));
+  return {};
+}
+
+}  // namespace
+
 std::expected<std::optional<std::vector<uint8_t>>, std::string> read_embedded_image(const std::string& path) {
   Fd f(::open(path.c_str(), O_RDONLY | O_CLOEXEC));
   // No /proc (chroot, minimal container): behave as a plain binary.
   if (f.fd < 0 && errno == ENOENT) return std::nullopt;
   if (f.fd < 0) return std::unexpected(std::format("cannot open '{}': {}", path, errno_text()));
-  struct stat st {};
-  if (::fstat(f.fd, &st) != 0) return std::unexpected(std::format("cannot stat '{}': {}", path, errno_text()));
-  auto size = static_cast<uint64_t>(st.st_size);
-  if (size < kFooterSize) return std::nullopt;
-  uint8_t footer[kFooterSize];
-  if (!pread_all(f.fd, footer, kFooterSize, size - kFooterSize))
-    return std::unexpected(std::format("cannot read '{}'", path));
-  if (std::memcmp(footer, kExeMagic, sizeof kExeMagic) != 0) return std::nullopt;
-
-  uint64_t offset = get_le(footer + 8, 8);
-  uint64_t image_size = get_le(footer + 16, 8);
-  auto version = static_cast<uint32_t>(get_le(footer + 24, 4));
-  auto reserved = static_cast<uint32_t>(get_le(footer + 28, 4));
-  uint64_t checksum = get_le(footer + 32, 8);
-  if (!is_readable_version(version))
-    return std::unexpected(std::format("'{}': embedded image has format version {} (this runtime reads version {})",
-                                       path, version, kFormatVersion));
-  uint64_t body = size - kFooterSize;
-  if (reserved != 0 || offset > body || image_size != body - offset)
-    return std::unexpected(std::format("'{}': corrupt executable footer", path));
-  std::vector<uint8_t> image(image_size);
-  if (!pread_all(f.fd, image.data(), image.size(), offset))
+  auto footer = read_footer(f.fd, path);
+  if (!footer) return std::unexpected(footer.error());
+  if (!*footer) return std::nullopt;
+  std::vector<uint8_t> image((*footer)->size);
+  if (!pread_all(f.fd, image.data(), image.size(), (*footer)->offset))
     return std::unexpected(std::format("cannot read the embedded image of '{}'", path));
-  if (fnv1a64(image) != checksum) return std::unexpected(std::format("'{}': corrupt embedded image (checksum mismatch)", path));
-  // The footer and the payload header must name the same version.
-  if (image.size() < 12 || get_le(image.data() + 8, 4) != version)
-    return std::unexpected(std::format("'{}': embedded image version does not match its footer", path));
+  if (fnv1a64(image) != (*footer)->checksum)
+    return std::unexpected(std::format("'{}': corrupt embedded image (checksum mismatch)", path));
+  if (auto ok = check_version(image, **footer, path); !ok) return std::unexpected(ok.error());
+  return image;
+}
+
+std::expected<std::span<uint8_t>, std::string> map_embedded_image(const std::string& path) {
+  Fd f(::open(path.c_str(), O_RDONLY | O_CLOEXEC));
+  if (f.fd < 0 && errno == ENOENT) return std::span<uint8_t>();
+  if (f.fd < 0) return std::unexpected(std::format("cannot open '{}': {}", path, errno_text()));
+  auto footer = read_footer(f.fd, path);
+  if (!footer) return std::unexpected(footer.error());
+  if (!*footer || (*footer)->size == 0) return std::span<uint8_t>();
+  // From the start of the page the image starts in (its own, as `kit build` writes it).
+  const auto page = static_cast<uint64_t>(::sysconf(_SC_PAGESIZE));
+  const uint64_t skipped = (*footer)->offset % page;
+  void* p = ::mmap(nullptr, skipped + (*footer)->size, PROT_READ | PROT_WRITE, MAP_PRIVATE, f.fd,
+                   static_cast<off_t>((*footer)->offset - skipped));
+  if (p == MAP_FAILED) return std::unexpected(std::format("cannot map '{}': {}", path, errno_text()));
+  const std::span<uint8_t> image(static_cast<uint8_t*>(p) + skipped, (*footer)->size);
+  if (auto ok = check_version(image, **footer, path); !ok) return std::unexpected(ok.error());
   return image;
 }
 

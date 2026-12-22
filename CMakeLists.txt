@@ -94,6 +94,14 @@ include(cmake/jit_platform.cmake)
 
 # The linker extracts the empty table only when no project table object preceded this archive.
 add_library(kitnative STATIC src/native/bundled.c src/native/empty_project.c)
+# Compiled code in an image is only good for the runtime it was compiled by.
+file(GLOB_RECURSE KIT_RUNTIME_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/*.def" "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c")
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/runtime_abi.cpp
+  COMMAND ${CMAKE_COMMAND} -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}/src
+    "-DCONFIG=${CMAKE_BUILD_TYPE} ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} ${CMAKE_CXX_FLAGS} ${KIT_JIT_COMPILE_DEFS}"
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/runtime_abi.cpp -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/runtime_abi.cmake
+  DEPENDS ${KIT_RUNTIME_FILES} cmake/runtime_abi.cmake VERBATIM)
 add_library(kitcore STATIC
   src/ir/type.cpp
   src/ir/op.cpp
@@ -105,6 +113,8 @@ add_library(kitcore STATIC
   src/image/image.cpp
   src/image/exe.cpp
   src/runtime/layout.cpp
+  src/runtime/saved.cpp
+  ${CMAKE_CURRENT_BINARY_DIR}/runtime_abi.cpp
   src/runtime/heap.cpp
   src/runtime/gc_workers.cpp
   src/runtime/scavenge.cpp

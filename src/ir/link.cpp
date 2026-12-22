@@ -15,7 +15,8 @@ namespace {
 // without its linear search. Holds views of the function names, which linking does not change.
 class FunctionRefs {
  public:
-  explicit FunctionRefs(const Module& m) {
+  explicit FunctionRefs(const Module& m) : source_(m.source.get()) {
+    if (source_) return;
     for (std::size_t i = 0; i < m.functions.size(); ++i) {
       const Function& f = m.functions[i];
       if (!by_name_.try_emplace(f.name, static_cast<uint32_t>(i)).second) overloaded_.insert(f.name);
@@ -23,6 +24,7 @@ class FunctionRefs {
     }
   }
   uint32_t index_of(std::string_view ref) const {
+    if (source_) return source_->linked_index(ref);
     auto [name, sig] = split_fn_ref(ref);
     if (sig.empty()) {
       auto it = by_name_.find(name);
@@ -33,6 +35,7 @@ class FunctionRefs {
   }
 
  private:
+  const FunctionSource* source_;
   std::unordered_map<std::string_view, uint32_t> by_name_;
   std::unordered_set<std::string_view> overloaded_;
   std::unordered_map<std::string, uint32_t> by_key_;
@@ -99,29 +102,98 @@ void color_selectors(Module& m) {
 
 }  // namespace
 
+namespace {
+
+void assign_call_colors(const Module& m, Function& fn) {
+  for (CallInfo& ci : fn.calls) {
+    ci.color = kNoColor;
+    if (ci.method.empty() || ci.callee_index >= m.classes.size() || ci.slot_index == kUnresolved) continue;
+    const ClassInfo& callee = m.classes[ci.callee_index];
+    if (callee.is_interface && ci.slot_index < callee.vtable.size()) ci.color = callee.vtable[ci.slot_index].color;
+  }
+}
+
+}  // namespace
+
 void assign_call_colors(Module& m) {
-  for (Function& fn : m.functions)
-    for (CallInfo& ci : fn.calls) {
-      ci.color = kNoColor;
-      if (ci.method.empty() || ci.callee_index >= m.classes.size() || ci.slot_index == kUnresolved) continue;
-      const ClassInfo& callee = m.classes[ci.callee_index];
-      if (callee.is_interface && ci.slot_index < callee.vtable.size()) ci.color = callee.vtable[ci.slot_index].color;
+  for (Function& fn : m.functions) assign_call_colors(m, fn);
+}
+
+struct LinkNames::Maps {
+  explicit Maps(const Module& m) : functions(m) {
+    for (std::size_t i = 0; i < m.classes.size(); ++i) classes.try_emplace(m.classes[i].name, static_cast<uint32_t>(i));
+    for (std::size_t i = 0; i < m.globals.size(); ++i) globals.try_emplace(m.globals[i].name, static_cast<uint32_t>(i));
+  }
+  FunctionRefs functions;
+  std::unordered_map<std::string_view, uint32_t> classes, globals;
+};
+
+LinkNames::LinkNames(const Module& m) : maps_(std::make_unique<Maps>(m)) {}
+LinkNames::~LinkNames() = default;
+uint32_t LinkNames::function(std::string_view ref) const { return maps_->functions.index_of(ref); }
+uint32_t LinkNames::class_(std::string_view name) const {
+  auto it = maps_->classes.find(name);
+  return it == maps_->classes.end() ? kUnresolved : it->second;
+}
+uint32_t LinkNames::global(std::string_view name) const {
+  auto it = maps_->globals.find(name);
+  return it == maps_->globals.end() ? kUnresolved : it->second;
+}
+
+std::expected<void, std::string> link_function(const Module& m, const LinkNames& names, Function& fn) {
+  for (CallInfo& ci : fn.calls) {
+    ci.slot_index = kUnresolved;
+    if (ci.callee.empty() && ci.method.empty()) continue;  // closure.call has no static callee
+    if (ci.method.empty()) {
+      ci.callee_index = names.function(ci.callee + ci.sig);
+      if (ci.callee_index == kUnresolved)
+        return std::unexpected(std::format("function '{}': call to {} function '{}{}'", fn.name,
+                                           m.has_function_named(ci.callee) ? "unknown or ambiguous" : "unknown",
+                                           ci.callee, ci.sig));
+    } else {
+      ci.callee_index = names.class_(ci.callee);
+      if (ci.callee_index == kUnresolved)
+        return std::unexpected(
+            std::format("function '{}': virtual call on unknown type '{}'", fn.name, ci.callee));
+      ci.slot_index = m.classes[ci.callee_index].vmethod_index(ci.method, ci.sig);
+      if (ci.slot_index == kUnresolved)
+        return std::unexpected(std::format("function '{}': type '{}' has no (unambiguous) virtual method '{}{}'",
+                                           fn.name, ci.callee, ci.method, ci.sig));
     }
+  }
+  for (MemberRef& mr : fn.members) {
+    mr.class_index = names.class_(mr.cls);
+    mr.struct_index = kUnresolved;
+    mr.field_index = kUnresolved;
+    if (mr.class_index == kUnresolved) {
+      mr.struct_index = m.struct_index(mr.cls);
+      if (mr.struct_index == kUnresolved)
+        return std::unexpected(std::format("function '{}': unknown class '{}'", fn.name, mr.cls));
+    }
+    if (mr.field.empty()) continue;
+    mr.field_index = mr.struct_index != kUnresolved ? m.structs[mr.struct_index].field_index(mr.field)
+                                                    : m.classes[mr.class_index].field_index(mr.field);
+    if (mr.field_index == kUnresolved)
+      return std::unexpected(std::format("function '{}': {} '{}' has no field '{}'", fn.name,
+                                         mr.struct_index != kUnresolved ? "struct" : "class", mr.cls, mr.field));
+  }
+  for (GlobalRef& gr : fn.globals) {
+    gr.global_index = names.global(gr.name);
+    if (gr.global_index == kUnresolved)
+      return std::unexpected(std::format("function '{}': unknown global '{}'", fn.name, gr.name));
+  }
+  for (const ExceptionHandler& h : fn.handlers) {
+    if (names.class_(h.catch_class) == kUnresolved)
+      return std::unexpected(std::format("function '{}': catch of unknown class '{}'", fn.name, h.catch_class));
+  }
+  assign_call_colors(m, fn);
+  return {};
 }
 
 std::expected<void, std::string> link_module(Module& m) {
-  // Name -> index maps (the first of duplicate names wins, like the linear lookups).
-  const FunctionRefs fns(m);
-  std::unordered_map<std::string_view, uint32_t> cls, gls;
-  for (std::size_t i = 0; i < m.classes.size(); ++i) cls.try_emplace(m.classes[i].name, static_cast<uint32_t>(i));
-  for (std::size_t i = 0; i < m.globals.size(); ++i) gls.try_emplace(m.globals[i].name, static_cast<uint32_t>(i));
-  auto lookup = [](const auto& map, std::string_view name) {
-    auto it = map.find(name);
-    return it == map.end() ? kUnresolved : it->second;
-  };
-  auto fidx = [&](std::string_view ref) { return fns.index_of(ref); };
-  auto cidx = [&](std::string_view n) { return lookup(cls, n); };
-  auto gidx = [&](std::string_view n) { return lookup(gls, n); };
+  const LinkNames names(m);
+  auto fidx = [&](std::string_view ref) { return names.function(ref); };
+  auto cidx = [&](std::string_view n) { return names.class_(n); };
   for (GlobalInfo& g : m.globals) {
     if (!g.init.empty() && fidx(g.init) == kUnresolved)
       return std::unexpected(std::format("global '{}': unknown initializer function '{}'", g.name, g.init));
@@ -153,54 +225,8 @@ std::expected<void, std::string> link_module(Module& m) {
   }
   if (auto r = link_boxes(m); !r) return r;
   if (auto r = link_dispatch(m); !r) return r;
-  for (Function& fn : m.functions) {
-    for (CallInfo& ci : fn.calls) {
-      ci.slot_index = kUnresolved;
-      if (ci.callee.empty() && ci.method.empty()) continue;  // closure.call has no static callee
-      if (ci.method.empty()) {
-        ci.callee_index = fidx(ci.callee + ci.sig);
-        if (ci.callee_index == kUnresolved)
-          return std::unexpected(std::format("function '{}': call to {} function '{}{}'", fn.name,
-                                             m.has_function_named(ci.callee) ? "unknown or ambiguous" : "unknown",
-                                             ci.callee, ci.sig));
-      } else {
-        ci.callee_index = cidx(ci.callee);
-        if (ci.callee_index == kUnresolved)
-          return std::unexpected(
-              std::format("function '{}': virtual call on unknown type '{}'", fn.name, ci.callee));
-        ci.slot_index = m.classes[ci.callee_index].vmethod_index(ci.method, ci.sig);
-        if (ci.slot_index == kUnresolved)
-          return std::unexpected(std::format("function '{}': type '{}' has no (unambiguous) virtual method '{}{}'",
-                                             fn.name, ci.callee, ci.method, ci.sig));
-      }
-    }
-    for (MemberRef& mr : fn.members) {
-      mr.class_index = cidx(mr.cls);
-      mr.struct_index = kUnresolved;
-      mr.field_index = kUnresolved;
-      if (mr.class_index == kUnresolved) {
-        mr.struct_index = m.struct_index(mr.cls);
-        if (mr.struct_index == kUnresolved)
-          return std::unexpected(std::format("function '{}': unknown class '{}'", fn.name, mr.cls));
-      }
-      if (mr.field.empty()) continue;
-      mr.field_index = mr.struct_index != kUnresolved ? m.structs[mr.struct_index].field_index(mr.field)
-                                                      : m.classes[mr.class_index].field_index(mr.field);
-      if (mr.field_index == kUnresolved)
-        return std::unexpected(std::format("function '{}': {} '{}' has no field '{}'", fn.name,
-                                           mr.struct_index != kUnresolved ? "struct" : "class", mr.cls, mr.field));
-    }
-    for (GlobalRef& gr : fn.globals) {
-      gr.global_index = gidx(gr.name);
-      if (gr.global_index == kUnresolved)
-        return std::unexpected(std::format("function '{}': unknown global '{}'", fn.name, gr.name));
-    }
-    for (const ExceptionHandler& h : fn.handlers) {
-      if (cidx(h.catch_class) == kUnresolved)
-        return std::unexpected(std::format("function '{}': catch of unknown class '{}'", fn.name, h.catch_class));
-    }
-  }
-  assign_call_colors(m);
+  for (Function& fn : m.functions)
+    if (auto r = link_function(m, names, fn); !r) return r;
   return {};
 }
 

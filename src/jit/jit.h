@@ -12,6 +12,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -21,6 +22,9 @@ class Vm;
 struct FnBody;
 struct JitImpl;
 struct CodeBlock;
+
+// There is no way to run a body without compiled code.
+[[noreturn]] void jit_fatal(std::string_view what);
 
 struct JitOptions {
   // Print the code of bodies of this function ("*": all) to stderr.
@@ -32,6 +36,8 @@ struct JitOptions {
   // under GC stress or with `dump`, which need their own code). Read by the
   // Vm's constructor only.
   std::span<const uint8_t> precompiled;
+  // `precompiled` is a private, writable mapping of its own, which outlives the Vm: used without a copy.
+  bool precompiled_in_place = false;
   // The image of the app jit/host: bodies compiled at tier 0 that the JIT written in Kit supports get
   // their code from it. KIT_JIT_KIT; also set in options made without from_env(), so that
   // a whole test run can be switched over.
@@ -75,7 +81,7 @@ struct JitOptions {
 
 struct JitStats {
   uint64_t compiled = 0;    // bodies compiled
-  uint64_t precompiled = 0; // bodies loaded precompiled
+  uint64_t precompiled = 0; // bodies made with precompiled code
   uint64_t shared = 0;      // compilations (or precompiled bodies) that got code another instantiation had
   uint64_t shared_hot = 0;  // of those, tier 2 and 3 compilations
   uint64_t code_bytes = 0;  // machine code generated for bodies (shared code once)
@@ -119,16 +125,15 @@ class Jit {
   std::expected<std::optional<uint64_t>, std::string> enter(const FnBody& b, uint64_t* regs);
 
   // Compiles every body reachable from the module's entry and returns the code
-  // in loadable form (jit/precompiled.h). Call before anything has run.
-  std::vector<uint8_t> precompile();
+  // in loadable form (runtime/saved.h). Call before anything has run.
+  // `function_offsets` are of the image the module was read from (image::LoadOptions), so that it can be read lazily.
+  std::vector<uint8_t> precompile(std::span<const uint32_t> function_offsets = {});
   // The same, with `replacements` for the code of some bodies, in the form of write_replacements
   // (jit/share/host.cpp). Fails on malformed input.
-  std::expected<std::vector<uint8_t>, std::string> precompile_with(std::span<const uint8_t> replacements);
+  std::expected<std::vector<uint8_t>, std::string> precompile_with(std::span<const uint8_t> replacements,
+                                                                  std::span<const uint32_t> function_offsets = {});
   // The bodies a JIT written in Kit can compile, and the layout it compiles against (jit/core/src/Input.kit).
   std::vector<uint8_t> describe_bodies();
-  // Installs what precompile() returned. Call before anything has run.
-  void load_precompiled(std::span<const uint8_t> code);
-
   const JitStats& stats() const;
 
  private:

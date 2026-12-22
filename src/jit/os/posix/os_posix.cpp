@@ -12,6 +12,8 @@ void* reserve_table(std::size_t bytes) {
   return table == MAP_FAILED ? nullptr : table;
 }
 
+bool make_executable(void* ptr, std::size_t bytes) { return ::mprotect(ptr, bytes, PROT_READ | PROT_EXEC) == 0; }
+
 void release_table(void* ptr, std::size_t bytes) { ::munmap(ptr, bytes); }
 
 }  // namespace kit::jit_os

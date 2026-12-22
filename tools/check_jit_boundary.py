@@ -25,7 +25,6 @@ PORTABLE_ROOTS = [
     JIT / "inliner.h",
     JIT / "inliner.cpp",
     JIT / "precompiled.h",
-    JIT / "precompiled.cpp",
     *sorted((JIT / "share").glob("*.h")),
     *sorted((JIT / "share").glob("*.cpp")),
 ]

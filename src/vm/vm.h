@@ -61,6 +61,7 @@ struct DeoptPoint {
   uint64_t assumption() const { return (static_cast<uint64_t>(kind) << 32) | key; }
 };
 
+inline constexpr std::size_t kMaxBodies = std::size_t{1} << 20;
 inline constexpr uint32_t kNoGvm = 0xFFFFFFFF;
 
 struct FnBody : FrameBody {
@@ -310,6 +311,13 @@ class Vm {
   std::expected<const FnBody*, std::string> dispatch_generic(uint32_t id, const MethodTable* mt);
 
   const Module& module_;
+  // What a precompiled program starts from (runtime/saved.h), or null. Its bodies are made when they are first asked
+  // for (body), with the ids and at the addresses compiled code knows them by.
+  std::unique_ptr<Saved> saved_;
+  std::vector<Type> saved_types_;
+  std::vector<Type> saved_list(uint32_t first, uint32_t count) const;  // of SavedPart::InstTypes
+  uint32_t saved_body(uint32_t fn_index, std::span<const Type> inst) const;  // its id, or kNoBodyId
+  void save(SavedWriter& out, TypeWriter& types) const;
   TypeTable types_;  // before heap_: objects name their MethodTables by offset into it
   Heap heap_;
   std::vector<uint64_t> globals_;  // never resized: registered as roots, and compiled code holds its address
@@ -346,11 +354,18 @@ class Vm {
   std::optional<int32_t> exit_code_;
   NativeFault native_fault_ = NativeFault::None;  // of the last native call
   std::unordered_map<std::string, NativeEntry> natives_;
-  std::vector<std::vector<StringObject*>> strings_;              // per function: its literals (image, not roots)
-  std::vector<std::unique_ptr<FnBody>> plain_;                    // per function: non-generic body (lazy)
-  std::unordered_map<std::string, std::unique_ptr<FnBody>> instantiations_;  // generic bodies by key
-  std::vector<uint32_t> receiver_class_;                          // per function: class of `this` params
-  std::vector<const FnBody*> bodies_;                             // every body, by FnBody::id
+  // Per function with a body: its literals (image, not roots).
+  std::unordered_map<uint32_t, std::vector<StringObject*>> strings_;
+  const std::vector<StringObject*>& literals(uint32_t fn_index);
+  std::vector<const FnBody*> plain_;                              // per function: non-generic body (lazy)
+  std::unordered_map<std::string, const FnBody*> instantiations_;  // generic bodies by key
+  std::unordered_map<uint32_t, uint32_t> receiver_class_;          // class of `this` params, where asked for
+  // Every body, by FnBody::id, which also says where it is. A body of `saved_` that is not made yet is null in
+  // `bodies_`, but its address is known.
+  Reservation body_room_{kMaxBodies * sizeof(FnBody)};
+  std::vector<const FnBody*> bodies_;
+  const FnBody* body_address(uint32_t id) const { return body_room_.as<const FnBody>() + id; }
+  const FnBody& body(uint32_t id);
   Task main_task_;
   Task* task_ = &main_task_;  // the running Task (only one for now)
   // Declared after heap_ and after what they register, so that they unregister first.

@@ -154,7 +154,11 @@ void TypeTable::set_gvm(const MethodTable* mt, uint32_t id, uint32_t body_id) co
   table->gvm_count = static_cast<uint32_t>(ids.size());
 }
 
-TypeTable::TypeTable(const Module& m) : module_(m), arena_(kMetadataReservation) {
+TypeTable::TypeTable(const Module& m, const SavedTypes* saved) : module_(m), arena_(kMetadataReservation) {
+  if (saved) {
+    restore(*saved);
+    return;
+  }
   // Non-generic structs up front; instantiations of generic ones on first use.
   for (const StructInfo& st : m.structs)
     if (!st.is_generic() && !value_layout(Type::struct_(st.name)) && error_.empty())
@@ -191,12 +195,64 @@ TypeTable::TypeTable(const Module& m) : module_(m), arena_(kMetadataReservation)
       for (Type pt : vm.params) intern(pt);
     }
   }
-  for (const Function& fn : m.functions) {
+  for (uint32_t i = 0; i < m.function_count(); ++i) {
+    const Function& fn = m.function(i);
     intern(fn.ret);
     for (Type cap : fn.captures) intern(cap);
     for (const RegInfo& r : fn.regs) intern(r.type);
     for (Type to : fn.type_ops) intern(to);
   }
+}
+
+void TypeTable::restore(const SavedTypes& saved) {
+  std::memcpy(arena_.begin() + kFirstMethodTableOff, saved.arena.data() + kFirstMethodTableOff,
+              saved.arena.size() - kFirstMethodTableOff);
+  arena_used_ = saved.arena.size();
+  for (const auto& [offset, type] : saved.type_args)
+    *reinterpret_cast<Type*>(arena_.begin() + offset) = saved.types[type];
+  owned_.reserve(saved.tables.size());
+  by_type_.reserve(saved.tables.size());
+  for (const auto& [mt_off, type] : saved.tables) {
+    owned_.push_back(reinterpret_cast<MethodTable*>(arena_.begin() + mt_off));
+    if (type != kNoIndex) by_type_.emplace(saved.types[type].ref_type, owned_.back());
+  }
+  for (uint32_t type : saved.values) value_layout(saved.types[type]);
+  for (const auto& [mt_off, method, body] : saved.gvm_bodies) set_gvm(meta_at<MethodTable>(mt_base(), mt_off), method, body);
+  string_mt_ = mt_for(Type::ref_string());
+  u8_array_mt_ = mt_for(Type::ref_array(Type::u8()));
+  u8_immutable_array_mt_ = mt_for(Type::ref_array(Type::u8(), ArrayKind::Immutable));
+  string_array_mt_ = mt_for(Type::ref_array(Type::ref_string()));
+}
+
+void TypeTable::save(SavedWriter& out, TypeWriter& types) const {
+  std::vector<std::byte> arena(arena_.begin(), arena_.begin() + arena_used_);
+  std::vector<SavedTable> tables;
+  std::vector<SavedTypeArg> type_args;
+  std::vector<SavedGvmBody> gvm_bodies;
+  std::unordered_map<const MethodTable*, const RefType*> type_of;
+  for (const auto& [type, mt] : by_type_) type_of.emplace(mt, type);
+  for (const MethodTable* mt : owned_) {
+    const auto it = type_of.find(mt);
+    tables.push_back({mt->mt_off, it == type_of.end() ? kNoIndex : types.add(Type(it->second))});
+    // What an address is part of is filled in again by restore().
+    auto* copy = reinterpret_cast<MethodTable*>(arena.data() + mt->mt_off);
+    copy->gvm_ids = nullptr;
+    copy->gvm_count = 0;
+    for (uint32_t id = 0; id < mt->gvm_count; ++id)
+      if (mt->gvm_ids[id] != kNoBodyId) gvm_bodies.push_back({mt->mt_off, id, mt->gvm_ids[id]});
+    for (std::size_t i = 0; i < mt->type_args.size(); ++i) {
+      const auto offset = static_cast<uint32_t>(mt->type_args.off + i * sizeof(Type));
+      type_args.push_back({offset, types.add(mt->type_args.span(mt_base())[i])});
+      std::memset(arena.data() + offset, 0, sizeof(Type));
+    }
+  }
+  std::vector<uint32_t> values;
+  for (const auto& v : values_) values.push_back(types.add(v->type));
+  out.put(SavedPart::Arena, arena);
+  out.put(SavedPart::Tables, tables);
+  out.put(SavedPart::TypeArgs, type_args);
+  out.put(SavedPart::GvmBodies, gvm_bodies);
+  out.put(SavedPart::Values, values);
 }
 
 const MethodTable* TypeTable::mt_for(Type t) const {
@@ -343,7 +399,6 @@ void TypeTable::adopt_any(MethodTable* mt) const {
   ie.iface_off = any->mt_off;
   ie.methods = meta_array<uint32_t>(ac.vtable.size(), 0);
   for (std::size_t i = 0; i < ac.vtable.size(); ++i) ie.methods.span(mt_base())[i] = ac.vtable[i].impl_index;
-  ie.bodies = meta_array<const void*>(ac.vtable.size(), nullptr);
   ie.body_ids = meta_array<uint32_t>(ac.vtable.size(), kNoBodyId);
   mt->itables_fast.span(mt_base())[0] = {any->mt_off, ie.body_ids.off};
   uint32_t colors = 0;
@@ -386,8 +441,8 @@ std::vector<uint32_t> TypeTable::trait_fields(const ClassInfo& c, uint32_t class
   for (const IfaceImplInfo& ii : c.iface_impls)
     if (&ii != trait && ii.iface != "Any" && !extends(trait->iface_index, ii.iface)) return out;
   for (uint32_t impl : trait->impl_indices) {
-    if (impl >= module_.functions.size()) continue;
-    const Function& fn = module_.functions[impl];
+    if (impl >= module_.function_count()) continue;
+    const Function& fn = module_.function(impl);
     if (fn.meta.generated != GeneratedKind::TraitGetter && fn.meta.generated != GeneratedKind::TraitSetter) continue;
     for (const Block& blk : fn.blocks)
       for (const Instr& in : blk.instrs) {
@@ -509,7 +564,6 @@ const MethodTable* TypeTable::make_class(Type t) const {
     InterfaceEntry& ie = mt->itables.span(mt_base())[i];
     ie.iface_off = iface->mt_off;
     ie.methods = meta_copy<uint32_t>(*methods);
-    ie.bodies = meta_array<const void*>(methods->size(), nullptr);
     ie.body_ids = meta_array<uint32_t>(methods->size(), kNoBodyId);
     mt->itables_fast.span(mt_base())[i] = {iface->mt_off, ie.body_ids.off};
   }

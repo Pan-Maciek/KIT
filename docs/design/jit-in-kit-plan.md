@@ -1,7 +1,7 @@
 # Plan: the whole JIT in Kit, working with AOT code
 
-Status: proposal (2026-12-22), with three points [decided](#decided). Stage J1 is done except for making it the
-default ([progress](#progress)); everything else is still to do.
+Status: proposal (2026-12-22), with three points [decided](#decided). Stages J1 (except for making it the
+default), J2 and J3 are done ([progress](#progress)); everything else is still to do.
 It turns the direction in [self-hosted-jit.md](self-hosted-jit.md) into ordered work, and answers how
 precompiled (AOT) code and the JIT share the job. Current state: [the Kit JIT so
 far](../internals/jit-porting.md#the-kit-jit-so-far), [frames and calls](kit-jit-frames.md).
@@ -11,7 +11,7 @@ far](../internals/jit-porting.md#the-kit-jit-so-far), [frames and calls](kit-jit
 1. **One compiler in Kit, used twice.** The same code generator runs in `kit build` (AOT) and at run time (JIT).
 2. **The closed world replaces most speculation.** In our largest program 91% of executed trait calls have
    one possible target. The JIT proves about 2% of them today and guesses the rest from profiles.
-3. **AOT code can be fully prelinked**, with no relocations in the code. Today loading it costs more than it saves.
+3. **AOT code can be fully prelinked**, with no relocations in the code. Since J3, loading it is a mapping.
 4. **Switching to JIT code needs no patching.** Calls keep going through the code table; a tier-up is one write.
 5. **The C++ JIT can go before speculation is ported**, if the benchmarks in J0 confirm what we measured: bets
    gained nothing on these workloads.
@@ -291,12 +291,28 @@ For the compiler image:
 | `kit --help`, CPU time | 316 ms | 285 ms |
 
 Tier 0 code is not slower for the extra loads: 0.91× to 1.00× of the CPU time before, on the compiler, `collatz`
-and `binary_trees`. Left for J3:
+and `binary_trees`.
 
-- The loader still computes the table and the pools. Saving the types and literals at build time turns most words
-  into fixed distances, and type offsets into constants.
-- A site is the number of an instruction, so a stack trace still needs the IR. The table of sites that replaces it
-  comes with decoding IR on demand.
+**J3.** Done. The build saves the types, literals, bodies and linked code of the VM it compiled in, and `kitrt` maps
+them ([jit.md](../internals/jit.md#precompiled-code)). A body is made, and its function decoded, on its first call.
+
+| | Before | After |
+|---|---|---|
+| `kit --help` | 285 ms | 13 ms |
+| Its memory | 155 MB | 27 MB |
+| A small program (`fib`) | 5.7 ms | 1.9 ms |
+| `kit check` of the compiler, memory | 540 MB | 480 MB |
+| The `kit` executable | 18.6 MB | 20.2 MB |
+
+Without AOT code `kit --help` took 129 ms, so AOT code now pays off from the first start. Longer runs take the same
+time as before. Code of another runtime build is ignored, by a hash of the runtime's sources. Two things differ from
+the plan above:
+
+- The type arena is copied (1.3 MB, under 1 ms), because it grows while the program runs.
+- `kitrt` no longer compares the image's checksum at startup, since that reads the whole file.
+
+What is left of the 13 ms is mostly decoding and linking classes (3.4 ms), making the types (2.6 ms) and the first
+calls. Stack traces decode the function they name, so no separate table of sites is needed.
 
 ### J6: a new optimizer, not a translation
 

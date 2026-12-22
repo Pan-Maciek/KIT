@@ -142,6 +142,11 @@ class Heap {
   // fields to the immortal arena, and the caller must register those slots with roots().
   std::byte* alloc_immortal_instances(const MethodTable* mt, uint32_t count);
 
+  // Objects made elsewhere, in memory that outlives the heap, count as image objects too.
+  void add_image(std::span<const std::byte> objects) { external_image_ = objects; }
+  // Whether a heap with these options collects at every allocation.
+  static bool stresses(const HeapOptions& options);
+
   // Forces a full collection: everything live ends up in the old generation.
   void collect();
   // Forces a young collection.
@@ -304,6 +309,7 @@ class Heap {
   static std::byte* bump(std::vector<ImageChunk>& chunks, std::size_t size);
   static bool contains(const std::vector<ImageChunk>& chunks, const void* p);
   std::vector<ImageChunk> image_;
+  std::span<const std::byte> external_image_;
   std::vector<ImageChunk> immortal_;  // ref-bearing immortal instances: writable, their ref slots are roots
 };
 

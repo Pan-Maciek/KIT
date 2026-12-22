@@ -294,31 +294,35 @@ load it from a table next to the code, `mov reg, [rip + n]`, so the code is the 
 
 ## Precompiled code
 
-`kit build` compiles the reachable program and stores the code in the image's `Code` section. `kitrt`
-loads it before running anything (`src/jit/precompiled.*`, `Jit::precompile` / `load_precompiled`).
+`kit build` loads the program into a Vm, compiles every reachable body and saves that Vm's state in the image's
+`Code` section: types, literals, bodies and linked code. `kitrt` maps it and starts from there
+([saved_code.cpp](../../src/jit/share/saved_code.cpp); the format is in [saved.h](../../src/runtime/saved.h)).
 
-- **Same walk on both sides.** `Vm::load_reachable` makes the bodies reachable from the entry (calls,
-  closures, global initializers, and every method of every type that can have instances), in an order
-  that depends only on the module. The build and the executable therefore give each body the same id.
-  Each body also stores its closed type arguments as text (`element_spelling`), so the loader can check
-  that an id still denotes that instantiation. The walk stops at type arguments nested 8 deep; deeper
-  instances are compiled on first call.
-- **Format.** The section starts with the magic `KCOD` and a version (`kCodeVersion`). A section without
-  that magic, or with another version, is rejected before anything else is read. Then come the table, the
-  linked code in one piece and where each block is in it, and per body its function, closed arguments, block
-  and pool slots. Bodies that share code name the same block.
-- **No relocations.** The table comes right before the code, padded to whole pages, and the build links the code
-  to it (`JitImpl::link`). A word is described by a body and what it is of that body (`TableWord`): the body
-  itself, a MethodTable or its `mt_off`, a string literal, a closure singleton, an immortal instance. Each value
-  is there once. The code bytes are therefore the same in every process and every build. Shared generic blocks
-  read their pool instead.
-- **Loading** checks the magic, version, body count, function index and closed arguments, then fills the
-  table, the pools and the code table. It does not change the code. A mismatch is fatal. Writer and reader are
-  the same build of kit.
+- **What is reachable.** `Vm::load_reachable` makes the bodies reachable from the entry (calls, closures, global
+  initializers, and every method of every type that can have instances). It runs only in the build. The walk stops at
+  type arguments nested 8 deep; deeper instances are compiled on first call.
+- **No relocations.** The table of values comes right before the code, padded to whole pages, and the build links the
+  code to it (`JitImpl::link`). Each value is there once. The code bytes are therefore the same in every process.
+  Shared generic blocks read their pool instead.
+- **Saved values.** Table and pool words are saved as what they count from and how far (`SavedBase`): a MethodTable is
+  an offset in the type arena, a literal an offset in the literals, a body its id. Loading a word is an addition.
+- **Bodies are made when first called.** `Vm::body_address(id)` is known without the `FnBody` being there, so code
+  and the body table can refer to it. Every entry of the code table starts as the slow-call stub. The first call
+  makes the body, fills its pool and installs its code (`Vm::body`, `JitImpl::install_saved`).
+- **Functions are decoded when first needed**, by a body, a stack trace or a tier-up. The section has the offset of
+  each function in the image and a hash table of their names (`image::FunctionIndex`, `Module::source`).
+- **Three kinds of memory.** The code is mapped read and execute, and shared between processes. Constant data is
+  mapped and only read. Literals, pools and the table are written to, in pages private to the process. The type arena
+  is copied, since it grows. Only a mapped executable is used in place; from any other source the section is copied.
+- **Same build only.** Compiled code knows the offsets, helpers and frame rules of its runtime, so the section holds
+  `runtime_abi()`, a hash of the runtime's sources and build options. If the magic, version, that hash, or the number
+  of functions or classes differs, the section is ignored and the program is compiled as it runs. `KIT_LOG=jit` says
+  why.
 - **Not loaded** under GC stress (precompiled code allocates inline) or with `KIT_JIT_DUMP`.
-- The benefit is startup only, since JIT compilation is already cheap.
-- **Not done:** precompiling only worthwhile bodies (every reachable body is compiled at startup today);
-  saving the table's values at build time and `mmap`ing it and the code; tree shaking of the walk.
+- **Not done:** precompiling only worthwhile bodies; tree shaking of the walk; saving the classes and their dispatch
+  slots, which are still decoded and linked at every start.
+
+`KIT_LOG=startup` logs how long each step takes before the program runs.
 
 ## Error values
 
@@ -443,6 +447,7 @@ classes, since those are pool values. `KIT_SHARE=0` turns sharing off. Tests: `t
   | Variable | Option | Default | Effect |
   |---|---|---|---|
   | `KIT_JIT_DUMP=<fn\|*>` | `dump` | off | print the asmjit listing of matching bodies to stderr |
+  | `KIT_LOG=startup` | | off | log how long each step before the program runs took |
   | `KIT_LOG=jit` (or `kit run --log jit`) | `log` | off | log compiles, tier-ups, inlines, deopts, OSR entries and a stats summary; does not change which code runs |
   | `KIT_TIER_CALLS` / `KIT_TIER_LOOPS` | `tier_calls` / `tier_loops` | 1000 / 10000 | thresholds for T0 to T1 (0: at the first) |
   | `KIT_T1_CALLS` / `KIT_T1_LOOPS` | `t1_calls` / `t1_loops` | 2000 / 20000 | thresholds for T1 to tier 2 and 3 |

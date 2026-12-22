@@ -5,7 +5,7 @@
 //   [0.042s][gc] Pause Young: 4.0M->0.3M (heap 8.0M), promoted 120K, 0.412 ms
 //   [0.044s][jit] compile fib tier 1 (312 bytes)
 //
-// Tags: gc, jit, all (both). Unknown tags are an error where the spec is parsed.
+// Tags: gc, jit, startup (how long each step before the program runs took), all. Unknown tags are an error where the spec is parsed.
 // The flags live in HeapOptions::log_gc and JitOptions::log_jit, so a heap or a
 // VM that is an implementation detail (the one kitc runs in) is not affected.
 #pragma once
@@ -22,6 +22,7 @@ namespace kit::log {
 struct Tags {
   bool gc = false;
   bool jit = false;
+  bool startup = false;
 };
 
 // Parses "gc,jit" / "all" (empty: nothing). On an unknown tag returns false
@@ -33,7 +34,8 @@ inline bool parse(std::string_view spec, Tags& out, std::string& bad) {
     spec = comma == std::string_view::npos ? std::string_view{} : spec.substr(comma + 1);
     if (tag == "gc") out.gc = true;
     else if (tag == "jit") out.jit = true;
-    else if (tag == "all") out.gc = out.jit = true;
+    else if (tag == "startup") out.startup = true;
+    else if (tag == "all") out.gc = out.jit = out.startup = true;
     else if (!tag.empty()) {
       bad = std::string(tag);
       return false;
@@ -71,6 +73,17 @@ void write(std::string_view tag, std::format_string<Args...> fmt, Args&&... args
   std::string line = std::format("[{:.3f}s][{}] ", uptime(), tag) + std::format(fmt, std::forward<Args>(args)...);
   line += '\n';
   std::fwrite(line.data(), 1, line.size(), stderr);
+}
+
+// Startup is one sequence of steps on one thread, so this needs no options: logs that `step` ended, and the time since
+// the last one did.
+inline void startup(std::string_view step) {
+  static const bool on = from_env().startup;
+  if (!on) return;
+  static double last = 0;
+  const double now = uptime();
+  write("startup", "{:7.2f} ms  {}", (now - last) * 1000, step);
+  last = uptime();
 }
 
 }  // namespace kit::log

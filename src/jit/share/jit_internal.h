@@ -95,10 +95,7 @@ struct SlowResult {
   uint64_t action;  // 0: return value; 1: raise JitImpl::pending; else: code address to tail-jump to
 };
 
-inline constexpr std::size_t kCodeTableCapacity = std::size_t{1} << 20;  // bodies
-
-// There is no way to run a body without compiled code.
-[[noreturn]] void jit_fatal(std::string_view what);
+inline constexpr std::size_t kCodeTableCapacity = kMaxBodies;
 
 inline int32_t as_i32(uint64_t s) { return static_cast<int32_t>(static_cast<uint32_t>(s)); }
 
@@ -171,8 +168,28 @@ struct JitImpl {
   uint64_t helper_address(Helper h) const;
   uint64_t runtime_value(const FnBody& b, ValueKind kind, uint32_t a, uint32_t bb);
   // Code to use instead of this JIT's for some bodies, by body id (jit/share/host.cpp).
-  std::vector<uint8_t> precompile(std::unordered_map<uint32_t, Replacement> overrides = {});
-  void link(CodeSection& out, const std::vector<CodeBlock>& blocks, const std::vector<uint32_t>& owners);
+  std::vector<uint8_t> precompile(std::span<const uint32_t> function_offsets,
+                                  std::unordered_map<uint32_t, Replacement> overrides = {});
+  // The code and what it reads of each body, from precompile() to save().
+  struct Program {
+    struct Body {
+      uint32_t block = kNoIndex;  // in `blocks`; instantiations may share one
+      std::vector<PoolSlot> slots;
+    };
+    struct Word {
+      uint32_t body;
+      ValueKind kind;
+      uint32_t a, b;
+    };
+    std::vector<Body> bodies;       // by body id
+    std::vector<CodeBlock> blocks;
+    std::vector<uint32_t> owners;   // per block: the body it was compiled for
+    std::vector<Word> table;        // each value the blocks load once
+    std::vector<uint8_t> code;      // the blocks, linked to the table
+    std::vector<uint32_t> starts;   // per block: where in `code`
+  };
+  void link(Program& p);
+  std::vector<uint8_t> save(const Program& p, std::span<const uint32_t> function_offsets);
   std::vector<uint8_t> describe_bodies();
   bool describe_body(std::vector<uint8_t>& out, const FnBody& b);
   // The description of `b` alone, or nothing if the Kit JIT is not given such bodies.
@@ -183,7 +200,13 @@ struct JitImpl {
   // The entry code of an external function: a C or intrinsic binding, or a native with a direct form.
   void* binding_stub(const Function& fn);
   void* leaf_stub(LeafFn leaf, uint32_t body_id);
-  void load_precompiled(std::span<const uint8_t> bytes);
+  // Starts with the code of the Vm's saved program: every body has its slot in the tables, and gets its code when it
+  // is made (install_saved).
+  void load_saved();
+  void install_saved(const FnBody& b);
+  uint64_t loaded(uint64_t word);  // a saved word as this process has it
+  const uint8_t* saved_code = nullptr;
+  std::vector<bool> saved_block_runs;  // per SavedBlock: some body has it
   // Whether code can rely on it being initialized from now on.
   bool global_ready(uint32_t gi) const {
     return vm.global_ready_[gi] != 0 && !(options.restartable && vm.global_init_fn_[gi] != kUnresolved);
@@ -320,6 +343,7 @@ struct JitImpl {
     return it == uniform_accessors.end() ? nullptr : &it->second;
   }
   void analyze_interfaces();
+  void find_uniform_accessors();
 
   EntryResult (*entry_fn)(JitContext*, void* code, uint64_t* regs, EntryRecord* rec, uint32_t body_id) = nullptr;
   void (*unwind_fn)(EntryRecord* rec) = nullptr;

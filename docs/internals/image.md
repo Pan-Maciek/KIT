@@ -57,7 +57,7 @@ Then the section table, one 24-byte entry per section:
 | `u64` | offset from the start of the image |
 | `u64` | size in bytes |
 
-Section data follows, each section 8-byte aligned (zero padding). The loader looks sections
+Section data follows, each section 8-byte aligned, and `Code` 4096-byte aligned (zero padding). The loader looks sections
 up by kind, so their order does not matter. Each required kind must appear exactly once;
 **unknown kinds are skipped**.
 
@@ -354,7 +354,7 @@ The precompiled `Code` section maps exact bodies to code blocks, which instantia
 ## 2. Self-contained executables
 
 `kit build <file.kit|file.kimg> -o out` compiles/loads and verifies the input, precompiles its
-reachable functions ([jit.md](jit.md), "Precompiled code"), serializes both (the code as the
+reachable functions ([jit.md](jit.md), "Precompiled code"), serializes both (the code and the VM state it starts from as the
 optional `Code` section, kind 6, which `load` skips), and writes
 
 ```
@@ -387,12 +387,15 @@ Footer (the last 40 bytes of the file):
 `kitrt` opens `/proc/self/exe` and reads the last 40 bytes.
 
 - No footer magic: an error (the bare runtime has no program).
-- Footer present: check version, that offset + size + footer is exactly the file size, and
-  the checksum; read the image, `load` it (not verified again), install the code, and call its `main` with the process's
+- Footer present: check version and that offset + size + footer is exactly the file size;
+  map the image, `load` it (not verified again), take over the saved state, and call its `main` with the process's
   arguments (`argv[1..]`), converted to `main`'s parameter types exactly like `kit run` does.
   A non-void result is printed on stdout like `kit run`. Exit code 0 on success; on a bad
   argument, a damaged image or a runtime error the message goes to stderr (prefixed with the
   program name) and the exit code is 1.
+- The footer's checksum is not compared at startup, since that would read the whole file. `kit` compares it when it
+  reads an executable's image, and `kitrt --image` / `KIT_IMAGE` compare the image's own.
+- With precompiled code of this runtime, functions are decoded on first use. Otherwise all are decoded and linked first.
 - All arguments belong to the program, so GC options come from the environment only
   (see [memory.md](memory.md) §5).
 
@@ -406,27 +409,11 @@ libraries anyway) and asmjit is linked statically, so `ldd` shows only the glibc
 `linux-vdso`, `libm`, `libc` and `ld-linux`. A fully static (musl) runtime is a later
 roadmap item.
 
-## 3. Future: an mmap-able image
+## 3. Future
 
-The current format is a plain serialization: loading copies everything into `std::vector`s and
-`std::string`s, and the VM then computes layouts and MethodTables and copies
-string literals into the heap's image area (see [memory.md](memory.md), "image heap").
-That costs time proportional to the module, which is fine for now.
+An executable's image is mapped, and starts from saved state ([jit.md](jit.md), "Precompiled code"). Later:
 
-A later version can be mapped in place instead:
-
-- **Page-aligned sections.** The image already starts on a 4 KiB boundary inside the
-  executable; sections would be page-aligned too, so the runtime can `mmap` the executable
-  read-only (`MAP_PRIVATE`) and point into it.
-- **Pre-baked image heap.** Because the world is closed, `kit build` can compute every class
-  layout and emit the MethodTables, `String` objects for the literals and other constants
-  in their final in-memory form (object header + payload), with pointers stored as
-  image-relative offsets plus a relocation list (or the image mapped at a fixed address).
-  The GC already treats any pointer outside the from-space as non-moving and unscanned, so
-  objects inside the mapped image need no extra GC support.
-- **Code in final form.** Instructions are already fixed-size records; the VM and the JIT
-  could read them straight from the mapping, with call/member side tables holding resolved
-  indices / field offsets instead of names.
+- **Classes in final form.** Types, classes and dispatch slots are still decoded and linked at every start.
 - **Sparse side tables for site metadata (planned).** Optional site metadata, beside the source
   position tables each function already has.
 - **Stripped release images.** Strip register/block debug names from release executables (stack

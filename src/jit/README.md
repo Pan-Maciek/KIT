@@ -10,13 +10,13 @@ The JIT compiles every quickened `FnBody` to x86-64; there is no interpreter.
 | Path | Responsibility |
 |---|---|
 | `jit.h`, `jit.cpp` | Public `Jit` facade and entry points used by the VM |
-| `share/` | Portable JIT logic: `lifecycle.cpp` (tiering, installation, OSR and deoptimization), `runtime_helpers.cpp` (calls between compiled code and the VM/runtime), `exceptions.cpp`, `analysis.*` (shared analyses), and private headers `jit_internal.h`, `backend.h` (the target seam), `layout_offsets.h`, `os.h`, `platform.h` |
+| `share/` | Portable JIT logic: `lifecycle.cpp` (tiering, installation, OSR and deoptimization), `runtime_helpers.cpp` (calls between compiled code and the VM/runtime), `saved_code.cpp` (precompiled programs), `exceptions.cpp`, `analysis.*` (shared analyses), and private headers `jit_internal.h`, `backend.h` (the target seam), `layout_offsets.h`, `os.h`, `platform.h` |
 | `cpu/x64/` | x86-64 code generation: `body_compiler.*` (shared emitter state), `dispatch.cpp` (opcode dispatch), `registers.cpp`, `frames.cpp`, `calls.cpp`, `arithmetic.cpp`, `branches.cpp`, `heap.cpp`, `wide.cpp`, `backend_x64.cpp` (the asmjit-backed `Backend`), `asmjit_support.h`, and `abi_x64.h` (register convention) |
 | `os/` | Operating-system services: `posix/`, `linux/`, `macos/` |
 | `os_cpu/` | Code that needs both the OS and the CPU: `sysv_x64/` (shared System V stubs), `linux_x64/`, `macos_x64/` |
 | `inliner.*` | Inlined views for higher tiers |
 | `ssa.*` | Transient SSA construction, folding and check elision |
-| `precompiled.*` | Code-section encoding, identity checks and table references |
+| `precompiled.h` | Compiled code before it is linked, and the values it reads |
 
 The layout follows the HotSpot-style split between portable code (`share/`),
 CPU (`cpu/`), operating system (`os/`) and their intersection (`os_cpu/`).
@@ -41,10 +41,10 @@ Each `.cpp` is compiled as its own translation unit.
 - Fixed offsets emitted for objects and MethodTables must match
   `../runtime/object.h`. Checks may be removed only on a proof valid for every
   execution; failed speculation goes through deoptimization.
-- Validate a precompiled section's module and closed body identities before
-  filling its table.
+- A body of a precompiled program may not exist yet: go through `Vm::body(id)`, not
+  `bodies_`. Only its address is known (`Vm::body_address`).
 - Keep asmjit, executable memory and ABI stubs behind `share/backend.h`: portable
-  files (`jit.*`, `precompiled.*`, `ssa.*`, `inliner.*`, `share/*`) must not
+  files (`jit.*`, `precompiled.h`, `ssa.*`, `inliner.*`, `share/*`) must not
   include asmjit, `cpu/`, `os/`, `os_cpu/`, or compiler/tooling headers.
   `tools/check_jit_boundary.py` (`jit_portable_boundary` CTest) enforces this.
 

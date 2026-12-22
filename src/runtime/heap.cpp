@@ -70,8 +70,12 @@ Reservation& Reservation::operator=(Reservation&& o) noexcept {
   return *this;
 }
 
+bool Heap::stresses(const HeapOptions& options) {
+  return options.stress || (options.stress_from_env && env_flag("KIT_GC_STRESS"));
+}
+
 Heap::Heap(const std::byte* mt_base, HeapOptions options) : options_(options), mt_base_(mt_base) {
-  if (options_.stress_from_env && env_flag("KIT_GC_STRESS")) options_.stress = true;
+  options_.stress = stresses(options_);
   if (options_.stress_from_env && log::from_env().gc) options_.log = true;
   if (options_.stress || env_flag("KIT_GC_VERIFY")) options_.verify = true;
   options_.max_size = std::clamp(align8(std::min(options_.max_size, kMaxHeap)), kMinHeap, kMaxHeap);
@@ -355,7 +359,10 @@ bool Heap::in_heap(const void* p) const {
          (b >= eden_[eden_index_].begin && b < alloc_.top);
 }
 
-bool Heap::in_image(const void* p) const { return contains(image_, p); }
+bool Heap::in_image(const void* p) const {
+  const auto* b = static_cast<const std::byte*>(p);
+  return contains(image_, p) || (b >= external_image_.data() && b < external_image_.data() + external_image_.size());
+}
 
 bool Heap::in_immortal(const void* p) const { return contains(immortal_, p); }
 

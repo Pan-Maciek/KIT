@@ -65,10 +65,8 @@ static_assert(sizeof(MetaSpan<uint32_t>) == 8);
 struct InterfaceEntry {
   uint32_t iface_off = 0;     // the interface's MethodTable
   MetaSpan<uint32_t> methods;  // Module::functions index per interface slot
-  // Execution-tier cache, one entry per slot (null until first dispatch): the
-  // VM stores the resolved per-instantiation body here.
-  MetaSpan<const void*> bodies;
-  MetaSpan<uint32_t> body_ids;  // cached FnBody::id for inline JIT dispatch
+  // The FnBody::id each slot runs, kNoBodyId until its first dispatch. JIT code reads it too.
+  MetaSpan<uint32_t> body_ids;
 
   const MethodTable* iface(const std::byte* mt_base) const { return meta_at<const MethodTable>(mt_base, iface_off); }
 };

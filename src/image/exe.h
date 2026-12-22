@@ -31,6 +31,10 @@ inline constexpr std::size_t kImageAlign = 4096;
 // it has one but the footer or image is damaged or from another format version.
 std::expected<std::optional<std::vector<uint8_t>>, std::string> read_embedded_image(const std::string& path);
 
+// Maps that image instead, for the life of the process: private to it and writable, and read from the file as it is
+// touched, so its checksum is not compared. Empty if there is none.
+std::expected<std::span<uint8_t>, std::string> map_embedded_image(const std::string& path);
+
 // The path of the running executable (/proc/self/exe on Linux, _NSGetExecutablePath on macOS).
 std::string self_exe_path();
 

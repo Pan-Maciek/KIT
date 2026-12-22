@@ -44,12 +44,12 @@ set(KIT_JIT_SOURCES
   src/jit/jit.cpp
   src/jit/inliner.cpp
   src/jit/ssa.cpp
-  src/jit/precompiled.cpp
   src/jit/share/analysis.cpp
   src/jit/share/exceptions.cpp
   src/jit/share/kit_jit.cpp
   src/jit/share/host.cpp
   src/jit/share/lifecycle.cpp
+  src/jit/share/saved_code.cpp
   src/jit/share/runtime_helpers.cpp
 )
 set(KIT_JIT_COMPILE_DEFS)

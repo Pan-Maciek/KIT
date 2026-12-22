@@ -16,6 +16,7 @@ entry points. The object and memory contracts are in
 | `scavenge.cpp` | Young-generation copying collection and promotion |
 | `mark_compact.cpp` | Full-heap marking and sliding compaction |
 | `gc_workers.cpp` | Parallel collection work |
+| `saved.h`, `saved.cpp` | The saved state of a precompiled program, and the types in it |
 | `log.h` | Runtime logging categories |
 
 ## Invariants

@@ -134,7 +134,7 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
 | Value classes, weak references, objects O3 (1-byte enum/nullable flattening) | Design #3 | [object-model.md](design/object-model.md), [objects.md](design/objects.md) |
 | Inline fields Phases 2–4 (span views, fixed-size arrays, transitive inline) | Designs #2, #3 | [inline-fields.md](design/inline-fields.md) |
 | Scoped types, arenas, `ref` params, `Span<T>`, `StringView`; struct traits, `readonly struct` | Design #2; Designs #4, #5 | [lifetimes.md](design/lifetimes.md), [spans.md](design/spans.md) |
-| Prebaked MethodTables & mmap-able image | — (needs design pass) | [image.md §3](internals/image.md#3-future-an-mmap-able-image) |
+| Classes and dispatch slots saved in the image (types, literals and code are) | — | [image.md §3](internals/image.md#3-future) |
 | Metadata-root passes | Design #7 | [ir.md](internals/ir.md) |
 | Observability O2–O4 (`.kprof`, `.kheap`, `kit debug`), `kit build --pgo` | O1; green threads for full debugging | [observability.md](design/observability.md) |
 | Cross-block register allocation, escape analysis, vectorization, struct SROA | Green threads | [jit-optimizations.md](internals/jit-optimizations.md) |

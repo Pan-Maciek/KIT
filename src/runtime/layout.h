@@ -14,11 +14,22 @@
 #include "ir/ir.h"
 #include "runtime/object.h"
 #include "runtime/reservation.h"
+#include "runtime/saved.h"
 
 namespace kit {
 
 class TypeTable;
 struct ValueLayout;
+
+// The types of a precompiled program (runtime/saved.h).
+struct SavedTypes {
+  std::span<const Type> types;  // what the indices below name
+  std::span<const std::byte> arena;
+  std::span<const SavedTable> tables;
+  std::span<const SavedTypeArg> type_args;
+  std::span<const uint32_t> values;
+  std::span<const SavedGvmBody> gvm_bodies;
+};
 
 struct ClassLayout {
   uint32_t instance_size = kObjectHeaderSize;  // incl. header, multiple of 8
@@ -94,7 +105,10 @@ struct ValueLayout {
 // name them by their offset from mt_base().
 class TypeTable {
  public:
-  explicit TypeTable(const Module& m);
+  // With `saved`, starts from the types of a precompiled program, at the offsets they had.
+  explicit TypeTable(const Module& m, const SavedTypes* saved = nullptr);
+  // What it takes to make this table again. Types are given to `types`, which the caller writes.
+  void save(SavedWriter& out, TypeWriter& types) const;
 
   // Non-generic classes only.
   const MethodTable* class_mt(uint32_t class_index) const { return mt_for(Type::ref_class(module_.classes[class_index].name)); }
@@ -141,6 +155,7 @@ class TypeTable {
   const MethodTable* at(std::size_t i) const { return owned_[i]; }
 
  private:
+  void restore(const SavedTypes& saved);
   MethodTable* make(std::string_view name) const;
   // Zeroed, 8-byte aligned arena memory.
   std::byte* meta_alloc(std::size_t size) const;

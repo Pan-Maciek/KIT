@@ -221,6 +221,19 @@ TEST(image_exe_package_precompile_resources_and_run) {
   CHECK_EQ(run_res.exit_code, 0);
   CHECK_EQ(run_res.stdout_text, std::string("55\n"));
 
+  // Code that another build of the runtime made is ignored, and the program compiled as it runs.
+  auto exe = image::read_file_bytes(pkg_exe.string());
+  REQUIRE(exe.has_value());
+  const auto section = image::code_section(**embedded);
+  const auto code_at = std::ranges::search(*exe, section.first(64)).begin() - exe->begin();
+  CHECK_EQ(code_at % 4096, 0);  // so that it is used where it is mapped
+  (*exe)[static_cast<std::size_t>(code_at) + 8] ^= 1;
+  const fs::path stale = dir.path / "fib_stale";
+  REQUIRE(image::write_file_atomic(stale.string(), *exe, 0755).has_value());
+  auto stale_res = run_exe(stale, {"10"});
+  CHECK_EQ(stale_res.exit_code, 0);
+  CHECK_EQ(stale_res.stdout_text, std::string("55\n"));
+
   // Verify Kit's Exe.kit readers on the packaged executable.
   std::vector<SourceFile> files = image_test::compiler_sources();
   files.push_back({"driver.kit", "import kit.io.*; fun verifyExe() {\n"

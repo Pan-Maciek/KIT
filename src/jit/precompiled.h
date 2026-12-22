@@ -1,14 +1,9 @@
 #pragma once
 
-// Precompiled code: the compiled bodies of a module in a form another process
-// can load (docs/internals/jit.md, "Precompiled code"). Written by `kit build` into the
-// image's code section and read by kitrt, so writer and reader are always the
-// same build of kit.
+// Compiled code before it is linked: what a compilation makes, wherever the compiler runs
+// (docs/internals/jit.md, "Precompiled code").
 
 #include <cstdint>
-#include <expected>
-#include <span>
-#include <string>
 #include <vector>
 
 namespace kit {
@@ -48,11 +43,6 @@ struct TableRef {
   uint32_t a, b;
 };
 
-// 'KCOD'. A section that does not start with this is an older code section
-// (no identity) and is rejected before anything else is read.
-inline constexpr uint32_t kCodeMagic = 0x4B434F44;
-inline constexpr uint32_t kCodeVersion = 14;
-
 // One thing code shared between instantiations reads from the running body's
 // pool: `runtime_value(body, kind, a, b)`.
 struct PoolSlot {
@@ -73,43 +63,5 @@ struct Replacement {
   CodeBlock block;
   std::vector<PoolSlot> slots;
 };
-
-inline constexpr uint32_t kNoCode = 0xFFFFFFFF;  // not precompiled (extern, or compiled on first call)
-
-struct CompiledBody {
-  uint32_t fn_index;
-  // Closed type arguments, as element_spelling. Empty for a non-generic body.
-  // Process pointers are not stored: another process compares these spellings
-  // with its own FnBody::inst before patching.
-  std::vector<std::string> args;
-  uint32_t block = kNoCode;     // in CodeSection::blocks; generic bodies may share one
-  std::vector<PoolSlot> slots;  // what the block reads from this body
-};
-
-// A word of the section's table: `runtime_value(body, kind, a, b)`.
-struct TableWord {
-  uint32_t body;
-  ValueKind kind;
-  uint32_t a, b;
-};
-
-struct PlacedBlock {
-  uint32_t start, size;  // in CodeSection::code
-  std::vector<uint32_t> handlers = {};
-};
-
-// Linked code: it runs unchanged at any address, right after its table (`table_bytes`).
-struct CodeSection {
-  std::vector<TableWord> table;
-  std::vector<uint8_t> code;
-  std::vector<PlacedBlock> blocks;
-  std::vector<CompiledBody> bodies;  // indexed by body id
-};
-
-// The room for a table of `words`: whole pages, so that it and the code can be mapped apart.
-constexpr std::size_t table_bytes(std::size_t words) { return (words * sizeof(uint64_t) + 4095) / 4096 * 4096; }
-
-std::vector<uint8_t> write_code(const CodeSection& section);
-std::expected<CodeSection, std::string> read_code(std::span<const uint8_t> bytes);
 
 }  // namespace kit

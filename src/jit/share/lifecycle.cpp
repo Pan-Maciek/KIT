@@ -59,6 +59,8 @@ JitImpl::JitImpl(Vm& in, JitOptions opts) : vm(in), task(*in.task_), options(std
   slow_stub = stubs.slow;
   resume_fn = stubs.resume;
   thrown_root = in.heap_.roots().add_source(*this);
+  log::startup("make the JIT");
+  if (in.saved_) load_saved();
 }
 
 namespace {
@@ -124,19 +126,18 @@ std::optional<JitImpl::UniformAccessor> accessor_of(const Module& m, const TypeT
 
 }  // namespace
 
-// Record single implementors and the accessor slots that every concrete implementor
-// backs by a stored field at one offset (§5A). For such a slot a call.iface is the field's load or store. A slot with an
-// implementor that computes it (`get()` / `set()`), forwards it (`by`), keeps it in a field elsewhere (another trait's
-// fields went first), or is generic, cannot use this field shortcut.
 void JitImpl::analyze_interfaces() {
   const Module& m = vm.module_;
-  const TypeTable& types = vm.types_;
-  struct Candidate {
-    UniformAccessor a;
-    bool seen = false;
-    bool uniform = true;
-  };
-  std::unordered_map<uint64_t, Candidate> found;
+  if (vm.saved_) {
+    const auto sole = vm.saved_->part<uint32_t>(SavedPart::SoleImplementors);
+    sole_implementor.assign(sole.begin(), sole.end());
+    if (options.uniform_fields)
+      for (const SavedAccessor& a : vm.saved_->part<SavedAccessor>(SavedPart::Accessors))
+        uniform_accessors.emplace(uint64_t{a.iface} << 32 | a.slot,
+                                  UniformAccessor{a.offset, static_cast<TypeKind>(a.kind),
+                                                  static_cast<UniformAccessor::Trap>(a.trap), a.setter != 0});
+    return;
+  }
   sole_implementor.assign(m.classes.size(), kUnresolved);
   std::vector<bool> seen(m.classes.size());
   for (uint32_t cls = 0; cls < m.classes.size(); ++cls) {
@@ -147,20 +148,39 @@ void JitImpl::analyze_interfaces() {
       const ClassInfo& iface = m.classes[ii.iface_index];
       // Arrays and closures also implement Any. A generic class can have
       // many distinct MethodTables, even if it is the only declaration.
-      if (!iface.is_interface) continue;
-      if (iface.name != "Any" && !iface.is_generic()) {
-        sole_implementor[ii.iface_index] = !seen[ii.iface_index] && !c.is_generic() ? cls : kUnresolved;
-        seen[ii.iface_index] = true;
-      }
-      if (!options.uniform_fields || ii.impl_indices.size() != iface.vtable.size()) continue;
+      if (!iface.is_interface || iface.name == "Any" || iface.is_generic()) continue;
+      sole_implementor[ii.iface_index] = !seen[ii.iface_index] && !c.is_generic() ? cls : kUnresolved;
+      seen[ii.iface_index] = true;
+    }
+  }
+  if (options.uniform_fields) find_uniform_accessors();
+}
+
+// The accessor slots that every concrete implementor backs by a stored field at one offset (§5A). For such a slot a
+// call.iface is the field's load or store. A slot with an implementor that computes it (`get()` / `set()`), forwards it
+// (`by`), keeps it in a field elsewhere (another trait's fields went first), or is generic, cannot use this shortcut.
+void JitImpl::find_uniform_accessors() {
+  const Module& m = vm.module_;
+  struct Candidate {
+    UniformAccessor a;
+    bool seen = false;
+    bool uniform = true;
+  };
+  std::unordered_map<uint64_t, Candidate> found;
+  for (const ClassInfo& c : m.classes) {
+    if (c.is_interface) continue;
+    for (const IfaceImplInfo& ii : c.iface_impls) {
+      if (ii.iface_index >= m.classes.size()) continue;
+      const ClassInfo& iface = m.classes[ii.iface_index];
+      if (!iface.is_interface || ii.impl_indices.size() != iface.vtable.size()) continue;
       for (std::size_t k = 0; k < iface.vtable.size(); ++k) {
         Candidate& cand = found[uint64_t{ii.iface_index} << 32 | k];
         if (!cand.uniform) continue;
         std::optional<UniformAccessor> a;
         const uint32_t impl = ii.impl_indices[k];
-        if (!c.is_generic() && !iface.is_generic() && impl < m.functions.size() && iface.vtable[k].type_params.empty() &&
+        if (!c.is_generic() && !iface.is_generic() && impl < m.function_count() && iface.vtable[k].type_params.empty() &&
             !iface.vtable[k].fallible)
-          a = accessor_of(m, types, m.functions[impl]);
+          a = accessor_of(m, vm.types_, m.function(impl));
         if (!a || (cand.seen && !(cand.a == *a))) {
           cand.uniform = false;
           continue;
@@ -579,135 +599,6 @@ uint64_t JitImpl::runtime_value(const FnBody& b, ValueKind kind, uint32_t a, uin
   jit_fatal("unknown runtime value");
 }
 
-// Places the blocks after one table that has each value they read once.
-void JitImpl::link(CodeSection& out, const std::vector<CodeBlock>& blocks, const std::vector<uint32_t>& owners) {
-  // The same value here is the same value where the code is loaded: both make the same bodies and types.
-  std::map<std::pair<ValueKind, uint64_t>, uint32_t> words;
-  std::vector<uint32_t> word_of;  // per reference, in order
-  for (std::size_t i = 0; i < blocks.size(); ++i) {
-    for (const TableRef& r : blocks[i].refs) {
-      const uint64_t value = runtime_value(*vm.bodies_[owners[i]], r.kind, r.a, r.b);
-      auto [it, added] = words.try_emplace({r.kind, value}, static_cast<uint32_t>(out.table.size()));
-      if (added) out.table.push_back({owners[i], r.kind, r.a, r.b});
-      word_of.push_back(it->second);
-    }
-  }
-  const auto room = static_cast<int64_t>(table_bytes(out.table.size()));
-  std::size_t next = 0;
-  for (const CodeBlock& block : blocks) {
-    jit_backend::pad_code(out.code, 16);
-    const std::size_t start = out.code.size();
-    out.code.insert(out.code.end(), block.code.begin(), block.code.end());
-    for (const TableRef& r : block.refs)
-      jit_backend::link(std::span(out.code).subspan(start), r.offset,
-                        int64_t{word_of[next++]} * 8 - room - static_cast<int64_t>(start));
-    out.blocks.push_back({static_cast<uint32_t>(start), static_cast<uint32_t>(block.code.size()), block.handlers});
-  }
-}
-
-std::vector<uint8_t> JitImpl::precompile(std::unordered_map<uint32_t, Replacement> overrides) {
-  const std::vector<uint8_t> scanned = vm.load_reachable();
-  precompiling = true;
-  CodeSection out;
-  std::vector<CodeBlock> blocks;      // parallel to out.blocks
-  std::vector<uint32_t> block_owner;  // the body each was compiled for
-  std::unordered_map<std::string, uint32_t> shared_blocks;
-  for (std::size_t id = 0; id < scanned.size(); ++id) {
-    const FnBody& b = *vm.bodies_[id];
-    CompiledBody& c = out.bodies.emplace_back(CompiledBody{b.fn_index, {}, kNoCode, {}});
-    c.args.reserve(b.inst.size());
-    for (Type t : b.inst) c.args.push_back(element_spelling(t));
-    if (!scanned[id] || b.fn->is_extern() || b.fn->blocks.empty()) continue;
-    CodeBlock block;
-    const bool share = shares(b);
-    if (auto it = overrides.find(static_cast<uint32_t>(id)); it != overrides.end()) {
-      block = std::move(it->second.block);
-      if (block.handlers.size() != b.fn->handlers.size())
-        jit_fatal(std::format("the replacement code of '{}' lacks its handlers", b.fn->name));
-      c.slots = std::move(it->second.slots);
-      overrides.erase(it);
-    } else {
-      jit_backend::BodyImage image = backend->compile_body(*this, b, 0, nullptr, share, false);
-      if (image.failed) jit_fatal(std::format("cannot compile '{}'", b.fn->name));
-      block.code = std::move(image.code);
-      block.refs = std::move(image.refs);
-      c.slots = std::move(image.slots);
-      for (const ExceptionHandler& h : b.fn->handlers) block.handlers.push_back(image.block_offsets[h.handler_block]);
-    }
-    c.block = static_cast<uint32_t>(blocks.size());
-    if (share) {
-      auto [it, added] = shared_blocks.emplace(shared_key(b, 0, c.slots, block.code), c.block);
-      if (!added) {
-        c.block = it->second;
-        continue;
-      }
-    }
-    blocks.push_back(std::move(block));
-    block_owner.push_back(static_cast<uint32_t>(id));
-  }
-  precompiling = false;
-  if (!overrides.empty()) jit_fatal("replacement code for a body that has none");
-  // Code refers to bodies by id, so it may only mention bodies the walk made.
-  if (vm.bodies_.size() != scanned.size()) jit_fatal("precompiling reached a body the walk missed");
-  link(out, blocks, block_owner);
-  if (options.log) {
-    std::size_t slots = 0;
-    for (const CompiledBody& b : out.bodies) slots += b.slots.size();
-    log::write("jit", "precompiled {} blocks: {} bytes, {} table words, {} pool words", out.blocks.size(),
-               out.code.size(), out.table.size(), slots);
-  }
-  return write_code(out);
-}
-
-void JitImpl::load_precompiled(std::span<const uint8_t> bytes) {
-  auto section = read_code(bytes);
-  if (!section) jit_fatal(section.error());
-  const std::size_t made = vm.load_reachable().size();
-  bool same = made == section->bodies.size();
-  for (std::size_t id = 0; same && id < made; ++id) {
-    const FnBody& b = *vm.bodies_[id];
-    const CompiledBody& c = section->bodies[id];
-    same = b.fn_index == c.fn_index && b.inst.size() == c.args.size();
-    for (std::size_t i = 0; same && i < b.inst.size(); ++i) same = element_spelling(b.inst[i]) == c.args[i];
-  }
-  if (!same) jit_fatal("the precompiled code does not match the module");
-
-  if (section->code.empty()) return;
-  const std::size_t room = table_bytes(section->table.size());
-  std::vector<uint8_t> all(room + section->code.size());
-  for (std::size_t i = 0; i < section->table.size(); ++i) {
-    const TableWord& w = section->table[i];
-    const uint64_t value = runtime_value(*vm.bodies_[w.body], w.kind, w.a, w.b);
-    std::memcpy(all.data() + i * sizeof value, &value, sizeof value);
-  }
-  std::memcpy(all.data() + room, section->code.data(), section->code.size());
-  void* base = backend->install(all);
-  if (!base) jit_fatal("cannot load the precompiled code");
-  std::vector<uint8_t> used(section->blocks.size(), 0);
-  uint64_t loaded = 0;
-  for (std::size_t id = 0; id < made; ++id) {
-    const CompiledBody& c = section->bodies[id];
-    if (c.block == kNoCode) continue;
-    const FnBody& b = *vm.bodies_[id];
-    void* entry = static_cast<char*>(base) + room + section->blocks[c.block].start;
-    // Populate even an empty pool: sharing is a build-time property of the
-    // image, not the loader's JitOptions, and a shared prologue always loads
-    // entry_frame/entry_pool.
-    fill_pool(b, b, 0, c.slots);
-    b.jit_code = entry;
-    b.tier_code[0] = entry;
-    code_table[id] = entry;
-    const PlacedBlock& block = section->blocks[c.block];
-    if (block.handlers.size() != b.fn->handlers.size()) jit_fatal("the precompiled code does not match the module");
-    if (!block.handlers.empty()) add_handler_code(entry, block.size, block.handlers);
-    if (used[c.block]) ++stats.shared;
-    used[c.block] = 1;
-    ++loaded;
-  }
-  stats.precompiled += loaded;
-  if (options.log) log::write("jit", "loaded {} precompiled bodies ({} shared)", loaded, stats.shared);
-}
-
 std::expected<std::optional<uint64_t>, std::string> JitImpl::enter(const FnBody& b, uint64_t* regs) {
   EntryRecord rec{ctx.entry, 0, kStatusOk, task.frame_top};
   ctx.entry = &rec;
@@ -856,7 +747,8 @@ void JitImpl::unwind() {
 }
 
 SlowResult JitImpl::slow_call(uint32_t id, uint64_t* regs) {
-  const FnBody& b = *vm.bodies_[id];
+  const FnBody& b = vm.body(id);
+  if (b.jit_code) return {b.id, reinterpret_cast<uint64_t>(b.jit_code)};  // it was not made yet
   const Function& fn = *b.fn;
   if (fn.binding_kind == BindingKind::Native) {
     std::vector<Value> args;

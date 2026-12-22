@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "ir/printer.h"
+#include "runtime/log.h"
 
 namespace kit {
 
@@ -121,35 +122,116 @@ std::string instantiation_key(uint32_t fn_index, std::span<const Type> inst) {
 
 }  // namespace
 
+namespace {
+
+// The saved state these options let a Vm start from.
+std::unique_ptr<Saved> open_saved(const Module& m, const HeapOptions& heap, const JitOptions& jit) {
+  // GC stress and dumps need code of their own.
+  if (jit.precompiled.empty() || Heap::stresses(heap) || !jit.dump.empty()) return nullptr;
+  auto saved = Saved::open(jit.precompiled, jit.precompiled_in_place);
+  if (saved) {
+    const auto counts = (*saved)->part<uint32_t>(SavedPart::Counts);
+    if (counts.size() == 2 && counts[0] == m.function_count() && counts[1] == m.classes.size()) return std::move(*saved);
+    saved = std::unexpected("the code section is of another module");
+  }
+  if (jit.log) log::write("jit", "not using the precompiled code: {}", saved.error());
+  return nullptr;
+}
+
+std::vector<Type> read_saved_types(const Saved* saved) {
+  if (!saved) return {};
+  return read_types(saved->part<uint32_t>(SavedPart::Types), saved->part<char>(SavedPart::Names));
+}
+
+TypeTable make_types(const Module& m, const Saved* saved, std::span<const Type> types) {
+  if (!saved) return TypeTable(m);
+  const SavedTypes from{types,
+                        saved->part<std::byte>(SavedPart::Arena),
+                        saved->part<SavedTable>(SavedPart::Tables),
+                        saved->part<SavedTypeArg>(SavedPart::TypeArgs),
+                        saved->part<uint32_t>(SavedPart::Values),
+                        saved->part<SavedGvmBody>(SavedPart::GvmBodies)};
+  return TypeTable(m, &from);
+}
+
+}  // namespace
+
 Vm::Vm(const Module& m, HeapOptions heap_options, JitOptions jit_options)
     : module_(m),
-      types_(m),
+      saved_(open_saved(m, heap_options, jit_options)),
+      saved_types_(read_saved_types(saved_.get())),
+      types_(make_types(m, saved_.get(), saved_types_)),
       heap_(types_.mt_base(), heap_options),
       globals_(m.globals.size(), 0),
       globals_ref_map_(RefMap::for_globals(m.globals)) {
+  log::startup("make the types");
   main_task_roots_ = heap_.roots().add_source(main_task_);
   global_roots_ = heap_.roots().add_block(globals_.data(), globals_ref_map_);
   global_ready_.assign(m.globals.size(), 1);
   global_init_fn_.assign(m.globals.size(), kUnresolved);
-  init_started_.assign(m.functions.size(), 0);
+  init_started_.assign(m.function_count(), 0);
   for (std::size_t i = 0; i < m.globals.size(); ++i)
     if (!m.globals[i].init.empty()) global_init_fn_[i] = m.index_of(m.globals[i].init);
   load_immortals();
   mark_uninitialized();
   register_builtin_natives(natives_);
-  strings_.resize(m.functions.size());
-  plain_.resize(m.functions.size());
-  receiver_class_.assign(m.functions.size(), kUnresolved);
-  for (std::size_t i = 0; i < m.functions.size(); ++i) {
-    const Function& fn = m.functions[i];
-    for (const std::string& str : fn.strings) strings_[i].push_back(heap_.alloc_image_string(types_.string_mt(), str));
-    if (fn.num_this_tparams > 0) receiver_class_[i] = m.class_index(fn.regs[0].type.class_name());
+  plain_.resize(m.function_count());
+  if (saved_) {
+    bodies_.resize(saved_->part<SavedBody>(SavedPart::Bodies).size());
+    heap_.add_image(saved_->part<const std::byte>(SavedPart::Literals));
+    for (const SavedGvmKey& k : saved_->part<SavedGvmKey>(SavedPart::GvmKeys))
+      gvm_keys_.push_back({meta_at<MethodTable>(types_.mt_base(), k.iface_off), k.decl_class, k.slot,
+                           saved_list(k.args, k.arg_count)});
   }
-  const std::span<const uint8_t> precompiled =
-      heap_.stress() || !jit_options.dump.empty() ? std::span<const uint8_t>{} : jit_options.precompiled;
+  log::startup("make the globals and natives");
   restartable_ = jit_options.restartable;
   jit_ = std::make_unique<Jit>(*this, std::move(jit_options));
-  if (!precompiled.empty()) jit_->load_precompiled(precompiled);
+}
+
+Vm::~Vm() {
+  jit_.reset();
+  for (const FnBody* b : bodies_)
+    if (b) b->~FnBody();
+}
+
+std::vector<Type> Vm::saved_list(uint32_t first, uint32_t count) const {
+  std::vector<Type> out;
+  for (uint32_t type : saved_->part<uint32_t>(SavedPart::InstTypes).subspan(first, count)) out.push_back(saved_types_[type]);
+  return out;
+}
+
+uint32_t Vm::saved_body(uint32_t fn_index, std::span<const Type> inst) const {
+  if (!saved_) return kNoBodyId;
+  const auto bodies = saved_->part<SavedBody>(SavedPart::Bodies);
+  const auto types = saved_->part<uint32_t>(SavedPart::InstTypes);
+  for (uint32_t id = saved_->part<uint32_t>(SavedPart::FirstBody)[fn_index]; id != kNoIndex; id = bodies[id].next) {
+    const auto args = types.subspan(bodies[id].inst, bodies[id].inst_count);
+    if (std::ranges::equal(args, inst, {}, [&](uint32_t type) { return saved_types_[type]; })) return id;
+  }
+  return kNoBodyId;
+}
+
+const FnBody& Vm::body(uint32_t id) {
+  if (!bodies_[id]) {
+    const SavedBody& b = saved_->part<SavedBody>(SavedPart::Bodies)[id];
+    if (auto made = body_for(b.fn_index, saved_list(b.inst, b.inst_count)); !made) jit_fatal(made.error());
+  }
+  return *bodies_[id];
+}
+
+const std::vector<StringObject*>& Vm::literals(uint32_t fn_index) {
+  auto [it, added] = strings_.try_emplace(fn_index);
+  if (!added) return it->second;
+  if (saved_) {
+    const SavedStrings& s = saved_->part<SavedStrings>(SavedPart::Strings)[fn_index];
+    std::byte* objects = saved_->part<std::byte>(SavedPart::Literals).data();
+    for (uint32_t at : saved_->part<uint32_t>(SavedPart::LiteralAt).subspan(s.first, s.count))
+      it->second.push_back(reinterpret_cast<StringObject*>(objects + at));
+    if (s.count != 0) return it->second;
+  }
+  for (const std::string& str : module_.function(fn_index).strings)
+    it->second.push_back(heap_.alloc_image_string(types_.string_mt(), str));
+  return it->second;
 }
 
 uint32_t FnBody::site_of(const Instr* in) const {
@@ -176,18 +258,18 @@ const Instr* FnBody::instr_at(uint32_t site) const {
 }
 
 std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::span<const Type> inst_in) {
-  const Function& fn = module_.functions[fn_index];
+  const Function& fn = module_.function(fn_index);
   // Exact arguments: the first call must not choose the body, cached targets
   // or noncapturing closure singleton of an instantiation that differs only
   // in nullability.
   std::vector<Type> inst(inst_in.begin(), inst_in.end());
-  std::unique_ptr<FnBody>* slot;
+  const FnBody** slot;
   if (inst.empty()) {
     slot = &plain_[fn_index];
   } else {
     slot = &instantiations_[instantiation_key(fn_index, inst)];
   }
-  if (*slot) return slot->get();
+  if (*slot) return *slot;
   std::string what = fn.name;
   if (!inst.empty()) {
     what += '<';
@@ -197,18 +279,29 @@ std::expected<const FnBody*, std::string> Vm::body_for(uint32_t fn_index, std::s
   auto fail = [&](std::string msg) { return std::unexpected(std::format("invalid instantiation {}: {}", what, msg)); };
   if (inst.size() != fn.type_params.size()) return fail("wrong number of type arguments");
 
-  auto b = std::make_unique<FnBody>();
+  const uint32_t saved = saved_body(fn_index, inst);
+  if (saved == kNoBodyId && bodies_.size() >= kMaxBodies) jit_fatal(std::format("more than {} function bodies", kMaxBodies));
+  const uint32_t id = saved != kNoBodyId ? saved : static_cast<uint32_t>(bodies_.size());
+  struct Unmake {
+    void operator()(FnBody* body) const { body->~FnBody(); }
+  };
+  std::unique_ptr<FnBody, Unmake> b(new (body_room_.as<FnBody>() + id) FnBody());
   b->fn = &fn;
   b->fn_index = fn_index;
   b->inst = inst;
-  b->strings = &strings_[fn_index];
+  b->strings = &literals(fn_index);
   b->frame_slots = static_cast<uint32_t>(fn.regs.size());
   auto publish = [&]() -> const FnBody* {
-    b->id = static_cast<uint32_t>(bodies_.size());
-    bodies_.push_back(b.get());
+    b->id = id;
+    if (saved == kNoBodyId) {
+      bodies_.push_back(b.get());
+    } else {
+      bodies_[id] = b.get();
+      if (const uint32_t at = saved_->part<SavedBody>(SavedPart::Bodies)[id].singleton; at != kNoIndex)
+        b->singleton = reinterpret_cast<ClosureObject*>(saved_->part<std::byte>(SavedPart::Literals).data() + at);
+    }
     jit_->add_body(*b);
-    *slot = std::move(b);
-    return slot->get();
+    return *slot = b.release();
   };
   if (fn.is_extern()) {
     if (auto error = binding_error(fn); !error.empty()) return fail(error);
@@ -441,7 +534,7 @@ void Vm::quicken_call_t(Instr& in, const CallInfo& ci, std::span<const Type> reg
 std::expected<const FnBody*, std::string> Vm::body_for_receiver(uint32_t fn_index, const MethodTable* recv,
                                                                 const MethodTable* matched_iface,
                                                                 std::span<const Type> method_args) {
-  const Function& fn = module_.functions[fn_index];
+  const Function& fn = module_.function(fn_index);
   if (!fn.is_generic()) return body_for(fn_index, {});
   // Verified: an implementation's type parameters are its `this` parameters and then the method's own.
   if (fn.num_this_tparams == 0) return body_for(fn_index, method_args);
@@ -450,7 +543,9 @@ std::expected<const FnBody*, std::string> Vm::body_for_receiver(uint32_t fn_inde
     args.insert(args.end(), method_args.begin(), method_args.end());
     return body_for(fn_index, args);
   };
-  uint32_t cls = receiver_class_[fn_index];
+  const auto [known, added] = receiver_class_.try_emplace(fn_index, kUnresolved);
+  if (added) known->second = module_.class_index(fn.regs[0].type.class_name());
+  const uint32_t cls = known->second;
   const std::byte* const base = types_.mt_base();
   if (recv->class_index == cls) return with(recv->type_args.span(base));
   // A default method of a generic interface: `this` parameters are the interface's.
@@ -489,7 +584,7 @@ uint32_t Vm::gvm_impl(uint32_t id, const MethodTable* mt, const MethodTable** ma
 }
 
 std::expected<const FnBody*, std::string> Vm::dispatch_generic(uint32_t id, const MethodTable* mt) {
-  if (id < mt->gvm_count && mt->gvm_ids[id] != kNoBodyId) return bodies_[mt->gvm_ids[id]];
+  if (id < mt->gvm_count && mt->gvm_ids[id] != kNoBodyId) return &body(mt->gvm_ids[id]);
   const MethodTable* matched = nullptr;
   const uint32_t impl = gvm_impl(id, mt, &matched);
   if (impl == kUnresolved) return std::unexpected("generic method dispatch failed");
@@ -577,16 +672,14 @@ std::expected<const FnBody*, std::string> Vm::dispatch(const FnBody& caller, std
   if (call_index < caller.call_gvm.size() && caller.call_gvm[call_index] != kNoGvm)
     return dispatch_generic(caller.call_gvm[call_index], mt);
   (void)op;  // call.iface, or the virtual forms of call.t (on `Any`)
-  const void** cache = nullptr;
-  uint32_t* id_cache = nullptr;
+  uint32_t* cache = nullptr;
   uint32_t impl = kUnresolved;
   const MethodTable* matched = nullptr;
   const std::byte* const base = types_.mt_base();
   const MethodTable* iface_mt = caller.call_iface_mt[call_index];
   for (const InterfaceEntry& ie : mt->itables.span(base)) {
     if (iface_mt && ie.iface_off == iface_mt->mt_off) {
-      cache = &ie.bodies.span(base)[ci.slot_index];
-      id_cache = &ie.body_ids.span(base)[ci.slot_index];
+      cache = &ie.body_ids.span(base)[ci.slot_index];
       impl = ie.methods.span(base)[ci.slot_index];
       matched = iface_mt;
       break;
@@ -599,14 +692,14 @@ std::expected<const FnBody*, std::string> Vm::dispatch(const FnBody& caller, std
     const std::span<uint32_t> ids = mt->dispatch_ids_span(base);
     if (ci.color < ids.size()) ids[ci.color] = body->id;
   };
-  if (*cache) {
-    remember(static_cast<const FnBody*>(*cache));
-    return static_cast<const FnBody*>(*cache);
+  if (*cache != kNoBodyId) {
+    const FnBody& known = body(*cache);
+    remember(&known);
+    return &known;
   }
   auto res = body_for_receiver(impl, mt, matched);
   if (res) {
-    *cache = *res;
-    *id_cache = (*res)->id;
+    *cache = (*res)->id;
     remember(*res);
   }
   return res;
@@ -636,7 +729,7 @@ std::vector<uint8_t> Vm::load_reachable() {
   // Failures are left for run time, which reports them where they happen.
   for (std::string_view root : {std::string_view("__kit_init"), module_.entry_name()}) {
     uint32_t fn = module_.index_of(root);
-    if (fn != kUnresolved && !module_.functions[fn].is_generic()) (void)body_for(fn, {});
+    if (fn != kUnresolved && !module_.function(fn).is_generic()) (void)body_for(fn, {});
   }
   std::vector<uint8_t> scanned;
   std::size_t next_mt = 0;
@@ -681,8 +774,8 @@ std::vector<uint8_t> Vm::load_reachable() {
       if (deep) continue;
       // Generic methods need type arguments: see below.
       auto plain = [&](uint32_t impl) {
-        return impl < module_.functions.size() && !module_.functions[impl].blocks.empty() &&
-               module_.functions[impl].type_params.size() == module_.functions[impl].num_this_tparams;
+        return impl < module_.function_count() && !module_.function(impl).blocks.empty() &&
+               module_.function(impl).type_params.size() == module_.function(impl).num_this_tparams;
       };
       for (const InterfaceEntry& ie : mt->itables.span(base))
         for (uint32_t impl : ie.methods.span(base))
@@ -700,15 +793,13 @@ std::vector<uint8_t> Vm::load_reachable() {
         if (mt->is_interface || mt->has_no_instances || deep(mt->type_args.span(types_.mt_base())) || deep(gvm_keys_[id].args))
           continue;
         const uint32_t impl = gvm_impl(id, mt, nullptr);
-        if (impl < module_.functions.size() && !module_.functions[impl].blocks.empty())
+        if (impl < module_.function_count() && !module_.function(impl).blocks.empty())
           (void)dispatch_generic(id, mt);
       }
     }
   }
   return scanned;
 }
-
-Vm::~Vm() = default;
 
 LeafFn Vm::leaf_native(const Function& fn) const {
   auto it = natives_.find(fn.binding());
@@ -833,7 +924,7 @@ std::expected<const FnBody*, std::string> Vm::prepare_global(uint32_t gi, bool l
   // code it calls) setting it; a load is a cycle.
   if (load)
     return std::unexpected(std::format("cyclic initialization: '{}' is used before its initializer '{}' has set it",
-                                       module_.globals[gi].name, module_.functions[init].name));
+                                       module_.globals[gi].name, module_.function(init).name));
   global_ready_[gi] = 1;
   return nullptr;
 }
@@ -917,7 +1008,7 @@ std::expected<void, std::string> Vm::init_globals() {
   globals_initialized_ = true;
   uint32_t init_idx = module_.index_of("__kit_init");
   if (init_idx == kUnresolved) return {};
-  const Function& init_fn = module_.functions[init_idx];
+  const Function& init_fn = module_.function(init_idx);
   if (init_fn.is_extern() || init_fn.num_params != 0 || !init_fn.ret.is_void()) return {};
   auto r = call(init_idx, {});
   if (!r) return std::unexpected(r.error());
@@ -963,9 +1054,9 @@ std::expected<Value, std::string> Vm::call(std::string_view function,
 
 std::expected<Value, std::string> Vm::call(uint32_t function_index,
                                                     std::span<const Value> args) {
-  if (function_index >= module_.functions.size())
+  if (function_index >= module_.function_count())
     return std::unexpected(std::format("function index {} out of range", function_index));
-  const Function& fn = module_.functions[function_index];
+  const Function& fn = module_.function(function_index);
   if (fn.is_generic()) return std::unexpected(std::format("cannot call generic function '{}' from the host", fn.name));
   // The host has nowhere to receive the error.
   if (fn.fallible) return std::unexpected(std::format("cannot call fallible function '{}' from the host", fn.name));

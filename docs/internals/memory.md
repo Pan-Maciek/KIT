@@ -22,8 +22,8 @@ design. The document fixes the shapes the heap, the GC and the IR share.
 Decisions made while implementing:
 
 - **Layout is computed at load time**, not at build time: the module image
-  ([image.md](image.md), format version 37) stores only the IR; pre-baked layouts are future work
-  ([image.md](image.md#3-future-an-mmap-able-image)).
+  ([image.md](image.md), format version 37) stores only the IR. A precompiled program starts from the tables its build made
+  ([jit.md](jit.md#precompiled-code)).
   `TypeTable` (`src/runtime/layout.h`) builds one MethodTable per class, for `String`, and
   for every array type the module mentions (register, return and field types). Instantiations
   of generic classes (`Box<i32>`, `Box<String>`, `Box<String?>`) get their own MethodTable and layout, created
@@ -297,8 +297,8 @@ The fields JIT code reads come first, in the first 40 bytes:
 - **Shared generic code:** the body ID passed to shared code selects the exact `FnBody` and frame RefMap.
   Code is shared only when its bytes are equal, so only across compatible slot layouts; the context is not
   a managed reference slot ([jit.md](jit.md#shared-generic-code)).
-- **Serialized metadata** would sit in the image and be addressed by `mt_base` offsets, so an mmapped image
-  could use it unchanged ([image.md](image.md#3-future-an-mmap-able-image)).
+- **Saved metadata:** a precompiled program's MethodTables are copied from its image. They name each other by
+  `mt_base` offsets, so only their type arguments are filled in again (`TypeTable::restore`).
 
 ## 5. GC v2: generational, parallel, stop-the-world
 

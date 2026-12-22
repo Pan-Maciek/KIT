@@ -4,7 +4,7 @@
 //   header | section table | Strings Types Classes Functions Globals Structs
 //   Modules Refs | checksum
 //
-// Sections are 8-byte aligned, the pools are filled while the sections are
+// Sections are 8-byte aligned (precompiled code: 4096), the pools are filled while the sections are
 // written (in this order: globals, classes, functions, structs, modules)
 // and the header carries an FNV-1a checksum over everything with its own field
 // zeroed.
@@ -32,7 +32,11 @@ internal enum class SectionKind {
     fun id(): Int = ordinal + 1
 }
 
-private class ImageSection(val kind: SectionKind, val data: ReadOnlyArray<UByte>)
+private class ImageSection(val kind: SectionKind, val data: ReadOnlyArray<UByte>) {
+    // The runtime maps precompiled code where it lies in an executable, whose image starts on a page.
+    val alignment: Int
+        get() = if (kind == SectionKind.Code) 4096 else 8
+}
 
 // The encoded image; `part` is a module part (a library), like SaveOptions::part.
 fun encodeImage(m: IrModule): ImmutableArray<UByte> = encodeImage(m, false, null, null)
@@ -143,10 +147,10 @@ private fun assembleImage(
     sink.u64(0uL)  // checksum, patched below
 
     // The section table: each entry is kind, flags (0), offset and size, and
-    // the offsets already account for the 8-byte alignment of every section.
+    // the offsets already account for the alignment of every section.
     var offset = kHeaderSize + sections.size() * kSectionEntrySize
     for (sec in sections) {
-        offset = ((offset + 7) / 8) * 8
+        offset = (offset + sec.alignment - 1) / sec.alignment * sec.alignment
         sink.u32(sec.kind.id().toUInt())
         sink.u32(0u)
         sink.u64(offset.toULong())
@@ -154,7 +158,7 @@ private fun assembleImage(
         offset = offset + sec.data.size
     }
     for (sec in sections) {
-        sink.align(8)
+        sink.align(sec.alignment)
         sink.raw(sec.data)
     }
 

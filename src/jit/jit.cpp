@@ -64,16 +64,14 @@ Jit::Jit(Vm& vm, JitOptions options) : impl_(std::make_unique<JitImpl>(vm, std::
 Jit::~Jit() = default;
 
 void Jit::add_body(const FnBody& b) {
-  if (b.id >= kCodeTableCapacity) {
-    std::fprintf(stderr, "kit: jit: more than %zu function bodies\n", kCodeTableCapacity);
-    std::abort();
-  }
   // Precompiled and tiered callers use the same body slot. No process address goes in the image.
-  if (b.fn->binding_kind == BindingKind::C || b.fn->binding_kind == BindingKind::Intrinsic)
+  if (b.fn->binding_kind == BindingKind::C || b.fn->binding_kind == BindingKind::Intrinsic) {
     b.jit_code = impl_->binding_stub(*b.fn);
-  else if (b.fn->binding_kind == BindingKind::Native)
-    if (LeafFn leaf = impl_->vm.leaf_native(*b.fn))
-      b.jit_code = impl_->leaf_stub(leaf, b.id);
+  } else if (b.fn->binding_kind == BindingKind::Native) {
+    if (LeafFn leaf = impl_->vm.leaf_native(*b.fn)) b.jit_code = impl_->leaf_stub(leaf, b.id);
+  } else {
+    impl_->install_saved(b);
+  }
   impl_->code_table[b.id] = b.jit_code ? b.jit_code : impl_->slow_stub;
   impl_->body_table[b.id] = &b;
 }
@@ -86,14 +84,16 @@ std::expected<std::optional<uint64_t>, std::string> Jit::enter(const FnBody& b, 
   return impl_->enter(b, regs);
 }
 
-std::vector<uint8_t> Jit::precompile() { return impl_->precompile(); }
-std::expected<std::vector<uint8_t>, std::string> Jit::precompile_with(std::span<const uint8_t> replacements) {
+std::vector<uint8_t> Jit::precompile(std::span<const uint32_t> function_offsets) {
+  return impl_->precompile(function_offsets);
+}
+std::expected<std::vector<uint8_t>, std::string> Jit::precompile_with(std::span<const uint8_t> replacements,
+                                                                     std::span<const uint32_t> function_offsets) {
   auto blocks = read_replacements(replacements);
   if (!blocks) return std::unexpected(blocks.error());
-  return impl_->precompile(std::move(*blocks));
+  return impl_->precompile(function_offsets, std::move(*blocks));
 }
 std::vector<uint8_t> Jit::describe_bodies() { return impl_->describe_bodies(); }
-void Jit::load_precompiled(std::span<const uint8_t> code) { impl_->load_precompiled(code); }
 
 const JitStats& Jit::stats() const { return impl_->stats; }
 

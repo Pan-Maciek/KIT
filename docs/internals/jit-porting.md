@@ -36,7 +36,7 @@ A body it cannot compile ends the program with an error. The C++ JIT compiles th
 
 | Part | Responsibility | Porting target |
 |---|---|---|
-| `jit.h`, `jit.cpp`, `precompiled.*`, `ssa.*`, `inliner.*`, `share/*` | Portable JIT policy: tiering, views, SSA/view mapping, profile bets, precompiled code format, analysis, runtime helpers and exception selection | Translate to Kit with one shared implementation |
+| `jit.h`, `jit.cpp`, `precompiled.h`, `ssa.*`, `inliner.*`, `share/*` | Portable JIT policy: tiering, views, SSA/view mapping, profile bets, precompiled code format, analysis, runtime helpers and exception selection | Translate to Kit with one shared implementation |
 | `share/backend.h` | The only service interface between the portable core and a target | Implement in Kit over the Kit assembler/runtime |
 | `cpu/x64/*` | x86-64 instruction templates and the current asmjit-backed backend | Replace with the Kit assembler and a Kit backend |
 | `os/*`, `os_cpu/*` | OS memory, executable-code installation and System V entry/unwind/C-binding stubs | Replace with explicit Kit/OS services |
@@ -148,10 +148,8 @@ sources of allocation/formatting in otherwise portable logic are still being rem
 - SSA local-value numbering identifies a field by `(MemberRef::class_index, field_index)`. That
   assumes resolved member references for trait/interface fields name the same physical field; make
   this identity conservative or canonical for trait storage when porting.
-- The precompiled format is same-build only: it checks magic/version, closed argument spellings and
-  structural bounds, but has no architecture/ABI/layout/helper-table signature and the indices of table
-  words are validated only while filling the table. Add a versioned ABI/build key for
-  bootstrap pairs.
+- The precompiled format is same-build only (`runtime_abi`, a hash of all C++ sources). When part of the runtime is in
+  Kit, its sources must count too. Indices inside the section are trusted, as its code is.
 - `h_immortal_init(done)` and `h_global` state assume generated-code pairing; add checked pairing
   diagnostics when the helper table moves into Kit.
 - Native/C calls are not safepoints and their argument registers are not rooted across the call;

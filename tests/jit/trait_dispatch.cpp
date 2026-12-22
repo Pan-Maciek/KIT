@@ -5,7 +5,7 @@
 #include "compiler/support.h"
 #include "ir/link.h"
 #include "support/fixture.h"
-#include "jit/precompiled.h"
+#include "runtime/saved.h"
 #include "outcome.h"
 
 using namespace kit::test;

@@ -2,12 +2,18 @@
 #include "ir/lexer.h"
 #include "ir/link.h"
 #include "native/bindings.h"
+#include "runtime/rapidhash.h"
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <format>
+#include <memory>
 #include <optional>
+#include <print>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -268,11 +274,14 @@ bool valid_class_name(std::string_view s) { return !is_reserved_type_name(s) && 
 
 class Loader {
  public:
-  std::vector<std::string> strings;
+  std::vector<std::string_view> strings;  // of the image's bytes
   std::vector<Type> types;
-  std::vector<CallInfo> refs;  // MethodRef table: callee, method and signature only
+  struct MethodRef {
+    uint32_t callee, method, sig;  // strings
+  };
+  std::vector<MethodRef> refs;
 
-  const std::string& str(uint32_t i) const {
+  std::string_view str(uint32_t i) const {
     if (i >= strings.size()) corrupt(std::format("string index {} out of range", i));
     return strings[i];
   }
@@ -295,17 +304,17 @@ class Loader {
   void read_refs(std::span<const uint8_t> data) {
     Reader r(data, "references");
     refs.resize(r.count(12, "reference"));
-    for (CallInfo& ci : refs) {
-      ci.callee = str(r.u32());
-      ci.method = str(r.u32());
-      ci.sig = str(r.u32());
-      if (!ci.sig.empty() && !(ci.sig.size() >= 2 && ci.sig.front() == '[' && ci.sig.back() == ']'))
-        corrupt(std::format("references: malformed signature '{}'", ci.sig));
+    for (MethodRef& ref : refs) {
+      ref = {r.u32(), r.u32(), r.u32()};
+      str(ref.callee), str(ref.method);
+      if (const std::string_view sig = str(ref.sig);
+          !sig.empty() && !(sig.size() >= 2 && sig.front() == '[' && sig.back() == ']'))
+        corrupt(std::format("references: malformed signature '{}'", sig));
     }
     expect_end(r);
   }
 
-  DeclMeta read_meta(Reader& r) {
+  DeclMeta read_meta(Reader& r) const {
     const uint8_t b = r.u8();
     const unsigned visibility = b & 3u, generated = (b >> 2) & 31u;
     if (visibility > static_cast<unsigned>(Visibility::Private))
@@ -361,7 +370,7 @@ class Loader {
       if (nullable && (tag == static_cast<uint8_t>(TypeKind::Void) || tag == kTagByref))
         corrupt(std::format("types: type {} cannot be nullable", i));
       if (tag == kTagStruct) {
-        const std::string& name = str(r.u32());
+        const std::string_view name = str(r.u32());
         if (!valid_class_name(name)) corrupt(std::format("types: invalid struct name in type {}", i));
         const auto args = type_args(r, i);
         types.push_back(Type::struct_(name, args).with_nullable(nullable));
@@ -398,7 +407,7 @@ class Loader {
       } else if (tag == kTagString) {
         types.push_back(Type::ref_string());
       } else if (tag == kTagClass) {
-        const std::string& name = str(r.u32());
+        const std::string_view name = str(r.u32());
         if (!valid_class_name(name)) corrupt(std::format("types: invalid class name in type {}", i));
         types.push_back(Type::ref_class(name, type_args(r, i)));
       } else if (tag == kTagArray || tag == kTagImmArray || tag == kTagRoArray) {
@@ -562,112 +571,120 @@ class Loader {
     return structs;
   }
 
-  std::vector<Function> read_functions(std::span<const uint8_t> data) {
+  // `offsets` receives where in the section each one starts.
+  std::vector<Function> read_functions(std::span<const uint8_t> data, std::vector<uint32_t>* offsets) {
     Reader r(data, "functions");
     std::vector<Function> fns(r.count(55, "function"));  // 13 u32 + 1 u16 + 1 u8 fields at minimum
     for (Function& fn : fns) {
-      fn.name = str(r.u32());
-      fn.ret = type(r.u32());
-      uint32_t num_params = r.u32();
-      uint8_t fn_flags = r.u8();
-      // bit 3: HasRegions, bit 4: a mask of `scoped` parameters follows
-      if (fn_flags & ~63u) corrupt(std::format("function '{}': invalid function flags", fn.name));
-      fn.binding_kind = static_cast<BindingKind>(fn_flags & 5u);
-      fn.fallible = (fn_flags & 2u) != 0;
-      if (fn_flags & 16u) r.u32();  // only the Kit verifier reads the mask
-      if (fn_flags & 32u) fn.context_params = r.u32();
-      fn.num_this_tparams = r.u16();
-      fn.type_params = read_type_params(r);
-      fn.captures = read_types(r);
-      fn.regs.resize(r.count(8, "register"));
-      if (fn.regs.size() > kMaxRegs) corrupt(std::format("function '{}': too many registers", fn.name));
-      if (num_params > fn.regs.size())
-        corrupt(std::format("function '{}': more parameters than registers", fn.name));
-      fn.num_params = static_cast<uint16_t>(num_params);
-      for (RegInfo& reg : fn.regs) {
-        reg.name = str(r.u32());
-        reg.type = type(r.u32());
-      }
-      fn.strings.resize(r.count(4, "string literal"));
-      for (std::string& s : fn.strings) s = str(r.u32());
-      fn.binding_name = str(r.u32());
-      if (!fn.binding_name.empty() && (!fn.is_extern() || !is_ir_identifier(fn.binding_name)))
-        corrupt(std::format("function '{}': invalid native binding", fn.name));
-      fn.meta = read_meta(r);
-      fn.calls.resize(r.count(12, "call"));
-      for (CallInfo& ci : fn.calls) {
-        const uint32_t ref = r.u32();
-        if (ref >= refs.size()) corrupt(std::format("function '{}': reference index {} out of range", fn.name, ref));
-        ci = refs[ref];
-        ci.args.resize(r.count(2, "argument"));
-        for (Reg& a : ci.args) a = r.u16();
-        ci.type_args = read_types(r);
-        ci.err_reg = r.u16();
-        if (ci.err_reg != kNoReg) {
-          ci.ok_block = r.u16();
-          ci.err_block = r.u16();
-        }
-      }
-      fn.members.resize(r.count(12, "member"));
-      for (MemberRef& mr : fn.members) {
-        mr.cls = str(r.u32());
-        mr.field = str(r.u32());
-        mr.type_args = read_types(r);
-      }
-      fn.globals.resize(r.count(4, "global ref"));
-      for (GlobalRef& gr : fn.globals) gr.name = str(r.u32());
-      fn.type_ops.resize(r.count(4, "type op"));
-      for (Type& to : fn.type_ops) to = type(r.u32());
-      fn.consts.resize(r.count(8, "constant"));
-      for (int64_t& c : fn.consts) c = static_cast<int64_t>(r.u64());
-      fn.switches.resize(r.count(6, "switch"));
-      for (SwitchInfo& sw : fn.switches) {
-        sw.default_block = r.u16();
-        sw.cases.resize(r.count(6, "switch case"));
-        for (SwitchCase& c : sw.cases) {
-          c.value = static_cast<int32_t>(r.u32());
-          c.target = r.u16();
-        }
-      }
-      fn.handlers.resize(r.count(12, "exception handler"));
-      for (ExceptionHandler& h : fn.handlers) {
-        h.start_block = r.u16();
-        h.end_block = r.u16();
-        h.catch_class = str(r.u32());
-        h.handler_block = r.u16();
-        h.ex_reg = r.u16();
-      }
-      fn.blocks.resize(r.count(8, "block"));
-      if (fn.blocks.size() > kMaxBlocks) corrupt(std::format("function '{}': too many blocks", fn.name));
-      for (Block& b : fn.blocks) {
-        b.label = str(r.u32());
-        const uint32_t n = r.count(1, "instruction");
-        Reader code = r.sub(r.u32(), std::format("function '{}': instruction stream", fn.name));
-        b.instrs.resize(n);
-        for (Instr& in : b.instrs) {
-          in = read_instr(code, fn.name);
-        }
-        expect_end(code);
-      }
-      read_source_positions(r, fn);
-      if (fn.is_extern()) {
-        if (fn.is_generic() || fn.fallible || !fn.captures.empty() || !fn.blocks.empty() ||
-            fn.num_params != fn.regs.size() || fn.num_this_tparams != 0)
-          corrupt("invalid extern declaration '" + fn.name + "'");
-      }
+      if (offsets) offsets->push_back(static_cast<uint32_t>(data.size() - r.remaining()));
+      read_function(r, fn);
     }
     expect_end(r);
     return fns;
   }
 
+  void read_function(Reader& r, Function& fn) const {
+    fn.name = str(r.u32());
+    fn.ret = type(r.u32());
+    uint32_t num_params = r.u32();
+    uint8_t fn_flags = r.u8();
+    // bit 3: HasRegions, bit 4: a mask of `scoped` parameters follows
+    if (fn_flags & ~63u) corrupt(std::format("function '{}': invalid function flags", fn.name));
+    fn.binding_kind = static_cast<BindingKind>(fn_flags & 5u);
+    fn.fallible = (fn_flags & 2u) != 0;
+    if (fn_flags & 16u) r.u32();  // only the Kit verifier reads the mask
+    if (fn_flags & 32u) fn.context_params = r.u32();
+    fn.num_this_tparams = r.u16();
+    fn.type_params = read_type_params(r);
+    fn.captures = read_types(r);
+    fn.regs.resize(r.count(8, "register"));
+    if (fn.regs.size() > kMaxRegs) corrupt(std::format("function '{}': too many registers", fn.name));
+    if (num_params > fn.regs.size())
+      corrupt(std::format("function '{}': more parameters than registers", fn.name));
+    fn.num_params = static_cast<uint16_t>(num_params);
+    for (RegInfo& reg : fn.regs) {
+      reg.name = str(r.u32());
+      reg.type = type(r.u32());
+    }
+    fn.strings.resize(r.count(4, "string literal"));
+    for (std::string& s : fn.strings) s = str(r.u32());
+    fn.binding_name = str(r.u32());
+    if (!fn.binding_name.empty() && (!fn.is_extern() || !is_ir_identifier(fn.binding_name)))
+      corrupt(std::format("function '{}': invalid native binding", fn.name));
+    fn.meta = read_meta(r);
+    fn.calls.resize(r.count(12, "call"));
+    for (CallInfo& ci : fn.calls) {
+      const uint32_t ref = r.u32();
+      if (ref >= refs.size()) corrupt(std::format("function '{}': reference index {} out of range", fn.name, ref));
+      ci.callee = str(refs[ref].callee);
+      ci.method = str(refs[ref].method);
+      ci.sig = str(refs[ref].sig);
+      ci.args.resize(r.count(2, "argument"));
+      for (Reg& a : ci.args) a = r.u16();
+      ci.type_args = read_types(r);
+      ci.err_reg = r.u16();
+      if (ci.err_reg != kNoReg) {
+        ci.ok_block = r.u16();
+        ci.err_block = r.u16();
+      }
+    }
+    fn.members.resize(r.count(12, "member"));
+    for (MemberRef& mr : fn.members) {
+      mr.cls = str(r.u32());
+      mr.field = str(r.u32());
+      mr.type_args = read_types(r);
+    }
+    fn.globals.resize(r.count(4, "global ref"));
+    for (GlobalRef& gr : fn.globals) gr.name = str(r.u32());
+    fn.type_ops.resize(r.count(4, "type op"));
+    for (Type& to : fn.type_ops) to = type(r.u32());
+    fn.consts.resize(r.count(8, "constant"));
+    for (int64_t& c : fn.consts) c = static_cast<int64_t>(r.u64());
+    fn.switches.resize(r.count(6, "switch"));
+    for (SwitchInfo& sw : fn.switches) {
+      sw.default_block = r.u16();
+      sw.cases.resize(r.count(6, "switch case"));
+      for (SwitchCase& c : sw.cases) {
+        c.value = static_cast<int32_t>(r.u32());
+        c.target = r.u16();
+      }
+    }
+    fn.handlers.resize(r.count(12, "exception handler"));
+    for (ExceptionHandler& h : fn.handlers) {
+      h.start_block = r.u16();
+      h.end_block = r.u16();
+      h.catch_class = str(r.u32());
+      h.handler_block = r.u16();
+      h.ex_reg = r.u16();
+    }
+    fn.blocks.resize(r.count(8, "block"));
+    if (fn.blocks.size() > kMaxBlocks) corrupt(std::format("function '{}': too many blocks", fn.name));
+    for (Block& b : fn.blocks) {
+      b.label = str(r.u32());
+      const uint32_t n = r.count(1, "instruction");
+      Reader code = r.sub(r.u32(), std::format("function '{}': instruction stream", fn.name));
+      b.instrs.resize(n);
+      for (Instr& in : b.instrs) {
+        in = read_instr(code, fn.name);
+      }
+      expect_end(code);
+    }
+    read_source_positions(r, fn);
+    if (fn.is_extern()) {
+      if (fn.is_generic() || fn.fallible || !fn.captures.empty() || !fn.blocks.empty() ||
+          fn.num_params != fn.regs.size() || fn.num_this_tparams != 0)
+        corrupt("invalid extern declaration '" + fn.name + "'");
+    }
+  }
+
  private:
-  std::vector<Type> read_types(Reader& r) {
+  std::vector<Type> read_types(Reader& r) const {
     std::vector<Type> out(r.count(4, "type"));
     for (Type& t : out) t = type(r.u32());
     return out;
   }
 
-  std::vector<TypeParam> read_type_params(Reader& r) {
+  std::vector<TypeParam> read_type_params(Reader& r) const {
     std::vector<TypeParam> out(r.count(8, "type parameter"));
     for (TypeParam& tp : out) {
       tp.name = str(r.u32());
@@ -680,7 +697,7 @@ class Loader {
   // The function's source files, then its position table: per mark the instruction (counted through the blocks, as
   // the distance from the previous mark, shifted left once; bit 0: a file follows), the file if it changes, the line
   // (as the difference) and the column.
-  void read_source_positions(Reader& r, Function& fn) {
+  void read_source_positions(Reader& r, Function& fn) const {
     fn.sources.resize(r.count(4, "source file"));
     for (std::string& s : fn.sources) s = str(r.u32());
     if (fn.sources.size() > 0x10000) corrupt(std::format("function '{}': too many source files", fn.name));
@@ -799,6 +816,68 @@ void validate_packed_structs(const std::vector<StructInfo>& structs, bool part) 
   }
 }
 
+// Hashes function references for FunctionIndex::names: the top half marks an entry, the bottom half says where it is.
+uint64_t name_hash(std::string_view ref, uint64_t seed) { return rapidhash_withSeed(ref.data(), ref.size(), seed); }
+
+inline constexpr uint32_t kNoFunction = 0xFFFFFFFF;  // in an entry: none, or ambiguous
+
+// The functions of an image, decoded and linked when they are first asked for.
+class LazyFunctions final : public FunctionSource {
+ public:
+  LazyFunctions(Loader loader, std::span<const uint8_t> section, FunctionIndex index)
+      : loader_(std::move(loader)), section_(section), index_(index), made_(index.offsets.size()) {}
+
+  std::size_t size() const override { return made_.size(); }
+
+  const Function& get(const Module& m, uint32_t index) const override {
+    std::unique_ptr<Function>& fn = made_.at(index);
+    if (fn) return *fn;
+    if (!names_) names_ = std::make_unique<LinkNames>(m);
+    auto made = std::make_unique<Function>();
+    // An image is checked when it is built. One that has changed since cannot run on.
+    auto fail = [&](std::string_view why) {
+      std::println(stderr, "corrupt image: {}", why);
+      std::abort();
+    };
+    try {
+      Reader r(section_.subspan(std::min<std::size_t>(index_.offsets[index], section_.size())), "functions");
+      loader_.read_function(r, *made);
+    } catch (const Corrupt& c) {
+      fail(c.msg);
+    }
+    if (auto error = binding_error(*made); !error.empty()) fail(error);
+    if (auto linked = link_function(m, *names_, *made); !linked) fail(linked.error());
+    fn = std::move(made);
+    return *fn;
+  }
+
+  uint32_t linked_index(std::string_view ref) const override {
+    const uint64_t seed = index_.names[0], mask = index_.names.size() - 2;
+    const uint64_t h = name_hash(ref, seed);
+    for (uint64_t at = h & mask;; at = (at + 1) & mask) {
+      const uint64_t entry = index_.names[1 + at];
+      if (entry == 0) return kUnresolved;
+      if (entry >> 32 == (h >> 32 | 1)) return static_cast<uint32_t>(entry) == kNoFunction ? kUnresolved : static_cast<uint32_t>(entry);
+    }
+  }
+
+  uint32_t index_of(const Module& m, std::string_view ref) const override {
+    const uint32_t i = linked_index(ref);
+    if (i == kUnresolved) return i;
+    // Any name may be asked for, and another could have the same hash.
+    const auto [name, sig] = split_fn_ref(ref);
+    const Function& fn = get(m, i);
+    return fn.name == name && (sig.empty() || fn.sig() == sig) ? i : kUnresolved;
+  }
+
+ private:
+  Loader loader_;
+  std::span<const uint8_t> section_;
+  FunctionIndex index_;
+  mutable std::vector<std::unique_ptr<Function>> made_;
+  mutable std::unique_ptr<LinkNames> names_;
+};
+
 struct Section {
   uint32_t kind;
   uint64_t offset;
@@ -860,7 +939,13 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
     validate_packed_structs(m.structs, is_part);
     m.globals = l.read_globals(*known[static_cast<uint32_t>(SectionKind::Globals)], m.entry);
     m.classes = l.read_classes(*known[static_cast<uint32_t>(SectionKind::Classes)]);
-    m.functions = l.read_functions(*known[static_cast<uint32_t>(SectionKind::Functions)]);
+    const std::span<const uint8_t> functions = *known[static_cast<uint32_t>(SectionKind::Functions)];
+    const FunctionIndex& index = options.functions;
+    if (options.link && !index.offsets.empty() && index.names.size() > 2 && std::has_single_bit(index.names.size() - 1) &&
+        Reader(functions, "functions").u32() == index.offsets.size())
+      m.source = std::make_shared<LazyFunctions>(std::move(l), functions, index);
+    else
+      m.functions = l.read_functions(functions, options.function_offsets);
   } catch (const Corrupt& c) {
     return std::unexpected("corrupt image: " + c.msg);
   }
@@ -873,6 +958,28 @@ std::expected<Module, std::string> load_impl(std::span<const uint8_t> bytes, Loa
 }
 
 }  // namespace
+
+std::vector<uint64_t> index_names(const Module& m) {
+  std::unordered_map<std::string, uint32_t> keys;  // name[sig]: its first function; name: its only one
+  for (uint32_t i = 0; i < m.function_count(); ++i) {
+    const Function& fn = m.function(i);
+    keys.try_emplace(fn.name + fn.sig(), i);
+    if (auto [it, added] = keys.try_emplace(fn.name, i); !added) it->second = kNoFunction;
+  }
+  const std::size_t slots = std::bit_ceil(keys.size() * 3 / 2 + 1);
+  for (uint64_t seed = 1;; ++seed) {
+    std::vector<uint64_t> names(1 + slots);
+    names[0] = seed;
+    bool distinct = true;
+    for (const auto& [key, index] : keys) {
+      const uint64_t h = name_hash(key, seed);
+      uint64_t at = h & (slots - 1);
+      for (; names[1 + at] != 0; at = (at + 1) & (slots - 1)) distinct &= names[1 + at] >> 32 != (h >> 32 | 1);
+      names[1 + at] = (h >> 32 | 1) << 32 | index;
+    }
+    if (distinct) return names;
+  }
+}
 
 uint64_t fnv1a64(std::span<const uint8_t> bytes, uint64_t seed) {
   uint64_t h = seed;

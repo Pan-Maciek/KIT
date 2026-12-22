@@ -48,6 +48,12 @@ inline constexpr uint32_t kLastSection = static_cast<uint32_t>(SectionKind::Refs
 // is linked and verified only together with them.
 inline constexpr uint32_t kFlagPart = 1;
 
+// Finds functions in an image without reading the others. `kit build` keeps it with the precompiled code.
+struct FunctionIndex {
+  std::span<const uint32_t> offsets;  // of each function, in the Functions section
+  std::span<const uint64_t> names;    // index_names()
+};
+
 struct LoadOptions {
   // Compare the header checksum with the contents. Off in kitrt, whose footer
   // checksum covers the same bytes, and in tests that drive corrupt data into
@@ -57,6 +63,11 @@ struct LoadOptions {
   // false: also accept a part; the module is returned unlinked (structural
   // checks only).
   bool link = true;
+  // If not empty, the module decodes each function on its first use (Module::source). The image's bytes and the index
+  // must outlive it, and the index must be of this image.
+  FunctionIndex functions = {};
+  // Receives the offsets for a FunctionIndex.
+  std::vector<uint32_t>* function_offsets = nullptr;
 };
 
 // Parses an image. With `link` (the default) the module is linked.
@@ -64,6 +75,10 @@ std::expected<Module, std::string> load(std::span<const uint8_t> bytes, LoadOpti
 
 // The Code section of an image load() accepted; empty if it has none.
 std::span<const uint8_t> code_section(std::span<const uint8_t> bytes);
+
+// A hash table of what refers to each function of `m`: `name[sig]`, and `name` while it is the only one's. A seed,
+// then a power of two of entries: 32 bits of the reference's hash (made odd), and the function's index.
+std::vector<uint64_t> index_names(const Module& m);
 
 // 64-bit FNV-1a. Detects every single-byte change.
 uint64_t fnv1a64(std::span<const uint8_t> bytes, uint64_t seed = 0xcbf29ce484222325ull);

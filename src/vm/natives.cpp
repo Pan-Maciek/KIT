@@ -576,12 +576,13 @@ std::expected<Value, std::string> rt_precompile(NativeContext& ctx, std::span<co
   // Copy out of the outer GC heap before constructing the inner Vm.
   std::vector<uint8_t> kimg(reinterpret_cast<const uint8_t*>(kimg_sv->data()),
                             reinterpret_cast<const uint8_t*>(kimg_sv->data()) + kimg_sv->size());
-  auto m = image::load(kimg);
+  std::vector<uint32_t> offsets;
+  auto m = image::load(kimg, {.function_offsets = &offsets});
   if (!m) return std::unexpected(m.error());
   std::vector<uint8_t> code;
   {
     Vm vm(*m);
-    code = vm.jit().precompile();
+    code = vm.jit().precompile(offsets);
   }
   return alloc_u8_array(ctx, std::string_view(reinterpret_cast<const char*>(code.data()), code.size()));
 }
@@ -611,12 +612,13 @@ std::expected<Value, std::string> rt_jit_precompile(NativeContext& ctx, std::spa
   if (!replacements) return std::unexpected(replacements.error());
   const std::vector<uint8_t> image(kimg->begin(), kimg->end());
   const std::vector<uint8_t> theirs(replacements->begin(), replacements->end());
-  auto m = image::load(image);
+  std::vector<uint32_t> offsets;
+  auto m = image::load(image, {.function_offsets = &offsets});
   if (!m) return std::unexpected(m.error());
   std::vector<uint8_t> code;
   {
     Vm vm(*m);
-    auto result = vm.jit().precompile_with(theirs);
+    auto result = vm.jit().precompile_with(theirs, offsets);
     if (!result) return std::unexpected(result.error());
     code = std::move(*result);
   }

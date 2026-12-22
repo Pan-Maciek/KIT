@@ -76,7 +76,8 @@ std::pair<std::string_view, std::string_view> split_fn_ref(std::string_view ref)
 std::string Module::resolve_entry(std::string_view name) const {
   if (find(name)) return std::string(name);
   std::string found;
-  for (const Function& f : functions) {
+  for (uint32_t i = 0; i < function_count(); ++i) {
+    const Function& f = function(i);
     if (f.name.empty() || f.name[0] != '[') continue;
     std::size_t close = f.name.find(']');
     if (close == std::string::npos || std::string_view(f.name).substr(close + 1) != name) continue;
@@ -88,10 +89,11 @@ std::string Module::resolve_entry(std::string_view name) const {
 
 const Function* Module::find(std::string_view name) const {
   uint32_t i = index_of(name);
-  return i == kUnresolved ? nullptr : &functions[i];
+  return i == kUnresolved ? nullptr : &function(i);
 }
 
 uint32_t Module::index_of(std::string_view ref) const {
+  if (source) return source->index_of(*this, ref);
   auto [name, sig] = split_fn_ref(ref);
   uint32_t found = kUnresolved;
   for (std::size_t i = 0; i < functions.size(); ++i) {

@@ -16,9 +16,36 @@ TEST(jit_precompiled_is_position_independent) {
     m.entry = std::string(entry);
     Vm one(m), other(m);
     const std::vector<uint8_t> code = one.jit().precompile();
-    CHECK(!read_code(code).value().table.empty());
+    CHECK(!Saved::open(code, false).value()->part<uint64_t>(SavedPart::Table).empty());
     CHECK(code == other.jit().precompile());
   }
+}
+
+// Code of another build of the runtime, or of another module, is not used: the program is compiled as it runs.
+TEST(jit_precompiled_elsewhere) {
+  Module m = test::kGenerics();
+  m.entry = "dispatch";
+  std::vector<uint8_t> code = Vm(m).jit().precompile();
+  auto stats_of = [](const Module& module, std::span<const uint8_t> precompiled) {
+    JitOptions o;
+    o.precompiled = precompiled;
+    Vm vm(module, {.stress_from_env = false}, o);
+    CHECK(vm.call(module.entry, {}).has_value());
+    return vm.jit().stats();
+  };
+  const JitStats used = stats_of(m, code);
+  CHECK(used.precompiled > 0);
+  CHECK_EQ(used.compiled, 0u);
+  Module other = m;
+  other.functions.push_back(other.functions.back());
+  other.functions.back().name = "another";
+  const JitStats foreign = stats_of(other, code);
+  CHECK_EQ(foreign.precompiled, 0u);
+  CHECK(foreign.compiled > 0);
+  code[8] ^= 1;  // the runtime's identity
+  const JitStats stale = stats_of(m, code);
+  CHECK_EQ(stale.precompiled, 0u);
+  CHECK(stale.compiled > 0);
 }
 
 // Code precompiled by one VM runs in another (whose bodies, MethodTables and

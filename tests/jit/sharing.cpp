@@ -2,7 +2,7 @@
 // baseline code is the same run one copy, and still behave as themselves.
 
 #include "compiler/support.h"
-#include "jit/precompiled.h"
+#include "runtime/saved.h"
 #include "outcome.h"
 
 using namespace kit::test;

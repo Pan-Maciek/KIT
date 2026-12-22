@@ -27,7 +27,7 @@ below are responsibilities, not separate Kit packages.
    The **image linker** combines parts and checks module visibility at build time. It shares
    image declarations and reference lookups with the verifier. The **runtime linker**
    ([link_module](../src/ir/link.cpp)) resolves one loaded image into runtime indices,
-   dispatch slots and box links, including when code is precompiled. Standalone programs
+   dispatch slots and box links. With precompiled code it links each function when it is first used. Standalone programs
    depend on the runtime model and the image format, independently of compiler types.
 
 ## Front-end components
@@ -119,7 +119,7 @@ The [IR spec](internals/ir.md) defines what lowering may emit. Here is how the c
   optimizer builds its own [SSA view](../src/jit/ssa.cpp). See the
   [JIT](internals/jit.md) and [optimization catalog](internals/jit-optimizations.md).
 - `src/image/` provides the read-only [binary image](internals/image.md) loader and executable
-  footer reader (`read_embedded_image`). Standalone executables combine the bare runtime
+  footer reader (`map_embedded_image`). Standalone executables combine the bare runtime
   ([kitrt](../src/cli/kitrt.cpp)) with a precompiled `.kimg` and `KITEXE` footer.
 
 ## Building the compiler itself

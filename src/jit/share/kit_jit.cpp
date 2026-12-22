@@ -30,7 +30,8 @@ class KitCompiler {
     JitOptions options;
     options.kit_compiler.clear();
     vm_ = std::make_unique<Vm>(module_, heap, options);
-    for (const Function& fn : module_.functions) {
+    for (uint32_t i = 0; i < module_.function_count(); ++i) {
+      const Function& fn = module_.function(i);
       if (fn.name.ends_with("compileForHost")) body_entry_ = fn.name;
       if (fn.name.ends_with("compileStubForHost")) stub_entry_ = fn.name;
     }

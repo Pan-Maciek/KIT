@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -491,6 +492,19 @@ struct ClassInfo {
   bool operator==(const ClassInfo&) const = default;
 };
 
+struct Module;
+
+// The functions of a module that decodes each on first use (image/image.h).
+class FunctionSource {
+ public:
+  virtual ~FunctionSource() = default;
+  virtual std::size_t size() const = 0;
+  virtual const Function& get(const Module& m, uint32_t index) const = 0;
+  virtual uint32_t index_of(const Module& m, std::string_view ref) const = 0;  // as Module::index_of
+  // The same for a reference of the module itself, which has linked before: it is known to name a function.
+  virtual uint32_t linked_index(std::string_view ref) const = 0;
+};
+
 struct Module {
   // The modules declared (empty in hand-written KIR, which the linker does not check).
   std::vector<ModuleDef> modules = {};
@@ -503,6 +517,11 @@ struct Module {
   std::vector<ClassInfo> classes;
   std::vector<StructInfo> structs;
   std::vector<Function> functions;
+  // Where the functions are instead, if not null. Running code reaches them through function() either way.
+  std::shared_ptr<const FunctionSource> source = nullptr;
+
+  std::size_t function_count() const { return source ? source->size() : functions.size(); }
+  const Function& function(uint32_t index) const { return source ? source->get(*this, index) : functions[index]; }
 
   // Linear lookup; fine for now. Returns nullptr / kUnresolved if missing.
   const Function* find(std::string_view name) const;

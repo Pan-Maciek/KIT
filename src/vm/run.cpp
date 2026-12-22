@@ -15,6 +15,7 @@ int run_module(const Module& m, const std::string& entry, const std::vector<std:
   const Function* fn = m.find(entry);
   const bool log_jit = jit_options.log;
   Vm vm(m, heap_options, std::move(jit_options));
+  log::startup("install the code");
   std::vector<Value> values;
   // Exact element type: Array<String> (the array itself may be nullable).
   // Array<String?> is a different array and is not the argument vector.
@@ -59,6 +60,7 @@ int run_module(const Module& m, const std::string& entry, const std::vector<std:
     }
     result = vm.call(entry, values);
   }
+  log::startup("run");
   if (result && !vm.exit_code() && !result->type.is_void()) std::println("{}", result->to_string());
   std::fflush(stdout);
   if (gc_stats) {

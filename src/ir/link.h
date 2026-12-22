@@ -8,12 +8,30 @@
 
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <string>
 #include <string_view>
 
 #include "ir/ir.h"
 
 namespace kit {
+
+// What the names of a module's declarations stand for (the first of duplicates wins). It holds views of the names.
+class LinkNames {
+ public:
+  explicit LinkNames(const Module& m);
+  ~LinkNames();
+  uint32_t function(std::string_view ref) const;  // as Module::index_of
+  uint32_t class_(std::string_view name) const;
+  uint32_t global(std::string_view name) const;
+
+ private:
+  struct Maps;
+  std::unique_ptr<Maps> maps_;
+};
+
+// Resolves what one function refers to; the rest of `m` must be linked.
+std::expected<void, std::string> link_function(const Module& m, const LinkNames& names, Function& fn);
 
 // Links `m` completely: the steps below, plus CallInfo::callee_index / slot_index and the MemberRef, GlobalRef,
 // interface and initializer indices, all by name. Returns an error message for the first unknown callee /

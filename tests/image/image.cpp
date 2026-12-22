@@ -358,12 +358,16 @@ TEST(image_exe_footer) {
   REQUIRE(embedded.has_value());
   REQUIRE(embedded->has_value());
   CHECK(**embedded == img);
+  auto mapped = image::map_embedded_image(out);
+  REQUIRE(mapped.has_value());
+  CHECK(std::ranges::equal(*mapped, img));
 
   put_u32(exe, footer_off + 24, 30);
   REQUIRE(image::write_file_atomic(out, exe, 0755).has_value());
   auto old = image::read_embedded_image(out);
   REQUIRE(!old.has_value());
   CHECK(contains(old.error(), "embedded image has format version 30"));
+  CHECK(contains(image::map_embedded_image(out).error(), "embedded image has format version 30"));
   put_u32(exe, footer_off + 24, image::kFormatVersion);
 
   // A damaged image is caught by the footer checksum.
@@ -378,7 +382,41 @@ TEST(image_exe_footer) {
   auto none = image::read_embedded_image(out);
   REQUIRE(none.has_value());
   CHECK(!none->has_value());
+  CHECK(image::map_embedded_image(out).value().empty());
   fs::remove_all(dir);
+}
+
+// With an index of its functions, a module decodes each on first use, and they are what a full load makes.
+TEST(image_lazy_functions) {
+  const std::vector<uint8_t>& bytes = sink_image();
+  std::vector<uint32_t> offsets;
+  auto all = image::load(bytes, {.function_offsets = &offsets});
+  REQUIRE(all.has_value());
+  REQUIRE(offsets.size() == all->functions.size());
+  const std::vector<uint64_t> names = image::index_names(*all);
+  auto lazy = image::load(bytes, {.functions = {offsets, names}});
+  REQUIRE(lazy.has_value());
+  CHECK(lazy->functions.empty());
+  REQUIRE(lazy->function_count() == all->functions.size());
+  CHECK(lazy->classes == all->classes);
+  CHECK(lazy->structs == all->structs);
+  std::size_t overloaded = 0;
+  for (uint32_t i = 0; i < offsets.size(); ++i) {
+    const Function& fn = all->functions[i];
+    CHECK_EQ(lazy->index_of(fn.name + fn.sig()), all->index_of(fn.name + fn.sig()));
+    CHECK_EQ(lazy->index_of(fn.name), all->index_of(fn.name));
+    overloaded += all->index_of(fn.name) == kUnresolved;
+    CHECK(lazy->function(i) == fn);
+  }
+  CHECK(overloaded > 0);
+  CHECK_EQ(lazy->index_of("no such function"), kUnresolved);
+  CHECK(lazy->find(lazy->entry_name()) == &lazy->function(lazy->index_of(lazy->entry_name())));
+
+  // An index of another image is not used.
+  offsets.pop_back();
+  auto other = image::load(bytes, {.functions = {offsets, names}});
+  REQUIRE(other.has_value());
+  CHECK_EQ(other->functions.size(), all->functions.size());
 }
 
 TEST(image_64bit_const_pool_and_run) {

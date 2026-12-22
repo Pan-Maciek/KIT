@@ -276,8 +276,8 @@ TEST(front_exact_nullability) {
     o.precompiled = code;
     Vm vm(m, {}, o);
     // GC-stress runs compile on first call instead of loading the section.
-    if (!vm.heap().stress()) CHECK(vm.jit().stats().precompiled > 0);
     CHECK_EQ(run_main(vm), 0);
+    if (!vm.heap().stress()) CHECK(vm.jit().stats().precompiled > 0);
   }
   {
     JitOptions d;
