@@ -252,6 +252,64 @@ private fun stores() {
     faulting { ring.put(4, 0.toShort()) }
 }
 
+fun hashInt(x: Int): ULong {
+    if (x == 7) return 0uL
+    return x.hashCode()
+}
+
+fun hashLong(x: Long): ULong {
+    if (x == 7L) return 0uL
+    return x.hashCode()
+}
+
+fun hashBool(x: Boolean, y: Int): ULong {
+    if (y == 7) return 0uL
+    return x.hashCode()
+}
+
+fun word(x: Int): String {
+    if (x == 0) return "zero"
+    if (x == 1) return "one — łódź"
+    return ""
+}
+
+trait Named
+trait Tagged
+trait Unused
+class Leaf : Named
+class Both : Tagged, Named
+class Plain
+object Only : Named
+
+// One bit for each type `x` is of.
+fun typesOf(x: Any?, y: Int): Int {
+    var r = 0
+    if (y == 7) return r
+    if (x is Any) r = r + 1
+    if (x is Leaf) r = r + 2
+    if (x is Named) r = r + 4
+    if (x is Tagged) r = r + 8
+    if (x is Unused) r = r + 16
+    if (x is Only) r = r + 32
+    if (x is String) r = r + 64
+    if (x is Array<Int>) r = r + 128
+    if (x is ReadOnlyArray<Int>) r = r + 256
+    if (x is (Int) -> Int) r = r + 512
+    return r
+}
+
+private fun tests() {
+    for (x in arrayOf(-2147483647 - 1, -1, 0, 1, 7, 65536, 2147483647)) {
+        println("${hashInt(x)} ${hashLong(x.toLong() * 100003L)} ${hashBool(x > 0, x)} [${word(x)}]")
+    }
+    val offset = 5
+    val values = arrayOf<Any?>(
+        null, Leaf(), Both(), Plain(), Only, "text", arrayOf(1), ImmutableArray<Int>(1) { i -> i },
+        arrayOf("x"), { n: Int -> n + offset }, { n: Int -> n }, { s: String -> s }, 5
+    )
+    for (x in values) println(typesOf(x, 0))
+}
+
 private fun faulting(body: () -> Unit) {
     try {
         body()
@@ -318,6 +376,7 @@ fun main() {
     memory()
     stores()
     barriers()
+    tests()
     val inputs = arrayOf(-2147483647, -100000, -11, -10, -1, 0, 1, 7, 8, 50, 101, 2147483647)
     for (x in inputs) {
         for (y in inputs)

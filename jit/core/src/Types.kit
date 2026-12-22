@@ -1,0 +1,72 @@
+package jit.core
+
+import jit.x64.*
+import kit.core.*
+
+/// Whether the object in `a` is of a type: 1 or 0, and 0 for null.
+context(asm: Assembler, body: BodyState)
+internal fun emitIsType(instr: Instr, layout: Layout) {
+    val no = asm.label()
+    val done = asm.label()
+    mov(rcx, slot(instr.a))
+    if (!instr.nonNull) {
+        test(rcx, rcx)
+        jcc(Cond.e, no)
+    }
+    val type = instr.imm.toInt()
+    when (instr.typeTest) {
+        TypeTest.Any -> {}
+        TypeTest.Singleton -> {
+            movReloc(rax, 0L, RelocKind.ImmortalInstance, instr.singletonClass, 0)
+            cmp(rcx, rax)
+            jcc(Cond.ne, no)
+        }
+        TypeTest.Header -> {
+            movReloc(rax, 0L, RelocKind.TypeOpMtOff, type, 0)
+            cmp(ptr(rcx), eax)
+            jcc(Cond.ne, no)
+        }
+        TypeTest.Supertype -> {
+            movReloc(rax, 0L, RelocKind.TypeOpMtOff, type, 0)
+            loadMethodTable(layout)
+            cmp(ptr(rdx, layout.mtSupertype), eax)
+            jcc(Cond.ne, no)
+        }
+        TypeTest.Interface -> findInterface(type, layout, no)
+    }
+    mov(eax, 1)
+    jmp(done)
+    asm.bind(no)
+    xor(eax, eax)
+    asm.bind(done)
+    mov(slot(instr.dst), rax)
+}
+
+/// The MethodTable of the object in rcx, in rdx.
+context(asm: Assembler)
+private fun loadMethodTable(layout: Layout) {
+    mov(edx, ptr(rcx))
+    add(rdx, ptr(r12, layout.ctxMtBase))
+}
+
+/// Jumps to `no` unless the object in rcx lists the interface among its dispatch entries.
+context(asm: Assembler)
+private fun findInterface(type: Int, layout: Layout, no: Label) {
+    val next = asm.label()
+    val found = asm.label()
+    loadMethodTable(layout)
+    mov(ecx, ptr(rdx, layout.mtInterfaceCount))
+    test(ecx, ecx)
+    jcc(Cond.e, no)
+    mov(edx, ptr(rdx, layout.mtInterfaces))
+    add(rdx, ptr(r12, layout.ctxMtBase))
+    movReloc(rax, 0L, RelocKind.TypeOpMtOff, type, 0)
+    asm.bind(next)
+    cmp(ptr(rdx, layout.dispatchInterface), eax)
+    jcc(Cond.e, found)
+    add(rdx, layout.dispatchSize)
+    dec(ecx)
+    jcc(Cond.ne, next)
+    jmp(no)
+    asm.bind(found)
+}

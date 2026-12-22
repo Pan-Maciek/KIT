@@ -141,6 +141,7 @@ private fun emit(instr: Instr, layout: Layout): Boolean {
         Family.ArrayLoad -> emitArrayLoad(instr, layout)
         Family.FieldStore -> emitFieldStore(instr, layout)
         Family.ArrayStore -> emitArrayStore(instr, layout)
+        Family.Hash -> emitHash(instr)
         else -> if (instr.type == TypeKind.F64) emitDouble(instr) else emitInteger(instr, layout)
     }
 }

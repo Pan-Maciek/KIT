@@ -49,8 +49,11 @@ struct Reader {
 // The flags of a described instruction (jit/core/src/Input.kit).
 enum : uint8_t { kDescImmB = 1, kDescNonNull = 2, kDescInBounds = 4, kDescCheckLoad = 8 };
 
+// How `is.type` tells whether an object is of its type (jit/core/src/Input.kit).
+enum : uint32_t { kTestAny, kTestSingleton, kTestHeader, kTestSupertype, kTestInterface };
+
 // Where a load, store or length instruction finds things: `offset` is the field's or the first element's,
-// `len_off` the count's.
+// `len_off` the count's. For `is.type` they are the kind of test and, of a singleton, its class.
 struct Access {
   uint32_t offset = 0;
   uint32_t len_off = 0;
@@ -77,6 +80,21 @@ Access access_of(const Vm& vm, const FnBody& b, const Instr& in) {
     const Type type = b.reg_types.empty() ? b.fn->regs[in.dst].type : b.reg_types[in.dst];
     a.check_load = type.is_ref() && !type.is_nullable();
   }
+  if (in.op == Op::IsType) {
+    const MethodTable* target = b.type_op_mt.at(static_cast<std::size_t>(in.imm));
+    const bool cls = target->kind == ObjectKind::Class && !target->is_interface && target->class_index != kNoClass;
+    if (target->is_any) {
+      a.offset = kTestAny;
+    } else if (cls && vm.module().classes[target->class_index].is_singleton()) {
+      a.offset = kTestSingleton;
+      a.len_off = target->class_index;
+    } else if (target->kind == ObjectKind::Closure ||
+               (target->kind == ObjectKind::Array && target->has_no_instances)) {
+      a.offset = kTestSupertype;  // closures and read-only views are matched by their direct subtypes
+    } else {
+      a.offset = target->is_interface ? kTestInterface : kTestHeader;
+    }
+  }
   return a;
 }
 
@@ -102,6 +120,12 @@ std::vector<uint8_t> JitImpl::describe_bodies() {
   w.u32(kOffCtxOldSpan);
   w.u32(kOffCtxCards);
   w.u32(kCardShift);
+  w.u32(kOffCtxMtBase);
+  w.u32(kOffMtSupertypeOff);
+  w.u32(kOffMtItablesOff);
+  w.u32(kOffMtItablesCount);
+  w.u32(kOffIdIfaceOff);
+  w.u32(kOffIdSize);
   for (std::size_t id = 0; id < scanned.size(); ++id) {
     const FnBody& b = *vm.bodies_[id];
     const Function& fn = *b.fn;

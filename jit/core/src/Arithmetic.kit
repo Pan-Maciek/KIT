@@ -99,3 +99,31 @@ private fun compare(wide: Boolean, cond: Cond) {
     setcc(cond, al)
     movzx8(eax, al)
 }
+
+/// The hash of an integer or a Boolean; of a Double or a reference it takes a call.
+context(asm: Assembler)
+internal fun emitHash(instr: Instr): Boolean {
+    when (instr.type) {
+        TypeKind.I32 -> {
+            mov(eax, ptr(rbx, instr.a * 8))
+            mov(ecx, eax)
+            shr(ecx, 16)
+            xor(eax, ecx)
+        }
+        TypeKind.I64 -> {
+            mov(rax, slot(instr.a))
+            mov(rcx, rax)
+            shr(rcx, 32)
+            xor(rax, rcx)
+        }
+        TypeKind.Bool -> {
+            cmp64(slot(instr.a), 0)
+            mov(eax, 1237)
+            mov(ecx, 1231)
+            cmovcc(Cond.ne, rax, rcx)
+        }
+        else -> return false
+    }
+    mov(slot(instr.dst), rax)
+    return true
+}
