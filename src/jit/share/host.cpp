@@ -46,6 +46,40 @@ struct Reader {
   }
 };
 
+// The flags of a described instruction (jit/core/src/Input.kit).
+enum : uint8_t { kDescImmB = 1, kDescNonNull = 2, kDescInBounds = 4, kDescCheckLoad = 8 };
+
+// Where a load or length instruction finds things: `offset` is the field's or the first element's,
+// `len_off` the count's.
+struct Access {
+  uint32_t offset = 0;
+  uint32_t len_off = 0;
+  bool check_load = false;
+};
+
+Access access_of(const Vm& vm, const FnBody& b, const Instr& in) {
+  Access a;
+  const Family family = op_family(in.op);
+  if (family == Family::FieldLoad && !is_t_op(in)) {
+    a.offset = b.member_offset.at(static_cast<std::size_t>(in.imm));
+  } else if (in.op == Op::FieldArrayLoad || in.op == Op::FieldArrayLen) {
+    const MethodTable* mt = b.reg_mt.at(in.a);
+    a.offset = static_cast<uint32_t>(mt->base_size);
+    a.len_off = mt->inline_len_off;
+  } else if (family == Family::ArrayLoad || in.op == Op::ArrayLen) {
+    a.offset = kArrayDataOffset;
+    a.len_off = kOffArrayLength;
+  } else if (in.op == Op::StringLen) {
+    a.len_off = vm.types().string_mt()->inline_len_off;
+  }
+  if ((family == Family::FieldLoad || family == Family::ArrayLoad) && storage_kind(in) == TypeKind::Ref) {
+    // Storage starts zeroed: a load into a non-null register checks what it read.
+    const Type type = b.reg_types.empty() ? b.fn->regs[in.dst].type : b.reg_types[in.dst];
+    a.check_load = type.is_ref() && !type.is_nullable();
+  }
+  return a;
+}
+
 }  // namespace
 
 std::vector<uint8_t> JitImpl::describe_bodies() {
@@ -57,6 +91,13 @@ std::vector<uint8_t> JitImpl::describe_bodies() {
   w.u32(kOffCtxSlotsEnd);
   w.u32(static_cast<uint32_t>(Helper::Raise));
   w.u32(kRaiseOverflow);
+  w.u32(kRaiseNull);
+  w.u32(kRaiseDivZero);
+  w.u32(kRaiseBounds);
+  w.u32(kRaiseUninitialized);
+  w.u32(kOffTaskFrameTop);
+  w.u32(kOffFrameBody);
+  w.u32(kOffFrameRegs);
   for (std::size_t id = 0; id < scanned.size(); ++id) {
     const FnBody& b = *vm.bodies_[id];
     const Function& fn = *b.fn;
@@ -77,12 +118,17 @@ std::vector<uint8_t> JitImpl::describe_bodies() {
         w.u8(static_cast<uint8_t>(in.op));
         w.u8(static_cast<uint8_t>(info.family));
         w.u8(static_cast<uint8_t>(info.type));
-        w.u8(in.imm_b() ? 1 : 0);
+        const Access access = access_of(vm, b, in);
+        w.u8(static_cast<uint8_t>((in.imm_b() ? kDescImmB : 0) | ((in.flags & kNonNull) ? kDescNonNull : 0) |
+                                  ((in.flags & kInBounds) ? kDescInBounds : 0) |
+                                  (access.check_load ? kDescCheckLoad : 0)));
         w.u32(in.dst);
         w.u32(in.a);
         w.u32(in.b);
         w.u32(in.c);
         w.i64(fn.const_value(in));
+        w.u32(access.offset);
+        w.u32(access.len_off);
       }
     }
   }

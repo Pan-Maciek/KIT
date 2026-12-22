@@ -1,0 +1,56 @@
+package jit.core
+
+import jit.x64.*
+import kit.core.*
+
+/// Constants, moves, control flow, and the instructions with no typed family.
+context(asm: Assembler, body: BodyState)
+internal fun emitOp(instr: Instr, layout: Layout): Boolean {
+    when (instr.op) {
+        Op.ConstI32, Op.ConstBool -> store(instr.dst, instr.imm and 0xFFFFFFFFL)
+        Op.ConstI64, Op.ConstF64, Op.ConstNull, Op.Default -> store(instr.dst, instr.imm)
+        Op.Mov -> {
+            mov(rax, slot(instr.a))
+            mov(slot(instr.dst), rax)
+        }
+        Op.Not -> {
+            mov(eax, ptr(rbx, instr.a * 8))
+            xor(eax, 1)
+            mov(slot(instr.dst), rax)
+        }
+        Op.Jmp -> if (instr.b != body.block + 1) jmp(body.label(instr.b))
+        Op.Br -> {
+            cmp64(slot(instr.a), 0)
+            jcc(Cond.ne, body.label(instr.b))
+            if (instr.c != body.block + 1) jmp(body.label(instr.c))
+        }
+        Op.Ret -> {
+            if (instr.a == kNoReg) {
+                xor(eax, eax)
+            } else {
+                mov(rax, slot(instr.a))
+            }
+            ret()
+        }
+        Op.NonNull -> {
+            mov(rax, slot(instr.a))
+            checkNotNull(instr, layout)
+            mov(slot(instr.dst), rax)
+        }
+        Op.ArrayLen, Op.FieldArrayLen, Op.StringLen -> {
+            mov(rax, slot(instr.a))
+            checkNotNull(instr, layout)
+            mov(eax, ptr(rax, instr.lengthOffset))
+            mov(slot(instr.dst), rax)
+        }
+        Op.FieldArrayLoad -> return emitArrayLoad(instr, layout)
+        else -> return emitConvert(instr)
+    }
+    return true
+}
+
+context(asm: Assembler)
+private fun store(dst: Int, value: Long) {
+    mov(rax, value)
+    mov(slot(dst), rax)
+}

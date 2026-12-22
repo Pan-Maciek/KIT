@@ -5,16 +5,29 @@ import kit.core.*
 /// Operand `dst`, `a`, `b` or `c` when there is none.
 val kNoReg = 0xFFFF
 
-/// One instruction. `imm` is the resolved constant; it stands in for `b` when `immB` is set.
+/// One instruction. `imm` is the resolved constant; it stands in for `b` when `immB` is set. A load or
+/// a length reads the field or first element at `offset` and the count at `lengthOffset`.
 struct Instr(
-    val op: Op, val family: Family, val type: TypeKind, val immB: Boolean, val dst: Int, val a: Int,
-    val b: Int, val c: Int, val imm: Long
-)
+    val op: Op, val family: Family, val type: TypeKind, val flags: Int, val dst: Int, val a: Int,
+    val b: Int, val c: Int, val imm: Long, val offset: Int, val lengthOffset: Int
+) {
+    val immB: Boolean get() = flags and 1 != 0
 
-/// What the runtime's structures look like to compiled code.
+    /// The object in `a` is known not to be null.
+    val nonNull: Boolean get() = flags and 2 != 0
+
+    /// The index is known to be in bounds.
+    val inBounds: Boolean get() = flags and 4 != 0
+
+    /// The loaded reference goes to a non-null register, so finding null is a fault.
+    val checkLoad: Boolean get() = flags and 8 != 0
+}
+
+/// What the runtime's structures look like to compiled code, and its numbers for the faults.
 class Layout(
     val frameSize: Int, val taskFrameEnd: Int, val ctxSlotsEnd: Int, val raiseHelper: Int,
-    val raiseOverflow: Int
+    val raiseOverflow: Int, val raiseNull: Int, val raiseDivZero: Int, val raiseBounds: Int,
+    val raiseUninitialized: Int, val taskFrameTop: Int, val frameBody: Int, val frameRegs: Int
 )
 
 /// A cursor over the description of `Jit::describe_bodies` (src/jit/share/host.cpp): a [Layout],
@@ -41,13 +54,14 @@ class Input(private val bytes: ReadOnlyArray<UByte>) {
         return low or (int().toLong() shl 32)
     }
 
-    fun layout(): Layout = Layout(int(), int(), int(), int(), int())
+    fun layout(): Layout =
+        Layout(int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int())
 
     fun instr(): Instr {
         val op = byte() as Op
         val family = byte() as Family
         val type = byte() as TypeKind
-        val immB = byte() != 0
-        return Instr(op, family, type, immB, int(), int(), int(), int(), long())
+        val flags = byte()
+        return Instr(op, family, type, flags, int(), int(), int(), int(), long(), int(), int())
     }
 }

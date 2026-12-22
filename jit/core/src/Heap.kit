@@ -1,0 +1,70 @@
+package jit.core
+
+import jit.x64.*
+import kit.core.*
+
+/// Faults if the object in rax is null, unless the instruction says it cannot be.
+context(asm: Assembler, body: BodyState)
+internal fun checkNotNull(instr: Instr, layout: Layout) {
+    if (instr.nonNull) return
+    test(rax, rax)
+    jcc(Cond.e, fault(layout.raiseNull))
+}
+
+context(asm: Assembler, body: BodyState)
+internal fun emitFieldLoad(instr: Instr, layout: Layout): Boolean {
+    mov(rax, slot(instr.a))
+    checkNotNull(instr, layout)
+    return loadInto(instr, layout, ptr(rax, instr.offset))
+}
+
+/// An element of an array, or of the array inside an object.
+context(asm: Assembler, body: BodyState)
+internal fun emitArrayLoad(instr: Instr, layout: Layout): Boolean {
+    // `field.array.load.t` and its like are rewritten before compiling; any other `.t` form is not.
+    val storage = storageOf(instr) ?: return false
+    if (instr.immB) {
+        mov(ecx, instr.imm.toInt())
+    } else {
+        mov(ecx, ptr(rbx, instr.b * 8))
+    }
+    mov(rax, slot(instr.a))
+    checkNotNull(instr, layout)
+    if (!instr.inBounds) {
+        cmp(ecx, ptr(rax, instr.lengthOffset))
+        jcc(Cond.ae, fault(layout.raiseBounds))
+    }
+    return loadInto(instr, layout, ptr(rax, rcx, sizeOf(storage), instr.offset))
+}
+
+/// The type a load reads from memory, or null if it is not known.
+private fun storageOf(instr: Instr): TypeKind? =
+    if (instr.type == TypeKind.Param) null else instr.type
+
+private fun sizeOf(storage: TypeKind): Int = when (storage) {
+    TypeKind.Bool, TypeKind.I8, TypeKind.U8 -> 1
+    TypeKind.I16, TypeKind.U16 -> 2
+    TypeKind.I32, TypeKind.U32, TypeKind.Char -> 4
+    else -> 8
+}
+
+/// Loads the value at `from` into the destination, extending narrow ones. The object is in rax.
+context(asm: Assembler, body: BodyState)
+private fun loadInto(instr: Instr, layout: Layout, from: Mem): Boolean {
+    val storage = storageOf(instr) ?: return false
+    when (storage) {
+        TypeKind.I8 -> movsx8(edx, from)
+        TypeKind.Bool, TypeKind.U8 -> movzx8(edx, from)
+        TypeKind.I16 -> movsx16(edx, from)
+        TypeKind.U16 -> movzx16(edx, from)
+        TypeKind.I32, TypeKind.U32, TypeKind.Char -> mov(edx, from)
+        TypeKind.I64, TypeKind.U64, TypeKind.F64, TypeKind.Ref -> mov(rdx, from)
+        else -> return false
+    }
+    if (instr.checkLoad) {
+        test(rdx, rdx)
+        jcc(Cond.e, fault(layout.raiseUninitialized))
+    }
+    mov(slot(instr.dst), rdx)
+    return true
+}

@@ -1,4 +1,4 @@
-// Frameless leaf functions for the Kit JIT: no calls, loops or allocation.
+// Frameless leaf functions for the Kit JIT: no calls, loops or allocation. `main` calls them.
 import kit.core.*
 import kit.io.*
 
@@ -26,7 +26,171 @@ fun classify(x: Int): Int {
     return if (x >= 50) 5 else 6
 }
 
+fun quotient(a: Int, b: Int): Int = a / b + a % b * 3
+
+fun wideQuotient(a: Long, b: Long): Long = a / b + a % b * 3L
+
+fun unsignedQuotient(a: UInt, b: UInt): UInt = a / b + a % b * 3u
+
+fun wideUnsignedQuotient(a: ULong, b: ULong): ULong = a / b + a % b * 3uL
+
+fun narrow(x: Int): Int =
+    x.toByte().toInt() + x.toUByte().toInt() * 3 + x.toShort().toInt() * 5 +
+        x.toUShort().toInt() * 7 + x.toChar().code * 11
+
+// A function of one block and a few instructions is inlined into its callers by the build, so the small
+// ones here begin with a branch to keep their own bodies running.
+fun widen(x: Int): Long {
+    if (x == 7) return 0L
+    return x.toLong() + x.toUInt().toLong() * 3L + x.toUInt().toULong().toLong()
+}
+
+fun truncate(x: Long): Int {
+    if (x == 7L) return 0
+    return x.toInt() + x.toULong().toUInt().toInt()
+}
+
+fun toDouble(a: Int, b: Long): Double {
+    if (a == 7) return 0.0
+    return a.toDouble() + b.toDouble() * 0.5
+}
+
+fun unsignedToDouble(a: UInt, b: ULong): Double {
+    if (a == 7u) return 0.0
+    return a.toDouble() + b.toDouble()
+}
+
+fun doubles(a: Double, b: Double): Double = -((a + b) * (a - b) / (b + 0.5))
+
+fun compareDoubles(a: Double, b: Double): Int {
+    var r = 0
+    if (a == b) r = r + 1
+    if (a != b) r = r + 2
+    if (a < b) r = r + 4
+    if (a <= b) r = r + 8
+    if (a > b) r = r + 16
+    if (a >= b) r = r + 32
+    return r
+}
+
+class Fields(
+    var flag: Boolean, var byte: Byte, var ubyte: UByte, var short: Short, var ushort: UShort,
+    var char: Char, var int: Int, var long: Long, var double: Double, var name: String,
+    var next: Fields?
+)
+
+fun smallFields(f: Fields): Int =
+    f.byte.toInt() + f.ubyte.toInt() * 3 + f.short.toInt() * 5 + f.ushort.toInt() * 7 +
+        f.char.code * 11
+
+fun flagField(f: Fields): Boolean {
+    if (f.int == 7) return false
+    return !f.flag
+}
+
+fun wideFields(f: Fields): Long {
+    if (f.int == 7) return 0L
+    return f.int.toLong() + f.long
+}
+
+fun doubleField(f: Fields): Double {
+    if (f.int == 7) return 0.0
+    return f.double * 2.0
+}
+
+fun nextInt(f: Fields): Int = f.next!!.int
+
+fun nameLength(f: Fields): Int {
+    if (f.int == 7) return 0
+    return f.name.length
+}
+
+fun elementInt(a: Array<Int>, i: Int): Int = a[i] + a[0] + a.size
+
+fun elementByte(a: Array<Byte>, i: Int): Int = a[i].toInt()
+
+fun elementShort(a: ImmutableArray<UShort>, i: Int): Int = a[i].toInt()
+
+fun elementDouble(a: Array<Double>, i: Int): Double = a[i]
+
+fun elementRef(a: Array<String>, i: Int): Int = a[i].length
+
+class Blob {
+    private inline val data: ImmutableArray<Short>
+
+    constructor fun of(n: Int): Blob = Blob {
+        data = ImmutableArray<Short>(n) { i -> (i * -1000).toShort() }
+    }
+
+    fun at(i: Int): Int = data[i].toInt()
+
+    fun size(): Int = data.size
+}
+
+private fun faulting(body: () -> Unit) {
+    try {
+        body()
+    } catch (e: Exception) {
+        println("${e.message}\n${e.stackTrace}")
+    }
+}
+
+private fun numbers() {
+    val ints = arrayOf(-2147483647 - 1, -100000, -129, -1, 0, 1, 7, 128, 65535, 2147483647)
+    for (x in ints) {
+        println("${narrow(x)} ${widen(x)} ${truncate(x.toLong() * 100003L)}")
+        println(
+            "${toDouble(x, x.toLong() * 4000000007L)} ${unsignedToDouble(x.toUInt(), x.toLong().toULong())}"
+        )
+        for (y in ints) {
+            if (y == 0) continue
+            println(
+                "${quotient(x, y)} ${wideQuotient(x.toLong(), y.toLong())} " +
+                    "${unsignedQuotient(x.toUInt(), y.toUInt())} " +
+                    "${wideUnsignedQuotient(x.toLong().toULong(), y.toLong().toULong())}"
+            )
+        }
+    }
+    println(wideQuotient(-9223372036854775807L - 1L, -1L))
+    println(unsignedToDouble(0u, 9223372036854776833uL))
+    val values = arrayOf(0.0 / 0.0, -1.0 / 0.0, -2.5, -0.0, 0.0, 2.5, 1.0 / 0.0)
+    for (a in values) {
+        for (b in values) println("${doubles(a, b)} ${compareDoubles(a, b)}")
+    }
+}
+
+private fun memory() {
+    val inner =
+        Fields(false, 1.toByte(), 2.toUByte(), 3.toShort(), 4.toUShort(), 'a', 5, 6L, 7.0, "", null)
+    val outer = Fields(
+        true, (-100).toByte(), 200.toUByte(), (-30000).toShort(), 60000.toUShort(), 'z', -5,
+        1L shl 50, 1.25, "name", inner
+    )
+    for (f in arrayOf(inner, outer)) {
+        println(
+            "${smallFields(f)} ${flagField(f)} ${wideFields(f)} ${doubleField(f)} ${nameLength(f)}"
+        )
+    }
+    println(nextInt(outer))
+    println(elementInt(arrayOf(10, 20, 30), 2))
+    println(elementByte(arrayOf((-1).toByte(), 5.toByte()), 0))
+    println(elementShort(ImmutableArray<UShort>(3) { i -> (i * 30000).toUShort() }, 2))
+    println(elementDouble(arrayOf(0.5, 1.5), 1))
+    println(elementRef(arrayOf("x", "yz"), 1))
+    val blob = Blob.of(40)
+    println("${blob.at(33)} ${blob.size()}")
+
+    faulting { quotient(1, 0) }
+    faulting { wideUnsignedQuotient(1uL, 0uL) }
+    faulting { nextInt(inner) }
+    faulting { elementInt(arrayOf(1), 1) }
+    faulting { elementInt(arrayOf(1), -1) }
+    faulting { blob.at(40) }
+}
+
 fun main() {
+    numbers()
+    memory()
     val inputs = arrayOf(-2147483647, -100000, -11, -10, -1, 0, 1, 7, 8, 50, 101, 2147483647)
     for (x in inputs) {
         for (y in inputs)

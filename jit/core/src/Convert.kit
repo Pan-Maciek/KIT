@@ -1,0 +1,81 @@
+package jit.core
+
+import jit.x64.*
+import kit.core.*
+
+/// Conversions between number types. Those from `Double` to an integer call the runtime.
+context(asm: Assembler)
+internal fun emitConvert(instr: Instr): Boolean {
+    when (instr.op) {
+        Op.I32ToI64,
+            Op.I32ToI8,
+            Op.I32ToU8,
+            Op.I32ToI16,
+            Op.I32ToU16,
+            Op.I32ToChar,
+            Op.I32ToU32,
+            Op.U32ToI32,
+            Op.I64ToI32,
+            Op.I64ToU64,
+            Op.U64ToI64,
+            Op.U32ToI64,
+            Op.U32ToU64,
+            Op.U64ToU32,
+            Op.PtrFrom,
+            Op.I32ToF64,
+            Op.I64ToF64,
+            Op.U32ToF64,
+            Op.U64ToF64 -> {}
+        else -> return false
+    }
+    mov(rax, slot(instr.a))
+    when (instr.op) {
+        Op.I32ToI64 -> movsxd(rax, eax)
+        Op.I32ToI8 -> movsx8(eax, al)
+        Op.I32ToU8 -> movzx8(eax, al)
+        Op.I32ToI16 -> movsx16(eax, eax)
+        Op.I32ToU16 -> movzx16(eax, eax)
+        Op.I64ToU64, Op.U64ToI64, Op.PtrFrom -> {}
+        Op.I32ToF64 -> {
+            xorps(xmm0, xmm0)
+            cvtsi2sd(xmm0, eax)
+        }
+        Op.I64ToF64 -> {
+            xorps(xmm0, xmm0)
+            cvtsi2sd(xmm0, rax)
+        }
+        Op.U32ToF64 -> {
+            mov(eax, eax)
+            xorps(xmm0, xmm0)
+            cvtsi2sd(xmm0, rax)
+        }
+        Op.U64ToF64 -> unsignedToDouble()
+        else -> mov(eax, eax)
+    }
+    when (instr.op) {
+        Op.I32ToF64, Op.I64ToF64, Op.U32ToF64, Op.U64ToF64 -> movsd(slot(instr.dst), xmm0)
+        else -> mov(slot(instr.dst), rax)
+    }
+    return true
+}
+
+/// rax as an unsigned number into xmm0. `cvtsi2sd` is signed: a value with the top bit set is
+/// halved, keeping the low bit so that rounding is right, and the result doubled.
+context(asm: Assembler)
+private fun unsignedToDouble() {
+    val big = asm.label()
+    val done = asm.label()
+    xorps(xmm0, xmm0)
+    test(rax, rax)
+    jcc(Cond.s, big)
+    cvtsi2sd(xmm0, rax)
+    jmp(done)
+    asm.bind(big)
+    mov(rcx, rax)
+    shr(rcx, 1)
+    and(eax, 1)
+    or(rcx, rax)
+    cvtsi2sd(xmm0, rcx)
+    addsd(xmm0, xmm0)
+    asm.bind(done)
+}

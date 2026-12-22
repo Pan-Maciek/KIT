@@ -1,0 +1,29 @@
+package jit.core
+
+import jit.x64.*
+
+/// What the templates share while one body is compiled: the block labels, the instruction being
+/// emitted and the faults it may raise, whose code goes after the body.
+scoped class BodyState(
+    val blocks: ScopedArray<Int>,  // label id of each block
+    var block: Int,
+    var index: Int,
+    var stubs: ScopedArray<Int>,  // fours: label id, raise kind, block, index
+    var stubSize: Int
+) {
+    fun label(block: Int): Label = Label(blocks[block])
+
+    /// Records that the current instruction raises `kind` at `at`.
+    fun raise(kind: Int, at: Label) {
+        if (stubSize == stubs.size) {
+            val grown = ScopedArray<Int>(stubSize * 2)
+            for (i in 0..<stubSize) grown[i] = stubs[i]
+            stubs = grown
+        }
+        stubs[stubSize] = at.id
+        stubs[stubSize + 1] = kind
+        stubs[stubSize + 2] = block
+        stubs[stubSize + 3] = index
+        stubSize += 4
+    }
+}

@@ -9,8 +9,11 @@ import kit.memory.Arena
 // frame and register conventions of the C++ backend (src/jit/cpu/x64/abi_x64.h): rbx holds the
 // slot window, r12 the JitContext, r13 the Task and r15 the current frame.
 
-/// What a description compiles to: the bodies this compiler could do, out of `total`.
-class Compilation(val bodies: ArrayList<CompiledBody>, val total: Int)
+/// What a description compiles to: the bodies this compiler could do, out of `total`. `unsupported`
+/// has, for each other body, the first instruction that stopped it.
+class Compilation(
+    val bodies: ArrayList<CompiledBody>, val total: Int, val unsupported: ArrayList<Op>
+)
 
 /// Compiles every body of `description` whose instructions are all supported.
 fun compile(description: ReadOnlyArray<UByte>): Compilation {
@@ -18,43 +21,54 @@ fun compile(description: ReadOnlyArray<UByte>): Compilation {
     val layout = input.layout()
     val arena = Arena(1L shl 20)
     val bodies = ArrayList<CompiledBody>()
+    val unsupported = ArrayList<Op>()
     var total = 0
     while (input.hasMore) {
         total++
         arena.scope {
             using val asm = newAssembler()
-            val body = compileBody(input, layout)
+            val body = compileBody(input, layout, unsupported)
             if (body != null) bodies.add(body)
         }
     }
     arena.close()
-    return Compilation(bodies, total)
+    return Compilation(bodies, total, unsupported)
 }
 
 /// Compiles the body at the cursor, reading all of it. Null if it has an unsupported instruction.
 context(asm: Assembler)
-private fun compileBody(input: Input, layout: Layout): CompiledBody? {
+private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>): CompiledBody? {
     val id = input.int()
     val registers = input.int()
     val params = input.int()
     val frameSlots = input.int()
     val blockCount = input.int()
     val blocks = ScopedArray<Int>(blockCount) { asm.label().id }
-    val overflow = asm.label()
+    using val body = BodyState(blocks, 0, 0, ScopedArray<Int>(16), 0)
 
+    val overflow = asm.label()
     prologue(layout, registers, params, frameSlots, overflow)
-    var supported = true
+    var failed: Op? = null
     for (block in 0..<blockCount) {
-        asm.bind(Label(blocks[block]))
+        asm.bind(body.label(block))
+        body.block = block
         val count = input.int()
         for (i in 0..<count) {
             val instr = input.instr()
-            if (supported) supported = emit(instr, blocks, block + 1)
+            body.index = i
+            if (failed == null && !emit(instr, layout)) failed = instr.op
         }
     }
-    if (!supported) return null
+    if (failed != null) {
+        unsupported.add(failed)
+        return null
+    }
     asm.bind(overflow)
     raiseOverflow(layout)
+    for (at in 0..<body.stubSize step 4) {
+        asm.bind(Label(body.stubs[at]))
+        raiseFault(layout, body.stubs[at + 1], body.stubs[at + 2], body.stubs[at + 3])
+    }
     return CompiledBody(id, asm.finish(), asm.relocations())
 }
 
@@ -77,110 +91,54 @@ private fun prologue(
 context(asm: Assembler)
 private fun raiseOverflow(layout: Layout) {
     sub(rsp, 8)  // a helper call wants rsp aligned to 16
-    mov(rdi, r12)
     mov(esi, layout.raiseOverflow)
     xor(edx, edx)
+    callRaise(layout)
+}
+
+/// A fault in a frameless body: it makes its frame first, so the trace and the handlers above it see
+/// this activation.
+context(asm: Assembler)
+private fun raiseFault(layout: Layout, kind: Int, block: Int, index: Int) {
+    sub(rsp, 8)
+    lea(r15, ptr(r15, layout.frameSize))
+    lea(rax, ptr(r15, layout.frameSize))
+    mov(ptr(r13, layout.taskFrameTop), rax)
+    movReloc(rax, 0L, RelocKind.Body, 0, 0)
+    mov(ptr(r15, layout.frameBody), rax)
+    mov(ptr(r15, layout.frameRegs), rbx)
+    mov(esi, kind)
+    movReloc(rdx, 0L, RelocKind.Pc, block, index)
+    callRaise(layout)
+}
+
+/// Calls the runtime's raise with the kind in esi and the instruction in rdx. It does not return.
+context(asm: Assembler)
+private fun callRaise(layout: Layout) {
+    mov(rdi, r12)
     movReloc(r11, 0L, RelocKind.Helper, layout.raiseHelper, 0)
     call(r11)
     int3()
 }
 
-private fun slot(register: Int): Mem = ptr(rbx, register * 8)
+/// A label for the code that raises `kind` for the current instruction.
+context(asm: Assembler, body: BodyState)
+internal fun fault(kind: Int): Label {
+    val at = asm.label()
+    body.raise(kind, at)
+    return at
+}
+
+internal fun slot(register: Int): Mem = ptr(rbx, register * 8)
 
 /// Emits one instruction. False if it is not supported.
-context(asm: Assembler)
-private fun emit(instr: Instr, blocks: ScopedArray<Int>, next: Int): Boolean {
-    if (instr.family != Family.None) return emitTyped(instr)
-    when (instr.op) {
-        Op.ConstI32, Op.ConstBool -> store(instr.dst, instr.imm and 0xFFFFFFFFL)
-        Op.ConstI64, Op.ConstNull, Op.Default -> store(instr.dst, instr.imm)
-        Op.Mov -> {
-            mov(rax, slot(instr.a))
-            mov(slot(instr.dst), rax)
-        }
-        Op.Not -> {
-            mov(eax, ptr(rbx, instr.a * 8))
-            xor(eax, 1)
-            mov(slot(instr.dst), rax)
-        }
-        Op.Jmp -> if (instr.b != next) jmp(Label(blocks[instr.b]))
-        Op.Br -> {
-            cmp64(slot(instr.a), 0)
-            jcc(Cond.ne, Label(blocks[instr.b]))
-            if (instr.c != next) jmp(Label(blocks[instr.c]))
-        }
-        Op.Ret -> {
-            if (instr.a == kNoReg) {
-                xor(eax, eax)
-            } else {
-                mov(rax, slot(instr.a))
-            }
-            ret()
-        }
-        else -> return false
+context(asm: Assembler, body: BodyState)
+private fun emit(instr: Instr, layout: Layout): Boolean {
+    return when (instr.family) {
+        Family.None -> emitOp(instr, layout)
+        Family.Convert -> emitConvert(instr)
+        Family.FieldLoad -> emitFieldLoad(instr, layout)
+        Family.ArrayLoad -> emitArrayLoad(instr, layout)
+        else -> if (instr.type == TypeKind.F64) emitDouble(instr) else emitInteger(instr, layout)
     }
-    return true
-}
-
-context(asm: Assembler)
-private fun store(dst: Int, value: Long) {
-    mov(rax, value)
-    mov(slot(dst), rax)
-}
-
-/// Arithmetic and comparisons on the integer types: the operands go to rax and rcx.
-context(asm: Assembler)
-private fun emitTyped(instr: Instr): Boolean {
-    val wide = when (instr.type) {
-        TypeKind.I32, TypeKind.U32 -> false
-        TypeKind.I64, TypeKind.U64 -> true
-        else -> return false
-    }
-    val signed = instr.type == TypeKind.I32 || instr.type == TypeKind.I64
-    mov(rax, slot(instr.a))
-    if (instr.family != Family.Neg) {
-        if (instr.immB) {
-            mov(rcx, instr.imm)
-        } else {
-            mov(rcx, slot(instr.b))
-        }
-    }
-    when (instr.family) {
-        Family.Add -> if (wide) add(rax, rcx) else add(eax, ecx)
-        Family.Sub -> if (wide) sub(rax, rcx) else sub(eax, ecx)
-        Family.Mul -> if (wide) imul(rax, rcx) else imul(eax, ecx)
-        Family.And -> if (wide) and(rax, rcx) else and(eax, ecx)
-        Family.Or -> if (wide) or(rax, rcx) else or(eax, ecx)
-        Family.Xor -> if (wide) xor(rax, rcx) else xor(eax, ecx)
-        Family.Shl -> if (wide) shl(rax, cl) else shl(eax, cl)
-        Family.Shr -> shiftRight(wide, signed)
-        Family.Ushr -> shiftRight(wide, false)
-        Family.Neg -> if (wide) neg(rax) else neg(eax)
-        Family.Eq -> compare(wide, Cond.e)
-        Family.Ne -> compare(wide, Cond.ne)
-        Family.Lt -> compare(wide, if (signed) Cond.l else Cond.b)
-        Family.Le -> compare(wide, if (signed) Cond.le else Cond.be)
-        Family.Gt -> compare(wide, if (signed) Cond.g else Cond.a)
-        Family.Ge -> compare(wide, if (signed) Cond.ge else Cond.ae)
-        else -> return false
-    }
-    mov(slot(instr.dst), rax)
-    return true
-}
-
-context(asm: Assembler)
-private fun shiftRight(wide: Boolean, signed: Boolean) {
-    if (signed) {
-        if (wide) sar(rax, cl) else sar(eax, cl)
-    } else {
-        if (wide) shr(rax, cl) else shr(eax, cl)
-    }
-}
-
-/// Leaves 1 in rax if rax and rcx compare as `cond`, else 0.
-context(asm: Assembler)
-private fun compare(wide: Boolean, cond: Cond) {
-    if (wide) cmp(rax, rcx) else cmp(eax, ecx)
-    setcc(cond, al)
-    movzx8(eax, al)
 }

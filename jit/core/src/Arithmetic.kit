@@ -1,0 +1,101 @@
+package jit.core
+
+import jit.x64.*
+import kit.core.*
+
+/// Arithmetic and comparisons on integers, booleans and references: the operands go to rax and rcx.
+context(asm: Assembler, body: BodyState)
+internal fun emitInteger(instr: Instr, layout: Layout): Boolean {
+    val compares = isComparison(instr.family)
+    val wide = when (instr.type) {
+        TypeKind.I32, TypeKind.U32 -> false
+        TypeKind.I64, TypeKind.U64 -> true
+        TypeKind.Bool, TypeKind.U8, TypeKind.Char -> if (compares) false else return false
+        TypeKind.Ref -> if (compares) true else return false
+        else -> return false
+    }
+    val signed = instr.type == TypeKind.I32 || instr.type == TypeKind.I64
+    mov(rax, slot(instr.a))
+    if (instr.family != Family.Neg) {
+        if (instr.immB) {
+            mov(rcx, instr.imm)
+        } else {
+            mov(rcx, slot(instr.b))
+        }
+    }
+    when (instr.family) {
+        Family.Add -> if (wide) add(rax, rcx) else add(eax, ecx)
+        Family.Sub -> if (wide) sub(rax, rcx) else sub(eax, ecx)
+        Family.Mul -> if (wide) imul(rax, rcx) else imul(eax, ecx)
+        Family.Div -> divide(layout, wide, signed, false)
+        Family.Rem -> divide(layout, wide, signed, true)
+        Family.And -> if (wide) and(rax, rcx) else and(eax, ecx)
+        Family.Or -> if (wide) or(rax, rcx) else or(eax, ecx)
+        Family.Xor -> if (wide) xor(rax, rcx) else xor(eax, ecx)
+        Family.Shl -> if (wide) shl(rax, cl) else shl(eax, cl)
+        Family.Shr -> shiftRight(wide, signed)
+        Family.Ushr -> shiftRight(wide, false)
+        Family.Neg -> if (wide) neg(rax) else neg(eax)
+        Family.Eq -> compare(wide, Cond.e)
+        Family.Ne -> compare(wide, Cond.ne)
+        Family.Lt -> compare(wide, if (signed) Cond.l else Cond.b)
+        Family.Le -> compare(wide, if (signed) Cond.le else Cond.be)
+        Family.Gt -> compare(wide, if (signed) Cond.g else Cond.a)
+        Family.Ge -> compare(wide, if (signed) Cond.ge else Cond.ae)
+        else -> return false
+    }
+    mov(slot(instr.dst), rax)
+    return true
+}
+
+private fun isComparison(family: Family): Boolean = when (family) {
+    Family.Eq, Family.Ne, Family.Lt, Family.Le, Family.Gt, Family.Ge -> true
+    else -> false
+}
+
+/// Divides rax by rcx, leaving the quotient or the remainder in rax.
+context(asm: Assembler, body: BodyState)
+private fun divide(layout: Layout, wide: Boolean, signed: Boolean, remainder: Boolean) {
+    if (wide) test(rcx, rcx) else test(ecx, ecx)
+    jcc(Cond.e, fault(layout.raiseDivZero))
+    val done = asm.label()
+    if (signed) {
+        // MIN / -1 overflows the instruction. The language wraps it to MIN, with no remainder.
+        val normal = asm.label()
+        if (wide) cmp(rcx, -1) else cmp(ecx, -1)
+        jcc(Cond.ne, normal)
+        if (remainder) {
+            xor(eax, eax)
+        } else {
+            if (wide) neg(rax) else neg(eax)
+        }
+        jmp(done)
+        asm.bind(normal)
+        if (wide) cqo() else cdq()
+        if (wide) idiv(rcx) else idiv(ecx)
+    } else {
+        xor(edx, edx)
+        if (wide) div(rcx) else div(ecx)
+    }
+    if (remainder) {
+        if (wide) mov(rax, rdx) else mov(eax, edx)
+    }
+    asm.bind(done)
+}
+
+context(asm: Assembler)
+private fun shiftRight(wide: Boolean, signed: Boolean) {
+    if (signed) {
+        if (wide) sar(rax, cl) else sar(eax, cl)
+    } else {
+        if (wide) shr(rax, cl) else shr(eax, cl)
+    }
+}
+
+/// Leaves 1 in rax if rax and rcx compare as `cond`, else 0.
+context(asm: Assembler)
+private fun compare(wide: Boolean, cond: Cond) {
+    if (wide) cmp(rax, rcx) else cmp(eax, ecx)
+    setcc(cond, al)
+    movzx8(eax, al)
+}

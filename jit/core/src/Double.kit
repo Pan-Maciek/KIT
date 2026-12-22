@@ -1,0 +1,71 @@
+package jit.core
+
+import jit.x64.*
+import kit.core.*
+
+/// `Double` arithmetic and comparisons. `rem` is a runtime call, so no frameless body has one.
+context(asm: Assembler)
+internal fun emitDouble(instr: Instr): Boolean {
+    if (instr.family == Family.Neg) {
+        mov(rax, slot(instr.a))
+        btc(rax, 63)
+        mov(slot(instr.dst), rax)
+        return true
+    }
+    movsd(xmm0, slot(instr.a))
+    if (instr.immB) {
+        mov(rax, instr.imm)
+        movq(xmm1, rax)
+    } else {
+        movsd(xmm1, slot(instr.b))
+    }
+    when (instr.family) {
+        Family.Add -> addsd(xmm0, xmm1)
+        Family.Sub -> subsd(xmm0, xmm1)
+        Family.Mul -> mulsd(xmm0, xmm1)
+        Family.Div -> divsd(xmm0, xmm1)
+        else -> return compareDouble(instr)
+    }
+    movsd(slot(instr.dst), xmm0)
+    return true
+}
+
+/// Compares xmm0 with xmm1. A NaN makes every comparison false except `!=`: the parity flag says
+/// the operands were unordered, and "above" is false then, so `<` is `>` with them swapped.
+context(asm: Assembler)
+private fun compareDouble(instr: Instr): Boolean {
+    when (instr.family) {
+        Family.Eq -> {
+            ucomisd(xmm0, xmm1)
+            setcc(Cond.np, al)
+            setcc(Cond.e, cl)
+            and(cl, al)
+        }
+        Family.Ne -> {
+            ucomisd(xmm0, xmm1)
+            setcc(Cond.p, al)
+            setcc(Cond.ne, cl)
+            or(cl, al)
+        }
+        Family.Lt -> {
+            ucomisd(xmm1, xmm0)
+            setcc(Cond.a, cl)
+        }
+        Family.Le -> {
+            ucomisd(xmm1, xmm0)
+            setcc(Cond.ae, cl)
+        }
+        Family.Gt -> {
+            ucomisd(xmm0, xmm1)
+            setcc(Cond.a, cl)
+        }
+        Family.Ge -> {
+            ucomisd(xmm0, xmm1)
+            setcc(Cond.ae, cl)
+        }
+        else -> return false
+    }
+    movzx8(eax, cl)
+    mov(slot(instr.dst), rax)
+    return true
+}
