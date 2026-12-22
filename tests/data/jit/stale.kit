@@ -32,11 +32,24 @@ fun reuse(n: Int): Int {
     return total(c)
 }
 
+struct Two(val first: Node?, val second: Node)
+
+// The same, where the references are inside structs, and an earlier call of it left them.
+fun reuseWide(n: Int): Int {
+    if (n < 0) return 0
+    val first = makeNode(n, null)
+    val a = Two(first, makeNode(n + 1, first))
+    val b = Two(a.second, makeNode(n + 2, a.second))
+    return total(b.second) + total(a.first)
+}
+
 fun stale(n: Int): Int {
     if (n == 0) return 0
     val x = dirty(n)
     val y = makeNode(n, null).value
-    return x + y + reuse(n) + stale(n - 1)
+    val z = reuse(n) + reuseWide(n)
+    val moved = makeNode(n, makeNode(n, null)).value  // collects, so what reuseWide left is stale
+    return x + y + z + moved + reuseWide(n + 1) + stale(n - 1)
 }
 
 fun main() {

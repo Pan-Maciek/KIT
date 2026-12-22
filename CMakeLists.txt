@@ -408,9 +408,17 @@ kit_k_test(regions "[0-9]+ passed, 0 failed\n$" test ${KIT_VERIFY_SOURCES} ${KIT
 # The JIT written in Kit (jit/), each module tested as its own project.
 kit_k_test(asm_x64_tests "[0-9]+ passed, 0 failed" test ${CMAKE_CURRENT_SOURCE_DIR}/jit/asm-x64)
 kit_k_test(jit_core_tests "[0-9]+ passed, 0 failed" test ${CMAKE_CURRENT_SOURCE_DIR}/jit/core)
-add_test(NAME jit_kit_precompile
-  COMMAND ${CMAKE_COMMAND} -DKIT=${KIT_BIN} -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
-          -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/jit_kit -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/jit_kit.cmake)
+# In parts that run at the same time: each compares some programs, the last compiles whole images.
+function(jit_kit_test part names images)
+  add_test(NAME jit_kit_${part}
+    COMMAND ${CMAKE_COMMAND} -DKIT=${KIT_BIN} -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR} "-DNAMES=${names}"
+            "-DIMAGES=${images}" -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/jit_kit/${part}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/jit_kit.cmake)
+endfunction()
+jit_kit_test(calls "leaves;calls;loops;virtual" "")
+jit_kit_test(values "faults;generics;alloc;stale" "")
+jit_kit_test(errors "helpers;errors;throws;wide" "")
+jit_kit_test(images "" "jit/host;compiler")
 
 # Kit-language behavioural tests: one `kit test` invocation compiles every file
 # once and runs each `@Test` with fresh globals; GC stress is the same suite.

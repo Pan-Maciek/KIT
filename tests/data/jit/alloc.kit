@@ -198,6 +198,36 @@ fun closures(n: Int): String {
     return out
 }
 
+// Fills the young generation, so that it is collected.
+fun litter(round: Int): Int {
+    var total = 0
+    for (k in 0..<1700) {
+        val garbage = Array<Int>(500)
+        garbage[k % 500] = round
+        total += garbage[k % 500]
+    }
+    return total
+}
+
+// The objects are old after some 15 collections. One then finds no young reference in them, which cleans their
+// cards, and the next finds those stored since: a missing write barrier shows.
+fun age(nodes: Array<Node>, texts: Array<String?>): Int {
+    var total = 0
+    for (round in 0..<24) {
+        for (i in nodes.indices) {
+            nodes[i].tag = null
+            texts[i] = null
+        }
+        total += litter(round)
+        for (i in nodes.indices) {
+            if (round % 2 == 0) nodes[i].tag = "tag $round" else texts[i] = "text $round"
+        }
+        total += litter(round)
+        for (i in nodes.indices) total += (nodes[i].tag?.length ?: 0) + (texts[i]?.length ?: 0)
+    }
+    return total
+}
+
 fun colors(n: Int): Int {
     var total = 0
     for (i in 0..<n) {
@@ -229,6 +259,7 @@ fun main() {
     println(box(7, 3)[1])
     println(closures(3000))
     println(colors(3000))
+    println(age(Array<Node>(200) { Node(it, null, null) }, arrayOfNulls<String>(200)))
     println(checked(4))
     println(checked(-4))
 }

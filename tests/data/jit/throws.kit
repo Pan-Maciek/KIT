@@ -1,0 +1,111 @@
+// `throw` and exception handlers, for tests/jit_kit.cmake: the output, traces included, is compared with the C++
+// JIT's.
+import kit.core.*
+
+class Missing(val message: String, val key: Int) : Exception
+
+fun raise(k: Int): Int {
+    if (k % 4 == 1) throw Missing("missing", k)
+    if (k % 4 == 2) throw IllegalStateException("state $k")
+    return k * 10
+}
+
+// Passed by an exception: an activation with no handler between the two.
+fun through(k: Int, name: String): String = "$name${raise(k) + 1}"
+
+fun handle(k: Int): String {
+    val before = "before $k"  // read in a handler, after collections
+    try {
+        return through(k, "value ")
+    } catch (e: Missing) {
+        return "$before: missing ${e.key}"
+    } catch (e: Exception) {
+        return "$before: ${e.message}"
+    }
+}
+
+// Faults of instructions and of the runtime, caught where they happen.
+fun faults(k: Int, items: Array<Int>, text: String?): Int {
+    try {
+        if (k == 0) return items[k + 7]
+        if (k == 1) return 10 / (k - 1)
+        if (k == 2) return text!!.length
+        if (k == 3) return Array<Int>(-k).size
+        if (k == 4) return ((items as Any) as String).length
+    } catch (e: IndexOutOfBoundsException) {
+        return -1
+    } catch (e: ArithmeticException) {
+        return -2
+    } catch (e: NullPointerException) {
+        return -3
+    } catch (e: Exception) {
+        return -4
+    }
+    return k
+}
+
+fun nested(k: Int): Int {
+    var n = k
+    try {
+        try {
+            n += raise(k)
+        } catch (e: Missing) {
+            n += 1000
+            throw IllegalStateException("again")
+        }
+    } catch (e: IllegalStateException) {
+        n += e.message.length
+    }
+    return n
+}
+
+fun loops(): Int {
+    var total = 0
+    for (i in 0..<2000) {
+        try {
+            if (i % 7 == 0) continue
+            total += raise(i)
+        } catch (e: Missing) {
+            total += e.key
+            if (e.key > 1900) break
+        } catch (e: IllegalStateException) {
+            total += 1
+        }
+    }
+    return total
+}
+
+// Code shared between the instantiations of `T`, with a handler.
+fun <T> orElse(k: Int, value: T, other: T): T {
+    try {
+        raise(k)
+        return value
+    } catch (e: Missing) {
+        return other
+    }
+}
+
+fun rethrow(k: Int): Int {
+    try {
+        return raise(k)
+    } catch (e: Missing) {
+        throw e
+    }
+}
+
+fun main() {
+    val items = arrayOf(1, 2, 3)
+    for (k in 0..<8) println(handle(k))
+    for (k in 0..<6) println(faults(k, items, null))
+    for (k in 0..<4) println(nested(k))
+    println(loops())
+    println("${orElse(1, "a", "b")} ${orElse(0, "a", "b")} ${orElse(5, 1, 2)}")
+    val late = { k: Int -> raise(k) }
+    println(try { late(1) } catch (e: Exception) { e.message.length })
+    try {
+        rethrow(1)
+    } catch (e: Exception) {
+        println(e.stackTrace)
+    }
+    rethrow(5)  // nothing takes this one
+}

@@ -1,0 +1,396 @@
+package jit.core
+
+import jit.x64.*
+import kit.core.*
+
+// Values of more than one slot: structs, optional structs and primitives, and byrefs. Each lives in storage
+// past the register slots. A byref is two slots: the object it points into (or null), and the byte offset
+// from it (an address if there is no object). It is passed, as a struct is, by the address of its storage,
+// which the callee copies on entry.
+
+/// The registers of a body that are wide, as the runtime lays them out. `words` has a record for each: its
+/// register, first slot, slots and size in bytes; if it is optional the offsets of the presence byte and of a
+/// primitive's payload, else -1; its kind (`Struct`, `Byref` or that of the payload); and the number of
+/// references in it, with their offsets.
+scoped class WideValues(val words: ScopedArray<Int>, val records: ScopedArray<Int>) {
+    fun has(register: Int): Boolean = register < records.size && records[register] >= 0
+
+    fun firstSlot(register: Int): Int = words[records[register] + 1]
+
+    fun slots(register: Int): Int = words[records[register] + 2]
+
+    fun size(register: Int): Int = words[records[register] + 3]
+
+    fun presence(register: Int): Int = words[records[register] + 4]
+
+    fun payload(register: Int): Int = words[records[register] + 5]
+
+    fun kind(register: Int): TypeKind = words[records[register] + 6].toByte() as TypeKind
+
+    fun isOptional(register: Int): Boolean = has(register) && presence(register) >= 0
+
+    fun references(register: Int): Int = words[records[register] + 7]
+
+    fun reference(register: Int, index: Int): Int = words[records[register] + 8 + index]
+}
+
+/// Reads the wide registers of a body with `registers` in all.
+fun readWideValues(input: Input, registers: Int): WideValues {
+    val words = ScopedArray<Int>(input.int())
+    for (i in words.indices) words[i] = input.int()
+    val records = ScopedArray<Int>(if (words.size == 0) 0 else registers) { -1 }
+    var at = 0
+    while (at < words.size) {
+        records[words[at]] = at
+        at += 8 + words[at + 7]
+    }
+    return WideValues(words, records)
+}
+
+context(body: BodyState)
+internal fun isWide(register: Int): Boolean = body.wide.has(register)
+
+/// The byte `offset` of the storage of a wide register.
+context(body: BodyState)
+internal fun wideSlot(register: Int, offset: Int): Mem = ptr(rbx, body.wide.firstSlot(register) * 8 + offset)
+
+private fun offsetBy(at: Mem, bytes: Int): Mem = Mem(at.base, at.index, at.shift, at.disp + bytes)
+
+/// Copies `size` bytes. It clobbers rdx, which neither address may use.
+context(asm: Assembler)
+internal fun copyBytes(from: Mem, to: Mem, size: Int) {
+    var at = 0
+    while (at + 8 <= size) {
+        mov(rdx, offsetBy(from, at))
+        mov(offsetBy(to, at), rdx)
+        at += 8
+    }
+    if (at + 4 <= size) {
+        mov(edx, offsetBy(from, at))
+        mov(offsetBy(to, at), edx)
+        at += 4
+    }
+    if (at + 2 <= size) {
+        movzx16(edx, offsetBy(from, at))
+        mov16(offsetBy(to, at), edx)
+        at += 2
+    }
+    if (at < size) {
+        movzx8(edx, offsetBy(from, at))
+        mov(offsetBy(to, at), dl)
+    }
+}
+
+/// Copies the whole storage of the wide register `from` to that of `to`.
+context(asm: Assembler, body: BodyState)
+internal fun copyWide(from: Int, to: Int) {
+    copyBytes(wideSlot(from, 0), wideSlot(to, 0), body.wide.slots(to) * 8)
+}
+
+context(asm: Assembler, body: BodyState)
+internal fun zeroWide(register: Int) {
+    xor(edx, edx)
+    for (k in 0..<body.wide.slots(register)) mov(wideSlot(register, k * 8), rdx)
+}
+
+/// Copies the struct in `register` to `to`, which may be in the old generation. It clobbers rdx and rsi.
+context(asm: Assembler, body: BodyState)
+private fun storeStruct(layout: Layout, register: Int, to: Mem) {
+    copyBytes(wideSlot(register, 0), to, body.wide.size(register))
+    markReferences(layout, register, to)
+}
+
+/// The write barrier for each reference of the value of `register`, a copy of which is at `to`.
+context(asm: Assembler, body: BodyState)
+internal fun markReferences(layout: Layout, register: Int, to: Mem) {
+    for (k in 0..<body.wide.references(register)) {
+        storeBarrier(layout, offsetBy(to, body.wide.reference(register, k)))
+    }
+}
+
+/// Copies the wide parameters out of the caller's storage, whose addresses their slots hold.
+context(asm: Assembler, body: BodyState)
+internal fun copyWideParameters(params: Int) {
+    for (r in 0..<params) {
+        if (!isWide(r)) continue
+        mov(rcx, slot(r))
+        copyBytes(ptr(rcx), wideSlot(r, 0), body.wide.slots(r) * 8)
+    }
+}
+
+// Loads and stores of whole structs. The `.t` instructions left when a body is compiled are these.
+
+context(asm: Assembler, body: BodyState)
+internal fun loadStructField(instr: Instr, layout: Layout): Boolean {
+    if (!isWide(instr.dst)) return false
+    mov(rax, slot(instr.a))
+    checkNotNull(instr, layout)
+    copyBytes(ptr(rax, instr.offset), wideSlot(instr.dst, 0), body.wide.size(instr.dst))
+    return true
+}
+
+context(asm: Assembler, body: BodyState)
+internal fun storeStructField(instr: Instr, layout: Layout): Boolean {
+    if (!isWide(instr.c)) return false
+    mov(rax, slot(instr.a))
+    checkNotNull(instr, layout)
+    storeStruct(layout, instr.c, ptr(rax, instr.offset))
+    return true
+}
+
+context(asm: Assembler, body: BodyState)
+internal fun loadStructElement(instr: Instr, layout: Layout): Boolean {
+    if (!isWide(instr.dst)) return false
+    val size = body.wide.size(instr.dst)
+    checkElement(instr, layout)
+    elementAddress(instr, size)
+    copyBytes(ptr(rcx), wideSlot(instr.dst, 0), size)
+    return true
+}
+
+context(asm: Assembler, body: BodyState)
+internal fun storeStructElement(instr: Instr, layout: Layout): Boolean {
+    if (!isWide(instr.c)) return false
+    checkElement(instr, layout)
+    elementAddress(instr, body.wide.size(instr.c))
+    storeStruct(layout, instr.c, ptr(rcx))
+    return true
+}
+
+/// Leaves in rcx the address of the element of `size` bytes whose index it holds, of the array in rax.
+context(asm: Assembler)
+private fun elementAddress(instr: Instr, size: Int) {
+    imul(rcx, rcx, size)
+    lea(rcx, ptr(rax, rcx, 1, instr.offset))
+}
+
+// Byrefs.
+
+/// Makes `register` the byref to the byte offset in rcx from the object in rax.
+context(asm: Assembler, body: BodyState)
+private fun setByref(register: Int) {
+    mov(wideSlot(register, 0), rax)
+    mov(wideSlot(register, 8), rcx)
+}
+
+/// Leaves in rcx the address a byref register points at.
+context(asm: Assembler, body: BodyState)
+private fun byrefAddress(register: Int) {
+    mov(rcx, wideSlot(register, 0))
+    add(rcx, wideSlot(register, 8))
+}
+
+/// `ref.local`: to the storage of a register, which does not move.
+context(asm: Assembler, body: BodyState)
+internal fun emitRefLocal(instr: Instr) {
+    xor(eax, eax)
+    lea(rcx, wideSlot(instr.a, 0))
+    setByref(instr.dst)
+}
+
+/// `ref.field`: to a field of what a byref points at, of native memory or of an object.
+context(asm: Assembler, body: BodyState)
+internal fun emitRefField(instr: Instr, layout: Layout) {
+    if (isWide(instr.a)) {
+        mov(rax, wideSlot(instr.a, 0))
+        mov(rcx, wideSlot(instr.a, 8))
+        add(rcx, instr.offset)
+    } else if (instr.isPointer) {
+        xor(eax, eax)
+        mov(rcx, slot(instr.a))
+        add(rcx, instr.offset)
+    } else {
+        mov(rax, slot(instr.a))
+        checkNotNull(instr, layout)
+        mov(ecx, instr.offset)
+    }
+    setByref(instr.dst)
+}
+
+/// `ref.elem`: to an element, of `c` bytes, of an array.
+context(asm: Assembler, body: BodyState)
+internal fun emitRefElement(instr: Instr, layout: Layout) {
+    checkElement(instr, layout)
+    imul(rcx, rcx, instr.c)
+    add(rcx, instr.offset)
+    setByref(instr.dst)
+}
+
+/// `ref.view`: to `c` bytes of a byte array, seen as a struct.
+context(asm: Assembler, body: BodyState)
+internal fun emitRefView(instr: Instr, layout: Layout) {
+    if (instr.immB) {
+        mov(ecx, instr.imm.toInt())
+    } else {
+        mov(ecx, ptr(rbx, instr.b * 8))
+    }
+    mov(rax, slot(instr.a))
+    checkNotNull(instr, layout)
+    lea(rdx, ptr(rcx, instr.c))  // a negative offset is a huge one here
+    mov(esi, ptr(rax, instr.lengthOffset))
+    cmp(rdx, rsi)
+    jcc(Cond.a, fault(layout.helpers.raiseViewBounds))
+    add(rcx, instr.offset)
+    setByref(instr.dst)
+}
+
+context(asm: Assembler, body: BodyState)
+internal fun emitRefLoad(instr: Instr, layout: Layout): Boolean {
+    byrefAddress(instr.a)
+    if (instr.type == TypeKind.Param) {
+        copyBytes(ptr(rcx), wideSlot(instr.dst, 0), body.wide.size(instr.dst))
+        return true
+    }
+    if (!load(instr.type, ptr(rcx))) return false
+    if (instr.type == TypeKind.Bool) normalizeBoolean()
+    if (instr.checkLoad) checkLoaded(layout.raiseUninitialized)
+    mov(slot(instr.dst), rdx)
+    return true
+}
+
+context(asm: Assembler, body: BodyState)
+internal fun emitRefStore(instr: Instr, layout: Layout): Boolean {
+    byrefAddress(instr.a)
+    if (instr.type == TypeKind.Param) {
+        storeStruct(layout, instr.c, ptr(rcx))
+    } else {
+        store(instr.type, layout, slot(instr.c), ptr(rcx))
+    }
+    return true
+}
+
+/// Makes edx 1 if it is not 0: bytes seen through a view may have any value.
+context(asm: Assembler)
+private fun normalizeBoolean() {
+    test(edx, edx)
+    setcc(Cond.ne, dl)
+    movzx8(edx, dl)
+}
+
+// Optional values. An optional reference is null when absent, so wrapping one changes no bits.
+
+context(asm: Assembler, body: BodyState)
+internal fun emitOptNone(instr: Instr) {
+    if (isWide(instr.dst)) {
+        zeroWide(instr.dst)
+    } else {
+        xor(eax, eax)
+        mov(slot(instr.dst), rax)
+    }
+}
+
+context(asm: Assembler, body: BodyState)
+internal fun emitOptLift(instr: Instr) {
+    val to = instr.dst
+    if (!isWide(to)) {
+        mov(rax, slot(instr.a))
+        mov(slot(to), rax)
+    } else if (body.wide.isOptional(instr.a)) {
+        copyWide(instr.a, to)
+    } else if (isWide(instr.a)) {
+        zeroWide(to)
+        copyBytes(wideSlot(instr.a, 0), wideSlot(to, 0), body.wide.size(instr.a))
+        mov8(wideSlot(to, body.wide.presence(to)), 1)
+    } else {
+        zeroWide(to)
+        mov8(wideSlot(to, body.wide.presence(to)), 1)
+        mov(rdx, slot(instr.a))
+        val payload = wideSlot(to, body.wide.payload(to))
+        when (sizeOf(body.wide.kind(to))) {
+            1 -> mov(payload, dl)
+            2 -> mov16(payload, edx)
+            4 -> mov(payload, edx)
+            else -> mov(payload, rdx)
+        }
+    }
+}
+
+context(asm: Assembler, body: BodyState)
+internal fun emitOptIsNone(instr: Instr) {
+    loadPresence(instr.a)
+    test(rax, rax)
+    setcc(Cond.e, al)
+    movzx8(eax, al)
+    mov(slot(instr.dst), rax)
+}
+
+/// `opt.unwrap`, which faults on an absent value. What is inside may itself be optional.
+context(asm: Assembler, body: BodyState)
+internal fun emitOptUnwrap(instr: Instr, layout: Layout): Boolean {
+    val from = instr.a
+    val to = instr.dst
+    loadPresence(from)
+    test(rax, rax)
+    jcc(Cond.e, fault(layout.raiseNull))
+    if (!isWide(from)) {
+        mov(slot(to), rax)
+    } else if (body.wide.isOptional(to)) {
+        copyWide(from, to)
+    } else if (isWide(to)) {
+        val size = body.wide.size(to)
+        copyBytes(wideSlot(from, 0), wideSlot(to, 0), size)
+        // A presence byte in the struct's padding is not part of the struct.
+        val presence = body.wide.presence(from)
+        if (presence < size) mov8(wideSlot(to, presence), 0)
+    } else {
+        val kind = body.wide.kind(from)
+        if (!load(kind, wideSlot(from, body.wide.payload(from)))) return false
+        if (kind == TypeKind.Bool) normalizeBoolean()
+        mov(slot(to), rdx)
+    }
+    return true
+}
+
+/// Leaves zero in rax if the optional value of `register` is absent.
+context(asm: Assembler, body: BodyState)
+private fun loadPresence(register: Int) {
+    if (isWide(register)) {
+        movzx8(eax, wideSlot(register, body.wide.presence(register)))
+    } else {
+        mov(rax, slot(register))
+    }
+}
+
+/// Whether two structs are equal, or the hash of one, which the runtime computes from the type `imm` names.
+context(asm: Assembler, body: BodyState)
+internal fun emitStructHelper(instr: Instr, layout: Layout) {
+    val equals = instr.op == Op.EqStruct
+    val other = if (equals) instr.b else instr.a
+    val done = asm.label()
+    if (body.wide.isOptional(instr.a)) guardOptional(instr.a, other, equals, done)
+    mov(rdi, r12)
+    lea(rsi, wideSlot(instr.a, 0))
+    lea(rdx, wideSlot(other, 0))
+    mov(ecx, instr.imm.toInt())
+    callHelper(if (equals) layout.helpers.eqStruct else layout.helpers.hashStruct)
+    asm.bind(done)
+    mov(slot(instr.dst), rax)
+}
+
+/// Goes on only if both optional structs are present; else leaves the answer in rax and jumps to `done`: two
+/// absent values are equal, and an absent one hashes to 0.
+context(asm: Assembler, body: BodyState)
+internal fun guardOptional(a: Int, b: Int, equals: Boolean, done: Label) {
+    val both = asm.label()
+    loadPresence(a)
+    test(eax, eax)
+    setcc(Cond.ne, al)
+    movzx8(eax, al)
+    if (equals) {
+        val same = asm.label()
+        movzx8(ecx, wideSlot(b, body.wide.presence(b)))
+        test(ecx, ecx)
+        setcc(Cond.ne, cl)
+        movzx8(ecx, cl)
+        cmp(eax, ecx)
+        jcc(Cond.e, same)
+        xor(eax, eax)
+        jmp(done)
+        asm.bind(same)
+    }
+    test(eax, eax)
+    jcc(Cond.ne, both)
+    mov(eax, if (equals) 1 else 0)
+    jmp(done)
+    asm.bind(both)
+}

@@ -70,7 +70,7 @@ bool JitImpl::compile_with_kit(const FnBody& b) {
   auto replacements = read_replacements(output);
   if (!replacements) jit_fatal(replacements.error());
   auto it = replacements->find(b.id);
-  if (it == replacements->end()) return false;  // an instruction it lacks
+  if (it == replacements->end()) jit_fatal(std::format("the Kit JIT cannot compile '{}'", b.fn->name));
   CodeBlock& block = it->second.block;
   for (const Reloc& r : block.relocs) jit_backend::patch_reloc(block.code, r, reloc_value(b, r.kind, r.a, r.b));
   // Shared code, as in build(): one copy for the instantiations that compile to the same bytes and pool slots.
@@ -86,6 +86,9 @@ bool JitImpl::compile_with_kit(const FnBody& b) {
   const bool same = entry != nullptr;
   if (!same && !(entry = backend->install(block.code))) jit_fatal(std::format("cannot compile '{}'", b.fn->name));
   if (share && !same) shared_code.emplace(std::move(key), entry);
+  if (block.handlers.size() != b.fn->handlers.size())
+    jit_fatal(std::format("the Kit JIT's code of '{}' lacks its handlers", b.fn->name));
+  if (!block.handlers.empty()) add_handler_code(entry, block.code.size(), block.handlers);
   b.tier_code[0] = entry;
   install(b, 0);
   ++stats.compiled;

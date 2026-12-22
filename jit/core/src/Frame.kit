@@ -24,10 +24,11 @@ internal fun runtimeAddress(dst: Gp64, kind: RelocKind, a: Int, b: Int) {
     }
 }
 
-/// Checks that the frame and slots fit, pushes the frame if the body has one, and zeroes the registers
-/// that are not parameters: one may be read before it is written, and the GC reads the references.
+/// Checks that the frame and slots fit, pushes the frame if the body has one, and zeroes the slots that are
+/// not parameters: one may be read before it is written, and the GC reads the references. Then it copies the
+/// wide parameters.
 context(asm: Assembler, body: BodyState)
-internal fun prologue(layout: Layout, registers: Int, params: Int, overflow: Label) {
+internal fun prologue(layout: Layout, params: Int, overflow: Label) {
     if (body.framed) {
         push(r15)  // also aligns rsp for calls
         if (body.shared) {
@@ -59,8 +60,24 @@ internal fun prologue(layout: Layout, registers: Int, params: Int, overflow: Lab
             linkFrame(layout)
         }
     }
-    if (registers > params) xor(eax, eax)
-    for (r in params..<registers) mov(slot(r), rax)
+    zeroSlots(params, body.frameSlots)
+    copyWideParameters(params)
+}
+
+/// Above this many slots, one instruction zeroes them all.
+private val kMaxZeroStores = 16
+
+context(asm: Assembler)
+private fun zeroSlots(from: Int, to: Int) {
+    if (from >= to) return
+    xor(eax, eax)
+    if (to - from > kMaxZeroStores) {
+        lea(rdi, slot(from))
+        mov(ecx, to - from)
+        repStosq()
+    } else {
+        for (r in from..<to) mov(slot(r), rax)
+    }
 }
 
 /// The body whose id is in eax, which every call of shared code arrives with.
@@ -200,5 +217,15 @@ private fun callRaise(layout: Layout) {
     mov(rdi, r12)
     runtimeAddress(r11, RelocKind.Helper, layout.raiseHelper, 0)
     call(r11)
+    int3()
+}
+
+/// `throw`, which does not come back: the runtime goes on in a handler, or unwinds.
+context(asm: Assembler, body: BodyState)
+internal fun emitThrow(instr: Instr, layout: Layout) {
+    mov(rdi, r12)
+    mov(rsi, slot(instr.a))
+    runtimeAddress(rdx, RelocKind.Pc, body.block, body.index)
+    callHelper(layout.helpers.throwHelper)
     int3()
 }

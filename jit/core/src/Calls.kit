@@ -15,8 +15,17 @@ internal fun emitCall(instr: Instr, site: CallSite, layout: Layout) {
     }
     val window = body.frameSlots * 8
     for (k in site.args.indices) {
-        mov(rax, slot(site.args[k]))
+        val arg = site.args[k]
+        if (isWide(arg)) {
+            lea(rax, wideSlot(arg, 0))
+        } else {
+            mov(rax, slot(arg))
+        }
         mov(ptr(rbx, window + k * 8), rax)
+    }
+    if (site.selector == Selector.Unresolved) {
+        jmp(fault(layout.helpers.raiseResolveCall))
+        return
     }
     val done = asm.label()
     val yes = asm.label()
@@ -34,6 +43,9 @@ internal fun emitCall(instr: Instr, site: CallSite, layout: Layout) {
         }
         test(rax, rax)
         jcc(Cond.e, no)
+    }
+    if (site.selector == Selector.Direct && site.extra != 0) {
+        guardOptional(site.args[0], site.args[site.args.size - 1], site.extra == 1, done)
     }
     recordPc(layout)
     if (site.selector == Selector.Direct) {
@@ -69,8 +81,20 @@ internal fun emitCall(instr: Instr, site: CallSite, layout: Layout) {
     asm.bind(done)
     if (isTryCall(instr.op)) {
         finishTryCall(instr, site)
-    } else if (instr.dst != kNoReg) {
-        mov(slot(instr.dst), rax)
+    } else {
+        takeResult(instr.dst)
+    }
+}
+
+/// Stores a call's result: the value in rax, or for a wide one the address of the callee's storage, which
+/// nothing has touched since it returned.
+context(asm: Assembler, body: BodyState)
+private fun takeResult(dst: Int) {
+    if (dst == kNoReg) return
+    if (isWide(dst)) {
+        copyBytes(ptr(rax), wideSlot(dst, 0), body.wide.slots(dst) * 8)
+    } else {
+        mov(slot(dst), rax)
     }
 }
 
@@ -94,7 +118,7 @@ private fun finishTryCall(instr: Instr, site: CallSite) {
     mov(slot(site.errReg), rdx)
     jmp(body.label(site.errBlock))
     asm.bind(succeeded)
-    if (instr.dst != kNoReg) mov(slot(instr.dst), rax)
+    takeResult(instr.dst)
     if (site.okBlock != body.block + 1) jmp(body.label(site.okBlock))
 }
 

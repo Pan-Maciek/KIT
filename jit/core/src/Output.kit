@@ -7,8 +7,12 @@ import kit.core.*
 /// A word of a body's pool: what a relocation of the same kind and operands would have loaded.
 class PoolSlot(val kind: RelocKind, val a: Int, val b: Int)
 
-/// The code of one body, ready for the runtime, and the pool it reads if it is shared.
-class CompiledBody(val id: Int, val code: Array<UByte>, val relocs: Array<Reloc>, val pool: ArrayList<PoolSlot>)
+/// The code of one body, ready for the runtime, the pool it reads if it is shared, and where the block of each
+/// of its exception handlers starts.
+class CompiledBody(
+    val id: Int, val code: Array<UByte>, val relocs: Array<Reloc>, val pool: ArrayList<PoolSlot>,
+    val handlers: Array<Int>
+)
 
 /// The byte string `read_replacements` takes (src/jit/share/host.cpp).
 fun encodeReplacements(bodies: ArrayList<CompiledBody>): Array<UByte> {
@@ -31,6 +35,8 @@ fun encodeReplacements(bodies: ArrayList<CompiledBody>): Array<UByte> {
             putInt(out, slot.a)
             putInt(out, slot.b)
         }
+        putInt(out, body.handlers.size)
+        for (offset in body.handlers) putInt(out, offset)
     }
     return Array<UByte>(out.size()) { out[it] }
 }

@@ -594,8 +594,9 @@ std::vector<uint8_t> JitImpl::precompile(std::unordered_map<uint32_t, Replacemen
     CodeBlock block;
     const bool share = shares(b);
     if (auto it = overrides.find(static_cast<uint32_t>(id)); it != overrides.end()) {
-      if (!b.fn->handlers.empty()) jit_fatal(std::format("cannot replace the code of '{}'", b.fn->name));
       block = std::move(it->second.block);
+      if (block.handlers.size() != b.fn->handlers.size())
+        jit_fatal(std::format("the replacement code of '{}' lacks its handlers", b.fn->name));
       c.slots = std::move(it->second.slots);
       overrides.erase(it);
     } else {

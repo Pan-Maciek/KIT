@@ -76,7 +76,7 @@ internal fun loadDoubles(instr: Instr) {
 }
 
 context(asm: Assembler, body: BodyState)
-private fun callHelper(helper: Int) {
+internal fun callHelper(helper: Int) {
     runtimeAddress(r11, RelocKind.Helper, helper, 0)
     call(r11)
 }

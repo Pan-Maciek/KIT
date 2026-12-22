@@ -10,7 +10,8 @@ internal fun emitInteger(instr: Instr, layout: Layout): Boolean {
     val wide = when (instr.type) {
         TypeKind.I32, TypeKind.U32 -> false
         TypeKind.I64, TypeKind.U64 -> true
-        TypeKind.Bool, TypeKind.U8, TypeKind.Char -> if (compares) false else return false
+        TypeKind.Bool -> if (compares || isBitwise(instr.family)) false else return false
+        TypeKind.U8, TypeKind.Char -> if (compares) false else return false
         TypeKind.Ref -> if (compares) true else return false
         else -> return false
     }
@@ -52,6 +53,9 @@ private fun isComparison(family: Family): Boolean = when (family) {
     Family.Eq, Family.Ne, Family.Lt, Family.Le, Family.Gt, Family.Ge -> true
     else -> false
 }
+
+private fun isBitwise(family: Family): Boolean =
+    family == Family.And || family == Family.Or || family == Family.Xor
 
 /// Divides rax by rcx, leaving the quotient or the remainder in rax.
 context(asm: Assembler, body: BodyState)

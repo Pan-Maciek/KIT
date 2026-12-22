@@ -25,7 +25,9 @@ scoped class BodyState(
     var pool: ScopedArray<Int>,
     var poolSize: Int,
     /// A frameless body of shared code has its body and pool on the machine stack, not in a frame.
-    var stacked: Boolean
+    var stacked: Boolean,
+    /// The registers that take more than one slot.
+    val wide: WideValues
 ) {
     /// The pool's word for what `kind`, `a` and `b` name, adding it if it is new.
     fun poolIndex(kind: RelocKind, a: Int, b: Int): Int {

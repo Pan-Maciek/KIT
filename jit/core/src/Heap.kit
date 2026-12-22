@@ -13,6 +13,7 @@ internal fun checkNotNull(instr: Instr, layout: Layout) {
 
 context(asm: Assembler, body: BodyState)
 internal fun emitFieldLoad(instr: Instr, layout: Layout): Boolean {
+    if (instr.type == TypeKind.Param) return loadStructField(instr, layout)
     mov(rax, slot(instr.a))
     checkNotNull(instr, layout)
     return loadInto(instr, layout, ptr(rax, instr.offset))
@@ -21,29 +22,31 @@ internal fun emitFieldLoad(instr: Instr, layout: Layout): Boolean {
 /// An element of an array, or of the array inside an object.
 context(asm: Assembler, body: BodyState)
 internal fun emitArrayLoad(instr: Instr, layout: Layout): Boolean {
-    // `field.array.load.t` and its like are rewritten before compiling; any other `.t` form is not.
-    val storage = storageOf(instr) ?: return false
+    if (instr.type == TypeKind.Param) return loadStructElement(instr, layout)
     checkElement(instr, layout)
-    return loadInto(instr, layout, ptr(rax, rcx, sizeOf(storage), instr.offset))
+    return loadInto(instr, layout, ptr(rax, rcx, sizeOf(instr.type), instr.offset))
 }
 
 context(asm: Assembler, body: BodyState)
 internal fun emitFieldStore(instr: Instr, layout: Layout): Boolean {
+    if (instr.type == TypeKind.Param) return storeStructField(instr, layout)
     mov(rax, slot(instr.a))
     checkNotNull(instr, layout)
-    return storeFrom(instr, layout, ptr(rax, instr.offset))
+    storeFrom(instr, layout, ptr(rax, instr.offset))
+    return true
 }
 
 context(asm: Assembler, body: BodyState)
 internal fun emitArrayStore(instr: Instr, layout: Layout): Boolean {
-    val storage = storageOf(instr) ?: return false
+    if (instr.type == TypeKind.Param) return storeStructElement(instr, layout)
     checkElement(instr, layout)
-    return storeFrom(instr, layout, ptr(rax, rcx, sizeOf(storage), instr.offset))
+    storeFrom(instr, layout, ptr(rax, rcx, sizeOf(instr.type), instr.offset))
+    return true
 }
 
 /// Leaves the object in rax and the index in ecx, having checked both.
 context(asm: Assembler, body: BodyState)
-private fun checkElement(instr: Instr, layout: Layout) {
+internal fun checkElement(instr: Instr, layout: Layout) {
     if (instr.immB) {
         mov(ecx, instr.imm.toInt())
     } else {
@@ -59,10 +62,8 @@ private fun checkElement(instr: Instr, layout: Layout) {
 
 /// Stores the value of `c` at `to`, narrowing it to the storage type.
 context(asm: Assembler)
-private fun storeFrom(instr: Instr, layout: Layout, to: Mem): Boolean {
-    val storage = storageOf(instr) ?: return false
-    store(storage, layout, slot(instr.c), to)
-    return true
+private fun storeFrom(instr: Instr, layout: Layout, to: Mem) {
+    store(instr.type, layout, slot(instr.c), to)
 }
 
 /// Stores the value of the slot `value` at `to`. It clobbers rdx and, of a reference, rsi.
@@ -80,7 +81,7 @@ internal fun store(storage: TypeKind, layout: Layout, value: Mem, to: Mem) {
 
 /// The GC's write barrier: marks the card of a reference slot that is in the old generation.
 context(asm: Assembler)
-private fun storeBarrier(layout: Layout, to: Mem) {
+internal fun storeBarrier(layout: Layout, to: Mem) {
     val young = asm.label()
     lea(rsi, to)
     sub(rsi, ptr(r12, layout.ctxOldBegin))
@@ -92,10 +93,6 @@ private fun storeBarrier(layout: Layout, to: Mem) {
     asm.bind(young)
 }
 
-/// The type a load or store accesses in memory, or null if it is not known.
-private fun storageOf(instr: Instr): TypeKind? =
-    if (instr.type == TypeKind.Param) null else instr.type
-
 internal fun sizeOf(storage: TypeKind): Int = when (storage) {
     TypeKind.Bool, TypeKind.I8, TypeKind.U8 -> 1
     TypeKind.I16, TypeKind.U16 -> 2
@@ -106,8 +103,7 @@ internal fun sizeOf(storage: TypeKind): Int = when (storage) {
 /// Loads the value at `from` into the destination, checking a non-null one.
 context(asm: Assembler, body: BodyState)
 private fun loadInto(instr: Instr, layout: Layout, from: Mem): Boolean {
-    val storage = storageOf(instr) ?: return false
-    if (!load(storage, from)) return false
+    if (!load(instr.type, from)) return false
     if (instr.checkLoad) checkLoaded(layout.raiseUninitialized)
     mov(slot(instr.dst), rdx)
     return true

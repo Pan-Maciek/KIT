@@ -46,17 +46,21 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     val framed = input.int() != 0
     val shared = input.int() != 0
     val fallible = input.int() != 0
+    val handlers = Array<Int>(input.int())
+    for (i in handlers.indices) handlers[i] = input.int()
+    val wide = readWideValues(input, registers)
     val blockCount = input.int()
     val blocks = ScopedArray<Int>(blockCount) { asm.label().id }
     using val body = BodyState(
         blocks, framed, frameSlots, 0, 0, ScopedArray<Int>(kRecord * 4), 0,
-        shared, fallible, layout.frameBody, layout.framePool, ScopedArray<Int>(12), 0, shared && !framed
+        shared, fallible, layout.frameBody, layout.framePool, ScopedArray<Int>(12), 0, shared && !framed,
+        wide
     )
 
     val overflow = asm.label()
     val hot = asm.label()
     val resume = asm.label()
-    prologue(layout, registers, params, overflow)
+    prologue(layout, params, overflow)
     if (framed) countCall(layout, hot, resume)
     var failed: Op? = null
     for (block in 0..<blockCount) {
@@ -94,7 +98,8 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     for (at in 0..<body.poolSize step 3) {
         pool.add(PoolSlot(body.pool[at].toByte() as RelocKind, body.pool[at + 1], body.pool[at + 2]))
     }
-    return CompiledBody(id, asm.finish(), asm.relocations(), pool)
+    for (i in handlers.indices) handlers[i] = asm.offsetOf(body.label(handlers[i]))
+    return CompiledBody(id, asm.finish(), asm.relocations(), pool, handlers)
 }
 
 private fun isCall(op: Op): Boolean =
@@ -165,6 +170,8 @@ private fun emit(instr: Instr, layout: Layout): Boolean {
         Family.ArrayNew -> emitArrayNew(instr, layout)
         Family.GlobalLoad -> emitGlobalLoad(instr, layout)
         Family.GlobalStore -> emitGlobalStore(instr, layout)
+        Family.RefLoad -> emitRefLoad(instr, layout)
+        Family.RefStore -> emitRefStore(instr, layout)
         else -> if (instr.type == TypeKind.F64) emitDouble(instr, layout) else emitInteger(instr, layout)
     }
 }

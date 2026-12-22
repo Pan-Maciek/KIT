@@ -49,15 +49,20 @@ struct Reader {
 };
 
 // The flags of a described instruction (jit/core/src/Input.kit).
-enum : uint8_t { kDescImmB = 1, kDescNonNull = 2, kDescInBounds = 4, kDescCheckLoad = 8 };
+enum : uint8_t { kDescImmB = 1, kDescNonNull = 2, kDescInBounds = 4, kDescCheckLoad = 8, kDescPointer = 16 };
 
 // How `is.type` tells whether an object is of its type (jit/core/src/Input.kit).
 enum : uint32_t { kTestAny, kTestSingleton, kTestHeader, kTestSupertype, kTestInterface };
 
 // Which body a call runs (Selector in jit/core/src/Input.kit): the one named, the one in the closure, the
 // receiver's by (method, type arguments), by the slot's color or by searching its interfaces; or no call at
-// all, but the load or store of the field behind a trait accessor.
-enum : uint32_t { kSelectDirect, kSelectClosure, kSelectGeneric, kSelectColor, kSelectSearch, kSelectAccessor };
+// all, but the load or store of the field behind a trait accessor; or none that resolves, which raises.
+enum : uint32_t {
+  kSelectDirect, kSelectClosure, kSelectGeneric, kSelectColor, kSelectSearch, kSelectAccessor, kSelectUnresolved
+};
+
+// What a `closure.new` does (ClosureKind in jit/core/src/Input.kit).
+enum : uint32_t { kClosureMake, kClosureSingleton, kClosureUnresolved };
 
 // Where a load, store or length instruction finds things: `offset` is the field's or the first element's,
 // `len_off` the count's. For `is.type` and `cast` they are the kind of test and, of a singleton, its class.
@@ -73,19 +78,21 @@ struct Access {
 Access access_of(const Vm& vm, const FnBody& b, const Instr& in) {
   Access a;
   const Family family = op_family(in.op);
-  if ((family == Family::FieldLoad || family == Family::FieldStore) && !is_t_op(in)) {
+  if (family == Family::FieldLoad || family == Family::FieldStore || in.op == Op::RefField) {
     a.offset = b.member_offset.at(static_cast<std::size_t>(in.imm));
   } else if (in.op == Op::FieldArrayLoad || in.op == Op::FieldArrayStore || in.op == Op::FieldArrayLen) {
     const MethodTable* mt = b.reg_mt.at(in.a);
     a.offset = static_cast<uint32_t>(mt->base_size);
     a.len_off = mt->inline_len_off;
-  } else if (family == Family::ArrayLoad || family == Family::ArrayStore || in.op == Op::ArrayLen) {
+  } else if (family == Family::ArrayLoad || family == Family::ArrayStore || in.op == Op::ArrayLen ||
+             in.op == Op::RefElem || in.op == Op::RefView) {
     a.offset = kArrayDataOffset;
     a.len_off = kOffArrayLength;
   } else if (in.op == Op::StringLen) {
     a.len_off = vm.types().string_mt()->inline_len_off;
   }
-  if ((family == Family::FieldLoad || family == Family::ArrayLoad) && storage_kind(in) == TypeKind::Ref) {
+  if ((family == Family::FieldLoad || family == Family::ArrayLoad || family == Family::RefLoad) &&
+      storage_kind(in) == TypeKind::Ref) {
     // Storage starts zeroed: a load into a non-null register checks what it read.
     const Type type = b.reg_types.empty() ? b.fn->regs[in.dst].type : b.reg_types[in.dst];
     a.check_load = type.is_ref() && !type.is_nullable();
@@ -206,11 +213,55 @@ void write_layout(Writer& w, bool stressed) {
   w.u32(static_cast<uint32_t>(Helper::F64ToU64));
   w.u32(static_cast<uint32_t>(Helper::EqF64Same));
   w.u32(static_cast<uint32_t>(Helper::HashF64));
+  w.u32(static_cast<uint32_t>(Helper::EqStruct));
+  w.u32(static_cast<uint32_t>(Helper::HashStruct));
+  w.u32(static_cast<uint32_t>(Helper::Throw));
+  w.u32(kRaiseNotQuickened);
+  w.u32(kRaiseViewBounds);
+  w.u32(kRaiseResolveCall);
+  w.u32(kRaiseResolveClosure);
 }
 
-// What follows a call instruction: the selector and its two operands, then the registers passed. False if a
-// direct call's target does not resolve, which leaves the body to the C++ JIT: it raises where the call runs.
-bool describe_call(JitImpl& j, Writer& w, const FnBody& b, const Instr& in) {
+// The registers that take more than one slot (WideValues in jit/core/src/Wide.kit): the number of words, then for
+// each its register, first slot, slots, size, presence byte and payload offset if optional (else -1), kind
+// (Struct, Byref or the payload's) and the offsets of the references in it.
+void describe_wide(const Vm& vm, Writer& w, const FnBody& b) {
+  std::vector<uint32_t> words;
+  for (std::size_t r = 0; r < b.wide_offset.size(); ++r) {
+    if (b.wide_offset[r] == 0) continue;
+    const Type t = b.reg_types[r];
+    const uint32_t size = t.is_byref() ? 16 : vm.types().struct_size(t);
+    const bool optional = !t.is_byref() && t.is_opt_value();
+    const bool primitive = optional && !t.is_struct();
+    std::vector<uint32_t> refs;
+    if (const ValueLayout* v = t.is_byref() ? nullptr : vm.types().value_layout(t))
+      for (const GcRun& run : v->ref_runs)
+        for (uint32_t k = 0; k < run.count; ++k) refs.push_back(run.offset + 8 * k);
+    words.push_back(static_cast<uint32_t>(r));
+    words.push_back(b.wide_offset[r]);
+    words.push_back((size + 7) / 8);
+    words.push_back(size);
+    words.push_back(optional ? vm.types().flag_offset(t) : UINT32_MAX);
+    words.push_back(primitive ? size / 2 : UINT32_MAX);  // the presence byte, then the payload at its alignment
+    words.push_back(static_cast<uint32_t>(t.is_byref() ? TypeKind::Byref : primitive ? access_kind(t.kind)
+                                                                                    : TypeKind::Struct));
+    words.push_back(static_cast<uint32_t>(refs.size()));
+    words.insert(words.end(), refs.begin(), refs.end());
+  }
+  w.u32(static_cast<uint32_t>(words.size()));
+  for (uint32_t word : words) w.u32(word);
+}
+
+// What `c` has no other use for: the size of what `ref.elem` and `ref.view` point at.
+uint32_t third_operand(const Vm& vm, const FnBody& b, const Instr& in) {
+  if (in.op == Op::RefView) return vm.types().struct_size(b.reg_types[in.dst].byref_elem());
+  if (in.op != Op::RefElem) return in.c;
+  const Type elem = b.reg_types[in.a].element();
+  return elem.is_struct() ? vm.types().struct_size(elem) : storage_size(elem);
+}
+
+// What follows a call instruction: the selector and its two operands, then the registers passed.
+void describe_call(JitImpl& j, Writer& w, const FnBody& b, const Instr& in) {
   const auto call_index = static_cast<std::size_t>(in.imm);
   const CallInfo& ci = b.fn->calls[call_index];
   uint32_t selector = kSelectSearch, target = ci.slot_index, extra = 0;
@@ -219,11 +270,15 @@ bool describe_call(JitImpl& j, Writer& w, const FnBody& b, const Instr& in) {
     const FnBody* callee = b.call_target[call_index];
     if (!callee) {
       auto resolved = j.resolve_call(b, call_index);
-      if (!resolved) return false;
-      callee = *resolved;
+      if (resolved) callee = *resolved;
     }
-    selector = kSelectDirect;
-    target = callee->id;
+    selector = callee ? kSelectDirect : kSelectUnresolved;
+    target = callee ? callee->id : 0;
+    // `equals` and `hashCode` of an optional struct answer for absent values without the struct's own.
+    if (!ci.method.empty() && !ci.args.empty()) {
+      const Type t = b.reg_types[ci.args[0]];
+      if (t.is_struct() && t.is_opt_value()) extra = ci.method == "equals" ? 1 : 2;
+    }
   } else if (op == Op::ClosureCall) {
     selector = kSelectClosure;
   } else if (b.call_gvm[call_index] != kNoGvm) {
@@ -253,7 +308,6 @@ bool describe_call(JitImpl& j, Writer& w, const FnBody& b, const Instr& in) {
     w.u32(ci.err_block);
     w.u32(ci.err_reg);
   }
-  return true;
 }
 
 // What follows `switch`: the default block, then each case's value and block, by value.
@@ -268,16 +322,15 @@ void describe_switch(Writer& w, const SwitchInfo& sw) {
   }
 }
 
-// What follows `closure.new`: whether the site is a singleton, the closure's size and capture slots, then
-// each captured register with where it goes and whether it is a reference. False if it does not resolve.
-bool describe_closure(JitImpl& j, Writer& w, const FnBody& b, const Instr& in) {
+// What follows `closure.new`: what it does, the closure's size and capture slots, then each captured register
+// with where it goes and whether it is a reference.
+void describe_closure(JitImpl& j, Writer& w, const FnBody& b, const Instr& in) {
   auto resolved = j.resolve_closure(b, static_cast<std::size_t>(in.imm));
-  if (!resolved) return false;
-  const FnBody::ClosureSite* site = *resolved;
-  const bool singleton = site->singleton != nullptr;
+  const FnBody::ClosureSite* site = resolved ? *resolved : nullptr;
+  const bool singleton = !site || site->singleton;  // nothing to make
   const CallInfo& ci = b.fn->calls[static_cast<std::size_t>(in.imm)];
   const uint32_t slots = singleton ? 0 : site->body->capture_slots;
-  w.u32(singleton);
+  w.u32(!site ? kClosureUnresolved : singleton ? kClosureSingleton : kClosureMake);
   w.u32(static_cast<uint32_t>(align8(closure_size(slots))));
   w.u32(slots);
   const std::size_t n = singleton ? 0 : ci.args.size();
@@ -287,16 +340,14 @@ bool describe_closure(JitImpl& j, Writer& w, const FnBody& b, const Instr& in) {
     w.u32(static_cast<uint32_t>(kClosureDataOffset) + site->body->capture_slot[i] * 8);
     w.u32(site->body->capture_is_ref[i]);
   }
-  return true;
 }
 
 }  // namespace
 
-// Appends `b` to a description if the Kit JIT may be given it.
+// Appends `b` to a description if it has code.
 bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
   const Function& fn = *b.fn;
-  // No wide value or handler.
-  if (fn.is_extern() || fn.blocks.empty() || b.has_wide() || !fn.handlers.empty()) return false;
+  if (fn.is_extern() || fn.blocks.empty()) return false;
   const bool share = shares(b);
   const bool framed = !analyze_body(*this, b, share, false).leaf_no_frame;
   Writer w;
@@ -308,6 +359,9 @@ bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
   w.u32(framed);
   w.u32(share);
   w.u32(fn.fallible);
+  w.u32(static_cast<uint32_t>(fn.handlers.size()));
+  for (const ExceptionHandler& h : fn.handlers) w.u32(h.handler_block);
+  describe_wide(vm, w, b);
   w.u32(static_cast<uint32_t>(fn.blocks.size()));
   const std::vector<uint8_t> is_header = loop_headers(fn);
   for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi) {
@@ -323,11 +377,12 @@ bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
       const Access access = access_of(vm, b, in);
       w.u8(static_cast<uint8_t>((in.imm_b() ? kDescImmB : 0) | ((in.flags & kNonNull) ? kDescNonNull : 0) |
                                 ((in.flags & kInBounds) ? kDescInBounds : 0) |
-                                (access.check_load ? kDescCheckLoad : 0)));
+                                (access.check_load ? kDescCheckLoad : 0) |
+                                (in.op == Op::RefField && b.reg_types[in.a].is_ptr() ? kDescPointer : 0)));
       w.u32(in.dst);
       w.u32(in.a);
       w.u32(in.b);
-      w.u32(in.c);
+      w.u32(third_operand(vm, b, in));
       // What `imm` has no other use for: the element shift of `new.inline`, and whether a global or an
       // immortal class still needs its initializer run.
       const Family family = op_family(in.op);
@@ -343,11 +398,11 @@ bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
       const Op plain = plain_call(in.op);
       if (plain == Op::Call || plain == Op::CallIface || plain == Op::ClosureCall || plain == Op::EqVirt ||
           plain == Op::HashVirt) {
-        if (!describe_call(*this, w, b, in)) return false;
+        describe_call(*this, w, b, in);
       } else if (in.op == Op::Switch) {
         describe_switch(w, fn.switches[static_cast<std::size_t>(in.imm)]);
       } else if (in.op == Op::ClosureNew) {
-        if (!describe_closure(*this, w, b, in)) return false;
+        describe_closure(*this, w, b, in);
       }
     }
   }
@@ -400,6 +455,8 @@ std::expected<std::unordered_map<uint32_t, Replacement>, std::string> read_repla
       slot.b = r.u32();
       made.slots.push_back(slot);
     }
+    const uint32_t handlers = r.u32();
+    for (uint32_t k = 0; k < handlers && !r.failed; ++k) block.handlers.push_back(r.u32());
     // Shared blocks are compared before they are patched, and one is patched for all its bodies.
     if (!made.slots.empty() &&
         std::ranges::any_of(block.relocs, [](const Reloc& x) { return x.kind != RelocKind::Helper; }))

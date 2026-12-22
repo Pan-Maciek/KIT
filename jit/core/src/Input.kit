@@ -33,6 +33,9 @@ struct Instr(
 
     /// The loaded reference goes to a non-null register, so finding null is a fault.
     val checkLoad: Boolean get() = flags and 8 != 0
+
+    /// `a` points to native memory, not to an object.
+    val isPointer: Boolean get() = flags and 16 != 0
 }
 
 /// What the runtime's structures look like to compiled code, and its numbers for the faults.
@@ -65,7 +68,9 @@ class Layout(
 /// The runtime's helpers for what the processor does not do by itself.
 class HelperLayout(
     val raiseTrap: Int, val print: Int, val fmod: Int, val f64ToI32: Int, val f64ToI64: Int,
-    val f64ToU32: Int, val f64ToU64: Int, val eqF64Same: Int, val hashF64: Int
+    val f64ToU32: Int, val f64ToU64: Int, val eqF64Same: Int, val hashF64: Int, val eqStruct: Int,
+    val hashStruct: Int, val throwHelper: Int, val raiseNotQuickened: Int, val raiseViewBounds: Int,
+    val raiseResolveCall: Int, val raiseResolveClosure: Int
 )
 
 /// What follows a `switch`: the block for no case, and each case's value and block, by value.
@@ -85,18 +90,22 @@ class HeapLayout(
 /// A register a closure captures and where it goes.
 class Capture(val register: Int, val offset: Int, val isReference: Boolean)
 
-/// What follows `closure.new`: a singleton, which captures nothing, or a closure of `size` bytes and
-/// `slots` capture slots to make.
-class ClosureSite(val singleton: Boolean, val size: Int, val slots: Int, val captures: Array<Capture>)
+/// What `closure.new` does: makes a closure, takes the one there is, which captures nothing, or raises, as
+/// its body does not resolve.
+enum ClosureKind : Byte { Make, Singleton, Unresolved }
+
+/// What follows `closure.new`. A closure to make is of `size` bytes and `slots` capture slots.
+class ClosureSite(val kind: ClosureKind, val size: Int, val slots: Int, val captures: Array<Capture>)
 
 /// How a call finds the body to run: the one named; the one in the closure; the receiver's, by (method,
 /// type arguments), by the slot's color or by searching the interfaces it lists. An accessor is not a call
-/// but the load or store of the field behind it.
-enum Selector : Byte { Direct, Closure, Generic, Color, Search, Accessor }
+/// but the load or store of the field behind it, and an unresolved one raises.
+enum Selector : Byte { Direct, Closure, Generic, Color, Search, Accessor, Unresolved }
 
 /// What follows a call instruction. `target` is the body id, the color, the slot's index or the field's
 /// offset, as the selector needs; `extra` holds an accessor's storage type and, above its low byte, its
-/// [Trap]. The arguments start with the receiver or the closure. A `.try` call also names the block it
+/// [Trap]. Of a direct call it is 1 for `equals` of optional structs, 2 for `hashCode` of one and otherwise 0.
+/// The arguments start with the receiver or the closure. A `.try` call also names the block it
 /// goes on to, the block an error takes it to and the register the error goes in.
 class CallSite(
     val selector: Selector, val target: Int, val extra: Int, val args: Array<Int>,
@@ -136,7 +145,12 @@ class Input(private val bytes: ReadOnlyArray<UByte>) {
         int(), int(), int(), int(), int(), int(), int(), int(), int(),
         int(), int(), int(), int(), int(),
         int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(),
-        heapLayout(), HelperLayout(int(), int(), int(), int(), int(), int(), int(), int(), int())
+        heapLayout(), helperLayout()
+    )
+
+    private fun helperLayout(): HelperLayout = HelperLayout(
+        int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(), int(),
+        int(), int(), int()
     )
 
     /// What follows a `switch` instruction.
@@ -158,12 +172,12 @@ class Input(private val bytes: ReadOnlyArray<UByte>) {
 
     /// What follows a `closure.new` instruction.
     fun closure(): ClosureSite {
-        val singleton = int() != 0
+        val kind = int().toByte() as ClosureKind
         val size = int()
         val slots = int()
         val count = int()
         val captures = Array<Capture>(count) { Capture(int(), int(), int() != 0) }
-        return ClosureSite(singleton, size, slots, captures)
+        return ClosureSite(kind, size, slots, captures)
     }
 
     /// What follows a call instruction.

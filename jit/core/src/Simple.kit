@@ -8,11 +8,27 @@ context(asm: Assembler, body: BodyState)
 internal fun emitOp(instr: Instr, layout: Layout): Boolean {
     when (instr.op) {
         Op.ConstI32, Op.ConstBool -> store(instr.dst, instr.imm and 0xFFFFFFFFL)
-        Op.ConstI64, Op.ConstF64, Op.ConstNull, Op.Default -> store(instr.dst, instr.imm)
+        Op.ConstI64, Op.ConstF64, Op.ConstNull -> store(instr.dst, instr.imm)
+        Op.Default -> if (isWide(instr.dst)) zeroWide(instr.dst) else store(instr.dst, instr.imm)
         Op.ConstStr -> {
             runtimeAddress(rax, RelocKind.String, instr.imm.toInt(), 0)
             mov(slot(instr.dst), rax)
         }
+        Op.CallT -> jmp(fault(layout.helpers.raiseNotQuickened))
+        Op.Throw -> emitThrow(instr, layout)
+        Op.RefLocal -> emitRefLocal(instr)
+        Op.RefField -> emitRefField(instr, layout)
+        Op.RefElem -> emitRefElement(instr, layout)
+        Op.RefView -> emitRefView(instr, layout)
+        Op.PtrLocal -> {
+            lea(rax, wideSlot(instr.a, 0))
+            mov(slot(instr.dst), rax)
+        }
+        Op.OptNone -> emitOptNone(instr)
+        Op.OptLift -> emitOptLift(instr)
+        Op.OptIsNone -> emitOptIsNone(instr)
+        Op.OptUnwrap -> return emitOptUnwrap(instr, layout)
+        Op.EqStruct, Op.HashStruct -> emitStructHelper(instr, layout)
         Op.Trap -> jmp(fault(layout.helpers.raiseTrap))
         Op.EqF64Same -> doublesAreSame(instr, layout)
         Op.New -> emitNew(instr, layout)
@@ -24,10 +40,16 @@ internal fun emitOp(instr: Instr, layout: Layout): Boolean {
         Op.ClosureCap -> {
             mov(rax, slot(instr.a))
             checkNotNull(instr, layout)
-            mov(rax, ptr(rax, instr.offset))
-            mov(slot(instr.dst), rax)
+            if (isWide(instr.dst)) {
+                copyBytes(ptr(rax, instr.offset), wideSlot(instr.dst, 0), body.wide.slots(instr.dst) * 8)
+            } else {
+                mov(rax, ptr(rax, instr.offset))
+                mov(slot(instr.dst), rax)
+            }
         }
-        Op.Mov -> {
+        Op.Mov -> if (isWide(instr.dst)) {
+            copyWide(instr.a, instr.dst)
+        } else {
             mov(rax, slot(instr.a))
             mov(slot(instr.dst), rax)
         }
@@ -45,6 +67,8 @@ internal fun emitOp(instr: Instr, layout: Layout): Boolean {
         Op.Ret -> {
             if (instr.a == kNoReg) {
                 xor(eax, eax)
+            } else if (isWide(instr.a)) {
+                lea(rax, wideSlot(instr.a, 0))  // which the caller copies before anything else runs
             } else {
                 mov(rax, slot(instr.a))
             }

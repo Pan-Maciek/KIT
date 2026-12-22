@@ -1,0 +1,180 @@
+// Structs, byrefs and optional values, for tests/jit_kit.cmake: the output is compared with the C++ JIT's.
+import kit.collection.*
+import kit.core.*
+
+struct Point(var x: Int, var y: Int)
+struct Small(val a: Boolean, val b: Short, val c: UByte)  // smaller than a slot, with padding
+struct Named(var name: String, var at: Point, val next: String?)
+struct Pair<A, B>(val first: A, val second: B)
+struct Custom(val v: Int) {
+    operator fun equals(other: Custom): Boolean = v % 10 == other.v % 10
+    override fun hashCode(): ULong = (v % 10).toULong()
+}
+
+@StructLayout(LayoutKind.Explicit)
+struct Header(@FieldOffset(0) var tag: Int, @FieldOffset(4) var flag: Boolean, @FieldOffset(0) val low: Short)
+
+class Holder(var point: Point, var named: Named, var maybe: Point?, var count: Int?)
+
+fun swap(p: Point): Point = if (p.x > 1000000) p else Point(p.y, p.x)
+
+fun rename(n: Named, name: String): Named {
+    var copy = n
+    copy.name = name
+    copy.at.x += 1
+    return copy
+}
+
+fun small(k: Int): Small = Small(k % 2 == 0, k as Short, (k and 255).toUByte())
+
+// Old objects that get young references through structs.
+fun fill(holders: Array<Holder>, items: Array<Named>, round: Int) {
+    for (i in holders.indices) {
+        val fresh = Named("n${round * i}", Point(i, round), if (i % 2 == 0) "x$i" else null)
+        holders[i].named = fresh
+        items[i] = rename(fresh, "r$i")
+        holders[i].named.at.y += items[i].at.x
+        holders[i].point = swap(holders[i].point)
+        items[i].name = items[i].name + "!"
+    }
+}
+
+// Fills the young generation, so that it is collected.
+fun litter(round: Int): Int {
+    var total = 0
+    for (k in 0..<1700) {
+        val garbage = Array<Int>(500)
+        garbage[k % 500] = round
+        total += garbage[k % 500]
+    }
+    return total
+}
+
+// The arrays and holders are old after some 15 collections. One then finds no young reference in them, which
+// cleans their cards, and the next finds those stored since: a missing write barrier shows.
+fun age(holders: Array<Holder>, items: Array<Named>): Int {
+    var total = 0
+    val plain = Named("plain", Point(0, 0), null)
+    for (round in 0..<24) {
+        for (i in holders.indices) {
+            holders[i].named = plain
+            items[i] = plain
+        }
+        total += litter(round)
+        fill(holders, items, round)
+        ref var place = items[round % 50]
+        place = rename(place, "p$round")
+        total += litter(round)
+        for (i in items.indices) total += items[i].name.length + holders[i].named.name.length
+    }
+    return total
+}
+
+fun bump(points: Array<Point>, at: Int) {
+    ref var p = points[at]
+    p.x += 5
+    p = Point(p.x, p.y + 1)
+}
+
+fun optional(k: Int): Point? = if (k % 3 == 0) null else Point(k, -k)
+fun number(k: Int): Int? = if (k % 2 == 0) null else k
+fun flag(k: Int): Boolean? = if (k % 3 == 0) null else k % 3 == 1
+fun real(k: Int): Double? = if (k > 3) null else k.toDouble() * 0.5
+fun narrow(k: Int): Short? = if (k == 2) null else k as Short
+fun long(k: Int): Long? = if (k == 1) null else k.toLong() * 5000000000L
+
+fun optionals(k: Int): String {
+    val p = optional(k)
+    val n = number(k)
+    val sum = (p?.x ?: 100) + (n ?: 1000)
+    val same = p == optional(k + 3)
+    return "$sum $same ${flag(k)} ${real(k)} ${narrow(k)} ${long(k)} ${p != null} ${n == number(k + 1)}"
+}
+
+fun <T> pick(items: Array<T>, at: Int, other: T): T = if (at < items.size) items[at] else other
+fun <T> boxed(value: T): Pair<T, Int> = Pair(value, 7)
+fun <T> same(a: T, b: T): Boolean = a == b
+
+fun views(bytes: Array<UByte>, at: Int): Int {
+    ref var h = bytes.asRef<Header>(at)
+    h.tag = h.tag + 3
+    val copy = bytes.asRef<Header>(0)
+    return copy.tag + h.low.toInt() + if (h.flag) 100 else 0
+}
+
+fun captured(p: Point, n: Named): (Int) -> String {
+    var moving = p
+    return { k ->
+        moving.x += k
+        "${moving.x} ${p.x} ${n.name} ${n.at.y}"
+    }
+}
+
+error class Bad(val at: Point)
+fun checked(k: Int): Bad!Point {
+    if (k % 4 == 0) return Bad(Point(k, k))
+    return Point(k, k * 2)
+}
+
+fun errors(k: Int): Int {
+    val p = try checked(k) catch { is Bad -> return -ex.at.x }
+    return p.y
+}
+
+fun thrown(k: Int): Int {
+    var p = Point(k, 2)
+    try {
+        p.x = 10
+        p = Point(p.x, 20)
+        p.y = p.y / (k - k)
+    } catch (e: ArithmeticException) {
+        return p.x * 100 + p.y
+    }
+    return 0
+}
+
+fun main() {
+    val holders = Array<Holder>(50) { Holder(Point(it, 2), Named("a", Point(0, 0), null), null, it) }
+    val items = Array<Named>(50) { Named("i$it", Point(it, it), null) }
+    for (round in 0..<400) fill(holders, items, round)
+    println(age(holders, items))
+    val h = holders[7]
+    println("${h.point.x} ${h.named.name} ${h.named.at.y} ${h.named.next} ${items[8].name} ${items[8].next}")
+    h.maybe = Point(4, 5)
+    h.maybe!!.x = 9
+    h.count = null
+    println("${h.maybe?.x} ${h.count} ${holders[8].count} ${holders[8].maybe == null}")
+
+    val points = Array<Point>(4) { Point(it, it) }
+    bump(points, 2)
+    println("${points[2].x} ${points[2].y} ${pick(points, 3, Point(8, 8)).x} ${pick(points, 9, Point(8, 8)).x}")
+    println("${pick(items, 1, items[0]).name} ${pick(arrayOf("s"), 0, "t")} ${pick(arrayOf(1, 2), 5, 3)}")
+    for (k in 0..<7) println(optionals(k))
+    val s = small(300)
+    println("${s.a} ${s.b} ${s.c} ${s == small(300)} ${s == small(301)}")
+
+    println("${boxed("b").first} ${boxed(Point(1, 2)).first.y} ${boxed(2.5).second}")
+    println("${same(Point(1, 2), Point(1, 2))} ${same(Custom(3), Custom(13))} ${Custom(3) == Custom(4)}")
+    println("${same<Custom?>(null, Custom(1))} ${same<Custom?>(null, null)} ${same<Custom?>(Custom(1), Custom(11))}")
+    println("${same<Point?>(null, Point(1, 1))} ${same<Point?>(Point(1, 1), Point(1, 1))}")
+    val counts = HashMap<Point, String>()
+    for (k in 0..<20) counts[Point(k, k % 3)] = "v$k"
+    println("${counts[Point(4, 1)]} ${counts[Point(4, 2)]} ${counts.size()}")
+    val list = ArrayList<Named>()
+    for (k in 0..<20) list.add(Named("l$k", Point(k, k), null))
+    println("${list[11].name} ${list[11].at.x}")
+    val any: Any = Point(5, 6)
+    println("${any is Point} ${(any as Point).y}")
+
+    val bytes = Array<UByte>(16)
+    bytes[4] = 200.toUByte()  // a Boolean of a view may be any byte
+    println("${views(bytes, 0)} ${views(bytes, 8)}")
+    val f = captured(Point(1, 2), items[3])
+    f(3)
+    println(f(4))
+    var total = 0
+    for (k in 0..<9) total += errors(k)
+    println("$total ${thrown(3)}")
+    println(try { h.count!! } catch (e: Exception) { -5 })
+    println(views(bytes, 9))  // does not fit
+}

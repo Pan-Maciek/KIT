@@ -1,7 +1,8 @@
 # The JIT written in Kit (jit/) against the C++ JIT: the same program must print the same and end the
 # same way, with the Kit JIT supplying the code of the bodies it can compile. It does so two ways: as
 # the precompiler of an image, and as the tier 0 compiler of an ordinary run (KIT_JIT_KIT).
-# cmake -DKIT=<kit> -DSOURCE_DIR=<repo> -DWORK_DIR=<dir> -P jit_kit.cmake
+# cmake -DKIT=<kit> -DSOURCE_DIR=<repo> -DWORK_DIR=<dir> -DNAMES=<programs of tests/data/jit> [-DIMAGES=<projects>]
+#       -P jit_kit.cmake
 
 file(MAKE_DIRECTORY ${WORK_DIR})
 set(host ${WORK_DIR}/jit-host.kimg)
@@ -26,14 +27,16 @@ endfunction()
 set(ENV{KIT_JIT_KIT} "")
 build(${host} ${SOURCE_DIR}/jit/host)
 
-foreach(name leaves calls loops virtual faults generics alloc helpers errors)
+set(compared ${NAMES})
+list(REMOVE_ITEM compared stale)
+foreach(name ${compared})
   set(program tests/data/jit/${name}.kit)
   set(image ${WORK_DIR}/${name}.kimg)
   build(${image} ${program})
   set(ENV{KIT_JIT_KIT} "")
   set(ENV{KIT_GC_VERIFY} "")
-  # This program's loops would leave for the C++ JIT before the templates they test had run.
-  if(name STREQUAL alloc)
+  # These programs' loops would leave for the C++ JIT before the templates they test had run.
+  if(name STREQUAL alloc OR name STREQUAL wide)
     set(ENV{KIT_TIER_CALLS} 1000000000)
     set(ENV{KIT_TIER_LOOPS} 1000000000)
   else()
@@ -48,9 +51,9 @@ foreach(name leaves calls loops virtual faults generics alloc helpers errors)
   if(NOT actual STREQUAL expected)
     message(FATAL_ERROR "${name}: precompiled by the Kit JIT, it differs from the C++ JIT:\n${actual}")
   endif()
-  # A Kit JIT that compiles nothing would pass the comparison.
-  if(NOT log MATCHES "kit-jit: compiled ([0-9]+) of" OR CMAKE_MATCH_1 LESS 4)
-    message(FATAL_ERROR "${name}: too few bodies were compiled by the Kit JIT:\n${log}")
+  # A body it cannot compile is left to the C++ JIT, which would pass the comparison.
+  if(NOT log MATCHES "kit-jit: compiled ([0-9]+) of ([0-9]+)" OR NOT CMAKE_MATCH_1 EQUAL CMAKE_MATCH_2)
+    message(FATAL_ERROR "${name}: the Kit JIT did not compile every body:\n${log}")
   endif()
 
   set(ENV{KIT_JIT_KIT} ${host})
@@ -58,8 +61,8 @@ foreach(name leaves calls loops virtual faults generics alloc helpers errors)
   if(NOT actual STREQUAL expected)
     message(FATAL_ERROR "${name}: with KIT_JIT_KIT it differs from the C++ JIT:\n${actual}")
   endif()
-  if(NOT log MATCHES "with the Kit JIT")
-    message(FATAL_ERROR "${name}: KIT_JIT_KIT compiled nothing:\n${log}")
+  if(NOT log MATCHES "with the Kit JIT" OR log MATCHES "compile [^\n]* tier 0 ")
+    message(FATAL_ERROR "${name}: the C++ JIT compiled tier 0 code:\n${log}")
   endif()
   # Kit code counts its calls, so that a hot body moves on to the C++ JIT's higher tiers.
   if(name STREQUAL calls AND NOT log MATCHES "compiled fib with the Kit JIT.*compile fib tier 1")
@@ -104,6 +107,22 @@ endforeach()
 set(ENV{KIT_TIER_CALLS} "")
 set(ENV{KIT_TIER_LOOPS} "")
 
+# Every body of a large program, which only has to start.
+foreach(project ${IMAGES})
+  get_filename_component(name ${project} NAME)
+  set(image ${WORK_DIR}/${name}-whole.kimg)
+  build(${image} ${project})
+  set(ENV{KIT_JIT_KIT} "")
+  run(actual log ${KIT} run jit/precompile ${image})
+  if(NOT log MATCHES "kit-jit: compiled ([0-9]+) of ([0-9]+)" OR NOT CMAKE_MATCH_1 EQUAL CMAKE_MATCH_2)
+    message(FATAL_ERROR "${project}: the Kit JIT did not compile every body:\n${log}")
+  endif()
+endforeach()
+
+if(NOT "stale" IN_LIST NAMES)
+  return()
+endif()
+
 # A frame reuses slots that an earlier one left references in. GC stress moves every object at each
 # allocation, so that a slot the prologue did not zero is caught. Precompiled code is not loaded under
 # stress; the switch compiles as the program runs.
@@ -117,6 +136,6 @@ run(actual log ${KIT} run --gc-stress --log jit ${program})
 if(NOT actual STREQUAL expected)
   message(FATAL_ERROR "stale: under GC stress it differs:\n${actual}")
 endif()
-if(NOT log MATCHES "compiled reuse with the Kit JIT")
+if(NOT log MATCHES "compiled reuse with the Kit JIT" OR NOT log MATCHES "compiled reuseWide with the Kit JIT")
   message(FATAL_ERROR "stale: reuse was not compiled by the Kit JIT:\n${log}")
 endif()

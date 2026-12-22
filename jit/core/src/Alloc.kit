@@ -108,7 +108,11 @@ internal fun emitArrayFreeze(instr: Instr, layout: Layout) {
 context(asm: Assembler, body: BodyState)
 internal fun emitClosureNew(instr: Instr, site: ClosureSite, layout: Layout) {
     val call = instr.imm.toInt()
-    if (site.singleton) {
+    if (site.kind == ClosureKind.Unresolved) {
+        jmp(fault(layout.helpers.raiseResolveClosure))
+        return
+    }
+    if (site.kind == ClosureKind.Singleton) {
         runtimeAddress(rax, RelocKind.ClosureSingleton, call, 0)
         mov(slot(instr.dst), rax)
         return
@@ -130,6 +134,12 @@ internal fun emitClosureNew(instr: Instr, site: ClosureSite, layout: Layout) {
     }
     // The runtime may have made an old closure, so references are stored with the barrier.
     for (capture in site.captures) {
+        if (isWide(capture.register)) {
+            val to = ptr(rax, capture.offset)
+            copyBytes(wideSlot(capture.register, 0), to, body.wide.slots(capture.register) * 8)
+            markReferences(layout, capture.register, to)
+            continue
+        }
         val storage = if (capture.isReference) TypeKind.Ref else TypeKind.I64
         store(storage, layout, slot(capture.register), ptr(rax, capture.offset))
     }

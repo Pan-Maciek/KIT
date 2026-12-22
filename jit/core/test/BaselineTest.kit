@@ -6,7 +6,8 @@ import kit.test.*
 /// A description with a layout of zeros and one body `ret %0` of one parameter, or `op` in its place.
 private fun describe(op: Op): Array<UByte> {
     val words = arrayOf(
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 1, 1, 1, 0, 0, 0, 1, 0, 1
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        7, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1
     )
     val instr = 4 + 4 * 4 + 8 + 4 * 2
     val bytes = Array<UByte>(words.size * 4 + instr)
@@ -28,11 +29,12 @@ fun compilesAReturn() {
     assertThat(result.bodies.size()).isEqualTo(1)
     assertThat(result.bodies[0].id).isEqualTo(7)
     assertThat(result.bodies[0].relocs.size).isEqualTo(1)  // the overflow stub's helper
+    assertThat(result.bodies[0].handlers.size).isEqualTo(0)
 }
 
 @Test
 fun leavesAnUnsupportedBodyToTheHost() {
-    val result = compile(describe(Op.Throw))
+    val result = compile(describe(Op.Add))  // of no family, as no instruction is
     assertThat(result.total).isEqualTo(1)
     assertThat(result.bodies.size()).isEqualTo(0)
 }
