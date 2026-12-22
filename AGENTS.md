@@ -115,6 +115,10 @@ agents and editors; query/refactor commands accept `--path P` (project, `.kit` f
 - **Turn repeated work into tools.** If you keep making the same mechanical edit or search, check
   `kit query` and `kit refactor` first. If nothing fits, consider adding a command there that does it, with
   tests. Keep it in a separate commit, and mention the idea in your final response if it is too big for the task.
+- **Fix tools that get in your way.** If a `kit` command or a script in `tools/` gives a wrong answer, an unclear
+  error or unhelpful output, fix it when the cause is clear and the change is small, in a separate commit and with
+  a regression test for a bug. Otherwise work around it and report the exact command, its output and what you
+  expected.
 - **Ask about missing language features.** Explain what's missing and how it affects the task.
   Ask the user for input before adding the feature or committing to a workaround.
 - **Keep cleanup local.** Leave code better than you found it by removing duplication and making
