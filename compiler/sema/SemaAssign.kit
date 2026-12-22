@@ -24,8 +24,10 @@ class AssignChecker(val body: BodyChecker) {
 
     // Whether the struct value `e` is stored somewhere it can be written
     // through: a `var` or `ref var` local, `this` in a struct method, a `var`
-    // property, an element of an Array, or a byte view; also the struct inside a
+    // field, an element of an Array, or a byte view; also the struct inside a
     // `P?` stored in one of those (a smart cast or `!!`). Anything else is a copy,
+    // including what a getter returns (a computed or trait property, even one a
+    // field implements),
     // including a local smart-cast from a box (`Any`, `ValueType`, `T`): its
     // slot holds a reference, and the struct read from it is a temporary.
     internal fun isMutablePlace(e: Expr): Boolean {
@@ -36,7 +38,7 @@ class AssignChecker(val body: BodyChecker) {
             val sym = e.sym
             if (sym != null) return !sym.isVal && tc.nonNull(sym.type).isStruct()
             val prop = e.prop
-            if (prop != null) return !prop.isVal
+            if (prop != null) return !prop.isVal && !prop.isAccessor()
             val g = e.global
             return g != null && !g.isVal
         }
@@ -45,13 +47,22 @@ class AssignChecker(val body: BodyChecker) {
         if (e is MemberExpr) {
             val prop = e.prop
             // A field of a struct is stored wherever its struct is.
-            return prop != null && !prop.isVal && !e.safe && (!prop.owner.isStruct() || isMutablePlace(e.receiver))
+            return prop != null && !prop.isVal && !prop.isAccessor() && !e.safe && (!prop.owner.isStruct() || isMutablePlace(e.receiver))
         }
         if (e is IndexExpr) {
             val t = e.target.type
             return t is ArrayType && t.arrayKind == ArrayKind.Mutable
         }
         return e is MemberCallExpr && e.builtinKind() == Builtin.StructView
+    }
+
+    // The property `e` reads through a getter, if it does: its value is a copy.
+    internal fun accessorRead(e: Expr): PropSym? {
+        val d = e.desugared
+        if (d != null) return accessorRead(d)
+        if (e is NotNullExpr) return accessorRead(e.operand)
+        val prop = if (e is NameExpr) e.prop else if (e is MemberExpr) e.prop else null
+        return if (prop != null && prop.isAccessor()) prop else null
     }
 
     // The struct held by a `P?` itself. No `ref var` to it: a whole store could
@@ -192,9 +203,11 @@ class AssignChecker(val body: BodyChecker) {
                     return (null, null)
                 }
                 if (rt.isStruct() && !isMutablePlace(target.receiver)) {
-                    checker.error(target.nameLoc,
-                        "cannot assign to '${target.name}': the struct is a copy or held by a " +
-                        "'val' (use a 'var' or 'ref var')")
+                    val read = accessorRead(target.receiver)
+                    checker.error(target.nameLoc, "cannot assign to '${target.name}': " +
+                        if (read != null) "'${read.name}' is a property, so this would change a copy of its value " +
+                            "(copy it to a 'var', change that and assign it back)"
+                        else "the struct is a copy or held by a 'val' (use a 'var' or 'ref var')")
                     return (null, null)
                 }
                 return (null, if (pt.isError()) null else pt)
@@ -334,8 +347,8 @@ class AssignChecker(val body: BodyChecker) {
         val spelled = "operator '${op.text}='"
         val target = a.target
         val indexed = target is IndexExpr && target.receiverTemp != null
-        // `plusAssign` would change only the copy of a struct that `get` returns.
-        val inPlace = ops.has(t, use.augName) && !(indexed && t.isStruct())
+        // `plusAssign` would change only the copy of a struct that a getter or `get` returns.
+        val inPlace = ops.has(t, use.augName) && !(t.isStruct() && (indexed || accessorRead(target) != null))
         val copying = ops.overloads(op, t)
         val args = ArrayList<Expr>()
         args.add(a.value)

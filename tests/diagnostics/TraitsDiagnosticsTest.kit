@@ -32,6 +32,17 @@ fun traitsErrors() {
             "fun main(): Int { val c = C()\n return c.x }\n",
         "cannot access 'x': it is protected in 'T'"
     )
+    // What a getter returns is a copy of a struct, even where a field implements the property.
+    val shared = "struct P(var x: Int)\ntrait T { var p: P }\nclass C : T { var p: P = P(1) }\n"
+    val copy = "'p' is a property, so this would change a copy"
+    assertRejects(shared + "fun main() { val t: T = C()\n t.p.x = 2 }\n", copy)
+    assertRejects(shared + "fun main() { val t: T = C()\n t.p.x++ }\n", copy)
+    assertRejects(shared + "fun f(t: T) { t.p.x += 2 }\nfun main() {}\n", copy)
+    assertRejects(
+        "struct P(var x: Int)\nclass C { var q: P = P(1)\n var p: P get() = q\n set(v) { q = v } }\n" +
+            "fun main() { C().p.x = 2 }\n",
+        copy
+    )
     // A trait has no state.
     assertRejects("trait T(p: Int)\nfun main(): Int = 0\n", "a trait cannot take parameters")
     assertRejects("trait T\nclass C : T(1)\nfun main(): Int = 0\n", "a supertype takes no arguments")

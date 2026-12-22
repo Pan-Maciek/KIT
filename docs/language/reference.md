@@ -655,6 +655,8 @@ class Holder {
 
 Structs are value types with a layout close to their bytes. Values are copied on assignment, argument
 passing and return, and stored inline in locals, fields and `Array<S>`.
+A property read through a getter (computed, or declared by a trait, even when a field implements it)
+returns a copy, so `shape.origin.x = 1` is an error there: copy it to a `var`, change that and assign it back.
 
 ```kotlin
 struct Point(var x: Int, var y: Int) {

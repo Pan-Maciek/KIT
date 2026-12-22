@@ -61,7 +61,20 @@ fun traitsComputedVarThroughTraitReceiver() {
     t.x = 5
     t.x += 2
     assertThat(c.x).isEqualTo(7)
+    // A struct read through a property is a copy: `+=` uses `plus` and assigns the result back.
+    val h: SummedT = SummedC()
+    h.sum += 5
+    assertThat(h.sum.n).isEqualTo(6)
 }
+
+private struct Sum(var n: Int) {
+    operator fun plusAssign(k: Int) { n += k }
+    operator fun plus(k: Int): Sum = Sum(n + k)
+}
+
+private trait SummedT { var sum: Sum }
+
+private class SummedC : SummedT { var sum: Sum = Sum(1) }
 
 sealed trait LateinitExpr {
     val loc: Int
