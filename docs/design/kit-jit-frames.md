@@ -150,16 +150,20 @@ that from tier 2.
 
 ## Registers across blocks
 
-`kit build` with `KIT_AOT_OPT=1` also pins up to four IR registers each to one of the cache registers (`rsi`, `rdi`,
-`r11`, `r10`) for a whole body ([Allocate.kit](../../jit/core/src/Allocate.kit)). The templates do not change: the
-cache answers for a pinned register with no load and no store.
+`kit build` with `KIT_AOT_OPT=1` also pins IR registers to the six cache registers for whole bodies with a loop
+([Allocate.kit](../../jit/core/src/Allocate.kit)). The templates do not change: the cache answers for a pinned
+register with no load and no store.
 
-- **What is pinned.** Registers that are read or written in a loop, not wide, worth more than the loads and stores
-  they cost around calls, and live where the cache starts empty: the cache follows a value into a block with one
-  predecessor, emitted before it. Two that are never live at once may share a pin. A loop-free body gets none.
-- **Around a call.** Before an instruction that may call (all that `keepsCache` does not list), the live pinned
-  registers are stored, the pins are off while the template runs on slots, and the live ones are loaded again. So
-  the GC, stack traces and callees see what they always did.
+- **Linear scan.** Registers are taken in the order their live ranges start, holes and all, and two that are never
+  live at once may share a machine register; the source and destination of a `mov` preferably do. When none is free,
+  those in the way of the cheapest give it up if together they are worth less. A range is not split: a register
+  without a machine register stays in its slot.
+- **Worth.** Reads and writes, eight times as much for each loop around them, less the stores and loads around
+  calls. A comparison that only feeds the branch after it stays in the flags and counts for nothing.
+- **The cache** works with the registers no pin has, if there are two or more; a template may hold two operands.
+- **Around a call.** Before an instruction that may call (all that `keepsCache` does not list), pinned registers
+  whose slot is out of date are stored, the pins are off while the template runs on slots, and those read before
+  the next such instruction are loaded again. So the GC, stack traces and callees see what they always did.
 - **Dead slots.** A pinned or renamed value does not reach its slot, so the slot can keep an old reference, and
   everything reachable from it. Before an instruction that may call, a reference slot that was written and is dead
   there is cleared ([ClearDead.kit](../../jit/core/src/ClearDead.kit)). This covers SSA form too.

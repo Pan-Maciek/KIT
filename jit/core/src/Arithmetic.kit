@@ -19,7 +19,7 @@ internal fun emitInteger(instr: Instr, layout: Layout): Boolean {
     val signed = instr.type == TypeKind.I32 || instr.type == TypeKind.I64
     when (instr.family) {
         Family.Add, Family.Sub, Family.Mul, Family.And, Family.Or, Family.Xor -> {
-            val a = cached(instr.a)
+            val a = cached(instr.a, rax)
             val into = destination(instr.dst, if (instr.immB) kNoReg else instr.b)
             if (into != null) {
                 if (into.id != a.id) mov(into, a)
@@ -27,7 +27,7 @@ internal fun emitInteger(instr: Instr, layout: Layout): Boolean {
                 defined(instr.dst)
                 return true
             }
-            mov(rax, a)
+            if (a.id != rax.id) mov(rax, a)
             combine(rax, instr, wide)
         }
         Family.Eq, Family.Ne, Family.Lt, Family.Le, Family.Gt, Family.Ge -> {
@@ -39,7 +39,7 @@ internal fun emitInteger(instr: Instr, layout: Layout): Boolean {
                 Family.Gt -> if (signed) Cond.g else Cond.a
                 else -> if (signed) Cond.ge else Cond.ae
             }
-            combine(cached(instr.a), instr, wide)  // `cmp` writes neither operand
+            combine(cached(instr.a, rax), instr, wide)  // `cmp` writes neither operand
             body.flagsSite = body.seq
             body.flagsRegister = instr.dst
             body.flagsCond = cond
@@ -97,7 +97,7 @@ private fun combine(dst: Gp64, instr: Instr, wide: Boolean) {
         mov(rcx, instr.imm)
         rcx
     } else {
-        cached(instr.b)
+        cached(instr.b, rcx)
     }
     val low = Gp32(other.id)
     when (instr.family) {

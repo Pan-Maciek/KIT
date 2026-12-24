@@ -107,7 +107,7 @@ private fun emitBranch(instr: Instr) {
     if (body.flagsSite == body.seq - 1 && body.flagsRegister == instr.a) {
         cond = body.flagsCond
     } else {
-        val value = cached(instr.a)
+        val value = cached(instr.a, rax)
         test(value, value)
     }
     if (instr.b == body.block + 1) {

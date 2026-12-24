@@ -453,6 +453,21 @@ found: with tier-up on, 1233 ms with them and 1274 without. Two pins in place of
 and `sort` 162 (from 189), and cost `collections` and the compiler: registers need a real allocator, not another
 count.
 
+**J6, register allocation.** A [linear scan](kit-jit-frames.md#registers-across-blocks) over all six cache
+registers replaced the four pins. CPU time in ms, `tools/bench.py`, nothing tiering up in the first two:
+
+| | Four pins | Linear scan | Tier 0 and the C++ JIT's tiers |
+|---|---|---|---|
+| `sort` | 188 | 156 | 232 |
+| `collections` | 188 | 161 | 375 |
+| `licm` | 108 | 94 | 108 |
+| `ssa` | 343 | 295 | 239 |
+| `collatz` | 405 | 403 | 364 |
+| `primes`, `strings`, `binary_trees` | | within 3% | |
+
+`compiler_fmt` did not move (within 1%). Allocating in bodies without loops gained nothing and added 220 KB, so
+they keep the cache alone. What was left out: splitting ranges, and registers beyond the cache's six.
+
 Next:
 
 1. Inline what the loops of real programs call and this cannot: callees with loops, closures, fallible callees and

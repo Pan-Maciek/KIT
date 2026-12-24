@@ -1,0 +1,80 @@
+// More values live in a loop than there are registers to pin (KIT_AOT_OPT, jit/core Allocate.kit), with
+// calls on some paths only: what is stored before a call and loaded after it differs by the way there.
+
+import kit.core.*
+
+class Box(var value: Int)
+
+// Not inlined: it has a loop.
+fun churn(n: Int): Int {
+    var sum = 0
+    for (i in 0..<n) sum += Array<Int>(64).size
+    return sum
+}
+
+fun mix(rounds: Int, seed: Int): Int {
+    var a = seed
+    var b = seed + 1
+    var c = seed + 2
+    var d = seed + 3
+    var e = seed + 4
+    var f = seed + 5
+    var g = seed + 6
+    var h = seed + 7
+    var box = Box(seed)
+    var other = Box(seed * 2)
+    for (i in 0..<rounds) {
+        if (i % 3 == 0) {
+            a += b
+            c = c xor d
+        } else if (i % 3 == 1) {
+            e += churn(1) + f
+        }
+        // Read after the join, and again after a call that only some of the ways to it take.
+        g += a + c + e
+        if (i % 5 == 0) {
+            val kept = box
+            box = Box(other.value + churn(2))
+            other = kept
+        }
+        if (i % 7 == 0) d += churn(1) else b += 1
+        h += box.value + other.value + d + f
+        f = f xor (g + h)
+        if (i % 11 == 0) {
+            var k = 0
+            while (k < 3) {
+                a += box.value + k
+                if (k == 1) other = Box(a + g)
+                k++
+            }
+        }
+    }
+    return a + b + c + d + e + f + g + h + box.value + other.value
+}
+
+// Changed on one way and not on the other, which calls; then a call after they join. The way that did not
+// change them must load them again before that call stores them.
+fun joined(rounds: Int): Int {
+    var x = 1
+    var y = 2
+    var total = 0
+    for (i in 0..<rounds) {
+        if (i % 2 == 0) {
+            x += i
+            y += 3
+        } else {
+            total += churn(1)
+        }
+        total += churn(2)
+        total += x + y
+    }
+    return total
+}
+
+fun main() {
+    println(mix(0, 1))
+    println(mix(1, 2))
+    println(mix(1000, 3))
+    println(mix(100000, 4))
+    println(joined(1000))
+}

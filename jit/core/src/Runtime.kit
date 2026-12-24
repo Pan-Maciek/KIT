@@ -66,12 +66,12 @@ internal fun doubleToUnsigned(instr: Instr, layout: Layout) {
 /// The operands of a `Double` instruction in xmm0 and xmm1.
 context(asm: Assembler, body: BodyState)
 internal fun loadDoubles(instr: Instr) {
-    movq(xmm0, cached(instr.a))
+    movq(xmm0, cached(instr.a, rax))
     if (instr.immB) {
         mov(rax, instr.imm)
         movq(xmm1, rax)
     } else {
-        movq(xmm1, cached(instr.b))
+        movq(xmm1, cached(instr.b, rax))
     }
 }
 

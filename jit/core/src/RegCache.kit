@@ -24,8 +24,9 @@ internal val kCacheSize = 6
 
 // A register [Assignment] pins has one of the cache registers for the whole body: that cache register is
 // left out of everything below, and the pinned register is always found in it, without a load or a store.
-// Around an instruction that may call, [emitBody] stores the live ones, turns the pins off so that the
-// template works on slots, and loads them again after it.
+// With fewer than two left over there is no cache, and what is not pinned is read from its slot and written
+// to it. Around an instruction that may call, [emitBody] stores the live ones whose slot is out of date, turns
+// the pins off so that the template works on slots, and loads those that are read before the next such one.
 
 internal fun cacheRegister(at: Int): Gp64 = when (at) {
     0 -> r8
@@ -71,6 +72,15 @@ scoped class RegCache(
         held[k] = -1
     }
 
+    /// Whether the registers that are not pinned are enough to cache in: two, as a template may use two
+    /// operands at once, or none.
+    private fun caching(): Boolean {
+        if (!pinsOn) return true
+        var free = 0
+        for (k in 0..<kCacheSize) if (!taken[k]) free++
+        return free >= 2
+    }
+
     fun clear() {
         for (k in 0..<kCacheSize) {
             held[k] = -1
@@ -98,11 +108,12 @@ scoped class RegCache(
     }
 
     /// The cache register to give to a register none of them holds: a free one, one with a value nothing
-    /// reads any more, or the least recently used.
+    /// reads any more, or the least recently used. -1 if pins leave none. With the pins off, all of them serve.
     fun victim(): Int {
+        if (!caching()) return -1
         var k = -1
         for (i in 0..<kCacheSize) {
-            if (taken[i]) continue
+            if (pinsOn && taken[i]) continue
             if (held[i] < 0 || (until[i] >= 0 && until[i] < at)) return i
             if (k < 0 || used[i] < used[k]) k = i
         }
@@ -157,13 +168,14 @@ internal fun storeDirty(from: Int) {
     }
 }
 
-/// The cache register for `register`, taking one over if none holds it.
+/// The cache register for `register`, taking one over if none holds it; -1 if there is none to take.
 context(asm: Assembler, body: BodyState)
 private fun take(register: Int): Int {
     val cache = body.cache
     var k = cache.find(register)
     if (k < 0) {
         k = cache.victim()
+        if (k < 0) return -1
         if (cache.until[k] >= cache.at) mov(slot(cache.held[k]), cacheRegister(k))
         cache.held[k] = register
         cache.until[k] = -1
@@ -173,28 +185,29 @@ private fun take(register: Int): Int {
     return k
 }
 
-/// A cache register with the value of `register`, loading it if none has it. The next use of the cache may
-/// take it over, so copy the value or use it at once. Only for code that always runs.
+/// A register with the value of `register`, loading it if none has it: a cache register, or `spare` if the
+/// pins leave the cache none. The next use of the cache may take it over, so copy the value or use it at once.
+/// Only for code that always runs.
 context(asm: Assembler, body: BodyState)
-internal fun cached(register: Int): Gp64 {
+internal fun cached(register: Int, spare: Gp64): Gp64 {
     val had = body.cache.find(register) >= 0  // a pinned register always is
-    val reg = cacheRegister(take(register))
+    val k = take(register)
+    val reg = if (k < 0) spare else cacheRegister(k)
     if (!had) mov(reg, slot(register))
     return reg
 }
 
-context(asm: Assembler, body: BodyState)
-internal fun cached32(register: Int): Gp32 = Gp32(cached(register).id)
-
 /// Puts the value of `register` in `dst`.
 context(asm: Assembler, body: BodyState)
 internal fun fetch(dst: Gp64, register: Int) {
-    mov(dst, cached(register))
+    val from = cached(register, dst)
+    if (from.id != dst.id) mov(dst, from)
 }
 
 context(asm: Assembler, body: BodyState)
 internal fun fetch(dst: Gp32, register: Int) {
-    mov(dst, cached32(register))
+    val from = cached(register, Gp64(dst.id))
+    mov(dst, Gp32(from.id))  // also where they are the same: it clears the high half
 }
 
 /// Puts the object `instr` works on, the one in `a`, in rax, and faults if it is null and was not already
@@ -203,10 +216,11 @@ context(asm: Assembler, body: BodyState)
 internal fun fetchObject(instr: Instr, layout: Layout) {
     fetch(rax, instr.a)
     val k = body.cache.find(instr.a)
-    // A pinned register changes its value without the cache seeing it, so it is tested every time.
-    if (body.cache.pin(instr.a) >= 0 || !body.cache.notNull[k]) {
+    // A pinned register changes its value without the cache seeing it, so it is tested every time, as is
+    // one that nothing holds.
+    if (k < 0 || body.cache.pin(instr.a) >= 0 || !body.cache.notNull[k]) {
         checkNotNull(instr, layout)
-        body.cache.notNull[k] = true
+        if (k >= 0) body.cache.notNull[k] = true
     }
 }
 
@@ -218,6 +232,7 @@ internal fun destination(register: Int, other: Int): Gp64? {
     if (cache.storesAtOnce || cache.lastUse < 0) return null
     if (register == other) return null
     val k = take(register)
+    if (k < 0) return null
     cache.until[k] = -1  // what it held is gone: it is not a dead value to take over for an operand
     return cacheRegister(k)
 }
@@ -249,6 +264,10 @@ internal fun define(register: Int, src: Gp64) {
         return
     }
     val k = take(register)
+    if (k < 0) {
+        if (!cache.storesAtOnce) mov(slot(register), src)
+        return
+    }
     mov(cacheRegister(k), src)
     cache.notNull[k] = false
     cache.until[k] = if (cache.storesAtOnce) -1 else cache.lastUse
