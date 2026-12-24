@@ -59,15 +59,16 @@ private fun compileBody(
     val facts = if (optimize) readFacts(input, registers) else null
     val blocksAt = input.position()
     var blocks = readBlocks(input, input.int(), optimize)
-    // A body with a handler or a `.try` call is emitted as it is. Another with a loop goes through SSA
-    // form, and may come out with registers of its own past the frame's slots.
+    // A body with a handler or a `.try` call is emitted as it is. Another goes through SSA form, and may
+    // come out with registers of its own past the frame's slots.
     val plain = handlers.size != 0 || hasTry(blocks)
+    val looping = hasLoop(blocks)
     var registerCount = registers
     var slots = frameSlots
     var newReferences = ArrayList<Int>()
     var rewritten = false
-    if (facts != null && !plain && hasLoop(blocks)) {
-        blocks = addPreheaders(blocks)
+    if (facts != null && !plain) {
+        blocks = addPreheaders(blocks)  // which also lays out what SSA form needs
         val inlined = inline(blocks, input, callees, frameSlots, wide)
         var references = facts.references
         var nonNull = facts.nonNullRegisters
@@ -114,8 +115,8 @@ private fun compileBody(
         dead = deadSlots(blocks, references, params, wide)
     }
     // Counting would send a hot body to the C++ JIT's code, which knows nothing of the pins or of
-    // where the values are now.
-    val counting = !pinning && !rewritten
+    // where the values are now. A body with no loop is only ever left when called again, so it may count.
+    val counting = !pinning && !(rewritten && looping)
     using val body = BodyState(
         labels, framed, slots, 0, 0, ScopedArray<Int>(kRecord * 4), 0,
         shared, fallible, layout.frameBody, layout.framePool, ScopedArray<Int>(12), 0, shared && !framed,

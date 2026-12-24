@@ -170,7 +170,7 @@ cache answers for a pinned register with no load and no store.
 
 ### SSA form
 
-Before pinning, a body with a loop, no handler and no `.try` call is rewritten
+Before pinning, a body with no handler and no `.try` call is rewritten
 ([Ssa.kit](../../jit/core/src/Ssa.kit), [Optimize.kit](../../jit/core/src/Optimize.kit),
 [Lower.kit](../../jit/core/src/Lower.kit)). The IR itself stays non-SSA; this form exists only in the JIT.
 
@@ -190,12 +190,13 @@ Before pinning, a body with a loop, no handler and no `.try` call is rewritten
 - **What keeps its registers.** Stack traces and faults name the original instruction. A bounds or negative length
   fault reads its operands from that instruction's slots, so the code stores them there before it raises;
   `cast` and `ref.view` are not renamed. An allocation is of the type of the instruction's original destination.
-- **No counters**, as with pins.
+- **No counters** in a body with a loop, as with pins. A body with none still counts its calls, and so tiers up:
+  its new code is only ever entered by a call.
 
 ### Inlining
 
 Calls in loops are inlined before SSA form ([Inline.kit](../../jit/core/src/Inline.kit)): direct calls and calls with
-one target, of bodies of at most 48 instructions with no loop, handler or wide register, and not fallible.
+one target, of bodies of at most 16 instructions with no loop, handler or wide register, and not fallible.
 
 - **The call is the way out.** A copy does only what can be undone by forgetting it: arithmetic, reads, branches, and
   writes once nothing after them can fail. Where the callee would fault, call, allocate or do anything else, the copy

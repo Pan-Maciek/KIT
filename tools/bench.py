@@ -27,6 +27,8 @@ BENCHMARKS = [
     ("licm", "tests/benchmarks/licm.kit", ["200000000"]),
     ("ssa", "tests/benchmarks/ssa.kit", ["100000000"]),
     ("strings", "tests/benchmarks/strings.kit", ["100000", "0"]),
+    # A large program with few hot loops: the compiler formats sources, which mostly are not formatted so.
+    ("compiler_fmt", "compiler", ["fmt", "--check", *(str(REPO / d) for d in ("compiler", "jit", "std"))]),
 ]
 
 NEVER = {"KIT_TIER_CALLS": "1000000000", "KIT_TIER_LOOPS": "1000000000"}

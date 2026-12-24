@@ -435,6 +435,24 @@ values that the cache already carried ([what moves](kit-jit-frames.md#ssa-form),
 
 `ssa` is the one well behind.
 
+**J6, code without loops.** Most of a large program's code has none, so the benchmarks said little about it. The
+compiler formatting its sources (`compiler_fmt` in `tools/bench.py`) took 1.53 s of CPU built plain and 1.41 s
+with `KIT_AOT_OPT`, nothing tiering up. Now every body without a handler or `.try` call goes through SSA form,
+and calls are inlined up to 16 instructions, not 48:
+
+| | ms, no tier-up | Binary, against plain |
+|---|---|---|
+| Loops only, 48 (before) | 1413 | +874 KB |
+| Every body, 48 | 1331 | +545 KB |
+| Every body, 16, call counters kept (now) | 1364 | +398 KB |
+| Every body, 16, no counters | 1293 | +234 KB |
+| Every body, no inlining, no counters | 1295 | −426 KB |
+
+`collections` keeps what inlining gave it at 16. The counters cost 5%, and are kept so that hot code is still
+found: with tier-up on, 1233 ms with them and 1274 without. Two pins in place of four made `ssa` 296 ms (from 343)
+and `sort` 162 (from 189), and cost `collections` and the compiler: registers need a real allocator, not another
+count.
+
 Next:
 
 1. Inline what the loops of real programs call and this cannot: callees with loops, closures, fallible callees and

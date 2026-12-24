@@ -10,7 +10,7 @@ import kit.core.*
 // traces, fault messages and frames need to know nothing about what was inlined.
 
 /// The most instructions a callee may have, and the most a body may gain.
-private val kMaxCalleeSize = 48
+private val kMaxCalleeSize = 16
 private val kMaxGrowth = 400
 
 /// What inlining needs of a body that may be a callee: where its blocks are in the description, and
