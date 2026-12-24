@@ -106,6 +106,13 @@ private fun compileBody(
     val labels = ScopedArray<Int>(blockCount) { asm.label().id }
     val assignment = if (optimize && !plain) assign(blocks, registerCount, wide) else null
     val pinning = assignment != null
+    // Either way a slot no longer gets every value written to its register.
+    var dead: DeadSlots? = null
+    if (facts != null && (pinning || rewritten)) {
+        val references = Array<Boolean>(registerCount) { it < registers && facts.references[it] }
+        for (r in newReferences) references[r] = true
+        dead = deadSlots(blocks, references, params, wide)
+    }
     // Counting would send a hot body to the C++ JIT's code, which knows nothing of the pins or of
     // where the values are now.
     val counting = !pinning && !rewritten
@@ -162,6 +169,7 @@ private fun compileBody(
                     storeDirty(count)  // what the next blocks read
                 }
             }
+            if (dead != null) clearSlots(dead, position)
             val spills = assignment != null && !keeps
             if (assignment != null && spills) {
                 storePins(assignment.before, position)

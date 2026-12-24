@@ -132,7 +132,7 @@ internal fun liveOut(flow: Flow, liveIn: Array<Long>, block: Int, live: Array<Lo
 }
 
 /// From what is live after the instruction to what is live before it.
-private fun step(flow: Flow, at: Int, live: Array<Long>) {
+internal fun step(flow: Flow, at: Int, live: Array<Long>) {
     val dst = flow.dst[at]
     if (dst != kNoReg) drop(live, 0, dst)
     for (r in flow.readStarts[at]..<flow.readStarts[at + 1]) put(live, 0, flow.reads[r])

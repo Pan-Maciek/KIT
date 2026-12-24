@@ -413,6 +413,11 @@ allocate goes to the call itself instead, before it has written anything ([how](
 loop that qualifies and did not move. The compiler built with it runs in the same time and is 5% larger than without
 `KIT_AOT_OPT`.
 
+**J6, dead slots.** `binary_trees` was slower with the optimizer than without because it kept dead trees alive: pins
+alone and SSA alone each did, and the live heap after a collection reached 33 MB against 20 MB. Optimized bodies now
+[clear dead reference slots](kit-jit-frames.md#registers-across-blocks) before what may collect, and the live heap
+and collections are those of tier 0. [`tools/bench.py`](../../tools/bench.py) reruns the tables above.
+
 Next:
 
 1. Inline what the loops of real programs call and this cannot: callees with loops, closures, fallible callees and

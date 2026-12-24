@@ -156,6 +156,9 @@ cache answers for a pinned register with no load and no store.
 - **Around a call.** Before an instruction that may call (all that `keepsCache` does not list), the live pinned
   registers are stored, the pins are off while the template runs on slots, and the live ones are loaded again. So
   the GC, stack traces and callees see what they always did.
+- **Dead slots.** A pinned or renamed value does not reach its slot, so the slot can keep an old reference, and
+  everything reachable from it. Before an instruction that may call, a reference slot that was written and is dead
+  there is cleared ([ClearDead.kit](../../jit/core/src/ClearDead.kit)). This covers SSA form too.
 - **Liveness** comes from what each instruction reads, which the host sends (`for_each_read`).
 - **No pins** in a body with handlers or a `.try` call.
 - **No counters** in a body with pins: the C++ JIT's code would not know of them, so it never tiers up. That is why

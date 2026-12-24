@@ -1,0 +1,20 @@
+// Trees that are dead while the next one is built, in a loop that the Kit JIT rewrites and pins
+// (KIT_AOT_OPT, jit/core ClearDead.kit). jit_kit.cmake runs it in a heap too small to hold two of them.
+
+import kit.core.*
+
+class Node(val left: Node?, val right: Node?)
+
+fun tree(depth: Int): Node =
+    if (depth > 0) Node(tree(depth - 1), tree(depth - 1)) else Node(null, null)
+
+fun count(node: Node?): Int = if (node == null) 0 else 1 + count(node.left) + count(node.right)
+
+fun main() {
+    var total = 0
+    for (round in 0..<4) {
+        total += count(tree(18))
+        total += count(tree(18))
+    }
+    println(total)
+}

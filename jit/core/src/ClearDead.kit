@@ -1,0 +1,99 @@
+package jit.core
+
+import jit.x64.*
+import kit.collection.*
+import kit.core.*
+
+// Allocate.kit and Ssa.kit leave values out of their slots, so that a slot can keep a reference long after the
+// last read of it, and everything it reaches with it. Before an instruction that may collect, such a slot is
+// cleared.
+
+/// What to clear before each instruction: for the one at `position` (by its index in the body),
+/// `registers[starts[position]..<starts[position + 1]]`.
+class DeadSlots(val starts: Array<Int>, val registers: ArrayList<Int>)
+
+/// The slots to clear in a body of laid out blocks. `references` says of each register whether it holds
+/// one, and the first `params` registers are set on entry.
+fun deadSlots(blocks: ArrayList<Block>, references: Array<Boolean>, params: Int, wide: WideValues): DeadSlots {
+    val blockCount = blocks.size()
+    val registers = references.size
+    val flow = flowOf(blocks, wide)
+    val total = flow.dst.size()
+    val words = (registers + 63) / 64
+    val starts = Array<Int>(total + 1)
+    val cleared = ArrayList<Int>()
+    if (words == 0) return DeadSlots(starts, cleared)
+    val tracked = Array<Boolean>(registers)
+    for (r in 0..<registers) tracked[r] = references[r] && !wide.has(r)
+
+    // What is live before each instruction that may call.
+    val liveIn = liveness(flow, blockCount, words)
+    val before = Array<Long>(total * words)
+    val live = Array<Long>(words)
+    for (block in 0..<blockCount) {
+        liveOut(flow, liveIn, block, live)
+        for (i in 0..<flow.starts[block + 1] - flow.starts[block]) {
+            val at = flow.starts[block + 1] - 1 - i
+            step(flow, at, live)
+            if (flow.calls[at]) {
+                for (w in 0..<words) before[at * words + w] = live[w]
+            }
+        }
+    }
+
+    // Which slots may hold a reference at the end of each block: written, and not cleared since.
+    val heldOut = Array<Long>(blockCount * words)
+    val heldIn = Array<Long>(blockCount * words)
+    for (r in 0..<params) if (tracked[r]) put(heldIn, 0, r)
+    val held = Array<Long>(words)
+    var changed = true
+    while (changed) {
+        changed = false
+        for (block in 0..<blockCount) {
+            for (w in 0..<words) held[w] = heldIn[block * words + w]
+            for (at in flow.starts[block]..<flow.starts[block + 1]) {
+                if (flow.calls[at]) {
+                    for (w in 0..<words) held[w] = held[w] and before[at * words + w]
+                }
+                val dst = flow.dst[at]
+                if (dst != kNoReg && tracked[dst]) put(held, 0, dst)
+            }
+            for (w in 0..<words) heldOut[block * words + w] = held[w]
+            for (s in flow.successorStarts[block]..<flow.successorStarts[block + 1]) {
+                val into = flow.successors[s] * words
+                for (w in 0..<words) {
+                    val merged = heldIn[into + w] or held[w]
+                    if (merged != heldIn[into + w]) {
+                        heldIn[into + w] = merged
+                        changed = true
+                    }
+                }
+            }
+        }
+    }
+
+    for (block in 0..<blockCount) {
+        for (w in 0..<words) held[w] = heldIn[block * words + w]
+        for (at in flow.starts[block]..<flow.starts[block + 1]) {
+            starts[at] = cleared.size()
+            if (flow.calls[at]) {
+                for (r in 0..<registers) if (has(held, 0, r) && !has(before, at * words, r)) cleared.add(r)
+                for (w in 0..<words) held[w] = held[w] and before[at * words + w]
+            }
+            val dst = flow.dst[at]
+            if (dst != kNoReg && tracked[dst]) put(held, 0, dst)
+        }
+    }
+    starts[total] = cleared.size()
+    return DeadSlots(starts, cleared)
+}
+
+/// Clears the slots that `dead` names for the instruction at `position`. Uses `rax`.
+context(asm: Assembler)
+internal fun clearSlots(dead: DeadSlots, position: Int) {
+    val from = dead.starts[position]
+    val to = dead.starts[position + 1]
+    if (from == to) return
+    xor(eax, eax)
+    for (i in from..<to) mov(slot(dead.registers[i]), rax)
+}

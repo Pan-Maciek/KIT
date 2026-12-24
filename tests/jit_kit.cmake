@@ -92,7 +92,12 @@ foreach(name ${compared})
     message(FATAL_ERROR "${name}: cannot build an executable with KIT_AOT_OPT:\n${o}\n${e}")
   endif()
   set(ENV{KIT_GC_VERIFY} 1)  # references live in registers: a collection has to find them in their slots
+  # `dead` fits this heap only if the slots of its dead trees are cleared.
+  if(name STREQUAL dead)
+    set(ENV{KIT_MAX_HEAP} 25165824)
+  endif()
   run(actual log ${exe})
+  set(ENV{KIT_MAX_HEAP} "")
   set(ENV{KIT_GC_VERIFY} "")
   string(REPLACE "${name}-exe: " "kit: " actual "${actual}")
   if(NOT actual STREQUAL expected)
