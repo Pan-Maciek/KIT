@@ -95,35 +95,33 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
 3. **Independent compiler projects:** extract common semantics, compiler IR, frontend, image,
    tooling and CLI projects; keep the assembler independent
    ([self-hosted-jit.md §5](design/self-hosted-jit.md)). *Medium.*
-4. **Checked arithmetic:** `checked(expr)` / `checked { }` and an overflow-checking IR modifier
-   bit across all tiers. *Medium.*
 
 ### Wave 2 — toolchain
 
-5. **Link-time DCE** for unused types and individual overloads. *Medium.*
-6. **`.kimg` interface metadata, interface hash & dev-mode IR cache:** type-check `.klib`
+4. **Link-time DCE** for unused types and individual overloads. *Medium.*
+5. **`.kimg` interface metadata, interface hash & dev-mode IR cache:** type-check `.klib`
    dependencies from `module.kimg`, cache unchanged modules in `kit run`. *Medium–Hard.*
-7. **`import ... from <module>`** for cross-module name ambiguities. *Easy–Medium.*
-8. **Numeric N6:** `kit query layout`, JSON and graphical LSP layout hover. *Medium.*
-9. **Tooling polish:** incremental/cached analysis in `kit lsp`, Marketplace publishing,
+6. **`import ... from <module>`** for cross-module name ambiguities. *Easy–Medium.*
+7. **Numeric N6:** `kit query layout`, JSON and graphical LSP layout hover. *Medium.*
+8. **Tooling polish:** incremental/cached analysis in `kit lsp`, Marketplace publishing,
    interactive console input (`prompt`, `confirm`, `select`, `password`). *Easy–Medium each.*
-10. **Repository hygiene:** document critical invariants beside the code that enforces them;
-    extend [change recipes](changes.md); check dependency boundaries; warn about unusually large
-    files; record naming/placement conventions in [AGENTS.md](../AGENTS.md). *Easy.*
+9. **Repository hygiene:** document critical invariants beside the code that enforces them;
+   extend [change recipes](changes.md); check dependency boundaries; warn about unusually large
+   files; record naming/placement conventions in [AGENTS.md](../AGENTS.md). *Easy.*
 
 ### Wave 3 — JIT & runtime systems
 
-11. **Cheap and medium SSA optimizations** — the Planned list in
+10. **Cheap and medium SSA optimizations** — the Planned list in
     [jit-optimizations.md](internals/jit-optimizations.md). Measure first: a benchmark set
     (self-compile, collection loops, trait and closure calls, `Int?`), counts of why bodies are
     rejected from inlining or SSA, and an OSR live-in coverage check. Then `array.len` CSE, wide
     registers in SSA, guarded trait/closure inlining as a CFG diamond with load elimination, range
     facts, and loop work. *Easy–Hard per entry.*
-12. **Observability O1:** structured JIT report, `--perf-map`, live `--heap-summary`
+11. **Observability O1:** structured JIT report, `--perf-map`, live `--heap-summary`
     ([observability.md](design/observability.md)). *Easy–Medium.*
-13. **Green threads (N:1):** per-task stacks, safepoint polls at calls and back-edges, `spawn` +
+12. **Green threads (N:1):** per-task stacks, safepoint polls at calls and back-edges, `spawn` +
     channels; coordinate task context with Design #2 (inferred regions). *Hard.*
-14. **C interop later slices:** structs by value, narrow ints, variadics, callbacks, buffer
+13. **C interop later slices:** structs by value, narrow ints, variadics, callbacks, buffer
     slices and ownership transfer ([c-interop.md](design/c-interop.md)); dynamic linking deferred.
     *Medium–Very Hard.*
 
@@ -141,6 +139,11 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
 | ZGC stages 2–5 (regions → concurrent mark → concurrent relocation → generations), tearing prevention | Safepoint polls | [design.md](design/design.md), [object-model.md](design/object-model.md) |
 | 4-byte object header | Design pass | [object-model.md](design/object-model.md) |
 | M:N scheduler, epoll I/O, static musl runtime | Green threads | — |
+
+### End of track — delayed
+
+14. **Checked arithmetic:** `checked(expr)` / `checked { }` and an overflow-checking IR modifier
+    bit across all tiers. Delayed from Wave 1 to the end of the implementation track. *Medium.*
 
 ## Open questions
 

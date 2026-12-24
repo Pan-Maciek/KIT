@@ -533,7 +533,7 @@ if Kit targets that deployment/workload.
 | Named constraints, implicit traits, `NonNull`, generic math/static trait members | C#, Rust, Swift, Scala, Kotlin | Single bound; natural ordering shipped; Design #4 direction only | Roadmap/design | **High** |
 | Equality/hash as capabilities (`Equals<T>`, `Hashable`), not `Any` methods | C#, Rust, Swift, Scala, F# | `Any.equals`/trapping `hashCode`; Design #3 draft | Roadmap/design; simplification + safety | **High** |
 | Broader C FFI slices: structs by value, narrow ints, variadics, callbacks, slices, ownership transfer | C/C++/Swift/Zig/Kotlin/Java/C#/Mojo | Static libs + scalar `@C`/handles only | Shipped gap; roadmap waves | **High** |
-| Checked arithmetic/overflow | C# `checked`, Rust debug checks/`overflow-checks`, Swift/Zig safety modes, Java `Math.*Exact` helpers | Wrapping default; checked arithmetic Wave 1 | Roadmap | **Medium** |
+| Checked arithmetic/overflow | C# `checked`, Rust debug checks/`overflow-checks`, Swift/Zig safety modes, Java `Math.*Exact` helpers | Wrapping default; checked arithmetic delayed to end of implementation track | Roadmap | **Medium** |
 | SIMD/vectorization and escape analysis/SROA/inlining wide bodies | Java/C#/Rust/C++/Swift/Mojo/Zig | No SIMD/vectorization; wide/struct/optional bodies skip SSA/inliner | Shipped gap; optimizer planned/later | **Medium** |
 | Structured JIT report, `--perf-map`, live heap summary (O1) | Java/.NET/Go | Env logs/stats exist; O1 planned Wave 3 | Roadmap/observability | **Medium–High** |
 | PGO, optimizing precompile, `.kprof`/`.kheap` (O2–O4) | Java/.NET/Go | T1 branch/receiver profiles only; O2–O4 blocked Wave 4 | Roadmap; later | **Medium** |
