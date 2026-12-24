@@ -1,0 +1,15 @@
+// An index out of bounds in an inlined copy (KIT_AOT_OPT): the call raises it, so the trace has both.
+import kit.collection.*
+import kit.io.*
+
+fun main() {
+    val list = ArrayList<Int>()
+    for (i in 0..<10) list.add(i)
+    var total = 0
+    var i = 0
+    while (true) {
+        total += list[i]
+        println(total)
+        i += 3
+    }
+}

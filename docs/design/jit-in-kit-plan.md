@@ -407,10 +407,18 @@ Tight loops move by tens of percent with where their code lands: `sort` took 209
 which made `ssa` twice as slow, and 295 ms unaligned. `binary_trees` is slower than unoptimized code because more is
 promoted: a slot keeps the reference it held until something else is written there.
 
+**J6, third slice: inlining.** Calls in loops to small bodies are copied in, and a copy that would fault, call or
+allocate goes to the call itself instead, before it has written anything ([how](kit-jit-frames.md#inlining)). It took
+`collections` from 697 to 235 ms, under the 376 ms of the C++ JIT's tiers. The other benchmarks have no call in a
+loop that qualifies and did not move. The compiler built with it runs in the same time and is 5% larger than without
+`KIT_AOT_OPT`.
+
 Next:
 
-1. Inlining of direct and one-target calls (`collections`, `ssa`).
+1. Inline what the loops of real programs call and this cannot: callees with loops, closures, fallible callees and
+   calls inside copies. Calls that may fail after a write need the site table to record inlined callers.
 2. More simplification on the SSA: value numbering of loads across blocks, bounds checks, induction variables (`licm`).
+   The call a copy leaves for counts as a write, so loads are not hoisted out of loops with inlined code.
 
 #### Left for before J7: a checked-in pair
 

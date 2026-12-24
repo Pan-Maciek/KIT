@@ -98,6 +98,10 @@ private fun store(dst: Int, value: Long) {
 /// `br` on `a` to `b`, else to `c`. After a comparison into `a` the flags still say what it found.
 context(asm: Assembler, body: BodyState)
 private fun emitBranch(instr: Instr) {
+    if (instr.a == kNoReg) {  // a guard of an inlined callee, which its templates take
+        if (instr.c != body.block + 1) jmp(body.label(instr.c))
+        return
+    }
     var cond = Cond.ne
     if (body.flagsSite == body.seq - 1 && body.flagsRegister == instr.a) {
         cond = body.flagsCond

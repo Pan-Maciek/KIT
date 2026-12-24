@@ -140,6 +140,13 @@ class Input(private val bytes: ReadOnlyArray<UByte>) {
 
     val hasMore: Boolean get() = at < bytes.size
 
+    /// Where the next value is read from, for [seek].
+    fun position(): Int = at
+
+    fun seek(to: Int) {
+        at = to
+    }
+
     fun byte(): Int {
         val value = bytes[at].toInt()
         at++

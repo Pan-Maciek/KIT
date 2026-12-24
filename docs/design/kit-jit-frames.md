@@ -183,6 +183,23 @@ Before pinning, a body with a loop, no handler and no `.try` call is rewritten
   `cast` and `ref.view` are not renamed. An allocation is of the type of the instruction's original destination.
 - **No counters**, as with pins.
 
+### Inlining
+
+Calls in loops are inlined before SSA form ([Inline.kit](../../jit/core/src/Inline.kit)): direct calls and calls with
+one target, of bodies of at most 48 instructions with no loop, handler or wide register, and not fallible.
+
+- **The call is the way out.** A copy does only what can be undone by forgetting it: arithmetic, reads, branches, and
+  writes once nothing after them can fail. Where the callee would fault, call, allocate or do anything else, the copy
+  jumps to the original call, which runs the callee again from its start in a frame of its own. Faults, stack traces
+  and slow paths are therefore the callee's own, and the host knows nothing about inlining. A callee that could fail
+  after a write is not inlined.
+- **Cold paths come free.** `ArrayList.get` is inlined although it can panic, and `add` although it can grow.
+- **Guards.** A block of a copy that can fail ends in a branch to the call that is never taken as a branch
+  (`br` without a register): the templates jump there. The edge keeps the arguments live through the block.
+- **Registers** of the callee are new ones past the frame's slots, with the reference bits it had.
+- **One level.** The copies' own calls are the way out, so nothing is inlined into a copy. A body gains at most 400
+  instructions.
+
 ## Exceptions
 
 The handler ranges stay in the IR, so compiled code carries only the offset of each handler block.

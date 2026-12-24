@@ -1,0 +1,284 @@
+package jit.core
+
+import kit.collection.*
+import kit.core.*
+
+// Inlining in loops, before SSA form. A copy of the callee takes the place of a call where all it does
+// is compute, read, and write once it can no longer fail. Where the copy meets anything else, which is
+// a fault, a call or an allocation, it goes to the call itself instead: the callee runs again from its
+// start in a frame of its own, having changed nothing, and raises or allocates as it always did. So
+// traces, fault messages and frames need to know nothing about what was inlined.
+
+/// The most instructions a callee may have, and the most a body may gain.
+private val kMaxCalleeSize = 48
+private val kMaxGrowth = 400
+
+/// What inlining needs of a body that may be a callee: where its blocks are in the description, and
+/// which registers its prologue zeroes and which hold references.
+class Callee(
+    val at: Int, val registers: Int, val params: Int, val zeroed: Array<Int>, val references: Array<Boolean>,
+    val nonNull: Array<Boolean>
+)
+
+/// The bodies of the description at the cursor that may be inlined, by id. The cursor does not move.
+fun readCallees(input: Input): HashMap<Int, Callee> {
+    val callees = HashMap<Int, Callee>()
+    val start = input.position()
+    var total = 0
+    while (input.hasMore) {
+        val id = input.int()
+        val registers = input.int()
+        val params = input.int()
+        input.int()  // frame slots
+        input.int()  // framed
+        input.int()  // shared
+        val fallible = input.int() != 0
+        val optimize = input.int() != 0
+        val handlers = input.int()
+        for (i in 0..<handlers) input.int()
+        val zeroed = Array<Int>(input.int())
+        for (i in zeroed.indices) zeroed[i] = input.int()
+        val wide = input.int()
+        for (i in 0..<wide) input.int()
+        val references = Array<Boolean>(registers)
+        val nonNull = Array<Boolean>(registers)
+        if (optimize) {
+            for (r in input.reads()) references[r] = true
+            for (r in input.reads()) nonNull[r] = true
+        }
+        val at = input.position()
+        var size = 0
+        for (block in readBlocks(input, input.int(), optimize)) size += block.nodes.size()
+        if (optimize && !fallible && handlers == 0 && wide == 0 && size <= kMaxCalleeSize) {
+            callees[id] = Callee(at, registers, params, zeroed, references, nonNull)
+        }
+        total++
+    }
+    input.seek(start)
+    return callees
+}
+
+/// What inlining added to a body: its registers from the frame's slots on, and whether each holds a
+/// reference.
+class Inlined(var registers: Int, val references: ArrayList<Boolean>)
+
+/// Inlines the calls in the loops of `blocks`, a laid out body, giving the callees' registers numbers
+/// from `firstRegister` on. The blocks are not laid out afterwards. The cursor does not move.
+fun inline(
+    blocks: ArrayList<Block>, input: Input, callees: HashMap<Int, Callee>, firstRegister: Int,
+    wide: WideValues
+): Inlined {
+    val result = Inlined(firstRegister, ArrayList<Boolean>())
+    val work = ArrayList<Int>()
+    val inLoop = Array<Boolean>(blocks.size())
+    for (loop in loopsOf(predecessors(blocks))) for (b in loop.blocks) inLoop[b] = true
+    for (b in 0..<blocks.size()) if (inLoop[b]) work.add(b)
+    var growth = 0
+    while (work.size() > 0) {
+        val block = work.pop()
+        val nodes = blocks[block].nodes
+        for (at in 0..<nodes.size()) {
+            val node = nodes[at]
+            val call = node.call ?: continue
+            if (node.instr.op != Op.Call && node.instr.op != Op.CallIface) continue
+            if (!(call.selector == Selector.Direct && call.extra == 0 || call.selector == Selector.Exact)) continue
+            if (wide.has(node.instr.dst) || anyWide(call.args, wide)) continue
+            val callee = callees[call.target] ?: continue
+            val body = readCallee(input, callee, wide)
+            if (body == null || call.args.size != callee.params) continue
+            var size = 0
+            for (b in body) size += b.nodes.size()
+            if (growth + size > kMaxGrowth) continue
+            growth += size
+            // The rest of the block follows both the copy and the call.
+            work.add(splice(blocks, block, at, body, callee, result))
+            break
+        }
+    }
+    return result
+}
+
+private fun anyWide(registers: Array<Int>, wide: WideValues): Boolean {
+    for (r in registers) if (wide.has(r)) return true
+    return false
+}
+
+/// The callee's blocks, if it can be inlined, with each block that may fail ending in a guard whose
+/// first target, -1, stands for the call.
+private fun readCallee(input: Input, callee: Callee, wide: WideValues): ArrayList<Block>? {
+    val back = input.position()
+    input.seek(callee.at)
+    val blocks = layout(readBlocks(input, input.int(), true))
+    input.seek(back)
+    for (block in blocks) if (block.isHeader) return null
+    // The parameters that are never null and never written: reading through one cannot fail.
+    val fixed = Array<Boolean>(callee.registers) { it < callee.params && callee.nonNull[it] }
+    for (block in blocks) for (node in block.nodes) if (node.instr.dst != kNoReg) fixed[node.instr.dst] = false
+    // Whether a write may have happened on the way to each block's start.
+    val written = Array<Boolean>(blocks.size())
+    val successors = ArrayList<Int>()
+    var returns = false
+    val result = ArrayList<Block>()
+    for (b in 0..<blocks.size()) {
+        var dirty = written[b]
+        var fails = false
+        var leaves = false
+        val nodes = ArrayList<Node>()
+        for (node in blocks[b].nodes) {
+            var instr = node.instr
+            if (!canCopy(instr, wide)) {
+                if (dirty) return null
+                nodes.add(jumpTo(-1))
+                leaves = true
+                break
+            }
+            if (isAccess(instr) && instr.a < callee.registers && fixed[instr.a]) {
+                instr = instr.withNonNull()
+                node.instr = instr
+            }
+            if (mayFail(instr)) {
+                if (dirty) return null
+                fails = true
+            }
+            if (instr.family == Family.FieldStore || instr.family == Family.ArrayStore) dirty = true
+            if (instr.op == Op.Ret) returns = true
+            nodes.add(node)
+        }
+        if (!leaves) {
+            successorsOf(blocks[b], successors)
+            for (s in successors) if (dirty) written[s] = true
+        }
+        result.add(Block(nodes, false, -1))
+    }
+    if (!returns) return null
+    // A guard splits the block that may fail, so that the call's arguments are live all through it.
+    val count = result.size()
+    for (b in 0..<count) {
+        val nodes = result[b].nodes
+        var fails = false
+        for (node in nodes) if (node.site != 0 && mayFail(node.instr)) fails = true
+        if (!fails) continue
+        val last = nodes.pop()
+        val rest = ArrayList<Node>()
+        rest.add(last)
+        nodes.add(guard(-1, result.size()))
+        result.add(Block(rest, false, -1))
+    }
+    return result
+}
+
+private fun canCopy(instr: Instr, wide: WideValues): Boolean =
+    keepsCache(instr, wide) && instr.op != Op.Switch && instr.op != Op.RetErr && instr.op != Op.ClosureCap &&
+        instr.op != Op.OptIsNone
+
+private fun isAccess(instr: Instr): Boolean =
+    instr.family == Family.FieldLoad || instr.family == Family.FieldStore || instr.op == Op.ArrayLen ||
+        instr.op == Op.StringLen || instr.op == Op.FieldArrayLen
+
+private fun mayFail(instr: Instr): Boolean = instr.checkLoad || when (instr.family) {
+    Family.ArrayLoad, Family.ArrayStore -> true
+    Family.Div, Family.Rem -> instr.type != TypeKind.F64 && !(instr.immB && instr.imm != 0L && instr.imm != -1L)
+    else -> (isAccess(instr) || instr.op == Op.NonNull) && !instr.nonNull
+}
+
+/// A branch to `second` that is never taken: the templates of the block leave for `first` themselves.
+private fun guard(first: Int, second: Int): Node {
+    val instr = Instr(
+        Op.Br, Family.None, TypeKind.Void, 0, kNoReg, kNoReg, first, second, 0L, 0, 0, -1, kNoReg, kNoReg, kNoReg
+    )
+    return Node(instr, null, null, null, Array<Int>(0), 0)
+}
+
+private fun synthetic(op: Op, dst: Int, a: Int, site: Int): Node {
+    val instr = Instr(op, Family.None, TypeKind.Void, 0, dst, a, kNoReg, kNoReg, 0L, 0, 0, -1, a, kNoReg, dst)
+    return Node(instr, null, null, null, if (a == kNoReg) Array<Int>(0) else arrayOf(a), site)
+}
+
+/// Puts `body`, the callee's blocks, in place of the call at `at` in `block`. Returns the block that
+/// has what followed the call.
+private fun splice(
+    blocks: ArrayList<Block>, block: Int, at: Int, body: ArrayList<Block>, callee: Callee, into: Inlined
+): Int {
+    val nodes = blocks[block].nodes
+    val node = nodes[at]
+    val call = node.call!!
+    val dst = node.instr.dst
+    val base = into.registers
+    into.registers += callee.registers
+    for (r in 0..<callee.registers) into.references.add(callee.references[r])
+
+    val cont = blocks.size()
+    val slow = cont + 1
+    val entry = cont + 2
+    val rest = ArrayList<Node>()
+    for (i in at + 1..<nodes.size()) rest.add(nodes[i])
+    blocks.add(Block(rest, false, -1))
+    val slowNodes = ArrayList<Node>()
+    slowNodes.add(node)
+    slowNodes.add(jumpTo(cont))
+    blocks.add(Block(slowNodes, false, -1))
+
+    val before = ArrayList<Node>()
+    for (i in 0..<at) before.add(nodes[i])
+    for (r in callee.zeroed) {
+        if (r < callee.params) continue
+        before.add(synthetic(if (callee.references[r]) Op.ConstNull else Op.ConstI64, base + r, kNoReg, 0))
+    }
+    // The receiver of a trait's method may be null; the call raises that.
+    val checks = call.selector == Selector.Exact && callee.params > 0
+    for (i in 0..<callee.params) {
+        before.add(synthetic(Op.Mov, base + i, call.args[i], 0))
+    }
+    if (!checks) {
+        before.add(jumpTo(entry))
+        blocks[block].nodes = before
+        appendCopy(blocks, body, base, entry, cont, slow, dst)
+        return cont
+    }
+    // In a block of its own, after the copy, with a way to the call.
+    val checkBlock = entry + body.size()
+    before.add(jumpTo(checkBlock))
+    blocks[block].nodes = before
+    appendCopy(blocks, body, base, entry, cont, slow, dst)
+    val check = ArrayList<Node>()
+    check.add(synthetic(Op.NonNull, base, base, 0))
+    check.add(guard(slow, entry))
+    blocks.add(Block(check, false, -1))
+    return cont
+}
+
+/// Appends the callee's blocks from `entry` on, with its registers from `base` on; a return puts the
+/// result in `dst` and goes to `cont`, and -1 as a target is `slow`.
+private fun appendCopy(
+    blocks: ArrayList<Block>, body: ArrayList<Block>, base: Int, entry: Int, cont: Int, slow: Int, dst: Int
+) {
+    val target: (Int) -> Int = { if (it < 0) slow else entry + it }
+    val renamed: (Int) -> Int = { base + it }
+    for (block in body) {
+        val nodes = ArrayList<Node>()
+        for (node in block.nodes) {
+            val instr = node.instr
+            if (instr.op == Op.Ret) {
+                if (dst != kNoReg && instr.a != kNoReg) nodes.add(synthetic(Op.Mov, dst, base + instr.a, 0))
+                nodes.add(jumpTo(cont))
+                continue
+            }
+            if (instr.op == Op.Jmp) {
+                node.instr = instr.withRegisters(instr.dst, instr.a, target(instr.b), instr.c)
+            } else if (instr.op == Op.Br && instr.a == kNoReg) {
+                node.instr = instr.withRegisters(instr.dst, instr.a, target(instr.b), target(instr.c))
+            } else {
+                renameReads(node, renamed)
+                for (i in node.reads.indices) node.reads[i] += base
+                val now = node.instr
+                if (now.op == Op.Br) {
+                    node.instr = now.withRegisters(now.dst, now.a, target(now.b), target(now.c))
+                } else if (now.dst != kNoReg) {
+                    node.instr = now.withRegisters(base + now.dst, now.a, now.b, now.c)
+                }
+            }
+            nodes.add(node)
+        }
+        blocks.add(Block(nodes, false, -1))
+    }
+}

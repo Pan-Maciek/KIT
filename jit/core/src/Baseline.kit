@@ -19,6 +19,7 @@ class Compilation(
 fun compile(description: ReadOnlyArray<UByte>): Compilation {
     val input = Input(description)
     val layout = input.layout()
+    val callees = readCallees(input)
     // Room for the code and records of the largest bodies; only the pages a body uses are touched.
     val arena = Arena(1L shl 26)
     val bodies = ArrayList<CompiledBody>()
@@ -29,7 +30,7 @@ fun compile(description: ReadOnlyArray<UByte>): Compilation {
         arena.scope {
             using val asm = newAssembler()
             asm.padsJumps = true
-            val body = compileBody(input, layout, unsupported)
+            val body = compileBody(input, callees, layout, unsupported)
             if (body != null) bodies.add(body)
         }
     }
@@ -39,7 +40,9 @@ fun compile(description: ReadOnlyArray<UByte>): Compilation {
 
 /// Compiles the body at the cursor, reading all of it. Null if it has an unsupported instruction.
 context(asm: Assembler)
-private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>): CompiledBody? {
+private fun compileBody(
+    input: Input, callees: HashMap<Int, Callee>, layout: Layout, unsupported: ArrayList<Op>
+): CompiledBody? {
     val id = input.int()
     val registers = input.int()
     val params = input.int()
@@ -54,6 +57,7 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     for (i in zeroed.indices) zeroed[i] = input.int()
     val wide = readWideValues(input, registers)
     val facts = if (optimize) readFacts(input, registers) else null
+    val blocksAt = input.position()
     var blocks = readBlocks(input, input.int(), optimize)
     // A body with a handler or a `.try` call is emitted as it is. Another with a loop goes through SSA
     // form, and may come out with registers of its own past the frame's slots.
@@ -64,17 +68,38 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     var rewritten = false
     if (facts != null && !plain && hasLoop(blocks)) {
         blocks = addPreheaders(blocks)
-        val ssa = buildSsa(blocks, registers, wide, facts.references)
+        val inlined = inline(blocks, input, callees, frameSlots, wide)
+        var references = facts.references
+        var nonNull = facts.nonNullParams
+        var values = registers
+        if (inlined.registers > frameSlots) {
+            blocks = layout(blocks)
+            values = inlined.registers
+            references = Array<Boolean>(values) {
+                if (it < registers) facts.references[it]
+                else it >= frameSlots && inlined.references[it - frameSlots]
+            }
+            nonNull = Array<Boolean>(values) { it < registers && facts.nonNullParams[it] }
+        }
+        val ssa = buildSsa(blocks, values, wide, references)
         if (ssa != null) {
-            optimizeSsa(ssa, wide, facts.nonNullParams)
-            val lowered = lower(ssa, wide, frameSlots)
+            optimizeSsa(ssa, wide, nonNull)
+            val lowered = lower(ssa, wide, if (values > frameSlots) values else frameSlots)
             blocks = lowered.blocks
             newReferences = lowered.newReferences
+            // A callee's references keep their numbers; their slots are new to this frame too.
+            for (r in frameSlots..<values) if (references[r]) newReferences.add(r)
             rewritten = true
             if (lowered.registers > frameSlots) {
                 registerCount = lowered.registers
                 slots = lowered.registers
             }
+        } else if (values > frameSlots) {
+            // Without SSA form nothing works out what the copies left behind: take the body as it was.
+            val after = input.position()
+            input.seek(blocksAt)
+            blocks = readBlocks(input, input.int(), true)
+            input.seek(after)
         }
     }
     val blockCount = blocks.size()
@@ -87,7 +112,7 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     using val body = BodyState(
         labels, framed, slots, 0, 0, ScopedArray<Int>(kRecord * 4), 0,
         shared, fallible, layout.frameBody, layout.framePool, ScopedArray<Int>(12), 0, shared && !framed,
-        wide, newRegCache(blockCount, registerCount, handlers.size != 0), -1, 0, Cond.ne, false, 0
+        wide, newRegCache(blockCount, registerCount, handlers.size != 0), -1, 0, Cond.ne, false, 0, -1
     )
     if (assignment != null) assignment.pinTo(body.cache)
 
@@ -107,6 +132,8 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
         body.block = block
         val nodes = blocks[block].nodes
         body.cache.enter(block, blocks[block].pred)
+        val last = nodes[nodes.size() - 1].instr
+        body.bail = if (last.op == Op.Br && last.a == kNoReg) body.label(last.b).id else -1
         if (blocks[block].isHeader && counting) countLoop(layout)
         val count = nodes.size()
         for (at in 0..<count) {
@@ -242,6 +269,10 @@ private fun emitDeferred(layout: Layout) {
                 mov(slot(c), rax)
                 if (d >= 0) mov(slot(d), rcx)
                 raiseFault(layout, b, body.site)
+            }
+            Deferred.Bail -> {
+                asm.bind(Label(a))
+                jmp(Label(b))
             }
             Deferred.HotLoop -> emitHotLoop(layout, body.block, Label(a), Label(b))
             Deferred.Dispatch -> emitDispatchMiss(layout, Label(a), Label(b), c, d.toByte() as Op)

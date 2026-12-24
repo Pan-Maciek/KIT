@@ -1,0 +1,130 @@
+// Calls in loops that the Kit JIT inlines (KIT_AOT_OPT, jit/core Inline.kit), and every way a copy
+// leaves for the call itself: a slow path, a fault, and the trace of one.
+import kit.collection.*
+import kit.io.*
+
+class Box(var value: Int) {
+    fun read(): Int = value
+
+    fun add(n: Int) {
+        value += n
+    }
+
+    // Writes, then may fail: the call cannot be copied, and must not run twice.
+    fun countThenDivide(by: Int): Int {
+        value++
+        return 100 / by
+    }
+}
+
+class Ring(val data: Array<Int>) {
+    var count: Int = 0
+    var full: Int = 0
+
+    // The slow path allocates and calls, before anything is written.
+    fun push(x: Int) {
+        if (count == data.size) {
+            println("full")
+            count = 0
+            full++
+        }
+        data[count] = x
+        count++
+    }
+}
+
+trait Shape {
+    fun area(scale: Int): Int
+}
+
+class Square(val side: Int) : Shape {
+    override fun area(scale: Int): Int = side * side * scale
+}
+
+class Node(val value: Int, val next: Node?)
+
+fun after(node: Node): Node = node.next ?: node
+
+fun quotient(a: Int, b: Int): Int = a / b
+
+fun fact(n: Int): Int = if (n <= 1) 1 else n * fact(n - 1)
+
+fun element(a: Array<Int>, i: Int): Int = a[i]
+
+fun boxes(n: Int): Int {
+    val box = Box(0)
+    var total = 0
+    for (i in 0..<n) {
+        box.add(i)
+        total += box.read()
+        total += box.countThenDivide(7)
+    }
+    return total + box.value
+}
+
+fun rings(n: Int): Int {
+    val ring = Ring(Array<Int>(10))
+    for (i in 0..<n) ring.push(i)
+    return ring.full * 1000 + ring.count * 10 + ring.data[3]
+}
+
+fun shapes(shape: Shape, n: Int): Int {
+    var total = 0
+    for (i in 0..<n) total += shape.area(i)
+    return total
+}
+
+// A reference out of an inlined copy, live across collections.
+fun walk(n: Int): Long {
+    var head = Node(0, null)
+    for (i in 1..<8) head = Node(i, head)
+    var at = head
+    var total = 0L
+    for (i in 0..<n) {
+        at = after(at)
+        val garbage = Array<Long>(500)
+        garbage[i % 500] = at.value.toLong()
+        total += garbage[i % 500]
+        if (at.next == null) at = head
+    }
+    return total
+}
+
+fun lists(n: Int): Int {
+    val list = ArrayList<Int>()
+    val names = ArrayList<String>()
+    for (i in 0..<n) {
+        list.add(i)
+        names.add("n$i")
+    }
+    var total = 0
+    for (i in 0..<n) total += list[i] + names[i].length
+    return total
+}
+
+fun recurse(n: Int): Int {
+    var total = 0
+    for (i in 0..<n) total += fact(i % 8)
+    return total
+}
+
+fun divide(n: Int): Int {
+    var total = 0
+    var by = n
+    while (true) {
+        total += quotient(1000, by)
+        println(total)
+        by--
+        if (by < 0) total += element(arrayOf(1, 2), total)
+    }
+}
+
+fun main() {
+    println(boxes(1000))
+    println(rings(35))
+    println(shapes(Square(3), 100))
+    println(walk(30000))
+    println(lists(500))
+    println(recurse(100))
+    println(divide(4))
+}

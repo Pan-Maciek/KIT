@@ -41,7 +41,9 @@ scoped class BodyState(
     /// only has to set the flags.
     var flagsOnly: Boolean,
     /// Counts the instructions as they are emitted, which [site] does not follow once they have moved.
-    var seq: Int
+    var seq: Int,
+    /// The label to leave for where the current block, of an inlined callee, would fail; -1 if it raises.
+    var bail: Int
 ) {
 
     /// The pool's word for what `kind`, `a` and `b` name, adding it if it is new.
@@ -71,6 +73,10 @@ scoped class BodyState(
 
     /// Records that the current instruction raises `kind` at `at`.
     fun raise(kind: Int, at: Label) {
+        if (bail >= 0) {
+            defer(Deferred.Bail, at.id, bail, 0, 0)
+            return
+        }
         defer(Deferred.Fault, at.id, kind, 0, 0)
     }
 
@@ -79,6 +85,10 @@ scoped class BodyState(
     /// code holds of them in rax and rcx goes there first. `index` is -1 for a constant. A negative
     /// length is raised the same way, with the length as `array`.
     fun outOfBounds(at: Label, kind: Int, array: Int, index: Int) {
+        if (bail >= 0) {
+            defer(Deferred.Bail, at.id, bail, 0, 0)
+            return
+        }
         defer(Deferred.Bounds, at.id, kind, array, index)
     }
 
@@ -118,6 +128,6 @@ scoped class BodyState(
     }
 }
 
-enum Deferred : Byte { Fault, Bounds, HotLoop, Dispatch, Allocation, Closure, Global, Immortal }
+enum Deferred : Byte { Fault, Bounds, Bail, HotLoop, Dispatch, Allocation, Closure, Global, Immortal }
 
 internal val kRecord = 7
